@@ -23,11 +23,18 @@ Design authority for everything shown:
 [linkpoint-design](https://github.com/Kaleaon/linkpoint-design) — all
 design lands there first.
 
+## Stack — the fastest native tools Linux has
+
+- **Language/UI:** C++ + Qt 6, built with the system toolchain —
+  native compiled code, the mature fast route for Linux desktop apps.
+- **3D rendering:** Filament on Vulkan.
+- **Core:** the linkpoint-base shared library (`linuxX64`,
+  `linuxArm64`) through its C ABI, called at network rate, never per
+  frame — see linkpoint-base `docs/PERFORMANCE.md`.
+
 ## Status
 
-Founding (Nov 28, 2026). No app code yet. The shell toolkit is an open
-choice, recorded as open rather than decided here: GTK 4 or Qt 6, both
-of which consume the base's C ABI directly. First work: link the base
+Founding (Nov 28, 2026). No app code yet. First work: link the base
 shared library and bring up the login screen from the design. Nothing
 in this repo has been compiled yet, and it will say so until it has.
 
