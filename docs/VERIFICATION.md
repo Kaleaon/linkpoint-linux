@@ -79,3 +79,84 @@ real `.so` to log in with yet.
 - **Base `.so` link**: linkpoint-base exports no C ABI yet.
 - **Live login** against the local OpenSim: waits on the `.so` link.
 - **Filament / 3D view**: next milestone, not this cycle.
+
+---
+
+# Verification record — mirror cycle 2, U-58 ANIMESH (Nov 30, 2026)
+
+Mirror target: U-58 Animesh (design §14), landed in linkpoint-base
+main `2fe32317` (local `9942442`, tree `6799cbda`). The Linux chunk
+is the Animesh C ABI contract + parameters doc + harness — a
+documented target contract, NOT a live animesh. Disk: 55 GB free at
+cycle start (the floor) and at cycle end — nothing was downloaded,
+cloned or installed.
+
+## 1. Animesh harness (C++ / C ABI call shape) — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude -o /tmp/animesh_harness \
+    tools/animesh_harness.cpp tools/linkpoint_base_stub.cpp
+/tmp/animesh_harness
+```
+
+Output:
+
+```
+lp_base_version: 0.1.0-stub
+lp_animesh_get_settings: rc=1 allow_left_click=0 max_legal_offset=3.00 max_legal_size=64.00 debug=0
+lp_animesh_set_settings (viewer defaults): rc=1
+lp_animesh_is_animesh(00000000-0000-0000-0000-000000000000): -1 (expect -1 vs stub)
+lp_animesh_request_rig(12345): 0 (expect 0 vs stub)
+lp_animesh_pose_count(00000000-0000-0000-0000-000000000000): -1 (expect -1 vs stub)
+lp_animesh_pose_joint(00000000-0000-0000-0000-000000000000, 0): rc=1 name='' (expect non-zero vs stub)
+lp_animesh_bounds(00000000-0000-0000-0000-000000000000): rc=-1 (expect -1 vs stub)
+lp_animesh_control_cost(00000000-0000-0000-0000-000000000000): -1 (expect -1 vs stub)
+lp_animesh_complexity_for(00000000-0000-0000-0000-000000000000): -1 (expect -1 vs stub)
+animesh surface: base_not_linked (stub) — header/request shape proven, no live link claimed
+```
+
+Exit 0, no warnings under `-Wall -Wextra`. This proves the
+Animesh declarations in `include/linkpoint_base.h` (settings
+get/set, `is_animesh`, `request_rig`, pose count/joint, bounds,
+control cost, complexity-for) compile, link and run, and that the
+stub fails each one honestly. It proves nothing about a real
+animesh — the stub never touches the network or the scene.
+
+The login harness was also re-run after the stub extension and
+still reports `base_not_linked` as expected — the cycle-1 surface
+is unbroken. The login screen's start-location control
+(Last/Home/custom) is untouched by this cycle.
+
+## 2. Base surface read (read-only, no base-seed change)
+
+Grounded in the base landing record (`base-seed`
+`docs/WORK-QUEUE.md` U-58 entry) and the base sources:
+`core/scene/Animesh.kt` (settings defaults, store, detection rule),
+`ViewerSession.kt` (`setAnimeshSettings`, `animeshPose`,
+`animeshBounds`, `requestAnimeshRig`, `complexityFor`,
+`controlAvatarComplexityFor`, `renderDecisionInputs`),
+`render/AvatarComplexityGatherer.kt` (`controlAvatarCost`).
+Deliberately NOT declared: an ObjectAnimation feed call — the feed
+is base-internal (`ViewerSession.onMessage`); the shell's
+observable end is `lp_animesh_pose_*`. The header says so.
+
+## 3. Local OpenSim reachability — grid answers
+
+`curl http://127.0.0.1:9000/` returns HTTP 404 (grid listening).
+No animesh traffic was attempted — there is no real `.so` and the
+grid sends no `0x70` (the base's own live leg records the same
+negative).
+
+## 4. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (incl. the Preferences → Graphics → Animesh page
+  specified in `docs/ANIMESH-PARAMETERS.md`): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (U-59 is in
+  flight in base-seed; this cycle did not touch it).
+- **Live animesh** (detection, pose, bounds, 2770 control-cost
+  golden): waits on the `.so` link + scripted animesh traffic.
+- **Filament / 3D view** (control-avatar draw, bounds culling):
+  next milestone, specified in `docs/ANIMESH-PARAMETERS.md`, not
+  built this cycle.

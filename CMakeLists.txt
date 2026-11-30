@@ -61,3 +61,11 @@ add_executable(login_harness
     tools/login_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(login_harness PRIVATE include)
+
+# --- Animesh harness (no Qt) -----------------------------------------
+# Proves the C ABI Animesh surface (U-58) compiles, links and runs
+# against the stub. Same standing as login_harness: a LINK CHECK ONLY.
+add_executable(animesh_harness
+    tools/animesh_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(animesh_harness PRIVATE include)
