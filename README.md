@@ -1,4 +1,4 @@
-# linkpoint-linux
+# Linkpoint Viewer for Linux
 
 **Linkpoint Viewer for Linux** — the desktop Linux app.
 
@@ -34,9 +34,34 @@ design lands there first.
 
 ## Status
 
-Founding (Nov 28, 2026). No app code yet. First work: link the base
-shared library and bring up the login screen from the design. Nothing
-in this repo has been compiled yet, and it will say so until it has.
+Login-screen scaffold landed Nov 30, 2026 (mirror cycle 1): the C ABI
+contract header (`include/linkpoint_base.h`), the Qt 6 login dialog +
+session controller (`src/`, `include/linkpoint_linux/`), the CMake
+project, and a non-Qt login harness (`tools/login_harness.cpp`).
+
+Honest state of the proof — nothing here is claimed beyond what ran:
+
+- **Harness: VERIFIED.** `login_harness` compiles with the system
+  g++ and runs, reporting `base_not_linked` against the labelled stub
+  (the correct report until the real `.so` exists). See
+  `docs/VERIFICATION.md`.
+- **Base login hashing on linuxX64: VERIFIED.** The base's own
+  `Digests` (MD5/SHA-256 — the exact code the login password hash
+  uses) compiled with the local kotlinc-native 2.4.21 for linuxX64
+  and passed all 12 published known-answer checks (RFC 1321 MD5,
+  FIPS 180-4 SHA-256, plus the `"$1$"`+MD5 login-hash shape,
+  cross-checked against system `md5sum`). See
+  `docs/VERIFICATION.md`.
+- **Qt 6 build: PENDING.** No Qt 6 installed on this VM and disk is
+  at the 55 GB floor, so nothing was downloaded. Install Qt 6 from
+  the distro (`apt install qt6-base-dev`) and the app target in
+  `CMakeLists.txt` configures.
+- **Base `.so` link: PENDING.** linkpoint-base has no exported C ABI
+  yet (no `@CName` exports, no generated header). The export is
+  base-side work; this repo's header is the target contract it must
+  satisfy. See `docs/C-ABI-CONTRACT.md`.
+- **Live login: PENDING.** Waits on the `.so` link; then the harness
+  runs against the local OpenSim at `http://127.0.0.1:9000/`.
 
 ## Licence
 

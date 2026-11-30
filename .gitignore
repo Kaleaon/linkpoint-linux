@@ -1,8 +1,10 @@
 build/
+build-cmake/
 out/
 *.o
 *.so
 *.a
+*.kexe
 .cache/
 *.user
 *.log

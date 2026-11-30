@@ -1,0 +1,148 @@
+/*
+ * Linkpoint Viewer for Linux — login dialog implementation.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include "linkpoint_linux/LoginDialog.h"
+
+#include <QComboBox>
+#include <QFormLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSettings>
+#include <QVBoxLayout>
+
+#include "linkpoint_base.h"
+
+namespace linkpoint {
+
+namespace {
+// Grid entries in the order the design lists them; the key is what the
+// base sees, the label is what the resident sees. Local OpenSim is the
+// development grid the sandbox verifies against.
+struct GridEntry { const char* key; const char* label; };
+constexpr GridEntry kGrids[] = {
+    {LP_GRID_AGNI,   "Second Life (Main Grid)"},
+    {LP_GRID_ADITI,  "Second Life Beta (Aditi)"},
+    {LP_GRID_OSGRID, "OSgrid (OpenSim)"},
+    {LP_GRID_KITELY, "Kitely (OpenSim)"},
+    {LP_GRID_LOCAL,  "Local OpenSim (127.0.0.1:9000)"},
+};
+} // namespace
+
+LoginDialog::LoginDialog(QWidget* parent) : QDialog(parent) {
+    setWindowTitle("Linkpoint — Log in");
+    // Desktop window: resizable, keyboard-first. No fixed phone size.
+    setMinimumSize(420, 320);
+    resize(480, 360);
+    buildUi();
+    loadRemembered();
+}
+
+void LoginDialog::buildUi() {
+    auto* layout = new QVBoxLayout(this);
+
+    auto* form = new QFormLayout();
+    m_gridBox = new QComboBox(this);
+    for (const auto& g : kGrids)
+        m_gridBox->addItem(QString::fromUtf8(g.label), QString::fromUtf8(g.key));
+    form->addRow("Grid:", m_gridBox);
+
+    m_nameEdit = new QLineEdit(this);
+    m_nameEdit->setPlaceholderText("First Last");
+    m_nameEdit->setToolTip("Your avatar name — \"First Last\", or one name "
+                           "(the last name becomes \"Resident\")");
+    form->addRow("Avatar name:", m_nameEdit);
+
+    m_passwordEdit = new QLineEdit(this);
+    m_passwordEdit->setEchoMode(QLineEdit::Password);
+    m_passwordEdit->setPlaceholderText("Password");
+    form->addRow("Password:", m_passwordEdit);
+
+    m_startBox = new QComboBox(this);
+    m_startBox->addItem("Last location", "last");
+    m_startBox->addItem("Home", "home");
+    form->addRow("Start at:", m_startBox);
+
+    layout->addLayout(form);
+
+    m_errorLabel = new QLabel(this);
+    m_errorLabel->setWordWrap(true);
+    m_errorLabel->setStyleSheet("color: #c0392b;");
+    m_errorLabel->hide();
+    layout->addWidget(m_errorLabel);
+
+    m_loginButton = new QPushButton("Log in", this);
+    m_loginButton->setDefault(true);
+    layout->addWidget(m_loginButton);
+
+    // Tab order follows the form; Enter submits, Esc closes (QDialog
+    // defaults). No touch-only affordances: this is a desktop window.
+    setTabOrder(m_gridBox, m_nameEdit);
+    setTabOrder(m_nameEdit, m_passwordEdit);
+    setTabOrder(m_passwordEdit, m_startBox);
+    setTabOrder(m_startBox, m_loginButton);
+
+    connect(m_loginButton, &QPushButton::clicked, this, [this] {
+        clearError();
+        setBusy(true);
+        saveRemembered();
+        emit loginRequested(form());
+    });
+    connect(m_passwordEdit, &QLineEdit::returnPressed,
+            m_loginButton, &QPushButton::click);
+}
+
+LoginForm LoginDialog::form() const {
+    LoginForm f;
+    f.gridKey = m_gridBox->currentData().toString();
+    // Local OpenSim override: the built-in URL for "local" is the
+    // sandbox grid the mirror cycle verifies against.
+    f.gridLoginUrl = (f.gridKey == LP_GRID_LOCAL)
+        ? QString("http://127.0.0.1:9000/") : QString();
+    f.username = m_nameEdit->text();
+    f.password = m_passwordEdit->text();
+    f.start = m_startBox->currentData().toString();
+    return f;
+}
+
+void LoginDialog::setBusy(bool busy) {
+    m_loginButton->setEnabled(!busy);
+    m_gridBox->setEnabled(!busy);
+    m_nameEdit->setEnabled(!busy);
+    m_passwordEdit->setEnabled(!busy);
+    m_startBox->setEnabled(!busy);
+    m_loginButton->setText(busy ? "Logging in…" : "Log in");
+}
+
+void LoginDialog::showError(const QString& message) {
+    m_errorLabel->setText(message);
+    m_errorLabel->show();
+    setBusy(false);
+}
+
+void LoginDialog::clearError() { m_errorLabel->hide(); }
+
+// Remembered state lives under XDG config (~/.config/linkpoint/…)
+// via QSettings — never beside the binary, never in the repo. The
+// password is NEVER remembered: it is typed every login.
+void LoginDialog::loadRemembered() {
+    QSettings settings("Linkpoint", "Linkpoint Viewer");
+    const QString grid = settings.value("login/grid", LP_GRID_AGNI).toString();
+    const int idx = m_gridBox->findData(grid);
+    if (idx >= 0) m_gridBox->setCurrentIndex(idx);
+    m_nameEdit->setText(settings.value("login/username").toString());
+    const QString start = settings.value("login/start", "last").toString();
+    const int sidx = m_startBox->findData(start);
+    if (sidx >= 0) m_startBox->setCurrentIndex(sidx);
+}
+
+void LoginDialog::saveRemembered() const {
+    QSettings settings("Linkpoint", "Linkpoint Viewer");
+    settings.setValue("login/grid", m_gridBox->currentData().toString());
+    settings.setValue("login/username", m_nameEdit->text());
+    settings.setValue("login/start", m_startBox->currentData().toString());
+}
+
+} // namespace linkpoint

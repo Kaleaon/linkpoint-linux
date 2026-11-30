@@ -1,0 +1,82 @@
+/*
+ * Linkpoint Viewer for Linux — session controller.
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Owns the login/logout calls into linkpoint-base through its C ABI
+ * (include/linkpoint_base.h) and keeps them off the UI thread: lp_login
+ * blocks on the grid, so it runs on a worker thread and reports back
+ * via Qt signals. The controller holds no credentials after login —
+ * the password lives only in the dialog's line edit for the duration
+ * of the attempt and is cleared on success or failure.
+ *
+ * Session state surfaced: agent/session ids, region, seed capability,
+ * display name, first-login flag (base U-56 — the grid's first_login,
+ * NOT the install first-run flag; the two must never be conflated).
+ */
+#ifndef LINKPOINT_LINUX_SESSIONCONTROLLER_H
+#define LINKPOINT_LINUX_SESSIONCONTROLLER_H
+
+#include <QObject>
+#include <QString>
+
+#include "linkpoint_linux/LoginDialog.h"
+
+namespace linkpoint {
+
+struct SessionInfo {
+    QString agentId;
+    QString sessionId;
+    QString secureSessionId;
+    int circuitCode = 0;
+    QString simIp;
+    int simPort = 0;
+    QString seedCapability;
+    QString firstName;
+    QString lastName;
+    int regionX = 0;
+    int regionY = 0;
+    QString message;
+    QString mfaHash;
+    bool firstLogin = false;
+    bool firstLoginKnown = false;
+    QString inventoryRootId;
+
+    QString displayName() const { return firstName + " " + lastName; }
+};
+
+class SessionController : public QObject {
+    Q_OBJECT
+
+public:
+    explicit SessionController(QObject* parent = nullptr);
+
+    bool isLoggedIn() const { return m_loggedIn; }
+    const SessionInfo& session() const { return m_session; }
+
+    // Platform strings sent with every login (LoginRequest.platform /
+    // platformVersion). platformVersion is the distro string, read from
+    // /etc/os-release at construction; "Linux" when unreadable.
+    QString platformVersion() const { return m_platformVersion; }
+
+public slots:
+    void login(const LoginForm& form);
+    void logout();
+
+signals:
+    void loginSucceeded(const SessionInfo& session);
+    void loginFailed(const QString& message, const QString& code);
+    void loggedOut();
+
+private:
+    void setSession(const SessionInfo& session);
+
+    bool m_loggedIn = false;
+    SessionInfo m_session;
+    QString m_platformVersion;
+    QString m_deviceId; // random per-install id; hashed by the base, never sent raw
+};
+
+} // namespace linkpoint
+
+#endif // LINKPOINT_LINUX_SESSIONCONTROLLER_H

@@ -1,0 +1,65 @@
+# Linux parameters honoured by the linkpoint-linux shell
+
+The shell re-expresses the shared login behaviour in Linux desktop
+parameters — a translation, never a copy of another platform's shell
+(Joe's different-parameters rule, Nov 30, 2026).
+
+## Window and input
+- **Resizable desktop window.** The login dialog is a 480×360 minimum
+  window the user can resize; the main window defaults to 1280×800
+  and is user-resizable. No fixed phone/tablet form factor, no safe
+  areas, no notch handling — those are iOS parameters, not Linux ones.
+- **Keyboard-first.** Full Tab order (grid → name → password → start
+  → Log in), Enter submits, Esc closes. The password field submits on
+  Return. Nothing in the flow requires a pointer.
+- **Mouse-driven where used.** Standard Qt Widgets controls; no
+  touch gestures, no long-press (there is none on this desktop).
+
+## Files and configuration (XDG Base Directory)
+- Config: `~/.config/linkpoint/linkpoint.conf` via QSettings
+  (`Linkpoint` / `Linkpoint Viewer`) — remembered grid, username,
+  start location, per-install device id.
+- The **password is never stored**: typed every login, held only for
+  the duration of the attempt.
+- The per-install device id is a random UUID created on first run; the
+  base hashes it into the `id0` / `mac` login fields and never sends
+  it raw (LoginRequest.deviceId contract).
+- Cache/data dirs (`~/.cache/linkpoint`, `~/.local/share/linkpoint`)
+  are reserved for later milestones (textures, inventory cache); no
+  files are written beside the binary and nothing is written into the
+  repo tree at runtime.
+
+## Platform strings
+- `LoginRequest.platform` is `"Linux"` — never the base default
+  `"Android"` (the base's MESSAGE-DIGEST-SEAM-DESIGN §8 warning: the
+  default must not be carried to other platforms verbatim).
+- `platformVersion` is the distro string from `/etc/os-release`
+  `PRETTY_NAME` (e.g. `Ubuntu 24.04`), falling back to `"Linux"`.
+
+## Login behaviour (shared, from linkpoint-base LoginClient)
+- One name field: `"First Last"`; the base splits on space, dot or
+  underscore and a lone name becomes `"Resident"`.
+- Password hashing happens inside the base: `"$1$"` + MD5 hex, with
+  the 16-character truncation applied ONLY for Second Life login
+  servers — OpenSim passwords longer than 16 characters are hashed
+  whole, or the grid rejects them with reason `"key"`.
+- Start location: `"last"` or `"home"` (a `uri:Region&x&y&z` start is
+  validated by the base; the dialog does not offer it yet).
+- Errors are shown verbatim from the base's LoginFailure codes
+  (`bad_credentials`, `mfa_required`, `already_logged_in`, …); the
+  shell never invents a reason.
+- `lp_login` blocks on the grid, so it runs on a worker thread
+  (QtConcurrent); the UI never freezes during login.
+- Logout goes through `SessionController::logout()` → base
+  `lp_logout()` → state cleared, and only then is any widget hidden
+  or destroyed — the teardown order that avoids the Windows 6.0.0
+  logout crash shape (render/network objects used after their owner
+  is gone).
+
+## Rendering (next milestone, not this one)
+- Filament on Vulkan for the 3D view, once the login milestone is
+  proven. The login screen itself is Qt Widgets and needs no
+  renderer. Filament is not bundled or downloaded by this cycle
+  (disk is at the 55 GB floor; the Filament 1.81.0 install already on
+  this VM at `~/workspace/tools/filament/v1.81.0/` is the candidate
+  when the 3D view lands).

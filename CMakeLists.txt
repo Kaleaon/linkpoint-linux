@@ -1,0 +1,63 @@
+# Linkpoint Viewer for Linux
+cmake_minimum_required(VERSION 3.21)
+project(linkpoint-linux VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+
+# --- linkpoint-base ---------------------------------------------------
+# The shared core compiles to a native shared library (linuxX64 /
+# linuxArm64) with a C ABI; the shell calls it through
+# include/linkpoint_base.h. The base does NOT yet export that ABI
+# (no @CName exports in linkpoint-base as of Nov 30, 2026), so there
+# is no linkpoint-base.so to link against yet. Until the export lands:
+#   * the Qt app target below is configured but CANNOT link — CMake
+#     configure will fail at find_package(Qt6) on this VM anyway
+#     (no Qt 6 installed; see below) and, once Qt exists, at the
+#     missing base library;
+#   * tools/login_harness builds WITHOUT Qt against the labelled stub
+#     (tools/linkpoint_base_stub.cpp) to prove the harness and the ABI
+#     signatures link and run.
+# Point LINKPOINT_BASE_DIR at a base checkout that provides the built
+# .so + generated header once the export exists; until then leave the
+# default (the prebuilt dir does not exist) and build only the harness.
+set(LINKPOINT_BASE_DIR "" CACHE PATH
+    "Directory holding liblinkpoint_base.so + linkpoint_base.h (from linkpoint-base linuxX64)")
+
+# --- Qt 6 app ----------------------------------------------------------
+# Qt 6 is NOT installed on this VM (no qmake6, no Qt6 CMake packages,
+# Nov 30, 2026). Do NOT download it here: disk is at the 55 GB floor.
+# Install from the distro on a dev machine (e.g. `apt install
+# qt6-base-dev`) and this target configures. The failure is honest and
+# labelled: Qt proof is PENDING, not claimed.
+find_package(Qt6 QUIET COMPONENTS Widgets Concurrent)
+if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
+    add_executable(linkpoint
+        src/main.cpp
+        src/LoginDialog.cpp
+        src/SessionController.cpp)
+    target_include_directories(linkpoint PRIVATE
+        include ${LINKPOINT_BASE_DIR})
+    target_link_libraries(linkpoint PRIVATE
+        Qt6::Widgets Qt6::Concurrent
+        ${LINKPOINT_BASE_DIR}/liblinkpoint_base.so)
+    message(STATUS "linkpoint (Qt app): configured against ${LINKPOINT_BASE_DIR}")
+else()
+    if(NOT Qt6_FOUND)
+        message(STATUS "linkpoint (Qt app): SKIPPED — Qt 6 not found (Qt proof pending)")
+    endif()
+    if(NOT LINKPOINT_BASE_DIR)
+        message(STATUS "linkpoint (Qt app): SKIPPED — LINKPOINT_BASE_DIR unset (base .so export pending)")
+    endif()
+endif()
+
+# --- Login harness (no Qt) --------------------------------------------
+# Proves the C ABI header + the shell's login call shape compile, link
+# and run against the stub. This is a LINK CHECK ONLY: the stub never
+# performs a login. The real check — harness against the real .so and
+# a live login to the local OpenSim — waits on the base export.
+add_executable(login_harness
+    tools/login_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(login_harness PRIVATE include)
