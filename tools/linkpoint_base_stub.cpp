@@ -114,4 +114,67 @@ int64_t lp_animesh_complexity_for(const char* object_id) {
     return -1; /* unknown / base not linked */
 }
 
+/* ---- Sun/moon light at night (E-1, design §6) — stub. ----------- */
+/* Every call fails honestly (rc 1). The neither-up values are the
+ * only safe fill: black diffuse + direction (0,0,-1) is what the
+ * viewer itself uses when neither body is up, so a caller that
+ * ignores the return code still lights nothing — but callers must
+ * check the return code; these are NOT live values. */
+
+int lp_env_light_state(LpEnvLightState* out) {
+    if (out != nullptr) {
+        out->sun_up = 0;
+        out->moon_up = 0;
+        out->light_direction[0] = 0.0f;
+        out->light_direction[1] = 0.0f;
+        out->light_direction[2] = -1.0f;
+        out->light_diffuse[0] = 0.0f;
+        out->light_diffuse[1] = 0.0f;
+        out->light_diffuse[2] = 0.0f;
+        out->sun_direction[0] = 0.0f;
+        out->sun_direction[1] = 0.0f;
+        out->sun_direction[2] = 1.0f;
+        out->moon_direction[0] = 0.0f;
+        out->moon_direction[1] = 0.0f;
+        out->moon_direction[2] = -1.0f;
+        out->sun_diffuse[0] = 0.0f;
+        out->sun_diffuse[1] = 0.0f;
+        out->sun_diffuse[2] = 0.0f;
+        out->moon_diffuse[0] = 0.0f;
+        out->moon_diffuse[1] = 0.0f;
+        out->moon_diffuse[2] = 0.0f;
+        out->scene_light_strength = 3.0f; /* member default, llsettingsvo.h:119 */
+        out->sun_intensity = 3.0f;        /* non-classic ×3.0, deferredUtil:615 */
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_env_light_diffuse(float rgb[3]) {
+    if (rgb != nullptr) {
+        rgb[0] = rgb[1] = rgb[2] = 0.0f; /* black — neither-up value */
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_env_light_direction(float xyz[3]) {
+    if (xyz != nullptr) {
+        xyz[0] = 0.0f;
+        xyz[1] = 0.0f;
+        xyz[2] = -1.0f; /* neither-up direction */
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_env_water_light_color(float rgb[3]) {
+    if (rgb != nullptr) {
+        rgb[0] = rgb[1] = rgb[2] = 0.0f; /* black — neither-up value */
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_env_scene_light_strength(float* out) {
+    if (out != nullptr) *out = 3.0f; /* member default, llsettingsvo.h:119 */
+    return 1; /* base_not_linked */
+}
+
 } // extern "C"

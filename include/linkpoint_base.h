@@ -247,6 +247,127 @@ int64_t lp_animesh_control_cost(const char* root_id);
  * fire through renderDecisionInputs).
  */
 int64_t lp_animesh_complexity_for(const char* object_id);
+/* ---- Sun/moon light at night (E-1, design §6) ---------------------- */
+/*
+ * Contract for the base's E-1 sun/moon light surface, landed in
+ * Kaleaon/Linkpoint-Android main 5ae59cff (sessions 225/226/227).
+ * Source of truth (read-only, do not modify the Android trunk):
+ *   core/.../env/Environment.kt — SkyState.lightDirection /
+ *     lightDiffuse (Env.sample / skyState): the up body rules —
+ *     sun diffuse when the sun is up, moon diffuse when the moon is
+ *     up, BLACK (0,0,0) when neither is up; lightDirection is
+ *     (0,0,-1) when neither is up (viewer getLightDirection
+ *     else-branch, llsettingssky.cpp:1352-1367; getLightDiffuse
+ *     :1369-1384; setupHWLights Light0 black, pipeline.cpp:5812-5819)
+ *   app/.../world/EnvironmentRenderer.kt — feeds
+ *     lighting.lightColor + water uLightColor from st.lightDiffuse,
+ *     lighting.lightDir from st.lightDirection, water uLightDir
+ *     from the same direction.
+ *
+ * Fixed 3.0f intensity is NOT a gap and is NOT a shell knob: it
+ * matches the official viewer's non-classic ×3.0
+ * (deferredUtil.glsl:615, sunlit * 3.0 * scol). Do not "fix" it.
+ * sceneLightStrength (RenderSunDynamicRange: 3.5 sun overhead /
+ * 1.5 night, llsettingsvo.cpp:674-676) divides ONLY the forward
+ * backlight (sumLightsSpecularV:47) — it scales neither the sun
+ * nor deferred punctual lights.
+ *
+ * Deliberately NOT declared:
+ *   - No haze-on-objects call. E-2 is CLOSED: the deferred viewer
+ *     applies NO haze to objects (pbrBaseLight never touches
+ *     additive/atten; softenLightF never calls
+ *     atmosFragLightingLinear). The shell must NOT add a haze term
+ *     to lit objects, and must NOT copy the forward-path
+ *     atmosLighting haze into the deferred path. The forward-path
+ *     question (trunk's hand-rolled unlit model vs atmosLighting)
+ *     is an open design question, not a symbol.
+ *   - No SH-ambient call. E-6 is half-wired by design decision
+ *     pending: sunAmbient carries the cloudShadow raise into water
+ *     ambient + IBL intensity, but NOT into the SH irradiance
+ *     colours (DynamicSH.evalSample takes no ambient input).
+ *     Closing E-6 needs a design decision on SH ambient, not a
+ *     symbol — do not invent one here.
+ *   - No setupHWLights fixed-function symbol: the trunk follows
+ *     the SHADER-level rule (direction (0,0,-1), black) for its
+ *     lightDirection/lightDiffuse, not the fixed-function
+ *     (0,1,0,0) direction (pipeline.cpp:5812-5819); the colour is
+ *     black in both paths so the direction difference is moot.
+ *
+ * STATUS (Nov 30, 2026): same as the login/animesh surfaces — the
+ * base does NOT yet export these symbols. These declarations are
+ * the TARGET CONTRACT the base-side export must satisfy.
+ */
+
+/* One environment light sample: the up-body rule, whole. */
+typedef struct LpEnvLightState {
+    int32_t sun_up;          /* 1 when the sun is above the horizon */
+    int32_t moon_up;         /* 1 when the moon is above the horizon */
+    float light_direction[3]; /* sun dir / moon dir / (0,0,-1) neither-up */
+    float light_diffuse[3];   /* sun diffuse / moon diffuse / (0,0,0) neither-up */
+    float sun_direction[3];   /* sun direction regardless of up state */
+    float moon_direction[3];  /* moon direction regardless of up state */
+    float sun_diffuse[3];     /* attenuated sunlight colour */
+    float moon_diffuse[3];    /* attenuated sunlight × moonBrightness
+                                 (moonBrightness 0.001 when the moon is down) */
+    float scene_light_strength; /* RenderSunDynamicRange-derived:
+                                 3.5 sun overhead / 1.5 night; divides
+                                 ONLY the forward backlight */
+    float sun_intensity;      /* 3.0f — the viewer's non-classic ×3.0
+                                 (deferredUtil:615); a constant, not a knob */
+} LpEnvLightState;
+
+/*
+ * lp_env_light_state — read the current environment light sample
+ * (Env.sample → SkyState, as above). Returns 0 on success and
+ * fills `out`; non-zero with "base_not_linked" until the export
+ * lands. The shell reads this once per frame and feeds the
+ * Filament directional light + the water material from it (see
+ * docs/E1-SUN-MOON-LIGHT-PARAMETERS.md). The sample is a snapshot:
+ * the shell must not cache it across environment changes.
+ */
+int lp_env_light_state(LpEnvLightState* out);
+
+/*
+ * lp_env_light_diffuse — the scene light colour alone
+ * (SkyState.lightDiffuse): sun diffuse / moon diffuse / black.
+ * Fills rgb[3]; returns 0 on success, non-zero until the export
+ * lands. Equivalent to lp_env_light_state's light_diffuse field;
+ * provided for the water-material path, which needs only the
+ * colour (water uLightColor).
+ */
+int lp_env_light_diffuse(float rgb[3]);
+
+/*
+ * lp_env_light_direction — the scene light direction alone
+ * (SkyState.lightDirection): sun / moon / (0,0,-1) neither-up.
+ * Fills xyz[3]; returns 0 on success, non-zero until the export
+ * lands. The Filament directional light's direction comes from
+ * here (lighting.lightDir); the water material's uLightDir too.
+ */
+int lp_env_light_direction(float xyz[3]);
+
+/*
+ * lp_env_water_light_color — the water material's light colour
+ * (EnvironmentRenderer water uLightColor). Identical in value to
+ * lp_env_light_diffuse: the water is lit by the same up body, and
+ * goes black when neither body is up. A separate symbol because
+ * the water path is a separate material binding (uLightColor in
+ * the water material, not the scene lighting.lightColor) — if a
+ * future base revision ever diverges the two, this symbol is
+ * where the divergence lands, not a shell-side copy of the
+ * diffuse. Returns 0 on success, non-zero until the export lands.
+ */
+int lp_env_water_light_color(float rgb[3]);
+
+/*
+ * lp_env_scene_light_strength — the RenderSunDynamicRange-derived
+ * divisor (3.5 sun overhead / 1.5 night). Fills `out`; returns 0
+ * on success, non-zero until the export lands. The shell applies
+ * it ONLY to the forward backlight (the avatar backlight, see
+ * docs/E1-SUN-MOON-LIGHT-PARAMETERS.md) — never to the sun/moon
+ * directional light and never to deferred punctual lights.
+ */
+int lp_env_scene_light_strength(float* out);
 
 #ifdef __cplusplus
 }
