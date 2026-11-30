@@ -177,4 +177,84 @@ int lp_env_scene_light_strength(float* out) {
     return 1; /* base_not_linked */
 }
 
+/* ---- Lua scripting / automation (U-59) — stub. ------------------ */
+/* Every call fails honestly. The settings fill is the core's own
+ * viewer defaults (MacroSettings.DEFAULT: automation.macro, /lua,
+ * LSL OFF, /lua, 1000 steps) and the run-result fill is FAILED
+ * with a base_not_linked error — the stub echoes defaults, never
+ * the caller's values, so no caller can mistake it for the core.
+ * The LSL run is refused in the same shape the core refuses it
+ * while the channel is OFF, for the same reason (the channel is
+ * OFF by default); the stub proves the shape, not the refusal. */
+
+int lp_macro_get_settings(LpMacroSettings* out) {
+    if (out != nullptr) {
+        std::strncpy(out->automation_script_name, "automation.macro",
+                     sizeof(out->automation_script_name) - 1);
+        out->automation_script_name[sizeof(out->automation_script_name) - 1] = '\0';
+        std::strncpy(out->command_prefix, "/lua",
+                     sizeof(out->command_prefix) - 1);
+        out->command_prefix[sizeof(out->command_prefix) - 1] = '\0';
+        out->accept_lsl_commands = 0; /* OFF by default */
+        std::strncpy(out->lsl_command_prefix, "/lua",
+                     sizeof(out->lsl_command_prefix) - 1);
+        out->lsl_command_prefix[sizeof(out->lsl_command_prefix) - 1] = '\0';
+        out->max_steps_per_run = 1000;
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_macro_set_settings(const LpMacroSettings* settings) {
+    (void)settings;
+    return 1; /* base_not_linked */
+}
+
+static void fill_failed_run(LpMacroRunResult* out) {
+    if (out == nullptr) return;
+    out->outcome = LP_MACRO_FAILED;
+    out->steps_used = 0;
+    out->error_kind = LP_MACRO_DENIED;
+    out->error_line = 0;
+    const char* msg = "linkpoint-base shared library not linked (stub)";
+    std::strncpy(out->error_text, msg, sizeof(out->error_text) - 1);
+    out->error_text[sizeof(out->error_text) - 1] = '\0';
+    out->log[0] = '\0';
+}
+
+int lp_macro_run_text(const char* text, LpMacroSource source,
+                      LpMacroRunResult* out) {
+    (void)text;
+    (void)source;
+    fill_failed_run(out);
+    return 1; /* base_not_linked */
+}
+
+int lp_macro_run_command(const char* line, LpMacroSource source,
+                         LpMacroRunResult* out) {
+    (void)line;
+    (void)source;
+    fill_failed_run(out);
+    return 1; /* base_not_linked */
+}
+
+int lp_macro_callback_count(void) {
+    return -1; /* unknown / base not linked */
+}
+
+int lp_macro_clear_callbacks(void) {
+    return 1; /* base_not_linked */
+}
+
+int lp_macro_lsl_accepted(void) {
+    return -1; /* unknown / base not linked */
+}
+
+int lp_macro_step_budget(void) {
+    return -1; /* unknown / base not linked */
+}
+
+int lp_macro_enforcement_state(void) {
+    return -1; /* unknown / base not linked */
+}
+
 } // extern "C"

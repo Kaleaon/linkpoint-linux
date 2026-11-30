@@ -70,3 +70,13 @@ add_executable(e1_light_harness
     tools/e1_light_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(e1_light_harness PRIVATE include)
+
+# --- U-59 Lua scripting / automation harness (no Qt) ----------------
+# Proves the C ABI macro surface (design §14) compiles, links and
+# runs against the stub. Same standing as login_harness: a LINK CHECK
+# ONLY. No Lua interpreter, no D-Bus transport, no variables /
+# conditionals / loops exist in v1 and none are probed.
+add_executable(macro_harness
+    tools/macro_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(macro_harness PRIVATE include)

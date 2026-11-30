@@ -160,3 +160,85 @@ negative).
 - **Filament / 3D view** (control-avatar draw, bounds culling):
   next milestone, specified in `docs/ANIMESH-PARAMETERS.md`, not
   built this cycle.
+
+---
+
+# Verification record — mirror cycle 4, U-59 Lua scripting / automation (Nov 30, 2026)
+
+## 1. Macro harness (C++ / C ABI call shape) — VERIFIED
+
+Command (from the repo root; binaries built in /tmp, removed after the run):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude tools/macro_harness.cpp \
+    tools/linkpoint_base_stub.cpp -o /tmp/macro_harness
+/tmp/macro_harness
+```
+
+All 25 stub checks passed, exit 0. Every `lp_macro_*` call fails
+honestly vs the stub (rc 1 / FAILED outcome / -1 counts): settings
+get/set (viewer defaults echoed — `automation.macro`, `/lua`, LSL
+OFF, `/lua`, 1000 steps — and NOT the caller's changed values after
+a set), run text (say + print, CONSOLE), run command (`/lua say`,
+CHAT_LINE), on-chat callback registration, LSL-sourced run (refused
+shape, channel OFF), callback count (-1) / clear (rc 1), LSL
+accepted (-1), step budget (-1), enforcement state (-1; 0 =
+AllowAll once linked). This proves the header, the
+`LpMacroSettings` / `LpMacroRunResult` shapes and the link all
+work. It proves nothing about a real macro — the stub never runs
+one, by design.
+
+## 2. Base surface read (read-only, no base-seed change)
+
+Grounded in the base landing record (`base-seed`
+`docs/WORK-QUEUE.md` :2046, U-59 entry) and the base sources:
+`core/macro/MacroDsl.kt` (MacroSource trust split, MacroCommand
+catalogue, `on chat` / `on im` with optional `from` filter, all
+errors with line numbers), `core/macro/MacroEngine.kt`
+(MacroSettings `# linkpoint-macro-settings v1`, fail-safe parse,
+enforcement gate, 1000-step budget, unsafe-source restriction),
+`core/ViewerSession.kt` (`macros`, `macroSettings` flow,
+`runMacro` / `runMacroCommand`, addChat callback hook,
+`macros.clear()` on connect). Deliberately NOT declared: no Lua
+interpreter symbol (D59.1 — DSL, not Lua), no D-Bus transport
+symbol (no transport exists), no variable / conditional / loop
+symbols (v1 grammar has none), no teleport / region callback
+symbol (chat + IM only in v1), no enforcement-setter symbol
+(base-side U-42 hook; the shell only reads the state).
+
+Note: the brief pinned local base-seed at `e33eb54`; the checkout
+has since moved to `d28393d` (the U-59 landing-record commit on
+top). Read-only reference only — nothing in base-seed was
+modified, and the U-59 surface quoted here is identical in both.
+
+## 3. Prior harnesses re-run after the stub extension — VERIFIED
+
+login, animesh and E-1 harnesses recompiled against the extended
+stub and re-run: login still reports `base_not_linked`, animesh
+still reports `base_not_linked` (control cost / complexity-for
+-1), E-1 still reports `base_not_linked` (all stub checks
+passed). The cycle-1/2/3 surfaces are unbroken. The login
+screen's start-location control (Last/Home/custom), the animesh
+contract and the E-1 contract are untouched by this cycle.
+
+## 4. Local OpenSim reachability — grid answers
+
+`curl http://127.0.0.1:9000/` returns HTTP 404 (grid listening).
+The grid was DOWN at cycle start and was restored once via
+`opensim-instance/ensure-running.sh` (the same step cycles 2–3
+took). No macro traffic was attempted — there is no real `.so`
+and the base's own live leg already proved the core side of the
+say / print / on-chat-callback / LSL-refusal legs.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (the `/lua` console panel, Preferences →
+  Automation page, chat-bar `/lua` intercept specified in
+  `docs/U59-MACRO-PARAMETERS.md`): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (U-60 is
+  landing in base-seed right now; this cycle did not touch it).
+- **Live macro leg** (say macro on the live circuit, print macro
+  with its log, on-chat callback answering scripted inbound
+  chat, LSL line refused while OFF / accepted after opt-in):
+  waits on the `.so` link + a live session vs the local OpenSim.
+- **Filament / 3D view**: untouched this cycle.

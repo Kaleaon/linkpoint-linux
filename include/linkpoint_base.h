@@ -369,6 +369,223 @@ int lp_env_water_light_color(float rgb[3]);
  */
 int lp_env_scene_light_strength(float* out);
 
+/* ---- Lua scripting / automation (U-59, design §14) ------------------ */
+/*
+ * Contract for the base's U-59 macro surface, landed in
+ * linkpoint-base main e951b6f7 (local e33eb54, tree 8206d0a5;
+ * landing record docs/WORK-QUEUE.md :2046). Source of truth
+ * (read-only, do not modify base-seed):
+ *   core/macro/MacroDsl.kt — MacroSource (LOCAL_FILE / CONSOLE /
+ *     CHAT_LINE / UI_CALLBACK trusted; LSL / DBUS unsafe),
+ *     MacroCommand — Say (chatType 0 whisper / 1 say / 2 shout) /
+ *     Im / Teleport (region, x/y/z default 128/128/30) / Home /
+ *     Sit / Stand / MoveItem / Wait (seconds > 0, costs 1 step) /
+ *     Print / Stop — MacroCallbackKind (CHAT / IM only in v1),
+ *     MacroCallback (kind, optional from filter, command, source),
+ *     MacroScript, MacroError (ParseError / UnknownCommand with
+ *     1-based line numbers, BudgetExceeded, Denied, ActionFailed),
+ *     MacroOutcome (COMPLETED / STOPPED / FAILED), MacroRunResult,
+ *     MacroParser (one command per line, `#` comments, blank lines
+ *     ignored, double-quoted strings with \" and \\ escapes, `on
+ *     chat` / `on im` with optional `from <uuid>` filter; collects
+ *     every error, never stops at the first)
+ *   core/macro/MacroEngine.kt — MacroSettings (automation script
+ *     file name, default "automation.macro"; command prefix,
+ *     default "/lua"; acceptLslCommands, default false/OFF;
+ *     lslCommandPrefix, default "/lua"; maxStepsPerRun, default
+ *     1000; serializes as `# linkpoint-macro-settings v1`,
+ *     per-account, survives disconnect; parse is tolerant and
+ *     fails safe — accept_lsl_commands fails to false, max_steps
+ *     clamps to 1..100000), MacroEnforcement (checked before every
+ *     viewer action, fail closed; AllowAll is the only gate that
+ *     exists — no RLVa code exists in any tree yet, §15 R-07 NOT
+ *     APPLICABLE), MacroEngine (executeText / execute / fire /
+ *     clear; LSL run refused outright while the channel is OFF;
+ *     unsafe sources may only print + outbound chat and may NOT
+ *     register callbacks; callbacks fire only for inbound
+ *     non-outgoing non-SYSTEM non-history entries, each as its own
+ *     mini-run with a fresh budget; a failing callback is logged,
+ *     never propagated)
+ *   core/ViewerSession.kt — `macros` (MacroEngine), `macroSettings`
+ *     flow + updateMacroSettings, `macroEnforcement` var +
+ *     setMacroEnforcement, runMacro(text, source) /
+ *     runMacroCommand(line, source) (strips the configured prefix
+ *     when present; LSL uses the LSL prefix), the addChat hook
+ *     firing callbacks, `macros.clear()` on connect.
+ *
+ * Design constraint (U-42 duty, §15 R-07): RLVa/no-bypass — every
+ * macro action routes through the same enforcement points as the
+ * equivalent manual action. These are USER-DRIVEN macros, NOT
+ * unattended botting: no background threads, no unattended loops.
+ *
+ * Deliberately NOT declared:
+ *   - No Lua interpreter symbol. D59.1 chose a Kotlin-native macro
+ *     DSL in common code — Lua is C and cannot live in KMP common
+ *     code. Scripts are NOT portable to/from Cool VL Lua; the
+ *     macro API is engine-agnostic, so a future full-Lua actual
+ *     can implement the same interface. Declaring an lp_lua_* call
+ *     would invent a base function that does not exist.
+ *   - No D-Bus transport symbol. MacroSource.DBUS exists in core,
+ *     but no D-Bus input transport exists yet — there is nothing
+ *     for the shell to call.
+ *   - No variable / conditional / loop symbols. The v1 grammar has
+ *     none; the shell must NOT add them (that would be a botting
+ *     affordance, not a mirror).
+ *   - No teleport / region callback symbol. Callbacks are chat and
+ *     IM only in v1 (MacroCallbackKind CHAT / IM); there is no
+ *     teleport/region callback to expose.
+ *   - No enforcement-setter symbol. setMacroEnforcement is how
+ *     the U-42 gate plugs in later, base-side; the shell has no
+ *     gate of its own to install. lp_macro_enforcement_state below
+ *     is a read-only status: 0 while AllowAll is the gate.
+ *
+ * STATUS (Nov 30, 2026): same as the login/animesh/E-1 surfaces —
+ * the base does NOT yet export these symbols. These declarations
+ * are the TARGET CONTRACT the base-side export must satisfy.
+ */
+
+/* Macro source — mirrors MacroSource exactly, including trust. */
+typedef enum LpMacroSource {
+    LP_MACRO_LOCAL_FILE = 0,  /* automation script file — trusted */
+    LP_MACRO_CONSOLE = 1,     /* the `/lua` console — trusted */
+    LP_MACRO_CHAT_LINE = 2,   /* own `/lua` chat-bar line — trusted */
+    LP_MACRO_UI_CALLBACK = 3, /* shell UI button / menu — trusted */
+    LP_MACRO_LSL = 4,         /* in-world object llOwnerSay — UNSAFE */
+    LP_MACRO_DBUS = 5         /* D-Bus message — UNSAFE, no transport yet */
+} LpMacroSource;
+
+/* Macro run outcome — mirrors MacroOutcome. */
+typedef enum LpMacroOutcome {
+    LP_MACRO_COMPLETED = 0,
+    LP_MACRO_STOPPED = 1,
+    LP_MACRO_FAILED = 2
+} LpMacroOutcome;
+
+/* Macro error kind — mirrors MacroError, flattened for the C ABI. */
+typedef enum LpMacroErrorKind {
+    LP_MACRO_NO_ERROR = 0,
+    LP_MACRO_PARSE_ERROR = 1,     /* line does not parse; error_line set */
+    LP_MACRO_UNKNOWN_COMMAND = 2, /* unknown command word; error_line set */
+    LP_MACRO_BUDGET_EXCEEDED = 3, /* deterministic step budget ran out */
+    LP_MACRO_DENIED = 4,          /* unsafe source / LSL off / RLVa gate */
+    LP_MACRO_ACTION_FAILED = 5    /* action threw while running */
+} LpMacroErrorKind;
+
+/* MacroSettings — mirrors core/macro/MacroEngine.kt exactly,
+ * including the viewer defaults: automation script
+ * "automation.macro", command prefix "/lua", LSL channel OFF,
+ * LSL prefix "/lua", 1000 steps per run. */
+typedef struct LpMacroSettings {
+    char automation_script_name[256]; /* default "automation.macro" */
+    char command_prefix[32];          /* default "/lua" */
+    int32_t accept_lsl_commands;      /* 1 = LSL channel on; default 0/OFF */
+    char lsl_command_prefix[32];      /* default "/lua" — the "password" */
+    int32_t max_steps_per_run;        /* default 1000; core clamps 1..100000 */
+} LpMacroSettings;
+
+/* One macro run's result — mirrors MacroRunResult. `log` is the
+ * run log (print lines + engine diagnostics); the shell shows it
+ * in the `/lua` console. `error_line` is 1-based, or 0 when the
+ * error has no line (budget / denial / action failure). */
+typedef struct LpMacroRunResult {
+    int32_t outcome;          /* LpMacroOutcome */
+    int32_t steps_used;       /* steps spent, incl. the failing one */
+    int32_t error_kind;       /* LpMacroErrorKind */
+    int32_t error_line;       /* 1-based parse line, or 0 */
+    char error_text[512];     /* human-readable; "" when no error */
+    char log[2048];           /* run log lines, '\n'-separated; "" when empty */
+} LpMacroRunResult;
+
+/*
+ * lp_macro_get_settings / lp_macro_set_settings — read / replace
+ * the macro settings (ViewerSession.macroSettings /
+ * updateMacroSettings; the shell persists them per account, the
+ * core owns the shape and the defaults). Returns 0 on success,
+ * non-zero with "base_not_linked" until the export lands.
+ * Settings live in ~/.config/linkpoint/ on the Linux shell (XDG),
+ * in the `# linkpoint-macro-settings v1` file format — never beside
+ * the binary. The shell must write the file the core serializes
+ * (see docs/U59-MACRO-PARAMETERS.md); a corrupt file fails safe
+ * in core (LSL stays OFF, max steps clamps).
+ */
+int lp_macro_get_settings(LpMacroSettings* out);
+int lp_macro_set_settings(const LpMacroSettings* settings);
+
+/*
+ * lp_macro_run_text — run macro `text` to completion from `source`
+ * (ViewerSession.runMacro / MacroEngine.executeText). Parses and
+ * executes; parse errors, budget exhaustion, denials and action
+ * failures all come back in `out` — nothing throws. The automation
+ * script file is run with LP_MACRO_LOCAL_FILE, the console with
+ * LP_MACRO_CONSOLE. Returns 0 when the run finished with a result
+ * (check out->outcome / error_kind for COMPLETED vs FAILED), and
+ * non-zero only when the base is not linked (out is then filled
+ * with the honest failure shape, see the stub). An LSL-sourced run
+ * is refused outright while the channel is OFF.
+ */
+int lp_macro_run_text(const char* text, LpMacroSource source,
+                      LpMacroRunResult* out);
+
+/*
+ * lp_macro_run_command — run one `/lua ...` line from `source`
+ * (ViewerSession.runMacroCommand). The configured command prefix
+ * is stripped when present; the rest is one command or one `on`
+ * registration. LSL lines use the LSL prefix and are refused while
+ * the channel is OFF. Same return contract as lp_macro_run_text.
+ * The Qt shell routes the chat bar's `/lua ...` lines and the
+ * console's single lines through this call.
+ */
+int lp_macro_run_command(const char* line, LpMacroSource source,
+                         LpMacroRunResult* out);
+
+/*
+ * lp_macro_callback_count — how many callbacks are currently
+ * registered (MacroEngine.registeredCallbacks size). Returns the
+ * count (>= 0), or -1 when the base is not linked. The console
+ * shows this count so the user can see what is listening.
+ */
+int lp_macro_callback_count(void);
+
+/*
+ * lp_macro_clear_callbacks — forget all registered callbacks
+ * (MacroEngine.clear; the session calls this on connect, and the
+ * shell offers it as a console "clear callbacks" action).
+ * Returns 0 on success, non-zero until the export lands. Runs are
+ * not cancelled here — the session scope owns them.
+ */
+int lp_macro_clear_callbacks(void);
+
+/*
+ * lp_macro_lsl_accepted — 1 when the LSL channel is ON
+ * (settings.acceptLslCommands), 0 when OFF (the default), -1 when
+ * the base is not linked. The shell's Preferences page shows this
+ * as an explicit opt-in checkbox, OFF by default — another
+ * resident's object must not drive the user's viewer without an
+ * explicit opt-in.
+ */
+int lp_macro_lsl_accepted(void);
+
+/*
+ * lp_macro_step_budget — the watchdog step budget per run
+ * (settings.maxStepsPerRun; default 1000, deterministic). Returns
+ * the budget (> 0), or -1 when the base is not linked. `wait`
+ * costs 1 step, not its seconds. The console shows steps used /
+ * budget from LpMacroRunResult.steps_used against this value.
+ */
+int lp_macro_step_budget(void);
+
+/*
+ * lp_macro_enforcement_state — read-only status of the RLVa
+ * enforcement gate (MacroEnforcement). Returns 0 while
+ * AllowAllMacroEnforcement is the gate — the only gate that
+ * exists today (no RLVa code exists in any tree yet, §15 R-07
+ * NOT APPLICABLE) — or 1 when a real gate has been installed
+ * base-side, or -1 when the base is not linked. There is NO
+ * setter symbol here: the gate is installed base-side via
+ * ViewerSession.setMacroEnforcement when U-42 lands it.
+ */
+int lp_macro_enforcement_state(void);
+
 #ifdef __cplusplus
 }
 #endif
