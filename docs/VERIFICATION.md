@@ -1439,3 +1439,142 @@ start, no restore needed).
 - **Disk**: 54 GB free at cycle close — BELOW the 55 GB
   floor. Nothing was downloaded this cycle; source-only
   work, /tmp harness binaries removed.
+
+# Verification record — Linkpoint Linux, mirror cycle 18 (Dec 1, 2026)
+
+Target: U-62 parcel/group voice moderation + AI noise suppression
+(design §14), CORE LANDED in linkpoint-base remote main `17c9be78`
+(tree `2df47a4c`; record commit `a2ebd045`; landing record local
+base-seed docs/WORK-QUEUE.md:2191-2246; suite 1218 → 1260, +42).
+Base surface pinned field-for-field against remote `17c9be78` via
+the GitHub API + raw reads (VoiceModeration.kt 165 lines,
+VoiceProcessingSettings.kt 96, TrustRank.kt 98, VoiceSession.kt
+verbs :316-335 + applyModeratorMute :477-488 + pending map
+:119-120/:437-457, VoiceSignaling.moderate :112-135,
+VoiceTypes.kt SelfModeratorMuted :146, ViewerSession.kt
+voiceProcessingSettingsText :2157 + moderationContext :2167-2184 +
+trustRankFor :2193-2202, Caps.kt WANTED 28 incl.
+SpatialVoiceModerationRequest) — NOT from the local base-seed
+clone (STALE at `1051e680`, dirty with U-63 i18n WIP). Control
+map: Windows session 172 voice-moderation-menu-spec.md
+(read-only), translated into Linux/Qt 6 parameters in
+docs/U62-VOICE-MODERATION-PARAMETERS.md.
+
+## 1. What landed
+
+- U-62 C ABI contract in `include/linkpoint_base.h` (appended
+  section): parcel flags `LP_PARCEL_FLAG_ALLOW_VOICE_CHAT`
+  (1<<29) / `LP_PARCEL_FLAG_USE_ESTATE_VOICE_CHAN` (1<<30),
+  `LP_GROUP_POWER_SESSION_MODERATOR` (1L<<37), cap name
+  `LP_VOICE_MODERATION_CAP_NAME`, NS levels 0..4 (VeryHigh 4
+  default), trust thresholds 7/30/180/365 + crowd 10
+  (Linkpoint-chosen, labelled so), operand enum, `LpTrustRank`,
+  `LpVoiceProcessingSettings` (1/1/4 defaults),
+  `LpVoiceModerationParcelView`, `LpVoiceModerationContext`
+  (group power as a single field for the parcel-owning group
+  only — §4.3 of the parameters doc), the pure predicate
+  `lp_voice_is_nearby_chat_moderator` + estate/parcel-owner
+  checks, the session context getter, the four verbs
+  (`lp_moderate_mute/unmute/mute_all/unmute_all` — the `_all`
+  forms take no agent id, by signature), the self-mute poll
+  getter, settings parse/serialize/get/update/apply, trust-rank
+  for/label/suggest-local-mute.
+- Deliberately NOT declared: no engine-APM symbol (U-32's
+  half), no moderation-cap symbol that invents OpenSim
+  support, no server-side trust-rank gate, no
+  `LP_EVENT_SELF_MODERATOR_MUTED` number (W12b claim decides
+  it), no participants-JSON getter (W12b), no group/ad-hoc-call
+  moderation symbol, no cross-region moderation symbol, no
+  moderator identity in the self-mute event, no mute-all state
+  readback, no ParcelProperties-request symbol, no personal-mute
+  symbol inside the moderation section.
+- `docs/U62-VOICE-MODERATION-PARAMETERS.md` (Qt 6 consumption:
+  QMenu/QListWidget, resizable window, keyboard-first
+  Tab/Enter/Esc, XDG config `~/.config/linkpoint/`, per-account
+  v1 file; control map, state machine, T1–T10 + P1–P12 + R1–R4
+  + F1–F4; corrections K-U62-1–5, gaps G1–G10, open items
+  O-U62-1–6).
+- `tools/u62_voice_moderation_harness.cpp` + stub extension +
+  CMake target (`u62_voice_moderation_harness`).
+- Base-seed untouched (U-63 in flight there; Session 2 flag).
+  No WORK-QUEUE claim. Login screen + start-location control +
+  animesh + E-1 + U-59 + E-3 + voice-gate + U-60 + eviction +
+  camera + camera-floater + light-fade + LOD-policy + LOD-UI +
+  retry-teleport + teleport-overlay contracts untouched.
+
+## 2. New harness — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude \
+    tools/u62_voice_moderation_harness.cpp \
+    tools/linkpoint_base_stub.cpp -o /tmp/u62_voice_moderation_h
+/tmp/u62_voice_moderation_h
+```
+
+Output: `u62_voice_moderation_harness: ALL CHECKS PASSED (0 failures)`,
+exit 0. Zero compile warnings. 105 `[ok]` checks, 0 `[FAIL]` lines:
+constants (7); T1a–T1j enablement matrix + 7 extras (non-WebRTC,
+NULL ctx, godlike shape, public land, group without power,
+Uuid.ZERO owner); estate/parcel-owner direct checks (8); verbs
+T2–T6 fail-closed + context/self-mute poll (7); T7 self-mute
+reference model (6 — mic cut on mute, never re-enabled on
+unmute, multiagent/other-avatar/duplicate cases); R1–R4 pending
+map (4); F1–F4 flag derivation (4); T8 + 12 threshold boundaries
++ 6 labels + header format (23); suggestLocalMute (7); P1–P12
+parse/serialize + guards (16); stateful settings calls (5).
+One compile error was fixed during the cycle (stub helper
+name mismatch `u62_is_parcel_owned` vs
+`u62_is_parcel_owned_by_agent`); the fix is a rename only,
+no rule change.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All fifteen prior harnesses re-compiled clean
+(`g++ -std=c++17 -Wall -Wextra`, zero warnings) and re-ran,
+still `base_not_linked` as expected, 0 `[FAIL]` lines
+anywhere: login + animesh (different output format, no `[ok]`
+markers — both ran and reported `base_not_linked` honestly),
+e1_light 13, e3_light 14, u60_text_mode 29, eviction 28,
+camera 73, camera_floater 36, light_fade 29, macro 22 (the 7
+"FAILED" strings are the expected MacroOutcome.FAILED enum
+values on `[ok]` lines), voice_gate 14, mesh_lod 47, lod_ui
+54, teleport 32 (the 4 "FAIL" strings are the FAILED phase
+name on `[ok]` lines), teleport_ui 63 (the 9 "FAIL" strings
+are the word FAILED in `[ok]` check names). /tmp harness
+binaries removed.
+
+## 4. Live leg (not claimed)
+
+No live moderation is claimed: OpenSim has no moderation cap
+(the base's own live leg hit the same honest limit — 13 caps,
+no moderation cap). The live U-62 leg (T1a menu shown for an
+estate manager + all four verbs returning `LP_NOT_LINKED`
+with the "not available in this region" status line; settings
+file round-trip; T8 header against live profile/friend/group
+data; self-mute poll — the mute half needs a real grid) waits
+on the base `.so` link + a live session. Local OpenSim answers
+on `http://127.0.0.1:9000/` (HTTP 404 on `/` = grid listening;
+grid was UP at cycle start, no restore needed).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (moderation menu widget + Nearby-voice
+  participant list + Settings voice-processing section): no
+  Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live U-62 leg** (see §4): waits on the `.so` link + a
+  live session vs the local OpenSim (Agni half Joe-gated).
+- **Cap-vs-POST failure distinction** (O-U62-1): the base
+  collapses both into one false; a finer distinction needs a
+  base-side error channel.
+- **Self-mute event number** (O-U62-2): decided at the W12b
+  claim; the poll getter stands in — no number invented.
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.

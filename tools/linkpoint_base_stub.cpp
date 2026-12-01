@@ -15,6 +15,7 @@
 #include "linkpoint_base.h"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 extern "C" {
@@ -1089,6 +1090,301 @@ int lp_teleport_overlay_json(char* out, size_t out_len) {
     (void)out;
     (void)out_len;
     return 1; /* base_not_linked: no snapshot exists */
+}
+
+/* ---- U-62 voice moderation + voice processing + trust rank — stub. --- */
+/* The pure parts are computed here (the predicate, the estate /
+ * parcel-owner checks, the trust-rank ladder, the settings
+ * parse/serialize) — they are pure logic transcribed from the
+ * base's Kotlin, in the same way the mesh-LOD resolver, the
+ * light-fade visibility and the camera presets are computed by
+ * the stub. Every stateful call fails honestly as
+ * LP_NOT_LINKED: no session exists, no cap was ever granted,
+ * no POST was ever sent. The stub never touches the network
+ * and never opens an audio device.
+ *
+ * The parse below is the base's VoiceProcessingSettings.parse
+ * in C: blank lines, `#` comments and unknown keys ignored;
+ * a missing or unparseable value fails safe to its default;
+ * a noise level outside 0..4 clamps into range. A bad file
+ * can never silently disable processing — the stub proves
+ * the shape, the real .so proves the values.
+ *
+ * Uuid.ZERO is the all-zero UUID string; a parcel with no
+ * owner (public land) is false for everyone but gods. */
+
+static int u62_uuid_eq(const char* a, const char* b) {
+    if (a == nullptr || b == nullptr) return 0;
+    return std::strcmp(a, b) == 0;
+}
+
+static int32_t u62_can_manage_estate(const LpVoiceModerationContext* ctx) {
+    if (ctx->is_godlike) return 1;
+    if (ctx->is_estate_manager) return 1;
+    if (ctx->region_owner_present &&
+        u62_uuid_eq(ctx->region_owner_id, ctx->local_agent_id)) return 1;
+    return 0;
+}
+
+static int32_t u62_is_parcel_owned_by_agent(
+        const LpVoiceModerationParcelView* parcel,
+        const LpVoiceModerationContext* ctx) {
+    if (ctx->is_godlike) return 1;
+    if (!parcel->owner_present) return 0; /* public land */
+    if (u62_uuid_eq(parcel->owner_id, ctx->local_agent_id)) return 1;
+    if (u62_uuid_eq(parcel->owner_id,
+                    "00000000-0000-0000-0000-000000000000")) return 0;
+    /* For group-owned parcels the owner id IS the group id; the
+     * shell fills group_session_moderator_power from its own
+     * group list for that group (0 when the parcel is not
+     * group-owned — a person UUID is never a group id, so
+     * hasGroupPower is false there by construction). */
+    if (!parcel->is_group_owned) return 0;
+    return ctx->group_session_moderator_power ? 1 : 0;
+}
+
+int32_t lp_voice_can_manage_estate(const LpVoiceModerationContext* ctx) {
+    if (ctx == nullptr) return -1;
+    return u62_can_manage_estate(ctx);
+}
+
+int32_t lp_voice_is_parcel_owned_by_agent(
+        const LpVoiceModerationParcelView* parcel,
+        const LpVoiceModerationContext* ctx) {
+    if (parcel == nullptr || ctx == nullptr) return -1;
+    return u62_is_parcel_owned_by_agent(parcel, ctx);
+}
+
+int32_t lp_voice_is_nearby_chat_moderator(
+        const LpVoiceModerationContext* ctx) {
+    if (ctx == nullptr) return -1;
+    if (!ctx->region_webrtc_enabled) return 0;
+    if (!ctx->is_spatial_channel) return 0;
+    if (!ctx->voice_connected) return 0;
+    if (!ctx->parcel_present) return u62_can_manage_estate(ctx);
+    if (!ctx->parcel.allows_voice) return 0;
+    if (ctx->parcel.voice_restricted)
+        return u62_is_parcel_owned_by_agent(&ctx->parcel, ctx);
+    return u62_can_manage_estate(ctx);
+}
+
+LpStatus lp_voice_moderation_context(LpVoiceModerationContext* out) {
+    (void)out;
+    return LP_NOT_LINKED; /* no session: no local id yet */
+}
+
+LpStatus lp_moderate_mute(const char* agent_id) {
+    (void)agent_id;
+    return LP_NOT_LINKED; /* no cap granted: fail-closed, no POST */
+}
+
+LpStatus lp_moderate_unmute(const char* agent_id) {
+    (void)agent_id;
+    return LP_NOT_LINKED; /* no cap granted: fail-closed, no POST */
+}
+
+LpStatus lp_moderate_mute_all(void) {
+    return LP_NOT_LINKED; /* no cap granted: fail-closed, no POST */
+}
+
+LpStatus lp_moderate_unmute_all(void) {
+    return LP_NOT_LINKED; /* no cap granted: fail-closed, no POST */
+}
+
+LpStatus lp_voice_self_moderator_muted(int32_t* out_muted) {
+    (void)out_muted;
+    return LP_NOT_LINKED; /* no session to poll */
+}
+
+/* --- Voice-processing settings: pure parse / serialize. --- */
+
+static void u62_trim(char* s) {
+    /* In-place trim of leading + trailing ASCII whitespace. */
+    size_t len = std::strlen(s);
+    size_t start = 0;
+    while (start < len && (s[start] == ' ' || s[start] == '\t' ||
+                           s[start] == '\r' || s[start] == '\n')) start++;
+    while (len > start && (s[len - 1] == ' ' || s[len - 1] == '\t' ||
+                           s[len - 1] == '\r' || s[len - 1] == '\n')) len--;
+    if (start > 0) std::memmove(s, s + start, len - start);
+    s[len - start] = '\0';
+}
+
+/* "true"/"1" -> 1, "false"/"0" -> 0, anything else -> -1 (keep default). */
+static int u62_parse_bool(const char* value) {
+    if (std::strcmp(value, "true") == 0 || std::strcmp(value, "1") == 0) return 1;
+    if (std::strcmp(value, "false") == 0 || std::strcmp(value, "0") == 0) return 0;
+    return -1;
+}
+
+LpStatus lp_voice_processing_parse(const char* text,
+                                   LpVoiceProcessingSettings* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* Defaults first: a missing or unparseable value fails safe. */
+    out->echo_cancellation = 1;
+    out->automatic_gain_control = 1;
+    out->noise_suppression_level = LP_VOICE_NS_VERY_HIGH;
+    if (text == nullptr) return LP_OK;
+    /* Walk lines without mutating the caller's text. */
+    const char* p = text;
+    while (*p != '\0') {
+        const char* nl = std::strchr(p, '\n');
+        size_t linelen = (nl != nullptr)
+            ? static_cast<size_t>(nl - p) : std::strlen(p);
+        char line[256];
+        if (linelen >= sizeof(line)) linelen = sizeof(line) - 1;
+        std::memcpy(line, p, linelen);
+        line[linelen] = '\0';
+        p = (nl != nullptr) ? nl + 1 : p + linelen;
+        u62_trim(line);
+        if (line[0] == '\0' || line[0] == '#') continue;
+        char* eq = std::strchr(line, '=');
+        if (eq == nullptr) continue;
+        *eq = '\0';
+        char* key = line;
+        char* value = eq + 1;
+        u62_trim(key);
+        u62_trim(value);
+        if (std::strcmp(key, "echo_cancellation") == 0) {
+            int b = u62_parse_bool(value);
+            if (b >= 0) out->echo_cancellation = b;
+        } else if (std::strcmp(key, "automatic_gain_control") == 0) {
+            int b = u62_parse_bool(value);
+            if (b >= 0) out->automatic_gain_control = b;
+        } else if (std::strcmp(key, "noise_suppression_level") == 0) {
+            /* Strict integer: optional sign + digits only, else keep default. */
+            const char* v = value;
+            int neg = 0;
+            if (*v == '-' || *v == '+') { neg = (*v == '-'); v++; }
+            long n = 0;
+            int digits = 0;
+            int bad = 0;
+            while (*v != '\0') {
+                if (*v < '0' || *v > '9') { bad = 1; break; }
+                n = n * 10 + (*v - '0');
+                digits++;
+                v++;
+            }
+            if (!bad && digits > 0) {
+                if (neg) n = -n;
+                if (n < LP_VOICE_NS_NONE) n = LP_VOICE_NS_NONE;
+                if (n > LP_VOICE_NS_VERY_HIGH) n = LP_VOICE_NS_VERY_HIGH;
+                out->noise_suppression_level = static_cast<int32_t>(n);
+            }
+        }
+        /* Unknown keys are ignored. */
+    }
+    return LP_OK;
+}
+
+LpStatus lp_voice_processing_serialize(
+        const LpVoiceProcessingSettings* settings,
+        char* out, size_t out_len) {
+    if (settings == nullptr || out == nullptr || out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (settings->noise_suppression_level < LP_VOICE_NS_NONE ||
+        settings->noise_suppression_level > LP_VOICE_NS_VERY_HIGH) {
+        return LP_INVALID_ARGUMENT;
+    }
+    int needed = std::snprintf(
+        out, out_len,
+        "# linkpoint-voice-processing-settings v1\n"
+        "echo_cancellation=%s\n"
+        "automatic_gain_control=%s\n"
+        "noise_suppression_level=%d\n",
+        settings->echo_cancellation ? "true" : "false",
+        settings->automatic_gain_control ? "true" : "false",
+        static_cast<int>(settings->noise_suppression_level));
+    if (needed < 0 || static_cast<size_t>(needed) >= out_len) {
+        return LP_INVALID_ARGUMENT; /* buffer too small */
+    }
+    return LP_OK;
+}
+
+LpStatus lp_voice_processing_get_settings(
+        LpVoiceProcessingSettings* out) {
+    /* No base linked: report the viewer defaults the shell would
+     * have received, but return failure so no caller mistakes the
+     * stub for the real core. */
+    if (out != nullptr) {
+        out->echo_cancellation = 1;
+        out->automatic_gain_control = 1;
+        out->noise_suppression_level = LP_VOICE_NS_VERY_HIGH;
+    }
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_voice_processing_update_settings(
+        const LpVoiceProcessingSettings* settings) {
+    if (settings == nullptr ||
+        settings->noise_suppression_level < LP_VOICE_NS_NONE ||
+        settings->noise_suppression_level > LP_VOICE_NS_VERY_HIGH) {
+        return LP_INVALID_ARGUMENT; /* validated at the boundary first */
+    }
+    return LP_NOT_LINKED; /* no session to update */
+}
+
+LpStatus lp_voice_processing_apply(
+        const LpVoiceProcessingSettings* settings) {
+    (void)settings;
+    return LP_NOT_LINKED; /* no engine: the APM is U-32's half */
+}
+
+LpTrustRank lp_voice_trust_rank_for(int64_t age_days,
+                                    int32_t is_friend,
+                                    int32_t shared_group_count,
+                                    int32_t locally_blocked_or_muted) {
+    if (locally_blocked_or_muted) return LP_TRUST_NUISANCE;
+    LpTrustRank base;
+    if (age_days < 0) {
+        base = LP_TRUST_VISITOR; /* unknown age never promotes */
+    } else if (age_days < LP_TRUST_NEW_USER_DAYS) {
+        base = LP_TRUST_VISITOR;
+    } else if (age_days < LP_TRUST_USER_DAYS) {
+        base = LP_TRUST_NEW_USER;
+    } else if (age_days < LP_TRUST_KNOWN_USER_DAYS) {
+        base = LP_TRUST_USER;
+    } else if (age_days < LP_TRUST_TRUSTED_USER_DAYS) {
+        base = LP_TRUST_KNOWN_USER;
+    } else if (is_friend || shared_group_count > 0) {
+        base = LP_TRUST_TRUSTED_USER;
+    } else {
+        base = LP_TRUST_KNOWN_USER;
+    }
+    if (!is_friend) return base;
+    /* A friend is at least a User, whatever their age. */
+    if (base == LP_TRUST_VISITOR || base == LP_TRUST_NEW_USER) {
+        return LP_TRUST_USER;
+    }
+    return base;
+}
+
+LpStatus lp_voice_trust_rank_label(LpTrustRank rank,
+                                   char* out, size_t out_len) {
+    const char* label = nullptr;
+    switch (rank) {
+        case LP_TRUST_VISITOR: label = "Visitor"; break;
+        case LP_TRUST_NEW_USER: label = "New User"; break;
+        case LP_TRUST_USER: label = "User"; break;
+        case LP_TRUST_KNOWN_USER: label = "Known User"; break;
+        case LP_TRUST_TRUSTED_USER: label = "Trusted User"; break;
+        case LP_TRUST_NUISANCE: label = "Nuisance"; break;
+        default: return LP_INVALID_ARGUMENT;
+    }
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    if (std::strlen(label) + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::strcpy(out, label);
+    return LP_OK;
+}
+
+int32_t lp_voice_suggest_local_mute(LpTrustRank rank,
+                                    int32_t participant_count) {
+    if (rank < LP_TRUST_VISITOR || rank > LP_TRUST_NUISANCE) return -1;
+    if (rank == LP_TRUST_NUISANCE) return 1;
+    if (rank == LP_TRUST_VISITOR &&
+        participant_count >= LP_TRUST_CROWD_THRESHOLD) return 1;
+    return 0;
 }
 
 } // extern "C"

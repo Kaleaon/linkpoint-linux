@@ -244,3 +244,25 @@ add_executable(teleport_ui_harness
     tools/teleport_ui_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(teleport_ui_harness PRIVATE include)
+
+# U-62 voice moderation + AI noise suppression harness (no Qt) --------
+# Proves the C ABI U-62 surface (design §14, base remote main
+# 17c9be78; control map translated from the Windows session-172
+# moderation-menu spec) compiles, links and runs against the
+# stub. Same standing as the other harnesses: a LINK CHECK ONLY.
+# The pure parts (the isNearbyChatModerator predicate, the estate /
+# parcel-owner checks, the trust-rank ladder, the settings
+# parse/serialize) are computed by the stub and their vectors
+# (T1a-T1j, T8 + boundaries, P1-P12) are checked; every stateful
+# call (moderation context, the four verbs, the self-mute poll,
+# the settings getters/setters/apply) fails honestly as
+# LP_NOT_LINKED. No engine-APM symbol, no moderation-cap symbol
+# that invents OpenSim support, no server-side trust-rank gate
+# are probed (none exist in this contract, deliberately).
+# The Qt 6 moderation menu + Settings voice-processing section
+# and the live session legs are follow-up, specified in
+# docs/U62-VOICE-MODERATION-PARAMETERS.md, not probed here.
+add_executable(u62_voice_moderation_harness
+    tools/u62_voice_moderation_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(u62_voice_moderation_harness PRIVATE include)

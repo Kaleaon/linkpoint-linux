@@ -3239,6 +3239,476 @@ int lp_teleport_overlay_json(char* out, size_t out_len);
  * yet — never fake it.
  */
 
+/* ---- U-62 parcel/group voice moderation + AI noise suppression ----- */
+/*
+ * Contract for the base's U-62 surface, landed in linkpoint-base
+ * main 17c9be78 (Dec 1, 2026; record commit a2ebd045; landing
+ * record docs/WORK-QUEUE.md:2191-2246; suite 1218 -> 1260, +42:
+ * VoiceModerationTest 20 + VoiceProcessingSettingsTest 5 +
+ * TrustRankTest 6 + VoiceSignalingTest 4 + VoiceSessionTest 7;
+ * konanc linux_x64 clean on the final tree, 136 sources; live
+ * leg LIVE-LEG-OK vs the local OpenSim). Source of truth
+ * (read-only, do not modify base-seed — U-63 is in flight
+ * there and the local clone is STALE at 1051e680, dirty with
+ * U-63 i18n WIP): the remote files at 17c9be78, read via the
+ * GitHub API + raw reads this cycle:
+ *   core/voice/VoiceModeration.kt — the flag/power constants,
+ *     ParcelView, Context, isNearbyChatModerator verbatim from
+ *     llnearbyvoicemoderation.cpp:197-224 @ cf586871
+ *   core/voice/VoiceProcessingSettings.kt — the three-setting
+ *     model + `# linkpoint-voice-processing-settings v1`
+ *     tolerant format + VoiceEngine.applyVoiceProcessing
+ *     default no-op
+ *   core/voice/TrustRank.kt — VRChat's ladder as a client-side
+ *     display badge + local defaults; thresholds Linkpoint-
+ *     chosen, labelled so
+ *   core/voice/VoiceSession.kt — moderateMute / moderateUnmute
+ *     / moderateMuteAll / moderateUnmuteAll (:316-325),
+ *     moderate() fail-closed without the cap (:327-334),
+ *     applyModeratorMute (:477-488), the "m"-before-join
+ *     pending map (:119-120, :437-457)
+ *   core/voice/VoiceSignaling.kt — moderate() POST
+ *     {operand, agent_id?} (:112-135)
+ *   core/voice/VoiceTypes.kt — VoiceEvent.SelfModeratorMuted
+ *     (:146)
+ *   core/ViewerSession.kt — voiceProcessingSettingsText()
+ *     (:2157), moderationContext() (:2167-2184), trustRankFor()
+ *     (:2193-2202)
+ *   core/net/Caps.kt — WANTED 27 -> 28, SpatialVoiceModeration-
+ *     Request included (:30)
+ *
+ * The rule (VoiceModeration.isNearbyChatModerator, the viewer's
+ * predicate in core terms, llnearbyvoicemoderation.cpp:197-224):
+ *   1. Region is WebRTC (SimulatorFeatures answered WebRTC).
+ *      A Vivox region never shows the menu — the cap path
+ *      does not exist there.
+ *   2. Spatial channel (session id null — not a group /
+ *      ad-hoc call; the viewer has NO moderator path for
+ *      group calls, zero `Moderator` hits in llvoicechannel.h).
+ *   3. Voice connected (the session must be CONNECTED, not
+ *      merely joined).
+ *   4. Parcel allows voice (PF_ALLOW_VOICE_CHAT 1<<29).
+ *      With no parcel known yet the viewer falls through
+ *      to the estate branch (isVoiceRestricted is false
+ *      without a parcel) — this does the same.
+ *   5a. Restricted parcel (PF_USE_ESTATE_VOICE_CHAN 1<<30
+ *      clear — the parcel has its own voice channel) ->
+ *      the parcel owner (isParcelOwnedByAgent,
+ *      llviewerparcelmgr.cpp:2638-2669): godlike, then the
+ *      parcel owner, then — for group-owned parcels, where
+ *      the owner id IS the group id — the GP_SESSION_MODERATOR
+ *      (1<<37) power in that group. Public land (no owner)
+ *      is false for everyone but gods.
+ *   5b. Unrestricted parcel -> the estate (canManageEstate,
+ *      llviewerregion.cpp:942-947): godlike, estate manager
+ *      (RegionHandshake IsEstateManager), or region owner
+ *      (RegionHandshake SimOwner).
+ * Godlike is always false in this core (O62.1 — the login
+ * response carries no god level here); the predicate keeps
+ * the shape and the session passes false.
+ *
+ * The wire (two paths, never conflated):
+ *   (a) Moderation ACTIONS go over the SpatialVoiceModeration-
+ *       Request capability: POST LLSD {operand: "mute" |
+ *       "unmute" | "mute_all" | "unmute_all", agent_id?}
+ *       — the `_all` forms omit agent_id; fire-and-forget,
+ *       the viewer only logs success/failure. The cap URL
+ *       comes from the TARGET avatar's region for individual
+ *       mutes, from the moderator's own region for `_all`.
+ *       moderate() returns false both when the local user
+ *       is not a moderator AND when the region never granted
+ *       the cap (fail-closed, no throw, no POST) — a probe
+ *       cannot distinguish the two, so the shell must NEVER
+ *       probe a verb for enablement; enablement reads the
+ *       context only (Windows spec D-VMM-6: fresh at every
+ *       menu open, never cached).
+ *   (b) The SLData "m" / "ug" data-channel frames are the
+ *       LOCAL user's personal mute/gain and the server's
+ *       echo of moderator action. The result of a verb
+ *       arrives back over SLData as "m" frames, folded into
+ *       the participants map by applyModeratorMute. The
+ *       "m"-before-join race is held in a pending map and
+ *       applied on join — no phantom participant.
+ *
+ * The muted-self side: when a moderator mutes the LOCAL user
+ * the core emits VoiceEvent.SelfModeratorMuted(muted) + cuts
+ * the microphone on mute (setMutedInfo + setUserPTTState(false)).
+ * The unmute half NEVER re-enables the microphone: the user
+ * presses push-to-talk again, exactly as the viewer behaves.
+ * The event fires on change only. The multiagent case never
+ * cuts the mic (spatial-channel + local-user only).
+ *
+ * Voice processing (the "AI noise suppression" half): the
+ * three-setting model only — echo cancellation / AGC / noise
+ * suppression 0..4, viewer APM defaults (1/1/4 = VeryHigh,
+ * llwebrtc.cpp:579-612). VoiceEngine.applyVoiceProcessing is
+ * a default no-op; the settings are applied at join and on
+ * update. The APM itself is the engine's (U-32's half) —
+ * never faked here: no WebRTC AudioProcessing::Config
+ * symbol, no Windows Voice Clarity toggle, no Apple
+ * VoiceProcessingIO symbol exists in this contract.
+ *
+ * Trust ranks (the games extension): VRChat's ladder as a
+ * client-side display badge + local defaults from account
+ * age / friends / shared groups / locally muted. The
+ * thresholds are Linkpoint-chosen heuristics, labelled so —
+ * VRChat's inner workings are intentionally hidden, so no
+ * threshold here is VRChat's. The rank gates nothing
+ * server-side and confers no moderation power; the menu
+ * header shows it display-only and no menu item is ever
+ * gated or labelled by it. suggestLocalMute feeds the LOCAL
+ * mute default (Nuisance always; a brand-new stranger only
+ * in a crowded parcel, >= 10 participants) — it is not a
+ * moderator action and appears nowhere in the menu.
+ *
+ * Deliberately NOT declared:
+ *   - No engine-APM symbol (U-32's half): no WebRTC
+ *     AudioProcessing::Config, no Windows Voice Clarity
+ *     toggle, no Apple VoiceProcessingIO symbol. The
+ *     settings travel to the engine; the DSP lives there.
+ *   - No moderation-cap symbol that invents OpenSim
+ *     support: no cap-URL getter — the cap comes from the
+ *     session's own caps map, and OpenSim grants none
+ *     (the honest limit: verbs return LP_NOT_LINKED there).
+ *   - No server-side trust-rank gate: the rank is a
+ *     display badge; no symbol gates any action on it.
+ *   - No LP_EVENT_SELF_MODERATOR_MUTED number: the event
+ *     number is decided at the W12b claim (Windows spec
+ *     D-B8.12.5). The poll getter below stands in until
+ *     then — never invent a number.
+ *   - No participants-JSON getter (W12b owns
+ *     lp_voice_participants_json), no group/ad-hoc-call
+ *     moderation symbol (none exists in the viewer), no
+ *     cross-region moderation symbol (the C6 gap stays
+ *     O-B8.12-4), no moderator identity in the self-mute
+ *     event (O-B8.12-7 — the core event carries only the
+ *     bool), no mute-all state readback (O-B8.12-3 — the
+ *     server-side sticky state has no readback, so both
+ *     all-items are always offered), no ParcelProperties-
+ *     request symbol (base follow-up O-VMM-4 — the base
+ *     never requests parcel properties; a parcel owner
+ *     may never see the menu on grids that do not
+ *     volunteer parcel events, and that is the honest
+ *     limit, not a shell workaround).
+ *   - No personal-mute symbol inside this section:
+ *     personal mute (SLData "m" frame, local only) and
+ *     moderator mute (cap POST, server-side, affects
+ *     everyone) are the two wire paths U-62 exists to
+ *     keep apart. Personal mute keeps its own affordance
+ *     (the row's speaker control, W12b), never a submenu
+ *     item.
+ *
+ * STATUS (Dec 1, 2026): same as every surface before it —
+ * the base does NOT yet export these symbols. These
+ * declarations are the TARGET CONTRACT the base-side export
+ * must satisfy.
+ */
+
+/* Parcel flags — indra/llinventory/llparcelflags.h @ cf586871. */
+#define LP_PARCEL_FLAG_ALLOW_VOICE_CHAT (1 << 29)
+#define LP_PARCEL_FLAG_USE_ESTATE_VOICE_CHAN (1 << 30)
+
+/* Group powers — indra/newview/roles_constants.h:146 @ cf586871.
+ * "Can mute people's session" (the 2008 'Moderate Group Chat'
+ * ability); in GP_DEFAULT_OFFICER. */
+#define LP_GROUP_POWER_SESSION_MODERATOR (1L << 37)
+
+/* The moderation capability name (Caps.WANTED, 28 caps). */
+#define LP_VOICE_MODERATION_CAP_NAME "SpatialVoiceModerationRequest"
+
+/* Noise suppression levels — viewer VoiceNoiseSuppressionLevel,
+ * llwebrtc.cpp:579-612 @ cf586871: None 0 / Low 1 / Moderate 2 /
+ * High 3 / VeryHigh 4 (default). */
+#define LP_VOICE_NS_NONE 0
+#define LP_VOICE_NS_LOW 1
+#define LP_VOICE_NS_MODERATE 2
+#define LP_VOICE_NS_HIGH 3
+#define LP_VOICE_NS_VERY_HIGH 4
+
+/* Trust-rank thresholds — LINKPOINT-CHOSEN heuristics
+ * (TrustRank.kt), labelled so; NOT VRChat's. */
+#define LP_TRUST_NEW_USER_DAYS 7L
+#define LP_TRUST_USER_DAYS 30L
+#define LP_TRUST_KNOWN_USER_DAYS 180L
+#define LP_TRUST_TRUSTED_USER_DAYS 365L
+#define LP_TRUST_CROWD_THRESHOLD 10
+
+/* The four moderation operands, exactly as the viewer POSTs
+ * them (VoiceModeration.Operand.wire). */
+typedef enum LpVoiceModerationOperand {
+    LP_MODERATE_MUTE = 0,        /* "mute" + agent_id */
+    LP_MODERATE_UNMUTE = 1,      /* "unmute" + agent_id */
+    LP_MODERATE_MUTE_ALL = 2,    /* "mute_all", NO agent_id */
+    LP_MODERATE_UNMUTE_ALL = 3   /* "unmute_all", NO agent_id */
+} LpVoiceModerationOperand;
+
+/* TrustRank — mirrors core/voice/TrustRank.kt exactly. The
+ * label strings are the nameplate badge text. */
+typedef enum LpTrustRank {
+    LP_TRUST_VISITOR = 0,
+    LP_TRUST_NEW_USER = 1,
+    LP_TRUST_USER = 2,
+    LP_TRUST_KNOWN_USER = 3,
+    LP_TRUST_TRUSTED_USER = 4,
+    LP_TRUST_NUISANCE = 5
+} LpTrustRank;
+
+/* LpVoiceProcessingSettings — mirrors
+ * core/voice/VoiceProcessingSettings.kt exactly. Defaults are
+ * the viewer APM defaults: echo cancellation on, AGC on,
+ * noise suppression VeryHigh (4). */
+typedef struct LpVoiceProcessingSettings {
+    int32_t echo_cancellation;        /* viewer VoiceEchoCancellation, default 1 */
+    int32_t automatic_gain_control;   /* viewer VoiceAutomaticGainControl, default 1 */
+    int32_t noise_suppression_level;  /* 0..4, default LP_VOICE_NS_VERY_HIGH */
+} LpVoiceProcessingSettings;
+
+/* LpVoiceModerationParcelView — mirrors
+ * VoiceModeration.ParcelView. Null when the parcel's flags
+ * were never received: the shell passes parcel_present == 0
+ * and the predicate falls through to the estate branch (the
+ * viewer's own fall-through). owner_id / group_id are UUID
+ * strings ("xxxxxxxx-xxxx-..."), empty when absent; the
+ * group id is the parcel-owning group when is_group_owned.
+ * voice_restricted is `!flags.has(PF_USE_ESTATE_VOICE_CHAN)`
+ * — the parcel has its own voice channel; allows_voice is
+ * `flags.has(PF_ALLOW_VOICE_CHAT)`. */
+typedef struct LpVoiceModerationParcelView {
+    int32_t local_id;
+    char owner_id[37];
+    int32_t owner_present;
+    char group_id[37];
+    int32_t group_present;
+    int32_t is_group_owned;
+    int32_t voice_restricted;
+    int32_t allows_voice;
+} LpVoiceModerationParcelView;
+
+/* LpVoiceModerationContext — mirrors VoiceModeration.Context.
+ * Everything isNearbyChatModerator reads, as values the
+ * session supplies (ViewerSession.moderationContext()).
+ * group_session_moderator_power is 1 when the local user
+ * holds GP_SESSION_MODERATOR in the parcel-owning group
+ * (the session reads it from its own group list) — the
+ * ONLY group power the predicate queries, because
+ * isParcelOwnedByAgent queries only the owner group.
+ * region_owner_id is the RegionHandshake SimOwner, empty
+ * when absent; is_godlike is always 0 in this core (O62.1)
+ * and is carried only so the predicate keeps the viewer's
+ * shape. */
+typedef struct LpVoiceModerationContext {
+    int32_t region_webrtc_enabled;
+    int32_t is_spatial_channel;
+    int32_t voice_connected;
+    int32_t parcel_present;
+    LpVoiceModerationParcelView parcel;
+    int32_t is_godlike;
+    int32_t is_estate_manager;
+    char region_owner_id[37];
+    int32_t region_owner_present;
+    char local_agent_id[37];
+    int32_t group_session_moderator_power;
+} LpVoiceModerationContext;
+
+/*
+ * lp_voice_is_nearby_chat_moderator — the predicate, whole
+ * (VoiceModeration.isNearbyChatModerator,
+ * llnearbyvoicemoderation.cpp:197-224). Pure: the stub
+ * computes it. Returns 1 when the local user may moderate
+ * nearby (spatial) voice right now, 0 otherwise, -1 for a
+ * NULL context. Gate order is the core's: WebRTC region,
+ * spatial channel, voice connected, parcel allows voice
+ * (null parcel falls through to the estate branch), then
+ * restricted parcel -> parcel owner, else estate.
+ * The shell calls this fresh at every menu open (D-VMM-6)
+ * — never cached at login, never cached per session.
+ */
+int32_t lp_voice_is_nearby_chat_moderator(
+    const LpVoiceModerationContext* ctx);
+
+/*
+ * lp_voice_can_manage_estate — canManageEstate
+ * (llviewerregion.cpp:942-947): godlike, estate manager, or
+ * the region owner. Pure: the stub computes it. Returns 1/0,
+ * -1 for a NULL context.
+ */
+int32_t lp_voice_can_manage_estate(const LpVoiceModerationContext* ctx);
+
+/*
+ * lp_voice_is_parcel_owned_by_agent — isParcelOwnedByAgent
+ * (llviewerparcelmgr.cpp:2638-2669): godlike, then the parcel
+ * owner, then — for group-owned parcels, where the owner id
+ * IS the group id — the GP_SESSION_MODERATOR power in that
+ * group. Public land (no owner) is false for everyone but
+ * gods. Pure: the stub computes it. Returns 1/0, -1 for a
+ * NULL parcel or context. NOTE: for a group-owned parcel the
+ * owner id is the group id, so the check reads
+ * ctx->group_session_moderator_power against parcel->owner_id;
+ * the shell must fill that field from its own group list for
+ * the parcel-owning group.
+ */
+int32_t lp_voice_is_parcel_owned_by_agent(
+    const LpVoiceModerationParcelView* parcel,
+    const LpVoiceModerationContext* ctx);
+
+/*
+ * lp_voice_moderation_context — builds the moderation
+ * eligibility context from the session's live state
+ * (ViewerSession.moderationContext()), or LP_NOT_LINKED
+ * when there is no session (no local id yet — the shell
+ * treats that as "not a moderator": no menu, no error).
+ * isSpatialChannel is tracked at join, never hardcoded.
+ * Returns LP_OK on success.
+ */
+LpStatus lp_voice_moderation_context(LpVoiceModerationContext* out);
+
+/*
+ * The four moderation verbs — VoiceSession.moderateMute /
+ * moderateUnmute / moderateMuteAll / moderateUnmuteAll.
+ * Fire-and-forget: the POST carries no result; the effect
+ * arrives back over SLData as "m" frames. agent_id is the
+ * target avatar's UUID string; the `_all` forms take no id
+ * (their POST omits agent_id — the signature enforces it).
+ * Returns LP_OK when the POST was sent, LP_NOT_LINKED when
+ * the region never granted the cap (fail-closed, no POST —
+ * the honest case on OpenSim) or there is no session.
+ * The base collapses "cap not granted" and "POST failed"
+ * into the same false, so this contract does too: the
+ * shell reports LP_NOT_LINKED as "Voice moderation is not
+ * available in this region." and never invents a finer
+ * distinction (open item O-U62-1 in the parameters doc).
+ */
+LpStatus lp_moderate_mute(const char* agent_id);
+LpStatus lp_moderate_unmute(const char* agent_id);
+LpStatus lp_moderate_mute_all(void);
+LpStatus lp_moderate_unmute_all(void);
+
+/*
+ * lp_voice_self_moderator_muted — the last emitted
+ * VoiceEvent.SelfModeratorMuted value, polled (the event
+ * number itself is decided at the W12b claim — no number
+ * is invented here). Writes 1 when a moderator muted the
+ * local user, 0 when unmuted (or never muted). Returns
+ * LP_OK on success, LP_NOT_LINKED when there is no
+ * session to poll. The shell maps the value onto the
+ * viewer's NearbyVoiceMutedByModerator notification + the
+ * PTT cut display, and NEVER re-enables the microphone
+ * on the unmute half — the user presses push-to-talk
+ * again. The multiagent case never cuts the mic.
+ */
+LpStatus lp_voice_self_moderator_muted(int32_t* out_muted);
+
+/*
+ * lp_voice_processing_parse — parses the per-account file
+ * format (`# linkpoint-voice-processing-settings v1`,
+ * VoiceProcessingSettings.parse). Pure: the stub computes
+ * it. Tolerant by design: blank lines, `#` comments and
+ * unknown keys are ignored; a missing or unparseable value
+ * fails safe to its default, and a noise level outside
+ * 0..4 clamps into range — a bad file can never silently
+ * disable processing. Returns LP_OK and always fills
+ * `out` (defaults when the text is NULL/empty); returns
+ * LP_INVALID_ARGUMENT only for a NULL `out`.
+ */
+LpStatus lp_voice_processing_parse(const char* text,
+                                   LpVoiceProcessingSettings* out);
+
+/*
+ * lp_voice_processing_serialize — serializes the settings
+ * to the per-account file format
+ * (VoiceProcessingSettings.serialize). Pure: the stub
+ * computes it. Exact bytes: the `# linkpoint-voice-
+ * processing-settings v1` header line, then
+ * echo_cancellation=<true|false>,
+ * automatic_gain_control=<true|false>,
+ * noise_suppression_level=<0..4>, one per line. Returns
+ * LP_OK, LP_INVALID_ARGUMENT for a NULL settings/out, a
+ * noise level outside 0..4, or an `out` buffer too small
+ * for the text.
+ */
+LpStatus lp_voice_processing_serialize(
+    const LpVoiceProcessingSettings* settings,
+    char* out, size_t out_len);
+
+/*
+ * lp_voice_processing_get_settings — the session's current
+ * voice-processing settings (ViewerSession.
+ * voiceProcessingSettings StateFlow). Returns LP_OK on
+ * success, LP_NOT_LINKED when there is no session.
+ */
+LpStatus lp_voice_processing_get_settings(
+    LpVoiceProcessingSettings* out);
+
+/*
+ * lp_voice_processing_update_settings — hands new settings
+ * to the session mid-session (ViewerSession.
+ * updateVoiceProcessingSettings + VoiceSession.
+ * applyVoiceProcessing, best-effort); the engine applies
+ * them where its platform allows, and the session
+ * serializes them to the per-account file. Returns LP_OK
+ * on success, LP_INVALID_ARGUMENT for a NULL settings or
+ * a noise level outside 0..4 (validated at the boundary
+ * first, even against the stub), LP_NOT_LINKED when there
+ * is no session. The APM itself is the engine's (U-32's
+ * half): this call hands the settings over, it does not
+ * run DSP.
+ */
+LpStatus lp_voice_processing_update_settings(
+    const LpVoiceProcessingSettings* settings);
+
+/*
+ * lp_voice_processing_apply — hands settings to the voice
+ * engine mid-session (VoiceSession.applyVoiceProcessing ->
+ * VoiceEngine.applyVoiceProcessing, a default no-op until
+ * the U-32 engine half lands). Returns LP_OK when the
+ * engine accepted them, LP_NOT_LINKED when there is no
+ * session/engine. Best-effort by design: the engine never
+ * throws across this boundary.
+ */
+LpStatus lp_voice_processing_apply(
+    const LpVoiceProcessingSettings* settings);
+
+/*
+ * lp_voice_trust_rank_for — the rank for one avatar, from
+ * client-side inputs only (TrustRank.forAvatar). Pure: the
+ * stub computes it. age_days is -1 when the account age is
+ * unknown (no profile fetched yet) — unknown age never
+ * promotes above Visitor on its own. A friend is at least
+ * a User, whatever their age; Trusted User needs a year of
+ * age AND a friend or a shared group. Locally blocked or
+ * muted (our own mute list) is always Nuisance. The rank
+ * is a display badge plus local defaults — never
+ * moderation power.
+ */
+LpTrustRank lp_voice_trust_rank_for(int64_t age_days,
+                                    int32_t is_friend,
+                                    int32_t shared_group_count,
+                                    int32_t locally_blocked_or_muted);
+
+/*
+ * lp_voice_trust_rank_label — the nameplate badge text for
+ * a rank ("Visitor" / "New User" / "User" / "Known User" /
+ * "Trusted User" / "Nuisance"). Pure: the stub computes it.
+ * Returns LP_OK, LP_INVALID_ARGUMENT for an out-of-range
+ * rank or a NULL/zero-length `out`.
+ */
+LpStatus lp_voice_trust_rank_label(LpTrustRank rank,
+                                   char* out, size_t out_len);
+
+/*
+ * lp_voice_suggest_local_mute — whether the local client
+ * should mute this participant by default (TrustRank.
+ * suggestLocalMute): always for Nuisance; for a brand-new
+ * stranger (Visitor) only in a crowded parcel (>=
+ * LP_TRUST_CROWD_THRESHOLD participants). Pure: the stub
+ * computes it. Returns 1/0, -1 for an out-of-range rank.
+ * This is a LOCAL mute-list action (applied by the shell
+ * via setPeerMuted) — not a moderator action, and it
+ * appears nowhere in the moderation menu.
+ */
+int32_t lp_voice_suggest_local_mute(LpTrustRank rank,
+                                    int32_t participant_count);
+
 #ifdef __cplusplus
 }
 #endif
