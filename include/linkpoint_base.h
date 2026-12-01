@@ -2365,6 +2365,224 @@ int lp_camera_floater_pose_json(char* out, size_t out_len);
  */
 int lp_camera_floater_get_mode(int32_t* out);
 
+/* ================================================================== *
+ * Mesh LOD policy (design §6, Android sessions 234/235 — CLOSED
+ * session 235, landed Linkpoint-Android remote main 122e8a05).
+ * TARGET CONTRACT — the base exports no C ABI yet (no @CName
+ * exports, no generated header, no .so), so this section is a
+ * documented target contract the base-side export must satisfy;
+ * it is NOT a live link. Never claim a mesh switches LOD on
+ * approach until the real .so leg runs (see the harness).
+ *
+ * Source of truth: core/scene/MeshLod.kt (pure resolver),
+ * core/scene/AssetFetcher.kt MeshFetcher (download-once /
+ * decode-per-LOD), app/.../world/WorldRenderer.kt (LOD in the
+ * draw signature, meshCache keyed by (asset, LOD)); pinned
+ * from the official viewer at cf58687 (browser-task:e1b3487a,
+ * session 231): LLVOVolume::calcLOD() (llvovolume.cpp:~1525-
+ * 1670) tan formula + ll_round(tan_angle, 0.01f);
+ * LLVolumeLODGroup::getDetailFromTan()
+ * (indra/llmath/llvolumemgr.cpp:328) thresholds {0.03, 0.06,
+ * 0.24, 3.0}; RenderVolumeLODFactor default 1.0
+ * (settings.xml:10285-10294), clamped >= 0.01
+ * (llappviewer.cpp:570); MAX_LOD_FACTOR unpinned — NO upper
+ * clamp anywhere in this contract.
+ *
+ * NO HYSTERESIS: the same thresholds + 0.01 rounding apply
+ * both directions; a level change applies as soon as the
+ * detail changes (viewer-faithful; the only hysteresis-like
+ * thing in the viewer is the 0.9/1.1 octree-bin rebinning,
+ * which is NOT modelled here).
+ *
+ * The Qt 6 / Filament mesh-LOD switch is follow-up,
+ * specified in docs/MESH-LOD-PARAMETERS.md, not built here.
+ * ================================================================== */
+
+/* Viewer detail levels (LLVolumeLODGroup detail 0..3). */
+#define LP_MESH_LOD_LOWEST   0  /* tan <= 0.03 */
+#define LP_MESH_LOD_LOW      1  /* tan <= 0.06 */
+#define LP_MESH_LOD_MEDIUM   2  /* tan <= 0.24 */
+#define LP_MESH_LOD_HIGHEST  3  /* tan > 0.24 */
+
+/* getDetailFromTan thresholds (llvolumemgr.cpp:328):
+ * 0.03, 2x, 8x, 100x BASE_THRESHOLD. NOTE: the 3.0 threshold
+ * never binds — detail 3 is the else branch (tan > 0.24);
+ * it is named here only so the pinned table is complete. */
+#define LP_MESH_LOD_THRESHOLD_LOWEST   0.03f
+#define LP_MESH_LOD_THRESHOLD_LOW      0.06f
+#define LP_MESH_LOD_THRESHOLD_MEDIUM   0.24f
+#define LP_MESH_LOD_THRESHOLD_HIGHEST  3.0f
+
+/* RenderVolumeLODFactor (settings.xml:10294): default 1.0,
+ * clamped >= 0.01 (llappviewer.cpp:570). No upper clamp —
+ * MAX_LOD_FACTOR is unpinned. */
+#define LP_MESH_LOD_FACTOR_DEFAULT  1.0f
+#define LP_MESH_LOD_FACTOR_MIN      0.01f
+
+/* LlMesh header keys, indexed by viewer detail (0 = lowest).
+ * These are the exact keys LlMesh.decode takes as
+ * preferredLod; a mesh asset carries all four LOD blocks. */
+#define LP_MESH_LOD_NAME_LOWEST   "lowest_lod"
+#define LP_MESH_LOD_NAME_LOW      "low_lod"
+#define LP_MESH_LOD_NAME_MEDIUM   "medium_lod"
+#define LP_MESH_LOD_NAME_HIGHEST  "high_lod"
+
+/*
+ * lp_mesh_lod_select_detail — the pure resolver
+ * (MeshLod.selectDetail): the viewer detail (0 = lowest,
+ * 3 = highest) for an object `distance` metres from the
+ * camera with bounding-sphere `radius` metres, at the
+ * given RenderVolumeLODFactor. Pure math, no base state:
+ * the stub computes it and the harness checks the pinned
+ * vectors against it.
+ *   tan = round(lod_factor * radius / distance * 100) / 100
+ *   (ll_round(tan_angle, 0.01f); the rounding moves the
+ *   effective boundaries — e.g. tan 0.0345 rounds to 0.03,
+ *   so detail 0 holds a little past the raw 0.03 threshold)
+ *   tan <= 0.03 -> 0; <= 0.06 -> 1; <= 0.24 -> 2; else 3.
+ * lod_factor below 0.01 is clamped to 0.01. Degenerate
+ * inputs are safe, viewer-faithful: distance <= 0 or NaN
+ * (camera inside the object) -> 3; radius <= 0 or NaN
+ * (subtends nothing) -> 0.
+ * Rounding ties: round to nearest, ties to even
+ * (kotlin.math.round / C rintf). No pinned vector exercises
+ * an exact .5 tie; do not "fix" the tie rule without a
+ * viewer pin.
+ */
+int lp_mesh_lod_select_detail(float distance, float radius,
+                              float lod_factor);
+
+/*
+ * lp_mesh_lod_name — the LlMesh header key for a viewer
+ * `detail` (MeshLod.lodName). Pure: the stub fills it.
+ * `detail` is clamped to 0..3 (-1 -> lowest_lod,
+ * 99 -> high_lod). Fills `out` (NUL-terminated); returns 0
+ * on success, non-zero when the buffer is too small.
+ */
+int lp_mesh_lod_name(int32_t detail, char* out, size_t out_len);
+
+/*
+ * lp_mesh_lod_select_name — the one-call form
+ * (MeshLod.selectLodName): selectDetail + lodName in one
+ * call. Pure: the stub fills it. Fills `out`
+ * (NUL-terminated); returns 0 on success, non-zero when
+ * the buffer is too small.
+ */
+int lp_mesh_lod_select_name(float distance, float radius,
+                            float lod_factor, char* out,
+                            size_t out_len);
+
+/*
+ * lp_mesh_lod_radius — the bounding-sphere radius of an
+ * object for LOD selection (WorldRenderer.meshRadius):
+ * 0.5 * |scale|, the bounding sphere of the scaled unit
+ * prim. Pure: the stub computes it. TRUNK CHOICE — the
+ * viewer's radius is
+ * getVolume()->mLODScaleBias.scaledVec(getScale()).length()
+ * (llvovolume.cpp:calcLOD), whose mLODScaleBias the trunk
+ * does not model; carry 0.5*|scale|, do not re-decide it.
+ * Avatars never reach this (they draw as prims).
+ */
+float lp_mesh_lod_radius(float scale_x, float scale_y,
+                         float scale_z);
+
+/* Opaque mesh fetcher: one per session. Mirrors
+ * MeshFetcher (AssetFetcher.kt): the raw asset downloads
+ * ONCE per id (one asset carries all four LOD blocks) while
+ * the decode is PER LOD, into a per-(id, LOD) cache. */
+typedef struct LpMeshFetcher LpMeshFetcher;
+
+/* Opaque decoded mesh at one LOD (LlMesh.Decoded). The
+ * decoded face data stays base-side: the shell's observable
+ * end is lp_mesh_decoded_face_count plus the peek/peek
+ * null-ness. A face-data upload accessor for the Filament
+ * renderer is follow-up, not this contract. */
+typedef struct LpDecodedMesh LpDecodedMesh;
+
+/*
+ * lp_mesh_fetcher_create / destroy — create the fetcher
+ * (NULL until the export lands) / destroy it (NULL-safe).
+ * lp_mesh_fetcher_clear drops both the download cache and
+ * the per-(id, LOD) decode cache (MeshFetcher.clear).
+ */
+LpMeshFetcher* lp_mesh_fetcher_create(void);
+void lp_mesh_fetcher_destroy(LpMeshFetcher* fetcher);
+void lp_mesh_fetcher_clear(LpMeshFetcher* fetcher);
+
+/*
+ * lp_mesh_fetcher_request — start (or join) the download
+ * for `asset_id` (UUID string) and return the DEFAULT
+ * (highest-first) decode job (MeshFetcher.request: the
+ * decode key is (id, NULL) — highest available, so
+ * existing callers are unchanged). Call every frame for
+ * visible meshes; it is cheap once started. Returns 1 when
+ * a job was started or joined, 0 when there is no GetMesh2
+ * capability (no fetch route — NOT an error, the region
+ * simply offers no mesh capability), -1 when the base is
+ * not linked. The raw bytes are downloaded once per id no
+ * matter how many LODs are later decoded from them.
+ */
+int lp_mesh_fetcher_request(LpMeshFetcher* fetcher,
+                            const char* asset_id);
+
+/*
+ * lp_mesh_fetcher_peek — the decoded mesh at the requested
+ * LOD if it has arrived, NULL while pending, failed or
+ * unavailable (MeshFetcher.peek). `preferred_lod` is one of
+ * the LP_MESH_LOD_NAME_* keys (the LOD the renderer
+ * selected for this frame's distance); NULL means the
+ * default highest-first decode. On first use with bytes
+ * already landed, the requested LOD is decoded
+ * synchronously (one-off per LOD) into the per-(id, LOD)
+ * cache. A missing LOD falls back via LlMesh.decode's
+ * preferred-first order — a peek for a LOD the asset does
+ * not carry still returns a mesh, never NULL for that
+ * reason alone. The returned handle is owned by the
+ * fetcher; do not free it.
+ */
+LpDecodedMesh* lp_mesh_fetcher_peek(LpMeshFetcher* fetcher,
+                                    const char* asset_id,
+                                    const char* preferred_lod);
+
+/*
+ * lp_mesh_decoded_face_count — the number of faces in a
+ * decoded mesh (the one observable the shell needs to size
+ * the Filament upload). Returns -1 for a NULL mesh or
+ * until the export lands.
+ */
+int lp_mesh_decoded_face_count(const LpDecodedMesh* mesh);
+
+/*
+ * lp_mesh_fetcher_failure — the failure recorded for
+ * `asset_id`, if any (MeshFetcher.failure): a download
+ * failure OR any per-LOD decode failure for that id (the
+ * first completed failed entry wins, download first).
+ * Fills `error_buf` (NUL-terminated) when a failure is
+ * recorded; returns 1 when a failure is recorded, 0 when
+ * the id has no failure (pending, decoded, or never
+ * requested), -1 when the base is not linked.
+ */
+int lp_mesh_fetcher_failure(LpMeshFetcher* fetcher,
+                            const char* asset_id,
+                            char* error_buf, size_t error_buf_len);
+
+/*
+ * NOT modelled in this contract (recorded in
+ * docs/MESH-LOD-PARAMETERS.md, not hidden): the viewer's
+ * sDistanceFactor / rampDist squared-scale / F_PI/3
+ * distance shaping (values unpinned, no trunk camera model
+ * yet), the FOV factor (DEFAULT_FIELD_OF_VIEW /
+ * getDefaultFOV() unless IgnoreFOVZoomForLODs), HUD
+ * volumes forcing detail 3, rigged volumes' avatar distance
+ * + dynamic-box radius; lodFactor Prefs wiring is a
+ * follow-up (lodFactor is a WorldRenderer field, default
+ * 1.0, in this chunk); frustum culling stays a later chunk
+ * (the trunk culls by distance only — MAX_DISTANCE 192, no
+ * AABB test). The draw signature carrying the selected LOD
+ * (WorldRenderer.signature) and the (asset, LOD) meshCache
+ * key are renderer-side and need no symbol here.
+ */
+
 #ifdef __cplusplus
 }
 #endif

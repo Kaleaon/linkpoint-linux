@@ -14,6 +14,7 @@
  */
 #include "linkpoint_base.h"
 
+#include <cmath>
 #include <cstring>
 
 extern "C" {
@@ -859,6 +860,110 @@ int lp_camera_floater_get_mode(int32_t* out) {
         *out = LP_CAMERA_THIRD_PERSON;
     }
     return 1; /* base_not_linked */
+}
+
+/* ---- Mesh LOD policy (design §6, Android s235) — stub. --------- */
+/* The pure resolver is computed here, no base state — the same
+ * standing as lp_light_fade_visibility and the camera presets:
+ * lp_mesh_lod_select_detail / _name / _select_name /
+ * _radius are pinned contract math that pass against the stub
+ * by design. Every stateful call fails honestly: create
+ * returns NULL (no fetcher exists until the base exports the
+ * surface), request returns -1, peek returns NULL, face_count
+ * returns -1, failure returns -1, clear / destroy are no-ops
+ * on NULL. A caller that mistakes the stub's resolver numbers
+ * for a live mesh is still wrong about every mesh: no fetcher
+ * exists, so no mesh ever reaches the renderer through this
+ * surface. */
+
+int lp_mesh_lod_select_detail(float distance, float radius,
+                              float lod_factor) {
+    /* MeshLod.selectDetail, verbatim: degenerate inputs first,
+     * lodFactor clamped >= 0.01, tan rounded to 0.01 (ties to
+     * even — kotlin.math.round / rintf), then the thresholds. */
+    if (distance <= 0.0f || std::isnan(distance)) return 3;
+    if (radius <= 0.0f || std::isnan(radius)) return 0;
+    float factor = lod_factor < LP_MESH_LOD_FACTOR_MIN
+                       ? LP_MESH_LOD_FACTOR_MIN
+                       : lod_factor;
+    float tan = std::rintf(factor * radius / distance * 100.0f) / 100.0f;
+    if (tan <= LP_MESH_LOD_THRESHOLD_LOWEST) return 0;
+    if (tan <= LP_MESH_LOD_THRESHOLD_LOW) return 1;
+    if (tan <= LP_MESH_LOD_THRESHOLD_MEDIUM) return 2;
+    return 3;
+}
+
+int lp_mesh_lod_name(int32_t detail, char* out, size_t out_len) {
+    static const char* names[] = {
+        LP_MESH_LOD_NAME_LOWEST, LP_MESH_LOD_NAME_LOW,
+        LP_MESH_LOD_NAME_MEDIUM, LP_MESH_LOD_NAME_HIGHEST,
+    };
+    if (detail < 0) detail = 0;
+    if (detail > 3) detail = 3;
+    const char* name = names[detail];
+    if (out == nullptr || out_len == 0) return 1;
+    if (std::strlen(name) + 1 > out_len) return 1;
+    std::strncpy(out, name, out_len - 1);
+    out[out_len - 1] = '\0';
+    return 0;
+}
+
+int lp_mesh_lod_select_name(float distance, float radius,
+                            float lod_factor, char* out,
+                            size_t out_len) {
+    int detail = lp_mesh_lod_select_detail(distance, radius, lod_factor);
+    return lp_mesh_lod_name(detail, out, out_len);
+}
+
+float lp_mesh_lod_radius(float scale_x, float scale_y,
+                         float scale_z) {
+    /* WorldRenderer.meshRadius: 0.5 * |scale|. */
+    float len = std::sqrt(scale_x * scale_x + scale_y * scale_y +
+                          scale_z * scale_z);
+    return 0.5f * len;
+}
+
+LpMeshFetcher* lp_mesh_fetcher_create(void) {
+    return nullptr; /* base_not_linked: no fetcher */
+}
+
+void lp_mesh_fetcher_destroy(LpMeshFetcher* fetcher) {
+    (void)fetcher; /* no-op on NULL */
+}
+
+void lp_mesh_fetcher_clear(LpMeshFetcher* fetcher) {
+    (void)fetcher; /* no-op on NULL */
+}
+
+int lp_mesh_fetcher_request(LpMeshFetcher* fetcher,
+                            const char* asset_id) {
+    (void)fetcher;
+    (void)asset_id;
+    return -1; /* base_not_linked */
+}
+
+LpDecodedMesh* lp_mesh_fetcher_peek(LpMeshFetcher* fetcher,
+                                    const char* asset_id,
+                                    const char* preferred_lod) {
+    (void)fetcher;
+    (void)asset_id;
+    (void)preferred_lod;
+    return nullptr; /* base_not_linked: nothing decoded */
+}
+
+int lp_mesh_decoded_face_count(const LpDecodedMesh* mesh) {
+    (void)mesh;
+    return -1; /* unknown / base not linked */
+}
+
+int lp_mesh_fetcher_failure(LpMeshFetcher* fetcher,
+                            const char* asset_id,
+                            char* error_buf, size_t error_buf_len) {
+    (void)fetcher;
+    (void)asset_id;
+    (void)error_buf;
+    (void)error_buf_len;
+    return -1; /* base_not_linked */
 }
 
 } // extern "C"

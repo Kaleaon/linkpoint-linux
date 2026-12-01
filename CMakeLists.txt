@@ -173,3 +173,20 @@ add_executable(light_fade_harness
     tools/light_fade_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(light_fade_harness PRIVATE include)
+
+# --- Mesh LOD policy harness (no Qt) ------------------------------
+# Proves the C ABI mesh LOD surface (design §6, Android
+# sessions 234/235 — CLOSED session 235) compiles, links and
+# runs against the stub. Same standing as login_harness: a
+# LINK CHECK ONLY. The pure resolver (selectDetail /
+# selectName / lodName / radius) is computed by the stub and
+# its MeshLodTest vectors (T1-T8) + radius vectors (R1) are
+# checked; every stateful fetcher call (create / request /
+# peek / face_count / failure) fails honestly as
+# base_not_linked. The Qt 6 / Filament mesh-LOD switch and
+# the S1 signature-rebuild leg are follow-up, specified in
+# docs/MESH-LOD-PARAMETERS.md, not probed here.
+add_executable(mesh_lod_harness
+    tools/mesh_lod_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(mesh_lod_harness PRIVATE include)

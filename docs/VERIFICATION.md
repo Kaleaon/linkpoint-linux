@@ -928,3 +928,116 @@ start, no restore needed).
 - **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
   Nothing was downloaded this cycle; source-only work, /tmp
   harness binaries removed.
+
+---
+
+# Verification record — Linkpoint Linux, mirror cycle 13 (Nov 30, 2026)
+
+Target: LOD policy (design §6), landed in Linkpoint-Android
+remote main `122e8a05` (local `040245d`, tree `aa2d4d28`;
+Android sessions 234/235, COMPLETE ~22:50 CST): pure
+`MeshLod` resolver, `MeshFetcher` download-once /
+decode-per-LOD, `WorldRenderer` LOD in the draw signature.
+Linux shell-side piece: C ABI contract + parameters doc +
+harness. The Qt 6 / Filament mesh-LOD switch is follow-up,
+specified in `docs/MESH-LOD-PARAMETERS.md`, not built here.
+
+## 1. What landed
+
+- `include/linkpoint_base.h` — mesh LOD section: detail
+  levels 0..3, thresholds {0.03, 0.06, 0.24, 3.0},
+  `LP_MESH_LOD_FACTOR_DEFAULT` 1.0 /
+  `LP_MESH_LOD_FACTOR_MIN` 0.01 (no upper clamp —
+  MAX_LOD_FACTOR unpinned), LOD name keys
+  lowest/low/medium/high_lod, pure
+  `lp_mesh_lod_select_detail` / `lp_mesh_lod_name` /
+  `lp_mesh_lod_select_name` / `lp_mesh_lod_radius`
+  (0.5·|scale|), opaque `LpMeshFetcher` /
+  `LpDecodedMesh` with `create` / `destroy` / `clear` /
+  `request` / `peek` / `face_count` / `failure`.
+  Labelled a target contract: the base exports no C ABI
+  yet (no @CName exports, no generated header, no .so).
+- `tools/linkpoint_base_stub.cpp` — pure resolver computed
+  (rintf, ties to even, matching `kotlin.math.round`);
+  every stateful fetcher call fails honestly.
+- `tools/mesh_lod_harness.cpp` + CMake target
+  `mesh_lod_harness`.
+- `docs/MESH-LOD-PARAMETERS.md` — model, Android
+  MeshLodTest vectors T1–T8 + R1, fetcher shape F1,
+  signature rebuild S1, Qt 6 consumption, traps.
+
+## 2. Base surface read (read-only, no base-seed change)
+
+Read from the Android tree only (local `040245d`,
+read-only reference — base-seed untouched, U-62 in
+flight there, and stale): `core/scene/MeshLod.kt`
+(`selectDetail` tan formula + 0.01 rounding + thresholds,
+`lodName`, `selectLodName`, degenerate-input rules),
+`core/scene/AssetFetcher.kt` `MeshFetcher` (download-once
+per id, per-(id, LOD) decode cache, `peek` synchronous
+decode on first use, `request` default highest-first,
+`failure` covers per-LOD decode failures),
+`app/.../world/WorldRenderer.kt` (`meshCache` keyed by
+(asset, LOD), LOD in the signature, `meshRadius` =
+0.5·|scale|, `lodFactor` field default 1.0), and the
+Android tests `MeshLodTest` (8/8) + `MeshFetcherTest`
+(4/4) whose vectors this harness ports. No protocol
+behaviour invented; viewer pins are the design §6
+session-231 capture at `cf58687`.
+
+## 3. New harness — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude -o /tmp/mesh_lod_harness \
+    tools/mesh_lod_harness.cpp tools/linkpoint_base_stub.cpp
+/tmp/mesh_lod_harness
+```
+
+Result: compiles clean (zero warnings) and runs, all 47
+stub checks pass, exit 0. The pure resolver vectors pass
+against the stub (T1–T8: closest-is-highest, threshold
+steps, 0.01-rounding boundary moves, lodFactor/radius
+scaling, degenerate inputs, name mapping incl. clamping,
+viewer defaults; R1: radius 0.5 / 1.7320508 / 0); every
+stateful fetcher call fails honestly vs the stub (create
+NULL, request -1, peek NULL incl. peek-before-request,
+face_count -1, failure -1; clear/destroy on NULL do not
+crash).
+
+## 4. Prior harnesses re-run after the stub change — VERIFIED
+
+All eleven prior harnesses recompiled clean (zero
+warnings) and re-ran, exit 0, still `base_not_linked` as
+expected: login + animesh (different output format, no
+[ok] markers, both ran and reported honestly), e1_light
+13/13 [ok], e3_light 14, u60_text_mode 29, eviction 28,
+camera 73, camera_floater 36, light_fade 29, macro 22,
+voice_gate 14. (The macro harness's 7 "FAILED" strings
+are the expected MacroOutcome.FAILED enum values on [ok]
+lines, not failed checks.) /tmp harness binaries removed.
+
+## 5. Live leg (not claimed)
+
+The live LOD leg (T1–T8 + F1 + S1 against the real `.so`
++ local OpenSim with a mesh object in view, checking the
+LOD actually switches on approach) waits on the base `.so`
+link + the Filament 3D view. No live LOD is claimed.
+Local OpenSim answers on `http://127.0.0.1:9000/`
+(HTTP 404 on `/` = grid listening; grid was UP at cycle
+start, no restore needed).
+
+## 6. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (render-loop LOD selection, (asset, LOD)
+  mesh cache, signature rebuild, Filament upload): no Qt 6
+  on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live LOD leg** (see §5): waits on the `.so` link + a
+  live session vs the local OpenSim + the Filament 3D view.
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
+  Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.
