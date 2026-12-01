@@ -716,3 +716,87 @@ follow-up. No live camera is claimed.
 - **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
   Nothing was downloaded this cycle; source-only work, /tmp
   harness binaries removed.
+
+# Mirror cycle 11 — U-61 CAMERA FLOATER + FoV SLIDER (Nov 30, 2026)
+
+## 1. Camera floater harness (C++ / C ABI call shape) — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude tools/camera_floater_harness.cpp \
+    tools/linkpoint_base_stub.cpp -o /tmp/camera_floater_harness
+/tmp/camera_floater_harness
+```
+
+Output (36 [ok] checks, exit 0, zero warnings): floater state
+echoes the pinned Rear View defaults (selected == draft, dirty
+0, active "Rear View"); select/set_draft_zoom/set_draft_fov/
+set_draft_preset/commit/discard all fail honestly vs the stub
+(rc 1 / -1); the re-read draft never moved off the file values
+(zoom 0.90322577953338623, FoV 1.047197551); the pose JSON
+returns the DEFINED EMPTY FORM (all nulls) with rc 1; the mode
+getter echoes ThirdPerson with rc 1; the LEAP getCamera display
+reads twice and agrees (read-only). This proves the header, the
+`LpCameraFloaterState` struct and the call shapes compile, link
+and run. It proves nothing about a live floater — the stub never
+touches the network or the file, by design. The same harness
+binary shape drives the real floater once the base exports the
+ABI (see `docs/U61-CAMERA-FLOATER-PARAMETERS.md`).
+
+Base surface re-pinned this cycle field-for-field against
+linkpoint-base remote fe95aaba (tree
+9e63fb91bc44c2cdea6028736a50b384e312eff0) via the GitHub API +
+contents reads of `src/commonMain/kotlin/app/linkpoint/core/
+scene/Camera.kt` (379 lines: DEFAULT_FOV_RADIANS 1.047197551f,
+DEFAULT_ZOOM_FRACTION 0.90322577953338623f, DEFAULT_ACTIVE_NAME
+"Rear View", all six BUILT_INS values identical to the cycle-9
+contract), `LeapCamera.kt` (API_NAME "LLAgent", OP_GET_CAMERA
+"getCamera") and `ViewerSession.kt` camera verbs (:2111–2205,
+same lines as cycle 9) — NOT from the stale local base-seed
+clone. (Note: the Windows session-160 spec cites Camera.kt as
+347 lines; the remote file at fe95aaba is 379 lines — KDoc
+growth, values identical.)
+
+## 2. Prior harnesses re-run after the stub change — VERIFIED
+
+All nine prior harnesses recompiled with zero warnings and
+re-ran, exit 0, still `base_not_linked` as expected: login,
+animesh, E-1 light (13 [ok]), macro (22 [ok]), voice gate (14
+[ok]), E-3 light (14 [ok]), U-60 text mode (29 [ok]), eviction
+(28 [ok]), camera (73 [ok]). (The macro harness output
+contains the word "FAILED" seven times — those are the expected
+`MacroOutcome.FAILED` enum values the stub reports, each on an
+`[ok]` line, not failed checks.)
+
+## 3. Grid check — VERIFIED
+
+Local OpenSim answers on `http://127.0.0.1:9000/` (HTTP 404 on
+`/` = grid listening; grid was UP at cycle start, no restore
+needed).
+
+## 4. Live leg (not claimed)
+
+The live leg (draft/commit/discard against a live session, pose
+JSON + LEAP read-back vs the local OpenSim, file round-trip in
+the real `~/.config/linkpoint/` layout) replays the base's own
+live leg through `lp_camera_floater_*` and waits on the `.so`
+link + the Filament 3D view. No live floater is claimed.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (camera floater window, preset list, sliders):
+  no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live U-61 floater leg** (see §4): waits on the `.so` link +
+  a live session vs the local OpenSim + the Filament 3D view.
+- **Slider ranges**: OPEN (O-U61-UI-3) — pin from Catznip R13
+  or `llfloatercamerapresets.cpp`; never invented.
+- **Numbers-only apply call** (`lp_apply_camera_preset_values`,
+  D-U61-UI-5 / O-U61-UI-1): the B8.11 claim decides; APPLY
+  stays contract-only until then.
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
+  Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.
