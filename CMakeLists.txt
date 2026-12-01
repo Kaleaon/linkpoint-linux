@@ -112,3 +112,15 @@ add_executable(u60_text_mode_harness
     tools/u60_text_mode_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(u60_text_mode_harness PRIVATE include)
+
+# --- GPU texture memory eviction harness (no Qt) -------------------
+# Proves the C ABI eviction surface (design §6, Android
+# 158606e0) compiles, links and runs against the stub. Same
+# standing as login_harness: a LINK CHECK ONLY. Policy +
+# store accounting only — no discard-level mip shedding, no
+# LOD resolver, no lazy flush are probed (none exist in this
+# contract, deliberately).
+add_executable(eviction_harness
+    tools/eviction_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(eviction_harness PRIVATE include)

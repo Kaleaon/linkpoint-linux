@@ -454,4 +454,78 @@ int lp_play_gesture_asset(const char* asset_id) {
     return -1; /* base not linked */
 }
 
+/* ---- GPU texture memory eviction (design §6) — stub: every call
+ * fails honestly. The pure policy functions return -1 / failure
+ * like every other stub surface; the real .so implements the
+ * TextureEviction.kt policy (selectVictims oldest-first,
+ * never-used-this-frame, exact mip-chain sum) and the
+ * GpuTextures store (frame counter, lastUsed/bytes accounting,
+ * evictFor on upload, textureCount/textureBytesUsed). */
+
+int64_t lp_texture_eviction_gpu_bytes(const int64_t* level_sizes,
+                                      int32_t level_count) {
+    (void)level_sizes;
+    (void)level_count;
+    return -1; /* unknown / base not linked */
+}
+
+int64_t lp_texture_eviction_budget_for(int64_t vram_mb,
+                                       int64_t max_vram_budget_mb) {
+    (void)vram_mb;
+    (void)max_vram_budget_mb;
+    return -1; /* unknown / base not linked */
+}
+
+int64_t lp_texture_eviction_target_for(int64_t budget_mb) {
+    (void)budget_mb;
+    return -1; /* unknown / base not linked */
+}
+
+int32_t lp_texture_eviction_select_victims(
+    const LpTextureEntry* entries, int32_t entry_count,
+    int64_t incoming_bytes, int64_t budget_bytes,
+    const char* const* used_this_frame, int32_t used_count,
+    char (*victims_out)[37], int32_t victims_capacity,
+    int32_t* out_count) {
+    (void)entries;
+    (void)entry_count;
+    (void)incoming_bytes;
+    (void)budget_bytes;
+    (void)used_this_frame;
+    (void)used_count;
+    (void)victims_out;
+    (void)victims_capacity;
+    if (out_count != nullptr) *out_count = 0;
+    return 1; /* base_not_linked */
+}
+
+int64_t lp_texture_eviction_begin_frame(void) {
+    return -1; /* unknown / base not linked */
+}
+
+int lp_texture_eviction_note_upload(const char* texture_id,
+                                    int64_t bytes) {
+    (void)texture_id;
+    (void)bytes;
+    return 1; /* base_not_linked */
+}
+
+int lp_texture_eviction_mark_used(const char* texture_id) {
+    (void)texture_id;
+    return 1; /* base_not_linked */
+}
+
+int lp_texture_eviction_evict_for_upload(int64_t incoming_bytes) {
+    (void)incoming_bytes;
+    return -1; /* base_not_linked */
+}
+
+int lp_texture_count(void) {
+    return -1; /* unknown / base not linked */
+}
+
+int64_t lp_texture_bytes_used(void) {
+    return -1; /* unknown / base not linked */
+}
+
 } // extern "C"

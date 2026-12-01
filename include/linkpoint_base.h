@@ -1259,6 +1259,233 @@ int lp_play_gesture(const char* item_id);
  */
 int lp_play_gesture_asset(const char* asset_id);
 
+/*
+ * ---- GPU texture memory eviction (design §6) ---------------------
+ * Mirrors the Android trunk landing (Kaleaon/Linkpoint-Android
+ * remote main 158606e0, sessions 231/232/233, COMPLETE ~20:35 CST
+ * Nov 30, 2026): core image/TextureEviction.kt + the GpuTextures
+ * integration in app/.../world/GpuTextures.kt, verified
+ * field-for-field against the local Android tree (local 1186656)
+ * by direct read, Nov 30, 2026. Design §6 treatment in
+ * ~/workspace/linkpoint-design-work/NEW-VERSION-DESIGN.md
+ * (spec-capture browser-task:e1b3487a, pinned cf58687).
+ *
+ * THE VIEWER MECHANISM, CORRECTLY STATED (do not re-derive it
+ * wrong): the official viewer does NOT evict whole textures
+ * under pressure. It raises discard levels — mip shedding via
+ * LLImageGL::scaleDown(), driven by virtual size / on-screen
+ * state / sDesiredDiscardBias (llviewertexture.cpp:3035,
+ * llviewertexturelist.cpp:901 at cf58687). Whole-texture
+ * deletion exists ONLY as a lazy flush (refs <= 3,
+ * lastReferenced > 30 s). llviewertexturemanager.cpp does NOT
+ * exist at cf58687 (header-only static interface in
+ * llviewertexture.h:619); setCachedRawImage does not exist at
+ * cf58687. Last-used timestamps exist (LLImageGL::mLastBindTime,
+ * LLViewerTexture::mLastReferencedTimer) but NO code path sorts
+ * by them to evict — discard is driven by virtual size, boost
+ * level, on-screen state and the bias.
+ *
+ * TRUNK DEVIATION, DELIBERATE AND RECORDED: the trunk uploads
+ * each texture as one immutable Filament texture with its full
+ * RGBA8 mip chain, so it has NO re-upload-at-lower-discard path.
+ * The trunk policy is therefore whole-texture eviction under a
+ * byte budget: on upload, if the projected total exceeds the
+ * budget, evict least-recently-used textures not used this frame
+ * until under budget. This contract mirrors the TRUNK policy,
+ * not the viewer mechanism — there is deliberately NO
+ * discard-level / mip-shedding symbol in this header. Do not
+ * add one as if it were the same thing.
+ *
+ * Budget: the trunk default is 256 MiB (a trunk choice, NOT a
+ * viewer value). The viewer formula is
+ * RenderMaxVRAMBudget 0 = autodetect,
+ * budget = max(1024, VRAM / 2) MB,
+ * target = max(min(budget - 512, budget * 0.8), 768 MB)
+ * (llviewertexture.cpp:483; MIN_VRAM_BUDGET = 768). The two
+ * *_for helpers below are the pure viewer formula, so the shell
+ * can show the viewer budget/target once VRAM is known; the
+ * eviction itself runs against the trunk default until a Prefs
+ * key makes the budget tunable (Android records the same
+ * follow-up). LOD thresholds {0.03, 0.06, 0.24, 3.0} and
+ * RenderVolumeLODFactor 1.0 belong to the LOD-policy chunk
+ * (next, NOT this one) — no LOD symbol is declared here.
+ *
+ * Byte accounting is exact: a texture's GPU bytes are the sum
+ * of its RGBA8 mip-level byte sizes (the trunk's
+ * TextureData.levels are RGBA8, so this IS the viewer's
+ * getMipBytes sum, not the viewer's x2 estimate).
+ *
+ * Policy rules (TextureEviction.selectVictims, pinned by the
+ * Android TextureEvictionTest 12/12): victims oldest
+ * lastUsedFrame first; a texture used this frame is NEVER
+ * evicted; equal lastUsedFrame keeps insertion order (stable
+ * sort), so the choice is deterministic; an empty list when
+ * the projected total is already within budget; a single
+ * texture larger than the whole budget is still admitted after
+ * evicting every eligible entry (the viewer likewise never
+ * refuses a texture — it only sheds mips).
+ *
+ * Store (GpuTextures): a per-frame counter (beginFrame clears
+ * the used-this-frame set and bumps the frame), lastUsed /
+ * bytes accounting per texture, evictFor on upload, and the
+ * textureCount / textureBytesUsed diagnostics. Uploads are
+ * gated at MAX_UPLOADS_PER_FRAME = 2 per frame on Android;
+ * the same gate is the shell's Filament upload budget here.
+ * The lazy-flush shape (pressure-independent 30 s
+ * unreferenced eviction) is recorded as a follow-up, not built
+ * in this chunk — it would re-fetch on re-entry and needs its
+ * own call. Fetch priority by virtual size is NOT built (the
+ * trunk fetcher has no per-face pixel area; the 2-concurrent
+ * FIFO gate stands).
+ */
+
+/* Trunk default budget, 256 MiB (TextureEviction.
+ * DEFAULT_BUDGET_BYTES). NOT a viewer value — see above. */
+#define LP_TEXTURE_EVICTION_DEFAULT_BUDGET_BYTES (256LL * 1024 * 1024)
+/* Viewer budget floor, MB (MIN_VRAM_BUDGET, llviewertexture.cpp:483). */
+#define LP_TEXTURE_EVICTION_VIEWER_MIN_BUDGET_MB 768
+/* RenderMaxVRAMBudget value meaning "autodetect". */
+#define LP_TEXTURE_EVICTION_VIEWER_AUTODETECT 0
+/* Uploads per frame (GpuTextures.MAX_UPLOADS_PER_FRAME). */
+#define LP_TEXTURE_EVICTION_MAX_UPLOADS_PER_FRAME 2
+
+/* One uploaded texture as the eviction policy sees it
+ * (TextureEviction.Entry). `id` is the texture UUID as a
+ * 36-char string + NUL. `bytes` is the exact mip-chain sum
+ * (lp_texture_eviction_gpu_bytes). `last_used_frame` is the
+ * frame the texture was last bound / used. */
+typedef struct LpTextureEntry {
+    char id[37];
+    int64_t bytes;
+    int64_t last_used_frame;
+} LpTextureEntry;
+
+/*
+ * lp_texture_eviction_gpu_bytes — exact GPU bytes of an
+ * uploaded texture: the sum of its RGBA8 mip-level byte sizes
+ * (TextureEviction.gpuBytes: data.levels.sumOf { size }).
+ * `level_sizes` holds one byte count per mip level, base
+ * level first. Returns the sum (>= 0), or -1 on bad arguments
+ * (NULL sizes with a positive count, a negative level size, a
+ * negative count). An empty level list sums to 0.
+ */
+int64_t lp_texture_eviction_gpu_bytes(const int64_t* level_sizes,
+                                      int32_t level_count);
+
+/*
+ * lp_texture_eviction_budget_for — the viewer's budget formula
+ * (LLViewerTexture::updateClass, llviewertexture.cpp:483):
+ * budget = (max_vram_budget_mb == 0
+ *             ? max(1024, vram_mb / 2)
+ *             : max_vram_budget_mb), in MB. `vram_mb` is the
+ * GPU's VRAM as reported by the driver (gGLManager.mVRAM);
+ * `max_vram_budget_mb` is RenderMaxVRAMBudget (0 = autodetect).
+ * Returns the budget in MB, or -1 on a negative argument.
+ * The trunk eviction itself runs against
+ * LP_TEXTURE_EVICTION_DEFAULT_BUDGET_BYTES until the budget is
+ * made tunable; this helper exists so the shell can show the
+ * viewer budget once VRAM is known.
+ */
+int64_t lp_texture_eviction_budget_for(int64_t vram_mb,
+                                       int64_t max_vram_budget_mb);
+
+/*
+ * lp_texture_eviction_target_for — the viewer's eviction
+ * target (llviewertexture.cpp:483):
+ * target = max(min(budget_mb - 512, budget_mb * 0.8), 768),
+ * in MB. Returns the target in MB, or -1 on a non-positive
+ * budget.
+ */
+int64_t lp_texture_eviction_target_for(int64_t budget_mb);
+
+/*
+ * lp_texture_eviction_select_victims — the pure eviction
+ * policy (TextureEviction.selectVictims): the texture ids to
+ * evict, oldest lastUsedFrame first, so that admitting
+ * `incoming_bytes` keeps the total at or under
+ * `budget_bytes`. `entries` are the currently held textures;
+ * `used_this_frame` is the set of texture ids used this frame
+ * (UUID strings) — those are NEVER returned, even when the
+ * incoming texture alone exceeds the budget. `victims_out`
+ * receives up to `victims_capacity` ids (36-char + NUL each);
+ * `*out_count` is the number of victims chosen. Returns 0 on
+ * success, non-zero on bad arguments / base not linked.
+ * Returns an empty victim list when the projected total
+ * (sum of entry bytes + incoming) is already within budget.
+ * When the incoming texture alone exceeds the budget, every
+ * eligible entry is returned and the caller still admits the
+ * incoming texture. Equal lastUsedFrame keeps insertion order.
+ */
+int32_t lp_texture_eviction_select_victims(
+    const LpTextureEntry* entries, int32_t entry_count,
+    int64_t incoming_bytes, int64_t budget_bytes,
+    const char* const* used_this_frame, int32_t used_count,
+    char (*victims_out)[37], int32_t victims_capacity,
+    int32_t* out_count);
+
+/*
+ * lp_texture_eviction_begin_frame — the per-frame tick
+ * (GpuTextures.beginFrame): clears the used-this-frame set
+ * and bumps the frame counter. Returns the new frame number
+ * (>= 1), or -1 when the base is not linked.
+ */
+int64_t lp_texture_eviction_begin_frame(void);
+
+/*
+ * lp_texture_eviction_note_upload — record an uploaded
+ * texture in the store (GpuTextures.get, upload path):
+ * lastUsed = current frame, marked used-this-frame, bytes
+ * added to the store total. Call AFTER
+ * lp_texture_eviction_evict_for_upload made room. Returns 0
+ * on success, non-zero until the export lands.
+ */
+int lp_texture_eviction_note_upload(const char* texture_id,
+                                    int64_t bytes);
+
+/*
+ * lp_texture_eviction_mark_used — record a texture hit
+ * (GpuTextures.get, cache-hit path): lastUsed = current
+ * frame, marked used-this-frame. Returns 0 on success,
+ * non-zero until the export lands.
+ */
+int lp_texture_eviction_mark_used(const char* texture_id);
+
+/*
+ * lp_texture_eviction_evict_for_upload — evict
+ * least-recently-used textures not used this frame until
+ * admitting `incoming_bytes` fits within the trunk default
+ * budget (GpuTextures.evictFor, which passes
+ * DEFAULT_BUDGET_BYTES). Returns the number of textures
+ * evicted (>= 0), or -1 when the base is not linked.
+ */
+int lp_texture_eviction_evict_for_upload(int64_t incoming_bytes);
+
+/*
+ * lp_texture_count — uploaded textures currently held, for
+ * diagnostics (GpuTextures.textureCount). Returns the count
+ * (>= 0), or -1 when unknown / base not linked.
+ */
+int lp_texture_count(void);
+
+/*
+ * lp_texture_bytes_used — exact GPU bytes currently held
+ * (sum of the uploaded mip chains;
+ * GpuTextures.textureBytesUsed). Returns the byte count
+ * (>= 0), or -1 when unknown / base not linked.
+ */
+int64_t lp_texture_bytes_used(void);
+
+/* Deliberately NOT declared in this section:
+ * - no discard-level / mip-shedding symbol (LLImageGL::scaleDown
+ *   equivalent): the trunk has no re-upload-at-lower-discard
+ *   path; whole-texture eviction is the recorded deviation.
+ * - no LOD symbol (selectMeshLod / getDetailFromTan thresholds):
+ *   the LOD-policy chunk, next, not this one.
+ * - no lazy-flush symbol (30 s unreferenced eviction): a
+ *   follow-up with its own call; it re-fetches on re-entry.
+ * - no fetch-priority-by-virtual-size symbol: the trunk
+ *   fetcher has no per-face pixel area. */
+
 #ifdef __cplusplus
 }
 #endif
