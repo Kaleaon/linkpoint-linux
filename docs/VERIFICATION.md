@@ -625,3 +625,94 @@ status-bar diagnostics, 2-uploads-per-frame gate) waits on the
 - **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
   Nothing was downloaded this cycle; source-only work, /tmp
   harness binaries removed.
+
+---
+
+# Mirror cycle 9 — U-61 camera presets + LEAP-style camera API (Nov 30, 2026)
+
+## 1. Camera harness (C++ / C ABI call shape) — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude tools/camera_harness.cpp \
+    tools/linkpoint_base_stub.cpp -o /tmp/cam9/camera_harness
+/tmp/cam9/camera_harness
+```
+
+Output (abridged — all 70 checks `ok`, exit 0, no compiler warnings):
+
+```
+lp_base_version: 0.1.0-stub
+  [ok] six built-in presets in BUILT_INS order
+  [ok] default zoom fraction is the preset-file value, not 0.9
+  [ok] default active preset is "Rear View" (not "Default")
+builtin_preset(0): rc=0 name="Front View" cam=(2.2,0,0) focus=(0,0,0) fov=1.04719758 scale=1 zoom=0.90322577953339
+builtin_preset(1): rc=0 name="Rear View" cam=(-3,0,0.75) focus=(1,0,1) fov=1.04719758 scale=1 zoom=0.90322577953339
+builtin_preset(2): rc=0 name="Side View" cam=(-1,0.69999999,0.5) focus=(1.5,0.69999999,1) fov=1.04719758 scale=1 zoom=0.90322577953339
+builtin_preset(3): rc=0 name="Over the Shoulder — Left" cam=(-2,0.40000001,-0.2) focus=(0.89999998,0.69999999,0.2) fov=1.04719758 scale=1.5 zoom=0.90322577953339
+builtin_preset(4): rc=0 name="Over the Shoulder — Centre" cam=(-2,0,-0.2) focus=(0.89999998,0,0.2) fov=1.04719758 scale=1.5 zoom=0.90322577953339
+builtin_preset(5): rc=0 name="Over the Shoulder — Right" cam=(-2,-0.40000001,-0.2) focus=(0.89999998,-0.69999999,0.2) fov=1.04719758 scale=1.5 zoom=0.90322577953339
+  [ok] builtin_preset(-1) fails honestly
+  [ok] builtin_preset(6) fails honestly
+  [ok] builtin_preset(NULL out) fails honestly
+preset_resolve(Rear, origin, identity): rc=1 (expect 1 vs stub; real .so: 0, pos (-1.70967734, 0, 1.67741933), focus (1, 0, 1))
+camera_get_settings: rc=1 active="Rear View" customs=0 (expect rc 1 vs stub; stub echoes the Rear View defaults; real .so: 0)
+camera_apply_preset("Rear View"): rc=-1 (expect -1 vs stub; real .so: 1)
+camera_save_preset("My Overlook"): rc=-1 (expect -1 vs stub; real .so: 1)
+camera_delete_preset("My Overlook"): rc=-1 (expect -1 vs stub; real .so: 1)
+camera_reset_presets: rc=1 (expect 1 vs stub; real .so: 0)
+camera_get_state: rc=1 (expect 1 vs stub; real .so: 0, default Rear View state at the origin)
+camera_update_state: rc=1 (expect 1 vs stub; real .so: 0)
+camera_get_camera: rc=1 (expect 1 vs stub; real .so: 0, position (-1.70967734, 0, 1.67741933), fov 1.047197551, focus_position (1, 0, 1))
+camera_dispatch_leap(LLAgent, getCamera): rc=-1 (expect -1 vs stub; real .so: 1 with the reply)
+camera surface: base_not_linked (stub) — header/struct/call shapes proven, six preset values pinned, no live camera claimed
+camera_harness: all stub checks passed
+```
+
+The six preset values pass against the stub by design (they are
+pinned contract constants, not base data); every session call
+fails honestly as `base_not_linked`. Base surface pinned
+field-for-field against linkpoint-base remote main `fe95aaba`
+via the GitHub API + raw reads (Camera.kt, LeapCamera.kt,
+ViewerSession.kt :2097-2210, ViewerMode.kt) — the local
+base-seed clone is stale at the a117d74 claim and was not used
+as the pin source.
+
+## 2. Prior harnesses re-run after the stub change — VERIFIED
+
+All eight prior harnesses recompiled with zero warnings and
+re-ran, exit 0, still `base_not_linked` as expected: login,
+animesh, E-1 light, macro, voice gate, E-3 light, U-60 text
+mode, eviction. (The macro harness output contains the word
+"FAILED" seven times — those are the expected
+`MacroOutcome.FAILED` enum values the stub reports, each on an
+`[ok]` line, not failed checks.)
+
+## 3. Grid check — VERIFIED
+
+Local OpenSim answers on `http://127.0.0.1:9000/` (HTTP 404 on
+`/` = grid listening; grid was UP at cycle start, no restore
+needed).
+
+## 4. Live leg (not claimed)
+
+The live leg (presets resolved at the live region position,
+LEAP getCamera read-back, custom save/apply/delete/reset vs
+the local OpenSim) replays the base's own live leg through
+`lp_camera_*` and waits on the `.so` link + the Filament 3D
+view; the camera floater + FoV slider are shell-side
+follow-up. No live camera is claimed.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (preset picker, custom preset CRUD, camera
+  floater, FoV slider): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live U-61 leg** (see §4): waits on the `.so` link + a live
+  session vs the local OpenSim + the Filament 3D view.
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
+  Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.
