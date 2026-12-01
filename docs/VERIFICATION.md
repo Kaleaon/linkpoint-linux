@@ -2831,3 +2831,169 @@ harness binaries removed.
   not exist; the working pusher is
   `linkpoint-design-work/push/api_push_generic.py`
   (see §1).
+
+# Verification record — Linkpoint Linux, mirror cycle 28 (Dec 1, 2026)
+
+## 1. What landed
+
+U-69 smooth asset streaming, priority — the STREAMING /
+PRIORITY half only (design §14 U-69): the Windows session-180
+shell spec (840 lines, §§0–14) + Apple session-342 survey
+(F342.1–F342.8) + design §14 U-69 :2346-2380, mirrored to
+Linux parameters. The LOD half is NOT this cycle — already
+specced and mirrored (cycles 13/14). Local commit `58cc0a8`,
+pushed to Kaleaon/linkpoint-linux main as `43342e20`
+(remote tree hash `80eb354c` == local tree hash, verified by
+the pusher + independent readback; remote head read
+immediately before push was still `22d0939e`, tree
+`e74fa0fa` == local parent tree — no push race; ref PATCHed,
+no 422 on the first attempt; remote head re-read after =
+`43342e20`, parent = `22d0939e`).
+
+- Landed: streaming contract block in
+  `include/linkpoint_base.h` (constants
+  `LP_STREAMING_TEXTURE_GATE_SLOTS` 2 /
+  `LP_STREAMING_MESH_GATE_SLOTS` 4 /
+  `LP_STREAMING_SCULPT_GATE_SLOTS` 2 /
+  `LP_STREAMING_ON_DEMAND_CAP` 1 /
+  `LP_STREAMING_STALE_SNAPSHOT_SECONDS` 10 /
+  `LP_STREAMING_ON_DEMAND_HONEST_LIMIT` verbatim;
+  `LpStreamingBoost` WORLD 0 / UI 1 / AVATAR 2 /
+  ON_DEMAND 3 — shell-side ordering labels, NOT the
+  official `EBoostLevel` wire values (G-U69-1);
+  pure `lp_streaming_virtual_size` /
+  `lp_streaming_boost_rank` / `lp_streaming_discard_levels`
+  / `lp_streaming_pump_requests_per_frame` /
+  `lp_streaming_burst_frames` / `lp_streaming_scene_slots_kept`
+  / `lp_streaming_pill_total`; session
+  `lp_streaming_json` / `lp_streaming_capabilities_json` /
+  `lp_streaming_fetch_now` / `lp_streaming_tick`;
+  freeze delta recorded NOT decided: +2 getters + 1 action,
+  proposed-only, 152 → 163 proposed max on the Session 179
+  counting); `docs/U69-ASSET-STREAMING-PARAMETERS.md` (Qt 6
+  consumption: Diagnostics STREAMING card §3.2 honesty core,
+  Settings NETWORK + Cache pointers, M3 pill, on-demand
+  entry points; T1–T20, K-U69-1–9, G-U69-1–12 +
+  G-U69-L1–L3, D-U69-1–8 + D-U69-L1–L3, live legs L1–L4);
+  `tools/streaming_harness.cpp` + stub extension + CMake
+  target.
+- Decisions this chunk: D-U69-L1 — the Diagnostics card is
+  a Qt 6 card, not a WinUI 3 copy (rows, poll, honesty rules
+  per §1 of the parameters doc; specified, not built).
+  D-U69-L2 — the pill's "tap" is a mouse click (or
+  Enter/Space on the focusable pill widget) on Linux;
+  navigation target unchanged (Diagnostics · 5020).
+  D-U69-L3 — `LP_UNSUPPORTED` / `LP_BUSY` are NOT added to
+  `LpStatus` (the cycle-22 `LP_NOT_CONNECTED` precedent);
+  the spec's §8.3 codes are recorded as proposed return
+  codes for the claim to pin; the stub returns
+  `LP_NOT_LINKED` until the export lands.
+- Deliberately NOT declared: no `lp_streaming_set_priority`
+  (reprioritization is the camera's job); no
+  `lp_streaming_cancel` (demotion is delay, never a drop);
+  no `lp_set_bandwidth` (bandwidth row stays disabled until
+  the adaptation claim lands); no per-asset list getter
+  (counts + top-waiting only, G-U69-12); no rate / ETA /
+  percentage getter (D-U69-5); no persistent-cache symbol
+  (§5.3); no mesh/material on-demand symbol (O-U69-3 —
+  textures only); no VRAM / U-29-bias symbol (G-U69-7); no
+  Filament/renderer symbol (the pill is a Qt 6 overlay,
+  specified in the parameters doc, not built here); no
+  event kind (0 events — the card polls `lp_streaming_json`
+  on the Diagnostics 1 s timer, D-U69-3); no boost-enum wire
+  values (G-U69-1). The spec's §8 C-ABI proposals are
+  recorded as the contract's basis; the U-69 C-ABI claim
+  itself is NOT claimed here (pre-staged only, Session 169,
+  gated).
+- Base-seed untouched (U-65 in flight there; Session 2 flag
+  blocks base-seed ops). No WORK-QUEUE claim. Login screen +
+  start-location control + animesh + E-1 + U-59 + E-3 +
+  voice-gate + U-60 + eviction + camera + camera-floater +
+  light-fade + LOD-policy + LOD-UI + retry-teleport +
+  teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 +
+  U-68 + U-63 + spot-shadows + U-63 LANGUAGE-section
+  contracts untouched; all twenty-three prior harnesses
+  re-run after the stub change, still base_not_linked as
+  expected, zero compile warnings.
+
+## 2. New harness — VERIFIED
+
+Command (from the repo root):
+
+    g++ -std=c++17 -Wall -Wextra -Iinclude \
+        tools/streaming_harness.cpp tools/linkpoint_base_stub.cpp \
+        -o /tmp/streaming_harness && /tmp/streaming_harness
+
+Result: compiles clean (zero warnings), runs, all 78 stub
+checks pass (constants 6; T1 3, T2 2, T3 9, T4 8, T5 6, T6 5,
+T7 3 illustrative, T8 2, T9 1, T10 2, T11 2, T12–T14 4, T15 5
+against the cycle-13 `lp_mesh_lod_select_detail` for real —
+d=29 → detail 0 / d=28 → detail 1 matches `lod-ui-spec.md`
+§11 T5 exactly, T16 1, T17 3, T18 2 illustrative, T19 2,
+T20 3, pure-function arg errors 3, session honesty 7:
+`lp_streaming_json` rc 1, `lp_streaming_capabilities_json`
+rc 1, NULL-buffer rc 1, `fetch_now` valid id
+`LP_NOT_LINKED`, NULL/empty id `LP_INVALID_ARGUMENT`,
+`lp_streaming_tick` `LP_NOT_LINKED`). The queue-ordering
+vectors (T2/T8/T9/T11/T16) and the gate/cache/failure models
+(T10/T12/T13/T14/T17/T18/T19) are harness-local reference
+models over the pure functions, labelled as models in the
+harness — a model passing proves the harness's reading of
+the spec, not a live queue.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+Every prior harness recompiled clean (g++ -std=c++17 -Wall
+-Wextra -Iinclude, zero warnings) and ran, every call failing
+honestly as base_not_linked. [ok] counts: e1_light 13,
+e3_light 14, u60_text_mode 29, eviction 28, camera 73,
+camera_floater 36, light_fade 29, macro 22, voice_gate 14,
+mesh_lod 47, lod_ui 54, teleport 32, teleport_ui 63,
+u62_voice_moderation 105, e3_remainder 55,
+account_creation 114, u67_recording_consent 44,
+motion_interpolation 50, i18n 99, spot_shadow 53,
+language_section 87; login + animesh use a different output
+format (no [ok] markers) but both ran rc 0 and reported
+base_not_linked honestly. Zero [FAIL] markers in any harness
+(strict `[FAIL]` grep is 0 everywhere — macro's "FAILED" /
+teleport's / teleport_ui's "FAIL" strings are the expected
+enum/phase names on [ok] lines, per the cycle-27 record).
+Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+listening; grid was UP at cycle start, no restore needed).
+Nothing downloaded; /tmp harness binaries removed.
+
+## 4. Live leg (not claimed)
+
+- **Live legs L1–L4** (see the parameters doc §12): queue
+  order vs scripted traffic on the local OpenSim, on-demand
+  jump under the D-U69-2 cap, discard refinement + pump
+  budget vs a live session, Qt 6 build — all wait on the
+  `.so` link + a live session + the Filament 3D view (M3).
+  The pill, the pump, and the on-demand entry points are
+  specified, not built.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (Diagnostics STREAMING card, pill,
+  on-demand entry points): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet — the
+  header remains a documented target contract the base-side
+  export must satisfy.
+- **Live legs L1–L4** (see §4).
+- **Boost enum** (G-U69-1), **Firestorm on-demand mechanism**
+  (G-U69-2), **GetTexture-cap discard** (G-U69-3),
+  **mesh-cap byte ranges** (G-U69-4), **OpenSim priority
+  behaviour** (G-U69-5): open, not re-decided here.
+- **`LP_UNSUPPORTED` / `LP_BUSY` reconciliation** (G-U69-L3):
+  the claim session pins the return-code names; this header
+  does not add the enumerators.
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle start and close — BELOW the
+  55 GB floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- **Pusher path**: the brief's
+  `linkpoint-repos-work/push/api_push_generic.py` does
+  not exist; the working pusher is
+  `linkpoint-design-work/push/api_push_generic.py`
+  (see §1).
