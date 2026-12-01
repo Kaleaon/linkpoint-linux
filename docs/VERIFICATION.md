@@ -4888,9 +4888,9 @@ No live leg is claimed by this cycle.
 ## 5. Not verified (pending, labelled in code and docs)
 
 - Qt 6 build (no Qt 6 on VM).
-- Base .so link (no C ABI export yet; this cycle adds +2
-  counted names — the 430/431 reservations — PROPOSED-ONLY;
-  freeze stands at 216 standalone / 226 standing order).
+- Base .so link (no C ABI export yet; the two 430/431
+  reservations are constants, not counted names — the freeze
+  is unchanged at 214 standalone / 224 standing order).
 - Live legs L1–L4 wait on the .so + a live session + the
   Filament 3D view.
 - animesh_harness.cpp still has NO CMake target
