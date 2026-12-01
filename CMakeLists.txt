@@ -157,3 +157,19 @@ add_executable(camera_floater_harness
     tools/camera_floater_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(camera_floater_harness PRIVATE include)
+
+# --- E-3 punctual-light fade hysteresis harness (no Qt) -------------
+# Proves the C ABI fade surface (design §6, LIGHT_FADE_TIME =
+# 0.2 s; first shell implementation: iOS NearbyLightFader,
+# Apple cycle 6, vectors V1-V6) compiles, links and runs against
+# the stub. Same standing as login_harness: a LINK CHECK ONLY.
+# The pure visibility function is computed by the stub (pure
+# math, like the camera presets) and its V1-V3 numbers are
+# checked; every stateful call (create / update / tick /
+# nearby / count / fade_for) fails honestly as base_not_linked.
+# No Filament light entities, no live-feed symbol are probed
+# (none exist in this contract, deliberately).
+add_executable(light_fade_harness
+    tools/light_fade_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(light_fade_harness PRIVATE include)

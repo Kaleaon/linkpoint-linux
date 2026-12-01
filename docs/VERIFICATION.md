@@ -800,3 +800,131 @@ link + the Filament 3D view. No live floater is claimed.
 - **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
   Nothing was downloaded this cycle; source-only work, /tmp
   harness binaries removed.
+
+# Verification record — Linkpoint Linux, mirror cycle 12 (Nov 30, 2026)
+
+Mirror cycle 12. Target: E-3 punctual-light fade hysteresis
+(`LIGHT_FADE_TIME` = 0.2 s), the shell-side remainder of E-3.
+Source of truth: `~/workspace/linkpoint-apple/Linkpoint/LightFade.swift`
++ `~/workspace/linkpoint-apple/docs/E3-PUNCTUAL-LIGHTS-IOS.md` fade
+section (vectors V1–V6) + NEW-VERSION-DESIGN.md §6 E-3 passage.
+Pinned from official viewer main: `pipeline.cpp` blob `686638a0`
+`calcNearbyLights` `:5565` + `setupHWLights` fade `:5876-5892`,
+`pipeline.h` blob `c0513063` `Light` struct `:836-859`,
+`lllightconstants.h:32` `LIGHT_FADE_TIME = 0.2f`.
+
+## 1. What landed
+
+- `include/linkpoint_base.h` — fade section: `LpLightFadeEntry`
+  (light id + fade seconds + viewer distance) stored inside the
+  opaque `LpLightFadeSet` (one per session) + `LpFadedNearbyLight`
+  (light id + position + params already multiplied by visibility
+  + image/spot flag + distance + visibility);
+  `LP_LIGHT_FADE_TIME 0.2f`,
+  `LP_LIGHT_FADE_START_OUT -0.0001f`;
+  `lp_light_fade_create / destroy / reset / forget / count /
+  for / visibility / update / tick / nearby`. UPDATE/FIND/INSERT
+  over the `lp_nearby_lights_select` result; TICK advances by
+  the frame interval; newcomer-wait rule (~0.4 s swap,
+  non-deferred); drop rule (fade <= -0.2). Deliberately NO
+  Filament/renderer symbol, NO live-feed symbol (the registry
+  is empty until the base E-3 port lands — the base's
+  ObjectDecoder still SKIPS the 0x20/0x40 payloads). The
+  header's old "fade is NOT modelled here" notes
+  (`:662`, `:817`) now point at this section.
+- `docs/E3-PUNCTUAL-LIGHTS-PARAMETERS.md` — fade section with
+  the model verbatim, the `localLightCount` < 1 deviation, the
+  V1–V6 vectors, and the Qt 6 consumption (per-frame tick from
+  the render loop, visibility applied to the Filament light
+  intensity, status-bar diagnostics).
+- `tools/light_fade_harness.cpp` + stub extension + CMake
+  target, porting iOS vectors V1–V6.
+
+## 2. The localLightCount < 1 rule this contract implements
+
+CLEAR, not the viewer's stale set. The viewer returns early
+from `calcNearbyLights` and leaves a STALE set behind (its
+`setupHWLights` would still light them). This contract clears
+the fade set and returns no lights — turning lights off must
+turn them off, not freeze them. Same rule as the iOS shell;
+recorded in the header, the parameters doc, and the harness.
+
+## 3. New harness — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude tools/light_fade_harness.cpp \
+    tools/linkpoint_base_stub.cpp -o /tmp/light_fade_harness
+/tmp/light_fade_harness
+```
+
+Compiles clean, zero warnings. All 29 stub checks pass:
+
+- `LIGHT_FADE_TIME` 0.2 s and the -0.0001 flip constant pinned.
+- Pure visibility (computed by the stub — pure math, like the
+  camera presets): V1 visibility(0) = 0, visibility(1/60) =
+  0.0833, visibility(11/60) = 0.9167, visibility(0.2) = 1.0;
+  overshoot 0.2167 clamps to 1.0; V2 visibility(-0.0001) =
+  0.9995, visibility(-0.1834) = 0.0830 (0.0828 within the
+  0.001 tolerance), visibility(-0.2) = 0; V3 visibility(0.15)
+  = visibility(-0.05) = 0.75 — reversal preserves visibility.
+- Stateful calls fail honestly vs the stub: create returns
+  NULL, count -1, fade_for rc 1 without filling, update /
+  tick / nearby (deferred and non-deferred) rc 1 with
+  out_count 0, zero local_light_count nearby rc 1 with
+  out_count 0 (real .so must return rc 0, count 0, set
+  cleared); reset/forget/destroy on NULL do not crash.
+- V4 swap timing, V5 selected-light, V6 intensity-gate are
+  real-.so checks, recorded in the harness header comment —
+  the stub has no fade set to run them on.
+
+Exit 0. This proves the header, the fade request shapes and
+the link all work. It proves nothing about a live fade — the
+stub holds no fade state, by design.
+
+## 4. Prior harnesses re-run after the stub change — VERIFIED
+
+All ten prior harnesses recompiled clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) and ran, every call failing
+honestly as `base_not_linked`:
+
+- login: exit 0, reports `base_not_linked` (no [ok] markers
+  in its output format — unchanged from prior cycles).
+- animesh: exit 0, `base_not_linked` (same format note).
+- e1_light: 13/13 [ok] checks pass.
+- macro: 22 [ok] checks pass (the 7 "FAIL" strings are the
+  expected `MacroOutcome.FAILED` enum values on [ok] lines,
+  not failed checks — same as cycles 9/11).
+- voice_gate: 14/14 [ok] checks pass.
+- e3_light: 14/14 [ok] checks pass.
+- u60_text_mode: 29/29 [ok] checks pass.
+- eviction: 28/28 [ok] checks pass.
+- camera: 73/73 [ok] checks pass.
+- camera_floater: 36/36 [ok] checks pass.
+
+No prior surface was touched by the stub extension except
+the shared stub file itself; all surfaces unbroken.
+
+## 5. Live leg (not claimed)
+
+The live fade leg (V1–V6 frame-by-frame against the real
+`.so` + scripted ObjectUpdate traffic with 0x20/0x40
+ExtraParams, local OpenSim at http://127.0.0.1:9000/) waits
+on the base `.so` link + the Filament 3D view. No live fade
+is claimed. Local OpenSim answers on `http://127.0.0.1:9000/`
+(HTTP 404 on `/` = grid listening; grid was UP at cycle
+start, no restore needed).
+
+## 6. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (render-loop tick, Filament light intensity,
+  status-bar diagnostics): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live fade leg** (see §5): waits on the `.so` link + a
+  live session vs the local OpenSim + the Filament 3D view.
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
+  Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.

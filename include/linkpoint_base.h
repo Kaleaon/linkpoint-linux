@@ -659,10 +659,10 @@ int lp_macro_enforcement_state(void);
  *     comes from the projection texture / FOV, not mCutoff.
  *
  * Deliberately NOT declared:
- *   - No fade-hysteresis symbol. The LIGHT_FADE_TIME fade in/out
- *     and the already-nearby preference need frame state the
- *     trunk does not model yet (selectNearbyLights is a pure
- *     resolver); that is the next chunk, not a symbol here.
+ *   - Fade hysteresis is declared in its own section below
+ *     (LP_LIGHT_FADE_TIME, LpLightFadeSet, lp_light_fade_*):
+ *     the UPDATE/FIND/INSERT + TICK frame state over this
+ *     resolver's result. The pure resolver above stays pure.
  *   - No Filament light-entity / spot-projection / multi-light
  *     batching / spot-shadow-map symbol. E-3 decode + selection
  *     only — the renderer remainder is specified in
@@ -814,10 +814,10 @@ int lp_light_is_spotlight(const char* object_id);
  * Returns 0 on success, non-zero when out_capacity is too small
  * for the uncapped deferred result (the caller grows the buffer
  * and retries — deferred selection is uncapped by design) or
- * until the export lands. Fade hysteresis is NOT modelled here
- * (needs frame state — next chunk); the already-nearby
- * preference and the attachment/HUD/complex-avatar exclusions
- * are likewise not modelled in this pure resolver.
+ * until the export lands. Fade hysteresis lives in the section
+ * below (lp_light_fade_*); the already-nearby preference and
+ * the attachment/HUD/complex-avatar exclusions are likewise
+ * not modelled in this pure resolver.
  */
 int lp_nearby_lights_select(const LpLightCandidate* candidates,
                             int32_t count,
@@ -828,6 +828,262 @@ int lp_nearby_lights_select(const LpLightCandidate* candidates,
                             LpNearbyLight* out,
                             int32_t out_capacity,
                             int32_t* out_count);
+
+/* ---- Punctual-light fade hysteresis (E-3, LIGHT_FADE_TIME) -------- */
+/*
+ * Contract for the viewer's calcNearbyLights UPDATE/FIND/INSERT
+ * phases + the setupHWLights per-frame fade tick, as a stateful
+ * C ABI surface over lp_nearby_lights_select's pure resolver.
+ * Source of truth (read-only; pinned Nov 30, 2026 from official
+ * viewer main via the GitHub API):
+ *   lllightconstants.h:32 — LIGHT_FADE_TIME = 0.2f
+ *   pipeline.cpp blob 686638a0 — calcNearbyLights :5565,
+ *     setupHWLights fade application :5876-5892
+ *   pipeline.h blob c0513063 — Light struct :836-859
+ *     (dist sort key, fade field; light_set_t sorted closest
+ *     first, tie-break drawable pointer)
+ * First shell implementation anywhere in Linkpoint: iOS
+ * NearbyLightFader (Linkpoint/LightFade.swift, Apple cycle 6;
+ * vectors V1-V6 in docs/E3-PUNCTUAL-LIGHTS-IOS.md, verified by
+ * transliteration). This section is the Linux C ABI translation
+ * of that same model — same constants, same phases, same
+ * vectors — expressed for the Qt 6 / Filament shell.
+ *
+ * THE MODEL (verbatim from that source — do NOT "simplify" it):
+ *   - `fade` is a TIME in seconds, not 0...1: >= 0 means fading
+ *     IN (visibility rises 0 -> 1 as fade goes 0 -> 0.2);
+ *     < 0 means fading OUT (visibility falls 1 -> 0 as fade
+ *     goes -0 -> -0.2). New lights enter at fade 0: invisible
+ *     on their first frame, fully visible 0.2 s later.
+ *   - UPDATE (per frame, before FIND/INSERT): drop a light
+ *     whose fade is <= -LIGHT_FADE_TIME (fully faded out); a
+ *     light still in range (dist < maxDistance) with fade < 0
+ *     reverses direction — fade += LIGHT_FADE_TIME, so a
+ *     0.75-visible light stays 0.75 visible but fades back in;
+ *     a light out of range with fade >= LIGHT_FADE_TIME (was
+ *     fully visible) flips to -0.0001, else if fade >= 0 it
+ *     flips by fade -= LIGHT_FADE_TIME.
+ *   - FIND: new in-range lights enter at fade 0; non-deferred
+ *     keeps the 6 closest new lights (tightening maxDistance
+ *     to the 6th).
+ *   - INSERT: deferred inserts every new light; non-deferred
+ *     inserts while the set has < 6, else a new light closer
+ *     than the farthest marks the farthest to fade out with
+ *     the same reverse rule — and is NOT inserted that frame.
+ *     It joins once the farthest has fully faded out and
+ *     dropped, so a swap takes ~0.4 s end to end (0.2 out +
+ *     0.2 in). This deferred swap IS the hysteresis; do not
+ *     "fix" it into an instant replacement.
+ *   - TICK (per frame, setupHWLights, after selection): fade <
+ *     LIGHT_FADE_TIME advances by the frame interval
+ *     (gFrameIntervalSeconds) — fade += dt fading in, fade -=
+ *     dt fading out — and visibility is fade / LIGHT_FADE_TIME
+ *     (in) or 1 + fade / LIGHT_FADE_TIME (out), clamped 0...1;
+ *     fade >= LIGHT_FADE_TIME is fully visible with no tick.
+ *     The rendered colour is multiplied by visibility (colour
+ *     alpha = intensity, so intensity fades too).
+ *   - The stored fade may overshoot 0.2 by one frame interval
+ *     in floating point (12 x 1/60 = 0.199999... < 0.2, so one
+ *     extra tick lands at ~0.2167) — no visible effect, since
+ *     visibility is 1 once fade >= 0.2; the viewer (F32) has
+ *     the same artifact.
+ *
+ * localLightCount BELOW 1 — DELIBERATE DEVIATION, recorded:
+ * the viewer returns early from calcNearbyLights and leaves a
+ * STALE set behind (its setupHWLights would still light
+ * them). This contract CLEARS the fade set and returns no
+ * lights instead — turning lights off must turn them off,
+ * not freeze them. Same rule as the iOS shell; do NOT "fix"
+ * it back to the viewer's stale set silently.
+ *
+ * NOT modelled here (same as the iOS shell — no such data
+ * reaches the registry yet): avatar too complex / muted /
+ * too slow; attachments when sRenderAttachedLights is false,
+ * and HUD attachments; a drawable losing its LIGHT state is
+ * the shell analogue lp_light_fade_forget (object killed, or
+ * its update carried no PARAMS_LIGHT block) — that forgets
+ * the fade entry outright, the same observable outcome one
+ * frame earlier than the viewer's fade-out.
+ *
+ * Deliberately NOT declared:
+ *   - No Filament light-entity / renderer symbol: the shell
+ *     reads LpFadedNearbyLight per frame and applies visibility
+ *     to the Filament light intensity itself (see the docs).
+ *   - No live-feed symbol: the fade registry is EMPTY until
+ *     the base E-3 port lands (the base's ObjectDecoder still
+ *     SKIPS the 0x20/0x40 payloads — presence only). No symbol
+ *     here may claim a light the base cannot supply yet.
+ *   - No avatar / attachment feed symbol (see above).
+ *
+ * STATUS (Nov 30, 2026): same as the rest of the E-3 surface —
+ * the base does NOT yet export these symbols. These
+ * declarations are the TARGET CONTRACT the base-side export
+ * must satisfy when it lands the E-3 fade state.
+ */
+
+/* Fade time (lllightconstants.h:32): a light takes this long
+ * (seconds) to fade fully in or out. */
+#define LP_LIGHT_FADE_TIME 0.2f
+/* The fade value a fully-visible light flips to when it starts
+ * fading out (pipeline.cpp calcNearbyLights UPDATE phase). */
+#define LP_LIGHT_FADE_START_OUT -0.0001f
+
+/* LpLightFadeSet — opaque per-frame fade state owned by the base
+ * (one per region/session; create on login, reset on region
+ * change, destroy on logout). The shell never reads its fields. */
+typedef struct LpLightFadeSet LpLightFadeSet;
+
+/* LpLightFadeEntry — one light's stored fade state inside the
+ * set: the viewer's Light struct reduced to what the shell can
+ * inspect (local id + fade time in seconds + the last computed
+ * viewer distance, the set's sort key). fade >= 0 is fading in,
+ * fade < 0 is fading out; visibility is derived from fade by
+ * lp_light_fade_visibility (fade / 0.2 in, 1 + fade / 0.2 out,
+ * clamped 0...1). Returned by lp_light_fade_for. */
+typedef struct LpLightFadeEntry {
+    int64_t local_id;
+    float fade;       /* seconds; >= 0 in, < 0 out */
+    float distance;   /* last computed viewer distance */
+} LpLightFadeEntry;
+
+/* One light the renderer shows this frame, with the viewer's
+ * per-frame visibility applied — mirrors FadedNearbyLight. Colour
+ * and intensity are ALREADY multiplied by visibility (the
+ * viewer sends light_color * fade to the shader; colour alpha
+ * is the intensity). has_image = 1 when the light carries a
+ * PARAMS_LIGHT_IMAGE (0x40) block, i.e. it is a spot. Lights
+ * with visibility 0 (new lights on their first frame) are kept
+ * in fade state but OMITTED from the returned set — the viewer
+ * uploads nothing for them that frame either. */
+typedef struct LpFadedNearbyLight {
+    int64_t local_id;
+    float position[3];
+    LpLightParams params;       /* colour/intensity x visibility */
+    LpLightImageParams image;   /* valid when has_image == 1 */
+    int32_t has_image;          /* 1 = spot (projection texture) */
+    float distance;             /* viewer distance, closest first */
+    float visibility;           /* 0...1 for this frame */
+} LpFadedNearbyLight;
+
+/*
+ * lp_light_fade_create / lp_light_fade_destroy — own one fade
+ * set. create returns NULL until the export lands (base_not_
+ * linked); destroy accepts NULL (no-op). One set per session.
+ */
+LpLightFadeSet* lp_light_fade_create(void);
+void lp_light_fade_destroy(LpLightFadeSet* set);
+
+/*
+ * lp_light_fade_reset — clear all fade state (logout / region
+ * change). No-op on a NULL set. This is also what the
+ * localLightCount < 1 rule does — see lp_light_fade_nearby.
+ */
+void lp_light_fade_reset(LpLightFadeSet* set);
+
+/*
+ * lp_light_fade_forget — forget one light's fade state (its
+ * object was killed, or its update carried no PARAMS_LIGHT
+ * block — the shell analogue of the viewer's LIGHT-state drop).
+ * No-op on a NULL set or an unknown id.
+ */
+void lp_light_fade_forget(LpLightFadeSet* set, int64_t local_id);
+
+/*
+ * lp_light_fade_count — number of entries currently in fade
+ * state (including visibility-0 newcomers not yet shown);
+ * -1 when the set is NULL / base not linked.
+ */
+int lp_light_fade_count(const LpLightFadeSet* set);
+
+/*
+ * lp_light_fade_for — the stored fade entry for one light (its
+ * fade time in seconds — >= 0 fading in, < 0 fading out — and
+ * its last computed viewer distance); fills *entry_out and
+ * returns 0 when the light is in the set, non-zero when it is
+ * not / base not linked. Exposed for inspection and the doc's
+ * test vectors (V3 reversal, V4 swap timing).
+ */
+int lp_light_fade_for(const LpLightFadeSet* set, int64_t local_id,
+                      LpLightFadeEntry* entry_out);
+
+/*
+ * lp_light_fade_visibility — the PURE visibility function
+ * (setupHWLights :5876-5892): fade >= 0 -> fade /
+ * LIGHT_FADE_TIME; fade < 0 -> 1 + fade / LIGHT_FADE_TIME;
+ * clamped 0...1; fade >= LIGHT_FADE_TIME is 1. No base state
+ * is needed, so the stub computes it — it is pure math, the
+ * same way the camera presets are pinned contract constants.
+ * V1: visibility(0) = 0, visibility(1/60) = 0.0833,
+ * visibility(0.1833) = 0.9167, visibility(0.2) = 1.
+ * V2: visibility(-0.0001) = 0.9995.
+ * V3: visibility(0.15) = visibility(-0.05) = 0.75.
+ */
+float lp_light_fade_visibility(float fade);
+
+/*
+ * lp_light_fade_update — the UPDATE/FIND/INSERT phases of
+ * calcNearbyLights for one frame, over the lp_nearby_lights_select
+ * result shape (candidates scored by the viewer distance rule;
+ * maxDistance = far_clip deferred, else min(far_clip,
+ * LIGHT_MAX_RADIUS*4)). Mutates the fade set only: drops fully
+ * faded-out lights (fade <= -0.2), reverses direction on
+ * in-range / out-of-range flips, enters new in-range lights at
+ * fade 0 (non-deferred: closest 6), and in non-deferred mode
+ * marks the farthest to fade out instead of inserting a closer
+ * newcomer (which joins once the farthest drops, ~0.4 s swap).
+ * local_light_count below 1 CLEARS the set (deliberate
+ * deviation from the viewer's stale set — see the section
+ * header). No tick, no output — pair with lp_light_fade_tick.
+ * Returns 0 on success, non-zero when the set is NULL / base
+ * not linked.
+ */
+int lp_light_fade_update(LpLightFadeSet* set,
+                         const LpLightCandidate* candidates,
+                         int32_t count,
+                         const float camera_xyz[3],
+                         float far_clip,
+                         int32_t deferred,
+                         int32_t local_light_count);
+
+/*
+ * lp_light_fade_tick — the TICK phase of setupHWLights for one
+ * frame, after lp_light_fade_update: fade < LIGHT_FADE_TIME
+ * advances by frame_interval (gFrameIntervalSeconds — the
+ * caller supplies it; there is no default, because a guessed
+ * clock would silently mistime every fade), visibility is
+ * fade / 0.2 (in) or 1 + fade / 0.2 (out), clamped 0...1.
+ * Writes the shown lights, closest first, visibility-0 lights
+ * omitted, into `out` (at most out_capacity entries);
+ * *out_count is the number written. Returns 0 on success,
+ * non-zero when the set is NULL / out_capacity is too small
+ * for the shown set / base not linked.
+ */
+int lp_light_fade_tick(LpLightFadeSet* set,
+                       float frame_interval,
+                       LpFadedNearbyLight* out,
+                       int32_t out_capacity,
+                       int32_t* out_count);
+
+/*
+ * lp_light_fade_nearby — the one-call-per-frame entry point
+ * the renderer calls: lp_light_fade_update followed by
+ * lp_light_fade_tick, with the same inputs. local_light_count
+ * below 1 clears the set and writes no lights (the deliberate
+ * deviation — see the section header). Returns 0 on success,
+ * non-zero when the set is NULL / out_capacity is too small /
+ * base not linked.
+ */
+int lp_light_fade_nearby(LpLightFadeSet* set,
+                         const LpLightCandidate* candidates,
+                         int32_t count,
+                         const float camera_xyz[3],
+                         float far_clip,
+                         int32_t deferred,
+                         float frame_interval,
+                         int32_t local_light_count,
+                         LpFadedNearbyLight* out,
+                         int32_t out_capacity,
+                         int32_t* out_count);
 
 /* ---- Voice gate (base 5569886f, design §14 / voice) ------------------- */
 /*

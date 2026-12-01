@@ -328,6 +328,117 @@ int lp_nearby_lights_select(const LpLightCandidate* candidates,
     return 1; /* base_not_linked */
 }
 
+/* ---- Punctual-light fade hysteresis (E-3, LIGHT_FADE_TIME) — stub. - */
+/* Every stateful call fails honestly: create returns NULL (no
+ * fade set exists until the base exports the surface), update /
+ * tick / nearby return 1, count returns -1, fade_for returns 1
+ * without filling. reset / forget / destroy are no-ops on NULL.
+ * The ONE exception is lp_light_fade_visibility: it is pure
+ * math (no base state), so the stub computes it — the same
+ * standing as the camera presets, which are pinned contract
+ * constants that pass against the stub by design. A caller that
+ * mistakes the stub's visibility numbers for a live fade is
+ * still wrong about every light: no set exists, so no light
+ * ever reaches the renderer through this surface. */
+
+LpLightFadeSet* lp_light_fade_create(void) {
+    return nullptr; /* base_not_linked: no fade set */
+}
+
+void lp_light_fade_destroy(LpLightFadeSet* set) {
+    (void)set; /* no-op on NULL */
+}
+
+void lp_light_fade_reset(LpLightFadeSet* set) {
+    (void)set; /* no-op on NULL */
+}
+
+void lp_light_fade_forget(LpLightFadeSet* set, int64_t local_id) {
+    (void)set;
+    (void)local_id; /* no-op on NULL */
+}
+
+int lp_light_fade_count(const LpLightFadeSet* set) {
+    (void)set;
+    return -1; /* unknown / base not linked */
+}
+
+int lp_light_fade_for(const LpLightFadeSet* set, int64_t local_id,
+                      LpLightFadeEntry* entry_out) {
+    (void)set;
+    (void)local_id;
+    (void)entry_out;
+    return 1; /* base_not_linked: no fade stored */
+}
+
+float lp_light_fade_visibility(float fade) {
+    /* Pure setupHWLights formula — computed here, no base state.
+     * fade >= 0.2 is fully visible; fade <= -0.2 is fully out. */
+    float v;
+    if (fade >= LP_LIGHT_FADE_TIME) return 1.0f;
+    if (fade <= -LP_LIGHT_FADE_TIME) return 0.0f;
+    if (fade >= 0.0f) v = fade / LP_LIGHT_FADE_TIME;
+    else v = 1.0f + fade / LP_LIGHT_FADE_TIME;
+    if (v < 0.0f) v = 0.0f;
+    if (v > 1.0f) v = 1.0f;
+    return v;
+}
+
+int lp_light_fade_update(LpLightFadeSet* set,
+                         const LpLightCandidate* candidates,
+                         int32_t count,
+                         const float camera_xyz[3],
+                         float far_clip,
+                         int32_t deferred,
+                         int32_t local_light_count) {
+    (void)set;
+    (void)candidates;
+    (void)count;
+    (void)camera_xyz;
+    (void)far_clip;
+    (void)deferred;
+    (void)local_light_count;
+    return 1; /* base_not_linked */
+}
+
+int lp_light_fade_tick(LpLightFadeSet* set,
+                       float frame_interval,
+                       LpFadedNearbyLight* out,
+                       int32_t out_capacity,
+                       int32_t* out_count) {
+    (void)set;
+    (void)frame_interval;
+    (void)out;
+    (void)out_capacity;
+    if (out_count != nullptr) *out_count = 0;
+    return 1; /* base_not_linked */
+}
+
+int lp_light_fade_nearby(LpLightFadeSet* set,
+                         const LpLightCandidate* candidates,
+                         int32_t count,
+                         const float camera_xyz[3],
+                         float far_clip,
+                         int32_t deferred,
+                         float frame_interval,
+                         int32_t local_light_count,
+                         LpFadedNearbyLight* out,
+                         int32_t out_capacity,
+                         int32_t* out_count) {
+    (void)set;
+    (void)candidates;
+    (void)count;
+    (void)camera_xyz;
+    (void)far_clip;
+    (void)deferred;
+    (void)frame_interval;
+    (void)local_light_count;
+    (void)out;
+    (void)out_capacity;
+    if (out_count != nullptr) *out_count = 0;
+    return 1; /* base_not_linked */
+}
+
 /* ---- Voice gate (base 5569886f) — stub. ------------------------------ */
 /* Every call fails honestly by returning the no-data value
  * LP_VOICE_UNKNOWN — never a caller value, never WebRtc. The
