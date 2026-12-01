@@ -592,3 +592,28 @@ add_executable(diagnostics_harness
     tools/diagnostics_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(diagnostics_harness PRIVATE include)
+
+# Layout packs + theme support harness (no Qt) ---------------------
+# Mirror cycle 35 (Dec 1, 2026): the layout-packs + theme surface
+# in include/linkpoint_base.h (the "Layout packs + theme support"
+# section). The pure functions (contrast math, catalogue lookups,
+# palette tokens) are computed by the stub FOR REAL from
+# ColorContrast.kt / LayoutPacks.kt / Palettes.kt at Android
+# 4c7ea6f7 and are checked against Python float64 goldens from
+# the same trunk sources, including the full 24x24 token table
+# (FNV-1a 64) and the 216-combination WCAG matrix replayed
+# through a labelled local model of Theme.kt's scheme builder;
+# the session functions (layout_get/set, palette_get/set,
+# selection_json, reset_defaults) fail honestly with
+# LP_NOT_LINKED, the getters echoing the defaults
+# (modern_glass / ink). Same standing as the other harnesses:
+# a LINK CHECK ONLY. No live theme leg is claimed (no .so, no
+# Qt 6, no Filament 3D view yet). The Qt 6 consumption
+# (Appearance picker, per-install theme.json v1 under
+# ~/.config/linkpoint/, QPalette mapping of the 32 M3 slots,
+# corner/font application, LCARS void handling) is specified
+# in docs/LAYOUT-THEME-PARAMETERS.md, not probed here.
+add_executable(layout_theme_harness
+    tools/layout_theme_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(layout_theme_harness PRIVATE include)

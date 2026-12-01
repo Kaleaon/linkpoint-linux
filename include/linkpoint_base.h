@@ -9282,6 +9282,563 @@ int lp_diagnostics_log_tail_line(int index, char* out, size_t out_len);
 int lp_diagnostics_redact(const char* in, char* out, size_t out_len);
 
 
+/* ==================================================================
+ * Layout packs + theme support (mirror cycle 35, Dec 1, 2026).
+ *
+ * Mirror target: layout packs + theme support, LANDED in
+ * Kaleaon/Linkpoint-Android remote main 4c7ea6f7 (11:56 CST,
+ * +2988/-312, 19 files): new theme/LayoutPacks.kt (216),
+ * theme/ColorContrast.kt (149), ui/AppearancePicker.kt (416),
+ * Theme.kt rework, Root.kt theme application (+1059/-39),
+ * restyles of LoginScreen, MapScreen, MoreScreens,
+ * PeopleScreens, WorldScreen, ChatScreen,
+ * ErrorRecoveryComponents, TeleportCrystalHero/ModalSheet,
+ * Prefs keys, MainActivity/ViewerHost wiring,
+ * ThemeAndLayoutTest.kt. Read in full via the GitHub API
+ * route this cycle (commit sha
+ * 4c7ea6f73a94d781532fb3c6ffbe5cf1c49133b4).
+ *
+ * Catalogue authority is linkpoint-design, design §7
+ * ("Geometry ⊥ colour"): 9 selectable layout packs
+ * (Ink Terminal, LCARS Console, Metro Tiles, Frutiger Aero,
+ * Art Deco, Press, Modern Glass, Material3, Cyberpunk) pair
+ * orthogonally with the Ktheme palettes at runtime, with no
+ * per-screen hex overrides; WCAG enforcement is automatic
+ * (every semantic foreground token passes ensureMinContrast
+ * against both bg and surf: >= 4.5:1 text, >= 3.0:1 chrome,
+ * hue-preserving). Canonical pack ids + geometry profiles
+ * are pinned here from linkpoint-design
+ * docs/layout-variations.json (9 entries, read this cycle:
+ * metro TILES/SHARP/COMFORTABLE, lcars SWEEP/PILLED/
+ * COMPACT, frutiger_aero TABS/ROUNDED/COMFORTABLE,
+ * art_deco RAIL/SHARP/COMPACT, terminal TABS/SHARP/
+ * COMPACT, modern_glass TABS/ROUNDED/STANDARD,
+ * material3 TABS/ROUNDED/STANDARD, cyberpunk RAIL/SHARP/
+ * COMPACT, press TABS/SHARP/COMFORTABLE).
+ *
+ * ANDROID PARITY GAP, recorded not faked: the Android
+ * trunk implements only 6 of the 9 packs, under renamed
+ * keys — polished (= modern_glass), terminal, lcars,
+ * metro, rule_rail (= art_deco), press — and its
+ * LayoutPacks.kt / ThemeAndLayoutTest.kt assert 6 packs
+ * and 24 palettes (144 combinations). The three design
+ * packs Android has NOT landed — frutiger_aero,
+ * material3, cyberpunk — are in this contract with their
+ * design-canonical identity (nav model, corner profile,
+ * density, fonts) but with geometry_pinned == 0 and
+ * LP_THEME_VALUE_UNPINNED in every geometry field the
+ * design doc does not pin (frutiger_aero pins only its
+ * corner endpoints, 12/18 dp, from "12-18px curved
+ * corners"). No shell may present them as landed, and
+ * no geometry value for them is invented here.
+ *
+ * PALETTE COUNT, corrected this cycle: the brief's "37
+ * colour packs" is the Ktheme REGISTRY count (37 JSON
+ * files under Ktheme/themes/examples/), but the Android
+ * trunk ships 24 palettes (Palettes.kt, ported from
+ * src/theme/palettes.js; ThemeAndLayoutTest asserts 24
+ * with unique keys and 23 tokens each). This contract
+ * pins the 24 trunk-shipped palettes and their token
+ * values verbatim (mechanically transcribed from
+ * Palettes.kt at 4c7ea6f7 — never hand-typed). The 13
+ * registry packs the trunk has not ported arrive via the
+ * Ktheme sync pipeline (design §7), never invented
+ * here. Verified combinations are therefore 9 x 24 =
+ * 216; 333 (= 9 x 37) is the registry-wide figure, not
+ * the shipped figure.
+ *
+ * Android key mapping (for cross-platform readers):
+ * polished -> modern_glass, rule_rail -> art_deco.
+ * Defaults: layout modern_glass (Android Prefs default
+ * "polished"), palette ink (Android Prefs default
+ * "ink"). Prefs keys are "layout" / "palette" (Prefs.kt).
+ *
+ * Linux piece (this section): the C ABI contract +
+ * parameters + harness, in Linux parameters (resizable
+ * desktop window, keyboard-first Tab/Enter/Esc, XDG
+ * config ~/.config/linkpoint/ —
+ * docs/LAYOUT-THEME-PARAMETERS.md). The Qt 6 shell
+ * applies the selected pack + palette to every screen
+ * (login first — the login screen is the first surface
+ * a new user sees — then chat, world, map, people,
+ * settings), offers the picker in Settings/Appearance,
+ * and persists the selection in a per-install
+ * theme.json v1 file under ~/.config/linkpoint/
+ * (keys "layout" / "palette", the same key names as
+ * Android Prefs). No file-write C symbol: the shell
+ * owns the file; the session verbs below are the
+ * selection surface.
+ *
+ * DECISIONS (D-L-THEME-*):
+ *   D-L-THEME-1: catalogue ids are design-canonical
+ *     (layout-variations.json); Android's renamed keys
+ *     map onto them and never leak into this header.
+ *   D-L-THEME-2: unknown layout/palette key falls back
+ *     at READ time (modern_glass / ink), exactly as
+ *     Android LayoutPacks.byKey / Palettes.byKey;
+ *     setters accept any non-empty key (forward-
+ *     compatible with packs the base adds later) and
+ *     reject NULL/empty with LP_INVALID_ARGUMENT.
+ *   D-L-THEME-3: the contrast math (relative luminance,
+ *     contrast ratio, blend, ensureMinContrast,
+ *     ensureMinContrastAgainstBoth, bestOnColor) is
+ *     PURE and the stub computes it FOR REAL, ported
+ *     from ColorContrast.kt: WCAG 2.1 linearisation
+ *     (threshold 0.04045, exponent 2.4), 16-step binary
+ *     search toward white/black, prefer-light threshold
+ *     0.35 on background luminance, fallback to the
+ *     maximum-contrast extreme (white vs black).
+ *     Luminance/ratio are double; lerp/blend are float,
+ *     matching Kotlin Float/Double exactly.
+ *   D-L-THEME-4: NO Material 3 ColorScheme builder
+ *     symbol. Qt has no M3; the 32-slot mapping of
+ *     Theme.kt buildLinkpointColorScheme /
+ *     buildLinkpointExtraColors is specified for Qt in
+ *     docs/LAYOUT-THEME-PARAMETERS.md (QPalette roles +
+ *     extra tokens), its blend fractions pinned as
+ *     constants below so the Qt shell reproduces it
+ *     exactly, and the harness replays the builder as a
+ *     labelled local model over all 216 combinations.
+ *   D-L-THEME-5: palette token values are DATA the base
+ *     supplies (23 tokens x 24 palettes); the stub
+ *     carries the trunk table verbatim. Token keys are
+ *     the test's required list (bg, surf, surf2, ink,
+ *     ink2, pri, onpri, priC, onpriC, sec, onsec, sec2,
+ *     bdg, onbdg, info, outv, ok, err, warn, sky1,
+ *     sky2, gnd, gnd2).
+ *   D-L-THEME-6: LCARS void is STRUCTURAL (design §7:
+ *     "real split-frame geometry on a pure-black void —
+ *     never as recoloured cards"): under a void pack the
+ *     background is pure black (0xFF000000), surf
+ *     0xFF0E0E14, surf2 0xFF1A1A24, a light palette's ink
+ *     is overridden to 0xFFF4F6FA / ink2 to 0xFFC2C9D6,
+ *     and isLight is forced false regardless of palette
+ *     polarity (Theme.kt forceVoid rules).
+ *   D-L-THEME-7: test thresholds 4.45 (text) / 2.95
+ *     (chrome) are Android ThemeAndLayoutTest's float
+ *     tolerance, NOT a weaker rule — enforcement stays
+ *     4.5 / 3.0 and the harness asserts the matrix at
+ *     the test thresholds, matching Android exactly.
+ *   D-L-THEME-8: palette families partition the 24
+ *     (PaletteDef.family(), LayoutPacks.kt): light ->
+ *     DAYLIGHT; ink/metro/noir/aurora/slatec ->
+ *     TERMINAL_NEON; lcars/amber/crimson/slateg ->
+ *     CONSOLE_AMBER; the other 10 -> METAL_JEWEL.
+ *
+ * DELIBERATELY NOT DECLARED: no M3 ColorScheme builder
+ * (D-L-THEME-4); no Shapes/Typography builder (Qt
+ * shapes/typography are shell-side: corner radii map to
+ * QSS border-radius, fonts to QFontDatabase — the
+ * params doc specifies the mapping, the C side carries
+ * the dp values only); no AppearancePicker UI symbol
+ * (picker is Qt shell code); no per-screen restyle
+ * symbol (screens consume the resolved tokens through
+ * the shell's theme object); no Filament/sky token
+ * symbol (sky1/sky2/gnd/gnd2 ride as palette tokens
+ * for the renderer to read — no new symbol); no
+ * debug-intent symbol (Android's debug intents are
+ * Android-only); no community/registry palette symbol
+ * (D-L-THEME-5).
+ *
+ * FREEZE DELTA (recorded, NOT decided here — the
+ * freeze is the C-ABI claim's job): +6 counted names
+ * (layout_get, layout_set, palette_get, palette_set,
+ * selection_json, reset_defaults) -> freeze 191 -> 197
+ * standalone / 201 -> 207 standing order,
+ * PROPOSED-ONLY. The 16 pure helpers below
+ * (relative_luminance, contrast_ratio, blend,
+ * ensure_min_contrast, ensure_min_contrast_against_both,
+ * best_on_color, layout_count, layout_by_index,
+ * layout_by_key, palette_count, palette_by_index,
+ * palette_by_key, palette_token, token_count,
+ * token_key, palette_family) carry NO freeze count per
+ * this header's convention (lp_mesh_lod_select_detail,
+ * lp_light_fade_visibility, lp_texture_eviction_gpu_bytes,
+ * lp_diagnostics_redact likewise carry none). The
+ * diagnostics section's +13 (cycle 34) is the base
+ * this delta builds on.
+ * ================================================================== */
+
+/* ---- Layout packs + theme support: constants -------------------- */
+
+/* Catalogue sizes: 9 design packs x 24 trunk palettes = 216
+ * verified combinations (D-L-THEME-5). */
+#define LP_THEME_LAYOUT_PACK_COUNT 9
+#define LP_THEME_PALETTE_COUNT     24
+#define LP_THEME_COMBINATION_COUNT 216
+#define LP_THEME_TOKEN_COUNT       23
+
+/* WCAG 2.1 enforcement (design §7) and the Android test's
+ * float tolerance (D-L-THEME-7). */
+#define LP_THEME_WCAG_AA_TEXT    4.5
+#define LP_THEME_WCAG_AA_CHROME  3.0
+#define LP_THEME_TEST_TEXT_MIN   4.45
+#define LP_THEME_TEST_CHROME_MIN 2.95
+
+/* ColorContrast.kt search: 16 binary-search steps toward
+ * white/black; prefer-light when background luminance < 0.35. */
+#define LP_THEME_CONTRAST_SEARCH_STEPS 16
+#define LP_THEME_PREFER_LIGHT_LUM_MAX  0.35
+
+/* Defaults (Android Prefs defaults, mapped to design keys). */
+#define LP_THEME_DEFAULT_LAYOUT  "modern_glass"
+#define LP_THEME_DEFAULT_PALETTE "ink"
+
+/* Persistence keys — the same key names Android Prefs uses
+ * ("layout" / "palette"); the Linux file is theme.json v1
+ * under ~/.config/linkpoint/ (D-L-THEME-6). */
+#define LP_THEME_PREFS_LAYOUT_KEY  "layout"
+#define LP_THEME_PREFS_PALETTE_KEY "palette"
+#define LP_THEME_CONFIG_FILENAME   "theme.json"
+#define LP_THEME_CONFIG_VERSION    1
+
+/* LCARS void colours (Theme.kt forceVoid overrides,
+ * D-L-THEME-6). */
+#define LP_THEME_VOID_BG   0xFF000000u
+#define LP_THEME_VOID_SURF 0xFF0E0E14u
+#define LP_THEME_VOID_SURF2 0xFF1A1A24u
+#define LP_THEME_VOID_INK  0xFFF4F6FAu
+#define LP_THEME_VOID_INK2 0xFFC2C9D6u
+
+/* buildLinkpointColorScheme blend fractions (Theme.kt),
+ * pinned so the Qt shell reproduces the builder exactly
+ * (D-L-THEME-4). */
+#define LP_THEME_BLEND_PRIC_VOID         0.72f
+#define LP_THEME_BLEND_SEC_CONT_LIGHT    0.76f
+#define LP_THEME_BLEND_SEC_CONT_DARK     0.65f
+#define LP_THEME_BLEND_TERT_CONT_LIGHT   0.78f
+#define LP_THEME_BLEND_TERT_CONT_DARK    0.68f
+#define LP_THEME_BLEND_ERR_CONT_LIGHT    0.84f
+#define LP_THEME_BLEND_ERR_CONT_DARK     0.72f
+#define LP_THEME_BLEND_OUTV_VOID         0.55f
+#define LP_THEME_BLEND_SURF_LOW          0.55f
+#define LP_THEME_BLEND_SURF_HIGHEST_LIGHT 0.08f
+#define LP_THEME_BLEND_SURF_HIGHEST_DARK  0.10f
+#define LP_THEME_BLEND_SURF_DIM_LIGHT    0.06f
+
+/* Sentinel for an unpinned geometry value (D-L-THEME-1):
+ * a pack with geometry_pinned == 0 carries this in every
+ * geometry field the design doc does not pin. The shell
+ * must never render a radius/spacing/tracking from it. */
+#define LP_THEME_VALUE_UNPINNED (-1.0f)
+
+/* ---- Layout packs + theme support: enums ----------------------- */
+
+/* Design nav models (layout-variations.json navModel). */
+typedef enum LpLayoutNavModel {
+    LP_NAV_MODEL_TABS = 0,
+    LP_NAV_MODEL_RAIL = 1,
+    LP_NAV_MODEL_TILES = 2,
+    LP_NAV_MODEL_SWEEP = 3
+} LpLayoutNavModel;
+
+/* Design corner profiles (layout-variations.json cornerProfile). */
+typedef enum LpLayoutCornerProfile {
+    LP_CORNER_SHARP = 0,
+    LP_CORNER_ROUNDED = 1,
+    LP_CORNER_PILLED = 2
+} LpLayoutCornerProfile;
+
+/* Design density profiles (layout-variations.json densityProfile). */
+typedef enum LpLayoutDensity {
+    LP_DENSITY_COMPACT = 0,
+    LP_DENSITY_STANDARD = 1,
+    LP_DENSITY_COMFORTABLE = 2
+} LpLayoutDensity;
+
+/* Android NavChrome (LayoutPacks.kt) — the navigation chrome
+ * a landed pack expresses; NONE means no landed shell has
+ * pinned chrome for this pack yet (the 3 unlanded packs). */
+typedef enum LpLayoutNavChrome {
+    LP_NAV_CHROME_NONE = 0,
+    LP_NAV_CHROME_BOTTOM_DOCK = 1,
+    LP_NAV_CHROME_BOTTOM_TERMINAL = 2,
+    LP_NAV_CHROME_LCARS_SPLIT_FRAME = 3,
+    LP_NAV_CHROME_TOP_PIVOT = 4,
+    LP_NAV_CHROME_LEFT_RAIL = 5,
+    LP_NAV_CHROME_BOTTOM_EDITORIAL = 6
+} LpLayoutNavChrome;
+
+/* Font class of a pack's display/body font (Android's
+ * FontFamily.SansSerif / Serif / Monospace classes). */
+typedef enum LpThemeFontClass {
+    LP_FONT_SANS = 0,
+    LP_FONT_SERIF = 1,
+    LP_FONT_MONO = 2
+} LpThemeFontClass;
+
+/* Headline weight rule (LayoutPacks.typographyFor):
+ * TOP_PIVOT -> LIGHT; LCARS_SPLIT_FRAME and
+ * BOTTOM_TERMINAL -> BOLD; everything else -> SEMIBOLD. */
+typedef enum LpThemeHeadlineWeight {
+    LP_HEADLINE_LIGHT = 0,
+    LP_HEADLINE_SEMIBOLD = 1,
+    LP_HEADLINE_BOLD = 2
+} LpThemeHeadlineWeight;
+
+/* Palette families (PaletteDef.family(), LayoutPacks.kt;
+ * D-L-THEME-8). */
+typedef enum LpPaletteFamily {
+    LP_PALETTE_FAMILY_ALL = 0,
+    LP_PALETTE_FAMILY_TERMINAL_NEON = 1,
+    LP_PALETTE_FAMILY_CONSOLE_AMBER = 2,
+    LP_PALETTE_FAMILY_METAL_JEWEL = 3,
+    LP_PALETTE_FAMILY_DAYLIGHT = 4
+} LpPaletteFamily;
+
+/* ---- Layout packs + theme support: structs --------------------- */
+
+/* One layout pack: design-canonical identity + geometry.
+ * `key` is the design id (layout-variations.json); `name`
+ * the design name. `display_font` / `body_font` are the
+ * design font stacks' first family (e.g. "Antonio",
+ * "Nunito Sans", "Jost", "JetBrains Mono", "Segoe UI",
+ * "SF Pro", "Roboto", "Source Serif 4"); the Qt shell
+ * resolves them through QFontDatabase with the *_font_class
+ * as fallback. Corner radii / border / spacing / tracking
+ * are dp (Android values, LayoutPacks.kt) for the 6 landed
+ * packs; for the 3 unlanded packs they are
+ * LP_THEME_VALUE_UNPINNED and geometry_pinned == 0
+ * (D-L-THEME-1). `uppercase_headers` and
+ * `use_void_background` are structural, pinned for all 9
+ * (void is LCARS-only, design §7). */
+typedef struct LpLayoutPack {
+    char key[32];
+    char name[64];
+    LpLayoutNavModel nav_model;
+    LpLayoutCornerProfile corner_profile;
+    LpLayoutDensity density;
+    LpLayoutNavChrome nav_chrome;
+    LpThemeFontClass display_font_class;
+    LpThemeFontClass body_font_class;
+    char display_font[64];
+    char body_font[64];
+    float corner_small_dp;
+    float corner_medium_dp;
+    float corner_large_dp;
+    float border_width_dp;
+    int32_t use_void_background;
+    int32_t uppercase_headers;
+    float spacing_unit_dp;
+    float header_letter_spacing;
+    LpThemeHeadlineWeight headline_weight;
+    int32_t geometry_pinned;
+} LpLayoutPack;
+
+/* One colour palette: the trunk-shipped Ktheme pack
+ * (Palettes.kt). `note` is the trunk's provenance note
+ * (e.g. "ink-terminal-modern, phosphor green on
+ * near-black"). Token values travel through
+ * lp_theme_palette_token, not this struct. */
+typedef struct LpPaletteDef {
+    char key[32];
+    char name[64];
+    int32_t light;
+    LpPaletteFamily family;
+    char note[128];
+} LpPaletteDef;
+
+/* ---- Layout packs + theme support: pure contrast helpers ------- */
+/* All PURE (D-L-THEME-3): no session, no freeze count. Colours
+ * are 0xAARRGGBB; alpha is ignored (treated opaque), matching
+ * ColorContrast.kt's copy(alpha = 1f). Return 0 on success,
+ * 1 when an out pointer is NULL (or a ratio is out of range
+ * for the blend fraction — blend clamps the fraction to
+ * [0, 1] instead, per lerp's coerceIn). */
+
+/*
+ * lp_theme_relative_luminance — WCAG 2.1 relative luminance
+ * (0.0 black .. 1.0 white), ColorContrast.relativeLuminance.
+ */
+int lp_theme_relative_luminance(uint32_t argb, double* luminance_out);
+
+/*
+ * lp_theme_contrast_ratio — WCAG contrast ratio in [1.0, 21.0]
+ * between two opaque colours, ColorContrast.contrastRatio.
+ */
+int lp_theme_contrast_ratio(uint32_t a, uint32_t b, double* ratio_out);
+
+/*
+ * lp_theme_blend — blend `a` toward `b` by `fraction` in
+ * [0, 1] (clamped), alpha forced opaque,
+ * ColorContrast.blend.
+ */
+int lp_theme_blend(uint32_t a, uint32_t b, float fraction, uint32_t* out);
+
+/*
+ * lp_theme_ensure_min_contrast — adjust `fg` in lightness
+ * (blending toward white or black to preserve hue) until
+ * its contrast against `bg` is at least `min_ratio`
+ * (default LP_THEME_WCAG_AA_TEXT). Returns `fg` untouched
+ * when it already meets the ratio; when neither direction
+ * reaches it (e.g. mid-grey bg), returns the
+ * maximum-contrast extreme (white or black).
+ * ColorContrast.ensureMinContrast.
+ */
+int lp_theme_ensure_min_contrast(uint32_t fg, uint32_t bg,
+                                 double min_ratio, uint32_t* out);
+
+/*
+ * lp_theme_ensure_min_contrast_against_both — adjust `fg`
+ * so it meets `min_ratio` against BOTH `bg1` and `bg2`
+ * (screen `bg` and elevated `surf`), preserving hue where
+ * possible. ColorContrast.ensureMinContrastAgainstBoth.
+ */
+int lp_theme_ensure_min_contrast_against_both(uint32_t fg, uint32_t bg1,
+                                              uint32_t bg2, double min_ratio,
+                                              uint32_t* out);
+
+/*
+ * lp_theme_best_on_color — pick the best legible foreground
+ * on `container`: keep `preferred` when it meets
+ * `min_ratio`, otherwise try `alternate` (when
+ * `has_alternate` is non-zero), otherwise adjust
+ * `preferred` via lp_theme_ensure_min_contrast.
+ * ColorContrast.bestOnColor.
+ */
+int lp_theme_best_on_color(uint32_t container, uint32_t preferred,
+                           uint32_t alternate, int has_alternate,
+                           double min_ratio, uint32_t* out);
+
+/* ---- Layout packs + theme support: pure catalogue lookups ------ */
+/* All PURE (no session, no freeze count). The catalogue is
+ * DATA the base supplies; the stub carries the trunk tables
+ * verbatim (D-L-THEME-5). by_key falls back to the default
+ * on an unknown key (D-L-THEME-2) and still returns 0;
+ * NULL key / NULL out returns 1. */
+
+/*
+ * lp_theme_layout_count — number of layout packs
+ * (LP_THEME_LAYOUT_PACK_COUNT, 9).
+ */
+int lp_theme_layout_count(int* count_out);
+
+/*
+ * lp_theme_layout_by_index — the pack at `index`
+ * (0 .. LP_THEME_LAYOUT_PACK_COUNT - 1, design order:
+ * metro, lcars, frutiger_aero, art_deco, terminal,
+ * modern_glass, material3, cyberpunk, press). Out of
+ * range returns 1.
+ */
+int lp_theme_layout_by_index(int index, LpLayoutPack* out);
+
+/*
+ * lp_theme_layout_by_key — the pack for `key`, or the
+ * DEFAULT pack (modern_glass) when the key is unknown.
+ */
+int lp_theme_layout_by_key(const char* key, LpLayoutPack* out);
+
+/*
+ * lp_theme_palette_count — number of palettes
+ * (LP_THEME_PALETTE_COUNT, 24).
+ */
+int lp_theme_palette_count(int* count_out);
+
+/*
+ * lp_theme_palette_by_index — the palette at `index`
+ * (0 .. LP_THEME_PALETTE_COUNT - 1, trunk order: ink,
+ * lcars, metro, aero, navy, paper, deco, noir, emerald,
+ * amber, crimson, nouveau, aurora, burgundy, calm,
+ * charcoal, deep, forest, rose, royalb, royals, slatec,
+ * slateg, solarpunk). Out of range returns 1.
+ */
+int lp_theme_palette_by_index(int index, LpPaletteDef* out);
+
+/*
+ * lp_theme_palette_by_key — the palette for `key`, or the
+ * FIRST palette (ink) when the key is unknown.
+ */
+int lp_theme_palette_by_key(const char* key, LpPaletteDef* out);
+
+/*
+ * lp_theme_palette_token — the ARGB value of `token_key`
+ * in palette `palette_key` (23 token keys, D-L-THEME-5).
+ * An unknown palette falls back to ink (D-L-THEME-2);
+ * an unknown token key returns 1.
+ */
+int lp_theme_palette_token(const char* palette_key, const char* token_key,
+                           uint32_t* argb_out);
+
+/*
+ * lp_theme_token_count — number of token keys
+ * (LP_THEME_TOKEN_COUNT, 23).
+ */
+int lp_theme_token_count(int* count_out);
+
+/*
+ * lp_theme_token_key — the token key at `index`
+ * (0 .. LP_THEME_TOKEN_COUNT - 1, in the test's
+ * required-token order: bg, surf, surf2, ink, ink2,
+ * pri, onpri, priC, onpriC, sec, onsec, sec2, bdg,
+ * onbdg, info, outv, ok, err, warn, sky1, sky2, gnd,
+ * gnd2). Out of range / short buffer returns 1.
+ */
+int lp_theme_token_key(int index, char* out, size_t out_len);
+
+/*
+ * lp_theme_palette_family — the family of `palette_key`
+ * (D-L-THEME-8). An unknown key falls back to ink's
+ * family (TERMINAL_NEON).
+ */
+int lp_theme_palette_family(const char* palette_key,
+                            LpPaletteFamily* family_out);
+
+/* ---- Layout packs + theme support: session selection ----------- */
+/* COUNTED verbs (freeze +6, PROPOSED-ONLY). The getters echo
+ * the viewer defaults and return LP_NOT_LINKED until the
+ * export lands; the setters validate (NULL/empty key ->
+ * LP_INVALID_ARGUMENT) and return LP_NOT_LINKED. The
+ * selection is per-install (theme.json v1), not
+ * per-account — it is the shell's look, and it applies
+ * before login (the login screen is themed too). */
+
+/*
+ * lp_theme_layout_get — the selected layout key (echoes
+ * LP_THEME_DEFAULT_LAYOUT, "modern_glass", until the
+ * export lands). Returns LP_NOT_LINKED.
+ */
+LpStatus lp_theme_layout_get(char* out, size_t out_len);
+
+/*
+ * lp_theme_layout_set — select a layout pack by key
+ * (D-L-THEME-2: any non-empty key is accepted; lookup
+ * falls back at read time). Returns LP_NOT_LINKED until
+ * the export lands.
+ */
+LpStatus lp_theme_layout_set(const char* key);
+
+/*
+ * lp_theme_palette_get — the selected palette key (echoes
+ * LP_THEME_DEFAULT_PALETTE, "ink", until the export
+ * lands). Returns LP_NOT_LINKED.
+ */
+LpStatus lp_theme_palette_get(char* out, size_t out_len);
+
+/*
+ * lp_theme_palette_set — select a palette by key
+ * (D-L-THEME-2). Returns LP_NOT_LINKED until the export
+ * lands.
+ */
+LpStatus lp_theme_palette_set(const char* key);
+
+/*
+ * lp_theme_selection_json — the combined selection as
+ * JSON: {"layout": "<key>", "palette": "<key>"}
+ * (canonical getter shape, per consolidation audit C6).
+ * Echoes the defaults and returns 1 until the export
+ * lands (the endpoint_get echo convention).
+ */
+int lp_theme_selection_json(char* out, size_t out_len);
+
+/*
+ * lp_theme_reset_defaults — reset the selection to
+ * modern_glass + ink. Returns LP_NOT_LINKED until the
+ * export lands.
+ */
+LpStatus lp_theme_reset_defaults(void);
+
+
+
 #ifdef __cplusplus
 }
 #endif

@@ -5395,4 +5395,447 @@ int lp_diagnostics_redact(const char* in, char* out, size_t out_len) {
     return 0;
 }
 
+/* ---- Layout packs + theme support (mirror cycle 35) ----------- */
+/* Session verbs fail honestly (LP_NOT_LINKED) with the usual
+ * echoes: layout_get echoes "modern_glass", palette_get
+ * echoes "ink", selection_json echoes the default pair.
+ * Pure validation (NULL outs, empty keys, out-of-range
+ * indices, unknown token keys) returns LP_INVALID_ARGUMENT
+ * without a session — the same rule as the other sections.
+ * The contrast helpers and the catalogue lookups are PURE:
+ * the stub computes them FOR REAL from ColorContrast.kt /
+ * LayoutPacks.kt / Palettes.kt at Android 4c7ea6f7. The
+ * palette token table below was MECHANICALLY transcribed
+ * from Palettes.kt (never hand-typed); the layout table
+ * pins the 6 Android-landed packs exactly and the 3
+ * design-only packs from layout-variations.json with
+ * LP_THEME_VALUE_UNPINNED geometry (D-L-THEME-1). */
+
+/* Token keys, in the test's required-token order. */
+static const char* kThemeTokenKeys[LP_THEME_TOKEN_COUNT] = {
+    "bg",
+    "surf",
+    "surf2",
+    "ink",
+    "ink2",
+    "pri",
+    "onpri",
+    "priC",
+    "onpriC",
+    "sec",
+    "onsec",
+    "sec2",
+    "bdg",
+    "onbdg",
+    "info",
+    "outv",
+    "ok",
+    "err",
+    "warn",
+    "sky1",
+    "sky2",
+    "gnd",
+    "gnd2"
+};
+
+/* Layout catalogue: design order (layout-variations.json). */
+static const LpLayoutPack kThemeLayouts[LP_THEME_LAYOUT_PACK_COUNT] = {
+    { "metro", "Metro", LP_NAV_MODEL_TILES, LP_CORNER_SHARP, LP_DENSITY_COMFORTABLE, LP_NAV_CHROME_TOP_PIVOT, LP_FONT_SANS, LP_FONT_SANS, "Segoe UI", "Segoe UI", 0.0f, 0.0f, 0.0f, 0.0f, 0, 0, 12.0f, -0.25f, LP_HEADLINE_LIGHT, 1 },
+    { "lcars", "LCARS", LP_NAV_MODEL_SWEEP, LP_CORNER_PILLED, LP_DENSITY_COMPACT, LP_NAV_CHROME_LCARS_SPLIT_FRAME, LP_FONT_SANS, LP_FONT_SANS, "Antonio", "Nunito Sans", 12.0f, 20.0f, 28.0f, 0.0f, 1, 1, 8.0f, 1.50f, LP_HEADLINE_BOLD, 1 },
+    { "frutiger_aero", "Frutiger Aero", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_COMFORTABLE, LP_NAV_CHROME_NONE, LP_FONT_SANS, LP_FONT_SANS, "Nunito Sans", "Nunito Sans", 12.0f, -1.0f, 18.0f, -1.0f, 0, 0, -1.0f, -1.00f, LP_HEADLINE_SEMIBOLD, 0 },
+    { "art_deco", "Art Deco", LP_NAV_MODEL_RAIL, LP_CORNER_SHARP, LP_DENSITY_COMPACT, LP_NAV_CHROME_LEFT_RAIL, LP_FONT_SANS, LP_FONT_SANS, "Jost", "Jost", 4.0f, 6.0f, 8.0f, 1.0f, 0, 1, 10.0f, 1.40f, LP_HEADLINE_SEMIBOLD, 1 },
+    { "terminal", "Terminal", LP_NAV_MODEL_TABS, LP_CORNER_SHARP, LP_DENSITY_COMPACT, LP_NAV_CHROME_BOTTOM_TERMINAL, LP_FONT_MONO, LP_FONT_MONO, "JetBrains Mono", "JetBrains Mono", 2.0f, 2.0f, 4.0f, 1.0f, 0, 1, 8.0f, 1.20f, LP_HEADLINE_BOLD, 1 },
+    { "modern_glass", "Modern Glass", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_STANDARD, LP_NAV_CHROME_BOTTOM_DOCK, LP_FONT_SANS, LP_FONT_SANS, "SF Pro", "SF Pro", 10.0f, 16.0f, 22.0f, 1.0f, 0, 0, 12.0f, 0.25f, LP_HEADLINE_SEMIBOLD, 1 },
+    { "material3", "Material3", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_STANDARD, LP_NAV_CHROME_NONE, LP_FONT_SANS, LP_FONT_SANS, "Roboto", "Roboto", -1.0f, -1.0f, -1.0f, -1.0f, 0, 0, -1.0f, -1.00f, LP_HEADLINE_SEMIBOLD, 0 },
+    { "cyberpunk", "Cyberpunk", LP_NAV_MODEL_RAIL, LP_CORNER_SHARP, LP_DENSITY_COMPACT, LP_NAV_CHROME_NONE, LP_FONT_MONO, LP_FONT_MONO, "JetBrains Mono", "JetBrains Mono", -1.0f, -1.0f, -1.0f, -1.0f, 0, 0, -1.0f, -1.00f, LP_HEADLINE_SEMIBOLD, 0 },
+    { "press", "Press", LP_NAV_MODEL_TABS, LP_CORNER_SHARP, LP_DENSITY_COMFORTABLE, LP_NAV_CHROME_BOTTOM_EDITORIAL, LP_FONT_SERIF, LP_FONT_SANS, "Source Serif 4", "Jost", 0.0f, 2.0f, 4.0f, 1.0f, 0, 0, 12.0f, 0.40f, LP_HEADLINE_SEMIBOLD, 1 },
+};
+
+/* Palette catalogue: trunk order (Palettes.kt at 4c7ea6f7). */
+static const LpPaletteDef kThemePalettes[LP_THEME_PALETTE_COUNT] = {
+    { "ink", "Ink Terminal", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "ink-terminal-modern, phosphor green on near-black" },
+    { "lcars", "LCARS Amber", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "lcars, amber + violet + mauve on aubergine" },
+    { "metro", "Metro Cyan", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "windows-phone-metro, flat cyan on deep blue" },
+    { "aero", "Frutiger Aero", 1, LP_PALETTE_FAMILY_DAYLIGHT, "frutiger-aero, sky and nature, light-first" },
+    { "navy", "Navy Gold", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "navy-gold, metallic gold on navy" },
+    { "paper", "Paper & Ink", 1, LP_PALETTE_FAMILY_DAYLIGHT, "paper-ink, hueless, maximum legibility" },
+    { "deco", "Art Deco", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "art-deco, gold hairlines on ivory-black" },
+    { "noir", "Neo-Noir Neon", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "neo-noir-neon, violet and cyan glow" },
+    { "emerald", "Emerald Silver", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "emerald-silver, silver on deep emerald" },
+    { "amber", "Midnight Amber", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "midnight-amber, amber on midnight blue" },
+    { "crimson", "Obsidian Crimson", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "obsidian-crimson, crimson on obsidian" },
+    { "nouveau", "Art Nouveau", 1, LP_PALETTE_FAMILY_DAYLIGHT, "art-nouveau, organic curves, botanical accents, and decorative linework with a warm natural palette" },
+    { "aurora", "Aurora Glass Night", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "aurora-glass-night, night-first glass aesthetic with aurora accents and disciplined blur" },
+    { "burgundy", "Burgundy Rose Gold", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "burgundy-rose-gold, rich burgundy with elegant rose gold metallic accents" },
+    { "calm", "Calm Clinical", 1, LP_PALETTE_FAMILY_DAYLIGHT, "calm-clinical, low-stress healthcare/admin palette with clear status readability" },
+    { "charcoal", "Charcoal Champagne", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "charcoal-champagne, sophisticated charcoal gray with warm champagne accents" },
+    { "deep", "Deep Purple Platinum", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "deep-purple-platinum, deep purple background with luxurious platinum metallic accents" },
+    { "forest", "Forest Copper", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "forest-copper, deep forest green with warm copper metallic accents" },
+    { "rose", "Rose Gold", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "rose-gold, warm and elegant rose gold with burgundy undertones" },
+    { "royalb", "Royal Bronze", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "royal-bronze, regal deep purple with luxurious bronze metallic accents" },
+    { "royals", "Royal Silver", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "royal-silver, royal purple background with elegant silver metallic accents" },
+    { "slatec", "Slate Cyan", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "slate-cyan, cool modern slate gray with vibrant cyan metallic accents" },
+    { "slateg", "Slate Gunmetal", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "slate-gunmetal, industrial slate gray with gunmetal metallic accents" },
+    { "solarpunk", "Solarpunk Civic", 1, LP_PALETTE_FAMILY_DAYLIGHT, "solarpunk-civic, optimistic civic palette with daylight greens and trust-building clarity" },
+};
+
+/* Token values, same order as kThemePalettes x kThemeTokenKeys:
+ * mechanically transcribed from Palettes.kt at 4c7ea6f7.
+ * FNV-1a 64 over "key|token|%08X\n" rows: 0xCDC690D7C6412BBA. */
+static const uint32_t kThemePaletteTokens[LP_THEME_PALETTE_COUNT][LP_THEME_TOKEN_COUNT] = {
+    { 0xFF0A1112u, 0xFF101A1Cu, 0xFF1B2A2Du, 0xFFD7F5E6u, 0xFFA7C8BCu, 0xFF6CFF9Au, 0xFF0A1112u, 0xFF1F6640u, 0xFFD7F5E6u, 0xFF3E4E5Eu, 0xFFD7F5E6u, 0xFF8AD0B0u, 0xFF8AD0B0u, 0xFF0A1112u, 0xFF8AD0B0u, 0xFF365047u, 0xFF6CFF9Au, 0xFFCF6679u, 0xFFFFC98Au, 0xFF1C4A5Cu, 0xFF12333Au, 0xFF10241Du, 0xFF0A1112u }, /* ink */
+    { 0xFF120C1Cu, 0xFF1C132Au, 0xFF3D1F5Cu, 0xFFF3E9FFu, 0xFFD0B3E6u, 0xFFF2A65Au, 0xFF120C1Cu, 0xFFCC7A2Bu, 0xFF120C1Cu, 0xFFA485F7u, 0xFF120C1Cu, 0xFFC5678Du, 0xFFA485F7u, 0xFF120C1Cu, 0xFFC5678Du, 0xFF4D2F5Cu, 0xFFF2A65Au, 0xFFCF6679u, 0xFFFFC46Bu, 0xFF3D1F5Cu, 0xFF241338u, 0xFF1C132Au, 0xFF120C1Cu }, /* lcars */
+    { 0xFF001A33u, 0xFF002448u, 0xFF3D4854u, 0xFFF0F8FFu, 0xFFB8CAD6u, 0xFF00AEEFu, 0xFF001A33u, 0xFF0070CAu, 0xFFF0F8FFu, 0xFF2D89EFu, 0xFF001A33u, 0xFF00AEEFu, 0xFF2D89EFu, 0xFF001A33u, 0xFF00AEEFu, 0xFF4D5A66u, 0xFF00AEEFu, 0xFFCF6679u, 0xFFFFC300u, 0xFF0A3A63u, 0xFF04263Fu, 0xFF062033u, 0xFF001A33u }, /* metro */
+    { 0xFFEAF7FFu, 0xFFF7FCFFu, 0xFFDDF1FFu, 0xFF173A52u, 0xFF34566Eu, 0xFF39B6F0u, 0xFF173A52u, 0xFFA9E6FFu, 0xFF173A52u, 0xFF79D87Eu, 0xFF173A52u, 0xFF0A6FA0u, 0xFF0A6FA0u, 0xFFEAF7FFu, 0xFF0A6FA0u, 0xFFA9C7DAu, 0xFF0A6FA0u, 0xFFBA1A1Au, 0xFF8A5A00u, 0xFFBEEBFFu, 0xFFDAF0FFu, 0xFF79D87Eu, 0xFF3F8F57u }, /* aero */
+    { 0xFF0A1630u, 0xFF1A2645u, 0xFF2A3655u, 0xFFE8E3D8u, 0xFFC9C4B9u, 0xFFD4AF37u, 0xFF0A1630u, 0xFF715F33u, 0xFFE8E3D8u, 0xFF4A90E2u, 0xFF0A1630u, 0xFF9C8970u, 0xFF4A90E2u, 0xFF0A1630u, 0xFF4A90E2u, 0xFF44483Eu, 0xFFD4AF37u, 0xFFCF6679u, 0xFFE0B84Cu, 0xFF16305Cu, 0xFF0E1F3Fu, 0xFF141F38u, 0xFF0A1630u }, /* navy */
+    { 0xFFF0F0EBu, 0xFFFAF9F6u, 0xFFEBEAE4u, 0xFF2C2C2Cu, 0xFF454545u, 0xFF2C2C2Cu, 0xFFF0F0EBu, 0xFFEBEAE4u, 0xFF2C2C2Cu, 0xFF595959u, 0xFFF0F0EBu, 0xFF6B6B6Bu, 0xFF2C2C2Cu, 0xFFF0F0EBu, 0xFF454545u, 0xFFC9C9C9u, 0xFF2C6B3Fu, 0xFFBA1A1Au, 0xFF8A5A00u, 0xFFD9D9D2u, 0xFFECEAE3u, 0xFFCFCEC6u, 0xFFBFBEB6u }, /* paper */
+    { 0xFF0B0A0Au, 0xFF141314u, 0xFF232124u, 0xFFF3E8D0u, 0xFFC9BDA2u, 0xFFD4AF37u, 0xFF0B0A0Au, 0xFF977B2Fu, 0xFF0B0A0Au, 0xFFF4E7CFu, 0xFF0B0A0Au, 0xFFB8A17Au, 0xFFB8A17Au, 0xFF0B0A0Au, 0xFFB8A17Au, 0xFF4B4332u, 0xFFD4AF37u, 0xFFFFB4ABu, 0xFFE0B84Cu, 0xFF1D1A14u, 0xFF12100Cu, 0xFF191712u, 0xFF0B0A0Au }, /* deco */
+    { 0xFF090A10u, 0xFF111420u, 0xFF1C2130u, 0xFFE7EAF7u, 0xFFB9C0D8u, 0xFFAA43FFu, 0xFF090A10u, 0xFF4B1D73u, 0xFFE7EAF7u, 0xFF00D1FFu, 0xFF090A10u, 0xFFFF3D9Eu, 0xFF00D1FFu, 0xFF090A10u, 0xFF00D1FFu, 0xFF363D52u, 0xFF00D1FFu, 0xFFFF6B6Bu, 0xFFFF3D9Eu, 0xFF2A1140u, 0xFF12132Au, 0xFF141827u, 0xFF090A10u }, /* noir */
+    { 0xFF0D3B2Eu, 0xFF1A5544u, 0xFF2A6554u, 0xFFE8F5E8u, 0xFFC9E4D9u, 0xFFC0C0C0u, 0xFF0D3B2Eu, 0xFF505050u, 0xFFE8F5E8u, 0xFF50C878u, 0xFF0D3B2Eu, 0xFF8BA888u, 0xFF50C878u, 0xFF0D3B2Eu, 0xFF50C878u, 0xFF3E4E44u, 0xFF50C878u, 0xFFCF6679u, 0xFFE0B84Cu, 0xFF14584Au, 0xFF0D3B2Eu, 0xFF123F33u, 0xFF0A2E24u }, /* emerald */
+    { 0xFF0C1824u, 0xFF15202Eu, 0xFF253447u, 0xFFE8EEF5u, 0xFFB8C5D6u, 0xFFFFBF00u, 0xFF0C1824u, 0xFFCC9900u, 0xFF0C1824u, 0xFFD4A76Au, 0xFF0C1824u, 0xFFD4A76Au, 0xFFD4A76Au, 0xFF0C1824u, 0xFFD4A76Au, 0xFF3D4854u, 0xFFFFBF00u, 0xFFCF6679u, 0xFFFFBF00u, 0xFF16324Au, 0xFF0C1824u, 0xFF132234u, 0xFF0C1824u }, /* amber */
+    { 0xFF0A0A0Au, 0xFF141414u, 0xFF2D2D2Du, 0xFFF5F5F5u, 0xFFD0D0D0u, 0xFFDC143Cu, 0xFFF5F5F5u, 0xFFB00F30u, 0xFFF5F5F5u, 0xFFA8505Au, 0xFFF5F5F5u, 0xFFA8505Au, 0xFFA8505Au, 0xFFF5F5F5u, 0xFFD0D0D0u, 0xFF3D3D3Du, 0xFFDC143Cu, 0xFFFF6B6Bu, 0xFFDC143Cu, 0xFF241014u, 0xFF12100Fu, 0xFF1A1414u, 0xFF0A0A0Au }, /* crimson */
+    { 0xFFF6F0E6u, 0xFFFFF8EEu, 0xFFE7D8C7u, 0xFF2C2218u, 0xFF584638u, 0xFF7B5737u, 0xFFF6F0E6u, 0xFFD9C2A9u, 0xFF2C2218u, 0xFF769762u, 0xFF2C2218u, 0xFFC57C52u, 0xFF769762u, 0xFF2C2218u, 0xFFC57C52u, 0xFFCBB8A5u, 0xFF6B8F57u, 0xFFBA1A1Au, 0xFFC57C52u, 0xFFC4AF99u, 0xFFFBF4EAu, 0xFFFCF6ECu, 0xFFF6F0E6u }, /* nouveau */
+    { 0xFF0A1224u, 0xFF101C33u, 0xFF1D2B4Au, 0xFFE7F0FFu, 0xFFB5C7E9u, 0xFF6DE8FFu, 0xFF0A1224u, 0xFF2A6F85u, 0xFFE7F0FFu, 0xFF8C7CFFu, 0xFF0A1224u, 0xFF7CFFD8u, 0xFF8C7CFFu, 0xFF0A1224u, 0xFF7CFFD8u, 0xFF334364u, 0xFF8C7CFFu, 0xFFCF6679u, 0xFF7CFFD8u, 0xFF2B4D6Bu, 0xFF0D172Cu, 0xFF0E192Fu, 0xFF0A1224u }, /* aurora */
+    { 0xFF2D0F1Au, 0xFF3D1525u, 0xFF5C2A3Du, 0xFFFFE6EDu, 0xFFE6C0CCu, 0xFFB76E79u, 0xFF2D0F1Au, 0xFF93575Fu, 0xFFFFE6EDu, 0xFF4D1A2Au, 0xFFFFE6EDu, 0xFFC99BA5u, 0xFF4D1A2Au, 0xFFFFE6EDu, 0xFFC99BA5u, 0xFF6D3F4Du, 0xFF4D1A2Au, 0xFFFFB4ABu, 0xFFC99BA5u, 0xFF6C3648u, 0xFF351220u, 0xFF381322u, 0xFF2D0F1Au }, /* burgundy */
+    { 0xFFF5FAFDu, 0xFFFFFFFFu, 0xFFE5EEF4u, 0xFF1F394Bu, 0xFF445F72u, 0xFF38779Eu, 0xFFF5FAFDu, 0xFFC4DFF2u, 0xFF1F394Bu, 0xFF61B48Bu, 0xFF1F394Bu, 0xFF7D9AB2u, 0xFF61B48Bu, 0xFF1F394Bu, 0xFF7D9AB2u, 0xFFB5C8D5u, 0xFF4DAA7Cu, 0xFFBA1A1Au, 0xFF7D9AB2u, 0xFFAECADBu, 0xFFFAFDFEu, 0xFFFCFEFEu, 0xFFF5FAFDu }, /* calm */
+    { 0xFF1F1F1Fu, 0xFF2A2A2Au, 0xFF3D3D3Du, 0xFFF5F5F5u, 0xFFD0D0D0u, 0xFFF7E7CEu, 0xFF1F1F1Fu, 0xFFC5B8A5u, 0xFF1F1F1Fu, 0xFF3D3D3Du, 0xFFF5F5F5u, 0xFFD4C4A8u, 0xFF3D3D3Du, 0xFFF5F5F5u, 0xFFD4C4A8u, 0xFF4D4D4Du, 0xFF3D3D3Du, 0xFFCF6679u, 0xFFD4C4A8u, 0xFF5E5C57u, 0xFF252525u, 0xFF272727u, 0xFF1F1F1Fu }, /* charcoal */
+    { 0xFF1A0F2Eu, 0xFF24153Du, 0xFF3D2A5Cu, 0xFFF0EBFFu, 0xFFD0C0E6u, 0xFFE5E4E2u, 0xFF1A0F2Eu, 0xFFB8B7B5u, 0xFF1A0F2Eu, 0xFF2E1A50u, 0xFFF0EBFFu, 0xFFC8BFE0u, 0xFF2E1A50u, 0xFFF0EBFFu, 0xFFC8BFE0u, 0xFF4D3F6Du, 0xFF2E1A50u, 0xFFCF6679u, 0xFFC8BFE0u, 0xFF5B4B74u, 0xFF1F1236u, 0xFF211339u, 0xFF1A0F2Eu }, /* deep */
+    { 0xFF0D1F0Du, 0xFF152915u, 0xFF2A4D2Au, 0xFFE8F5E8u, 0xFFB8D9B8u, 0xFFB87333u, 0xFF0D1F0Du, 0xFF935E29u, 0xFFE8F5E8u, 0xFF1A3D1Au, 0xFFE8F5E8u, 0xFF8FA886u, 0xFF1A3D1Au, 0xFFE8F5E8u, 0xFF8FA886u, 0xFF3D5A3Du, 0xFF1A3D1Au, 0xFFCF6679u, 0xFF8FA886u, 0xFF44542Cu, 0xFF112411u, 0xFF132613u, 0xFF0D1F0Du }, /* forest */
+    { 0xFF3D1F2Bu, 0xFF4D2F3Bu, 0xFF5D3F4Bu, 0xFFF5E5E8u, 0xFFE5D5D8u, 0xFFC1818Bu, 0xFF3D1F2Bu, 0xFF7D4A52u, 0xFFF5E5E8u, 0xFFD4A5A5u, 0xFF3D1F2Bu, 0xFFC9A9A9u, 0xFFD4A5A5u, 0xFF3D1F2Bu, 0xFFC9A9A9u, 0xFF4E3A3Eu, 0xFFD4A5A5u, 0xFFFFB4ABu, 0xFFC9A9A9u, 0xFF6D4753u, 0xFF452733u, 0xFF482A36u, 0xFF3D1F2Bu }, /* rose */
+    { 0xFF1A0A30u, 0xFF220D40u, 0xFF3D1F5Cu, 0xFFF0E6FFu, 0xFFD0B3E6u, 0xFFCD7F32u, 0xFF1A0A30u, 0xFF975929u, 0xFFF0E6FFu, 0xFF2D1550u, 0xFFF0E6FFu, 0xFF9B7A5Fu, 0xFF2D1550u, 0xFFF0E6FFu, 0xFF9B7A5Fu, 0xFF4D2F5Cu, 0xFF2D1550u, 0xFFCF6679u, 0xFF9B7A5Fu, 0xFF573054u, 0xFF1E0C38u, 0xFF200C3Bu, 0xFF1A0A30u }, /* royalb */
+    { 0xFF1A1535u, 0xFF211A40u, 0xFF3D2F5Cu, 0xFFF0EBFFu, 0xFFC8BFE6u, 0xFFC0C0C0u, 0xFF1A1535u, 0xFF9A9A9Au, 0xFF1A1535u, 0xFF2A1F50u, 0xFFF0EBFFu, 0xFFA89BC9u, 0xFF2A1F50u, 0xFFF0EBFFu, 0xFFA89BC9u, 0xFF4D3F66u, 0xFF2A1F50u, 0xFFCF6679u, 0xFFA89BC9u, 0xFF55496Eu, 0xFF1E183Bu, 0xFF1F193Du, 0xFF1A1535u }, /* royals */
+    { 0xFF1A1F24u, 0xFF232930u, 0xFF3D4854u, 0xFFE8F0F5u, 0xFFB8CAD6u, 0xFF00D9FFu, 0xFF1A1F24u, 0xFF00A8CCu, 0xFF1A1F24u, 0xFF2A333Du, 0xFFE8F0F5u, 0xFF6BA5B8u, 0xFF2A333Du, 0xFFE8F0F5u, 0xFF6BA5B8u, 0xFF4D5A66u, 0xFF2A333Du, 0xFFCF6679u, 0xFF6BA5B8u, 0xFF326273u, 0xFF1F242Au, 0xFF20262Cu, 0xFF1A1F24u }, /* slatec */
+    { 0xFF1A2029u, 0xFF232C38u, 0xFF3D4854u, 0xFFE6ECF2u, 0xFFB8C5D6u, 0xFF8F9CA8u, 0xFF1A2029u, 0xFF7D8A94u, 0xFF1A2029u, 0xFF2D3844u, 0xFFE6ECF2u, 0xFF9DAAB6u, 0xFF2D3844u, 0xFFE6ECF2u, 0xFF9DAAB6u, 0xFF4D5A66u, 0xFF2D3844u, 0xFFCF6679u, 0xFF9DAAB6u, 0xFF4C5763u, 0xFF1F2631u, 0xFF202834u, 0xFF1A2029u }, /* slateg */
+    { 0xFFF2FBF4u, 0xFFFBFFFCu, 0xFFE2F2E8u, 0xFF1E3A27u, 0xFF456355u, 0xFF38B56Au, 0xFF1E3A27u, 0xFFBFEFD0u, 0xFF1E3A27u, 0xFF4FAEEAu, 0xFF1E3A27u, 0xFFF2C46Cu, 0xFF4FAEEAu, 0xFF1E3A27u, 0xFFF2C46Cu, 0xFFB3D0BFu, 0xFF4FAEEAu, 0xFFBA1A1Au, 0xFFF2C46Cu, 0xFFACDEC0u, 0xFFF7FDF8u, 0xFFF8FEFAu, 0xFFF2FBF4u }, /* solarpunk */
+};
+
+/* ---- Pure contrast math (ColorContrast.kt, ported) ------------- */
+/* Channels are float triples in [0, 1] (Kotlin Color);
+ * luminance / ratio are double (Kotlin Double). The final
+ * ARGB conversion rounds half-up per channel, matching
+ * androidx.compose.ui.graphics.Color.toArgb. */
+struct ThemeRgb { float r; float g; float b; };
+
+static void theme_argb_to_rgb(uint32_t argb, ThemeRgb* out) {
+    out->r = static_cast<float>(((argb >> 16) & 0xFF) / 255.0);
+    out->g = static_cast<float>(((argb >> 8) & 0xFF) / 255.0);
+    out->b = static_cast<float>((argb & 0xFF) / 255.0);
+}
+
+static uint32_t theme_rgb_to_argb(const ThemeRgb* c) {
+    auto byte_of = [](float v) -> uint32_t {
+        if (v < 0.0f) v = 0.0f;
+        if (v > 1.0f) v = 1.0f;
+        return static_cast<uint32_t>(v * 255.0f + 0.5f);
+    };
+    return 0xFF000000u | (byte_of(c->r) << 16) | (byte_of(c->g) << 8) | byte_of(c->b);
+}
+
+static double theme_linearize(double c) {
+    if (c < 0.0) c = 0.0;
+    if (c > 1.0) c = 1.0;
+    return (c <= 0.04045) ? (c / 12.92) : std::pow((c + 0.055) / 1.055, 2.4);
+}
+
+static double theme_luminance_rgb(const ThemeRgb* c) {
+    return 0.2126 * theme_linearize(c->r) +
+           0.7152 * theme_linearize(c->g) +
+           0.0722 * theme_linearize(c->b);
+}
+
+static double theme_contrast_rgb(const ThemeRgb* a, const ThemeRgb* b) {
+    const double la = theme_luminance_rgb(a);
+    const double lb = theme_luminance_rgb(b);
+    const double hi = (la > lb) ? la : lb;
+    const double lo = (la > lb) ? lb : la;
+    return (hi + 0.05) / (lo + 0.05);
+}
+
+static void theme_lerp_rgb(const ThemeRgb* a, const ThemeRgb* b, float t, ThemeRgb* out) {
+    out->r = a->r + (b->r - a->r) * t;
+    out->g = a->g + (b->g - a->g) * t;
+    out->b = a->b + (b->b - a->b) * t;
+}
+
+/* Binary search toward `target` (16 steps, ColorContrast.
+ * searchToward): returns 1 and fills `out` when the target
+ * itself reaches min_ratio against every bg, else 0. */
+static int theme_search_toward(const ThemeRgb* fg, const ThemeRgb* target,
+                               const ThemeRgb* bgs, int bg_count,
+                               double min_ratio, ThemeRgb* out) {
+    for (int i = 0; i < bg_count; i++) {
+        if (theme_contrast_rgb(target, &bgs[i]) < min_ratio) return 0;
+    }
+    float lo = 0.0f;
+    float hi = 1.0f;
+    for (int step = 0; step < LP_THEME_CONTRAST_SEARCH_STEPS; step++) {
+        const float mid = (lo + hi) * 0.5f;
+        ThemeRgb c;
+        theme_lerp_rgb(fg, target, mid, &c);
+        bool ok = true;
+        for (int i = 0; i < bg_count; i++) {
+            if (theme_contrast_rgb(&c, &bgs[i]) < min_ratio) { ok = false; break; }
+        }
+        if (ok) hi = mid; else lo = mid;
+    }
+    theme_lerp_rgb(fg, target, hi, out);
+    return 1;
+}
+
+int lp_theme_relative_luminance(uint32_t argb, double* luminance_out) {
+    if (luminance_out == nullptr) return 1;
+    ThemeRgb c;
+    theme_argb_to_rgb(argb, &c);
+    *luminance_out = theme_luminance_rgb(&c);
+    return 0;
+}
+
+int lp_theme_contrast_ratio(uint32_t a, uint32_t b, double* ratio_out) {
+    if (ratio_out == nullptr) return 1;
+    ThemeRgb ca;
+    ThemeRgb cb;
+    theme_argb_to_rgb(a, &ca);
+    theme_argb_to_rgb(b, &cb);
+    *ratio_out = theme_contrast_rgb(&ca, &cb);
+    return 0;
+}
+
+int lp_theme_blend(uint32_t a, uint32_t b, float fraction, uint32_t* out) {
+    if (out == nullptr) return 1;
+    if (fraction < 0.0f) fraction = 0.0f;
+    if (fraction > 1.0f) fraction = 1.0f;
+    ThemeRgb ca;
+    ThemeRgb cb;
+    ThemeRgb c;
+    theme_argb_to_rgb(a, &ca);
+    theme_argb_to_rgb(b, &cb);
+    theme_lerp_rgb(&ca, &cb, fraction, &c);
+    *out = theme_rgb_to_argb(&c);
+    return 0;
+}
+
+int lp_theme_ensure_min_contrast(uint32_t fg, uint32_t bg,
+                                 double min_ratio, uint32_t* out) {
+    if (out == nullptr) return 1;
+    ThemeRgb f;
+    ThemeRgb b;
+    theme_argb_to_rgb(fg, &f);
+    theme_argb_to_rgb(bg, &b);
+    if (theme_contrast_rgb(&f, &b) >= min_ratio) {
+        *out = fg | 0xFF000000u; /* already meets it, alpha forced opaque */
+        return 0;
+    }
+    const ThemeRgb white = { 1.0f, 1.0f, 1.0f };
+    const ThemeRgb black = { 0.0f, 0.0f, 0.0f };
+    ThemeRgb toward_white;
+    ThemeRgb toward_black;
+    const int has_white = theme_search_toward(&f, &white, &b, 1, min_ratio, &toward_white);
+    const int has_black = theme_search_toward(&f, &black, &b, 1, min_ratio, &toward_black);
+    const int prefer_light = (theme_luminance_rgb(&b) < LP_THEME_PREFER_LIGHT_LUM_MAX) ? 1 : 0;
+    if (prefer_light && has_white) { *out = theme_rgb_to_argb(&toward_white); return 0; }
+    if (!prefer_light && has_black) { *out = theme_rgb_to_argb(&toward_black); return 0; }
+    if (has_white) { *out = theme_rgb_to_argb(&toward_white); return 0; }
+    if (has_black) { *out = theme_rgb_to_argb(&toward_black); return 0; }
+    /* Neither direction reaches min_ratio: maximum contrast. */
+    *out = (theme_contrast_rgb(&white, &b) >= theme_contrast_rgb(&black, &b))
+        ? 0xFFFFFFFFu : 0xFF000000u;
+    return 0;
+}
+
+int lp_theme_ensure_min_contrast_against_both(uint32_t fg, uint32_t bg1,
+                                              uint32_t bg2, double min_ratio,
+                                              uint32_t* out) {
+    if (out == nullptr) return 1;
+    ThemeRgb f;
+    ThemeRgb b1;
+    ThemeRgb b2;
+    theme_argb_to_rgb(fg, &f);
+    theme_argb_to_rgb(bg1, &b1);
+    theme_argb_to_rgb(bg2, &b2);
+    if (theme_contrast_rgb(&f, &b1) >= min_ratio &&
+        theme_contrast_rgb(&f, &b2) >= min_ratio) {
+        *out = fg | 0xFF000000u;
+        return 0;
+    }
+    const ThemeRgb bgs[2] = { b1, b2 };
+    const ThemeRgb white = { 1.0f, 1.0f, 1.0f };
+    const ThemeRgb black = { 0.0f, 0.0f, 0.0f };
+    ThemeRgb toward_white;
+    ThemeRgb toward_black;
+    const int has_white = theme_search_toward(&f, &white, bgs, 2, min_ratio, &toward_white);
+    const int has_black = theme_search_toward(&f, &black, bgs, 2, min_ratio, &toward_black);
+    const double avg_lum = (theme_luminance_rgb(&b1) + theme_luminance_rgb(&b2)) / 2.0;
+    const int prefer_light = (avg_lum < LP_THEME_PREFER_LIGHT_LUM_MAX) ? 1 : 0;
+    if (prefer_light && has_white) { *out = theme_rgb_to_argb(&toward_white); return 0; }
+    if (!prefer_light && has_black) { *out = theme_rgb_to_argb(&toward_black); return 0; }
+    if (has_white) { *out = theme_rgb_to_argb(&toward_white); return 0; }
+    if (has_black) { *out = theme_rgb_to_argb(&toward_black); return 0; }
+    const double white_min = (theme_contrast_rgb(&white, &b1) < theme_contrast_rgb(&white, &b2))
+        ? theme_contrast_rgb(&white, &b1) : theme_contrast_rgb(&white, &b2);
+    const double black_min = (theme_contrast_rgb(&black, &b1) < theme_contrast_rgb(&black, &b2))
+        ? theme_contrast_rgb(&black, &b1) : theme_contrast_rgb(&black, &b2);
+    *out = (white_min >= black_min) ? 0xFFFFFFFFu : 0xFF000000u;
+    return 0;
+}
+
+int lp_theme_best_on_color(uint32_t container, uint32_t preferred,
+                           uint32_t alternate, int has_alternate,
+                           double min_ratio, uint32_t* out) {
+    if (out == nullptr) return 1;
+    ThemeRgb c;
+    ThemeRgb p;
+    theme_argb_to_rgb(container, &c);
+    theme_argb_to_rgb(preferred, &p);
+    if (theme_contrast_rgb(&p, &c) >= min_ratio) {
+        *out = preferred | 0xFF000000u;
+        return 0;
+    }
+    if (has_alternate) {
+        ThemeRgb alt;
+        theme_argb_to_rgb(alternate, &alt);
+        if (theme_contrast_rgb(&alt, &c) >= min_ratio) {
+            *out = alternate | 0xFF000000u;
+            return 0;
+        }
+    }
+    return lp_theme_ensure_min_contrast(preferred, container, min_ratio, out);
+}
+
+/* ---- Pure catalogue lookups ----------------------------------- */
+static const LpLayoutPack* theme_layout_find(const char* key) {
+    for (int i = 0; i < LP_THEME_LAYOUT_PACK_COUNT; i++) {
+        if (std::strcmp(kThemeLayouts[i].key, key) == 0) return &kThemeLayouts[i];
+    }
+    return nullptr;
+}
+
+static int theme_palette_index(const char* key) {
+    for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
+        if (std::strcmp(kThemePalettes[i].key, key) == 0) return i;
+    }
+    return -1;
+}
+
+int lp_theme_layout_count(int* count_out) {
+    if (count_out == nullptr) return 1;
+    *count_out = LP_THEME_LAYOUT_PACK_COUNT;
+    return 0;
+}
+
+int lp_theme_layout_by_index(int index, LpLayoutPack* out) {
+    if (out == nullptr) return 1;
+    if (index < 0 || index >= LP_THEME_LAYOUT_PACK_COUNT) return 1;
+    *out = kThemeLayouts[index];
+    return 0;
+}
+
+int lp_theme_layout_by_key(const char* key, LpLayoutPack* out) {
+    if (key == nullptr || out == nullptr) return 1;
+    const LpLayoutPack* found = theme_layout_find(key);
+    /* Unknown key falls back to the default pack (D-L-THEME-2). */
+    *out = (found != nullptr) ? *found : *theme_layout_find(LP_THEME_DEFAULT_LAYOUT);
+    return 0;
+}
+
+int lp_theme_palette_count(int* count_out) {
+    if (count_out == nullptr) return 1;
+    *count_out = LP_THEME_PALETTE_COUNT;
+    return 0;
+}
+
+int lp_theme_palette_by_index(int index, LpPaletteDef* out) {
+    if (out == nullptr) return 1;
+    if (index < 0 || index >= LP_THEME_PALETTE_COUNT) return 1;
+    *out = kThemePalettes[index];
+    return 0;
+}
+
+int lp_theme_palette_by_key(const char* key, LpPaletteDef* out) {
+    if (key == nullptr || out == nullptr) return 1;
+    const int i = theme_palette_index(key);
+    /* Unknown key falls back to the first palette, ink (D-L-THEME-2). */
+    *out = kThemePalettes[(i >= 0) ? i : 0];
+    return 0;
+}
+
+int lp_theme_palette_token(const char* palette_key, const char* token_key,
+                           uint32_t* argb_out) {
+    if (palette_key == nullptr || token_key == nullptr || argb_out == nullptr) return 1;
+    int token = -1;
+    for (int i = 0; i < LP_THEME_TOKEN_COUNT; i++) {
+        if (std::strcmp(kThemeTokenKeys[i], token_key) == 0) { token = i; break; }
+    }
+    if (token < 0) return 1; /* unknown token key */
+    int pal = theme_palette_index(palette_key);
+    if (pal < 0) pal = 0; /* unknown palette falls back to ink */
+    *argb_out = kThemePaletteTokens[pal][token];
+    return 0;
+}
+
+int lp_theme_token_count(int* count_out) {
+    if (count_out == nullptr) return 1;
+    *count_out = LP_THEME_TOKEN_COUNT;
+    return 0;
+}
+
+int lp_theme_token_key(int index, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    if (index < 0 || index >= LP_THEME_TOKEN_COUNT) return 1;
+    const char* key = kThemeTokenKeys[index];
+    if (std::strlen(key) + 1 > out_len) return 1;
+    std::strncpy(out, key, out_len - 1);
+    out[out_len - 1] = '\0';
+    return 0;
+}
+
+int lp_theme_palette_family(const char* palette_key, LpPaletteFamily* family_out) {
+    if (palette_key == nullptr || family_out == nullptr) return 1;
+    const int i = theme_palette_index(palette_key);
+    /* Unknown key falls back to ink's family (D-L-THEME-2). */
+    *family_out = kThemePalettes[(i >= 0) ? i : 0].family;
+    return 0;
+}
+
+/* ---- Session selection (fail honestly) ------------------------ */
+LpStatus lp_theme_layout_get(char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    const char* def = LP_THEME_DEFAULT_LAYOUT;
+    if (std::strlen(def) + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::strncpy(out, def, out_len - 1);
+    out[out_len - 1] = '\0';
+    return LP_NOT_LINKED; /* echo, never a live selection */
+}
+
+LpStatus lp_theme_layout_set(const char* key) {
+    if (key == nullptr || key[0] == '\0') return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_theme_palette_get(char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    const char* def = LP_THEME_DEFAULT_PALETTE;
+    if (std::strlen(def) + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::strncpy(out, def, out_len - 1);
+    out[out_len - 1] = '\0';
+    return LP_NOT_LINKED; /* echo, never a live selection */
+}
+
+LpStatus lp_theme_palette_set(const char* key) {
+    if (key == nullptr || key[0] == '\0') return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+int lp_theme_selection_json(char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    const char* json = "{\"layout\": \"modern_glass\", \"palette\": \"ink\"}";
+    if (std::strlen(json) + 1 > out_len) return 1;
+    std::strncpy(out, json, out_len - 1);
+    out[out_len - 1] = '\0';
+    return 1; /* echo, never a live selection — LP_NOT_LINKED */
+}
+
+LpStatus lp_theme_reset_defaults(void) {
+    return LP_NOT_LINKED;
+}
+
 } // extern "C"

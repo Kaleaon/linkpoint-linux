@@ -4010,3 +4010,168 @@ Vercel reconnect decision. No live leg is claimed by this cycle.
   /tmp harness binaries removed.
 - Base-seed untouched (U-67 in flight there; Session 2 flag
   blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 35 (Dec 1, 2026)
+
+## 1. What landed
+
+Layout packs + theme support, mirroring the feature landed
+in Kaleaon/Linkpoint-Android remote main `4c7ea6f7` (11:56
+CST, +2988/−312, 19 files; commit sha
+`4c7ea6f73a94d781532fb3c6ffbe5cf1c49133b4`, read in full via
+the GitHub API route this cycle). Android surface pinned
+field-for-field from `theme/LayoutPacks.kt` (6 packs,
+NavChrome, shapes/typography rules),
+`theme/ColorContrast.kt` (WCAG 2.1, 16-step search,
+prefer-light 0.35), `theme/Theme.kt`
+(`buildLinkpointColorScheme` / `buildLinkpointExtraColors`,
+32 slots, void overrides, blend fractions),
+`theme/Palettes.kt` (24 palettes, 23 tokens each),
+`data/Prefs.kt` (keys `"layout"` / `"palette"`, defaults
+`"polished"` / `"ink"`), and `theme/ThemeAndLayoutTest.kt`
+(135 lines: 24 palettes × 6 packs matrix).
+`docs/LAYOUT-THEME-PARAMETERS.md` (new) is the
+Linux-parameters record: Settings/Appearance picker,
+per-install `theme.json` v1 under `~/.config/linkpoint/`,
+QPalette mapping of the 32 M3 slots, corner/font
+application, LCARS void handling, live legs L1–L5.
+`tools/layout_theme_harness.cpp` (new) + CMake target
+`layout_theme_harness`.
+  Layout-packs + theme C ABI contract in
+  `include/linkpoint_base.h` (the "Layout packs + theme
+  support" section, last, after diagnostics): constants
+  (9 packs, 24 palettes, 216 combinations, 23 tokens,
+  WCAG 4.5/3.0, test thresholds 4.45/2.95, search 16
+  steps, prefer-light 0.35, defaults modern_glass/ink,
+  prefs keys, theme.json v1, void colours, 12 blend
+  fractions, unpinned sentinel -1.0); enums (nav model,
+  corner profile, density, nav chrome, font class,
+  headline weight, palette family); LpLayoutPack /
+  LpPaletteDef; 16 pure helpers (relative_luminance,
+  contrast_ratio, blend, ensure_min_contrast,
+  ensure_min_contrast_against_both, best_on_color,
+  layout_count, layout_by_index, layout_by_key,
+  palette_count, palette_by_index, palette_by_key,
+  palette_token, token_count, token_key,
+  palette_family — no freeze count); 6 counted session
+  verbs (layout_get, layout_set, palette_get,
+  palette_set, selection_json, reset_defaults).
+  Freeze delta +6 counted names -> 191 -> 197 standalone
+  / 201 -> 207 standing order, PROPOSED-ONLY.
+  Design-canonical 9 packs (layout-variations.json);
+  Android's 6 land under renamed keys (polished ->
+  modern_glass, rule_rail -> art_deco); frutiger_aero,
+  material3, cyberpunk are design-canonical but UNLANDED
+  on Android — geometry_pinned == 0, unpinned sentinels,
+  recorded as a parity gap, never faked as landed.
+  Palette count corrected this cycle: 24 trunk-shipped,
+  not the registry's 37 (13 unported registry packs are
+  NOT in this contract); 9 x 24 = 216 verified
+  combinations, not 333. Token count corrected this
+  cycle: 23, not 24 (the first draft miscounted; the
+  harness segfaulted on index 23 and the count was
+  fixed — see §2).
+  Deliberately NOT declared: no M3 ColorScheme builder
+  (Qt has no M3 — the params doc maps the 32 slots);
+  no Shapes/Typography builder (Qt-side); no picker UI
+  symbol (Qt shell code); no per-screen restyle symbol
+  (screens consume resolved tokens); no Filament/sky
+  token symbol (sky1/sky2/gnd/gnd2 ride as palette
+  tokens); no debug-intent symbol (Android-only); no
+  community/registry palette symbol.
+
+## 2. New harness — VERIFIED
+
+`tools/layout_theme_harness.cpp` compiles clean
+(`g++ -std=c++17 -Wall -Wextra`, zero warnings) + runs,
+**6757 checks, 0 failures** (493 named checks + 6264
+matrix pair checks over 216 combinations). Constants
+(15); layout catalogue (9 packs × 16 field checks +
+round-trips + chrome/family/void/unpinned counts +
+fallback rules, incl. Android keys `polished` /
+`rule_rail` falling back); palette catalogue (24
+palettes × 7 checks + family partition 5/5/4/10 +
+fallback rules); token keys (23) + 20 spot checks +
+full-table FNV-1a 64 over all 552 values
+(`0xCDC690D7C6412BBA`, computed in Python from
+`Palettes.kt`); contrast goldens (Python float64:
+7 luminance, 5 ratios, 4 blends, 9 ensure /
+ensure-against-both, 4 best-on-color, all within 1 LSB
+per channel / 1e-6 / 1e-4); session honesty (6 verbs
+fail `LP_NOT_LINKED` with default echoes; guards);
+scheme-builder model spot checks (ink × modern_glass
+slots, aero × lcars void rule); the 216-combination
+matrix (19 text pairs ≥ 4.45 + 8 chrome pairs ≥ 2.95
+per combination, void rule, no M3 default-purple
+bleed): **0 failures, worst text ratio 4.483, worst
+chrome ratio 2.984** (Python float64 reference: worst
+4.501 / 3.000 — the small gap is float32 vs float64
+in the binary search, expected).
+  Two in-cycle corrections, kept on record: (1) the
+  token count was 24 in the first draft — the harness
+  segfaulted on index 23 (`kThemeTokenKeys[23]` NULL:
+  24-element array, 23 initialisers); counted the list
+  and fixed the count to 23 everywhere (header,
+  harness, docs); the token table itself was always
+  right (mechanically generated). (2) Two harness
+  expectations were wrong, not the stub: ink `sec`
+  does not meet 3.0 chrome raw (ratio 2.23 — the
+  builder moves it to `0xFF586673`); and ensure
+  property checks must use the 4.45 test tolerance,
+  not 4.5, because 8-bit rounding can land a hair
+  under the enforced ratio.
+  Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 =
+  grid listening; grid was UP at cycle start, no
+  restore needed); nothing downloaded, /tmp harness
+  binaries removed.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All thirty prior harnesses re-run against the shared
+stub object after the theme stub extension; every one
+rc 0, zero `[FAIL]` markers: login + animesh ran rc 0
+`base_not_linked` (different output format); e1_light
+13, e3_light 14, u60_text_mode 29, eviction 28, camera
+73, camera_floater 36, light_fade 29, macro 22,
+voice_gate 14, mesh_lod 47, lod_ui 54, teleport 32,
+teleport_ui 63, u62_voice_moderation 105,
+e3_remainder 55, account_creation 114,
+u67_recording_consent 44, motion_interpolation 50,
+i18n 99, spot_shadow 53, language_section 87,
+streaming 78, spot_projector 98, omnifilter 214,
+material 65, e4_water_fog 60, director 236,
+diagnostics 110 (counts as recorded in cycle 34;
+this run confirmed rc 0 / zero FAILs for each).
+Grep-verified after the header edit:
+`lp_diagnostics_redact` still declared, all 22
+`lp_theme_*` declarations present, header closing
+guard intact.
+
+## 4. Live leg (not claimed)
+
+Live legs L1–L5 (picker applies pack + palette to the
+login screen, selection persists via theme.json v1, all
+22 screens re-themed with no per-screen hex override,
+LCARS void as real split-frame geometry, the 3 unlanded
+packs landing — see `docs/LAYOUT-THEME-PARAMETERS.md`
+§10) wait on the base C ABI export (link the real
+`liblinkpoint-base.so`), a Qt 6 build, and the Filament
+3D view. No live leg is claimed by this cycle.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base .so link (no C ABI export yet — the theme
+  section adds +6 counted names to the freeze, which
+  stands at 191 standalone / 201 standing order until
+  the C-ABI claim lands it at 197 / 207, PROPOSED-ONLY).
+- Live theme legs L1–L5 wait on the .so + Qt 6; L5
+  additionally waits on the design/base landing of
+  frutiger_aero, material3 and cyberpunk geometry.
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 53 GB free at cycle start and at cycle close —
+  BELOW the 55 GB floor. Nothing was downloaded this
+  cycle; source-only work, /tmp harness binaries removed.
+- Base-seed untouched (U-67 in flight there; Session 2
+  flag blocks base-seed ops).
