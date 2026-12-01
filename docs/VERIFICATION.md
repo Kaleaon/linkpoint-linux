@@ -3320,7 +3320,202 @@ expected.
 - **Disk**: 54 GB free at cycle start and close — BELOW the 55 GB
   floor. Nothing was downloaded this cycle; source-only work, /tmp
   harness binaries removed.
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle start and close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.
 - **Pusher path**: the brief's
   `linkpoint-repos-work/push/api_push_generic.py` does not exist;
   the working pusher is
   `linkpoint-design-work/push/api_push_generic.py` (see §1).
+
+# Verification record — Linkpoint Linux, mirror cycle 31 (Dec 1, 2026)
+
+## 1. What landed
+
+Material pass (design §6, E-3 remainder): the `postLighting` term
+in `prim_lit.mat` + the masked sibling `prim_lit_mask.mat` plus
+Filament spot-entity suppression for the bound textured spot,
+landed in Linkpoint-Android remote main `1840ac32` (local
+`6175a1d`, tree `6fe3c806`; Android session 246 COMPLETE ~07:12
+CST Dec 1, 2026), translated to the Linux C ABI contract +
+parameters + harness. Local commit `b1da220`, pushed to
+Kaleaon/linkpoint-linux main as `17aed662` (remote tree hash
+`dae29ece` == local tree hash, verified by the pusher +
+independent readback; remote head read immediately before push
+was still `ff86a1d4`, tree `ed580058` == local parent tree — no
+push race; ref updated directly, no 422; remote head re-read
+after = `17aed662`, parent = `ff86a1d4`). Follow-up fix commit
+for a declaration dropped by the main edit (see §2): local
+`eaa6f7d`, pushed as remote `aeae4f2d` (tree `5407e8f5` ==
+local tree, parent `17aed662`, tree `dae29ece` verified ==
+local parent tree before pushing; remote head re-read after =
+`aeae4f2d`).
+
+- Landed: material-pass C ABI contract in
+  `include/linkpoint_base.h` (new "Material pass" section after
+  the spot-projector section — physical order follows the
+  dependency: projector -> material term; D-MAT-L1): constants
+  `LP_MATERIAL_PROJECTOR_INTENSITY` 3.25 /
+  `LP_MATERIAL_PROJECTOR_SHADOW` 1.0 /
+  `LP_MATERIAL_PROJECTOR_PI` 3.14159265 (the shader literal) /
+  `LP_MATERIAL_PROJECTOR_QUARTER` 0.25 (the edge factor AND the
+  radial quarter) / `LP_MATERIAL_SRGB_THRESHOLD` 0.04045 (the
+  EOTF knee); `LpMaterialProjector` (the 19 material uniforms +
+  texture UUID — the C carrier for `Materials.reproject`);
+  `LpProjectorCandidate` (mirrors `ProjectorCandidate`); 12 pure
+  functions (`lp_material_srgb_to_linear` /
+  `lp_material_distance_attenuation` / `lp_material_dlit` /
+  `lp_material_projector_diffuse` / `lp_material_amb_rgb` /
+  `lp_material_amb_da` / `lp_material_projector_ambiance` /
+  `lp_material_projector_term` (the composed term) /
+  `lp_material_projector_select` / `lp_material_projector_suppressed` /
+  `lp_material_projector_from_resolved` /
+  `lp_material_projector_clear`); 0 session functions
+  (D-MAT-L2 — the bound-projector state is shell-side
+  material-instance state, the base holds none; the prefetch +
+  texture-width session pair from cycle 29 is the only session
+  surface this pass needs); freeze delta +0 names —
+  freeze STANDS at 164 standalone / 174 standing order
+  (PROPOSED-ONLY; the B8 claim owns the running total — the
+  cycle-29 projector session pair was never folded into a
+  recorded total, F-C28-1 precedent).
+  `docs/MATERIAL-PARAMETERS.md` (Qt 6 consumption: Filament
+  lit-material `postLighting` application + per-frame reproject
+  + suppression in the light sync; T1–T20 transliterated from
+  ProjectorSelectTest 6/6 + SpotProjectorMaterialTest 9/9 +
+  computed term goldens; D-MAT-L1–L7; gaps + live legs L1–L3);
+  `tools/material_harness.cpp` + stub extension + CMake target;
+  this docs/VERIFICATION.md cycle-31 record.
+- Decisions this chunk: D-MAT-L1 header placement (after the
+  spot-projector section); D-MAT-L2 all pure, no session
+  function; D-MAT-L3 `LpMaterialProjector` mirrors the 19
+  uniforms; D-MAT-L4 selection takes parallel arrays
+  (candidates + widths, -1 = not resident) and returns the
+  INDEX — the shell resolves it with
+  `lp_spot_projector_resolve` (one resolver, no duplicate);
+  D-MAT-L5 the composed term takes the two texels as inputs
+  (the C side cannot sample textures) and decodes both
+  sRGB→linear itself, deriving the ramped lod from `l_dist`
+  internally; D-MAT-L6 the sRGB EOTF is exposed per channel,
+  upload stays linear + in-shader decode (no SRGB8_ALPHA8
+  symbol); D-MAT-L7 no specular-lobe / V-flip / far-clip /
+  per-spot shadow symbol.
+- Deliberately NOT declared: no specular-lobe symbol (G-MAT-L1
+  — the viewer's pbrPunctual specular lobe has no forward
+  analogue yet), no V-flip symbol (G-SPOT-PROJ-2 still open),
+  no far-clip symbol (deliberate: the viewer never tests
+  z > 1), no per-spot shadow symbol (the bound projector is
+  excluded from the shadow slots; shadow is always 1.0 in
+  this chunk), no texture-upload / fetch symbol (prefetch is
+  a residency probe only — cycle 29), no material-instance
+  management symbol (instances are shell-side), no session
+  getter/action (D-MAT-L2). Login screen + start-location
+  control + animesh + E-1 + U-59 + E-3 + voice-gate + U-60 +
+  eviction + camera + camera-floater + light-fade + LOD-policy
+  + LOD-UI + retry-teleport + teleport-overlay + U-62 +
+  E-3-remainder + U-64 + U-67 + U-68 + U-63 + spot-shadows +
+  U-63 LANGUAGE-section + U-69 streaming + spot-projector +
+  U-65 contracts untouched; base-seed untouched (read-only
+  reference at committed HEAD `6175a1d` — the Android working
+  tree is dirty with session 248's underwater/fog work; every
+  Android read this cycle was `git show 6175a1d:...`, never the
+  working tree).
+- One in-cycle correction, kept on record: the main edit's
+  anchor consumed the `lp_projector_texture_width`
+  DECLARATION (its doc comment survived, the two declaration
+  lines did not), so the spot-projector harness failed to
+  compile in the full re-run (rc 127, `was not declared in
+  this scope` at `spot_projector_harness.cpp:547`) — the
+  material harness and all other harnesses compiled clean,
+  which is why the breakage only showed up in the re-run.
+  Fixed by restoring the two declaration lines (local
+  `eaa6f7d`, pushed as `aeae4f2d`); spot-projector then
+  re-ran 98/98. The stub was never at fault. Lesson carried
+  forward: after any header edit whose anchor includes a
+  neighbouring declaration, grep the header for every
+  declaration the anchor touched before compiling.
+- Verified: material harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, all 65 stub checks
+  pass (constants 5, srgb 6, distance attenuation 6, dlit 3,
+  diffuse step 3, amb_rgb 3, amb_da 3, ambiance step 2,
+  composed term 8, select 8, suppression 3,
+  from_resolved/clear 5, guards 10); goldens computed in
+  Python (float64) and checked at 1e-5 (steps) / 1e-4
+  (composed term) against the float32 stub — on-beam
+  0.2431899 (ambiance 0: capped at 1-nl), tilted nl 0.8
+  0.2980027 (diff 0.1945519 + amb 0.1034507), off-center
+  0.0583959 (edge fade 0.3), grey texel 0.5 decoded in-term
+  (0.2140411) 0.0520526 (a double decode would read 0.0091560
+  — verified in Python before the doc was written).
+  T20's first draft said "0.0512..." — corrected to 0.0091560
+  before committing; the harness was never at fault.
+
+## 2. New harness — VERIFIED
+
+`tools/material_harness.cpp` (65 checks, §1) + CMake target
+`material_harness`. The stub computes all 12 pure functions
+for real; there is no session function in this section, so
+there is no session-honesty section. The harness pins the
+traps: light direction from the ORIGIN vs attenuation/focus
+from the CENTER; ambiance at FULL projLod, NO focus ramp,
+UNSHADOWED; amb_da capped at 1 - lit; NO far clip; cone
+STRICT on 0 and 1; lod 0 = sharpest, no edge fade (edge 0 →
+1.0); texels are RAW sRGB samples, decoded in-term.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All 26 prior harnesses compile clean (zero warnings) and run
+rc 0 after the stub extension: e1_light 13, e3_light 14,
+u60_text_mode 29, eviction 28, camera 73, camera_floater 36,
+light_fade 29, macro 22, voice_gate 14, mesh_lod 47, lod_ui 54,
+teleport 32, teleport_ui 63, u62_voice_moderation 105,
+e3_remainder 55, account_creation 114, u67_recording_consent
+44, motion_interpolation 50, i18n 99, spot_shadow 53,
+language_section 87, streaming 78, spot_projector 98 (after
+the §1 fix — the pre-fix run failed to compile, see §1),
+omnifilter 214 (`[ok]` counts — every count matches cycle 30
+exactly); login + animesh ran rc 0 base_not_linked (different
+output format, no `[ok]` markers). Zero `[FAIL]` markers
+anywhere (strict `[FAIL]`-marker grep is 0 across all 27 —
+macro's 7 "FAILED" / teleport's 4 / teleport_ui's 9 "FAIL"
+strings are expected enum/phase names on `[ok]` lines,
+grep-verified); local OpenSim answers on 127.0.0.1:9000
+(HTTP 404 = grid listening; grid was UP at cycle start, no
+restore needed); nothing downloaded, /tmp harness binaries
+removed.
+
+## 4. Live leg (not claimed)
+
+L1 selection / L2 suppression / L3 term legs (see
+docs/MATERIAL-PARAMETERS.md §6) wait on the base C ABI export
+(link the real `liblinkpoint-base.so`), a live session, and
+the Filament 3D view (M3). Joe-gated. OpenSim sends no
+PARAMS_LIGHT in normal traffic, so the live legs need scripted
+traffic.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (no Qt 6 on VM — the Filament lit-material
+  application + per-frame reproject + suppression in the light
+  sync are specified in docs/MATERIAL-PARAMETERS.md, not
+  built).
+- **Base .so link** (no C ABI export yet — the header remains
+  a documented target contract; this section adds +0 session
+  names to the freeze).
+- **Live legs L1–L3** (see §4).
+- **G-MAT-L1** specular lobe (no forward analogue yet);
+  **G-MAT-L2** texture V orientation unconfirmed on screen
+  (G-SPOT-PROJ-2); **G-MAT-L3** on-screen look unverified (no
+  device); **G-MAT-L4** single projector only (other textured
+  spots keep plain-cone entities); **O-MAT-1** shadow factor
+  1.0 until the bound projector gets a shadow slot; **O-MAT-2**
+  the per-spot shadow exclusion lives in the shell's sync.
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle start and close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.
+- **Base-seed untouched** (U-66 in flight there; Windows-loop
+  Session 2 flag blocks base-seed ops).
