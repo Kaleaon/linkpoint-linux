@@ -2583,6 +2583,212 @@ int lp_mesh_fetcher_failure(LpMeshFetcher* fetcher,
  * key are renderer-side and need no symbol here.
  */
 
+/* ================================================================== *
+ * LOD UI (design §6, Windows session-167 spec
+ * `lod-ui-spec.md` — CLOSED as a spec ~23:45 CST Nov 30, 2026;
+ * mirror cycle 14). The shell UI layer on top of the
+ * cycle-13 LOD policy pieces above: the Settings LOD
+ * section (SETTINGS · 4030) + the 3D-view LOD debug
+ * overlay. TARGET CONTRACT — same standing as the LOD
+ * policy section: the base exports no C ABI yet, so this
+ * is a documented target contract the base-side export
+ * must satisfy; it is NOT a live link. The overlay is an
+ * M3 surface (the M2 viewport is a labelled M3
+ * placeholder); in M2 the whole LOD section is visible
+ * and DISABLED with "Needs the 3D renderer (M3)" and the
+ * overlay toggle is hidden, not disabled.
+ *
+ * Source of truth: `lod-ui-spec.md` §6 (the C-ABI
+ * surface), §5 (the resolver contract as the UI sees
+ * it), §11 (test vectors T1–T11). Specified in
+ * docs/LOD-UI-PARAMETERS.md; harness in
+ * tools/lod_ui_harness.cpp.
+ *
+ * FREEZE DELTA (recorded, NOT decided here — the freeze
+ * is the C-ABI claim's job): +2 getters (lp_lod_json,
+ * lp_lod_capabilities_json) +2 actions
+ * (lp_set_lod_factor, lp_set_draw_distance). Chain
+ * 131 -> 152 -> (154 E-1) -> (158 LOD), in either order:
+ * if E-1 lands first this proposal takes the firm max
+ * 154 -> 158; if this lands first, 152 -> 156 and E-1
+ * then takes 156 -> 158. The C-ABI claim's own 131 max
+ * does NOT move.
+ * ================================================================== */
+
+/* LpStatus — the return type of the LOD UI action calls.
+ * First use of a status enum in this header (earlier
+ * sections return plain int, 0 = success); the values
+ * are chosen so LP_OK == 0 keeps the old convention.
+ * LP_NOT_LINKED is what the stub returns for every
+ * session call until the export lands. */
+typedef enum LpStatus {
+    LP_OK = 0,
+    LP_NOT_LINKED = 1,
+    LP_INVALID_ARGUMENT = 2
+} LpStatus;
+
+/* LOD UI constants (lod-ui-spec §3). The upper clamp on
+ * lodFactor is a LINKPOINT CHOICE until O-LOD-UI-1 pins
+ * MAX_LOD_FACTOR from the official viewer — never
+ * present 4.0 as the viewer's value. The draw-distance
+ * range 16–512 m is likewise a Linkpoint choice until
+ * the viewer's draw-distance pref is pinned (G-LOD-9).
+ * The histogram poll rate is 1 Hz ASSUMED (G-LOD-11 —
+ * the poll cost is unmeasured; the claim session
+ * measures it and may move the poll to 2 s). */
+#define LP_LOD_UI_FACTOR_MAX            4.0f
+#define LP_LOD_UI_DRAW_DISTANCE_DEFAULT 192
+#define LP_LOD_UI_DRAW_DISTANCE_MIN     16
+#define LP_LOD_UI_DRAW_DISTANCE_MAX     512
+#define LP_LOD_UI_HISTOGRAM_POLL_HZ     1
+
+/*
+ * lp_lod_json — the LOD snapshot getter (spec §6.1,
+ * canonical getter signature per consolidation audit
+ * C6; adapted to this header's session-global
+ * convention — no session handle, like
+ * lp_camera_floater_pose_json). Fills `out`
+ * (NUL-terminated JSON); returns 0 on success,
+ * non-zero when the buffer is too small or until the
+ * export lands. Payload:
+ *   { "lod_factor": <float>, "draw_distance": <int metres>,
+ *     "show_lod_debug": <bool>,
+ *     "histogram": { "lowest": <int>, "low": <int>,
+ *                    "medium": <int>, "high_lod": <int> },
+ *     "selected": null |
+ *       { "detail": <0-3>, "lod_name": "<string>",
+ *         "distance": <float>, "radius": <float>,
+ *         "tan": <float> } }
+ * `selected` is null when nothing is selected (M3) or
+ * when selection does not exist yet. `lod_name` is the
+ * canonical lodName (O-LOD-UI-2); until it is pinned
+ * the field is OMITTED and only `detail` is present —
+ * the header carries the detail NUMBER only, never a
+ * guessed name. The histogram counts DRAWN objects
+ * only; culled objects (beyond draw distance) are not
+ * counted and are not a fifth row. Before the first
+ * frame after the overlay is enabled the histogram is
+ * not yet measured — the real implementation reports
+ * that state (the shell shows "—", not zeros); the
+ * snapshot shape above carries the counts once a frame
+ * has been measured.
+ */
+int lp_lod_json(char* out, size_t out_len);
+
+/*
+ * lp_lod_capabilities_json — the LOD capability
+ * flags (spec §6.1, flat snake_case booleans per
+ * audit C7). Fills `out` (NUL-terminated JSON);
+ * returns 0 on success, non-zero when the buffer is
+ * too small or until the export lands. Payload:
+ *   { "lod_factor_settable": <bool>,
+ *     "draw_distance_settable": <bool>,
+ *     "avatar_lod_factor_settable": false,
+ *     "histogram_available": <bool>,
+ *     "selected_lod_available": <bool>,
+ *     "lod_names_pinned": <bool> }
+ * `avatar_lod_factor_settable` is false until the
+ * avatar-LOD resolver exists (spec §3.2) — the
+ * honesty mechanism that keeps the disabled control
+ * honest. `lod_names_pinned` is false until
+ * O-LOD-UI-2 is decided.
+ */
+int lp_lod_capabilities_json(char* out, size_t out_len);
+
+/*
+ * lp_set_lod_factor — set RenderVolumeLODFactor
+ * (spec §6.3): the multiplier on
+ * (lod_factor * radius) / distance. Validates
+ * factor >= 0.01 at the boundary (the viewer's lower
+ * clamp, llappviewer.cpp:570); returns
+ * LP_INVALID_ARGUMENT below 0.01 (and for NaN).
+ * Upper clamp: the O-LOD-UI-1 value once pinned;
+ * until then the boundary clamps at
+ * LP_LOD_UI_FACTOR_MAX (4.0, a Linkpoint choice) —
+ * a factor above 4.0 is clamped, NOT rejected.
+ * Takes effect on the next frame; no relog, no
+ * rebuild. The shell persists the value under the
+ * XDG key `renderVolumeLodFactor` (float, default
+ * 1.0) and calls this to apply it; the getter echoes
+ * the live value. Returns LP_NOT_LINKED until the
+ * export lands (the stub validates the range first,
+ * so an out-of-range factor still returns
+ * LP_INVALID_ARGUMENT against the stub).
+ */
+LpStatus lp_set_lod_factor(float factor);
+
+/*
+ * lp_set_draw_distance — set the trunk's distance
+ * cull in metres (spec §6.3): objects beyond this
+ * distance are not drawn. Validates
+ * 16 <= metres <= 512 (the §3.3 range, a Linkpoint
+ * choice until pinned — G-LOD-9); returns
+ * LP_INVALID_ARGUMENT outside (and for NaN). Takes
+ * effect on the next frame; persisted under the XDG
+ * key `drawDistance` (int metres, default 192).
+ * It is NOT lodFactor: draw distance REMOVES
+ * objects, lodFactor DEGRADES them (K-LOD-2) — the
+ * two sliders sit adjacent with that distinction in
+ * their help lines. The viewer ALSO culls by frustum
+ * (AABB test); the trunk does not yet (G-LOD-6) —
+ * never label this control as frustum culling.
+ * Returns LP_NOT_LINKED until the export lands (the
+ * stub validates the range first).
+ */
+LpStatus lp_set_draw_distance(float metres);
+
+/*
+ * DELIBERATELY NOT DECLARED in this chunk (spec §6.3
+ * / §3.4 / §4.4 — do not add them without the chunk
+ * that owns them):
+ *   - lp_set_avatar_lod_factor: no surface to set —
+ *     RenderAvatarLODFactor 0.5 has NO trunk model
+ *     (no avatar LOD resolver exists, §3.2). The
+ *     call is added with the avatar-LOD resolver
+ *     chunk; proposing it now would be a stub that
+ *     reports success.
+ *   - lp_set_lod_debug: showLodDebug is SHELL-side
+ *     state (§4.1) — the overlay is a shell rendering
+ *     choice over renderer data, not a renderer mode.
+ *     The getter echoes it so the snapshot stays
+ *     complete.
+ *   - Any lodName string constant: UNPINNED
+ *     (O-LOD-UI-2 — the s235 capture note
+ *     "lowest/low/medium/high_lod" and the cycle-13
+ *     SelfTest "lowest_lod"/"high_lod" disagree).
+ *     The LP_MESH_LOD_NAME_* keys above are LlMesh
+ *     header keys, NOT display names; the overlay
+ *     shows the detail number only until the
+ *     canonical strings are pinned.
+ *   - No Quality Preset symbol (the viewer has no
+ *     single preset that sets lodFactor; presets are
+ *     a shell fiction unless a preset table is
+ *     specified and pinned).
+ *   - No texture-discards symbol (texture LOD is the
+ *     eviction chunk's domain, design §6 — the two
+ *     must not share a slider).
+ *   - No per-object LOD override symbol (the viewer
+ *     resolves LOD per object from distance; there is
+ *     no per-object LOD pref to expose).
+ *   - No Filament / renderer symbol (the overlay is
+ *     read-only: it displays the renderer's resolved
+ *     detail + reported inputs and NEVER recomputes
+ *     detail in the shell — K-LOD-3; an input the
+ *     renderer cannot report shows "—").
+ *   - No event kind (spec §6.2): the histogram is
+ *     polled at 1 Hz, not pushed; lodFactor changes
+ *     are shell-initiated and need no event back.
+ * Traps pinned: no hysteresis in the display
+ * (K-LOD-6 — the overlay shows boundary flicker,
+ * never smooths it); telemetry verbosity does NOT
+ * toggle the overlay (independent toggles); pref
+ * scope per-machine vs per-account is UNDECIDED
+ * (O-LOD-UI-4 — do not decide it here); the bridge
+ * MeshLodFetcher is a shim that deletes when the
+ * base lands its own (K-LOD-5 — build against this
+ * C-ABI contract, not the shim).
+ */
+
 #ifdef __cplusplus
 }
 #endif

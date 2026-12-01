@@ -966,4 +966,48 @@ int lp_mesh_fetcher_failure(LpMeshFetcher* fetcher,
     return -1; /* base_not_linked */
 }
 
+/* ---- LOD UI (design §6, Windows session-167 spec) — stub. -------- */
+/* The two snapshot getters fail honestly (no renderer state
+ * exists until the base exports the surface). The two action
+ * calls VALIDATE their range at the boundary first — the
+ * validation rule lives in the contract, not in the base —
+ * so an out-of-range factor/distance returns
+ * LP_INVALID_ARGUMENT even against the stub, while an
+ * in-range value returns LP_NOT_LINKED (nothing to apply it
+ * to). A factor above LP_LOD_UI_FACTOR_MAX (4.0) is
+ * clamped, not rejected — the clamp is a real-.so check
+ * (the setter must echo lod_factor == 4.0 via
+ * lp_lod_json); the stub cannot observe the clamp. */
+
+int lp_lod_json(char* out, size_t out_len) {
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked: no snapshot exists */
+}
+
+int lp_lod_capabilities_json(char* out, size_t out_len) {
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked: no capabilities exist */
+}
+
+LpStatus lp_set_lod_factor(float factor) {
+    /* The viewer's lower clamp (llappviewer.cpp:570). NaN
+     * is not >= 0.01, so it is invalid too. */
+    if (std::isnan(factor) || factor < LP_MESH_LOD_FACTOR_MIN)
+        return LP_INVALID_ARGUMENT;
+    /* Above the cap: clamped at the boundary (a Linkpoint
+     * choice until O-LOD-UI-1 pins MAX_LOD_FACTOR) — but
+     * there is no base to apply the clamped value to. */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_set_draw_distance(float metres) {
+    if (std::isnan(metres) ||
+        metres < static_cast<float>(LP_LOD_UI_DRAW_DISTANCE_MIN) ||
+        metres > static_cast<float>(LP_LOD_UI_DRAW_DISTANCE_MAX))
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
 } // extern "C"

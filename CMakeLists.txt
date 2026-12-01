@@ -190,3 +190,20 @@ add_executable(mesh_lod_harness
     tools/mesh_lod_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(mesh_lod_harness PRIVATE include)
+
+# LOD UI C ABI surface (mirror cycle 14, lod-ui-spec §6/§11):
+# lp_lod_json / lp_lod_capabilities_json snapshot getters +
+# lp_set_lod_factor / lp_set_draw_distance actions, the
+# Settings LOD section + 3D-view debug overlay display rules
+# (T1–T11) against a canned payload. Same standing as
+# mesh_lod_harness: a LINK CHECK ONLY against the stub.
+# The getters fail as base_not_linked; the setters validate
+# their range at the boundary first (LP_INVALID_ARGUMENT
+# even against the stub) and return LP_NOT_LINKED in range.
+# The Qt 6 Settings section + overlay widgets and the live
+# snapshot leg are follow-up, specified in
+# docs/LOD-UI-PARAMETERS.md, not probed here.
+add_executable(lod_ui_harness
+    tools/lod_ui_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(lod_ui_harness PRIVATE include)

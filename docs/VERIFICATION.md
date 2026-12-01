@@ -1041,3 +1041,135 @@ start, no restore needed).
 - **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
   Nothing was downloaded this cycle; source-only work, /tmp
   harness binaries removed.
+
+# Verification record — Linkpoint Linux, mirror cycle 14 (Nov 30, 2026)
+
+## 1. What landed
+
+- LOD UI C ABI contract in `include/linkpoint_base.h`
+  (§ LOD UI): `LpStatus` enum (`LP_OK = 0`,
+  `LP_NOT_LINKED = 1`, `LP_INVALID_ARGUMENT = 2` —
+  first use of a status enum in this header; earlier
+  sections keep plain int returns); snapshot getters
+  `lp_lod_json` / `lp_lod_capabilities_json` (adapted
+  to this header's session-global convention — no
+  session handle, like `lp_camera_floater_pose_json`);
+  actions `lp_set_lod_factor` (validates factor >=
+  0.01, `LP_INVALID_ARGUMENT` below; clamps at 4.0
+  above — a Linkpoint choice until O-LOD-UI-1 pins
+  `MAX_LOD_FACTOR`) and `lp_set_draw_distance`
+  (validates 16 <= metres <= 512, `LP_INVALID_ARGUMENT`
+  outside); constants `LP_LOD_UI_FACTOR_MAX` 4.0,
+  `LP_LOD_UI_DRAW_DISTANCE_DEFAULT/MIN/MAX` 192/16/512,
+  `LP_LOD_UI_HISTOGRAM_POLL_HZ` 1 (assumed, G-LOD-11).
+  Freeze delta recorded, NOT decided: +2 getters +2
+  actions; chain 131 → 152 → (154 E-1) → (158 LOD)
+  in either order.
+- Deliberately NOT declared: `lp_set_avatar_lod_factor`
+  (no surface to set — §6.3), `lp_set_lod_debug`
+  (showLodDebug is shell-side state), any lodName string
+  constant (UNPINNED O-LOD-UI-2 — the header carries
+  the detail NUMBER only; `lod_name` is omitted from
+  the snapshot until pinned), no Quality Preset, no
+  texture-discards symbol, no per-object LOD override,
+  no Filament/renderer symbol.
+- `docs/LOD-UI-PARAMETERS.md` (new — Qt 6 consumption:
+  Settings LOD section, overlay as a resizable child
+  window, keyboard-first Tab/Enter/Esc, XDG config keys
+  `renderVolumeLodFactor`/`drawDistance`/`showLodDebug`;
+  control map translated from the Windows spec; state
+  machine; vectors T1–T11).
+- `tools/lod_ui_harness.cpp` (new) + stub extension +
+  CMake target.
+
+## 2. Source spec read (read-only, no base-seed change)
+
+- `~/workspace/goals/linkpoint-viewer-for-windows-continual-development/hidden_files/lod-ui-spec.md`
+  (598 lines, Windows session 167, COMPLETE ~23:45 CST
+  Nov 30, 2026) read in full before writing anything —
+  §6 (the C-ABI surface this chunk contracts) and §11
+  (test vectors T1–T11) in particular. No base-seed
+  read this cycle (U-62 in flight there; Session 2 flag
+  blocks base-seed ops). No WORK-QUEUE claim — the LOD
+  UI surface is already specified; the C-ABI claim is
+  the claim session's job.
+
+## 3. New harness — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude -o /tmp/lod_ui_harness \
+    tools/lod_ui_harness.cpp tools/linkpoint_base_stub.cpp
+/tmp/lod_ui_harness
+```
+
+Result: compiles clean (zero warnings) and runs, all 49
+stub checks pass, exit 0, with 2 rounding divergences
+flagged (not failures). Getters fail honestly vs the
+stub (`base_not_linked`, rc=1); setters validate at the
+boundary first (`LP_INVALID_ARGUMENT` for factor 0.0 /
+0.009 / NaN and distance 15 / 513 / NaN; `LP_NOT_LINKED`
+for factor 0.01 / 1.0 / 4.0 / 5.0 — 5.0 is clamped, not
+rejected — and distance 16 / 192 / 512); T1–T6, T8–T10
+resolver agreement via `lp_mesh_lod_select_detail`
+(displayed detail == resolver on every vector);
+T11 display formatting against the canned payload
+(histogram {12, 40, 88, 5}, selected {detail 2, d 4.17,
+r 1.0, tan 0.2398}) renders "medium (2)", "4.2 m",
+"1.00 m", "0.2398", "12 · 40 · 88 · 5", with the canned
+selected agreeing with the resolver (detail(4.17, 1)
+== 2) and unreported inputs rendering "—" (K-LOD-3).
+
+### Rounding flag (T7)
+
+The spec's vectors are computed half-up (viewer's
+`ll_round`); the cycle-13 stub uses `rintf`
+(half-to-even, matching Kotlin `round()`). The harness
+proves on exact decimal ties (integer-thousandths
+arithmetic): 0.025 and 0.035 AGREE between the rules
+(detail 0 / 1), while 0.065 DIVERGES (half-up detail 2
+vs half-even detail 1) and 0.245 DIVERGES (half-up
+detail 3 vs half-even detail 2). Flagged for the C-ABI
+claim to pin; nothing was silently re-derived.
+
+## 4. Prior harnesses re-run after the stub change — VERIFIED
+
+All twelve prior harnesses recompiled clean (zero
+warnings) and re-ran, exit 0, still `base_not_linked` as
+expected: login + animesh (different output format, no
+[ok] markers, both ran and reported honestly), e1_light
+13/13 [ok], e3_light 14, u60_text_mode 29, eviction 28,
+camera 73, camera_floater 36, light_fade 29, macro 22,
+voice_gate 14, mesh_lod 45. (The macro harness's 7
+"FAILED" strings are the expected MacroOutcome.FAILED
+enum values on [ok] lines, not failed checks; the
+mesh_lod count is 45 [ok] markers as observed this
+cycle.) /tmp harness binaries removed.
+
+## 5. Live leg (not claimed)
+
+The live LOD UI leg (setter clamp echo via `lp_lod_json`
+— factor 5.0 must echo 4.0; capabilities flags —
+`avatar_lod_factor_settable` false, `lod_names_pinned`
+false; live snapshot + 1 Hz histogram poll vs the local
+OpenSim with a mesh object in view, LOD visibly stepping
+on approach) waits on the base `.so` link + the
+Filament 3D view. No live LOD UI is claimed. Local
+OpenSim answers on `http://127.0.0.1:9000/` (HTTP 404 on
+`/` = grid listening; grid was UP at cycle start, no
+restore needed).
+
+## 6. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (Settings LOD section widgets + overlay
+  child window): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live LOD UI leg** (see §5): waits on the `.so` link +
+  a live session vs the local OpenSim + the Filament 3D
+  view.
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
+  Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.
