@@ -10928,6 +10928,466 @@ int lp_water_underwater_resolve(const double fog_color[3],
                                 const double light_color[3],
                                 LpWaterUnderwaterParams* out);
 
+/* ==================================================================
+ * Sun shadows (design section 6, E-7 sun shadows)
+ * ------------------------------------------------------------------
+ * LANDED in Linkpoint-Android remote main 633acd27 (Dec 1, 2026,
+ * sessions 251/252/253: "sun shadows (E-7) — resolveSunShadowSplits
+ * + syncSunShadows + Filament 1.81 in-place setShadowOptions").
+ * Mirrored here in mirror cycle 39. E-7 is CLOSED in the design
+ * (design §6, NEW-VERSION-DESIGN.md:499, the all-effects audit
+ * passage) and in the trunk.
+ *
+ * Trunk surface (all read-only pins against local
+ * ~/workspace/linkpoint-android commit 633acd27 — read via direct
+ * file read, never the dirty working tree):
+ *   core/.../scene/SunShadow.kt — resolveSunShadowSplits (the
+ *     viewer split formula verbatim), blurHappySize, the detail
+ *     >= 1 gate, resolveSunShadowOptions (square map size = max
+ *     dimension), sunSplitCount, SUN_SPLIT_APPLY_EPSILON 0.02
+ *   core/.../SunShadowTest.kt — 9 tests, all passing at landing
+ *     (hand-computed vectors)
+ *   app/.../viewer/world/WorldRenderer.kt — syncSunShadows
+ *     (:893-921) + CAMERA_NEAR 0.1f / CAMERA_FAR 1100f (:1065-1066),
+ *     shadowDetail field (SHADOW_DETAIL_DEFAULT 2, Prefs key
+ *     "shadow_detail"), the ~1/s environment cadence, the
+ *     getInstance + 0-guard, setShadowOptions in place,
+ *     setShadowCaster toggle
+ *   core/.../scene/SpotShadow.kt:36 — SHADOW_DETAIL_DEFAULT 2
+ *   core/.../scene/FilamentLights.kt:61 — LIGHT_FAR_CLIP 256f
+ *
+ * Viewer pins (official viewer cf58687, as the trunk + design
+ * cite them; spec-capture browser-task:2ddade9a + the session's
+ * own raw read of settings.xml at the same commit):
+ *   Entry LLPipeline::generateSunShadow (pipeline.cpp:9913-10697,
+ *   decl pipeline.h:345; called from llviewerdisplay.cpp:814 +
+ *   :1209); guard :9915 returns unless deferred AND
+ *   RenderShadowDetail > 0. Splits :10102-10134, computed inline
+ *   (no helper): near_clip = clamp(-max.mV[2], 0.01, 4.0),
+ *   far_clip = clamp(-min.mV[2]*2, 16, 512) then
+ *   min(camera.getFar()), range = far - near; split_exp =
+ *   RenderShadowSplitExponent (LLVector3); da = 1 - max(
+ *   |lightDir.up|, |lightDir.camera.getLeftAxis()|), da =
+ *   pow(da, split_exp.z), sxp = split_exp.y + (split_exp.x -
+ *   split_exp.y) * da; for i = 0..3: x = (i+1)/4, x = pow(x,
+ *   sxp), mSunClipPlanes[i] = near + range*x — a per-split power
+ *   law whose exponent varies with the light direction, NOT a
+ *   uniform/log blend. Post-adjust: mSunClipPlanes[0] *= 1.25
+ *   (transition padding); cube snapshots collapse to 2 splits.
+ *   dist[] = {near, mV[0..3]} :10136-10137; mSunDiffuse == black
+ *   -> skipRenderingShadows() :10139; per-split loop :10144,
+ *   split skipped when !getVisiblePointCloud(...) || j >
+ *   RenderShadowSplits :10196-10197. mSunClipPlanes ->
+ *   DEFERRED_SHADOW_CLIP uniform, mSunShadowMatrix[6] ->
+ *   DEFERRED_SHADOW_MATRIX (:10494, trans*proj*view*inv_view).
+ *   Resolution (pipeline.cpp:969-990): BlurHappySize(x, scale) =
+ *   U32(x*scale + 16.0f) & ~0xF ("must be even to avoid a stripe
+ *   in the horizontal shadow blur"); scale = gCubeSnapshot ? 1.0
+ *   : max(0, RenderShadowResolutionScale); sun maps
+ *   BlurHappySize(resX, scale) x BlurHappySize(resY, scale), 4
+ *   when detail > 0; 2 square spot maps when detail > 1.
+ *   Sampling (shadowUtil.glsl, class1/deferred only, 242 lines):
+ *   pcfShadow :54 — 5 taps (centre x4 + 4 at +/-1.5/+/-0.5
+ *   texels), clamp(shadow * 0.125, 0, 1); sampleDirectionalShadow
+ *   :95 — direction picked by sun_up_factor (sun vs moon dir),
+ *   position pushed along the light by offset * shadow_offset *
+ *   2.0, split weights with near_split = shadow_clip * -0.75 /
+ *   far_split = shadow_clip * -1.25 (the 0.75/1.25 padding
+ *   matches the CPU frustum padding :10158-10187), beyond the
+ *   far split returns 1.0 ("lit beyond the far split") + a
+ *   far-fade term; sunLightF.glsl (class2, 57 lines) is the
+ *   shadow-probe pass (R = sun/moon factor, B/A = the two spot
+ *   factors), softenLightF.glsl (class3) reads the probe via
+ *   lightMap and applies sun_contrib = min(da, scol) *
+ *   sunlit_linear — probe-then-soften, no direct map sampling in
+ *   the soften pass. Shadow camera :10023-10494: caster_dir =
+ *   sunUp ? mSunDir : mMoonDir; universal near-clip plane at
+ *   camera.origin + caster_dir * RenderFarClip * 2; basis at =
+ *   lightDir, up = camera.getAtAxis() (or getUpAxis() when
+ *   |up.lightDir| > 0.75); visible point cloud from AABB +
+ *   frustum corners; per-split frustum slice with the 0.75x /
+ *   1.25x padding; origin least-squares fit + mShadowError;
+ *   ortho glm::ortho when mShadowError > RenderShadowErrorCutoff,
+ *   else a fitted perspective projection with
+ *   RenderShadowFOVCutoff cap, falling back to ortho. Rebuilt
+ *   every frame from the viewer camera. Casters (renderShadow
+ *   :9480-9682, cull mask :9939-10007): prims (volume
+ *   silhouettes only, types[] :9507, texture=false via
+ *   gDeferredShadowProgram), terrain, trees
+ *   (setMinimumAlpha(0.5)), avatars (not impostored /
+ *   jellydolled / invisible / dead / UI), grass
+ *   (ALPHA_BLEND_CUTOFF 0.598), alpha-masked objects (dedicated
+ *   mask passes, "Currently only used for shadows"). NOT casters:
+ *   water, sky, particles, clouds, HUD, glow. Receivers: every
+ *   deferred-lit surface via the soften pass — incl. water
+ *   (waterF.glsl calls sampleDirectionalShadow under
+ *   HAS_SUN_SHADOW). Moon (Q6): NO separate moon map — the same
+ *   4 sun maps, switched by direction only (caster_dir = sunUp ?
+ *   mSunDir : mMoonDir; shader picks by sun_up_factor;
+ *   getIsSunUp = sunDir.z >= 0, llsettingssky.cpp:1323-1326).
+ *   Settings defaults (settings.xml at cf58687, verified by raw
+ *   read): RenderShadowDetail 2, RenderShadowSplits 3 (0-3; cap
+ *   rule j > splits means all 4 render at default),
+ *   RenderShadowSplitExponent (3.0, 3.0, 2.0) (x=perspective,
+ *   y=ortho, z=transition rate — with x==y the direction term is
+ *   inert at default), RenderShadowResolutionScale 1.0,
+ *   RenderShadowBias -0.002, RenderShadowOffset 0.01,
+ *   RenderShadowBiasError -0.007, RenderShadowOffsetError 0.0,
+ *   RenderShadowNoise -0.0001, RenderShadowErrorCutoff 5.0,
+ *   RenderShadowFOVCutoff 0.8, RenderShadowGaussian (3.0, 2.0,
+ *   0.0), RenderShadowBlurSize 1.4, RenderShadowBlurSamples 4
+ *   (actual 7), RenderShadowBlurDistFactor 0,
+ *   RenderShadowProjOffset 0.0, RenderShadowProjExponent 0.5,
+ *   RenderFarClip 256.0. NO RenderShadowMapSize, NO
+ *   RenderShadowDarkness (the capture's structural corrections
+ *   stand).
+ *
+ * Trunk mapping (Filament CSM route DECIDED): one directional
+ * sun light, castShadows(true) + ShadowOptions(mapSize =
+ * BlurHappySize(viewport, 1.0), shadowCascades = 4,
+ * cascadeSplitPositions = viewer split fractions) when
+ * shadowDetail >= 1; runtime on/off via LightManager
+ * .setShadowCaster (Java exposes it); option changes apply in
+ * place via Java setShadowOptions on the light instance
+ * (Filament 1.81 exposes it — the 1.53.4 chunk rebuilt the sun
+ * entity because that API was C++-only there; the rebuild is
+ * gone in the 1.81 port, session 253, with a hysteresis epsilon
+ * so orbiting does not churn the maps); the viewer split formula
+ * is ported exactly in core SunShadow.kt (sunClipPlanes +
+ * cascadeSplitFractions), with the trunk's near/far inputs 0.1 /
+ * LIGHT_FAR_CLIP 256f (the viewer's visible-AABB-derived near/far
+ * fit has no trunk analogue yet — the trunk uses the camera
+ * planes, a deliberate simplification, recorded); the moon switch
+ * is free — the sun entity direction already follows
+ * Lighting.lightDir (sun/moon/black, E-1), so the same Filament
+ * CSM serves the moon at night. Bias: Filament defaults
+ * (constantBias 0.001, normalBias 1.0) — the viewer bias/offset
+ * values are in the viewer's shadow-map units and are NOT
+ * portable to Filament world units; on-device bias tuning is
+ * owed, not faked. Caster/receiver audit (session 251): the
+ * trunk already matches — prims + terrain cast and receive,
+ * water receives (default) and does not cast (Filament
+ * castShadows defaults false, receiveShadows defaults true,
+ * RenderableManager.h:336-348), sky/clouds/stars/discs
+ * explicitly false/false, particles cast false (unlit, so the
+ * receive default is a no-op). Open: the viewer's per-split
+ * ortho/perspective fit + visible-point-cloud culling + 5-tap
+ * PCF + blur passes have no Filament analogue (Filament fits its
+ * own atlas and does its own PCF); the RenderShadowSplits cap
+ * below 4 is not surfaced in the UI (trunk always renders 4
+ * cascades); on-screen look + bias tuning unverified (no
+ * device).
+ *
+ * D-SUN-L1 — pure + session split, like D-GLINT-L1: the split
+ * resolver, the map-size function, the gate, the split-count
+ * cap, the per-sync options resolver, the hysteresis predicate,
+ * and the defaults filler are PURE (the stub computes them for
+ * real from the pinned formulas); the per-sync apply and the
+ * detail setting are SESSION functions (LP_NOT_LINKED until the
+ * export lands). The Filament shadow-map application itself —
+ * LightManager.setShadowOptions / setShadowCaster on the light
+ * instance, the sun entity, the 1.81 C++ ShadowOptions — is the
+ * RENDERER REMAINDER: specified in
+ * docs/E7-SUN-SHADOWS-PARAMETERS.md section 5, NOT declared
+ * here, and never faked. Freeze delta: +3 counted names
+ * (lp_sun_shadow_sync, lp_sun_shadow_set_detail,
+ * lp_sun_shadow_get_detail) -> 214 standalone / 224 standing
+ * order, PROPOSED-ONLY.
+ * D-SUN-L2 — the functions are FLOAT, mirroring SunShadow.kt's
+ * Float, so the trunk's test goldens reproduce at the trunk's
+ * 1e-3 plane delta (0.1f and the 255.9f range are not exact in
+ * float; the harness uses the trunk's deltas, not exact
+ * equality). The settings struct is float too, except the
+ * blur-sample count (an int in settings.xml).
+ * D-SUN-L3 — the near/far inputs are the TRUNK's camera planes
+ * (CAMERA_NEAR 0.1f, LIGHT_FAR_CLIP 256f as far_clip, CAMERA_FAR
+ * 1100f), NOT the viewer's visible-AABB values — the trunk's
+ * deliberate simplification, carried verbatim. The clamps inside
+ * the resolver are the VIEWER's (near 0.01..4.0, far 16..512
+ * then min(cameraFar)).
+ * D-SUN-L4 — light_dir is the direction the light TRAVELS (the
+ * negative of the "direction towards the light" the E-1
+ * snapshot stores in Lighting.lightDir), exactly as
+ * WorldRenderer passes -lighting.lightDir. up / left_axis are
+ * the camera basis (camera.getUpVector / getLeftVector).
+ * D-SUN-L5 — the fractions are the FIRST THREE planes as
+ * fractions of (near..far), computed AFTER the x1.25 padding of
+ * plane 0 — so fractions[0] is the padded value (0.019629 at
+ * noon), matching the trunk's SunSplits.fractions.
+ * D-SUN-L6 — bias is NOT ported: RenderShadowBias /
+ * RenderShadowOffset / RenderShadowBiasError /
+ * RenderShadowOffsetError / RenderShadowNoise are pinned in the
+ * defaults struct for the record, but no function maps them onto
+ * Filament's constantBias / normalBias — the units do not
+ * transfer, and the trunk starts on the Filament defaults with
+ * on-device tuning owed. No bias symbol is declared.
+ * D-SUN-L7 — the RenderShadowSplits cap is NOT surfaced in the
+ * UI and the trunk always renders 4 cascades; lp_sun_shadow_
+ * split_count is kept for the record and for the mirror shells.
+ * D-SUN-L8 — NO wire numbers anywhere in this section: E-7 has
+ * no protocol traffic. (F393.1: the trunk's ScriptDialog 430/431
+ * is a BUG — template + base say 190/191 — and the Linux
+ * script-dialog contract still carries the 430/431 defect; do
+ * NOT touch that contract this cycle and do NOT repeat the error
+ * in new code.)
+ * ================================================================== */
+
+/* The viewer allocates exactly 4 sun shadow maps
+ * (pipeline.cpp:981-990). */
+#define LP_SUN_CASCADES 4
+
+/* Sun shadows turn on at RenderShadowDetail >= 1 (viewer > 0,
+ * pipeline.cpp:9915). */
+#define LP_SUN_SHADOW_DETAIL_MIN 1
+
+/* The viewer's RenderShadowDetail default (settings.xml). */
+#define LP_SHADOW_DETAIL_DEFAULT 2
+
+/* The viewer's RenderShadowSplits default (settings.xml). */
+#define LP_SHADOW_SPLITS_DEFAULT 3
+
+/* The viewer's RenderShadowResolutionScale default (settings.xml). */
+#define LP_SHADOW_RESOLUTION_SCALE_DEFAULT 1.0f
+
+/* The viewer's RenderShadowSplitExponent default (settings.xml):
+ * x = perspective, y = ortho, z = transition rate. With x == y
+ * the direction term is inert and every split exponent is 3.0. */
+#define LP_SHADOW_SPLIT_EXPONENT_X 3.0f
+#define LP_SHADOW_SPLIT_EXPONENT_Y 3.0f
+#define LP_SHADOW_SPLIT_EXPONENT_Z 2.0f
+
+/* First-split transition padding (pipeline.cpp:10135,
+ * mV[0] *= 1.25f). */
+#define LP_SUN_FIRST_SPLIT_PADDING 1.25f
+
+/* Hysteresis for re-applying the sun shadow options (a trunk
+ * tuning choice, not a viewer value): the viewer recomputes its
+ * splits every frame because its 4 maps are separate targets,
+ * but the trunk applies its Filament options in place (Java
+ * setShadowOptions, 1.81), so every option change touches the
+ * shadow maps. Fractions move continuously as the camera orbits,
+ * so the app re-applies only when a fraction moved by more than
+ * this. */
+#define LP_SUN_SPLIT_APPLY_EPSILON 0.02f
+
+/* The trunk's camera planes (WorldRenderer CAMERA_NEAR / CAMERA_FAR)
+ * and the far-clip stand-in (LIGHT_FAR_CLIP): the near/far inputs
+ * the resolver takes in place of the viewer's visible-AABB values
+ * (D-SUN-L3). */
+#define LP_SUN_CAMERA_NEAR 0.1f
+#define LP_SUN_CAMERA_FAR 1100.0f
+#define LP_SUN_FAR_CLIP 256.0f
+
+/* The viewer's shadow settings defaults (settings.xml at cf58687),
+ * pinned for the record in LpSunShadowSettings. No RenderShadowMapSize
+ * and no RenderShadowDarkness exist — never invent them. */
+#define LP_SHADOW_BIAS -0.002f
+#define LP_SHADOW_OFFSET 0.01f
+#define LP_SHADOW_BIAS_ERROR -0.007f
+#define LP_SHADOW_OFFSET_ERROR 0.0f
+#define LP_SHADOW_NOISE -0.0001f
+#define LP_SHADOW_ERROR_CUTOFF 5.0f
+#define LP_SHADOW_FOV_CUTOFF 0.8f
+#define LP_SHADOW_GAUSSIAN_X 3.0f
+#define LP_SHADOW_GAUSSIAN_Y 2.0f
+#define LP_SHADOW_GAUSSIAN_Z 0.0f
+#define LP_SHADOW_BLUR_SIZE 1.4f
+#define LP_SHADOW_BLUR_SAMPLES 4
+#define LP_SHADOW_BLUR_DIST_FACTOR 0.0f
+#define LP_SHADOW_PROJ_OFFSET 0.0f
+#define LP_SHADOW_PROJ_EXPONENT 0.5f
+#define LP_SHADOW_FAR_CLIP 256.0f
+
+/* The viewer's clip-plane result plus the Filament fractions:
+ * clip_planes are the 4 absolute far distances (mSunClipPlanes,
+ * pipeline.cpp:10102-10137, first plane already padded x1.25);
+ * fractions are the first three planes as fractions of
+ * (near..far) for ShadowOptions.cascadeSplitPositions;
+ * near_plane / far_plane are the clamped inputs the fractions
+ * were computed against. */
+typedef struct LpSunShadowSplits {
+    float clip_planes[LP_SUN_CASCADES];
+    float fractions[LP_SUN_CASCADES - 1];
+    float near_plane;
+    float far_plane;
+} LpSunShadowSplits;
+
+/* The Filament-side sun shadow options for one sync: the square
+ * shadow-map size and the 4-cascade split fractions. The viewer's
+ * sun maps are rectangular (BlurHappySize(resX) x
+ * BlurHappySize(resY)); Filament takes one square mapSize, so the
+ * trunk uses the larger of the two (a deliberate mapping decision
+ * — the wider dimension keeps its resolution, the narrower is
+ * oversampled). */
+typedef struct LpSunShadowOptions {
+    int map_size;
+    float split_fractions[LP_SUN_CASCADES - 1];
+} LpSunShadowOptions;
+
+/* The viewer's shadow settings defaults, all in one struct
+ * (settings.xml at cf58687). bias / offset / bias_error /
+ * offset_error / noise are pinned for the record only (D-SUN-L6:
+ * no function maps them onto Filament). blur_samples is an int;
+ * everything else is float (D-SUN-L2). */
+typedef struct LpSunShadowSettings {
+    int detail;
+    int splits;
+    float split_exponent[3];
+    float resolution_scale;
+    float bias;
+    float offset;
+    float bias_error;
+    float offset_error;
+    float noise;
+    float error_cutoff;
+    float fov_cutoff;
+    float gaussian[3];
+    float blur_size;
+    int blur_samples;
+    float blur_dist_factor;
+    float proj_offset;
+    float proj_exponent;
+    float far_clip;
+} LpSunShadowSettings;
+
+/*
+ * lp_sun_shadow_resolve_splits — the viewer's split formula
+ * (pipeline.cpp:10102-10134) verbatim, with the trunk's camera
+ * planes as the near/far inputs (D-SUN-L3): near = clamp(
+ * near_clip, 0.01, 4.0), far = min(clamp(far_clip, 16, 512),
+ * camera_far), range = far - near; da = 1 - max(|light_dir.up|,
+ * |light_dir.left_axis|) raised to split_exponent.z, coerced to
+ * [0, 1] (unit inputs already keep it there; the coerce only
+ * guards a non-unit direction against a NaN pow); sxp =
+ * split_exponent.y + (split_exponent.x - split_exponent.y) * da;
+ * plane i is near + range * ((i+1)/4)^sxp, and plane 0 is then
+ * padded x1.25. light_dir is the direction the light travels
+ * (D-SUN-L4). Returns 0 on success; 1 when split_exponent,
+ * light_dir, up, left_axis, or out is NULL. Pure: the stub
+ * computes it.
+ */
+int lp_sun_shadow_resolve_splits(float near_clip, float far_clip,
+                                 float camera_far,
+                                 const float split_exponent[3],
+                                 const float light_dir[3],
+                                 const float up[3],
+                                 const float left_axis[3],
+                                 LpSunShadowSplits* out);
+
+/*
+ * lp_sun_shadow_blur_happy_size — the viewer's shadow-map size
+ * (pipeline.cpp:969-979): BlurHappySize(x, scale) = U32(x * scale
+ * + 16.0f) & ~0xF — "must be even to avoid a stripe in the
+ * horizontal shadow blur". Returns -1 when x < 0 or scale < 0
+ * (sentinel, not an error — a value function with no error
+ * channel). Pure: the stub computes it.
+ */
+int lp_sun_shadow_blur_happy_size(int x, float scale);
+
+/*
+ * lp_sun_shadow_enabled — sun shadows run iff RenderShadowDetail
+ * >= 1 (guard, pipeline.cpp:9915). Returns 1 when enabled, 0
+ * otherwise. Pure: the stub computes it.
+ */
+int lp_sun_shadow_enabled(int shadow_detail);
+
+/*
+ * lp_sun_shadow_split_count — how many of the 4 splits the viewer
+ * renders for a RenderShadowSplits value: split j is skipped when
+ * j > shadowSplits (pipeline.cpp:10196-10197), so the count is
+ * shadowSplits + 1 clamped to [1, 4] — at the default 3 all four
+ * render. The trunk always renders 4 Filament cascades; this is
+ * kept for the record and for the mirror shells (D-SUN-L7).
+ * Pure: the stub computes it.
+ */
+int lp_sun_shadow_split_count(int shadow_splits);
+
+/*
+ * lp_sun_shadow_resolve_options — the app-side resolver: the
+ * viewer split fractions for the current camera basis and light
+ * direction, plus the map size for the current viewport (the
+ * larger of BlurHappySize(width) / BlurHappySize(height)).
+ * near_clip / far_clip are the trunk's camera-plane stand-ins
+ * for the viewer's visible-AABB inputs (D-SUN-L3); camera_far is
+ * the camera far plane. Pure: the stub computes it. Returns 0 on
+ * success; 1 when split_exponent, light_dir, up, left_axis, or
+ * out is NULL, or when either viewport dimension is < 0.
+ */
+int lp_sun_shadow_resolve_options(int viewport_width,
+                                  int viewport_height,
+                                  float near_clip, float far_clip,
+                                  float camera_far,
+                                  const float split_exponent[3],
+                                  const float light_dir[3],
+                                  const float up[3],
+                                  const float left_axis[3],
+                                  float resolution_scale,
+                                  LpSunShadowOptions* out);
+
+/*
+ * lp_sun_shadow_needs_apply — the hysteresis predicate behind
+ * WorldRenderer.syncSunShadows: re-apply the Filament options
+ * only when the map size changed or a split fraction moved by
+ * more than epsilon (LP_SUN_SPLIT_APPLY_EPSILON 0.02 at the
+ * trunk). applied == NULL means nothing was ever applied, so it
+ * returns 1. Returns 1 when an apply is needed, 0 when the
+ * applied options are still good, -1 when options is NULL or
+ * epsilon < 0. Pure: the stub computes it.
+ */
+int lp_sun_shadow_needs_apply(const LpSunShadowOptions* applied,
+                              const LpSunShadowOptions* options,
+                              float epsilon);
+
+/*
+ * lp_sun_shadow_default_settings — fills out with the viewer's
+ * shadow settings defaults (settings.xml at cf58687; see the
+ * LP_SHADOW_* constants). Returns 0 on success; 1 when out is
+ * NULL. Pure: the stub computes it.
+ */
+int lp_sun_shadow_default_settings(LpSunShadowSettings* out);
+
+/*
+ * lp_sun_shadow_sync — the per-sync apply (WorldRenderer.
+ * syncSunShadows): resolve the options for this sync, apply them
+ * in place on the sun light instance when the hysteresis
+ * predicate says so, and toggle the shadow caster with the
+ * detail gate. The Filament application itself (LightManager.
+ * setShadowOptions / setShadowCaster on the light instance from
+ * getInstance, with the 0-guard) is the renderer remainder —
+ * specified in docs/E7-SUN-SHADOWS-PARAMETERS.md section 5, not
+ * implemented by this symbol. Returns LP_NOT_LINKED until the
+ * export lands; LP_INVALID_ARGUMENT when split_exponent,
+ * light_dir, up, or left_axis is NULL, when either viewport
+ * dimension is < 0, or when resolution_scale < 0. out_applied is
+ * left untouched (nothing was applied).
+ */
+LpStatus lp_sun_shadow_sync(int viewport_width, int viewport_height,
+                            float near_clip, float far_clip,
+                            float camera_far,
+                            const float split_exponent[3],
+                            const float light_dir[3],
+                            const float up[3],
+                            const float left_axis[3],
+                            float resolution_scale, int shadow_detail,
+                            LpSunShadowOptions* out_applied);
+
+/*
+ * lp_sun_shadow_set_detail — set the RenderShadowDetail level
+ * (Prefs key "shadow_detail", default 2). The gate is detail
+ * >= 1; detail 0 turns the CSM off via the setShadowCaster
+ * toggle. Returns LP_NOT_LINKED until the export lands;
+ * LP_INVALID_ARGUMENT when detail < 0.
+ */
+LpStatus lp_sun_shadow_set_detail(int shadow_detail);
+
+/*
+ * lp_sun_shadow_get_detail — read the current RenderShadowDetail
+ * level. Returns LP_NOT_LINKED until the export lands (the stub
+ * echoes LP_SHADOW_DETAIL_DEFAULT 2 into *out, never a live
+ * value); LP_INVALID_ARGUMENT when out is NULL.
+ */
+LpStatus lp_sun_shadow_get_detail(int* out_detail);
+
 
 
 #ifdef __cplusplus

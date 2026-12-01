@@ -6487,4 +6487,181 @@ int lp_water_underwater_resolve(const double fog_color[3],
     return 0;
 }
 
+/* ---- Sun shadows (design section 6, E-7; mirror cycle 39) --------
+ * Pure functions computed FOR REAL from SunShadow.kt, float
+ * arithmetic mirroring the trunk's Float (D-SUN-L2). The session
+ * functions fail honestly as LP_NOT_LINKED: no .so, no session.
+ * The Filament shadow-map application (setShadowOptions /
+ * setShadowCaster on the light instance) is the renderer
+ * remainder — specified in docs/E7-SUN-SHADOWS-PARAMETERS.md,
+ * not implemented here. */
+
+namespace {
+
+float sun_clampf(float v, float lo, float hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+float sun_dot3f(const float a[3], const float b[3]) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+float sun_absf(float v) { return v < 0.0f ? -v : v; }
+
+} // namespace
+
+int lp_sun_shadow_resolve_splits(float near_clip, float far_clip,
+                                 float camera_far,
+                                 const float split_exponent[3],
+                                 const float light_dir[3],
+                                 const float up[3],
+                                 const float left_axis[3],
+                                 LpSunShadowSplits* out) {
+    if (split_exponent == nullptr || light_dir == nullptr ||
+        up == nullptr || left_axis == nullptr || out == nullptr)
+        return 1;
+    float near_plane = sun_clampf(near_clip, 0.01f, 4.0f);
+    float far_plane = sun_clampf(far_clip, 16.0f, 512.0f);
+    if (far_plane > camera_far) far_plane = camera_far;
+    float range = far_plane - near_plane;
+    float da = 1.0f - std::fmax(sun_absf(sun_dot3f(light_dir, up)),
+                                sun_absf(sun_dot3f(light_dir, left_axis)));
+    da = sun_clampf(da, 0.0f, 1.0f);
+    float sxp = split_exponent[1] +
+        (split_exponent[0] - split_exponent[1]) *
+            std::pow(da, split_exponent[2]);
+    for (int i = 0; i < LP_SUN_CASCADES; i++) {
+        float x = std::pow(((float)(i + 1)) / (float)LP_SUN_CASCADES, sxp);
+        out->clip_planes[i] = near_plane + range * x;
+    }
+    out->clip_planes[0] *= LP_SUN_FIRST_SPLIT_PADDING;
+    for (int i = 0; i < LP_SUN_CASCADES - 1; i++)
+        out->fractions[i] = (out->clip_planes[i] - near_plane) / range;
+    out->near_plane = near_plane;
+    out->far_plane = far_plane;
+    return 0;
+}
+
+int lp_sun_shadow_blur_happy_size(int x, float scale) {
+    if (x < 0 || scale < 0.0f) return -1;
+    return ((int)((float)x * scale + 16.0f)) & ~0xF;
+}
+
+int lp_sun_shadow_enabled(int shadow_detail) {
+    return shadow_detail >= LP_SUN_SHADOW_DETAIL_MIN ? 1 : 0;
+}
+
+int lp_sun_shadow_split_count(int shadow_splits) {
+    int count = shadow_splits + 1;
+    if (count < 1) count = 1;
+    if (count > LP_SUN_CASCADES) count = LP_SUN_CASCADES;
+    return count;
+}
+
+int lp_sun_shadow_resolve_options(int viewport_width,
+                                  int viewport_height,
+                                  float near_clip, float far_clip,
+                                  float camera_far,
+                                  const float split_exponent[3],
+                                  const float light_dir[3],
+                                  const float up[3],
+                                  const float left_axis[3],
+                                  float resolution_scale,
+                                  LpSunShadowOptions* out) {
+    if (split_exponent == nullptr || light_dir == nullptr ||
+        up == nullptr || left_axis == nullptr || out == nullptr)
+        return 1;
+    if (viewport_width < 0 || viewport_height < 0 ||
+        resolution_scale < 0.0f) return 1;
+    LpSunShadowSplits splits;
+    if (lp_sun_shadow_resolve_splits(near_clip, far_clip, camera_far,
+                                     split_exponent, light_dir, up,
+                                     left_axis, &splits) != 0) return 1;
+    int w = lp_sun_shadow_blur_happy_size(viewport_width,
+                                          resolution_scale);
+    int h = lp_sun_shadow_blur_happy_size(viewport_height,
+                                          resolution_scale);
+    out->map_size = w > h ? w : h;
+    for (int i = 0; i < LP_SUN_CASCADES - 1; i++)
+        out->split_fractions[i] = splits.fractions[i];
+    return 0;
+}
+
+int lp_sun_shadow_needs_apply(const LpSunShadowOptions* applied,
+                              const LpSunShadowOptions* options,
+                              float epsilon) {
+    if (options == nullptr || epsilon < 0.0f) return -1;
+    if (applied == nullptr) return 1; /* nothing ever applied */
+    if (applied->map_size != options->map_size) return 1;
+    for (int i = 0; i < LP_SUN_CASCADES - 1; i++) {
+        float d = applied->split_fractions[i] - options->split_fractions[i];
+        if (d < 0.0f) d = -d;
+        if (d > epsilon) return 1;
+    }
+    return 0;
+}
+
+int lp_sun_shadow_default_settings(LpSunShadowSettings* out) {
+    if (out == nullptr) return 1;
+    out->detail = LP_SHADOW_DETAIL_DEFAULT;
+    out->splits = LP_SHADOW_SPLITS_DEFAULT;
+    out->split_exponent[0] = LP_SHADOW_SPLIT_EXPONENT_X;
+    out->split_exponent[1] = LP_SHADOW_SPLIT_EXPONENT_Y;
+    out->split_exponent[2] = LP_SHADOW_SPLIT_EXPONENT_Z;
+    out->resolution_scale = LP_SHADOW_RESOLUTION_SCALE_DEFAULT;
+    out->bias = LP_SHADOW_BIAS;
+    out->offset = LP_SHADOW_OFFSET;
+    out->bias_error = LP_SHADOW_BIAS_ERROR;
+    out->offset_error = LP_SHADOW_OFFSET_ERROR;
+    out->noise = LP_SHADOW_NOISE;
+    out->error_cutoff = LP_SHADOW_ERROR_CUTOFF;
+    out->fov_cutoff = LP_SHADOW_FOV_CUTOFF;
+    out->gaussian[0] = LP_SHADOW_GAUSSIAN_X;
+    out->gaussian[1] = LP_SHADOW_GAUSSIAN_Y;
+    out->gaussian[2] = LP_SHADOW_GAUSSIAN_Z;
+    out->blur_size = LP_SHADOW_BLUR_SIZE;
+    out->blur_samples = LP_SHADOW_BLUR_SAMPLES;
+    out->blur_dist_factor = LP_SHADOW_BLUR_DIST_FACTOR;
+    out->proj_offset = LP_SHADOW_PROJ_OFFSET;
+    out->proj_exponent = LP_SHADOW_PROJ_EXPONENT;
+    out->far_clip = LP_SHADOW_FAR_CLIP;
+    return 0;
+}
+
+LpStatus lp_sun_shadow_sync(int viewport_width, int viewport_height,
+                            float near_clip, float far_clip,
+                            float camera_far,
+                            const float split_exponent[3],
+                            const float light_dir[3],
+                            const float up[3],
+                            const float left_axis[3],
+                            float resolution_scale, int shadow_detail,
+                            LpSunShadowOptions* out_applied) {
+    (void)shadow_detail;
+    (void)out_applied; /* left untouched: nothing was applied */
+    (void)near_clip;
+    (void)far_clip;
+    (void)camera_far;
+    if (split_exponent == nullptr || light_dir == nullptr ||
+        up == nullptr || left_axis == nullptr)
+        return LP_INVALID_ARGUMENT;
+    if (viewport_width < 0 || viewport_height < 0 ||
+        resolution_scale < 0.0f) return LP_INVALID_ARGUMENT;
+    /* The Filament application (setShadowOptions / setShadowCaster
+     * on the light instance) is the renderer remainder — no .so,
+     * no session, no shadow map is ever touched here. */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_sun_shadow_set_detail(int shadow_detail) {
+    if (shadow_detail < 0) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_sun_shadow_get_detail(int* out_detail) {
+    if (out_detail == nullptr) return LP_INVALID_ARGUMENT;
+    *out_detail = LP_SHADOW_DETAIL_DEFAULT; /* echo, never a live value */
+    return LP_NOT_LINKED;
+}
+
 } // extern "C"

@@ -4653,3 +4653,136 @@ cycle.
 - Base-seed untouched (U-67 in flight there; Session 2
   flag blocks base-seed ops).
 
+
+# Verification record — Linkpoint Linux, mirror cycle 39 (Dec 1, 2026)
+
+## 1. What landed
+
+E-7 sun shadows, mirroring the Android landing in
+Kaleaon/Linkpoint-Android remote main `633acd27` (sessions
+251/252/253, COMPLETE ~15:30 CST; capture note
+`~/workspace/goals/linkpoint-viewer-new-version-continual-development/hidden_files/sun-shadows-s251.md`):
+`SunShadow.kt` resolveSunShadowSplits (viewer formula
+verbatim) + blurHappySize + detail >= 1 gate +
+resolveSunShadowOptions + sunSplitCount + SUN_SPLIT_APPLY_EPSILON
+0.02, SunShadowTest 9/9, WorldRenderer syncSunShadows +
+CAMERA_NEAR 0.1f / CAMERA_FAR 1100f + Filament 1.81 in-place
+setShadowOptions. Pinned by direct read of the local Android
+tree — never the dirty working tree. Design §6 E-7 is CLOSED
+(design NEW-VERSION-DESIGN.md:499, all-effects audit passage).
+  Sun-shadow C ABI contract in `include/linkpoint_base.h`
+  (the "Sun shadows" section, last): constants (SUN_CASCADES
+  4, detail min 1, detail default 2, splits default 3,
+  resolution scale 1.0, split exponent (3, 3, 2), first-split
+  padding 1.25, apply epsilon 0.02, camera near 0.1 / far
+  1100, far clip 256, all viewer shadow defaults incl. bias
+  -0.002 / offset 0.01 / bias error -0.007 / offset error 0.0
+  / noise -0.0001 / error cutoff 5.0 / FOV cutoff 0.8 /
+  Gaussian (3, 2, 0) / blur size 1.4 / blur samples 4 /
+  blur dist factor 0 / proj offset 0.0 / proj exponent 0.5 /
+  far clip 256.0); `LpSunShadowSplits` /
+  `LpSunShadowOptions` / `LpSunShadowSettings`; 7 pure
+  functions (resolve_splits, blur_happy_size, enabled,
+  split_count, resolve_options, needs_apply,
+  default_settings) + 3 counted session verbs (sync,
+  set_detail, get_detail). Freeze delta +3 → 214 standalone
+  / 224 standing order, PROPOSED-ONLY.
+  `docs/E7-SUN-SHADOWS-PARAMETERS.md` (new) is the
+  Linux-parameters record: Qt 6 consumption (Settings
+  Shadows section, per-sync apply on the ~1/s environment
+  cadence, resizable-window map-size rule, keyboard-first),
+  caster/receiver audit (prims + terrain cast + receive,
+  water receives / never casts, sky/clouds/stars/discs
+  false/false, particles cast false), the Filament
+  shadow-map application as the renderer remainder
+  (setShadowOptions / setShadowCaster on the light instance
+  from getInstance with the 0-guard; cascadeSplitPositions
+  is a setter in 1.81, not a field), test vectors §6,
+  decisions D-SUN-L1–L8, gaps G-SUN-L1–L4, live legs L1–L4.
+  `tools/sun_shadow_harness.cpp` (new) + CMake target.
+  One harness correction during the cycle (harness error,
+  not stub error): the exact-epsilon needs_apply check first
+  added 0.02f to a non-zero fraction, whose float difference
+  rounds a hair ABOVE epsilon — the check is built from
+  0.0f instead, where the difference IS the constant. One
+  stub fix during the cycle: unused-parameter warnings for
+  near_clip / far_clip / camera_far in lp_sun_shadow_sync
+  ((void) casts added) — zero warnings now.
+
+## 2. Verification performed
+
+- sun_shadow harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, all 120 stub
+  checks pass (constants 12, noon splits 10, exponent
+  direction 10, direction-inert 6, clamps 7, increasing 9,
+  blurHappySize 7, resolve options 5, gate 3, split count 6,
+  hysteresis 9, defaults 21, NULL guards 6, session
+  honesty 9; exit 0). The trunk's SunShadowTest 9/9 vectors
+  reproduce at the trunk's deltas (1e-3 planes, 1e-6 / 1e-5
+  fractions).
+- All 34 prior harnesses re-run after the stub extension,
+  still base_not_linked as expected, zero compile warnings:
+  e1_light 13, e3_light 14, u60_text_mode 29, eviction 28,
+  camera 73, camera_floater 36, light_fade 29, macro 22,
+  voice_gate 14, mesh_lod 47, lod_ui 54, teleport 32,
+  teleport_ui 63, u62_voice_moderation 105, e3_remainder 55,
+  account_creation 114, u67_recording_consent 44,
+  motion_interpolation 50, i18n 99, spot_shadow 53,
+  language_section 87, streaming 78, spot_projector 98,
+  omnifilter 214, material 65, e4_water_fog 60, director
+  236, diagnostics 110, layout_theme 493, filament 33,
+  hud 76, script_dialogs 83, water_glint 78; login +
+  animesh ran rc 0 base_not_linked (different output
+  format). Macro's 7 / teleport's 4 / teleport_ui's 9
+  "FAIL" strings are the expected enum/phase names on [ok]
+  lines, counts matching prior cycles exactly.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was DOWN at cycle start, restored once
+  via opensim-instance/ensure-running.sh, then answered
+  404 after ~20 s).
+
+## 3. Design / spec conformance
+
+- Split formula is the viewer formula verbatim
+  (pipeline.cpp:10102–10134, first plane ×1.25); fractions
+  are computed AFTER the padding (fractions[0] is the
+  padded value 0.019629 at noon); BlurHappySize rounds DOWN
+  to a multiple of 16; map size is the LARGER viewport
+  dimension; split count is splits + 1 clamped [1, 4];
+  default exponent (3, 3, 2) is direction-inert; NO
+  RenderShadowMapSize / RenderShadowDarkness; bias is
+  pinned for the record only, no bias symbol (D-SUN-L6);
+  NO wire numbers anywhere in this section (D-SUN-L8).
+- The two 1.81 traps are pinned, not copied: setters take
+  the light INSTANCE from getInstance (never the entity —
+  the Joe crash-fix bug class), and cascadeSplitPositions
+  is a setter, not a field.
+- F393.1 (script-dialog wire numbers 430/431 vs template
+  190/191) is NOT touched this cycle — the Linux
+  script-dialog contract is unchanged and no 430/431
+  appears in any new code.
+
+## 4. Live legs (not claimed)
+
+Live sun-shadow legs L1–L4 (splits, map size, gate,
+moon) wait on the base C ABI export (link the real
+`liblinkpoint-base.so`), a live session, and the
+Filament 3D view. No live leg is claimed by this cycle.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base .so link (no C ABI export yet — the sun-shadow
+  section adds +3 counted names to the freeze,
+  PROPOSED-ONLY; freeze stands at 214 standalone / 224
+  standing order).
+- Live legs L1–L4 wait on the .so + a live session + the
+  Filament 3D view; L4 additionally needs a night leg
+  (sun down, moon up).
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- Base-seed untouched (U-67 in flight there; Session 2
+  flag blocks base-seed ops).

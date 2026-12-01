@@ -696,3 +696,21 @@ add_executable(water_glint_harness
     tools/water_glint_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(water_glint_harness PRIVATE include)
+
+# Sun shadows harness (no Qt) ---------------------------------------
+# Mirror cycle 39 (Dec 1, 2026): the sun-shadow surface in
+# include/linkpoint_base.h (the "Sun shadows" section). The pure
+# functions (split resolver, BlurHappySize, gate, split count,
+# options resolver, hysteresis predicate, defaults filler) are
+# computed by the stub FOR REAL from the viewer formula; the
+# session functions (sync, set/get detail) fail honestly as
+# LP_NOT_LINKED (no session). Same standing as the other
+# harnesses: a LINK CHECK ONLY. No live sun-shadow leg is
+# claimed (no .so, no Qt 6, no Filament 3D view yet). The Qt 6
+# consumption (Settings Shadows section, per-sync apply,
+# caster/receiver rules) is specified in
+# docs/E7-SUN-SHADOWS-PARAMETERS.md, not probed here.
+add_executable(sun_shadow_harness
+    tools/sun_shadow_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(sun_shadow_harness PRIVATE include)
