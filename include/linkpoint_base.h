@@ -167,6 +167,59 @@ void lp_logout(void);
 /* lp_base_version — the shared core's version string ("0.1.0"). */
 const char* lp_base_version(void);
 
+/* ---- Session scope (linkpointMainScope, mirror cycle 42) -------- */
+/*
+ * Session scope — who owns the CoroutineScope a ViewerSession runs on.
+ *
+ * The C++ shell NEVER constructs a CoroutineScope and NEVER passes one
+ * across the C ABI. The scope is owned by the base-side export, inside
+ * the .so, and its lifecycle is tied to the session, not to any window:
+ *
+ *   - lp_login constructs the session: the export builds its
+ *     ViewerSession with linkpointMainScope() as the 2nd positional
+ *     argument (scope), one FRESH scope per login. The helper is
+ *     linkpoint-base src/commonMain/kotlin/app/linkpoint/core/ShellScope.kt,
+ *     landed in base remote main f251ca87 (Dec 1, 2026, 16:48 CST):
+ *       fun linkpointMainScope(): CoroutineScope = MainScope()
+ *     KDoc (verbatim): "The session scope for shells that cannot
+ *     construct one themselves. The Apple shell (Swift) has no way to
+ *     build a CoroutineScope: kotlinx.coroutines' MainScope() factory
+ *     is not re-exported through this framework's generated header
+ *     (only types the core's own public API references are), so the
+ *     core hands shells a scope here. Android/Windows shells running
+ *     Kotlin call MainScope() directly and do not need this."
+ *     ViewerSession ctor (base ViewerSession.kt:97-105, read-only):
+ *       class ViewerSession(private val http: Http,
+ *                           private val scope: CoroutineScope, ...)
+ *   - lp_logout destroys the session: the export cancels that scope.
+ *     Session-scoped work (caps polling, circuit keep-alive, macro
+ *     callbacks, animation clocks) stops with the session; nothing
+ *     outlives lp_logout.
+ *   - A second lp_login after lp_logout gets a FRESH scope, never a
+ *     reused or already-cancelled one. Reusing a cancelled scope would
+ *     silently drop every coroutine the new session launches.
+ *   - Scope lifetime is session lifetime, NOT window lifetime: the Qt
+ *     session window may open and close while a session lives, and the
+ *     login window exists before any session exists. Never tie the
+ *     scope to a QWidget's lifetime.
+ *
+ * NO dedicated lp_session_scope_* symbol is declared here, deliberately:
+ * the scope is an internal detail of the export's session construction,
+ * not a shell-callable operation, and this header already has the
+ * session verbs (lp_login creates the session, lp_logout destroys it).
+ * Adding lp_session_create / lp_session_destroy would invent a second,
+ * parallel session-lifecycle API that no shell calls and no base code
+ * implements. The rule above is the contract the export must satisfy;
+ * the harness (tools/scope_harness.cpp) checks its observable shape
+ * against the stub. No Kotlin/Native @CName spelling is invented here:
+ * linkpointMainScope() is a plain commonMain Kotlin function, already
+ * landed in base — the only spelling still to confirm on a real build
+ * is the generated-header name the Apple shells see, which is a
+ * TODO(first-Xcode-build) for iOS/macOS, not a Linux concern.
+ * This section therefore adds ZERO counted names to the freeze
+ * (214 standalone / 224 standing order, unchanged).
+ */
+
 /* ---- Animesh (U-58, design §14) ---------------------------------- */
 /*
  * Contract for the base's U-58 animesh surface, landed in

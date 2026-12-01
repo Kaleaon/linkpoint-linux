@@ -714,3 +714,22 @@ add_executable(sun_shadow_harness
     tools/sun_shadow_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(sun_shadow_harness PRIVATE include)
+
+# Session-scope harness (no Qt) --------------------------------------
+# Mirror cycle 42 (Dec 1, 2026): the session-scope contract in
+# include/linkpoint_base.h (the "Session scope" section). There is
+# deliberately NO lp_session_scope_* symbol — the scope is an internal
+# detail of the export's session construction, so the stub needs no
+# extension and this harness checks the contract's observable shape
+# using the existing session verbs (lp_login fails honestly
+# base_not_linked, lp_logout safe with no session) plus a
+# harness-local lifecycle model (fresh scope id per login, cancelled
+# on logout, never reused). Same standing as the other harnesses: a
+# LINK CHECK ONLY. No live scope leg is claimed (no .so, no Qt 6).
+# The Qt 6 consumption (SessionController login/logout, scope tied to
+# session not window) is specified in
+# docs/SESSION-SCOPE-PARAMETERS.md, not probed here.
+add_executable(scope_harness
+    tools/scope_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(scope_harness PRIVATE include)
