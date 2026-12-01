@@ -7480,6 +7480,9 @@ LpStatus lp_projector_prefetch_texture(const char* texture_uuid);
  * returns NULL — that is the recorded open flag, not a
  * bug in this contract.
  */
+LpStatus lp_projector_texture_width(const char* texture_uuid,
+                                    int32_t* width_out);
+
 /* ---- Material pass: postLighting term + spot-entity suppression
  * (E-3 remainder, design §6) ---------------------------------- */
 /* Contract for the material-side postLighting term: the viewer's
