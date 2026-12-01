@@ -2,6 +2,8 @@
 
 **Linkpoint Viewer for Linux** — the desktop Linux app.
 
+**Current release:** none published yet · [Releases](https://github.com/Kaleaon/linkpoint-linux/releases)
+
 A native Linux shell over
 [linkpoint-base](https://github.com/Kaleaon/linkpoint-base), the shared
 Kotlin Multiplatform core. The base compiles to a native shared library
