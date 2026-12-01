@@ -235,11 +235,10 @@ fractions[1]/[2], 1e-5 for fractions[0] — the trunk's deltas.
   `lp_sun_shadow_split_count` is kept for the record and for
   the mirror shells.
 - **D-SUN-L8** — NO wire numbers anywhere in this section: E-7
-  has no protocol traffic. (F393.1: the trunk's ScriptDialog
-  430/431 is a BUG — template + base say 190/191 — and the
-  Linux script-dialog contract still carries the 430/431
-  defect; do NOT touch that contract this cycle and do NOT
-  repeat the error in new code.)
+  has no protocol traffic. (F393.1: the trunk's old ScriptDialog
+  430/431 numbers were a BUG — template + base say 190/191 —
+  fixed in the trunk at e4b7c70f and mirrored on Linux in cycle
+  41; do NOT repeat the error in new code.)
 
 ## 8. Gaps and traps (G-SUN-L1–L4, K-SUN-1–4)
 

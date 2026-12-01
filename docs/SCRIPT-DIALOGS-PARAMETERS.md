@@ -4,9 +4,14 @@ Design §14; mirror cycle 37 (Dec 1, 2026). Landed in
 Linkpoint-Android remote main da6e1b062 (Dec 1, 2026, "feat: script
 dialogs + text boxes (llDialog/llTextBox) ported from
 React-Linkpoint"). Pinned official viewer via
-`message_template.msg` (ScriptDialog Low 430, Trusted, Zerocoded;
-ScriptDialogReply Low 431, NotTrusted, Zerocoded), as the trunk
-reads it.
+`message_template.msg` (ScriptDialog Low 190, Trusted, Zerocoded;
+ScriptDialogReply Low 191, NotTrusted, Zerocoded), as the trunk
+reads it. F393.1 (mirror cycle 41, Dec 1, 2026): cycle 37 pinned
+the WRONG numbers here (430/431, copied from the trunk's own
+error at da6e1b062); the official template says 190/191 (base
+Wire.kt:126-127 agrees), corrected in the trunk at e4b7c70f.
+Low 430 is LargeGenericMessage, Low 431 is ObjectBypassModUpdate
+— different messages entirely.
 
 This doc is the Linux consumption spec for the script-dialog C ABI
 contract in `include/linkpoint_base.h` (the "Script dialogs"
@@ -245,7 +250,7 @@ this cycle.
 
 ## 6. Decisions carried
 
-- **K-DLG-1** — the reply is ScriptDialogReply ONLY (Low 431,
+- **K-DLG-1** — the reply is ScriptDialogReply ONLY (Low 191,
   reliable). The sim delivers the label as a listen event on the
   dialog channel; ChatFromViewer is never sent for a dialog
   answer.

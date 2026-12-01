@@ -4786,3 +4786,117 @@ Filament 3D view. No live leg is claimed by this cycle.
   work, /tmp harness binaries removed.
 - Base-seed untouched (U-67 in flight there; Session 2
   flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 41 (Dec 1, 2026)
+
+## 1. What landed
+
+F393.1 — the script-dialog wire-number correction. The trunk fix
+landed in Kaleaon/Linkpoint-Android remote main `e4b7c70f`
+(~17:05 CST, verified as the live Android remote head before
+this cycle's work); the shared core already had the correct
+numbers (base Wire.kt:126-127). Mirrored on Linux this cycle:
+
+- `include/linkpoint_base.h` — `LP_SCRIPT_DIALOG_MSG` 430 -> 190,
+  `LP_SCRIPT_DIALOG_REPLY_MSG` 431 -> 191; the section intro,
+  the Wire.kt pin, and the protocol paragraph now say 190/191
+  with the F393.1 history (cycle 37 pinned 430/431 from the
+  trunk's own error at da6e1b062; the official
+  message_template.msg — Linden Lab v2.0, :4321 / :4347 — says
+  190/191); the reply-build comment says Low-191. New
+  reserved constants `LP_LARGE_GENERIC_MESSAGE_MSG` 430 and
+  `LP_OBJECT_BYPASS_MOD_UPDATE_MSG` 431, so the old numbers
+  can never be re-assigned to dialogs. The D-SUN-L8 note in
+  the sun-shadow section now records the fix instead of the
+  defect.
+- `tools/script_dialogs_harness.cpp` — the two pinned-constant
+  checks now assert 190/191, plus two new checks asserting
+  the 430/431 reservations; header + Wire.kt pin comments
+  corrected with the F393.1 note.
+- `tools/sun_shadow_harness.cpp` — the F393.1 trap comment now
+  records the fix (trunk e4b7c70f, Linux cycle 41) instead of
+  the live defect.
+- `docs/SCRIPT-DIALOGS-PARAMETERS.md` — the template pin (:7-8)
+  and K-DLG-1 (:248) now say Low 190 / Low 191, with an F393.1
+  correction note.
+- `docs/E7-SUN-SHADOWS-PARAMETERS.md` — the D-SUN-L8 standing
+  note now records the fix.
+
+No other file carries a script-dialog 430/431: a full-tree grep
+after the edits finds 430/431 only in the correction notes
+themselves, in the two new reservation constants, in dated
+cycle-37 / cycle-40 records (left as history), and in
+unrelated numbers (0.2431899 material goldens, 1.5533430 rad,
+6.943033 contrast, 0.98^10, header line refs). The decode /
+reply-build / queue surface is untouched — the wire layout,
+caps (25 pending, 254 reply bytes, 12 buttons, 511 message
+bytes), and the stub's pure implementations never depended
+on the message numbers, so no golden changes.
+
+## 2. What did NOT change
+
+- No base work: base-seed untouched (U-67 in flight there;
+  Session 2 flag blocks base-seed ops). No WORK-QUEUE claim.
+- No other contract touched: login, animesh, E-1, U-59, E-3,
+  voice-gate, U-60, eviction, camera, camera-floater,
+  light-fade, LOD-policy, LOD-UI, retry-teleport,
+  teleport-overlay, U-62, E-3-remainder, U-64, U-67, U-68,
+  U-63, spot-shadows, U-63 LANGUAGE-section, U-69 streaming,
+  spot-projector, U-65, material-pass, E-4 water-fog,
+  Director, diagnostics, layout-theme, Filament, HUD, E-4
+  glint, and sun-shadow contracts all untouched.
+- NEW-VERSION-DESIGN.md untouched — the design-doc Linux-line
+  correction is session 254/255's (Android loop's) work, not
+  the mirror's.
+
+## 3. Verification (this sandbox)
+
+All 36 harnesses compiled clean (g++ -std=c++17 -Wall -Wextra
+-Iinclude, one shared stub object, zero warnings) and ran rc 0
+with zero [FAIL] markers; /tmp binaries removed after.
+Counts match prior cycles exactly except script_dialogs,
+which rose 83 -> 85 (the two new reservation checks):
+
+- script_dialogs 85, sun_shadow 120, water_glint 78,
+  e1_light 13, e3_light 14, u60_text_mode 29, eviction 28,
+  camera 73, camera_floater 36, light_fade 29, macro 22,
+  voice_gate 14, mesh_lod 47, lod_ui 54, teleport 32,
+  teleport_ui 63, u62_voice_moderation 105, e3_remainder 55,
+  account_creation 114, u67_recording_consent 44,
+  motion_interpolation 50, i18n 99, spot_shadow 53,
+  language_section 87, streaming 78, spot_projector 98,
+  omnifilter 214, material 65, e4_water_fog 60, director 236,
+  diagnostics 110, layout_theme 493, filament 33, hud 76;
+  login + animesh ran rc 0 base_not_linked (different output
+  format). The macro harness's 7 / teleport's 4 /
+  teleport_ui's 9 "FAILED" strings are the expected
+  enum/phase names on [ok] lines, counts matching prior
+  cycles exactly.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed).
+
+## 4. Live legs (not claimed)
+
+Live dialog legs L1–L4 (decode, answer, text-box, dismiss +
+cap) still wait on the base C ABI export (link the real
+`liblinkpoint-base.so`), a live session, and a scripted
+object on the local OpenSim. The correction itself is a
+contract fix: with 190/191 the shell now decodes real
+ScriptDialog traffic instead of LargeGenericMessage traffic.
+No live leg is claimed by this cycle.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base .so link (no C ABI export yet; this cycle adds +2
+  counted names — the 430/431 reservations — PROPOSED-ONLY;
+  freeze stands at 216 standalone / 226 standing order).
+- Live legs L1–L4 wait on the .so + a live session + the
+  Filament 3D view.
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- Base-seed untouched (U-67 in flight there; Session 2
+  flag blocks base-seed ops).

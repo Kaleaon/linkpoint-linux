@@ -2,10 +2,15 @@
  * script_dialogs_harness — non-Qt check of the linkpoint-base
  * C ABI script-dialog surface (design section 14; mirror cycle 37,
  * Dec 1, 2026: script dialogs, LANDED in Kaleaon/Linkpoint-Android
- * remote main da6e1b062 — ScriptDialog Low 430 decode +
- * ScriptDialogReply Low 431 builder, dialogs StateFlow queue cap 25
+ * remote main da6e1b062 — ScriptDialog Low 190 decode +
+ * ScriptDialogReply Low 191 builder, dialogs StateFlow queue cap 25
  * drop-oldest, !!llTextBox!! marker, 254-byte reply cap,
  * ScriptDialogCard in InfoScreens/Root).
+ * F393.1 (mirror cycle 41): da6e1b062 pinned the WRONG numbers
+ * (430/431); the official template says 190/191 (base
+ * Wire.kt:126-127 agrees), corrected in the trunk at e4b7c70f.
+ * This harness now asserts 190/191 — and that 430/431 stay
+ * reserved as LargeGenericMessage / ObjectBypassModUpdate.
  *
  * SPDX-License-Identifier: MIT
  *
@@ -13,11 +18,12 @@
  * include/linkpoint_base.h against the labelled stub and reports
  * what each returns. The mapping is pinned from the Android trunk
  * (read-only, do not modify it):
- *   core/.../net/Wire.kt — Msg.ScriptDialog = low(430),
- *     Msg.ScriptDialogReply = low(431); WireWriter / WireReader
+ *   core/.../net/Wire.kt — Msg.ScriptDialog = low(190),
+ *     Msg.ScriptDialogReply = low(191); WireWriter / WireReader
  *     (little-endian ints, UUIDs 16 raw bytes MSB first, str1 =
  *     u8 length INCL. NUL + bytes, str2 = u16 LE length INCL.
- *     NUL + bytes)
+ *     NUL + bytes). Low 430 is LargeGenericMessage, Low 431 is
+ *     ObjectBypassModUpdate — never script-dialog numbers (F393.1).
  *   core/.../net/Messages.kt — Incoming.ScriptDialog decode
  *     (Data block, variable Buttons block, optional OwnerData
  *     block) + Messages.scriptDialogReply builder
@@ -225,11 +231,15 @@ static void build_dialog_body(const char** buttons, int nbuttons,
 }
 
 int main() {
-    /* ---- Pinned constants ---- */
-    check("ScriptDialog message number is 430",
-          LP_SCRIPT_DIALOG_MSG == 430);
-    check("ScriptDialogReply message number is 431",
-          LP_SCRIPT_DIALOG_REPLY_MSG == 431);
+    /* ---- Pinned constants (F393.1: 190/191, NOT 430/431) ---- */
+    check("ScriptDialog message number is 190",
+          LP_SCRIPT_DIALOG_MSG == 190);
+    check("ScriptDialogReply message number is 191",
+          LP_SCRIPT_DIALOG_REPLY_MSG == 191);
+    check("Low 430 is LargeGenericMessage, not a dialog",
+          LP_LARGE_GENERIC_MESSAGE_MSG == 430);
+    check("Low 431 is ObjectBypassModUpdate, not a dialog",
+          LP_OBJECT_BYPASS_MOD_UPDATE_MSG == 431);
     check("max pending dialogs is 25",
           LP_SCRIPT_DIALOG_MAX_PENDING == 25);
     check("max reply bytes is 254",

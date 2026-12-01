@@ -86,8 +86,9 @@
  * not a field; every LightManager setter takes the light
  * INSTANCE from getInstance, never the entity — passing the
  * entity is the entity-vs-instance bug Joe's crash fix removed;
- * E-7 has NO wire numbers (F393.1: the trunk's ScriptDialog
- * 430/431 is a BUG — template + base say 190/191 — and must not
+ * E-7 has NO wire numbers (F393.1, fixed in the trunk at e4b7c70f
+ * and mirrored on Linux in cycle 41: the old 430/431 script-dialog
+ * numbers were a bug — template + base say 190/191 — and must not
  * be repeated in new code).
  */
 #include <cmath>

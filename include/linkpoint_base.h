@@ -10392,12 +10392,19 @@ int lp_filament_material_version_is_loadable(int material_version);
  * LANDED in Linkpoint-Android remote main da6e1b062 (Dec 1, 2026,
  * "feat: script dialogs + text boxes (llDialog/llTextBox) ported
  * from React-Linkpoint"). Mirrored here in mirror cycle 37.
+ * F393.1 (mirror cycle 41, Dec 1, 2026): the wire numbers below
+ * were WRONG at landing — da6e1b062 pinned 430/431, but the
+ * official template says 190/191 (base Wire.kt:126-127 agrees).
+ * The trunk fix landed at e4b7c70f; this contract now carries
+ * 190/191, and 430/431 are reserved under their real names.
  *
  * Trunk surface (all read-only pins against local
  * ~/workspace/linkpoint-android commit da6e1b062 — read via
  * `git show`, never the dirty working tree):
- *   core/.../net/Wire.kt — Msg.ScriptDialog = low(430),
- *     Msg.ScriptDialogReply = low(431)
+ *   core/.../net/Wire.kt — Msg.ScriptDialog = low(190),
+ *     Msg.ScriptDialogReply = low(191) [F393.1: cycle 37 pinned
+ *     430/431 from the trunk's own error; the template and the
+ *     corrected trunk (e4b7c70f) say 190/191]
  *   core/.../net/Messages.kt — Incoming.ScriptDialog decode
  *     (Data block, variable Buttons block, optional OwnerData
  *     block) + Messages.scriptDialogReply builder
@@ -10418,9 +10425,11 @@ int lp_filament_material_version_is_loadable(int material_version);
  *     text boxes, Ignore dismisses silently; one dialog at a time,
  *     in arrival order)
  *
- * Protocol (official message_template.msg, as the trunk reads it):
- * ScriptDialog is Low 430, Trusted, Zerocoded; ScriptDialogReply is
- * Low 431, NotTrusted, Zerocoded. The reply is the ONLY answer the
+ * Protocol (official message_template.msg — Linden Lab v2.0,
+ * :4321 / :4347; the trunk misread it at da6e1b062 and was
+ * corrected at e4b7c70f):
+ * ScriptDialog is Low 190, Trusted, Zerocoded; ScriptDialogReply is
+ * Low 191, NotTrusted, Zerocoded. The reply is the ONLY answer the
  * viewer sends: the simulator delivers the label to the script as a
  * listen event on the dialog channel — NO separate ChatFromViewer is
  * ever sent, so scripts hear exactly one answer. A reply to a
@@ -10505,9 +10514,18 @@ int lp_filament_material_version_is_loadable(int material_version);
  * the dialog itself carries.
  * ================================================================== */
 
-/* ScriptDialog / ScriptDialogReply message numbers (Wire.kt). */
-#define LP_SCRIPT_DIALOG_MSG 430
-#define LP_SCRIPT_DIALOG_REPLY_MSG 431
+/* ScriptDialog / ScriptDialogReply message numbers (Wire.kt:126-127;
+ * F393.1: 430/431 were the trunk's error — Low 430 is
+ * LargeGenericMessage and Low 431 is ObjectBypassModUpdate, different
+ * messages entirely; they are reserved below under THOSE names). */
+#define LP_SCRIPT_DIALOG_MSG 190
+#define LP_SCRIPT_DIALOG_REPLY_MSG 191
+
+/* Low 430 / 431 are NOT script-dialog numbers: LargeGenericMessage
+ * and ObjectBypassModUpdate (official message_template.msg). Reserved
+ * here so no future edit re-assigns them to dialogs. */
+#define LP_LARGE_GENERIC_MESSAGE_MSG 430
+#define LP_OBJECT_BYPASS_MOD_UPDATE_MSG 431
 
 /* Unanswered script dialogs kept in the queue; the oldest are
  * dropped past this (React-Linkpoint's cap, ViewerSession.kt). */
@@ -10579,7 +10597,7 @@ int lp_script_dialog_decode(const uint8_t* body, size_t len,
  * out / out_written is NULL, an id is not a 36-char hyphenated
  * UUID, the label is over LP_SCRIPT_DIALOG_MAX_REPLY_BYTES UTF-8
  * bytes, or `out` is too small. Pure: the stub computes it.
- * The caller sends the bytes as a reliable Low-431 message; the
+ * The caller sends the bytes as a reliable Low-191 message; the
  * label must already be the button's label (or the typed text for
  * a text box, at the marker button's index) — this builder does
  * not choose it.
@@ -11125,11 +11143,10 @@ int lp_water_underwater_resolve(const double fog_color[3],
  * UI and the trunk always renders 4 cascades; lp_sun_shadow_
  * split_count is kept for the record and for the mirror shells.
  * D-SUN-L8 — NO wire numbers anywhere in this section: E-7 has
- * no protocol traffic. (F393.1: the trunk's ScriptDialog 430/431
- * is a BUG — template + base say 190/191 — and the Linux
- * script-dialog contract still carries the 430/431 defect; do
- * NOT touch that contract this cycle and do NOT repeat the error
- * in new code.)
+ * no protocol traffic. (F393.1: the trunk's old ScriptDialog
+ * 430/431 numbers were a BUG — template + base say 190/191 —
+ * fixed in the trunk at e4b7c70f and mirrored on Linux in cycle
+ * 41; do NOT repeat the error in new code.)
  * ================================================================== */
 
 /* The viewer allocates exactly 4 sun shadow maps
