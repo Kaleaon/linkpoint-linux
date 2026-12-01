@@ -5838,186 +5838,27 @@ LpStatus lp_theme_reset_defaults(void) {
     return LP_NOT_LINKED;
 }
 
-/* ---- HUD attachments (HUD contract, Dec 1, 2026) — stub --------- */
-/* PURE helpers computed for real (contract §§1/3/4/5/6 math —
- * no session behind them, the same standing as the camera
- * presets / LOD resolver). The 9 counted verbs fail honestly
- * with LP_NOT_LINKED; getters echo the contract defaults. */
-
-int lp_hud_decode_point(uint8_t state) {
-    return ((state & 0xF0) >> 4) | ((state & 0x0F) << 4);
-}
-
-int lp_hud_is_hud_point(int32_t point) {
-    return (point >= LP_HUD_POINT_MIN && point <= LP_HUD_POINT_MAX) ? 1 : 0;
-}
-
-int lp_hud_point_default(int32_t point, float out_xyz[3],
-                         char* name_out, size_t name_out_len) {
-    static const struct { float pos[3]; const char* name; } kHudPoints[8] = {
-        {{0.0f,  0.0f,  0.0f}, "Center 2"},
-        {{0.0f, -0.5f,  0.5f}, "Top Right"},
-        {{0.0f,  0.0f,  0.5f}, "Top"},
-        {{0.0f,  0.5f,  0.5f}, "Top Left"},
-        {{0.0f,  0.0f,  0.0f}, "Center"},
-        {{0.0f,  0.5f, -0.5f}, "Bottom Left"},
-        {{0.0f,  0.0f, -0.5f}, "Bottom"},
-        {{0.0f, -0.5f, -0.5f}, "Bottom Right"},
-    };
-    if (out_xyz == nullptr) return 1;
-    if (!lp_hud_is_hud_point(point)) return 1;
-    const auto& def = kHudPoints[point - LP_HUD_POINT_MIN];
-    out_xyz[0] = def.pos[0];
-    out_xyz[1] = def.pos[1];
-    out_xyz[2] = def.pos[2];
-    if (name_out != nullptr) {
-        if (name_out_len == 0) return 1;
-        if (std::strlen(def.name) + 1 > name_out_len) return 1;
-        std::strncpy(name_out, def.name, name_out_len - 1);
-        name_out[name_out_len - 1] = '\0';
-    }
+/* ---- Filament 1.81 upgrade (mirror cycle 36) -------------------- */
+/* Pure helpers, computed for real (D-L-FILAMENT-1): the pinned
+ * version string, the material version a 1.81 runtime loads,
+ * and the loadable predicate (81 only — 53 is NOT loadable). */
+int lp_filament_version_string(char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    const char* v = LP_FILAMENT_VERSION_STRING;
+    if (std::strlen(v) + 1 > out_len) return 1;
+    std::strncpy(out, v, out_len - 1);
+    out[out_len - 1] = '\0';
     return 0;
 }
 
-float lp_hud_clamp_scale(float scale) {
-    if (!(scale >= LP_HUD_SCALE_MIN)) return LP_HUD_SCALE_MIN; /* NaN-safe */
-    if (scale > LP_HUD_SCALE_MAX) return LP_HUD_SCALE_MAX;
-    return scale;
-}
-
-int lp_hud_name_listed(const char* name) {
-    if (name == nullptr || name[0] == '\0') return 0;
-    return (name[0] == '#') ? 0 : 1;
-}
-
-int lp_hud_fit(const LpAabb* bounds, float user_scale,
-               float offset_x, float offset_y, LpHudFit* out) {
-    if (bounds == nullptr || out == nullptr) return 1;
-    const float extent_y = bounds->max_y - bounds->min_y;
-    const float extent_z = bounds->max_z - bounds->min_z;
-    const float size = (extent_y > extent_z) ? extent_y : extent_z;
-    const float clamped = lp_hud_clamp_scale(user_scale);
-    out->size = size;
-    out->s = (size > 0.001f) ? (clamped / size) : clamped;
-    out->centre_y = (bounds->min_y + bounds->max_y) * 0.5f;
-    out->centre_z = (bounds->min_z + bounds->max_z) * 0.5f;
-    out->translate[0] = -bounds->min_x;
-    out->translate[1] = -out->centre_y + offset_x;
-    out->translate[2] = -out->centre_z + offset_y;
+int lp_filament_material_version(int* version_out) {
+    if (version_out == nullptr) return 1;
+    *version_out = LP_FILAMENT_MATERIAL_VERSION;
     return 0;
 }
 
-void lp_hud_axis_map(float x, float y, float z, float out[3]) {
-    if (out == nullptr) return;
-    out[0] = -y;
-    out[1] = z;
-    out[2] = -x;
-}
-
-float lp_hud_aspect(float viewport_w, float viewport_h) {
-    if (!(viewport_h > 0.0f)) return 0.0f;
-    return viewport_w / viewport_h;
-}
-
-int lp_hud_touch_convert(float point_y, float point_z,
-                         float viewport_w,
-                         float touch_x, float touch_y,
-                         float* hx_out, float* hy_out) {
-    if (hx_out == nullptr || hy_out == nullptr) return 1;
-    if (!(viewport_w > 0.0f)) return 1;
-    *hx_out = point_y + (viewport_w * 0.5f - touch_x) / viewport_w;
-    *hy_out = point_z + (viewport_w * 0.5f - touch_y) / viewport_w;
-    return 0;
-}
-
-int lp_hud_surface_info(const LpHudPick* pick, float hx, float hy,
-                        LpHudSurfaceInfo* out) {
-    if (pick == nullptr || out == nullptr) return 1;
-    out->face_index = pick->face_index;
-    out->position[0] = 0.0f;
-    out->position[1] = hx;
-    out->position[2] = hy;
-    out->uv_coord[0] = pick->uv[0];
-    out->uv_coord[1] = pick->uv[1];
-    out->uv_coord[2] = 0.0f;
-    out->st_coord[0] = pick->st[0];
-    out->st_coord[1] = pick->st[1];
-    out->st_coord[2] = 0.0f;
-    out->normal[0] = out->normal[1] = out->normal[2] = 0.0f;
-    out->binormal[0] = out->binormal[1] = out->binormal[2] = 0.0f;
-    return 0;
-}
-
-/* ---- HUD: counted verbs (fail honestly) ------------------------- */
-LpStatus lp_hud_worn_count(int32_t* out_count) {
-    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
-    *out_count = 0; /* echo: no session, nothing worn */
-    return LP_NOT_LINKED;
-}
-
-LpStatus lp_hud_worn_at(int32_t index, LpHudWornEntry* out) {
-    if (out == nullptr || index < 0) return LP_INVALID_ARGUMENT;
-    std::memset(out, 0, sizeof(*out));
-    return LP_NOT_LINKED;
-}
-
-LpStatus lp_hud_displayed_get(int64_t* out_local_id) {
-    if (out_local_id == nullptr) return LP_INVALID_ARGUMENT;
-    *out_local_id = 0; /* echo: none displayed */
-    return LP_NOT_LINKED;
-}
-
-LpStatus lp_hud_displayed_select(int64_t local_id) {
-    (void)local_id; /* 0 = clear; select resets offsets/scale in core */
-    return LP_NOT_LINKED;
-}
-
-LpStatus lp_hud_display_state_get(LpHudDisplayState* out) {
-    if (out == nullptr) return LP_INVALID_ARGUMENT;
-    out->displayed_local_id = 0;
-    out->offset_x = 0.0f;
-    out->offset_y = 0.0f;
-    out->scale = LP_HUD_SCALE_DEFAULT;
-    return LP_NOT_LINKED;
-}
-
-LpStatus lp_hud_display_set_view(float offset_x, float offset_y,
-                                 float scale) {
-    if (std::isnan(offset_x) || std::isnan(offset_y) || std::isnan(scale))
-        return LP_INVALID_ARGUMENT;
-    return LP_NOT_LINKED;
-}
-
-LpStatus lp_hud_show_get(int32_t* out_on) {
-    if (out_on == nullptr) return LP_INVALID_ARGUMENT;
-    *out_on = 1; /* echo: "Show HUD Attachments" defaults ON */
-    return LP_NOT_LINKED;
-}
-
-LpStatus lp_hud_show_set(int32_t on) {
-    (void)on;
-    return LP_NOT_LINKED;
-}
-
-LpStatus lp_hud_touch_send(const LpHudPick* pick, int32_t point,
-                           float viewport_w, float viewport_h,
-                           float touch_x, float touch_y,
-                           LpHudSurfaceInfo* out_surface) {
-    (void)viewport_h; /* WIDTH normalizes both axes (contract §6) */
-    if (pick == nullptr) return LP_INVALID_ARGUMENT;
-    if (!lp_hud_is_hud_point(point)) return LP_INVALID_ARGUMENT;
-    if (!(viewport_w > 0.0f)) return LP_INVALID_ARGUMENT;
-    if (out_surface != nullptr) {
-        float pos[3];
-        if (lp_hud_point_default(point, pos, nullptr, 0) == 0) {
-            float hx = 0.0f, hy = 0.0f;
-            if (lp_hud_touch_convert(pos[1], pos[2], viewport_w,
-                                     touch_x, touch_y, &hx, &hy) == 0) {
-                lp_hud_surface_info(pick, hx, hy, out_surface);
-            }
-        }
-    }
-    return LP_NOT_LINKED; /* filled, never sent */
+int lp_filament_material_version_is_loadable(int material_version) {
+    return material_version == LP_FILAMENT_MATERIAL_VERSION ? 1 : 0;
 }
 
 } // extern "C"
