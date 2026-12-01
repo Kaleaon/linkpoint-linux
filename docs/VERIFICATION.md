@@ -4900,3 +4900,125 @@ No live leg is claimed by this cycle.
   work, /tmp harness binaries removed.
 - Base-seed untouched (U-67 in flight there; Session 2
   flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 42 (Dec 1, 2026)
+
+## 1. What landed
+
+linkpointMainScope() — the base shell helper. Landed in
+linkpoint-base remote main `f251ca87` (Dec 1, 2026, 16:48 CST):
+one file, `src/commonMain/kotlin/app/linkpoint/core/ShellScope.kt`,
+`fun linkpointMainScope(): CoroutineScope = MainScope()`. Mirrored
+on Linux this cycle:
+
+- `include/linkpoint_base.h` — new "Session scope" section after
+  `lp_base_version`, before Animesh. The rule: the C++ shell NEVER
+  constructs a CoroutineScope; the base-side export owns the session
+  scope — `lp_login` builds its ViewerSession with
+  `linkpointMainScope()` as the 2nd positional (scope) argument,
+  one FRESH scope per login; `lp_logout` cancels that scope;
+  a second `lp_login` after `lp_logout` gets a FRESH scope, never a
+  reused/cancelled one; scope lifetime is session lifetime, NOT
+  window lifetime. The ShellScope.kt KDoc is quoted verbatim and
+  the ViewerSession ctor is pinned (base ViewerSession.kt:97-105,
+  verified against the local base-seed checkout, read-only).
+- NO dedicated `lp_session_scope_*` symbol, deliberately: the scope
+  is an internal detail of the export's session construction, not a
+  shell-callable operation, and this header already has the session
+  verbs (`lp_login` creates, `lp_logout` destroys). Adding
+  `lp_session_create` / `lp_session_destroy` would invent a second,
+  parallel session-lifecycle API that no shell calls and no base code
+  implements. No Kotlin/Native `@CName` spelling is invented:
+  `linkpointMainScope()` is a plain commonMain Kotlin function,
+  already landed in base; the only spelling still to confirm on a
+  real build is the generated-header name the Apple shells see
+  (TODO first-Xcode-build, not a Linux concern). The stub needed NO
+  extension — no new symbol exists to stub.
+- `docs/SESSION-SCOPE-PARAMETERS.md` — base surface (ShellScope.kt
+  verbatim, read from remote f251ca87 via the GitHub API because
+  the local base-seed checkout is behind remote and lacks the file;
+  ViewerSession ctor pinned from local base-seed), the five-point
+  contract, why there is no symbol, Qt 6 consumption
+  (SessionController login/logout call sites unchanged, scope never
+  tied to a QWidget), traps, and live legs L1–L3.
+- `tools/scope_harness.cpp` + CMake target — 13 checks: stub-linked
+  control (`lp_base_version` "0.1.0-stub"), `lp_login` fails honestly
+  base_not_linked on first/second/third login (no session, no
+  scope; no stale scope reused), `lp_logout` safe with no session,
+  a harness-local lifecycle model (fresh scope id per login,
+  cancelled on logout, never reused — ids 1, 2, 3), scope lifecycle
+  has no window input, and the pure `lp_login_describe_failure`
+  still works with no session/scope behind it.
+
+No other file carries a scope rule: the header section is the only
+place the scope is recorded, and no `lp_session_*` symbol exists
+anywhere in the tree (grep after the edits: the only
+`lp_session` hits are the header comment naming the
+not-declared symbols, the harness, and this record).
+
+## 2. What did NOT change
+
+- No base work: base-seed untouched (U-67 in flight there;
+  Session 2 flag blocks base-seed ops). No WORK-QUEUE claim —
+  the helper already landed in base remote main f251ca87.
+- No other contract touched: login, animesh, E-1, U-59, E-3,
+  voice-gate, U-60, eviction, camera, camera-floater,
+  light-fade, LOD-policy, LOD-UI, retry-teleport,
+  teleport-overlay, U-62, E-3-remainder, U-64, U-67, U-68,
+  U-63, spot-shadows, U-63 LANGUAGE-section, U-69 streaming,
+  spot-projector, U-65, material-pass, E-4 water-fog,
+  Director, diagnostics, layout-theme, Filament, HUD, E-4
+  glint, sun-shadow, and script-dialog contracts all untouched.
+- `src/SessionController.cpp` untouched: no call-site change —
+  the scope rule lives inside the export, behind `lp_login` /
+  `lp_logout`.
+
+## 3. Verification (this sandbox)
+
+All 37 harnesses compiled clean (g++ -std=c++17 -Wall -Wextra
+-Iinclude, one shared stub object, zero warnings) and ran rc 0
+with zero [FAIL] markers; /tmp binaries removed after.
+Counts match cycle 41 exactly, plus the new scope harness:
+
+- scope 13 (new), script_dialogs 85, sun_shadow 120,
+  water_glint 78, e1_light 13, e3_light 14, u60_text_mode 29,
+  eviction 28, camera 73, camera_floater 36, light_fade 29,
+  macro 22, voice_gate 14, mesh_lod 47, lod_ui 54, teleport 32,
+  teleport_ui 63, u62_voice_moderation 105, e3_remainder 55,
+  account_creation 114, u67_recording_consent 44,
+  motion_interpolation 50, i18n 99, spot_shadow 53,
+  language_section 87, streaming 78, spot_projector 98,
+  omnifilter 214, material 65, e4_water_fog 60, director 236,
+  diagnostics 110, layout_theme 493, filament 33, hud 76;
+  login + animesh ran rc 0 base_not_linked (different output
+  format). The macro harness's 7 / teleport's 4 /
+  teleport_ui's 9 "FAILED" strings are the expected
+  enum/phase names on [ok] lines, counts matching prior
+  cycles exactly.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed).
+
+## 4. Live legs (not claimed)
+
+Live scope legs L1–L3 (login creates a live scope delivering caps
+events/chat; second login after logout gets a fresh scope;
+nothing session-scoped fires after logout) still wait on the
+base C ABI export (link the real `liblinkpoint-base.so`) + a
+live session on the local OpenSim. No live leg is claimed by
+this cycle.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base .so link (no C ABI export yet; this section adds ZERO
+  counted names — the freeze is unchanged at 214 standalone /
+  224 standing order).
+- Live legs L1–L3 wait on the .so + a live session + the
+  Filament 3D view.
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- Base-seed untouched (U-67 in flight there; Session 2
+  flag blocks base-seed ops).
