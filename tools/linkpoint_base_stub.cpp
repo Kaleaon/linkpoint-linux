@@ -257,4 +257,75 @@ int lp_macro_enforcement_state(void) {
     return -1; /* unknown / base not linked */
 }
 
+/* ---- Punctual (local) lights (E-3, design §6) — stub. ----------- */
+/* Every call fails honestly. The decode fills are the viewer's
+ * LLLightParams / LLLightImageParams CONSTRUCTOR defaults (white,
+ * intensity 1, radius 10, falloff 0.75, cutoff 0; zero UUID,
+ * fov pi/2, focus 0, ambiance 0) — never the caller's wire
+ * values — so no caller can mistake the stub for the core.
+ * The stub does NOT clamp: clamping happens on receipt in the
+ * real decode (unpack routes every scalar through its setter),
+ * and the harness proves the shape, not the clamp. The select
+ * stub writes no lights and reports out_count 0. */
+
+int lp_light_decode_params(const uint8_t* data, size_t len,
+                           LpLightParams* out) {
+    (void)data;
+    (void)len;
+    if (out != nullptr) {
+        out->color_r = 1.0f;
+        out->color_g = 1.0f;
+        out->color_b = 1.0f;
+        out->intensity = 1.0f;
+        out->radius = 10.0f;   /* ctor default, NOT the 5.0 build default */
+        out->falloff = 0.75f;  /* ctor default, NOT the 1.0 build default */
+        out->cutoff = 0.0f;
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_light_image_decode_params(const uint8_t* data, size_t len,
+                                 LpLightImageParams* out) {
+    (void)data;
+    (void)len;
+    if (out != nullptr) {
+        out->texture[0] = '\0'; /* no projection texture */
+        out->fov = 1.57079632679f; /* pi/2 — ctor default */
+        out->focus = 0.0f;
+        out->ambiance = 0.0f;
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_light_is_light(const char* object_id) {
+    (void)object_id;
+    return -1; /* unknown / base not linked */
+}
+
+int lp_light_is_spotlight(const char* object_id) {
+    (void)object_id;
+    return -1; /* unknown / base not linked */
+}
+
+int lp_nearby_lights_select(const LpLightCandidate* candidates,
+                            int32_t count,
+                            const float camera_xyz[3],
+                            float far_clip,
+                            int32_t deferred,
+                            int32_t local_light_count,
+                            LpNearbyLight* out,
+                            int32_t out_capacity,
+                            int32_t* out_count) {
+    (void)candidates;
+    (void)count;
+    (void)camera_xyz;
+    (void)far_clip;
+    (void)deferred;
+    (void)local_light_count;
+    (void)out;
+    (void)out_capacity;
+    if (out_count != nullptr) *out_count = 0;
+    return 1; /* base_not_linked */
+}
+
 } // extern "C"

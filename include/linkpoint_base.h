@@ -586,6 +586,249 @@ int lp_macro_step_budget(void);
  */
 int lp_macro_enforcement_state(void);
 
+/* ---- Punctual (local) lights (E-3, design §6) ---------------------- */
+/*
+ * Contract for the base's E-3 punctual-light surface, landed in
+ * Kaleaon/Linkpoint-Android main e6774594 (sessions 228/229/230).
+ * Source of truth (read-only, do not modify the Android trunk):
+ *   core/.../scene/LightParams.kt — LightParams / LightImageParams
+ *     decode, LightCandidate / NearbyLight, lightDistance,
+ *     selectNearbyLights, legacyDistanceAttenuation, lightSize
+ *   core/.../scene/SimObject.kt + ObjectDecoder.kt — SimObject
+ *     gains light: LightParams? + lightImage: LightImageParams?
+ *     (+ isLight / isSpotlight); ObjectDecoder parses the 0x20 /
+ *     0x40 ExtraParams branches
+ *   Landing record (capture note):
+ *     ~/workspace/goals/linkpoint-viewer-new-version-continual-development/
+ *       hidden_files/punctual-lights-e3-s228.md
+ *   Design §6 (NEW-VERSION-DESIGN.md): the corrected raw-read
+ *     rules, pinned official viewer cf58687
+ *     (llprimitive.h / llprimitive.cpp / pipeline.cpp,
+ *     1-indexed raw lines).
+ *
+ * A light is an ExtraParams entry in ObjectUpdate, not a separate
+ * field: PARAMS_LIGHT = 0x20 (16 bytes) and PARAMS_LIGHT_IMAGE =
+ * 0x40 (28 bytes) — llprimitive.h:194,198; isValid requires
+ * exactly those sizes (llprimitive.cpp:3180-3223).
+ *
+ * Wire layout of PARAMS_LIGHT (LLLightParams::pack,
+ * llprimitive.cpp:3248-3263): colour as 4×U8 (LLColor4U — linear
+ * colour, alpha = intensity; there is NO separate intensity
+ * field), then radius, CUTOFF, falloff as little-endian F32 —
+ * the order is radius, cutoff, falloff, NOT radius, falloff,
+ * cutoff. unpack (:3267-3300) reads the same order and routes
+ * every scalar through its setter, so wire values ARE clamped to
+ * MIN/MAX on receipt (radius 0/20, falloff 0/2, cutoff 0/180);
+ * the base's decode mirrors that clamping, and so must this
+ * contract's lp_light_decode_params.
+ *
+ * Two default layers, do not conflate: the LLLightParams
+ * constructor defaults (white, intensity 1, radius 10, falloff
+ * 0.75, cutoff 0 — llprimitive.cpp:3230-3245) and the
+ * LIGHT_DEFAULT_* constants (radius 5, falloff 1, cutoff 0 —
+ * llprimitive.cpp:138-154), which are the Build-floater initial
+ * values. The stub fills the CONSTRUCTOR defaults.
+ *
+ * PARAMS_LIGHT_IMAGE (LLLightImageParams::pack/unpack,
+ * llprimitive.cpp:4119-4144): projection-texture UUID
+ * (most-significant byte first) followed by (fov, focus,
+ * ambiance) as little-endian F32. Constructor default mParams =
+ * (pi/2, 0, 0) (:4108-4116). A light is a spot iff it has a
+ * projection texture (isLightSpotlight = mLightTexture.notNull()).
+ *
+ * Nearby selection (calc_light_dist, pipeline.cpp:10280;
+ * calcNearbyLights, :10327): intensity below 0.001 -> maxDist
+ * (excluded); selected -> 0 (highest priority); otherwise
+ * max(|renderPos - cam| - radius, 0), with a moving light
+ * (ACTIVE drawable) getting a further radius*0.25 shaved off
+ * that SURFACE distance. maxDist = RenderFarClip when deferred,
+ * else min(RenderFarClip, LIGHT_MAX_RADIUS*4). The 6-cap
+ * (MAX_LOCAL_LIGHTS) applies ONLY in non-deferred mode — in
+ * deferred mode the viewer inserts EVERY in-range light into
+ * mNearbyLights and additionally batches the rest of mLightSet
+ * through the fullscreen multi-light passes (16 per draw,
+ * LL_DEFERRED_MULTI_LIGHT_COUNT = 16). RenderLocalLightCount
+ * below 1 -> no lights.
+ *
+ * Traps NOT copied from the first (wrong) capture:
+ *   - The 6-cap is non-deferred-only; deferred is uncapped.
+ *   - radius <= 0 does NOT exclude a light (no radius check
+ *     exists; a radius-0 light is just far).
+ *   - mCutoff is packed/stored but has NO renderer caller — the
+ *     forward path hard-codes SpotCutoff 90; the rendered cone
+ *     comes from the projection texture / FOV, not mCutoff.
+ *
+ * Deliberately NOT declared:
+ *   - No fade-hysteresis symbol. The LIGHT_FADE_TIME fade in/out
+ *     and the already-nearby preference need frame state the
+ *     trunk does not model yet (selectNearbyLights is a pure
+ *     resolver); that is the next chunk, not a symbol here.
+ *   - No Filament light-entity / spot-projection / multi-light
+ *     batching / spot-shadow-map symbol. E-3 decode + selection
+ *     only — the renderer remainder is specified in
+ *     docs/E3-PUNCTUAL-LIGHTS-PARAMETERS.md, not built.
+ *   - No PARAMS_REFLECTION_PROBE (0x90) symbol — reflection
+ *     probes are a separate future gap, not E-3.
+ *   - No getLightColor-style symbol: the viewer has none
+ *     (llvovolume accessors are getLightIntensity = colour
+ *     alpha, getLightRadius, getLightFalloff(fudge) = falloff ×
+ *     fudge, getLightCutoff).
+ *
+ * STATUS (Nov 30, 2026): same as the login/animesh/E-1/macro
+ * surfaces — the base does NOT yet export these symbols. These
+ * declarations are the TARGET CONTRACT the base-side export
+ * must satisfy. E-3 decode lives in the Android trunk core, not
+ * in base commonMain, so no base-side export exists for it yet
+ * either — this contract is what the base export must provide
+ * when it lands the E-3 surface.
+ */
+
+/* ExtraParams type codes (llprimitive.h:194,198). */
+#define LP_LIGHT_PARAM_LIGHT       0x20  /* 16 bytes */
+#define LP_LIGHT_PARAM_LIGHT_IMAGE 0x40  /* 28 bytes */
+
+/* Clamp bounds (llprimitive.cpp:138-154; setters llprimitive.h:304-308). */
+#define LP_LIGHT_MIN_RADIUS    0.0f
+#define LP_LIGHT_DEFAULT_RADIUS 5.0f   /* Build-floater initial, NOT ctor */
+#define LP_LIGHT_MAX_RADIUS    20.0f
+#define LP_LIGHT_MIN_FALLOFF   0.0f
+#define LP_LIGHT_DEFAULT_FALLOFF 1.0f  /* Build-floater initial, NOT ctor */
+#define LP_LIGHT_MAX_FALLOFF   2.0f
+#define LP_LIGHT_MIN_CUTOFF    0.0f
+#define LP_LIGHT_DEFAULT_CUTOFF 0.0f
+#define LP_LIGHT_MAX_CUTOFF    180.0f
+
+/* Closest-lights cap, non-deferred mode only (pipeline.cpp:10356). */
+#define LP_LIGHT_MAX_LOCAL_LIGHTS 6
+/* Candidate gate (pipeline.cpp:10345, RenderLocalLightCount default). */
+#define LP_LIGHT_LOCAL_COUNT_DEFAULT 256
+/* Intensity below which calc_light_dist excludes the light (:10286). */
+#define LP_LIGHT_MIN_INTENSITY 0.001f
+/* Falloff multiplier passed to the shaders in deferred mode. */
+#define LP_LIGHT_DEFERRED_FALLOFF 0.5f
+/* Deferred light-size scale: size = radius × 1.5 (forward: × 1.0). */
+#define LP_LIGHT_DEFERRED_SIZE_SCALE 1.5f
+/* PBR punctual intensity (pbrCalcPointLightOrSpotLight, deferredUtil:1016). */
+#define LP_LIGHT_PBR_INTENSITY 3.0f
+/* Forward / legacy point-light intensity (pointLightF:197). */
+#define LP_LIGHT_POINT_INTENSITY 3.25f
+
+/* LpLightParams — mirrors LightParams exactly. Colour is LINEAR,
+ * 0..1 (wire: U8 channel / 255); intensity IS the colour alpha —
+ * there is no separate intensity field. radius / falloff / cutoff
+ * are clamped to the MIN/MAX bounds above on receipt, as the
+ * viewer's unpack does through the setters. */
+typedef struct LpLightParams {
+    float color_r;
+    float color_g;
+    float color_b;
+    float intensity;  /* colour alpha */
+    float radius;     /* clamped 0..20 */
+    float falloff;    /* clamped 0..2 */
+    float cutoff;     /* clamped 0..180; packed/stored, NO renderer caller */
+} LpLightParams;
+
+/* LpLightImageParams — mirrors LightImageParams exactly.
+ * texture is the projection-texture UUID string ("" / all-zero =
+ * no projection texture, i.e. NOT a spot). fov is the projection
+ * field of view in radians (constructor default pi/2). */
+typedef struct LpLightImageParams {
+    char texture[64];  /* UUID string; "" when no projection texture */
+    float fov;         /* radians; default pi/2 */
+    float focus;
+    float ambiance;
+} LpLightImageParams;
+
+/* One light the scene knows about, as lp_nearby_lights_select
+ * sees it — mirrors LightCandidate. is_moving = the drawable is
+ * ACTIVE (the light is moving); is_selected = the light's object
+ * is selected in the build floater. */
+typedef struct LpLightCandidate {
+    int64_t local_id;
+    float position[3];      /* object position (last decoded) */
+    LpLightParams params;
+    int32_t is_moving;      /* 1 = moving (ACTIVE drawable) */
+    int32_t is_selected;    /* 1 = selected in the build floater */
+} LpLightCandidate;
+
+/* One selected nearby light — mirrors NearbyLight. distance is
+ * the viewer distance: 0 when the camera is inside the volume
+ * or the light is selected. */
+typedef struct LpNearbyLight {
+    int64_t local_id;
+    float position[3];
+    LpLightParams params;
+    float distance;
+} LpNearbyLight;
+
+/*
+ * lp_light_decode_params — parse a PARAMS_LIGHT (0x20) payload:
+ * 4×U8 colour, then radius, cutoff, falloff as little-endian F32.
+ * Returns 0 on success and fills `out` (scalars clamped to the
+ * MIN/MAX bounds, as unpack does); non-zero when fewer than 16
+ * bytes (the viewer's isValid requires size 16 — a malformed
+ * block is dropped, never fatal to the object update) or until
+ * the export lands. The shell feeds decoded params from the
+ * ObjectUpdate ExtraParams branch into the scene store.
+ */
+int lp_light_decode_params(const uint8_t* data, size_t len,
+                           LpLightParams* out);
+
+/*
+ * lp_light_image_decode_params — parse a PARAMS_LIGHT_IMAGE
+ * (0x40) payload: texture UUID (most-significant byte first),
+ * then fov, focus, ambiance as little-endian F32. Returns 0 on
+ * success and fills `out`; non-zero when fewer than 28 bytes
+ * (isValid requires size 28) or until the export lands.
+ */
+int lp_light_image_decode_params(const uint8_t* data, size_t len,
+                                 LpLightImageParams* out);
+
+/*
+ * lp_light_is_light — 1 when object_id (UUID string) is a known
+ * object carrying PARAMS_LIGHT (SimObject.isLight), 0 when known
+ * but not a light, -1 when the id is unknown / base not linked.
+ */
+int lp_light_is_light(const char* object_id);
+
+/*
+ * lp_light_is_spotlight — 1 when object_id is a known light WITH
+ * a projection texture (SimObject.isSpotlight =
+ * mLightTexture.notNull()), 0 when a known light without one,
+ * -1 when the id is unknown / not a light / base not linked.
+ */
+int lp_light_is_spotlight(const char* object_id);
+
+/*
+ * lp_nearby_lights_select — the pure nearby-light resolver
+ * (calcNearbyLights, pipeline.cpp:10327): candidates are scored by
+ * the viewer distance rule (intensity < 0.001 excluded, selected
+ * -> 0, otherwise max(|pos - cam| - radius, 0) with the moving
+ * bonus radius*0.25 shaved off the surface distance), kept when
+ * distance < maxDist (RenderFarClip deferred, else
+ * min(RenderFarClip, LIGHT_MAX_RADIUS*4)), closest first.
+ * local_light_count below 1 -> no lights. Deferred mode inserts
+ * EVERY in-range light (no cap); non-deferred keeps the closest
+ * LP_LIGHT_MAX_LOCAL_LIGHTS (6). `out` holds at most
+ * out_capacity entries; *out_count is the number written.
+ * Returns 0 on success, non-zero when out_capacity is too small
+ * for the uncapped deferred result (the caller grows the buffer
+ * and retries — deferred selection is uncapped by design) or
+ * until the export lands. Fade hysteresis is NOT modelled here
+ * (needs frame state — next chunk); the already-nearby
+ * preference and the attachment/HUD/complex-avatar exclusions
+ * are likewise not modelled in this pure resolver.
+ */
+int lp_nearby_lights_select(const LpLightCandidate* candidates,
+                            int32_t count,
+                            const float camera_xyz[3],
+                            float far_clip,
+                            int32_t deferred,
+                            int32_t local_light_count,
+                            LpNearbyLight* out,
+                            int32_t out_capacity,
+                            int32_t* out_count);
+
 #ifdef __cplusplus
 }
 #endif

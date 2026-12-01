@@ -80,3 +80,13 @@ add_executable(macro_harness
     tools/macro_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(macro_harness PRIVATE include)
+
+# --- E-3 punctual (local) lights harness (no Qt) -------------------
+# Proves the C ABI E-3 light surface (design §6) compiles, links and
+# runs against the stub. Same standing as login_harness: a LINK CHECK
+# ONLY. Decode + nearby selection only — no Filament light entities,
+# no fade hysteresis, no spot shadow maps are probed.
+add_executable(e3_light_harness
+    tools/e3_light_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(e3_light_harness PRIVATE include)

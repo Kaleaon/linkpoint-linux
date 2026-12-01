@@ -242,3 +242,85 @@ say / print / on-chat-callback / LSL-refusal legs.
   chat, LSL line refused while OFF / accepted after opt-in):
   waits on the `.so` link + a live session vs the local OpenSim.
 - **Filament / 3D view**: untouched this cycle.
+
+---
+
+# Verification record — mirror cycle 5, E-3 punctual lights (Nov 30, 2026)
+
+Target: E-3 punctual (local) lights (design §6), landed in
+Kaleaon/Linkpoint-Android main `e6774594` (sessions 228/229/230):
+decode + nearby selection. No Filament light entities yet on
+Android either.
+
+## 1. E-3 harness (C++ / C ABI call shape) — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude -o /tmp/e3_light_harness \
+    tools/e3_light_harness.cpp tools/linkpoint_base_stub.cpp
+/tmp/e3_light_harness
+```
+
+Result: compiles clean (no warnings) and runs, all 15 stub
+checks pass, exit 0. Every call fails honestly vs the stub
+(`base_not_linked`, rc 1 / -1): light decode fills the
+`LLLightParams` constructor defaults (white, intensity 1,
+radius 10, falloff 0.75, cutoff 0); image decode fills the
+`LLLightImageParams` constructor defaults (zero UUID, fov
+pi/2, focus 0, ambiance 0); malformed payloads (<16 / <28
+bytes) are rejected; `is_light` / `is_spotlight` return -1;
+nearby selection (non-deferred, deferred, and
+local_light_count 0) writes no lights, out_count 0. This
+proves the header, the `LpLightParams` /
+`LpLightImageParams` / `LpLightCandidate` / `LpNearbyLight`
+shapes and the `lp_light_*` / `lp_nearby_lights_select` call
+shapes compile, link and run. It proves nothing about a real
+decode or selection — the stub never sees a real payload.
+
+The harness pins the real-`.so` rules in its comments so the
+live leg can check them: wire scalars clamped on receipt
+(radius 25 -> 20), the intensity < 0.001 gate, selected ->
+distance 0, the moving radius*0.25 surface-distance bonus,
+the 6-cap non-deferred-only, radius-0 lights NOT excluded.
+
+## 2. Prior harnesses re-run — VERIFIED, unbroken
+
+After the stub extension, the login, animesh, E-1 and macro
+harnesses were recompiled against the extended stub and
+re-run: login still reports `base_not_linked`, animesh still
+reports `base_not_linked` (control cost / complexity-for
+-1), E-1 still reports `base_not_linked` (all stub checks
+passed), macro still reports `base_not_linked` (all stub
+checks passed). The cycle-1/2/3/4 surfaces are unbroken. The
+login screen's start-location control (Last/Home/custom), the
+animesh contract, the E-1 contract and the U-59 macro
+contract are untouched by this cycle.
+
+## 3. Local OpenSim reachability — grid answers
+
+`curl http://127.0.0.1:9000/` returns HTTP 404 (grid
+listening). The grid was UP at cycle start this time — no
+restore was needed. No E-3 traffic was attempted — there is
+no real `.so`, and OpenSim sends no PARAMS_LIGHT in normal
+traffic anyway; the live leg needs scripted ObjectUpdate
+traffic carrying 0x20/0x40 ExtraParams, which waits on the
+`.so` link + the Filament 3D view.
+
+## 4. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (any future light UI): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (U-60 is
+  landing in base-seed right now; this cycle did not touch
+  it — base-seed is read-only reference only).
+- **Live E-3 leg** (clamp + gate + priority + moving bonus +
+  6-cap rules against scripted traffic; spot vs point):
+  waits on the `.so` link + a live session vs the local
+  OpenSim.
+- **Fade hysteresis** (LIGHT_FADE_TIME, already-nearby
+  preference): needs frame state — the next E-3 chunk, not a
+  symbol in this contract.
+- **Filament / 3D view**: light entities, spot projection,
+  fullscreen multi-light batching, spot shadow maps are
+  specified in `docs/E3-PUNCTUAL-LIGHTS-PARAMETERS.md`, not
+  built.
