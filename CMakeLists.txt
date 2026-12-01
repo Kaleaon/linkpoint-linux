@@ -327,3 +327,33 @@ add_executable(u67_recording_consent_harness
     tools/u67_recording_consent_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(u67_recording_consent_harness PRIVATE include)
+
+# U-68 movement prediction + remote interpolation
+# (design §14 U-68; Windows session 179 shell spec).
+# The pure functions (phase predicates, predict, ping
+# delay/advance, omega rotation, scope-guard predicates)
+# are computed by the stub for real — pure arithmetic
+# with no session behind them, the same standing as the
+# LOD resolver. The session calls (settings /
+# capabilities getters, the five setters, the tick)
+# fail honestly (LP_NOT_LINKED / rc 1) against the
+# stub. The spec's §10 vectors T1–T20 are checked
+# against the pure functions where they have one, and
+# against harness-local reference models where the
+# vector is a shell / core-internal rule with no C-ABI
+# symbol of its own (T12 late turn, T14 no-call gate,
+# T15 crossing-gate model, T20 own-avatar echo-only).
+# No taper-curve symbol is probed (none exists — the
+# boundaries only, O-U68-4); no sim-side
+# VelocityInterpolateOn/Off send is probed (gated on
+# packet-capture verification, G-U68-5); no live
+# interpolation leg is claimed (no .so, no Qt 6, no
+# Filament 3D view yet). The Qt 6 Settings GRAPHICS
+# MOTION SMOOTHING sub-section + per-frame tick wiring
+# are specified in
+# docs/U68-MOTION-INTERPOLATION-PARAMETERS.md, not
+# probed here.
+add_executable(motion_interpolation_harness
+    tools/motion_interpolation_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(motion_interpolation_harness PRIVATE include)

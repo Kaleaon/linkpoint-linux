@@ -1997,3 +1997,155 @@ distribution leg is BLOCKED on SL/OpenSim alike, not Joe-gated.
 - **Disk**: 54 GB free at cycle close — BELOW the 55 GB
   floor. Nothing was downloaded this cycle; source-only
   work, /tmp harness binaries removed.
+
+# Verification record — Linkpoint Linux, mirror cycle 23 (Dec 1, 2026)
+
+Mirror cycle 23. Target: U-68 movement prediction + remote
+interpolation (design §14), mirroring Windows loop session 179's
+WinUI 3 shell spec (`u68-motion-interpolation-spec.md`, §§0–14,
+read in full) + design §14 U-68 survey passage
+(`NEW-VERSION-DESIGN.md:2284–2330`, re-read). Shared core: NO base
+work — U-68 has no base-side landing (no U-68 surface in base
+commonMain, no queue home G-U68-9); base-seed untouched (U-63 in
+flight there; Session 2 flag blocks base-seed ops). No WORK-QUEUE
+claim. Disk 54 GB free — BELOW the 55 GB floor; source-only work,
+nothing downloaded, /tmp harness binaries removed.
+
+## 1. What landed
+
+- U-68 C ABI contract in `include/linkpoint_base.h`: the five
+  settings as `LpMotionSettings` with shipped defaults
+  (VelocityInterpolate 1 / PingInterpolate 0 /
+  InterpolationTime 3.0 / PhaseOut 1.0 /
+  RegionCrossingInterpolationTime 1.0) + `LP_MOTION_PHYSICS_TIMESTEP`
+  (1/45 s); phase-boundary predicates
+  (`lp_motion_phase_is_full` / `_is_tapering` / `_is_stopped` —
+  boundaries only, NEVER a taper curve, O-U68-4);
+  `lp_motion_predict` (F340.1 formula with the half-step term);
+  `lp_motion_ping_delay` / `lp_motion_ping_advance` (F340.4);
+  `lp_motion_omega_rotation` (T9/T16); scope-guard predicates
+  (`lp_motion_may_extrapolate`, `lp_motion_within_region_crossing`);
+  2 getters (`lp_motion_settings_json`,
+  `lp_motion_capabilities_json`) + 6 actions
+  (`lp_motion_set_velocity_interpolate`,
+  `lp_motion_set_ping_interpolate`,
+  `lp_motion_set_interpolation_time`, `lp_motion_set_phase_out`,
+  `lp_motion_set_region_crossing_time`, `lp_motion_tick` — takes
+  NO `now` argument, D-U68-7). Freeze delta recorded, NOT decided:
+  +2 getters +6 actions = +8 names → freeze 152 → 160
+  (PROPOSED-ONLY); pure functions carry no freeze count, per this
+  header's convention. Deliberately NOT declared: no
+  snapshot-buffer / render-delay symbol (D-U68-2), no own-movement
+  prediction symbol (D-U68-8), no sim-side
+  VelocityInterpolateOn/Off send symbol until packet-capture
+  verification lands (D-U68-7 / G-U68-5), no taper-curve symbol
+  (O-U68-4), no engine/renderer symbol, no Time Dilation KPI feed
+  (SimStats chunk's job), no Z-clamp symbol (O-U68-7), no
+  extrapolation-state readout (D-U68-9), no camera-smoothing symbol
+  (D-U68-10), no JSON-document setter (D-U68-6), no per-setting
+  capabilities keys (D-U68-5).
+- `docs/U68-MOTION-INTERPOLATION-PARAMETERS.md`: Qt 6 consumption
+  (Settings GRAPHICS MOTION SMOOTHING sub-section, resizable
+  window, keyboard-first Tab/Enter/Esc, XDG config, per-account
+  file shape for M3 — NO file written in M2; control map + state
+  machine + vectors T1–T20; gaps G-U68-1–12 + Linux gaps
+  G-U68-L1–L3; decisions D-U68-1–10 + Linux decisions D-U68-L1–L3;
+  live legs L1–L4).
+- `tools/motion_interpolation_harness.cpp` + stub extension +
+  CMake target. One stub validation fix during the cycle: the
+  three time setters first used `!(seconds >= 0.0f)`, which passes
+  +inf — changed to `!std::isfinite(seconds) || seconds < 0.0f`
+  (negative / NaN / infinite all rejected, per spec §8).
+- The header draft still has 0 `interpolat` hits before this
+  cycle's section (spec §0); the freeze stands at 152 — this
+  cycle's symbols are declared as a PROPOSED/TARGET contract (the
+  header is a documented target contract the base-side export must
+  satisfy; the base exports no C ABI yet), labelled so, never as
+  landed.
+
+## 2. New harness — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude tools/motion_interpolation_harness.cpp \
+    tools/linkpoint_base_stub.cpp -o /tmp/motion_interpolation_harness
+/tmp/motion_interpolation_harness
+```
+
+Compiles clean, zero warnings, exit 0. All 50 [ok] checks pass:
+defaults 7 (incl. the struct holding 1/0/3/1/1 and PHYSICS_TIMESTEP
+1/45); phase boundaries 11 (T11/T14 incl. inclusive 1.0 full and
+3.0 stopped, custom 0.5/2.0 settings, taper band asserts boundaries
+only); predict goldens 9 (T1 1.0, T2 2.488889 — NOT the naive 2.5,
+T3 2.988889/4.0, T4 rest, T5 0.721528/2.75, T10 eff dt 0.008333 /
+0.016667, T13 stop at 5.0, T14 no-call model); ping 3 (T6
+0.058333/0.116667, T7 0.054167/0.108333, T8 advance 0.0); omega 2
+(T9 2.0/1.5 rad, T16 rotation continues while translation stops);
+scope guards 6 (T17 selected, T18 static, T19 dead circuit, guards
+clear, T15 crossing 0.5/1.0 yes, 1.0001 no + 2 s model); T12/T20
+models 2 (late turn lands in the taper; agent position never
+predicted); session calls 10 (both getters rc 1, setters valid →
+LP_NOT_LINKED, invalid → LP_INVALID_ARGUMENT incl. NaN/+inf,
+tick → LP_NOT_LINKED, no `now` argument). The pure functions are
+computed by the stub for real; every session call fails honestly
+vs the stub. No live interpolation leg is claimed.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All 19 prior harnesses compile clean (g++ -std=c++17 -Wall
+-Wextra -Iinclude, zero warnings) and run, every call failing
+honestly as base_not_linked. [ok] counts, identical to cycle 22:
+e1_light 13, e3_light 14, u60_text_mode 29, eviction 28, camera 73,
+camera_floater 36, light_fade 29, macro 22, voice_gate 14,
+mesh_lod 47, lod_ui 54, teleport 32, teleport_ui 63,
+u62_voice_moderation 105, e3_remainder 55, account_creation 72,
+u67_recording_consent 44; login + animesh use a different output
+format (no [ok] markers) but both ran rc 0 and reported
+base_not_linked honestly. Macro's 7 / teleport's 4 /
+teleport_ui's 9 "FAIL" strings are the expected enum/phase names
+(counts match cycle 22 exactly; the macro lines are verbose
+expected-outcome prints, the teleport_ui line is the card render
+of the FAILED phase — none is a failed check; all three harnesses
+exit 0). Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+listening; grid was UP at cycle start, no restore needed); nothing
+downloaded, /tmp harness binaries removed.
+
+## 4. Live leg (not claimed)
+
+L1 pure goldens vs the real `.so`, L2 session leg vs the local
+OpenSim (settings round-trip, capabilities flip, setter
+validation, one tick per frame, scope guards vs scripted
+traffic), L3 Qt 6 build (Settings sub-section + per-account file
+round-trip), L4 packet-capture verification of the sim-side
+VelocityInterpolateOn/Off effect (G-U68-5/O-U68-5) — all wait on
+the base C ABI export + a live session + the Filament 3D view
+(M3) (+ a Qt 6 machine for L3). Until L4 lands the toggle drives
+the client-side static only — never claimed otherwise.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (Settings GRAPHICS MOTION SMOOTHING sub-section
+  + per-frame tick wiring): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live legs L1–L4** (see §4): wait on the `.so` link + a live
+  session (+ the Filament 3D view, M3).
+- **Taper curve shape** (O-U68-4): boundaries pinned (T11); the
+  curve between 1 s and 3 s is the core claim's pin. **Omega wire
+  location + terse velocity unpacking** (G-U68-2/G-U68-3): owed at
+  the claim. **Z-clamp height source + region-edge clip**
+  (G-U68-10/G-U68-11, O-U68-7): owed. **`LP_NOT_CONNECTED` vs
+  `LP_NOT_LINKED`** (G-U68-L3): the claim reconciles the name.
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- **Edit slip, caught and fixed in-cycle:** the CMake edit
+  briefly relabelled the cycle-22 U-67 block header as "U-68"
+  (a one-word change in a comment, caught on `git diff` review
+  before committing); the line was restored to "# U-67
+  recording-consent privacy flag (design §14 U-67;" and the
+  final diff carries no change to the U-67 block.

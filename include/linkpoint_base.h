@@ -4656,6 +4656,482 @@ LpStatus lp_get_recording_consent(int* consent_out);
  */
 int lp_nearby_json(char* out, size_t out_len);
 
+/* ================================================================== *
+ * U-68 movement prediction + remote interpolation (design §14
+ * U-68; Windows session-179 shell spec
+ * `u68-motion-interpolation-spec.md` §§0–14, read in full
+ * this cycle; design §14 U-68 survey passage
+ * NEW-VERSION-DESIGN.md:2284–2330, re-read). TARGET
+ * CONTRACT — same standing as every section above: the
+ * base exports no C ABI yet, so this is a documented
+ * target contract the base-side export must satisfy; it
+ * is NOT a live link. Specified in
+ * docs/U68-MOTION-INTERPOLATION-PARAMETERS.md; harness in
+ * tools/motion_interpolation_harness.cpp.
+ *
+ * What U-68 is. Forward extrapolation (dead reckoning)
+ * from the last ObjectUpdate, with a phase-out (survey
+ * F340.1, pinned from the official viewer's own source,
+ * `indra/newview/llviewerobject.cpp`, main branch, read
+ * Nov 30, 2026). Per frame, `idleUpdate` advances each
+ * non-static, unselected object by
+ *   pos += (vel + 0.5*(dt-1/45)*accel)*dt
+ * with dt scaled by region time dilation; attachments
+ * get angular velocity only. There is NO snapshot
+ * buffer and NO render delay anywhere in this path
+ * (D-U68-2): straight-line walking avatars get an
+ * ObjectUpdate only once every 1–2 s, so a snapshot
+ * buffer would add 1–2 s of visible lag to every remote
+ * avatar. The §14 entry's shooter model (client-side
+ * prediction of own movement with server reconciliation
+ * + interpolation between snapshots with a render
+ * delay) is WRONG for SL (K-U68-1) and is NOT
+ * implemented here.
+ *
+ * The five settings ship identically in official viewer
+ * 26.5 and Firestorm 7.2.5 `settings.xml` (survey
+ * F340.2) and are presented under their viewer names —
+ * never renamed, never paraphrased. Defaults are the
+ * SHIPPED defaults, not Linkpoint's preference.
+ *
+ * THE SWAP (D-U68-1 — the load-bearing correction).
+ * `LLViewerObjectList::update`
+ * (`llviewerobjectlist.cpp:841-854`) reads the settings
+ * and assigns them CROSSED: phase-out gets
+ * InterpolationTime (3.0) and max gets
+ * InterpolationPhaseOut (1.0), violating the code's own
+ * invariant ("sMaxUpdateInterpolationTime must be
+ * greater than sPhaseOutUpdateInterpolationTime",
+ * `llviewerobject.cpp:129`). Net shipped behaviour:
+ * full-strength extrapolation for 3 s after the last
+ * update, then a hard stop; the gradual taper is dead
+ * code under shipped defaults. LINKPOINT IMPLEMENTS
+ * THE INTENDED MAPPING, not the swap: full-strength
+ * extrapolation 0–1 s, tapering 1–3 s, hard stop > 3 s
+ * (the phase table below is stated in terms of the
+ * settings, not hardcoded constants). Whether Linden
+ * intends the swap is unpinned (G-U68-8) — no commit
+ * message or comment explains it; the evidence is the
+ * code as it stands. The shell must never present the
+ * shipped mapping as the behaviour (K-U68-8).
+ *
+ * Phase table (time since last update `t`, seconds;
+ * InterpolationTime = 3, InterpolationPhaseOut = 1,
+ * both user-settable):
+ *   0 – 1   Full (1.0) — predict() below.
+ *   1 – 3   Tapering (1.0 -> 0), strictly decreasing
+ *           with `t`. The taper CURVE SHAPE is the core
+ *           claim's pin (O-U68-4) — this contract
+ *           asserts the BOUNDARIES ONLY, never a curve:
+ *           the pure functions below are boundary
+ *           predicates (full / tapering / stopped), and
+ *           NO taper-curve symbol is declared here.
+ *   > 3     0 — hard stop. No runaway. The 3-second
+ *           runaway timer in the community write-up is
+ *           the same 3 s as InterpolationTime (F340.6).
+ *
+ * Scope guards (survey F340.9 step 5 + F340.1; all
+ * enforced in the core, restated here so the shell
+ * never asks for an exception):
+ *   - Never extrapolate past the 3 s cap; never
+ *     extrapolate through a region crossing longer
+ *     than RegionCrossingInterpolationTime (1 s).
+ *   - Never move an object the user has selected;
+ *     never extrapolate a static object. Attachments
+ *     get angular velocity only.
+ *   - Stop dead when the circuit is dead or blocked
+ *     (the official phase-out gate,
+ *     `llviewerobject.cpp:2576-2591`).
+ *   - Z is clamped to land height for avatars and
+ *     region max height otherwise; positions clip to
+ *     visible regions (height source and the "visible
+ *     regions" definition are G-U68-10 / O-U68-7 —
+ *     NO Z-clamp symbol is declared here until the
+ *     claim pins the height source).
+ *   - Own-avatar prediction stays server-echo-only —
+ *     no client-authoritative position, ever (D-U68-8,
+ *     §6 of the spec). NO own-movement prediction
+ *     symbol is declared here, ever.
+ *
+ * M2 ship shape (spec §4, D-U68-4): all five rows are
+ * VISIBLE and DISABLED in Settings · 4030 GRAPHICS
+ * (MOTION SMOOTHING sub-section), with one honest line
+ * "Motion smoothing arrives with the 3D view (M3)".
+ * NO file is written in M2; SAVE CHANGES never claims
+ * them saved; one capabilities key
+ * `motion_interpolation`, false in M2.
+ *
+ * M3 frame contract (spec §5): ONE lp_motion_tick()
+ * per rendered frame, from the Filament render loop.
+ * The tick takes NO `now` argument (D-U68-7) — the
+ * core owns the clock (`animationNow()`, currently
+ * private; the public-accessor follow-up is O-U68-3,
+ * shared with U-58/U-61, NOT this cycle). A paused
+ * tick loses nothing: the tick recomputes from
+ * MotionState each frame. The renderer reads predicted
+ * positions, never raw ones, while the tick is running.
+ *
+ * The VelocityInterpolate toggle drives BOTH ends
+ * (survey F340.5): flipping it sends a reliable
+ * VelocityInterpolateOn/Off message (AgentData:
+ * AgentID + SessionID) to the simulator AND applies
+ * to the client-side static every frame. THE SIM-SIDE
+ * SEND IS GATED on packet-capture verification (§8,
+ * D-U68-7, G-U68-5/O-U68-5): the local OpenSim
+ * 0.9.3.0 implements the handlers
+ * (`HandleVelocityInterpolateOn/Off`,
+ * `m_VelocityInterpolate`), but what changes in the
+ * updates the sim sends when the flag is off is
+ * UNPINNED until packet capture against the local grid
+ * verifies it. Until that verification lands the
+ * toggle drives the client-side static ONLY — say so,
+ * never pretend the message is proven. NO separate
+ * sim-side send symbol is declared here (the gate is
+ * part of the setter's contract, not a footnote).
+ *
+ * Ping interpolation is OFF by default and stays off
+ * unless the user turns it on. It advances a freshly
+ * received position by
+ *   velocity x 0.5 x dilation x (ping + one frame)
+ * at apply time (survey F340.4; goldens §10 T6–T8).
+ *
+ * Diagnostics TIME DILATION KPI card (spec §7) is a
+ * POINTER ONLY — the card already exists in the
+ * diagnostics spec and is NOT CONNECTED until the
+ * SimStats chunk lands. NO Time Dilation KPI feed
+ * symbol is declared here; that is the SimStats
+ * chunk's job. The dilation value arrives on the
+ * slower SimStats/heartbeat path, so a sudden sim
+ * slowdown still outruns the correction (G-U68-6).
+ *
+ * FREEZE DELTA (recorded, NOT decided here — the
+ * freeze is the C-ABI claim's job): the spec's §8
+ * arithmetic, standalone: +2 getters
+ * (lp_motion_settings_json,
+ * lp_motion_capabilities_json) +6 actions
+ * (lp_motion_set_velocity_interpolate,
+ * lp_motion_set_ping_interpolate,
+ * lp_motion_set_interpolation_time,
+ * lp_motion_set_phase_out,
+ * lp_motion_set_region_crossing_time, lp_motion_tick)
+ * = +8 names -> freeze 152 -> 160 (PROPOSED-ONLY).
+ * The pure functions below (phase predicates,
+ * predict, ping advance, omega rotation, scope-guard
+ * predicates) are pure helpers in the LOD-resolver
+ * standing — they carry no freeze count, per this
+ * header's convention (lp_mesh_lod_select_detail,
+ * lp_light_fade_visibility,
+ * lp_texture_eviction_gpu_bytes likewise carry none).
+ * No event kinds are consumed. The U-68 base claim
+ * pre-stage (a later chunk, same pattern as Sessions
+ * 165/168/169) decides the claim order; this spec
+ * proposes the names only.
+ *
+ * DELIBERATELY NOT DECLARED: no snapshot-buffer /
+ * render-delay symbol (D-U68-2); no own-movement
+ * prediction symbol (D-U68-8); no sim-side
+ * VelocityInterpolateOn/Off send symbol until the
+ * packet-capture verification lands (D-U68-7 /
+ * G-U68-5); no taper-curve symbol (O-U68-4 — the
+ * boundaries only); no engine/renderer symbol; no
+ * Time Dilation KPI feed symbol (SimStats chunk's
+ * job); no Z-clamp symbol (O-U68-7); no
+ * extrapolation-state readout symbol (D-U68-9 — the
+ * official viewer has none); no camera-smoothing
+ * symbol (D-U68-10 / O-U68-8); no JSON-document
+ * setter (D-U68-6 — five scalars with independent
+ * validation + one toggle carrying a grid-message
+ * side effect deserve distinct calls); no
+ * per-setting capabilities keys (D-U68-5 — the
+ * section lives or dies as one core chunk).
+ * ================================================================== */
+
+/* The five U-68 settings, shipped defaults (spec §2).
+ * Presented under their viewer names — never renamed.
+ * VelocityInterpolate 1 (ON), PingInterpolate 0 (OFF),
+ * InterpolationTime 3 s, InterpolationPhaseOut 1 s,
+ * RegionCrossingInterpolationTime 1 s. */
+#define LP_MOTION_VELOCITY_INTERPOLATE_DEFAULT     1
+#define LP_MOTION_PING_INTERPOLATE_DEFAULT         0
+#define LP_MOTION_INTERPOLATION_TIME_DEFAULT       3.0f
+#define LP_MOTION_PHASE_OUT_DEFAULT                1.0f
+#define LP_MOTION_REGION_CROSSING_TIME_DEFAULT     1.0f
+
+/* PHYSICS_TIMESTEP = 1/45 s (survey F340.1): the velocity
+ * in an update is the AVERAGE velocity of the last physics
+ * timestep, not the final velocity, so the half-step
+ * correction in lp_motion_predict matters (spec §10 T2
+ * is the discriminator: a naive vel*dt + 0.5*accel*dt^2
+ * gives 2.5, not 2.488889). */
+#define LP_MOTION_PHYSICS_TIMESTEP                 (1.0f / 45.0f)
+
+/* LpMotionSettings — the five settings as a struct, with
+ * the shipped defaults above. This is the JSON payload's
+ * shape in C form (lp_motion_settings_json returns the
+ * flat JSON below); the core's setting keys keep the
+ * full viewer names. Field names are snake_case of the
+ * viewer setting names; `phase_out` abbreviates
+ * InterpolationPhaseOut (the JSON key is the shell's
+ * name — the core's setting key keeps the full viewer
+ * name; the mapping is this table, not a guess). */
+typedef struct LpMotionSettings {
+    int   velocity_interpolate;    /* 1 = ON (default) */
+    int   ping_interpolate;        /* 0 = OFF (default) */
+    float interpolation_time;      /* seconds, default 3.0 */
+    float phase_out;               /* seconds, default 1.0 */
+    float region_crossing_time;    /* seconds, default 1.0 */
+} LpMotionSettings;
+
+/*
+ * lp_motion_phase_is_full — phase-boundary predicate
+ * (spec §3 / §10 T11). Returns 1 when `t_seconds` is
+ * at or before the taper start (`phase_out`, default
+ * 1 s): extrapolation runs at full strength. Returns
+ * 0 otherwise. The boundary is inclusive: strength is
+ * 1.0 for t <= phase_out.
+ */
+int lp_motion_phase_is_full(float t_seconds, float phase_out);
+
+/*
+ * lp_motion_phase_is_tapering — phase-boundary predicate
+ * (spec §3 / §10 T11). Returns 1 when `t_seconds` is
+ * strictly between the taper start and the hard stop
+ * (`phase_out` < t < `interpolation_time`, defaults
+ * 1 s < t < 3 s): strength is strictly decreasing with
+ * t. Returns 0 otherwise. This predicate asserts the
+ * BAND only — it says NOTHING about the taper curve
+ * shape inside the band (O-U68-4); never read a curve
+ * out of it.
+ */
+int lp_motion_phase_is_tapering(float t_seconds,
+                                float interpolation_time,
+                                float phase_out);
+
+/*
+ * lp_motion_phase_is_stopped — phase-boundary predicate
+ * (spec §3 / §10 T11, T14). Returns 1 when `t_seconds`
+ * is at or past the hard stop (`interpolation_time`,
+ * default 3 s): strength is 0, no runaway, no drift.
+ * Returns 0 otherwise. The boundary is inclusive:
+ * strength is 0.0 for t >= interpolation_time.
+ */
+int lp_motion_phase_is_stopped(float t_seconds,
+                               float interpolation_time);
+
+/*
+ * lp_motion_predict — the pure forward-extrapolation
+ * formula (survey F340.1; spec §3 / §10 T1–T5, T10):
+ *   dt_eff = dt_seconds * time_dilation
+ *   out_pos = pos + (vel + 0.5*(dt_eff - 1/45)*accel)
+ *                   * dt_eff
+ *   out_vel = vel + accel * dt_eff
+ * `dt_seconds` is the real frame interval; the core
+ * scales it by region time dilation (K-U68-3 — the
+ * "viewer assumes dilation 1.0" forum lore is wrong;
+ * the code scales the extrapolation dt by region time
+ * dilation, `llviewerobject.cpp:2507-2509`). The
+ * half-step term is the discriminator (T2). NULL
+ * pointers are ignored (no output written for a NULL
+ * out pointer); the function never reads past the
+ * three components of each vector. Rotation is NOT
+ * predicted here — see lp_motion_omega_rotation for
+ * the angular half (T9/T16).
+ */
+void lp_motion_predict(const float pos[3], const float vel[3],
+                       const float accel[3], float dt_seconds,
+                       float time_dilation,
+                       float out_pos[3], float out_vel[3]);
+
+/*
+ * lp_motion_ping_delay — the pure ping-advance delay
+ * (survey F340.4; spec §10 T6–T8):
+ *   delay = 0.5 * time_dilation * (ping_seconds
+ *           + frame_seconds)
+ * `frame_seconds` is one frame interval (1/60 s at
+ * 60 fps). Dilation shrinks the advance even when the
+ * ping is longer (T7).
+ */
+float lp_motion_ping_delay(float ping_seconds,
+                           float time_dilation,
+                           float frame_seconds);
+
+/*
+ * lp_motion_ping_advance — the pure ping-advance
+ * distance (survey F340.4; spec §10 T6–T8):
+ *   advance = velocity * lp_motion_ping_delay(...)
+ * along the velocity vector, applied once to a freshly
+ * received position at apply time. Ping interpolation
+ * never moves a stationary object (T8: velocity 0 ->
+ * advance 0). Only meaningful when PingInterpolate is
+ * ON (default OFF).
+ */
+float lp_motion_ping_advance(float velocity,
+                             float ping_seconds,
+                             float time_dilation,
+                             float frame_seconds);
+
+/*
+ * lp_motion_omega_rotation — the pure angular advance
+ * (spec §10 T9/T16):
+ *   rotation = omega_rad_s * dt_seconds
+ * Rotation continues while translation stops — the
+ * official code deliberately does not kill angular
+ * velocity on phase-out (`llviewerobject.cpp:2598`
+ * comment, survey F340.9). An llTargetOmega spinner
+ * keeps rotating after its translation phase-out;
+ * disabling VelocityInterpolate stops it (T16).
+ * Attachments get angular velocity only (F340.9).
+ */
+float lp_motion_omega_rotation(float omega_rad_s,
+                               float dt_seconds);
+
+/*
+ * lp_motion_may_extrapolate — the scope-guard predicate
+ * (spec §3; survey F340.9 step 5). Returns 1 only when
+ * NONE of the guards trips; returns 0 (never
+ * extrapolate) when the object is selected, when it is
+ * static, or when the circuit is dead or blocked (the
+ * official phase-out gate, `llviewerobject.cpp:
+ * 2576-2591`). Arguments are 0/1 flags. This is the
+ * per-object gate — the time/region gates are
+ * lp_motion_phase_is_stopped and
+ * lp_motion_within_region_crossing.
+ */
+int lp_motion_may_extrapolate(int is_selected, int is_static,
+                              int circuit_dead_or_blocked);
+
+/*
+ * lp_motion_within_region_crossing — the region-crossing
+ * gate (spec §3 / §10 T15). Returns 1 while
+ * `seconds_since_crossing` is at or under
+ * `region_crossing_time` (default 1 s); returns 0
+ * after that — an object crossing regions extrapolates
+ * for at most RegionCrossingInterpolationTime, then
+ * stops, even if InterpolationTime would allow 3 s.
+ */
+int lp_motion_within_region_crossing(float seconds_since_crossing,
+                                     float region_crossing_time);
+
+/*
+ * lp_motion_settings_json — the canonical settings
+ * getter (spec §8; canonical getter signature per
+ * consolidation audit C6). Fills `out`
+ * (NUL-terminated JSON); returns 0 on success,
+ * non-zero when the buffer is too small or until the
+ * export lands. Payload:
+ *   { "velocity_interpolate": true,
+ *     "ping_interpolate": false,
+ *     "interpolation_time": 3.0, "phase_out": 1.0,
+ *     "region_crossing_time": 1.0 }
+ * Field names are snake_case of the viewer setting
+ * names; `phase_out` abbreviates InterpolationPhaseOut.
+ */
+int lp_motion_settings_json(char* out, size_t out_len);
+
+/*
+ * lp_motion_capabilities_json — the honesty mechanism
+ * (spec §8; audit C7: flat snake_case booleans).
+ * Fills `out` (NUL-terminated JSON); returns 0 on
+ * success, non-zero when the buffer is too small or
+ * until the export lands. Payload:
+ *   { "motion_interpolation": false }
+ * `false` in M2, `true` at the U-68 milestone with a
+ * live session. One key for the section (D-U68-5):
+ * the five settings live or die together, because the
+ * core's MotionState + tick land as one chunk.
+ */
+int lp_motion_capabilities_json(char* out, size_t out_len);
+
+/*
+ * lp_motion_set_velocity_interpolate — the toggle action
+ * (spec §8). Sets VelocityInterpolate (0/1). The toggle
+ * drives BOTH ends: it applies to the client-side static
+ * every frame AND sends a reliable
+ * VelocityInterpolateOn/Off message (AgentData: AgentID
+ * + SessionID) to the simulator — BUT the sim-side send
+ * is GATED on packet-capture verification (G-U68-5 /
+ * O-U68-5, D-U68-7): until that verification lands
+ * against the local OpenSim, this action drives the
+ * client-side static ONLY. The gate is part of the
+ * action's contract, not a footnote. Disabling the
+ * toggle also stops llTargetOmega wheels and spinners
+ * (the toggle's help line, verbatim: "Turning this off
+ * also stops llTargetOmega wheels and spinners.").
+ * Returns LP_OK on success, LP_NOT_LINKED when there
+ * is no session, LP_INVALID_ARGUMENT when enabled is
+ * neither 0 nor 1.
+ */
+LpStatus lp_motion_set_velocity_interpolate(int enabled);
+
+/*
+ * lp_motion_set_ping_interpolate — the toggle action
+ * (spec §8). Sets PingInterpolate (0/1). Takes effect
+ * at the next update-apply. OFF by default; the shell
+ * never enables it silently "for smoothness". Returns
+ * LP_OK on success, LP_NOT_LINKED when there is no
+ * session, LP_INVALID_ARGUMENT when enabled is neither
+ * 0 nor 1.
+ */
+LpStatus lp_motion_set_ping_interpolate(int enabled);
+
+/*
+ * lp_motion_set_interpolation_time — the NumberBox action
+ * (spec §8). Sets InterpolationTime (seconds >= 0).
+ * Returns LP_OK on success, LP_NOT_LINKED when there
+ * is no session, LP_INVALID_ARGUMENT on negative / NaN /
+ * infinite. The core enforces the intended mapping (§3)
+ * regardless of the values — a phase_out larger than
+ * interpolation_time does not resurrect the swap; the
+ * core clamps the taper start to min(phase_out,
+ * interpolation_time). The effective behaviour caps
+ * live in the core (spec §2): a user-entered value of
+ * 30 s still stops extrapolating at 3 s of silence,
+ * because the core's phase table, not the setting, is
+ * the authority on the stop. The shell never claims a
+ * large number buys longer extrapolation.
+ */
+LpStatus lp_motion_set_interpolation_time(float seconds);
+
+/*
+ * lp_motion_set_phase_out — the NumberBox action
+ * (spec §8). Sets InterpolationPhaseOut (seconds >= 0).
+ * Returns LP_OK on success, LP_NOT_LINKED when there
+ * is no session, LP_INVALID_ARGUMENT on negative / NaN /
+ * infinite. The taper start is clamped to
+ * min(phase_out, interpolation_time) by the core (see
+ * lp_motion_set_interpolation_time).
+ */
+LpStatus lp_motion_set_phase_out(float seconds);
+
+/*
+ * lp_motion_set_region_crossing_time — the NumberBox
+ * action (spec §8). Sets RegionCrossingInterpolationTime
+ * (seconds >= 0). Returns LP_OK on success,
+ * LP_NOT_LINKED when there is no session,
+ * LP_INVALID_ARGUMENT on negative / NaN / infinite.
+ */
+LpStatus lp_motion_set_region_crossing_time(float seconds);
+
+/*
+ * lp_motion_tick — the per-frame motion tick (spec §5,
+ * §8; D-U68-7). ONE call per rendered frame, from the
+ * Filament render loop. Takes NO `now` argument — the
+ * core owns the clock (`animationNow()`, currently
+ * private; the public-accessor follow-up is O-U68-3,
+ * NOT this cycle). The shell passing time across the
+ * ABI would invite drift between the shell's frame
+ * clock and the core's session clock. Returns LP_OK on
+ * success, LP_NOT_LINKED when there is no session
+ * (the spec names this return LP_NOT_CONNECTED; this
+ * header has no such enumerator — LP_NOT_LINKED is
+ * the header's no-session code and is what the tick
+ * returns here; the claim reconciles the name if it
+ * pins LP_NOT_CONNECTED as distinct — same note as
+ * the U-67 action). A paused tick loses nothing: the
+ * tick recomputes from MotionState each frame.
+ */
+LpStatus lp_motion_tick(void);
+
 #ifdef __cplusplus
 }
 #endif

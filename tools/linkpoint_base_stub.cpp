@@ -1760,4 +1760,138 @@ int lp_nearby_json(char* out, size_t out_len) {
     return 1; /* base_not_linked: no snapshot exists */
 }
 
+/* ---- U-68 movement prediction + remote interpolation ------------ */
+/* Stub: no base linked, no session exists. The PURE functions
+ * (phase predicates, predict, ping delay/advance, omega
+ * rotation, scope-guard predicates) are computed here for real
+ * — they are pure arithmetic with no session behind them, the
+ * same standing as lp_mesh_lod_select_detail /
+ * lp_light_fade_visibility / lp_texture_eviction_gpu_bytes.
+ * The SESSION calls (settings/capabilities getters, the five
+ * setters, the tick) fail honestly: the setters validate
+ * their arguments purely (LP_INVALID_ARGUMENT on bad input)
+ * and otherwise return LP_NOT_LINKED; the getters return 1
+ * (base_not_linked); the tick returns LP_NOT_LINKED. The
+ * taper curve is NOT computed anywhere here — the phase
+ * predicates assert the boundaries only (O-U68-4). */
+
+int lp_motion_phase_is_full(float t_seconds, float phase_out) {
+    return t_seconds <= phase_out ? 1 : 0;
+}
+
+int lp_motion_phase_is_tapering(float t_seconds,
+                                float interpolation_time,
+                                float phase_out) {
+    return (t_seconds > phase_out &&
+            t_seconds < interpolation_time) ? 1 : 0;
+}
+
+int lp_motion_phase_is_stopped(float t_seconds,
+                               float interpolation_time) {
+    return t_seconds >= interpolation_time ? 1 : 0;
+}
+
+void lp_motion_predict(const float pos[3], const float vel[3],
+                       const float accel[3], float dt_seconds,
+                       float time_dilation,
+                       float out_pos[3], float out_vel[3]) {
+    /* dt_eff = dt * dilation; the half-step term uses the
+     * physics timestep 1/45 s (LP_MOTION_PHYSICS_TIMESTEP).
+     * Computed in double, rounded to float on output, so
+     * the harness goldens (spec §10) hold to 1e-4. */
+    const double dt = (double)dt_seconds * (double)time_dilation;
+    const double half = 0.5 * (dt - 1.0 / 45.0);
+    for (int i = 0; i < 3; i++) {
+        const double p = pos != nullptr ? (double)pos[i] : 0.0;
+        const double v = vel != nullptr ? (double)vel[i] : 0.0;
+        const double a = accel != nullptr ? (double)accel[i] : 0.0;
+        if (out_pos != nullptr)
+            out_pos[i] = (float)(p + (v + half * a) * dt);
+        if (out_vel != nullptr)
+            out_vel[i] = (float)(v + a * dt);
+    }
+}
+
+float lp_motion_ping_delay(float ping_seconds,
+                           float time_dilation,
+                           float frame_seconds) {
+    return (float)(0.5 * (double)time_dilation *
+                   ((double)ping_seconds + (double)frame_seconds));
+}
+
+float lp_motion_ping_advance(float velocity,
+                             float ping_seconds,
+                             float time_dilation,
+                             float frame_seconds) {
+    return (float)((double)velocity *
+                   (double)lp_motion_ping_delay(ping_seconds,
+                                                time_dilation,
+                                                frame_seconds));
+}
+
+float lp_motion_omega_rotation(float omega_rad_s,
+                               float dt_seconds) {
+    return (float)((double)omega_rad_s * (double)dt_seconds);
+}
+
+int lp_motion_may_extrapolate(int is_selected, int is_static,
+                              int circuit_dead_or_blocked) {
+    if (is_selected || is_static || circuit_dead_or_blocked)
+        return 0;
+    return 1;
+}
+
+int lp_motion_within_region_crossing(float seconds_since_crossing,
+                                     float region_crossing_time) {
+    return seconds_since_crossing <= region_crossing_time ? 1 : 0;
+}
+
+int lp_motion_settings_json(char* out, size_t out_len) {
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked: no settings snapshot exists */
+}
+
+int lp_motion_capabilities_json(char* out, size_t out_len) {
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked: no capabilities snapshot exists */
+}
+
+LpStatus lp_motion_set_velocity_interpolate(int enabled) {
+    if (enabled != 0 && enabled != 1)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing to set; the
+                           * sim-side send is gated on packet-
+                           * capture verification (G-U68-5) */
+}
+
+LpStatus lp_motion_set_ping_interpolate(int enabled) {
+    if (enabled != 0 && enabled != 1)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing to set */
+}
+
+LpStatus lp_motion_set_interpolation_time(float seconds) {
+    if (!std::isfinite(seconds) || seconds < 0.0f)
+        return LP_INVALID_ARGUMENT; /* negative, NaN, infinite */
+    return LP_NOT_LINKED; /* no session: nothing to set */
+}
+
+LpStatus lp_motion_set_phase_out(float seconds) {
+    if (!std::isfinite(seconds) || seconds < 0.0f)
+        return LP_INVALID_ARGUMENT; /* negative, NaN, infinite */
+    return LP_NOT_LINKED; /* no session: nothing to set */
+}
+
+LpStatus lp_motion_set_region_crossing_time(float seconds) {
+    if (!std::isfinite(seconds) || seconds < 0.0f)
+        return LP_INVALID_ARGUMENT; /* negative, NaN, infinite */
+    return LP_NOT_LINKED; /* no session: nothing to set */
+}
+
+LpStatus lp_motion_tick(void) {
+    return LP_NOT_LINKED; /* no session: no frame to tick */
+}
+
 } // extern "C"
