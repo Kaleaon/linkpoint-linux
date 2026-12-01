@@ -5802,6 +5802,650 @@ LpStatus lp_language_update_agent_language(void);
  */
 LpStatus lp_language_purge_flag(int* out);
 
+/* ================================================================== *
+ * U-65 OMNIFILTER + CMDLINE (design §14 U-65; CORE LANDED in
+ * linkpoint-base remote main 679aebeb, local base-seed aeda00d,
+ * tree d71b5b92; suite 1306 -> 1362, +56 @Test; LIVE-LEG-OK vs
+ * the local OpenSim — read-only reference, HEAD 2b73cdf here;
+ * the U-66 claim d865c2c2 is in flight there, base-seed NOT
+ * touched this cycle). TARGET CONTRACT — same standing as
+ * every section above: the base exports no C ABI yet, so this
+ * is a documented target contract the base-side export must
+ * satisfy; it is NOT a live link. The C-ABI claim itself is
+ * NOT landed by this header — the claim is pre-staged in
+ * ~/workspace/goals/linkpoint-viewer-for-windows-continual-development/
+ * hidden_files/u65-cabi-claim-prestage.md (Windows loop
+ * session 189); the WinUI 3 shell spec is
+ * u65-omnifilter-spec.md §§0-12 (session 176, §9 amended
+ * session 189). Specified in docs/U65-OMNIFILTER-PARAMETERS.md;
+ * harness in tools/omnifilter_harness.cpp.
+ *
+ * PLACEMENT: this section sits after the U-63 C-ABI block
+ * (lp_language_*), per the pre-stage §1 standing order
+ * (… U-63 C-ABI -> U-65 C-ABI -> U-68 C-ABI -> streaming
+ * C-ABI -> U-68 base -> B0-B8). The "before U-68 C-ABI" is
+ * CLAIM standing order, not this file's physical order —
+ * the U-68 motion section sits earlier in this header
+ * (~line 5100); no section is moved to satisfy it.
+ *
+ * What U-65 is. Firestorm 7.2.5's client-side message rules
+ * (Omnifilter — match incoming text, replace / drop /
+ * auto-reply to script dialogs) and the chat bar as a
+ * command line (CmdLine), reimplemented as a core model +
+ * matcher, never a port. One rule = one "needle" in a
+ * named rule set; first ENABLED rule in user order wins,
+ * one match per message. The core owns the format, the
+ * shell owns the file (D65.1, the U-63/U-64 precedent).
+ *
+ * The matcher (core/filter/MessageRule.kt, read live this
+ * cycle): a needle matches sender (exact / substring /
+ * regex — sender regex is a FULL match), content (same
+ * three — content regex is a PARTIAL/search match; the
+ * asymmetry is in Firestorm's code and is kept
+ * deliberately), region (exact), owner UUID (exact), and
+ * one of 13 source types. Empty content matches anything;
+ * empty sender matches any sender; empty type set = ANY
+ * type. Case-insensitive matching lowercases both sides
+ * for Exact/Substring; for Regex it uses the icase flag
+ * on the ORIGINALS. An invalid regex never matches.
+ * New-rule defaults = Firestorm's newNeedle (enabled
+ * false in the core struct — the editor creates rules
+ * enabled; case-insensitive substring on both fields).
+ * Dialog haystacks carry one "\nbutton_name=<label>"
+ * line per button; offer haystacks parse the region out
+ * of the SLURL (SL) or "located at <region> <" (OpenSim).
+ * ScriptError is dropped (D65.2): the landed
+ * MessageSourceType has 13 entries; ordinal 7 has NO
+ * enum entry and "error" is NOT a valid source string.
+ *
+ * Actions, by hook (the landed three reply fields — there
+ * is NO single `action` field, D-U65-C6): on chat/IM paths
+ * only chatReplace acts — empty means DROP, non-empty
+ * rewrites as "Omnifilter Replacement: [REPLACEMENT]";
+ * on notification paths (dialogs/offers) only
+ * buttonReply / textBoxReply act — chatReplace is ignored
+ * there. A present textBoxReply (even "") submits a
+ * textbox reply (blank submits blank, carried as boolean
+ * true); absent means no textbox reply. A button label
+ * that matches no button answers nothing and the offer
+ * surfaces normally (D65.7). Reply delay 0..3 s in
+ * 0.1 s steps; a delayed reply re-checks the offer is
+ * still pending before sending.
+ *
+ * The hooks (core/ViewerSession.kt, pins re-read live this
+ * cycle at base-seed HEAD 2b73cdf — line numbers WILL have
+ * moved since aeda00d): filterInboundChat :5335 (replace-
+ * or-drop, D65.3 — the caller must not deliver, note, or
+ * history a dropped line); logFilter :5306 (200-row cap,
+ * takeLast(200)); maybeAutoAnswerOffer / ScriptDialog /
+ * LoadUrl / GroupNotice :~5380-5440; group notices are
+ * attachment-only (D65.6 — the notice itself always lands
+ * in the store); ScriptPermissions are NEVER auto-answered
+ * (D65.5); TP Request dialog 26 has NO v1 hook (D65.4 —
+ * a tp_request-only rule can never fire yet, though the
+ * source string stays valid); the RLVa gate is
+ * check("omnifilter-reply") beside the match (:5311-5320,
+ * D65.8 — vacuous until U-42/W12d lands); mute first,
+ * filter second (a muted line never fires a rule and never
+ * appears in the log). sendChatLine :5547 is the CmdLine
+ * interceptor (D65.15 — channel != 0 bypasses CmdLine
+ * entirely; a consumed line reports via the local system()
+ * line, D65.13; a malformed command is consumed with a
+ * usage report, never sent as chat); runChatCommand :5574
+ * dispatches the 20 v1 words. Ships OFF Omnifilter / ON
+ * CmdLine. Deferred (D65.14): take/package family, /media,
+ * /music, rezplat, /zoffset*, trkpos.
+ *
+ * The 20 v1 words (core/cmdline/CmdLine.kt, exact /
+ * case-sensitive match — commandForWord is string equality):
+ * gtp / gth / flr / tph / mapto / dd / key2name / offertp /
+ * calc / cpcampos / pstcampos / rolld / bw / cao / clrchat /
+ * tp2cam / tp2 / /touch / /siton / /standup. tp2 is live
+ * in-core (findNearbyByPartialName + teleportHere) — the shell
+ * never calls it directly (D-U65-C4). rolld defaults 1d6,
+ * dice 1..100, faces 2..1000. calc is the small core
+ * evaluator (numbers, + - * /, parens, unary minus; NO
+ * functions, variables or % — that limit is recorded).
+ * Camera spec is "pos|focus|roll" (roll recorded, never
+ * applied — U-61 has no roll). dd clamps 16..1024 m
+ * (AgentUpdate, D65.10); bw clamps 50..3000 KBPS
+ * (AgentThrottle, D65.11). CmdLineSettings line format is
+ * "# linkpoint-cmdline v1" + "enabled=" + one
+ * "word.<COMMAND_NAME>=<word>" per command; an empty word
+ * disables that command.
+ *
+ * The store (core/filter/OmnifilterSettings.kt): LLSD v4
+ * text, header "linkpoint-omnifilter", version 1;
+ * "Default" always exists, cannot be removed; tolerant
+ * parse fails safe to OFF. The notecard
+ * (core/filter/OmnifilterNotecard.kt): header
+ * "omnifilter_rule_set", version 4 (v1-v3 parse; v4 adds
+ * reply_delay); owner always read (D65.12 — Firestorm's
+ * has("enabled") import quirk is NOT reproduced);
+ * duplicate names rejected by the session's import verb.
+ * The shell NEVER writes LLSD itself — one implementation,
+ * the core's (D-U65-C8).
+ *
+ * COUNTED SURFACE — 8 names, 0 events (pre-stage §5).
+ * 5 getters (lp_omnifilter_json, lp_omnifilter_log_json,
+ * lp_omnifilter_capabilities_json, lp_omnifilter_settings_text,
+ * lp_cmdline_json) + 3 actions (lp_omnifilter_set_rules,
+ * lp_omnifilter_load_text, lp_cmdline_set_enabled).
+ * Signatures are adapted to this header's session-global
+ * convention — NO session handle, like lp_streaming_json /
+ * lp_lod_json (the pre-stage's (session, out, capacity,
+ * required) is the Windows claim's canonical form; the
+ * same surface with the handle explicit). Getters return
+ * int: 0 on success, non-zero when the buffer is too small
+ * or until the export lands (the stub returns 1). Actions
+ * return LpStatus. Pure helpers carry NO freeze count.
+ * Freeze delta 152 -> 160 standalone / 166 -> 174 standing
+ * order (B8.12 4-action form; 164 -> 172 if 2-action),
+ * PROPOSED-ONLY — the claim itself is not landed (D-U65-C1:
+ * the scan's RIDES verdict is OVERTURNED — the engine is
+ * core-side and the C++ shell needs the boundary; home
+ * STANDALONE).
+ *
+ * Capabilities (lp_omnifilter_capabilities_json, 11 flat
+ * snake_case booleans, audit C7): rules_edit, rule_sets,
+ * import_export, filter_log, auto_reply, cmdline,
+ * cmdline_teleport, cmdline_camera, cmdline_bandwidth,
+ * cmdline_ao, cmdline_take_package. Flip table (B5 owns
+ * it; the claim runs the per-key flip proof, B8.12
+ * precedent): rules_edit / rule_sets / filter_log /
+ * auto_reply / cmdline flip when this claim lands;
+ * cmdline_teleport waits on W6a teleportToCoords;
+ * cmdline_camera waits on the U-61 shell surface (the
+ * core arms are live); cmdline_bandwidth waits on W12a;
+ * cmdline_ao waits on U-52; cmdline_take_package waits
+ * on the Group B take/package family; import_export stays
+ * FALSE in this claim (D-U65-C10 — import/export is a
+ * follow-up claim; export rides lp_omnifilter_json, the
+ * whole document already contains all sets).
+ *
+ * DELIBERATELY NOT DECLARED (this section): no
+ * lp_teleport_to_person (D-U65-C4 — tp2 live in-core);
+ * no import/export symbol (D-U65-C10); no word setter
+ * (lp_cmdline_set_word is a follow-up, O-U65-C6 — the
+ * rename UI rides it); no Lua symbol (U-59, core binding);
+ * no per-word action symbol (words execute inside
+ * sendChatLine — the shell never calls them); no mute
+ * symbol (the mute hook precedes the filter hook);
+ * no RLVa symbol (the gate is core-side, beside the
+ * match); no notecard-asset symbol (the inventory write
+ * is shell-side via AIS3; parse/serialize live in the
+ * core); no gesture symbol (U-60 is playback, not
+ * expansion); no event kind (0 events — the log is
+ * polled on a 1 s timer while the floater is open; chat
+ * effects ride the existing LP_EVENT_CHAT, kind 1).
+ * Refusals narrowed (D-U65-C12): LP_INVALID_ARGUMENT only
+ * on bad owner UUID / unknown source-type or match-kind
+ * string / malformed JSON — "actionless" and "no source
+ * type" are editor-side UX guards only, never C-ABI
+ * refusals (the landed model has no actionless state and
+ * empty types means any type).
+ *
+ * OPEN (pre-stage §6.2, carried): O-U65-C1 corrupt-vs-empty
+ * for lp_omnifilter_load_text (parseStrict: header+version
+ * only, or shell compares against the canonical empty
+ * document); O-U65-C2 tp_request hook (D65.4); O-U65-C3
+ * `error` source (never wired); O-U65-C4 import claim
+ * shape; O-U65-C5 per-machine vs per-account file (spec
+ * O-U65-6 — Linux stores per-machine under
+ * ~/.config/linkpoint/ until Joe/design settles it,
+ * D-U65-L1); O-U65-C9 cmdline_camera flip timing;
+ * O-U65-C10 cmdline_teleport flip gated on W6a.
+ */
+
+/* U-65 constants (verbatim core values — pinned strings the
+ * Qt shell renders, not core strings). */
+#define LP_OMNIFILTER_HEADER "linkpoint-omnifilter"
+#define LP_OMNIFILTER_VERSION 1
+#define LP_OMNIFILTER_DEFAULT_SET_NAME "Default"
+#define LP_OMNIFILTER_LOG_MAX_ROWS 200
+#define LP_OMNIFILTER_REPLY_DELAY_MAX_S 3.0
+#define LP_OMNIFILTER_NOTECARD_HEADER "omnifilter_rule_set"
+#define LP_OMNIFILTER_NOTECARD_VERSION 4
+#define LP_OMNIFILTER_NOTECARD_FILTER "[Omnifilter]"
+#define LP_CMDLINE_SETTINGS_HEADER "# linkpoint-cmdline v1"
+#define LP_CMDLINE_COMMAND_COUNT 20
+#define LP_CMDLINE_DICE_DEFAULT 1
+#define LP_CMDLINE_DICE_FACES_DEFAULT 6
+#define LP_CMDLINE_DICE_MIN 1
+#define LP_CMDLINE_DICE_MAX 100
+#define LP_CMDLINE_DICE_FACES_MIN 2
+#define LP_CMDLINE_DICE_FACES_MAX 1000
+#define LP_CMDLINE_BANDWIDTH_MIN_KBPS 50
+#define LP_CMDLINE_BANDWIDTH_MAX_KBPS 3000
+#define LP_CMDLINE_DRAW_DISTANCE_MIN_M 16.0f
+#define LP_CMDLINE_DRAW_DISTANCE_MAX_M 1024.0f
+
+/* LpFieldMatchKind — the three field match kinds
+ * (FieldMatchKind, Firestorm eMatchType ordinals:
+ * Exact = 0, Substring = 1, Regex = 2). */
+typedef enum LpFieldMatchKind {
+    LP_MATCH_EXACT = 0,
+    LP_MATCH_SUBSTRING = 1,
+    LP_MATCH_REGEX = 2
+} LpFieldMatchKind;
+
+/* LpOmnifilterSourceType — the 13 source types
+ * (MessageSourceType, Firestorm eType ordinals).
+ * Ordinal 7 (ScriptError) is DROPPED (D65.2) — there is
+ * no enum entry for it and "error" is not a valid source
+ * string; debug chat arrives as LOCAL_CHAT / OBJECT_CHAT
+ * by source type. */
+typedef enum LpOmnifilterSourceType {
+    LP_SOURCE_LOCAL_CHAT = 0,
+    LP_SOURCE_GROUP_CHAT = 1,
+    LP_SOURCE_NOTICE = 2,
+    LP_SOURCE_INVITE = 3,
+    LP_SOURCE_INSTANT_MESSAGE = 4,
+    LP_SOURCE_OBJECT_CHAT = 5,
+    LP_SOURCE_OBJECT_IM = 6,
+    LP_SOURCE_DIALOG = 8,
+    LP_SOURCE_FRIENDSHIP = 9,
+    LP_SOURCE_OFFER = 10,
+    LP_SOURCE_TP_LURE = 11,
+    LP_SOURCE_TP_REQUEST = 12,
+    LP_SOURCE_LOAD_URL = 13
+} LpOmnifilterSourceType;
+
+/* LpCmdLineCommand — the 20 v1 commands, in dispatch order
+ * (first word-match wins on a word collision; CmdLine.Command
+ * enum order). The index IS the command id returned by
+ * lp_cmdline_command_for_word. */
+typedef enum LpCmdLineCommand {
+    LP_CMDLINE_TELEPORT_POSITION = 0,  /* gtp */
+    LP_CMDLINE_TELEPORT_HEIGHT = 1,    /* gth */
+    LP_CMDLINE_TELEPORT_GROUND = 2,    /* flr */
+    LP_CMDLINE_TELEPORT_HOME = 3,      /* tph */
+    LP_CMDLINE_TELEPORT_REGION = 4,    /* mapto */
+    LP_CMDLINE_DRAW_DISTANCE = 5,      /* dd */
+    LP_CMDLINE_UUID_TO_NAME = 6,       /* key2name */
+    LP_CMDLINE_OFFER_TELEPORT = 7,     /* offertp */
+    LP_CMDLINE_CALC = 8,               /* calc */
+    LP_CMDLINE_CAMERA_COPY = 9,        /* cpcampos */
+    LP_CMDLINE_CAMERA_PASTE = 10,      /* pstcampos */
+    LP_CMDLINE_DICE = 11,              /* rolld */
+    LP_CMDLINE_BANDWIDTH = 12,         /* bw */
+    LP_CMDLINE_ANIMATION_OVERRIDE = 13, /* cao */
+    LP_CMDLINE_CLEAR_CHAT = 14,        /* clrchat */
+    LP_CMDLINE_TELEPORT_TO_CAMERA = 15, /* tp2cam */
+    LP_CMDLINE_TELEPORT_TO_PERSON = 16, /* tp2 */
+    LP_CMDLINE_TOUCH = 17,             /* /touch */
+    LP_CMDLINE_SIT_ON = 18,            /* /siton */
+    LP_CMDLINE_STAND_UP = 19           /* /standup */
+} LpCmdLineCommand;
+
+/* LpOmnifilterRule — one needle, the C carrier for a
+ * MessageRule. Fixed capacities: the claim pins truncation
+ * vs rejection for overlong fields (the stub truncates on
+ * copy; the real export's rule is the claim's). `types`
+ * is a bitmask, bit i = the i-th type in declaration order
+ * (LOCAL_CHAT bit 0 … LOAD_URL bit 12); 0 = ANY type.
+ * `has_text_box_reply` is 1 when the rule carries a textbox
+ * reply AT ALL — even "" (blank submits blank, carried as
+ * boolean true); 0 means no textbox reply. `reply_delay_ms`
+ * is 0..3000 (Firestorm's 0-3 s in 0.1 s steps). */
+typedef struct LpOmnifilterRule {
+    char name[64];
+    int enabled;
+    char sender[128];
+    int sender_match;           /* LpFieldMatchKind */
+    int sender_case_insensitive;
+    char content[256];
+    int content_match;          /* LpFieldMatchKind */
+    int content_case_insensitive;
+    char region[64];
+    char owner_id[37];          /* UUID text, "" = any owner */
+    uint32_t types;             /* bitmask, 0 = any type */
+    char chat_replace[256];     /* "" = DROP on chat/IM paths */
+    char button_reply[64];      /* label to click, "" = none */
+    char text_box_reply[256];
+    int has_text_box_reply;
+    int reply_delay_ms;         /* 0..3000 */
+} LpOmnifilterRule;
+
+/*
+ * lp_omnifilter_source_from_ordinal — Firestorm eType ordinal
+ * -> LpOmnifilterSourceType value, or -1 for 7 (ScriptError,
+ * dropped, D65.2) and any unknown ordinal. Pure: no base
+ * state is touched. The stub computes it for real.
+ */
+int lp_omnifilter_source_from_ordinal(int ordinal);
+
+/*
+ * lp_omnifilter_match_kind_from_ordinal — Firestorm eMatchType
+ * ordinal -> LpFieldMatchKind value (0..2), or -1 for any
+ * unknown ordinal. Pure: no base state is touched.
+ */
+int lp_omnifilter_match_kind_from_ordinal(int ordinal);
+
+/*
+ * lp_omnifilter_match_strings — the SENDER-side match
+ * (MessageRuleEngine.matchStrings): regex is a FULL match.
+ * Case-insensitive lowercases both sides for Exact/Substring;
+ * for Regex it applies the icase flag to the ORIGINALS
+ * (Firestorm builds the regex from the original needle and
+ * matches the original haystack). An invalid regex never
+ * matches (returns 0, never throws). Returns 1 on match,
+ * 0 otherwise; NULL needle/haystack is treated as "".
+ * Pure: no base state is touched. The stub computes it for
+ * real (std::regex ECMAScript — the core uses Kotlin Regex;
+ * vectors use only constructs valid in both; the dialect
+ * difference is recorded, not hidden).
+ */
+int lp_omnifilter_match_strings(const char* needle,
+                                const char* haystack,
+                                int kind,
+                                int case_insensitive);
+
+/*
+ * lp_omnifilter_search_strings — the CONTENT-side match
+ * (MessageRuleEngine.searchStrings): regex is a PARTIAL /
+ * search match. Same case and invalid-regex rules as
+ * lp_omnifilter_match_strings. Returns 1 on match,
+ * 0 otherwise; NULL needle/haystack is treated as "".
+ * Pure: no base state is touched.
+ */
+int lp_omnifilter_search_strings(const char* needle,
+                                 const char* haystack,
+                                 int kind,
+                                 int case_insensitive);
+
+/*
+ * lp_omnifilter_rule_matches — the whole-needle match
+ * (MessageRuleEngine.matches), in the core's check order:
+ * disabled rules never match; a non-empty sender must pass
+ * (FULL regex); a set owner must equal exactly (a rule with
+ * an owner set never matches a haystack whose owner is
+ * unknown — NULL / "" owner_id); a non-empty region must
+ * equal exactly (case-sensitive; a rule with a region set
+ * never matches an unknown region — NULL / "" region); a
+ * non-empty type set must contain the haystack's type
+ * (empty set = ANY); a non-empty content must pass
+ * (PARTIAL regex). Empty sender/content match anything.
+ * `source_type` is an LpOmnifilterSourceType value.
+ * Returns 1 on match, 0 otherwise; a NULL rule returns 0.
+ * Pure: no base state is touched. First-enabled-rule-wins
+ * is the CALLER's loop over rules in user order — the
+ * matcher itself is one rule at a time, like the core's.
+ */
+int lp_omnifilter_rule_matches(const LpOmnifilterRule* rule,
+                               const char* sender,
+                               const char* content,
+                               const char* region,
+                               const char* owner_id,
+                               int source_type);
+
+/*
+ * lp_omnifilter_reply_delay_ms — the delay clamp
+ * (MessageRule.replyDelaySeconds / rulesFromLlsd): seconds
+ * clamped to 0..3, converted to milliseconds (0..3000).
+ * 3.0 is accepted, 3.1 clamps to 3000. Pure: no base state
+ * is touched.
+ */
+int lp_omnifilter_reply_delay_ms(double seconds);
+
+/*
+ * lp_omnifilter_dialog_content — the dialog haystack builder
+ * (MessageHaystack.forDialog): the dialog message plus one
+ * "\nbutton_name=<label>" line per button, so a rule can
+ * match on a button label. Writes the NUL-terminated
+ * content into `out`; returns 1 on success, 0 when `out`
+ * is NULL, `out_len` is 0, or the content does not fit
+ * (the caller sizes the buffer; nothing is truncated
+ * silently — a truncated haystack would match the wrong
+ * rules). A NULL message is treated as ""; a NULL buttons
+ * array with button_count 0 is the no-button (textbox)
+ * shape. Pure: no base state is touched.
+ */
+int lp_omnifilter_dialog_content(const char* message,
+                                 const char* const* buttons,
+                                 int button_count,
+                                 char* out, size_t out_len);
+
+/*
+ * lp_omnifilter_parse_offer_region — the offer-region parse
+ * (MessageHaystack.parseOfferRegion): SL grids carry a URL —
+ * split on "/", dropping empty tokens; 7 tokens, region is
+ * token -4, %XX-unescaped (a wrong token count yields
+ * "UnknownRegion", exactly as Firestorm sets it); OpenSim
+ * carries "located at <region> <x, y, z>" — the region is
+ * the text between "located at " and the following " <".
+ * Returns 1 and fills `out` with the region (or
+ * "UnknownRegion") when a region is determined; returns 0
+ * and leaves `out` untouched when no region can be
+ * determined (empty description, or neither shape — the
+ * core returns null there, no region gate). Returns 0 on a
+ * NULL description / out / out_len 0, or when the region
+ * does not fit. Pure: no base state is touched.
+ */
+int lp_omnifilter_parse_offer_region(const char* description,
+                                     char* out, size_t out_len);
+
+/*
+ * lp_cmdline_first_word — the first word of a trimmed line
+ * (CmdLine.firstWord): "" for a blank line. Writes the word
+ * into `out`; returns 1 when a word was found, 0 for a blank
+ * line (out is set to "") or a NULL line / out / out_len 0.
+ * Pure: no base state is touched.
+ */
+int lp_cmdline_first_word(const char* line, char* out, size_t out_len);
+
+/*
+ * lp_cmdline_args_after — everything after the first word,
+ * trimmed (CmdLine.argsAfter). Writes the args into `out`;
+ * returns 1 on success, 0 on a NULL line / out / out_len 0.
+ * Pure: no base state is touched.
+ */
+int lp_cmdline_args_after(const char* line, char* out, size_t out_len);
+
+/*
+ * lp_cmdline_command_for_word — the word -> command lookup
+ * (CmdLineSettings.commandForWord): EXACT, case-sensitive
+ * string equality against the 20 shipped default words
+ * ("GTP" is NOT "gtp"). Returns the LpCmdLineCommand index
+ * (0..19), or -1 when no command uses that word (the line
+ * is ordinary chat — D-U65-4, the composer never blocks an
+ * unknown word). A NULL / empty word returns -1. Pure: no
+ * base state is touched. NOTE: this is the DEFAULT-word
+ * table — a renamed word (follow-up, O-U65-C6) is resolved
+ * by the core's settings, not here.
+ */
+int lp_cmdline_command_for_word(const char* word);
+
+/*
+ * lp_cmdline_default_word — the shipped default word for a
+ * command (CmdLine.Command.defaultWord, Firestorm 7.2.5's
+ * settings.xml values). Returns the word, or NULL for an
+ * out-of-range command index. Pure: no base state is touched.
+ */
+const char* lp_cmdline_default_word(int command);
+
+/*
+ * lp_cmdline_parse_position — parses "x y [z]" (CmdLine.
+ * parsePosition, the `gtp` argument shape): 2 or 3 numeric
+ * parts; with 2 parts z is unset (the core keeps the current
+ * z — `has_z` is 0). Returns 1 on success (fills xyz and
+ * *has_z), 0 on a wrong part count, a non-numeric part, or
+ * a NULL args / xyz / has_z. Pure: no base state is touched.
+ */
+int lp_cmdline_parse_position(const char* args, float xyz[3],
+                              int* has_z);
+
+/*
+ * lp_cmdline_parse_dice — parses "[dice] [faces]"
+ * (CmdLine.parseDice): defaults 1d6 when args are empty;
+ * dice 1..100, faces 2..1000. Returns 1 on success (fills
+ * *dice_out / *faces_out), 0 on more than 2 parts, a
+ * non-numeric part, an out-of-range value, or a NULL args /
+ * dice_out / faces_out. Pure: no base state is touched.
+ */
+int lp_cmdline_parse_dice(const char* args, int* dice_out,
+                          int* faces_out);
+
+/*
+ * lp_cmdline_evaluate_calc — evaluates an arithmetic
+ * expression (CmdLine.evaluateCalc): numbers, + - * /,
+ * parentheses, unary minus. Sets *ok to 1 and returns the
+ * value on success; sets *ok to 0 and returns 0 on any
+ * error (bad syntax, division by zero, empty, trailing
+ * junk). Functions, variables and % are NOT supported —
+ * that limit is the core's, recorded here. Returns 0 and
+ * sets *ok to 0 on a NULL expression / ok. Pure: no base
+ * state is touched.
+ */
+double lp_cmdline_evaluate_calc(const char* expression, int* ok);
+
+/*
+ * lp_cmdline_parse_camera_spec — parses a camera copy/paste
+ * spec "x,y,z|x,y,z|roll" (CmdLine.parseCameraSpec,
+ * Firestorm's "pos|focus|roll"). Returns 1 on success
+ * (fills pos / focus / roll), 0 on a wrong part count, a
+ * non-numeric component, or a NULL spec / pos / focus /
+ * roll. Roll is recorded, never applied (U-61 has no roll).
+ * Pure: no base state is touched.
+ */
+int lp_cmdline_parse_camera_spec(const char* spec,
+                                 float pos[3], float focus[3],
+                                 float* roll);
+
+/*
+ * lp_cmdline_format_camera_spec — formats a camera spec
+ * (CmdLine.formatCameraSpec): "x,y,z|x,y,z|roll", integral
+ * floats printed without a fraction ("128" not "128.0").
+ * Writes the NUL-terminated spec into `out`; returns 1 on
+ * success, 0 on a NULL pos / focus / out, out_len 0, or
+ * when the spec does not fit. Pure: no base state is touched.
+ */
+int lp_cmdline_format_camera_spec(const float pos[3],
+                                  const float focus[3],
+                                  float roll,
+                                  char* out, size_t out_len);
+
+/*
+ * lp_omnifilter_json — the live document (pre-stage §5.1):
+ * {"enabled": bool, "selected_set": "<name>", "sets":
+ * [{"name": "<name>", "rules": [<rule>]}]}, one rule object
+ * per rule in user order:
+ * {"name": ..., "enabled": bool, "sender": {"text": ...,
+ * "match": "exact"|"substring"|"regex", "case_sensitive": bool},
+ * "content": {...}, "region": "<exact or \"\">",
+ * "owner_id": "<uuid or \"\">", "sources": ["local_chat", ...],
+ * "chat_replace": "...", "button_reply": "...",
+ * "text_box_reply": "...", "delay": 0.0}.
+ * Rules carry no `order` key — array order is user order;
+ * the claim assigns order = array index (the core sorts by
+ * order). A present `text_box_reply` (even "") submits a
+ * textbox reply; absent means no textbox reply. `delay` is
+ * seconds, 0..3. Source strings are the 13 names in
+ * snake_case (local_chat, group_chat, notice, invite, im,
+ * obj_chat, object_im, dialog, friendship, offer, tp_lure,
+ * tp_request, load_url). Fills `out` (NUL-terminated JSON);
+ * returns 0 on success, non-zero when the buffer is too
+ * small or until the export lands (the stub returns 1).
+ */
+int lp_omnifilter_json(char* out, size_t out_len);
+
+/*
+ * lp_omnifilter_log_json — the filter log (pre-stage §5.1,
+ * spec §4): {"entries": [{"time": "HH:mm:ss", "rule": ...,
+ * "type": ..., "action": "...", "detail": ...}]} (200 rows
+ * max, newest last). `action` is the core's sentence
+ * verbatim ("Dropped GROUP_CHAT from X", "Replaced ...",
+ * "Reply blocked by enforcement: ...", "No button 'x' on
+ * dialog from ...; dialog shown", "Suppressed LoadURL offer
+ * from ..."); `type` and `detail` are added by the claim
+ * (D-U65-C7 — the landed FilterLogEntry is only
+ * (timestampMs, ruleName, action); the claim extends it).
+ * `detail` never carries the full message body (spec §4).
+ * Polled on a 1 s timer while the floater is open; never
+ * pushed, no event kind. Fills `out` (NUL-terminated JSON);
+ * returns 0 on success, non-zero when the buffer is too
+ * small or until the export lands (the stub returns 1).
+ */
+int lp_omnifilter_log_json(char* out, size_t out_len);
+
+/*
+ * lp_omnifilter_capabilities_json — the 11 flat snake_case
+ * booleans (pre-stage §5.3, audit C7): {"rules_edit": bool,
+ * "rule_sets": bool, "import_export": bool, "filter_log": bool,
+ * "auto_reply": bool, "cmdline": bool, "cmdline_teleport": bool,
+ * "cmdline_camera": bool, "cmdline_bandwidth": bool,
+ * "cmdline_ao": bool, "cmdline_take_package": bool}. A key is
+ * true only when the capability is live in the running build,
+ * never when it is specced (the Session 172 milestone-true
+ * rule). `import_export` stays false in this claim
+ * (D-U65-C10). Fills `out` (NUL-terminated JSON); returns 0
+ * on success, non-zero when the buffer is too small or until
+ * the export lands (the stub returns 1).
+ */
+int lp_omnifilter_capabilities_json(char* out, size_t out_len);
+
+/*
+ * lp_omnifilter_settings_text — the LLSD v4 text
+ * (ViewerSession.omnifilterSettingsText() verbatim) for the
+ * shell's ~/.config/linkpoint/omnifilter.xml write
+ * (D-U65-C8). The shell never writes LLSD itself — one
+ * implementation, the core's. Fills `out` (NUL-terminated);
+ * returns 0 on success, non-zero when the buffer is too
+ * small or until the export lands (the stub returns 1).
+ */
+int lp_omnifilter_settings_text(char* out, size_t out_len);
+
+/*
+ * lp_cmdline_json — {"enabled": bool, "words":
+ * {"<COMMAND_NAME>": "<word>", ...}} (20 entries at the
+ * shipped defaults; pre-stage §5.1). Read-only in M2 — no
+ * word setter in this claim; the rename UI is a follow-up
+ * (O-U65-C6). Fills `out` (NUL-terminated JSON); returns 0
+ * on success, non-zero when the buffer is too small or until
+ * the export lands (the stub returns 1).
+ */
+int lp_cmdline_json(char* out, size_t out_len);
+
+/*
+ * lp_omnifilter_set_rules — whole-document replace
+ * (pre-stage §3 step 6): applies the lp_omnifilter_json
+ * document (enabled flag + sets + selected set) to the
+ * core's matcher. The core replaces its rule set wholesale;
+ * the shell never sends deltas. Returns LP_OK;
+ * LP_INVALID_ARGUMENT only on bad owner UUID / unknown
+ * source-type or match-kind string / malformed JSON
+ * (D-U65-C12); `delay` outside 0..3 is clamped (LLSD
+ * precedent); LP_NOT_LINKED with no session (the stub's
+ * answer for a well-formed document). The push rides the
+ * file's 5 s dirty timer — one push per dirty window,
+ * never per keystroke.
+ */
+LpStatus lp_omnifilter_set_rules(const char* json);
+
+/*
+ * lp_omnifilter_load_text — strict LLSD v4 parse
+ * (pre-stage §3 step 6, parseStrict): loads the settings
+ * text into the live document. Invalid text returns
+ * LP_INVALID_ARGUMENT and the live document is untouched —
+ * the shell shows the §8 "could not be read" line and
+ * leaves the file on disk, never deleted, never silently
+ * repaired. A NULL text returns LP_INVALID_ARGUMENT; a
+ * valid text with no session returns LP_NOT_LINKED (the
+ * stub's answer). Whether a legitimately empty document
+ * parses to DEFAULT is the claim's pin (O-U65-C1).
+ */
+LpStatus lp_omnifilter_load_text(const char* text);
+
+/*
+ * lp_cmdline_set_enabled — the FSCmdLine master toggle only
+ * (D-U65-C9). OFF means the composer skips the CmdLine step
+ * entirely; the /lua check still runs (U-59 is independent).
+ * Returns LP_OK on success, LP_NOT_LINKED with no session
+ * (the stub's answer for 0/1), LP_INVALID_ARGUMENT for an
+ * `enabled` outside 0/1.
+ */
+LpStatus lp_cmdline_set_enabled(int enabled);
+
 /* ---- U-63 LANGUAGE section (Settings · LANGUAGE, the
  * WinUI 3 section spec mirrored to Linux parameters) ----
  *

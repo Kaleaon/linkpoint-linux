@@ -14,11 +14,14 @@
  */
 #include "linkpoint_base.h"
 
-#include <cctype>
+#include <cerrno>
+#include <climits>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -2770,6 +2773,663 @@ LpStatus lp_projector_texture_width(const char* texture_uuid,
         width_out == nullptr)
         return LP_INVALID_ARGUMENT;
     return LP_NOT_LINKED; /* no session: no width is remembered */
+}
+
+/* ---- U-65 Omnifilter + CmdLine — stub ------------------------------- */
+/* PURE functions (MessageRuleEngine / MessageHaystack / CmdLine):
+ * the stub computes them for real — no session, no network — the
+ * same standing as lp_light_fade_visibility,
+ * lp_mesh_lod_select_detail and lp_filament_intensity_candela.
+ * The session getters fail honestly (return 1) and the actions
+ * validate their arguments then return LP_NOT_LINKED, the way
+ * every prior cycle's stub does. The stub does NOT validate
+ * JSON shape for lp_omnifilter_set_rules (no JSON parser here):
+ * LP_INVALID_ARGUMENT for malformed JSON is the real export's
+ * behaviour, recorded not probed. Lowercasing is ASCII-only
+ * (std::tolower); the core's lowercase() is Unicode-aware —
+ * vectors are ASCII, and the difference is recorded here, not
+ * hidden. Regex is std::regex ECMAScript; the core uses Kotlin
+ * Regex — vectors use only constructs valid in both. */
+
+static std::string u65_lower_ascii(const std::string& s) {
+    std::string out = s;
+    for (size_t i = 0; i < out.size(); i++)
+        out[i] = static_cast<char>(
+            std::tolower(static_cast<unsigned char>(out[i])));
+    return out;
+}
+
+static std::string u65_trim(const std::string& s) {
+    size_t first = 0;
+    while (first < s.size() &&
+           std::isspace(static_cast<unsigned char>(s[first])))
+        first++;
+    size_t last = s.size();
+    while (last > first &&
+           std::isspace(static_cast<unsigned char>(s[last - 1])))
+        last--;
+    return s.substr(first, last - first);
+}
+
+/* Copy `value` into `out` when it fits (value + NUL <= out_len);
+ * return 0 on success, 1 on any bad argument or overflow,
+ * writing nothing — the u63_copy_out convention. */
+static int u65_copy_out(const std::string& value, char* out,
+                        size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    if (value.size() + 1 > out_len) return 1;
+    std::memcpy(out, value.c_str(), value.size() + 1);
+    return 0;
+}
+
+static std::vector<std::string> u65_split_ws(const std::string& s) {
+    std::vector<std::string> parts;
+    std::string cur;
+    for (size_t i = 0; i < s.size(); i++) {
+        char c = s[i];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            if (!cur.empty()) {
+                parts.push_back(cur);
+                cur.clear();
+            }
+        } else {
+            cur += c;
+        }
+    }
+    if (!cur.empty()) parts.push_back(cur);
+    return parts;
+}
+
+/* Strict float token: Kotlin's toFloatOrNull() shape — optional
+ * sign, digits with an optional fraction, optional exponent, or
+ * NaN / Inf. strtof() alone would also take hex floats ("0x10"),
+ * which Kotlin rejects, so the token is validated first. */
+static int u65_parse_float(const std::string& token, float* out) {
+    if (token.empty() || out == nullptr) return 0;
+    std::string lower = u65_lower_ascii(token);
+    if (lower == "nan" || lower == "+nan" || lower == "-nan" ||
+        lower == "inf" || lower == "+inf" || lower == "-inf" ||
+        lower == "infinity" || lower == "+infinity" ||
+        lower == "-infinity") {
+        char* end = nullptr;
+        *out = std::strtof(token.c_str(), &end);
+        return (end != nullptr && *end == '\0') ? 1 : 0;
+    }
+    size_t i = 0;
+    if (token[i] == '+' || token[i] == '-') i++;
+    int digits = 0;
+    while (i < token.size() && std::isdigit(
+               static_cast<unsigned char>(token[i]))) {
+        i++;
+        digits++;
+    }
+    if (i < token.size() && token[i] == '.') {
+        i++;
+        while (i < token.size() && std::isdigit(
+                   static_cast<unsigned char>(token[i]))) {
+            i++;
+            digits++;
+        }
+    }
+    if (digits == 0) return 0;
+    if (i < token.size() && (token[i] == 'e' || token[i] == 'E')) {
+        i++;
+        if (i < token.size() && (token[i] == '+' || token[i] == '-'))
+            i++;
+        int exp_digits = 0;
+        while (i < token.size() && std::isdigit(
+                   static_cast<unsigned char>(token[i]))) {
+            i++;
+            exp_digits++;
+        }
+        if (exp_digits == 0) return 0;
+    }
+    if (i != token.size()) return 0;
+    char* end = nullptr;
+    *out = std::strtof(token.c_str(), &end);
+    return (end != nullptr && *end == '\0') ? 1 : 0;
+}
+
+static int u65_parse_int(const std::string& token, int* out) {
+    if (token.empty() || out == nullptr) return 0;
+    errno = 0;
+    char* end = nullptr;
+    long value = std::strtol(token.c_str(), &end, 10);
+    if (end == nullptr || *end != '\0' || errno == ERANGE) return 0;
+    if (value < INT_MIN || value > INT_MAX) return 0;
+    *out = static_cast<int>(value);
+    return 1;
+}
+
+/* Bit index of a source type in the LpOmnifilterRule.types
+ * bitmask (declaration order), or -1 for an invalid type. */
+static int u65_source_bit(int source_type) {
+    switch (source_type) {
+        case LP_SOURCE_LOCAL_CHAT: return 0;
+        case LP_SOURCE_GROUP_CHAT: return 1;
+        case LP_SOURCE_NOTICE: return 2;
+        case LP_SOURCE_INVITE: return 3;
+        case LP_SOURCE_INSTANT_MESSAGE: return 4;
+        case LP_SOURCE_OBJECT_CHAT: return 5;
+        case LP_SOURCE_OBJECT_IM: return 6;
+        case LP_SOURCE_DIALOG: return 7;
+        case LP_SOURCE_FRIENDSHIP: return 8;
+        case LP_SOURCE_OFFER: return 9;
+        case LP_SOURCE_TP_LURE: return 10;
+        case LP_SOURCE_TP_REQUEST: return 11;
+        case LP_SOURCE_LOAD_URL: return 12;
+        default: return -1;
+    }
+}
+
+int lp_omnifilter_source_from_ordinal(int ordinal) {
+    switch (ordinal) {
+        case 0: return LP_SOURCE_LOCAL_CHAT;
+        case 1: return LP_SOURCE_GROUP_CHAT;
+        case 2: return LP_SOURCE_NOTICE;
+        case 3: return LP_SOURCE_INVITE;
+        case 4: return LP_SOURCE_INSTANT_MESSAGE;
+        case 5: return LP_SOURCE_OBJECT_CHAT;
+        case 6: return LP_SOURCE_OBJECT_IM;
+        case 8: return LP_SOURCE_DIALOG;
+        case 9: return LP_SOURCE_FRIENDSHIP;
+        case 10: return LP_SOURCE_OFFER;
+        case 11: return LP_SOURCE_TP_LURE;
+        case 12: return LP_SOURCE_TP_REQUEST;
+        case 13: return LP_SOURCE_LOAD_URL;
+        default: return -1; /* 7 (ScriptError, dropped) + unknown */
+    }
+}
+
+int lp_omnifilter_match_kind_from_ordinal(int ordinal) {
+    if (ordinal >= 0 && ordinal <= 2) return ordinal;
+    return -1;
+}
+
+/* Shared sender/content match; `full` selects regex FULL
+ * (sender) vs SEARCH (content). */
+static int u65_match_impl(const char* needle, const char* haystack,
+                          int kind, int case_insensitive, int full) {
+    std::string n = needle != nullptr ? needle : "";
+    std::string h = haystack != nullptr ? haystack : "";
+    if (kind == LP_MATCH_REGEX) {
+        try {
+            std::regex::flag_type flags = std::regex::ECMAScript;
+            if (case_insensitive) flags |= std::regex::icase;
+            std::regex re(n, flags);
+            return full ? (std::regex_match(h, re) ? 1 : 0)
+                        : (std::regex_search(h, re) ? 1 : 0);
+        } catch (const std::regex_error&) {
+            return 0; /* invalid regex never matches */
+        }
+    }
+    if (kind != LP_MATCH_EXACT && kind != LP_MATCH_SUBSTRING)
+        return 0; /* unknown kind never matches */
+    if (case_insensitive) {
+        n = u65_lower_ascii(n);
+        h = u65_lower_ascii(h);
+    }
+    if (kind == LP_MATCH_SUBSTRING)
+        return h.find(n) != std::string::npos ? 1 : 0;
+    return h == n ? 1 : 0;
+}
+
+int lp_omnifilter_match_strings(const char* needle,
+                                const char* haystack,
+                                int kind,
+                                int case_insensitive) {
+    return u65_match_impl(needle, haystack, kind, case_insensitive, 1);
+}
+
+int lp_omnifilter_search_strings(const char* needle,
+                                 const char* haystack,
+                                 int kind,
+                                 int case_insensitive) {
+    return u65_match_impl(needle, haystack, kind, case_insensitive, 0);
+}
+
+int lp_omnifilter_rule_matches(const LpOmnifilterRule* rule,
+                               const char* sender,
+                               const char* content,
+                               const char* region,
+                               const char* owner_id,
+                               int source_type) {
+    if (rule == nullptr) return 0;
+    if (rule->enabled == 0) return 0;
+    const char* s = sender != nullptr ? sender : "";
+    const char* c = content != nullptr ? content : "";
+    if (rule->sender[0] != '\0' &&
+        !u65_match_impl(rule->sender, s, rule->sender_match,
+                        rule->sender_case_insensitive, 1))
+        return 0;
+    if (rule->owner_id[0] != '\0') {
+        if (owner_id == nullptr || owner_id[0] == '\0') return 0;
+        if (std::strcmp(rule->owner_id, owner_id) != 0) return 0;
+    }
+    if (rule->region[0] != '\0') {
+        if (region == nullptr || region[0] == '\0') return 0;
+        if (std::strcmp(rule->region, region) != 0) return 0;
+    }
+    if (rule->types != 0) {
+        int bit = u65_source_bit(source_type);
+        if (bit < 0) return 0;
+        if ((rule->types & (1u << bit)) == 0) return 0;
+    }
+    if (rule->content[0] != '\0' &&
+        !u65_match_impl(rule->content, c, rule->content_match,
+                        rule->content_case_insensitive, 0))
+        return 0;
+    return 1;
+}
+
+int lp_omnifilter_reply_delay_ms(double seconds) {
+    if (std::isnan(seconds)) return 0;
+    if (seconds <= 0.0) return 0;
+    if (seconds >= LP_OMNIFILTER_REPLY_DELAY_MAX_S) return 3000;
+    return static_cast<int>(seconds * 1000.0); /* truncate, Kotlin .toInt() */
+}
+
+int lp_omnifilter_dialog_content(const char* message,
+                                 const char* const* buttons,
+                                 int button_count,
+                                 char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0 || button_count < 0) return 0;
+    if (button_count > 0 && buttons == nullptr) return 0;
+    std::string built = message != nullptr ? message : "";
+    for (int i = 0; i < button_count; i++) {
+        built += "\nbutton_name=";
+        if (buttons[i] != nullptr) built += buttons[i];
+    }
+    return u65_copy_out(built, out, out_len) == 0 ? 1 : 0;
+}
+
+static int u65_hex_value(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static std::string u65_url_unescape(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '%' && i + 2 < s.size()) {
+            int hi = u65_hex_value(s[i + 1]);
+            int lo = u65_hex_value(s[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out += static_cast<char>(hi * 16 + lo);
+                i += 2;
+                continue;
+            }
+        }
+        out += s[i];
+    }
+    return out;
+}
+
+int lp_omnifilter_parse_offer_region(const char* description,
+                                     char* out, size_t out_len) {
+    if (description == nullptr || out == nullptr || out_len == 0)
+        return 0;
+    std::string trimmed = u65_trim(description);
+    if (trimmed.empty()) return 0;
+    if (trimmed.find("://") != std::string::npos) {
+        std::vector<std::string> tokens;
+        std::string cur;
+        for (size_t i = 0; i < trimmed.size(); i++) {
+            if (trimmed[i] == '/') {
+                if (!cur.empty()) {
+                    tokens.push_back(cur);
+                    cur.clear();
+                }
+            } else {
+                cur += trimmed[i];
+            }
+        }
+        if (!cur.empty()) tokens.push_back(cur);
+        if (tokens.size() != 7)
+            return u65_copy_out("UnknownRegion", out, out_len) == 0
+                       ? 1
+                       : 0;
+        return u65_copy_out(u65_url_unescape(tokens[tokens.size() - 4]),
+                            out, out_len) == 0
+                   ? 1
+                   : 0;
+    }
+    const std::string marker = "located at ";
+    size_t at = trimmed.find(marker);
+    if (at == std::string::npos) return 0;
+    size_t start = at + marker.size();
+    size_t lt = trimmed.find(" <", start);
+    if (lt == std::string::npos) return 0;
+    return u65_copy_out(trimmed.substr(start, lt - start), out,
+                        out_len) == 0
+               ? 1
+               : 0;
+}
+
+/* The 20 shipped default words, in LpCmdLineCommand order. */
+static const char* kU65CmdLineWords[LP_CMDLINE_COMMAND_COUNT] = {
+    "gtp", "gth", "flr", "tph", "mapto", "dd", "key2name", "offertp",
+    "calc", "cpcampos", "pstcampos", "rolld", "bw", "cao", "clrchat",
+    "tp2cam", "tp2", "/touch", "/siton", "/standup",
+};
+
+int lp_cmdline_first_word(const char* line, char* out, size_t out_len) {
+    if (line == nullptr || out == nullptr || out_len == 0) return 0;
+    std::string t = u65_trim(line);
+    if (t.empty()) {
+        out[0] = '\0';
+        return 0;
+    }
+    size_t end = t.find_first_of(" \t");
+    std::string word = (end == std::string::npos)
+                           ? t
+                           : t.substr(0, end);
+    return u65_copy_out(word, out, out_len) == 0 ? 1 : 0;
+}
+
+int lp_cmdline_args_after(const char* line, char* out, size_t out_len) {
+    if (line == nullptr || out == nullptr || out_len == 0) return 0;
+    std::string t = u65_trim(line);
+    if (t.empty()) {
+        out[0] = '\0';
+        return 1;
+    }
+    size_t end = t.find_first_of(" \t");
+    std::string args = (end == std::string::npos)
+                           ? ""
+                           : u65_trim(t.substr(end + 1));
+    return u65_copy_out(args, out, out_len) == 0 ? 1 : 0;
+}
+
+int lp_cmdline_command_for_word(const char* word) {
+    if (word == nullptr || word[0] == '\0') return -1;
+    for (int i = 0; i < LP_CMDLINE_COMMAND_COUNT; i++) {
+        if (std::strcmp(word, kU65CmdLineWords[i]) == 0) return i;
+    }
+    return -1;
+}
+
+const char* lp_cmdline_default_word(int command) {
+    if (command < 0 || command >= LP_CMDLINE_COMMAND_COUNT) return nullptr;
+    return kU65CmdLineWords[command];
+}
+
+int lp_cmdline_parse_position(const char* args, float xyz[3],
+                              int* has_z) {
+    if (args == nullptr || xyz == nullptr || has_z == nullptr)
+        return 0;
+    std::vector<std::string> parts = u65_split_ws(args);
+    if (parts.size() < 2 || parts.size() > 3) return 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    if (!u65_parse_float(parts[0], &x)) return 0;
+    if (!u65_parse_float(parts[1], &y)) return 0;
+    if (parts.size() == 3) {
+        if (!u65_parse_float(parts[2], &z)) return 0;
+        *has_z = 1;
+    } else {
+        *has_z = 0;
+    }
+    xyz[0] = x;
+    xyz[1] = y;
+    xyz[2] = z;
+    return 1;
+}
+
+int lp_cmdline_parse_dice(const char* args, int* dice_out,
+                          int* faces_out) {
+    if (args == nullptr || dice_out == nullptr || faces_out == nullptr)
+        return 0;
+    std::vector<std::string> parts = u65_split_ws(args);
+    if (parts.size() > 2) return 0;
+    int dice = LP_CMDLINE_DICE_DEFAULT;
+    int faces = LP_CMDLINE_DICE_FACES_DEFAULT;
+    if (parts.size() >= 1 && !u65_parse_int(parts[0], &dice)) return 0;
+    if (parts.size() == 2 && !u65_parse_int(parts[1], &faces)) return 0;
+    if (dice < LP_CMDLINE_DICE_MIN || dice > LP_CMDLINE_DICE_MAX)
+        return 0;
+    if (faces < LP_CMDLINE_DICE_FACES_MIN ||
+        faces > LP_CMDLINE_DICE_FACES_MAX)
+        return 0;
+    *dice_out = dice;
+    *faces_out = faces;
+    return 1;
+}
+
+/* The calc evaluator (CmdLine.CalcParser): numbers, + - * /,
+ * parentheses, unary minus. Mirrors the core's parser shape —
+ * parseExpression / parseTerm / parseFactor with the same
+ * failure points (bad syntax, division by zero, trailing
+ * junk). A number is digits and '.' scanned greedily, the
+ * way the core scans; strtod() then converts exactly that
+ * span. */
+struct U65CalcParser {
+    const char* text;
+    size_t pos;
+    size_t len;
+
+    void skip_ws() {
+        while (pos < len &&
+               std::isspace(static_cast<unsigned char>(text[pos])))
+            pos++;
+    }
+    int at_end() {
+        skip_ws();
+        return pos >= len ? 1 : 0;
+    }
+    int parse_expression(double* out) {
+        double value = 0.0;
+        if (!parse_term(&value)) return 0;
+        while (true) {
+            skip_ws();
+            if (pos < len && text[pos] == '+') {
+                pos++;
+                double rhs = 0.0;
+                if (!parse_term(&rhs)) return 0;
+                value += rhs;
+            } else if (pos < len && text[pos] == '-') {
+                pos++;
+                double rhs = 0.0;
+                if (!parse_term(&rhs)) return 0;
+                value -= rhs;
+            } else {
+                break;
+            }
+        }
+        *out = value;
+        return 1;
+    }
+    int parse_term(double* out) {
+        double value = 0.0;
+        if (!parse_factor(&value)) return 0;
+        while (true) {
+            skip_ws();
+            if (pos < len && text[pos] == '*') {
+                pos++;
+                double rhs = 0.0;
+                if (!parse_factor(&rhs)) return 0;
+                value *= rhs;
+            } else if (pos < len && text[pos] == '/') {
+                pos++;
+                double rhs = 0.0;
+                if (!parse_factor(&rhs)) return 0;
+                if (rhs == 0.0) return 0; /* division by zero */
+                value /= rhs;
+            } else {
+                break;
+            }
+        }
+        *out = value;
+        return 1;
+    }
+    int parse_factor(double* out) {
+        skip_ws();
+        if (pos >= len) return 0;
+        char c = text[pos];
+        if (c == '(') {
+            pos++;
+            double value = 0.0;
+            if (!parse_expression(&value)) return 0;
+            skip_ws();
+            if (pos >= len || text[pos] != ')') return 0;
+            pos++;
+            *out = value;
+            return 1;
+        }
+        if (c == '-') {
+            pos++;
+            double value = 0.0;
+            if (!parse_factor(&value)) return 0;
+            *out = -value;
+            return 1;
+        }
+        if (c == '+') {
+            pos++;
+            return parse_factor(out);
+        }
+        if (!std::isdigit(static_cast<unsigned char>(c)) && c != '.')
+            return 0;
+        size_t start = pos;
+        while (pos < len &&
+               (std::isdigit(static_cast<unsigned char>(text[pos])) ||
+                text[pos] == '.'))
+            pos++;
+        std::string span(text + start, pos - start);
+        char* end = nullptr;
+        double value = std::strtod(span.c_str(), &end);
+        if (end == nullptr || *end != '\0') return 0;
+        *out = value;
+        return 1;
+    }
+};
+
+double lp_cmdline_evaluate_calc(const char* expression, int* ok) {
+    if (ok == nullptr) return 0.0;
+    *ok = 0;
+    if (expression == nullptr) return 0.0;
+    U65CalcParser parser;
+    parser.text = expression;
+    parser.pos = 0;
+    parser.len = std::strlen(expression);
+    double value = 0.0;
+    if (!parser.parse_expression(&value)) return 0.0;
+    if (!parser.at_end()) return 0.0;
+    *ok = 1;
+    return value;
+}
+
+int lp_cmdline_parse_camera_spec(const char* spec,
+                                 float pos[3], float focus[3],
+                                 float* roll) {
+    if (spec == nullptr || pos == nullptr || focus == nullptr ||
+        roll == nullptr)
+        return 0;
+    std::string s = spec;
+    std::vector<std::string> parts;
+    std::string cur;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '|') {
+            parts.push_back(cur);
+            cur.clear();
+        } else {
+            cur += s[i];
+        }
+    }
+    parts.push_back(cur);
+    if (parts.size() != 3) return 0;
+    auto parse_vec = [](const std::string& text, float v[3]) -> int {
+        std::vector<std::string> comps;
+        std::string c;
+        for (size_t i = 0; i < text.size(); i++) {
+            if (text[i] == ',') {
+                comps.push_back(u65_trim(c));
+                c.clear();
+            } else {
+                c += text[i];
+            }
+        }
+        comps.push_back(u65_trim(c));
+        if (comps.size() != 3) return 0;
+        for (int i = 0; i < 3; i++) {
+            if (!u65_parse_float(comps[i], &v[i])) return 0;
+        }
+        return 1;
+    };
+    if (!parse_vec(parts[0], pos)) return 0;
+    if (!parse_vec(parts[1], focus)) return 0;
+    if (!u65_parse_float(u65_trim(parts[2]), roll)) return 0;
+    return 1;
+}
+
+int lp_cmdline_format_camera_spec(const float pos[3],
+                                  const float focus[3],
+                                  float roll,
+                                  char* out, size_t out_len) {
+    if (pos == nullptr || focus == nullptr || out == nullptr ||
+        out_len == 0)
+        return 0;
+    /* %.9g prints integral floats without a fraction ("128"),
+     * the way CmdLine.formatFloat drops ".0" — equivalent for
+     * the vector range (exotic exponents differ in letter case
+     * from Kotlin's Float.toString; not a vector case). */
+    char buf[256];
+    int n = std::snprintf(buf, sizeof(buf),
+                          "%.9g,%.9g,%.9g|%.9g,%.9g,%.9g|%.9g",
+                          static_cast<double>(pos[0]),
+                          static_cast<double>(pos[1]),
+                          static_cast<double>(pos[2]),
+                          static_cast<double>(focus[0]),
+                          static_cast<double>(focus[1]),
+                          static_cast<double>(focus[2]),
+                          static_cast<double>(roll));
+    if (n < 0 || static_cast<size_t>(n) >= sizeof(buf)) return 0;
+    return u65_copy_out(buf, out, out_len) == 0 ? 1 : 0;
+}
+
+int lp_omnifilter_json(char* out, size_t out_len) {
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked: no live document exists */
+}
+
+int lp_omnifilter_log_json(char* out, size_t out_len) {
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked: no filter log exists */
+}
+
+int lp_omnifilter_capabilities_json(char* out, size_t out_len) {
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked: no capability state exists */
+}
+
+int lp_omnifilter_settings_text(char* out, size_t out_len) {
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked: no settings text exists */
+}
+
+int lp_cmdline_json(char* out, size_t out_len) {
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked: no cmdline state exists */
+}
+
+LpStatus lp_omnifilter_set_rules(const char* json) {
+    if (json == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing to replace */
+}
+
+LpStatus lp_omnifilter_load_text(const char* text) {
+    if (text == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing to load into */
+}
+
+LpStatus lp_cmdline_set_enabled(int enabled) {
+    if (enabled != 0 && enabled != 1) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing to toggle */
 }
 
 } // extern "C"

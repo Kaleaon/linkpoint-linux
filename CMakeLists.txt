@@ -472,3 +472,34 @@ add_executable(spot_projector_harness
     tools/spot_projector_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(spot_projector_harness PRIVATE include)
+
+# U-65 Omnifilter + CmdLine harness (no Qt) ---------------------------
+# Mirror cycle 30: the landed U-65 core (linkpoint-base remote main
+# 679aebeb, local base-seed aeda00d) + the Windows loop session-189
+# C-ABI claim pre-stage (u65-cabi-claim-prestage.md, the authority
+# this cycle) + the session-176 WinUI 3 shell spec
+# (u65-omnifilter-spec.md §§0–12, §9 counts superseded by the
+# pre-stage) translated to Linux parameters. The pure functions
+# (match_strings / search_strings / rule_matches / reply_delay_ms
+# / dialog_content / parse_offer_region / first_word / args_after
+# / command_for_word / default_word / parse_position / parse_dice
+# / evaluate_calc / parse_camera_spec / format_camera_spec /
+# source_from_ordinal / match_kind_from_ordinal) are computed by
+# the stub for real and are checked against the spec's T1–T20 +
+# the core suite's 56 tests as models; the session calls (the 5
+# JSON getters, the 3 actions) fail honestly (return 1 /
+# LP_NOT_LINKED, LP_INVALID_ARGUMENT for bad arguments) against
+# the stub. The LLSD v4 settings/notecard round-trip is
+# core-suite territory (OmnifilterTest settingsRoundTrip /
+# notecardRoundTrip) — the stub has no LLSD parser, so the
+# harness checks the pinned header/version/filter constants and
+# labels the round-trip as a model. Same standing as the other
+# harnesses: a LINK CHECK ONLY. No live filter/CmdLine leg is
+# claimed (no .so, no Qt 6, no Filament 3D view yet). The Qt 6
+# editor floater + filter log + Settings rows + CmdLine settings
+# UI + notecard inventory write are specified in
+# docs/U65-OMNIFILTER-PARAMETERS.md, not probed here.
+add_executable(omnifilter_harness
+    tools/omnifilter_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(omnifilter_harness PRIVATE include)
