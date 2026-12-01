@@ -1061,4 +1061,34 @@ int lp_teleport(const char* region_name, float x, float y, float z) {
     return 1; /* base_not_linked: no lookup, no request sent */
 }
 
+/* ---- Teleport overlay (mirror cycle 17) — stub. --------------- */
+/* No session exists until the base exports the surface, so
+ * every call fails honestly: overlay_state returns 1 (no
+ * session to display), retry_enabled returns -1 (no base to
+ * ask), overlay_json returns 1 (no snapshot exists). The
+ * overlay RULES themselves are pure logic — retry is
+ * FAILED-only, a stale-attempt lookup failure changes
+ * nothing, dismiss hides the overlay without touching the
+ * session — and are checked by the teleport_ui harness
+ * against its in-harness reference model; the stub carries
+ * no session state to run them on. A caller that mistakes
+ * a stub return for a live overlay is wrong about every
+ * teleport: no session exists, no destination is shown,
+ * no Retry button is enabled. */
+
+int lp_teleport_overlay_state(LpTeleportOverlayState* out) {
+    (void)out;
+    return 1; /* base_not_linked: no session to display */
+}
+
+int lp_teleport_overlay_retry_enabled(void) {
+    return -1; /* base_not_linked: no session, no rule to apply */
+}
+
+int lp_teleport_overlay_json(char* out, size_t out_len) {
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked: no snapshot exists */
+}
+
 } // extern "C"

@@ -225,3 +225,22 @@ add_executable(teleport_harness
     tools/teleport_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(teleport_harness PRIVATE include)
+
+# Teleport overlay C ABI surface (mirror cycle 17, the shell UI
+# layer on the cycle-15 epoch-guard pieces): LpTeleportOverlayState
+# + lp_teleport_overlay_state / lp_teleport_overlay_retry_enabled /
+# lp_teleport_overlay_json, the FAILED-only Retry rule (home branch
+# included), guarded lookup-failure surfacing, the explicit dismiss
+# rule, and the single named OPEN constant for the FAILED/CANCELLED
+# auto-clear decision (COMPLETED's delay(500) is settled trunk
+# behaviour). Same standing as the other harnesses: a LINK CHECK
+# ONLY against the stub. Every overlay call fails as
+# base_not_linked; the overlay RULES are checked against the
+# harness's in-harness reference model (U-T1..U-T8). The Qt 6
+# overlay widget + Retry button and the live session legs are
+# follow-up, specified in docs/TELEPORT-UI-PARAMETERS.md, not
+# probed here.
+add_executable(teleport_ui_harness
+    tools/teleport_ui_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(teleport_ui_harness PRIVATE include)

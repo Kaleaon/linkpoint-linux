@@ -3022,6 +3022,223 @@ int lp_teleport(const char* region_name, float x, float y, float z);
  * into a second failure path.
  */
 
+/* ==================================================================
+ * Teleport overlay (mirror cycle 17, Dec 1, 2026) — the shell UI
+ * layer on top of the cycle-15 retryTeleport epoch-guard pieces
+ * above. The overlay is a DISPLAY over lp_teleport_session: it
+ * reads the session, derives the two display rules below from
+ * it, and never recomputes session state in the shell. The Qt 6
+ * overlay widget itself is specified, not built, in
+ * docs/TELEPORT-UI-PARAMETERS.md (no Qt 6 on this VM).
+ *
+ * Display rules (derived from the session, never stored):
+ *   - Retry is enabled ONLY while the session is FAILED.
+ *     A retry while an attempt is still in flight (INITIATING
+ *     / CONTACTING / PREPARING / ARRIVING) would start a
+ *     second attempt — the epoch guard would contain the
+ *     damage, but the overlay must not invite the race it
+ *     exists to prevent. A FAILED session whose error is
+ *     "Not connected to Second Life" still offers Retry:
+ *     pressing it re-applies the synchronous disconnected
+ *     fail deterministically (the session stays FAILED with
+ *     the same error; the button must not spin waiting for
+ *     async work, because the disconnected path launches
+ *     none). This TIGHTENS the cycle-15 parameters doc §3,
+ *     which also allowed Retry during INITIATING — that
+ *     wording is superseded by this rule.
+ *   - The gate covers the HOME branch too: retryTeleport's
+ *     home branch re-issues the home request through the
+ *     same call, so the overlay must not offer Retry (home
+ *     or region) while an attempt is in flight. The Android
+ *     cycle-17 spec found the retry/home control rendering
+ *     always, including mid-flight — a real hardening gap;
+ *     this FAILED-only rule closes it on the Linux side.
+ *     (Phase list correction, Android cycle 17: the trunk
+ *     enum is INITIATING, CONTACTING, PREPARING, ARRIVING,
+ *     COMPLETED, FAILED, CANCELLED — Models.kt:105-113.
+ *     There is NO LOOKING_UP phase (the map-name lookup
+ *     runs inside teleport() while phase is INITIATING),
+ *     NO REQUESTED phase (sendTeleportRequest is instant;
+ *     the nearest observable is CONTACTING), and NO
+ *     IN_PROGRESS phase (PREPARING then ARRIVING). The
+ *     cycle-15 LpTeleportPhase above already mirrors the
+ *     trunk enum exactly; no correction to it was needed,
+ *     and this overlay section uses the same enum.)
+ *   - Landmark retry is NOT covered: the trunk has no
+ *     session-level landmark teleport verb (the wire
+ *     message exists, but there is no ViewerSession.
+ *     teleportToLandmark), so there is no landmark retry
+ *     for the overlay to offer. Recorded as pending the
+ *     core export — never faked. The session state also
+ *     carries no origin flag, so the overlay cannot tell
+ *     a landmark attempt from a region attempt; until the
+ *     core exports the verb, Retry on a landmark session
+ *     is unproven and the overlay must not claim it.
+ *   - Lookup-failure surfacing is the session's error field,
+ *     guarded by the attempt id this call's startTeleport-
+ *     Session stamped (lp_teleport). A stale-attempt lookup
+ *     failure is a no-op in the overlay: destination,
+ *     phase, error, attempt id and retry_enabled are all
+ *     unchanged. A current-attempt lookup failure flips
+ *     the session to FAILED with the error text, and the
+ *     overlay shows it and enables Retry. No separate
+ *     lookup-failure symbol exists — the surfacing IS the
+ *     session read.
+ *   - Dismiss is shell-side and explicit: Esc (or the
+ *     overlay's close control) HIDES the overlay only. It
+ *     never cancels the teleport session, never clears
+ *     session state, never fails the session, and is never
+ *     persisted. Re-showing the overlay while the session
+ *     is active re-reads lp_teleport_session and shows the
+ *     live state. Dismiss is NOT cancel: no cancel symbol
+ *     is declared this cycle either (see below).
+ *   - No auto-clear symbol — and the COMPLETED clear is
+ *     NOT undecided: the trunk clears a COMPLETED session
+ *     after a literal delay(500) (ViewerSession.kt:371-376,
+ *     unnamed literal — settled trunk behaviour). The OPEN
+ *     decision is ONLY whether FAILED / CANCELLED sessions
+ *     should also auto-clear and at what value, plus
+ *     whether the overlay auto-hides on a timer of its own
+ *     (see LP_TELEPORT_OVERLAY_AUTO_CLEAR_MS_OPEN below).
+ *     The overlay must re-read after any teardown — a
+ *     non-zero return is the honest "no session" answer
+ *     and the overlay closes itself / shows "No teleport
+ *     in progress". Do NOT present the 500 ms as undecided,
+ *     and do NOT add an auto-clear symbol.
+ * ================================================================== */
+
+/* OPEN: whether FAILED / CANCELLED teleport sessions should
+ * also auto-clear (and at what value) is UNDECIDED — that
+ * is the only auto-clear decision open here. The COMPLETED
+ * clear is settled trunk behaviour: a literal delay(500)
+ * (ViewerSession.kt:371-376, unnamed literal), NOT undecided.
+ * Whether the overlay hides itself on a timer of its own is
+ * part of the same open decision. No numeric timeout is
+ * declared here, and no lp_teleport_overlay_auto_clear
+ * symbol exists. This single named constant marks the seam. */
+#define LP_TELEPORT_OVERLAY_AUTO_CLEAR_MS_OPEN 1
+
+/* Teleport overlay state — display values read off the
+ * current session (LpTeleportSessionState above). `active`
+ * is 1 while a session exists. `retry_enabled` is 1 only
+ * while the session is FAILED (see the rule above);
+ * `dismissable` is 1 while a session exists — the overlay
+ * can always be dismissed, and dismiss never touches the
+ * session. Strings are NUL-terminated; the caller owns
+ * the struct, the base owns the session. */
+typedef struct LpTeleportOverlayState {
+    int32_t active;
+    LpTeleportPhase phase;
+    char destination[256];
+    char region_name[256];
+    int32_t step_percent;
+    char status_text[256];
+    char error[256];
+    int64_t attempt_id;
+    int32_t retry_enabled;
+    int32_t dismissable;
+} LpTeleportOverlayState;
+
+/*
+ * lp_teleport_overlay_state — read the overlay display
+ * values for the current teleport session. Fills `out`
+ * from lp_teleport_session and derives retry_enabled /
+ * dismissable by the rules above; returns 0 when a
+ * session exists, non-zero when there is no session or
+ * the base is not linked. A non-zero return after a
+ * teardown is the honest answer — the overlay must show
+ * "No teleport in progress" (or close itself), never a
+ * stale destination. NULL `out` returns non-zero without
+ * crashing.
+ */
+int lp_teleport_overlay_state(LpTeleportOverlayState* out);
+
+/*
+ * lp_teleport_overlay_retry_enabled — the Retry-button
+ * rule as a single call, for the widget's enablement.
+ * Returns 1 when a retry is valid (a session exists and
+ * its phase is FAILED), 0 when the base is linked but no
+ * retry is valid (no session, or the session is not
+ * FAILED — including while an attempt is in flight), and
+ * -1 when the base is not linked. The widget must re-read
+ * this after every session change; it must never cache
+ * the value across a retry press (a retry flips the
+ * session to INITIATING, which disables the button again
+ * until the new attempt fails).
+ */
+int lp_teleport_overlay_retry_enabled(void);
+
+/*
+ * lp_teleport_overlay_json — the overlay snapshot as JSON
+ * (session-global convention, like lp_lod_json). Fills
+ * `out` (NUL-terminated) and returns 0 when a session
+ * exists, non-zero when there is no session or the base
+ * is not linked. Payload shape:
+ *   {"active":true,"phase":"FAILED","destination":"...",
+ *    "region_name":"...","step_percent":0,
+ *    "status_text":"...","error":"...",
+ *    "attempt_id":2,"retry_enabled":true,
+ *    "dismissable":true}
+ * `phase` is the LpTeleportPhase name without its prefix
+ * (INITIATING / CONTACTING / PREPARING / ARRIVING /
+ * COMPLETED / FAILED / CANCELLED). `attempt_id` is the
+ * display value only — a diagnostic, never a user-facing
+ * teleport code. NULL `out` or `out_len` 0 returns
+ * non-zero without crashing; a buffer too small for the
+ * payload returns non-zero and leaves `out` untouched.
+ */
+int lp_teleport_overlay_json(char* out, size_t out_len);
+
+/* Deliberately NOT declared in this section:
+ *   - No auto-clear symbol: the COMPLETED clear after the
+ *     trunk's literal delay(500) is settled (observed,
+ *     never driven, by the overlay); the OPEN decision is
+ *     only whether FAILED / CANCELLED also auto-clear and
+ *     at what value, plus the overlay's own hide timer
+ *     (LP_TELEPORT_OVERLAY_AUTO_CLEAR_MS_OPEN above). A
+ *     non-zero session read after teardown is the signal.
+ *   - No landmark-retry symbol: the trunk has no
+ *     session-level landmark teleport verb (no ViewerSession.
+ *     teleportToLandmark; the wire message exists but no
+ *     session verb) — landmark retry is pending the core
+ *     export, never faked. The U-60 lp_teleport_to_landmark
+ *     starts a landmark teleport; it is not a retry.
+ *   - lp_teleport_overlay_cancel / lp_teleport_cancel:
+ *     dismiss (hide the overlay) is NOT cancel (tear the
+ *     session down). No cancel symbol this cycle — the
+ *     overlay's Cancel action stays specified-not-built,
+ *     and the teardown rule (a guarded failure must not
+ *     resurrect a cleared session) is already pinned by
+ *     the cycle-15 harness reference model.
+ *   - No orbit / teleport-target symbol (U-66): camera
+ *     orbit and teleport-target selection are a later
+ *     chunk; the overlay displays a destination, it does
+ *     not pick one.
+ *   - No live-feed symbol: the overlay polls the session
+ *     (lp_teleport_session / lp_teleport_overlay_state),
+ *     it is not pushed updates; no event kind is added.
+ *   - No renderer symbol: the overlay is a Qt 6 widget
+ *     over the session state; it touches no Filament
+ *     entity and no 3D view state. The region switch on
+ *     arrival is the existing teleport path, unchanged.
+ * Traps pinned: Retry is FAILED-only — never offer it
+ * during INITIATING (the cycle-15 doc's looser wording
+ * is superseded), and the home branch rides the same
+ * gate (the Android-found always-rendered retry/home
+ * control is the gap this closes); a stale-attempt
+ * lookup failure changes NOTHING in the overlay (not
+ * even the error line); dismiss never cancels, never
+ * clears, never fails, and is never persisted; the
+ * attempt id is a diagnostic, never shown to the user as
+ * a number; the overlay never recomputes session state —
+ * display only; COMPLETED clears after the trunk's
+ * literal delay(500) — settled, never presented as
+ * undecided; there is no LOOKING_UP / REQUESTED /
+ * IN_PROGRESS phase in the trunk enum, so the overlay
+ * must never display one; landmark retry does not exist
+ * yet — never fake it.
+ */
+
 #ifdef __cplusplus
 }
 #endif

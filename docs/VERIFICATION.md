@@ -1300,3 +1300,142 @@ start, no restore needed).
 - **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
   Nothing was downloaded this cycle; source-only work, /tmp
   harness binaries removed.
+
+# Verification record — Linkpoint Linux, mirror cycle 17 (Dec 1, 2026)
+
+## 1. What landed
+
+- Teleport overlay C ABI contract in
+  `include/linkpoint_base.h` (§ Teleport overlay), over the
+  cycle-15 contract (verified standing unchanged at cycle
+  start: header :2843–3007 — `LpTeleportPhase` /
+  `LpTeleportSessionState` with `attemptId` /
+  `LP_TELEPORT_ATTEMPT_UNGUARDED` (-1) /
+  `lp_teleport_next_attempt_id` / `lp_teleport_session` /
+  `lp_teleport_attempt_id` / `lp_teleport_fail_session`
+  (guarded) / `lp_teleport_retry` / `lp_teleport`; git log
+  on the header + `docs/RETRY-TELEPORT-PARAMETERS.md` +
+  `tools/teleport_harness.cpp` shows only the cycle-15
+  commit 119587c — zero diff since):
+  `LpTeleportOverlayState` (phase + destination + attempt-id
+  display values, `retry_enabled`, `dismissable`),
+  `lp_teleport_overlay_state` / `lp_teleport_overlay_retry_enabled`
+  / `lp_teleport_overlay_json` (phase name without prefix),
+  and the single named OPEN constant
+  `LP_TELEPORT_OVERLAY_AUTO_CLEAR_MS_OPEN = 1`.
+  Deliberately NOT declared: no auto-clear symbol, no
+  cancel symbol (dismiss is hide, not cancel), no orbit /
+  teleport-target symbol (U-66), no landmark-retry symbol
+  (no trunk verb — pending the core export), no live-feed
+  symbol, no renderer symbol.
+- `docs/TELEPORT-UI-PARAMETERS.md` (Qt 6 consumption:
+  overlay widget + Retry button, keyboard-first Tab/Enter/
+  Esc, resizable window, XDG config, per-account
+  persistence where the shell owns it — window geometry
+  only; control map + state machine + test vectors
+  U-T1..U-T8).
+- `tools/teleport_ui_harness.cpp` + stub extension +
+  CMake target.
+
+## 2. Android cycle-17 corrections applied (all four)
+
+Applied to the in-flight work before landing; the header,
+harness and doc all carry the corrected versions (see
+`docs/TELEPORT-UI-PARAMETERS.md` §8, K-TP-UI-1..5):
+
+1. **Phase enum**: the trunk enum is INITIATING,
+   CONTACTING, PREPARING, ARRIVING, COMPLETED, FAILED,
+   CANCELLED (`Models.kt:105-113`). There is NO
+   LOOKING_UP phase (map-name lookup runs inside
+   `teleport()` while phase is INITIATING), NO REQUESTED
+   phase (`sendTeleportRequest` is instant; nearest
+   observable is CONTACTING), and NO IN_PROGRESS phase
+   (PREPARING then ARRIVING). The cycle-15
+   `LpTeleportPhase` already mirrored the trunk enum
+   exactly — verified, no correction to it was needed —
+   and the overlay uses the same enum. A scan of the
+   tree finds LOOKING_UP / REQUESTED / IN_PROGRESS only
+   in negation contexts ("There is NO ...").
+2. **COMPLETED auto-clear is settled**: the trunk clears
+   a COMPLETED session after a literal `delay(500)`
+   (`ViewerSession.kt:371-376`, unnamed literal) — NOT
+   undecided, and NOT covered by the OPEN constant. The
+   OPEN decision is ONLY whether FAILED / CANCELLED
+   sessions should also auto-clear and at what value,
+   plus whether the overlay auto-hides on a timer of its
+   own. No auto-clear symbol was added.
+3. **RETRY HOME gated to FAILED**: the Android-found
+   always-rendered retry/home control (including
+   mid-flight) is closed by the FAILED-only retry rule —
+   the home branch rides the same gate, encoded in
+   `lp_teleport_overlay_retry_enabled` and pinned by
+   harness vector U-T8.
+4. **Landmark retry pending**: the trunk has no
+   session-level landmark teleport verb (no
+   `ViewerSession.teleportToLandmark`; the wire message
+   exists but no session verb) — recorded as pending
+   the core export in the header, harness and doc, never
+   faked. The U-60 `lp_teleport_to_landmark` starts a
+   landmark teleport; it is not a retry.
+
+Also applied: the cycle-15 doc §3 wording that allowed
+Retry during INITIATING is superseded by the FAILED-only
+rule (K-TP-UI-1); the cycle-15 doc itself was left
+untouched as the cycle-15 record.
+
+## 3. New harness — VERIFIED
+
+`teleport_ui_harness` compiles clean (`g++ -std=c++17
+-Wall -Wextra`, zero warnings) and runs against the stub:
+all 63 stub checks pass (every overlay call fails honestly
+as `base_not_linked` — `overlay_state` rc=1, NULL-safe;
+`retry_enabled` -1; `overlay_json` rc=1, NULL/0-safe;
+U-T1..U-T8 vectors pass against the in-harness reference
+model — the guard rule + overlay derivation). The 9
+"FAIL" strings in the output are the word FAILED in `[ok]`
+check names (the FAILED phase / error text), not failed
+checks. Local OpenSim answers on `http://127.0.0.1:9000/`
+(HTTP 404 on `/` = grid listening; grid was UP at cycle
+start, no restore needed).
+
+## 4. Prior harnesses re-run after the stub change — VERIFIED
+
+All fourteen prior harnesses recompiled clean (zero
+warnings) and re-ran, exit 0, still `base_not_linked` as
+expected: login + animesh (different output format, no
+[ok] markers, both ran and reported honestly), e1_light
+13/13 [ok], e3_light 14, u60_text_mode 29, eviction 28,
+camera 73, camera_floater 36, light_fade 29, macro 22,
+voice_gate 14, mesh_lod 47, lod_ui 54, teleport 32. (The
+macro harness's 7 "FAILED" strings are the expected
+MacroOutcome.FAILED enum values on [ok] lines, and the
+teleport harness's 4 are the FAILED phase name on [ok]
+lines — not failed checks.) /tmp harness binaries removed.
+
+## 5. Live leg (not claimed)
+
+The live teleport-overlay leg (U-T1..U-T8 against a live
+session + the grid-visible traffic check — MapNameRequest
+then TeleportLocationRequest with the region handle,
+unchanged by the guard) waits on the base `.so` link + a
+live session vs the local OpenSim. No live teleport is
+claimed. Local OpenSim answers on `http://127.0.0.1:9000/`
+(HTTP 404 on `/` = grid listening; grid was UP at cycle
+start, no restore needed).
+
+## 6. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (teleport overlay widget + Retry button):
+  no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live teleport-overlay leg** (see §5): waits on the
+  `.so` link + a live session vs the local OpenSim.
+- **FAILED / CANCELLED auto-clear**: OPEN — whether they
+  auto-clear and at what value (K-TP-UI-5).
+- **Landmark retry**: pending the core export (no trunk
+  verb — K-TP-UI-3).
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
