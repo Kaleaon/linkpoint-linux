@@ -266,3 +266,22 @@ add_executable(u62_voice_moderation_harness
     tools/u62_voice_moderation_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(u62_voice_moderation_harness PRIVATE include)
+
+# E-3 renderer remainder harness (no Qt) ------------------------------
+# Proves the C ABI E-3 remainder surface (design §6, Android
+# remote main 022cacfc, sessions 238/239) compiles, links and
+# runs against the stub. Same standing as the other harnesses:
+# a LINK CHECK ONLY. The pure mapping (candela calibration,
+# spot cone, resolveFilamentLights) is computed by the stub
+# and its vectors (the Android FilamentLightsTest 17/17
+# goldens) are checked; every stateful call (sync create /
+# sync / count / applied) fails honestly as base_not_linked.
+# No Filament entity, no LightManager call, no projection-
+# texture application and no fade tick are probed (none exist
+# in this contract, deliberately). The Qt 6 Filament light
+# entities + the live session legs (L1-L3) are follow-up,
+# specified in docs/E3-RENDERER-REMAINDER-PARAMETERS.md.
+add_executable(e3_remainder_harness
+    tools/e3_remainder_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(e3_remainder_harness PRIVATE include)

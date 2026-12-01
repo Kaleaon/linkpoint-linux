@@ -1387,4 +1387,204 @@ int32_t lp_voice_suggest_local_mute(LpTrustRank rank,
     return 0;
 }
 
+/* ---- E-3 renderer remainder: Filament point/spot lights — stub. --- */
+/* The PURE functions are computed here (no base state), the
+ * same standing as lp_light_fade_visibility and the camera
+ * presets: filamentIntensityCandela, spotConeAngles and
+ * resolveFilamentLights are pure math over their inputs, so
+ * the stub computes them and the harness checks the Android
+ * FilamentLightsTest goldens against them. A caller that
+ * mistakes the stub's candela/cone/spec numbers for live
+ * lights is still wrong about every light: no sync state
+ * exists, no entity is ever created, and no light ever
+ * reaches the renderer through this surface. The stateful
+ * sync calls fail honestly: create returns NULL, sync /
+ * applied return 1, count returns -1, destroy is a no-op
+ * on NULL. */
+
+/* legacyDistanceAttenuation (LightParams.kt:191-194):
+ * t = 1 - clamp((distance + falloff) / (1 + falloff), 0, 1);
+ * return t*t*2. */
+static float e3r_legacy_atten(float distance, float falloff) {
+    float ratio = (distance + falloff) / (1.0f + falloff);
+    if (ratio < 0.0f) ratio = 0.0f;
+    if (ratio > 1.0f) ratio = 1.0f;
+    float t = 1.0f - ratio;
+    return t * t * 2.0f;
+}
+
+/* Rotate a vector by a unit quaternion (x, y, z, w):
+ * v' = v + 2 * cross(q.xyz, cross(q.xyz, v) + w*v). The
+ * result is normalised (a unit quat keeps a unit vector
+ * unit, but the normalise guards a sloppy caller). */
+static void e3r_rotate_minus_z(const float q[4], float out_xyz[3]) {
+    float v[3] = {0.0f, 0.0f, -1.0f};
+    float qx = q[0], qy = q[1], qz = q[2], qw = q[3];
+    /* a = cross(q.xyz, v) + w*v */
+    float ax = qy * v[2] - qz * v[1] + qw * v[0];
+    float ay = qz * v[0] - qx * v[2] + qw * v[1];
+    float az = qx * v[1] - qy * v[0] + qw * v[2];
+    /* b = cross(q.xyz, a) */
+    float bx = qy * az - qz * ay;
+    float by = qz * ax - qx * az;
+    float bz = qx * ay - qy * ax;
+    out_xyz[0] = v[0] + 2.0f * bx;
+    out_xyz[1] = v[1] + 2.0f * by;
+    out_xyz[2] = v[2] + 2.0f * bz;
+    float len = std::sqrt(out_xyz[0] * out_xyz[0] +
+                          out_xyz[1] * out_xyz[1] +
+                          out_xyz[2] * out_xyz[2]);
+    if (len > 0.0f) {
+        out_xyz[0] /= len;
+        out_xyz[1] /= len;
+        out_xyz[2] /= len;
+    }
+}
+
+/* A projection texture counts only when it is a real UUID:
+ * "" and the all-zero UUID are NOT a spot (isLightSpotlight
+ * = mLightTexture.notNull(); a zero-UUID image block is
+ * not a spot — FilamentLightsTest.spotWithoutTextureIsAPoint). */
+static int e3r_is_zero_uuid(const char* texture) {
+    if (texture == nullptr || texture[0] == '\0') return 1;
+    static const char kZeroUuid[] =
+        "00000000-0000-0000-0000-000000000000";
+    return std::strcmp(texture, kZeroUuid) == 0;
+}
+
+float lp_filament_intensity_candela(const LpLightParams* params) {
+    if (params == nullptr) return 0.0f;
+    float viewer_at_half =
+        3.25f * e3r_legacy_atten(0.5f,
+                                 params->falloff *
+                                     LP_LIGHT_DEFERRED_FALLOFF);
+    return viewer_at_half * LP_FILAMENT_INTENSITY_CALIBRATION *
+           params->radius * params->radius * params->intensity;
+}
+
+int lp_spot_cone_angles(const LpLightImageParams* image,
+                        float* inner_out, float* outer_out) {
+    if (inner_out == nullptr || outer_out == nullptr) return 1;
+    /* NULL image -> the ctor default fov pi/2 (defensive). */
+    const float kPiOver2 = 1.57079632679f;
+    float fov = (image != nullptr) ? image->fov : kPiOver2;
+    float outer = fov / 2.0f;
+    if (outer < LP_SPOT_CONE_MIN_RAD) outer = LP_SPOT_CONE_MIN_RAD;
+    if (outer > LP_SPOT_CONE_MAX_RAD) outer = LP_SPOT_CONE_MAX_RAD;
+    *inner_out = outer; /* hard edge: inner == outer */
+    *outer_out = outer;
+    return 0;
+}
+
+int lp_resolve_filament_lights(const LpFadedNearbyLight* inputs,
+                               int32_t count,
+                               LpFilamentLightSpec* out,
+                               int32_t out_capacity,
+                               int32_t* out_count) {
+    if (out_count != nullptr) *out_count = 0;
+    if (inputs == nullptr || out == nullptr || out_count == nullptr)
+        return 1;
+    if (count < 0 || out_capacity < 0) return 1;
+    /* Cap FIRST (256), then the render-time skips — the
+     * viewer caps mNearbyLights before the per-light skips. */
+    int32_t capped = count;
+    if (capped > LP_FILAMENT_MAX_SYNCED_LIGHTS)
+        capped = LP_FILAMENT_MAX_SYNCED_LIGHTS;
+    /* Count first so a too-small buffer fails cleanly
+     * without a partial write. */
+    int32_t produced = 0;
+    for (int32_t i = 0; i < capped; i++) {
+        const LpLightParams* p = &inputs[i].params;
+        if (p->radius <= 0.0f) continue;
+        float eff = p->color_r;
+        if (p->color_g > eff) eff = p->color_g;
+        if (p->color_b > eff) eff = p->color_b;
+        eff *= p->intensity;
+        if (eff < LP_LIGHT_MIN_INTENSITY) continue;
+        produced++;
+    }
+    if (out_capacity < produced) return 1;
+    int32_t written = 0;
+    for (int32_t i = 0; i < capped; i++) {
+        const LpFadedNearbyLight* in = &inputs[i];
+        const LpLightParams* p = &in->params;
+        if (p->radius <= 0.0f) continue;
+        float eff = p->color_r;
+        if (p->color_g > eff) eff = p->color_g;
+        if (p->color_b > eff) eff = p->color_b;
+        eff *= p->intensity;
+        if (eff < LP_LIGHT_MIN_INTENSITY) continue;
+        int is_spot = 0;
+        if (in->has_image != 0 && !e3r_is_zero_uuid(in->image.texture))
+            is_spot = 1;
+        LpFilamentLightSpec* spec = &out[written];
+        spec->local_id = in->local_id;
+        spec->is_spot = is_spot;
+        spec->position[0] = in->position[0];
+        spec->position[1] = in->position[1];
+        spec->position[2] = in->position[2];
+        spec->has_direction = is_spot;
+        if (is_spot) {
+            e3r_rotate_minus_z(in->rotation_xyzw, spec->direction);
+        } else {
+            spec->direction[0] = 0.0f;
+            spec->direction[1] = 0.0f;
+            spec->direction[2] = 0.0f;
+        }
+        spec->color_r = p->color_r;
+        spec->color_g = p->color_g;
+        spec->color_b = p->color_b;
+        spec->intensity_candela = lp_filament_intensity_candela(p);
+        spec->falloff = p->radius * LP_LIGHT_DEFERRED_SIZE_SCALE;
+        if (is_spot) {
+            float inner = 0.0f, outer = 0.0f;
+            lp_spot_cone_angles(&in->image, &inner, &outer);
+            spec->spot_inner = inner;
+            spec->spot_outer = outer;
+            std::strncpy(spec->projection_texture, in->image.texture,
+                         sizeof(spec->projection_texture) - 1);
+            spec->projection_texture[sizeof(spec->projection_texture) - 1] =
+                '\0';
+        } else {
+            spec->spot_inner = 0.0f;
+            spec->spot_outer = 0.0f;
+            spec->projection_texture[0] = '\0';
+        }
+        written++;
+    }
+    *out_count = written;
+    return 0;
+}
+
+LpFilamentLightSync* lp_sync_lights_create(void) {
+    return nullptr; /* base_not_linked: no sync state */
+}
+
+void lp_sync_lights_destroy(LpFilamentLightSync* sync) {
+    (void)sync; /* no-op on NULL */
+}
+
+int lp_sync_lights(LpFilamentLightSync* sync,
+                   const LpFilamentLightSpec* specs,
+                   int32_t count) {
+    (void)sync;
+    (void)specs;
+    (void)count;
+    return 1; /* base_not_linked */
+}
+
+int lp_sync_lights_count(const LpFilamentLightSync* sync) {
+    (void)sync;
+    return -1; /* unknown / base not linked */
+}
+
+int lp_sync_lights_applied(const LpFilamentLightSync* sync,
+                           int64_t local_id,
+                           LpFilamentLightSpec* out) {
+    (void)sync;
+    (void)local_id;
+    (void)out;
+    return 1; /* base_not_linked: nothing tracked */
+}
+
 } // extern "C"

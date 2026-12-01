@@ -963,6 +963,16 @@ typedef struct LpFadedNearbyLight {
     int32_t has_image;          /* 1 = spot (projection texture) */
     float distance;             /* viewer distance, closest first */
     float visibility;           /* 0...1 for this frame */
+    /* rotation_xyzw — ADDED cycle 19 (E-3 renderer remainder):
+     * the render rotation (quaternion x,y,z,w) from the scene
+     * worldTransform, appended so lp_resolve_filament_lights
+     * can compute the spot direction (rotation x (0,0,-1)).
+     * The fade set does NOT track rotation — the shell fills
+     * this from the scene snapshot each frame, the same way
+     * the trunk maps faded lights to NearbyLight(rotation).
+     * (0,0,0,1) = identity. Appended at the end so existing
+     * zero-initialised uses still compile. */
+    float rotation_xyzw[4];
 } LpFadedNearbyLight;
 
 /*
@@ -3708,6 +3718,330 @@ LpStatus lp_voice_trust_rank_label(LpTrustRank rank,
  */
 int32_t lp_voice_suggest_local_mute(LpTrustRank rank,
                                     int32_t participant_count);
+
+/* ---- E-3 renderer remainder: Filament point/spot lights -------- */
+/*
+ * Contract for the base's E-3 renderer-remainder surface:
+ * the nearby punctual lights become Filament light entities.
+ * Landed in Kaleaon/Linkpoint-Android main 022cacfc (local
+ * feca2e9, tree e95b75c8; Android sessions 238/239 COMPLETE
+ * ~01:40 CST Dec 1, 2026). Source of truth (read-only, do
+ * not modify the Android trunk):
+ *   core/scene/FilamentLights.kt — FilamentLightSpec,
+ *     filamentIntensityCandela, spotConeAngles,
+ *     resolveFilamentLights, LIGHT_FAR_CLIP,
+ *     MAX_SYNCED_LIGHTS, SPOT_CONE_MIN_RAD/MAX_RAD,
+ *     FILAMENT_INTENSITY_CALIBRATION
+ *   core/scene/LightParams.kt — LightCandidate / NearbyLight
+ *     (rotation + lightImage carried through
+ *     selectNearbyLights), legacyDistanceAttenuation,
+ *     lightSize, LIGHT_MIN_INTENSITY
+ *   app/.../world/WorldRenderer.kt — syncLights (applied-
+ *     spec tracking, point<->spot rebuild, castShadows
+ *     false, teardown, WorldStats.lights), update() cadence
+ *     (scene version change or 500 ms), createLightEntity /
+ *     destroyLightEntity
+ *   core/test/.../FilamentLightsTest.kt — 17/17 vectors,
+ *     reproduced in tools/e3_remainder_harness.cpp
+ *   Landing record (capture note):
+ *     ~/workspace/goals/linkpoint-viewer-new-version-continual-development/
+ *       hidden_files/e3-renderer-remainder-s238.md
+ *   Design §6 (NEW-VERSION-DESIGN.md): the corrected raw-read
+ *     rules, pinned official viewer cf58687
+ *     (pipeline.cpp / llvovolume.cpp / deferredUtil.glsl /
+ *     spotLightF / pointLightF / multiPointLightF).
+ *
+ * THE MAPPING (verbatim from FilamentLights.kt — the trunk
+ * is a FORWARD renderer, Filament forward+ clustered
+ * shading, so the viewer mapping is):
+ *   - Selection: lp_nearby_lights_select in DEFERRED mode
+ *     (farClip = LP_FILAMENT_LIGHT_FAR_CLIP 256f =
+ *     RenderFarClip; featuretable high 256 / Scenegate 256),
+ *     capped at LP_FILAMENT_MAX_SYNCED_LIGHTS = 256 =
+ *     RenderLocalLightCount default, closest first. The
+ *     viewer's 16-per-pass uniform-array batching
+ *     (LL_DEFERRED_MULTI_LIGHT_COUNT,
+ *     renderDeferredLighting :8833-8867) is a deferred-
+ *     G-buffer artefact with NO forward analogue — Filament
+ *     clusters all scene lights (Engine max 2048), so the
+ *     trunk's batching IS the selection + 256 cap.
+ *   - Position: the drawable agent position, NO offset
+ *     (renderDeferredLighting :8718-8719/:8807/:8881;
+ *     getPositionAgent lldrawable.cpp:1710-1730).
+ *   - Spot direction: the prim -Z after the render rotation
+ *     (setupHWLights pipeline.cpp:5940-5944, comment "this
+ *     matches deferred rendering's object light
+ *     direction"; setupSpotLight :9136-9144).
+ *     direction = rotation x (0,0,-1), normalised.
+ *   - Spot cone: outer = fov/2 (vertical half-angle; the
+ *     viewer's cone is the projection frustum — fov shapes
+ *     the projection matrix on the C++ side, setupSpotLight
+ *     :9130-9194, and the shader only tests proj_tc.x/y in
+ *     (0,1), spotLightF :162-163). Inner = outer: a hard
+ *     edge, matching the viewer's binary cone test; the
+ *     projection texture's soft edge is lost until the
+ *     projector pass lands. Rectangular projector (aspect =
+ *     prim width/height) -> circular Filament cone is a
+ *     documented deviation (vertical angle kept).
+ *     mCutoff stays unused, as in the viewer (no deferred
+ *     caller).
+ *   - Intensity: the viewer bakes intensity into RGB
+ *     (getLightLinearColor() = linear RGB x alpha,
+ *     llvovolume.cpp:3286-3297) and multiplies by x3.25 in
+ *     the deferred PBR shaders (pointLightF :109,
+ *     spotLightF :176/:183, multiPointLightF :118).
+ *     Filament splits colour and intensity, so the trunk
+ *     passes linear RGB as colour and the calibrated
+ *     candela as intensityCandela (see
+ *     lp_filament_intensity_candela).
+ *   - Projection texture / focus / ambiance: NOT applied —
+ *     Filament 1.53.4 LightManager has no light-cookie /
+ *     projection-texture API; a spot renders as a plain
+ *     cone. The texture id rides in
+ *     LpFilamentLightSpec.projection_texture for the future
+ *     projector pass (viewer gDeferredSpotLightProgram
+ *     analogue).
+ *   - Fade: LIGHT_FADE_TIME = 0.2f scales colour ONLY in
+ *     the forward path (setupHWLights :5877-5895); the
+ *     deferred passes use getLightLinearColor() with NO
+ *     fade factor, so there fade gates membership only.
+ *     The trunk is forward, so its syncLights ticks the
+ *     fader every frame and multiplies intensityCandela by
+ *     the frame visibility — but that per-frame entity-
+ *     intensity scaling is the FUTURE fade chunk, NOT this
+ *     one: lp_sync_lights below takes specs only and
+ *     reconciles entities; the fade application extends
+ *     this call (or adds a tick call) in that chunk, it is
+ *     not smuggled in here. The cycle-12 fade set (which
+ *     gates membership) is the input side of that chunk.
+ *
+ * Traps NOT copied from the first (wrong) capture:
+ *   - mCutoff unused in the deferred spot path (forward
+ *     hard-codes SpotCutoff 90 + SpotExponent 2); the cone
+ *     comes from the projection fov, never from mCutoff.
+ *   - Intensity baked into RGB (getLightLinearColor = RGB
+ *     x alpha); the trunk un-bakes it into colour +
+ *     candela — do not pass RGB x alpha as the colour.
+ *   - x3.25 in all three deferred PBR shaders;
+ *     pbrCalcPointLightOrSpotLight (x3.0) is NOT called by
+ *     any deferred shader — do not calibrate to 3.0.
+ *   - DEFERRED_LIGHT_FALLOFF = 0.5f at pipeline.cpp:240
+ *     (not :228); size = radius x 1.5, falloff uniform =
+ *     stored x 0.5.
+ *   - 16-per-pass batching is a deferred-G-buffer artefact
+ *     with no forward analogue — batching IS selection +
+ *     256 cap.
+ *
+ * Deliberately NOT declared:
+ *   - No Filament implementation symbol: no entity, no
+ *     LightManager call, no scene graph call. The shell
+ *     owns the Filament entities; this contract is the
+ *     pure mapping (resolve) + the reconcile state (sync).
+ *   - No symbol the base cannot supply yet: resolve takes
+ *     the cycle-12 faded-light shape (which the shell
+ *     builds from the scene snapshot + worldTransform);
+ *     the base still decodes no 0x20/0x40 payloads (only
+ *     hasLight) and exports no C ABI at all — see STATUS.
+ *   - No projection-texture / focus / ambiance application,
+ *     no spot-shadow symbol (the viewer has 2 spot shadow
+ *     maps gated by RenderShadowDetail > 1), no fade-tick
+ *     symbol (future chunk, see above).
+ *
+ * STATUS (Dec 1, 2026): same as every other surface — the
+ * base does NOT yet export these symbols. These
+ * declarations are the TARGET CONTRACT the base-side
+ * export must satisfy. E-3 decode + the Filament mapping
+ * live in the Android trunk core, not in base commonMain,
+ * so no base-side export exists for them yet either.
+ */
+
+/* Far clip for the deferred-mode nearby selection
+ * (RenderFarClip; featuretable high 256 / Scenegate 256). */
+#define LP_FILAMENT_LIGHT_FAR_CLIP 256.0f
+/* Synced-entity cap = RenderLocalLightCount default (viewer)
+ * — the trunk's batching. Equals LP_LIGHT_LOCAL_COUNT_DEFAULT. */
+#define LP_FILAMENT_MAX_SYNCED_LIGHTS 256
+/* Filament's silent minimum spot-cone half-angle, 0.5 deg
+ * (LightManager.h). */
+#define LP_SPOT_CONE_MIN_RAD 0.00873f
+/* Filament's maximum spot-cone half-angle, pi/2
+ * (LightManager.h). */
+#define LP_SPOT_CONE_MAX_RAD 1.57079632679f
+/* Candela calibration constant (see lp_filament_intensity_candela). */
+#define LP_FILAMENT_INTENSITY_CALIBRATION 0.64f
+/* Filament Engine maximum scene lights (clusters all of them). */
+#define LP_FILAMENT_ENGINE_MAX_LIGHTS 2048
+
+/* LpFilamentLightSpec — mirrors FilamentLightSpec exactly:
+ * one light as a Filament light entity (world space, linear
+ * colour). Colour is linear RGB WITHOUT the intensity baked
+ * in (the viewer bakes it; Filament takes colour and
+ * candela separately). falloff is the discard radius =
+ * radius x 1.5 (lightSize deferred). Spot cone half-angles
+ * are equal (hard edge) for spots, 0 for points.
+ * direction is valid only when has_direction == 1 (spots);
+ * points carry (0,0,0) there. projection_texture is the
+ * projection-texture UUID string for the future projector
+ * pass; "" when none / for points. */
+typedef struct LpFilamentLightSpec {
+    int64_t local_id;
+    int32_t is_spot;             /* 1 = spot (projection texture) */
+    float position[3];           /* world space, NO offset */
+    float direction[3];          /* unit, world space; spots only */
+    int32_t has_direction;       /* 1 when is_spot == 1 */
+    float color_r;               /* linear RGB, intensity NOT baked in */
+    float color_g;
+    float color_b;
+    float intensity_candela;     /* Filament intensityCandela */
+    float falloff;               /* discard radius = radius x 1.5 */
+    float spot_inner;            /* radians; 0 for points */
+    float spot_outer;            /* radians; 0 for points */
+    char projection_texture[64]; /* UUID string; "" when none */
+} LpFilamentLightSpec;
+
+/*
+ * lp_filament_intensity_candela — the PURE candela calibration
+ * (filamentIntensityCandela): calibrated to the viewer at half
+ * the influence size, i.e.
+ *   3.25 x legacyDistanceAttenuation(0.5, falloff x 0.5)
+ *        x 0.64 x radius^2 x alpha
+ * where legacyDistanceAttenuation(d, f) = t^2 x 2 with
+ * t = 1 - clamp((d + f) / (1 + f), 0, 1). The 0.64 is exact:
+ * at d = size/2 the Filament window (1 - 0.5^4)^2 =
+ * 0.87890625 and d^2 = (0.75 x radius)^2 = 0.5625 x radius^2,
+ * and 0.5625 / 0.87890625 = 0.64. The two reference points
+ * (half-size and full radius) agree within ~7%, so the
+ * constant is robust; the SHAPES differ (Filament
+ * inverse-square + quartic window vs the viewer's legacy
+ * ramp), so brightness diverges near the light (Filament
+ * hotter as d -> 0) and at the edge — documented deviation,
+ * not a bug. Colour is NOT included — Filament takes it
+ * separately via .color(). Pure: no base state is needed, so
+ * the stub computes it. Returns 0.0f for a NULL params
+ * pointer. Goldens (FilamentLightsTest): ctor defaults
+ * (white/1/10/0.75/0) -> 55.008; falloff 0 -> 104.0;
+ * falloff 2 -> 26.0; radius 5 + intensity 0.5 -> 6.876;
+ * radius 0 -> 0.
+ */
+float lp_filament_intensity_candela(const LpLightParams* params);
+
+/*
+ * lp_spot_cone_angles — the PURE spot cone (spotConeAngles):
+ * outer = fov/2 (vertical half-angle; default fov pi/2 ->
+ * 45 deg), inner = outer (hard edge — the viewer's cone test
+ * is binary). Both clamped to Filament's documented range
+ * LP_SPOT_CONE_MIN_RAD..LP_SPOT_CONE_MAX_RAD. A NULL image
+ * uses the ctor default fov pi/2 (defensive; a real spot
+ * always carries an image block). Pure: no base state is
+ * needed, so the stub computes it. Returns 0 on success and
+ * fills *inner_out / *outer_out; non-zero when either out
+ * pointer is NULL.
+ */
+int lp_spot_cone_angles(const LpLightImageParams* image,
+                        float* inner_out, float* outer_out);
+
+/*
+ * lp_resolve_filament_lights — the PURE resolver
+ * (resolveFilamentLights): map the (already closest-first)
+ * faded nearby lights to Filament entity specs. Applies the
+ * LP_FILAMENT_MAX_SYNCED_LIGHTS (256) cap FIRST — the viewer
+ * caps mNearbyLights at RenderLocalLightCount before the
+ * per-light render skips — then drops the lights the viewer
+ * skips at render time: radius <= 0 (renderDeferredLighting
+ * :8731 skips s <= 0.001) and effective linear colour x
+ * intensity < 0.001 (the intensity gate, calc_light_dist,
+ * plus the colour~0 skip, :8726), where effective colour =
+ * max(color_r, color_g, color_b). A light is a spot iff it
+ * carries an image block with a non-null, non-zero
+ * projection texture (isLightSpotlight = mLightTexture.
+ * notNull(); a zero-UUID image block is NOT a spot). Spot
+ * direction = rotation x (0,0,-1), normalised, from the
+ * input's rotation_xyzw (render rotation from the scene
+ * worldTransform); points carry no direction and cone 0.
+ * falloff = radius x 1.5 (lightSize deferred). Inputs are
+ * the cycle-12 faded lights (LpFadedNearbyLight, visibility
+ * already applied to params by the fade set — the resolver
+ * itself does not fade; the per-frame entity-intensity
+ * scaling is the future fade chunk). Pure: no base state is
+ * needed, so the stub computes it. Returns 0 on success and
+ * fills *out_count (<= out_capacity); non-zero when any
+ * pointer is NULL or out_capacity is too small for the
+ * produced specs (capacity 256 always suffices — the cap is
+ * 256 — so the caller passes LP_FILAMENT_MAX_SYNCED_LIGHTS).
+ */
+int lp_resolve_filament_lights(const LpFadedNearbyLight* inputs,
+                               int32_t count,
+                               LpFilamentLightSpec* out,
+                               int32_t out_capacity,
+                               int32_t* out_count);
+
+/* LpFilamentLightSync — opaque per-session sync state owned
+ * by the base (one per region/session; create on login,
+ * reset on region change, destroy on logout). Holds the
+ * applied-spec map (localId -> spec) and the live entity
+ * set; the shell never reads its fields. */
+typedef struct LpFilamentLightSync LpFilamentLightSync;
+
+/*
+ * lp_sync_lights_create / lp_sync_lights_destroy — own one
+ * sync state. create returns NULL until the export lands
+ * (base_not_linked); destroy accepts NULL (no-op). Teardown
+ * destroys every light entity (scene.removeEntity +
+ * LightManager.destroy + engine.destroyEntity), the same
+ * way the trunk's destroyLightEntity does.
+ */
+LpFilamentLightSync* lp_sync_lights_create(void);
+void lp_sync_lights_destroy(LpFilamentLightSync* sync);
+
+/*
+ * lp_sync_lights — the reconcile (WorldRenderer.syncLights):
+ * given the resolved specs for this frame, create entities
+ * for new lights, re-issue only what moved (an unchanged
+ * applied spec is left alone — no LightManager call), and
+ * destroy entities for lights that left the set. A
+ * point<->spot flip destroys + recreates the entity (there
+ * is no LightManager.setType); a same-type spec change
+ * re-issues position / colour / intensityCandela / falloff
+ * and, for spots, direction + spot cone. Every entity is
+ * built with castShadows(false). Returns 0 on success,
+ * non-zero when sync is NULL / base not linked.
+ *
+ * CADENCE: the shell calls this on the same gate as
+ * syncObjects — scene version change OR 500 ms since the
+ * last sync — NOT every frame. (The trunk invokes its
+ * syncLights every frame because the fade tick advances by
+ * the frame interval; that per-frame tick is the future
+ * fade chunk — when it lands, the tick rides inside this
+ * call and the 500 ms gate still governs the
+ * selection/reconcile. A cadence-gated fade tick would jump
+ * 0 -> 1 in a single sync, which is why the two are kept
+ * separate until then.) A region change resets the sync
+ * state first (the trunk resets its fader on region-handle
+ * change; the fade set reset is lp_light_fade_reset).
+ */
+int lp_sync_lights(LpFilamentLightSync* sync,
+                   const LpFilamentLightSpec* specs,
+                   int32_t count);
+
+/*
+ * lp_sync_lights_count — how many light entities are
+ * currently live (WorldStats.lights). Returns the count
+ * (>= 0), or -1 when sync is NULL / base not linked.
+ */
+int lp_sync_lights_count(const LpFilamentLightSync* sync);
+
+/*
+ * lp_sync_lights_applied — the applied spec for one light
+ * (the last spec reconciled for local_id, or nothing when
+ * the light is not tracked). Fills *out and returns 0 when
+ * tracked, non-zero when not tracked / base not linked.
+ * Exposed so the shell (and the harness) can prove the
+ * "only re-issue what moved" rule: an unchanged spec must
+ * come back identical after a second sync.
+ */
+int lp_sync_lights_applied(const LpFilamentLightSync* sync,
+                           int64_t local_id,
+                           LpFilamentLightSpec* out);
 
 #ifdef __cplusplus
 }

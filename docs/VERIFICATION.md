@@ -1578,3 +1578,142 @@ grid was UP at cycle start, no restore needed).
 - **Disk**: 54 GB free at cycle close — BELOW the 55 GB
   floor. Nothing was downloaded this cycle; source-only
   work, /tmp harness binaries removed.
+
+# Verification record — Linkpoint Linux, mirror cycle 19 (Dec 1, 2026)
+
+## 1. What landed
+
+E-3 renderer remainder (design §6): Filament point/spot light
+entities, the Linux C ABI contract piece of the Android
+remainder landed in Kaleaon/Linkpoint-Android remote main
+`022cacfc` (local `feca2e9`, tree `e95b75c8`; sessions 238/239
+COMPLETE ~01:40 CST; capture note
+`e3-renderer-remainder-s238.md`).
+
+- `include/linkpoint_base.h`: E-3 renderer remainder section —
+  `LpFilamentLightSpec` (position, linear RGB colour, candela,
+  falloff = radius × 1.5, spot cone half-angles, projection
+  texture id); `lp_filament_intensity_candela` (pure; 3.25 ×
+  legacyDistanceAttenuation(0.5, falloff×0.5) × 0.64 × radius²
+  × alpha); `lp_spot_cone_angles` (pure; outer = fov/2, inner
+  = outer, clamped 0.00873..π/2); `lp_resolve_filament_lights`
+  (pure; cap 256 first, then the viewer render-time skips:
+  radius ≤ 0, effective colour × intensity < 0.001);
+  `LpFilamentLightSync` (opaque) + `lp_sync_lights` /
+  `lp_sync_lights_count` / `lp_sync_lights_applied` /
+  create/destroy (applied-spec tracking by local id, only
+  re-issue what moved, point↔spot flip destroys + recreates,
+  castShadows false, teardown destroys entities, lights
+  count; cadence = scene version change or 500 ms).
+  Constants: far clip 256, max synced 256, cone min 0.00873,
+  cone max π/2, calibration 0.64, Engine max 2048.
+  `LpFadedNearbyLight` gained one appended field,
+  `rotation_xyzw[4]` (render rotation from the scene
+  worldTransform — the fade set does not track rotation).
+- `tools/linkpoint_base_stub.cpp`: pure functions computed
+  (candela / cone / resolve, incl. the quaternion rotation
+  of (0,0,−1) and the zero-UUID spot test); sync calls fail
+  honestly (create NULL, count −1, sync/applied rc 1).
+- `tools/e3_remainder_harness.cpp` (new) + CMake target
+  `e3_remainder_harness`.
+- `docs/E3-RENDERER-REMAINDER-PARAMETERS.md` (new): Filament
+  consumption (one directional sun from cycle 3 + now
+  point/spot entities clustered by Filament), candela
+  calibration, fade note, traps, open remainder.
+- Base surface pinned field-for-field against the landed
+  Android trunk local `feca2e9` (FilamentLights.kt,
+  FilamentLightsTest.kt 17/17, LightParams.kt
+  legacyDistanceAttenuation + lightSize, WorldRenderer.kt
+  syncLights :349-435 + update() cadence) — NOT from the
+  stale local base-seed clone.
+
+Deliberately NOT declared: no Filament implementation symbol
+(no entity / LightManager / scene graph call); no symbol the
+base cannot supply yet; no projection-texture / focus /
+ambiance application; no spot-shadow symbol; no fade-tick
+symbol (per-frame entity-intensity scaling is the future
+fade chunk — `lp_sync_lights` takes specs only). Traps not
+copied: mCutoff unused in the deferred spot path; intensity
+baked into RGB (un-baked here); ×3.25 in all three deferred
+PBR shaders (pbrCalcPointLightOrSpotLight ×3.0 NOT called by
+any of them); DEFERRED_LIGHT_FALLOFF = 0.5f at
+pipeline.cpp:240; size = radius × 1.5, falloff uniform =
+stored × 0.5; 16-per-pass batching is a deferred-G-buffer
+artefact — batching IS selection + 256 cap.
+
+## 2. New harness — VERIFIED
+
+`e3_remainder_harness` compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) and runs, all 55 stub checks
+pass: constants 6; candela goldens C1–C5 (55.008 / 104.0 /
+26.0 / 6.876 / 0) + NULL → 0; cone S1–S4 (π/4 hard edge,
+π/6, clamps 0.00873 / π/2, NULL → π/4) + NULL-out fails;
+point P1 (position, colour, falloff 15, candela 55.008, no
+direction/cone/texture); spot SP1 (identity → (0,0,−1),
+rotY 90 → (−1,0,0), rotZ 90 → (0,0,−1), cone π/4,
+texture carried); SP2 zero-UUID image is a point; skips
+R1–R3 (radius-0 / black / zero-intensity not synced); cap
+K1 (300 → 256, ids 1..256); carry-through L1 (rotation +
+image → direction x −1, cone π/6, texture); arg errors
+(NULL inputs, capacity 0); sync stateful 5 (create NULL,
+count −1, sync rc 1, applied rc 1 + out untouched, destroy
+NULL no-op). Local OpenSim answers on
+`http://127.0.0.1:9000/` (HTTP 404 = grid listening; grid was
+UP at cycle start, no restore needed); nothing downloaded,
+/tmp harness binaries removed.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All sixteen prior harnesses compile clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) and run, every call failing
+honestly as base_not_linked: e1_light 13, e3_light 14,
+u60_text_mode 29, eviction 28, camera 73, camera_floater 36,
+light_fade 29, macro 22, voice_gate 14, mesh_lod 47, lod_ui
+54, teleport 32, teleport_ui 63, u62_voice_moderation 105
+[ok] checks; login + animesh use a different output format
+(no [ok] markers) but both ran rc 0 and reported
+base_not_linked honestly. The macro harness's 7 "FAILED"
+strings are the expected MacroOutcome.FAILED enum values on
+[ok] lines, the teleport harness's 4 are the FAILED phase
+name on [ok] lines, and the teleport_ui harness's 9 are the
+word FAILED in [ok] check names — verified by grep, zero
+real failures anywhere.
+
+## 4. Live leg (not claimed)
+
+No live light leg is claimed: the base has NO exported C ABI
+yet (no @CName exports, no `.so`), and the base core decodes
+no 0x20/0x40 payloads (only hasLight) — the header remains a
+documented target contract the base-side export must satisfy;
+the harness fails honestly vs the stub (`base_not_linked`),
+never a live leg. The live E-3 remainder legs (L1 one point
++ one spot → exactly 2 entities + unchanged-spec re-issue
+proof; L2 point↔spot flip destroys + recreates; L3 logout
+destroys every entity) wait on the `.so` link + a live
+session vs the local OpenSim with scripted ObjectUpdate
+traffic (OpenSim sends no PARAMS_LIGHT in normal traffic).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (Filament point/spot entities, `prim_lit`
+  material wiring, status-bar lights count): no Qt 6 on
+  this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live E-3 remainder leg** (see §4): waits on the `.so`
+  link + a live session.
+- **Projection texture / focus / ambiance**: NOT applied —
+  no Filament cookie API; the texture id rides in the spec
+  for the future projector pass.
+- **Fade**: per-frame entity-intensity scaling is the future
+  fade chunk — NOT this one.
+- **Spot shadows**: NOT built (viewer has 2 spot shadow maps
+  gated by RenderShadowDetail > 1).
+- **HUD attachments**: indistinguishable (no attach-point
+  decode) — flagged gap, carried from the trunk.
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
