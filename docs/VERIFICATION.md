@@ -3675,3 +3675,197 @@ cycle.
   harness binaries removed.
 - **Base-seed untouched** (U-66 in flight there; Session 2 flag
   blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 33 (Dec 1, 2026)
+
+## 1. What landed
+
+U-66 Director — keyframed machinima camera (design §14): the track
+model, Catmull-Rom sampler, pace model, playback machine, lock
+resolver, RLVa gate hook, recorder seam, 'linkpoint-director' v1
+persistence, orbit controller, and roll-aware lookAt, CORE LANDED in
+linkpoint-base remote main `63b2ca34` (record `7336281c`; local
+base-seed `de2298c`, tree `ea642a77`; landing record
+docs/WORK-QUEUE.md:2416-2488; targeted 85/85, konanc linux_x64 clean,
+153 sources; LIVE-LEG-OK vs local OpenSim), translated to the Linux
+C ABI contract + parameters + harness. Local commit `57f85c5`,
+pushed to Kaleaon/linkpoint-linux main as `35ae16bf` (remote tree
+hash `00958ca9` == local tree hash, verified by the pusher +
+independent readback; remote head read immediately before push was
+still `f98c1c36`, tree `21c0968a` == local parent tree — no push
+race; ref updated directly, no 422; remote head re-read after =
+`35ae16bf`, parent = `f98c1c36`).
+
+- Landed: U-66 C ABI contract in `include/linkpoint_base.h` (new
+  "Director" section last, after the E-4 water-fog section — physical
+  order follows the dependency, D-DIR-L1): constants
+  (LP_DIRECTOR_FORMAT "linkpoint-director", VERSION 1, default
+  segment 3.0 s, start delay 2000 ms, end hold 1000 ms, lock
+  smoothing 0.15 s, default focus 10.0 m, fov 30..120 deg / default
+  60 deg, key color "#00FF00", undo steps 100, isolation max
+  targets 16); LpDirectorTrack / LpDirectorKeyframe /
+  LpDirectorLockTarget, LpDirectorLens / LpDirectorIsolation,
+  LpDirectorFrame (mode always Flycam, D66.21), LpOrbitState;
+  enums (curve, 7 picture formats, 6 joints, focus mode, isolation
+  mode/background, lock kind, 5 playback states); 34 pure functions
+  (catmull_rom / nlerp / sample_at / segment_length / total_duration
+  / segment_count / mean_speed / is_stop_segment / validate /
+  pace_total_duration / pace_even_speed / pace_move_keyframe /
+  pace_segment_duration / pace_add_keyframe / pace_delete_keyframe /
+  lock_well_formed / lock_joint_offset / joint_bone_name /
+  lock_smoothing_factor / format_aspect / format_label /
+  frame_index / frame_presentation_ms / look_at / look_at_roll /
+  roll_of / with_roll / forward / orbit_from_camera /
+  orbit_camera_state / orbit_orbit / orbit_dolly / orbit_pan /
+  track_to_text / track_from_text); 14 session functions
+  (set_track / get_track_text / set_track_text / play / stop /
+  end_for_teleport / playback_state / track_time / scrub_to /
+  resume / set_live_lock / tick / frame_index_at / resolve_lock).
+  Freeze delta +14 session names -> 164 -> 178 standalone /
+  174 -> 188 standing order, PROPOSED-ONLY per D66.19 (recorded,
+  NOT decided here); pure helpers carry no freeze count.
+  `docs/U66-DIRECTOR-PARAMETERS.md` (Qt 6 consumption: timeline
+  dock panel, keyframe capture/apply via the U-65 CmdLine
+  `pos|focus|roll` spec, playback controls, per-account
+  'linkpoint-director' v1 file under ~/.config/linkpoint/, recorder
+  UI seam, format bars + rule-of-thirds overlay, green-screen key
+  color, free-camera + photo-window integration, undo/redo 100
+  steps; test vectors T1–T24; decisions D66.1–D66.24 carried +
+  D-DIR-L1–L7; gaps + live legs L1–L5).
+  `tools/director_harness.cpp` + stub extension + CMake target.
+- Decisions this chunk: D-DIR-L1 header placement; D-DIR-L2
+  persistence has a pure text round-trip pair so the format is
+  checkable without a session (the session get/set text pair
+  remains the live path); D-DIR-L3 the track struct carries
+  keyframes as a caller-owned pointer + count (no fixed cap);
+  D-DIR-L4 quaternions float [x,y,z,w], positions GLOBAL in the
+  viewer convention (x = forward, y = left, z = up); D-DIR-L5 the
+  joint rest offsets are the AvatarSkeleton chain sums (HEAD
+  (-0.025, 0, 1.683), NECK (-0.025, 0, 1.607), CHEST (-0.015, 0,
+  1.356), PELVIS (0, 0, 1.067), HAND_LEFT (-0.036, 0.617, 1.521),
+  HAND_RIGHT (-0.036, -0.617, 1.521) — computed from the bone
+  table, head length 1.683 > 0.1 and z > 0.1 as the trunk test
+  pins); D-DIR-L6 no encoder / transport / grid-send / event-kind
+  / RLVa symbol; D-DIR-L7 session-global signatures, no session
+  handle (cf. D-U65-L6).
+- Deliberately NOT declared: no encoder symbol (recording is
+  shell-side; ffmpeg user-supplied, never shipped — D66.6), no
+  transport symbol, no grid-send symbol (the track/playback state
+  never leaves the machine — scope guard), no event-kind symbol
+  (D66.7), no RLVa symbol (the gate is core-internal; denials
+  surface as LP_INVALID_ARGUMENT), no ObjectAnimation feed symbol
+  (base-internal), no fixed keyframe cap, no per-word / mute /
+  gesture symbol. Login screen + start-location control + animesh
+  + E-1 + U-59 + E-3 + voice-gate + U-60 + eviction + camera +
+  camera-floater + light-fade + LOD-policy + LOD-UI + retry-teleport
+  + teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 + U-68 +
+  U-63 + spot-shadows + U-63 LANGUAGE-section + U-69 streaming +
+  spot-projector + U-65 + material-pass + E-4 water-fog contracts
+  untouched; base-seed untouched (read-only reference at HEAD
+  de2298c — the U-66 landing record + core files were read via
+  plain reads, never edited).
+- Three in-cycle corrections, kept on record: (1) the stub's
+  pace_delete_keyframe first shifted times by the DELETED first
+  keyframe's time (0.0 — a no-op) instead of the NEW first
+  keyframe's time (3.0, the core's `remaining.first().timeSeconds`)
+  — the harness's deletingFirstReZerosTimes check caught it, the
+  stub was fixed, the check now passes; (2) the harness expected
+  validation counts of 1 for firstKeyframeMustStayAtZero and for
+  the duration/time mismatch, but the core rules produce 2 in both
+  cases (the first-not-at-0 case also mismatches the duration
+  against the gap; the moved-time case mismatches BOTH adjacent
+  gaps) — the harness expectations were corrected to 2, the stub
+  follows core exactly; (3) the persistence round-trip failed at
+  first because the harness's LpDirectorLockTarget structs were
+  never memset, so the 36-char UUID strncpy left id[36]
+  unterminated and the serializer emitted garbage past the id —
+  fixed with a terminating copy_uuid helper at all eight UUID
+  sites (the stub parser already validated the UUID shape, which
+  is what caught it). The stub was never at fault in (2) or (3).
+  Lesson carried forward: a 36-char UUID field copied with
+  strncpy(..., 36) is unterminated unless the struct was memset
+  or the terminator is written explicitly — always use the
+  terminating copy at UUID sites.
+
+## 2. New harness — VERIFIED
+
+The director harness compiles clean (`g++ -std=c++17 -Wall
+-Wextra`, zero warnings) and runs — all 236 stub checks pass
+(constants 13, validation 18, pace 35, sampler 27, frame clock 7,
+lock targets 24, picture formats 6, roll 12, orbit 15,
+persistence 34, session honesty 27, guards 18; exit 0).
+Sampler/persistence goldens checked numerically at the trunk's
+tolerances (vectors 1e-3, quaternions 1e-4, times/durations 1e-9,
+fov 1e-5): the canonical Catmull-Rom vector (5, 11.25, 0) at u=0.5
+and at sampleAt(4.5); straight midpoint (5, 10, 0); CR segment
+length 10.2016 +/- 1e-3 (computed in Python, float64); the
+'linkpoint-director' v1 round-trip field-for-field (times 1e-9,
+positions/quaternions/fov 1e-5) plus the five trunk rejections
+(wrong format, wrong version, unknown curve, malformed keyframe,
+invalid track). Session calls fail honestly vs the stub
+(LP_NOT_LINKED; playback_state echoes IDLE, track_time echoes 0.0;
+get_track_text echoes an empty string; the stub never parrots
+caller values back). No live-socket MockGrid tests; local OpenSim
+answers on 127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP
+at cycle start, no restore needed); nothing downloaded, /tmp
+harness binaries removed.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All twenty-eight prior harnesses re-run after the stub extension
+(the stub was compiled once to an object file, each harness linked
+against it — same sources, same flags; /tmp binaries removed
+after). Every one compiles clean with `g++ -std=c++17 -Wall
+-Wextra`, zero warnings, and every call fails honestly as
+`base_not_linked`. [ok] counts, identical to the prior cycles'
+recorded passing counts: e1_light 13, e3_light 14, u60_text_mode
+29, eviction 28, camera 73, camera_floater 36, light_fade 29,
+macro 22, voice_gate 14, mesh_lod 47, lod_ui 54, teleport 32,
+teleport_ui 63, u62_voice_moderation 105, e3_remainder 55,
+account_creation 114, u67_recording_consent 44,
+motion_interpolation 50, i18n 99, spot_shadow 53,
+language_section 87, streaming 78, spot_projector 98,
+omnifilter 214, material 65, e4_water_fog 60; login + animesh use
+a different output format (no [ok] markers) but both ran rc 0 and
+reported `base_not_linked` honestly. Zero `[FAIL]` markers in any
+harness (macro's 7 "FAILED" / teleport's 4 / teleport_ui's 9
+"FAIL" strings are the expected enum/phase names on [ok] lines,
+as in prior cycles). Grep-verified after the header edit:
+lp_water_fog_resolve still declared (:8073) and
+lp_director_pace_delete_keyframe (:8562) — the cycle-31 lesson
+applied; the header's closing guard is intact. Local OpenSim
+answers on 127.0.0.1:9000 (HTTP 404 = grid listening); nothing
+downloaded, /tmp harness binaries removed.
+
+## 4. Live leg (not claimed)
+
+Live legs L1–L5 (publish + scrub, lock, persistence, recorder,
+Qt 6 — see `docs/U66-DIRECTOR-PARAMETERS.md` §6) wait on the base
+C ABI export (link the real `liblinkpoint-base.so`), a live
+session, and the Filament 3D view (M3). No live leg is claimed by
+this cycle.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on this VM).
+- Base .so link (no C ABI export yet — the Director section adds
+  +14 session names to the freeze, which stands at 164 standalone
+  / 174 standing order until the U-66 C-ABI claim lands it at
+  178 / 188, PROPOSED-ONLY per D66.19).
+- Live Director legs L1–L5 wait on the .so + a live session + the
+  Filament 3D view (M3), Joe-gated.
+- G-U66-5 Catmull-Rom tangent weighting by segment duration
+  unverified (uniform form is the pinned default, D66.11);
+  script-camera precedence is a core decision, not a viewer-pinned
+  fact; Director notices not yet in the U-63 i18n table; Apple
+  actuals UNVERIFIED-ON-APPLE; the dance-state signal does not
+  exist in core yet (isDancing is false at v1).
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 54 GB free at cycle start, 53 GB at cycle close — BELOW
+  the 55 GB floor (other concurrent work consumed ~1 GB during
+  the cycle; this cycle's own footprint is ~100 KB of sources).
+  Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.
+- Base-seed untouched (U-66 landed there; Session 2 flag blocks
+  base-seed ops).
