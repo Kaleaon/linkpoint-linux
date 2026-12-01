@@ -525,3 +525,21 @@ add_executable(material_harness
     tools/material_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(material_harness PRIVATE include)
+
+# Water fog (mirror cycle 32, E-4): camera-under-water detection +
+# the water-fog pass on objects in include/linkpoint_base.h (the
+# "Water fog" section). The pure functions (camera_under_water /
+# modified_density / ks / view_no_clip / apply / resolve) are
+# computed by the stub for real and are checked against the Android
+# session-247 goldens (WaterFogTest 14/14, delta 0.002); there is
+# no session function in this section (D-FOG-L1), so there is no
+# session-honesty section in the harness. Same standing as the
+# other harnesses: a LINK CHECK ONLY. No live fog leg is claimed
+# (no .so, no Qt 6, no Filament 3D view yet). The Qt 6
+# consumption (Filament alpha/blend + masked-lit materials +
+# per-frame refog equivalent) is specified in
+# docs/E4-WATER-FOG-PARAMETERS.md, not probed here.
+add_executable(e4_water_fog_harness
+    tools/e4_water_fog_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(e4_water_fog_harness PRIVATE include)

@@ -3648,4 +3648,128 @@ LpStatus lp_cmdline_set_enabled(int enabled) {
     return LP_NOT_LINKED; /* no session: nothing to toggle */
 }
 
+/* ---- E-4 Water fog — stub ------------------------------------------- */
+/* PURE functions (WaterFog.kt): the stub computes them for real — no
+ * session, no network — the same standing as lp_material_srgb_to_linear
+ * and the lp_projector_* pure functions. There is NO session function in
+ * this section (D-FOG-L1): the per-sync parameters are resolved by
+ * lp_water_fog_resolve and the per-frame push into material instances
+ * (the trunk's Materials.refog) is shell-side material-instance state.
+ * The fog colour is linearised with the same EOTF as
+ * lp_material_srgb_to_linear (srgbF.glsl:26-42) — the double-precision
+ * form lives in the static helper below; no second srgb symbol is
+ * declared (D-FOG-L2). Degenerate rays (frag == eye, or a horizontal ray
+ * with the eye above the plane) return 1 (D-FOG-L3) instead of the
+ * trunk Kotlin's Double-inf division. */
+static double fog_srgb_to_linear(double c) {
+    if (c <= 0.04045) return c / 12.92;
+    return std::pow((c + 0.055) / 1.055, 2.4);
+}
+
+int lp_water_fog_camera_under_water(double eye_z, double water_height) {
+    return eye_z < water_height ? 1 : 0;
+}
+
+double lp_water_fog_modified_density(double density, double fog_mod,
+                                     int underwater) {
+    if (!underwater || fog_mod <= 0.0) return density;
+    double mod = fog_mod;
+    if (mod < 0.0) mod = 0.0;
+    if (mod > 10.0) mod = 10.0;
+    double d = density;
+    if (d < 0.0 && std::fmod(mod, 1.0) != 0.0) d = 1.0;
+    return std::pow(d, mod);
+}
+
+double lp_water_fog_ks(double light_dir_z) {
+    double z = light_dir_z;
+    if (z < LP_WATER_FOG_LIGHT_CLAMP) z = LP_WATER_FOG_LIGHT_CLAMP;
+    return 1.0 / z;
+}
+
+int lp_water_fog_view_no_clip(const double frag_pos[3],
+                              const double eye_pos[3],
+                              double water_height, double density,
+                              double ks, const double fog_color[3],
+                              double out_rgb[3], double* out_alpha) {
+    if (frag_pos == nullptr || eye_pos == nullptr ||
+        fog_color == nullptr || out_rgb == nullptr || out_alpha == nullptr)
+        return 1;
+    double dx = frag_pos[0] - eye_pos[0];
+    double dy = frag_pos[1] - eye_pos[1];
+    double dz = frag_pos[2] - eye_pos[2];
+    double len = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (len == 0.0) return 1; /* the eye->fragment ray is undefined */
+    double vx = dx / len, vy = dy / len, vz = dz / len;
+    double es = -vz;
+    double e0 = water_height - eye_pos[2];
+    if (e0 < 0.0) e0 = 0.0;
+    double ix, iy, iz;
+    if (eye_pos[2] < water_height) {
+        ix = eye_pos[0]; iy = eye_pos[1]; iz = eye_pos[2];
+    } else {
+        if (vz == 0.0) return 1; /* horizontal ray never meets the plane */
+        double t = (water_height - eye_pos[2]) / vz;
+        ix = eye_pos[0] + vx * t;
+        iy = eye_pos[1] + vy * t;
+        iz = eye_pos[2] + vz * t;
+    }
+    double ddx = frag_pos[0] - ix;
+    double ddy = frag_pos[1] - iy;
+    double ddz = frag_pos[2] - iz;
+    double depth = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
+    double l = depth;
+    if (l < LP_WATER_FOG_MIN_PATH_LENGTH) l = LP_WATER_FOG_MIN_PATH_LENGTH;
+    double kd = density;
+    double f = LP_WATER_FOG_F;
+    double t1 = -kd * std::pow(f, ks * e0);
+    double t2 = kd + ks * es;
+    double t3 = std::pow(f, t2 * l) - 1.0;
+    double light = std::pow(std::min(t1 / t2 * t3, 1.0),
+                            1.0 / LP_WATER_FOG_LIGHT_EXPONENT);
+    double d = std::pow(f, l * kd);
+    out_rgb[0] = fog_srgb_to_linear(fog_color[0]) * light;
+    out_rgb[1] = fog_srgb_to_linear(fog_color[1]) * light;
+    out_rgb[2] = fog_srgb_to_linear(fog_color[2]) * light;
+    *out_alpha = d;
+    return 0;
+}
+
+int lp_water_fog_apply(const double color[3], const double frag_pos[3],
+                       const double eye_pos[3], double water_height,
+                       double density, double ks,
+                       const double fog_color[3], double out[3]) {
+    if (color == nullptr || frag_pos == nullptr || eye_pos == nullptr ||
+        fog_color == nullptr || out == nullptr)
+        return 1;
+    if (frag_pos[2] > water_height) {
+        out[0] = color[0]; out[1] = color[1]; out[2] = color[2];
+        return 0;
+    }
+    double fog_rgb[3];
+    double alpha = 0.0;
+    int rc = lp_water_fog_view_no_clip(frag_pos, eye_pos, water_height,
+                                       density, ks, fog_color,
+                                       fog_rgb, &alpha);
+    if (rc != 0) return rc;
+    out[0] = color[0] * alpha + fog_rgb[0];
+    out[1] = color[1] * alpha + fog_rgb[1];
+    out[2] = color[2] * alpha + fog_rgb[2];
+    return 0;
+}
+
+int lp_water_fog_resolve(double density, double fog_mod, int underwater,
+                         double light_dir_z, const double fog_color[3],
+                         double water_height, LpWaterFog* out) {
+    if (fog_color == nullptr || out == nullptr) return 1;
+    out->fog_color[0] = fog_color[0];
+    out->fog_color[1] = fog_color[1];
+    out->fog_color[2] = fog_color[2];
+    out->density = lp_water_fog_modified_density(density, fog_mod,
+                                                 underwater);
+    out->ks = lp_water_fog_ks(light_dir_z);
+    out->water_height = water_height;
+    return 0;
+}
+
 } // extern "C"

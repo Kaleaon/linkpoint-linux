@@ -7862,6 +7862,218 @@ int lp_material_projector_from_resolved(const LpSpotProjector* projector,
  */
 int lp_material_projector_clear(LpMaterialProjector* out);
 
+/* ---- Water fog (E-4): camera-under-water + water-fog pass on objects ----
+ * (design section 6, underwater bullet; mirror cycle 32).
+ * Pinned from the Android trunk at d137723 (sessions 247/248;
+ * Linkpoint-Android remote main 06997212):
+ *   core/.../env/WaterFog.kt — cameraUnderWater, modifiedWaterFogDensity,
+ *     waterFogKS, waterFogViewNoClip, applyWaterFog
+ *   materials/prim_blend.mat + materials/prim_lit_mask.mat — the fog term
+ *   (NoClip core + plane gate + eye terms), via per-frame Materials.refog
+ *   (EnvironmentRenderer sync + WorldRenderer.syncLights)
+ *   core/.../WaterFogTest.kt — 14 tests, transliterated as T1-T14 in
+ *     docs/E4-WATER-FOG-PARAMETERS.md and tools/e4_water_fog_harness.cpp
+ *   app/.../WaterFogMaterialTest.kt — 6 material-presence tests
+ *   app/.../UnlitSrgbTest.kt — narrowed (test-only): the unlit rule now
+ *     pins exactly one srgbToLinear definition + one call on uWaterFogColor
+ *     in prim_blend.mat (the viewer's own simple program contains
+ *     srgb_to_linear inside atmosLighting on the atmospheric additive).
+ * Pinned official viewer cf58687 (full cf5868712b8a6cad93f7bdca550206a318f6c7fa):
+ *   waterFogF.glsl (144 lines), LLSettingsVOWater::applySpecial
+ *   (llsettingsvo.cpp:1063+, :1123, :1130-1131), getModifiedWaterFogDensity
+ *   (llsettingswater.cpp:378-401), cameraUnderWater
+ *   (llviewercamera.cpp:700-721), DEFAULT_WATER_HEIGHT
+ *   (indra_constants.h:158), WATER_FOG_LIGHT_CLAMP (llsettingsvo.h:149,
+ *   defined llsettingsvo.cpp:916).
+ *
+ * WHERE THE TERM LANDS (viewer-faithful, do not widen it): the viewer's
+ * applySkyAndWaterFog is called ONLY in the alpha/blend passes
+ * (fullbrightF.glsl:92 IS_ALPHA, materialF.glsl:419 BLEND, alphaF.glsl:305,
+ * pbralphaF.glsl:214, pbrmetallicroughnessF.glsl:318 ALPHA_BLEND) — never on
+ * the opaque lit path, whose objects are fogged through the water surface's
+ * framebuffer sample (waterF.glsl:282-283). So this section declares the fog
+ * term ONLY for the two alpha-path materials (the trunk's prim_blend.mat,
+ * transparent unlit, and prim_lit_mask.mat, masked lit). There is NO fog
+ * symbol here for prim_lit (opaque lit), terrain, or prim (opaque unlit):
+ * a caller that fogs an opaque object directly is wrong about every pixel.
+ * Above-water fragments are unchanged (the viewer would run
+ * atmosFragLighting there; the trunk has no such term — E-2 CLOSED).
+ * Shoreline/depth fade is CLOSED as a non-gap (SHORELINE_FADE was never
+ * defined; fade = 1) — no fade symbol is declared.
+ *
+ * The two fogged materials apply the term differently, and the difference
+ * is carried in the docs, not in a second symbol: prim_blend.mat is
+ * display-encoded end to end (the hand-rolled model gamma-encodes with
+ * pow 1/2.2), so its fog linearises the colour with pow 2.2, applies the
+ * viewer formula, and re-encodes — a trunk adaptation, not the viewer's
+ * exact sRGB EOTF. prim_lit_mask.mat fogs in the postLighting hook on the
+ * LINEAR pre-tone-mapping colour, so the viewer formula applies verbatim
+ * (multiply by D, add the linear fog colour x L). lp_water_fog_apply is the
+ * viewer formula (the trunk's WaterFog.applyWaterFog); the blend gamma
+ * pair is shader-side and is NOT a second C function.
+ *
+ * OPEN FLAG (O-FOG-1, carried from the trunk): the postLighting hook's
+ * order vs postLightingColor (the s246 projector term) inside Filament
+ * 1.53.4 is not pinned — a textured spot shining on an underwater masked
+ * face may escape the fog. No symbol is declared to settle it; the claim
+ * pins the order when Filament 1.53.4's hook order is known.
+ *
+ * STILL OPEN AFTER THIS CHUNK (NOT this mirror — do not declare them):
+ * gUnderWaterProgram surface variant + PBR glint (blurMultiplier ->
+ * roughness, incl. the x2 bind). No symbol for either exists in this
+ * section; record them as pending in docs/E4-WATER-FOG-PARAMETERS.md.
+ *
+ * D-FOG-L1 — this section is PURE-ONLY, like D-MAT-L2: the per-sync fog
+ * parameters are resolved by lp_water_fog_resolve (mirroring the
+ * EnvironmentRenderer sync) and the per-frame push into material
+ * instances (the trunk's Materials.refog) is shell-side material-instance
+ * state — the shell owns the instances, the base supplies the numbers.
+ * There is NO session function in this section and NO refog symbol.
+ * D-FOG-L2 — the fog functions are DOUBLE, mirroring WaterFog.kt's
+ * Double, so the trunk's test goldens (delta 0.002) reproduce exactly;
+ * the rest of this header is float. The fog colour is linearised with
+ * the same EOTF as lp_material_srgb_to_linear (srgbF.glsl:26-42); no
+ * second srgb symbol is declared — the stub linearises internally.
+ * D-FOG-L3 — degenerate inputs are caller errors, returned as 1:
+ * frag == eye (the eye->fragment ray is undefined) and, when the eye is
+ * above the plane, a horizontal ray (view.z == 0, the ray never meets
+ * the plane). The trunk's Kotlin divides by zero there (Double inf);
+ * the .mat clamps the denominator (min(view.z, -1e-6)) because its mix
+ * discards the t branch when the eye is below — the C form branches
+ * explicitly, so the clamp is unnecessary and is NOT carried.
+ */
+
+/* The viewer's F constant (waterFogF.glsl:111, F = 0.98). */
+#define LP_WATER_FOG_F 0.98
+/* WATER_FOG_LIGHT_CLAMP (llsettingsvo.h:149, defined llsettingsvo.cpp:916). */
+#define LP_WATER_FOG_LIGHT_CLAMP 0.3
+/* DEFAULT_WATER_HEIGHT (indra_constants.h:158). */
+#define LP_WATER_FOG_DEFAULT_HEIGHT 20.0
+/* Env.DEFAULT_WATER.fogDensity (the default water settings asset). */
+#define LP_WATER_FOG_DEFAULT_DENSITY 2.0
+/* Env.DEFAULT_WATER.fogMod — the default fog modifier; only changes the
+ * density underwater (llsettingswater.cpp:378-401). */
+#define LP_WATER_FOG_DEFAULT_FOG_MOD 0.25
+/* Env.DEFAULT_WATER.fogColor, parsed sRGB (0.0156, 0.149, 0.2509) — linear
+ * (0.001207, 0.019419, 0.051265) once the EOTF runs over it. */
+#define LP_WATER_FOG_DEFAULT_COLOR_R 0.0156
+#define LP_WATER_FOG_DEFAULT_COLOR_G 0.149
+#define LP_WATER_FOG_DEFAULT_COLOR_B 0.2509
+/* The path-length floor (waterFogF.glsl: l = max(depth, 0.1)). */
+#define LP_WATER_FOG_MIN_PATH_LENGTH 0.1
+/* The light exponent (waterFogF.glsl: L = min(..., 1)^(1/1.7)). */
+#define LP_WATER_FOG_LIGHT_EXPONENT 1.7
+
+/* The per-sync fog parameters — the C carrier for the trunk's Lighting
+ * fog fields (Materials.kt: fogColor / fogDensity / fogKS / waterHeight),
+ * resolved by lp_water_fog_resolve from the raw water settings. fog_color
+ * is the PARSED sRGB colour; the shaders / lp_water_fog_view_no_clip
+ * linearise it, exactly as the viewer does (srgb_to_linear(kc.rgb),
+ * waterFogF.glsl:73). density is the ALREADY MODIFIED density
+ * (WaterFog.modifiedWaterFogDensity); ks is waterFogKS. */
+typedef struct {
+    double fog_color[3];
+    double density;
+    double ks;
+    double water_height;
+} LpWaterFog;
+
+/*
+ * lp_water_fog_camera_under_water — camera-below-water detection
+ * (cameraUnderWater, llviewercamera.cpp:700-721): mirror pass or no region
+ * returns false in the viewer; otherwise origin.z < region water height.
+ * The trunk has no mirror pass, so this is just the height comparison,
+ * STRICTLY below (eyeZ == waterHeight is NOT under water). NOT ported:
+ * the viewer's updateCameraLocation keeps the camera 0.2 m
+ * (MIN_DIST_TO_WATER) above/below the surface — the trunk camera may sit
+ * exactly at the plane. Returns 1 when under water, 0 otherwise.
+ * Pure: no base state is needed, so the stub computes it.
+ */
+int lp_water_fog_camera_under_water(double eye_z, double water_height);
+
+/*
+ * lp_water_fog_modified_density — getModifiedWaterFogDensity
+ * (llsettingswater.cpp:378-401): above water the raw density is returned
+ * unchanged; only when underwater AND fog_mod > 0 does it modify — the
+ * modifier is clamped to [0,10] (:384), the density is set to 1.0 if it is
+ * negative and the modifier is non-integer (:394, BUG-233797/233798), then
+ * density = pow(density, fog_mod) (:398). underwater is 0/1.
+ * Pure: no base state is needed, so the stub computes it.
+ */
+double lp_water_fog_modified_density(double density, double fog_mod,
+                                     int underwater);
+
+/*
+ * lp_water_fog_ks — waterFogKS = 1 / max(light_dir.z, 0.3)
+ * (llsettingsvo.cpp:1123). light_dir_z is the Z component of the
+ * normalised sun/moon light direction (SkyState.lightDirection[2]).
+ * Pure: no base state is needed, so the stub computes it.
+ */
+double lp_water_fog_ks(double light_dir_z);
+
+/*
+ * lp_water_fog_view_no_clip — getWaterFogViewNoClip, ported to world
+ * space (waterFogF.glsl:40-73). frag_pos / eye_pos are world-space
+ * positions (Z up); density is the (already modified) fog density; ks is
+ * waterFogKS; fog_color is the parsed sRGB fog colour — it is linearised
+ * here, exactly as the viewer does (srgb_to_linear(kc.rgb) at :73).
+ * Returns the linear fog colour times L in out_rgb, and D in out_alpha —
+ * the caller multiplies the fragment colour by D and adds the fog rgb
+ * (applyWaterFogViewLinearNoClip :94-100).
+ *
+ * World-space reading of the eye-space original: view = normalize(pos) is
+ * the eye->fragment ray; es = -view.z for the world up normal; e0 =
+ * max(waterHeight - eyeZ, 0) is the eye depth below the surface; int_v is
+ * the ray-plane intersection when the eye is above, the eye itself when
+ * below; depth is the length from that entry point to the fragment and
+ * l = max(depth, 0.1).
+ *
+ * Returns 0 on success; 1 when any pointer is NULL, when frag_pos == eye_pos
+ * (the ray is undefined), or when the eye is above the plane and the ray is
+ * horizontal (view.z == 0 — it never meets the plane). Pure: no base state
+ * is needed, so the stub computes it.
+ */
+int lp_water_fog_view_no_clip(const double frag_pos[3],
+                              const double eye_pos[3],
+                              double water_height, double density,
+                              double ks, const double fog_color[3],
+                              double out_rgb[3], double* out_alpha);
+
+/*
+ * lp_water_fog_apply — applyWaterFogViewLinear (waterFogF.glsl:103-110):
+ * a fragment above the water plane is returned unchanged; below it the
+ * NoClip fog applies (color.rgb *= D; color.rgb += fogLinear * L). color
+ * is the fragment colour in the caller's working space; the fog rgb is
+ * linear, as the viewer computes it. A fragment exactly AT the plane
+ * (frag_pos[2] == water_height) is NOT above it, so the fog applies
+ * (depth 0 -> l 0.1). Returns 0 on success; 1 when any pointer is NULL
+ * or the ray is degenerate (see lp_water_fog_view_no_clip).
+ * Pure: no base state is needed, so the stub computes it.
+ */
+int lp_water_fog_apply(const double color[3], const double frag_pos[3],
+                       const double eye_pos[3], double water_height,
+                       double density, double ks,
+                       const double fog_color[3], double out[3]);
+
+/*
+ * lp_water_fog_resolve — the per-sync fog-parameter resolver, mirroring
+ * the EnvironmentRenderer sync (EnvironmentRenderer.kt, session 247):
+ * density is modified for the underwater state here (the viewer's
+ * getModifiedWaterFogDensity, applied in
+ * LLSettingsVOWater::applySpecial, llsettingsvo.cpp:1130-1131) and ks is
+ * 1 / max(lightDirection.z, 0.3) (llsettingsvo.cpp:1123); the fog colour
+ * and water height pass through unchanged. underwater is 0/1 and is the
+ * caller's lp_water_fog_camera_under_water result for the live camera.
+ * The eye position itself is NOT part of this struct — the shell pushes it
+ * per frame with the fog parameters (the trunk's Materials.refog), so the
+ * fog tracks the live camera rather than the ~1/s sync cadence.
+ * Returns 0 on success; 1 when fog_color or out is NULL.
+ * Pure: no base state is needed, so the stub computes it.
+ */
+int lp_water_fog_resolve(double density, double fog_mod, int underwater,
+                         double light_dir_z, const double fog_color[3],
+                         double water_height, LpWaterFog* out);
+
 #ifdef __cplusplus
 }
 #endif
