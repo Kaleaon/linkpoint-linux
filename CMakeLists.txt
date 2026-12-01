@@ -285,3 +285,24 @@ add_executable(e3_remainder_harness
     tools/e3_remainder_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(e3_remainder_harness PRIVATE include)
+
+# U-64 in-viewer account creation harness (no Qt) ---------------------
+# Proves the C ABI U-64 surface (design §14 U-64, Windows
+# session 175 shell spec) compiles, links and runs against the
+# stub. Same standing as the other harnesses: a LINK CHECK ONLY.
+# The gate (lp_is_second_life_login_server) and the scheme
+# parser (lp_join_action_parse) are pure string functions
+# (D-U64-L1) computed by the stub, and the spec's §12 vectors
+# (T1-T16, T13 gate hosts, T17 LINKS-row gating, T18 prefill
+# discipline) are checked against them. No web frame, no modal,
+# no prefill reaches a login form through this surface, and no
+# live join leg is claimed — never attempt a live join against
+# join.secondlife.com. No Registration API, no forgot-password
+# URL, no stored-password symbol is probed (none exist in this
+# contract, deliberately). The Qt 6 LINKS row + JOIN modal +
+# sheets and the live legs (L1-L4) are follow-up, specified in
+# docs/U64-ACCOUNT-CREATION-PARAMETERS.md, not probed here.
+add_executable(account_creation_harness
+    tools/account_creation_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(account_creation_harness PRIVATE include)

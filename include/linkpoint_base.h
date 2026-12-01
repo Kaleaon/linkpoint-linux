@@ -4043,6 +4043,242 @@ int lp_sync_lights_applied(const LpFilamentLightSync* sync,
                            int64_t local_id,
                            LpFilamentLightSpec* out);
 
+/* ---- U-64 in-viewer account creation ----------------------------- */
+/* Contract for the U-64 surface (design §14 U-64; Windows
+ * session 175 shell spec hidden_files/u64-account-creation-
+ * spec.md §§0–14, read in full this cycle). The mechanism is
+ * pinned from the official viewer's own source (main branch):
+ * LLPanelLogin::onClickSignUp opens LLFloaterJoin, a modal
+ * floater (1024x768, single instance, no title/close/
+ * minimize/resize, centred, scroll-wrapped, trusted_content
+ * off, screen darkened 0.8) whose LLMediaCtrl loads the
+ * JoinURL; the join page talks back through a
+ * secondlife:///app/floaterjoin/{ACTION} SLapp bridge
+ * (handler marked sensitive — the join password must never
+ * reach the log): close hides the floater; tos / tc /
+ * privacy open separate web_modal floaters; join/<username>/
+ * <password> fills the login panel's username + password
+ * fields, sets remember-name + remember-password, and
+ * enables login — the user then logs in normally (normal
+ * login hashing; the viewer never stores the handoff
+ * password beyond the form field).
+ *
+ * DECISION D-U64-L1 (this chunk decides the design U-64 open
+ * question "core vs shell for the URL constants + parser"):
+ * the four URL constants, the scheme/action parser and the
+ * system-grid gate live in commonMain as PURE functions, so
+ * every shell intercepts identically; the shell owns the web
+ * frame, the modal, the sheets and the prefill application.
+ * The Windows spec's §9 "zero new C-ABI names" is the
+ * WinUI shell's claim scope (its flow is pure shell); this
+ * Linux target contract PROPOSES these pure symbols for the
+ * base export, and the C-ABI claim session decides the
+ * freeze (they are pure string functions — no session, no
+ * network, no storage — so they cost the claim nothing but
+ * names). Until the export lands the stub computes them.
+ *
+ * LANDING ORDER (design §14 U-64): (1) Create-account entry
+ * on the login screen, gated to system grids; (2) modal web
+ * sheet + scheme interceptor (5 actions, no-log); (3) ToS /
+ * Privacy sheets; (4) credential prefill into the login form;
+ * then normal login -> U-56 onboarding (LoginResult.firstLogin
+ * is the grid's first-login-ever flag, NOT the install
+ * first-run flag).
+ */
+
+/* The four URLs, pinned from the official viewer's settings.xml
+ * (survey §0; viewer-settings.md JoinURL default). The shell
+ * hardcodes these defaults — there is no user-facing JoinURL
+ * setting in M2 and no settings.xml on the shell to read
+ * them from. Deliberately ABSENT: no forgot-password URL
+ * constant — the URL is UNPINNED (G-U64-1); the button is
+ * spec-only until the landing session pins it from the
+ * official viewer's LLPanelLogin forgot-password handler.
+ * A guessed URL is worse than a missing button. */
+#define LP_JOIN_URL     "https://join.secondlife.com/"
+#define LP_JOIN_TOS_URL "https://lindenlab.com/tos"
+#define LP_JOIN_TC_URL  "https://lindenlab.com/legal/second-life-terms-and-conditions"
+#define LP_JOIN_PRIVACY_URL "https://lindenlab.com/privacy"
+
+/* The SLapp bridge prefix, intercepted BEFORE the frame
+ * navigates (spec §4.2): exactly
+ * "secondlife:///app/floaterjoin/" — three slashes,
+ * lowercase scheme and path. Anything else under
+ * "secondlife:///" is NOT intercepted. */
+#define LP_JOIN_BRIDGE_PREFIX "secondlife:///app/floaterjoin/"
+
+/* Modal geometry (spec §3.1): the official floater_join.xml
+ * reference size, and the official 0.8 screen-darkening
+ * overlay behind it (pinned from the settings reference,
+ * not a Linkpoint choice). The Linux shell caps the modal
+ * at the login window's client size minus a 32 px margin
+ * per side on smaller windows, keeping the aspect ratio
+ * (D-U64-8, translated to Qt — see
+ * docs/U64-ACCOUNT-CREATION-PARAMETERS.md). */
+#define LP_JOIN_MODAL_WIDTH  1024
+#define LP_JOIN_MODAL_HEIGHT 768
+#define LP_JOIN_MODAL_DIM_OPACITY 0.8f
+
+/* LpJoinAction — what lp_join_action_parse found in a URL.
+ * NONE means "not intercepted" (a normal web URL, or a
+ * secondlife:/// URL outside the floaterjoin prefix — the
+ * frame loads it / leaves it alone, spec T10/T11/T12).
+ * IGNORED means a floaterjoin action the shell does not
+ * know (T9) — the modal stays open, no error line; unknown
+ * actions are the page's future, not the shell's present.
+ * REJECTED means a malformed join handoff (T7/T8/T15/T16)
+ * — the modal shows "The account page sent a reply the
+ * viewer couldn't use." and stays open; the rejection is
+ * local and silent in the log (no URL, no content). */
+typedef enum LpJoinAction {
+    LP_JOIN_ACTION_NONE = 0,
+    LP_JOIN_ACTION_CLOSE,
+    LP_JOIN_ACTION_TOS,
+    LP_JOIN_ACTION_TC,
+    LP_JOIN_ACTION_PRIVACY,
+    LP_JOIN_ACTION_JOIN,
+    LP_JOIN_ACTION_IGNORED,
+    LP_JOIN_ACTION_REJECTED
+} LpJoinAction;
+
+/* LpJoinPrefill — the credential handoff, form fields ONLY
+ * (spec §6). lp_join_action_parse fills this on a valid
+ * join/<username>/<password>; the shell copies it straight
+ * into the login form's AVATAR NAME TextBox + PASSWORD
+ * PasswordBox and NOWHERE else: never to the DPAPI store,
+ * never to a profile, never to the log, never to a string
+ * that could be formatted into an error message. If the
+ * user closes the app without logging in, the password is
+ * gone — that is the rule, not a bug. The 256-byte buffers
+ * are shell-side storage, NOT a protocol limit (SL
+ * usernames are far shorter; the password is whatever the
+ * page sent). There is deliberately NO storage symbol and
+ * NO log symbol for this struct anywhere in this header —
+ * the handoff password has no other destination. */
+typedef struct LpJoinPrefill {
+    char username[256];
+    char password[256];
+} LpJoinPrefill;
+
+/*
+ * lp_is_second_life_login_server — the system-grid gate
+ * (spec §7; design §14 U-64 isSystemGrid()). Returns 1
+ * iff `login_url` has a host of lindenlab.com or
+ * secondlife.com, or a subdomain of either — the oracle
+ * is base Login.kt:139-143 isSecondLifeLoginServer, and
+ * the evil-host vectors are LoginTest.kt:52-53. The host
+ * match is case-insensitive; a port is stripped before
+ * the match; a missing scheme is tolerated (the whole
+ * string up to the first '/' is taken as the host). Agni
+ * and Aditi pass; OSgrid, Kitely and every custom grid
+ * fail; lindenlab.com.evil.example and notlindenlab.com
+ * are false. The login panel's LINKS row (CREATE ACCOUNT
+ * + FORGOT PASSWORD?) is visible iff this returns 1 for
+ * the SELECTED grid — hidden, never greyed, when it
+ * fails, and recomputed immediately on grid switch. The
+ * gate never depends on network state. DRIFT WARNING
+ * (G-U64-12): this duplicates the base's rule — if the
+ * base's rule ever changes, this copy must follow in the
+ * same session.
+ */
+int lp_is_second_life_login_server(const char* login_url);
+
+/*
+ * lp_join_action_parse — the SLapp bridge interceptor
+ * (spec §4.2, D-U64-5). Parses `url` against the
+ * LP_JOIN_BRIDGE_PREFIX and returns the action; on JOIN
+ * it fills *prefill with the decoded username + password.
+ * Parse rules, decided in the spec and asserted by the
+ * §12 vectors T1-T16 in the harness:
+ *   - The prefix match is exact and case-sensitive
+ *     (T12: .../FloaterJoin/close is NOT intercepted).
+ *   - SPLIT FIRST, THEN percent-decode each segment
+ *     (T5/T6): the path after the prefix is split on
+ *     '/'; each segment is then percent-decoded (%20 ->
+ *     space, %2F -> '/', %40 -> '@'). A %2F inside a
+ *     segment therefore stays INSIDE that segment — it
+ *     cannot smuggle an extra segment. '+' is NOT a
+ *     space in a path segment (only %20 is); a '%'
+ *     not followed by two hex digits is left literal.
+ *   - `join` requires EXACTLY two segments (username,
+ *     password). One segment (T7), zero segments (T8),
+ *     or three-plus segments (T15) are REJECTED; an
+ *     empty username (T16: join//pass) is REJECTED.
+ *     An empty password (join/user/) is accepted as a
+ *     JOIN — the spec names only the empty username as
+ *     a rejection, and the normal login path rejects an
+ *     empty password (recorded as G-U64-L2 in the
+ *     parameters doc).
+ *   - An unknown action (T9) is IGNORED, not an error.
+ *   - A URL not starting with the prefix returns NONE
+ *     (T10/T11) — normal web navigation is never
+ *     intercepted.
+ *   - The username is copied VERBATIM (T14: ruth.resident
+ *     stays ruth.resident — no parseName normalisation
+ *     at prefill time; the normal login path validates
+ *     it when the user presses CONNECT TO GRID).
+ *   - A username containing a literal '/' arrives via
+ *     %2F (G-U64-6: join/user%2Fname/pass -> "user/name");
+ *     SL usernames cannot contain '/', so the prefill
+ *     carries an invalid name into the form and the
+ *     normal login validation rejects it — harmless.
+ * On REJECTED / IGNORED / NONE, *prefill (when non-NULL)
+ * is left UNTOUCHED. When `prefill` is NULL and the
+ * action is JOIN, REJECTED is returned (the handoff has
+ * nowhere to go). When `url` is NULL, NONE is returned.
+ * NO-LOG: this function never logs, and no caller may
+ * log its inputs or the filled prefill — the password
+ * travels in the URL in plaintext (spec §4.3).
+ */
+LpJoinAction lp_join_action_parse(const char* url,
+                                  LpJoinPrefill* prefill);
+
+/*
+ * DELIBERATELY NOT DECLARED in this chunk (spec §§1/8/9,
+ * K-U64-2, K-U64-4 — do not add them without the chunk
+ * that owns them):
+ *   - NO lp_grid_create_account reuse: the header-draft
+ *     §8 reservation is the OFFLINE-GRID local-account
+ *     feature (create an account on your own OpenSim
+ *     grid), a different feature with a different
+ *     meaning and no password parameter. It is NOT
+ *     reused for the Linden web join, which takes a
+ *     password through a URL and must never take one
+ *     through the C ABI. The reservation stays the
+ *     offline-grid spec's, untouched by this chunk.
+ *   - NO Registration API symbols (check_name /
+ *     create_user / get_last_names): the legacy SL wiki
+ *     API (~2008) is NOT the viewer path and must not
+ *     be built against. There is ONE endpoint, the
+ *     JoinURL web page — no signup API client exists.
+ *   - NO forgot-password URL symbol: G-U64-1, unpinned
+ *     until the landing session pins it from the
+ *     official viewer. The button is spec-only.
+ *   - NO web-view / renderer symbols: the web frame
+ *     (Qt WebEngine where available, else the system
+ *     browser — see the parameters doc) is pure shell;
+ *     the base has no web-view seam and gains none
+ *     here.
+ *   - NO stored-password symbols: remember-password
+ *     has no M2 effect (K-U64-4) — the shell has no
+ *     password store to set it on, so the flag is
+ *     acknowledged and dropped; the password lives in
+ *     the form field for this login attempt only. A
+ *     future DPAPI opt-in is a Joe/design decision
+ *     (G-U64-11), not smuggled in through this
+ *     handoff.
+ *   - NO login-call symbol: the prefill logs in through
+ *     the EXISTING lp_login_async / lp_login path with
+ *     the existing LpLoginRequest — the prefill changes
+ *     NOTHING about the login call.
+ *   - NO onboarding symbol: after a successful first
+ *     login (LoginResult.firstLogin == true) the U-56
+ *     onboarding mode engages per its own rules (core
+ *     landed; shell trim still to come, G-U64-10). The
+ *     join flow hands off via firstLogin and builds no
+ *     onboarding UI of its own.
+ * ================================================================== */
+
 #ifdef __cplusplus
 }
 #endif

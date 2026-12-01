@@ -1717,3 +1717,132 @@ traffic (OpenSim sends no PARAMS_LIGHT in normal traffic).
 - **Disk**: 54 GB free at cycle close — BELOW the 55 GB
   floor. Nothing was downloaded this cycle; source-only
   work, /tmp harness binaries removed.
+
+# Verification record — Linkpoint Linux, mirror cycle 20 (Dec 1, 2026)
+
+## 1. What landed
+
+U-64 in-viewer account creation (design §14 U-64): the Linux C ABI
+contract + parameters + harness, mirroring Windows loop session
+175's WinUI 3 shell spec (`hidden_files/u64-account-creation-
+spec.md`, 675 lines, §§0–14 — read in full this cycle) translated
+to Linux parameters. Design §14 U-64
+(`NEW-VERSION-DESIGN.md:3555–3623`) re-read this cycle.
+
+- `include/linkpoint_base.h`: U-64 section — the four URL constants
+  (`LP_JOIN_URL` `https://join.secondlife.com/`,
+  `LP_JOIN_TOS_URL` `https://lindenlab.com/tos`, `LP_JOIN_TC_URL`
+  `https://lindenlab.com/legal/second-life-terms-and-conditions`,
+  `LP_JOIN_PRIVACY_URL` `https://lindenlab.com/privacy`); the
+  bridge prefix `LP_JOIN_BRIDGE_PREFIX`
+  `secondlife:///app/floaterjoin/`; modal constants 1024×768 and
+  dim 0.8f; `LpJoinAction` (NONE / CLOSE / TOS / TC / PRIVACY /
+  JOIN / IGNORED / REJECTED); `LpJoinPrefill` (username + password,
+  256-byte buffers, form fields ONLY — no storage symbol, no log
+  symbol); `lp_is_second_life_login_server` (the system-grid gate,
+  oracle base `Login.kt:139–143`); `lp_join_action_parse`
+  (split-then-decode, `join` requires exactly two segments, unknown
+  actions ignored, case-sensitive, verbatim username, no-log).
+  Decision D-U64-L1 recorded: the URL constants + parser + gate
+  live in commonMain as pure functions (the design left "core vs
+  shell" open; this chunk decides commonMain for the pure parts,
+  shell for the web frame / modal / prefill application); the
+  C-ABI claim session owns the freeze.
+- `tools/linkpoint_base_stub.cpp`: the pure gate + parser computed
+  by the stub (same standing as the camera presets and the LOD
+  resolver); no web frame, no modal, no session in the stub.
+- `tools/account_creation_harness.cpp` (new) + CMake target
+  `account_creation_harness`.
+- `docs/U64-ACCOUNT-CREATION-PARAMETERS.md` (new): Qt 6 consumption
+  (LINKS row, JOIN modal `QDialog`, Qt WebEngine where available
+  else system-browser fallback — D-U64-L2, record which, never fake
+  one — scheme interceptor, ToS/T&C/Privacy sheets, credential
+  prefill, keyboard-first, resizable window, XDG config: no new
+  key), control map, state machine, vectors T1–T20, corrections
+  K-U64-1–5, gaps G-U64-1–12 + Linux gaps G-U64-L1–L3, live legs
+  L1–L4.
+
+Deliberately NOT declared: no `lp_grid_create_account` reuse
+(K-U64-2 — the offline-grid feature, not the Linden web join);
+no Registration API symbols (not the viewer path, never build);
+no forgot-password URL symbol (G-U64-1, unpinned — spec-only);
+no web-view / renderer symbols (pure shell); no stored-password
+symbols (K-U64-4 — remember-password has no M2 effect); no
+login-call symbol (existing `lp_login` path unchanged); no
+onboarding symbol (U-56 handoff via `firstLogin`, G-U64-10).
+
+## 2. New harness — VERIFIED
+
+`account_creation_harness` compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) and runs, all 72 stub checks pass:
+constants 7 (four URLs, bridge prefix, 1024×768, dim 0.8); gate
+17 (T13 six hosts + bare domains, join.secondlife.com subdomain,
+case-insensitive host, port stripped, scheme-less tolerated, NULL /
+empty / local OpenSim / secondlife.com.evil.example); parser
+actions T1–T4 (close/tos/tc/privacy, prefill untouched); join
+T5 (Ruth Resident), T6 (%2F stays inside the segment, b/c),
+T14 (ruth.resident verbatim, p@ss!), G-U64-6 (user/name);
+rejections T7/T8/T8b/T15/T16 (one / zero / bare / three segments /
+empty username — prefill untouched each time); ignored / not
+intercepted T9–T12 (unknown → IGNORED, https URL → NONE,
+secondlife:///app/other → NONE, FloaterJoin → NONE, Close →
+IGNORED, NULL URL → NONE, bare prefix → IGNORED); edge cases
+G-U64-L2 (join/user/ → JOIN, empty password), G-U64-L3
+(close/extra → CLOSE), JOIN with NULL prefill → REJECTED, close
+with NULL prefill → CLOSE, '+' literal, invalid %zz literal;
+T17 LINKS-row gating via the gate predicate (OSgrid absent,
+Agni present, custom absent). The harness NEVER prints a
+password — password checks compare strcmp() results only.
+Local OpenSim answers on `http://127.0.0.1:9000/` (HTTP 404 =
+grid listening; grid was UP at cycle start, no restore needed);
+nothing downloaded, /tmp harness binaries removed.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All seventeen prior harnesses compile clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) and run, every call failing
+honestly as base_not_linked: e1_light 13, e3_light 14,
+u60_text_mode 29, eviction 28, camera 73, camera_floater 36,
+light_fade 29, macro 22, voice_gate 14, mesh_lod 47, lod_ui
+54, teleport 32, teleport_ui 63, u62_voice_moderation 105,
+e3_remainder 55 [ok] checks; login + animesh use a different
+output format (no [ok] markers) but both ran rc 0 and reported
+base_not_linked honestly. The macro harness's 7 "FAILED"
+strings are the expected MacroOutcome.FAILED enum values on
+[ok] lines, the teleport harness's 4 are the FAILED phase
+name on [ok] lines, and the teleport_ui harness's 9 are the
+word FAILED in [ok] check names — verified by grep, zero
+real failures anywhere.
+
+## 4. Live leg (not claimed)
+
+No live join leg is claimed: the base has NO exported C ABI
+yet (no @CName exports, no `.so`), there is no Qt 6 on this
+VM, and the header remains a documented target contract the
+base-side export must satisfy; the harness proves only the
+pure gate + parser vs the stub, never a live leg. No live
+join against join.secondlife.com was attempted (a real
+account creation is JOE-GATED, spec §11.6). The live legs
+(L1 modal on Joe's PC + log grep for the test password, L2
+WebEngine-missing fallback, L3 offline RETRY, L4 live-grid
+gate) wait on the `.so` link + a Qt 6 machine (+ Joe for L4).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (LoginDialog LINKS row, JOIN modal `QDialog`,
+  `QWebEngineView` frame + `QWebEngineUrlSchemeHandler`
+  interceptor, ToS/T&C/Privacy sheets): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live legs L1–L4** (see §4): wait on the `.so` link + a
+  Qt 6 machine (+ Joe for L4).
+- **Forgot-password URL** (G-U64-1): unpinned; the button is
+  spec-only until pinned from the official viewer.
+- **ToS age floor** (G-U64-2): unverified; landing chunk
+  checks the live ToS page.
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.

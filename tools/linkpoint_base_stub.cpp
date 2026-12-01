@@ -14,6 +14,7 @@
  */
 #include "linkpoint_base.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1585,6 +1586,151 @@ int lp_sync_lights_applied(const LpFilamentLightSync* sync,
     (void)local_id;
     (void)out;
     return 1; /* base_not_linked: nothing tracked */
+}
+
+/* ---- U-64 in-viewer account creation — stub ---------------------- */
+/* The gate and the scheme parser are PURE string functions
+ * (D-U64-L1): the stub computes them, exactly as it computes
+ * the camera presets and the LOD resolver. A caller that
+ * mistakes the stub's gate/parse answers for a live join
+ * flow is still wrong about everything else: no web frame
+ * exists, no modal opens, no prefill ever reaches a login
+ * form through this surface. The stateful half (the modal,
+ * the sheets, the login call) does not exist in the stub. */
+
+static int u64_hex_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* Percent-decode src[0..src_len) into dst (dst_len incl. NUL).
+ * '%' followed by two hex digits decodes to one byte; a '%'
+ * not followed by two hex digits is left literal; '+' is NOT
+ * a space in a path segment. Returns 0 on success, 1 when
+ * the decoded value does not fit dst. */
+static int u64_pct_decode(const char* src, size_t src_len, char* dst,
+                          size_t dst_len) {
+    size_t o = 0;
+    for (size_t i = 0; i < src_len; i++) {
+        char c = src[i];
+        if (c == '%' && i + 2 < src_len) {
+            int hi = u64_hex_val(src[i + 1]);
+            int lo = u64_hex_val(src[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                if (o + 1 >= dst_len) return 1;
+                dst[o++] = static_cast<char>((hi << 4) | lo);
+                i += 2;
+                continue;
+            }
+        }
+        if (o + 1 >= dst_len) return 1;
+        dst[o++] = c;
+    }
+    dst[o] = '\0';
+    return 0;
+}
+
+/* Case-insensitive host == domain, or host ends with
+ * '.' + domain. `host` is NOT NUL-terminated (host_len). */
+static int u64_host_is_domain(const char* host, size_t host_len,
+                              const char* domain) {
+    size_t dlen = std::strlen(domain);
+    if (host_len == dlen) {
+        for (size_t i = 0; i < dlen; i++) {
+            if (std::tolower(static_cast<unsigned char>(host[i])) !=
+                domain[i])
+                return 0;
+        }
+        return 1;
+    }
+    if (host_len > dlen + 1 && host[host_len - dlen - 1] == '.') {
+        const char* tail = host + (host_len - dlen);
+        for (size_t i = 0; i < dlen; i++) {
+            if (std::tolower(static_cast<unsigned char>(tail[i])) !=
+                domain[i])
+                return 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+int lp_is_second_life_login_server(const char* login_url) {
+    if (login_url == nullptr || login_url[0] == '\0') return 0;
+    /* Host starts after "://" when a scheme is present,
+     * otherwise at the start of the string. */
+    const char* host = login_url;
+    const char* scheme_end = std::strstr(login_url, "://");
+    if (scheme_end != nullptr) host = scheme_end + 3;
+    /* Host ends at the first '/', '?', '#', or ':' (port). */
+    size_t host_len = 0;
+    while (host[host_len] != '\0' && host[host_len] != '/' &&
+           host[host_len] != '?' && host[host_len] != '#' &&
+           host[host_len] != ':')
+        host_len++;
+    if (host_len == 0) return 0;
+    return u64_host_is_domain(host, host_len, "lindenlab.com") ||
+           u64_host_is_domain(host, host_len, "secondlife.com");
+}
+
+LpJoinAction lp_join_action_parse(const char* url,
+                                  LpJoinPrefill* prefill) {
+    if (url == nullptr) return LP_JOIN_ACTION_NONE;
+    const char* prefix = LP_JOIN_BRIDGE_PREFIX;
+    size_t plen = std::strlen(prefix);
+    if (std::strncmp(url, prefix, plen) != 0)
+        return LP_JOIN_ACTION_NONE;
+    const char* rest = url + plen;
+    if (rest[0] == '\0') return LP_JOIN_ACTION_IGNORED;
+    /* First segment is the action name (matched raw,
+     * case-sensitive, before any decoding). */
+    const char* slash = std::strchr(rest, '/');
+    size_t action_len =
+        (slash != nullptr) ? static_cast<size_t>(slash - rest)
+                           : std::strlen(rest);
+    /* Exact-match helper over the raw segment. */
+    auto action_is = [&](const char* name) -> int {
+        size_t nlen = std::strlen(name);
+        return action_len == nlen &&
+               std::strncmp(rest, name, nlen) == 0;
+    };
+    if (action_is("close")) return LP_JOIN_ACTION_CLOSE;
+    if (action_is("tos")) return LP_JOIN_ACTION_TOS;
+    if (action_is("tc")) return LP_JOIN_ACTION_TC;
+    if (action_is("privacy")) return LP_JOIN_ACTION_PRIVACY;
+    if (!action_is("join")) return LP_JOIN_ACTION_IGNORED;
+    /* join: the remainder after "join" must be exactly
+     * "/<username>/<password>" — two segments, non-empty
+     * username. Split FIRST, then percent-decode each
+     * segment, so %2F cannot smuggle a third segment. */
+    if (slash == nullptr) return LP_JOIN_ACTION_REJECTED;
+    const char* seg1 = slash + 1;
+    const char* slash2 = std::strchr(seg1, '/');
+    if (slash2 == nullptr) return LP_JOIN_ACTION_REJECTED; /* T7 */
+    size_t seg1_len = static_cast<size_t>(slash2 - seg1);
+    if (seg1_len == 0) return LP_JOIN_ACTION_REJECTED; /* T16 */
+    const char* seg2 = slash2 + 1;
+    if (std::strchr(seg2, '/') != nullptr)
+        return LP_JOIN_ACTION_REJECTED; /* T15: 3+ segments */
+    if (prefill == nullptr) return LP_JOIN_ACTION_REJECTED;
+    /* Decode into temporaries first so a too-long segment
+     * leaves *prefill untouched. */
+    char user[sizeof(prefill->username)];
+    char pass[sizeof(prefill->password)];
+    if (u64_pct_decode(seg1, seg1_len, user, sizeof(user)) != 0)
+        return LP_JOIN_ACTION_REJECTED;
+    if (u64_pct_decode(seg2, std::strlen(seg2), pass,
+                       sizeof(pass)) != 0)
+        return LP_JOIN_ACTION_REJECTED;
+    std::strncpy(prefill->username, user,
+                 sizeof(prefill->username) - 1);
+    prefill->username[sizeof(prefill->username) - 1] = '\0';
+    std::strncpy(prefill->password, pass,
+                 sizeof(prefill->password) - 1);
+    prefill->password[sizeof(prefill->password) - 1] = '\0';
+    return LP_JOIN_ACTION_JOIN;
 }
 
 } // extern "C"
