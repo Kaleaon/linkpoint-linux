@@ -1486,6 +1486,360 @@ int64_t lp_texture_bytes_used(void);
  * - no fetch-priority-by-virtual-size symbol: the trunk
  *   fetcher has no per-face pixel area. */
 
+/* ---- Camera presets + LEAP-style camera API (U-61, design §14) ---- */
+/*
+ * Contract for the base's U-61 camera surface, landed in
+ * linkpoint-base main fe95aaba (Nov 30, 2026, 20:45 CST; local
+ * c32d129, tree 9e63fb91; landing record
+ * docs/WORK-QUEUE.md :2145-2190; suite 1189 -> 1218, +29:
+ * CameraTest 20 + CameraSessionTest 9; konanc linux_x64 clean;
+ * live leg LIVE-LEG-OK vs the local OpenSim). Source of truth
+ * (read-only, do not modify base-seed — the local base-seed
+ * clone is STALE at the a117d74 claim, so this contract was
+ * pinned field-for-field against remote main fe95aaba via the
+ * GitHub API + raw reads of Camera.kt, LeapCamera.kt,
+ * ViewerSession.kt :2097-2210 and ViewerMode.kt):
+ *   core/scene/Camera.kt — CameraMode (ThirdPerson / Mouselook /
+ *     Flycam / Orbit), CameraState (position, rotation quaternion,
+ *     focus, fovRadians, mode; lookAt maps +X onto the focus
+ *     direction, up (0,0,1) unless near-vertical), CameraPreset
+ *     (name, cameraOffset, focusOffset, fovRadians, offsetScale,
+ *     zoomFraction; resolve = the viewer's third-person math),
+ *     CameraPresetSettings (activeName, customs; serialize /
+ *     parse the `# linkpoint-camera-presets v1` file format)
+ *   core/scene/LeapCamera.kt — LeapCameraApi (API_NAME "LLAgent",
+ *     OP_GET_CAMERA "getCamera", getCameraReply / dispatch)
+ *   core/ViewerSession.kt — cameraPresetSettings / cameraState
+ *     StateFlows, updateCameraPresetSettings,
+ *     loadCameraPresetSettings, cameraPresetSettingsText,
+ *     applyCameraPreset, saveCameraPreset, deleteCameraPreset,
+ *     resetCameraPresets, updateCameraState, leapCameraReply,
+ *     dispatchLeapCamera
+ *   core/mode/ViewerMode.kt — CameraOffset (x = forward axis,
+ *     negative = behind), first-person default D56.4 (mouselook
+ *     is a mode; avatar visibility follows
+ *     ViewerMode.firstPersonAvatarVisible)
+ *
+ * The six pinned presets (CameraPreset.BUILT_INS) — the values
+ * are verbatim from the official viewer preset files at
+ * cf586871 (Front/Rear/Side.xml) and Penny Patton's
+ * over-the-shoulder table (Inara tutorial), and nothing else:
+ *   Front View  cam ( 2.2, 0.0, 0.0)  focus (0.0, 0.0, 0.0)
+ *   Rear View   cam (-3.0, 0.0, 0.75) focus (1.0, 0.0, 1.0)
+ *   Side View   cam (-1.0, 0.7, 0.5)  focus (1.5, 0.7, 1.0)
+ *   Over the Shoulder — Left   cam (-2.0,  0.4, -0.2) focus (0.9,  0.7, 0.2), scale 1.5
+ *   Over the Shoulder — Centre cam (-2.0,  0.0, -0.2) focus (0.9,  0.0, 0.2), scale 1.5
+ *   Over the Shoulder — Right  cam (-2.0, -0.4, -0.2) focus (0.9, -0.7, 0.2), scale 1.5
+ *   (Penny Patton offsets are the stored values; the 1.5 scale
+ *   lives in offsetScale, not baked into the offsets.)
+ * All six share the defaults: fov 1.047197551 rad (60°, the
+ * official CameraAngle), zoomFraction 0.90322577953338623 (the
+ * preset-file value — the survey's 0.9 is the rounded settings
+ * default, NOT the file value), offsetScale 1.0 except the three
+ * Penny Patton presets at 1.5. Default active preset "Rear View"
+ * (the file-level PresetCameraActive "Default" is a leftover).
+ *
+ * Resolve math (official viewer 26.5.1, llagentcamera.cpp,
+ * calcCameraPositionTargetGlobal): focus = avatar root position
+ * + rotated focus offset (UNSCALED — no scale key exists for the
+ * focus offset); camera = focus + rotated camera offset x
+ * zoomFraction x offsetScale; the camera looks at the focus
+ * (CameraState.lookAt). CameraOffset x = forward axis, negative
+ * = behind the avatar.
+ *
+ * Settings format (core owns the format, the SHELL owns the
+ * file — D56.5/D60.4 pattern): per-account, lives in
+ * ~/.config/linkpoint/ on the Linux shell, never beside the
+ * binary:
+ *   # linkpoint-camera-presets v1
+ *   active=<name>
+ *   [preset "<name>"]
+ *   camera_offset=x,y,z
+ *   focus_offset=x,y,z
+ *   fov=<radians>
+ *   offset_scale=<float>
+ *   zoom_fraction=<float>
+ * Parse is tolerant and fails safe: blank lines, `#` comments
+ * and unknown keys ignored; a missing/unparseable value falls
+ * back to its default; an unknown active name falls back to
+ * "Rear View"; a custom block with a blank name is dropped.
+ * A custom may share a built-in's name — that REPLACES the
+ * built-in (the official Save floater permits it); reset
+ * restores the built-ins and drops the customs. Built-ins
+ * cannot be deleted, only replaced and reset.
+ *
+ * LEAP read-out (official viewer 26.5.1, llagentlistener.cpp):
+ * LLAgent/getCamera requires a ["reply"] pump name and replies
+ * with position [x,y,z], rotation [x,y,z,w], fov (radians),
+ * focus_position [x,y,z] — all in agent coordinates. getCamera
+ * exists at cf586871 too (3 hits in llagentlistener.cpp) — it
+ * is NOT 26.5-new in code; 26.5's note announced it. The op
+ * lives in LLAgentListener, not llleaplistener.cpp (zero camera
+ * ops there at cf586871 and at 26.5.1).
+ *
+ * Known delta, do not "fix" it: the viewer's live camera adds
+ * mThirdPersonHeadOffset on top of the frame centre; the core
+ * does not model it (resolve starts from the avatar root
+ * position) — the shell refines with head height.
+ *
+ * Deliberately NOT declared:
+ *   - No LEAP transport symbol. The LEAP transport (child
+ *     process, stdin/stdout LLSD pumps, the `reply` pump name
+ *     from the request) does NOT exist in core — LeapCameraApi
+ *     is the compatibility read-out surface only; the caller
+ *     routes the reply to the request's `reply` pump. There is
+ *     no transport for the shell to call.
+ *   - No Kokua extra presets. Kokua's five extra presets
+ *     (Left / Right / Top / FPS / Nearer) are UNPINNED — 6+
+ *     failed pin attempts, no values exist in any tree the base
+ *     session could reach. Their values are never invented and
+ *     no symbol for them is declared here.
+ *   - No orbit-controller symbol. Orbit is U-66's job
+ *     (CameraMode.Orbit exists as a mode value only); the live
+ *     camera drive below is the shell-owned mouselook / flycam /
+ *     orbit / focus path, not a controller.
+ *   - No follow-cam symbols. setCameraParams /
+ *     removeCameraParams (follow-cam, permission-gated in LSL
+ *     terms) are not in this chunk.
+ *   - No CameraOffsetBuild / AvatarSitRotation / TrackFocusObject
+ *     symbols. CameraOffsetBuild (-6, 0, 6) is a global
+ *     build-mode offset identical in all three preset files,
+ *     not a per-preset value; AvatarSitRotation is the identity
+ *     quaternion in all three; TrackFocusObject is 1 in all
+ *     three. None of those are in CameraPreset.
+ *
+ * STATUS (Nov 30, 2026): same as the login/animesh/E-1/macro/
+ * E-3/voice/U-60/eviction surfaces — the base does NOT yet
+ * export these symbols. These declarations are the TARGET
+ * CONTRACT the base-side export must satisfy.
+ */
+
+/* The six pinned presets, in BUILT_INS order (3 official + 3
+ * Penny Patton). */
+#define LP_CAMERA_PRESET_COUNT 6
+#define LP_CAMERA_PRESET_FRONT  0
+#define LP_CAMERA_PRESET_REAR   1
+#define LP_CAMERA_PRESET_SIDE   2
+#define LP_CAMERA_PRESET_OVER_SHOULDER_LEFT   3
+#define LP_CAMERA_PRESET_OVER_SHOULDER_CENTRE 4
+#define LP_CAMERA_PRESET_OVER_SHOULDER_RIGHT  5
+
+/* Official CameraAngle — 60 degrees in radians (F32 value from
+ * the preset files). */
+#define LP_CAMERA_DEFAULT_FOV_RADIANS 1.047197551f
+/* Official CameraOffsetScale default. */
+#define LP_CAMERA_DEFAULT_OFFSET_SCALE 1.0f
+/* Official CameraZoomFraction from the preset files (NOT the
+ * rounded 0.9 settings default). */
+#define LP_CAMERA_DEFAULT_ZOOM_FRACTION 0.90322577953338623f
+/* The default active preset (official PresetCameraActive
+ * default; the files' "Default" is a leftover). */
+#define LP_CAMERA_DEFAULT_ACTIVE_NAME "Rear View"
+/* The per-account settings file format (core owns the format,
+ * the shell owns the file). */
+#define LP_CAMERA_PRESETS_FILE_FORMAT "# linkpoint-camera-presets v1"
+/* The LEAP event-API name and op (llagentlistener.cpp). */
+#define LP_CAMERA_LEAP_API_NAME "LLAgent"
+#define LP_CAMERA_LEAP_OP_GET_CAMERA "getCamera"
+
+/* Camera mode — mirrors CameraMode. Mouselook is a mode, not a
+ * preset (D56.4); Orbit exists as a mode value only — its
+ * controller is U-66's job. */
+typedef enum LpCameraMode {
+    LP_CAMERA_THIRD_PERSON = 0,
+    LP_CAMERA_MOUSELOOK = 1,
+    LP_CAMERA_FLYCAM = 2,
+    LP_CAMERA_ORBIT = 3
+} LpCameraMode;
+
+/* One camera preset — mirrors CameraPreset exactly. Offsets are
+ * in the avatar's frame: x = forward (negative = behind),
+ * y = side (positive = left), z = up. focus_offset is
+ * UNSCALED by offset_scale / zoom_fraction on resolve. */
+typedef struct LpCameraPreset {
+    char name[128];           /* e.g. "Rear View" */
+    float camera_offset[3];   /* camera offset, avatar frame */
+    float focus_offset[3];    /* focus offset, avatar frame, unscaled */
+    float fov_radians;        /* default LP_CAMERA_DEFAULT_FOV_RADIANS */
+    float offset_scale;       /* default 1.0; Penny Patton presets 1.5 */
+    float zoom_fraction;      /* default LP_CAMERA_DEFAULT_ZOOM_FRACTION */
+} LpCameraPreset;
+
+/* The camera's state of record — mirrors CameraState. Position
+ * and focus are in agent (region) coordinates; rotation maps
+ * +X (the view forward axis) onto the focus direction. */
+typedef struct LpCameraState {
+    float position[3];
+    float rotation[4];  /* quaternion [x, y, z, w] */
+    float focus[3];
+    float fov_radians;
+    int32_t mode;       /* LpCameraMode */
+} LpCameraState;
+
+/* The LEAP getCamera reply — mirrors LeapCameraApi.getCameraReply
+ * exactly: position, rotation [x,y,z,w], fov (radians),
+ * focus_position — all in agent coordinates. */
+typedef struct LpCameraGetCameraReply {
+    float position[3];
+    float rotation[4];  /* quaternion [x, y, z, w] */
+    float fov_radians;
+    float focus_position[3];
+} LpCameraGetCameraReply;
+
+/* Camera preset settings — mirrors CameraPresetSettings. The
+ * active preset is stored by name; `custom_count` is the number
+ * of custom presets in `customs` (0 = none). A custom may share
+ * a built-in's name (it replaces it); reset drops all customs.
+ * The settings are a per-account preference — NOT cleared on
+ * connect/disconnect. */
+typedef struct LpCameraPresetSettings {
+    char active_name[128];    /* default "Rear View" */
+    LpCameraPreset customs[64];
+    int32_t custom_count;
+} LpCameraPresetSettings;
+
+/*
+ * lp_camera_builtin_preset — one of the six pinned built-ins by
+ * index (LP_CAMERA_PRESET_* above), in BUILT_INS order. Returns
+ * 0 on success and fills `out`; non-zero on an out-of-range
+ * index. The values are compile-time constants of this contract
+ * (pinned from the viewer preset files / Penny Patton table),
+ * so the stub answers them honestly — this is the ONE call in
+ * this section that succeeds against the stub, because the
+ * values live in the contract, not in the base. The harness
+ * checks all six against the pinned values.
+ */
+int lp_camera_builtin_preset(int32_t index, LpCameraPreset* out);
+
+/*
+ * lp_camera_preset_resolve — resolve a preset into a camera
+ * state for an avatar at avatar_xyz facing avatar_rotation
+ * (quaternion [x,y,z,w]; the viewer's third-person math:
+ * focus = avatar position + rotated focus offset, unscaled;
+ * camera = focus + rotated camera offset x zoomFraction x
+ * offsetScale; the camera looks at the focus). Returns 0 on
+ * success and fills `out` (mode ThirdPerson); non-zero on a
+ * bad argument / base not linked. The shell refines the result
+ * with head height — the core does not model
+ * mThirdPersonHeadOffset. Against the stub this returns 1
+ * (the resolve math lives in core, not in the contract).
+ */
+int lp_camera_preset_resolve(const LpCameraPreset* preset,
+                             const float avatar_xyz[3],
+                             const float avatar_rotation[4],
+                             LpCameraState* out);
+
+/*
+ * lp_camera_get_settings / lp_camera_set_settings — read /
+ * replace the camera preset settings
+ * (ViewerSession.cameraPresetSettings /
+ * updateCameraPresetSettings; the shell persists them
+ * per-account in ~/.config/linkpoint/ in the
+ * `# linkpoint-camera-presets v1` format, the core owns the
+ * shape and the defaults). Returns 0 on success, non-zero
+ * with "base_not_linked" until the export lands.
+ */
+int lp_camera_get_settings(LpCameraPresetSettings* out);
+int lp_camera_set_settings(const LpCameraPresetSettings* settings);
+
+/*
+ * lp_camera_settings_text — serialize the current settings for
+ * the shell's per-account file (ViewerSession.
+ * cameraPresetSettingsText). Fills `out` (NUL-terminated);
+ * returns 0 on success, non-zero when the buffer is too small
+ * or until the export lands.
+ */
+int lp_camera_settings_text(char* out, size_t out_len);
+
+/*
+ * lp_camera_load_settings_text — load settings from the
+ * shell's per-account file text (ViewerSession.
+ * loadCameraPresetSettings; NULL/blank text = defaults; the
+ * tolerant fail-safe parse lives in core). Returns 0 on
+ * success, non-zero until the export lands.
+ */
+int lp_camera_load_settings_text(const char* text);
+
+/*
+ * lp_camera_apply_preset — apply the preset named `name`
+ * (ViewerSession.applyCameraPreset: custom override first,
+ * then built-in, then Rear View; resolves the camera at the
+ * avatar and makes the preset active). Returns 1 when applied,
+ * 0 when no preset of that name exists (plus a ViewerNotice
+ * in the session), -1 when the base is not linked.
+ */
+int lp_camera_apply_preset(const char* name);
+
+/*
+ * lp_camera_save_preset — store a custom preset
+ * (ViewerSession.saveCameraPreset; a custom sharing a
+ * built-in's name replaces it). Returns 1 when stored, 0
+ * when the preset has a blank name (plus a ViewerNotice),
+ * -1 when the base is not linked.
+ */
+int lp_camera_save_preset(const LpCameraPreset* preset);
+
+/*
+ * lp_camera_delete_preset — drop a custom preset by name
+ * (ViewerSession.deleteCameraPreset; built-ins are
+ * unaffected — returns 0 plus a notice for a built-in name;
+ * deleting the active custom falls back to "Rear View").
+ * Returns 1 when a custom was dropped, 0 when nothing was
+ * dropped (unknown name, or a built-in), -1 when the base is
+ * not linked.
+ */
+int lp_camera_delete_preset(const char* name);
+
+/*
+ * lp_camera_reset_presets — restore the defaults
+ * (ViewerSession.resetCameraPresets: Rear View active, no
+ * customs; re-resolves the camera at the avatar). Returns 0
+ * on success, non-zero until the export lands.
+ */
+int lp_camera_reset_presets(void);
+
+/*
+ * lp_camera_get_state — the camera's state of record
+ * (ViewerSession.cameraState; cleared to the default Rear
+ * View state on disconnect). Returns 0 on success and fills
+ * `out`; non-zero until the export lands.
+ */
+int lp_camera_get_state(LpCameraState* out);
+
+/*
+ * lp_camera_update_state — replace the live camera state
+ * (ViewerSession.updateCameraState; the shell drives this for
+ * mouselook / flycam / orbit / focus changes — the shell owns
+ * the live camera, the core holds the state of record for LEAP
+ * + consumers). Returns 0 on success, non-zero until the
+ * export lands.
+ */
+int lp_camera_update_state(const LpCameraState* state);
+
+/*
+ * lp_camera_get_camera — the LEAP getCamera read-out for the
+ * current camera state (ViewerSession.leapCameraReply /
+ * LeapCameraApi.getCameraReply): position, rotation [x,y,z,w],
+ * fov (radians), focus_position — agent coordinates. Returns
+ * 0 on success and fills `out`; non-zero until the export
+ * lands. There is NO transport behind this call: the LEAP
+ * transport (child process, stdin/stdout LLSD pumps, the
+ * `reply` pump name) does not exist in core, so the shell
+ * routes the reply itself if it ever speaks LEAP.
+ */
+int lp_camera_get_camera(LpCameraGetCameraReply* out);
+
+/*
+ * lp_camera_dispatch_leap — dispatch a LEAP-style camera
+ * request over the current state (ViewerSession.
+ * dispatchLeapCamera / LeapCameraApi.dispatch): returns 1 and
+ * fills `out` when api is "LLAgent" and op is "getCamera",
+ * 0 for any other API or op (the caller routes unknown ops
+ * elsewhere), -1 when the base is not linked.
+ */
+int lp_camera_dispatch_leap(const char* api, const char* op,
+                            LpCameraGetCameraReply* out);
+
 #ifdef __cplusplus
 }
 #endif

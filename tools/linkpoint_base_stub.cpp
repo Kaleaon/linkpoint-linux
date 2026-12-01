@@ -528,4 +528,152 @@ int64_t lp_texture_bytes_used(void) {
     return -1; /* unknown / base not linked */
 }
 
+/* ---- Camera presets + LEAP-style camera API (U-61) — stub. ---- */
+/* Every call fails honestly (rc 1 / -1) EXCEPT
+ * lp_camera_builtin_preset: the six preset values are pinned
+ * constants of the contract itself (viewer preset files at
+ * cf586871 + Penny Patton table), so the stub answers them
+ * from the same table the header documents — the values live
+ * in the contract, not in the base. Everything else (resolve,
+ * settings, apply/save/delete/reset, state, LEAP read-out)
+ * lives in core and fails honestly until the export lands. */
+
+int lp_camera_builtin_preset(int32_t index, LpCameraPreset* out) {
+    static const LpCameraPreset kPresets[LP_CAMERA_PRESET_COUNT] = {
+        {"Front View", {2.2f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+         LP_CAMERA_DEFAULT_FOV_RADIANS, 1.0f,
+         LP_CAMERA_DEFAULT_ZOOM_FRACTION},
+        {"Rear View", {-3.0f, 0.0f, 0.75f}, {1.0f, 0.0f, 1.0f},
+         LP_CAMERA_DEFAULT_FOV_RADIANS, 1.0f,
+         LP_CAMERA_DEFAULT_ZOOM_FRACTION},
+        {"Side View", {-1.0f, 0.7f, 0.5f}, {1.5f, 0.7f, 1.0f},
+         LP_CAMERA_DEFAULT_FOV_RADIANS, 1.0f,
+         LP_CAMERA_DEFAULT_ZOOM_FRACTION},
+        {"Over the Shoulder — Left", {-2.0f, 0.4f, -0.2f},
+         {0.9f, 0.7f, 0.2f}, LP_CAMERA_DEFAULT_FOV_RADIANS, 1.5f,
+         LP_CAMERA_DEFAULT_ZOOM_FRACTION},
+        {"Over the Shoulder — Centre", {-2.0f, 0.0f, -0.2f},
+         {0.9f, 0.0f, 0.2f}, LP_CAMERA_DEFAULT_FOV_RADIANS, 1.5f,
+         LP_CAMERA_DEFAULT_ZOOM_FRACTION},
+        {"Over the Shoulder — Right", {-2.0f, -0.4f, -0.2f},
+         {0.9f, -0.7f, 0.2f}, LP_CAMERA_DEFAULT_FOV_RADIANS, 1.5f,
+         LP_CAMERA_DEFAULT_ZOOM_FRACTION},
+    };
+    if (out == nullptr || index < 0 || index >= LP_CAMERA_PRESET_COUNT) {
+        return 1;
+    }
+    *out = kPresets[index];
+    return 0;
+}
+
+int lp_camera_preset_resolve(const LpCameraPreset* preset,
+                             const float avatar_xyz[3],
+                             const float avatar_rotation[4],
+                             LpCameraState* out) {
+    (void)preset;
+    (void)avatar_xyz;
+    (void)avatar_rotation;
+    if (out != nullptr) {
+        out->position[0] = out->position[1] = out->position[2] = 0.0f;
+        out->rotation[0] = out->rotation[1] = out->rotation[2] = 0.0f;
+        out->rotation[3] = 1.0f;
+        out->focus[0] = out->focus[1] = out->focus[2] = 0.0f;
+        out->fov_radians = LP_CAMERA_DEFAULT_FOV_RADIANS;
+        out->mode = LP_CAMERA_THIRD_PERSON;
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_get_settings(LpCameraPresetSettings* out) {
+    /* No base linked: report the defaults the shell would have
+     * received, but return failure so no caller mistakes the
+     * stub for the real core. */
+    if (out != nullptr) {
+        std::strncpy(out->active_name, LP_CAMERA_DEFAULT_ACTIVE_NAME,
+                     sizeof(out->active_name) - 1);
+        out->active_name[sizeof(out->active_name) - 1] = '\0';
+        out->custom_count = 0;
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_set_settings(const LpCameraPresetSettings* settings) {
+    (void)settings;
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_settings_text(char* out, size_t out_len) {
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_load_settings_text(const char* text) {
+    (void)text;
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_apply_preset(const char* name) {
+    (void)name;
+    return -1; /* base_not_linked */
+}
+
+int lp_camera_save_preset(const LpCameraPreset* preset) {
+    (void)preset;
+    return -1; /* base_not_linked */
+}
+
+int lp_camera_delete_preset(const char* name) {
+    (void)name;
+    return -1; /* base_not_linked */
+}
+
+int lp_camera_reset_presets(void) {
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_get_state(LpCameraState* out) {
+    if (out != nullptr) {
+        out->position[0] = out->position[1] = out->position[2] = 0.0f;
+        out->rotation[0] = out->rotation[1] = out->rotation[2] = 0.0f;
+        out->rotation[3] = 1.0f;
+        out->focus[0] = out->focus[1] = out->focus[2] = 0.0f;
+        out->fov_radians = LP_CAMERA_DEFAULT_FOV_RADIANS;
+        out->mode = LP_CAMERA_THIRD_PERSON;
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_update_state(const LpCameraState* state) {
+    (void)state;
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_get_camera(LpCameraGetCameraReply* out) {
+    if (out != nullptr) {
+        out->position[0] = out->position[1] = out->position[2] = 0.0f;
+        out->rotation[0] = out->rotation[1] = out->rotation[2] = 0.0f;
+        out->rotation[3] = 1.0f;
+        out->fov_radians = LP_CAMERA_DEFAULT_FOV_RADIANS;
+        out->focus_position[0] = out->focus_position[1] =
+            out->focus_position[2] = 0.0f;
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_dispatch_leap(const char* api, const char* op,
+                            LpCameraGetCameraReply* out) {
+    (void)api;
+    (void)op;
+    if (out != nullptr) {
+        out->position[0] = out->position[1] = out->position[2] = 0.0f;
+        out->rotation[0] = out->rotation[1] = out->rotation[2] = 0.0f;
+        out->rotation[3] = 1.0f;
+        out->fov_radians = LP_CAMERA_DEFAULT_FOV_RADIANS;
+        out->focus_position[0] = out->focus_position[1] =
+            out->focus_position[2] = 0.0f;
+    }
+    return -1; /* base_not_linked */
+}
+
 } // extern "C"

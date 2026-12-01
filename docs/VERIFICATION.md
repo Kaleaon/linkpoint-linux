@@ -503,3 +503,125 @@ with the gate on and off, 30 s wait cap) waits on the `.so` link.
 - **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
   Nothing was downloaded this cycle; source-only work, /tmp
   harness binaries removed.
+
+---
+
+# Mirror cycle 8 — GPU texture memory eviction (Nov 30, 2026)
+
+## 1. Eviction harness (C++ / C ABI call shape) — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude tools/eviction_harness.cpp \
+    tools/linkpoint_base_stub.cpp -o /tmp/ev8/eviction_harness
+/tmp/ev8/eviction_harness
+```
+
+Output (abridged — all 30 checks `ok`, exit 0, no compiler warnings):
+
+```
+lp_base_version: 0.1.0-stub
+LP_TEXTURE_EVICTION_DEFAULT_BUDGET_BYTES: 268435456
+  [ok] default budget is 256 MiB (trunk, not a viewer value)
+  [ok] viewer min budget floor is 768 MB
+  [ok] max uploads per frame is 2 (GpuTextures gate)
+gpu_bytes{64,16,4}: -1 (expect -1 vs stub; real .so: 84)
+  [ok] gpu_bytes{64,16,4} is -1 vs stub
+  [ok] gpu_bytes NULL sizes is -1
+  [ok] gpu_bytes negative count is -1
+budget_for(0,0): -1 (real .so: 1024)
+  [ok] budget_for(0,0) is -1 vs stub
+  [ok] budget_for(4096,0) is -1 vs stub
+  [ok] budget_for(4096,2048) is -1 vs stub
+  [ok] budget_for(-1,0) is -1
+target_for(2048): -1 (real .so: 1536)
+  [ok] target_for(2048) is -1 vs stub
+  [ok] target_for(1024) is -1 vs stub
+  [ok] target_for(0) is -1
+select_victims(under budget evicts nothing): rc=1 out_count=0 (real .so: none)
+select_victims(exactly at budget evicts nothing): rc=1 out_count=0 (real .so: none)
+select_victims(evicts oldest first until under budget): rc=1 out_count=0 (real .so: [1])
+select_victims(evicts several oldest in order): rc=1 out_count=0 (real .so: [1,2])
+select_victims(never evicts used this frame): rc=1 out_count=0 (real .so: [3])
+select_victims(all used this frame means nothing can be evicted): rc=1 out_count=0 (real .so: none)
+select_victims(oversize incoming still admitted after evicting all): rc=1 out_count=0 (real .so: [1,2])
+select_victims(equal lastUsedFrame keeps insertion order): rc=1 out_count=0 (real .so: [1,2])
+select_victims(empty): rc=1 out_count=0 (real .so: rc 0, 0)
+begin_frame: -1 (real .so: 1)
+evict_for_upload(1 MiB): -1 (real .so: 0)
+texture_count: -1 (real .so: 0)
+texture_bytes_used: -1 (real .so: 0)
+Eviction surface: base_not_linked (stub) — header/struct/call shapes proven, no live eviction claimed
+eviction_harness: all stub checks passed
+```
+
+Exit 0. This proves the header, the `LpTextureEntry` struct
+(256 MiB default, viewer budget/target formula helpers, pure
+`select_victims` policy, store frame tick / upload accounting /
+evict-on-upload / diagnostics) and the call shapes compile, link
+and run. It proves nothing about a real eviction — the stub
+never holds a texture, by design. The same harness binary shape
+exercises the real policy once the base exports the ABI (each
+check states the real `.so` expectation, taken from the Android
+`TextureEvictionTest` 12/12).
+
+## 2. Base surface read (read-only, no base-seed change)
+
+The Android surface was verified field-for-field by direct read
+of the local Android tree (local `1186656`, remote main
+`158606e0`): `core/.../image/TextureEviction.kt`
+(`DEFAULT_BUDGET_BYTES` 256 MiB, `selectVictims` oldest-first
+never-used-this-frame, `gpuBytes` exact mip-chain sum),
+`app/.../world/GpuTextures.kt` (frame counter, lastUsed/bytes
+accounting, `evictFor` on upload, `textureCount` /
+`textureBytesUsed`, 2 uploads per frame), and
+`TextureEvictionTest` (12/12 — all vectors reproduced in the
+harness). Design §6 treatment cross-checked against
+`NEW-VERSION-DESIGN.md` and the s231 capture note
+(`gpu-texture-eviction-s231.md`). The base-seed was NOT touched
+(U-61 in flight there; flag-blocked) and no WORK-QUEUE claim was
+made — eviction lives in the Android trunk, not base commonMain.
+
+## 3. Prior harnesses re-run after the stub extension — VERIFIED, unbroken
+
+After the stub extension, all seven prior harnesses were
+recompiled against the extended stub and re-run: login still
+reports `base_not_linked`, animesh still reports
+`base_not_linked`, E-1 still reports `base_not_linked` (all
+stub checks passed), macro still reports `base_not_linked`
+(all stub checks passed), voice-gate still reports
+`base_not_linked` (all stub checks passed), E-3 still reports
+`base_not_linked` (all stub checks passed), U-60 still reports
+`base_not_linked` (all stub checks passed). Zero compile
+warnings on any harness. The cycle-1/2/3/4/5/6/7 surfaces are
+unbroken. The login screen's start-location control
+(Last/Home/custom), the animesh contract, the E-1 contract, the
+U-59 macro contract, the E-3 contract, the voice-gate contract
+and the U-60 contract are untouched by this cycle.
+
+## 4. Local OpenSim reachability — grid answers
+
+`curl http://127.0.0.1:9000/` returns HTTP 404 (grid listening).
+The grid was UP at cycle start — no restore was needed. No live
+eviction leg was attempted — there is no real `.so`, and
+eviction needs a live session plus the Filament 3D view; the
+live leg (scripted texture flood vs the local OpenSim,
+status-bar diagnostics, 2-uploads-per-frame gate) waits on the
+`.so` link.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (the Filament texture store, status-bar
+  diagnostics, Graphics → Textures page): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live eviction leg** (see §4): waits on the `.so` link + a
+  live session vs the local OpenSim + the Filament 3D view.
+- **LOD policy** (selectMeshLod resolver + MeshFetcher wiring):
+  the next chunk, not this one. No LOD symbol exists in this
+  contract, deliberately.
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
+  Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.

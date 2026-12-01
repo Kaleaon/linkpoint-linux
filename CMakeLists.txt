@@ -124,3 +124,18 @@ add_executable(eviction_harness
     tools/eviction_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(eviction_harness PRIVATE include)
+
+# --- U-61 camera presets + LEAP-style camera API harness (no Qt) ----
+# Proves the C ABI camera surface (design §14, base fe95aaba)
+# compiles, links and runs against the stub. Same standing as
+# login_harness: a LINK CHECK ONLY. The six preset values are
+# pinned contract constants and pass against the stub by design;
+# every session call (resolve, settings, apply/save/delete/reset,
+# live state, LEAP read-out) fails honestly as base_not_linked.
+# No LEAP transport, no Kokua extra presets, no orbit controller,
+# no follow-cam symbols are probed (none exist in this contract,
+# deliberately).
+add_executable(camera_harness
+    tools/camera_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(camera_harness PRIVATE include)
