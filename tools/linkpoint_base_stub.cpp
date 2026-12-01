@@ -2403,4 +2403,110 @@ int lp_sync_lights_shadow(const LpFilamentLightSync* sync,
     return 1; /* no sync state exists in the stub */
 }
 
+/* U-69 STREAMING + PRIORITY (mirror cycle 28) ----------------------
+ * The PURE functions are computed by the stub for real, on the
+ * cycles 2–27 pattern (LOD / fade / candela precedent): a pure
+ * function has no session state, so the stub IS the reference
+ * implementation of the spec's arithmetic and the harness proves
+ * the spec's T1/T3/T4/T5/T6/T15/T20 goldens against it. The
+ * SESSION calls (the two JSON getters, fetch_now, tick) fail
+ * honestly (rc 1 / LP_NOT_LINKED) — no queue exists in the stub,
+ * no snapshot exists, nothing is fetched. The queue-ordering
+ * vectors (T2/T8/T9/T11/T16) and the gate/cache/failure models
+ * (T10/T12/T13/T14/T17/T18/T19) live in the harness as labelled
+ * reference MODELS over these pure functions, not as stub calls:
+ * a model passing proves the harness's reading of the spec, not
+ * a live queue. */
+
+float lp_streaming_virtual_size(float screen_width_px,
+                                float screen_height_px) {
+    /* T1: pixel area; T11: 0 is valid (off-screen, lowest
+     * priority, never a cancellation). */
+    if (!std::isfinite(screen_width_px) ||
+        !std::isfinite(screen_height_px) ||
+        screen_width_px < 0.0f || screen_height_px < 0.0f)
+        return -1.0f;
+    return screen_width_px * screen_height_px;
+}
+
+int lp_streaming_boost_rank(LpStreamingBoost boost) {
+    /* D-U69-1: the enum values ARE the ranks. */
+    switch (boost) {
+        case LP_STREAMING_BOOST_WORLD:     return 0;
+        case LP_STREAMING_BOOST_UI:        return 1;
+        case LP_STREAMING_BOOST_AVATAR:    return 2;
+        case LP_STREAMING_BOOST_ON_DEMAND: return 3;
+        default: return -1;
+    }
+}
+
+int lp_streaming_discard_levels(int from_px, int to_px) {
+    /* T4: halving per level. */
+    if (from_px <= 0 || to_px <= 0 || to_px > from_px) return -1;
+    int levels = 0;
+    int size = from_px;
+    while (size > to_px) {
+        size /= 2;
+        levels++;
+    }
+    return levels;
+}
+
+int lp_streaming_pump_requests_per_frame(int budget_ms,
+                                         int ms_per_request) {
+    /* T5: 8 ms / 2 ms per request = 4 per frame. */
+    if (budget_ms <= 0 || ms_per_request <= 0) return -1;
+    return budget_ms / ms_per_request;
+}
+
+int lp_streaming_burst_frames(int total_requests,
+                              int per_frame) {
+    /* T5: ceil(200 / 4) = 50 frames to drain. */
+    if (total_requests <= 0 || per_frame <= 0) return -1;
+    return (total_requests + per_frame - 1) / per_frame;
+}
+
+int lp_streaming_scene_slots_kept(int gate_slots,
+                                  int on_demand_cap) {
+    /* T6 / D-U69-2: the scene queue always keeps a slot. */
+    if (gate_slots < 0 || on_demand_cap < 0 ||
+        on_demand_cap > gate_slots)
+        return -1;
+    return gate_slots - on_demand_cap;
+}
+
+int lp_streaming_pill_total(int textures_pending,
+                            int meshes_pending,
+                            int materials_pending,
+                            int sculpts_pending) {
+    /* T20: 12 + 5 + 3 + 0 = 20. */
+    if (textures_pending < 0 || meshes_pending < 0 ||
+        materials_pending < 0 || sculpts_pending < 0)
+        return -1;
+    return textures_pending + meshes_pending +
+           materials_pending + sculpts_pending;
+}
+
+int lp_streaming_json(char* out, size_t out_len) {
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked: no snapshot exists */
+}
+
+int lp_streaming_capabilities_json(char* out, size_t out_len) {
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked: no capability state exists */
+}
+
+LpStatus lp_streaming_fetch_now(const char* id) {
+    if (id == nullptr || id[0] == '\0')
+        return LP_INVALID_ARGUMENT; /* malformed id */
+    return LP_NOT_LINKED; /* no session: no queue to jump */
+}
+
+LpStatus lp_streaming_tick(void) {
+    return LP_NOT_LINKED; /* no session: no frame to pump */
+}
+
 } // extern "C"

@@ -424,3 +424,29 @@ add_executable(language_section_harness
     tools/language_section_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(language_section_harness PRIVATE include)
+
+# U-69 streaming + priority harness (no Qt) ---------------------------
+# Mirror cycle 28: the Windows session-180 streaming spec
+# (u69-asset-streaming-spec.md §§0–14) + Apple session-342
+# survey (F342.1–F342.8) translated to Linux parameters —
+# the STREAMING/PRIORITY half only; the LOD half is cycles
+# 13/14. The pure functions (virtual_size, boost_rank,
+# discard_levels, pump arithmetic, cap arithmetic,
+# pill_total) are computed by the stub for real and are
+# checked against the spec's T1/T3/T4/T5/T6/T15/T20
+# goldens; the session calls (the two JSON getters,
+# fetch_now, tick) fail honestly (rc 1 / LP_NOT_LINKED)
+# against the stub. The queue-ordering / gate / cache
+# vectors (T2/T8/T9/T10/T11/T12/T13/T14/T16/T17/T18/
+# T19) are harness-local reference models, labelled as
+# models in the harness. Same standing as the other
+# harnesses: a LINK CHECK ONLY. No live streaming leg
+# is claimed (no .so, no Qt 6, no Filament 3D view
+# yet). The Diagnostics STREAMING card (§3.2 honesty
+# core) + the M3 pill + the on-demand entry points are
+# specified in docs/U69-ASSET-STREAMING-PARAMETERS.md,
+# not probed here.
+add_executable(streaming_harness
+    tools/streaming_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(streaming_harness PRIVATE include)

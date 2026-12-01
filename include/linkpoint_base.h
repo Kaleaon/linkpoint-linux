@@ -5958,6 +5958,448 @@ LpStatus lp_language_purge_flag(int* out);
 #define LP_LANGUAGE_SECTION_STATUS_GRID_LATER "The grid is told when you connect."
 #define LP_LANGUAGE_SECTION_PURGE_LINE "Names will re-translate on next start."
 
+/*
+ * U-69 SMOOTH ASSET STREAMING, PRIORITY — the STREAMING /
+ * PRIORITY half only (mirror cycle 28, 2026-12-01).
+ *
+ * Sources (read this cycle, in full, before writing
+ * anything): the Windows session-180 shell spec
+ * (~/workspace/goals/linkpoint-viewer-for-windows-continual-development/hidden_files/u69-asset-streaming-spec.md,
+ * 840 lines, §§0–14); the Apple session-342 survey
+ * (~/workspace/goals/linkpoint-viewer-for-apple-platforms-continual-development/hidden_files/test-vectors/session342-u69-survey.md,
+ * F342.1–F342.8); design NEW-VERSION-DESIGN.md §14 U-69
+ * (:2346-2380). The LOD half is NOT this cycle — it is
+ * already specced and mirrored (cycles 13/14: the
+ * resolver, lp_lod_json / lp_lod_capabilities_json /
+ * lp_set_lod_factor / lp_set_draw_distance, the LOD
+ * Settings section + debug overlay). This section lands
+ * only the streaming half and cross-references the LOD
+ * half where the two touch (T7/T15 below).
+ *
+ * THE PRIORITY MODEL (§2 of the spec, F342.1/F342.2):
+ * the official viewer orders the queue by ONE number —
+ * on-screen pixel area (mMaxVirtualSize, "the largest
+ * virtual size of the image, in pixels — how much data
+ * do we need?"), which already folds distance + size
+ * together; distance is never a separate priority. Only
+ * the highest-priority request gets service time; the
+ * rest wait near the queue "where they can be cheaply
+ * reprioritized" as the camera moves. Creation calls
+ * take a boost level (default BOOST_NONE); avatar/UI
+ * textures are created boosted so they outrank world
+ * textures at equal virtual size. The boost enum's
+ * exact members are UNPINNED (llgltexture.h 404'd in
+ * the survey — G-U69-1); until the landing pins the
+ * official EBoostLevel, this header carries the
+ * spec's four SHELL-SIDE ordering classes (D-U69-1):
+ * ON_DEMAND > AVATAR > UI > WORLD. They are display
+ * labels and ordering ranks, NOT wire values — the
+ * base claim owns the enum pin, and if the official
+ * enum has more members the table extends, it does
+ * not re-derive. Boost breaks ties; it never
+ * overrides virtual size (T3).
+ *
+ * DEMOTION IS DELAY, NEVER A DROP (design §14 (7)
+ * scope guard, D-U69-8): a demoted request still
+ * completes when its turn comes (T9); the only
+ * cancellation the design allows is an object leaving
+ * the region (T16). The shell never offers a "cancel
+ * download" control — there is nothing honest for it
+ * to cancel. The U-60 gate is the same seam: with
+ * noAssetFetch on, priorities are suppressed (priority
+ * zero) and the card shows the gate state, not zeros
+ * pretending to be a quiet queue (T10, §3.2).
+ *
+ * ON-DEMAND FETCH (§4, Firestorm March 2021,
+ * F342.5): a texture the user requests directly
+ * (drag-drop from Inventory onto a prim, or
+ * double-click in the 3D view) makes a direct call
+ * instead of waiting in the normal queue — measured
+ * 15–30 s → under 2 s in the article, a 2021
+ * measurement on another viewer, NEVER a Linkpoint
+ * promise and never UI copy. The code-level
+ * mechanism (which boost/priority the direct call
+ * sets) is UNPINNED (K-U69-7/G-U69-2) and must be
+ * pinned from the Firestorm source at landing. What
+ * IS pinned here: the call is one-shot and
+ * idempotent (a second call for the same id while
+ * on-demand in flight returns success with no second
+ * request — the base's request-once shape); the cap
+ * is 1 on-demand slot of the texture gate's 2, so the
+ * scene queue always keeps ≥ 1 slot (D-U69-2, T6);
+ * the cap value is revisable if the gate size
+ * changes (G-U69-11) but the RULE (scene keeps a
+ * slot) is not. M3 only — contract-only in M2
+ * (no 3D view, no prim to drop onto). Textures
+ * only in M3; a mesh/material id returns the
+ * spec's LP_UNSUPPORTED until the follow-up lands
+ * (O-U69-3, D-U69-7).
+ *
+ * DISCARD REFINEMENT (§5.2, F342.3): discard levels
+ * are the texture LOD — a texture first arrives
+ * coarse and refines as it grows on screen;
+ * setDesiredDiscard re-targets the desired discard
+ * as the needed resolution grows, and getLastFetchState
+ * reports requested vs decoded discard separately
+ * (T19 — the two numbers are never merged into one
+ * "quality" figure). Discard is halving per level:
+ * 1024 → 512 is 1 level, → 256 is 2, → 128 is 3;
+ * 2048 → 512 is 2 (T4). Whether the GetTexture cap
+ * serves a discard is UNVERIFIED (G-U69-3) — if it
+ * cannot, refinement waits and today's behaviour
+ * stands (whole-asset fetch + decode-time discard,
+ * which saves decode, not bandwidth — K-U69-5).
+ * The shell shows no "refining…" state until the
+ * cap pin lands; a texture that arrives whole is
+ * shown as arrived, never as "coarse, refining".
+ *
+ * THE FRAME-BUDGET PUMP (§5.1, F342.1): the official
+ * update(F32 max_time_ms) is a main-thread pump with
+ * an explicit time budget — "loading region never
+ * freezes the frame". One tick, shared with U-68:
+ * the renderer calls lp_streaming_tick() once per
+ * rendered frame beside lp_motion_tick(), and the
+ * pump drives the priority recompute (camera moved →
+ * priorities changed → queue re-sorted). The budget
+ * value itself is the base claim's number, not this
+ * header's — the shell displays budget_ms from the
+ * snapshot, never a hardcoded 8 (G-U69-10; T5's
+ * 8 ms / 2 ms per request is illustrative arithmetic,
+ * not a measurement). Overruns are counted, not
+ * hidden (budget_overruns_session).
+ *
+ * CACHE + BANDWIDTH (§5.3) are follow-ups, honestly
+ * labelled: NO persistent cache in M2 (a relogin
+ * re-downloads; the card shows this-session bytes
+ * only — D-U69-5, no rate, no ETA, no percentage
+ * anywhere); NO bandwidth control in M2 (the
+ * Settings Maximum Bandwidth row stays DISABLED, G8;
+ * the card shows no rate — a shell-computed rate
+ * would be an invention, not a measurement).
+ * U-29's VRAM-bias guard rides this chain (F342.8)
+ * but has no VRAM source in the base until the
+ * Filament renderer exists (M3, G-U69-7) — the shell
+ * shows no VRAM figure in M2.
+ *
+ * M2 SHIP SHAPE (§6): Diagnostics STREAMING detail
+ * card (§3 of the spec, tag [NET-03-STRM], title
+ * ASSET STREAMING, polled 1 s, no new event) is
+ * LIVE for counts; the budget + on-demand rows are
+ * NOT CONNECTED with their honest lines; Settings
+ * NETWORK rows UNCHANGED; Cache screen rows
+ * UNCHANGED; on-demand CONTRACT-ONLY
+ * (lp_streaming_fetch_now exists in this header and
+ * returns the spec's LP_UNSUPPORTED in M2 builds
+ * until the M3 entry points land — see the
+ * LP_UNSUPPORTED note below); NO file written in
+ * M2; NO shell-side priority computation in M2
+ * (D-U69-4 — the shell does not compute virtual
+ * sizes, sort a queue, or simulate a pump; where
+ * the base has no numbers, the card says so).
+ *
+ * M3 LIVE SHAPE (§7, specified, NOT built): the
+ * streaming pill — "STREAMING n pending" over the
+ * 3D viewport's bottom edge, shown only when n > 0
+ * and the session is connected, tap navigates to
+ * Diagnostics · 5020, counts only (no percentage,
+ * rate, or ETA); the pump runs per frame; the
+ * on-demand entry points live under the D-U69-2
+ * cap; discard refinement live (the rendered mip
+ * tracks the virtual size); mesh LOD fetch live
+ * (the LOD half — header first, then only the byte
+ * range of the LOD the camera needs; T7's 4,352 B
+ * of a 512 KiB asset = 0.83% is illustrative).
+ *
+ * DIAGNOSTICS STREAMING CARD VALUES (§3.2, the
+ * honesty core — the Qt 6 consumption shape):
+ * "—" before the first real arrival, never a zero
+ * that means "measured zero"; a count of 0 after a
+ * successful poll IS a real zero (empty queue).
+ * Staleness rule: a snapshot older than 10 s shows
+ * "—" on every row with the card-level line
+ * "streaming data stale — last update Xs ago"
+ * (T17). No invented bandwidth: bytes downloaded
+ * this session only. The U-60 gate line: when
+ * no_asset_fetch is on, the header line reads
+ * "Asset fetching off (text mode — U-60)" and the
+ * pending rows show "—" (not 0 — the queue is
+ * suppressed, not empty). Logged out: the probe
+ * section only. No per-asset list (counts + the
+ * single top-waiting asset only); no "PRIORITISE"
+ * button (reprioritization is the camera's job);
+ * no cache numbers on the card. COPY TELEMETRY
+ * already covers this card (the snapshot file
+ * includes the lp_streaming_json payload verbatim;
+ * asset UUIDs are not credentials).
+ *
+ * §8 C-ABI PROPOSALS AS THE CONTRACT'S BASIS
+ * (recorded here, NOT decided — the claim owns the
+ * freeze; do not claim the U-69 C-ABI claim, which
+ * is pre-staged only, Session 169, gated): +2
+ * getters + 1 action + 0 events — proposed-only,
+ * nothing frozen. On the Session 179 counting
+ * (152 firm + 8 U-68 proposed = 160), this spec
+ * takes the proposed max to 163. The LOD names
+ * (lp_lod_json, lp_lod_capabilities_json,
+ * lp_set_lod_factor, lp_set_draw_distance) are the
+ * LOD C-ABI claim's (Session 168) and are NOT
+ * re-proposed here. Home: B8, after U-68's names,
+ * each gated on its entry's base half landing.
+ * The base has NO exported C ABI yet at all, so
+ * this header remains a documented TARGET CONTRACT
+ * the base-side export must satisfy — labelled so,
+ * never a fake link.
+ *
+ * LP_UNSUPPORTED / LP_BUSY NOTE (spec §8.3 names
+ * them; this header does NOT add them — the
+ * cycle-22 LP_NOT_CONNECTED precedent): the spec's
+ * lp_streaming_fetch_now returns LP_UNSUPPORTED in
+ * M2 builds and for non-texture ids, and LP_BUSY
+ * when the on-demand cap is full. This header's
+ * LpStatus has no LP_UNSUPPORTED / LP_BUSY
+ * enumerators, so until the export lands the stub
+ * returns LP_NOT_LINKED for every session call
+ * (no session, no export), and LP_INVALID_ARGUMENT
+ * for a malformed id. The claim session reconciles
+ * the return-code names if it pins LP_UNSUPPORTED /
+ * LP_BUSY as distinct; the shell must not invent
+ * the enumerators itself. Likewise lp_streaming_tick
+ * returns the spec's LP_UNSUPPORTED in M2 — here
+ * LP_NOT_LINKED until the export lands.
+ *
+ * DELIBERATELY NOT DECLARED (this section): no
+ * lp_streaming_set_priority action (reprioritization
+ * is the camera's job, §2); no lp_streaming_cancel
+ * action (demotion is delay, never a drop, §2);
+ * no lp_set_bandwidth action (bandwidth row stays
+ * disabled until the adaptation claim lands,
+ * §5.3); no per-asset list getter (the card shows
+ * counts + top-waiting only, G-U69-12); no rate /
+ * ETA / percentage getter (D-U69-5); no persistent-
+ * cache symbol (§5.3); no mesh/material on-demand
+ * symbol (O-U69-3 — textures only); no VRAM /
+ * U-29-bias symbol (G-U69-7); no Filament/renderer
+ * symbol (the pill is a Qt 6 overlay, specified in
+ * docs/U69-ASSET-STREAMING-PARAMETERS.md, not
+ * built here); no event kind (0 events — the card
+ * polls lp_streaming_json on the Diagnostics 1 s
+ * timer, D-U69-3); no boost-enum wire values
+ * (G-U69-1 — the LpStreamingBoost ranks below are
+ * shell-side ordering labels only).
+ */
+
+/* U-69 streaming constants (spec §§2/4/5, D-U69-1/2). */
+#define LP_STREAMING_TEXTURE_GATE_SLOTS 2
+#define LP_STREAMING_MESH_GATE_SLOTS    4
+#define LP_STREAMING_SCULPT_GATE_SLOTS  2
+#define LP_STREAMING_ON_DEMAND_CAP      1
+#define LP_STREAMING_STALE_SNAPSHOT_SECONDS 10
+#define LP_STREAMING_ON_DEMAND_HONEST_LIMIT \
+    "On-demand fetch jumps the queue; it cannot make the grid serve faster."
+
+/* LpStreamingBoost — the spec's four SHELL-SIDE ordering
+ * classes (D-U69-1), ranked ON_DEMAND > AVATAR > UI >
+ * WORLD. These are display labels and ordering ranks,
+ * NOT the official viewer's EBoostLevel wire values
+ * (G-U69-1 — llgltexture.h lives under indra/llrender/
+ * and its enum members are unpinned; the base claim
+ * pins them). The numeric values ARE the ranks, so a
+ * plain integer comparison orders two boosts. */
+typedef enum LpStreamingBoost {
+    LP_STREAMING_BOOST_WORLD     = 0,
+    LP_STREAMING_BOOST_UI        = 1,
+    LP_STREAMING_BOOST_AVATAR    = 2,
+    LP_STREAMING_BOOST_ON_DEMAND = 3
+} LpStreamingBoost;
+
+/*
+ * lp_streaming_virtual_size — the pure ordering key
+ * (§2, F342.2, T1): a texture's virtual size is the
+ * pixel area it occupies on screen,
+ * screen_width_px * screen_height_px. A 1024x1024
+ * texture drawn at 256x256 screen px has virtual
+ * size 65,536 px; the same asset at twice the
+ * distance occupies a quarter of the area (T2 —
+ * area scales as 1/d^2), so distance is already
+ * inside the number. Returns -1.0f for a negative,
+ * NaN, or infinite input (a virtual size is never
+ * negative); 0.0f is valid — an off-screen texture
+ * has virtual size 0 and the LOWEST priority, never
+ * a cancellation (T11).
+ */
+float lp_streaming_virtual_size(float screen_width_px,
+                                float screen_height_px);
+
+/*
+ * lp_streaming_boost_rank — the pure D-U69-1 rank of
+ * a boost class (0 WORLD .. 3 ON_DEMAND); -1 for a
+ * value outside the enum. Boost breaks ties; it
+ * never overrides virtual size (T3): a world
+ * texture at 262,144 px outranks an avatar texture
+ * at 65,536 px, while at equal virtual size the
+ * avatar texture wins.
+ */
+int lp_streaming_boost_rank(LpStreamingBoost boost);
+
+/*
+ * lp_streaming_discard_levels — the pure discard
+ * count (§5.2, T4): halving per level, from_px down
+ * to to_px. 1024 -> 512 is 1, -> 256 is 2, -> 128
+ * is 3; 2048 -> 512 is 2; 512 -> 512 is 0. Returns
+ * -1 for a non-positive input or when to_px is
+ * larger than from_px (a discard never grows the
+ * texture). Discard is a level count, never a pixel
+ * count.
+ */
+int lp_streaming_discard_levels(int from_px, int to_px);
+
+/*
+ * lp_streaming_pump_requests_per_frame — the pure
+ * T5 budget arithmetic: budget_ms / ms_per_request
+ * (integer division). At an 8 ms budget with 2 ms
+ * per request the pump serves 4 requests per frame;
+ * a 200-texture region-entry burst then needs >= 50
+ * frames to drain (see lp_streaming_burst_frames).
+ * Both figures are ILLUSTRATIVE — the budget value
+ * is the base claim's number (G-U69-10) and the
+ * shell displays budget_ms from the snapshot, never
+ * a hardcoded 8. Returns -1 for a non-positive
+ * input.
+ */
+int lp_streaming_pump_requests_per_frame(int budget_ms,
+                                         int ms_per_request);
+
+/*
+ * lp_streaming_burst_frames — the pure T5 drain
+ * count: ceil(total_requests / per_frame). Returns
+ * -1 for a non-positive input.
+ */
+int lp_streaming_burst_frames(int total_requests,
+                              int per_frame);
+
+/*
+ * lp_streaming_scene_slots_kept — the pure D-U69-2
+ * cap arithmetic (T6): gate_slots - on_demand_cap.
+ * With the texture gate at Semaphore(2) and the
+ * on-demand cap at 1, the scene queue always keeps
+ * >= 1 slot. Returns -1 for a negative input or
+ * when the cap exceeds the gate (the cap can never
+ * take the scene's last slot — the RULE is not
+ * revisable even if the cap value is, G-U69-11).
+ */
+int lp_streaming_scene_slots_kept(int gate_slots,
+                                  int on_demand_cap);
+
+/*
+ * lp_streaming_pill_total — the pure M3 pill count
+ * (§7, T20): textures + meshes + materials +
+ * sculpts pending. Returns -1 for a negative
+ * input. The pill reads "STREAMING n pending"
+ * where n is this total; it shows only when n > 0
+ * and the session is connected, and hides at 0.
+ */
+int lp_streaming_pill_total(int textures_pending,
+                            int meshes_pending,
+                            int materials_pending,
+                            int sculpts_pending);
+
+/*
+ * lp_streaming_json — the streaming snapshot getter
+ * (spec §8.1, canonical getter signature per
+ * consolidation audit C6, adapted to this header's
+ * session-global convention — no session handle,
+ * like lp_lod_json). Fills `out` (NUL-terminated
+ * JSON); returns 0 on success, non-zero when the
+ * buffer is too small or until the export lands.
+ * Payload (flat snake_case keys, C7):
+ *   { "textures_pending": int, "meshes_pending": int,
+ *     "materials_pending": int, "sculpts_pending": int,
+ *     "bytes_downloaded_session": int,
+ *     "top_waiting": { "id": "short-uuid",
+ *       "kind": "texture|mesh|material|sculpt",
+ *       "virtual_size": int,
+ *       "requested_discard": int|null,
+ *       "decoded_discard": int|null } | null,
+ *     "budget_ms": int|null,
+ *     "budget_overruns_session": int,
+ *     "on_demand_in_flight": int, "on_demand_cap": int,
+ *     "no_asset_fetch": bool }
+ * `budget_ms` is null until the pump lands; the
+ * discard fields are null until refinement lands;
+ * `top_waiting` is null when the queue is empty.
+ * Counts are queue lengths, never estimates.
+ * The card's honesty rules (§3.2) ride this
+ * snapshot: "—" before the first real arrival,
+ * never a zero that means "measured zero"; a
+ * snapshot older than 10 s is stale (every row
+ * "—" with the card-level stale line); when
+ * no_asset_fetch is on the pending rows show "—"
+ * (not 0 — the queue is suppressed, not empty).
+ */
+int lp_streaming_json(char* out, size_t out_len);
+
+/*
+ * lp_streaming_capabilities_json — the honesty
+ * mechanism (spec §8.1, flat snake_case booleans,
+ * C7). Fills `out` (NUL-terminated JSON); returns
+ * 0 on success, non-zero when the buffer is too
+ * small or until the export lands. Payload:
+ *   { "priority_queue": false,
+ *     "live_reprioritization": false,
+ *     "on_demand": false, "discard_refinement": false,
+ *     "frame_budget_pump": false,
+ *     "persistent_cache": false,
+ *     "bandwidth_adaptation": false,
+ *     "mesh_lod_fetch": false }
+ * Every key false until its base half lands;
+ * `mesh_lod_fetch` flips with the Session 169 base
+ * claim (the LOD half), not with this spec. The
+ * milestone-true rule (Session 172 pattern): a key
+ * is true only when the capability is live in the
+ * running build, never when it is specced.
+ */
+int lp_streaming_capabilities_json(char* out, size_t out_len);
+
+/*
+ * lp_streaming_fetch_now — the on-demand fetch
+ * action (spec §8.3, §4). One-shot and idempotent:
+ * calling it twice for the same texture id while it
+ * is already on-demand in flight returns success
+ * with no second request (the base's request-once
+ * shape). Textures only in M3 (D-U69-7); a
+ * mesh/material id returns the spec's LP_UNSUPPORTED
+ * until the follow-up lands (O-U69-3) — see the
+ * LP_UNSUPPORTED note above: this header returns
+ * LP_NOT_LINKED until the export lands, and the
+ * claim reconciles the code names. Respects the
+ * U-60 gate: with noAssetFetch on, the spec's
+ * return is LP_UNSUPPORTED. The caller does NOT
+ * retry on a full cap (the spec's LP_BUSY) — the
+ * request stays a scene-queue request. Contract-
+ * only in M2: no drag handle, no "fetch now"
+ * button, no tooltip promises on-demand in M2.
+ * Returns LP_INVALID_ARGUMENT for a NULL or empty
+ * id (a malformed id in the spec's terms).
+ */
+LpStatus lp_streaming_fetch_now(const char* id);
+
+/*
+ * lp_streaming_tick — the per-frame pump call
+ * (spec §8.3, §5.1), shell-side, once per rendered
+ * frame, no `now` argument — the core owns the
+ * clock (the U-68 lp_motion_tick() shape). M3 only;
+ * calling it in M2 returns the spec's
+ * LP_UNSUPPORTED — here LP_NOT_LINKED until the
+ * export lands (see the LP_UNSUPPORTED note
+ * above). No `maxTimeMs` argument from the shell —
+ * the budget lives in the base claim, and the shell
+ * reads `budget_ms` back from the snapshot. The
+ * renderer calls this once per frame beside
+ * lp_motion_tick(); it is not a second loop, not a
+ * timer, not a background thread the shell starts.
+ */
+LpStatus lp_streaming_tick(void);
+
 #ifdef __cplusplus
 }
 #endif
