@@ -384,3 +384,22 @@ add_executable(i18n_harness
     tools/i18n_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(i18n_harness PRIVATE include)
+
+# Spot shadows — the viewer's 2 spot shadow maps, gated by
+# RenderShadowDetail > 1 (design §6, E-3 remainder; Android
+# sessions 241/242, local 22095e8, remote 5c28af5b). The pure
+# functions (priority, select) are computed by the stub for real
+# and are checked against the 12 SpotShadowTest vectors; the
+# session calls (shadow-detail get/set, the applied-shadow flag
+# on the sync state) fail honestly (LP_NOT_LINKED / rc 1)
+# against the stub. The resolver's radius carry-through (s241
+# added radius to FilamentLightSpec) is checked here too. No
+# live shadow leg is claimed (no .so, no Qt 6, no Filament 3D
+# view yet). The Qt 6 Settings shadow-detail radio rows +
+# the syncLights shadow-slot selection + the caster/receiver
+# flips (prim Drawn, terrain, dome, sun) are specified in
+# docs/SPOT-SHADOWS-PARAMETERS.md, not probed here.
+add_executable(spot_shadow_harness
+    tools/spot_shadow_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(spot_shadow_harness PRIVATE include)

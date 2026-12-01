@@ -3843,9 +3843,11 @@ int32_t lp_voice_suggest_local_mute(LpTrustRank rank,
  *     the base still decodes no 0x20/0x40 payloads (only
  *     hasLight) and exports no C ABI at all — see STATUS.
  *   - No projection-texture / focus / ambiance application,
- *     no spot-shadow symbol (the viewer has 2 spot shadow
- *     maps gated by RenderShadowDetail > 1), no fade-tick
- *     symbol (future chunk, see above).
+ *     no fade-tick symbol (future chunk, see above). The
+ *     spot-shadow symbol the viewer has (2 spot shadow maps
+ *     gated by RenderShadowDetail > 1) is declared in its own
+ *     section below (cycle 25) — this note used to say it was
+ *     not modelled here.
  *
  * STATUS (Dec 1, 2026): same as every other surface — the
  * base does NOT yet export these symbols. These
@@ -3877,7 +3879,10 @@ int32_t lp_voice_suggest_local_mute(LpTrustRank rank,
  * colour). Colour is linear RGB WITHOUT the intensity baked
  * in (the viewer bakes it; Filament takes colour and
  * candela separately). falloff is the discard radius =
- * radius x 1.5 (lightSize deferred). Spot cone half-angles
+ * radius x 1.5 (lightSize deferred). radius is the
+ * LightParams radius (added in Android session 241 — the
+ * spot-shadow priority uses it; the Linux mirror carried no
+ * radius field before this section). Spot cone half-angles
  * are equal (hard edge) for spots, 0 for points.
  * direction is valid only when has_direction == 1 (spots);
  * points carry (0,0,0) there. projection_texture is the
@@ -3894,6 +3899,8 @@ typedef struct LpFilamentLightSpec {
     float color_b;
     float intensity_candela;     /* Filament intensityCandela */
     float falloff;               /* discard radius = radius x 1.5 */
+    float radius;                /* LightParams radius (s241; the
+                                  * spot-shadow priority uses it) */
     float spot_inner;            /* radians; 0 for points */
     float spot_outer;            /* radians; 0 for points */
     char projection_texture[64]; /* UUID string; "" when none */
@@ -4042,6 +4049,227 @@ int lp_sync_lights_count(const LpFilamentLightSync* sync);
 int lp_sync_lights_applied(const LpFilamentLightSync* sync,
                            int64_t local_id,
                            LpFilamentLightSpec* out);
+
+/* ---- Spot shadows (E-3 remainder, design §6) ---------------------- */
+/*
+ * Contract for the viewer's 2 spot shadow maps, landed in the
+ * Android trunk in sessions 241/242 (local 22095e8, remote
+ * 5c28af5b; capture note spot-shadows-s241.md; design §6
+ * spot-shadows passage, local NEW-VERSION-DESIGN.md). Source of
+ * truth (read-only, do not modify the Android tree):
+ *   core/scene/SpotShadow.kt — MAX_SPOT_SHADOWS 2, gate ≥ 2,
+ *     SHADOW_DETAIL_DEFAULT 2, spotShadowPriority +
+ *     selectSpotShadowLights (doubly-offset eval point)
+ *   core/test/.../SpotShadowTest.kt — 12/12 vectors, reproduced
+ *     in tools/spot_shadow_harness.cpp
+ *   app/.../world/WorldRenderer.kt — syncLights shadow-slot
+ *     selection + createLightEntity(castsShadow) +
+ *     appliedLightShadow rebuild-on-flip; prim Drawn
+ *     castShadows(true)/receiveShadows(true); Terrain
+ *     castShadows(true); sun castShadows(false)
+ *   app/.../data/Prefs.kt — shadowDetail (RenderShadowDetail),
+ *     default 2, coerceIn(0, 2)
+ *   app/.../ui/MoreScreens.kt — radio rows 0/1/2, viewer labels
+ *
+ * The rule (pinned official viewer cf58687, spec-capture
+ * browser-task:f45bf288 + raw-read follow-up):
+ *   - Allocation: allocateShadowBuffer (pipeline.cpp:1004–1010)
+ *     allocates exactly 2 spot maps when RenderShadowDetail > 1.
+ *   - Selection is NOT nearest and NOT mNearbyLights order —
+ *     projected screen pixel area: LLVOVolume::
+ *     updateSpotLightPriority (llvovolume.cpp:3334–3352) scores
+ *     mSpotLightPriority = gPipeline.calcPixelArea(pos,
+ *     LLVector3(r,r,r), *camera), evaluated at a doubly-offset
+ *     point (llvovolume.cpp:3342–3350): pos = light position +
+ *     (spot direction × r) − (camera at-axis × r) — first pushed
+ *     forward along the beam by the radius (:3345–3347), then
+ *     pulled back along the camera's forward axis by the same
+ *     radius (:3349–3350). getSpotLightPriority is :3329–3331;
+ *     the update early-returns during cube snapshots (:3336–3339).
+ *   - setupSpotLight (pipeline.cpp:9126, :9195–9245) insertion-
+ *     sorts into the 2-slot mTargetShadowSpotLight by priority —
+ *     the two largest projected pixel areas win; slot/fade via
+ *     PROJECTOR_SHADOW_INDEX (:9205) / PROJECTOR_SHADOW_FADE
+ *     (:9207–9213). Cross-fade in generateSunShadow
+ *     (pipeline.cpp:9913, :10530–10553).
+ *
+ * The trunk is FORWARD and the viewer has NO forward-path spot
+ * shadows (generateSunShadow returns if !sRenderDeferred,
+ * pipeline.cpp:9915), so this is a deliberate forward analogue,
+ * not viewer parity: Filament's native shadow-casting spot
+ * lights (LightManager.Builder.castShadows) stand in for the
+ * viewer's 2 deferred spot maps. The selection rule is ported
+ * exactly; the sampling (5-tap pcfSpotShadow, shadowUtil.glsl
+ * :73–95) and the PROJECTOR_SHADOW_FADE cross-fade have no
+ * Filament analogue — Filament does its own PCF, and a slot
+ * change SNAPS (see lp_sync_lights_set_shadow). LightFade still
+ * fades the light's intensity; only the shadow snaps.
+ *
+ *   - Gate: spot shadows run iff shadow detail ≥ 2 (viewer
+ *     > 1 ≡ ≥ 2). Level 0 = no shadows; level 1 = Sun/Moon
+ *     only in the viewer, currently a NO-OP in the trunk (the
+ *     sun stays castShadows(false) — the 4-split sun shadow
+ *     chunk is separate and later). Level 3 (variance shadow
+ *     mapping, pipeline.cpp:9555) is not a documented viewer
+ *     level and is NOT modelled — detail is coerced to 0..2 by
+ *     the UI and rejected outside 0..2 by the setter below.
+ *   - Priority: the projected-area proxy (radius/distance)² at
+ *     the doubly-offset point, with the constant screen factor
+ *     divided out — ranking by this value is ranking by pixel
+ *     area for a fixed frame. distance is clamped to
+ *     LP_SPOT_SHADOW_MIN_DISTANCE (0.001) so a camera sitting
+ *     on the evaluation point scores finite instead of infinite.
+ *     A non-spot scores 0, a radius ≤ 0 scores 0. There is NO
+ *     minimum-priority cutoff in selection: the top 2 spots win
+ *     whatever they score (a radius-0 spec can only reach
+ *     selection by direct construction — the resolver drops
+ *     radius ≤ 0 lights before they become specs).
+ *   - Spots only: point lights never win — the viewer's 2 maps
+ *     are spot maps only (mShadowSpotLight[2]), and a point
+ *     light has no projection frustum to shadow-map.
+ *   - Ties keep input order (stable sort, matching the viewer's
+ *     insertion sort in setupSpotLight).
+ *   - camAt is the camera's forward axis (unit length), taken
+ *     from the lookAt target: (target − camPos), normalised —
+ *     in the trunk, (targetX, targetY, targetZ + 1) − cam.
+ *   - Casters/receivers (Filament builder flags, shell-side —
+ *     no symbol here, the shell sets them when it builds the
+ *     entities): prim Drawn renderables castShadows(true) +
+ *     receiveShadows(true); terrain castShadows(true)
+ *     (receiveShadows stays the Filament default true); the
+ *     environment dome (sky/water/clouds/stars) stays
+ *     false/false; the sun stays castShadows(false).
+ *   - Cost: only the ≤ 2 winning spot entities render shadow
+ *     maps; the prim/terrain cast flip costs nothing while no
+ *     light casts shadows.
+ *
+ * Deliberately NOT declared:
+ *   - No projection-texture / focus / ambiance application
+ *     (the projector pass is the next chunk), no sun-shadow
+ *     symbol (4 splits, separate/later), no Filament
+ *     implementation symbol (no entity, no LightManager call —
+ *     the shell owns the Filament entities; this contract is
+ *     the pure selection + the shadow-detail preference + the
+ *     applied-shadow flag on the sync state).
+ *   - No symbol the base cannot supply yet: the base still
+ *     decodes no 0x20/0x40 payloads (only hasLight) and exports
+ *     no C ABI at all — see STATUS.
+ *   - No shadow-map resolution symbol (the viewer derives it
+ *     from screen width × RenderShadowResolutionScale; there is
+ *     no fixed 1024/2048 px resolution), no PROJECTOR_SHADOW_
+ *     FADE cross-fade symbol (no Filament analogue — slot
+ *     changes snap), no cube-snapshot rule symbol (the update
+ *     early-return during cube snapshots is renderer-internal).
+ *
+ * STATUS (Dec 1, 2026): same as every other surface — the base
+ * does NOT yet export these symbols. These declarations are the
+ * TARGET CONTRACT the base-side export must satisfy.
+ */
+
+/* The viewer allocates exactly 2 spot shadow maps
+ * (pipeline.cpp:1004–1010). */
+#define LP_SPOT_SHADOW_MAX 2
+/* Spot shadows turn on at RenderShadowDetail ≥ 2 (viewer > 1 ≡ ≥ 2). */
+#define LP_SPOT_SHADOW_DETAIL_MIN 2
+/* The viewer's RenderShadowDetail default (settings.xml:9461). */
+#define LP_SHADOW_DETAIL_DEFAULT 2
+/* Shadow-detail levels (viewer UI: 0 None / 1 Sun/Moon / 2 Sun/Moon +
+ * Projectors). */
+#define LP_SHADOW_DETAIL_NONE 0
+#define LP_SHADOW_DETAIL_SUN_MOON 1
+#define LP_SHADOW_DETAIL_SUN_MOON_PROJECTORS 2
+/* Minimum evaluation distance in lp_spot_shadow_priority — a camera
+ * sitting on the evaluation point scores finite instead of infinite. */
+#define LP_SPOT_SHADOW_MIN_DISTANCE 0.001f
+
+/*
+ * lp_spot_shadow_priority — the PURE projected-area priority
+ * (spotShadowPriority): (radius/distance)², where distance is
+ * from the camera to the doubly-offset evaluation point
+ *   position + direction × radius − cameraAt × radius
+ * (llvovolume.cpp:3342–3350), clamped to at least
+ * LP_SPOT_SHADOW_MIN_DISTANCE. direction is spec->direction
+ * (spots only; a point light has no direction — pass a spec
+ * with has_direction == 0 and it scores 0). A NULL spec /
+ * camera / camera_at, a non-spot, or a radius ≤ 0 scores 0.
+ * Pure: no base state is needed, so the stub computes it.
+ * Goldens (SpotShadowTest): (0,0,5) r5 shining −Z, camera at
+ * the origin looking −Z -> 1.0; (10,0,0) r2 shining −X -> 4/68,
+ * shining −Z -> 0.04, shining +X -> 4/148; camera on the eval
+ * point (spot at the origin, r5, shining −Z) -> 25,000,000
+ * (finite, clamped distance).
+ */
+float lp_spot_shadow_priority(const LpFilamentLightSpec* spec,
+                              const float camera_xyz[3],
+                              const float camera_at_xyz[3]);
+
+/*
+ * lp_spot_shadow_select — the PURE slot selection
+ * (selectSpotShadowLights): the localIds of the spot lights
+ * that cast shadows this frame — spots only, the
+ * LP_SPOT_SHADOW_MAX highest priorities, gated on
+ * shadow_detail ≥ LP_SPOT_SHADOW_DETAIL_MIN. Ties keep input
+ * order (stable sort, matching the viewer's insertion sort).
+ * Writes at most LP_SPOT_SHADOW_MAX ids into out_local_ids
+ * (at most out_capacity entries); *out_count is the number
+ * written. With the gate off (detail 0/1) it writes nothing
+ * and returns 0. Pure: no base state is needed, so the stub
+ * computes it. Returns 0 on success; non-zero when any
+ * pointer is NULL (specs may be NULL only when count == 0),
+ * count < 0, out_capacity is negative or too small for the
+ * winners, or base not linked.
+ */
+int lp_spot_shadow_select(const LpFilamentLightSpec* specs,
+                          int32_t count,
+                          const float camera_xyz[3],
+                          const float camera_at_xyz[3],
+                          int32_t shadow_detail,
+                          int64_t* out_local_ids,
+                          int32_t out_capacity,
+                          int32_t* out_count);
+
+/*
+ * lp_shadow_detail_get / lp_shadow_detail_set — the shadow-detail
+ * preference (Prefs.shadowDetail / RenderShadowDetail). get writes
+ * the current level (0..2) into *out and returns LP_OK; the stub
+ * echoes LP_SHADOW_DETAIL_DEFAULT (2) and returns LP_NOT_LINKED
+ * (no session: no live preference). set stores the level; it
+ * returns LP_INVALID_ARGUMENT when detail is outside 0..2 (the
+ * Android Prefs setter coerces with coerceIn(0, 2) instead — the
+ * C boundary validates, and the Qt shell only ever offers 0/1/2
+ * through its radio rows, so the two never disagree in practice),
+ * LP_NOT_LINKED when there is no session. Takes effect on the
+ * next light sync, no restart.
+ */
+LpStatus lp_shadow_detail_get(int* out);
+LpStatus lp_shadow_detail_set(int detail);
+
+/*
+ * lp_sync_lights_set_shadow / lp_sync_lights_shadow — the applied
+ * shadow flag on the sync state (WorldRenderer.appliedLightShadow):
+ * whether a tracked light's entity was built with
+ * castShadows(true). set_shadow records the flag for local_id;
+ * a flip of the flag (winning or losing one of the 2 slots)
+ * rebuilds the entity on the next sync — Filament 1.53.4
+ * LightManager has no setCastShadows (only Builder.castShadows,
+ * LightManager.h:465), so the slot change SNAPS (recorded
+ * deviation: the viewer's PROJECTOR_SHADOW_FADE cross-fade has
+ * no trunk analogue; LightFade still fades the light's
+ * intensity, only the shadow snaps). set_shadow returns 0 on
+ * success, non-zero when sync is NULL, local_id is not tracked,
+ * casts_shadow is outside 0/1, or base not linked. shadow
+ * reads the flag into *casts_shadow_out (1 = castShadows(true),
+ * 0 = false) and returns 0 when tracked, non-zero when not
+ * tracked / base not linked (the out value is left untouched).
+ * The shell calls set_shadow once per frame per spec, right
+ * after lp_spot_shadow_select, before lp_sync_lights.
+ */
+int lp_sync_lights_set_shadow(LpFilamentLightSync* sync,
+                              int64_t local_id,
+                              int32_t casts_shadow);
+int lp_sync_lights_shadow(const LpFilamentLightSync* sync,
+                          int64_t local_id,
+                          int* casts_shadow_out);
 
 /* ---- U-64 in-viewer account creation ----------------------------- */
 /* Contract for the U-64 surface (design §14 U-64; Windows

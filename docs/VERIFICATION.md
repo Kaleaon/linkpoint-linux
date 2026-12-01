@@ -2336,3 +2336,156 @@ at cycle start, no restore needed); nothing downloaded,
   not exist; the working pusher is
   `linkpoint-design-work/push/api_push_generic.py`
   (see §1).
+
+# Verification record — Linkpoint Linux, mirror cycle 25 (Dec 1, 2026)
+
+Spot shadows (design §6, E-3 remainder), landed in
+Linkpoint-Android remote main 5c28af5b (local 22095e8;
+sessions 241/242 COMPLETE ~04:10 CST Dec 1, 2026). Disk: 54
+GB free at cycle start and at cycle end — BELOW the 55 GB
+floor; source-only work, nothing downloaded, /tmp harness
+binaries removed after the runs.
+
+## 1. What landed
+
+- `include/linkpoint_base.h`, spot-shadows section (after
+  `lp_sync_lights_applied`): constants `LP_SPOT_SHADOW_MAX`
+  2, `LP_SPOT_SHADOW_DETAIL_MIN` 2,
+  `LP_SHADOW_DETAIL_DEFAULT` 2, level constants
+  `LP_SHADOW_DETAIL_NONE` 0 / `SUN_MOON` 1 /
+  `SUN_MOON_PROJECTORS` 2, `LP_SPOT_SHADOW_MIN_DISTANCE`
+  0.001f; pure functions `lp_spot_shadow_priority`
+  (projected-area proxy `(radius/distance)²` at the
+  doubly-offset eval point `position + direction × radius −
+  cameraAt × radius`, `llvovolume.cpp:3342–3350`) and
+  `lp_spot_shadow_select` (spots only, top 2, gate ≥ 2,
+  stable sort, ties keep input order); session verbs
+  `lp_shadow_detail_get` / `lp_shadow_detail_set` (rejects
+  outside 0..2 — the Android `Prefs` setter coerces instead;
+  the Qt shell only ever offers 0/1/2, D-SS-L1) and
+  `lp_sync_lights_set_shadow` / `lp_sync_lights_shadow`
+  (the applied-shadow flag on the sync state; a slot flip
+  rebuilds the entity — Filament 1.53.4 has no
+  `setCastShadows`, only `Builder.castShadows` — so the
+  shadow SNAPS, no `PROJECTOR_SHADOW_FADE` cross-fade).
+  Deliberately NOT declared: no projection-texture / focus /
+  ambiance application (projector pass is next), no
+  sun-shadow symbol (4 splits, separate/later), no Filament
+  implementation symbol, no shadow-map resolution symbol
+  (screen width × `RenderShadowResolutionScale`, no fixed
+  1024/2048), no cross-fade symbol, no cube-snapshot symbol.
+- `LpFilamentLightSpec` gains `radius` (after `falloff`,
+  mirroring the Android field order) — Android session 241
+  added it for the priority; the Linux mirror carried no
+  radius field before this section. The resolver fills it
+  from `LpLightParams.radius`. The E-3 remainder section's
+  old "no spot-shadow symbol" note now points at the new
+  section (same treatment as the cycle-12 fade note).
+- `docs/SPOT-SHADOWS-PARAMETERS.md`: the model (gate,
+  priority, spots-only, ties, camAt from the lookAt target,
+  caster/receiver flags, cost), Qt 6 consumption (Settings
+  → Graphics radio rows with the viewer labels, `~/.config/
+  linkpoint/linkpoint.conf` key `Graphics/shadow_detail`,
+  renderer wiring specified not built), the 12 vectors,
+  traps, gaps G-SS-1–7, open O-SS-1–2, decisions
+  D-SS-L1–L4, live legs L1–L3.
+- `tools/spot_shadow_harness.cpp` + stub extension + CMake
+  target.
+
+## 2. New harness — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude tools/spot_shadow_harness.cpp \
+    tools/linkpoint_base_stub.cpp -o /tmp/spot_shadow_harness
+/tmp/spot_shadow_harness
+```
+
+Output (tail):
+
+```
+priority(double offset): towards=0.058824 sideways=0.040000 away=0.027027 (expect 4/68, 0.04, 4/148)
+priority(camera on eval point) = 25000000.0 (expect ~25000000)
+lp_shadow_detail_get: rc=1 detail=2 (expect LP_NOT_LINKED, echo 2)
+spot shadows: base_not_linked (stub) — pure selection proven against the Android goldens, no live link claimed
+spot_shadow_harness: all stub checks passed
+```
+
+Exit 0, zero warnings. 51 stub checks pass: constants 7;
+gate G1–G2 4; spots-only/cap/empty S1–S2/E1 4; priority
+P1–P5 9 (golden 1.0, near > far + select, big > small,
+double-offset 4/68 / 0.04 / 4/148 + select, ties keep
+input order); zero-radius Z1 2; camera-on-eval F1 2
+(finite, 25,000,000 ± 10); argument errors 11 (priority
+NULLs + point = 0, select NULLs / negative count / NULL
+camera / capacity 1 with 2 winners fails, gate-off with
+capacity 0 succeeds); shadow-detail session calls 7 (get
+echoes default 2 with LP_NOT_LINKED, set 2/0
+LP_NOT_LINKED, set 3/−1 LP_INVALID_ARGUMENT); sync
+shadow-flag calls 4 (NULL sync rc 1, out untouched);
+resolver radius carry-through 3 (radius 10 point,
+falloff still 15, radius 5 spot). The pure functions are
+computed by the stub for real, following the LOD / fade /
+candela precedent — the session calls fail honestly. No
+live shadow leg is claimed.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All twenty-one prior harnesses compile clean (g++
+-std=c++17 -Wall -Wextra -Iinclude, zero warnings) and
+run, every call failing honestly as base_not_linked.
+[ok] counts, identical to cycle 24:
+
+e1_light 13, e3_light 14, u60_text_mode 29, eviction 28,
+camera 73, camera_floater 36, light_fade 29, macro 22,
+voice_gate 14, mesh_lod 47, lod_ui 54, teleport 32,
+teleport_ui 63, u62_voice_moderation 105, e3_remainder
+55, account_creation 72, u67_recording_consent 44,
+motion_interpolation 50, i18n 99; login + animesh ran rc 0 and
+reported base_not_linked honestly (different output
+format, no [ok] markers). Zero `[FAIL]` markers in any
+harness. The e3_remainder count (55) is unchanged by the
+new `radius` field on `LpFilamentLightSpec` — the resolver
+still produces the same specs, now with radius filled.
+Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+listening; grid was UP at cycle start, no restore needed);
+nothing downloaded, /tmp harness binaries removed.
+
+## 4. Live leg (not claimed)
+
+- **Qt 6 build** (Settings shadow-detail radio group +
+  syncLights shadow-slot wiring + caster/receiver flips):
+  no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live legs L1–L3** (see the parameters doc §9): wait
+  on the `.so` link + scripted traffic (OpenSim sends no
+  `PARAMS_LIGHT` in normal traffic) + the Filament 3D view.
+  The Android trunk proved the 12 vectors in
+  `SpotShadowTest`; the Linux leg re-proves selection +
+  snap + teardown through the C ABI once the `.so` links.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (Settings radio group, renderer wiring,
+  caster/receiver flips): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet.
+- **Live legs L1–L3** (see §4).
+- **Sun shadows** (4 splits, G-SS-4): separate chunk; level
+  1 stays a no-op until then.
+- **Projection texture / focus / ambiance** (G-SS-5): the
+  projector pass is the next chunk.
+- **HUD lights indistinguishable** (G-SS-6): carried from
+  E-3; no attach-point decode in the trunk.
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- **Pusher path**: the brief's
+  `linkpoint-repos-work/push/api_push_generic.py` does
+  not exist; the working pusher is
+  `linkpoint-design-work/push/api_push_generic.py`
+  (see §1).

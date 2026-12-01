@@ -1540,6 +1540,8 @@ int lp_resolve_filament_lights(const LpFadedNearbyLight* inputs,
         spec->color_b = p->color_b;
         spec->intensity_candela = lp_filament_intensity_candela(p);
         spec->falloff = p->radius * LP_LIGHT_DEFERRED_SIZE_SCALE;
+        spec->radius = p->radius; /* s241: the spot-shadow
+                                   * priority reads it */
         if (is_spot) {
             float inner = 0.0f, outer = 0.0f;
             lp_spot_cone_angles(&in->image, &inner, &outer);
@@ -2149,6 +2151,130 @@ LpStatus lp_language_purge_flag(int* out) {
     if (out == nullptr) return LP_INVALID_ARGUMENT;
     *out = 0; /* echo: no purge pending without a session */
     return LP_NOT_LINKED;
+}
+
+/* ---- Spot shadows (E-3 remainder, design §6) -------------------- */
+/* The PURE functions (priority, select) are computed by the stub
+ * for real — pure math over their inputs, the same standing as
+ * lp_light_fade_visibility, lp_mesh_lod_select_detail and
+ * lp_filament_intensity_candela. The session calls (shadow-detail
+ * get/set, the applied-shadow flag on the sync state) fail
+ * honestly (LP_NOT_LINKED / rc 1) against the stub. */
+
+float lp_spot_shadow_priority(const LpFilamentLightSpec* spec,
+                              const float camera_xyz[3],
+                              const float camera_at_xyz[3]) {
+    if (spec == nullptr || camera_xyz == nullptr ||
+        camera_at_xyz == nullptr)
+        return 0.0f;
+    if (spec->is_spot == 0 || spec->radius <= 0.0f) return 0.0f;
+    /* The direction a spot without one falls back to is the
+     * trunk default (0,0,-1) — the Kotlin `?: Vec3(0,0,-1)`.
+     * A real spot always carries one (has_direction == 1). */
+    float dir[3];
+    if (spec->has_direction != 0) {
+        dir[0] = spec->direction[0];
+        dir[1] = spec->direction[1];
+        dir[2] = spec->direction[2];
+    } else {
+        dir[0] = 0.0f;
+        dir[1] = 0.0f;
+        dir[2] = -1.0f;
+    }
+    /* Doubly-offset eval point (llvovolume.cpp:3342–3350):
+     * forward along the beam by the radius, back along the
+     * camera's forward axis by the same radius. */
+    float eval[3];
+    for (int i = 0; i < 3; i++)
+        eval[i] = spec->position[i] + dir[i] * spec->radius -
+                  camera_at_xyz[i] * spec->radius;
+    float dx = eval[0] - camera_xyz[0];
+    float dy = eval[1] - camera_xyz[1];
+    float dz = eval[2] - camera_xyz[2];
+    float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (distance < LP_SPOT_SHADOW_MIN_DISTANCE)
+        distance = LP_SPOT_SHADOW_MIN_DISTANCE;
+    float r = spec->radius / distance;
+    return r * r;
+}
+
+int lp_spot_shadow_select(const LpFilamentLightSpec* specs,
+                          int32_t count,
+                          const float camera_xyz[3],
+                          const float camera_at_xyz[3],
+                          int32_t shadow_detail,
+                          int64_t* out_local_ids,
+                          int32_t out_capacity,
+                          int32_t* out_count) {
+    if (out_count != nullptr) *out_count = 0;
+    if (out_local_ids == nullptr || out_count == nullptr ||
+        camera_xyz == nullptr || camera_at_xyz == nullptr)
+        return 1;
+    if (count < 0 || out_capacity < 0) return 1;
+    if (count > 0 && specs == nullptr) return 1;
+    /* Gate off: no winners, success — level 0/1 behaves like
+     * the viewer with spot maps unallocated. */
+    if (shadow_detail < LP_SPOT_SHADOW_DETAIL_MIN) return 0;
+    /* Stable insertion sort of the spot indices by descending
+     * priority — ties keep input order, matching the viewer's
+     * insertion sort in setupSpotLight. */
+    std::vector<int32_t> order;
+    for (int32_t i = 0; i < count; i++) {
+        if (specs[i].is_spot == 0) continue;
+        float p = lp_spot_shadow_priority(&specs[i], camera_xyz,
+                                          camera_at_xyz);
+        size_t at = order.size();
+        while (at > 0) {
+            float q = lp_spot_shadow_priority(
+                &specs[order[at - 1]], camera_xyz, camera_at_xyz);
+            if (p <= q) break;
+            at--;
+        }
+        order.insert(order.begin() + static_cast<long>(at), i);
+    }
+    int32_t taken = static_cast<int32_t>(order.size());
+    if (taken > LP_SPOT_SHADOW_MAX) taken = LP_SPOT_SHADOW_MAX;
+    if (out_capacity < taken) return 1;
+    for (int32_t i = 0; i < taken; i++)
+        out_local_ids[i] = specs[order[static_cast<size_t>(i)]].local_id;
+    *out_count = taken;
+    return 0;
+}
+
+LpStatus lp_shadow_detail_get(int* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* Echo the viewer default, the way the animesh getter
+     * echoes viewer defaults — an echo, never a live
+     * preference. */
+    *out = LP_SHADOW_DETAIL_DEFAULT;
+    return LP_NOT_LINKED; /* no session: no live preference */
+}
+
+LpStatus lp_shadow_detail_set(int detail) {
+    if (detail < LP_SHADOW_DETAIL_NONE ||
+        detail > LP_SHADOW_DETAIL_SUN_MOON_PROJECTORS)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing to set */
+}
+
+int lp_sync_lights_set_shadow(LpFilamentLightSync* sync,
+                              int64_t local_id,
+                              int32_t casts_shadow) {
+    (void)local_id;
+    if (sync == nullptr) return 1; /* base_not_linked: no sync
+                                    * state exists in the stub */
+    if (casts_shadow != 0 && casts_shadow != 1) return 1;
+    return 1; /* no sync state exists in the stub */
+}
+
+int lp_sync_lights_shadow(const LpFilamentLightSync* sync,
+                          int64_t local_id,
+                          int* casts_shadow_out) {
+    (void)local_id;
+    (void)casts_shadow_out;
+    if (sync == nullptr) return 1; /* base_not_linked: no sync
+                                    * state exists in the stub */
+    return 1; /* no sync state exists in the stub */
 }
 
 } // extern "C"
