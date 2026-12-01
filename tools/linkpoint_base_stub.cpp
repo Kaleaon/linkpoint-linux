@@ -50,6 +50,80 @@ const char* lp_base_version(void) {
     return LINKPOINT_BASE_ABI_VERSION "-stub";
 }
 
+/* ---- Login failure description (D64.6) — stub -------------------- */
+/* PURE function (LoginClient.describeFailure, Login.kt:224):
+ * the stub computes it for real — no session, no network.
+ * The eight known reasons, verbatim from Login.kt REASONS. */
+struct U64ReasonEntry {
+    const char* reason;
+    const char* code;
+    const char* message;
+};
+static const U64ReasonEntry kLoginReasons[] = {
+    {"mfa_challenge", "mfa_required",
+     "This account uses multi-factor authentication. Enter the code from your authenticator app."},
+    {"key", "bad_credentials", "The name or password is incorrect."},
+    {"presence", "already_logged_in",
+     "This account is already logged in. Wait a minute and try again, or log out of the other session."},
+    {"tos", "terms", "The grid requires you to accept its Terms of Service before logging in."},
+    {"update", "update_required", "The grid requires a newer viewer version."},
+    {"critical", "critical_message", "The grid has a critical message that must be read before logging in."},
+    {"disabled", "account_disabled", "This account has been disabled."},
+    {"mfa_failure", "mfa_failed", "The multi-factor code was not accepted. Try the next code."},
+};
+
+static void u64_copy_str(char* dst, size_t dst_len, const char* src) {
+    if (dst_len == 0) return;
+    if (src == nullptr) src = "";
+    std::strncpy(dst, src, dst_len - 1);
+    dst[dst_len - 1] = '\0';
+}
+
+static int u64_is_blank_str(const char* s) {
+    if (s == nullptr || s[0] == '\0') return 1;
+    for (const char* p = s; *p != '\0'; p++) {
+        if (*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r' &&
+            *p != '\f' && *p != '\v')
+            return 0;
+    }
+    return 1;
+}
+
+int lp_login_describe_failure(const char* reason,
+                              const char* grid_message,
+                              LpLoginFailure* out) {
+    if (out == nullptr) return 1;
+    if (reason == nullptr) reason = "";
+    const U64ReasonEntry* known = nullptr;
+    for (size_t i = 0; i < sizeof(kLoginReasons) / sizeof(kLoginReasons[0]); i++) {
+        if (std::strcmp(reason, kLoginReasons[i].reason) == 0) {
+            known = &kLoginReasons[i];
+            break;
+        }
+    }
+    u64_copy_str(out->reason, sizeof(out->reason), reason);
+    u64_copy_str(out->code, sizeof(out->code),
+                 known != nullptr ? known->code : "login_failed");
+    out->mfa_required =
+        (std::strcmp(reason, "mfa_challenge") == 0 ||
+         std::strcmp(reason, "mfa_failure") == 0) ? 1 : 0;
+    /* Known reason: the curated message wins. Unknown reason:
+     * the grid's message verbatim when non-blank, else
+     * "Login failed" — no reason is ever invented. */
+    if (known != nullptr) {
+        u64_copy_str(out->message, sizeof(out->message), known->message);
+    } else if (!u64_is_blank_str(grid_message)) {
+        u64_copy_str(out->message, sizeof(out->message), grid_message);
+    } else {
+        u64_copy_str(out->message, sizeof(out->message), "Login failed");
+    }
+    /* The grid's words ride along verbatim, even for a known
+     * reason (the UI shows them alongside the curated text). */
+    u64_copy_str(out->grid_message, sizeof(out->grid_message),
+                 grid_message != nullptr ? grid_message : "");
+    return 0;
+}
+
 /* ---- Animesh (U-58) — stub: every call fails honestly. ---------- */
 
 int lp_animesh_get_settings(LpAnimeshSettings* out) {
@@ -1611,24 +1685,26 @@ static int u64_hex_val(char c) {
 }
 
 /* Percent-decode src[0..src_len) into dst (dst_len incl. NUL).
- * '%' followed by two hex digits decodes to one byte; a '%'
- * not followed by two hex digits is left literal; '+' is NOT
- * a space in a path segment. Returns 0 on success, 1 when
- * the decoded value does not fit dst. */
+ * '%' MUST be followed by two hex digits (LLURI::unescape):
+ * a malformed escape FAILS the whole parse (returns 2) — it
+ * is never left literal (cycle 26, D-U64-L5; the cycle-20
+ * literal fallback is superseded). '+' is NOT a space in a
+ * path segment. Returns 0 on success, 1 when the decoded
+ * value does not fit dst, 2 on a malformed '%' escape. */
 static int u64_pct_decode(const char* src, size_t src_len, char* dst,
                           size_t dst_len) {
     size_t o = 0;
     for (size_t i = 0; i < src_len; i++) {
         char c = src[i];
-        if (c == '%' && i + 2 < src_len) {
+        if (c == '%') {
+            if (i + 2 >= src_len) return 2;
             int hi = u64_hex_val(src[i + 1]);
             int lo = u64_hex_val(src[i + 2]);
-            if (hi >= 0 && lo >= 0) {
-                if (o + 1 >= dst_len) return 1;
-                dst[o++] = static_cast<char>((hi << 4) | lo);
-                i += 2;
-                continue;
-            }
+            if (hi < 0 || lo < 0) return 2;
+            if (o + 1 >= dst_len) return 1;
+            dst[o++] = static_cast<char>((hi << 4) | lo);
+            i += 2;
+            continue;
         }
         if (o + 1 >= dst_len) return 1;
         dst[o++] = c;
@@ -1680,61 +1756,111 @@ int lp_is_second_life_login_server(const char* login_url) {
            u64_host_is_domain(host, host_len, "secondlife.com");
 }
 
+int lp_is_forgot_password_available(const char* login_url) {
+    /* Same gate as account creation (JoinFlow
+     * .isForgotPasswordAvailable delegates to
+     * isAccountCreationAvailable). */
+    return lp_is_second_life_login_server(login_url);
+}
+
+const char* lp_forgot_password_url(void) {
+    /* Verbatim as shipped (http) — the shell opens it in the
+     * external browser, never in a floater. */
+    return LP_FORGOT_PASSWORD_URL;
+}
+
 LpJoinAction lp_join_action_parse(const char* url,
                                   LpJoinPrefill* prefill) {
     if (url == nullptr) return LP_JOIN_ACTION_NONE;
-    const char* prefix = LP_JOIN_BRIDGE_PREFIX;
-    size_t plen = std::strlen(prefix);
-    if (std::strncmp(url, prefix, plen) != 0)
-        return LP_JOIN_ACTION_NONE;
-    const char* rest = url + plen;
-    if (rest[0] == '\0') return LP_JOIN_ACTION_IGNORED;
-    /* First segment is the action name (matched raw,
-     * case-sensitive, before any decoding). */
-    const char* slash = std::strchr(rest, '/');
-    size_t action_len =
-        (slash != nullptr) ? static_cast<size_t>(slash - rest)
-                           : std::strlen(rest);
-    /* Exact-match helper over the raw segment. */
-    auto action_is = [&](const char* name) -> int {
+    /* Core JoinFlow.parse, faithfully (cycle 26, D-U64-L5):
+     * scheme "secondlife://" case-insensitive, then the
+     * empty-host slash (three slashes total). A URL shorter
+     * than 14 chars cannot be a join URL. */
+    size_t url_len = std::strlen(url);
+    if (url_len < 14) return LP_JOIN_ACTION_NONE;
+    static const char kScheme[] = "secondlife://";
+    for (size_t i = 0; i < 13; i++) {
+        if (std::tolower(static_cast<unsigned char>(url[i])) !=
+            kScheme[i])
+            return LP_JOIN_ACTION_NONE;
+    }
+    if (url[13] != '/') return LP_JOIN_ACTION_NONE;
+    /* Path after the third slash; a query ('?') or fragment
+     * ('#') suffix is stripped BEFORE matching. */
+    const char* path = url + 14;
+    size_t path_len = 0;
+    while (path[path_len] != '\0' && path[path_len] != '?' &&
+           path[path_len] != '#')
+        path_len++;
+    /* Split on '/', dropping EMPTY segments (core filters
+     * them): doubled slashes are tolerated anywhere. Only
+     * the first five segments are stored — the parser never
+     * needs more (extras past the password are ignored) —
+     * but the count keeps running so a long tail still
+     * counts as >= 5 segments. */
+    const char* seg[5];
+    size_t seg_len[5];
+    size_t nseg = 0;
+    size_t i = 0;
+    while (i < path_len) {
+        size_t j = i;
+        while (j < path_len && path[j] != '/') j++;
+        if (j > i) {
+            if (nseg < 5) {
+                seg[nseg] = path + i;
+                seg_len[nseg] = j - i;
+            }
+            nseg++;
+        }
+        i = j + 1;
+    }
+    if (nseg < 2) return LP_JOIN_ACTION_NONE;
+    /* "app" / "floaterjoin" match exactly, case-sensitive. */
+    auto seg_is = [&](size_t idx, const char* name) -> int {
         size_t nlen = std::strlen(name);
-        return action_len == nlen &&
-               std::strncmp(rest, name, nlen) == 0;
+        return seg_len[idx] == nlen &&
+               std::strncmp(seg[idx], name, nlen) == 0;
     };
-    if (action_is("close")) return LP_JOIN_ACTION_CLOSE;
-    if (action_is("tos")) return LP_JOIN_ACTION_TOS;
-    if (action_is("tc")) return LP_JOIN_ACTION_TC;
-    if (action_is("privacy")) return LP_JOIN_ACTION_PRIVACY;
-    if (!action_is("join")) return LP_JOIN_ACTION_IGNORED;
-    /* join: the remainder after "join" must be exactly
-     * "/<username>/<password>" — two segments, non-empty
-     * username. Split FIRST, then percent-decode each
-     * segment, so %2F cannot smuggle a third segment. */
-    if (slash == nullptr) return LP_JOIN_ACTION_REJECTED;
-    const char* seg1 = slash + 1;
-    const char* slash2 = std::strchr(seg1, '/');
-    if (slash2 == nullptr) return LP_JOIN_ACTION_REJECTED; /* T7 */
-    size_t seg1_len = static_cast<size_t>(slash2 - seg1);
-    if (seg1_len == 0) return LP_JOIN_ACTION_REJECTED; /* T16 */
-    const char* seg2 = slash2 + 1;
-    if (std::strchr(seg2, '/') != nullptr)
-        return LP_JOIN_ACTION_REJECTED; /* T15: 3+ segments */
+    if (!seg_is(0, "app")) return LP_JOIN_ACTION_NONE;
+    if (!seg_is(1, "floaterjoin")) return LP_JOIN_ACTION_NONE;
+    if (nseg < 3) return LP_JOIN_ACTION_IGNORED; /* bare prefix */
+    if (seg_is(2, "close")) return LP_JOIN_ACTION_CLOSE;
+    if (seg_is(2, "tos")) return LP_JOIN_ACTION_TOS;
+    if (seg_is(2, "tc")) return LP_JOIN_ACTION_TC;
+    if (seg_is(2, "privacy")) return LP_JOIN_ACTION_PRIVACY;
+    if (!seg_is(2, "join")) return LP_JOIN_ACTION_IGNORED;
+    /* join: needs at least a username and a password segment;
+     * further segments are IGNORED (the official handler reads
+     * only params[1] and params[2]). Split FIRST, then
+     * percent-decode each segment, so %2F cannot smuggle an
+     * extra segment. */
+    if (nseg < 5) return LP_JOIN_ACTION_REJECTED; /* T7/T8 */
     if (prefill == nullptr) return LP_JOIN_ACTION_REJECTED;
-    /* Decode into temporaries first so a too-long segment
-     * leaves *prefill untouched. */
+    /* Decode into temporaries first so a failed decode leaves
+     * *prefill untouched. */
     char user[sizeof(prefill->username)];
     char pass[sizeof(prefill->password)];
-    if (u64_pct_decode(seg1, seg1_len, user, sizeof(user)) != 0)
-        return LP_JOIN_ACTION_REJECTED;
-    if (u64_pct_decode(seg2, std::strlen(seg2), pass,
+    if (u64_pct_decode(seg[3], seg_len[3], user, sizeof(user)) != 0)
+        return LP_JOIN_ACTION_REJECTED; /* malformed % / too long */
+    if (u64_pct_decode(seg[4], seg_len[4], pass,
                        sizeof(pass)) != 0)
-        return LP_JOIN_ACTION_REJECTED;
+        return LP_JOIN_ACTION_REJECTED; /* malformed % / too long */
+    /* Deliberate tightening (core D64.3): a BLANK username or
+     * an EMPTY password is refused. A whitespace-only password
+     * (" ") is NOT empty and is accepted — the core checks
+     * password.isEmpty(), not isBlank(). */
+    if (u64_is_blank_str(user)) return LP_JOIN_ACTION_REJECTED;
+    if (pass[0] == '\0') return LP_JOIN_ACTION_REJECTED;
     std::strncpy(prefill->username, user,
                  sizeof(prefill->username) - 1);
     prefill->username[sizeof(prefill->username) - 1] = '\0';
     std::strncpy(prefill->password, pass,
                  sizeof(prefill->password) - 1);
     prefill->password[sizeof(prefill->password) - 1] = '\0';
+    /* CredentialPrefill parity (D-U64-L6): setCredentialFields
+     * sets BOTH remember flags true. */
+    prefill->remember_name = 1;
+    prefill->remember_password = 1;
     return LP_JOIN_ACTION_JOIN;
 }
 

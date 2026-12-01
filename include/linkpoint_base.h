@@ -111,6 +111,55 @@ int lp_login(const LpLoginRequest* request, LpLoginResult* out,
              char* error_buf, size_t error_buf_len,
              char* error_code, size_t error_code_len);
 
+/*
+ * LpLoginFailure — what the grid refused a login for, as
+ * LoginClient.describeFailure (Login.kt:224) reports it (D64.6,
+ * pinned from base remote main 0f915818, tree 002f389d). The UI
+ * uses `code` and `mfa_required` to respond. `grid_message` is
+ * the grid's own words, verbatim, riding along for the UI;
+ * `message` is the curated message for a KNOWN reason, or the
+ * grid's message verbatim for an UNKNOWN reason (no
+ * unverified-account reason is ever invented — an unknown
+ * reason surfaces the grid's message word-for-word with code
+ * "login_failed"). The eight known reasons, verbatim from
+ * Login.kt REASONS: mfa_challenge -> mfa_required /
+ * "This account uses multi-factor authentication. Enter the
+ * code from your authenticator app."; key -> bad_credentials /
+ * "The name or password is incorrect."; presence ->
+ * already_logged_in / "This account is already logged in.
+ * Wait a minute and try again, or log out of the other
+ * session."; tos -> terms / "The grid requires you to accept
+ * its Terms of Service before logging in."; update ->
+ * update_required / "The grid requires a newer viewer
+ * version."; critical -> critical_message / "The grid has a
+ * critical message that must be read before logging in.";
+ * disabled -> account_disabled / "This account has been
+ * disabled."; mfa_failure -> mfa_failed / "The multi-factor
+ * code was not accepted. Try the next code.". `mfa_required`
+ * is 1 exactly for reasons mfa_challenge / mfa_failure.
+ * Unknown reason + blank/missing grid message -> message
+ * "Login failed". `reason` is echoed verbatim ("" when NULL).
+ */
+typedef struct LpLoginFailure {
+    char reason[64];
+    char code[32];
+    int32_t mfa_required;
+    char message[512];
+    char grid_message[512];
+} LpLoginFailure;
+
+/*
+ * lp_login_describe_failure — pure function: describe a grid
+ * login refusal per LoginClient.describeFailure, no session,
+ * no network. `reason` is the login reply's "reason" string
+ * (NULL = ""), `grid_message` the reply's "message" string
+ * (NULL = absent). Fills `out`; returns 0 on success,
+ * non-zero when `out` is NULL (nothing is written then).
+ */
+int lp_login_describe_failure(const char* reason,
+                              const char* grid_message,
+                              LpLoginFailure* out);
+
 /* lp_logout — end the session on the grid (best effort) and release
  * the session handle. Safe to call with NULL (no-op). */
 void lp_logout(void);
@@ -4314,19 +4363,22 @@ int lp_sync_lights_shadow(const LpFilamentLightSync* sync,
  * first-run flag).
  */
 
-/* The four URLs, pinned from the official viewer's settings.xml
- * (survey §0; viewer-settings.md JoinURL default). The shell
- * hardcodes these defaults — there is no user-facing JoinURL
- * setting in M2 and no settings.xml on the shell to read
- * them from. Deliberately ABSENT: no forgot-password URL
- * constant — the URL is UNPINNED (G-U64-1); the button is
- * spec-only until the landing session pins it from the
- * official viewer's LLPanelLogin forgot-password handler.
- * A guessed URL is worse than a missing button. */
+/* The five URLs, pinned from the official viewer's settings.xml
+ * (survey §0; viewer-settings.md JoinURL default) and
+ * panel_login.xml. The shell hardcodes these defaults — there
+ * is no user-facing JoinURL setting in M2 and no settings.xml
+ * on the shell to read them from. The forgot-password URL was
+ * pinned by the core landing (JoinFlow.FORGOT_PASSWORD_URL,
+ * base remote main 0f915818, tree 002f389d) — G-U64-1 is
+ * CLOSED (cycle 26): it is `http` as shipped, carried
+ * verbatim, never upgraded to https by the contract; a shell
+ * that prefers https owns that decision. The button opens it
+ * in the EXTERNAL browser, never in a floater. */
 #define LP_JOIN_URL     "https://join.secondlife.com/"
 #define LP_JOIN_TOS_URL "https://lindenlab.com/tos"
 #define LP_JOIN_TC_URL  "https://lindenlab.com/legal/second-life-terms-and-conditions"
 #define LP_JOIN_PRIVACY_URL "https://lindenlab.com/privacy"
+#define LP_FORGOT_PASSWORD_URL "http://secondlife.com/account/request.php"
 
 /* The SLapp bridge prefix, intercepted BEFORE the frame
  * navigates (spec §4.2): exactly
@@ -4382,10 +4434,25 @@ typedef enum LpJoinAction {
  * usernames are far shorter; the password is whatever the
  * page sent). There is deliberately NO storage symbol and
  * NO log symbol for this struct anywhere in this header —
- * the handoff password has no other destination. */
+ * the handoff password has no other destination.
+ * `remember_name` / `remember_password` are the
+ * CredentialPrefill parity fields (core JoinFlow.kt):
+ * setCredentialFields sets BOTH true, and
+ * lp_join_action_parse fills both 1 on every JOIN
+ * (cycle 26, D-U64-L6). They are CARRIED, not honoured:
+ * remember-name maps onto the shell's existing saved-profile
+ * store (§2.6.3 of the parameters doc); remember-password
+ * still has no M2 effect (K-U64-4) — the shell has no
+ * password store to set it on, so the flag is acknowledged
+ * and dropped, and the password lives in the form field for
+ * this login attempt only. A future opt-in for password
+ * storage is a Joe/design decision (G-U64-11), not smuggled
+ * in through this handoff. */
 typedef struct LpJoinPrefill {
     char username[256];
     char password[256];
+    int32_t remember_name;     /* 1 from parse (CredentialPrefill.rememberName) */
+    int32_t remember_password; /* 1 from parse (CredentialPrefill.rememberPassword) */
 } LpJoinPrefill;
 
 /*
@@ -4412,35 +4479,90 @@ typedef struct LpJoinPrefill {
 int lp_is_second_life_login_server(const char* login_url);
 
 /*
+ * lp_is_forgot_password_available — whether the login
+ * screen offers "Forgot password?" for this grid. The
+ * SAME gate as account creation (core
+ * JoinFlow.isForgotPasswordAvailable delegates to
+ * isAccountCreationAvailable; the official viewer's
+ * forgot_password_text visibility rides the same
+ * isSystemGrid() check): Linden-hosted recovery only
+ * makes sense on Linden grids. Returns 1 iff
+ * lp_is_second_life_login_server(login_url) is 1.
+ * (Cycle 26, D-U64-L4; G-U64-1 CLOSED.)
+ */
+int lp_is_forgot_password_available(const char* login_url);
+
+/*
+ * lp_forgot_password_url — the password-reset page:
+ * LP_FORGOT_PASSWORD_URL verbatim ("http://
+ * secondlife.com/account/request.php", http as shipped —
+ * do NOT upgrade to https in this contract; a shell that
+ * prefers https owns that decision). The shell opens it
+ * in the EXTERNAL browser (QDesktopServices::openUrl),
+ * NEVER in the JOIN modal and never in a WebEngine sheet
+ * — there is no floater symbol for it, by design.
+ * Returns the constant; never NULL.
+ */
+const char* lp_forgot_password_url(void);
+
+/*
  * lp_join_action_parse — the SLapp bridge interceptor
  * (spec §4.2, D-U64-5). Parses `url` against the
  * LP_JOIN_BRIDGE_PREFIX and returns the action; on JOIN
- * it fills *prefill with the decoded username + password.
- * Parse rules, decided in the spec and asserted by the
- * §12 vectors T1-T16 in the harness:
- *   - The prefix match is exact and case-sensitive
- *     (T12: .../FloaterJoin/close is NOT intercepted).
- *   - SPLIT FIRST, THEN percent-decode each segment
- *     (T5/T6): the path after the prefix is split on
- *     '/'; each segment is then percent-decoded (%20 ->
- *     space, %2F -> '/', %40 -> '@'). A %2F inside a
- *     segment therefore stays INSIDE that segment — it
- *     cannot smuggle an extra segment. '+' is NOT a
- *     space in a path segment (only %20 is); a '%'
- *     not followed by two hex digits is left literal.
- *   - `join` requires EXACTLY two segments (username,
- *     password). One segment (T7), zero segments (T8),
- *     or three-plus segments (T15) are REJECTED; an
- *     empty username (T16: join//pass) is REJECTED.
- *     An empty password (join/user/) is accepted as a
- *     JOIN — the spec names only the empty username as
- *     a rejection, and the normal login path rejects an
- *     empty password (recorded as G-U64-L2 in the
- *     parameters doc).
+ * it fills *prefill with the decoded username + password
+ * (and remember_name = remember_password = 1).
+ * Parse rules, core-faithful to JoinFlow.parse (base
+ * remote main 0f915818, tree 002f389d; cycle 26, D-U64-L5
+ * — the cycle-20 rules below are SUPERSEDED wherever they
+ * differ; the cycle-20 record stands as history):
+ *   - The SCHEME is case-insensitive (URI schemes are):
+ *     "SECONDLIFE:///app/floaterjoin/close" parses to
+ *     CLOSE. The PATH is case-sensitive: "app" /
+ *     "floaterjoin" / the action word must match exactly,
+ *     lowercase (T12: .../FloaterJoin/close is NOT
+ *     intercepted; "Close" is an unknown action).
+ *     G-U64-5 is CLOSED by this pin.
+ *   - The form is three slashes (empty host): a URL
+ *     shorter than 14 chars, or one whose 14th char is
+ *     not '/', is NOT intercepted (two-slash
+ *     "secondlife://app/..." has host "app").
+ *   - A query ('?') or fragment ('#') suffix is stripped
+ *     BEFORE matching: ".../close?x=1" parses to CLOSE.
+ *   - SPLIT FIRST, THEN percent-decode each segment:
+ *     the path is split on '/'; EMPTY segments are
+ *     dropped; each remaining segment is then
+ *     percent-decoded (%20 -> space, %2F -> '/',
+ *     %40 -> '@'). A %2F inside a segment therefore
+ *     stays INSIDE that segment — it cannot smuggle an
+ *     extra segment. '+' is NOT a space in a path
+ *     segment (only %20 is); a '%' not followed by two
+ *     hex digits REJECTS the whole parse (malformed %
+ *     escapes fail, they are never left literal).
+ *   - `join` needs AT LEAST a username and a password
+ *     segment (segments[3] and [4]); further segments
+ *     are IGNORED, exactly as the official handler reads
+ *     only params[1] and params[2] — "join/a/b/c" is a
+ *     JOIN of ("a", "b") (T15, corrected cycle 26; the
+ *     cycle-20 "exactly two segments" rule is superseded).
+ *     One segment (T7) or zero segments (T8) are
+ *     REJECTED. Trailing segments after a no-argument
+ *     action are likewise ignored ("close/extra" is
+ *     CLOSE — G-U64-L3, confirmed by the core).
+ *   - Deliberate tightening (core D64.3): a BLANK
+ *     username (empty, or whitespace-only after
+ *     decoding — "join/%20/pass" is REJECTED) or an
+ *     EMPTY password ("join/user/" is REJECTED) refuses
+ *     the handoff. A whitespace-only password
+ *     ("join/user/%20", password " ") is NOT empty and
+ *     is accepted — the core checks password.isEmpty(),
+ *     not isBlank(). The cycle-20 G-U64-L2 rule ("empty
+ *     password accepted") is SUPERSEDED (cycle 26,
+ *     D-U64-L3).
  *   - An unknown action (T9) is IGNORED, not an error.
  *   - A URL not starting with the prefix returns NONE
  *     (T10/T11) — normal web navigation is never
- *     intercepted.
+ *     intercepted. A bare prefix (no action word) is
+ *     IGNORED.
  *   - The username is copied VERBATIM (T14: ruth.resident
  *     stays ruth.resident — no parseName normalisation
  *     at prefill time; the normal login path validates
@@ -4479,22 +4601,20 @@ LpJoinAction lp_join_action_parse(const char* url,
  *     API (~2008) is NOT the viewer path and must not
  *     be built against. There is ONE endpoint, the
  *     JoinURL web page — no signup API client exists.
- *   - NO forgot-password URL symbol: G-U64-1, unpinned
- *     until the landing session pins it from the
- *     official viewer. The button is spec-only.
  *   - NO web-view / renderer symbols: the web frame
  *     (Qt WebEngine where available, else the system
  *     browser — see the parameters doc) is pure shell;
  *     the base has no web-view seam and gains none
  *     here.
- *   - NO stored-password symbols: remember-password
- *     has no M2 effect (K-U64-4) — the shell has no
- *     password store to set it on, so the flag is
- *     acknowledged and dropped; the password lives in
- *     the form field for this login attempt only. A
- *     future DPAPI opt-in is a Joe/design decision
- *     (G-U64-11), not smuggled in through this
- *     handoff.
+ *   - NO stored-password symbols: the LpJoinPrefill
+ *     remember_password flag is CARRIED (parity,
+ *     D-U64-L6) but remember-password still has no M2
+ *     effect (K-U64-4) — the shell has no password
+ *     store to set it on, so the flag is acknowledged
+ *     and dropped; the password lives in the form field
+ *     for this login attempt only. A future DPAPI opt-in
+ *     is a Joe/design decision (G-U64-11), not smuggled
+ *     in through this handoff.
  *   - NO login-call symbol: the prefill logs in through
  *     the EXISTING lp_login_async / lp_login path with
  *     the existing LpLoginRequest — the prefill changes
