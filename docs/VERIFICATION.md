@@ -3519,3 +3519,159 @@ traffic.
   harness binaries removed.
 - **Base-seed untouched** (U-66 in flight there; Windows-loop
   Session 2 flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 32 (Dec 1, 2026)
+
+## 1. What landed
+
+Water fog (design §6, underwater bullet; E-4): camera-under-water
+detection, the modified fog density, waterFogKS, and the
+getWaterFogViewNoClip + applyWaterFogViewLinear fog term, plus the
+per-sync parameter resolver, landed in Linkpoint-Android remote main
+`06997212` (local `d137723`, tree `dec335ab`; parent `1840ac32`;
+Android sessions 247/248, COMPLETE ~09:06 CST Dec 1, 2026),
+translated to the Linux C ABI contract + parameters + harness.
+Local commit `5d26e10`, pushed to Kaleaon/linkpoint-linux main as
+`2798709b` (remote tree hash `1a4e65e9` == local tree hash, verified
+by the pusher + independent readback; remote head read immediately
+before push was still `b25b3fc1`, tree `8bc0eaad` == local parent
+tree — no push race; ref updated directly, no 422; remote head
+re-read after = `2798709b`, parent = `b25b3fc1`).
+
+- Landed: E-4 C ABI contract in `include/linkpoint_base.h` (new
+  "Water fog" section after the material-pass section — physical
+  order follows the dependency: projector -> material term -> fog
+  term; the fog term's postLighting hook is the s246 term's
+  neighbour, O-FOG-1): constants `LP_WATER_FOG_F` 0.98 /
+  `LP_WATER_FOG_LIGHT_CLAMP` 0.3 / `LP_WATER_FOG_DEFAULT_HEIGHT`
+  20.0 / `LP_WATER_FOG_DEFAULT_DENSITY` 2.0 /
+  `LP_WATER_FOG_DEFAULT_FOG_MOD` 0.25 /
+  `LP_WATER_FOG_DEFAULT_COLOR_*` (0.0156, 0.149, 0.2509) /
+  `LP_WATER_FOG_MIN_PATH_LENGTH` 0.1 / `LP_WATER_FOG_LIGHT_EXPONENT`
+  1.7; `LpWaterFog` (fog colour sRGB + already-modified density +
+  ks + water height); 6 pure functions
+  (`lp_water_fog_camera_under_water` / `lp_water_fog_modified_density`
+  / `lp_water_fog_ks` / `lp_water_fog_view_no_clip` /
+  `lp_water_fog_apply` / `lp_water_fog_resolve`).
+  `docs/E4-WATER-FOG-PARAMETERS.md` (Qt 6 consumption: Filament
+  alpha/blend + masked-lit materials + per-frame refog equivalent;
+  Linux parameters — resizable window, keyboard-first, XDG config,
+  no new key; T1–T15 + guards; material-presence vectors M1–M6 as
+  contract statements; decisions D-FOG-L1–L4; gaps + live legs
+  L1–L3); `tools/e4_water_fog_harness.cpp` + stub extension +
+  CMake target.
+- Deliberately NOT declared: no gUnderWaterProgram surface-variant
+  symbol (G-FOG-1, pending), no PBR-glint symbol (blurMultiplier ->
+  roughness, x2 bind; G-FOG-2, pending), no fog symbol on opaque
+  lit / terrain / prim (K-FOG-1, viewer-faithful), no
+  shoreline/depth-fade symbol (G-FOG-3, CLOSED as a non-gap,
+  fade = 1), no session function / refog symbol (D-FOG-L1, pure-only
+  like D-MAT-L2), no second srgb symbol (D-FOG-L2 — the fog colour
+  is linearised with the same EOTF as `lp_material_srgb_to_linear`).
+  The `.mat` denominator clamp (`min(view.z, -1e-6)`) is NOT carried
+  — the C form branches explicitly (D-FOG-L3, K-FOG-5). Grep-verified
+  after the edit: `lp_projector_texture_width` still declared at
+  header :7483 and `lp_material_projector_clear` at :7863 (the
+  cycle-31 lesson — the anchor touched neither); `gUnderWater` /
+  `glint` / `blurMultiplier` appear only in the "STILL OPEN"
+  comment, never as a symbol; `opaque` appears next to fog only in
+  comments stating no symbol exists (M6).
+- Base surface pinned field-for-field against the landed Android
+  trunk local `d137723` via `git show` (WaterFog.kt 148 lines,
+  WaterFogTest.kt 14/14, prim_blend.mat + prim_lit_mask.mat diffs,
+  Materials.kt refog, EnvironmentRenderer sync, WaterFogMaterialTest
+  6/6, UnlitSrgbTest narrowing) — NOT from the dirty Android
+  working tree (session 249's PBR-glint work is in flight there).
+  Default water settings confirmed from the same commit
+  (Environment.kt `DEFAULT_WATER`: fog colour (0.0156, 0.149,
+  0.2509), density 2.0, fogMod 0.25).
+- Base-seed untouched (U-66 in flight there; Session 2 flag blocks
+  base-seed ops). Login screen + start-location control + animesh +
+  E-1 + U-59 + E-3 + voice-gate + U-60 + eviction + camera +
+  camera-floater + light-fade + LOD-policy + LOD-UI + retry-teleport
+  + teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 + U-68 +
+  U-63 + spot-shadows + U-63 LANGUAGE-section + U-69 streaming +
+  spot-projector + U-65 + material-pass contracts untouched.
+
+## 2. New harness — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude tools/e4_water_fog_harness.cpp \
+    tools/linkpoint_base_stub.cpp -o /tmp/e4_water_fog_harness
+/tmp/e4_water_fog_harness
+```
+
+Compiles clean (zero warnings), runs, all 60 stub checks pass
+(exit 0): constants 10, T1 3, T2 3, T3 1, T4 1, T5 1, T6 1, T7 3,
+T8 5, T9 5, T10 3, T11 3, T12 1, T13 4, T14 2, T15 8, guards 6.
+Every trunk golden reproduces at the trunk's 0.002 delta (T8 D
+0.667608 + rgb 0.000598/0.009622/0.025401; T9 D 0.817073 + rgb
+0.000407/0.006550/0.017292; T10 D 0.995967; T13 white
+0.668206/0.677230/0.693009; T14 at-plane out[0] 0.996014).
+Zero `[FAIL]` markers.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All twenty-seven prior harnesses re-run after the stub extension
+(the stub was compiled once to an object file, each harness linked
+against it — same sources, same flags; /tmp binaries removed
+after). Every one compiles clean with `g++ -std=c++17 -Wall
+-Wextra`, zero warnings, and every call fails honestly as
+`base_not_linked`. [ok] counts, identical to the prior cycles'
+recorded passing counts: e1_light 13, e3_light 14, u60_text_mode
+29, eviction 28, camera 73, camera_floater 36, light_fade 29,
+macro 22, voice_gate 14, mesh_lod 47, lod_ui 54, teleport 32,
+teleport_ui 63, u62_voice_moderation 105, e3_remainder 55,
+account_creation 114, u67_recording_consent 44,
+motion_interpolation 50, i18n 99, spot_shadow 53,
+language_section 87, streaming 78, spot_projector 98,
+omnifilter 214, material 65; login + animesh use a different
+output format (no [ok] markers) but both ran and reported
+`base_not_linked` honestly. Zero `[FAIL]` markers in any harness
+(macro's 7 "FAILED" / teleport's 4 / teleport_ui's 9 "FAIL"
+strings are the expected enum/phase names on [ok] lines, as in
+prior cycles). The re-run loop's printed `rc=1` per harness is
+grep's exit code for zero `[FAIL]` matches, not a harness exit
+code — confirmed directly: the material harness re-run on its own
+exits 0 with 65 [ok], and the e4 harness exits 0 (see §2).
+Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+listening; grid was UP at cycle start, no restore needed);
+nothing downloaded, /tmp harness binaries removed.
+
+## 4. Live leg (not claimed)
+
+Live legs L1–L3 (detection + resolve, term, refog — see
+`docs/E4-WATER-FOG-PARAMETERS.md` §7) wait on the base C ABI
+export (link the real `liblinkpoint-base.so`), a live session,
+and the Filament 3D view (M3). No live leg is claimed by this
+cycle.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (no Qt 6 on VM — the Filament alpha/blend +
+  masked-lit material application + per-frame refog equivalent
+  are specified in docs/E4-WATER-FOG-PARAMETERS.md, not built).
+- **Base .so link** (no C ABI export yet — the header remains
+  a documented target contract; this section adds +0 session
+  names to the freeze, which stands at 164 standalone / 174
+  standing order, PROPOSED-ONLY).
+- **Live legs L1–L3** (see §4).
+- **O-FOG-1** postLighting hook order vs postLightingColor
+  (the s246 projector term) inside Filament 1.53.4 is not pinned
+  — a textured spot shining on an underwater masked face may
+  escape the fog.
+- **G-FOG-1** gUnderWaterProgram surface variant (pending, not
+  landed); **G-FOG-2** PBR glint (blurMultiplier -> roughness,
+  x2 bind; pending, not landed); **G-FOG-5** masked-fullbright
+  faces share opaque `prim.mat` (trunk-side gap, inherited);
+  **G-FOG-6** the water surface itself (the framebuffer sample
+  that fogs opaque objects) is a later chunk.
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle start and close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.
+- **Base-seed untouched** (U-66 in flight there; Session 2 flag
+  blocks base-seed ops).
