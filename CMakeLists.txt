@@ -567,3 +567,28 @@ add_executable(director_harness
     tools/director_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(director_harness PRIVATE include)
+
+# Automated bug / log reporting harness (no Qt) ---------------------
+# Mirror cycle 34 (Joe's order, Dec 1, 2026): the diagnostics
+# surface in include/linkpoint_base.h (the "Automated bug / log
+# reporting" section). The pure function (lp_diagnostics_redact)
+# is computed by the stub for real and is checked against the
+# core DiagnosticsTest vectors verbatim; the session functions
+# (capture / pending_* / restore_pending / flush / flush_state /
+# endpoint_* / auto_send_* / log_add / log_tail_*) fail honestly
+# with LP_NOT_LINKED, the getters echoing the defaults (endpoint
+# URL, auto-send ON, counts 0). The ring wrap, LpLog line format,
+# bug-reports/ layout, settings defaults, flush points and
+# crash-handler chain are harness-local reference models,
+# labelled as models in the harness. Same standing as the other
+# harnesses: a LINK CHECK ONLY. No live reporting leg is claimed
+# (no .so, no Qt 6, and the Vercel endpoint is not deployed yet
+# — reports stay queued on-device). The Qt 6 consumption
+# (signal handlers + std::set_terminate, Settings toggle +
+# endpoint override, Help/About "Send bug report now", the
+# bug-reports/ folder under ~/.local/share/linkpoint) is
+# specified in docs/DIAGNOSTICS-PARAMETERS.md, not probed here.
+add_executable(diagnostics_harness
+    tools/diagnostics_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(diagnostics_harness PRIVATE include)

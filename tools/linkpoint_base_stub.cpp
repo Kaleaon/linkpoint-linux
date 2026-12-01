@@ -5259,4 +5259,140 @@ LpStatus lp_director_resolve_lock(const LpDirectorLockTarget* target,
     return LP_NOT_LINKED;
 }
 
+/* ---- Automated bug / log reporting (mirror cycle 34) ---------- */
+/* Session verbs fail honestly (LP_NOT_LINKED) with the usual
+ * echoes: capture leaves the id empty, pending_count /
+ * log_tail_count echo 0, flush_state echoes 0/0,
+ * endpoint_get echoes the default URL, auto_send_get echoes
+ * the default ON. Pure validation (NULL outs, out-of-range
+ * enums, empty endpoint) returns LP_INVALID_ARGUMENT
+ * without a session — the same rule as the other sections.
+ * lp_diagnostics_redact is PURE: the stub computes it for
+ * real from the core's two patterns (ReportRedactor.kt),
+ * no session, no network. */
+
+LpStatus lp_diagnostics_capture(LpBugReportKind kind, const char* title,
+                                const char* detail,
+                                const char* context_json,
+                                char* id_out, size_t id_out_len) {
+    (void)detail;
+    (void)context_json;
+    if (kind < LP_BUG_REPORT_CRASH || kind > LP_BUG_REPORT_MANUAL)
+        return LP_INVALID_ARGUMENT;
+    if (title == nullptr || id_out == nullptr || id_out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    id_out[0] = '\0'; /* no report exists against the stub */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_diagnostics_pending_count(int* count_out) {
+    if (count_out == nullptr) return LP_INVALID_ARGUMENT;
+    *count_out = 0;
+    return LP_NOT_LINKED;
+}
+
+int lp_diagnostics_pending_json(int index, char* out, size_t out_len) {
+    (void)index;
+    (void)out;
+    (void)out_len;
+    return 1; /* no queue exists against the stub */
+}
+
+LpStatus lp_diagnostics_restore_pending(const char* json) {
+    if (json == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_diagnostics_flush(int* sent_out) {
+    if (sent_out == nullptr) return LP_INVALID_ARGUMENT;
+    *sent_out = 0;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_diagnostics_flush_state(int* sent_total_out,
+                                    int* pending_out) {
+    if (sent_total_out == nullptr || pending_out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    *sent_total_out = 0;
+    *pending_out = 0;
+    return LP_NOT_LINKED;
+}
+
+int lp_diagnostics_endpoint_get(char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    const char* def = LP_DIAGNOSTICS_DEFAULT_ENDPOINT;
+    if (std::strlen(def) + 1 > out_len) return 1;
+    std::strncpy(out, def, out_len - 1);
+    out[out_len - 1] = '\0';
+    return 1; /* echo, never a live endpoint — LP_NOT_LINKED */
+}
+
+LpStatus lp_diagnostics_endpoint_set(const char* url) {
+    if (url == nullptr || url[0] == '\0') return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_diagnostics_auto_send_get(int* auto_send_out) {
+    if (auto_send_out == nullptr) return LP_INVALID_ARGUMENT;
+    *auto_send_out = LP_DIAGNOSTICS_AUTO_SEND_DEFAULT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_diagnostics_auto_send_set(int value) {
+    if (value != 0 && value != 1) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_diagnostics_log_add(LpLogLevel level, const char* tag,
+                                const char* message) {
+    if (level < LP_LOG_INFO || level > LP_LOG_ERROR)
+        return LP_INVALID_ARGUMENT;
+    if (tag == nullptr || message == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_diagnostics_log_tail_count(int* count_out) {
+    if (count_out == nullptr) return LP_INVALID_ARGUMENT;
+    *count_out = 0;
+    return LP_NOT_LINKED;
+}
+
+int lp_diagnostics_log_tail_line(int index, char* out, size_t out_len) {
+    (void)index;
+    (void)out;
+    (void)out_len;
+    return 1; /* no buffer exists against the stub */
+}
+
+/* PURE — ReportRedactor.kt, computed for real. The two
+ * patterns, transcribed from the core (icase via the
+ * regex flag, not an inline (?i) — libstdc++ ECMAScript):
+ *   assignment: (password|passwd|pwd|token|secret|
+ *     api[-_ ]?key|session[-_ ]?id|secure[-_ ]?session[-_ ]?id)
+ *     (\s*["']?\s*[:=]\s*["']?|\s+["'])([^\s"'&,\]]+)
+ *   auth header: (authorization\s*:\s*)(\S+(\s+\S+)?)
+ * Replacement keeps the key + separator and writes
+ * REDACTED over the value. Deliberately narrow: a bare
+ * "password hunter2" (space, no quote, no = or :) is NOT
+ * redacted — the core does not match it either. */
+int lp_diagnostics_redact(const char* in, char* out, size_t out_len) {
+    if (in == nullptr || out == nullptr || out_len == 0) return 1;
+    static const std::regex assignment(
+        "(password|passwd|pwd|token|secret|api[-_ ]?key|"
+        "session[-_ ]?id|secure[-_ ]?session[-_ ]?id)"
+        "(\\s*[\"']?\\s*[:=]\\s*[\"']?|\\s+[\"'])"
+        "([^\\s\"'&,\\]]+)",
+        std::regex_constants::icase);
+    static const std::regex auth_header(
+        "(authorization\\s*:\\s*)(\\S+(\\s+\\S+)?)",
+        std::regex_constants::icase);
+    std::string s(in);
+    s = std::regex_replace(s, assignment, "$1$2REDACTED");
+    s = std::regex_replace(s, auth_header, "$1REDACTED");
+    if (s.size() + 1 > out_len) return 1;
+    std::strncpy(out, s.c_str(), out_len - 1);
+    out[out_len - 1] = '\0';
+    return 0;
+}
+
 } // extern "C"

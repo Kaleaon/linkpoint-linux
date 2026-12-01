@@ -8905,6 +8905,381 @@ int64_t lp_director_frame_index_at(int64_t now_ms, int32_t fps);
 LpStatus lp_director_resolve_lock(const LpDirectorLockTarget* target,
                                   float out_pos[3]);
 
+/* ==================================================================
+ * AUTOMATED BUG / LOG REPORTING (mirror cycle 34, Joe's order
+ * Dec 1, 2026: "for every format, make sure to add in automated
+ * bug/log reporting that immediately gets sent to you").
+ *
+ * Core package LANDED in linkpoint-base remote main 1acf07fd
+ * (local base-seed 9ab9dd4, tree == remote tree; the mirror
+ * parent landed it as files Dec 1, 2026 — READ-ONLY reference
+ * here, base-seed untouched; U-67 in flight there, Session 2
+ * flag blocks base-seed ops). Pinned field-for-field from:
+ *   core/.../diagnostics/LogBuffer.kt — LogBuffer (atomicfu
+ *     lock, seam-#8 pattern), CAPACITY 300, TAIL_LINES 200;
+ *     LpLog facade i/w/e(tag, msg) -> "I/<tag>: <msg>" lines.
+ *   core/.../diagnostics/BugReport.kt — BugReport schema v1
+ *     (SCHEMA = 1): id, epochMs, platform, appVersion, kind
+ *     CRASH/ERROR/MANUAL, title, detail, logTail (last 200),
+ *     context (small string map); BugReportJson encode/decode.
+ *   core/.../diagnostics/ReportRedactor.kt — strips
+ *     password/token/secret assignments, Authorization:
+ *     headers, SL session-id / secure-session-id values
+ *     (incl. the quoted-value form `api_key "..."`, fixed
+ *     during core verification); deliberately narrow, so
+ *     ordinary log text survives untouched.
+ *   core/.../diagnostics/DiagnosticsReporter.kt —
+ *     DiagnosticsReporter(http, endpoint, platform,
+ *     appVersion, logBuffer): capture(kind, title,
+ *     detail?, throwable?) is SYNCHRONOUS and
+ *     non-suspending (safe on a crash path), builds the
+ *     report, redacts every field, appends its JSON to
+ *     the in-memory pending queue, returns the report id
+ *     ("<epochMs>-<platform>-<counter>-<6 hex digits>");
+ *     flush() POSTs each pending report as JSON and
+ *     drops it only on a 2xx (failures stay queued);
+ *     pendingJson() / restorePending(json) are the
+ *     shell's persistence seam (restore dedupes by id,
+ *     skips garbage silently); TITLE_MAX 300,
+ *     DETAIL_MAX 24_000, FLUSH_TIMEOUT_MS 10_000.
+ *     DEFAULT_ENDPOINT is the bare public URL
+ *     https://linkpoint-reports.vercel.app/report — NO
+ *     secret ships in the app; the receiving function
+ *     holds the bot token server-side.
+ *   core/.../diagnostics/DiagnosticsTest.kt — 9 @Test,
+ *     all passing at landing (buffer wrap, LpLog levels,
+ *     redactor strips assignments + auth headers,
+ *     ordinary text untouched, capture carries buffer +
+ *     context with session_id -> REDACTED, flush
+ *     oldest-first drops on 2xx only, flush keeps queued
+ *     on 5xx/throw, restore round-trips + dedupes,
+ *     restore skips garbage). The harness below replays
+ *     the redactor + buffer vectors against the stub's
+ *     pure lp_diagnostics_redact and a harness-local
+ *     ring model.
+ *
+ * TRANSPORT HONESTY (spec: bug-reporting-spec.md,
+ * Transport status Dec 1, 2026): the Vercel ingest
+ * function is WRITTEN (~/workspace/linkpoint-reports/
+ * api/report.js) but NOT DEPLOYED — deploy is BLOCKED
+ * on Vercel team-scope authorization (403 on
+ * 'kaleaons-projects'; awaiting Joe's reconnect
+ * decision). NO live leg can complete this cycle: the
+ * Linux shell keeps reports QUEUED ON-DEVICE
+ * (bug-reports/ files, flush retries at launch/login)
+ * and this section records that state — it does NOT
+ * fake a delivery. The local stub
+ * ~/workspace/linkpoint-reports/collector.py is
+ * loopback-only, for verification legs.
+ *
+ * Linux piece (this section): the C ABI contract +
+ * parameters + harness, in Linux parameters
+ * (resizable desktop window, keyboard-first
+ * Tab/Enter/Esc, XDG config ~/.config/linkpoint/ —
+ * docs/DIAGNOSTICS-PARAMETERS.md). The handler is
+ * installed by the Qt 6 shell at startup: signal
+ * handlers + std::set_terminate; the handler calls
+ * capture(CRASH, ...) synchronously, persists the
+ * queue (one <id>.json per report in bug-reports/
+ * under ~/.local/share/linkpoint, written on capture
+ * — crash-safe — reloaded at launch), then chains to
+ * the previous handler / default behaviour. Flush
+ * runs on a background thread after any capture, at
+ * launch (a crashed run's queue goes out first), and
+ * after login. The shell feeds the buffer via LpLog
+ * (lp_diagnostics_log_add) and mirrors each line to
+ * its platform log file. Settings: "Send bug reports
+ * to Tinker automatically" (default ON — Joe's order)
+ * + endpoint override; Help/About gains a "Send bug
+ * report now" button (MANUAL kind, optional user
+ * note — that button is capture(MANUAL, ...) with the
+ * note as detail; no separate verb).
+ *
+ * DELIBERATELY NOT DECLARED: no transport symbol
+ * beyond the endpoint URL — no bot token, no Telegram
+ * symbol anywhere in this header or repo (the token
+ * lives ONLY in the Vercel function's server-side env
+ * and in ~/workspace/telegram-user/.private/bots/
+ * linkpoint-reports.json, 600 — never printed, never
+ * referenced by code); no signal-handler-install
+ * symbol (installing handlers is Qt shell code, not a
+ * core verb — the parameters doc specifies it); no
+ * file-write symbol (the shell persists bug-reports/
+ * itself); no context-setter verb (context travels
+ * inside capture() as a JSON map — the core's
+ * setContext is a core-side setter the shell calls
+ * through the same capture, never a separate C-ABI
+ * name); no chat/IM content ever enters a report
+ * (the redactor is the second line of defence, the
+ * shells never logging chat is the first).
+ *
+ * FREEZE DELTA (recorded, NOT decided here — the
+ * freeze is the C-ABI claim's job): +13 counted names
+ * (capture, pending_count, pending_json,
+ * restore_pending, flush, flush_state, endpoint_get,
+ * endpoint_set, auto_send_get, auto_send_set, log_add,
+ * log_tail_count, log_tail_line) -> freeze 178 -> 191
+ * standalone / 188 -> 201 standing order,
+ * PROPOSED-ONLY. The pure helper lp_diagnostics_redact
+ * carries NO freeze count per this header's convention
+ * (lp_mesh_lod_select_detail, lp_light_fade_visibility,
+ * lp_texture_eviction_gpu_bytes likewise carry none).
+ * The Director section's +14 (cycle 33) is the base
+ * this delta builds on.
+ * ================================================================== */
+
+/* Diagnostics constants (core DiagnosticsReporter.kt /
+ * LogBuffer.kt / BugReport.kt). */
+#define LP_DIAGNOSTICS_SCHEMA 1
+#define LP_DIAGNOSTICS_PLATFORM "linux"
+#define LP_DIAGNOSTICS_LOG_CAPACITY 300
+#define LP_DIAGNOSTICS_LOG_TAIL_LINES 200
+#define LP_DIAGNOSTICS_TITLE_MAX 300
+#define LP_DIAGNOSTICS_DETAIL_MAX 24000
+#define LP_DIAGNOSTICS_FLUSH_TIMEOUT_MS 10000
+/* The public ingest endpoint — a bare URL, no secret.
+ * Overridable per shell in settings. NOT YET DEPLOYED
+ * (Vercel team-scope 403, awaiting Joe's decision) —
+ * see the section header. */
+#define LP_DIAGNOSTICS_DEFAULT_ENDPOINT \
+    "https://linkpoint-reports.vercel.app/report"
+/* Auto-send default ON (Joe's order). */
+#define LP_DIAGNOSTICS_AUTO_SEND_DEFAULT 1
+/* Per-user data dir for bug-reports/ (XDG_DATA_HOME
+ * default; the shell resolves it, never hard-codes
+ * the home path). */
+#define LP_DIAGNOSTICS_DATA_SUBDIR "linkpoint"
+#define LP_DIAGNOSTICS_BUG_REPORTS_DIR "bug-reports"
+
+/* LpBugReportKind — BugReportKind in the core (CRASH /
+ * ERROR / MANUAL). */
+typedef enum LpBugReportKind {
+    LP_BUG_REPORT_CRASH = 0,
+    LP_BUG_REPORT_ERROR = 1,
+    LP_BUG_REPORT_MANUAL = 2
+} LpBugReportKind;
+
+/* LpLogLevel — the LpLog facade levels (i / w / e). */
+typedef enum LpLogLevel {
+    LP_LOG_INFO = 0,
+    LP_LOG_WARNING = 1,
+    LP_LOG_ERROR = 2
+} LpLogLevel;
+
+/* LpBugReport — the BugReport schema v1 mirror
+ * (BugReport.kt). `schema` is always
+ * LP_DIAGNOSTICS_SCHEMA (1); `platform` is always
+ * "linux"; `kind` is an LpBugReportKind; `title` is
+ * capped at LP_DIAGNOSTICS_TITLE_MAX chars and
+ * `detail` at LP_DIAGNOSTICS_DETAIL_MAX chars (the
+ * core truncates with .take() at capture). `logTail`
+ * is NOT a field here — 200 lines do not belong in a
+ * stack struct; the tail travels inside the JSON from
+ * lp_diagnostics_pending_json, or line by line through
+ * lp_diagnostics_log_tail_line. `context` likewise
+ * travels as JSON (in capture's context_json argument
+ * and in the pending JSON) — a small string map of
+ * grid / region / avatar name, NEVER credentials. */
+typedef struct LpBugReport {
+    int32_t schema;
+    char id[128];
+    int64_t epoch_ms;
+    char platform[16];
+    char app_version[64];
+    LpBugReportKind kind;
+    char title[LP_DIAGNOSTICS_TITLE_MAX + 1];
+    char detail[LP_DIAGNOSTICS_DETAIL_MAX + 1];
+} LpBugReport;
+
+/*
+ * lp_diagnostics_capture — the DiagnosticsReporter.capture
+ * verb (core DiagnosticsReporter.kt). SYNCHRONOUS and
+ * non-suspending: safe to call from a signal handler or
+ * std::terminate handler on a dying thread. Builds the
+ * report from the log buffer (last 200 lines, redacted),
+ * redacts title / detail / context, appends its JSON to
+ * the pending queue, and writes the report id (NUL-
+ * terminated, "<epochMs>-linux-<counter>-<6 hex>")
+ * into `id_out`. `context_json` is a flat JSON object
+ * of string pairs ({"grid": "...", "region": "...",
+ * "avatar": "..."}) or NULL for none — never
+ * credentials, never chat. Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT when kind is out of range, title
+ * is NULL, or id_out / id_out_len is NULL / 0. The
+ * shell persists the queue (bug-reports/<id>.json)
+ * immediately after this returns — on the crash path,
+ * before chaining to the default handler.
+ */
+LpStatus lp_diagnostics_capture(LpBugReportKind kind, const char* title,
+                                const char* detail,
+                                const char* context_json,
+                                char* id_out, size_t id_out_len);
+
+/*
+ * lp_diagnostics_pending_count — the pending-queue size
+ * (DiagnosticsReporter.pendingCount). Fills *count_out.
+ * Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT when count_out is
+ * NULL. The stub echoes 0 and returns LP_NOT_LINKED.
+ */
+LpStatus lp_diagnostics_pending_count(int* count_out);
+
+/*
+ * lp_diagnostics_pending_json — one queued report as
+ * JSON text (DiagnosticsReporter.pendingJson), oldest
+ * first (index 0 is the oldest). Fills `out`
+ * (NUL-terminated JSON — the BugReport schema v1
+ * encoding, logTail included). Returns 0 on success,
+ * non-zero when the buffer is too small, the index is
+ * out of range, or until the export lands (the stub
+ * returns 1).
+ */
+int lp_diagnostics_pending_json(int index, char* out, size_t out_len);
+
+/*
+ * lp_diagnostics_restore_pending — restore one
+ * persisted report into the queue
+ * (DiagnosticsReporter.restorePending, one text at a
+ * time over the C ABI). Duplicates by id are skipped;
+ * garbage (not JSON / no id) is skipped silently —
+ * the core's restorePending behaviour, NOT an error.
+ * Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT when json is NULL.
+ * The shell calls this for each bug-reports/<id>.json
+ * file at launch, oldest first.
+ */
+LpStatus lp_diagnostics_restore_pending(const char* json);
+
+/*
+ * lp_diagnostics_flush — the DiagnosticsReporter.flush
+ * verb. POSTs each queued report as JSON to the
+ * endpoint, oldest first, dropping a report only on a
+ * 2xx; any failure (network, 5xx) keeps it queued and
+ * stops the flush. Fills *sent_out with how many were
+ * sent this call. Returns LP_OK when the flush ran
+ * (even if 0 were sent — a 0 with pending > 0 means the
+ * endpoint is unreachable, not a success to hide),
+ * LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT when sent_out is NULL. The
+ * shell calls this on a background thread after any
+ * capture, at launch, and after login — never on the
+ * crash path past the file write. Until the Vercel
+ * endpoint deploys, every flush attempt fails honestly
+ * and the queue stays on-device.
+ */
+LpStatus lp_diagnostics_flush(int* sent_out);
+
+/*
+ * lp_diagnostics_flush_state — the flush bookkeeping
+ * read (no send): total reports sent this process
+ * lifetime and reports still pending. Fills both
+ * outs. Returns LP_OK on success, LP_NOT_LINKED until
+ * the export lands, LP_INVALID_ARGUMENT when either
+ * out is NULL. The stub echoes 0 / 0 and returns
+ * LP_NOT_LINKED.
+ */
+LpStatus lp_diagnostics_flush_state(int* sent_total_out,
+                                    int* pending_out);
+
+/*
+ * lp_diagnostics_endpoint_get — the endpoint read
+ * (DiagnosticsReporter.endpoint). Fills `out` with the
+ * NUL-terminated URL (the default until the user
+ * overrides it in settings). Returns 0 on success,
+ * non-zero when the buffer is too small or until the
+ * export lands. The stub echoes
+ * LP_DIAGNOSTICS_DEFAULT_ENDPOINT and returns 1.
+ */
+int lp_diagnostics_endpoint_get(char* out, size_t out_len);
+
+/*
+ * lp_diagnostics_endpoint_set — the endpoint override
+ * (settings). Stores the URL the shell's settings hold
+ * (empty means "use the default"). Returns LP_OK on
+ * success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT when url is NULL or empty. The
+ * stub validates only and returns LP_NOT_LINKED — it
+ * never stores the caller's value.
+ */
+LpStatus lp_diagnostics_endpoint_set(const char* url);
+
+/*
+ * lp_diagnostics_auto_send_get — the "Send bug reports
+ * to Tinker automatically" toggle read. Fills
+ * *auto_send_out with 1 (on) or 0 (off). Returns LP_OK
+ * on success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT when auto_send_out is NULL. The
+ * stub echoes LP_DIAGNOSTICS_AUTO_SEND_DEFAULT (1) and
+ * returns LP_NOT_LINKED — the default is the value the
+ * shell would have received, never a live setting.
+ */
+LpStatus lp_diagnostics_auto_send_get(int* auto_send_out);
+
+/*
+ * lp_diagnostics_auto_send_set — the auto-send toggle
+ * write (settings). Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT when value is neither 0 nor 1.
+ * The shell persists the toggle in XDG config itself;
+ * the core only holds the live value.
+ */
+LpStatus lp_diagnostics_auto_send_set(int value);
+
+/*
+ * lp_diagnostics_log_add — the LpLog feed verb. Writes
+ * one levelled line ("I/<tag>: <msg>" etc.) into the
+ * core's 300-line ring buffer, which capture() reads
+ * as the report's log tail. The shell ALSO mirrors the
+ * line to its platform log file — the buffer is the
+ * report's source, not a replacement for the on-disk
+ * log (the Nov 30 lesson: render errors must reach
+ * the log, and the log must reach Tinker). Returns
+ * LP_OK on success, LP_NOT_LINKED until the export
+ * lands, LP_INVALID_ARGUMENT when level is out of
+ * range or tag / message is NULL.
+ */
+LpStatus lp_diagnostics_log_add(LpLogLevel level, const char* tag,
+                                const char* message);
+
+/*
+ * lp_diagnostics_log_tail_count — how many lines the
+ * buffer currently holds (LogBuffer.size, at most
+ * LP_DIAGNOSTICS_LOG_CAPACITY). Fills *count_out.
+ * Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT when count_out is
+ * NULL. The stub echoes 0 and returns LP_NOT_LINKED.
+ */
+LpStatus lp_diagnostics_log_tail_count(int* count_out);
+
+/*
+ * lp_diagnostics_log_tail_line — one buffered line,
+ * oldest first (index 0 is the oldest of the tail;
+ * LogBuffer.tail). Fills `out` (NUL-terminated).
+ * Returns 0 on success, non-zero when the buffer is
+ * too small, the index is out of range, or until the
+ * export lands (the stub returns 1).
+ */
+int lp_diagnostics_log_tail_line(int index, char* out, size_t out_len);
+
+/*
+ * lp_diagnostics_redact — the ReportRedactor verb
+ * (ReportRedactor.kt), a PURE function: no session, no
+ * network, no freeze count. Strips password/token/
+ * secret assignments, Authorization: headers, and SL
+ * session-id / secure-session-id values (incl. the
+ * quoted-value form `api_key "..."`), replacing the
+ * secret with REDACTED and leaving the key and the
+ * separator in place. Deliberately narrow: ordinary
+ * log text and stack traces survive untouched. The
+ * stub computes it FOR REAL — it is the one diagnostics
+ * verb that needs no base link. Returns 0 on success,
+ * 1 when in / out is NULL, out_len is 0, or the
+ * redacted text does not fit. NEVER pass chat/IM
+ * content through here expecting it to be cleaned —
+ * chat never enters the buffer in the first place.
+ */
+int lp_diagnostics_redact(const char* in, char* out, size_t out_len);
 
 
 #ifdef __cplusplus

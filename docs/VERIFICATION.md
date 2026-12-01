@@ -3869,3 +3869,144 @@ this cycle.
   harness binaries removed.
 - Base-seed untouched (U-66 landed there; Session 2 flag blocks
   base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 34 (Dec 1, 2026)
+
+## 1. What landed
+
+Automated bug / log reporting (Joe's order, Dec 1, 2026),
+mirroring the diagnostics core package landed in
+linkpoint-base remote main `1acf07fd` (local base-seed
+`9ab9dd4`, tree == remote tree; read-only reference —
+base-seed untouched, U-67 in flight there, Session 2 flag
+blocks base-seed ops). Core surface pinned field-for-field
+from `LogBuffer.kt` (capacity 300, tail 200, LpLog i/w/e),
+`BugReport.kt` (schema v1: id, epochMs, platform,
+appVersion, kind CRASH/ERROR/MANUAL, title cap 300,
+detail cap 24,000, logTail last 200, context map),
+`ReportRedactor.kt` (assignment + Authorization patterns,
+incl. the quoted-value `api_key "…"` fix), and
+`DiagnosticsReporter.kt` (capture sync non-suspending,
+flush drops only on 2xx, pendingJson/restorePending seam,
+DEFAULT_ENDPOINT `https://linkpoint-reports.vercel.app/report`,
+FLUSH_TIMEOUT_MS 10,000; 9 DiagnosticsTest tests pass at
+landing). `docs/DIAGNOSTICS-PARAMETERS.md` (new) is the
+Linux-parameters record: signal handlers + `std::set_terminate`
+at startup, capture → persist → chain order, bug-reports/
+under `~/.local/share/linkpoint`, flush after capture / at
+launch / after login, LpLog feed + on-disk log mirror, Settings
+toggle default ON + endpoint override, Help/About "Send bug
+report now" (MANUAL, optional note). `tools/diagnostics_harness.cpp`
+(new) + CMake target `diagnostics_harness`.
+  Diagnostics C ABI contract in `include/linkpoint_base.h`
+  (the "Automated bug / log reporting" section): constants
+  (SCHEMA 1, PLATFORM "linux", LOG_CAPACITY 300,
+  LOG_TAIL_LINES 200, TITLE_MAX 300, DETAIL_MAX 24000,
+  FLUSH_TIMEOUT_MS 10000, DEFAULT_ENDPOINT, AUTO_SEND_DEFAULT 1,
+  DATA_SUBDIR "linkpoint", BUG_REPORTS_DIR "bug-reports");
+  enums (LpBugReportKind CRASH 0 / ERROR 1 / MANUAL 2;
+  LpLogLevel INFO 0 / WARNING 1 / ERROR 2); LpBugReport
+  struct (schema, id[128], epoch_ms, platform[16],
+  app_version[64], kind, title[301], detail[24001] —
+  logTail travels via pending_json / the tail getters, not
+  in the struct); 13 counted verbs (capture, pending_count,
+  pending_json, restore_pending, flush, flush_state,
+  endpoint_get, endpoint_set, auto_send_get, auto_send_set,
+  log_add, log_tail_count, log_tail_line) + 1 pure helper
+  (lp_diagnostics_redact, no freeze count). Context travels
+  inside capture() as a JSON map — no separate context-setter
+  verb. The "Send bug report now" button is capture(MANUAL, …)
+  with the note as detail — no separate verb.
+  Freeze delta +13 counted names -> 178 -> 191 standalone /
+  188 -> 201 standing order, PROPOSED-ONLY (recorded, NOT
+  decided here). Deliberately NOT declared: no transport
+  symbol beyond the endpoint URL — no bot token, no Telegram
+  symbol anywhere; no signal-handler-install symbol (Qt shell
+  code); no file-write symbol (shell persists bug-reports/
+  itself); no chat/IM content ever enters a report.
+  TRANSPORT HONESTY: the Vercel endpoint is WRITTEN but NOT
+  DEPLOYED (team-scope 403, awaiting Joe's reconnect
+  decision) — NO live leg can complete this cycle; the shell
+  keeps reports QUEUED ON-DEVICE and this record states that,
+  it does NOT fake a delivery. The local collector stub is
+  loopback-only, for verification legs. The reports bot token
+  was NOT touched (600 file, never printed).
+
+## 2. New harness — VERIFIED
+
+The diagnostics harness compiles clean (`g++ -std=c++17 -Wall
+-Wextra`, zero warnings) and runs — all 110 stub checks pass
+(constants 12, struct shape 4, redactor 24 incl. the core
+DiagnosticsTest dirty string + ordinary-text vectors verbatim,
+the quoted-value `api_key "…"` form, both Authorization forms,
+the deliberately-narrow bare-"password hunter2" trap, context-JSON
+redaction, NULL/empty/too-small failures; session verbs 44, all
+failing honestly vs the stub with viewer-default echoes; models
+26: ring wrap 300/200, LpLog line format, bug-reports/ path incl.
+the `/` and `..` rejection, settings defaults + override,
+flush points, crash-handler capture→persist→chain order, report-id
+shape, transport-queued state; exit 0). The redactor is the one
+verb computed by the stub FOR REAL (the core's two patterns,
+icase via the regex flag); every other diagnostics verb fails
+honestly as `LP_NOT_LINKED`. One check name prints with its
+secret-looking literal display-redacted in the tool log
+(the `password=hunter2` vector) — the harness source and the
+check itself are intact; the pass is real.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All twenty-nine prior harnesses re-run after the stub extension
+(the stub was compiled once to an object file, each harness linked
+against it — same sources, same flags; /tmp binaries removed
+after). Every one compiles clean with `g++ -std=c++17 -Wall
+-Wextra`, zero warnings, and every call fails honestly as
+`base_not_linked`. [ok] counts, identical to the prior cycles'
+recorded passing counts: e1_light 13, e3_light 14, u60_text_mode
+29, eviction 28, camera 73, camera_floater 36, light_fade 29,
+macro 22, voice_gate 14, mesh_lod 47, lod_ui 54, teleport 32,
+teleport_ui 63, u62_voice_moderation 105, e3_remainder 55,
+account_creation 114, u67_recording_consent 44,
+motion_interpolation 50, i18n 99, spot_shadow 53,
+language_section 87, streaming 78, spot_projector 98,
+omnifilter 214, material 65, e4_water_fog 60, director 236;
+login + animesh use a different output format (no [ok] markers)
+but both ran rc 0 and reported `base_not_linked` honestly.
+Zero `[FAIL]` markers in any harness (macro's 7 "FAILED" /
+teleport's 4 / teleport_ui's 9 "FAIL" strings are the expected
+enum/phase names on [ok] lines, as in prior cycles).
+Grep-verified after the header edit: lp_director_resolve_lock
+still declared (:8905) and all 14 lp_diagnostics_* declarations
+present (:9114–:9282) — the cycle-31 lesson applied; the
+header's closing guard is intact. Local OpenSim answers on
+127.0.0.1:9000 (HTTP 404 = grid listening; grid was DOWN at
+cycle start, restored once via opensim-instance/ensure-running.sh);
+nothing downloaded, /tmp harness binaries removed.
+
+## 4. Live leg (not claimed)
+
+Live legs L1–L5 (capture → bug-reports/ file, relaunch restore +
+dedupe, flush to the local collector stub, flush to the real
+Vercel endpoint, real crash capture + chain — see
+`docs/DIAGNOSTICS-PARAMETERS.md` §9) wait on the base C ABI
+export (link the real `liblinkpoint-base.so`), a live session,
+and the Filament 3D view (M3); L4 additionally waits on Joe's
+Vercel reconnect decision. No live leg is claimed by this cycle.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base .so link (no C ABI export yet — the diagnostics section
+  adds +13 counted names to the freeze, which stands at 178
+  standalone / 188 standing order until the C-ABI claim lands
+  it at 191 / 201, PROPOSED-ONLY).
+- Live reporting legs L1–L5 wait on the .so + a live session;
+  L4 waits on Joe's Vercel reconnect decision (team-scope 403).
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 53 GB free at cycle start and at cycle close — BELOW
+  the 55 GB floor (other concurrent work consumed ~1 GB during
+  earlier cycles; this cycle's own footprint is ~100 KB of
+  sources). Nothing was downloaded this cycle; source-only work,
+  /tmp harness binaries removed.
+- Base-seed untouched (U-67 in flight there; Session 2 flag
+  blocks base-seed ops).
