@@ -1846,3 +1846,154 @@ gate) wait on the `.so` link + a Qt 6 machine (+ Joe for L4).
 - **Disk**: 54 GB free at cycle close — BELOW the 55 GB
   floor. Nothing was downloaded this cycle; source-only
   work, /tmp harness binaries removed.
+
+# Verification record — Linkpoint Linux, mirror cycle 22 (Dec 1, 2026)
+
+## 1. What landed
+
+U-67 recording-consent privacy flag (design §14 U-67): the Linux C ABI
+contract + parameters + harness, mirroring Windows loop session 178's
+WinUI 3 shell spec (`hidden_files/u67-recording-consent-spec.md`, 660
+lines, §§0–14 — read in full this cycle) translated to Linux
+parameters. Design §14 U-67 survey passage
+(`NEW-VERSION-DESIGN.md:3056–3110`) re-read this cycle. Shared-core
+result: NO base work — U-67 has no base-side landing yet (base remote
+f16bce33 is the U-63 i18n claim only); the spec consumes B8.17 C-ABI
+names (0 new names from this spec, freeze 152 stands).
+
+- `include/linkpoint_base.h`: U-67 section — `LpStatus
+  lp_set_recording_consent(int consent)` (the B8.17 action; consent 1
+  = include me, 0 = opted out; last-write-wins; LP_NOT_LINKED with no
+  session — the header's no-session code, B8.17 names it
+  LP_NOT_CONNECTED and the claim reconciles the name;
+  LP_INVALID_ARGUMENT for anything but 0/1); `LpStatus
+  lp_get_recording_consent(int* consent_out)` (the session-flag read,
+  added by this chunk at the task's direction — the freeze owns the
+  name; if the claim decides the get is shell-side state only, this
+  header drops it); `int lp_nearby_json(char* out, size_t out_len)`
+  (pre-existing base name, session-window spec §9.2 shape, first
+  declaration in this header — the ride-home: `recording_consent`
+  field per avatar object, present only when known, absent = unknown,
+  self row only on SL until a channel exists); constants
+  `LP_RECORDING_CONSENT_DEFAULT` 1, `LP_RECORDING_GREY` 0.3f,
+  `LP_RECORDING_HONEST_LIMIT_SENTENCE` (verbatim T20),
+  `LP_RECORDING_SCOPE_LINE` (both sentences verbatim). Freeze delta
+  recorded, NOT decided: +1 action (B8.17, inside firm 152) +1 getter
+  (this chunk) +1 getter declaration (pre-existing name).
+  Decisions D-U67-L1–L4 recorded in the parameters doc (Qt 6 Settings
+  PRIVACY section specified-not-built; per-account settings store
+  under `~/.config/linkpoint/`, key `recording_consent`, no new
+  filename invented; grey-shape rule is a Filament render-time rule,
+  no Qt widget change; count pill + sentence are Qt 6 QLabels in the
+  M3 Director panel / U-73 capture UI, count computed shell-side).
+- `tools/linkpoint_base_stub.cpp`: setter validates purely
+  (LP_INVALID_ARGUMENT for anything but 0/1) and otherwise returns
+  LP_NOT_LINKED; getter echoes the default (1) and returns
+  LP_NOT_LINKED — an echo, never a live flag; `lp_nearby_json`
+  returns non-zero, no snapshot exists.
+- `tools/u67_recording_consent_harness.cpp` (new) + CMake target
+  `u67_recording_consent_harness`.
+- `docs/U67-RECORDING-CONSENT-PARAMETERS.md` (new): Qt 6 consumption
+  (Settings PRIVACY section + toggle + scope line, M2
+  visible-but-disabled with the honest line, per-account store,
+  count pill + honest-limit sentence, Filament capture-mode rule),
+  control map, vectors T1–T20, corrections K-U67-1–10, gaps
+  G-U67-1–12 + Linux gaps G-U67-L1–L3, open items O-U67-1–8, live
+  legs L1–L3.
+
+Deliberately NOT declared: no distribution / wire symbol (O-U67-1 —
+carrier standard is Joe's call); no `lp_settings_capabilities_json`
+getter (G-U67-L2 — the `"recording_consent"` capability-key rule is
+recorded, not faked as a symbol); no capture / record symbol
+(K-U67-10 — U-66/U-73 are separate chunks); no name-tag symbol; no
+LSL surface (§6.6); no voice symbol (T9); no per-avatar render-mode
+symbol (B8.7 — not a privacy flag); no `transcriptConsent` reuse
+(K-U67-9); no grey-value symbol beyond the 0.3f constant (G-U67-1);
+no capture-decision symbol (the override hangs off core's
+`renderDecisionFor` — spec §7: 0 new names; the harness models the
+ordering, it does not declare it).
+
+## 2. New harness — VERIFIED
+
+`u67_recording_consent_harness` compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) and runs, all 44 stub checks pass:
+constants 4 (default consent TRUE — K-U67-3; grey 0.3f; honest-limit
+sentence verbatim T20; scope line both sentences); polarity table 3
+(T1 fresh-install default, toggle ON → false, toggle OFF → true);
+action + getter vs stub 6 (T2/T3 LP_NOT_LINKED, set(2)/set(-1)
+LP_INVALID_ARGUMENT, get echoes default 1 + LP_NOT_LINKED, get(NULL)
+LP_INVALID_ARGUMENT); login-push lifecycle model 7 (T4 no push
+without a session; T5 exactly one push with stored false; T17
+logout clears the session flag, store persists, next login
+re-pushes; stored default true still pushed once); nearby ride-home
++ count 9 (T6 fixture 4 avatars — total 4, opted_out 1, unknown 2,
+consented 1; T14 refresh count follows the snapshot, 2 opted out;
+T15 pill text "3 opted out nearby"; T19/D-U67-9 self-row-only —
+opted_out 0, unknown 1; lp_nearby_json non-zero vs stub, NULL/0
+fails honestly); grey-shape ordering model 13 (T7 unknown → FULL;
+T13 capture + opted out → SILHOUETTE, + muted → HIDDEN, SELF opted
+out → FULL, live view → FULL, consented → FULL, muted + consented →
+HIDDEN; T8 name tag suppressed in capture only; T10 attachments
+greyed; T11 bubbles stay; T8 live frame clean; T9 voice untouched;
+T18 RLVa no interaction; T16 scope line grid-independent; T12 grey
+pin 0.3f). The count and the decision are harness-local reference
+models of shell / core-internal rules with no C-ABI symbol of their
+own — a model passing proves the harness's reading of the spec, not
+a live core. No live recording leg is claimed (U-73 capture does not
+exist yet).
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All eighteen prior harnesses compile clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) and run, every call failing
+honestly as base_not_linked: e1_light 13, e3_light 14,
+u60_text_mode 29, eviction 28, camera 73, camera_floater 36,
+light_fade 29, macro 22, voice_gate 14, mesh_lod 47, lod_ui
+54, teleport 32, teleport_ui 63, u62_voice_moderation 105,
+e3_remainder 55, account_creation 72 [ok] checks; login +
+animesh use a different output format (no [ok] markers) but
+both ran rc 0 and reported base_not_linked honestly. The macro
+harness's 7 "FAILED" strings are the expected
+MacroOutcome.FAILED enum values on [ok] lines, the teleport
+harness's 4 are the FAILED phase name on [ok] lines, and the
+teleport_ui harness's 9 are the word FAILED in [ok] check names
+— verified by grep, zero real failures anywhere. Local OpenSim
+answers on `http://127.0.0.1:9000/` (HTTP 404 = grid listening;
+grid was DOWN at the re-run check, restored once via
+opensim-instance/ensure-running.sh, then 404); nothing
+downloaded, /tmp harness binaries removed.
+
+## 4. Live leg (not claimed)
+
+No live recording leg is claimed: the base has NO exported C ABI
+yet (no @CName exports, no `.so`), there is no Qt 6 on this VM,
+U-73 capture does not exist yet, and the header remains a
+documented target contract the base-side export must satisfy; the
+harness proves only the action/getter/nearby call shapes + the
+spec's T1–T20 vectors as models vs the stub, never a live leg.
+The live legs (L1 OpenSim local half, L2 Agni local half —
+JOE-GATED, L3 Qt 6 build on Joe's PC or a Qt 6 machine) wait on
+the `.so` link + a live session (+ Joe for L2/L3). The
+distribution leg is BLOCKED on SL/OpenSim alike, not Joe-gated.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (Settings PRIVACY section + toggle + scope line,
+  count pill + sentence in the Director panel): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live legs L1–L3** (see §4): wait on the `.so` link + a live
+  session (+ Joe for L2/L3).
+- **Grey4 exact value** (G-U67-1): unverified; re-pin at the claim
+  (O-U67-4). **WolfViewer default** (G-U67-2): unpinned; do not
+  assert parity. **Carrier standard** (O-U67-1): Joe's call.
+  **`lp_settings_capabilities_json`** (G-U67-L2): not declared in
+  this header; the claim owns that getter. **`lp_get_recording_
+  consent`** (G-U67-L3): this chunk's addition; the claim owns the
+  freeze.
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.

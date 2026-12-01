@@ -1733,4 +1733,31 @@ LpJoinAction lp_join_action_parse(const char* url,
     return LP_JOIN_ACTION_JOIN;
 }
 
+/* ---- U-67 recording consent (design §14 U-67) ------------------ */
+/* Stub: no base linked, no session exists. The setter validates
+ * its argument purely (LP_INVALID_ARGUMENT for anything but
+ * 0/1) and otherwise fails honestly; the getter echoes the
+ * default consent (1 — K-U67-3, consent given by default) and
+ * returns LP_NOT_LINKED so no caller mistakes the echo for a
+ * live flag; the nearby snapshot does not exist yet. */
+
+LpStatus lp_set_recording_consent(int consent) {
+    if (consent != 0 && consent != 1)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing to set */
+}
+
+LpStatus lp_get_recording_consent(int* consent_out) {
+    if (consent_out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    *consent_out = LP_RECORDING_CONSENT_DEFAULT;
+    return LP_NOT_LINKED; /* default echo, not a live flag */
+}
+
+int lp_nearby_json(char* out, size_t out_len) {
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked: no snapshot exists */
+}
+
 } // extern "C"

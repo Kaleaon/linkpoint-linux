@@ -306,3 +306,24 @@ add_executable(account_creation_harness
     tools/account_creation_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(account_creation_harness PRIVATE include)
+
+# U-67 recording-consent privacy flag (design §14 U-67;
+# Windows session 178 shell spec). The action + getter +
+# nearby snapshot are session calls that fail honestly
+# (LP_NOT_LINKED) against the stub; the spec's §9 vectors
+# (T1-T20) are checked against harness-local reference
+# models of the shell-side rules (polarity table §2.1,
+# login-push lifecycle §2.2, opted-out count §4,
+# capture-mode grey-shape ordering §5) — the count and
+# the decision have NO C-ABI symbol of their own (spec
+# §7: 0 new names), so the harness models them in plain
+# C++ and labels them as models. No live recording leg is
+# claimed (U-73 capture does not exist yet). The Qt 6
+# Settings PRIVACY section + count pill + Filament
+# capture-mode rule are specified in
+# docs/U67-RECORDING-CONSENT-PARAMETERS.md, not probed
+# here.
+add_executable(u67_recording_consent_harness
+    tools/u67_recording_consent_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(u67_recording_consent_harness PRIVATE include)

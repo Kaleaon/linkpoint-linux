@@ -4279,6 +4279,383 @@ LpJoinAction lp_join_action_parse(const char* url,
  *     onboarding UI of its own.
  * ================================================================== */
 
+/* ================================================================== *
+ * U-67 recording-consent privacy flag (design §14 U-67;
+ * Windows session-178 shell spec
+ * `u67-recording-consent-spec.md` §§0–14, read in full
+ * this cycle; design §14 U-67 survey passage
+ * NEW-VERSION-DESIGN.md:3056–3110, re-read). TARGET
+ * CONTRACT — same standing as every section above: the
+ * base exports no C ABI yet, so this is a documented
+ * target contract the base-side export must satisfy; it
+ * is NOT a live link. Specified in
+ * docs/U67-RECORDING-CONSENT-PARAMETERS.md; harness in
+ * tools/u67_recording_consent_harness.cpp.
+ *
+ * What U-67 is. WolfViewer's "Don't include me in other
+ * people's recordings" (7.2.5.113 "Space Dragon",
+ * published 2026-11-25): a privacy preference; other
+ * viewers that honour it show a grey shape instead of
+ * the resident, name tag hidden; the recorder is told
+ * how many nearby people opted out (a count, never
+ * names); your own screen still shows everyone. The
+ * design entry (design §14 :2276) reads: "Shell
+ * preference + a presence flag on the session. Quick.
+ * Fits the clean record (§15 R-11)." Games extension:
+ * built-in video capture is U-73 and honours this flag
+ * — opted-out avatars render as grey shapes in the
+ * capture, the same rule as WolfViewer. Re-rate (spec
+ * §0, Apple session 308 survey): Quick (local) +
+ * blocked (interop) until a distribution channel
+ * exists — the local half is what this contract ships;
+ * cross-viewer honouring is out of v1 pending a
+ * standard (O-U67-1, Joe's call — NOT decided here).
+ *
+ * C-ABI CONSUMPTION (spec §7 — 0 new names from this
+ * spec; it consumes the B8.17 claim exactly as
+ * `b8-17-claim-prestage.md` §5 pre-stages it):
+ *   - `lp_set_recording_consent` — the action (bool in
+ *     the spec; int 0/1 in this header, which uses int
+ *     for booleans throughout). §2.2 — the shell
+ *     preference carried into the session;
+ *     last-write-wins; no wire traffic in v1.
+ *   - `lp_nearby_json` — the nearby snapshot getter
+ *     (session-window spec §9.2 shape); the consent
+ *     field rides each avatar object (D-B8.17.1). The
+ *     name is PRE-EXISTING in the base's session-window
+ *     surface — this header's first declaration of it,
+ *     not an invented name. Field name + polarity are
+ *     pinned at the B8.17 claim (O4); this contract
+ *     RECOMMENDS `recording_consent` with the §2.1
+ *     polarity, matching the frozen action name, and the
+ *     claim governs if it pins otherwise (O-U67-2).
+ *   - `lp_get_recording_consent` — the session-flag
+ *     read, added by THIS chunk at the task's direction
+ *     (the brief's "recording-consent get"): core owns
+ *     the in-memory session flag (the `transcriptConsent`
+ *     shape — `ChatHistory.kt:907`, a plain var the shell
+ *     sets, core enforces at the point of use); the shell
+ *     reads it back through this getter. The freeze
+ *     owns the name — if the B8.17 claim decides the get
+ *     is shell-side state only, this header drops it.
+ * FREEZE DELTA (recorded, NOT decided here — the
+ * freeze is the C-ABI claim's job): +1 action
+ * (lp_set_recording_consent — B8.17's 1 action, already
+ * inside the scan's firm +14, freeze 152 stands) +1
+ * getter (lp_get_recording_consent, this chunk) +1
+ * getter declaration (lp_nearby_json — pre-existing
+ * base name, first declaration in this header).
+ *
+ * POLARITY (spec §2.1, D-U67-4 — the table, never an
+ * inline `!` at a call site):
+ *   Toggle OFF (default) -> stored recording_consent
+ *     true  -> lp_set_recording_consent(1) -> self row
+ *     carries true (consents).
+ *   Toggle ON (opted out) -> stored recording_consent
+ *     false -> lp_set_recording_consent(0) -> self row
+ *     carries false (opted out).
+ * K-U67-3 (load-bearing): O16's "defaults off" is the
+ * OPT-OUT, i.e. `recording_consent` defaults TRUE —
+ * consent to be recorded is given by default. Any
+ * reader that inverts this would grey every Linkpoint
+ * user out of every other Linkpoint user's recordings
+ * on first run. LP_RECORDING_CONSENT_DEFAULT is 1.
+ *
+ * WRITE ORDER + SESSION LIFECYCLE (spec §2.2):
+ *   - Toggle flipped, live session exists: write the
+ *     store key, then call lp_set_recording_consent
+ *     immediately. Last-write-wins, never blocks on
+ *     the network.
+ *   - Toggle flipped, no session (pre-login Settings):
+ *     write the store key only. There is no session
+ *     flag to set — the action returns LP_NOT_LINKED
+ *     with no session (see the LP_NOT_CONNECTED note
+ *     below). The value is pushed at the next login.
+ *   - Login: after the session exists, push the stored
+ *     value once via lp_set_recording_consent — always,
+ *     even when the stored value is the default true
+ *     (explicit push, no "skip if default" cleverness).
+ *   - Logout / disconnect: the session flag is cleared
+ *     with the session (like every other session flag).
+ *     The store key persists — the next login re-pushes
+ *     it (T17).
+ *   - Fresh install (no key): toggle OFF, consent
+ *     true. No key is created until the first live flip
+ *     (D-U67-6 — a disabled control must not write
+ *     state that pretends to be live).
+ * LP_NOT_CONNECTED NOTE: B8.17 names the no-session
+ * return LP_NOT_CONNECTED; this header has no such
+ * enumerator — LP_NOT_LINKED is the header's no-session
+ * code (the LOD UI section's LpStatus, used by every
+ * session call since cycle 14) and is what the action
+ * returns here. The claim reconciles the name if it
+ * pins LP_NOT_CONNECTED as a distinct code.
+ *
+ * PERSISTENCE (spec §2.1, D-U67-5): shell owns the
+ * file, core owns the session flag. The value persists
+ * per account in the shell settings store under key
+ * `recording_consent`, scoped by the account slug —
+ * the same scoping the login profiles use. If the store
+ * cannot scope per-account, the claim session adds a
+ * dedicated per-account file and records it; an
+ * identity-bound preference is never silently shared
+ * per-machine. Linux: `~/.config/linkpoint/` (XDG),
+ * per-account file — see the parameters doc §2.
+ *
+ * THE FLAG NEVER TRAVELS TO THE GRID IN v1 (spec §2.1,
+ * D-U67-7): no outbound send — not on toggle, not on
+ * login, not on region crossing. The `AgentUpdate`
+ * state-byte carrier hypothesis is REFUTED (`Messages.
+ * kt:456` hardcodes the state byte to 0; no recording
+ * bit is defined anywhere; a sim-side reader for a new
+ * bit does not exist on Linden's closed sim).
+ * `UpdateAgentInformation` carries only the maturity
+ * preference and does not exist on OpenSim at all. The
+ * shell never invents a wire form.
+ *
+ * NEARBY RIDE-HOME (spec §3): other residents' flags
+ * ride `lp_nearby_json` as a per-avatar field (the
+ * D-B8.7.2 pattern for U-57's complexity field). No
+ * separate getter, no new event kind: the flag arrives
+ * with the nearby snapshot (B8.17 D-B8.17.6).
+ *   - D-U67-8 — Unknown is absent, never fabricated.
+ *     A nearby avatar whose flag we have never seen
+ *     renders as unknown ("—"), never as "consents" or
+ *     "opted out". The field is present only when the
+ *     base knows the value; absent/null = unknown. The
+ *     shell's grey-shape rule treats unknown as
+ *     "render normally" (B8.17 O8).
+ *   - D-U67-9 — On SL/OpenSim the field is populated
+ *     for the SELF ROW ONLY. The base knows our own
+ *     preference and no other resident's — no
+ *     distribution channel exists (B8.17 O7). Every
+ *     other row stays absent/unknown until a channel
+ *     exists. The count pill (§4) therefore counts only
+ *     the flags the base knows; on SL today that is the
+ *     self row (T6).
+ *   - Refresh: the field arrives with the nearby
+ *     snapshot (`LP_EVENT_NEARBY` + the `lp_nearby_json`
+ *     re-read). No new event kind, no poll beyond the
+ *     existing snapshot cadence; the recorder count
+ *     re-reads on the same cadence plus the Director 1 s
+ *     poll while its panel is open.
+ *
+ * RECORDER UI (spec §4): the count pill + the
+ * honest-limit sentence. The pill shows
+ * `N opted out nearby` — a SHELL-SIDE count over
+ * `lp_nearby_json` (B8.17 O10, narrowed): rows with
+ * `recording_consent === false`. Absent rows do not
+ * count; `true` rows do not count. The pill shows a
+ * count, never names (D-U67-1). The sentence is
+ * verbatim, always:
+ * `Other screen-recording programs can't be stopped.`
+ * (WolfViewer release notes, via the session-339
+ * survey — T20, byte-identical, no paraphrase, no
+ * softening, no "most" or "usually"). D-U67-10: the
+ * count is shown ONLY while a recorder is armed or
+ * running — in M2 there is no recorder (Director
+ * recording is M3), so there is no count pill anywhere
+ * in M2. D-U67-11: on SL/OpenSim the count can only
+ * ever be 0 or 1 today (the self row); the pill does
+ * not apologise for this; the honest-limit sentence
+ * beside it states the limit. Voice is a separate ask
+ * (T9): a live U-10 call IS in a recording; the U-67
+ * flag never covers voice, never mutes voice.
+ *
+ * GREY-SHAPE RULE (spec §5 — M3, render-time only):
+ * a capture-mode override on `renderDecisionFor`
+ * (`ViewerSession.kt:4999` — K-U67-1: the design survey
+ * cites :4483; lines shifted). While a recording is
+ * running, the shell asks the core for each nearby
+ * avatar's render decision with a capture-mode flag: if
+ * the avatar's `recording_consent === false` (and only
+ * then — unknown renders normally, §3), the decision
+ * is forced to `RenderDecision.SILHOUETTE`, whatever
+ * the live decision would have been. The override is
+ * ordered: mute-list HIDDEN first (a blocked avatar is
+ * invisible, never a jelly — `decideRender` D57.1, the
+ * mute list beats everything), then the capture-mode
+ * opt-out → SILHOUETTE, then the rest of
+ * `decideRender`. It does NOT beat HIDDEN and it does
+ * NOT apply to self (T13). D-U67-13: self is never
+ * greyed in our own recording — the flag governs
+ * OTHERS' recordings of us, not our own recording.
+ * D-U67-14: whole avatar, attachments included. The
+ * render outcome already exists — no new outcome:
+ * `RenderDecision.SILHOUETTE` (`RenderMode.kt:89`) is
+ * the solid-colour jelly (billboard tinted by
+ * `jellyColor`); `JellyReason` gains one reason,
+ * `RECORDING_OPT_OUT` (the survey's example name —
+ * the base half pins it), and `jellyColor` returns the
+ * grey for it, the same 0.3f grey the
+ * `DO_NOT_RENDER`/`MUTE_LIST` branches return today
+ * (`RenderMode.kt:376`). The survey calls the colour
+ * "official grey4" (K-U67-7 — the grey4↔0.3f mapping
+ * is unverified, G-U67-1). D-U67-15: name tag
+ * suppressed in the capture frame only; chat bubbles
+ * stay (bubbles are chat content, not identity).
+ * Live name tags are ALWAYS visible (B8.17 O10 /
+ * O308.5 — abuse-report visibility). The live view is
+ * untouched by every part of this section: your own
+ * screen still shows everyone, exactly as WolfViewer
+ * does. D-U67-16: render-time enforcement only — a
+ * screen recorder records the composited screen, so
+ * the grey-shape rule CANNOT be enforced at capture
+ * time. The capture-mode override does NOT drive the
+ * live render bar — a grey shape in a recording is not
+ * a live reduction.
+ *   - NO NEW C-ABI SYMBOL carries this rule in this
+ *     chunk: the override hangs off core's
+ *     `renderDecisionFor`, which has no Linux-header
+ *     symbol yet (the U-57 render-mode surface is a
+ *     separate claim — `lp_set_avatar_render_mode`
+ *     (B8.7) is a per-avatar render mode, NOT a privacy
+ *     flag, and must not be confused with U-67's).
+ *     The harness checks the ordering against a
+ *     harness-local reference model of the rule (T13),
+ *     clearly labelled as such — a model of core's
+ *     decision, not a C-ABI surface. Do not add a
+ *     capture-decision symbol here without the B8.17
+ *     claim's say-so (spec §7: 0 new names).
+ *
+ * SCOPE GUARDS (spec §6, survey, verbatim in effect):
+ * (1) Never hides an avatar from the live view. (2)
+ * Never blocks recording. (3) Never names who opted
+ * out. (4) Never travels to the grid as anything but
+ * the user's own choice (and in v1 it does not travel
+ * at all). (5) Enforcement points: U-73 capture, U-66
+ * Director recording, U-72 replay export. Replay
+ * VIEWING is not a capture; EXPORTING a replay as
+ * video is a capture and honours the flag (U-72
+ * survey (10), the recorder stores each avatar's flag
+ * state at record time). (6) The flag must never be
+ * readable by scripts or objects — no LSL surface, no
+ * chat/IM leak. (7) R-11 fit: the flag is a privacy
+ * preference, not PII — but it is still per-avatar
+ * state about a third party; nothing about it is
+ * logged with identity beyond what the nearby snapshot
+ * already carries (B8.17 O13). (8) Do not land
+ * recording (U-66) without U-67's local half beside it.
+ *
+ * DELIBERATELY NOT DECLARED (spec §7 + §12 — do not
+ * add them without the B8.17 claim / Joe):
+ *   - NO distribution / wire symbol: no AgentUpdate
+ *     bit, no UpdateAgentInformation symbol, no cap
+ *     symbol, no profile-marker symbol (O-U67-1 —
+ *     carrier standard is Joe's / standardisation's
+ *     call; nothing here decides it).
+ *   - NO settings-capabilities getter: the
+ *     `lp_settings_capabilities_json` `"recording_
+ *     consent"` key (spec §7 — `false` in M2, `true`
+ *     with a live session at the U-67 milestone) rides
+ *     a getter this header does not declare yet; the
+ *     claim owns that getter, and the M2→milestone
+ *     rule is recorded in the parameters doc, not
+ *     faked here as a symbol.
+ *   - NO capture / record symbol: U-66 Director
+ *     recording and U-73 capture are separate chunks
+ *     (platform ffmpeg / shell-side); this action is
+ *     not a record switch (K-U67-10).
+ *   - NO name-tag symbol, NO LSL surface, NO voice
+ *     symbol (T9 — the flag never mutes voice), NO
+ *     per-avatar render-mode symbol (B8.7 — not a
+ *     privacy flag), NO transcriptConsent reuse
+ *     (K-U67-9 — U-54 chat history is a different
+ *     consent, different store, different default
+ *     framing; never merge them into one "privacy"
+ *     switch).
+ *   - NO grey-value symbol beyond the 0.3f constant:
+ *     the grey4↔0.3f mapping is unverified (G-U67-1);
+ *     re-pin at the claim (O-U67-4).
+ * ================================================================== */
+
+/* U-67 constants (spec §2/§4/§5). */
+#define LP_RECORDING_CONSENT_DEFAULT 1
+/* The grey `jellyColor` returns for RECORDING_OPT_OUT —
+ * the same 0.3f the DO_NOT_RENDER / MUTE_LIST branches
+ * return today (RenderMode.kt:376). The survey's
+ * "grey4" label ↔ 0.3f mapping is unverified (G-U67-1);
+ * do not assert the value matches WolfViewer's exact
+ * grey until the claim pins it (O-U67-4). */
+#define LP_RECORDING_GREY 0.3f
+/* Honest-limit sentence (spec §4, T20): verbatim from
+ * the WolfViewer release notes via the session-339
+ * survey. Byte-identical — no paraphrase, no
+ * softening, no "most" or "usually". */
+#define LP_RECORDING_HONEST_LIMIT_SENTENCE \
+    "Other screen-recording programs can't be stopped."
+/* Scope line under the Settings toggle (spec §2): the
+ * second sentence is the WolfViewer honest limit,
+ * carried verbatim. Shown with the toggle at every
+ * milestone, disabled or live. */
+#define LP_RECORDING_SCOPE_LINE \
+    "Other Linkpoint viewers that honour this show a grey shape " \
+    "instead of you in their recordings. Screen-recording " \
+    "programs outside the viewer can't be stopped."
+
+/*
+ * lp_set_recording_consent — the U-67 action (spec
+ * §2.2, B8.17). Carries the shell's own-preference
+ * toggle into the core's in-memory session flag:
+ * consent 1 = "include me in recordings" (the default,
+ * LP_RECORDING_CONSENT_DEFAULT); consent 0 = opted
+ * out ("Don't include me in other people's
+ * recordings"). Last-write-wins; never blocks on the
+ * network; no wire traffic in v1 (D-U67-7). The shell
+ * calls it on every toggle flip with a live session,
+ * and once at login with the stored value — always,
+ * even when the stored value is the default true.
+ * Returns LP_OK on success, LP_NOT_LINKED when there
+ * is no session (the header's no-session code — see
+ * the LP_NOT_CONNECTED note above), LP_INVALID_ARGUMENT
+ * when consent is neither 0 nor 1.
+ */
+LpStatus lp_set_recording_consent(int consent);
+
+/*
+ * lp_get_recording_consent — the session-flag read
+ * (this chunk, at the task's direction). Reads back
+ * the core's in-memory flag the action sets (the
+ * `transcriptConsent` shape — core owns the flag,
+ * shell owns the file). Fills *consent_out with 1
+ * (consents) or 0 (opted out). Returns LP_OK on
+ * success, LP_NOT_LINKED when there is no session,
+ * LP_INVALID_ARGUMENT when consent_out is NULL.
+ * The stub echoes the default (1) and returns
+ * LP_NOT_LINKED — the default is the value the shell
+ * would have received, never a live flag.
+ */
+LpStatus lp_get_recording_consent(int* consent_out);
+
+/*
+ * lp_nearby_json — the nearby snapshot getter
+ * (session-window spec §9.2 shape; pre-existing base
+ * name, first declaration in this header). Fills `out`
+ * (NUL-terminated JSON); returns 0 on success,
+ * non-zero when the buffer is too small or until the
+ * export lands. Payload:
+ *   { "avatars": [ { "id": "<uuid>", "name": "… or null",
+ *                    "x": <float>, "y": <float>, "z": <float>,
+ *                    "distance": <float>,
+ *                    "recording_consent": true|false }, … ] }
+ * The `recording_consent` field extends each avatar
+ * object the same way the complexity field does
+ * (D-B8.17.1). It is present ONLY when the base knows
+ * the value; absent/null = unknown (D-U67-8 — never
+ * fabricated, never read as consents or opted out).
+ * On SL/OpenSim the field is populated for the SELF
+ * ROW ONLY (D-U67-9) — the base knows our own
+ * preference and no other resident's until a
+ * distribution channel exists. The base model it
+ * extends is `NearbyAvatar` (`core/model/Models.kt:80`):
+ * (id, name, x, y, z, distance) — no consent field
+ * today (K-U67-8); the U-67 base half adds the
+ * carrying field before the layer can emit it, so
+ * until then every row is unknown and the shell must
+ * not read a field that isn't there.
+ */
+int lp_nearby_json(char* out, size_t out_len);
+
 #ifdef __cplusplus
 }
 #endif
