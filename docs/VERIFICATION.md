@@ -403,3 +403,103 @@ vectors + the Pailistia case) waits on the `.so` link.
   call UI): a later chunk — the gate is its precondition, not
   its implementation. No engine/audio symbol exists in this
   contract, deliberately.
+
+# Verification record — mirror cycle 7, U-60 TEXT-ONLY CLIENT MODE (Nov 30, 2026)
+
+## 1. U-60 text-mode harness (C++ / C ABI call shape) — VERIFIED
+
+`tools/u60_text_mode_harness.cpp` + the stub extension compiled clean
+under `g++ -std=c++17 -Wall -Wextra` and ran: all 29 stub checks
+pass. Every call fails honestly vs the stub: get_settings rc=1
+with the viewer default echoed (no_asset_fetch=0), set_settings
+rc=1 and the stub stores nothing (a second get still echoes the
+default), gate state -1 (unknown — never 0/1), touch/grab/move/
+release rc=1, landmarks_folder_id rc=1, create_landmark -1,
+landmarks_count -1, landmark_at rc=1, teleport rc=1,
+start/stop/stop-all rc=1, play_gesture/play_gesture_asset -1.
+The format facts are pinned at runtime: gesture v2, step types
+0/1/2/3/4, wait cap 30_000 ms / poll 100 ms, ObjectGrab 117 /
+GrabUpdate 118 / DeGrab 119, TeleportLandmarkRequest 65 /
+CreateInventoryItem 305 / AgentAnimation High 5, AT/IT_LANDMARK
+3, gesture asset type 21. This proves the header, the
+LpTextModeSettings / LpGrabSurface / LpLandmark structs and the
+call shapes compile, link and run. It proves nothing about real
+verbs — the stub never sends a packet.
+
+The harness pins the real-`.so` rules in its comments so the live
+leg can check them: settings round-trip + corrupt-file fail-safe
+to false; gate on = no fetcher request at all (no cache entry)
+while ObjectUpdate -> SceneStore -> nearby keeps flowing (D60.4);
+touch = 117 + 119, 50 ms apart, one zeroed surface entry; move
+takes the FULL id; create sends 305 with Type/InvType 3 and a
+zero transaction id, the item id sim-assigned; stop-all is a
+pulse, not an AO disable; gesture play refuses before any
+request with the gate on; the for-animation wait caps at 30 s.
+
+## 2. Base surface read (read-only, no base-seed change)
+
+The contract is written from the local base-seed clone at
+608cccb (the U-60 record commit; remote main f6c88047 +
+b061ecda per the cycle brief) — verified field-for-field by
+direct read: TextModeSettings.kt (one field, v1 file format,
+fail-safe parse), Gesture.kt (v2 strict parse, step types),
+GestureFetcher.kt + GesturePlayer.kt (ViewerAsset-cap fetch,
+30_000 ms cap, 100 ms poll), Messages.kt (objectGrab 117 /
+objectGrabUpdate 118 / objectDeGrab 119, GrabSurfaceInfo.ZERO,
+teleportLandmark 65, createInventoryItem 305, agentAnimation
+High 5), ViewerSession.kt (updateTextModeSettings :2079,
+_textModeSettings :521, touchObject :2123, grabObject :2139,
+moveGrabbedObject :2150, releaseGrab :2159, landmarksFolderId
+:2165, createLandmark :2179, landmarks() :2194,
+teleportToLandmark :2200, startAnimation :2211, stopAnimation
+:2218, stopAllAnimations :2232, playGesture :2248,
+playGestureAsset :2267, gestureFetcher :382), and the D60.4
+gates (Animation/Material/Mesh/Gesture fetchers :371-383,
+AssetFetcher + SoundFetcher `enabled` early-returns). The U-59
+macro code the voice-gate commit had dropped is restored in
+this base tree (the F341.6 repair landed with U-60).
+base-seed was NOT touched, and no WORK-QUEUE claim was made —
+U-60 is already in base remote main.
+
+## 3. Prior harnesses re-run after the stub extension — VERIFIED, unbroken
+
+After the stub extension, all six prior harnesses were
+recompiled against the extended stub and re-run: login still
+reports `base_not_linked`, animesh still reports
+`base_not_linked`, E-1 still reports `base_not_linked` (all
+stub checks passed), macro still reports `base_not_linked`
+(all stub checks passed), voice-gate still reports
+`base_not_linked` (all stub checks passed), E-3 still reports
+`base_not_linked` (all stub checks passed). The cycle-1/2/3/4/
+5/6 surfaces are unbroken. The login screen's start-location
+control (Last/Home/custom), the animesh contract, the E-1
+contract, the U-59 macro contract, the E-3 contract and the
+voice-gate contract are untouched by this cycle.
+
+## 4. Local OpenSim reachability — grid answers
+
+`curl http://127.0.0.1:9000/` returns HTTP 404 (grid listening).
+The grid was UP at cycle start — no restore was needed. No live
+U-60 leg was attempted — there is no real `.so`, and the verbs
+need a live session; the live leg (settings round-trip, gate-on
+fetcher silence with nearby flowing, touch/grab/move/release,
+landmark create/list/teleport, animation toggles, gesture play
+with the gate on and off, 30 s wait cap) waits on the `.so` link.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (the text-mode tab UI, World/File menus,
+  no-asset-fetch toggle, status-strip indicator): no Qt 6 on
+  this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live U-60 leg** (see §4): waits on the `.so` link + a live
+  session vs the local OpenSim.
+- **The two named shells** (native SwiftUI text shell,
+  Kotlin/JVM CLI shell): shell-side follow-up in their own
+  repos, not this one. No gesture-parse, TTS/STT, tab/menu, or
+  renderer symbol exists in this contract, deliberately.
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
+  Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.

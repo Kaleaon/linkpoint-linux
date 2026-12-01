@@ -100,3 +100,15 @@ add_executable(e3_light_harness
     tools/e3_light_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(e3_light_harness PRIVATE include)
+
+# --- U-60 text-only client mode harness (no Qt) ---------------------
+# Proves the C ABI U-60 text-mode surface (design §14) compiles,
+# links and runs against the stub. Same standing as login_harness:
+# a LINK CHECK ONLY. Settings + gate state, touch/grab verbs,
+# landmark verbs, animation verbs, gesture playback — no renderer,
+# no TTS/STT, no gesture parse are probed (none exist in this
+# contract: the parse is base-internal, speech is shell-side).
+add_executable(u60_text_mode_harness
+    tools/u60_text_mode_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(u60_text_mode_harness PRIVATE include)

@@ -914,6 +914,351 @@ typedef enum LpVoiceAvailability {
 LpVoiceAvailability lp_voice_availability_from_features(
     int32_t features_present, const char* voice_server_type);
 
+/* ---- Text-only client mode (U-60, design §14) ------------------------ */
+/*
+ * Contract for the base's U-60 text-only client mode surface, landed
+ * in linkpoint-base main f6c88047 (local 608cccb, tree cb4ae1e0 — the
+ * landing record commit; suite 1161 -> 1189, +28; live leg
+ * LIVE-LEG-OK vs the local OpenSim). Source of truth (read-only, do
+ * not modify base-seed):
+ *   core/mode/TextModeSettings.kt — TextModeSettings (one field),
+ *     `# linkpoint-text-mode-settings v1` file format, fail-safe
+ *     parse (no_asset_fetch fails safe to false)
+ *   core/scene/Gesture.kt — Gesture (v2 line format, strict parse),
+ *     GestureStep (Animation 0 / Sound 1 / Chat 2 / Wait 3 / EOF 4)
+ *   core/scene/GestureFetcher.kt — ViewerAsset-cap fetch, results
+ *     remembered, `enabled` gate (D60.4)
+ *   core/scene/GesturePlayer.kt — sequential play, for-animation
+ *     wait capped at 30_000 ms (F60.1), polls every 100 ms
+ *   net/Messages.kt — objectGrab (Low 117) / objectGrabUpdate (Low
+ *     118) / objectDeGrab (Low 119), GrabSurfaceInfo (one entry per
+ *     grab, ZERO = libomv ClickObject default), teleportLandmark
+ *     (Low 65), createInventoryItem (Low 305), agentAnimation
+ *     (High 5, one AnimationList entry per toggle, 0-byte TypeData)
+ *   core/ViewerSession.kt — updateTextModeSettings :2079,
+ *     _textModeSettings :521, touchObject :2123 (grab + de-grab
+ *     50 ms later), grabObject :2139, moveGrabbedObject :2150
+ *     (takes the FULL id; sim caps timeSinceLastMs at 100),
+ *     releaseGrab :2159, landmarksFolderId :2165,
+ *     createLandmark :2179, landmarks() :2194,
+ *     teleportToLandmark :2200, startAnimation :2211,
+ *     stopAnimation :2218, stopAllAnimations :2232,
+ *     playGesture :2248 (by inventory item id), playGestureAsset
+ *     :2267 (by asset id), gestureFetcher :382
+ *   The no-asset-fetch gates (D60.4): AnimationFetcher /
+ *     MaterialFetcher / MeshFetcher / GestureFetcher take
+ *     `enabled = { !_textModeSettings.value.noAssetFetch }`
+ *     (ViewerSession.kt :371-383); AssetFetcher and SoundFetcher
+ *     (audio/SoundFetcher.kt :27, :73) carry the same `enabled`
+ *     early-return — while it answers false no request is made at
+ *     all, no cache entry is written. Texture downloads flow
+ *     through the same AssetFetcher-backed pipeline.
+ *
+ * The D60.4 rule, whole: the option gates DOWNLOADS ONLY.
+ * ObjectUpdate still flows into the SceneStore and the `nearby`
+ * list, so the text shell keeps its world model; nothing is
+ * replaced with a placeholder asset. Baked-texture uploads
+ * (central bake) are appearance, not scene fetching, and are out
+ * of scope. The shell must never treat "no asset fetch" as "no
+ * scene": nearby, chat, friends, groups, inventory, search, map
+ * and teleports all keep working with the gate on.
+ *
+ * Design model: Radegast 2.54 (current, Nov 18 release notes;
+ * Windows/macOS/Linux, LGPLv3, .NET 4.7.2, SL + OpenSim) — tabs
+ * Chat (default on login) / Friends / Groups / Inventory /
+ * Search / Map; File menu (upload, second session,
+ * disconnect/reconnect); World menu (fly, always run, ground
+ * sit, stand, stop animations, busy/away, landmark, teleport
+ * home, display name, parcel/region info, sim restart if
+ * owner); voice via the Audio window; TTS/STT speech plug-in +
+ * standard screen-reader navigation. Second use case: grid
+ * admin / script testing / bot accounts. The base already
+ * covers nearly the whole surface in common code (chat/friends/
+ * nearby StateFlows, sendChat/sendInstantMessage, full
+ * group-chat surface, searchPeople/Places/Events/Area,
+ * inventory fetch + AIS, teleport/teleportHome/offerTeleport,
+ * payResident/payGroup/payObject, sitOnGround/standUp,
+ * PendingOffer accept/decline incl. script dialogs,
+ * mute/profile/voice stores); the three gaps U-60 closed were
+ * the touch/grab, landmark and gesture/animation-start verbs
+ * below. Scope guard from the design: the flip-phone line means
+ * a lightweight client, NOT an SMS/Telegram front end.
+ *
+ * Deliberately NOT declared:
+ *   - No gesture-parse symbol. Gesture.parse is base-internal
+ *     (strict v2 parse, null on a bad version / truncated body /
+ *     negative step count / unknown step type); the shell's
+ *     observable end is lp_play_gesture / lp_play_gesture_asset.
+ *     The v2 step-type constants below are declared so the shell
+ *     can READ a gesture's shape (e.g. for the text UI's step
+ *     list) — they are format facts, not a parse call.
+ *   - No TTS/STT symbol. Speech input/output is shell-side (the
+ *     Qt 6 text shell's plug-in, see
+ *     docs/U60-TEXT-MODE-PARAMETERS.md); no base surface exists.
+ *   - No Radegast tab/menu UI symbol. Tabs and menus are the
+ *     shell's Qt 6 widgets; the base verbs they call are the
+ *     session verbs already in this header (login, chat, teleport,
+ *     sit/stand, stop-all-animations) plus the U-60 verbs below.
+ *   - No renderer symbol. The text shell runs with NO renderer
+ *     (ViewerSession is UI-independent by construction,
+ *     ViewerSession.kt:64; SceneStore gives the text shell its
+ *     world model with no Filament instance). Nothing here draws.
+ *   - No "force downloads off for the whole session" symbol
+ *     beyond the settings: the gate IS the setting. The shell
+ *     flips it through lp_text_mode_set_settings and the fetchers
+ *     read it live from _textModeSettings.
+ *
+ * STATUS (Nov 30, 2026): same as the login/animesh/E-1/macro/E-3/
+ * voice surfaces — the base does NOT yet export these symbols.
+ * These declarations are the TARGET CONTRACT the base-side export
+ * must satisfy.
+ */
+
+/* Wire message numbers for the U-60 verbs (template Low/High). */
+#define LP_MSG_OBJECT_GRAB            117  /* Low */
+#define LP_MSG_OBJECT_GRAB_UPDATE     118  /* Low */
+#define LP_MSG_OBJECT_DEGRAB          119  /* Low */
+#define LP_MSG_TELEPORT_LANDMARK_REQUEST 65 /* Low */
+#define LP_MSG_CREATE_INVENTORY_ITEM  305  /* Low */
+#define LP_MSG_AGENT_ANIMATION          5  /* High */
+
+/* Landmark asset/inventory types (CreateInventoryItem Type/InvType). */
+#define LP_ASSET_TYPE_LANDMARK 3  /* AT_LANDMARK */
+#define LP_INV_TYPE_LANDMARK   3  /* IT_LANDMARK */
+#define LP_ASSET_TYPE_GESTURE  21 /* gesture asset type (InventoryItem) */
+
+/* Gesture v2 format facts (core/scene/Gesture.kt): version line
+ * must read 2; step types are Animation 0 / Sound 1 / Chat 2 /
+ * Wait 3 / EOF 4. Wait flags: bit0 wait-for-time, bit1
+ * wait-for-animation. The for-animation wait is capped at
+ * 30_000 ms (F60.1) — a gesture animation the sim never
+ * re-signals as ended must not hang the gesture forever. */
+#define LP_GESTURE_FORMAT_VERSION 2
+#define LP_GESTURE_STEP_ANIMATION 0
+#define LP_GESTURE_STEP_SOUND     1
+#define LP_GESTURE_STEP_CHAT      2
+#define LP_GESTURE_STEP_WAIT      3
+#define LP_GESTURE_STEP_EOF       4
+#define LP_GESTURE_WAIT_FOR_TIME       0x01
+#define LP_GESTURE_WAIT_FOR_ANIMATION  0x02
+#define LP_GESTURE_WAIT_CAP_MS         30000L
+#define LP_GESTURE_WAIT_POLL_MS        100L
+
+/* TextModeSettings — mirrors core/mode/TextModeSettings.kt
+ * exactly: ONE field. Viewer default no_asset_fetch=false
+ * (assets fetch). The per-account file format is
+ * `# linkpoint-text-mode-settings v1` + `no_asset_fetch=<bool>`;
+ * parse is tolerant (blank lines, `#` comments and unknown keys
+ * ignored; a missing or unparseable value fails safe to its
+ * default — a corrupt file can never silently blind the client). */
+typedef struct LpTextModeSettings {
+    int32_t no_asset_fetch;  /* 1 = skip every scene-asset download */
+} LpTextModeSettings;
+
+/* LpGrabSurface — mirrors Messages.GrabSurfaceInfo exactly: one
+ * entry per grab (UVCoord / STCoord / FaceIndex S32 / Position /
+ * Normal / Binormal, all LLVector3 except the face), region-space.
+ * The all-zero entry with face 0 is GrabSurfaceInfo.ZERO — the
+ * no-pick click, exactly libomv's ClickObject(localID). A NULL
+ * surface pointer sends zero entries, which the template's
+ * Variable block also allows. */
+typedef struct LpGrabSurface {
+    float uv_coord[3];
+    float st_coord[3];
+    int32_t face_index;      /* prim face picked; 0 when no pick */
+    float position[3];
+    float normal[3];
+    float binormal[3];
+} LpGrabSurface;
+
+/* One landmark, as the text shell lists it (ViewerSession.landmarks():
+ * the Landmarks folder's items, from inventory state — empty until
+ * the shell fetches inventory). id is the inventory item id;
+ * asset_id is the landmark asset id ("" when the item carries none
+ * yet — the created item's id is sim-assigned and arrives via
+ * UpdateCreateInventoryItem / the folder's next fetch, never
+ * invented by the shell). */
+typedef struct LpLandmark {
+    char id[64];
+    char name[256];
+    char description[512];
+    char asset_id[64];
+} LpLandmark;
+
+/*
+ * lp_text_mode_get_settings / lp_text_mode_set_settings — read /
+ * replace the text-mode settings (ViewerSession.textModeSettings /
+ * updateTextModeSettings; the shell persists them per account, the
+ * core owns the shape and the defaults). Returns 0 on success,
+ * non-zero with "base_not_linked" until the export lands.
+ * Settings live in ~/.config/linkpoint/ on the Linux shell (XDG),
+ * in the `# linkpoint-text-mode-settings v1` file format — never
+ * beside the binary. The shell must write the file the core
+ * serializes; a corrupt file fails safe in core (assets fetch).
+ */
+int lp_text_mode_get_settings(LpTextModeSettings* out);
+int lp_text_mode_set_settings(const LpTextModeSettings* settings);
+
+/*
+ * lp_text_mode_no_asset_fetch — the gate state, read-only (the
+ * fetchers' `enabled` lambdas read !_textModeSettings.value.
+ * noAssetFetch live). Returns 1 while the gate is on (no scene-
+ * asset download is made anywhere), 0 while assets fetch, -1
+ * when the base is not linked. The shell's text-mode toggle and
+ * its "downloads gated" status strip read this, never a cached
+ * copy — the setting can change mid-session and the fetchers
+ * follow it at once. D60.4: this gates DOWNLOADS only; nearby
+ * keeps flowing.
+ */
+int lp_text_mode_no_asset_fetch(void);
+
+/*
+ * lp_touch_object — touch an object (ViewerSession.touchObject:
+ * ObjectGrab + ObjectDeGrab, the libomv ClickObject shape — a
+ * grab with the given surface, then the matching de-grab 50 ms
+ * later, both on the live circuit; the default surface is one
+ * zeroed entry). Fire-and-forget. `surface` may be NULL (zero
+ * entries). Returns 0 when the touch was queued, non-zero until
+ * the export lands. The 50 ms gap is base-internal — the shell
+ * never re-times it.
+ */
+int lp_touch_object(int64_t local_id, const LpGrabSurface* surface);
+
+/*
+ * lp_grab_object — grab an object and hold it (ViewerSession.
+ * grabObject, ObjectGrab Low 117). `grab_offset` is the
+ * region-space offset from the object's position to the grab
+ * point (NULL = zero — a plain grab). The grab is held until
+ * lp_release_grab; drag updates go through
+ * lp_move_grabbed_object. Returns 0 when sent, non-zero until
+ * the export lands.
+ */
+int lp_grab_object(int64_t local_id, const float grab_offset[3],
+                   const LpGrabSurface* surface);
+
+/*
+ * lp_move_grabbed_object — move a grabbed object (ViewerSession.
+ * moveGrabbedObject, ObjectGrabUpdate Low 118). Takes the
+ * object's FULL id (per the template — the shell resolves the
+ * local id via SceneStore), the initial grab offset, the current
+ * grab position, and milliseconds since the last update (the sim
+ * caps it at 100). Returns 0 when sent, non-zero until the
+ * export lands.
+ */
+int lp_move_grabbed_object(const char* object_id,
+                           const float grab_offset_initial[3],
+                           const float grab_position[3],
+                           int64_t time_since_last_ms,
+                           const LpGrabSurface* surface);
+
+/*
+ * lp_release_grab — release a grabbed object (ViewerSession.
+ * releaseGrab, ObjectDeGrab Low 119). The same surface that went
+ * out with the grab goes out here (libomv sends the identical
+ * entry in both packets). Returns 0 when sent, non-zero until
+ * the export lands.
+ */
+int lp_release_grab(int64_t local_id, const LpGrabSurface* surface);
+
+/*
+ * lp_landmarks_folder_id — the Landmarks system folder's id
+ * (ViewerSession.landmarksFolderId: the folder whose typeDefault
+ * is FT_LANDMARK = 3), or failure when inventory does not know
+ * it yet. Fills `buf` (NUL-terminated UUID string); returns 0
+ * on success, non-zero when the folder is unknown / base not
+ * linked. The shell fetches inventory first.
+ */
+int lp_landmarks_folder_id(char* buf, size_t buf_len);
+
+/*
+ * lp_create_landmark — create a landmark at the agent's current
+ * position (ViewerSession.createLandmark, CreateInventoryItem
+ * Low 305 with Type = AT_LANDMARK 3, InvType = IT_LANDMARK 3,
+ * into the Landmarks folder, TransactionID all-zero, next-owner
+ * mask 0x7FFFFFFF). The simulator builds the landmark asset from
+ * where the agent stands (Lumiya's DoCreateNewLandmark), so no
+ * asset data and no position are sent. Returns 1 when sent, 0
+ * when not sent (folder unknown — fetch inventory first — or
+ * blank name), -1 when the base is not linked. The created
+ * item's id is sim-assigned and arrives via
+ * UpdateCreateInventoryItem / the folder's next fetch.
+ */
+int lp_create_landmark(const char* name, const char* description);
+
+/*
+ * lp_landmarks_count — how many landmarks the Landmarks folder
+ * holds (ViewerSession.landmarks(): the folder's items, from
+ * inventory state). Returns the count (>= 0), or -1 when the
+ * folder is unknown / base not linked. Empty until the shell
+ * fetches inventory.
+ */
+int lp_landmarks_count(void);
+
+/*
+ * lp_landmark_at — the landmark at `index` (0-based, in
+ * landmarks() order). Fills `out`; returns 0 on success,
+ * non-zero when the index is out of range / folder unknown /
+ * base not linked.
+ */
+int lp_landmark_at(int32_t index, LpLandmark* out);
+
+/*
+ * lp_teleport_to_landmark — teleport to a landmark by its
+ * inventory item id (ViewerSession.teleportToLandmark,
+ * TeleportLandmarkRequest Low 65). Returns 0 when sent,
+ * non-zero until the export lands.
+ */
+int lp_teleport_to_landmark(const char* landmark_id);
+
+/*
+ * lp_start_animation / lp_stop_animation — start / stop an
+ * animation on our own avatar (ViewerSession.startAnimation /
+ * stopAnimation, AgentAnimation High 5: one AnimationList entry
+ * per (animation, start) toggle, 0-byte TypeData block). The
+ * animation is remembered by the session so
+ * lp_stop_all_animations can stop it later. Returns 0 when
+ * sent, non-zero until the export lands.
+ */
+int lp_start_animation(const char* anim_id);
+int lp_stop_animation(const char* anim_id);
+
+/*
+ * lp_stop_all_animations — stop every animation on our own
+ * avatar (ViewerSession.stopAllAnimations, Radegast's "stop
+ * all animations"): one batched AgentAnimation with an off
+ * toggle for each animation the session started, each AO
+ * animation currently playing, and each animation the sim last
+ * signaled. A pulse, not an AO disable — the AO engine
+ * re-asserts its animations on the next motion signal. Returns
+ * 0 when sent, non-zero until the export lands; no-op (still 0)
+ * when nothing is playing.
+ */
+int lp_stop_all_animations(void);
+
+/*
+ * lp_play_gesture — play a gesture by its inventory item id
+ * (ViewerSession.playGesture): resolves the item to its asset
+ * id, fetches the v2 asset through the ViewerAsset cap, and
+ * plays it in the session scope. Returns 1 when playback
+ * started, 0 when it did not (item not in the loaded inventory,
+ * no asset id, fetch cannot start — no-asset-fetch is on, or no
+ * ViewerAsset cap yet), -1 when the base is not linked. A fetch
+ * failure is reported the same way (via the session notices);
+ * the play itself runs asynchronously. With the gate on, a
+ * gesture cannot play — the fetch is refused before any request
+ * is made — and the shell must say so, not silently no-op.
+ */
+int lp_play_gesture(const char* item_id);
+
+/*
+ * lp_play_gesture_asset — play a gesture by its asset id
+ * (ViewerSession.playGestureAsset): fetches the v2 asset and
+ * plays it in the session scope. Same return contract as
+ * lp_play_gesture. Returns 0 when the fetch cannot start
+ * (no-asset-fetch is on, or no ViewerAsset cap yet).
+ */
+int lp_play_gesture_asset(const char* asset_id);
+
 #ifdef __cplusplus
 }
 #endif

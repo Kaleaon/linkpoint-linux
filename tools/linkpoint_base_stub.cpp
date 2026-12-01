@@ -345,4 +345,113 @@ LpVoiceAvailability lp_voice_availability_from_features(
     return LP_VOICE_UNKNOWN; /* no data / base not linked */
 }
 
+/* ---- Text-only client mode (U-60) — stub. --------------------------- */
+/* Every call fails honestly. Settings getters echo the viewer
+ * defaults (no_asset_fetch=false) but return failure, so no caller
+ * mistakes the stub for the real core; setters never store the
+ * caller's values. Verb calls report "not sent"; landmark/gesture
+ * queries report "unknown". The D60.4 gate state answers -1
+ * (unknown), never 0 or 1 — the stub must not claim downloads are
+ * gated (they are not; there is no base) nor that they flow. */
+
+int lp_text_mode_get_settings(LpTextModeSettings* out) {
+    if (out != nullptr) {
+        out->no_asset_fetch = 0; /* viewer default: assets fetch */
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_text_mode_set_settings(const LpTextModeSettings* settings) {
+    (void)settings;
+    return 1; /* base_not_linked */
+}
+
+int lp_text_mode_no_asset_fetch(void) {
+    return -1; /* unknown / base not linked */
+}
+
+int lp_touch_object(int64_t local_id, const LpGrabSurface* surface) {
+    (void)local_id;
+    (void)surface;
+    return 1; /* base_not_linked */
+}
+
+int lp_grab_object(int64_t local_id, const float grab_offset[3],
+                   const LpGrabSurface* surface) {
+    (void)local_id;
+    (void)grab_offset;
+    (void)surface;
+    return 1; /* base_not_linked */
+}
+
+int lp_move_grabbed_object(const char* object_id,
+                           const float grab_offset_initial[3],
+                           const float grab_position[3],
+                           int64_t time_since_last_ms,
+                           const LpGrabSurface* surface) {
+    (void)object_id;
+    (void)grab_offset_initial;
+    (void)grab_position;
+    (void)time_since_last_ms;
+    (void)surface;
+    return 1; /* base_not_linked */
+}
+
+int lp_release_grab(int64_t local_id, const LpGrabSurface* surface) {
+    (void)local_id;
+    (void)surface;
+    return 1; /* base_not_linked */
+}
+
+int lp_landmarks_folder_id(char* buf, size_t buf_len) {
+    (void)buf;
+    (void)buf_len;
+    return 1; /* unknown / base not linked */
+}
+
+int lp_create_landmark(const char* name, const char* description) {
+    (void)name;
+    (void)description;
+    return -1; /* base not linked */
+}
+
+int lp_landmarks_count(void) {
+    return -1; /* unknown / base not linked */
+}
+
+int lp_landmark_at(int32_t index, LpLandmark* out) {
+    (void)index;
+    (void)out;
+    return 1; /* unknown / base not linked */
+}
+
+int lp_teleport_to_landmark(const char* landmark_id) {
+    (void)landmark_id;
+    return 1; /* base_not_linked */
+}
+
+int lp_start_animation(const char* anim_id) {
+    (void)anim_id;
+    return 1; /* base_not_linked */
+}
+
+int lp_stop_animation(const char* anim_id) {
+    (void)anim_id;
+    return 1; /* base_not_linked */
+}
+
+int lp_stop_all_animations(void) {
+    return 1; /* base_not_linked */
+}
+
+int lp_play_gesture(const char* item_id) {
+    (void)item_id;
+    return -1; /* base not linked */
+}
+
+int lp_play_gesture_asset(const char* asset_id) {
+    (void)asset_id;
+    return -1; /* base not linked */
+}
+
 } // extern "C"
