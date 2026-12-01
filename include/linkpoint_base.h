@@ -9837,7 +9837,372 @@ int lp_theme_selection_json(char* out, size_t out_len);
  */
 LpStatus lp_theme_reset_defaults(void);
 
+/* ---- HUD attachments (HUD contract, Dec 1, 2026) ----------------- */
+/*
+ * Contract for the shared HUD surface, per the normative
+ * cross-platform contract
+ *   ~/workspace/goals/linkpoint-viewer-new-version-continual-
+ *     development/hidden_files/HUD-CONTRACT.md
+ * (Lumiya behaviour, modernized; where Lumiya and the desktop
+ * viewer disagree, Lumiya wins — contract §8). Sources pinned
+ * by that contract (read-only, do not modify base-seed):
+ *   linkpoint-base core/scene/Attachments.kt — the 56-point
+ *     AttachmentPoint table, isHud, hudAttachments() /
+ *     worldAttachments() (shells consume the base table; no
+ *     shell re-declares its own point table)
+ *   linkpoint-base core/net/Messages.kt — ObjectGrab (Low 117)
+ *     / ObjectGrabUpdate (Low 118) / ObjectDeGrab (Low 119)
+ *     builders with SurfaceInfo
+ *   Lumiya DrawableHUD / DrawableAvatar / handleHUDTouch, via
+ *     the Android parity report Phase 1.
+ *
+ * THE MODEL (contract §§1-7, condensed — the contract wins on
+ * any conflict):
+ *   - HUD points are ids 31-38, joint mScreen, group 9:
+ *     31 Center 2, 32 Top Right, 33 Top, 34 Top Left,
+ *     35 Center, 36 Bottom Left, 37 Bottom, 38 Bottom Right.
+ *     The point arrives per object in the ObjectUpdate State
+ *     byte, NIBBLE-SWAPPED (lp_hud_decode_point). The point
+ *     lives on the linkset ROOT only.
+ *   - HUD joints exist ONLY for the local agent: other
+ *     avatars' HUD attachments are never built, never
+ *     rendered, never pickable. Every worn listing below is
+ *     the OWN avatar's only.
+ *   - Worn-HUD vs world separation happens at scene
+ *     ingestion: HUD objects render ONLY in the overlay
+ *     pass, world attachments only in the world pass. An
+ *     unselected worn HUD renders NOWHERE.
+ *   - ONE displayed HUD (contract §3): worn HUDs whose name
+ *     starts with '#' are hidden from the selection list.
+ *     Selecting a HUD RESETS pan offsets to 0 and scale to
+ *     1.0. Zoom clamp [0.4, 1.9]. Detaching the displayed
+ *     HUD clears the selection.
+ *   - The attach point does NOT position the drawn HUD
+ *     (contract §4, deliberate): the displayed HUD is fitted
+ *     and centred (§5) regardless of its point. The point's
+ *     roles are classification and touch conversion (§6).
+ *   - "Show HUD Attachments" (contract §7): default ON;
+ *     when OFF no overlay pass runs and no HUD hit-testing
+ *     occurs — taps pass to the world untouched.
+ *
+ * FREEZE DELTA (recorded, NOT decided here — the freeze is
+ * the C-ABI claim's job): +9 counted names (worn_count,
+ * worn_at, displayed_get, displayed_select, display_state_get,
+ * display_set_view, show_get, show_set, touch_send)
+ * -> freeze 197 -> 206 standalone / 207 -> 216 standing
+ * order, PROPOSED-ONLY. The pure helpers below carry NO
+ * freeze count per this header's convention.
+ *
+ * Deliberately NOT declared:
+ *   - No point-table symbol: the 56-point table is base
+ *     Attachments.kt data; only the 8 HUD points' defaults
+ *     (contract §1) are pinned here, as a pure helper.
+ *   - No render / overlay-pass symbol: the overlay pass is
+ *     shell-side Filament work (docs/HUD-PARAMETERS.md).
+ *   - No per-face picking symbol: picking is shell-side ray
+ *     work against the HUD linkset; its RESULT enters here
+ *     through LpHudPick (lp_hud_touch_send).
+ *   - No HUD particles / hover text / MOAP / edit-mode /
+ *     RLVa-lock symbol (contract §9: not modelled).
+ *
+ * STATUS (Dec 1, 2026): same as every other surface — the
+ * base does NOT yet export these symbols, and the base-side
+ * Hud.kt home (contract §10) is OWED while base-seed carries
+ * an in-flight U-67 claim. These declarations are the TARGET
+ * CONTRACT; the shell implements §§5/6 math locally this
+ * round via the pure helpers, pinned to the contract vectors.
+ */
 
+/* HUD attachment point ids (contract §1). */
+#define LP_HUD_POINT_MIN 31
+#define LP_HUD_POINT_MAX 38
+#define LP_HUD_POINT_CENTER_2    31
+#define LP_HUD_POINT_TOP_RIGHT   32
+#define LP_HUD_POINT_TOP         33
+#define LP_HUD_POINT_TOP_LEFT    34
+#define LP_HUD_POINT_CENTER      35
+#define LP_HUD_POINT_BOTTOM_LEFT 36
+#define LP_HUD_POINT_BOTTOM      37
+#define LP_HUD_POINT_BOTTOM_RIGHT 38
+
+/* Zoom clamp for the displayed HUD (contract §3; borrowed
+ * from React-Linkpoint hud.ts, the one constant Lumiya's
+ * read paths do not pin). */
+#define LP_HUD_SCALE_MIN 0.4f
+#define LP_HUD_SCALE_MAX 1.9f
+#define LP_HUD_SCALE_DEFAULT 1.0f
+
+/* One worn HUD of the OWN avatar (lp_hud_worn_at).
+ * name_hidden is 1 when the name starts with '#' — such
+ * HUDs are worn and separable, but hidden from the
+ * selection list (contract §3). */
+typedef struct LpHudWornEntry {
+    int64_t local_id;   /* linkset root local id */
+    int32_t point;      /* decoded point, 31..38 */
+    char name[128];     /* object name, verbatim */
+    int32_t name_hidden; /* 1 = '#'-prefixed */
+} LpHudWornEntry;
+
+/* The displayed-HUD selection state (contract §3).
+ * displayed_local_id is 0 when no HUD is displayed.
+ * offset_x feeds local Y and offset_y feeds local Z in
+ * the §5 fit translate (Lumiya's naming, kept verbatim). */
+typedef struct LpHudDisplayState {
+    int64_t displayed_local_id;
+    float offset_x;
+    float offset_y;
+    float scale;        /* user scale, clamped [0.4, 1.9] */
+} LpHudDisplayState;
+
+/* The §5 fit result for one displayed linkset. `size` is
+ * max(extentY, extentZ); `s` is userScale / size, applied
+ * to y and z ONLY (x / depth is NOT scaled); translate is
+ * (-minPos.x, -centreY + offsetX, -centreZ + offsetY),
+ * applied after the scale. When size <= 0.001 the fit is
+ * the identity (s = userScale, translate still centres). */
+typedef struct LpHudFit {
+    float size;
+    float s;
+    float centre_y;
+    float centre_z;
+    float translate[3];
+} LpHudFit;
+
+/* One per-face pick result against the HUD linkset, in HUD
+ * space (contract §6): nearest hit wins. A touch without
+ * face + ST is a contract violation, not a simplification. */
+typedef struct LpHudPick {
+    int64_t local_id;   /* picked prim's object local id */
+    int32_t face_index;
+    float uv[2];        /* UVCoord (u, v) */
+    float st[2];        /* STCoord (s, t), TE-transformed */
+} LpHudPick;
+
+/* The ObjectGrab SurfaceInfo the touch produces (contract
+ * §6; base Messages.kt SurfaceInfo): Position = (0, hx, hy),
+ * UVCoord = (u, v, 0), STCoord = (s, t, 0), Normal and
+ * Binormal zero, GrabOffset (0,0,0) on the message itself. */
+typedef struct LpHudSurfaceInfo {
+    int32_t face_index;
+    float position[3];
+    float uv_coord[3];
+    float st_coord[3];
+    float normal[3];
+    float binormal[3];
+} LpHudSurfaceInfo;
+
+/* ---- HUD: pure helpers (no session, no freeze count) ----------- */
+/* All PURE: computed by the stub for real. Return 0 on
+ * success, 1 on a NULL out pointer / out-of-domain input,
+ * except where the signature cannot fail. */
+
+/*
+ * lp_hud_decode_point — decode the attachment point from
+ * the ObjectUpdate State byte, nibble-swapped (contract
+ * §1): point = ((state & 0xF0) >> 4) | ((state & 0x0F) << 4).
+ * Verified pairs: 31 <-> 0xF1, 35 <-> 0x32, 38 <-> 0x62,
+ * 55 <-> 0x73. 0 stays 0. Pure arithmetic; cannot fail.
+ */
+int lp_hud_decode_point(uint8_t state);
+
+/*
+ * lp_hud_is_hud_point — 1 when `point` is a HUD point
+ * (31..38), 0 otherwise. Pure; cannot fail.
+ */
+int lp_hud_is_hud_point(int32_t point);
+
+/*
+ * lp_hud_point_default — the contract §1 default position
+ * (SL coords: x depth-out, y horizontal +y = left, z
+ * vertical) and name of a HUD point: 31 (0,0,0) "Center 2",
+ * 32 (0,-0.5,+0.5) "Top Right", 33 (0,0,+0.5) "Top",
+ * 34 (0,+0.5,+0.5) "Top Left", 35 (0,0,0) "Center",
+ * 36 (0,+0.5,-0.5) "Bottom Left", 37 (0,0,-0.5) "Bottom",
+ * 38 (0,-0.5,-0.5) "Bottom Right". name_out may be NULL.
+ * Returns 1 for a non-HUD point (the other 48 points'
+ * defaults are base-table data, not pinned here).
+ */
+int lp_hud_point_default(int32_t point, float out_xyz[3],
+                         char* name_out, size_t name_out_len);
+
+/*
+ * lp_hud_clamp_scale — clamp a user zoom factor to
+ * [LP_HUD_SCALE_MIN, LP_HUD_SCALE_MAX] = [0.4, 1.9]
+ * (contract §3). Pure; cannot fail.
+ */
+float lp_hud_clamp_scale(float scale);
+
+/*
+ * lp_hud_name_listed — 1 when a worn HUD with this name
+ * appears in the selection list, 0 when it is hidden
+ * ('#'-prefixed, contract §3) or the name is NULL / empty.
+ * Pure; cannot fail.
+ */
+int lp_hud_name_listed(const char* name);
+
+/*
+ * lp_hud_fit — the §5 fit / normalization math (Lumiya
+ * DrawableHUD) over a linkset's accumulated bounds
+ * (LpAabb, SL coords): size = max(extentY, extentZ);
+ * s = userScale / size on y/z only, x unscaled; translate
+ * (-minPos.x, -centreY + offsetX, -centreZ + offsetY)
+ * after the scale. userScale is clamped to [0.4, 1.9]
+ * first. Contract vector: bounds y in [-0.25, +0.25],
+ * z in [-0.5, +0.5] -> size 1.0, s = userScale; at
+ * userScale 1.0 and zero offsets the centre lands at
+ * screen (0, 0) under lp_hud_axis_map.
+ */
+int lp_hud_fit(const LpAabb* bounds, float user_scale,
+               float offset_x, float offset_y, LpHudFit* out);
+
+/*
+ * lp_hud_axis_map — the §4 screen axis map, SL (x, y, z)
+ * -> screen (-y, z, -x): screen-right = -SL y, screen-up
+ * = +SL z, depth = -SL x. Proper rotation, determinant
+ * +1, no mirror. Pure; cannot fail (NULL out is a no-op).
+ */
+void lp_hud_axis_map(float x, float y, float z, float out[3]);
+
+/*
+ * lp_hud_aspect — the §4 orthographic aspect, viewport
+ * width / height. The projection is x in [-aspect,
+ * +aspect], y in [-1, +1], depth in [-1, +1]. Returns
+ * 0.0f for a non-positive height. Pure; cannot fail.
+ */
+float lp_hud_aspect(float viewport_w, float viewport_h);
+
+/*
+ * lp_hud_touch_convert — the §6 touch conversion (Lumiya
+ * handleHUDTouch, quirk kept verbatim):
+ *   hx = point_y + (viewportW/2 - touchX) / viewportW
+ *   hy = point_z + (viewportW/2 - touchY) / viewportW
+ * The viewport WIDTH normalizes BOTH axes, including the
+ * vertical one — do not "fix" this to height. point_y /
+ * point_z are the worn point's §1 default position
+ * components. Worked examples (contract §6): point 35,
+ * viewport 1080x1920, centre tap (540, 960) -> hx = 0,
+ * hy = -0.3889; point 32, tap (0, 0) -> hx = 0.0, hy = 1.0.
+ * Returns 1 when viewport_w <= 0 or an out is NULL.
+ */
+int lp_hud_touch_convert(float point_y, float point_z,
+                         float viewport_w,
+                         float touch_x, float touch_y,
+                         float* hx_out, float* hy_out);
+
+/*
+ * lp_hud_surface_info — build the §6 SurfaceInfo from a
+ * pick result and the converted (hx, hy): FaceIndex from
+ * the pick, Position = (0, hx, hy), UVCoord = (u, v, 0),
+ * STCoord = (s, t, 0), Normal = Binormal = (0, 0, 0).
+ * Pure: builds the values; sending is lp_hud_touch_send.
+ */
+int lp_hud_surface_info(const LpHudPick* pick, float hx, float hy,
+                        LpHudSurfaceInfo* out);
+
+/* ---- HUD: counted session verbs (freeze +9, PROPOSED-ONLY) ----- */
+/* Every verb fails LP_NOT_LINKED against the stub until
+ * the base export lands; getters echo the contract
+ * defaults alongside the failure code (the established
+ * echo convention), so a caller that ignored the status
+ * would still show nothing and gate nothing. */
+
+/*
+ * lp_hud_worn_count — how many HUD objects the OWN avatar
+ * currently wears (decoded root point 31..38, contract
+ * §2). Other avatars' HUDs are never counted. Echoes 0
+ * and returns LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_hud_worn_count(int32_t* out_count);
+
+/*
+ * lp_hud_worn_at — the worn-HUD entry at `index`
+ * (0 .. worn_count - 1), own avatar only, HUD/world
+ * separated at ingestion. Returns LP_NOT_LINKED until
+ * the export lands (LP_INVALID_ARGUMENT for a NULL out
+ * or a negative index, validated first even against
+ * the stub).
+ */
+LpStatus lp_hud_worn_at(int32_t index, LpHudWornEntry* out);
+
+/*
+ * lp_hud_displayed_get — the displayed HUD's linkset
+ * root local id, or 0 when none is displayed (contract
+ * §3). Echoes 0 and returns LP_NOT_LINKED until the
+ * export lands.
+ */
+LpStatus lp_hud_displayed_get(int64_t* out_local_id);
+
+/*
+ * lp_hud_displayed_select — display the worn HUD whose
+ * linkset root is `local_id`; selecting RESETS pan
+ * offsets to 0 and scale to 1.0 (contract §3).
+ * local_id 0 clears the selection (the detach rule:
+ * detaching the displayed HUD clears it). Returns
+ * LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_hud_displayed_select(int64_t local_id);
+
+/*
+ * lp_hud_display_state_get — the full selection state
+ * (displayed id + offsets + scale). Echoes the defaults
+ * (none, 0, 0, 1.0) and returns LP_NOT_LINKED until the
+ * export lands.
+ */
+LpStatus lp_hud_display_state_get(LpHudDisplayState* out);
+
+/*
+ * lp_hud_display_set_view — pan / zoom the displayed
+ * HUD: offsets are stored verbatim (they feed the §5
+ * translate in local units), scale is clamped to
+ * [0.4, 1.9] by the core. Returns LP_NOT_LINKED until
+ * the export lands (LP_INVALID_ARGUMENT for a NaN
+ * argument, validated first even against the stub).
+ */
+LpStatus lp_hud_display_set_view(float offset_x, float offset_y,
+                                 float scale);
+
+/*
+ * lp_hud_show_get — the "Show HUD Attachments" master
+ * switch (contract §7): 1 = ON (the default), 0 = OFF.
+ * Echoes 1 (default ON) and returns LP_NOT_LINKED until
+ * the export lands. The shell persists the switch with
+ * its other viewer settings (XDG, see
+ * docs/HUD-PARAMETERS.md).
+ */
+LpStatus lp_hud_show_get(int32_t* out_on);
+
+/*
+ * lp_hud_show_set — set the master switch. When OFF: no
+ * overlay pass runs, no HUD hit-testing occurs, taps
+ * pass to the world untouched. Returns LP_NOT_LINKED
+ * until the export lands.
+ */
+LpStatus lp_hud_show_set(int32_t on);
+
+/*
+ * lp_hud_touch_send — the §6 HUD touch entry point: take
+ * a per-face pick result (LpHudPick) + the worn `point`
+ * + the viewport + the tap pixel, convert via
+ * lp_hud_touch_convert, build the SurfaceInfo, and send
+ * ObjectGrab (Low 117) then ObjectDeGrab (Low 119),
+ * reliable, GrabOffset (0,0,0), via the base builders.
+ * Hit-testing runs BEFORE any world interaction: a HUD
+ * tap is consumed and never falls through. On success
+ * the shell also surfaces the picked object in its
+ * object/inspector UI (or records the selection in
+ * session state — this shell has no inspector yet).
+ * `out_surface` (may be NULL) receives the SurfaceInfo
+ * values that were / would be sent: the stub FILLS it
+ * via the pure helpers and returns LP_NOT_LINKED, so
+ * the values are checkable while no send is claimed.
+ * Returns LP_INVALID_ARGUMENT for a NULL pick, a
+ * non-HUD point, or a non-positive viewport width
+ * (validated first, even against the stub).
+ */
+LpStatus lp_hud_touch_send(const LpHudPick* pick, int32_t point,
+                           float viewport_w, float viewport_h,
+                           float touch_x, float touch_y,
+                           LpHudSurfaceInfo* out_surface);
 
 #ifdef __cplusplus
 }
