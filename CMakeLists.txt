@@ -543,3 +543,27 @@ add_executable(e4_water_fog_harness
     tools/e4_water_fog_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(e4_water_fog_harness PRIVATE include)
+
+# Director (mirror cycle 33, U-66): the keyframed machinima camera in
+# include/linkpoint_base.h (the "Director" section). The pure functions
+# (catmull_rom / nlerp / sample_at / segment_length / total_duration /
+# segment_count / mean_speed / is_stop_segment / validate / pace_* /
+# lock_* / format_* / frame_index / frame_presentation / look_at* /
+# roll_of / with_roll / forward / orbit_* / track_to_text /
+# track_from_text) are computed by the stub for real and are checked
+# against the trunk goldens (DirectorTest / DirectorPlaybackTest, the
+# trunk's tolerances); the session functions (set_track /
+# get/set_track_text / play / stop / end_for_teleport / scrub_to /
+# resume / set_live_lock / tick / frame_index_at / resolve_lock) fail
+# honestly with LP_NOT_LINKED, playback_state echoes IDLE and
+# track_time echoes 0.0. Same standing as the other harnesses: a LINK
+# CHECK ONLY. No live Director leg is claimed (no .so, no Qt 6, no
+# Filament 3D view yet). The Qt 6 consumption (timeline dock panel,
+# keyframe capture/apply, playback controls, per-account
+# 'linkpoint-director' v1 file under ~/.config/linkpoint/, recorder UI
+# seam, format bars + rule-of-thirds overlay, undo/redo 100 steps) is
+# specified in docs/U66-DIRECTOR-PARAMETERS.md, not probed here.
+add_executable(director_harness
+    tools/director_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(director_harness PRIVATE include)

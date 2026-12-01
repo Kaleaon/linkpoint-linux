@@ -8074,6 +8074,839 @@ int lp_water_fog_resolve(double density, double fog_mod, int underwater,
                          double light_dir_z, const double fog_color[3],
                          double water_height, LpWaterFog* out);
 
+/* ==================================================================
+ * Director — keyframed machinima camera (design section 14, U-66)
+ * ------------------------------------------------------------------
+ * CORE LANDED in linkpoint-base remote main 63b2ca34 (local de2298c,
+ * tree ea642a77; landing record docs/WORK-QUEUE.md:2416-2488, read
+ * read-only; targeted 85/85, konanc linux_x64 clean, 153 sources;
+ * LIVE-LEG-OK vs local OpenSim). Mirrored here in mirror cycle 33.
+ *
+ * Core surface (all read-only pins against local base-seed de2298c):
+ *   core/scene/Director.kt — DirectorTrack / DirectorKeyframe /
+ *     DirectorLockTarget, DirectorFormat, DirectorLens, DirectorFocusMode,
+ *     DirectorIsolation, validation, pace model (D66.1-D66.24)
+ *   core/scene/DirectorSampler.kt — Catmull-Rom on segment-local u +
+ *     straight lines; canonical vector (5, 11.25, 0) verified by test
+ *   core/scene/DirectorPlayback.kt — idle -> 2 s delay -> playing ->
+ *     last view held 1 s -> idle; Escape/stop ends, Loop restarts with
+ *     delay per loop, stop-keyframe hold + resume, teleport/region-
+ *     crossing ends playback, return to pre-play view; lock resolver
+ *     (centre-of-view, 0.15 s exponential smoothing, 0 for dance
+ *     steps; missing target plays free); RLVa gate via
+ *     macroEnforcement.check("director-*") (allow-all until U-42;
+ *     checked at start AND per scrub/lock AND per playback tick)
+ *   core/scene/DirectorPersistence.kt — 'linkpoint-director' v1 LLSD,
+ *     core owns format, shell owns file
+ *   core/scene/OrbitCamera.kt — pure orbit/dolly/pan controller
+ *   core/scene/Camera.kt — roll-aware CameraState.lookAt(..., roll)
+ *     + withRoll + rollRadians (F368.4)
+ *   core/scene/DirectorClock.kt — DirectorFrameClock (recorder seam:
+ *     real-time frame clock, late frame repeated)
+ *
+ * Decisions carried (D66.1-D66.24 in the landing record): positions
+ * GLOBAL; per-keyframe lock targets; DoF track-level; lock steers
+ * rotation only; persistence per 'linkpoint-pose' precedent;
+ * recording shell-side; no new event kind; RLVa gate; AgentUpdate
+ * camera centre follows the playback camera during playback only;
+ * script-camera precedence; uniform Catmull-Rom; pace; focus; lock
+ * smoothing; roll; capture shares the CmdLine 'pos|focus|roll' spec;
+ * orbit pure core math; notices plain strings; C-ABI reservation
+ * PROPOSED-ONLY (D66.19); time edit moves only that keyframe;
+ * playback frames mode Flycam; publish stops playback; duration/time
+ * invariant; addKeyframe places at the keyframe's own time.
+ * Scope guards (core, carried): a local camera tool — never moves
+ * the avatar, never sends the track/playback state to the grid,
+ * never shows another avatar's name; recording is local capture
+ * only. U-72 (replay) is separate — do not build it here.
+ *
+ * Shell-side remainder (this mirror's work, specified in
+ * docs/U66-DIRECTOR-PARAMETERS.md): timeline strip + window,
+ * in-world path drawing, format bars + rule-of-thirds overlay,
+ * green-screen key color, free-camera + photo-window integration,
+ * undo/redo 100 steps, recorder UI.
+ *
+ * D-DIR-L1 header placement: this section goes last, after the E-4
+ * water-fog section — physical order follows the dependency (the
+ * Director consumes the camera/floater surface, like D-MAT-L1).
+ * D-DIR-L2 persistence has a PURE text round-trip pair
+ * (lp_director_track_to_text / lp_director_track_from_text) so the
+ * 'linkpoint-director' v1 format is checkable without a session;
+ * the session get/set text pair remains the live path (the shell
+ * writes the serialized text to the per-account file).
+ * D-DIR-L3 the track struct carries keyframes as a caller-owned
+ * pointer + count (no fixed cap — tracks are unbounded in core);
+ * lp_director_track_from_text takes the caller's keyframe buffer
+ * and its capacity and points the returned track at it.
+ * D-DIR-L4 all quaternions are float [x, y, z, w]; all positions
+ * are GLOBAL (D66.1) in the viewer's convention (x = forward,
+ * y = left, z = up) — region coordinates are never stored.
+ * D-DIR-L5 the joint rest offsets in lp_director_lock_joint_offset
+ * are the AvatarSkeleton chain sums (parent-relative `pos` summed
+ * from the joint to the root), pinned from base-seed AvatarSkeleton.kt
+ * (@ cc3888cf avatar_skeleton.xml): HEAD (-0.025, 0, 1.683), NECK
+ * (-0.025, 0, 1.607), CHEST (-0.015, 0, 1.356), PELVIS (0, 0, 1.067),
+ * HAND_LEFT (-0.036, 0.617, 1.521), HAND_RIGHT (-0.036, -0.617, 1.521).
+ * The live pose is not tracked — the rest offset is the honest v1
+ * approximation, as in core; the session adds body yaw + avatar
+ * position. The trunk test pins only head length > 0.1 and z > 0.1.
+ * D-DIR-L6 no encoder symbol (recording is shell-side; ffmpeg is
+ * user-supplied, never shipped — D66.6), no transport symbol, no
+ * grid-send symbol (the track/playback state never leaves the
+ * machine — scope guard), no event-kind symbol (D66.7), no RLVa
+ * symbol (the gate is core-internal; denials surface as the
+ * session calls returning LP_INVALID_ARGUMENT with the denial
+ * recorded — the shell reports the denial text, never the gate).
+ * D-DIR-L7 signatures adapt to this header's session-global
+ * convention — no session handle (cf. D-U65-L6): the base holds
+ * one Director track + one playback machine per session.
+ * FREEZE DELTA (recorded, NOT decided here — the freeze is the
+ * C-ABI claim's job, D66.19): +14 session names (set_track,
+ * get_track_text, set_track_text, play, stop, end_for_teleport,
+ * playback_state, track_time, scrub_to, resume, set_live_lock,
+ * tick, frame_index_at, resolve_lock) -> freeze 164 -> 178
+ * standalone / 174 -> 188 standing order, PROPOSED-ONLY. Pure
+ * helpers carry no freeze count per this header's convention.
+ * Gaps carried: G-U66-5 Catmull-Rom tangent weighting by segment
+ * duration unverified (uniform form is the pinned default, D66.11);
+ * script-camera precedence is a core decision, not a viewer-pinned
+ * fact; Director notices not yet in the U-63 i18n table; Apple
+ * actuals UNVERIFIED-ON-APPLE; the recorder seam rests on unit
+ * tests — no encoder exists in this sandbox.
+ * ================================================================== */
+
+/* Director persistence format (DirectorPersistence.kt). */
+#define LP_DIRECTOR_FORMAT               "linkpoint-director"
+#define LP_DIRECTOR_VERSION              1
+#define LP_DIRECTOR_NAME_MAX             256
+#define LP_DIRECTOR_UUID_LEN             37  /* 36 chars + NUL */
+/* Keyframes added in a row are 3 s apart (survey (1)). */
+#define LP_DIRECTOR_DEFAULT_SEGMENT_SECONDS 3.0
+/* Playback machine timings (DirectorPlayback.kt). */
+#define LP_DIRECTOR_DEFAULT_START_DELAY_MS 2000L
+#define LP_DIRECTOR_END_HOLD_MS          1000L
+/* Lock smoothing time constant: 0.15 s (survey (3); per-frame
+ * factor 0.1052 at 60 fps). */
+#define LP_DIRECTOR_LOCK_SMOOTHING_SECONDS 0.15
+/* Focus distance used when the track lens carries none. */
+#define LP_DIRECTOR_DEFAULT_FOCUS_DISTANCE_METRES 10.0f
+/* View-angle range: the window's 30-120 degree slider (spec 3.2). */
+#define LP_DIRECTOR_MIN_FOV_RADIANS      0.5235987756f
+#define LP_DIRECTOR_MAX_FOV_RADIANS      2.0943951024f
+#define LP_DIRECTOR_DEFAULT_FOV_RADIANS  1.0471975512f
+/* Isolation default key color (green first, survey (5)). */
+#define LP_DIRECTOR_KEY_COLOR_DEFAULT    "#00FF00"
+/* Shell-side undo/redo depth for the timeline editor. */
+#define LP_DIRECTOR_UNDO_STEPS           100
+/* Isolation target cap for the C carrier (core lists are unbounded;
+ * the shell pages targets past this cap — never silently drops). */
+#define LP_DIRECTOR_ISOLATION_MAX_TARGETS 16
+
+/* Path interpolation between keyframes (survey (1)). */
+typedef enum LpDirectorCurve {
+    LP_DIRECTOR_CATMULL_ROM = 0,  /* default */
+    LP_DIRECTOR_STRAIGHT = 1
+} LpDirectorCurve;
+
+/* Picture formats (survey (4)). The aspect ratio is the stored
+ * value; bar geometry is the shell's. */
+typedef enum LpDirectorFormat {
+    LP_DIRECTOR_FORMAT_16_9 = 0,   /* "16:9", 16/9 */
+    LP_DIRECTOR_FORMAT_1_85 = 1,   /* "1.85:1", 1.85 */
+    LP_DIRECTOR_FORMAT_2_1 = 2,    /* "2:1", 2.0 */
+    LP_DIRECTOR_FORMAT_2_39 = 3,   /* "2.39:1", 2.39 */
+    LP_DIRECTOR_FORMAT_4_3 = 4,    /* "4:3", 4/3 */
+    LP_DIRECTOR_FORMAT_1_1 = 5,    /* "1:1", 1.0 */
+    LP_DIRECTOR_FORMAT_9_16 = 6    /* "9:16", 9/16 */
+} LpDirectorFormat;
+
+/* A lock target's joint (survey (3)); bone names pinned from
+ * AvatarSkeleton. */
+typedef enum LpDirectorJoint {
+    LP_DIRECTOR_JOINT_HEAD = 0,        /* "head", "mHead" */
+    LP_DIRECTOR_JOINT_NECK = 1,        /* "neck", "mNeck" */
+    LP_DIRECTOR_JOINT_CHEST = 2,       /* "chest", "mChest" */
+    LP_DIRECTOR_JOINT_PELVIS = 3,      /* "pelvis", "mPelvis" */
+    LP_DIRECTOR_JOINT_HAND_LEFT = 4,   /* "hand_left", "mWristLeft" */
+    LP_DIRECTOR_JOINT_HAND_RIGHT = 5   /* "hand_right", "mWristRight" */
+} LpDirectorJoint;
+
+/* Where the track's lens focuses (survey (12)). */
+typedef enum LpDirectorFocusMode {
+    LP_DIRECTOR_FOCUS_LOCK_TARGET = 0, /* default; falls back to
+                                        * focusDistance with no lock */
+    LP_DIRECTOR_FOCUS_DISTANCE = 1
+} LpDirectorFocusMode;
+
+/* Isolation mode (survey (5)); M3-gated — the core carries it for
+ * round-trip, never applies it. */
+typedef enum LpDirectorIsolationMode {
+    LP_DIRECTOR_ISOLATION_EVERYTHING = 0,  /* default */
+    LP_DIRECTOR_ISOLATION_SELF_ONLY = 1,
+    LP_DIRECTOR_ISOLATION_CHOSEN = 2
+} LpDirectorIsolationMode;
+
+/* The isolation background (survey (5)). */
+typedef enum LpDirectorBackground {
+    LP_DIRECTOR_BACKGROUND_LIVE = 0,  /* default */
+    LP_DIRECTOR_BACKGROUND_FLAT = 1
+} LpDirectorBackground;
+
+/* A lock target's kind (survey (3)). */
+typedef enum LpDirectorLockKind {
+    LP_DIRECTOR_LOCK_AVATAR = 0,
+    LP_DIRECTOR_LOCK_OBJECT = 1
+} LpDirectorLockKind;
+
+/* Playback states (spec 9): idle -> delay -> playing -> hold -> idle,
+ * plus the stop-keyframe hold. */
+typedef enum LpDirectorPlaybackState {
+    LP_DIRECTOR_IDLE = 0,
+    LP_DIRECTOR_DELAY = 1,      /* holding the first view for the
+                                 * start delay (default 2 s) */
+    LP_DIRECTOR_PLAYING = 2,
+    LP_DIRECTOR_STOP_HOLD = 3,  /* holding on a stop keyframe until
+                                 * the user resumes */
+    LP_DIRECTOR_END_HOLD = 4    /* the last view, held 1 s after the
+                                 * track ends */
+} LpDirectorPlaybackState;
+
+/* A lock target (survey (3)): a joint of our avatar or another, or
+ * an object, taken from the camera's focus. A worn body counts as
+ * its wearer (resolved by the session, not by a name lookup). No
+ * name is ever shown for the target (D-U66-10). `joint` is -1 for
+ * objects (no joint); avatar targets must carry one. */
+typedef struct LpDirectorLockTarget {
+    int32_t kind;              /* LpDirectorLockKind */
+    char id[LP_DIRECTOR_UUID_LEN];
+    int32_t joint;             /* LpDirectorJoint, or -1 for objects */
+} LpDirectorLockTarget;
+
+/* One keyframe (survey (1)): the view at time_seconds — position
+ * (GLOBAL), full rotation WITH roll, view angle. duration_seconds
+ * is the time from this keyframe to the next (the LAST keyframe's
+ * duration is ignored — no following segment); stop makes the
+ * camera hold here until the user resumes; lock is the optional
+ * per-keyframe lock target. `id` is a shell-assigned stable id. */
+typedef struct LpDirectorKeyframe {
+    char id[LP_DIRECTOR_UUID_LEN];
+    double time_seconds;
+    float position[3];
+    float rotation[4];         /* quaternion [x, y, z, w] */
+    float fov_radians;         /* default LP_DIRECTOR_DEFAULT_FOV_RADIANS */
+    double duration_seconds;   /* default LP_DIRECTOR_DEFAULT_SEGMENT_SECONDS */
+    int32_t stop;              /* 0/1 */
+    int32_t has_lock;          /* 0/1 */
+    LpDirectorLockTarget lock;
+} LpDirectorKeyframe;
+
+/* The track's lens (D66.3): the Director's own lens extends U-53's
+ * PhotoTools, it does not duplicate it. Aperture is
+ * DepthOfFieldSettings.maxApertureDiameter; focus distance is
+ * DepthOfFieldSettings.focusDistance. has_* = 0 means null = shell
+ * default in both cases (the PhotoTools convention) — no number is
+ * invented here. */
+typedef struct LpDirectorLens {
+    int32_t has_aperture;      /* 0/1 */
+    float aperture;
+    int32_t focus_mode;        /* LpDirectorFocusMode */
+    int32_t has_focus_distance; /* 0/1 */
+    float focus_distance;
+} LpDirectorLens;
+
+/* Isolation, stored in the track for round-trip (spec 8):
+ * everything, our avatar alone, or chosen avatars/objects, on a
+ * live or flat background with a key color (green first). Targets
+ * are UUIDs, never names (D-U66-10). Application is the M3
+ * renderer's, not the core's. */
+typedef struct LpDirectorIsolation {
+    int32_t mode;              /* LpDirectorIsolationMode */
+    char targets[LP_DIRECTOR_ISOLATION_MAX_TARGETS][LP_DIRECTOR_UUID_LEN];
+    int32_t target_count;
+    int32_t background;        /* LpDirectorBackground */
+    char key_color[16];        /* default LP_DIRECTOR_KEY_COLOR_DEFAULT */
+} LpDirectorIsolation;
+
+/* A Director track: the saved sequence (survey (1)). Keyframes are
+ * ordered by time_seconds ascending; the first is always at 0.
+ * `keyframes` is caller-owned storage (NULL when count is 0); the
+ * session copies it on lp_director_set_track. */
+typedef struct LpDirectorTrack {
+    char name[LP_DIRECTOR_NAME_MAX];
+    const LpDirectorKeyframe* keyframes;
+    int32_t keyframe_count;
+    int32_t curve;             /* LpDirectorCurve */
+    int32_t even_speed;        /* 0/1 */
+    int32_t smooth_start_end;  /* 0/1, default OFF */
+    int32_t format;            /* LpDirectorFormat */
+    LpDirectorLens lens;
+    LpDirectorIsolation isolation;
+} LpDirectorTrack;
+
+/* One sampled view: the camera state of record at a track time.
+ * `camera_state.mode` is always LP_CAMERA_FLYCAM (D66.21). */
+typedef struct LpDirectorFrame {
+    float position[3];
+    float rotation[4];         /* quaternion [x, y, z, w] */
+    float focus[3];            /* lock target when locked, else
+                                * position + forward x resolved focus
+                                * distance */
+    float fov_radians;
+    int32_t has_focus_distance; /* 0/1; 0 when free with no lens value
+                                * (focus still sits 10 m ahead) */
+    float focus_distance;      /* lock-target distance when locked,
+                                * else the lens value */
+    int32_t has_lock;          /* 0/1; the lock active at this frame */
+    LpDirectorLockTarget lock;
+    LpCameraState camera_state;
+} LpDirectorFrame;
+
+/* The orbit controller state (OrbitCamera.kt): the focus, azimuth
+ * around +Z from +X, elevation above the focus plane, distance from
+ * the focus. Convention (Camera.kt): x = forward, y = left, z = up. */
+typedef struct LpOrbitState {
+    float focus[3];
+    float azimuth_radians;
+    float elevation_radians;   /* clamped to +/-89 degrees */
+    float distance_meters;     /* clamped to >= 0.1 */
+} LpOrbitState;
+
+/* Lock resolver callback for lp_director_sample_at: fills out_pos
+ * (GLOBAL) with the target's current position and returns 0, or
+ * returns non-zero when the target is gone (the segment then plays
+ * FREE, never aborts — spec 6.3). NULL resolver = no lock ever
+ * resolves (free play). */
+typedef int (*LpDirectorLockResolver)(const LpDirectorLockTarget* target,
+                                     void* ctx, float out_pos[3]);
+
+/*
+ * lp_director_catmull_rom — the standard uniform Catmull-Rom point
+ * at u in [0, 1] through P1 -> P2 with neighbours P0, P3:
+ * 0.5 x [(2P1) + (-P0+P2)u + (2P0-5P1+4P2-P3)u^2 +
+ * (-P0+3P1-3P2+P3)u^3] (DirectorSampler.kt). Returns 0 on success;
+ * 1 when any pointer is NULL. Pure: no base state is needed, so the
+ * stub computes it. Canonical golden (DirectorTest): P0(0,0,0)
+ * P1(0,10,0) P2(10,10,0) P3(10,0,0) at u=0.5 -> (5, 11.25, 0).
+ */
+int lp_director_catmull_rom(const float p0[3], const float p1[3],
+                            const float p2[3], const float p3[3],
+                            float u, float out[3]);
+
+/*
+ * lp_director_nlerp — normalized lerp between unit quaternions
+ * (antipodal-safe: the short way round). Returns 0 on success; 1
+ * when any pointer is NULL. Pure: the stub computes it.
+ */
+int lp_director_nlerp(const float a[4], const float b[4], float t,
+                      float out[4]);
+
+/*
+ * lp_director_sample_at — samples `track` at time_seconds (clamped
+ * to [0, totalDuration]); NULL track or an empty track returns 1
+ * and fills nothing. Segment-local u = (t - t0)/(t1 - t0) with the
+ * uniform CR formula (D66.11); rotation is nlerp between the
+ * segment's keyframe rotations at the same u; fov lerps; with
+ * smooth_start_end the time parameter is eased (smoothstep) on the
+ * first/last segment only. The frame's lock is the segment's
+ * starting keyframe's lock, resolved through `resolver` (NULL =
+ * free). A single-keyframe track samples that keyframe. Returns 0
+ * on success; 1 on a NULL track/out or an empty track. Pure given
+ * the resolver: the stub computes it.
+ */
+int lp_director_sample_at(const LpDirectorTrack* track, double time_seconds,
+                          LpDirectorLockResolver resolver, void* resolver_ctx,
+                          LpDirectorFrame* out);
+
+/*
+ * lp_director_segment_length — the path length of segment `index`
+ * (sampled polyline, 16 steps; exact for straight lines — the
+ * polyline collapses to the chord). Returns 0.0 for a NULL track
+ * or an out-of-range index. Pure: the stub computes it.
+ */
+double lp_director_segment_length(const LpDirectorTrack* track, int32_t index);
+
+/*
+ * lp_director_total_duration — the sum of the traversal durations
+ * of all segments (D66.12). The last keyframe's duration is
+ * ignored (no following segment); an indefinite stop hold adds
+ * nothing. Returns 0.0 for a NULL track. Pure: the stub computes it.
+ */
+double lp_director_total_duration(const LpDirectorTrack* track);
+
+/*
+ * lp_director_segment_count — number of segments (keyframe pairs);
+ * 0 for a NULL track or an empty/single-keyframe track. Pure: the
+ * stub computes it.
+ */
+int32_t lp_director_segment_count(const LpDirectorTrack* track);
+
+/*
+ * lp_director_mean_speed — the segment's mean speed: length /
+ * duration (0 when the duration is 0 or the index is out of range).
+ * Pure: the stub computes it.
+ */
+double lp_director_mean_speed(const LpDirectorTrack* track, int32_t index);
+
+/*
+ * lp_director_is_stop_segment — 1 when the segment starting at
+ * keyframe `index` is held (the camera stops on its keyframe), else
+ * 0 (including a NULL track or an out-of-range index). Pure: the
+ * stub computes it.
+ */
+int lp_director_is_stop_segment(const LpDirectorTrack* track, int32_t index);
+
+/*
+ * lp_director_validate — the track validation the shell enforces at
+ * publish (lp_director_set_track returns LP_INVALID_ARGUMENT on a
+ * malformed track). Empty is legal (an empty track plays nothing).
+ * Returns the number of errors found, in check order (blank name;
+ * first keyframe not at 0; times not strictly ascending; non-last
+ * duration <= 0; duration/time mismatch > 1e-6 (D66.23); fov
+ * outside 30..120 degrees; non-finite position/rotation;
+ * non-unit rotation; malformed lock); -1 for a NULL track.
+ * err_out (when non-NULL) receives the FIRST error string, or an
+ * empty string when the count is 0. Pure: the stub computes it.
+ */
+int lp_director_validate(const LpDirectorTrack* track, char* err_out,
+                         size_t err_len);
+
+/*
+ * lp_director_pace_total_duration — stretches the total duration to
+ * `total_seconds`, every segment alike (spec (2) / T3: 9 s -> 18 s
+ * makes each 3 s segment 6 s), writing the re-derived times and
+ * durations into out_times/out_durations (count entries each, count
+ * must equal the track's keyframe_count). D66.23: the times move
+ * with the durations. No-op (input values written back unchanged)
+ * for total_seconds <= 0 or a zero total duration. Returns 0 on
+ * success; 1 on a NULL track/pointer or a count mismatch. Pure:
+ * the stub computes it.
+ */
+int lp_director_pace_total_duration(const LpDirectorTrack* in,
+                                    double total_seconds,
+                                    double* out_times, double* out_durations,
+                                    int32_t count);
+
+/*
+ * lp_director_pace_even_speed — even speed (spec (2) / T5): the
+ * whole path at one speed (total length / total duration),
+ * rewriting every segment duration, writing the re-derived times
+ * and durations into out_times/out_durations. Turning it OFF is a
+ * shell undo step (the pre-even durations are not recoverable
+ * here). Zero-length segments keep their duration. No-op (input
+ * values written back unchanged) when there are no segments, the
+ * total duration is 0, or the total length is 0. Returns 0 on
+ * success; 1 on a NULL track/pointer or a count mismatch. Pure:
+ * the stub computes it.
+ */
+int lp_director_pace_even_speed(const LpDirectorTrack* in,
+                                double* out_times, double* out_durations,
+                                int32_t count);
+
+/*
+ * lp_director_pace_move_keyframe — moves keyframe `index` to
+ * `seconds` (D66.20): the keyframe moves ONLY; the two adjacent
+ * segment durations adjust (preceding grows, following shrinks by
+ * the same delta); later keyframes do NOT move. The first keyframe
+ * stays at 0; a move is clamped to (previous time, next time).
+ * Writes the resulting times and durations. No-op (input values
+ * written back unchanged) for an out-of-range index, index 0, or a
+ * clamped time equal to the current one. Returns 0 on success; 1
+ * on a NULL track/pointer or a count mismatch. Pure: the stub
+ * computes it.
+ */
+int lp_director_pace_move_keyframe(const LpDirectorTrack* in, int32_t index,
+                                   double seconds, double* out_times,
+                                   double* out_durations, int32_t count);
+
+/*
+ * lp_director_pace_segment_duration — sets segment `index`'s
+ * duration to `seconds` and moves all LATER keyframes with it
+ * (spec (2) / T4: times [0,3,6,9], kf2 duration 3 -> 5 s, later
+ * keyframes become [0,3,8,11]). Writes the resulting times and
+ * durations. No-op (input values written back unchanged) outside
+ * 0..<segmentCount or for seconds <= 0. Returns 0 on success; 1
+ * on a NULL track/pointer or a count mismatch. Pure: the stub
+ * computes it.
+ */
+int lp_director_pace_segment_duration(const LpDirectorTrack* in, int32_t index,
+                                      double seconds, double* out_times,
+                                      double* out_durations, int32_t count);
+
+/*
+ * lp_director_pace_add_keyframe — inserts a keyframe at
+ * `at_seconds` (D66.24 — the caller passes the keyframe's own time:
+ * the playhead capture; silently re-timing a capture to the end
+ * duplicated the last keyframe's time and failed validation) and
+ * writes the resulting times and durations (out_count entries each,
+ * out_count must equal the track's keyframe_count + 1). Inserting
+ * between two keyframes splits their segment — the two adjacent
+ * durations become the two new time gaps (D66.23). Returns 0 on
+ * success; 1 on a NULL track/pointer, a wrong out_count, an
+ * at_seconds < 0, or a time colliding with an existing keyframe
+ * (within 1e-9). Pure: the stub computes it.
+ */
+int lp_director_pace_add_keyframe(const LpDirectorTrack* in, double at_seconds,
+                                  double* out_times, double* out_durations,
+                                  int32_t out_count);
+
+/*
+ * lp_director_pace_delete_keyframe — deletes keyframe `index` and
+ * writes the resulting times and durations (out_count entries each,
+ * out_count must equal the track's keyframe_count - 1). Deleting the
+ * first moves time 0 to the next keyframe (later times shift by the
+ * deleted first time); deleting a middle keyframe merges its two
+ * segments (the predecessor's duration becomes the merged gap).
+ * Returns 0 on success; 1 on a NULL track/pointer, a wrong
+ * out_count, or an out-of-range index. Pure: the stub computes it.
+ */
+int lp_director_pace_delete_keyframe(const LpDirectorTrack* in, int32_t index,
+                                     double* out_times, double* out_durations,
+                                     int32_t out_count);
+
+/*
+ * lp_director_lock_well_formed — 1 when the lock target is
+ * well-formed (an avatar target carries a joint, an object target
+ * carries none), else 0 (including a NULL lock). Pure: the stub
+ * computes it.
+ */
+int lp_director_lock_well_formed(const LpDirectorLockTarget* lock);
+
+/*
+ * lp_director_lock_joint_offset — the joint's rest offset from the
+ * avatar root, in the avatar's frame (the chain sum of the skeleton
+ * table's parent-relative positions — D-DIR-L5; zero for objects,
+ * which have no joint). Returns 0 on success and fills out_offset;
+ * 1 for a NULL out or a joint outside LP_DIRECTOR_JOINT_* (an
+ * object lock has no joint — pass its target kind, not a joint, to
+ * the session resolver instead). Pure: the stub computes it from
+ * the pinned table.
+ */
+int lp_director_lock_joint_offset(int32_t joint, float out_offset[3]);
+
+/*
+ * lp_director_joint_bone_name — the skeleton bone name for a joint
+ * ("mHead", "mNeck", "mChest", "mPelvis", "mWristLeft",
+ * "mWristRight"). Returns 0 on success; 1 for a NULL out, a bad
+ * joint, or a buffer too small for the name + NUL. Pure: the stub
+ * computes it.
+ */
+int lp_director_joint_bone_name(int32_t joint, char* out, size_t out_len);
+
+/*
+ * lp_director_lock_smoothing_factor — the per-frame lock blend
+ * factor (D66.14): 1 - exp(-dt / 0.15) for dt_seconds >= 0, 1.0
+ * when dancing is non-zero (the lock snaps per step rather than
+ * lagging — survey (3); false at v1: no dance-state signal exists
+ * in core yet). Pure: the stub computes it.
+ */
+double lp_director_lock_smoothing_factor(double dt_seconds, int32_t dancing);
+
+/*
+ * lp_director_format_aspect — the stored aspect ratio for a picture
+ * format, or -1.0 for a format outside LP_DIRECTOR_FORMAT_*.
+ * Pure: the stub computes it.
+ */
+double lp_director_format_aspect(int32_t format);
+
+/*
+ * lp_director_format_label — the picture-format label ("16:9",
+ * "1.85:1", "2:1", "2.39:1", "4:3", "1:1", "9:16"). Returns 0 on
+ * success; 1 for a NULL out, a bad format, or a buffer too small.
+ * Pure: the stub computes it.
+ */
+int lp_director_format_label(int32_t format, char* out, size_t out_len);
+
+/*
+ * lp_director_frame_index — the recorder seam's frame clock
+ * (DirectorFrameClock): the frame index live at elapsed_ms after
+ * playback started, at fps — the film keeps real time, a late
+ * frame is repeated (frames are never skipped to catch up).
+ * Returns -1 when fps <= 0. Pure: the stub computes it.
+ */
+int64_t lp_director_frame_index(int64_t elapsed_ms, int32_t fps);
+
+/*
+ * lp_director_frame_presentation_ms — the presentation time of
+ * frame `frame_index` at fps (ms after playback start). Returns -1
+ * when fps <= 0. Pure: the stub computes it.
+ */
+int64_t lp_director_frame_presentation_ms(int64_t frame_index, int32_t fps);
+
+/*
+ * lp_camera_look_at — the zero-roll look-at (CameraState.lookAt):
+ * +Z is mapped onto the up component (up = (0,0,1) unless the view
+ * is near-vertical, where (0,1,0) is used); degenerate (eye ==
+ * target) returns identity. The convention is verified numerically
+ * by the trunk tests: q.rotate(+X) must equal the normalized focus
+ * direction. Returns 0 on success; 1 when any pointer is NULL.
+ * Pure: the stub computes it.
+ */
+int lp_camera_look_at(const float eye[3], const float target[3],
+                      float out_quat[4]);
+
+/*
+ * lp_camera_look_at_roll — the zero-roll look-at with roll_radians
+ * composed onto it (U-66, F368.4): a roll quaternion about the view
+ * forward axis, applied after the look-at. Roll 0 reproduces
+ * lp_camera_look_at exactly. The roll never changes the forward
+ * direction — it rotates the up around it. Returns 0 on success; 1
+ * when any pointer is NULL. Pure: the stub computes it.
+ */
+int lp_camera_look_at_roll(const float eye[3], const float target[3],
+                           float roll_radians, float out_quat[4]);
+
+/*
+ * lp_camera_roll_of — the roll of a camera rotation around its
+ * view-forward axis, in radians (U-66, D66.15): the angle between
+ * the world-up projected onto the plane perpendicular to the
+ * forward direction and the rotation's own up projected the same
+ * way. Positive = right-hand rotation about the forward axis.
+ * Round-trips lp_camera_look_at_roll for non-vertical views.
+ * Returns 0.0f for a NULL quat. Pure: the stub computes it.
+ */
+float lp_camera_roll_of(const float quat[4]);
+
+/*
+ * lp_camera_with_roll — the view with roll_radians composed onto
+ * its rotation (CameraState.withRoll): the view turns around its
+ * own forward axis; position, focus and fov are unchanged. Roll 0
+ * returns the input rotation unchanged. Returns 0 on success; 1
+ * when any pointer is NULL. Pure: the stub computes it.
+ */
+int lp_camera_with_roll(const float quat[4], float roll_radians,
+                        float out_quat[4]);
+
+/*
+ * lp_camera_forward — the view-forward direction (+X through the
+ * rotation). Returns 0 on success; 1 when any pointer is NULL.
+ * Pure: the stub computes it.
+ */
+int lp_camera_forward(const float quat[4], float out_vec[3]);
+
+/*
+ * lp_orbit_from_camera — builds an orbit state from a camera state:
+ * the focus is kept, the offset becomes azimuth/elevation/distance
+ * (OrbitController.fromCameraState). Distance is clamped to >= 0.1.
+ * Returns 0 on success; 1 when any pointer is NULL. Pure: the stub
+ * computes it.
+ */
+int lp_orbit_from_camera(const LpCameraState* state, LpOrbitState* out);
+
+/*
+ * lp_orbit_camera_state — the camera state for the current orbit
+ * state (mode Orbit, roll 0), at fov_radians
+ * (OrbitController.cameraState). Returns 0 on success; 1 when any
+ * pointer is NULL. Pure: the stub computes it.
+ */
+int lp_orbit_camera_state(const LpOrbitState* state, float fov_radians,
+                          LpCameraState* out);
+
+/*
+ * lp_orbit_orbit — drag: orbit around the focus (azimuth +
+ * elevation); elevation is clamped to +/-89 degrees (never exactly
+ * vertical — lookAt's near-vertical fallback). In-place. Returns 0
+ * on success; 1 for a NULL state. Pure: the stub computes it.
+ */
+int lp_orbit_orbit(LpOrbitState* state, float d_azimuth_radians,
+                   float d_elevation_radians);
+
+/*
+ * lp_orbit_dolly — wheel: dolly along the view axis (positive =
+ * farther); distance is clamped to >= 0.1. In-place. Returns 0 on
+ * success; 1 for a NULL state. Pure: the stub computes it.
+ */
+int lp_orbit_dolly(LpOrbitState* state, float d_distance_meters);
+
+/*
+ * lp_orbit_pan — right-drag: pan the focus in the camera-right /
+ * camera-up plane. Positive d_right moves the focus to the
+ * camera's right (-Y, the convention's left is +Y); positive d_up
+ * moves it up. In-place. Returns 0 on success; 1 for a NULL
+ * state. Pure: the stub computes it.
+ */
+int lp_orbit_pan(LpOrbitState* state, float d_right, float d_up);
+
+/*
+ * lp_director_track_to_text — serializes a track to the
+ * 'linkpoint-director' v1 record text (D-DIR-L2): the JSON form of
+ * the DirectorPersistence map — { "format": "linkpoint-director",
+ * "version": 1, "name": ..., "curve": "catmull_rom" | "straight",
+ * "even_speed": bool, "smooth_start_end": bool, "picture_format":
+ * "16:9" | ..., "dof": { "aperture": <num|null>, "focus_mode":
+ * "lock_target" | "distance", "focus_distance": <num|null> },
+ * "isolation": { "mode": "everything" | "self_only" | "chosen",
+ * "targets": ["<uuid>"...], "background": "live" | "flat",
+ * "key_color": "#00FF00" }, "keyframes": [ { "id": ..., "time": ...,
+ * "position": [x, y, z], "rotation": [x, y, z, w], "fov": ...,
+ * "duration": ..., "stop": bool, "lock": { "kind": "avatar" |
+ * "object", "id": "<uuid>", "joint": "head" | ... } | null } ... ] }.
+ * Positions are GLOBAL (D66.1). The shell writes this text to the
+ * per-account file; the core owns the format. Returns 0 on success;
+ * 1 on a NULL track/out or a buffer too small for the text + NUL.
+ * Pure: the stub computes it.
+ */
+int lp_director_track_to_text(const LpDirectorTrack* track, char* out,
+                              size_t out_len);
+
+/*
+ * lp_director_track_from_text — loads a track record (the inverse
+ * of lp_director_track_to_text). Load is all-or-nothing: a
+ * malformed record returns 1 and applies nothing — the caller keeps
+ * its own track. Unknown keys are ignored; unknown enum values fail
+ * the load; a record whose track fails lp_director_validate fails
+ * the load. `out->keyframes` is set to kf_buf (capacity kf_cap);
+ * the function returns 1 when the record holds more keyframes than
+ * kf_cap. Returns 0 on success; 1 on a NULL text/out/kf_buf, a
+ * malformed record, or a capacity overflow. Pure: the stub computes
+ * it.
+ */
+int lp_director_track_from_text(const char* text, LpDirectorTrack* out,
+                                LpDirectorKeyframe* kf_buf, int32_t kf_cap);
+
+/*
+ * lp_director_set_track — publishes `track` as the current track.
+ * Stops playback first (returning the view is the caller's job —
+ * call lp_director_stop first when the pre-play view is needed).
+ * Returns LP_OK on success, LP_INVALID_ARGUMENT for a NULL track
+ * or a malformed track (see lp_director_validate), LP_NOT_LINKED
+ * until the export lands. Session: the stub returns LP_NOT_LINKED
+ * (and echoes nothing — it never parrots caller values back).
+ */
+LpStatus lp_director_set_track(const LpDirectorTrack* track);
+
+/*
+ * lp_director_get_track_text — the current track as
+ * 'linkpoint-director' v1 record text (the per-account file's
+ * content). Returns LP_OK on success, LP_INVALID_ARGUMENT for a
+ * NULL out or a buffer too small, LP_NOT_LINKED until the export
+ * lands. Session: the stub returns LP_NOT_LINKED and writes an
+ * empty string.
+ */
+LpStatus lp_director_get_track_text(char* out, size_t out_len);
+
+/*
+ * lp_director_set_track_text — replaces the current track from
+ * 'linkpoint-director' v1 record text (the inverse of
+ * lp_director_get_track_text; all-or-nothing — a malformed record
+ * applies nothing). Returns LP_OK on success,
+ * LP_INVALID_ARGUMENT for a NULL text or a malformed record,
+ * LP_NOT_LINKED until the export lands. Session: the stub returns
+ * LP_NOT_LINKED.
+ */
+LpStatus lp_director_set_track_text(const char* text);
+
+/*
+ * lp_director_play — starts playback of the current track from
+ * `view` (the pre-play view, restored on any end). Returns
+ * LP_INVALID_ARGUMENT when the RLVa gate refuses (the denial is
+ * recorded — the shell reports it, never the gate), the track is
+ * missing, empty, unnamed, or invalid; LP_NOT_LINKED until the
+ * export lands; LP_OK when playback started (state DELAY).
+ * `loop` restarts with the delay on each loop; start_delay_ms is
+ * the start delay (default LP_DIRECTOR_DEFAULT_START_DELAY_MS).
+ * Session: the stub returns LP_NOT_LINKED.
+ */
+LpStatus lp_director_play(const LpCameraState* view, int32_t loop,
+                          int64_t start_delay_ms);
+
+/*
+ * lp_director_stop — ends playback (Escape/stop) and returns the
+ * pre-play view in `out` (or LP_INVALID_ARGUMENT when idle / a
+ * NULL out). Returns LP_NOT_LINKED until the export lands.
+ * Session: the stub returns LP_NOT_LINKED.
+ */
+LpStatus lp_director_stop(LpCameraState* out);
+
+/*
+ * lp_director_end_for_teleport — ends playback for a teleport /
+ * region crossing (D66.1): same as lp_director_stop, the reason is
+ * recorded. Returns LP_NOT_LINKED until the export lands. Session:
+ * the stub returns LP_NOT_LINKED.
+ */
+LpStatus lp_director_end_for_teleport(LpCameraState* out);
+
+/*
+ * lp_director_playback_state — the playback machine's state
+ * (LpDirectorPlaybackState). Session: the stub echoes IDLE (the
+ * viewer default — no playback exists without the base).
+ */
+int32_t lp_director_playback_state(void);
+
+/*
+ * lp_director_track_time — the playhead in track seconds. Session:
+ * the stub echoes 0.0.
+ */
+double lp_director_track_time(void);
+
+/*
+ * lp_director_scrub_to — moves the playhead to time_seconds (GO TO
+ * / hold-playhead / GO TO START). RLVa-gated ("director-scrub"),
+ * clamped to [0, totalDuration]. While idle it publishes the
+ * scrubbed view at once; while playing it continues from there.
+ * Returns LP_OK and fills `out`; LP_INVALID_ARGUMENT on gate
+ * denial / no track / a NULL argument; LP_NOT_LINKED until the
+ * export lands. Session: the stub returns LP_NOT_LINKED.
+ */
+LpStatus lp_director_scrub_to(double time_seconds, const LpCameraState* current,
+                              LpCameraState* out);
+
+/*
+ * lp_director_resume — resumes from a stop-keyframe hold. Returns
+ * LP_OK when resumed, LP_INVALID_ARGUMENT when not holding (or on
+ * gate denial), LP_NOT_LINKED until the export lands. Session: the
+ * stub returns LP_NOT_LINKED.
+ */
+LpStatus lp_director_resume(void);
+
+/*
+ * lp_director_set_live_lock — sets the LIVE lock (survey (3)):
+ * with no keyframe, the lock turns the user's own camera.
+ * RLVa-gated ("director-lock"). NULL clears it. Returns LP_OK on
+ * success, LP_INVALID_ARGUMENT on gate denial / a malformed lock,
+ * LP_NOT_LINKED until the export lands. Session: the stub returns
+ * LP_NOT_LINKED.
+ */
+LpStatus lp_director_set_live_lock(const LpDirectorLockTarget* target);
+
+/*
+ * lp_director_tick — advances the machine one step. The shell calls
+ * this on a timer (~33 ms) and publishes the returned state through
+ * the camera update. `changed` is set to 0 when nothing changes
+ * (idle with no live lock — `out` is then untouched) and 1 when
+ * `out` holds the view to publish (the pre-play view on any end).
+ * The RLVa gate is checked on every tick (D66.8) — a restriction
+ * appearing mid-play ends playback with return to the pre-play
+ * view. Returns LP_OK on success, LP_INVALID_ARGUMENT for a NULL
+ * argument, LP_NOT_LINKED until the export lands. Session: the stub
+ * returns LP_NOT_LINKED.
+ */
+LpStatus lp_director_tick(const LpCameraState* current, LpCameraState* out,
+                          int32_t* changed);
+
+/*
+ * lp_director_frame_index_at — the recorder seam's frame index live
+ * at now_ms at fps, on the playback clock (wall time since play
+ * started; the film keeps real time, a late frame is repeated).
+ * Returns -1 when not playing (or fps <= 0). Session: the stub
+ * returns -1 (the pure clock is lp_director_frame_index).
+ */
+int64_t lp_director_frame_index_at(int64_t now_ms, int32_t fps);
+
+/*
+ * lp_director_resolve_lock — resolves a lock target to its current
+ * GLOBAL position (the session implements this against the scene:
+ * avatar joints via the skeleton rest chain + body yaw, objects via
+ * the scene store). A target that no longer exists resolves to
+ * LP_INVALID_ARGUMENT (the segment plays FREE, never aborts).
+ * Returns LP_OK on success, LP_INVALID_ARGUMENT for a NULL
+ * argument / a malformed lock / a gone target, LP_NOT_LINKED until
+ * the export lands. Session: the stub returns LP_NOT_LINKED.
+ */
+LpStatus lp_director_resolve_lock(const LpDirectorLockTarget* target,
+                                  float out_pos[3]);
+
+
+
 #ifdef __cplusplus
 }
 #endif

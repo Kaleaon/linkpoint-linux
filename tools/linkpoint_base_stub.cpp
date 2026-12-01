@@ -14,12 +14,14 @@
  */
 #include "linkpoint_base.h"
 
+#include <cstdarg>
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 #include <regex>
 #include <string>
@@ -3770,6 +3772,1491 @@ int lp_water_fog_resolve(double density, double fog_mod, int underwater,
     out->ks = lp_water_fog_ks(light_dir_z);
     out->water_height = water_height;
     return 0;
+}
+
+/* ---- U-66 Director — keyframed machinima camera — stub -------------- */
+/* PURE functions (Director.kt / DirectorSampler.kt / DirectorPlayback.kt
+ * (frame clock) / DirectorPersistence.kt / OrbitCamera.kt / Camera.kt):
+ * the stub computes them for real — pure math over their inputs, the
+ * same standing as the lp_water_fog_* / lp_material_* pure functions.
+ * The SESSION functions (set_track, get/set_track_text, play, stop,
+ * end_for_teleport, scrub_to, resume, set_live_lock, tick,
+ * frame_index_at, resolve_lock) return LP_NOT_LINKED — no track, no
+ * machine, no scene exists in the stub — except the pure argument
+ * checks (NULL / malformed lock), which return LP_INVALID_ARGUMENT
+ * even against the stub (the lp_omnifilter_set_rules precedent).
+ * lp_director_playback_state echoes IDLE and lp_director_track_time
+ * echoes 0.0 (the viewer defaults — no playback exists without the
+ * base); the stub never parrots caller values back as stored state. */
+
+/* ---- Director vec/quat helpers (float, mirroring core Vec3/Quat) ---- */
+static void dir_v3_sub(const float a[3], const float b[3], float out[3]) {
+    out[0] = a[0] - b[0]; out[1] = a[1] - b[1]; out[2] = a[2] - b[2];
+}
+static void dir_v3_scale(const float a[3], float s, float out[3]) {
+    out[0] = a[0] * s; out[1] = a[1] * s; out[2] = a[2] * s;
+}
+static float dir_v3_dot(const float a[3], const float b[3]) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+static void dir_v3_cross(const float a[3], const float b[3], float out[3]) {
+    out[0] = a[1] * b[2] - a[2] * b[1];
+    out[1] = a[2] * b[0] - a[0] * b[2];
+    out[2] = a[0] * b[1] - a[1] * b[0];
+}
+static float dir_v3_len(const float a[3]) {
+    return std::sqrt(dir_v3_dot(a, a));
+}
+static void dir_v3_normalize(const float a[3], float out[3]) {
+    float len = dir_v3_len(a);
+    if (len > 1e-12f) { dir_v3_scale(a, 1.0f / len, out); return; }
+    out[0] = 0.0f; out[1] = 0.0f; out[2] = 0.0f;
+}
+static float dir_q_dot(const float a[4], const float b[4]) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+}
+/* Hamilton product (a * b). */
+static void dir_q_mul(const float a[4], const float b[4], float out[4]) {
+    out[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+    out[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+    out[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+    out[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+}
+/* Quaternion rotating vector v: q * (v, 0) * q^-1 (unit q). */
+static void dir_q_rotate(const float q[4], const float v[3], float out[3]) {
+    float u[3] = {q[0], q[1], q[2]};
+    float s = q[3];
+    float uv[3], uuv[3];
+    dir_v3_cross(u, v, uv);
+    dir_v3_cross(u, uv, uuv);
+    for (int i = 0; i < 3; i++)
+        out[i] = v[i] + 2.0f * (s * uv[i] + uuv[i]);
+}
+/* Quaternion for a rotation about `axis` (unit) by `angle` radians. */
+static void dir_q_around_axis(const float axis[3], float angle, float out[4]) {
+    float half = angle * 0.5f;
+    float s = std::sin(half);
+    out[0] = axis[0] * s; out[1] = axis[1] * s; out[2] = axis[2] * s;
+    out[3] = std::cos(half);
+}
+
+/* Shepperd's method, ported from CameraState.lookAt (Camera.kt). */
+static void dir_look_at_quat(const float eye[3], const float target[3],
+                             float out[4]) {
+    float fwd[3];
+    dir_v3_sub(target, eye, fwd);
+    if (dir_v3_len(fwd) < 1e-6f) {
+        out[0] = 0.0f; out[1] = 0.0f; out[2] = 0.0f; out[3] = 1.0f;
+        return;
+    }
+    float f[3];
+    dir_v3_normalize(fwd, f);
+    float up0[3] = {0.0f, 0.0f, 1.0f};
+    if (std::fabs(f[2]) > 0.999f) { up0[0] = 0.0f; up0[1] = 1.0f; up0[2] = 0.0f; }
+    float f_dot_up = dir_v3_dot(f, up0);
+    float z_in[3];
+    for (int i = 0; i < 3; i++) z_in[i] = up0[i] - f[i] * f_dot_up;
+    float z[3], y[3];
+    dir_v3_normalize(z_in, z);
+    dir_v3_cross(z, f, y);
+    /* Rotation matrix with columns [f | y | z]. */
+    float m00 = f[0], m01 = y[0], m02 = z[0];
+    float m10 = f[1], m11 = y[1], m12 = z[1];
+    float m20 = f[2], m21 = y[2], m22 = z[2];
+    float trace = m00 + m11 + m22;
+    if (trace > 0.0f) {
+        float s = std::sqrt(trace + 1.0f) * 2.0f;
+        out[0] = (m21 - m12) / s; out[1] = (m02 - m20) / s;
+        out[2] = (m10 - m01) / s; out[3] = 0.25f * s;
+    } else if (m00 > m11 && m00 > m22) {
+        float s = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
+        out[0] = 0.25f * s; out[1] = (m01 + m10) / s;
+        out[2] = (m02 + m20) / s; out[3] = (m21 - m12) / s;
+    } else if (m11 > m22) {
+        float s = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
+        out[0] = (m01 + m10) / s; out[1] = 0.25f * s;
+        out[2] = (m12 + m21) / s; out[3] = (m02 - m20) / s;
+    } else {
+        float s = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
+        out[0] = (m02 + m20) / s; out[1] = (m12 + m21) / s;
+        out[2] = 0.25f * s; out[3] = (m10 - m01) / s;
+    }
+}
+
+/* ---- Director sampler (DirectorSampler.kt) ---- */
+
+int lp_director_catmull_rom(const float p0[3], const float p1[3],
+                            const float p2[3], const float p3[3],
+                            float u, float out[3]) {
+    if (p0 == nullptr || p1 == nullptr || p2 == nullptr || p3 == nullptr ||
+        out == nullptr) return 1;
+    float u2 = u * u;
+    float u3 = u2 * u;
+    for (int i = 0; i < 3; i++) {
+        out[i] = 0.5f * ((2.0f * p1[i]) + (-p0[i] + p2[i]) * u +
+                         (2.0f * p0[i] - 5.0f * p1[i] + 4.0f * p2[i] - p3[i]) * u2 +
+                         (-p0[i] + 3.0f * p1[i] - 3.0f * p2[i] + p3[i]) * u3);
+    }
+    return 0;
+}
+
+int lp_director_nlerp(const float a[4], const float b[4], float t,
+                      float out[4]) {
+    if (a == nullptr || b == nullptr || out == nullptr) return 1;
+    float bb[4];
+    if (dir_q_dot(a, b) < 0.0f) {
+        bb[0] = -b[0]; bb[1] = -b[1]; bb[2] = -b[2]; bb[3] = -b[3];
+    } else {
+        bb[0] = b[0]; bb[1] = b[1]; bb[2] = b[2]; bb[3] = b[3];
+    }
+    float x = a[0] + (bb[0] - a[0]) * t;
+    float y = a[1] + (bb[1] - a[1]) * t;
+    float z = a[2] + (bb[2] - a[2]) * t;
+    float w = a[3] + (bb[3] - a[3]) * t;
+    float len = std::sqrt(x * x + y * y + z * z + w * w);
+    if (len > 1e-6f) {
+        out[0] = x / len; out[1] = y / len; out[2] = z / len; out[3] = w / len;
+    } else {
+        out[0] = a[0]; out[1] = a[1]; out[2] = a[2]; out[3] = a[3];
+    }
+    return 0;
+}
+
+static float dir_smoothstep(double u) {
+    double c = u < 0.0 ? 0.0 : (u > 1.0 ? 1.0 : u);
+    return static_cast<float>(c * c * (3.0 - 2.0 * c));
+}
+
+static void dir_lerp_vec(const float a[3], const float b[3], float t,
+                         float out[3]) {
+    for (int i = 0; i < 3; i++) out[i] = a[i] + (b[i] - a[i]) * t;
+}
+
+/* Segment length, 16-step polyline (DirectorSampler.segmentLength). */
+static double dir_segment_length_impl(const LpDirectorTrack* track, int index) {
+    if (track == nullptr || track->keyframes == nullptr) return 0.0;
+    int n = track->keyframe_count;
+    if (index < 0 || index >= n - 1) return 0.0;
+    const LpDirectorKeyframe& k0 = track->keyframes[index];
+    const LpDirectorKeyframe& k1 = track->keyframes[index + 1];
+    double length = 0.0;
+    float prev[3] = {k0.position[0], k0.position[1], k0.position[2]};
+    for (int s = 1; s <= 16; s++) {
+        float u = static_cast<float>(s) / 16.0f;
+        float p[3];
+        if (track->curve == LP_DIRECTOR_STRAIGHT) {
+            dir_lerp_vec(k0.position, k1.position, u, p);
+        } else {
+            const float* p0 = (index - 1 >= 0)
+                ? track->keyframes[index - 1].position : k0.position;
+            const float* p3 = (index + 2 < n)
+                ? track->keyframes[index + 2].position : k1.position;
+            lp_director_catmull_rom(p0, k0.position, k1.position, p3, u, p);
+        }
+        float d[3];
+        dir_v3_sub(p, prev, d);
+        length += static_cast<double>(dir_v3_len(d));
+        prev[0] = p[0]; prev[1] = p[1]; prev[2] = p[2];
+    }
+    return length;
+}
+
+double lp_director_segment_length(const LpDirectorTrack* track, int32_t index) {
+    return dir_segment_length_impl(track, static_cast<int>(index));
+}
+
+double lp_director_total_duration(const LpDirectorTrack* track) {
+    if (track == nullptr || track->keyframes == nullptr) return 0.0;
+    double total = 0.0;
+    for (int i = 0; i + 1 < track->keyframe_count; i++)
+        total += track->keyframes[i].duration_seconds;
+    return total;
+}
+
+int32_t lp_director_segment_count(const LpDirectorTrack* track) {
+    if (track == nullptr) return 0;
+    int n = track->keyframe_count;
+    return n > 1 ? n - 1 : 0;
+}
+
+double lp_director_mean_speed(const LpDirectorTrack* track, int32_t index) {
+    if (track == nullptr) return 0.0;
+    int n = track->keyframe_count;
+    if (index < 0 || index >= n - 1) return 0.0;
+    double d = track->keyframes[index].duration_seconds;
+    if (d <= 0.0) return 0.0;
+    return dir_segment_length_impl(track, static_cast<int>(index)) / d;
+}
+
+int lp_director_is_stop_segment(const LpDirectorTrack* track, int32_t index) {
+    if (track == nullptr || track->keyframes == nullptr) return 0;
+    if (index < 0 || index >= track->keyframe_count) return 0;
+    return track->keyframes[index].stop ? 1 : 0;
+}
+
+/* Builds the frame for a sampled keyframe view (DirectorSampler.frameAt). */
+static void dir_frame_at(const LpDirectorTrack* track,
+                         const LpDirectorKeyframe* kf, const float rotation[4],
+                         float fov, LpDirectorLockResolver resolver,
+                         void* resolver_ctx, LpDirectorFrame* out) {
+    const LpDirectorLockTarget* lock = kf->has_lock ? &kf->lock : nullptr;
+    float lock_pos[3];
+    int lock_resolved = 0;
+    if (lock != nullptr && resolver != nullptr)
+        lock_resolved = (resolver(lock, resolver_ctx, lock_pos) == 0);
+    float fwd[3];
+    static const float kForwardX[3] = {1.0f, 0.0f, 0.0f};
+    dir_q_rotate(rotation, kForwardX, fwd);
+    float focus[3];
+    float focus_distance = 0.0f;
+    int has_focus_distance = 0;
+    if (lock != nullptr && lock_resolved) {
+        focus[0] = lock_pos[0]; focus[1] = lock_pos[1]; focus[2] = lock_pos[2];
+        float d[3];
+        dir_v3_sub(lock_pos, kf->position, d);
+        focus_distance = dir_v3_len(d);
+        has_focus_distance = 1;
+    } else {
+        float d = track->lens.has_focus_distance
+            ? track->lens.focus_distance
+            : LP_DIRECTOR_DEFAULT_FOCUS_DISTANCE_METRES;
+        for (int i = 0; i < 3; i++) focus[i] = kf->position[i] + fwd[i] * d;
+        if (track->lens.has_focus_distance) {
+            focus_distance = track->lens.focus_distance;
+            has_focus_distance = 1;
+        }
+    }
+    for (int i = 0; i < 3; i++) {
+        out->position[i] = kf->position[i];
+        out->rotation[i] = rotation[i];
+        out->focus[i] = focus[i];
+        out->camera_state.position[i] = kf->position[i];
+        out->camera_state.rotation[i] = rotation[i];
+        out->camera_state.focus[i] = focus[i];
+    }
+    out->rotation[3] = rotation[3];
+    out->camera_state.rotation[3] = rotation[3];
+    out->fov_radians = fov;
+    out->camera_state.fov_radians = fov;
+    out->camera_state.mode = LP_CAMERA_FLYCAM;
+    out->has_focus_distance = has_focus_distance;
+    out->focus_distance = focus_distance;
+    out->has_lock = (lock != nullptr && lock_resolved) ? 1 : 0;
+    if (out->has_lock) out->lock = *lock;
+}
+
+int lp_director_sample_at(const LpDirectorTrack* track, double time_seconds,
+                          LpDirectorLockResolver resolver, void* resolver_ctx,
+                          LpDirectorFrame* out) {
+    if (track == nullptr || out == nullptr) return 1;
+    if (track->keyframes == nullptr || track->keyframe_count <= 0) return 1;
+    const LpDirectorKeyframe* kfs = track->keyframes;
+    int n = track->keyframe_count;
+    if (n == 1) {
+        dir_frame_at(track, &kfs[0], kfs[0].rotation, kfs[0].fov_radians,
+                     resolver, resolver_ctx, out);
+        return 0;
+    }
+    double total = lp_director_total_duration(track);
+    double t = time_seconds < 0.0 ? 0.0 : (time_seconds > total ? total : time_seconds);
+    int seg = 0;
+    while (seg < n - 2 && t >= kfs[seg + 1].time_seconds) seg++;
+    const LpDirectorKeyframe& k0 = kfs[seg];
+    const LpDirectorKeyframe& k1 = kfs[seg + 1];
+    double span = k1.time_seconds - k0.time_seconds;
+    double u = span > 0.0 ? (t - k0.time_seconds) / span : 0.0;
+    if (track->smooth_start_end && (seg == 0 || seg == n - 2))
+        u = static_cast<double>(dir_smoothstep(u));
+    float position[3];
+    if (track->curve == LP_DIRECTOR_STRAIGHT) {
+        dir_lerp_vec(k0.position, k1.position, static_cast<float>(u), position);
+    } else {
+        const float* p0 = (seg - 1 >= 0) ? kfs[seg - 1].position : k0.position;
+        const float* p3 = (seg + 2 < n) ? kfs[seg + 2].position : k1.position;
+        lp_director_catmull_rom(p0, k0.position, k1.position, p3,
+                                static_cast<float>(u), position);
+    }
+    float rotation[4];
+    lp_director_nlerp(k0.rotation, k1.rotation, static_cast<float>(u), rotation);
+    float fov = k0.fov_radians +
+        (k1.fov_radians - k0.fov_radians) * static_cast<float>(u);
+    LpDirectorKeyframe sampled;
+    sampled = k0;
+    sampled.time_seconds = t;
+    sampled.position[0] = position[0]; sampled.position[1] = position[1];
+    sampled.position[2] = position[2];
+    for (int i = 0; i < 4; i++) sampled.rotation[i] = rotation[i];
+    sampled.fov_radians = fov;
+    sampled.duration_seconds = 0.0;
+    sampled.lock = k0.lock;
+    sampled.has_lock = k0.has_lock;
+    dir_frame_at(track, &sampled, rotation, fov, resolver, resolver_ctx, out);
+    return 0;
+}
+
+/* ---- Director validation (DirectorTrack.validate) ---- */
+static int dir_name_blank(const char* name) {
+    if (name == nullptr) return 1;
+    for (const char* p = name; *p != '\0'; p++) {
+        if (*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') return 0;
+    }
+    return 1;
+}
+
+static int dir_lock_well_formed_impl(const LpDirectorLockTarget* lock) {
+    if (lock == nullptr) return 0;
+    if (lock->kind == LP_DIRECTOR_LOCK_AVATAR) return lock->joint >= 0 ? 1 : 0;
+    if (lock->kind == LP_DIRECTOR_LOCK_OBJECT) return lock->joint < 0 ? 1 : 0;
+    return 0;
+}
+
+static int dir_validate_impl(const LpDirectorTrack* track, char* err_out,
+                             size_t err_len) {
+    if (track == nullptr) return -1;
+    int errors = 0;
+    char first_err[512];
+    first_err[0] = '\0';
+    /* Check order mirrors DirectorTrack.validate. */
+    if (dir_name_blank(track->name)) {
+        errors++;
+        if (first_err[0] == '\0')
+            std::snprintf(first_err, sizeof(first_err), "track name is blank");
+    }
+    if (track->keyframes == nullptr || track->keyframe_count == 0) {
+        if (err_out != nullptr && err_len > 0) {
+            std::strncpy(err_out, first_err, err_len - 1);
+            err_out[err_len - 1] = '\0';
+        }
+        return errors;
+    }
+    const LpDirectorKeyframe* kfs = track->keyframes;
+    int n = track->keyframe_count;
+    if (kfs[0].time_seconds != 0.0) {
+        errors++;
+        if (first_err[0] == '\0')
+            std::snprintf(first_err, sizeof(first_err),
+                          "first keyframe must be at 0");
+    }
+    for (int i = 0; i < n; i++) {
+        const LpDirectorKeyframe& kf = kfs[i];
+        if (i > 0 && kf.time_seconds <= kfs[i - 1].time_seconds) {
+            errors++;
+            if (first_err[0] == '\0')
+                std::snprintf(first_err, sizeof(first_err),
+                              "keyframe %d time %g is not after %g", i,
+                              kf.time_seconds, kfs[i - 1].time_seconds);
+        }
+        if (i < n - 1 && kf.duration_seconds <= 0.0) {
+            errors++;
+            if (first_err[0] == '\0')
+                std::snprintf(first_err, sizeof(first_err),
+                              "keyframe %d duration %g must be > 0", i,
+                              kf.duration_seconds);
+        }
+        if (i < n - 1) {
+            double gap = kfs[i + 1].time_seconds - kf.time_seconds;
+            if (std::fabs(kf.duration_seconds - gap) > 1e-6) {
+                errors++;
+                if (first_err[0] == '\0')
+                    std::snprintf(first_err, sizeof(first_err),
+                                  "keyframe %d duration %g does not match the time to the next keyframe %g",
+                                  i, kf.duration_seconds, gap);
+            }
+        }
+        if (kf.fov_radians < LP_DIRECTOR_MIN_FOV_RADIANS ||
+            kf.fov_radians > LP_DIRECTOR_MAX_FOV_RADIANS) {
+            errors++;
+            if (first_err[0] == '\0')
+                std::snprintf(first_err, sizeof(first_err),
+                              "keyframe %d fov %g outside 30..120 degrees", i,
+                              static_cast<double>(kf.fov_radians));
+        }
+        int pos_finite = 1;
+        for (int c = 0; c < 3; c++)
+            if (!std::isfinite(kf.position[c])) pos_finite = 0;
+        if (!pos_finite) {
+            errors++;
+            if (first_err[0] == '\0')
+                std::snprintf(first_err, sizeof(first_err),
+                              "keyframe %d position is not finite", i);
+        }
+        int rot_finite = 1;
+        for (int c = 0; c < 4; c++)
+            if (!std::isfinite(kf.rotation[c])) rot_finite = 0;
+        if (!rot_finite) {
+            errors++;
+            if (first_err[0] == '\0')
+                std::snprintf(first_err, sizeof(first_err),
+                              "keyframe %d rotation is not finite", i);
+        }
+        float len2 = kf.rotation[0] * kf.rotation[0] +
+                     kf.rotation[1] * kf.rotation[1] +
+                     kf.rotation[2] * kf.rotation[2] +
+                     kf.rotation[3] * kf.rotation[3];
+        if (len2 < 0.999f || len2 > 1.001f) {
+            errors++;
+            if (first_err[0] == '\0')
+                std::snprintf(first_err, sizeof(first_err),
+                              "keyframe %d rotation is not a unit quaternion", i);
+        }
+        if (kf.has_lock && !dir_lock_well_formed_impl(&kf.lock)) {
+            errors++;
+            if (first_err[0] == '\0')
+                std::snprintf(first_err, sizeof(first_err),
+                              "keyframe %d lock is malformed", i);
+        }
+    }
+    if (err_out != nullptr && err_len > 0) {
+        std::strncpy(err_out, first_err, err_len - 1);
+        err_out[err_len - 1] = '\0';
+    }
+    return errors;
+}
+
+int lp_director_validate(const LpDirectorTrack* track, char* err_out,
+                         size_t err_len) {
+    return dir_validate_impl(track, err_out, err_len);
+}
+
+/* ---- Director pace model (DirectorTrack with* / add / without) ---- */
+/* Scratch copies of times/durations; the pace functions write their
+ * results into the caller's out arrays from these vectors. */
+static void dir_read_times_durations(const LpDirectorTrack* track,
+                                     std::vector<double>& times,
+                                     std::vector<double>& durations) {
+    int n = track->keyframe_count;
+    times.assign(n, 0.0);
+    durations.assign(n, 0.0);
+    for (int i = 0; i < n; i++) {
+        times[i] = track->keyframes[i].time_seconds;
+        durations[i] = track->keyframes[i].duration_seconds;
+    }
+}
+static void dir_times_from_durations(std::vector<double>& times,
+                                     const std::vector<double>& durations) {
+    double t = 0.0;
+    for (size_t i = 0; i < times.size(); i++) {
+        times[i] = t;
+        if (i + 1 < times.size()) t += durations[i];
+    }
+}
+static void dir_durations_from_times(const std::vector<double>& times,
+                                     std::vector<double>& durations) {
+    for (size_t i = 0; i + 1 < times.size(); i++)
+        durations[i] = times[i + 1] - times[i];
+}
+static int dir_write_pace(double* out_times, double* out_durations,
+                          const std::vector<double>& times,
+                          const std::vector<double>& durations, int32_t count) {
+    if (out_times == nullptr || out_durations == nullptr) return 1;
+    for (int32_t i = 0; i < count; i++) {
+        out_times[i] = times[static_cast<size_t>(i)];
+        out_durations[i] = durations[static_cast<size_t>(i)];
+    }
+    return 0;
+}
+
+int lp_director_pace_total_duration(const LpDirectorTrack* in,
+                                    double total_seconds,
+                                    double* out_times, double* out_durations,
+                                    int32_t count) {
+    if (in == nullptr || out_times == nullptr || out_durations == nullptr ||
+        count != in->keyframe_count) return 1;
+    std::vector<double> times, durations;
+    dir_read_times_durations(in, times, durations);
+    double total = lp_director_total_duration(in);
+    if (total_seconds > 0.0 && total > 0.0) {
+        double factor = total_seconds / total;
+        for (size_t i = 0; i + 1 < durations.size(); i++)
+            durations[i] *= factor;
+        dir_times_from_durations(times, durations);
+    }
+    return dir_write_pace(out_times, out_durations, times, durations, count);
+}
+
+int lp_director_pace_even_speed(const LpDirectorTrack* in,
+                                double* out_times, double* out_durations,
+                                int32_t count) {
+    if (in == nullptr || out_times == nullptr || out_durations == nullptr ||
+        count != in->keyframe_count) return 1;
+    std::vector<double> times, durations;
+    dir_read_times_durations(in, times, durations);
+    int segs = lp_director_segment_count(in);
+    double total = lp_director_total_duration(in);
+    if (segs > 0 && total > 0.0) {
+        double length = 0.0;
+        for (int i = 0; i < segs; i++)
+            length += dir_segment_length_impl(in, i);
+        if (length > 0.0) {
+            double speed = length / total;
+            for (int i = 0; i < segs; i++) {
+                double seg_len = dir_segment_length_impl(in, i);
+                if (seg_len > 0.0) durations[static_cast<size_t>(i)] = seg_len / speed;
+            }
+            dir_times_from_durations(times, durations);
+        }
+    }
+    return dir_write_pace(out_times, out_durations, times, durations, count);
+}
+
+int lp_director_pace_move_keyframe(const LpDirectorTrack* in, int32_t index,
+                                   double seconds, double* out_times,
+                                   double* out_durations, int32_t count) {
+    if (in == nullptr || out_times == nullptr || out_durations == nullptr ||
+        count != in->keyframe_count) return 1;
+    std::vector<double> times, durations;
+    dir_read_times_durations(in, times, durations);
+    int n = in->keyframe_count;
+    if (index > 0 && index < n) {
+        double prev = times[static_cast<size_t>(index - 1)];
+        double next = (index + 1 < n) ? times[static_cast<size_t>(index + 1)]
+                                      : std::numeric_limits<double>::max();
+        double clamped = seconds;
+        if (clamped < prev + 1e-6) clamped = prev + 1e-6;
+        if (clamped > next - 1e-6) clamped = next - 1e-6;
+        double old = times[static_cast<size_t>(index)];
+        if (clamped != old) {
+            durations[static_cast<size_t>(index - 1)] = clamped - prev;
+            if (index + 1 < n)
+                durations[static_cast<size_t>(index)] = next - clamped;
+            times[static_cast<size_t>(index)] = clamped;
+        }
+    }
+    return dir_write_pace(out_times, out_durations, times, durations, count);
+}
+
+int lp_director_pace_segment_duration(const LpDirectorTrack* in, int32_t index,
+                                      double seconds, double* out_times,
+                                      double* out_durations, int32_t count) {
+    if (in == nullptr || out_times == nullptr || out_durations == nullptr ||
+        count != in->keyframe_count) return 1;
+    std::vector<double> times, durations;
+    dir_read_times_durations(in, times, durations);
+    int segs = lp_director_segment_count(in);
+    if (index >= 0 && index < segs && seconds > 0.0) {
+        double delta = seconds - durations[static_cast<size_t>(index)];
+        durations[static_cast<size_t>(index)] = seconds;
+        for (size_t i = static_cast<size_t>(index) + 1; i < times.size(); i++)
+            times[i] += delta;
+    }
+    return dir_write_pace(out_times, out_durations, times, durations, count);
+}
+
+int lp_director_pace_add_keyframe(const LpDirectorTrack* in, double at_seconds,
+                                  double* out_times, double* out_durations,
+                                  int32_t out_count) {
+    if (in == nullptr || out_times == nullptr || out_durations == nullptr ||
+        out_count != in->keyframe_count + 1) return 1;
+    if (at_seconds < 0.0) return 1;
+    int n = in->keyframe_count;
+    if (n == 0 && at_seconds != 0.0) return 1;
+    std::vector<double> times, durations;
+    dir_read_times_durations(in, times, durations);
+    for (int i = 0; i < n; i++) {
+        if (std::fabs(times[static_cast<size_t>(i)] - at_seconds) < 1e-9) return 1;
+    }
+    /* Insert sorted; durations re-derived from times (D66.23). */
+    std::vector<double> nt, nd;
+    size_t pos = 0;
+    while (pos < times.size() && times[pos] < at_seconds) pos++;
+    for (size_t i = 0; i < pos; i++) { nt.push_back(times[i]); nd.push_back(durations[i]); }
+    nt.push_back(at_seconds);
+    nd.push_back(0.0); /* placeholder: re-derived below, or the caller's
+                        * value when this keyframe lands last (the last
+                        * duration is ignored by the model) */
+    for (size_t i = pos; i < times.size(); i++) { nt.push_back(times[i]); nd.push_back(durations[i]); }
+    dir_durations_from_times(nt, nd);
+    /* dir_durations_from_times leaves the last duration as the
+     * placeholder 0.0 when the new keyframe lands last — the model
+     * ignores it; the caller assigns the real duration. */
+    return dir_write_pace(out_times, out_durations, nt, nd, out_count);
+}
+
+int lp_director_pace_delete_keyframe(const LpDirectorTrack* in, int32_t index,
+                                     double* out_times, double* out_durations,
+                                     int32_t out_count) {
+    if (in == nullptr || out_times == nullptr || out_durations == nullptr ||
+        out_count != in->keyframe_count - 1) return 1;
+    int n = in->keyframe_count;
+    if (index < 0 || index >= n) return 1;
+    std::vector<double> times, durations;
+    dir_read_times_durations(in, times, durations);
+    bool deleting_first = (index == 0);
+    /* Core: deleting the first moves time 0 to the NEXT keyframe, so
+     * the shift is the new first keyframe's time, not the deleted
+     * one's (which is 0). */
+    double delta = deleting_first && n > 1 ? times[1] : 0.0;
+    std::vector<double> nt, nd;
+    for (int i = 0; i < n; i++) {
+        if (i == index) continue;
+        nt.push_back(times[static_cast<size_t>(i)] - delta);
+        nd.push_back(durations[static_cast<size_t>(i)]);
+    }
+    dir_durations_from_times(nt, nd);
+    return dir_write_pace(out_times, out_durations, nt, nd, out_count);
+}
+
+/* ---- Director lock helpers ---- */
+
+int lp_director_lock_well_formed(const LpDirectorLockTarget* lock) {
+    return dir_lock_well_formed_impl(lock);
+}
+
+/* Chain sums of AvatarSkeleton parent-relative `pos` (D-DIR-L5). */
+static const float kDirectorJointOffsets[6][3] = {
+    {-0.025f, 0.0f, 1.683f},   /* HEAD: mHead+mNeck+mChest+mSpine4+
+                                * mSpine3+mTorso+mSpine2+mSpine1+mPelvis */
+    {-0.025f, 0.0f, 1.607f},   /* NECK */
+    {-0.015f, 0.0f, 1.356f},   /* CHEST */
+    {0.0f, 0.0f, 1.067f},      /* PELVIS */
+    {-0.036f, 0.617f, 1.521f}, /* HAND_LEFT */
+    {-0.036f, -0.617f, 1.521f} /* HAND_RIGHT */
+};
+
+int lp_director_lock_joint_offset(int32_t joint, float out_offset[3]) {
+    if (out_offset == nullptr) return 1;
+    if (joint < 0 || joint > 5) return 1;
+    out_offset[0] = kDirectorJointOffsets[joint][0];
+    out_offset[1] = kDirectorJointOffsets[joint][1];
+    out_offset[2] = kDirectorJointOffsets[joint][2];
+    return 0;
+}
+
+static const char* kDirectorJointBones[6] = {
+    "mHead", "mNeck", "mChest", "mPelvis", "mWristLeft", "mWristRight"
+};
+static const char* kDirectorJointLabels[6] = {
+    "head", "neck", "chest", "pelvis", "hand_left", "hand_right"
+};
+
+int lp_director_joint_bone_name(int32_t joint, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    if (joint < 0 || joint > 5) return 1;
+    const char* name = kDirectorJointBones[joint];
+    if (std::strlen(name) + 1 > out_len) return 1;
+    std::strcpy(out, name);
+    return 0;
+}
+
+double lp_director_lock_smoothing_factor(double dt_seconds, int32_t dancing) {
+    if (dancing) return 1.0;
+    double dt = dt_seconds < 0.0 ? 0.0 : dt_seconds;
+    return 1.0 - std::exp(-dt / LP_DIRECTOR_LOCK_SMOOTHING_SECONDS);
+}
+
+/* ---- Director format helpers ---- */
+static const double kDirectorAspects[7] = {
+    16.0 / 9.0, 1.85, 2.0, 2.39, 4.0 / 3.0, 1.0, 9.0 / 16.0
+};
+static const char* kDirectorFormatLabels[7] = {
+    "16:9", "1.85:1", "2:1", "2.39:1", "4:3", "1:1", "9:16"
+};
+
+double lp_director_format_aspect(int32_t format) {
+    if (format < 0 || format > 6) return -1.0;
+    return kDirectorAspects[format];
+}
+
+int lp_director_format_label(int32_t format, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    if (format < 0 || format > 6) return 1;
+    const char* label = kDirectorFormatLabels[format];
+    if (std::strlen(label) + 1 > out_len) return 1;
+    std::strcpy(out, label);
+    return 0;
+}
+
+/* ---- Director frame clock (DirectorFrameClock) ---- */
+
+int64_t lp_director_frame_index(int64_t elapsed_ms, int32_t fps) {
+    if (fps <= 0) return -1;
+    return elapsed_ms * static_cast<int64_t>(fps) / 1000;
+}
+
+int64_t lp_director_frame_presentation_ms(int64_t frame_index, int32_t fps) {
+    if (fps <= 0) return -1;
+    return frame_index * 1000 / static_cast<int64_t>(fps);
+}
+
+/* ---- Roll-aware lookAt (Camera.kt, F368.4) ---- */
+
+int lp_camera_look_at(const float eye[3], const float target[3],
+                      float out_quat[4]) {
+    if (eye == nullptr || target == nullptr || out_quat == nullptr) return 1;
+    dir_look_at_quat(eye, target, out_quat);
+    return 0;
+}
+
+int lp_camera_look_at_roll(const float eye[3], const float target[3],
+                           float roll_radians, float out_quat[4]) {
+    if (eye == nullptr || target == nullptr || out_quat == nullptr) return 1;
+    float base[4];
+    dir_look_at_quat(eye, target, base);
+    if (roll_radians == 0.0f) {
+        for (int i = 0; i < 4; i++) out_quat[i] = base[i];
+        return 0;
+    }
+    static const float kForwardX[3] = {1.0f, 0.0f, 0.0f};
+    float forward[3];
+    dir_q_rotate(base, kForwardX, forward);
+    float roll_q[4];
+    dir_q_around_axis(forward, roll_radians, roll_q);
+    dir_q_mul(roll_q, base, out_quat);
+    return 0;
+}
+
+float lp_camera_roll_of(const float quat[4]) {
+    if (quat == nullptr) return 0.0f;
+    static const float kForwardX[3] = {1.0f, 0.0f, 0.0f};
+    static const float kUpZ[3] = {0.0f, 0.0f, 1.0f};
+    float forward[3], up[3];
+    dir_q_rotate(quat, kForwardX, forward);
+    dir_v3_normalize(forward, forward);
+    dir_q_rotate(quat, kUpZ, up);
+    float world_up[3] = {0.0f, 0.0f, 1.0f};
+    if (std::fabs(forward[2]) > 0.999f) {
+        world_up[0] = 0.0f; world_up[1] = 1.0f; world_up[2] = 0.0f;
+    }
+    float fd = dir_v3_dot(forward, world_up);
+    float ref_in[3], meas_in[3];
+    for (int i = 0; i < 3; i++) {
+        ref_in[i] = world_up[i] - forward[i] * fd;
+        meas_in[i] = up[i] - forward[i] * dir_v3_dot(forward, up);
+    }
+    float ref[3], measured[3];
+    dir_v3_normalize(ref_in, ref);
+    dir_v3_normalize(meas_in, measured);
+    float cross[3];
+    dir_v3_cross(ref, measured, cross);
+    return std::atan2(dir_v3_dot(cross, forward), dir_v3_dot(ref, measured));
+}
+
+int lp_camera_with_roll(const float quat[4], float roll_radians,
+                        float out_quat[4]) {
+    if (quat == nullptr || out_quat == nullptr) return 1;
+    if (roll_radians == 0.0f) {
+        for (int i = 0; i < 4; i++) out_quat[i] = quat[i];
+        return 0;
+    }
+    static const float kForwardX[3] = {1.0f, 0.0f, 0.0f};
+    float forward[3];
+    dir_q_rotate(quat, kForwardX, forward);
+    float roll_q[4];
+    dir_q_around_axis(forward, roll_radians, roll_q);
+    dir_q_mul(roll_q, quat, out_quat);
+    return 0;
+}
+
+int lp_camera_forward(const float quat[4], float out_vec[3]) {
+    if (quat == nullptr || out_vec == nullptr) return 1;
+    static const float kForwardX[3] = {1.0f, 0.0f, 0.0f};
+    dir_q_rotate(quat, kForwardX, out_vec);
+    return 0;
+}
+
+/* ---- Orbit controller (OrbitCamera.kt) ---- */
+
+int lp_orbit_from_camera(const LpCameraState* state, LpOrbitState* out) {
+    if (state == nullptr || out == nullptr) return 1;
+    float offset[3];
+    dir_v3_sub(state->position, state->focus, offset);
+    float distance = dir_v3_len(offset);
+    float elevation = 0.0f;
+    if (distance > 1e-6f) {
+        float s = offset[2] / distance;
+        if (s > 1.0f) s = 1.0f;
+        if (s < -1.0f) s = -1.0f;
+        elevation = std::asin(s);
+    }
+    float azimuth = std::atan2(offset[1], offset[0]);
+    for (int i = 0; i < 3; i++) out->focus[i] = state->focus[i];
+    out->azimuth_radians = azimuth;
+    out->elevation_radians = elevation;
+    out->distance_meters = distance < 0.1f ? 0.1f : distance;
+    return 0;
+}
+
+int lp_orbit_camera_state(const LpOrbitState* state, float fov_radians,
+                          LpCameraState* out) {
+    if (state == nullptr || out == nullptr) return 1;
+    float ce = std::cos(state->elevation_radians);
+    float ca = std::cos(state->azimuth_radians);
+    float sa = std::sin(state->azimuth_radians);
+    float se = std::sin(state->elevation_radians);
+    float d = state->distance_meters;
+    float position[3] = {
+        state->focus[0] + ce * ca * d,
+        state->focus[1] + ce * sa * d,
+        state->focus[2] + se * d,
+    };
+    float rotation[4];
+    dir_look_at_quat(position, state->focus, rotation);
+    for (int i = 0; i < 3; i++) {
+        out->position[i] = position[i];
+        out->rotation[i] = rotation[i];
+        out->focus[i] = state->focus[i];
+    }
+    out->rotation[3] = rotation[3];
+    out->fov_radians = fov_radians;
+    out->mode = LP_CAMERA_ORBIT;
+    return 0;
+}
+
+int lp_orbit_orbit(LpOrbitState* state, float d_azimuth_radians,
+                   float d_elevation_radians) {
+    if (state == nullptr) return 1;
+    const float max_el = 89.0f * 3.141592653589793f / 180.0f;
+    state->azimuth_radians += d_azimuth_radians;
+    float el = state->elevation_radians + d_elevation_radians;
+    if (el > max_el) el = max_el;
+    if (el < -max_el) el = -max_el;
+    state->elevation_radians = el;
+    return 0;
+}
+
+int lp_orbit_dolly(LpOrbitState* state, float d_distance_meters) {
+    if (state == nullptr) return 1;
+    float d = state->distance_meters + d_distance_meters;
+    state->distance_meters = d < 0.1f ? 0.1f : d;
+    return 0;
+}
+
+int lp_orbit_pan(LpOrbitState* state, float d_right, float d_up) {
+    if (state == nullptr) return 1;
+    LpCameraState cam;
+    lp_orbit_camera_state(state, LP_DIRECTOR_DEFAULT_FOV_RADIANS, &cam);
+    static const float kNegY[3] = {0.0f, -1.0f, 0.0f};
+    static const float kUpZ[3] = {0.0f, 0.0f, 1.0f};
+    float right[3], up[3];
+    dir_q_rotate(cam.rotation, kNegY, right);
+    dir_q_rotate(cam.rotation, kUpZ, up);
+    for (int i = 0; i < 3; i++)
+        state->focus[i] += right[i] * d_right + up[i] * d_up;
+    return 0;
+}
+
+/* ---- Director persistence (DirectorPersistence.kt) ----
+ * The writer emits the JSON form of the LLSD map; the parser is a
+ * small structural scanner over that shape (depth-aware key search,
+ * string/number/bool values). It is NOT a general JSON parser: it
+ * assumes track names do not embed `"key":` sequences. The real
+ * base parses LLSD properly; this stub parser exists so the harness
+ * can check the format's goldens numerically. */
+
+struct DirTextBuf {
+    char* out;
+    size_t len;
+    size_t pos;
+    int overflow;
+};
+
+static void dir_tb_printf(DirTextBuf& b, const char* fmt, ...) {
+    if (b.overflow || b.len == 0) return;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = std::vsnprintf(b.out + b.pos, b.len - b.pos, fmt, ap);
+    va_end(ap);
+    if (n < 0 || static_cast<size_t>(n) >= b.len - b.pos) { b.overflow = 1; return; }
+    b.pos += static_cast<size_t>(n);
+}
+
+static void dir_tb_json_string(DirTextBuf& b, const char* s) {
+    dir_tb_printf(b, "\"");
+    if (s != nullptr) {
+        for (const char* p = s; *p != '\0'; p++) {
+            if (*p == '"') dir_tb_printf(b, "\\\"");
+            else if (*p == '\\') dir_tb_printf(b, "\\\\");
+            else if (*p == '\n') dir_tb_printf(b, "\\n");
+            else if (*p == '\t') dir_tb_printf(b, "\\t");
+            else if (*p == '\r') dir_tb_printf(b, "\\r");
+            else dir_tb_printf(b, "%c", *p);
+        }
+    }
+    dir_tb_printf(b, "\"");
+}
+
+static const char* dir_curve_name(int32_t curve) {
+    return curve == LP_DIRECTOR_STRAIGHT ? "straight" : "catmull_rom";
+}
+static const char* dir_focus_mode_name(int32_t mode) {
+    return mode == LP_DIRECTOR_FOCUS_DISTANCE ? "distance" : "lock_target";
+}
+static const char* dir_isolation_mode_name(int32_t mode) {
+    if (mode == LP_DIRECTOR_ISOLATION_SELF_ONLY) return "self_only";
+    if (mode == LP_DIRECTOR_ISOLATION_CHOSEN) return "chosen";
+    return "everything";
+}
+static const char* dir_background_name(int32_t bg) {
+    return bg == LP_DIRECTOR_BACKGROUND_FLAT ? "flat" : "live";
+}
+
+int lp_director_track_to_text(const LpDirectorTrack* track, char* out,
+                              size_t out_len) {
+    if (track == nullptr || out == nullptr || out_len == 0) return 1;
+    DirTextBuf b{out, out_len, 0, 0};
+    dir_tb_printf(b, "{ \"format\": \"linkpoint-director\", \"version\": 1, ");
+    dir_tb_printf(b, "\"name\": ");
+    dir_tb_json_string(b, track->name);
+    dir_tb_printf(b, ", \"curve\": \"%s\", ", dir_curve_name(track->curve));
+    dir_tb_printf(b, "\"even_speed\": %s, ", track->even_speed ? "true" : "false");
+    dir_tb_printf(b, "\"smooth_start_end\": %s, ",
+                  track->smooth_start_end ? "true" : "false");
+    dir_tb_printf(b, "\"picture_format\": \"%s\", ",
+                  kDirectorFormatLabels[track->format >= 0 && track->format <= 6
+                                        ? track->format : 0]);
+    dir_tb_printf(b, "\"dof\": { ");
+    if (track->lens.has_aperture) dir_tb_printf(b, "\"aperture\": %.9g, ", static_cast<double>(track->lens.aperture));
+    else dir_tb_printf(b, "\"aperture\": null, ");
+    dir_tb_printf(b, "\"focus_mode\": \"%s\", ", dir_focus_mode_name(track->lens.focus_mode));
+    if (track->lens.has_focus_distance) dir_tb_printf(b, "\"focus_distance\": %.9g ", static_cast<double>(track->lens.focus_distance));
+    else dir_tb_printf(b, "\"focus_distance\": null ");
+    dir_tb_printf(b, "}, \"isolation\": { ");
+    dir_tb_printf(b, "\"mode\": \"%s\", ", dir_isolation_mode_name(track->isolation.mode));
+    dir_tb_printf(b, "\"targets\": [");
+    for (int i = 0; i < track->isolation.target_count; i++) {
+        if (i > 0) dir_tb_printf(b, ", ");
+        dir_tb_json_string(b, track->isolation.targets[i]);
+    }
+    dir_tb_printf(b, "], \"background\": \"%s\", ", dir_background_name(track->isolation.background));
+    dir_tb_printf(b, "\"key_color\": ");
+    dir_tb_json_string(b, track->isolation.key_color);
+    dir_tb_printf(b, " }, \"keyframes\": [");
+    for (int i = 0; i < track->keyframe_count; i++) {
+        const LpDirectorKeyframe& kf = track->keyframes[i];
+        if (i > 0) dir_tb_printf(b, ", ");
+        dir_tb_printf(b, "{ \"id\": ");
+        dir_tb_json_string(b, kf.id);
+        dir_tb_printf(b, ", \"time\": %.17g, ", kf.time_seconds);
+        dir_tb_printf(b, "\"position\": [%.9g, %.9g, %.9g], ",
+                      static_cast<double>(kf.position[0]),
+                      static_cast<double>(kf.position[1]),
+                      static_cast<double>(kf.position[2]));
+        dir_tb_printf(b, "\"rotation\": [%.9g, %.9g, %.9g, %.9g], ",
+                      static_cast<double>(kf.rotation[0]),
+                      static_cast<double>(kf.rotation[1]),
+                      static_cast<double>(kf.rotation[2]),
+                      static_cast<double>(kf.rotation[3]));
+        dir_tb_printf(b, "\"fov\": %.9g, ", static_cast<double>(kf.fov_radians));
+        dir_tb_printf(b, "\"duration\": %.17g, ", kf.duration_seconds);
+        dir_tb_printf(b, "\"stop\": %s", kf.stop ? "true" : "false");
+        if (kf.has_lock) {
+            dir_tb_printf(b, ", \"lock\": { \"kind\": \"%s\", \"id\": ",
+                          kf.lock.kind == LP_DIRECTOR_LOCK_OBJECT ? "object" : "avatar");
+            dir_tb_json_string(b, kf.lock.id);
+            if (kf.lock.joint >= 0)
+                dir_tb_printf(b, ", \"joint\": \"%s\" }", kDirectorJointLabels[kf.lock.joint]);
+            else
+                dir_tb_printf(b, " }");
+        } else {
+            dir_tb_printf(b, ", \"lock\": null");
+        }
+        dir_tb_printf(b, " }");
+    }
+    dir_tb_printf(b, "] }");
+    if (b.overflow) return 1;
+    out[b.pos] = '\0';
+    return 0;
+}
+
+/* -- Minimal structural JSON scanner (stub parser only) -- */
+static void dir_json_skip_ws(const char*& p, const char* end) {
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+}
+/* Finds the matching close for the object/array at *p (p points at
+ * '{' or '['); on success *span_end points just past the close. */
+static int dir_json_span(const char* p, const char* end, const char*& span_end) {
+    if (p >= end || (*p != '{' && *p != '[')) return 1;
+    char open = *p, close = (*p == '{') ? '}' : ']';
+    int depth = 0;
+    bool in_str = false, esc = false;
+    for (const char* q = p; q < end; q++) {
+        char c = *q;
+        if (in_str) {
+            if (esc) esc = false;
+            else if (c == '\\') esc = true;
+            else if (c == '"') in_str = false;
+            continue;
+        }
+        if (c == '"') { in_str = true; continue; }
+        if (c == open) depth++;
+        else if (c == close) {
+            depth--;
+            if (depth == 0) { span_end = q + 1; return 0; }
+        }
+    }
+    return 1;
+}
+/* Finds "key": at depth 1 inside the object [obj_start, obj_end) and
+ * sets *value to the first non-ws char of the value. */
+static int dir_json_find_key(const char* obj_start, const char* obj_end,
+                             const char* key, const char*& value) {
+    size_t klen = std::strlen(key);
+    int depth = 0;
+    bool in_str = false, esc = false;
+    for (const char* q = obj_start; q < obj_end; q++) {
+        char c = *q;
+        if (in_str) {
+            if (esc) esc = false;
+            else if (c == '\\') esc = true;
+            else if (c == '"') in_str = false;
+            continue;
+        }
+        if (c == '"') {
+            if (depth == 1 && static_cast<size_t>(obj_end - q) > klen + 1 &&
+                std::strncmp(q + 1, key, klen) == 0 && q[1 + klen] == '"') {
+                const char* r = q + 1 + klen + 1;
+                dir_json_skip_ws(r, obj_end);
+                if (r < obj_end && *r == ':') {
+                    r++;
+                    dir_json_skip_ws(r, obj_end);
+                    value = r;
+                    return 0;
+                }
+            }
+            in_str = true;
+            continue;
+        }
+        if (c == '{' || c == '[') depth++;
+        else if (c == '}' || c == ']') depth--;
+    }
+    return 1;
+}
+static int dir_json_parse_string(const char* p, const char* end, char* out,
+                                 size_t out_len) {
+    dir_json_skip_ws(p, end);
+    if (p >= end || *p != '"') return 1;
+    p++;
+    size_t n = 0;
+    while (p < end && *p != '"') {
+        char c = *p++;
+        if (c == '\\' && p < end) {
+            char e = *p++;
+            if (e == 'n') c = '\n';
+            else if (e == 't') c = '\t';
+            else if (e == 'r') c = '\r';
+            else c = e; /* \" \\ \/ and anything else: the char itself */
+        }
+        if (out != nullptr && n + 1 < out_len) out[n] = c;
+        n++;
+    }
+    if (p >= end) return 1;
+    if (out != nullptr && out_len > 0) out[n < out_len ? n : out_len - 1] = '\0';
+    return (out != nullptr && n + 1 > out_len) ? 1 : 0;
+}
+static int dir_json_parse_number(const char* p, const char* end, double& num) {
+    dir_json_skip_ws(p, end);
+    if (p >= end) return 1;
+    char* e = nullptr;
+    num = std::strtod(p, &e);
+    if (e == p || e > end) return 1;
+    return 0;
+}
+static int dir_json_parse_bool(const char* p, const char* end, int& b) {
+    dir_json_skip_ws(p, end);
+    if (end - p >= 4 && std::strncmp(p, "true", 4) == 0) { b = 1; return 0; }
+    if (end - p >= 5 && std::strncmp(p, "false", 5) == 0) { b = 0; return 0; }
+    return 1;
+}
+static int dir_json_is_null(const char* p, const char* end) {
+    dir_json_skip_ws(p, end);
+    return (end - p >= 4 && std::strncmp(p, "null", 4) == 0) ? 1 : 0;
+}
+static int dir_uuid_shape_ok(const char* s) {
+    if (s == nullptr || std::strlen(s) != 36) return 0;
+    for (int i = 0; i < 36; i++) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (s[i] != '-') return 0;
+        } else if (!std::isxdigit(static_cast<unsigned char>(s[i]))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+static int dir_curve_from_name(const char* s, int32_t& curve) {
+    if (std::strcmp(s, "catmull_rom") == 0) { curve = LP_DIRECTOR_CATMULL_ROM; return 0; }
+    if (std::strcmp(s, "straight") == 0) { curve = LP_DIRECTOR_STRAIGHT; return 0; }
+    return 1;
+}
+static int dir_format_from_label(const char* s, int32_t& format) {
+    for (int i = 0; i < 7; i++) {
+        if (std::strcmp(s, kDirectorFormatLabels[i]) == 0) {
+            format = i;
+            return 0;
+        }
+    }
+    return 1;
+}
+static int dir_joint_from_label(const char* s, int32_t& joint) {
+    for (int i = 0; i < 6; i++) {
+        if (std::strcmp(s, kDirectorJointLabels[i]) == 0) {
+            joint = i;
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Parses one keyframe object span into kf (id/time/position/rotation/
+ * fov/duration/stop/lock). Returns 0 on success. */
+static int dir_parse_keyframe(const char* ks, const char* ke,
+                              LpDirectorKeyframe& kf) {
+    std::memset(&kf, 0, sizeof(kf));
+    kf.fov_radians = LP_DIRECTOR_DEFAULT_FOV_RADIANS;
+    kf.duration_seconds = LP_DIRECTOR_DEFAULT_SEGMENT_SECONDS;
+    const char* v = nullptr;
+    char tmp[512];
+    /* id (absent -> generated placeholder, the core's Uuid.random()). */
+    if (dir_json_find_key(ks, ke, "id", v) == 0) {
+        if (dir_json_parse_string(v, ke, tmp, sizeof(tmp)) != 0) return 1;
+        std::strncpy(kf.id, tmp, sizeof(kf.id) - 1);
+        kf.id[sizeof(kf.id) - 1] = '\0';
+    } else {
+        std::strcpy(kf.id, "00000000-0000-4000-8000-000000000000");
+    }
+    /* time (required). */
+    if (dir_json_find_key(ks, ke, "time", v) != 0) return 1;
+    if (dir_json_parse_number(v, ke, kf.time_seconds) != 0) return 1;
+    /* position (required, 3 numbers). */
+    if (dir_json_find_key(ks, ke, "position", v) != 0) return 1;
+    {
+        dir_json_skip_ws(v, ke);
+        if (v >= ke || *v != '[') return 1;
+        const char* p = v + 1;
+        for (int i = 0; i < 3; i++) {
+            double d = 0.0;
+            if (dir_json_parse_number(p, ke, d) != 0) return 1;
+            kf.position[i] = static_cast<float>(d);
+            dir_json_skip_ws(p, ke);
+            /* Advance past the parsed number: strtod already consumed
+             * it in dir_json_parse_number's local copy — re-scan. */
+            while (p < ke && *p != ',' && *p != ']') p++;
+            if (p < ke && *p == ',') p++;
+        }
+    }
+    /* rotation (required, 4 numbers). */
+    if (dir_json_find_key(ks, ke, "rotation", v) != 0) return 1;
+    {
+        dir_json_skip_ws(v, ke);
+        if (v >= ke || *v != '[') return 1;
+        const char* p = v + 1;
+        for (int i = 0; i < 4; i++) {
+            double d = 0.0;
+            if (dir_json_parse_number(p, ke, d) != 0) return 1;
+            kf.rotation[i] = static_cast<float>(d);
+            while (p < ke && *p != ',' && *p != ']') p++;
+            if (p < ke && *p == ',') p++;
+        }
+    }
+    /* fov (absent -> default). */
+    if (dir_json_find_key(ks, ke, "fov", v) == 0) {
+        double d = 0.0;
+        if (dir_json_parse_number(v, ke, d) != 0) return 1;
+        kf.fov_radians = static_cast<float>(d);
+    }
+    /* duration (absent -> default segment). */
+    if (dir_json_find_key(ks, ke, "duration", v) == 0) {
+        if (dir_json_parse_number(v, ke, kf.duration_seconds) != 0) return 1;
+    }
+    /* stop (absent -> false). */
+    if (dir_json_find_key(ks, ke, "stop", v) == 0) {
+        int b = 0;
+        if (dir_json_parse_bool(v, ke, b) != 0) return 1;
+        kf.stop = b;
+    }
+    /* lock (absent/null -> none). */
+    if (dir_json_find_key(ks, ke, "lock", v) == 0 && !dir_json_is_null(v, ke)) {
+        dir_json_skip_ws(v, ke);
+        if (v >= ke || *v != '{') return 1;
+        const char* ls_end = nullptr;
+        if (dir_json_span(v, ke, ls_end) != 0) return 1;
+        const char* lv = nullptr;
+        char kind_s[32] = "", id_s[LP_DIRECTOR_UUID_LEN] = "", joint_s[32] = "";
+        int has_joint = 0;
+        if (dir_json_find_key(v, ls_end, "kind", lv) != 0) return 1;
+        if (dir_json_parse_string(lv, ls_end, kind_s, sizeof(kind_s)) != 0) return 1;
+        if (dir_json_find_key(v, ls_end, "id", lv) != 0) return 1;
+        if (dir_json_parse_string(lv, ls_end, id_s, sizeof(id_s)) != 0) return 1;
+        if (!dir_uuid_shape_ok(id_s)) return 1;
+        if (dir_json_find_key(v, ls_end, "joint", lv) == 0) {
+            if (dir_json_parse_string(lv, ls_end, joint_s, sizeof(joint_s)) != 0) return 1;
+            has_joint = 1;
+        }
+        if (std::strcmp(kind_s, "avatar") == 0) kf.lock.kind = LP_DIRECTOR_LOCK_AVATAR;
+        else if (std::strcmp(kind_s, "object") == 0) kf.lock.kind = LP_DIRECTOR_LOCK_OBJECT;
+        else return 1;
+        std::strncpy(kf.lock.id, id_s, sizeof(kf.lock.id) - 1);
+        kf.lock.id[sizeof(kf.lock.id) - 1] = '\0';
+        if (has_joint) {
+            int32_t j = -1;
+            if (dir_joint_from_label(joint_s, j) != 0) return 1;
+            kf.lock.joint = j;
+        } else {
+            kf.lock.joint = -1;
+        }
+        kf.has_lock = 1;
+    }
+    return 0;
+}
+
+int lp_director_track_from_text(const char* text, LpDirectorTrack* out,
+                                LpDirectorKeyframe* kf_buf, int32_t kf_cap) {
+    if (text == nullptr || out == nullptr || kf_buf == nullptr) return 1;
+    const char* end = text + std::strlen(text);
+    const char* doc_end = nullptr;
+    {
+        const char* p = text;
+        dir_json_skip_ws(p, end);
+        if (p >= end || *p != '{') return 1;
+        if (dir_json_span(p, end, doc_end) != 0) return 1;
+    }
+    LpDirectorTrack parsed;
+    std::memset(&parsed, 0, sizeof(parsed));
+    parsed.curve = LP_DIRECTOR_CATMULL_ROM;
+    parsed.format = LP_DIRECTOR_FORMAT_16_9;
+    parsed.lens.focus_mode = LP_DIRECTOR_FOCUS_LOCK_TARGET;
+    parsed.isolation.mode = LP_DIRECTOR_ISOLATION_EVERYTHING;
+    parsed.isolation.background = LP_DIRECTOR_BACKGROUND_LIVE;
+    std::strcpy(parsed.isolation.key_color, LP_DIRECTOR_KEY_COLOR_DEFAULT);
+    const char* v = nullptr;
+    char tmp[512];
+    /* format (required, must be linkpoint-director). */
+    if (dir_json_find_key(text, doc_end, "format", v) != 0) return 1;
+    if (dir_json_parse_string(v, doc_end, tmp, sizeof(tmp)) != 0) return 1;
+    if (std::strcmp(tmp, LP_DIRECTOR_FORMAT) != 0) return 1;
+    /* version (required, must be 1). */
+    if (dir_json_find_key(text, doc_end, "version", v) != 0) return 1;
+    double ver = 0.0;
+    if (dir_json_parse_number(v, doc_end, ver) != 0) return 1;
+    if (ver != 1.0) return 1;
+    /* name (required). */
+    if (dir_json_find_key(text, doc_end, "name", v) != 0) return 1;
+    if (dir_json_parse_string(v, doc_end, tmp, sizeof(tmp)) != 0) return 1;
+    std::strncpy(parsed.name, tmp, sizeof(parsed.name) - 1);
+    parsed.name[sizeof(parsed.name) - 1] = '\0';
+    /* curve (absent/null -> default; unknown -> fail). */
+    if (dir_json_find_key(text, doc_end, "curve", v) == 0 &&
+        !dir_json_is_null(v, doc_end)) {
+        if (dir_json_parse_string(v, doc_end, tmp, sizeof(tmp)) != 0) return 1;
+        if (dir_curve_from_name(tmp, parsed.curve) != 0) return 1;
+    }
+    /* even_speed / smooth_start_end (absent -> false). */
+    if (dir_json_find_key(text, doc_end, "even_speed", v) == 0) {
+        int b = 0;
+        if (dir_json_parse_bool(v, doc_end, b) != 0) return 1;
+        parsed.even_speed = b;
+    }
+    if (dir_json_find_key(text, doc_end, "smooth_start_end", v) == 0) {
+        int b = 0;
+        if (dir_json_parse_bool(v, doc_end, b) != 0) return 1;
+        parsed.smooth_start_end = b;
+    }
+    /* picture_format (absent/null -> 16:9; unknown -> fail). */
+    if (dir_json_find_key(text, doc_end, "picture_format", v) == 0 &&
+        !dir_json_is_null(v, doc_end)) {
+        if (dir_json_parse_string(v, doc_end, tmp, sizeof(tmp)) != 0) return 1;
+        if (dir_format_from_label(tmp, parsed.format) != 0) return 1;
+    }
+    /* dof (absent/null -> defaults). */
+    if (dir_json_find_key(text, doc_end, "dof", v) == 0 &&
+        !dir_json_is_null(v, doc_end)) {
+        dir_json_skip_ws(v, doc_end);
+        if (v >= doc_end || *v != '{') return 1;
+        const char* ds_end = nullptr;
+        if (dir_json_span(v, doc_end, ds_end) != 0) return 1;
+        const char* dv = nullptr;
+        if (dir_json_find_key(v, ds_end, "aperture", dv) == 0 &&
+            !dir_json_is_null(dv, ds_end)) {
+            double d = 0.0;
+            if (dir_json_parse_number(dv, ds_end, d) != 0) return 1;
+            parsed.lens.has_aperture = 1;
+            parsed.lens.aperture = static_cast<float>(d);
+        }
+        if (dir_json_find_key(v, ds_end, "focus_mode", dv) == 0 &&
+            !dir_json_is_null(dv, ds_end)) {
+            if (dir_json_parse_string(dv, ds_end, tmp, sizeof(tmp)) != 0) return 1;
+            if (std::strcmp(tmp, "lock_target") == 0) parsed.lens.focus_mode = LP_DIRECTOR_FOCUS_LOCK_TARGET;
+            else if (std::strcmp(tmp, "distance") == 0) parsed.lens.focus_mode = LP_DIRECTOR_FOCUS_DISTANCE;
+            else return 1;
+        }
+        if (dir_json_find_key(v, ds_end, "focus_distance", dv) == 0 &&
+            !dir_json_is_null(dv, ds_end)) {
+            double d = 0.0;
+            if (dir_json_parse_number(dv, ds_end, d) != 0) return 1;
+            parsed.lens.has_focus_distance = 1;
+            parsed.lens.focus_distance = static_cast<float>(d);
+        }
+    }
+    /* isolation (absent/null -> defaults). */
+    if (dir_json_find_key(text, doc_end, "isolation", v) == 0 &&
+        !dir_json_is_null(v, doc_end)) {
+        dir_json_skip_ws(v, doc_end);
+        if (v >= doc_end || *v != '{') return 1;
+        const char* is_end = nullptr;
+        if (dir_json_span(v, doc_end, is_end) != 0) return 1;
+        const char* iv = nullptr;
+        if (dir_json_find_key(v, is_end, "mode", iv) == 0 &&
+            !dir_json_is_null(iv, is_end)) {
+            if (dir_json_parse_string(iv, is_end, tmp, sizeof(tmp)) != 0) return 1;
+            if (std::strcmp(tmp, "everything") == 0) parsed.isolation.mode = LP_DIRECTOR_ISOLATION_EVERYTHING;
+            else if (std::strcmp(tmp, "self_only") == 0) parsed.isolation.mode = LP_DIRECTOR_ISOLATION_SELF_ONLY;
+            else if (std::strcmp(tmp, "chosen") == 0) parsed.isolation.mode = LP_DIRECTOR_ISOLATION_CHOSEN;
+            else return 1;
+        }
+        if (dir_json_find_key(v, is_end, "targets", iv) == 0 &&
+            !dir_json_is_null(iv, is_end)) {
+            dir_json_skip_ws(iv, is_end);
+            if (iv >= is_end || *iv != '[') return 1;
+            const char* p = iv + 1;
+            int count = 0;
+            while (true) {
+                dir_json_skip_ws(p, is_end);
+                if (p < is_end && *p == ']') break;
+                if (count >= LP_DIRECTOR_ISOLATION_MAX_TARGETS) return 1;
+                char id_s[LP_DIRECTOR_UUID_LEN] = "";
+                if (dir_json_parse_string(p, is_end, id_s, sizeof(id_s)) != 0) return 1;
+                if (!dir_uuid_shape_ok(id_s)) return 1;
+                std::strncpy(parsed.isolation.targets[count], id_s,
+                            sizeof(parsed.isolation.targets[count]) - 1);
+                parsed.isolation.targets[count][sizeof(parsed.isolation.targets[count]) - 1] = '\0';
+                count++;
+                /* Advance past the parsed string: re-scan to the
+                 * closing quote. */
+                p++; /* opening quote consumed by the parser's local copy */
+                while (p < is_end && *p != '"') {
+                    if (*p == '\\') p++;
+                    if (p < is_end) p++;
+                }
+                if (p < is_end) p++; /* closing quote */
+                dir_json_skip_ws(p, is_end);
+                if (p < is_end && *p == ',') { p++; continue; }
+                if (p < is_end && *p == ']') break;
+                return 1;
+            }
+            parsed.isolation.target_count = count;
+        }
+        if (dir_json_find_key(v, is_end, "background", iv) == 0 &&
+            !dir_json_is_null(iv, is_end)) {
+            if (dir_json_parse_string(iv, is_end, tmp, sizeof(tmp)) != 0) return 1;
+            if (std::strcmp(tmp, "live") == 0) parsed.isolation.background = LP_DIRECTOR_BACKGROUND_LIVE;
+            else if (std::strcmp(tmp, "flat") == 0) parsed.isolation.background = LP_DIRECTOR_BACKGROUND_FLAT;
+            else return 1;
+        }
+        if (dir_json_find_key(v, is_end, "key_color", iv) == 0 &&
+            !dir_json_is_null(iv, is_end)) {
+            if (dir_json_parse_string(iv, is_end, tmp, sizeof(tmp)) != 0) return 1;
+            if (std::strlen(tmp) >= sizeof(parsed.isolation.key_color)) return 1;
+            std::strcpy(parsed.isolation.key_color, tmp);
+        }
+    }
+    /* keyframes (required). */
+    if (dir_json_find_key(text, doc_end, "keyframes", v) != 0) return 1;
+    dir_json_skip_ws(v, doc_end);
+    if (v >= doc_end || *v != '[') return 1;
+    const char* p = v + 1;
+    int kf_count = 0;
+    while (true) {
+        dir_json_skip_ws(p, doc_end);
+        if (p < doc_end && *p == ']') break;
+        if (p >= doc_end || *p != '{') return 1;
+        if (kf_count >= kf_cap) return 1;
+        const char* ks_end = nullptr;
+        if (dir_json_span(p, doc_end, ks_end) != 0) return 1;
+        if (dir_parse_keyframe(p, ks_end, kf_buf[kf_count]) != 0) return 1;
+        kf_count++;
+        p = ks_end;
+        dir_json_skip_ws(p, doc_end);
+        if (p < doc_end && *p == ',') { p++; continue; }
+        if (p < doc_end && *p == ']') break;
+        return 1;
+    }
+    parsed.keyframes = kf_buf;
+    parsed.keyframe_count = kf_count;
+    /* All-or-nothing: the loaded track must validate. */
+    char err[512];
+    if (dir_validate_impl(&parsed, err, sizeof(err)) != 0) return 1;
+    *out = parsed;
+    return 0;
+}
+
+/* ---- Director session functions — stub: no base, no session ---- */
+
+LpStatus lp_director_set_track(const LpDirectorTrack* track) {
+    if (track == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_director_get_track_text(char* out, size_t out_len) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (out_len > 0) out[0] = '\0';
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_director_set_track_text(const char* text) {
+    if (text == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_director_play(const LpCameraState* view, int32_t loop,
+                          int64_t start_delay_ms) {
+    (void)loop;
+    (void)start_delay_ms;
+    if (view == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_director_stop(LpCameraState* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_director_end_for_teleport(LpCameraState* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+int32_t lp_director_playback_state(void) {
+    return LP_DIRECTOR_IDLE;
+}
+
+double lp_director_track_time(void) {
+    return 0.0;
+}
+
+LpStatus lp_director_scrub_to(double time_seconds, const LpCameraState* current,
+                              LpCameraState* out) {
+    (void)time_seconds;
+    if (current == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_director_resume(void) {
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_director_set_live_lock(const LpDirectorLockTarget* target) {
+    if (target != nullptr && !dir_lock_well_formed_impl(target))
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_director_tick(const LpCameraState* current, LpCameraState* out,
+                          int32_t* changed) {
+    if (current == nullptr || out == nullptr || changed == nullptr)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+int64_t lp_director_frame_index_at(int64_t now_ms, int32_t fps) {
+    (void)now_ms;
+    (void)fps;
+    return -1;
+}
+
+LpStatus lp_director_resolve_lock(const LpDirectorLockTarget* target,
+                                  float out_pos[3]) {
+    if (target == nullptr || out_pos == nullptr) return LP_INVALID_ARGUMENT;
+    if (!dir_lock_well_formed_impl(target)) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
 }
 
 } // extern "C"
