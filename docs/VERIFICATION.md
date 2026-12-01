@@ -2149,3 +2149,190 @@ the client-side static only — never claimed otherwise.
   before committing); the line was restored to "# U-67
   recording-consent privacy flag (design §14 U-67;" and the
   final diff carries no change to the U-67 block.
+
+# Verification record — Linkpoint Linux, mirror cycle 24 (Dec 1, 2026)
+
+Mirror cycle 24. Target: U-63 i18n — English / French /
+Japanese UI (design §14). Shared core LANDED in
+linkpoint-base remote main `b72d1104` (record `765ee1ff`,
+local base-seed `821856c`, tree `e2d3b62e`, claim
+`f16bce33`) — read-only reference; base-seed NOT touched
+(U-64 in flight there, tree dirty; Session 2 flag blocks
+base-seed ops). No WORK-QUEUE claim. Remote head at
+cycle start (re-read fresh via gh_head.py):
+`dddb197e96532813f7e9c9c1503d717db5fec3d7` (cycle-23
+landing, unchanged); local HEAD `205dc53`, tree
+`b5dee2c4`, working tree clean before this cycle.
+
+## 1. What landed
+
+- `include/linkpoint_base.h`, U-63 section: LpLanguagePreference
+  struct (stored catalogue code, `"default"` = system,
+  `language_is_public`, `purge_cache_on_next_startup`);
+  constants `LP_LANGUAGE_DEFAULT_CODE` `"default"`,
+  `LP_LANGUAGE_KEY_COUNT` 346,
+  `LP_LANGUAGE_CODE_MAX` 32,
+  `LP_LANGUAGE_SUPPORTED_COUNT` 3,
+  `LP_LANGUAGE_PREFERENCE_FORMAT`
+  `"# linkpoint-language-preference v1"`; pure functions
+  `lp_language_normalize`, `lp_language_map_regional`,
+  `lp_language_resolve` (ladder vs the shipped set {en,
+  fr, ja}), `lp_language_grid_code` (first subtag, F335.3),
+  `lp_language_string` (request -> en -> key, variables
+  rendered with `{name}` placeholders INTACT for Qt-side
+  substitution); session verbs `lp_language_get_preference`,
+  `lp_language_set_preference`, `lp_language_update_agent_language`
+  (POSTs `{language, language_is_public}` to the
+  UpdateAgentLanguage cap), `lp_language_purge_flag`.
+  Freeze delta recorded, NOT decided: +2 preference verbs
+  +1 cap action +1 flag getter = +4 names -> freeze 160
+  -> 164 (PROPOSED-ONLY); the five pure functions carry
+  no freeze count, per this header's convention.
+  Deliberately NOT declared: no re-translation symbol
+  (fr/ja consumed as shipped, D63.5); no
+  appearance-parameter-name symbol, no EventQueue
+  error-string symbol, no German catalogue symbol (all
+  follow-ups); no native-name symbol; no per-shell
+  catalogue symbol; no locale-seam symbol; no separate
+  purge-clear symbol (the flag clears through
+  set_preference); no `lp_language_available` getter.
+- `docs/U63-I18N-PARAMETERS.md`: the 346-key inventory
+  by prefix (counted from StringKeys.kt this cycle:
+  settings 75, chrome 34, world 28, screen 22, session
+  17, offlinegrid 17, common 17, login 16, teleport 11,
+  parcel 10, chat 10, notices 9, friends 9, map 8,
+  inventory 8, transactions 7, outfits 7, groups 7,
+  objects 6, diagnostics 6, gridconsole 5, mutelist 4,
+  gesture 4, group 3, camera 3, profile 2, search 1);
+  the v1 preference format + tolerant parse rules; the
+  resolve ladder + regional mapping (F335.1, scripts
+  never swapped); the cap POST (WANTED 28 -> 29, three
+  trigger points); the purge flag (EXT-8308, set by a
+  RESOLVED-language change); the routed-notice side
+  finding (notices render in the resolved language);
+  Qt 6 consumption (.ts catalogue generated from the
+  core inventory, Settings language picker with native
+  names + "System Match" first, live re-render on
+  change, `language_is_public` checkbox, XDG
+  per-account file
+  `~/.config/linkpoint/<account>/language.conf`,
+  `QLocale::system().bcp47Name()` with LANG fallback,
+  call-site `{name}` substitution via QString::arg);
+  gaps G-U63-1–5 (carried) + Linux gaps G-U63-L1–L4;
+  open items O-U63-1–4; decisions D-U63-L1–L10; live
+  legs L1–L4.
+- `tools/i18n_harness.cpp` + stub extension + CMake target.
+  One in-cycle correction, kept on record: the first
+  harness ported three core-test vectors (pt-PT ->
+  pt-BR, pt-BR-x -> pt-BR) against the C function
+  directly, but the C contract resolves against the
+  shipped set {en, fr, ja} — pt-BR is not in it, so
+  the correct C result is `en`. The expectations were
+  fixed to `en` and the wider-set steps moved into a
+  harness model with the core test's available sets
+  (D-U63-L2). The stub was right; the harness was wrong.
+- Push-route note: the brief's pusher path
+  `~/workspace/linkpoint-repos-work/push/api_push_generic.py`
+  does not exist — the generic pusher lives at
+  `~/workspace/linkpoint-design-work/push/api_push_generic.py`
+  (GH_REPO_NAME=linkpoint-linux, bare name), and
+  gh_head.py lives at
+  `~/workspace/ktheme-improvement/gh_head.py`. Both
+  worked as documented this cycle.
+
+## 2. New harness — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude tools/i18n_harness.cpp \
+    tools/linkpoint_base_stub.cpp -o /tmp/i18n_harness
+/tmp/i18n_harness
+```
+
+Output (tail):
+
+```
+  [ok] purge_flag(NULL) is LP_INVALID_ARGUMENT
+  [ok] model POST body for resolved ja: language=ja, public=1
+  [ok] model POST body for resolved fr: language=fr, public=0
+  [ok] model three POST trigger points share one body shape
+i18n_harness: all stub checks passed (resolver goldens, fallback + preference + POST models, no live i18n leg claimed)
+```
+
+Exit 0, zero warnings. 99 stub checks pass: constants 5;
+normalize 12; regional mapping 14; resolve 23 (16 against
+the shipped set + 5 wider-set model vectors + 2 NULL
+failures — the wider-set model reuses
+lp_language_map_regional and reimplements the ladder
+with the core test's available sets); grid code 7;
+string-vs-stub 5 (rc 1, sentinel intact, NULLs);
+fallback model 9 (verbatim fr/ja for chat.send_message
+and camera.preset.not_found, de -> en, unknown key ->
+key, `{name}` substitution en/fr/ja); preference-format
+model 10; session calls 11; POST-body model 3. No fr/ja
+text is invented anywhere — every fr/ja string in the
+harness is copied verbatim from StringsTable.kt /
+StringKeys.kt. No live i18n leg is claimed.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All twenty prior harnesses compile clean (g++
+-std=c++17 -Wall -Wextra -Iinclude, zero warnings) and
+run, every call failing honestly as base_not_linked.
+[ok] counts, identical to cycle 23:
+
+e1_light 13, e3_light 14, u60_text_mode 29, eviction 28,
+camera 73, camera_floater 36, light_fade 29, macro 22,
+voice_gate 14, mesh_lod 47, lod_ui 54, teleport 32,
+teleport_ui 63, u62_voice_moderation 105, e3_remainder
+55, account_creation 72, u67_recording_consent 44,
+motion_interpolation 50; login + animesh ran rc 0 and
+reported base_not_linked honestly (different output
+format, no [ok] markers). Zero `[FAIL]` markers in any
+harness (the macro / teleport / teleport_ui bare "FAIL"
+strings are the expected enum/phase names on [ok]
+lines, as in cycle 23). Local OpenSim answers on
+127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP
+at cycle start, no restore needed); nothing downloaded,
+/tmp harness binaries removed.
+
+## 4. Live leg (not claimed)
+
+- **Qt 6 build** (Settings language picker + .ts -> .qm
+  load + live re-render): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live legs L1–L4** (see the parameters doc §14): wait
+  on the `.so` link + a live session (+ a Qt 6 machine
+  for L2, Joe for the Agni leg L3, native-speaker review
+  for L4). The core proved the cap POST live against the
+  local OpenSim; the Linux leg re-proves it through the
+  C ABI once the `.so` links.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (Settings picker, .ts catalogue,
+  `.qm` fallback, live re-render): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet.
+- **Live legs L1–L4** (see §4).
+- **fr/ja first-pass** (G-U63-1): native-speaker review
+  owed before release; the shells consume them as
+  shipped.
+- **Apple locale actual** (G-U63-2): UNVERIFIED-ON-APPLE
+  (core side).
+- **Qt-layer placeholder-parity check** (G-U63-L2) and
+  **`.qm` fallback** (G-U63-L3): specified, not probed.
+- **`QLocale::system().bcp47Name()`** (G-U63-L4):
+  assumed, unverified on this VM.
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- **Pusher path**: the brief's
+  `linkpoint-repos-work/push/api_push_generic.py` does
+  not exist; the working pusher is
+  `linkpoint-design-work/push/api_push_generic.py`
+  (see §1).

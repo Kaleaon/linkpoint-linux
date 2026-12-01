@@ -357,3 +357,30 @@ add_executable(motion_interpolation_harness
     tools/motion_interpolation_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(motion_interpolation_harness PRIVATE include)
+
+# U-63 i18n — English / French / Japanese UI (design §14
+# U-63; core LANDED in linkpoint-base remote main
+# b72d1104). The pure functions (normalize, map_regional,
+# resolve, grid_code) are computed by the stub for real
+# and are checked against the core's
+# LanguageResolverTest goldens; the session calls
+# (preference getter/setter, cap POST, purge-flag
+# getter) fail honestly (LP_NOT_LINKED) against the
+# stub. lp_language_string has no table in the stub
+# (rc 1, base_not_linked) — the fallback ladder
+# (request -> English -> key) and the {name}
+# substitution are checked against a harness-local
+# model built from literals copied verbatim from the
+# core table, labelled as a model; no fr/ja text is
+# invented. The wider-set ladder steps (pt-PT ->
+# pt-BR, en-AU -> en-GB) are proven by the same model
+# with the core test's available sets, since the C
+# contract resolves against the shipped set {en, fr,
+# ja} only. No live i18n leg is claimed (no .so, no
+# Qt 6). The Qt 6 .ts catalogue + Settings language
+# picker + XDG per-account file are specified in
+# docs/U63-I18N-PARAMETERS.md, not probed here.
+add_executable(i18n_harness
+    tools/i18n_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(i18n_harness PRIVATE include)

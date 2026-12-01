@@ -5132,6 +5132,313 @@ LpStatus lp_motion_set_region_crossing_time(float seconds);
  */
 LpStatus lp_motion_tick(void);
 
+/* ================================================================== *
+ * U-63 i18n — English / French / Japanese UI (design §14
+ * U-63; core LANDED in linkpoint-base remote main
+ * b72d1104, record 765ee1ff, local base-seed 821856c —
+ * read-only reference, HEAD 704026e; this cycle is the
+ * Linux shell-side contract only). TARGET CONTRACT —
+ * same standing as every section above: the base
+ * exports no C ABI yet, so this is a documented target
+ * contract the base-side export must satisfy; it is NOT
+ * a live link. Specified in
+ * docs/U63-I18N-PARAMETERS.md; harness in
+ * tools/i18n_harness.cpp.
+ *
+ * What U-63 is. The core owns a hand-rolled strings
+ * table (D63.1 — zero new dependency: Lyricist would
+ * pull KSP and is Compose-first, moko-resources 0.27.1
+ * would add a third-party dependency):
+ * `core/i18n/StringsTable.kt`, 346 keys over the 22
+ * mockup screens (145 screen candidates + 268 shared,
+ * hand-curated), en/fr/ja complete with variable
+ * parity asserted by the generator. Lookup falls back
+ * request -> English -> the key itself (Aurora's rule:
+ * a missing message falls back to English, never
+ * blank). Variables are `{name}` placeholders,
+ * substituted from the caller's map; a message whose
+ * variables differ between languages fails the core's
+ * StringsTableTest parity check. 40 emission sites are
+ * routed through `ViewerSession.t()` (all 27 inventoried
+ * core-owned messages + teleport status texts + the
+ * force-closed chat system message); en text is
+ * word-for-word the old literals. fr/ja are hand-written
+ * first-pass (D63.5 — NOT machine output); native-speaker
+ * review is owed before release, and shells consume
+ * them as shipped — never re-translate or "fix" them
+ * here.
+ *
+ * The preference (LanguagePreference.kt,
+ * `# linkpoint-language-preference v1`, ViewerMode
+ * precedent D56.5 — the shell owns the per-account
+ * file, core owns the format): the stored value is the
+ * catalogue code, `"default"` means the system language
+ * (Aurora's convention), never a display name. The
+ * preference survives disconnect/relog — it is a
+ * per-account preference, not per-login state.
+ * `language_is_public` is what scripts read via
+ * `llGetAgentLanguage` — a privacy-visible choice, not
+ * just a UI one (F335.3). A change in the resolved
+ * language sets `purge_cache_on_next_startup` (EXT-8308):
+ * the shell purges the inventory-name cache on the next
+ * startup so default item names retranslate, then clears
+ * the flag (via `ViewerSession.markLanguageCachePurged`,
+ * here via lp_language_set_preference with the flag
+ * cleared — there is NO separate clear symbol).
+ *
+ * The resolver (LanguageResolver.kt — Aurora's selection
+ * model, session 335 survey F335.1, pinned from Aurora's
+ * own `aurora-i18n-lib.rs` resolve_language/select and
+ * the official viewer's tier-one set). Ladder, for a
+ * wanted code (the saved preference, or the system
+ * language when the preference is `"default"`):
+ *   1. the regional mapping below (scripts are never
+ *      swapped);
+ *   2. the exact catalogue;
+ *   3. the parent (strip subtags one at a time:
+ *      `zh-Hant-TW` -> `zh-Hant` -> `zh`);
+ *   4. another region of the same language (`pt-PT`
+ *      reads `pt-BR` when its own catalogue is missing);
+ *   5. English.
+ * The ladder takes the available set as a parameter and
+ * never hardcodes three languages: a community catalogue
+ * (German first — tier-one in the official viewer, next
+ * in Aurora's queue) joins by being added to the
+ * available set, with no code change in the core. The
+ * shipped catalogues in this chunk are en/fr/ja — Aurora's
+ * complete trio AND two of the official viewer's tier-one
+ * languages (fr, ja) plus canonical en. The grid code
+ * (F335.3) is the first subtag (`zh-Hans`/`zh-Hant` ->
+ * `zh`, `pt-BR` -> `pt`) — the grid gets the Legacy
+ * Viewer code, which scripts compare with
+ * `llGetAgentLanguage`.
+ *
+ * The cap POST (ViewerSession.updateAgentLanguage(),
+ * official viewer's `LLAgentLanguage::update`):
+ * `UpdateAgentLanguage` is in Caps WANTED (28 -> 29);
+ * the session POSTs `{language, language_is_public}`
+ * where `language` is the grid code of the resolved
+ * language — after login / region change (from
+ * startCaps) and on preference change. Returns false
+ * when the region does not offer the cap (OpenSim
+ * 0.9.3.0 DOES offer it once requested — the live leg
+ * proved the POST to the real cap URL answers true)
+ * or the POST fails; a failed POST is silent by design.
+ * The locale seam is `base/Locale.kt` expect + JVM /
+ * Android / native / Apple actuals (Apple
+ * UNVERIFIED-ON-APPLE). On Linux the system language
+ * comes from the host locale (LANG / LC_* / Qt
+ * QLocale::system()) — see the parameters doc.
+ *
+ * FREEZE DELTA (recorded, NOT decided here — the
+ * freeze is the C-ABI claim's job): +2 preference
+ * verbs (lp_language_get_preference,
+ * lp_language_set_preference) +1 cap action
+ * (lp_language_update_agent_language) +1 flag getter
+ * (lp_language_purge_flag) = +4 names -> freeze 160
+ * -> 164 (PROPOSED-ONLY). The pure functions below
+ * (normalize, map_regional, resolve, grid_code,
+ * string) are pure helpers in the LOD-resolver
+ * standing — they carry no freeze count, per this
+ * header's convention (lp_mesh_lod_select_detail,
+ * lp_light_fade_visibility,
+ * lp_texture_eviction_gpu_bytes likewise carry none).
+ * No event kinds are consumed.
+ *
+ * DELIBERATELY NOT DECLARED: no re-translation symbol
+ * (fr/ja are consumed as shipped, D63.5); no
+ * appearance-parameter-name symbol, no EventQueue
+ * error-string symbol, no German catalogue symbol
+ * (all three are follow-ups, recorded in the core
+ * landing); no native-name symbol (the picker's
+ * "Français / 日本語" labels are Qt-side data, pinned
+ * in the parameters doc, not a C-ABI surface); no
+ * per-shell catalogue symbol (the Qt .ts file is a
+ * shell asset, not a core call); no locale-seam symbol
+ * (the shell reads the host locale itself and passes
+ * the code in); no separate purge-clear symbol (the
+ * flag clears through lp_language_set_preference).
+ * The header is a documented target contract; the base
+ * exports no C ABI yet.
+ */
+
+/* U-63 constants. */
+#define LP_LANGUAGE_DEFAULT_CODE "default"
+#define LP_LANGUAGE_KEY_COUNT 346
+#define LP_LANGUAGE_CODE_MAX 32
+#define LP_LANGUAGE_SUPPORTED_COUNT 3
+#define LP_LANGUAGE_PREFERENCE_FORMAT "# linkpoint-language-preference v1"
+
+/* LpLanguagePreference — the per-account language
+ * preference (LanguagePreference.kt). `language` is the
+ * stored catalogue code (`"default"` = the system
+ * language); `language_is_public` is what scripts read
+ * via llGetAgentLanguage; `purge_cache_on_next_startup`
+ * is set when the resolved language changes (EXT-8308)
+ * and cleared by the shell after purging the
+ * inventory-name cache, via lp_language_set_preference
+ * with the flag cleared. */
+typedef struct LpLanguagePreference {
+    char language[LP_LANGUAGE_CODE_MAX];
+    int language_is_public;
+    int purge_cache_on_next_startup;
+} LpLanguagePreference;
+
+/*
+ * lp_language_normalize — the pure BCP 47 normalizer
+ * (LanguageResolver.normalize). `_` -> `-`, language
+ * subtag lowercase, 4-letter script Titlecase, 2-letter
+ * region UPPERCASE (`en_US.UTF-8` -> `en-US`,
+ * `zh_hans` -> `zh-Hans`); the `.UTF-8` / `@...` suffix
+ * is stripped first. Junk (`""`, `"C"`, `"POSIX"`) ->
+ * `"en"`. Returns 0 and writes the normalized code
+ * (NUL-terminated) into `out`; returns non-zero on a
+ * NULL code / NULL out / out_len == 0, writing nothing.
+ */
+int lp_language_normalize(const char* code, char* out, size_t out_len);
+
+/*
+ * lp_language_map_regional — the pure pinned regional
+ * mapping (LanguageResolver.mapRegional, F335.1):
+ * `zh-CN`/`zh-SG` -> `zh-Hans`, `zh-TW`/`zh-HK`/`zh-MO`
+ * -> `zh-Hant` (scripts are never swapped);
+ * `pt-AO`/`pt-MZ` -> `pt-PT`; `no`/`nn` -> `nb`
+ * (Bokmål); `en-AU` -> `en-GB`; `en-NZ`/`en-IE`/`en-ZA`/
+ * `en-IN`/`en-SG`/`en-HK`/`en-MY`/`en-MT` -> `en-GB`;
+ * `en-CA` -> `en`. Anything else passes through
+ * normalized. Returns 0 and writes the mapped code into
+ * `out`; returns non-zero on a NULL code / NULL out /
+ * out_len == 0, writing nothing.
+ */
+int lp_language_map_regional(const char* code, char* out, size_t out_len);
+
+/*
+ * lp_language_resolve — the pure resolve ladder
+ * (LanguageResolver.resolve). `preference` is the saved
+ * catalogue code (`"default"` follows `system_language`);
+ * `system_language` is the host locale's BCP 47 code.
+ * Resolves exact -> parent -> same-language region ->
+ * English against the shipped available set {en, fr, ja}
+ * (the available set is the core's SUPPORTED list in this
+ * chunk — a community catalogue joins it with no code
+ * change in the core, and this function takes no
+ * available-set argument: the shell passes the resolved
+ * code, never the set). Never returns a code outside
+ * the available set except `"en"` when even that is
+ * absent (it never is). Returns 0 and writes the
+ * resolved catalogue code into `out`; returns non-zero
+ * on a NULL preference / NULL system_language / NULL
+ * out / out_len == 0, writing nothing.
+ */
+int lp_language_resolve(const char* preference, const char* system_language,
+                        char* out, size_t out_len);
+
+/*
+ * lp_language_grid_code — the pure grid code
+ * (LanguageResolver.gridCode, F335.3): the first subtag
+ * of the resolved language (`zh-Hans` -> `zh`, `pt-BR`
+ * -> `pt`, `en-GB` -> `en`), lowercased — the Legacy
+ * Viewer code the cap POST carries and scripts compare
+ * with llGetAgentLanguage. Returns 0 and writes the
+ * grid code into `out`; returns non-zero on a NULL
+ * resolved_language / NULL out / out_len == 0, writing
+ * nothing.
+ */
+int lp_language_grid_code(const char* resolved_language, char* out, size_t out_len);
+
+/*
+ * lp_language_string — the core-table lookup
+ * (StringsTable.text). Renders `key` in `language` (a
+ * resolved catalogue code): the table's translation,
+ * else the English text, else the key itself — never
+ * blank. Variables are `{name}` placeholders, substituted
+ * from the caller's map; this C surface takes NO vars
+ * argument — a key whose text carries variables is
+ * rendered with the placeholders INTACT, and the shell
+ * substitutes them (Qt QString::arg / arg() chains, see
+ * the parameters doc) — the core's variable-parity
+ * assertion is what keeps the placeholder sets identical
+ * across en/fr/ja. Returns 0 and writes the text
+ * (NUL-terminated) into `out`; returns non-zero when
+ * the base is not linked (no table), on a NULL key /
+ * NULL language / NULL out / out_len == 0, or when the
+ * text does not fit `out` (writing nothing — the shell
+ * retries with a larger buffer; core strings are short,
+ * the longest en literal is under 200 bytes).
+ */
+int lp_language_string(const char* key, const char* language,
+                       char* out, size_t out_len);
+
+/*
+ * lp_language_get_preference — the preference getter
+ * (ViewerSession._languagePreference). Writes the
+ * current per-account preference into `out` (the
+ * language is the STORED code — `"default"` means the
+ * system language, NOT the resolved code; use
+ * lp_language_resolve for the resolved code). Returns
+ * LP_OK on success, LP_NOT_LINKED when there is no
+ * session (the stub echoes the defaults — language
+ * `"default"`, public 1, purge 0 — the way the animesh
+ * getter echoes viewer defaults, an echo never a live
+ * preference), LP_INVALID_ARGUMENT on a NULL out.
+ */
+LpStatus lp_language_get_preference(LpLanguagePreference* out);
+
+/*
+ * lp_language_set_preference — the preference setter
+ * (ViewerSession.updateLanguagePreference). Replaces the
+ * per-account preference; the shell persists it (the
+ * `# linkpoint-language-preference v1` file — the shell
+ * owns the file, core owns the format). When the
+ * resolved language changes, the core sets
+ * purge_cache_on_next_startup itself (EXT-8308) and
+ * fires lp_language_update_agent_language; passing the
+ * flag cleared after the shell has purged is how the
+ * flag clears (markLanguageCachePurged). An unknown
+ * `language` code is kept verbatim — the resolver fails
+ * it to English, and keeping it preserves the choice
+ * for when a catalogue for it arrives (Aurora: adding
+ * a file adds the language). Returns LP_OK on success,
+ * LP_NOT_LINKED when there is no session,
+ * LP_INVALID_ARGUMENT on a NULL pref, an empty
+ * `language`, or a `language_is_public` /
+ * `purge_cache_on_next_startup` outside 0/1.
+ */
+LpStatus lp_language_set_preference(const LpLanguagePreference* pref);
+
+/*
+ * lp_language_update_agent_language — the cap POST
+ * (ViewerSession.updateAgentLanguage, official viewer's
+ * LLAgentLanguage::update). POSTs `{language,
+ * language_is_public}` to the UpdateAgentLanguage
+ * capability, where `language` is the grid code of the
+ * resolved language. Called after login / region change
+ * and on preference change (the core calls it itself on
+ * a resolved-language change — the shell calls it only
+ * to force a re-POST, e.g. after a failed first attempt).
+ * Returns LP_OK when the POST answers 2xx,
+ * LP_NOT_LINKED when there is no session or the region
+ * does not offer the cap, LP_INVALID_ARGUMENT never
+ * (no arguments). A failed POST is silent by design —
+ * the grid keeps the last language either way.
+ */
+LpStatus lp_language_update_agent_language(void);
+
+/*
+ * lp_language_purge_flag — the purge-flag getter
+ * (LanguagePreference.purgeCacheOnNextStartup,
+ * EXT-8308). Reads whether the inventory-name cache
+ * must be purged on the next startup (set when the
+ * resolved language changed). Writes 1 into `*out` when
+ * a purge is pending, 0 otherwise. Returns LP_OK on
+ * success, LP_NOT_LINKED when there is no session (the
+ * stub echoes 0), LP_INVALID_ARGUMENT on a NULL out.
+ * Clearing is NOT a symbol here: after purging, the
+ * shell calls lp_language_set_preference with
+ * purge_cache_on_next_startup = 0.
+ */
+LpStatus lp_language_purge_flag(int* out);
+
 #ifdef __cplusplus
 }
 #endif

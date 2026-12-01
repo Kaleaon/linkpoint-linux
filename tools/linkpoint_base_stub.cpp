@@ -19,6 +19,9 @@
 #include <cstdio>
 #include <cstring>
 
+#include <string>
+#include <vector>
+
 extern "C" {
 
 int lp_login(const LpLoginRequest* request, LpLoginResult* out,
@@ -1892,6 +1895,260 @@ LpStatus lp_motion_set_region_crossing_time(float seconds) {
 
 LpStatus lp_motion_tick(void) {
     return LP_NOT_LINKED; /* no session: no frame to tick */
+}
+
+/* ---- U-63 i18n (design §14 U-63; core LANDED b72d1104) --------- */
+/* The PURE functions (normalize, map_regional, resolve,
+ * grid_code) are computed by the stub for real — pure
+ * BCP 47 arithmetic with no session behind them, the
+ * same standing as the motion phase predicates and the
+ * LOD resolver. The SESSION calls (preference getter /
+ * setter, cap POST, purge-flag getter) fail honestly
+ * (LP_NOT_LINKED); the getter echoes the core defaults
+ * the way the animesh getter echoes viewer defaults —
+ * an echo, never a live preference. lp_language_string
+ * has no table in the stub (the 346-key table lives in
+ * the core) and fails honestly (rc 1, base_not_linked),
+ * writing nothing — the fallback ladder (request -> en
+ * -> key) is checked against a harness-local model
+ * with real en literals copied verbatim from
+ * StringKeys.kt, labelled as a model. No fr/ja text is
+ * invented anywhere here; the one fr/ja pair the
+ * harness checks is copied verbatim from
+ * StringsTable.kt. */
+
+namespace {
+
+/* Small string helpers for the pure ladder. All work on
+ * std::string; the C entry points copy the result out
+ * only when it fits (result + NUL <= out_len). */
+
+std::string u63_trim(const std::string& s) {
+    size_t b = 0;
+    while (b < s.size() &&
+           std::isspace(static_cast<unsigned char>(s[b])))
+        b++;
+    size_t e = s.size();
+    while (e > b &&
+           std::isspace(static_cast<unsigned char>(s[e - 1])))
+        e--;
+    return s.substr(b, e - b);
+}
+
+std::string u63_lower(const std::string& s) {
+    std::string out = s;
+    for (size_t i = 0; i < out.size(); i++)
+        out[i] = static_cast<char>(
+            std::tolower(static_cast<unsigned char>(out[i])));
+    return out;
+}
+
+std::string u63_upper(const std::string& s) {
+    std::string out = s;
+    for (size_t i = 0; i < out.size(); i++)
+        out[i] = static_cast<char>(
+            std::toupper(static_cast<unsigned char>(out[i])));
+    return out;
+}
+
+std::vector<std::string> u63_split(const std::string& s, char sep) {
+    std::vector<std::string> parts;
+    size_t start = 0;
+    while (true) {
+        size_t at = s.find(sep, start);
+        if (at == std::string::npos) {
+            parts.push_back(s.substr(start));
+            break;
+        }
+        parts.push_back(s.substr(start, at - start));
+        start = at + 1;
+    }
+    return parts;
+}
+
+std::string u63_join(const std::vector<std::string>& parts) {
+    std::string out;
+    for (size_t i = 0; i < parts.size(); i++) {
+        if (i != 0) out += "-";
+        out += parts[i];
+    }
+    return out;
+}
+
+/* LanguageResolver.normalize, verbatim: strip the
+ * `.UTF-8` / `@...` suffix, `_` -> `-`, junk -> "en";
+ * language subtag lowercase, 4-letter script Titlecase,
+ * 2-letter region UPPERCASE. */
+std::string u63_normalize(const std::string& code) {
+    std::string base = code;
+    size_t dot = base.find('.');
+    if (dot != std::string::npos) base = base.substr(0, dot);
+    size_t at = base.find('@');
+    if (at != std::string::npos) base = base.substr(0, at);
+    base = u63_trim(base);
+    for (size_t i = 0; i < base.size(); i++)
+        if (base[i] == '_') base[i] = '-';
+    if (base.empty() || base == "C" ||
+        u63_lower(base) == "posix")
+        return "en";
+    std::vector<std::string> raw = u63_split(base, '-');
+    std::vector<std::string> parts;
+    for (size_t i = 0; i < raw.size(); i++)
+        if (!raw[i].empty()) parts.push_back(raw[i]);
+    if (parts.empty()) return "en";
+    std::vector<std::string> out;
+    for (size_t i = 0; i < parts.size(); i++) {
+        const std::string& p = parts[i];
+        if (i == 0) {
+            out.push_back(u63_lower(p));
+        } else if (p.size() == 4) {
+            std::string t = u63_lower(p);
+            t[0] = static_cast<char>(std::toupper(
+                static_cast<unsigned char>(t[0])));
+            out.push_back(t);
+        } else if (p.size() == 2) {
+            out.push_back(u63_upper(p));
+        } else {
+            out.push_back(u63_lower(p));
+        }
+    }
+    return u63_join(out);
+}
+
+/* LanguageResolver.mapRegional, verbatim (F335.1). */
+std::string u63_map_regional(const std::string& code) {
+    std::string n = u63_normalize(code);
+    if (n == "zh-CN" || n == "zh-SG") return "zh-Hans";
+    if (n == "zh-TW" || n == "zh-HK" || n == "zh-MO")
+        return "zh-Hant";
+    if (n == "pt-AO" || n == "pt-MZ") return "pt-PT";
+    if (n == "no" || n == "nn") return "nb";
+    if (n == "en-AU") return "en-GB";
+    if (n == "en-NZ" || n == "en-IE" || n == "en-ZA" ||
+        n == "en-IN" || n == "en-SG" || n == "en-HK" ||
+        n == "en-MY" || n == "en-MT")
+        return "en-GB";
+    if (n == "en-CA") return "en";
+    return n;
+}
+
+bool u63_in(const std::string& code,
+            const std::vector<std::string>& available) {
+    for (size_t i = 0; i < available.size(); i++)
+        if (available[i] == code) return true;
+    return false;
+}
+
+/* LanguageResolver.resolve, verbatim, against the shipped
+ * available set {en, fr, ja} (LanguageResolver.SUPPORTED).
+ * Exact -> parent -> same-language region -> English. */
+std::string u63_resolve(const std::string& preference,
+                        const std::string& system_language) {
+    static const std::vector<std::string> kAvailable = {"en", "fr", "ja"};
+    std::string wanted = u63_map_regional(
+        preference == LP_LANGUAGE_DEFAULT_CODE ? system_language
+                                              : preference);
+    if (u63_in(wanted, kAvailable)) return wanted;
+    std::string cur = wanted;
+    while (cur.find('-') != std::string::npos) {
+        cur = cur.substr(0, cur.find_last_of('-'));
+        if (u63_in(cur, kAvailable)) return cur;
+    }
+    std::string primary = wanted.substr(0, wanted.find('-'));
+    for (size_t i = 0; i < kAvailable.size(); i++) {
+        std::string avail_primary =
+            kAvailable[i].substr(0, kAvailable[i].find('-'));
+        if (u63_lower(avail_primary) == u63_lower(primary))
+            return kAvailable[i];
+    }
+    if (u63_in("en", kAvailable)) return "en";
+    if (!kAvailable.empty()) return kAvailable[0];
+    return "en";
+}
+
+/* Copy `value` into `out` when it fits (value + NUL <=
+ * out_len); return 0 on success, 1 on any bad argument
+ * or overflow, writing nothing. */
+int u63_copy_out(const std::string& value, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    if (value.size() + 1 > out_len) return 1;
+    std::memcpy(out, value.c_str(), value.size() + 1);
+    return 0;
+}
+
+} // namespace
+
+int lp_language_normalize(const char* code, char* out, size_t out_len) {
+    if (code == nullptr) return 1;
+    return u63_copy_out(u63_normalize(code), out, out_len);
+}
+
+int lp_language_map_regional(const char* code, char* out, size_t out_len) {
+    if (code == nullptr) return 1;
+    return u63_copy_out(u63_map_regional(code), out, out_len);
+}
+
+int lp_language_resolve(const char* preference,
+                        const char* system_language, char* out,
+                        size_t out_len) {
+    if (preference == nullptr || system_language == nullptr) return 1;
+    return u63_copy_out(
+        u63_resolve(preference, system_language), out, out_len);
+}
+
+int lp_language_grid_code(const char* resolved_language, char* out,
+                          size_t out_len) {
+    if (resolved_language == nullptr) return 1;
+    std::string n = u63_normalize(resolved_language);
+    size_t dash = n.find('-');
+    std::string grid = (dash == std::string::npos)
+                           ? n
+                           : n.substr(0, dash);
+    return u63_copy_out(u63_lower(grid), out, out_len);
+}
+
+int lp_language_string(const char* key, const char* language,
+                       char* out, size_t out_len) {
+    (void)key;
+    (void)language;
+    (void)out;
+    (void)out_len;
+    return 1; /* base_not_linked: the 346-key table lives in
+               * the core; no table is linked into the stub */
+}
+
+LpStatus lp_language_get_preference(LpLanguagePreference* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* Echo the core defaults, the way the animesh getter
+     * echoes viewer defaults — an echo, never a live
+     * preference. */
+    std::memset(out->language, 0, sizeof(out->language));
+    std::strncpy(out->language, LP_LANGUAGE_DEFAULT_CODE,
+                 sizeof(out->language) - 1);
+    out->language_is_public = 1;
+    out->purge_cache_on_next_startup = 0;
+    return LP_NOT_LINKED; /* no session: no live preference */
+}
+
+LpStatus lp_language_set_preference(const LpLanguagePreference* pref) {
+    if (pref == nullptr) return LP_INVALID_ARGUMENT;
+    if (pref->language[0] == '\0') return LP_INVALID_ARGUMENT;
+    if ((pref->language_is_public != 0 &&
+         pref->language_is_public != 1) ||
+        (pref->purge_cache_on_next_startup != 0 &&
+         pref->purge_cache_on_next_startup != 1))
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing to set */
+}
+
+LpStatus lp_language_update_agent_language(void) {
+    return LP_NOT_LINKED; /* no session, no cap to POST to */
+}
+
+LpStatus lp_language_purge_flag(int* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    *out = 0; /* echo: no purge pending without a session */
+    return LP_NOT_LINKED;
 }
 
 } // extern "C"
