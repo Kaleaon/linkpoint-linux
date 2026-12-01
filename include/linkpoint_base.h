@@ -5787,6 +5787,177 @@ LpStatus lp_language_update_agent_language(void);
  */
 LpStatus lp_language_purge_flag(int* out);
 
+/* ---- U-63 LANGUAGE section (Settings · LANGUAGE, the
+ * WinUI 3 section spec mirrored to Linux parameters) ----
+ *
+ * Source: the WinUI 3 LANGUAGE section spec (Windows loop
+ * session 184, hidden_files/language-section-spec.md,
+ * §§0–12, COMPLETE ~05:45 CST Dec 1, 2026) — the native
+ * shell layer on top of the landed U-63 core (base remote
+ * b72d1104, record 765ee1ff) and the pre-staged C-ABI
+ * claim (u63-cabi-claim-prestage.md, session 183).
+ * Specified in docs/LANGUAGE-SECTION-PARAMETERS.md;
+ * harness in tools/language_section_harness.cpp. This
+ * block adds 0 new C-ABI names (spec §8) — it pins the
+ * section contract the shell implements against the
+ * four counted names + five pure helpers below, and
+ * records the claim's freeze arithmetic.
+ *
+ * The section (D-LANG-1): LANGUAGE is an eighth
+ * category pill in Settings — on Linux its own Settings
+ * section (D-LANG-L1), not the cycle-24 GENERAL-row
+ * placement. LIVE in M2 (D-LANG-2): the picker, the
+ * public checkbox, Apply, and the file persist are live
+ * pre-login and in-session; only the cap POST is
+ * session-gated (LP_NOT_LINKED outside a session gates
+ * the POST, not the section).
+ *
+ * Apply semantics (D-LANG-3, spec §5 — write-then-
+ * update, the voice-processing / recording-consent
+ * precedent): the section has its OWN Apply button,
+ * never piggybacked on SAVE CHANGES. (1) Read the
+ * picker row -> code and the checkbox ->
+ * language_is_public. (2) Persist the per-account file
+ * FIRST (the core's v1 format verbatim); a failed write
+ * surfaces a status line ("Could not save the language
+ * preference.") and stops — the session value is not
+ * changed when the file did not persist. (3) Call
+ * lp_language_set_preference; when the RESOLVED language
+ * changes the core sets purge_cache_on_next_startup
+ * itself and fires the cap POST (a different code that
+ * resolves to the same catalogue sets no flag and fires
+ * no POST). (4) Public-only flip (D-U63-C4, K-LANG-9):
+ * after any set where language_is_public changed but
+ * the resolved language did not, the shell calls
+ * lp_language_update_agent_language to force the
+ * re-POST — the core posts only on a resolved-language
+ * change, so a public-only flip needs the shell push
+ * (the Android bridge does NOT do this — O-U63-C6 —
+ * and must not be copied here). (5) Re-render the shell
+ * chrome from the catalogue in the new resolved language
+ * immediately — live switch, no restart (D-LANG-4; the
+ * official viewer applies on next run, K-LANG-2).
+ * (6) Status line (below). The purge line appears while
+ * the flag is set.
+ *
+ * Pre-login rule (D-LANG-5): before any account is
+ * chosen the shell renders in the system language
+ * (resolve("default") against systemLanguage()); once
+ * an account is chosen, that account's stored
+ * preference governs. The preference is per-account,
+ * never per-machine. No language row on the login
+ * screen itself (D-LANG-8) — the picker lives only in
+ * Settings; the login screen renders in the resolved
+ * language for the chosen account.
+ *
+ * Purge-flag behaviour (D-LANG-6): the flag is set by
+ * lp_language_set_preference on a resolved-language
+ * change and cleared through the same setter, exactly
+ * per the core contract — and the section shows the
+ * pending state honestly ("Names will re-translate on
+ * next start." while lp_language_purge_flag reads 1)
+ * without ever claiming a purge happened. The flag has
+ * no consumer on any shell yet (O-U63-R8, K-LANG-8):
+ * no inventory-name cache exists anywhere; the real
+ * purge happens when the Linux inventory-name cache
+ * lands. Until then the flag is set/cleared per
+ * contract and the line is the honest pending state.
+ *
+ * Capabilities map (D-LANG-7): the settings
+ * capabilities map (lp_settings_capabilities_json,
+ * settings spec §8) gains "language": true — the
+ * SHELL-side map key, saying only "this section's
+ * controls are live". This is NOT a base getter:
+ * D-U63-C3 forbids lp_language_capabilities_json
+ * (availability is session-gated + per-region cap,
+ * reported by LP_NOT_LINKED on the verbs; a static
+ * capabilities getter would lie). NO such symbol is
+ * declared here. One key for the whole section, not
+ * per-control.
+ *
+ * {name} substitution is shell-side (D-LANG-9,
+ * D-U63-C6): lp_language_string renders placeholders
+ * INTACT; the shell substitutes them (Qt
+ * QString::arg() chains at the call site). An unknown
+ * variable stays literal (never blank, never dropped).
+ * The shell NEVER re-translates or "fixes" fr/ja
+ * (D-LANG-10, D63.5): the .ts catalogue is GENERATED
+ * from the core inventory, never hand-edited;
+ * native-speaker review is owed at the core before
+ * release (O-U63-R4) — a release gate, not a landing
+ * gate, and not this section's to perform.
+ *
+ * Status line (spec §3, after Apply): "Interface
+ * language saved for this account — <native name>
+ * (<resolved code>). <grid line>." The grid line is
+ * "The grid is told now." with a live session,
+ * "The grid is told when you connect." pre-login
+ * (K-LANG-5: the bridge line is the pre-login case
+ * only — do not copy it verbatim into the in-session
+ * case). No-session behaviour (T11): steps 1–2 run,
+ * the POST is deferred to the next login / region
+ * change, and the status line says "told when you
+ * connect" — never "told now" without a session. A
+ * failed POST is silent by core design; the section
+ * surfaces only what the shell itself failed to do
+ * (a file write). A missing cap (LP_NOT_LINKED) is
+ * not an error state in the UI.
+ *
+ * CLAIM PRE-STAGE §5 RECAP (recorded here, NOT
+ * re-decided — the claim owns its home/scope): the
+ * U-63 claim adds 4 counted names (2 getters + 2
+ * actions) + 5 pure helpers (no freeze count):
+ *   - lp_language_get_preference (getter, writes the
+ *     STORED code — "default" means the system
+ *     language, NOT the resolved code);
+ *   - lp_language_set_preference (action; the flag
+ *     clears through this setter, no separate clear
+ *     symbol);
+ *   - lp_language_update_agent_language (action;
+ *     shell calls it only to force a re-POST, e.g.
+ *     after a public-only flip, D-U63-C4);
+ *   - lp_language_purge_flag (getter, read-only);
+ *   - pure helpers lp_language_normalize,
+ *     lp_language_map_regional, lp_language_resolve,
+ *     lp_language_grid_code, lp_language_string.
+ * Freeze arithmetic (standing order): 152 -> 156 /
+ * 162 -> 166 (E-1 +2, LOD +4, B8.12 +4 in the landing
+ * order); 160 -> 164 if B8.12 takes its 2-action form.
+ * (Cycle 24 recorded the same +4 as 160 -> 164
+ * PROPOSED-ONLY under the then-current freeze 160 —
+ * same delta, different base; the claim session pins
+ * the base.) NO lp_language_capabilities_json
+ * (D-U63-C3). NO locale-seam symbol (D-U63-C8). NO
+ * native-name symbol. The claim itself is NOT landed
+ * by this header — this section is the TARGET CONTRACT
+ * the claim's export must satisfy, like every prior
+ * Linux cycle's contract.
+ *
+ * DELIBERATELY NOT DECLARED (this section): no new
+ * C-ABI name of any kind (spec §8: 0 new names); no
+ * picker-index symbol (the picker rows are Qt-side
+ * data — the harness models the index mapping, it is
+ * not a C-ABI surface); no purge-condition symbol
+ * (the resolved-change rule is a harness-local model
+ * over lp_language_resolve); no settings-capabilities
+ * getter (D-U63-C3); no "Translate incoming chat" row
+ * (that is U-50, K-LANG-1 — never share a control, a
+ * pref key, or a capabilities key with `language`);
+ * no German row (G-LANG-1, follow-up); no .ftl import
+ * button (G-LANG-4); no new event kind, no new
+ * session event (the language change is a shell-side
+ * re-render, not an event the base fires).
+ */
+
+/* LANGUAGE-section constants (verbatim section copy,
+ * the cycle-22 LP_RECORDING_* precedent — pinned
+ * strings the Qt shell renders, not core strings). */
+#define LP_LANGUAGE_SECTION_PICKER_ROW_COUNT 4
+#define LP_LANGUAGE_SECTION_CAPABILITIES_KEY "language"
+#define LP_LANGUAGE_SECTION_STATUS_GRID_NOW "The grid is told now."
+#define LP_LANGUAGE_SECTION_STATUS_GRID_LATER "The grid is told when you connect."
+#define LP_LANGUAGE_SECTION_PURGE_LINE "Names will re-translate on next start."
+
 #ifdef __cplusplus
 }
 #endif

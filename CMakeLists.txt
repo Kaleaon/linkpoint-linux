@@ -403,3 +403,24 @@ add_executable(spot_shadow_harness
     tools/spot_shadow_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(spot_shadow_harness PRIVATE include)
+
+# U-63 LANGUAGE-section harness (no Qt) ------------------------------
+# Mirror cycle 27: the WinUI 3 LANGUAGE section spec (Windows
+# session 184) translated to Linux parameters. The section adds
+# 0 new C-ABI names (spec §8) — it consumes the cycle-24
+# lp_language_* surface — so there is no stub function to add
+# here: the stub's existing pure functions are computed for
+# real (T1–T3, T6 over resolve, T7 over grid_code) and the
+# session calls fail honestly (LP_NOT_LINKED); the picker /
+# Apply / status-line / capabilities-map vectors (T4–T5,
+# T8–T20) are checked against harness-local reference models,
+# labelled as models in the harness. Same standing as the
+# other harnesses: a LINK CHECK ONLY. No live language leg is
+# claimed (no .so, no Qt 6, no Filament 3D view yet). The Qt 6
+# Settings LANGUAGE section + .ts -> .qm catalogue are
+# specified in docs/LANGUAGE-SECTION-PARAMETERS.md, not
+# probed here.
+add_executable(language_section_harness
+    tools/language_section_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(language_section_harness PRIVATE include)
