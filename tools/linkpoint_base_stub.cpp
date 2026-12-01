@@ -2775,6 +2775,222 @@ LpStatus lp_projector_texture_width(const char* texture_uuid,
     return LP_NOT_LINKED; /* no session: no width is remembered */
 }
 
+/* ---- Material pass: postLighting term + spot-entity suppression -- */
+/* PURE functions (prim_lit.mat postLighting term,
+ * selectBoundProjector, syncLights suppression,
+ * Materials.reproject): the stub computes them for real — no
+ * session, no network — the same standing as the lp_projector_*
+ * pure functions. No session function exists in this section
+ * (D-MAT-L2): the bound-projector state is shell-side
+ * material-instance state. */
+float lp_material_srgb_to_linear(float c) {
+    if (c <= LP_MATERIAL_SRGB_THRESHOLD) return c / 12.92f;
+    return std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+float lp_material_distance_attenuation(float center_distance,
+                                      float size, float falloff) {
+    if (size <= 0.0f) return 0.0f;
+    float n = (center_distance / size + falloff) / (1.0f + falloff);
+    if (n < 0.0f) n = 0.0f;
+    if (n > 1.0f) n = 1.0f;
+    float a = 1.0f - n;
+    return a * a * 2.0f;
+}
+
+void lp_material_dlit(const float color[3],
+                      const float texel_rgb[3], float texel_a,
+                      float edge_fade, float out[3]) {
+    if (color == nullptr || texel_rgb == nullptr || out == nullptr)
+        return;
+    for (int i = 0; i < 3; i++)
+        out[i] = color[i] * texel_rgb[i] * texel_a * edge_fade;
+}
+
+void lp_material_projector_diffuse(const float dlit[3],
+                                   float dist_atten, float shadow,
+                                   const float albedo[3], float nl,
+                                   float out[3]) {
+    if (dlit == nullptr || albedo == nullptr || out == nullptr)
+        return;
+    for (int i = 0; i < 3; i++)
+        out[i] = dlit[i] * LP_MATERIAL_PROJECTOR_INTENSITY *
+                 dist_atten * shadow *
+                 (albedo[i] / LP_MATERIAL_PROJECTOR_PI) * nl;
+}
+
+void lp_material_amb_rgb(const float tex_rgb[3], float tex_a,
+                         float u, float v, float out[3]) {
+    if (tex_rgb == nullptr || out == nullptr) return;
+    float radial = lp_projector_ambient_radial_falloff(u, v);
+    for (int i = 0; i < 3; i++)
+        out[i] = tex_rgb[i] * tex_a * radial;
+}
+
+float lp_material_amb_da(float ambiance, float nl,
+                         float dist_atten) {
+    float da = ambiance * (1.0f + (nl * nl * 0.5f + 0.5f));
+    da *= dist_atten;
+    float cap = 1.0f - nl;
+    return da < cap ? da : cap;
+}
+
+void lp_material_projector_ambiance(float amb_da,
+                                    const float color[3],
+                                    const float amb_rgb[3],
+                                    const float albedo[3],
+                                    float out[3]) {
+    if (color == nullptr || amb_rgb == nullptr ||
+        albedo == nullptr || out == nullptr)
+        return;
+    for (int i = 0; i < 3; i++)
+        out[i] = amb_da * color[i] * amb_rgb[i] *
+                 LP_MATERIAL_PROJECTOR_INTENSITY *
+                 (albedo[i] / LP_MATERIAL_PROJECTOR_PI);
+}
+
+int lp_material_projector_term(const LpSpotProjector* projector,
+                               float shadow,
+                               const float world_pos[3],
+                               const float normal[3],
+                               const float albedo[3],
+                               const float diffuse_texel[4],
+                               const float amb_texel[4],
+                               float out_rgb[3]) {
+    if (out_rgb != nullptr) {
+        out_rgb[0] = 0.0f;
+        out_rgb[1] = 0.0f;
+        out_rgb[2] = 0.0f;
+    }
+    if (projector == nullptr || world_pos == nullptr ||
+        normal == nullptr || albedo == nullptr ||
+        diffuse_texel == nullptr || amb_texel == nullptr ||
+        out_rgb == nullptr)
+        return 0;
+    LpProjectedTc tc{};
+    if (lp_projector_to_tc(projector, world_pos, &tc) != 0 ||
+        tc.clipped != 0)
+        return 0;
+    if (lp_projector_inside_cone(&tc) == 0) return 0;
+    float l_dist = 0.0f;
+    for (int i = 0; i < 3; i++)
+        l_dist += (world_pos[i] - projector->center[i]) *
+                  projector->axis[i];
+    float lod = lp_projector_focus_lod(l_dist, projector->focus,
+                                       projector->range,
+                                       projector->proj_lod);
+    float edge_fade = lp_projector_diffuse_edge_fade(
+        tc.u, tc.v, lod, projector->proj_lod);
+    float decoded_diffuse[3];
+    for (int i = 0; i < 3; i++)
+        decoded_diffuse[i] =
+            lp_material_srgb_to_linear(diffuse_texel[i]);
+    float color[3] = {projector->color_r, projector->color_g,
+                      projector->color_b};
+    float dlit[3];
+    lp_material_dlit(color, decoded_diffuse, diffuse_texel[3],
+                     edge_fade, dlit);
+    float center_dist = 0.0f;
+    for (int i = 0; i < 3; i++) {
+        float d = world_pos[i] - projector->center[i];
+        center_dist += d * d;
+    }
+    center_dist = std::sqrt(center_dist);
+    float dist_atten = lp_material_distance_attenuation(
+        center_dist, projector->size, projector->falloff);
+    float l_vec[3];
+    float l_len = 0.0f;
+    for (int i = 0; i < 3; i++) {
+        l_vec[i] = projector->origin[i] - world_pos[i];
+        l_len += l_vec[i] * l_vec[i];
+    }
+    l_len = std::sqrt(l_len);
+    float nl = 0.0f;
+    if (l_len > 0.0f) {
+        for (int i = 0; i < 3; i++)
+            nl += normal[i] * (l_vec[i] / l_len);
+        if (nl < 0.0f) nl = 0.0f;
+    }
+    float diffuse[3];
+    lp_material_projector_diffuse(dlit, dist_atten, shadow, albedo,
+                                  nl, diffuse);
+    float decoded_amb[3];
+    for (int i = 0; i < 3; i++)
+        decoded_amb[i] = lp_material_srgb_to_linear(amb_texel[i]);
+    float amb_rgb[3];
+    lp_material_amb_rgb(decoded_amb, amb_texel[3], tc.u, tc.v,
+                        amb_rgb);
+    float amb_da = lp_material_amb_da(projector->ambiance, nl,
+                                      dist_atten);
+    float amb[3];
+    lp_material_projector_ambiance(amb_da, color, amb_rgb, albedo,
+                                   amb);
+    for (int i = 0; i < 3; i++)
+        out_rgb[i] = diffuse[i] + amb[i];
+    return 1;
+}
+
+int lp_material_projector_select(const LpProjectorCandidate* candidates,
+                                 int32_t count,
+                                 const int32_t* widths,
+                                 int32_t* index_out) {
+    if (index_out != nullptr) *index_out = -1;
+    if (candidates == nullptr || widths == nullptr ||
+        index_out == nullptr || count < 0)
+        return 1;
+    for (int32_t i = 0; i < count; i++) {
+        if (candidates[i].spec.is_spot == 0) continue;
+        if (candidates[i].spec.projection_texture[0] == '\0')
+            continue;
+        if (widths[i] <= 0) continue;
+        *index_out = i;
+        return 0;
+    }
+    return 1;
+}
+
+int lp_material_projector_suppressed(int64_t local_id,
+                                    int64_t bound_local_id) {
+    if (bound_local_id < 0) return 0;
+    return local_id == bound_local_id ? 1 : 0;
+}
+
+int lp_material_projector_from_resolved(const LpSpotProjector* projector,
+                                        LpMaterialProjector* out) {
+    if (projector == nullptr || out == nullptr) return 1;
+    out->use = 1;
+    for (int i = 0; i < 3; i++) {
+        out->origin[i] = projector->origin[i];
+        out->axis[i] = projector->axis[i];
+        out->right[i] = projector->right[i];
+        out->up[i] = projector->up[i];
+        out->center[i] = projector->center[i];
+    }
+    out->tan_half_fov = projector->tan_half_fov;
+    out->aspect = projector->aspect;
+    out->near = projector->near;
+    out->range = projector->range;
+    out->focus = projector->focus;
+    out->ambiance = projector->ambiance;
+    out->proj_lod = projector->proj_lod;
+    out->color_r = projector->color_r;
+    out->color_g = projector->color_g;
+    out->color_b = projector->color_b;
+    out->falloff = projector->falloff;
+    out->size = projector->size;
+    out->shadow = LP_MATERIAL_PROJECTOR_SHADOW;
+    std::strncpy(out->texture, projector->texture,
+                 sizeof(out->texture) - 1);
+    out->texture[sizeof(out->texture) - 1] = '\0';
+    return 0;
+}
+
+int lp_material_projector_clear(LpMaterialProjector* out) {
+    if (out == nullptr) return 1;
+    out->use = 0;
+    return 0;
+}
+
 /* ---- U-65 Omnifilter + CmdLine — stub ------------------------------- */
 /* PURE functions (MessageRuleEngine / MessageHaystack / CmdLine):
  * the stub computes them for real — no session, no network — the

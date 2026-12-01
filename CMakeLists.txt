@@ -503,3 +503,25 @@ add_executable(omnifilter_harness
     tools/omnifilter_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(omnifilter_harness PRIVATE include)
+
+# Material pass (mirror cycle 31, E-3 remainder): the postLighting
+# term + spot-entity suppression in include/linkpoint_base.h (the
+# "Material pass" section). The pure functions (srgb_to_linear /
+# distance_attenuation / dlit / projector_diffuse / amb_rgb /
+# amb_da / projector_ambiance / projector_term /
+# projector_select / projector_suppressed /
+# projector_from_resolved / projector_clear) are computed by the
+# stub for real and are checked against the Android session-246
+# goldens (ProjectorSelectTest 6/6 + SpotProjectorMaterialTest 9/9
+# + computed term goldens); there is no session function in this
+# section (D-MAT-L2), so there is no session-honesty section in
+# the harness. Same standing as the other harnesses: a LINK CHECK
+# ONLY. No live term leg is claimed (no .so, no Qt 6, no Filament
+# 3D view yet). The Qt 6 consumption (Filament lit-material
+# postLighting application + per-frame reproject + suppression in
+# the light sync) is specified in docs/MATERIAL-PARAMETERS.md,
+# not probed here.
+add_executable(material_harness
+    tools/material_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(material_harness PRIVATE include)

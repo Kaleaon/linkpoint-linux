@@ -7480,8 +7480,384 @@ LpStatus lp_projector_prefetch_texture(const char* texture_uuid);
  * returns NULL — that is the recorded open flag, not a
  * bug in this contract.
  */
-LpStatus lp_projector_texture_width(const char* texture_uuid,
-                                    int32_t* width_out);
+/* ---- Material pass: postLighting term + spot-entity suppression
+ * (E-3 remainder, design §6) ---------------------------------- */
+/* Contract for the material-side postLighting term: the viewer's
+ * deferred spot pass (spotLightF.glsl + deferredUtil.glsl at
+ * cf58687) in forward form. Landed in Kaleaon/Linkpoint-Android
+ * remote main 1840ac32 (local 6175a1d, tree 6fe3c806; Android
+ * session 246 COMPLETE ~07:12 CST Dec 1, 2026). Source of truth
+ * (read-only, do not modify the Android trunk):
+ *   materials/prim_lit.mat + materials/prim_lit_mask.mat — the
+ *     postLighting term (identical in both; the mask discard
+ *     only touches the base-colour alpha)
+ *   app/.../world/Materials.kt — reproject (bind / unbind)
+ *   app/.../world/WorldRenderer.kt — syncLights: bound-projector
+ *     selection + entity suppression + shadow-slot exclusion
+ *   app/.../world/GpuTextures.kt — GpuTexture remembers the
+ *     fetched width (PROJECTOR_LOD — closes the s244 open flag
+ *     G-SPOT-PROJ-1)
+ *   core/scene/SpotProjector.kt — selectBoundProjector
+ *   app/test/.../SpotProjectorMaterialTest.kt — 9/9 vectors
+ *   core/test/.../ProjectorSelectTest.kt — 6/6 vectors
+ *   Design §6 (NEW-VERSION-DESIGN.md): the material passage;
+ *     the s238/s241 pipeline.cpp / llvovolume.cpp line pins are
+ *     STRUCK pending a re-pinning pass — do NOT cite them; the
+ *     shader pins (spotLightF, pointLightF, deferredUtil) and
+ *     the llprimitive.cpp pins are raw-verified s244/s246.
+ *
+ * THE MAPPING (verbatim from prim_lit.mat): the viewer runs one
+ * deferred pass per spot; the trunk is forward, so the single
+ * bound projector's contribution is added as Filament's
+ * postLightingColor — after the lit BRDF, before tone mapping —
+ * the forward analogue of the viewer's additive light-buffer
+ * pass. The term is diffuse + ambiance only. The diffuse lobe
+ * is the Lambertian forward analogue (albedo/pi x NdotL); the
+ * light direction for that NdotL is the projector ORIGIN
+ * (spotLightF:245), while the distance attenuation and the
+ * focus ramp use the light CENTER (clipProjectedLightVars:
+ * l_dist = -dot(center - pos, proj_n)). There is deliberately
+ * no far clip — the viewer never tests z > 1. The shadow
+ * factor multiplies the diffuse only (spotLightF:319); the
+ * ambiance is unshadowed (:330).
+ *   - Clip (clipProjectedLightVars, deferredUtil:254-285):
+ *     discard when the center-based distance is >= size or
+ *     the point lies before the near plane.
+ *   - Cone test (spotLightF:295-297): proj_tc.x/y in (0,1),
+ *     strict.
+ *   - Focus ramp (getProjectedLightDiffuseColor,
+ *     deferredUtil:454-467): lod 0 while l_dist <= focus,
+ *     ramping to projLod at focus + range.
+ *   - Diffuse sample (getTexture2DLodDiffuse, :384-413):
+ *     fetched at the ramped lod, decoded sRGB->linear
+ *     in-shader; edge fade det = min(lod/(projLod x 0.5), 1),
+ *     edge = 0.25 x det, fade = clamp(d/edge, 0, 1); lod 0 is
+ *     the sharpest — no fade — so an edge of 0 returns 1.0
+ *     (the viewer's d/0 limit); projLod <= 0 likewise.
+ *   - Distance attenuation (calcLegacyDistanceAttenuation,
+ *     deferredUtil:173-189): (1 - clamp((d+falloff)/
+ *     (1+falloff)))^2 x 2.0, with d normalized by size.
+ *   - Ambiance (getProjectedLightAmbiance, :423-442):
+ *     sampled at FULL projLod, NO focus ramp; radial falloff
+ *     (getTexture2DLodAmbient, :355-380); amb_da = ambiance x
+ *     (1 + nl^2 x 0.5 + 0.5), attenuated, capped at 1 - lit.
+ *     Noise is 1.0 (no dither texture in the trunk).
+ *   - Selection (selectBoundProjector): the FIRST candidate
+ *     in selection (closest-first) order whose projection
+ *     texture is resident — textureWidth returns its fetched
+ *     width, or null while downloading / decoding / failed.
+ *     A forward material carries one projector, so only the
+ *     nearest textured spot gets the texture-modulated term;
+ *     the others keep their Filament spot entities (plain
+ *     cone — a documented deviation, better than dark).
+ *   - Suppression (syncLights): the bound projector's
+ *     Filament entity is skipped — the light IS the material
+ *     term — and it is left out of the stale sweep, so any
+ *     entity it had is destroyed; it is also excluded from
+ *     the spot shadow slots, so no shadow map exists for it
+ *     (hence shadow is always 1.0 in this chunk).
+ *
+ * Decisions this chunk:
+ *   D-MAT-L1 header placement: this section sits AFTER the
+ *     spot-projector section (physical order follows the
+ *     dependency: projector -> material term). The U-65
+ *     "before U-68" note is claim standing order, not this
+ *     file's physical order (D-U65-L7 precedent).
+ *   D-MAT-L2 every function in this section is PURE — the
+ *     stub computes them for real, no session, no network.
+ *     There is NO session getter/action: the bound-projector
+ *     state is shell-side material-instance state (the Qt
+ *     shell owns the Filament instances); the base holds no
+ *     material instance to get or set. The prefetch +
+ *     texture-width session pair from cycle 29 is the only
+ *     session surface this pass needs.
+ *   D-MAT-L3 LpMaterialProjector mirrors the 19 material
+ *     uniforms (use flag, origin, axis, right, up,
+ *     tan_half_fov, aspect, near, range, focus, ambiance,
+ *     proj_lod, colour, falloff, size, center, shadow) +
+ *     the texture UUID — the C carrier for
+ *     Materials.reproject's two paths (bind / unbind).
+ *   D-MAT-L4 selection takes parallel arrays (candidates +
+ *     widths, -1 = not resident) instead of a texture-width
+ *     callback — C has no closures; the shell builds the
+ *     widths array from lp_projector_texture_width calls.
+ *     The function returns the INDEX of the bound candidate;
+ *     the shell then resolves it with
+ *     lp_spot_projector_resolve (one resolver, no duplicate).
+ *   D-MAT-L5 the composed term takes the two texels as
+ *     inputs — the C side cannot sample textures. The
+ *     caller samples the diffuse texel at the ramped lod
+ *     and the ambiance texel at full projLod (its own
+ *     texture sampling); the function decodes both
+ *     sRGB->linear itself, matching the shader, and derives
+ *     the ramped lod from l_dist internally.
+ *   D-MAT-L6 the sRGB EOTF is exposed per channel
+ *     (lp_material_srgb_to_linear) — the texture-upload
+ *     path stays linear-upload + in-shader decode (no
+ *     SRGB8_ALPHA8 upload); there is no upload-format
+ *     symbol in this contract.
+ *   D-MAT-L7 no specular-lobe symbol (open gap G-MAT-L1:
+ *     the viewer's pbrPunctual specular lobe has no
+ *     forward analogue here yet); no V-flip symbol
+ *     (G-SPOT-PROJ-2 still open); no far-clip symbol
+ *     (deliberate: the viewer never tests z > 1); no
+ *     per-spot shadow symbol (the bound projector is
+ *     excluded from the shadow slots; shadow is always
+ *     1.0 in this chunk).
+ * FREEZE DELTA (recorded, NOT decided here — the freeze
+ * is the C-ABI claim's job): +0 names — every function in
+ * this section is pure (D-MAT-L2), and pure helpers carry
+ * no freeze count per this header's convention
+ * (lp_mesh_lod_select_detail, lp_light_fade_visibility,
+ * lp_texture_eviction_gpu_bytes, lp_projector_* likewise
+ * carry none). Freeze STANDS at 164 standalone / 174
+ * standing order (latest recorded totals: language section
+ * 160 -> 164, U-65 166 -> 174). Note the cycle-29 projector
+ * session pair (+2) was never folded into a recorded
+ * total — the B8 claim owns the running total (F-C28-1
+ * precedent).
+ * Gaps carried: G-MAT-L1 specular lobe (no forward
+ * analogue yet); G-MAT-L2 texture V orientation
+ * unconfirmed on screen (G-SPOT-PROJ-2); G-MAT-L3
+ * on-screen look unverified (no device); G-MAT-L4 single
+ * projector only (other textured spots keep plain-cone
+ * entities). Open: O-MAT-1 shadow factor 1.0 until the
+ * bound projector gets a shadow slot; O-MAT-2 the
+ * per-spot shadow exclusion lives in the shell's sync —
+ * the suppression rule below is the contract.
+ */
+
+/* Material-projector constants (verbatim shader values). */
+#define LP_MATERIAL_PROJECTOR_INTENSITY 3.25f
+#define LP_MATERIAL_PROJECTOR_SHADOW 1.0f
+#define LP_MATERIAL_PROJECTOR_PI 3.14159265f
+#define LP_MATERIAL_PROJECTOR_QUARTER 0.25f
+#define LP_MATERIAL_SRGB_THRESHOLD 0.04045f
+
+/* LpMaterialProjector — mirrors the 19 material uniforms of
+ * prim_lit.mat / prim_lit_mask.mat (uUseProjector + the uProj*
+ * block) plus the bound texture UUID: the C carrier for
+ * Materials.reproject. use 1 = bound (the term applies);
+ * use 0 = unbound (the term adds nothing — a new material
+ * instance starts unbound until the next frame's reproject
+ * call). shadow is always LP_MATERIAL_PROJECTOR_SHADOW in
+ * this chunk: the bound projector is excluded from the spot
+ * shadow slots, so no shadow map exists for it yet. */
+typedef struct LpMaterialProjector {
+    int32_t use;               /* 1 = bound, 0 = unbound */
+    float origin[3];           /* projector apex */
+    float axis[3];             /* unit beam direction */
+    float right[3];            /* unit rotated prim +X */
+    float up[3];               /* unit rotated prim +Y */
+    float tan_half_fov;        /* tan(fov/2), cone-clamped */
+    float aspect;              /* scale.x / scale.y */
+    float near;                /* origin -> projector plane */
+    float range;               /* far - near, clamped >= 1e-3 */
+    float focus;
+    float ambiance;
+    float proj_lod;            /* log2(texture width) */
+    float color_r;             /* linear colour x alpha */
+    float color_g;
+    float color_b;
+    float falloff;             /* stored x 0.5 */
+    float size;                /* radius x 1.5 */
+    float center[3];           /* light position */
+    float shadow;              /* always 1.0 this chunk */
+    char texture[64];          /* projection-texture UUID string */
+} LpMaterialProjector;
+
+/* LpProjectorCandidate — mirrors ProjectorCandidate: one
+ * textured spot as a projector candidate, in selection
+ * (closest-first) order. The selection only reads
+ * spec.is_spot and spec.projection_texture; image /
+ * rotation / scale ride along so the shell can resolve the
+ * selected candidate with lp_spot_projector_resolve. */
+typedef struct LpProjectorCandidate {
+    LpFilamentLightSpec spec;
+    LpLightImageParams image;
+    float rotation_xyzw[4];
+    float scale[3];
+} LpProjectorCandidate;
+
+/*
+ * lp_material_srgb_to_linear — the sRGB->linear EOTF
+ * (srgbF.glsl:26-42, the standard sRGB curve: /12.92 below
+ * LP_MATERIAL_SRGB_THRESHOLD, pow((c+0.055)/1.055, 2.4)
+ * above), per channel. Applied to the base-colour, emissive
+ * and projection samples only — the viewer decodes those in
+ * shader (pbropaqueF.glsl:72-73, :103-104) and uploads every
+ * PBR texture linear. Pure: no base state is needed, so the
+ * stub computes it.
+ */
+float lp_material_srgb_to_linear(float c);
+
+/*
+ * lp_material_distance_attenuation — the PURE legacy
+ * distance attenuation (calcLegacyDistanceAttenuation,
+ * deferredUtil:173-189): (1 - clamp((d/size+falloff)/
+ * (1+falloff)))^2 x 2.0, with d the center-based distance
+ * normalized by size. Returns 0 when size <= 0 (a
+ * degenerate projector attenuates nothing). Pure: no base
+ * state is needed, so the stub computes it.
+ */
+float lp_material_distance_attenuation(float center_distance,
+                                      float size, float falloff);
+
+/*
+ * lp_material_dlit — the PURE dlit composition
+ * (getTexture2DLodDiffuse, deferredUtil:384-413):
+ * dlit = colour x texel.rgb x texel.a x edge_fade. The
+ * texel rgb must already be decoded sRGB->linear (the
+ * caller decodes, or the composed term does it). Pure: no
+ * base state is needed, so the stub computes it.
+ */
+void lp_material_dlit(const float color[3],
+                      const float texel_rgb[3], float texel_a,
+                      float edge_fade, float out[3]);
+
+/*
+ * lp_material_projector_diffuse — the PURE diffuse lobe
+ * (spotLightF:319): intensity = dist_atten x dlit x 3.25 x
+ * shadow; the forward BRDF is albedo/pi x NdotL, so the
+ * lobe is dlit x LP_MATERIAL_PROJECTOR_INTENSITY x
+ * dist_atten x shadow x (albedo/pi) x nl. Pure: no base
+ * state is needed, so the stub computes it.
+ */
+void lp_material_projector_diffuse(const float dlit[3],
+                                   float dist_atten, float shadow,
+                                   const float albedo[3], float nl,
+                                   float out[3]);
+
+/*
+ * lp_material_amb_rgb — the PURE ambiance texel
+ * (getTexture2DLodAmbient, deferredUtil:355-380):
+ * amb_rgb = texel.rgb x texel.a x radial(u, v). The texel
+ * rgb must already be decoded sRGB->linear. Pure: no base
+ * state is needed, so the stub computes it.
+ */
+void lp_material_amb_rgb(const float tex_rgb[3], float tex_a,
+                         float u, float v, float out[3]);
+
+/*
+ * lp_material_amb_da — the PURE ambiance density
+ * (getProjectedLightAmbiance, deferredUtil:423-442):
+ * amb_da = ambiance x (1 + nl^2 x 0.5 + 0.5), attenuated
+ * by dist_atten, capped at 1 - lit (nl is the trunk's lit
+ * proxy — ambiance adds nothing where the diffuse term
+ * already lights the fragment). nl must be in [0,1].
+ * Pure: no base state is needed, so the stub computes it.
+ */
+float lp_material_amb_da(float ambiance, float nl,
+                         float dist_atten);
+
+/*
+ * lp_material_projector_ambiance — the PURE ambiance lobe
+ * (spotLightF:330): amb_rgb x 3.25, UNSHADOWED — the shadow
+ * uniform must not appear here. amb = amb_da x colour x
+ * amb_rgb x LP_MATERIAL_PROJECTOR_INTENSITY x (albedo/pi).
+ * Pure: no base state is needed, so the stub computes it.
+ */
+void lp_material_projector_ambiance(float amb_da,
+                                    const float color[3],
+                                    const float amb_rgb[3],
+                                    const float albedo[3],
+                                    float out[3]);
+
+/*
+ * lp_material_projector_term — the PURE composed
+ * postLighting term (prim_lit.mat, the whole uUseProjector
+ * block): diffuse + ambiance for one fragment, or 0 when
+ * the term does not apply. Steps, in shader order: clip
+ * (center-based distance < size and z >= near — no far
+ * clip) via lp_projector_to_tc; cone test via
+ * lp_projector_inside_cone; focus ramp via
+ * lp_projector_focus_lod (l_dist is center-based);
+ * diffuse texel decoded sRGB->linear in here; edge fade
+ * via lp_projector_diffuse_edge_fade; distance
+ * attenuation; half-vector light direction from the
+ * ORIGIN (spotLightF:245); diffuse via
+ * lp_material_projector_diffuse; ambiance texel decoded
+ * and sampled at FULL projLod (no focus ramp) via
+ * lp_material_amb_rgb + lp_material_amb_da +
+ * lp_material_projector_ambiance. The texels are the raw
+ * (sRGB-encoded) samples — the function decodes them,
+ * matching the shader; the caller samples the diffuse
+ * texel at the ramped lod and the ambiance texel at full
+ * projLod (its own texture sampling). Returns 1 and fills
+ * out_rgb (diffuse + ambiance) when the term applies;
+ * returns 0 and zeroes out_rgb when the fragment is
+ * clipped, out of the cone, or any pointer is NULL.
+ * Pure: no base state is needed, so the stub computes it.
+ */
+int lp_material_projector_term(const LpSpotProjector* projector,
+                               float shadow,
+                               const float world_pos[3],
+                               const float normal[3],
+                               const float albedo[3],
+                               const float diffuse_texel[4],
+                               const float amb_texel[4],
+                               float out_rgb[3]);
+
+/*
+ * lp_material_projector_select — the PURE bound-projector
+ * selection (selectBoundProjector): the FIRST candidate in
+ * selection (closest-first) order whose projection texture
+ * is resident. candidates is the shell's array in selection
+ * order; widths is the parallel array of fetched widths
+ * (-1 = not resident — the shell builds it from
+ * lp_projector_texture_width calls; a width <= 0 means the
+ * texture is downloading / decoding / failed). Returns 0
+ * and fills *index_out with the bound candidate's index
+ * when one is resident; returns 1 and sets *index_out to
+ * -1 when no textured spot is resident yet (the shell
+ * unbinds — reproject with NULL — and retries next sync)
+ * or when any pointer is NULL or count < 0. The shell
+ * then resolves the selected candidate with
+ * lp_spot_projector_resolve. Pure: no base state is
+ * needed, so the stub computes it.
+ */
+int lp_material_projector_select(const LpProjectorCandidate* candidates,
+                                 int32_t count,
+                                 const int32_t* widths,
+                                 int32_t* index_out);
+
+/*
+ * lp_material_projector_suppressed — the PURE suppression
+ * rule (syncLights): 1 when the light with local_id is the
+ * bound projector and its Filament entity must be skipped
+ * (the light IS the material term — keeping the entity
+ * would double-count it); 0 otherwise. bound_local_id < 0
+ * means no projector is bound — nothing is suppressed.
+ * The suppressed light is also left out of the stale
+ * sweep (any entity it had is destroyed) and excluded
+ * from the spot shadow slots. Pure: no base state is
+ * needed, so the stub computes it.
+ */
+int lp_material_projector_suppressed(int64_t local_id,
+                                    int64_t bound_local_id);
+
+/*
+ * lp_material_projector_from_resolved — the PURE reproject
+ * bind (Materials.reproject, projector non-NULL): build
+ * the LpMaterialProjector uniform block from a resolved
+ * LpSpotProjector — use 1, shadow
+ * LP_MATERIAL_PROJECTOR_SHADOW, texture copied from the
+ * resolved projector. Returns 0 on success; 1 when any
+ * pointer is NULL (out untouched). Pure: no base state is
+ * needed, so the stub computes it.
+ */
+int lp_material_projector_from_resolved(const LpSpotProjector* projector,
+                                        LpMaterialProjector* out);
+
+/*
+ * lp_material_projector_clear — the PURE reproject unbind
+ * (Materials.reproject, projector NULL): clear the use
+ * flag — the term adds nothing — leaving the other
+ * uniforms untouched (stale uniforms are never read while
+ * use is 0). Returns 0 on success; 1 when out is NULL.
+ * Pure: no base state is needed, so the stub computes it.
+ */
+int lp_material_projector_clear(LpMaterialProjector* out);
 
 #ifdef __cplusplus
 }
