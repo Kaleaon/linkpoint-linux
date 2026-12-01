@@ -2997,3 +2997,148 @@ Nothing downloaded; /tmp harness binaries removed.
   not exist; the working pusher is
   `linkpoint-design-work/push/api_push_generic.py`
   (see §1).
+
+# Verification record — Linkpoint Linux, mirror cycle 29 (Dec 1, 2026)
+
+## 1. What landed
+
+Spot projector pass (design §6, E-3 remainder): the Android
+sessions 244/245 projector pass (Kaleaon/Linkpoint-Android
+remote main `5831c426`, local `d4b2c77`, tree `99e6ffba`;
+capture note `spot-projector-s244.md`) translated to the Linux
+C ABI contract — the resolver + texture-coordinate math +
+prefetch/residency surface ONLY. Local commit `3001644`,
+pushed to Kaleaon/linkpoint-linux main as `4d2896ed` (remote
+tree hash `100e2b71` == local tree hash, verified by the pusher
++ independent readback; remote head read immediately before
+push was still `32c865df`, tree `2e0d304e` == local parent tree
+— no push race; ref updated directly, no 422; remote head
+re-read after = `4d2896ed`, parent = `32c865df`).
+
+- Landed: spot-projector C ABI contract in
+  `include/linkpoint_base.h` (`LpSpotProjector` mirroring
+  `SpotProjector` basis form — origin + orthonormal basis
+  right/up/axis + tan(fov/2) + aspect + near/far/range +
+  focus/ambiance/projLod + linear colour × alpha + falloff +
+  size; `LpProjectedTc`; constants
+  `LP_PROJECTOR_HALF_FOV_MAX_RAD` (cone max − 1e-3),
+  `LP_PROJECTOR_MIN_SCALE` (1e-6),
+  `LP_PROJECTOR_MIN_RANGE` (1e-3),
+  `LP_DEFERRED_LIGHT_FALLOFF` (0.5); pure
+  `lp_projector_origin` / `lp_projector_range` /
+  `lp_projector_to_tc` / `lp_projector_inside_cone` /
+  `lp_projector_focus_lod` / `lp_projector_diffuse_edge_fade` /
+  `lp_projector_ambient_radial_falloff` / `lp_projector_lod` /
+  `lp_spot_projector_resolve`; session
+  `lp_projector_prefetch_texture` /
+  `lp_projector_texture_width`); `LpFilamentLightSpec` gains
+  `color_a` (colour alpha = intensity) + `light_falloff`
+  (stored falloff × 0.5, the deferred shader uniform);
+  `docs/SPOT-PROJECTOR-PARAMETERS.md` (Qt 6 consumption:
+  Filament projector application specified, not built — the
+  postLighting term is the material pass, NOT this cycle);
+  `tools/spot_projector_harness.cpp` + stub extension +
+  CMake target.
+- The E-3 remainder section's old "projection texture /
+  focus / ambiance: NOT applied" note now points at the new
+  section, and the spot-shadow section's "(the projector pass
+  is the next chunk)" note does the same (same treatment as
+  the cycle-12 fade note and the cycle-25 shadow note).
+- Deliberately NOT declared: no `selectBoundProjector` symbol
+  and NO Filament spot-entity suppression symbol (both belong
+  to the material-side `postLighting` term — Android session
+  246, IN FLIGHT); no `postLighting` / material symbol of any
+  kind; no texture-upload / fetch symbol (prefetch is a
+  residency probe only); no V-flip symbol (G-SPOT-PROJ-2).
+  The s238/s241 `pipeline.cpp` / `llvovolume.cpp` line pins
+  are STRUCK — they are not cited anywhere in this cycle's
+  work.
+- One in-cycle fix, kept on record: the harness was first
+  written with `nearf(got, want, 0.0f)` for three constant
+  checks; `nearf` uses strict `<`, so even an exact match
+  failed (3 `[FAIL]` on the first run). Fixed with a 1e-9f
+  tolerance on those three checks; the stub was never at
+  fault. Final run 98/98.
+- Base-seed untouched (U-65 in flight there; Windows-loop
+  Session 2 flag blocks base-seed ops). NO WORK-QUEUE claim
+  — the projector pass is already in Android remote main.
+
+## 2. New harness — VERIFIED
+
+`spot_projector_harness` compiles clean
+(`g++ -std=c++17 -Wall -Wextra`, zero warnings) and runs, all
+98 stub checks pass (constants 5; origin 9 incl. zero-scale
+coerce + fov-π clamp guards and 4 arg errors; range 3;
+projection 10 incl. the no-far-clip vector and 3 arg errors;
+cone 7; focus 8 incl. the center-based l_dist 2.6667 vector;
+edge fade / radial falloff 11; lod 4; resolve identity 19;
+resolve rotated 5; width-1 1; resolve null cases 9; session
+honesty 7). Every pure function is computed by the stub for
+real against the Android `SpotProjectorTest` 19/19 goldens;
+every session call fails honestly vs the stub (prefetch /
+texture_width valid UUID → `LP_NOT_LINKED`, width out
+untouched; NULL / empty UUID or NULL out →
+`LP_INVALID_ARGUMENT`). Local OpenSim answers on
+127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP at
+cycle start, no restore needed). Nothing downloaded; /tmp
+harness binaries removed.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All 24 prior harnesses compile clean (zero warnings) and run
+rc 0 after the stub extension: account_creation 114,
+camera_floater 36, camera 73, e1_light 13, e3_light 14,
+e3_remainder 55, eviction 28, i18n 99, language_section 87,
+light_fade 29, lod_ui 54, mesh_lod 47,
+motion_interpolation 50, spot_shadow 53, streaming 78,
+teleport 32, teleport_ui 63, u60_text_mode 29,
+u62_voice_moderation 105, u67_recording_consent 44,
+voice_gate 14 (`[ok]` counts); login + animesh ran rc 0
+base_not_linked (different output format, no `[ok]`
+markers). Strict `[FAIL]`-marker grep is 0 across all 25
+harnesses (macro's 7 "FAILED" / teleport's 4 / teleport_ui's
+9 "FAIL" strings are expected enum/phase names on `[ok]`
+lines — grep-verified). The `LpFilamentLightSpec` field
+addition (`color_a`, `light_falloff`) changed no prior
+harness's behaviour: every prior harness still reports
+base_not_linked as expected.
+
+## 4. Live leg (not claimed)
+
+- **Live legs L1–L3** (see the parameters doc §8): prefetch +
+  remembered width vs scripted traffic, resolve field-for-field
+  vs the §4 goldens, projection / focus-ramp leg — all wait on
+  the `.so` link + scripted PARAMS_LIGHT (0x20) /
+  PARAMS_LIGHT_IMAGE (0x40) traffic + the Filament 3D view.
+  OpenSim sends no PARAMS_LIGHT in normal traffic.
+- **Material-side `postLighting` term** (Android session 246,
+  in flight): `dlit × 3.25 × dist_atten × shadow` diffuse +
+  `amb_rgb × 3.25` ambiance in `prim_lit.mat` (+ masked
+  sibling) + Filament spot-entity suppression for textured
+  spots — the next chunk, NOT this one.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (Filament projector application): no Qt 6 on
+  this VM.
+- **Base `.so` link**: the base exports no C ABI yet — the
+  header remains a documented target contract the base-side
+  export must satisfy.
+- **Live legs L1–L3** (see §4).
+- **G-SPOT-PROJ-1** (projLod needs the fetched texture width
+  remembered — GpuTextures must remember the width alongside
+  the uploaded texture); **G-SPOT-PROJ-2** (texture V
+  orientation unconfirmed on screen); **G-SPOT-PROJ-3**
+  (on-screen look unverified, no device; live OpenSim proof
+  unattempted); **G-SPOT-PROJ-4** (material `postLighting`
+  term, session 246).
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle start and close — BELOW the
+  55 GB floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- **Pusher path**: the brief's
+  `linkpoint-repos-work/push/api_push_generic.py` does
+  not exist; the working pusher is
+  `linkpoint-design-work/push/api_push_generic.py`
+  (see §1).
