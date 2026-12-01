@@ -2444,10 +2444,16 @@ int lp_camera_floater_get_mode(int32_t* out);
  * inputs are safe, viewer-faithful: distance <= 0 or NaN
  * (camera inside the object) -> 3; radius <= 0 or NaN
  * (subtends nothing) -> 0.
- * Rounding ties: round to nearest, ties to even
- * (kotlin.math.round / C rintf). No pinned vector exercises
- * an exact .5 tie; do not "fix" the tie rule without a
- * viewer pin.
+ * Rounding ties: HALF-UP — the viewer's ll_round is
+ * floor(x + 0.5), half away from zero (cycle 15 settled
+ * this; the cycle-13/14 half-to-even rintf form was the
+ * Kotlin round() shape, not the viewer's). Pinned tie
+ * vectors (float-exact under the stub's evaluation
+ * order): tan 0.065 -> 0.07 (detail 2, not 1), tan
+ * 0.245 -> 0.25 (detail 3, not 2); see the mesh_lod
+ * harness T3b. A float tan rarely lands exactly on a
+ * tie, so these two are the pinned proof, not a
+ * general float-rounding claim.
  */
 int lp_mesh_lod_select_detail(float distance, float radius,
                               float lod_factor);
@@ -2653,18 +2659,20 @@ typedef enum LpStatus {
  * export lands. Payload:
  *   { "lod_factor": <float>, "draw_distance": <int metres>,
  *     "show_lod_debug": <bool>,
- *     "histogram": { "lowest": <int>, "low": <int>,
- *                    "medium": <int>, "high_lod": <int> },
+ *     "histogram": { "lowest_lod": <int>, "low_lod": <int>,
+ *                    "medium_lod": <int>, "high_lod": <int> },
  *     "selected": null |
  *       { "detail": <0-3>, "lod_name": "<string>",
  *         "distance": <float>, "radius": <float>,
  *         "tan": <float> } }
  * `selected` is null when nothing is selected (M3) or
  * when selection does not exist yet. `lod_name` is the
- * canonical lodName (O-LOD-UI-2); until it is pinned
- * the field is OMITTED and only `detail` is present —
- * the header carries the detail NUMBER only, never a
- * guessed name. The histogram counts DRAWN objects
+ * canonical lodName (MeshLod.kt:39 LOD_NAMES, pinned by
+ * Windows session 168; cycle 15) — but the field is still
+ * OMITTED from this snapshot until the base exports it, and
+ * only `detail` is present. The shell maps detail -> display
+ * name from its own pinned table; the header carries the
+ * detail NUMBER only, never a guessed name. The histogram counts DRAWN objects
  * only; culled objects (beyond draw distance) are not
  * counted and are not a fifth row. Before the first
  * frame after the overlay is enabled the histogram is
@@ -2752,14 +2760,15 @@ LpStatus lp_set_draw_distance(float metres);
  *     choice over renderer data, not a renderer mode.
  *     The getter echoes it so the snapshot stays
  *     complete.
- *   - Any lodName string constant: UNPINNED
- *     (O-LOD-UI-2 — the s235 capture note
- *     "lowest/low/medium/high_lod" and the cycle-13
- *     SelfTest "lowest_lod"/"high_lod" disagree).
- *     The LP_MESH_LOD_NAME_* keys above are LlMesh
- *     header keys, NOT display names; the overlay
- *     shows the detail number only until the
- *     canonical strings are pinned.
+ *   - Any lodName string constant: PINNED since cycle 15
+ *     — the canonical lodNames are
+ *     "lowest_lod/low_lod/medium_lod/high_lod"
+ *     (MeshLod.kt:39 LOD_NAMES, Windows session 168;
+ *     K-LOD-4 resolved). The LP_MESH_LOD_NAME_* keys above
+ *     are the same LlMesh header keys, and the overlay
+ *     shows the canonical name from the shell's own table.
+ *     The C-ABI snapshot still omits `lod_name` until the
+ *     base exports it (see lp_lod_json above).
  *   - No Quality Preset symbol (the viewer has no
  *     single preset that sets lodFactor; presets are
  *     a shell fiction unless a preset table is
@@ -2787,6 +2796,230 @@ LpStatus lp_set_draw_distance(float metres);
  * MeshLodFetcher is a shim that deletes when the
  * base lands its own (K-LOD-5 — build against this
  * C-ABI contract, not the shim).
+ */
+
+/* ==================================================================
+ * Teleport-attempt epoch guard (design §5/§6, Android
+ * sessions 236/237 — retryTeleport race hardening, landed
+ * Linkpoint-Android remote main 37e6d3af).
+ * TARGET CONTRACT — the base exports no C ABI yet (no @CName
+ * exports, no generated header, no .so), so this section is a
+ * documented target contract the base-side export must satisfy;
+ * it is NOT a live link. Never claim a teleport ran until the
+ * real .so leg runs (see the harness).
+ *
+ * Source of truth: core/ViewerSession.kt (teleportAttemptIds /
+ * nextTeleportAttemptId / startTeleportSession /
+ * failTeleportSession / retryTeleport / teleport) +
+ * core/model/Models.kt (TeleportSessionState.attemptId,
+ * TeleportPhase) + TeleportSessionLifecycleTest (5 tests).
+ *
+ * The guard in one sentence: every teleport attempt is
+ * stamped with a monotonic epoch id, and a failure that
+ * names an attempt applies ONLY while that attempt is still
+ * the current one — a stale attempt's async failure can
+ * neither clobber a newer retry's session nor resurrect a
+ * session teardown already cleared. This is session-state
+ * determinism only: it does not change what the grid sees,
+ * and the async teleport path itself is unchanged.
+ *
+ * The s203 flake it fixes: retryTeleport() used to launch an
+ * async attempt that threw at requireConnected() before doing
+ * any work and failed the freshly-started INITIATING session
+ * before the caller could observe it (once, under ~94% CPU
+ * contention). The fix fails SYNCHRONOUSLY when disconnected:
+ * no coroutine is launched on that path, so the post-call
+ * state is deterministic (session observable as FAILED with
+ * error "Not connected to Second Life", no exception thrown
+ * into the UI caller). The home branch is covered by the
+ * same path — teleportHome()'s own requireConnected() no
+ * longer escapes into the UI caller.
+ *
+ * The Qt 6 consumption is specified in
+ * docs/RETRY-TELEPORT-PARAMETERS.md, not built here.
+ * ================================================================== */
+
+/* Teleport phases (Models.kt TeleportPhase, in order). */
+typedef enum LpTeleportPhase {
+    LP_TELEPORT_INITIATING = 0,
+    LP_TELEPORT_CONTACTING = 1,
+    LP_TELEPORT_PREPARING = 2,
+    LP_TELEPORT_ARRIVING = 3,
+    LP_TELEPORT_COMPLETED = 4,
+    LP_TELEPORT_FAILED = 5,
+    LP_TELEPORT_CANCELLED = 6
+} LpTeleportPhase;
+
+/* Attempt id that means "unguarded" in lp_teleport_fail_session:
+ * the legacy behaviour — message handlers and timeouts keep
+ * failing the session without naming an attempt. A guarded
+ * call names an attempt id >= 0. */
+#define LP_TELEPORT_ATTEMPT_UNGUARDED ((int64_t)-1)
+
+/* Teleport session state (Models.kt TeleportSessionState).
+ * `attempt_id` is the monotonic id of the attempt this state
+ * belongs to, stamped by startTeleportSession (session 236);
+ * 0 = unstamped (legacy). `completed_at` is 0 while the
+ * session has not completed. `error` is empty unless the
+ * phase is FAILED. Strings are NUL-terminated; the caller
+ * owns the struct, the base owns the session. */
+typedef struct LpTeleportSessionState {
+    int32_t active;
+    char destination[256];
+    char region_name[256];
+    LpTeleportPhase phase;
+    int32_t step_percent;
+    char status_text[256];
+    char error[256];
+    int64_t attempt_id;
+    int64_t started_at;
+    int64_t completed_at;
+} LpTeleportSessionState;
+
+/*
+ * lp_teleport_next_attempt_id — the next teleport-attempt
+ * epoch id (ViewerSession.nextTeleportAttemptId, an
+ * AtomicLong counter starting at 0 and incremented per
+ * call: incrementAndGet). This MINTS an id — it advances
+ * the counter, exactly as the trunk function does. The
+ * shell must NOT call it to peek: ids need only be
+ * monotonic and unique per attempt, never gapless, so a
+ * minted-but-unused id is harmless, but a caller that
+ * mints one and then starts an attempt will see the
+ * attempt stamped with a HIGHER id. The normal path never
+ * calls this: every startTeleportSession stamps its own
+ * id, and the observable end for a caller is the
+ * `attempt_id` field of LpTeleportSessionState. This call
+ * exists so a test or a diagnostic can observe the
+ * counter advancing. Returns the minted id (>= 1), or -1
+ * when the base is not linked. (The base's counter is the
+ * authority; the shell never invents an attempt id of its
+ * own — minting goes through this call or not at all.)
+ */
+int64_t lp_teleport_next_attempt_id(void);
+
+/*
+ * lp_teleport_session — read the current teleport session
+ * (ViewerSession.teleportSession). Fills `out`; returns 0
+ * when a session exists, non-zero when there is no session
+ * or the base is not linked. The session is cleared ~500 ms
+ * after completion (completeTeleportSession) and immediately
+ * by cancel — a non-zero return after a teardown is the
+ * honest answer, not an error to paper over.
+ */
+int lp_teleport_session(LpTeleportSessionState* out);
+
+/*
+ * lp_teleport_attempt_id — the attempt id of the current
+ * teleport session, or -1 when there is no session / the
+ * base is not linked. 0 means the session is unstamped
+ * (legacy, pre-epoch). A caller that wants to fail a
+ * specific attempt reads this first and passes it to
+ * lp_teleport_fail_session; a caller that reads -1 must
+ * NOT guess an id.
+ */
+int64_t lp_teleport_attempt_id(void);
+
+/*
+ * lp_teleport_fail_session — mark the teleport session
+ * FAILED (ViewerSession.failTeleportSession). `reason` is
+ * the error text (the session's statusText becomes
+ * "Teleport failed: <reason>"). `attempt_id` selects the
+ * behaviour:
+ *   - >= 0 (guarded): the failure applies ONLY while the
+ *     current session's attempt id still matches. A stale
+ *     attempt's failure is a no-op: it neither clobbers a
+ *     newer retry's INITIATING session nor resurrects a
+ *     session teardown already cleared (guard returns
+ *     early on a null session instead of fabricating a
+ *     FAILED state).
+ *   - LP_TELEPORT_ATTEMPT_UNGUARDED (-1, legacy): the
+ *     failure applies unconditionally, fabricating a
+ *     FAILED state when no session exists. Message
+ *     handlers and timeouts keep this behaviour.
+ * Returns 0 when the call reached the base (a guarded
+ * no-op still returns 0 — the guard was evaluated; read
+ * the session to observe whether it applied), non-zero
+ * when the base is not linked. NULL `reason` is treated
+ * as an empty reason, not a crash.
+ */
+int lp_teleport_fail_session(const char* reason, int64_t attempt_id);
+
+/*
+ * lp_teleport_retry — retry the current teleport
+ * (ViewerSession.retryTeleport). Returns 0 when the call
+ * completed deterministically, non-zero when the base is
+ * not linked. Deterministic means one of two outcomes,
+ * both observable afterwards via lp_teleport_session with
+ * NO exception thrown into the caller and NO coroutine
+ * left running:
+ *   - connected: a new attempt starts (fresh attempt id,
+ *     phase INITIATING) and the previous request (or the
+ *     home branch, or teleport(destination)) is re-issued.
+ *     If teleport() throws before starting (e.g. a logout
+ *     raced the retry), the catch fails the session under
+ *     the NEW attempt's id — teleport() itself already
+ *     fails under its own id, so the catch only fires on
+ *     the pre-start path.
+ *   - disconnected: the session is marked FAILED
+ *     synchronously with error "Not connected to Second
+ *     Life" and NO async attempt is launched — the
+ *     post-call state does not move. This is the s203 fix.
+ * A retry with no current session is a no-op returning 0
+ * (there is no destination to retry to).
+ */
+int lp_teleport_retry(void);
+
+/*
+ * lp_teleport — teleport to a region by name
+ * (ViewerSession.teleport). `x`/`y`/`z` default to
+ * 128/128/30 in the base when the caller passes 0 for all
+ * three (pass explicit values otherwise). Returns 0 when
+ * the lookup + request started, non-zero when the base is
+ * not linked or `region_name` is NULL/empty. The region
+ * lookup is async (MapNameRequest, 15 s timeout): a lookup
+ * failure fails the session GUARDED by the attempt id this
+ * call's startTeleportSession stamped, so a failure from
+ * this lookup cannot clobber a newer retry's session if
+ * one started while the lookup was in flight. The caller
+ * observes the outcome via lp_teleport_session (FAILED +
+ * error), never via this return code. The grid-visible
+ * traffic (MapNameRequest, then TeleportLocationRequest
+ * with the region handle) is unchanged by the guard.
+ */
+int lp_teleport(const char* region_name, float x, float y, float z);
+
+/* Deliberately NOT declared in this section:
+ *   - lp_teleport_home: the retry home branch is internal
+ *     to lp_teleport_retry; no separate home symbol this
+ *     chunk (the shell retries; it does not start a home
+ *     teleport directly).
+ *   - lp_teleport_cancel: cancelTeleportSession exists in
+ *     the trunk, but no shell surface needs it this chunk
+ *     (the overlay's Cancel button is specified in
+ *     docs/RETRY-TELEPORT-PARAMETERS.md as follow-up; the
+ *     teardown rule — guarded failure must not resurrect
+ *     a cleared session — is pinned by the harness
+ *     reference model, not by a cancel call here).
+ *   - No TeleportStart / TeleportProgress / TeleportFailed
+ *     message-handler symbol: the base consumes those
+ *     internally (ViewerSession.onMessage); the shell's
+ *     observable end is lp_teleport_session.
+ *   - No UI / renderer symbol: the guard is session-state
+ *     determinism, not a view. The overlay that displays
+ *     the session is Qt 6, specified in the parameters
+ *     doc, not declared here.
+ *   - No back-off / retry-count symbol: the failed-map
+ *     retry has no back-off (trunk honest limit, carried).
+ * Traps pinned: the epoch counter is base-internal and
+ * monotonic — never reset it, never reuse an id, never
+ * mint one shell-side; a guarded failure on a stale id
+ * is a silent no-op by design (not an error); the
+ * disconnected retry path launches NO coroutine, so a
+ * caller must not wait for async work that will never
+ * come; teleport() failing under its own attempt id means
+ * the retry catch is pre-start-only — do not "fix" it
+ * into a second failure path.
  */
 
 #ifdef __cplusplus

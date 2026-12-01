@@ -71,21 +71,22 @@ only what the UI may assume.)
    FOV-adjusted tan, a HUD-detail-3 badge, or a
    rigged-distance note.
 
-### Rounding flag (T7)
+### Rounding (T7) — pinned half-up (cycle 15)
 
 The spec's vectors are computed half-up (viewer's
-`ll_round`); the cycle-13 stub resolver uses `rintf`
-(half-to-even, matching Kotlin `round()`). The two
-rules DIVERGE on exact ties — tan 0.065 → half-up 0.07
-(detail 2) vs half-even 0.06 (detail 1); tan 0.245 →
+`ll_round`, `floor(x + 0.5)`); the cycle-15 stub resolver
+implements half-up (the cycle-13/14 `rintf` half-to-even
+form was the Kotlin `round()` shape, not the viewer's).
+The two rules DIVERGE on exact ties — tan 0.065 → half-up
+0.07 (detail 2) vs half-even 0.06 (detail 1); tan 0.245 →
 half-up 0.25 (detail 3) vs half-even 0.24 (detail 2) —
 and AGREE on 0.025 (detail 0) and 0.035 (detail 1).
-`tools/lod_ui_harness.cpp` proves the divergence on
-exact decimal ties (integer-thousandths arithmetic) and
-flags it; it does not silently re-derive the spec's
-vectors. The tie rule is a claim-time pin for the real
-export — do not "fix" the stub's tie rule without a
-viewer pin.
+`tools/lod_ui_harness.cpp` proves the pinned rule on
+exact decimal ties (integer-thousandths arithmetic) AND
+against the resolver on the two float-exact tie vectors
+(detail(200, 13) == 2, detail(200, 49) == 3; probed to
+land exactly on .5). The tie rule is settled — do not
+re-open it without a viewer pin.
 
 ## 3. Control map (translated from the Windows spec)
 
@@ -203,7 +204,7 @@ overlay shows one card, read from `lp_lod_json`'s
 
 | Row | Value | Source |
 |---|---|---|
-| LOD | `high_lod` (3) / `medium` (2) / `low` (1) / `lowest` (0) | Draw signature's selected LOD — the resolver output, not a recomputation |
+| LOD | `high_lod` (3) / `medium_lod` (2) / `low_lod` (1) / `lowest_lod` (0) | Draw signature's selected LOD — the resolver output, not a recomputation |
 | Distance | metres, 1 decimal | Camera distance the renderer used for the resolve |
 | Radius | metres, 2 decimals | `0.5·|scale|` as the renderer computed it |
 | tan | 4 decimals | `(lod_factor * radius) / distance`, as resolved |
@@ -217,19 +218,18 @@ overlay shows one card, read from `lp_lod_json`'s
   reports. If the renderer cannot report an input, that
   row shows "—", never a shell-side recomputation.
 - The LOD name shown is the canonical `lodName`
-  (O-LOD-UI-2). Until the canonical strings are pinned,
-  the card shows the detail number only (`LOD 3`), never
-  a guessed name. The harness's T11 display check uses
-  the spec's s235 capture-note naming
-  ("lowest/low/medium/high_lod") as the PROVISIONAL
-  display table and flags it as such — the C-ABI
-  snapshot omits `lod_name` until pinned, and the
-  `LP_MESH_LOD_NAME_*` keys are LlMesh header keys,
-  NOT display names.
+  (`MeshLod.kt:39` `LOD_NAMES`, pinned by Windows session
+  168): `lowest_lod / low_lod / medium_lod / high_lod`
+  (cycle 15 re-pins the display table to these keys;
+  K-LOD-4 resolved — the `_lod` forms win). The C-ABI
+  snapshot still omits `lod_name` — the shell maps detail
+  -> display name from its own table — and the
+  `LP_MESH_LOD_NAME_*` keys are the same LlMesh header
+  keys the canonical names come from.
 
 ### 4.3 Detail histogram (live counts)
 
-- A four-row strip: `lowest N · low N · medium N ·
+- A four-row strip: `lowest_lod N · low_lod N · medium_lod N ·
   high_lod N`, where N is the count of drawn objects
   currently at that detail. Title: "MESH LOD".
 - Update: polled at 1 Hz from the renderer's per-frame
@@ -308,16 +308,21 @@ no handle here):
 
 - `lp_lod_json(char* out, size_t out_len)` — snapshot
   getter. Payload: `lod_factor`, `draw_distance`,
-  `show_lod_debug`, `histogram {lowest, low, medium,
-  high_lod}`, `selected` null | `{detail, lod_name,
-  distance, radius, tan}`. `lod_name` is OMITTED
-  until O-LOD-UI-2 pins it.
+  `show_lod_debug`, `histogram {lowest_lod, low_lod,
+  medium_lod, high_lod}`, `selected` null | `{detail,
+  lod_name, distance, radius, tan}`. `lod_name` is OMITTED
+  from the snapshot (the shell maps detail -> name from its
+  own pinned table; the base export of `lod_name` is a
+  follow-up).
 - `lp_lod_capabilities_json(char* out, size_t out_len)`
   — flat snake_case booleans:
   `lod_factor_settable`, `draw_distance_settable`,
   `avatar_lod_factor_settable: false`,
   `histogram_available`, `selected_lod_available`,
-  `lod_names_pinned: false` (until O-LOD-UI-2).
+  `lod_names_pinned: false` (the SNAPSHOT does not carry
+  `lod_name` yet; the shell-side display names ARE pinned
+  since cycle 15 — the capability tracks the snapshot,
+  not the display table).
 - `lp_set_lod_factor(float)` → `LpStatus`:
   `LP_INVALID_ARGUMENT` below 0.01 (or NaN); clamps
   at 4.0 above (Linkpoint choice, O-LOD-UI-1);
@@ -347,7 +352,7 @@ polled, not pushed).
 Radius 1.0, lodFactor 1.0 unless stated. `tan =
 lodFactor * radius / distance`, rounded to 0.01,
 then thresholds {0.03, 0.06, 0.24}. (Spec vectors are
-computed half-up; see §2 rounding flag.)
+computed half-up; see §2 rounding.)
 
 - **T1** — d=100, tan=0.01 → detail 0.
 - **T2** — d=33.33, tan=0.030003 → 0.03 → 0;
@@ -365,8 +370,8 @@ computed half-up; see §2 rounding flag.)
 - **T7** — tan 0.025 → 0.03 → 0; 0.035 → 0.04 → 1;
   0.065 → 0.07 → 2; 0.245 → 0.25 → 3; exactly 0.03
   → 0; exactly 0.06 → 1; exactly 0.24 → 2.
-  (Half-up. The half-even stub diverges on 0.065 and
-  0.245 — see §2.)
+  (Half-up, pinned cycle 15; the resolver agrees on the
+  float-exact tie vectors — see §2.)
 - **T8** — radius 2, lodFactor 0.5, d=20:
   tan=(0.5*2)/20=0.05 → detail 1.
 - **T9** — scale (2,2,2): |scale|=√12≈3.464,
@@ -374,9 +379,9 @@ computed half-up; see §2 rounding flag.)
 - **T10** — d=0 → 3; d<0 → 3; d=NaN → 3; radius ≤ 0
   → 0.
 - **T11** — overlay display check (canned payload):
-  histogram {lowest: 12, low: 40, medium: 88,
+  histogram {lowest_lod: 12, low_lod: 40, medium_lod: 88,
   high_lod: 5}, selected {detail: 2, distance: 4.17,
-  radius: 1.0, tan: 0.2398} renders "medium (2)",
+  radius: 1.0, tan: 0.2398} renders "medium_lod (2)",
   "4.2 m", "1.00 m", "0.2398", "12 · 40 · 88 · 5".
 
 ## 9. Key corrections (design vs reality)
@@ -391,9 +396,11 @@ computed half-up; see §2 rounding flag.)
   displays the renderer's resolved detail + reported
   inputs and shows "—" for any input the renderer
   cannot report. No second resolver in the shell.
-- **K-LOD-4** — "lowest" vs "lowest_lod" is UNRESOLVED
-  (O-LOD-UI-2). Neither side is corrected here; the
-  UI shows the detail number until pinned.
+- **K-LOD-4** — "lowest" vs "lowest_lod" RESOLVED in cycle
+  15: the canonical names are the `_lod` forms
+  (`MeshLod.kt:39` `LOD_NAMES`, pinned by Windows session
+  168). The display table and the histogram strip use
+  `lowest_lod / low_lod / medium_lod / high_lod`.
 - **K-LOD-5** — the bridge `MeshLodFetcher` is a shim,
   not the base. Build against the C-ABI contract, not
   the shim's shape; the shim's deletion must not move
@@ -405,8 +412,11 @@ computed half-up; see §2 rounding flag.)
 
 - **G-LOD-1 / O-LOD-UI-1** — `MAX_LOD_FACTOR`
   unpinned; slider caps at 4.0 as a Linkpoint choice.
-- **G-LOD-2 / O-LOD-UI-2** — LOD name strings
-  unpinned; the C-ABI omits `lod_name` until pinned.
+- **G-LOD-2 / O-LOD-UI-2** — LOD name strings: the
+  DISPLAY names are pinned since cycle 15 (canonical
+  `lodNames`, §4.2); the C-ABI snapshot still omits
+  `lod_name` and `lod_names_pinned` stays false until the
+  base exports it.
 - **G-LOD-3 / O-LOD-UI-3** — bridge draw-signature
   LOD carriage unverified (whether the cycle-13 port
   carries the selected LOD per drawn object). If it
@@ -445,14 +455,15 @@ computed half-up; see §2 rounding flag.)
 
 `tools/lod_ui_harness.cpp` compiles clean
 (`g++ -std=c++17 -Wall -Wextra`, zero warnings) and
-runs against the stub: all 49 stub checks pass (T1–T6,
+runs against the stub: all 54 stub checks pass (T1–T6,
 T8–T10 resolver agreement, setter validation incl.
 `LP_INVALID_ARGUMENT` below 0.01 / outside 16–512,
-getters failing honestly as `base_not_linked`, T11
-display formatting against the canned payload), with 2
-rounding divergences flagged (T7: 0.065 and 0.245 —
-half-up vs half-even, claim-time pin). See
-`docs/VERIFICATION.md` (cycle-14 record).
+getters failing honestly as `base_not_linked`, T7
+half-up tie vectors against the resolver, T11 display
+formatting against the canned payload — "medium_lod (2)").
+Rounding is pinned half-up since cycle 15; no
+divergences remain flagged. See
+`docs/VERIFICATION.md` (cycle-15 record).
 
 Pending (honest, not faked): Qt 6 build (no Qt 6 on
 VM); base `.so` link (no C ABI export yet); the live

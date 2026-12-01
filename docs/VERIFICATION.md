@@ -1173,3 +1173,130 @@ restore needed).
 - **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
   Nothing was downloaded this cycle; source-only work, /tmp
   harness binaries removed.
+
+# Verification record — Linkpoint Linux, mirror cycle 15 (Dec 1, 2026)
+
+## 1. What landed
+
+- Retry-teleport epoch-guard C ABI contract in
+  `include/linkpoint_base.h` (§ Teleport-attempt epoch guard):
+  `LpTeleportPhase` (INITIATING..CANCELLED, the
+  `Models.kt TeleportPhase` order), `LpTeleportSessionState`
+  with `attempt_id`, `lp_teleport_next_attempt_id` (mints —
+  advances the counter; a diagnostic, not a peek),
+  `lp_teleport_session`, `lp_teleport_attempt_id`,
+  `lp_teleport_fail_session` (guarded vs
+  `LP_TELEPORT_ATTEMPT_UNGUARDED` -1), `lp_teleport_retry`
+  (synchronous disconnected-fail, no coroutine launched),
+  `lp_teleport` (lookup-failure threading on both failure
+  paths). Deliberately NOT declared: `lp_teleport_home`,
+  `lp_teleport_cancel`, any TeleportStart/Progress/Failed
+  message-handler symbol, any UI/renderer symbol, any
+  back-off symbol.
+- `docs/RETRY-TELEPORT-PARAMETERS.md` (Qt 6 consumption:
+  resizable overlay child window, keyboard-first Tab/Enter/
+  Esc, XDG config — no new key this chunk, test vectors
+  R-T1..R-T5 mirroring the two new Android tests plus the
+  disconnected-retry determinism test).
+- `tools/teleport_harness.cpp` + stub extension + CMake
+  target.
+- Rounding fold-in (cycle 14 settled the rule): the
+  cycle-13 LOD stub's `rintf` (half-to-even, Kotlin
+  `round()`) replaced by the viewer's `ll_round` half-up
+  form `floor(x + 0.5)` in `tools/linkpoint_base_stub.cpp`,
+  with the header comment, `docs/MESH-LOD-PARAMETERS.md`
+  and `docs/LOD-UI-PARAMETERS.md` updated; the T11
+  display-name table re-pinned to the canonical lodNames
+  (`lowest_lod/low_lod/medium_lod/high_lod`, `MeshLod.kt:39`
+  `LOD_NAMES`, pinned by Windows session 168; K-LOD-4
+  resolved). The C-ABI snapshot still omits `lod_name` —
+  the shell maps detail -> name from its own pinned table;
+  `lod_names_pinned` stays false (it tracks the snapshot,
+  not the display table).
+
+## 2. Base surface read (read-only, no base-seed change)
+
+Pinned field-for-field against the landed Android trunk
+(local `~/workspace/linkpoint-android`, commit 98bcf30 —
+the commit pushed as remote main 37e6d3af; capture note
+`retry-teleport-race-s236.md`): `ViewerSession.kt`
+`teleportAttemptIds` / `nextTeleportAttemptId()` /
+`startTeleportSession` / `failTeleportSession` /
+`retryTeleport` / `teleport` (incl. both lookup-failure
+`failTeleportSession` calls at :1023/:1029),
+`Models.kt` `TeleportSessionState.attemptId` (:135) and
+`TeleportPhase` (:105-115), `TeleportSessionLifecycleTest`
+5 tests (the two new ones + the disconnected-retry test
+read in full). `MeshLod.kt:39` `LOD_NAMES` read for the
+re-pin. The local base-seed clone was NOT read for this
+cycle (U-62 in flight there; Session 2 flag blocks
+base-seed ops) and was not touched.
+
+## 3. New harness — VERIFIED
+
+`teleport_harness` compiles clean (`g++ -std=c++17
+-Wall -Wextra`, zero warnings) and runs against the stub:
+all 32 stub checks pass (every call fails honestly as
+`base_not_linked`; R-T1/R-T2/R-T3/R-T4/R-T5 vectors pass
+against the in-harness reference model — the guard rule
+transcribed from `ViewerSession.kt`). The 4 "FAIL" strings
+in the output are the word FAILED in `[ok]` check names
+(the FAILED phase), not failed checks. Local OpenSim
+answers on `http://127.0.0.1:9000/` (HTTP 404 on `/` =
+grid listening; grid was UP at cycle start, no restore
+needed).
+
+## 4. Prior harnesses re-run after the stub change — VERIFIED
+
+All thirteen prior harnesses recompiled clean (zero
+warnings) and re-ran, exit 0, still `base_not_linked` as
+expected: login + animesh (different output format, no
+[ok] markers, both ran and reported honestly), e1_light
+13/13 [ok], e3_light 14, u60_text_mode 29, eviction 28,
+camera 73, camera_floater 36, light_fade 29, macro 22,
+voice_gate 14, mesh_lod 47 (was 45 — the two new T3b
+half-up tie vectors, detail(200, 13) == 2 and
+detail(200, 49) == 3, pass; the old T3 vectors are
+unchanged under half-up), lod_ui 54 (was 49 checks + 2
+flags — T7 now asserts the pinned half-up rule with
+resolver agreement on the tie vectors, T11 renders
+"medium_lod (2)"; zero flags remain). (The macro
+harness's 7 "FAILED" strings are the expected
+MacroOutcome.FAILED enum values on [ok] lines, not failed
+checks; the teleport harness's 4 are the FAILED phase
+name on [ok] lines.) /tmp harness binaries removed.
+
+### Rounding fix (T3b)
+
+The viewer's `ll_round` is `floor(x + 0.5)`, half away
+from zero. The two tie vectors land exactly on .5 in
+float under the stub's evaluation order — probed:
+`(13/200)*100 == 6.5` and `(49/200)*100 == 24.5` — and
+DISTINGUISH the rules (half-even would give detail 1 /
+2; half-up gives 2 / 3). The old `rintf` form would
+have failed both new vectors; the new `floor(+0.5)`
+form passes them and every prior vector.
+
+## 5. Live leg (not claimed)
+
+The live teleport leg (R-T1/R-T2/R-T3 against a live
+session + the grid-visible traffic check — MapNameRequest
+then TeleportLocationRequest with the region handle,
+unchanged by the guard) waits on the base `.so` link + a
+live session vs the local OpenSim. No live teleport is
+claimed. Local OpenSim answers on `http://127.0.0.1:9000/`
+(HTTP 404 on `/` = grid listening; grid was UP at cycle
+start, no restore needed).
+
+## 6. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (teleport overlay + Retry button): no Qt 6
+  on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live teleport leg** (see §5): waits on the `.so` link +
+  a live session vs the local OpenSim.
+- **Disk**: 54 GB free at cycle close — BELOW the 55 GB floor.
+  Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.

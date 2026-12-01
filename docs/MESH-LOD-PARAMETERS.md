@@ -51,8 +51,13 @@ else       -> 3 (high_lod)
 - The 0.01 rounding moves the effective boundaries: tan
   0.0345 rounds to 0.03 (detail 0 holds a little past the
   raw 0.03 threshold); tan 0.0357 rounds to 0.04 (detail
-  1). Rounding ties go to even (`kotlin.math.round` /
-  C `rintf`); no pinned vector exercises an exact .5 tie.
+  1). Rounding ties are HALF-UP — the viewer's `ll_round`
+  is `floor(x + 0.5)`, half away from zero (cycle 15 settled
+  this; the cycle-13/14 half-to-even `rintf` form was the
+  Kotlin `round()` shape, not the viewer's). Pinned tie
+  vectors (T3b, float-exact under the stub's evaluation
+  order, probed): tan 0.065 -> 0.07 (detail 2, not 1), tan
+  0.245 -> 0.25 (detail 3, not 2).
 - The 3.0 threshold never binds — detail 3 is the else
   branch (tan > 0.24). It is named in the contract only so
   the pinned table is complete.

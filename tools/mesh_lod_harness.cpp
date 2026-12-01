@@ -49,6 +49,12 @@
  *     0.0345 -> 0.03), detail(28, 1) = 1 (tan 0.0357 ->
  *     0.04); detail(16, 1) = 1 (tan 0.0625 -> 0.06, not
  *     0.07).
+ *   T3b exact ties are half-up (cycle 15, viewer's ll_round
+ *     floor(x + 0.5)): detail(200, 13) = 2 (tan 0.065 ->
+ *     0.07), detail(200, 49) = 3 (tan 0.245 -> 0.25); the
+ *     ties land exactly on .5 in float under the stub's
+ *     evaluation order (probed) and distinguish half-up
+ *     from half-even (which would give 1 / 2).
  *   T4 lodFactor scales the angle: detail(8, 1, 1) = 2 (tan
  *     0.125), detail(8, 1, 2) = 3 (tan 0.25), detail(8, 1,
  *     0.1) = 0 (tan 0.0125 -> 0.01).
@@ -167,6 +173,19 @@ int main() {
           lp_mesh_lod_select_detail(28.0f, 1.0f, 1.0f) == 1);
     check("T3: detail(16, 1) == 1 (tan 0.0625 -> 0.06, not 0.07)",
           lp_mesh_lod_select_detail(16.0f, 1.0f, 1.0f) == 1);
+
+    /* ---- T3b exact ties are half-up (cycle 15) ----------------- */
+    /* The viewer's ll_round is floor(x + 0.5), half away from
+     * zero. These two ties land exactly on .5 in float under
+     * the stub's evaluation order — probed: (13/200)*100 ==
+     * 6.5 and (49/200)*100 == 24.5 — and DISTINGUISH the
+     * rules: half-even (the old rintf form) would round them
+     * to 0.06 / 0.24 (detail 1 / 2); half-up rounds to 0.07 /
+     * 0.25 (detail 2 / 3). */
+    check("T3b: detail(200, 13) == 2 (tan 0.065 -> 0.07 half-up)",
+          lp_mesh_lod_select_detail(200.0f, 13.0f, 1.0f) == 2);
+    check("T3b: detail(200, 49) == 3 (tan 0.245 -> 0.25 half-up)",
+          lp_mesh_lod_select_detail(200.0f, 49.0f, 1.0f) == 3);
 
     /* ---- T4 lodFactor scales the apparent angle ------------------ */
     check("T4: detail(8, 1, 1) == 2 (tan 0.125)",

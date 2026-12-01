@@ -879,14 +879,18 @@ int lp_camera_floater_get_mode(int32_t* out) {
 int lp_mesh_lod_select_detail(float distance, float radius,
                               float lod_factor) {
     /* MeshLod.selectDetail, verbatim: degenerate inputs first,
-     * lodFactor clamped >= 0.01, tan rounded to 0.01 (ties to
-     * even — kotlin.math.round / rintf), then the thresholds. */
+     * lodFactor clamped >= 0.01, tan rounded to 0.01 HALF-UP
+     * (the viewer's ll_round: floor(x + 0.5), half away from
+     * zero — cycle 15 settled this; the cycle-13/14 rintf
+     * half-to-even form was the Kotlin round() shape, not
+     * the viewer's), then the thresholds. */
     if (distance <= 0.0f || std::isnan(distance)) return 3;
     if (radius <= 0.0f || std::isnan(radius)) return 0;
     float factor = lod_factor < LP_MESH_LOD_FACTOR_MIN
                        ? LP_MESH_LOD_FACTOR_MIN
                        : lod_factor;
-    float tan = std::rintf(factor * radius / distance * 100.0f) / 100.0f;
+    float tan = std::floor(factor * radius / distance * 100.0f + 0.5f) /
+                100.0f;
     if (tan <= LP_MESH_LOD_THRESHOLD_LOWEST) return 0;
     if (tan <= LP_MESH_LOD_THRESHOLD_LOW) return 1;
     if (tan <= LP_MESH_LOD_THRESHOLD_MEDIUM) return 2;
@@ -1008,6 +1012,53 @@ LpStatus lp_set_draw_distance(float metres) {
         metres > static_cast<float>(LP_LOD_UI_DRAW_DISTANCE_MAX))
         return LP_INVALID_ARGUMENT;
     return LP_NOT_LINKED;
+}
+
+/* ---- Teleport-attempt epoch guard (design §5/§6, Android
+ * s236/237) — stub. ------------------------------------------------- */
+/* No session exists until the base exports the surface, so
+ * every call fails honestly: next_attempt_id returns -1 (no
+ * counter), session returns 1 (no session to read),
+ * attempt_id returns -1 (no current attempt),
+ * fail_session / retry / teleport return 1
+ * (base_not_linked). The epoch-guard RULE itself is pure
+ * logic and is checked by the teleport harness against its
+ * in-harness reference model (the two new Android tests
+ * plus the disconnected-retry determinism test, reproduced
+ * vector-for-vector); the stub carries no session state to
+ * run it on. A caller that mistakes a stub return for a
+ * live teleport is wrong about every teleport: no session
+ * exists, no request was sent, nothing reached the grid. */
+
+int64_t lp_teleport_next_attempt_id(void) {
+    return -1; /* base_not_linked: no counter */
+}
+
+int lp_teleport_session(LpTeleportSessionState* out) {
+    (void)out;
+    return 1; /* base_not_linked: no session */
+}
+
+int64_t lp_teleport_attempt_id(void) {
+    return -1; /* base_not_linked: no current attempt */
+}
+
+int lp_teleport_fail_session(const char* reason, int64_t attempt_id) {
+    (void)reason;
+    (void)attempt_id;
+    return 1; /* base_not_linked: no session to fail */
+}
+
+int lp_teleport_retry(void) {
+    return 1; /* base_not_linked: no session to retry */
+}
+
+int lp_teleport(const char* region_name, float x, float y, float z) {
+    (void)region_name;
+    (void)x;
+    (void)y;
+    (void)z;
+    return 1; /* base_not_linked: no lookup, no request sent */
 }
 
 } // extern "C"

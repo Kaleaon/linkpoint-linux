@@ -38,7 +38,7 @@
  *     the stub's pure resolver).
  *   T11 the overlay renders the canned payload
  *     (histogram {12, 40, 88, 5}, selected {detail 2,
- *     d 4.17, r 1.0, tan 0.2398}) as "medium (2)",
+ *     d 4.17, r 1.0, tan 0.2398}) as "medium_lod (2)",
  *     "4.2 m", "1.00 m", "0.2398", "12 · 40 · 88 · 5".
  *   Setter leg: lp_set_lod_factor(0.009) ->
  *     LP_INVALID_ARGUMENT; (5.0) -> LP_OK with
@@ -51,21 +51,22 @@
  *     DISABLED and the overlay shows the detail
  *     number only while lod_names_pinned is false.
  *
- * ROUNDING FLAG (T7): the spec's vectors are computed
- * half-up (the viewer's ll_round, half away from
- * zero); the cycle-13 stub resolver uses rintf
- * (half-to-even, matching Kotlin round()). The two
- * rules DIVERGE on exact ties: tan 0.065 -> half-up
- * 0.07 (detail 2) vs half-even 0.06 (detail 1), and
- * tan 0.245 -> half-up 0.25 (detail 3) vs half-even
- * 0.24 (detail 2). They AGREE on 0.025 (detail 0)
- * and 0.035 (detail 1). The harness proves the
- * divergence on exact decimal ties (integer-thousandths
- * arithmetic — a float tan rarely lands exactly on a
- * tie) and flags it; it does NOT silently re-derive
- * the spec's vectors. The tie rule is a claim-time
- * pin: the C-ABI claim decides half-up vs half-even
- * for the real export.
+ * ROUNDING — PINNED HALF-UP (cycle 15): the viewer's
+ * ll_round is floor(x + 0.5), half away from zero. The
+ * cycle-13/14 stub resolver used rintf (half-to-even,
+ * matching Kotlin round()); cycle 14 flagged the
+ * divergence and cycle 15 settled it. The two rules
+ * DIVERGE on exact ties: tan 0.065 -> half-up 0.07
+ * (detail 2) vs half-even 0.06 (detail 1), and tan 0.245
+ * -> half-up 0.25 (detail 3) vs half-even 0.24 (detail 2).
+ * They AGREE on 0.025 (detail 0) and 0.035 (detail 1).
+ * The harness proves the pinned rule on exact decimal ties
+ * (integer-thousandths arithmetic — a float tan rarely lands
+ * exactly on a tie) AND against the stub resolver on the
+ * two float-exact tie vectors (detail(200, 13) == 2,
+ * detail(200, 49) == 3; probed to land exactly on .5).
+ * detail_half_even is retained only as the historical
+ * (Kotlin round) reference — it is not the rule.
  *
  * Traps this harness pins (do not "fix" them): draw
  * distance is NOT lodFactor (K-LOD-2 — one removes,
@@ -90,19 +91,10 @@
 #include "linkpoint_base.h"
 
 static int failures = 0;
-static int flags = 0;
 
 static void check(const char* name, int condition) {
     std::printf("  [%s] %s\n", condition ? "ok" : "FAIL", name);
     if (!condition) failures++;
-}
-
-/* A flagged divergence: reported, counted, never a
- * failure — the two rounding rules genuinely disagree
- * here and the claim must pin one. */
-static void flag(const char* name) {
-    std::printf("  [flag] %s\n", name);
-    flags++;
 }
 
 /* ---- T7 reference rules on exact decimal ties ------------------ */
@@ -133,14 +125,18 @@ static int detail_half_even(int tan_milli) {
 }
 
 /* ---- T11 display formatting (shell-side, canned payload) ------- */
-/* The display-name table is the spec's s235 capture-note
- * naming ("lowest/low/medium/high_lod") — PROVISIONAL
- * pending O-LOD-UI-2. The C-ABI snapshot omits lod_name
- * until pinned; the shell maps detail -> display name
- * from this table and must re-pin it when O-LOD-UI-2
- * decides. */
-static const char* kDisplayNames[4] = {"lowest", "low", "medium",
-                                       "high_lod"};
+/* The display-name table is the canonical lodNames
+ * (MeshLod.kt:39 LOD_NAMES, pinned by Windows session 168):
+ * "lowest_lod/low_lod/medium_lod/high_lod". Cycle 14 used
+ * the spec's s235 provisional naming
+ * ("lowest/low/medium/high_lod") pending O-LOD-UI-2; cycle
+ * 15 re-pins the table to the canonical keys (K-LOD-4
+ * resolved: the _lod forms win). The C-ABI snapshot still
+ * omits lod_name — the shell maps detail -> display name
+ * from this table; the LP_MESH_LOD_NAME_* keys are the same
+ * LlMesh header keys. */
+static const char* kDisplayNames[4] = {"lowest_lod", "low_lod",
+                                       "medium_lod", "high_lod"};
 
 static void format_detail(char* out, size_t len, int detail) {
     if (detail < 0) detail = 0;
@@ -300,7 +296,7 @@ int main() {
     check("T10: detail(10, 0) == 0 (degenerate radius)",
           lp_mesh_lod_select_detail(10.0f, 0.0f, 1.0f) == 0);
 
-    /* ---- T7 rounding: half-up vs half-even on exact ties -------- */
+    /* ---- T7 rounding: half-up is the pinned rule (cycle 15) --- */
     check("T7: 0.025 -> detail 0 under BOTH rules (agree)",
           detail_half_up(25) == 0 && detail_half_even(25) == 0);
     check("T7: 0.035 -> detail 1 under BOTH rules (agree)",
@@ -309,30 +305,29 @@ int main() {
           detail_half_up(30) == 0 && detail_half_even(30) == 0 &&
               detail_half_up(60) == 1 && detail_half_even(60) == 1 &&
               detail_half_up(240) == 2 && detail_half_even(240) == 2);
-    if (detail_half_up(65) == 2 && detail_half_even(65) == 1) {
-        flag("T7 DIVERGENCE: tan 0.065 -> half-up detail 2 "
-             "(0.07) vs half-even detail 1 (0.06) — claim must "
-             "pin the tie rule");
-    } else {
-        check("T7: 0.065 diverges between the two rules", 0);
-    }
-    if (detail_half_up(245) == 3 && detail_half_even(245) == 2) {
-        flag("T7 DIVERGENCE: tan 0.245 -> half-up detail 3 "
-             "(0.25) vs half-even detail 2 (0.24) — claim must "
-             "pin the tie rule");
-    } else {
-        check("T7: 0.245 diverges between the two rules", 0);
-    }
+    /* The pinned rule is half-up: the divergences below are the
+     * half-up values, and the resolver must agree with them. */
+    check("T7: half-up rule gives detail 2 at tan 0.065",
+          detail_half_up(65) == 2);
+    check("T7: half-up rule gives detail 3 at tan 0.245",
+          detail_half_up(245) == 3);
+    check("T7: resolver agrees (half-up): detail(200, 13) == 2",
+          lp_mesh_lod_select_detail(200.0f, 13.0f, 1.0f) == 2);
+    check("T7: resolver agrees (half-up): detail(200, 49) == 3",
+          lp_mesh_lod_select_detail(200.0f, 49.0f, 1.0f) == 3);
+    check("T7: half-even reference still differs at the ties "
+          "(historical only, not the rule)",
+          detail_half_even(65) == 1 && detail_half_even(245) == 2);
 
     /* ---- T11 overlay display check (canned payload) ------------- */
     /* Canned lp_lod_json: histogram {12, 40, 88, 5}, selected
      * {detail 2, distance 4.17, radius 1.0, tan 0.2398}. */
     char buf[64] = {};
     format_detail(buf, sizeof(buf), 2);
-    std::printf("T11 detail label: \"%s\" (expect \"medium (2)\")\n",
+    std::printf("T11 detail label: \"%s\" (expect \"medium_lod (2)\")\n",
                 buf);
-    check("T11: selected detail 2 renders \"medium (2)\"",
-          std::strcmp(buf, "medium (2)") == 0);
+    check("T11: selected detail 2 renders \"medium_lod (2)\"",
+          std::strcmp(buf, "medium_lod (2)") == 0);
     format_distance(buf, sizeof(buf), 4.17f);
     std::printf("T11 distance: \"%s\" (expect \"4.2 m\")\n", buf);
     check("T11: distance 4.17 renders \"4.2 m\" (1 decimal)",
@@ -367,16 +362,13 @@ int main() {
     std::printf("LOD UI surface: base_not_linked (stub) — "
                 "validation + display rules proven, no live link "
                 "claimed\n");
-    std::printf("  (%d rounding divergence(s) flagged for the "
-                "C-ABI claim; setter clamp + capabilities + "
-                "live snapshot are real-.so checks)\n",
-                flags);
+    std::printf("  (rounding is pinned half-up; setter clamp + "
+                "capabilities + live snapshot are real-.so "
+                "checks)\n");
     if (failures != 0) {
         std::printf("lod_ui_harness: %d check(s) FAILED\n", failures);
         return 1;
     }
-    std::printf("lod_ui_harness: all stub checks passed "
-                "(%d flag(s) noted)\n",
-                flags);
+    std::printf("lod_ui_harness: all stub checks passed\n");
     return 0;
 }

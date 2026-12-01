@@ -207,3 +207,21 @@ add_executable(lod_ui_harness
     tools/lod_ui_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(lod_ui_harness PRIVATE include)
+
+# Teleport-attempt epoch guard C ABI surface (mirror cycle 15,
+# Android s236/237): LpTeleportSessionState + attemptId,
+# lp_teleport_next_attempt_id / lp_teleport_session /
+# lp_teleport_attempt_id / lp_teleport_fail_session (guarded vs
+# unguarded) / lp_teleport_retry (synchronous disconnected
+# fail) / lp_teleport (lookup-failure threading). Same standing
+# as the other harnesses: a LINK CHECK ONLY against the stub.
+# Every stateful call fails as base_not_linked; the guard RULE
+# is checked against the harness's in-harness reference model
+# (the two new Android tests + the disconnected-retry test,
+# reproduced vector-for-vector). The live session legs are
+# follow-up, specified in docs/RETRY-TELEPORT-PARAMETERS.md,
+# not probed here.
+add_executable(teleport_harness
+    tools/teleport_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(teleport_harness PRIVATE include)
