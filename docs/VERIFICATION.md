@@ -324,3 +324,82 @@ traffic carrying 0x20/0x40 ExtraParams, which waits on the
   fullscreen multi-light batching, spot shadow maps are
   specified in `docs/E3-PUNCTUAL-LIGHTS-PARAMETERS.md`, not
   built.
+
+# Verification record — mirror cycle 6, VOICE GATE (Nov 30, 2026)
+
+## 1. Voice-gate harness (C++ / C ABI call shape) — VERIFIED
+
+`tools/voice_gate_harness.cpp` + the stub extension compiled clean
+under `g++ -std=c++17 -Wall -Wextra` and ran: all 14 stub checks
+pass. Every `lp_voice_availability_from_features` vector returns
+`LP_VOICE_UNKNOWN` against the stub (no data — the base is not
+linked), never a caller value, and no vector ever returns
+`LP_VOICE_UNAVAILABLE`. Vectors pinned: present=0/type NULL and
+present=0/"webrtc" (absent features dominate → Unknown);
+present=1 with "webrtc", "vivox", "", NULL and "p2p" (the real
+`.so` must return WebRtc for all five — the Pailistia vector is
+the "" / NULL rows). This proves the header, the
+`LpVoiceAvailability` enum and the call shape compile, link and
+run. It proves nothing about a real gate — the stub never sees a
+real features map.
+
+The harness pins the real-`.so` rules in its comments so the live
+leg can check them: any non-null features map → WebRtc (explicit
+"webrtc", legacy "vivox", empty/absent type, P2P mismatch alike);
+null map → Unknown; the gate NEVER returns Unavailable (that is
+for callers that force voice off / parcel-level refusals, produced
+by the caller, not the features gate).
+
+## 2. Base surface read (read-only, no base-seed change)
+
+The contract is written from the 5569886f diff
+(`VoiceAvailability.fromFeatures`, test
+`theGateDefaultsToWebRtcLikeTheViewer`), NOT from the local
+base-seed clone — the local clone is STALE and still has the OLD
+strict gate in `VoiceTypes.kt`. base-seed was NOT touched (U-60
+landing in flight there; flag-blocked), and no WORK-QUEUE claim
+was made — the gate is already in base remote main.
+
+CRITICAL, not attempted: commit 5569886f also deleted the entire
+U-59 macro deliverable from base remote main (stale-tree push
+accident; `core/macro/` 404s on remote main). The F341.6 repair
+is the main session's job, NOT this cycle's — no snapshot of base
+main for U-59 was taken, no repair was attempted, base-seed was
+not touched at all.
+
+## 3. Prior harnesses re-run after the stub extension — VERIFIED, unbroken
+
+After the stub extension, the login, animesh, E-1, macro and E-3
+harnesses were recompiled against the extended stub and re-run:
+login still reports `base_not_linked`, animesh still reports
+`base_not_linked` (control cost / complexity-for -1), E-1 still
+reports `base_not_linked` (all stub checks passed), macro still
+reports `base_not_linked` (all stub checks passed), E-3 still
+reports `base_not_linked` (all stub checks passed). The cycle-1/
+2/3/4/5 surfaces are unbroken. The login screen's start-location
+control (Last/Home/custom), the animesh contract, the E-1
+contract, the U-59 macro contract and the E-3 contract are
+untouched by this cycle.
+
+## 4. Local OpenSim reachability — grid answers
+
+`curl http://127.0.0.1:9000/` returns HTTP 404 (grid listening).
+The grid was UP at cycle start — no restore was needed. No voice
+leg was attempted — there is no real `.so`, and the gate needs a
+features fetch against a live session; the live leg (the seven
+vectors + the Pailistia case) waits on the `.so` link.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (Preferences voice checkbox + status-strip
+  voice indicator): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (U-60 is
+  landing in base-seed right now; this cycle did not touch it —
+  base-seed is read-only reference only, and STALE on the gate).
+- **Live voice-gate leg** (the seven vectors + the Pailistia
+  case vs the local OpenSim): waits on the `.so` link + a live
+  session.
+- **Voice engine** (WebRTC over caps signalling, audio devices,
+  call UI): a later chunk — the gate is its precondition, not
+  its implementation. No engine/audio symbol exists in this
+  contract, deliberately.

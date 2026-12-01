@@ -829,6 +829,91 @@ int lp_nearby_lights_select(const LpLightCandidate* candidates,
                             int32_t out_capacity,
                             int32_t* out_count);
 
+/* ---- Voice gate (base 5569886f, design §14 / voice) ------------------- */
+/*
+ * Contract for the base's voice-gate surface, landed in
+ * linkpoint-base main 5569886f (17:04 CST, "Voice gate: default to
+ * WebRTC like official viewer 26.5.1"). Source of truth (read-only,
+ * do not modify base-seed):
+ *   core/voice/VoiceTypes.kt — VoiceAvailability.fromFeatures(features)
+ *   core/voice/VoiceSignalingTest.kt —
+ *     theGateDefaultsToWebRtcLikeTheViewer
+ *
+ * The rule (VoiceAvailability.fromFeatures):
+ *   - features == null (the region never answered) -> Unknown
+ *   - ANY non-null features map -> WebRtc — explicit "webrtc",
+ *     empty/absent VoiceServerType, legacy "vivox", and the P2P
+ *     voice-server mismatch alike. The official viewer 26.5.1
+ *     removed Vivox entirely; there is no second voice stack to
+ *     select, so the gate no longer selects one.
+ *   Unavailable remains only for callers that force voice off, and
+ *   for parcel-level refusals — the features gate itself no longer
+ *   produces it.
+ *
+ * Strictness stays per-parcel at join (VoiceChannelSession.join
+ * untouched): a parcel whose ParcelVoiceInfo reports a non-WebRTC
+ * server type, or no channel at all, refuses the join there. The
+ * gate decides whether voice is AVAILABLE; the join decides
+ * whether this parcel may be joined. NOTE (lp_voice_join_strictness):
+ * there is NO join symbol in this header — the shell never joins a
+ * voice channel through this contract, and no symbol here may open
+ * a parcel join the base would refuse. The join lives in the base
+ * session (VoiceChannelSession.join) and stays per-parcel strict.
+ *
+ * Fixes Joe's Pailistia refusal: the parcel offered a channel but
+ * the region advertised no VoiceServerType — the OLD strict gate
+ * read the absent type as "not WebRTC" and refused at the features
+ * step; the new gate returns WebRtc and the parcel join proceeds.
+ *
+ * Deliberately NOT declared:
+ *   - No voice-engine / audio symbol. The gate is a policy rule,
+ *     not a call: no voice engine exists in this chunk, no audio
+ *     device is opened, no RTP/WebRTC session is started here.
+ *     Voice engine work is a later chunk, not a symbol here.
+ *   - No join symbol (see the strictness note above).
+ *   - No "force voice off" symbol. Forcing voice off is a
+ *     caller-side setting (the shell's own preference), not a
+ *     base call; Unavailable for a forced-off caller is produced
+ *     by the shell reading its own setting, not by the base.
+ *
+ * STATUS (Nov 30, 2026): same as the login/animesh/E-1/macro/E-3
+ * surfaces — the base does NOT yet export these symbols. These
+ * declarations are the TARGET CONTRACT the base-side export must
+ * satisfy. NOTE: the local base-seed clone is STALE — its
+ * VoiceTypes.kt still has the OLD strict gate. The contract below
+ * is written from the 5569886f diff
+ * (theGateDefaultsToWebRtcLikeTheViewer), not from the local
+ * clone. Do NOT "correct" it back to the old gate.
+ */
+
+/* VoiceAvailability — mirrors core/voice/VoiceTypes.kt exactly. */
+typedef enum LpVoiceAvailability {
+    LP_VOICE_UNKNOWN = 0,     /* features never answered (null map) */
+    LP_VOICE_WEBRTC = 1,      /* any non-null features map */
+    LP_VOICE_UNAVAILABLE = 2  /* caller forced voice off / parcel refused */
+} LpVoiceAvailability;
+
+/*
+ * lp_voice_availability_from_features — the gate, whole
+ * (VoiceAvailability.fromFeatures). `features_present` is 1 when
+ * the region answered the features fetch (the features map is
+ * non-null), 0 when it never answered (null). `voice_server_type`
+ * is the VoiceServerType string from the features map, or NULL
+ * when the map carries none.
+ *
+ *   features_present == 0            -> LP_VOICE_UNKNOWN
+ *   features_present != 0, any type  -> LP_VOICE_WEBRTC
+ *     ("webrtc", "vivox", "", "p2p", NULL — all WebRtc)
+ *
+ * Returns LP_VOICE_UNAVAILABLE never: the features gate no longer
+ * produces it. The shell maps a forced-off caller to Unavailable
+ * itself, before calling here. Against the stub this returns
+ * LP_VOICE_UNKNOWN (no data — the base is not linked), never a
+ * caller value.
+ */
+LpVoiceAvailability lp_voice_availability_from_features(
+    int32_t features_present, const char* voice_server_type);
+
 #ifdef __cplusplus
 }
 #endif

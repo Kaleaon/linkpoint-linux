@@ -81,6 +81,16 @@ add_executable(macro_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(macro_harness PRIVATE include)
 
+# --- Voice gate harness (no Qt) --------------------------------------
+# Proves the C ABI voice-gate surface (base 5569886f) compiles, links
+# and runs against the stub. Same standing as login_harness: a LINK
+# CHECK ONLY. The gate is a policy rule, not a call — no voice
+# engine / audio device is opened, no channel is joined.
+add_executable(voice_gate_harness
+    tools/voice_gate_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(voice_gate_harness PRIVATE include)
+
 # --- E-3 punctual (local) lights harness (no Qt) -------------------
 # Proves the C ABI E-3 light surface (design §6) compiles, links and
 # runs against the stub. Same standing as login_harness: a LINK CHECK

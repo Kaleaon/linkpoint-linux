@@ -328,4 +328,21 @@ int lp_nearby_lights_select(const LpLightCandidate* candidates,
     return 1; /* base_not_linked */
 }
 
+/* ---- Voice gate (base 5569886f) — stub. ------------------------------ */
+/* Every call fails honestly by returning the no-data value
+ * LP_VOICE_UNKNOWN — never a caller value, never WebRtc. The
+ * stub echoes "no features were fetched", which is the only safe
+ * fill: a caller that ignores the (absent) link still shows
+ * voice as unknown, never as available. The real .so must return
+ * WebRtc for ANY non-null features map ("webrtc", "vivox", "",
+ * "p2p", NULL type alike) and Unknown only when the features
+ * fetch never answered. */
+
+LpVoiceAvailability lp_voice_availability_from_features(
+    int32_t features_present, const char* voice_server_type) {
+    (void)features_present;
+    (void)voice_server_type;
+    return LP_VOICE_UNKNOWN; /* no data / base not linked */
+}
+
 } // extern "C"
