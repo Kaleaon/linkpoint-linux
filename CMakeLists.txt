@@ -618,6 +618,32 @@ add_executable(layout_theme_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(layout_theme_harness PRIVATE include)
 
+# HUD attachments harness (no Qt) -----------------------------------
+# HUD expansion cycle (Dec 1, 2026): the HUD surface in
+# include/linkpoint_base.h (the "HUD attachments" section),
+# per the cross-platform HUD contract (Lumiya behaviour).
+# The pure functions (nibble-swap decode, classification,
+# point defaults, scale clamp, name rule, §5 fit, §4 axis
+# map / aspect, §6 touch conversion, SurfaceInfo build) are
+# computed by the stub for real and are checked against the
+# contract vectors; the 9 session functions (worn_count /
+# worn_at, displayed_get / displayed_select /
+# display_state_get / display_set_view, show_get / show_set,
+# touch_send) fail honestly with LP_NOT_LINKED, the getters
+# echoing the defaults (toggle ON, none displayed, offsets
+# 0, scale 1.0) and touch_send filling the SurfaceInfo it
+# would send. Same standing as the other harnesses: a LINK
+# CHECK ONLY. No live HUD leg is claimed (no .so, no Qt 6,
+# no Filament 3D view yet). The Qt 6 consumption (overlay
+# pass after the world pass with depth-clear-only
+# semantics, HudSafeRect as render inset, XDG persistence,
+# keyboard-first chooser / pan / zoom) is specified in
+# docs/HUD-PARAMETERS.md, not probed here.
+add_executable(hud_harness
+    tools/hud_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(hud_harness PRIVATE include)
+
 # Filament 1.81 upgrade harness (no Qt) -----------------------------
 # Mirror cycle 36 (Dec 1, 2026): the Filament 1.81 surface in
 # include/linkpoint_base.h (the "Filament 1.81 upgrade"

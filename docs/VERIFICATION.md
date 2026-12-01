@@ -4176,6 +4176,168 @@ packs landing — see `docs/LAYOUT-THEME-PARAMETERS.md`
 - Base-seed untouched (U-67 in flight there; Session 2
   flag blocks base-seed ops).
 
+# Verification record — Linkpoint Linux, HUD expansion cycle (Dec 1, 2026)
+
+## 1. What landed
+
+HUD attachments C ABI contract + parameters + harness,
+per Joe's Dec 1, 2026 directive (expand HUD work on all
+setups; HUDs working the way Lumiya Viewer's do,
+modernized per platform) and the normative cross-platform
+contract `HUD-CONTRACT.md` in the Linkpoint goal's
+`hidden_files/` (Lumiya behaviour; where Lumiya and the
+desktop viewer disagree, Lumiya wins — contract §8).
+Base landing is OWED (contract §10): `core/scene/Hud.kt`
+beside `Attachments.kt` is the natural home, not landed
+while base-seed carries an in-flight U-67 claim; base-seed
+was not touched. This shell implements the §5/§6 math
+locally this round through the header's pure helpers,
+pinned to the contract vectors.
+
+- `docs/HUD-PARAMETERS.md` (new): the Linux-parameters
+  record — pinned contract surface, Qt 6 overlay-pass
+  consumption (after the world pass, depth-clear-only
+  semantics, colour never cleared), HudSafeRect as a
+  render inset (never a geometry rescale, never in the
+  §6 math), hit-testing before any world interaction,
+  XDG persistence (`~/.config/linkpoint/hud.ini`,
+  `showAttachments` default true, fail-safe to ON),
+  keyboard-first chooser / pan / zoom, live legs L1–L6,
+  preserved Lumiya divergences (contract §8), and the
+  §9 not-modelled list.
+- `tools/hud_harness.cpp` (new) + CMake target
+  `hud_harness`.
+- HUD attachments section in `include/linkpoint_base.h`
+  (last, after layout packs + theme): point constants
+  31–38 (joint `mScreen`, group 9), zoom clamp
+  [0.4, 1.9], default scale 1.0; structs LpHudWornEntry
+  (with '#'-name `name_hidden` flag), LpHudDisplayState,
+  LpHudFit, LpHudPick, LpHudSurfaceInfo; 10 pure helpers
+  (decode_point, is_hud_point, point_default,
+  clamp_scale, name_listed, fit, axis_map, aspect,
+  touch_convert, surface_info — no freeze count, computed
+  by the stub for real); 9 counted session verbs
+  (worn_count, worn_at, displayed_get, displayed_select,
+  display_state_get, display_set_view, show_get,
+  show_set, touch_send).
+  Freeze delta +9 counted names -> 197 -> 206 standalone
+  / 207 -> 216 standing order, PROPOSED-ONLY.
+  Pinned semantics: point decoded from the ObjectUpdate
+  State byte nibble-swapped,
+  `point = ((state & 0xF0) >> 4) | ((state & 0x0F) << 4)`,
+  on the linkset root only; HUD joints exist only for
+  the local agent — the worn listing is the OWN avatar's
+  only, HUD/world separated at ingestion; ONE displayed
+  HUD, '#'-prefixed names hidden from the selection
+  list, selecting resets pan offsets to 0 and scale to
+  1.0, detaching the displayed HUD clears the selection;
+  the attach point does NOT position the drawn HUD
+  (contract §4, deliberate) — it feeds classification
+  and §6 touch only; §5 fit `size = max(extentY,
+  extentZ)`, `s = userScale / size` on y/z only (x
+  unscaled), translate `(−minPos.x, −centreY + offsetX,
+  −centreZ + offsetY)`; §4 axis map (x, y, z) ->
+  (−y, z, −x), ortho x in [−aspect, +aspect],
+  y in [−1, +1]; §6 touch produces ObjectGrab
+  (Low 117) / ObjectDeGrab (Low 119) SurfaceInfo with
+  `hx = point.y + (viewportW/2 − touchX) / viewportW`,
+  `hy = point.z + (viewportW/2 − touchY) / viewportW`
+  — viewport WIDTH normalizes BOTH axes, deliberate;
+  "Show HUD Attachments" get/set, default ON, gates
+  BOTH the overlay pass and HUD hit-testing.
+  Deliberately NOT declared: no point-table symbol (the
+  56-point table is base `Attachments.kt` data; only the
+  8 HUD defaults are pinned, as a pure helper), no
+  render / overlay-pass symbol (shell-side Filament
+  work), no per-face picking symbol (shell-side ray
+  work; its result enters via LpHudPick), no HUD
+  particles / hover text / MOAP / edit-mode / RLVa-lock
+  symbol (contract §9).
+- Finisher fixes this cycle (inherited uncommitted
+  work, reviewed against the contract): the harness
+  did not compile — a range-for over a braced
+  initializer list without `#include <initializer_list>`
+  (fixed); the §5 fit vector's z-extent NDC check was
+  missing (added: z-extent spans NDC [−0.5, +0.5]).
+  Header, stub, parameters doc and harness otherwise
+  agreed: 9 counted verbs, 10 pure helpers, freeze
+  delta +9 -> 206 / 216 PROPOSED-ONLY.
+
+## 2. New harness — VERIFIED
+
+`hud_harness` built with g++ -std=c++17 -Wall -Wextra
+against the shared stub: compiles CLEAN (zero warnings)
+and runs rc 0 — **all 76 checks passed**, zero `[FAIL]`
+markers. Coverage: nibble-swap pairs 31 <-> 0xF1,
+35 <-> 0x32, 38 <-> 0x62, 55 <-> 0x73, 0 stays 0, and
+decode round-trips every point 0..55; classification
+31..38 HUD, 0/1/30/39/40/55 not; all 8 point defaults
+(position + name), non-HUD / NULL refused; '#'-name
+hidden, plain listed, empty / NULL not listed; zoom
+clamp 0.1 -> 0.4, 5.0 -> 1.9, bounds kept; axis map
+(x, y, z) -> (−y, z, −x); aspect 1080x1920 = 0.5625,
+1920x1080 = 1.7778, zero height = 0; §5 fit vector
+(bounds y in [−0.25, +0.25], z in [−0.5, +0.5] ->
+size 1.0, s = userScale, centre lands at screen (0, 0)
+at scale 1 zero offsets, z-extent spans NDC
+[−0.5, +0.5], s at 1.9 = 1.9, userScale 5.0 clamped to
+s 1.9, offsets feed translate Y/Z, NULL refused);
+§6 touch vectors (point 35, viewport 1080x1920, centre
+tap (540, 960) -> hx = 0, hy = −0.3889; point 32 tap
+(0, 0) -> hx = 0.0, hy = 1.0; zero viewport / NULL
+refused); SurfaceInfo build (face from pick,
+Position = (0, hx, hy), UV = (u, v, 0), ST = (s, t, 0),
+normal + binormal zero); toggle default ON echoed;
+all 9 counted verbs fail LP_NOT_LINKED vs the stub
+with the contract defaults echoed (worn 0, none
+displayed, offsets 0, scale 1.0), argument validation
+first (NULL / negative index / NaN ->
+LP_INVALID_ARGUMENT); touch_send fills the SurfaceInfo
+it would send and returns LP_NOT_LINKED — values
+checkable, no send claimed.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+login, animesh and e1_light harnesses rebuilt against
+the shared stub object and re-run: every one rc 0,
+zero `[FAIL]` markers — login rc 0 `base_not_linked`
+(expected vs stub), animesh rc 0 `base_not_linked`,
+e1_light rc 0 all stub checks passed. (The full
+thirty-harness sweep was not re-run this cycle; the
+stub change is append-only at the end of the file.)
+
+## 4. Live leg (not claimed)
+
+Live legs L1–L6 (base .so exports the 9 counted verbs;
+live login wearing a HUD with HUD/world separation and
+another avatar's HUD never listed; overlay pass fitted
+and centred, depth-clear-only, toggle OFF removes it;
+selection UX with reset / clamp / detach-clears;
+scripted HUD touch end-to-end with the §6 SurfaceInfo;
+persistence via hud.ini — see
+`docs/HUD-PARAMETERS.md` §7) wait on the base C ABI
+export (link the real `liblinkpoint-base.so`), a Qt 6
+build, and the Filament 3D view. No live HUD leg can
+run on this VM (no base .so) and none is claimed by
+this cycle.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base .so link (no C ABI export yet — the HUD section
+  adds +9 counted names to the freeze, which stands at
+  197 standalone / 207 standing order until the C-ABI
+  claim lands it at 206 / 216, PROPOSED-ONLY).
+- Base-side `core/scene/Hud.kt` home (contract §10)
+  owed; shells adopt it when it lands.
+- Live HUD legs L1–L6 wait on the .so + Qt 6 +
+  Filament 3D view.
+- Disk: 53 GB free at cycle start and at cycle close —
+  BELOW the 55 GB floor. Nothing was downloaded this
+  cycle; source-only work, /tmp harness binaries
+  removed.
+- Base-seed untouched (U-67 in flight there).
+
 # Verification record — Linkpoint Linux, mirror cycle 36 (Dec 1, 2026)
 
 ## 1. What landed
