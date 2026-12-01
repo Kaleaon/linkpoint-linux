@@ -2489,3 +2489,192 @@ nothing downloaded, /tmp harness binaries removed.
   not exist; the working pusher is
   `linkpoint-design-work/push/api_push_generic.py`
   (see §1).
+
+# Verification record — Linkpoint Linux, mirror cycle 26 (Dec 1, 2026)
+
+## 1. What landed
+
+U-64 in-viewer account creation CORRECTIONS + forgot-password
+(design §14 U-64): the Linux C ABI contract corrected against
+core `JoinFlow.kt` / `JoinFlowTest.kt` as landed in
+linkpoint-base remote main `0f915818` (tree `002f389d`; record
+commit `cad23e48`, core commit `0f915818`, landing record
+`docs/WORK-QUEUE.md:2297`). Local base-seed `c9086b2` carries
+the IDENTICAL tree hash `002f389d` — a content-addressed
+cross-check that the local files ARE the remote-`0f915818`
+content. The browser raw fetch 404'd on the guessed
+`core/login/JoinFlow.kt` path (the real path is
+`src/commonMain/kotlin/app/linkpoint/core/login/JoinFlow.kt`)
+and the GitHub API fetch 403'd, so no remote read completed;
+the tree-hash equality is the pin, and it is recorded as such.
+Base-seed untouched (U-65 in flight there; the Windows-loop
+Session 2 flag still blocks base-seed ops).
+
+- `include/linkpoint_base.h`: U-64 section corrected —
+  `LP_FORGOT_PASSWORD_URL`
+  `http://secondlife.com/account/request.php` (http as shipped,
+  verbatim — never upgraded to https by the contract;
+  G-U64-1 CLOSED); `lp_is_forgot_password_available`
+  (same system-grid gate as account creation) +
+  `lp_forgot_password_url()` getter (external browser only,
+  never a floater symbol); `LpJoinPrefill` gains
+  `remember_name` / `remember_password` (filled 1 by every
+  JOIN parse — `CredentialPrefill` parity, D-U64-L6; carried,
+  not honoured — remember-password still has no M2 effect,
+  K-U64-4); `lp_join_action_parse` doc rewritten core-faithful
+  (scheme case-insensitive, path/action case-sensitive,
+  query/fragment stripped before matching, empty segments
+  dropped, malformed `%` rejects the parse, `join` needs
+  username + password with further segments ignored, BLANK
+  username / EMPTY password REFUSED per core D64.3 —
+  D-U64-L3/L5); `LpLoginFailure` +
+  `lp_login_describe_failure` pure function in the login
+  section (D64.6 — eight known reasons verbatim from
+  `Login.kt` REASONS, unknown reason surfaces the grid's
+  message verbatim with code `login_failed`, grid message
+  rides along, `mfa_required` exactly for `mfa_challenge` /
+  `mfa_failure`; D-U64-L7). The DELIBERATELY NOT DECLARED
+  section drops the forgot-password bullet and records the
+  carried-but-dropped remember-password flag.
+- `tools/linkpoint_base_stub.cpp`: strict percent-decoding
+  (malformed `%` → error, never literal), core-faithful
+  parser (case-insensitive scheme, query/fragment strip,
+  empty-segment filter, extras ignored, D64.3 refusals,
+  remember flags = 1 on JOIN), forgot-password gate +
+  getter, `lp_login_describe_failure` computed for real
+  from the eight-entry REASONS table.
+- `tools/account_creation_harness.cpp`: JoinFlowTest J1–J15
+  mirrored (see §2); cycle-20 T1–T20 vectors re-run with the
+  corrections (T15 now a JOIN, G-U64-L2 replaced by D64.3
+  vectors, malformed-`%`-literal check removed).
+- `docs/U64-ACCOUNT-CREATION-PARAMETERS.md`: living doc
+  updated in place (§1, §2.1, §2.6 step 4, §2.7, §3 table,
+  §4 decisions D-U64-L3–L7, §5 gaps G-U64-1/G-U64-5 CLOSED,
+  G-U64-L2 SUPERSEDED, G-U64-L3 confirmed, G-U64-3 mapping
+  pinned, §6 live leg L5) + new §8 cycle-26 corrections
+  record. The cycle-20 record below stands untouched as
+  history.
+
+Deliberately NOT declared (unchanged in kind): no
+`lp_grid_create_account` reuse (K-U64-2); no Registration API
+symbols; no web-view / renderer symbols; no stored-password
+symbols (the flag is carried, not honoured); no login-call
+symbol (existing `lp_login` path unchanged); no onboarding
+symbol (U-56 handoff via `firstLogin`, G-U64-10). No live
+join leg is claimed: creating a Linden account is Joe-gated,
+no agent ever attempts it.
+
+## 2. New harness — VERIFIED
+
+`account_creation_harness` compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) and runs, all 114 stub checks
+pass (was 72 in cycle 20): constants 9 (five URLs, bridge
+prefix, 1024×768, dim 0.8, forgot-password getter); gate 17
+(T13 six hosts + bare domains, join.secondlife.com subdomain,
+case-insensitive host, port stripped, scheme-less tolerated,
+NULL / empty / local OpenSim / secondlife.com.evil.example);
+forgot-password gate 6 (J4: Agni/Aditi offered, OSgrid/MOCK/
+local-OpenSim/custom not); parser actions T1–T4 (close/tos/
+tc/privacy, prefill untouched); join T5 (Ruth Resident +
+remember flags 1/1), T6 (%2F stays inside the segment, b/c),
+T14 (ruth.resident verbatim, p@ss!), G-U64-6 (user/name);
+rejections T7/T8/T8b/T16 (one / zero / bare / empty username
+— prefill untouched each time); corrected T15 + J7
+(join/a/b/c and join/jane/pass/extra/segments are JOINs of
+the first two segments); D64.3 vectors (join/user/ and
+join/jane/ REJECTED for empty password; join/%20/pass
+REJECTED for blank username; join/user/%20 is a JOIN with
+password " "); J9 malformed escapes (p%zz, p%2, ja%ne all
+REJECTED); J12 query/fragment (close?x=1, close#frag,
+join/jane/pass?next=/x); scheme case-insensitivity
+(SECONDLIFE/SecondLife parse; two-slash form NOT
+intercepted; bare secondlife:/// NOT intercepted); ignored /
+not intercepted T9–T12 (unknown → IGNORED, https URL →
+NONE, secondlife:///app/other → NONE, FloaterJoin → NONE,
+Close → IGNORED, NULL URL → NONE, bare prefix → IGNORED);
+edge cases G-U64-L3 (close/extra → CLOSE), JOIN with NULL
+prefill → REJECTED, close with NULL prefill → CLOSE, '+'
+literal in path segments; J15 describe-failure (unknown
+'not_verified' → login_failed + grid message verbatim;
+known 'key' → bad_credentials + curated message with grid
+message riding along; all eight known reasons incl. the
+two mfa_required flags; unknown + blank/missing grid message
+→ 'Login failed'; NULL reason → ''; NULL out → error);
+T17 LINKS-row gating via the gate predicate (OSgrid absent,
+Agni present, custom absent). The harness NEVER prints a
+password — password checks compare strcmp() results only.
+Local OpenSim answers on `http://127.0.0.1:9000/` (HTTP 404 =
+grid listening; grid was UP at cycle start, no restore needed);
+nothing downloaded, /tmp harness binaries removed.
+
+Honest limit, recorded: JoinFlowTest J13 (no-log toString)
+is covered by inspection only — C has no toString and no log
+symbol exists for the prefill. J14 (prefill → normal login
+request, `$1$`+MD5 with 16-char truncation on SL servers
+only) is covered by the login contract's documented
+hashPassword rule (cycle 1); no C-ABI hash symbol exists to
+re-prove it through this harness.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All twenty-one prior harnesses compile clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) and run, every call failing
+honestly as base_not_linked (the spot-shadow count below is
+this cycle's grep of `[ok]` lines; cycle 25 reported 51
+checks — no spot-shadow file was touched this cycle, the
+difference is counting method, not behaviour): e1_light 13,
+e3_light 14, u60_text_mode 29, eviction 28, camera 73,
+camera_floater 36, light_fade 29, macro 22, voice_gate 14,
+mesh_lod 47, lod_ui 54, teleport 32, teleport_ui 63,
+u62_voice_moderation 105, e3_remainder 55,
+u67_recording_consent 44, motion_interpolation 50, i18n 99,
+spot_shadow 53; login + animesh ran rc 0 base_not_linked
+(different output format). Zero [FAIL] markers in any
+harness: the macro harness's 7 "FAILED" strings are the
+expected MacroOutcome.FAILED enum values on [ok] lines, and
+the teleport / teleport_ui "FAIL" strings are the expected
+phase-FAILED / failure names on [ok] lines (grep-verified
+this cycle).
+
+## 4. Live leg (not claimed)
+
+- **Qt 6 build** (LINKS row, JOIN modal `QDialog`,
+  `QWebEngineView` frame + scheme interceptor, ToS/T&C/
+  Privacy sheets, FORGOT PASSWORD? external-browser open):
+  no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the base-side export must satisfy.
+- **Live legs L1–L5** (see the parameters doc §6): wait
+  on the `.so` link + a Qt 6 machine (+ Joe for L4; L5 rides
+  L1 — the external-browser open of the pinned URL).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (see §4).
+- **Base `.so` link**: the base exports no C ABI yet.
+- **Live legs L1–L5** (see §4).
+- **ToS age floor** (G-U64-2): unverified; landing chunk
+  checks the live ToS page.
+- **Unverified-account reason** (G-U64-3): the describe-
+  failure RULE is pinned, but what reason Linden actually
+  returns for an unverified account is still unpinned — if
+  it reports under `key`, the user sees the generic
+  bad-credentials text.
+- **J14 login-hash re-proof**: no C-ABI hash symbol exists;
+  the `$1$`+MD5 / 16-char-truncation rule is covered by the
+  login contract's documentation only.
+- **Remote pin gap**: no browser raw/API read of remote main
+  `0f915818` completed (raw 404 on the guessed path, API
+  403); the pin rests on the tree-hash equality (`002f389d`
+  in the landing record == local `c9086b2`'s tree).
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle start and close — BELOW the
+  55 GB floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- **Pusher path**: the brief's
+  `linkpoint-repos-work/push/api_push_generic.py` does
+  not exist; the working pusher is
+  `linkpoint-design-work/push/api_push_generic.py`
+  (see §1).
