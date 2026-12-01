@@ -450,3 +450,25 @@ add_executable(streaming_harness
     tools/streaming_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(streaming_harness PRIVATE include)
+
+# Spot projector pass harness (no Qt) -----------------------------------
+# Mirror cycle 29: the Android sessions 244/245 projector pass
+# (SpotProjector.kt + SpotProjectorTest 19/19) translated to the
+# Linux C ABI contract — the resolver + texture-coordinate math +
+# prefetch/residency surface ONLY. The pure functions (origin,
+# range, to_tc, inside_cone, focus_lod, diffuse_edge_fade,
+# ambient_radial_falloff, projector_lod, resolve) are computed by
+# the stub for real and are checked against the Android goldens;
+# the session calls (prefetch, texture_width) fail honestly
+# (LP_NOT_LINKED / LP_INVALID_ARGUMENT) against the stub. The
+# material-side postLighting term is Android session 246, NOT
+# this cycle — no selectBoundProjector / suppression symbol is
+# declared here. Same standing as the other harnesses: a LINK
+# CHECK ONLY. No live projector leg is claimed (no .so, no Qt 6,
+# no Filament 3D view yet). The Filament projector application
+# is specified in docs/SPOT-PROJECTOR-PARAMETERS.md, not probed
+# here.
+add_executable(spot_projector_harness
+    tools/spot_projector_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(spot_projector_harness PRIVATE include)

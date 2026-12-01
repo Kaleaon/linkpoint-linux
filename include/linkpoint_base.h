@@ -3843,13 +3843,16 @@ int32_t lp_voice_suggest_local_mute(LpTrustRank rank,
  *     passes linear RGB as colour and the calibrated
  *     candela as intensityCandela (see
  *     lp_filament_intensity_candela).
- *   - Projection texture / focus / ambiance: NOT applied —
- *     Filament 1.53.4 LightManager has no light-cookie /
- *     projection-texture API; a spot renders as a plain
- *     cone. The texture id rides in
- *     LpFilamentLightSpec.projection_texture for the future
- *     projector pass (viewer gDeferredSpotLightProgram
- *     analogue).
+ *   - Projection texture / focus / ambiance: NOT applied
+ *     by the Filament entity — Filament 1.53.4 LightManager
+ *     has no light-cookie / projection-texture API; a spot
+ *     renders as a plain cone. The texture id rides in
+ *     LpFilamentLightSpec.projection_texture for the
+ *     projector pass, declared in its own section below
+ *     (cycle 29): the resolver + texture-coordinate math
+ *     live there; the material-side postLighting term that
+ *     CONSUMES them is the next chunk (Android session 246,
+ *     in flight), NOT this section.
  *   - Fade: LIGHT_FADE_TIME = 0.2f scales colour ONLY in
  *     the forward path (setupHWLights :5877-5895); the
  *     deferred passes use getLightLinearColor() with NO
@@ -3935,8 +3938,11 @@ int32_t lp_voice_suggest_local_mute(LpTrustRank rank,
  * are equal (hard edge) for spots, 0 for points.
  * direction is valid only when has_direction == 1 (spots);
  * points carry (0,0,0) there. projection_texture is the
- * projection-texture UUID string for the future projector
- * pass; "" when none / for points. */
+ * projection-texture UUID string for the projector pass
+ * (cycle 29); "" when none / for points. color_a (colour
+ * alpha = intensity) and light_falloff (stored falloff x
+ * 0.5, the deferred shader uniform) were added in Android
+ * session 244 — see the projector section below. */
 typedef struct LpFilamentLightSpec {
     int64_t local_id;
     int32_t is_spot;             /* 1 = spot (projection texture) */
@@ -3953,6 +3959,14 @@ typedef struct LpFilamentLightSpec {
     float spot_inner;            /* radians; 0 for points */
     float spot_outer;            /* radians; 0 for points */
     char projection_texture[64]; /* UUID string; "" when none */
+    float color_a;               /* colour alpha = intensity
+                                  * (s244); the projector's linear
+                                  * colour is color_rgb x color_a */
+    float light_falloff;         /* stored falloff x 0.5 (s244;
+                                  * DEFERRED_LIGHT_FALLOFF, the
+                                  * deferred shader uniform;
+                                  * distinct from falloff,
+                                  * Filament's falloff distance) */
 } LpFilamentLightSpec;
 
 /*
@@ -4194,7 +4208,8 @@ int lp_sync_lights_applied(const LpFilamentLightSync* sync,
  *
  * Deliberately NOT declared:
  *   - No projection-texture / focus / ambiance application
- *     (the projector pass is the next chunk), no sun-shadow
+ *     (the projector pass is declared in its own section
+ *     below, cycle 29), no sun-shadow
  *     symbol (4 splits, separate/later), no Filament
  *     implementation symbol (no entity, no LightManager call —
  *     the shell owns the Filament entities; this contract is
@@ -6399,6 +6414,430 @@ LpStatus lp_streaming_fetch_now(const char* id);
  * timer, not a background thread the shell starts.
  */
 LpStatus lp_streaming_tick(void);
+
+/* ---- Spot projector pass (E-3 remainder, design §6) ------------- */
+/* Contract for the spot projector pass: the viewer's
+ * `setupSpotLight` + `gDeferredSpotLightProgram` frustum in
+ * trunk form. Landed in Kaleaon/Linkpoint-Android remote
+ * main 5831c426 (local d4b2c77, tree 99e6ffba; Android
+ * sessions 244/245 COMPLETE ~06:45 CST Dec 1, 2026).
+ * Source of truth (read-only, do not modify the Android
+ * trunk):
+ *   core/scene/SpotProjector.kt — SpotProjector,
+ *     projectorOrigin / projectorRange / projectToTc /
+ *     insideCone / focusLodFor / diffuseEdgeFade /
+ *     ambientRadialFalloff / projectorLod /
+ *     resolveSpotProjector / selectBoundProjector
+ *   core/scene/FilamentLights.kt — FilamentLightSpec
+ *     gains colorA + lightFalloff (s244)
+ *   app/.../world/WorldRenderer.kt — syncLights prefetches
+ *     each textured spot's projection texture via
+ *     gpuTextures.get (residency only)
+ *   core/test/.../SpotProjectorTest.kt — 19/19 vectors,
+ *     reproduced in tools/spot_projector_harness.cpp
+ *   Landing record (capture note):
+ *     ~/workspace/goals/linkpoint-viewer-new-version-continual-development/
+ *       hidden_files/spot-projector-s244.md
+ *   Design §6 (NEW-VERSION-DESIGN.md): the projector
+ *     passage, with the s238/s241 pipeline.cpp /
+ *     llvovolume.cpp line pins STRUCK pending a re-pinning
+ *     pass — do NOT cite them; the shader pins
+ *     (spotLightF, pointLightF, deferredUtil) and the
+ *     llprimitive.cpp pins are raw-verified s244.
+ *
+ * THE MAPPING (verbatim from SpotProjector.kt): the viewer
+ * builds a 4x4 projector matrix (`proj_mat`) from the prim's
+ * rotation, scale and image-block FOV; the trunk keeps the
+ * same frustum as an origin + orthonormal basis +
+ * tan(fov/2) + aspect, which is what the material-side
+ * `postLighting` term needs per fragment. `projectToTc`
+ * mirrors `clipProjectedLightVars`
+ * (deferredUtil.glsl:254-285) in world space; the focus
+ * ramp, edge fade and radial falloff mirror
+ * `getProjectedLightDiffuseColor` (:454-467),
+ * `getTexture2DLodDiffuse` (:384-413) and
+ * `getTexture2DLodAmbient` (:355-380).
+ *   - `l_dist` for the focus ramp is
+ *     dot(pos - center, axis) — the signed distance along
+ *     the beam from the LIGHT CENTER, not the projector
+ *     origin (`clipProjectedLightVars`:
+ *     `l_dist = -dot(center - pos, proj_n)`).
+ *   - The half-vector light direction uses the ORIGIN
+ *     (spotLightF.glsl:245: `lv = proj_origin - pos`).
+ *   - Distance attenuation uses the center-based distance,
+ *     as in `clipProjectedLightVars`.
+ *   - Origin: `at_axis` = (0,0,-scaleZ/2) rotated by the
+ *     prim rotation; `np` = position + `at_axis`;
+ *     `dist` = (scaleY/2)/tan(fov/2);
+ *     origin = `np` - `at_axis`.normalized() x `dist`.
+ *   - Range: far - near where near = dist and
+ *     far = radius x 1.5 + dist - scaleZ, so `dist`
+ *     cancels and the range is radius x 1.5 - scaleZ,
+ *     clamped to >= 1e-3 (far <= near is degenerate in
+ *     the viewer).
+ *   - `projectToTc` clips when the center-based distance
+ *     is >= size or the point lies before the near plane
+ *     (depth < near — the viewer's
+ *     `projected_point.z < 0`). There is deliberately NO
+ *     far clip: the viewer never tests `z > 1`; the size
+ *     clip bounds the region instead. The cone test
+ *     (u/v in (0,1), strict) is separate — see
+ *     lp_projector_inside_cone.
+ *   - Focus ramp: lod 0 while lightDistance <= focus,
+ *     ramping linearly to projLod at focus + range.
+ *   - Diffuse edge fade: `ret *= clamp(d/edge, 0, 1)`
+ *     with `dist = 0.5 - |tc-0.5|`,
+ *     `det = min(lod/(projLod x 0.5), 1)`,
+ *     `d = min(dist.x, dist.y)`, `edge = 0.25 x det`.
+ *     lod 0 is the sharpest — no fade — so an edge of 0
+ *     returns 1.0 (the viewer's d/0 limit for d > 0);
+ *     projLod <= 0 likewise.
+ *   - Ambient radial falloff:
+ *     `ret *= min(clamp((0.25-d)/0.25, 0, 1), 1)` where
+ *     `d = dot(tc-0.5, tc-0.5)`.
+ *   - `PROJECTOR_LOD` = log2(texture width); 0 for
+ *     widths <= 1 (no texture yet).
+ *   - Resolve returns NULL when the light is not a spot,
+ *     carries no projection texture, or the texture has
+ *     not been fetched yet (textureWidth == null — projLod
+ *     needs the fetched width, and the material pass can
+ *     only bind a resident texture anyway).
+ *   - Prefetch: syncLights calls gpuTextures.get for each
+ *     textured spot's projection texture (residency only;
+ *     null while downloading / decoding / failed, retries
+ *     next sync — the same no-back-off policy as the other
+ *     binds; a resident texture marks it used-this-frame,
+ *     i.e. eviction protection).
+ *
+ * GUARDS (deliberate trunk deviations from the viewer):
+ *   - fov/2 coerced into the Filament cone range
+ *     (LP_SPOT_CONE_MIN_RAD..LP_PROJECTOR_HALF_FOV_MAX_RAD),
+ *     the same clamp as lp_spot_cone_angles.
+ *   - Half-angle capped just below pi/2
+ *     (LP_PROJECTOR_HALF_FOV_MAX_RAD = LP_SPOT_CONE_MAX_RAD
+ *     - 1e-3) so the float tan(pi/2) sign-flip cannot make
+ *     `dist` negative.
+ *   - Scale components coerced to >= 1e-6
+ *     (LP_PROJECTOR_MIN_SCALE); a zero scale is degenerate
+ *     in the viewer.
+ *   - Range clamped to >= 1e-3 (LP_PROJECTOR_MIN_RANGE).
+ *   - diffuseEdgeFade with projLod <= 0 / edge <= 0
+ *     returns 1.0 (lod 0 = sharpest, no fade — the
+ *     viewer's d/0 limit).
+ *   - The trunk's Vec3.normalized() returns (0,0,1) for a
+ *     near-zero vector (length <= 1e-12); the stub follows
+ *     it, so a degenerate rotation never yields NaN.
+ *
+ * Deliberately NOT declared:
+ *   - No selectBoundProjector symbol (the FIRST candidate
+ *     in selection order whose texture is resident) and NO
+ *     Filament spot-entity suppression symbol: both belong
+ *     to the material-side postLighting term (Android
+ *     session 246, IN FLIGHT) — keeping the entity AND
+ *     adding the term would double-count; suppressing
+ *     without the term would make textured spots dark.
+ *     This cycle is the resolver + the texture-coordinate
+ *     math + the prefetch/residency surface ONLY.
+ *   - No postLighting / material symbol of any kind.
+ *   - No texture-upload / fetch symbol: the fetcher is the
+ *     eviction cycle's GpuTextures surface; prefetch here
+ *     is a residency probe only.
+ *   - No V-flip symbol: texture V orientation is
+ *     unconfirmed on screen (same caveat as the moon
+ *     texture, s214) — `v` increases with +up in the
+ *     rotated prim frame, matching the viewer's GL
+ *     convention, but the fetch path has not been proven
+ *     against a real projected texture yet.
+ *   - No symbol the base cannot supply yet: the base still
+ *     decodes no 0x20/0x40 payloads (only hasLight) and
+ *     exports no C ABI at all — see STATUS.
+ *
+ * OPEN FLAGS (carried from the Android landing):
+ *   - G-SPOT-PROJ-1: projLod needs the fetched texture
+ *     width remembered — GpuTextures must remember the
+ *     width alongside the uploaded texture (the fetcher
+ *     releases decoded pixels after upload).
+ *     lp_projector_texture_width is the shell's read-back
+ *     of that remembered width; until the base remembers
+ *     it, the width is unknown and resolve returns NULL.
+ *   - G-SPOT-PROJ-2: texture V orientation unconfirmed
+ *     on screen.
+ *   - G-SPOT-PROJ-3: on-screen look unverified (no
+ *     device); live OpenSim proof unattempted.
+ *
+ * STATUS (Dec 1, 2026): same as every other surface — the
+ * base does NOT yet export these symbols. These
+ * declarations are the TARGET CONTRACT the base-side
+ * export must satisfy. The projector pass lives in the
+ * Android trunk core, not in base commonMain, so no
+ * base-side export exists for it yet either.
+ */
+
+/* Half-angle cap just below pi/2 (SPOT_CONE_MAX_RAD - 1e-3):
+ * the float tan(pi/2) sign-flip cannot make `dist`
+ * negative. */
+#define LP_PROJECTOR_HALF_FOV_MAX_RAD (LP_SPOT_CONE_MAX_RAD - 0.001f)
+/* Scale components coerced to >= this (a zero scale is
+ * degenerate in the viewer). */
+#define LP_PROJECTOR_MIN_SCALE 1e-6f
+/* Projector range clamped to >= this (far <= near is
+ * degenerate in the viewer). */
+#define LP_PROJECTOR_MIN_RANGE 1e-3f
+/* The deferred shader's falloff uniform: stored falloff x
+ * 0.5 (LightParams.kt DEFERRED_LIGHT_FALLOFF; the trunk's
+ * FilamentLightSpec.lightFalloff). */
+#define LP_DEFERRED_LIGHT_FALLOFF 0.5f
+
+/* LpSpotProjector — mirrors SpotProjector exactly: a
+ * resolved spot-light projector (basis form, NOT the
+ * viewer's 4x4 proj_mat). origin is the projector apex
+ * (the viewer's setupSpotLight origin); axis is the unit
+ * beam direction (the rotated prim -Z, = the spec's
+ * direction); right is the unit rotated prim +X; up is
+ * the unit rotated prim +Y. tan_half_fov is tan(fov/2)
+ * after the Filament cone-range clamp. aspect is
+ * scale.x / scale.y of the prim. near is the distance
+ * origin -> projector plane (= `dist` in setupSpotLight);
+ * far is radius x 1.5 + dist - scaleZ; range is
+ * far - near, clamped >= 1e-3. focus / ambiance are the
+ * image-block values. proj_lod is log2(texture width);
+ * 0 when the width is <= 1. color_r/g/b is the linear
+ * colour x alpha (the viewer's getLightLinearColor).
+ * falloff is the distance-attenuation falloff for
+ * calcLegacyDistanceAttenuation (stored x 0.5 — the
+ * spec's light_falloff). size is the influence size =
+ * radius x 1.5. center is the light position (the prim
+ * position = the viewer's light center). texture is the
+ * projection-texture UUID string. */
+typedef struct LpSpotProjector {
+    int64_t local_id;
+    char texture[64];          /* UUID string */
+    float origin[3];           /* projector apex */
+    float axis[3];             /* unit beam direction */
+    float right[3];            /* unit rotated prim +X */
+    float up[3];               /* unit rotated prim +Y */
+    float tan_half_fov;        /* tan(fov/2), cone-clamped */
+    float aspect;              /* scale.x / scale.y */
+    float near;                /* origin -> projector plane */
+    float far;                 /* radius x 1.5 + dist - scaleZ */
+    float range;               /* far - near, clamped >= 1e-3 */
+    float focus;
+    float ambiance;
+    float proj_lod;            /* log2(texture width) */
+    float color_r;             /* linear colour x alpha */
+    float color_g;
+    float color_b;
+    float falloff;             /* stored x 0.5 */
+    float size;                /* radius x 1.5 */
+    float center[3];           /* light position */
+} LpSpotProjector;
+
+/* LpProjectedTc — mirrors ProjectedTc: projected texture
+ * coordinates; clipped when the viewer would discard the
+ * fragment (center-based distance >= size, or the point
+ * lies before the near plane). u/v are 0.5/0.5 when
+ * clipped (the trunk's sentinel). */
+typedef struct LpProjectedTc {
+    float u;
+    float v;
+    int32_t clipped;           /* 1 = clipped */
+} LpProjectedTc;
+
+/*
+ * lp_projector_origin — the PURE projector apex
+ * (projectorOrigin): `at` = rotation x (0,0,-scaleZ/2);
+ * `np` = position + `at`; `dist` = (scaleY/2)/tan(fov/2
+ * clamped); origin = `np` - `at`.normalized() x `dist`.
+ * rotation_xyzw is a quaternion [x, y, z, w] (the render
+ * rotation). Scale components are coerced to
+ * LP_PROJECTOR_MIN_SCALE; fov/2 is coerced into the
+ * Filament cone range. Pure: no base state is needed, so
+ * the stub computes it. Returns 0 on success and fills
+ * *origin_out; non-zero when any pointer is NULL.
+ * Goldens (SpotProjectorTest): identity
+ * (pos 0, scale 2/4/6, fov pi/2) -> (0,0,-1); narrow
+ * (scale 2/2/2, fov pi/3) -> z 0.7320508; rotated 90 deg
+ * about Y -> (-1,0,0).
+ */
+int lp_projector_origin(const float position[3],
+                        const float rotation_xyzw[4],
+                        const float scale[3],
+                        float fov,
+                        float origin_out[3]);
+
+/*
+ * lp_projector_range — the PURE projector range
+ * (projectorRange): radius x 1.5 - scaleZ, clamped to
+ * >= LP_PROJECTOR_MIN_RANGE. Pure: no base state is
+ * needed, so the stub computes it. Goldens
+ * (SpotProjectorTest): (10, 6) -> 9; (10, 20) -> 1e-3;
+ * (0, 6) -> 1e-3.
+ */
+float lp_projector_range(float radius, float scale_z);
+
+/*
+ * lp_projector_to_tc — the PURE texture-coordinate
+ * projection (projectToTc): mirrors clipProjectedLightVars
+ * in world space. Clipped (returns 0, fills 0.5/0.5 with
+ * clipped = 1) when the center-based distance is >= size
+ * or the point lies before the near plane (z < near).
+ * There is deliberately NO far clip: the viewer never
+ * tests `z > 1`; the size clip bounds the region instead.
+ * u = 0.5 + 0.5 x (x / (z x tanHalfFov x aspect));
+ * v = 0.5 + 0.5 x (y / (z x tanHalfFov)). Pure: no base
+ * state is needed, so the stub computes it. Returns 0 on
+ * success and fills *out; non-zero when any pointer is
+ * NULL. Goldens (SpotProjectorTest): on-axis (0,0,-5)
+ * -> (0.5, 0.5) unclipped; off-axis (2,0,-5) -> u 0.75;
+ * aspect 0.5 -> u 1.0 (on the edge, outside the cone);
+ * the light center itself (0,0,0) -> clipped;
+ * (0,0,-16) and exactly (0,0,-15) at size 15 -> clipped.
+ */
+int lp_projector_to_tc(const LpSpotProjector* projector,
+                       const float world_pos[3],
+                       LpProjectedTc* out);
+
+/*
+ * lp_projector_inside_cone — the PURE shader cone test
+ * (insideCone; spotLightF.glsl:295-297): proj_tc.x/y in
+ * (0,1), STRICT, plus not clipped. Returns 1 when inside,
+ * 0 otherwise (including a NULL tc pointer). Goldens
+ * (SpotProjectorTest): (0, 0.5) / (1, 0.5) / (0.5, 0) /
+ * (0.5, 1) -> 0; (0.999, 0.001) -> 1; clipped (0.5, 0.5)
+ * -> 0.
+ */
+int lp_projector_inside_cone(const LpProjectedTc* tc);
+
+/*
+ * lp_projector_focus_lod — the PURE focus ramp
+ * (focusLodFor; deferredUtil.glsl:454-467): lod 0 while
+ * lightDistance <= focus, ramping linearly to projLod at
+ * focus + range. A non-positive range is degenerate (the
+ * viewer divides by it); the limit is 1 when past focus,
+ * 0 when not. Pure: no base state is needed, so the stub
+ * computes it. Goldens (SpotProjectorTest): (2, 2, 9, 8)
+ * -> 0; (11, 2, 9, 8) -> 8; (6.5, 2, 9, 8) -> 4;
+ * (0, 2, 9, 8) -> 0; (99, 2, 9, 8) -> 8; degenerate
+ * (5, 2, 0, 8) -> 8; (1, 2, 0, 8) -> 0.
+ */
+float lp_projector_focus_lod(float light_distance,
+                            float focus,
+                            float range,
+                            float proj_lod);
+
+/*
+ * lp_projector_diffuse_edge_fade — the PURE diffuse edge
+ * fade (diffuseEdgeFade; deferredUtil.glsl:384-413):
+ * `ret *= clamp(d/edge, 0, 1)` with `dist = 0.5 - |tc-0.5|`,
+ * `det = min(lod/(projLod x 0.5), 1)`, `d = min(dist.x,
+ * dist.y)`, `edge = 0.25 x det`. lod 0 is the sharpest —
+ * no fade — so an edge of 0 returns 1.0 (the viewer's d/0
+ * limit for d > 0); projLod <= 0 likewise. Pure: no base
+ * state is needed, so the stub computes it. Goldens
+ * (SpotProjectorTest): (0.5, 0.5, 8, 8) -> 1; (0.5, 0.5,
+ * 0, 8) -> 1; (0.05, 0.5, 8, 8) -> 0.2; (0, 0.5, 8, 8)
+ * -> 0; (0.05, 0.5, 8, 0) -> 1; (0.05, 0.5, 4, 8) ->
+ * 0.2; (0.05, 0.5, 2, 8) -> 0.4.
+ */
+float lp_projector_diffuse_edge_fade(float u, float v,
+                                     float lod, float proj_lod);
+
+/*
+ * lp_projector_ambient_radial_falloff — the PURE ambient
+ * radial falloff (ambientRadialFalloff;
+ * deferredUtil.glsl:355-380): `ret *=
+ * min(clamp((0.25-d)/0.25, 0, 1), 1)` where
+ * `d = dot(tc-0.5, tc-0.5)`. Pure: no base state is
+ * needed, so the stub computes it. Goldens
+ * (SpotProjectorTest): (0.5, 0.5) -> 1; (0.5, 1) -> 0;
+ * (0, 0) -> 0; (0.75, 0.5) -> 0.75.
+ */
+float lp_projector_ambient_radial_falloff(float u, float v);
+
+/*
+ * lp_projector_lod — the PURE PROJECTOR_LOD
+ * (projectorLod): log2(texture width); 0 for widths <= 1
+ * (no texture yet). Pure: no base state is needed, so the
+ * stub computes it. Goldens (SpotProjectorTest): 256 -> 8;
+ * 1024 -> 10; 1 -> 0; 0 -> 0.
+ */
+float lp_projector_lod(int32_t texture_width);
+
+/*
+ * lp_spot_projector_resolve — the PURE resolver
+ * (resolveSpotProjector): resolve a FilamentLightSpec +
+ * its LightImageParams into a projector. Returns 0 on
+ * success and fills *out; returns 1 (out untouched) when
+ * the light is not a spot, carries no projection texture
+ * (spec->projection_texture is ""), or the texture has
+ * not been fetched yet (texture_width <= 0 — projLod
+ * needs the fetched width, and the material pass can only
+ * bind a resident texture anyway); non-zero when any
+ * pointer is NULL. The basis is the rotated prim frame:
+ * right = rotation x (1,0,0), up = rotation x (0,1,0),
+ * axis = rotation x (0,0,-1), each normalised; aspect =
+ * scale.x / scale.y (coerced scales); tan_half_fov =
+ * tan(fov/2 clamped); near = (scaleY/2)/tan_half_fov;
+ * far = size + near - scaleZ; size = radius x 1.5;
+ * color = spec color_rgb x color_a; falloff =
+ * spec->light_falloff; center = spec position. Pure: no
+ * base state is needed, so the stub computes it. Goldens
+ * (SpotProjectorTest): identity spot (localId 7, pos 0,
+ * color 1, intensity 0.5, falloff 0.75, radius 10, fov
+ * pi/2, focus 2, ambiance 0.25, scale 2/4/6, width 256)
+ * -> origin (0,0,-1), axis (0,0,-1), right (1,0,0), up
+ * (0,1,0), tan 1, aspect 0.5, near 2, far 11, range 9,
+ * projLod 8, color 0.5, falloff 0.375, size 15, center 0;
+ * rotated 90 deg about Y -> origin (-1,0,0), axis
+ * (-1,0,0), right (0,0,-1), up (0,1,0).
+ */
+int lp_spot_projector_resolve(const LpFilamentLightSpec* spec,
+                              const LpLightImageParams* image,
+                              const float rotation_xyzw[4],
+                              const float scale[3],
+                              int32_t texture_width,
+                              LpSpotProjector* out);
+
+/*
+ * lp_projector_prefetch_texture — the syncLights prefetch
+ * (WorldRenderer.kt syncLights): ask the texture store
+ * for the projection texture so the material-side
+ * postLighting term can bind it when resident. Residency
+ * only: the call returns LP_OK when the texture is
+ * resident (a store hit that marks it used-this-frame —
+ * eviction protection), LP_NOT_LINKED while the base is
+ * not linked (the stub's answer for every texture), and
+ * LP_INVALID_ARGUMENT for a NULL or empty UUID string.
+ * Against the real base the texture may be downloading /
+ * decoding / failed — the shell treats any non-OK as
+ * "not resident yet" and retries on the next sync (the
+ * same no-back-off policy as the other binds); a
+ * resident texture is remembered by the shell so the
+ * bound-projector resolve costs no second fetch. There
+ * is no separate "downloading" status: the material pass
+ * only ever needs resident-or-not.
+ */
+LpStatus lp_projector_prefetch_texture(const char* texture_uuid);
+
+/*
+ * lp_projector_texture_width — the remembered fetched
+ * width (G-SPOT-PROJ-1): read back the width GpuTextures
+ * remembered alongside the uploaded texture, which the
+ * fetcher releases after upload. The shell needs it for
+ * projLod (log2(width)) before calling
+ * lp_spot_projector_resolve. Returns LP_OK and fills
+ * *width_out (pixels; > 1 for a real texture) when the
+ * texture is resident with a remembered width;
+ * LP_NOT_LINKED when the base is not linked (the stub's
+ * answer — width_out left untouched) or the texture is
+ * not resident; LP_INVALID_ARGUMENT for a NULL UUID, an
+ * empty UUID, or a NULL width_out. Until the base
+ * remembers the width, the width is unknown and resolve
+ * returns NULL — that is the recorded open flag, not a
+ * bug in this contract.
+ */
+LpStatus lp_projector_texture_width(const char* texture_uuid,
+                                    int32_t* width_out);
 
 #ifdef __cplusplus
 }

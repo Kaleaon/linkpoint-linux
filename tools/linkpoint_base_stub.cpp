@@ -2509,4 +2509,267 @@ LpStatus lp_streaming_tick(void) {
     return LP_NOT_LINKED; /* no session: no frame to pump */
 }
 
+/* ---- Spot projector pass (E-3 remainder, design §6) ------------- */
+/* The PURE functions (origin, range, to_tc, inside_cone,
+ * focus_lod, diffuse_edge_fade, ambient_radial_falloff,
+ * projector_lod, resolve) are computed by the stub for real
+ * — pure math over their inputs, the same standing as
+ * lp_spot_shadow_priority, lp_light_fade_visibility,
+ * lp_mesh_lod_select_detail and lp_filament_intensity_candela.
+ * The session calls (prefetch, texture_width) fail honestly
+ * (LP_NOT_LINKED) against the stub: no texture store exists,
+ * no texture is ever resident, and no width is ever
+ * remembered here. */
+
+namespace {
+
+/* Trunk Vec3.normalized(): (0,0,1) for a near-zero vector
+ * (length <= 1e-12) — a degenerate rotation never yields NaN. */
+void projector_normalize(float v[3]) {
+    float len = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (len > 1e-12f) {
+        v[0] /= len;
+        v[1] /= len;
+        v[2] /= len;
+    } else {
+        v[0] = 0.0f;
+        v[1] = 0.0f;
+        v[2] = 1.0f;
+    }
+}
+
+/* Trunk Quat.rotate (Math.kt): u = (x,y,z); t = 2(u x v);
+ * v' = v + t*w + u x t. The quaternion is taken as given
+ * (the scene's render rotation is unit length). */
+void projector_rotate(const float q[4], const float v[3], float out[3]) {
+    float ux = q[0], uy = q[1], uz = q[2], w = q[3];
+    float cx = uy * v[2] - uz * v[1];
+    float cy = uz * v[0] - ux * v[2];
+    float cz = ux * v[1] - uy * v[0];
+    float tx = 2.0f * cx, ty = 2.0f * cy, tz = 2.0f * cz;
+    float dx = uy * tz - uz * ty;
+    float dy = uz * tx - ux * tz;
+    float dz = ux * ty - uy * tx;
+    out[0] = v[0] + tx * w + dx;
+    out[1] = v[1] + ty * w + dy;
+    out[2] = v[2] + tz * w + dz;
+}
+
+/* fov/2 coerced into the Filament cone range (same clamp as
+ * lp_spot_cone_angles), with the half-angle capped just
+ * below pi/2 so the float tan(pi/2) sign-flip cannot make
+ * `dist` negative. */
+float projector_clamped_half_fov(float fov) {
+    float half = fov / 2.0f;
+    if (half < LP_SPOT_CONE_MIN_RAD) half = LP_SPOT_CONE_MIN_RAD;
+    if (half > LP_PROJECTOR_HALF_FOV_MAX_RAD)
+        half = LP_PROJECTOR_HALF_FOV_MAX_RAD;
+    return half;
+}
+
+float projector_coerced_scale(float s) {
+    return s < LP_PROJECTOR_MIN_SCALE ? LP_PROJECTOR_MIN_SCALE : s;
+}
+
+} // namespace
+
+int lp_projector_origin(const float position[3],
+                        const float rotation_xyzw[4],
+                        const float scale[3],
+                        float fov,
+                        float origin_out[3]) {
+    if (position == nullptr || rotation_xyzw == nullptr ||
+        scale == nullptr || origin_out == nullptr)
+        return 1;
+    float s[3];
+    s[0] = projector_coerced_scale(scale[0]);
+    s[1] = projector_coerced_scale(scale[1]);
+    s[2] = projector_coerced_scale(scale[2]);
+    float at_in[3] = {0.0f, 0.0f, -s[2] * 0.5f};
+    float at[3];
+    projector_rotate(rotation_xyzw, at_in, at);
+    float np[3];
+    np[0] = position[0] + at[0];
+    np[1] = position[1] + at[1];
+    np[2] = position[2] + at[2];
+    float axis[3] = {at[0], at[1], at[2]};
+    projector_normalize(axis);
+    float dist = (s[1] * 0.5f) /
+                 std::tan(projector_clamped_half_fov(fov));
+    origin_out[0] = np[0] - axis[0] * dist;
+    origin_out[1] = np[1] - axis[1] * dist;
+    origin_out[2] = np[2] - axis[2] * dist;
+    return 0;
+}
+
+float lp_projector_range(float radius, float scale_z) {
+    float range = radius * 1.5f - projector_coerced_scale(scale_z);
+    return range < LP_PROJECTOR_MIN_RANGE ? LP_PROJECTOR_MIN_RANGE
+                                          : range;
+}
+
+int lp_projector_to_tc(const LpSpotProjector* projector,
+                       const float world_pos[3],
+                       LpProjectedTc* out) {
+    if (projector == nullptr || world_pos == nullptr || out == nullptr)
+        return 1;
+    out->u = 0.5f;
+    out->v = 0.5f;
+    out->clipped = 1;
+    float dx = world_pos[0] - projector->center[0];
+    float dy = world_pos[1] - projector->center[1];
+    float dz = world_pos[2] - projector->center[2];
+    float center_dist =
+        std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (center_dist >= projector->size) return 0;
+    float rx = world_pos[0] - projector->origin[0];
+    float ry = world_pos[1] - projector->origin[1];
+    float rz = world_pos[2] - projector->origin[2];
+    float z = rx * projector->axis[0] + ry * projector->axis[1] +
+              rz * projector->axis[2];
+    if (z < projector->near) return 0;
+    float x = rx * projector->right[0] + ry * projector->right[1] +
+              rz * projector->right[2];
+    float y = rx * projector->up[0] + ry * projector->up[1] +
+              rz * projector->up[2];
+    out->u = 0.5f + 0.5f * (x / (z * projector->tan_half_fov *
+                                  projector->aspect));
+    out->v = 0.5f + 0.5f * (y / (z * projector->tan_half_fov));
+    out->clipped = 0;
+    return 0;
+}
+
+int lp_projector_inside_cone(const LpProjectedTc* tc) {
+    if (tc == nullptr) return 0;
+    if (tc->clipped != 0) return 0;
+    return (tc->u > 0.0f && tc->u < 1.0f && tc->v > 0.0f &&
+            tc->v < 1.0f)
+               ? 1
+               : 0;
+}
+
+float lp_projector_focus_lod(float light_distance,
+                            float focus,
+                            float range,
+                            float proj_lod) {
+    float diff;
+    if (range <= 0.0f) {
+        diff = (light_distance > focus) ? 1.0f : 0.0f;
+    } else {
+        diff = (light_distance - focus) / range;
+        if (diff < 0.0f) diff = 0.0f;
+        if (diff > 1.0f) diff = 1.0f;
+    }
+    return diff * proj_lod;
+}
+
+float lp_projector_diffuse_edge_fade(float u, float v,
+                                     float lod, float proj_lod) {
+    if (proj_lod <= 0.0f) return 1.0f;
+    float det = lod / (proj_lod * 0.5f);
+    if (det > 1.0f) det = 1.0f;
+    float edge = 0.25f * det;
+    if (edge <= 0.0f) return 1.0f;
+    float dx = 0.5f - std::fabs(u - 0.5f);
+    float dy = 0.5f - std::fabs(v - 0.5f);
+    float d = dx < dy ? dx : dy;
+    float fade = d / edge;
+    if (fade < 0.0f) fade = 0.0f;
+    if (fade > 1.0f) fade = 1.0f;
+    return fade;
+}
+
+float lp_projector_ambient_radial_falloff(float u, float v) {
+    float dx = u - 0.5f;
+    float dy = v - 0.5f;
+    float d = dx * dx + dy * dy;
+    float falloff = (0.25f - d) / 0.25f;
+    if (falloff < 0.0f) falloff = 0.0f;
+    if (falloff > 1.0f) falloff = 1.0f;
+    return falloff;
+}
+
+float lp_projector_lod(int32_t texture_width) {
+    if (texture_width <= 1) return 0.0f;
+    return std::log2(static_cast<float>(texture_width));
+}
+
+int lp_spot_projector_resolve(const LpFilamentLightSpec* spec,
+                              const LpLightImageParams* image,
+                              const float rotation_xyzw[4],
+                              const float scale[3],
+                              int32_t texture_width,
+                              LpSpotProjector* out) {
+    if (spec == nullptr || image == nullptr ||
+        rotation_xyzw == nullptr || scale == nullptr || out == nullptr)
+        return 1;
+    if (spec->is_spot == 0) return 1;
+    if (spec->projection_texture[0] == '\0') return 1;
+    if (texture_width <= 0) return 1;
+    float s[3];
+    s[0] = projector_coerced_scale(scale[0]);
+    s[1] = projector_coerced_scale(scale[1]);
+    s[2] = projector_coerced_scale(scale[2]);
+    float right_in[3] = {1.0f, 0.0f, 0.0f};
+    float up_in[3] = {0.0f, 1.0f, 0.0f};
+    float axis_in[3] = {0.0f, 0.0f, -1.0f};
+    float right[3], up[3], axis[3];
+    projector_rotate(rotation_xyzw, right_in, right);
+    projector_rotate(rotation_xyzw, up_in, up);
+    projector_rotate(rotation_xyzw, axis_in, axis);
+    projector_normalize(right);
+    projector_normalize(up);
+    projector_normalize(axis);
+    float tan_half = std::tan(projector_clamped_half_fov(image->fov));
+    float dist = (s[1] * 0.5f) / tan_half;
+    float origin[3];
+    if (lp_projector_origin(spec->position, rotation_xyzw, scale,
+                            image->fov, origin) != 0)
+        return 1;
+    float size = spec->radius * 1.5f;
+    float near_plane = dist;
+    float far_plane = size + dist - s[2];
+    out->local_id = spec->local_id;
+    std::strncpy(out->texture, spec->projection_texture,
+                 sizeof(out->texture) - 1);
+    out->texture[sizeof(out->texture) - 1] = '\0';
+    for (int i = 0; i < 3; i++) {
+        out->origin[i] = origin[i];
+        out->axis[i] = axis[i];
+        out->right[i] = right[i];
+        out->up[i] = up[i];
+        out->center[i] = spec->position[i];
+    }
+    out->tan_half_fov = tan_half;
+    out->aspect = s[0] / s[1];
+    out->near = near_plane;
+    out->far = far_plane;
+    out->range = far_plane - near_plane < LP_PROJECTOR_MIN_RANGE
+                     ? LP_PROJECTOR_MIN_RANGE
+                     : far_plane - near_plane;
+    out->focus = image->focus;
+    out->ambiance = image->ambiance;
+    out->proj_lod = lp_projector_lod(texture_width);
+    out->color_r = spec->color_r * spec->color_a;
+    out->color_g = spec->color_g * spec->color_a;
+    out->color_b = spec->color_b * spec->color_a;
+    out->falloff = spec->light_falloff;
+    out->size = size;
+    return 0;
+}
+
+LpStatus lp_projector_prefetch_texture(const char* texture_uuid) {
+    if (texture_uuid == nullptr || texture_uuid[0] == '\0')
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no texture store exists */
+}
+
+LpStatus lp_projector_texture_width(const char* texture_uuid,
+                                    int32_t* width_out) {
+    if (texture_uuid == nullptr || texture_uuid[0] == '\0' ||
+        width_out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no width is remembered */
+}
+
 } // extern "C"
