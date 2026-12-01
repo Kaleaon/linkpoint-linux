@@ -2678,3 +2678,156 @@ this cycle).
   not exist; the working pusher is
   `linkpoint-design-work/push/api_push_generic.py`
   (see §1).
+
+# Verification record — Linkpoint Linux, mirror cycle 27 (Dec 1, 2026)
+
+## 1. What landed
+
+U-63 LANGUAGE section — Settings · LANGUAGE (design §14 U-63
+shell layer): the WinUI 3 LANGUAGE section spec (Windows loop
+session 184, 661 lines, §§0–12, COMPLETE ~05:45 CST) mirrored
+to Linux parameters. Local commit `d9cf00a`, pushed to
+Kaleaon/linkpoint-linux main as `3f82c26e` (remote tree hash
+`ed33b19e` == local tree hash, verified by the pusher +
+independent readback; remote head read immediately before push
+was still `e7d1bab4`, tree `3cfb4a9c` == local parent tree — no
+push race; ref PATCHed, no 422 on the first attempt; remote head
+re-read after = `3f82c26e`, parent = `e7d1bab4`).
+
+- Landed: LANGUAGE-SECTION contract block in
+  `include/linkpoint_base.h` (D-LANG-1..10, Apply order §5,
+  status-line wording, purge-line rule, capabilities-map key,
+  claim pre-stage §5 recap with freeze arithmetic 152 → 156 /
+  162 → 166 recorded NOT decided) + 5 verbatim section
+  constants (`LP_LANGUAGE_SECTION_PICKER_ROW_COUNT` 4,
+  `LP_LANGUAGE_SECTION_CAPABILITIES_KEY` "language",
+  `LP_LANGUAGE_SECTION_STATUS_GRID_NOW` /
+  `_STATUS_GRID_LATER`, `LP_LANGUAGE_SECTION_PURGE_LINE`);
+  `docs/LANGUAGE-SECTION-PARAMETERS.md` (Qt 6 consumption:
+  own Settings section, keyboard-first, resizable window, XDG
+  per-account file; T1–T20, K-LANG-1..10, G-LANG-1..12 +
+  G-LANG-L1..L4, D-LANG-L1..L4, live legs L1–L5);
+  `tools/language_section_harness.cpp` + CMake target.
+- Decisions this chunk: D-LANG-L1 — LANGUAGE is its own
+  Settings section on Linux (supersedes the cycle-24 GENERAL
+  row placement; the cycle-24 doc is left untouched as the
+  cycle-24 record). D-LANG-L2 — the Linux purge line is the
+  spec's verbatim "Names will re-translate on next start."
+  (supersedes the cycle-24 "Item names update after restart").
+  D-LANG-L3 — no new C-ABI symbols, no stub function changes:
+  the section adds 0 names (spec §8), so vectors are proven
+  via the stub's existing pure functions + harness-local
+  reference models; the brief's "stub extension" slot is
+  intentionally empty, with the reason recorded in the
+  parameters doc. D-LANG-L4 — Qt consumption keeps the
+  cycle-24 rules (generated .ts, .qm fallback to English, no
+  raw literal in `tr()`, QLocale system language, native-name
+  picker, per-account `language.conf`).
+- Deliberately NOT declared: no new C-ABI name of any kind
+  (spec §8); no picker-index symbol (Qt-side data — harness
+  model); no purge-condition symbol (model over
+  `lp_language_resolve` — the claim pre-stage counts exactly
+  4 + 5); no `lp_language_capabilities_json` getter (D-U63-C3);
+  no locale-seam symbol (D-U63-C8); no native-name symbol; no
+  "Translate incoming chat" row (U-50, K-LANG-1); no German
+  row (G-LANG-1); no `.ftl` import button (G-LANG-4); no new
+  event kind, no new session event; no re-translation symbol
+  (D-LANG-10).
+- One in-cycle fix, kept on record: the harness was first
+  written with `check(condition, "name")` argument order
+  throughout (73 calls), against the repo's `check(name,
+  condition)` convention — fixed with a paren-depth script
+  that swapped the two top-level arguments, plus the
+  `check` definition's own signature and the `check_str`
+  helper's inner call, which the script had also touched.
+  Final file compiles clean and all 87 checks pass.
+- Base-seed untouched (U-65 in flight there). Login screen +
+  start-location control + animesh + E-1 + U-59 + E-3 +
+  voice-gate + U-60 + eviction + camera + camera-floater +
+  light-fade + LOD-policy + LOD-UI + retry-teleport +
+  teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 +
+  U-68 + U-63 + spot-shadows contracts untouched; all
+  twenty-two prior harnesses re-run after the header change,
+  still base_not_linked as expected, zero compile warnings.
+
+## 2. New harness — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude tools/language_section_harness.cpp \
+    tools/linkpoint_base_stub.cpp -o /tmp/language_section_harness
+/tmp/language_section_harness
+```
+
+Result: compiles clean (zero warnings), all 87 stub checks pass
+(constants 6; T1–T3 6 via the stub's real pure functions; T4
+picker index 7; T5 stored-vs-resolved 3; T6 purge condition 5;
+T7 POST body 3; T8 file round-trip 4; T9 corrupt fail-safe 5;
+T10 public-only flip re-POST 4; T11 Apply pre-login 5; T12
+Apply in-session 4; T13 cap absent 3; T14 live-switch render 3;
+T15 .ts check-only shape 4; T16 `{name}` intact 4; T17 two
+accounts 3; T18 fresh account 4; T19 capabilities map 2; T20
+no re-translation 4; session-call honesty 8 — getter echo,
+setter validation, purge-flag echo, all LP_NOT_LINKED vs the
+stub). Zero `[FAIL]` markers. The T4–T5/T8–T20 vectors are
+harness-local reference models, labelled as models in the
+harness — a model passing proves the harness's reading of the
+spec, not a live shell.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All twenty-two prior harnesses compile clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) and run, every call failing
+honestly as base_not_linked. [ok] counts: e1_light 13,
+e3_light 14, u60_text_mode 29, eviction 28, camera 73,
+camera_floater 36, light_fade 29, macro 22, voice_gate 14,
+mesh_lod 47, lod_ui 54, teleport 32, teleport_ui 63,
+u62_voice_moderation 105, e3_remainder 55, account_creation
+114, u67_recording_consent 44, motion_interpolation 50,
+i18n 99, spot_shadow 53; login + animesh ran rc 0 and reported
+base_not_linked honestly (different output format, no [ok]
+markers). Zero `[FAIL]` markers in any harness. The macro
+harness's 7 "FAILED" strings, teleport's 4 and teleport_ui's 9
+"FAIL" strings are the expected enum/phase names on [ok] lines
+(the strict `[FAIL]`-marker grep is 0 everywhere — this cycle
+counted markers, not raw "FAIL" substrings). Local OpenSim
+answers on 127.0.0.1:9000 (HTTP 404 = grid listening; grid was
+UP at cycle start, no restore needed); nothing downloaded, /tmp
+harness binaries removed.
+
+## 4. Live leg (not claimed)
+
+- **Qt 6 build** (Settings LANGUAGE section + `.ts` → `.qm`
+  catalogue + live re-render): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet (no
+  @CName exports, no `.so`) — the header is a documented
+  target contract the U-63 C-ABI claim's export must satisfy.
+- **Live legs L1–L5** (see the parameters doc §12): Apply
+  pre-login / in-session vs the local OpenSim, Qt 6 build,
+  Agni leg (Joe-gated), native-speaker review — all wait on
+  the `.so` link + a Qt 6 machine.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (Settings LANGUAGE section, `.qm` load,
+  live re-render): no Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet.
+- **Live legs L1–L5** (see §4).
+- **Purge consumer** (G-LANG-8): the flag has no consumer on
+  any shell yet — the Linux inventory-name cache is the
+  consumer's home; until it lands, the flag is set/cleared
+  per contract and the line is the honest pending state.
+- **Login account picker** (G-LANG-L1): the Qt login window
+  has no account picker yet, so the D-LANG-5 re-render on
+  account-picker change has nothing to render from.
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle start and close — BELOW the
+  55 GB floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- **Pusher path**: the brief's
+  `linkpoint-repos-work/push/api_push_generic.py` does
+  not exist; the working pusher is
+  `linkpoint-design-work/push/api_push_generic.py`
+  (see §1).
