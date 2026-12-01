@@ -4490,3 +4490,166 @@ by this cycle.
   cycle; source-only work, /tmp harness binaries removed.
 - Base-seed untouched (U-67 in flight there; Session 2
   flag blocks base-seed ops).
+# Verification record — Linkpoint Linux, mirror cycle 37 (Dec 1, 2026)
+
+## 1. What landed
+
+Script dialogs (primary) + the E-4 glint / underwater
+remainder (secondary), mirroring two Android landings:
+(1) script dialogs in Kaleaon/Linkpoint-Android remote
+main `da6e1b062` (ScriptDialog Low 430 decode +
+ScriptDialogReply Low 431 builder, dialogs StateFlow
+queue cap 25 drop-oldest, `!!llTextBox!!` marker,
+254-byte reply cap, ScriptDialogCard); (2) the E-4
+remainder in Linkpoint-Android remote main `95f6a0fc`
+(sessions 249/250: WaterGlint.kt GGX pbrPunctual +
+probe-mip textureLod + underwater.mat gUnderWaterProgram
+stripped variant + EnvironmentRenderer material swap;
+WaterGlintTest 11/11, WaterGlintMaterialTest 5/5,
+WaterUnderwaterMaterialTest 4/4; E-4 CLOSED in the
+trunk). Both read via `git show` on the local Android
+clone — never the dirty working tree.
+`docs/SCRIPT-DIALOGS-PARAMETERS.md` (new) and
+`docs/E4-GLINT-UNDERWATER-PARAMETERS.md` (new) are the
+Linux-parameters records; `docs/E4-WATER-FOG-PARAMETERS.md`
+§5 updated (G-FOG-1 + G-FOG-2 pending → LANDED, pointing
+at the new glint section); the fog section's "STILL OPEN"
+comment in the header updated the same way.
+`tools/script_dialogs_harness.cpp` (new) +
+`tools/water_glint_harness.cpp` (new) + two CMake targets.
+  Script-dialogs C ABI contract in
+  `include/linkpoint_base.h` (the "Script dialogs" section,
+  after Filament): constants (msg 430/431, max pending 25,
+  max reply bytes 254, marker, max buttons 12, message max
+  511); `LpScriptDialog`; 5 pure functions (decode,
+  reply_build, text_box_index, is_text_box,
+  visible_button_count) + 5 counted session verbs (count,
+  at, answer, answer_text, dismiss). Freeze delta +5.
+  PBR-glint / underwater C ABI contract in
+  `include/linkpoint_base.h` (the "PBR water glint +
+  underwater surface variant" section, last):
+  constants (roughness floor 8/255, punctual clamp 10.0,
+  default blur 0.04, cubemap base 64 / levels 7, flatten
+  distance 32.0); `LpWaterGlint` + `LpWaterUnderwaterParams`;
+  8 pure functions (roughness, probe_lod, cubemap_levels,
+  specular, punctual_normal, punctual_spec, glint resolve,
+  underwater resolve) + 0 session functions. Freeze delta
+  +0.
+  FREEZE CORRECTION, kept on record: cycle 36's STATE entry
+  said the freeze stands at 197 standalone / 207 standing
+  order, but the cycle-36 repair merged the HUD leg
+  (`b426ab72`), which added 9 counted session names
+  (`lp_hud_worn_count`, `lp_hud_worn_at`,
+  `lp_hud_displayed_get`, `lp_hud_displayed_select`,
+  `lp_hud_display_state_get`, `lp_hud_display_set_view`,
+  `lp_hud_show_get`, `lp_hud_show_set`, `lp_hud_touch_send`
+  — verified by grep this cycle) that were never added to
+  the running total. The freeze before this cycle was
+  therefore 206 / 216, not 197 / 207; with this cycle's
+  +5 it stands at 211 standalone / 221 standing order,
+  PROPOSED-ONLY (the B8 claim owns the running total).
+  Trunk pins verified this cycle: the LSL limits from the
+  Second Life Wiki (LlDialog — max 12 buttons, button label
+  ≤ 24 UTF-8 bytes, message < 512 bytes) ground the carrier
+  bounds (D-DLG-L2); the wire byte order is little-endian
+  ints + MSB-first UUIDs + str1/str2 with NUL-inclusive
+  lengths (Wire.kt, read at `da6e1b062`); the material
+  presence vectors M-G1–M-G5, M-U1–M-U4, M-R1 were
+  verified by grep against the trunk `.mat` sources at
+  `95f6a0fc` (every asserted line present; zero `220.0` /
+  `glint * 3.0` / `float glint` lines and zero plain
+  `texture(uEnvironmentMap, ...)` samples in water.mat;
+  zero env-map / normal-map / roughness / specular /
+  fresnel / `texture(` / `textureLod(` hits in
+  underwater.mat).
+
+## 2. New harnesses — VERIFIED
+
+`tools/script_dialogs_harness.cpp` compiles clean
+(g++ -std=c++17 -Wall -Wextra, zero warnings) + runs,
+all 83 stub checks pass (constants 7, D1 parse 13, D2
+OwnerData 3, D3 truncation 4, D4 reply build 8, reply
+guards 6, D5 marker 11, mixed marker 4, carrier bounds
+7, queue honesty 20; exit 0). The pure functions are
+computed by the stub FOR REAL (the harness builds wire
+bodies with its own little-endian writer and re-reads the
+reply bytes field for field); the queue verbs fail
+honestly as LP_NOT_LINKED (LP_INVALID_ARGUMENT for the
+argument errors the stub can see).
+`tools/water_glint_harness.cpp` compiles clean
+(g++ -std=c++17 -Wall -Wextra, zero warnings) + runs,
+all 78 stub checks pass (constants 6, G1–G3 16, G4–G5
+10, G6–G7 8, G8–G11 12, punctual_spec guards 4, glint
+resolve 7, underwater resolve 11, swap decision 3;
+exit 0). The trunk goldens reproduce at the trunk's
+deltas (GGX peak 1942.8094 ± 0.01, rough grey 0.039789
+± 1e-6, angled (0.000670, 0.000586, 0.000503) ± 1e-6,
+specular ± 1e-4).
+  Two in-cycle corrections, kept on record (both were
+  harness errors, not stub errors — the harness caught
+  them, the stub was right): (1) the 254-byte-label reply
+  check used the 128-byte out buffer (a 254-byte label
+  needs 312 bytes) — fixed with a 512-byte buffer; (2)
+  the zero-length-normal punctual check used viewDirZ 0,
+  where the flattening term adds +1 to z and rescues the
+  normal to (0,0,1) — the degenerate case is overhead
+  only (viewDirZ 1, factor 0); the harness now checks
+  both, and the header's D-GLINT-L4 wording was
+  corrected to match.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All thirty-two prior harnesses re-run (compiled against
+one stub object file this cycle — the same sources, the
+same flags — instead of recompiling the stub per
+harness): every one rc 0, zero [FAIL] markers:
+account_creation, animesh (rc 0 base_not_linked),
+camera_floater, camera, diagnostics, director,
+e1_light, e3_light, e3_remainder, e4_water_fog,
+eviction, filament (33), hud (76), i18n,
+language_section (87), layout_theme (6757), light_fade,
+lod_ui, login (rc 0 base_not_linked), macro, material,
+mesh_lod, motion_interpolation, omnifilter (214),
+spot_projector, spot_shadow, streaming (78), teleport,
+teleport_ui, u60_text_mode, u62_voice_moderation,
+u67_recording_consent, voice_gate. Grep-verified after
+the header edit: all 10 `lp_script_dialog_*` declarations
+present (5 pure + 5 session), all 8
+`lp_water_glint_*` + `lp_water_underwater_resolve`
+declarations present, `lp_water_fog_resolve` /
+`lp_water_fog_camera_under_water` /
+`lp_water_fog_apply` still declared, header closing
+guard intact. Local OpenSim answers on 127.0.0.1:9000
+(HTTP 404 = grid listening; grid was UP at cycle start,
+no restore needed); nothing downloaded, /tmp harness
+binaries + the stub object removed.
+
+## 4. Live legs (not claimed)
+
+Live dialog legs L1–L4 (decode, answer, text-box,
+dismiss + cap) and live glint legs L1–L3 (glint,
+probe-mip, underwater-swap) wait on the base C ABI
+export (link the real `liblinkpoint-base.so`), a live
+session, a scripted object on the local OpenSim, and
+the Filament 3D view. No live leg is claimed by this
+cycle.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base .so link (no C ABI export yet — the dialogs section
+  adds +5 counted names to the freeze, the glint section
+  +0, PROPOSED-ONLY; freeze stands at 211 standalone /
+  221 standing order after the HUD +9 correction in §1).
+- Live dialog legs L1–L4 + live glint legs L1–L3 wait on
+  the .so + a live session + the Filament view; the
+  dialog legs additionally need a scripted object on the
+  local OpenSim.
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 53 GB free at cycle start and at cycle close —
+  BELOW the 55 GB floor. Nothing was downloaded this
+  cycle; source-only work, /tmp harness binaries removed.
+- Base-seed untouched (U-67 in flight there; Session 2
+  flag blocks base-seed ops).
+

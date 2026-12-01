@@ -7918,10 +7918,11 @@ int lp_material_projector_clear(LpMaterialProjector* out);
  * face may escape the fog. No symbol is declared to settle it; the claim
  * pins the order when Filament 1.53.4's hook order is known.
  *
- * STILL OPEN AFTER THIS CHUNK (NOT this mirror — do not declare them):
+ * STILL OPEN AFTER THIS CHUNK: none from this section — the
  * gUnderWaterProgram surface variant + PBR glint (blurMultiplier ->
- * roughness, incl. the x2 bind). No symbol for either exists in this
- * section; record them as pending in docs/E4-WATER-FOG-PARAMETERS.md.
+ * roughness, incl. the x2 bind) landed in the "PBR water glint +
+ * underwater surface variant" section below (mirror cycle 37,
+ * Android 95f6a0fc); the symbols live there, not here.
  *
  * D-FOG-L1 — this section is PURE-ONLY, like D-MAT-L2: the per-sync fog
  * parameters are resolved by lp_water_fog_resolve (mirroring the
@@ -10384,6 +10385,548 @@ int lp_filament_material_version(int* version_out);
  * returns an error code.
  */
 int lp_filament_material_version_is_loadable(int material_version);
+
+/* ==================================================================
+ * Script dialogs (llDialog / llTextBox) — design section 14
+ * ------------------------------------------------------------------
+ * LANDED in Linkpoint-Android remote main da6e1b062 (Dec 1, 2026,
+ * "feat: script dialogs + text boxes (llDialog/llTextBox) ported
+ * from React-Linkpoint"). Mirrored here in mirror cycle 37.
+ *
+ * Trunk surface (all read-only pins against local
+ * ~/workspace/linkpoint-android commit da6e1b062 — read via
+ * `git show`, never the dirty working tree):
+ *   core/.../net/Wire.kt — Msg.ScriptDialog = low(430),
+ *     Msg.ScriptDialogReply = low(431)
+ *   core/.../net/Messages.kt — Incoming.ScriptDialog decode
+ *     (Data block, variable Buttons block, optional OwnerData
+ *     block) + Messages.scriptDialogReply builder
+ *   core/.../model/Models.kt — ScriptDialog model: TEXT_BOX_MARKER
+ *     "!!llTextBox!!", MAX_REPLY_BYTES 254, textBoxIndex /
+ *     isTextBox / visibleButtons
+ *   core/.../ViewerSession.kt — dialogs StateFlow<List<ScriptDialog>>
+ *     (cap MAX_PENDING_DIALOGS 25, oldest dropped, cleared on
+ *     connect like offers), answerDialog / answerDialogText /
+ *     dismissDialog
+ *   core/.../ScriptDialogTest.kt — 9 tests (5 wire/model pass;
+ *     the 4 fake-grid session tests fail at the connect handshake
+ *     in this VM sandbox — environmental, the repo's own SessionTest
+ *     fails 3/3 identically there)
+ *   app/.../ui/InfoScreens.kt + Root.kt — ScriptDialogCard
+ *     (AlertDialog beside OffersBanner; object name, owner,
+ *     message, wire-order button grid, text field + Submit for
+ *     text boxes, Ignore dismisses silently; one dialog at a time,
+ *     in arrival order)
+ *
+ * Protocol (official message_template.msg, as the trunk reads it):
+ * ScriptDialog is Low 430, Trusted, Zerocoded; ScriptDialogReply is
+ * Low 431, NotTrusted, Zerocoded. The reply is the ONLY answer the
+ * viewer sends: the simulator delivers the label to the script as a
+ * listen event on the dialog channel — NO separate ChatFromViewer is
+ * ever sent, so scripts hear exactly one answer. A reply to a
+ * button dialog carries the chosen button's label; a reply to a
+ * text box carries the typed text as the marker button's label, at
+ * the marker button's index.
+ *
+ * Wire layout (WireWriter / WireReader, little-endian ints):
+ *   ScriptDialog body — Data block: objectId uuid (16 raw bytes,
+ *     most significant first), ownerFirstName str1, ownerLastName
+ *     str1, objectName str1, message str2, channel s32, imageId
+ *     uuid; Buttons block: u8 count, then one str1 label each, in
+ *     wire order; optional OwnerData block (newer simulators):
+ *     u8 n, then n uuids (in practice one; the first is kept).
+ *     str1 = u8 length INCL. the NUL terminator + bytes; str2 =
+ *     u16 LE length INCL. the NUL + bytes. A body that ends
+ *     mid-field decodes as UNHANDLED on the trunk — here
+ *     lp_script_dialog_decode returns 1 and writes nothing.
+ *   ScriptDialogReply body — AgentData (agent uuid, session uuid),
+ *     objectId uuid, channel s32, buttonIndex s32, buttonLabel
+ *     str1; reliable. The label is a Variable 1 field, so with its
+ *     NUL terminator it must fit 255 bytes: the trunk refuses any
+ *     label over LP_SCRIPT_DIALOG_MAX_REPLY_BYTES (254) UTF-8 bytes.
+ *
+ * LSL limits (Second Life Wiki, LlDialog — the script side, not
+ * the wire): at most 12 buttons, each button label at most 24
+ * UTF-8 bytes, the message fewer than 512 bytes. The wire is
+ * wider than the script (u8 button count, str2 message), so the
+ * C carrier bounds follow the LSL limits and FLAG the overflow
+ * instead of silently widening: the first 12 buttons are kept
+ * (buttons_truncated = 1 when the wire carried more), the first
+ * 511 message bytes are kept (message_truncated = 1 when the
+ * wire message was longer). A button label is kept whole: str1
+ * caps at 255 bytes incl. NUL, which is exactly the 256-byte
+ * label buffer. The owner name is first + " " + last with blank
+ * parts dropped (the trunk's join); 255 + 1 + 255 + NUL is
+ * exactly the 512-byte owner buffer.
+ *
+ * Queue (ViewerSession): dialogs arrive into the queue in arrival
+ * order, oldest first; the UI shows the first. Past
+ * LP_SCRIPT_DIALOG_MAX_PENDING (25) the oldest drop off the front
+ * (takeLast(25) — React-Linkpoint's rule). The queue is cleared on
+ * connect, like offers. Answering or dismissing removes the dialog
+ * from the queue; a refused answer leaves it queued.
+ *
+ * Answer rules (the trunk's, enforced by the real .so; the stub
+ * can only check what it can see — see the stub):
+ *   - answer a button dialog with lp_script_dialog_answer(queue
+ *     index, button index): the button index names a button in
+ *     wire order; a text-box dialog answered this way is refused;
+ *     a label over 254 UTF-8 bytes is refused.
+ *   - answer a text box with lp_script_dialog_answer_text(queue
+ *     index, text): the text travels as the marker button's label
+ *     at the marker button's index; empty text is NOT an answer
+ *     (React-Linkpoint's rule, matching the official viewer); text
+ *     over 254 UTF-8 bytes is refused; a non-text-box dialog
+ *     answered this way is refused.
+ *   - dismiss with lp_script_dialog_dismiss(queue index): nothing
+ *     is sent; the script's listen times out on its own.
+ *   - a queue index that names no dialog is refused. The index is
+ *     the queue position at call time (arrival order, oldest
+ *     first); the shell re-reads the queue after every answer or
+ *     dismiss, because answering removes the dialog and the
+ *     indices shift.
+ *
+ * D-DLG-L1 — pure + session split, like the fog section: decode,
+ * reply_build, and the marker helpers are PURE (computed by the
+ * stub); the queue verbs (count / at / answer / answer_text /
+ * dismiss) are SESSION functions and return LP_NOT_LINKED from
+ * the stub. Freeze delta: +5 counted names (the queue verbs).
+ * D-DLG-L2 — the carrier bounds are the LSL limits (12 buttons,
+ * 511 message bytes), flagged, never silently widened.
+ * D-DLG-L3 — decode stamps received_at_ms = 0; the session stamps
+ * the real arrival time on enqueue (the trunk's clock()).
+ * D-DLG-L4 — the owner's agent id travels as a 36-char hyphenated
+ * UUID string; "" when the sim sent no OwnerData block (or an
+ * empty one). The first OwnerData uuid is kept; the rest are
+ * skipped, never stored.
+ * D-DLG-L5 — no ChatFromViewer symbol, ever: the reply builder is
+ * the only answer path. No dialog-UI symbol (the Qt 6 card is
+ * shell-side); no listen/channel symbol beyond the channel field
+ * the dialog itself carries.
+ * ================================================================== */
+
+/* ScriptDialog / ScriptDialogReply message numbers (Wire.kt). */
+#define LP_SCRIPT_DIALOG_MSG 430
+#define LP_SCRIPT_DIALOG_REPLY_MSG 431
+
+/* Unanswered script dialogs kept in the queue; the oldest are
+ * dropped past this (React-Linkpoint's cap, ViewerSession.kt). */
+#define LP_SCRIPT_DIALOG_MAX_PENDING 25
+
+/* Longest reply label in UTF-8 bytes: a ScriptDialogReply label is
+ * a Variable 1 field, and the wire writer adds a NUL terminator
+ * inside the same 255-byte budget (Models.kt). */
+#define LP_SCRIPT_DIALOG_MAX_REPLY_BYTES 254
+
+/* The button label a script uses (llTextBox) to ask for typed text
+ * instead of a choice (Models.kt). */
+#define LP_SCRIPT_DIALOG_TEXT_BOX_MARKER "!!llTextBox!!"
+
+/* LSL limits (Second Life Wiki, LlDialog): at most 12 buttons per
+ * dialog; the message fewer than 512 bytes. The carrier keeps the
+ * first LP_SCRIPT_DIALOG_MAX_BUTTONS buttons / first 511 message
+ * bytes and flags the overflow (D-DLG-L2). */
+#define LP_SCRIPT_DIALOG_MAX_BUTTONS 12
+#define LP_SCRIPT_DIALOG_MESSAGE_MAX 511
+
+/* A script dialog an object is showing us (llDialog), or a text box
+ * (llTextBox) when one of the button labels is
+ * LP_SCRIPT_DIALOG_TEXT_BOX_MARKER. An instance exists only because
+ * the simulator sent the ScriptDialog message. Buttons are in wire
+ * order, INCLUDING the text-box marker when present. */
+typedef struct LpScriptDialog {
+    char object_id[37];
+    char object_name[256];   /* str1: at most 255 bytes + NUL */
+    char owner_name[512];    /* first + " " + last, blanks dropped */
+    char message[LP_SCRIPT_DIALOG_MESSAGE_MAX + 1];
+    int32_t channel;         /* the chat channel the script listens on */
+    char image_id[37];
+    char buttons[LP_SCRIPT_DIALOG_MAX_BUTTONS][256];
+    int32_t button_count;    /* labels kept, wire order */
+    int32_t buttons_truncated;  /* wire carried more than 12 buttons */
+    int32_t message_truncated;  /* wire message longer than 511 bytes */
+    char owner_id[37];       /* "" when no OwnerData block was sent */
+    int64_t received_at_ms;  /* 0 from decode; stamped on enqueue */
+} LpScriptDialog;
+
+/*
+ * lp_script_dialog_decode — decode one ScriptDialog body (the
+ * message body WITHOUT the packet header) into `out`, field for
+ * field in the trunk's parse order (Messages.kt): Data block,
+ * Buttons block, optional OwnerData block. Returns 0 on success;
+ * 1 when body / out is NULL, the body ends mid-field (the trunk's
+ * Unhandled case — nothing is written), or a field overruns the
+ * body. Pure: no base state is needed, so the stub computes it.
+ * The wire strings are NUL-terminated on the wire; the terminator
+ * is stripped into the C strings. A message longer than 511 bytes
+ * is truncated with message_truncated = 1; buttons past the 12th
+ * are dropped with buttons_truncated = 1 (the dropped labels are
+ * still consumed from the body, so the OwnerData block still
+ * parses). Only the first OwnerData uuid is kept.
+ */
+int lp_script_dialog_decode(const uint8_t* body, size_t len,
+                            LpScriptDialog* out);
+
+/*
+ * lp_script_dialog_reply_build — build one ScriptDialogReply body
+ * (AgentData + object + channel + button index + label, reliable),
+ * the trunk's Messages.scriptDialogReply, byte for byte: agent and
+ * session uuids (36-char hyphenated strings, 16 raw bytes MSB
+ * first each), object uuid, channel s32 LE, button index s32 LE,
+ * label str1 (u8 length incl. NUL + bytes). Writes at most
+ * 58 + label UTF-8 bytes into `out` and the count into
+ * `out_written`. Returns 0 on success; 1 when any id / label /
+ * out / out_written is NULL, an id is not a 36-char hyphenated
+ * UUID, the label is over LP_SCRIPT_DIALOG_MAX_REPLY_BYTES UTF-8
+ * bytes, or `out` is too small. Pure: the stub computes it.
+ * The caller sends the bytes as a reliable Low-431 message; the
+ * label must already be the button's label (or the typed text for
+ * a text box, at the marker button's index) — this builder does
+ * not choose it.
+ */
+int lp_script_dialog_reply_build(const char* agent_id,
+                                 const char* session_id,
+                                 const char* object_id, int32_t channel,
+                                 int32_t button_index, const char* label,
+                                 uint8_t* out, size_t out_len,
+                                 size_t* out_written);
+
+/*
+ * lp_script_dialog_text_box_index — index of the text-box marker
+ * button, or -1 for an ordinary button dialog (and for a NULL
+ * dialog). Pure.
+ */
+int lp_script_dialog_text_box_index(const LpScriptDialog* dialog);
+
+/*
+ * lp_script_dialog_is_text_box — 1 when one of the button labels
+ * is LP_SCRIPT_DIALOG_TEXT_BOX_MARKER, 0 otherwise (and for a
+ * NULL dialog). Pure.
+ */
+int lp_script_dialog_is_text_box(const LpScriptDialog* dialog);
+
+/*
+ * lp_script_dialog_visible_button_count — labels offered as
+ * buttons; the text-box marker is a prompt for typed text, not a
+ * choice, so it is excluded. Returns -1 for a NULL dialog. Pure.
+ */
+int lp_script_dialog_visible_button_count(const LpScriptDialog* dialog);
+
+/*
+ * lp_script_dialog_count / lp_script_dialog_at — read the session
+ * queue: how many dialogs are waiting, and the dialog at a queue
+ * position (arrival order, oldest first). count writes 0 and at
+ * zeroes `out` while the stub stands in; both return
+ * LP_NOT_LINKED until the export lands, LP_INVALID_ARGUMENT for
+ * a NULL out / a negative index.
+ */
+LpStatus lp_script_dialog_count(int32_t* out_count);
+LpStatus lp_script_dialog_at(int32_t index, LpScriptDialog* out);
+
+/*
+ * lp_script_dialog_answer — answer the queued dialog at `index`
+ * by choosing the button at `button_index` (wire order). Sends
+ * ScriptDialogReply with the chosen button's label and removes
+ * the dialog from the queue. Returns LP_INVALID_ARGUMENT for a
+ * negative index / button index (the stub cannot see the queue,
+ * so the range, the label-size, and the text-box refusal are
+ * real-.so checks, documented in the section header); LP_NOT_LINKED
+ * from the stub.
+ */
+LpStatus lp_script_dialog_answer(int32_t index, int32_t button_index);
+
+/*
+ * lp_script_dialog_answer_text — answer the queued text-box dialog
+ * at `index` with the typed `text`: it goes back as the label of
+ * the marker button, at the marker button's index. Returns
+ * LP_INVALID_ARGUMENT for a negative index, a NULL / empty text,
+ * or text over LP_SCRIPT_DIALOG_MAX_REPLY_BYTES UTF-8 bytes (the
+ * text-box-ness of the dialog at `index` is a real-.so check);
+ * LP_NOT_LINKED from the stub.
+ */
+LpStatus lp_script_dialog_answer_text(int32_t index, const char* text);
+
+/*
+ * lp_script_dialog_dismiss — close the queued dialog at `index`
+ * without answering it. Nothing is sent. Returns
+ * LP_INVALID_ARGUMENT for a negative index; LP_NOT_LINKED from
+ * the stub.
+ */
+LpStatus lp_script_dialog_dismiss(int32_t index);
+
+/* ==================================================================
+ * PBR water glint + underwater surface variant (design section 6,
+ * water bullet; E-4 remainder)
+ * ------------------------------------------------------------------
+ * LANDED in Linkpoint-Android remote main 95f6a0fc (Dec 1, 2026,
+ * sessions 249/250: "PBR glint (blurMultiplier -> roughness, incl.
+ * the x2 bind) + gUnderWaterProgram surface variant (E-4 remainder,
+ * all-effects audit, Phase 4 EEP polish)"). Mirrored here in
+ * mirror cycle 37. This closes G-FOG-1 + G-FOG-2 from the cycle-32
+ * water-fog chunk (docs/E4-WATER-FOG-PARAMETERS.md section 5).
+ *
+ * Trunk surface (all read-only pins against local
+ * ~/workspace/linkpoint-android commit 95f6a0fc — read via
+ * `git show`, never the dirty working tree):
+ *   core/.../env/WaterGlint.kt — glintRoughness, probeLod,
+ *     waterSpecular, punctualNormal, pbrPunctualSpec (CPU reference
+ *     of GGX pbrPunctual), ROUGHNESS_FLOOR 8/255
+ *   core/.../WaterGlintTest.kt — 11 tests, all passing at landing
+ *   core/.../env/DynamicCubemap.kt — levelsFor(size) = log2(size)+1
+ *     (7 for the 64px default); the probe-mip max level is levels-1
+ *   materials/water.mat — GGX pbrPunctual in place of the old
+ *     pow(..., 220) * 3.0 placeholder; uRoughness / uReflectionLod /
+ *     uSpecular uniforms; textureLod env-map sample
+ *   app/.../WaterGlintMaterialTest.kt — 5 tests (uniforms, no fixed
+ *     exponent, GGX terms, distance-flattened normal, probe lod)
+ *   materials/underwater.mat — the trunk port of the viewer's
+ *     gUnderWaterProgram (class3/environment/underWaterF.glsl):
+ *     stripped — no PBR, no atmospherics, no fresnel, no blur, no
+ *     reflection probes, no depth/shoreline fade; refracted fog
+ *     colour + the WaterFog fog term in-shader
+ *   app/.../WaterUnderwaterMaterialTest.kt — 4 tests (unlit +
+ *     transparent, fog uniforms, fog term, stripped: no sample)
+ *   app/.../viewer/world/EnvironmentRenderer.kt — per-sync glint
+ *     bind (uRoughness / uReflectionLod / uSpecular) + underwater
+ *     uniforms ride every sync + the material-instance swap when
+ *     the eye crosses the plane
+ *   app/.../viewer/world/Materials.kt — underwater material loaded
+ *     from materials/underwater.mat, destroyed with the rest
+ *   app/.../WaterReflectionEnvTest.kt — textureLod sample + GGX
+ *     punctual after the mix (the old glint * 3.0 line is gone)
+ *
+ * Viewer pins (official viewer cf58687, as the trunk cites them):
+ * the sun term is GGX pbrPunctual (class1/deferred/
+ * deferredUtil.glsl:457-517) called from class3/environment/
+ * waterF.glsl:321, with metallic = 1.0 (so diffuseColor = 0 and
+ * the term is purely specular), perceptualRoughness =
+ * blurMultiplier (waterF.glsl:289-291), the C++ bind
+ * fmaxf(0, blurMultiplier) * 2 (lldrawpoolwater.cpp:254 — the only
+ * blurMultiplier occurrence in the pool), and the `specular`
+ * uniform bound as WATER_SPECULAR <- light_diffuse in
+ * renderPostDeferred (the sun/moon light colour, normalised then
+ * scaled by 1.5 + 6 * ground_proj_sq). There is NO Blinn-Phong
+ * exponent anywhere in the water path. The probe mip is the class3
+ * formula (class3/deferred/reflectionProbeF.glsl:749-750,
+ * doProbeSample: lod = (1.0-glossiness)*reflection_lods, consumed
+ * via textureLod in tapRefMap; sampleReflectionProbesWater
+ * :781-791, no automatic probes for water, void probe always
+ * included). class2/deferred/reflectionProbeF.glsl (81 lines) has
+ * NO lod at all — its water function samples
+ * texture(environmentMap, env_vec) with no LOD (:47-52); that is
+ * the probes-disabled form. The trunk applies the class3 lod
+ * formula to its single cubemap anyway: the trunk's cubemap mip
+ * chain IS the roughness chain, so textureLod(uEnvironmentMap,
+ * reflectDir, roughness * (levels - 1)) with levels - 1 = 6 for
+ * the 64px / 7-level cubemap; the analytic atmosphereColor
+ * fallback takes no lod. The distance-flattened punctual normal
+ * is waterF.glsl:321 (normalize(wavef + up * max(dist, 32.0) /
+ * 32.0 * (1.0 - vdu)), vdu = clamp(-dot(viewVec, up) * 2, 0, 1)
+ * (:398, :411)); the punctual term is clamped to 10 (waterF:323).
+ * The underwater variant is the viewer's gUnderWaterProgram
+ * (underWaterF.glsl, 87 lines; selected in
+ * lldrawpoolwater.cpp renderPostDeferred when cameraUnderWater(),
+ * sharing the waterV vertex shader with gWaterProgram).
+ *
+ * D-GLINT-L1 — pure-only, like D-FOG-L1: no session function, no
+ * material-instance symbol; the per-sync values are resolved by
+ * lp_water_glint_resolve / lp_water_underwater_resolve and the
+ * per-frame push + the material swap are shell-side
+ * material-instance state. The swap decision itself reuses the
+ * cycle-32 lp_water_fog_camera_under_water — NO second
+ * under-water predicate is declared. Freeze delta: +0 counted
+ * names.
+ * D-GLINT-L2 — the glint functions are DOUBLE, mirroring
+ * WaterGlint.kt's Double, so the trunk's test goldens reproduce
+ * exactly; the rest of this header is float.
+ * D-GLINT-L3 — the effective roughness is clamped to [0, 1] (the
+ * trunk's recorded deviation: the viewer bind has no upper clamp,
+ * but a perceptual roughness is definitionally 0..1 and the
+ * probe-lod computation needs a bounded value; a setting above
+ * 0.5 saturates there — no stock water setting does).
+ * D-GLINT-L4 — degenerate inputs are caller errors (return 1):
+ * a zero l+v half vector into punctual_spec (the trunk's Kotlin
+ * divides by zero there and produces NaN; the C form refuses
+ * instead), and a zero-length normal into punctual_normal ONLY
+ * when the flattening factor is 0 (overhead, vdu = 1) — at any
+ * other angle the +z flattening term rescues a zero normal to
+ * (0, 0, 1), so that case normalises instead of failing.
+ * D-GLINT-L5 — probe_lod returns -1.0 and cubemap_levels returns
+ * -1 for an unusable level count / size (levels < 1; size < 1 or
+ * not a power of two) — sentinels, not errors, because both are
+ * double/int value functions with no error channel.
+ * ================================================================== */
+
+/* pbrPunctual roughness floor (deferredUtil.glsl:468). */
+#define LP_WATER_GLINT_ROUGHNESS_FLOOR (8.0 / 255.0)
+
+/* The viewer's clamp on the punctual term (waterF.glsl:323). */
+#define LP_WATER_GLINT_PUNCTUAL_CLAMP 10.0
+
+/* The default water setting's blurMultiplier (Env.DEFAULT_WATER):
+ * the effective roughness is 2 * 0.04 = 0.08. */
+#define LP_WATER_GLINT_DEFAULT_BLUR 0.04
+
+/* The trunk's reflection cubemap: 64px edge, 7 mip levels
+ * (DynamicCubemap BASE_SIZE 64, levelsFor() = log2(size) + 1);
+ * the probe-mip max level is LP_WATER_GLINT_CUBEMAP_LEVELS - 1. */
+#define LP_WATER_GLINT_CUBEMAP_BASE_SIZE 64
+#define LP_WATER_GLINT_CUBEMAP_LEVELS 7
+
+/* The distance-flattening knee (waterF.glsl:321): the factor is
+ * max(dist, 32.0) / 32.0 — closer than 32 m there is no flattening
+ * beyond the vdu term. */
+#define LP_WATER_GLINT_FLATTEN_DISTANCE 32.0
+
+/* The per-sync glint values the shell pushes into the water
+ * material instance (EnvironmentRenderer sync): the effective
+ * roughness (uRoughness), the probe mip level (uReflectionLod),
+ * and the WATER_SPECULAR colour (uSpecular, the scaled light
+ * colour — linearised with the trunk's unlit 2.2-gamma pair by
+ * the shader, not here). */
+typedef struct LpWaterGlint {
+    double roughness;
+    double reflection_lod;
+    double specular[3];
+} LpWaterGlint;
+
+/* The per-sync underwater-variant values the shell pushes into the
+ * underwater material instance (EnvironmentRenderer sync): the
+ * seven underwater.mat uniforms (uFogColor / uFogDensity / uFogKS /
+ * uWaterHeight / uCameraPos / uSurfaceAmbient / uLightColor). The
+ * fog colour is the PARSED sRGB colour; the density is already the
+ * modified density (lp_water_fog_modified_density for the live
+ * under-water state); ks is lp_water_fog_ks of the live light
+ * direction; the camera position is the live camera. */
+typedef struct LpWaterUnderwaterParams {
+    double fog_color[3];
+    double fog_density;
+    double fog_ks;
+    double water_height;
+    double camera_pos[3];
+    double surface_ambient[3];
+    double light_color[3];
+} LpWaterUnderwaterParams;
+
+/*
+ * lp_water_glint_roughness — the effective perceptual roughness:
+ * the C++ bind (lldrawpoolwater.cpp:254) is 2 * max(0,
+ * blurMultiplier), clamped to [0, 1] (D-GLINT-L3). The default
+ * water setting (blurMultiplier 0.04) gives 0.08. Pure: the stub
+ * computes it.
+ */
+double lp_water_glint_roughness(double blur_multiplier);
+
+/*
+ * lp_water_glint_probe_lod — the reflection-probe mip level
+ * (reflectionProbeF.glsl:749): lod = (1 - gloss) *
+ * reflection_lods with 1 - gloss = roughness and reflection_lods
+ * the cubemap's max level, levels - 1. Returns -1.0 when levels
+ * < 1 (D-GLINT-L5). Pure: the stub computes it.
+ */
+double lp_water_glint_probe_lod(double roughness, int levels);
+
+/*
+ * lp_water_glint_cubemap_levels — mip levels for a cubemap of edge
+ * `size` (log2(size) + 1; 7 for the 64px default). Returns -1 when
+ * size < 1 or not a power of two (D-GLINT-L5). Pure: the stub
+ * computes it.
+ */
+int lp_water_glint_cubemap_levels(int size);
+
+/*
+ * lp_water_glint_specular — the viewer's WATER_SPECULAR
+ * (lldrawpoolwater.cpp renderPostDeferred): light_diffuse
+ * normalised (only when its length is > 0 — zero light stays
+ * zero) and scaled by 1.5 + 6 * ground_proj_sq, where
+ * ground_proj_sq is the squared horizontal length of the
+ * NORMALISED light direction. So 1.5x overhead, 7.5x at the
+ * horizon. Returns 0 on success; 1 when light_diffuse,
+ * light_direction, or out is NULL. Pure: the stub computes it.
+ */
+int lp_water_glint_specular(const double light_diffuse[3],
+                            const double light_direction[3],
+                            double out_specular[3]);
+
+/*
+ * lp_water_glint_punctual_normal — the distance-flattened punctual
+ * normal (waterF.glsl:321): normalize(wavef + up *
+ * max(dist, 32.0) / 32.0 * (1.0 - vdu)) with vdu =
+ * clamp(2 * view_dir_z, 0, 1) (the trunk's form: view_dir is
+ * surface->camera, so -view_dir is the eye->surface vector and
+ * up = (0, 0, 1)). Overhead (view_dir_z = 1) there is no
+ * flattening; grazing (view_dir_z = 0) it grows with distance.
+ * The viewer's dist = max(dist, 5.0) clamp (:426) does not affect
+ * the factor (max(dist, 32.0) dominates), so it is not reproduced
+ * here. Returns 0 on success; 1 when normal / out is NULL or the
+ * flattened normal is zero-length — which happens only for a
+ * zero-length input normal overhead (view_dir_z = 1, factor 0);
+ * at any other angle the +z flattening term rescues it to
+ * (0, 0, 1) (D-GLINT-L4). Pure: the stub computes it.
+ */
+int lp_water_glint_punctual_normal(const double normal[3],
+                                   double distance, double view_dir_z,
+                                   double out_normal[3]);
+
+/*
+ * lp_water_glint_punctual_spec — one GGX punctual evaluation: the
+ * spec term and `nl` (pbrPunctual, deferredUtil.glsl:457-517) for
+ * the water case (metallic = 1.0, so diffuseColor = 0 and the term
+ * is purely specular): spec = F * G * D / (4 * NdotL * NdotV) and
+ * nl = NdotL. `specular_color` is the LINEAR specular colour
+ * (specular_linear), `roughness` the effective roughness
+ * (floored at LP_WATER_GLINT_ROUGHNESS_FLOOR), `n` / `v` / `l`
+ * the flattened normal, surface->camera and surface->light
+ * directions. Returns 0 on success; 1 when any pointer is NULL
+ * or the l+v half vector is zero (D-GLINT-L4). Pure: the stub
+ * computes it. This is the CPU reference the shader formula is
+ * pinned against numerically (WaterGlintTest) — the shader itself
+ * is not built here.
+ */
+int lp_water_glint_punctual_spec(const double specular_color[3],
+                                 double roughness,
+                                 const double n[3], const double v[3],
+                                 const double l[3],
+                                 double out_spec[3], double* out_nl);
+
+/*
+ * lp_water_glint_resolve — the per-sync glint resolver (the
+ * EnvironmentRenderer sync shape): the effective roughness from
+ * the blurMultiplier setting, the probe mip level from that
+ * roughness and the cubemap's level count, and the WATER_SPECULAR
+ * colour from the live light diffuse + direction (the E-1
+ * snapshot). Returns 0 on success; 1 when light_diffuse,
+ * light_direction, or out is NULL, or cubemap_levels < 1. Pure:
+ * the stub computes it.
+ */
+int lp_water_glint_resolve(double blur_multiplier,
+                           const double light_diffuse[3],
+                           const double light_direction[3],
+                           int cubemap_levels, LpWaterGlint* out);
+
+/*
+ * lp_water_underwater_resolve — the per-sync underwater-variant
+ * resolver (the EnvironmentRenderer sync shape): packs the seven
+ * underwater.mat uniforms from the live water settings (fog colour
+ * + already-modified density + ks + water height), the live camera
+ * position, and the live surface ambient + light colour (the E-1
+ * snapshot's ambient / diffuse). The shell pushes the result into
+ * the underwater material instance EVERY sync — so the swap never
+ * shows stale values — and swaps the water entity's material
+ * instance to the underwater variant when
+ * lp_water_fog_camera_under_water(eye_z, water_height) flips from
+ * the previous sync's value (the viewer's pool selects
+ * &gUnderWaterProgram vs &gWaterProgram per frame; the trunk swaps
+ * at the ~1/s sync cadence). Returns 0 on success; 1 when any
+ * pointer is NULL. Pure: the stub computes it.
+ */
+int lp_water_underwater_resolve(const double fog_color[3],
+                                double fog_density, double fog_ks,
+                                double water_height,
+                                const double camera_pos[3],
+                                const double surface_ambient[3],
+                                const double light_color[3],
+                                LpWaterUnderwaterParams* out);
 
 
 

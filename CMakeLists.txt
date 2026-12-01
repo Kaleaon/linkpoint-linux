@@ -663,3 +663,36 @@ add_executable(filament_harness
     tools/filament_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(filament_harness PRIVATE include)
+
+# Script dialogs harness (no Qt) ------------------------------------
+# Mirror cycle 37 (Dec 1, 2026): the script-dialog surface in
+# include/linkpoint_base.h (the "Script dialogs" section). The
+# pure functions (decode, reply build, marker helpers) are
+# computed by the stub FOR REAL from the wire bytes; the queue
+# verbs fail honestly as LP_NOT_LINKED (no session). Same
+# standing as the other harnesses: a LINK CHECK ONLY. No live
+# dialog leg is claimed (no .so, no Qt 6, no live session yet).
+# The Qt 6 consumption (ScriptDialogCard, queue display, text
+# field + Submit) is specified in
+# docs/SCRIPT-DIALOGS-PARAMETERS.md, not probed here.
+add_executable(script_dialogs_harness
+    tools/script_dialogs_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(script_dialogs_harness PRIVATE include)
+
+# PBR water glint + underwater-variant harness (no Qt) --------------
+# Mirror cycle 37 (Dec 1, 2026): the glint / underwater surface
+# in include/linkpoint_base.h (the "PBR water glint + underwater
+# surface variant" section). The pure functions (roughness,
+# probe lod, cubemap levels, specular, flattened normal, GGX
+# CPU reference, the two per-sync resolvers) are computed by the
+# stub FOR REAL from the pinned formulas. Same standing as the
+# other harnesses: a LINK CHECK ONLY. No live water leg is
+# claimed (no .so, no Qt 6, no Filament 3D view yet). The Qt 6
+# consumption (glint uniforms, probe-mip sample, underwater
+# material swap) is specified in
+# docs/E4-GLINT-UNDERWATER-PARAMETERS.md, not probed here.
+add_executable(water_glint_harness
+    tools/water_glint_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(water_glint_harness PRIVATE include)

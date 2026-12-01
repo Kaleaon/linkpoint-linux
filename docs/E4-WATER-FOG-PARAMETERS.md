@@ -232,11 +232,17 @@ height `h` is 20.0 throughout; `kd` is the (already modified) density.
   underwater masked face may escape the fog. No symbol is declared to
   settle it; the C-ABI claim pins the order when Filament 1.53.4's hook
   order is known.
-- **G-FOG-1 (pending, NOT this mirror):** the gUnderWaterProgram surface
-  variant — the viewer's separate underwater surface program. No symbol
-  is declared for it.
-- **G-FOG-2 (pending, NOT this mirror):** the PBR glint (blurMultiplier →
-  roughness, incl. the ×2 bind). No symbol is declared for it.
+- **G-FOG-1 (LANDED, mirror cycle 37, Android 95f6a0fc):** the
+  gUnderWaterProgram surface variant — `underwater.mat` + the
+  EnvironmentRenderer material swap; the C ABI seam is
+  `lp_water_underwater_resolve` + the swap rule in
+  docs/E4-GLINT-UNDERWATER-PARAMETERS.md §1.4. No symbol is
+  declared in the fog section; it lives in the glint section.
+- **G-FOG-2 (LANDED, mirror cycle 37, Android 95f6a0fc):** the PBR
+  glint (blurMultiplier → roughness, incl. the ×2 bind) —
+  `lp_water_glint_*` in the glint section;
+  docs/E4-GLINT-UNDERWATER-PARAMETERS.md §1.1–1.3. No symbol is
+  declared in the fog section; it lives in the glint section.
 - **G-FOG-3 (closed, not a gap):** shoreline/depth fade — SHORELINE_FADE
   was never defined; fade = 1. No symbol is declared, deliberately.
 - **G-FOG-4 (closed, not a gap):** above-water fragments are unchanged —

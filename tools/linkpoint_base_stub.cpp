@@ -6043,4 +6043,448 @@ int lp_filament_material_version_is_loadable(int material_version) {
     return material_version == LP_FILAMENT_MATERIAL_VERSION ? 1 : 0;
 }
 
+/* ---- Script dialogs (mirror cycle 37) --------------------------- */
+/* PURE functions, computed for real (D-DLG-L1): the wire decode, the
+ * reply builder, and the marker helpers. The queue verbs below them
+ * are SESSION functions and fail honestly (LP_NOT_LINKED) — the stub
+ * holds no session, so it can check only what needs no queue state.
+ * Wire types (Wire.kt): little-endian ints, UUIDs as 16 raw bytes
+ * most significant first, str1 = u8 length INCL. NUL + bytes, str2
+ * = u16 LE length INCL. NUL + bytes. */
+
+namespace {
+
+struct DlgCursor {
+    const uint8_t* p;
+    size_t rem;
+};
+
+bool dlg_u8(DlgCursor* c, uint8_t* out) {
+    if (c->rem < 1) return false;
+    *out = c->p[0];
+    c->p += 1; c->rem -= 1;
+    return true;
+}
+
+bool dlg_u16le(DlgCursor* c, uint16_t* out) {
+    if (c->rem < 2) return false;
+    *out = static_cast<uint16_t>(c->p[0] | (c->p[1] << 8));
+    c->p += 2; c->rem -= 2;
+    return true;
+}
+
+bool dlg_s32le(DlgCursor* c, int32_t* out) {
+    if (c->rem < 4) return false;
+    uint32_t v = static_cast<uint32_t>(c->p[0]) |
+                 (static_cast<uint32_t>(c->p[1]) << 8) |
+                 (static_cast<uint32_t>(c->p[2]) << 16) |
+                 (static_cast<uint32_t>(c->p[3]) << 24);
+    *out = static_cast<int32_t>(v);
+    c->p += 4; c->rem -= 4;
+    return true;
+}
+
+bool dlg_uuid_bytes(DlgCursor* c, uint8_t out16[16]) {
+    if (c->rem < 16) return false;
+    std::memcpy(out16, c->p, 16);
+    c->p += 16; c->rem -= 16;
+    return true;
+}
+
+/* Format 16 raw bytes (MSB first) as a 36-char hyphenated UUID. */
+void dlg_uuid_to_string(const uint8_t b[16], char out37[37]) {
+    static const char* hex = "0123456789abcdef";
+    int o = 0;
+    for (int i = 0; i < 16; i++) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) out37[o++] = '-';
+        out37[o++] = hex[(b[i] >> 4) & 0xF];
+        out37[o++] = hex[b[i] & 0xF];
+    }
+    out37[o] = '\0';
+}
+
+/* Parse a 36-char hyphenated UUID string into 16 raw bytes (MSB
+ * first). Returns false unless the shape is exactly
+ * 8-4-4-4-12 hex with dashes in the right places. */
+bool dlg_uuid_from_string(const char* s, uint8_t out16[16]) {
+    if (s == nullptr) return false;
+    if (std::strlen(s) != 36) return false;
+    if (s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-') return false;
+    int o = 0;
+    for (int i = 0; i < 36; i++) {
+        if (s[i] == '-') continue;
+        char ch = s[i];
+        int v;
+        if (ch >= '0' && ch <= '9') v = ch - '0';
+        else if (ch >= 'a' && ch <= 'f') v = ch - 'a' + 10;
+        else if (ch >= 'A' && ch <= 'F') v = ch - 'A' + 10;
+        else return false;
+        if ((o & 1) == 0) out16[o / 2] = static_cast<uint8_t>(v << 4);
+        else out16[o / 2] |= static_cast<uint8_t>(v);
+        o++;
+    }
+    return o == 32;
+}
+
+/* Read one wire string (length prefix incl. NUL + bytes) into a
+ * fixed buffer. `is_str2` selects the u16 length prefix (str2) over
+ * the u8 one (str1). Copies at most cap-1 content bytes, strips
+ * the wire NUL, always NUL-terminates; sets *truncated when the
+ * wire string held more content bytes than the buffer keeps. */
+bool dlg_wire_string(DlgCursor* c, bool is_str2, char* dest, size_t cap,
+                     int* truncated) {
+    uint32_t n = 0;
+    if (is_str2) {
+        uint16_t v = 0;
+        if (!dlg_u16le(c, &v)) return false;
+        n = v;
+    } else {
+        uint8_t v = 0;
+        if (!dlg_u8(c, &v)) return false;
+        n = v;
+    }
+    if (c->rem < n) return false;
+    /* The length includes the NUL terminator; content is n-1 bytes
+     * when the terminator is present (n == 0 is a malformed empty
+     * field — the trunk's str1/str2 always carry the NUL). */
+    size_t content = (n > 0) ? (n - 1) : 0;
+    size_t keep = content < cap - 1 ? content : cap - 1;
+    if (content > 0) std::memcpy(dest, c->p, keep);
+    dest[keep] = '\0';
+    if (truncated != nullptr) *truncated = (content > cap - 1) ? 1 : 0;
+    c->p += n; c->rem -= n;
+    return true;
+}
+
+void dlg_write_u8(uint8_t* out, size_t* pos, uint8_t v) {
+    out[*pos] = v; (*pos) += 1;
+}
+
+void dlg_write_u16le(uint8_t* out, size_t* pos, uint16_t v) {
+    out[*pos] = static_cast<uint8_t>(v & 0xFF); (*pos) += 1;
+    out[*pos] = static_cast<uint8_t>((v >> 8) & 0xFF); (*pos) += 1;
+}
+
+void dlg_write_s32le(uint8_t* out, size_t* pos, int32_t v) {
+    uint32_t u = static_cast<uint32_t>(v);
+    for (int s = 0; s < 32; s += 8) {
+        out[*pos] = static_cast<uint8_t>((u >> s) & 0xFF); (*pos) += 1;
+    }
+}
+
+void dlg_write_uuid(uint8_t* out, size_t* pos, const uint8_t b[16]) {
+    std::memcpy(out + *pos, b, 16); (*pos) += 16;
+}
+
+} // namespace
+
+int lp_script_dialog_decode(const uint8_t* body, size_t len,
+                            LpScriptDialog* out) {
+    if (body == nullptr || out == nullptr) return 1;
+    LpScriptDialog d;
+    std::memset(&d, 0, sizeof(d));
+    DlgCursor c{body, len};
+    uint8_t obj16[16], img16[16];
+    char first[256], last[256];
+    int msg_trunc = 0;
+    if (!dlg_uuid_bytes(&c, obj16)) return 1;
+    if (!dlg_wire_string(&c, false, first, sizeof(first), nullptr)) return 1;
+    if (!dlg_wire_string(&c, false, last, sizeof(last), nullptr)) return 1;
+    if (!dlg_wire_string(&c, false, d.object_name, sizeof(d.object_name), nullptr)) return 1;
+    if (!dlg_wire_string(&c, true, d.message, sizeof(d.message), &msg_trunc)) return 1;
+    if (!dlg_s32le(&c, &d.channel)) return 1;
+    if (!dlg_uuid_bytes(&c, img16)) return 1;
+    uint8_t count = 0;
+    if (!dlg_u8(&c, &count)) return 1;
+    /* The wire count is a u8 (up to 255); the carrier keeps the
+     * first LP_SCRIPT_DIALOG_MAX_BUTTONS (D-DLG-L2) and still
+     * consumes the rest so the OwnerData block parses. */
+    d.button_count = 0;
+    d.buttons_truncated = (count > LP_SCRIPT_DIALOG_MAX_BUTTONS) ? 1 : 0;
+    for (int i = 0; i < count; i++) {
+        char label[256];
+        if (!dlg_wire_string(&c, false, label, sizeof(label), nullptr)) return 1;
+        if (i < LP_SCRIPT_DIALOG_MAX_BUTTONS) {
+            std::strncpy(d.buttons[d.button_count], label, sizeof(d.buttons[0]) - 1);
+            d.buttons[d.button_count][sizeof(d.buttons[0]) - 1] = '\0';
+            d.button_count++;
+        }
+    }
+    /* Optional OwnerData block: u8 n, then n uuids. Older sims end
+     * after the buttons (remaining == 0); both are accepted. The
+     * first uuid is kept; the rest are skipped. */
+    d.owner_id[0] = '\0';
+    if (c.rem > 0) {
+        uint8_t n = 0;
+        if (!dlg_u8(&c, &n)) return 1;
+        for (int i = 0; i < n; i++) {
+            uint8_t oid[16];
+            if (!dlg_uuid_bytes(&c, oid)) return 1;
+            if (i == 0) dlg_uuid_to_string(oid, d.owner_id);
+        }
+    }
+    dlg_uuid_to_string(obj16, d.object_id);
+    dlg_uuid_to_string(img16, d.image_id);
+    /* Owner name: first + " " + last with blank parts dropped (the
+     * trunk's join). 255 + 1 + 255 + NUL fits the 512 buffer exactly. */
+    if (first[0] != '\0' && last[0] != '\0') {
+        std::snprintf(d.owner_name, sizeof(d.owner_name), "%s %s", first, last);
+    } else if (first[0] != '\0') {
+        std::strncpy(d.owner_name, first, sizeof(d.owner_name) - 1);
+        d.owner_name[sizeof(d.owner_name) - 1] = '\0';
+    } else {
+        std::strncpy(d.owner_name, last, sizeof(d.owner_name) - 1);
+        d.owner_name[sizeof(d.owner_name) - 1] = '\0';
+    }
+    d.message_truncated = msg_trunc;
+    d.received_at_ms = 0; /* stamped on enqueue (D-DLG-L3) */
+    *out = d;
+    return 0;
+}
+
+int lp_script_dialog_reply_build(const char* agent_id,
+                                 const char* session_id,
+                                 const char* object_id, int32_t channel,
+                                 int32_t button_index, const char* label,
+                                 uint8_t* out, size_t out_len,
+                                 size_t* out_written) {
+    if (agent_id == nullptr || session_id == nullptr ||
+        object_id == nullptr || label == nullptr ||
+        out == nullptr || out_written == nullptr) return 1;
+    uint8_t agent16[16], session16[16], object16[16];
+    if (!dlg_uuid_from_string(agent_id, agent16)) return 1;
+    if (!dlg_uuid_from_string(session_id, session16)) return 1;
+    if (!dlg_uuid_from_string(object_id, object16)) return 1;
+    size_t label_bytes = std::strlen(label);
+    if (label_bytes > LP_SCRIPT_DIALOG_MAX_REPLY_BYTES) return 1;
+    /* AgentData (32) + object (16) + channel (4) + index (4) +
+     * str1 length (1) + label + NUL (1). */
+    size_t need = 58 + label_bytes;
+    if (out_len < need) return 1;
+    size_t pos = 0;
+    dlg_write_uuid(out, &pos, agent16);
+    dlg_write_uuid(out, &pos, session16);
+    dlg_write_uuid(out, &pos, object16);
+    dlg_write_s32le(out, &pos, channel);
+    dlg_write_s32le(out, &pos, button_index);
+    dlg_write_u8(out, &pos, static_cast<uint8_t>(label_bytes + 1));
+    std::memcpy(out + pos, label, label_bytes); pos += label_bytes;
+    dlg_write_u8(out, &pos, 0);
+    *out_written = pos;
+    return 0;
+}
+
+int lp_script_dialog_text_box_index(const LpScriptDialog* dialog) {
+    if (dialog == nullptr) return -1;
+    for (int i = 0; i < dialog->button_count; i++) {
+        if (std::strcmp(dialog->buttons[i],
+                        LP_SCRIPT_DIALOG_TEXT_BOX_MARKER) == 0) return i;
+    }
+    return -1;
+}
+
+int lp_script_dialog_is_text_box(const LpScriptDialog* dialog) {
+    if (dialog == nullptr) return 0;
+    return lp_script_dialog_text_box_index(dialog) >= 0 ? 1 : 0;
+}
+
+int lp_script_dialog_visible_button_count(const LpScriptDialog* dialog) {
+    if (dialog == nullptr) return -1;
+    int idx = lp_script_dialog_text_box_index(dialog);
+    return idx >= 0 ? dialog->button_count - 1 : dialog->button_count;
+}
+
+LpStatus lp_script_dialog_count(int32_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0; /* echo: no session, nothing queued */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_script_dialog_at(int32_t index, LpScriptDialog* out) {
+    if (out == nullptr || index < 0) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_script_dialog_answer(int32_t index, int32_t button_index) {
+    if (index < 0 || button_index < 0) return LP_INVALID_ARGUMENT;
+    /* The queue range, the label size, and the text-box refusal
+     * need the session queue — real-.so checks (see header). */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_script_dialog_answer_text(int32_t index, const char* text) {
+    if (index < 0 || text == nullptr) return LP_INVALID_ARGUMENT;
+    if (text[0] == '\0') return LP_INVALID_ARGUMENT;
+    if (std::strlen(text) > LP_SCRIPT_DIALOG_MAX_REPLY_BYTES)
+        return LP_INVALID_ARGUMENT;
+    /* Whether the dialog at `index` is a text box needs the
+     * session queue — a real-.so check (see header). */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_script_dialog_dismiss(int32_t index) {
+    if (index < 0) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+/* ---- PBR water glint + underwater surface variant (mirror cycle 37) ---- */
+/* PURE functions, computed for real (D-GLINT-L1): the bind, the probe
+ * lod, the specular colour, the flattened normal, the GGX CPU
+ * reference, and the two per-sync resolvers. Double throughout,
+ * mirroring WaterGlint.kt (D-GLINT-L2). */
+
+namespace {
+
+double glint_clamp(double v, double lo, double hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+double glint_dot3(const double a[3], const double b[3]) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+bool glint_norm3(const double a[3], double out[3]) {
+    double len = std::sqrt(glint_dot3(a, a));
+    if (!(len > 0.0)) return false;
+    out[0] = a[0] / len; out[1] = a[1] / len; out[2] = a[2] / len;
+    return true;
+}
+
+} // namespace
+
+double lp_water_glint_roughness(double blur_multiplier) {
+    double r = 2.0 * (blur_multiplier > 0.0 ? blur_multiplier : 0.0);
+    return glint_clamp(r, 0.0, 1.0);
+}
+
+double lp_water_glint_probe_lod(double roughness, int levels) {
+    if (levels < 1) return -1.0; /* D-GLINT-L5 */
+    return roughness * (levels - 1);
+}
+
+int lp_water_glint_cubemap_levels(int size) {
+    if (size < 1) return -1; /* D-GLINT-L5 */
+    if ((size & (size - 1)) != 0) return -1; /* not a power of two */
+    int l = 0;
+    while ((1 << l) < size) l++;
+    return l + 1; /* log2(size) + 1 */
+}
+
+int lp_water_glint_specular(const double light_diffuse[3],
+                            const double light_direction[3],
+                            double out_specular[3]) {
+    if (light_diffuse == nullptr || light_direction == nullptr ||
+        out_specular == nullptr) return 1;
+    double len = std::sqrt(glint_dot3(light_diffuse, light_diffuse));
+    if (!(len > 0.0)) {
+        out_specular[0] = 0.0; out_specular[1] = 0.0; out_specular[2] = 0.0;
+        return 0;
+    }
+    double dir_len = std::sqrt(glint_dot3(light_direction, light_direction));
+    double ground_proj_sq = 0.0;
+    if (dir_len > 0.0) {
+        double x = light_direction[0] / dir_len;
+        double y = light_direction[1] / dir_len;
+        ground_proj_sq = x * x + y * y;
+    }
+    double scale = (1.5 + 6.0 * ground_proj_sq) / len;
+    out_specular[0] = light_diffuse[0] * scale;
+    out_specular[1] = light_diffuse[1] * scale;
+    out_specular[2] = light_diffuse[2] * scale;
+    return 0;
+}
+
+int lp_water_glint_punctual_normal(const double normal[3],
+                                   double distance, double view_dir_z,
+                                   double out_normal[3]) {
+    if (normal == nullptr || out_normal == nullptr) return 1;
+    double vdu = glint_clamp(2.0 * view_dir_z, 0.0, 1.0);
+    double dist = distance > 32.0 ? distance : 32.0;
+    double factor = dist / 32.0 * (1.0 - vdu);
+    double flat[3] = {normal[0], normal[1], normal[2] + factor};
+    if (!glint_norm3(flat, out_normal)) return 1; /* D-GLINT-L4 */
+    return 0;
+}
+
+int lp_water_glint_punctual_spec(const double specular_color[3],
+                                 double roughness,
+                                 const double n[3], const double v[3],
+                                 const double l[3],
+                                 double out_spec[3], double* out_nl) {
+    if (specular_color == nullptr || n == nullptr || v == nullptr ||
+        l == nullptr || out_spec == nullptr || out_nl == nullptr) return 1;
+    double rough = roughness > LP_WATER_GLINT_ROUGHNESS_FLOOR
+                       ? roughness : LP_WATER_GLINT_ROUGHNESS_FLOOR;
+    double alpha_rough = rough * rough;
+    double reflectance = specular_color[0];
+    if (specular_color[1] > reflectance) reflectance = specular_color[1];
+    if (specular_color[2] > reflectance) reflectance = specular_color[2];
+    double reflectance90 = glint_clamp(reflectance * 25.0, 0.0, 1.0);
+    double sum[3] = {l[0] + v[0], l[1] + v[1], l[2] + v[2]};
+    double h[3];
+    if (!glint_norm3(sum, h)) return 1; /* D-GLINT-L4: l + v is zero */
+    double n_dot_l = glint_clamp(glint_dot3(n, l), 0.001, 1.0);
+    double n_dot_v = glint_clamp(std::fabs(glint_dot3(n, v)), 0.001, 1.0);
+    double n_dot_h = glint_clamp(glint_dot3(n, h), 0.0, 1.0);
+    double v_dot_h = glint_clamp(glint_dot3(v, h), 0.0, 1.0);
+    /* Schlick Fresnel (pow 5 on 1 - VdotH). */
+    double fresnel_pow = std::pow(1.0 - v_dot_h, 5.0);
+    double f[3];
+    for (int i = 0; i < 3; i++)
+        f[i] = specular_color[i] + (reflectance90 - specular_color[i]) * fresnel_pow;
+    /* Smith-Schlick-GGX geometric occlusion. */
+    double r = alpha_rough;
+    double att_l = 2.0 * n_dot_l /
+        (n_dot_l + std::sqrt(r * r + (1.0 - r * r) * (n_dot_l * n_dot_l)));
+    double att_v = 2.0 * n_dot_v /
+        (n_dot_v + std::sqrt(r * r + (1.0 - r * r) * (n_dot_v * n_dot_v)));
+    double g = att_l * att_v;
+    /* GGX / Trowbridge-Reitz microfacet distribution. */
+    double roughness_sq = alpha_rough * alpha_rough;
+    double ff = (n_dot_h * roughness_sq - n_dot_h) * n_dot_h + 1.0;
+    double d = roughness_sq / (3.141592653589793 * ff * ff);
+    double denom = 4.0 * n_dot_l * n_dot_v;
+    for (int i = 0; i < 3; i++)
+        out_spec[i] = f[i] * g * d / denom;
+    *out_nl = n_dot_l;
+    return 0;
+}
+
+int lp_water_glint_resolve(double blur_multiplier,
+                           const double light_diffuse[3],
+                           const double light_direction[3],
+                           int cubemap_levels, LpWaterGlint* out) {
+    if (light_diffuse == nullptr || light_direction == nullptr ||
+        out == nullptr) return 1;
+    if (cubemap_levels < 1) return 1;
+    double rough = lp_water_glint_roughness(blur_multiplier);
+    out->roughness = rough;
+    out->reflection_lod = lp_water_glint_probe_lod(rough, cubemap_levels);
+    return lp_water_glint_specular(light_diffuse, light_direction,
+                                   out->specular);
+}
+
+int lp_water_underwater_resolve(const double fog_color[3],
+                                double fog_density, double fog_ks,
+                                double water_height,
+                                const double camera_pos[3],
+                                const double surface_ambient[3],
+                                const double light_color[3],
+                                LpWaterUnderwaterParams* out) {
+    if (fog_color == nullptr || camera_pos == nullptr ||
+        surface_ambient == nullptr || light_color == nullptr ||
+        out == nullptr) return 1;
+    for (int i = 0; i < 3; i++) {
+        out->fog_color[i] = fog_color[i];
+        out->camera_pos[i] = camera_pos[i];
+        out->surface_ambient[i] = surface_ambient[i];
+        out->light_color[i] = light_color[i];
+    }
+    out->fog_density = fog_density;
+    out->fog_ks = fog_ks;
+    out->water_height = water_height;
+    return 0;
+}
+
 } // extern "C"
