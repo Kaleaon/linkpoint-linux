@@ -3142,3 +3142,185 @@ base_not_linked as expected.
   not exist; the working pusher is
   `linkpoint-design-work/push/api_push_generic.py`
   (see §1).
+
+# Verification record — Linkpoint Linux, mirror cycle 30 (Dec 1, 2026)
+
+## 1. What landed
+
+U-65 Omnifilter + CmdLine (design §14): the landed U-65 core
+(linkpoint-base remote main `679aebeb`, local base-seed `aeda00d`,
+tree `d71b5b92`; suite 1306 → 1362, +56 @Test; LIVE-LEG-OK vs the
+local OpenSim) translated to the Linux C ABI contract + parameters
++ harness. Local commit `8239f33`, pushed to Kaleaon/linkpoint-linux
+main as `bedbbd79` (remote tree hash `ab4fbf1b` == local tree hash,
+verified by the pusher + independent readback; remote head read
+immediately before push was still `63fceb72`, tree `9ca0b977` ==
+local parent tree — no push race; ref updated directly, no 422;
+remote head re-read after = `bedbbd79`, parent = `63fceb72`).
+
+- Landed: U-65 C ABI contract in `include/linkpoint_base.h`
+  (inserted after the U-63 C-ABI block, before the U-63 LANGUAGE-
+  section banner — the pre-stage's "before U-68 C-ABI" is claim
+  standing order, not this file's physical order; D-U65-L7):
+  constants `LP_OMNIFILTER_HEADER` / `LP_OMNIFILTER_VERSION` 1 /
+  `LP_OMNIFILTER_DEFAULT_SET_NAME` "Default" /
+  `LP_OMNIFILTER_LOG_MAX_ROWS` 200 / reply-delay max 3 s /
+  notecard header `omnifilter_rule_set` version 4 / filter
+  `[Omnifilter]` / CmdLine settings header `# linkpoint-cmdline v1`
+  / 20 commands / dice 1d6 defaults + 1..100 / 2..1000 ranges /
+  bandwidth 50..3000 KBPS / draw distance 16..1024 m;
+  `LpFieldMatchKind` (Exact 0 / Substring 1 / Regex 2);
+  `LpOmnifilterSourceType` (13 entries, Firestorm eType ordinals,
+  7 dropped); `LpCmdLineCommand` (20 entries, dispatch order);
+  `LpOmnifilterRule` (fixed-capacity carrier: `types` bitmask, 0 =
+  ANY; `has_text_box_reply` flag — present even `""` submits blank);
+  pure `lp_omnifilter_source_from_ordinal` /
+  `lp_omnifilter_match_kind_from_ordinal` /
+  `lp_omnifilter_match_strings` (sender FULL regex) /
+  `lp_omnifilter_search_strings` (content SEARCH regex) /
+  `lp_omnifilter_rule_matches` (core check order) /
+  `lp_omnifilter_reply_delay_ms` (clamp 0..3 s → 0..3000 ms) /
+  `lp_omnifilter_dialog_content` (`\nbutton_name=` lines) /
+  `lp_omnifilter_parse_offer_region` (SLURL 7-token / OpenSim
+  `located at` shapes) / `lp_cmdline_first_word` /
+  `lp_cmdline_args_after` / `lp_cmdline_command_for_word` (exact,
+  case-sensitive) / `lp_cmdline_default_word` /
+  `lp_cmdline_parse_position` / `lp_cmdline_parse_dice` /
+  `lp_cmdline_evaluate_calc` / `lp_cmdline_parse_camera_spec` /
+  `lp_cmdline_format_camera_spec`; session getters
+  `lp_omnifilter_json` / `lp_omnifilter_log_json` /
+  `lp_omnifilter_capabilities_json` (11 keys) /
+  `lp_omnifilter_settings_text` / `lp_cmdline_json`; actions
+  `lp_omnifilter_set_rules` / `lp_omnifilter_load_text` /
+  `lp_cmdline_set_enabled`. 8 counted names, 0 events; freeze delta
+  152 → 160 standalone / 166 → 174 standing order, PROPOSED-ONLY
+  (the claim itself is not landed). Signatures adapt to this header's
+  session-global convention — no session handle, like
+  `lp_streaming_json` (D-U65-L6).
+- `docs/U65-OMNIFILTER-PARAMETERS.md` (Qt 6 consumption: editor
+  floater as modeless `QDialog`, rule list + editor pane, filter-log
+  tab polled at 1 s, Settings rows, CmdLine settings UI with the word
+  table read-only until the rename follow-up, notecard inventory
+  write via AIS3; Linux parameters: keyboard-first Tab/Enter/Esc,
+  resizable desktop window, per-machine files
+  `~/.config/linkpoint/omnifilter.xml` + `cmdline.conf` (D-U65-L1,
+  per-machine vs per-account still open, O-U65-C5); T1–T20
+  transliterated; the core's 56 tests as harness models; decisions
+  D-U65-C1–C12 carried + D-U65-L1–L7; gaps + live legs L1–L5);
+  `tools/omnifilter_harness.cpp` + stub extension + CMake target.
+- Decisions this chunk: D-U65-L1 files per-machine under
+  `~/.config/linkpoint/` until O-U65-C5 settles; D-U65-L2 editor
+  floater is a modeless `QDialog` (720×560 reference, `QSettings`
+  size/position); D-U65-L3 keyboard-first; D-U65-L4 FILTER button in
+  the chat panel header; D-U65-L5 CmdLine word table read-only in
+  Settings; D-U65-L6 session-global signature adaptation; D-U65-L7
+  header placement (after U-63 C-ABI; "before U-68" is claim order).
+- Deliberately NOT declared: no `lp_teleport_to_person` (D-U65-C4 —
+  `tp2` live in-core); no import/export symbol (D-U65-C10); no word
+  setter (O-U65-C6); no Lua symbol (U-59); no per-word action symbol
+  (words execute inside `sendChatLine`); no mute symbol; no RLVa
+  symbol (gate is core-side); no notecard-asset symbol; no gesture
+  symbol; no event kind (0 events). The login screen,
+  start-location control, and all prior contracts are untouched
+  except by extension.
+- Base-seed untouched (U-66 claim `d865c2c2` in flight there;
+  Windows-loop Session 2 flag blocks base-seed ops). NO WORK-QUEUE
+  claim — U-65 is already in base remote main. The base-seed HEAD
+  read this cycle is `2b73cdf` (U-65 core files identical to
+  `aeda00d` — the U-66 claim commit sits on top; ViewerSession pins
+  re-read live: `filterInboundChat` :5335, `logFilter` :5306,
+  `sendChatLine` :5547, `runChatCommand` :5574, RLVa gate :5311–5320,
+  dd clamp 16..1024 :5481, bw clamp 50..3000 :5496).
+- Stub divergences, recorded not hidden: the stub's regex is
+  std::regex ECMAScript (the core's is Kotlin Regex) and its
+  lowercasing is ASCII-only (the core's is Unicode-aware) — vectors
+  use only constructs valid in both; camera-spec formatting is
+  `%.9g` (exotic exponents differ in letter case from Kotlin's
+  `Float.toString`); overlong `LpOmnifilterRule` fields truncate on
+  copy (the real export's truncation-vs-rejection rule is the
+  claim's pin); the stub does not validate JSON shape for
+  `lp_omnifilter_set_rules` (`LP_INVALID_ARGUMENT` for malformed
+  JSON is the real export's behaviour, recorded not probed).
+
+## 2. New harness — VERIFIED
+
+`omnifilter_harness` compiles clean
+(`g++ -std=c++17 -Wall -Wextra`, zero warnings) and runs, all 214
+stub checks pass (constants 13; ordinals 22 incl. the 13 distinct
+source values + ordinal 7 → -1; T1 3, T2 5, T3 3, T4 2, T5 2, T6 2,
+T7 3, T8 3, T9 3, T10 5, T11 1, T12 3, T13 2, T14 5, T15 1, T16 2,
+T17 6, T18 5, T19 2, T20 2; CmdLine extras 68 incl. all 20 default
+words mapping to their command + `GTP` refused + dice bounds +
+calc 14 incl. division-by-zero / trailing-junk refusals + camera
+spec parse/format round-trip; matcher models 15; session honesty
+18; guards 18). Every pure function is computed by the stub for
+real against the core's vectors (spec §10 T1–T20 + the core suite's
+56 tests as models); every session call fails honestly vs the stub
+(5 getters return 1, NULL out non-zero; set_rules / load_text NULL
+→ `LP_INVALID_ARGUMENT`, well-formed → `LP_NOT_LINKED`;
+cmdline_set_enabled 0/1 → `LP_NOT_LINKED`, 2/-1 →
+`LP_INVALID_ARGUMENT`). Local OpenSim answers on 127.0.0.1:9000
+(HTTP 404 = grid listening; grid was UP at cycle start, no restore
+needed). Nothing downloaded; /tmp harness binaries removed.
+
+## 3. Prior harnesses re-run after the stub change — VERIFIED
+
+All 25 prior harnesses compile clean (zero warnings) and run rc 0
+after the stub extension: e1_light 13, e3_light 14, u60_text_mode
+29, eviction 28, camera 73, camera_floater 36, light_fade 29, macro
+22, voice_gate 14, mesh_lod 47, lod_ui 54, teleport 32, teleport_ui
+63, u62_voice_moderation 105, e3_remainder 55, account_creation
+114, u67_recording_consent 44, motion_interpolation 50, i18n 99,
+spot_shadow 53, language_section 87, streaming 78, spot_projector
+98 (`[ok]` counts — every count matches cycle 29 exactly); login +
+animesh ran rc 0 base_not_linked (different output format, no
+`[ok]` markers). Zero `[FAIL]` markers anywhere (macro's 7
+"FAILED" / teleport's 4 / teleport_ui's 9 "FAIL" strings are
+expected enum/phase names on `[ok]` lines — grep-verified). The
+stub gained `<regex>` / `<cerrno>` / `<climits>` / `<cstdlib>`
+includes and the U-65 pure functions; no prior harness's behaviour
+changed — every prior harness still reports base_not_linked as
+expected.
+
+## 4. Live leg (not claimed)
+
+- **Live legs L1–L5** (see the parameters doc §7): rule leg (drop /
+  replace / button reply by label / textbox reply incl. blank),
+  log leg (1 s poll, 200-row cap, cleared on logout), file leg
+  (settings round-trip + corrupt-file fallback), CmdLine leg (`calc`
+  offline, `rolld` 1d6, `gtp` live, `dd`/`bw` clamps, unknown word
+  as chat, `/lua` precedence, channel-!=0 bypass), Qt 6 leg
+  (editor floater + filter log + Settings rows on a machine with
+  Qt 6) — all wait on the `.so` link + the Filament 3D view.
+- **The U-65 C-ABI claim** (pre-stage session 189) is the base-side
+  work that turns this contract into a live export: the
+  `FilterLogEntry` type+detail extension, `parseStrict`, the 8
+  names, the capability flips one at a time, konanc mingwX64
+  compile check, tester-pattern exe on Joe's PC (Joe-gated),
+  live-grid leg with a scripted llOwnerSay test object
+  (Joe-gated). Blocked on the Session 2 flag (base-seed git ops
+  need Joe's plain-words go).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- **Qt 6 build** (editor floater + filter log + Settings rows): no
+  Qt 6 on this VM.
+- **Base `.so` link**: the base exports no C ABI yet — the header
+  remains a documented target contract the base-side export must
+  satisfy.
+- **Live legs L1–L5** (see §4).
+- **O-U65-C1** corrupt-vs-empty for `lp_omnifilter_load_text`;
+  **O-U65-C2** `tp_request` hook (D65.4); **O-U65-C4** import claim
+  shape; **O-U65-C5** per-machine vs per-account file (Linux
+  default per-machine, D-U65-L1); **O-U65-C6** rename UI follow-up;
+  **O-U65-C9** `cmdline_camera` flip timing; **O-U65-C10**
+  `cmdline_teleport` flip gated on W6a.
+- **animesh_harness.cpp still has NO CMake target**
+  (pre-existing since cycle 2, noted, not fixed here).
+- **Disk**: 54 GB free at cycle start and close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.
+- **Pusher path**: the brief's
+  `linkpoint-repos-work/push/api_push_generic.py` does not exist;
+  the working pusher is
+  `linkpoint-design-work/push/api_push_generic.py` (see §1).
