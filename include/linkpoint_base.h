@@ -1840,6 +1840,275 @@ int lp_camera_get_camera(LpCameraGetCameraReply* out);
 int lp_camera_dispatch_leap(const char* api, const char* op,
                             LpCameraGetCameraReply* out);
 
+/* ---- Camera floater + FoV slider (U-61 shell follow-up, mirror cycle 11) ---- */
+/*
+ * Contract for the camera-presets floater the Qt 6 shell shows
+ * (design §14 U-61 follow-up; the control map is a TRANSLATION
+ * of the Windows session-160 UI spec,
+ * ~/workspace/goals/linkpoint-viewer-for-windows-continual-
+ * development/hidden_files/u61-camera-presets-ui-spec.md,
+ * into Linux parameters — never a copy of WinUI 3 controls).
+ * The floater is a Qt 6 child window (non-modal, owned by the
+ * session window, one instance), titled `CAMERA · PRESETS`
+ * (no LCARS screen code — floaters are not one of the 22
+ * numbered screens; whether floaters get a code family is a
+ * Joe/design question, G13). Entry point: a CAMERA button in
+ * the session window's header action row, live on the live
+ * session only (disabled on the login window — no session, no
+ * camera state of record). Closing the floater never touches
+ * the camera state; closing the session window closes the
+ * floater with it.
+ *
+ * The floater is a preset manager + pose readout. It does NOT
+ * render: until the Filament 3D view exists (M3/B8.11), no
+ * preset choice has a render effect — the sliders edit the
+ * SELECTED preset's saved values and persist on SAVE; the
+ * values take effect in M3. APPLY stays contract-only until
+ * the B8.11 claim lands the apply call (see below).
+ *
+ * Selection vs active (the floater's help line, carried from
+ * the Windows spec): `SELECT TO EDIT · APPLY MAKES IT
+ * ACTIVE`. Selecting a preset loads its saved values into the
+ * sliders for editing; it does NOT make it active. The ACTIVE
+ * badge marks the preset named in the file's `active=` line.
+ *
+ * Sliders + Esc (Catznip snap, kept as edit-cancel): moving a
+ * slider edits the SELECTED preset's unsaved values (the
+ * DRAFT) in memory only. SAVE persists them (commit). Esc
+ * discards the unsaved slider edits and snaps both sliders
+ * back to the selected preset's saved values. Selecting
+ * another preset also discards unsaved edits (no silent save,
+ * no dirty-check dialog — the floater is a preset editor, not
+ * a document).
+ *
+ * FoV per preset: the FoV slider edits only the selected
+ * preset's `fov` (serialised as `fov=` in its block). The
+ * displayed degrees are fovRadians x 180/pi, 1 decimal; the
+ * stored value is the exact radian float (no degree-round-trip
+ * loss — the slider writes radians, the label renders
+ * degrees).
+ *
+ * Slider ranges are OPEN (O-U61-UI-3 / G15): the official /
+ * Catznip slider ranges are not in the pinned sources. The
+ * range is a SINGLE named constant below
+ * (LP_CAMERA_FLOATER_SLIDER_RANGE_UNPINNED) — the Qt sliders
+ * bind to the preset's values and must NOT invent bounds; the
+ * follow-up pins the range from Catznip R13 or
+ * `llfloatercamerapresets.cpp`.
+ *
+ * Persistence timing: the per-account file is written on SAVE
+ * / DELETE / RESET only — never on slider movement, never on
+ * selection. The shell loads the file at login (before the
+ * session window opens) and re-reads it after every write it
+ * performs. File write failure -> the status line shows the
+ * OS error, the list keeps the last good state, no partial
+ * write (write to a temp file + rename, the same atomic
+ * pattern as the text-mode settings file). Parse failure of a
+ * hand-edited file -> tolerant parse (cycle 9 contract); a
+ * file the core's parser rejects outright loads as defaults
+ * with a one-line status note naming the file.
+ *
+ * The per-account file (D56.5/D60.4 pattern, shell owns the
+ * file, core owns the format): ~/.config/linkpoint/ on Linux
+ * (XDG config home — $XDG_CONFIG_HOME/linkpoint when set),
+ * one file per account, `# linkpoint-camera-presets v1`
+ * format (cycle 9 contract). Linux file name:
+ *   ~/.config/linkpoint/<normalized-account>/linkpoint-camera-presets.txt
+ *
+ * Pose readout (the LEAP answer shape): position [x,y,z],
+ * rotation [x,y,z,w], fov (radians), focus_position [x,y,z]
+ * — agent coordinates. Before any pose is published the
+ * getter returns the DEFINED EMPTY FORM (all nulls) — the
+ * floater shows `—` and never invents a pose. The readout is
+ * READ-ONLY: it renders the pose the layer holds; the LEAP
+ * line reads `LEAP getCamera — READ-ONLY · NO TRANSPORT`
+ * until a transport exists.
+ *
+ * Modes: the mode row shows the current CameraMode from the
+ * pose readout. Mode SWITCHING is contract-only until M3 (no
+ * render effect without the 3D view); the switcher is disabled
+ * with the honest line (`MOUSELOOK NEEDS THE 3D VIEW`,
+ * `ORBIT IS U-66`). First-person default: D56.4 resolves the
+ * dependency (mouselook is a mode; avatar visibility follows
+ * ViewerMode.firstPersonAvatarVisible) — the login-default-mode
+ * SETTING is still open (G1 / O-U61-UI-4); the floater never
+ * assumes Mouselook on login.
+ *
+ * Base surface this floater drives: the U-61 core at remote
+ * fe95aaba (tree 9e63fb91), re-pinned this cycle field-for-
+ * field via the GitHub API + contents reads of
+ * src/commonMain/kotlin/app/linkpoint/core/scene/Camera.kt
+ * (379 lines: DEFAULT_FOV_RADIANS 1.047197551f,
+ * DEFAULT_ZOOM_FRACTION 0.90322577953338623f,
+ * DEFAULT_ACTIVE_NAME "Rear View", all six BUILT_INS values
+ * identical to the cycle-9 contract) and LeapCamera.kt
+ * (API_NAME "LLAgent", OP_GET_CAMERA "getCamera") and
+ * ViewerSession.kt camera verbs (:2111-2205, same lines as
+ * cycle 9) — NOT from the stale local base-seed clone.
+ *
+ * Deliberately NOT declared (floater):
+ *   - No LEAP transport symbol (see cycle 9).
+ *   - No numbers-only apply call
+ *     (`lp_apply_camera_preset_values`, D-U61-UI-5 /
+ *     O-U61-UI-1). The B8.11 claim decides (a) shell-side
+ *     resolve vs (b) the layer numbers-only call; the
+ *     floater's APPLY stays contract-only until the claim
+ *     lands. The floater's COMMIT below is SAVE (file-side),
+ *     not apply — no preset name crosses the C-ABI, ever
+ *     (D-U61-UI-6).
+ *   - No Kokua extra presets (UNPINNED, never invented).
+ *   - No orbit-controller symbol (U-66).
+ *   - No follow-cam symbols (setCameraParams /
+ *     removeCameraParams).
+ *   - No Filament / renderer symbol — the floater is a
+ *     preset manager + readout, not a 3D view.
+ *   - No smoothing / transition symbols
+ *     (CameraPositionSmoothing / CameraFocusTransitionTime
+ *     have no core home — G4).
+ *   - No near/far control (no near/far value exists).
+ *
+ * STATUS (Nov 30, 2026): same as the cycle-9 camera surface
+ * — the base does NOT yet export these symbols. These
+ * declarations are the TARGET CONTRACT the base-side export
+ * must satisfy.
+ */
+
+/* The slider range is OPEN — one named constant, not invented
+ * bounds (O-U61-UI-3 / G15). The Qt sliders bind to the
+ * preset's values; the follow-up pins min/max/step from
+ * Catznip R13 or `llfloatercamerapresets.cpp`. */
+#define LP_CAMERA_FLOATER_SLIDER_RANGE_UNPINNED 1
+/* The pose JSON's defined empty form: returned before any pose
+ * is published; the floater renders every row as `—`. */
+#define LP_CAMERA_FLOATER_POSE_JSON_EMPTY \
+    "{\"position\":null,\"rotation\":null,\"fov\":null,\"focus\":null,\"mode\":null}"
+/* Mode strings for the pose JSON `mode` field (the claim's O3
+ * decision — PROPOSED schema until the B8.11 claim pins it). */
+#define LP_CAMERA_MODE_STRING_THIRD_PERSON "third_person"
+#define LP_CAMERA_MODE_STRING_MOUSELOOK    "mouselook"
+#define LP_CAMERA_MODE_STRING_FLYCAM       "flycam"
+#define LP_CAMERA_MODE_STRING_ORBIT        "orbit"
+
+/* The floater's state of record — the shell's preset editor.
+ * `selected` holds the SELECTED preset's SAVED values (from
+ * the per-account file, or the built-in table); `draft`
+ * holds the values the sliders are currently editing;
+ * `dirty` is 1 exactly when the draft differs from the
+ * selected saved values in any editable field (zoomFraction
+ * / fovRadians); `active_name` is the active preset's name
+ * (the last applied one — the file's `active=` line). */
+typedef struct LpCameraFloaterState {
+    LpCameraPreset selected;  /* saved values of the selection */
+    LpCameraPreset draft;     /* unsaved slider edits */
+    int32_t dirty;            /* 1 = draft differs from selected */
+    char active_name[128];    /* default "Rear View" */
+} LpCameraFloaterState;
+
+/*
+ * lp_camera_floater_get_state — read the floater's state
+ * (selected saved values + draft + dirty flag + active
+ * name). Returns 0 on success and fills `out`; non-zero
+ * until the export lands. Against the stub this returns 1
+ * and echoes the Rear View defaults (selected == draft ==
+ * the pinned Rear View preset, dirty 0, active "Rear View").
+ */
+int lp_camera_floater_get_state(LpCameraFloaterState* out);
+
+/*
+ * lp_camera_floater_select_preset — select a preset to edit
+ * by name (custom override first, then built-in, then
+ * "Rear View" — the same lookup as applyCameraPreset).
+ * Loads the preset's SAVED values into both `selected` and
+ * `draft` and clears `dirty`. Returns 1 when selected, 0
+ * when no preset of that name exists, -1 when the base is
+ * not linked. Selecting another preset discards unsaved
+ * draft edits (no silent save).
+ */
+int lp_camera_floater_select_preset(const char* name);
+
+/*
+ * lp_camera_floater_set_draft_zoom /
+ * lp_camera_floater_set_draft_fov — edit the DRAFT preset's
+ * zoomFraction / fovRadians (the zoom + FoV sliders). Memory
+ * only: nothing is written to the file and no render changes
+ * until commit. Sets `dirty` to 1 when the new value differs
+ * from the selected saved value. Returns 0 on success,
+ * non-zero until the export lands.
+ */
+int lp_camera_floater_set_draft_zoom(float zoom_fraction);
+int lp_camera_floater_set_draft_fov(float fov_radians);
+
+/*
+ * lp_camera_floater_set_draft_preset — replace the whole
+ * DRAFT preset (the single call a future editor uses; the
+ * sliders drive the two setters above). The draft's name
+ * must match the selected preset's name — a draft under a
+ * different name is refused (returns 0, no change). Returns
+ * 1 when stored, 0 when refused, -1 when the base is not
+ * linked.
+ */
+int lp_camera_floater_set_draft_preset(const LpCameraPreset* draft);
+
+/*
+ * lp_camera_floater_commit_draft — SAVE: persist the draft
+ * as a custom preset under the selected preset's name
+ * (lp_camera_save_preset semantics — a custom sharing a
+ * built-in's name replaces it; the file is rewritten and
+ * re-read). After a successful commit the draft equals the
+ * selected saved values and `dirty` is 0. Returns 1 when
+ * saved, 0 when the preset has a blank name (plus a
+ * ViewerNotice), -1 when the base is not linked. This is
+ * SAVE, not apply — APPLY stays contract-only until the
+ * B8.11 claim lands the apply call (O-U61-UI-1).
+ */
+int lp_camera_floater_commit_draft(void);
+
+/*
+ * lp_camera_floater_discard_draft — Esc-cancel: discard the
+ * unsaved slider edits and snap the draft back to the
+ * selected preset's SAVED values; `dirty` becomes 0.
+ * Nothing is written to the file. Returns 0 on success,
+ * non-zero until the export lands.
+ */
+int lp_camera_floater_discard_draft(void);
+
+/*
+ * lp_camera_floater_pose_json — the current-pose readout as
+ * JSON (the LEAP answer shape + the mode field, the claim's
+ * O3 decision — PROPOSED schema until the B8.11 claim pins
+ * it):
+ *   {"position":[x,y,z],"rotation":[x,y,z,w],"fov":radians,
+ *    "focus":[x,y,z],"mode":"third_person"}
+ * all in agent coordinates; `mode` is one of
+ * "third_person" | "mouselook" | "flycam" | "orbit". Before
+ * any pose is published the getter fills `out` with the
+ * DEFINED EMPTY FORM (LP_CAMERA_FLOATER_POSE_JSON_EMPTY —
+ * all nulls) and the floater shows `—` on every row; it
+ * never invents a pose. Fills `out` (NUL-terminated);
+ * returns 0 on success, non-zero when the buffer is too
+ * small or until the export lands. Against the stub this
+ * returns 1 and fills the empty form.
+ */
+int lp_camera_floater_pose_json(char* out, size_t out_len);
+
+/*
+ * lp_camera_floater_get_mode — the current CameraMode from
+ * the camera's state of record (LpCameraMode). Returns 0 on
+ * success and fills `out`; non-zero until the export lands.
+ * Against the stub this returns 1 and echoes ThirdPerson
+ * (the default state's mode). First-person default: D56.4
+ * (mouselook is a mode) — the login-default-mode SETTING is
+ * still open (G1 / O-U61-UI-4); the getter never assumes
+ * Mouselook on login.
+ *
+ * The LEAP getCamera read-out the floater displays is the
+ * cycle-9 `lp_camera_get_camera` (read-only display of the
+ * same reply — no new symbol; there is NO transport behind
+ * it). The floater's LEAP line reads `LEAP getCamera —
+ * READ-ONLY · NO TRANSPORT`.
+ */
+int lp_camera_floater_get_mode(int32_t* out);
+
 #ifdef __cplusplus
 }
 #endif

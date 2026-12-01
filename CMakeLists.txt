@@ -139,3 +139,21 @@ add_executable(camera_harness
     tools/camera_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(camera_harness PRIVATE include)
+
+# --- U-61 camera floater + FoV slider harness (no Qt) --------------
+# Proves the C ABI camera-floater surface (design §14 U-61 shell
+# follow-up, base fe95aaba; control map translated from the
+# Windows session-160 UI spec) compiles, links and runs against
+# the stub. Same standing as login_harness: a LINK CHECK ONLY.
+# Floater state (selected saved values + draft + dirty flag),
+# draft editors (zoom / FoV sliders), commit (SAVE) / discard
+# (Esc-cancel), pose JSON readout (defined empty form before any
+# pose is published), mode getter, and the LEAP getCamera
+# read-only display — no LEAP transport, no numbers-only apply
+# call (the B8.11 claim's decision), no Kokua extra presets, no
+# orbit controller, no follow-cam symbols are probed (none exist
+# in this contract, deliberately).
+add_executable(camera_floater_harness
+    tools/camera_floater_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(camera_floater_harness PRIVATE include)

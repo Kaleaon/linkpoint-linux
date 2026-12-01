@@ -676,4 +676,78 @@ int lp_camera_dispatch_leap(const char* api, const char* op,
     return -1; /* base_not_linked */
 }
 
+/* ---- Camera floater + FoV slider (U-61 shell follow-up) — stub. ---- */
+/* Every call fails honestly (rc 1 / -1) EXCEPT the defined
+ * empty form: lp_camera_floater_pose_json fills the contract's
+ * empty form (all nulls) and returns 1 — the empty form is a
+ * contract constant, like the pinned preset values, so the
+ * stub answers it. lp_camera_floater_get_state echoes the
+ * Rear View defaults (selected == draft, dirty 0) and returns
+ * 1; lp_camera_floater_get_mode echoes ThirdPerson and
+ * returns 1. The stub never takes a caller value: after any
+ * set_draft_* call the echoed draft still holds the pinned
+ * Rear View values, and discard leaves the state unchanged. */
+
+int lp_camera_floater_get_state(LpCameraFloaterState* out) {
+    if (out != nullptr) {
+        LpCameraPreset rear;
+        std::memset(&rear, 0, sizeof(rear));
+        lp_camera_builtin_preset(LP_CAMERA_PRESET_REAR, &rear);
+        out->selected = rear;
+        out->draft = rear;
+        out->dirty = 0;
+        std::strncpy(out->active_name, LP_CAMERA_DEFAULT_ACTIVE_NAME,
+                     sizeof(out->active_name) - 1);
+        out->active_name[sizeof(out->active_name) - 1] = '\0';
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_floater_select_preset(const char* name) {
+    (void)name;
+    return -1; /* base_not_linked */
+}
+
+int lp_camera_floater_set_draft_zoom(float zoom_fraction) {
+    (void)zoom_fraction;
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_floater_set_draft_fov(float fov_radians) {
+    (void)fov_radians;
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_floater_set_draft_preset(const LpCameraPreset* draft) {
+    (void)draft;
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_floater_commit_draft(void) {
+    return -1; /* base_not_linked */
+}
+
+int lp_camera_floater_discard_draft(void) {
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_floater_pose_json(char* out, size_t out_len) {
+    /* The defined empty form is a contract constant: fill it
+     * and fail honestly, so the floater's `—` rows are proven
+     * without inventing a pose. */
+    if (out != nullptr && out_len > 0) {
+        std::strncpy(out, LP_CAMERA_FLOATER_POSE_JSON_EMPTY,
+                     out_len - 1);
+        out[out_len - 1] = '\0';
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_camera_floater_get_mode(int32_t* out) {
+    if (out != nullptr) {
+        *out = LP_CAMERA_THIRD_PERSON;
+    }
+    return 1; /* base_not_linked */
+}
+
 } // extern "C"
