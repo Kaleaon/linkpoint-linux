@@ -1089,3 +1089,25 @@ add_executable(media_playback_harness
     tools/media_playback_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(media_playback_harness PRIVATE include)
+
+# voice_signaling_harness — Phase 5 voice signaling (U-10) +
+# moderation/processing session half (U-62), mirror cycle 69:
+# the pure parts (parcel veto, SDP munging, SLData frames /
+# conversions / level curve / inbound parse, grid STUN
+# defaults) computed by the stub and checked against the
+# Android trunk's VoiceSignalingTest / VoiceSessionTest
+# vectors (sessions 270/271, remote af0f1b4a); every stateful
+# call (fetch / parcel info / provision / trickle / logout /
+# join / leave / controls / region lifecycle) fails honestly
+# as LP_NOT_LINKED, except lp_voice_engine_installed (LP_OK,
+# 0 — no engine exists here; U-32 is a later chunk). Same
+# standing as the other harnesses: a LINK CHECK ONLY. The
+# mandatory join order, the live caps legs and the Qt 6
+# consumption (voice status in the session UI, processing-
+# settings UI, moderation verbs, keyboard-first, resizable
+# window, XDG config) are specified in
+# docs/VOICE-SIGNALING-PARAMETERS.md, not probed here.
+add_executable(voice_signaling_harness
+    tools/voice_signaling_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(voice_signaling_harness PRIVATE include)

@@ -11128,4 +11128,870 @@ LpStatus lp_media_autoplay_set(
     return LP_NOT_LINKED; /* base not linked */
 }
 
+/* ---- U-10 voice signaling (WebRTC) + U-62 moderation/processing -- */
+/* The pure parts are computed here (the parcel veto, the SDP
+ * munging, the SLData frame builders / conversions / level
+ * curve / inbound parse, the grid STUN defaults) — they are
+ * pure logic transcribed from the base's Kotlin, in the same
+ * way the mesh-LOD resolver, the light-fade visibility and
+ * the camera presets are computed by the stub. Every
+ * stateful call fails honestly as LP_NOT_LINKED: no session
+ * exists, no cap was ever granted, no POST was ever sent,
+ * no engine is installed. The stub never touches the
+ * network and never opens an audio device.
+ *
+ * Rounding: Kotlin's roundToInt() (half-to-even) is
+ * std::rint here, not std::lround (half-away) — the
+ * gain/position/heading vectors never hit a tie, but the
+ * rule is the core's, not the viewer's ll_round.
+ *
+ * The munge below is SdpMunger.mungeSecondLifeOpusSdp in C:
+ * split on \r?\n, rewrite the Opus rtpmap line to
+ * opus/48000/2 and its fmtp line to LP_SL_OPUS_FMTP
+ * (appending the fmtp when the offer omits it), leaving
+ * non-audio m-lines untouched. The rtpmap match is
+ * case-insensitive, as in the Kotlin regex; the fmtp
+ * prefix match is case-sensitive, as in the Kotlin code.
+ *
+ * The inbound parser below is SlData.parseInbound in C: a
+ * minimal JSON reader over the documented shapes only.
+ * Unknown keys and malformed entries are skipped, never
+ * thrown; garbage input yields zero events, never an
+ * error. A non-canonical agent-id key is skipped like any
+ * malformed entry (canonical = 8-4-4-4-12 lowercase hex,
+ * as Uuid.parse prints it). */
+
+static void voice_fill_parcel_defaults(LpParcelVoiceInfo* out) {
+    if (out == nullptr) return;
+    out->parcel_local_id = 0;
+    out->region_name[0] = '\0';
+    out->channel_uri[0] = '\0';
+    out->channel_credentials[0] = '\0';
+    out->voice_server_type[0] = '\0';
+}
+
+static void voice_fill_provision_defaults(LpProvisionAnswer* out) {
+    if (out == nullptr) return;
+    out->viewer_session[0] = '\0';
+    out->answer_sdp[0] = '\0';
+    out->ice_server_count = 0;
+    for (int i = 0; i < 8; i++) {
+        out->ice_servers[i].url_count = 0;
+        out->ice_servers[i].urls[0][0] = '\0';
+        out->ice_servers[i].username[0] = '\0';
+        out->ice_servers[i].has_username = 0;
+        out->ice_servers[i].credential[0] = '\0';
+        out->ice_servers[i].has_credential = 0;
+    }
+}
+
+LpStatus lp_voice_fetch_features(const char* seed_url,
+                                 char* voice_server_type,
+                                 size_t out_len) {
+    if (seed_url == nullptr || seed_url[0] == '\0') return LP_INVALID_ARGUMENT;
+    if (voice_server_type == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    voice_server_type[0] = '\0'; /* no data — the base is not linked */
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_parcel_voice_info(const char* cap_url,
+                                    LpParcelVoiceInfo* out) {
+    if (cap_url == nullptr || cap_url[0] == '\0') return LP_INVALID_ARGUMENT;
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    voice_fill_parcel_defaults(out);
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_provision(const char* cap_url,
+                            const char* channel_type,
+                            int32_t parcel_local_id,
+                            const char* channel,
+                            const char* credentials,
+                            const char* offer_sdp,
+                            LpProvisionAnswer* out) {
+    if (cap_url == nullptr || cap_url[0] == '\0') return LP_INVALID_ARGUMENT;
+    if (channel_type == nullptr) return LP_INVALID_ARGUMENT;
+    if (std::strcmp(channel_type, "local") != 0 &&
+        std::strcmp(channel_type, "multiagent") != 0) return LP_INVALID_ARGUMENT;
+    if (offer_sdp == nullptr || offer_sdp[0] == '\0') return LP_INVALID_ARGUMENT;
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    (void)parcel_local_id;
+    (void)channel;
+    (void)credentials;
+    voice_fill_provision_defaults(out);
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_trickle(const char* cap_url,
+                          const char* viewer_session,
+                          const LpVoiceCandidate* candidates,
+                          int32_t candidate_count) {
+    if (cap_url == nullptr || cap_url[0] == '\0') return LP_INVALID_ARGUMENT;
+    if (viewer_session == nullptr || viewer_session[0] == '\0') return LP_INVALID_ARGUMENT;
+    if (candidates == nullptr || candidate_count <= 0) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_trickle_complete(const char* cap_url,
+                                   const char* viewer_session) {
+    if (cap_url == nullptr || cap_url[0] == '\0') return LP_INVALID_ARGUMENT;
+    if (viewer_session == nullptr || viewer_session[0] == '\0') return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_logout(const char* cap_url,
+                         const char* viewer_session) {
+    if (cap_url == nullptr || cap_url[0] == '\0') return LP_INVALID_ARGUMENT;
+    if (viewer_session == nullptr || viewer_session[0] == '\0') return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_state(LpVoiceSessionState* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    *out = LP_VOICE_SESSION_IDLE; /* no session — the stub echoes IDLE */
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_failure(char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    out[0] = '\0'; /* no failure recorded */
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_join_local(int32_t parcel_local_id,
+                             int32_t primary) {
+    if (parcel_local_id < -1) return LP_INVALID_ARGUMENT;
+    (void)primary;
+    return LP_NOT_LINKED; /* base not linked: no engine installed */
+}
+
+LpStatus lp_voice_join_multiagent(const char* channel,
+                                  const char* credentials) {
+    if (channel == nullptr || channel[0] == '\0') return LP_INVALID_ARGUMENT;
+    if (credentials == nullptr || credentials[0] == '\0') return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked: no engine installed */
+}
+
+LpStatus lp_voice_leave(void) {
+    return LP_NOT_LINKED; /* base not linked: no session to leave */
+}
+
+LpStatus lp_voice_set_primary(int32_t primary) {
+    (void)primary;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_set_microphone_muted(int32_t muted) {
+    (void)muted;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_set_peer_muted(const char* agent_id,
+                                 int32_t muted) {
+    if (agent_id == nullptr || agent_id[0] == '\0') return LP_INVALID_ARGUMENT;
+    (void)muted;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_set_peer_volume(const char* agent_id,
+                                  float volume,
+                                  int32_t initial_join) {
+    if (agent_id == nullptr || agent_id[0] == '\0') return LP_INVALID_ARGUMENT;
+    if (!std::isfinite(volume)) return LP_INVALID_ARGUMENT;
+    (void)initial_join;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_update_spatial(const int32_t sp[3],
+                                 const int32_t sh[4],
+                                 const int32_t lp[3],
+                                 const int32_t lh[4]) {
+    if (sp == nullptr || sh == nullptr || lp == nullptr || lh == nullptr)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_refresh_parcel_voice(LpParcelVoiceInfo* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    voice_fill_parcel_defaults(out);
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_parcel_voice(LpParcelVoiceInfo* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    voice_fill_parcel_defaults(out);
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_is_spatial_channel(int32_t* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    *out = 0;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_engine_installed(int32_t* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    *out = 0; /* no engine exists here; U-32 is a later chunk */
+    return LP_OK;
+}
+
+LpStatus lp_voice_on_region_entered(const char* seed_url) {
+    if (seed_url == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_on_disconnected(void) {
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_set_local_agent_id(const char* agent_id) {
+    (void)agent_id; /* NULL/empty clears it; no session exists here */
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_voice_set_grid_key(const char* grid_key) {
+    if (grid_key == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+/* --- Pure: the parcel veto. --- */
+
+int32_t lp_voice_parcel_join_allowed(const char* voice_server_type,
+                                     int32_t channel_uri_present) {
+    if (voice_server_type == nullptr) return -1;
+    if (!channel_uri_present) return 0; /* empty channel_uri vetoes */
+    if (voice_server_type[0] == '\0') return 1; /* absent type: Pailistia allows */
+    if (std::strcmp(voice_server_type, LP_VOICE_SERVER_TYPE_WEBRTC) == 0) return 1;
+    return 0; /* non-WebRTC type vetoes before any engine work */
+}
+
+/* --- Pure: SDP munging. --- */
+
+static int voice_ascii_ieq(char a, char b) {
+    if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+    if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
+    return a == b;
+}
+
+static int voice_starts_with_ci(const char* s, const char* prefix) {
+    while (*prefix != '\0') {
+        if (*s == '\0' || !voice_ascii_ieq(*s, *prefix)) return 0;
+        s++;
+        prefix++;
+    }
+    return 1;
+}
+
+/* Match `a=rtpmap:<digits><ws>opus/48000[/digits]` (case-insensitive,
+ * prefix match as in the Kotlin find()); on match, write the payload
+ * type digits into pt_out and return 1. */
+static int voice_opus_rtpmap_pt(const char* line, char* pt_out, size_t pt_len) {
+    if (!voice_starts_with_ci(line, "a=rtpmap:")) return 0;
+    const char* p = line + 9;
+    const char* digits = p;
+    while (*p >= '0' && *p <= '9') p++;
+    if (p == digits) return 0;
+    if (*p != ' ' && *p != '\t') return 0;
+    while (*p == ' ' || *p == '\t') p++;
+    if (!voice_starts_with_ci(p, "opus/48000")) return 0;
+    p += 10;
+    if (*p == '/') {
+        p++;
+        const char* d2 = p;
+        while (*p >= '0' && *p <= '9') p++;
+        if (p == d2) return 0;
+    }
+    size_t len = 0;
+    /* p now points past the optional /digits; recompute the pt length
+     * from the first digit run only. */
+    const char* q = digits;
+    while (*q >= '0' && *q <= '9') q++;
+    len = static_cast<size_t>(q - digits);
+    if (len + 1 > pt_len) return 0;
+    std::memcpy(pt_out, digits, len);
+    pt_out[len] = '\0';
+    return 1;
+}
+
+LpStatus lp_voice_munge_sdp(const char* sdp, char* out,
+                            size_t out_len) {
+    if (sdp == nullptr) return LP_INVALID_ARGUMENT;
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    /* Split on \n, stripping a trailing \r per line (the Kotlin
+     * split on \r?\n); a trailing newline yields a trailing empty
+     * piece, which the join below re-emits as a trailing \r\n. */
+    std::vector<std::string> lines;
+    {
+        std::string cur;
+        for (const char* p = sdp; ; p++) {
+            if (*p == '\n' || *p == '\0') {
+                if (!cur.empty() && cur[cur.size() - 1] == '\r') cur.erase(cur.size() - 1);
+                lines.push_back(cur);
+                cur.clear();
+                if (*p == '\0') break;
+            } else {
+                cur.push_back(*p);
+            }
+        }
+    }
+    std::string result;
+    int in_audio = 0;
+    char opus_pt[16];
+    opus_pt[0] = '\0';
+    int wrote_fmtp = 0;
+    for (size_t i = 0; i < lines.size(); i++) {
+        const std::string& line = lines[i];
+        if (line.compare(0, 8, "m=audio ") == 0) {
+            in_audio = 1;
+            opus_pt[0] = '\0';
+            wrote_fmtp = 0;
+            if (!result.empty()) result += "\r\n";
+            result += line;
+            continue;
+        }
+        if (in_audio && line.compare(0, 2, "m=") == 0) {
+            if (opus_pt[0] != '\0' && !wrote_fmtp) {
+                result += "\r\n";
+                result += "a=fmtp:";
+                result += opus_pt;
+                result += " ";
+                result += LP_SL_OPUS_FMTP;
+            }
+            in_audio = 0;
+            if (!result.empty()) result += "\r\n";
+            result += line;
+            continue;
+        }
+        if (in_audio) {
+            char pt[16];
+            if (voice_opus_rtpmap_pt(line.c_str(), pt, sizeof(pt))) {
+                std::strncpy(opus_pt, pt, sizeof(opus_pt) - 1);
+                opus_pt[sizeof(opus_pt) - 1] = '\0';
+                if (!result.empty()) result += "\r\n";
+                result += "a=rtpmap:";
+                result += opus_pt;
+                result += " opus/48000/2";
+                continue;
+            }
+            if (opus_pt[0] != '\0') {
+                std::string prefix = "a=fmtp:";
+                prefix += opus_pt;
+                prefix += " ";
+                if (line.compare(0, prefix.size(), prefix) == 0) {
+                    if (!result.empty()) result += "\r\n";
+                    result += "a=fmtp:";
+                    result += opus_pt;
+                    result += " ";
+                    result += LP_SL_OPUS_FMTP;
+                    wrote_fmtp = 1;
+                    continue;
+                }
+            }
+        }
+        if (!result.empty()) result += "\r\n";
+        result += line;
+    }
+    if (in_audio && opus_pt[0] != '\0' && !wrote_fmtp) {
+        result += "\r\n";
+        result += "a=fmtp:";
+        result += opus_pt;
+        result += " ";
+        result += LP_SL_OPUS_FMTP;
+    }
+    if (result.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, result.c_str(), result.size() + 1);
+    return LP_OK;
+}
+
+/* --- Pure: SLData frame builders. --- */
+
+static LpStatus sldata_copy_frame(const std::string& frame, char* out,
+                                  size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    if (frame.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, frame.c_str(), frame.size() + 1);
+    return LP_OK;
+}
+
+LpStatus lp_sldata_join_frame(int32_t primary, char* out,
+                              size_t out_len) {
+    return sldata_copy_frame(primary ? "{\"j\":{\"p\":true}}"
+                                     : "{\"j\":{\"p\":false}}",
+                             out, out_len);
+}
+
+LpStatus lp_sldata_leave_frame(char* out, size_t out_len) {
+    return sldata_copy_frame("{\"l\":true}", out, out_len);
+}
+
+LpStatus lp_sldata_ping_frame(char* out, size_t out_len) {
+    return sldata_copy_frame("{\"ping\":true}", out, out_len);
+}
+
+static void sldata_append_pos(std::string& sb, const int32_t p[3]) {
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "{\"x\":%d,\"y\":%d,\"z\":%d}",
+                  p[0], p[1], p[2]);
+    sb += buf;
+}
+
+static void sldata_append_heading(std::string& sb, const int32_t h[4]) {
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "{\"x\":%d,\"y\":%d,\"z\":%d,\"w\":%d}",
+                  h[0], h[1], h[2], h[3]);
+    sb += buf;
+}
+
+LpStatus lp_sldata_spatial_frame(const int32_t sp[3],
+                                 const int32_t sh[4],
+                                 const int32_t lp[3],
+                                 const int32_t lh[4],
+                                 char* out, size_t out_len) {
+    if (sp == nullptr || sh == nullptr || lp == nullptr || lh == nullptr)
+        return LP_INVALID_ARGUMENT;
+    std::string frame = "{\"sp\":";
+    sldata_append_pos(frame, sp);
+    frame += ",\"sh\":";
+    sldata_append_heading(frame, sh);
+    frame += ",\"lp\":";
+    sldata_append_pos(frame, lp);
+    frame += ",\"lh\":";
+    sldata_append_heading(frame, lh);
+    frame += "}";
+    return sldata_copy_frame(frame, out, out_len);
+}
+
+LpStatus lp_sldata_mute_frame(const char* agent_id,
+                              int32_t muted, char* out,
+                              size_t out_len) {
+    if (agent_id == nullptr || agent_id[0] == '\0') return LP_INVALID_ARGUMENT;
+    std::string frame = "{\"m\":{\"";
+    frame += agent_id;
+    frame += muted ? "\":true}}" : "\":false}}";
+    return sldata_copy_frame(frame, out, out_len);
+}
+
+LpStatus lp_sldata_gain_frame(const char* agent_id,
+                              float volume, int32_t initial_join,
+                              char* out, size_t out_len) {
+    if (agent_id == nullptr || agent_id[0] == '\0') return LP_INVALID_ARGUMENT;
+    if (!std::isfinite(volume)) return LP_INVALID_ARGUMENT;
+    int scale = initial_join ? LP_SLDATA_JOIN_GAIN_SCALE
+                             : LP_SLDATA_SET_GAIN_SCALE;
+    /* Kotlin roundToInt(): half-to-even — std::rint, not lround. */
+    int value = static_cast<int>(std::rint(static_cast<double>(volume) * scale));
+    char num[32];
+    std::snprintf(num, sizeof(num), "%d", value);
+    std::string frame = "{\"ug\":{\"";
+    frame += agent_id;
+    frame += "\":";
+    frame += num;
+    frame += "}}";
+    return sldata_copy_frame(frame, out, out_len);
+}
+
+/* --- Pure: SLData conversions + level curve. --- */
+
+LpStatus lp_sldata_global_pos(double region_origin_x_m,
+                              double region_origin_y_m,
+                              float local_x, float local_y,
+                              float local_z, int32_t out_xyz[3]) {
+    if (out_xyz == nullptr) return LP_INVALID_ARGUMENT;
+    if (!std::isfinite(region_origin_x_m) || !std::isfinite(region_origin_y_m) ||
+        !std::isfinite(local_x) || !std::isfinite(local_y) ||
+        !std::isfinite(local_z)) return LP_INVALID_ARGUMENT;
+    out_xyz[0] = static_cast<int32_t>(std::rint((region_origin_x_m + local_x) * 100.0));
+    out_xyz[1] = static_cast<int32_t>(std::rint((region_origin_y_m + local_y) * 100.0));
+    out_xyz[2] = static_cast<int32_t>(std::rint(static_cast<double>(local_z) * 100.0));
+    return LP_OK;
+}
+
+LpStatus lp_sldata_heading(const float q[4],
+                           int32_t out_xyzw[4]) {
+    if (q == nullptr || out_xyzw == nullptr) return LP_INVALID_ARGUMENT;
+    for (int i = 0; i < 4; i++) {
+        if (!std::isfinite(q[i])) return LP_INVALID_ARGUMENT;
+        out_xyzw[i] = static_cast<int32_t>(std::rint(static_cast<double>(q[i]) * 100.0));
+    }
+    return LP_OK;
+}
+
+float lp_sldata_compute_level(float power_raw, int32_t vad) {
+    if (std::isnan(power_raw)) return 0.0f;
+    if (!vad && power_raw <= 0.0f) return 0.0f;
+    float level = LP_SLDATA_LEVEL_START_POINT + power_raw * LP_SLDATA_LEVEL_SCALE;
+    if (level < 0.0f) level = 0.0f;
+    if (level > 1.0f) level = 1.0f;
+    return level;
+}
+
+int32_t lp_sldata_is_speaking(float level, int32_t vad) {
+    if (vad) return 1;
+    return level >= LP_SLDATA_SPEAKING_AUDIO_LEVEL ? 1 : 0;
+}
+
+/* --- Pure: SLData inbound parse (minimal JSON reader). --- */
+
+struct SlDataJson {
+    const char* p;
+    int failed;
+};
+
+static void sldata_json_ws(SlDataJson* j) {
+    while (*j->p == ' ' || *j->p == '\t' || *j->p == '\n' || *j->p == '\r') j->p++;
+}
+
+/* Parse a JSON string into `out` (unescaping \" and \\ only — keys
+ * here are UUIDs and the fixed "m"/"ug"/"j"/"l"/"p"/"V" names).
+ * Returns 1 on success. */
+static int sldata_json_string(SlDataJson* j, std::string* out) {
+    if (*j->p != '"') { j->failed = 1; return 0; }
+    j->p++;
+    out->clear();
+    while (*j->p != '\0' && *j->p != '"') {
+        if (*j->p == '\\') {
+            j->p++;
+            if (*j->p == '"') out->push_back('"');
+            else if (*j->p == '\\') out->push_back('\\');
+            else if (*j->p == '/') out->push_back('/');
+            else if (*j->p == 'n') out->push_back('\n');
+            else if (*j->p == 't') out->push_back('\t');
+            else if (*j->p == 'r') out->push_back('\r');
+            else if (*j->p == 'b') out->push_back('\b');
+            else if (*j->p == 'f') out->push_back('\f');
+            else if (*j->p == 'u') {
+                /* \uXXXX: not a UUID character — emit a placeholder
+                 * so the key fails canonical validation below. */
+                for (int i = 0; i < 4 && *j->p != '\0'; i++) j->p++;
+                out->push_back('?');
+                continue;
+            } else { j->failed = 1; return 0; }
+            if (*j->p != '\0') j->p++;
+        } else {
+            out->push_back(*j->p);
+            j->p++;
+        }
+    }
+    if (*j->p != '"') { j->failed = 1; return 0; }
+    j->p++;
+    return 1;
+}
+
+static void sldata_json_skip_value(SlDataJson* j);
+
+static void sldata_json_skip_object(SlDataJson* j) {
+    j->p++; /* '{' */
+    sldata_json_ws(j);
+    if (*j->p == '}') { j->p++; return; }
+    while (1) {
+        std::string key;
+        sldata_json_ws(j);
+        if (!sldata_json_string(j, &key)) return;
+        sldata_json_ws(j);
+        if (*j->p != ':') { j->failed = 1; return; }
+        j->p++;
+        sldata_json_skip_value(j);
+        if (j->failed) return;
+        sldata_json_ws(j);
+        if (*j->p == ',') { j->p++; continue; }
+        if (*j->p == '}') { j->p++; return; }
+        j->failed = 1;
+        return;
+    }
+}
+
+static void sldata_json_skip_array(SlDataJson* j) {
+    j->p++; /* '[' */
+    sldata_json_ws(j);
+    if (*j->p == ']') { j->p++; return; }
+    while (1) {
+        sldata_json_skip_value(j);
+        if (j->failed) return;
+        sldata_json_ws(j);
+        if (*j->p == ',') { j->p++; continue; }
+        if (*j->p == ']') { j->p++; return; }
+        j->failed = 1;
+        return;
+    }
+}
+
+static void sldata_json_skip_value(SlDataJson* j) {
+    sldata_json_ws(j);
+    if (*j->p == '{') { sldata_json_skip_object(j); return; }
+    if (*j->p == '[') { sldata_json_skip_array(j); return; }
+    if (*j->p == '"') { std::string s; sldata_json_string(j, &s); return; }
+    if (std::strncmp(j->p, "true", 4) == 0) { j->p += 4; return; }
+    if (std::strncmp(j->p, "false", 5) == 0) { j->p += 5; return; }
+    if (std::strncmp(j->p, "null", 4) == 0) { j->p += 4; return; }
+    /* Number: JSON number grammar, loosely. */
+    if (*j->p == '-' || (*j->p >= '0' && *j->p <= '9')) {
+        if (*j->p == '-') j->p++;
+        while ((*j->p >= '0' && *j->p <= '9') || *j->p == '.' ||
+               *j->p == 'e' || *j->p == 'E' || *j->p == '+' || *j->p == '-') j->p++;
+        return;
+    }
+    j->failed = 1;
+}
+
+static int sldata_uuid_canonical(const char* s) {
+    if (std::strlen(s) != 36) return 0;
+    for (int i = 0; i < 36; i++) {
+        char c = s[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return 0;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void sldata_push_event(std::vector<LpSlDataInboundEvent>* events,
+                              int32_t kind, const char* agent_id) {
+    LpSlDataInboundEvent e;
+    e.kind = kind;
+    std::memset(e.agent_id, 0, sizeof(e.agent_id));
+    std::strncpy(e.agent_id, agent_id, sizeof(e.agent_id) - 1);
+    e.primary = 0;
+    e.level = 0.0f;
+    e.speaking = 0;
+    e.muted = 0;
+    e.gain = 0;
+    events->push_back(e);
+}
+
+LpStatus lp_sldata_parse_inbound(const char* text,
+                                 LpSlDataInboundEvent* out,
+                                 size_t capacity,
+                                 size_t* out_count) {
+    if (text == nullptr) return LP_INVALID_ARGUMENT;
+    if (out == nullptr || out_count == nullptr) return LP_INVALID_ARGUMENT;
+    std::vector<LpSlDataInboundEvent> events;
+    SlDataJson j;
+    j.p = text;
+    j.failed = 0;
+    sldata_json_ws(&j);
+    if (*j.p != '{') {
+        *out_count = 0; /* not JSON / not an object: zero events */
+        return LP_OK;
+    }
+    j.p++; /* '{' */
+    sldata_json_ws(&j);
+    if (*j.p == '}') {
+        j.p++;
+        *out_count = 0;
+        return LP_OK;
+    }
+    while (1) {
+        std::string key;
+        sldata_json_ws(&j);
+        if (!sldata_json_string(&j, &key)) break;
+        sldata_json_ws(&j);
+        if (*j.p != ':') { j.failed = 1; break; }
+        j.p++;
+        sldata_json_ws(&j);
+        if (key == "m" || key == "ug") {
+            /* Map form: {"<uuid>": bool/int}. */
+            int is_mute = (key == "m");
+            if (*j.p != '{') { sldata_json_skip_value(&j); }
+            else {
+                j.p++;
+                sldata_json_ws(&j);
+                if (*j.p == '}') { j.p++; }
+                else {
+                    while (1) {
+                        std::string id;
+                        sldata_json_ws(&j);
+                        if (!sldata_json_string(&j, &id)) break;
+                        sldata_json_ws(&j);
+                        if (*j.p != ':') { j.failed = 1; break; }
+                        j.p++;
+                        sldata_json_ws(&j);
+                        int ok = sldata_uuid_canonical(id.c_str());
+                        if (is_mute) {
+                            int muted = 0;
+                            if (std::strncmp(j.p, "true", 4) == 0) { muted = 1; j.p += 4; }
+                            else if (std::strncmp(j.p, "false", 5) == 0) { j.p += 5; }
+                            else sldata_json_skip_value(&j);
+                            if (ok && !j.failed) {
+                                sldata_push_event(&events, LP_SLDATA_MODERATOR_MUTE, id.c_str());
+                                events.back().muted = muted;
+                            }
+                        } else {
+                            int gain = 0;
+                            if (*j.p == '"') {
+                                std::string s;
+                                if (sldata_json_string(&j, &s)) gain = std::atoi(s.c_str());
+                            } else {
+                                char* end = nullptr;
+                                long v = std::strtol(j.p, &end, 10);
+                                if (end != j.p) { gain = static_cast<int>(v); j.p = end; }
+                                else sldata_json_skip_value(&j);
+                            }
+                            if (ok && !j.failed) {
+                                sldata_push_event(&events, LP_SLDATA_MODERATOR_GAIN, id.c_str());
+                                events.back().gain = gain;
+                            }
+                        }
+                        if (j.failed) break;
+                        sldata_json_ws(&j);
+                        if (*j.p == ',') { j.p++; continue; }
+                        if (*j.p == '}') { j.p++; break; }
+                        j.failed = 1;
+                        break;
+                    }
+                }
+            }
+        } else if (sldata_uuid_canonical(key.c_str())) {
+            /* Peer entry: {"j":{"p":bool}, "l":bool, "p":num, "V":bool}. */
+            if (*j.p != '{') { sldata_json_skip_value(&j); }
+            else {
+                j.p++;
+                sldata_json_ws(&j);
+                int has_join = 0, join_primary = 0;
+                int has_leave = 0;
+                int has_level = 0;
+                double power = 0.0;
+                int vad = 0;
+                if (*j.p == '}') { j.p++; }
+                else {
+                    while (1) {
+                        std::string pk;
+                        sldata_json_ws(&j);
+                        if (!sldata_json_string(&j, &pk)) break;
+                        sldata_json_ws(&j);
+                        if (*j.p != ':') { j.failed = 1; break; }
+                        j.p++;
+                        sldata_json_ws(&j);
+                        if (pk == "j") {
+                            if (*j.p == '{') {
+                                j.p++;
+                                sldata_json_ws(&j);
+                                if (*j.p == '}') { j.p++; }
+                                else {
+                                    while (1) {
+                                        std::string jk;
+                                        sldata_json_ws(&j);
+                                        if (!sldata_json_string(&j, &jk)) break;
+                                        sldata_json_ws(&j);
+                                        if (*j.p != ':') { j.failed = 1; break; }
+                                        j.p++;
+                                        sldata_json_ws(&j);
+                                        if (jk == "p") {
+                                            if (std::strncmp(j.p, "true", 4) == 0) { join_primary = 1; j.p += 4; }
+                                            else if (std::strncmp(j.p, "false", 5) == 0) { j.p += 5; }
+                                            else sldata_json_skip_value(&j);
+                                        } else sldata_json_skip_value(&j);
+                                        if (j.failed) break;
+                                        sldata_json_ws(&j);
+                                        if (*j.p == ',') { j.p++; continue; }
+                                        if (*j.p == '}') { j.p++; break; }
+                                        j.failed = 1;
+                                        break;
+                                    }
+                                }
+                                has_join = 1;
+                            } else sldata_json_skip_value(&j);
+                        } else if (pk == "l") {
+                            if (std::strncmp(j.p, "true", 4) == 0) { has_leave = 1; j.p += 4; }
+                            else if (std::strncmp(j.p, "false", 5) == 0) { j.p += 5; }
+                            else sldata_json_skip_value(&j);
+                        } else if (pk == "p") {
+                            has_level = 1;
+                            char* end = nullptr;
+                            double v = std::strtod(j.p, &end);
+                            if (end != j.p) { power = v; j.p = end; }
+                            else sldata_json_skip_value(&j);
+                        } else if (pk == "V") {
+                            has_level = 1;
+                            if (std::strncmp(j.p, "true", 4) == 0) { vad = 1; j.p += 4; }
+                            else if (std::strncmp(j.p, "false", 5) == 0) { j.p += 5; }
+                            else sldata_json_skip_value(&j);
+                        } else sldata_json_skip_value(&j);
+                        if (j.failed) break;
+                        sldata_json_ws(&j);
+                        if (*j.p == ',') { j.p++; continue; }
+                        if (*j.p == '}') { j.p++; break; }
+                        j.failed = 1;
+                        break;
+                    }
+                }
+                if (!j.failed) {
+                    if (has_join) {
+                        sldata_push_event(&events, LP_SLDATA_PEER_JOINED, key.c_str());
+                        events.back().primary = join_primary;
+                    }
+                    if (has_leave) {
+                        sldata_push_event(&events, LP_SLDATA_PEER_LEFT, key.c_str());
+                    }
+                    if (has_level) {
+                        float level = lp_sldata_compute_level(static_cast<float>(power), vad);
+                        sldata_push_event(&events, LP_SLDATA_PEER_LEVEL, key.c_str());
+                        events.back().level = level;
+                        events.back().speaking = lp_sldata_is_speaking(level, vad);
+                    }
+                }
+            }
+        } else {
+            sldata_json_skip_value(&j);
+        }
+        if (j.failed) break;
+        sldata_json_ws(&j);
+        if (*j.p == ',') { j.p++; continue; }
+        if (*j.p == '}') { j.p++; break; }
+        j.failed = 1;
+        break;
+    }
+    if (j.failed) {
+        /* Malformed JSON overall: the core returns empty, never throws. */
+        *out_count = 0;
+        return LP_OK;
+    }
+    if (events.size() > capacity) return LP_INVALID_ARGUMENT;
+    for (size_t i = 0; i < events.size(); i++) out[i] = events[i];
+    *out_count = events.size();
+    return LP_OK;
+}
+
+/* --- Pure: grid STUN defaults. --- */
+
+static std::string voice_grid_key_norm(const char* grid_key) {
+    std::string g;
+    if (grid_key == nullptr) return g;
+    const char* p = grid_key;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    const char* end = p + std::strlen(p);
+    while (end > p && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\n' || end[-1] == '\r')) end--;
+    for (const char* q = p; q < end; q++) {
+        char c = *q;
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        g.push_back(c);
+    }
+    return g;
+}
+
+int32_t lp_voice_default_stun_count(const char* grid_key) {
+    std::string g = voice_grid_key_norm(grid_key);
+    if (g.empty()) return 0;
+    return g == "agni" ? 3 : 2;
+}
+
+LpStatus lp_voice_default_stun_server(const char* grid_key,
+                                      int32_t index, char* out,
+                                      size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    std::string g = voice_grid_key_norm(grid_key);
+    if (g.empty()) return LP_INVALID_ARGUMENT;
+    int32_t count = lp_voice_default_stun_count(grid_key);
+    if (index < 0 || index >= count) return LP_INVALID_ARGUMENT;
+    std::string url = "stun:stun";
+    url += static_cast<char>('1' + index);
+    url += ".";
+    url += g;
+    url += ".secondlife.io:3478";
+    if (url.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, url.c_str(), url.size() + 1);
+    return LP_OK;
+}
+
 } // extern "C"

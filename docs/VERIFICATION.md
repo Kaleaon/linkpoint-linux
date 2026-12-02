@@ -7948,3 +7948,117 @@ goal `hidden_files/scratch-mpb68/run_all.log`.
   55 GB floor. Nothing was downloaded this cycle;
   source-only work, /tmp harness binaries removed.
 - Base-seed untouched.
+
+# Verification record — Linkpoint Linux, mirror cycle 69 (Dec 2, 2026)
+
+Mirror cycle 69: Phase 5 voice signaling (U-10) + moderation/processing
+session half (U-62), landed on Linkpoint-Android remote main af0f1b4a
+(sessions 270/271, COMPLETE ~09:02 CST). Base surface pinned
+field-for-field against base-seed HEAD 9ab9dd4 (read-only reference;
+remote base main f251ca87 — the 13 voice/doc/test blob SHAs verified
+identical in session 271) and the Android trunk local b17335c
+(read-only reference; its working tree is dirty with later WIP —
+SunShadow.kt + VoiceEngine.kt modified, VoiceApmConfig untracked —
+so the pinned files were read from the commit, not the tree).
+
+## 1. Voice-signaling harness (C++ / C ABI call shape) — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude tools/voice_signaling_harness.cpp \
+    tools/linkpoint_base_stub.cpp -o /tmp/voice_signaling_harness
+/tmp/voice_signaling_harness
+```
+
+Compiles clean (`g++ -std=c++17 -Wall -Wextra`, zero warnings),
+exit 0, all 132 stub checks pass:
+
+- Constants 16: cap names, `SL_OPUS_FMTP` verbatim, SlData
+  constants (50.0 / 100 ms / 0.005 / 0.18 / 0.3 / 200 / 220),
+  trickle 150 ms, moderation cap name (cycle 18).
+- STUN defaults 11: agni 3 (`stun1/2/3.agni.secondlife.io:3478`),
+  aditi 2, null/blank 0, case/whitespace-insensitive, out-of-range
+  and tiny-buffer `LP_INVALID_ARGUMENT`.
+- Parcel veto 7: webrtc+channel allows, empty type+channel allows
+  (Pailistia), vivox/p2p+channel refuse, any type without a channel
+  refuses, NULL type is -1.
+- SDP munging 14: the two Android `VoiceSignalingTest` offers —
+  rtpmap rewritten to `opus/48000/2`, fmtp rewritten/added to
+  `SL_OPUS_FMTP`, no `opus/48000/1` left, the SLData SCTP m-line and
+  telephone-event untouched; NULL/tiny-buffer `LP_INVALID_ARGUMENT`.
+- SLData frames 17: join true/false, leave, ping, mute, gain x200
+  (100) / x220 (110), `GlobalPos.fromLocal` (25601050, 25627625,
+  3000), headings (0,0,0,100) / (50,0,0,50), the exact spatial-frame
+  wire shape; NULL/NaN/tiny-buffer `LP_INVALID_ARGUMENT`.
+- Level curve 10: `computeLevel(40, VAD)` 0.38, 0/0.18/clamp-1.0,
+  NaN → 0; `isSpeaking` at the 0.3 boundary.
+- Inbound parse 14: join/level/leave/m+ug vectors from the Android
+  test, silence not speaking, garbage/unknown/non-canonical/
+  uppercase-UUID keys → 0 events, empty object → 0, capacity too
+  small and NULL text `LP_INVALID_ARGUMENT`.
+- Stateful 43: every signaling/session call (fetch features,
+  parcel info, provision, trickle batch + sentinel, logout, state,
+  failure, join local/multiagent, leave, primary, mic, peer mute/
+  volume, spatial, refresh/parcel voice, spatial-channel, region
+  entered, disconnected, local agent id, grid key) returns
+  `LP_NOT_LINKED` vs the stub with viewer defaults echoed (empty
+  type, zeroed parcel info, empty provision answer, IDLE state,
+  empty failure, spatial 0); `lp_voice_engine_installed` is the
+  one exception — `LP_OK` with 0 (no engine exists here; U-32 is
+  a later chunk). Argument validation runs first, even against
+  the stub (unknown channel type, parcel id -2, NULL ids, NaN
+  volume, empty trickle batch → `LP_INVALID_ARGUMENT`).
+
+## 2. Prior surfaces untouched
+
+`git diff` on the header + stub touches only the new U-10 section
+(the U-62 section from cycle 18 is untouched — the moderation
+predicates, the four `lp_moderate_*` verbs, the processing-settings
+model and the trust rank are NOT re-declared here; the signaling-level
+`moderate()` POST is consumed through the cycle-18 verbs).
+
+## 3. Harness results
+
+All 55 harnesses re-run after the stub change (stub compiled once,
+linked per harness — the cycle-68 method): compiled clean
+(`g++ -std=c++17 -Wall -Wextra`, zero warnings), all ran rc 0, zero
+bracketed `[FAIL]` markers. `TOTAL 4644 [ok]` = 4512 cycle-68
+baseline + 132 new (`voice_signaling` 132; every prior harness
+unchanged: `u62_voice_moderation` 105, `voice_gate` 14, `macro` 22,
+`teleport` 32, `teleport_ui` 63, `media_playback` 102, `layout_theme`
+493, `u55_game_control` 235, `director` 236, `omnifilter` 214,
+`u57_render` 180; `login` + `animesh` ran rc 0, `base_not_linked`,
+in their different format). The 7 macro / 4 teleport / 9
+teleport_ui / 2 media_playback `FAIL` strings are the expected
+enum/phase names (`MacroOutcome.FAILED`, the `FAILED` phase,
+`LP_MEDIA_NAV_FAILED`) on `[ok]` lines, verified by grep — not
+failed checks. Every call fails honestly vs the stub
+(`base_not_linked`). `/tmp` harness binaries removed.
+
+## 4. Live legs (not attempted — wait on the .so + U-32 engine)
+
+- No live leg: no `.so`, no Qt build, no engine; the mandatory
+  join order (O1–O5), the caps legs (S1–S8) and the controller
+  legs (C1–C6) wait on the `.so` + a live session + the U-32
+  engine. Local OpenSim answers on `127.0.0.1:9000` (HTTP 404 =
+  grid listening; grid was UP at cycle start, no restore needed).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet — the header remains a
+  documented target contract).
+- Live voice-signaling legs L1–L4 wait on the `.so` + a live
+  session + the U-32 engine (joins fail cleanly with "No voice
+  engine installed" until then).
+- Participants list waits on W12b (`lp_voice_participants_json`);
+  the speaker controls are specified, not wired to a list.
+- `ParcelFlags` decode still absent in the trunk
+  (`ParcelView.fromFlags` follow-up).
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start and close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only work,
+  /tmp harness binaries removed.
+- Base-seed untouched (read-only reference only).

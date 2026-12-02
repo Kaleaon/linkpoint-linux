@@ -19852,6 +19852,788 @@ LpStatus lp_media_autoplay_get(LpMediaAutoplaySettings* out);
 LpStatus lp_media_autoplay_set(
     const LpMediaAutoplaySettings* settings);
 
+/* ---- U-10 voice signaling (WebRTC) + U-62 moderation/processing -- */
+/*
+ * Contract for the base's Phase 5 voice surface, ported from
+ * linkpoint-base U-10 + U-62 into the Android trunk in sessions
+ * 270/271 (local b17335c, pushed to Kaleaon/Linkpoint-Android
+ * main as af0f1b4a, tree 187dbdc7; capture note
+ * hidden_files/voice-signaling-s270.md in the Android goal).
+ * Design treatment: NEW-VERSION-DESIGN.md §6 U-10/U-62
+ * (U-10 lines ~1955-2030, U-62 lines ~2577-2641). Source of
+ * truth (read-only, do not modify base-seed — its HEAD is
+ * 9ab9dd4, remote base main f251ca87; the 13 voice/doc/test
+ * blob SHAs were verified identical in session 271):
+ *   core/voice/VoiceSignaling.kt — HTTPS LLSD POSTs to the
+ *     per-region caps; the ONLY voice file that touches the
+ *     wire (provision / parcelVoiceInfo / trickle / logout /
+ *     moderate / simulatorFeatures)
+ *   core/voice/VoiceSession.kt — VoiceChannelSession: the
+ *     mandatory order + 100 ms spatial ticker + leave
+ *   core/voice/VoiceController.kt — the app-facing surface
+ *     on ViewerSession.voice
+ *   core/voice/VoiceEngine.kt — the platform boundary; no
+ *     WebRTC native code in the core (U-32)
+ *   core/voice/VoiceTypes.kt — VoiceAvailability gate,
+ *     VoiceSessionState, VoiceParticipant, VoiceEvent,
+ *     IceServerConfig, ParcelVoiceInfo, ProvisionAnswer,
+ *     VoiceCandidate, VoiceChannelSpec
+ *   core/voice/SdpMunger.kt — Opus 48 kHz stereo,
+ *     SL_OPUS_FMTP
+ *   core/voice/SlData.kt — join/leave/spatial/mute/gain
+ *     frames, mixer-level curve, inbound parse
+ *   core/voice/VoiceProcessingSettings.kt + VoiceModeration.kt
+ *     — ALREADY DECLARED in this header by mirror cycle 18
+ *     (the U-62 section above); NOT re-declared here. The
+ *     four moderation verbs (lp_moderate_*) landed there
+ *     too; the signaling-level moderate() POST is consumed
+ *     through them, so no second moderate symbol exists.
+ *   core/ViewerSession.kt — voice field (:218-223),
+ *     voice.localAgentId + voice.voiceProcessingSettings
+ *     set at connect() (:736-740), voice.onRegionEntered
+ *     (seed) per region entry (:1073-1074), voice.
+ *     onDisconnected() in teardown(); updateVoice-
+ *     ProcessingSettings() (:2296-2300) — already declared
+ *     as lp_voice_processing_update_settings by cycle 18
+ *   core/net/Caps.kt — WANTED gains VoiceSignalingRequest
+ *     + SpatialVoiceModerationRequest (the latter already
+ *     LP_VOICE_MODERATION_CAP_NAME above)
+ * Tests pinned (Android VoiceSignalingTest 17/17,
+ * VoiceSessionTest 22/22, VoiceModerationTest 11/11,
+ * all green in session 270): the vectors reproduced in
+ * tools/voice_signaling_harness.cpp are those tests'
+ * vectors, transcribed, not invented.
+ *
+ * The mandatory order (VoiceChannelSession.join,
+ * llvoicewebrtc.cpp) — the shell never reorders it:
+ *   1. Parcel check (ParcelVoiceInfoRequest): a parcel
+ *      whose voice_server_type is non-empty and not
+ *      "webrtc", or whose channel_uri is empty, vetoes
+ *      the join BEFORE any engine work.
+ *   2. Peer connection created (engine; grid STUN
+ *      defaults — agni 3 hosts, every other grid 2).
+ *   3. "SLData" data channel created BEFORE createOffer()
+ *      (or the offer has no SCTP m-line and the voice
+ *      server rejects spatial control).
+ *   4. Microphone track attached; munged offer (Opus
+ *      48 kHz stereo) set as the local description.
+ *   5. Provision POST (ProvisionVoiceAccountRequest):
+ *      voice_server_type "webrtc" + jsep offer; the
+ *      answer's viewer_session + answer SDP + ice_servers
+ *      (the servers configure RECONNECTS, not the peer
+ *      connection that made the offer — they arrive too
+ *      late for it).
+ *   6. Answer applied verbatim; session CONNECTED; join
+ *      frame sent when the SLData channel opens.
+ *   7. ICE trickle ONLY after the answer: candidates
+ *      gathered earlier are queued, never sent early
+ *      (premature trickle without a viewer_session is a
+ *      known HTTP 400/500 cause); batches every 150 ms,
+ *      then the completed sentinel. The two trickle keys
+ *      ("candidates" vs "candidate":{"completed":true})
+ *      NEVER appear in the same request.
+ *   8. Spatial ticker every 100 ms (SlData.
+ *      POSITION_UPDATE_INTERVAL_MS), skipped when
+ *      unchanged; positions are global centimetres,
+ *      headings unit quaternions scaled by 100.
+ *   9. Leave sends the SLData leave frame + the logout
+ *      POST; HTTP 404 on logout is benign (the server
+ *      already reaped the session).
+ *
+ * The gate (viewer 26.5.1, Vivox fully removed — cycle 6
+ * landed lp_voice_availability_from_features): any fetched
+ * features map selects WebRTC; only a region that never
+ * answers stays Unknown (join proceeds, the parcel check
+ * decides). The Pailistia case — parcel offers a channel,
+ * region advertises no VoiceServerType — OPENS voice: the
+ * gate returns WebRtc and the parcel check (type empty,
+ * channel present) allows the join.
+ *
+ * Deliberately NOT declared:
+ *   - No WebRTC engine / audio symbol (U-32 is a later
+ *     chunk — the gate/signaling is a policy + protocol
+ *     surface, not a call). Joins fail cleanly with "No
+ *     voice engine installed" until a platform engine is
+ *     installed on ViewerSession.voice.
+ *   - No D-Bus transport symbol (no transport exists).
+ *   - No TrustRank symbol HERE (cycle 18 already declared
+ *     LpTrustRank + lp_voice_trust_rank_for/label/
+ *     suggest_local_mute above — not re-declared).
+ *   - No ParcelFlags decode symbol (the trunk's
+ *     ParcelView.fromFlags follow-up: the trunk carries
+ *     no ParcelFlags decode at all, so the session builds
+ *     the view from raw flags once that decode lands).
+ *   - No participants-JSON getter (W12b owns
+ *     lp_voice_participants_json — the cycle-18 note
+ *     stands; participants stay base-side until then).
+ *   - No lp_voice_moderate_post symbol: the signaling
+ *     moderate() POST is consumed through the four
+ *     lp_moderate_* verbs cycle 18 declared.
+ *   - No ChatSessionRequest / group-call moderation
+ *     symbol (the viewer has no moderator path for
+ *     group/ad-hoc calls; ChatSessionRequest is app work
+ *     above this layer).
+ *   - No voice UI symbol (no Voice tab / PTT button in
+ *     this chunk — the Qt 6 consumption is specified in
+ *     docs/VOICE-SIGNALING-PARAMETERS.md, not built).
+ *
+ * STATUS (Dec 2, 2026): same as every surface before it —
+ * the base does NOT yet export these symbols. These
+ * declarations are the TARGET CONTRACT the base-side export
+ * must satisfy.
+ */
+
+/* The only voice server type the core will ever initialise
+ * (VoiceTypes.kt WEBRTC_VOICE_SERVER_TYPE). */
+#define LP_VOICE_SERVER_TYPE_WEBRTC "webrtc"
+
+/* The voice capability names (Caps.WANTED). The moderation
+ * cap name is LP_VOICE_MODERATION_CAP_NAME above (cycle 18).
+ * SimulatorFeatures is NOT a cap: the gate POSTs the list
+ * ["SimulatorFeatures"] to the region seed URL directly. */
+#define LP_VOICE_CAP_PROVISION "ProvisionVoiceAccountRequest"
+#define LP_VOICE_CAP_PARCEL_INFO "ParcelVoiceInfoRequest"
+#define LP_VOICE_CAP_SIGNALING "VoiceSignalingRequest"
+#define LP_VOICE_SEED_FEATURES_NAME "SimulatorFeatures"
+
+/* The ordered data channel label (VoiceSession.kt: the
+ * channel MUST be created before createOffer()). */
+#define LP_VOICE_SLDATA_CHANNEL_LABEL "SLData"
+
+/* Canonical Opus fmtp for SL voice (SdpMunger.SL_OPUS_FMTP,
+ * llvoicewebrtc.cpp). */
+#define LP_SL_OPUS_FMTP \
+    "minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;" \
+    "maxplaybackrate=48000;sprop-maxplaybackrate=48000;" \
+    "sprop-maxcapturerate=48000"
+
+/* SLData wire constants (SlData.kt). MAX_AUDIO_DIST is the
+ * voice falloff distance in metres; the spatial ticker runs
+ * every 100 ms; the level curve is the viewer's meter
+ * mapping (0.18 + power * 0.005, clamped to [0,1]);
+ * speaking at level >= 0.3 or VAD; per-peer gains are
+ * integers with the viewer's quirk: volume * 200 when a
+ * participant first joins, volume * 220 from a slider
+ * change — preserved deliberately. */
+#define LP_SLDATA_MAX_AUDIO_DIST 50.0f
+#define LP_SLDATA_POSITION_UPDATE_INTERVAL_MS 100L
+#define LP_SLDATA_LEVEL_SCALE 0.005f
+#define LP_SLDATA_LEVEL_START_POINT 0.18f
+#define LP_SLDATA_SPEAKING_AUDIO_LEVEL 0.3f
+#define LP_SLDATA_JOIN_GAIN_SCALE 200
+#define LP_SLDATA_SET_GAIN_SCALE 220
+
+/* ICE trickle batching window (VoiceSession.kt companion):
+ * candidates trickle in small batches every 150 ms. */
+#define LP_VOICE_TRICKLE_FLUSH_INTERVAL_MS 150L
+
+/* VoiceChannelSession lifecycle (VoiceTypes.kt
+ * VoiceSessionState), in declaration order. */
+typedef enum LpVoiceSessionState {
+    LP_VOICE_SESSION_IDLE = 0,
+    LP_VOICE_SESSION_CONNECTING = 1,
+    LP_VOICE_SESSION_CONNECTED = 2,
+    LP_VOICE_SESSION_CLOSING = 3,
+    LP_VOICE_SESSION_CLOSED = 4,
+    LP_VOICE_SESSION_FAILED = 5
+} LpVoiceSessionState;
+
+/* Inbound SLData event kinds (SlData.Inbound), in the
+ * parse order the core emits them: join, then leave, then
+ * level for one peer entry; "m" / "ug" map entries in key
+ * order. */
+typedef enum LpSlDataInboundKind {
+    LP_SLDATA_PEER_JOINED = 0,
+    LP_SLDATA_PEER_LEFT = 1,
+    LP_SLDATA_PEER_LEVEL = 2,
+    LP_SLDATA_MODERATOR_MUTE = 3,
+    LP_SLDATA_MODERATOR_GAIN = 4
+} LpSlDataInboundKind;
+
+/* LpParcelVoiceInfo — mirrors core/voice/VoiceTypes.kt
+ * ParcelVoiceInfo: the result of ParcelVoiceInfoRequest.
+ * channel_uri empty means parcel voice is disabled —
+ * spatial local voice must not join. voice_server_type is
+ * the parcel's own report of its voice server type and may
+ * be empty (the parcel check then does not veto on type). */
+typedef struct LpParcelVoiceInfo {
+    int32_t parcel_local_id;
+    char region_name[256];
+    char channel_uri[512];
+    char channel_credentials[512];
+    char voice_server_type[64];
+} LpParcelVoiceInfo;
+
+/* LpIceServerConfig — mirrors VoiceTypes.kt IceServerConfig:
+ * one ICE server as parsed from a provision answer's
+ * ice_servers. At most 4 URLs per server on this ABI
+ * (the provision test's servers carry 1-2); url_count is
+ * the filled count. has_username / has_credential are 0
+ * when the answer omitted them. */
+typedef struct LpIceServerConfig {
+    char urls[4][256];
+    int32_t url_count;
+    char username[128];
+    int32_t has_username;
+    char credential[128];
+    int32_t has_credential;
+} LpIceServerConfig;
+
+/* LpVoiceCandidate — mirrors VoiceTypes.kt VoiceCandidate:
+ * one local ICE candidate, in VoiceSignalingRequest wire
+ * shape. sdp_mid is "" when the candidate has none. */
+typedef struct LpVoiceCandidate {
+    char candidate[512];
+    char sdp_mid[64];
+    int32_t sdp_mline_index;
+} LpVoiceCandidate;
+
+/* LpProvisionAnswer — mirrors VoiceTypes.kt
+ * ProvisionAnswer: the result of a successful provision
+ * POST. answer_sdp is the server's answer SDP, verbatim.
+ * ice_servers arrive with the answer, so they configure
+ * RECONNECTS, not the peer connection that made the offer.
+ * At most 8 servers on this ABI; ice_server_count is the
+ * filled count. SDP longer than the buffer is a contract
+ * violation the real .so reports as LP_INVALID_ARGUMENT —
+ * the stub never sees one (LP_NOT_LINKED first). */
+typedef struct LpProvisionAnswer {
+    char viewer_session[128];
+    char answer_sdp[16384];
+    LpIceServerConfig ice_servers[8];
+    int32_t ice_server_count;
+} LpProvisionAnswer;
+
+/* LpSlDataInboundEvent — one parsed inbound SLData event
+ * (SlData.Inbound). Only the fields of the event's kind
+ * are filled: PEER_JOINED reads agent_id + primary;
+ * PEER_LEFT reads agent_id; PEER_LEVEL reads agent_id +
+ * level + speaking; MODERATOR_MUTE reads agent_id +
+ * muted; MODERATOR_GAIN reads agent_id + gain. agent_id
+ * is the canonical UUID string; a non-canonical key is
+ * skipped by the parser like any malformed entry — the
+ * only behavioural delta from a lenient parser, and real
+ * mixer keys are canonical. */
+typedef struct LpSlDataInboundEvent {
+    int32_t kind;
+    char agent_id[37];
+    int32_t primary;
+    float level;
+    int32_t speaking;
+    int32_t muted;
+    int32_t gain;
+} LpSlDataInboundEvent;
+
+/*
+ * lp_voice_fetch_features — fetch the region's
+ * SimulatorFeatures from its seed capability
+ * (VoiceSignaling.simulatorFeatures). POSTs the LLSD list
+ * ["SimulatorFeatures"] to seed_url; the reply's features
+ * map is nested under "SimulatorFeatures" on most grids
+ * and flat at the top level on some. Writes the
+ * VoiceServerType string ("" when the map has none) and
+ * returns LP_OK. Returns LP_NOT_LINKED when the region
+ * does not answer (the gate then stays Unknown),
+ * LP_INVALID_ARGUMENT for a NULL/empty seed_url or a
+ * NULL/zero-length out. The gate itself is cycle 6's
+ * lp_voice_availability_from_features — this call only
+ * fetches; it never decides.
+ */
+LpStatus lp_voice_fetch_features(const char* seed_url,
+                                 char* voice_server_type,
+                                 size_t out_len);
+
+/*
+ * lp_voice_parcel_voice_info — POST an empty LLSD map to
+ * ParcelVoiceInfoRequest and parse the reply
+ * (VoiceSignaling.parcelVoiceInfo). Returns LP_OK and
+ * fills `out`; LP_NOT_LINKED on any failure (HTTP error,
+ * unparseable reply — the parcel info is then unknown
+ * and the join's parcel check is skipped, exactly as
+ * the core does when the cap is absent). The shell
+ * passes the cap URL from the session's caps map.
+ */
+LpStatus lp_voice_parcel_voice_info(const char* cap_url,
+                                    LpParcelVoiceInfo* out);
+
+/*
+ * lp_voice_provision — POST a provision request to
+ * ProvisionVoiceAccountRequest and parse the answer
+ * (VoiceSignaling.provision). channel_type is "local"
+ * or "multiagent"; parcel_local_id is -1 when the
+ * local join has no parcel id (the parcel check may
+ * still supply one); channel/credentials are the
+ * multiagent channel + credentials (NULL/"" for a
+ * local join); offer_sdp is the munged offer. The POST
+ * adds voice_server_type "webrtc" + jsep {type:"offer",
+ * sdp}. Returns LP_OK and fills `out` (viewer_session,
+ * answer SDP, ice_servers); LP_NOT_LINKED on any
+ * failure (HTTP error, unparseable reply, missing jsep
+ * or viewer_session); LP_INVALID_ARGUMENT for a NULL
+ * cap_url / channel_type / offer_sdp, an unknown
+ * channel_type, or an offer/answer SDP that does not
+ * fit the buffers.
+ */
+LpStatus lp_voice_provision(const char* cap_url,
+                            const char* channel_type,
+                            int32_t parcel_local_id,
+                            const char* channel,
+                            const char* credentials,
+                            const char* offer_sdp,
+                            LpProvisionAnswer* out);
+
+/*
+ * lp_voice_trickle — POST one trickle batch to
+ * VoiceSignalingRequest (VoiceSignaling.trickle, batch
+ * form). candidates is the batch (NULL with count 0
+ * sends nothing and returns LP_INVALID_ARGUMENT —
+ * neither form requested is not a legal send). The
+ * body carries viewer_session + voice_server_type
+ * "webrtc" + the candidates array; the "candidate"
+ * completed key NEVER appears in this form. Returns
+ * LP_OK when the POST succeeded (2xx),
+ * LP_NOT_LINKED when it did not (the session stays up;
+ * the core reports VoiceEvent.TrickleFailed and the
+ * viewer retries the whole session from its own policy
+ * layer), LP_INVALID_ARGUMENT for a NULL cap_url /
+ * viewer_session or a NULL/empty candidate list.
+ */
+LpStatus lp_voice_trickle(const char* cap_url,
+                          const char* viewer_session,
+                          const LpVoiceCandidate* candidates,
+                          int32_t candidate_count);
+
+/*
+ * lp_voice_trickle_complete — POST the trickle
+ * completion sentinel (VoiceSignaling.trickle, sentinel
+ * form): the body carries viewer_session +
+ * voice_server_type "webrtc" + "candidate":
+ * {"completed":true}; the "candidates" key NEVER
+ * appears in this form. Returns LP_OK when the POST
+ * succeeded (2xx), LP_NOT_LINKED when it did not,
+ * LP_INVALID_ARGUMENT for a NULL cap_url /
+ * viewer_session. The session sends this once, when
+ * ICE gathering completes and the batch queue is
+ * drained.
+ */
+LpStatus lp_voice_trickle_complete(const char* cap_url,
+                                   const char* viewer_session);
+
+/*
+ * lp_voice_logout — POST the session logout
+ * (VoiceSignaling.logout): {logout:true, viewer_session,
+ * voice_server_type:"webrtc"} to the provision cap URL.
+ * HTTP 404 is benign (the server already reaped the
+ * session) and counts as success. Returns LP_OK when
+ * the logout succeeded or 404'd, LP_NOT_LINKED
+ * otherwise, LP_INVALID_ARGUMENT for a NULL cap_url /
+ * viewer_session.
+ */
+LpStatus lp_voice_logout(const char* cap_url,
+                         const char* viewer_session);
+
+/*
+ * lp_voice_state — the active session's state
+ * (VoiceController.state; IDLE when there is none).
+ * Returns LP_OK on success, LP_NOT_LINKED when there
+ * is no session to read (the shell treats that as
+ * IDLE only when it also knows no join was attempted).
+ */
+LpStatus lp_voice_state(LpVoiceSessionState* out);
+
+/*
+ * lp_voice_failure — why the last session reached
+ * FAILED (VoiceController.failure), when it did.
+ * Returns LP_OK and writes the message ("" when no
+ * failure is recorded), LP_NOT_LINKED when there is
+ * no session, LP_INVALID_ARGUMENT for a NULL /
+ * zero-length out.
+ */
+LpStatus lp_voice_failure(char* out, size_t out_len);
+
+/*
+ * lp_voice_join_local — join spatial (region/parcel)
+ * voice (VoiceController.joinLocal). parcel_local_id
+ * is -1 for "region-wide" (the parcel is still asked
+ * first; it can veto and may supply the id). primary
+ * marks this the rendered channel. The mandatory
+ * order runs inside the core (parcel check -> peer
+ * connection -> SLData -> munged offer -> provision
+ * -> answer -> trickle). Returns LP_OK when the
+ * session reaches CONNECTED, LP_NOT_LINKED when no
+ * voice engine is installed ("No voice engine
+ * installed" — the U-32 honest limit) or the region
+ * granted no provision cap, LP_INVALID_ARGUMENT for
+ * a parcel_local_id below -1. A parcel veto (non-
+ * WebRTC voice_server_type or empty channel_uri) is
+ * reported through lp_voice_failure, not as a
+ * distinct status — the core throws VoiceException
+ * there and the session reaches FAILED.
+ */
+LpStatus lp_voice_join_local(int32_t parcel_local_id,
+                             int32_t primary);
+
+/*
+ * lp_voice_join_multiagent — join a group / conference /
+ * P2P call whose channel + credentials came from
+ * ChatSessionRequest (VoiceController.joinMultiagent).
+ * The parcel check does not run for multiagent joins.
+ * Returns LP_OK / LP_NOT_LINKED / LP_INVALID_ARGUMENT
+ * on the same terms as lp_voice_join_local (NULL/empty
+ * channel or credentials are LP_INVALID_ARGUMENT).
+ */
+LpStatus lp_voice_join_multiagent(const char* channel,
+                                  const char* credentials);
+
+/*
+ * lp_voice_leave — leave the active channel, if any
+ * (VoiceController.leave / VoiceChannelSession.leave).
+ * Idempotent: sends the SLData leave frame + the logout
+ * POST (404 benign), frees the peer, resets the state
+ * to IDLE and clears the participants. Returns LP_OK
+ * when a session was left, LP_NOT_LINKED when there
+ * was no session to leave.
+ */
+LpStatus lp_voice_leave(void);
+
+/*
+ * lp_voice_set_primary — region-crossing primary swap
+ * (VoiceChannelSession.setPrimary): a frame, not a
+ * renegotiation. No-op when the value is unchanged.
+ * Returns LP_OK, LP_NOT_LINKED when there is no
+ * session.
+ */
+LpStatus lp_voice_set_primary(int32_t primary);
+
+/*
+ * lp_voice_set_microphone_muted — mute/unmute the local
+ * microphone (VoiceController.setMicrophoneMuted). The
+ * controller stores the flag even with no session; the
+ * engine cut applies when a session exists. Returns
+ * LP_OK, LP_NOT_LINKED when there is no session to
+ * forward to (the flag itself is shell state — the
+ * shell keeps its own copy for the UI). The moderator-
+ * mute unmute half NEVER re-enables the microphone
+ * through this call: the user presses push-to-talk
+ * again, exactly as the viewer behaves.
+ */
+LpStatus lp_voice_set_microphone_muted(int32_t muted);
+
+/*
+ * lp_voice_set_peer_muted — personal (local-only) mute
+ * of one participant (VoiceChannelSession.setPeerMuted):
+ * sends the SLData "m" frame. This is the LOCAL user's
+ * personal mute — NOT a moderator action (the cap POST
+ * is lp_moderate_*). Returns LP_OK, LP_NOT_LINKED
+ * when there is no session, LP_INVALID_ARGUMENT for a
+ * NULL/empty agent_id.
+ */
+LpStatus lp_voice_set_peer_muted(const char* agent_id,
+                                 int32_t muted);
+
+/*
+ * lp_voice_set_peer_volume — per-peer gain
+ * (VoiceChannelSession.setPeerVolume): sends the SLData
+ * "ug" frame. initial_join selects the viewer's x200
+ * join scale vs the x220 slider scale — the shell
+ * passes 1 when the participant first joins, 0 for a
+ * slider change. Returns LP_OK, LP_NOT_LINKED when
+ * there is no session, LP_INVALID_ARGUMENT for a NULL/
+ * empty agent_id or a non-finite volume.
+ */
+LpStatus lp_voice_set_peer_volume(const char* agent_id,
+                                  float volume,
+                                  int32_t initial_join);
+
+/*
+ * lp_voice_update_spatial — offer the latest spatial
+ * state (VoiceController.updateSpatial): speaker
+ * position/heading + listener position/heading, in
+ * global centimetres (integers) and unit quaternions
+ * scaled by 100 (integers) — use lp_sldata_global_pos /
+ * lp_sldata_heading to convert. Cheap to call at
+ * render cadence: one slot, latest wins; the 100 ms
+ * ticker does the sending and drops intermediate
+ * values by design (the viewer does the same).
+ * Returns LP_OK, LP_NOT_LINKED when there is no
+ * session.
+ */
+LpStatus lp_voice_update_spatial(const int32_t sp[3],
+                                 const int32_t sh[4],
+                                 const int32_t lp[3],
+                                 const int32_t lh[4]);
+
+/*
+ * lp_voice_refresh_parcel_voice — ask the current parcel
+ * about its voice channel without joining
+ * (VoiceController.refreshParcelVoice). Returns LP_OK
+ * and fills `out`; LP_NOT_LINKED when the region never
+ * granted ParcelVoiceInfoRequest or it does not answer.
+ * The shell calls this to fill the Voice tab's parcel
+ * row before any join.
+ */
+LpStatus lp_voice_refresh_parcel_voice(LpParcelVoiceInfo* out);
+
+/*
+ * lp_voice_parcel_voice — the current parcel's voice
+ * info, once asked (VoiceController.parcelVoice). The
+ * last info a join or a refresh negotiated from.
+ * Returns LP_OK on success, LP_NOT_LINKED when no
+ * parcel voice info was ever fetched.
+ */
+LpStatus lp_voice_parcel_voice(LpParcelVoiceInfo* out);
+
+/*
+ * lp_voice_is_spatial_channel — whether the active
+ * channel is the spatial (proximal) one
+ * (VoiceController.isSpatialChannel; set at join —
+ * moderation is spatial-only by construction).
+ * Returns LP_OK on success, LP_NOT_LINKED when there
+ * is no session.
+ */
+LpStatus lp_voice_is_spatial_channel(int32_t* out);
+
+/*
+ * lp_voice_engine_installed — whether a platform WebRTC
+ * engine is installed on ViewerSession.voice
+ * (VoiceController.engine != null). Returns LP_OK and
+ * writes 1 when an engine is installed, 0 when none
+ * is — the stub always writes 0 (no engine exists
+ * here; U-32 is a later chunk). The shell shows "Voice
+ * is not available in this build" from the 0, and
+ * never offers a join button from it.
+ */
+LpStatus lp_voice_engine_installed(int32_t* out);
+
+/*
+ * lp_voice_on_region_entered — region lifecycle
+ * (VoiceController.onRegionEntered): entering a region
+ * first LEAVES the previous region's session, resets
+ * the gate to Unknown and clears the parcel voice,
+ * then fetches SimulatorFeatures from the seed URL.
+ * The shell calls this on every region entry with the
+ * region's seed cap URL ("" when the session has no
+ * seed — the fetch is then skipped). Returns LP_OK,
+ * LP_NOT_LINKED when there is no session to drive,
+ * LP_INVALID_ARGUMENT for a NULL seed_url.
+ */
+LpStatus lp_voice_on_region_entered(const char* seed_url);
+
+/*
+ * lp_voice_on_disconnected — the session is going away
+ * entirely (VoiceController.onDisconnected, called from
+ * ViewerSession.teardown()): fire-and-forget leave,
+ * gate reset to Unknown, parcel voice cleared.
+ * Returns LP_OK, LP_NOT_LINKED when there is no
+ * session to tear down.
+ */
+LpStatus lp_voice_on_disconnected(void);
+
+/*
+ * lp_voice_set_local_agent_id — the local user's id
+ * (VoiceController.localAgentId, set by ViewerSession
+ * at connect()): the session needs it to recognise a
+ * moderator-mute aimed at us (self-mute event + mic
+ * cut). NULL/empty clears it (self-mute handling then
+ * stays disabled; "m" frames only fold into the
+ * participants map). Returns LP_OK, LP_NOT_LINKED
+ * when there is no session to set it on.
+ */
+LpStatus lp_voice_set_local_agent_id(const char* agent_id);
+
+/*
+ * lp_voice_set_grid_key — the grid's x-grid-info name
+ * ("agni", "aditi", ...) for STUN defaults
+ * (VoiceController.gridKey). The app sets it from its
+ * login grid key — LoginResult carries no grid, so the
+ * shell sets it from prefs. Returns LP_OK,
+ * LP_NOT_LINKED when there is no session to set it on,
+ * LP_INVALID_ARGUMENT for a NULL grid_key.
+ */
+LpStatus lp_voice_set_grid_key(const char* grid_key);
+
+/*
+ * lp_voice_parcel_join_allowed — the parcel veto, pure
+ * (VoiceChannelSession.join, local branch): 1 when the
+ * parcel may be joined, 0 when it vetoes, -1 for a NULL
+ * voice_server_type. A parcel vetoes when its
+ * voice_server_type is non-empty and not "webrtc", or
+ * when its channel_uri is empty (channel_uri_present
+ * == 0). An empty/absent type does NOT veto — the
+ * Pailistia case (parcel offers a channel, region
+ * advertises no type) is allowed. The stub computes
+ * it for real.
+ */
+int32_t lp_voice_parcel_join_allowed(const char* voice_server_type,
+                                     int32_t channel_uri_present);
+
+/*
+ * lp_voice_munge_sdp — Opus 48 kHz stereo SDP munging
+ * (SdpMunger.mungeSecondLifeOpusSdp), pure: the stub
+ * computes it. Rewrites the offer's Opus rtpmap line to
+ * opus/48000/2 and its fmtp line to LP_SL_OPUS_FMTP,
+ * appending the fmtp line when the offer omits it;
+ * non-audio m-lines (the SLData SCTP line) survive
+ * untouched. Runs once per session establishment on
+ * the signaling path — never on an audio path. Returns
+ * LP_OK, LP_INVALID_ARGUMENT for a NULL sdp/out, a
+ * zero-length out, or an SDP that does not fit `out`.
+ */
+LpStatus lp_voice_munge_sdp(const char* sdp, char* out,
+                            size_t out_len);
+
+/*
+ * lp_sldata_join_frame — the SLData join frame
+ * (SlData.joinFrame), pure: "{\"j\":{\"p\":true}}" for a
+ * primary channel, "{\"j\":{\"p\":false}}" otherwise.
+ * Returns LP_OK, LP_INVALID_ARGUMENT for a NULL /
+ * zero-length out or a buffer too small.
+ */
+LpStatus lp_sldata_join_frame(int32_t primary, char* out,
+                              size_t out_len);
+
+/*
+ * lp_sldata_leave_frame — the SLData leave frame
+ * (SlData.leaveFrame), pure: "{\"l\":true}". Returns
+ * LP_OK, LP_INVALID_ARGUMENT for a NULL / zero-length
+ * out or a buffer too small.
+ */
+LpStatus lp_sldata_leave_frame(char* out, size_t out_len);
+
+/*
+ * lp_sldata_ping_frame — the SLData ping frame
+ * (SlData.pingFrame), pure: "{\"ping\":true}". Returns
+ * LP_OK, LP_INVALID_ARGUMENT for a NULL / zero-length
+ * out or a buffer too small.
+ */
+LpStatus lp_sldata_ping_frame(char* out, size_t out_len);
+
+/*
+ * lp_sldata_spatial_frame — the spatial frame
+ * (SlData.spatialFrame), pure: speaker pos/heading +
+ * listener pos/heading, global centimetres + scaled
+ * quaternions. Exact shape:
+ * {"sp":{"x":..,"y":..,"z":..},"sh":{"x":..,"y":..,
+ * "z":..,"w":..},"lp":{...},"lh":{...}}.
+ * Returns LP_OK, LP_INVALID_ARGUMENT for a NULL
+ * array/out, a zero-length out, or a buffer too small.
+ */
+LpStatus lp_sldata_spatial_frame(const int32_t sp[3],
+                                 const int32_t sh[4],
+                                 const int32_t lp[3],
+                                 const int32_t lh[4],
+                                 char* out, size_t out_len);
+
+/*
+ * lp_sldata_mute_frame — the per-peer mute frame
+ * (SlData.muteFrame), pure: {"m":{"<uuid>":true/false}}.
+ * This is the LOCAL user's personal mute — the wire
+ * half of lp_voice_set_peer_muted. Returns LP_OK,
+ * LP_INVALID_ARGUMENT for a NULL/empty agent_id, a
+ * NULL / zero-length out, or a buffer too small.
+ */
+LpStatus lp_sldata_mute_frame(const char* agent_id,
+                              int32_t muted, char* out,
+                              size_t out_len);
+
+/*
+ * lp_sldata_gain_frame — the per-peer gain frame
+ * (SlData.gainFrame), pure: {"ug":{"<uuid>":<int>}}.
+ * initial_join selects the viewer's x200 join scale
+ * vs the x220 slider scale (0.5 -> 100 on join,
+ * 110 from the slider — the viewer's quirk,
+ * preserved deliberately). Returns LP_OK,
+ * LP_INVALID_ARGUMENT for a NULL/empty agent_id, a
+ * NULL / zero-length out, a non-finite volume, or a
+ * buffer too small.
+ */
+LpStatus lp_sldata_gain_frame(const char* agent_id,
+                              float volume, int32_t initial_join,
+                              char* out, size_t out_len);
+
+/*
+ * lp_sldata_global_pos — region-local metres to global
+ * centimetres (SlData.GlobalPos.fromLocal), pure.
+ * Computed in double: region origins reach ~256 000 m,
+ * where float's 24-bit mantissa can no longer resolve
+ * a centimetre. Returns LP_OK, LP_INVALID_ARGUMENT
+ * for a NULL out_xyz or a non-finite origin/local.
+ */
+LpStatus lp_sldata_global_pos(double region_origin_x_m,
+                              double region_origin_y_m,
+                              float local_x, float local_y,
+                              float local_z, int32_t out_xyz[3]);
+
+/*
+ * lp_sldata_heading — a unit quaternion scaled by 100
+ * (SlData.Heading.fromQuaternion), pure: (q * 100)
+ * rounded to integers. Returns LP_OK,
+ * LP_INVALID_ARGUMENT for a NULL q/out_xyzw or a
+ * non-finite component.
+ */
+LpStatus lp_sldata_heading(const float q[4],
+                           int32_t out_xyzw[4]);
+
+/*
+ * lp_sldata_compute_level — mixer power to UI level in
+ * [0,1], the viewer's curve (SlData.computeLevel),
+ * pure: 0 when !vad and power <= 0, else
+ * (0.18 + power * 0.005) clamped to [0,1]. The stub
+ * computes it. Returns the level; NaN power reads as
+ * 0 (the curve never produces a NaN on the wire).
+ */
+float lp_sldata_compute_level(float power_raw, int32_t vad);
+
+/*
+ * lp_sldata_is_speaking — the speaking flag for a level
+ * (SlData.isSpeaking), pure: vad, or level >= 0.3.
+ * Returns 1/0.
+ */
+int32_t lp_sldata_is_speaking(float level, int32_t vad);
+
+/*
+ * lp_sldata_parse_inbound — parse one inbound SLData
+ * message into events (SlData.parseInbound), pure: the
+ * stub computes it. Unknown keys and malformed entries
+ * are skipped, never thrown — the channel must survive
+ * a server frame this client predates. A non-canonical
+ * agent-id key is skipped like any malformed entry.
+ * Events are emitted in parse order: for one peer entry,
+ * join, then leave, then level; "m" / "ug" map entries
+ * in key order. Returns LP_OK and writes the event
+ * count (0 for garbage / non-JSON input — never an
+ * error); LP_INVALID_ARGUMENT for a NULL text/out, a
+ * NULL out_count, or a capacity too small for the
+ * events parsed.
+ */
+LpStatus lp_sldata_parse_inbound(const char* text,
+                                 LpSlDataInboundEvent* out,
+                                 size_t capacity,
+                                 size_t* out_count);
+
+/*
+ * lp_voice_default_stun_count — how many grid-default
+ * STUN servers IceServerConfig.defaultStunServers
+ * returns for a grid key, pure: agni 3, every other
+ * non-blank grid 2, NULL/blank 0 (the platform
+ * engine's own defaults, if any, then apply). The
+ * stub computes it.
+ */
+int32_t lp_voice_default_stun_count(const char* grid_key);
+
+/*
+ * lp_voice_default_stun_server — the i-th grid-default
+ * STUN URL (IceServerConfig.defaultStunServers), pure:
+ * "stun:stun<N>.<grid>.secondlife.io:3478", N = index
+ * + 1, grid lowercased and trimmed. Returns LP_OK,
+ * LP_INVALID_ARGUMENT for a NULL/blank grid_key, an
+ * index outside [0, count), or a NULL / zero-length /
+ * too-small out. The stub computes it.
+ */
+LpStatus lp_voice_default_stun_server(const char* grid_key,
+                                      int32_t index, char* out,
+                                      size_t out_len);
+
 
 #ifdef __cplusplus
 }
