@@ -263,6 +263,59 @@ int lp_env_scene_light_strength(float* out) {
     return 1; /* base_not_linked */
 }
 
+/* ---- SH ambient / cloud shadow on objects (E-6) — stub. ----------- */
+/* The raise helper is computed for real (it is pure); every session
+ * call fails honestly (rc 1). The fills are the only safe ones: black
+ * scene + sun ambient (no light), the viewer's FIXED moonAmbient
+ * (0.00825, 0.00825, 0.015 — a constant, echoed like the E-1 3.0f
+ * default), cloudShadow 0, sun_up 0 — a caller that ignores the
+ * return code still lights nothing, but callers must check rc;
+ * these are NOT live values. The raise NEVER reaches the scene
+ * ambient fill: that was the s225 error, and the stub must not
+ * repeat it. */
+
+float lp_env_sun_ambient_raise(float ambient, float cloud_shadow) {
+    return ambient + (1.0f - ambient) * cloud_shadow * 0.5f;
+}
+
+int lp_env_ambient_state(LpEnvAmbientState* out) {
+    if (out != nullptr) {
+        out->scene_ambient[0] = 0.0f;
+        out->scene_ambient[1] = 0.0f;
+        out->scene_ambient[2] = 0.0f;
+        out->sun_ambient[0] = 0.0f;
+        out->sun_ambient[1] = 0.0f;
+        out->sun_ambient[2] = 0.0f;
+        out->moon_ambient[0] = 0.00825f; /* fixed mMoonAmbient */
+        out->moon_ambient[1] = 0.00825f;
+        out->moon_ambient[2] = 0.015f;
+        out->cloud_shadow = 0.0f;
+        out->sun_up = 0;
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_env_scene_ambient(float rgb[3]) {
+    if (rgb != nullptr) {
+        rgb[0] = rgb[1] = rgb[2] = 0.0f; /* black — no live ambient */
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_env_water_ambient(float rgb[3]) {
+    if (rgb != nullptr) {
+        rgb[0] = rgb[1] = rgb[2] = 0.0f; /* black — no live ambient */
+    }
+    return 1; /* base_not_linked */
+}
+
+int lp_env_sun_ambient(float rgb[3]) {
+    if (rgb != nullptr) {
+        rgb[0] = rgb[1] = rgb[2] = 0.0f; /* black — no live ambient */
+    }
+    return 1; /* base_not_linked */
+}
+
 /* ---- Lua scripting / automation (U-59) — stub. ------------------ */
 /* Every call fails honestly. The settings fill is the core's own
  * viewer defaults (MacroSettings.DEFAULT: automation.macro, /lua,

@@ -383,12 +383,18 @@ int64_t lp_animesh_complexity_for(const char* object_id);
  *     atmosLighting haze into the deferred path. The forward-path
  *     question (trunk's hand-rolled unlit model vs atmosLighting)
  *     is an open design question, not a symbol.
- *   - No SH-ambient call. E-6 is half-wired by design decision
- *     pending: sunAmbient carries the cloudShadow raise into water
- *     ambient + IBL intensity, but NOT into the SH irradiance
- *     colours (DynamicSH.evalSample takes no ambient input).
- *     Closing E-6 needs a design decision on SH ambient, not a
- *     symbol — do not invent one here.
+ *   - No SH-ambient call HERE — E-6 is CLOSED (session 259/260,
+ *     design §6; see the "SH ambient / cloud shadow on objects
+ *     (E-6)" section below): the viewer has NO SH irradiance
+ *     builder, so there is no SH-ambient symbol to declare. The
+ *     split is: EnvSample.ambientColor is the RAW sky ambient
+ *     (scene ambient, feeds Lighting.ambient → IBL intensity),
+ *     SkyState.sunAmbient keeps the C++ raise as the WATER-ambient
+ *     input only, and the SH irradiance colours carry no ambient
+ *     term. The analytic amblit term for lit materials is the
+ *     E-6 remainder, DECIDED in session 260 (design §6) — its
+ *     Linux uniform contract is the material-wiring follow-up,
+ *     not a symbol in this section.
  *   - No setupHWLights fixed-function symbol: the trunk follows
  *     the SHADER-level rule (direction (0,0,-1), black) for its
  *     lightDirection/lightDiffuse, not the fixed-function
@@ -470,6 +476,266 @@ int lp_env_water_light_color(float rgb[3]);
  * directional light and never to deferred punctual lights.
  */
 int lp_env_scene_light_strength(float* out);
+
+/* ---- SH ambient / cloud shadow on objects (E-6, design §6) -------- */
+/*
+ * Contract for the base's E-6 SH-ambient surface, landed in
+ * Kaleaon/Linkpoint-Android main 7e3addba (session 259, local
+ * 6db0651, tree ab5654f6; capture note
+ * sh-ambient-e6-s259.md). Source of truth (read-only, do not
+ * modify the Android trunk):
+ *   core/.../env/Environment.kt — SkyState.sunAmbient /
+ *     moonAmbient (Env.skyState :498/:501), EnvSample.ambientColor
+ *     (RegionEnvironment.kt:42), Env.normalizeSky (sky.ambient,
+ *     cloudShadow)
+ *   core/.../env/Amblit.kt — the session-260 remainder decision
+ *     (pure core; material wiring is the next chunk, NOT here)
+ *   design §6 E-6 — CLOSED (session 259 spec-capture
+ *     browser-task:e48cc3e0, pinned cf58687; water cites
+ *     CORRECTED session 260, browser-task:b4e4cbd9).
+ *
+ * The s225 "SH ambient design decision" framing was WRONG — the
+ * capture proved it, so there was no decision to make, only a
+ * correction to apply:
+ *
+ *   - The viewer has NO spherical-harmonics irradiance builder
+ *     at all. Irradiance is a cubemap:
+ *     LLReflectionMapManager::updateProbeFace renders the default
+ *     probe with sky/water/terrain/clouds only
+ *     (llreflectionmapmanager.cpp:783), then gIrradianceGenProgram
+ *     (class2/interface/irradianceGenF.glsl:185-214, 32-sample
+ *     cosine-weighted hemisphere filter) writes the 16px
+ *     mIrradianceMaps (:991-992). There is no SH-ambient symbol
+ *     to declare, and none is declared here.
+ *   - The C++ mSunAmbient raise EXISTS but is a dead end:
+ *     LLSettingsSky::calculateLightSettings,
+ *     llsettingssky.cpp:1733-1738:
+ *       mSunAmbient = ambient + (1-ambient)*cloudShadow*0.5
+ *     but getSunAmbient/getMoonAmbient have NO caller outside
+ *     LLSettingsSky at cf58687 (code-search result; no C++ caller,
+ *     no shader uniform receives them). Do NOT port it as a
+ *     scene-ambient raise.
+ *   - The operative raise is SHADER-side:
+ *     calcAtmosphericVars / calcAtmosphericVarsLinear
+ *     (class1/windlight/atmosphericsFuncs.glsl:110-125) recompute
+ *     tmpAmbient = amb_color + (1-amb_color)*cloud_shadow*0.5,
+ *     giving amblit = pow(tmpAmbient, 0.9)*0.57, which
+ *     softenLightF.glsl:163,174 feeds as the PBR irradiance seed.
+ *     The bound ambient_color uniform is the RAW ambient
+ *     (getTotalAmbient() = raw ambient, llsettingssky.cpp:1758;
+ *     llsettingsvo.cpp:725-747 applyToUniforms, :793 applySpecial)
+ *     — the raise is re-applied in-shader, never bound.
+ *   - The probe scale is unraised: refParams.x comes from the
+ *     separate reflection_probe_ambiance setting
+ *     (llsettingssky.cpp:1822-1830;
+ *     llreflectionmapmanager.cpp:1094, 1131-1134, 1208-1212), NOT
+ *     from ambient or mSunAmbient — no cloudShadow input. Second,
+ *     weaker route: skyF/cloudsF bake the same raise into the
+ *     sky/cloud colours (class1/deferred/skyF.glsl:188-196
+ *     below-cloud only; cloudsF.glsl:153-154, 178-183) rendered
+ *     into the probe cubemap — and during the irradiance pass the
+ *     AMBIENT uniform is forced to 0 (llsettingsvo.cpp:825-827),
+ *     so the baked-in raise there is only the
+ *     (1-0)*cloud_shadow*0.5 residual.
+ *   - Water (CORRECTED session 260 — the s259 waterF.glsl:387/:526
+ *     cites are WRONG: waterF.glsl is 347 lines at cf58687):
+ *     NO ambient_color uniform, NO cloud_shadow term — its
+ *     ambient is amblit from calcAtmosphericVarsLinear (:213-217,
+ *     with the wave normal; :293 irradiance = 0; :299
+ *     sampleReflectionProbesWater, :301 sampleReflectionProbes;
+ *     the filled irradiance is never consumed in main — the
+ *     colour uses radiance). The raise reaches water through the
+ *     analytic term, not through mSunAmbient.
+ *
+ * Trunk split (mirror this as the C ABI contract):
+ *   - EnvSample.ambientColor is now the RAW sky ambient by day
+ *     (moonAmbient by night, unchanged) and is what feeds
+ *     Lighting.ambient → DynamicSH.iblIntensity + the reflections
+ *     fingerprint — so the cloud-shadow raise NO LONGER reaches
+ *     the IBL intensity, matching the viewer's unraised probe
+ *     scale. (RegionEnvironment.kt:42: ambientColor =
+ *     if (state.sunUp) sky.ambient else state.moonAmbient.)
+ *   - The water ambient (uSurfaceAmbient, incl. the underwater
+ *     variant) KEEPS the raised SkyState.sunAmbient — the trunk's
+ *     flat analogue of the viewer's raised amblit for water; the
+ *     exact pow/0.57 shaping is NOT reproduced (recorded
+ *     deviation). Changing water to raw would have made it LESS
+ *     viewer-faithful.
+ *   - SkyState.sunAmbient keeps the C++ raise (fixture-pinned,
+ *     env_ref.json) with a narrowed KDoc: it is the water-ambient
+ *     input only. (Environment.kt:498: sunAmbient[i] =
+ *     sky.ambient[i] + (1 - sky.ambient[i]) * sky.cloudShadow *
+ *     0.5, per channel.)
+ *   - The SH irradiance colours carry no ambient term (matching
+ *     irradianceGenF, which has no ambient/cloud term of its own)
+ *     and no SH ambient term is added — the "SH should carry an
+ *     ambient term" decision is CLOSED as a non-question.
+ *
+ * Golden (trunk EnvTest.sceneAmbientIsRawAmbientUnderCloudShadow):
+ * sky ambient (0.25, 0.25, 0.25), cloudShadow 0.5 →
+ * sunAmbient (0.4375, 0.4375, 0.4375) raised,
+ * ambientColor (0.25, 0.25, 0.25) raw.
+ * (0.25 + 0.75 * 0.5 * 0.5 = 0.4375, per channel.)
+ * moonAmbient is the viewer's FIXED mMoonAmbient,
+ * LLColor3(0.66, 0.66, 1.2) * 0.0125 =
+ * (0.00825, 0.00825, 0.015) — no raise, no sky input.
+ *
+ * E-6 REMAINDER — DECIDED (session 260, design §6; pure core
+ * Amblit.kt landed in the trunk, material wiring is the next
+ * chunk): the viewer does NOT feed objects amblit AND probe
+ * additively — it MIXES them. softenLightF.glsl:157
+ * calcAtmosphericVarsLinear; :163 amblit_linear = amblit; :174
+ * irradiance = amblit_linear; :179 sampleReflectionProbes
+ * (reflectionProbeF.glsl:774-779, tapIrradianceMap :569/:571:
+ * col = probe * s; col = mix(amblit, col, min(s, 1.0))) — so
+ * diffuse IBL = (1-s)·amblit + s²·probe, s = refParams[i].x
+ * (irradiance scale; probe scale default 1.0 for legacy /
+ * auto-adjust skies, the asset value for EEP skies that carry
+ * the reflection_probe_ambiance key). amblit is PER-FRAGMENT:
+ * ambientLighting(norm, light_dir)
+ * (atmosphericsFuncs.glsl:137-144: min(|dot|,1)*0.5, squared,
+ * 1-that — a scalar in [0.75, 1.0]) multiplies amblit in
+ * calcAtmosphericVarsLinear :152; non-classic :154-159 decodes
+ * amblit sRGB→linear, takes greyscale luminance
+ * (0.2126, 0.7152, 0.0722), :164 multiplies by
+ * sky_ambient_scale (RenderSkyAmbientScale 1.5). DECISION
+ * (Filament expression): (a) the IndirectLight intensity
+ * carries the s² probe weight, and (b) the amblit term enters
+ * prim_lit.mat (+ masked sibling) as a postLightingColor
+ * additive: amblitFrag · (1-s) · baseColor/π, where amblitFrag =
+ * uAmblitGrey × ambientLightingFactor(material.normal,
+ * uAmblitLightDir), from per-frame uniforms (uAmblitGrey,
+ * uAmblitLightDir, uAmblitProbeScale). At s = 1 the additive
+ * vanishes and the material is pure probe — exactly the viewer
+ * at defaults. NOT emissive (must never trip bloom); NOT
+ * ambientOcclusion. CONSEQUENCE: DynamicSH.iblIntensity
+ * (ambient) — the Lumiya luminance×4 rule — is SUPERSEDED by
+ * the probe-scale rule. The Linux amblit-uniform contract
+ * (uAmblitGrey / uAmblitLightDir / uAmblitProbeScale +
+ * postLightingColor additive) is the material-wiring follow-up,
+ * NOT this cycle: no amblit symbol is declared here.
+ *
+ * Deliberately NOT declared:
+ *   - No amblit symbol in any form — no uAmblitGrey /
+ *     uAmblitLightDir / uAmblitProbeScale uniform symbol, no
+ *     probeMixWeights / mixAmblitProbe / ambientLightingFactor
+ *     symbol, no tmpAmbient / amblitRaw symbol. The pure core
+ *     exists in the trunk (Amblit.kt); the shell-side contract
+ *     arrives with the material wiring.
+ *   - No SH-ambient symbol — the viewer has no SH irradiance
+ *     builder; the SH colours carry no ambient term.
+ *   - No reflection_probe_ambiance / probe-scale symbol — the
+ *     probe scale is a Sky asset value read by the base; the
+ *     shell's IndirectLight intensity rule (s²) is the wiring
+ *     chunk, not a symbol here.
+ *   - No irradiance-cubemap / probe-render symbol — the probe
+ *     render + irradiance filter are base/renderer-internal.
+ *   - No getSunAmbient / getMoonAmbient C++-port symbol — the
+ *     C++ raise is a dead end outside LLSettingsSky.
+ *   - No scene-ambient-raise symbol — the raise must NEVER be
+ *     applied to the scene ambient; that was the s225 error.
+ *
+ * COUNTED NAMES (this section): +4, PROPOSED-ONLY — the freeze
+ * moves 270 -> 274 standalone / 280 -> 284 standing order.
+ * The one pure helper (lp_env_sun_ambient_raise) is computed
+ * for real by the stub and is NOT a counted name, exactly as
+ * the cycle-45/51 pure helpers.
+ * They are PROPOSED-ONLY until the E-6 C-ABI claim freezes
+ * them.
+ *
+ * STATUS (Dec 2, 2026): same as the login/animesh/E-1/macro
+ * surfaces — the base does NOT yet export these symbols. These
+ * declarations are the TARGET CONTRACT the base-side export
+ * must satisfy.
+ */
+
+/* One environment ambient sample: the split, whole. */
+typedef struct LpEnvAmbientState {
+    float scene_ambient[3]; /* EnvSample.ambientColor — the RAW sky
+                               ambient by day, moonAmbient by night.
+                               Feeds Lighting.ambient → IBL
+                               intensity + reflections fingerprint.
+                               The cloud-shadow raise NEVER reaches
+                               this value. */
+    float sun_ambient[3];   /* SkyState.sunAmbient — the C++ raise,
+                               per channel: ambient + (1-ambient) *
+                               cloudShadow * 0.5. The WATER-ambient
+                               input ONLY. */
+    float moon_ambient[3];  /* SkyState.moonAmbient — the viewer's
+                               FIXED mMoonAmbient (0.00825, 0.00825,
+                               0.015). No raise, no sky input. */
+    float cloud_shadow;     /* Sky cloud_shadow, 0..1 — the raise
+                               driver. */
+    int32_t sun_up;         /* 1 when the sun is the up body (scene
+                               ambient is the raw sky ambient);
+                               0 at night (scene ambient is
+                               moonAmbient). */
+} LpEnvAmbientState;
+
+/*
+ * lp_env_sun_ambient_raise — the C++ mSunAmbient raise, pure,
+ * per channel (llsettingssky.cpp:1733-1738):
+ *   raised = ambient + (1 - ambient) * cloudShadow * 0.5
+ * Computed for real (not a counted name). The trunk's
+ * SkyState.sunAmbient is this formula; the harness pins the
+ * golden (0.25, 0.5 → 0.4375). The shell must NEVER apply
+ * this to the scene ambient — it is the water-ambient input
+ * only.
+ */
+float lp_env_sun_ambient_raise(float ambient, float cloud_shadow);
+
+/*
+ * lp_env_ambient_state — read the current environment ambient
+ * sample (Env.sample → SkyState + EnvSample.ambientColor, as
+ * above). Returns 0 on success and fills `out`; non-zero with
+ * "base_not_linked" until the export lands. The shell reads
+ * this once per frame alongside lp_env_light_state and feeds
+ * the Filament IndirectLight intensity + the water material
+ * from it (see docs/E6-SH-AMBIENT-PARAMETERS.md). The sample
+ * is a snapshot: the shell must not cache it across
+ * environment changes.
+ */
+int lp_env_ambient_state(LpEnvAmbientState* out);
+
+/*
+ * lp_env_scene_ambient — the scene ambient alone
+ * (EnvSample.ambientColor): the RAW sky ambient by day,
+ * moonAmbient by night. Fills rgb[3]; returns 0 on success,
+ * non-zero until the export lands. Equivalent to
+ * lp_env_ambient_state's scene_ambient field; provided for
+ * the IBL path, which needs only the ambient (Lighting.ambient
+ * → DynamicSH.iblIntensity + reflections fingerprint).
+ */
+int lp_env_scene_ambient(float rgb[3]);
+
+/*
+ * lp_env_water_ambient — the water material's ambient
+ * (EnvironmentRenderer water uSurfaceAmbient, incl. the
+ * underwater variant): the RAISED SkyState.sunAmbient. Fills
+ * rgb[3]; returns 0 on success, non-zero until the export
+ * lands. Identical in value to lp_env_sun_ambient: the water
+ * is fed by the raised value, and the raise's exact pow/0.57
+ * shaping is NOT reproduced (recorded deviation — the trunk's
+ * flat analogue of the viewer's raised amblit for water). A
+ * separate symbol because the water path is a separate material
+ * binding (uSurfaceAmbient in the water material, not the
+ * scene Lighting.ambient) — if a future base revision ever
+ * diverges the two, this symbol is where the divergence lands,
+ * not a shell-side copy of the raise.
+ */
+int lp_env_water_ambient(float rgb[3]);
+
+/*
+ * lp_env_sun_ambient — the raised SkyState.sunAmbient alone
+ * (the C++ mSunAmbient raise, fixture-pinned). Fills rgb[3];
+ * returns 0 on success, non-zero until the export lands. The
+ * WATER-ambient input only — never the scene ambient, never
+ * the IBL intensity. Equivalent to lp_env_water_ambient's
+ * value today; kept as its own symbol because it names the
+ * SkyState field, while lp_env_water_ambient names the water
+ * material binding that consumes it.
+ */
+int lp_env_sun_ambient(float rgb[3]);
 
 /* ---- Lua scripting / automation (U-59, design §14) ------------------ */
 /*

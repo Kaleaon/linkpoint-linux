@@ -877,3 +877,28 @@ add_executable(photo_studio_harness
     tools/photo_studio_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(photo_studio_harness PRIVATE include)
+
+# e6_ambient_harness — E-6 SH ambient / cloud shadow on objects
+# (mirror cycle 54): the split — EnvSample.ambientColor is the RAW
+# sky ambient by day (moonAmbient by night) feeding
+# Lighting.ambient → IBL intensity + reflections fingerprint, while
+# SkyState.sunAmbient keeps the C++ cloud-shadow raise as the
+# WATER-ambient input only (uSurfaceAmbient, incl. the underwater
+# variant); the SH irradiance colours carry no ambient term. The
+# raise helper is pure and computed for real by the stub (the trunk
+# golden 0.25 @ cloudShadow 0.5 → 0.4375); the 4 counted session
+# verbs fail honestly (base_not_linked; the stub fills black scene
+# + sun ambient, the fixed mMoonAmbient, cloudShadow 0, sun_up 0).
+# Deliberately NO amblit symbol — the session-260 remainder
+# decision (diffuse IBL = (1-s)·amblit + s²·probe) is recorded in
+# docs/E6-SH-AMBIENT-PARAMETERS.md; its Linux uniform contract is
+# the material-wiring follow-up. Same standing as the other
+# harnesses: a LINK CHECK ONLY. No live leg is claimed (no .so, no
+# Qt 6). The Qt 6 consumption (one directional-light/IBL feed from
+# the raw scene ambient, water ambient from the raised sunAmbient,
+# SH colours carry no ambient term) is specified in
+# docs/E6-SH-AMBIENT-PARAMETERS.md, not probed here.
+add_executable(e6_ambient_harness
+    tools/e6_ambient_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(e6_ambient_harness PRIVATE include)

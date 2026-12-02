@@ -6097,3 +6097,159 @@ point).
   harness binaries removed.
 - Base-seed untouched (U-67 in flight there; Session 2 flag
   blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 54 (Dec 2, 2026)
+
+## 1. What landed
+
+E-6 SH ambient / cloud shadow on objects (design §6), landed in
+Kaleaon/Linkpoint-Android main `7e3addba` (session 259 COMPLETE;
+local `6db0651`, tree `ab5654f6`). Base surface pinned
+field-for-field against local `6db0651` (read-only reference —
+base-seed untouched, U-67 + U-52 AO overhaul in flight there):
+`Environment.kt:498` sunAmbient raise per channel,
+`Environment.kt:501` moonAmbient fixed
+`(0.66, 0.66, 1.2) * 0.0125`, `RegionEnvironment.kt:42`
+ambientColor = `sunUp ? sky.ambient : moonAmbient`,
+`EnvTest.sceneAmbientIsRawAmbientUnderCloudShadow` golden,
+`Amblit.kt` (session-260 pure core, in the same commit).
+
+- `include/linkpoint_base.h`: new "SH ambient / cloud shadow on
+  objects (E-6)" subsection (+278 lines, inserted after E-1; the
+  E-1 section's stale "No SH-ambient call — decision pending"
+  bullet now points at it): `LpEnvAmbientState` (scene_ambient /
+  sun_ambient / moon_ambient / cloud_shadow / sun_up), the pure
+  helper `lp_env_sun_ambient_raise` (NOT counted, computed for
+  real by the stub), and 4 counted session verbs
+  (`lp_env_ambient_state` / `lp_env_scene_ambient` /
+  `lp_env_water_ambient` / `lp_env_sun_ambient`), PROPOSED-ONLY
+  — the freeze moves 270 -> 274 standalone / 280 -> 284
+  standing order. The split, whole: scene ambient is the RAW sky
+  ambient by day (moonAmbient by night) feeding
+  `Lighting.ambient` → IBL intensity + reflections fingerprint;
+  water ambient KEEPS the raised `sunAmbient` (flat analogue of
+  the viewer's raised amblit for water; exact pow/0.57 shaping
+  NOT reproduced — recorded deviation); SH irradiance colours
+  carry no ambient term.
+- `docs/E6-SH-AMBIENT-PARAMETERS.md`: Qt 6 consumption (one
+  directional-light/IBL feed from the raw scene ambient, water
+  ambient from the raised sunAmbient, SH colours carry no ambient
+  term), the dead end (`getSunAmbient`/`getMoonAmbient` have no
+  caller — do NOT port as a scene-ambient raise), vectors V1–V7
+  incl. the golden, the session-260 remainder DECISION (§5:
+  diffuse IBL = `(1-s)·amblit + s²·probe`, Filament expression
+  decided — IndirectLight intensity `s²` + `postLightingColor`
+  additive from `uAmblitGrey` / `uAmblitLightDir` /
+  `uAmblitProbeScale`; wiring is the next chunk), traps, live
+  legs L1–L4.
+- `tools/e6_ambient_harness.cpp` + stub extension + CMake target.
+- Deliberately NOT declared: NO amblit symbol in any form (no
+  `uAmblitGrey` / `uAmblitLightDir` / `uAmblitProbeScale` uniform
+  symbol, no `probeMixWeights` / `mixAmblitProbe` /
+  `ambientLightingFactor` / `tmpAmbient` / `amblitRaw` symbol);
+  no SH-ambient symbol; no `reflection_probe_ambiance` /
+  probe-scale symbol; no irradiance-cubemap / probe-render
+  symbol; no `getSunAmbient` / `getMoonAmbient` C++-port symbol;
+  no scene-ambient-raise symbol. The Linux amblit-uniform
+  contract is the material-wiring follow-up, not this cycle.
+- Corrections carried from session 260 (design §6, now the
+  source of truth — the task brief's s259 water cites are
+  superseded): `waterF.glsl` is 347 lines at cf58687, so the
+  s259 `:387/:526` cites are WRONG; the actual amblit usage is
+  `:213-217` `calcAtmosphericVarsLinear` with the wave normal,
+  `:293` `irradiance = 0`, `:299`
+  `sampleReflectionProbesWater`, `:301` `sampleReflectionProbes`,
+  and the filled irradiance is never consumed in `main`. The
+  brief's "session 260 in-flight, Filament expression undecided"
+  is likewise superseded: session 260 DECIDED the mix and the
+  Filament expression, and `Amblit.kt` (pure core) is already in
+  the trunk commit — only the material wiring is still owed.
+  The doc and header cite the corrected water lines and the
+  decided remainder.
+
+## 2. What did NOT change
+
+Login screen + start-location control + animesh + E-1 + U-59 +
+E-3 + voice-gate + U-60 + eviction + camera + camera-floater +
+light-fade + LOD-policy + LOD-UI + retry-teleport +
+teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 + U-68 +
+U-69 + U-74 + U-79 + U-51 + U-52 + U-53 + all other prior
+contracts untouched; `src/SessionController.cpp` untouched.
+Base-seed untouched (U-67 + U-52 AO overhaul in flight there;
+Session 2 flag blocks base-seed ops). The header's E-1 section
+gained only the bullet rewrite pointing at E-6 (no value
+changes); everything above the E-6 insertion point is otherwise
+byte-identical to cycle 53.
+
+## 3. Verification performed
+
+- `e6_ambient_harness` compiles clean (`g++ -std=c++17 -Wall
+  -Wextra`, zero warnings) + runs, all 21 stub checks pass
+  (raise helper 5 incl. the golden `0.25 @ cloudShadow 0.5 ->
+  0.4375` computed for real, state 5, scene 2, water 2, sun 2 +
+  water==sun identity 1, NULL handling 4 — every session call
+  fails honestly vs the stub; stub fills black scene + sun
+  ambient, the fixed `mMoonAmbient (0.00825, 0.00825, 0.015)`,
+  cloudShadow 0, sun_up 0).
+- ALL 44 harnesses re-run after the stub change — compiled clean,
+  zero warnings, ran rc 0, zero [FAIL] markers, TOTAL 3544 [ok]
+  = 3523 cycle-53 baseline + 21 new (counts match cycle 53
+  exactly for every prior harness: accessibility 163,
+  account_creation 114, ao 134, camera_floater 36, camera 73,
+  diagnostics 110, director 236, e1_light 13, e3_light 14,
+  e3_remainder 55, e4_water_fog 60, eviction 28, filament 33,
+  glow 118, hud 76, i18n 99, language_section 87, layout_theme
+  493 [ok] markers (6757 in its own summary line — the known
+  count-basis discrepancy from cycle 45 is STILL PRESENT, 0
+  failures either way, not chased), light_fade 29, lod_ui 54,
+  macro 22, material 65, mesh_lod 47, motion_interpolation 50,
+  omnifilter 214, photo_studio 129, scope 13, script_dialogs 85,
+  spot_projector 98, spot_shadow 53, streaming 78, sun_shadow
+  120, teleport 32, teleport_ui 63, u51_area_search 84,
+  u60_text_mode 29, u62_voice_moderation 105,
+  u67_recording_consent 44, u79_minimap 75, voice_gate 14,
+  water_glint 78; login + animesh ran rc 0 base_not_linked,
+  different output format). Macro's 7 / teleport's 4 /
+  teleport_ui's 9 "FAILED" strings are the expected enum/phase
+  names on [ok] lines, as in every prior cycle.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+- The F46.2 check rides along: every harness linked against the
+  single stub object, so every declared symbol is defined and
+  every called symbol is declared.
+
+## 4. Live legs (not claimed)
+
+- Live E-6 legs L1–L4 (V6 split-integrity live: same frame, same
+  sky, `cloudShadow 0.5`, sky ambient `0.25` → scene ambient
+  `0.25`, water ambient `0.4375`; night: scene ambient is the
+  fixed `moonAmbient`, no raise leak; cloud-shadow sweep:
+  scene ambient UNCHANGED while water follows the raise curve;
+  remainder wiring: at probe scale `s = 1` the lit material is
+  pure probe, at `s = 0` pure amblit, mix `(1-s)·amblit +
+  s²·probe` with no double-counting and no bloom trip) wait on
+  the `.so` + a live session + the Filament 3D view. The
+  material-wiring chunk (IndirectLight intensity `s²`,
+  `prim_lit.mat` + masked sibling `postLightingColor` additive,
+  `uAmblitGrey` / `uAmblitLightDir` / `uAmblitProbeScale`) is the
+  next E-6 chunk, not this one.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet; this section adds +4
+  counted names — the freeze moves 270 → 274 standalone /
+  280 → 284 standing order, PROPOSED-ONLY until the C-ABI claim
+  freezes them).
+- Live E-6 legs L1–L4 wait on the `.so` + a live session.
+- The amblit remainder wiring (Filament expression DECIDED,
+  session 260) is the next E-6 chunk — no amblit symbol exists
+  in the Linux contract yet.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start — BELOW the 55 GB floor.
+  Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.
+- Base-seed untouched (U-67 + U-52 AO overhaul in flight there;
+  Session 2 flag blocks base-seed ops).
