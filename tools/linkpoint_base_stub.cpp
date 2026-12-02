@@ -7023,4 +7023,260 @@ LpStatus lp_accessibility_set_settings(const char* text) {
     return LP_NOT_LINKED; /* no session: nothing is set */
 }
 
+/* ---- Live minimap + waypoints (U-79, design §14) ----------------- */
+/* Pure helpers are computed FOR REAL here (shell-side math pinned
+ * by the spec's survey vectors T1–T7). The four counted session
+ * verbs fail honestly (LP_NOT_LINKED) until the export lands;
+ * the capabilities getter echoes the all-false JSON, never a
+ * live value. */
+
+float lp_minimap_zoom_span_m(int32_t zoom) {
+    switch (zoom) {
+        case LP_MINIMAP_ZOOM_CLOSE: return LP_MINIMAP_ZOOM_CLOSE_SPAN_M;
+        case LP_MINIMAP_ZOOM_MEDIUM: return LP_MINIMAP_ZOOM_MEDIUM_SPAN_M;
+        case LP_MINIMAP_ZOOM_FAR: return LP_MINIMAP_ZOOM_FAR_SPAN_M;
+        default: return -1.0f;
+    }
+}
+
+float lp_minimap_bearing_degrees(float dx, float dy) {
+    float b;
+    if (std::isnan(dx) || std::isnan(dy)) return -1.0f;
+    /* atan2(dx, dy) from north, clockwise (spec §4.1, T4). */
+    b = std::atan2(dx, dy) * 180.0f / 3.14159265358979323846f;
+    if (b < 0.0f) b += 360.0f;
+    return b;
+}
+
+float lp_minimap_distance_m(float dx, float dy) {
+    if (std::isnan(dx) || std::isnan(dy)) return -1.0f;
+    return std::hypot(dx, dy);
+}
+
+const char* lp_minimap_direction_word(float bearing_deg) {
+    /* 8-way, 22.5° sectors, N centred on 0° (spec §10). */
+    static const char* kWords[8] = {"N", "NE", "E", "SE",
+                                    "S", "SW", "W", "NW"};
+    int idx;
+    if (std::isnan(bearing_deg) || bearing_deg < 0.0f ||
+        bearing_deg >= 360.0f)
+        return "?";
+    idx = (int)((bearing_deg + 22.5f) / 45.0f) % 8;
+    return kWords[idx];
+}
+
+int lp_minimap_project(float dx, float dy, float span_m,
+                       float canvas_px, float* px, float* py) {
+    float centre, scale;
+    if (px == nullptr || py == nullptr || span_m <= 0.0f ||
+        canvas_px <= 0.0f || std::isnan(dx) || std::isnan(dy))
+        return -1;
+    centre = canvas_px / 2.0f;
+    scale = canvas_px / span_m;
+    /* North-up: px = centre + dx*scale, py = centre − dy*scale. */
+    *px = centre + dx * scale;
+    *py = centre - dy * scale;
+    return std::hypot(dx, dy) <= span_m / 2.0f ? 1 : 0;
+}
+
+int lp_minimap_edge_clamp(float px, float py, float canvas_px,
+                          float* cx, float* cy) {
+    float centre, radius, ox, oy, dist;
+    if (cx == nullptr || cy == nullptr || canvas_px <= 0.0f ||
+        std::isnan(px) || std::isnan(py))
+        return -1;
+    centre = canvas_px / 2.0f;
+    radius = canvas_px / 2.0f;
+    ox = px - centre;
+    oy = py - centre;
+    dist = std::hypot(ox, oy);
+    if (dist <= radius) {
+        *cx = px;
+        *cy = py;
+        return 0;
+    }
+    *cx = centre + ox * radius / dist;
+    *cy = centre + oy * radius / dist;
+    return 1;
+}
+
+int64_t lp_minimap_region_handle(int32_t block_x, int32_t block_y) {
+    /* ((blockX * 256L) << 32) | (blockY * 256L)
+     * (ViewerSession.kt:5075). */
+    return (((int64_t)block_x * 256) << 32) |
+           ((int64_t)block_y * 256);
+}
+
+int lp_minimap_arrival(float distance_m) {
+    if (std::isnan(distance_m) || distance_m < 0.0f) return -1;
+    return distance_m < LP_MINIMAP_ARRIVAL_RADIUS_M ? 1 : 0;
+}
+
+int32_t lp_minimap_altitude_mark(float dz) {
+    if (std::isnan(dz)) return 0;
+    if (dz >= LP_MINIMAP_ALTITUDE_THRESHOLD_M) return '^';
+    if (dz <= -LP_MINIMAP_ALTITUDE_THRESHOLD_M) return 'v';
+    return 0;
+}
+
+static const char* lp_minimap_source_name(int32_t source) {
+    switch (source) {
+        case LP_MINIMAP_WAYPOINT_MAP_TAP: return "map-tap";
+        case LP_MINIMAP_WAYPOINT_CHAT_LINK: return "chat-link";
+        case LP_MINIMAP_WAYPOINT_PROMOTED_PING: return "promoted-ping";
+        default: return nullptr;
+    }
+}
+
+int lp_minimap_waypoint_serialize(const LpMinimapWaypoint* wp,
+                                  char* out, size_t capacity,
+                                  size_t* required) {
+    const char* source;
+    char buf[1024];
+    int n;
+    if (wp == nullptr || out == nullptr || required == nullptr)
+        return -1;
+    source = lp_minimap_source_name(wp->source);
+    if (source == nullptr) return -1;
+    n = std::snprintf(buf, sizeof(buf),
+                      "# linkpoint-waypoint v1\n"
+                      "region_handle=%lld\n"
+                      "region_name=%s\n"
+                      "x=%f\n"
+                      "y=%f\n"
+                      "z=%f\n"
+                      "source=%s\n"
+                      "sender=%s\n"
+                      "type=%s\n"
+                      "created_ms=%lld\n",
+                      (long long)wp->region_handle, wp->region_name,
+                      (double)wp->x, (double)wp->y, (double)wp->z,
+                      source, wp->sender, wp->type,
+                      (long long)wp->created_ms);
+    if (n < 0) return -1;
+    *required = (size_t)n;
+    if (capacity <= (size_t)n) return 1;
+    std::memcpy(out, buf, (size_t)n + 1);
+    return 0;
+}
+
+int lp_minimap_waypoint_parse(const char* text,
+                              LpMinimapWaypoint* wp) {
+    LpMinimapWaypoint parsed{};
+    int have_handle = 0, have_x = 0, have_y = 0, have_z = 0;
+    const char* p;
+    if (text == nullptr || wp == nullptr) return -1;
+    /* Fail-safe: any corrupt line fails the whole parse — a
+     * corrupt file means NO waypoint, never a guessed
+     * position. Unknown fields are ignored. */
+    p = text;
+    while (*p != '\0') {
+        const char* eol = std::strchr(p, '\n');
+        size_t len = eol != nullptr ? (size_t)(eol - p)
+                                    : std::strlen(p);
+        char line[512];
+        char* eq;
+        if (len >= sizeof(line)) return 1;
+        std::memcpy(line, p, len);
+        line[len] = '\0';
+        p = eol != nullptr ? eol + 1 : p + len;
+        if (line[0] == '#' || line[0] == '\0') continue;
+        eq = std::strchr(line, '=');
+        if (eq == nullptr) return 1;
+        *eq = '\0';
+        const char* value = eq + 1;
+        if (std::strcmp(line, "region_handle") == 0) {
+            char* end = nullptr;
+            long long v = std::strtoll(value, &end, 10);
+            if (end == value || *end != '\0') return 1;
+            parsed.region_handle = (int64_t)v;
+            have_handle = 1;
+        } else if (std::strcmp(line, "region_name") == 0) {
+            std::strncpy(parsed.region_name, value,
+                         sizeof(parsed.region_name) - 1);
+        } else if (std::strcmp(line, "x") == 0 ||
+                   std::strcmp(line, "y") == 0 ||
+                   std::strcmp(line, "z") == 0) {
+            char* end = nullptr;
+            float v = std::strtof(value, &end);
+            if (end == value || *end != '\0' || std::isnan(v))
+                return 1;
+            if (line[0] == 'x') { parsed.x = v; have_x = 1; }
+            if (line[0] == 'y') { parsed.y = v; have_y = 1; }
+            if (line[0] == 'z') { parsed.z = v; have_z = 1; }
+        } else if (std::strcmp(line, "source") == 0) {
+            if (std::strcmp(value, "map-tap") == 0)
+                parsed.source = LP_MINIMAP_WAYPOINT_MAP_TAP;
+            else if (std::strcmp(value, "chat-link") == 0)
+                parsed.source = LP_MINIMAP_WAYPOINT_CHAT_LINK;
+            else if (std::strcmp(value, "promoted-ping") == 0)
+                parsed.source = LP_MINIMAP_WAYPOINT_PROMOTED_PING;
+            else
+                return 1;
+        } else if (std::strcmp(line, "sender") == 0) {
+            std::strncpy(parsed.sender, value,
+                         sizeof(parsed.sender) - 1);
+        } else if (std::strcmp(line, "type") == 0) {
+            std::strncpy(parsed.type, value,
+                         sizeof(parsed.type) - 1);
+        } else if (std::strcmp(line, "created_ms") == 0) {
+            char* end = nullptr;
+            long long v = std::strtoll(value, &end, 10);
+            if (end == value || *end != '\0') return 1;
+            parsed.created_ms = (int64_t)v;
+        }
+        /* Unknown fields are ignored. */
+    }
+    if (!have_handle || !have_x || !have_y || !have_z) return 1;
+    *wp = parsed;
+    return 0;
+}
+
+LpStatus lp_minimap_capabilities_json(char* out, size_t out_len) {
+    /* Echo the all-false JSON (never a live value), the
+     * text-mode getter's echo convention. M2 honest values
+     * once landed: minimap/waypoint_set/edge_indicator/
+     * markers/party_markers/ping_pins true, waypoint_teleport
+     * false (claim-gated), rotate false (M3-gated). */
+    const char* json =
+        "{\"minimap\":false,\"waypoint_set\":false,"
+        "\"waypoint_teleport\":false,\"rotate\":false,"
+        "\"edge_indicator\":false,\"markers\":false,"
+        "\"party_markers\":false,\"ping_pins\":false}";
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (out_len <= std::strlen(json)) return LP_INVALID_ARGUMENT;
+    std::strcpy(out, json);
+    return LP_NOT_LINKED; /* no session: no live capabilities */
+}
+
+LpStatus lp_minimap_waypoint_set(int64_t region_handle,
+                                 const char* region_name,
+                                 float x, float y, float z,
+                                 int32_t source) {
+    (void)region_handle;
+    (void)x;
+    (void)y;
+    (void)z;
+    if (region_name == nullptr || region_name[0] == '\0')
+        return LP_INVALID_ARGUMENT;
+    if (source < LP_MINIMAP_WAYPOINT_MAP_TAP ||
+        source > LP_MINIMAP_WAYPOINT_PROMOTED_PING)
+        return LP_INVALID_ARGUMENT;
+    if (std::isnan(x) || std::isnan(y) || std::isnan(z))
+        return LP_INVALID_ARGUMENT;
+    /* The stub never stores the waypoint — the store is the
+     * base's (lp_ping_json, U-75) once the export lands. */
+    return LP_NOT_LINKED; /* no session: nothing is set */
+}
+
+LpStatus lp_minimap_waypoint_clear(void) {
+    return LP_NOT_LINKED; /* no session: nothing to clear */
+}
+
+LpStatus lp_minimap_waypoint_teleport(void) {
+    /* Claim-gated (D-U79-8): until the claim lands the
+     * direct-handle verb the row never offers TELEPORT. */
+    return LP_NOT_LINKED; /* no session / verb not landed */
+}
+
 } // extern "C"

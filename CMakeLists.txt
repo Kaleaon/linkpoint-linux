@@ -751,3 +751,25 @@ add_executable(accessibility_harness
     tools/accessibility_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(accessibility_harness PRIVATE include)
+
+# Live minimap + waypoints (U-79, design §14; mirror cycle 44):
+# the zoom spans, north-up projection, bearing + distance,
+# direction word, edge clamp, region-handle math, 4 m arrival
+# rule, 10 m altitude-mark threshold, the `# linkpoint-waypoint
+# v1` per-account file format, and the four counted session
+# verbs lp_minimap_capabilities_json /
+# lp_minimap_waypoint_set / lp_minimap_waypoint_clear /
+# lp_minimap_waypoint_teleport (+4, PROPOSED-ONLY — the C-ABI
+# claim freezes the count). Pure helpers are computed for real
+# by the stub; the session verbs fail honestly (LP_NOT_LINKED;
+# the capabilities getter echoes the all-false JSON). Same
+# standing as the other harnesses: a LINK CHECK ONLY. No live
+# leg is claimed (no .so, no Qt 6). The Qt 6 consumption (M2
+# strip in the MAP tab, M3 overlay as specified-not-built,
+# marker-kind table, waypoint set paths, persistence file,
+# text-mode MARKERS section) is specified in
+# docs/U79-MINIMAP-WAYPOINTS-PARAMETERS.md, not probed here.
+add_executable(u79_minimap_harness
+    tools/u79_minimap_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(u79_minimap_harness PRIVATE include)

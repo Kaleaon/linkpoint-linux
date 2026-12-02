@@ -5169,3 +5169,165 @@ OpenSim. No live leg is claimed by this cycle.
   work, /tmp harness binaries removed.
 - Base-seed untouched (U-67 in flight there; Session 2
   flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 44 (Dec 1, 2026)
+
+## 1. What landed
+
+U-79 Live minimap + waypoints (design §14), shell spec LANDED by
+the Windows loop (session 222, COMPLETE ~19:25 CST — 790 lines,
+§§0–17). Translated to Linux parameters this cycle:
+
+- `include/linkpoint_base.h` — new "Live minimap + waypoints
+  (U-79)" section. Zoom spans CLOSE 64 / MEDIUM 128 / FAR 256 m
+  (default MEDIUM; the SL spans are unpinned O353.2 — the shell's
+  steps are a stand-in, never presented as the SL values);
+  LpMinimapWaypoint (region handle + x/y/z + source map-tap /
+  chat-link / promoted-ping + created time + sender/type for
+  promoted pings) and LpMinimapMarker (kind, id, name, x/y/z,
+  distance, bearing, altitude mark, edge-clamped, leader, px/py);
+  marker kinds self/friend/other/party/ping-pin/waypoint-flag/
+  edge-arrow, shapes never colour-only (U-74 cue table);
+  10 pure helpers computed for real in the stub (zoom span,
+  bearing atan2(dx,dy) from north, distance, 8-way direction
+  word, north-up projection, edge clamp, region-handle math
+  ((blockX*256)<<32)|(blockY*256) per ViewerSession.kt:5075,
+  4 m arrival rule (PROPOSED, O353.4), 10 m altitude-mark
+  threshold (PROPOSED, O353.3), `# linkpoint-waypoint v1`
+  serialize/parse with fail-safe parse — a corrupt file means
+  NO waypoint, never a guessed position). Four counted session
+  verbs, PROPOSED-ONLY: `lp_minimap_capabilities_json` (keys
+  minimap, waypoint_set, waypoint_teleport, rotate,
+  edge_indicator, markers, party_markers, ping_pins) +
+  `lp_minimap_waypoint_set` / `lp_minimap_waypoint_clear` /
+  `lp_minimap_waypoint_teleport` (direct-handle verb, claim-gated
+  D-U79-8) — freeze +4 -> 220 standalone / 230 standing order
+  (the pre-stage shape, provisionally +4 → 177 / 243 in the
+  Windows freeze chain; the Linux chain is separate). The claim
+  may fold the capabilities keys into
+  `lp_map_capabilities_json` instead — one owner per key either
+  way (audit C10). Deliberate absences, recorded not faked: NO
+  `lp_minimap_waypoint_get` — the waypoint is read from
+  `lp_ping_json`'s `waypoint` field (U-75 §8, audit C10), and
+  Linux has no `lp_ping_json` yet, so the read path is a U-75
+  dependency, not a second getter; NO `lp_region_json` /
+  `lp_map_snapshot_json` / `lp_map_lookup` / `lp_party_*` (owned
+  by the map / U-75 / U-78 surfaces); NO rotate/heading symbol
+  (M3-gated, compass convention unverified — G-U79-12); NO
+  teleport synthesis from `lp_teleport(region_name, …)` (the
+  verb takes the handle directly, D-U79-S6); NO new event kind
+  (refresh rides LP_EVENT_NEARBY (3) + LP_EVENT_REGION (7) +
+  LP_EVENT_PING + the 1 s poll); NO minimap object blocks, NO
+  beacon symbol (M3), NO tile-fetch symbol.
+- `tools/linkpoint_base_stub.cpp` — stub extension: all 10 pure
+  helpers computed for real; the four session verbs fail honestly
+  (LP_NOT_LINKED; the capabilities getter echoes the all-false
+  JSON, never a live value; the waypoint setter validates args
+  and never stores).
+- `tools/u79_minimap_harness.cpp` + CMake target — 75 checks,
+  ALL OK, first clean run (after two fixes before the clean run:
+  one harness-side literal — block (1,0) is 256<<32, not 1<<32 —
+  and two `-Wcomment` warnings from `*px/*py` inside header
+  comments, reworded; the stub and the math were right both
+  times). The harness counts checks live (the `checks` counter)
+  instead of a hardcoded literal — the hardcoded form miscounted
+  twice in prior cycles and a live counter cannot drift from the
+  checks run.
+- `docs/U79-MINIMAP-WAYPOINTS-PARAMETERS.md` — Qt 6 consumption:
+  M2 strip at the top of the MAP tab (300×300 px, resizable
+  window, keyboard-first Tab/arrows/Enter/Esc); M3 corner overlay
+  256×256 px as specified-not-built; marker-kind table with the
+  U-74 Okabe-Ito cues (friend #009E73 filled circle, stranger
+  #D55E00 hollow diamond); waypoint set paths (map tap /
+  full-map tap / chat link / promoted ping); cross-region
+  region-name + bearing line, never a dot; persistence proposal
+  (`~/.config/linkpoint/waypoints/<account>/waypoint.txt`,
+  claim decides — session-local until then); text-mode MARKERS
+  section; live legs L1–L7; Linux decisions D-U79-L1–L6 +
+  gaps G-U79-L1–L2.
+- Base pins re-verified live this cycle at local base-seed HEAD
+  `9ab9dd4` (read-only): `net/Messages.kt:1667` / `:1713` /
+  `:411`, `tools/MapTiles.kt:8` / `:20` / `:22`,
+  `ViewerSession.kt:113-114` / `:2654` / `:3109` / `:5058` /
+  `:5075` / `:5132`, `model/Models.kt:60` / `:69` / `:75` /
+  `:80`; zero waypoint/marker/ping/beacon types in `commonMain`
+  (re-grepped this cycle). No U-79 queue item exists
+  (WORK-QUEUE.md 0 mentions — Session 221 F-U79-S3, unchanged);
+  no claim made; base-seed untouched (U-67 in flight there;
+  Session 2 flag blocks base-seed ops).
+
+No other file carries a minimap rule: the header section is the
+only place the contract is recorded, and no `lp_minimap` symbol
+exists anywhere else in the tree (grep after the edits: the only
+hits are the header section, the stub, the harness, this record,
+and the parameters doc).
+
+## 2. What did NOT change
+
+- No base work: base-seed untouched (U-67 in flight there;
+  Session 2 flag blocks base-seed ops). No WORK-QUEUE claim —
+  no U-79 queue item exists (G-U79-10).
+- Login screen + start-location control + animesh + E-1 + U-59 +
+  E-3 + voice-gate + U-60 + eviction + camera + camera-floater +
+  U-74 contracts untouched; `src/SessionController.cpp`
+  untouched (no call-site change — the minimap has no session
+  verb to call until the export lands).
+- No ROTATE wiring (M3-gated, no verified heading source). No
+  teleport synthesis from `teleport(regionName, …)`. No base
+  half landed, no C-ABI claim frozen.
+
+## 3. Verification (this sandbox)
+
+All 39 harnesses compiled clean (g++ -std=c++17 -Wall -Wextra
+-Iinclude, one shared stub object, zero warnings) and ran rc 0
+with zero real [FAIL] markers; /tmp binaries removed after.
+Counts match cycle 43 exactly, plus the new u79 minimap harness:
+
+- u79_minimap 75 (new), accessibility 163, scope 13,
+  script_dialogs 85, sun_shadow 120, water_glint 78, e1_light 13,
+  e3_light 14, u60_text_mode 29, eviction 28, camera 73,
+  camera_floater 36, light_fade 29, macro 22, voice_gate 14,
+  mesh_lod 47, lod_ui 54, teleport 32, teleport_ui 63,
+  u62_voice_moderation 105, e3_remainder 55,
+  account_creation 114, u67_recording_consent 44,
+  motion_interpolation 50, i18n 99, spot_shadow 53,
+  language_section 87, streaming 78, spot_projector 98,
+  omnifilter 214, material 65, e4_water_fog 60, director 236,
+  diagnostics 110, layout_theme 493, filament 33, hud 76;
+  login + animesh ran rc 0 base_not_linked (different output
+  format). The macro harness's 7 / teleport's 4 /
+  teleport_ui's 9 "FAILED" strings are the expected
+  enum/phase names on [ok] lines, counts matching prior
+  cycles exactly.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed).
+
+## 4. Live legs (not claimed)
+
+Live minimap legs L1–L7 (minimap live + vector fallback on
+OpenSim; waypoint set paths incl. cross-region chat-link row;
+arrival clear at 3.61 m / keep at 5 m; edge clamp + party
+gating; ping pins 8 s + promote; text-mode MARKERS section +
+narrator; persistence round-trip if the claim decides for it)
+still wait on the base C ABI export (link the real
+`liblinkpoint-base.so`) + a live session on the local OpenSim +
+the U-75 ping surface (`lp_ping_json`) and the map surface
+(`lp_region_json`, `lp_map_snapshot_json`) landing in this
+header. No live leg is claimed by this cycle.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base .so link (no C ABI export yet; this section adds +4
+  counted names — the freeze moves to 220 standalone / 230
+  standing order, PROPOSED-ONLY until the C-ABI claim
+  freezes it).
+- Live legs L1–L7 wait on the .so + a live session + the U-75
+  ping surface + the map surface.
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- Base-seed untouched (U-67 in flight there; Session 2
+  flag blocks base-seed ops).

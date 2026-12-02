@@ -11906,6 +11906,501 @@ LpStatus lp_accessibility_get_settings(char* out, size_t capacity,
  */
 LpStatus lp_accessibility_set_settings(const char* text);
 
+/* ---- Live minimap + waypoints (U-79, design §14) ------------------- */
+/*
+ * Live minimap + one waypoint slot — design §14 U-79, grounded in
+ * the Windows WinUI 3 shell spec (Session 222,
+ * `u79-shell-spec.md` §§0–17, 790 lines) and translated to Linux
+ * parameters here. The full Linux consumption (M2 strip in the MAP
+ * tab, M3 overlay as specified-not-built, marker-kind table,
+ * waypoint set paths, persistence, text-mode MARKERS section,
+ * test vectors T1–T16, live legs L1–L6) is in
+ * docs/U79-MINIMAP-WAYPOINTS-PARAMETERS.md.
+ *
+ * What U-79 is: the layer on top of the minimap SL already ships —
+ * a persistent waypoint, a party marker distinct from a friend dot,
+ * a ping pin (U-75), a route/bearing line, off-region dots on the
+ * minimap itself. The official viewer's Mini-Map floater shape is
+ * the reference (yellow self dot + cone of light, zoom
+ * Close/Medium/Far, Rotate preference, green dots for other
+ * residents with altitude shape `^`/`v`, double-click to teleport);
+ * this contract takes the shape and the M2/M3 split, never the
+ * WinUI 3 controls.
+ *
+ * Base pins (read-only, local base-seed HEAD 9ab9dd4 — the same
+ * pins the Windows spec re-verified live at that HEAD):
+ *   - net/Messages.kt:1667 CoarseLocationUpdate decode arm,
+ *     :1713 MapBlockReply, :411 MapBlockInfo (x, y, name, access,
+ *     regionFlags, waterHeight, agents, mapImageId).
+ *   - tools/MapTiles.kt:8 around(), :20 tileUrl()
+ *     ("https://map.secondlife.com/map-1-$x-$y-objects.jpg"),
+ *     :22 WATER_COLOR 0xFF1B3A5C.
+ *   - ViewerSession.kt:113–114 _nearby / nearby StateFlow,
+ *     :2654 avatarRootPosition(id) (private; the U-66 helper —
+ *     the minimap consumes it, never re-derives it),
+ *     :3109 applyCoarse (CoarseLocations → _nearby, sorted by
+ *     distance), :5058 teleport(regionName, x, y, z) (NAME-based
+ *     — MapNameRequest round trip, see below), :5075 handle
+ *     math ((block.x * 256L) shl 32) or (block.y * 256L),
+ *     :5132 bodyYawRadians (0 faces east — compass convention
+ *     UNVERIFIED, see ROTATE below).
+ *   - model/Models.kt:60 SEE_ON_MAP = 2, :69 givenSeeOnMap,
+ *     :75 hasSeeOnMap, :80 NearbyAvatar (id, name, x, y, z,
+ *     distance) — x/y/z ints, z already ×4 to metres.
+ * Zero waypoint / marker / ping / beacon types exist in
+ * commonMain (re-grepped this cycle) — the marker layer, not
+ * the data, is what is missing.
+ *
+ * COUNTED NAMES (this section): +4, PROPOSED-ONLY — the freeze
+ * moves 216 -> 220 standalone / 226 -> 230 standing order.
+ * The four names are the pre-stage shape the Windows spec §12
+ * records (0 new events + 1 capabilities getter + 3 actions,
+ * provisionally +4 → 177 / 243 in the Windows freeze chain):
+ *   lp_minimap_capabilities_json,
+ *   lp_minimap_waypoint_set, lp_minimap_waypoint_clear,
+ *   lp_minimap_waypoint_teleport.
+ * They are PROPOSED-ONLY until the U-79 C-ABI claim freezes
+ * them (D-U79-S3 gate: base half first, then the C-ABI claim).
+ * The claim may fold the capabilities keys into
+ * lp_map_capabilities_json instead of a standalone getter
+ * (spec §12 alternative) — one owner per key either way
+ * (audit C10). The spellings here are this shell's provisional
+ * proposal, following this header's lp_<surface>_<verb>
+ * convention and the spec's model verbs (setWaypoint /
+ * clearWaypoint / teleportToWaypoint); the pre-stage assigns
+ * the final names.
+ *
+ * DELIBERATELY NOT DECLARED (recorded, not faked):
+ *   - NO lp_minimap_waypoint_get. The waypoint is read from
+ *     lp_ping_json's `waypoint` field (U-75 §8) — one owner per
+ *     key (audit C10), never duplicated into a minimap getter
+ *     (K-U79-6: the U-75 WAYPOINT row IS the own-waypoint row).
+ *     Linux has NO lp_ping_json yet (no U-75 surface in this
+ *     header) — the read path is a U-75 dependency, recorded
+ *     here and in the parameters doc, not minted as a second
+ *     getter. Until U-75 lands, the shell holds the waypoint
+ *     in its own session-local slot (the M2 fallback, spec
+ *     §6.6) and the file format below is the per-account store.
+ *   - NO lp_region_json / lp_map_snapshot_json / lp_map_lookup.
+ *     Self position + region name/handle come from RegionInfo
+ *     and MapBlockInfo comes from the MAP · 1030 surface
+ *     (spec §3) — those getters are owned by the map/teleport
+ *     surfaces, not minted here. This header already has
+ *     lp_nearby_json (the nearby snapshot, the marker feed)
+ *     and lp_teleport (name-based); the minimap consumes
+ *     those, it does not re-declare them.
+ *   - NO lp_party_* getter. The party snapshot is U-78's
+ *     surface (§8 gating: SEE_ON_MAP bit 2 needs the online
+ *     bit with it — rightsHas 3 → located, 1/2/0 → hidden;
+ *     off-region members show no dot, ever).
+ *   - NO lp_minimap_rotate_* and NO heading symbol. ROTATE is
+ *     M3-gated (spec §4.3, D-U79-4): bodyYawRadians exists at
+ *     ViewerSession.kt:5132 but the compass convention is
+ *     unverified (G-U79-12, map spec §7). The M2 minimap is
+ *     north-up only; the ROTATE toggle is shown disabled with
+ *     the honest line `Rotate arrives with the 3D view — no
+ *     heading source yet.` The shell never rotates by a
+ *     guessed heading, and never shows a north indicator
+ *     pointing anywhere but north in M2. The self marker is a
+ *     plain dot in M2 — no arrow, no FOV wedge (D-U79-5).
+ *   - NO teleport synthesis. lp_teleport(region_name, …) is
+ *     name-based and pays a MapNameRequest round trip
+ *     (ViewerSession.kt:5058–5075). The waypoint verb takes
+ *     the region handle directly (D-U79-S6) — the handle is
+ *     already known, the round trip would re-resolve a name
+ *     the waypoint already resolved. TELEPORT TO WAYPOINT is
+ *     claim-gated (D-U79-8): until the claim lands the
+ *     direct-handle verb the row never offers TELEPORT (the
+ *     map spec's U-75 M2 rule stands — K-U79-3) and a
+ *     double-click sets the waypoint only (§6.4).
+ *   - NO new event kind. Refresh rides LP_EVENT_NEARBY
+ *     (kind 3) + LP_EVENT_REGION (kind 7) + LP_EVENT_PING
+ *     (U-75 — "the waypoint changed" is one of its triggers)
+ *     + the 1 s poll (spec §4.7): ping expiry from
+ *     expires_at_ms, waypoint arrival from the live distance,
+ *     edge-clamp labels from the live positions.
+ *   - NO minimap object blocks (cyan/fuchsia/grey SL legend)
+ *     — no feed (G-U79-11, out of v1). NO region-offline red
+ *     — the minimap shows the honest `Not connected` state
+ *     when disconnected. NO second self marker for the camera
+ *     (spectator centring is D-U79-9, this spec's own call —
+ *     the minimap centres on the spectated subject while
+ *     spectating, §5.7).
+ *   - NO beacon symbol. The beacon column is M3 (§6.7) —
+ *     no 3D view in M2, so there is no beacon in M2.
+ *   - NO lp_minimap_tile_fetch / tile-cache symbol. The tile
+ *     image comes from MapTiles.tileUrl(x, y), fetched
+ *     shell-side with the map spec §6.3 rules (disk cache,
+ *     cached tile shown while its refresh is in flight, a
+ *     failed fetch shows the vector fallback — never a
+ *     broken-image icon). On OpenSim the vector fallback is
+ *     the NORMAL rendering, not an error state: water colour
+ *     + border + name label, status line `vector grid — no
+ *     map tiles on this grid`. The mapImageId route is out
+ *     of M2 (map spec §6.4 — needs the texture pipeline).
+ *
+ * Pure helpers in this section (lp_minimap_project,
+ * lp_minimap_bearing_degrees, lp_minimap_distance_m,
+ * lp_minimap_direction_word, lp_minimap_edge_clamp,
+ * lp_minimap_region_handle, lp_minimap_arrival,
+ * lp_minimap_altitude_mark, lp_minimap_zoom_span_m,
+ * lp_minimap_waypoint_serialize / parse) are computed FOR
+ * REAL by the stub — they are shell-side math pinned by the
+ * spec's survey vectors T1–T7, not base state. The four
+ * counted session verbs fail honestly (LP_NOT_LINKED) until
+ * the export lands; the capabilities getter echoes the
+ * all-false JSON (never a live value).
+ */
+
+/* Zoom steps (spec §4.2, D-U79-3): fixed spans as the shell's
+ * constants, default MEDIUM. The exact SL Close/Medium/Far
+ * metre spans are UNPINNED (O353.2, G-U79-1) — the shell never
+ * presents its steps as the SL values. If the claim pins
+ * different values, the three steps change to the SL values
+ * and this section is corrected then. Zoom is a span change
+ * only — it never re-fetches tiles (the minimap shows one
+ * tile, stretched to the span). */
+typedef enum LpMinimapZoom {
+    LP_MINIMAP_ZOOM_CLOSE = 0,
+    LP_MINIMAP_ZOOM_MEDIUM = 1,
+    LP_MINIMAP_ZOOM_FAR = 2
+} LpMinimapZoom;
+
+#define LP_MINIMAP_ZOOM_CLOSE_SPAN_M  64.0f
+#define LP_MINIMAP_ZOOM_MEDIUM_SPAN_M 128.0f
+#define LP_MINIMAP_ZOOM_FAR_SPAN_M    256.0f
+#define LP_MINIMAP_ZOOM_DEFAULT       LP_MINIMAP_ZOOM_MEDIUM
+
+/* Arrival radius (spec §6.1): PROPOSED 4 m — SL's world-map
+ * beacon clears "within a few meters", unpinned (O353.4,
+ * G-U79-3). When the live distance from RegionInfo.position
+ * drops below 4 m the waypoint clears (survey T7: 3.61 m →
+ * clear, 5 m → keep). Setting a new waypoint replaces the
+ * old one (FFXIV Flag rule — one at a time, no queue, no
+ * history). */
+#define LP_MINIMAP_ARRIVAL_RADIUS_M 4.0f
+
+/* Altitude-mark threshold (spec §4.5): PROPOSED 10 m
+ * (O353.3, G-U79-2): dz >= +10 m → `^`, dz <= -10 m → `v`,
+ * inside ±10 m → plain dot (survey T7). The mark rides the
+ * marker shape, never colour alone. The claim pins it. */
+#define LP_MINIMAP_ALTITUDE_THRESHOLD_M 10.0f
+
+/* Ping-pin lifetime (spec §9, U-75 survey): the pin lives
+ * while the ping is live (8 s) and dies with it — expiry is
+ * derived from expires_at_ms on the 1 s poll, no expiry
+ * event. A person-ping is a position snapshot, never a live
+ * track — the pin stays where the ping was sent even if the
+ * sender moves. */
+#define LP_MINIMAP_PING_TTL_MS 8000
+
+/* Waypoint set path (spec §6.2). A waypoint is NOT a
+ * landmark (TELEPORT · 1040): landmarks are inventory items
+ * (assetType 3) that teleport; waypoints are session-local
+ * pins that do not teleport — until the claim lands the
+ * direct-handle verb (§6.5). */
+typedef enum LpMinimapWaypointSource {
+    LP_MINIMAP_WAYPOINT_MAP_TAP = 0,      /* tap the minimap canvas — same-region only */
+    LP_MINIMAP_WAYPOINT_CHAT_LINK = 1,    /* secondlife://<region>/<x>/<y>/<z> — any region */
+    LP_MINIMAP_WAYPOINT_PROMOTED_PING = 2 /* PROMOTE TO WAYPOINT (U-75 §5.3/§6.1) */
+} LpMinimapWaypointSource;
+
+/* LpMinimapWaypoint — one slot, shared by U-75 and U-79
+ * (D-U79-S5 / F-U79-S8). Region handle + x/y/z + source +
+ * created time (spec §6.1, F353.7). `sender`/`type` are
+ * meaningful only for a promoted ping (the promoted
+ * waypoint keeps its sender + type in the row:
+ * `WAYPOINT · <sender> <TYPE> <x, y, z> · <N> m`); they are
+ * empty strings otherwise. Persists until cleared,
+ * replaced, or arrival. A cross-region waypoint carries a
+ * region name + a bearing line, never a dot (§6.3) — the
+ * bearing is a REGION bearing (from the two regions' grid
+ * positions), not a position bearing, and the row says so;
+ * the shell never shows a distance more precise than the
+ * region-to-region distance for it. */
+typedef struct LpMinimapWaypoint {
+    int64_t region_handle;
+    char region_name[256];
+    float x;
+    float y;
+    float z;
+    int32_t source; /* LpMinimapWaypointSource */
+    int64_t created_ms;
+    char sender[256];
+    char type[32];
+} LpMinimapWaypoint;
+
+/* Marker kinds (spec §5). Markers are never colour-only
+ * (U-74 F347.5 — shape + label per marker; the U-74 cue
+ * table's radar rows are the same two shapes, applied here):
+ * self = filled circle + white ring + `YOU`; friend =
+ * filled circle + name on hover/select; other resident =
+ * hollow diamond + name; party = filled circle with a
+ * double ring + name, leader carries the `LEADER` word tag;
+ * ping pin = pin glyph + type word; waypoint flag = flag
+ * glyph + bearing line + distance; edge arrow = triangle at
+ * the edge circle + `<N> m` label. A party member who is
+ * also a friend shows the party shape, not the friend
+ * shape — one marker per avatar, the party kind wins. */
+typedef enum LpMinimapMarkerKind {
+    LP_MINIMAP_MARKER_SELF = 0,
+    LP_MINIMAP_MARKER_FRIEND = 1,
+    LP_MINIMAP_MARKER_OTHER = 2,
+    LP_MINIMAP_MARKER_PARTY = 3,
+    LP_MINIMAP_MARKER_PING_PIN = 4,
+    LP_MINIMAP_MARKER_WAYPOINT_FLAG = 5,
+    LP_MINIMAP_MARKER_EDGE_ARROW = 6
+} LpMinimapMarkerKind;
+
+/* LpMinimapMarker — one marker on the minimap. Positions are
+ * region-local metres (floats; CoarseLocation axes are u8
+ * 0–255 at 1 m steps, z ×4 to metres — spec §4.1). `px`/`py`
+ * are canvas coordinates from lp_minimap_project (unclamped
+ * when the marker is off-map; lp_minimap_edge_clamp gives
+ * the edge-circle position). `altitude_mark` is '^' (0x5E),
+ * 'v' (0x76), or 0. `edge_clamped` is 1 when the marker
+ * renders as an edge arrow, 0 when it renders in-map.
+ * `leader` is 1 only for a party leader (the LEADER word
+ * tag — a word, never colour alone). The shell never draws
+ * a marker from invented data: every avatar in the region
+ * is visible by design (the official viewer's green dots —
+ * F353.9), SEE_ON_MAP does NOT gate the in-region minimap
+ * (it governs the world-map friend lookup across regions);
+ * off-region party members show no dot, ever (§8). */
+typedef struct LpMinimapMarker {
+    int32_t kind; /* LpMinimapMarkerKind */
+    char id[64];
+    char name[256];
+    float x;
+    float y;
+    float z;
+    float distance_m;
+    float bearing_deg;
+    int32_t altitude_mark;
+    int32_t edge_clamped;
+    int32_t leader;
+    float px;
+    float py;
+} LpMinimapMarker;
+
+/*
+ * lp_minimap_zoom_span_m — the span in metres for a zoom
+ * step (spec §4.2): CLOSE 64, MEDIUM 128, FAR 256.
+ * Returns the span, or -1.0f for an unknown zoom value.
+ * Pure helper: computed for real by the stub.
+ */
+float lp_minimap_zoom_span_m(int32_t zoom);
+
+/*
+ * lp_minimap_bearing_degrees — bearing from north,
+ * clockwise (spec §4.1, survey T4): atan2(dx, dy),
+ * normalised to [0, 360). (128,128)->(200,200) = 45° (NE);
+ * due-west = 270°. Pure helper: computed for real by the
+ * stub. Returns -1.0f for NaN inputs.
+ */
+float lp_minimap_bearing_degrees(float dx, float dy);
+
+/*
+ * lp_minimap_distance_m — straight-line distance in metres
+ * (spec §4.1, survey T4): hypot(dx, dy). (128,128)->(200,200)
+ * = 101.82 m. Pure helper: computed for real by the stub.
+ * Returns -1.0f for NaN inputs.
+ */
+float lp_minimap_distance_m(float dx, float dy);
+
+/*
+ * lp_minimap_direction_word — the 8-way direction word from
+ * a bearing (spec §10): N/NE/E/SE/S/SW/W/NW, 22.5° sectors
+ * with N centred on 0°. Returns a pointer to a static
+ * string ("N", "NE", "E", "SE", "S", "SW", "W", "NW"), or
+ * "?" for a NaN/out-of-range bearing. Pure helper:
+ * computed for real by the stub.
+ */
+const char* lp_minimap_direction_word(float bearing_deg);
+
+/*
+ * lp_minimap_project — north-up mapping (spec §4.1, survey
+ * T1): px = centre + dx*scale, py = centre − dy*scale
+ * (north is +y, screen y flips), centre = canvas_px / 2,
+ * scale = canvas_px / span_m. Fills the px/py outputs (which may lie
+ * outside the canvas when the marker is off-map — the
+ * caller clamps with lp_minimap_edge_clamp). Returns 1
+ * when the point lies inside the edge circle (distance <=
+ * span_m / 2), 0 when it is outside, -1 for invalid
+ * arguments (NULL out, span_m <= 0, canvas_px <= 0, NaN).
+ * Pure helper: computed for real by the stub.
+ */
+int lp_minimap_project(float dx, float dy, float span_m,
+                       float canvas_px, float* px, float* py);
+
+/*
+ * lp_minimap_edge_clamp — clamp an off-map marker to the
+ * edge circle (spec §5.5, survey T3): the edge circle has
+ * radius canvas_px / 2 around the canvas centre. Fills
+ * the cx/cy outputs with the clamped position. Returns 1 when the
+ * point was moved (it renders as a triangle pointing
+ * outward + a `<N> m` label), 0 when it was already inside
+ * (copied unchanged), -1 for invalid arguments. Pure
+ * helper: computed for real by the stub.
+ */
+int lp_minimap_edge_clamp(float px, float py, float canvas_px,
+                          float* cx, float* cy);
+
+/*
+ * lp_minimap_region_handle — region handle from a MapBlock
+ * (spec §4.1, ViewerSession.kt:5075):
+ * ((blockX * 256L) << 32) | (blockY * 256L).
+ * Survey T6: block (1000,1000) → 1099511628032000;
+ * block (0,0) → 0. The shell computes a handle from a
+ * MapBlockInfo with this pinned math — no new lookup verb
+ * is needed for chat-link waypoints; the shell resolves the
+ * name with the existing lp_map_lookup first (spec §12).
+ * Pure helper: computed for real by the stub.
+ */
+int64_t lp_minimap_region_handle(int32_t block_x, int32_t block_y);
+
+/*
+ * lp_minimap_arrival — has the avatar arrived at the
+ * waypoint (spec §6.1, survey T7)? Returns 1 when
+ * distance_m < LP_MINIMAP_ARRIVAL_RADIUS_M (4 m), 0 when
+ * it has not, -1 for a negative/NaN distance. Pure helper:
+ * computed for real by the stub.
+ */
+int lp_minimap_arrival(float distance_m);
+
+/*
+ * lp_minimap_altitude_mark — the altitude mark for a
+ * marker (spec §4.5, survey T7): dz >= +10 m → '^' (94),
+ * dz <= -10 m → 'v' (118), inside ±10 m → 0 (plain dot).
+ * The threshold is the survey's proposal (O353.3, G-U79-2);
+ * the claim pins it. Pure helper: computed for real by the
+ * stub.
+ */
+int32_t lp_minimap_altitude_mark(float dz);
+
+/*
+ * lp_minimap_waypoint_serialize — write a waypoint as the
+ * per-account file text (spec §6.6, proposed, claim
+ * decides — D-U79-11 / O353.5 / G-U79-4):
+ *   # linkpoint-waypoint v1
+ *   region_handle=<int64>
+ *   region_name=<name>
+ *   x=<float>
+ *   y=<float>
+ *   z=<float>
+ *   source=map-tap|chat-link|promoted-ping
+ *   sender=<name or empty>
+ *   type=<type or empty>
+ *   created_ms=<int64>
+ * One waypoint per account, written on set/clear. Until the
+ * claim decides, the waypoint is session-local and clears on
+ * logout — the file is the PROPOSED store, not a landed one.
+ * The shell never persists a waypoint to a shared or
+ * grid-visible store (spec §11). Writes at most capacity
+ * bytes into `out` and `*required` to the full text length;
+ * returns 0 on success, 1 when the buffer is too small
+ * (*required is still set), -1 for invalid arguments.
+ * Pure helper: computed for real by the stub.
+ */
+int lp_minimap_waypoint_serialize(const LpMinimapWaypoint* wp,
+                                  char* out, size_t capacity,
+                                  size_t* required);
+
+/*
+ * lp_minimap_waypoint_parse — fail-safe-parse the
+ * per-account waypoint file text into `out`. A corrupt or
+ * empty file means NO waypoint (out is zeroed, return 1) —
+ * never a guessed position, never a crash. Unknown fields
+ * are ignored; a missing region_handle or an unparsable
+ * number fails the whole parse (return 1, out zeroed).
+ * Returns 0 on success, 1 when there is no waypoint to
+ * load, -1 for invalid arguments (NULL text / NULL out).
+ * Pure helper: computed for real by the stub.
+ */
+int lp_minimap_waypoint_parse(const char* text,
+                              LpMinimapWaypoint* wp);
+
+/*
+ * lp_minimap_capabilities_json — the minimap capabilities
+ * getter (spec §12, PROPOSED-ONLY, counted name 1 of 4).
+ * Flat snake_case booleans per audit C7:
+ *   { "minimap": bool, "waypoint_set": bool,
+ *     "waypoint_teleport": bool, "rotate": bool,
+ *     "edge_indicator": bool, "markers": bool,
+ *     "party_markers": bool, "ping_pins": bool }
+ * The `minimap_pin` key in lp_ping_capabilities_json flips
+ * with U-79 (U-75 §8) — until the claim lands it reads
+ * false and the pins are not drawn. The alternative the
+ * pre-stage may take is folding these keys into
+ * lp_map_capabilities_json (the minimap lives in MAP ·
+ * 1030) instead of a standalone getter — one owner per key
+ * either way. Fills `out` (NUL-terminated JSON); returns
+ * LP_NOT_LINKED until the export lands (the stub echoes the
+ * all-false JSON, never a live value), LP_INVALID_ARGUMENT
+ * for a NULL out or a too-small buffer. M2 honest values
+ * once landed: minimap/waypoint_set/edge_indicator/markers/
+ * party_markers/ping_pins true, waypoint_teleport false
+ * (claim-gated), rotate false (M3-gated).
+ */
+LpStatus lp_minimap_capabilities_json(char* out, size_t out_len);
+
+/*
+ * lp_minimap_waypoint_set — set the one waypoint slot
+ * (spec §6.2, PROPOSED-ONLY, counted name 2 of 4). The
+ * set paths: map tap (same-region only — the tapped point
+ * becomes region-local (x, y) at the avatar's z; the
+ * minimap shows only the current region, so a tap can
+ * never set a cross-region waypoint), full-map tap (only
+ * when the tapped tile IS the current region — otherwise
+ * the tap selects the region, it does not set a waypoint),
+ * chat coordinate link (any region — the SLURL carries
+ * region + coords; the shell reuses the teleport spec's §4
+ * resolver, it does not re-implement SLURL parsing),
+ * promoted ping (U-75 §5.3/§6.1 — a ping becomes a
+ * waypoint only when the receiver promotes it; a ping on
+ * its own stays transient, 8 s). Setting a new waypoint
+ * replaces the old one. Returns LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for a NULL/empty
+ * region_name, an out-of-range source, or a NaN
+ * coordinate. This is the map-tap / chat-link set path —
+ * NOT a second store: the stored waypoint stays owned by
+ * lp_ping_json (U-75 §8, audit C10) once that surface
+ * lands on Linux.
+ */
+LpStatus lp_minimap_waypoint_set(int64_t region_handle,
+                                 const char* region_name,
+                                 float x, float y, float z,
+                                 int32_t source);
+
+/*
+ * lp_minimap_waypoint_clear — clear the one waypoint slot
+ * (spec §6.1, PROPOSED-ONLY, counted name 3 of 4). Also
+ * fires on arrival (< 4 m) and on replace. Returns
+ * LP_NOT_LINKED until the export lands. The WAYPOINT row
+ * returns to its empty state (`No waypoint — promote a
+ * ping from chat to set one.`).
+ */
+LpStatus lp_minimap_waypoint_clear(void);
+
+/*
+ * lp_minimap_waypoint_teleport — teleport to the waypoint
+ * using its region handle directly (spec §6.5, PROPOSED-ONLY,
+ * counted name 4 of 4). CLAIM-GATED (D-U79-8): the verb name
+ * is the claim's (O-U79-S4, G-U79-9) — this spelling is the
+ * provisional proposal, the claim assigns the final name.
+ * Until the claim lands it, the WAYPOINT row never offers
+ * TELEPORT and a double-click sets the waypoint only. The
+ * verb takes the waypoint's region handle directly — no
+ * MapNameRequest round trip (D-U79-S6); the shell NEVER
+ * synthesises it from lp_teleport(region_name, …). Uses the
+ * standard teleport progress overlay and the CANCEL rule
+ * (CANCEL is local-only, it never sends TeleportCancel).
+ * Returns LP_NOT_LINKED until the export lands (and while
+ * the claim has not landed the verb), LP_INVALID_ARGUMENT
+ * when no waypoint is set.
+ */
+LpStatus lp_minimap_waypoint_teleport(void);
+
 
 #ifdef __cplusplus
 }
