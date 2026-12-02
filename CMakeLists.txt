@@ -1130,3 +1130,22 @@ add_executable(u32_voice_engine_harness
     tools/u32_voice_engine_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(u32_voice_engine_harness PRIVATE include)
+
+# xr_seam_harness — Phase 6 XR spike step 1, the XR seam (design §9 /
+# §14 U-33), mirror cycle 71: the pure XrCameraRig resolvers
+# (per-eye view / FOV + symmetric projection / project), the
+# XrSessionController state machine (legal edges only, illegal
+# transition = LP_ILLEGAL_STATE) and the XrRuntimeProbe surface with
+# the honest no-runtime stub probe — transcribed from the Android
+# trunk's XrCameraRigTest (9 tests) + XrSessionTest (7 tests),
+# session 274. The stub computes the pure seam for real; the probe
+# answers Absent honestly (no OpenXR runtime on this machine, no
+# SDK, no native calls). Same standing as the other harnesses: a
+# LINK CHECK ONLY. The Qt 6 consumption (Filament stereo view
+# config, keyboard-first, resizable window, XDG config) and the
+# live legs are specified in docs/XR-SEAM-PARAMETERS.md, not probed
+# here.
+add_executable(xr_seam_harness
+    tools/xr_seam_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(xr_seam_harness PRIVATE include)

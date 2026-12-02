@@ -12060,4 +12060,354 @@ int32_t lp_voice_apm_hardware_processing_off(void) {
     return 1;
 }
 
+/* ---- Phase 6 XR seam (design §9 / U-33), mirror cycle 71. -------- */
+/* The seam is pure (XrCameraRig + XrSessionController + the probe
+ * surface, session 274), so the stub computes it for real and the
+ * harness checks the trunk's XrCameraRigTest / XrSessionTest
+ * vectors against it. There is no runtime here: lp_xr_probe_no_runtime
+ * answers Absent honestly, and no native session / swapchain /
+ * controller-profile / loader symbol exists anywhere in this repo —
+ * bridge step 2 is device-gated and still to build. */
+static int xr_all_finite(const double* v, int n) {
+    for (int i = 0; i < n; i++) {
+        if (!std::isfinite(v[i])) return 0;
+    }
+    return 1;
+}
+
+/* v' = v + w·t + q.xyz × t, t = 2·(q.xyz × v) — the trunk formula.
+ * q is normalised first; a zero-norm quaternion is the identity. */
+static void xr_rotate(const double q[4], const double v[3],
+                      double out[3]) {
+    double n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] +
+                         q[3] * q[3]);
+    if (n < 1e-9) {
+        out[0] = v[0];
+        out[1] = v[1];
+        out[2] = v[2];
+        return;
+    }
+    double x = q[0] / n;
+    double y = q[1] / n;
+    double z = q[2] / n;
+    double w = q[3] / n;
+    double tx = 2.0 * (y * v[2] - z * v[1]);
+    double ty = 2.0 * (z * v[0] - x * v[2]);
+    double tz = 2.0 * (x * v[1] - y * v[0]);
+    out[0] = v[0] + w * tx + (y * tz - z * ty);
+    out[1] = v[1] + w * ty + (z * tx - x * tz);
+    out[2] = v[2] + w * tz + (x * ty - y * tx);
+}
+
+LpXrGraphicsBinding lp_xr_graphics_binding(void) {
+    return LP_XR_GRAPHICS_BINDING_VULKAN;
+}
+
+LpXrReferenceSpace lp_xr_reference_space(void) {
+    return LP_XR_REFERENCE_SPACE_LOCAL;
+}
+
+LpStatus lp_xr_rotate_vector(const double q[4], const double v[3],
+                             double out[3]) {
+    if (q == nullptr || v == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!xr_all_finite(q, 4) || !xr_all_finite(v, 3)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    xr_rotate(q, v, out);
+    return LP_OK;
+}
+
+LpStatus lp_xr_eye_view(const double head_position[3],
+                        const double head_orientation[4],
+                        LpXrEye eye, double ipd_meters,
+                        LpXrEyeView* out) {
+    if (head_position == nullptr || head_orientation == nullptr ||
+        out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!xr_all_finite(head_position, 3) ||
+        !xr_all_finite(head_orientation, 4)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!std::isfinite(ipd_meters) || ipd_meters < 0.0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (eye != LP_XR_EYE_LEFT && eye != LP_XR_EYE_RIGHT) {
+        return LP_INVALID_ARGUMENT;
+    }
+    static const double kForward[3] = {1.0, 0.0, 0.0};
+    static const double kUp[3] = {0.0, 0.0, 1.0};
+    static const double kRight[3] = {0.0, 1.0, 0.0};
+    double forward[3];
+    double up[3];
+    double right[3];
+    xr_rotate(head_orientation, kForward, forward);
+    xr_rotate(head_orientation, kUp, up);
+    xr_rotate(head_orientation, kRight, right);
+    double half = ipd_meters / 2.0;
+    double sign = (eye == LP_XR_EYE_LEFT) ? -1.0 : 1.0;
+    for (int i = 0; i < 3; i++) {
+        out->eye[i] = head_position[i] + sign * half * right[i];
+        out->target[i] = out->eye[i] + forward[i];
+        out->up[i] = up[i];
+    }
+    return LP_OK;
+}
+
+LpStatus lp_xr_flat_eye_views(const double eye[3],
+                              const double target[3],
+                              const double up[3],
+                              LpXrEyeView* out_left,
+                              LpXrEyeView* out_right) {
+    if (eye == nullptr || target == nullptr || up == nullptr ||
+        out_left == nullptr || out_right == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!xr_all_finite(eye, 3) || !xr_all_finite(target, 3) ||
+        !xr_all_finite(up, 3)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    for (int i = 0; i < 3; i++) {
+        out_left->eye[i] = eye[i];
+        out_left->target[i] = target[i];
+        out_left->up[i] = up[i];
+        out_right->eye[i] = eye[i];
+        out_right->target[i] = target[i];
+        out_right->up[i] = up[i];
+    }
+    return LP_OK;
+}
+
+/* Shared asymmetric-frustum builder: row-major 4x4, OpenGL clip
+ * convention (near -> NDC z -1, far -> +1). */
+static void xr_frustum(double left, double right, double bottom,
+                       double top, double near, double far,
+                       double out[16]) {
+    for (int i = 0; i < 16; i++) out[i] = 0.0;
+    out[0] = 2.0 * near / (right - left);
+    out[2] = (right + left) / (right - left);
+    out[5] = 2.0 * near / (top - bottom);
+    out[6] = (top + bottom) / (top - bottom);
+    out[10] = -(far + near) / (far - near);
+    out[11] = -2.0 * far * near / (far - near);
+    out[14] = -1.0;
+}
+
+LpStatus lp_xr_fov_to_projection(const LpXrFov* fov, double near,
+                                 double far, double out[16]) {
+    if (fov == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!std::isfinite(fov->angle_left) ||
+        !std::isfinite(fov->angle_right) ||
+        !std::isfinite(fov->angle_up) ||
+        !std::isfinite(fov->angle_down)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!(near > 0.0) || !std::isfinite(near) || !(far > near) ||
+        !std::isfinite(far)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    double left = near * std::tan(fov->angle_left);
+    double right = near * std::tan(fov->angle_right);
+    double bottom = near * std::tan(fov->angle_down);
+    double top = near * std::tan(fov->angle_up);
+    if (!(right > left && top > bottom)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    xr_frustum(left, right, bottom, top, near, far, out);
+    return LP_OK;
+}
+
+LpStatus lp_xr_symmetric_projection(double vertical_fov_radians,
+                                    double aspect, double near,
+                                    double far, double out[16]) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!(vertical_fov_radians > 0.0) ||
+        !(vertical_fov_radians < 3.14159265358979323846) ||
+        !std::isfinite(vertical_fov_radians)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!(aspect > 0.0) || !std::isfinite(aspect)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!(near > 0.0) || !std::isfinite(near) || !(far > near) ||
+        !std::isfinite(far)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    double top = near * std::tan(vertical_fov_radians / 2.0);
+    double right = top * aspect;
+    xr_frustum(-right, right, -top, top, near, far, out);
+    return LP_OK;
+}
+
+LpStatus lp_xr_project(const double m[16], double x, double y,
+                       double z, double out_ndc[3]) {
+    if (m == nullptr || out_ndc == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!xr_all_finite(m, 16) || !std::isfinite(x) ||
+        !std::isfinite(y) || !std::isfinite(z)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    double w = m[12] * x + m[13] * y + m[14] * z + m[15];
+    if (w == 0.0 || !std::isfinite(w)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    out_ndc[0] = (m[0] * x + m[1] * y + m[2] * z + m[3]) / w;
+    out_ndc[1] = (m[4] * x + m[5] * y + m[6] * z + m[7]) / w;
+    out_ndc[2] = (m[8] * x + m[9] * y + m[10] * z + m[11]) / w;
+    return LP_OK;
+}
+
+LpStatus lp_xr_probe_no_runtime(LpXrProbeResult* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    out->kind = LP_XR_PROBE_ABSENT;
+    out->runtime_name[0] = '\0';
+    std::strncpy(out->reason, LP_XR_NO_RUNTIME_REASON,
+                 sizeof(out->reason) - 1);
+    out->reason[sizeof(out->reason) - 1] = '\0';
+    /* No native probe ran on this machine, so no XrResult code is
+     * invented — exactly the trunk's NoRuntimeXrProbe. */
+    out->has_xr_result = 0;
+    out->xr_result = 0;
+    return LP_OK;
+}
+
+/* The controller: pure state machine, no native handle. The struct
+ * lives here (opaque to callers) because the stub IS the stand-in
+ * .so; the real base export will own the same shape behind the
+ * same ABI. */
+struct LpXrSessionController {
+    LpXrProbeFn probe;
+    void* probe_ctx;
+    LpXrSessionState state;
+    char runtime_name[256];
+    char last_error[512];
+};
+
+LpStatus lp_xr_controller_create(LpXrProbeFn probe, void* probe_ctx,
+                                 LpXrSessionController** out) {
+    if (probe == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    LpXrSessionController* c =
+        static_cast<LpXrSessionController*>(std::malloc(sizeof(*c)));
+    if (c == nullptr) return LP_NOT_LINKED; /* allocation failure */
+    c->probe = probe;
+    c->probe_ctx = probe_ctx;
+    c->state = LP_XR_STATE_IDLE;
+    c->runtime_name[0] = '\0';
+    c->last_error[0] = '\0';
+    *out = c;
+    return LP_OK;
+}
+
+LpStatus lp_xr_controller_destroy(LpXrSessionController* controller) {
+    if (controller == nullptr) return LP_OK;
+    std::free(controller);
+    return LP_OK;
+}
+
+LpStatus lp_xr_controller_probe_runtime(
+        LpXrSessionController* controller) {
+    if (controller == nullptr) return LP_INVALID_ARGUMENT;
+    if (controller->state != LP_XR_STATE_IDLE) {
+        return LP_ILLEGAL_STATE;
+    }
+    controller->state = LP_XR_STATE_PROBING;
+    LpXrProbeResult result = controller->probe(controller->probe_ctx);
+    switch (result.kind) {
+        case LP_XR_PROBE_PRESENT:
+            std::strncpy(controller->runtime_name, result.runtime_name,
+                         sizeof(controller->runtime_name) - 1);
+            controller->runtime_name[sizeof(controller->runtime_name) -
+                                     1] = '\0';
+            controller->state = LP_XR_STATE_READY;
+            break;
+        case LP_XR_PROBE_ABSENT:
+        case LP_XR_PROBE_LOADER_MISSING:
+            controller->runtime_name[0] = '\0';
+            controller->state = LP_XR_STATE_NO_RUNTIME;
+            break;
+        case LP_XR_PROBE_ERROR:
+        default:
+            /* A probe that throws is latched as ERROR with the
+             * failure kept in last_error — state, never thrown. */
+            std::strncpy(controller->last_error, result.reason,
+                         sizeof(controller->last_error) - 1);
+            controller->last_error[sizeof(controller->last_error) - 1] =
+                '\0';
+            controller->state = LP_XR_STATE_ERROR;
+            break;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_xr_controller_begin_session(
+        LpXrSessionController* controller) {
+    if (controller == nullptr) return LP_INVALID_ARGUMENT;
+    if (controller->state != LP_XR_STATE_READY) {
+        return LP_ILLEGAL_STATE;
+    }
+    controller->state = LP_XR_STATE_SESSION_RUNNING;
+    return LP_OK;
+}
+
+LpStatus lp_xr_controller_end_session(
+        LpXrSessionController* controller) {
+    if (controller == nullptr) return LP_INVALID_ARGUMENT;
+    if (controller->state != LP_XR_STATE_SESSION_RUNNING) {
+        return LP_ILLEGAL_STATE;
+    }
+    controller->state = LP_XR_STATE_SESSION_STOPPED;
+    return LP_OK;
+}
+
+LpStatus lp_xr_controller_reset(LpXrSessionController* controller) {
+    if (controller == nullptr) return LP_INVALID_ARGUMENT;
+    if (controller->state != LP_XR_STATE_NO_RUNTIME &&
+        controller->state != LP_XR_STATE_SESSION_STOPPED &&
+        controller->state != LP_XR_STATE_ERROR) {
+        return LP_ILLEGAL_STATE;
+    }
+    controller->state = LP_XR_STATE_IDLE;
+    controller->runtime_name[0] = '\0';
+    controller->last_error[0] = '\0';
+    return LP_OK;
+}
+
+LpStatus lp_xr_controller_state(const LpXrSessionController* controller,
+                                LpXrSessionState* out) {
+    if (controller == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *out = controller->state;
+    return LP_OK;
+}
+
+LpStatus lp_xr_controller_runtime_name(
+        const LpXrSessionController* controller,
+        char* buf, size_t buf_len) {
+    if (controller == nullptr || buf == nullptr || buf_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::strncpy(buf, controller->runtime_name, buf_len - 1);
+    buf[buf_len - 1] = '\0';
+    return LP_OK;
+}
+
+LpStatus lp_xr_controller_last_error(
+        const LpXrSessionController* controller,
+        char* buf, size_t buf_len) {
+    if (controller == nullptr || buf == nullptr || buf_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::strncpy(buf, controller->last_error, buf_len - 1);
+    buf[buf_len - 1] = '\0';
+    return LP_OK;
+}
+
 } // extern "C"

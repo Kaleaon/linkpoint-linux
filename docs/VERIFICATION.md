@@ -8165,3 +8165,134 @@ not failed checks). Login + animesh ran rc 0, base_not_linked, no
   floor. Nothing was downloaded this cycle; source-only work,
   /tmp harness binaries removed.
 - Base-seed untouched (read-only reference only).
+
+# Verification record — Linkpoint Linux, mirror cycle 71 (Dec 2, 2026)
+
+Mirror cycle 71: Phase 6 XR spike step 1 — the XR seam (design §9 /
+§14 U-33, session 274). The design-first spec IS complete in
+NEW-VERSION-DESIGN.md §9; the Android trunk seam code was still in
+flight / uncommitted when this contract was written, so this
+section mirrors the DESIGN spec as a C ABI contract — cycle 72
+re-verifies against the landed trunk. Base surface pinned
+field-for-field against design §9 (read-only) + the trunk's
+`core/.../xr/` files read read-only as a reference for exact
+constants and vectors only: `XrCameraRig.kt` (rotateVector /
+eyeView / flatEyeViews / fovToProjection / symmetricProjection /
+project + frustum), `XrSession.kt` (XrProbeResult / XrRuntimeProbe
+/ NoRuntimeXrProbe / XrSessionController), `XrCameraRigTest.kt`
+(9 tests) and `XrSessionTest.kt` (7 tests) — every vector
+transcribed into the harness. The base has NO exported C ABI yet —
+no @CName exports, no generated header, no .so — so the header
+remains a documented target contract the base-side export must
+satisfy. Base-seed untouched (U-67 in flight; flag-blocked). NO
+WORK-QUEUE claim; shared-core: none.
+
+## 1. XR seam harness (C++ / C ABI call shape) — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude tools/xr_seam_harness.cpp \
+    tools/linkpoint_base_stub.cpp -o /tmp/xr_seam_harness
+/tmp/xr_seam_harness
+```
+
+Compiles clean (`g++ -std=c++17 -Wall -Wextra`, zero warnings),
+exit 0, all 161 stub checks pass:
+
+- T1 identity pose splits the eyes along +Y (8: left
+  `(0, −0.032, 0)`, right `(0, 0.032, 0)`, both look +X, up +Z),
+  T2 90° yaw (8: forward +X → +Y, right +Y → −X, head
+  `(10, 20, 1.7)`), T3 IPD 0 collapses both eyes to the head (5),
+  T4 non-unit `(0,0,0,2)` == unit, zero-norm == identity, no
+  crash (5), T5 rotateVector agrees with directionFrom on +X (4),
+  T6 flat eye views identical left/right (5), T7 symmetric
+  projection (16: `m[0] == m[5] == 1`, near → NDC z −1, far → +1,
+  centre z `0.8018018018018018` — nonlinear depth, NOT 0 at
+  mid-depth; 60° flat shape `m[0] = 1/tan(30°)/(16/9)`), T8
+  asymmetric FOV (10: `m[2] != 0`, each frustum plane at near
+  maps to its NDC edge), T9 invalid inputs → `LP_INVALID_ARGUMENT`
+  (18: negative IPD, NaN head/quaternion, bogus eye enum, NULL
+  pointers, near 0, far == near, inverted FOV, vertical FOV 0,
+  aspect 0, projection w == 0, NULL probe / NULL create args),
+  S1 happy path (14: full graph, runtime name carried, reset
+  clears name + last error), S2 Absent probe lands NO_RUNTIME,
+  begin → `LP_ILLEGAL_STATE`, reset → IDLE (8), S3 LoaderMissing
+  lands NO_RUNTIME (6), S4 error probe latches ERROR with
+  last_error "loader segfault", reset clears it (8), S5 illegal
+  transitions → `LP_ILLEGAL_STATE` (25: every illegal edge +
+  NULL-handle validation; destroy NULL is a no-op `LP_OK`), S6
+  shipped stub probe returns Absent with the oracle's exact
+  reason and `has_xr_result == 0` — no code invented (4), S7
+  Present probe carries its runtime name ("Quest Link", 5), S8
+  the shipped stub probe drives the controller to NO_RUNTIME (6),
+  C1–C6 constants (IPD 0.064 fallback-only, loader 1.1.65, flat
+  FOV 60°, binding Vulkan, reference space LOCAL, no-runtime
+  reason string).
+- The stub computes the pure seam for real; the probe answers
+  Absent honestly (no OpenXR SDK, no runtime, no native calls).
+  New `LpStatus` value `LP_ILLEGAL_STATE` (= 3) is the C form of
+  Kotlin's `IllegalStateException` for the controller's
+  legal-edges-only graph. No native session / swapchain /
+  controller-profile / loader symbol exists anywhere in this repo
+  — bridge step 2 is device-gated and still to build. No
+  Cardboard / GVR anywhere.
+
+## 2. Prior surfaces untouched
+
+Login screen + start-location control + animesh + E-1 + U-59 +
+E-3 + voice-gate + U-60 + eviction + camera + camera-floater +
+light-fade + LOD-policy + LOD-UI + retry-teleport +
+teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 + U-68 +
+U-69 + U-74 + U-79 + E-4 + E-5 + E-7 + spot-projector +
+spot-shadows + material + HUD + diagnostics + i18n +
+language-section + layout-theme + scope + script-dialogs +
+streaming + filament + AO + photo-studio + omnifilter + U-51 +
+U-52 + U-54 + U-55 + U-56 + U-57 + amblit + amblit wiring +
+ObjectMedia + media-playback + voice-signaling + U-32 contracts
+untouched; all 55 prior harnesses re-run after the stub
+extension, still base_not_linked as expected, zero compile
+warnings (full re-run TOTAL in §3).
+
+## 3. Harness results
+
+All 56 harnesses re-run after the stub change (stub compiled
+once, linked per harness — cycle-63 method); TOTAL [ok] = 4888
+(4727 cycle-70 baseline + 161 new). The run log diff vs cycle 70
+shows xr_seam as the only added harness; every prior harness
+matches its baseline count exactly (voice_signaling 132,
+object_media 64, u57 180, director 236, diagnostics 110, i18n
+99, language_section 87, u32 83). Zero [FAIL] markers (the one
+"FAIL" string in the run log is the `TOTAL_FAIL_BRACKET=0`
+label). Login + animesh ran rc 0, base_not_linked, no [ok]
+format. `/tmp` harness binaries removed. Run log:
+goal hidden_files/scratch-xrc71/run_all.log.
+
+## 4. Live legs (not attempted — wait on the .so + a runtime + a device)
+
+- No live leg: no `.so`, no Qt build, no OpenXR SDK, no runtime,
+  no device; the live legs D-U33-L1–L5 (probe Present on a
+  runtime machine, session begin/end on a headset, per-eye
+  present via swapchain images as Filament targets, flat
+  fallback "No XR runtime found" + Back, controller profiles +
+  in-headset UI) wait on the `.so` + the native bridge (session
+  + swapchain creation) + a runtime + a device. Local OpenSim
+  answers on `127.0.0.1:9000` (HTTP 404 = grid listening; grid
+  was UP at cycle start, no restore needed).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet — the header remains a
+  documented target contract).
+- Live XR legs D-U33-L1–L5 wait on the `.so` + the native bridge
+  + an XR runtime + a device (the Linux OpenXR loader is not
+  staged here — the 1.1.65 AAR is Android-only; a Linux
+  loader/SDK is a later, disk-gated decision).
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 48 GB free at cycle start, 47 GB at close — BELOW the
+  55 GB floor (the ~1 GB moved during the cycle is other
+  concurrent work; this cycle's own footprint is ~50 KB of
+  sources, no downloads, /tmp harness binaries removed).
+- Base-seed untouched (read-only reference only).

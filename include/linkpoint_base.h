@@ -4048,11 +4048,15 @@ int lp_mesh_fetcher_failure(LpMeshFetcher* fetcher,
  * sections return plain int, 0 = success); the values
  * are chosen so LP_OK == 0 keeps the old convention.
  * LP_NOT_LINKED is what the stub returns for every
- * session call until the export lands. */
+ * session call until the export lands. LP_ILLEGAL_STATE is the C
+ * form of Kotlin's IllegalStateException, added for the XR session
+ * controller (cycle 71): a transition the legal-edges-only graph
+ * does not contain returns it instead of throwing. */
 typedef enum LpStatus {
     LP_OK = 0,
     LP_NOT_LINKED = 1,
-    LP_INVALID_ARGUMENT = 2
+    LP_INVALID_ARGUMENT = 2,
+    LP_ILLEGAL_STATE = 3
 } LpStatus;
 
 /* LOD UI constants (lod-ui-spec §3). The upper clamp on
@@ -20860,6 +20864,329 @@ int32_t lp_voice_engine_requires_max_bundle(void);
  * capture post-processor. Pure, always 1.
  */
 int32_t lp_voice_apm_hardware_processing_off(void);
+
+/* ================================================================== */
+/* Phase 6 XR spike, step 1 — the XR seam (design §9 / §14 U-33,      */
+/* mirror cycle 71). The design-first spec IS complete (NEW-VERSION-  */
+/* DESIGN.md §9, session 274, Dec 2, 2026); the Android trunk seam   */
+/* code was still in flight/uncommitted when this contract was        */
+/* written, so this section mirrors the DESIGN spec, not the trunk    */
+/* files — cycle 72 re-verifies against the landed trunk. The trunk   */
+/* xr/ files were read read-only as a reference for exact constants   */
+/* and test vectors only.                                             */
+/*                                                                     */
+/* What this section IS: the pure seam — per-eye view/projection      */
+/* math (XrCameraRig), the session state machine (XrSessionController) */
+/* and the runtime-probe surface (XrRuntimeProbe + the honest          */
+/* no-runtime stub). Pure C, no OpenXR SDK, no native OpenXR calls,   */
+/* no loader: the stub computes the pure resolvers and the state       */
+/* machine for real, and the probe answers Absent honestly on this    */
+/* machine.                                                            */
+/*                                                                     */
+/* What is DELIBERATELY NOT declared here: no native session /        */
+/* swapchain symbol (bridge step 2, device-gated), no controller-      */
+/* profile symbol, no loader symbol, no swapchain-images-as-           */
+/* Filament-targets symbol, no in-headset UI symbol, no Cardboard /   */
+/* GVR symbol anywhere (design §9: OpenXR is the only VR path).       */
+/*                                                                     */
+/* Standing fact (unchanged): the base has NO exported C ABI yet —    */
+/* no @CName exports, no generated header, no .so. This header        */
+/* remains a documented target contract the base-side export must     */
+/* satisfy; label it so, never fake a link.                           */
+/*                                                                     */
+/* Conventions (design §9, pinned — do not re-derive them):           */
+/* - SL world, z-up, metres. Identity head orientation looks along    */
+/*   +X with up +Z — the trunk orbit camera's convention               */
+/*   (WorldRenderer yaw 0 = +X, lookAt up (0,0,1)).                   */
+/* - Orientation is a quaternion [x, y, z, w], the same convention    */
+/*   as Environment.directionFrom, which rotates +X.                  */
+/* - forward = q·(1,0,0), up = q·(0,0,1), right = q·(0,1,0);          */
+/*   (forward, right, up) is right-handed (forward × right = up).     */
+/* - Left eye is head − (IPD/2)·right, right eye head +               */
+/*   (IPD/2)·right; eye target = eye position + forward — the exact   */
+/*   triple Filament's Camera.lookAt(eye, target, up) takes.          */
+/* - Default IPD 0.064 m is the trunk FALLBACK ONLY — the live path   */
+/*   uses the per-eye poses from xrLocateViews verbatim (the runtime  */
+/*   already applies the wearer's IPD); the IPD split exists for the  */
+/*   flat fallback and procedural poses only.                         */
+/* - Projection is the standard asymmetric frustum in OpenGL clip     */
+/*   convention (near → NDC z −1, far → +1), row-major double[16].    */
+/* - Flat mode (no session): both eyes take the orbit camera's        */
+/*   eye/target/up, so XR is a second presentation of the one world,  */
+/*   never a second world pipeline — and the rig NEVER re-derives     */
+/*   the flat projection (the symmetric helper is the per-eye          */
+/*   symmetric fallback only).                                         */
+/* - Loader is Khronos 1.1.65, staged at                              */
+/*   ~/workspace/tools/openxr/v1.1.65/                                 */
+/*   (openxr_loader_for_android-1.1.65.aar); trunk minSdk 26 >        */
+/*   loader AAR 24. Graphics binding is Vulkan                        */
+/*   (XrGraphicsBindingVulkanKHR); reference space is LOCAL.          */
+/* - The controller owns no native handle — the native session        */
+/*   (bridge step 2) attaches behind it on a device.                  */
+/* ================================================================== */
+
+/* XR seam constants. */
+#define LP_XR_DEFAULT_IPD_METERS 0.064
+#define LP_XR_LOADER_VERSION "1.1.65"
+#define LP_XR_FLAT_VERTICAL_FOV_DEGREES 60.0
+#define LP_XR_NO_RUNTIME_REASON "No XR runtime found on this device"
+
+/* LpXrEye — which eye a view is for. */
+typedef enum LpXrEye {
+    LP_XR_EYE_LEFT = 0,
+    LP_XR_EYE_RIGHT = 1
+} LpXrEye;
+
+/* LpXrGraphicsBinding — the pinned graphics binding (design §9:
+ * Vulkan, XrGraphicsBindingVulkanKHR — Filament on Vulkan). The
+ * enum has one value by design: the binding is DECIDED, not a knob. */
+typedef enum LpXrGraphicsBinding {
+    LP_XR_GRAPHICS_BINDING_VULKAN = 0
+} LpXrGraphicsBinding;
+
+/* LpXrReferenceSpace — the pinned reference space (design §9:
+ * LOCAL). One value by design. */
+typedef enum LpXrReferenceSpace {
+    LP_XR_REFERENCE_SPACE_LOCAL = 0
+} LpXrReferenceSpace;
+
+/* LpXrFov — a runtime per-eye XrFovf: angles in radians; left/down
+ * are negative (XrFovf convention). */
+typedef struct LpXrFov {
+    double angle_left;
+    double angle_right;
+    double angle_up;
+    double angle_down;
+} LpXrFov;
+
+/* LpXrEyeView — one eye's lookAt triple, ready for a Filament
+ * camera: eye, target = eye + forward, up. */
+typedef struct LpXrEyeView {
+    double eye[3];
+    double target[3];
+    double up[3];
+} LpXrEyeView;
+
+/* LpXrSessionState — the session lifecycle states. Only the edges
+ * in the controller functions below exist. */
+typedef enum LpXrSessionState {
+    LP_XR_STATE_IDLE = 0,
+    LP_XR_STATE_PROBING = 1,
+    LP_XR_STATE_NO_RUNTIME = 2,
+    LP_XR_STATE_READY = 3,
+    LP_XR_STATE_SESSION_RUNNING = 4,
+    LP_XR_STATE_SESSION_STOPPED = 5,
+    LP_XR_STATE_ERROR = 6
+} LpXrSessionState;
+
+/* LpXrProbeKind — the probe result kinds (XrProbeResult). */
+typedef enum LpXrProbeKind {
+    LP_XR_PROBE_PRESENT = 0,
+    LP_XR_PROBE_ABSENT = 1,
+    LP_XR_PROBE_LOADER_MISSING = 2,
+    LP_XR_PROBE_ERROR = 3
+} LpXrProbeKind;
+
+/* LpXrProbeResult — one probe outcome. runtime_name is set only
+ * for PRESENT; reason carries the Absent / LoaderMissing / Error
+ * text; xr_result is the native probe's XrResult code when one ran,
+ * and has_xr_result is 0 when no native probe ran — 0 means "no
+ * code reported", never an invented one (the shipped stub probe
+ * returns Absent with has_xr_result == 0). kind ERROR is the C
+ * form of the Kotlin "probe throws" rule: a probe that cannot run
+ * reports ERROR with the failure in reason, and the controller
+ * latches ERROR with last_error set instead of propagating. */
+typedef struct LpXrProbeResult {
+    LpXrProbeKind kind;
+    char runtime_name[256];
+    char reason[512];
+    int32_t has_xr_result;
+    int32_t xr_result;
+} LpXrProbeResult;
+
+/* LpXrProbeFn — the probe surface the native bridge implements
+ * (nativeProbeRuntime). The controller calls it with probe_ctx and
+ * takes the returned result by value; it must not return an
+ * uninitialised struct. A probe that fails to run returns kind
+ * LP_XR_PROBE_ERROR (never a crash, never an invented code). */
+typedef LpXrProbeResult (*LpXrProbeFn)(void* probe_ctx);
+
+/* LpXrSessionController — opaque. The controller owns no native
+ * handle; the native session (bridge step 2) attaches behind it
+ * on a device. Created by lp_xr_controller_create, freed by
+ * lp_xr_controller_destroy. */
+typedef struct LpXrSessionController LpXrSessionController;
+
+/* lp_xr_graphics_binding — the pinned binding, pure, always
+ * LP_XR_GRAPHICS_BINDING_VULKAN. */
+LpXrGraphicsBinding lp_xr_graphics_binding(void);
+
+/* lp_xr_reference_space — the pinned reference space, pure, always
+ * LP_XR_REFERENCE_SPACE_LOCAL. */
+LpXrReferenceSpace lp_xr_reference_space(void);
+
+/*
+ * lp_xr_rotate_vector — rotates v by quaternion q ([x, y, z, w]).
+ * q is normalised first, so a non-unit quaternion still rotates
+ * correctly, and a zero-norm quaternion is the identity (XrCameraRig.
+ * rotateVector). Returns LP_OK; LP_INVALID_ARGUMENT for a NULL
+ * pointer or a non-finite component.
+ */
+LpStatus lp_xr_rotate_vector(const double q[4], const double v[3],
+                             double out[3]);
+
+/*
+ * lp_xr_eye_view — one eye's view from a head pose (XrCameraRig.
+ * eyeView). head_position is metres in SL world, head_orientation
+ * a [x, y, z, w] quaternion; ipd_meters must be >= 0 (default
+ * LP_XR_DEFAULT_IPD_METERS when the runtime supplies no per-eye
+ * poses — fallback only, see the section header). Pure: the stub
+ * computes it. Returns LP_OK; LP_INVALID_ARGUMENT for a NULL
+ * pointer, a non-finite pose component, or a negative / non-finite
+ * IPD.
+ */
+LpStatus lp_xr_eye_view(const double head_position[3],
+                        const double head_orientation[4],
+                        LpXrEye eye, double ipd_meters,
+                        LpXrEyeView* out);
+
+/*
+ * lp_xr_flat_eye_views — flat mode (XrCameraRig.flatEyeViews):
+ * both eyes take the orbit camera's eye/target/up, so XR is a
+ * second presentation of the one world. Pure: the stub computes
+ * it. Returns LP_OK; LP_INVALID_ARGUMENT for a NULL pointer or a
+ * non-finite component.
+ */
+LpStatus lp_xr_flat_eye_views(const double eye[3],
+                              const double target[3],
+                              const double up[3],
+                              LpXrEyeView* out_left,
+                              LpXrEyeView* out_right);
+
+/*
+ * lp_xr_fov_to_projection — the asymmetric-frustum 4x4 from a
+ * runtime per-eye FOV plus near/far (both > 0, far > near),
+ * row-major double[16], OpenGL clip convention (XrCameraRig.
+ * fovToProjection). Pure: the stub computes it. Returns LP_OK;
+ * LP_INVALID_ARGUMENT for a NULL pointer, a non-finite FOV,
+ * 0 < near < far violated, or a frustum that does not span
+ * (right <= left or top <= bottom).
+ */
+LpStatus lp_xr_fov_to_projection(const LpXrFov* fov, double near,
+                                 double far, double out[16]);
+
+/*
+ * lp_xr_symmetric_projection — the symmetric projection from a
+ * vertical FOV (radians) + aspect (XrCameraRig.symmetricProjection).
+ * The flat world's shape is 60 degrees vertical (WorldRenderer
+ * setProjection(60.0, aspect, ...)); this is the per-eye symmetric
+ * fallback only — the rig never re-derives the flat camera's
+ * projection. Pure: the stub computes it. Returns LP_OK;
+ * LP_INVALID_ARGUMENT for a NULL pointer, a vertical FOV outside
+ * (0, PI), a non-positive / non-finite aspect, or 0 < near < far
+ * violated.
+ */
+LpStatus lp_xr_symmetric_projection(double vertical_fov_radians,
+                                    double aspect, double near,
+                                    double far, double out[16]);
+
+/*
+ * lp_xr_project — projects a view-space point through a row-major
+ * 4x4 to NDC, dividing by w (XrCameraRig.project). Pure: the stub
+ * computes it. Returns LP_OK; LP_INVALID_ARGUMENT for a NULL
+ * pointer or a projection w of 0 / non-finite.
+ */
+LpStatus lp_xr_project(const double m[16], double x, double y,
+                       double z, double out_ndc[3]);
+
+/*
+ * lp_xr_probe_no_runtime — the shipped stub probe (NoRuntimeXrProbe):
+ * returns Absent(LP_XR_NO_RUNTIME_REASON, no XrResult code) — the
+ * Kotlin form of the oracle's probe behaviour (XR-NOTES.md: on
+ * non-XR devices the probe returns a non-zero XrResult and the
+ * activity shows "No XR runtime found" with a Back button, never a
+ * crash). No loader, no runtime, no native probe ran on this
+ * machine, so has_xr_result is 0 — no code is invented. Pure: the
+ * stub computes it. Returns LP_OK; LP_INVALID_ARGUMENT for a NULL
+ * out.
+ */
+LpStatus lp_xr_probe_no_runtime(LpXrProbeResult* out);
+
+/*
+ * lp_xr_controller_create — creates the session state machine
+ * (XrSessionController) bound to a probe function. The probe is
+ * called only from lp_xr_controller_probe_runtime, never at
+ * create time. Returns LP_OK; LP_INVALID_ARGUMENT for a NULL
+ * probe or a NULL out; LP_NOT_LINKED only if the controller
+ * allocation itself fails (no fitting status exists yet). The
+ * controller starts in IDLE with no runtime name and no last error.
+ */
+LpStatus lp_xr_controller_create(LpXrProbeFn probe, void* probe_ctx,
+                                 LpXrSessionController** out);
+
+/* lp_xr_controller_destroy — frees a controller. A NULL handle is
+ * a no-op returning LP_OK. */
+LpStatus lp_xr_controller_destroy(LpXrSessionController* controller);
+
+/*
+ * lp_xr_controller_probe_runtime — IDLE --probeRuntime--> PROBING
+ * --> READY | NO_RUNTIME | ERROR. A Present probe sets the runtime
+ * name and lands READY; Absent / LoaderMissing clear the name and
+ * land NO_RUNTIME; an ERROR probe latches ERROR with last_error set
+ * (the failure is state, never thrown). Returns LP_OK on a legal
+ * transition; LP_ILLEGAL_STATE when the controller is not IDLE;
+ * LP_INVALID_ARGUMENT for a NULL handle.
+ */
+LpStatus lp_xr_controller_probe_runtime(LpXrSessionController* controller);
+
+/*
+ * lp_xr_controller_begin_session — READY --beginSession-->
+ * SESSION_RUNNING. Returns LP_OK; LP_ILLEGAL_STATE when not READY;
+ * LP_INVALID_ARGUMENT for a NULL handle.
+ */
+LpStatus lp_xr_controller_begin_session(LpXrSessionController* controller);
+
+/*
+ * lp_xr_controller_end_session — SESSION_RUNNING --endSession-->
+ * SESSION_STOPPED. Returns LP_OK; LP_ILLEGAL_STATE when not
+ * SESSION_RUNNING; LP_INVALID_ARGUMENT for a NULL handle.
+ */
+LpStatus lp_xr_controller_end_session(LpXrSessionController* controller);
+
+/*
+ * lp_xr_controller_reset — NO_RUNTIME | SESSION_STOPPED | ERROR
+ * --reset--> IDLE, clearing the runtime name and the last error.
+ * Returns LP_OK; LP_ILLEGAL_STATE from any other state;
+ * LP_INVALID_ARGUMENT for a NULL handle.
+ */
+LpStatus lp_xr_controller_reset(LpXrSessionController* controller);
+
+/* lp_xr_controller_state — reads the current state. Returns LP_OK;
+ * LP_INVALID_ARGUMENT for a NULL handle or a NULL out. */
+LpStatus lp_xr_controller_state(const LpXrSessionController* controller,
+                                LpXrSessionState* out);
+
+/*
+ * lp_xr_controller_runtime_name — copies the runtime name from the
+ * last successful probe into buf (NUL-terminated, truncated to
+ * buf_len - 1); empty before any probe, after a reset, and after an
+ * Absent / LoaderMissing probe. Returns LP_OK; LP_INVALID_ARGUMENT
+ * for a NULL handle, a NULL buf, or a buf_len of 0.
+ */
+LpStatus lp_xr_controller_runtime_name(
+        const LpXrSessionController* controller,
+        char* buf, size_t buf_len);
+
+/*
+ * lp_xr_controller_last_error — copies the probe failure that put
+ * the controller in ERROR into buf (NUL-terminated, truncated);
+ * empty unless the state is ERROR. Returns LP_OK;
+ * LP_INVALID_ARGUMENT for a NULL handle, a NULL buf, or a buf_len
+ * of 0.
+ */
+LpStatus lp_xr_controller_last_error(
+        const LpXrSessionController* controller,
+        char* buf, size_t buf_len);
 
 
 #ifdef __cplusplus
