@@ -7150,3 +7150,152 @@ base-seed ops). No WORK-QUEUE claim.
   /tmp harness binaries removed.
 - Base-seed untouched (U-67 + U-52 AO overhaul in flight there;
   Session 2 flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 61 (Dec 2, 2026)
+
+## 1. What landed
+
+U-56 Simplified / onboarding mode (design §14), CORE LANDED in
+linkpoint-base remote main `116c08f4f` (2026-11-30; claim
+`6490445d`, record `5b37b2754`; suite 1028 → 1043), verified this
+cycle as an ancestor of remote base main `f251ca87` (compare API:
+ahead 60, behind 0). First U-56 mirror — never mirrored before.
+Base surface pinned field-for-field against remote `f251ca87`
+via GitHub API + raw reads — NOT from the stale local base-seed
+clone: `ViewerMode.kt` (182 lines — ViewerMode enum, parse
+fail-open to Extended, DEFAULT_MODE Simplified,
+SIMPLIFIED_DRAW_DISTANCE_METERS 64f, EXTENDED 128f,
+ModeDefaults, ViewerModeState, serialize/parse of the
+`linkpoint-viewer-mode v1` format), `Login.kt`
+(`LoginResult.firstLogin: Boolean? = null`, tolerant
+`first_login` parse), `ViewerSession.kt` (`_viewerMode`
+StateFlow + `viewerMode`, `_loginFirstLogin` + `loginFirstLogin`,
+`setViewerMode` / `loadViewerMode(text: String?)` /
+`viewerModeText()`, `drawDistanceMeters()`, `applyViewerMode`
+re-sending AgentUpdate when connected and the mode changed,
+connect() recording `firstLogin` and clearing `firstRun`,
+disconnect resetting `loginFirstLogin` only,
+`sendAgentUpdate` far via `drawDistanceMeters()`).
+
+Landed in this repo: the U-56 C ABI contract in
+include/linkpoint_base.h (new "Simplified / onboarding mode
+(U-56)" section, +311 lines): constants
+LP_VIEWER_MODE_SIMPLIFIED_FAR_METERS 64.0f /
+LP_VIEWER_MODE_EXTENDED_FAR_METERS 128.0f /
+LP_VIEWER_MODE_FILE_HEADER / LP_VIEWER_MODE_FILE_NAME
+"viewer-mode"; LpViewerMode, LpModeDefaults (draw distance,
+first-person avatar visible, camera offset rear view,
+camera offset scale), LpViewerModeState; six pure helpers
+(parse, name, defaults, fresh, serialize, parse_state — NOT
+counted names); seven counted session verbs — get, set, load,
+text, far, clear_first_run, login_first_login (the freeze
+moves 307 -> 314 standalone / 317 -> 324 standing order,
+PROPOSED-ONLY until the C-ABI claim freezes it).
+docs/U56-SIMPLIFIED-MODE-PARAMETERS.md (Qt 6 consumption:
+menu/XUI trim — Build + Communicate dropped entirely,
+Advanced/Develop/Admin remain; per-account file
+`~/.config/linkpoint/<account>/viewer-mode`; restart-at-
+startup default D-U56-L3; first-run onboarding; camera
+tuning via the U-61 surface; vectors T1–T9; decisions
+D-U56-L1–L4; gaps G-U56-L1–L6; live legs L1–L5);
+tools/u56_viewer_mode_harness.cpp + stub extension + CMake
+target.
+
+## 2. What did NOT change
+
+Login screen + start-location control + animesh + E-1 + U-59 +
+E-3 + voice-gate + U-60 + eviction + camera + camera-floater +
+light-fade + LOD-policy + LOD-UI + retry-teleport +
+teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 + U-68 +
+U-69 + U-74 + U-79 + E-4 + E-5 + E-7 + spot-projector +
+spot-shadows + material + HUD + diagnostics + i18n +
+language-section + layout-theme + scope + script-dialogs +
+streaming + filament + AO + photo-studio + omnifilter + U-51 +
+U-52 + U-54 + U-55 + amblit + amblit wiring contracts
+untouched. Base-seed untouched.
+
+One real bug found and fixed IN-CYCLE (stub, not contract):
+`lp_viewer_mode_parse_state(NULL)` first returned Extended
+instead of the fresh default (Simplified). The base
+distinguishes `loadViewerMode(null)` → `ViewerModeState.fresh()`
+from `parse(text)` with no `mode` line → Extended; the stub
+conflated them. Fixed before landing: NULL text now returns
+the fresh default directly, and the harness check "parse NULL
+text is the fresh default" passes (the "parse empty text is
+Extended" check still passes — the two cases stay distinct).
+
+## 3. Verification performed
+
+- New harness compiles clean (g++ -std=c++17 -Wall -Wextra,
+  zero warnings) and runs, all 83 stub checks pass: constants
+  3, parse 13 (fail-open incl. NULL/empty/unknown/case/trim),
+  names 2, defaults bundle 12 (both modes' far / visibility /
+  offset / scale + NULL/unknown guards), fresh default 4,
+  serialize 8 (exact text both states + NULL/too-small
+  guards), parse_state 19 (round-trips, comments/blank/
+  unknown lines, unknown/empty/missing mode fail-open,
+  missing/unparseable first_run fail-safe, spaced keys,
+  no-'=' lines, inline-comment trap faithful to the base,
+  NULL fresh vs empty Extended), far flips 64/128/64,
+  first-run clear-on-login model 3, first_login vs first-run
+  separation 2, session verbs 15 (every call fails honestly
+  vs the stub; getters echo the fresh-install defaults, never
+  caller values). Exit 0, zero [FAIL] markers.
+- ALL 50 harnesses re-run after the stub extension (one stub
+  object per harness, /tmp binaries removed after): TOTAL
+  4166 [ok] = 4083 cycle-60 baseline + 83 new (every prior
+  harness matches its baseline count exactly; login + animesh
+  ran rc 0, base_not_linked, no [ok] format; zero [FAIL]
+  markers; zero compile warnings on any harness). Per-harness
+  counts: accessibility 163, account_creation 114, amblit 42,
+  amblit_wiring 47, ao 134, camera_floater 36, camera 73,
+  diagnostics 110, director 236, e1_light 13, e3_light 14,
+  e3_remainder 55, e4_water_fog 60, e6_ambient 21, eviction 28,
+  filament 33, glow 118, hud 76, i18n 99, language_section 87,
+  layout_theme 493, light_fade 29, lod_ui 54, macro 22,
+  material_editor 123, material 65, mesh_lod 47,
+  motion_interpolation 50, omnifilter 214, photo_studio 129,
+  scope 13, script_dialogs 85, spot_projector 98,
+  spot_shadow 53, streaming 78, sun_shadow 120, teleport 32,
+  teleport_ui 63, u51_area_search 84, u54_chat_history 92,
+  u55_game_control 235, u56_viewer_mode 83 (new),
+  u60_text_mode 29, u62_voice_moderation 105,
+  u67_recording_consent 44, u79_minimap 75, voice_gate 14,
+  water_glint 78.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+
+## 4. Live legs (not claimed)
+
+- L1 Fresh install Simplified, first-run cleared on login,
+  far 64 m (production login as Linkpoint Tester vs the local
+  OpenSim).
+- L2 Mode flips re-send AgentUpdate with the new far from the
+  live circuit (64 / 128 / 64).
+- L3 Corrupt-file behaviour against the real per-account file
+  in `~/.config/linkpoint/`.
+- L4 `first_login` surfaces as -1 on OpenSim; the parse half
+  rests on the base's LoginTest unit test, not on a live grid
+  that sends it.
+- L5 Menu-tree selection at startup + camera tuning
+  application, on a Qt 6 machine (no Qt 6 on this VM).
+All five wait on the `.so` + a live session (+ Qt 6 for L5).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet — the header remains
+  a documented target contract; this section adds +7 counted
+  session verbs — the freeze moves 307 -> 314 standalone /
+  317 -> 324 standing order, PROPOSED-ONLY until the C-ABI
+  claim freezes it; the pure helpers compute for real).
+- Live U-56 legs (see §4) wait on the `.so` + a live session
+  + the Filament 3D view; the Qt 6 menu trim + Settings mode
+  control + first-run panel are specified, not built.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start and close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only work,
+  /tmp harness binaries removed.
+- Base-seed untouched.

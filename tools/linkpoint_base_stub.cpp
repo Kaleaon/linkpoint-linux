@@ -9797,4 +9797,203 @@ LpStatus lp_game_control_rumble_toggles(
     return LP_NOT_LINKED; /* no gamepad device present */
 }
 
+/* ---- Simplified / onboarding mode (U-56) — stub ---------------- */
+/* PURE functions (ViewerMode.parse / storedName / defaults /
+ * ViewerModeState.fresh / serialize / parse) compute FOR REAL
+ * here — they are pure Kotlin logic with no session behind
+ * them, and the harness checks them against the base's own
+ * ViewerModeTest vectors. The session verbs fail honestly
+ * with LP_NOT_LINKED (no .so, no session); getters fill the
+ * viewer defaults (fresh install: Simplified, first run
+ * pending, far 64 m; first_login unknown), never the caller's
+ * set values. Trim/lowercase are ASCII-only (std::tolower /
+ * std::isspace); the core's trim()/lowercase() are
+ * Unicode-aware — vectors are ASCII, and the difference is
+ * recorded here, not hidden. */
+
+static std::string u56_trim(const std::string& s) {
+    size_t first = 0;
+    while (first < s.size() &&
+           std::isspace(static_cast<unsigned char>(s[first])))
+        first++;
+    size_t last = s.size();
+    while (last > first &&
+           std::isspace(static_cast<unsigned char>(s[last - 1])))
+        last--;
+    return s.substr(first, last - first);
+}
+
+static std::string u56_lower_ascii(const std::string& s) {
+    std::string out = s;
+    for (size_t i = 0; i < out.size(); i++)
+        out[i] = static_cast<char>(
+            std::tolower(static_cast<unsigned char>(out[i])));
+    return out;
+}
+
+LpViewerMode lp_viewer_mode_parse(const char* value) {
+    if (value == nullptr) return LP_VIEWER_MODE_EXTENDED;
+    /* Fail OPEN to Extended (D56.2): only "simplified"
+     * (case-insensitive, trimmed) selects Simplified. */
+    if (u56_lower_ascii(u56_trim(std::string(value))) == "simplified")
+        return LP_VIEWER_MODE_SIMPLIFIED;
+    return LP_VIEWER_MODE_EXTENDED;
+}
+
+const char* lp_viewer_mode_name(LpViewerMode mode) {
+    switch (mode) {
+        case LP_VIEWER_MODE_SIMPLIFIED: return "simplified";
+        case LP_VIEWER_MODE_EXTENDED: return "extended";
+        default: return "extended"; /* unknown mode names Extended */
+    }
+}
+
+int lp_viewer_mode_defaults(LpViewerMode mode, LpModeDefaults* out) {
+    if (out == nullptr) return 1;
+    switch (mode) {
+        case LP_VIEWER_MODE_SIMPLIFIED:
+            out->draw_distance_meters =
+                LP_VIEWER_MODE_SIMPLIFIED_FAR_METERS;
+            out->first_person_avatar_visible = 1;
+            out->camera_offset_rear_view[0] = -2.0f;
+            out->camera_offset_rear_view[1] = 0.0f;
+            out->camera_offset_rear_view[2] = -0.4f;
+            out->camera_offset_scale = 1.3f;
+            return 0;
+        case LP_VIEWER_MODE_EXTENDED:
+            out->draw_distance_meters =
+                LP_VIEWER_MODE_EXTENDED_FAR_METERS;
+            out->first_person_avatar_visible = 0;
+            out->camera_offset_rear_view[0] = -3.0f;
+            out->camera_offset_rear_view[1] = 0.0f;
+            out->camera_offset_rear_view[2] = 0.75f;
+            out->camera_offset_scale = 1.0f;
+            return 0;
+        default:
+            return 1;
+    }
+}
+
+int lp_viewer_mode_state_fresh(LpViewerModeState* out) {
+    if (out == nullptr) return 1;
+    out->mode = LP_VIEWER_MODE_SIMPLIFIED;
+    out->first_run = 1;
+    return 0;
+}
+
+int lp_viewer_mode_serialize(const LpViewerModeState* state,
+                             char* out, size_t out_len) {
+    if (state == nullptr || out == nullptr) return 1;
+    const char* name = lp_viewer_mode_name(state->mode);
+    const int needed = std::snprintf(
+        nullptr, 0, "%s\nmode=%s\nfirst_run=%s\n",
+        LP_VIEWER_MODE_FILE_HEADER, name,
+        state->first_run ? "true" : "false");
+    if (needed < 0 || static_cast<size_t>(needed) + 1 > out_len)
+        return 2;
+    std::snprintf(out, out_len, "%s\nmode=%s\nfirst_run=%s\n",
+                  LP_VIEWER_MODE_FILE_HEADER, name,
+                  state->first_run ? "true" : "false");
+    return 0;
+}
+
+int lp_viewer_mode_parse_state(const char* text,
+                               LpViewerModeState* out) {
+    if (out == nullptr) return 1;
+    if (text == nullptr) {
+        /* No stored preference at all (fresh install) is NOT
+         * the same as a corrupt file: it is the fresh default
+         * (Simplified, first run pending) — the base's
+         * loadViewerMode(null) -> ViewerModeState.fresh(),
+         * distinct from parse(text) with no `mode` line, which
+         * fails open to Extended below. */
+        out->mode = LP_VIEWER_MODE_SIMPLIFIED;
+        out->first_run = 1;
+        return 0;
+    }
+    /* Faithful port of ViewerModeState.parse: a missing `mode`
+     * line leaves mode null -> Extended; an unparseable
+     * `first_run` fails safe to true; blank lines, `#`
+     * comments and unknown keys are ignored. */
+    LpViewerMode mode = LP_VIEWER_MODE_EXTENDED;
+    int have_mode = 0;
+    int first_run = 1;
+    {
+        std::string body(text);
+        size_t pos = 0;
+        while (pos <= body.size()) {
+            size_t eol = body.find('\n', pos);
+            if (eol == std::string::npos) eol = body.size();
+            std::string line = u56_trim(body.substr(pos, eol - pos));
+            pos = eol + 1;
+            if (line.empty() || line[0] == '#') continue;
+            size_t eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            std::string key = u56_trim(line.substr(0, eq));
+            std::string value = u56_trim(line.substr(eq + 1));
+            if (key == "mode") {
+                mode = lp_viewer_mode_parse(value.c_str());
+                have_mode = 1;
+            } else if (key == "first_run") {
+                std::string v = u56_lower_ascii(value);
+                if (v == "true" || v == "1") first_run = 1;
+                else if (v == "false" || v == "0") first_run = 0;
+                else first_run = 1; /* unparseable -> safe true */
+            }
+            if (pos > body.size()) break;
+        }
+    }
+    out->mode = have_mode ? mode : LP_VIEWER_MODE_EXTENDED;
+    out->first_run = first_run;
+    return 0;
+}
+
+LpStatus lp_viewer_mode_get(LpViewerModeState* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* No session: echo the fresh default, never caller values. */
+    out->mode = LP_VIEWER_MODE_SIMPLIFIED;
+    out->first_run = 1;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_viewer_mode_set(LpViewerMode mode) {
+    if (mode != LP_VIEWER_MODE_SIMPLIFIED &&
+        mode != LP_VIEWER_MODE_EXTENDED)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing to flip */
+}
+
+LpStatus lp_viewer_mode_load(const char* text) {
+    (void)text; /* NULL = fresh default; any text parses — but
+                   there is no session to load it into. */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_viewer_mode_text(char* out, size_t out_len) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* No session: echo the fresh-default text. */
+    LpViewerModeState fresh;
+    lp_viewer_mode_state_fresh(&fresh);
+    if (lp_viewer_mode_serialize(&fresh, out, out_len) != 0)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_viewer_mode_far(float* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* No session: the fresh-install Simplified far. */
+    *out = LP_VIEWER_MODE_SIMPLIFIED_FAR_METERS;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_viewer_mode_clear_first_run(void) {
+    return LP_NOT_LINKED; /* no session: nothing to clear */
+}
+
+int lp_login_first_login(void) {
+    return -1; /* unknown: no session, and OpenSim never sends
+                  first_login anyway — the parse half rests on
+                  the base's LoginTest unit test. */
+}
+
 } // extern "C"

@@ -1003,3 +1003,22 @@ add_executable(material_editor_harness
     tools/material_editor_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(material_editor_harness PRIVATE include)
+
+# u56_viewer_mode_harness — simplified / onboarding mode (U-56,
+# mirror cycle 61): the ViewerMode parse (fail-open to Extended),
+# fresh-install default (Simplified), per-mode defaults bundle
+# (far 64/128, first-person avatar visible, Scenegate-faithful
+# camera offsets/scales), the `linkpoint-viewer-mode v1`
+# serialize/parse round-trip + corrupt-file behaviour, the
+# agentUpdate far 64/128/64 flips, the first-run clear-on-login
+# model, first_login vs first-run separation, and the seven
+# session verbs failing honestly (base_not_linked) against the
+# labelled stub. Same standing as the other harnesses: a LINK
+# CHECK ONLY. No live leg is claimed (no .so, no Qt 6). The Qt 6
+# consumption (the menu/XUI trim, keyboard-first Tab/Enter/Esc,
+# resizable desktop window, XDG per-account file) is specified
+# in docs/U56-SIMPLIFIED-MODE-PARAMETERS.md, not probed here.
+add_executable(u56_viewer_mode_harness
+    tools/u56_viewer_mode_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(u56_viewer_mode_harness PRIVATE include)

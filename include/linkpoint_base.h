@@ -17902,6 +17902,317 @@ LpStatus lp_game_control_rumble_toggles(
  * needs more). */
 
 
+/* ---- Simplified / onboarding mode (U-56, design §14) ------------ */
+/*
+ * The CORE half of U-56, landed in linkpoint-base remote main
+ * 116c08f4f (2026-11-30; claim 6490445d, record 5b37b2754; suite
+ * 1028 -> 1043), pinned field-for-field against remote main
+ * f251ca87 (ViewerMode.kt, 182 lines; Login.kt firstLogin;
+ * ViewerSession.kt viewerMode verbs) — NOT from the stale local
+ * base-seed clone. Scenegate precedent (survey session 297):
+ * one `Mode` setting (simplified / extended) selecting a whole
+ * alternate XUI tree at startup (llappviewer.cpp:832-836);
+ * measured trim ~37% fewer menu calls (131 vs 208) with Build
+ * and Communicate dropped entirely, though Advanced/Develop/
+ * Admin remain. The XUI selection itself is shell-side; the
+ * core contribution is this section: the mode enum, the
+ * per-mode defaults bundle the shell consumes, and the
+ * first-run flag with its clear-on-first-login transition.
+ * The one core-side wire behaviour is the mode's draw
+ * distance, which flows through the `agentUpdate` far value
+ * (F297.6) — a flip re-sends an AgentUpdate at once (D56.6).
+ *
+ * Landing choices pinned in ~/workspace/linkpoint-u56/DESIGN.md:
+ *   D56.1 Simplified draw distance = 64 m (CHOSEN, not a
+ *         Scenegate fact: RenderFarClip is 256.0 in Scenegate
+ *         AND the official viewer @ cf586871 — half the base's
+ *         agentUpdate far default 128f, double the official
+ *         auto-tune floor 32.0). Extended keeps 128f.
+ *   D56.2 Mode parse fails OPEN to Extended: parse("simplified")
+ *         -> Simplified, anything else (null/empty/unknown,
+ *         case-insensitive, trimmed) -> Extended. The
+ *         FRESH-INSTALL default is separate: no stored
+ *         preference at all -> Simplified (Scenegate's default).
+ *         Parse != default; both are pinned here.
+ *   D56.3 First-run flag mirrors FirstLoginThisInstall: firstRun
+ *         starts true on a fresh store; the session clears it
+ *         after the first successful login (connect() completing).
+ *         The mode stays Simplified until the user flips it —
+ *         clearing first-run never changes the mode. Login
+ *         first_login is a DIFFERENT flag (the grid's "first
+ *         login ever for this account"); core reads it into
+ *         LoginResult.firstLogin (nullable — absent when the grid
+ *         doesn't send it; OpenSim does NOT send it) and
+ *         surfaces it, but never conflates it with install
+ *         first-run. first_login is per-login (reset on
+ *         disconnect); mode + first-run survive disconnect/relog
+ *         (per-account preference, like the U-51 blacklist).
+ *   D56.4 Camera tuning is DATA, not a model: the defaults
+ *         bundle carries Scenegate-faithful values (Simplified:
+ *         FirstPersonAvatarVisible 1, CameraOffsetRearView
+ *         (-2.0, 0, -0.4), CameraOffsetScale 1.3; Extended: 0,
+ *         (-3.0, 0, 0.75), 1.0 — the official-viewer values).
+ *         No camera model in core: the first-person DEFAULT
+ *         camera mode itself is U-61's work (F297.4).
+ *   D56.5 Persistence is shell-owned, core holds the format
+ *         (U-51 blacklist precedent). Line format,
+ *         `linkpoint-viewer-mode v1`: `mode=simplified`,
+ *         `first_run=false`, `#` comments, unknown lines
+ *         ignored. Parse of a corrupt file fails open (D56.2);
+ *         an unparseable first_run value fails safe to true
+ *         (show onboarding once, never skip it forever).
+ *   D56.6 Mode change re-sends AgentUpdate immediately so the
+ *         sim re-streams at the new distance at once (the 1 s
+ *         loop would do it anyway, but immediate is correct
+ *         and testable). Applies only when connected and the
+ *         mode actually changed (applyViewerMode).
+ *
+ * Counted session verbs in this section: 7 — get, set, load,
+ * text, far, clear_first_run, login_first_login (the freeze
+ * moves 307 -> 314 standalone / 317 -> 324 standing order,
+ * PROPOSED-ONLY until the C-ABI claim freezes it). The pure
+ * helpers (parse, name, defaults, fresh, serialize, parse_state)
+ * are NOT counted names.
+ */
+
+/* Simplified draw distance, metres (D56.1 — this chunk's
+ * choice, not a Scenegate fact). */
+#define LP_VIEWER_MODE_SIMPLIFIED_FAR_METERS 64.0f
+
+/* Extended draw distance, metres — today's agentUpdate far
+ * default, unchanged. */
+#define LP_VIEWER_MODE_EXTENDED_FAR_METERS 128.0f
+
+/* The per-account file's format header line. */
+#define LP_VIEWER_MODE_FILE_HEADER "# linkpoint-viewer-mode v1"
+
+/* The shell's per-account mode file, under the per-account
+ * XDG directory (~/.config/linkpoint/<account>/). The shell
+ * owns the file; core owns the format (D56.5). */
+#define LP_VIEWER_MODE_FILE_NAME "viewer-mode"
+
+/*
+ * LpViewerMode — ViewerMode (ViewerMode.kt). Stored names are
+ * the lowercase Scenegate values: "simplified" / "extended".
+ */
+typedef enum LpViewerMode {
+    LP_VIEWER_MODE_SIMPLIFIED = 0,
+    LP_VIEWER_MODE_EXTENDED = 1
+} LpViewerMode;
+
+/*
+ * LpModeDefaults — ModeDefaults (ViewerMode.kt): the per-mode
+ * defaults bundle the shell consumes.
+ */
+typedef struct LpModeDefaults {
+    float draw_distance_meters; /* interest-list distance the
+                                   sim streams against — flows
+                                   through the agentUpdate far
+                                   value (F297.6) */
+    int first_person_avatar_visible; /* FirstPersonAvatarVisible:
+                                        1 in Scenegate, 0 in the
+                                        official viewer @ cf586871 */
+    float camera_offset_rear_view[3]; /* CameraOffsetRearView:
+                                         Scenegate (-2.0, 0, -0.4)
+                                         vs official (-3.0, 0, 0.75) */
+    float camera_offset_scale; /* CameraOffsetScale: 1.3 in
+                                  Scenegate vs 1.0 official */
+} LpModeDefaults;
+
+/*
+ * LpViewerModeState — ViewerModeState (ViewerMode.kt): the mode
+ * store's state, the active mode plus the first-run flag.
+ * Fresh default: Simplified, first_run true.
+ */
+typedef struct LpViewerModeState {
+    LpViewerMode mode;
+    int first_run; /* 1 until the first successful login clears
+                      it (D56.3); clearing never changes mode */
+} LpViewerModeState;
+
+/*
+ * lp_viewer_mode_parse — PURE (ViewerMode.parse). Fails OPEN
+ * to Extended (D56.2): "simplified" (case-insensitive,
+ * trimmed) is the only value that selects Simplified; anything
+ * else — NULL, empty, unknown — is Extended, so a corrupt
+ * stored value never silently strips features from a user who
+ * had the full UI. This is the parse rule, NOT the
+ * fresh-install default (see lp_viewer_mode_state_fresh).
+ */
+LpViewerMode lp_viewer_mode_parse(const char* value);
+
+/*
+ * lp_viewer_mode_name — PURE (ViewerMode.storedName). The
+ * stored name: "simplified" / "extended" (Scenegate's values).
+ * Returns a pointer to a static string; never NULL.
+ */
+const char* lp_viewer_mode_name(LpViewerMode mode);
+
+/*
+ * lp_viewer_mode_defaults — PURE (ViewerMode.defaults). Fills
+ * `out` with the mode's defaults bundle (D56.1 + D56.4).
+ * Returns 0 on success, 1 for a NULL out or an unknown mode
+ * (out left untouched).
+ */
+int lp_viewer_mode_defaults(LpViewerMode mode, LpModeDefaults* out);
+
+/*
+ * lp_viewer_mode_state_fresh — PURE (ViewerModeState.fresh).
+ * A fresh store: Simplified mode, first run pending. Fills
+ * `out`; returns 0 on success, 1 for a NULL out.
+ */
+int lp_viewer_mode_state_fresh(LpViewerModeState* out);
+
+/*
+ * lp_viewer_mode_serialize — PURE (ViewerModeState.serialize).
+ * Serializes the state to the shell's per-account file format
+ * (D56.5):
+ *   # linkpoint-viewer-mode v1
+ *   mode=simplified
+ *   first_run=false
+ * Returns 0 on success, 1 for a NULL state/out, 2 if `out_len`
+ * is too small to hold the text (out left untouched).
+ */
+int lp_viewer_mode_serialize(const LpViewerModeState* state,
+                             char* out, size_t out_len);
+
+/*
+ * lp_viewer_mode_parse_state — PURE (ViewerModeState.parse).
+ * Parses the per-account file format. Tolerant by design:
+ * blank lines, `#` comments and unknown keys are ignored; an
+ * unknown or MISSING `mode` line parses per
+ * lp_viewer_mode_parse (fail-open to Extended); an
+ * unparseable `first_run` value fails safe to true. A NULL
+ * text parses as the fresh default (Simplified, first run
+ * pending) — the shell passes NULL when no file exists.
+ * Returns 0 on success, 1 for a NULL out.
+ */
+int lp_viewer_mode_parse_state(const char* text,
+                               LpViewerModeState* out);
+
+/*
+ * lp_viewer_mode_get — session getter (ViewerSession.viewerMode).
+ * Reads the session's current mode state. Fills `out` and
+ * returns LP_OK on success; LP_NOT_LINKED when no session
+ * exists (out filled with the fresh default — Simplified,
+ * first run pending — so the shell can still show onboarding);
+ * LP_INVALID_ARGUMENT for a NULL out.
+ */
+LpStatus lp_viewer_mode_get(LpViewerModeState* out);
+
+/*
+ * lp_viewer_mode_set — session verb (ViewerSession.setViewerMode).
+ * Flips the mode. When connected and the mode actually
+ * changed, an AgentUpdate goes out immediately at the new
+ * mode's draw distance (D56.6); the shell persists the new
+ * state with lp_viewer_mode_text. Changing mode never
+ * touches the first-run flag. Returns LP_OK on success;
+ * LP_NOT_LINKED when no session exists (the mode is still
+ * recorded for the next login — the shell persists it);
+ * LP_INVALID_ARGUMENT for an unknown mode value.
+ */
+LpStatus lp_viewer_mode_set(LpViewerMode mode);
+
+/*
+ * lp_viewer_mode_load — session verb (ViewerSession.loadViewerMode).
+ * Loads the mode state from the shell's per-account file text
+ * (D56.5). NULL means no stored preference (fresh install) —
+ * the fresh default, Simplified with first run pending. A
+ * stored text parses per lp_viewer_mode_parse_state (fail-open
+ * to Extended on a corrupt file). Call before login; safe to
+ * call while connected (the far update goes out, as in
+ * lp_viewer_mode_set). Returns LP_OK on success;
+ * LP_NOT_LINKED when no session exists (the state is still
+ * recorded for the next login).
+ */
+LpStatus lp_viewer_mode_load(const char* text);
+
+/*
+ * lp_viewer_mode_text — session getter
+ * (ViewerSession.viewerModeText). Serializes the current mode
+ * state for the shell's per-account file. Returns LP_OK on
+ * success; LP_NOT_LINKED when no session exists (out filled
+ * with the fresh-default text so the shell can still write a
+ * first-run file); LP_INVALID_ARGUMENT for a NULL out;
+ * LP_INVALID_ARGUMENT also when `out_len` is too small.
+ */
+LpStatus lp_viewer_mode_text(char* out, size_t out_len);
+
+/*
+ * lp_viewer_mode_far — session getter (ViewerSession
+ * drawDistanceMeters, the agentUpdate far flow, F297.6).
+ * Returns, in `out`, the draw distance the active mode
+ * streams at (64.0f Simplified / 128.0f Extended) — the far
+ * value the next AgentUpdate carries. Returns LP_OK on
+ * success; LP_NOT_LINKED when no session exists (out filled
+ * with 64.0f, the fresh-install Simplified far);
+ * LP_INVALID_ARGUMENT for a NULL out.
+ * CAVEAT: ViewerSession.drawDistanceMeters() is
+ * drawDistanceOverrideMeters ?: mode far — an active U-57
+ * draw-distance override supersedes the mode's far in the
+ * AgentUpdate. This verb reports the MODE's far; the shell
+ * reads the override through the U-57 surface, not here.
+ */
+LpStatus lp_viewer_mode_far(float* out);
+
+/*
+ * lp_viewer_mode_clear_first_run — session verb (the
+ * connect() transition, D56.3). Clears the install first-run
+ * flag after the first successful login (mirrors
+ * FirstLoginThisInstall semantics). The mode itself is
+ * untouched — a new user stays Simplified until they flip
+ * the preference. The shell persists the transition with
+ * lp_viewer_mode_text. Idempotent: clearing an already-clear
+ * flag is a no-op success. Returns LP_OK on success;
+ * LP_NOT_LINKED when no session exists (nothing to clear —
+ * the shell's file still says first_run=true and the next
+ * login clears it); LP_INVALID_ARGUMENT is never returned.
+ * NOTE: in the real session this transition happens inside
+ * connect() itself; this verb exists for the shell's
+ * first-login flow to drive explicitly (e.g. after the U-64
+ * join flow completes a first login) and for the harness to
+ * probe the transition without a live login.
+ */
+LpStatus lp_viewer_mode_clear_first_run(void);
+
+/*
+ * lp_login_first_login — session getter
+ * (LoginResult.firstLogin via ViewerSession.loginFirstLogin).
+ * The grid's `first_login` flag for the CURRENT login: 1 =
+ * the grid says this is the account's first login ever,
+ * 0 = the grid says it is not, -1 = unknown (the grid did
+ * not send first_login — OpenSim does NOT send it, so the
+ * flag surfaces as -1 there, exactly as designed; the parse
+ * half rests on the base's LoginTest unit test, Boolean /
+ * int / string forms). Per-login: reset to -1 on disconnect.
+ * NEVER conflated with the install first-run flag
+ * (LpViewerModeState.first_run): first_login is the grid's
+ * account flag, first_run is the install's onboarding flag.
+ * Returns 1 / 0 / -1; never an error code.
+ */
+int lp_login_first_login(void);
+
+/* Deliberately NOT declared: no camera-model symbol (no camera
+ * model in core — D56.4; the first-person DEFAULT camera mode
+ * is U-61's work, F297.4; the shell applies the bundle's
+ * camera tuning through its own U-61 camera surface); no
+ * menu-trim / XUI symbol (the shell-side menu trim is Qt 6
+ * consumption in docs/U56-SIMPLIFIED-MODE-PARAMETERS.md —
+ * Scenegate's mechanism selects a whole alternate XUI tree at
+ * startup, and there is no `setMenuMode` body to call,
+ * O297.5); no restart symbol (whether a mode change needs a
+ * restart is a shell decision — Scenegate: yes, at startup;
+ * carried as the default in the parameters doc, not a base
+ * verb); no settings-store symbol (the base has no settings
+ * store — the per-account file is shell-owned, D56.5); no
+ * draw-distance-override symbol here (the override lives on
+ * the U-57 surface — this section reports the mode's far
+ * only); no first-run setter symbol (the flag is cleared by
+ * connect(), and only cleared, never set, by the session);
+ * no mode auto-derive symbol (mode is shell-set, never
+ * derived from sitting or any other state). */
+
+
 #ifdef __cplusplus
 }
 #endif
