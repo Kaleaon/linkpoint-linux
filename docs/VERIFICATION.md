@@ -4787,6 +4787,8 @@ Filament 3D view. No live leg is claimed by this cycle.
 - Base-seed untouched (U-67 in flight there; Session 2
   flag blocks base-seed ops).
 
+  flag blocks base-seed ops).
+
 # Verification record — Linkpoint Linux, mirror cycle 41 (Dec 1, 2026)
 
 ## 1. What landed
@@ -5489,3 +5491,148 @@ leg is claimed by this cycle.
   work, /tmp harness binaries removed.
 - Base-seed untouched (U-67 in flight there; Session 2
   flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 50 (Dec 1, 2026)
+
+## 1. What landed
+
+U-51 Area Search + permanent derender (design §14), CORE
+LANDED in linkpoint-base remote main `cdd5a778` (local
+`57b2364`, tree `03b9858d`, claim `9fb20cbf`; suite 880 → 905,
++25; live legs A+C green against the local OpenSim).
+Mirrored to Linux parameters this cycle:
+
+- `include/linkpoint_base.h` — new "Area Search +
+  permanent derender (U-51)" section. LpObjectProperties
+  (the ObjectPropertiesFamily reply, field for field — NO
+  creator field, the reply has no CreatorID), LpAreaQuery
+  with the defaults rootOnly = true / includeAvatars =
+  includeAttachments = false, LpAreaHit (object id + name /
+  description / owner / distance + has_distance /
+  has_properties flags), the 15 s properties timeout and
+  the 762 in-flight cap, the v1 blacklist header constant,
+  and the twelve counted session verbs
+  lp_properties_request / lp_area_search / lp_derender /
+  lp_underender / lp_is_derendered / lp_blacklist_asset /
+  lp_unblacklist_asset / lp_is_blacklisted / lp_is_hidden /
+  lp_blacklist_load / lp_blacklist_text / lp_blacklist_list
+  (+12, PROPOSED-ONLY — the C-ABI claim freezes them).
+  Pure helpers lp_area_query_defaults /
+  lp_blacklist_serialize / lp_blacklist_deserialize are NOT
+  counted — they are shell-side math / file-format helpers
+  computed for real by the stub. Base surface verified
+  field-for-field against local base-seed HEAD 9ab9dd4
+  (AreaSearch.kt, ObjectProperties.kt, Wire.kt:55-60,
+  Messages.kt:340-367/:589-608/:1653-1667,
+  ViewerSession.kt:84/:91/:673/:676/:679/:686/:696/:1381/
+  :2085/:2128/:2149-2155/:2163-2169/:2179/:2183/:2188/:2191)
+  — the brief's remote pins match this tree line for line,
+  so no API read was needed.
+- `docs/U51-AREA-SEARCH-PARAMETERS.md` — the Qt 6
+  consumption: search floater controls + result list +
+  row actions (teleport-to / derender / blacklist),
+  candidate-asset picker order (sculpt/mesh, textures,
+  PBR materials; deduped; sound NOT a candidate), the
+  Asset Blacklist manager + the XDG per-account file
+  (`# linkpoint-asset-blacklist v1`, one asset UUID per
+  line, sorted; no names/types/dates), the Pass-1
+  draw-loop predicate, test vectors T1–T10 + live legs
+  L1–L10, and the pinned traps.
+- `tools/u51_area_search_harness.cpp` + stub extension +
+  CMake target — 84 checks, 0 failures.
+- `docs/VERIFICATION.md` — this record.
+
+Deliberately NOT declared: no ObjectSelect symbol (the
+divergence is deliberate — properties come from
+RequestObjectPropertiesFamily, never the selection); no
+SimObject / SceneStore accessor (the search verb returns
+LpAreaHit rows; lp_is_hidden takes the object id +
+candidate assets the shell already holds); no creator
+symbol; no Firestorm wide-filter symbols (locked /
+physical / temporary / phantom, sale-price range, click
+action, permissions); no blacklist-file I/O symbol (only
+the file TEXT crosses the ABI); no Filament / renderer
+symbol; no full Firestorm Area Search menu (search floater
++ blacklist manager + teleport-to / derender / blacklist
+actions only).
+
+## 2. What did NOT change
+
+Login screen + start-location control + animesh + E-1 +
+U-59 + E-3 + voice-gate + U-60 + eviction + camera +
+camera-floater + fade + LOD + U-61/U-62/U-63/U-64/U-65/
+U-66/U-67/U-68/U-69/U-74/U-79 + E-4/E-5/E-7 contracts
+untouched; base-seed untouched (U-67 in flight there;
+Session 2 flag blocks base-seed ops). The header's
+terrain note is honest about the gap: Firestorm's
+isSearchableObject excludes VO_SURFACE_PATCH, but the
+core's isAreaCandidate models avatar / root / attachment
+only and carries no terrain check — a terrain entry, if
+one ever appeared in the snapshot, is the shell's to drop,
+not a core filter; no symbol here invents one.
+
+## 3. Verification (this sandbox)
+
+All 41 harnesses compiled clean (g++ -std=c++17 -Wall
+-Wextra -Iinclude, zero warnings) and ran rc 0 with zero
+real [FAIL] markers; /tmp binaries removed after.
+TOTAL 3205 [ok] = 3121 baseline + 84 new U-51 checks,
+0 failures. Counts match cycle 45 exactly, plus the new
+u51 harness:
+
+- u51_area_search 84 (new), glow 63, u79_minimap 75,
+  accessibility 163, scope 13, script_dialogs 85,
+  sun_shadow 120, water_glint 78, e1_light 13,
+  e3_light 14, u60_text_mode 29, eviction 28, camera 73,
+  camera_floater 36, light_fade 29, macro 22,
+  voice_gate 14, mesh_lod 47, lod_ui 54, teleport 32,
+  teleport_ui 63, u62_voice_moderation 105,
+  e3_remainder 55, account_creation 114,
+  u67_recording_consent 44, motion_interpolation 50,
+  i18n 99, spot_shadow 53, language_section 87,
+  streaming 78, spot_projector 98, omnifilter 214,
+  material 65, e4_water_fog 60, director 236,
+  diagnostics 110, layout_theme 493, filament 33,
+  hud 76; login + animesh ran rc 0 base_not_linked
+  (different output format). The macro harness's 7 /
+  teleport's 4 / teleport_ui's 9 "FAILED" strings are the
+  expected enum/phase names on [ok] lines, counts
+  matching prior cycles exactly. The layout_theme
+  count-basis discrepancy is known (its summary line prints
+  6757 checks, folding in the 216-combination matrix pair
+  checks; the [ok] lines counted here are 493) — 0 failures
+  either way, not chased.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 =
+  grid listening; grid was UP at cycle start, no restore
+  needed).
+
+## 4. Live legs (not claimed)
+
+The live U-51 legs L1–L10 (property fetch against the local
+OpenSim, search with/without property filters, derender +
+blacklist round-trip incl. re-rez staying hidden, file
+persistence + corrupt-file fail-safe + Firestorm-file
+empty-set, 762-cap burst, 15 s timeout retriability) still
+wait on the base C ABI export (link the real
+`liblinkpoint-base.so`) + the Filament 3D view + a live
+session on the local OpenSim. No live leg is claimed by
+this cycle.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base .so link (no C ABI export yet; this section adds
+  +12 counted names — the freeze moves to 234 standalone /
+  244 standing order, PROPOSED-ONLY until the C-ABI claim
+  freezes it).
+- Live U-51 legs L1–L10 wait on the .so + the Filament 3D
+  view + a live session.
+- The search floater + Asset Blacklist manager widgets are
+  specified in docs/U51-AREA-SEARCH-PARAMETERS.md, not
+  built.
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- Base-seed untouched (U-67 in flight there; Session 2

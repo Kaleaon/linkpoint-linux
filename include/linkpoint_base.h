@@ -12828,6 +12828,519 @@ LpStatus lp_glow_get_settings(LpGlowSettings* out);
  */
 LpStatus lp_glow_set_settings(const LpGlowSettings* settings);
 
+/* ---- Area Search + permanent derender (U-51, design §14) ---------- */
+/*
+ * Contract for the base's U-51 Area Search + permanent derender
+ * surface, CORE LANDED in linkpoint-base remote main cdd5a778
+ * (local 57b2364, tree 03b9858d, claim 9fb20cbf; suite 880 -> 905,
+ * +25; konanc linux_x64 clean, 113 sources; live legs A+C green
+ * against the local OpenSim). Design §14 U-51 (:1936-1976).
+ * Source of truth (read-only, local base-seed HEAD 9ab9dd4 —
+ * verified field-for-field against the brief's remote pins,
+ * which match this tree line for line):
+ *   scene/ObjectProperties.kt — ObjectProperties (the
+ *     ObjectPropertiesFamily reply, field for field; NO
+ *     creator field — the reply has no CreatorID, so a creator
+ *     column is out of scope for the core) + ObjectPropertiesStore
+ *     (SynchronizedMap-backed; a missing entry means "not asked
+ *     yet, or asked and never answered")
+ *   scene/AreaSearch.kt — AreaQuery, AreaHit, isAreaCandidate,
+ *     pure searchArea, DerenderStore, AssetBlacklist (tolerant
+ *     serialize()/deserialize()), candidateAssets
+ *   net/Wire.kt:55-60 — Msg.RequestObjectPropertiesFamily =
+ *     medium(5), Msg.ObjectPropertiesFamily = medium(10),
+ *     both zerocoded
+ *   net/Messages.kt:340-367 — Incoming.ObjectPropertiesFamily
+ *     (requestFlags, objectId, ownerId, groupId, five masks,
+ *     ownershipCost, saleType, salePrice, category, lastOwnerId,
+ *     name, description); :589-608 —
+ *     requestObjectPropertiesFamily builder (AgentData + u32
+ *     flags + objectId, reliable, uncompressed); :1653-1667 —
+ *     ObjectPropertiesFamily decode arm (template field order:
+ *     RequestFlags, ObjectID, OwnerID, GroupID, five masks,
+ *     OwnershipCost, SaleType U8, SalePrice, Category,
+ *     LastOwnerID, Name, Description)
+ *   ViewerSession.kt — propertiesStore (:673),
+ *     propertiesWaits (:676), requestedProperties (:679),
+ *     derenderStore (:686), assetBlacklist (:696);
+ *     connect() clears the properties store + the requested set
+ *     + the derender store — NEVER the blacklist (the shell
+ *     loads it from its per-account file after login);
+ *     dispatch arm (:1381) puts replies in the store and
+ *     completes the wait; PROPERTIES_TIMEOUT_MS 15 s (:84),
+ *     MAX_PROPERTIES_IN_FLIGHT 762 (:91); verbs
+ *     requestObjectProperties (:2085), searchArea (:2128),
+ *     derender / underender / isDerendered (:2149-2155),
+ *     blacklistAsset / unblacklistAsset / isBlacklisted
+ *     (:2163-2169), isHidden (:2179), loadAssetBlacklist
+ *     (:2183), assetBlacklistText (:2188), blacklistedAssets
+ *     (:2191)
+ *
+ * COUNTED NAMES (this section): +12, PROPOSED-ONLY — the freeze
+ * moves 222 -> 234 standalone / 232 -> 244 standing order.
+ * The twelve names are the session verbs, mirroring the base
+ * verbs field-for-field:
+ *   lp_properties_request, lp_area_search,
+ *   lp_derender, lp_underender, lp_is_derendered,
+ *   lp_blacklist_asset, lp_unblacklist_asset, lp_is_blacklisted,
+ *   lp_is_hidden, lp_blacklist_load, lp_blacklist_text,
+ *   lp_blacklist_list.
+ * They are PROPOSED-ONLY until the U-51 C-ABI claim freezes
+ * them. Pure helpers in this section (lp_area_query_defaults,
+ * lp_blacklist_serialize / lp_blacklist_deserialize) are NOT
+ * counted — they are shell-side math / file-format helpers
+ * computed for real by the stub, as in the earlier sections.
+ *
+ * THE MODEL (do not "simplify" it):
+ *   - Properties come from RequestObjectPropertiesFamily
+ *     (Medium 5) / ObjectPropertiesFamily (Medium 10), one
+ *     object per request — DELIBERATE DIVERGENCE from
+ *     Firestorm, which uses ObjectSelect: the core never
+ *     disturbs the user's selection to learn an object's name.
+ *     The template has no bulk query; the session dedupes
+ *     (an id asked once is not asked again while in flight or
+ *     answered) and bounds the burst (762 in flight; ids past
+ *     the cap stay unasked and come back missing — the caller
+ *     re-requests them on its next pass). An id whose answer
+ *     never arrives IS retriable: after the 15 s timeout the
+ *     in-flight marks of the unanswered ids are dropped, so
+ *     the next search re-asks them instead of losing them for
+ *     the session. A late reply still lands in the store
+ *     through the dispatch arm.
+ *   - searchArea takes structural candidates first
+ *     (isAreaCandidate over the SceneStore snapshot): avatars
+ *     out unless includeAvatars, children out unless rootOnly
+ *     is false, attachments out unless includeAttachments
+ *     (and only reachable with rootOnly false). A search with
+ *     a property filter (name / owner / description) fetches
+ *     properties for the candidates first and warms owner
+ *     names; a search with NO property filter does NOT fetch
+ *     properties for the whole region — that would be a burst
+ *     of hundreds of requests for a list the user may never
+ *     scroll — so its hits carry has_properties = 0, and a
+ *     shell showing names for such a search calls
+ *     lp_properties_request on the visible rows itself, as
+ *     Firestorm fetches on demand.
+ *   - Query defaults: rootOnly = true, includeAvatars =
+ *     includeAttachments = false. Name / owner-name /
+ *     description are case-insensitive substrings (the core
+ *     trims and lowercases); ownerId is exact. min/max
+ *     distance are metres from the self position (the
+ *     session's region position, kept current by
+ *     followOwnAvatar); an object whose world position is
+ *     unknown is dropped ONLY when a distance bound is set,
+ *     and kept with has_distance = 0 otherwise. Results come
+ *     back in snapshot order; the SHELL sorts (by name,
+ *     owner, distance) for display.
+ *   - Hiding is TWO mechanisms (F289.1), never one: the
+ *     session-only temporary derender, keyed by OBJECT
+ *     instance UUID and held in memory (cleared on login,
+ *     survives teleports and region crossings within the
+ *     session; a re-rezzed copy gets a new object UUID and
+ *     is NOT derendered by this set), plus the permanent
+ *     Asset Blacklist, keyed by ASSET UUID (persisted
+ *     per-account file, so a re-rezzed copy of a blacklisted
+ *     asset stays hidden). NEVER SWAP THE KEYS: derender
+ *     takes an object UUID, blacklist takes an asset UUID.
+ *   - isHidden(obj) is the Pass-1 draw-loop predicate: the
+ *     object is derendered this session OR any of its
+ *     candidate assets is blacklisted. Enforcement lives in
+ *     the shell's Pass-1 draw list, which skips listed ids;
+ *     this is the core's answer to "draw this object?".
+ *     The C ABI cannot take a SimObject, so lp_is_hidden
+ *     takes the object id plus the shell's candidate-asset
+ *     list (the shell computes it from the scene store, in
+ *     the order below) — same predicate, shell-supplied
+ *     inputs.
+ *   - candidateAssets order is the shell's default pick
+ *     order when the user blacklists from an Area Search hit:
+ *     the sculpt/mesh asset first (the thing the object
+ *     visibly is), then the texture assets (hasTexture-
+ *     filtered, default face then explicit faces), then the
+ *     PBR material assets; deduped; the null id and the
+ *     viewer's blank white texture never appear
+ *     (blacklisting the blank texture would hide everything).
+ *     An object's SOUND asset is NOT a candidate:
+ *     blacklisting hides, it does not mute — object sounds
+ *     are the mute store's business.
+ *   - The blacklist file is the SHELL's, per account:
+ *     `# linkpoint-asset-blacklist v1` header, then one asset
+ *     UUID per line, sorted so the file is stable across
+ *     saves. Names, types and dates are NOT in the core's
+ *     file — the core has no source for an arbitrary asset's
+ *     name or type; the shell keeps its own labels when it
+ *     adds an asset and reads them back from its own side.
+ *     The core owns the in-memory set + the line format; the
+ *     shell loads the file after login (lp_blacklist_load)
+ *     and saves lp_blacklist_text whenever the set changes.
+ *     Deserialize is tolerant: blank lines, `#` comments
+ *     and malformed lines are skipped, and a foreign header
+ *     (a Firestorm file dropped in by mistake, whose lines
+ *     are not bare UUIDs) yields an empty set rather than an
+ *     error — the shell, not the core, owns telling the user
+ *     their file was not a Linkpoint list.
+ *   - Shell scope is the search floater + the Asset
+ *     Blacklist manager + teleport-to / derender / blacklist
+ *     actions ONLY. The full Firestorm Area Search menu is
+ *     NOT this chunk. Teleport-to reuses the existing
+ *     lp_teleport (name-based); no new teleport symbol is
+ *     declared here.
+ *
+ * TRAPS (do not copy them, do not "fix" them silently):
+ *   - Avatars are NOT searchable: the simulator sends no
+ *     ObjectPropertiesFamily for them, so an avatar hit
+ *     would carry null properties and only its resolved name
+ *     (fsareasearch.cpp isSearchableObject: "Avatars are
+ *     spechiel objects that don't have normal properties").
+ *   - Terrain: Firestorm's isSearchableObject excludes
+ *     VO_SURFACE_PATCH; the core's isAreaCandidate models
+ *     avatar / root / attachment only and carries no terrain
+ *     check — a terrain entry, if one ever appeared in the
+ *     snapshot, is the shell's to drop, not a core filter.
+ *   - Roots default: a search lists whole objects; children
+ *     are reachable through their root's parentId.
+ *   - requestFlags is 0 for a plain request; non-zero is the
+ *     bug-report echo (LibreMetaverse reads it as a
+ *     ReportType). The reply echoes the flags the request
+ *     carried.
+ *   - Firestorm numbers for context, not core rules: 255
+ *     objects/packet, 762 per-region outstanding. The core's
+ *     own cap is MAX_PROPERTIES_IN_FLIGHT = 762.
+ *
+ * DELIBERATELY NOT DECLARED (recorded, not faked):
+ *   - No ObjectSelect symbol. Properties come from
+ *     RequestObjectPropertiesFamily, NOT Firestorm's
+ *     ObjectSelect — the divergence is deliberate (see
+ *     above); declaring a select-based fetch would invent
+ *     a base function that does not exist and disturb the
+ *     user's selection.
+ *   - No SimObject / SceneStore accessor symbol. The shell
+ *     never sees a SimObject across the C ABI: the search
+ *     verb returns LpAreaHit rows, and isHidden takes the
+ *     object id + candidate assets the shell already holds
+ *     from its own scene feed.
+ *   - No creator symbol. The reply has no CreatorID; a
+ *     creator column is out of scope for the core (the shell
+ *     shows it only if some other source provides it).
+ *   - No Firestorm wide-filter symbols (locked / physical /
+ *     temporary / phantom flags, sale-price range, click
+ *     action, permissions). The core carries the fields Area
+ *     Search is actually used for — name, owner,
+ *     description, distance — and the flags that change
+ *     which objects are even candidates. A shell that needs
+ *     the wider set filters the hit's fields itself.
+ *   - No blacklist-file I/O symbol. The core's seams are
+ *     read-only; the file is the shell's per-account file
+ *     under ~/.config/linkpoint/ on Linux, and the shell
+ *     already knows how to write it. lp_blacklist_load /
+ *     lp_blacklist_text move the TEXT across the ABI; the
+ *     file itself never crosses it.
+ *   - No Filament / renderer symbol. Derender enforcement
+ *     is the shell's Pass-1 draw list skipping listed ids
+ *     (isHidden is the predicate), not the U-27/U-28
+ *     particle/grass paths.
+ *
+ * STATUS (Dec 1, 2026): same as the login/animesh/E-1/macro
+ * surfaces — the base does NOT yet export these symbols.
+ * These declarations are the TARGET CONTRACT the base-side
+ * export must satisfy.
+ */
+
+/* Properties-request timeout (ViewerSession.kt:84): an
+ * unanswered id becomes retriable after this long. */
+#define LP_PROPERTIES_TIMEOUT_MS 15000
+/* Max properties requests outstanding at once
+ * (ViewerSession.kt:91). */
+#define LP_MAX_PROPERTIES_IN_FLIGHT 762
+/* The blacklist file header (AssetBlacklist.serialize). */
+#define LP_AREA_SEARCH_BLACKLIST_HEADER "# linkpoint-asset-blacklist v1"
+
+/* LpObjectProperties — mirrors
+ * core/scene/ObjectProperties.kt exactly, field for field as
+ * Incoming.ObjectPropertiesFamily decodes it (net/Messages.kt
+ * :340-367). Masks are the permission-mask U32s widened to
+ * Long unsigned; saleType is the template's SaleType U8
+ * (0 = not for sale); requestFlags is the value the request
+ * carried, echoed back by the simulator. There is NO creator
+ * field: the reply has no CreatorID. Name/description are
+ * capped at the ABI buffers (255 / 511 chars + NUL) — the
+ * core's strings are unbounded, so a longer name is
+ * truncated at the boundary, never silently split. */
+typedef struct LpObjectProperties {
+    char full_id[64];        /* object UUID string */
+    char owner_id[64];       /* owner UUID string */
+    char group_id[64];       /* group UUID string */
+    uint64_t base_mask;      /* U32 widened unsigned */
+    uint64_t owner_mask;
+    uint64_t group_mask;
+    uint64_t everyone_mask;
+    uint64_t next_owner_mask;
+    int32_t ownership_cost;
+    int32_t sale_type;       /* 0 = not for sale */
+    int32_t sale_price;
+    uint64_t category;       /* U32 widened unsigned */
+    char last_owner_id[64];  /* UUID string */
+    char name[256];
+    char description[512];
+    int64_t request_flags;   /* echoed from the request */
+} LpObjectProperties;
+
+/* LpAreaQuery — mirrors core/scene/AreaSearch.kt AreaQuery
+ * exactly, including the defaults (rootOnly = true,
+ * includeAvatars = includeAttachments = false). Empty-string
+ * / NULL name, owner_name and description mean "no filter"
+ * (the core trims and lowercases non-empty needles);
+ * empty-string / NULL owner_id means "any owner". A distance
+ * bound applies only when its has_* flag is 1 — a 0.0 bound
+ * with the flag clear is no bound, not "at the self
+ * position". */
+typedef struct LpAreaQuery {
+    char name[256];          /* case-insensitive substring, "" = any */
+    char owner_id[64];       /* exact owner UUID, "" = any owner */
+    char owner_name[128];    /* case-insensitive substring, "" = any */
+    char description[256];   /* case-insensitive substring, "" = any */
+    int32_t has_min_distance; /* 1 = min_distance applies */
+    float min_distance;      /* closest distance, metres */
+    int32_t has_max_distance; /* 1 = max_distance applies */
+    float max_distance;      /* farthest distance, metres */
+    int32_t include_avatars;     /* default 0 — avatars not searchable */
+    int32_t include_attachments; /* default 0; only with root_only == 0 */
+    int32_t root_only;           /* default 1 — whole objects only */
+} LpAreaQuery;
+
+/* LpAreaHit — one Area Search hit: the scene object (by id —
+ * the shell never sees a SimObject across the ABI), its
+ * properties if they arrived, and its distance from the self
+ * position. has_properties is 0 when the properties never
+ * arrived (an avatar hit, or an object the sim did not answer
+ * for — and ALWAYS 0 for a no-property-filter search, which
+ * fetches nothing); has_distance is 0 when the self position
+ * or the object's world position is unknown (the hit is kept
+ * then, unless a distance bound is set). owner_name is the
+ * resolved name, or "" when the name cache does not know the
+ * owner yet. Results come back in snapshot order; the shell
+ * sorts for display. */
+typedef struct LpAreaHit {
+    char object_id[64];      /* object UUID string */
+    char name[256];          /* "" when has_properties == 0 */
+    char description[512];   /* "" when has_properties == 0 */
+    char owner_id[64];       /* "" when has_properties == 0 */
+    char owner_name[128];    /* "" when unresolved */
+    float distance;          /* metres; valid only when has_distance */
+    int32_t has_distance;    /* 1 = distance is known */
+    int32_t has_properties;  /* 1 = name/description/owner arrived */
+} LpAreaHit;
+
+/*
+ * lp_area_query_defaults — fill `out` with the query
+ * defaults (rootOnly = 1, includeAvatars =
+ * includeAttachments = 0, no distance bounds, no filters).
+ * Pure helper: computed for real by the stub. Returns 0 on
+ * success, -1 for a NULL out.
+ */
+int lp_area_query_defaults(LpAreaQuery* out);
+
+/*
+ * lp_blacklist_serialize — the persisted form of a blacklist
+ * (AssetBlacklist.serialize): the `# linkpoint-asset-blacklist
+ * v1` header, then one asset UUID per line, sorted so the
+ * file is stable across saves. Pure helper: computed for
+ * real by the stub (the stub sorts a copy of the ids —
+ * lexicographic, byte order — and writes the header plus
+ * one line per id). Returns 0 on success; -1 for a NULL
+ * asset_ids / out, a negative count, or a NULL/empty id;
+ * -2 when out_len is too small (nothing is written then —
+ * the caller grows the buffer and retries). The caller
+ * passes the ids in any order; the output is always sorted.
+ */
+int lp_blacklist_serialize(const char* const* asset_ids,
+                           int32_t count, char* out, size_t out_len);
+
+/*
+ * lp_blacklist_deserialize — read the serialize() form back
+ * (AssetBlacklist.deserialize, companion): tolerant — blank
+ * lines, `#` comments and malformed lines are skipped, and
+ * a foreign header (a Firestorm file dropped in by mistake)
+ * yields an empty set rather than an error. Pure helper:
+ * computed for real by the stub. A line is a bare UUID
+ * (36 chars, 8-4-4-4-12 hex with hyphens); anything else is
+ * skipped. `asset_ids` holds at most `capacity` UUID strings
+ * (64 chars each, NUL-terminated); *out_count is the number
+ * written. Returns 0 on success; -1 for a NULL text /
+ * asset_ids / out_count or a negative capacity; -2 when
+ * more valid ids exist than capacity holds (*out_count is
+ * then the TOTAL valid count, so the caller knows how much
+ * room it needs — the first `capacity` ids are still
+ * written). Duplicates in the text are kept as written —
+ * the core's set dedupes on load, the helper does not.
+ */
+int lp_blacklist_deserialize(const char* text,
+                             char (*asset_ids)[64], int32_t capacity,
+                             int32_t* out_count);
+
+/*
+ * lp_properties_request — the properties of `object_ids`
+ * (ViewerSession.requestObjectProperties, :2085): store hits
+ * come back at once; the rest are asked for over UDP, one
+ * RequestObjectPropertiesFamily per object (requestFlags 0
+ * for a plain request), deduped and bounded to
+ * LP_MAX_PROPERTIES_IN_FLIGHT outstanding, waiting up to
+ * LP_PROPERTIES_TIMEOUT_MS for the answers. `out` holds at
+ * most out_capacity entries, in the order the ids were
+ * asked; *out_count is the number written — ids that never
+ * answered are simply absent, never invented. Returns
+ * LP_OK on success (even when some ids never answered —
+ * check *out_count), LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NULL ids / out / out_count, a
+ * negative count, or an out_capacity smaller than the number
+ * of ids that answered (the caller grows the buffer and
+ * retries — the answered set is not truncated silently).
+ */
+LpStatus lp_properties_request(const char* const* object_ids,
+                               int32_t count, int64_t request_flags,
+                               LpObjectProperties* out,
+                               int32_t out_capacity,
+                               int32_t* out_count);
+
+/*
+ * lp_area_search — run an Area Search over the current region
+ * (ViewerSession.searchArea, :2128): the SceneStore snapshot
+ * joined to the properties store, structural candidates first,
+ * properties fetched for the candidates only when the query
+ * has a property filter (see the section KDoc — a
+ * no-property-filter search fetches nothing and its hits
+ * carry has_properties = 0). `out` holds at most
+ * out_capacity hits in snapshot order; *out_count is the
+ * number written. Returns LP_OK on success, LP_NOT_LINKED
+ * until the export lands, LP_INVALID_ARGUMENT for a NULL
+ * query / out / out_count, or an out_capacity smaller than
+ * the hit count (the caller grows the buffer and retries —
+ * the hit list is not truncated silently).
+ */
+LpStatus lp_area_search(const LpAreaQuery* query, LpAreaHit* out,
+                        int32_t out_capacity, int32_t* out_count);
+
+/*
+ * lp_derender — hide this object instance for the rest of the
+ * session (ViewerSession.derender, :2149; DerenderStore).
+ * `object_id` is the OBJECT instance UUID — never an asset
+ * UUID. Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for a NULL / empty id.
+ * Idempotent: derendering an already-derendered object is a
+ * no-op success.
+ */
+LpStatus lp_derender(const char* object_id);
+
+/*
+ * lp_underender — show a temporarily derendered object again
+ * (ViewerSession.underender, :2152). Returns LP_OK on
+ * success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NULL / empty id. Idempotent:
+ * underendering an object that is not derendered is a no-op
+ * success.
+ */
+LpStatus lp_underender(const char* object_id);
+
+/*
+ * lp_is_derendered — 1 when this object instance is
+ * temporarily derendered this session (ViewerSession.
+ * isDerendered, :2155), 0 when known but not derendered,
+ * -1 when the id is unknown / the base is not linked.
+ */
+int lp_is_derendered(const char* object_id);
+
+/*
+ * lp_blacklist_asset — blacklist one of an object's assets
+ * permanently (ViewerSession.blacklistAsset, :2163): the
+ * asset stays hidden everywhere it appears, across relogs,
+ * until lp_unblacklist_asset. `asset_id` is the ASSET UUID —
+ * never an object UUID. The shell persists the list
+ * (lp_blacklist_text) to its per-account file after this
+ * call. Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for a NULL / empty id.
+ * Idempotent: blacklisting an already-blacklisted asset is
+ * a no-op success.
+ */
+LpStatus lp_blacklist_asset(const char* asset_id);
+
+/*
+ * lp_unblacklist_asset — remove an asset from the permanent
+ * blacklist (ViewerSession.unblacklistAsset, :2166). The
+ * shell persists the list after this call. Returns LP_OK on
+ * success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NULL / empty id. Idempotent:
+ * unblacklisting an asset that is not blacklisted is a no-op
+ * success.
+ */
+LpStatus lp_unblacklist_asset(const char* asset_id);
+
+/*
+ * lp_is_blacklisted — 1 when this asset is on the permanent
+ * blacklist (ViewerSession.isBlacklisted, :2169), 0 when
+ * known but not blacklisted, -1 when the id is unknown /
+ * the base is not linked.
+ */
+int lp_is_blacklisted(const char* asset_id);
+
+/*
+ * lp_is_hidden — the draw-loop predicate (ViewerSession.
+ * isHidden, :2179): 1 when the shell's Pass-1 draw list must
+ * skip this object — its instance is derendered this session,
+ * or any asset it is made of is blacklisted — 0 when it must
+ * draw, -1 when the object id is unknown / the base is not
+ * linked. `candidate_asset_ids` is the shell's candidate list
+ * for the object (candidateAssets order: sculpt/mesh first,
+ * then hasTexture-filtered textures, then PBR materials,
+ * deduped; sound is NOT a candidate) — the C ABI cannot take
+ * a SimObject, so the shell supplies the assets it already
+ * holds from its own scene feed. A NULL list with
+ * asset_count 0 means "no candidate assets" (the derender
+ * half of the predicate still applies); a NULL list with a
+ * non-zero count is -1.
+ */
+int lp_is_hidden(const char* object_id,
+                 const char* const* candidate_asset_ids,
+                 int32_t asset_count);
+
+/*
+ * lp_blacklist_load — load the permanent blacklist the shell
+ * read from its per-account file (ViewerSession.
+ * loadAssetBlacklist, :2183): replaces the set whole, through
+ * the tolerant deserialize (blank lines, `#` comments and
+ * malformed lines skipped). The shell calls this after login.
+ * Returns LP_OK on success, LP_NOT_LINKED until the export
+ * lands, LP_INVALID_ARGUMENT for a NULL text.
+ */
+LpStatus lp_blacklist_load(const char* text);
+
+/*
+ * lp_blacklist_text — the permanent blacklist in its
+ * persisted form (ViewerSession.assetBlacklistText, :2188),
+ * for the shell to save to its per-account file whenever the
+ * set changes. Fills `out` (NUL-terminated) with the
+ * serialize() form. Returns LP_OK on success, LP_NOT_LINKED
+ * until the export lands (the stub echoes the EMPTY form —
+ * header only, never a live value), LP_INVALID_ARGUMENT for
+ * a NULL out or a zero out_len, and LP_INVALID_ARGUMENT
+ * when out_len is too small (nothing is written then).
+ */
+LpStatus lp_blacklist_text(char* out, size_t out_len);
+
+/*
+ * lp_blacklist_list — the blacklisted asset ids, for the
+ * Asset Blacklist manager (ViewerSession.blacklistedAssets,
+ * :2191). `asset_ids` holds at most `capacity` UUID strings
+ * (64 chars each, NUL-terminated); *out_count is the number
+ * written. Returns LP_OK on success, LP_NOT_LINKED until
+ * the export lands, LP_INVALID_ARGUMENT for a NULL
+ * asset_ids / out_count, a negative capacity, or a capacity
+ * smaller than the set size (*out_count is then the TOTAL
+ * size, so the caller knows how much room it needs — the
+ * first `capacity` ids are still written).
+ */
+LpStatus lp_blacklist_list(char (*asset_ids)[64], int32_t capacity,
+                           int32_t* out_count);
+
 
 #ifdef __cplusplus
 }

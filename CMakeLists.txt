@@ -795,3 +795,34 @@ add_executable(glow_harness
     tools/glow_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(glow_harness PRIVATE include)
+
+# Area Search + permanent derender (U-51, design §14; mirror
+# cycle 50): ObjectProperties (the ObjectPropertiesFamily reply,
+# field for field — NO creator field), AreaQuery with the
+# defaults rootOnly = true / includeAvatars = includeAttachments
+# = false, the structural-candidates-first search (a
+# no-property-filter search fetches NOTHING for the region),
+# the TWO hiding mechanisms (session-only temporary derender
+# keyed by OBJECT instance UUID + the permanent Asset Blacklist
+# keyed by ASSET UUID, `# linkpoint-asset-blacklist v1`, one
+# asset UUID per line, sorted), isHidden as the Pass-1
+# draw-loop predicate, the 15 s properties timeout and the 762
+# in-flight cap, and the twelve counted session verbs
+# lp_properties_request / lp_area_search / lp_derender /
+# lp_underender / lp_is_derendered / lp_blacklist_asset /
+# lp_unblacklist_asset / lp_is_blacklisted / lp_is_hidden /
+# lp_blacklist_load / lp_blacklist_text / lp_blacklist_list
+# (+12, PROPOSED-ONLY — the C-ABI claim freezes the count).
+# Pure helpers are computed for real by the stub (query
+# defaults, the blacklist line-format round-trip); the session
+# verbs fail honestly (LP_NOT_LINKED; the getters echo the
+# defined empty form). Same standing as the other harnesses: a
+# LINK CHECK ONLY. No live leg is claimed (no .so, no Qt 6).
+# The Qt 6 consumption (search floater, Asset Blacklist
+# manager, teleport-to / derender / blacklist actions, the
+# XDG per-account blacklist file) is specified in
+# docs/U51-AREA-SEARCH-PARAMETERS.md, not probed here.
+add_executable(u51_area_search_harness
+    tools/u51_area_search_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(u51_area_search_harness PRIVATE include)

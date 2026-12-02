@@ -14,6 +14,7 @@
  */
 #include "linkpoint_base.h"
 
+#include <algorithm>
 #include <cstdarg>
 #include <cerrno>
 #include <climits>
@@ -7456,6 +7457,209 @@ LpStatus lp_glow_set_settings(const LpGlowSettings* settings) {
      * base's once the export lands. The stored min_luminance
      * is inert by design; setting it changes nothing. */
     return LP_NOT_LINKED; /* no session: nothing is set */
+}
+
+/* ---- Area Search + permanent derender (U-51, design §14) ---------- */
+/* PURE helpers (AreaQuery defaults, blacklist line format):
+ * the stub computes them for real — no session, no network.
+ * The twelve session verbs below fail honestly
+ * (LP_NOT_LINKED); the getters echo the defined empty form,
+ * never a live value. */
+
+/* A bare UUID is 36 chars: 8-4-4-4-12 hex with hyphens at
+ * 8, 13, 18, 23. Used by the tolerant deserialize and by the
+ * id-argument checks of the session verbs. */
+static int u51_is_bare_uuid(const char* s) {
+    int i;
+    if (s == nullptr) return 0;
+    if (std::strlen(s) != 36) return 0;
+    for (i = 0; i < 36; i++) {
+        char c = s[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return 0;
+        } else if (!((c >= '0' && c <= '9') ||
+                     (c >= 'a' && c <= 'f') ||
+                     (c >= 'A' && c <= 'F'))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int lp_area_query_defaults(LpAreaQuery* out) {
+    if (out == nullptr) return -1;
+    std::memset(out, 0, sizeof(*out));
+    out->root_only = 1; /* the default: whole objects only */
+    return 0;
+}
+
+int lp_blacklist_serialize(const char* const* asset_ids,
+                           int32_t count, char* out, size_t out_len) {
+    std::vector<std::string> sorted;
+    std::string text;
+    int32_t i;
+    if (asset_ids == nullptr || out == nullptr || count < 0)
+        return -1;
+    for (i = 0; i < count; i++) {
+        if (asset_ids[i] == nullptr || asset_ids[i][0] == '\0')
+            return -1;
+        sorted.push_back(asset_ids[i]);
+    }
+    /* Sorted so the file is stable across saves. */
+    std::sort(sorted.begin(), sorted.end());
+    text = LP_AREA_SEARCH_BLACKLIST_HEADER;
+    text += '\n';
+    for (size_t k = 0; k < sorted.size(); k++) {
+        text += sorted[k];
+        text += '\n';
+    }
+    if (text.size() + 1 > out_len) return -2; /* nothing written */
+    std::memcpy(out, text.c_str(), text.size() + 1);
+    return 0;
+}
+
+int lp_blacklist_deserialize(const char* text,
+                             char (*asset_ids)[64], int32_t capacity,
+                             int32_t* out_count) {
+    int32_t total = 0;
+    int32_t written = 0;
+    const char* p;
+    if (text == nullptr || asset_ids == nullptr ||
+        out_count == nullptr || capacity < 0)
+        return -1;
+    /* Tolerant: blank lines, `#` comments and malformed lines
+     * are skipped; a foreign header yields an empty set. */
+    p = text;
+    while (*p != '\0') {
+        const char* eol = std::strchr(p, '\n');
+        size_t len = eol != nullptr
+                         ? (size_t)(eol - p)
+                         : std::strlen(p);
+        /* Trim leading/trailing whitespace of this line. */
+        while (len > 0 && (p[0] == ' ' || p[0] == '\t' ||
+                           p[0] == '\r')) {
+            p++;
+            len--;
+        }
+        while (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t' ||
+                           p[len - 1] == '\r'))
+            len--;
+        if (len > 0 && p[0] != '#') {
+            std::string line(p, len);
+            if (u51_is_bare_uuid(line.c_str())) {
+                if (written < capacity) {
+                    std::strncpy(asset_ids[written], line.c_str(),
+                                 63);
+                    asset_ids[written][63] = '\0';
+                    written++;
+                }
+                total++;
+            }
+            /* Anything else is skipped, never an error. */
+        }
+        if (eol == nullptr) break;
+        p = eol + 1;
+    }
+    *out_count = total;
+    return total > capacity ? -2 : 0;
+}
+
+LpStatus lp_properties_request(const char* const* object_ids,
+                               int32_t count, int64_t request_flags,
+                               LpObjectProperties* out,
+                               int32_t out_capacity,
+                               int32_t* out_count) {
+    (void)request_flags;
+    if (object_ids == nullptr || out == nullptr ||
+        out_count == nullptr || count < 0 || out_capacity < 0)
+        return LP_INVALID_ARGUMENT;
+    /* No session: nothing answered, nothing written. The
+     * caller re-requests on its next pass — ids are never
+     * invented here. */
+    *out_count = 0;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_area_search(const LpAreaQuery* query, LpAreaHit* out,
+                        int32_t out_capacity, int32_t* out_count) {
+    if (query == nullptr || out == nullptr || out_count == nullptr ||
+        out_capacity < 0)
+        return LP_INVALID_ARGUMENT;
+    /* No session: no snapshot, no hits. */
+    *out_count = 0;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_derender(const char* object_id) {
+    if (object_id == nullptr || object_id[0] == '\0')
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is hidden */
+}
+
+LpStatus lp_underender(const char* object_id) {
+    if (object_id == nullptr || object_id[0] == '\0')
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is shown */
+}
+
+int lp_is_derendered(const char* object_id) {
+    if (object_id == nullptr || object_id[0] == '\0') return -1;
+    return -1; /* no session: unknown */
+}
+
+LpStatus lp_blacklist_asset(const char* asset_id) {
+    if (asset_id == nullptr || asset_id[0] == '\0')
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is blacklisted */
+}
+
+LpStatus lp_unblacklist_asset(const char* asset_id) {
+    if (asset_id == nullptr || asset_id[0] == '\0')
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is unblacklisted */
+}
+
+int lp_is_blacklisted(const char* asset_id) {
+    if (asset_id == nullptr || asset_id[0] == '\0') return -1;
+    return -1; /* no session: unknown */
+}
+
+int lp_is_hidden(const char* object_id,
+                 const char* const* candidate_asset_ids,
+                 int32_t asset_count) {
+    int32_t i;
+    if (object_id == nullptr || object_id[0] == '\0') return -1;
+    if (candidate_asset_ids == nullptr && asset_count != 0)
+        return -1;
+    if (asset_count < 0) return -1;
+    for (i = 0; i < asset_count; i++) {
+        if (candidate_asset_ids[i] == nullptr) return -1;
+    }
+    return -1; /* no session: unknown */
+}
+
+LpStatus lp_blacklist_load(const char* text) {
+    if (text == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is loaded */
+}
+
+LpStatus lp_blacklist_text(char* out, size_t out_len) {
+    const char* empty_form = LP_AREA_SEARCH_BLACKLIST_HEADER "\n";
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    /* Echo the EMPTY form — header only, never a live value. */
+    if (std::strlen(empty_form) + 1 > out_len)
+        return LP_INVALID_ARGUMENT;
+    std::strcpy(out, empty_form);
+    return LP_NOT_LINKED; /* no session: no live set */
+}
+
+LpStatus lp_blacklist_list(char (*asset_ids)[64], int32_t capacity,
+                           int32_t* out_count) {
+    if (asset_ids == nullptr || out_count == nullptr || capacity < 0)
+        return LP_INVALID_ARGUMENT;
+    /* No session: the set is empty. */
+    *out_count = 0;
+    return LP_NOT_LINKED;
 }
 
 } // extern "C"
