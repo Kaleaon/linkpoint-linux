@@ -1111,3 +1111,22 @@ add_executable(voice_signaling_harness
     tools/voice_signaling_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(voice_signaling_harness PRIVATE include)
+
+# u32_voice_engine_harness — U-32 voice media engine (design §6/§14),
+# mirror cycle 70: the pure APM resolver (LpVoiceApmConfig +
+# lp_voice_apm_* from the U-62 settings by the viewer mapping,
+# transcribed from the Android trunk's VoiceApmConfigTest 8/8,
+# session 272, remote aee881cb) + the engine-boundary contract
+# pins (max-bundle obligation in platform-neutral terms, hardware
+# processing off, install point / no-engine joins). The stub
+# computes the pure resolver for real; every engine call fails
+# honestly as LP_NOT_LINKED — no engine exists here, the
+# AndroidVoiceEngine adapter is not written yet either. Same
+# standing as the other harnesses: a LINK CHECK ONLY. The Qt 6
+# consumption (where the resolver feeds the engine, XDG config,
+# keyboard-first, no voice UI yet) is specified in
+# docs/U32-VOICE-ENGINE-PARAMETERS.md, not probed here.
+add_executable(u32_voice_engine_harness
+    tools/u32_voice_engine_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(u32_voice_engine_harness PRIVATE include)

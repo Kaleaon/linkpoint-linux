@@ -8062,3 +8062,106 @@ failed checks. Every call fails honestly vs the stub
   floor. Nothing was downloaded this cycle; source-only work,
   /tmp harness binaries removed.
 - Base-seed untouched (read-only reference only).
+
+# Verification record — Linkpoint Linux, mirror cycle 70 (Dec 2, 2026)
+
+Mirror cycle 70: U-32 voice media engine (design §6 / §14), landed
+on Linkpoint-Android remote main aee881cb (sessions 272/273,
+COMPLETE ~10:45 CST; local c01934f, tree a2f0e987). Base surface
+pinned field-for-field against the Android trunk local c01934f
+(read-only reference): VoiceApmConfig.kt (the pure resolver),
+VoiceApmConfigTest.kt (8/8 — every vector transcribed into the
+harness), VoiceEngine.kt (the boundary contract: Unified Plan +
+max-bundle + REQUIRE RTCP mux, SLData before createOffer, mic
+track before offer, applyVoiceProcessing default no-op). The base
+has NO APM plan / no engine half and NO exported C ABI yet — no
+@CName exports, no generated header, no .so — so the header
+remains a documented target contract the base-side export must
+satisfy. Base-seed untouched (Windows-loop Session 2 flag blocks
+base-seed ops). NO WORK-QUEUE claim.
+
+## 1. U-32 voice engine harness (C++ / C ABI call shape) — VERIFIED
+
+Command (from the repo root):
+
+```
+g++ -std=c++17 -Wall -Wextra -Iinclude tools/u32_voice_engine_harness.cpp \
+    tools/linkpoint_base_stub.cpp -o /tmp/u32_voice_engine_harness
+/tmp/u32_voice_engine_harness
+```
+
+Compiles clean (`g++ -std=c++17 -Wall -Wextra`, zero warnings),
+exit 0, all 83 stub checks pass:
+
+- T1 defaults (14: viewer initial Config — echo on, AGC2 on, NS
+  enabled VERY_HIGH, all nine invariants), T2 echo-off (5), T3
+  AGC-off (5, AGC1 stays off), T4 NS NONE (5, disabled + no
+  level), T5 NS 1..4 native mapping (8), T6 all-off invariants
+  (14), T7 out-of-range coerce 99 → VERY_HIGH / −3 → NONE (6),
+  T8 file round-trip serialize → parse → plan (7: echo off, AGC2
+  on, NS HIGH), constants C1–C4 (48000 Hz, 2 channels, mic stop
+  delay 40 ms, APM NS levels identical to U-62 NS levels), D1–D7
+  `lp_voice_apm_defaults` (viewer initial Config), V1–V3 NULL
+  validation (`LP_INVALID_ARGUMENT`), B1–B5 boundary pins
+  (requires_max_bundle == 1, hardware_processing_off == 1,
+  `lp_voice_engine_installed` LP_OK + 0, `lp_voice_processing_apply`
+  LP_NOT_LINKED, `lp_voice_join_local` LP_NOT_LINKED — "No voice
+  engine installed").
+- The stub computes the pure resolver for real; every engine call
+  fails honestly. The SunShadowOptions FloatArray equals() KDoc
+  note in the trunk commit is trunk-only, NOT a mirror item — no
+  symbol, no change here.
+
+## 2. Prior surfaces untouched
+
+Login screen + start-location control + animesh + E-1 + U-59 +
+E-3 + voice-gate + U-60 + eviction + camera + camera-floater +
+light-fade + LOD-policy + LOD-UI + retry-teleport +
+teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 + U-68 +
+U-69 + U-74 + U-79 + E-4 + E-5 + E-7 + spot-projector +
+spot-shadows + material + HUD + diagnostics + i18n +
+language-section + layout-theme + scope + script-dialogs +
+streaming + filament + AO + photo-studio + omnifilter + U-51 +
+U-52 + U-54 + U-55 + U-56 + U-57 + amblit + amblit wiring +
+ObjectMedia + media-playback + voice-signaling contracts
+untouched; all 55 prior harnesses re-run after the stub
+extension, still base_not_linked as expected, zero compile
+warnings (full re-run TOTAL in §3).
+
+## 3. Harness results
+
+All 56 harnesses re-run after the stub change (stub compiled
+once, linked per harness — cycle-63 method); TOTAL [ok] = 4727
+(4644 cycle-69 baseline + 83 new). Every prior harness matches
+its baseline count exactly; zero [FAIL] markers (macro 7 /
+teleport 4 / teleport_ui 9 / media_playback 2 "FAIL" strings are
+the expected enum/phase names on `[ok]` lines, verified by grep —
+not failed checks). Login + animesh ran rc 0, base_not_linked, no
+[ok] format. `/tmp` harness binaries removed.
+
+## 4. Live legs (not attempted — wait on the .so + U-32 engine)
+
+- No live leg: no `.so`, no Qt build, no engine; the resolver
+  live leg (L1), engine install (L2), apply live (L3), live join
+  with mic loopback (L4, Joe-gated to a region that answers
+  `VoiceServerType`), and bundling live (L5) wait on the `.so` +
+  a live session + the U-32 engine. Local OpenSim answers on
+  `127.0.0.1:9000` (HTTP 404 = grid listening; grid was UP at
+  cycle start, no restore needed).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet — the header remains a
+  documented target contract).
+- Live U-32 legs L1–L5 wait on the `.so` + a live session + the
+  U-32 engine (the AndroidVoiceEngine adapter is not written yet
+  either — no WebRTC AAR on disk; the Linux engine needs a Linux
+  libwebrtc binary, disk-gated, Joe's call if it needs a
+  download).
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 51 GB free at cycle start and close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only work,
+  /tmp harness binaries removed.
+- Base-seed untouched (read-only reference only).

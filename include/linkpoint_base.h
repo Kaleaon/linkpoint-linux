@@ -20635,6 +20635,233 @@ LpStatus lp_voice_default_stun_server(const char* grid_key,
                                       size_t out_len);
 
 
+/* ------------------------------------------------------------------ */
+/* U-32 voice media engine (design §6 / §14) — mirror cycle 70.       */
+/*                                                                      */
+/* The trunk landed the Android engine SPEC + the pure APM resolver    */
+/* (VoiceApmConfig.kt + VoiceApmConfigTest.kt 8/8, session 272,        */
+/* Linkpoint-Android remote main aee881cb); the AndroidVoiceEngine     */
+/* adapter itself is NOT written yet (no WebRTC AAR on disk) — this    */
+/* section mirrors the spec + resolver now, the adapter when it        */
+/* lands. The same standing holds here: no WebRTC engine exists in    */
+/* this repo, no native lib is linked, and the header remains a        */
+/* documented target contract the base-side export must satisfy       */
+/* (the base has NO APM plan / no engine half and NO exported C ABI   */
+/* yet — no @CName exports, no generated header, no .so).             */
+/*                                                                      */
+/* THE PLAN. VoiceApmConfig is the pure settings-to-native-APM-Config  */
+/* mapping: what an engine feeds its libwebrtc                         */
+/* `webrtc::AudioProcessing::Config`, derived purely from the U-62     */
+/* LpVoiceProcessingSettings by the viewer mapping — the official      */
+/* viewer's `LLWebRTCImpl::setAudioConfig` (indra/llwebrtc/           */
+/* llwebrtc.cpp:579-612 @ cf586871, re-captured @ a0d172be4421666b613   */
+/* 56b1694b04ea036d59f91, Dec 1, 2026, session 272 spec-capture).      */
+/* No DSP lives here and no `org.webrtc` type is referenced: the      */
+/* Java SDK has NO `AudioProcessingConfig` class (verified absent     */
+/* from WebRTC main, session 272 — do not spec it), so each engine    */
+/* applies this plan through its own factory (Android: a custom       */
+/* `AudioProcessingFactory` feeding the native Config; Linux: the     */
+/* engine's own factory feeding the native Config the same way).      */
+/* The plan is the shared contract so every platform's engine         */
+/* applies the same viewer-faithful values.                           */
+/*                                                                      */
+/* THE MAPPING (verbatim from the trunk, field for field):             */
+/*  - `mEchoCancellation` -> `echo_canceller.enabled`;                */
+/*    `mobile_mode` stays false — the viewer never enables it.        */
+/*  - `mAGC` -> `gain_controller2.enabled`; `gain_controller1` is     */
+/*    ALWAYS false (AGC2 replaces AGC1) and `adaptive_digital` is     */
+/*    ALWAYS true when AGC2 is on.                                    */
+/*  - NS level NONE / 1..4 -> disabled / kLow / kModerate / kHigh /   */
+/*    kVeryHigh; NONE disables `noise_suppression` and no level       */
+/*    applies.                                                         */
+/*  - `high_pass_filter` + `transient_suppression` are ALWAYS true.   */
+/*  - The pipeline is ALWAYS multi-channel render + capture, and      */
+/*    the ProcessingConfig is ALWAYS 48,000 Hz, 2 channels (input /   */
+/*    output / reverse) — the 48 kHz stereo Opus path.                */
+/*  - The viewer also disables built-in (hardware) NS/AGC/AEC         */
+/*    entirely (`workerDisableBuiltInAudioProcessing`) and runs        */
+/*    software APM only, with a custom capture post-processor         */
+/*    (gain ramping, mic energy) — the trunk follows that line;       */
+/*    this plan carries the software-APM values only.                 */
+/*                                                                      */
+/* THE BOUNDARY (VoiceEngine.kt, session 270/272 — the core relies    */
+/* on every point; the Linux engine honours the same contract):       */
+/*  1. WHICH CALL APPLIES THE PLAN — `lp_voice_processing_apply`     */
+/*     (cycle 18) is the call: the core hands the U-62 settings to    */
+/*     the engine, and the engine applies the resolved plan when the   */
+/*     peer connection is created and again whenever the settings      */
+/*     change. There is NO second apply symbol here. Until an engine   */
+/*     is installed the call fails LP_NOT_LINKED (cycle 18 stub).     */
+/*  2. FACTORY / ADM / APM CONSTRUCTION — the engine constructs its   */
+/*     peer-connection factory once, selects its audio device module  */
+/*     (ADM) at factory construction, and installs its audio-         */
+/*     processing factory feeding the native Config from this plan.   */
+/*     No factory symbol, no ADM symbol and no APM-construction       */
+/*     symbol is declared here: the factory, the ADM and the APM      */
+/*     factory are engine-internal. The Linux engine selects its ADM  */
+/*     the same way (its own audio backend at factory construction);  */
+/*     the ADM is never a core call and never a C-ABI symbol.         */
+/*  3. INSTALL POINT — the app installs the engine on                 */
+/*     `ViewerSession.voice.engine` at startup, after the native      */
+/*     library loads (Android: `System.loadLibrary                   */
+/*     ("jingle_peerconnection_so")` probe; Linux: the platform       */
+/*     engine library probe at the same point). Absent -> no engine:  */
+/*     `lp_voice_engine_installed` (cycle 69) writes 0 with LP_OK    */
+/*     and joins fail cleanly with "No voice engine installed",      */
+/*     exactly as U-10 specifies — `lp_voice_join_local` /            */
+/*     `lp_voice_join_multiagent` return LP_NOT_LINKED.               */
+/*  4. MANDATORY ORDER (the core's, VoiceChannelSession) — the        */
+/*     engine is only ever driven in this order: parcel check ->      */
+/*     peer connection -> `SLData` data channel BEFORE `createOffer`  */
+/*     -> mic track -> munged offer -> provision POST -> answer ->    */
+/*     ICE trickle only after the answer. The order is a REAL-.so    */
+/*     check (the stub has no engine to order); see the cycle-69     */
+/*     harness note.                                                  */
+/*  5. BUNDLING — the engine MUST set max-bundle-equivalent bundling  */
+/*     explicitly at peer-connection creation, with Unified Plan SDP  */
+/*     and RTCP mux required; it must NEVER rely on a platform        */
+/*     default. This is stated in platform-neutral terms on purpose:  */
+/*     the bundle-policy trap is JAVA-SDK-specific (`RTCConfiguration`*/
+/*     defaults are already `rtcpMuxPolicy=REQUIRE` and               */
+/*     `sdpSemantics=UNIFIED_PLAN`, but `bundlePolicy` defaults to    */
+/*     `BALANCED` — the trunk sets `BundlePolicy.MAXBUNDLE`           */
+/*     explicitly; the viewer relies on the native defaults and sets  */
+/*     neither) and does NOT transfer to Linux: no Java default is    */
+/*     claimed for the Linux engine, only the obligation itself.      */
+/*     `lp_voice_engine_requires_max_bundle` pins it (always 1).     */
+/*  6. HARDWARE PROCESSING OFF — the viewer disables built-in         */
+/*     hardware NS/AGC/AEC entirely and runs software APM only; the   */
+/*     Linux engine does the same. `lp_voice_apm_hardware_           */
+/*     processing_off` pins it (always 1). The custom capture         */
+/*     post-processor (gain ramping, mic energy) is engine-side; its  */
+/*     stop delay is LP_VOICE_MIC_CAPTURE_STOP_DELAY_MS (40 ms,      */
+/*     viewer `MIC_CAPTURE_STOP_DELAY_MS`).                           */
+/*  7. PER-PARTICIPANT VOLUME — rides `lp_voice_set_peer_volume`     */
+/*     (cycle 69, the x220 slider) on the viewer-model topology       */
+/*     (one peer connection / audio track per participant); if        */
+/*     several participants arrive in one mixed track they cannot be  */
+/*     separated locally and per-participant gain stays server-side   */
+/*     (the mixer's `"ug"` gain maps, U-10). Spatial falloff rides   */
+/*     the engine's per-track volume on that topology, with the       */
+/*     SLData position ticker (100 ms) and the `"ug"` maps as the     */
+/*     fallback; occlusion stays U-10/U-32 future work (no           */
+/*     engine-side occlusion API exists). No volume symbol is added   */
+/*     here — the cycle-69 symbol is the surface.                     */
+/*                                                                      */
+/* DELIBERATELY NOT DECLARED: no WebRTC engine / audio symbol (no     */
+/* peer-connection, createOffer, setLocalDescription, setRemote-       */
+/* Description, data-channel or mic-track symbol — those live behind  */
+/* the engine boundary, driven only through the cycle-69 lp_voice_*   */
+/* signaling surface); no decoder symbol; no D-Bus transport symbol;  */
+/* no TrustRank symbol here (cycle 18 already declared it); no ADM /  */
+/* factory / AudioProcessingConfig symbol (see 2 above — the Java SDK */
+/* has no AudioProcessingConfig class, do not spec it); no capture    */
+/* post-processor symbol (engine-side); no lip-sync symbol (U-71).    */
+/*                                                                      */
+/* FREEZE DELTA (PROPOSED-ONLY, the claim owns the freeze): +4         */
+/* counted names — lp_voice_apm_from_settings,                        */
+/* lp_voice_apm_defaults, lp_voice_engine_requires_max_bundle,        */
+/* lp_voice_apm_hardware_processing_off. The SunShadowOptions         */
+/* FloatArray equals() KDoc note in the trunk commit (aee881cb) is    */
+/* trunk-only, NOT a mirror item — no symbol, no change here.         */
+/*                                                                      */
+/* TRAPS PINNED (do not "fix" them): AGC1 is ALWAYS false even when   */
+/* AGC2 is off — the viewer never enables it; adaptive_digital is     */
+/* ALWAYS true (the trunk sets it unconditionally, not only when      */
+/* AGC2 is on — the native default is headroom 5 dB, max_gain 50 dB,  */
+/* initial_gain 15 dB); NS NONE disables the component and carries    */
+/* NO level (null in the trunk, LP_APM_NS_NONE here); the out-of-     */
+/* range level coerce is defensive only — the U-62 parse already      */
+/* clamps on parse and the constructor default is in range; the       */
+/* 48 kHz / 2-channel ProcessingConfig is a constant, never a knob;   */
+/* the Java bundlePolicy BALANCED default is NOT a Linux fact.        */
+/* ------------------------------------------------------------------ */
+
+/* The viewer's ProcessingConfig: 48,000 Hz, 2 channels (the 48 kHz
+ * stereo Opus path). Constants, never knobs. */
+#define LP_VOICE_APM_SAMPLE_RATE_HZ 48000
+#define LP_VOICE_APM_CHANNELS 2
+
+/* The viewer's custom capture post-processor stop delay
+ * (MIC_CAPTURE_STOP_DELAY_MS, llwebrtc.cpp): the engine honours
+ * it; it is not a shell setting. */
+#define LP_VOICE_MIC_CAPTURE_STOP_DELAY_MS 40
+
+/* LpVoiceApmNsLevel — `webrtc::AudioProcessing::Config::
+ * NoiseSuppression::Level` (kLow / kModerate / kHigh / kVeryHigh).
+ * Values are identical to the LP_VOICE_NS_* levels (cycle 18);
+ * LP_APM_NS_NONE (0) means NO level applies because the component
+ * is disabled — it is not a native level. */
+typedef enum LpVoiceApmNsLevel {
+    LP_APM_NS_NONE = 0,       /* noise_suppression disabled */
+    LP_APM_NS_LOW = 1,        /* kLow */
+    LP_APM_NS_MODERATE = 2,   /* kModerate */
+    LP_APM_NS_HIGH = 3,       /* kHigh */
+    LP_APM_NS_VERY_HIGH = 4   /* kVeryHigh */
+} LpVoiceApmNsLevel;
+
+/* LpVoiceApmConfig — mirrors core/voice/VoiceApmConfig.kt
+ * exactly (session 272): the platform-neutral voice APM plan an
+ * engine feeds its libwebrtc `webrtc::AudioProcessing::Config`.
+ * The viewer initial Config is echo on, AGC1 off, AGC2 on with
+ * adaptive_digital, high-pass on, NS on at kVeryHigh, transient
+ * on, pipeline multi-channel render+capture, 48 kHz 2-channel. */
+typedef struct LpVoiceApmConfig {
+    int32_t echo_canceller_enabled;         /* echo_canceller.enabled */
+    int32_t echo_canceller_mobile_mode;     /* always 0 */
+    int32_t gain_controller1_enabled;       /* always 0 */
+    int32_t gain_controller2_enabled;       /* gain_controller2.enabled */
+    int32_t gain_controller2_adaptive_digital; /* always 1 */
+    int32_t high_pass_filter_enabled;       /* always 1 */
+    int32_t transient_suppression_enabled;  /* always 1 */
+    int32_t noise_suppression_enabled;      /* 0 only at level None */
+    LpVoiceApmNsLevel noise_suppression_level; /* kLow..kVeryHigh; NONE at 0 */
+    int32_t pipeline_multi_channel_render;  /* always 1 */
+    int32_t pipeline_multi_channel_capture; /* always 1 */
+    int32_t sample_rate_hz;                 /* always 48000 */
+    int32_t channels;                       /* always 2 */
+} LpVoiceApmConfig;
+
+/*
+ * lp_voice_apm_from_settings — builds the APM plan from the U-62
+ * settings by the viewer mapping above (VoiceApmConfig.fromSettings),
+ * pure: the stub computes it. An out-of-range noise level is coerced
+ * into 0..4 (below -> NONE, above -> VERY_HIGH) instead of failing —
+ * the U-62 parse already clamps, so this is defensive only. Returns
+ * LP_OK; LP_INVALID_ARGUMENT for a NULL settings or a NULL out.
+ */
+LpStatus lp_voice_apm_from_settings(
+        const LpVoiceProcessingSettings* settings,
+        LpVoiceApmConfig* out);
+
+/*
+ * lp_voice_apm_defaults — the viewer initial Config (VoiceApmConfig
+ * from VoiceProcessingSettings.DEFAULT: echo on, AGC on, NS VeryHigh),
+ * pure: the stub computes it. Returns LP_OK; LP_INVALID_ARGUMENT
+ * for a NULL out.
+ */
+LpStatus lp_voice_apm_defaults(LpVoiceApmConfig* out);
+
+/*
+ * lp_voice_engine_requires_max_bundle — the bundling obligation in
+ * platform-neutral terms (boundary point 5): the engine MUST set
+ * max-bundle-equivalent bundling explicitly at peer-connection
+ * creation, with Unified Plan SDP and RTCP mux required, and must
+ * NEVER rely on a platform default. Pure, always 1. The Java-SDK
+ * bundlePolicy BALANCED default is Java-SDK-specific and is NOT
+ * claimed for the Linux engine.
+ */
+int32_t lp_voice_engine_requires_max_bundle(void);
+
+/*
+ * lp_voice_apm_hardware_processing_off — the hardware-processing
+ * line (boundary point 6): the viewer disables built-in hardware
+ * NS/AGC/AEC entirely and runs software APM only, with a custom
+ * capture post-processor. Pure, always 1.
+ */
+int32_t lp_voice_apm_hardware_processing_off(void);
+
+
 #ifdef __cplusplus
 }
 #endif

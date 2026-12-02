@@ -11994,4 +11994,70 @@ LpStatus lp_voice_default_stun_server(const char* grid_key,
     return LP_OK;
 }
 
+/* ---- U-32 voice media engine: the pure APM resolver — stub. ------ */
+/* The four lp_voice_apm_* / lp_voice_engine_* functions are pure
+ * (VoiceApmConfig.fromSettings, session 272), so the stub computes
+ * them for real and the harness checks the trunk's
+ * VoiceApmConfigTest vectors against them. There is no engine here:
+ * lp_voice_processing_apply (cycle 18) still returns LP_NOT_LINKED,
+ * lp_voice_engine_installed (cycle 69) still writes 0 with LP_OK,
+ * and joins still fail cleanly as LP_NOT_LINKED — the resolver is
+ * the plan, not the engine. */
+static void u32_fill_apm(LpVoiceApmConfig* out, int32_t echo,
+                         int32_t agc, int32_t ns_level) {
+    out->echo_canceller_enabled = echo ? 1 : 0;
+    out->echo_canceller_mobile_mode = 0; /* viewer never enables it */
+    out->gain_controller1_enabled = 0;   /* AGC2 replaces AGC1 */
+    out->gain_controller2_enabled = agc ? 1 : 0;
+    out->gain_controller2_adaptive_digital = 1; /* always true */
+    out->high_pass_filter_enabled = 1;          /* always true */
+    out->transient_suppression_enabled = 1;     /* always true */
+    out->noise_suppression_enabled = (ns_level != LP_APM_NS_NONE) ? 1 : 0;
+    out->noise_suppression_level =
+        static_cast<LpVoiceApmNsLevel>(ns_level);
+    out->pipeline_multi_channel_render = 1;  /* always multi-channel */
+    out->pipeline_multi_channel_capture = 1; /* always multi-channel */
+    out->sample_rate_hz = LP_VOICE_APM_SAMPLE_RATE_HZ;
+    out->channels = LP_VOICE_APM_CHANNELS;
+}
+
+LpStatus lp_voice_apm_from_settings(
+        const LpVoiceProcessingSettings* settings,
+        LpVoiceApmConfig* out) {
+    if (settings == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* Defensive coerce into 0..4, like the trunk's coerceIn: the
+     * U-62 parse already clamps, so an out-of-range level can only
+     * arrive from a hand-built struct. Below -> NONE (disabled),
+     * above -> VERY_HIGH. */
+    int32_t level = settings->noise_suppression_level;
+    if (level < LP_VOICE_NS_NONE) level = LP_VOICE_NS_NONE;
+    if (level > LP_VOICE_NS_VERY_HIGH) level = LP_VOICE_NS_VERY_HIGH;
+    u32_fill_apm(out, settings->echo_cancellation,
+                 settings->automatic_gain_control, level);
+    return LP_OK;
+}
+
+LpStatus lp_voice_apm_defaults(LpVoiceApmConfig* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* The viewer initial Config: echo on, AGC on, NS VeryHigh. */
+    u32_fill_apm(out, 1, 1, LP_APM_NS_VERY_HIGH);
+    return LP_OK;
+}
+
+int32_t lp_voice_engine_requires_max_bundle(void) {
+    /* Platform-neutral obligation: the engine must set
+     * max-bundle-equivalent bundling explicitly; never rely on a
+     * platform default. The Java-SDK BALANCED trap does not
+     * transfer — only the obligation does. */
+    return 1;
+}
+
+int32_t lp_voice_apm_hardware_processing_off(void) {
+    /* Viewer line: built-in hardware NS/AGC/AEC disabled entirely,
+     * software APM only + custom capture post-processor. */
+    return 1;
+}
+
 } // extern "C"
