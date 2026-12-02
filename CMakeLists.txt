@@ -773,3 +773,25 @@ add_executable(u79_minimap_harness
     tools/u79_minimap_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(u79_minimap_harness PRIVATE include)
+
+# Glow / bloom (E-5, design §6; mirror cycle 45): the twelve
+# `RenderGlow*` viewer defaults, the pure viewer formulas
+# (buffer resolution, kernel pass count, blur delta, extract
+# luminance / warmth / alpha), the Filament resolver
+# lp_glow_resolve_bloom (strength 0.325 / resolution 512 /
+# levels 4 / threshold true / blend ADD), and the two counted
+# session verbs lp_glow_get_settings /
+# lp_glow_set_settings (+2, PROPOSED-ONLY — the C-ABI claim
+# freezes the count). Pure helpers are computed for real by
+# the stub; the session verbs fail honestly (LP_NOT_LINKED;
+# the getter echoes the twelve viewer defaults). Same
+# standing as the other harnesses: a LINK CHECK ONLY. No live
+# leg is claimed (no .so, no Qt 6). The Qt 6 consumption
+# (Filament View.setBloomOptions + LINEAR tone mapping +
+# post-processing gate, Settings Graphics pane, XDG config)
+# is specified in docs/E5-GLOW-BLOOM-PARAMETERS.md, not
+# probed here.
+add_executable(glow_harness
+    tools/glow_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(glow_harness PRIVATE include)

@@ -12400,6 +12400,433 @@ LpStatus lp_minimap_waypoint_clear(void);
  * when no waypoint is set.
  */
 LpStatus lp_minimap_waypoint_teleport(void);
+/* ---- Glow / bloom (E-5, design §6) --------------------------------- */
+/*
+ * Glow / bloom — design §6 E-5, CLOSED in the Android trunk
+ * (session 256) and mirrored here as the Linux C ABI contract.
+ * Pinned official viewer cf58687
+ * (cf5868712b8a6cad93f7bdca550206a318f6c7fa); Filament 1.81
+ * BloomOptions semantics from `filament/include/filament/
+ * Options.h` at v1.81.0 (raw read 19:36 CST, Dec 1, 2026).
+ * Trunk reference (READ-ONLY — the Android tree is dirty with
+ * that loop's unverified session-256 work; nothing here was
+ * copied from it, and no GlowTest result is cited): core
+ * `Glow.kt` (`resolveGlowBloom`, `GlowSettings` at the twelve
+ * viewer defaults) + `WorldRenderer.syncGlow`
+ * (applied-options-gated, ~1/s environment cadence) +
+ * `Prefs.glowOn` / `ViewerHost.glowOn` / Settings → Graphics
+ * toggle. Design §6 is the authority; Glow.kt was checked
+ * against it field-for-field this cycle and does NOT diverge
+ * (same twelve defaults, same 512 / 4 / ADD / threshold-true
+ * resolution, same delta formula, same inert-minLuminance
+ * note) — no divergence to flag.
+ *
+ * Viewer chain (`indra/newview/pipeline.cpp`, 11,561 lines —
+ * there is no `llpipeline.cpp` at this commit):
+ * `renderFinalize` (`:8027`) runs `generateLuminance`
+ * (`:8054`), `generateExposure` (`:8055`), `tonemap`
+ * (`:8061`), then `generateGlow(&mPostPingMap)` (`:8076`)
+ * and `combineGlow(source, target)` (`:8081`)
+ * unconditionally every frame; the gate is inside
+ * `generateGlow` (`:7370`, `if (sRenderGlow)` — else it just
+ * clears `mGlow[1]`, so the combine adds black, a no-op).
+ * `sRenderGlow` is set in
+ * `LLViewerShaderMgr::setShaders()`
+ * (`llviewershadermgr.cpp:579`) from the `RenderGlow`
+ * setting, and forced false if the glow shaders fail to
+ * load.
+ *
+ * `generateGlow` (`:7367–7475`): the extract reads the
+ * TONEMAPPED final image (`mPostPingMap`, bound as
+ * `DIFFUSE_MAP`, `:7405–7408`) — NOT the deferred emissive
+ * buffer directly — and writes `mGlow[2]`; the blur
+ * ping-pongs `mGlow[0]`/`mGlow[1]` with `gGlowProgram`,
+ * first pass reading `mGlow[2]`, horizontal delta on even
+ * passes, vertical on odd, ending in `mGlow[1]`;
+ * `combineGlow` (`:7812–7831`) binds `DEFERRED_DIFFUSE` =
+ * the tonemapped image and `DEFERRED_EMISSIVE` = `mGlow[1]`
+ * and draws a screen triangle through
+ * `gGlowCombineProgram`. The combine shader is
+ * `class1/interface/glowcombineF.glsl` (38 lines, all
+ * lowercase — the `class1/effects/glowCombineF.glsl` path
+ * 404s at cf58687) and is a pure per-pixel addition:
+ * `frag_color = texture(diffuseRect, tc) +
+ * texture(emissiveRect, tc)` — no strength, clamping or
+ * tonemapping.
+ *
+ * Extract (`class1/effects/glowExtractF.glsl`, 63 lines):
+ * `lum = smoothstep(minLuminance, minLuminance + 1,
+ * dot(col.rgb, lumWeights))`, `warmth` the same shape over
+ * the max weighted channel; `frag_color.a = max(col.a,
+ * mix(lum, warmth, warmthAmount) * maxExtractAlpha)`. The
+ * `minLuminance` uniform is HARDCODED to 9999
+ * (`pipeline.cpp:7381`) — the `RenderGlowMinLuminance`
+ * setting (default 9999, `settings.xml:9018`) is never read
+ * and is effectively inert — so at the defaults lum and
+ * warmth are 0 and the extract alpha is just the image
+ * alpha. The brightness auto-glow path never triggers at
+ * the defaults; the glow that reaches the blur is the image
+ * alpha, which the separate PASS_GLOW pass sets from the
+ * per-face TE glow (see below). The noise/dither path binds
+ * `mTrueNoiseMap` — a PROCEDURAL 128×128 texture
+ * (`ll_frand()*2-1`, `GL_RGB16F`, `TFO_POINT`), created in
+ * `createGLBuffers` — not an asset and not IMG_BLOOM1, so
+ * there is no default UUID for it; it is on by default
+ * (`RenderGlowNoise` = 1).
+ *
+ * Object side: a face registers into PASS_GLOW (or
+ * PASS_GLTF_GLOW) when `!is_alpha && sRenderGlow &&
+ * te->getGlow() > 0.f` (`llvovolume.cpp:6941–6948`) — glow
+ * does NOT need fullbright. The TE glow becomes the alpha
+ * of the per-vertex emissive attribute
+ * (`LLColor4U(0, 0, 0, glow)`, `llface.cpp:2133–2151`, glow
+ * scaled 0–255), and `rebuildGeom`
+ * (`llvovolume.cpp:5917–5920`) adds MAP_EMISSIVE to every
+ * vertex mask when any TE glows, to preserve batching. The
+ * PBR opaque path does NOT consume TE glow:
+ * `pbropaqueV.glsl` has no emissive vertex input and
+ * `pbropaqueF.glsl:103–104/:119–120` emissive is material
+ * `emissiveColor * emissiveMap` only (alpha 0) — TE glow's
+ * rendering path is the separate glow pass, not the PBR
+ * emissive output. (Which shader consumes the
+ * TYPE_EMISSIVE vertex alpha into the final image alpha —
+ * candidates `gDeferredEmissiveProgram` / `gPBRGlowProgram`
+ * — and the exact formula were NOT line-verified at
+ * cf58687; recorded, not guessed.)
+ *
+ * Trunk mapping (Filament route DECIDED — the open design
+ * question is closed): Filament 1.81's built-in bloom
+ * (`View.setBloomOptions`, `Options.h:271–383` at v1.81.0),
+ * NOT a custom extract/blur/combine chain. Mapping, all
+ * from the viewer defaults below:
+ *   - `RenderGlow` → `BloomOptions.enabled` (+ the
+ *     post-processing gate — bloom only runs with
+ *     post-processing on, so the view is post-processed
+ *     iff glow is on, exactly like the viewer's
+ *     `sRenderGlow` gate inside `generateGlow`).
+ *   - `RenderGlowStrength` 0.325 → `strength` (Filament
+ *     range 0–1).
+ *   - `RenderGlowResolutionPow` 9 → `resolution` =
+ *     `glowBufferResolution` = 512 (Filament: minor-axis
+ *     resolution, silently clamped to `[2^levels,
+ *     min(original, 4096)]`).
+ *   - `RenderGlowIterations` 2 → `levels` = kernel passes
+ *     = 4 (Filament: "number of successive blurs", 3–12;
+ *     the trunk clamps into that range).
+ *   - Combine is pure addition → `blendMode` ADD
+ *     (Filament: "modulated by the strength parameter and
+ *     added to the scene").
+ *   - `threshold` = true: Filament applies "a threshold at
+ *     1.0 on the source image" (`Options.h:251–253`). That
+ *     is what makes the mapping work: the trunk's unlit
+ *     materials already add `uGlow` to the fragment colour
+ *     (`prim.mat:54`, `prim_blend.mat:113`), so a glowing
+ *     face exceeds 1.0 and the threshold picks it up — the
+ *     analogue of the viewer's alpha-driven extract, which
+ *     has no Filament counterpart. Tone mapping is LINEAR
+ *     while post-processing is on, so the display-ready
+ *     in-shader colour is not tone-mapped twice.
+ *   - `RenderGlowWidth` 1.3 has NO Filament analogue —
+ *     Filament's blur spread comes from `resolution` +
+ *     `levels`, not a sample width; the viewer `delta =
+ *     width / glow_res` (halved when `pow < 9`) is kept
+ *     here for the record and for the mirror shells.
+ *   - `RenderGlowHDR` 0 → the viewer glow buffers are
+ *     `GL_RGBA`; Filament bloom works on its own HDR
+ *     buffer — no trunk action.
+ *   - The noise/dither path has no Filament analogue (no
+ *     noise input on `BloomOptions`) and is dropped.
+ *   - `RenderGlowMinLuminance` is inert in the viewer
+ *     (hardcoded 9999) and is carried here only as the
+ *     default, so a future settings UI cannot "fix" it
+ *     into doing something the viewer does not do.
+ *
+ * HONEST MISMATCH, recorded (design §6 + Glow.kt KDoc):
+ * Filament blooms ANY pixel over 1.0, not only glow
+ * faces, while the viewer blooms only the glow alpha
+ * (auto-glow inert at the defaults). The trunk's materials
+ * stay ≤ 1.0 without the `uGlow` additive, so in practice
+ * the threshold fires on glowing faces; on-device tuning
+ * is owed, not faked.
+ *
+ * COUNTED NAMES (this section): +2 — the session verbs
+ * lp_glow_get_settings / lp_glow_set_settings. The freeze
+ * moves 220 -> 222 standalone / 230 -> 232 standing order.
+ * The seven pure helpers (lp_glow_buffer_resolution,
+ * lp_glow_blur_pass_count, lp_glow_blur_delta,
+ * lp_glow_extract_luminance, lp_glow_extract_warmth,
+ * lp_glow_extract_alpha, lp_glow_resolve_bloom) and the
+ * defaults filler (lp_glow_defaults) are shell-side math
+ * pinned by the viewer formulas, not counted names — the
+ * stub computes them for real, exactly as the minimap
+ * section's pure helpers are not counted.
+ *
+ * DELIBERATELY NOT DECLARED (recorded, not faked):
+ *   - NO custom extract/blur/combine chain symbols. The
+ *     Filament route is decided; there is no shell-side
+ *     generateGlow / combineGlow to call. The viewer
+ *     extract/blur/combine formulas live here only as the
+ *     pure helpers above (the record + the mirror-shell
+ *     formulas), never as a render chain.
+ *   - NO noise/dither symbol. `RenderGlowNoise` is
+ *     carried in LpGlowSettings as the default (on) only;
+ *     there is no noise input on Filament `BloomOptions`
+ *     and no `mTrueNoiseMap` analogue in the shell.
+ *   - NO width-knob symbol. `RenderGlowWidth` 1.3 has no
+ *     Filament analogue; it is carried in LpGlowSettings
+ *     as the default only, and the viewer delta formula is
+ *     recorded in lp_glow_blur_delta — the shell never
+ *     turns the width into a Filament call.
+ *   - NO minLuminance setter that pretends to work. The
+ *     default 9999 is carried in LpGlowSettings and marked
+ *     INERT; lp_glow_set_settings stores the value but the
+ *     resolver never feeds it to Filament (there is no
+ *     such BloomOptions field) and the extract helpers
+ *     take it as an explicit parameter so a caller can see
+ *     it does nothing at 9999. Do NOT "fix" it.
+ *   - NO emissive-alpha / PASS_GLOW registration symbol.
+ *     Still open after the trunk chunk: the emissive-alpha
+ *     vertex attribute + PASS_GLOW registration (the trunk
+ *     still forces glow faces UNLIT with the additive
+ *     `uGlow` term — the separate glow-pass shape is not
+ *     ported); the exact TYPE_EMISSIVE-alpha →
+ *     image-alpha formula is unpinned at cf58687.
+ *   - NO tone-mapping symbol beyond the recorded rule.
+ *     LINEAR-while-post-processing is a view constant in
+ *     the parameters doc, not a per-call knob.
+ *
+ * Traps NOT to copy (pinned here, in the parameters doc,
+ * and in the harness): do NOT "fix" minLuminance (inert
+ * in the viewer — hardcoded 9999 at pipeline.cpp:7381);
+ * do NOT treat TE glow as a PBR emissive term
+ * (`pbropaqueF.glsl` emissive is material-only, alpha 0);
+ * do NOT wire threshold=false (the 1.0 threshold IS the
+ * selection mechanism — it is what picks glowing faces
+ * out of the frame); do NOT read `RenderGlowHDR` as a
+ * buffer-format choice (viewer buffers are GL_RGBA,
+ * Filament owns its HDR buffer); do NOT treat the 1024
+ * clamp in `generateGlow` (`:7421–7422`) as the buffer
+ * size — the buffers are allocated at the 512-clamped
+ * size, the 1024 clamp feeds only the blur delta.
+ *
+ * Pure helpers in this section (lp_glow_defaults,
+ * lp_glow_buffer_resolution, lp_glow_blur_pass_count,
+ * lp_glow_blur_delta, lp_glow_extract_luminance,
+ * lp_glow_extract_warmth, lp_glow_extract_alpha,
+ * lp_glow_resolve_bloom) are computed FOR REAL by the
+ * stub — they are the viewer formulas pinned by Glow.kt,
+ * not base state. The two counted session verbs fail
+ * honestly (LP_NOT_LINKED) until the export lands; the
+ * getter echoes the twelve viewer defaults, never a live
+ * value.
+ */
+
+/* The twelve `RenderGlow*` viewer defaults
+ * (`settings.xml` at cf58687 — line numbers from the
+ * trunk's raw read, 12:37 CST Dec 1, 2026):
+ *   RenderGlow            :8970  true
+ *   RenderGlowIterations  :8981  2
+ *   RenderGlowLumWeights  :8992  (1, 0, 0)
+ *   RenderGlowMaxExtractAlpha :9007  0.25
+ *   RenderGlowMinLuminance    :9018  9999 (INERT — see above)
+ *   RenderGlowResolutionPow   :9029  9
+ *   RenderGlowHDR         :9040  false
+ *   RenderGlowStrength    :9051  0.325
+ *   RenderGlowWarmthAmount    :9062  0
+ *   RenderGlowWarmthWeights   :9073  (1, 0.5, 0.7)
+ *   RenderGlowWidth       :9088  1.3
+ *   RenderGlowNoise       :9099  true */
+#define LP_GLOW_ENABLED_DEFAULT          1
+#define LP_GLOW_ITERATIONS_DEFAULT       2
+#define LP_GLOW_LUM_WEIGHT_R_DEFAULT     1.0f
+#define LP_GLOW_LUM_WEIGHT_G_DEFAULT     0.0f
+#define LP_GLOW_LUM_WEIGHT_B_DEFAULT     0.0f
+#define LP_GLOW_MAX_EXTRACT_ALPHA_DEFAULT 0.25f
+/* INERT: `generateGlow` hardcodes 9999 (`pipeline.cpp:7381`)
+ * and never reads the setting — carried as the default
+ * only, so a future settings UI cannot "fix" it into doing
+ * something the viewer does not do. */
+#define LP_GLOW_MIN_LUMINANCE_DEFAULT    9999.0f
+#define LP_GLOW_RESOLUTION_POW_DEFAULT   9
+#define LP_GLOW_HDR_DEFAULT              0
+#define LP_GLOW_STRENGTH_DEFAULT         0.325f
+#define LP_GLOW_WARMTH_AMOUNT_DEFAULT    0.0f
+#define LP_GLOW_WARMTH_WEIGHT_R_DEFAULT  1.0f
+#define LP_GLOW_WARMTH_WEIGHT_G_DEFAULT  0.5f
+#define LP_GLOW_WARMTH_WEIGHT_B_DEFAULT  0.7f
+#define LP_GLOW_WIDTH_DEFAULT            1.3f
+#define LP_GLOW_NOISE_DEFAULT            1
+
+/* Filament `BloomOptions.levels` range (`Options.h:219–225`,
+ * v1.81.0). The trunk clamps the viewer kernel pass count
+ * (iterations × 2) into this range. */
+#define LP_GLOW_FILAMENT_LEVELS_MIN 3
+#define LP_GLOW_FILAMENT_LEVELS_MAX 12
+
+/* LpGlowSettings — the twelve `RenderGlow*` settings, all
+ * at their viewer defaults. `min_luminance` is INERT (see
+ * above); `width` and `noise` have no Filament analogue and
+ * are carried as defaults only; `hdr` records the viewer
+ * buffer format (GL_RGBA) and takes no Filament action. */
+typedef struct LpGlowSettings {
+    int32_t enabled;          /* RenderGlow */
+    int32_t iterations;       /* RenderGlowIterations */
+    float lum_weights[3];     /* RenderGlowLumWeights */
+    float max_extract_alpha;  /* RenderGlowMaxExtractAlpha */
+    float min_luminance;      /* RenderGlowMinLuminance — INERT */
+    int32_t resolution_pow;   /* RenderGlowResolutionPow */
+    int32_t hdr;              /* RenderGlowHDR */
+    float strength;           /* RenderGlowStrength */
+    float warmth_amount;      /* RenderGlowWarmthAmount */
+    float warmth_weights[3];  /* RenderGlowWarmthWeights */
+    float width;              /* RenderGlowWidth — no Filament analogue */
+    int32_t noise;            /* RenderGlowNoise — no Filament analogue */
+} LpGlowSettings;
+
+/* LpGlowBloomOptions — the Filament-side bloom options for
+ * one sync, as resolved by lp_glow_resolve_bloom.
+ * `levels` is the viewer kernel pass count clamped into
+ * Filament's 3–12 range; `threshold` is always 1 (the 1.0
+ * threshold is the mechanism that selects glowing faces);
+ * `blend_additive` is always 1 (the viewer's combine is a
+ * pure addition). */
+typedef struct LpGlowBloomOptions {
+    int32_t enabled;
+    float strength;      /* clamped to [0, 1] */
+    int32_t resolution;  /* glow buffer resolution, px */
+    int32_t levels;      /* successive blurs, 3–12 */
+    int32_t threshold;   /* always 1 */
+    int32_t blend_additive; /* always 1 */
+} LpGlowBloomOptions;
+
+/*
+ * lp_glow_defaults — fill `out` with the twelve viewer
+ * defaults above. Pure helper: computed for real by the
+ * stub. Returns 0 on success, -1 for a NULL out.
+ */
+int lp_glow_defaults(LpGlowSettings* out);
+
+/*
+ * lp_glow_buffer_resolution — the viewer's glow-buffer
+ * resolution (`createGLBuffers`, `pipeline.cpp`):
+ * `glow_res = llmax(1, llmin(512, 1 <<
+ * RenderGlowResolutionPow))`. At the default pow 9 this
+ * is 512. Pure helper: computed for real by the stub.
+ * Returns the resolution in px (1–512); -1 for a
+ * resolution_pow outside [0, 30].
+ */
+int lp_glow_buffer_resolution(int32_t resolution_pow);
+
+/*
+ * lp_glow_blur_pass_count — the viewer's blur kernel pass
+ * count (`generateGlow`, `pipeline.cpp:7424`):
+ * `kernel = RenderGlowIterations * 2` — 4 passes at the
+ * default. Pure helper: computed for real by the stub.
+ * Returns the pass count; -1 for a negative iteration
+ * count.
+ */
+int lp_glow_blur_pass_count(int32_t iterations);
+
+/*
+ * lp_glow_blur_delta — the viewer's blur sample delta
+ * (`generateGlow`, `pipeline.cpp:7425–7431`):
+ * `delta = RenderGlowWidth / glow_res`, halved when
+ * `glowResPow < 9`. `glow_res` here uses the `generateGlow`
+ * clamp (1024), not the buffer clamp (512) — at the
+ * default pow 9 both are 512, so the delta is `1.3 / 512`.
+ * Recorded for the mirror shells; there is no Filament
+ * analogue (spread comes from `resolution` + `levels`).
+ * Pure helper: computed for real by the stub. Returns the
+ * delta; -1.0f for a resolution_pow outside [0, 30] or a
+ * non-positive width.
+ */
+float lp_glow_blur_delta(float width, int32_t resolution_pow);
+
+/*
+ * lp_glow_extract_luminance — the extract's luminance term
+ * (`glowExtractF.glsl:48`): `lum = smoothstep(
+ * minLuminance, minLuminance + 1, dot(col.rgb,
+ * lumWeights))`. At the default `minLuminance` 9999 this
+ * is 0 for any real colour — the auto-glow path never
+ * triggers. Pure helper: computed for real by the stub.
+ * Returns the luminance term in [0, 1]; -1.0f for NULL
+ * inputs or NaN.
+ */
+float lp_glow_extract_luminance(const float colour[3],
+                                const float lum_weights[3],
+                                float min_luminance);
+
+/*
+ * lp_glow_extract_warmth — the extract's warmth term
+ * (`glowExtractF.glsl:49`): `warmth = smoothstep(
+ * minLuminance, minLuminance + 1, max(col.r *
+ * warmthWeights.r, max(col.g * warmthWeights.g, col.b *
+ * warmthWeights.b)))`. Also 0 at the default
+ * `minLuminance`. Pure helper: computed for real by the
+ * stub. Returns the warmth term in [0, 1]; -1.0f for NULL
+ * inputs or NaN.
+ */
+float lp_glow_extract_warmth(const float colour[3],
+                             const float warmth_weights[3],
+                             float min_luminance);
+
+/*
+ * lp_glow_extract_alpha — the extract's output alpha
+ * (`glowExtractF.glsl:61`): `frag_color.a = max(col.a,
+ * mix(lum, warmth, warmthAmount) * maxExtractAlpha)`. At
+ * the defaults (`minLuminance` 9999 → lum = warmth = 0)
+ * this is just the image alpha — the glow that reaches
+ * the blur is the PASS_GLOW alpha. Pure helper: computed
+ * for real by the stub. Returns the output alpha; -1.0f
+ * for NaN inputs.
+ */
+float lp_glow_extract_alpha(float image_alpha,
+                            float luminance, float warmth,
+                            float max_extract_alpha,
+                            float warmth_amount);
+
+/*
+ * lp_glow_resolve_bloom — the app-side resolver: viewer
+ * `RenderGlow*` settings → the Filament bloom options the
+ * view applies (see the section KDoc for the mapping and
+ * its honest mismatch). Pure — the app decides whether
+ * the result is worth re-applying. `enabled` is the
+ * caller's glow-on flag (the `Prefs.glowOn` /
+ * `ViewerHost.glowOn` value); `strength` is clamped to
+ * [0, 1]; `resolution` is lp_glow_buffer_resolution(
+ * settings->resolution_pow); `levels` is
+ * lp_glow_blur_pass_count(settings->iterations) clamped
+ * into [3, 12]; `threshold` and `blend_additive` are
+ * always 1. Pure helper: computed for real by the stub.
+ * Returns 0 on success, -1 for NULL settings / NULL out.
+ */
+int lp_glow_resolve_bloom(const LpGlowSettings* settings,
+                          int32_t enabled,
+                          LpGlowBloomOptions* out);
+
+/*
+ * lp_glow_get_settings — read the current glow settings
+ * (counted name 1 of 2, PROPOSED-ONLY until the C-ABI
+ * claim freezes it). Fills `out`; the stub echoes the
+ * twelve viewer defaults, never a live value. Returns
+ * LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NULL out.
+ */
+LpStatus lp_glow_get_settings(LpGlowSettings* out);
+
+/*
+ * lp_glow_set_settings — write the glow settings
+ * (counted name 2 of 2, PROPOSED-ONLY until the C-ABI
+ * claim freezes it). The stored `min_luminance` is
+ * inert by design (see above) — setting it changes
+ * nothing in the render, and the shell must never
+ * present it as a working control. Returns
+ * LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NULL settings pointer, a
+ * NaN float, a negative iteration count, or a
+ * resolution_pow outside [0, 30].
+ */
+LpStatus lp_glow_set_settings(const LpGlowSettings* settings);
 
 
 #ifdef __cplusplus

@@ -5331,3 +5331,161 @@ header. No live leg is claimed by this cycle.
   work, /tmp harness binaries removed.
 - Base-seed untouched (U-67 in flight there; Session 2
   flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 45 (Dec 1, 2026)
+
+## 1. What landed
+
+E-5 Glow / bloom (design §6), CLOSED in the Android trunk
+(session 256, COMPLETE ~20:xx CST — Filament post-processing
+route DECIDED). Mirrored to Linux parameters this cycle:
+
+- `include/linkpoint_base.h` — new "Glow / bloom (E-5)"
+  section. LpGlowSettings with the twelve `RenderGlow*`
+  viewer defaults (enabled true, iterations 2, lumWeights
+  (1,0,0), maxExtractAlpha 0.25, minLuminance 9999 INERT,
+  resolutionPow 9, hdr false, strength 0.325,
+  warmthAmount 0, warmthWeights (1,0.5,0.7), width 1.3,
+  noise true — `settings.xml` lines :8970–:9099 at
+  cf58687); LpGlowBloomOptions (enabled, strength clamped
+  [0,1], resolution, levels 3–12, threshold always 1,
+  blend_additive always 1); seven pure helpers computed
+  for real in the stub (lp_glow_buffer_resolution —
+  512-clamped; lp_glow_blur_pass_count — iterations × 2;
+  lp_glow_blur_delta — width / glow_res, halved when pow
+  < 9, glow_res under the 1024 clamp; lp_glow_extract_
+  luminance / _warmth / _alpha — glowExtractF.glsl:48-49
+  /:61; lp_glow_resolve_bloom — strength 0.325 /
+  resolution 512 / levels 4 / threshold true / blend
+  ADD); lp_glow_defaults filler. Two counted session
+  verbs, PROPOSED-ONLY: lp_glow_get_settings /
+  lp_glow_set_settings — freeze +2 -> 222 standalone /
+  232 standing order. Deliberate absences, recorded not
+  faked: NO custom extract/blur/combine chain symbols (the
+  Filament route is decided); NO noise/dither symbol (no
+  noise input on BloomOptions); NO width-knob symbol
+  (RenderGlowWidth has no Filament analogue — the delta
+  formula is recorded only); NO minLuminance setter that
+  pretends to work (the default 9999 is carried, marked
+  INERT); NO emissive-alpha / PASS_GLOW registration
+  symbol (still open after the trunk chunk); NO
+  tone-mapping symbol beyond the recorded LINEAR rule.
+- `tools/linkpoint_base_stub.cpp` — stub extension: all
+  eight pure helpers computed for real (smoothstep over
+  the viewer formulas); the two session verbs fail
+  honestly (LP_NOT_LINKED; the getter echoes the twelve
+  viewer defaults, never a live value; the setter
+  validates args — NULL / NaN / negative iterations /
+  resolution_pow outside [0, 30] — and never stores).
+- `tools/glow_harness.cpp` + CMake target — 63 checks,
+  ALL OK (after one fix before the clean run: a
+  harness-side literal — blur delta at pow 8 is 1.3/512,
+  not 1.3/2048, because glow_res at pow 8 is 256 and the
+  halving gives 1.3/256/2; the stub and the formula were
+  right). The harness counts checks live (the `checks`
+  counter) instead of a hardcoded literal — the
+  hardcoded form miscounted twice in prior cycles and a
+  live counter cannot drift from the checks run.
+- `docs/E5-GLOW-BLOOM-PARAMETERS.md` — Qt 6 consumption:
+  Filament View.setBloomOptions + LINEAR tone mapping +
+  post-processing gate; Settings → Graphics pane (Glow
+  toggle, strength slider, advanced iterations /
+  resolutionPow fields; NO minLuminance / width / noise
+  controls); ~1/s applied-options-gated sync cadence;
+  per-account XDG config; the honest mismatch (Filament
+  blooms ANY pixel over 1.0, the viewer blooms only the
+  glow alpha — on-device tuning owed); test vectors;
+  live leg + pending.
+- Authority check: design §6 E-5 and the trunk's Glow.kt
+  were compared field-for-field this cycle — NO
+  DIVERGENCE (same twelve defaults, same 512 / 4 / ADD /
+  threshold-true resolution, same delta formula, same
+  inert-minLuminance note). The Android tree was read
+  ONLY (its session-256 work is unverified; no GlowTest
+  result is cited anywhere here). Base-seed is read-only
+  reference only (local HEAD 9ab9dd4) — NOT touched
+  (U-67 in flight there; flag-blocked). NO WORK-QUEUE
+  claim.
+
+No other file carries a glow rule: the header section is
+the only place the contract is recorded, and no `lp_glow`
+symbol exists anywhere else in the tree (grep after the
+edits: the only hits are the header section, the stub,
+the harness, this record, and the parameters doc).
+
+## 2. What did NOT change
+
+- No base work: base-seed untouched (U-67 in flight
+  there; flag-blocked). No WORK-QUEUE claim.
+- Login screen, start-location control, and all 39 prior
+  contracts untouched; src/SessionController.cpp
+  untouched. The animesh harness's missing CMake target
+  was NOT fixed here (pre-existing since cycle 2,
+  separate item — noted again below).
+- No other platform's tree was touched (Android tree
+  read-only).
+
+## 3. Verification (this sandbox)
+
+All 40 harnesses compiled clean (g++ -std=c++17 -Wall
+-Wextra -Iinclude, one shared stub object, zero warnings)
+and ran rc 0 with zero real [FAIL] markers; /tmp binaries
+removed after. Counts match cycle 44 exactly, plus the
+new glow harness:
+
+- glow 63 (new), u79_minimap 75, accessibility 163,
+  scope 13, script_dialogs 85, sun_shadow 120,
+  water_glint 78, e1_light 13, e3_light 14,
+  u60_text_mode 29, eviction 28, camera 73,
+  camera_floater 36, light_fade 29, macro 22,
+  voice_gate 14, mesh_lod 47, lod_ui 54, teleport 32,
+  teleport_ui 63, u62_voice_moderation 105,
+  e3_remainder 55, account_creation 114,
+  u67_recording_consent 44, motion_interpolation 50,
+  i18n 99, spot_shadow 53, language_section 87,
+  streaming 78, spot_projector 98, omnifilter 214,
+  material 65, e4_water_fog 60, director 236,
+  diagnostics 110, filament 33, hud 76;
+  layout_theme prints 6757 checks in its own summary
+  line (its `checks` counter folds in the 216-combination
+  matrix pair checks); the cycle-44 record listed 493 for
+  this harness, so the counting basis differs — flagged,
+  not explained, and 0 failures either way; login +
+  animesh ran rc 0 base_not_linked
+  (different output format). The macro harness's 7 /
+  teleport's 4 / teleport_ui's 9 "FAILED" strings are the
+  expected enum/phase names on [ok] lines, counts
+  matching prior cycles exactly.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 =
+  grid listening; grid was UP at cycle start, no restore
+  needed).
+
+## 4. Live legs (not claimed)
+
+The live E-5 leg (glow on/off vs a live session, strength
+/ resolution / levels read-back through the Filament view,
+the 1.0-threshold selection on a glowing face, the
+honest-mismatch check, on-device tuning) still waits on
+the base C ABI export (link the real
+`liblinkpoint-base.so`) + the Filament 3D view. No live
+leg is claimed by this cycle.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base .so link (no C ABI export yet; this section adds
+  +2 counted names — the freeze moves to 222 standalone /
+  232 standing order, PROPOSED-ONLY until the C-ABI claim
+  freezes it).
+- Live E-5 leg waits on the .so + the Filament 3D view.
+- Emissive-alpha vertex attribute + PASS_GLOW
+  registration and the TYPE_EMISSIVE-alpha → image-alpha
+  formula are still open (trunk remainder, not a Linux
+  deviation).
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- Base-seed untouched (U-67 in flight there; Session 2
+  flag blocks base-seed ops).

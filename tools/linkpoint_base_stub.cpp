@@ -7279,4 +7279,183 @@ LpStatus lp_minimap_waypoint_teleport(void) {
     return LP_NOT_LINKED; /* no session / verb not landed */
 }
 
+/* ---- Glow / bloom (E-5, design §6) ------------------------------- */
+/* Pure helpers are computed FOR REAL here (the viewer formulas
+ * pinned by Glow.kt — buffer resolution, kernel pass count,
+ * blur delta, extract luminance/warmth/alpha, the Filament
+ * resolver). The two counted session verbs fail honestly
+ * (LP_NOT_LINKED) until the export lands; the getter echoes
+ * the twelve viewer defaults, never a live value. */
+
+static float lp_glow_smoothstep(float edge0, float edge1,
+                                float x) {
+    float t;
+    if (x < edge0) x = edge0;
+    if (x > edge1) x = edge1;
+    t = (x - edge0) / (edge1 - edge0);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+int lp_glow_defaults(LpGlowSettings* out) {
+    if (out == nullptr) return -1;
+    out->enabled = LP_GLOW_ENABLED_DEFAULT;
+    out->iterations = LP_GLOW_ITERATIONS_DEFAULT;
+    out->lum_weights[0] = LP_GLOW_LUM_WEIGHT_R_DEFAULT;
+    out->lum_weights[1] = LP_GLOW_LUM_WEIGHT_G_DEFAULT;
+    out->lum_weights[2] = LP_GLOW_LUM_WEIGHT_B_DEFAULT;
+    out->max_extract_alpha = LP_GLOW_MAX_EXTRACT_ALPHA_DEFAULT;
+    out->min_luminance = LP_GLOW_MIN_LUMINANCE_DEFAULT;
+    out->resolution_pow = LP_GLOW_RESOLUTION_POW_DEFAULT;
+    out->hdr = LP_GLOW_HDR_DEFAULT;
+    out->strength = LP_GLOW_STRENGTH_DEFAULT;
+    out->warmth_amount = LP_GLOW_WARMTH_AMOUNT_DEFAULT;
+    out->warmth_weights[0] = LP_GLOW_WARMTH_WEIGHT_R_DEFAULT;
+    out->warmth_weights[1] = LP_GLOW_WARMTH_WEIGHT_G_DEFAULT;
+    out->warmth_weights[2] = LP_GLOW_WARMTH_WEIGHT_B_DEFAULT;
+    out->width = LP_GLOW_WIDTH_DEFAULT;
+    out->noise = LP_GLOW_NOISE_DEFAULT;
+    return 0;
+}
+
+int lp_glow_buffer_resolution(int32_t resolution_pow) {
+    int res;
+    if (resolution_pow < 0 || resolution_pow > 30) return -1;
+    /* glow_res = llmax(1, llmin(512, 1 << pow)). */
+    res = 1 << resolution_pow;
+    if (res > 512) res = 512;
+    if (res < 1) res = 1;
+    return res;
+}
+
+int lp_glow_blur_pass_count(int32_t iterations) {
+    if (iterations < 0) return -1;
+    /* kernel = RenderGlowIterations * 2. */
+    return iterations * 2;
+}
+
+float lp_glow_blur_delta(float width, int32_t resolution_pow) {
+    int glow_res;
+    float delta;
+    if (resolution_pow < 0 || resolution_pow > 30) return -1.0f;
+    if (!(width > 0.0f) || std::isnan(width)) return -1.0f;
+    /* glow_res here uses the generateGlow clamp (1024), not
+     * the buffer clamp (512). */
+    glow_res = 1 << resolution_pow;
+    if (glow_res > 1024) glow_res = 1024;
+    if (glow_res < 1) glow_res = 1;
+    delta = width / (float)glow_res;
+    if (resolution_pow < 9) delta *= 0.5f;
+    return delta;
+}
+
+float lp_glow_extract_luminance(const float colour[3],
+                                const float lum_weights[3],
+                                float min_luminance) {
+    float dot;
+    if (colour == nullptr || lum_weights == nullptr) return -1.0f;
+    if (std::isnan(min_luminance)) return -1.0f;
+    dot = colour[0] * lum_weights[0] +
+          colour[1] * lum_weights[1] +
+          colour[2] * lum_weights[2];
+    if (std::isnan(dot)) return -1.0f;
+    /* lum = smoothstep(minLuminance, minLuminance + 1, dot). */
+    return lp_glow_smoothstep(min_luminance, min_luminance + 1.0f,
+                              dot);
+}
+
+float lp_glow_extract_warmth(const float colour[3],
+                             const float warmth_weights[3],
+                             float min_luminance) {
+    float weighted;
+    if (colour == nullptr || warmth_weights == nullptr)
+        return -1.0f;
+    if (std::isnan(min_luminance)) return -1.0f;
+    weighted = colour[0] * warmth_weights[0];
+    if (colour[1] * warmth_weights[1] > weighted)
+        weighted = colour[1] * warmth_weights[1];
+    if (colour[2] * warmth_weights[2] > weighted)
+        weighted = colour[2] * warmth_weights[2];
+    if (std::isnan(weighted)) return -1.0f;
+    /* warmth = smoothstep(minLuminance, minLuminance + 1,
+     * max weighted channel). */
+    return lp_glow_smoothstep(min_luminance, min_luminance + 1.0f,
+                              weighted);
+}
+
+float lp_glow_extract_alpha(float image_alpha,
+                            float luminance, float warmth,
+                            float max_extract_alpha,
+                            float warmth_amount) {
+    float mixed;
+    if (std::isnan(image_alpha) || std::isnan(luminance) ||
+        std::isnan(warmth) || std::isnan(max_extract_alpha) ||
+        std::isnan(warmth_amount))
+        return -1.0f;
+    /* frag_color.a = max(col.a, mix(lum, warmth,
+     * warmthAmount) * maxExtractAlpha). */
+    mixed = luminance + (warmth - luminance) * warmth_amount;
+    {
+        float v = mixed * max_extract_alpha;
+        return image_alpha > v ? image_alpha : v;
+    }
+}
+
+int lp_glow_resolve_bloom(const LpGlowSettings* settings,
+                          int32_t enabled,
+                          LpGlowBloomOptions* out) {
+    int levels;
+    if (settings == nullptr || out == nullptr) return -1;
+    out->enabled = enabled;
+    out->strength = settings->strength;
+    if (out->strength < 0.0f) out->strength = 0.0f;
+    if (out->strength > 1.0f) out->strength = 1.0f;
+    out->resolution =
+        lp_glow_buffer_resolution(settings->resolution_pow);
+    levels = lp_glow_blur_pass_count(settings->iterations);
+    /* Out-of-domain settings (the trunk coerces pow into
+     * [0, 30] before resolving) fail here rather than
+     * resolving to a nonsense resolution/level. */
+    if (out->resolution < 0 || levels < 0) return -1;
+    if (levels < LP_GLOW_FILAMENT_LEVELS_MIN)
+        levels = LP_GLOW_FILAMENT_LEVELS_MIN;
+    if (levels > LP_GLOW_FILAMENT_LEVELS_MAX)
+        levels = LP_GLOW_FILAMENT_LEVELS_MAX;
+    out->levels = levels;
+    /* threshold is always true; blend is always additive. */
+    out->threshold = 1;
+    out->blend_additive = 1;
+    return 0;
+}
+
+LpStatus lp_glow_get_settings(LpGlowSettings* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* Echo the twelve viewer defaults, never a live value. */
+    (void)lp_glow_defaults(out);
+    return LP_NOT_LINKED; /* no session: no live settings */
+}
+
+LpStatus lp_glow_set_settings(const LpGlowSettings* settings) {
+    int i;
+    if (settings == nullptr) return LP_INVALID_ARGUMENT;
+    if (settings->iterations < 0) return LP_INVALID_ARGUMENT;
+    if (settings->resolution_pow < 0 ||
+        settings->resolution_pow > 30)
+        return LP_INVALID_ARGUMENT;
+    if (std::isnan(settings->max_extract_alpha) ||
+        std::isnan(settings->min_luminance) ||
+        std::isnan(settings->strength) ||
+        std::isnan(settings->warmth_amount) ||
+        std::isnan(settings->width))
+        return LP_INVALID_ARGUMENT;
+    for (i = 0; i < 3; i++) {
+        if (std::isnan(settings->lum_weights[i]) ||
+            std::isnan(settings->warmth_weights[i]))
+            return LP_INVALID_ARGUMENT;
+    }
+    /* The stub never stores the settings — the store is the
+     * base's once the export lands. The stored min_luminance
+     * is inert by design; setting it changes nothing. */
+    return LP_NOT_LINKED; /* no session: nothing is set */
+}
+
 } // extern "C"
