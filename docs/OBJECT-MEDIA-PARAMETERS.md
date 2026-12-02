@@ -47,7 +47,13 @@ receives media data unsolicited.
   `lp_media_whitelist_at`), `perms_interact`, `perms_control`.
   There is NO MediaType field (that exists only in parcel
   media). Missing keys are the viewer defaults (empty strings,
-  false, 0); a `media_type` key, if present, is ignored.
+  false, 0) — EXCEPT `perms_interact` / `perms_control`, which
+  default to PERM_ALL (0x7): the viewer's `LLMediaEntry` ctor
+  sets `mPermsInteract` / `mPermsControl` to PERM_ALL and the
+  trunk's `parseEntry` reads them with `intOr(..., PERM_ALL)`, so
+  a fresh entry allows everyone until the sim says otherwise. A
+  missing perms key is NEVER 0 (PERM_NONE). A `media_type` key,
+  if present, is ignored.
 - `LpMediaEntry` has no whitelist array: the whitelist is read
   through indexed getters so no shell-side truncation cap is
   baked into the entry struct.

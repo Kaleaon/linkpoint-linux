@@ -10711,7 +10711,16 @@ int lp_media_faces_count(const char* object_id) {
 LpStatus lp_media_entry_at(const char* object_id, int32_t face, LpMediaEntry* out) {
     (void)object_id;
     (void)face;
-    if (out != nullptr) std::memset(out, 0, sizeof(*out));
+    if (out != nullptr) {
+        std::memset(out, 0, sizeof(*out));
+        /* The trunk's fresh-entry default, NOT zero: the viewer's
+         * LLMediaEntry ctor sets mPermsInteract/mPermsControl to
+         * PERM_ALL and parseEntry reads missing keys with
+         * intOr(..., PERM_ALL). A 0 here (PERM_NONE) would
+         * wrongly lock everyone out of a fresh entry. */
+        out->perms_interact = LP_MEDIA_PERM_ALL;
+        out->perms_control = LP_MEDIA_PERM_ALL;
+    }
     return LP_NOT_LINKED; /* base not linked */
 }
 

@@ -19031,7 +19031,14 @@ typedef struct LpMediaVersion {
  * lp_media_whitelist_at, so no shell-side truncation cap is baked
  * into the entry. Missing keys in the cap response are the
  * viewer's defaults (empty strings, false, 0 — the MediaEntry()
- * defaults; a `media_type` key, if present, is ignored). */
+ * defaults) — EXCEPT perms_interact / perms_control, which
+ * default to LP_MEDIA_PERM_ALL (0x7): the viewer's
+ * LLMediaEntry ctor sets mPermsInteract/mPermsControl to
+ * PERM_ALL, and the trunk's parseEntry reads them with
+ * intOr(..., PERM_ALL), so a fresh entry allows everyone
+ * until the sim says otherwise. A missing perms key is NEVER
+ * 0 (PERM_NONE); a 0 there would wrongly lock everyone out.
+ * A `media_type` key, if present, is ignored. */
 typedef struct LpMediaEntry {
     char home_url[1024];
     char current_url[1024];

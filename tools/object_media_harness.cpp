@@ -89,6 +89,16 @@ int main() {
     check("max fetches per sync is 8", LP_MEDIA_MAX_FETCHES_PER_SYNC == 8);
     check("failure cooldown is 30000 ms", LP_MEDIA_FETCH_COOLDOWN_MS == 30000);
 
+    /* Perms bits (llmediaentry.h:326-336): a fresh entry allows
+     * everyone — the viewer's LLMediaEntry ctor sets
+     * mPermsInteract/mPermsControl to PERM_ALL, and the trunk's
+     * parseEntry reads missing keys with intOr(..., PERM_ALL).
+     * A missing perms key is NEVER 0 (PERM_NONE). */
+    check("PERM bits are NONE 0 / OWNER 1 / GROUP 2 / ANYONE 4 / ALL 7",
+          LP_MEDIA_PERM_NONE == 0x0 && LP_MEDIA_PERM_OWNER == 0x1 &&
+              LP_MEDIA_PERM_GROUP == 0x2 && LP_MEDIA_PERM_ANYONE == 0x4 &&
+              LP_MEDIA_PERM_ALL == 0x7);
+
     /* parseMediaVersion. */
     LpMediaVersion v;
     check("parse version1 reads version 1",
@@ -246,9 +256,12 @@ int main() {
     check("faces_count with a NULL id returns -1",
           lp_media_faces_count(nullptr) == -1);
     LpMediaEntry got{};
-    check("entry_at is LP_NOT_LINKED with a zeroed entry",
+    check("entry_at is LP_NOT_LINKED with a zeroed entry except perms",
           lp_media_entry_at(kObjectId, 0, &got) == LP_NOT_LINKED &&
               got.home_url[0] == '\0' && got.controls == 0);
+    check("entry_at echoes the trunk fresh-entry perms default (PERM_ALL, not PERM_NONE)",
+          got.perms_interact == LP_MEDIA_PERM_ALL &&
+              got.perms_control == LP_MEDIA_PERM_ALL);
     check("whitelist_count returns -1 (unknown / base not linked)",
           lp_media_whitelist_count(kObjectId, 0) == -1);
     char wlbuf[256];
