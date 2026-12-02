@@ -31,6 +31,12 @@ parameters — a translation, never a copy of another platform's shell
   streaming-cache root — five buckets, per-account subdirs, 2 GiB
   default cap; see docs/CACHE-PARAMETERS.md. Credentials are never
   cached; no cache key is ever built from a password or session key.)
+  (Cycle 76: `~/.cache/linkpoint/updates/` is the self-update
+  download dir; update prefs live in QSettings (`update/skipped_tag`,
+  `update/last_check_ms`) and the releases endpoint is the
+  per-platform `Kaleaon/linkpoint-linux` one, never Android's; the
+  Linux installable-asset suffix and installer hand-off mechanism
+  are UNPINNED — see docs/U76-SELF-UPDATE-PARAMETERS.md §4–§5.)
 
 ## Platform strings
 - `LoginRequest.platform` is `"Linux"` — never the base default

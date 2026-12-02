@@ -1202,3 +1202,22 @@ add_executable(cycle75_harness
     tools/cycle75_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(cycle75_harness PRIVATE include)
+
+# cycle76_harness — mirror cycle 76 (Dec 2, 2026): self-update
+# (Android remote main 93fcd098). The pure update helpers
+# (runFromVersion, installedRun, digest-from-field, asset
+# suffix match + select, isUpdateAvailable,
+# parseReleaseJson, auto-check throttle, download
+# fraction/percent, verify_size, state names, prefs
+# defaults, per-platform releases URL) are computed for
+# real by the stub, transcribed from the trunk blobs; the
+# session verbs fail honestly as LP_NOT_LINKED until the
+# base exports the ABI. Same standing as the other
+# harnesses: a LINK CHECK ONLY. The Qt 6 consumption
+# (keyboard-first update dialog + Settings row, XDG cache
+# download dir) and the live legs are specified in
+# docs/U76-SELF-UPDATE-PARAMETERS.md, not probed here.
+add_executable(cycle76_harness
+    tools/cycle76_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(cycle76_harness PRIVATE include)

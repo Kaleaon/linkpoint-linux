@@ -22584,6 +22584,416 @@ LpStatus lp_cache_clear_streaming(void);
  */
 LpStatus lp_cache_clear_downloads(void);
 
+/* ==================================================================
+ * SELF-UPDATE (mirror cycle 76, Dec 2, 2026) — GitHub-release
+ * self-update: the "Update available" popup with download +
+ * installer hand-off, landed on Linkpoint-Android remote main
+ * 93fcd098 (tree c6e3c276; PR #8 merge c5522739 touched none
+ * of these files — blob SHAs identical in both trees).
+ * Trunk surface (blobs SHA-verified on decode):
+ *   update/UpdateInfo.kt       4f64b67974dea89a70aae5532615978130de8b33
+ *   update/UpdateChecker.kt    902a4171345dad223226ffa7d073eb78fa3a86cc
+ *   update/UpdateController.kt 08085c57e3a2549ff1f97fa07224e7436961bf57
+ *   update/UpdateGate.kt       9c8aa89814ab06b0185ac14ec0054987f7f8ba37
+ *   update/UpdateInstaller.kt  065dcfb561631e3dae6b15efd884af4461f41a25
+ *   update/UpdateInfoTest.kt   8c882d90b676ccfa6300b721bda302570500a744
+ *   data/Prefs.kt (update hunks) 748f276357721d6068374d1242a1b3d5716e4923
+ *   (updateSkippedTag "update_skipped_tag" default "";
+ *   updateLastCheckMs "update_last_check_ms" default 0)
+ * Pinned in docs/U76-SELF-UPDATE-PARAMETERS.md; vectors in
+ * tools/cycle76_harness.cpp (U1–U11, reproducing the trunk's
+ * UpdateInfoTest vector-for-vector where the trunk has one).
+ *
+ * LINUX TRANSLATION (deliberate, not a copy):
+ * - Releases URL is PER-PLATFORM: linkpoint-linux releases,
+ *   NEVER Android's (lp_update_latest_url pins it).
+ * - The installable asset is NOT .apk: lp_update_select_asset
+ *   and lp_update_parse_release_json take the suffix as a
+ *   parameter, and the shell passes the suffix of the format
+ *   its release pipeline publishes. NO Linux asset suffix is
+ *   pinned here — no Linux release exists yet and no packaging
+ *   format is decided (AppImage / .deb / .tar.gz are
+ *   candidates, not a decision); the first Linux release
+ *   pipeline decision pins it. See U76 doc §4.
+ * - The installer hand-off (lp_update_install_handoff) has
+ *   NO mechanism pinned: the trunk's FileProvider +
+ *   per-app install-permission detour is Android-only and
+ *   has NO C symbol here (no FileProvider, no
+ *   REQUEST_INSTALL_PACKAGES, no unknown-sources settings
+ *   intent). What the Linux shell will do — package-manager
+ *   install, installer script, AppImage replace, or opening
+ *   the download — is a later decision, recorded in the U76
+ *   doc §5, never invented here.
+ * - There is NO LpUpdateUiState.NeedsInstallPermission:
+ *   that state exists only for Android's per-app install
+ *   grant. The Linux state machine is Idle / Checking /
+ *   UpToDate / Available / Downloading / Failed.
+ * - The download itself is a Qt shell operation
+ *   (QNetworkAccessManager with progress → Downloading
+ *   state); the base contract starts at parse/select and
+ *   resumes at verify (size + SHA-256) + hand-off. No
+ *   download symbol is declared here.
+ * - Version rule: lp_update_installed_run is the trunk
+ *   rule verbatim (CI stamp with >= 3 dots wins, else
+ *   versionCode - 1000 when >= 1000, else 0 — so a plain
+ *   local build is run 0 and every published release
+ *   counts as newer). The Linux shell supplies its own
+ *   version string (package version) and build code (0
+ *   for local builds unless Linux CI adopts the same
+ *   1000+run stamp); see U76 doc §3.
+ * - Prefs live in QSettings under ~/.config/linkpoint/
+ *   linkpoint.conf (update/skipped_tag, update/
+ *   last_check_ms); downloads land under XDG cache
+ *   ~/.cache/linkpoint/updates/ (the trunk's
+ *   cacheDir/updates equivalent).
+ * - A malformed payload is ALWAYS "no update", never a
+ *   crash: parse returns 0 and the check stays silent
+ *   (auto) or reports plain-language Failed (manual).
+ * - The base has NO exported C ABI yet — this whole
+ *   surface lands as a C ABI CONTRACT + the parameters
+ *   doc + a harness against the labelled stub. Pure
+ *   helpers are computed for real by the stub; session
+ *   verbs fail honestly as LP_NOT_LINKED. SHA-256 file
+ *   verification is a real-.so computation (no SHA-256
+ *   in the stub, same standing as the cycle-73
+ *   diagnostics fingerprint); the stub pins the digest
+ *   STRING rule instead (lp_update_digest_from_field).
+ *
+ * FREEZE DELTA (PROPOSED-ONLY, the claim owns the
+ * freeze): +21 counted names — lp_update_run_from_version,
+ * lp_update_installed_run, lp_update_digest_from_field,
+ * lp_update_asset_name_has_suffix, lp_update_select_asset,
+ * lp_update_is_available, lp_update_parse_release_json,
+ * lp_update_auto_check_due, lp_update_download_fraction,
+ * lp_update_download_percent, lp_update_verify_size,
+ * lp_update_state_name, lp_update_get_last_check_ms,
+ * lp_update_get_skipped_tag, lp_update_latest_url,
+ * lp_update_set_last_check_ms, lp_update_set_skipped_tag,
+ * lp_update_check_auto, lp_update_check_manual,
+ * lp_update_download_verify, lp_update_install_handoff.
+ * The LpReleaseAsset / LpReleaseInfo structs, the
+ * LpUpdateUiState enum and the LP_UPDATE_* constants
+ * carry no freeze count, per this header's convention.
+ * ================================================================== */
+
+/* Self-update constants (UpdateChecker / UpdateController). */
+#define LP_UPDATE_AUTO_CHECK_INTERVAL_MS 21600000LL
+#define LP_UPDATE_LATEST_URL "https://api.github.com/repos/Kaleaon/linkpoint-linux/releases/latest"
+#define LP_UPDATE_CACHE_SUBDIR "updates"
+#define LP_UPDATE_TAG_MAX_LEN 128
+#define LP_UPDATE_NAME_MAX_LEN 256
+#define LP_UPDATE_ASSET_NAME_MAX_LEN 128
+#define LP_UPDATE_URL_MAX_LEN 512
+#define LP_UPDATE_SHA256_HEX_LEN 64
+
+/* UI states for the self-update flow (UpdateController
+ * UpdateUiState). Deliberately NO NeedsInstallPermission:
+ * that state exists only for Android's per-app install
+ * grant, which Linux does not have. */
+typedef enum LpUpdateUiState {
+    LP_UPDATE_IDLE = 0,
+    LP_UPDATE_CHECKING = 1,
+    LP_UPDATE_UP_TO_DATE = 2,
+    LP_UPDATE_AVAILABLE = 3,
+    LP_UPDATE_DOWNLOADING = 4,
+    LP_UPDATE_FAILED = 5
+} LpUpdateUiState;
+
+/* One downloadable asset attached to a GitHub release
+ * (ReleaseAsset). `size_bytes` is -1 when the payload
+ * carried no size; `sha256` holds the lower-case hex from
+ * the asset's `digest` field ("sha256:<hex>") and
+ * `has_sha256` is 0 when the payload carried none. */
+typedef struct LpReleaseAsset {
+    char name[128];
+    char download_url[512];
+    int64_t size_bytes;
+    char sha256[65];
+    int32_t has_sha256;
+} LpReleaseAsset;
+
+/* The subset of a GitHub release the self-updater needs
+ * (ReleaseInfo). `run` is the publish run parsed from
+ * the tag; `has_run` is 0 when the tag carries no run
+ * number. `asset` is the installable asset selected by
+ * the shell's suffix (see lp_update_parse_release_json);
+ * `has_asset` is 0 when the release carries none. */
+typedef struct LpReleaseInfo {
+    char tag[128];
+    char name[256];
+    int32_t has_name;
+    int32_t run;
+    int32_t has_run;
+    LpReleaseAsset asset;
+    int32_t has_asset;
+} LpReleaseInfo;
+
+/*
+ * lp_update_run_from_version — runFromVersion: extract
+ * the publish run from a release tag or a versionName:
+ * "v2.0.0.15" / "2.0.0.15" -> 15; "2.0.0.007" -> 7. A
+ * leading `v`/`V` is optional; surrounding whitespace
+ * is trimmed. Returns 1 and fills `out` on a run;
+ * returns 0 when the last dotted component is not a
+ * number (NULL, "", "v", "garbage", "v2.0.0.x",
+ * "2.0.0."); returns -1 when `out` is NULL. Pure: the
+ * stub computes it for real. Trunk-faithful quirk: a
+ * signed last component parses ("2.0.0.-5" -> -5),
+ * exactly as Kotlin toIntOrNull does; real tags never
+ * carry one, and a negative run never counts as newer.
+ */
+int lp_update_run_from_version(const char* version,
+                               int32_t* out);
+
+/*
+ * lp_update_installed_run — installedRun: the installed
+ * build's publish run. A full CI stamp (versionName with
+ * >= 3 dots, e.g. "2.0.0.15") wins; otherwise fall back
+ * to versionCode - 1000 when versionCode >= 1000, else
+ * 0. Plain local builds (versionName "2.0.0",
+ * versionCode 1) yield run 0, so every published
+ * release counts as newer. Returns 1 and fills `out`
+ * (always succeeds); returns -1 when `out` is NULL.
+ * Pure: the stub computes it for real.
+ */
+int lp_update_installed_run(const char* version_name,
+                            int32_t version_code,
+                            int32_t* out);
+
+/*
+ * lp_update_digest_from_field — the digest half of
+ * parseReleaseJson: extract the lower-case hex SHA-256
+ * from an asset's `digest` field ("sha256:<hex>").
+ * Returns 1 and writes the hex (no prefix) when the
+ * field starts with "sha256:" and carries a non-blank
+ * remainder; returns 0 when the field is absent, does
+ * not start with "sha256:", or is empty after the
+ * prefix; returns -1 when `digest` or `out` is NULL or
+ * `out_len` is 0. The hex is lower-cased, NOT validated
+ * as hex — "sha256:XYZ" yields "xyz", exactly as the
+ * trunk's removePrefix + lowercase does. Pure: the stub
+ * computes it for real.
+ */
+int lp_update_digest_from_field(const char* digest,
+                                char* out, size_t out_len);
+
+/*
+ * lp_update_asset_name_has_suffix — the match half of
+ * selectApkAsset, generalised: 1 when `name` ends in
+ * `suffix`, case-insensitive; 0 when it does not;
+ * -1 when `name` or `suffix` is NULL or `suffix` is
+ * empty. Pure: the stub computes it for real.
+ */
+int lp_update_asset_name_has_suffix(const char* name,
+                                    const char* suffix);
+
+/*
+ * lp_update_select_asset — selectApkAsset, generalised
+ * to the shell's suffix: the FIRST asset whose name ends
+ * in `suffix` (case-insensitive), or none. Returns 1 and
+ * fills `out_index` on a match; returns 0 when no asset
+ * matches (including an empty list); returns -1 when
+ * `assets` is NULL with count > 0, `suffix` is NULL or
+ * empty, or `out_index` is NULL. The trunk passes
+ * ".apk"; Linux passes the suffix of the format its
+ * release pipeline publishes (unpinned — see the
+ * section banner). Pure: the stub computes it for real.
+ */
+int lp_update_select_asset(const LpReleaseAsset* assets,
+                           int32_t count, const char* suffix,
+                           int32_t* out_index);
+
+/*
+ * lp_update_is_available — isUpdateAvailable: an update
+ * is offered iff the release run is strictly newer than
+ * the installed run, the release actually carries an
+ * installable asset, and the user has not skipped
+ * exactly this tag. Returns 1 and fills `out` (1 = an
+ * update is offered, 0 = it is not); returns -1 when
+ * `release` or `out` is NULL. A NULL, empty or
+ * whitespace-only `skipped_tag` means nothing is
+ * skipped. A newer release has a different tag, so a
+ * skip never hides future releases. Pure: the stub
+ * computes it for real.
+ */
+int lp_update_is_available(const LpReleaseInfo* release,
+                           int32_t installed_run,
+                           const char* skipped_tag,
+                           int32_t* out);
+
+/*
+ * lp_update_parse_release_json — parseReleaseJson: parse
+ * a GitHub GET .../releases/latest payload into
+ * LpReleaseInfo, selecting the first asset whose name
+ * ends in `asset_suffix` (case-insensitive). Returns 1
+ * and fills `out` on a well-formed payload; returns 0
+ * on ANY malformed input — not JSON, missing/blank
+ * tag_name, a non-string tag_name, trailing garbage —
+ * in which case `out` is untouched and the answer is
+ * "no update", never a crash; returns -1 when `json`,
+ * `asset_suffix` or `out` is NULL or `asset_suffix` is
+ * empty. Asset entries with a blank name or blank
+ * browser_download_url are skipped; an absent `size`
+ * reads as -1; a missing/non-"sha256:" digest reads as
+ * no checksum; a missing `assets` array reads as no
+ * assets. The top-level `name` is null when absent or
+ * JSON null. Pure: the stub computes it for real with a
+ * minimal JSON reader for exactly these fields. One
+ * documented divergence: the trunk's JSONObject.optString
+ * stringifies a numeric tag_name ("15"), the C parser
+ * requires a JSON string for tag_name.
+ */
+int lp_update_parse_release_json(const char* json,
+                                 const char* asset_suffix,
+                                 LpReleaseInfo* out);
+
+/*
+ * lp_update_auto_check_due — the throttle half of
+ * UpdateController.checkAuto: 1 when an automatic check
+ * may run now (now_ms - last_check_ms >= 6 h), 0 when
+ * the last check is still inside the window (including
+ * clock skew, now_ms < last_check_ms). Returns 1 and
+ * fills `out` on success; returns -1 when `out` is
+ * NULL. Pure: the stub computes it for real.
+ */
+int lp_update_auto_check_due(int64_t last_check_ms,
+                             int64_t now_ms, int32_t* out);
+
+/*
+ * lp_update_download_fraction — the Downloading state's
+ * fraction: downloaded / total clamped to 0..1, or 0
+ * when total <= 0 (unknown size). Returns 1 and fills
+ * `out`; returns -1 when `out` is NULL. Pure: the stub
+ * computes it for real.
+ */
+int lp_update_download_fraction(int64_t downloaded,
+                                int64_t total, float* out);
+
+/*
+ * lp_update_download_percent — the Downloading state's
+ * percent: (fraction * 100) truncated toward zero, on
+ * the clamped fraction from lp_update_download_fraction.
+ * Returns 1 and fills `out`; returns -1 when `out` is
+ * NULL. Pure: the stub computes it for real.
+ */
+int lp_update_download_percent(int64_t downloaded,
+                               int64_t total, int32_t* out);
+
+/*
+ * lp_update_verify_size — the size half of
+ * UpdateChecker.download: 1 when the download is
+ * complete (actual == expected), 0 when it is short
+ * or long; an expected size <= 0 (unknown) always
+ * passes (1). Returns 1 and fills `out`; returns -1
+ * when `out` is NULL. Pure: the stub computes it for
+ * real. The SHA-256 half needs a real SHA-256 and lives
+ * in lp_update_download_verify (session verb).
+ */
+int lp_update_verify_size(int64_t actual_bytes,
+                          int64_t expected_size_bytes,
+                          int32_t* out);
+
+/*
+ * lp_update_state_name — the LpUpdateUiState name:
+ * "Idle" / "Checking" / "UpToDate" / "Available" /
+ * "Downloading" / "Failed". Returns 1 and writes the
+ * name; returns 0 for an unknown state (out set to ""
+ * when non-NULL). Pure: the stub computes it for real.
+ */
+int lp_update_state_name(LpUpdateUiState state,
+                         char* out, size_t out_len);
+
+/*
+ * lp_update_get_last_check_ms — Prefs.updateLastCheckMs:
+ * when the last GitHub update check ran (0 = never).
+ * The stub has no prefs store and returns 1 with the
+ * trunk default 0; the real .so reads QSettings
+ * (update/last_check_ms). Session verb in spirit, but
+ * the default is a stable answer: returns 1.
+ */
+int lp_update_get_last_check_ms(int64_t* out);
+
+/*
+ * lp_update_get_skipped_tag — Prefs.updateSkippedTag:
+ * the tag the user skipped ("" = none). The stub has
+ * no prefs store and returns 1 with the trunk default
+ * ""; the real .so reads QSettings (update/skipped_tag).
+ */
+int lp_update_get_skipped_tag(char* out, size_t out_len);
+
+/*
+ * lp_update_latest_url — UpdateChecker.LATEST_RELEASE_URL,
+ * per-platform: the linkpoint-linux releases endpoint,
+ * NEVER Android's. Returns 1 and writes the URL;
+ * returns 0 when `out` is NULL or `out_len` is 0.
+ * Pure: the stub computes it for real.
+ */
+int lp_update_latest_url(char* out, size_t out_len);
+
+/*
+ * lp_update_set_last_check_ms — Prefs.updateLastCheckMs
+ * setter: persist when the last check ran. Session verb:
+ * LP_NOT_LINKED until the base exports the ABI (the
+ * stub has no prefs store to write).
+ */
+LpStatus lp_update_set_last_check_ms(int64_t ms);
+
+/*
+ * lp_update_set_skipped_tag — Prefs.updateSkippedTag
+ * setter: persist the skipped tag ("" clears the skip).
+ * Session verb: LP_NOT_LINKED until the base exports
+ * the ABI.
+ */
+LpStatus lp_update_set_skipped_tag(const char* tag);
+
+/*
+ * lp_update_check_auto — UpdateController.checkAuto:
+ * once-per-launch automatic check. Throttled by the
+ * persisted last-check time (6 h window) and fully
+ * silent: offline, rate-limited, malformed-payload or
+ * skipped releases change nothing on screen. Session
+ * verb: LP_NOT_LINKED until the base exports the ABI
+ * (needs the network + the prefs store).
+ */
+LpStatus lp_update_check_auto(int64_t now_ms);
+
+/*
+ * lp_update_check_manual — UpdateController.checkManual:
+ * manual check from Settings: ignores the throttle and
+ * the skip list (the user explicitly asked), and reports
+ * UpToDate or plain-language Failed. Session verb:
+ * LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_update_check_manual(void);
+
+/*
+ * lp_update_download_verify — the verify half of
+ * UpdateChecker.download: check the file at `path`
+ * against the API-reported size (when expected_size >
+ * 0) and the SHA-256 digest (when expected_sha256_hex
+ * is non-NULL); on any mismatch the caller deletes the
+ * partial file, exactly as the trunk's .onFailure
+ * delete does. Session verb: LP_NOT_LINKED until the
+ * base exports the ABI (no SHA-256 in the stub).
+ */
+LpStatus lp_update_download_verify(const char* path,
+                                   int64_t expected_size_bytes,
+                                   const char* expected_sha256_hex);
+
+/*
+ * lp_update_install_handoff — UpdateInstaller, Linux
+ * form: hand the verified download at `path` to the
+ * installer. NO mechanism is pinned — the trunk's
+ * FileProvider + per-app install-permission detour is
+ * Android-only and has no symbol here. What the shell
+ * does (package-manager install, installer script,
+ * AppImage replace, open-in-file-manager) is a later
+ * decision; see docs/U76-SELF-UPDATE-PARAMETERS.md §5.
+ * Session verb: LP_NOT_LINKED until the base exports
+ * the ABI and the hand-off mechanism is decided.
+ */
+LpStatus lp_update_install_handoff(const char* path);
+
 
 #ifdef __cplusplus
 }

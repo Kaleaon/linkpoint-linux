@@ -8912,3 +8912,166 @@ zero compile warnings.
   floor throughout (no downloads anywhere until
   headroom returns or Joe calls it).
 - Base-seed untouched (read-only reference only).
+
+# Verification record — Linkpoint Linux, mirror cycle 76 (Dec 2, 2026)
+
+Cycle 76 mirror target: self-update — GitHub-release update
+popup with download + installer hand-off, landed on
+Kaleaon/Linkpoint-Android remote main 93fcd098
+(2026-12-02T20:42:45Z = 14:42:45 CST; parent ccfab4bf, tree
+c6e3c276cbbeee8713cc7a530b5d7647315e6adf). All six focal
+blobs SHA-verified by recomputation as git blob hashes
+(sha1("blob <len>\0" + content); the GH_DECODE path adds a
+trailing newline and plain-sha1 hashing does NOT match).
+Remote Android main has since moved to c5522739 (merge
+PR #8, URL→URI refactor) — the update files are byte-
+identical there (same six blob SHAs in tree c1862abe), so
+PR #8 touched none of this surface. Do NOT mirror PR #5
+(group chat), PR #7 (map/radar/logo a11y), stream
+reliability (4917ec97), PR #1 (5d46e3ea), or PR #2
+(da320b7f) — later cycles' targets.
+
+## 1. What landed (one bounded chunk)
+
+- Self-update C ABI contract in
+  `include/linkpoint_base.h` (§ SELF-UPDATE, +21 counted
+  names, PROPOSED-ONLY): `LpReleaseAsset` /
+  `LpReleaseInfo`, `LpUpdateUiState` (6 states —
+  deliberately NO NeedsInstallPermission), 15 pure
+  helpers + 6 session verbs. Pure, computed for real by
+  the stub: `runFromVersion`, `installedRun`,
+  digest-from-field (lower-cased, NOT hex-validated),
+  asset suffix match + select (suffix is a PARAMETER —
+  the trunk's `.apk` is not copied), `isUpdateAvailable`,
+  `parseReleaseJson` (minimal JSON reader for exactly the
+  release fields), auto-check throttle (6 h),
+  download fraction/percent (clamped 0..1, 0 for unknown
+  total), `verify_size`, state names, prefs defaults
+  (last-check 0, skipped tag ""), per-platform latest URL
+  (`Kaleaon/linkpoint-linux`, NEVER Android's). Session
+  verbs (set last-check / set skipped tag, check auto /
+  manual, download verify, install hand-off) fail
+  honestly as `LP_NOT_LINKED`. SHA-256 file verification
+  is real-.so only — no SHA-256 in the stub, same
+  standing as the cycle-73 diagnostics fingerprint.
+- `docs/U76-SELF-UPDATE-PARAMETERS.md` (new): trunk
+  model, UpdateInfoTest vectors, Linux version rule
+  (shell supplies package version + build code; local
+  builds are run 0), asset suffix OPEN (no Linux release
+  exists yet, no packaging format decided — AppImage /
+  .deb / .tar.gz are candidates, not a decision),
+  installer hand-off OPEN (no mechanism invented —
+  package-manager / installer script / AppImage replace /
+  open-in-file-manager are candidates), Qt 6 dialog +
+  Settings-row spec (keyboard-first, Esc = Later never
+  Skip, downloads not dismissible), QSettings keys,
+  XDG cache download dir `~/.cache/linkpoint/updates/`,
+  traps, divergence table, base follow-up, live legs
+  L1–L5.
+- `tools/cycle76_harness.cpp` (new, 123 checks) + stub
+  extension + CMake target; `docs/LINUX-PARAMETERS.md`
+  update note (cycle-76 line).
+- Deliberately NOT declared: no FileProvider, no
+  REQUEST_INSTALL_PACKAGES, no per-app install-permission
+  detour, no unknown-sources settings intent (all
+  Android-only); no download symbol (the download is a
+  Qt shell operation — the base contract starts at
+  parse/select and resumes at verify + hand-off); no
+  `NeedsInstallPermission` state; no Linux asset suffix
+  constant (unpinned — see §4 of the parameters doc).
+- Base follow-up recorded (§9): the update surface lives
+  in the trunk's `app/.../update/` package (app-side, not
+  base commonMain) — a base commonMain claim is a
+  base-side decision, not made here; base-seed untouched
+  (U-67 in flight there; Session 2 flag blocks base-seed
+  ops). No WORK-QUEUE claim.
+
+## 2. Prior surfaces untouched
+
+Login screen + start-location control + animesh + E-1 +
+U-59 + E-3 + voice-gate + U-60 + eviction + camera +
+camera-floater + light-fade + LOD-policy + LOD-UI +
+retry-teleport + teleport-overlay + U-62 + E-3-remainder
++ U-64 + U-67 + U-68 + U-69 + U-74 + U-79 + E-4 + E-5 +
+E-7 + spot-projector + spot-shadows + material + HUD +
+diagnostics + i18n + language-section + layout-theme +
+scope + script-dialogs + streaming + filament + AO +
+photo-studio + omnifilter + U-51 + U-52 + U-54 + U-55 +
+U-56 + U-57 + amblit + amblit wiring + ObjectMedia +
+media-playback + voice-signaling + U-32 + XR seam +
+SLurl + streaming-cache contracts untouched except for
+the cycle-76 additions above; all 59 prior harnesses
+re-run after the stub extension, still base_not_linked
+as expected, zero compile warnings.
+
+## 3. Harness results
+
+- cycle76 harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, all 123 stub
+  checks pass (U1 12, U2 10, U3 9, U4 13, U5 11, U6 28,
+  U7 6, U8 14, U9 9, U10 5, U11 6). One compile error
+  found in-cycle and fixed there: taking the address of
+  a `make_release` rvalue in U5 — a named variable now
+  holds the dev-build release; the stub was not at
+  fault. U1/U2/U4/U5/U6/U8 reproduce the trunk's
+  UpdateInfoTest vector-for-vector.
+- Full re-run TOTAL 5323 [ok] across 60 harnesses
+  (5200 cycle-75 baseline + 123 new; run-log diff vs
+  cycle 75 shows cycle76_harness as the only added
+  harness and no changed harness; every prior harness
+  matches its baseline count exactly — voice_signaling
+  132, object_media 64, u57 180, director 236,
+  diagnostics 110, i18n 99, language_section 87, u32
+  83, xr_seam 211, cycle74 88, cycle75 145; zero [FAIL]
+  markers; run log at goal
+  hidden_files/scratch-c76/run_all.log); local OpenSim
+  answers on 127.0.0.1:9000 (HTTP 404 = grid listening;
+  grid was UP at cycle start, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+
+## 4. Live legs (not attempted — wait on the `.so` + Qt 6 + a real release)
+
+- L1 (parse): live `GET .../linkpoint-linux/releases/
+  latest` once the first Linux release ships.
+- L2 (throttle): two launches inside 6 h → one network
+  hit; manual check inside the window → hits anyway.
+- L3 (skip): Skip this version → no popup on relaunch;
+  a newer tag pops.
+- L4 (download + verify): real release asset to
+  `~/.cache/linkpoint/updates/`, size + SHA-256
+  verified; corrupted download deletes the partial file
+  and reports Failed. Joe-gated: downloading +
+  installing a real release is not attempted without
+  his go-ahead.
+- L5 (hand-off): the decided hand-off mechanism (§5 of
+  the parameters doc) installs the verified download
+  over the running build with settings kept.
+  All five wait on the `.so` link (+ Qt 6 for the widget
+  legs, + the first Linux release for L1/L4/L5).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM) — the update dialog,
+  downloading/failed dialogs and Settings row are
+  specified in docs/U76-SELF-UPDATE-PARAMETERS.md, not
+  built.
+- Base `.so` link (no C ABI export yet — the header
+  remains a documented target contract; the pure
+  helpers run in the stub, the session verbs fail
+  honestly).
+- Live update legs L1–L5 wait on the `.so` (+ Qt 6 for
+  the widget legs, + the first Linux release, + Joe's
+  go-ahead for any real download/install).
+- The Linux installable-asset suffix and installer
+  hand-off mechanism are UNPINNED open decisions
+  (parameters doc §4–§5), not invented here.
+- The base commonMain claim for the update surface
+  (recorded in docs/U76-SELF-UPDATE-PARAMETERS.md §9)
+  is a base-side decision, not made here; base-seed
+  untouched.
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 54 GB free at cycle start and close — BELOW the
+  55 GB floor throughout (no downloads anywhere until
+  headroom returns or Joe calls it).
+- Base-seed untouched (read-only reference only).

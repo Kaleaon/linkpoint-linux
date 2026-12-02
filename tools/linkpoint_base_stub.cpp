@@ -13559,4 +13559,681 @@ LpStatus lp_cache_clear_downloads(void) {
     return LP_NOT_LINKED;
 }
 
+/* ---- Self-update (mirror cycle 76) — stub ----------------------- */
+
+/* Run-from-version core: 1 + *out on a run, 0 when the last
+ * dotted component is not a number, -1 when out is NULL.
+ * version NULL is a 0 (no run), mirroring Kotlin's null. */
+static int update_run_core(const char* version, int32_t* out) {
+    if (out == nullptr) return -1;
+    if (version == nullptr) return 0;
+    const char* p = version;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') ++p;
+    const char* end = p + std::strlen(p);
+    while (end > p && (end[-1] == ' ' || end[-1] == '\t' ||
+                       end[-1] == '\n' || end[-1] == '\r')) {
+        --end;
+    }
+    if (end == p) return 0;
+    if (*p == 'v' || *p == 'V') ++p;
+    if (p == end) return 0;
+    const char* last_dot = nullptr;
+    for (const char* q = p; q < end; ++q) {
+        if (*q == '.') last_dot = q;
+    }
+    const char* num = (last_dot != nullptr) ? last_dot + 1 : p;
+    if (num == end) return 0;
+    const char* d = num;
+    if (*d == '+' || *d == '-') ++d;
+    if (d == end) return 0;
+    for (const char* q = d; q < end; ++q) {
+        if (*q < '0' || *q > '9') return 0;
+    }
+    std::string text(num, static_cast<size_t>(end - num));
+    errno = 0;
+    char* stop = nullptr;
+    long value = std::strtol(text.c_str(), &stop, 10);
+    if (errno == ERANGE || stop == nullptr || *stop != '\0' ||
+        value > INT32_MAX || value < INT32_MIN) {
+        return 0;
+    }
+    *out = static_cast<int32_t>(value);
+    return 1;
+}
+
+/* Digest core: 1 + lowercase hex in out, 0 when the field
+ * carries no "sha256:" digest, -1 on NULL args. The hex is
+ * lower-cased, NOT validated — exactly the trunk rule. */
+static int update_digest_core(const char* digest, char* out,
+                              size_t out_len) {
+    if (digest == nullptr || out == nullptr || out_len == 0) {
+        return -1;
+    }
+    static const char kPrefix[] = "sha256:";
+    if (std::strncmp(digest, kPrefix, 7) != 0) return 0;
+    const char* rest = digest + 7;
+    int blank = 1;
+    for (const char* q = rest; *q != '\0'; ++q) {
+        if (*q != ' ' && *q != '\t' && *q != '\n' && *q != '\r') {
+            blank = 0;
+            break;
+        }
+    }
+    if (blank) return 0;
+    size_t i = 0;
+    while (rest[i] != '\0' && i + 1 < out_len) {
+        out[i] = static_cast<char>(
+            std::tolower(static_cast<unsigned char>(rest[i])));
+        ++i;
+    }
+    out[i] = '\0';
+    return 1;
+}
+
+/* Suffix core: 1 on a case-insensitive suffix match, 0 when
+ * it does not match, -1 on NULL/empty args. */
+static int update_suffix_core(const char* name, const char* suffix) {
+    if (name == nullptr || suffix == nullptr || *suffix == '\0') {
+        return -1;
+    }
+    const size_t nlen = std::strlen(name);
+    const size_t slen = std::strlen(suffix);
+    if (nlen < slen) return 0;
+    const char* tail = name + (nlen - slen);
+    for (size_t i = 0; i < slen; ++i) {
+        if (std::tolower(static_cast<unsigned char>(tail[i])) !=
+            std::tolower(static_cast<unsigned char>(suffix[i]))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int lp_update_run_from_version(const char* version, int32_t* out) {
+    return update_run_core(version, out);
+}
+
+int lp_update_installed_run(const char* version_name,
+                            int32_t version_code, int32_t* out) {
+    if (out == nullptr) return -1;
+    if (version_name != nullptr) {
+        /* Count dots on the trimmed, v-stripped name. */
+        const char* p = version_name;
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
+            ++p;
+        }
+        const char* end = p + std::strlen(p);
+        while (end > p && (end[-1] == ' ' || end[-1] == '\t' ||
+                           end[-1] == '\n' || end[-1] == '\r')) {
+            --end;
+        }
+        if (*p == 'v' || *p == 'V') ++p;
+        int dots = 0;
+        for (const char* q = p; q < end; ++q) {
+            if (*q == '.') ++dots;
+        }
+        if (dots >= 3) {
+            int32_t run = 0;
+            if (update_run_core(version_name, &run) == 1) {
+                *out = run;
+                return 1;
+            }
+        }
+    }
+    *out = (version_code >= 1000) ? (version_code - 1000) : 0;
+    return 1;
+}
+
+int lp_update_digest_from_field(const char* digest, char* out,
+                                size_t out_len) {
+    return update_digest_core(digest, out, out_len);
+}
+
+int lp_update_asset_name_has_suffix(const char* name,
+                                    const char* suffix) {
+    return update_suffix_core(name, suffix);
+}
+
+int lp_update_select_asset(const LpReleaseAsset* assets,
+                           int32_t count, const char* suffix,
+                           int32_t* out_index) {
+    if (out_index == nullptr) return -1;
+    if (suffix == nullptr || *suffix == '\0') return -1;
+    if (count < 0) return -1;
+    if (count > 0 && assets == nullptr) return -1;
+    for (int32_t i = 0; i < count; ++i) {
+        if (update_suffix_core(assets[i].name, suffix) == 1) {
+            *out_index = i;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int lp_update_is_available(const LpReleaseInfo* release,
+                           int32_t installed_run,
+                           const char* skipped_tag, int32_t* out) {
+    if (release == nullptr || out == nullptr) return -1;
+    *out = 0;
+    if (!release->has_run) return 1;
+    if (release->run <= installed_run) return 1;
+    if (!release->has_asset) return 1;
+    if (skipped_tag != nullptr && *skipped_tag != '\0') {
+        int blank = 1;
+        for (const char* q = skipped_tag; *q != '\0'; ++q) {
+            if (*q != ' ' && *q != '\t' && *q != '\n' &&
+                *q != '\r') {
+                blank = 0;
+                break;
+            }
+        }
+        if (!blank && std::strcmp(release->tag, skipped_tag) == 0) {
+            return 1;
+        }
+    }
+    *out = 1;
+    return 1;
+}
+
+/* ---- Minimal JSON reader (parseReleaseJson only) -----------------
+ * Reads exactly the fields the release payload needs: top-level
+ * tag_name / name / assets[], and per-asset name /
+ * browser_download_url / size / digest. Anything else is
+ * skipped with full nesting + string awareness. Depth is
+ * capped (adversarial nesting reads as malformed, never a
+ * crash); \u escapes decode to UTF-8 with surrogate-pair
+ * handling. This is a stub reader for the contract — the
+ * real .so parses with a proper JSON library. */
+
+static const char* update_json_skip_ws(const char* p) {
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') ++p;
+    return p;
+}
+
+static int update_json_hex4(const char* p, uint32_t* out) {
+    uint32_t v = 0;
+    for (int i = 0; i < 4; ++i) {
+        const char c = p[i];
+        v <<= 4;
+        if (c >= '0' && c <= '9') v |= static_cast<uint32_t>(c - '0');
+        else if (c >= 'a' && c <= 'f') v |= static_cast<uint32_t>(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') v |= static_cast<uint32_t>(c - 'A' + 10);
+        else return 0;
+    }
+    *out = v;
+    return 1;
+}
+
+static void update_utf8_push(char* out, size_t out_len, size_t* pos,
+                             uint32_t cp) {
+    char buf[4];
+    int n = 0;
+    if (cp < 0x80) {
+        buf[n++] = static_cast<char>(cp);
+    } else if (cp < 0x800) {
+        buf[n++] = static_cast<char>(0xC0 | (cp >> 6));
+        buf[n++] = static_cast<char>(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        buf[n++] = static_cast<char>(0xE0 | (cp >> 12));
+        buf[n++] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        buf[n++] = static_cast<char>(0x80 | (cp & 0x3F));
+    } else {
+        buf[n++] = static_cast<char>(0xF0 | (cp >> 18));
+        buf[n++] = static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+        buf[n++] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        buf[n++] = static_cast<char>(0x80 | (cp & 0x3F));
+    }
+    for (int i = 0; i < n; ++i) {
+        if (*pos + 1 < out_len) out[(*pos)++] = buf[i];
+    }
+}
+
+/* Parse a JSON string at p (p points at '"'); write the
+ * unescaped value into out (NUL-terminated, truncated to
+ * fit); return the pointer just past the closing quote,
+ * or NULL on malformed input. */
+static const char* update_json_parse_string(const char* p, char* out,
+                                           size_t out_len) {
+    if (out == nullptr || out_len == 0) return nullptr;
+    out[0] = '\0';
+    size_t pos = 0;
+    if (*p != '"') return nullptr;
+    ++p;
+    while (true) {
+        const unsigned char c = static_cast<unsigned char>(*p);
+        if (c == '\0') return nullptr;
+        if (c == '"') {
+            out[pos] = '\0';
+            return p + 1;
+        }
+        if (c < 0x20) return nullptr;
+        if (c == '\\') {
+            ++p;
+            const char e = *p;
+            if (e == '\0') return nullptr;
+            switch (e) {
+                case '"': update_utf8_push(out, out_len, &pos, '"'); ++p; break;
+                case '\\': update_utf8_push(out, out_len, &pos, '\\'); ++p; break;
+                case '/': update_utf8_push(out, out_len, &pos, '/'); ++p; break;
+                case 'b': update_utf8_push(out, out_len, &pos, '\b'); ++p; break;
+                case 'f': update_utf8_push(out, out_len, &pos, '\f'); ++p; break;
+                case 'n': update_utf8_push(out, out_len, &pos, '\n'); ++p; break;
+                case 'r': update_utf8_push(out, out_len, &pos, '\r'); ++p; break;
+                case 't': update_utf8_push(out, out_len, &pos, '\t'); ++p; break;
+                case 'u': {
+                    uint32_t cp = 0;
+                    if (!update_json_hex4(p + 1, &cp)) return nullptr;
+                    p += 5;
+                    if (cp >= 0xD800 && cp <= 0xDBFF &&
+                        p[0] == '\\' && p[1] == 'u') {
+                        uint32_t lo = 0;
+                        if (update_json_hex4(p + 2, &lo) &&
+                            lo >= 0xDC00 && lo <= 0xDFFF) {
+                            cp = 0x10000 + ((cp - 0xD800) << 10) +
+                                 (lo - 0xDC00);
+                            p += 6;
+                        } else {
+                            cp = 0xFFFD;
+                        }
+                    } else if (cp >= 0xD800 && cp <= 0xDFFF) {
+                        cp = 0xFFFD;
+                    }
+                    update_utf8_push(out, out_len, &pos, cp);
+                    break;
+                }
+                default: return nullptr;
+            }
+            continue;
+        }
+        update_utf8_push(out, out_len, &pos, c);
+        ++p;
+    }
+}
+
+/* Skip one JSON value at p (strings, numbers, literals,
+ * objects, arrays); return the pointer just past it, or
+ * NULL on malformed input. Depth-capped. */
+static const char* update_json_skip_value(const char* p, int depth) {
+    if (depth > 32) return nullptr;
+    p = update_json_skip_ws(p);
+    if (*p == '"') {
+        char scratch[64];
+        return update_json_parse_string(p, scratch, sizeof(scratch));
+    }
+    if (*p == '{') {
+        ++p;
+        p = update_json_skip_ws(p);
+        if (*p == '}') return p + 1;
+        while (true) {
+            p = update_json_skip_ws(p);
+            if (*p != '"') return nullptr;
+            char scratch[64];
+            p = update_json_parse_string(p, scratch, sizeof(scratch));
+            if (p == nullptr) return nullptr;
+            p = update_json_skip_ws(p);
+            if (*p != ':') return nullptr;
+            p = update_json_skip_value(p + 1, depth + 1);
+            if (p == nullptr) return nullptr;
+            p = update_json_skip_ws(p);
+            if (*p == ',') { ++p; continue; }
+            if (*p == '}') return p + 1;
+            return nullptr;
+        }
+    }
+    if (*p == '[') {
+        ++p;
+        p = update_json_skip_ws(p);
+        if (*p == ']') return p + 1;
+        while (true) {
+            p = update_json_skip_value(p, depth + 1);
+            if (p == nullptr) return nullptr;
+            p = update_json_skip_ws(p);
+            if (*p == ',') { ++p; continue; }
+            if (*p == ']') return p + 1;
+            return nullptr;
+        }
+    }
+    if ((*p >= '0' && *p <= '9') || *p == '-') {
+        if (*p == '-') ++p;
+        while ((*p >= '0' && *p <= '9') || *p == '.' ||
+               *p == 'e' || *p == 'E' || *p == '+' || *p == '-') {
+            ++p;
+        }
+        return p;
+    }
+    if (std::strncmp(p, "true", 4) == 0) return p + 4;
+    if (std::strncmp(p, "false", 5) == 0) return p + 5;
+    if (std::strncmp(p, "null", 4) == 0) return p + 4;
+    return nullptr;
+}
+
+/* Parse one asset object at p (p points at '{'); fill the
+ * candidate fields; return the pointer just past '}' or
+ * NULL on malformed input. */
+static const char* update_json_parse_asset(
+    const char* p, char* aname, size_t aname_len, char* aurl,
+    size_t aurl_len, int64_t* asize, char* asha, size_t asha_len,
+    int* ahassha) {
+    aname[0] = '\0';
+    aurl[0] = '\0';
+    *asize = -1;
+    asha[0] = '\0';
+    *ahassha = 0;
+    if (*p != '{') return nullptr;
+    ++p;
+    p = update_json_skip_ws(p);
+    if (*p == '}') return p + 1;
+    while (true) {
+        p = update_json_skip_ws(p);
+        if (*p != '"') return nullptr;
+        char key[64];
+        p = update_json_parse_string(p, key, sizeof(key));
+        if (p == nullptr) return nullptr;
+        p = update_json_skip_ws(p);
+        if (*p != ':') return nullptr;
+        p = update_json_skip_ws(p + 1);
+        if (std::strcmp(key, "name") == 0) {
+            if (*p == '"') {
+                p = update_json_parse_string(p, aname, aname_len);
+                if (p == nullptr) return nullptr;
+            } else {
+                p = update_json_skip_value(p, 0);
+                if (p == nullptr) return nullptr;
+            }
+        } else if (std::strcmp(key, "browser_download_url") == 0) {
+            if (*p == '"') {
+                p = update_json_parse_string(p, aurl, aurl_len);
+                if (p == nullptr) return nullptr;
+            } else {
+                p = update_json_skip_value(p, 0);
+                if (p == nullptr) return nullptr;
+            }
+        } else if (std::strcmp(key, "size") == 0) {
+            if ((*p >= '0' && *p <= '9') || *p == '-') {
+                const char* start = p;
+                if (*p == '-') ++p;
+                while (*p >= '0' && *p <= '9') ++p;
+                std::string num(start, static_cast<size_t>(p - start));
+                errno = 0;
+                char* stop = nullptr;
+                long long v = std::strtoll(num.c_str(), &stop, 10);
+                if (errno != ERANGE && stop != nullptr && *stop == '\0') {
+                    *asize = static_cast<int64_t>(v);
+                }
+            } else if (*p == '"') {
+                char numbuf[32];
+                p = update_json_parse_string(p, numbuf, sizeof(numbuf));
+                if (p == nullptr) return nullptr;
+                errno = 0;
+                char* stop = nullptr;
+                long long v = std::strtoll(numbuf, &stop, 10);
+                if (errno != ERANGE && stop != nullptr && *stop == '\0') {
+                    *asize = static_cast<int64_t>(v);
+                }
+            } else {
+                p = update_json_skip_value(p, 0);
+                if (p == nullptr) return nullptr;
+            }
+        } else if (std::strcmp(key, "digest") == 0) {
+            if (*p == '"') {
+                char dbuf[128];
+                p = update_json_parse_string(p, dbuf, sizeof(dbuf));
+                if (p == nullptr) return nullptr;
+                if (update_digest_core(dbuf, asha, asha_len) == 1) {
+                    *ahassha = 1;
+                }
+            } else {
+                p = update_json_skip_value(p, 0);
+                if (p == nullptr) return nullptr;
+            }
+        } else {
+            p = update_json_skip_value(p, 0);
+            if (p == nullptr) return nullptr;
+        }
+        p = update_json_skip_ws(p);
+        if (*p == ',') { ++p; continue; }
+        if (*p == '}') return p + 1;
+        return nullptr;
+    }
+}
+
+int lp_update_parse_release_json(const char* json,
+                                 const char* asset_suffix,
+                                 LpReleaseInfo* out) {
+    if (json == nullptr || asset_suffix == nullptr ||
+        *asset_suffix == '\0' || out == nullptr) {
+        return -1;
+    }
+    const char* p = update_json_skip_ws(json);
+    if (*p != '{') return 0;
+    ++p;
+    char tag[128] = "";
+    int have_tag = 0;
+    char name[256] = "";
+    int has_name = 0;
+    LpReleaseAsset sel;
+    std::memset(&sel, 0, sizeof(sel));
+    sel.size_bytes = -1;
+    int has_asset = 0;
+    p = update_json_skip_ws(p);
+    if (*p == '}') return 0; /* "{}": no tag_name. */
+    while (true) {
+        p = update_json_skip_ws(p);
+        if (*p != '"') return 0;
+        char key[64];
+        p = update_json_parse_string(p, key, sizeof(key));
+        if (p == nullptr) return 0;
+        p = update_json_skip_ws(p);
+        if (*p != ':') return 0;
+        p = update_json_skip_ws(p + 1);
+        if (std::strcmp(key, "tag_name") == 0) {
+            if (*p != '"') return 0;
+            p = update_json_parse_string(p, tag, sizeof(tag));
+            if (p == nullptr) return 0;
+            have_tag = 1;
+        } else if (std::strcmp(key, "name") == 0) {
+            if (*p == '"') {
+                p = update_json_parse_string(p, name, sizeof(name));
+                if (p == nullptr) return 0;
+                has_name = 1;
+            } else if (std::strncmp(p, "null", 4) == 0) {
+                has_name = 0;
+                p += 4;
+            } else {
+                p = update_json_skip_value(p, 0);
+                if (p == nullptr) return 0;
+                has_name = 0;
+            }
+        } else if (std::strcmp(key, "assets") == 0) {
+            if (*p != '[') {
+                p = update_json_skip_value(p, 0);
+                if (p == nullptr) return 0;
+            } else {
+                ++p;
+                p = update_json_skip_ws(p);
+                if (*p == ']') {
+                    ++p;
+                } else {
+                    while (true) {
+                        p = update_json_skip_ws(p);
+                        if (*p == '{') {
+                            char aname[128];
+                            char aurl[512];
+                            int64_t asize = -1;
+                            char asha[65];
+                            int ahassha = 0;
+                            p = update_json_parse_asset(
+                                p, aname, sizeof(aname), aurl,
+                                sizeof(aurl), &asize, asha,
+                                sizeof(asha), &ahassha);
+                            if (p == nullptr) return 0;
+                            if (!has_asset && aname[0] != '\0' &&
+                                aurl[0] != '\0' &&
+                                update_suffix_core(aname,
+                                                   asset_suffix) == 1) {
+                                std::strncpy(sel.name, aname,
+                                             sizeof(sel.name) - 1);
+                                sel.name[sizeof(sel.name) - 1] = '\0';
+                                std::strncpy(sel.download_url, aurl,
+                                             sizeof(sel.download_url) - 1);
+                                sel.download_url[sizeof(sel.download_url) - 1] = '\0';
+                                sel.size_bytes = asize;
+                                std::strncpy(sel.sha256, asha,
+                                             sizeof(sel.sha256) - 1);
+                                sel.sha256[sizeof(sel.sha256) - 1] = '\0';
+                                sel.has_sha256 = ahassha;
+                                has_asset = 1;
+                            }
+                        } else {
+                            p = update_json_skip_value(p, 0);
+                            if (p == nullptr) return 0;
+                        }
+                        p = update_json_skip_ws(p);
+                        if (*p == ',') { ++p; continue; }
+                        if (*p == ']') { ++p; break; }
+                        return 0;
+                    }
+                }
+            }
+        } else {
+            p = update_json_skip_value(p, 0);
+            if (p == nullptr) return 0;
+        }
+        p = update_json_skip_ws(p);
+        if (*p == ',') { ++p; continue; }
+        if (*p == '}') { ++p; break; }
+        return 0;
+    }
+    p = update_json_skip_ws(p);
+    if (*p != '\0') return 0;
+    if (!have_tag) return 0;
+    int blank = 1;
+    for (const char* q = tag; *q != '\0'; ++q) {
+        if (*q != ' ' && *q != '\t' && *q != '\n' && *q != '\r') {
+            blank = 0;
+            break;
+        }
+    }
+    if (blank) return 0;
+    std::strncpy(out->tag, tag, sizeof(out->tag) - 1);
+    out->tag[sizeof(out->tag) - 1] = '\0';
+    std::strncpy(out->name, name, sizeof(out->name) - 1);
+    out->name[sizeof(out->name) - 1] = '\0';
+    out->has_name = has_name;
+    int32_t run = 0;
+    out->has_run = (update_run_core(tag, &run) == 1) ? 1 : 0;
+    out->run = run;
+    out->asset = sel;
+    out->has_asset = has_asset;
+    return 1;
+}
+
+int lp_update_auto_check_due(int64_t last_check_ms, int64_t now_ms,
+                             int32_t* out) {
+    if (out == nullptr) return -1;
+    *out = (now_ms - last_check_ms >=
+            LP_UPDATE_AUTO_CHECK_INTERVAL_MS) ? 1 : 0;
+    return 1;
+}
+
+int lp_update_download_fraction(int64_t downloaded, int64_t total,
+                                float* out) {
+    if (out == nullptr) return -1;
+    if (total <= 0) {
+        *out = 0.0f;
+        return 1;
+    }
+    float f = static_cast<float>(downloaded) /
+              static_cast<float>(total);
+    if (f < 0.0f) f = 0.0f;
+    if (f > 1.0f) f = 1.0f;
+    *out = f;
+    return 1;
+}
+
+int lp_update_download_percent(int64_t downloaded, int64_t total,
+                               int32_t* out) {
+    if (out == nullptr) return -1;
+    float f = 0.0f;
+    lp_update_download_fraction(downloaded, total, &f);
+    *out = static_cast<int32_t>(f * 100.0f);
+    return 1;
+}
+
+int lp_update_verify_size(int64_t actual_bytes,
+                          int64_t expected_size_bytes, int32_t* out) {
+    if (out == nullptr) return -1;
+    *out = (expected_size_bytes <= 0 ||
+            actual_bytes == expected_size_bytes) ? 1 : 0;
+    return 1;
+}
+
+int lp_update_state_name(LpUpdateUiState state, char* out,
+                         size_t out_len) {
+    static const char* kNames[] = {
+        "Idle", "Checking", "UpToDate",
+        "Available", "Downloading", "Failed",
+    };
+    if (out != nullptr && out_len > 0) out[0] = '\0';
+    if (out == nullptr || out_len == 0) return 0;
+    const int idx = static_cast<int>(state);
+    if (idx < 0 || idx > 5) return 0;
+    const char* name = kNames[idx];
+    if (std::strlen(name) + 1 > out_len) return 0;
+    std::strcpy(out, name);
+    return 1;
+}
+
+int lp_update_get_last_check_ms(int64_t* out) {
+    if (out == nullptr) return 0;
+    *out = 0; /* Trunk default: never checked. */
+    return 1;
+}
+
+int lp_update_get_skipped_tag(char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 0;
+    out[0] = '\0'; /* Trunk default: no skip recorded. */
+    return 1;
+}
+
+int lp_update_latest_url(char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 0;
+    if (std::strlen(LP_UPDATE_LATEST_URL) + 1 > out_len) return 0;
+    std::strcpy(out, LP_UPDATE_LATEST_URL);
+    return 1;
+}
+
+LpStatus lp_update_set_last_check_ms(int64_t ms) {
+    (void)ms;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_update_set_skipped_tag(const char* tag) {
+    (void)tag;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_update_check_auto(int64_t now_ms) {
+    (void)now_ms;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_update_check_manual(void) {
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_update_download_verify(const char* path,
+                                   int64_t expected_size_bytes,
+                                   const char* expected_sha256_hex) {
+    (void)path;
+    (void)expected_size_bytes;
+    (void)expected_sha256_hex;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_update_install_handoff(const char* path) {
+    (void)path;
+    return LP_NOT_LINKED;
+}
+
 } // extern "C"
