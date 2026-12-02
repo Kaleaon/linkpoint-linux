@@ -9083,17 +9083,33 @@ support, and tappable balance notices, landed on
 Kaleaon/Linkpoint-Android remote main a5a82c21 (Merge PR #3,
 2026-12-02T20:56:51Z; "feat(payments): add confirmed L$ payment
 modal, PayPriceReply support, and tappable balance notices").
-All five focal blobs confirmed via the recursive commit tree of
-a5a82c21 (GitHub's own tree listing, FULL SHAs): modal
-0c47ef92bc796b4278e3504adf290aa6788b2b1f, modal test
-6ce57e76f70c2da6ab2bfdbf8d229b929af83bdf, ViewerSession at target
-5d3d157117f626810e842831d7205ec838239c86, Models.kt payment model
-9f8312b0b616de3491e619422c6509353a4ce3f7, LindenPaymentTest
-bd1892289e0987044f0b3595778e2135eee08774. Read at a5a82c21 ONLY:
-Android remote head c665434c contains PR #10's merge, which
-left DUPLICATE `names`/`requestedNames` declarations in
-ViewerSession.kt :596-599 — the trunk core does NOT compile at
-head.
+All sixteen PR #3 files confirmed via the recursive commit
+trees of a5a82c21 vs its first parent c5522739 (GitHub's own
+tree listings, FULL SHAs — the merge commit's API file list
+is truncated; the 10-file subset in the original brief is
+INCOMPLETE): modal 0c47ef92bc796b4278e3504adf290aa6788b2b1f,
+modal test 6ce57e76f70c2da6ab2bfdbf8d229b929af83bdf,
+ViewerSession at target
+5d3d157117f626810e842831d7205ec838239c86, Models.kt payment
+model 9f8312b0b616de3491e619422c6509353a4ce3f7,
+LindenPaymentTest bd1892289e0987044f0b3595778e2135eee08774,
+Messages.kt f5b22335028e2fb6b23c98f0650585ef06921b4f, Wire.kt
+9f3f8096e92b88c7cbd01cbc6624fb45035411dc, SceneStore.kt
+2fa196f65501232ef94de8327e15f33390ca4e9d, MockGrid.kt
+3bbe9c294277badeb4dd123bda1e840fa353d87d, ViewerHost.kt
+a01a35fc4790f6e621acf9442d81a37f510ff590, AreaSearchPanel.kt
+318d93336aa8afadb01c95501592b835d4705b16, InfoScreens.kt
+f8d33ecfd4aa7ca8cdf4fa06191a540e55cce940, PeopleScreens.kt
+70417e00359927ad89c99c9f3e3f3a2617b5660b, Root.kt
+ca74065b5c05fa8adaab9e442ff08c4c590b6b48,
+WorldActionSheet.kt b80af454c4b808419aab19e3bd62424fd39c3e59,
+strings.xml 2a9437d90467d050795d31bf20c2bc95e71cc296. The
+payment model types are ALL NEW in PR #3 — verified: parent
+Models.kt (c5522739) is 689 lines with ZERO payment lines.
+Read at a5a82c21 ONLY: Android remote head c665434c contains
+PR #10's merge, which left DUPLICATE `names`/`requestedNames`
+declarations in ViewerSession.kt :596-599 — the trunk core
+does NOT compile at head.
 
 ## 1. What landed (one bounded chunk)
 
@@ -9124,7 +9140,9 @@ head.
 - `tools/payment_harness.cpp` (new) + stub extension +
   CMake `payment_harness` target.
 - Deliberately NOT declared: no single-tap payObject symbol
-  (the trunk removed `session.payObject(` in PR #3; the C ABI
+  (the trunk re-gated `payObject` through
+  `submitConfirmedPayment` in PR #3 and removed the
+  `WorldActionSheet` call site `session.payObject(`; the C ABI
   must not reintroduce an unconfirmed path), no raw
   MoneyTransferRequest builder (built inside
   `lp_payment_submit` only, after the gate), no live-transfer

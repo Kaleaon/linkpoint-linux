@@ -8,25 +8,47 @@ tappable balance notices"). Reference: official viewer
 `llfloaterpay.cpp` / `llpayinfo.h` (`PAY_HIDE = -1`,
 `PAY_DEFAULT = -2`, `[1, 5, 10, 20]`).
 
-Trunk surface pinned field-for-field (blobs SHA-verified on
-decode, FULL SHAs):
+Trunk surface pinned field-for-field (FULL SHAs from the
+recursive commit trees of `a5a82c21` vs its first parent
+`c5522739` — the merge commit's API file list is truncated;
+PR #3 is a **16-file** change, not the 10-file subset in
+the original brief):
 
 | File | Blob |
 | ---- | ---- |
 | `ui/LindenPaymentModal.kt` | `0c47ef92bc796b4278e3504adf290aa6788b2b1f` |
 | `ui/LindenPaymentModalTest.kt` | `6ce57e76f70c2da6ab2bfdbf8d229b929af83bdf` |
 | `core/ViewerSession.kt` (at target) | `5d3d157117f626810e842831d7205ec838239c86` |
-| `core/model/Models.kt` (payment model, pre-existing) | `9f8312b0b616de3491e619422c6509353a4ce3f7` |
+| `core/model/Models.kt` (payment model, NEW in PR #3) | `9f8312b0b616de3491e619422c6509353a4ce3f7` |
 | `core/LindenPaymentTest.kt` | `bd1892289e0987044f0b3595778e2135eee08774` |
+| `core/net/Messages.kt` | `f5b22335028e2fb6b23c98f0650585ef06921b4f` |
+| `core/net/Wire.kt` | `9f3f8096e92b88c7cbd01cbc6624fb45035411dc` |
+| `core/scene/SceneStore.kt` | `2fa196f65501232ef94de8327e15f33390ca4e9d` |
+| `core/testFixtures/.../mock/MockGrid.kt` | `3bbe9c294277badeb4dd123bda1e840fa353d87d` |
+| `viewer/ViewerHost.kt` | `a01a35fc4790f6e621acf9442d81a37f510ff590` |
+| `ui/AreaSearchPanel.kt` | `318d93336aa8afadb01c95501592b835d4705b16` |
+| `ui/InfoScreens.kt` | `f8d33ecfd4aa7ca8cdf4fa06191a540e55cce940` |
+| `ui/PeopleScreens.kt` | `70417e00359927ad89c99c9f3e3f3a2617b5660b` |
+| `ui/Root.kt` | `ca74065b5c05fa8adaab9e442ff08c4c590b6b48` |
+| `ui/WorldActionSheet.kt` | `b80af454c4b808419aab19e3bd62424fd39c3e59` |
+| `res/values/strings.xml` | `2a9437d90467d050795d31bf20c2bc95e71cc296` |
 
 WARNING: read these files at `a5a82c21` only. Android remote
 head `c665434c` contains PR #10's merge, which left DUPLICATE
 `names`/`requestedNames` declarations in `ViewerSession.kt`
 :596-599 — the trunk core does NOT compile at head.
 
-## 1. The model (trunk core, pre-existing — not new in PR #3)
+## 1. The model (trunk core — ALL NEW in PR #3)
 
-`app.linkpoint.core.model` (`Models.kt`):
+The payment model types (`ObjectPayPrice`,
+`PaymentValidator`, `PaymentValidationResult`,
+`PaymentNotice`, `PaymentDirection`/`PaymentStatus`,
+`PaymentSubmissionResult`) are ALL NEW in PR #3 — the
+brief's "pre-existing in trunk core" was WRONG. Verified
+against the first parent `c5522739`: parent `Models.kt` is
+689 lines with ZERO payment lines (`grep -ci payprice|
+payment` = 0). `app.linkpoint.core.model` (`Models.kt` at
+target):
 
 - `ObjectPayPrice(objectId, defaultPayPrice, rawButtons)`:
   `allowCustomAmount = defaultPayPrice != PAY_HIDE`;
@@ -82,10 +104,13 @@ Session verbs (`ViewerSession.kt` at target):
   then immediately sends `MoneyBalanceRequest` (Low 313) and
   writes `Paid L$ <amount> to <name>` to system chat.
 - `refreshBalance()`: sends `MoneyBalanceRequest` (Low 313).
-- `payObject(targetId, amount, ...)` — REMOVED as an
-  unconfirmed path in PR #3: the trunk's
-  `WorldActionSheet` test asserts `session.payObject(` no
-  longer appears and `host.openPaymentModal(` does. The C ABI
+- `payObject(targetId, amount, ...)` — the old unguarded
+  path is now RE-GATED through `submitConfirmedPayment`:
+  the function still exists, but it delegates to the
+  gated submit and throws `IllegalArgumentException` on
+  `Rejected`. The unconfirmed *call site* in
+  `WorldActionSheet` is gone (the trunk's test asserts
+  `session.payObject(` no longer appears there). The C ABI
   declares NO single-tap pay symbol either (see §7).
 - Incoming `PayPriceReply` → `ObjectPayPrice(m.objectId,
   m.defaultPayPrice, m.buttons)` into `payPrices` + waiter
@@ -235,10 +260,11 @@ do not re-send anything.
 
 ## 7. Deliberately NOT declared
 
-- No single-tap `payObject` symbol — the trunk removed it
-  in PR #3; the C ABI must not reintroduce an unconfirmed
-  path. The only send verb is the gated
-  `lp_payment_submit`.
+- No single-tap `payObject` symbol — the trunk re-gated
+  `payObject` through `submitConfirmedPayment` in PR #3
+  and removed the `WorldActionSheet` call site; the C ABI
+  must not reintroduce an unconfirmed path. The only send
+  verb is the gated `lp_payment_submit`.
 - No raw `MoneyTransferRequest` builder symbol — the packet
   is built inside `lp_payment_submit` only, after the gate.
 - No live-transfer test symbol — sending real L$ is

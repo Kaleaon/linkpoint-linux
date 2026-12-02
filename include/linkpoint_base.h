@@ -23001,13 +23001,29 @@ LpStatus lp_update_install_handoff(const char* path);
  * a5a82c21 (Merge PR #3, 2026-12-02T20:56:51Z; "feat(payments):
  * add confirmed L$ payment modal, PayPriceReply support, and
  * tappable balance notices").
- * Trunk surface (blobs SHA-verified on decode, pinned FULL):
+ * Trunk surface (16 files, FULL SHAs from the recursive
+ * commit trees of a5a82c21 vs its first parent c5522739 —
+ * the merge commit's API file list is truncated; the
+ * 10-file subset in the original brief is INCOMPLETE):
  *   ui/LindenPaymentModal.kt  0c47ef92bc796b4278e3504adf290aa6788b2b1f
  *   ui/LindenPaymentModalTest.kt 6ce57e76f70c2da6ab2bfdbf8d229b929af83bdf
  *   core/ViewerSession.kt (target) 5d3d157117f626810e842831d7205ec838239c86
- *   core/model/Models.kt (payment model, pre-existing)
+ *   core/model/Models.kt (payment model, NEW in PR #3 —
+ *     parent Models.kt, 689 lines, has ZERO payment lines)
  *                             9f8312b0b616de3491e619422c6509353a4ce3f7
  *   core/LindenPaymentTest.kt bd1892289e0987044f0b3595778e2135eee08774
+ *   core/net/Messages.kt      f5b22335028e2fb6b23c98f0650585ef06921b4f
+ *   core/net/Wire.kt          9f3f8096e92b88c7cbd01cbc6624fb45035411dc
+ *   core/scene/SceneStore.kt  2fa196f65501232ef94de8327e15f33390ca4e9d
+ *   core/testFixtures/.../mock/MockGrid.kt
+ *                             3bbe9c294277badeb4dd123bda1e840fa353d87d
+ *   viewer/ViewerHost.kt      a01a35fc4790f6e621acf9442d81a37f510ff590
+ *   ui/AreaSearchPanel.kt     318d93336aa8afadb01c95501592b835d4705b16
+ *   ui/InfoScreens.kt         f8d33ecfd4aa7ca8cdf4fa06191a540e55cce940
+ *   ui/PeopleScreens.kt       70417e00359927ad89c99c9f3e3f3a2617b5660b
+ *   ui/Root.kt                ca74065b5c05fa8adaab9e442ff08c4c590b6b48
+ *   ui/WorldActionSheet.kt    b80af454c4b808419aab19e3bd62424fd39c3e59
+ *   res/values/strings.xml    2a9437d90467d050795d31bf20c2bc95e71cc296
  * Reference: official viewer llfloaterpay.cpp / llpayinfo.h
  * (PAY_HIDE = -1, PAY_DEFAULT = -2, [1, 5, 10, 20]).
  * Trunk-head WARNING: do NOT read these files at Android
@@ -23459,9 +23475,12 @@ LpStatus lp_payment_notice_open(void);
 
 /* Deliberately NOT declared here (do not add without a
  * trunk-or-base source): no single-tap payObject symbol —
- * the trunk REMOVED session.payObject( in PR #3 (its
- * WorldActionSheet test asserts the call is gone) and the
- * C ABI must not reintroduce an unconfirmed path; no raw
+ * the trunk re-gated payObject through
+ * submitConfirmedPayment in PR #3 (it still exists as a
+ * function, but validates and throws on Rejected) and
+ * removed the WorldActionSheet call site `session.payObject(`
+ * (its test asserts the call is gone); the C ABI must not
+ * reintroduce an unconfirmed path; no raw
  * MoneyTransferRequest builder symbol (the packet is
  * built inside lp_payment_submit only, after the gate);
  * no live-transfer test symbol (sending real L$ is
