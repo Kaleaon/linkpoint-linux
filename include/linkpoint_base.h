@@ -13667,6 +13667,770 @@ LpStatus lp_blacklist_text(char* out, size_t out_len);
 LpStatus lp_blacklist_list(char (*asset_ids)[64], int32_t capacity,
                            int32_t* out_count);
 
+/* ---- Animation Override (U-52, design §14) ------------------------ */
+/*
+ * Contract for the base's U-52 built-in multi-track Animation
+ * Override, CORE LANDED in linkpoint-base remote main 33a45459
+ * (Nov 30, 2026; suite 905 -> 955, +50: 44
+ * AnimationOverrideTest + 6 AnimationOverrideSessionTest;
+ * live legs A+C green against the local OpenSim).
+ * Verified present on current remote base main f251ca87:
+ *   src/commonMain/kotlin/app/linkpoint/core/scene/
+ *     AnimationOverride.kt (66,013 bytes, blob d2fe9000) —
+ *     AoSet model, AoEngine state machine, built-in UUID
+ *     table pinned from the official viewer
+ *     llanimationstates.cpp @ cf586871, AoSetSerial LLSD-XML
+ *     form, AoInventoryLayout folder-name encodings
+ *   src/commonMain/kotlin/app/linkpoint/core/ViewerSession.kt
+ *     (:424-431 animationOverride field + 100 ms tick loop;
+ *     :1497 applyOwnAnimations for self; :2198-2244 the
+ *     session verbs aoCurrentState / aoPlaying /
+ *     setAnimationOverrideEnabled / selectAoSet /
+ *     updateAoState / cycleAoStateNext / cycleAoStatePrevious
+ *     / reassertAlwaysAnimations / sendOwnAnimations;
+ *     :2872-2880 applyOwnAnimations; :2906 tick loop)
+ *   src/commonTest/.../scene/AnimationOverrideTest.kt (44
+ *     tests) + src/jvmTest/.../AnimationOverrideSessionTest.kt
+ *     (6 tests) — the vectors this harness ports where they
+ *     apply (see tools/ao_harness.cpp).
+ * Design §14 U-52. Pinned against remote f251ca87 via the
+ * GitHub API + raw reads — NOT from the local base-seed
+ * clone (stale/dirty: U-67 + U-52 AO overhaul in flight
+ * there; Session 2 flag blocks base-seed ops).
+ *
+ * COUNTED NAMES (this section): +10, PROPOSED-ONLY — the
+ * freeze moves 234 -> 244 standalone / 244 -> 254 standing
+ * order. The ten names are the session verbs, mirroring
+ * the base verbs field-for-field:
+ *   lp_ao_enable, lp_ao_disable, lp_ao_select_set,
+ *   lp_ao_update_state, lp_ao_cycle_next,
+ *   lp_ao_cycle_previous, lp_ao_reassert_always,
+ *   lp_ao_effective_playlist, lp_ao_set_text,
+ *   lp_ao_load_set_text.
+ * They are PROPOSED-ONLY until the U-52 C-ABI claim freezes
+ * them. Pure helpers in this section (lp_ao_builtin_uuid,
+ * lp_ao_state_by_remap_id, lp_ao_state_by_name,
+ * lp_ao_is_transient, lp_ao_is_cleanup_state,
+ * lp_ao_set_folder_name, lp_ao_state_folder_name,
+ * lp_ao_track_folder_name, lp_ao_group_folder_name,
+ * lp_ao_format_two_decimals) are NOT counted — they are
+ * shell-side math / table lookups computed for real by
+ * the stub, as in the earlier sections.
+ *
+ * THE MODEL (do not "simplify" it):
+ *   - 26 states, STANDING = 0 ... ALWAYS = 25
+ *     (AOSTATES_MAX = 26); the Always state's remap id is
+ *     null and it is never picked up by motion mapping.
+ *     Shared remap ids: FLOATING shares HOVER with
+ *     HOVERING, SWIMMING_FORWARD shares FLY with FLYING,
+ *     SWIMMING_UP shares HOVER_UP with FLYING_UP,
+ *     SWIMMING_DOWN shares HOVER_DOWN with FLYING_DOWN;
+ *     byRemapId returns the FIRST state in enum order with
+ *     that remap id (getStateByRemapID), and the swim
+ *     states are reached only through the engine's
+ *     underwater mapping, never through the remap lookup.
+ *     SIT_GROUND normalises to SIT_GROUND_CONSTRAINED
+ *     before the lookup; a zero id never maps.
+ *   - An AO set maps each state to its steps (one
+ *     animation, or a GROUP playing several
+ *     simultaneously) + its named parallel tracks (each
+ *     with its own list, cycle, random and cycle time).
+ *     The runtime cursors (current step / track indices,
+ *     which animations are playing) live in the ENGINE,
+ *     not the set — a set is pure persisted data, so it
+ *     can be copied, serialised and reloaded without
+ *     losing its place. Set-level options come from the
+ *     set folder-name encoding: :SO sit override, :SM
+ *     smart sit, :DM mouselook-stand-disable.
+ *   - The engine is list-based: ViewerSession feeds
+ *     AoEngine.onSignaled for every AvatarAnimation for
+ *     SELF, sends the returned toggles as ONE batched
+ *     AgentAnimation message (the Slipstream "one
+ *     message" rule), and feeds effectivePlaylist to the
+ *     AnimationPlayer. The per-motion hook of Firestorm
+ *     (LLVOAvatar::startMotion / stopMotion calling
+ *     AOEngine::override(id, start) per motion) becomes a
+ *     DIFF here: stops before starts (a state change is
+ *     an old stop plus a new start, and the stop must
+ *     land first so the cleanup loop does not kill the
+ *     new state's step). Other avatars pass through raw.
+ *   - A built-in re-appearing after absence is a fresh
+ *     start (the step cycle advances); a built-in
+ *     persisting across lists is a no-op; a built-in
+ *     disappearing stops the override — except when the
+ *     engine itself system-stopped it
+ *     (ignoreMotionStopOnce).
+ *   - TYPE is an overlay, never a posture state for
+ *     cleanup / last-motion purposes: it never stops the
+ *     posture state's tracks and never becomes the set
+ *     motion; on a TYPE stop the front animation is
+ *     returned and the previous state's timer is reset.
+ *   - Transient motions (SIT_GROUND,
+ *     SIT_GROUND_CONSTRAINED, PRE_JUMP, STANDUP, LAND,
+ *     MEDIUM_LAND): ALL replacement animations start AND
+ *     the built-in also starts locally (the viewer needs
+ *     the Linden animation to know the agent's state);
+ *     on stop the replacements stop and the built-in
+ *     passes through. They are excluded from the cleanup
+ *     list. The ground-sit built-in is never stopped
+ *     (removing it stands the avatar up); ANIM_AGENT_WALK
+ *     is never stopped (walking-backwards facing depends
+ *     on it).
+ *   - SIT start sends START(SIT_GENERIC) as cycle-point
+ *     cover-up plus the smart-sit one-shot timer (0.1 s
+ *     x 10 ticks, ~1 s, calling checkSitCancel); SIT stop
+ *     stops SIT_GENERIC.
+ *   - Cycle off-by-one, Firestorm-faithful:
+ *     getAnimationsForState / getAnimationForTrack
+ *     increment BEFORE returning when cycle is on, so a
+ *     cycling track's first play is index 1, not 0
+ *     (mCurrentAnimation starts 0); with cycle off the
+ *     first animation always plays. Random is a uniform
+ *     pick, repeats allowed (Slipstream deliberately
+ *     avoids repeats; this engine does not).
+ *   - Always (corrected against the survey's F292.4):
+ *     startAlwaysAnimations starts ONE step's animations
+ *     — the current step — plus each track's current
+ *     animation; the step CYCLES via cycleAlwaysStep on
+ *     its timer. Always is a cycling single step plus
+ *     parallel tracks, exactly like a posture state for
+ *     steps. The Always missing-reassert runs every 2 s
+ *     (tick) and on every signal (onlyIfMissing = true);
+ *     the full re-assert (onlyIfMissing = false) runs on
+ *     teleport / region change.
+ *   - Stop-system-animations (narrower than the survey's
+ *     F292.5 wording): Firestorm does NOT send STOP for
+ *     the overridden built-in in the normal override()
+ *     start path. The built-in is stopped (a) on ENABLE —
+ *     sendAnimationRequest(mLastOverriddenMotion, STOP)
+ *     (enable():796), the one place the overridden
+ *     built-in itself is stopped — unless it is a sit
+ *     (stopping a sit built-in stands the avatar up);
+ *     (b) the VARIANTS on enable, because the viewer
+ *     itself started them locally while the AO was off
+ *     (sex-based remap + stand-variant cycling). The
+ *     cleanup loop stops leftover REPLACEMENT animations
+ *     in other states, not built-ins. The Slipstream "6
+ *     times per 10 s" re-stop cap is Slipstream-doc only,
+ *     not a line in aoengine.cpp.
+ *   - The core performs NO sex-based remap and never
+ *     starts the stand/walk/run/sit variants locally
+ *     (U-13 plays the signaled list verbatim). The
+ *     variant UUID lists are exposed as data
+ *     (LP_AO_BUILTIN_STAND_1..4 / WALK_NEW /
+ *     FEMALE_WALK / FEMALE_WALK_NEW / RUN_NEW /
+ *     FEMALE_RUN_NEW / SIT_FEMALE / SIT_GENERIC /
+ *     SIT_GROUND / SIT_GROUND_CONSTRAINED) for a
+ *     remapping shell, which must stop the variants IT
+ *     started. The core DOES send Firestorm's enable-time
+ *     variant STOPs (no-ops on the sim unless a sim
+ *     signals a variant, in which case they correctly
+ *     clear it).
+ *   - Finding (pinned by the echo-interleaved
+ *     state-change test, U-52 leg A): CLEANUP_STATES was
+ *     built eagerly and read nulls from the circular
+ *     AoState <-> BuiltInAnimations init — fixed lazy.
+ *     The 20 cleanup states are listed in
+ *     lp_ao_is_cleanup_state's KDoc below.
+ *   - The LLSD-XML serial form (AoSetSerial, version 1)
+ *     is the set's persisted form: shells own the
+ *     per-account file, the core holds the model + its
+ *     serial form — the same settlement as U-51's
+ *     blacklist. Unknown keys are ignored on parse,
+ *     missing keys default.
+ *   - Honest limits (core-side, inherited here): the
+ *     scripted session test proves wire + engine state,
+ *     not the player's loaded-playing set; the sim
+ *     AvatarAnimation echo is unproven live in this
+ *     sandbox; AO richness proof is Joe on a real grid +
+ *     a second viewer. Underwater transitions
+ *     (mTransitionId) need a below-water signal the core
+ *     does not have yet — swim states are reachable only
+ *     when AoEngine.underWater is set by a caller that
+ *     can compute it (region water height vs agent
+ *     position).
+ *
+ * DELIBERATELY NOT DECLARED (no symbol, ever, in this
+ * chunk):
+ *   - NO ZHAO-II notecard import symbol (no notecard
+ *     reader in the base — shell-side follow-up).
+ *   - NO Firestorm-set-reading symbol (reading sets in
+ *     place from inventory needs inventory traversal +
+ *     link resolution — follow-up; the folder layout is
+ *     pinned as constants / folder-name helpers only).
+ *   - NO editor / floater / set-picker symbol (the shell
+ *     floater/editor/set picker are shell-side follow-up).
+ *   - NO sex-based remap symbol (the core does none;
+ *     a remapping shell owns its own variant stops).
+ *   - NO per-motion hook symbol (startMotion/stopMotion
+ *     is Firestorm-internal; the C ABI surface is the
+ *     list diff: lp_ao_effective_playlist over the
+ *     signaled list).
+ *   - NO underwater-transition symbol (no below-water
+ *     signal in the core yet).
+ *   - NO "stop built-in on override start" symbol (the
+ *     normal start path does not stop it — see above).
+ *   - NO no-repeat random symbol (uniform with repeats
+ *     is the pinned rule; Slipstream's no-repeat is NOT
+ *     copied).
+ *   - NO mAnimationChangedSignal symbol (the session
+ *     surface exposes the current state + playing set
+ *     instead; the shell reads them from the playlist /
+ *     set text — no separate getters in this chunk).
+ *
+ * TRAPS (pinned, do not "fix"):
+ *   - 26 states, NOT 27 (survey F292.4 correction).
+ *   - Always steps cycle ONE step at a time via
+ *     cycleAlwaysStep — NOT all steps together.
+ *   - The built-in is stopped ONLY on enable — never on
+ *     the normal override start path.
+ *   - Cycle off-by-one: a cycling track's first play is
+ *     step 1, not step 0.
+ *   - Random is uniform WITH repeats.
+ *   - Hook at motion start/stop for the SELF avatar
+ *     only — other avatars pass through raw.
+ *   - SIT_GROUND normalises to SIT_GROUND_CONSTRAINED
+ *     in the remap lookup; a zero id never maps; the
+ *     first state in enum order wins a shared remap id.
+ *   - The ground-sit built-in is never stopped; WALK is
+ *     never stopped; TYPE never becomes the set motion.
+ *   - A group step is a step whose members play
+ *     simultaneously (folder `<name>:OR<sortOrder>`); a
+ *     single-member step is not a group.
+ *   - The set text is OPAQUE to the shell: the shell
+ *     passes the LLSD-XML through to its per-account
+ *     file and back, never hand-edits it.
+ */
+
+/* C-ABI transport caps for the AO shapes below. These are
+ * the shell-side buffer limits, NOT core limits — the core's
+ * lists are unbounded. A set larger than a cap is truncated
+ * at the boundary when loaded (lp_ao_load_set_text reports
+ * -2 with the total count, like the U-51 blacklist), never
+ * silently split. */
+#define LP_AO_MAX_STEPS 16
+#define LP_AO_MAX_STEP_MEMBERS 8
+#define LP_AO_MAX_TRACKS 4
+#define LP_AO_MAX_TRACK_ANIMATIONS 16
+#define LP_AO_STATE_COUNT 26
+
+/* The built-in animation UUID table, value-for-value
+ * against the official viewer's llanimationstates.cpp @
+ * cf586871 (the survey's pinned table matches the source
+ * on every entry; the core's AnimationOverrideTest
+ * builtInUuidTableMatchesOfficialViewer asserts all 37). */
+#define LP_AO_BUILTIN_STAND "2408fe9e-df1d-1d7d-f4ff-1384fa7b350f"
+#define LP_AO_BUILTIN_STAND_1 "15468e00-3400-bb66-cecc-646d7c14458e"
+#define LP_AO_BUILTIN_STAND_2 "370f3a20-6ca6-9971-848c-9a01bc42ae3c"
+#define LP_AO_BUILTIN_STAND_3 "42b46214-4b44-79ae-deb8-0df61424ff4b"
+#define LP_AO_BUILTIN_STAND_4 "f22fed8b-a5ed-2c93-64d5-bdd8b93c889f"
+#define LP_AO_BUILTIN_WALK "6ed24bd8-91aa-4b12-ccc7-c97c857ab4e0"
+#define LP_AO_BUILTIN_WALK_NEW "33339176-7ddc-9397-94a4-bf3403cbc8f5"
+#define LP_AO_BUILTIN_FEMALE_WALK "f5fc7433-043d-e819-8298-f519a119b688"
+#define LP_AO_BUILTIN_FEMALE_WALK_NEW "d60c41d2-7c24-7074-d3fa-6101cea22a51"
+#define LP_AO_BUILTIN_RUN "05ddbff8-aaa9-92a1-2b74-8fe77a29b445"
+#define LP_AO_BUILTIN_RUN_NEW "1ab1b236-cd08-21e6-0cbc-0d923fc6eca2"
+#define LP_AO_BUILTIN_FEMALE_RUN_NEW "85995026-eade-5d78-d364-94a64512cb66"
+#define LP_AO_BUILTIN_SIT "1a5fe8ac-a804-8a5d-7cbd-56bd83184568"
+#define LP_AO_BUILTIN_SIT_FEMALE "b1709c8d-ecd3-54a1-4f28-d55ac0840782"
+#define LP_AO_BUILTIN_SIT_GENERIC "245f3c54-f1c0-bf2e-811f-46d8eeb386e7"
+#define LP_AO_BUILTIN_SIT_GROUND "1c7600d6-661f-b87b-efe2-d7421eb93c86"
+#define LP_AO_BUILTIN_SIT_GROUND_CONSTRAINED "1a2bd58e-87ff-0df8-0b4c-53e047b0bb6e"
+#define LP_AO_BUILTIN_SIT_TO_STAND "a8dee56f-2eae-9e7a-05a2-6fb92b97e21e"
+#define LP_AO_BUILTIN_CROUCH "201f3fdf-cb1f-dbec-201f-7333e328ae7c"
+#define LP_AO_BUILTIN_CROUCHWALK "47f5f6fb-22e5-ae44-f871-73aaaf4a6022"
+#define LP_AO_BUILTIN_LAND "7a17b059-12b2-41b1-570a-186368b6aa6f"
+#define LP_AO_BUILTIN_MEDIUM_LAND "f4f00d6e-b9fe-9292-f4cb-0ae06ea58d57"
+#define LP_AO_BUILTIN_STANDUP "3da1d753-028a-5446-24f3-9c9b856d9422"
+#define LP_AO_BUILTIN_FALLDOWN "666307d9-a860-572d-6fd4-c3ab8865c094"
+#define LP_AO_BUILTIN_FLY "aec4610c-757f-bc4e-c092-c6e9caf18daf"
+#define LP_AO_BUILTIN_FLYSLOW "2b5a38b2-5e00-3a97-a495-4c826bc443e6"
+#define LP_AO_BUILTIN_HOVER "4ae8016b-31b9-03bb-c401-b1ea941db41d"
+#define LP_AO_BUILTIN_HOVER_DOWN "20f063ea-8306-2562-0b07-5c853b37b31e"
+#define LP_AO_BUILTIN_HOVER_UP "62c5de58-cb33-5743-3d07-9e4cd4352864"
+#define LP_AO_BUILTIN_JUMP "2305bd75-1ca9-b03b-1faa-b176b8a8c49e"
+#define LP_AO_BUILTIN_PRE_JUMP "7a4e87fe-de39-6fcb-6223-024b00893244"
+#define LP_AO_BUILTIN_TURNLEFT "56e0ba0d-4a9f-7f27-6117-32f2ebbf6135"
+#define LP_AO_BUILTIN_TURNRIGHT "2d6daa51-3192-6794-8e2e-a15f8338ec30"
+#define LP_AO_BUILTIN_TYPE "c541c47f-e0c0-058b-ad1a-d6ae3a4584d9"
+#define LP_AO_BUILTIN_AWAY "fd037134-85d4-f241-72c6-4f42164fedee"
+#define LP_AO_BUILTIN_DO_NOT_DISTURB "efcf670c-2d18-8128-973a-034ebc806b67"
+#define LP_AO_BUILTIN_SNAPSHOT "eae8905b-271a-99e2-4c0e-31106afd100c"
+
+/* The Firestorm inventory-folder layout for AO sets
+ * (aoengine.cpp), as constants for a shell that reads or
+ * writes sets in place. Layout: `#Firestorm` (at the
+ * inventory root) -> `#AO` -> `<set>` -> `<state>` folders,
+ * steps as animation links inside the state folder, groups
+ * as `<name>:OR<sortOrder>` subfolders and tracks as
+ * `<name>:TR[:CT<time>][:CY][:RN]` subfolders. */
+#define LP_AO_FOLDER_ROOT "#Firestorm"
+#define LP_AO_FOLDER_AO "#AO"
+#define LP_AO_SET_SIT_OVERRIDE_SUFFIX ":SO"
+#define LP_AO_SET_SMART_SUFFIX ":SM"
+#define LP_AO_SET_MOUSELOOK_STAND_DISABLE_SUFFIX ":DM"
+#define LP_AO_SET_DEFAULT_SUFFIX ":**"
+#define LP_AO_TRACK_SUFFIX ":TR"
+#define LP_AO_GROUP_SUFFIX ":OR"
+
+/* LpAoState — the 26 AO states, in Firestorm's enum order
+ * (AOSet in fs-aoset.h:33-60). The ordinal IS the state
+ * index: LpAoSet.states[i] is the configuration for state
+ * i, and LpAoState is the index type for
+ * lp_ao_update_state. ALWAYS = 25 has a null remap id and
+ * is never picked up by motion mapping. */
+typedef enum LpAoState {
+    LP_AO_STATE_STANDING = 0,
+    LP_AO_STATE_WALKING = 1,
+    LP_AO_STATE_RUNNING = 2,
+    LP_AO_STATE_SITTING = 3,
+    LP_AO_STATE_SITTING_ON_GROUND = 4,
+    LP_AO_STATE_CROUCHING = 5,
+    LP_AO_STATE_CROUCH_WALKING = 6,
+    LP_AO_STATE_LANDING = 7,
+    LP_AO_STATE_SOFT_LANDING = 8,
+    LP_AO_STATE_STANDING_UP = 9,
+    LP_AO_STATE_FALLING = 10,
+    LP_AO_STATE_FLYING_DOWN = 11,
+    LP_AO_STATE_FLYING_UP = 12,
+    LP_AO_STATE_FLYING = 13,
+    LP_AO_STATE_FLYING_SLOW = 14,
+    LP_AO_STATE_HOVERING = 15,
+    LP_AO_STATE_JUMPING = 16,
+    LP_AO_STATE_PRE_JUMPING = 17,
+    LP_AO_STATE_TURNING_RIGHT = 18,
+    LP_AO_STATE_TURNING_LEFT = 19,
+    LP_AO_STATE_TYPING = 20,
+    LP_AO_STATE_FLOATING = 21,
+    LP_AO_STATE_SWIMMING_FORWARD = 22,
+    LP_AO_STATE_SWIMMING_UP = 23,
+    LP_AO_STATE_SWIMMING_DOWN = 24,
+    LP_AO_STATE_ALWAYS = 25
+} LpAoState;
+
+/* LpAoAnimation — one animation in an AO set (Firestorm's
+ * AOAnimation): the asset to play, the inventory item it
+ * came from (for "find original in inventory"), and the
+ * sort order the set folder carries. The asset id is the
+ * one the engine plays; a zero asset id means the shell
+ * has not resolved the inventory item to an asset yet,
+ * and the engine skips it. */
+typedef struct LpAoAnimation {
+    char name[64];
+    char asset_id[64];      /* UUID string; "" / zero = unresolved */
+    char inventory_id[64];  /* UUID string; zero = none */
+    int32_t sort_order;     /* -1 = unset */
+} LpAoAnimation;
+
+/* LpAoStep — one step of a state (Firestorm's
+ * AOAnimationStep): one animation, or a group playing
+ * several simultaneously. A step with two or more members
+ * IS a group step (folder `<name>:OR<sortOrder>`); a
+ * step with zero or one member is a single. Members play
+ * simultaneously, in listed order. */
+typedef struct LpAoStep {
+    char name[64];
+    char inventory_id[64];  /* UUID string; zero = none */
+    int32_t sort_order;     /* -1 = unset */
+    LpAoAnimation members[LP_AO_MAX_STEP_MEMBERS];
+    int32_t member_count;   /* 0..LP_AO_MAX_STEP_MEMBERS */
+} LpAoStep;
+
+/* LpAoGroup — the named group-step form: a step whose
+ * members play simultaneously, as the folder layout
+ * carries it (`<name>:OR<sortOrder>`). Same shape as a
+ * multi-member LpAoStep; the shell uses this struct when
+ * it builds or names a group, and LpAoStep when it holds
+ * the step in a state configuration. */
+typedef struct LpAoGroup {
+    char name[64];
+    int32_t sort_order;     /* -1 = unset */
+    LpAoAnimation members[LP_AO_MAX_STEP_MEMBERS];
+    int32_t member_count;   /* 0..LP_AO_MAX_STEP_MEMBERS */
+} LpAoGroup;
+
+/* LpAoTrack — one named parallel track of a state
+ * (Firestorm's AOTrack): its own list, cycle, random and
+ * cycle time. A track's timer fires only when the track
+ * cycles, has a cycle time, and has more than one
+ * animation. */
+typedef struct LpAoTrack {
+    char name[64];
+    char inventory_id[64];  /* UUID string; zero = none */
+    int32_t cycle;          /* 1 = cycle through animations */
+    int32_t random;         /* 1 = uniform pick, repeats allowed */
+    float cycle_time;       /* seconds; 0 = no timer */
+    LpAoAnimation animations[LP_AO_MAX_TRACK_ANIMATIONS];
+    int32_t animation_count; /* 0..LP_AO_MAX_TRACK_ANIMATIONS */
+} LpAoTrack;
+
+/* LpAoStateConfig — the configuration of one state in a
+ * set: its steps, its tracks, and its cycle behaviour.
+ * `state` must equal the index this config sits at in
+ * LpAoSet.states (the shell fills it in when it builds
+ * the set; the core ignores a mismatched value and uses
+ * the index). */
+typedef struct LpAoStateConfig {
+    int32_t state;          /* LpAoState ordinal */
+    int32_t cycle;          /* 1 = cycle through steps */
+    int32_t random;         /* 1 = uniform pick, repeats allowed */
+    float cycle_time;       /* seconds; 0 = no timer */
+    LpAoStep steps[LP_AO_MAX_STEPS];
+    int32_t step_count;     /* 0..LP_AO_MAX_STEPS */
+    LpAoTrack tracks[LP_AO_MAX_TRACKS];
+    int32_t track_count;    /* 0..LP_AO_MAX_TRACKS */
+} LpAoStateConfig;
+
+/* LpAoSet — an AO set (Firestorm's AOSet): a named set of
+ * state configurations plus the set-level options. The
+ * runtime cursors live in the engine, not here — this is
+ * pure, persisted data. `states[i]` is the configuration
+ * for LpAoState i; `states_present` is the bitmask of
+ * configured states (bit i set = state i has a config).
+ * Set-level options come from the folder-name encoding:
+ * sit_override (`:SO`), smart (`:SM`),
+ * mouselook_stand_disable (`:DM`). A copy under a new name
+ * drops the inventory id (Firestorm's set cloning). */
+typedef struct LpAoSet {
+    char name[128];
+    char inventory_id[64];  /* UUID string; zero = no folder yet */
+    int32_t sit_override;   /* 1 = override sits */
+    int32_t smart;          /* 1 = smart sit (back off on seat scripts) */
+    int32_t mouselook_stand_disable; /* 1 = no stand override in mouselook */
+    LpAoStateConfig states[LP_AO_STATE_COUNT];
+    uint32_t states_present; /* bit i = state i configured */
+} LpAoSet;
+
+/* LpAoToggle — one AgentAnimation toggle: start or stop
+ * one animation on our own avatar. The session sends the
+ * engine's toggles as ONE batched AgentAnimation message. */
+typedef struct LpAoToggle {
+    char animation_id[64];  /* UUID string */
+    int32_t start;          /* 1 = start, 0 = stop */
+} LpAoToggle;
+
+/* LpAoSignaled — one signaled animation for the self
+ * avatar: the animation id, its sequence id (for restart
+ * detection in the player), and the source object id from
+ * the AvatarAnimation message's parallel
+ * AnimationSourceList (`has_source` 0 when the message
+ * carried no source for this entry). */
+typedef struct LpAoSignaled {
+    char animation_id[64];  /* UUID string */
+    int32_t sequence_id;
+    char source_id[64];     /* UUID string; "" when has_source == 0 */
+    int32_t has_source;     /* 1 = source_id is meaningful */
+} LpAoSignaled;
+
+/* LpAoPlaylistEntry — one entry of the effective playlist
+ * the player runs for the self avatar: the animation id
+ * and the sequence id it plays under (the sim's sequence
+ * id for signaled animations; a synthetic id the engine
+ * assigns when a replacement (re)starts, so the player
+ * restarts it when its step cycles). */
+typedef struct LpAoPlaylistEntry {
+    char animation_id[64];  /* UUID string */
+    int32_t sequence_id;
+} LpAoPlaylistEntry;
+
+/*
+ * lp_ao_builtin_uuid — the built-in UUID for a name
+ * ("STAND", "WALK_NEW", "SIT_GENERIC", ... — the 37 names
+ * of the AnimationOverrideTest table, case-insensitive).
+ * Pure helper: computed for real by the stub. Fills `out`
+ * (NUL-terminated) with the canonical 8-4-4-4-12 lowercase
+ * form. Returns 0 on success; -1 for a NULL name / out, a
+ * zero out_len, an unknown name, or an out_len too small
+ * (nothing is written then).
+ */
+int lp_ao_builtin_uuid(const char* name, char* out, size_t out_len);
+
+/*
+ * lp_ao_state_by_remap_id — the state a built-in motion
+ * maps to (AoState.byRemapId / getStateByRemapID,
+ * aoset.cpp:155-177): a null/zero id never maps (-1);
+ * SIT_GROUND is normalised to SIT_GROUND_CONSTRAINED
+ * first (so it returns SITTING_ON_GROUND = 4); then the
+ * FIRST state in enum order with that remap id wins
+ * (HOVER -> HOVERING, not FLOATING; FLY -> FLYING, not
+ * SWIMMING_FORWARD). Pure helper: computed for real by
+ * the stub. Returns the LpAoState ordinal, or -1 for a
+ * NULL / empty / zero / unknown id.
+ */
+int lp_ao_state_by_remap_id(const char* uuid);
+
+/*
+ * lp_ao_state_by_name — a state by its display name or any
+ * ZHAO-II alternate name, case-insensitive (AoState.byName):
+ * "Standing", "Stand.1".."Stand.3" -> STANDING;
+ * "Walk.N" -> WALKING; "Sit.G" -> SITTING_ON_GROUND;
+ * "Hover.D"/"Hover.U" -> FLYING_DOWN/FLYING_UP;
+ * "Swim.H"/"Swim.N"/"Swim.U"/"Swim.D" -> FLOATING /
+ * SWIMMING_FORWARD / SWIMMING_UP / SWIMMING_DOWN;
+ * "Always" -> ALWAYS. Pure helper: computed for real by
+ * the stub. Returns the LpAoState ordinal, or -1 for a
+ * NULL / empty / unknown name.
+ */
+int lp_ao_state_by_name(const char* name);
+
+/*
+ * lp_ao_is_transient — whether a built-in motion is
+ * transient (BuiltInAnimations.TRANSIENT): SIT_GROUND,
+ * SIT_GROUND_CONSTRAINED, PRE_JUMP, STANDUP, LAND,
+ * MEDIUM_LAND. Transient motions start all their
+ * replacements AND the built-in locally; on stop the
+ * replacements stop and the built-in passes through.
+ * Pure helper: computed for real by the stub. Returns 1
+ * for a transient id, 0 for a known non-transient id, -1
+ * for a NULL / empty / unknown id.
+ */
+int lp_ao_is_transient(const char* uuid);
+
+/*
+ * lp_ao_is_cleanup_state — whether a state is covered by
+ * the cleanup loop (BuiltInAnimations.CLEANUP_STATES, the
+ * stopCurrentAnimations sweep, aoengine.cpp:989-1040):
+ * the 20 posture states STANDING, WALKING, RUNNING,
+ * SITTING, SITTING_ON_GROUND, CROUCHING, CROUCH_WALKING,
+ * FALLING, FLYING_DOWN, FLYING_UP, FLYING, FLYING_SLOW,
+ * HOVERING, JUMPING, TURNING_RIGHT, TURNING_LEFT,
+ * FLOATING, SWIMMING_FORWARD, SWIMMING_UP, SWIMMING_DOWN.
+ * NOT covered: LANDING, SOFT_LANDING, STANDING_UP,
+ * PRE_JUMPING (transient states) and TYPING + ALWAYS
+ * (TYPE is an overlay; Always is not a posture state).
+ * Pure helper: computed for real by the stub. Returns 1
+ * when the state is in the cleanup set, 0 when it is a
+ * known state outside it, -1 for an out-of-range state.
+ */
+int lp_ao_is_cleanup_state(int32_t state);
+
+/*
+ * lp_ao_format_two_decimals — the `:CT%.2f` formatting
+ * (AoInventoryLayout.formatTwoDecimals, llformat in the
+ * source) without String.format: rounds half away from
+ * zero at the second decimal (2.5 -> "2.50", 0.1 ->
+ * "0.10", 10 -> "10.00"). Pure helper: computed for
+ * real by the stub. Returns 0 on success; -1 for a NULL
+ * out, a zero out_len, or an out_len too small (nothing
+ * is written then). Negative values are formatted with
+ * a leading '-' (the core never emits one — cycle times
+ * are non-negative — but the helper does not hide it).
+ */
+int lp_ao_format_two_decimals(float value, char* out, size_t out_len);
+
+/*
+ * lp_ao_set_folder_name — the folder name a set
+ * serialises to (AoInventoryLayout.setFolderName, without
+ * the default-set `:**` suffix): `<name>[:SO][:SM][:DM]`
+ * in that fixed order. Pure helper: computed for real by
+ * the stub. Returns 0 on success; -1 for a NULL set /
+ * out, a zero out_len, or an out_len too small (nothing
+ * is written then).
+ */
+int lp_ao_set_folder_name(const LpAoSet* set, char* out, size_t out_len);
+
+/*
+ * lp_ao_state_folder_name — the folder name a state
+ * configuration serialises to
+ * (AoInventoryLayout.stateFolderName): `<name>[:CT<time>]
+ * [:CY][:RN]` — the cycle time first (two decimals,
+ * only when > 0), then :CY when cycling, then :RN when
+ * random. Pure helper: computed for real by the stub.
+ * Returns 0 on success; -1 for a NULL config / out, a
+ * zero out_len, an out-of-range state, or an out_len too
+ * small (nothing is written then).
+ */
+int lp_ao_state_folder_name(const LpAoStateConfig* config, char* out, size_t out_len);
+
+/*
+ * lp_ao_track_folder_name — the folder name a track
+ * serialises to (AoInventoryLayout.trackFolderName):
+ * `<name>:TR[:CT<time>][:CY][:RN]` — the :TR marker is
+ * always present, then the same suffixes as a state.
+ * Pure helper: computed for real by the stub. Returns 0
+ * on success; -1 for a NULL track / out, a zero out_len,
+ * or an out_len too small (nothing is written then).
+ */
+int lp_ao_track_folder_name(const LpAoTrack* track, char* out, size_t out_len);
+
+/*
+ * lp_ao_group_folder_name — the folder name a group step
+ * serialises to (AoInventoryLayout.groupFolderName):
+ * `<name>:OR<sortOrder>`. Pure helper: computed for
+ * real by the stub. Returns 0 on success; -1 for a NULL
+ * group / out, a zero out_len, or an out_len too small
+ * (nothing is written then).
+ */
+int lp_ao_group_folder_name(const LpAoGroup* group, char* out, size_t out_len);
+
+/*
+ * lp_ao_enable — enable the animation override
+ * (ViewerSession.setAnimationOverrideEnabled(true),
+ * :2210; AoEngine.enable()): start the Always
+ * animations, stop the overridden built-in on the sim
+ * (unless it is a sit — stopping a sit built-in stands
+ * the avatar up), re-apply the override for the last
+ * signaled motion, and stop the variants for that motion
+ * (stand / walk / run / sit). The transition toggles go
+ * out as one batched AgentAnimation message. Enabling
+ * when already enabled is a no-op (no toggles). Returns
+ * LP_OK on success, LP_NOT_LINKED until the export
+ * lands. NOTE: the built-in stop happens ONLY here —
+ * never on the normal override start path.
+ */
+LpStatus lp_ao_enable(void);
+
+/*
+ * lp_ao_disable — disable the animation override
+ * (ViewerSession.setAnimationOverrideEnabled(false),
+ * :2210; AoEngine.disable()): stop the sit cover-up, the
+ * tracks and the Always animations, stop every leftover
+ * state animation, and restore the Linden animation —
+ * unless the last overridden motion was a sit and foreign
+ * (seat-scripted) animations are playing (then the seat
+ * keeps the pose). Disabling when already disabled is a
+ * no-op. Returns LP_OK on success, LP_NOT_LINKED until
+ * the export lands.
+ */
+LpStatus lp_ao_disable(void);
+
+/*
+ * lp_ao_select_set — select the active AO set
+ * (ViewerSession.selectAoSet, :2215; AoEngine.selectSet):
+ * stop everything the old set was playing, then — if
+ * enabled — start the Always animations and re-apply the
+ * override for the last signaled motion under the new
+ * set. A NULL set deselects (stops everything, selects
+ * nothing). The shell passes the set it loaded from its
+ * per-account file (lp_ao_load_set_text) or built in its
+ * editor. Returns LP_OK on success, LP_NOT_LINKED until
+ * the export lands.
+ */
+LpStatus lp_ao_select_set(const LpAoSet* set);
+
+/*
+ * lp_ao_update_state — replace one state's configuration
+ * in the active set (ViewerSession.updateAoState, :2221;
+ * AoEngine.updateAoState — the "set state mapping" verb):
+ * if that state is currently playing, its step and tracks
+ * are stopped and re-started from the current step index
+ * (clamped to the new step list), like Firestorm's
+ * syncPlayingStep; the Always state restarts wholesale.
+ * `state` is the LpAoState ordinal; `config->state` must
+ * match it. Returns LP_OK on success, LP_NOT_LINKED
+ * until the export lands, LP_INVALID_ARGUMENT for a NULL
+ * config or an out-of-range state.
+ */
+LpStatus lp_ao_update_state(int32_t state, const LpAoStateConfig* config);
+
+/*
+ * lp_ao_cycle_next — cycle the active state's step
+ * forward (ViewerSession.cycleAoStateNext, :2226; the
+ * shell's next-stand; AoEngine.cycle(NEXT)). Manual
+ * cycling adjusts the index directly and works even
+ * with cycling switched off; it wraps at the last step.
+ * Skipped when sitting with sit-override off, or
+ * standing in mouselook with mouselook-stand-disable; a
+ * no-op when the animation did not change; shared
+ * animations are not restarted. Returns LP_OK on
+ * success, LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_ao_cycle_next(void);
+
+/*
+ * lp_ao_cycle_previous — cycle the active state's step
+ * backward (ViewerSession.cycleAoStatePrevious, :2231;
+ * the shell's previous-stand; AoEngine.cycle(PREVIOUS)).
+ * Same gating and no-op rules as lp_ao_cycle_next, in
+ * the other direction; wraps from step 0 to the last
+ * step. Returns LP_OK on success, LP_NOT_LINKED until
+ * the export lands.
+ */
+LpStatus lp_ao_cycle_previous(void);
+
+/*
+ * lp_ao_reassert_always — re-assert the Always
+ * animations in full (ViewerSession.reassertAlwaysAnimations,
+ * :2236; AoEngine.reassertAlways(onlyIfMissing = false)):
+ * every Always animation is re-sent, whether or not the
+ * sim is signaling it. The shell calls this on teleport
+ * / region change (llagent.cpp:5719); the per-signal and
+ * 2 s tick re-asserts (onlyIfMissing = true) are
+ * engine-internal and need no symbol. Returns LP_OK on
+ * success, LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_ao_reassert_always(void);
+
+/*
+ * lp_ao_effective_playlist — the playlist the player runs
+ * for the self avatar, from the signaled list the session
+ * just processed (AoEngine.effectivePlaylist): every
+ * signaled animation passes through, except a built-in
+ * whose state currently has a replacement playing (the
+ * replacement plays instead), and except a replacement
+ * the sim has already echoed (it is included once, with
+ * the sim's sequence id). Replacements the sim has not
+ * echoed yet are appended with synthetic sequence ids.
+ * Transient built-ins always pass through — Firestorm
+ * returns null for them, so the built-in starts locally
+ * alongside the replacements. `signaled` is the session's
+ * AvatarAnimation list for self (may be empty, never
+ * NULL with a non-zero count); `out` holds at most
+ * out_capacity entries in playlist order; *out_count is
+ * the number written. Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands (the stub writes
+ * 0 entries), LP_INVALID_ARGUMENT for a NULL signaled
+ * (with a non-zero count) / out / out_count, a negative
+ * count or capacity, or an out_capacity smaller than the
+ * playlist (*out_count is then the TOTAL size, so the
+ * caller knows how much room it needs — the first
+ * `capacity` entries are still written).
+ */
+LpStatus lp_ao_effective_playlist(const LpAoSignaled* signaled,
+                                  int32_t count,
+                                  LpAoPlaylistEntry* out,
+                                  int32_t out_capacity,
+                                  int32_t* out_count);
+
+/*
+ * lp_ao_set_text — the active set in its persisted form
+ * (AoSet.toLlsdXml / AoSetSerial.toXml, version 1) for
+ * the shell to save to its per-account file whenever the
+ * set changes. The text is OPAQUE to the shell: it is
+ * passed through to the file and back, never hand-edited.
+ * Fills `out` (NUL-terminated) with the LLSD-XML form.
+ * Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands (the stub echoes the EMPTY form — the
+ * LLSD-XML of AoSet(name = "") — header only, never a
+ * live value), LP_INVALID_ARGUMENT for a NULL out or a
+ * zero out_len, and LP_INVALID_ARGUMENT when out_len is
+ * too small (nothing is written then). The empty form
+ * (pinned from Llsd.toXml + Uuid.ZERO's canonical form)
+ * is:
+ *   <?xml version="1.0" encoding="UTF-8"?><llsd><map>
+ *   <key>version</key><integer>1</integer><key>name</key>
+ *   <string></string><key>inventory_id</key><uuid>
+ *   00000000-0000-0000-0000-000000000000</uuid>
+ *   <key>sit_override</key><boolean>0</boolean>
+ *   <key>smart</key><boolean>0</boolean>
+ *   <key>mouselook_stand_disable</key><boolean>0</boolean>
+ *   <key>states</key><map></map></map></llsd>
+ */
+LpStatus lp_ao_set_text(char* out, size_t out_len);
+
+/*
+ * lp_ao_load_set_text — load the set the shell read from
+ * its per-account file (AoSet.fromLlsdXml / AoSetSerial.
+ * fromXml): replaces the active set whole, through the
+ * tolerant parse (unknown keys ignored, missing keys
+ * default, an unparseable root yields an empty-named set
+ * — the core never errors on a corrupt file). The shell
+ * calls this after login, before lp_ao_select_set.
+ * Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for a NULL text.
+ */
+LpStatus lp_ao_load_set_text(const char* text);
+
 
 #ifdef __cplusplus
 }

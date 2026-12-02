@@ -5786,3 +5786,164 @@ Mirrored to Linux parameters this cycle:
   work, /tmp harness binaries removed.
 - Base-seed untouched (U-67 in flight there; Session 2
   flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 52 (Dec 1, 2026)
+
+## 1. What landed
+
+U-52 built-in multi-track Animation Override (design §14),
+CORE LANDED in linkpoint-base remote main `33a45459`
+(Nov 30, 2026; suite 905 → 955, +50: 44
+`AnimationOverrideTest` + 6
+`AnimationOverrideSessionTest`; live legs A+C green
+against the local OpenSim). Verified present on current
+remote base main `f251ca87` (verified fresh via the GitHub
+API + raw reads — NOT from the local base-seed clone,
+which is stale/dirty with U-67 + the U-52 AO overhaul in
+flight): `src/commonMain/kotlin/app/linkpoint/core/scene/
+AnimationOverride.kt` exists (66,013 bytes, blob
+`d2fe9000`), `AoState` / `AoSet` / `AoEngine` /
+`BuiltInAnimations` / `AoSetSerial` / `AoInventoryLayout`
+read field-for-field, plus `ViewerSession.kt` (:424-431
+`animationOverride` field + 100 ms tick loop, :1497
+`applyOwnAnimations` for self, :2198-2244 the session
+verbs, :2872-2880 `applyOwnAnimations`, :2906 tick loop)
+and the `Uuid` canonical form + `Llsd.toXml` writer used
+to pin the empty-set form. Mirrored to Linux parameters
+this cycle:
+
+- `include/linkpoint_base.h` — new "Animation Override
+  (U-52)" subsection after `lp_blacklist_list`: `LpAoState`
+  (26 values, STANDING = 0 ... ALWAYS = 25), `LpAoAnimation`
+  / `LpAoStep` / `LpAoGroup` / `LpAoTrack` /
+  `LpAoStateConfig` / `LpAoSet` / `LpAoToggle` /
+  `LpAoSignaled` / `LpAoPlaylistEntry`, the 37-entry
+  built-in UUID table as `LP_AO_BUILTIN_*` constants
+  (pinned from `llanimationstates.cpp @ cf586871`), the
+  `LP_AO_FOLDER_*` layout constants, ten pure helpers
+  (`lp_ao_builtin_uuid`, `lp_ao_state_by_remap_id`,
+  `lp_ao_state_by_name`, `lp_ao_is_transient`,
+  `lp_ao_is_cleanup_state`, `lp_ao_set_folder_name`,
+  `lp_ao_state_folder_name`, `lp_ao_track_folder_name`,
+  `lp_ao_group_folder_name`, `lp_ao_format_two_decimals`)
+  and the ten counted session verbs (`lp_ao_enable`,
+  `lp_ao_disable`, `lp_ao_select_set`, `lp_ao_update_state`,
+  `lp_ao_cycle_next`, `lp_ao_cycle_previous`,
+  `lp_ao_reassert_always`, `lp_ao_effective_playlist`,
+  `lp_ao_set_text`, `lp_ao_load_set_text`). +10 counted
+  names, PROPOSED-ONLY — the freeze moves 234 → 244
+  standalone / 244 → 254 standing order. The survey
+  corrections are recorded in the header KDoc (26 not 27;
+  Always one-step cycling; enable-only built-in stop;
+  uniform random with repeats; the CLEANUP_STATES lazy-init
+  finding). Deliberately NO ZHAO-II import symbol, NO
+  Firestorm-set-reading symbol, NO editor symbol.
+- `tools/linkpoint_base_stub.cpp` — the ten pure helpers
+  computed for real (37-entry UUID table, remap lookup
+  with SIT_GROUND normalisation + first-match-wins,
+  name lookup over display + alternates, transient +
+  cleanup sets, folder-name encodings incl. `:CT%.2f`);
+  the ten session verbs fail honestly (LP_NOT_LINKED;
+  `lp_ao_set_text` echoes the exact empty-set LLSD-XML
+  form, pinned from `Llsd.toXml` + `Uuid.ZERO`).
+  Two in-cycle fixes, kept on record: `0f` is not a
+  valid C++ literal (compile error) — `0.0f` in both
+  folder-name helpers; `-Wformat-truncation` on the
+  two-decimals buffer — widened 32 → 64 bytes (max
+  output 39 bytes). Zero warnings now.
+- `tools/ao_harness.cpp` — 134 checks, all passing:
+  UUID table 37 + lookup errors 8, remap lookup 14,
+  name lookup 14, transient 9, cleanup 13, folder
+  names 22, session verbs 17. The base engine vectors
+  V1–V10 (off-by-one, random repeats, enable-only stop,
+  Always one-step, sit cover-up + smart-sit, TYPE
+  overlay, transient pass-through, underwater mapping,
+  cleanup laziness, enable/disable no-motion) are stated
+  as real-.so checks in the harness header, NOT faked
+  against the stub.
+- `tools/CMakeLists.txt` — new `ao_harness` target.
+- `docs/U52-ANIMATION-OVERRIDE-PARAMETERS.md` — new:
+  Qt 6 consumption (AO set picker, per-account set file
+  `~/.config/linkpoint/ao/<account>.xml`, keyboard-first
+  enable/disable + cycle controls, effective-playlist
+  display), the pinned rules, editor/floater + ZHAO-II
+  import + Firestorm-set reading as follow-up, vectors
+  V1–V10 + live legs L1–L5.
+- `docs/VERIFICATION.md` — this cycle-52 record.
+
+## 2. What did NOT change
+
+- All 41 prior contracts untouched (login screen +
+  start-location control + animesh + E-1 + U-59 + E-3 +
+  voice-gate + U-60 + eviction + camera + camera-floater
+  + light fade + LOD + E-4 + E-5 + E-7 + U-61/U-62/U-63/
+  U-64/U-65/U-66/U-67/U-68/U-69/U-74/U-79 + HUD + language
+  + layout-theme + material + diagnostics + script-dialogs
+  + teleport + retry-teleport + director + spot shadows +
+  spot projector + streaming + motion interpolation +
+  scope + accessibility + account creation + U-51);
+  `src/SessionController.cpp` untouched; base-seed
+  untouched (U-67 + U-52 AO overhaul in flight there;
+  Session 2 flag blocks base-seed ops). No WORK-QUEUE
+  claim — U-52 is already in base remote main.
+
+## 3. Verification performed
+
+- `ao_harness` compiles clean (g++ -std=c++17 -Wall
+  -Wextra, zero warnings) + runs, all 134 stub checks
+  pass (UUID table 37, lookup errors 8, remap 14, name
+  14, transient 9, cleanup 13, folder names 22, session
+  verbs 17 — every session verb fails honestly vs the
+  stub; the pure helpers compute the pinned values for
+  real). The F46.2 check rides along: the harness links
+  against the single stub object, so every declared symbol
+  is defined and every called symbol is declared.
+- ALL 42 harnesses re-run after the stub change —
+  compiled clean, zero warnings, ran rc 0, zero [FAIL]
+  markers, TOTAL 3394 [ok] = 3260 baseline + 134 new
+  (counts match cycle 51 exactly for every prior harness;
+  layout_theme 493 [ok] lines, 6757 in its own summary
+  line — known count-basis discrepancy, 0 failures either
+  way, not chased; macro's 7 / teleport's 4 / teleport_ui's
+  9 "FAILED" strings are the expected enum/phase names on
+  [ok] lines); login + animesh ran rc 0 base_not_linked
+  (different output format). The F46.2 check rides
+  along: every harness linked against the single stub
+  object, so every declared symbol is defined and
+  every called symbol is declared.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 =
+  grid listening; grid was UP at cycle start, no restore
+  needed); nothing downloaded, /tmp harness binaries
+  removed.
+
+## 4. Live legs (not claimed)
+
+- Live AO legs L1–L5 (V1–V10: off-by-one, random repeats,
+  enable-only stop, Always cycling, sit cover-up + smart
+  sit, TYPE overlay, transient pass-through, underwater
+  mapping, cleanup laziness, set file round-trip in the
+  real `~/.config/linkpoint/` layout, picker + keyboard)
+  wait on the `.so` + a live session + the Filament 3D
+  view. The sim AvatarAnimation echo is unproven live in
+  this sandbox; AO richness proof is Joe on a real grid +
+  a second viewer.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet; this section
+  adds +10 counted names — the freeze moves 234 → 244
+  standalone / 244 → 254 standing order, PROPOSED-ONLY
+  until the C-ABI claim freezes them).
+- Live AO legs L1–L5 wait on the `.so` + a live session.
+- The editor / floater / set picker, ZHAO-II notecard
+  import, and reading Firestorm sets in place from
+  inventory are shell-side follow-up — specified in
+  docs/U52-ANIMATION-OVERRIDE-PARAMETERS.md §4, not built.
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- Base-seed untouched (U-67 + U-52 AO overhaul in flight
+  there; Session 2 flag blocks base-seed ops).

@@ -7761,4 +7761,410 @@ LpStatus lp_blacklist_list(char (*asset_ids)[64], int32_t capacity,
     return LP_NOT_LINKED;
 }
 
+/* ---- Animation Override (U-52) — stub ---------------------------- */
+/* PURE helpers (the built-in UUID table, the state lookups, the
+ * folder-name encodings): computed for real. The ten session
+ * verbs fail honestly (LP_NOT_LINKED; lp_ao_set_text echoes
+ * the defined empty form, never a live value). */
+
+namespace {
+
+/* Case-insensitive ASCII compare (the core's equals(..., ignoreCase
+ * = true) on the ZHAO-II names; UUIDs are canonical lowercase
+ * but compared case-insensitively here so a mixed-case caller
+ * still resolves). */
+bool ao_name_equal(const char* a, const char* b) {
+    size_t i;
+    if (a == nullptr || b == nullptr) return false;
+    for (i = 0;; i++) {
+        unsigned char ca = static_cast<unsigned char>(a[i]);
+        unsigned char cb = static_cast<unsigned char>(b[i]);
+        if (std::tolower(ca) != std::tolower(cb)) return false;
+        if (ca == '\0') return true;
+    }
+}
+
+bool ao_is_zero_uuid(const char* uuid) {
+    static const char* kZero = "00000000-0000-0000-0000-000000000000";
+    return uuid != nullptr && ao_name_equal(uuid, kZero);
+}
+
+struct AoBuiltinEntry {
+    const char* name;
+    const char* uuid;
+};
+
+/* The 37-entry table, value-for-value against the official
+ * viewer's llanimationstates.cpp @ cf586871 (the core's
+ * AnimationOverrideTest builtInUuidTableMatchesOfficialViewer
+ * asserts all 37). */
+const AoBuiltinEntry kAoBuiltins[] = {
+    { "STAND", LP_AO_BUILTIN_STAND },
+    { "STAND_1", LP_AO_BUILTIN_STAND_1 },
+    { "STAND_2", LP_AO_BUILTIN_STAND_2 },
+    { "STAND_3", LP_AO_BUILTIN_STAND_3 },
+    { "STAND_4", LP_AO_BUILTIN_STAND_4 },
+    { "WALK", LP_AO_BUILTIN_WALK },
+    { "WALK_NEW", LP_AO_BUILTIN_WALK_NEW },
+    { "FEMALE_WALK", LP_AO_BUILTIN_FEMALE_WALK },
+    { "FEMALE_WALK_NEW", LP_AO_BUILTIN_FEMALE_WALK_NEW },
+    { "RUN", LP_AO_BUILTIN_RUN },
+    { "RUN_NEW", LP_AO_BUILTIN_RUN_NEW },
+    { "FEMALE_RUN_NEW", LP_AO_BUILTIN_FEMALE_RUN_NEW },
+    { "SIT", LP_AO_BUILTIN_SIT },
+    { "SIT_FEMALE", LP_AO_BUILTIN_SIT_FEMALE },
+    { "SIT_GENERIC", LP_AO_BUILTIN_SIT_GENERIC },
+    { "SIT_GROUND", LP_AO_BUILTIN_SIT_GROUND },
+    { "SIT_GROUND_CONSTRAINED", LP_AO_BUILTIN_SIT_GROUND_CONSTRAINED },
+    { "SIT_TO_STAND", LP_AO_BUILTIN_SIT_TO_STAND },
+    { "CROUCH", LP_AO_BUILTIN_CROUCH },
+    { "CROUCHWALK", LP_AO_BUILTIN_CROUCHWALK },
+    { "LAND", LP_AO_BUILTIN_LAND },
+    { "MEDIUM_LAND", LP_AO_BUILTIN_MEDIUM_LAND },
+    { "STANDUP", LP_AO_BUILTIN_STANDUP },
+    { "FALLDOWN", LP_AO_BUILTIN_FALLDOWN },
+    { "FLY", LP_AO_BUILTIN_FLY },
+    { "FLYSLOW", LP_AO_BUILTIN_FLYSLOW },
+    { "HOVER", LP_AO_BUILTIN_HOVER },
+    { "HOVER_DOWN", LP_AO_BUILTIN_HOVER_DOWN },
+    { "HOVER_UP", LP_AO_BUILTIN_HOVER_UP },
+    { "JUMP", LP_AO_BUILTIN_JUMP },
+    { "PRE_JUMP", LP_AO_BUILTIN_PRE_JUMP },
+    { "TURNLEFT", LP_AO_BUILTIN_TURNLEFT },
+    { "TURNRIGHT", LP_AO_BUILTIN_TURNRIGHT },
+    { "TYPE", LP_AO_BUILTIN_TYPE },
+    { "AWAY", LP_AO_BUILTIN_AWAY },
+    { "DO_NOT_DISTURB", LP_AO_BUILTIN_DO_NOT_DISTURB },
+    { "SNAPSHOT", LP_AO_BUILTIN_SNAPSHOT },
+};
+
+/* The remap id of each state, in LpAoState order (AoState.remapId).
+ * Shared ids appear twice (HOVER for HOVERING + FLOATING, FLY for
+ * FLYING + SWIMMING_FORWARD, HOVER_UP / HOVER_DOWN for the flying
+ * and swimming states); the lookup scans in order and returns the
+ * FIRST match, exactly like Firestorm's getStateByRemapID. ALWAYS
+ * has a null remap id and never maps. */
+const char* kAoStateRemapIds[LP_AO_STATE_COUNT] = {
+    LP_AO_BUILTIN_STAND,                    /* STANDING */
+    LP_AO_BUILTIN_WALK,                     /* WALKING */
+    LP_AO_BUILTIN_RUN,                      /* RUNNING */
+    LP_AO_BUILTIN_SIT,                      /* SITTING */
+    LP_AO_BUILTIN_SIT_GROUND_CONSTRAINED,   /* SITTING_ON_GROUND */
+    LP_AO_BUILTIN_CROUCH,                   /* CROUCHING */
+    LP_AO_BUILTIN_CROUCHWALK,               /* CROUCH_WALKING */
+    LP_AO_BUILTIN_LAND,                     /* LANDING */
+    LP_AO_BUILTIN_MEDIUM_LAND,              /* SOFT_LANDING */
+    LP_AO_BUILTIN_STANDUP,                  /* STANDING_UP */
+    LP_AO_BUILTIN_FALLDOWN,                 /* FALLING */
+    LP_AO_BUILTIN_HOVER_DOWN,               /* FLYING_DOWN */
+    LP_AO_BUILTIN_HOVER_UP,                 /* FLYING_UP */
+    LP_AO_BUILTIN_FLY,                      /* FLYING */
+    LP_AO_BUILTIN_FLYSLOW,                  /* FLYING_SLOW */
+    LP_AO_BUILTIN_HOVER,                    /* HOVERING */
+    LP_AO_BUILTIN_JUMP,                     /* JUMPING */
+    LP_AO_BUILTIN_PRE_JUMP,                 /* PRE_JUMPING */
+    LP_AO_BUILTIN_TURNRIGHT,                /* TURNING_RIGHT */
+    LP_AO_BUILTIN_TURNLEFT,                 /* TURNING_LEFT */
+    LP_AO_BUILTIN_TYPE,                     /* TYPING */
+    LP_AO_BUILTIN_HOVER,                    /* FLOATING */
+    LP_AO_BUILTIN_FLY,                      /* SWIMMING_FORWARD */
+    LP_AO_BUILTIN_HOVER_UP,                 /* SWIMMING_UP */
+    LP_AO_BUILTIN_HOVER_DOWN,               /* SWIMMING_DOWN */
+    nullptr,                                /* ALWAYS: null remap id */
+};
+
+/* The display name + ZHAO-II alternates of each state, in LpAoState
+ * order (AoState displayName / alternates, display name first). */
+const char* kAoStateNames[LP_AO_STATE_COUNT][4] = {
+    { "Standing", "Stand.1", "Stand.2", "Stand.3" },
+    { "Walking", "Walk.N", nullptr, nullptr },
+    { "Running", nullptr, nullptr, nullptr },
+    { "Sitting", "Sit.N", nullptr, nullptr },
+    { "Sitting On Ground", "Sit.G", nullptr, nullptr },
+    { "Crouching", "Crouch", nullptr, nullptr },
+    { "Crouch Walking", "Walk.C", nullptr, nullptr },
+    { "Landing", "Land.N", nullptr, nullptr },
+    { "Soft Landing", nullptr, nullptr, nullptr },
+    { "Standing Up", "Stand.U", nullptr, nullptr },
+    { "Falling", nullptr, nullptr, nullptr },
+    { "Flying Down", "Hover.D", nullptr, nullptr },
+    { "Flying Up", "Hover.U", nullptr, nullptr },
+    { "Flying", "Fly.N", nullptr, nullptr },
+    { "Flying Slow", nullptr, nullptr, nullptr },
+    { "Hovering", "Hover.N", nullptr, nullptr },
+    { "Jumping", "Jump.N", nullptr, nullptr },
+    { "Pre Jumping", "Jump.P", nullptr, nullptr },
+    { "Turning Right", "Turn.R", nullptr, nullptr },
+    { "Turning Left", "Turn.L", nullptr, nullptr },
+    { "Typing", nullptr, nullptr, nullptr },
+    { "Floating", "Swim.H", nullptr, nullptr },
+    { "Swimming Forward", "Swim.N", nullptr, nullptr },
+    { "Swimming Up", "Swim.U", nullptr, nullptr },
+    { "Swimming Down", "Swim.D", nullptr, nullptr },
+    { "Always", nullptr, nullptr, nullptr },
+};
+
+/* BuiltInAnimations.TRANSIENT: SIT_GROUND, SIT_GROUND_CONSTRAINED,
+ * PRE_JUMP, STANDUP, LAND, MEDIUM_LAND. */
+bool ao_uuid_is_transient(const char* uuid) {
+    static const char* kTransient[] = {
+        LP_AO_BUILTIN_SIT_GROUND,
+        LP_AO_BUILTIN_SIT_GROUND_CONSTRAINED,
+        LP_AO_BUILTIN_PRE_JUMP,
+        LP_AO_BUILTIN_STANDUP,
+        LP_AO_BUILTIN_LAND,
+        LP_AO_BUILTIN_MEDIUM_LAND,
+    };
+    size_t i;
+    for (i = 0; i < sizeof(kTransient) / sizeof(kTransient[0]); i++) {
+        if (ao_name_equal(uuid, kTransient[i])) return true;
+    }
+    return false;
+}
+
+bool ao_uuid_is_known_builtin(const char* uuid) {
+    size_t i;
+    for (i = 0; i < sizeof(kAoBuiltins) / sizeof(kAoBuiltins[0]); i++) {
+        if (ao_name_equal(uuid, kAoBuiltins[i].uuid)) return true;
+    }
+    return false;
+}
+
+/* Copy `text` into `out` (NUL-terminated); -1 when out_len is too
+ * small (nothing is written then). */
+int ao_copy_text(const std::string& text, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return -1;
+    if (text.size() + 1 > out_len) return -1;
+    std::memcpy(out, text.c_str(), text.size() + 1);
+    return 0;
+}
+
+} // namespace
+
+int lp_ao_builtin_uuid(const char* name, char* out, size_t out_len) {
+    size_t i;
+    if (name == nullptr || name[0] == '\0' || out == nullptr ||
+        out_len == 0)
+        return -1;
+    for (i = 0; i < sizeof(kAoBuiltins) / sizeof(kAoBuiltins[0]); i++) {
+        if (ao_name_equal(name, kAoBuiltins[i].name))
+            return ao_copy_text(kAoBuiltins[i].uuid, out, out_len);
+    }
+    return -1; /* unknown name: nothing written */
+}
+
+int lp_ao_state_by_remap_id(const char* uuid) {
+    int i;
+    const char* remap;
+    if (uuid == nullptr || uuid[0] == '\0') return -1;
+    if (ao_is_zero_uuid(uuid)) return -1; /* a null id never maps */
+    /* SIT_GROUND normalises to SIT_GROUND_CONSTRAINED first. */
+    remap = ao_name_equal(uuid, LP_AO_BUILTIN_SIT_GROUND)
+                ? LP_AO_BUILTIN_SIT_GROUND_CONSTRAINED
+                : uuid;
+    for (i = 0; i < LP_AO_STATE_COUNT; i++) {
+        if (kAoStateRemapIds[i] != nullptr &&
+            ao_name_equal(remap, kAoStateRemapIds[i]))
+            return i; /* first match in enum order wins */
+    }
+    return -1;
+}
+
+int lp_ao_state_by_name(const char* name) {
+    int i;
+    int j;
+    if (name == nullptr || name[0] == '\0') return -1;
+    for (i = 0; i < LP_AO_STATE_COUNT; i++) {
+        for (j = 0; j < 4; j++) {
+            if (kAoStateNames[i][j] != nullptr &&
+                ao_name_equal(name, kAoStateNames[i][j]))
+                return i;
+        }
+    }
+    return -1;
+}
+
+int lp_ao_is_transient(const char* uuid) {
+    if (uuid == nullptr || uuid[0] == '\0') return -1;
+    if (!ao_uuid_is_known_builtin(uuid)) return -1;
+    return ao_uuid_is_transient(uuid) ? 1 : 0;
+}
+
+int lp_ao_is_cleanup_state(int32_t state) {
+    /* BuiltInAnimations.CLEANUP_STATES (lazy): the 20 posture
+     * states. NOT covered: LANDING, SOFT_LANDING, STANDING_UP,
+     * PRE_JUMPING (transient), TYPING (overlay) and ALWAYS. */
+    static const int32_t kCleanup[] = {
+        LP_AO_STATE_STANDING, LP_AO_STATE_WALKING, LP_AO_STATE_RUNNING,
+        LP_AO_STATE_SITTING, LP_AO_STATE_SITTING_ON_GROUND,
+        LP_AO_STATE_CROUCHING, LP_AO_STATE_CROUCH_WALKING,
+        LP_AO_STATE_FALLING, LP_AO_STATE_FLYING_DOWN,
+        LP_AO_STATE_FLYING_UP, LP_AO_STATE_FLYING,
+        LP_AO_STATE_FLYING_SLOW, LP_AO_STATE_HOVERING,
+        LP_AO_STATE_JUMPING, LP_AO_STATE_TURNING_RIGHT,
+        LP_AO_STATE_TURNING_LEFT, LP_AO_STATE_FLOATING,
+        LP_AO_STATE_SWIMMING_FORWARD, LP_AO_STATE_SWIMMING_UP,
+        LP_AO_STATE_SWIMMING_DOWN,
+    };
+    size_t i;
+    if (state < 0 || state >= LP_AO_STATE_COUNT) return -1;
+    for (i = 0; i < sizeof(kCleanup) / sizeof(kCleanup[0]); i++) {
+        if (kCleanup[i] == state) return 1;
+    }
+    return 0;
+}
+
+int lp_ao_format_two_decimals(float value, char* out, size_t out_len) {
+    /* AoInventoryLayout.formatTwoDecimals: (value * 100).roundToInt,
+     * then whole.frac with a zero-padded fraction. Negative values
+     * keep their sign (the core never emits one). */
+    long scaled = std::lround(static_cast<double>(value) * 100.0);
+    long whole;
+    long frac;
+    std::string text;
+    char buf[64]; /* max output is 39 bytes (long range); no truncation */
+    if (out == nullptr || out_len == 0) return -1;
+    whole = scaled / 100;
+    frac = scaled % 100;
+    if (frac < 0) frac = -frac;
+    std::snprintf(buf, sizeof(buf), "%ld.%02ld", whole, frac);
+    text = buf;
+    return ao_copy_text(text, out, out_len);
+}
+
+int lp_ao_set_folder_name(const LpAoSet* set, char* out, size_t out_len) {
+    std::string text;
+    if (set == nullptr || out == nullptr || out_len == 0) return -1;
+    text = set->name;
+    if (set->sit_override) text += LP_AO_SET_SIT_OVERRIDE_SUFFIX;
+    if (set->smart) text += LP_AO_SET_SMART_SUFFIX;
+    if (set->mouselook_stand_disable)
+        text += LP_AO_SET_MOUSELOOK_STAND_DISABLE_SUFFIX;
+    return ao_copy_text(text, out, out_len);
+}
+
+int lp_ao_state_folder_name(const LpAoStateConfig* config, char* out,
+                            size_t out_len) {
+    std::string text;
+    char time_buf[32];
+    if (config == nullptr || out == nullptr || out_len == 0) return -1;
+    if (config->state < 0 || config->state >= LP_AO_STATE_COUNT)
+        return -1;
+    text = kAoStateNames[config->state][0];
+    if (config->cycle_time > 0.0f) {
+        if (lp_ao_format_two_decimals(config->cycle_time, time_buf,
+                                      sizeof(time_buf)) != 0)
+            return -1;
+        text += ":CT";
+        text += time_buf;
+    }
+    if (config->cycle) text += ":CY";
+    if (config->random) text += ":RN";
+    return ao_copy_text(text, out, out_len);
+}
+
+int lp_ao_track_folder_name(const LpAoTrack* track, char* out,
+                            size_t out_len) {
+    std::string text;
+    char time_buf[32];
+    if (track == nullptr || out == nullptr || out_len == 0) return -1;
+    text = track->name;
+    text += LP_AO_TRACK_SUFFIX;
+    if (track->cycle_time > 0.0f) {
+        if (lp_ao_format_two_decimals(track->cycle_time, time_buf,
+                                      sizeof(time_buf)) != 0)
+            return -1;
+        text += ":CT";
+        text += time_buf;
+    }
+    if (track->cycle) text += ":CY";
+    if (track->random) text += ":RN";
+    return ao_copy_text(text, out, out_len);
+}
+
+int lp_ao_group_folder_name(const LpAoGroup* group, char* out,
+                            size_t out_len) {
+    std::string text;
+    char num_buf[32];
+    if (group == nullptr || out == nullptr || out_len == 0) return -1;
+    text = group->name;
+    text += LP_AO_GROUP_SUFFIX;
+    std::snprintf(num_buf, sizeof(num_buf), "%d", group->sort_order);
+    text += num_buf;
+    return ao_copy_text(text, out, out_len);
+}
+
+LpStatus lp_ao_enable(void) {
+    return LP_NOT_LINKED; /* no session: nothing is enabled */
+}
+
+LpStatus lp_ao_disable(void) {
+    return LP_NOT_LINKED; /* no session: nothing is disabled */
+}
+
+LpStatus lp_ao_select_set(const LpAoSet* set) {
+    (void)set; /* NULL deselects; either way there is no session */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_ao_update_state(int32_t state, const LpAoStateConfig* config) {
+    if (config == nullptr) return LP_INVALID_ARGUMENT;
+    if (state < 0 || state >= LP_AO_STATE_COUNT)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no state is updated */
+}
+
+LpStatus lp_ao_cycle_next(void) {
+    return LP_NOT_LINKED; /* no session: no step is cycled */
+}
+
+LpStatus lp_ao_cycle_previous(void) {
+    return LP_NOT_LINKED; /* no session: no step is cycled */
+}
+
+LpStatus lp_ao_reassert_always(void) {
+    return LP_NOT_LINKED; /* no session: nothing to re-assert */
+}
+
+LpStatus lp_ao_effective_playlist(const LpAoSignaled* signaled,
+                                  int32_t count,
+                                  LpAoPlaylistEntry* out,
+                                  int32_t out_capacity,
+                                  int32_t* out_count) {
+    if (out == nullptr || out_count == nullptr || count < 0 ||
+        out_capacity < 0)
+        return LP_INVALID_ARGUMENT;
+    if (signaled == nullptr && count != 0) return LP_INVALID_ARGUMENT;
+    /* No session: the playlist is empty. */
+    *out_count = 0;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_ao_set_text(char* out, size_t out_len) {
+    /* The LLSD-XML of AoSet(name = "") — AoSetSerial.toXml over
+     * Llsd.toXml (no whitespace; <boolean>0</boolean> for false;
+     * Uuid.ZERO in canonical form; empty states map). */
+    static const char* kEmptySetText =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><llsd><map>"
+        "<key>version</key><integer>1</integer>"
+        "<key>name</key><string></string>"
+        "<key>inventory_id</key>"
+        "<uuid>00000000-0000-0000-0000-000000000000</uuid>"
+        "<key>sit_override</key><boolean>0</boolean>"
+        "<key>smart</key><boolean>0</boolean>"
+        "<key>mouselook_stand_disable</key><boolean>0</boolean>"
+        "<key>states</key><map></map></map></llsd>";
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    /* Echo the EMPTY form — header only, never a live value. */
+    if (std::strlen(kEmptySetText) + 1 > out_len)
+        return LP_INVALID_ARGUMENT;
+    std::strcpy(out, kEmptySetText);
+    return LP_NOT_LINKED; /* no session: no live set */
+}
+
+LpStatus lp_ao_load_set_text(const char* text) {
+    if (text == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is loaded */
+}
+
 } // extern "C"

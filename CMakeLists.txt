@@ -826,3 +826,32 @@ add_executable(u51_area_search_harness
     tools/u51_area_search_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(u51_area_search_harness PRIVATE include)
+
+# Animation Override (U-52, design §14; mirror cycle 52):
+# the 26-state AoSet model (steps + tracks + groups, the
+# LLSD-XML serial form as opaque text), the AoEngine state
+# machine (enable/disable, signal diff, effective playlist,
+# tracks, Always reassert, cycle, sit cover-up + smart-sit
+# back-off, TYPE overlay, transient pass-through), the
+# built-in UUID table pinned from the official viewer
+# llanimationstates.cpp @ cf586871, and the ten counted
+# session verbs lp_ao_enable / lp_ao_disable /
+# lp_ao_select_set / lp_ao_update_state / lp_ao_cycle_next /
+# lp_ao_cycle_previous / lp_ao_reassert_always /
+# lp_ao_effective_playlist / lp_ao_set_text /
+# lp_ao_load_set_text (+10, PROPOSED-ONLY — the C-ABI
+# claim freezes the count). Pure helpers are computed for
+# real by the stub (the 37-entry UUID table, the remap/name
+# lookups, the transient + cleanup sets, the folder-name
+# encodings); the session verbs fail honestly (LP_NOT_LINKED;
+# lp_ao_set_text echoes the defined empty form). Same
+# standing as the other harnesses: a LINK CHECK ONLY. No
+# live leg is claimed (no .so, no Qt 6). The Qt 6
+# consumption (AO set picker, per-account set file, keyboard-
+# first enable/disable + cycle controls, effective-playlist
+# display) is specified in
+# docs/U52-ANIMATION-OVERRIDE-PARAMETERS.md, not probed here.
+add_executable(ao_harness
+    tools/ao_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(ao_harness PRIVATE include)
