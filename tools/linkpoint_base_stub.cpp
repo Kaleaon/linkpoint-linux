@@ -6664,4 +6664,363 @@ LpStatus lp_sun_shadow_get_detail(int* out_detail) {
     return LP_NOT_LINKED;
 }
 
+/* ---- Accessibility pack (U-74) — stub. ----------------------------- */
+/* Pure helpers are computed for real (no session, no network).
+ * The two counted session verbs fail honestly: the getter echoes
+ * the DEFAULT serialisation (never a live value) and returns
+ * LP_NOT_LINKED; the setter never stores the caller's text and
+ * returns LP_NOT_LINKED. Argument errors take precedence over
+ * not-linked, the sun-shadow pattern. */
+
+int lp_accessibility_default_settings(LpAccessibilitySettings* out) {
+    if (out == nullptr) return 1;
+    out->colourblind = LP_ACCESSIBILITY_COLOURBLIND_OFF;
+    out->high_contrast = 0;
+    out->text_scale = LP_ACCESSIBILITY_TEXT_SCALE_SYSTEM;
+    out->reduce_motion = 0;
+    out->captions_mode = LP_ACCESSIBILITY_CAPTIONS_UNAVAILABLE;
+    return 0;
+}
+
+int lp_accessibility_settings_valid(const LpAccessibilitySettings* settings) {
+    if (settings == nullptr) return 0;
+    if (settings->colourblind < LP_ACCESSIBILITY_COLOURBLIND_OFF ||
+        settings->colourblind > LP_ACCESSIBILITY_COLOURBLIND_TRITAN)
+        return 0;
+    if (settings->text_scale < LP_ACCESSIBILITY_TEXT_SCALE_SYSTEM ||
+        settings->text_scale > LP_ACCESSIBILITY_TEXT_SCALE_EXTRA_LARGE)
+        return 0;
+    if (settings->captions_mode != LP_ACCESSIBILITY_CAPTIONS_UNAVAILABLE)
+        return 0;
+    if (settings->high_contrast != 0 && settings->high_contrast != 1)
+        return 0;
+    if (settings->reduce_motion != 0 && settings->reduce_motion != 1)
+        return 0;
+    return 1;
+}
+
+float lp_accessibility_text_scale_factor(int32_t text_scale) {
+    if (text_scale == LP_ACCESSIBILITY_TEXT_SCALE_LARGE)
+        return LP_ACCESSIBILITY_TEXT_SCALE_LARGE_FACTOR;
+    if (text_scale == LP_ACCESSIBILITY_TEXT_SCALE_EXTRA_LARGE)
+        return LP_ACCESSIBILITY_TEXT_SCALE_EXTRA_LARGE_FACTOR;
+    /* system and anything out of range fail safe to 1.0x. */
+    return 1.0f;
+}
+
+float lp_accessibility_scaled_pt(float base_pt, int32_t text_scale) {
+    if (base_pt < 0.0f) return -1.0f;
+    return base_pt * lp_accessibility_text_scale_factor(text_scale);
+}
+
+/* One Okabe-Ito mapping for all three presets in v1 (D-A11Y-L3):
+ * the preset selects the mapping, it does not pick between three
+ * mappings that do not exist yet. */
+int lp_accessibility_cue_colour(int32_t colourblind, int32_t cue,
+                                char out_hex[8]) {
+    const char* hex = nullptr;
+    if (out_hex == nullptr) return 0;
+    if (colourblind == LP_ACCESSIBILITY_COLOURBLIND_OFF) return 0;
+    if (colourblind < LP_ACCESSIBILITY_COLOURBLIND_OFF ||
+        colourblind > LP_ACCESSIBILITY_COLOURBLIND_TRITAN)
+        return 0;
+    switch (cue) {
+        case LP_ACCESSIBILITY_CUE_CHAT_OTHER:
+            hex = LP_ACCESSIBILITY_OKABE_BLUE; break;
+        case LP_ACCESSIBILITY_CUE_CHAT_SELF:
+            hex = LP_ACCESSIBILITY_OKABE_BLUISH_GREEN; break;
+        case LP_ACCESSIBILITY_CUE_CHAT_OBJECT:
+            hex = LP_ACCESSIBILITY_OKABE_ORANGE; break;
+        case LP_ACCESSIBILITY_CUE_RADAR_FRIEND:
+            hex = LP_ACCESSIBILITY_OKABE_BLUISH_GREEN; break;
+        case LP_ACCESSIBILITY_CUE_RADAR_STRANGER:
+            hex = LP_ACCESSIBILITY_OKABE_VERMILLION; break;
+        case LP_ACCESSIBILITY_CUE_SPEAKING:
+            hex = LP_ACCESSIBILITY_OKABE_ORANGE; break;
+        case LP_ACCESSIBILITY_CUE_VOICE_METER:
+            hex = LP_ACCESSIBILITY_OKABE_SKY_BLUE; break;
+        case LP_ACCESSIBILITY_CUE_NAME_TAG:
+            hex = LP_ACCESSIBILITY_OKABE_BLUE; break;
+        case LP_ACCESSIBILITY_CUE_CAMERA_PRESET:
+            hex = LP_ACCESSIBILITY_OKABE_BLUISH_GREEN; break;
+        /* CHAT_SYSTEM: the cue is italic type, never colour.
+         * MINIMAP: no host until U-79 lands. Both return 0. */
+        default:
+            return 0;
+    }
+    std::strncpy(out_hex, hex, 7);
+    out_hex[7] = '\0';
+    return 1;
+}
+
+static int a11y_parse_bool(const char* value, int* out) {
+    if (std::strcmp(value, "true") == 0) {
+        *out = 1;
+        return 1;
+    }
+    if (std::strcmp(value, "false") == 0) {
+        *out = 0;
+        return 1;
+    }
+    return 0; /* unparseable: caller fails safe to the default */
+}
+
+static int a11y_parse_colourblind(const char* value, int32_t* out) {
+    if (std::strcmp(value, "off") == 0) {
+        *out = LP_ACCESSIBILITY_COLOURBLIND_OFF;
+        return 1;
+    }
+    if (std::strcmp(value, "protan") == 0) {
+        *out = LP_ACCESSIBILITY_COLOURBLIND_PROTAN;
+        return 1;
+    }
+    if (std::strcmp(value, "deutan") == 0) {
+        *out = LP_ACCESSIBILITY_COLOURBLIND_DEUTAN;
+        return 1;
+    }
+    if (std::strcmp(value, "tritan") == 0) {
+        *out = LP_ACCESSIBILITY_COLOURBLIND_TRITAN;
+        return 1;
+    }
+    return 0;
+}
+
+static int a11y_parse_text_scale(const char* value, int32_t* out) {
+    if (std::strcmp(value, "system") == 0) {
+        *out = LP_ACCESSIBILITY_TEXT_SCALE_SYSTEM;
+        return 1;
+    }
+    if (std::strcmp(value, "large") == 0) {
+        *out = LP_ACCESSIBILITY_TEXT_SCALE_LARGE;
+        return 1;
+    }
+    if (std::strcmp(value, "extra_large") == 0) {
+        *out = LP_ACCESSIBILITY_TEXT_SCALE_EXTRA_LARGE;
+        return 1;
+    }
+    return 0;
+}
+
+int lp_accessibility_parse(const char* text,
+                           LpAccessibilitySettings* out) {
+    const char* p;
+    if (text == nullptr || out == nullptr) return 0;
+    /* Start from the defaults: a missing key IS its default, and
+     * a bad value fails safe to it. The parse itself never fails
+     * — even garbage yields the defaults. */
+    lp_accessibility_default_settings(out);
+    p = text;
+    while (*p != '\0') {
+        const char* line_end = std::strchr(p, '\n');
+        size_t line_len = line_end != nullptr
+            ? (size_t)(line_end - p) : std::strlen(p);
+        /* Skip blank lines and `#` comments; a line with no '='
+         * is an unknown key and is ignored. */
+        if (line_len > 0 && p[0] != '#') {
+            const char* eq = nullptr;
+            size_t i;
+            for (i = 0; i < line_len; i++) {
+                if (p[i] == '=') { eq = p + i; break; }
+            }
+            if (eq != nullptr) {
+                size_t key_len = (size_t)(eq - p);
+                const char* value = eq + 1;
+                size_t value_len = line_len - key_len - 1;
+                /* Values are short; copy into a scratch buffer
+                 * (a value over the scratch is unparseable by
+                 * construction and fails safe). */
+                char value_buf[64];
+                if (value_len < sizeof(value_buf)) {
+                    std::memcpy(value_buf, value, value_len);
+                    value_buf[value_len] = '\0';
+                    if (key_len == 11 &&
+                        std::strncmp(p, "colourblind", 11) == 0) {
+                        int32_t v = 0;
+                        if (a11y_parse_colourblind(value_buf, &v))
+                            out->colourblind = v;
+                    } else if (key_len == 13 &&
+                               std::strncmp(p, "high_contrast", 13) == 0) {
+                        int v = 0;
+                        if (a11y_parse_bool(value_buf, &v))
+                            out->high_contrast = v;
+                    } else if (key_len == 10 &&
+                               std::strncmp(p, "text_scale", 10) == 0) {
+                        int32_t v = 0;
+                        if (a11y_parse_text_scale(value_buf, &v))
+                            out->text_scale = v;
+                    } else if (key_len == 13 &&
+                               std::strncmp(p, "reduce_motion", 13) == 0) {
+                        int v = 0;
+                        if (a11y_parse_bool(value_buf, &v))
+                            out->reduce_motion = v;
+                    } else if (key_len == 13 &&
+                               std::strncmp(p, "captions_mode", 13) == 0) {
+                        /* The only v1 value is "unavailable"; anything
+                         * else fails safe to it. */
+                        if (std::strcmp(value_buf, "unavailable") != 0)
+                            out->captions_mode =
+                                LP_ACCESSIBILITY_CAPTIONS_UNAVAILABLE;
+                    }
+                    /* Any other key is unknown and ignored — that
+                     * includes `largeType` (the migration is
+                     * shell-side, never in this parse). */
+                }
+            }
+        }
+        if (line_end == nullptr) break;
+        p = line_end + 1;
+    }
+    return 1;
+}
+
+int lp_accessibility_serialize(const LpAccessibilitySettings* settings,
+                               char* out, size_t capacity) {
+    /* Written with snprintf into a scratch buffer first so the
+     * capacity check is exact: the caller never gets a truncated
+     * serialisation. */
+    char buf[256];
+    int n;
+    if (settings == nullptr || out == nullptr) return 0;
+    n = std::snprintf(buf, sizeof(buf),
+                      "%s\n"
+                      "colourblind=%s\n"
+                      "high_contrast=%s\n"
+                      "text_scale=%s\n"
+                      "reduce_motion=%s\n"
+                      "captions_mode=%s\n",
+                      LP_ACCESSIBILITY_FORMAT_HEADER,
+                      settings->colourblind ==
+                          LP_ACCESSIBILITY_COLOURBLIND_PROTAN
+                          ? "protan"
+                          : settings->colourblind ==
+                                  LP_ACCESSIBILITY_COLOURBLIND_DEUTAN
+                              ? "deutan"
+                              : settings->colourblind ==
+                                      LP_ACCESSIBILITY_COLOURBLIND_TRITAN
+                                  ? "tritan"
+                                  : "off",
+                      settings->high_contrast ? "true" : "false",
+                      settings->text_scale ==
+                              LP_ACCESSIBILITY_TEXT_SCALE_LARGE
+                          ? "large"
+                          : settings->text_scale ==
+                                  LP_ACCESSIBILITY_TEXT_SCALE_EXTRA_LARGE
+                              ? "extra_large"
+                              : "system",
+                      settings->reduce_motion ? "true" : "false",
+                      "unavailable");
+    if (n < 0 || (size_t)n >= capacity) return 0;
+    std::memcpy(out, buf, (size_t)n + 1);
+    return 1;
+}
+
+int lp_accessibility_action_toggleable(int32_t action) {
+    switch (action) {
+        case LP_ACCESSIBILITY_ACTION_WALK_FORWARD:
+        case LP_ACCESSIBILITY_ACTION_WALK_BACK:
+        case LP_ACCESSIBILITY_ACTION_FLY_UP:
+        case LP_ACCESSIBILITY_ACTION_FLY_DOWN:
+        case LP_ACCESSIBILITY_ACTION_RUN:
+        case LP_ACCESSIBILITY_ACTION_MOUSELOOK:
+        case LP_ACCESSIBILITY_ACTION_CAMERA_ORBIT:
+        case LP_ACCESSIBILITY_ACTION_PUSH_TO_TALK:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+int lp_accessibility_resolve_hold_toggle(int32_t action,
+                                         int32_t requested) {
+    if (requested != LP_ACCESSIBILITY_TOGGLE) return LP_ACCESSIBILITY_HOLD;
+    if (!lp_accessibility_action_toggleable(action))
+        return LP_ACCESSIBILITY_HOLD;
+    return LP_ACCESSIBILITY_TOGGLE;
+}
+
+const char* lp_accessibility_default_key(int32_t action) {
+    switch (action) {
+        case LP_ACCESSIBILITY_ACTION_WALK_FORWARD: return "KeyW";
+        case LP_ACCESSIBILITY_ACTION_WALK_BACK: return "KeyS";
+        case LP_ACCESSIBILITY_ACTION_STRAFE_LEFT: return "KeyA";
+        case LP_ACCESSIBILITY_ACTION_STRAFE_RIGHT: return "KeyD";
+        case LP_ACCESSIBILITY_ACTION_TURN_LEFT: return "KeyQ";
+        case LP_ACCESSIBILITY_ACTION_TURN_RIGHT: return "KeyE";
+        /* Jump / fly / run / mouselook / camera orbit /
+         * push-to-talk / sit-stand have no default pinned in this
+         * contract — the shell's keyboard handler keeps its
+         * existing key (D-A11Y-L6). */
+        default: return "";
+    }
+}
+
+int lp_accessibility_binding_conflicts(int32_t action_a,
+                                       const char* key_a,
+                                       int32_t action_b,
+                                       const char* key_b) {
+    if (key_a == nullptr || key_b == nullptr) return 0;
+    if (key_a[0] == '\0' || key_b[0] == '\0') return 0;
+    if (action_a == action_b) return 0;
+    return std::strcmp(key_a, key_b) == 0 ? 1 : 0;
+}
+
+int lp_accessibility_capability(const char* key) {
+    if (key == nullptr) return -1;
+    if (std::strcmp(key, "accessibility_text_scale") == 0) return 1;
+    if (std::strcmp(key, "accessibility_colourblind") == 0) return 1;
+    if (std::strcmp(key, "accessibility_high_contrast") == 0) return 0;
+    if (std::strcmp(key, "accessibility_reduce_motion") == 0) return 1;
+    if (std::strcmp(key, "accessibility_remap") == 0) return 1;
+    if (std::strcmp(key, "accessibility_comfort_fov") == 0) return 1;
+    if (std::strcmp(key, "accessibility_captions") == 0) return 0;
+    /* "large_type" is STRUCK (spec §8) — it returns -1 like any
+     * unknown key, never a stale live value. */
+    return -1;
+}
+
+float lp_accessibility_fov_degrees(int32_t fov) {
+    if (fov == LP_ACCESSIBILITY_FOV_STANDARD)
+        return LP_ACCESSIBILITY_FOV_STANDARD_DEGREES;
+    /* Narrow is unpinned (D-A11Y-L7); unknown values too. */
+    return -1.0f;
+}
+
+float lp_accessibility_director_smoothing_factor(int32_t reduce_motion,
+                                                 float frame_dt_seconds) {
+    if (reduce_motion) return 0.0f;
+    if (frame_dt_seconds <= 0.0f) return 0.0f;
+    /* 0.15 s smoothing (Director lock blend): 1 - exp(-dt/0.15).
+     * 0.1052 at 60 fps (spec §10 T10, computed live). */
+    return 1.0f - std::exp(-frame_dt_seconds / 0.15f);
+}
+
+LpStatus lp_accessibility_get_settings(char* out, size_t capacity,
+                                       size_t* required) {
+    LpAccessibilitySettings defaults{};
+    char buf[256];
+    size_t needed = 0;
+    if (out == nullptr || required == nullptr)
+        return LP_INVALID_ARGUMENT;
+    /* Echo the DEFAULT serialisation (never a live value), the
+     * text-mode getter's echo convention. */
+    lp_accessibility_default_settings(&defaults);
+    if (!lp_accessibility_serialize(&defaults, buf, sizeof(buf)))
+        return LP_NOT_LINKED; /* cannot happen: fixed-size text */
+    needed = std::strlen(buf);
+    *required = needed;
+    if (capacity <= needed) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, buf, needed + 1);
+    return LP_NOT_LINKED; /* no session: no live settings */
+}
+
+LpStatus lp_accessibility_set_settings(const char* text) {
+    if (text == nullptr) return LP_INVALID_ARGUMENT;
+    /* Never refuses on content: fail-safe parse IS the
+     * validation (D-U74-C4). The stub never stores the text
+     * and never parses it — the parse is a pure helper, tested
+     * separately against the stub. */
+    (void)text;
+    return LP_NOT_LINKED; /* no session: nothing is set */
+}
+
 } // extern "C"

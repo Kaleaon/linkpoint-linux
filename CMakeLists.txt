@@ -733,3 +733,21 @@ add_executable(scope_harness
     tools/scope_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(scope_harness PRIVATE include)
+
+# Accessibility pack (U-74, design §14; mirror cycle 43): the
+# five-field `# linkpoint-accessibility-settings v1` format, the
+# Okabe-Ito cue-swap, the shell-side remap rules, the spec §8
+# capability table, and the two counted session verbs
+# lp_accessibility_get_settings / lp_accessibility_set_settings
+# (+2, PROPOSED-ONLY). Pure helpers are computed for real by the
+# stub; the session verbs fail honestly (LP_NOT_LINKED; the
+# getter echoes the default serialisation). Same standing as the
+# other harnesses: a LINK CHECK ONLY. No live leg is claimed (no
+# .so, no Qt 6). The Qt 6 consumption (Settings ACCESSIBILITY
+# pane, remap editor, cue-swap hosts, persistence file) is
+# specified in docs/U74-ACCESSIBILITY-PARAMETERS.md, not probed
+# here.
+add_executable(accessibility_harness
+    tools/accessibility_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(accessibility_harness PRIVATE include)

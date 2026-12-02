@@ -11460,6 +11460,453 @@ LpStatus lp_sun_shadow_get_detail(int* out_detail);
 
 
 
+/* ---- Accessibility pack (U-74, design §14) ------------------------ */
+/*
+ * Accessibility pack — design §14 (Tier 2, Medium — ABSENT):
+ * "full input remapping (keyboard + controller, hold↔toggle), UI
+ * text scaling, colourblind presets (protan/deutan/tritan) that
+ * recolour cues rather than filtering the screen, high-contrast
+ * outlines, live voice captions, reduced motion. Shell. Medium
+ * as a whole; the individual settings are quick. No viewer has
+ * this as a pack. U-60's text client is the screen-reader half;
+ * this is the in-client half. Pairs with U-56 (onboarding)."
+ *
+ * Grounding (read-only, do not modify the sources):
+ *   design §14 U-74 (NEW-VERSION-DESIGN.md :3761, pre-survey
+ *     one-liner — the fold is owed, O-U74-S1)
+ *   Apple session 347 survey (session347-u74-survey.md, 288
+ *     lines, F347.1–F347.11, T1–T7, O347.1–O347.7) — verified:
+ *     no viewer ships an accessibility pack; the official
+ *     viewer surface is three levers only (UI Size slider, Chat
+ *     Font Size Large, Small Avatar Names)
+ *   Windows WinUI 3 shell spec (u74-accessibility-spec.md,
+ *     Session 193, 936 lines, SPEC not a claim) — the M2 row
+ *     shape this section mirrors: text size System/Large/
+ *     Extra Large (LIVE), colourblind Off/Protan/Deutan/
+ *     Tritan (LIVE for the M2 cues), high contrast DISABLED
+ *     (no Ktheme variant minted), reduce motion LIVE (UI half),
+ *     input remapping LIVE as editor, comfort FOV LIVE as
+ *     editor (Standard only until the narrow value is pinned),
+ *     live captions honest-unavailable (never a toggle),
+ *     screen reader informational (no toggle)
+ *   U-74 base-claim pre-stage (u74-base-claim-prestage.md,
+ *     Session 194) — AccessibilitySettings, five fields,
+ *     fail-safe parse; the base half is NOT landed (no queue
+ *     item, zero U-74 hits in WORK-QUEUE.md)
+ *   U-74 C-ABI claim pre-stage (u74-cabi-claim-prestage.md,
+ *     Session 195) — proposes lp_accessibility_get_settings /
+ *     lp_accessibility_set_settings (+2, freeze 152 -> 154
+ *     standalone / 186 -> 188 standing in that pre-stage's
+ *     own chain; the claim freezes the count)
+ *
+ * The per-account file format (spec §6.1, base pre-stage
+ * D-U74-B2) — `# linkpoint-accessibility-settings v1` + five
+ * lines, in this exact order:
+ *   colourblind=off|protan|deutan|tritan (default off)
+ *   high_contrast=true|false (default false)
+ *   text_scale=system|large|extra_large (default system)
+ *   reduce_motion=true|false (default false)
+ *   captions_mode=unavailable (default unavailable; the ONLY
+ *     v1 value — the field exists so a future captions claim
+ *     has somewhere to put the mode)
+ * Parse is fail-safe, TextModeSettings pattern: blank lines,
+ * `#` comments and unknown keys ignored; a missing or
+ * unparseable value fails safe to its default; an unknown
+ * enum value fails safe to its default, NOT kept verbatim
+ * (D-U74-B3 — deliberate divergence from LanguagePreference's
+ * keep-verbatim rule; the enums are closed sets). A bad file
+ * can never silently blind the client or silently enable a
+ * preset. The remap table is NOT a field here (K-U74-1 /
+ * D-U74-B6 — B8.5 O1: the core never reads or writes the
+ * controller mappings file; the remap table lives in the
+ * shell-owned file as `keyboard` + `hold_toggle` sections,
+ * diffs only). A `largeType=true` line in the text is an
+ * unknown key and is ignored — the migration to text_scale
+ * is shell-side, once, at read (spec §2.1 T13).
+ * Linux path (XDG, text-mode precedent):
+ *   ~/.config/linkpoint/accessibility/<normalized-account>/
+ *   accessibility-settings.txt
+ *
+ * Decisions (Linux contract — D-A11Y-L*):
+ *   D-A11Y-L1 — TEXT SURFACE. The counted verbs carry the
+ *     format TEXT, per spec §8: the getter writes the stored
+ *     settings as the `# linkpoint-accessibility-settings v1`
+ *     text (one serialisation for the file AND the C ABI — no
+ *     JSON shadow); the setter takes the format text. The
+ *     spec's canonical signature carries a session handle as
+ *     first parameter; it is ELIDED here per this header's
+ *     ambient-session convention (cf.
+ *     lp_language_get_preference — no verb in this header
+ *     takes a session handle; lp_login creates the session).
+ *     The C-ABI claim decides the final spelling.
+ *   D-A11Y-L2 — LP_NOT_CONNECTED NOTE (cycle-22 precedent):
+ *     spec §8 names the setter's no-session return
+ *     LP_NOT_CONNECTED; this header has no such enumerator —
+ *     LP_NOT_LINKED is the header's no-session code (the LOD
+ *     UI section's LpStatus, used by every session call
+ *     since cycle 14) and is what the verbs return here. The
+ *     claim reconciles the name if it pins LP_NOT_CONNECTED
+ *     as a distinct code.
+ *   D-A11Y-L3 — ONE Okabe-Ito mapping for all three presets
+ *     in v1 (spec D-U74-3). The palette is colour-blind-safe
+ *     by construction, so one mapping is applied by every
+ *     preset; the preset records the user's type (stored
+ *     per-user, so per-type tuning can land later without a
+ *     migration). Per-type tuning is a follow-up, not v1.
+ *   D-A11Y-L4 — DELIBERATE ABSENCES. No caption verb is
+ *     declared: live captions are BLOCKED on the audio tap
+ *     (survey F347.6 — VoiceSession has no audio callback;
+ *     the row is honest-unavailable, never a toggle). No
+ *     high-contrast enable verb is declared: no Ktheme
+ *     variant is minted (G-U74-3) and the toggle stays
+ *     disabled until the mint lands with measured contrast.
+ *     Declaring either verb would present a feature with
+ *     nothing behind it.
+ *   D-A11Y-L5 — REMAP TABLE. The core format carries five
+ *     fields, not six (K-U74-1). The pure helpers below cover
+ *     only the shell-side remap rules: which actions are
+ *     toggleable, hold↔toggle resolution, the default key per
+ *     action, and the conflict predicate. The latch lives in
+ *     the shell adapter; the core sees only the resulting
+ *     control flags through the existing lp_set_movement
+ *     call — no new core surface, no new C-ABI name.
+ *   D-A11Y-L6 — DEFAULT KEYS. Walk forward -> KeyW is
+ *     fixture-pinned (game-controller §9 fixture). The other
+ *     five WASD+QE assignments are the canonical reading of
+ *     spec §4.2 ("WASD + QE"): W/A/S/D = forward / strafe
+ *     left / back / strafe right, Q/E = turn left / right.
+ *     Re-verify against the session window's keyboard
+ *     handler at Qt consumption (G-A11Y-L1); the harness
+ *     asserts the six as written.
+ *   D-A11Y-L7 — NARROW FOV UNPINNED (G-U74-6, O-U61-UI-3
+ *     family). Standard is the official CameraAngle, 60°.
+ *     Narrow has no degree number this contract can source,
+ *     so lp_accessibility_fov_degrees returns -1.0f for it —
+ *     the select offers Standard only until the pin lands.
+ *   D-A11Y-L8 — Linux reduce-motion fresh install: default
+ *     false. The Windows spec initialises from the Windows
+ *     animation-effects system setting (D-U74-10); Linux has
+ *     no system-wide setting to read, and the shell toggle
+ *     is the mechanism (survey F347.11 Linux column). Once
+ *     set, the toggle rules; nothing re-reads a system
+ *     setting over a stored value.
+ *   D-A11Y-L9 — Linux text-scale "system" means 1.0x: follow
+ *     the Qt application font, no multiplier (survey O347.2
+ *     recommends the shell multiplier on Linux, where no
+ *     system equivalent exists).
+ *   D-A11Y-L10 — Linux captions row text: "Live captions
+ *     unavailable — the voice engine has no audio tap. Linux
+ *     has no system live-captions fallback." (survey F347.11:
+ *     Linux is the hardest platform here — no system live
+ *     captions exist. Do NOT copy the Windows row's fallback
+ *     sentence.) Linux screen-reader row: "Screen reader:
+ *     Orca reads Qt controls (AT-SPI). For a text-only
+ *     session, enable Text Mode — the text client is the
+ *     screen-reader half (U-60)."
+ *
+ * Capability keys (spec §8, seven flat snake_case booleans
+ * in lp_settings_capabilities_json; `large_type` is STRUCK,
+ * replaced by the text-scale key): accessibility_text_scale
+ * true, accessibility_colourblind true,
+ * accessibility_high_contrast false, accessibility_reduce_
+ * motion true, accessibility_remap true,
+ * accessibility_comfort_fov true, accessibility_captions
+ * false. `true` = the row is live in M2, `false` = disabled
+ * or never-live in v1. lp_accessibility_capability answers
+ * this table: 1 live, 0 disabled/never-live, -1 unknown.
+ *
+ * FREEZE DELTA (recorded, NOT decided here — the freeze is
+ * the C-ABI claim's job): +2 names -> freeze 214 -> 216
+ * standalone / 224 -> 226 standing order, PROPOSED-ONLY
+ * (pre-stage chain: 152 -> 154 standalone / 186 -> 188
+ * standing). The two counted names are
+ * lp_accessibility_get_settings (getter) +
+ * lp_accessibility_set_settings (action); 0 events; the
+ * pure helpers below carry NO freeze count (D-U74-C8:
+ * lp_accessibility_parse / lp_accessibility_serialize may be
+ * added later and carry no count — U-63 / LOD-resolver
+ * standing).
+ *
+ * STATUS (Dec 1, 2026): same as the login surface — the base
+ * does NOT yet export these symbols. These declarations are
+ * the TARGET CONTRACT the base-side export must satisfy.
+ */
+
+/* Format header line, byte-exact (spec §6.1). */
+#define LP_ACCESSIBILITY_FORMAT_HEADER "# linkpoint-accessibility-settings v1"
+
+/* Text scale (spec §2.1): system = follow the system / Qt font
+ * (1.0x on Linux, D-A11Y-L9); large 1.25x; extra_large 1.50x. */
+#define LP_ACCESSIBILITY_TEXT_SCALE_SYSTEM 0
+#define LP_ACCESSIBILITY_TEXT_SCALE_LARGE 1
+#define LP_ACCESSIBILITY_TEXT_SCALE_EXTRA_LARGE 2
+#define LP_ACCESSIBILITY_TEXT_SCALE_LARGE_FACTOR 1.25f
+#define LP_ACCESSIBILITY_TEXT_SCALE_EXTRA_LARGE_FACTOR 1.50f
+
+/* Colourblind preset (spec §2.2): off default; one Okabe-Ito
+ * mapping is applied by all three presets in v1 (D-A11Y-L3). */
+#define LP_ACCESSIBILITY_COLOURBLIND_OFF 0
+#define LP_ACCESSIBILITY_COLOURBLIND_PROTAN 1
+#define LP_ACCESSIBILITY_COLOURBLIND_DEUTAN 2
+#define LP_ACCESSIBILITY_COLOURBLIND_TRITAN 3
+
+/* Captions mode: unavailable is the ONLY v1 value (D-A11Y-L4). */
+#define LP_ACCESSIBILITY_CAPTIONS_UNAVAILABLE 0
+
+/* Hold↔toggle (spec §4.3): HOLD is the default for every action. */
+#define LP_ACCESSIBILITY_HOLD 0
+#define LP_ACCESSIBILITY_TOGGLE 1
+
+/* Comfort field of view (spec §2.5): Standard is the official
+ * CameraAngle, 60 degrees. Narrow is unpinned (D-A11Y-L7). */
+#define LP_ACCESSIBILITY_FOV_STANDARD 0
+#define LP_ACCESSIBILITY_FOV_NARROW 1
+#define LP_ACCESSIBILITY_FOV_STANDARD_DEGREES 60.0f
+
+/* Okabe-Ito palette (Wong 2011, spec §2.2) — the eight colours
+ * §3 assigns the cue roles from, and nothing else. */
+#define LP_ACCESSIBILITY_OKABE_BLACK "#000000"
+#define LP_ACCESSIBILITY_OKABE_ORANGE "#E69F00"
+#define LP_ACCESSIBILITY_OKABE_SKY_BLUE "#56B4E9"
+#define LP_ACCESSIBILITY_OKABE_BLUISH_GREEN "#009E73"
+#define LP_ACCESSIBILITY_OKABE_YELLOW "#F0E442"
+#define LP_ACCESSIBILITY_OKABE_BLUE "#0072B2"
+#define LP_ACCESSIBILITY_OKABE_VERMILLION "#D55E00"
+#define LP_ACCESSIBILITY_OKABE_REDDISH_PURPLE "#CC79A7"
+
+/* Cue roles (spec §3). CHAT_SYSTEM is listed for completeness:
+ * it is NEVER recoloured — the cue is the italic type style,
+ * so lp_accessibility_cue_colour returns 0 for it. MINIMAP has
+ * no host until U-79 lands, so it also returns 0 for now. */
+#define LP_ACCESSIBILITY_CUE_CHAT_OTHER 0
+#define LP_ACCESSIBILITY_CUE_CHAT_SELF 1
+#define LP_ACCESSIBILITY_CUE_CHAT_OBJECT 2
+#define LP_ACCESSIBILITY_CUE_CHAT_SYSTEM 3
+#define LP_ACCESSIBILITY_CUE_RADAR_FRIEND 4
+#define LP_ACCESSIBILITY_CUE_RADAR_STRANGER 5
+#define LP_ACCESSIBILITY_CUE_SPEAKING 6
+#define LP_ACCESSIBILITY_CUE_VOICE_METER 7
+#define LP_ACCESSIBILITY_CUE_NAME_TAG 8
+#define LP_ACCESSIBILITY_CUE_CAMERA_PRESET 9
+#define LP_ACCESSIBILITY_CUE_MINIMAP 10
+
+/* Remap actions (spec §4.2). Labels are the viewer's exact
+ * strings (GameControl.kt KDoc) — do not rename them. */
+#define LP_ACCESSIBILITY_ACTION_WALK_FORWARD 0
+#define LP_ACCESSIBILITY_ACTION_WALK_BACK 1
+#define LP_ACCESSIBILITY_ACTION_STRAFE_LEFT 2
+#define LP_ACCESSIBILITY_ACTION_STRAFE_RIGHT 3
+#define LP_ACCESSIBILITY_ACTION_TURN_LEFT 4
+#define LP_ACCESSIBILITY_ACTION_TURN_RIGHT 5
+#define LP_ACCESSIBILITY_ACTION_JUMP 6
+#define LP_ACCESSIBILITY_ACTION_FLY_UP 7
+#define LP_ACCESSIBILITY_ACTION_FLY_DOWN 8
+#define LP_ACCESSIBILITY_ACTION_RUN 9
+#define LP_ACCESSIBILITY_ACTION_MOUSELOOK 10
+#define LP_ACCESSIBILITY_ACTION_CAMERA_ORBIT 11
+#define LP_ACCESSIBILITY_ACTION_PUSH_TO_TALK 12
+#define LP_ACCESSIBILITY_ACTION_SIT_STAND 13
+
+/* LpAccessibilitySettings — mirrors the base claim's
+ * AccessibilitySettings (five fields, D-U74-B2) exactly. The
+ * per-account file format is `# linkpoint-accessibility-settings
+ * v1` + five `key=value` lines, in struct order; parse is
+ * fail-safe (unknown keys ignored, bad values fall back to
+ * their defaults — a corrupt file can never silently blind
+ * the client or silently enable a preset). */
+typedef struct LpAccessibilitySettings {
+    int32_t colourblind;    /* LpAccessibilityColourblindPreset */
+    int32_t high_contrast;  /* 0/1; the toggle is DISABLED in M2 */
+    int32_t text_scale;     /* LpAccessibilityTextScale */
+    int32_t reduce_motion;  /* 0/1; UI motion only, never light fades */
+    int32_t captions_mode;  /* LpAccessibilityCaptionsMode: unavailable in v1 */
+} LpAccessibilitySettings;
+
+/*
+ * lp_accessibility_default_settings — fill `out` with the fresh
+ * install defaults: colourblind off, high_contrast false,
+ * text_scale system, reduce_motion false, captions_mode
+ * unavailable. Returns 0 on success, 1 when out is NULL.
+ */
+int lp_accessibility_default_settings(LpAccessibilitySettings* out);
+
+/*
+ * lp_accessibility_settings_valid — 1 when every field is in
+ * range (colourblind 0..3, text_scale 0..2, captions_mode is
+ * unavailable, both booleans 0/1), 0 otherwise (NULL included).
+ * NOTE: high_contrast=true is VALID here even though the M2
+ * toggle is disabled — the field exists and the core format
+ * accepts it; the shell simply never writes true while the
+ * toggle is disabled (no file is written while disabled).
+ */
+int lp_accessibility_settings_valid(const LpAccessibilitySettings* settings);
+
+/*
+ * lp_accessibility_text_scale_factor — the multiplier for a text
+ * scale value: system 1.0, large 1.25, extra_large 1.50 (spec
+ * §2.1). An out-of-range value fails safe to 1.0 (system).
+ */
+float lp_accessibility_text_scale_factor(int32_t text_scale);
+
+/*
+ * lp_accessibility_scaled_pt — base_pt scaled by the text-scale
+ * factor (spec §10 T2/T3 goldens: 16 pt -> 20.0 / 24.0; chat
+ * 14 pt -> 17.5 / 21.0; caption 12 pt -> 15.0 / 18.0). A
+ * negative base_pt returns -1.0f.
+ */
+float lp_accessibility_scaled_pt(float base_pt, int32_t text_scale);
+
+/*
+ * lp_accessibility_cue_colour — the Okabe-Ito colour for a cue
+ * under a colourblind preset (spec §3; one mapping for all
+ * three presets in v1, D-A11Y-L3). Writes "#RRGGBB" into
+ * out_hex (8 bytes incl. the NUL) and returns 1. Returns 0
+ * and writes nothing when the preset is off (no remap — the
+ * shell keeps its default token role), when the cue is
+ * CHAT_SYSTEM (the cue is italic type, never colour) or
+ * MINIMAP (no host until U-79), or when the preset / cue is
+ * out of range / out_hex is NULL.
+ */
+int lp_accessibility_cue_colour(int32_t colourblind, int32_t cue,
+                                char out_hex[8]);
+
+/*
+ * lp_accessibility_parse — parse format text into `out`
+ * (fail-safe, spec §6.1 / base pre-stage D-U74-B2). Blank
+ * lines, `#` comments and unknown keys are ignored; a missing
+ * or unparseable value fails safe to its default; an unknown
+ * enum value fails safe to its default, NOT kept verbatim. A
+ * header-only text or an empty text parses to the defaults.
+ * Returns 1 on success (the parse itself never fails — even
+ * garbage yields the defaults), 0 when text or out is NULL.
+ */
+int lp_accessibility_parse(const char* text,
+                           LpAccessibilitySettings* out);
+
+/*
+ * lp_accessibility_serialize — write `settings` as format text:
+ * the header line, then the five `key=value` lines in struct
+ * order, each terminated by '\n' (including the last). Returns
+ * 1 on success, 0 when settings or out is NULL or capacity is
+ * too small. serialize -> parse -> serialize is byte-identical
+ * (spec T14).
+ */
+int lp_accessibility_serialize(const LpAccessibilitySettings* settings,
+                               char* out, size_t capacity);
+
+/*
+ * lp_accessibility_action_toggleable — 1 when the action has a
+ * meaningful toggle (spec §4.3): walk forward/back, fly up/down,
+ * run (sprint), mouselook, camera orbit, push-to-talk. 0 for the
+ * hold-only actions (strafe, turn, jump, sit/stand — a toggle on
+ * Jump would latch the avatar into the air) and for unknown
+ * actions.
+ */
+int lp_accessibility_action_toggleable(int32_t action);
+
+/*
+ * lp_accessibility_resolve_hold_toggle — the hold↔toggle choice
+ * that takes effect: the requested value when the action is
+ * toggleable, HOLD otherwise (spec §4.3). An unknown action
+ * resolves to HOLD. `requested` must be HOLD or TOGGLE;
+ * anything else resolves to HOLD.
+ */
+int lp_accessibility_resolve_hold_toggle(int32_t action,
+                                         int32_t requested);
+
+/*
+ * lp_accessibility_default_key — the default VirtualKey name
+ * for an action (spec §4.2, "WASD + QE"): Walk forward KeyW,
+ * Walk back KeyS, Strafe left KeyA, Strafe right KeyD, Turn
+ * left KeyQ, Turn right KeyE. Returns "" for the other actions
+ * (jump / fly / run / mouselook / camera orbit / push-to-talk /
+ * sit-stand have no default pinned in this contract — the
+ * shell's keyboard handler keeps its existing key) and for
+ * unknown actions. Only Walk forward -> KeyW is fixture-pinned
+ * (game-controller §9 fixture); the other five are the
+ * canonical WASD+QE reading of §4.2 (D-A11Y-L6).
+ */
+const char* lp_accessibility_default_key(int32_t action);
+
+/*
+ * lp_accessibility_binding_conflicts — the §4.4 predicate: 1
+ * when two DIFFERENT actions are bound to the SAME non-empty
+ * key (one key bound to two actions — the capture must show
+ * the banner with Swap / Replace / Cancel, never silently
+ * steal), 0 otherwise (same action, different keys, an empty
+ * key, or a NULL key). The banner UI is Qt-side; this is the
+ * predicate it applies.
+ */
+int lp_accessibility_binding_conflicts(int32_t action_a,
+                                       const char* key_a,
+                                       int32_t action_b,
+                                       const char* key_b);
+
+/*
+ * lp_accessibility_capability — the spec §8 capability table:
+ * 1 when the row is live in M2, 0 when it is disabled or
+ * never-live in v1, -1 for an unknown key (NULL included).
+ * Keys: "accessibility_text_scale" 1, "accessibility_
+ * colourblind" 1, "accessibility_high_contrast" 0,
+ * "accessibility_reduce_motion" 1, "accessibility_remap" 1,
+ * "accessibility_comfort_fov" 1, "accessibility_captions" 0.
+ * "large_type" returns -1: it is STRUCK, replaced by the
+ * text-scale key (spec §8).
+ */
+int lp_accessibility_capability(const char* key);
+
+/*
+ * lp_accessibility_fov_degrees — the comfort-FOV angle in
+ * degrees (spec §2.5): Standard is the official CameraAngle,
+ * 60.0. Narrow returns -1.0f — the value is unpinned
+ * (D-A11Y-L7); the select offers Standard only until the pin
+ * lands. Unknown values return -1.0f.
+ */
+float lp_accessibility_fov_degrees(int32_t fov);
+
+/*
+ * lp_accessibility_director_smoothing_factor — the U-66
+ * Director lock-smoothing per-frame factor for a frame delta
+ * `frame_dt_seconds` (spec §5 / T10): with reduce_motion ON
+ * the factor is 0.0 — the lock snaps per step; with it OFF
+ * the factor is 1 - exp(-dt / 0.15) (0.15 s smoothing;
+ * 0.1052 at 60 fps). A frame delta <= 0 returns 0.0. The
+ * E-3 0.2 s light fade is NEVER gated by this factor (it is
+ * a light, not UI motion) and replay playback speed is never
+ * gated (content, not motion).
+ */
+float lp_accessibility_director_smoothing_factor(int32_t reduce_motion,
+                                                 float frame_dt_seconds);
+
+/*
+ * lp_accessibility_get_settings — read the session's stored
+ * accessibility settings as format text (spec §8, D-A11Y-L1).
+ * Writes the `# linkpoint-accessibility-settings v1` text into
+ * `out` (at most capacity bytes) and `*required` to the full
+ * text length; returns LP_NOT_LINKED until the export lands
+ * (the stub echoes the DEFAULT serialisation, never a live
+ * value), LP_INVALID_ARGUMENT for a NULL out / NULL required
+ * or a capacity too small to hold the text (*required is still
+ * set to the needed length in that case).
+ */
+LpStatus lp_accessibility_get_settings(char* out, size_t capacity,
+                                       size_t* required);
+
+/*
+ * lp_accessibility_set_settings — replace the session's
+ * accessibility settings with the format `text` (spec §8,
+ * D-A11Y-L1). The core fail-safe-parses the text and applies
+ * reduce_motion to the Director gate + holds the rest in
+ * session state; last-write-wins; never blocks on the
+ * network. The setter never refuses on content (fail-safe
+ * parse IS the validation — D-U74-C4). Returns LP_NOT_LINKED
+ * until the export lands (D-A11Y-L2: the spec names the
+ * no-session return LP_NOT_CONNECTED; this header has no
+ * such enumerator), LP_INVALID_ARGUMENT for a NULL text.
+ */
+LpStatus lp_accessibility_set_settings(const char* text);
+
+
 #ifdef __cplusplus
 }
 #endif
