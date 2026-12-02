@@ -14236,4 +14236,386 @@ LpStatus lp_update_install_handoff(const char* path) {
     return LP_NOT_LINKED;
 }
 
+/* ---- Linden L$ payment (mirror cycle 77) ----------------------- */
+/* PURE helpers (ObjectPayPrice / PaymentValidator /
+ * LindenPaymentModalDefaults): the stub computes them for
+ * real, transcribed function-for-function from the trunk
+ * blobs at Android a5a82c21. The session verbs fail
+ * honestly as LP_NOT_LINKED — except lp_payment_submit,
+ * which refuses an unconfirmed draft with LP_ILLEGAL_STATE
+ * even before any link, so the confirm gate itself is
+ * testable against the stub. */
+
+static const int32_t kPaymentDefaultButtons[LP_PAYMENT_DEFAULT_BUTTON_COUNT] = {1, 5, 10, 20};
+
+int lp_payment_default_presets(int32_t* out, int32_t out_capacity,
+                               int32_t* out_count) {
+    if (out == nullptr || out_capacity < LP_PAYMENT_DEFAULT_BUTTON_COUNT ||
+        out_count == nullptr) {
+        return -1;
+    }
+    for (int32_t i = 0; i < LP_PAYMENT_DEFAULT_BUTTON_COUNT; ++i) {
+        out[i] = kPaymentDefaultButtons[i];
+    }
+    *out_count = LP_PAYMENT_DEFAULT_BUTTON_COUNT;
+    return 1;
+}
+
+int lp_payment_visible_presets(const LpObjectPayPrice* price,
+                               int32_t* out, int32_t out_capacity,
+                               int32_t* out_count) {
+    if (out == nullptr || out_capacity < LP_PAY_MAX_BUTTONS ||
+        out_count == nullptr) {
+        return -1;
+    }
+    int32_t count = 0;
+    if (price != nullptr) {
+        const int32_t n = price->button_count < LP_PAY_MAX_BUTTONS
+                              ? price->button_count
+                              : LP_PAY_MAX_BUTTONS;
+        for (int32_t i = 0; i < n; ++i) {
+            const int32_t raw = price->raw_buttons[i];
+            if (raw == LP_PAY_HIDE) {
+                continue;
+            }
+            if (raw == LP_PAY_DEFAULT) {
+                /* PAY_DEFAULT resolves to DEFAULT_BUTTONS at
+                 * the same index; getOrNull: an out-of-range
+                 * index yields nothing (cannot happen with
+                 * MAX_PAY_BUTTONS == 4, but keep the guard). */
+                if (i < LP_PAYMENT_DEFAULT_BUTTON_COUNT) {
+                    out[count++] = kPaymentDefaultButtons[i];
+                }
+                continue;
+            }
+            if (raw > 0) {
+                out[count++] = raw;
+            }
+            /* Non-positive slots other than the two sentinels
+             * are omitted, exactly as the trunk's else -> null. */
+        }
+    }
+    *out_count = count;
+    return 1;
+}
+
+int lp_payment_custom_allowed(int32_t is_resident,
+                              const LpObjectPayPrice* price) {
+    if (is_resident) return 1;
+    /* Object: allowCustomAmount = defaultPayPrice != PAY_HIDE;
+     * no reply yet -> hidden while loading. */
+    if (price == nullptr) return 0;
+    return price->default_pay_price != LP_PAY_HIDE ? 1 : 0;
+}
+
+int lp_payment_suggested_custom(int32_t is_resident,
+                                const LpObjectPayPrice* price,
+                                int32_t* out) {
+    if (out == nullptr) return -1;
+    if (is_resident || price == nullptr) return 0;
+    /* suggestedCustomAmount = defaultPayPrice.takeIf { it > 0 } */
+    if (price->default_pay_price > 0) {
+        *out = price->default_pay_price;
+        return 1;
+    }
+    return 0;
+}
+
+int lp_payment_is_payable(const LpObjectPayPrice* price) {
+    if (price == nullptr) return -1;
+    if (price->default_pay_price != LP_PAY_HIDE) return 1;
+    int32_t visible[LP_PAY_MAX_BUTTONS];
+    int32_t count = 0;
+    if (lp_payment_visible_presets(price, visible, LP_PAY_MAX_BUTTONS,
+                                   &count) != 1) {
+        return -1;
+    }
+    return count > 0 ? 1 : 0;
+}
+
+int lp_payment_sanitize_digits(const char* raw,
+                               char* out, size_t out_len) {
+    if (raw == nullptr || out == nullptr || out_len == 0) return -1;
+    size_t written = 0;
+    for (const char* p = raw; *p != '\0'; ++p) {
+        if (written >= static_cast<size_t>(LP_PAYMENT_MAX_DIGITS)) break;
+        if (*p >= '0' && *p <= '9') {
+            if (written + 1 >= out_len) break;
+            out[written++] = *p;
+        }
+    }
+    out[written] = '\0';
+    return 1;
+}
+
+int lp_payment_parse_positive_amount(const char* raw,
+                                     int32_t* out) {
+    if (out == nullptr) return -1;
+    if (raw == nullptr) return 0;
+    /* Trim ASCII whitespace, then require all digits. */
+    while (*raw == ' ' || *raw == '\t' || *raw == '\n' ||
+           *raw == '\r' || *raw == '\v' || *raw == '\f') {
+        ++raw;
+    }
+    size_t len = std::strlen(raw);
+    while (len > 0 && (raw[len - 1] == ' ' || raw[len - 1] == '\t' ||
+                       raw[len - 1] == '\n' || raw[len - 1] == '\r' ||
+                       raw[len - 1] == '\v' || raw[len - 1] == '\f')) {
+        --len;
+    }
+    if (len == 0) return 0;
+    int64_t value = 0;
+    for (size_t i = 0; i < len; ++i) {
+        const char c = raw[i];
+        if (c < '0' || c > '9') return 0;
+        value = value * 10 + (c - '0');
+        if (value > INT32_MAX) return 0; /* Kotlin toIntOrNull */
+    }
+    if (value < 1) return 0;
+    *out = static_cast<int32_t>(value);
+    return 1;
+}
+
+int lp_payment_draft_amount(int32_t selected_preset,
+                            const char* custom_input,
+                            int32_t* out) {
+    if (out == nullptr) return -1;
+    /* usingCustom = preset == null || trimmedCustom non-empty */
+    const char* custom = custom_input != nullptr ? custom_input : "";
+    while (*custom == ' ' || *custom == '\t' || *custom == '\n' ||
+           *custom == '\r' || *custom == '\v' || *custom == '\f') {
+        ++custom;
+    }
+    const int32_t using_custom =
+        (selected_preset < 0 || *custom != '\0') ? 1 : 0;
+    if (!using_custom) {
+        *out = selected_preset;
+        return 1;
+    }
+    return lp_payment_parse_positive_amount(custom, out);
+}
+
+int lp_payment_validate(const int32_t* amount,
+                        int32_t raw_input_empty,
+                        const int32_t* balance,
+                        int32_t is_resident,
+                        const char* target_uuid,
+                        const char* self_uuid,
+                        const LpObjectPayPrice* pay_price,
+                        int32_t using_custom_input,
+                        LpPaymentValidation* out_validation,
+                        int32_t* out_available,
+                        int32_t* out_requested) {
+    if (out_validation == nullptr) return -1;
+    if (out_available != nullptr) *out_available = 0;
+    if (out_requested != nullptr) *out_requested = 0;
+    /* (1) resident self-transfer */
+    if (is_resident && self_uuid != nullptr && target_uuid != nullptr &&
+        std::strcmp(target_uuid, self_uuid) == 0) {
+        *out_validation = LP_PAYMENT_SELF_TRANSFER;
+        return 1;
+    }
+    /* (2) object payability, only with a known pay price */
+    if (!is_resident && pay_price != nullptr) {
+        if (lp_payment_is_payable(pay_price) == 0) {
+            *out_validation = LP_PAYMENT_OBJECT_NOT_PAYABLE;
+            return 1;
+        }
+        if (using_custom_input &&
+            lp_payment_custom_allowed(0, pay_price) == 0) {
+            *out_validation = LP_PAYMENT_CUSTOM_HIDDEN;
+            return 1;
+        }
+    }
+    /* (3) no amount */
+    if (amount == nullptr) {
+        *out_validation = raw_input_empty ? LP_PAYMENT_EMPTY_AMOUNT
+                                          : LP_PAYMENT_INVALID_AMOUNT;
+        return 1;
+    }
+    /* (4) non-positive */
+    if (*amount < 1) {
+        *out_validation = LP_PAYMENT_INVALID_AMOUNT;
+        return 1;
+    }
+    /* (5) balance unknown */
+    if (balance == nullptr) {
+        *out_validation = LP_PAYMENT_BALANCE_UNAVAILABLE;
+        return 1;
+    }
+    /* (6) over balance */
+    if (*amount > *balance) {
+        *out_validation = LP_PAYMENT_INSUFFICIENT_BALANCE;
+        if (out_available != nullptr) *out_available = *balance;
+        if (out_requested != nullptr) *out_requested = *amount;
+        return 1;
+    }
+    *out_validation = LP_PAYMENT_VALID;
+    return 1;
+}
+
+/* Byte length of the UTF-8 code point starting at `p`
+ * (1 for an invalid lead byte — never stalls the walk). */
+static size_t payment_utf8_len(const unsigned char* p) {
+    if ((*p & 0x80) == 0x00) return 1;
+    if ((*p & 0xE0) == 0xC0) return 2;
+    if ((*p & 0xF0) == 0xE0) return 3;
+    if ((*p & 0xF8) == 0xF0) return 4;
+    return 1;
+}
+
+int lp_payment_sanitize_description(const char* description,
+                                    char* out, size_t out_len) {
+    if (description == nullptr || out == nullptr || out_len == 0) {
+        return -1;
+    }
+    /* Trim ASCII whitespace on both ends. */
+    const char* start = description;
+    while (*start == ' ' || *start == '\t' || *start == '\n' ||
+           *start == '\r' || *start == '\v' || *start == '\f') {
+        ++start;
+    }
+    size_t len = std::strlen(start);
+    while (len > 0 && (start[len - 1] == ' ' || start[len - 1] == '\t' ||
+                       start[len - 1] == '\n' || start[len - 1] == '\r' ||
+                       start[len - 1] == '\v' || start[len - 1] == '\f')) {
+        --len;
+    }
+    /* Copy whole code points while the 254-byte budget holds. */
+    size_t used = 0;
+    size_t i = 0;
+    while (i < len) {
+        const size_t cp = payment_utf8_len(
+            reinterpret_cast<const unsigned char*>(start + i));
+        if (used + cp > static_cast<size_t>(LP_PAYMENT_MAX_DESCRIPTION_BYTES)) {
+            break;
+        }
+        if (used + cp + 1 > out_len) break; /* keep room for NUL */
+        for (size_t k = 0; k < cp && i + k < len; ++k) {
+            out[used + k] = start[i + k];
+        }
+        used += cp;
+        i += cp;
+    }
+    out[used] = '\0';
+    return 1;
+}
+
+int lp_payment_can_advance(LpPaymentStep step,
+                           LpPaymentValidation validation) {
+    return (step == LP_PAYMENT_STEP_ENTRY &&
+            validation == LP_PAYMENT_VALID) ? 1 : 0;
+}
+
+int lp_payment_can_transmit(LpPaymentStep step,
+                            LpPaymentValidation validation) {
+    return (step == LP_PAYMENT_STEP_CONFIRM &&
+            validation == LP_PAYMENT_VALID) ? 1 : 0;
+}
+
+int lp_payment_validation_message(LpPaymentValidation validation,
+                                  int32_t available,
+                                  int32_t requested,
+                                  char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return -1;
+    const char* msg = nullptr;
+    char insufficient[160];
+    switch (validation) {
+        case LP_PAYMENT_VALID:
+        case LP_PAYMENT_EMPTY_AMOUNT:
+            out[0] = '\0';
+            return 0;
+        case LP_PAYMENT_INVALID_AMOUNT:
+            msg = "Enter a whole-number amount of at least L$ 1.";
+            break;
+        case LP_PAYMENT_BALANCE_UNAVAILABLE:
+            msg = "Waiting for your L$ balance from the grid. "
+                  "Tap Refresh to retry.";
+            break;
+        case LP_PAYMENT_INSUFFICIENT_BALANCE:
+            std::snprintf(insufficient, sizeof(insufficient),
+                          "Insufficient balance: L$ %d exceeds your "
+                          "available L$ %d.",
+                          requested, available);
+            msg = insufficient;
+            break;
+        case LP_PAYMENT_SELF_TRANSFER:
+            msg = "You cannot send L$ to yourself.";
+            break;
+        case LP_PAYMENT_CUSTOM_HIDDEN:
+            msg = "This vendor only accepts its preset L$ buttons.";
+            break;
+        case LP_PAYMENT_OBJECT_NOT_PAYABLE:
+            msg = "This object has disabled all L$ payment options.";
+            break;
+        default:
+            out[0] = '\0';
+            return 0;
+    }
+    std::strncpy(out, msg, out_len - 1);
+    out[out_len - 1] = '\0';
+    return 1;
+}
+
+LpStatus lp_payment_request_price(const char* object_uuid,
+                                  const char* owner_uuid,
+                                  int32_t timeout_ms,
+                                  LpObjectPayPrice* out) {
+    (void)object_uuid;
+    (void)owner_uuid;
+    (void)timeout_ms;
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_payment_submit(const char* target_uuid,
+                           const char* target_name,
+                           int32_t amount,
+                           int32_t is_resident,
+                           const char* owner_name,
+                           const char* description,
+                           int32_t using_custom_input,
+                           int32_t confirmed,
+                           LpPaymentSubmitResult* out_result) {
+    (void)target_name;
+    (void)amount;
+    (void)is_resident;
+    (void)owner_name;
+    (void)description;
+    (void)using_custom_input;
+    (void)out_result;
+    if (target_uuid == nullptr) return LP_INVALID_ARGUMENT;
+    /* THE CONFIRM GATE, enforced in the ABI itself: an
+     * unconfirmed draft is refused here, before any link,
+     * so no caller can send MoneyTransferRequest on a
+     * single tap. */
+    if (!confirmed) return LP_ILLEGAL_STATE;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_payment_refresh_balance(void) {
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_payment_balance(int32_t* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_payment_notices_count(int32_t* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_payment_notice_at(int32_t index,
+                              LpPaymentNotice* out) {
+    (void)index;
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_payment_notice_open(void) {
+    return LP_NOT_LINKED;
+}
+
 } // extern "C"

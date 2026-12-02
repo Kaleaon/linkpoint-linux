@@ -1221,3 +1221,26 @@ add_executable(cycle76_harness
     tools/cycle76_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(cycle76_harness PRIVATE include)
+
+# payment_harness — mirror cycle 77 (Dec 2, 2026): confirmed L$
+# payment modal, PayPriceReply support, and tappable balance
+# notices (Android remote main a5a82c21, Merge PR #3). The pure
+# payment helpers (preset resolution, custom visibility,
+# suggestion, digit sanitize, positive-amount parse, draft
+# amount, validate in trunk order, description sanitize,
+# confirm gates, validation messages) are computed for real
+# by the stub, transcribed from the trunk blobs; the session
+# verbs fail honestly as LP_NOT_LINKED until the base exports
+# the ABI — except lp_payment_submit, which refuses an
+# unconfirmed draft with LP_ILLEGAL_STATE even against the
+# stub, so the confirm gate itself is testable without a
+# session. Same standing as the other harnesses: a LINK CHECK
+# ONLY. The Qt 6 consumption (payment dialog + balance &
+# payments dialog, keyboard-first, XDG config) and the live
+# legs are specified in docs/PAYMENT-PARAMETERS.md, not
+# probed here. NO real L$ transfer leg — sending real money
+# is Joe-gated.
+add_executable(payment_harness
+    tools/payment_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(payment_harness PRIVATE include)

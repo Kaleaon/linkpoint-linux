@@ -9075,3 +9075,142 @@ as expected, zero compile warnings.
   55 GB floor throughout (no downloads anywhere until
   headroom returns or Joe calls it).
 - Base-seed untouched (read-only reference only).
+
+# Verification record — Linkpoint Linux, mirror cycle 77 (Dec 2, 2026)
+
+Cycle 77 mirror target: confirmed L$ payment modal, PayPriceReply
+support, and tappable balance notices, landed on
+Kaleaon/Linkpoint-Android remote main a5a82c21 (Merge PR #3,
+2026-12-02T20:56:51Z; "feat(payments): add confirmed L$ payment
+modal, PayPriceReply support, and tappable balance notices").
+All five focal blobs confirmed via the recursive commit tree of
+a5a82c21 (GitHub's own tree listing, FULL SHAs): modal
+0c47ef92bc796b4278e3504adf290aa6788b2b1f, modal test
+6ce57e76f70c2da6ab2bfdbf8d229b929af83bdf, ViewerSession at target
+5d3d157117f626810e842831d7205ec838239c86, Models.kt payment model
+9f8312b0b616de3491e619422c6509353a4ce3f7, LindenPaymentTest
+bd1892289e0987044f0b3595778e2135eee08774. Read at a5a82c21 ONLY:
+Android remote head c665434c contains PR #10's merge, which
+left DUPLICATE `names`/`requestedNames` declarations in
+ViewerSession.kt :596-599 — the trunk core does NOT compile at
+head.
+
+## 1. What landed (one bounded chunk)
+
+- L$ payment C ABI contract in `include/linkpoint_base.h`
+  (§ LINDEN L$ PAYMENT, +43 counted names): 15 constants
+  (wire numbers 161/162/311/313/314, TRANS_GIFT 5001 /
+  TRANS_PAY_OBJECT 5008, PAY_HIDE -1 / PAY_DEFAULT -2,
+  MAX_PAY_BUTTONS 4, MAX_DESCRIPTION_BYTES 254,
+  MAX_NOTICES 100, REQUEST_TIMEOUT_MS 4000, MAX_DIGITS 9);
+  5 enums (`LpPaymentStep` ENTRY/CONFIRM, `LpPaymentValidation`
+  8 values, `LpPaymentDirection`, `LpPaymentStatus`,
+  `LpPaymentSubmission`); 3 structs (`LpObjectPayPrice`,
+  `LpPaymentNotice`, `LpPaymentSubmitResult`); 13 pure helpers
+  computed for real by the stub (default/visible presets,
+  custom allowed, suggested custom, is-payable, digit
+  sanitize, positive-amount parse, draft amount, validate in
+  trunk order, description sanitize, can-advance /
+  can-transmit, validation message); 7 session verbs
+  (request price, submit, refresh balance, balance, notices
+  count/at, notice open) failing honestly as `LP_NOT_LINKED`.
+  THE CONFIRM GATE lives in the ABI: `lp_payment_submit`
+  with `confirmed == 0` returns `LP_ILLEGAL_STATE` and sends
+  NOTHING — testable against the stub, before any link.
+- `docs/PAYMENT-PARAMETERS.md` (new): trunk model, preset
+  mapping table (§3), confirm-gate rule (§4), entry points
+  translated to Linux (§5), Qt 6 dialog spec (§6), base
+  follow-up (§9), live legs L1–L5 (§10).
+- `tools/payment_harness.cpp` (new) + stub extension +
+  CMake `payment_harness` target.
+- Deliberately NOT declared: no single-tap payObject symbol
+  (the trunk removed `session.payObject(` in PR #3; the C ABI
+  must not reintroduce an unconfirmed path), no raw
+  MoneyTransferRequest builder (built inside
+  `lp_payment_submit` only, after the gate), no live-transfer
+  test symbol (real L$ is Joe-gated), no PayPriceReply decode
+  symbol on the shell side (base-side), no device-id /
+  password / balance-persistence symbol.
+
+## 2. How it was verified
+
+- `payment_harness` compiles clean (`g++ -std=c++17 -Wall
+  -Wextra`, zero warnings) + runs, all 92 stub checks pass
+  (P1 9, P2 4, P3 4, P4 9, P5 6, P6 9, P7 7, P8 13, P9 7,
+  P10 9, P11 6, P12 9 — P1–P10 reproduce the trunk's
+  LindenPaymentModalTest / LindenPaymentTest vectors
+  vector-for-vector: vendor `[75, 150, 20]` custom hidden,
+  tip jar `[25, 50, 100, 250]` prefilled "25", resident
+  `[1, 5, 10, 20]`, core `[50, 100, 20]` / all-PAY_DEFAULT /
+  locked, sanitize `"-12.5 L$" → "125"`, empty draft,
+  ENTRY+Valid may NOT transmit, over-balance
+  `InsufficientBalance(500, 501)`).
+- Two harness errors caught in-cycle, both fixed in the
+  harness (the stub was right): two P8 checks used `||`
+  with a vacuous first operand that would have passed
+  regardless — rewritten as direct assertions; a
+  `-Wstringop-truncation` warning from `strncpy` of a
+  36-char UUID — replaced with `memcpy` over the
+  memset'd buffer (zero warnings now).
+- One environment note: `/tmp/pay77` (fetched trunk blobs
+  + harness binary) vanished between exec calls — /tmp is
+  cleaned aggressively here; the harness binary was
+  rebuilt in the same command that ran it, and the run log
+  lives at goal hidden_files/scratch-c77/run_all.log.
+- Full re-run TOTAL 5415 [ok] across 61 harnesses (5323
+  cycle-76 baseline + 92 new; run-log diff vs cycle 76
+  shows payment_harness as the only added harness and no
+  changed harness; every prior harness matches its
+  baseline count exactly — voice_signaling 132,
+  object_media 64, u57 180, director 236, diagnostics 110,
+  i18n 99, language_section 87, u32 83, xr_seam 211,
+  cycle74 88, cycle75 145, cycle76 123; zero [FAIL]
+  markers; run log at goal hidden_files/scratch-c77/
+  run_all.log); local OpenSim answers on 127.0.0.1:9000
+  (HTTP 404 = grid listening; grid was UP at cycle start,
+  no restore needed); nothing downloaded, /tmp harness
+  binaries removed.
+- Base surface (local base-seed 9ab9dd4, read-only): the
+  wire numbers exist (`Wire.kt`: RequestPayPrice 161,
+  PayPriceReply 162, MoneyTransferRequest 311,
+  MoneyBalanceRequest 313, MoneyBalanceReply 314) and
+  `Messages.kt` builds `moneyTransferRequest` /
+  `moneyBalanceRequest` — but there is NO
+  `Incoming.PayPriceReply` decode, NO `requestPayPrice`
+  builder, and NO `ObjectPayPrice` / `PaymentValidator` /
+  `PaymentNotice` / `PaymentValidationResult` /
+  `PaymentSubmissionResult` / `PaymentDirection` /
+  `PaymentStatus` model types in commonMain. The payment
+  model lives in the Android trunk core, not linkpoint-base.
+  Recorded as the base follow-up in
+  docs/PAYMENT-PARAMETERS.md §9; base-seed untouched.
+
+## 3. Live legs (specified, not run)
+
+- L1 vendor / L2 tip jar / L3 resident gift / L4 gates /
+  L5 notices — see docs/PAYMENT-PARAMETERS.md §10. All
+  five wait on the `.so` link (+ Qt 6 for the widget legs).
+  L1–L3 move REAL L$ on the grid — Joe-gated; on the local
+  OpenSim they move test L$ only, and only with his
+  go-ahead for a live session.
+
+## 4. What is still pending (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM) — the payment dialog and the
+  balance & payments dialog are specified in
+  docs/PAYMENT-PARAMETERS.md §6, not built.
+- Base `.so` link (no C ABI export yet — the header remains
+  a documented target contract; the pure helpers run in the
+  stub, the session verbs fail honestly, and the confirm
+  gate itself is testable via `LP_ILLEGAL_STATE`).
+- Base commonMain payment claim (§9 above): the model types
+  + `PayPriceReply` decode + `requestPayPrice` builder must
+  land in base before the `.so` can serve `lp_payment_*`.
+- Live payment legs L1–L5 wait on the `.so` (+ Qt 6, +
+  Joe's go-ahead for any real L$ movement).
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 54 GB free at cycle start and close — BELOW the
+  55 GB floor throughout (no downloads anywhere until
+  headroom returns or Joe calls it).
+- Base-seed untouched (read-only reference only).

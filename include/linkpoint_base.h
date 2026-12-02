@@ -22994,6 +22994,481 @@ LpStatus lp_update_download_verify(const char* path,
  */
 LpStatus lp_update_install_handoff(const char* path);
 
+/* ==================================================================
+ * LINDEN L$ PAYMENT (mirror cycle 77, Dec 2, 2026) — confirmed
+ * L$ payment modal, PayPriceReply support, and tappable
+ * balance notices, landed on Linkpoint-Android remote main
+ * a5a82c21 (Merge PR #3, 2026-12-02T20:56:51Z; "feat(payments):
+ * add confirmed L$ payment modal, PayPriceReply support, and
+ * tappable balance notices").
+ * Trunk surface (blobs SHA-verified on decode, pinned FULL):
+ *   ui/LindenPaymentModal.kt  0c47ef92bc796b4278e3504adf290aa6788b2b1f
+ *   ui/LindenPaymentModalTest.kt 6ce57e76f70c2da6ab2bfdbf8d229b929af83bdf
+ *   core/ViewerSession.kt (target) 5d3d157117f626810e842831d7205ec838239c86
+ *   core/model/Models.kt (payment model, pre-existing)
+ *                             9f8312b0b616de3491e619422c6509353a4ce3f7
+ *   core/LindenPaymentTest.kt bd1892289e0987044f0b3595778e2135eee08774
+ * Reference: official viewer llfloaterpay.cpp / llpayinfo.h
+ * (PAY_HIDE = -1, PAY_DEFAULT = -2, [1, 5, 10, 20]).
+ * Trunk-head WARNING: do NOT read these files at Android
+ * remote head c665434c — PR #10's merge left duplicate
+ * `names`/`requestedNames` declarations in ViewerSession.kt
+ * :596-599 and the trunk core does not compile there.
+ * Base surface (local base-seed 9ab9dd4, read-only): the
+ * WIRE NUMBERS exist (Wire.kt: RequestPayPrice 161,
+ * PayPriceReply 162, MoneyTransferRequest 311,
+ * MoneyBalanceRequest 313, MoneyBalanceReply 314) and
+ * Messages.kt builds moneyTransferRequest (Low 311) and
+ * moneyBalanceRequest (Low 313) — but there is NO
+ * Incoming.PayPriceReply decode, NO requestPayPrice
+ * builder, and NO ObjectPayPrice / PaymentValidator /
+ * PaymentNotice / PaymentValidationResult /
+ * PaymentSubmissionResult / PaymentDirection /
+ * PaymentStatus model types in commonMain. The header
+ * below is therefore a documented TARGET contract the
+ * base-side export must satisfy; see
+ * docs/PAYMENT-PARAMETERS.md §9 for the base follow-up.
+ * The base C ABI export is the standing Linux blocker.
+ * ================================================================== */
+
+/* Payment wire numbers (Wire.kt / Messages.kt, trunk core). */
+#define LP_PAYMENT_MSG_REQUEST_PAY_PRICE      161
+#define LP_PAYMENT_MSG_PAY_PRICE_REPLY        162
+#define LP_PAYMENT_MSG_MONEY_TRANSFER_REQUEST 311
+#define LP_PAYMENT_MSG_MONEY_BALANCE_REQUEST  313
+#define LP_PAYMENT_MSG_MONEY_BALANCE_REPLY    314
+
+/* Official viewer transaction types (lltransactiontypes.h,
+ * PaymentValidator.TRANS_GIFT / TRANS_PAY_OBJECT). */
+#define LP_PAYMENT_TRANS_GIFT       5001
+#define LP_PAYMENT_TRANS_PAY_OBJECT 5008
+
+/* llpayinfo.h pay-price sentinels (ObjectPayPrice). */
+#define LP_PAY_HIDE    (-1)
+#define LP_PAY_DEFAULT (-2)
+#define LP_PAY_MAX_BUTTONS 4
+
+/* LindenPaymentModalDefaults / ObjectPayPrice constants. */
+#define LP_PAYMENT_DEFAULT_BUTTON_COUNT 4
+#define LP_PAYMENT_MAX_DESCRIPTION_BYTES 254
+#define LP_PAYMENT_MAX_NOTICES 100
+#define LP_PAYMENT_REQUEST_TIMEOUT_MS 4000
+#define LP_PAYMENT_MAX_DIGITS 9
+
+/* The two-step modal flow (PaymentModalStep): ENTRY collects
+ * the amount, CONFIRM reviews it. MoneyTransferRequest is
+ * NEVER sent from ENTRY — lp_payment_submit refuses an
+ * unconfirmed draft (LP_ILLEGAL_STATE), it does not queue
+ * it. */
+typedef enum LpPaymentStep {
+    LP_PAYMENT_STEP_ENTRY = 0,
+    LP_PAYMENT_STEP_CONFIRM = 1
+} LpPaymentStep;
+
+/* Local pre-flight validation result
+ * (PaymentValidationResult). Field order mirrors the
+ * trunk sealed class; InsufficientBalance carries
+ * (available, requested) — see lp_payment_validate. */
+typedef enum LpPaymentValidation {
+    LP_PAYMENT_VALID = 0,
+    LP_PAYMENT_EMPTY_AMOUNT = 1,
+    LP_PAYMENT_INVALID_AMOUNT = 2,
+    LP_PAYMENT_BALANCE_UNAVAILABLE = 3,
+    LP_PAYMENT_INSUFFICIENT_BALANCE = 4,
+    LP_PAYMENT_SELF_TRANSFER = 5,
+    LP_PAYMENT_CUSTOM_HIDDEN = 6,
+    LP_PAYMENT_OBJECT_NOT_PAYABLE = 7
+} LpPaymentValidation;
+
+/* PaymentDirection / PaymentStatus (PaymentNotice). */
+typedef enum LpPaymentDirection {
+    LP_PAYMENT_OUTGOING = 0,
+    LP_PAYMENT_INCOMING = 1,
+    LP_PAYMENT_SYSTEM = 2
+} LpPaymentDirection;
+
+typedef enum LpPaymentStatus {
+    LP_PAYMENT_SENT = 0,
+    LP_PAYMENT_CONFIRMED = 1,
+    LP_PAYMENT_RECEIVED = 2,
+    LP_PAYMENT_FAILED = 3
+} LpPaymentStatus;
+
+/* Outcome of lp_payment_submit (PaymentSubmissionResult). */
+typedef enum LpPaymentSubmission {
+    LP_PAYMENT_SUBMIT_SENT = 0,
+    LP_PAYMENT_SUBMIT_REJECTED = 1,
+    LP_PAYMENT_SUBMIT_DISCONNECTED = 2
+} LpPaymentSubmission;
+
+/* Scripted object pay-price configuration from
+ * PayPriceReply (Low 162, llSetPayPrice), matching
+ * ObjectPayPrice. `object_uuid` is the 36-char hyphenated
+ * UUID. `default_pay_price` is DefaultPayPrice
+ * (PAY_HIDE = custom hidden, PAY_DEFAULT = no suggestion,
+ * > 0 = suggested custom amount). `raw_buttons` holds the
+ * wire button slots in order (0..3); `button_count` is
+ * how many are present (0..4) — the reply always carries
+ * 4, but a shorter list is a legal partial. */
+typedef struct LpObjectPayPrice {
+    char object_uuid[37];
+    int32_t default_pay_price;
+    int32_t raw_buttons[LP_PAY_MAX_BUTTONS];
+    int32_t button_count;
+} LpObjectPayPrice;
+
+/* Session-scoped record of an L$ transfer or simulator
+ * MoneyBalanceReply payment notice (PaymentNotice).
+ * `description` / `simulator_message` hold at most
+ * LP_PAYMENT_MAX_DESCRIPTION_BYTES UTF-8 bytes of text
+ * (the buffers carry one extra byte for the NUL).
+ * `balance_after` is meaningful only when
+ * `has_balance_after` is 1. `target_uuid` is empty and
+ * `has_target_uuid` is 0 for a SYSTEM notice with no
+ * target. */
+typedef struct LpPaymentNotice {
+    int64_t id;
+    LpPaymentDirection direction;
+    LpPaymentStatus status;
+    char target_uuid[37];
+    int32_t has_target_uuid;
+    char target_name[256];
+    int32_t is_resident;
+    char owner_name[256];
+    int32_t has_owner_name;
+    int32_t amount;
+    char description[256];
+    char simulator_message[256];
+    int32_t balance_after;
+    int32_t has_balance_after;
+    int64_t timestamp_ms;
+} LpPaymentNotice;
+
+/* Outcome of lp_payment_submit. `reason` is meaningful
+ * only when `outcome` is LP_PAYMENT_SUBMIT_REJECTED;
+ * `notice` / `has_notice` only when SENT. */
+typedef struct LpPaymentSubmitResult {
+    LpPaymentSubmission outcome;
+    LpPaymentValidation reason;
+    LpPaymentNotice notice;
+    int32_t has_notice;
+} LpPaymentSubmitResult;
+
+/*
+ * lp_payment_default_presets — ObjectPayPrice.DEFAULT_BUTTONS:
+ * the resident quick amounts [1, 5, 10, 20]. Returns 1 and
+ * fills `out` (up to `out_capacity` entries, `out_count`
+ * set to 4); returns -1 when `out` is NULL, `out_capacity`
+ * is < 4, or `out_count` is NULL. Pure: the stub computes
+ * it for real.
+ */
+int lp_payment_default_presets(int32_t* out, int32_t out_capacity,
+                               int32_t* out_count);
+
+/*
+ * lp_payment_visible_presets — ObjectPayPrice.visiblePresetButtons:
+ * resolved quick-pay preset amounts in wire order
+ * (llfloaterpay.cpp processPayPriceReply): slots marked
+ * PAY_HIDE (-1) or non-positive are omitted; slots marked
+ * PAY_DEFAULT (-2) resolve to DEFAULT_BUTTONS at the same
+ * index. Only the first LP_PAY_MAX_BUTTONS slots are read.
+ * Returns 1 and fills `out` with the visible amounts
+ * (`out_count` set, 0 when none are visible); returns -1
+ * when `out` is NULL, `out_capacity` is < 4, or
+ * `out_count` is NULL. A NULL `price` means "no
+ * PayPriceReply yet" and yields 0 presets — the modal
+ * shows its loading state, never invented buttons. Pure:
+ * the stub computes it for real.
+ */
+int lp_payment_visible_presets(const LpObjectPayPrice* price,
+                               int32_t* out, int32_t out_capacity,
+                               int32_t* out_count);
+
+/*
+ * lp_payment_custom_allowed — ObjectPayPrice.allowCustomAmount
+ * as the modal reads it (LindenPaymentModalDefaults.
+ * isCustomInputVisible): residents may always type a custom
+ * amount; for an object, custom input is allowed unless
+ * DefaultPayPrice == PAY_HIDE (-1). Returns 1 when custom
+ * input is visible, 0 when it is hidden. A NULL `price`
+ * for an object means "no PayPriceReply yet" and returns 0
+ * (hidden while loading). Pure: the stub computes it for
+ * real.
+ */
+int lp_payment_custom_allowed(int32_t is_resident,
+                              const LpObjectPayPrice* price);
+
+/*
+ * lp_payment_suggested_custom — ObjectPayPrice.
+ * suggestedCustomAmount as the modal reads it
+ * (initialCustomInput): residents start with no custom
+ * input; for an object, DefaultPayPrice > 0 pre-fills
+ * that amount, anything else (PAY_HIDE / PAY_DEFAULT /
+ * 0 / negative) pre-fills nothing. Returns 1 and fills
+ * `out` when a suggestion exists; returns 0 when there
+ * is none; returns -1 when `out` is NULL. A NULL `price`
+ * yields 0. Pure: the stub computes it for real.
+ */
+int lp_payment_suggested_custom(int32_t is_resident,
+                                const LpObjectPayPrice* price,
+                                int32_t* out);
+
+/*
+ * lp_payment_is_payable — ObjectPayPrice.isPayable: true
+ * when at least one preset button or custom amount entry
+ * is available. Returns 1 when payable, 0 when not
+ * (all buttons hidden AND custom hidden — the locked
+ * object); returns -1 when `price` is NULL. Pure: the
+ * stub computes it for real.
+ */
+int lp_payment_is_payable(const LpObjectPayPrice* price);
+
+/*
+ * lp_payment_sanitize_digits — LindenPaymentModalDefaults.
+ * sanitizeDigitsInput: keep only ASCII digits, at most
+ * LP_PAYMENT_MAX_DIGITS (9). "-12.5 L$" -> "125".
+ * Returns 1 and writes the sanitized text ("" when nothing
+ * survives); returns -1 when `raw` or `out` is NULL or
+ * `out_len` is 0. Pure: the stub computes it for real.
+ */
+int lp_payment_sanitize_digits(const char* raw,
+                               char* out, size_t out_len);
+
+/*
+ * lp_payment_parse_positive_amount — PaymentValidator.
+ * parsePositiveAmount: a strictly positive integer L$
+ * amount (>= 1), rejecting zero, negatives, decimals and
+ * overflow. Returns 1 and fills `out` on a positive
+ * amount; returns 0 when the input is empty, has a
+ * non-digit, or overflows int32 (including a 10-digit
+ * run the 9-digit sanitizer would never produce);
+ * returns -1 when `out` is NULL. A NULL `raw` reads as
+ * empty and returns 0. Pure: the stub computes it for
+ * real.
+ */
+int lp_payment_parse_positive_amount(const char* raw,
+                                     int32_t* out);
+
+/*
+ * lp_payment_draft_amount — the amount half of
+ * LindenPaymentModalDefaults.evaluateDraft: the effective
+ * amount of the current draft. The custom input wins
+ * whenever it is non-empty (a selected preset is cleared
+ * the moment custom text is typed); otherwise the
+ * selected preset stands. `selected_preset` is -1 when
+ * no preset is selected. Returns 1 and fills `out` when
+ * the draft carries a positive amount; returns 0 when
+ * the draft carries none (no preset and empty custom, or
+ * custom text that is not a positive integer); returns -1
+ * when `out` is NULL. A NULL `custom_input` reads as "".
+ * Pure: the stub computes it for real.
+ */
+int lp_payment_draft_amount(int32_t selected_preset,
+                            const char* custom_input,
+                            int32_t* out);
+
+/*
+ * lp_payment_validate — PaymentValidator.validate, in
+ * trunk order (do not reorder — the order is the
+ * contract): (1) resident self-transfer (target ==
+ * self, both UUIDs present) -> SELF_TRANSFER; (2) for an
+ * object with a known pay price, not payable ->
+ * OBJECT_NOT_PAYABLE, custom input while hidden ->
+ * CUSTOM_HIDDEN; (3) no amount: raw input empty ->
+ * EMPTY_AMOUNT, else INVALID_AMOUNT; (4) amount < 1 ->
+ * INVALID_AMOUNT; (5) balance unknown (NULL) ->
+ * BALANCE_UNAVAILABLE; (6) amount > balance ->
+ * INSUFFICIENT_BALANCE (out_available / out_requested
+ * filled when non-NULL); (7) else VALID. `amount` NULL
+ * means "no parsed amount"; `balance` NULL means
+ * "balance not yet fetched". `target_uuid` / `self_uuid`
+ * are 36-char hyphenated UUIDs; either may be NULL, in
+ * which case the self-transfer check is skipped.
+ * `pay_price` NULL for an object means "no PayPriceReply
+ * yet" and skips the payability checks (the modal is in
+ * its loading state). Returns 1 and fills
+ * `out_validation` (and the available/requested pair for
+ * INSUFFICIENT_BALANCE, 0 otherwise); returns -1 when
+ * `out_validation` is NULL. Pure: the stub computes it
+ * for real.
+ */
+int lp_payment_validate(const int32_t* amount,
+                        int32_t raw_input_empty,
+                        const int32_t* balance,
+                        int32_t is_resident,
+                        const char* target_uuid,
+                        const char* self_uuid,
+                        const LpObjectPayPrice* pay_price,
+                        int32_t using_custom_input,
+                        LpPaymentValidation* out_validation,
+                        int32_t* out_available,
+                        int32_t* out_requested);
+
+/*
+ * lp_payment_sanitize_description — PaymentValidator.
+ * sanitizeDescription: trim surrounding whitespace, then
+ * truncate cleanly on UTF-8 code-point boundaries within
+ * LP_PAYMENT_MAX_DESCRIPTION_BYTES (254) bytes. Returns 1
+ * and writes the cleaned text ("" when the input is blank);
+ * returns -1 when `description` or `out` is NULL or
+ * `out_len` is 0. Pure: the stub computes it for real.
+ * One documented divergence: the trunk trims Unicode
+ * whitespace; the C helper trims ASCII whitespace
+ * (space/tab/CR/LF/VT/FF) — the byte budget and the
+ * code-point-boundary rule are identical.
+ */
+int lp_payment_sanitize_description(const char* description,
+                                    char* out, size_t out_len);
+
+/*
+ * lp_payment_can_advance — LindenPaymentModalDefaults.
+ * canAdvanceToConfirmation: ENTRY step AND a Valid
+ * draft may move to CONFIRM. Returns 1 when the Review
+ * button may be enabled, 0 otherwise. Pure: the stub
+ * computes it for real.
+ */
+int lp_payment_can_advance(LpPaymentStep step,
+                           LpPaymentValidation validation);
+
+/*
+ * lp_payment_can_transmit — LindenPaymentModalDefaults.
+ * canTransmitMoneyTransfer: CONFIRM step AND a Valid
+ * draft may send MoneyTransferRequest. A Valid draft in
+ * ENTRY may NOT transmit — this is the single-tap guard.
+ * Returns 1 when the Confirm button may be enabled, 0
+ * otherwise. Pure: the stub computes it for real.
+ */
+int lp_payment_can_transmit(LpPaymentStep step,
+                            LpPaymentValidation validation);
+
+/*
+ * lp_payment_validation_message — LindenPaymentModalDefaults.
+ * validationMessage: the user-facing line for a
+ * validation result, or none. Valid and EmptyAmount
+ * carry no message (return 0, `out` set to "" when
+ * non-NULL); every other result returns 1 and writes
+ * its message. `available` / `requested` feed only the
+ * INSUFFICIENT_BALANCE line ("Insufficient balance:
+ * L$ <requested> exceeds your available L$ <available>.").
+ * Returns -1 when `out` is NULL or `out_len` is 0. Pure:
+ * the stub computes it for real.
+ */
+int lp_payment_validation_message(LpPaymentValidation validation,
+                                  int32_t available,
+                                  int32_t requested,
+                                  char* out, size_t out_len);
+
+/*
+ * lp_payment_request_price — ViewerSession.
+ * requestObjectPayPrice: query an object's PayPriceReply
+ * (Low 162) via RequestPayPrice (Low 161), and also
+ * request its ObjectPropertiesFamily (Medium 5 -> Medium 9)
+ * + owner UUIDNameRequest so object name and owner name
+ * are known before user confirmation (llfloaterpay.cpp).
+ * `owner_uuid` may be NULL (resolved from the scene /
+ * properties when unknown). `timeout_ms` <= 0 means the
+ * trunk default LP_PAYMENT_REQUEST_TIMEOUT_MS (4000).
+ * Session verb: LP_NOT_LINKED until the base exports the
+ * ABI (needs the live circuit + the PayPriceReply
+ * decode, which base commonMain does not have yet).
+ */
+LpStatus lp_payment_request_price(const char* object_uuid,
+                                  const char* owner_uuid,
+                                  int32_t timeout_ms,
+                                  LpObjectPayPrice* out);
+
+/*
+ * lp_payment_submit — ViewerSession.submitConfirmedPayment:
+ * validate and transmit a confirmed L$ transfer
+ * (MoneyTransferRequest, Low 311; TRANS_GIFT 5001 for a
+ * resident, TRANS_PAY_OBJECT 5008 for an object),
+ * immediately refresh the session L$ balance
+ * (MoneyBalanceRequest, Low 313), and record the transfer
+ * in the session payment-notice log. THE CONFIRM GATE:
+ * `confirmed` must be 1 — the shell may only call with
+ * confirmed == 1 after the user pressed Confirm on the
+ * CONFIRM step. A call with confirmed == 0 returns
+ * LP_ILLEGAL_STATE and sends NOTHING: the refusal lives
+ * in the ABI, not only in the dialog, so no caller can
+ * reintroduce a single-tap transfer. `description` is
+ * resident-only (sanitized to 254 UTF-8 bytes); for an
+ * object it is ignored and sent as "". `owner_name` may
+ * be NULL. Session verb: LP_NOT_LINKED until the base
+ * exports the ABI (and until then the stub returns
+ * LP_ILLEGAL_STATE for an unconfirmed draft, so the gate
+ * itself is testable without a session).
+ */
+LpStatus lp_payment_submit(const char* target_uuid,
+                           const char* target_name,
+                           int32_t amount,
+                           int32_t is_resident,
+                           const char* owner_name,
+                           const char* description,
+                           int32_t using_custom_input,
+                           int32_t confirmed,
+                           LpPaymentSubmitResult* out_result);
+
+/*
+ * lp_payment_refresh_balance — ViewerSession.refreshBalance:
+ * send MoneyBalanceRequest (Low 313) for the current
+ * session. Session verb: LP_NOT_LINKED until the base
+ * exports the ABI.
+ */
+LpStatus lp_payment_refresh_balance(void);
+
+/*
+ * lp_payment_balance — the session's last known L$
+ * balance (ViewerSession.balance, filled by
+ * MoneyBalanceReply Low 314). Returns LP_OK and fills
+ * `out` when a balance is known; returns LP_NOT_LINKED
+ * until the base exports the ABI (there is no stable
+ * default balance — unlike a prefs default, an unknown
+ * balance must stay unknown, and the modal shows "L$ —").
+ */
+LpStatus lp_payment_balance(int32_t* out);
+
+/*
+ * lp_payment_notices_count — the session payment-notice
+ * log size (ViewerSession.paymentNotices, at most
+ * LP_PAYMENT_MAX_NOTICES entries, newest first).
+ * Session verb: LP_NOT_LINKED until the base exports the
+ * ABI.
+ */
+LpStatus lp_payment_notices_count(int32_t* out);
+
+/*
+ * lp_payment_notice_at — one entry of the session
+ * payment-notice log by index (0 = newest). Session verb:
+ * LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_payment_notice_at(int32_t index,
+                              LpPaymentNotice* out);
+
+/*
+ * lp_payment_notice_open — open the Balance & Payments
+ * dialog (BalanceAndPaymentsDialog): the live region
+ * balance + the session payment-notice list, opened by
+ * tapping the top-bar L$ pill in any layout pack. This
+ * is the Qt consumption verb for the tappable balance
+ * notices; the dialog itself is a Qt 6 widget (see
+ * docs/PAYMENT-PARAMETERS.md §6), not a C symbol.
+ * Session verb: LP_NOT_LINKED until the base exports the
+ * ABI.
+ */
+LpStatus lp_payment_notice_open(void);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no single-tap payObject symbol —
+ * the trunk REMOVED session.payObject( in PR #3 (its
+ * WorldActionSheet test asserts the call is gone) and the
+ * C ABI must not reintroduce an unconfirmed path; no raw
+ * MoneyTransferRequest builder symbol (the packet is
+ * built inside lp_payment_submit only, after the gate);
+ * no live-transfer test symbol (sending real L$ is
+ * Joe-gated — verify with vectors + harness only);
+ * no per-install device-id symbol (the shell owns its
+ * device id, see the parameters doc §2). */
+
 
 #ifdef __cplusplus
 }
