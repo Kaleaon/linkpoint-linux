@@ -7827,3 +7827,124 @@ player work).
   floor. Nothing was downloaded this cycle; source-only work,
   /tmp harness binaries removed.
 - Base-seed untouched.
+
+---
+
+# Verification record — Linkpoint Linux, mirror cycle 68 (Dec 2, 2026)
+
+## 1. What landed
+
+ObjectMedia perms coherence (design §6, Phase 5 producer ->
+playback contract check), against the cycle-63 producer +
+cycle-67 playback contract and the landed Android trunk
+(local `~/workspace/linkpoint-android` @ `36ff396`, remote
+main `5c7f4e60`; producer @ `a7c818b`, remote `c36b5ac6`).
+No base work — base has no ObjectMedia producer at
+`f251ca87` and no exported C ABI; base-seed untouched, no
+WORK-QUEUE claim.
+
+FINDING (F67.14-class divergence, fixed this cycle): the
+trunk's `MediaEntry` defaults `permsInteract` /
+`permsControl` to `PERM_ALL` (0x7) — the viewer's
+`LLMediaEntry` ctor sets `mPermsInteract`/`mPermsControl`
+to `PERM_ALL`, and `ObjectMedia.parseEntry` reads missing
+keys with `intOr(..., PERM_ALL)`. The Linux contract
+stated the missing-key defaults as a blanket "empty
+strings, false, 0" in the `LpMediaEntry` comment and in
+`docs/OBJECT-MEDIA-PARAMETERS.md`, and the stub's
+`lp_media_entry_at` zero-filled the whole entry — perms
+came back 0 (`PERM_NONE`) on the entry path, wrongly
+locking everyone out of a fresh entry.
+
+- `include/linkpoint_base.h`: `LpMediaEntry` comment now
+  carves perms out to `LP_MEDIA_PERM_ALL`, citing the
+  viewer ctor + trunk `intOr(..., PERM_ALL)`.
+- `tools/linkpoint_base_stub.cpp`: `lp_media_entry_at`
+  still returns `LP_NOT_LINKED`, but now echoes the
+  trunk's fresh-entry default — `perms_interact` /
+  `perms_control` = `LP_MEDIA_PERM_ALL` — after the
+  memset, like `lp_media_autoplay_get` echoes both
+  autoplay defaults (1).
+- `docs/OBJECT-MEDIA-PARAMETERS.md`: same carve-out.
+- `tools/object_media_harness.cpp`: two new vectors —
+  the five PERM bits pinned in the producer harness, and
+  the entry_at regression vector (entry zeroed except
+  perms = `PERM_ALL`, not `PERM_NONE`).
+
+## 2. What was verified and coheres (no change needed)
+
+Pinned field-for-field against trunk `36ff396`
+(`ObjectMedia.kt` + `MediaPlayback.kt`):
+
+- Perms: `PERM_NONE 0x0 / OWNER 0x1 / GROUP 0x2 / ANYONE
+  0x4 / ALL 0x7`; `MediaEntry.permsInteract` /
+  `permsControl` default `PERM_ALL`; parse uses
+  `intOr(map["perms_interact"], PERM_ALL)` /
+  `intOr(map["perms_control"], PERM_ALL)`; all other
+  fields default `""` / `false` / `0`.
+- Autoplay three-way AND: `entry.autoPlay &&
+  parcelMediaAutoPlayEnabled && tentativeAutoPlay`
+  (`MediaPlayback.kt:130`); the stub's
+  `lp_media_playback_is_auto_playable` is the same AND;
+  both autoplay defaults are 1 (stub echoes them).
+- Navigate payload exactly `{object_id, current_url,
+  texture_index}` — no verb field
+  (`llmediadataclient.cpp:1049`); navigation allowed =
+  whitelist + `permitsInteract` (`MediaPlayback.kt:209`);
+  blocked -> bounce-back to current URL, else home URL,
+  else fail + unload.
+- Frame queue bounded at 256, drop-oldest, `LOADING` /
+  `PLAYING` only; media-first texture lookup
+  (`GpuTextures.get`); max texture 2048 as a REJECTION
+  bound, not a clamp; dirty-rect V orientation NOT pinned
+  — passed through unchanged.
+- Deliberately NOT declared (unchanged): NO
+  video-decoder symbol (no CEF/libvlc plugin exists yet);
+  no LLSD parse / payload-builder / per-update
+  texture-recreate / `alt_image_enable` fallback /
+  Filament / idle-throttle / retry back-off symbols.
+- Counts: 10 pure helpers + 17 counted session verbs
+  in the playback section (freeze 341 -> 358 standalone /
+  351 -> 368 standing order, PROPOSED-ONLY); 12 counted
+  session verbs in the producer section (freeze 329 ->
+  341 / 339 -> 351, PROPOSED-ONLY).
+
+## 3. Harness results
+
+All 53 harnesses re-run after the stub change (stub
+compiled once, linked per harness — the cycle-63 method):
+compiled clean (`g++ -std=c++17 -Wall -Wextra`, zero
+warnings), all ran rc 0, zero bracketed `[FAIL]`
+markers. `TOTAL 4512 [ok]` = 4510 cycle-67 baseline + 2
+new vectors (`object_media` 62 -> 64; `media_playback`
+still 102; `u57` still 180, `director` 236,
+`diagnostics` 110, `i18n` 99, `language_section` 87;
+`login` + `animesh` ran rc 0, `base_not_linked`, in
+their different format). Every call fails honestly vs
+the stub (`base_not_linked`). Run log:
+goal `hidden_files/scratch-mpb68/run_all.log`.
+`/tmp` harness binaries removed.
+
+## 4. Live legs (not attempted — wait on the .so)
+
+- No live leg: no `.so`, no Qt build, no decoder;
+  OpenSim has no ObjectMedia cap; live legs L1–L7 wait
+  on the `.so` + a live session + a decoder. Local
+  OpenSim answers on `127.0.0.1:9000` (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore
+  needed).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet — the header
+  remains a documented target contract).
+- Live ObjectMedia legs L1–L7 wait on the `.so` + a
+  live session + a decoder (+ Qt 6 for the
+  controls/floater legs).
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start and close — BELOW the
+  55 GB floor. Nothing was downloaded this cycle;
+  source-only work, /tmp harness binaries removed.
+- Base-seed untouched.
