@@ -9996,4 +9996,623 @@ int lp_login_first_login(void) {
                   the base's LoginTest unit test. */
 }
 
+/* ---- Render-others-as / avatar complexity (U-57) — stub --------- */
+/* PURE helpers compute for real (they are the base's own pure
+ * functions, ported verbatim — see the header); session verbs fail
+ * honestly with LP_NOT_LINKED / -1 until the base exports the ABI. */
+
+static int u57_is_complexity_mode(int v) {
+    return v == LP_RENDER_COMPLEXITY_LIMIT_BY_COMPLEXITY ||
+           v == LP_RENDER_COMPLEXITY_ALWAYS_SHOW_FRIENDS ||
+           v == LP_RENDER_COMPLEXITY_ONLY_SHOW_FRIENDS;
+}
+
+int lp_render_settings_defaults(LpRenderSettings* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    out->complexity_mode = LP_RENDER_COMPLEXITY_LIMIT_BY_COMPLEXITY;
+    out->max_complexity = LP_RENDER_MAX_COMPLEXITY_DISABLED;
+    out->max_non_impostors = LP_RENDER_MAX_NON_IMPOSTORS_DEFAULT;
+    out->max_art_ms = LP_RENDER_MAX_ART_MS;
+    out->friends_only = 0;
+    out->lod_factor = LP_RENDER_LOD_FACTOR_DEFAULT;
+    out->physics_lod_factor = LP_RENDER_PHYSICS_LOD_FACTOR_DEFAULT;
+    out->auto_tune_impostor_by_dist = 0;
+    out->auto_tune_impostor_far_away_distance =
+        LP_RENDER_AUTO_TUNE_IMPOSTOR_FAR_AWAY_DISTANCE;
+    out->allow_self_impostor = 0;
+    out->max_attachment_complexity =
+        LP_RENDER_MAX_ATTACHMENT_COMPLEXITY_DEFAULT;
+    out->auto_mute_surface_area_limit =
+        LP_RENDER_AUTO_MUTE_SURFACE_AREA_LIMIT;
+    out->show_my_complexity_changes = LP_RENDER_SHOW_MY_COMPLEXITY_CHANGES;
+    out->complexity_changes_pop_up_delay = LP_RENDER_COMPLEXITY_POPUP_DELAY;
+    out->colorize_jellydolls = 0;
+    out->friends_always_full = 1;
+    out->nearby_exceptions = 0;
+    out->nearby_range_meters = LP_RENDER_NEARBY_RANGE_METERS;
+    out->others_mode = LP_RENDER_OTHERS_EVERYONE;
+    return 0;
+}
+
+static int u57_render_friend(const LpRenderDecisionInputs* in,
+                             const LpRenderSettings* s) {
+    return in->is_friend && u57_is_complexity_mode(s->complexity_mode) &&
+           s->complexity_mode != LP_RENDER_COMPLEXITY_LIMIT_BY_COMPLEXITY;
+}
+
+int lp_render_is_too_complex(const LpRenderDecisionInputs* inputs,
+                             const LpRenderSettings* settings) {
+    if (inputs == nullptr || settings == nullptr) return 0;
+    if (inputs->is_self || u57_render_friend(inputs, settings) ||
+        inputs->setting == LP_VISUAL_MUTE_ALWAYS_RENDER)
+        return 0;
+    if (settings->complexity_mode ==
+            LP_RENDER_COMPLEXITY_ONLY_SHOW_FRIENDS &&
+        !inputs->is_control_avatar)
+        return 1;
+    return settings->max_complexity > 0 &&
+           (inputs->complexity > settings->max_complexity ||
+            (settings->auto_mute_surface_area_limit > 0.0f &&
+             inputs->attachment_surface_area >
+                 settings->auto_mute_surface_area_limit));
+}
+
+int lp_render_is_too_slow(const LpRenderDecisionInputs* inputs,
+                          const LpRenderSettings* settings) {
+    if (inputs == nullptr || settings == nullptr) return 0;
+    if (inputs->is_control_avatar) return inputs->too_slow ? 1 : 0;
+    if (u57_render_friend(inputs, settings) ||
+        inputs->setting == LP_VISUAL_MUTE_ALWAYS_RENDER)
+        return 0;
+    if (settings->complexity_mode ==
+        LP_RENDER_COMPLEXITY_ONLY_SHOW_FRIENDS)
+        return 1;
+    if (!inputs->is_friend && settings->friends_only) return 1;
+    return inputs->too_slow ? 1 : 0;
+}
+
+int lp_render_is_visually_muted(const LpRenderDecisionInputs* inputs,
+                                const LpRenderSettings* settings) {
+    if (inputs == nullptr || settings == nullptr) return 0;
+    if (inputs->is_self && !settings->allow_self_impostor) return 0;
+    if (inputs->setting == LP_VISUAL_MUTE_ALWAYS_RENDER) return 0;
+    if (inputs->setting == LP_VISUAL_MUTE_DO_NOT_RENDER) return 1;
+    if (inputs->is_muted) return 1;
+    if (inputs->is_control_avatar)
+        return lp_render_is_too_slow(inputs, settings);
+    return lp_render_is_too_complex(inputs, settings) ||
+           lp_render_is_too_slow(inputs, settings);
+}
+
+int lp_render_compute_too_slow(float gpu_render_time_ms,
+                               const LpRenderSettings* settings,
+                               const LpRenderDecisionInputs* inputs,
+                               int32_t ignore_tune,
+                               int32_t* too_slow,
+                               int32_t* too_slow_without_shadows) {
+    if (settings == nullptr || inputs == nullptr ||
+        too_slow == nullptr || too_slow_without_shadows == nullptr)
+        return LP_INVALID_ARGUMENT;
+    int exceeds = settings->max_art_ms > 0.0f &&
+                  gpu_render_time_ms >= settings->max_art_ms;
+    if (!exceeds || ignore_tune) {
+        *too_slow = 0;
+        *too_slow_without_shadows = 0;
+        return 0;
+    }
+    *too_slow = 1;
+    int render_friend_or_exception =
+        (u57_is_complexity_mode(settings->complexity_mode) &&
+         settings->complexity_mode !=
+             LP_RENDER_COMPLEXITY_LIMIT_BY_COMPLEXITY &&
+         inputs->is_friend) ||
+        inputs->setting == LP_VISUAL_MUTE_ALWAYS_RENDER;
+    if ((!inputs->is_self || settings->allow_self_impostor) &&
+        !render_friend_or_exception) {
+        *too_slow_without_shadows =
+            (gpu_render_time_ms * 2.0f >= settings->max_art_ms ||
+             (settings->complexity_mode ==
+                  LP_RENDER_COMPLEXITY_ONLY_SHOW_FRIENDS &&
+              !inputs->is_control_avatar))
+                ? 1
+                : 0;
+    } else {
+        *too_slow_without_shadows = 0;
+    }
+    return 0;
+}
+
+int lp_render_update_impostor_rendering(int32_t max_non_impostors,
+                                        int32_t* budget,
+                                        int32_t* limited) {
+    if (budget == nullptr || limited == nullptr)
+        return LP_INVALID_ARGUMENT;
+    if (max_non_impostors >= LP_RENDER_NON_IMPOSTORS_MAX_SLIDER) {
+        *budget = 0;
+        *limited = 0;
+    } else {
+        *budget = max_non_impostors;
+        *limited = 1;
+    }
+    return 0;
+}
+
+int lp_render_should_impostor(const LpRenderDecisionInputs* inputs,
+                              const LpRenderSettings* settings,
+                              int32_t visibility_rank,
+                              float rank_factor) {
+    if (inputs == nullptr || settings == nullptr) return 0;
+    if (inputs->is_self && !settings->allow_self_impostor) return 0;
+    if (lp_render_is_visually_muted(inputs, settings)) return 1;
+    int32_t budget = 0, limited = 0;
+    lp_render_update_impostor_rendering(settings->max_non_impostors,
+                                        &budget, &limited);
+    return limited &&
+           (float)visibility_rank > (float)budget * rank_factor;
+}
+
+int lp_render_decide(const LpRenderDecisionInputs* inputs,
+                     const LpRenderSettings* settings,
+                     int32_t visibility_rank) {
+    if (inputs == nullptr || settings == nullptr) return -1;
+    if (inputs->is_self && !settings->allow_self_impostor)
+        return LP_RENDER_DECISION_FULL;
+    if (inputs->is_muted) return LP_RENDER_DECISION_HIDDEN;
+    if (inputs->setting == LP_VISUAL_MUTE_ALWAYS_RENDER)
+        return LP_RENDER_DECISION_FULL;
+    if (inputs->setting == LP_VISUAL_MUTE_DO_NOT_RENDER)
+        return LP_RENDER_DECISION_SILHOUETTE;
+    int mode = settings->others_mode;
+    if (mode == LP_RENDER_OTHERS_ONLY_SELF && !inputs->is_control_avatar)
+        return LP_RENDER_DECISION_HIDDEN;
+    if (mode == LP_RENDER_OTHERS_SELF_AND_EXCEPTIONS &&
+        !inputs->is_exception && !inputs->is_control_avatar)
+        return LP_RENDER_DECISION_HIDDEN;
+    if (mode == LP_RENDER_OTHERS_IMPOSTERS && !inputs->is_exception)
+        return LP_RENDER_DECISION_IMPOSTER;
+    if (mode == LP_RENDER_OTHERS_SILHOUETTES && !inputs->is_exception)
+        return LP_RENDER_DECISION_SILHOUETTE;
+    int muted = inputs->is_control_avatar
+                    ? lp_render_is_too_slow(inputs, settings)
+                    : (lp_render_is_too_complex(inputs, settings) ||
+                       lp_render_is_too_slow(inputs, settings));
+    if (muted) return LP_RENDER_DECISION_SILHOUETTE;
+    if (lp_render_should_impostor(inputs, settings, visibility_rank, 1.0f))
+        return LP_RENDER_DECISION_IMPOSTER;
+    return LP_RENDER_DECISION_FULL;
+}
+
+static int u57_hex_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+int lp_render_jelly_color(const char* avatar_id,
+                          LpJellyReason reason,
+                          int32_t colorize,
+                          float rgb[3]) {
+    if (avatar_id == nullptr || rgb == nullptr)
+        return LP_INVALID_ARGUMENT;
+    switch (reason) {
+        case LP_JELLY_DO_NOT_RENDER:
+        case LP_JELLY_MUTE_LIST:
+            rgb[0] = rgb[1] = rgb[2] = LP_RENDER_JELLY_GREY;
+            return 0;
+        case LP_JELLY_SIMPLE_IMPOSTER:
+            rgb[0] = rgb[1] = rgb[2] = LP_RENDER_JELLY_WHITE;
+            return 0;
+        case LP_JELLY_TOO_COMPLEX:
+        case LP_JELLY_TOO_SLOW:
+            break;
+        default:
+            return LP_INVALID_ARGUMENT;
+    }
+    if (!colorize) {
+        rgb[0] = rgb[1] = rgb[2] = LP_RENDER_JELLY_GREY;
+        return 0;
+    }
+    /* Colourised path: the UUID's first byte picks a spectrum colour. */
+    int hi = u57_hex_val(avatar_id[0]);
+    int lo = u57_hex_val(avatar_id[1]);
+    if (hi < 0 || lo < 0) return LP_INVALID_ARGUMENT;
+    float spectrum = (float)(hi * 16 + lo) / 256.0f * 6.0f;
+    int index1 = (int)spectrum;
+    int index2 = index1 + 1;
+    float fract = spectrum - (float)index1;
+    static const float kColors[7][3] = {
+        {1.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f},
+        {0.0f, 1.0f, 1.0f}, {0.0f, 1.0f, 0.0f}, {1.0f, 1.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f},
+    };
+    if (index1 < 0 || index1 > 5) return LP_INVALID_ARGUMENT;
+    float lerped[3];
+    for (int i = 0; i < 3; i++)
+        lerped[i] = kColors[index1][i] +
+                    (kColors[index2][i] - kColors[index1][i]) * fract;
+    float len = std::sqrt(lerped[0] * lerped[0] + lerped[1] * lerped[1] +
+                          lerped[2] * lerped[2]);
+    if (len <= 0.0f) return LP_INVALID_ARGUMENT;
+    for (int i = 0; i < 3; i++)
+        rgb[i] = (lerped[i] / len) * LP_RENDER_JELLY_COLORIZE_ALPHA;
+    return 0;
+}
+
+int lp_render_compute_update_period(const LpRenderDecisionInputs* inputs,
+                                    const LpRenderSettings* settings,
+                                    int32_t visibility_rank,
+                                    float distance_to_camera,
+                                    float half_extents_diagonal,
+                                    int32_t rezzed_status,
+                                    int32_t is_visible,
+                                    int32_t is_ui_avatar,
+                                    int32_t needs_anim_update) {
+    if (inputs == nullptr || settings == nullptr) return -1;
+    int visually_muted = lp_render_is_visually_muted(inputs, settings);
+    int32_t budget = 0, limited = 0;
+    lp_render_update_impostor_rendering(settings->max_non_impostors,
+                                        &budget, &limited);
+    if (is_visible && (!inputs->is_self || visually_muted) &&
+        !is_ui_avatar && (limited || visually_muted) &&
+        !needs_anim_update) {
+        if (visually_muted) return 64;
+        if (!lp_render_should_impostor(inputs, settings, visibility_rank,
+                                       1.0f) ||
+            distance_to_camera < 1.0f + half_extents_diagonal)
+            return 1;
+        if (lp_render_should_impostor(inputs, settings, visibility_rank,
+                                      4.0f))
+            return 64;
+        if (rezzed_status <= 0) return 64;
+        if (lp_render_should_impostor(inputs, settings, visibility_rank,
+                                      3.0f))
+            return 48;
+        return 32;
+    }
+    return 1;
+}
+
+int lp_render_should_notify_region(int32_t reporting,
+                                   int32_t overlimit,
+                                   int32_t previous_reporting,
+                                   int32_t previous_overlimit) {
+    if (reporting == 0 && previous_reporting != 0) return 1;
+    if (reporting != 0 && previous_reporting == 0) return 1;
+    if (overlimit == 0 && previous_overlimit != 0) return 1;
+    if (overlimit != 0 && previous_overlimit == 0) return 1;
+    if (previous_reporting > 0) {
+        float change = std::fabs((float)(reporting - previous_reporting)) /
+                       (float)previous_reporting;
+        if (change > LP_RENDER_NOTIFY_CHANGE_PCT) return 1;
+    }
+    if (previous_overlimit > 0) {
+        float change = std::fabs((float)(overlimit - previous_overlimit)) /
+                       (float)previous_overlimit;
+        if (change > LP_RENDER_NOTIFY_CHANGE_PCT) return 1;
+    }
+    return 0;
+}
+
+/* Canonical UUID check (36 chars, hyphens at 8/13/18/23, hex else). */
+static int u57_valid_uuid(const char* s) {
+    if (s == nullptr || std::strlen(s) != 36) return 0;
+    for (int i = 0; i < 36; i++) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (s[i] != '-') return 0;
+        } else if (u57_hex_val(s[i]) < 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int u57_trim_line(const std::string& raw, std::string& out) {
+    size_t b = raw.find_first_not_of(" \t\r\n");
+    if (b == std::string::npos) return 0;
+    size_t e = raw.find_last_not_of(" \t\r\n");
+    out = raw.substr(b, e - b + 1);
+    return 1;
+}
+
+int lp_render_exceptions_parse(const char* text,
+                               LpRenderExceptionEntry* out,
+                               size_t capacity,
+                               size_t* count_out) {
+    if (out == nullptr || count_out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    *count_out = 0;
+    if (text == nullptr) return 0;
+    std::string body(text);
+    size_t pos = 0;
+    while (pos <= body.size()) {
+        size_t eol = body.find('\n', pos);
+        std::string line = (eol == std::string::npos)
+                               ? body.substr(pos)
+                               : body.substr(pos, eol - pos);
+        pos = (eol == std::string::npos) ? body.size() + 1 : eol + 1;
+        std::string t;
+        if (!u57_trim_line(line, t)) continue;
+        if (t[0] == '#') continue;
+        /* Split on spaces/tabs into exactly two parts. */
+        std::vector<std::string> parts;
+        size_t i = 0;
+        while (i < t.size()) {
+            while (i < t.size() && (t[i] == ' ' || t[i] == '\t')) i++;
+            if (i >= t.size()) break;
+            size_t j = t.find_first_of(" \t", i);
+            if (j == std::string::npos) j = t.size();
+            parts.push_back(t.substr(i, j - i));
+            i = j;
+        }
+        if (parts.size() != 2) continue;
+        if (!u57_valid_uuid(parts[0].c_str())) continue;
+        int v = 0;
+        try {
+            size_t used = 0;
+            v = std::stoi(parts[1], &used);
+            if (used != parts[1].size()) continue;
+        } catch (...) {
+            continue;
+        }
+        if (v < 0 || v > 2) continue;
+        if (v == LP_VISUAL_MUTE_NORMALLY) {
+            /* NORMALLY removes the entry. */
+            for (size_t k = 0; k < *count_out; k++) {
+                if (std::strcmp(out[k].agent_id, parts[0].c_str()) == 0) {
+                    out[k] = out[*count_out - 1];
+                    (*count_out)--;
+                    break;
+                }
+            }
+            continue;
+        }
+        /* Replace in place, else append (capacity drops the rest). */
+        int done = 0;
+        for (size_t k = 0; k < *count_out; k++) {
+            if (std::strcmp(out[k].agent_id, parts[0].c_str()) == 0) {
+                out[k].setting = v;
+                done = 1;
+                break;
+            }
+        }
+        if (!done && *count_out < capacity) {
+            std::strncpy(out[*count_out].agent_id, parts[0].c_str(), 36);
+            out[*count_out].agent_id[36] = '\0';
+            out[*count_out].setting = v;
+            (*count_out)++;
+        }
+    }
+    return 0;
+}
+
+static int u57_exception_cmp(const void* a, const void* b) {
+    return std::strcmp(((const LpRenderExceptionEntry*)a)->agent_id,
+                       ((const LpRenderExceptionEntry*)b)->agent_id);
+}
+
+int lp_render_exceptions_serialize(const LpRenderExceptionEntry* entries,
+                                   size_t count,
+                                   char* out,
+                                   size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    if (count > 0 && entries == nullptr) return LP_INVALID_ARGUMENT;
+    std::vector<LpRenderExceptionEntry> sorted;
+    for (size_t i = 0; i < count; i++) {
+        if (entries[i].setting == LP_VISUAL_MUTE_NORMALLY) continue;
+        sorted.push_back(entries[i]);
+    }
+    if (!sorted.empty())
+        std::qsort(sorted.data(), sorted.size(),
+                   sizeof(LpRenderExceptionEntry), u57_exception_cmp);
+    std::string text = std::string(LP_RENDER_EXCEPTIONS_FILE_HEADER) + "\n";
+    for (size_t i = 0; i < sorted.size(); i++) {
+        text += sorted[i].agent_id;
+        text += " ";
+        text += std::to_string(sorted[i].setting);
+        text += "\n";
+    }
+    if (text.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::strncpy(out, text.c_str(), out_len - 1);
+    out[out_len - 1] = '\0';
+    return 0;
+}
+
+int lp_render_exceptions_setting_for(const LpRenderExceptionEntry* entries,
+                                     size_t count,
+                                     const char* avatar_id) {
+    if (entries == nullptr || avatar_id == nullptr)
+        return LP_VISUAL_MUTE_NORMALLY;
+    for (size_t i = 0; i < count; i++) {
+        if (std::strcmp(entries[i].agent_id, avatar_id) == 0)
+            return entries[i].setting;
+    }
+    return LP_VISUAL_MUTE_NORMALLY;
+}
+
+int lp_render_texture_cost(const char* texture_id,
+                           int32_t width,
+                           int32_t height) {
+    if (texture_id == nullptr) return -1;
+    if (strcasecmp(texture_id, LP_IMG_ALPHA_GRAD_ID) == 0 ||
+        strcasecmp(texture_id, LP_IMG_ALPHA_GRAD_2D_ID) == 0)
+        return LP_RENDER_ALPHA_GRAD_TEXTURE_COST;
+    return LP_RENDER_TEXTURE_COST_UNKNOWN +
+           (int)(16.0f * ((float)height / 128.0f +
+                          (float)width / 128.0f));
+}
+
+int lp_render_body_parts_cost(int32_t defined_slots,
+                              int32_t skirt_defined,
+                              int32_t wearing_skirt) {
+    if (defined_slots < 0 || skirt_defined < 0 || wearing_skirt < 0)
+        return -1;
+    int slots = defined_slots +
+                ((skirt_defined && wearing_skirt) ? 1 : 0);
+    return slots * LP_RENDER_BODY_PART_COST;
+}
+
+int64_t lp_render_avatar_complexity(int32_t body_parts,
+                                    const int32_t* attachments,
+                                    size_t attachment_count,
+                                    int32_t control_avatar) {
+    if (attachment_count > 0 && attachments == nullptr) return -1;
+    int64_t total = (int64_t)body_parts + (int64_t)control_avatar;
+    for (size_t i = 0; i < attachment_count; i++)
+        total += (int64_t)attachments[i];
+    return total;
+}
+
+int lp_render_mesh_cost_tris(const int32_t lod_sizes[4],
+                             float tris_out[4]) {
+    if (lod_sizes == nullptr || tris_out == nullptr)
+        return -1;
+    if (lod_sizes[3] <= 0) return 0;
+    int32_t filled[4];
+    filled[3] = lod_sizes[3];
+    filled[2] = lod_sizes[2] == 0 ? filled[3] : lod_sizes[2];
+    filled[1] = lod_sizes[1] == 0 ? filled[2] : lod_sizes[1];
+    filled[0] = lod_sizes[0] == 0 ? filled[1] : lod_sizes[0];
+    for (int i = 0; i < 4; i++) {
+        float v = (float)filled[i] - (float)LP_RENDER_MESH_META_DATA_DISCOUNT;
+        if (v < (float)LP_RENDER_MESH_MINIMUM_BYTE_SIZE)
+            v = (float)LP_RENDER_MESH_MINIMUM_BYTE_SIZE;
+        tris_out[i] = v / (float)LP_RENDER_MESH_BYTES_PER_TRIANGLE;
+    }
+    return 1;
+}
+
+float lp_render_mesh_radius_weighted_tris(const float tris[4],
+                                          float radius) {
+    if (tris == nullptr) return -1.0f;
+    const float kPi = 3.141592653589793f;
+    const float max_distance = 512.0f;
+    float dlowest = std::fmin(radius / 0.03f, max_distance);
+    float dlow = std::fmin(radius / 0.06f, max_distance);
+    float dmid = std::fmin(radius / 0.24f, max_distance);
+    const float max_area = 102944.0f;
+    const float min_area = 1.0f;
+    float high_area = std::fmin(kPi * dmid * dmid, max_area);
+    float mid_area = std::fmin(kPi * dlow * dlow, max_area);
+    float low_area = std::fmin(kPi * dlowest * dlowest, max_area);
+    float lowest_area = max_area - low_area;
+    float low_area2 = low_area - mid_area;
+    float mid_area2 = mid_area - high_area;
+    float high_clamped = std::fmin(std::fmax(high_area, min_area), max_area);
+    float mid_clamped = std::fmin(std::fmax(mid_area2, min_area), max_area);
+    float low_clamped = std::fmin(std::fmax(low_area2, min_area), max_area);
+    float lowest_clamped =
+        std::fmin(std::fmax(lowest_area, min_area), max_area);
+    float total = high_clamped + mid_clamped + low_clamped + lowest_clamped;
+    return tris[3] * (high_clamped / total) +
+           tris[2] * (mid_clamped / total) +
+           tris[1] * (low_clamped / total) +
+           tris[0] * (lowest_clamped / total);
+}
+
+float lp_render_mesh_est_tris_streaming(const float tris[4]) {
+    if (tris == nullptr) return -1.0f;
+    float charged = tris[3];
+    float allowed = tris[3];
+    const float enforce_floor = LP_RENDER_STREAMING_TRI_FLOOR;
+    for (int i = 2; i >= 0; i--) {
+        allowed = std::fmin(std::fmax(allowed / 2.0f, enforce_floor),
+                            tris[i]);
+        float excess = tris[i] - allowed;
+        if (excess > 0.0f) charged += excess;
+    }
+    return charged;
+}
+
+/* ---- U-57 session verbs: fail honestly, base not linked -------- */
+
+LpStatus lp_render_get_settings(LpRenderSettings* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* No session: echo the viewer defaults. */
+    lp_render_settings_defaults(out);
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_set_settings(const LpRenderSettings* settings) {
+    if (settings == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_set_avatar_setting(const char* avatar_id,
+                                      LpVisualMuteSetting setting) {
+    (void)setting;
+    if (avatar_id == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_clear_avatar_setting(const char* avatar_id) {
+    if (avatar_id == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_load_exceptions(const char* text) {
+    (void)text; /* NULL = empty load; still no session to load into. */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_exceptions_text(char* out, size_t out_len) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* No session: echo the empty form — header line only. */
+    std::string text = std::string(LP_RENDER_EXCEPTIONS_FILE_HEADER) + "\n";
+    if (text.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::strncpy(out, text.c_str(), out_len - 1);
+    out[out_len - 1] = '\0';
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_set_avatar_render_time(const char* avatar_id,
+                                          float ms) {
+    (void)ms; /* Negative clears the feed; still no session. */
+    if (avatar_id == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_recompute_avatar_complexity(void) {
+    return LP_NOT_LINKED; /* no session: nothing to recompute */
+}
+
+int lp_render_decision_for(const char* avatar_id,
+                           int32_t visibility_rank) {
+    (void)avatar_id;
+    (void)visibility_rank;
+    return -1; /* unknown: no session / base not linked */
+}
+
+int lp_render_reported_complexity_for(const char* avatar_id) {
+    (void)avatar_id;
+    return -1; /* the region has not reported it / base not linked */
+}
+
+int lp_render_info_region_report(LpRenderInfoRegionReport* out) {
+    if (out == nullptr) return -1;
+    out->reporting_limit = 0;
+    out->overlimit = 0;
+    return 1; /* no report has arrived yet / base not linked */
+}
+
+int lp_render_info_entries_count(void) {
+    return -1; /* base not linked */
+}
+
+int lp_render_info_entry_at(int32_t index, LpRenderInfoEntry* out) {
+    (void)index;
+    (void)out;
+    return 1; /* out of range / base not linked */
+}
+
+int lp_render_info_loop_running(void) {
+    return 0; /* the cap was not offered / base not linked */
+}
+
+float lp_render_draw_distance_meters(void) {
+    /* No session: echo the fresh-install Simplified far, the same
+     * echo rule as lp_viewer_mode_far. */
+    return LP_VIEWER_MODE_SIMPLIFIED_FAR_METERS;
+}
+
 } // extern "C"

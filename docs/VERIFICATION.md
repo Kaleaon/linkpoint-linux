@@ -7299,3 +7299,198 @@ All five wait on the `.so` + a live session (+ Qt 6 for L5).
   floor. Nothing was downloaded this cycle; source-only work,
   /tmp harness binaries removed.
 - Base-seed untouched.
+
+# Verification record — Linkpoint Linux, mirror cycle 62 (Dec 2, 2026)
+
+## 1. What landed
+
+U-57 Render-others-as / avatar-complexity management (design §14),
+CORE LANDED in linkpoint-base remote main `484ee96d` (Nov 30, 2026;
+claim `4e4d1e9d`, record `68a2c8fe`), verified this cycle as an
+ancestor of remote base main `f251ca87` (compare API: ahead 54,
+behind 0). First U-57 mirror — never mirrored before. Base surface
+pinned field-for-field against remote `f251ca87` via GitHub API +
+raw reads — NOT from the stale local base-seed clone:
+`core/render/RenderMode.kt` (521 lines — RenderComplexityMode 0/1/2,
+VisualMuteSettings 0/1/2, the FIVE Catznip RenderOthersModes,
+RenderDecision, JellyReason, RenderSettings + official defaults,
+isTooComplex / isTooSlow / isVisuallyMuted / computeTooSlow /
+shouldImpostor / updateImpostorRendering / decideRender /
+jellyColor / computeUpdatePeriod, RenderExceptions
+(`linkpoint-render-exceptions v1`), shouldNotifyRegion),
+`core/render/AvatarComplexity.kt` (454 lines — BODY_PART_COST 200,
+DEFAULT_MAX_ATTACHMENT_COMPLEXITY 1.0e6, animated-object 15.0 /
+1.5 per ktri, LlMesh.costData, radiusWeightedTris,
+estTrisForStreamingCost, textureCost, volumeRenderCost,
+attachmentCost, bodyPartsCost, avatarComplexity),
+`core/render/AvatarComplexityGatherer.kt` (233 lines),
+`core/render/AvatarRenderInfo.kt` (208 lines — GET 15 s, POST
+60 + 2/av, timeouts 15 s / 30 s), `core/net/Caps.kt` (WANTED +=
+"AvatarRenderInfo", 27 names), `core/scene/TextureEntry.kt`
+(bump / shiny / hasMedia / texGen retained),
+`core/scene/ObjectDecoder.kt` + `Objects.kt` (0x20 light extra
+param -> SimObject.hasLight), `ViewerSession.kt` (renderSettings
+/ renderExceptions / avatarComplexity / renderInfoRegion flows,
+setRenderSettings / setAvatarRenderSetting /
+clearAvatarRenderSetting / loadRenderExceptions /
+renderExceptionsText / setAvatarRenderTime / complexityFor /
+controlAvatarComplexityFor / reportedComplexityFor /
+recomputeAvatarComplexity / renderDecisionFor /
+renderInfoEntries; recompute on appearance/attachment change).
+Design truth: `~/workspace/linkpoint-u57/DESIGN.md` (gaps
+F57.1–F57.10, decisions D57.1–D57.10) + NEW-VERSION-DESIGN.md
+§14 U-57 (:3026–3104) — targeted 68/68; suite 1111, 28
+known-flake failures (zero U-57); konanc linux_x64 clean;
+JVM live leg LIVE-LEG-OK (13 caps, no AvatarRenderInfo, zero
+render-info requests in 20 s).
+
+Landed in this repo: the U-57 C ABI contract in
+include/linkpoint_base.h (new "Render-others-as / avatar
+complexity (U-57)" section, +708 lines): constants (official
+defaults + ARC constants + loop timings + the three special
+texture ids); LpRenderComplexityMode, LpVisualMuteSetting,
+LpRenderOthersMode (ALL FIVE, in the base's order),
+LpRenderDecision, LpJellyReason, LpRenderInfoPostResult;
+LpRenderSettings (all 19 fields, official defaults),
+LpRenderDecisionInputs, LpRenderInfoRegionReport,
+LpRenderInfoEntry, LpRenderExceptionEntry; nineteen pure
+helpers (settings defaults, isTooComplex / isTooSlow /
+isVisuallyMuted / computeTooSlow / shouldImpostor /
+updateImpostorRendering / decide / jellyColor /
+computeUpdatePeriod / shouldNotifyRegion, exceptions
+parse / serialize / settingFor, textureCost, bodyPartsCost,
+avatarComplexity, meshCostTris / radiusWeightedTris /
+estTrisStreaming — NOT counted names); fifteen counted
+session verbs — get_settings, set_settings,
+set_avatar_setting, clear_avatar_setting, load_exceptions,
+exceptions_text, set_avatar_render_time,
+recompute_avatar_complexity, decision_for,
+reported_complexity_for, info_region_report,
+info_entries_count, info_entry_at, info_loop_running,
+draw_distance_meters (the freeze moves 314 -> 329
+standalone / 324 -> 339 standing order, PROPOSED-ONLY
+until the C-ABI claim freezes it).
+docs/U57-RENDER-OTHERS-PARAMETERS.md (Qt 6 consumption:
+Preferences render-mode controls, complexity slider,
+exceptions editor, friends-only toggle, warning-bar line,
+visibility rank; XDG-persisted per-account file; jelly /
+imposter / silhouette draw decisions specified, not built);
+tools/u57_render_harness.cpp + stub extension + CMake target.
+
+## 2. What did NOT change
+
+Login screen + start-location control + animesh + E-1 + U-59 +
+E-3 + voice-gate + U-60 + eviction + camera + camera-floater +
+light-fade + LOD-policy + LOD-UI + retry-teleport +
+teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 + U-68 +
+U-69 + U-74 + U-79 + E-4 + E-5 + E-7 + spot-projector +
+spot-shadows + material + HUD + diagnostics + i18n +
+language-section + layout-theme + scope + script-dialogs +
+streaming + filament + AO + photo-studio + omnifilter + U-51 +
+U-52 + U-54 + U-55 + U-56 + amblit + amblit wiring contracts
+untouched. Base-seed untouched. No WORK-QUEUE claim — U-57 is
+already in base remote main.
+
+Built on the cycle-2 animesh cost line, not duplicated:
+`lp_animesh_complexity_for` IS `ViewerSession.complexityFor`
+and `lp_animesh_control_cost` IS
+`ViewerSession.controlAvatarComplexityFor` — the U-57 section
+reuses them and declares no second getter. The `dd`
+draw-distance override is U-65's setter; the U-57 surface
+only reads the effective value
+(`lp_render_draw_distance_meters`), fulfilling the U-56
+section's "the override lives on the U-57 surface" pointer.
+
+One real bug found and fixed IN-CYCLE (harness, not contract):
+the isTooComplex "unlimited cap" checks ran with
+`complexity_mode` still set to ONLY_SHOW_FRIENDS from the
+mode-2 check above them, so mode 2 answered before the cap
+was reached and both checks failed. The stub was correct (the
+viewer returns mode 2 first, verbatim); the harness now resets
+the mode to LIMIT_BY_COMPLEXITY before the unlimited checks.
+Also fixed in-cycle: two -Wstringop-truncation warnings from
+`strncpy(..., 36)` of 36-char UUIDs — replaced with `memcpy`
++ explicit NUL.
+
+## 3. Verification performed
+
+- New harness compiles clean (g++ -std=c++17 -Wall -Wextra,
+  zero warnings) and runs, all 180 stub checks pass: constants
+  21, defaults bundle 20, isTooComplex 9, isTooSlow 7,
+  isVisuallyMuted 7, computeTooSlow 7, shouldImpostor 5 +
+  updateImpostorRendering 4, decideRender 17 (the five modes,
+  D57.1 per-avatar-beats-mode, mute-list-beats-everything,
+  D57.2 control-avatar exemptions, rank demotion), jellyColor
+  10 (grey / white / the three colourised goldens 0x00 red
+  x0.28, 0x80 cyan / sqrt(2) x0.28, 0x40 red-blue lerp),
+  computeUpdatePeriod 8, shouldNotifyRegion 6, exceptions 11,
+  textureCost 6, bodyPartsCost 4, avatarComplexity 3,
+  MeshCostData 11 (LOD sizes -> estTris [76, 176, 376, 776],
+  missing-LOD inheritance, radius-weighted goldens 81.298 /
+  77.325 re-derived with Python, streaming-cost 776 / 208),
+  session verbs 23 (every verb fails honestly; get_settings
+  echoes the viewer defaults, exceptions_text echoes the
+  header-only form, draw_distance_meters echoes the fresh
+  Simplified far 64.0).
+- ALL 51 harnesses re-run after the stub change, TOTAL 4346
+  [ok] = 4166 cycle-61 baseline + 180 new (every prior harness
+  matches its cycle-61 count exactly; zero [FAIL] markers —
+  macro's 7 / teleport's 4 / teleport_ui's 9 "FAILED" strings
+  are the expected enum/phase names on [ok] lines, verified by
+  grep; login + animesh use a different output format, no [ok]
+  markers, both ran rc 0 and reported base_not_linked honestly):
+  accessibility 163, account_creation 114, amblit 42,
+  amblit_wiring 47, ao 134, camera_floater 36, camera 73,
+  diagnostics 110, director 236, e1_light 13, e3_light 14,
+  e3_remainder 55, e4_water_fog 60, e6_ambient 21, eviction 28,
+  filament 33, glow 118, hud 76, i18n 99, language_section 87,
+  layout_theme 493, light_fade 29, lod_ui 54, macro 22,
+  material_editor 123, material 65, mesh_lod 47,
+  motion_interpolation 50, omnifilter 214, photo_studio 129,
+  scope 13, script_dialogs 85, spot_projector 98,
+  spot_shadow 53, streaming 78, sun_shadow 120, teleport 32,
+  teleport_ui 63, u51_area_search 84, u54_chat_history 92,
+  u55_game_control 235, u56_viewer_mode 83,
+  u57_render 180 (new), u60_text_mode 29,
+  u62_voice_moderation 105, u67_recording_consent 44,
+  u79_minimap 75, voice_gate 14, water_glint 78.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+
+## 4. Live legs (not claimed)
+
+- L1 Settings round-trip + corrupt-file behaviour against the
+  real per-account file in `~/.config/linkpoint/`.
+- L2 A crowded-region decision sweep: the five modes across
+  FULL / IMPOSTER / SILHOUETTE / HIDDEN, with the warning-bar
+  counts matching the decisions.
+- L3 The ART feed driving the too-slow path (a slow avatar goes
+  silhouette; recovers to full).
+- L4 The exceptions file round-trip in the real XDG layout.
+- L5 The AvatarRenderInfo loop against a real SL region (GET
+  15 s, POST 60 + 2/av) — OpenSim cannot prove it (no cap
+  string in its binaries).
+- L6 The region notification pop-up with its 300 s delay.
+All six wait on the `.so` + a live session (+ Qt 6 for the UI
+legs, + a real SL region for L5).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet — the header remains
+  a documented target contract; this section adds +15 counted
+  session verbs — the freeze moves 314 -> 329 standalone /
+  324 -> 339 standing order, PROPOSED-ONLY until the C-ABI
+  claim freezes it; the pure helpers compute for real).
+- Live U-57 legs (see §4) wait on the `.so` + a live session
+  + the Filament 3D view; the render-mode controls, complexity
+  slider, exceptions editor, friends-only toggle, warning-bar
+  line, jelly / imposter / silhouette draws, and visibility
+  rank are specified, not built.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start and close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only work,
+  /tmp harness binaries removed.
+- Base-seed untouched.

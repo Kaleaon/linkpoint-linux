@@ -1022,3 +1022,29 @@ add_executable(u56_viewer_mode_harness
     tools/u56_viewer_mode_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(u56_viewer_mode_harness PRIVATE include)
+
+# u57_render_harness — render-others-as / avatar complexity (U-57,
+# mirror cycle 62): the five Catznip Render-Others-As modes
+# (EVERYONE / IMPOSTERS / SILHOUETTES / SELF_AND_EXCEPTIONS /
+# ONLY_SELF), the official defaults (mode 0, maxComplexity 0 =
+# disabled, maxNonImpostors 12, maxArtMs 4.699), the pure decision
+# machinery (isTooComplex / isTooSlow / isVisuallyMuted /
+# computeTooSlow / shouldImpostor / updateImpostorRendering /
+# decideRender / jellyColor / computeUpdatePeriod /
+# shouldNotifyRegion), the `linkpoint-render-exceptions v1`
+# parse/serialize, the ARC constants (body part 200, light +500,
+# media face +1500, animated-object 15.0 / 1.5 per ktri, mesh LOD
+# sizes -> estTris), and the fifteen session verbs failing
+# honestly (base_not_linked) against the labelled stub. Same
+# standing as the other harnesses: a LINK CHECK ONLY. No live leg
+# is claimed (no .so, no Qt 6; OpenSim has no AvatarRenderInfo
+# cap, so the loop leg needs a real SL region). The Qt 6
+# consumption (the render-mode controls, complexity slider,
+# exceptions editor, friends-only toggle, warning-bar line,
+# visibility rank; XDG-persisted per-account file; jelly /
+# imposter / silhouette draw decisions) is specified in
+# docs/U57-RENDER-OTHERS-PARAMETERS.md, not probed here.
+add_executable(u57_render_harness
+    tools/u57_render_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(u57_render_harness PRIVATE include)

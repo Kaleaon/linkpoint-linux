@@ -18212,6 +18212,714 @@ int lp_login_first_login(void);
  * no mode auto-derive symbol (mode is shell-set, never
  * derived from sitting or any other state). */
 
+/* ---- Render-others-as / avatar complexity (U-57, design §14) ------ */
+/*
+ * Contract for the base's U-57 render-others-as surface, CORE LANDED
+ * in linkpoint-base remote main 484ee96d (Nov 30, 2026; verified an
+ * ancestor of remote main f251ca87 — compare API: ahead 54, behind 0).
+ * Source of truth (read-only; pinned field-for-field against remote
+ * f251ca87 via the GitHub API + raw reads, NOT the stale local
+ * base-seed clone):
+ *   core/render/RenderMode.kt (521 lines) — RenderComplexityMode
+ *     0/1/2, VisualMuteSettings 0/1/2, the FIVE Catznip
+ *     RenderOthersModes, RenderDecision, JellyReason, RenderSettings
+ *     + official defaults, isTooComplex / isTooSlow /
+ *     isVisuallyMuted / computeTooSlow / shouldImpostor /
+ *     updateImpostorRendering / decideRender / jellyColor /
+ *     computeUpdatePeriod, RenderExceptions (`linkpoint-render-
+ *     exceptions v1`), shouldNotifyRegion
+ *   core/render/AvatarComplexity.kt (454 lines) — BODY_PART_COST 200,
+ *     DEFAULT_MAX_ATTACHMENT_COMPLEXITY 1.0e6, animated-object
+ *     15.0 / 1.5 per ktri, LlMesh.costData (header-only, LOD sizes
+ *     -> estTris: max(size-384,16)/16, missing LOD inherits the
+ *     next-higher), radiusWeightedTris, estTrisForStreamingCost,
+ *     textureCost (alpha-grad 320), volumeRenderCost (weighted-mesh
+ *     x1.2, light +500, media face +1500, particle partMaxAge term),
+ *     attachmentCost (clamp [0, maxAttachmentComplexity]),
+ *     bodyPartsCost, avatarComplexity
+ *   core/render/AvatarComplexityGatherer.kt (233 lines) — gather /
+ *     gatherAll / controlAvatarCost (already mirrored on Linux by
+ *     lp_animesh_control_cost, cycle 2; see below)
+ *   core/render/AvatarRenderInfo.kt (208 lines) — AvatarRenderInfo
+ *     cap client + loop: GET every 15 s (SECS_BETWEEN_REGION_REQUEST,
+ *     timeout 15 s, retries 0), POST every 60 s + 2 s per avatar
+ *     (SECS_BETWEEN_REGION_REPORTS, timeout 30 s, retries 1); loop
+ *     starts only when the cap is offered
+ *   core/net/Caps.kt — WANTED += "AvatarRenderInfo" (27 names)
+ *   core/scene/TextureEntry.kt — bump / shiny / hasMedia / texGen
+ *     retained (material + media bytes feed the ARC face loop)
+ *   core/scene/ObjectDecoder.kt + Objects.kt — 0x20 light extra
+ *     param -> SimObject.hasLight (the volume light term)
+ *   core/scene/ViewerSession.kt — renderSettings / renderExceptions /
+ *     avatarComplexity / renderInfoRegion flows, setRenderSettings /
+ *     setAvatarRenderSetting / clearAvatarRenderSetting /
+ *     loadRenderExceptions / renderExceptionsText /
+ *     setAvatarRenderTime / complexityFor /
+ *     controlAvatarComplexityFor / reportedComplexityFor /
+ *     recomputeAvatarComplexity / renderDecisionFor /
+ *     renderInfoEntries; recompute on appearance/attachment change
+ *     (D57.5 — the core has no frame clock, so no 200-frame rule)
+ *   ~/workspace/linkpoint-u57/DESIGN.md — gaps F57.1-F57.10,
+ *     decisions D57.1-D57.10 (read it; never decide an OPEN item)
+ *   ~/workspace/linkpoint-design-work/NEW-VERSION-DESIGN.md §14 U-57
+ *     (:3026-3104) — targeted 68/68; suite 1111, 28 known-flake
+ *     failures (zero U-57); konanc linux_x64 clean; JVM live leg
+ *     LIVE-LEG-OK (13 caps, no AvatarRenderInfo, zero render-info
+ *     requests in 20 s)
+ *
+ * The five Catznip modes, pinned from RenderMode.kt — do NOT guess
+ * a fifth, do NOT rename one: EVERYONE (default), IMPOSTERS,
+ * SILHOUETTES, SELF_AND_EXCEPTIONS, ONLY_SELF.
+ *
+ * Already-declared session verbs this section REUSES (do NOT
+ * redeclare): lp_animesh_complexity_for (cycle 2) IS
+ * ViewerSession.complexityFor — the avatar-map getter with the
+ * control-avatar-map fallback; lp_animesh_control_cost (cycle 2)
+ * IS ViewerSession.controlAvatarComplexityFor. The U-57 getters
+ * below are the NEW surface only.
+ *
+ * FREEZE DELTA (recorded, NOT decided here): +15 counted session
+ * verbs (PROPOSED-ONLY — freeze 314 -> 329 standalone /
+ * 324 -> 339 standing order). The pure helpers below carry NO
+ * freeze count per this header's convention. All names are
+ * PROPOSED-ONLY until the C-ABI claim freezes them.
+ *
+ * STATUS (Dec 2, 2026): same as every other surface — the base does
+ * NOT yet export these symbols. These declarations are the TARGET
+ * CONTRACT the base-side export must satisfy.
+ */
+
+/* Official defaults (official-settings-26.5.xml @ cf586871, via
+ * RenderSettings.DEFAULT). RenderAvatarMaxComplexity 0 = DISABLED
+ * (unlimited); over-limit avatars render as a solid-colour outline
+ * (jelly). */
+#define LP_RENDER_MAX_COMPLEXITY_DISABLED 0
+#define LP_RENDER_MAX_NON_IMPOSTORS_DEFAULT 12
+/* The # Non-impostors slider's maximum: at max the budget is
+ * unlimited (sMaxNonImpostors = 0, sLimitNonImpostors = false). */
+#define LP_RENDER_NON_IMPOSTORS_MAX_SLIDER 66
+#define LP_RENDER_MAX_ART_MS 4.699f
+#define LP_RENDER_AUTO_TUNE_IMPOSTOR_FAR_AWAY_DISTANCE 64.0f
+#define LP_RENDER_LOD_FACTOR_DEFAULT 0.5f
+#define LP_RENDER_PHYSICS_LOD_FACTOR_DEFAULT 1.0f
+/* Per-attachment clamp ceiling default (MaxAttachmentComplexity). */
+#define LP_RENDER_MAX_ATTACHMENT_COMPLEXITY_DEFAULT 1.0e6f
+/* Attachment-surface-area mute gate; 0 disables the gate. */
+#define LP_RENDER_AUTO_MUTE_SURFACE_AREA_LIMIT 1000.0f
+/* Seconds to show own-complexity notices (0 = off; the viewer code
+ * default is 20). */
+#define LP_RENDER_SHOW_MY_COMPLEXITY_CHANGES 0
+/* Seconds between over-limit pop-ups (complexityChangesPopUpDelay). */
+#define LP_RENDER_COMPLEXITY_POPUP_DELAY 300
+/* Chat range, the Catznip "nearby" distance. */
+#define LP_RENDER_NEARBY_RANGE_METERS 20.0f
+/* Region-notification change threshold (RENDER_ALLOWED_CHANGE_PCT). */
+#define LP_RENDER_NOTIFY_CHANGE_PCT 0.1f
+
+/* ARC calculator constants (AvatarComplexity.kt, official viewer
+ * llvoavatar.cpp / llvovolume.cpp @ cf586871, verbatim). */
+#define LP_RENDER_BODY_PART_COST 200
+#define LP_RENDER_MIN_ATTACHMENT_COMPLEXITY 0.0f
+#define LP_RENDER_LIGHT_COST 500
+#define LP_RENDER_MEDIA_FACE_COST 1500
+#define LP_RENDER_ANIMATED_OBJECT_BASE_COST 15.0f
+#define LP_RENDER_ANIMATED_OBJECT_COST_PER_KTRI 1.5f
+/* MeshCostData.fromLodSizes: MeshMetaDataDiscount 384,
+ * MeshMinimumByteSize 16, MeshBytesPerTriangle 16. */
+#define LP_RENDER_MESH_META_DATA_DISCOUNT 384
+#define LP_RENDER_MESH_MINIMUM_BYTE_SIZE 16
+#define LP_RENDER_MESH_BYTES_PER_TRIANGLE 16
+/* getEstTrisForStreamingCost floor. */
+#define LP_RENDER_STREAMING_TRI_FLOOR 64.0f
+/* getTextureCost: the two alpha-gradient textures hardcode 320. */
+#define LP_RENDER_ALPHA_GRAD_TEXTURE_COST 320
+/* textureCost for an unknown (0x0) texture. */
+#define LP_RENDER_TEXTURE_COST_UNKNOWN 256
+/* Jelly grey (grey4 = 0.3) and the simple-imposter white. */
+#define LP_RENDER_JELLY_GREY 0.3f
+#define LP_RENDER_JELLY_WHITE 1.0f
+/* Colourised jelly alpha scale (COLORIZE_JELLYDOLLS path). */
+#define LP_RENDER_JELLY_COLORIZE_ALPHA 0.28f
+/* Particle term cap (getRenderCost: min(raw, 2048)). */
+#define LP_RENDER_PARTICLE_COUNT_MAX 2048
+
+/* AvatarRenderInfo loop constants (AvatarRenderInfoClient). */
+#define LP_RENDER_INFO_GET_INTERVAL_SECS 15L
+#define LP_RENDER_INFO_POST_INTERVAL_SECS 60L
+#define LP_RENDER_INFO_POST_PER_AVATAR_SECS 2L
+#define LP_RENDER_INFO_GET_TIMEOUT_MS 15000
+#define LP_RENDER_INFO_POST_TIMEOUT_MS 30000
+/* LLSD stores signed integers only; POST weights clamp here. */
+#define LP_RENDER_INFO_WEIGHT_MAX 2147483647L
+/* The exceptions file header (RenderExceptions.serialize). */
+#define LP_RENDER_EXCEPTIONS_FILE_HEADER "# linkpoint-render-exceptions v1"
+/* The two alpha-gradient texture ids (indra_constants.cpp). */
+#define LP_IMG_ALPHA_GRAD_ID "e97cf410-8e61-7005-ec06-629eba4cd1fb"
+#define LP_IMG_ALPHA_GRAD_2D_ID "38b86f85-2575-52a9-a531-23108d8da837"
+#define LP_IMG_INVISIBLE_ID "3a367d1c-bef1-6d43-7595-e88c1e3aadb3"
+
+/* RenderAvatarComplexityMode (llvoavatar.h:509). */
+typedef enum LpRenderComplexityMode {
+    LP_RENDER_COMPLEXITY_LIMIT_BY_COMPLEXITY = 0,
+    LP_RENDER_COMPLEXITY_ALWAYS_SHOW_FRIENDS = 1,
+    LP_RENDER_COMPLEXITY_ONLY_SHOW_FRIENDS = 2
+} LpRenderComplexityMode;
+
+/* Per-avatar VisualMuteSettings (llvoavatar.h:521). */
+typedef enum LpVisualMuteSetting {
+    LP_VISUAL_MUTE_NORMALLY = 0,
+    LP_VISUAL_MUTE_DO_NOT_RENDER = 1,
+    LP_VISUAL_MUTE_ALWAYS_RENDER = 2
+} LpVisualMuteSetting;
+
+/* Catznip R12.1's Render-Others-As modes (Quick Preferences
+ * "Render" dropdown). ALL FIVE, in the base's order. */
+typedef enum LpRenderOthersMode {
+    LP_RENDER_OTHERS_EVERYONE = 0,
+    LP_RENDER_OTHERS_IMPOSTERS = 1,
+    LP_RENDER_OTHERS_SILHOUETTES = 2,
+    LP_RENDER_OTHERS_SELF_AND_EXCEPTIONS = 3,
+    LP_RENDER_OTHERS_ONLY_SELF = 4
+} LpRenderOthersMode;
+
+/* The four outcomes the shell draws. */
+typedef enum LpRenderDecision {
+    LP_RENDER_DECISION_FULL = 0,
+    LP_RENDER_DECISION_IMPOSTER = 1,
+    LP_RENDER_DECISION_SILHOUETTE = 2,
+    LP_RENDER_DECISION_HIDDEN = 3
+} LpRenderDecision;
+
+/* The reason a jellydoll is tinted jellyColor's colour. */
+typedef enum LpJellyReason {
+    LP_JELLY_DO_NOT_RENDER = 0,
+    LP_JELLY_MUTE_LIST = 1,
+    LP_JELLY_TOO_COMPLEX = 2,
+    LP_JELLY_TOO_SLOW = 3,
+    LP_JELLY_SIMPLE_IMPOSTER = 4
+} LpJellyReason;
+
+/* The outcome of one AvatarRenderInfo POST attempt. */
+typedef enum LpRenderInfoPostResult {
+    LP_RENDER_INFO_POST_SENT = 0,
+    LP_RENDER_INFO_POST_NOTHING_TO_REPORT = 1,
+    LP_RENDER_INFO_POST_FAILED = 2
+} LpRenderInfoPostResult;
+
+/* RenderSettings — mirrors core/render/RenderMode.kt exactly,
+ * including the official defaults. The session holds the bundle
+ * in a flow; the shell persists it (D57.9 — there is no settings
+ * store in the base yet). */
+typedef struct LpRenderSettings {
+    int32_t complexity_mode;      /* LpRenderComplexityMode; 0 */
+    int32_t max_complexity;       /* 0 = disabled (unlimited) */
+    int32_t max_non_impostors;    /* 12 */
+    float max_art_ms;             /* 4.699 */
+    int32_t friends_only;         /* RenderAvatarFriendsOnly */
+    float lod_factor;             /* 0.5 (shell LOD; carried as data) */
+    float physics_lod_factor;     /* 1.0 (shell LOD; carried as data) */
+    int32_t auto_tune_impostor_by_dist; /* 0 (opt-in in the viewer) */
+    float auto_tune_impostor_far_away_distance; /* 64.0 */
+    int32_t allow_self_impostor;  /* 0 */
+    float max_attachment_complexity; /* 1.0e6 */
+    float auto_mute_surface_area_limit; /* 1000.0; 0 disables */
+    int32_t show_my_complexity_changes; /* 0 = off */
+    int32_t complexity_changes_pop_up_delay; /* 300 */
+    int32_t colorize_jellydolls;  /* 0 — official build behaviour */
+    int32_t friends_always_full;  /* 1 — D57.4, core default ON */
+    int32_t nearby_exceptions;    /* 0 — opt-in in Catznip's UI */
+    float nearby_range_meters;    /* 20.0 (chat range) */
+    int32_t others_mode;          /* LpRenderOthersMode; EVERYONE */
+} LpRenderSettings;
+
+/* Everything decideRender needs about one avatar. */
+typedef struct LpRenderDecisionInputs {
+    int32_t is_self;
+    int32_t setting;              /* LpVisualMuteSetting */
+    int32_t is_muted;             /* on the mute list (blocked) */
+    int32_t is_friend;
+    int32_t is_exception;         /* friend / nearby / individual */
+    int32_t is_control_avatar;    /* animesh control avatar (U-58) */
+    int64_t complexity;           /* the avatar's ARC total */
+    float attachment_surface_area; /* 0 until the core computes it */
+    int32_t too_slow;             /* the mTooSlow flag from the ART feed */
+} LpRenderDecisionInputs;
+
+/* The region's reporting-limit / over-limit counts from one GET. */
+typedef struct LpRenderInfoRegionReport {
+    int32_t reporting_limit;
+    int32_t overlimit;
+} LpRenderInfoRegionReport;
+
+/* One avatar's entry in the AvatarRenderInfo POST body. */
+typedef struct LpRenderInfoEntry {
+    char agent_id[37];            /* canonical UUID string */
+    int64_t weight;               /* clamped to S32_MAX on the wire */
+    int32_t too_complex;          /* 1 = over the limit */
+} LpRenderInfoEntry;
+
+/* One per-avatar render-setting exception (file line:
+ * "<uuid> <setting-value>"). */
+typedef struct LpRenderExceptionEntry {
+    char agent_id[37];            /* canonical UUID string */
+    int32_t setting;              /* LpVisualMuteSetting (never 0 here) */
+} LpRenderExceptionEntry;
+
+/*
+ * lp_render_settings_defaults — PURE (RenderSettings.DEFAULT).
+ * Fills `out` with the official viewer defaults above. Returns 0
+ * on success, non-zero (LP_INVALID_ARGUMENT) on a NULL out.
+ */
+int lp_render_settings_defaults(LpRenderSettings* out);
+
+/*
+ * lp_render_is_too_complex — PURE (LLVOAvatar::isTooComplex,
+ * verbatim): self, friends when the mode is > 0, and always-render
+ * avatars are never too complex; mode 2 mutes every non-friend
+ * outright (control avatars excepted); otherwise the limit is the
+ * complexity cap or the attachment-area gate — and when the cap is
+ * unlimited (0) the area gate is disregarded too. Returns 1 / 0.
+ */
+int lp_render_is_too_complex(const LpRenderDecisionInputs* inputs,
+                             const LpRenderSettings* settings);
+
+/*
+ * lp_render_is_too_slow — PURE (LLVOAvatar::isTooSlow, verbatim,
+ * over the mTooSlow flag): control avatars read the flag directly;
+ * friends when the mode is > 0 and always-render avatars are never
+ * too slow; mode 2 and RenderAvatarFriendsOnly make every non-friend
+ * too slow. Returns 1 / 0.
+ */
+int lp_render_is_too_slow(const LpRenderDecisionInputs* inputs,
+                          const LpRenderSettings* settings);
+
+/*
+ * lp_render_is_visually_muted — PURE (LLVOAvatar::isVisuallyMuted,
+ * verbatim): self (unless allowSelfImpostor) and always-render are
+ * never muted; do-not-render and the mute list always are; control
+ * avatars read only the too-slow rule, everyone else too-complex
+ * or too-slow. Returns 1 / 0.
+ */
+int lp_render_is_visually_muted(const LpRenderDecisionInputs* inputs,
+                                const LpRenderSettings* settings);
+
+/*
+ * lp_render_compute_too_slow — PURE (LLVOAvatar::updateTooSlow,
+ * verbatim, from the shell's per-avatar GPU render-time feed in ms
+ * — O298.4, only the shell's renderer can supply it): fills
+ * `too_slow` and `too_slow_without_shadows` (the shadow flag
+ * assumes shadow rendering doubles render time). D57.7: the
+ * viewer's shadow flag is sticky within a slow episode; the core
+ * recomputes it from the current render time — the two agree
+ * whenever the avatar is slow. `ignore_tune` is the autotune
+ * bookkeeping (default 0). Returns 0 on success, non-zero on a
+ * NULL argument.
+ */
+int lp_render_compute_too_slow(float gpu_render_time_ms,
+                               const LpRenderSettings* settings,
+                               const LpRenderDecisionInputs* inputs,
+                               int32_t ignore_tune,
+                               int32_t* too_slow,
+                               int32_t* too_slow_without_shadows);
+
+/*
+ * lp_render_should_impostor — PURE (LLVOAvatar::shouldImpostor
+ * (rank_factor), verbatim): self never; visually muted always;
+ * otherwise the visibility rank against the non-impostor budget
+ * scaled by rank_factor. Returns 1 / 0.
+ */
+int lp_render_should_impostor(const LpRenderDecisionInputs* inputs,
+                              const LpRenderSettings* settings,
+                              int32_t visibility_rank,
+                              float rank_factor);
+
+/*
+ * lp_render_update_impostor_rendering — PURE
+ * (LLVOAvatar::updateImpostorRendering): the slider value becomes
+ * the non-impostor budget; the slider at max (66) means unlimited.
+ * Fills `budget` and `limited` (1 = limited, 0 = unlimited).
+ * Returns 0 on success, non-zero on a NULL argument.
+ */
+int lp_render_update_impostor_rendering(int32_t max_non_impostors,
+                                        int32_t* budget,
+                                        int32_t* limited);
+
+/*
+ * lp_render_decide — PURE (decideRender: getOverallAppearance's
+ * priority layered with the Catznip mode switch and the
+ * imposter-count rule). D57.1: a per-avatar setting beats the mode
+ * switch (DO_NOT_RENDER still yields a silhouette in IMPOSTERS
+ * mode, ALWAYS_RENDER still yields full in SILHOUETTES mode); the
+ * mute list beats everything (a blocked avatar is never
+ * resurrected as an imposter). D57.2: ONLY_SELF is absolute for
+ * non-self avatars, but control avatars are exempt from both
+ * hiding modes (SELF_AND_EXCEPTIONS, ONLY_SELF) — RenderAvatar-
+ * FriendsOnly does not affect animeshes, nor self. visibility_rank
+ * is shell-supplied (self = 1; visible avatars 2, 3, 4... in
+ * instance order; invisible avatars maxNonImpostors x 5 — F57.8,
+ * the core's camera model carries no visibility rank).
+ * Returns the LpRenderDecision value, or -1 on a NULL argument.
+ */
+int lp_render_decide(const LpRenderDecisionInputs* inputs,
+                     const LpRenderSettings* settings,
+                     int32_t visibility_rank);
+
+/*
+ * lp_render_jelly_color — PURE (LLVOAvatar::calcMutedAVColor,
+ * verbatim): fills rgb[3] with 0..1 floats. DO_NOT_RENDER and
+ * MUTE_LIST are grey4 (0.3); SIMPLE_IMPOSTER is white (1.0);
+ * TOO_COMPLEX / TOO_SLOW are grey4 unless `colorize` is set, in
+ * which case the UUID's first byte picks a spectrum colour
+ * (COLORIZE_JELLYDOLLS — off in the official build; D57.8, the
+ * core defaults colorizeJellydolls false). The shell's jelly
+ * material owns the alpha (1, except the colourised path's 0.28
+ * scale, which is already folded into the returned RGB).
+ * Returns 0 on success, non-zero on a NULL argument / bad UUID.
+ */
+int lp_render_jelly_color(const char* avatar_id,
+                          LpJellyReason reason,
+                          int32_t colorize,
+                          float rgb[3]);
+
+/*
+ * lp_render_compute_update_period — PURE
+ * (LLVOAvatar::computeUpdatePeriod, verbatim): the imposter
+ * refresh period in frames. half_extents_diagonal is half the
+ * diagonal of the avatar's spatial extents; distance_to_camera is
+ * the drawable's distance to the camera; rezzed_status <= 0 is a
+ * cloud avatar. The viewer notes (Oct 2020) these rates may never
+ * have had effect (mNeedsImpostorUpdate was not set in
+ * updateCharacter) — the core implements the function as written
+ * and leaves the scheduling to the shell. Returns the period
+ * (1 / 32 / 48 / 64), or -1 on a NULL argument.
+ */
+int lp_render_compute_update_period(const LpRenderDecisionInputs* inputs,
+                                    const LpRenderSettings* settings,
+                                    int32_t visibility_rank,
+                                    float distance_to_camera,
+                                    float half_extents_diagonal,
+                                    int32_t rezzed_status,
+                                    int32_t is_visible,
+                                    int32_t is_ui_avatar,
+                                    int32_t needs_anim_update);
+
+/*
+ * lp_render_should_notify_region — PURE
+ * (LLAvatarRenderNotifier::updateNotificationRegion, the "did it
+ * change enough" half): the "N% of avatars can't see you fully"
+ * notice shows on a significant change (> 10% in reporting or
+ * over-limit counts) or a drop to/from zero. The 300 s pop-up
+ * delay itself is shell-side timing (D57.10 — the shell keeps its
+ * own last-shown values). Returns 1 / 0.
+ */
+int lp_render_should_notify_region(int32_t reporting,
+                                   int32_t overlimit,
+                                   int32_t previous_reporting,
+                                   int32_t previous_overlimit);
+
+/*
+ * lp_render_exceptions_parse — PURE (RenderExceptions.parse):
+ * fail-open parse of the `linkpoint-render-exceptions v1` text
+ * form. Unknown lines, bad UUIDs and bad setting values are
+ * dropped, never fatal; a NORMALLY (0) line removes the entry.
+ * Fills `out` (capacity entries) and `count_out`; returns 0 on
+ * success, non-zero on a NULL argument. NULL text parses as empty.
+ */
+int lp_render_exceptions_parse(const char* text,
+                               LpRenderExceptionEntry* out,
+                               size_t capacity,
+                               size_t* count_out);
+
+/*
+ * lp_render_exceptions_serialize — PURE
+ * (RenderExceptions.serialize): writes the header line plus one
+ * "<uuid> <setting>" line per entry, entries sorted by UUID
+ * string. Returns 0 on success, non-zero when the buffer is too
+ * small or an argument is NULL.
+ */
+int lp_render_exceptions_serialize(const LpRenderExceptionEntry* entries,
+                                   size_t count,
+                                   char* out,
+                                   size_t out_len);
+
+/*
+ * lp_render_exceptions_setting_for — PURE
+ * (RenderExceptions.settingFor): the setting for one avatar id in
+ * an in-memory exception list, or LP_VISUAL_MUTE_NORMALLY when
+ * absent. Returns the LpVisualMuteSetting value, or NORMALLY on a
+ * NULL argument.
+ */
+int lp_render_exceptions_setting_for(const LpRenderExceptionEntry* entries,
+                                     size_t count,
+                                     const char* avatar_id);
+
+/*
+ * lp_render_texture_cost — PURE (LLVOVolume::getTextureCost,
+ * verbatim): the ARC cost of one texture. The two alpha-gradient
+ * textures hardcode 320; otherwise 256 + 16 * (height/128 +
+ * width/128) with the base's float truncation. Unknown dimensions
+ * are passed as 0, which prices at 256. Returns the cost, or -1
+ * on a NULL id.
+ */
+int lp_render_texture_cost(const char* texture_id,
+                           int32_t width,
+                           int32_t height);
+
+/*
+ * lp_render_body_parts_cost — PURE
+ * (LLVOAvatar::calculateBodyPartsComplexity, verbatim): 200 per
+ * defined baked slot (the eleven BAKED_NUM_INDICES channels). The
+ * caller passes its filtered set: `defined_slots` counts defined
+ * baked slots EXCLUDING the skirt channel, `skirt_defined` is 1
+ * when the skirt baked texture is defined, `wearing_skirt` is 1
+ * when a skirt wearable is worn (D57.6 — proxied by the skirt
+ * local texture being defined). The skirt slot counts only when
+ * both are set. Returns the cost (>= 0), or -1 on a negative
+ * argument.
+ */
+int lp_render_body_parts_cost(int32_t defined_slots,
+                              int32_t skirt_defined,
+                              int32_t wearing_skirt);
+
+/*
+ * lp_render_avatar_complexity — PURE (avatarComplexity): the avatar
+ * total — body parts + each attachment's clamped cost + the
+ * control-avatar component (0 until U-58 animesh lands in the
+ * session's gather; the gatherer supplies it). `attachments`
+ * holds the per-attachment clamped costs; NULL with count 0 is
+ * the no-attachment case. Returns the total (>= 0), or -1 on a
+ * NULL attachments pointer with a non-zero count.
+ */
+int64_t lp_render_avatar_complexity(int32_t body_parts,
+                                    const int32_t* attachments,
+                                    size_t attachment_count,
+                                    int32_t control_avatar);
+
+/*
+ * lp_render_mesh_cost_tris — PURE (MeshCostData.fromLodSizes):
+ * the mesh's estimated triangle counts per LOD from its LLSD
+ * header byte sizes, index order [lowest, low, mid, high]. A
+ * missing LOD inherits the next-higher LOD's size; each count is
+ * max(size - 384, 16) / 16. Fills `tris_out[4]`; returns 1 when
+ * cost data exists, 0 when the header has no usable high LOD
+ * (size 0 — the caller's "no cost data" case: the volume formula
+ * prices at the 4-triangle fallback, or at 0 for a mesh sculpt
+ * with no mesh size), -1 on a NULL argument.
+ */
+int lp_render_mesh_cost_tris(const int32_t lod_sizes[4],
+                             float tris_out[4]);
+
+/*
+ * lp_render_mesh_radius_weighted_tris — PURE
+ * (MeshCostData.radiusWeightedTris, verbatim): the
+ * radius-weighted triangle count for a mesh at `radius`
+ * (0.5 * |scale|). `tris` is the [lowest, low, mid, high] array
+ * from lp_render_mesh_cost_tris. Returns the count, or -1.0f on
+ * a NULL argument.
+ */
+float lp_render_mesh_radius_weighted_tris(const float tris[4],
+                                          float radius);
+
+/*
+ * lp_render_mesh_est_tris_streaming — PURE
+ * (MeshCostData.getEstTrisForStreamingCost, verbatim): the
+ * streaming-cost triangle estimate — the high LOD plus the
+ * excess of each lower LOD over half the next-higher (floored
+ * at 64). Returns the count, or -1.0f on a NULL argument.
+ */
+float lp_render_mesh_est_tris_streaming(const float tris[4]);
+
+/*
+ * lp_render_get_settings — session getter
+ * (ViewerSession.renderSettings). Returns LP_OK and fills `out`;
+ * LP_NOT_LINKED when no session exists (the stub echoes the
+ * viewer defaults); LP_INVALID_ARGUMENT on a NULL out.
+ */
+LpStatus lp_render_get_settings(LpRenderSettings* out);
+
+/*
+ * lp_render_set_settings — session verb
+ * (ViewerSession.setRenderSettings). Replaces the render settings
+ * (the shell persists them; the core owns the shape and the
+ * defaults). Returns LP_OK on success; LP_NOT_LINKED when no
+ * session exists; LP_INVALID_ARGUMENT on a NULL settings.
+ */
+LpStatus lp_render_set_settings(const LpRenderSettings* settings);
+
+/*
+ * lp_render_set_avatar_setting — session verb
+ * (ViewerSession.setAvatarRenderSetting). Sets one avatar's
+ * per-avatar render setting (DO_NOT_RENDER / ALWAYS_RENDER;
+ * NORMALLY clears it — same as lp_render_clear_avatar_setting).
+ * Returns LP_OK on success; LP_NOT_LINKED when no session
+ * exists; LP_INVALID_ARGUMENT on a NULL id.
+ */
+LpStatus lp_render_set_avatar_setting(const char* avatar_id,
+                                      LpVisualMuteSetting setting);
+
+/*
+ * lp_render_clear_avatar_setting — session verb
+ * (ViewerSession.clearAvatarRenderSetting). Clears one avatar's
+ * per-avatar render setting. Returns LP_OK on success;
+ * LP_NOT_LINKED when no session exists; LP_INVALID_ARGUMENT on
+ * a NULL id.
+ */
+LpStatus lp_render_clear_avatar_setting(const char* avatar_id);
+
+/*
+ * lp_render_load_exceptions — session verb
+ * (ViewerSession.loadRenderExceptions). Loads the per-avatar
+ * render settings from the shell's per-account file text (NULL /
+ * blank = none). The shell owns the file; the core owns the
+ * format. Returns LP_OK on success; LP_NOT_LINKED when no
+ * session exists; LP_INVALID_ARGUMENT is never returned (NULL
+ * text is a valid empty load).
+ */
+LpStatus lp_render_load_exceptions(const char* text);
+
+/*
+ * lp_render_exceptions_text — session getter
+ * (ViewerSession.renderExceptionsText). Serializes the current
+ * per-avatar render settings as the shell's per-account file
+ * text. Returns LP_OK on success; LP_NOT_LINKED when no session
+ * exists (the stub echoes the empty form — header line only);
+ * LP_INVALID_ARGUMENT on a NULL out / too-small buffer.
+ */
+LpStatus lp_render_exceptions_text(char* out, size_t out_len);
+
+/*
+ * lp_render_set_avatar_render_time — session verb
+ * (ViewerSession.setAvatarRenderTime). Feeds one avatar's GPU
+ * render time in ms from the shell's renderer (O298.4 — the ART
+ * feed; F57.9 — shell-side profiling only). The feed drives the
+ * too-slow half of the render decision. Negative `ms` clears
+ * the feed for that avatar (the base takes null). Returns LP_OK
+ * on success; LP_NOT_LINKED when no session exists;
+ * LP_INVALID_ARGUMENT on a NULL id.
+ */
+LpStatus lp_render_set_avatar_render_time(const char* avatar_id,
+                                          float ms);
+
+/*
+ * lp_render_recompute_avatar_complexity — session verb
+ * (ViewerSession.recomputeAvatarComplexity). Recomputes every
+ * avatar's ARC total from the scene + appearance stores.
+ * Triggered on appearance/attachment change (D57.5 — the core
+ * has no frame clock, so the viewer's 200-frame rule is
+ * event-driven here instead). Returns LP_OK on success;
+ * LP_NOT_LINKED when no session exists.
+ */
+LpStatus lp_render_recompute_avatar_complexity(void);
+
+/*
+ * lp_render_decision_for — session getter
+ * (ViewerSession.renderDecisionFor). The pure render decision
+ * for one avatar at a shell-supplied visibility rank (self = 1;
+ * visible avatars 2, 3, 4... in instance order; invisible
+ * avatars maxNonImpostors x 5). Returns the LpRenderDecision
+ * value, or -1 when the avatar is unknown / base not linked.
+ * The per-avatar ARC total behind it reads through
+ * lp_animesh_complexity_for (cycle 2 — ViewerSession.
+ * complexityFor, avatar map falling back to the control-avatar
+ * map); the reported complexity behind the region notification
+ * reads through lp_render_reported_complexity_for below.
+ */
+int lp_render_decision_for(const char* avatar_id,
+                           int32_t visibility_rank);
+
+/*
+ * lp_render_reported_complexity_for — session getter
+ * (ViewerSession.reportedComplexityFor). The region's reported
+ * complexity for this avatar (AvatarRenderInfo GET), or -1 when
+ * the region has not reported it / base not linked.
+ */
+int lp_render_reported_complexity_for(const char* avatar_id);
+
+/*
+ * lp_render_info_region_report — session getter
+ * (ViewerSession.renderInfoRegion). The region's reporting-limit
+ * / over-limit counts from the latest AvatarRenderInfo GET, when
+ * the region reports them. Returns 0 and fills `out` on success;
+ * 1 when no report has arrived yet / base not linked (out is
+ * zeroed); -1 on a NULL out.
+ */
+int lp_render_info_region_report(LpRenderInfoRegionReport* out);
+
+/*
+ * lp_render_info_entries_count — session getter
+ * (ViewerSession.renderInfoEntries). The number of POST-eligible
+ * avatars for this region (D57.3 — presence in the complexity
+ * map is the eligibility proxy: not dead, not a control avatar,
+ * rezzed status >= 2, same region, weight > 0). Returns the
+ * count (>= 0), or -1 when base not linked. Nothing is posted
+ * when the count is 0 (the viewer's early return).
+ */
+int lp_render_info_entries_count(void);
+
+/*
+ * lp_render_info_entry_at — session getter
+ * (ViewerSession.renderInfoEntries, indexed). Fills `out` with
+ * the POST entry at `index` (agent id, weight, tooComplex flag;
+ * weights clamp to S32_MAX on the wire). Returns 0 on success,
+ * non-zero when the index is out of range / base not linked.
+ */
+int lp_render_info_entry_at(int32_t index, LpRenderInfoEntry* out);
+
+/*
+ * lp_render_info_loop_running — session getter (the
+ * AvatarRenderInfoLoop's state). 1 when the GET/POST loop is
+ * running — i.e. the region offered the AvatarRenderInfo cap
+ * (Caps.WANTED entry 27) and the session started the loop;
+ * 0 when the cap was not offered / the loop is stopped / base
+ * not linked. OpenSim 0.9.3.0 has no AvatarRenderInfo string in
+ * its binaries (survey F298.4), so the loop cannot be proven on
+ * the local grid; live proof needs a real SL region.
+ */
+int lp_render_info_loop_running(void);
+
+/*
+ * lp_render_draw_distance_meters — session getter
+ * (ViewerSession.drawDistanceMeters). The effective draw distance
+ * in metres: the `dd` override, else the viewer-mode default
+ * (U-56's far: 64 m Simplified / 128 m Extended). The override
+ * is set by U-65's `dd` (ViewerSession.setDrawDistance, clamped
+ * 16..1024 m) and supersedes the mode far in the AgentUpdate;
+ * this verb only READS the effective value. Returns the metres
+ * (>= 0), or -1.0f when base not linked (the stub echoes the
+ * fresh-install Simplified far, 64.0f — the same echo rule as
+ * lp_viewer_mode_far).
+ */
+float lp_render_draw_distance_meters(void);
+
+/* Deliberately NOT declared: no imposter-billboard draw symbol
+ * (the shell owns the billboard; the core only decides), no jelly
+ * tint symbol (the shell's jelly material owns its tint from
+ * lp_render_jelly_color), no texture-download-suppression symbol
+ * (Catznip silhouettes prevent avatar texture downloads — shell
+ * render-loop policy, no base call), no warning-bar symbol (the
+ * "Not Everyone Is Rendered Fully" bar is Qt 6 consumption in
+ * docs/U57-RENDER-OTHERS-PARAMETERS.md), no exceptions-floater
+ * symbol (Qt 6 consumption), no ART-feed reader beyond
+ * lp_render_set_avatar_render_time (the feed is shell-side
+ * profiling only, F57.9), no visibility-rank symbol (the rank is
+ * shell-supplied to lp_render_decide — F57.8, the core's camera
+ * model carries no rank), no region-notification pop-up symbol
+ * (the 300 s delay and the "did it change enough" call are
+ * shell-side via lp_render_should_notify_region — D57.10), no
+ * own-complexity-notice symbol (shell-side), no volumeRenderCost /
+ * attachmentCost / hudAttachmentCost symbol (the gatherer computes
+ * them base-internally; the shell's observable ends are
+ * lp_animesh_complexity_for and lp_render_decision_for), no
+ * LlMesh.costData symbol (header-only cost data stays base-side;
+ * the shell's observable end is lp_render_mesh_cost_tris), no
+ * gatherer symbol (gather / gatherAll / controlAvatarCost are
+ * base-internal; the session verbs above are the shell's ends),
+ * no AvatarRenderInfo transport symbol (the GET/POST loop is
+ * base-internal once the cap is offered; the shell's observable
+ * ends are lp_render_info_* above), no draw-distance SETTER
+ * (U-65's `dd` — ViewerSession.setDrawDistance — owns it), no
+ * Filament / renderer implementation symbol, no interpreter. */
+
 
 #ifdef __cplusplus
 }
