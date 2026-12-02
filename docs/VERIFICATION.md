@@ -7494,3 +7494,158 @@ legs, + a real SL region for L5).
   floor. Nothing was downloaded this cycle; source-only work,
   /tmp harness binaries removed.
 - Base-seed untouched.
+
+# Verification record — Linkpoint Linux, mirror cycle 63 (Dec 2, 2026)
+
+## 1. What landed
+
+Phase 5 ObjectMedia producer (design §6), CORE LANDED on
+Linkpoint-Android remote main `c36b5ac6` (sessions 265/266,
+COMPLETE ~05:20 CST Dec 2, 2026; local `a7c818b`, tree
+`373eb9e0`). The producer lives in the Android trunk — core
+`scene/ObjectMedia.kt` + `SimObject.mediaVersion` +
+`Caps.WANTED += ObjectMedia` + `SceneStore.applyObjectMedia` +
+`ViewerSession.fetchObjectMedia` / `checkObjectMedia` — not in
+linkpoint-base commonMain, so NO base work and NO WORK-QUEUE
+claim. Base surface pinned field-for-field against the landed
+commit (local `~/workspace/linkpoint-android` @ `a7c818b`):
+ObjectMedia.kt (parseMediaVersion / isNewerVersion /
+parseEntry / parseResponse / mediaTextureIdsFor /
+requestPayload), Objects.kt:99 + ObjectDecoder.kt:88,149-150,180
+(full + compressed MediaURL capture, 0x200 flag, empty ->
+null), Caps.kt:12, SceneStore.kt:52,90 (applyObjectMedia +
+pending cache), ViewerSession.kt:54,57,203-247 (check/fetch,
+cap 8/batch, 30 s failure cooldown, cleared on region change),
+ObjectMediaTest 13/13.
+
+- Landed: ObjectMedia C ABI contract in
+  `include/linkpoint_base.h` (new "Per-face media / ObjectMedia
+  (Phase 5, design §6)" section, +~330 lines): constants
+  `LP_MEDIA_VERSION_PREFIX "x-mv:"` / `LP_MEDIA_CAP_NAME
+  "ObjectMedia"` / `LP_MEDIA_NULL_UUID` / controls STANDARD 0 /
+  MINI 1 / `LP_MEDIA_MAX_FETCHES_PER_SYNC 8` /
+  `LP_MEDIA_FETCH_COOLDOWN_MS 30000`; `LpMediaVersion`,
+  `LpMediaEntry` (no whitelist array — read through indexed
+  getters, so no truncation cap is baked in); four pure helpers
+  (parse_version, is_newer_version, is_null_id,
+  next_texture_ids — NOT counted names); twelve counted session
+  verbs — apply, version_for, texture_ids_for, faces_count,
+  entry_at, whitelist_count, whitelist_at, last_fetched,
+  has_pending, check, fetch, clear_on_region_change (freeze
+  329 -> 341 standalone / 339 -> 351 standing order,
+  PROPOSED-ONLY); `docs/OBJECT-MEDIA-PARAMETERS.md` (Qt 6
+  consumption: inspector face list, URL display, whitelist
+  view, per-face media texture wiring into the Filament
+  material bind — base colour + emissive only; session-only
+  state, no XDG file; decisions D-OM-L1–L5; gaps G-OM-L1–L5;
+  live legs L1–L5); `tools/object_media_harness.cpp` + stub
+  extension + CMake target; this record.
+- Deliberately NOT declared: no playback symbol (video frame
+  updates into the media texture are session 267's in-flight
+  Android chunk — do NOT mirror it), no LLSD-map parse symbol
+  (parseEntry / parseResponse take LLSD maps; the map parse
+  stays base-internal), no request-payload builder symbol (the
+  `{object_id, media_version}` POST body is built
+  base-internally by lp_media_fetch), no media-texture draw /
+  Filament symbol (the renderer owns the texture; the shell's
+  observable end is the per-face id list), no whitelist-store
+  symbol (the whitelist is read-only data on the entry), no
+  ObjectMedia UDP symbol (none exists — the spec fact pinned
+  cf58687). Traps pinned: the `x-mv:` version string is the
+  ONLY fetch trigger (the simulator never pushes media data);
+  an equal version is a re-delivery, not an update; a pending
+  cap response applies on Full arrival ONLY when its version
+  matches; the media texture id is viewer-generated, never
+  server-supplied, and stable across re-fetches; there is no
+  MediaType field on LLMediaEntry.
+- One real warning found and fixed IN-CYCLE (stub + harness):
+  `strncpy` of the 36-char nil UUID tripped
+  `-Wstringop-truncation` in both files — switched to `memcpy`
+  with the explicit NUL at [36]; zero warnings after.
+- Base-seed untouched. Login screen + start-location control +
+  animesh + E-1 + U-59 + E-3 + voice-gate + U-60 + eviction +
+  camera + camera-floater + light-fade + LOD-policy + LOD-UI +
+  retry-teleport + teleport-overlay + U-62 + E-3-remainder +
+  U-64 + U-67 + U-68 + U-69 + U-74 + U-79 + E-4 + E-5 + E-7 +
+  spot-projector + spot-shadows + material + HUD + diagnostics
+  + i18n + language-section + layout-theme + scope +
+  script-dialogs + streaming + filament + AO + photo-studio +
+  omnifilter + U-51 + U-52 + U-54 + U-55 + U-56 + U-57 + amblit
+  + amblit wiring contracts untouched; all 51 prior harnesses
+  re-run after the stub extension, still base_not_linked as
+  expected, zero compile warnings.
+
+## 2. What did NOT change
+
+No other contract, doc, or harness changed. No playback work
+was started. No base-seed file was touched. No downloads.
+
+## 3. Verification performed
+
+- object_media harness compiles clean (g++ -std=c++17 -Wall
+  -Wextra, zero warnings) + runs, all 62 stub checks pass
+  (parse reject set 15 incl. the bare-URL / no-slash /
+  non-numeric / malformed-uuid / empty-version / wrong-prefix /
+  trailing-junk cases and the negative-version Kotlin
+  fidelity; strictly-newer rule 7 incl. equal-is-redelivery;
+  null-id 4; the mediaTextureIdsFor keep-or-replace rule 12
+  incl. re-fetch stability, face gain/loss, previous-null
+  replacement, zero-face no-op, bad-arg rejects; constants 7;
+  the twelve session verbs failing honestly with fresh-default
+  echoes); the stub's pure helpers compute for real.
+- ALL 52 harnesses re-run after the stub change, TOTAL 4408
+  [ok] = 4346 cycle-62 baseline + 62 new (every prior harness
+  matches its baseline count exactly — u57 still 180, login +
+  animesh ran rc 0, base_not_linked, no [ok] format; zero
+  `[FAIL]` markers). Note: an intermediate script counted 3
+  "FAILS" by grepping the bare substring `FAIL` — all three
+  were the word `FAILED` inside passing `[ok]` check text
+  (macro/teleport outcome names); a second pass counting only
+  the bracketed `  [FAIL] ` form returns 0 across all 52
+  binaries. The rerun compiled the stub once to an object
+  file and linked it per harness (same flags, same sources)
+  after the first full-recompile pass stalled under VM load
+  (load average ~8.6, other mirror legs running); the first
+  pass was killed cleanly by PID before the switch.
+- local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+
+## 4. Live legs (not claimed)
+
+- L1 ObjectMedia cap fetch against the local OpenSim
+  MoapModule (an object with a media URL returns per-face
+  entries; the `x-mv:` version is the trigger).
+- L2 Pending cache: a cap response arriving before the object
+  applies on Full arrival when the version matches, and is
+  dropped on a newer (or absent) version.
+- L3 Re-fetch stability: per-face media texture ids do not
+  churn; a face gaining media gets a fresh id, a face losing
+  media drops to null.
+- L4 Fetch discipline: at most 8 fetches per batch; a failed
+  fetch cools down for 30 s; region change clears all fetch
+  state.
+- L5 Filament bind: the media texture replaces base colour and
+  emissive only, on the faces that have media.
+All five wait on the `.so` + a live session (+ Qt 6 for the
+inspector/bind legs, + the session-267 playback mirror for any
+player work).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet — the header remains
+  a documented target contract; this section adds +12 counted
+  session verbs — the freeze moves 329 -> 341 standalone /
+  339 -> 351 standing order, PROPOSED-ONLY until the C-ABI
+  claim freezes it; the pure helpers compute for real).
+- Live ObjectMedia legs (see §4) wait on the `.so` + a live
+  session + the Filament 3D view; the inspector face list, URL
+  display, whitelist view, and per-face media texture wiring
+  are specified, not built.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start and close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only work,
+  /tmp harness binaries removed.
+- Base-seed untouched.

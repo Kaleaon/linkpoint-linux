@@ -1048,3 +1048,23 @@ add_executable(u57_render_harness
     tools/u57_render_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(u57_render_harness PRIVATE include)
+
+# object_media_harness — per-face media / ObjectMedia (Phase 5,
+# mirror cycle 63): the `x-mv:` version-string parse, the
+# strictly-newer application rule, the per-face media texture id
+# keep-or-replace rule (stable across re-fetches, null id where a
+# face has no media), and the twelve session verbs failing
+# honestly (base_not_linked) against the labelled stub. Same
+# standing as the other harnesses: a LINK CHECK ONLY. No live leg
+# is claimed (no .so, no Qt 6; the cap fetch, pending-cache
+# apply, 8/batch cap, 30 s cooldown and region-change clearing
+# wait on the .so + a live session against the local OpenSim
+# MoapModule). The Qt 6 consumption (the media face list, URL
+# display, whitelist view, per-face media texture wiring into
+# the Filament material bind; XDG-persisted nothing — media
+# state is session-only) is specified in
+# docs/OBJECT-MEDIA-PARAMETERS.md, not probed here.
+add_executable(object_media_harness
+    tools/object_media_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(object_media_harness PRIVATE include)

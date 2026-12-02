@@ -10615,4 +10615,146 @@ float lp_render_draw_distance_meters(void) {
     return LP_VIEWER_MODE_SIMPLIFIED_FAR_METERS;
 }
 
+/* ---- Per-face media / ObjectMedia (Phase 5, design §6) ------------- */
+/* Pure helpers compute for real (the ObjectMediaTest vectors); the
+ * session verbs fail honestly — the base does not export this ABI
+ * yet. */
+
+int lp_media_parse_version(const char* raw, LpMediaVersion* out) {
+    if (raw == nullptr || out == nullptr) return 0;
+    const char* prefix = LP_MEDIA_VERSION_PREFIX;
+    size_t plen = std::strlen(prefix);
+    if (std::strncmp(raw, prefix, plen) != 0) return 0;
+    const char* rest = raw + plen;
+    const char* slash = std::strchr(rest, '/');
+    if (slash == nullptr || slash == rest) return 0; /* no version */
+    /* Version: Kotlin toLongOrNull — the whole field must be an
+     * integer (optional sign, digits only, no trailing junk). */
+    char* end = nullptr;
+    errno = 0;
+    long long v = std::strtoll(rest, &end, 10);
+    if (errno == ERANGE || end != slash) return 0;
+    if (!u57_valid_uuid(slash + 1)) return 0;
+    out->version = (int64_t)v;
+    std::strncpy(out->update_id, slash + 1, sizeof(out->update_id) - 1);
+    out->update_id[sizeof(out->update_id) - 1] = '\0';
+    return 1;
+}
+
+int lp_media_is_newer_version(const LpMediaVersion* fetched, int fetched_present,
+                              const LpMediaVersion* last_fetched, int last_present) {
+    if (!fetched_present || fetched == nullptr) return 0;
+    if (!last_present || last_fetched == nullptr) return 1;
+    return fetched->version > last_fetched->version ? 1 : 0;
+}
+
+int lp_media_is_null_id(const char* uuid) {
+    if (uuid == nullptr) return 0;
+    return std::strcmp(uuid, LP_MEDIA_NULL_UUID) == 0 ? 1 : 0;
+}
+
+int lp_media_next_texture_ids(const int* has_media, size_t face_count,
+                              const char (*previous)[37], size_t previous_count,
+                              const char (*fresh)[37],
+                              char (*out)[37], size_t out_capacity) {
+    if (has_media == nullptr || fresh == nullptr || out == nullptr) return 0;
+    if (out_capacity < face_count) return 0;
+    if (previous_count > 0 && previous == nullptr) return 0;
+    for (size_t i = 0; i < face_count; i++) {
+        if (!has_media[i]) {
+            /* Exactly 36 chars, no NUL in the source; [36] is set
+             * below. memcpy, not strncpy, so -Wall stays silent. */
+            std::memcpy(out[i], LP_MEDIA_NULL_UUID, 36);
+        } else if (i < previous_count && !lp_media_is_null_id(previous[i])) {
+            std::strncpy(out[i], previous[i], 36); /* keep the stable id */
+        } else {
+            std::strncpy(out[i], fresh[i], 36); /* face gaining media */
+        }
+        out[i][36] = '\0';
+    }
+    return 1;
+}
+
+LpStatus lp_media_apply(const char* object_id,
+                        const LpMediaEntry* entries,
+                        const int* has_media, size_t face_count,
+                        const char* version_string) {
+    (void)object_id;
+    (void)entries;
+    (void)has_media;
+    (void)face_count;
+    (void)version_string;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_media_version_for(const char* object_id, char* out, size_t out_len) {
+    (void)object_id;
+    if (out != nullptr && out_len > 0) out[0] = '\0';
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_media_texture_ids_for(const char* object_id,
+                                  char (*out)[37], size_t capacity,
+                                  size_t* count_out) {
+    (void)object_id;
+    (void)out;
+    (void)capacity;
+    if (count_out != nullptr) *count_out = 0;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+int lp_media_faces_count(const char* object_id) {
+    (void)object_id;
+    return -1; /* base not linked */
+}
+
+LpStatus lp_media_entry_at(const char* object_id, int32_t face, LpMediaEntry* out) {
+    (void)object_id;
+    (void)face;
+    if (out != nullptr) std::memset(out, 0, sizeof(*out));
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+int lp_media_whitelist_count(const char* object_id, int32_t face) {
+    (void)object_id;
+    (void)face;
+    return -1; /* base not linked */
+}
+
+LpStatus lp_media_whitelist_at(const char* object_id, int32_t face, int32_t index,
+                               char* out, size_t out_len) {
+    (void)object_id;
+    (void)face;
+    (void)index;
+    if (out != nullptr && out_len > 0) out[0] = '\0';
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_media_last_fetched(const char* object_id, LpMediaVersion* out) {
+    (void)object_id;
+    if (out != nullptr) {
+        out->version = 0;
+        out->update_id[0] = '\0';
+    }
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+int lp_media_has_pending(const char* object_id) {
+    (void)object_id;
+    return 0; /* no pending response / base not linked */
+}
+
+LpStatus lp_media_check(void) {
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_media_fetch(const char* object_id) {
+    (void)object_id;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_media_clear_on_region_change(void) {
+    return LP_NOT_LINKED; /* base not linked */
+}
+
 } // extern "C"

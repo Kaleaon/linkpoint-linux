@@ -18921,6 +18921,295 @@ float lp_render_draw_distance_meters(void);
  * Filament / renderer implementation symbol, no interpreter. */
 
 
+/* ---- Per-face media / ObjectMedia (Phase 5, design §6) --------------- */
+/*
+ * Contract for the base's Phase 5 ObjectMedia producer surface, LANDED
+ * on Linkpoint-Android remote main c36b5ac6 (sessions 265/266,
+ * COMPLETE ~05:20 CST Dec 2, 2026; local a7c818b, tree 373eb9e0).
+ * Source of truth (pinned field-for-field against the landed commit,
+ * local ~/workspace/linkpoint-android @ a7c818b — NOT the stale local
+ * base-seed clone):
+ *   core/scene/ObjectMedia.kt — MediaEntry, MediaVersion,
+ *     ObjectMedia (parseMediaVersion / isNewerVersion / parseEntry /
+ *     parseResponse / mediaTextureIdsFor / requestPayload)
+ *   core/scene/Objects.kt:99 — SimObject.mediaVersion (the
+ *     ObjectUpdate MediaURL `x-mv:` version string) and
+ *     SimObject.mediaTextureIds (per-face media texture ids)
+ *   core/scene/ObjectDecoder.kt:88,149-150,180 — full + compressed
+ *     capture of the MediaURL string (0x200 flag); empty -> null
+ *   core/net/Caps.kt:12 — WANTED += "ObjectMedia"
+ *   core/scene/SceneStore.kt:52,90 — applyObjectMedia +
+ *     applyMediaTo + pending cache (applied on Full arrival only
+ *     when the version matches)
+ *   core/ViewerSession.kt:54,57,203-247 — checkObjectMedia /
+ *     fetchObjectMedia (cap 8/batch, 30 s failure cooldown,
+ *     cleared on region change), lastFetchedMediaVersion
+ *   core/src/test/.../ObjectMediaTest.kt — 13/13 (the s265 plan
+ *     said 14; 13 landed, no missing coverage identified)
+ *
+ * THE SPEC FACT (pinned cf58687, design §6): there is NO ObjectMedia
+ * UDP message. ObjectMedia is an HTTP capability
+ * (`LLObjectMediaDataClient`): the simulator announces a new media
+ * version in the ObjectUpdate MediaURL field — the string
+ * `x-mv:<10-digit version>/<update uuid>` — and the viewer pulls
+ * the cap, POSTing `{object_id, media_version}` (LLSD-XML) and
+ * receiving `{object_media_data: [LLMediaEntry, ...],
+ * media_version}`. One entry per face, in texture-index order; a
+ * null entry means that face has no media. OpenSim's MoapModule
+ * serves the same cap.
+ *
+ * A MediaEntry mirrors LLMediaEntry (llmediaentry.cpp:36-54 keys).
+ * There is NO MediaType field on it (that exists only in parcel
+ * media), and the media texture id is NOT server-supplied:
+ * LLMediaEntry::getMediaID lazily generates a viewer-local random
+ * UUID, used as the key for the media texture the plugin writes
+ * frames into. The trunk generates that id once per (object, face)
+ * and keeps it stable across re-fetches
+ * (ObjectMedia.mediaTextureIdsFor).
+ *
+ * The viewer's application rule (LLVOVolume::updateObjectMediaData):
+ * apply a fetched version only when it is strictly newer than the
+ * last one fetched. An equal version is a re-delivery, not an
+ * update. A cap response that arrives before its object is known
+ * is cached as pending and applied when the Full update arrives
+ * ONLY when its version matches the one the Full update carries;
+ * a newer (or absent) version on arrival drops the pending entry.
+ *
+ * FREEZE DELTA (recorded, NOT decided here): +12 counted session
+ * verbs (PROPOSED-ONLY — freeze 329 -> 341 standalone /
+ * 339 -> 351 standing order). The pure helpers below carry NO
+ * freeze count per this header's convention. All names are
+ * PROPOSED-ONLY until the C-ABI claim freezes them.
+ *
+ * STATUS (Dec 2, 2026): same as every other surface — the base does
+ * NOT yet export these symbols. These declarations are the TARGET
+ * CONTRACT the base-side export must satisfy.
+ *
+ * Deliberately NOT declared: no playback symbol (video frame
+ * updates into the media texture are session 267's in-flight
+ * Android chunk — do NOT mirror them here), no LLSD-map parse
+ * symbol (parseEntry / parseResponse take LLSD maps; the map
+ * parse stays base-internal — the shell's observable ends are
+ * lp_media_entry_at / lp_media_whitelist_* below), no
+ * request-payload builder symbol (the `{object_id,
+ * media_version}` POST body is built base-internally by
+ * lp_media_fetch), no media-texture draw / Filament symbol (the
+ * renderer owns the texture; the shell's observable end is the
+ * per-face media texture id list from lp_media_texture_ids_for),
+ * no whitelist-store symbol (the whitelist is read-only data on
+ * the entry), no ObjectMedia UDP symbol (none exists — see the
+ * spec fact above), no interpreter. */
+
+/* The ObjectMedia version-string prefix: `x-mv:<version>/<uuid>`. */
+#define LP_MEDIA_VERSION_PREFIX "x-mv:"
+/* The ObjectMedia capability name, as offered in the seed caps. */
+#define LP_MEDIA_CAP_NAME "ObjectMedia"
+/* The null media texture id — a face with no media. Same value as
+ * LP_MATERIAL_NIL_UUID (the nil UUID); named here so the media
+ * surface does not borrow a material symbol. */
+#define LP_MEDIA_NULL_UUID "00000000-0000-0000-0000-000000000000"
+/* LLMediaEntry controls: 0 STANDARD, 1 MINI. */
+#define LP_MEDIA_CONTROLS_STANDARD 0
+#define LP_MEDIA_CONTROLS_MINI 1
+/* checkObjectMedia bounds: at most 8 cap fetches per object batch
+ * (MAX_MEDIA_FETCHES_PER_SYNC). */
+#define LP_MEDIA_MAX_FETCHES_PER_SYNC 8
+/* A failed ObjectMedia cap fetch cools down for 30 s
+ * (MEDIA_FETCH_COOLDOWN_MS) before that object is retried. */
+#define LP_MEDIA_FETCH_COOLDOWN_MS 30000
+
+/* The `x-mv:` version string, parsed. `version` is the version
+ * counter (10 digits in practice); `update_id` is the update UUID
+ * text (36 chars + NUL). */
+typedef struct LpMediaVersion {
+    int64_t version;
+    char update_id[37];
+} LpMediaVersion;
+
+/* One LLMediaEntry, per face. `whitelist` is NOT in this struct:
+ * it is read through lp_media_whitelist_count /
+ * lp_media_whitelist_at, so no shell-side truncation cap is baked
+ * into the entry. Missing keys in the cap response are the
+ * viewer's defaults (empty strings, false, 0 — the MediaEntry()
+ * defaults; a `media_type` key, if present, is ignored). */
+typedef struct LpMediaEntry {
+    char home_url[1024];
+    char current_url[1024];
+    int auto_loop;
+    int auto_play;
+    int auto_scale;
+    int auto_zoom;
+    /* LP_MEDIA_CONTROLS_STANDARD (0) or LP_MEDIA_CONTROLS_MINI (1). */
+    int controls;
+    int width_px;
+    int height_px;
+    int alt_image_enable;
+    int first_click_interact;
+    int whitelist_enable;
+    int perms_interact;
+    int perms_control;
+} LpMediaEntry;
+
+/*
+ * lp_media_parse_version — ObjectMedia.parseMediaVersion: parse
+ * `x-mv:<version>/<update uuid>`. Returns 1 and fills `out` on a
+ * well-formed string; 0 otherwise (NULL, empty, wrong prefix,
+ * missing slash, non-numeric version, malformed UUID — the exact
+ * reject set of ObjectMediaTest's parseMediaVersionRejectsGarbage:
+ * a bare URL, `x-mv:` with no slash, `x-mv:abc/<uuid>`,
+ * `x-mv:<version>/not-a-uuid`, `x-mv:/<uuid>`).
+ */
+int lp_media_parse_version(const char* raw, LpMediaVersion* out);
+
+/*
+ * lp_media_is_newer_version — ObjectMedia.isNewerVersion: 1 when
+ * `fetched` is present and (no version was fetched before, or
+ * fetched->version is strictly greater than last_fetched->version);
+ * 0 otherwise — an equal version is a re-delivery, not an update,
+ * and a null fetched version is never newer.
+ */
+int lp_media_is_newer_version(const LpMediaVersion* fetched, int fetched_present,
+                              const LpMediaVersion* last_fetched, int last_present);
+
+/*
+ * lp_media_is_null_id — 1 when `uuid` is exactly the nil UUID
+ * (LP_MEDIA_NULL_UUID); 0 otherwise, including NULL input. A face
+ * whose media texture id is the null id has no media.
+ */
+int lp_media_is_null_id(const char* uuid);
+
+/*
+ * lp_media_next_texture_ids — ObjectMedia.mediaTextureIdsFor: the
+ * per-face media texture id rule, with the fresh ids supplied by
+ * the caller (the base generates them — UUID.randomUUID() — so
+ * this helper only applies the keep-or-replace rule and stays
+ * deterministic): for each face i, has_media[i] == 0 -> the null
+ * id; has_media[i] != 0 and previous[i] is a non-null id -> that
+ * id is kept (stable across re-fetches, no texture churn);
+ * has_media[i] != 0 and previous[i] is null or absent (i >=
+ * previous_count) -> fresh[i] is used. Returns 1 on success, 0
+ * on bad arguments (NULL has_media / fresh / out, or
+ * out_capacity < face_count). `previous` may be shorter than
+ * face_count; it may be NULL when previous_count is 0.
+ */
+int lp_media_next_texture_ids(const int* has_media, size_t face_count,
+                              const char (*previous)[37], size_t previous_count,
+                              const char (*fresh)[37],
+                              char (*out)[37], size_t out_capacity);
+
+/*
+ * lp_media_apply — SceneStore.applyObjectMedia: apply one fetched
+ * ObjectMedia cap response to `object_id` (UUID string): the
+ * per-face entries (has_media[i] == 0 is a null entry — that face
+ * has no media) plus the `x-mv:` version string they were fetched
+ * under. The base refreshes the object's per-face media texture
+ * ids (keeping stable ids, minting fresh ones for faces gaining
+ * media) and records the version. When the object is not yet
+ * known the response is cached as pending and applied when its
+ * Full update arrives, only if the version matches. Returns
+ * LP_NOT_LINKED until the export lands (the stub reports the
+ * session verbs below as not linked).
+ */
+LpStatus lp_media_apply(const char* object_id,
+                        const LpMediaEntry* entries,
+                        const int* has_media, size_t face_count,
+                        const char* version_string);
+
+/*
+ * lp_media_version_for — SimObject.mediaVersion: the object's
+ * current `x-mv:` version string (the MediaURL from its last
+ * ObjectUpdate, full or compressed), or "" when the object has
+ * no media version. Returns LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_media_version_for(const char* object_id, char* out, size_t out_len);
+
+/*
+ * lp_media_texture_ids_for — SimObject.mediaTextureIds: the
+ * object's per-face media texture ids, in face order (the null
+ * id where a face has no media). `count_out` receives the face
+ * count even when the buffer is too small. Returns LP_NOT_LINKED
+ * until the export lands.
+ */
+LpStatus lp_media_texture_ids_for(const char* object_id,
+                                  char (*out)[37], size_t capacity,
+                                  size_t* count_out);
+
+/*
+ * lp_media_faces_count — the number of per-face media entries the
+ * base holds for `object_id` (0 when the object has no media).
+ * Returns -1 when unknown (no session / base not linked).
+ */
+int lp_media_faces_count(const char* object_id);
+
+/*
+ * lp_media_entry_at — the per-face LLMediaEntry for `object_id`,
+ * face `face` (0-based, texture-index order). Returns
+ * LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_media_entry_at(const char* object_id, int32_t face, LpMediaEntry* out);
+
+/*
+ * lp_media_whitelist_count — the whitelist length on the per-face
+ * entry for `object_id`, face `face`. Returns -1 when unknown
+ * (no session / base not linked).
+ */
+int lp_media_whitelist_count(const char* object_id, int32_t face);
+
+/*
+ * lp_media_whitelist_at — one whitelist URL from the per-face
+ * entry for `object_id`, face `face`, index `index` (0-based).
+ * Returns LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_media_whitelist_at(const char* object_id, int32_t face, int32_t index,
+                               char* out, size_t out_len);
+
+/*
+ * lp_media_last_fetched — ViewerSession.lastFetchedMediaVersion:
+ * the last ObjectMedia version actually fetched for `object_id`
+ * (the version the strictly-newer rule compares against).
+ * Returns LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_media_last_fetched(const char* object_id, LpMediaVersion* out);
+
+/*
+ * lp_media_has_pending — 1 when a cap response is cached as
+ * pending for `object_id` (the object is not yet known); 0
+ * otherwise, including no session / base not linked.
+ */
+int lp_media_has_pending(const char* object_id);
+
+/*
+ * lp_media_check — ViewerSession.checkObjectMedia: after an
+ * object batch lands, fetch the ObjectMedia cap for every object
+ * whose media version is newer than the last one fetched —
+ * at most LP_MEDIA_MAX_FETCHES_PER_SYNC per batch, skipping
+ * objects already fetching or inside their
+ * LP_MEDIA_FETCH_COOLDOWN_MS failure cooldown. The viewer pulls
+ * the cap; the simulator never pushes media data. Returns
+ * LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_media_check(void);
+
+/*
+ * lp_media_fetch — ViewerSession.fetchObjectMedia for one object:
+ * POST `{object_id, media_version}` (LLSD-XML) to the
+ * ObjectMedia cap and apply the per-face entries through
+ * lp_media_apply; a non-OK cap answer starts the 30 s failure
+ * cooldown for that object. Returns LP_NOT_LINKED until the
+ * export lands.
+ */
+LpStatus lp_media_fetch(const char* object_id);
+
+/*
+ * lp_media_clear_on_region_change — the ObjectMedia fetch state
+ * (last-fetched versions, failure cooldowns, in-flight jobs,
+ * pending cache) is cleared when the region changes, so no stale
+ * version or cooldown survives into the new region. Returns
+ * LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_media_clear_on_region_change(void);
+
+
 #ifdef __cplusplus
 }
 #endif
