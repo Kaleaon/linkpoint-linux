@@ -6253,3 +6253,178 @@ byte-identical to cycle 53.
   harness binaries removed.
 - Base-seed untouched (U-67 + U-52 AO overhaul in flight there;
   Session 2 flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 55 (Dec 2, 2026)
+
+## 1. What landed
+
+U-54 Cross-device chat history (design §14), CORE LANDED in
+linkpoint-base main `e014f7cc` (Nov 30, 2026; suite 986 -> 1004,
++18: 15 ChatHistoryTest + 3 ChatHistorySessionTest; live leg
+green vs the local OpenSim). Base surface pinned field-for-field
+against remote base main `f251ca87` via the GitHub API (read-only
+— the local base-seed clone is STALE at HEAD `9ab9dd4`, so nothing
+below was read from it; base-seed untouched, U-67 + U-52 AO
+overhaul in flight there): `im/ChatHistory.kt` blob `37b881dc`
+(1030 lines), `im/ChatHistoryClient.kt` blob `5744d2df` (125
+lines), `ViewerSession.kt` blob `1188ea69` (history surface:
+`chatHistoryStore` / `chatHistoryClient`,
+`syncChatHistoryAtLogin` / `syncChatHistoryResident` /
+`requestChatHistory` / `chatHistoryEntries` /
+`recordChatHistoryLive`), `docs/WORK-QUEUE.md` U-54 landing
+record (`:1728`, suite 1004, live leg: 13 caps fetched, neither
+history cap offered, store empty after 25 s, explicit request a
+no-op, 0 `PersistentChat` URLs).
+
+- `include/linkpoint_base.h`: new "Cross-device chat history
+  (U-54)" subsection: `LpChatHistoryRow` (mirrors ServiceChatRow
+  — conversation_id / msg_id UUIDv1 / from_id / from_name ≤ 256 /
+  message ≤ 1024 / dialog / created_at normalized
+  YYYY-MM-DDTHH:MM:SSZ); constants for the page/list/pass bounds
+  (100 / 10000 / 50000 rows / 64 MB), pacing (2.1 s), timeout
+  (30 s), retry (5 s), 429 gate (120 s), list refresh (hourly),
+  activity refresh (15 s), clock windows (receipt −5/+60 s,
+  local ±59 s, sent exact; service lead 5 s), live-occurrences
+  bound (500), the seven persisted dialogs {0, 3, 4, 20, 22, 26,
+  38}, and both CSV headers; six pure helpers (NOT counted,
+  computed for real by the stub) — `lp_chat_history_conversation_id`
+  (min-UUID + "_" + max-UUID), `lp_chat_history_is_persisted_dialog`,
+  `lp_chat_history_csv_quote` (quoteCsv), `lp_chat_history_archive_name`
+  (`chat_service_<uuid>.csv`), `lp_chat_history_csv_header`,
+  `lp_chat_history_row_to_csv` — and 11 counted session verbs
+  (`lp_chat_history_request` / `lp_chat_history_entries` /
+  `lp_chat_history_rows` / `lp_chat_history_needs_sync` /
+  `lp_chat_history_latest_key` / `lp_chat_history_set_consent` /
+  `lp_chat_history_consent` / `lp_chat_history_set_suppressed` /
+  `lp_chat_history_set_cutoff` / `lp_chat_history_apply_csv` /
+  `lp_chat_history_archive_text`), PROPOSED-ONLY — the freeze
+  moves 274 -> 285 standalone / 284 -> 295 standing order. The
+  stitched-entries text form is a Linux-shell choice (CSV records
+  in display order, live lines with an empty msg_id and dialog 0);
+  if the C-ABI claim prefers JSON for entries, the header and the
+  parameters doc change together.
+- `docs/U54-CHAT-HISTORY-PARAMETERS.md`: Qt 6 consumption
+  (history view in the 1:1 IM floater — history lines never unread
+  / never notify; archive file `~/.config/linkpoint/chat_service_<uuid>.csv`
+  + index + `chat_service_state.xml`, temp-file + rename writer,
+  load order at login; `saveChatHistory` toggle in the IM / Privacy
+  section, NOT the U-67 recording section — K-U67-9; caps-absent
+  empty state; muted residents never sync), vectors T1–T12,
+  live legs L1–L4, traps, follow-ups.
+- `tools/u54_chat_history_harness.cpp` + stub extension + CMake target.
+- Deliberately NOT declared: NO TimeUuidKey parse/format symbol
+  (core-internal key math — the shell passes msg_id strings);
+  no sameOccurrence / filterDuplicates / mergeHistoryRows /
+  interleaveHistory symbol (core-internal — the shell reads the
+  already-stitched view); no fetchList / fetchPage symbol
+  (transport-only inside the core); no CSV-record parser symbol
+  (the shell hands whole archive TEXT to `lp_chat_history_apply_csv`);
+  no plaintext-log reconciliation symbol (the core has no plaintext
+  log, by design); no group/adhoc symbol; no per-message send
+  symbol (sends go through the existing IM path; the after-key is
+  read via `lp_chat_history_latest_key`); no index/state-file I/O
+  symbol (only archive TEXT crosses the ABI — the U-51 split);
+  no history-UI symbol (specified in the parameters doc, not built).
+  Traps pinned: never treat a stub fill as live; never sync a muted
+  resident or before the mute list loads; never present history when
+  consent is off or suppressed; never invent a group history; never
+  page past the deletion cutoff; never re-sort by `created_at` (the
+  order key is the UUIDv1 key); never round-trip `created_at` with
+  fractions; dialog 21 is not persisted; the list's `last_msg_id` is
+  the advertised token, not a held row; never merge the U-54 toggle
+  with the U-67 recording toggle.
+- Two in-cycle wording fixes, kept on record: the
+  `lp_chat_history_consent` KDoc first said the stub "echoes the
+  default (1) and returns LP_NOT_LINKED" — impossible for an
+  int-returning getter, corrected to "returns -1 (no live flag to
+  read)"; the `lp_chat_history_row_to_csv` KDoc first described the
+  conversation_id check as "does not match msg_id's own pair",
+  corrected to the shape check it is (73 chars, underscore at 36,
+  both halves canonical UUIDs).
+
+## 2. What did NOT change
+
+Login screen + start-location control + animesh + E-1 + U-59 +
+E-3 + voice-gate + U-60 + eviction + camera + camera-floater +
+light-fade + LOD-policy + LOD-UI + retry-teleport +
+teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 + U-68 +
+U-69 + U-74 + U-79 + U-51 + U-52 + U-53 + E-6 + all other prior
+contracts untouched; `src/SessionController.cpp` untouched.
+Base-seed untouched (U-67 + U-52 AO overhaul in flight there;
+Session 2 flag blocks base-seed ops). Everything above the U-54
+insertion point is byte-identical to cycle 54.
+
+## 3. Verification performed
+
+- `u54_chat_history_harness` compiles clean (`g++ -std=c++17 -Wall
+  -Wextra`, zero warnings) + runs, all 92 stub checks pass
+  (constants 14, conversation id 7 incl. order-independence and
+  the core's Uuid(11, 22) / Uuid(55, 66) pair, persisted dialogs
+  11, CSV quoting 7, archive name 4, header 3, row serialisation
+  14 incl. the ChatHistoryTest tricky row byte-for-byte — name
+  `Bud,dy`, message `hello, "world"\nsecond line` — plus the
+  non-leap February 29 and fractional `created_at` refusals and
+  the 256-byte name / 1024-byte message boundaries; session verbs
+  32 — every session call fails honestly vs the stub, text getters
+  echo the header-only form, latest-key echoes the empty string).
+  Two over-long checks are unreachable by construction and are NOT
+  attempted: `LpChatHistoryRow.from_name` holds at most 256 bytes
+  and `.message` at most 1024, so a longer value cannot be stored
+  in the struct — the stub still guards the lengths.
+- ALL 45 harnesses re-run after the stub change — compiled clean,
+  zero warnings, ran rc 0, zero [FAIL] markers, TOTAL 3636 [ok]
+  = 3544 cycle-54 baseline + 92 new (counts match cycle 54
+  exactly for every prior harness: accessibility 163,
+  account_creation 114, ao 134, camera_floater 36, camera 73,
+  diagnostics 110, director 236, e1_light 13, e3_light 14,
+  e3_remainder 55, e4_water_fog 60, e6_ambient 21, eviction 28,
+  filament 33, glow 118, hud 76, i18n 99, language_section 87,
+  layout_theme 493 [ok] markers (6757 in its own summary line —
+  the known count-basis discrepancy from cycle 45 is STILL
+  PRESENT, 0 failures either way, not chased), light_fade 29,
+  lod_ui 54, macro 22, material 65, mesh_lod 47,
+  motion_interpolation 50, omnifilter 214, photo_studio 129,
+  scope 13, script_dialogs 85, spot_projector 98, spot_shadow 53,
+  streaming 78, sun_shadow 120, teleport 32, teleport_ui 63,
+  u51_area_search 84, u60_text_mode 29, u62_voice_moderation 105,
+  u67_recording_consent 44, u79_minimap 75, voice_gate 14,
+  water_glint 78; login + animesh ran rc 0 base_not_linked,
+  different output format). Macro's 7 / teleport's 4 /
+  teleport_ui's 9 "FAILED" strings are the expected enum/phase
+  names on [ok] lines, as in every prior cycle.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+- The F46.2 check rides along: every harness linked against the
+  single stub object, so every declared symbol is defined and
+  every called symbol is declared.
+
+## 4. Live legs (not claimed)
+
+- Live U-54 legs L1–L4 (L1 caps-absent vs the local OpenSim:
+  store empty, stitched view empty, explicit request a no-op, 0
+  `PersistentChat` URLs; L2 archive round-trip incl. torn-tail
+  drop and relog restore; L3 consent + mute gating; L4 stitched
+  view with service-first-on-tie interleave, no unread badge, no
+  notification) wait on the `.so` + a live session + the Qt 6
+  history view. A live fetch against a grid that offers the caps
+  is unproven anywhere — the server half rests on the protocol
+  tests + the scripted-socket session test.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet; this section adds +11
+  counted names — the freeze moves 274 → 285 standalone /
+  284 → 295 standing order, PROPOSED-ONLY until the C-ABI claim
+  freezes them).
+- Live U-54 legs L1–L4 wait on the `.so` + a live session.
+- The Qt 6 history view, the archive writer (temp file + rename),
+  and the index/state-file maintenance are specified, not built.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start — BELOW the 55 GB floor.
+  Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.
+- Base-seed untouched (U-67 + U-52 AO overhaul in flight there;
+  Session 2 flag blocks base-seed ops).

@@ -15471,6 +15471,519 @@ LpStatus lp_photo_tools_get(LpPhotoTools* out);
  */
 LpStatus lp_photo_tools_set(const LpPhotoTools* settings);
 
+/* ---- Cross-device chat history (U-54, design §14) ------------------- */
+/*
+ * Contract for the base's U-54 chat-history surface, landed in
+ * linkpoint-base main e014f7cc (local c11e560, tree 750c1fd5;
+ * landing record docs/WORK-QUEUE.md :1728; suite 986 -> 1004,
+ * +18: 15 ChatHistoryTest + 3 ChatHistorySessionTest; live leg
+ * green vs the local OpenSim). Source of truth (read-only —
+ * the local base-seed clone is STALE at HEAD 9ab9dd4, so the
+ * surface below was pinned from remote base main f251ca87 via
+ * the GitHub API, never from the local clone):
+ *   core/im/ChatHistory.kt — TimeUuidKey parse/format/order,
+ *     directConversationId, created_at normalization,
+ *     ChatHistoryProtocol (list/page LLSD validation),
+ *     ChatHistoryCsv (archive format + incremental reader),
+ *     sameOccurrence / filterDuplicates / mergeHistoryRows /
+ *     interleaveHistory, ChatHistoryStore
+ *   core/im/ChatHistoryClient.kt — fetchList / fetchPage,
+ *     2.1 s pacing, one retry after 5 s, 429 gate
+ *   core/ViewerSession.kt — chatHistoryStore /
+ *     chatHistoryClient, syncChatHistoryAtLogin /
+ *     syncChatHistoryResident / requestChatHistory /
+ *     chatHistoryEntries / recordChatHistoryLive, live
+ *     recording in the dialog-0 1:1 arm and in
+ *     sendInstantMessage
+ *   core/model/Models.kt — ChatEntry.history
+ *   core/net/Caps.kt — both history caps
+ *   design §14 U-54 — CORE LANDED 2026-11-30.
+ * Official viewer 26.5.1 (llchatservicehistory +
+ * llchatservicehistorycore @ cf58687) governs; never invent
+ * protocol behaviour.
+ *
+ * The mechanism, whole (the viewer's 26.5 ChatService):
+ *   - Caps PersistentChatConversationsRequest (GET, no body)
+ *     and PersistentChatHistoryRequest (POST) carry it; there
+ *     is no UDP path for history. The list is an LLSD array
+ *     (<= 10000) of maps; a history page is one POST of
+ *     {conversation_id, limit: 100, before_msg_id?} answered
+ *     by a map with the conversation id echoed exactly,
+ *     `limit` == 100 (an LLSD integer — a real or a string
+ *     "100" invalidates the page), and a `messages` array of
+ *     <= 100 rows, strictly descending by TimeUuidKey.
+ *     Group/adhoc rows validate and are ignored — scope is
+ *     1:1 direct messages only, as it is for Linden.
+ *   - A row is {conversation_id, msg_id, from_id, from_name,
+ *     message, dialog, created_at}. `msg_id` is a UUIDv1
+ *     whose 60-bit timestamp is the sort key (TimeUuidKey:
+ *     ticks first, then the final 8 UUID bytes compared as
+ *     signed bytes — a signed big-endian Long comparison).
+ *     `dialog` is one of {0, 3, 4, 20, 22, 26, 38}
+ *     (MessageFromAgent, GroupInvitation, InventoryOffered,
+ *     BusyAutoResponse, RequestTeleport, RequestLure,
+ *     FriendshipOffered); dialog 21 (ConsoleAndChatHistory)
+ *     is NOT persisted. `created_at` is ISO 8601, offset-less
+ *     meaning UTC, normalized to YYYY-MM-DDTHH:MM:SSZ
+ *     (second precision, fractions dropped).
+ *   - The conversation id for a 1:1 direct conversation is
+ *     the lexicographically smaller canonical UUID, an
+ *     underscore, then the larger one — the viewer's
+ *     directConversationId. Comparing the canonical
+ *     lowercase strings is the same order as comparing the
+ *     underlying bytes.
+ *   - Whole-page invalidation: ANY bad row invalidates the
+ *     whole page (not just the row); a wrong conversation_id
+ *     echo or `limit` invalidates the page; continuation
+ *     pages must carry the requested cursor back (the head
+ *     page must omit before_msg_id). Rows at or below the
+ *     deletion cutoff are SUPPRESSED from the page, not
+ *     merely flagged, and end the pass (terminal).
+ *   - The viewer persists history per resident as
+ *     chat_service_<uuid>.csv (header
+ *     conversation_id,msg_id,from_id,from_name,message,
+ *     dialog,created_at), with chat_service_index.csv and a
+ *     chat_service_state.xml holding the deletion cutoff.
+ *     The core holds the model, the wire codec and the CSV
+ *     format; the SHELL OWNS THE FILES — the same split as
+ *     the U-51 asset blacklist. Only archive TEXT crosses
+ *     this ABI, never a file handle or a path.
+ *   - Transport: 2.1 s between requests (shared across list
+ *     and page fetches), 30 s HTTP timeout, one retry after
+ *     5 s for retryable statuses (no status at all, 408,
+ *     >= 500); a 429 gates the client for 120 s; the list
+ *     refreshes hourly; a pass is bounded at 50000 rows /
+ *     64 MB. A quiet refresh re-arms 15 s after the last
+ *     direct-message activity with a resident.
+ *   - Gates mirror servicePresentationAllowed(): rollout
+ *     (always true in this core) && transcript consent
+ *     (KeepConversationLogTranscripts > 1 — the shell's
+ *     saveChatHistory setting, default true; see
+ *     lp_chat_history_set_consent) && !historySuppressed
+ *     (the shell sets it while a deletion or unsafe state
+ *     is in flight). Muted residents never sync — the
+ *     session checks the mute list before fetching, and an
+ *     unloaded mute list fails closed (the pass does not
+ *     run until the list is known).
+ *   - Dedup/merge mirror llchatservicehistorycore.cpp:
+ *     sameOccurrence (receipt/sent/local clock windows),
+ *     the priority-ordered one-for-one filterDuplicates
+ *     (SENT first, then RECEIPT, then LOCAL, newest first
+ *     within a priority; a service row is consumed at most
+ *     once), the service-id union mergeHistoryRows (loaded
+ *     rows win identity; newest-first by key), and the
+ *     timestamp-ordered interleaveHistory (service rows
+ *     first on a tie — they are the older record of the
+ *     same moment). Clock windows: receipt delay in
+ *     [-5 s, +60 s], local skew within +/-59 s with the
+ *     after-key exclusion (service rows at or below the
+ *     after-key cannot be a local echo), sent exact to the
+ *     second. The shell NEVER re-implements these — it reads
+ *     the already-stitched view via lp_chat_history_entries.
+ *   - The stitched view (chatHistoryEntries): service rows
+ *     the live flow does not already cover, interleaved
+ *     with this login's live 1:1 messages by timestamp,
+ *     oldest first. Service rows arrive as ChatEntry lines
+ *     with history set — they are not unread and never
+ *     notify. Returns the newest `limit` lines (default
+ *     200 in the core).
+ *   - Live leg vs the local OpenSim (base live-run.log):
+ *     production login as Linkpoint Tester, 13 caps fetched
+ *     — the grid offers NEITHER history cap — session
+ *     connected, caps settled; after 25 s the store is
+ *     empty, the stitched view is empty, an explicit
+ *     requestChatHistory is a no-op, and 0 PersistentChat
+ *     URLs were requested. The server half rests on the
+ *     protocol tests + the scripted-socket session test; a
+ *     live fetch against a grid that offers the caps is
+ *     unproven here, and the shell-side archive file +
+ *     history UI are the shell's remainder.
+ *
+ * Deliberately NOT declared:
+ *   - No TimeUuidKey parse/format symbol — the UUIDv1 key
+ *     math is core-internal; the shell passes msg_id
+ *     STRINGS as cursors and reads the latest key as a
+ *     string (the zero key formats as the empty string).
+ *   - No sameOccurrence / filterDuplicates / mergeHistoryRows
+ *     / interleaveHistory symbol — dedup, merge and
+ *     interleave are core-internal; the shell reads the
+ *     already-stitched entries, never the raw pieces.
+ *   - No fetchList / fetchPage symbol — the client is
+ *     transport-only inside the core; the shell triggers
+ *     passes via lp_chat_history_request, never by fetching
+ *     pages itself.
+ *   - No CSV-record parser symbol (rowFromFields) — the
+ *     shell hands whole archive TEXT to
+ *     lp_chat_history_apply_csv; parsing + validation are
+ *     core-side (a torn tail is dropped, a bad record is
+ *     dropped, the rest still load).
+ *   - No plaintext-log reconciliation symbol — the core has
+ *     no plaintext log (a deliberate divergence from the
+ *     viewer, out of scope by design); the legacy
+ *     minute-window match has nowhere to plug in here.
+ *   - No group/adhoc symbol — group chats are not yet
+ *     included even by Linden; group rows validate and are
+ *     ignored, and no shell code may treat them as history.
+ *   - No per-message send symbol — sends go through the
+ *     existing IM path; the after-key for a send is read
+ *     via lp_chat_history_latest_key.
+ *   - No chat_service_index.csv / chat_service_state.xml
+ *     I/O symbol — only archive TEXT crosses the ABI (the
+ *     U-51 split); the shell owns the index and state files
+ *     and hands the cutoff to the core as ticks.
+ *   - No history-UI symbol — the Qt 6 history view is
+ *     specified in docs/U54-CHAT-HISTORY-PARAMETERS.md,
+ *     not built here.
+ *
+ * Traps (pinned, not copied):
+ *   - Do NOT treat a stub fill as live — every session call
+ *     returns LP_NOT_LINKED until the export lands, and the
+ *     fills below are defaults/echoes, never live values.
+ *   - Do NOT sync a muted resident, and do NOT sync before
+ *     the mute list loads — the pass fails closed.
+ *   - Do NOT present history when consent is off or the
+ *     store is suppressed — the gates are the presentation
+ *     rule, not a hint.
+ *   - Do NOT invent a group history — group/adhoc rows are
+ *     validated and ignored by the core; a shell that
+ *     displays them is displaying non-history.
+ *   - Do NOT page past the deletion cutoff — rows at or
+ *     below it end the pass and are suppressed, not shown
+ *     with a marker.
+ *   - Do NOT re-sort by created_at — the order key is the
+ *     UUIDv1 TimeUuidKey, not the wall-clock timestamp
+ *     (created_at is second precision; two rows can share
+ *     it, and the key still orders them).
+ *   - Do NOT round-trip created_at with fractions — the
+ *     normalized form is second precision, and dedup
+ *     compares whole seconds.
+ *   - Do NOT treat dialog 21 as persisted — it is
+ *     ConsoleAndChatHistory, never stored.
+ *   - Do NOT assume the list's last_msg_id is a row the
+ *     store holds — it is the advertised token; the pass
+ *     proves coverage down to the cutoff or the beginning.
+ *   - Do NOT merge the U-54 toggle with the U-67 recording
+ *     toggle (K-U67-9): saveChatHistory drives
+ *     transcriptConsent (default true, syncs history); the
+ *     U-67 toggle drives recording_consent (governs
+ *     recordings). Different consent, different store.
+ *
+ * COUNTED NAMES (this section): +11, PROPOSED-ONLY — the
+ * freeze moves 274 -> 285 standalone / 284 -> 295 standing
+ * order. The six pure helpers below are computed for real
+ * by the stub and are NOT counted names, exactly as the
+ * cycle-45/51/52/53 pure helpers.
+ * They are PROPOSED-ONLY until the U-54 C-ABI claim freezes
+ * them.
+ *
+ * STATUS (Dec 2, 2026): same as the login/animesh/E-1/macro
+ * surfaces — the base does NOT yet export these symbols.
+ * These declarations are the TARGET CONTRACT the base-side
+ * export must satisfy.
+ */
+
+/* Chat-history constants (ChatHistory.kt, verbatim). */
+#define LP_CHAT_HISTORY_PAGE_LIMIT 100
+#define LP_CHAT_HISTORY_LIST_LIMIT 10000
+#define LP_CHAT_HISTORY_MAX_PASS_ROWS 50000
+#define LP_CHAT_HISTORY_MAX_PASS_BYTES (64L * 1024L * 1024L)
+#define LP_CHAT_HISTORY_REQUEST_SPACING_MS 2100L
+#define LP_CHAT_HISTORY_HTTP_TIMEOUT_MS 30000L
+#define LP_CHAT_HISTORY_RETRY_DELAY_MS 5000L
+#define LP_CHAT_HISTORY_RATE_LIMIT_DELAY_MS 120000L
+#define LP_CHAT_HISTORY_LIST_INTERVAL_MS 3600000L
+#define LP_CHAT_HISTORY_ACTIVITY_REFRESH_DELAY_MS 15000L
+#define LP_CHAT_HISTORY_MAX_LOCAL_CLOCK_SKEW_SEC 59L
+#define LP_CHAT_HISTORY_MAX_DELIVERY_DELAY_SEC 60L
+#define LP_CHAT_HISTORY_MAX_SERVICE_LEAD_SEC 5L
+#define LP_CHAT_HISTORY_MAX_LIVE_OCCURRENCES 500
+
+/* The dialogs the chat service persists for direct
+ * conversations (PERSISTED_DIRECT_DIALOGS): MessageFromAgent
+ * (0), GroupInvitation (3), InventoryOffered (4),
+ * BusyAutoResponse (20), RequestTeleport (22), RequestLure
+ * (26), FriendshipOffered (38). Dialog 21 is NOT persisted. */
+#define LP_CHAT_HISTORY_DIALOG_MESSAGE_FROM_AGENT 0
+#define LP_CHAT_HISTORY_DIALOG_GROUP_INVITATION 3
+#define LP_CHAT_HISTORY_DIALOG_INVENTORY_OFFERED 4
+#define LP_CHAT_HISTORY_DIALOG_BUSY_AUTO_RESPONSE 20
+#define LP_CHAT_HISTORY_DIALOG_REQUEST_TELEPORT 22
+#define LP_CHAT_HISTORY_DIALOG_REQUEST_LURE 26
+#define LP_CHAT_HISTORY_DIALOG_FRIENDSHIP_OFFERED 38
+
+/* The header line of every archive file (ChatHistoryCsv.HEADER)
+ * and of the archive index (INDEX_HEADER). */
+#define LP_CHAT_HISTORY_CSV_HEADER \
+    "conversation_id,msg_id,from_id,from_name,message,dialog,created_at"
+#define LP_CHAT_HISTORY_CSV_INDEX_HEADER \
+    "filename,agent_id,agent_name,display_name"
+
+/* One persisted direct-message row, as the chat service stores
+ * it (ServiceChatRow). `msg_id` is the raw UUIDv1 string (the
+ * service identity, kept for cursors and CSV round-trips);
+ * `created_at` is the normalized form YYYY-MM-DDTHH:MM:SSZ
+ * (second precision, UTC). The sort key is the UUIDv1
+ * TimeUuidKey, NOT created_at — the shell must never re-sort
+ * rows by this field. */
+typedef struct LpChatHistoryRow {
+    char conversation_id[80]; /* min-UUID + "_" + max-UUID (73 + NUL) */
+    char msg_id[37];          /* UUIDv1 string */
+    char from_id[37];         /* canonical UUID string */
+    char from_name[257];      /* <= 256 bytes, NUL-free */
+    char message[1025];       /* <= 1024 bytes, NUL-free */
+    int32_t dialog;           /* one of the persisted dialogs above */
+    char created_at[32];      /* normalized YYYY-MM-DDTHH:MM:SSZ */
+} LpChatHistoryRow;
+
+/*
+ * lp_chat_history_conversation_id — the conversation id for a
+ * 1:1 direct conversation (directConversationId), pure: the
+ * lexicographically smaller canonical UUID, an underscore,
+ * then the larger one. Both arguments are canonical lowercase
+ * UUID strings; the result is order-independent (swapping the
+ * arguments gives the same id). Fills `out` (needs 74 bytes:
+ * 36 + 1 + 36 + NUL). Returns LP_OK on success,
+ * LP_INVALID_ARGUMENT for a NULL/empty/non-canonical id or a
+ * buffer too small. Computed for real (not a counted name).
+ */
+LpStatus lp_chat_history_conversation_id(const char* agent_id,
+                                         const char* resident_id,
+                                         char* out, size_t out_len);
+
+/*
+ * lp_chat_history_is_persisted_dialog — 1 when `dialog` is one
+ * of the seven persisted direct dialogs {0, 3, 4, 20, 22, 26,
+ * 38}, 0 otherwise (including dialog 21). Pure, computed for
+ * real (not a counted name).
+ */
+int lp_chat_history_is_persisted_dialog(int32_t dialog);
+
+/*
+ * lp_chat_history_csv_quote — the viewer's quoteCsv, pure:
+ * the value unchanged unless it contains `,` `"` CR or LF,
+ * in which case it is wrapped in double quotes with embedded
+ * quotes doubled. Fills `out`; returns LP_OK on success,
+ * LP_INVALID_ARGUMENT for a NULL value/out, a zero out_len,
+ * or a buffer too small. Computed for real (not a counted
+ * name).
+ */
+LpStatus lp_chat_history_csv_quote(const char* value,
+                                   char* out, size_t out_len);
+
+/*
+ * lp_chat_history_archive_name — the per-resident archive file
+ * name, pure: "chat_service_<uuid>.csv" for the resident id
+ * (the shell owns the file under ~/.config/linkpoint/; only
+ * the NAME is a core rule, never a path). Fills `out` (needs
+ * 54 bytes: 13 + 36 + 4 + NUL). Returns LP_OK on success,
+ * LP_INVALID_ARGUMENT for a NULL/empty/non-canonical id or a
+ * buffer too small. Computed for real (not a counted name).
+ */
+LpStatus lp_chat_history_archive_name(const char* resident_id,
+                                      char* out, size_t out_len);
+
+/*
+ * lp_chat_history_csv_header — the archive header line
+ * (ChatHistoryCsv.HEADER), pure: fills `out` with
+ * LP_CHAT_HISTORY_CSV_HEADER. Returns LP_OK on success,
+ * LP_INVALID_ARGUMENT for a NULL out, a zero out_len, or a
+ * buffer too small. Computed for real (not a counted name).
+ * The stub's text getters echo this same header-only form.
+ */
+LpStatus lp_chat_history_csv_header(char* out, size_t out_len);
+
+/*
+ * lp_chat_history_row_to_csv — one row as a CSV record line
+ * (ChatHistoryCsv.rowToCsv), pure: the seven fields joined by
+ * commas, each passed through quoteCsv, no trailing newline.
+ * Fills `out`; returns LP_OK on success,
+ * LP_INVALID_ARGUMENT for a NULL row/out, a zero out_len, a
+ * buffer too small, a conversation_id that is not the
+ * min-UUID + "_" + max-UUID shape (73 chars, underscore at
+ * 36, both halves canonical UUIDs — the helper checks the
+ * shape, it does not re-derive which pair the row belongs
+ * to), a non-canonical msg_id/from_id, a from_name over 256
+ * bytes, a message over 1024 bytes, a dialog outside the
+ * persisted set, or a created_at that is not the normalized
+ * YYYY-MM-DDTHH:MM:SSZ form. Computed
+ * for real (not a counted name). The harness pins the
+ * ChatHistoryTest tricky row (a comma in the name, a comma +
+ * quotes + newline in the message) byte-for-byte.
+ */
+LpStatus lp_chat_history_row_to_csv(const LpChatHistoryRow* row,
+                                    char* out, size_t out_len);
+
+/*
+ * lp_chat_history_request — prioritized history sync for one
+ * resident (ViewerSession.requestChatHistory): the shell calls
+ * this when a conversation is opened, so the newest rows
+ * arrive without waiting for the hourly list refresh. No-op
+ * when the caps are absent or history is gated off; the pass
+ * itself is still subject to the mute-list and consent gates.
+ * `resident_id` is the canonical UUID string. Returns LP_OK
+ * on success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NULL/empty/non-canonical id.
+ * (counted name 1 of 11, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_chat_history_request(const char* resident_id);
+
+/*
+ * lp_chat_history_entries — the stitched conversation with a
+ * resident (ViewerSession.chatHistoryEntries): service rows
+ * the live flow does not already cover, interleaved with this
+ * login's live 1:1 messages by timestamp, oldest first, as
+ * CSV text — the archive header line, then one record per
+ * stitched line in display order (oldest first). A live
+ * (non-history) line carries an empty msg_id and dialog 0
+ * with its created_at from the live timestamp; a service
+ * line carries its msg_id and dialog. `limit` is the newest
+ * N lines (the core default is 200; 0 means the default).
+ * Fills `out`; the stub echoes the header-only form (no rows
+ * held, no live lines). Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands, LP_INVALID_ARGUMENT
+ * for a NULL/empty/non-canonical resident id, a NULL out, a
+ * zero out_len, a buffer too small, or a negative limit.
+ * (counted name 2 of 11, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_chat_history_entries(const char* resident_id, int32_t limit,
+                                 char* out, size_t out_len);
+
+/*
+ * lp_chat_history_rows — the service rows held for a resident
+ * (ChatHistoryStore.rowsFor), newest-first, as CSV text: the
+ * archive header line, then one record per row, newest first.
+ * This is the store's own order — the archive WRITE form
+ * (lp_chat_history_archive_text) is oldest-first instead.
+ * Fills `out`; the stub echoes the header-only form (no rows
+ * held). Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for a NULL/empty/
+ * non-canonical resident id, a NULL out, a zero out_len, or
+ * a buffer too small. (counted name 3 of 11, PROPOSED-ONLY
+ * until the C-ABI claim freezes it.)
+ */
+LpStatus lp_chat_history_rows(const char* resident_id,
+                              char* out, size_t out_len);
+
+/*
+ * lp_chat_history_needs_sync — 1 when a resident's history
+ * needs a sync pass (ChatHistoryStore.needsSync: their
+ * advertised token moved past what is held — past both the
+ * newest row and the covered token), 0 when it does not,
+ * -1 when the resident id is empty / non-canonical, or the
+ * base is not linked. `resident_id` is the canonical UUID
+ * string. (counted name 4 of 11, PROPOSED-ONLY until the
+ * C-ABI claim freezes it.)
+ */
+int lp_chat_history_needs_sync(const char* resident_id);
+
+/*
+ * lp_chat_history_latest_key — the latest service key known
+ * for a resident (ChatHistoryStore.latestServiceKey) as a
+ * UUIDv1 string — the after-key for our next send (the
+ * newest row and the covered token, whichever is later).
+ * Fills `out`; the stub echoes the empty string (the zero
+ * key formats as "" — the viewer's "no key" wire value, used
+ * for the after-key of a send made before any service row was
+ * known). Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for a NULL/empty/
+ * non-canonical resident id, a NULL out, a zero out_len, or
+ * a buffer too small. (counted name 5 of 11, PROPOSED-ONLY
+ * until the C-ABI claim freezes it.)
+ */
+LpStatus lp_chat_history_latest_key(const char* resident_id,
+                                    char* out, size_t out_len);
+
+/*
+ * lp_chat_history_set_consent — set the transcript-consent
+ * gate (ChatHistoryStore.transcriptConsent, the
+ * KeepConversationLogTranscripts > 1 setting; the shell's
+ * saveChatHistory preference, default true). `consent` is 1
+ * (sync + present history) or 0 (gate history off). This is
+ * NOT the U-67 recording toggle (K-U67-9): different
+ * consent, different store — never merge them into one
+ * "privacy" switch. Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands, LP_INVALID_ARGUMENT
+ * for anything but 0/1. (counted name 6 of 11,
+ * PROPOSED-ONLY until the C-ABI claim freezes it.)
+ */
+LpStatus lp_chat_history_set_consent(int32_t consent);
+
+/*
+ * lp_chat_history_consent — 1 while transcript consent is on
+ * (ChatHistoryStore.transcriptConsent), 0 when it is off, -1
+ * when the base is not linked. The stub returns -1 (the
+ * default is 1 in the core, but the stub has no live flag to
+ * read — -1 is the honest answer, never a live value).
+ * (counted name 7 of 11, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+int lp_chat_history_consent(void);
+
+/*
+ * lp_chat_history_set_suppressed — set the suppression gate
+ * (ChatHistoryStore.historySuppressed) while a deletion or
+ * unsafe state is in flight. `suppressed` is 1 (suppress
+ * history presentation) or 0 (clear). Returns LP_OK on
+ * success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for anything but 0/1. (counted name
+ * 8 of 11, PROPOSED-ONLY until the C-ABI claim freezes it.)
+ */
+LpStatus lp_chat_history_set_suppressed(int32_t suppressed);
+
+/*
+ * lp_chat_history_set_cutoff — set the account-wide deletion
+ * cutoff (ChatHistoryStore.deletedBeforeTicks) in TimeUuid
+ * ticks (0 = no cutoff). Rows at or below the cutoff are
+ * suppressed from every page and end the pass; the cutoff
+ * comes from the shell's chat_service_state.xml. `ticks` is
+ * the 60-bit UUIDv1 timestamp (100 ns ticks since
+ * 1582-10-15). Returns LP_OK on success, LP_NOT_LINKED
+ * until the export lands. (counted name 9 of 11,
+ * PROPOSED-ONLY until the C-ABI claim freezes it.)
+ */
+LpStatus lp_chat_history_set_cutoff(uint64_t ticks);
+
+/*
+ * lp_chat_history_apply_csv — load the shell's per-resident
+ * CSV archive text into the store (ChatHistoryStore.applyPage
+ * with terminal = true: loading the archive after login marks
+ * the newest row held as covered, exactly as a complete pass
+ * would). The text is the archive file's whole content
+ * (header line + records, oldest-first as the viewer writes
+ * them); the core parses it with the incremental CSV reader,
+ * drops a torn tail and any record that fails validation, and
+ * applies the rest — a bad record never fails the whole load.
+ * `resident_id` is the canonical UUID string; `csv_text` is
+ * NUL-terminated. Returns LP_OK on success, LP_NOT_LINKED
+ * until the export lands, LP_INVALID_ARGUMENT for a
+ * NULL/empty/non-canonical resident id or NULL csv_text.
+ * (counted name 10 of 11, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_chat_history_apply_csv(const char* resident_id,
+                                   const char* csv_text);
+
+/*
+ * lp_chat_history_archive_text — serialize the rows held for
+ * a resident as the archive WRITE form: the header line, then
+ * one CSV record per row, OLDEST FIRST, as the viewer
+ * publishes them (ChatHistoryCsv: rows are written
+ * oldest-first; a reader reverses into newest-first order
+ * for the store). The shell writes this text to
+ * chat_service_<uuid>.csv under ~/.config/linkpoint/ and
+ * owns the file; the core owns the format. Fills `out`; the
+ * stub echoes the header-only form (no rows held). Returns
+ * LP_OK on success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NULL/empty/non-canonical
+ * resident id, a NULL out, a zero out_len, or a buffer too
+ * small. (counted name 11 of 11, PROPOSED-ONLY until the
+ * C-ABI claim freezes it.)
+ */
+LpStatus lp_chat_history_archive_text(const char* resident_id,
+                                      char* out, size_t out_len);
+
 
 #ifdef __cplusplus
 }

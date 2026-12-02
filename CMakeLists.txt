@@ -902,3 +902,18 @@ add_executable(e6_ambient_harness
     tools/e6_ambient_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(e6_ambient_harness PRIVATE include)
+
+# u54_chat_history_harness — U-54 Cross-device chat history (mirror
+# cycle 55): the C ABI conversation-id rule, row shape + validation,
+# dedup/merge windows as named constants, pacing/backoff constants,
+# CSV archive format (quote + row serialisation + header + archive
+# name) and the eleven session verbs, against the labelled stub.
+# Same standing as the other harnesses: a LINK CHECK ONLY. No live
+# leg is claimed (no .so, no Qt 6). The Qt 6 consumption (history
+# view, archive file under XDG config, caps-absent empty state,
+# muted/consent gating) is specified in
+# docs/U54-CHAT-HISTORY-PARAMETERS.md, not probed here.
+add_executable(u54_chat_history_harness
+    tools/u54_chat_history_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(u54_chat_history_harness PRIVATE include)

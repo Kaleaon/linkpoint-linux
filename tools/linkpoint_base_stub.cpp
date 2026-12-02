@@ -8573,4 +8573,279 @@ LpStatus lp_photo_tools_set(const LpPhotoTools* settings) {
     return LP_NOT_LINKED; /* no session: nothing is applied */
 }
 
+/* ---- Cross-device chat history (U-54) — stub. --------------------- */
+/* Every session call fails honestly. The pure helpers are computed
+ * for real (conversation id, persisted-dialog set, CSV quoting,
+ * archive name, header, row serialisation); the text getters echo
+ * the defined empty form — the archive header line only (no rows
+ * held, no live lines) — and the latest-key getter echoes the
+ * empty string (the zero key formats as ""). A caller that
+ * ignores the return code gets an empty history, never a live
+ * one. The created_at shape check below matches the core's
+ * normalizeCreatedAt (full calendar validity incl. leap years;
+ * fractions and offsets are NOT accepted here — the core
+ * normalizes those to the second-precision UTC form, and this
+ * helper only ever sees the already-normalized form). */
+
+static bool chat_history_is_canonical_uuid(const char* s) {
+    if (s == nullptr) return false;
+    if (std::strlen(s) != 36) return false;
+    for (int i = 0; i < 36; i++) {
+        char c = s[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return false;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+            return false; /* lowercase hex only — canonical form */
+        }
+    }
+    return true;
+}
+
+/* The viewer's quoteCsv: quote only when the value contains `,`
+ * `"` CR or LF, doubling embedded quotes. */
+static void chat_history_csv_quote_into(const char* value,
+                                        std::string& out) {
+    bool needs = false;
+    for (const char* p = value; *p != '\0'; p++) {
+        if (*p == ',' || *p == '"' || *p == '\r' || *p == '\n') {
+            needs = true;
+            break;
+        }
+    }
+    if (!needs) {
+        out += value;
+        return;
+    }
+    out += '"';
+    for (const char* p = value; *p != '\0'; p++) {
+        out += *p;
+        if (*p == '"') out += '"';
+    }
+    out += '"';
+}
+
+static bool chat_history_created_at_is_normalized(const char* s) {
+    if (s == nullptr) return false;
+    if (std::strlen(s) != 20) return false; /* YYYY-MM-DDTHH:MM:SSZ */
+    if (s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' ||
+        s[16] != ':' || s[19] != 'Z')
+        return false;
+    for (int i = 0; i < 20; i++) {
+        if (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19)
+            continue;
+        if (s[i] < '0' || s[i] > '9') return false;
+    }
+    int year = (s[0] - '0') * 1000 + (s[1] - '0') * 100 +
+               (s[2] - '0') * 10 + (s[3] - '0');
+    int month = (s[5] - '0') * 10 + (s[6] - '0');
+    int day = (s[8] - '0') * 10 + (s[9] - '0');
+    int hour = (s[11] - '0') * 10 + (s[12] - '0');
+    int minute = (s[14] - '0') * 10 + (s[15] - '0');
+    int second = (s[17] - '0') * 10 + (s[18] - '0');
+    if (year == 0 || month < 1 || month > 12 || day < 1) return false;
+    static const int kDaysInMonth[] = {31, 28, 31, 30, 31, 30,
+                                       31, 31, 30, 31, 30, 31};
+    int days = kDaysInMonth[month - 1];
+    bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    if (month == 2 && leap) days = 29;
+    if (day > days) return false;
+    if (hour > 23 || minute > 59 || second > 59) return false;
+    return true;
+}
+
+/* Fill `out` with the archive header line; LP_OK, or
+ * LP_INVALID_ARGUMENT when the buffer cannot hold it. */
+static LpStatus chat_history_fill_header(char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    static const char* kHeader = LP_CHAT_HISTORY_CSV_HEADER;
+    if (std::strlen(kHeader) + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::strcpy(out, kHeader);
+    return LP_OK;
+}
+
+LpStatus lp_chat_history_conversation_id(const char* agent_id,
+                                         const char* resident_id,
+                                         char* out, size_t out_len) {
+    if (!chat_history_is_canonical_uuid(agent_id) ||
+        !chat_history_is_canonical_uuid(resident_id))
+        return LP_INVALID_ARGUMENT;
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    /* 36 + 1 + 36 + NUL = 74 bytes. */
+    if (out_len < 74) return LP_INVALID_ARGUMENT;
+    const char* first = agent_id;
+    const char* second = resident_id;
+    if (std::strcmp(agent_id, resident_id) > 0) {
+        first = resident_id;
+        second = agent_id;
+    }
+    std::strcpy(out, first);
+    out[36] = '_';
+    std::strcpy(out + 37, second);
+    return LP_OK;
+}
+
+int lp_chat_history_is_persisted_dialog(int32_t dialog) {
+    switch (dialog) {
+        case LP_CHAT_HISTORY_DIALOG_MESSAGE_FROM_AGENT:
+        case LP_CHAT_HISTORY_DIALOG_GROUP_INVITATION:
+        case LP_CHAT_HISTORY_DIALOG_INVENTORY_OFFERED:
+        case LP_CHAT_HISTORY_DIALOG_BUSY_AUTO_RESPONSE:
+        case LP_CHAT_HISTORY_DIALOG_REQUEST_TELEPORT:
+        case LP_CHAT_HISTORY_DIALOG_REQUEST_LURE:
+        case LP_CHAT_HISTORY_DIALOG_FRIENDSHIP_OFFERED:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+LpStatus lp_chat_history_csv_quote(const char* value,
+                                   char* out, size_t out_len) {
+    if (value == nullptr) return LP_INVALID_ARGUMENT;
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    std::string quoted;
+    chat_history_csv_quote_into(value, quoted);
+    if (quoted.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::strcpy(out, quoted.c_str());
+    return LP_OK;
+}
+
+LpStatus lp_chat_history_archive_name(const char* resident_id,
+                                      char* out, size_t out_len) {
+    if (!chat_history_is_canonical_uuid(resident_id))
+        return LP_INVALID_ARGUMENT;
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    /* "chat_service_" (13) + 36 + ".csv" (4) + NUL = 54 bytes. */
+    if (out_len < 54) return LP_INVALID_ARGUMENT;
+    std::strcpy(out, "chat_service_");
+    std::strcat(out, resident_id);
+    std::strcat(out, ".csv");
+    return LP_OK;
+}
+
+LpStatus lp_chat_history_csv_header(char* out, size_t out_len) {
+    return chat_history_fill_header(out, out_len);
+}
+
+LpStatus lp_chat_history_row_to_csv(const LpChatHistoryRow* row,
+                                    char* out, size_t out_len) {
+    if (row == nullptr) return LP_INVALID_ARGUMENT;
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    /* conversation_id shape: 73 chars, underscore at 36, both
+     * halves canonical UUIDs. */
+    if (std::strlen(row->conversation_id) != 73 ||
+        row->conversation_id[36] != '_')
+        return LP_INVALID_ARGUMENT;
+    char first_half[37];
+    char second_half[37];
+    std::strncpy(first_half, row->conversation_id, 36);
+    first_half[36] = '\0';
+    std::strncpy(second_half, row->conversation_id + 37, 36);
+    second_half[36] = '\0';
+    if (!chat_history_is_canonical_uuid(first_half) ||
+        !chat_history_is_canonical_uuid(second_half))
+        return LP_INVALID_ARGUMENT;
+    if (!chat_history_is_canonical_uuid(row->msg_id)) return LP_INVALID_ARGUMENT;
+    if (!chat_history_is_canonical_uuid(row->from_id)) return LP_INVALID_ARGUMENT;
+    if (std::strlen(row->from_name) > 256) return LP_INVALID_ARGUMENT;
+    if (std::strlen(row->message) > 1024) return LP_INVALID_ARGUMENT;
+    if (!lp_chat_history_is_persisted_dialog(row->dialog))
+        return LP_INVALID_ARGUMENT;
+    if (!chat_history_created_at_is_normalized(row->created_at))
+        return LP_INVALID_ARGUMENT;
+    std::string line;
+    chat_history_csv_quote_into(row->conversation_id, line);
+    line += ',';
+    chat_history_csv_quote_into(row->msg_id, line);
+    line += ',';
+    chat_history_csv_quote_into(row->from_id, line);
+    line += ',';
+    chat_history_csv_quote_into(row->from_name, line);
+    line += ',';
+    chat_history_csv_quote_into(row->message, line);
+    line += ',';
+    line += std::to_string(row->dialog);
+    line += ',';
+    chat_history_csv_quote_into(row->created_at, line);
+    if (line.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::strcpy(out, line.c_str());
+    return LP_OK;
+}
+
+LpStatus lp_chat_history_request(const char* resident_id) {
+    if (!chat_history_is_canonical_uuid(resident_id))
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is fetched */
+}
+
+LpStatus lp_chat_history_entries(const char* resident_id, int32_t limit,
+                                 char* out, size_t out_len) {
+    if (!chat_history_is_canonical_uuid(resident_id))
+        return LP_INVALID_ARGUMENT;
+    if (limit < 0) return LP_INVALID_ARGUMENT;
+    if (chat_history_fill_header(out, out_len) != LP_OK)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no rows held, no live lines */
+}
+
+LpStatus lp_chat_history_rows(const char* resident_id,
+                              char* out, size_t out_len) {
+    if (!chat_history_is_canonical_uuid(resident_id))
+        return LP_INVALID_ARGUMENT;
+    if (chat_history_fill_header(out, out_len) != LP_OK)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no rows held */
+}
+
+int lp_chat_history_needs_sync(const char* resident_id) {
+    if (!chat_history_is_canonical_uuid(resident_id)) return -1;
+    return -1; /* base not linked: no advertised token is known */
+}
+
+LpStatus lp_chat_history_latest_key(const char* resident_id,
+                                    char* out, size_t out_len) {
+    if (!chat_history_is_canonical_uuid(resident_id))
+        return LP_INVALID_ARGUMENT;
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    /* The zero key formats as the empty string. */
+    out[0] = '\0';
+    return LP_NOT_LINKED; /* no session: no service key is known */
+}
+
+LpStatus lp_chat_history_set_consent(int32_t consent) {
+    if (consent != 0 && consent != 1) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is gated */
+}
+
+int lp_chat_history_consent(void) {
+    return -1; /* base not linked: no live flag to read */
+}
+
+LpStatus lp_chat_history_set_suppressed(int32_t suppressed) {
+    if (suppressed != 0 && suppressed != 1) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is suppressed */
+}
+
+LpStatus lp_chat_history_set_cutoff(uint64_t ticks) {
+    (void)ticks; /* 0 = no cutoff; any value is accepted */
+    return LP_NOT_LINKED; /* no session: no cutoff is stored */
+}
+
+LpStatus lp_chat_history_apply_csv(const char* resident_id,
+                                   const char* csv_text) {
+    if (!chat_history_is_canonical_uuid(resident_id))
+        return LP_INVALID_ARGUMENT;
+    if (csv_text == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is loaded */
+}
+
+LpStatus lp_chat_history_archive_text(const char* resident_id,
+                                      char* out, size_t out_len) {
+    if (!chat_history_is_canonical_uuid(resident_id))
+        return LP_INVALID_ARGUMENT;
+    if (chat_history_fill_header(out, out_len) != LP_OK)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no rows held */
+}
+
 } // extern "C"
