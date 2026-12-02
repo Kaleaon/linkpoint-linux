@@ -10650,6 +10650,242 @@ int lp_diagnostics_log_tail_line(int index, char* out, size_t out_len);
 int lp_diagnostics_redact(const char* in, char* out, size_t out_len);
 
 
+/* ------------------------------------------------------------------ */
+/* Diagnostics — THE AUTOBUGREPORTER SURFACE (mirror cycle 73).       */
+/*                                                                      */
+/* Mirror target: the Studio landing on Kaleaon/Linkpoint-Android     */
+/* remote main cb2c91d2 (committed 2026-12-02T18:14:01Z, tree         */
+/* 89e769aa) — AutoBugReporter.kt (510 lines) + BugReportModels.kt    */
+/* (186 lines), the Android app-side automatic crash / ANR /           */
+/* renderer / user bug-reporting engine. This addendum mirrors its    */
+/* observable surface as a contract. The existing section above       */
+/* already mirrors the shared core package (BugReport.kt /             */
+/* DiagnosticsReporter.kt / ReportRedactor.kt / LogBuffer.kt,         */
+/* staged at goal hidden_files/bug-reporting-core/, read-only) —     */
+/* that package is the authority for the C ABI; the trunk files are   */
+/* the app-side shell, and where the two disagree the divergence is   */
+/* recorded below, NOT papered over with a second implementation.     */
+/*                                                                      */
+/* DIVERGENCE 1 — TWO REPORT SCHEMAS. The staged base package's       */
+/* BugReport is schema v1: {schema, id, epochMs, platform,             */
+/* appVersion, kind CRASH/ERROR/MANUAL, title, detail, logTail,       */
+/* context} — and the C contract (LpBugReportKind +                    */
+/* lp_diagnostics_capture, above) mirrors it. The trunk's             */
+/* BugReport is a DIFFERENT, richer app-side schema: severity (6      */
+/* values, below), status (4 values, below), SHA-256 fingerprint,     */
+/* occurrenceCount, exceptionClass, stackTrace, threadName,           */
+/* filamentVersion (default "1.81.0"), androidVersion / deviceModel   */
+/* / abi, regionName / connectionState / layoutPack / palette,        */
+/* materialStatuses (MobileMaterialCompiler .filamat records),        */
+/* breadcrumbs (max 60), telemetryLines (max 20), userNotes,          */
+/* reviewed flag, lastUploadError. The C side does NOT invent a       */
+/* second schema: LpBugReport stays the base schema v1, and the       */
+/* trunk's extra fields are SHELL-side (the Android app fills them;   */
+/* the Linux Qt shell fills its own equivalents — region, layout      */
+/* pack, palette, material compile records — through the capture      */
+/* context/detail, never through a new C struct). The severity ->     */
+/* kind mapping is pinned pure below so both schemas agree on what    */
+/* a report IS: FATAL_CRASH / NATIVE_OR_ANR -> CRASH; RENDERER_      */
+/* ERROR / NETWORK_ERROR / NON_FATAL_ERROR -> ERROR; USER_FEEDBACK    */
+/* -> MANUAL.                                                          */
+/*                                                                      */
+/* DIVERGENCE 2 — THE REDACTOR IS WIDER IN THE TRUNK. The staged      */
+/* base ReportRedactor matches TWO patterns only: secret               */
+/* assignments (password|passwd|pwd|token|secret|api_key|session_id|  */
+/* secure_session_id) and Authorization: headers — and                */
+/* lp_diagnostics_redact mirrors exactly that (narrow by design).     */
+/* The trunk's BugReportSanitizer matches MORE: the same secret-       */
+/* param list PLUS pass, mfa_hash / mfa_token, bearer, cookie,         */
+/* circuit_code; a Bearer-token regex; an EMAIL regex                 */
+/* ([REDACTED_EMAIL]); a URL-credentials regex; and an IPv4 regex     */
+/* that redacts every address EXCEPT 127.0.0.1 / 0.0.0.0. The C       */
+/* redactor is NOT widened here: lp_diagnostics_redact keeps          */
+/* mirroring the BASE redactor (the shared contract), and the trunk's  */
+/* extra patterns are a recorded gap for the base redactor to close   */
+/* (base-side), not a second C implementation. The Linux shell must    */
+/* not rely on the C redactor to strip emails or non-loopback IPs     */
+/* until the base closes that gap.                                     */
+/*                                                                      */
+/* DIVERGENCE 3 — DEDUPE. The trunk dedupes by fingerprint: a repeat  */
+/* of a non-dismissed, non-USER_FEEDBACK report bumps                 */
+/* occurrenceCount, refreshes breadcrumbs / materialStatuses /        */
+/* telemetryLines, and resets status to PENDING (crash severities     */
+/* also clear `reviewed`, re-raising the pending-crash prompt). The   */
+/* staged base DiagnosticsReporter has NO dedupe — capture appends,   */
+/* and only restorePending dedupes by id. The C side records the      */
+/* trunk behaviour and does not implement it: dedupe is a base-side   */
+/* decision (the fingerprint function below is the contract the base  */
+/* side must satisfy for it).                                          */
+/*                                                                      */
+/* WHAT THE TRUNK ADDS (mirrored as contract, no new queue):          */
+/*  - SEVERITY + STATUS — LpBugReportSeverity (6) and                 */
+/*    LpBugReportStatus (4) below; a report's status moves PENDING    */
+/*    -> SENT on a 2xx (lastUploadError cleared, reviewed = true)     */
+/*    or PENDING/FAILED -> FAILED with the HTTP code / error text;    */
+/*    markReviewed sets reviewed (and PENDING -> DISMISSED on         */
+/*    dismiss); deleteReport removes the file + the entry; clearAll   */
+/*    empties the store. The C queue (lp_diagnostics_*, above)        */
+/*    carries status only as pending/sent bookkeeping (flush_state);   */
+/*    the full status machine is shell-side.                           */
+/*  - FINGERPRINT — lp_diagnostics_fingerprint below: the seed is     */
+/*    "SEVERITY|exceptionClass-or-title|top-5 'at ' stack frames"     */
+/*    (title truncated to 80 when there is no exception class, 120    */
+/*    when there are no frames), SHA-256, first 12 bytes as 24 hex    */
+/*    chars. The stub does NOT compute it (no SHA-256 in the stub) —  */
+/*    it fails LP_NOT_LINKED honestly; the real .so implements it.    */
+/*  - BREADCRUMBS — LpBugBreadcrumb below: (timestampMs, category,    */
+/*    message), message sanitized + capped at 240 chars, ring of      */
+/*    LP_DIAGNOSTICS_MAX_BREADCRUMBS (60), oldest evicted first.      */
+/*    The shell feeds them through the log buffer (lp_diagnostics_    */
+/*    log_add); the ring shape is the contract, not a new verb.       */
+/*  - MATERIAL RECORDS — LpBugMaterialRecord below: one .filamat      */
+/*    compile record (name, source, sizeBytes, compileMs, error or    */
+/*    empty). The trunk attaches MobileMaterialCompiler.records at    */
+/*    capture; the Linux shell attaches its Filament material         */
+/*    compile records the same way, through the capture detail.       */
+/*  - CRASH MONITORING — the trunk installs a JVM uncaught-exception  */
+/*    handler BEFORE renderer/session init (fatal crashes persisted   */
+/*    atomically, sanitized on-device, syncToDisk), a coroutine       */
+/*    exception handler (NON_FATAL_ERROR), a .filamat compile-        */
+/*    failure hook (RENDERER_ERROR), and — on API 30+ — inspects     */
+/*    getHistoricalProcessExitReasons at startup for native crashes   */
+/*    / ANRs / low-memory kills from the previous run (interesting     */
+/*    reasons only, newest-watermarked, trace capped at 6,000 chars,  */
+/*    thread "native/system"). Linux has NO ActivityManager            */
+/*    equivalent: the Qt shell's signal handlers + std::set_terminate */
+/*    (already specified in docs/DIAGNOSTICS-PARAMETERS.md) ARE the   */
+/*    crash capture, and the queue reload at launch IS the             */
+/*    previous-exit inspection — a crashed run's queue goes out       */
+/*    first at flush. No handler-install symbol is declared:          */
+/*    installing handlers is Qt shell code, not a core verb.          */
+/*  - QUEUE / FLUSH — the trunk stores at most                        */
+/*    LP_DIAGNOSTICS_MAX_STORED_REPORTS (50) reports as one           */
+/*    <id>.json file each in bug_reports/ (atomic tmp + rename),      */
+/*    loads them at startup (garbage skipped silently), keeps the     */
+/*    list newest-first, uploads PENDING + FAILED oldest-first over   */
+/*    POST JSON with 10 s connect/read timeouts, and only drops a     */
+/*    report from the queue on a 2xx — exactly the staged base        */
+/*    DiagnosticsReporter.flush contract the C side already mirrors   */
+/*    (lp_diagnostics_flush). The endpoint rule is pinned pure        */
+/*    below (lp_diagnostics_endpoint_valid): https://, or             */
+/*    http://127.0.0.1 / http://localhost only — the trunk's          */
+/*    isValidEndpoint verbatim. The pending-crash prompt (an          */
+/*    unreviewed FATAL_CRASH / NATIVE_OR_ANR from a previous run) is  */
+/*    shell UI, specified in the parameters doc, not a verb.          */
+/*  - USER NOTES / SHARE — updateUserNotes sanitizes + caps at 2000   */
+/*    chars; shareReport exports sanitized Markdown (stack trace      */
+/*    capped at 8,000 chars, breadcrumbs last 25, telemetry last 20)  */
+/*    via the platform share sheet; copyReportToClipboard copies the  */
+/*    same Markdown. Linux equivalents are Qt share/clipboard code    */
+/*    in the shell, not core verbs. The Markdown shape                 */
+/*    (BugReportFormatter.toMarkdown) is the export contract the      */
+/*    Linux shell follows when it renders a report for the user.      */
+/*                                                                      */
+/* DELIBERATELY NOT DECLARED: no second report schema (the base       */
+/* schema v1 stands); no widened redactor (the base redactor's gap    */
+/* is base-side); no dedupe verb (base-side); no handler-install      */
+/* symbol; no file-write symbol (the shell persists bug-reports/      */
+/* itself); no share / clipboard symbol (Qt shell code); no bot       */
+/* token, no Telegram symbol anywhere (unchanged — the endpoint is    */
+/* a bare URL).                                                         */
+/*                                                                      */
+/* FREEZE DELTA (PROPOSED-ONLY): +3 counted names —                    */
+/* lp_diagnostics_severity_to_kind, lp_diagnostics_endpoint_valid,    */
+/* lp_diagnostics_fingerprint. The enums, structs and constants      */
+/* carry no freeze count, per this header's convention.               */
+/* ------------------------------------------------------------------ */
+
+/* Diagnostics AutoBugReporter constants (AutoBugReporter.kt). */
+#define LP_DIAGNOSTICS_MAX_BREADCRUMBS 60
+#define LP_DIAGNOSTICS_MAX_STORED_REPORTS 50
+
+/* LpBugReportSeverity — BugReportSeverity in the trunk
+ * (BugReportModels.kt). Labels are the trunk's display strings. */
+typedef enum LpBugReportSeverity {
+    LP_BUG_SEVERITY_FATAL_CRASH = 0,    /* "Fatal Crash" */
+    LP_BUG_SEVERITY_NATIVE_OR_ANR = 1,  /* "Native / ANR" */
+    LP_BUG_SEVERITY_RENDERER_ERROR = 2, /* "Renderer / Shader" */
+    LP_BUG_SEVERITY_NETWORK_ERROR = 3,  /* "Network / Grid" */
+    LP_BUG_SEVERITY_NON_FATAL_ERROR = 4, /* "Non-Fatal Error" */
+    LP_BUG_SEVERITY_USER_FEEDBACK = 5   /* "User Report" */
+} LpBugReportSeverity;
+
+/* LpBugReportStatus — BugReportStatus in the trunk. */
+typedef enum LpBugReportStatus {
+    LP_BUG_STATUS_PENDING = 0,   /* "Pending" */
+    LP_BUG_STATUS_SENT = 1,      /* "Sent" */
+    LP_BUG_STATUS_FAILED = 2,    /* "Send Failed" */
+    LP_BUG_STATUS_DISMISSED = 3  /* "Dismissed" */
+} LpBugReportStatus;
+
+/* LpBugBreadcrumb — one BugBreadcrumb (BugReportModels.kt):
+ * timestampMs, category, message (sanitized, capped at 240
+ * chars — message holds 240 + NUL). */
+typedef struct LpBugBreadcrumb {
+    int64_t timestamp_ms;
+    char category[64];
+    char message[241];
+} LpBugBreadcrumb;
+
+/* LpBugMaterialRecord — one MaterialCompileRecord
+ * (BugReportModels.kt): a .filamat compile (name, source,
+ * sizeBytes, compileMs, error or empty when it compiled). */
+typedef struct LpBugMaterialRecord {
+    char name[128];
+    char source[64];
+    int32_t size_bytes;
+    int64_t compile_ms;
+    char error[512];
+} LpBugMaterialRecord;
+
+/*
+ * lp_diagnostics_severity_to_kind — the severity -> base-kind
+ * mapping (divergence 1, above), pure: FATAL_CRASH /
+ * NATIVE_OR_ANR -> LP_BUG_REPORT_CRASH; RENDERER_ERROR /
+ * NETWORK_ERROR / NON_FATAL_ERROR -> LP_BUG_REPORT_ERROR;
+ * USER_FEEDBACK -> LP_BUG_REPORT_MANUAL. The stub computes it.
+ * Returns the kind; an out-of-range severity reads as
+ * LP_BUG_REPORT_ERROR (defensive only — the enum has no other
+ * values).
+ */
+LpBugReportKind lp_diagnostics_severity_to_kind(
+        LpBugReportSeverity severity);
+
+/*
+ * lp_diagnostics_endpoint_valid — the upload-endpoint rule
+ * (AutoBugReporter.isValidEndpoint), pure: 1 when url is
+ * non-empty and starts with "https://" or "http://127.0.0.1"
+ * or "http://localhost"; 0 otherwise (NULL / empty / any
+ * other scheme or host). The stub computes it. The shell uses
+ * it before enabling auto-upload, exactly as the trunk does.
+ */
+int32_t lp_diagnostics_endpoint_valid(const char* url);
+
+/*
+ * lp_diagnostics_fingerprint — the dedupe fingerprint
+ * (BugReportSanitizer.fingerprint), the contract the base side
+ * must satisfy: seed "SEVERITY|exceptionClass-or-title|top-5
+ * 'at ' stack frames" (the exception class when given, else
+ * the title truncated to 80 chars; the top 5 trimmed "at "
+ * lines joined with '|', else the title truncated to 120
+ * chars), SHA-256, first 12 bytes as 24 lowercase hex chars
+ * + NUL into out (out_len must be >= 25). The stub does NOT
+ * compute it — no SHA-256 lives in the stub — and returns
+ * LP_NOT_LINKED honestly for valid arguments. Returns LP_OK
+ * on success (real .so only); LP_INVALID_ARGUMENT for a NULL
+ * title / stack_trace / out, an out_len below 25, or a NULL
+ * exception_class only when the title is also NULL (a NULL
+ * exception_class with a title is legal — it falls back to
+ * the title).
+ */
+LpStatus lp_diagnostics_fingerprint(
+        LpBugReportSeverity severity,
+        const char* exception_class,
+        const char* title,
+        const char* stack_trace,
+        char* out, size_t out_len);
+
+
 /* ==================================================================
  * Layout packs + theme support (mirror cycle 35, Dec 1, 2026).
  *
@@ -20865,6 +21101,162 @@ int32_t lp_voice_engine_requires_max_bundle(void);
  */
 int32_t lp_voice_apm_hardware_processing_off(void);
 
+
+/* ------------------------------------------------------------------ */
+/* U-32 voice media engine — THE ADAPTER (mirror cycle 73).           */
+/*                                                                      */
+/* Mirror target: the Studio landing on Kaleaon/Linkpoint-Android     */
+/* remote main cb2c91d2 (committed 2026-12-02T18:14:01Z, tree         */
+/* 89e769aa) — AndroidWebRtcVoiceEngine.kt (316 lines) is the first    */
+/* real engine behind the VoiceEngine.kt boundary (session 270/272    */
+/* spec + resolver, mirrored in cycle 70). This addendum mirrors the  */
+/* adapter's observable behaviour as a contract; it does NOT declare  */
+/* any engine/audio symbol — there is still no libwebrtc binary on    */
+/* disk (disk-gated, Joe's call if it needs a download), and no      */
+/* PeerConnection / createOffer / setLocalDescription /               */
+/* setRemoteDescription / data-channel / mic-track symbol exists in   */
+/* this header. The Linux engine will be written against this         */
+/* contract + the cycle-70 section when its libwebrtc binary lands.   */
+/*                                                                      */
+/* THE ADAPTER (AndroidWebRtcVoiceEngine.kt, read in full this        */
+/* cycle — every point below is pinned to a line in that file):       */
+/*  1. FACTORY, ONCE — PeerConnectionFactory.initialize runs once     */
+/*     (internal tracer OFF); the factory is built once with its      */
+/*     audio device module (ADM) and reused for every peer            */
+/*     connection; release() disposes factory + ADM and is safe to    */
+/*     call again (the fields are nulled). No factory symbol, no      */
+/*     ADM symbol: construction is engine-internal, exactly as        */
+/*     cycle 70 point 2 states. The Linux engine constructs its       */
+/*     factory + ADM the same way (its own audio backend at factory   */
+/*     construction).                                                  */
+/*  2. ADM HARDWARE FLAGS — the Android adapter builds its            */
+/*     JavaAudioDeviceModule with hardware AEC = the processing       */
+/*     settings' echoCancellation and hardware NS = (noise level >    */
+/*     NS_NONE). DIVERGENCE, RECORDED NOT RESOLVED: this is NOT the   */
+/*     viewer line — the viewer disables built-in hardware            */
+/*     NS/AGC/AEC entirely and runs software APM only (cycle 70       */
+/*     point 6, lp_voice_apm_hardware_processing_off pins it). The    */
+/*     Android adapter's ADM flags are Android-side behaviour, not    */
+/*     a shared obligation; the Linux engine follows the viewer       */
+/*     line (hardware off). Do not "fix" the trunk here and do not    */
+/*     copy the ADM flags into the Linux engine.                       */
+/*  3. MIC TRACK — addMicrophoneTrack() attaches the capture track    */
+/*     BEFORE the offer (boundary point 3): track id                  */
+/*     LP_VOICE_MIC_TRACK_ID ("ARDAMSa0"), stream                     */
+/*     LP_VOICE_MIC_STREAM_ID ("ARDAMS"), enabled on attach. The      */
+/*     AudioSource constraints carry the processing settings          */
+/*     verbatim as MediaConstraints keys: "googEchoCancellation",     */
+/*     "googAutoGainControl", "googNoiseSuppression" (level > NONE),  */
+/*     "googHighpassFilter" always "true". LISTEN-ONLY: when          */
+/*     RECORD_AUDIO has not been granted the mic track is SKIPPED     */
+/*     and the peer connection still negotiates audio receive —       */
+/*     the join proceeds listen-only, never fails for a missing       */
+/*     permission. setMicrophoneEnabled maps to track.setEnabled;     */
+/*     applyVoiceProcessing stores the settings and calls             */
+/*     ADM.setMicrophoneMute(false) — applying settings NEVER mutes   */
+/*     the mic.                                                        */
+/*  4. DATA CHANNEL BEFORE OFFER — createDataChannel("SLData") is     */
+/*     called by the core BEFORE createOffer (boundary point 2); the  */
+/*     channel is ordered (ordered = true, negotiated = false) and    */
+/*     must appear in the offer's SDP or the voice server rejects     */
+/*     spatial control. Text frames only: binary frames are ignored;  */
+/*     isOpen is (not closed && state == OPEN); send returns false    */
+/*     when the channel is not open; close is idempotent and          */
+/*     unregisters the observer. The label is LP_VOICE_SL_DATA_       */
+/*     CHANNEL_LABEL.                                                  */
+/*  5. OFFER — createOffer carries OfferToReceiveAudio = "true" and   */
+/*     OfferToReceiveVideo = "false". An empty SDP offer is an        */
+/*     error (VoiceException "Empty SDP offer"); a createOffer        */
+/*     failure is an error ("createOffer failed: ..."). The SDP       */
+/*     crosses the boundary as plain strings, munged by the core      */
+/*     (lp_voice_munge_sdp) before setLocalDescription; the answer    */
+/*     goes to setRemoteDescription verbatim (boundary point 4).       */
+/*  6. PEER-CONNECTION CONFIG — RTCConfiguration from the ICE         */
+/*     servers the core passes (username / credential only when       */
+/*     non-empty): sdpSemantics UNIFIED_PLAN, bundlePolicy            */
+/*     MAXBUNDLE, rtcpMuxPolicy REQUIRE, continualGatheringPolicy     */
+/*     GATHER_ONCE. The GATHER_ONCE pin is new here: the trunk sets   */
+/*     it explicitly (lp_voice_adapter_ice_gather_once, always 1).    */
+/*     The bundling obligation stays the cycle-70 pin                 */
+/*     (lp_voice_engine_requires_max_bundle): the Java-SDK             */
+/*     bundlePolicy BALANCED default is Java-SDK-specific and does     */
+/*     NOT transfer to Linux — only the obligation does.              */
+/*  7. LISTENERS — ICE candidate maps to (sdp, sdpMid,                 */
+/*     sdpMLineIndex); ICE-connection FAILED notifies the listener;   */
+/*     ICE-gathering COMPLETE notifies the listener; callbacks may    */
+/*     arrive on ANY engine thread and must never block (boundary     */
+/*     point 5). onAddTrack / onAddStream / onDataChannel /            */
+/*     onRenegotiationNeeded are no-ops — the remote tracks arrive    */
+/*     through the engine's own audio path, never through the core.   */
+/*  8. AUDIO MODE — creating the peer connection switches the         */
+/*     Android AudioManager to MODE_IN_COMMUNICATION and records the  */
+/*     previous mode; close() restores it. This is Android-side       */
+/*     (AudioManager); the Linux engine's equivalent is its own       */
+/*     audio backend's communication mode — a translation, never a    */
+/*     copy, and no symbol here.                                       */
+/*  9. CLOSE, IDEMPOTENT — close() is safe to call twice              */
+/*     (AtomicBoolean guard): data channel, then audio track          */
+/*     (disabled + disposed), then audio source, then the peer        */
+/*     connection (close + dispose), then the audio-mode restore —    */
+/*     every step individually guarded, so a failure in one step      */
+/*     never blocks the rest. The core calls it exactly once per      */
+/*     session (boundary point 6); a defensive engine tolerates       */
+/*     repeats.                                                         */
+/*                                                                      */
+/* DELIBERATELY NOT DECLARED (unchanged from cycle 70, now with the   */
+/* adapter in hand to check against): no PeerConnection /              */
+/* createOffer / setLocalDescription / setRemoteDescription /          */
+/* data-channel / mic-track symbol; no factory / ADM symbol; no       */
+/* AudioProcessingConfig symbol (the Java SDK has none); no           */
+/* AudioManager / MODE_IN_COMMUNICATION symbol (Android-side); no     */
+/* libwebrtc symbol of any kind — no binary exists on disk. The       */
+/* adapter is the first real engine; the Linux engine is still a      */
+/* contract + a stub.                                                  */
+/*                                                                      */
+/* FREEZE DELTA (PROPOSED-ONLY): +3 counted names —                    */
+/* lp_voice_adapter_ice_gather_once,                                   */
+/* lp_voice_adapter_listen_only_without_mic,                           */
+/* lp_voice_adapter_data_channel_ordered. The string constants        */
+/* (SLData label, ARDAMSa0 track id, ARDAMS stream id) carry no       */
+/* freeze count, per this header's convention.                        */
+/* ------------------------------------------------------------------ */
+
+/* The ordered "SLData" data-channel label (VoiceEngine.kt /
+ * AndroidWebRtcVoiceEngine.kt: the channel the core creates
+ * before createOffer). */
+#define LP_VOICE_SL_DATA_CHANNEL_LABEL "SLData"
+
+/* The mic capture track id ("ARDAMSa0") and stream id ("ARDAMS")
+ * the adapter attaches before the offer. Engine-side ids, never
+ * shell settings. */
+#define LP_VOICE_MIC_TRACK_ID "ARDAMSa0"
+#define LP_VOICE_MIC_STREAM_ID "ARDAMS"
+
+/*
+ * lp_voice_adapter_ice_gather_once — the ICE-gathering pin
+ * (adapter point 6): the engine sets continual-gathering
+ * GATHER_ONCE explicitly at peer-connection creation. Pure,
+ * always 1.
+ */
+int32_t lp_voice_adapter_ice_gather_once(void);
+
+/*
+ * lp_voice_adapter_listen_only_without_mic — the listen-only
+ * rule (adapter point 3): without mic permission the engine
+ * skips the mic track and still negotiates audio receive — a
+ * join proceeds listen-only, never fails for a missing
+ * permission. Pure, always 1.
+ */
+int32_t lp_voice_adapter_listen_only_without_mic(void);
+
+/*
+ * lp_voice_adapter_data_channel_ordered — the data-channel
+ * shape (adapter point 4): the "SLData" channel is ordered
+ * (ordered = true, negotiated = false), created before
+ * createOffer, text frames only. Pure, always 1.
+ */
+int32_t lp_voice_adapter_data_channel_ordered(void);
+
 /* ================================================================== */
 /* Phase 6 XR spike, step 1 — the XR seam (design §9 / §14 U-33,      */
 /* mirror cycle 71). The design-first spec IS complete (NEW-VERSION-  */
@@ -21187,6 +21579,164 @@ LpStatus lp_xr_controller_runtime_name(
 LpStatus lp_xr_controller_last_error(
         const LpXrSessionController* controller,
         char* buf, size_t buf_len);
+
+
+/* ------------------------------------------------------------------ */
+/* Phase 6 XR spike, step 2 — THE SESSION MANAGER (mirror cycle 73).  */
+/*                                                                      */
+/* Mirror target: the Studio landing on Kaleaon/Linkpoint-Android     */
+/* remote main cb2c91d2 (committed 2026-12-02T18:14:01Z, tree         */
+/* 89e769aa) — OpenXrSessionManager.kt (138 lines), the Android        */
+/* runtime probe + IMU head-tracking manager that feeds head pose     */
+/* into CameraRig.stereo. This addendum mirrors its observable        */
+/* surface as a contract. NO native code, NO loader symbol: the       */
+/* Linux OpenXR loader is not staged here (the 1.1.65 AAR is          */
+/* Android-only), so session creation, the swapchain and the frame    */
+/* loop are documented as bridge step 2, not declared.                */
+/*                                                                      */
+/* THE MANAGER (OpenXrSessionManager.kt, read in full this cycle):    */
+/*  1. RUNTIME PROBE — probeRuntime() queries the package manager     */
+/*     for the intent "org.khronos.openxr.OpenXRRuntimeService" and,  */
+/*     failing that, for the known runtime packages in order:          */
+/*     com.google.android.xr.runtime, com.oculus.vrruntimeservice,    */
+/*     com.meta.xr.runtime, com.pvr.openxr,                            */
+/*     org.freedesktop.monado.openxr_runtime. The runtime label is    */
+/*     derived from the package: oculus/meta -> "Meta OpenXR           */
+/*     Runtime", google/android.xr -> "Android XR OpenXR Runtime",    */
+/*     pico -> "PICO OpenXR Runtime", monado -> "Monado OpenXR        */
+/*     Runtime", anything else -> "OpenXR (<package>)". With NO       */
+/*     runtime the label is "Stereo + Hardware IMU" when a rotation   */
+/*     sensor exists, else "Stereo Side-by-Side"; the default          */
+/*     runtimeName is "Cardboard / Stereo IMU". The probe is          */
+/*     Android-only (PackageManager) — Linux runtime detection is     */
+/*     the loader's xrEnumerateInstanceExtensionProperties, which is   */
+/*     NOT declared here (no loader staged). The C probe surface      */
+/*     stays the cycle-71 LpXrProbeFn / lp_xr_probe_no_runtime: a     */
+/*     Linux probe plugs in behind it when the loader lands.          */
+/*  2. HEAD TRACKING — the manager binds Android's hardware           */
+/*     rotation-vector sensor (TYPE_GAME_ROTATION_VECTOR preferred,    */
+/*     TYPE_ROTATION_VECTOR as fallback) at SENSOR_DELAY_GAME.         */
+/*     Linux has NO phone IMU: has_rotation_sensor is ALWAYS 0 on     */
+/*     Linux, and head tracking comes from the runtime through the     */
+/*     loader, never from a sensor — do not spec a Linux sensor.       */
+/*     The sensor values arrive [w, x, y, z] in ENU (Z-up) space,     */
+/*     which matches SL's Z-up world frame; the manager builds         */
+/*     Quat(x, y, z, w) and NORMALISES it (the same normalise-first   */
+/*     rule lp_xr_rotate_vector already pins — see the T12             */
+/*     normalisation check, cycle 73).                                */
+/*  3. RECENTER — recenter() sets baseOrientationInv =                */
+/*     conjugate(lastRawQuat) and resets the delta to identity, so    */
+/*     the user's current direction becomes forward. The live delta   */
+/*     is normalize(invBase * raw) on every sensor event. The         */
+/*     quaternion multiply + conjugate are pinned pure below          */
+/*     (lp_xr_quat_multiply / lp_xr_quat_conjugate) so the Linux      */
+/*     shell can prove the recenter math without a runtime.           */
+/*  4. YAW / PITCH — every sensor event also publishes headYawDeg /   */
+/*     headPitchDeg from the delta quaternion:                        */
+/*       yaw   = atan2(2*(w*z + x*y), 1 - 2*(y^2 + z^2))             */
+/*       pitch = asin(clamp(2*(w*y - z*x), -1, 1))                   */
+/*     in degrees. Pinned pure below (lp_xr_head_yaw_pitch).          */
+/*  5. TRACKING LIFECYCLE — startTracking() is a no-op when already   */
+/*     active and when there is no sensor manager / sensor; it        */
+/*     clears baseOrientationInv + the delta and registers the        */
+/*     listener. stopTracking() unregisters, resets the delta to      */
+/*     identity, invokes onHeadPose(IDENTITY) and clears the yaw /    */
+/*     pitch. onHeadPose is invoked with the delta on every sensor    */
+/*     event and with IDENTITY on stop / recenter. The lifecycle is   */
+/*     shell-side (the Qt shell owns the sensor/runtime subscription  */
+/*     once a runtime exists); no start/stop symbol is declared —     */
+/*     there is no runtime to start against.                          */
+/*  6. STATUS SHAPE — XrRuntimeStatus below (LpXrRuntimeStatus):      */
+/*     openXrDetected, runtimeName, hasRotationSensor, tracking-      */
+/*     Active, headYawDeg, headPitchDeg. The no-runtime status is     */
+/*     pinned pure below (lp_xr_runtime_status_no_runtime): detected  */
+/*     0, name LP_XR_NO_RUNTIME_REASON, no sensor, not tracking,      */
+/*     yaw/pitch 0.                                                     */
+/*  7. SESSION CREATION / SWAPCHAIN / FRAME LOOP — NOT HERE. The      */
+/*     manager does NOT create an XrSession, a swapchain, or a frame  */
+/*     loop: it probes + tracks. Session creation, swapchain images   */
+/*     as Filament targets, and the frame loop are bridge step 2      */
+/*     (design §9), device-gated, and need the loader first. No       */
+/*     symbol for any of them is declared in this cycle — declaring   */
+/*     one without a loader to back it would be inventing the API.    */
+/*                                                                      */
+/* DELIBERATELY NOT DECLARED: no loader symbol (not staged); no       */
+/* native session / swapchain / frame-loop symbol (bridge step 2);    */
+/* no sensor symbol (no Linux IMU); no known-packages probe symbol    */
+/* (Android PackageManager only); no start/stop tracking symbol      */
+/* (no runtime to start against); no onHeadPose callback symbol      */
+/* (the callback is shell-side Qt code once a runtime exists).        */
+/*                                                                      */
+/* FREEZE DELTA (PROPOSED-ONLY): +4 counted names —                    */
+/* lp_xr_quat_multiply, lp_xr_quat_conjugate,                          */
+/* lp_xr_head_yaw_pitch, lp_xr_runtime_status_no_runtime. The         */
+/* LpXrRuntimeStatus struct carries no freeze count, per this         */
+/* header's convention.                                               */
+/* ------------------------------------------------------------------ */
+
+/* LpXrRuntimeStatus — XrRuntimeStatus in the trunk
+ * (OpenXrSessionManager.kt): what the probe found + the live
+ * head-tracking state. runtime_name holds 255 chars + NUL. On
+ * Linux has_rotation_sensor is always 0 (no phone IMU — head
+ * tracking comes from the runtime through the loader, never
+ * from a sensor). */
+typedef struct LpXrRuntimeStatus {
+    int32_t openxr_detected;
+    char runtime_name[256];
+    int32_t has_rotation_sensor;
+    int32_t tracking_active;
+    float head_yaw_deg;
+    float head_pitch_deg;
+} LpXrRuntimeStatus;
+
+/*
+ * lp_xr_quat_multiply — the Hamilton product a (x) b, [x, y, z, w]
+ * (OpenXrSessionManager.kt: delta = invBase * raw; recenter uses
+ * conjugate(lastRaw) * raw). Pure: the stub computes it.
+ * Returns LP_OK; LP_INVALID_ARGUMENT for a NULL pointer or a
+ * non-finite component.
+ */
+LpStatus lp_xr_quat_multiply(const double a[4], const double b[4],
+                             double out[4]);
+
+/*
+ * lp_xr_quat_conjugate — (-x, -y, -z, w) (the trunk's conjugate,
+ * used by recenter: baseOrientationInv = conjugate(lastRaw)).
+ * Pure: the stub computes it. Returns LP_OK;
+ * LP_INVALID_ARGUMENT for a NULL pointer or a non-finite
+ * component.
+ */
+LpStatus lp_xr_quat_conjugate(const double q[4], double out[4]);
+
+/*
+ * lp_xr_head_yaw_pitch — the trunk's per-event yaw/pitch
+ * extraction from a delta quaternion (onSensorChanged):
+ * yaw = atan2(2*(w*z + x*y), 1 - 2*(y^2 + z^2)),
+ * pitch = asin(clamp(2*(w*y - z*x), -1, 1)), both in degrees.
+ * The quaternion is normalised first (the same rule as
+ * lp_xr_rotate_vector); a zero-norm quaternion reads as
+ * (0, 0). At pitch exactly +/-90deg (gimbal lock) yaw is
+ * DEFINED as 0: the atan2 denominator vanishes there and its
+ * 0-vs-180 answer flips on floating-point rounding, so the raw
+ * formula's answer is not portable (the trunk has no test for
+ * this edge). Pure: the stub computes it. Returns LP_OK;
+ * LP_INVALID_ARGUMENT for a NULL pointer or a non-finite
+ * component.
+ */
+LpStatus lp_xr_head_yaw_pitch(const double q[4],
+                              double* yaw_deg_out,
+                              double* pitch_deg_out);
+
+/*
+ * lp_xr_runtime_status_no_runtime — the no-runtime status
+ * (OpenXrSessionManager.kt probeRuntime with no runtime and
+ * no sensor): openxr_detected 0, runtime_name
+ * LP_XR_NO_RUNTIME_REASON, has_rotation_sensor 0,
+ * tracking_active 0, head_yaw_deg / head_pitch_deg 0. Pure:
+ * the stub fills it. Returns LP_OK; LP_INVALID_ARGUMENT for
+ * a NULL out.
+ */
+LpStatus lp_xr_runtime_status_no_runtime(LpXrRuntimeStatus* out);
 
 
 #ifdef __cplusplus

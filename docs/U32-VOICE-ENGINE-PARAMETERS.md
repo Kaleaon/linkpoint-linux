@@ -278,3 +278,96 @@ computes the pure resolver for real.
 - **L5** — Bundling live: the offer SDP carries max-bundle-
   equivalent bundling, Unified Plan, RTCP mux required (read
   from the offer before provisioning).
+
+## §9 Cycle-73 adapter addendum (mirror cycle 73)
+
+Mirror target: the Studio landing on Kaleaon/Linkpoint-Android
+remote main cb2c91d2 (committed 2026-12-02T18:14:01Z, tree
+89e769aa) — `AndroidWebRtcVoiceEngine.kt` (316 lines), the first
+real engine behind the `VoiceEngine.kt` boundary. The adapter
+contract is in `include/linkpoint_base.h` (the cycle-73 section)
+and pinned by `tools/cycle73_harness.cpp` (A1–A3, 8 checks).
+No engine/audio symbol is declared: there is no libwebrtc
+binary on disk (disk-gated, Joe's call if it needs a download).
+
+- **A1 Factory, once.** `PeerConnectionFactory.initialize`
+  runs once (internal tracer OFF); the factory is built once
+  with its audio device module (ADM) and reused for every peer
+  connection; `release()` disposes factory + ADM and is safe to
+  call again. No factory / ADM symbol: construction is
+  engine-internal (cycle-70 point 2). The Linux engine
+  constructs its factory + ADM the same way (its own audio
+  backend at factory construction).
+- **A2 ADM hardware flags — DIVERGENCE, recorded not resolved.**
+  The Android adapter builds its `JavaAudioDeviceModule` with
+  hardware AEC = the processing settings' echoCancellation and
+  hardware NS = (noise level > NS_NONE). That is NOT the viewer
+  line: the viewer disables built-in hardware NS/AGC/AEC
+  entirely and runs software APM only (cycle-70 point 6,
+  `lp_voice_apm_hardware_processing_off` pins it). The Android
+  adapter's ADM flags are Android-side behaviour, not a shared
+  obligation. The Linux engine follows the viewer line
+  (hardware off). Do not "fix" the trunk here and do not copy
+  the ADM flags into the Linux engine.
+- **A3 Mic track.** Attached BEFORE the offer: track id
+  `ARDAMSa0`, stream id `ARDAMS`, enabled on attach. The
+  AudioSource constraints carry the processing settings
+  verbatim: `googEchoCancellation`, `googAutoGainControl`,
+  `googNoiseSuppression` (level > NONE), `googHighpassFilter`
+  always `"true"`. LISTEN-ONLY: without `RECORD_AUDIO` the mic
+  track is skipped and the peer connection still negotiates
+  audio receive — the join proceeds listen-only, never fails
+  for a missing permission. `setMicrophoneEnabled` maps to
+  `track.setEnabled`; `applyVoiceProcessing` stores the settings
+  and calls `ADM.setMicrophoneMute(false)` — applying settings
+  NEVER mutes the mic. Linux translation: the mic-permission
+  gate is the desktop audio backend's capture-device access
+  (PipeWire/PulseAudio device open); a denied / absent capture
+  device is the same listen-only branch, never a join failure.
+- **A4 Data channel before offer.** `createDataChannel("SLData")`
+  is called by the core BEFORE `createOffer`; the channel is
+  ordered (`ordered = true`, `negotiated = false`) and must
+  appear in the offer's SDP or the voice server rejects spatial
+  control. Text frames only (binary frames ignored); `isOpen`
+  is (not closed && state == OPEN); `send` returns false when
+  not open; `close` is idempotent and unregisters the observer.
+- **A5 Offer.** `OfferToReceiveAudio = "true"`,
+  `OfferToReceiveVideo = "false"`. An empty SDP offer is an
+  error; a `createOffer` failure is an error. The SDP crosses
+  the boundary as plain strings, munged by the core
+  (`lp_voice_munge_sdp`) before `setLocalDescription`; the
+  answer goes to `setRemoteDescription` verbatim.
+- **A6 Peer-connection config.** RTCConfiguration from the ICE
+  servers the core passes (username / credential only when
+  non-empty): Unified Plan SDP, bundlePolicy MAXBUNDLE, RTCP
+  mux REQUIRE, continual gathering GATHER_ONCE (new pin:
+  `lp_voice_adapter_ice_gather_once`, always 1). The bundling
+  obligation stays the cycle-70 pin
+  (`lp_voice_engine_requires_max_bundle`): the Java-SDK
+  bundlePolicy BALANCED default is Java-SDK-specific and does
+  NOT transfer to Linux — only the obligation does.
+- **A7 Listeners.** ICE candidate maps to (sdp, sdpMid,
+  sdpMLineIndex); ICE-connection FAILED notifies the listener;
+  ICE-gathering COMPLETE notifies the listener; callbacks may
+  arrive on ANY engine thread and must never block.
+  `onAddTrack` / `onAddStream` / `onDataChannel` /
+  `onRenegotiationNeeded` are no-ops — remote tracks arrive
+  through the engine's own audio path, never through the core.
+- **A8 Audio mode.** Creating the peer connection switches the
+  Android AudioManager to MODE_IN_COMMUNICATION and records the
+  previous mode; `close()` restores it. Android-side; the Linux
+  engine's equivalent is its own audio backend's communication
+  mode — a translation, never a copy, and no symbol here.
+- **A9 Close, idempotent.** Safe to call twice (AtomicBoolean
+  guard): data channel, then audio track (disabled + disposed),
+  then audio source, then the peer connection (close +
+  dispose), then the audio-mode restore — every step
+  individually guarded, so a failure in one step never blocks
+  the rest. The core calls it exactly once per session; a
+  defensive engine tolerates repeats.
+
+- **L6 (new live leg)** — Adapter live: the offer SDP carries
+  the ordered `SLData` channel before `createOffer`, GATHER_ONCE
+  gathering, the `ARDAMSa0` mic track, and max-bundle-equivalent
+  bundling (read from the offer before provisioning). Waits on
+  the Linux libwebrtc binary + the `.so` + a live session.

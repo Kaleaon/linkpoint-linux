@@ -1149,3 +1149,19 @@ add_executable(xr_seam_harness
     tools/xr_seam_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(xr_seam_harness PRIVATE include)
+
+# cycle73_harness — mirror cycle 73 (Dec 2, 2026): the U-32 voice
+# media engine ADAPTER contract (AndroidWebRtcVoiceEngine.kt,
+# remote Android main cb2c91d2) + the AutoBugReporter /
+# BugReportModels surface (same landing). Pure pins only — no
+# engine/audio symbol exists (no libwebrtc binary on disk) and
+# the fingerprint is a real-.so computation (no SHA-256 in the
+# stub). Same standing as the other harnesses: a LINK CHECK ONLY.
+# The adapter behaviour, the diagnostics divergence table and
+# the XR step-2 contract are specified in
+# docs/U32-VOICE-ENGINE-PARAMETERS.md,
+# docs/DIAGNOSTICS-PARAMETERS.md and docs/XR-SEAM-PARAMETERS.md.
+add_executable(cycle73_harness
+    tools/cycle73_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(cycle73_harness PRIVATE include)

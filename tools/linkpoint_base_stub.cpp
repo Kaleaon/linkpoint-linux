@@ -5971,6 +5971,67 @@ int lp_diagnostics_redact(const char* in, char* out, size_t out_len) {
     return 0;
 }
 
+/* ---- Diagnostics — THE AUTOBUGREPORTER SURFACE (cycle 73). ------- */
+/* The severity -> kind mapping and the endpoint rule are PURE and
+ * computed for real. The fingerprint is NOT computed here: no
+ * SHA-256 lives in the stub, so valid arguments fail honestly
+ * (LP_NOT_LINKED) and only the validation is real. */
+LpBugReportKind lp_diagnostics_severity_to_kind(
+        LpBugReportSeverity severity) {
+    switch (severity) {
+        case LP_BUG_SEVERITY_FATAL_CRASH:
+        case LP_BUG_SEVERITY_NATIVE_OR_ANR:
+            return LP_BUG_REPORT_CRASH;
+        case LP_BUG_SEVERITY_RENDERER_ERROR:
+        case LP_BUG_SEVERITY_NETWORK_ERROR:
+        case LP_BUG_SEVERITY_NON_FATAL_ERROR:
+            return LP_BUG_REPORT_ERROR;
+        case LP_BUG_SEVERITY_USER_FEEDBACK:
+            return LP_BUG_REPORT_MANUAL;
+        default:
+            return LP_BUG_REPORT_ERROR;
+    }
+}
+
+int32_t lp_diagnostics_endpoint_valid(const char* url) {
+    /* AutoBugReporter.isValidEndpoint, verbatim: https://, or
+     * http://127.0.0.1 / http://localhost only. */
+    if (url == nullptr || url[0] == '\0') return 0;
+    static const char kHttps[] = "https://";
+    static const char kLoopback[] = "http://127.0.0.1";
+    static const char kLocalhost[] = "http://localhost";
+    if (std::strncmp(url, kHttps, sizeof(kHttps) - 1) == 0) return 1;
+    if (std::strncmp(url, kLoopback, sizeof(kLoopback) - 1) == 0) {
+        return 1;
+    }
+    if (std::strncmp(url, kLocalhost, sizeof(kLocalhost) - 1) == 0) {
+        return 1;
+    }
+    return 0;
+}
+
+LpStatus lp_diagnostics_fingerprint(
+        LpBugReportSeverity severity,
+        const char* exception_class,
+        const char* title,
+        const char* stack_trace,
+        char* out, size_t out_len) {
+    (void)severity;
+    (void)exception_class;
+    (void)stack_trace;
+    /* A NULL exception_class is legal (it falls back to the
+     * title); a NULL title / stack_trace / out, or a buffer
+     * below 25 bytes (24 hex chars + NUL), is not. */
+    if (title == nullptr || stack_trace == nullptr ||
+        out == nullptr || out_len < 25) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* No SHA-256 in the stub: the fingerprint is a real-.so
+     * computation (seed "SEVERITY|class-or-title|top-5 'at '
+     * frames", SHA-256, first 12 bytes hex). Fail honestly. */
+    return LP_NOT_LINKED;
+}
+
 /* ---- Layout packs + theme support (mirror cycle 35) ----------- */
 /* Session verbs fail honestly (LP_NOT_LINKED) with the usual
  * echoes: layout_get echoes "modern_glass", palette_get
@@ -12060,6 +12121,30 @@ int32_t lp_voice_apm_hardware_processing_off(void) {
     return 1;
 }
 
+/* ---- U-32 voice media engine — THE ADAPTER (mirror cycle 73). --- */
+/* Pure contract pins only — no engine exists here, so every pin is
+ * a constant the real engine must honour. The ADM hardware-flag
+ * divergence (the Android adapter passes the processing settings
+ * into the JavaAudioDeviceModule; the viewer line disables hardware
+ * processing entirely) is recorded in the header, not resolved
+ * here: the Linux engine follows the viewer line. */
+int32_t lp_voice_adapter_ice_gather_once(void) {
+    /* GATHER_ONCE, set explicitly at peer-connection creation. */
+    return 1;
+}
+
+int32_t lp_voice_adapter_listen_only_without_mic(void) {
+    /* No mic permission: skip the mic track, still negotiate
+     * audio receive — the join proceeds listen-only. */
+    return 1;
+}
+
+int32_t lp_voice_adapter_data_channel_ordered(void) {
+    /* "SLData": ordered = true, negotiated = false, created
+     * before createOffer, text frames only. */
+    return 1;
+}
+
 /* ---- Phase 6 XR seam (design §9 / U-33), mirror cycle 71. -------- */
 /* The seam is pure (XrCameraRig + XrSessionController + the probe
  * surface, session 274), so the stub computes it for real and the
@@ -12407,6 +12492,105 @@ LpStatus lp_xr_controller_last_error(
     }
     std::strncpy(buf, controller->last_error, buf_len - 1);
     buf[buf_len - 1] = '\0';
+    return LP_OK;
+}
+
+/* ---- Phase 6 XR spike, step 2 — THE SESSION MANAGER (cycle 73). - */
+/* Pure quaternion / status helpers only — the manager's runtime
+ * probe, sensor, session creation, swapchain and frame loop need
+ * a loader + a runtime, neither of which exists here. */
+LpStatus lp_xr_quat_multiply(const double a[4], const double b[4],
+                             double out[4]) {
+    if (a == nullptr || b == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!xr_all_finite(a, 4) || !xr_all_finite(b, 4)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* Hamilton product a (x) b, [x, y, z, w]. */
+    out[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+    out[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+    out[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+    out[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+    return LP_OK;
+}
+
+LpStatus lp_xr_quat_conjugate(const double q[4], double out[4]) {
+    if (q == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!xr_all_finite(q, 4)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    out[0] = -q[0];
+    out[1] = -q[1];
+    out[2] = -q[2];
+    out[3] = q[3];
+    return LP_OK;
+}
+
+LpStatus lp_xr_head_yaw_pitch(const double q[4],
+                              double* yaw_deg_out,
+                              double* pitch_deg_out) {
+    if (q == nullptr || yaw_deg_out == nullptr ||
+        pitch_deg_out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!xr_all_finite(q, 4)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* The trunk's onSensorChanged formulas, in degrees. The
+     * quaternion is normalised first (the same rule as
+     * lp_xr_rotate_vector); a zero-norm quaternion reads as
+     * (0, 0). */
+    double n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] +
+                         q[3] * q[3]);
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    double w = 1.0;
+    if (n >= 1e-9) {
+        x = q[0] / n;
+        y = q[1] / n;
+        z = q[2] / n;
+        w = q[3] / n;
+    }
+    double sin_p = 2.0 * (w * y - z * x);
+    if (sin_p > 1.0) sin_p = 1.0;
+    if (sin_p < -1.0) sin_p = -1.0;
+    double yaw;
+    if (sin_p == 1.0 || sin_p == -1.0) {
+        /* Gimbal lock (pitch exactly +/-90deg): the atan2
+         * denominator vanishes and its 0-vs-180 answer flips on
+         * floating-point rounding, so yaw is DEFINED as 0 here —
+         * the trunk has no test for this edge and the raw
+         * formula's answer is not portable. */
+        yaw = 0.0;
+    } else {
+        yaw = std::atan2(2.0 * (w * z + x * y),
+                         1.0 - 2.0 * (y * y + z * z));
+    }
+    double pitch = std::asin(sin_p);
+    const double kRadToDeg = 180.0 / 3.14159265358979323846;
+    *yaw_deg_out = yaw * kRadToDeg;
+    *pitch_deg_out = pitch * kRadToDeg;
+    return LP_OK;
+}
+
+LpStatus lp_xr_runtime_status_no_runtime(LpXrRuntimeStatus* out) {
+    if (out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    out->openxr_detected = 0;
+    std::strncpy(out->runtime_name, LP_XR_NO_RUNTIME_REASON,
+                 sizeof(out->runtime_name) - 1);
+    out->runtime_name[sizeof(out->runtime_name) - 1] = '\0';
+    /* No phone IMU on Linux — head tracking comes from the
+     * runtime through the loader, never from a sensor. */
+    out->has_rotation_sensor = 0;
+    out->tracking_active = 0;
+    out->head_yaw_deg = 0.0f;
+    out->head_pitch_deg = 0.0f;
     return LP_OK;
 }
 

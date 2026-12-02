@@ -184,3 +184,102 @@ OpenXR is the only VR path).
 - The Linux OpenXR loader is not staged here (the 1.1.65 AAR is
   Android-only; a Linux loader/SDK is a later, disk-gated decision
   — no download was made this cycle).
+
+## Cycle 72 close — the normalisation check (mirror cycle 73)
+
+The cycle-72 close queued one verification: test
+`lp_xr_rotate_vector` with a SCALED yaw quaternion `(0,0,2s,2s)`
+(`s = sin(45°)`). The trunk's non-unit test uses `(0,0,0,2)`,
+which does NOT expose a missing normalisation on a quaternion
+with non-zero xyz — macOS + Windows both found and fixed this
+in cycle 72 (a scaled yaw rotated +X to `(-3,4,0)` instead of
+`(0,1,0)`).
+
+**Verdict: NO FIX NEEDED on Linux — the stub already
+normalises.** `xr_rotate` in `tools/linkpoint_base_stub.cpp`
+normalises `q` first (zero-norm → identity), as the header
+already documents and T4 already pinned for `(0,0,0,2)`. T12
+(`tools/xr_seam_harness.cpp`) now pins the discriminating
+case: scaled yaw `(0,0,2s,2s)` rotates +X to `(0,1,0)` and
+leaves +Z, and `lp_xr_eye_view` with the same scaled yaw has
+forward `(0,1,0)` — all 6 checks pass. The `(-3,4,0)` value is
+the un-normalised result, verified by hand from the trunk
+formula (`v' = v + w·t + q.xyz × t`, `t = 2·(q.xyz × v)`).
+
+## Cycle 73 — XR step 2: the session manager (mirror cycle 73)
+
+Mirror target: `OpenXrSessionManager.kt` (138 lines), remote
+Android main cb2c91d2 (committed 2026-12-02T18:14:01Z, tree
+89e769aa). The contract is in `include/linkpoint_base.h` (the
+cycle-73 section) and pinned by `tools/xr_seam_harness.cpp`
+(T13–T14). NO native code, NO loader symbol: the Linux OpenXR
+loader is not staged (the 1.1.65 AAR is Android-only), so
+session creation, the swapchain and the frame loop are
+documented as bridge step 2, not declared.
+
+- **Runtime probe (Android-only).** The trunk queries the
+  package manager for the intent
+  `org.khronos.openxr.OpenXRRuntimeService` and, failing that,
+  for the known packages in order: `com.google.android.xr.runtime`,
+  `com.oculus.vrruntimeservice`, `com.meta.xr.runtime`,
+  `com.pvr.openxr`, `org.freedesktop.monado.openxr_runtime`.
+  Labels: oculus/meta → "Meta OpenXR Runtime", google/android.xr
+  → "Android XR OpenXR Runtime", pico → "PICO OpenXR Runtime",
+  monado → "Monado OpenXR Runtime", anything else →
+  `"OpenXR (<package>)"`. With NO runtime the label is "Stereo +
+  Hardware IMU" when a rotation sensor exists, else "Stereo
+  Side-by-Side"; the default runtimeName is "Cardboard / Stereo
+  IMU". Linux runtime detection is the loader's
+  `xrEnumerateInstanceExtensionProperties` — NOT declared here
+  (no loader staged). The C probe surface stays the cycle-71
+  `LpXrProbeFn` / `lp_xr_probe_no_runtime`; a Linux probe plugs
+  in behind it when the loader lands.
+- **Head tracking (no Linux sensor).** The trunk binds Android's
+  hardware rotation-vector sensor (`TYPE_GAME_ROTATION_VECTOR`
+  preferred, `TYPE_ROTATION_VECTOR` fallback) at
+  `SENSOR_DELAY_GAME`. Linux has NO phone IMU:
+  `has_rotation_sensor` is ALWAYS 0 on Linux, and head tracking
+  comes from the runtime through the loader, never from a sensor
+  — do not spec a Linux sensor. Sensor values arrive `[w, x, y, z]`
+  in ENU (Z-up) space, matching SL's Z-up world frame; the manager
+  builds `Quat(x, y, z, w)` and normalises it (the same
+  normalise-first rule T12 pins).
+- **Recenter.** `recenter()` sets `baseOrientationInv =
+  conjugate(lastRawQuat)` and resets the delta to identity, so
+  the user's current direction becomes forward. The live delta
+  is `normalize(invBase * raw)` on every sensor event. The
+  quaternion multiply + conjugate are pinned pure
+  (`lp_xr_quat_multiply` / `lp_xr_quat_conjugate`, T13):
+  `yaw90 ⊗ yaw90` is 180° yaw `(0,0,1,0)`, and
+  `conjugate(q) ⊗ q` is identity (the recenter proof).
+- **Yaw / pitch.** Every sensor event publishes `headYawDeg` /
+  `headPitchDeg` from the delta quaternion:
+  `yaw = atan2(2*(w*z + x*y), 1 - 2*(y^2 + z^2))`,
+  `pitch = asin(clamp(2*(w*y - z*x), -1, 1))`, in degrees
+  (`lp_xr_head_yaw_pitch`, T13): yaw90 → (90, 0), identity →
+  (0, 0), pitch90 → (0, 90). **Gimbal lock:** at pitch exactly
+  ±90° yaw is DEFINED as 0 — the atan2 denominator vanishes
+  there and its 0-vs-180 answer flips on floating-point
+  rounding (the stub's first version returned 180° for pitch90
+  on this machine: `1 - 2*s²` rounds to `-2.2e-16`, so
+  `atan2(0, -ε)` is π). The trunk has no test for this edge;
+  the C contract defines it instead of returning a
+  rounding-dependent answer.
+- **Status shape.** `LpXrRuntimeStatus`: openXrDetected,
+  runtimeName, hasRotationSensor, trackingActive, headYawDeg,
+  headPitchDeg. The no-runtime status is pinned pure
+  (`lp_xr_runtime_status_no_runtime`, T14): detected 0, name
+  `LP_XR_NO_RUNTIME_REASON`, no sensor, not tracking, yaw/pitch 0.
+- **Tracking lifecycle (shell-side).** `startTracking()` is a
+  no-op when already active and when there is no sensor manager /
+  sensor; it clears `baseOrientationInv` + the delta and registers
+  the listener. `stopTracking()` unregisters, resets the delta to
+  identity, invokes `onHeadPose(IDENTITY)` and clears yaw/pitch.
+  `onHeadPose` fires with the delta on every sensor event and with
+  IDENTITY on stop / recenter. No start/stop symbol is declared —
+  there is no runtime to start against.
+- **Session creation / swapchain / frame loop — NOT HERE.** The
+  manager does NOT create an `XrSession`, a swapchain, or a frame
+  loop: it probes + tracks. Those are bridge step 2 (design §9),
+  device-gated, and need the loader first. No symbol for any of
+  them is declared in this cycle.

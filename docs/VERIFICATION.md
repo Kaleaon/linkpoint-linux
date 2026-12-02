@@ -8402,3 +8402,190 @@ goal hidden_files/scratch-xrc72/run_all.log.
   cycle's own footprint is ~15 KB of sources, no downloads,
   /tmp harness binaries removed).
 - Base-seed untouched (read-only reference only).
+
+# Verification record — Linkpoint Linux, mirror cycle 73 (Dec 2, 2026)
+
+Mirror cycle 73: the Studio landing on Kaleaon/Linkpoint-Android
+remote main cb2c91d2 (committed 2026-12-02T18:14:01Z = 12:14:01
+CST; parent bc6b3526, tree 89e769aaad237fadac117f197960764df5a87b5d):
+"feat: add media support and diagnostic telemetry — Media3 and
+WebRTC dependencies for A/V handling; Manifest mic + media playback
+service permissions; AutoBugReporter for crash/ANR monitoring;
+compileSdk downgraded to 36 with an AAR metadata waiver; Filament
+material compiler and input device tracking." 53 files added + 45
+changed. All other remotes unchanged since cycle 72 closed (base
+f251ca87, pc b3d5f60a, Apple 2dd4cf27, mac 2c2d19c7, linux ce455376).
+U-67 NOT landed in base — not claimed. The avatar/animation/UI pile
+in the landing is INVENTORY ONLY this cycle, not landed. The
+compileSdk 36 downgrade + AAR waiver is Android-toolchain-only —
+not copied. Base surface pinned field-for-field against the remote
+tree 89e769aa via gh.py blob reads (read-only):
+AndroidWebRtcVoiceEngine.kt (55dd9ece), VoiceEngine.kt (93b54db8),
+AutoBugReporter.kt (b25450bf), BugReportModels.kt (5223db02),
+OpenXrSessionManager.kt (c3db268a). Base-seed untouched. NO
+WORK-QUEUE claim. Disk 39 GB free at cycle start — BELOW the 55 GB
+floor; NO downloads this cycle, source-only work.
+
+## 1. What landed (three seams, one bounded chunk)
+
+- U-32 ADAPTER (`include/linkpoint_base.h`, cycle-73 section):
+  the adapter contract — factory once (internal tracer off),
+  ADM hardware flags, mic track (`ARDAMSa0` / `ARDAMS`, goog*
+  constraints, listen-only without RECORD_AUDIO,
+  `setMicrophoneMute(false)` on apply), ordered `SLData` data
+  channel before `createOffer`, offer constraints
+  (OfferToReceiveAudio true / OfferToReceiveVideo false),
+  RTCConfiguration (Unified Plan, MAXBUNDLE, RTCP REQUIRE,
+  GATHER_ONCE), ICE listener mapping, AudioManager
+  MODE_IN_COMMUNICATION + restore, idempotent close order.
+  DIVERGENCE RECORDED: the Android adapter passes the processing
+  settings into the ADM hardware AEC/NS flags — that is NOT the
+  viewer line, which disables built-in hardware processing
+  entirely (cycle 70 point 6); the Linux engine follows the
+  viewer line. The Java-SDK bundlePolicy BALANCED default is
+  Java-SDK-specific and does NOT transfer — only the obligation
+  does. New pure pins: `lp_voice_adapter_ice_gather_once`,
+  `lp_voice_adapter_listen_only_without_mic`,
+  `lp_voice_adapter_data_channel_ordered` (always 1) +
+  `LP_VOICE_SL_DATA_CHANNEL_LABEL` / `LP_VOICE_MIC_TRACK_ID` /
+  `LP_VOICE_MIC_STREAM_ID`. DELIBERATELY NOT DECLARED: no
+  PeerConnection / createOffer / setLocalDescription /
+  setRemoteDescription / data-channel / mic-track symbol; no
+  factory / ADM symbol; no libwebrtc symbol (no binary on disk).
+  Freeze delta (PROPOSED-ONLY): +3 counted names.
+- DIAGNOSTICS (`include/linkpoint_base.h`, cycle-73 section):
+  the AutoBugReporter / BugReportModels surface — severity (6)
+  + status (4) enums, `LpBugBreadcrumb`, `LpBugMaterialRecord`,
+  `LP_DIAGNOSTICS_MAX_BREADCRUMBS` 60 /
+  `LP_DIAGNOSTICS_MAX_STORED_REPORTS` 50, pure
+  `lp_diagnostics_severity_to_kind` (FATAL_CRASH / NATIVE_OR_ANR
+  -> CRASH; RENDERER_ERROR / NETWORK_ERROR / NON_FATAL_ERROR ->
+  ERROR; USER_FEEDBACK -> MANUAL), pure
+  `lp_diagnostics_endpoint_valid` (the trunk's isValidEndpoint
+  verbatim: `https://`, or `http://127.0.0.1` / `http://localhost`
+  only), and `lp_diagnostics_fingerprint` (seed
+  "SEVERITY|class-or-title|top-5 'at ' frames", SHA-256, first 12
+  bytes hex — the stub does NOT compute it, no SHA-256 in the
+  stub, so valid arguments fail honestly as LP_NOT_LINKED).
+  DIVERGENCE RECORDED (header + docs/DIAGNOSTICS-PARAMETERS.md
+  §10, full table): the trunk's BugReport is a DIFFERENT, richer
+  app-side schema than the staged base package's schema v1 — the
+  C side keeps base schema v1 and does NOT invent a second one;
+  the trunk's sanitizer is WIDER than the base ReportRedactor
+  (email, non-loopback IPv4, URL creds, bearer, mfa_hash,
+  circuit_code) — `lp_diagnostics_redact` keeps mirroring the
+  BASE redactor and the gap is base-side; the trunk dedupes by
+  fingerprint, the base reporter does not — recorded, not
+  implemented in C. Freeze delta (PROPOSED-ONLY): +3 counted
+  names.
+- XR STEP-2 (`include/linkpoint_base.h`, cycle-73 section): the
+  OpenXrSessionManager surface as a contract — runtime probe
+  (Android PackageManager intent + known packages; Linux
+  detection is the loader's, NOT declared), head tracking (no
+  Linux IMU — `has_rotation_sensor` always 0), recenter
+  (`conjugate(lastRaw)`, delta `normalize(invBase * raw)`),
+  yaw/pitch extraction, tracking lifecycle, status shape.
+  New pure functions: `lp_xr_quat_multiply`,
+  `lp_xr_quat_conjugate`, `lp_xr_head_yaw_pitch`,
+  `lp_xr_runtime_status_no_runtime`. DELIBERATELY NOT DECLARED:
+  no loader symbol (not staged); no native session / swapchain /
+  frame-loop symbol (bridge step 2); no sensor symbol; no
+  start/stop tracking symbol. Freeze delta (PROPOSED-ONLY): +4
+  counted names.
+- SECONDARY — the XR normalisation check (cycle 72's close):
+  T12 tests `lp_xr_rotate_vector` with a scaled yaw quaternion
+  `(0,0,2s,2s)`. VERDICT: NO FIX NEEDED — the stub already
+  normalises first (zero-norm -> identity), as T4 already pinned
+  for `(0,0,0,2)`; the scaled yaw rotates +X to `(0,1,0)`,
+  not `(-3,4,0)`. The `(-3,4,0)` value is the un-normalised
+  result, verified by hand from the trunk formula. GIMBAL-LOCK
+  DEFINITION (found by T13, fixed in the stub): at pitch exactly
+  ±90deg yaw is DEFINED as 0 — the atan2 denominator vanishes
+  and its 0-vs-180 answer flips on floating-point rounding
+  (first version returned 180° for pitch90: `1 - 2*s^2` rounds
+  to `-2.2e-16`, so `atan2(0, -eps)` is pi). The trunk has no
+  test for this edge; the C contract defines it.
+
+## 2. Prior surfaces untouched
+
+Login screen + start-location control + animesh + E-1 + U-59 +
+E-3 + voice-gate + U-60 + eviction + camera + camera-floater +
+light-fade + LOD-policy + LOD-UI + retry-teleport +
+teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 + U-68 +
+U-69 + U-74 + U-79 + E-4 + E-5 + E-7 + spot-projector +
+spot-shadows + material + HUD + diagnostics + i18n +
+language-section + layout-theme + scope + script-dialogs +
+streaming + filament + AO + photo-studio + omnifilter + U-51 +
+U-52 + U-54 + U-55 + U-56 + U-57 + amblit + amblit wiring +
+ObjectMedia + media-playback + voice-signaling + U-32 contracts
+untouched except for the cycle-73 additions recorded above; all
+56 prior harnesses re-run after the stub extension, still
+base_not_linked as expected, zero compile warnings.
+
+## 3. Harness results
+
+- New `tools/cycle73_harness.cpp` + stub extension + CMake
+  target: compiles clean (g++ -std=c++17 -Wall -Wextra, zero
+  warnings) + runs, all 29 stub checks pass (A1–A3 adapter pins
+  + constants, D1 severity->kind 6/6, D2 endpoint rule 7/7, D3
+  fingerprint validation 6/6 with valid args LP_NOT_LINKED, D4
+  store constants 60/50).
+- `tools/xr_seam_harness.cpp` extended (T12 + T13 + T14):
+  compiles clean (zero warnings) + runs, all 211 stub checks
+  pass (179 cycle-72 baseline + 32 new: T12 +6, T13 +19, T14
+  +7); the first T13 run caught the gimbal-lock flip (pitch90
+  yaw read 180°, expected 0) — the stub now defines yaw as 0
+  at pitch ±90° (header note) and the harness passes.
+- Full re-run TOTAL 4967 [ok] across 57 harnesses (4906
+  cycle-72 baseline + 29 new + 32 XR growth; run-log diff vs
+  cycle 72 shows cycle73_harness as the only added harness and
+  xr_seam as the only changed harness; every prior harness
+  matches its baseline count exactly — voice_signaling 132,
+  object_media 64, u57 180, director 236, diagnostics 110,
+  i18n 99, language_section 87, u32 83; zero [FAIL] markers;
+  stub compiled once, linked per harness; run log at goal
+  hidden_files/scratch-c73/run_all.log); local OpenSim answers
+  on 127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP at
+  cycle start, no restore needed); nothing downloaded, /tmp
+  harness binaries removed.
+
+## 4. Live legs (not attempted — wait on the .so + a runtime + a device)
+
+- No live leg: no `.so`, no Qt build, no libwebrtc binary, no
+  OpenXR loader, no runtime, no device. New live leg L6 (U-32
+  adapter): the offer SDP carries the ordered `SLData` channel
+  before `createOffer`, GATHER_ONCE gathering, the `ARDAMSa0`
+  mic track, and max-bundle-equivalent bundling — waits on the
+  Linux libwebrtc binary + the `.so` + a live session. The
+  diagnostics live legs L1–L5 (capture file, queue reload,
+  flush to the local collector stub, flush to the real Vercel
+  endpoint, real crash capture) still wait on the `.so` link;
+  L4 additionally waits on Joe's Vercel reconnect decision.
+  The XR live legs D-U33-L1–L5 still wait on the `.so` + the
+  native bridge (session + swapchain creation) + a runtime + a
+  device. Local OpenSim answers on `127.0.0.1:9000` (HTTP 404 =
+  grid listening; grid was UP at cycle start, no restore needed).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet — the header remains a
+  documented target contract).
+- Live U-32 adapter leg L6 waits on the Linux libwebrtc binary
+  (disk-gated, Joe's call if it needs a download) + the `.so` +
+  a live session.
+- Live diagnostics legs L1–L5 wait on the `.so` (+ Joe's Vercel
+  reconnect decision for L4); the fingerprint is a real-.so
+  computation (no SHA-256 in the stub).
+- Live XR legs D-U33-L1–L5 wait on the `.so` + the native bridge
+  + an XR runtime + a device (the Linux OpenXR loader is not
+  staged here — the 1.1.65 AAR is Android-only; a Linux
+  loader/SDK is a later, disk-gated decision).
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 39 GB free at cycle start, 53 GB at close — BELOW the
+  55 GB floor throughout (the ~14 GB moved during the cycle is
+  other concurrent work freeing space; this cycle's own
+  footprint is ~50 KB of sources, no downloads, /tmp harness
+  binaries removed).
+- Base-seed untouched (read-only reference only).

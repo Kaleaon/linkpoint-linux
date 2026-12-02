@@ -234,3 +234,45 @@ real crash (signal) captures, persists, and chains to
 the default handler. All five wait on the `.so` link;
 L4 additionally waits on Joe's Vercel reconnect
 decision.
+
+## 10. Cycle-73 AutoBugReporter addendum (mirror cycle 73)
+
+Mirror target: the Studio landing on Kaleaon/Linkpoint-Android
+remote main cb2c91d2 (committed 2026-12-02T18:14:01Z, tree
+89e769aa) — `AutoBugReporter.kt` (510 lines) +
+`BugReportModels.kt` (186 lines), the Android app-side
+automatic crash / ANR / renderer / user bug-reporting engine.
+The contract is in `include/linkpoint_base.h` (the cycle-73
+section) and pinned by `tools/cycle73_harness.cpp` (D1–D4, 21
+checks). The staged base package (BugReport.kt /
+DiagnosticsReporter.kt / ReportRedactor.kt / LogBuffer.kt,
+goal `hidden_files/bug-reporting-core/`, read-only) remains
+the authority for the C ABI; the trunk files are the app-side
+shell.
+
+### 10.1 Divergence table (trunk app-side vs staged base package)
+
+| Area | Staged base package (authority) | Trunk AutoBugReporter | Linux C side |
+|---|---|---|---|
+| Report schema | schema v1: `{schema, id, epochMs, platform, appVersion, kind CRASH/ERROR/MANUAL, title, detail, logTail, context}` | Richer app-side schema: severity (6), status (4), SHA-256 fingerprint, occurrenceCount, exceptionClass, stackTrace, threadName, filamentVersion, androidVersion/deviceModel/abi, regionName/connectionState/layoutPack/palette, materialStatuses, breadcrumbs, telemetryLines, userNotes, reviewed, lastUploadError | Keeps base schema v1 (`LpBugReportKind` + `lp_diagnostics_capture`). The trunk's extra fields are shell-side — the Linux Qt shell fills its own equivalents (region, layout pack, palette, material compile records) through the capture context/detail, never through a new C struct. NO second schema invented. |
+| Severity -> kind | `BugReportKind` CRASH / ERROR / MANUAL | `BugReportSeverity`: FATAL_CRASH, NATIVE_OR_ANR, RENDERER_ERROR, NETWORK_ERROR, NON_FATAL_ERROR, USER_FEEDBACK | Pinned pure: `lp_diagnostics_severity_to_kind` — FATAL_CRASH / NATIVE_OR_ANR -> CRASH; RENDERER_ERROR / NETWORK_ERROR / NON_FATAL_ERROR -> ERROR; USER_FEEDBACK -> MANUAL. |
+| Status | Pending queue only (`pendingCount`, flush drops on 2xx) | `BugReportStatus`: PENDING / SENT / FAILED / DISMISSED; SENT on 2xx (reviewed = true), FAILED with HTTP code / error text, PENDING -> DISMISSED on dismiss | Status machine is shell-side; the C queue carries status only as pending/sent bookkeeping (`flush_state`). |
+| Redactor | TWO patterns: secret assignments + `Authorization:` headers | WIDER: same secret params PLUS `pass`, `mfa_hash`/`mfa_token`, `bearer`, `cookie`, `circuit_code`; Bearer regex; EMAIL regex (`[REDACTED_EMAIL]`); URL-credentials regex; IPv4 regex (redacts every address EXCEPT 127.0.0.1 / 0.0.0.0) | `lp_diagnostics_redact` keeps mirroring the BASE redactor (narrow by design). The trunk's extra patterns are a recorded gap for the base redactor to close (base-side), NOT a second C implementation. The Linux shell must not rely on the C redactor to strip emails or non-loopback IPs until the base closes that gap. |
+| Dedupe | None — capture appends; only `restorePending` dedupes by id | By fingerprint: a repeat of a non-dismissed, non-USER_FEEDBACK report bumps `occurrenceCount`, refreshes breadcrumbs / materialStatuses / telemetryLines, resets status to PENDING (crash severities also clear `reviewed`, re-raising the pending-crash prompt) | Recorded, not implemented in C: dedupe is a base-side decision. The fingerprint function is the contract the base side must satisfy for it. |
+| Fingerprint | None | Seed `"SEVERITY\|exceptionClass-or-title\|top-5 'at ' stack frames"` (class when given, else title truncated to 80; top 5 trimmed `"at "` lines joined with `\|`, else title truncated to 120), SHA-256, first 12 bytes as 24 hex chars | `lp_diagnostics_fingerprint` declares the contract. The stub does NOT compute it (no SHA-256 in the stub) — valid arguments fail honestly as `LP_NOT_LINKED`. A NULL `exception_class` is legal (falls back to the title); out must be >= 25 bytes. |
+| Breadcrumbs | Log buffer only (`LpLog`, 300 lines) | Ring of 60, message sanitized + capped at 240 chars, oldest evicted first | `LpBugBreadcrumb` struct (timestampMs, category, message[241]); the shell feeds them through the log buffer (`lp_diagnostics_log_add`); the ring shape is the contract, not a new verb. |
+| Material records | None | `MobileMaterialCompiler.records` attached at capture (name, source, sizeBytes, compileMs, error?) | `LpBugMaterialRecord` struct; the Linux shell attaches its Filament material compile records the same way, through the capture detail. |
+| Store | Shell persists `pendingJson()` (one file each) | At most 50 reports, one `<id>.json` file each in `bug_reports/` (atomic tmp + rename), loaded at startup (garbage skipped silently), newest-first | `LP_DIAGNOSTICS_MAX_BREADCRUMBS` 60, `LP_DIAGNOSTICS_MAX_STORED_REPORTS` 50. The shell persists `bug-reports/` itself (already specified in §2). |
+| Upload | `flush()` POSTs each queued report, drops only on 2xx | POST JSON, 10 s connect/read timeouts, PENDING + FAILED oldest-first, only drops on 2xx | Same contract (`lp_diagnostics_flush`). Endpoint rule pinned pure: `lp_diagnostics_endpoint_valid` — `https://`, or `http://127.0.0.1` / `http://localhost` only (the trunk's `isValidEndpoint` verbatim). |
+| Crash monitoring | Synchronous `capture()` (safe on a dying thread) | JVM uncaught-exception handler installed BEFORE renderer/session init (fatal crashes persisted atomically, sanitized on-device, syncToDisk), coroutine exception handler (NON_FATAL_ERROR), `.filamat` compile-failure hook (RENDERER_ERROR), and — on API 30+ — `getHistoricalProcessExitReasons` at startup for native crashes / ANRs / low-memory kills from the previous run (interesting reasons only, newest-watermarked, trace capped at 6,000 chars, thread `"native/system"`) | Linux has NO ActivityManager equivalent: the Qt shell's signal handlers + `std::set_terminate` (§3) ARE the crash capture, and the queue reload at launch IS the previous-exit inspection — a crashed run's queue goes out first at flush. No handler-install symbol: installing handlers is Qt shell code, not a core verb. |
+| User notes / share | None | `updateUserNotes` sanitizes + caps at 2000 chars; `shareReport` exports sanitized Markdown (stack trace capped at 8,000 chars, breadcrumbs last 25, telemetry last 20) via the platform share sheet; `copyReportToClipboard` copies the same Markdown | Linux equivalents are Qt share/clipboard code in the shell, not core verbs. The Markdown shape (`BugReportFormatter.toMarkdown`) is the export contract the Linux shell follows when it renders a report for the user. |
+| Pending-crash prompt | None | An unreviewed FATAL_CRASH / NATIVE_OR_ANR from a previous run raises a prompt at startup | Shell UI, specified here, not a verb. The Qt shell shows the prompt from the reloaded queue (unreviewed crash-kind reports first). |
+
+### 10.2 What is NOT declared (unchanged)
+
+No second report schema (base schema v1 stands); no widened
+redactor (the base redactor's gap is base-side); no dedupe
+verb (base-side); no handler-install symbol; no file-write
+symbol (the shell persists `bug-reports/` itself); no share /
+clipboard symbol (Qt shell code); no bot token, no Telegram
+symbol anywhere (the endpoint is a bare URL).
