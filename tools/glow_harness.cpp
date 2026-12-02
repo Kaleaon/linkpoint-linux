@@ -1,12 +1,14 @@
 /*
  * glow_harness — non-Qt check of the linkpoint-base C ABI
- * glow/bloom contract (E-5, mirror cycle 45; design §6,
- * Android trunk core `Glow.kt`, session 256).
+ * glow/bloom contract (E-5, mirror cycles 45 + 51; design
+ * §6, Android trunk core `Glow.kt` + `LitMaterial` +
+ * `prim_lit.mat`, sessions 256 + 258).
  *
  * SPDX-License-Identifier: MIT
  *
  * The contract (include/linkpoint_base.h, "Glow / bloom"
- * section): the twelve `RenderGlow*` viewer defaults
+ * section + the "Emissive-alpha + PASS_GLOW" remainder
+ * subsection): the twelve `RenderGlow*` viewer defaults
  * (enabled true, iterations 2, lumWeights (1,0,0),
  * maxExtractAlpha 0.25, minLuminance 9999 INERT,
  * resolutionPow 9, hdr false, strength 0.325,
@@ -22,7 +24,15 @@
  * counted session verbs lp_glow_get_settings /
  * lp_glow_set_settings (+2 → 222 standalone / 232
  * standing order, PROPOSED-ONLY until the C-ABI claim
- * freezes them).
+ * freezes them); plus the cycle-51 remainder pure helpers
+ * lp_glow_is_glow_face / lp_glow_alpha_byte /
+ * lp_glow_can_render_as_mask / lp_glow_lit_variant /
+ * lp_glow_emissive_additive / lp_glow_lit_key_shares /
+ * lp_glow_legacy_emissive_alpha / lp_glow_pbr_glow_alpha
+ * (+0 counted — the freeze stays 234 standalone / 244
+ * standing order). The glTF MASK PASS_GLTF_GLOW draw
+ * question is OPEN / PROPOSED-ONLY — no symbol for it,
+ * and none is tested here.
  *
  * Pure helpers are computed for real by the stub (they are
  * the viewer formulas pinned by Glow.kt); the two session
@@ -54,6 +64,20 @@
  * BloomOptions); tone mapping is LINEAR while
  * post-processing is on, so the display-ready in-shader
  * colour is not tone-mapped twice.
+ *
+ * Remainder traps (cycle 51): do NOT force glowing opaque
+ * faces UNLIT (glow is an emissive term now, not an
+ * exclusion — the pre-remainder trunk rule); do NOT route
+ * a glowing mask through the masked lit variant
+ * ("glowing masks are hard to implement - don't mask",
+ * llface.cpp:1192–1194); do NOT put uGlow on the masked
+ * sibling (it declares none); do NOT let a glowing face
+ * share a lit instance with a non-glowing one (the key
+ * gains glow — the MAP_EMISSIVE batching analogue);
+ * do NOT round the alpha byte (the (S32) cast truncates
+ * toward zero — 0.5 encodes as 127, not 128); do NOT
+ * guess the glTF MASK PASS_GLTF_GLOW draw (open corner
+ * — no symbol, no test).
  *
  * NOTE on the check count: this harness counts checks live
  * (the `checks` counter, printed at the end) instead of a
@@ -95,7 +119,7 @@ int main() {
     const float warm_w[3] = {1.0f, 0.5f, 0.7f};
     int rc = 0;
 
-    std::printf("glow/bloom harness (cycle 45)\n");
+    std::printf("glow/bloom harness (cycles 45 + 51)\n");
 
     /* --- The twelve viewer defaults --- */
     rc = lp_glow_defaults(&s);
@@ -320,6 +344,213 @@ int main() {
     check("set settings rejects resolutionPow 31",
           (int)lp_glow_set_settings(&s) ==
               LP_INVALID_ARGUMENT);
+
+    /* --- Emissive-alpha + PASS_GLOW remainder (cycle 51) --- */
+
+    /* PASS_GLOW registration rule (llvovolume.cpp:6940-6950):
+     * !is_alpha && glow_on && glow > 0 — each leg gates it. */
+    check("glow face: opaque + on + 0.5 registers",
+          lp_glow_is_glow_face(0, 1, 0.5f) == 1);
+    check("glow face: opaque + on + 1.0 registers",
+          lp_glow_is_glow_face(0, 1, 1.0f) == 1);
+    check("glow face: alpha face never registers",
+          lp_glow_is_glow_face(1, 1, 0.5f) == 0);
+    check("glow face: glow off never registers",
+          lp_glow_is_glow_face(0, 0, 0.5f) == 0);
+    check("glow face: zero glow never registers",
+          lp_glow_is_glow_face(0, 1, 0.0f) == 0);
+    check("glow face: negative glow never registers",
+          lp_glow_is_glow_face(0, 1, -0.5f) == 0);
+    check("glow face: NaN glow never registers",
+          lp_glow_is_glow_face(0, 1, NAN) == 0);
+
+    /* TE glow as the TYPE_EMISSIVE vertex-attribute alpha
+     * (llface.cpp:2143): (U8)llclamp((S32)(glow * 255), 0,
+     * 255) — the (S32) cast truncates toward zero. */
+    check("glow alpha byte 0.0 is 0",
+          lp_glow_alpha_byte(0.0f) == 0);
+    check("glow alpha byte 0.5 is 127 (truncates, not 128)",
+          lp_glow_alpha_byte(0.5f) == 127);
+    check("glow alpha byte 1.0 is 255",
+          lp_glow_alpha_byte(1.0f) == 255);
+    check("glow alpha byte 0.999 is 254",
+          lp_glow_alpha_byte(0.999f) == 254);
+    check("glow alpha byte 1.5 clamps to 255",
+          lp_glow_alpha_byte(1.5f) == 255);
+    check("glow alpha byte -0.1 clamps to 0",
+          lp_glow_alpha_byte(-0.1f) == 0);
+    check("glow alpha byte 0.25 is 63",
+          lp_glow_alpha_byte(0.25f) == 63);
+    check("glow alpha byte 0.1 is 25",
+          lp_glow_alpha_byte(0.1f) == 25);
+    check("glow alpha byte NaN is 0",
+          lp_glow_alpha_byte(NAN) == 0);
+
+    /* canRenderAsMask glow leg (llface.cpp:1192-1194):
+     * only the glow leg is pinned — face alpha == 1.0 and
+     * texture-is-alpha-mask are caller-side. */
+    check("mask glow leg: zero glow can mask",
+          lp_glow_can_render_as_mask(0.0f) == 1);
+    check("mask glow leg: 0.001 glow cannot mask",
+          lp_glow_can_render_as_mask(0.001f) == 0);
+    check("mask glow leg: 0.5 glow cannot mask",
+          lp_glow_can_render_as_mask(0.5f) == 0);
+    check("mask glow leg: 1.0 glow cannot mask",
+          lp_glow_can_render_as_mask(1.0f) == 0);
+    check("mask glow leg: negative glow cannot mask",
+          lp_glow_can_render_as_mask(-0.5f) == 0);
+
+    /* Lit-variant routing (LitMaterial.litVariant): the
+     * both-passes shape — glowing OPAQUE stays lit. */
+    check("lit variant: glowing opaque (0.5) is OPAQUE",
+          lp_glow_lit_variant(0, 0.5f,
+                              LP_GLOW_ALPHA_OPAQUE, 0,
+                              1.0f) == LP_GLOW_LIT_OPAQUE);
+    check("lit variant: glowing opaque (1.0) is OPAQUE",
+          lp_glow_lit_variant(0, 1.0f,
+                              LP_GLOW_ALPHA_OPAQUE, 0,
+                              1.0f) == LP_GLOW_LIT_OPAQUE);
+    check("lit variant: plain opaque is OPAQUE",
+          lp_glow_lit_variant(0, 0.0f,
+                              LP_GLOW_ALPHA_OPAQUE, 0,
+                              1.0f) == LP_GLOW_LIT_OPAQUE);
+    check("lit variant: glowing opaque with blend is UNLIT",
+          lp_glow_lit_variant(0, 0.5f,
+                              LP_GLOW_ALPHA_OPAQUE, 1,
+                              1.0f) == LP_GLOW_LIT_UNLIT);
+    check("lit variant: glowing opaque, alpha 0.5, is UNLIT",
+          lp_glow_lit_variant(0, 0.5f,
+                              LP_GLOW_ALPHA_OPAQUE, 0,
+                              0.5f) == LP_GLOW_LIT_UNLIT);
+    check("lit variant: opaque at alpha 0.99 is OPAQUE "
+          "(boundary)",
+          lp_glow_lit_variant(0, 0.0f,
+                              LP_GLOW_ALPHA_OPAQUE, 0,
+                              0.99f) == LP_GLOW_LIT_OPAQUE);
+    check("lit variant: opaque at alpha 0.98 is UNLIT",
+          lp_glow_lit_variant(0, 0.0f,
+                              LP_GLOW_ALPHA_OPAQUE, 0,
+                              0.98f) == LP_GLOW_LIT_UNLIT);
+    check("lit variant: fullbright wins over glow",
+          lp_glow_lit_variant(1, 0.5f,
+                              LP_GLOW_ALPHA_OPAQUE, 0,
+                              1.0f) == LP_GLOW_LIT_UNLIT);
+    check("lit variant: glowing mask is UNLIT",
+          lp_glow_lit_variant(0, 0.5f, LP_GLOW_ALPHA_MASK,
+                              0, 1.0f) == LP_GLOW_LIT_UNLIT);
+    check("lit variant: glowing mask with blend is UNLIT",
+          lp_glow_lit_variant(0, 0.5f, LP_GLOW_ALPHA_MASK,
+                              1, 1.0f) == LP_GLOW_LIT_UNLIT);
+    check("lit variant: plain mask is MASKED",
+          lp_glow_lit_variant(0, 0.0f, LP_GLOW_ALPHA_MASK,
+                              0, 1.0f) == LP_GLOW_LIT_MASKED);
+    check("lit variant: plain mask with blend is MASKED",
+          lp_glow_lit_variant(0, 0.0f, LP_GLOW_ALPHA_MASK,
+                              1, 1.0f) == LP_GLOW_LIT_MASKED);
+    check("lit variant: glowing blend is UNLIT",
+          lp_glow_lit_variant(0, 0.5f, LP_GLOW_ALPHA_BLEND,
+                              0, 1.0f) == LP_GLOW_LIT_UNLIT);
+    check("lit variant: plain blend is UNLIT",
+          lp_glow_lit_variant(0, 0.0f, LP_GLOW_ALPHA_BLEND,
+                              0, 1.0f) == LP_GLOW_LIT_UNLIT);
+    check("lit variant: out-of-range alpha mode is UNLIT",
+          lp_glow_lit_variant(0, 0.0f,
+                              (LpGlowAlphaMode)3, 0,
+                              1.0f) == LP_GLOW_LIT_UNLIT);
+
+    /* Emissive additive (prim_lit.mat): emissive +=
+     * c.rgb * uGlow. */
+    {
+        float add[3] = {0.0f, 0.0f, 0.0f};
+        rc = lp_glow_emissive_additive(white, 0.5f, add);
+        check("emissive additive white * 0.5 is (0.5,0.5,0.5)",
+              rc == 0 && feq(add[0], 0.5f, 0.0001f) &&
+                  feq(add[1], 0.5f, 0.0001f) &&
+                  feq(add[2], 0.5f, 0.0001f));
+        rc = lp_glow_emissive_additive(red, 0.0f, add);
+        check("emissive additive red * 0 is (0,0,0)",
+              rc == 0 && feq(add[0], 0.0f, 0.0001f) &&
+                  feq(add[1], 0.0f, 0.0001f) &&
+                  feq(add[2], 0.0f, 0.0001f));
+        {
+            const float rgb[3] = {0.2f, 0.4f, 0.6f};
+            rc = lp_glow_emissive_additive(rgb, 1.0f, add);
+            check("emissive additive (0.2,0.4,0.6) * 1.0 "
+                  "is unchanged",
+                  rc == 0 && feq(add[0], 0.2f, 0.0001f) &&
+                      feq(add[1], 0.4f, 0.0001f) &&
+                      feq(add[2], 0.6f, 0.0001f));
+        }
+        check("emissive additive rejects NULL face rgb",
+              lp_glow_emissive_additive(nullptr, 0.5f,
+                                        add) == -1);
+        check("emissive additive rejects NULL out",
+              lp_glow_emissive_additive(white, 0.5f,
+                                        nullptr) == -1);
+    }
+
+    /* Lit-instance key gains glow (MAP_EMISSIVE batching
+     * analogue): two faces share only on the same glow
+     * value — the comparison is bitwise, so 0.0 and -0.0
+     * do NOT share. */
+    check("lit key: same glow 0.5 shares",
+          lp_glow_lit_key_shares(0.5f, 0.5f) == 1);
+    check("lit key: glow 0.5 vs 0.0 does not share",
+          lp_glow_lit_key_shares(0.5f, 0.0f) == 0);
+    check("lit key: glow 0.0 vs 0.0 shares",
+          lp_glow_lit_key_shares(0.0f, 0.0f) == 1);
+    check("lit key: glow 1.0 vs 1.0 shares",
+          lp_glow_lit_key_shares(1.0f, 1.0f) == 1);
+    {
+        float neg_zero = -0.0f;
+        check("lit key: 0.0 vs -0.0 does not share "
+              "(bitwise)",
+              lp_glow_lit_key_shares(0.0f, neg_zero) == 0);
+    }
+
+    /* TYPE_EMISSIVE-alpha -> image-alpha, legacy
+     * (lldrawpoolsimple.cpp:45-71): a = diffuse alpha x
+     * vertex alpha. */
+    check("legacy emissive alpha 0.8 x 0.5 is 0.4",
+          feq(lp_glow_legacy_emissive_alpha(0.8f, 0.5f),
+              0.4f, 0.0001f));
+    check("legacy emissive alpha 1.0 x 0.7 is 0.7",
+          feq(lp_glow_legacy_emissive_alpha(1.0f, 0.7f),
+              0.7f, 0.0001f));
+    check("legacy emissive alpha 0.0 x 0.5 is 0.0",
+          feq(lp_glow_legacy_emissive_alpha(0.0f, 0.5f),
+              0.0f, 0.0001f));
+    check("legacy emissive alpha rejects NaN",
+          feq(lp_glow_legacy_emissive_alpha(NAN, 0.5f),
+              -1.0f, 0.0001f));
+
+    /* TYPE_EMISSIVE-alpha -> image-alpha, PBR
+     * (pbrglowF.glsl:57-61, :65-66): frag alpha =
+     * max-channel of emissiveColor x srgb(emissiveMap)
+     * x vertex alpha. */
+    {
+        const float ec[3] = {0.2f, 0.8f, 0.1f};
+        const float em[3] = {1.0f, 1.0f, 1.0f};
+        const float half_map[3] = {0.5f, 0.5f, 0.5f};
+        check("PBR glow alpha (1,0,0) x (1,1,1) x 0.5 "
+              "is 0.5",
+              feq(lp_glow_pbr_glow_alpha(red, em, 0.5f),
+                  0.5f, 0.0001f));
+        check("PBR glow alpha max channel 0.8 x 1.0 is 0.8",
+              feq(lp_glow_pbr_glow_alpha(ec, em, 1.0f),
+                  0.8f, 0.0001f));
+        check("PBR glow alpha (1,1,1) x (0.5,0.5,0.5) x "
+              "0.5 is 0.25",
+              feq(lp_glow_pbr_glow_alpha(white, half_map,
+                                         0.5f),
+                  0.25f, 0.0001f));
+        check("PBR glow alpha rejects NULL emissive color",
+              feq(lp_glow_pbr_glow_alpha(nullptr, em, 0.5f),
+                  -1.0f, 0.0001f));
+        check("PBR glow alpha rejects NaN vertex alpha",
+              feq(lp_glow_pbr_glow_alpha(red, em, NAN),
+                  -1.0f, 0.0001f));
+    }
 
     /* --- Filament levels range --- */
     check("Filament levels range is 3..12",

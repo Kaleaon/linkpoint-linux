@@ -5636,3 +5636,153 @@ this cycle.
   floor. Nothing was downloaded this cycle; source-only
   work, /tmp harness binaries removed.
 - Base-seed untouched (U-67 in flight there; Session 2
+
+# Verification record — Linkpoint Linux, mirror cycle 51 (Dec 1, 2026)
+
+## 1. What landed
+
+E-5 emissive-alpha + PASS_GLOW remainder (design §6),
+CLOSED in the Android trunk (session 258, COMPLETE
+~22:25 CST Dec 1, 2026; remote main `8a01681ab`, tree
+`f87607bb`, verified via the GitHub API; local reference
+`b86dac8` is the same commit content — same author/date/
+message, same 7 files, same 248/23 stats). It EXTENDS
+the cycle-45 glow/bloom base piece (remote `526d297f`) —
+it does not redo it. Design §6 E-5 already pins the
+remainder (session 258 spec-capture,
+browser-task:a4cc2a35; pinned official viewer cf58687).
+Mirrored to Linux parameters this cycle:
+
+- `include/linkpoint_base.h` — new "Emissive-alpha +
+  PASS_GLOW (E-5 remainder)" subsection after
+  `lp_glow_set_settings`: `LpGlowAlphaMode` (OPAQUE /
+  MASK / BLEND) + `LpGlowLitVariant` (UNLIT / OPAQUE /
+  MASKED) enums and eight pure helpers —
+  `lp_glow_is_glow_face` (`!is_alpha && glow_on && glow
+  > 0`, `llvovolume.cpp:6940–6950`),
+  `lp_glow_alpha_byte` (`(U8)llclamp((S32)(glow * 255),
+  0, 255)` — truncates, 0.5 → 127, `llface.cpp:2133–
+  2171`), `lp_glow_can_render_as_mask` (glow leg only,
+  `glow == 0`, `llface.cpp:1192–1194`),
+  `lp_glow_lit_variant` (the `LitMaterial` rule:
+  fullbright → UNLIT; MASK → UNLIT when glowing, MASKED
+  otherwise; BLEND → UNLIT always; OPAQUE → OPAQUE when
+  not `blend` and colour alpha >= 0.99),
+  `lp_glow_emissive_additive` (`emissive += c.rgb *
+  uGlow`, `prim_lit.mat`), `lp_glow_lit_key_shares`
+  (the lit-instance key gains glow — BITWISE, the
+  MAP_EMISSIVE batching analogue, `llvovolume.cpp:6127–
+  6137`), `lp_glow_legacy_emissive_alpha` (`a = diffuse
+  texture alpha × vertex alpha`,
+  `lldrawpoolsimple.cpp:45–71`) and
+  `lp_glow_pbr_glow_alpha` (`frag alpha = max-channel of
+  emissiveColor × srgb(emissiveMap) × vertex alpha`,
+  `pbrglowF.glsl:57–61, :65–66`). +0 counted names —
+  the freeze stays 234 standalone / 244 standing order.
+  The glTF MASK PASS_GLTF_GLOW draw question is marked
+  OPEN / PROPOSED-ONLY in the header (no symbol, ever,
+  until the viewer proves a draw consumer). The cycle-45
+  section KDoc was updated: the "NO emissive-alpha /
+  PASS_GLOW" bullet now points at the remainder
+  subsection, the threshold mapping now names
+  `prim_lit.mat`, and the "formula unpinned" note now
+  records the pinned formula.
+- `tools/linkpoint_base_stub.cpp` — the eight pure
+  helpers computed for real (registration conjunction,
+  truncation-toward-zero byte, glow-leg equality, the
+  lit-variant switch, per-channel additive, bitwise key
+  comparison via memcpy, legacy product, PBR max-channel
+  product). No session verb: the lit routing + the
+  instance key are shell-side.
+- `tools/glow_harness.cpp` — 55 new remainder checks
+  (registration 7, alpha byte 9, mask leg 5, lit
+  variant 15, emissive additive 5, lit key 5, legacy
+  alpha 4, PBR alpha 5); harness total 63 → 118.
+  Header comment updated (cycles 45 + 51, +0 counted).
+- `docs/E5-GLOW-BLOOM-PARAMETERS.md` — new §11
+  (remainder: both-passes shape, trunk analogue, the
+  pinned formula for both paths, the open glTF MASK
+  corner, Qt 6 consumption, remainder vectors +
+  live legs L1–L3); §1 line pins corrected (:6940–6950
+  / :2133–2171); §3 threshold row + §5 trap + §8/§10
+  updated from "still open" to landed.
+
+## 2. What did NOT change
+
+- All 40 prior contracts untouched (login screen +
+  start-location control + animesh + E-1 + U-59 + E-3 +
+  voice-gate + U-60 + eviction + camera + camera-floater
+  + light-fade + mesh-LOD + U-61/U-62/U-63/U-64/U-65/
+  U-66/U-67/U-68/U-69/U-74/U-79 + E-4/E-5 base + E-7
+  + U-51 + the rest). `src/SessionController.cpp`
+  untouched. Base-seed untouched (U-67 + U-52 AO
+  overhaul in flight there; Session 2 flag blocks
+  base-seed ops). No WORK-QUEUE claim — no base work
+  this cycle; the shared core already has the correct
+  behaviour and the design already pins it.
+- `CMakeLists.txt` untouched — the glow harness target
+  already exists; no new target was needed.
+
+## 3. Verification (this sandbox)
+
+- Glow harness compiles clean (g++ -std=c++17 -Wall
+  -Wextra, zero warnings) + runs, all 118 checks pass
+  (63 base + 55 remainder, 0 failures). The trunk
+  vectors are reproduced exactly: registration
+  (each leg gates independently), alpha byte 0.5 → 127
+  (not 128), mask leg 0.001 → cannot mask, lit
+  variant glowing opaque → OPAQUE / glowing mask →
+  UNLIT / alpha 0.99 boundary, key 0.0 vs -0.0 does
+  NOT share (bitwise).
+- ALL 41 harnesses re-run after the stub change —
+  compiled clean (g++ -std=c++17 -Wall -Wextra, zero
+  warnings on every harness + the stub), ran rc 0,
+  zero [FAIL] markers, TOTAL 3260 [ok] = 3205 baseline
+  + 55 new (counts match cycle 50 exactly for every
+  prior harness; layout_theme 493 [ok] lines, 6757 in
+  its own summary line — known count-basis
+  discrepancy, 0 failures either way, not chased;
+  macro's 7 / teleport's 4 / teleport_ui's 9 "FAILED"
+  strings are the expected enum/phase names on [ok]
+  lines); login + animesh ran rc 0 base_not_linked
+  (different output format). The F46.2 check rides
+  along: every harness linked against the single stub
+  object, so every declared symbol is defined and
+  every called symbol is declared.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 =
+  grid listening; grid was UP at cycle start, no
+  restore needed); nothing downloaded, /tmp harness
+  binaries removed.
+
+## 4. Live legs (not claimed)
+
+- Live E-5 remainder legs L1–L3 (glowing opaque face
+  stays lit on screen + bloom halo; glowing mask face
+  renders via the alpha path with its glow; no glow
+  leak across lit instances) wait on the `.so` + the
+  Filament 3D view + a live session. The glTF MASK
+  PASS_GLTF_GLOW draw question stays open until the
+  viewer proves a draw consumer.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet; this section
+  adds +0 counted names — the freeze stays 234
+  standalone / 244 standing order, PROPOSED-ONLY
+  until the C-ABI claim freezes them).
+- Live E-5 remainder legs L1–L3 wait on the `.so` +
+  the Filament 3D view.
+- The `uGlow` parameter, the `emissive += c.rgb *
+  uGlow` line, the lit-instance cache key, and the
+  `View.setBloomOptions` call site live in the
+  Filament 3D view / the shell's material layer, which
+  does not exist yet on Linux — specified in
+  docs/E5-GLOW-BLOOM-PARAMETERS.md §11.5, not built.
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- Base-seed untouched (U-67 in flight there; Session 2
+  flag blocks base-seed ops).

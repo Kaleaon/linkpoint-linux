@@ -12488,11 +12488,15 @@ LpStatus lp_minimap_waypoint_teleport(void);
  * `pbropaqueF.glsl:103–104/:119–120` emissive is material
  * `emissiveColor * emissiveMap` only (alpha 0) — TE glow's
  * rendering path is the separate glow pass, not the PBR
- * emissive output. (Which shader consumes the
- * TYPE_EMISSIVE vertex alpha into the final image alpha —
- * candidates `gDeferredEmissiveProgram` / `gPBRGlowProgram`
- * — and the exact formula were NOT line-verified at
- * cf58687; recorded, not guessed.)
+ * emissive output. The TYPE_EMISSIVE-alpha → image-alpha
+ * formula IS now pinned — session 258 spec-capture, see
+ * the remainder subsection below (legacy
+ * `gDeferredEmissiveProgram`: `a = diffuse texture alpha
+ * × vertex alpha`, additive alpha-only blend; PBR
+ * `gPBRGlowProgram`: `frag alpha = max-channel of
+ * emissiveColor × srgb(emissiveMap) × vertex alpha`;
+ * alpha faces second-drawn by the alpha pool; tonemap
+ * passes alpha through).
  *
  * Trunk mapping (Filament route DECIDED — the open design
  * question is closed): Filament 1.81's built-in bloom
@@ -12520,10 +12524,12 @@ LpStatus lp_minimap_waypoint_teleport(void);
  *     1.0 on the source image" (`Options.h:251–253`). That
  *     is what makes the mapping work: the trunk's unlit
  *     materials already add `uGlow` to the fragment colour
- *     (`prim.mat:54`, `prim_blend.mat:113`), so a glowing
- *     face exceeds 1.0 and the threshold picks it up — the
- *     analogue of the viewer's alpha-driven extract, which
- *     has no Filament counterpart. Tone mapping is LINEAR
+ *     (`prim.mat:54`, `prim_blend.mat:113`), and since the
+ *     cycle-51 remainder the lit opaque material does too
+ *     (`prim_lit.mat`, `emissive += c.rgb * uGlow`), so a
+ *     glowing face exceeds 1.0 and the threshold picks it
+ *     up — the analogue of the viewer's alpha-driven
+ *     extract, which has no Filament counterpart. Tone mapping is LINEAR
  *     while post-processing is on, so the display-ready
  *     in-shader colour is not tone-mapped twice.
  *   - `RenderGlowWidth` 1.3 has NO Filament analogue —
@@ -12585,12 +12591,20 @@ LpStatus lp_minimap_waypoint_teleport(void);
  *     take it as an explicit parameter so a caller can see
  *     it does nothing at 9999. Do NOT "fix" it.
  *   - NO emissive-alpha / PASS_GLOW registration symbol.
- *     Still open after the trunk chunk: the emissive-alpha
- *     vertex attribute + PASS_GLOW registration (the trunk
- *     still forces glow faces UNLIT with the additive
- *     `uGlow` term — the separate glow-pass shape is not
- *     ported); the exact TYPE_EMISSIVE-alpha →
- *     image-alpha formula is unpinned at cf58687.
+ *     LANDED in the remainder subsection below (mirror
+ *     cycle 51, trunk session 258): the pure core
+ *     resolver `isGlowFace` / `glowAlphaByte` / the
+ *     `canRenderAsMask` glow leg, the lit-variant routing
+ *     (glowing OPAQUE stays lit with the `uGlow`
+ *     emissive additive; glowing MASK goes UNLIT to the
+ *     alpha path; BLEND unchanged), the lit-instance key
+ *     gains glow, and the TYPE_EMISSIVE-alpha →
+ *     image-alpha formula is pinned for both paths.
+ *     The one corner the trunk does not guess — whether
+ *     a registered glTF MASK PASS_GLTF_GLOW is ever
+ *     drawn — stays OPEN / PROPOSED-ONLY here too: no
+ *     symbol for it, ever, until the viewer proves a
+ *     draw consumer.
  *   - NO tone-mapping symbol beyond the recorded rule.
  *     LINEAR-while-post-processing is a view constant in
  *     the parameters doc, not a per-call knob.
@@ -12827,6 +12841,318 @@ LpStatus lp_glow_get_settings(LpGlowSettings* out);
  * resolution_pow outside [0, 30].
  */
 LpStatus lp_glow_set_settings(const LpGlowSettings* settings);
+
+/* ---- Emissive-alpha + PASS_GLOW (E-5 remainder, design §6) -------- */
+/*
+ * Emissive-alpha + PASS_GLOW — design §6 E-5 remainder,
+ * CLOSED in the Android trunk (session 258, COMPLETE
+ * ~22:25 CST Dec 1, 2026; remote main 8a01681ab, tree
+ * f87607bb, verified via the GitHub API; local reference
+ * b86dac8 is the same commit content) and mirrored here
+ * as the Linux C ABI contract. It EXTENDS the cycle-45
+ * glow/bloom base piece above — it does not redo it.
+ * Design §6 E-5 already pins the remainder (session 258
+ * spec-capture, browser-task:a4cc2a35; pinned official
+ * viewer cf58687 = cf5868712b8a6cad93f7bdca550206a318f6c7fa).
+ *
+ * THE VIEWER SHAPE (llvovolume.cpp:6940–6950, in
+ * `LLVolumeGeometryManager::genDrawInfo`): a glowing
+ * opaque face renders in BOTH passes — the normal pool
+ * is registered first in the same loop iteration, then
+ * the glow pass — so lit shading is preserved and the
+ * glow only adds. `PASS_GLTF_GLOW` at :6944 when
+ * `gltf_mat`, `PASS_GLOW` at :6948 otherwise.
+ * `is_alpha` is the viewer's `is_alpha` — the face's
+ * pool type is `POOL_ALPHA` (:6626), extended for
+ * Blinn-Phong transparency (:6650–6652) and set for
+ * glTF `ALPHA_MODE_BLEND` (:6663–6664). A glTF MASK face
+ * is NOT `is_alpha`, so it registers too — but whether
+ * that registration is ever drawn is UNVERIFIED (the PBR
+ * pool draws glow only for the non-alpha-masked
+ * implementation, `lldrawpoolpbropaque.cpp:83`; no other
+ * consumer was found), so the trunk does not route a
+ * glowing mask through the lit path on this rule alone
+ * — and neither does this contract. See OPEN CORNER
+ * below: it stays PROPOSED-ONLY / open, never a settled
+ * symbol.
+ *
+ * THE TRUNK SHAPE (the forward analogue, Filament):
+ * glowing OPAQUE faces stay LIT — `LitMaterial` no
+ * longer forces glow faces UNLIT — with the TE glow as
+ * an emissive additive in `prim_lit.mat` (`emissive +=
+ * c.rgb * uGlow`, the unlit `prim.mat:54` shape moved
+ * into `material.emissive`), so the fragment exceeds
+ * 1.0 and the Filament bloom threshold fires. Glowing
+ * MASK faces take UNLIT — the viewer routes them to the
+ * alpha list (`canRenderAsMask` fails on glow, see
+ * below) and the trunk's `prim_blend` already carries
+ * `uGlow`, so their glow survives via the alpha path,
+ * the trunk analogue of the alpha pool's second draw.
+ * BLEND is unchanged (UNLIT, `uGlow` already there).
+ * Fullbright still wins over glow (UNLIT). The
+ * `faceLit` instance key gains `app.glow` — the
+ * MAP_EMISSIVE batching analogue
+ * (`llvovolume.cpp:6127–6137` carries the emissive
+ * attribute on every vertex buffer when any face glows,
+ * so glowing and non-glowing faces stay in one batch):
+ * a glowing face must never share a lit instance with a
+ * non-glowing one, or the glow would leak. The masked
+ * sibling (`prim_lit_mask.mat`) declares NO `uGlow` —
+ * glowing masks never reach it, so a setParameter call
+ * for it would have nowhere to land.
+ *
+ * THE TYPE_EMISSIVE-ALPHA → IMAGE-ALPHA FORMULA
+ * (pinned, session 258 spec-capture):
+ *   - Legacy `gDeferredEmissiveProgram` writes `a =
+ *     diffuse texture alpha × vertex alpha` with an
+ *     additive, alpha-only blend
+ *     (`lldrawpoolsimple.cpp:45–71`).
+ *   - PBR `gPBRGlowProgram` writes `frag alpha =
+ *     max-channel of emissiveColor × srgb(emissiveMap) ×
+ *     vertex alpha` (`pbrglowF.glsl:57–61, :65–66`),
+ *     drawn only for the non-alpha-masked PBR pool
+ *     (`lldrawpoolpbropaque.cpp:76–92`).
+ *   - Alpha faces are second-drawn into the alpha
+ *     channel by the alpha pool
+ *     (`lldrawpoolalpha.cpp:832–846`).
+ *   - Tonemap passes alpha through and the extract
+ *     reads it (`glowExtractF.glsl:60–61`).
+ * The two formula helpers below pin the legacy and PBR
+ * shapes as pure functions. The `srgb()` in the PBR
+ * formula is the sRGB decode of the emissive map sample
+ * — the caller supplies the already-decoded sample; this
+ * contract does not re-implement the EOTF (the E-4
+ * section pins the exact sRGB EOTF where it is needed).
+ *
+ * COUNTED NAMES (this subsection): +0 — the freeze stays
+ * 234 standalone / 244 standing order. All eight new
+ * symbols are pure helpers (the viewer formulas / the
+ * trunk routing rule, pinned by Glow.kt + LitMaterial +
+ * prim_lit.mat), computed for real by the stub — not
+ * counted names, exactly as the cycle-45 pure helpers
+ * are not counted. No new session verb: the glow
+ * settings verbs above already exist, and the lit
+ * routing + the instance key are shell-side (the
+ * Filament material + the shell's instance cache), not
+ * base state.
+ *
+ * DELIBERATELY NOT DECLARED (recorded, not faked):
+ *   - OPEN CORNER — NO glTF MASK PASS_GLTF_GLOW draw
+ *     symbol. A glTF MASK face registers into
+ *     PASS_GLTF_GLOW (`llvovolume.cpp:6944`) because it
+ *     is not `is_alpha`, but no draw consumer for that
+ *     registration was found at cf58687
+ *     (`lldrawpoolpbropaque.cpp:83` draws glow only for
+ *     the non-alpha-masked implementation). Whether a
+ *     registered glTF MASK PASS_GLTF_GLOW is ever drawn
+ *     is UNVERIFIED — the trunk does not guess it, and
+ *     this contract does not either. There is no
+ *     `lp_glow_gltf_mask_draws` or any equivalent: the
+ *     question is PROPOSED-ONLY / open until the viewer
+ *     proves a draw consumer. The Linux shell routes a
+ *     glowing glTF MASK face UNLIT (the
+ *     `lp_glow_lit_variant` MASK leg), never through
+ *     the masked lit variant, on the `canRenderAsMask`
+ *     glow leg alone.
+ *   - NO `uGlow` parameter symbol for the masked lit
+ *     variant. `prim_lit_mask.mat` declares no `uGlow`
+ *     and glowing masks never reach it — the shell must
+ *     never call setParameter("uGlow") on a masked lit
+ *     instance.
+ *   - NO glow-pass / second-draw symbol. The viewer's
+ *     glow pass and the alpha pool's second draw are
+ *     the Filament bloom threshold + the alpha path in
+ *     the trunk; there is no shell-side pass to call.
+ *   - NO `is_alpha` / pool-type symbol. `is_alpha`
+ *     (POOL_ALPHA + the Blinn-Phong and glTF-BLEND
+ *     extensions) is the caller's face classification —
+ *     the shell passes it in, it does not ask the base
+ *     for it.
+ *   - NO full `canRenderAsMask` symbol. Only the glow
+ *     leg is pinned here (`glow == 0`); the other two
+ *     conjuncts — face alpha `== 1.0` and the texture
+ *     being an alpha mask — are caller-side, exactly as
+ *     in the trunk.
+ *   - NO Filament/renderer symbol. The `uGlow`
+ *     parameter, the `emissive += c.rgb * uGlow` line,
+ *     the lit-instance cache key, and the
+ *     `View.setBloomOptions` call site all live in the
+ *     Filament 3D view / the shell's material layer,
+ *     which does not exist yet on Linux. This chunk is
+ *     the contract + parameters + harness, labelled so.
+ *
+ * Traps NOT to copy (pinned here, in the parameters
+ * doc, and in the harness): do NOT force glowing
+ * opaque faces UNLIT (the pre-remainder trunk rule —
+ * glow is an emissive term now, not an exclusion);
+ * do NOT route a glowing mask through the masked lit
+ * variant ("glowing masks are hard to implement -
+ * don't mask", `llface.cpp:1192–1194`); do NOT put
+ * `uGlow` on the masked sibling; do NOT let a glowing
+ * face share a lit instance with a non-glowing one
+ * (the key gains glow — the MAP_EMISSIVE batching
+ * analogue); do NOT round the alpha byte (the (S32)
+ * cast truncates toward zero — 0.5 encodes as 127,
+ * not 128); do NOT treat TE glow as a PBR emissive
+ * term (`pbropaqueF.glsl` emissive is material-only,
+ * alpha 0 — the glow path is the separate glow pass);
+ * do NOT guess the glTF MASK glow draw (open corner
+ * above); do NOT read `is_alpha` as "has an alpha
+ * texture" (it is the pool type + the two extensions).
+ *
+ * Pure helpers in this subsection are computed FOR REAL
+ * by the stub — they are the viewer formulas / the trunk
+ * routing rule pinned by Glow.kt + LitMaterial +
+ * prim_lit.mat, not base state.
+ */
+
+/* LpGlowAlphaMode — the face alpha mode the lit-variant
+ * rule takes, mirroring the trunk's `AlphaMode`
+ * (OPAQUE / MASK / BLEND). This is the shell's face
+ * classification, passed in by the caller. */
+typedef enum LpGlowAlphaMode {
+    LP_GLOW_ALPHA_OPAQUE = 0,
+    LP_GLOW_ALPHA_MASK = 1,
+    LP_GLOW_ALPHA_BLEND = 2
+} LpGlowAlphaMode;
+
+/* LpGlowLitVariant — which material serves a face,
+ * mirroring the trunk's `LitMaterial.LitVariant`
+ * (UNLIT / OPAQUE / MASKED): the unlit hand-rolled
+ * model, the opaque lit material, or the masked lit
+ * variant. */
+typedef enum LpGlowLitVariant {
+    LP_GLOW_LIT_UNLIT = 0,
+    LP_GLOW_LIT_OPAQUE = 1,
+    LP_GLOW_LIT_MASKED = 2
+} LpGlowLitVariant;
+
+/*
+ * lp_glow_is_glow_face — the PASS_GLOW / PASS_GLTF_GLOW
+ * registration rule (core `Glow.kt` `isGlowFace`,
+ * pinned `llvovolume.cpp:6940–6950` in `genDrawInfo`):
+ * `!is_alpha && glow_on && glow > 0`. `is_alpha` is
+ * the viewer's `is_alpha` (POOL_ALPHA + the
+ * Blinn-Phong / glTF-BLEND extensions); `glow_on` is
+ * the `sRenderGlow` gate. Pure helper: computed for
+ * real by the stub. Returns 1 when the face registers
+ * into the glow pass, 0 otherwise. A glTF MASK face
+ * registers (it is not `is_alpha`) — registration is
+ * not a draw; see the OPEN CORNER note above.
+ */
+int lp_glow_is_glow_face(int32_t is_alpha, int32_t glow_on,
+                         float glow);
+
+/*
+ * lp_glow_alpha_byte — the TE glow as the
+ * `TYPE_EMISSIVE` vertex-attribute alpha (core
+ * `Glow.kt` `glowAlphaByte`, pinned
+ * `llface.cpp:2133–2171`, `rebuild_emissive`):
+ * `glow = (U8)llclamp((S32)(tep->getGlow() * 255), 0,
+ * 255)`. The (S32) cast truncates toward zero, so 0.5
+ * encodes as 127, not 128. The attribute's RGB is
+ * (0, 0, 0); only the alpha carries glow. Pure helper:
+ * computed for real by the stub. Returns the byte in
+ * [0, 255]; out-of-range glows clamp (above 1.0 → 255,
+ * below 0 → 0); NaN → 0.
+ */
+int lp_glow_alpha_byte(float glow);
+
+/*
+ * lp_glow_can_render_as_mask — the glow leg of
+ * `LLFace::canRenderAsMask` (core `Glow.kt`
+ * `canRenderAsMask`, pinned `llface.cpp:1162`, glow
+ * test `:1192–1194`): "glowing masks are hard to
+ * implement - don't mask". Only the glow leg is pinned
+ * here — face alpha `== 1.0` and texture-is-alpha-mask
+ * are caller-side. Pure helper: computed for real by
+ * the stub. Returns 1 when the glow leg passes
+ * (`glow == 0`), 0 otherwise. A face that fails it is
+ * routed to the alpha list instead
+ * (`llvovolume.cpp:5972–5994`).
+ */
+int lp_glow_can_render_as_mask(float glow);
+
+/*
+ * lp_glow_lit_variant — which material serves a face
+ * (trunk `LitMaterial.litVariant`, design §6 step 6):
+ * fullbright → UNLIT (lighting must not touch it);
+ * MASK → UNLIT when glowing (the `canRenderAsMask`
+ * glow leg), MASKED otherwise; BLEND → UNLIT always
+ * (no lit blend variant); OPAQUE → OPAQUE when not
+ * `blend` and the face colour alpha is >= 0.99,
+ * UNLIT otherwise. `blend` is the caller's blend flag
+ * (the same flag `shouldUseLit` takes); `color_alpha`
+ * is `app.color[3]`. Pure helper: computed for real
+ * by the stub. Returns UNLIT for an out-of-range
+ * `alpha_mode`. NaN glow counts as no glow
+ * (`glow > 0` is false for NaN), exactly as in the
+ * trunk (`app.glow > 0f`).
+ */
+LpGlowLitVariant lp_glow_lit_variant(int32_t fullbright,
+                                    float glow,
+                                    LpGlowAlphaMode alpha_mode,
+                                    int32_t blend,
+                                    float color_alpha);
+
+/*
+ * lp_glow_emissive_additive — the TE glow as an
+ * emissive additive in the lit material
+ * (`prim_lit.mat`, `emissive += c.rgb * uGlow` — the
+ * unlit `prim.mat:54` shape moved into
+ * `material.emissive`): `out[i] = face_rgb[i] * glow`
+ * per channel. Zero glow adds nothing. Pure helper:
+ * computed for real by the stub. Returns 0 on success,
+ * -1 for a NULL `face_rgb` / NULL `out`. NaN inputs
+ * propagate as NaN in the output (the caller never
+ * feeds NaN — a NaN glow is a decoded-face bug, not a
+ * value to clamp here).
+ */
+int lp_glow_emissive_additive(const float face_rgb[3],
+                              float glow, float out[3]);
+
+/*
+ * lp_glow_lit_key_shares — the lit-instance key rule
+ * (trunk `Materials`, `faceLit` key gains `app.glow`):
+ * two faces share a lit material instance only when
+ * their TE glows are the same value. The trunk key is
+ * a string (`"lit|${app.glow}|..."`), so the
+ * comparison is BITWISE on the float — 0.0 and -0.0 do
+ * NOT share (they stringify "0.0" / "-0.0"), and the
+ * same NaN bits do share. Pure helper: computed for
+ * real by the stub. Returns 1 when the two glows
+ * would share one lit instance, 0 otherwise.
+ */
+int lp_glow_lit_key_shares(float glow_a, float glow_b);
+
+/*
+ * lp_glow_legacy_emissive_alpha — the legacy
+ * TYPE_EMISSIVE-alpha → image-alpha formula
+ * (`gDeferredEmissiveProgram`,
+ * `lldrawpoolsimple.cpp:45–71`): `a = diffuse texture
+ * alpha × vertex alpha`, with an additive, alpha-only
+ * blend. Pure helper: computed for real by the stub.
+ * Returns the product; -1.0f for NaN inputs.
+ */
+float lp_glow_legacy_emissive_alpha(float diffuse_alpha,
+                                    float vertex_alpha);
+
+/*
+ * lp_glow_pbr_glow_alpha — the PBR TYPE_EMISSIVE-alpha
+ * → image-alpha formula (`gPBRGlowProgram`,
+ * `pbrglowF.glsl:57–61, :65–66`): `frag alpha =
+ * max-channel of emissiveColor × srgb(emissiveMap) ×
+ * vertex alpha`, drawn only for the non-alpha-masked
+ * PBR pool (`lldrawpoolpbropaque.cpp:76–92`).
+ * `emissive_map_srgb` is the emissive-map sample AFTER
+ * the sRGB decode — the caller supplies the decoded
+ * sample; this contract does not re-implement the
+ * EOTF. Pure helper: computed for real by the stub.
+ * Returns the alpha; -1.0f for NULL inputs or NaN.
+ */
+float lp_glow_pbr_glow_alpha(const float emissive_color[3],
+                             const float emissive_map_srgb[3],
+                             float vertex_alpha);
 
 /* ---- Area Search + permanent derender (U-51, design §14) ---------- */
 /*

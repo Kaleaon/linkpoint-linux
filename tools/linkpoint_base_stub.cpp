@@ -7459,6 +7459,105 @@ LpStatus lp_glow_set_settings(const LpGlowSettings* settings) {
     return LP_NOT_LINKED; /* no session: nothing is set */
 }
 
+/* ---- Emissive-alpha + PASS_GLOW (E-5 remainder, design §6) ---- */
+/* Pure helpers are computed FOR REAL here (the viewer
+ * formulas / the trunk routing rule pinned by Glow.kt +
+ * LitMaterial + prim_lit.mat). No session verb: the lit
+ * routing + the instance key are shell-side. */
+
+int lp_glow_is_glow_face(int32_t is_alpha, int32_t glow_on,
+                         float glow) {
+    /* !is_alpha && glow_on && glow > 0
+     * (llvovolume.cpp:6940-6950). NaN glow fails the
+     * `> 0` leg, exactly as in the trunk. */
+    return (!is_alpha && glow_on && glow > 0.0f) ? 1 : 0;
+}
+
+int lp_glow_alpha_byte(float glow) {
+    int byte;
+    if (std::isnan(glow)) return 0;
+    /* (S32) truncates toward zero: 0.5 * 255 = 127.5 -> 127. */
+    byte = (int)(glow * 255.0f);
+    if (byte < 0) byte = 0;
+    if (byte > 255) byte = 255;
+    return byte;
+}
+
+int lp_glow_can_render_as_mask(float glow) {
+    /* The glow leg only: glow == 0 (llface.cpp:1192-1194). */
+    return glow == 0.0f ? 1 : 0;
+}
+
+LpGlowLitVariant lp_glow_lit_variant(int32_t fullbright,
+                                    float glow,
+                                    LpGlowAlphaMode alpha_mode,
+                                    int32_t blend,
+                                    float color_alpha) {
+    if (fullbright) return LP_GLOW_LIT_UNLIT;
+    switch (alpha_mode) {
+        case LP_GLOW_ALPHA_MASK:
+            /* Glowing masks are hard to implement - don't mask. */
+            return glow > 0.0f ? LP_GLOW_LIT_UNLIT
+                               : LP_GLOW_LIT_MASKED;
+        case LP_GLOW_ALPHA_BLEND:
+            return LP_GLOW_LIT_UNLIT;
+        case LP_GLOW_ALPHA_OPAQUE:
+            return (!blend && color_alpha >= 0.99f)
+                       ? LP_GLOW_LIT_OPAQUE
+                       : LP_GLOW_LIT_UNLIT;
+        default:
+            return LP_GLOW_LIT_UNLIT;
+    }
+}
+
+int lp_glow_emissive_additive(const float face_rgb[3],
+                              float glow, float out[3]) {
+    int i;
+    if (face_rgb == nullptr || out == nullptr) return -1;
+    /* emissive += c.rgb * uGlow (prim_lit.mat). */
+    for (i = 0; i < 3; i++) out[i] = face_rgb[i] * glow;
+    return 0;
+}
+
+int lp_glow_lit_key_shares(float glow_a, float glow_b) {
+    uint32_t bits_a;
+    uint32_t bits_b;
+    /* The trunk key is a string ("lit|${app.glow}|..."), so
+     * the comparison is bitwise: 0.0 and -0.0 do NOT share. */
+    std::memcpy(&bits_a, &glow_a, sizeof(bits_a));
+    std::memcpy(&bits_b, &glow_b, sizeof(bits_b));
+    return bits_a == bits_b ? 1 : 0;
+}
+
+float lp_glow_legacy_emissive_alpha(float diffuse_alpha,
+                                    float vertex_alpha) {
+    if (std::isnan(diffuse_alpha) || std::isnan(vertex_alpha))
+        return -1.0f;
+    /* a = diffuse texture alpha x vertex alpha
+     * (lldrawpoolsimple.cpp:45-71). */
+    return diffuse_alpha * vertex_alpha;
+}
+
+float lp_glow_pbr_glow_alpha(const float emissive_color[3],
+                             const float emissive_map_srgb[3],
+                             float vertex_alpha) {
+    float m;
+    int i;
+    if (emissive_color == nullptr || emissive_map_srgb == nullptr)
+        return -1.0f;
+    if (std::isnan(vertex_alpha)) return -1.0f;
+    /* frag alpha = max-channel of emissiveColor x
+     * srgb(emissiveMap) x vertex alpha (pbrglowF.glsl:57-61,
+     * :65-66). */
+    m = 0.0f;
+    for (i = 0; i < 3; i++) {
+        float v = emissive_color[i] * emissive_map_srgb[i];
+        if (std::isnan(v)) return -1.0f;
+        if (v > m) m = v;
+    }
+    return m * vertex_alpha;
+}
+
 /* ---- Area Search + permanent derender (U-51, design §14) ---------- */
 /* PURE helpers (AreaQuery defaults, blacklist line format):
  * the stub computes them for real — no session, no network.
