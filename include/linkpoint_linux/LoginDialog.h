@@ -35,7 +35,10 @@ struct LoginForm {
     QString gridLoginUrl;  // override; empty = built-in URL for the grid
     QString username;      // "First Last" as typed
     QString password;
-    QString start;         // "last" | "home"
+    QString start;         // "last" | "home" | "uri:Region&x&y&z"
+                           // (custom region / SLurl — cycle 74,
+                           // docs/SLURL-PARAMETERS.md §2; the
+                           // custom field is Qt-side follow-up)
 };
 
 class LoginDialog : public QDialog {

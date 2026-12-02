@@ -43,8 +43,11 @@ parameters — a translation, never a copy of another platform's shell
   the 16-character truncation applied ONLY for Second Life login
   servers — OpenSim passwords longer than 16 characters are hashed
   whole, or the grid rejects them with reason `"key"`.
-- Start location: `"last"` or `"home"` (a `uri:Region&x&y&z` start is
-  validated by the base; the dialog does not offer it yet).
+- Start location: `"last"`, `"home"`, or a custom region /
+  SLurl (`"uri:Region&x&y&z"`, validated by the base) — the
+  custom mode is specified in `docs/SLURL-PARAMETERS.md` §2
+  (cycle 74); the dialog's custom field is the follow-up
+  when Qt 6 exists.
 - Errors are shown verbatim from the base's LoginFailure codes
   (`bad_credentials`, `mfa_required`, `already_logged_in`, …); the
   shell never invents a reason.

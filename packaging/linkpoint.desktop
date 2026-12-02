@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Linkpoint Viewer
+Comment=Second Life viewer for Linux
+Exec=linkpoint %u
+Icon=linkpoint
+Terminal=false
+Categories=Network;Chat;
+MimeType=x-scheme-handler/secondlife;x-scheme-handler/sl;x-scheme-handler/hop;

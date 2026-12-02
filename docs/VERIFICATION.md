@@ -8589,3 +8589,180 @@ base_not_linked as expected, zero compile warnings.
   footprint is ~50 KB of sources, no downloads, /tmp harness
   binaries removed).
 - Base-seed untouched (read-only reference only).
+
+# Verification record — Linkpoint Linux, mirror cycle 74 (Dec 2, 2026)
+
+Mirror cycle 74: SLurl link + coordinate parsing in the login
+and teleport flows, LANDED on Kaleaon/Linkpoint-Android remote
+main 9fc18230 (Merge PR #4, 2026-12-02T19:23:16Z; parent
+cb2c91d2, tree d451ccf20ad5a5c4c2890678ce10e66672903d84).
+Base surface pinned field-for-field against the remote tree
+d451ccf20 via gh.py blob reads (read-only) + SHA-verification
+by recomputation (the GH_DECODE print adds one trailing
+newline — strip it before hashing): SlurlParser.kt
+f7bc67808c29 (262 lines), ToolsTest.kt d32a71d61d18,
+SlurlManifestAndFlowTest.kt a6a52cdf3e9a, GridSplashInfo.kt
+931470d5ab1e, LoginScreen.kt fa22fba9294f, ViewerHost.kt
+7722b71ba799, Root.kt fc2772fc3c4f, MainActivity.kt 7b6e477ad8ad,
+MapScreen.kt 3104ff857b45, GridSplashPanel.kt 2bca3c59b8f0;
+AndroidManifest.xml (0003090599e6) read for the manifest test
+only — NOT copied. The local Android tree at 94a86e5 does NOT
+contain 9fc18230 and was not fetched or merged. The brief's
+blob SHAs are abbreviated — the GitHub blob API needs full
+40-char SHAs; resolve them through the commit tree first.
+Base-seed untouched (U-67 in flight there; Session 2 flag
+blocks base-seed ops). NO WORK-QUEUE claim. Disk 53 GB free
+at cycle start, 54 GB at close — BELOW the 55 GB floor
+throughout; NO downloads this cycle, source-only work.
+
+## 1. What landed (one bounded chunk)
+
+- SLURL (`include/linkpoint_base.h`, cycle-74 section): the
+  C ABI contract — `LpSlurlDestination` (region, x/y/z,
+  grid_host), `LP_SLURL_DEFAULT_X/Y/Z` 128/128/30,
+  `LP_SLURL_MIN/MAX_XY` 0/255, `LP_SLURL_MIN/MAX_Z` 0/4095,
+  `LP_SLURL_REGION_MAX_LEN` 64; `lp_slurl_parse`
+  (parseUrl + `uri:` + Region/x/y/z + plain region),
+  `lp_slurl_parse_url` (strict schemes only),
+  `lp_slurl_known_grid_key` (osgrid/kitely/aditi/agni),
+  `lp_slurl_to_start_uri` (`"uri:Region&x&y&z"`),
+  `lp_slurl_to_display_label` (`"Region (x, y, z)"`),
+  `lp_slurl_to_coordinate_path` (`"Region/x/y/z"`),
+  `lp_slurl_teleport` (the confirmed teleport verb).
+  Freeze delta (PROPOSED-ONLY): +7 counted names.
+- Stub (`tools/linkpoint_base_stub.cpp`): the parser is
+  PURE and computed for real — transcribed
+  function-for-function from SlurlParser.kt (strict UTF-8
+  percent-decode, ASCII-only region regex, coordinate
+  shape validation so strtod's `0x10`/`NaN`/`Infinity`
+  never parse, `round()` ties toward +infinity, clamps
+  0..255 / 0..4095). `lp_slurl_teleport` fails honestly as
+  LP_NOT_LINKED (1): no session, no lookup, no request.
+- `packaging/linkpoint.desktop` (new): registers
+  `x-scheme-handler/secondlife`, `/sl`, `/hop` with
+  `Exec=linkpoint %u` — the Linux form of the Android
+  intent-filters, verified by grep (all three schemes +
+  the `%u` Exec). The `https:` web host is NOT registered
+  (no per-host handler exists on Linux).
+- `docs/SLURL-PARAMETERS.md` (new): the parser model, the
+  LoginDialog three-way start (§2), the confirm-only
+  teleport flow (§3), the `.desktop` registration + install
+  (§4), map/splash equivalents (§5), the S1–S10 vectors
+  (§6), the traps (§7), the base follow-up (§8 — the
+  parser lives in the trunk's `core/tools/`, i.e.
+  shared-core territory; a base commonMain claim is
+  recorded, not made here), and the live legs L1–L5 (§9).
+- `docs/LINUX-PARAMETERS.md`: the start-location line now
+  records the custom region/SLurl mode (specified, cycle
+  74) instead of "the dialog does not offer it yet".
+  `include/linkpoint_linux/LoginDialog.h`: the `start`
+  comment now reads `"last" | "home" | "uri:Region&x&y&z"`
+  (comment-only; the Qt widget change is follow-up when
+  Qt 6 exists — no Qt 6 on this VM, no Qt code was edited
+  unverified).
+- DELIBERATELY NOT DECLARED: no AndroidManifest /
+  intent-filter symbol; no WebView symbol; no
+  `lp_login_normalize_start` (base-side
+  `LoginClient.normalizeStart` — the C side pins parse ->
+  to_start_uri -> parse identity instead); no
+  pending-login / pending-teleport state symbol (Qt-shell
+  state); no hop-grid login-URL symbol; no SLurl fetch
+  symbol.
+- Two harness findings, both fixed in-cycle as HARNESS
+  errors (the stub was right both times): a numeric
+  region name (`"128"`) is legal — digits are `\w` — so
+  `secondlife:///128/128/30` parses as region `"128"`;
+  and its segments are region/x/y, so y=30 (not 128).
+  Both are now pinned vectors, with the trap recorded in
+  the header and the harness.
+
+## 2. Prior surfaces untouched
+
+Login screen + start-location control + animesh + E-1 +
+U-59 + E-3 + voice-gate + U-60 + eviction + camera +
+camera-floater + light-fade + LOD-policy + LOD-UI +
+retry-teleport + teleport-overlay + U-62 + E-3-remainder +
+U-64 + U-67 + U-68 + U-69 + U-74 + U-79 + E-4 + E-5 + E-7 +
+spot-projector + spot-shadows + material + HUD +
+diagnostics + i18n + language-section + layout-theme +
+scope + script-dialogs + streaming + filament + AO +
+photo-studio + omnifilter + U-51 + U-52 + U-54 + U-55 +
+U-56 + U-57 + amblit + amblit wiring + ObjectMedia +
+media-playback + voice-signaling + U-32 + U-32 adapter +
+XR seam contracts untouched except for the cycle-74
+additions recorded above; all 57 prior harnesses re-run
+after the stub extension, still base_not_linked as
+expected, zero compile warnings. One stub edit fixed
+in-cycle: the SLurl section's anchor edit duplicated the
+`lp_xr_runtime_status_no_runtime` function head (the
+old_text covered only the function's tail while the
+new_text re-included the whole function) — the duplicate
+was removed, then clean.
+
+## 3. Harness results
+
+- New `tools/cycle74_harness.cpp` + stub extension +
+  CMake target: compiles clean (g++ -std=c++17 -Wall
+  -Wextra, zero warnings) + runs, all 88 stub checks pass
+  (S1 schemes 8/8, S2 clamps/fallbacks 9/9, S3 rejects
+  12/12, S4 round trip 4/4, S5 remaining trunk paths
+  12/12, S6 percent/coordinate edges 16/16, S7 formatters
+  9/9, S8 grid keys 10/10, S9 teleport verb + NULL 6/6,
+  S10 login composition 2/2). S1–S4 reproduce the trunk's
+  four ToolsTest slurl tests vector-for-vector.
+- Full re-run TOTAL 5055 [ok] across 58 harnesses (4967
+  cycle-73 baseline + 88 new; run-log diff vs cycle 73
+  shows cycle74_harness as the only added harness and no
+  changed harness; every prior harness matches its
+  baseline count exactly — voice_signaling 132,
+  object_media 64, u57 180, director 236, diagnostics 110,
+  i18n 99, language_section 87, u32 83, xr_seam 211; zero
+  [FAIL] markers; stub compiled once, linked per harness;
+  run log at goal hidden_files/scratch-c74/run_all.log);
+  local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore
+  needed); nothing downloaded, /tmp harness binaries
+  removed.
+
+## 4. Live legs (not attempted — wait on the `.so` + Qt 6)
+
+- L1 (login): a SLurl typed into the LoginDialog custom
+  field logs in to the local OpenSim at the region/coords.
+- L2 (external, disconnected): `xdg-open
+  'secondlife://Ahern/128/128/30'` with the app closed
+  opens the app with the custom field prefilled.
+- L3 (external, connected): the same link while logged in
+  shows the confirm dialog; Cancel does nothing, Teleport
+  arrives.
+- L4 (hop grid switch): a `hop://login.kitely.com:8002/...`
+  link switches the grid combo to Kitely.
+- L5 (map/splash): the map and splash panel show the SLurl
+  destination label and coords.
+- All five wait on the `.so` link (+ the Qt 6 build for the
+  widget legs, + the installed `.desktop` file for L2/L3).
+  Local OpenSim answers on `127.0.0.1:9000` (HTTP 404 =
+  grid listening; grid was UP at cycle start, no restore
+  needed).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM) — the LoginDialog custom
+  field, the teleport-confirm dialog, the argv hand-off
+  and the map/splash label widgets are specified in
+  docs/SLURL-PARAMETERS.md, not built.
+- Base `.so` link (no C ABI export yet — the header remains
+  a documented target contract; the parser runs pure in
+  the stub, the session verb fails honestly).
+- Live SLurl legs L1–L5 wait on the `.so` (+ Qt 6 for the
+  widget legs).
+- The base commonMain claim for the parser (recorded in
+  docs/SLURL-PARAMETERS.md §8) is a base-side decision,
+  not made here; base-seed untouched.
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 53 GB free at cycle start, 54 GB at close — BELOW
+  the 55 GB floor throughout (the ~1 GB moved during the
+  cycle is other concurrent work; this cycle's own
+  footprint is ~60 KB of sources, no downloads, /tmp
+  harness binaries removed).
+- Base-seed untouched (read-only reference only).

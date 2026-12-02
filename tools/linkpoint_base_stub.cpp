@@ -12594,4 +12594,559 @@ LpStatus lp_xr_runtime_status_no_runtime(LpXrRuntimeStatus* out) {
     return LP_OK;
 }
 
+/* ---- SLurl link + coordinate parsing (mirror cycle 74) — stub. --- */
+/* The parser is PURE, so the stub computes it for real — transcribed
+ * function-for-function from SlurlParser.kt (Android remote main
+ * 9fc18230, blob f7bc67808c29), in the same way the mesh-LOD
+ * resolver, the light-fade visibility and the camera presets are
+ * computed by the stub. The four trunk tests (ToolsTest.kt,
+ * blob d32a71d61d18) are reproduced vector-for-vector by
+ * tools/cycle74_harness.cpp. Only lp_slurl_teleport is a session
+ * verb: it fails honestly as LP_NOT_LINKED (1) until the real
+ * .so exists — no session, no MapNameRequest, no TeleportLocation
+ * -Request was ever sent. A caller that mistakes a stub return
+ * for a live login or teleport is wrong about every destination:
+ * nothing reached the grid. */
+
+namespace {
+
+bool slurl_is_space(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' ||
+           c == '\f';
+}
+
+bool slurl_is_digit(char c) { return c >= '0' && c <= '9'; }
+
+std::string slurl_trim(const std::string& s) {
+    size_t begin = 0;
+    while (begin < s.size() && slurl_is_space(s[begin])) begin++;
+    size_t end = s.size();
+    while (end > begin && slurl_is_space(s[end - 1])) end--;
+    return s.substr(begin, end - begin);
+}
+
+std::string slurl_trim_slashes(const std::string& s) {
+    size_t begin = 0;
+    while (begin < s.size() && s[begin] == '/') begin++;
+    size_t end = s.size();
+    while (end > begin && s[end - 1] == '/') end--;
+    return s.substr(begin, end - begin);
+}
+
+std::string slurl_lower(const std::string& s) {
+    std::string out = s;
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return out;
+}
+
+bool slurl_starts_with_ci(const std::string& s, const char* prefix) {
+    const size_t n = std::strlen(prefix);
+    if (s.size() < n) return false;
+    for (size_t i = 0; i < n; i++) {
+        char a = s[i], b = prefix[i];
+        if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
+        if (a != b) return false;
+    }
+    return true;
+}
+
+bool slurl_equals_ci(const std::string& a, const char* b) {
+    return a.size() == std::strlen(b) && slurl_starts_with_ci(a, b);
+}
+
+bool slurl_ends_with(const std::string& s, const char* suffix) {
+    const size_t n = std::strlen(suffix);
+    if (s.size() < n) return false;
+    return s.compare(s.size() - n, n, suffix) == 0;
+}
+
+std::string slurl_strip_query_fragment(const std::string& s) {
+    size_t cut = s.find_first_of("?#");
+    return cut == std::string::npos ? s : s.substr(0, cut);
+}
+
+std::vector<std::string> slurl_split(const std::string& s, char sep) {
+    std::vector<std::string> parts;
+    size_t start = 0;
+    while (true) {
+        size_t at = s.find(sep, start);
+        if (at == std::string::npos) {
+            parts.push_back(s.substr(start));
+            break;
+        }
+        parts.push_back(s.substr(start, at - start));
+        start = at + 1;
+    }
+    return parts;
+}
+
+int slurl_hex(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* Strict UTF-8 validation (the trunk's decoder REPORTs on
+ * malformed input): overlong forms, surrogates and code points
+ * past U+10FFFF all fail. The bytes are kept as-is once valid —
+ * the region check below admits ASCII only, so a decoded
+ * non-ASCII letter fails there, exactly as in the trunk. */
+bool slurl_utf8_valid(const std::string& s) {
+    size_t i = 0;
+    while (i < s.size()) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) {
+            i++;
+            continue;
+        }
+        size_t extra;
+        uint32_t cp, min_cp;
+        if ((c & 0xE0) == 0xC0) {
+            extra = 1;
+            cp = c & 0x1F;
+            min_cp = 0x80;
+        } else if ((c & 0xF0) == 0xE0) {
+            extra = 2;
+            cp = c & 0x0F;
+            min_cp = 0x800;
+        } else if ((c & 0xF8) == 0xF0) {
+            extra = 3;
+            cp = c & 0x07;
+            min_cp = 0x10000;
+        } else {
+            return false;
+        }
+        if (i + extra >= s.size()) return false;
+        for (size_t k = 1; k <= extra; k++) {
+            unsigned char cc = static_cast<unsigned char>(s[i + k]);
+            if ((cc & 0xC0) != 0x80) return false;
+            cp = (cp << 6) | (cc & 0x3F);
+        }
+        if (cp < min_cp) return false; /* overlong */
+        if (cp >= 0xD800 && cp <= 0xDFFF) return false; /* surrogate */
+        if (cp > 0x10FFFF) return false;
+        i += extra + 1;
+    }
+    return true;
+}
+
+bool slurl_decode_percent_utf8(const std::string& value,
+                               std::string* out) {
+    if (value.find('%') == std::string::npos) {
+        *out = value;
+        return true;
+    }
+    std::string bytes;
+    for (size_t i = 0; i < value.size();) {
+        char ch = value[i];
+        if (ch == '%') {
+            if (i + 2 >= value.size()) return false;
+            int hi = slurl_hex(value[i + 1]);
+            int lo = slurl_hex(value[i + 2]);
+            if (hi < 0 || lo < 0) return false;
+            bytes.push_back(static_cast<char>((hi << 4) | lo));
+            i += 3;
+        } else {
+            bytes.push_back(ch);
+            i++;
+        }
+    }
+    if (!slurl_utf8_valid(bytes)) return false;
+    *out = bytes;
+    return true;
+}
+
+/* HOST_AUTHORITY_REGEX: (\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)
+ * (:\d{1,5})? — full match. */
+bool slurl_host_authority(const std::string& host) {
+    if (host.empty()) return false;
+    size_t i = 0;
+    if (host[0] == '[') {
+        size_t close = host.find(']');
+        if (close == std::string::npos || close == 1) return false;
+        for (size_t k = 1; k < close; k++) {
+            char c = host[k];
+            bool ok = slurl_is_digit(c) ||
+                      (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') ||
+                      c == ':';
+            if (!ok) return false;
+        }
+        i = close + 1;
+    } else {
+        while (i < host.size()) {
+            char c = host[i];
+            bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                      slurl_is_digit(c) || c == '.' || c == '-';
+            if (!ok) break;
+            i++;
+        }
+        if (i == 0) return false;
+    }
+    if (i == host.size()) return true;
+    if (host[i] != ':') return false;
+    i++;
+    size_t digits = 0;
+    while (i < host.size() && slurl_is_digit(host[i])) {
+        i++;
+        digits++;
+    }
+    return digits >= 1 && digits <= 5 && i == host.size();
+}
+
+/* REGION_NAME_REGEX: [\w .'-]{1,64} with ASCII \w. */
+bool slurl_region_name_ok(const std::string& region) {
+    if (region.size() < 1 ||
+        region.size() > static_cast<size_t>(LP_SLURL_REGION_MAX_LEN)) {
+        return false;
+    }
+    for (unsigned char c : region) {
+        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') || c == '_' || c == ' ' ||
+                  c == '.' || c == '\'' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+/* parseCoordinate: an integer, else a finite double rounded to
+ * the nearest integer (Kotlin roundToInt — ties toward
+ * +infinity; std::round agrees on every value that survives
+ * the caller's clamp, and a negative tie differs pre-clamp
+ * only, both forms clamping to 0). The token shape is
+ * validated first: strtod would accept "0x10", "NaN" and
+ * "Infinity", all of which the trunk rejects. */
+bool slurl_parse_coordinate(const std::string& token, long* value_out) {
+    std::string s = slurl_trim(token);
+    if (s.empty()) return false;
+    size_t i = 0;
+    if (s[i] == '+' || s[i] == '-') i++;
+    bool digits = false;
+    while (i < s.size() && slurl_is_digit(s[i])) {
+        i++;
+        digits = true;
+    }
+    if (i < s.size() && s[i] == '.') {
+        i++;
+        while (i < s.size() && slurl_is_digit(s[i])) {
+            i++;
+            digits = true;
+        }
+    }
+    if (!digits) return false;
+    if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+        i++;
+        if (i < s.size() && (s[i] == '+' || s[i] == '-')) i++;
+        bool exp_digits = false;
+        while (i < s.size() && slurl_is_digit(s[i])) {
+            i++;
+            exp_digits = true;
+        }
+        if (!exp_digits) return false;
+    }
+    if (i != s.size()) return false;
+    double d = std::strtod(s.c_str(), nullptr);
+    if (!std::isfinite(d)) return false;
+    double r = std::round(d);
+    long v;
+    if (r >= 2147483647.0) {
+        v = 2147483647L;
+    } else if (r <= -2147483648.0) {
+        v = -2147483648L;
+    } else {
+        v = static_cast<long>(r);
+    }
+    *value_out = v;
+    return true;
+}
+
+bool slurl_parse_region_segments(
+    const std::vector<std::string>& segments,
+    const std::string& grid_host, LpSlurlDestination* out) {
+    if (segments.empty() || segments.size() > 4) return false;
+    for (const auto& seg : segments) {
+        if (seg.empty()) return false;
+    }
+    std::string decoded;
+    if (!slurl_decode_percent_utf8(segments[0], &decoded)) return false;
+    std::string region = slurl_trim(decoded);
+    if (!slurl_region_name_ok(region)) return false;
+    long x = LP_SLURL_DEFAULT_X, y = LP_SLURL_DEFAULT_Y,
+         z = LP_SLURL_DEFAULT_Z;
+    if (segments.size() >= 2) {
+        long v;
+        if (!slurl_parse_coordinate(segments[1], &v)) return false;
+        x = std::max<long>(LP_SLURL_MIN_XY,
+                           std::min<long>(LP_SLURL_MAX_XY, v));
+    }
+    if (segments.size() >= 3) {
+        long v;
+        if (!slurl_parse_coordinate(segments[2], &v)) return false;
+        y = std::max<long>(LP_SLURL_MIN_XY,
+                           std::min<long>(LP_SLURL_MAX_XY, v));
+    }
+    if (segments.size() >= 4) {
+        long v;
+        if (!slurl_parse_coordinate(segments[3], &v)) return false;
+        z = std::max<long>(LP_SLURL_MIN_Z,
+                           std::min<long>(LP_SLURL_MAX_Z, v));
+    }
+    std::strncpy(out->region, region.c_str(), sizeof(out->region) - 1);
+    out->region[sizeof(out->region) - 1] = '\0';
+    out->x = static_cast<int32_t>(x);
+    out->y = static_cast<int32_t>(y);
+    out->z = static_cast<int32_t>(z);
+    std::strncpy(out->grid_host, grid_host.c_str(),
+                 sizeof(out->grid_host) - 1);
+    out->grid_host[sizeof(out->grid_host) - 1] = '\0';
+    return true;
+}
+
+bool slurl_parse_viewer_scheme(const std::string& body,
+                               LpSlurlDestination* out) {
+    std::string trimmed = slurl_trim(body);
+    if (trimmed.empty()) return false;
+    /* trimStart('/') — Kotlin trims leading slashes only here. */
+    size_t begin = 0;
+    while (begin < trimmed.size() && trimmed[begin] == '/') begin++;
+    std::string normalized = trimmed.substr(begin);
+    if (slurl_starts_with_ci(normalized, "app/")) {
+        std::string after = normalized.substr(4);
+        std::string remainder;
+        if (slurl_starts_with_ci(after, "teleport/")) {
+            remainder = after.substr(9);
+        } else if (slurl_starts_with_ci(after, "worldmap/")) {
+            remainder = after.substr(9);
+        } else {
+            return false; /* agent, chat, ... are not locations */
+        }
+        std::string clean = slurl_trim_slashes(remainder);
+        if (clean.empty()) return false;
+        return slurl_parse_region_segments(slurl_split(clean, '/'), "",
+                                           out);
+    }
+    /* trimEnd('/') on the leading-trimmed form. */
+    size_t end = normalized.size();
+    while (end > 0 && normalized[end - 1] == '/') end--;
+    std::string clean = normalized.substr(0, end);
+    if (clean.empty()) return false;
+    std::vector<std::string> segments = slurl_split(clean, '/');
+    if (segments.size() >= 3 &&
+        slurl_equals_ci(segments[1], "secondlife") &&
+        slurl_host_authority(segments[0]) &&
+        segments[0].find('.') != std::string::npos) {
+        std::vector<std::string> rest(segments.begin() + 2,
+                                       segments.end());
+        return slurl_parse_region_segments(rest, segments[0], out);
+    }
+    return slurl_parse_region_segments(segments, "", out);
+}
+
+bool slurl_parse_hop_scheme(const std::string& body,
+                            LpSlurlDestination* out) {
+    size_t slash = body.find('/');
+    if (slash == std::string::npos || slash == 0 ||
+        slash + 1 >= body.size()) {
+        return false;
+    }
+    std::string host = slurl_trim(body.substr(0, slash));
+    if (!slurl_host_authority(host)) return false;
+    std::string remainder = slurl_trim_slashes(body.substr(slash + 1));
+    if (remainder.empty()) return false;
+    if (slurl_starts_with_ci(remainder, "app/")) {
+        std::string after = remainder.substr(4);
+        std::string location;
+        if (slurl_starts_with_ci(after, "teleport/")) {
+            location = after.substr(9);
+        } else if (slurl_starts_with_ci(after, "worldmap/")) {
+            location = after.substr(9);
+        } else {
+            return false;
+        }
+        location = slurl_trim_slashes(location);
+        if (location.empty()) return false;
+        return slurl_parse_region_segments(slurl_split(location, '/'),
+                                           host, out);
+    }
+    return slurl_parse_region_segments(slurl_split(remainder, '/'), host,
+                                       out);
+}
+
+bool slurl_parse_web_map_scheme(const std::string& body,
+                                LpSlurlDestination* out) {
+    size_t slash = body.find('/');
+    if (slash == std::string::npos || slash == 0 ||
+        slash + 1 >= body.size()) {
+        return false;
+    }
+    std::string host = slurl_lower(body.substr(0, slash));
+    size_t colon = host.find(':');
+    if (colon != std::string::npos) host = host.substr(0, colon);
+    if (host != "maps.secondlife.com" && host != "slurl.com" &&
+        host != "www.slurl.com") {
+        return false;
+    }
+    std::string path = slurl_trim_slashes(body.substr(slash + 1));
+    if (!slurl_starts_with_ci(path, "secondlife/")) return false;
+    std::string remainder = slurl_trim_slashes(path.substr(11));
+    if (remainder.empty()) return false;
+    return slurl_parse_region_segments(slurl_split(remainder, '/'), "",
+                                       out);
+}
+
+bool slurl_parse_start_uri(const std::string& body,
+                           LpSlurlDestination* out) {
+    std::string trimmed = slurl_trim(slurl_strip_query_fragment(body));
+    if (trimmed.empty()) return false;
+    std::vector<std::string> parts = slurl_split(trimmed, '&');
+    if (parts.size() != 1 && parts.size() != 4) return false;
+    return slurl_parse_region_segments(parts, "", out);
+}
+
+bool slurl_parse_url_inner(const std::string& raw_url,
+                           LpSlurlDestination* out) {
+    std::string url = slurl_trim(raw_url);
+    if (url.empty()) return false;
+    std::string stripped = slurl_strip_query_fragment(url);
+    if (slurl_starts_with_ci(stripped, "secondlife://")) {
+        return slurl_parse_viewer_scheme(stripped.substr(13), out);
+    }
+    if (slurl_starts_with_ci(stripped, "sl://")) {
+        return slurl_parse_viewer_scheme(stripped.substr(5), out);
+    }
+    if (slurl_starts_with_ci(stripped, "hop://")) {
+        return slurl_parse_hop_scheme(stripped.substr(6), out);
+    }
+    if (slurl_starts_with_ci(stripped, "https://")) {
+        return slurl_parse_web_map_scheme(stripped.substr(8), out);
+    }
+    if (slurl_starts_with_ci(stripped, "http://")) {
+        return slurl_parse_web_map_scheme(stripped.substr(7), out);
+    }
+    return false;
+}
+
+bool slurl_parse_inner(const std::string& raw_input,
+                       LpSlurlDestination* out) {
+    std::string input = slurl_trim(raw_input);
+    if (input.empty()) return false;
+    if (slurl_parse_url_inner(input, out)) return true;
+    if (slurl_starts_with_ci(input, "uri:")) {
+        return slurl_parse_start_uri(input.substr(4), out);
+    }
+    /* Any other ':' rejects outright — never misread a URL as a
+     * region (javascript:, mailto:, https://example.com, ...). */
+    if (input.find(':') != std::string::npos) return false;
+    std::string clean =
+        slurl_trim_slashes(slurl_trim(slurl_strip_query_fragment(input)));
+    if (clean.empty()) return false;
+    return slurl_parse_region_segments(slurl_split(clean, '/'), "", out);
+}
+
+bool slurl_destination_valid(const LpSlurlDestination* dest) {
+    return dest != nullptr && dest->region[0] != '\0' &&
+           dest->x >= LP_SLURL_MIN_XY && dest->x <= LP_SLURL_MAX_XY &&
+           dest->y >= LP_SLURL_MIN_XY && dest->y <= LP_SLURL_MAX_XY &&
+           dest->z >= LP_SLURL_MIN_Z && dest->z <= LP_SLURL_MAX_Z;
+}
+
+} // namespace
+
+int lp_slurl_parse(const char* input, LpSlurlDestination* out) {
+    if (input == nullptr || out == nullptr) return -1;
+    LpSlurlDestination tmp{};
+    if (!slurl_parse_inner(input, &tmp)) return 0;
+    *out = tmp;
+    return 1;
+}
+
+int lp_slurl_parse_url(const char* url, LpSlurlDestination* out) {
+    if (url == nullptr || out == nullptr) return -1;
+    LpSlurlDestination tmp{};
+    if (!slurl_parse_url_inner(url, &tmp)) return 0;
+    *out = tmp;
+    return 1;
+}
+
+int lp_slurl_known_grid_key(const char* grid_host, char* key_out,
+                            size_t key_out_len) {
+    if (key_out != nullptr && key_out_len > 0) key_out[0] = '\0';
+    if (grid_host == nullptr) return 0;
+    std::string host = slurl_lower(grid_host);
+    size_t colon = host.find(':');
+    if (colon != std::string::npos) host = host.substr(0, colon);
+    host = slurl_trim(host);
+    if (host.empty()) return 0;
+    const char* key = nullptr;
+    if (host == "osgrid.org" || slurl_ends_with(host, ".osgrid.org")) {
+        key = LP_GRID_OSGRID;
+    } else if (host == "kitely.com" ||
+               slurl_ends_with(host, ".kitely.com")) {
+        key = LP_GRID_KITELY;
+    } else if (host.find("aditi.lindenlab.com") != std::string::npos) {
+        key = LP_GRID_ADITI;
+    } else if (host.find("agni.lindenlab.com") != std::string::npos ||
+               slurl_ends_with(host, ".secondlife.com")) {
+        key = LP_GRID_AGNI;
+    }
+    if (key == nullptr) return 0;
+    if (key_out == nullptr || key_out_len <= std::strlen(key)) return 0;
+    std::strncpy(key_out, key, key_out_len - 1);
+    key_out[key_out_len - 1] = '\0';
+    return 1;
+}
+
+LpStatus lp_slurl_to_start_uri(const LpSlurlDestination* dest, char* out,
+                               size_t out_len) {
+    if (!slurl_destination_valid(dest) || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    int needed = std::snprintf(out, out_len, "uri:%s&%d&%d&%d",
+                               dest->region, static_cast<int>(dest->x),
+                               static_cast<int>(dest->y),
+                               static_cast<int>(dest->z));
+    if (needed < 0 || static_cast<size_t>(needed) >= out_len) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_slurl_to_display_label(const LpSlurlDestination* dest,
+                                   char* out, size_t out_len) {
+    if (!slurl_destination_valid(dest) || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    int needed = std::snprintf(out, out_len, "%s (%d, %d, %d)",
+                               dest->region, static_cast<int>(dest->x),
+                               static_cast<int>(dest->y),
+                               static_cast<int>(dest->z));
+    if (needed < 0 || static_cast<size_t>(needed) >= out_len) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_slurl_to_coordinate_path(const LpSlurlDestination* dest,
+                                     char* out, size_t out_len) {
+    if (!slurl_destination_valid(dest) || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    int needed = std::snprintf(out, out_len, "%s/%d/%d/%d", dest->region,
+                               static_cast<int>(dest->x),
+                               static_cast<int>(dest->y),
+                               static_cast<int>(dest->z));
+    if (needed < 0 || static_cast<size_t>(needed) >= out_len) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+int lp_slurl_teleport(const LpSlurlDestination* dest) {
+    (void)dest;
+    return 1; /* base_not_linked: no session, no lookup, no request */
+}
+
 } // extern "C"

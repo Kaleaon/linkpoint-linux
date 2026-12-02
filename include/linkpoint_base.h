@@ -21738,6 +21738,338 @@ LpStatus lp_xr_head_yaw_pitch(const double q[4],
  */
 LpStatus lp_xr_runtime_status_no_runtime(LpXrRuntimeStatus* out);
 
+/* ==================================================================
+ * SLurl link + coordinate parsing (mirror cycle 74, Dec 2, 2026)
+ * — login start location and teleport destination from a SLurl.
+ * TARGET CONTRACT — the base exports no C ABI yet (no @CName
+ * exports, no generated header, no .so), so this section is a
+ * documented target contract the base-side export must satisfy;
+ * it is NOT a live link. The parser itself is PURE: the stub
+ * computes it for real (see tools/linkpoint_base_stub.cpp),
+ * exactly as it computes the mesh-LOD resolver, the light-fade
+ * visibility and the camera presets. Never claim a login or a
+ * teleport ran until the real .so leg runs (see the harness).
+ *
+ * Source of truth (read from Kaleaon/Linkpoint-Android remote
+ * main 9fc18230, Merge PR #4, 2026-12-02T19:23:16Z; parent
+ * cb2c91d2, tree d451ccf20ad5a5c4c2890678ce10e66672903d84 —
+ * every blob below SHA-verified by recomputation):
+ *   core/tools/SlurlParser.kt (NEW, blob f7bc67808c29, 262
+ *     lines) — SlurlDestination + SlurlParser, "modeled after
+ *     Official Viewer llslurl.cpp".
+ *   core/ToolsTest.kt (+100, blob d32a71d61d18) — the four
+ *     slurl tests, reproduced vector-for-vector in
+ *     tools/cycle74_harness.cpp.
+ *   SlurlManifestAndFlowTest.kt (NEW, blob a6a52cdf3e9a) —
+ *     the manifest + flow wiring test (AndroidManifest
+ *     intent-filters, MapScreen / LoginScreen / MainActivity /
+ *     Root wiring assertions).
+ *   core/login/GridSplashInfo.kt (+5/-52, blob 931470d5ab1e)
+ *     — SlurlDestination / SlurlParser are now typealias
+ *     re-exports of core.tools; GridLiveInfo / GridInfoClient
+ *     (OpenSim get_grid_info + Statuspage summary) unchanged.
+ *   ui/LoginScreen.kt (+101/-6, blob fa22fba9294f),
+ *     ViewerHost.kt (+50, blob 7722b71ba799), ui/Root.kt (+61,
+ *     blob fc2772fc3c4f), MainActivity.kt (+14/-2, blob
+ *     7b6e477ad8ad), ui/MapScreen.kt (+46/-16, blob
+ *     3104ff857b45), ui/GridSplashPanel.kt (+3/-3, blob
+ *     2bca3c59b8f0) — the flow (below).
+ *   AndroidManifest.xml (+18, blob 0003090599e6) — the
+ *     Android intent-filter registration. NOT copied: Linux
+ *     registers deep links as a .desktop MimeType (see
+ *     packaging/linkpoint.desktop + docs/SLURL-PARAMETERS.md).
+ *
+ * The parser model, function for function:
+ *   - lp_slurl_parse_url = SlurlParser.parseUrl: STRICT
+ *     schemes only — secondlife://, sl://, hop://,
+ *     http(s)://maps.secondlife.com/secondlife/,
+ *     http(s)://(www.)slurl.com/secondlife/. A plain region
+ *     name or a Region/x/y/z string is NOT a URL and returns
+ *     0 here, so an external deep link only ever fires on a
+ *     genuine SLurl link (the trunk's ACTION_VIEW /
+ *     WebView-interceptor rule).
+ *   - lp_slurl_parse = SlurlParser.parse: parseUrl first,
+ *     then uri:Region&x&y&z (LoginClient start-URI form),
+ *     then Region/x/y/z and plain region names. Any other
+ *     ':' in the input rejects it outright (javascript:,
+ *     mailto:, https://example.com/... — never misread as a
+ *     region). Query and fragment are stripped BEFORE the
+ *     scheme match, so a ?next=... smuggle never reaches
+ *     the host check.
+ *   - Schemes, case-insensitive throughout: secondlife://
+ *     and sl:// take a region path, or app/teleport/... and
+ *     app/worldmap/... (any other app/... — agent, chat —
+ *     rejects); a grid-qualified viewer SLurl
+ *     (secondlife://<host>/secondlife/Region/...) carries
+ *     the host as grid_host. hop:// takes <host>/Region/...
+ *     (the host is required — hop:///Region rejects) with
+ *     the same optional app/ prefix. The web-map form
+ *     requires the host to be maps.secondlife.com,
+ *     slurl.com or www.slurl.com and the path to start
+ *     with secondlife/.
+ *   - Region names: percent-decoded with a STRICT UTF-8
+ *     decoder (a malformed escape or a malformed UTF-8
+ *     byte sequence rejects the whole input — %2, %ZZ,
+ *     %FF all fail), then matched against [\w .'-]{1,64}
+ *     where \w is ASCII [A-Za-z0-9_] (Kotlin Regex
+ *     default). A percent-decoded non-ASCII letter (e.g.
+ *     %C3%A9 = e-acute) therefore FAILS the region match
+ *     — the trunk accepts ASCII region names only, and so
+ *     does this contract. 1..4 segments; an empty segment
+ *     or a 5th segment rejects.
+ *   - Coordinates: an integer, else a finite double
+ *     rounded to the nearest integer (Kotlin roundToInt:
+ *     ties toward +infinity; the C stub uses round(),
+ *     which agrees with it on every value that survives
+ *     clamping — a negative tie differs pre-clamp only,
+ *     and both forms clamp to 0). x/y clamp to 0..255, z
+ *     to 0..4095; out-of-range values CLAMP, never reject
+ *     (300/999/5000 -> 255/255/4095). Missing coords fall
+ *     back to the defaults 128/128/30.
+ *   - lp_slurl_known_grid_key = SlurlParser
+ *     .matchKnownGridKey: osgrid.org / *.osgrid.org ->
+ *     "osgrid"; kitely.com / *.kitely.com -> "kitely";
+ *     contains aditi.lindenlab.com -> "aditi"; contains
+ *     agni.lindenlab.com or ends .secondlife.com ->
+ *     "agni". The host is lowercased and the port
+ *     stripped before matching. Anything else -> no key
+ *     (return 0, not an error — an unknown grid is a
+ *     normal input, the shell keeps its current grid).
+ *   - lp_slurl_to_start_uri = SlurlDestination
+ *     .toStartLocationUri: "uri:Region&x&y&z" — the exact
+ *     string LpLoginRequest.start takes (cycle 1). The
+ *     base validates it at login through
+ *     LoginClient.normalizeStart; there is NO
+ *     lp_login_normalize_start symbol here — normalizeStart
+ *     is base-side, and the C side pins parse ->
+ *     to_start_uri -> parse(start_uri) identity instead.
+ *   - lp_slurl_to_display_label = toDisplayLabel:
+ *     "Region (x, y, z)". lp_slurl_to_coordinate_path =
+ *     toCoordinatePath: "Region/x/y/z" — the LoginScreen
+ *     custom-start field's round-trip form.
+ *
+ * The login flow (LoginScreen.kt :60-100, :300-360):
+ * start is Last / Home / Custom. Custom takes "Region,
+ * Region/x/y/z, or SLurl" in one field; every keystroke
+ * re-parses, the parsed destination becomes the start
+ * ("uri:Region&x&y&z"), a known hop grid switches the
+ * grid, and a blank-but-invalid input is an inline error
+ * ("Enter a valid region name, Region/x/y/z, or SLurl").
+ * An external SLurl received while disconnected prefills
+ * the same field (pendingLoginDestination) and switches
+ * the pane to sign-in. Linux: the same three-way
+ * start-location control in the LoginDialog, keyboard-first
+ * (Tab/Enter/Esc), specified in docs/SLURL-PARAMETERS.md
+ * §2 — LpLoginRequest.start already accepts the uri: form
+ * (cycle 1), so NO new login symbol is declared here.
+ *
+ * The teleport flow (ViewerHost.kt :266-300, Root.kt
+ * :331-395): handleExternalSlurl parses with parseUrl
+ * (strict — a plain region never teleports from outside);
+ * while DISCONNECTED / LOGGING_OUT it prefills the login
+ * start and switches the grid on a known host; while
+ * CONNECTING / CONNECTED it queues pendingTeleportPrompt
+ * and the shell shows "Teleport to SLurl?" with the
+ * destination label, the grid host when present, Cancel
+ * and Teleport buttons — the teleport fires ONLY on an
+ * explicit confirm (session.teleport(region, x, y, z)).
+ * Linux: lp_slurl_teleport is that confirmed verb
+ * (ViewerSession.teleport via lp_teleport's shape —
+ * region + float coords, MapNameRequest + TeleportLocation
+ * -Request under the cycle-15 epoch guard); the pending
+ * prompt state and the confirm dialog are Qt-shell state,
+ * specified in docs/SLURL-PARAMETERS.md §3 — no
+ * pending-destination state symbol is declared here.
+ *
+ * Map / splash equivalents (MapScreen.kt :68-81,
+ * GridSplashPanel.kt :302-325): the map parses its
+ * destination string and shows the region + float coords;
+ * the splash panel's WebView intercepts SLurl links with
+ * parseUrl. Linux: the map widget and the grid splash
+ * panel show lp_slurl_to_display_label / the float coords
+ * from the same parse — specified in
+ * docs/SLURL-PARAMETERS.md §5, no new symbol beyond the
+ * formatters above.
+ *
+ * Deep-link registration (MainActivity.kt :65-66,
+ * SlurlManifestAndFlowTest manifest test): Android
+ * registers secondlife://, sl://, hop:// and
+ * maps.secondlife.com/secondlife/ as VIEW/BROWSABLE
+ * intent-filters on a singleTask MainActivity. Linux
+ * registers the same three schemes as
+ * MimeType=x-scheme-handler/secondlife;x-scheme-handler/sl;
+ * x-scheme-handler/hop in packaging/linkpoint.desktop
+ * (installed with desktop-file-install / xdg-mime; the
+ * web host is NOT registered — https: is a generic
+ * scheme, no per-host handler exists on Linux). The
+ * argv / QCommandLineParser hand-off into the shell is
+ * specified in docs/SLURL-PARAMETERS.md §4, not built
+ * here (no Qt 6 on this VM).
+ *
+ * BASE FOLLOW-UP (recorded, not done here — base-seed
+ * untouched this cycle, U-67 in flight there; Session 2
+ * flag blocks base-seed ops): the parser lives in the
+ * Android trunk's core/tools/, i.e. in SHARED-core
+ * territory, not in an Android shell file. If it belongs
+ * in linkpoint-base commonMain, that is a base-side claim
+ * (WORK-QUEUE, owned by the base sessions) — this C
+ * contract mirrors the trunk function-for-function so
+ * the move is mechanical, and the Linux shell keeps
+ * calling these C names either way. Until the base
+ * exports the ABI, the parser runs in the stub (pure)
+ * and the session verbs fail honestly as LP_NOT_LINKED.
+ *
+ * Deliberately NOT declared: no AndroidManifest /
+ * intent-filter symbol (Linux registration is a file,
+ * not a call); no WebView / link-interceptor symbol
+ * (Qt-side); no lp_login_normalize_start (base-side
+ * LoginClient.normalizeStart); no pending-login /
+ * pending-teleport state symbol (Qt-shell state, see
+ * above); no hop-grid login-URL symbol (the matched grid
+ * key selects the grid; the login URL comes from the
+ * grid table, cycle 1); no SLurl fetch symbol (the
+ * parser is pure — no network, no grid lookup; the
+ * region lookup happens inside lp_teleport, as before).
+ *
+ * Traps pinned: parseUrl rejects plain regions — an
+ * external link must BE a SLurl; any ':' in a parse()
+ * input rejects it (never misread a URL as a region);
+ * query/fragment are stripped before the scheme match
+ * (the ?next= smuggle is dead); the region regex is
+ * ASCII-only (percent-decoded non-ASCII fails); app/
+ * accepts teleport/worldmap ONLY; hop:// requires a
+ * host; 5 segments reject; coords clamp, never reject;
+ * 127.6 rounds to 128, 127.5 rounds to 128 (tie toward
+ * +infinity, never banker's rounding); z defaults to 30,
+ * never 0; a numeric region name ("128") is legal — digits
+ * are \w in the region regex; a known hop grid switches the
+ * GRID, never the login URL; an in-session external SLurl NEVER
+ * teleports without an explicit confirm.
+ *
+ * FREEZE DELTA (PROPOSED-ONLY, the claim owns the
+ * freeze): +7 counted names — lp_slurl_parse,
+ * lp_slurl_parse_url, lp_slurl_known_grid_key,
+ * lp_slurl_to_start_uri, lp_slurl_to_display_label,
+ * lp_slurl_to_coordinate_path, lp_slurl_teleport. The
+ * LpSlurlDestination struct and the LP_SLURL_* constants
+ * carry no freeze count, per this header's convention.
+ * ================================================================== */
+
+/* SLurl coordinate defaults and bounds (SlurlParser.kt). */
+#define LP_SLURL_DEFAULT_X 128
+#define LP_SLURL_DEFAULT_Y 128
+#define LP_SLURL_DEFAULT_Z 30
+#define LP_SLURL_MIN_XY 0
+#define LP_SLURL_MAX_XY 255
+#define LP_SLURL_MIN_Z 0
+#define LP_SLURL_MAX_Z 4095
+#define LP_SLURL_REGION_MAX_LEN 64
+
+/* A parsed SLurl destination (SlurlDestination). `region`
+ * holds at most LP_SLURL_REGION_MAX_LEN chars; `grid_host`
+ * is "" when the link carries no grid authority (plain
+ * secondlife://, sl:// and web-map links). x/y are 0..255,
+ * z is 0..4095 — the parser clamps, so a filled struct is
+ * always in range; a hand-built struct outside range is
+ * rejected by the formatters and by lp_slurl_teleport. */
+typedef struct LpSlurlDestination {
+    char region[256];
+    int32_t x;
+    int32_t y;
+    int32_t z;
+    char grid_host[256];
+} LpSlurlDestination;
+
+/*
+ * lp_slurl_parse — SlurlParser.parse: parse any SLurl link
+ * supported by lp_slurl_parse_url, a uri:Region&x&y&z login
+ * start URI, a Region/x/y/z coordinate string, or a plain
+ * region name. Returns 1 and fills `out` on a match;
+ * returns 0 when the input parses to no destination (out
+ * untouched — this is a normal "not a SLurl" answer, not an
+ * error); returns -1 when `input` or `out` is NULL. Pure:
+ * the stub computes it for real.
+ */
+int lp_slurl_parse(const char* input, LpSlurlDestination* out);
+
+/*
+ * lp_slurl_parse_url — SlurlParser.parseUrl: STRICT SLurl
+ * link schemes only (secondlife://, sl://, hop://,
+ * http(s)://maps.secondlife.com/secondlife/,
+ * http(s)://(www.)slurl.com/secondlife/). Returns 1 and
+ * fills `out` on a match; returns 0 when the input is not
+ * a SLurl link (a plain region name returns 0 here even
+ * though lp_slurl_parse accepts it — external deep links
+ * fire on genuine links only); returns -1 when `url` or
+ * `out` is NULL. Pure: the stub computes it for real.
+ */
+int lp_slurl_parse_url(const char* url, LpSlurlDestination* out);
+
+/*
+ * lp_slurl_known_grid_key — SlurlParser.matchKnownGridKey:
+ * map a hop / grid-qualified SLurl host to a built-in grid
+ * key (one of LP_GRID_OSGRID / LP_GRID_KITELY /
+ * LP_GRID_ADITI / LP_GRID_AGNI). The host is lowercased
+ * and the port stripped before matching. Returns 1 and
+ * writes the key (NUL-terminated) when the host is known;
+ * returns 0 for an unknown, empty or NULL host (key_out is
+ * set to "" when non-NULL — the shell keeps its current
+ * grid). Pure: the stub computes it for real.
+ */
+int lp_slurl_known_grid_key(const char* grid_host,
+                            char* key_out, size_t key_out_len);
+
+/*
+ * lp_slurl_to_start_uri — SlurlDestination
+ * .toStartLocationUri: format "uri:Region&x&y&z", the exact
+ * string LpLoginRequest.start takes. Returns LP_OK; returns
+ * LP_INVALID_ARGUMENT for a NULL dest/out, a too-small out
+ * (the caller needs strlen(region)+32 bytes or more), an
+ * empty region, or coords outside 0..255 / 0..4095. Pure:
+ * the stub computes it for real.
+ */
+LpStatus lp_slurl_to_start_uri(const LpSlurlDestination* dest,
+                               char* out, size_t out_len);
+
+/*
+ * lp_slurl_to_display_label — SlurlDestination
+ * .toDisplayLabel: format "Region (x, y, z)" — the login
+ * field's supporting text, the teleport-confirm dialog's
+ * title line, and the map / splash destination label.
+ * Returns LP_OK; LP_INVALID_ARGUMENT as in
+ * lp_slurl_to_start_uri. Pure: the stub computes it.
+ */
+LpStatus lp_slurl_to_display_label(const LpSlurlDestination* dest,
+                                   char* out, size_t out_len);
+
+/*
+ * lp_slurl_to_coordinate_path — SlurlDestination
+ * .toCoordinatePath: format "Region/x/y/z" — the LoginDialog
+ * custom-start field's round-trip form (a stored uri: start
+ * is shown to the user in this form). Returns LP_OK;
+ * LP_INVALID_ARGUMENT as in lp_slurl_to_start_uri. Pure:
+ * the stub computes it.
+ */
+LpStatus lp_slurl_to_coordinate_path(const LpSlurlDestination* dest,
+                                     char* out, size_t out_len);
+
+/*
+ * lp_slurl_teleport — teleport to a parsed SLurl destination
+ * (ViewerSession.teleport(region, x, y, z), called ONLY
+ * after the user confirms the external-teleport dialog —
+ * the C call itself performs no confirmation). `dest` must
+ * be a lp_slurl_parse(d) destination (region non-empty,
+ * coords in range). Returns 0 when the lookup + request
+ * started (the outcome is observed via
+ * lp_teleport_session, under the cycle-15 epoch guard);
+ * non-zero when the base is not linked or `dest` is NULL
+ * / has an empty region / has out-of-range coords. The
+ * region lookup is async (MapNameRequest, 15 s timeout)
+ * exactly as in lp_teleport; the grid-visible traffic is
+ * unchanged.
+ */
+int lp_slurl_teleport(const LpSlurlDestination* dest);
+
 
 #ifdef __cplusplus
 }

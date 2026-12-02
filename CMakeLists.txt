@@ -1165,3 +1165,23 @@ add_executable(cycle73_harness
     tools/cycle73_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(cycle73_harness PRIVATE include)
+
+# cycle74_harness — mirror cycle 74 (Dec 2, 2026): SLurl link +
+# coordinate parsing in the login and teleport flows (Android
+# remote main 9fc18230, Merge PR #4). The parser is pure — the
+# stub computes it for real, transcribed function-for-function
+# from SlurlParser.kt; S1–S4 reproduce the trunk's four
+# ToolsTest slurl tests vector-for-vector, S5–S10 pin the
+# remaining code paths, the formatters, the known-grid-key
+# table, the teleport verb and the login composition. Only
+# lp_slurl_teleport is a session verb: it fails honestly as
+# LP_NOT_LINKED until the real .so exists. Same standing as
+# the other harnesses: a LINK CHECK ONLY. The Qt 6 consumption
+# (LoginDialog custom-start mode, teleport-confirm dialog,
+# .desktop deep-link registration, map/splash destination
+# labels) and the live legs are specified in
+# docs/SLURL-PARAMETERS.md, not probed here.
+add_executable(cycle74_harness
+    tools/cycle74_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(cycle74_harness PRIVATE include)
