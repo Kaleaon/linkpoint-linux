@@ -5022,3 +5022,150 @@ this cycle.
   work, /tmp harness binaries removed.
 - Base-seed untouched (U-67 in flight there; Session 2
   flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 43 (Dec 1, 2026)
+
+## 1. What landed
+
+U-74 Accessibility pack (design §14, Tier 2, Medium — ABSENT).
+Grounded in the Apple session 347 survey (F347.1–F347.11, T1–T7),
+the Windows WinUI 3 shell spec (Session 193, 936 lines, SPEC not
+a claim), and the base + C-ABI claim pre-stages (Sessions 194/195).
+Mirrored on Linux this cycle (remote main `2f7760cd`, local
+`4f2ef64`, tree `628d0eec` == local tree, parent `6df8404d`):
+
+- `include/linkpoint_base.h` — new "Accessibility pack (U-74)"
+  section after the sun-shadow section (+447 lines). The
+  five-field `# linkpoint-accessibility-settings v1` format
+  (colourblind off|protan|deutan|tritan, high_contrast bool,
+  text_scale system|large|extra_large, reduce_motion bool,
+  captions_mode unavailable-only-in-v1), with the Okabe-Ito
+  palette (8 colours), the cue-role table (spec §3: chat other
+  #0072B2, chat self #009E73, chat object #E69F00; chat system
+  NEVER recoloured — the cue is italic type; radar friend
+  #009E73, radar stranger #D55E00, speaking #E69F00, voice
+  meter #56B4E9, name-tag #0072B2, camera-preset active
+  #009E73; minimap returns 0 — no host until U-79), the remap
+  action enum (14 actions; toggleable: walk, fly, mouselook,
+  camera orbit, push-to-talk, run; hold-only: strafe, turn,
+  jump, sit/stand), the default keys (WASD + QE — only Walk
+  forward -> KeyW is fixture-pinned, D-A11Y-L6), and 13 pure
+  helpers computed for real in the stub (defaults, validation,
+  text-scale factor 1.0/1.25/1.50 + scaled-pt goldens 16 ->
+  20.0/24.0, cue-colour lookup, parse/serialize round-trip,
+  toggleable/resolve, default key, conflict predicate,
+  capability table, comfort FOV, Director smoothing factor
+  0.1052 at 60 fps / 0.0 with reduce_motion on). Two counted
+  session verbs, PROPOSED-ONLY: `lp_accessibility_get_settings`
+  (writes the format text) + `lp_accessibility_set_settings`
+  (takes the format text) — freeze +2 -> 216 standalone / 226
+  standing order (pre-stage chain 152 -> 154 / 186 -> 188).
+  Deliberate absences, recorded not faked: NO caption verb
+  (blocked on the audio tap), NO high-contrast enable verb
+  (no Ktheme variant minted), NO remap-table field in the core
+  format (B8.5 O1 — it lives in the shell-owned controller
+  mappings file).
+- `tools/linkpoint_base_stub.cpp` — stub extension (+359 lines):
+  all 13 pure helpers computed for real; the two session verbs
+  fail honestly (LP_NOT_LINKED; the getter echoes the DEFAULT
+  serialisation, never a live value; the setter never stores
+  the caller's text and never refuses on content — fail-safe
+  parse IS the validation).
+- `tools/accessibility_harness.cpp` + CMake target — 163 checks,
+  ALL OK, first run (after one harness-side fix: a lambda
+  returning mixed int/bool — the stub and header were right,
+  the harness was wrong). The harness counts checks live (the
+  `checks` counter, printed at the end) instead of a hardcoded
+  literal — the hardcoded form miscounted twice in prior
+  cycles and a live counter cannot drift from the checks run.
+- `docs/U74-ACCESSIBILITY-PARAMETERS.md` — Qt 6 consumption:
+  the ninth Settings category (ACCESSIBILITY pane, M2 row
+  states), the remap editor (KEYBOARD table + hold↔toggle
+  column + conflict banner), the cue-swap hosts by milestone,
+  the persistence file
+  (`~/.config/linkpoint/accessibility/<account>/accessibility-settings.txt`),
+  the Linux row texts (captions: no system live-captions
+  fallback on Linux; screen reader: Orca/AT-SPI), live legs
+  L1–L6, and decisions D-A11Y-L1–L10 + gaps G-A11Y-L1–L7.
+
+No other file carries an accessibility rule: the header section
+is the only place the format is recorded, and no
+`lp_accessibility` symbol exists anywhere else in the tree
+(grep after the edits: the only hits are the header section,
+the stub, the harness, this record, and the parameters doc).
+
+## 2. What did NOT change
+
+- No base work: base-seed untouched (U-67 in flight there;
+  Session 2 flag blocks base-seed ops). No WORK-QUEUE claim —
+  no U-74 base half exists (no queue item, only the pre-stage).
+- No other contract touched: login, animesh, E-1, U-59, E-3,
+  voice-gate, U-60, eviction, camera, camera-floater,
+  light-fade, LOD-policy, LOD-UI, retry-teleport,
+  teleport-overlay, U-62, E-3-remainder, U-64, U-67, U-68,
+  U-63, spot-shadows, U-63 LANGUAGE-section, U-69 streaming,
+  spot-projector, U-65, material-pass, E-4 water-fog,
+  Director, diagnostics, layout-theme, Filament, HUD, E-4
+  glint, sun-shadow, script-dialog, and session-scope
+  contracts all untouched.
+- `src/SessionController.cpp` untouched: no call-site change —
+  the accessibility surface lives behind `lp_accessibility_
+  get_settings` / `lp_accessibility_set_settings` once the
+  export lands.
+
+## 3. Verification (this sandbox)
+
+All 38 harnesses compiled clean (g++ -std=c++17 -Wall -Wextra
+-Iinclude, one shared stub object, zero warnings) and ran rc 0
+with zero [FAIL] markers; /tmp binaries removed after.
+Counts match cycle 42 exactly, plus the new accessibility
+harness:
+
+- accessibility 163 (new), scope 13, script_dialogs 85,
+  sun_shadow 120, water_glint 78, e1_light 13, e3_light 14,
+  u60_text_mode 29, eviction 28, camera 73, camera_floater 36,
+  light_fade 29, macro 22, voice_gate 14, mesh_lod 47,
+  lod_ui 54, teleport 32, teleport_ui 63,
+  u62_voice_moderation 105, e3_remainder 55,
+  account_creation 114, u67_recording_consent 44,
+  motion_interpolation 50, i18n 99, spot_shadow 53,
+  language_section 87, streaming 78, spot_projector 98,
+  omnifilter 214, material 65, e4_water_fog 60, director 236,
+  diagnostics 110, layout_theme 493, filament 33, hud 76;
+  login + animesh ran rc 0 base_not_linked (different output
+  format). The macro harness's 7 / teleport's 4 /
+  teleport_ui's 9 "FAILED" strings are the expected
+  enum/phase names on [ok] lines, counts matching prior
+  cycles exactly.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed).
+
+## 4. Live legs (not claimed)
+
+Live accessibility legs L1–L6 (login push once even when
+defaults; row flips round-trip the file and follow the
+session flags; remap + hold↔toggle latch proven by
+keyboard-driven movement vs the local OpenSim; largest text
+size in fr/ja with no truncation; reduce motion crossfade
+with the E-3 light fade unchanged + Director smoothing 0
+with the flag on; captions row honest on a live session)
+still wait on the base C ABI export (link the real
+`liblinkpoint-base.so`) + a live session on the local
+OpenSim. No live leg is claimed by this cycle.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base .so link (no C ABI export yet; this section adds +2
+  counted names — the freeze moves to 216 standalone / 226
+  standing order, PROPOSED-ONLY until the C-ABI claim
+  freezes it).
+- Live legs L1–L6 wait on the .so + a live session + the
+  Filament 3D view.
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only
+  work, /tmp harness binaries removed.
+- Base-seed untouched (U-67 in flight there; Session 2
+  flag blocks base-seed ops).
