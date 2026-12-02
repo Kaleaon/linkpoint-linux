@@ -605,7 +605,9 @@ int lp_env_scene_light_strength(float* out);
  * additive: amblitFrag · (1-s) · baseColor/π, where amblitFrag =
  * uAmblitGrey × ambientLightingFactor(material.normal,
  * uAmblitLightDir), from per-frame uniforms (uAmblitGrey,
- * uAmblitLightDir, uAmblitProbeScale). At s = 1 the additive
+ * uAmblitLightDir, uAmblitWeight — the PRECOMPUTED 1-s, NOT the
+ * raw probe scale; there is no uAmblitProbeScale uniform, session
+ * 262 corrected the design's naming). At s = 1 the additive
  * vanishes and the material is pure probe — exactly the viewer
  * at defaults. NOT emissive (must never trip bloom); NOT
  * ambientOcclusion. CONSEQUENCE: DynamicSH.iblIntensity
@@ -613,28 +615,35 @@ int lp_env_scene_light_strength(float* out);
  * the probe-scale rule. The Linux amblit RESOLVER contract
  * (the pure functions below, mirror cycle 57) is declared in
  * the "Analytic amblit term (E-6 remainder)" section that
- * follows this one; the material-wiring uniform BINDING
- * (uAmblitGrey / uAmblitLightDir / uAmblitProbeScale into
- * prim_lit.mat + the postLightingColor additive) is the
- * follow-up, NOT this cycle.
+ * follows this one; the material-wiring contract (the three
+ * uniforms + reamblit + iblIntensity(ambient, probeScale) +
+ * probe-scale-aware fingerprint) is declared in the "Amblit
+ * material wiring (E-6 remainder, session 262)" section after
+ * it (mirror cycle 59).
  *
  * Deliberately NOT declared:
- *   - No amblit MATERIAL / RENDERER binding symbol — no
- *     uniform-binding call, no prim_lit.mat / masked-sibling
- *     material symbol, no EnvironmentRenderer bind symbol.
- *     The pure resolver (tmpAmbient / amblitRaw /
+ *   - No amblit MATERIAL / RENDERER binding symbol in THIS
+ *     section — no uniform-binding call, no prim_lit.mat /
+ *     masked-sibling material symbol, no EnvironmentRenderer
+ *     bind symbol. The pure resolver (tmpAmbient / amblitRaw /
  *     ambientLightingFactor / amblitGreyPerFrame /
  *     amblitClassicPerFrame / probeMixWeights /
  *     mixAmblitProbe / probeScaleForAsset / resolveBind) IS
  *     declared in the section below (mirror cycle 57); the
- *     binding that consumes it arrives with the material
- *     wiring (Android session 262).
+ *     binding that consumes it is declared in the "Amblit
+ *     material wiring" section after it (mirror cycle 59:
+ *     lp_materials_reamblit + lp_dynamic_sh_ibl_intensity +
+ *     lp_env_indirect_light_update + lp_env_reflections_update
+ *     + lp_env_sky_probe_scale).
  *   - No SH-ambient symbol — the viewer has no SH irradiance
  *     builder; the SH colours carry no ambient term.
- *   - No reflection_probe_ambiance / probe-scale symbol — the
- *     probe scale is a Sky asset value read by the base; the
- *     shell's IndirectLight intensity rule (s²) is the wiring
- *     chunk, not a symbol here.
+ *   - No reflection_probe_ambiance / probe-scale symbol in THIS
+ *     section — the probe scale is a Sky asset value read by
+ *     the base; the shell reads the resolved scale through
+ *     lp_env_sky_probe_scale (wiring section, mirror cycle 59)
+ *     and feeds it to lp_amblit_resolve_bind /
+ *     lp_dynamic_sh_ibl_intensity — it never parses the asset
+ *     itself.
  *   - No irradiance-cubemap / probe-render symbol — the probe
  *     render + irradiance filter are base/renderer-internal.
  *   - No getSunAmbient / getMoonAmbient C++-port symbol — the
@@ -836,16 +845,23 @@ int lp_env_sun_ambient(float rgb[3]);
  *       symbol is declared anywhere in this section.
  *
  * Per-frame uniforms the shell binds once per frame from one
- * environment sample (see docs/AMBLIT-PARAMETERS.md):
+ * environment sample (see docs/AMBLIT-PARAMETERS.md) — exactly
+ * THREE, the precomputed mix weight, NOT the raw probe scale
+ * (session 262 corrected the design's uAmblitProbeScale naming;
+ * there is no uAmblitProbeScale uniform anywhere — the shader
+ * stays dumb, AmblitMaterialTest bothLitMaterialsDeclareThe-
+ * AmblitUniforms asserts its absence):
  *   uAmblitGrey       — lp_amblit_grey_per_frame (the
  *                       non-classic grey scalar)
  *   uAmblitLightDir   — the sample's light direction
  *                       (lp_env_light_direction, E-1)
- *   uAmblitProbeScale — the sky's resolved
- *                       reflectionProbeAmbiance (absent key → 1.0)
  *   uAmblitWeight     — amblitWeight from probeMixWeights
  *                       (1 at s = 0, 0 at s = 1; the shader
  *                       multiplies the additive by it)
+ * The sky's resolved reflectionProbeAmbiance is an INPUT to
+ * lp_amblit_resolve_bind / lp_dynamic_sh_ibl_intensity (read
+ * per frame through lp_env_sky_probe_scale, wiring section),
+ * never a uniform.
  * lp_amblit_resolve_bind resolves grey + both weights from one
  * sample so the shader additive and the IBL intensity can never
  * disagree about the mix.
@@ -869,13 +885,16 @@ int lp_env_sun_ambient(float rgb[3]);
  * non-classic, and the Linux shell binds the grey scalar.
  *
  * Deliberately NOT declared:
- *   - No material / renderer implementation symbol — no
- *     prim_lit.mat / masked-sibling symbol, no uniform-bind
- *     call, no EnvironmentRenderer bind symbol, no
- *     IndirectLightManager / ReflectionsManager symbol, no
- *     iblIntensity symbol. The wiring chunk (Android session
- *     262) owns those; this section is the resolver + the
- *     Filament-expression contract only.
+ *   - No material / renderer implementation symbol in THIS
+ *     section — no prim_lit.mat / masked-sibling symbol, no
+ *     uniform-bind call, no EnvironmentRenderer bind symbol.
+ *     The wiring chunk (Android session 262, mirror cycle 59)
+ *     declares them in the "Amblit material wiring" section
+ *     that follows this one (lp_materials_reamblit +
+ *     lp_dynamic_sh_ibl_intensity + lp_env_indirect_light_-
+ *     update + lp_env_reflections_update +
+ *     lp_env_sky_probe_scale + the lp_amblit_fragment_term
+ *     pure helper that pins the shader arithmetic).
  *   - No emissive symbol, no ambientOcclusion symbol (see
  *     (c) above).
  *   - No Sky-asset symbol — reflectionProbeAmbiance is a Sky
@@ -1050,6 +1069,348 @@ double lp_amblit_probe_scale_for_asset(int has_asset_value,
 LpAmblitBind lp_amblit_resolve_bind(const double ambient[3],
                                     double cloud_shadow,
                                     double probe_scale);
+
+/* ---- Amblit material wiring (E-6 remainder, session 262) -------- */
+/*
+ * Contract for the base's amblit material-wiring surface, landed
+ * in Kaleaon/Linkpoint-Android main f2016b31 (session 262, local
+ * 4e0e4e8, tree 8af76829; capture note amblit-wiring-s262.md).
+ * Source of truth (read-only, do not modify the Android trunk):
+ *   core/.../env/Amblit.kt — AmblitBind / resolveBind (the
+ *     resolver, mirror cycle 57) + AmblitTest 16/16 (13 resolver
+ *     + 3 resolveBind)
+ *   core/.../env/DynamicSH.kt — iblIntensity(ambient, probeScale
+ *     = 1.0) + fingerprint + IBL_INTENSITY_* + SH/INTENSITY
+ *     FINGERPRINT_QUANTUM + DynamicSHTest 15/15
+ *   core/.../env/Environment.kt — Sky.reflectionProbeAmbiance
+ *     (DEFAULT_SKY 1.0; normalizeSky reads both
+ *     reflection_probe_ambiance and reflectionProbeAmbiance,
+ *     absent/garbage key → 1.0 auto-adjust at parse, present
+ *     value passes through incl. 0.0; blendSky lerps it) +
+ *     EnvTest 12/12
+ *   app/.../world/Materials.kt:438 — Materials.reamblit(grey,
+ *     lightDir, weight) + AmblitMaterialTest 5/5
+ *   app/.../world/WorldRenderer.kt:828 — syncEnvironment calls
+ *     reamblit right after materials.relight(lighting), ~1/s
+ *   app/.../world/IndirectLightManager.kt:66 — update gains
+ *     probeScale (default 1.0)
+ *   app/.../world/ReflectionsManager.kt:72 — update fingerprints
+ *     with the probe-scale-aware intensity from
+ *     sample.sky.reflectionProbeAmbiance
+ *   materials/prim_lit.mat + prim_lit_mask.mat — the three
+ *     uniforms + the accumulation block after the projector
+ *     block (design §6, E-6 remainder; session 262)
+ *
+ * THE WIRING, in one paragraph: the per-frame bind is resolved
+ * ONCE from one environment sample (lp_amblit_resolve_bind:
+ * grey + amblitWeight + probeWeight) and the two halves of the
+ * viewer mix travel together — the amblit half as the
+ * postLightingColor additive in the two lit materials (pushed
+ * by lp_materials_reamblit from syncEnvironment right after
+ * relight, ~1/s cadence), the probe half as the IndirectLight
+ * intensity (lp_dynamic_sh_ibl_intensity, the Lumiya
+ * luminance×4 base × the s² probe weight, pushed by
+ * lp_env_indirect_light_update). The reflections cubemap +
+ * skybox rebuild on the same sync because
+ * lp_env_reflections_update fingerprints with the SAME
+ * probe-scale-aware intensity. One resolver, so the shader
+ * additive and the IBL intensity can never disagree about the
+ * mix.
+ *
+ * SKY PROBE SCALE — Sky.reflectionProbeAmbiance is the RESOLVED
+ * scale (LLSettingsSky reflection_probe_ambiance; absent/garbage
+ * key → 1.0 auto-adjust at parse, present value passes through
+ * including 0.0, lerps in blendSky, 1.0 in DEFAULT_SKY + the
+ * legacy WindLight presets). The shell never parses the asset:
+ * it reads the current sample's resolved scale through
+ * lp_env_sky_probe_scale (session verb) and feeds it to
+ * lp_amblit_resolve_bind / lp_dynamic_sh_ibl_intensity.
+ * lp_amblit_probe_scale_for_asset (cycle 57) stays the
+ * asset-presence rule for offline/asset work.
+ *
+ * IBL INTENSITY — DynamicSH.iblIntensity(ambient, probeScale):
+ * the Lumiya rule (luminance(ambient) × 4, Rec.709 weights
+ * 0.2126/0.7152/0.0722, base clamped to [0.05, 4.0]) times the
+ * probe weight (probeMixWeights — s² in [0, 1], the raw scale
+ * above 1, 0 below 0), final result clamped to [0, 4.0]. At
+ * s = 1 this is exactly the old Lumiya rule; at s = 0 the
+ * intensity is 0.0 — the old 0.05 floor is GONE from the
+ * RESULT (it survives only inside the base clamp: a 0.05
+ * floor on the final value would leak probe light at s = 0).
+ * Upper clamp stays 4.0. NOTE the −0.0 trap: probeMixWeights
+ * at s < 0 yields probeWeight −0.0 (0.0 × a negative scale);
+ * the intensity is then −0.0, which compares equal to 0.0
+ * under == but is NOT identical under Kotlin data-class ==
+ * / Double.equals — the harness compares field-wise with an
+ * epsilon, never with == on the struct. C's == treats −0.0
+ * as equal to 0.0; the trap is recorded here so no mirror
+ * shell re-introduces a data-class comparison on the bind.
+ *
+ * INDIRECT LIGHT + REFLECTIONS — IndirectLightManager.update
+ * gains probeScale (default 1.0): the intensity is
+ * iblIntensity(ambient, probeScale) and the fingerprint is
+ * DynamicSH.fingerprint(sh, intensity) — a probe-scale move
+ * rebuilds the IndirectLight. ReflectionsManager.update
+ * fingerprints with the probe-scale-aware intensity from
+ * sample.sky.reflectionProbeAmbiance — a probe-scale move
+ * rebuilds the IndirectLight AND the cubemap skybox on the
+ * same sync. The fingerprint quanta (SH 0.002, intensity
+ * 0.01, absolute — NOT Lumiya's relative step, which
+ * collapsed to a constant 100 and could never move the
+ * fingerprint) are pinned as constants below.
+ *
+ * REAMBLIT — Materials.reamblit(grey, lightDir, weight) pushes
+ * uAmblitGrey / uAmblitLightDir / uAmblitWeight onto EVERY
+ * cached lit + lit-masked instance, called from
+ * WorldRenderer.syncEnvironment right after
+ * materials.relight(lighting) (~1/s cadence; new instances
+ * start with the material defaults — weight 0, no additive —
+ * until the next sync). Unconditional on the dynamic-sky IBL
+ * flag: amblit is the analytic ambient the viewer always
+ * applies (softenLightF); at the default scale the weight is 0
+ * and the additive vanishes. The C ABI verb is
+ * lp_materials_reamblit (session verb, fails honestly until
+ * the export lands). The uniforms are FLOAT in the material
+ * (the bind is resolved in double, then narrowed — the trunk
+ * passes .toFloat()); the C verb takes doubles and the base
+ * narrows them, exactly like the trunk.
+ *
+ * THE MATERIALS — prim_lit.mat + prim_lit_mask.mat carry three
+ * parameters (uAmblitGrey float, uAmblitLightDir float3,
+ * uAmblitWeight float — the PRECOMPUTED 1−s, NOT the raw
+ * scale) and the accumulation block AFTER the projector block:
+ *   amblitFrag = grey × ambientLightingFactor(normal, lightDir)
+ *   term = amblitFrag × weight × baseColor/π
+ *   material.postLightingColor += vec4(term, 0.0)
+ * The term ACCUMULATES (+=) — it must NEVER overwrite the
+ * projector term (postLightingColor is write-once in the
+ * projector code, plain `=` inside the uUseProjector block;
+ * exactly one plain assignment exists in each material).
+ * NOT emissive (never trips bloom), NOT ambientOcclusion
+ * (already carries the ORM occlusion). Unlit materials
+ * (prim.mat, prim_blend.mat) carry no amblit term — their
+ * ambient is the hand-rolled uAmbientColor. The masked
+ * sibling's fog-hook ordering vs postLightingColor is
+ * UNPINNED (the s246 open flag; the amblit term rides the
+ * same slot as the projector term, so no new question).
+ * The Linux shell has no .mat files to edit in this repo —
+ * the Filament materials live in the base/app tree — so the
+ * material expression is pinned here as the
+ * lp_amblit_fragment_term PURE helper (the shader arithmetic,
+ * computed for real by the stub) and the harness proves the
+ * accumulation rule on it: projector + term, never term
+ * alone, and at weight 0 the term is exactly 0 and the
+ * projector survives bit-for-bit.
+ *
+ * TYPES: the bind/resolver stays double (cycle 57, 1e-12
+ * pins); the IBL intensity + fingerprint + fragment term
+ * follow the trunk's types — intensity is FLOAT (the trunk's
+ * Float, DynamicSHTest pins at 1e-3), the fingerprint is
+ * int64 (the trunk's Long), the fragment term is double
+ * (it composes the double bind). NULL array arguments are
+ * ignored silently (no crash, no output); NULL is never a
+ * live value.
+ *
+ * Deliberately NOT declared:
+ *   - No Filament implementation symbol — no Engine/Scene/
+ *     IndirectLight/Texture handle, no material-instance
+ *     handle, no cubemap/skybox builder. The shell's Filament
+ *     consumption (one IndirectLight rebuild on fingerprint
+ *     move, one cubemap skybox rebuild on the same sync, the
+ *     three uniforms per lit instance) is specified in
+ *     docs/AMBLIT-PARAMETERS.md, not declared here.
+ *   - No emissive symbol, no ambientOcclusion symbol (see
+ *     above — grep the section if you doubt it).
+ *   - No Sky-asset parsing symbol — the shell reads the
+ *     resolved scale, never the asset (see above).
+ *   - No syncEnvironment symbol — the ~1/s cadence + the
+ *     relight-then-reamblit order are a shell render-loop
+ *     contract (docs/AMBLIT-PARAMETERS.md §4), not a base
+ *     call; the base exposes the verbs, the shell sequences
+ *     them.
+ *   - No uAmblitProbeScale uniform — the mix weight is
+ *     precomputed on the CPU (resolveBind); the shader stays
+ *     dumb. The name appears in this comment ONLY as the
+ *     correction record.
+ *
+ * COUNTED NAMES (this section): +4 session verbs —
+ * lp_env_sky_probe_scale, lp_materials_reamblit,
+ * lp_env_indirect_light_update, lp_env_reflections_update.
+ * PROPOSED-ONLY — the freeze moves 302 -> 306 standalone /
+ * 312 -> 316 standing order. The three pure helpers
+ * (lp_dynamic_sh_ibl_intensity, lp_dynamic_sh_fingerprint,
+ * lp_amblit_fragment_term) are computed for real by the stub
+ * and are NOT counted names, exactly as the cycle-57 pure
+ * helpers.
+ *
+ * STATUS (Dec 2, 2026): same as the login/animesh/E-1/macro
+ * surfaces — the base does NOT yet export these symbols. These
+ * declarations are the TARGET CONTRACT the base-side export
+ * must satisfy.
+ */
+
+/* The IBL intensity constants — DynamicSH.kt, pinned session 262. */
+#define LP_DYNAMIC_SH_IBL_INTENSITY_FACTOR 4.0f
+/* Lumiya luminance×4 base factor. */
+#define LP_DYNAMIC_SH_IBL_INTENSITY_MIN 0.05f
+/* Base-clamp floor — inside the base ONLY; the final result can
+   still be 0.0 at s = 0 (the old floor on the RESULT is gone). */
+#define LP_DYNAMIC_SH_IBL_INTENSITY_MAX 4.0f
+/* Upper clamp on the final intensity, unchanged. */
+#define LP_DYNAMIC_SH_FINGERPRINT_QUANTUM 0.002f
+/* SH-coefficient change quantum (DynamicSH.fingerprint). */
+#define LP_DYNAMIC_SH_INTENSITY_FINGERPRINT_QUANTUM 0.01f
+/* Intensity change quantum — ABSOLUTE, not Lumiya's relative
+   step (which collapsed to a constant 100 and could never move
+   the fingerprint). */
+#define LP_DYNAMIC_SH_COEFFS 27
+/* SH coefficients: 9 basis functions x 3 channels (RGB), order
+   L00 L1-1 L10 L11 L2-2 L2-1 L20 L21 L22 — the layout
+   IndirectLight.Builder.irradiance(3, sh) expects. */
+
+/* The three per-frame amblit uniform names — prim_lit.mat +
+ * prim_lit_mask.mat, session 262. There is NO fourth uniform:
+ * the probe scale is precomputed into uAmblitWeight on the CPU. */
+#define LP_AMBLIT_UNIFORM_GREY "uAmblitGrey"
+#define LP_AMBLIT_UNIFORM_LIGHT_DIR "uAmblitLightDir"
+#define LP_AMBLIT_UNIFORM_WEIGHT "uAmblitWeight"
+
+/*
+ * lp_dynamic_sh_ibl_intensity — DynamicSH.iblIntensity(ambient,
+ * probeScale = 1.0): the Lumiya luminance×4 base
+ * (luminance = 0.2126·R + 0.7152·G + 0.0722·B, base clamped to
+ * [0.05, 4.0]) times the probe weight (lp_amblit_probe_mix_-
+ * weights — s² in [0, 1], the raw scale above 1, 0 below 0),
+ * final result clamped to [0, 4.0]. `ambient` is the preset's
+ * display-space RGB as FLOAT (the same values the
+ * EnvironmentRenderer puts into Lighting.ambient); `probe_scale`
+ * is the sky's resolved reflectionProbeAmbiance (1.0 by
+ * default). Pure; computed for real by the stub. At s = 1 this
+ * is exactly the old Lumiya rule; at s = 0 the result is 0.0
+ * (or −0.0 for s < 0 — see the trap note above — which
+ * compares equal to 0.0 under ==).
+ */
+float lp_dynamic_sh_ibl_intensity(const float ambient[3],
+                                  double probe_scale);
+
+/*
+ * lp_dynamic_sh_fingerprint — DynamicSH.fingerprint(sh,
+ * intensity): change detection for the IndirectLight /
+ * reflections rebuilds. Quantized so a rebuild happens only
+ * when something visible moved — SH coefficients at 0.002,
+ * intensity at 0.01 (absolute). The quantize rule is Kotlin
+ * Math.round(float) — floor(x + 0.5) — applied per value, then
+ * fp = fp * 31 + q accumulated from 17 over all 27 SH
+ * coefficients + the intensity. Pure; computed for real by
+ * the stub. The caller passes the PROBE-SCALE-AWARE intensity
+ * (lp_dynamic_sh_ibl_intensity with the sample sky's
+ * reflectionProbeAmbiance) — a probe-scale move MUST move the
+ * fingerprint, so the IndirectLight and the cubemap skybox
+ * rebuild on the same sync.
+ */
+int64_t lp_dynamic_sh_fingerprint(const float sh[27],
+                                  float intensity);
+
+/*
+ * lp_amblit_fragment_term — the shader arithmetic of the
+ * amblit accumulation block (prim_lit.mat / prim_lit_mask.mat,
+ * session 262), as a pure helper so the harness can pin it:
+ *   term = grey × ambientLightingFactor(normal, lightDir)
+ *          × weight × baseColor/π
+ * `base_color` is the material baseColor.rgb (linear); `grey`
+ * is the bind grey (uAmblitGrey); `normal` the (already
+ * normal-mapped) material.normal; `light_dir` the sample's
+ * light direction (uAmblitLightDir); `weight` the precomputed
+ * mix weight (uAmblitWeight = 1−s). Pure; fills out[3];
+ * computed for real by the stub. The SHADER adds this term
+ * into postLightingColor (+=) after the projector block's
+ * plain `=` — it never overwrites the projector term, and at
+ * weight 0 the term is exactly 0.0. This helper computes the
+ * term only; the accumulation is the shader's job, pinned by
+ * the harness composition check.
+ */
+void lp_amblit_fragment_term(const double base_color[3],
+                             double grey,
+                             const double normal[3],
+                             const double light_dir[3],
+                             double weight,
+                             double out[3]);
+
+/*
+ * lp_env_sky_probe_scale — the current environment sample's
+ * resolved Sky.reflectionProbeAmbiance (the trunk's
+ * sample.sky.reflectionProbeAmbiance). Returns 0 on success
+ * and fills `out`; non-zero with "base_not_linked" until the
+ * export lands. The shell reads this once per frame alongside
+ * lp_env_ambient_state / lp_env_light_state and feeds it to
+ * lp_amblit_resolve_bind / lp_dynamic_sh_ibl_intensity — one
+ * sample, one scale, so the additive and the intensity can
+ * never disagree. The value is the RESOLVED scale (absent key
+ * → 1.0); the shell never parses the Sky asset itself.
+ */
+int lp_env_sky_probe_scale(double* out);
+
+/*
+ * lp_materials_reamblit — Materials.reamblit(grey, lightDir,
+ * weight): push uAmblitGrey / uAmblitLightDir / uAmblitWeight
+ * onto EVERY cached lit + lit-masked material instance. Called
+ * from the shell's syncEnvironment equivalent right after the
+ * relight step, on the ~1/s environment cadence; new instances
+ * start with the material defaults (weight 0, no additive)
+ * until the next sync. Unconditional on the dynamic-sky IBL
+ * flag. Returns 0 on success, non-zero with
+ * "base_not_linked" until the export lands. The arguments are
+ * doubles (the bind is resolved in double); the base narrows
+ * them to float for the material uniforms, exactly like the
+ * trunk's .toFloat().
+ */
+int lp_materials_reamblit(double grey,
+                          const double light_dir[3],
+                          double weight);
+
+/*
+ * lp_env_indirect_light_update — IndirectLightManager.update
+ * (engine, scene, sh, ambient, reflections, probeScale): rebuild
+ * the scene's IndirectLight from the sample's SH only when the
+ * fingerprint moved; the intensity is
+ * lp_dynamic_sh_ibl_intensity(ambient, probe_scale) and the
+ * fingerprint is lp_dynamic_sh_fingerprint(sh, intensity) — a
+ * probe-scale move rebuilds the IndirectLight. `sh` is the
+ * 27-coefficient pre-scaled irradiance SH (FloatArray(27) in
+ * IndirectLight.Builder.irradiance(3, sh) order); `ambient`
+ * is Lighting.ambient (display-space RGB, float);
+ * `probe_scale` the sample sky's resolved
+ * reflectionProbeAmbiance (1.0 by default). Returns 0 on
+ * success, non-zero with "base_not_linked" until the export
+ * lands; `rebuilt` (when non-NULL) is 1 when the IndirectLight
+ * was rebuilt on this call, 0 when the fingerprint was
+ * unchanged and nothing was rebuilt.
+ */
+int lp_env_indirect_light_update(const float sh[27],
+                                 const float ambient[3],
+                                 double probe_scale,
+                                 int* rebuilt);
+
+/*
+ * lp_env_reflections_update — ReflectionsManager.update(engine,
+ * scene, sample, ambient): regenerate the reflections cubemap +
+ * skybox from the same sample, fingerprint-gated. The
+ * fingerprint is lp_dynamic_sh_fingerprint(sh,
+ * lp_dynamic_sh_ibl_intensity(ambient, probe_scale)) — the
+ * PROBE-SCALE-AWARE intensity from the sample sky's
+ * reflectionProbeAmbiance — so a probe-scale move rebuilds the
+ * cubemap skybox on the same sync as the IndirectLight. `sh`
+ * is the sample's 27-coefficient SH; `ambient` is
+ * Lighting.ambient; `probe_scale` the sample sky's resolved
+ * reflectionProbeAmbiance. Returns 0 on success, non-zero
+ * with "base_not_linked" until the export lands; `rebuilt`
+ * (when non-NULL) is 1 when the cubemap + skybox were rebuilt
+ * on this call, 0 when the fingerprint was unchanged.
+ */
+int lp_env_reflections_update(const float sh[27],
+                              const float ambient[3],
+                              double probe_scale,
+                              int* rebuilt);
 
 /* ---- Lua scripting / automation (U-59, design §14) ------------------ */
 /*

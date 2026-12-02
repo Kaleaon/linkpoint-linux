@@ -141,7 +141,9 @@ amblit term enters `prim_lit.mat` (+ masked sibling) as a
 where `amblitFrag = uAmblitGrey × ambientLightingFactor(
 material.normal, uAmblitLightDir)`, computed in-shader from
 per-frame uniforms (`uAmblitGrey`, `uAmblitLightDir`,
-`uAmblitProbeScale`). Rationale: `postLightingColor` is additive
+`uAmblitWeight` — the PRECOMPUTED 1−s, NOT the raw scale;
+session 262 corrected the design's `uAmblitProbeScale` naming —
+there is no such uniform). Rationale: `postLightingColor` is additive
 after the BRDF (s246 projector precedent), so it cannot
 double-count the IBL diffuse; at `s = 1` the additive vanishes
 and the material is pure probe — exactly the viewer at defaults.
@@ -167,12 +169,14 @@ non-classic only; the resolver keeps the classic RGB path for the
 record / mirror shells.
 
 The Linux amblit-uniform contract (`uAmblitGrey` /
-`uAmblitLightDir` / `uAmblitProbeScale` + the `postLightingColor`
-additive) is the material-wiring follow-up — NOT declared in this
-cycle, NOT probed by `tools/e6_ambient_harness.cpp`. The pure
-RESOLVER is declared in the "Analytic amblit term (E-6 remainder)"
-section of `include/linkpoint_base.h` (mirror cycle 57) and probed
-by `tools/amblit_harness.cpp`; see docs/AMBLIT-PARAMETERS.md.
+`uAmblitLightDir` / `uAmblitWeight` + the `postLightingColor`
+additive) is declared in the "Amblit material wiring (E-6
+remainder, session 262)" section of `include/linkpoint_base.h`
+(mirror cycle 59) and probed by
+`tools/amblit_wiring_harness.cpp`. The pure RESOLVER is declared
+in the "Analytic amblit term (E-6 remainder)" section of
+`include/linkpoint_base.h` (mirror cycle 57) and probed by
+`tools/amblit_harness.cpp`; see docs/AMBLIT-PARAMETERS.md.
 
 ## 6. Filament consumption (when the 3D view lands)
 
@@ -189,12 +193,16 @@ by `tools/amblit_harness.cpp`; see docs/AMBLIT-PARAMETERS.md.
 - SH colours carry no ambient term: the shell must NOT add an
   ambient term to the SH irradiance colours, and must NOT invent
   an SH-ambient uniform.
-- The remainder wiring (§5) arrives with the material chunk:
-  IndirectLight intensity `s²`, `prim_lit.mat` (+ masked sibling)
-  `postLightingColor` additive from `uAmblitGrey` /
-  `uAmblitLightDir` / `uAmblitProbeScale`. Until then the lit path
-  gets ambient ONLY via the IBL — the trunk's own standing limit,
-  carried here, not hidden.
+- The remainder wiring (§5) LANDED with the material chunk
+  (mirror cycle 59): IndirectLight intensity `s²` via
+  `lp_dynamic_sh_ibl_intensity(ambient, probeScale)`,
+  `prim_lit.mat` (+ masked sibling) `postLightingColor`
+  additive from `uAmblitGrey` / `uAmblitLightDir` /
+  `uAmblitWeight`, pushed by `lp_materials_reamblit` from the
+  ~1/s environment sync right after relight. The lit path no
+  longer gets ambient ONLY via the IBL — the analytic amblit
+  half rides the additive, the probe half rides the intensity,
+  resolved from one bind so they can never disagree.
 
 ## 7. What must NOT be copied
 

@@ -916,7 +916,7 @@ target_include_directories(e6_ambient_harness PRIVATE include)
 # postLightingColor additive rule (ACCUMULATING, never overwriting)
 # as header contract, not code. Deliberately NO material/renderer
 # symbol, NO emissive symbol, NO ambientOcclusion symbol — the
-# wiring (uAmblitGrey / uAmblitLightDir / uAmblitProbeScale into
+# wiring (uAmblitGrey / uAmblitLightDir / uAmblitWeight into
 # prim_lit.mat + masked sibling) is the next chunk, not probed
 # here. Same standing as the other harnesses: a LINK CHECK ONLY.
 # No live leg is claimed (no .so, no Qt 6). The Qt 6 consumption
@@ -927,6 +927,28 @@ add_executable(amblit_harness
     tools/amblit_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(amblit_harness PRIVATE include)
+
+# amblit_wiring_harness — amblit material wiring, E-6 remainder
+# (mirror cycle 59): the three pure wiring helpers computed for
+# real by the stub (DynamicSH.iblIntensity(ambient, probeScale)
+# at the trunk's float pins; the probe-scale-aware fingerprint
+# at the 0.002 / 0.01 quanta; the prim_lit.mat fragment-term
+# arithmetic + the projector-accumulation rule) plus the four
+# session verbs failing honestly (lp_env_sky_probe_scale,
+# lp_materials_reamblit, lp_env_indirect_light_update,
+# lp_env_reflections_update). The three per-frame uniform NAMES
+# (uAmblitGrey / uAmblitLightDir / uAmblitWeight — the
+# precomputed 1-s, NOT the raw scale; there is no
+# uAmblitProbeScale uniform) are pinned as constants. Same
+# standing as the other harnesses: a LINK CHECK ONLY. No live
+# leg is claimed (no .so, no Qt 6). The Qt 6 consumption
+# (syncEnvironment cadence, Filament IndirectLight + cubemap
+# rebuilds, Linux parameters) is specified in
+# docs/AMBLIT-PARAMETERS.md, not probed here.
+add_executable(amblit_wiring_harness
+    tools/amblit_wiring_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(amblit_wiring_harness PRIVATE include)
 
 # u54_chat_history_harness — U-54 Cross-device chat history (mirror
 # cycle 55): the C ABI conversation-id rule, row shape + validation,

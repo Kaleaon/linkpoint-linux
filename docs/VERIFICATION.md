@@ -6800,3 +6800,190 @@ ops — no WORK-QUEUE claim, no base-side work this cycle).
   harness binaries removed.
 - Base-seed untouched (U-67 + U-52 AO overhaul in flight there;
   Session 2 flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 59 (Dec 2, 2026)
+
+## 1. What landed
+
+E-6 amblit material wiring (design §6 E-6 remainder), LANDED
+in Linkpoint-Android remote main `f2016b31` (session 262, local
+`4e0e4e8`, tree `8af76829`; capture note `amblit-wiring-s262.md`).
+Base surface pinned field-for-field against the landed trunk
+(read-only): `core/env/Amblit.kt` (`resolveBind` + `AmblitTest`
+16/16 — 13 resolver + 3 resolveBind, the s260 note undercounted
+at 13), `core/env/DynamicSH.kt` (`iblIntensity(ambient,
+probeScale = 1.0)` + `fingerprint` + `DynamicSHTest` 15/15),
+`core/env/Environment.kt` (`Sky.reflectionProbeAmbiance` —
+DEFAULT_SKY 1.0, `normalizeSky` reads both
+`reflection_probe_ambiance` and `reflectionProbeAmbiance`,
+absent/garbage key → 1.0 auto-adjust at parse, present value
+passes through incl. 0.0, lerps in `blendSky` — plus `EnvTest`
+12/12), `app/.../world/Materials.kt:438` (`reamblit` +
+`AmblitMaterialTest` 5/5), `WorldRenderer.kt:828`
+(`syncEnvironment` calls `reamblit` right after
+`materials.relight(lighting)`, ~1/s), `IndirectLightManager.kt:66`
+(`update` gains `probeScale`, default 1.0),
+`ReflectionsManager.kt:72` (fingerprints with the
+probe-scale-aware intensity), `materials/prim_lit.mat` +
+`prim_lit_mask.mat` (three uniforms + the `+=` block after the
+projector block).
+
+- `include/linkpoint_base.h`: new "Amblit material wiring (E-6
+  remainder, session 262)" section (+411 lines with the stale-note
+  fixes): constants `LP_DYNAMIC_SH_IBL_INTENSITY_FACTOR` 4.0f /
+  `LP_DYNAMIC_SH_IBL_INTENSITY_MIN` 0.05f (base-clamp floor ONLY —
+  the final result can still be 0.0 at s = 0) /
+  `LP_DYNAMIC_SH_IBL_INTENSITY_MAX` 4.0f /
+  `LP_DYNAMIC_SH_FINGERPRINT_QUANTUM` 0.002f /
+  `LP_DYNAMIC_SH_INTENSITY_FINGERPRINT_QUANTUM` 0.01f (absolute,
+  NOT Lumiya's relative step, which collapsed to a constant 100) /
+  `LP_DYNAMIC_SH_COEFFS` 27; uniform names
+  `LP_AMBLIT_UNIFORM_GREY` / `LP_AMBLIT_UNIFORM_LIGHT_DIR` /
+  `LP_AMBLIT_UNIFORM_WEIGHT` (exactly three — there is NO
+  `uAmblitProbeScale` uniform, session 262 corrected the design's
+  naming); three pure helpers (NOT counted names):
+  `lp_dynamic_sh_ibl_intensity` (Lumiya luminance×4 base × the
+  s² probe weight, float like the trunk, pins at 1e-3),
+  `lp_dynamic_sh_fingerprint` (Kotlin `Math.round(float)` =
+  floor(x + 0.5) quantize, int64), `lp_amblit_fragment_term`
+  (the shader arithmetic `grey × factor × weight × baseColor/π`,
+  double, 1e-12); four session verbs (COUNTED, +4 —
+  PROPOSED-ONLY, the freeze moves 302 -> 306 standalone / 312
+  -> 316 standing order): `lp_env_sky_probe_scale`,
+  `lp_materials_reamblit`, `lp_env_indirect_light_update`,
+  `lp_env_reflections_update` (each with an `int* rebuilt`
+  out-param for the fingerprint-gated rebuild, so the stub's
+  rc 1 = base_not_linked never collides with "rebuilt").
+  The −0.0 trap is pinned in the section comment:
+  `probeMixWeights` at s < 0 yields probeWeight −0.0 and
+  `iblIntensity` at s < 0 yields −0.0 — equal to 0.0 under ==
+  but not identical under Kotlin data-class == / Double.equals,
+  so the bind is compared field-wise with an epsilon.
+- `tools/amblit_wiring_harness.cpp` + stub extension + CMake
+  target: 47 checks (constants 9, default-scale ibl pins 5,
+  probe-weight ibl pins 8, resolveBind 6, −0.0 trap 2, fragment
+  term 5, fingerprint 6, session verbs 5, NULL 1). The
+  fragment-term goldens were re-derived with Python before
+  pinning (s = 0.5: parallel normal 0.0020498584169844065 /
+  0.0010249292084922033 / 0.004099716833968813; perpendicular
+  0.0027331445559792087 / 0.0013665722779896044 /
+  0.005466289111958417). The stub computes the three pure
+  helpers for real (float luminance for the intensity, exactly
+  like the trunk's FloatArray path — the double luminance
+  constants belong to the grey path); the four session verbs
+  return 1 (base_not_linked); NULL array arguments are ignored
+  silently (no crash).
+- Parameters-doc alignment (the cycle-57/58 note): the Linux
+  parameters doc no longer names `uAmblitProbeScale` as a
+  uniform anywhere. `docs/AMBLIT-PARAMETERS.md`: the §1 table
+  now lists three uniforms + the resolved probe scale as an
+  INPUT (not a uniform); §2 Sky + iblIntensity paragraphs
+  updated to the landed wiring; §3 marked LANDED (cycle 59);
+  §4 four uniforms → three, plus the syncEnvironment cadence
+  (reamblit right after relight, ~1/s), the
+  IndirectLight/reflections update verbs, and the −0.0 trap;
+  §5 vectors A15–A17 added (ibl pins, fingerprint, fragment
+  term); §7 L4 marked LANDED; §8 now forbids the Filament
+  implementation symbols / Sky-asset parsing / syncEnvironment
+  symbol / `uAmblitProbeScale` instead of the wiring symbols
+  themselves. `docs/E6-SH-AMBIENT-PARAMETERS.md` §5 + §6 fixed
+  the same way (the uniform list, the "follow-up — NOT declared
+  in this cycle" paragraph, the "until then the lit path gets
+  ambient ONLY via the IBL" standing limit — now lifted).
+  The header's own stale mentions were fixed in the same pass
+  (E-6 section Filament-expression paragraph + "not declared"
+  bullets; amblit-section uniform list + "not declared" list).
+  Every remaining `uAmblitProbeScale` string in the repo is a
+  correction record ("there is no uAmblitProbeScale uniform"),
+  verified by grep.
+- `CMakeLists.txt`: `amblit_wiring_harness` target added; the
+  stale amblit-harness block comment no longer names
+  `uAmblitProbeScale` as a uniform.
+
+## 2. What did NOT change
+
+Login screen + start-location control + animesh + E-1 + U-59 +
+E-3 + voice-gate + U-60 + eviction + camera + camera-floater +
+light-fade + LOD-policy + LOD-UI + retry-teleport +
+teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 + U-68 +
+U-69 + U-74 + U-79 + E-4 + E-5 + E-7 + spot-projector +
+spot-shadows + material + HUD + diagnostics + i18n + language
+section + layout-theme + scope + script-dialogs + streaming +
+filament + AO + photo-studio + omnifilter + U-51 + U-52 + U-54
++ U-55 contracts untouched (the amblit resolver section from
+cycle 57 is untouched except its uniform list / "not declared"
+comments, which the wiring supersedes); base-seed untouched
+(U-67 + U-52 AO overhaul in flight there; Session 2 flag blocks
+base-seed ops — no WORK-QUEUE claim, no base-side work this
+cycle).
+
+## 3. Verification performed
+
+- `amblit_wiring_harness` compiles clean (`g++ -std=c++17
+  -Wall -Wextra`, zero warnings) + runs, all 47 stub checks
+  pass (constants 9, ibl default-scale 5, ibl probe-weight 8,
+  resolveBind 6, −0.0 trap 2, fragment term 5, fingerprint 6,
+  session verbs 5, NULL 1). All 3 `resolveBind` vectors are
+  covered (default sky grey 0.06071076308473411 + weights
+  (0, 1); weights follow the mix at s = 0 / 0.5 / 2 / −0.5;
+  grey is the composition). The s = 0 → intensity 0.0 pin
+  holds (the old 0.05 floor is gone from the result); the
+  −0.0 signbit pins hold (probeWeight and intensity both
+  −0.0 at s = −0.5, both == 0.0); the projector is preserved
+  bit-for-bit at weight 0 and the term accumulates (+=, never
+  =) at weight 0.5; the fingerprint moves on a probe-scale
+  change (s = 1 vs 0.5 vs 0).
+- ALL 48 harnesses re-run after the stub change — compiled
+  clean, zero warnings, ran rc 0, zero `[FAIL]` markers,
+  TOTAL 3960 [ok] = 3913 cycle-57/58 baseline + 47 new (every
+  prior harness matches its cycle-57 baseline count exactly,
+  incl. amblit 42, e6_ambient 21, u62_voice_moderation 105,
+  layout_theme 493 [ok] lines — known count-basis discrepancy
+  in its own summary line, 0 failures either way, not chased;
+  macro's 7 / teleport's 4 / teleport_ui's 9 "FAILED" strings
+  are the expected enum/phase names on [ok] lines, not failed
+  checks). Login + animesh use a different output format (no
+  [ok] markers) but both ran rc 0 and reported base_not_linked
+  honestly.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+- In-cycle note, kept on record: the re-run loop compiles the
+  9k-line stub 48 times and takes ~8 minutes wall-clock
+  (one harness per ~15 s); the per-harness counts are
+  unchanged by that, and the loop's TOTAL closes exactly
+  (3913 + 47 = 3960).
+
+## 4. Live legs (not claimed)
+
+- Live amblit wiring legs (bind live at s = 1 / 0.5 / 0, the
+  mix live across a day-cycle step with a cloud-shadow-bearing
+  sky, a probe-scale move rebuilding the IndirectLight AND the
+  cubemap skybox on the same sync, noon calibration re-check
+  on device after the wiring) wait on the `.so` + a live
+  session + the Filament 3D view. The masked sibling's
+  fog-hook ordering vs `postLightingColor` is UNPINNED (the
+  s246 open flag; the amblit term rides the same slot as the
+  projector term, so no new question).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet; this section adds +4
+  counted session verbs — the freeze moves 302 -> 306
+  standalone / 312 -> 316 standing order, PROPOSED-ONLY until
+  the C-ABI claim freezes them; the three pure helpers are
+  computed for real by the stub).
+- Live amblit wiring legs (see §4) wait on the `.so` + a live
+  session + the Filament 3D view; noon brightness calibration
+  must be re-checked on device after the wiring, never assumed.
+- The Qt 6 3D-view binding (syncEnvironment cadence, Filament
+  IndirectLight + cubemap rebuilds, the three uniforms per lit
+  instance) is specified, not built.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start and close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only work,
+  /tmp harness binaries removed.
+- Base-seed untouched (U-67 + U-52 AO overhaul in flight there;
+  Session 2 flag blocks base-seed ops).

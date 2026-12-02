@@ -424,6 +424,122 @@ LpAmblitBind lp_amblit_resolve_bind(const double ambient[3],
     return bind;
 }
 
+/* ---- Amblit material wiring (E-6 remainder, session 262) — stub. - */
+/* The three pure helpers are computed for real, exactly like the
+ * cycle-57 resolver (DynamicSH.iblIntensity + fingerprint +
+ * the fragment-term arithmetic); the four session verbs fail
+ * honestly with rc 1 (base_not_linked). The clamp order in
+ * lp_dynamic_sh_ibl_intensity mirrors the trunk exactly: the
+ * Lumiya base is clamped to [0.05, 4.0] FIRST, then multiplied
+ * by the probe weight (double, narrowed to float like the
+ * trunk's .toFloat()), then clamped to [0, 4.0] — so at s = 0
+ * the result is 0.0 (the old 0.05 floor is gone from the
+ * RESULT), and at s < 0 the result is -0.0 (0.0 * a negative
+ * scale), which compares equal to 0.0 under ==. The quantize
+ * rule in the fingerprint is Kotlin Math.round(float) —
+ * floor(x + 0.5) — applied in float arithmetic. */
+
+float lp_dynamic_sh_ibl_intensity(const float ambient[3],
+                                  double probe_scale) {
+    if (ambient == nullptr) return 0.0f;
+    /* Float arithmetic, like the trunk's FloatArray path — the
+     * luminance weights here are float literals, NOT the double
+     * LP_AMBLIT_LUMINANCE_* constants (those belong to the
+     * double grey path). */
+    const float lum = 0.2126f * ambient[0] +
+                      0.7152f * ambient[1] +
+                      0.0722f * ambient[2];
+    float base = lum * LP_DYNAMIC_SH_IBL_INTENSITY_FACTOR;
+    if (base < LP_DYNAMIC_SH_IBL_INTENSITY_MIN)
+        base = LP_DYNAMIC_SH_IBL_INTENSITY_MIN;
+    if (base > LP_DYNAMIC_SH_IBL_INTENSITY_MAX)
+        base = LP_DYNAMIC_SH_IBL_INTENSITY_MAX;
+    const float probe_weight = static_cast<float>(
+        lp_amblit_probe_mix_weights(probe_scale).probe_weight);
+    float intensity = base * probe_weight;
+    if (intensity < 0.0f) intensity = 0.0f;
+    if (intensity > LP_DYNAMIC_SH_IBL_INTENSITY_MAX)
+        intensity = LP_DYNAMIC_SH_IBL_INTENSITY_MAX;
+    return intensity;
+}
+
+namespace {
+
+/* Kotlin Math.round(float): (int) floor(x + 0.5f), in float
+ * arithmetic. The trunk's DynamicSH.quantize. */
+int64_t dynamic_sh_quantize(float value, float step) {
+    if (step <= 0.0f) return 0;
+    return static_cast<int64_t>(
+        std::floor(value / step + 0.5f));
+}
+
+} /* namespace */
+
+int64_t lp_dynamic_sh_fingerprint(const float sh[27],
+                                  float intensity) {
+    if (sh == nullptr) return 0;
+    int64_t fp = 17;
+    for (int i = 0; i < LP_DYNAMIC_SH_COEFFS; i++)
+        fp = fp * 31 + dynamic_sh_quantize(
+                         sh[i], LP_DYNAMIC_SH_FINGERPRINT_QUANTUM);
+    fp = fp * 31 + dynamic_sh_quantize(
+                     intensity,
+                     LP_DYNAMIC_SH_INTENSITY_FINGERPRINT_QUANTUM);
+    return fp;
+}
+
+void lp_amblit_fragment_term(const double base_color[3],
+                             double grey,
+                             const double normal[3],
+                             const double light_dir[3],
+                             double weight,
+                             double out[3]) {
+    if (base_color == nullptr || normal == nullptr ||
+        light_dir == nullptr || out == nullptr)
+        return;
+    const double factor =
+        lp_amblit_ambient_lighting_factor(normal, light_dir);
+    for (int i = 0; i < 3; i++)
+        out[i] = grey * factor * weight * base_color[i] /
+                 3.141592653589793;
+}
+
+int lp_env_sky_probe_scale(double* out) {
+    (void)out;
+    return 1; /* base_not_linked */
+}
+
+int lp_materials_reamblit(double grey,
+                          const double light_dir[3],
+                          double weight) {
+    (void)grey;
+    (void)light_dir;
+    (void)weight;
+    return 1; /* base_not_linked */
+}
+
+int lp_env_indirect_light_update(const float sh[27],
+                                 const float ambient[3],
+                                 double probe_scale,
+                                 int* rebuilt) {
+    (void)sh;
+    (void)ambient;
+    (void)probe_scale;
+    (void)rebuilt;
+    return 1; /* base_not_linked */
+}
+
+int lp_env_reflections_update(const float sh[27],
+                              const float ambient[3],
+                              double probe_scale,
+                              int* rebuilt) {
+    (void)sh;
+    (void)ambient;
+    (void)probe_scale;
+    (void)rebuilt;
+    return 1; /* base_not_linked */
+}
+
 /* ---- Lua scripting / automation (U-59) — stub. ------------------ */
 /* Every call fails honestly. The settings fill is the core's own
  * viewer defaults (MacroSettings.DEFAULT: automation.macro, /lua,
