@@ -540,6 +540,304 @@ int lp_env_reflections_update(const float sh[27],
     return 1; /* base_not_linked */
 }
 
+/* ---- Live material editor (Phase 4, design §6) — stub. ------------- */
+/* The pure helpers are computed for real, exactly like the
+ * trunk's MaterialEditor.kt (resolveEditorState / applyEdit /
+ * buildOverrideDocument / alphaFromTransparency /
+ * transparencyFromAlpha + ResolvedPbr.resolve); the single
+ * session verb lp_commit_face_material_edit fails honestly
+ * with rc 1 (base_not_linked). Clamp order mirrors the trunk:
+ * factors and alpha are clamped with Kotlin coerceIn
+ * semantics ([0,1] / [0,100] for the spinner); a texture
+ * edit with has_texture_id == 0 clears the slot; the
+ * BASE_COLOR dirty bit is shared by the RGB edit and the
+ * transparency edit (the viewer has no D_TRANSPARENCY
+ * bit). The resolve merge is per field — override, then
+ * base, then the sDefault — with transforms carried through
+ * from base + override, never edited. */
+
+namespace {
+
+/* Kotlin coerceIn for floats, exactly as the trunk uses it. */
+float material_clamp(float v, float lo, float hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+/* The nil UUID as text, for the resolve no-material rule. */
+int material_id_is_nil(const char* id) {
+    return id == nullptr || id[0] == '\0' ||
+           std::strcmp(id, LP_MATERIAL_NIL_UUID) == 0;
+}
+
+void material_copy_texture(char dst[37], const char* src) {
+    if (src == nullptr || src[0] == '\0') {
+        dst[0] = '\0';
+        return;
+    }
+    std::strncpy(dst, src, 36);
+    dst[36] = '\0';
+}
+
+} /* namespace */
+
+void lp_gltf_material_defaults(LpGltfMaterial* out) {
+    if (out == nullptr) return;
+    out->base_color[0] = 1.0f;
+    out->base_color[1] = 1.0f;
+    out->base_color[2] = 1.0f;
+    out->base_color[3] = 1.0f;
+    out->metallic_factor = 1.0f;
+    out->roughness_factor = 1.0f;
+    out->emissive[0] = 0.0f;
+    out->emissive[1] = 0.0f;
+    out->emissive[2] = 0.0f;
+    out->alpha_mode = LP_MATERIAL_ALPHA_OPAQUE;
+    out->alpha_cutoff = 0.5f;
+    out->double_sided = 0;
+    for (int i = 0; i < 4; i++) {
+        out->textures[i][0] = '\0';
+        out->has_texture[i] = 0;
+        out->transforms[i].offset_u = 0.0f;
+        out->transforms[i].offset_v = 0.0f;
+        out->transforms[i].scale_u = 1.0f;
+        out->transforms[i].scale_v = 1.0f;
+        out->transforms[i].rotation = 0.0f;
+        out->has_transform[i] = 0;
+    }
+}
+
+float lp_material_alpha_from_transparency(float percent) {
+    const float p = material_clamp(percent, 0.0f, 100.0f);
+    return material_clamp(1.0f - p / 100.0f, 0.0f, 1.0f);
+}
+
+float lp_material_transparency_from_alpha(float alpha) {
+    return (1.0f - material_clamp(alpha, 0.0f, 1.0f)) * 100.0f;
+}
+
+int lp_material_editor_resolve(const LpGltfMaterial* base,
+                               const LpMaterialOverride* override,
+                               const char* material_id,
+                               LpMaterialEditorState* out) {
+    if (out == nullptr) return 1;
+    lp_gltf_material_defaults(&out->material);
+    out->base_material_id[0] = '\0';
+    out->has_override = 0;
+    out->dirty_mask = 0;
+    out->editable = 0;
+    out->has_unsaved_changes = 0;
+    out->transparency = 100.0f;
+    if (material_id_is_nil(material_id)) {
+        out->face_state = LP_MATERIAL_FACE_NO_MATERIAL;
+        return 0;
+    }
+    if (std::strcmp(material_id, LP_BLANK_MATERIAL_ASSET_ID) == 0) {
+        out->face_state = LP_MATERIAL_FACE_BLANK;
+        material_copy_texture(out->base_material_id, material_id);
+        return 0;
+    }
+    /* Merged resolve, per field: override -> base -> sDefault.
+     * Factors clamp to [0,1] (setFromModel clamps; the trunk's
+     * resolve clamps too). Textures and transforms start from
+     * the base and are overwritten slot by slot by the
+     * override; the override never clears a slot. */
+    LpGltfMaterial merged;
+    lp_gltf_material_defaults(&merged);
+    if (base != nullptr) {
+        for (int i = 0; i < 4; i++) merged.base_color[i] = base->base_color[i];
+        merged.metallic_factor = base->metallic_factor;
+        merged.roughness_factor = base->roughness_factor;
+        for (int i = 0; i < 3; i++) merged.emissive[i] = base->emissive[i];
+        merged.alpha_mode = base->alpha_mode;
+        merged.alpha_cutoff = base->alpha_cutoff;
+        merged.double_sided = base->double_sided;
+        for (int s = 0; s < 4; s++) {
+            if (base->has_texture[s]) {
+                material_copy_texture(merged.textures[s],
+                                      base->textures[s]);
+                merged.has_texture[s] = 1;
+            }
+            if (base->has_transform[s]) {
+                merged.transforms[s] = base->transforms[s];
+                merged.has_transform[s] = 1;
+            }
+        }
+    }
+    if (override != nullptr) {
+        if (override->has_base_color)
+            for (int i = 0; i < 4; i++)
+                merged.base_color[i] = override->base_color[i];
+        if (override->has_emissive)
+            for (int i = 0; i < 3; i++)
+                merged.emissive[i] = override->emissive[i];
+        if (override->has_metallic_factor)
+            merged.metallic_factor = override->metallic_factor;
+        if (override->has_roughness_factor)
+            merged.roughness_factor = override->roughness_factor;
+        if (override->has_alpha_mode)
+            merged.alpha_mode = override->alpha_mode;
+        if (override->has_alpha_cutoff)
+            merged.alpha_cutoff = override->alpha_cutoff;
+        if (override->has_double_sided)
+            merged.double_sided = override->double_sided;
+        for (int s = 0; s < 4; s++) {
+            if (override->has_texture[s]) {
+                material_copy_texture(merged.textures[s],
+                                      override->textures[s]);
+                merged.has_texture[s] = 1;
+            }
+            if (override->has_transform[s]) {
+                merged.transforms[s] = override->transforms[s];
+                merged.has_transform[s] = 1;
+            }
+        }
+    }
+    merged.metallic_factor =
+        material_clamp(merged.metallic_factor, 0.0f, 1.0f);
+    merged.roughness_factor =
+        material_clamp(merged.roughness_factor, 0.0f, 1.0f);
+    merged.alpha_cutoff =
+        material_clamp(merged.alpha_cutoff, 0.0f, 1.0f);
+    out->material = merged;
+    out->face_state = (override != nullptr)
+                          ? LP_MATERIAL_FACE_OVERRIDE
+                          : LP_MATERIAL_FACE_BASE_ONLY;
+    material_copy_texture(out->base_material_id, material_id);
+    out->has_override = (override != nullptr) ? 1 : 0;
+    out->editable = 1;
+    out->transparency = lp_material_transparency_from_alpha(
+        merged.base_color[3]);
+    return 0;
+}
+
+int lp_material_editor_apply_edit(const LpMaterialEditorState* state,
+                                  const LpMaterialEdit* edit,
+                                  LpMaterialEditorState* out) {
+    if (state == nullptr || edit == nullptr || out == nullptr)
+        return 1;
+    *out = *state;
+    if (!state->editable) return 0;
+    LpGltfMaterial& m = out->material;
+    switch (edit->field) {
+        case LP_MATERIAL_FIELD_BASE_COLOR:
+            if (edit->use_percent) {
+                /* Transparency edit: baseColorFactor[3] only,
+                 * same dirty bit as the RGB edit (the viewer
+                 * has no D_TRANSPARENCY bit). */
+                m.base_color[3] =
+                    lp_material_alpha_from_transparency(
+                        edit->percent);
+            } else {
+                for (int i = 0; i < 3; i++)
+                    m.base_color[i] =
+                        material_clamp(edit->rgb[i], 0.0f, 1.0f);
+            }
+            break;
+        case LP_MATERIAL_FIELD_BASE_COLOR_TEXTURE:
+            /* Texture edit: has_texture_id == 0 clears the slot. */
+            if (edit->has_texture_id) {
+                material_copy_texture(
+                    m.textures[LP_MATERIAL_TEX_BASE_COLOR],
+                    edit->texture_id);
+                m.has_texture[LP_MATERIAL_TEX_BASE_COLOR] = 1;
+            } else {
+                m.textures[LP_MATERIAL_TEX_BASE_COLOR][0] = '\0';
+                m.has_texture[LP_MATERIAL_TEX_BASE_COLOR] = 0;
+            }
+            break;
+        case LP_MATERIAL_FIELD_METALLIC_FACTOR:
+            m.metallic_factor =
+                material_clamp(edit->factor, 0.0f, 1.0f);
+            break;
+        case LP_MATERIAL_FIELD_ROUGHNESS_FACTOR:
+            m.roughness_factor =
+                material_clamp(edit->factor, 0.0f, 1.0f);
+            break;
+        case LP_MATERIAL_FIELD_METALLIC_ROUGHNESS_TEXTURE:
+            if (edit->has_texture_id) {
+                material_copy_texture(
+                    m.textures[LP_MATERIAL_TEX_METALLIC_ROUGHNESS],
+                    edit->texture_id);
+                m.has_texture[LP_MATERIAL_TEX_METALLIC_ROUGHNESS] = 1;
+            } else {
+                m.textures[LP_MATERIAL_TEX_METALLIC_ROUGHNESS][0] = '\0';
+                m.has_texture[LP_MATERIAL_TEX_METALLIC_ROUGHNESS] = 0;
+            }
+            break;
+        case LP_MATERIAL_FIELD_EMISSIVE_COLOR:
+            for (int i = 0; i < 3; i++)
+                m.emissive[i] =
+                    material_clamp(edit->rgb[i], 0.0f, 1.0f);
+            break;
+        case LP_MATERIAL_FIELD_EMISSIVE_TEXTURE:
+            if (edit->has_texture_id) {
+                material_copy_texture(
+                    m.textures[LP_MATERIAL_TEX_EMISSIVE],
+                    edit->texture_id);
+                m.has_texture[LP_MATERIAL_TEX_EMISSIVE] = 1;
+            } else {
+                m.textures[LP_MATERIAL_TEX_EMISSIVE][0] = '\0';
+                m.has_texture[LP_MATERIAL_TEX_EMISSIVE] = 0;
+            }
+            break;
+        case LP_MATERIAL_FIELD_NORMAL_TEXTURE:
+            if (edit->has_texture_id) {
+                material_copy_texture(
+                    m.textures[LP_MATERIAL_TEX_NORMAL],
+                    edit->texture_id);
+                m.has_texture[LP_MATERIAL_TEX_NORMAL] = 1;
+            } else {
+                m.textures[LP_MATERIAL_TEX_NORMAL][0] = '\0';
+                m.has_texture[LP_MATERIAL_TEX_NORMAL] = 0;
+            }
+            break;
+        case LP_MATERIAL_FIELD_DOUBLE_SIDED:
+            m.double_sided = edit->boolean_value ? 1 : 0;
+            break;
+        case LP_MATERIAL_FIELD_ALPHA_MODE:
+            m.alpha_mode = edit->alpha_mode;
+            break;
+        case LP_MATERIAL_FIELD_ALPHA_CUTOFF:
+            m.alpha_cutoff =
+                material_clamp(edit->factor, 0.0f, 1.0f);
+            break;
+        default:
+            return 0;
+    }
+    out->dirty_mask |= (1u << edit->field);
+    out->has_unsaved_changes = 1;
+    out->transparency = lp_material_transparency_from_alpha(
+        m.base_color[3]);
+    return 0;
+}
+
+int lp_material_editor_build_override_document(
+    const LpMaterialEditorState* state,
+    LpGltfMaterial* out) {
+    if (state == nullptr || out == nullptr) return -1;
+    if (!state->editable || state->dirty_mask == 0) return 0;
+    *out = state->material;
+    return 1;
+}
+
+int lp_material_editor_dirty_has(uint32_t dirty_mask,
+                                 LpMaterialEditorField field) {
+    if (field < 0 || field >= LP_MATERIAL_EDITOR_FIELD_COUNT)
+        return 0;
+    return (dirty_mask & (1u << field)) != 0 ? 1 : 0;
+}
+
+int lp_commit_face_material_edit(const char* object_id,
+                                 int side,
+                                 const LpGltfMaterial* material) {
+    (void)object_id;
+    (void)side;
+    (void)material;
+    return 1; /* base_not_linked */
+}
+
 /* ---- Lua scripting / automation (U-59) — stub. ------------------ */
 /* Every call fails honestly. The settings fill is the core's own
  * viewer defaults (MacroSettings.DEFAULT: automation.macro, /lua,

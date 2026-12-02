@@ -6987,3 +6987,166 @@ cycle).
   /tmp harness binaries removed.
 - Base-seed untouched (U-67 + U-52 AO overhaul in flight there;
   Session 2 flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 60 (Dec 2, 2026)
+
+## 1. What landed
+
+Phase 4 live material editor state model (LLMaterialEditor live
+mode, design §6), LANDED in Linkpoint-Android remote main
+`80e6d7ed` (sessions 263/264, local `4fe3e38`, tree `fcead4e9`,
+parent `f2016b31`; capture note `material-editor-s263.md`).
+Base surface pinned field-for-field against the landed trunk
+(read-only): `core/.../scene/MaterialEditor.kt` (263 lines —
+`MaterialFaceState`, `BLANK_MATERIAL_ASSET_ID`
+`968cbad0-4dad-d64e-71b5-72bf13ad051a`, `resolveEditorState`,
+`EditorField` dirty set mirroring the D_* bits, `applyEdit`,
+`buildOverrideDocument` with the dirty gate,
+transparency↔alpha helpers), `ViewerSession.kt:974`
+(`commitFaceMaterialEdit` +32 — queue the face's merged
+override document + flush immediately, `mOverrideInProgress`
+in-flight guard; second commit refused while one is in flight,
+selection updates dropped during a commit),
+`ViewerSession.kt:934/957` (`queueFaceMaterialModify` /
+`flushMaterialUpdates` — base-internal steps of the atomic
+commit, NOT declared here), `GltfMaterial.kt:56`
+(`GltfMaterial` sDefaults + `MaterialOverride` nullable
+fields + `ResolvedPbr.resolve` override → base → sDefault
+with [0,1] clamps + `TextureSlot` order BASE_COLOR, NORMAL,
+METALLIC_ROUGHNESS, EMISSIVE), `MaterialWriter.kt`
+(`MAX_MATERIAL_UPDATES` = 255; queue cleared on flush either
+way, no retry), `MaterialEditorTest.kt` 18/18 (all vectors
+reproduced in the harness below).
+
+- `include/linkpoint_base.h`: new "Live material editor
+  (Phase 4, design §6)" section: constants
+  `LP_BLANK_MATERIAL_ASSET_ID`
+  `968cbad0-4dad-d64e-71b5-72bf13ad051a`,
+  `LP_MATERIAL_NIL_UUID`, `LP_MATERIAL_MAX_UPDATES` 255,
+  `LP_MATERIAL_EDITOR_FIELD_COUNT` 11; enums
+  `LpMaterialFaceState` (NO_MATERIAL / BLANK / BASE_ONLY /
+  OVERRIDE), `LpMaterialAlphaMode` (OPAQUE / BLEND / MASK),
+  `LpMaterialTextureSlot` (TextureInfo order),
+  `LpMaterialEditorField` (11 fields, D_* mirror —
+  transparency shares the BASE_COLOR bit, no D_TRANSPARENCY);
+  structs `LpTextureTransform`, `LpGltfMaterial` (sDefaults
+  pinned), `LpMaterialOverride` (nullable per-field `has_*`
+  flags; an override never clears a texture slot),
+  `LpMaterialEditorState` (face state + merged material +
+  base id + dirty mask + editable + unsaved-changes +
+  transparency spinner), `LpMaterialEdit` (one field + value;
+  `use_percent` distinguishes the transparency form from
+  the RGB form of a BASE_COLOR edit); six pure helpers (NOT
+  counted names): `lp_gltf_material_defaults`,
+  `lp_material_alpha_from_transparency`,
+  `lp_material_transparency_from_alpha`,
+  `lp_material_editor_resolve`,
+  `lp_material_editor_apply_edit`,
+  `lp_material_editor_build_override_document`,
+  `lp_material_editor_dirty_has`; ONE counted session verb
+  (+1, PROPOSED-ONLY — the freeze moves 306 -> 307
+  standalone / 316 -> 317 standing order):
+  `lp_commit_face_material_edit` (queue the merged override
+  document + flush immediately, atomically; the
+  `mOverrideInProgress` guard lives inside the verb).
+- `docs/MATERIAL-EDITOR-PARAMETERS.md`: Qt 6 consumption
+  (single-instance `live_material_editor` floater, resizable
+  desktop window, keyboard-first Tab/Enter/Esc, controls
+  disabled for NO_MATERIAL/BLANK, live send on every
+  control commit, fan-out to every selected face once the
+  selection model exists, XDG geometry only — no settings
+  file), vectors V1–V18, live legs.
+- `tools/material_editor_harness.cpp` + stub extension +
+  CMake target: 123 checks (sDefaults 8, constants 4,
+  transparency helpers 6, resolve no-material 7, nil/empty
+  2, blank 5, base-only 8, override merge 7, override-no-base
+  4, edit dirty+value 8, non-editable no-op 4, transparency
+  edit 5, base-colour keeps alpha 2, dirty gate 5, texture
+  clear/set 6, double-sided+mode+cutoff 7, transforms
+  survive 7, clamping 7, accumulation 5, commit verb 2,
+  NULL guards 6, dirty_has out-of-range 1).
+- Deliberately NOT declared: no selection / picking symbol
+  (the editor takes objectId + side as input; the selection
+  model is a separate prerequisite chunk), no floater / UI
+  symbol, no queue / flush decomposition symbols
+  (`queueFaceMaterialModify` / `queueFaceMaterialApply` /
+  `flushMaterialUpdates` are base-internal steps of the
+  atomic commit), no ModifyMaterialParams cap symbol, no
+  asset-fetch symbol, no material-instance / renderer
+  symbol, no Object-tab MultipleObjectUpdate symbol, no
+  presence-aware serializer symbol (recorded deviation: the
+  trunk emits the FULL merged display document, so an edit
+  freezes the displayed base values for untouched fields
+  into the override; whether the viewer's asJSON omits
+  non-overridden fields was NOT pinned — a presence-aware
+  serializer is a queued follow-up, not guessed here).
+
+## 2. What did NOT change
+
+Login screen + start-location control + animesh + E-1 + U-59
++ E-3 + voice-gate + U-60 + eviction + camera +
+camera-floater + light-fade + LOD-policy + LOD-UI +
+retry-teleport + teleport-overlay + U-62 + E-3-remainder +
+U-64 + U-67 + U-68 + U-69 + U-74 + U-79 + E-4 + E-5 + E-7 +
+spot-projector + spot-shadows + material + HUD + diagnostics
++ i18n + language-section + layout-theme + scope +
+script-dialogs + streaming + filament + AO + photo-studio +
+omnifilter + U-51 + U-52 + U-54 + U-55 + amblit + amblit
+wiring contracts untouched. Base-seed untouched (U-67 + U-52
+AO overhaul in flight there; Session 2 flag blocks
+base-seed ops). No WORK-QUEUE claim.
+
+## 3. Verification performed
+
+- `material_editor_harness` compiles clean
+  (g++ -std=c++17 -Wall -Wextra, zero warnings) + runs,
+  all 123 stub checks pass (the 18 Android test vectors
+  reproduced: V1–V18; the commit verb fails honestly rc 1
+  base_not_linked; pure helpers compute for real).
+- ALL 49 harnesses re-run after the stub extension —
+  compiled clean, zero warnings, ran rc 0, zero [FAIL]
+  markers, TOTAL 4083 [ok] = 3960 cycle-59 baseline + 123
+  new (every prior harness matches its baseline count
+  exactly; layout_theme 493 [ok] lines — known count-basis
+  discrepancy, 0 failures either way, not chased; macro's 7
+  / teleport's 4 / teleport_ui's 9 "FAILED" strings are the
+  expected enum/phase names on [ok] lines, not failed
+  checks; login + animesh ran rc 0, base_not_linked, no
+  [ok] format).
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+
+## 4. Live legs (not claimed)
+
+- Live editor leg (resolve shows merged values for a rezzed
+  prim's face, a live edit sends on every control commit with
+  no Apply/OK, the merged override document arrives at the
+  region's ModifyMaterialParams cap, a second commit while
+  one is in flight is refused by the guard) waits on the
+  `.so` + a live session + the Filament 3D view + the
+  selection model. ModifyMaterialParams support on the local
+  OpenSim is unknown — the live leg first probes the cap's
+  presence. The server echo (0x4175 / 0x80) is observed, not
+  consumed as confirmation.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet — the header remains
+  a documented target contract; this section adds +1 counted
+  session verb — the freeze moves 306 -> 307 standalone /
+  316 -> 317 standing order, PROPOSED-ONLY until the C-ABI
+  claim freezes it; the pure helpers are computed for real
+  by the stub).
+- Live editor legs (see §4) wait on the `.so` + a live
+  session + the Filament 3D view + the selection model; the
+  floater window + control layout + keyboard map are
+  specified, not built.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start and close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only work,
+  /tmp harness binaries removed.
+- Base-seed untouched (U-67 + U-52 AO overhaul in flight there;
+  Session 2 flag blocks base-seed ops).

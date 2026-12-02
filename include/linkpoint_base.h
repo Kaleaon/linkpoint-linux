@@ -1412,6 +1412,375 @@ int lp_env_reflections_update(const float sh[27],
                               double probe_scale,
                               int* rebuilt);
 
+/* ---- Live material editor (Phase 4, design §6) ---------------------- */
+/*
+ * Contract for the base's live material editor state model, landed
+ * in Kaleaon/Linkpoint-Android main 80e6d7ed (sessions 263/264,
+ * local 4fe3e38, tree fcead4e9; capture note
+ * material-editor-s263.md). Source of truth (read-only, do not
+ * modify the Android trunk):
+ *   core/.../scene/MaterialEditor.kt (263 lines) —
+ *     MaterialFaceState, BLANK_MATERIAL_ASSET_ID,
+ *     resolveEditorState, EditorField dirty set mirroring the
+ *     D_* bits, applyEdit, buildOverrideDocument with the dirty
+ *     gate, transparency<->alpha helpers
+ *   core/.../ViewerSession.kt:974 — commitFaceMaterialEdit
+ *     (+32; queue the face's merged override document + flush
+ *     immediately, mOverrideInProgress in-flight guard)
+ *   core/.../scene/GltfMaterial.kt:56 — GltfMaterial (sDefault
+ *     values: base colour (1,1,1,1), metallic/roughness 1.0,
+ *     emissive (0,0,0), alpha cutoff 0.5, OPAQUE, single-sided)
+ *     + MaterialOverride (per-face override, nullable fields)
+ *     + ResolvedPbr.resolve (override -> base asset -> sDefault,
+ *     factors clamped to [0,1]) + TextureSlot order
+ *     (BASE_COLOR, NORMAL, METALLIC_ROUGHNESS, EMISSIVE)
+ *   core/.../scene/MaterialWriter.kt — MaterialWriter
+ *     (queueModify / queueApply / flush; MAX_MATERIAL_UPDATES
+ *     = 255; queue cleared on flush either way, no retry)
+ *   core/src/test/.../MaterialEditorTest.kt — 18/18 (the
+ *     harness below reproduces its vectors)
+ *   Spec-capture (browser-task:210ee9da, pinned cf58687):
+ *     the editor is the separate single-instance
+ *     "live_material_editor" floater (LLMaterialEditor), NOT a
+ *     Build-floater tab; edits send on EVERY control commit
+ *     (applyToSelection -> queueModify -> flushUpdates :3380),
+ *     no Apply/OK; the payload IS a full merged override doc
+ *     per face (asJSON), dirty-flag merged — NOT the compact
+ *     getOverrideLLSD encoding; no-material/blank -> defaults
+ *     shown + controls disabled; writes fan out to every
+ *     selected face; the Object tab is MultipleObjectUpdate
+ *     UDP (a later chunk).
+ *
+ * The editor has NO selection of its own and NO UI here: it
+ * takes objectId + side as input. Selection/picking is a
+ * separate prerequisite chunk — nothing below invents one.
+ * Transforms are never edited (getGLTFMaterial :3411
+ * excludes them); they are carried through the merged
+ * document untouched.
+ *
+ * FREEZE DELTA (recorded, NOT decided here — the freeze is
+ * the C-ABI claim's job): +1 counted name
+ * (lp_commit_face_material_edit) -> freeze 306 -> 307
+ * standalone / 316 -> 317 standing order. The pure helpers
+ * below carry NO freeze count per this header's convention.
+ * All names are PROPOSED-ONLY until the C-ABI claim freezes
+ * them.
+ *
+ * Deliberately NOT declared:
+ *   - No selection / picking symbol. The editor consumes
+ *     objectId + side; the selection model does not exist
+ *     yet on any platform, and inventing one here would
+ *     invent base behaviour.
+ *   - No floater / UI symbol. LLMaterialEditor is a shell
+ *     window (Qt 6 on Linux); the base holds no widget.
+ *   - No queue / flush decomposition symbols.
+ *     queueFaceMaterialModify / queueFaceMaterialApply /
+ *     flushMaterialUpdates are base-internal steps of the
+ *     atomic commit verb below; the shell never sees the
+ *     queue, its depth, or the 255-update trigger. The
+ *     commit IS queue + flush-immediately, in one call.
+ *   - No ModifyMaterialParams cap symbol, no asset-fetch
+ *     symbol (the base fetches the base asset itself; the
+ *     shell passes what it has, NULL base = not arrived yet),
+ *     no material-instance / renderer symbol (the editor
+ *     model is pure state; Filament application is the
+ *     shell's render loop), no Object-tab
+ *     MultipleObjectUpdate symbol (later chunk).
+ *   - No presence-aware serializer symbol. Recorded
+ *     deviation (design §6): the trunk emits the FULL
+ *     merged display document, so an edit freezes the
+ *     displayed base values for untouched fields into the
+ *     override; whether the viewer's asJSON omits
+ *     non-overridden fields was NOT pinned by the
+ *     spec-capture, so a presence-aware serializer is a
+ *     queued follow-up, not guessed here.
+ *   - No server-echo confirmation symbol. The server
+ *     echoes the change back through the inbound 0x4175 /
+ *     0x80 paths; the echo is NOT consumed as confirmation
+ *     by the commit verb (the trunk returns the flush
+ *     result, not the echo).
+ *
+ * STATUS: same as the login/animesh/E-1 surfaces — the base
+ * does NOT yet export these symbols, and has NO
+ * material-editor half at all. These declarations are the
+ * TARGET CONTRACT the base-side export must satisfy.
+ */
+
+/* The blank-material sentinel asset id (viewer
+ * BLANK_MATERIAL_ASSET_ID, indra_constants.cpp:92). */
+#define LP_BLANK_MATERIAL_ASSET_ID "968cbad0-4dad-d64e-71b5-72bf13ad051a"
+
+/* The null UUID — a face whose render-material id is the null
+ * UUID has no material, exactly like a NULL id. */
+#define LP_MATERIAL_NIL_UUID "00000000-0000-0000-0000-000000000000"
+
+/* Maximum outstanding material updates per POST
+ * (LLGLTFMaterialList::MAX_TASK_UPDATES = 255). The shell
+ * never observes the queue — the commit verb flushes
+ * immediately — so this is a documented constant, not a
+ * shell threshold. */
+#define LP_MATERIAL_MAX_UPDATES 255
+
+/* Number of editable fields (LpMaterialEditorField values
+ * 0..10). The dirty mask is a uint32_t bit per field. */
+#define LP_MATERIAL_EDITOR_FIELD_COUNT 11
+
+/* Which material state a face is in, from the editor's point
+ * of view (viewer Q4). */
+typedef enum LpMaterialFaceState {
+    LP_MATERIAL_FACE_NO_MATERIAL = 0, /* no material at all */
+    LP_MATERIAL_FACE_BLANK = 1,       /* blank sentinel id */
+    LP_MATERIAL_FACE_BASE_ONLY = 2,   /* base asset, no override */
+    LP_MATERIAL_FACE_OVERRIDE = 3     /* base asset + override */
+} LpMaterialFaceState;
+
+/* Alpha mode — mirrors GltfMaterial.AlphaMode exactly
+ * (OPAQUE / BLEND / MASK). */
+typedef enum LpMaterialAlphaMode {
+    LP_MATERIAL_ALPHA_OPAQUE = 0,
+    LP_MATERIAL_ALPHA_BLEND = 1,
+    LP_MATERIAL_ALPHA_MASK = 2
+} LpMaterialAlphaMode;
+
+/* Texture slots, in LLGLTFMaterial::TextureInfo order
+ * (occlusion shares the metallic-roughness slot). */
+typedef enum LpMaterialTextureSlot {
+    LP_MATERIAL_TEX_BASE_COLOR = 0,
+    LP_MATERIAL_TEX_NORMAL = 1,
+    LP_MATERIAL_TEX_METALLIC_ROUGHNESS = 2,
+    LP_MATERIAL_TEX_EMISSIVE = 3
+} LpMaterialTextureSlot;
+
+/* One editable field of the live material editor — mirrors
+ * the viewer's D_* dirty bits
+ * (llmaterialeditor.cpp, LLRenderMaterialOverrideFunctor::
+ * apply). Transparency shares the BASE_COLOR bit: it is
+ * baseColorFactor[3], not a separate field (the viewer has
+ * no D_TRANSPARENCY bit). */
+typedef enum LpMaterialEditorField {
+    LP_MATERIAL_FIELD_BASE_COLOR = 0,
+    LP_MATERIAL_FIELD_BASE_COLOR_TEXTURE = 1,
+    LP_MATERIAL_FIELD_METALLIC_FACTOR = 2,
+    LP_MATERIAL_FIELD_ROUGHNESS_FACTOR = 3,
+    LP_MATERIAL_FIELD_METALLIC_ROUGHNESS_TEXTURE = 4,
+    LP_MATERIAL_FIELD_EMISSIVE_COLOR = 5,
+    LP_MATERIAL_FIELD_EMISSIVE_TEXTURE = 6,
+    LP_MATERIAL_FIELD_NORMAL_TEXTURE = 7,
+    LP_MATERIAL_FIELD_DOUBLE_SIDED = 8,
+    LP_MATERIAL_FIELD_ALPHA_MODE = 9,
+    LP_MATERIAL_FIELD_ALPHA_CUTOFF = 10
+} LpMaterialEditorField;
+
+/* UV transform for one texture slot (KHR_texture_transform;
+ * identity when absent). */
+typedef struct LpTextureTransform {
+    float offset_u;
+    float offset_v;
+    float scale_u;
+    float scale_v;
+    float rotation;
+} LpTextureTransform;
+
+/* A parsed PBR material asset (LLGLTFMaterial) — mirrors
+ * GltfMaterial exactly, including the sDefault values
+ * (base colour (1,1,1,1), metallic/roughness 1.0, emissive
+ * (0,0,0), alpha cutoff 0.5, OPAQUE, single-sided).
+ * `textures` is indexed by LpMaterialTextureSlot; an empty
+ * string in a slot means the slot has no texture (the
+ * official viewer leaves it the null UUID). `transforms`
+ * likewise, with has_transform marking a non-identity
+ * transform carried through the merge. */
+typedef struct LpGltfMaterial {
+    float base_color[4];
+    float metallic_factor;
+    float roughness_factor;
+    float emissive[3];
+    LpMaterialAlphaMode alpha_mode;
+    float alpha_cutoff;
+    int double_sided;
+    char textures[4][37];
+    int has_texture[4];
+    LpTextureTransform transforms[4];
+    int has_transform[4];
+} LpGltfMaterial;
+
+/* One per-face override (an element of the 0x4175 `od`
+ * array) — mirrors MaterialOverride. Every field is
+ * nullable via its has_* flag: a field without has_* set
+ * is untouched by the override. Texture entries are
+ * indexed by LpMaterialTextureSlot; has_texture[i] = 0
+ * means that slot is untouched (an override never clears
+ * a texture slot — clearing is an edit, see below). */
+typedef struct LpMaterialOverride {
+    float base_color[4];
+    int has_base_color;
+    float emissive[3];
+    int has_emissive;
+    float metallic_factor;
+    int has_metallic_factor;
+    float roughness_factor;
+    int has_roughness_factor;
+    LpMaterialAlphaMode alpha_mode;
+    int has_alpha_mode;
+    float alpha_cutoff;
+    int has_alpha_cutoff;
+    int double_sided;
+    int has_double_sided;
+    char textures[4][37];
+    int has_texture[4];
+    LpTextureTransform transforms[4];
+    int has_transform[4];
+} LpMaterialOverride;
+
+/* The editor's state for one face — mirrors
+ * MaterialEditorState. `material` is the merged render
+ * material (override ?: base, sDefault values when the
+ * face has no material); `dirty_mask` is empty until the
+ * user edits a field; `transparency` is the spinner value
+ * 0..100 derived from baseColorFactor[3]. `editable` is
+ * the viewer's setEnableEditing rule (BASE_ONLY or
+ * OVERRIDE only); `has_unsaved_changes` is the viewer's
+ * mUnsavedChanges gate (dirty_mask != 0). */
+typedef struct LpMaterialEditorState {
+    LpMaterialFaceState face_state;
+    LpGltfMaterial material;
+    char base_material_id[37];
+    int has_override;
+    uint32_t dirty_mask;
+    int editable;
+    int has_unsaved_changes;
+    float transparency;
+} LpMaterialEditorState;
+
+/* One user edit to the live material editor — mirrors
+ * MaterialEdit (one field plus its new value). Only the
+ * member named for `field` is read:
+ *   BASE_COLOR / EMISSIVE_COLOR — rgb[0..2] (alpha untouched)
+ *   BASE_COLOR (transparency) — percent 0..100 with
+ *     use_percent == 1, sets baseColorFactor[3] and the
+ *     BASE_COLOR dirty bit (there is no separate field);
+ *     use_percent == 0 means the RGB form, percent ignored
+ *   *_TEXTURE — texture_id; has_texture_id == 0 clears the
+ *     slot (NULL in the trunk)
+ *   METALLIC_FACTOR / ROUGHNESS_FACTOR / ALPHA_CUTOFF — factor
+ *   DOUBLE_SIDED — boolean_value
+ *   ALPHA_MODE — alpha_mode
+ * Factors, alpha and transparency are clamped to their
+ * ranges by the apply helper. */
+typedef struct LpMaterialEdit {
+    LpMaterialEditorField field;
+    float rgb[3];
+    float percent;
+    int use_percent;
+    char texture_id[37];
+    int has_texture_id;
+    float factor;
+    int boolean_value;
+    LpMaterialAlphaMode alpha_mode;
+} LpMaterialEdit;
+
+/* lp_gltf_material_defaults — the PURE sDefault material
+ * (GltfMaterial()): base colour (1,1,1,1), metallic /
+ * roughness 1.0, emissive (0,0,0), alpha cutoff 0.5,
+ * OPAQUE, single-sided, no textures, identity transforms.
+ * No-op on a NULL out pointer. */
+void lp_gltf_material_defaults(LpGltfMaterial* out);
+
+/* lp_material_alpha_from_transparency — the PURE viewer
+ * transparency rule (llmaterialeditor.cpp): alpha =
+ * 1 - transparency/100, percent clamped to [0,100],
+ * result clamped to [0,1]. */
+float lp_material_alpha_from_transparency(float percent);
+
+/* lp_material_transparency_from_alpha — the PURE inverse:
+ * the spinner value for an alpha channel, alpha clamped
+ * to [0,1], result in [0,100]. */
+float lp_material_transparency_from_alpha(float alpha);
+
+/* lp_material_editor_resolve — the PURE resolveEditorState
+ * (viewer setFromSelection, llmaterialeditor.cpp:3477):
+ * the merged render material for one face, or the blank
+ * defaults with editing disabled when the face has no
+ * material or the blank sentinel. `base` is the fetched
+ * base asset (NULL when it has not arrived yet — the
+ * editor shows defaults until the fetch lands, then the
+ * shell re-resolves); `override` is the face's per-face
+ * override from the 0x4175 path (NULL = none);
+ * `material_id` is the face's render-material id from
+ * the 0x80 block (NULL, "" or the nil UUID = no material).
+ * Merge order per field: override -> base asset ->
+ * sDefault; factors clamped to [0,1]; transforms are
+ * carried through untouched. Returns 0 on success, 1
+ * when `out` is NULL. */
+int lp_material_editor_resolve(const LpGltfMaterial* base,
+                               const LpMaterialOverride* override,
+                               const char* material_id,
+                               LpMaterialEditorState* out);
+
+/* lp_material_editor_apply_edit — the PURE applyEdit (the
+ * viewer's per-control commit, before the live apply):
+ * the field changes in the display material and its dirty
+ * bit is set. Returns the state unchanged when it is not
+ * editable — the controls are disabled, so no edit can
+ * land. Factors, alpha and transparency are clamped to
+ * their ranges; a texture edit with has_texture_id == 0
+ * clears the slot. Transforms are never touched. Returns
+ * 0 on success, 1 when `state`, `edit` or `out` is NULL.
+ * `out` may alias `state`. */
+int lp_material_editor_apply_edit(const LpMaterialEditorState* state,
+                                  const LpMaterialEdit* edit,
+                                  LpMaterialEditorState* out);
+
+/* lp_material_editor_build_override_document — the PURE
+ * buildOverrideDocument (the viewer's merged override,
+ * LLRenderMaterialOverrideFunctor::apply + asJSON): the
+ * full merged display material, with the user's
+ * dirty-flagged edits applied and the untouched fields at
+ * their previous override/base values, transforms carried
+ * through from the resolved material. Returns 1 and fills
+ * `out` when a document is to be sent, 0 when nothing
+ * changed (not editable, or dirty_mask == 0 — the
+ * viewer's mUnsavedChanges != 0 gate, so a clean state
+ * never sends), -1 when `state` or `out` is NULL. */
+int lp_material_editor_build_override_document(
+    const LpMaterialEditorState* state,
+    LpGltfMaterial* out);
+
+/* lp_material_editor_dirty_has — the PURE dirty-bit test:
+ * 1 when `field`'s bit is set in `dirty_mask`, else 0.
+ * Out-of-range fields return 0. */
+int lp_material_editor_dirty_has(uint32_t dirty_mask,
+                                 LpMaterialEditorField field);
+
+/* lp_commit_face_material_edit — COUNTED session verb
+ * (+1, PROPOSED-ONLY — freeze 306 -> 307 standalone /
+ * 316 -> 317 standing order). Mirrors
+ * ViewerSession.commitFaceMaterialEdit (ViewerSession.kt
+ * :974): queue the face's merged override document and
+ * flush it immediately — the viewer's live apply (every
+ * control commit calls applyToSelection, which queues the
+ * modify and flushes at llmaterialeditor.cpp:3380; there
+ * is no Apply/OK in live mode). `object_id` is the
+ * object's UUID text, `side` the face index
+ * (non-negative), `material` the document from
+ * lp_material_editor_build_override_document (NULL there
+ * means nothing changed, so no commit is attempted —
+ * callers MUST NOT call this with a clean state).
+ * The mOverrideInProgress guard lives inside the verb:
+ * a second commit while one is in flight is refused, and
+ * selection updates are dropped during a commit (the
+ * shell has no selection yet — the guard is still the
+ * verb's, not the shell's). Returns 0 on success
+ * (queued + flushed, server reply `success` true), 1
+ * when refused (in flight / invalid update / flush
+ * failed / cap absent) or until the base exports the
+ * ABI (base_not_linked). The queue is cleared on flush
+ * either way — no retry, no re-queue (the viewer's
+ * rule). */
+int lp_commit_face_material_edit(const char* object_id,
+                                 int side,
+                                 const LpGltfMaterial* material);
+
 /* ---- Lua scripting / automation (U-59, design §14) ------------------ */
 /*
  * Contract for the base's U-59 macro surface, landed in

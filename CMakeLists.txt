@@ -982,3 +982,24 @@ add_executable(u55_game_control_harness
     tools/u55_game_control_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(u55_game_control_harness PRIVATE include)
+
+# material_editor_harness — live material editor state model, Phase 4
+# (mirror cycle 60): the sDefault fill, the blank-sentinel / nil-UUID
+# constants, the transparency<->alpha helpers, resolveEditorState
+# (no-material / nil / blank / base-only / override / override-no-base),
+# applyEdit (dirty bit + value, non-editable no-op, transparency
+# sharing the BASE_COLOR bit, base-colour edit keeping alpha, texture
+# clear/set, double-sided + alpha mode + cutoff accumulation,
+# transforms surviving the merge, factor clamping, multiple-edit
+# accumulation), buildOverrideDocument (the dirty gate), and the
+# single session verb lp_commit_face_material_edit failing honestly
+# (base_not_linked), against the labelled stub. Same standing as the
+# other harnesses: a LINK CHECK ONLY. No live leg is claimed (no .so,
+# no Qt 6, no selection model). The Qt 6 consumption (the
+# live_material_editor floater, keyboard-first Tab/Enter/Esc,
+# resizable desktop window, XDG geometry) is specified in
+# docs/MATERIAL-EDITOR-PARAMETERS.md, not probed here.
+add_executable(material_editor_harness
+    tools/material_editor_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(material_editor_harness PRIVATE include)
