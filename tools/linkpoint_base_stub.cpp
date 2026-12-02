@@ -8167,4 +8167,357 @@ LpStatus lp_ao_load_set_text(const char* text) {
     return LP_NOT_LINKED; /* no session: nothing is loaded */
 }
 
+/* ---- Photo studio / poser (U-53, design §14) ---------------------- */
+/* Quaternion inverse (Math.kt Quat.inversed): conjugate / norm^2.
+ * Unit quats (the only ones the poser stores) reduce to the
+ * conjugate. A zero quat inverts to zero (never NaN). */
+static void poser_q_inverse(const float q[4], float out[4]) {
+    float n2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+    if (n2 < 1e-12f) {
+        /* Math.kt Quat.inversed(): a zero quaternion inverts to
+         * IDENTITY, never NaN — the stub matches the core here. */
+        out[0] = 0.0f; out[1] = 0.0f; out[2] = 0.0f; out[3] = 1.0f;
+        return;
+    }
+    out[0] = -q[0] / n2; out[1] = -q[1] / n2;
+    out[2] = -q[2] / n2; out[3] = q[3] / n2;
+}
+
+static int poser_is_empty_id(const char* id) {
+    return id != nullptr && id[0] == '\0';
+}
+
+int lp_poser_bone_is_identity(const LpPoserBone* bone) {
+    if (bone == nullptr) return 0;
+    /* JointOverride.isIdentity: identity rotation, no
+     * position/scale delta. Exact float equality, as in the
+     * core (Quat.IDENTITY is exactly (0,0,0,1)). */
+    return bone->rotation_delta[0] == 0.0f &&
+           bone->rotation_delta[1] == 0.0f &&
+           bone->rotation_delta[2] == 0.0f &&
+           bone->rotation_delta[3] == 1.0f &&
+           bone->has_position == 0 && bone->has_scale == 0;
+}
+
+float lp_poser_interpolation_factor(double dt_seconds) {
+    if (dt_seconds <= 0.0) return 0.0f;
+    if (!std::isfinite(dt_seconds)) return 1.0f; /* first call */
+    /* 1 - exp(-dt / 0.25), Poser.posedPose. */
+    return static_cast<float>(1.0 - std::exp(-dt_seconds / LP_POSER_INTERPOLATION_TIME));
+}
+
+int lp_poser_is_snapped(double dt_seconds) {
+    /* (1 - factor) < CLOSE_ENOUGH. */
+    return (1.0 - static_cast<double>(
+        lp_poser_interpolation_factor(dt_seconds))) < LP_POSER_CLOSE_ENOUGH;
+}
+
+void lp_poser_mirror_rotation(const float quat_xyzw[4],
+                              float out_xyzw[4]) {
+    if (quat_xyzw == nullptr || out_xyzw == nullptr) return;
+    /* FSJointState::reflectRotation: negate x and z. */
+    out_xyzw[0] = -quat_xyzw[0];
+    out_xyzw[1] = quat_xyzw[1];
+    out_xyzw[2] = -quat_xyzw[2];
+    out_xyzw[3] = quat_xyzw[3];
+}
+
+void lp_poser_rotation_delta_for(const float target_xyzw[4],
+                                 const float base_xyzw[4],
+                                 float out_xyzw[4]) {
+    if (target_xyzw == nullptr || base_xyzw == nullptr ||
+        out_xyzw == nullptr)
+        return;
+    /* target * inverse(base) — Poser.rotationDeltaFor. */
+    float inv[4];
+    poser_q_inverse(base_xyzw, inv);
+    dir_q_mul(target_xyzw, inv, out_xyzw);
+}
+
+void lp_poser_target_rotation(const float delta_xyzw[4],
+                              const float base_xyzw[4],
+                              int32_t zero_base,
+                              float out_xyzw[4]) {
+    if (delta_xyzw == nullptr || base_xyzw == nullptr ||
+        out_xyzw == nullptr)
+        return;
+    if (zero_base) {
+        for (int i = 0; i < 4; i++) out_xyzw[i] = delta_xyzw[i];
+        return;
+    }
+    dir_q_mul(delta_xyzw, base_xyzw, out_xyzw);
+}
+
+LpStatus lp_photo_tools_defaults(LpPhotoTools* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* PhotoSettings.DEFAULT: everything off / unset. */
+    std::memset(out, 0, sizeof(*out));
+    return LP_OK;
+}
+
+LpStatus lp_photo_tools_validate(const LpPhotoTools* settings) {
+    if (settings == nullptr) return LP_INVALID_ARGUMENT;
+    /* The init-block rules of PhotoTools.kt, present fields only. */
+    if (settings->has_focus_distance &&
+        !(settings->focus_distance >= 0.0f))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_coc_scale && !(settings->coc_scale >= 0.0f))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_max_aperture_diameter &&
+        !(settings->max_aperture_diameter > 0.0f))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_ring_count && !(settings->ring_count > 0))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_max_coc && !(settings->max_coc >= 0.0f))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_ghost_count && !(settings->ghost_count >= 0))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_ghost_spacing &&
+        !(settings->ghost_spacing >= 0.0f))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_halo_thickness &&
+        !(settings->halo_thickness >= 0.0f))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_halo_radius &&
+        !(settings->halo_radius >= 0.0f))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_halo_threshold &&
+        !(settings->halo_threshold >= 0.0f &&
+          settings->halo_threshold <= 1.0f))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_chromatic_aberration &&
+        !(settings->chromatic_aberration >= 0.0f))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_mid_point &&
+        !(settings->mid_point >= 0.0f && settings->mid_point <= 1.0f))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_roundness &&
+        !(settings->roundness >= -1.0f && settings->roundness <= 1.0f))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_feather &&
+        !(settings->feather >= 0.0f && settings->feather <= 1.0f))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_motion_blur_strength &&
+        !(settings->motion_blur_strength >= 0.0f &&
+          settings->motion_blur_strength <= 1.0f))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_shadow_far && !(settings->shadow_far > 0.0f))
+        return LP_INVALID_ARGUMENT;
+    if (settings->has_cascade_splits) {
+        const float* s = settings->cascade_splits;
+        if (!(s[0] > 0.0f && s[0] < 1.0f &&
+              s[1] > 0.0f && s[1] < 1.0f &&
+              s[2] > 0.0f && s[2] < 1.0f &&
+              s[0] < s[1] && s[1] < s[2]))
+            return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_poser_start_posing(const char* subject_id) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is posed */
+}
+
+LpStatus lp_poser_stop_posing(const char* subject_id) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is posed */
+}
+
+int lp_poser_is_posing(const char* subject_id) {
+    if (poser_is_empty_id(subject_id)) return -1;
+    return -1; /* no session: unknown */
+}
+
+LpStatus lp_poser_set_bone_override(const char* subject_id,
+                                    const LpPoserBone* bone) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    if (bone == nullptr) return LP_INVALID_ARGUMENT;
+    if (bone->name[0] == '\0') return LP_INVALID_ARGUMENT;
+    /* The core refuses unknown joint names; the stub knows no
+     * bone table, so it cannot accept any name honestly. */
+    return LP_NOT_LINKED; /* no session: no override is set */
+}
+
+LpStatus lp_poser_clear_bone_override(const char* subject_id,
+                                      const char* joint_name) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    if (joint_name == nullptr || joint_name[0] == '\0')
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no override is cleared */
+}
+
+LpStatus lp_poser_clear_all_bone_overrides(const char* subject_id) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is cleared */
+}
+
+LpStatus lp_poser_mirror(const char* subject_id,
+                         const char* from_joint,
+                         const char* to_joint) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    if (from_joint == nullptr || from_joint[0] == '\0' ||
+        to_joint == nullptr || to_joint[0] == '\0')
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is mirrored */
+}
+
+LpStatus lp_poser_clone(const char* subject_id,
+                        const char* from_joint,
+                        const char* to_joint) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    if (from_joint == nullptr || from_joint[0] == '\0' ||
+        to_joint == nullptr || to_joint[0] == '\0')
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is cloned */
+}
+
+LpStatus lp_poser_swap(const char* subject_id,
+                       const char* a_joint,
+                       const char* b_joint) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    if (a_joint == nullptr || a_joint[0] == '\0' ||
+        b_joint == nullptr || b_joint[0] == '\0')
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is swapped */
+}
+
+LpStatus lp_poser_undo(const char* subject_id) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing to undo */
+}
+
+LpStatus lp_poser_redo(const char* subject_id) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing to redo */
+}
+
+LpStatus lp_poser_t_pose(const char* subject_id) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no T-pose */
+}
+
+LpStatus lp_poser_capture_motion_states(const char* subject_id) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is captured */
+}
+
+LpStatus lp_poser_motion_states_json(const char* subject_id,
+                                     char* out, size_t out_len) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    /* Echo the defined empty form — no motion states captured. */
+    static const char* kEmptyStates = "[]";
+    if (std::strlen(kEmptyStates) + 1 > out_len)
+        return LP_INVALID_ARGUMENT;
+    std::strcpy(out, kEmptyStates);
+    return LP_NOT_LINKED; /* no session: no live states */
+}
+
+LpStatus lp_poser_save_pose_text(const char* subject_id,
+                                 char* out, size_t out_len) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    /* The LLSD-XML of Poser.savePose with no overrides and no
+     * motion states — Llsd.toXml over the record map in
+     * insertion order (format / version / delta_save / joints /
+     * motion_states); <boolean>1</boolean> for true; empty
+     * arrays as <array></array>. */
+    static const char* kEmptyPoseText =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><llsd><map>"
+        "<key>format</key><string>linkpoint-pose</string>"
+        "<key>version</key><integer>1</integer>"
+        "<key>delta_save</key><boolean>1</boolean>"
+        "<key>joints</key><array></array>"
+        "<key>motion_states</key><array></array>"
+        "</map></llsd>";
+    if (std::strlen(kEmptyPoseText) + 1 > out_len)
+        return LP_INVALID_ARGUMENT;
+    std::strcpy(out, kEmptyPoseText);
+    return LP_NOT_LINKED; /* no session: no live pose */
+}
+
+LpStatus lp_poser_load_pose_text(const char* subject_id,
+                                 const char* text) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    if (text == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is loaded */
+}
+
+LpStatus lp_poser_start_pose_animations(const char* subject_id) {
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing starts */
+}
+
+LpStatus lp_poser_set_legacy_animation(const char* id) {
+    (void)id; /* NULL / empty clears the pose; either way no session. */
+    return LP_NOT_LINKED; /* no session: no pose animation */
+}
+
+LpStatus lp_poser_legacy_animation(char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    /* Echo the empty form — no legacy pose animation started. */
+    out[0] = '\0';
+    return LP_NOT_LINKED; /* no session: no live pose */
+}
+
+LpStatus lp_poser_save_preset(const char* name,
+                              const char* subject_id) {
+    if (name == nullptr || name[0] == '\0')
+        return LP_INVALID_ARGUMENT;
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no preset is saved */
+}
+
+LpStatus lp_poser_load_preset(const char* name,
+                              const char* subject_id) {
+    if (name == nullptr || name[0] == '\0')
+        return LP_INVALID_ARGUMENT;
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no preset is loaded */
+}
+
+LpStatus lp_poser_delete_preset(const char* name) {
+    if (name == nullptr || name[0] == '\0')
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no preset is deleted */
+}
+
+LpStatus lp_poser_presets(char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    /* Echo the defined empty form — no presets in session. */
+    static const char* kEmptyPresets = "[]";
+    if (std::strlen(kEmptyPresets) + 1 > out_len)
+        return LP_INVALID_ARGUMENT;
+    std::strcpy(out, kEmptyPresets);
+    return LP_NOT_LINKED; /* no session: no live presets */
+}
+
+LpStatus lp_poser_pose(const char* subject_id, double now,
+                       char* out, size_t out_len) {
+    (void)now; /* the stub has no player clock */
+    if (poser_is_empty_id(subject_id)) return LP_INVALID_ARGUMENT;
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    /* Echo the defined empty form — no subject is posed. */
+    static const char* kEmptyPose = "{}";
+    if (std::strlen(kEmptyPose) + 1 > out_len)
+        return LP_INVALID_ARGUMENT;
+    std::strcpy(out, kEmptyPose);
+    return LP_NOT_LINKED; /* no session: no live pose */
+}
+
+LpStatus lp_photo_tools_get(LpPhotoTools* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* Echo PhotoSettings.DEFAULT — everything off / unset. */
+    lp_photo_tools_defaults(out);
+    return LP_NOT_LINKED; /* no session: no live settings */
+}
+
+LpStatus lp_photo_tools_set(const LpPhotoTools* settings) {
+    if (settings == nullptr) return LP_INVALID_ARGUMENT;
+    if (lp_photo_tools_validate(settings) != LP_OK)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is applied */
+}
+
 } // extern "C"

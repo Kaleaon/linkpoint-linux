@@ -855,3 +855,25 @@ add_executable(ao_harness
     tools/ao_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(ao_harness PRIVATE include)
+
+# photo_studio_harness — U-53 Photo studio / poser (mirror cycle 53):
+# the poser override map (bone-by-bone deltas, interpolation,
+# mirror/clone/swap, undo/redo, T-pose, LLSD save/load in the
+# `linkpoint-pose` v1 record form) + the photo-tools settings model
+# (DoF / lens flare / vignette / motion blur / B&W / shadow
+# distance). Pure helpers are computed for real by the stub
+# (interpolation factor + snap, mirror reflection, rotation-delta
+# math, photo defaults + validation); the 26 counted session verbs
+# fail honestly (LP_NOT_LINKED; the text getters echo their defined
+# empty forms, lp_poser_save_pose_text the exact empty LLSD record).
+# Same standing as the other harnesses: a LINK CHECK ONLY. No live
+# leg is claimed (no .so, no Qt 6). The Qt 6 consumption (bone
+# picker, pose save/load under ~/.config/linkpoint/poses/, presets,
+# keyboard-first controls; Filament post-processing consumption of
+# the photo-tools settings incl. the custom motion-blur material
+# note) is specified in docs/U53-PHOTO-STUDIO-PARAMETERS.md, not
+# probed here.
+add_executable(photo_studio_harness
+    tools/photo_studio_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(photo_studio_harness PRIVATE include)

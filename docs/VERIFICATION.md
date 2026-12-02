@@ -5947,3 +5947,153 @@ this cycle:
   work, /tmp harness binaries removed.
 - Base-seed untouched (U-67 + U-52 AO overhaul in flight
   there; Session 2 flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 53 (Dec 1, 2026)
+
+## 1. What landed
+
+U-53 Photo studio — poser + photo tools (design §14), CORE LANDED
+in linkpoint-base remote main `64bf57bc` (Nov 30, 2026; suite 955 →
+986, +31: 20 `PoserTest` + 6 `PhotoToolsTest` + 5
+`PoserSessionTest`; live legs A+C green against the local OpenSim).
+Verified present on current remote base main `f251ca87` (verified
+fresh via the GitHub API this cycle): `scene/Poser.kt` blob
+`e5fb34e0`, `scene/PhotoTools.kt` blob `e441724b`,
+`ViewerSession.kt` blob `1188ea69`, `scene/Math.kt` blob
+`6648392c`, `scene/AnimationPlayer.kt` blob `e681c7c2`,
+`scene/AvatarSkeleton.kt` blob `ca94e799` — the remote blob SHAs
+match the local base-seed file hashes exactly, field-for-field.
+Local base-seed HEAD contains the U-53 commit `708c227`
+(`git merge-base --is-ancestor 708c227 HEAD` = yes); remote
+`64bf57bc` itself is not an object in the local clone, so the
+pin is by blob SHA, not by commit ancestry.
+
+- `include/linkpoint_base.h`: new "Photo studio / poser (U-53)"
+  subsection (+774 lines): `LpPoserBone` (mirrors
+  `JointOverride`) / `LpJointPose` (mirrors `JointPose`, no scale
+  channel) / `LpPhotoTools` (mirrors `PhotoSettings`, every
+  nullable field a has_* flag + value); constants
+  `LP_POSE_FORMAT` "linkpoint-pose", `LP_POSE_VERSION` 1,
+  `LP_POSER_INTERPOLATION_TIME` 0.25, `LP_POSER_CLOSE_ENOUGH`
+  1e-6, `LP_POSER_MAX_UNDO` 64; eight pure helpers
+  (`lp_poser_bone_is_identity`, `lp_poser_interpolation_factor`,
+  `lp_poser_is_snapped`, `lp_poser_mirror_rotation`,
+  `lp_poser_rotation_delta_for`, `lp_poser_target_rotation`,
+  `lp_photo_tools_defaults`, `lp_photo_tools_validate` — NOT
+  counted, computed for real by the stub); 26 counted session
+  verbs, PROPOSED-ONLY — the freeze moves 244 -> 270 standalone /
+  254 -> 280 standing order.
+- `docs/U53-PHOTO-STUDIO-PARAMETERS.md`: Qt 6 consumption (bone
+  picker grouped by skeleton groups, pose save/load under
+  `~/.config/linkpoint/poses/` + presets under `poses/presets/`,
+  keyboard-first controls; Filament post-processing consumption
+  of the photo-tools settings incl. the custom motion-blur
+  material note), rules pinned, vectors T1–T12, live legs L1–L4,
+  decisions D-U53-L1–L4 + gaps G-U53-L1–L4 + K-U53-1–5.
+- `tools/photo_studio_harness.cpp` + stub extension + CMake target.
+- Deliberately NOT declared: no bone-table symbol (the 133-entry
+  table lives in the core); no BVH export symbol (O293.5); no
+  orbit-camera symbol (O293.3 — U-61/U-66); no snapshot/readback
+  symbol; no scale-render symbol (scale is saved, not rendered);
+  no additive-motion/blender symbol (F293.1); no `.anim` encoder
+  symbol; no pose-file I/O symbol (only the LLSD-XML text crosses
+  the ABI); no interpolation-tick symbol; no per-joint undo
+  symbol; no motion-blur implementation symbol; no
+  Filament/renderer symbol.
+- In-cycle fix, kept on record: the stub's `poser_q_inverse`
+  first returned a zero quat for a zero input; the core's
+  `Quat.inversed()` (`Math.kt:39-45`) returns IDENTITY instead —
+  the stub was corrected to match before the harness ran, and the
+  harness pins it (delta_for(Z90, zero quat) is Z90, never NaN).
+- In-cycle fix, kept on record: one `-Wunused-parameter` warning
+  on `lp_poser_set_legacy_animation` (`id` unused) — fixed with
+  `(void)id;` before the final compile; the full re-run compiled
+  with zero warnings on every harness + the stub.
+
+## 2. What did NOT change
+
+Login screen + start-location control + animesh + E-1 + U-59 +
+E-3 + voice-gate + U-60 + eviction + camera + camera-floater +
+light-fade + LOD-policy + LOD-UI + retry-teleport +
+teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 + U-68 +
+all other prior contracts untouched; `src/SessionController.cpp`
+untouched. Base-seed untouched (U-67 in flight there; Session 2
+flag blocks base-seed ops). The header's U-52 section is
+byte-identical to cycle 52 (no edits above the U-53 insertion
+point).
+
+## 3. Verification performed
+
+- `photo_studio_harness` compiles clean (`g++ -std=c++17 -Wall
+  -Wextra`, zero warnings) + runs, all 129 stub checks pass
+  (constants 5, bone identity 6, interpolation factor 8 incl.
+  the 300 ms / ~70% trap, snap 5, mirror 3, delta-for 4 incl.
+  the zero-quat IDENTITY pin, target rotation 3, photo defaults
+  4, photo validation 27 incl. every init-block boundary +
+  absent-fields-never-validated, session verbs 48 failing
+  honestly vs the stub, text getters 16 echoing their defined
+  empty forms — `lp_poser_save_pose_text` echoes the exact empty
+  `linkpoint-pose` v1 LLSD-XML record byte-for-byte).
+- ALL 43 harnesses re-run after the stub change — compiled clean,
+  zero warnings, ran rc 0, zero [FAIL] markers, TOTAL 3523 [ok]
+  = 3394 cycle-52 baseline + 129 new (counts match cycle 52
+  exactly for every prior harness: accessibility 163,
+  account_creation 114, ao 134, camera_floater 36, camera 73,
+  diagnostics 110, director 236, e1_light 13, e3_light 14,
+  e3_remainder 55, e4_water_fog 60, eviction 28, filament 33,
+  glow 118, hud 76, i18n 99, language_section 87, layout_theme
+  493 [ok] markers (6757 in its own summary line — the known
+  count-basis discrepancy from cycle 45 is STILL PRESENT, 0
+  failures either way, not chased), light_fade 29, lod_ui 54,
+  macro 22, material 65, mesh_lod 47, motion_interpolation 50,
+  omnifilter 214, scope 13, script_dialogs 85, spot_projector 98,
+  spot_shadow 53, streaming 78, sun_shadow 120, teleport 32,
+  teleport_ui 63, u51_area_search 84, u60_text_mode 29,
+  u62_voice_moderation 105, u67_recording_consent 44,
+  u79_minimap 75, voice_gate 14, water_glint 78; login + animesh
+  ran rc 0 base_not_linked, different output format). Macro's 7 /
+  teleport's 4 / teleport_ui's 9 "FAILED" strings are the expected
+  enum/phase names on [ok] lines, as in every prior cycle.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+- The F46.2 check rides along: every harness linked against the
+  single stub object, so every declared symbol is defined and
+  every called symbol is declared.
+
+## 4. Live legs (not claimed)
+
+- Live U-53 legs L1–L4 (V1–V10: interpolation convergence live,
+  T-pose rest extents, save/clear/load round-trip, preset
+  save/load/delete, legacy animation START/STOP on the wire,
+  motion-state capture + batched start, photo settings held, U-31
+  bounds verbs read posedPose, mirror/clone/swap on a live pose,
+  undo/redo whole-map snapshot with the 64-entry bound; pose file
+  round-trip in the real `~/.config/linkpoint/poses/` layout;
+  Filament consumption incl. the custom motion-blur material;
+  Qt 6 poser window + bone picker + preset picker + photo-tools
+  panel) wait on the `.so` + a live session + the Filament 3D
+  view. The sim AvatarAnimation echo is unproven live in this
+  sandbox (the core's own honest limit, carried here).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet; this section adds +26
+  counted names — the freeze moves 244 → 270 standalone /
+  254 → 280 standing order, PROPOSED-ONLY until the C-ABI claim
+  freezes them).
+- Live U-53 legs L1–L4 wait on the `.so` + a live session.
+- BVH export, orbit camera, snapshot/readback seam, and a scale
+  channel in the pose map are follow-ups (see
+  docs/U53-PHOTO-STUDIO-PARAMETERS.md §4).
+- The boolean form of undo/redo and a per-joint
+  `lp_poser_joint_pose` accessor are C-ABI claim decisions
+  (G-U53-L1/L2).
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start — BELOW the 55 GB floor.
+  Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.
+- Base-seed untouched (U-67 in flight there; Session 2 flag
+  blocks base-seed ops).

@@ -14431,6 +14431,780 @@ LpStatus lp_ao_set_text(char* out, size_t out_len);
  */
 LpStatus lp_ao_load_set_text(const char* text);
 
+/* ---- Photo studio / poser (U-53, design §14) ---------------------- */
+/*
+ * Contract for the base's U-53 photo studio: the poser (Firestorm's
+ * Poser) + the photo-tools settings model, CORE LANDED in
+ * linkpoint-base remote main 64bf57bc (Nov 30, 2026; suite 955 ->
+ * 986, +31: 20 PoserTest + 6 PhotoToolsTest + 5 PoserSessionTest;
+ * live legs A+C green against the local OpenSim).
+ * Verified present on current remote base main f251ca87 (blob
+ * SHAs match the local base-seed files exactly — pinned
+ * field-for-field, NOT from the stale local clone alone):
+ *   src/commonMain/kotlin/app/linkpoint/core/scene/Poser.kt
+ *     (blob e5fb34e0, 29,130 bytes) — Poser / PoserSession /
+ *     JointOverride / MotionState, INTERPOLATION_TIME 0.25,
+ *     CLOSE_ENOUGH 1e-6, MAX_UNDO 64, POSE_FORMAT
+ *     "linkpoint-pose", POSE_VERSION 1, savePose / loadPose
+ *     LLSD record form, posedPose interpolation
+ *   src/commonMain/kotlin/app/linkpoint/core/scene/PhotoTools.kt
+ *     (blob e441724b, 7,599 bytes) — DepthOfFieldSettings /
+ *     LensFlareSettings / VignetteSettings /
+ *     BlackAndWhiteSettings / MotionBlurSettings /
+ *     ShadowDistanceSettings / PhotoSettings (+ DEFAULT)
+ *   src/commonMain/kotlin/app/linkpoint/core/ViewerSession.kt
+ *     (blob 1188ea69) :442 poser field, :445-446 photoSettings
+ *     StateFlow, :658 poserPresets store, :726 poser.clear()
+ *     on disconnect, :2913-3069 the poser + photo-tools
+ *     session verbs (posedPose / startPosing / stopPosing /
+ *     isPosing / setPoserJointRotation|Position|Scale /
+ *     clearPoserJoint|Joints / mirror|clone|swapPoserJointTo /
+ *     undo|redoPoserChange / poserToRest /
+ *     capturePoseMotionStates / poseMotionStates / savePose /
+ *     loadPose / startPoseAnimations / setLegacyPoseAnimation /
+ *     legacyPoseAnimation / save|load|deletePoserPreset /
+ *     poserPresets / set|updatePhotoSettings)
+ *   src/commonMain/kotlin/app/linkpoint/core/scene/Math.kt
+ *     (blob 6648392c) :31 Quat.conjugated(), :39 inversed()
+ *   src/commonMain/kotlin/app/linkpoint/core/scene/
+ *     AnimationPlayer.kt (blob e681c7c2) :322 playingStartedAt()
+ *   src/commonMain/kotlin/app/linkpoint/core/scene/
+ *     AvatarSkeleton.kt (blob ca94e799) — BONE_TABLE, 134
+ *     Bone() entries incl. the 30 finger bones
+ *     (mHand<Index|Middle|Ring|Pinky|Thumb><1|2|3><Left|Right>),
+ *     isKnown() = BONE_NAMES + COLLISION_VOLUME_NAMES
+ *   src/commonTest/.../scene/PoserTest.kt (blob aa0d6653) +
+ *     PhotoToolsTest.kt (blob 5d8b0e96) — the vectors this
+ *     harness ports where they apply (see
+ *     tools/photo_studio_harness.cpp).
+ * Design §14 U-53. Survey: Apple loop session 293 (full
+ * Firestorm poser read — six files, 2,094 lines @ 4c731f55).
+ *
+ * COUNTED NAMES (this section): +26, PROPOSED-ONLY — the
+ * freeze moves 244 -> 270 standalone / 254 -> 280 standing
+ * order. The 26 names are the session verbs + getters,
+ * mirroring the base verbs field-for-field:
+ *   lp_poser_start_posing, lp_poser_stop_posing,
+ *   lp_poser_is_posing, lp_poser_set_bone_override,
+ *   lp_poser_clear_bone_override,
+ *   lp_poser_clear_all_bone_overrides, lp_poser_mirror,
+ *   lp_poser_clone, lp_poser_swap, lp_poser_undo,
+ *   lp_poser_redo, lp_poser_t_pose,
+ *   lp_poser_capture_motion_states,
+ *   lp_poser_motion_states_json, lp_poser_save_pose_text,
+ *   lp_poser_load_pose_text, lp_poser_start_pose_animations,
+ *   lp_poser_set_legacy_animation, lp_poser_legacy_animation,
+ *   lp_poser_save_preset, lp_poser_load_preset,
+ *   lp_poser_delete_preset, lp_poser_presets, lp_poser_pose,
+ *   lp_photo_tools_get, lp_photo_tools_set.
+ * They are PROPOSED-ONLY until the U-53 C-ABI claim freezes
+ * them. Pure helpers in this section
+ * (lp_poser_bone_is_identity, lp_poser_interpolation_factor,
+ * lp_poser_is_snapped, lp_poser_mirror_rotation,
+ * lp_poser_rotation_delta_for, lp_poser_target_rotation,
+ * lp_photo_tools_defaults, lp_photo_tools_validate) are NOT
+ * counted — they are shell-side math / table lookups
+ * computed for real by the stub, as in the earlier sections.
+ *
+ * THE MODEL (do not "simplify" it):
+ *   - The poser is an OVERRIDE MAP over the AnimationPlayer
+ *     pose-map level (survey F293.1): each joint keeps a base
+ *     (the live joint's blended rotation/position, falling
+ *     back to the skeleton rest pose) and a delta the user
+ *     edits. Target rotation = delta * base, target position
+ *     = delta + base, target scale = delta + baseScale
+ *     (Firestorm's FSJointPose shape). It is NOT an
+ *     additive-motion blender extension — the base has no
+ *     additive concept — and NOT a motion fed to the player.
+ *     The override map is applied by Poser.posedPose, which
+ *     the session's bounds verbs (U-31 avatarSpatialExtents
+ *     / riggedAttachmentBounds) read, so a posed avatar
+ *     culls by its posed bounds and rigged-attachment
+ *     skinning flows through SkinningBounds with no further
+ *     plumbing. posedPose returns the SAME base map —
+ *     byte-identical — while the subject is not being posed.
+ *   - Interpolation is exponential (Firestorm's
+ *     FSPosingMotion: mInterpolationTime = 0.25 s,
+ *     closeEnough = 1e-6): each posedPose call moves the
+ *     current pose toward its target by 1 - exp(-dt/0.25)
+ *     and snaps when the residual is below 1e-6. A first
+ *     call (or a clock jump) applies the target outright.
+ *     A 300 ms wait is only ~70% converged — live probes
+ *     must settle ~4 s. There is NO tick symbol: posedPose
+ *     is computed on sample.
+ *   - An identity delta clears the joint's rotation entry
+ *     (the override itself stays only when it still carries
+ *     a position/scale delta or a zero-base flag). Unknown
+ *     joint names are REFUSED (false), never stored — a typo
+ *     must not create a phantom joint that never renders.
+ *     isKnown = the 134-entry BONE_TABLE + collision
+ *     volumes; the table lives in the core, so there is NO
+ *     bone-table symbol here — the shell's bone picker
+ *     lists names from docs/U53-PHOTO-STUDIO-PARAMETERS.md.
+ *   - Mirror reflects the source's target rotation (x and z
+ *     quaternion components negated, exactly
+ *     FSJointState::reflectRotation) and stores the delta
+ *     that reproduces it against the target's base. Clone
+ *     copies the target rotation; swap exchanges two
+ *     joints' target rotations. The target keeps its own
+ *     position/scale deltas.
+ *   - zero-base is ROTATION-ONLY (Firestorm's
+ *     FSJointPose::setPublicRotation): the delta is an
+ *     absolute rotation, not one on top of the base
+ *     (BVH mode — the joint is free in a BVH export).
+ *     Position/scale are unaffected.
+ *   - Undo is a WHOLE-MAP snapshot, not Firestorm's
+ *     per-joint deque: simpler, and the shell's undo button
+ *     does not need per-joint granularity. Bounded to 64
+ *     entries (oldest drop). T-pose CLEARS the undo queue
+ *     (Firestorm: a T-pose is a fresh start, not an edit).
+ *     T-pose poses every bone at its rest rotation
+ *     (rotations only, collision volumes untouched); the
+ *     delta per bone is rest * inverse(base), so the posed
+ *     result equals the rest pose whatever animation is
+ *     playing underneath. Bones already at rest get no
+ *     entry.
+ *   - Scale overrides are SAVED but NOT rendered
+ *     (stated, not hidden): JointPose carries rotation
+ *     plus an optional position — no scale channel. A
+ *     scale override is stored and saved (dropping it
+ *     would corrupt a round-trip) but does not change the
+ *     rendered pose until a scale channel lands in the
+ *     pose map. There is NO scale-render symbol.
+ *   - Pose save is an LLSD record (survey F293.2), always
+ *     a DELTA save — the overrides ARE deltas, so the
+ *     record holds only the user's novel work. Form
+ *     (Poser.savePose, versioned):
+ *       { "format": "linkpoint-pose", "version": 1,
+ *         "delta_save": true,
+ *         "joints": [ { "name": ...,
+ *           "rotation": [x, y, z, w],
+ *           "position": [x, y, z], "scale": [x, y, z],
+ *           "zero_base": false } ... ],
+ *         "motion_states": [ { "motion": "<uuid>",
+ *           "last_update_time": ...,
+ *           "capture_order": 0, "in_layer_order": 0,
+ *           "joint_numbers": [] } ... ] }
+ *     Joints with no override are absent; rotation /
+ *     position / scale are optional when absent (a joint
+ *     entry may carry only one channel); `motion_states`
+ *     is whatever the last capture recorded (empty when
+ *     never captured). Only the LLSD-XML TEXT crosses
+ *     the ABI — there is NO pose-file I/O symbol; the
+ *     shell persists the string per account under
+ *     ~/.config/linkpoint/poses/.
+ *     Load: a record without a `version` is read as a
+ *     LEGACY ABSOLUTE pose (Firestorm's pre-format-
+ *     version-4 rule: absolutes); version 1 is read as
+ *     deltas; any other version, a wrong format, or a
+ *     malformed joint/motion entry fails the WHOLE load
+ *     and applies nothing; unknown joint names are
+ *     SKIPPED, not failed. The load is one undoable
+ *     change.
+ *   - Motion-state capture (Firestorm's
+ *     FSPoseState::captureMotionStates): one MotionState
+ *     per playing animation, lastUpdateTime = how long it
+ *     had played (from AnimationPlayer.playingStartedAt),
+ *     captureOrder 0, inLayerOrder = play order; an empty
+ *     jointNumbersAnimated means all joints. The capture
+ *     replaces any earlier one; it is what savePose writes.
+ *     startPoseAnimations starts the loaded pose's
+ *     captured animations on SELF ONLY, as one batched
+ *     AgentAnimation message; no-op when no motion states
+ *     are captured, or when not connected.
+ *   - Presets are NAMED SAVED POSES in-session (no
+ *     invented joint angles): save/load/delete by name,
+ *     blank names refused. The core holds no files — the
+ *     shell persists presets per account (same store as
+ *     the pose files).
+ *   - The legacy pose-as-animation path (Firestorm's
+ *     FSPose::setPose): setLegacyPoseAnimation stops the
+ *     old pose animation, then starts the new one, as ONE
+ *     batched AgentAnimation message; null clears the pose
+ *     (stops it, FSPose::stopPose). No-op when the
+ *     requested pose is already the current one. Wire:
+ *     NONE for the poser itself — it sends only ordinary
+ *     AgentAnimation START/STOP.
+ *   - Photo tools are a TYPED SETTINGS MODEL the shell's
+ *     Filament post-processing consumes (no rendering in
+ *     core). Every field is nullable: null means "not
+ *     overridden — the shell leaves its own default
+ *     alone". Nothing here invents a Filament default
+ *     value; the defaults live in the shell's Filament
+ *     options. DoF = DepthOfFieldOptions + Camera focus
+ *     distance; lens flare = BloomOptions.lensFlare;
+ *     vignette = VignetteOptions; B&W = color-grading
+ *     saturation 0.0 in linear space; shadow distance =
+ *     LightManager ShadowOptions.shadowFar + the three
+ *     cascadeSplitPositions as fractions of shadowFar,
+ *     INDEPENDENT of the camera far plane / draw distance
+ *     (survey F293.4). Motion blur has NO Filament
+ *     1.81.0 built-in (survey F293.3): the setting is
+ *     carried so a shell can implement it with a custom
+ *     post-process material (velocity buffer); a shell
+ *     with no such material ignores it. Default off.
+ *     There is NO motion-blur implementation symbol and
+ *     NO Filament/renderer symbol in this section.
+ *
+ * DELIBERATELY NOT DECLARED: no bone-table symbol (the
+ * 134-entry table lives in the core); no BVH export symbol
+ * (survey O293.5 — follow-up; the per-joint zeroBase flag
+ * is carried so the BVH zero-base intent round-trips); no
+ * orbit-camera symbol (survey O293.3 — overlaps U-61/U-66);
+ * no snapshot/readback symbol (the seam for taking the
+ * photo itself is shell-side, no core contract yet); no
+ * scale-render symbol (scale is saved, not rendered); no
+ * additive-motion/blender symbol (F293.1); no `.anim`
+ * encoder symbol (Firestorm saves LLSD, not `.anim`); no
+ * pose-file I/O symbol (only the LLSD-XML text crosses
+ * the ABI); no interpolation-tick symbol (posedPose is
+ * computed on sample); no per-joint undo symbol (whole-map
+ * snapshots only); no motion-blur implementation symbol;
+ * no Filament/renderer symbol.
+ *
+ * TRAPS PINNED (do not re-derive them): scale is saved,
+ * never rendered; 300 ms is ~70% converged, settle ~4 s
+ * for live probes; undo is whole-map, bounded 64, T-pose
+ * clears it; identity delta clears the entry; unknown
+ * joint names are refused, never stored; mirror negates
+ * the x/z quaternion components; zero-base is
+ * rotation-only; absent `version` loads as absolutes,
+ * version 1 as deltas, anything else fails the whole
+ * load; unknown joints on load are skipped, not failed;
+ * a present-but-malformed channel fails the whole load;
+ * presets are in-session only in the core; the legacy
+ * pose path is stop-old-then-start-new in ONE batched
+ * AgentAnimation; startPoseAnimations is self-only and
+ * no-ops when disconnected or empty; motion blur has no
+ * Filament built-in (custom material, default off);
+ * shadowFar is decoupled from draw distance; cascade
+ * splits are ascending fractions in (0, 1); B&W is
+ * saturation 0.0 in LINEAR space; posedPose returns the
+ * same base map while not posing.
+ */
+
+/* The pose save format marker (Poser.POSE_FORMAT). */
+#define LP_POSE_FORMAT "linkpoint-pose"
+/* The save format version written by savePose (Poser.POSE_VERSION). */
+#define LP_POSE_VERSION 1
+/* Firestorm's interpolation time constant, seconds
+ * (Poser.INTERPOLATION_TIME; fsposingmotion.h:235). */
+#define LP_POSER_INTERPOLATION_TIME 0.25
+/* Firestorm's closeEnough snap residual (Poser.CLOSE_ENOUGH;
+ * fsposingmotion.h:206). */
+#define LP_POSER_CLOSE_ENOUGH 1e-6
+/* Undone changes kept per session (Poser.MAX_UNDO). */
+#define LP_POSER_MAX_UNDO 64
+/* Longest bone / collision-volume name the ABI carries
+ * (the longest BONE_TABLE name is 19 chars; 64 leaves room). */
+#define LP_POSER_BONE_NAME_MAX 64
+
+/* One joint's poser delta — mirrors JointOverride
+ * (Firestorm's FSJointPose current state). `rotation_delta`
+ * is multiplied on the left of the base rotation (identity
+ * = no change); `position_delta` is added to the base
+ * position when has_position is 1 (0 = no change);
+ * `scale_delta` is added to the base scale when has_scale
+ * is 1 (0 = no change) — SAVED but NOT rendered (JointPose
+ * has no scale channel); `zero_base` makes the delta an
+ * absolute rotation, not one on top of the base (BVH mode,
+ * rotation-only). */
+typedef struct LpPoserBone {
+    char name[LP_POSER_BONE_NAME_MAX];
+    float rotation_delta[4];  /* quaternion [x, y, z, w] */
+    int32_t has_position;     /* 0/1 */
+    float position_delta[3];
+    int32_t has_scale;        /* 0/1 — saved, not rendered */
+    float scale_delta[3];
+    int32_t zero_base;        /* 0/1, rotation-only */
+} LpPoserBone;
+
+/* One joint's posed pose — mirrors JointPose (rotation plus
+ * an optional position; NO scale channel, by design). */
+typedef struct LpJointPose {
+    float rotation[4];        /* quaternion [x, y, z, w] */
+    int32_t has_position;     /* 0/1 */
+    float position[3];
+} LpJointPose;
+
+/* The whole photo setup — mirrors PhotoSettings. Every
+ * nullable core field is a has_* flag + a value: 0 means
+ * "not overridden — the shell leaves its own default
+ * alone". Nothing here invents a Filament default value. */
+typedef struct LpPhotoTools {
+    /* Depth of field (DepthOfFieldSettings). */
+    int32_t dof_enabled;              /* 0/1 */
+    int32_t has_focus_distance;       /* 0/1 */
+    float focus_distance;             /* metres, >= 0 */
+    int32_t has_coc_scale;            /* 0/1 */
+    float coc_scale;                  /* >= 0 */
+    int32_t has_max_aperture_diameter; /* 0/1 */
+    float max_aperture_diameter;      /* > 0 */
+    int32_t has_ring_count;           /* 0/1 */
+    int32_t ring_count;               /* > 0 */
+    int32_t has_max_coc;              /* 0/1 */
+    float max_coc;                    /* >= 0 */
+    /* Lens flare (LensFlareSettings — BloomOptions.lensFlare). */
+    int32_t flare_enabled;            /* 0/1 */
+    int32_t has_starburst;            /* 0/1 */
+    int32_t starburst;                /* 0/1 */
+    int32_t has_ghost_count;          /* 0/1 */
+    int32_t ghost_count;              /* >= 0 */
+    int32_t has_ghost_spacing;        /* 0/1 */
+    float ghost_spacing;              /* >= 0 */
+    int32_t has_halo_thickness;       /* 0/1 */
+    float halo_thickness;             /* >= 0 */
+    int32_t has_halo_radius;          /* 0/1 */
+    float halo_radius;                /* >= 0 */
+    int32_t has_halo_threshold;       /* 0/1 */
+    float halo_threshold;             /* [0, 1] */
+    int32_t has_chromatic_aberration; /* 0/1 */
+    float chromatic_aberration;       /* >= 0 */
+    /* Vignette (VignetteSettings). */
+    int32_t vignette_enabled;         /* 0/1 */
+    int32_t has_mid_point;            /* 0/1 */
+    float mid_point;                  /* [0, 1] */
+    int32_t has_roundness;            /* 0/1 */
+    float roundness;                  /* [-1, 1] */
+    int32_t has_feather;              /* 0/1 */
+    float feather;                    /* [0, 1] */
+    int32_t has_vignette_color;       /* 0/1 */
+    float vignette_color[3];          /* linear RGB */
+    /* Black & white (BlackAndWhiteSettings — saturation 0.0). */
+    int32_t bw_enabled;               /* 0/1 */
+    /* Motion blur (MotionBlurSettings) — NO Filament built-in;
+     * the shell implements it with a custom post-process
+     * material, or ignores it. Default off. */
+    int32_t motion_blur_enabled;      /* 0/1 */
+    int32_t has_motion_blur_strength; /* 0/1 */
+    float motion_blur_strength;       /* [0, 1] */
+    /* Shadow distance (ShadowDistanceSettings) — decoupled
+     * from draw distance. */
+    int32_t has_shadow_far;           /* 0/1 */
+    float shadow_far;                 /* metres, > 0 */
+    int32_t has_cascade_splits;       /* 0/1 */
+    float cascade_splits[3];          /* ascending fractions in (0, 1) */
+} LpPhotoTools;
+
+/*
+ * lp_poser_bone_is_identity — 1 when this override changes
+ * nothing (identity rotation delta, no position/scale delta
+ * — the JointOverride.isIdentity rule; zero_base is NOT
+ * part of it). Pure helper, computed for real by the stub;
+ * NOT counted. Returns 0 for a NULL bone.
+ */
+int lp_poser_bone_is_identity(const LpPoserBone* bone);
+
+/*
+ * lp_poser_interpolation_factor — the exponential approach
+ * factor for a frame interval: 1 - exp(-dt / 0.25). dt <= 0
+ * yields 0 (no time passed, no movement); a first call
+ * (infinite dt) yields 1 (the target applies outright).
+ * Pure helper, computed for real by the stub; NOT counted.
+ */
+float lp_poser_interpolation_factor(double dt_seconds);
+
+/*
+ * lp_poser_is_snapped — 1 when the residual after this
+ * interval is below CLOSE_ENOUGH (1 - factor < 1e-6), i.e.
+ * the posed joint snaps to its target instead of stepping
+ * toward it. Pure helper, computed for real by the stub;
+ * NOT counted.
+ */
+int lp_poser_is_snapped(double dt_seconds);
+
+/*
+ * lp_poser_mirror_rotation — reflect a rotation the way
+ * Firestorm's FSJointState::reflectRotation does: negate
+ * the x and z quaternion components, keep y and w. Pure
+ * helper, computed for real by the stub; NOT counted.
+ * No-op (out untouched) for NULL in/out.
+ */
+void lp_poser_mirror_rotation(const float quat_xyzw[4],
+                              float out_xyzw[4]);
+
+/*
+ * lp_poser_rotation_delta_for — the delta that turns
+ * `base` into `target`: target * inverse(base)
+ * (Poser.rotationDeltaFor). Pure helper, computed for real
+ * by the stub; NOT counted. No-op (out untouched) for NULL
+ * in/out.
+ */
+void lp_poser_rotation_delta_for(const float target_xyzw[4],
+                                 const float base_xyzw[4],
+                                 float out_xyzw[4]);
+
+/*
+ * lp_poser_target_rotation — the target rotation for a
+ * delta on top of a base: zero_base ? delta : delta * base
+ * (Poser.targetJoint). Pure helper, computed for real by
+ * the stub; NOT counted. No-op (out untouched) for NULL
+ * in/out.
+ */
+void lp_poser_target_rotation(const float delta_xyzw[4],
+                              const float base_xyzw[4],
+                              int32_t zero_base,
+                              float out_xyzw[4]);
+
+/*
+ * lp_photo_tools_defaults — fill `out` with PhotoSettings.
+ * DEFAULT: everything off / unset (the shell renders exactly
+ * as it would with no photo setup). Pure helper, computed
+ * for real by the stub; NOT counted. Returns LP_OK on
+ * success, LP_INVALID_ARGUMENT for a NULL out.
+ */
+LpStatus lp_photo_tools_defaults(LpPhotoTools* out);
+
+/*
+ * lp_photo_tools_validate — check a settings struct against
+ * the core's init-block rules (PhotoTools.kt): focusDistance
+ * >= 0, cocScale >= 0, maxApertureDiameter > 0, ringCount >
+ * 0, maxCoc >= 0, ghostCount >= 0, ghostSpacing >= 0,
+ * haloThickness >= 0, haloRadius >= 0, haloThreshold in
+ * [0, 1], chromaticAberration >= 0, midPoint in [0, 1],
+ * roundness in [-1, 1], feather in [0, 1],
+ * motionBlur strength in [0, 1], shadowFar > 0, cascade
+ * splits exactly 3, ascending, each in (0, 1). Only the
+ * PRESENT (has_* = 1) fields are checked; absent fields
+ * are never validated. Pure helper, computed for real by
+ * the stub; NOT counted. Returns LP_OK when valid,
+ * LP_INVALID_ARGUMENT for a NULL struct or any rule
+ * broken (the FIRST broken rule decides nothing — any
+ * failure is LP_INVALID_ARGUMENT).
+ */
+LpStatus lp_photo_tools_validate(const LpPhotoTools* settings);
+
+/*
+ * lp_poser_start_posing — begin posing `subject_id`
+ * (ViewerSession.startPosing): creates its live posing
+ * session. `subject_id` is the subject UUID text; NULL
+ * means self. No wire traffic. Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands, LP_INVALID_ARGUMENT
+ * for an empty (non-NULL) id.
+ */
+LpStatus lp_poser_start_posing(const char* subject_id);
+
+/*
+ * lp_poser_stop_posing — stop posing `subject_id`
+ * (ViewerSession.stopPosing): drops its overrides and
+ * interpolation state. NULL means self. No wire traffic.
+ * Returns LP_OK on success, LP_NOT_LINKED until the export
+ * lands, LP_INVALID_ARGUMENT for an empty (non-NULL) id.
+ * Idempotent: stopping a subject that is not posing is a
+ * no-op success.
+ */
+LpStatus lp_poser_stop_posing(const char* subject_id);
+
+/*
+ * lp_poser_is_posing — 1 while `subject_id` has a live
+ * posing session (ViewerSession.isPosing), 0 when it does
+ * not, -1 when the id is empty / the base is not linked.
+ * NULL means self.
+ */
+int lp_poser_is_posing(const char* subject_id);
+
+/*
+ * lp_poser_set_bone_override — set one joint's override on
+ * `subject_id` (ViewerSession.setPoserJointRotation /
+ * setPoserJointPosition / setPoserJointScale, in one call):
+ * the rotation delta, the position delta when has_position
+ * is 1, the scale delta when has_scale is 1 (saved, not
+ * rendered), the zero-base flag. NULL means self. Returns
+ * LP_OK on success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NULL bone, an empty joint name,
+ * or an unknown joint name (the core refuses unknown names
+ * rather than storing them). One undoable change.
+ */
+LpStatus lp_poser_set_bone_override(const char* subject_id,
+                                    const LpPoserBone* bone);
+
+/*
+ * lp_poser_clear_bone_override — drop one joint's override
+ * entirely on `subject_id` (ViewerSession.clearPoserJoint).
+ * NULL means self. Returns LP_OK on success, LP_NOT_LINKED
+ * until the export lands, LP_INVALID_ARGUMENT for an empty
+ * joint name or a joint with no override. One undoable
+ * change.
+ */
+LpStatus lp_poser_clear_bone_override(const char* subject_id,
+                                      const char* joint_name);
+
+/*
+ * lp_poser_clear_all_bone_overrides — drop every override
+ * on `subject_id` (ViewerSession.clearPoserJoints; keeps the
+ * session itself). NULL means self. Returns LP_OK on
+ * success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for an empty (non-NULL) id. One
+ * undoable change; a no-op (no overrides) is still a
+ * success.
+ */
+LpStatus lp_poser_clear_all_bone_overrides(const char* subject_id);
+
+/*
+ * lp_poser_mirror — mirror `from_joint`'s current posed
+ * rotation onto `to_joint` (ViewerSession.
+ * mirrorPoserJointTo; Firestorm's mirrorRotationFrom): the
+ * source's target rotation is reflected (x and z quaternion
+ * components negated) and stored on the target as the delta
+ * that reproduces it against the target's base. The target
+ * keeps its own position/scale deltas. NULL subject means
+ * self. Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for an empty joint name
+ * or an unknown joint name. One undoable change.
+ */
+LpStatus lp_poser_mirror(const char* subject_id,
+                         const char* from_joint,
+                         const char* to_joint);
+
+/*
+ * lp_poser_clone — copy `from_joint`'s current posed
+ * rotation onto `to_joint` (ViewerSession.clonePoserJointTo;
+ * Firestorm's cloneRotationFrom). Same return contract as
+ * lp_poser_mirror. One undoable change.
+ */
+LpStatus lp_poser_clone(const char* subject_id,
+                        const char* from_joint,
+                        const char* to_joint);
+
+/*
+ * lp_poser_swap — exchange two joints' current posed
+ * rotations (ViewerSession.swapPoserJoints; Firestorm's
+ * swapRotationWith). Same return contract as
+ * lp_poser_mirror. One undoable change.
+ */
+LpStatus lp_poser_swap(const char* subject_id,
+                       const char* a_joint,
+                       const char* b_joint);
+
+/*
+ * lp_poser_undo — undo the last poser change on
+ * `subject_id` (ViewerSession.undoPoserChange); false when
+ * there is nothing to undo. NULL means self. Returns LP_OK
+ * on success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for an empty (non-NULL) id. Note: a
+ * failed undo (nothing to undo) is LP_OK with no change in
+ * the CORE (it returns a boolean) — the C ABI reports it
+ * the same way lp_poser_is_posing reports state: this call
+ * returns LP_OK and the caller distinguishes "undid" from
+ * "nothing to undo" only through a following
+ * lp_poser_pose read; the claim may split this into a
+ * boolean form. Until then the honest stub behaviour is
+ * LP_NOT_LINKED with no session.
+ */
+LpStatus lp_poser_undo(const char* subject_id);
+
+/*
+ * lp_poser_redo — redo the last undone poser change on
+ * `subject_id` (ViewerSession.redoPoserChange). Same return
+ * contract and the same boolean-form note as lp_poser_undo.
+ */
+LpStatus lp_poser_redo(const char* subject_id);
+
+/*
+ * lp_poser_t_pose — pose every bone at its rest rotation
+ * (ViewerSession.poserToRest; Firestorm's T-pose,
+ * setAllRotationsToZeroAndClearUndo): rotations only,
+ * collision volumes untouched; the delta per bone is rest *
+ * inverse(base), so the posed result equals the rest pose
+ * whatever animation is playing underneath. THE UNDO QUEUE
+ * IS CLEARED — a T-pose is a fresh start, not an edit.
+ * NULL subject means self. Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands, LP_INVALID_ARGUMENT
+ * for an empty (non-NULL) id.
+ */
+LpStatus lp_poser_t_pose(const char* subject_id);
+
+/*
+ * lp_poser_capture_motion_states — capture the animations
+ * currently posing `subject_id` for the next save
+ * (ViewerSession.capturePoseMotionStates; Firestorm's
+ * FSPoseState::captureMotionStates): one MotionState per
+ * playing animation, lastUpdateTime = how long it had
+ * played. The capture replaces any earlier one. NULL
+ * subject means self. Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands, LP_INVALID_ARGUMENT
+ * for an empty (non-NULL) id.
+ */
+LpStatus lp_poser_capture_motion_states(const char* subject_id);
+
+/*
+ * lp_poser_motion_states_json — the animations captured
+ * posing `subject_id` (ViewerSession.poseMotionStates), as
+ * a JSON array of { "motion": "<uuid>",
+ * "last_update_time": <seconds>, "capture_order": 0,
+ * "in_layer_order": <n>, "joint_numbers": [] }. Fills
+ * `out`; the stub echoes the defined empty form "[]".
+ * NULL subject means self. Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands, LP_INVALID_ARGUMENT
+ * for a NULL out / zero out_len / a buffer too small for
+ * the form.
+ */
+LpStatus lp_poser_motion_states_json(const char* subject_id,
+                                     char* out, size_t out_len);
+
+/*
+ * lp_poser_save_pose_text — save `subject_id`'s pose as an
+ * LLSD-XML string (ViewerSession.savePose; Firestorm's
+ * savePosingState): the `linkpoint-pose` v1 record (see the
+ * section KDoc — format / version / delta_save / joints /
+ * motion_states). Fills `out`; the stub echoes the exact
+ * EMPTY form (no joints, no motion states) and returns
+ * LP_NOT_LINKED, exactly like lp_ao_set_text. NULL subject
+ * means self. Returns LP_OK on success, LP_NOT_LINKED until
+ * the export lands, LP_INVALID_ARGUMENT for a NULL out /
+ * zero out_len / a buffer too small for the form.
+ *
+ * The EMPTY form, byte-for-byte (Llsd.toXml over
+ * Poser.savePose with no overrides and no motion states):
+ *   <?xml version="1.0" encoding="UTF-8"?><llsd><map>
+ *   <key>format</key><string>linkpoint-pose</string>
+ *   <key>version</key><integer>1</integer>
+ *   <key>delta_save</key><boolean>1</boolean>
+ *   <key>joints</key><array></array>
+ *   <key>motion_states</key><array></array>
+ *   </map></llsd>
+ */
+LpStatus lp_poser_save_pose_text(const char* subject_id,
+                                 char* out, size_t out_len);
+
+/*
+ * lp_poser_load_pose_text — load a pose from an LLSD-XML
+ * string onto `subject_id` (ViewerSession.loadPose;
+ * Firestorm's loadPosingState). False (LP_INVALID_ARGUMENT)
+ * when the string is not a pose record — wrong format,
+ * unknown version, malformed joint/motion entries — and
+ * then NOTHING is applied. A record without a `version`
+ * loads as a LEGACY ABSOLUTE pose; version 1 loads as
+ * deltas. Unknown joint names are skipped, not failed.
+ * The load is one undoable change. NULL subject means
+ * self. Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for a NULL text or a
+ * record that is not a pose.
+ */
+LpStatus lp_poser_load_pose_text(const char* subject_id,
+                                 const char* text);
+
+/*
+ * lp_poser_start_pose_animations — start the loaded pose's
+ * captured animations on SELF, as one batched AgentAnimation
+ * message (ViewerSession.startPoseAnimations; Firestorm's
+ * applyMotionStatesToPosingMotion). No-op when no motion
+ * states are captured, or when not connected — and a
+ * no-op is still LP_OK. Only self can ask the sim to start
+ * animations: a non-self subject_id is LP_INVALID_ARGUMENT.
+ * NULL means self. Returns LP_OK on success, LP_NOT_LINKED
+ * until the export lands.
+ */
+LpStatus lp_poser_start_pose_animations(const char* subject_id);
+
+/*
+ * lp_poser_set_legacy_animation — set the legacy pose
+ * animation on self (ViewerSession.setLegacyPoseAnimation;
+ * Firestorm's FSPose::setPose): a pose that IS an animation
+ * asset. The previous pose animation is stopped, then the
+ * new one starts, as ONE batched AgentAnimation message;
+ * `id` NULL clears the pose (stops it, FSPose::stopPose).
+ * No-op when the requested pose is already the current one.
+ * `id` is the animation UUID text (empty = clear, same as
+ * NULL). Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands.
+ */
+LpStatus lp_poser_set_legacy_animation(const char* id);
+
+/*
+ * lp_poser_legacy_animation — the legacy pose animation
+ * currently started on self, if any (ViewerSession.
+ * legacyPoseAnimation), as UUID text in `out`; the empty
+ * string when none is started. Fills `out`; the stub echoes
+ * the empty form. Returns LP_OK on success, LP_NOT_LINKED
+ * until the export lands, LP_INVALID_ARGUMENT for a NULL out
+ * / zero out_len / a buffer too small.
+ */
+LpStatus lp_poser_legacy_animation(char* out, size_t out_len);
+
+/*
+ * lp_poser_save_preset — save `subject_id`'s current pose
+ * under `name` in this session's preset store
+ * (ViewerSession.savePoserPreset). Presets are named saved
+ * poses in-session (no invented joint angles); the core
+ * holds no files — the shell persists them per account.
+ * NULL subject means self. Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands, LP_INVALID_ARGUMENT
+ * for a NULL / blank name.
+ */
+LpStatus lp_poser_save_preset(const char* name,
+                              const char* subject_id);
+
+/*
+ * lp_poser_load_preset — load the named preset onto
+ * `subject_id` (ViewerSession.loadPoserPreset); false when
+ * no preset of that name exists or the record is not a
+ * pose. NULL subject means self. Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands, LP_INVALID_ARGUMENT
+ * for a NULL / blank name or a missing / malformed preset.
+ */
+LpStatus lp_poser_load_preset(const char* name,
+                              const char* subject_id);
+
+/*
+ * lp_poser_delete_preset — delete the named preset
+ * (ViewerSession.deletePoserPreset); false when there was
+ * none. Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for a NULL / blank name
+ * or a preset that does not exist.
+ */
+LpStatus lp_poser_delete_preset(const char* name);
+
+/*
+ * lp_poser_presets — the preset names saved in this session
+ * (ViewerSession.poserPresets), as a JSON array of strings
+ * in `out`. Fills `out`; the stub echoes the defined empty
+ * form "[]". Returns LP_OK on success, LP_NOT_LINKED until
+ * the export lands, LP_INVALID_ARGUMENT for a NULL out /
+ * zero out_len / a buffer too small for the form.
+ */
+LpStatus lp_poser_presets(char* out, size_t out_len);
+
+/*
+ * lp_poser_pose — the posed map for `subject_id`
+ * (ViewerSession.posedPose): the player's blended pose with
+ * this subject's poser overrides applied, as JSON in `out`:
+ *   { "<joint>": { "rotation": [x, y, z, w],
+ *                  "position": [x, y, z] }, ... }
+ * (position omitted when the joint has none). `now` is the
+ * player-clock time in seconds; the interpolation factor is
+ * computed from the previous sample time, so the caller
+ * samples once per frame. While the subject is not being
+ * posed the core returns the player's map unchanged — the
+ * stub echoes the defined empty form "{}". Fills `out`;
+ * NULL subject means self. Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands, LP_INVALID_ARGUMENT
+ * for a NULL out / zero out_len / a buffer too small.
+ */
+LpStatus lp_poser_pose(const char* subject_id, double now,
+                       char* out, size_t out_len);
+
+/*
+ * lp_photo_tools_get — read the current photo-studio
+ * settings (ViewerSession.photoSettings). Fills `out`; the
+ * stub echoes PhotoSettings.DEFAULT (everything off /
+ * unset). Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for a NULL out.
+ */
+LpStatus lp_photo_tools_get(LpPhotoTools* out);
+
+/*
+ * lp_photo_tools_set — replace the photo-studio settings
+ * (ViewerSession.setPhotoSettings). The shell's Filament
+ * post-processing reads the new values; a field left unset
+ * (has_* = 0) leaves the shell's own default alone.
+ * Returns LP_OK on success, LP_NOT_LINKED until the export
+ * lands, LP_INVALID_ARGUMENT for a NULL settings struct or
+ * any field breaking the core's init-block rules (see
+ * lp_photo_tools_validate).
+ */
+LpStatus lp_photo_tools_set(const LpPhotoTools* settings);
+
 
 #ifdef __cplusplus
 }
