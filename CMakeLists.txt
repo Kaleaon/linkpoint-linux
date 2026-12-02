@@ -1185,3 +1185,20 @@ add_executable(cycle74_harness
     tools/cycle74_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(cycle74_harness PRIVATE include)
+
+# cycle75_harness — mirror cycle 75 (Dec 2, 2026): streaming
+# cache infrastructure (Android remote main 5de41303). The pure
+# cache helpers (bucket weights/limits, formatBytes,
+# formatMbBudget, CachingHttp bypass rules + keys, asset keys,
+# hashed-file-name format, LRU trim plan, budget slider,
+# clamp, streaming/downloads gates) are computed for real
+# by the stub, transcribed from the trunk blobs; the session
+# verbs fail honestly as LP_NOT_LINKED until the base exports
+# the ABI. Same standing as the other harnesses: a LINK CHECK
+# ONLY. The Qt 6 consumption (keyboard-first cache settings
+# page, XDG cache root) and the live legs are specified in
+# docs/CACHE-PARAMETERS.md, not probed here.
+add_executable(cycle75_harness
+    tools/cycle75_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(cycle75_harness PRIVATE include)

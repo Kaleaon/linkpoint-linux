@@ -27,7 +27,10 @@ parameters — a translation, never a copy of another platform's shell
 - Cache/data dirs (`~/.cache/linkpoint`, `~/.local/share/linkpoint`)
   are reserved for later milestones (textures, inventory cache); no
   files are written beside the binary and nothing is written into the
-  repo tree at runtime.
+  repo tree at runtime. (Cycle 75: `~/.cache/linkpoint/` is now the
+  streaming-cache root — five buckets, per-account subdirs, 2 GiB
+  default cap; see docs/CACHE-PARAMETERS.md. Credentials are never
+  cached; no cache key is ever built from a password or session key.)
 
 ## Platform strings
 - `LoginRequest.platform` is `"Linux"` — never the base default

@@ -15,6 +15,7 @@
 #include "linkpoint_base.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdarg>
 #include <cerrno>
 #include <climits>
@@ -13147,6 +13148,415 @@ LpStatus lp_slurl_to_coordinate_path(const LpSlurlDestination* dest,
 int lp_slurl_teleport(const LpSlurlDestination* dest) {
     (void)dest;
     return 1; /* base_not_linked: no session, no lookup, no request */
+}
+
+/* ---- Streaming cache infrastructure (mirror cycle 75) ------------ */
+/* PURE functions (CachingHttp.kt, DiskByteCache.kt,
+ * StreamingCacheController.kt, CacheSettingsSection.kt, Prefs.kt):
+ * transcribed function-for-function from the trunk blobs; the
+ * session verbs below fail honestly as LP_NOT_LINKED. */
+
+namespace {
+
+/* The trunk's Float weights, widened to double exactly as
+ * Kotlin's weight.toDouble() does — the bucket-limit
+ * arithmetic must be bit-identical to the Kotlin. */
+const float kCacheBucketWeights[LP_CACHE_BUCKET_COUNT] = {
+    0.10f, /* SOUNDS */
+    0.25f, /* STREAMING */
+    0.35f, /* TEXTURES */
+    0.20f, /* MESHES_ASSETS */
+    0.10f, /* DOWNLOADS */
+};
+
+const char* kCacheBucketDirNames[LP_CACHE_BUCKET_COUNT] = {
+    "sounds", "streaming", "textures", "meshes_assets", "downloads",
+};
+
+const char* kCacheAssetKeyPrefixes[7] = {
+    "sound_", "tex_", "mesh_", "mat_", "sculpt_", "gesture_", "notecard_",
+};
+
+bool cache_bucket_valid(LpCacheBucket bucket) {
+    return bucket >= LP_CACHE_BUCKET_SOUNDS &&
+           bucket <= LP_CACHE_BUCKET_DOWNLOADS;
+}
+
+bool cache_asset_kind_valid(LpCacheAssetKind kind) {
+    return kind >= LP_CACHE_ASSET_SOUND &&
+           kind <= LP_CACHE_ASSET_NOTECARD;
+}
+
+/* Case-insensitive substring search (the trunk lowercases
+ * the URL before matching; the C helper keeps the original
+ * string intact). */
+bool cache_contains_ci(const char* haystack, const char* needle) {
+    if (haystack == nullptr || needle == nullptr) return false;
+    const size_t nlen = std::strlen(needle);
+    if (nlen == 0) return true;
+    for (const char* p = haystack; *p != '\0'; ++p) {
+        size_t i = 0;
+        for (; i < nlen; ++i) {
+            const char hc = p[i];
+            if (hc == '\0') return false;
+            if (std::tolower(static_cast<unsigned char>(hc)) !=
+                std::tolower(static_cast<unsigned char>(needle[i]))) {
+                break;
+            }
+        }
+        if (i == nlen) return true;
+    }
+    return false;
+}
+
+bool cache_starts_with_ci(const char* s, const char* prefix) {
+    if (s == nullptr || prefix == nullptr) return false;
+    while (*prefix != '\0') {
+        if (*s == '\0') return false;
+        if (std::tolower(static_cast<unsigned char>(*s)) !=
+            std::tolower(static_cast<unsigned char>(*prefix))) {
+            return false;
+        }
+        ++s;
+        ++prefix;
+    }
+    return true;
+}
+
+} // namespace
+
+int lp_cache_bucket_dir_name(LpCacheBucket bucket,
+                             char* out, size_t out_len) {
+    if (out != nullptr && out_len > 0) out[0] = '\0';
+    if (!cache_bucket_valid(bucket) || out == nullptr ||
+        out_len == 0) {
+        return 0;
+    }
+    const char* name = kCacheBucketDirNames[static_cast<int>(bucket)];
+    if (std::strlen(name) + 1 > out_len) return 0;
+    std::strcpy(out, name);
+    return 1;
+}
+
+int lp_cache_bucket_weight(LpCacheBucket bucket, float* out) {
+    if (!cache_bucket_valid(bucket) || out == nullptr) return 0;
+    *out = kCacheBucketWeights[static_cast<int>(bucket)];
+    return 1;
+}
+
+LpStatus lp_cache_bucket_limit(int64_t total_limit_bytes,
+                               LpCacheBucket bucket,
+                               const int32_t* enabled,
+                               int64_t* out) {
+    if (!cache_bucket_valid(bucket) || total_limit_bytes < 0 ||
+        out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    const int idx = static_cast<int>(bucket);
+    if (enabled != nullptr && enabled[idx] == 0) {
+        *out = 0;
+        return LP_OK;
+    }
+    if (total_limit_bytes == 0) {
+        *out = 0;
+        return LP_OK;
+    }
+    double active_weight = 0.0;
+    for (int i = 0; i < LP_CACHE_BUCKET_COUNT; ++i) {
+        if (enabled == nullptr || enabled[i] != 0) {
+            active_weight += static_cast<double>(kCacheBucketWeights[i]);
+        }
+    }
+    if (active_weight <= 0.0) {
+        *out = 0;
+        return LP_OK;
+    }
+    const double raw = static_cast<double>(total_limit_bytes) *
+                       static_cast<double>(kCacheBucketWeights[idx]) /
+                       active_weight;
+    /* Kotlin roundToLong: floor(x + 0.5) for non-negative x. */
+    int64_t limit = static_cast<int64_t>(std::floor(raw + 0.5));
+    if (limit < 0) limit = 0;
+    if (limit > total_limit_bytes) limit = total_limit_bytes;
+    *out = limit;
+    return LP_OK;
+}
+
+LpStatus lp_cache_format_bytes(int64_t bytes,
+                               char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    if (bytes < 0) bytes = 0;
+    int needed = -1;
+    if (bytes >= LP_CACHE_BYTES_PER_GIB) {
+        needed = std::snprintf(
+            out, out_len, "%.2f GB",
+            static_cast<double>(bytes) /
+                static_cast<double>(LP_CACHE_BYTES_PER_GIB));
+    } else if (bytes >= LP_CACHE_BYTES_PER_MIB) {
+        needed = std::snprintf(
+            out, out_len, "%.1f MB",
+            static_cast<double>(bytes) /
+                static_cast<double>(LP_CACHE_BYTES_PER_MIB));
+    } else if (bytes >= 1024) {
+        needed = std::snprintf(out, out_len, "%.0f KB",
+                               static_cast<double>(bytes) / 1024.0);
+    } else {
+        needed = std::snprintf(out, out_len, "%lld B",
+                               static_cast<long long>(bytes));
+    }
+    if (needed < 0 || static_cast<size_t>(needed) >= out_len) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_cache_format_mb_budget(int32_t mb,
+                                   char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    int needed = -1;
+    if (mb >= 1024 && mb % 1024 == 0) {
+        needed = std::snprintf(out, out_len, "%d GB", mb / 1024);
+    } else if (mb >= 1024) {
+        needed = std::snprintf(out, out_len, "%.1f GB",
+                               static_cast<double>(mb) / 1024.0);
+    } else {
+        needed = std::snprintf(out, out_len, "%d MB",
+                               static_cast<int>(mb));
+    }
+    if (needed < 0 || static_cast<size_t>(needed) >= out_len) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+int lp_cache_http_cacheable(const char* url,
+                            const char* cache_control) {
+    if (url == nullptr) return -1;
+    if (cache_control != nullptr &&
+        cache_contains_ci(cache_control, "no-store")) {
+        return 0;
+    }
+    if (!cache_starts_with_ci(url, "http://") &&
+        !cache_starts_with_ci(url, "https://")) {
+        return 0;
+    }
+    if (cache_contains_ci(url, "eventqueue")) return 0;
+    if (cache_contains_ci(url, "extenvironment")) return 0;
+    if (cache_contains_ci(url, "parcel_id=") &&
+        cache_contains_ci(url, "environment")) {
+        return 0;
+    }
+    if (cache_contains_ci(url, "get_grid_info")) return 0;
+    if (cache_contains_ci(url, "voice") &&
+        (cache_contains_ci(url, "provision") ||
+         cache_contains_ci(url, "signal") ||
+         cache_contains_ci(url, "moderation"))) {
+        return 0;
+    }
+    return 1;
+}
+
+LpStatus lp_cache_http_key(const char* url,
+                           char* out, size_t out_len) {
+    if (url == nullptr || out == nullptr || out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    const size_t prefix_len = std::strlen(LP_CACHE_HTTP_KEY_PREFIX);
+    const size_t url_len = std::strlen(url);
+    if (prefix_len + url_len + 1 > out_len) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::strcpy(out, LP_CACHE_HTTP_KEY_PREFIX);
+    std::strcat(out, url);
+    return LP_OK;
+}
+
+LpStatus lp_cache_asset_key(LpCacheAssetKind kind,
+                            const char* asset_id,
+                            char* out, size_t out_len) {
+    if (!cache_asset_kind_valid(kind) || asset_id == nullptr ||
+        out == nullptr || out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    const char* prefix =
+        kCacheAssetKeyPrefixes[static_cast<int>(kind)];
+    const size_t prefix_len = std::strlen(prefix);
+    const size_t id_len = std::strlen(asset_id);
+    if (prefix_len + id_len + 1 > out_len) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::strcpy(out, prefix);
+    std::strcat(out, asset_id);
+    return LP_OK;
+}
+
+int lp_cache_file_name_valid(const char* name) {
+    if (name == nullptr) return 0;
+    if (std::strlen(name) != LP_CACHE_HASHED_NAME_LEN) return 0;
+    for (int i = 0; i < 64; ++i) {
+        const char c = name[i];
+        const bool hex = (c >= '0' && c <= '9') ||
+                         (c >= 'a' && c <= 'f');
+        if (!hex) return 0;
+    }
+    return std::strcmp(name + 64, ".dat") == 0 ? 1 : 0;
+}
+
+LpStatus lp_cache_hashed_file_name(const char* key,
+                                   char* out, size_t out_len) {
+    (void)key;
+    (void)out;
+    (void)out_len;
+    /* No SHA-256 in the stub (same standing as the cycle-73
+     * diagnostics fingerprint): the real .so computes it. */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_cache_trim_plan(const int64_t* sizes, int32_t count,
+                            int64_t limit_bytes, int32_t* evict,
+                            int32_t* evict_count) {
+    if (sizes == nullptr || evict == nullptr ||
+        evict_count == nullptr || count < 0 || limit_bytes < 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        if (sizes[i] < 0) return LP_INVALID_ARGUMENT;
+        evict[i] = 0;
+    }
+    int64_t total = 0;
+    for (int32_t i = 0; i < count; ++i) total += sizes[i];
+    int32_t evicted = 0;
+    /* Eldest first: sizes[0] is the least recently used. */
+    for (int32_t i = 0; i < count && total > limit_bytes; ++i) {
+        evict[i] = 1;
+        total -= sizes[i];
+        ++evicted;
+    }
+    *evict_count = evicted;
+    return LP_OK;
+}
+
+int lp_cache_slider_position(int32_t mb, float* out) {
+    if (out == nullptr) return 0;
+    const double min = static_cast<double>(LP_CACHE_MIN_TOTAL_MB);
+    const double max = static_cast<double>(LP_CACHE_MAX_TOTAL_MB);
+    double norm = (static_cast<double>(mb) - min) / (max - min);
+    if (norm < 0.0) norm = 0.0;
+    if (norm > 1.0) norm = 1.0;
+    const double pos = std::pow(norm, 1.0 / 2.2);
+    *out = static_cast<float>(pos);
+    return 1;
+}
+
+int lp_cache_slider_mb(float position, int32_t* out) {
+    if (out == nullptr) return 0;
+    double pos = static_cast<double>(position);
+    if (pos < 0.0) pos = 0.0;
+    if (pos > 1.0) pos = 1.0;
+    const double min = static_cast<double>(LP_CACHE_MIN_TOTAL_MB);
+    const double max = static_cast<double>(LP_CACHE_MAX_TOTAL_MB);
+    const double raw = min + std::pow(pos, 2.2) * (max - min);
+    const double step = raw < 4096.0 ? 64.0 : 512.0;
+    /* Kotlin roundToInt: floor(x + 0.5) for non-negative x. */
+    int32_t mb = static_cast<int32_t>(
+        std::floor(raw / step + 0.5) * step);
+    if (mb < LP_CACHE_MIN_TOTAL_MB) mb = LP_CACHE_MIN_TOTAL_MB;
+    if (mb > LP_CACHE_MAX_TOTAL_MB) mb = LP_CACHE_MAX_TOTAL_MB;
+    *out = mb;
+    return 1;
+}
+
+int32_t lp_cache_clamp_total_mb(int32_t mb) {
+    if (mb < LP_CACHE_MIN_TOTAL_MB) return LP_CACHE_MIN_TOTAL_MB;
+    if (mb > LP_CACHE_MAX_TOTAL_MB) return LP_CACHE_MAX_TOTAL_MB;
+    return mb;
+}
+
+int lp_cache_streaming_cache_active(int32_t enabled,
+                                    int64_t limit_bytes) {
+    return (enabled != 0 && limit_bytes > 0) ? 1 : 0;
+}
+
+LpStatus lp_cache_download_split(int64_t downloads_limit_bytes,
+                                 int64_t* http_bytes,
+                                 int64_t* coil_bytes) {
+    if (downloads_limit_bytes < 0 || http_bytes == nullptr ||
+        coil_bytes == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *http_bytes = downloads_limit_bytes / 3;
+    *coil_bytes = downloads_limit_bytes / 3;
+    return LP_OK;
+}
+
+int lp_cache_download_cache_active(int32_t enabled,
+                                   int64_t downloads_limit_bytes) {
+    if (enabled == 0) return 0;
+    return (downloads_limit_bytes / 3 >=
+            LP_CACHE_DOWNLOAD_MIN_BYTES) ? 1 : 0;
+}
+
+LpStatus lp_cache_overview(LpCacheOverview* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_cache_set_total_limit_mb(int32_t mb) {
+    (void)mb;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_cache_set_bucket_enabled(LpCacheBucket bucket,
+                                     int32_t enabled) {
+    (void)bucket;
+    (void)enabled;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_cache_clear_bucket(LpCacheBucket bucket) {
+    (void)bucket;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_cache_clear_all(void) {
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_cache_configure_location(const char* root_path,
+                                     int32_t clear_old) {
+    (void)root_path;
+    (void)clear_old;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_cache_controller_reconfigure(
+    const char* root_path, int64_t streaming_limit_bytes,
+    int64_t downloads_limit_bytes, int32_t streaming_enabled,
+    int32_t downloads_enabled) {
+    (void)root_path;
+    (void)streaming_limit_bytes;
+    (void)downloads_limit_bytes;
+    (void)streaming_enabled;
+    (void)downloads_enabled;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_cache_streaming_bytes_used(int64_t* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_cache_downloads_bytes_used(int64_t* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_cache_clear_streaming(void) {
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_cache_clear_downloads(void) {
+    return LP_NOT_LINKED;
 }
 
 } // extern "C"

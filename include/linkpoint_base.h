@@ -22071,6 +22071,520 @@ LpStatus lp_slurl_to_coordinate_path(const LpSlurlDestination* dest,
 int lp_slurl_teleport(const LpSlurlDestination* dest);
 
 
+/* ==================================================================
+ * STREAMING CACHE INFRASTRUCTURE — mirror cycle 75 (Dec 2, 2026)
+ * Android remote main 5de41303 ("feat: implement streaming cache
+ * infrastructure"): core/cache/CachingHttp.kt
+ * (blob 1e0033cb7486c2e4ef0fcef51283ba382c9d4092),
+ * core/cache/DiskByteCache.kt
+ * (blob 0ae170833c200305af9f8d3477d3a0a13a421f20),
+ * viewer/data/StreamingCacheController.kt
+ * (blob 7460de598d56fa43e34bc6c4b06826334ee32483),
+ * viewer/ui/CacheSettingsSection.kt
+ * (blob 0c2370d55a29970a13cc76b34faa2b68a9b58918),
+ * core/test/CacheAndCredentialsTest.kt
+ * (blob 61f1d1d80771c638f6703ef519e29868e792f642), plus the
+ * cache integration hunks of StreamPlayer.kt
+ * (blob 99872fe43a112264f1ddf1b1d9ada6ac4e6296d4),
+ * SoundFetcher.kt (blob e5aa0b0de22ec480007f6142fc742024ba5a5030),
+ * AssetFetcher.kt (blob befcb29ea4fae10fdf62c45f8fd0e34f59ae24f1),
+ * TextureData.kt (blob a8387c1b0dbc682dc1c5c25118d87036a5bf5309),
+ * ViewerSession.kt (blob 94beecbdad7217d8008284b65e368795cffcfd32,
+ * gesture/notecard hunks only) and Prefs.kt
+ * (blob dbdf331c88b7837c6159e7d22f0215cf8d36caf8, cache prefs
+ * only). Scope guard: 5de41303 also overlaps the unmirrored
+ * PR #1 custom-grids / PR #2 mute-list-sync work — this
+ * section mirrors ONLY the streaming-cache surface. The
+ * mute-list cache (MuteCacheStore / cachedMuteCrc /
+ * UseCachedMuteList) and NotecardParser.kt
+ * (blob 0f007bd17ab12a1304d5346e3d1fc12336a7cd79, a notecard
+ * parser + SLurl extractor — separate spillover, not cache
+ * infrastructure) are INVENTORY ONLY here, not landed.
+ *
+ * What the trunk built, in one paragraph: a persistent
+ * LRU disk cache (DiskByteCache — SHA-256-hex ".dat" files,
+ * atomic .tmp -> .dat writes, LRU eviction, per-bucket
+ * size caps) coordinated by AssetCacheManager across five
+ * named buckets (sounds / streaming / textures /
+ * meshes+assets / downloads) sharing one total cap
+ * (default 2 GiB, 256 MiB .. 100 GiB) by weight; a
+ * caching HTTP wrapper (CachingHttp — GET-only, live
+ * endpoints bypass); a streaming controller
+ * (StreamingCacheController — Media3 SimpleCache for
+ * finite streams + HLS, OkHttp + Coil disk caches for
+ * playlists / map tiles / web images, infinite
+ * SHOUTcast/Icecast streams bypass unbounded writes);
+ * and a settings section (CacheSettingsSection — budget
+ * slider + presets, per-bucket toggles, clear-all with
+ * confirm). The fetchers (SoundFetcher, AssetFetcher,
+ * TextureData, ViewerSession gesture/notecard loads) take
+ * an optional DiskByteCache and serve persisted bytes
+ * with zero HTTP calls when no capability is known yet.
+ *
+ * Linux translation (see docs/CACHE-PARAMETERS.md): the
+ * same five buckets and the same weight split; the root
+ * is ~/.cache/linkpoint/ (XDG cache dir); the Media3
+ * SimpleCache becomes a plain DiskByteCache bucket (no
+ * Media3 on Linux — the streaming bucket is a byte
+ * cache, not a media pipeline); the OkHttp/Coil split
+ * becomes one downloads HTTP cache + one image cache
+ * under the same downloads/3 rule; the Compose settings
+ * section becomes a keyboard-first Qt settings page.
+ * Credentials are NEVER cached: no cache key is ever
+ * built from a password, session key or account key, and
+ * no cache function accepts one — the per-grid password
+ * key scoping (AccountKey.passwordStorageKey) is PR #1
+ * custom-grid territory and is NOT mirrored here.
+ *
+ * Standing Linux blocker, unchanged: the base has NO
+ * exported C ABI yet — no @CName exports, no .so — so
+ * this whole surface lands as a C ABI CONTRACT + the
+ * parameters doc + a harness against the labelled stub.
+ * Pure helpers are computed for real by the stub;
+ * session verbs fail honestly as LP_NOT_LINKED. The
+ * SHA-256 file-name hash is a real-.so computation (no
+ * SHA-256 in the stub, same standing as the cycle-73
+ * diagnostics fingerprint); the stub pins the file-name
+ * FORMAT instead (lp_cache_file_name_valid).
+ *
+ * FREEZE DELTA (PROPOSED-ONLY, the claim owns the
+ * freeze): +28 counted names — lp_cache_bucket_dir_name,
+ * lp_cache_bucket_weight, lp_cache_bucket_limit,
+ * lp_cache_format_bytes, lp_cache_format_mb_budget,
+ * lp_cache_http_cacheable, lp_cache_http_key,
+ * lp_cache_asset_key, lp_cache_file_name_valid,
+ * lp_cache_trim_plan, lp_cache_slider_position,
+ * lp_cache_slider_mb, lp_cache_clamp_total_mb,
+ * lp_cache_streaming_cache_active,
+ * lp_cache_download_split, lp_cache_download_cache_active,
+ * lp_cache_hashed_file_name, lp_cache_overview,
+ * lp_cache_set_total_limit_mb,
+ * lp_cache_set_bucket_enabled, lp_cache_clear_bucket,
+ * lp_cache_clear_all, lp_cache_configure_location,
+ * lp_cache_controller_reconfigure,
+ * lp_cache_streaming_bytes_used,
+ * lp_cache_downloads_bytes_used, lp_cache_clear_streaming,
+ * lp_cache_clear_downloads. The LpCacheBucket /
+ * LpCacheAssetKind enums, the LpBucketStats /
+ * LpCacheOverview structs and the LP_CACHE_* constants
+ * carry no freeze count, per this header's convention.
+ * ================================================================== */
+
+/* Cache buckets (CacheBucket — DiskByteCache.kt). The
+ * declaration order is the trunk's enum order. */
+typedef enum LpCacheBucket {
+    LP_CACHE_BUCKET_SOUNDS = 0,
+    LP_CACHE_BUCKET_STREAMING = 1,
+    LP_CACHE_BUCKET_TEXTURES = 2,
+    LP_CACHE_BUCKET_MESHES_ASSETS = 3,
+    LP_CACHE_BUCKET_DOWNLOADS = 4
+} LpCacheBucket;
+
+/* What kind of asset a disk-cache key is for
+ * (SoundFetcher "sound_", TextureData "tex_",
+ * AssetFetcher "mesh_"/"mat_"/"sculpt_", ViewerSession
+ * "gesture_"/"notecard_"). */
+typedef enum LpCacheAssetKind {
+    LP_CACHE_ASSET_SOUND = 0,
+    LP_CACHE_ASSET_TEXTURE = 1,
+    LP_CACHE_ASSET_MESH = 2,
+    LP_CACHE_ASSET_MATERIAL = 3,
+    LP_CACHE_ASSET_SCULPT = 4,
+    LP_CACHE_ASSET_GESTURE = 5,
+    LP_CACHE_ASSET_NOTECARD = 6
+} LpCacheAssetKind;
+
+#define LP_CACHE_BUCKET_COUNT 5
+/* AssetCacheManager limits (DiskByteCache.kt companion). */
+#define LP_CACHE_MIN_TOTAL_MB 256
+#define LP_CACHE_DEFAULT_TOTAL_MB 2048
+#define LP_CACHE_MAX_TOTAL_MB 102400
+#define LP_CACHE_MAX_TOTAL_BYTES 107374182400LL
+#define LP_CACHE_BYTES_PER_MIB 1048576LL
+#define LP_CACHE_BYTES_PER_GIB 1073741824LL
+/* CachingHttp.maxCacheableEntryBytes — a single cached
+ * HTTP entry larger than this is never written. */
+#define LP_CACHE_MAX_ENTRY_BYTES (32LL * 1024LL * 1024LL)
+/* StreamingCacheController floors: a SimpleCache below
+ * 1 MiB is never created, and each downloads sub-cache
+ * (HTTP / Coil) below 1 MiB is never created. */
+#define LP_CACHE_STREAMING_MIN_BYTES (1LL * 1024LL * 1024LL)
+#define LP_CACHE_DOWNLOAD_MIN_BYTES (1LL * 1024LL * 1024LL)
+/* CacheDataSink fragment size for streaming writes. */
+#define LP_CACHE_STREAM_FRAGMENT_BYTES (2LL * 1024LL * 1024LL)
+/* SoundFetcher in-memory LRU cap (24 MiB, on top of the
+ * persistent sounds bucket). */
+#define LP_CACHE_SOUND_MEMORY_MAX_BYTES (24LL * 1024LL * 1024LL)
+/* DiskByteCache.hashedFileName: 64 lowercase hex chars
+ * of SHA-256 + ".dat". */
+#define LP_CACHE_HASHED_NAME_LEN 68
+#define LP_CACHE_KEY_MAX_LEN 2048
+#define LP_CACHE_ROOT_PATH_MAX_LEN 1024
+/* CachingHttp key prefix ("http_get:" + url). */
+#define LP_CACHE_HTTP_KEY_PREFIX "http_get:"
+
+/* Per-bucket stats (BucketStats). */
+typedef struct LpBucketStats {
+    LpCacheBucket bucket;
+    int64_t bytes_used;
+    int64_t limit_bytes;
+    int32_t entry_count;
+    int64_t hits;
+    int64_t misses;
+    int32_t enabled;
+} LpBucketStats;
+
+/* Whole-cache overview (CacheOverview). `buckets` is
+ * indexed by LpCacheBucket value. */
+typedef struct LpCacheOverview {
+    int64_t total_bytes_used;
+    int64_t total_limit_bytes;
+    int64_t free_disk_bytes;
+    int32_t external_location;
+    char root_path[LP_CACHE_ROOT_PATH_MAX_LEN];
+    LpBucketStats buckets[LP_CACHE_BUCKET_COUNT];
+} LpCacheOverview;
+
+/*
+ * lp_cache_bucket_dir_name — CacheBucket.dirName:
+ * "sounds" / "streaming" / "textures" / "meshes_assets" /
+ * "downloads". Returns 1 and writes the name; returns 0
+ * for an unknown bucket or a NULL/empty `out` (out is set
+ * to "" when non-NULL). Pure: the stub computes it.
+ */
+int lp_cache_bucket_dir_name(LpCacheBucket bucket,
+                             char* out, size_t out_len);
+
+/*
+ * lp_cache_bucket_weight — CacheBucket.weight: sounds
+ * 0.10, streaming 0.25, textures 0.35, meshes+assets
+ * 0.20, downloads 0.10 (they sum to 1.0). Returns 1 and
+ * writes the weight; returns 0 for an unknown bucket or
+ * a NULL `out`. Pure: the stub computes it.
+ */
+int lp_cache_bucket_weight(LpCacheBucket bucket, float* out);
+
+/*
+ * lp_cache_bucket_limit — AssetCacheManager
+ * .bucketLimitBytesLocked: this bucket's share of
+ * `total_limit_bytes`, re-weighted over the ENABLED
+ * buckets only (a disabled bucket gets 0 and its share
+ * is redistributed). `enabled` is an int32 array of
+ * LP_CACHE_BUCKET_COUNT entries (non-zero = enabled),
+ * or NULL for all-enabled. The weights are the trunk's
+ * Float weights widened to double, so the arithmetic is
+ * bit-identical to the Kotlin: limit = round(total *
+ * weight / activeWeight), clamped to [0, total]; the
+ * five limits sum to the total within rounding (the
+ * trunk test allows ±1024 bytes at the 100 GiB scale).
+ * Returns LP_OK; LP_INVALID_ARGUMENT for an unknown
+ * bucket, a negative total, or a NULL `out`. Pure: the
+ * stub computes it.
+ */
+LpStatus lp_cache_bucket_limit(int64_t total_limit_bytes,
+                               LpCacheBucket bucket,
+                               const int32_t* enabled,
+                               int64_t* out);
+
+/*
+ * lp_cache_format_bytes — AssetCacheManager.formatBytes:
+ * >= 1 GiB "%.2f GB", >= 1 MiB "%.1f MB", >= 1024
+ * "%.0f KB", else "%lld B" (Locale.US in the trunk).
+ * Negative input is coerced to 0. Returns LP_OK;
+ * LP_INVALID_ARGUMENT for a NULL `out` or a too-small
+ * buffer. Pure: the stub computes it. DIVERGENCE (C vs
+ * Java Formatter, recorded in docs/CACHE-PARAMETERS.md
+ * §7): C printf "%.0f" rounds half-to-even while Java
+ * rounds half-up, so an exact x.5 KB value formats one
+ * KB lower in C (2560 B: C "2 KB", trunk "3 KB") — the
+ * harness pins only non-half values.
+ */
+LpStatus lp_cache_format_bytes(int64_t bytes,
+                               char* out, size_t out_len);
+
+/*
+ * lp_cache_format_mb_budget — AssetCacheManager
+ * .formatMbBudget: >= 1024 and a whole number of GiB
+ * "%d GB", >= 1024 "%.1f GB", else "%d MB". Returns
+ * LP_OK; LP_INVALID_ARGUMENT for a NULL `out` or a
+ * too-small buffer. Pure: the stub computes it.
+ */
+LpStatus lp_cache_format_mb_budget(int32_t mb,
+                                   char* out, size_t out_len);
+
+/*
+ * lp_cache_http_cacheable — CachingHttp
+ * .isCacheableGet: 1 when this GET may be cached, 0
+ * when it must bypass the cache. `cache_control` is
+ * the Cache-Control header value, or NULL when absent.
+ * Bypass, exactly as the trunk: a "no-store" token in
+ * Cache-Control (case-insensitive); a URL that is not
+ * http(s); any URL containing "eventqueue",
+ * "extenvironment", or "get_grid_info"; a URL
+ * containing both "parcel_id=" and "environment";
+ * a URL containing "voice" together with "provision",
+ * "signal" or "moderation". Everything else cacheable
+ * — including login-adjacent GETs, which are POST in
+ * practice and never reach this check. Matching is
+ * case-insensitive throughout (the trunk lowercases the
+ * URL). Returns -1 when `url` is NULL. Pure: the stub
+ * computes it for real.
+ */
+int lp_cache_http_cacheable(const char* url,
+                            const char* cache_control);
+
+/*
+ * lp_cache_http_key — CachingHttp cache key:
+ * "http_get:" + url, verbatim (no normalisation — the
+ * trunk keys on the exact URL string). Returns LP_OK;
+ * LP_INVALID_ARGUMENT for a NULL url/out or a too-small
+ * buffer. Pure: the stub computes it.
+ */
+LpStatus lp_cache_http_key(const char* url,
+                           char* out, size_t out_len);
+
+/*
+ * lp_cache_asset_key — the fetchers' disk-cache keys:
+ * "sound_<uuid>" (SoundFetcher), "tex_<uuid>"
+ * (TextureData), "mesh_<uuid>" / "mat_<uuid>" /
+ * "sculpt_<uuid>" (AssetFetcher), "gesture_<uuid>" /
+ * "notecard_<uuid>" (ViewerSession). `asset_id` is the
+ * UUID string, passed through verbatim — the trunk does
+ * no validation or normalisation on it. Returns LP_OK;
+ * LP_INVALID_ARGUMENT for an unknown kind, a NULL
+ * asset_id/out, or a too-small buffer. Pure: the stub
+ * computes it.
+ */
+LpStatus lp_cache_asset_key(LpCacheAssetKind kind,
+                            const char* asset_id,
+                            char* out, size_t out_len);
+
+/*
+ * lp_cache_file_name_valid — DiskByteCache
+ * .hashedFileName FORMAT check: exactly 64 lowercase
+ * hex chars + ".dat" (LP_CACHE_HASHED_NAME_LEN chars
+ * total). Returns 1 when the name has that shape, 0
+ * otherwise (NULL included). This is the stub-side pin
+ * for the file-name rule; the hash itself is
+ * lp_cache_hashed_file_name (real .so only). Pure: the
+ * stub computes it.
+ */
+int lp_cache_file_name_valid(const char* name);
+
+/*
+ * lp_cache_hashed_file_name — DiskByteCache
+ * .hashedFileName: SHA-256 of the UTF-8 key, lowercase
+ * hex, + ".dat". Returns LP_OK; LP_INVALID_ARGUMENT
+ * for a NULL key/out or a too-small buffer (needs
+ * LP_CACHE_HASHED_NAME_LEN + 1 bytes). REAL .SO ONLY:
+ * the stub has no SHA-256 (same standing as the
+ * cycle-73 diagnostics fingerprint) and returns
+ * LP_NOT_LINKED without touching `out`.
+ */
+LpStatus lp_cache_hashed_file_name(const char* key,
+                                   char* out, size_t out_len);
+
+/*
+ * lp_cache_trim_plan — DiskByteCache.trimToSizeLocked
+ * as a pure function: `sizes[0]` is the ELDEST entry
+ * (least recently used — the stub's LinkedHashMap
+ * access order, oldest last-modified first after a
+ * directory scan), `sizes[count-1]` the newest.
+ * Evicts from the eldest end until the surviving total
+ * is <= `limit_bytes`. Writes 1 into evict[i] for each
+ * evicted entry, 0 otherwise, and the evicted count
+ * into `evict_count`. Returns LP_OK;
+ * LP_INVALID_ARGUMENT for a NULL sizes/evict/
+ * evict_count, a negative count/limit, or a negative
+ * size. Pure: the stub computes it for real.
+ */
+LpStatus lp_cache_trim_plan(const int64_t* sizes, int32_t count,
+                            int64_t limit_bytes, int32_t* evict,
+                            int32_t* evict_count);
+
+/*
+ * lp_cache_slider_position — CacheSettingsSection
+ * .mbToSliderPosition: the budget slider's 0..1
+ * position for `mb`, on the 2.2 power curve over
+ * [MIN_TOTAL_CACHE_MB, MAX_TOTAL_CACHE_MB]. `mb`
+ * outside the range clamps to the ends (the trunk
+ * coerces the normalised value to 0..1). Returns 1
+ * and writes the position; returns 0 for a NULL `out`.
+ * Pure: the stub computes it.
+ */
+int lp_cache_slider_position(int32_t mb, float* out);
+
+/*
+ * lp_cache_slider_mb — CacheSettingsSection
+ * .sliderPositionToMb: the budget in MiB for a slider
+ * position, snapped to 64 MiB steps below 4 GiB and
+ * 512 MiB steps at/above 4 GiB (102400 exact at the
+ * top), clamped to [MIN_TOTAL_CACHE_MB,
+ * MAX_TOTAL_CACHE_MB]. `position` outside 0..1 clamps
+ * to the ends. Returns 1 and writes the MiB value;
+ * returns 0 for a NULL `out`. Pure: the stub computes
+ * it.
+ */
+int lp_cache_slider_mb(float position, int32_t* out);
+
+/*
+ * lp_cache_clamp_total_mb — the clamp both Prefs
+ * .cacheTotalLimitMb and AssetCacheManager
+ * .setTotalLimitMb apply: [MIN_TOTAL_CACHE_MB,
+ * MAX_TOTAL_CACHE_MB]. Returns the clamped value.
+ * Pure: the stub computes it.
+ */
+int32_t lp_cache_clamp_total_mb(int32_t mb);
+
+/*
+ * lp_cache_streaming_cache_active — the
+ * StreamingCacheController.buildMediaDataSourceFactory
+ * gate: the streaming cache is used only when
+ * streaming is enabled AND the limit is positive.
+ * Returns 1 when active, 0 otherwise. Pure: the stub
+ * computes it.
+ */
+int lp_cache_streaming_cache_active(int32_t enabled,
+                                    int64_t limit_bytes);
+
+/*
+ * lp_cache_download_split — StreamingCacheController
+ * .rebuildDownloadClientsLocked: the downloads budget
+ * is split into thirds — one third for the HTTP
+ * response cache, one third for the image (Coil) disk
+ * cache, one third unallocated headroom. Writes the
+ * HTTP third into `http_bytes` and the image third
+ * into `coil_bytes` (integer division, truncating,
+ * exactly as the Kotlin Long division). Returns LP_OK;
+ * LP_INVALID_ARGUMENT for a negative limit or a NULL
+ * out pointer. Pure: the stub computes it.
+ */
+LpStatus lp_cache_download_split(int64_t downloads_limit_bytes,
+                                 int64_t* http_bytes,
+                                 int64_t* coil_bytes);
+
+/*
+ * lp_cache_download_cache_active — the per-sub-cache
+ * creation gate: a downloads sub-cache is created only
+ * when downloads are enabled AND its third is at least
+ * LP_CACHE_DOWNLOAD_MIN_BYTES (1 MiB). Returns 1 when
+ * the sub-cache is created, 0 otherwise. Pure: the
+ * stub computes it.
+ */
+int lp_cache_download_cache_active(int32_t enabled,
+                                   int64_t downloads_limit_bytes);
+
+/*
+ * lp_cache_overview — AssetCacheManager.overview: the
+ * whole-cache snapshot (totals, free disk, root path,
+ * per-bucket stats). Session verb: returns
+ * LP_NOT_LINKED until the base exports the ABI
+ * (the stub does not touch `out`). LP_INVALID_ARGUMENT
+ * for a NULL `out` once linked.
+ */
+LpStatus lp_cache_overview(LpCacheOverview* out);
+
+/*
+ * lp_cache_set_total_limit_mb — Prefs.cacheTotalLimitMb
+ * / AssetCacheManager.setTotalLimitMb: set the total
+ * cap in MiB; the value is coerced through
+ * lp_cache_clamp_total_mb (the trunk coerces, never
+ * rejects). Session verb: LP_NOT_LINKED until the base
+ * exports the ABI.
+ */
+LpStatus lp_cache_set_total_limit_mb(int32_t mb);
+
+/*
+ * lp_cache_set_bucket_enabled — Prefs
+ * .setCacheBucketEnabled / AssetCacheManager
+ * .setBucketEnabled: enable or disable one bucket
+ * (disabling reallocates its share to the remaining
+ * buckets, per lp_cache_bucket_limit). Session verb:
+ * LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_cache_set_bucket_enabled(LpCacheBucket bucket,
+                                     int32_t enabled);
+
+/*
+ * lp_cache_clear_bucket — AssetCacheManager.clearBucket
+ * (plus the streaming controller's external clearer for
+ * the STREAMING bucket): delete one bucket's entries
+ * and reset its stats. Session verb: LP_NOT_LINKED
+ * until the base exports the ABI.
+ */
+LpStatus lp_cache_clear_bucket(LpCacheBucket bucket);
+
+/*
+ * lp_cache_clear_all — AssetCacheManager.clearAll: the
+ * settings "Clear All Caches" action (confirm dialog in
+ * the shell first — the C call itself performs no
+ * confirmation). Session verb: LP_NOT_LINKED until the
+ * base exports the ABI.
+ */
+LpStatus lp_cache_clear_all(void);
+
+/*
+ * lp_cache_configure_location — AssetCacheManager
+ * .configureLocation / Prefs.cacheLocationExternal:
+ * move the cache root to `root_path` (Linux: the
+ * user-chosen alternate root; the trunk's internal vs
+ * app-private-external switch has no Android-style
+ * external storage on Linux — see docs/CACHE-PARAMETERS
+ * §3). `clear_old` non-zero deletes the old root's
+ * contents, matching the trunk's clearOldLocation
+ * default. Session verb: LP_NOT_LINKED until the base
+ * exports the ABI.
+ */
+LpStatus lp_cache_configure_location(const char* root_path,
+                                     int32_t clear_old);
+
+/*
+ * lp_cache_controller_reconfigure — StreamingCacheController
+ * .reconfigure: move the streaming/downloads root and
+ * limits in one call (releasing the streaming cache
+ * when its root/limit/enabled changed, rebuilding the
+ * download clients when theirs changed). Session verb:
+ * LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_cache_controller_reconfigure(
+    const char* root_path, int64_t streaming_limit_bytes,
+    int64_t downloads_limit_bytes, int32_t streaming_enabled,
+    int32_t downloads_enabled);
+
+/*
+ * lp_cache_streaming_bytes_used — StreamingCacheController
+ * .streamingBytesUsed: bytes held by the streaming
+ * bucket. Session verb: LP_NOT_LINKED until the base
+ * exports the ABI.
+ */
+LpStatus lp_cache_streaming_bytes_used(int64_t* out);
+
+/*
+ * lp_cache_downloads_bytes_used — StreamingCacheController
+ * .downloadsExtraBytesUsed: HTTP + image cache bytes
+ * held under downloads. Session verb: LP_NOT_LINKED
+ * until the base exports the ABI.
+ */
+LpStatus lp_cache_downloads_bytes_used(int64_t* out);
+
+/*
+ * lp_cache_clear_streaming — StreamingCacheController
+ * .clearStreamingCache: release the streaming cache
+ * and delete the streaming directory contents. Session
+ * verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_cache_clear_streaming(void);
+
+/*
+ * lp_cache_clear_downloads — StreamingCacheController
+ * .clearDownloadsExtraCache: evict the HTTP + image
+ * caches and delete their directories' contents, then
+ * rebuild the download clients. Session verb:
+ * LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_cache_clear_downloads(void);
+
+
 #ifdef __cplusplus
 }
 #endif

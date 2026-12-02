@@ -8766,3 +8766,149 @@ was removed, then clean.
   footprint is ~60 KB of sources, no downloads, /tmp
   harness binaries removed).
 - Base-seed untouched (read-only reference only).
+
+# Verification record — Linkpoint Linux, mirror cycle 75 (Dec 2, 2026)
+
+Cycle 75 mirror target: streaming cache infrastructure, landed
+on Kaleaon/Linkpoint-Android remote main 5de41303
+(2026-12-02T20:00:31Z; parent 4917ec97, tree
+d08e7ac7bb9aa3ccaa54d99bafe6a410260e466c). All focal blobs
+SHA-verified by recomputation as git blob hashes (the
+GH_DECODE path adds a trailing newline and plain-sha1
+hashing does NOT match — the git blob hash is
+sha1("blob <len>\0" + content); the earlier cycles' "strip
+the trailing newline" note is the same fact from the other
+side). The brief's paths for the modified files were stale:
+StreamPlayer is `viewer/audio/`, Prefs `viewer/data/`,
+ViewerSession `core/`, AssetFetcher `core/scene/`,
+TextureData `core/image/` — resolved through the recursive
+commit tree first.
+
+## 1. What landed (one bounded chunk)
+
+- Streaming-cache C ABI contract in
+  `include/linkpoint_base.h` (§ STREAMING CACHE
+  INFRASTRUCTURE, +28 counted names, PROPOSED-ONLY):
+  `LpCacheBucket` (5 buckets, trunk order + weights),
+  `LpCacheAssetKind` (7 key kinds), `LpBucketStats` /
+  `LpCacheOverview`, 17 pure helpers + 11 session verbs.
+  Pure: bucket dir/weight/limit (float weights widened
+  to double, bit-identical to the Kotlin), `formatBytes` /
+  `formatMbBudget`, `isCacheableGet` bypass rules +
+  `http_get:` key, all seven asset keys, hashed
+  file-name FORMAT check, LRU trim plan, budget slider
+  (2.2 curve, 64/512 snap), total clamp, streaming /
+  downloads gates, downloads /3 split. Session verbs
+  (`lp_cache_overview`, set-limit, bucket enable, clear
+  bucket/all, configure location, controller
+  reconfigure, streaming/downloads bytes used, clear
+  streaming/downloads) fail honestly as `LP_NOT_LINKED`.
+  `lp_cache_hashed_file_name` (SHA-256) is real-.so only
+  — no SHA-256 in the stub, same standing as the
+  cycle-73 diagnostics fingerprint.
+- `docs/CACHE-PARAMETERS.md` (new): trunk model, Linux
+  parameters (XDG root `~/.cache/linkpoint/`,
+  per-account subdirs, keyboard-first Qt settings page),
+  internal-vs-external location divergence, bucket/limit
+  table, bypass rules, fetcher integration, 8 recorded
+  divergences (incl. the C-vs-Java `%.0f KB` half-case
+  rounding), vectors, base follow-up, live legs L1–L5,
+  Qt consumption spec.
+- `tools/cycle75_harness.cpp` (new, 145 checks) + stub
+  extension + CMake target; `docs/LINUX-PARAMETERS.md`
+  cache-root line updated (cycle-75 note).
+- Deliberately NOT declared: no Media3/SimpleCache /
+  OkHttp / Coil symbol (no such binaries on Linux); no
+  `passwordStorageKey` / credential symbol (PR #1
+  territory); no mute-list cache symbol (PR #2
+  territory); no `NotecardParser` symbol (inventory
+  only — notecard parsing is a later cycle's target);
+  no per-account root symbol (shell-side directory
+  composition, not a base verb).
+- Base follow-up recorded (§9): `DiskByteCache` /
+  `CachingHttp` / `AssetCacheManager` are platform-
+  agnostic Kotlin in the trunk's `core/cache/` — a base
+  `commonMain` claim is a base-side decision, not made
+  here; base-seed has no `cache/` package (checked Dec 2)
+  and was read-only reference only. No WORK-QUEUE claim.
+
+## 2. Prior surfaces untouched
+
+Login screen + start-location control + animesh + E-1 +
+U-59 + E-3 + voice-gate + U-60 + eviction + camera +
+camera-floater + light-fade + LOD-policy + LOD-UI +
+retry-teleport + teleport-overlay + U-62 + E-3-remainder
++ U-64 + U-67 + U-68 + U-69 + U-74 + U-79 + E-4 + E-5 +
+E-7 + spot-projector + spot-shadows + material + HUD +
+diagnostics + i18n + language-section + layout-theme +
+scope + script-dialogs + streaming + filament + AO +
+photo-studio + omnifilter + U-51 + U-52 + U-54 + U-55 +
+U-56 + U-57 + amblit + amblit wiring + ObjectMedia +
+media-playback + voice-signaling + U-32 + XR seam +
+SLurl contracts untouched except for the cycle-75
+additions above; all 58 prior harnesses re-run after
+the stub extension, still base_not_linked as expected,
+zero compile warnings.
+
+## 3. Harness results
+
+- cycle75 harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, all 145 stub
+  checks pass (C1 13, C2 15, C3 14, C4 11, C5 18,
+  C6 12, C7 8, C8 9, C9 14, C10 19, C11 12). One
+  harness error found in-cycle and fixed there: the
+  first version expected trim 120→80 to evict TWO
+  entries — the trunk's `trimToSizeLocked` stops as
+  soon as the total fits (80 ≤ 80), so ONE eviction
+  is correct; the stub was right, the expectation was
+  wrong (a 120→79 case now pins the two-eviction path).
+- Full re-run TOTAL 5200 [ok] across 59 harnesses
+  (5055 cycle-74 baseline + 145 new; run-log diff vs
+  cycle 74 shows cycle75_harness as the only added
+  harness and no changed harness; every prior harness
+  matches its baseline count exactly — voice_signaling
+  132, object_media 64, u57 180, director 236,
+  diagnostics 110, i18n 99, language_section 87, u32
+  83, xr_seam 211, cycle74 88; zero [FAIL] markers;
+  run log at goal hidden_files/scratch-c75/run_all.log);
+  local OpenSim answers on 127.0.0.1:9000 (HTTP 404 =
+  grid listening; grid was UP at cycle start, no restore
+  needed); nothing downloaded, /tmp harness binaries
+  removed.
+
+## 4. Live legs (not attempted — wait on the `.so` + Qt 6 + a live session)
+
+- L1 (disk cache): second login serves textures from
+  `~/.cache/linkpoint/` with no repeat HTTP.
+- L2 (streaming): finite stream replays from the
+  streaming bucket; infinite SHOUTcast writes nothing
+  unbounded.
+- L3 (settings): cache page shows real usage vs budget,
+  presets reallocate, Clear All empties the root.
+- L4 (bypass): EventQueueGet / ExtEnvironment never
+  served stale across a region crossing.
+- L5 (isolation): two accounts keep separate cache
+  roots; no credential material under the cache root.
+  All five wait on the `.so` link (+ the Qt 6 build for
+  the widget legs).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM) — the cache settings page,
+  alternate-disk picker and confirm dialog are specified
+  in docs/CACHE-PARAMETERS.md, not built.
+- Base `.so` link (no C ABI export yet — the header
+  remains a documented target contract; the pure
+  helpers run in the stub, the session verbs fail
+  honestly).
+- Live cache legs L1–L5 wait on the `.so` (+ Qt 6 for
+  the widget legs, + a live session with parcel media).
+- The base commonMain claim for the cache surface
+  (recorded in docs/CACHE-PARAMETERS.md §9) is a
+  base-side decision, not made here; base-seed untouched.
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Disk: 54 GB free at cycle start — BELOW the 55 GB
+  floor throughout (no downloads anywhere until
+  headroom returns or Joe calls it).
+- Base-seed untouched (read-only reference only).
