@@ -10757,4 +10757,366 @@ LpStatus lp_media_clear_on_region_change(void) {
     return LP_NOT_LINKED; /* base not linked */
 }
 
+/* ---- ObjectMedia playback (Phase 5, design §6) ------------------- */
+/* Pure helpers compute for real (the MediaPlaybackTest vectors);
+ * the session verbs fail honestly — the base does not export
+ * this ABI yet. */
+
+int lp_media_playback_next_power_of_two(int n) {
+    if (n <= 1) return 1;
+    int p = 1;
+    while (p < n) p <<= 1;
+    return p;
+}
+
+int lp_media_playback_is_valid_entry_size(int32_t width_px,
+                                          int32_t height_px) {
+    return width_px >= 0 && width_px <= LP_MEDIA_PLAYBACK_MAX_TEXTURE_SIZE &&
+           height_px >= 0 && height_px <= LP_MEDIA_PLAYBACK_MAX_TEXTURE_SIZE
+               ? 1 : 0;
+}
+
+void lp_media_playback_resolve_texture_size(
+    int32_t entry_width, int32_t entry_height,
+    int32_t natural_width, int32_t natural_height,
+    int32_t low_priority, int32_t* out_width, int32_t* out_height) {
+    int w = entry_width > 0 ? entry_width
+          : (natural_width > 0 ? natural_width
+                               : LP_MEDIA_PLAYBACK_DEFAULT_TEXTURE_SIZE);
+    int h = entry_height > 0 ? entry_height
+          : (natural_height > 0 ? natural_height
+                                : LP_MEDIA_PLAYBACK_DEFAULT_TEXTURE_SIZE);
+    if (low_priority) {
+        while (w > LP_MEDIA_PLAYBACK_LOW_PRIORITY_MAX_SIZE ||
+               h > LP_MEDIA_PLAYBACK_LOW_PRIORITY_MAX_SIZE) {
+            w = w / 2 < 1 ? 1 : w / 2;
+            h = h / 2 < 1 ? 1 : h / 2;
+        }
+    }
+    int pw = lp_media_playback_next_power_of_two(w);
+    int ph = lp_media_playback_next_power_of_two(h);
+    if (pw > LP_MEDIA_PLAYBACK_MAX_TEXTURE_SIZE)
+        pw = LP_MEDIA_PLAYBACK_MAX_TEXTURE_SIZE;
+    if (ph > LP_MEDIA_PLAYBACK_MAX_TEXTURE_SIZE)
+        ph = LP_MEDIA_PLAYBACK_MAX_TEXTURE_SIZE;
+    if (out_width != nullptr) *out_width = pw;
+    if (out_height != nullptr) *out_height = ph;
+}
+
+int lp_media_playback_is_auto_playable(int32_t entry_auto_play,
+                                       int32_t parcel_auto_play,
+                                       int32_t tentative_auto_play) {
+    return entry_auto_play && parcel_auto_play && tentative_auto_play
+               ? 1 : 0;
+}
+
+int lp_media_playback_effective_url(const char* current_url,
+                                    const char* home_url,
+                                    char* out, size_t out_len) {
+    const char* chosen = nullptr;
+    if (current_url != nullptr && current_url[0] != '\0') {
+        chosen = current_url;
+    } else if (home_url != nullptr && home_url[0] != '\0') {
+        chosen = home_url;
+    }
+    if (chosen == nullptr) {
+        if (out != nullptr && out_len > 0) out[0] = '\0';
+        return 0;
+    }
+    if (out != nullptr && out_len > 0) {
+        std::strncpy(out, chosen, out_len - 1);
+        out[out_len - 1] = '\0';
+    }
+    return 1;
+}
+
+int lp_media_playback_should_navigate(
+    int32_t entry_auto_play, const char* current_url,
+    const char* home_url, const char* previous_url,
+    int32_t was_loaded, int32_t update_from_self,
+    int32_t parcel_auto_play, int32_t tentative_auto_play) {
+    if (update_from_self) return 0;
+    const char* cur = current_url != nullptr ? current_url : "";
+    const char* home = home_url != nullptr ? home_url : "";
+    if (cur[0] == '\0' && home[0] == '\0') return 0;
+    if (!was_loaded) {
+        return lp_media_playback_is_auto_playable(
+            entry_auto_play, parcel_auto_play, tentative_auto_play);
+    }
+    /* Already loaded: navigate only when the effective URL
+     * changed. */
+    char effective[2048];
+    if (!lp_media_playback_effective_url(cur, home, effective,
+                                         sizeof(effective))) {
+        return 0;
+    }
+    const char* prev = previous_url != nullptr ? previous_url : "";
+    return std::strcmp(effective, prev) != 0 ? 1 : 0;
+}
+
+/* Lower-case ASCII compare of `s` (length `n`) against `word`;
+ * 1 on a match. */
+static int media_playback_word_equals(const char* s, size_t n,
+                                      const char* word) {
+    size_t wlen = std::strlen(word);
+    if (n != wlen) return 0;
+    for (size_t i = 0; i < n; i++) {
+        char a = s[i];
+        if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+        if (a != word[i]) return 0;
+    }
+    return 1;
+}
+
+/* 1 when `s` (length `n`, already lower-cased in place by the
+ * caller into `lower`) starts with `prefix`. */
+static int media_playback_starts_with(const char* s, size_t n,
+                                      const char* prefix) {
+    size_t plen = std::strlen(prefix);
+    if (n < plen) return 0;
+    for (size_t i = 0; i < plen; i++) {
+        if (s[i] != prefix[i]) return 0;
+    }
+    return 1;
+}
+
+LpMediaPlugin lp_media_playback_resolve_plugin(
+    const char* url, const char* content_type) {
+    if (content_type != nullptr) {
+        /* The type before any ';' parameter, trimmed and
+         * lower-cased (the trunk: substringBefore(';').trim().
+         * lowercase()). */
+        const char* semi = std::strchr(content_type, ';');
+        size_t n = semi != nullptr
+                       ? static_cast<size_t>(semi - content_type)
+                       : std::strlen(content_type);
+        while (n > 0 && (content_type[n - 1] == ' ' ||
+                         content_type[n - 1] == '\t')) {
+            n--;
+        }
+        size_t start = 0;
+        while (start < n && (content_type[start] == ' ' ||
+                             content_type[start] == '\t')) {
+            start++;
+        }
+        char lower[256];
+        size_t m = n - start;
+        if (m >= sizeof(lower)) m = sizeof(lower) - 1;
+        for (size_t i = 0; i < m; i++) {
+            char c = content_type[start + i];
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            lower[i] = c;
+        }
+        lower[m] = '\0';
+        if (media_playback_word_equals(lower, m, "text/html")) {
+            return LP_MEDIA_PLUGIN_WEB;
+        }
+        if (media_playback_starts_with(lower, m, "video/") ||
+            media_playback_starts_with(lower, m, "audio/")) {
+            return LP_MEDIA_PLUGIN_VIDEO;
+        }
+        return LP_MEDIA_PLUGIN_UNKNOWN;
+    }
+    if (url == nullptr) return LP_MEDIA_PLUGIN_UNKNOWN;
+    /* Scheme before the first ':', lower-cased. */
+    const char* colon = std::strchr(url, ':');
+    size_t n = colon != nullptr ? static_cast<size_t>(colon - url)
+                                : std::strlen(url);
+    char scheme[64];
+    size_t m = n < sizeof(scheme) - 1 ? n : sizeof(scheme) - 1;
+    for (size_t i = 0; i < m; i++) {
+        char c = url[i];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        scheme[i] = c;
+    }
+    scheme[m] = '\0';
+    if (m == 0 || media_playback_word_equals(scheme, m, "http") ||
+        media_playback_word_equals(scheme, m, "https")) {
+        return LP_MEDIA_PLUGIN_UNKNOWN;
+    }
+    if (media_playback_word_equals(scheme, m, "data") ||
+        media_playback_word_equals(scheme, m, "file") ||
+        media_playback_word_equals(scheme, m, "about")) {
+        return LP_MEDIA_PLUGIN_WEB;
+    }
+    if (media_playback_word_equals(scheme, m, "libvlc")) {
+        return LP_MEDIA_PLUGIN_VIDEO;
+    }
+    return LP_MEDIA_PLUGIN_UNKNOWN;
+}
+
+int lp_media_playback_permits_interact(int32_t perms_interact,
+                                       int32_t is_owner,
+                                       int32_t is_group_member) {
+    if (perms_interact & LP_MEDIA_PERM_ANYONE) return 1;
+    if (is_owner && (perms_interact & LP_MEDIA_PERM_OWNER)) return 1;
+    if (is_group_member && (perms_interact & LP_MEDIA_PERM_GROUP)) {
+        return 1;
+    }
+    return 0;
+}
+
+int lp_media_playback_first_click_interact(
+    int32_t focused, int32_t first_click_interact,
+    int32_t setting_allows) {
+    if (focused) return 1;
+    return first_click_interact && setting_allows ? 1 : 0;
+}
+
+int lp_media_frame_is_valid(const LpMediaFrame* frame) {
+    if (frame == nullptr) return 0;
+    if (frame->texture_width <= 0 || frame->texture_height <= 0) {
+        return 0;
+    }
+    if (frame->dirty_width <= 0 || frame->dirty_height <= 0) {
+        return 0;
+    }
+    if (frame->dirty_x < 0 || frame->dirty_y < 0) return 0;
+    if (frame->dirty_x + frame->dirty_width > frame->texture_width) {
+        return 0;
+    }
+    if (frame->dirty_y + frame->dirty_height > frame->texture_height) {
+        return 0;
+    }
+    size_t want = static_cast<size_t>(frame->dirty_width) *
+                  static_cast<size_t>(frame->dirty_height) * 4;
+    if (frame->rgba == nullptr || frame->rgba_len != want) return 0;
+    return 1;
+}
+
+LpStatus lp_media_impl_for(const char* object_id, int32_t face,
+                           LpMediaImplState* out) {
+    (void)object_id;
+    (void)face;
+    if (out != nullptr) std::memset(out, 0, sizeof(*out));
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_media_play(const char* object_id, int32_t face) {
+    (void)object_id;
+    (void)face;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_media_pause(const char* object_id, int32_t face) {
+    (void)object_id;
+    (void)face;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_media_stop(const char* object_id, int32_t face) {
+    (void)object_id;
+    (void)face;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_media_seek(const char* object_id, int32_t face,
+                       float time_seconds) {
+    (void)object_id;
+    (void)face;
+    (void)time_seconds;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_media_navigate(const char* object_id, int32_t face,
+                           const char* url,
+                           const char* content_type) {
+    (void)object_id;
+    (void)face;
+    (void)url;
+    (void)content_type;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+int lp_media_submit_frame(const char* object_id, int32_t face,
+                          const LpMediaFrame* frame) {
+    (void)object_id;
+    (void)face;
+    (void)frame;
+    return -1; /* base not linked */
+}
+
+LpStatus lp_media_drain_frames(LpMediaFrameEvent* out,
+                               size_t capacity, size_t* count_out) {
+    (void)out;
+    (void)capacity;
+    if (count_out != nullptr) *count_out = 0;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_media_mark_texture_created(const char* object_id,
+                                      int32_t face) {
+    (void)object_id;
+    (void)face;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpMediaNavigateResult lp_media_on_location_changed(
+    const char* object_id, int32_t face, const char* new_url,
+    int32_t is_owner, int32_t is_group_member,
+    char* bounce_url_buf, size_t bounce_url_len) {
+    (void)object_id;
+    (void)face;
+    (void)new_url;
+    (void)is_owner;
+    (void)is_group_member;
+    if (bounce_url_buf != nullptr && bounce_url_len > 0) {
+        bounce_url_buf[0] = '\0';
+    }
+    return LP_MEDIA_NAV_FAILED; /* base not linked */
+}
+
+LpStatus lp_media_post_navigate(const char* object_id, int32_t face,
+                                const char* new_url) {
+    (void)object_id;
+    (void)face;
+    (void)new_url;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_media_start_on_fetch(const char* object_id) {
+    (void)object_id;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+int lp_media_register_frame(const char* media_texture_id,
+                            const LpMediaFrame* frame,
+                            uint32_t background_argb,
+                            int32_t needs_new_texture) {
+    (void)media_texture_id;
+    (void)frame;
+    (void)background_argb;
+    (void)needs_new_texture;
+    return -1; /* base not linked */
+}
+
+int lp_media_prune(int64_t now_ms) {
+    (void)now_ms;
+    return -1; /* base not linked */
+}
+
+int lp_media_get_texture(const char* media_texture_id,
+                         LpMediaTexture* out) {
+    (void)media_texture_id;
+    (void)out;
+    return -1; /* base not linked */
+}
+
+LpStatus lp_media_autoplay_get(LpMediaAutoplaySettings* out) {
+    if (out != nullptr) {
+        /* Echo the viewer defaults (both true), never caller
+         * values — the same echo rule as the other settings
+         * getters in this stub. */
+        out->parcel_auto_play_enable = LP_MEDIA_AUTOPLAY_PARCEL_DEFAULT;
+        out->tentative_auto_play = LP_MEDIA_AUTOPLAY_TENTATIVE_DEFAULT;
+    }
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_media_autoplay_set(
+    const LpMediaAutoplaySettings* settings) {
+    (void)settings;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
 } // extern "C"

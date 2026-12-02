@@ -1068,3 +1068,24 @@ add_executable(object_media_harness
     tools/object_media_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(object_media_harness PRIVATE include)
+
+# media_playback_harness — ObjectMedia playback (Phase 5,
+# mirror cycle 67): the pure resolver (nextPowerOfTwo /
+# isValidEntrySize / resolveTextureSize / isAutoPlayable /
+# effectiveUrl / shouldNavigateOnEntry / resolvePlugin /
+# permitsInteract / firstClickShouldInteract / MediaFrame.isValid)
+# and the seventeen session verbs failing honestly
+# (base_not_linked) against the labelled stub. Same standing as
+# the other harnesses: a LINK CHECK ONLY. No live leg is claimed
+# (no .so, no Qt 6, no decoder; the frame upload, dirty-rect
+# uploads, 30 s prune, per-frame drain, the ObjectMediaNavigate
+# cap POST and the autoplay round-trip wait on the .so + a live
+# session + a decoder). The Qt 6 consumption (per-frame
+# drain-then-upload loop, media-first material bind, playback
+# controls, location-change bounce-back, autoplay settings in
+# XDG config) is specified in
+# docs/MEDIA-PLAYBACK-PARAMETERS.md, not probed here.
+add_executable(media_playback_harness
+    tools/media_playback_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(media_playback_harness PRIVATE include)

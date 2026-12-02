@@ -7495,6 +7495,184 @@ legs, + a real SL region for L5).
   /tmp harness binaries removed.
 - Base-seed untouched.
 
+# Verification record — Linkpoint Linux, mirror cycle 67 (Dec 2, 2026)
+
+## 1. What landed
+
+Phase 5 ObjectMedia playback (design §6), CORE LANDED on
+Linkpoint-Android remote main `5c7f4e60` (sessions 267/268/269,
+COMPLETE ~07:40 CST Dec 2, 2026; local `36ff396`, tree
+`62bbec66`). Playback lives in the Android trunk — new core
+`scene/MediaPlayback.kt` (`ObjectMediaPlayback` pure resolver +
+`MediaImplState` machine + `MediaFrame` / `MediaFrameEvent`;
+`MediaPlaybackTest` 27/27), `SimObject.mediaEntries` parallel
+to `mediaTextureIds`, `Caps.WANTED += ObjectMediaNavigate`,
+`ViewerSession` impl registry + frame queue + play/pause/stop/
+seek/navigate + `onMediaLocationChanged` + `postMediaNavigate` +
+`startObjectMedia` on fetch + prune on batch + clear on
+connect/region-switch, `GpuTextures` media registry (register on
+first frame filled with background colour, dirty-rect `setImage`,
+30 s prune, `get()` checks media first), `WorldRenderer` drains
+frames per frame after `beginFrame`, `Prefs.mediaAutoPlayEnable`
++ `mediaTentativeAutoPlay` (both default true) wired in
+`ViewerHost` — not in linkpoint-base commonMain, so NO base work
+and NO WORK-QUEUE claim. Base-seed untouched. Base surface
+pinned field-for-field against the landed commit (local
+`~/workspace/linkpoint-android` @ `36ff396`):
+MediaPlayback.kt (the whole resolver + machine + frame types),
+ViewerSession.kt:255,304-417 (impl registry, frame queue,
+controls, location change, navigate POST, start-on-fetch,
+prune), GpuTextures.kt:45-59,66,80-140,171-172 (media registry),
+WorldRenderer.kt:346 (per-frame drain), Prefs.kt:74-81 +
+ViewerHost.kt:48-49 (both autoplay prefs default true),
+Caps.kt:12 (WANTED 13 names, `ObjectMediaNavigate` last),
+Objects.kt:99 + SceneStore.kt:54 (`mediaEntries`),
+MediaPlaybackTest 27/27 (every vector reproduced in the
+harness below).
+
+- `include/linkpoint_base.h`: new "ObjectMedia playback
+  (Phase 5, design §6)" section — constants (max texture 2048
+  as a REJECTION bound, low-priority max 256, max inactive
+  30000 ms, default texture 1024 flagged as the trunk's choice,
+  max queued frames 256, PERM_NONE 0x0 / OWNER 0x1 / GROUP 0x2 /
+  ANYONE 0x4 / ALL 0x7, navigate cap name
+  `ObjectMediaNavigate`, both autoplay defaults 1);
+  `LpMediaPlaybackState` (IDLE/LOADING/PLAYING/PAUSED/STOPPED),
+  `LpMediaPlugin` (WEB/VIDEO/UNKNOWN), `LpMediaNavigateResult`
+  (ALLOWED/BOUNCE_BACK/FAILED), `LpMediaImplState`,
+  `LpMediaFrame`, `LpMediaFrameEvent`, `LpMediaTexture`,
+  `LpMediaAutoplaySettings`; ten pure helpers (NOT counted
+  names — next_power_of_two, is_valid_entry_size,
+  resolve_texture_size, is_auto_playable, effective_url,
+  should_navigate_on_entry, resolve_plugin, permits_interact,
+  first_click_interact, frame_is_valid); seventeen counted
+  session verbs — impl_for, play, pause, stop, seek, navigate,
+  submit_frame, drain_frames, mark_texture_created,
+  on_location_changed, post_navigate, start_on_fetch,
+  register_frame, prune, get_texture, autoplay_get, autoplay_set
+  (freeze 341 -> 358 standalone / 351 -> 368 standing order,
+  PROPOSED-ONLY).
+- `docs/MEDIA-PLAYBACK-PARAMETERS.md`: Qt 6 consumption
+  (prune-then-drain per-frame loop, media-first material bind,
+  playback controls, location-change bounce-back, autoplay
+  settings in XDG config, first-click delivery, impl lifecycle,
+  the decoder seam); decisions D-MP-L1–L7; gaps G-MP-L1–L5;
+  live legs L1–L7.
+- `tools/media_playback_harness.cpp` + stub extension + CMake
+  target.
+
+Deliberately NOT declared: NO video-decoder symbol (no
+CEF/libvlc plugin exists yet — the resolver + registry +
+controls are the seam a decoder plugs into); no LLSD-map parse
+symbol (parseEntry / parseResponse stay base-internal); no
+navigate-payload builder symbol (built base-internally by
+`lp_media_post_navigate`); no texture-recreate-per-update
+symbol (the trunk does not copy the viewer's Windows/Nvidia
+quirk); no `alt_image_enable` fallback symbol (the face keeps
+its diffuse texture until the first frame — nothing to call);
+no Filament / renderer implementation symbol (the shell's
+observable ends are `lp_media_register_frame` /
+`lp_media_prune` / `lp_media_get_texture`); no plugin-idle /
+priority-throttle symbol (per-frame drain is the shell's loop);
+no failed-map retry back-off symbol (the trunk has none — a
+failed navigate keeps the current entry); no first-click
+setting symbol beyond the pure helper (the setting/relationship
+verdict is shell-side); no interpreter. Traps pinned: 2048 is
+a REJECTION bound, not a clamp (a 3000x3000 entry resolves to
+a 2048 texture but the entry value stays rejected); the 1024
+default texture size is the trunk's choice, not the viewer's
+(the viewer's default was not pinned at `cf58687`); dirty-rect
+V orientation is NOT pinned — passed through unchanged, never
+flipped on a guess; image (glob) resolves UNKNOWN, not guessed;
+`lp_media_post_navigate` / `lp_media_start_on_fetch` are
+declared for direct drivers only — the normal paths post/start
+from within `on_location_changed` / `apply` / `fetch`.
+
+## 2. What did NOT change
+
+Base-seed untouched. Login screen + start-location control +
+animesh + E-1 + U-59 + E-3 + voice-gate + U-60 + eviction +
+camera + camera-floater + light-fade + LOD-policy + LOD-UI +
+retry-teleport + teleport-overlay + U-62 + E-3-remainder +
+U-64 + U-67 + U-68 + U-69 + U-74 + U-79 + E-4 + E-5 + E-7 +
+spot-projector + spot-shadows + material + HUD + diagnostics +
+i18n + language-section + layout-theme + scope + script-dialogs
++ streaming + filament + AO + photo-studio + omnifilter + U-51
++ U-52 + U-54 + U-55 + U-56 + U-57 + amblit + amblit wiring +
+ObjectMedia producer contracts untouched; all 52 prior
+harnesses re-run after the stub extension, still
+base_not_linked as expected, zero compile warnings.
+
+## 3. Verification performed
+
+- media_playback harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, all 102 stub checks
+  pass (constants 13, nextPowerOfTwo 7, entry-size rejection 5,
+  resolveTextureSize 9 incl. the 3000->2048 clamp and the
+  1024x512->256x128 low-priority halve, three-way autoplay AND
+  4, effectiveUrl 3, shouldNavigate 7, resolvePlugin 12 incl.
+  upper-case content type + charset parameter, permitsInteract
+  5, first-click 4, frame validity 8, seventeen session verbs
+  failing honestly — impl_for zeroed, submit/register -1,
+  on_location_changed FAILED with an empty bounce URL,
+  autoplay_get echoing both defaults 1).
+- ALL 53 harnesses re-run, TOTAL 4510 [ok] = 4408 cycle-66
+  baseline + 102 new (every prior harness matches its baseline
+  count exactly — object_media still 62, u57 still 180,
+  director 236, diagnostics 110, i18n 99, language_section 87;
+  login + animesh ran rc 0, base_not_linked, no [ok] format;
+  zero [FAIL] markers; the stub compiled once to an object
+  file and linked per harness, cycle-63 method; run log at
+  goal `hidden_files/scratch-mpb67/run_all.log`).
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+
+## 4. Live legs (not claimed)
+
+- L1 Frame upload: a decoded frame lands in the Filament media
+  texture (background-colour fill on first frame, dirty-rect
+  uploads after, no per-update recreate).
+- L2 Per-frame drain: prune-then-drain order, 256-frame bound
+  with drop-oldest, `rgba` lifetime respected.
+- L3 Controls: play / pause / stop / seek / navigate against
+  the local OpenSim MoapModule, incl. pause-without-source
+  remembering the state.
+- L4 Navigate cap: `ObjectMediaNavigate` POST
+  `{object_id, current_url, texture_index}` (no verb field),
+  whitelist block → bounce-back to current, else home, else
+  fail + unload.
+- L5 Autoplay: the three-way AND, both settings default ON,
+  settings round-trip through XDG config.
+- L6 Prune: media textures idle past 30 s are dropped.
+- L7 First click: focused vs unfocused delivery, flag +
+  setting verdict.
+All seven wait on the `.so` + a live session (+ Qt 6 for the
+controls/floater legs, + the decoder for any real frame).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet — the header remains
+  a documented target contract; this section adds +17 counted
+  session verbs — the freeze moves 341 -> 358 standalone /
+  351 -> 368 standing order, PROPOSED-ONLY until the C-ABI
+  claim freezes it; the pure helpers compute for real).
+- No video decoding yet (frames arrive via the queue; the
+  CEF/libvlc plugin is not in the trunk); on-screen look
+  unverified; live OpenSim proof unattempted; failed-map retry
+  has no back-off; dirty-rect V orientation unpinned.
+- Live playback legs (see §4) wait on the `.so` + a live
+  session + a decoder + the Filament 3D view; the per-frame
+  loop, media-first bind, controls, and autoplay settings are
+  specified, not built.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start and close — BELOW the 55 GB
+  floor. Nothing was downloaded this cycle; source-only work,
+  /tmp harness binaries removed.
+- Base-seed untouched.
+
 # Verification record — Linkpoint Linux, mirror cycle 63 (Dec 2, 2026)
 
 ## 1. What landed

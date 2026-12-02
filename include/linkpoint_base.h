@@ -19209,6 +19209,642 @@ LpStatus lp_media_fetch(const char* object_id);
  */
 LpStatus lp_media_clear_on_region_change(void);
 
+/* ---- ObjectMedia playback (Phase 5, design §6) ---------------------- */
+/*
+ * Contract for the base's Phase 5 ObjectMedia PLAYBACK surface,
+ * LANDED on Linkpoint-Android remote main 5c7f4e60 (sessions
+ * 267/268/269, COMPLETE ~07:40 CST Dec 2, 2026; local 36ff396,
+ * tree 62bbec66). The producer surface above (cycle 63) is the
+ * fetch; this section is what happens AFTER the entries land:
+ * frame updates into the media texture + play/stop/pause/navigate.
+ * Source of truth (pinned field-for-field against the landed
+ * commit, local ~/workspace/linkpoint-android @ 36ff396 — NOT the
+ * stale local base-seed clone):
+ *   core/scene/MediaPlayback.kt — ObjectMediaPlayback pure
+ *     resolver + MediaImplState machine + MediaFrame /
+ *     MediaFrameEvent; MediaPlaybackTest 27/27
+ *   core/scene/Objects.kt:99 — SimObject.mediaEntries parallel
+ *     to mediaTextureIds (SceneStore stores them)
+ *   core/net/Caps.kt:12 — WANTED += "ObjectMediaNavigate"
+ *   core/ViewerSession.kt:255,304-417 — impl registry + frame
+ *     queue + play/pause/stop/seek/navigate +
+ *     onMediaLocationChanged + postMediaNavigate +
+ *     startObjectMedia on fetch + prune on batch + clear on
+ *     connect/region-switch
+ *   app/.../world/GpuTextures.kt:45-59,66,80-140,171-172 — media
+ *     registry: register on first frame filled with background
+ *     colour, dirty-rect setImage, 30 s prune, get() checks
+ *     media first
+ *   app/.../world/WorldRenderer.kt:346 — drains frames per
+ *     frame after beginFrame
+ *   app/.../viewer/data/Prefs.kt:74-81 — mediaAutoPlayEnable +
+ *     mediaTentativeAutoPlay, BOTH default true, wired in
+ *     ViewerHost.kt:48-49
+ *
+ * THE SPEC FACTS (pinned cf58687, design §6; session-269
+ * spec-capture browser-task:6349cc67):
+ *   - PERM_NONE 0x0 / OWNER 0x1 / GROUP 0x2 / ANYONE 0x4 / ALL
+ *     0x7 (llmediaentry.h:326-336).
+ *   - ParcelMediaAutoPlayEnable S32 default 1, MediaTentative-
+ *     AutoPlay Boolean default 1 (settings.xml). Auto-play is a
+ *     three-way AND: the entry's auto_play AND the parcel
+ *     setting AND the tentative flag (llviewermedia.cpp:4091-
+ *     4096, isAutoPlayable). The entry's flag alone never
+ *     starts playback.
+ *   - Width/height max 2048 is a REJECTION bound, not a clamp
+ *     (llmediaentry.h:187-188; setWidthPixels :570-576 returns
+ *     LSL_STATUS_BOUNDS_ERROR and the entry keeps its previous
+ *     value). The GL texture is always power-of-two
+ *     (getTextureWidth/Height return nextPowerOf2,
+ *     llpluginclassmedia.cpp:297/:302); LOW/SLIDESHOW priority
+ *     halves until <= 256; the texture is re-created only when
+ *     mNeedsNewTexture is set or the plugin's used size changed
+ *     (updateMediaImage :3150).
+ *   - alt_image_enable has NO playback fallback: the face keeps
+ *     its diffuse texture until setPlaying (switchTexture,
+ *     llviewertexture.cpp:3571) — before the first frame the
+ *     face shows its own diffuse texture, because get() returns
+ *     null until the texture is registered.
+ *   - Plugin idle is per-frame with priority throttling
+ *     (onIdle :634 -> updateMedia :640 -> every impl's
+ *     update() :2925); uploads are DIRTY-RECT only
+ *     (preMediaTexUpdate :3057 -> doMediaTexUpdate :3107,
+ *     plugin shared memory, no copy). The texture is created
+ *     empty, then cleared to the background colour on the first
+ *     valid update (updateMediaImage :3150).
+ *   - The viewer recreates the texture per update (a
+ *     Windows/Nvidia quirk) — the trunk does NOT copy that.
+ *     The Linux shell must NOT recreate per update either:
+ *     register once, dirty-rect upload after.
+ *   - Navigate reuses the impl and keeps the old frame
+ *     (LLViewerMedia::newMediaImpl :274, addMediaImpl
+ *     llvovolume.cpp:3008; navigateTo does NOT clear the
+ *     texture). A plugin change needs a new texture (the old
+ *     frame is cleared to the background colour on the next
+ *     update, updateMediaImage :3150).
+ *   - The ObjectMediaNavigate cap posts exactly
+ *     {object_id, current_url, texture_index} — NO verb field
+ *     (llmediadataclient.cpp:1049). It is posted when the
+ *     plugin reports a location change (mediaNavigated,
+ *     llvovolume.cpp:2835), blocked when the URL fails the
+ *     whitelist or the actor lacks MEDIA_PERM_INTERACT; a
+ *     blocked navigation bounces back to the current URL, else
+ *     the home URL, else fails + unloads.
+ *   - One plugin API for everything: LLPluginClassMedia;
+ *     text/html -> media_plugin_cef, video/audio (glob) ->
+ *     media_plugin_libvlc (mime_types.xml). There is NO
+ *     separate video-only path.
+ *   - play (:2058) inits the source if null, loads the URI and
+ *     starts; stop (:2078) stops the plugin only (the source
+ *     is kept); pause/start/seek (:2088/:2101/:2114) save the
+ *     previous state/time when there is no source yet, and
+ *     loadURI resumes it.
+ *   - First-click delivery (LLToolPie::shouldAllowFirstMedia-
+ *     Interaction, lltoolpie.cpp:1505, via handleMediaClick
+ *     :1675): a focused face gets the mouseDown straight
+ *     through; an unfocused face's first click only focuses
+ *     it, and delivers the mouseDown only when the entry's
+ *     first-click flag AND the shell's setting/relationship
+ *     verdict both allow it.
+ *
+ * FREEZE DELTA (recorded, NOT decided here): +17 counted
+ * session verbs (PROPOSED-ONLY — freeze 341 -> 358 standalone
+ * / 351 -> 368 standing order). The pure helpers below carry
+ * NO freeze count per this header's convention. All names are
+ * PROPOSED-ONLY until the C-ABI claim freezes them.
+ *
+ * STATUS (Dec 2, 2026): same as every other surface — the base
+ * does NOT yet export these symbols, and the base has NO
+ * ObjectMedia producer either (no mediaVersion / applyObject-
+ * Media / fetch verbs, no ObjectMedia in Caps.WANTED at base
+ * f251ca87) and NO exported C ABI at all (no @CName exports,
+ * no .so). These declarations are the TARGET CONTRACT the
+ * base-side export must satisfy — playback lives in the
+ * Android trunk core, not base commonMain, so there is no
+ * base work to claim for it (NO WORK-QUEUE claim).
+ *
+ * Deliberately NOT declared: NO video-decoder symbol (no
+ * CEF/libvlc plugin exists yet — the resolver + registry +
+ * controls below are the seam a decoder plugs into; frames
+ * arrive at lp_media_submit_frame as RGBA + dirty rect, and
+ * the future decoder polls lp_media_impl_for); no LLSD-map
+ * parse symbol (parseEntry / parseResponse stay base-internal
+ * — the shell's observable ends are lp_media_entry_at /
+ * lp_media_whitelist_* above); no navigate-payload builder
+ * symbol (the {object_id, current_url, texture_index} POST
+ * body is built base-internally by lp_media_post_navigate);
+ * no texture-recreate-per-update symbol (the trunk does not
+ * copy the Windows/Nvidia quirk — see the spec facts above);
+ * no alt_image_enable fallback symbol (the face keeps its
+ * diffuse texture until the first frame — there is nothing to
+ * call); no Filament / renderer implementation symbol (the
+ * renderer owns the texture; the shell's observable ends are
+ * lp_media_register_frame / lp_media_prune /
+ * lp_media_get_texture below); no plugin-idle / priority-
+ * throttle symbol (per-frame drain is the shell's loop, in
+ * docs/MEDIA-PLAYBACK-PARAMETERS.md, not a base call); no
+ * first-click setting symbol beyond the pure helper (the
+ * setting/relationship verdict is shell-side); no failed-map
+ * retry back-off symbol (the trunk has none — a failed
+ * navigate keeps the current entry, postMediaNavigate
+ * swallows the failure); no interpreter. */
+
+/* Entry w/h ceiling, LLMediaEntry::MAX_WIDTH_PIXELS /
+ * MAX_HEIGHT_PIXELS. A value over this is REJECTED, never
+ * clamped (is_valid_entry_size below). */
+#define LP_MEDIA_PLAYBACK_MAX_TEXTURE_SIZE 2048
+/* LOW/SLIDESHOW priority halves the texture until it fits
+ * this size. */
+#define LP_MEDIA_PLAYBACK_LOW_PRIORITY_MAX_SIZE 256
+/* Media textures idle this long are dropped (MAX_INACTIVE_TIME
+ * = 30 s, the viewer's rule). */
+#define LP_MEDIA_PLAYBACK_MAX_INACTIVE_MS 30000
+/* Trunk default texture size when neither the entry nor the
+ * decoder reports a natural size. The viewer's default size
+ * value is NOT pinned at cf58687 (setSizeInternal: "if no size
+ * was requested it uses the natural size, else the default" —
+ * the default itself was not captured); 1024 is the trunk's
+ * choice, flagged here rather than presented as the viewer's. */
+#define LP_MEDIA_PLAYBACK_DEFAULT_TEXTURE_SIZE 1024
+/* Decoded media frames waiting for the render thread: bounded,
+ * drop-oldest like soundEvents (MAX_MEDIA_FRAMES_QUEUED). */
+#define LP_MEDIA_MAX_FRAMES_QUEUED 256
+/* LLMediaEntry permission bits (llmediaentry.h:326-336). */
+#define LP_MEDIA_PERM_NONE 0x0
+#define LP_MEDIA_PERM_OWNER 0x1
+#define LP_MEDIA_PERM_GROUP 0x2
+#define LP_MEDIA_PERM_ANYONE 0x4
+#define LP_MEDIA_PERM_ALL 0x7
+/* The ObjectMediaNavigate capability name, as offered in the
+ * seed caps (Caps.WANTED, 13th/last). */
+#define LP_MEDIA_NAVIGATE_CAP_NAME "ObjectMediaNavigate"
+/* Autoplay defaults (settings.xml): ParcelMediaAutoPlayEnable
+ * S32 default 1, MediaTentativeAutoPlay Boolean default 1.
+ * BOTH default true — the trunk reads the parcel setting as a
+ * boolean, on for 1 and 2. */
+#define LP_MEDIA_AUTOPLAY_PARCEL_DEFAULT 1
+#define LP_MEDIA_AUTOPLAY_TENTATIVE_DEFAULT 1
+
+/* Playback state of one media impl (the viewer's MEDIA_*
+ * states). */
+typedef enum LpMediaPlaybackState {
+    LP_MEDIA_STATE_IDLE = 0,
+    LP_MEDIA_STATE_LOADING = 1,
+    LP_MEDIA_STATE_PLAYING = 2,
+    LP_MEDIA_STATE_PAUSED = 3,
+    LP_MEDIA_STATE_STOPPED = 4
+} LpMediaPlaybackState;
+
+/* Which plugin binary plays this media (the mime_types.xml
+ * mapping). */
+typedef enum LpMediaPlugin {
+    LP_MEDIA_PLUGIN_WEB = 0,     /* text/html -> media_plugin_cef */
+    LP_MEDIA_PLUGIN_VIDEO = 1,   /* video/audio (glob) -> libvlc */
+    LP_MEDIA_PLUGIN_UNKNOWN = 2  /* undiscovered / unmapped type */
+} LpMediaPlugin;
+
+/* The outcome of a plugin-reported navigation (design §6,
+ * Phase 5; the viewer's mediaNavigated). */
+typedef enum LpMediaNavigateResult {
+    LP_MEDIA_NAV_ALLOWED = 0,     /* whitelist + perms pass; the
+                                     cap POST is made */
+    LP_MEDIA_NAV_BOUNCE_BACK = 1, /* blocked; the bounce-back URL
+                                     is in the out buffer */
+    LP_MEDIA_NAV_FAILED = 2      /* blocked with nothing to bounce
+                                     to; the impl failed + unloaded
+                                     (or no impl / no entry / base
+                                     not linked) */
+} LpMediaNavigateResult;
+
+/* One media impl: the playback state of one (object, face).
+ * Mirrors ObjectMediaPlayback.MediaImplState field for field. */
+typedef struct LpMediaImplState {
+    char object_id[37];
+    int32_t face_index;
+    /* The viewer-local media texture id
+     * (LLMediaEntry::getMediaID). */
+    char media_texture_id[37];
+    char home_url[1024];
+    /* The URL the impl is on (empty before the first navigate). */
+    char current_url[1024];
+    LpMediaPlaybackState state;
+    /* Saved by pause/start/seek while there is no source yet;
+     * resumed by loadURI. has_previous_state is 1 when the
+     * saved state is meaningful. */
+    LpMediaPlaybackState previous_state;
+    int32_t has_previous_state;
+    float previous_time;
+    int32_t auto_loop;
+    int32_t width_px;
+    int32_t height_px;
+    /* Resolved power-of-two GL texture size. */
+    int32_t texture_width;
+    int32_t texture_height;
+    LpMediaPlugin plugin;
+    /* True while a decoder source exists for this impl. */
+    int32_t has_source;
+    /* The texture must be (re)created, cleared to the
+     * background colour, on the next frame. */
+    int32_t needs_new_texture;
+    /* First-click focus: set by the first click on this face. */
+    int32_t focused;
+    /* Set when a navigation failed outright and there was
+     * nothing to bounce back to. */
+    int32_t failed;
+    /* Background colour (ARGB) the texture is cleared to; the
+     * viewer's default is white (0xFFFFFFFF). */
+    uint32_t background_color_argb;
+} LpMediaImplState;
+
+/* A decoded frame for one media face: RGBA8 pixels for the
+ * dirty rect only. `rgba` points at dirty_width *
+ * dirty_height * 4 bytes, row-major RGBA8, top-left origin.
+ * The V orientation of the rect (whether dirty_y counts from
+ * the top, as the plugin reports it, or the bottom) is NOT
+ * pinned at cf58687 and stays flagged: the trunk passes the
+ * rect through unchanged and a device run must confirm which
+ * edge is up. */
+typedef struct LpMediaFrame {
+    /* Full GL texture size the rect sits in. */
+    int32_t texture_width;
+    int32_t texture_height;
+    int32_t dirty_x;
+    int32_t dirty_y;
+    int32_t dirty_width;
+    int32_t dirty_height;
+    const uint8_t* rgba;
+    size_t rgba_len;
+} LpMediaFrame;
+
+/* One frame event, queued for the render thread to upload. */
+typedef struct LpMediaFrameEvent {
+    char object_id[37];
+    int32_t face_index;
+    LpMediaFrame frame;
+} LpMediaFrameEvent;
+
+/* One registered media texture (the GpuTextures media
+ * registry entry). `handle` is the renderer's opaque texture
+ * handle (0 = none / not registered); the shell never
+ * interprets it, it only passes it back to the material bind. */
+typedef struct LpMediaTexture {
+    int64_t handle;
+    int32_t width;
+    int32_t height;
+} LpMediaTexture;
+
+/* The two autoplay settings, together (Prefs.mediaAutoPlay-
+ * Enable + mediaTentativeAutoPlay, both default true). */
+typedef struct LpMediaAutoplaySettings {
+    int32_t parcel_auto_play_enable;
+    int32_t tentative_auto_play;
+} LpMediaAutoplaySettings;
+
+/*
+ * lp_media_playback_next_power_of_two — smallest power of two
+ * >= n (n <= 1 gives 1). Pure; the GL texture size resolver
+ * uses it (the viewer's GL texture is PoT per
+ * getTextureWidth/Height).
+ */
+int lp_media_playback_next_power_of_two(int n);
+
+/*
+ * lp_media_playback_is_valid_entry_size — the entry's w/h are
+ * valid to ingest: 0 means unset, anything over 2048 is
+ * REJECTED by the viewer (setWidthPixels returns
+ * LSL_STATUS_BOUNDS_ERROR and the entry keeps its previous
+ * value) — the trunk keeps the previous entry on such a
+ * value, it never clamps. 1 when both are in 0..2048, else 0.
+ * Pure.
+ */
+int lp_media_playback_is_valid_entry_size(int32_t width_px,
+                                          int32_t height_px);
+
+/*
+ * lp_media_playback_resolve_texture_size — the GL texture size
+ * for an impl. Entry size wins when set, else the decoder's
+ * natural size, else LP_MEDIA_PLAYBACK_DEFAULT_TEXTURE_SIZE;
+ * LOW/SLIDESHOW priority halves both dimensions together
+ * until the larger fits
+ * LP_MEDIA_PLAYBACK_LOW_PRIORITY_MAX_SIZE; the result is
+ * always power-of-two and clamped to
+ * LP_MEDIA_PLAYBACK_MAX_TEXTURE_SIZE. Note auto_scale does
+ * NOT appear here: it rounds the *plugin's* requested size,
+ * while the trunk's GL texture is PoT regardless — the
+ * decoder reads the entry's autoScale itself. Pure; NULL
+ * out pointers are ignored silently. (A 3000x3000 entry
+ * resolves to 2048x2048 — the clamp is on the resolved
+ * texture size, NOT a clamp of the entry value, which stays
+ * rejected by is_valid_entry_size.)
+ */
+void lp_media_playback_resolve_texture_size(
+    int32_t entry_width, int32_t entry_height,
+    int32_t natural_width, int32_t natural_height,
+    int32_t low_priority, int32_t* out_width, int32_t* out_height);
+
+/*
+ * lp_media_playback_is_auto_playable — the viewer's
+ * isAutoPlayable (llviewermedia.cpp:4091-4096): the entry's
+ * auto_play AND the parcel auto-play setting AND the
+ * tentative auto-play flag. The entry's flag alone never
+ * starts playback. 1 when all three are on, else 0. Pure.
+ */
+int lp_media_playback_is_auto_playable(int32_t entry_auto_play,
+                                       int32_t parcel_auto_play,
+                                       int32_t tentative_auto_play);
+
+/*
+ * lp_media_playback_effective_url — the URL an impl navigates
+ * to: the current URL, else the home URL. Writes the chosen
+ * URL (NUL-terminated) into `out`; returns 1 when a non-empty
+ * URL was written, 0 when both are empty (or NULL) — the
+ * impl unloads on that branch. Pure.
+ */
+int lp_media_playback_effective_url(const char* current_url,
+                                    const char* home_url,
+                                    char* out, size_t out_len);
+
+/*
+ * lp_media_playback_should_navigate — the updateMediaImpl
+ * rule (llviewermedia.cpp:300): on entry arrival the impl
+ * navigates when the URL is set and (it is a new impl and
+ * auto-playable, or it was already loaded and the URL
+ * changed) — never when the update came from this viewer
+ * itself (update_from_self). An empty URL unloads instead;
+ * that is the caller's branch, not this one (returns 0).
+ * `previous_url` is the impl's current URL before arrival
+ * ("" for a new impl). Pure.
+ */
+int lp_media_playback_should_navigate(
+    int32_t entry_auto_play, const char* current_url,
+    const char* home_url, const char* previous_url,
+    int32_t was_loaded, int32_t update_from_self,
+    int32_t parcel_auto_play, int32_t tentative_auto_play);
+
+/*
+ * lp_media_playback_resolve_plugin — which plugin plays `url`,
+ * given the Content-Type when the HEAD probe has already run
+ * (NULL while undiscovered). http/https with no type is
+ * UNKNOWN — the decoder must HEAD-probe first
+ * (navigateInternal); data:/file:/about: are text/html; any
+ * other scheme is its own MIME type, and only the "libvlc"
+ * scheme maps to video here. The "image" widgetset's impl is
+ * NOT pinned at cf58687, so image (glob) is UNKNOWN, not
+ * guessed. The content type is matched case-insensitively
+ * and before any ';' parameter (e.g. "text/html;
+ * charset=utf-8" is WEB). Pure; NULL url is UNKNOWN.
+ */
+LpMediaPlugin lp_media_playback_resolve_plugin(
+    const char* url, const char* content_type);
+
+/*
+ * lp_media_playback_permits_interact — the PERM_INTERACT
+ * check: the actor may interact when any bit matches their
+ * relation to the object (ANYONE always; OWNER when the
+ * actor is the owner; GROUP when a group member). 1 when
+ * permitted, else 0. Pure.
+ */
+int lp_media_playback_permits_interact(int32_t perms_interact,
+                                       int32_t is_owner,
+                                       int32_t is_group_member);
+
+/*
+ * lp_media_playback_first_click_interact — first-click
+ * delivery (LLToolPie::shouldAllowFirstMediaInteraction,
+ * lltoolpie.cpp:1505): a focused face gets the mouseDown
+ * straight through; an unfocused face's first click only
+ * focuses it, and delivers the mouseDown only when the
+ * entry's first-click flag AND the shell's setting/
+ * relationship verdict both allow it. 1 when the click
+ * interacts, else 0. Pure; the shell supplies
+ * setting_allows (its own setting + relationship verdict,
+ * which already excludes the moap flag).
+ */
+int lp_media_playback_first_click_interact(
+    int32_t focused, int32_t first_click_interact,
+    int32_t setting_allows);
+
+/*
+ * lp_media_frame_is_valid — a MediaFrame is valid when the
+ * rect sits inside the texture and the byte count matches
+ * it: texture dims > 0, dirty dims > 0, dirty origin >= 0,
+ * dirty_x + dirty_width <= texture_width, dirty_y +
+ * dirty_height <= texture_height, and rgba_len ==
+ * dirty_width * dirty_height * 4. 1 when valid, else 0
+ * (NULL frame is 0). Pure; the V-orientation flag in
+ * LpMediaFrame applies — validity does not pin it.
+ */
+int lp_media_frame_is_valid(const LpMediaFrame* frame);
+
+/*
+ * lp_media_impl_for — the playback impl for one media face
+ * (ViewerSession.mediaImplFor), or LP_NOT_LINKED with a
+ * zeroed struct when that face has no media / no session /
+ * the base is not linked. The shell polls this once per
+ * frame for the faces it is about to draw, and once per
+ * decoder tick for the faces the decoder serves. Returns
+ * LP_OK on success.
+ */
+LpStatus lp_media_impl_for(const char* object_id, int32_t face,
+                           LpMediaImplState* out);
+
+/*
+ * lp_media_play / lp_media_pause / lp_media_stop —
+ * play/pause/stop on one media face (ViewerSession.play/
+ * pause/stopObjectMedia — the LLViewerMediaImpl controls).
+ * play inits the source if null, loads the URI and starts;
+ * stop stops the plugin only (the source is kept); pause
+ * with no source only remembers to pause (previous_state).
+ * No-ops (LP_OK) when the face has no impl; LP_NOT_LINKED
+ * until the export lands.
+ */
+LpStatus lp_media_play(const char* object_id, int32_t face);
+LpStatus lp_media_pause(const char* object_id, int32_t face);
+LpStatus lp_media_stop(const char* object_id, int32_t face);
+
+/*
+ * lp_media_seek — seek one media face to `time` seconds
+ * (ViewerSession.seekObjectMedia, :2114): the time is
+ * remembered whether or not a source exists yet. No-op
+ * (LP_OK) when the face has no impl; LP_NOT_LINKED until
+ * the export lands.
+ */
+LpStatus lp_media_seek(const char* object_id, int32_t face,
+                       float time_seconds);
+
+/*
+ * lp_media_navigate — navigate one media face to `url`
+ * (ViewerSession.navigateObjectMedia): the impl loads the
+ * URL; the plugin is resolved from `content_type` when the
+ * HEAD probe has already run (NULL while undiscovered). The
+ * ObjectMediaNavigate cap is NOT posted here — it is posted
+ * when the plugin reports a location change
+ * (lp_media_on_location_changed), which is when the viewer
+ * posts it. Navigate reuses the impl and keeps the old frame;
+ * a plugin change flags needs_new_texture. No-op (LP_OK)
+ * when the face has no impl; LP_NOT_LINKED until the export
+ * lands.
+ */
+LpStatus lp_media_navigate(const char* object_id, int32_t face,
+                           const char* url,
+                           const char* content_type);
+
+/*
+ * lp_media_submit_frame — hand a decoded frame to the render
+ * thread (ViewerSession.submitMediaFrame): the decoder calls
+ * this on any thread; the world drains the queue once per
+ * frame and uploads the dirty rect into the media texture.
+ * Returns 1 when the frame was queued, 0 when it was dropped
+ * (no impl for the face, the frame is invalid, or the impl
+ * is not loading or playing), and -1 when the base is not
+ * linked. The queue is bounded at LP_MEDIA_MAX_FRAMES_QUEUED
+ * and drops the oldest when full.
+ */
+int lp_media_submit_frame(const char* object_id, int32_t face,
+                          const LpMediaFrame* frame);
+
+/*
+ * lp_media_drain_frames — drain the queued media frames
+ * (ViewerSession.drainMediaFrames; render thread, once per
+ * frame, after beginFrame). Fills up to `capacity` events
+ * into `out` (in queue order) and writes the drained count
+ * into `count_out` (0 when the queue is empty). The `rgba`
+ * pointers inside the drained frames are base-owned and
+ * valid only until the next drain call — the shell must
+ * upload (or copy) them before draining again. Returns
+ * LP_OK on success, LP_NOT_LINKED until the export lands
+ * (count_out set to 0 then).
+ */
+LpStatus lp_media_drain_frames(LpMediaFrameEvent* out,
+                               size_t capacity, size_t* count_out);
+
+/*
+ * lp_media_mark_texture_created — the world reports a media
+ * texture (re)created, so the impl stops asking for one
+ * (ViewerSession.markMediaTextureCreated /
+ * ObjectMediaPlayback.onTextureCreated: needs_new_texture =
+ * false). The shell calls this after lp_media_register_frame
+ * reports the texture (re)created. No-op (LP_OK) when the
+ * face has no impl; LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_media_mark_texture_created(const char* object_id,
+                                      int32_t face);
+
+/*
+ * lp_media_on_location_changed — the plugin reports the media
+ * navigated to `new_url` (ViewerSession.onMediaLocation-
+ * Changed; the viewer's mediaNavigated, llvovolume.cpp:2835).
+ * A blocked navigation (whitelist or perms) bounces back:
+ * returns LP_MEDIA_NAV_BOUNCE_BACK and writes the URL to
+ * navigate back to (the current URL, else the home URL) into
+ * `bounce_url_buf`; returns LP_MEDIA_NAV_FAILED (empty out
+ * buffer) when there is nothing to bounce to — the impl
+ * failed and unloaded. An allowed navigation returns
+ * LP_MEDIA_NAV_ALLOWED (empty out buffer) and posts to the
+ * ObjectMediaNavigate cap; the server is expected to reply
+ * with the (possibly changed) entry, applied via the normal
+ * ObjectMedia path. `is_owner` / `is_group_member` describe
+ * the viewer user's relation to the object; the picking UI
+ * supplies them (SimObject carries no owner id yet). Returns
+ * LP_MEDIA_NAV_FAILED with an empty out buffer when there is
+ * no impl, no entry, or the base is not linked.
+ */
+LpMediaNavigateResult lp_media_on_location_changed(
+    const char* object_id, int32_t face, const char* new_url,
+    int32_t is_owner, int32_t is_group_member,
+    char* bounce_url_buf, size_t bounce_url_len);
+
+/*
+ * lp_media_post_navigate — one ObjectMediaNavigate cap POST
+ * (ViewerSession.postMediaNavigate, private in the trunk):
+ * POST `{object_id, current_url, texture_index}` (LLSD-XML,
+ * NO verb field) and apply the returned entry like a fetch
+ * (strictly-newer rule, then startObjectMedia). The normal
+ * path is lp_media_on_location_changed, which posts from
+ * within when the navigation is allowed — the shell calls
+ * this verb directly ONLY when it drives the cap itself
+ * without going through on_location_changed. A failed POST
+ * keeps the current entry (no retry, no back-off — the trunk
+ * has none). Returns LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_media_post_navigate(const char* object_id, int32_t face,
+                                const char* new_url);
+
+/*
+ * lp_media_start_on_fetch — start the impls for one object's
+ * freshly applied entries (ViewerSession.startObjectMedia,
+ * private in the trunk; the viewer's updateMediaImpl sync):
+ * faces with media get or keep an impl and navigate when the
+ * arrival rule says so; faces whose entry went empty lose
+ * their impl; impls for objects that left the region are
+ * pruned. The normal path is lp_media_apply / lp_media_fetch,
+ * which start impls from within — the shell calls this verb
+ * directly ONLY when it applied entries through another path
+ * and the impls still need starting. Returns LP_NOT_LINKED
+ * until the export lands.
+ */
+LpStatus lp_media_start_on_fetch(const char* object_id);
+
+/*
+ * lp_media_register_frame — upload one decoded media frame
+ * into its texture (GpuTextures.updateMediaFrame; the
+ * viewer's doMediaTexUpdate, llviewermedia.cpp:3107). On the
+ * first frame for a media texture id (or when
+ * needs_new_texture is set) the texture is registered and
+ * filled with `background_argb` first, then the dirty rect
+ * is uploaded; later frames upload the dirty rect only —
+ * the texture is NOT recreated per update (the trunk does
+ * not copy the viewer's Windows/Nvidia per-update recreate).
+ * Returns 1 when the frame was uploaded, 0 when it was
+ * rejected (invalid frame, or no texture could be created),
+ * and -1 when the base is not linked. The shell calls
+ * lp_media_mark_texture_created after a (re)creation.
+ */
+int lp_media_register_frame(const char* media_texture_id,
+                            const LpMediaFrame* frame,
+                            uint32_t background_argb,
+                            int32_t needs_new_texture);
+
+/*
+ * lp_media_prune — drop media textures idle longer than
+ * LP_MEDIA_PLAYBACK_MAX_INACTIVE_MS (GpuTextures.pruneMedia-
+ * Textures; the viewer's 30 s rule, MAX_INACTIVE_TIME).
+ * `now_ms` is the shell's monotonic clock in milliseconds.
+ * Returns the number of textures pruned (>= 0), or -1 when
+ * the base is not linked. The shell calls this once per
+ * frame, before draining (WorldRenderer order: prune, then
+ * drain).
+ */
+int lp_media_prune(int64_t now_ms);
+
+/*
+ * lp_media_get_texture — the media texture for one viewer-
+ * local media id (GpuTextures.get, media-first): returns 1
+ * and fills `out` when a media texture is registered for
+ * `media_texture_id`; returns 0 (out untouched) when none
+ * is registered — the face shows its diffuse texture until
+ * its first frame lands (the viewer's setPlaying gate);
+ * returns -1 when the base is not linked. The material bind
+ * calls this before falling back to the diffuse texture.
+ */
+int lp_media_get_texture(const char* media_texture_id,
+                         LpMediaTexture* out);
+
+/*
+ * lp_media_autoplay_get / lp_media_autoplay_set — read /
+ * replace the two autoplay settings (Prefs.mediaAutoPlay-
+ * Enable + mediaTentativeAutoPlay). Both default true
+ * (LP_MEDIA_AUTOPLAY_PARCEL_DEFAULT /
+ * LP_MEDIA_AUTOPLAY_TENTATIVE_DEFAULT); the shell persists
+ * them, the core owns the shape and the defaults. The stub
+ * echoes both defaults (1) and returns LP_NOT_LINKED until
+ * the export lands. Settings live in ~/.config/linkpoint/
+ * on the Linux shell (XDG), never beside the binary.
+ */
+LpStatus lp_media_autoplay_get(LpMediaAutoplaySettings* out);
+LpStatus lp_media_autoplay_set(
+    const LpMediaAutoplaySettings* settings);
+
 
 #ifdef __cplusplus
 }
