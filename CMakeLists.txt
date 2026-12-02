@@ -1244,3 +1244,24 @@ add_executable(payment_harness
     tools/payment_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(payment_harness PRIVATE include)
+
+# world_hud_harness — mirror cycle 78 (Dec 2, 2026): World HUD
+# accessibility + input focus (Android remote main 8c719052f,
+# Merge PR #17). The pure helpers (action table, chord
+# label/serialize/parse, config defaults/serialize/parse,
+# conflicts, resolve, shapeAxis, axes motion, node labels,
+# bounds expansion, node sort, step constants) are computed
+# for real by the stub, transcribed from the trunk blobs at
+# that merge; the session verbs (focus gates, dispatch,
+# config get/set, rebind capture, HUD virtual nodes /
+# activate / tap) fail honestly as LP_NOT_LINKED until the
+# base exports the ABI. Same standing as the other
+# harnesses: a LINK CHECK ONLY. The Qt 6 consumption
+# (D-pad, zoom/HUD-scale/fly controls, rebind dialog,
+# live-region banner, AT-SPI notes, XDG config) and the
+# live legs are specified in
+# docs/WORLD-HUD-A11Y-PARAMETERS.md, not probed here.
+add_executable(world_hud_harness
+    tools/world_hud_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(world_hud_harness PRIVATE include)

@@ -14618,4 +14618,1014 @@ LpStatus lp_payment_notice_open(void) {
     return LP_NOT_LINKED;
 }
 
+/* ---- World HUD accessibility + input focus (mirror cycle 78) ----
+ * Pure helpers transcribed function-for-function from the trunk
+ * blobs at Android merge 8c719052f (WorldInput.kt, HudRenderer.kt);
+ * session verbs fail honestly as LP_NOT_LINKED until the base
+ * exports the ABI. Key codes in the defaults are the Qt::Key
+ * values from the header (LP_WORLD_KEY_*); gamepad codes are
+ * the trunk's KEYCODE_BUTTON_* numbering (LP_WORLD_PAD_*). */
+
+namespace {
+
+struct WorldActionInfo {
+    const char* name;
+    const char* label;
+    LpWorldActionCategory category;
+    int32_t is_hold;
+};
+
+const WorldActionInfo kWorldActions[LP_WORLD_ACTION_COUNT] = {
+    {"MOVE_FORWARD", "Move Forward", LP_WORLD_CAT_MOVEMENT, 1},
+    {"MOVE_BACKWARD", "Move Backward", LP_WORLD_CAT_MOVEMENT, 1},
+    {"TURN_LEFT", "Turn Left", LP_WORLD_CAT_MOVEMENT, 1},
+    {"TURN_RIGHT", "Turn Right", LP_WORLD_CAT_MOVEMENT, 1},
+    {"STRAFE_LEFT", "Strafe Left", LP_WORLD_CAT_MOVEMENT, 1},
+    {"STRAFE_RIGHT", "Strafe Right", LP_WORLD_CAT_MOVEMENT, 1},
+    {"JUMP_FLY_UP", "Jump / Fly Up", LP_WORLD_CAT_MOVEMENT, 1},
+    {"CROUCH_FLY_DOWN", "Crouch / Fly Down", LP_WORLD_CAT_MOVEMENT, 1},
+    {"TOGGLE_FLY", "Toggle Fly", LP_WORLD_CAT_MOVEMENT, 0},
+    {"TOGGLE_RUN", "Toggle Always Run", LP_WORLD_CAT_MOVEMENT, 0},
+    {"TOGGLE_MOUSELOOK", "Toggle Mouselook", LP_WORLD_CAT_CAMERA, 0},
+    {"RESET_CAMERA", "Reset Camera", LP_WORLD_CAT_CAMERA, 0},
+    {"ZOOM_IN", "Zoom In", LP_WORLD_CAT_CAMERA, 1},
+    {"ZOOM_OUT", "Zoom Out", LP_WORLD_CAT_CAMERA, 1},
+    {"ORBIT_UP", "Orbit Camera Up", LP_WORLD_CAT_CAMERA, 1},
+    {"ORBIT_DOWN", "Orbit Camera Down", LP_WORLD_CAT_CAMERA, 1},
+    {"ORBIT_LEFT", "Orbit Camera Left", LP_WORLD_CAT_CAMERA, 1},
+    {"ORBIT_RIGHT", "Orbit Camera Right", LP_WORLD_CAT_CAMERA, 1},
+    {"INTERACT_RETICLE", "Touch / Interact Target", LP_WORLD_CAT_INTERACTION, 0},
+    {"SIT_OR_STAND", "Sit / Stand", LP_WORLD_CAT_INTERACTION, 0},
+    {"TOGGLE_VOICE_MUTE", "Toggle Voice Mic", LP_WORLD_CAT_INTERACTION, 0},
+    {"FOCUS_CHAT", "Focus Local Chat", LP_WORLD_CAT_INTERFACE, 0},
+    {"TOGGLE_ZEN_HUD", "Hide / Show HUD", LP_WORLD_CAT_INTERFACE, 0},
+    {"OPEN_QUICK_MENU", "Open Quick Menu", LP_WORLD_CAT_INTERFACE, 0},
+};
+
+int32_t world_action_valid(LpWorldAction a) {
+    return a >= 0 && a < LP_WORLD_ACTION_COUNT;
+}
+
+int32_t world_chord_eq(const LpWorldKeyChord& a,
+                       const LpWorldKeyChord& b) {
+    return a.key_code == b.key_code && a.shift == b.shift &&
+           a.ctrl == b.ctrl && a.alt == b.alt;
+}
+
+LpWorldKeyChord world_chord(int32_t code, int32_t shift = 0,
+                            int32_t ctrl = 0, int32_t alt = 0) {
+    LpWorldKeyChord c;
+    c.key_code = code;
+    c.shift = shift;
+    c.ctrl = ctrl;
+    c.alt = alt;
+    return c;
+}
+
+float world_clamp_f(float v, float lo, float hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+/* Kotlin Float.toString shape: "0.15", "1.0", "2.1". */
+void world_fmt_float(float v, char* out, size_t len) {
+    char tmp[32];
+    std::snprintf(tmp, sizeof(tmp), "%g", static_cast<double>(v));
+    if (std::strchr(tmp, '.') == nullptr &&
+        std::strchr(tmp, 'e') == nullptr &&
+        std::strchr(tmp, 'E') == nullptr) {
+        std::strncat(tmp, ".0", sizeof(tmp) - std::strlen(tmp) - 1);
+    }
+    std::snprintf(out, len, "%s", tmp);
+}
+
+int32_t world_parse_bool(const char* v, int32_t fallback) {
+    if (std::strcmp(v, "true") == 0) return 1;
+    if (std::strcmp(v, "false") == 0) return 0;
+    return fallback;
+}
+
+int32_t world_action_by_name(const char* name) {
+    for (int32_t i = 0; i < LP_WORLD_ACTION_COUNT; ++i) {
+        if (std::strcmp(name, kWorldActions[i].name) == 0) return i;
+    }
+    return -1;
+}
+
+/* Trimmed copy: leading/trailing ASCII whitespace removed. */
+void world_trim_copy(const char* s, char* out, size_t len) {
+    if (s == nullptr || len == 0) {
+        if (len > 0) out[0] = '\0';
+        return;
+    }
+    while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') ++s;
+    size_t n = std::strlen(s);
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' ||
+                     s[n - 1] == '\n' || s[n - 1] == '\r')) {
+        --n;
+    }
+    if (n >= len) n = len - 1;
+    std::memcpy(out, s, n);
+    out[n] = '\0';
+}
+
+int32_t world_iequals(const char* a, const char* b) {
+    if (a == nullptr || b == nullptr) return a == b;
+    while (*a != '\0' && *b != '\0') {
+        if (std::tolower(static_cast<unsigned char>(*a)) !=
+            std::tolower(static_cast<unsigned char>(*b))) {
+            return 0;
+        }
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
+} // namespace
+
+LpStatus lp_world_action_label(LpWorldAction action,
+                               char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    if (!world_action_valid(action)) return LP_INVALID_ARGUMENT;
+    std::snprintf(out, out_len, "%s", kWorldActions[action].label);
+    return LP_OK;
+}
+
+LpStatus lp_world_action_category(LpWorldAction action,
+                                  LpWorldActionCategory* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!world_action_valid(action)) return LP_INVALID_ARGUMENT;
+    *out = kWorldActions[action].category;
+    return LP_OK;
+}
+
+LpStatus lp_world_action_is_hold(LpWorldAction action,
+                                 int32_t* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!world_action_valid(action)) return LP_INVALID_ARGUMENT;
+    *out = kWorldActions[action].is_hold;
+    return LP_OK;
+}
+
+LpStatus lp_world_key_label(int32_t key_code,
+                            char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    const char* label = nullptr;
+    switch (key_code) {
+        case LP_WORLD_KEY_UP: label = "Up"; break;
+        case LP_WORLD_KEY_DOWN: label = "Down"; break;
+        case LP_WORLD_KEY_LEFT: label = "Left"; break;
+        case LP_WORLD_KEY_RIGHT: label = "Right"; break;
+        case LP_WORLD_KEY_PAGEUP: label = "PgUp"; break;
+        case LP_WORLD_KEY_PAGEDOWN: label = "PgDn"; break;
+        case LP_WORLD_KEY_HOME: label = "Home"; break;
+        case LP_WORLD_KEY_ESCAPE: label = "Esc"; break;
+        case LP_WORLD_KEY_SPACE: label = "Space"; break;
+        case LP_WORLD_KEY_RETURN: label = "Enter"; break;
+        case LP_WORLD_KEY_TAB: label = "Tab"; break;
+        case LP_WORLD_KEY_EQUAL: label = "="; break;
+        case LP_WORLD_KEY_MINUS: label = "-"; break;
+        case LP_WORLD_PAD_A: label = "Pad A"; break;
+        case LP_WORLD_PAD_B: label = "Pad B"; break;
+        case LP_WORLD_PAD_X: label = "Pad X"; break;
+        case LP_WORLD_PAD_Y: label = "Pad Y"; break;
+        case LP_WORLD_PAD_L1: label = "L1 / LB"; break;
+        case LP_WORLD_PAD_R1: label = "R1 / RB"; break;
+        case LP_WORLD_PAD_L2: label = "L2 / LT"; break;
+        case LP_WORLD_PAD_R2: label = "R2 / RT"; break;
+        case LP_WORLD_PAD_THUMBL: label = "L3"; break;
+        case LP_WORLD_PAD_THUMBR: label = "R3"; break;
+        case LP_WORLD_PAD_START: label = "Start"; break;
+        case LP_WORLD_PAD_SELECT: label = "Select"; break;
+        default: break;
+    }
+    if (label != nullptr) {
+        std::snprintf(out, out_len, "%s", label);
+        return LP_OK;
+    }
+    if (key_code >= 0x20 && key_code < 0x7f) {
+        std::snprintf(out, out_len, "%c", static_cast<char>(key_code));
+        return LP_OK;
+    }
+    std::snprintf(out, out_len, "KEY_%d", static_cast<int>(key_code));
+    return LP_OK;
+}
+
+LpStatus lp_world_chord_label(const LpWorldKeyChord* chord,
+                              char* out, size_t out_len) {
+    if (chord == nullptr || out == nullptr || out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    char key[64];
+    lp_world_key_label(chord->key_code, key, sizeof(key));
+    std::string s;
+    if (chord->ctrl) s += "Ctrl+";
+    if (chord->alt) s += "Alt+";
+    if (chord->shift) s += "Shift+";
+    s += key;
+    std::snprintf(out, out_len, "%s", s.c_str());
+    return LP_OK;
+}
+
+LpStatus lp_world_chord_serialize(const LpWorldKeyChord* chord,
+                                  char* out, size_t out_len) {
+    if (chord == nullptr || out == nullptr || out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::snprintf(out, out_len, "%d:%d:%d:%d",
+                  static_cast<int>(chord->key_code),
+                  chord->shift ? 1 : 0, chord->ctrl ? 1 : 0,
+                  chord->alt ? 1 : 0);
+    return LP_OK;
+}
+
+LpStatus lp_world_chord_parse(const char* raw,
+                              LpWorldKeyChord* out) {
+    if (raw == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    int code = 0, s = 0, c = 0, a = 0, n = 0;
+    if (std::sscanf(raw, "%d:%d:%d:%d%n", &code, &s, &c, &a, &n) != 4) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (raw[n] != '\0') return LP_INVALID_ARGUMENT;
+    if ((s != 0 && s != 1) || (c != 0 && c != 1) ||
+        (a != 0 && a != 1)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *out = world_chord(code, s, c, a);
+    return LP_OK;
+}
+
+int32_t lp_world_chord_matches(const LpWorldKeyChord* chord,
+                               int32_t key_code, int32_t shift,
+                               int32_t ctrl, int32_t alt) {
+    if (chord == nullptr) return 0;
+    return chord->key_code == key_code &&
+           (chord->shift ? 1 : 0) == (shift ? 1 : 0) &&
+           (chord->ctrl ? 1 : 0) == (ctrl ? 1 : 0) &&
+           (chord->alt ? 1 : 0) == (alt ? 1 : 0);
+}
+
+LpStatus lp_world_input_config_defaults(LpWorldInputConfig* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    struct Def {
+        LpWorldAction action;
+        LpWorldKeyChord k[2];
+        int32_t n;
+        int32_t pad;
+    };
+    /* Transcribed from InputConfig.DEFAULT_SL_KEYS /
+     * DEFAULT_GAMEPAD_BUTTONS (Qt key codes; see header). */
+    static const Def kDefs[] = {
+        {LP_WORLD_MOVE_FORWARD, {world_chord(LP_WORLD_KEY_W), world_chord(LP_WORLD_KEY_UP)}, 2, 0},
+        {LP_WORLD_MOVE_BACKWARD, {world_chord(LP_WORLD_KEY_S), world_chord(LP_WORLD_KEY_DOWN)}, 2, 0},
+        {LP_WORLD_TURN_LEFT, {world_chord(LP_WORLD_KEY_A), world_chord(LP_WORLD_KEY_LEFT)}, 2, 0},
+        {LP_WORLD_TURN_RIGHT, {world_chord(LP_WORLD_KEY_D), world_chord(LP_WORLD_KEY_RIGHT)}, 2, 0},
+        {LP_WORLD_STRAFE_LEFT, {world_chord(LP_WORLD_KEY_A, 1), world_chord(LP_WORLD_KEY_LEFT, 1)}, 2, 0},
+        {LP_WORLD_STRAFE_RIGHT, {world_chord(LP_WORLD_KEY_D, 1), world_chord(LP_WORLD_KEY_RIGHT, 1)}, 2, 0},
+        {LP_WORLD_JUMP_FLY_UP, {world_chord(LP_WORLD_KEY_E), world_chord(LP_WORLD_KEY_PAGEUP)}, 2, LP_WORLD_PAD_A},
+        {LP_WORLD_CROUCH_FLY_DOWN, {world_chord(LP_WORLD_KEY_C), world_chord(LP_WORLD_KEY_PAGEDOWN)}, 2, LP_WORLD_PAD_B},
+        {LP_WORLD_TOGGLE_FLY, {world_chord(LP_WORLD_KEY_F), world_chord(LP_WORLD_KEY_HOME)}, 2, LP_WORLD_PAD_Y},
+        {LP_WORLD_TOGGLE_RUN, {world_chord(LP_WORLD_KEY_R, 0, 1)}, 1, LP_WORLD_PAD_THUMBL},
+        {LP_WORLD_TOGGLE_MOUSELOOK, {world_chord(LP_WORLD_KEY_M)}, 1, LP_WORLD_PAD_R1},
+        {LP_WORLD_RESET_CAMERA, {world_chord(LP_WORLD_KEY_ESCAPE)}, 1, LP_WORLD_PAD_THUMBR},
+        {LP_WORLD_ZOOM_IN, {world_chord(LP_WORLD_KEY_EQUAL, 0, 1)}, 1, 0},
+        {LP_WORLD_ZOOM_OUT, {world_chord(LP_WORLD_KEY_MINUS, 0, 1)}, 1, 0},
+        {LP_WORLD_ORBIT_UP, {world_chord(LP_WORLD_KEY_UP, 0, 0, 1)}, 1, 0},
+        {LP_WORLD_ORBIT_DOWN, {world_chord(LP_WORLD_KEY_DOWN, 0, 0, 1)}, 1, 0},
+        {LP_WORLD_ORBIT_LEFT, {world_chord(LP_WORLD_KEY_LEFT, 0, 0, 1)}, 1, 0},
+        {LP_WORLD_ORBIT_RIGHT, {world_chord(LP_WORLD_KEY_RIGHT, 0, 0, 1)}, 1, 0},
+        {LP_WORLD_INTERACT_RETICLE, {world_chord(LP_WORLD_KEY_SPACE)}, 1, LP_WORLD_PAD_X},
+        {LP_WORLD_SIT_OR_STAND, {world_chord(LP_WORLD_KEY_S, 1, 1)}, 1, LP_WORLD_PAD_DPAD_DOWN},
+        {LP_WORLD_TOGGLE_VOICE_MUTE, {world_chord(LP_WORLD_KEY_V, 0, 0, 1)}, 1, LP_WORLD_PAD_L1},
+        {LP_WORLD_FOCUS_CHAT, {world_chord(LP_WORLD_KEY_RETURN)}, 1, 0},
+        {LP_WORLD_TOGGLE_ZEN_HUD, {world_chord(LP_WORLD_KEY_H, 0, 1, 1)}, 1, LP_WORLD_PAD_SELECT},
+        {LP_WORLD_OPEN_QUICK_MENU, {world_chord(LP_WORLD_KEY_F, 0, 1)}, 1, LP_WORLD_PAD_START},
+    };
+    for (size_t i = 0; i < sizeof(kDefs) / sizeof(kDefs[0]); ++i) {
+        const Def& d = kDefs[i];
+        for (int32_t j = 0; j < d.n; ++j) {
+            out->key_chords[d.action][j] = d.k[j];
+        }
+        out->key_counts[d.action] = d.n;
+        out->gamepad[d.action] = d.pad;
+    }
+    out->stick_deadzone = 0.15f;
+    out->look_sensitivity = 1.0f;
+    out->turn_speed_rad_per_sec = 2.1f;
+    out->invert_look_y = 0;
+    out->invert_look_x = 0;
+    out->keyboard_enabled = 1;
+    out->gamepad_enabled = 1;
+    return LP_OK;
+}
+
+LpStatus lp_world_input_config_serialize(
+    const LpWorldInputConfig* config,
+    char* out, size_t out_len) {
+    if (config == nullptr || out == nullptr || out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::string s = "v=1\n";
+    char num[32];
+    world_fmt_float(config->stick_deadzone, num, sizeof(num));
+    s += "deadzone="; s += num; s += "\n";
+    world_fmt_float(config->look_sensitivity, num, sizeof(num));
+    s += "sensitivity="; s += num; s += "\n";
+    world_fmt_float(config->turn_speed_rad_per_sec, num, sizeof(num));
+    s += "turnSpeed="; s += num; s += "\n";
+    s += "invertY="; s += config->invert_look_y ? "true" : "false"; s += "\n";
+    s += "invertX="; s += config->invert_look_x ? "true" : "false"; s += "\n";
+    s += "kb="; s += config->keyboard_enabled ? "true" : "false"; s += "\n";
+    s += "pad="; s += config->gamepad_enabled ? "true" : "false"; s += "\n";
+    for (int32_t a = 0; a < LP_WORLD_ACTION_COUNT; ++a) {
+        s += "k.";
+        s += kWorldActions[a].name;
+        s += "=";
+        for (int32_t j = 0; j < config->key_counts[a] && j < 2; ++j) {
+            if (j > 0) s += ",";
+            char chord[64];
+            lp_world_chord_serialize(&config->key_chords[a][j], chord,
+                                     sizeof(chord));
+            s += chord;
+        }
+        s += "\n";
+        s += "g.";
+        s += kWorldActions[a].name;
+        s += "=";
+        std::snprintf(num, sizeof(num), "%d",
+                      static_cast<int>(config->gamepad[a]));
+        s += num;
+        s += "\n";
+    }
+    if (s.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::snprintf(out, out_len, "%s", s.c_str());
+    return LP_OK;
+}
+
+LpStatus lp_world_input_config_parse(const char* raw,
+                                     LpWorldInputConfig* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    lp_world_input_config_defaults(out);
+    if (raw == nullptr || raw[0] == '\0') return LP_OK;
+    /* Line-based parse; mirrors InputConfig.parse. */
+    const char* p = raw;
+    while (*p != '\0') {
+        const char* eol = std::strchr(p, '\n');
+        size_t linelen = eol != nullptr
+                             ? static_cast<size_t>(eol - p)
+                             : std::strlen(p);
+        char line[512];
+        if (linelen >= sizeof(line)) linelen = sizeof(line) - 1;
+        std::memcpy(line, p, linelen);
+        line[linelen] = '\0';
+        p = eol != nullptr ? eol + 1 : p + linelen;
+        /* Trim trailing CR / spaces. */
+        size_t ll = std::strlen(line);
+        while (ll > 0 && (line[ll - 1] == '\r' || line[ll - 1] == ' ' ||
+                         line[ll - 1] == '\t')) {
+            line[--ll] = '\0';
+        }
+        char* eq = std::strchr(line, '=');
+        if (eq == nullptr || eq == line) continue;
+        *eq = '\0';
+        const char* k = line;
+        const char* v = eq + 1;
+        while (*v == ' ') ++v;
+        if (std::strcmp(k, "deadzone") == 0) {
+            char* end = nullptr;
+            float f = std::strtof(v, &end);
+            if (end != v) {
+                out->stick_deadzone = world_clamp_f(
+                    f, LP_WORLD_DEADZONE_MIN, LP_WORLD_DEADZONE_MAX);
+            }
+        } else if (std::strcmp(k, "sensitivity") == 0) {
+            char* end = nullptr;
+            float f = std::strtof(v, &end);
+            if (end != v) {
+                out->look_sensitivity = world_clamp_f(
+                    f, LP_WORLD_SENS_MIN, LP_WORLD_SENS_MAX);
+            }
+        } else if (std::strcmp(k, "turnSpeed") == 0) {
+            char* end = nullptr;
+            float f = std::strtof(v, &end);
+            if (end != v) {
+                out->turn_speed_rad_per_sec = world_clamp_f(
+                    f, LP_WORLD_TURNSPEED_MIN, LP_WORLD_TURNSPEED_MAX);
+            }
+        } else if (std::strcmp(k, "invertY") == 0) {
+            out->invert_look_y = world_parse_bool(v, out->invert_look_y);
+        } else if (std::strcmp(k, "invertX") == 0) {
+            out->invert_look_x = world_parse_bool(v, out->invert_look_x);
+        } else if (std::strcmp(k, "kb") == 0) {
+            out->keyboard_enabled =
+                world_parse_bool(v, out->keyboard_enabled);
+        } else if (std::strcmp(k, "pad") == 0) {
+            out->gamepad_enabled =
+                world_parse_bool(v, out->gamepad_enabled);
+        } else if (std::strncmp(k, "k.", 2) == 0) {
+            int32_t a = world_action_by_name(k + 2);
+            if (a < 0) continue;
+            if (v[0] == '\0') {
+                out->key_counts[a] = 0;
+                continue;
+            }
+            int32_t n = 0;
+            const char* q = v;
+            while (*q != '\0' && n < 2) {
+                const char* comma = std::strchr(q, ',');
+                char tok[64];
+                size_t tl = comma != nullptr
+                                ? static_cast<size_t>(comma - q)
+                                : std::strlen(q);
+                if (tl >= sizeof(tok)) tl = sizeof(tok) - 1;
+                std::memcpy(tok, q, tl);
+                tok[tl] = '\0';
+                LpWorldKeyChord c;
+                if (lp_world_chord_parse(tok, &c) == LP_OK) {
+                    out->key_chords[a][n++] = c;
+                }
+                q = comma != nullptr ? comma + 1 : q + tl;
+                if (comma == nullptr) break;
+            }
+            out->key_counts[a] = n;
+        } else if (std::strncmp(k, "g.", 2) == 0) {
+            int32_t a = world_action_by_name(k + 2);
+            if (a < 0) continue;
+            char* end = nullptr;
+            long val = std::strtol(v, &end, 10);
+            if (end != v) out->gamepad[a] = static_cast<int32_t>(val);
+        }
+    }
+    return LP_OK;
+}
+
+LpStatus lp_world_input_find_key_conflict(
+    const LpWorldInputConfig* config, LpWorldAction action,
+    const LpWorldKeyChord* chord, int32_t* out) {
+    if (config == nullptr || chord == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *out = -1;
+    for (int32_t a = 0; a < LP_WORLD_ACTION_COUNT; ++a) {
+        if (a == static_cast<int32_t>(action)) continue;
+        for (int32_t j = 0; j < config->key_counts[a] && j < 2; ++j) {
+            if (world_chord_eq(config->key_chords[a][j], *chord)) {
+                *out = a;
+                return LP_OK;
+            }
+        }
+    }
+    return LP_OK;
+}
+
+LpStatus lp_world_input_find_gamepad_conflict(
+    const LpWorldInputConfig* config, LpWorldAction action,
+    int32_t button_code, int32_t* out) {
+    if (config == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *out = -1;
+    if (button_code == 0) return LP_OK;
+    for (int32_t a = 0; a < LP_WORLD_ACTION_COUNT; ++a) {
+        if (a == static_cast<int32_t>(action)) continue;
+        if (config->gamepad[a] == button_code) {
+            *out = a;
+            return LP_OK;
+        }
+    }
+    return LP_OK;
+}
+
+LpStatus lp_world_input_with_key_binding(
+    const LpWorldInputConfig* config, LpWorldAction action,
+    const LpWorldKeyChord* chord, int32_t slot,
+    int32_t replace_conflict, LpWorldInputConfig* out) {
+    if (config == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!world_action_valid(action) || slot < 0 || slot > 1) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* Trap T13: plain Tab (no Ctrl, no Alt — with or
+     * without Shift) is the focus-traversal key and can
+     * never be bound to a world action. */
+    if (chord != nullptr && chord->key_code == LP_WORLD_KEY_TAB &&
+        !chord->ctrl && !chord->alt) {
+        return LP_ILLEGAL_STATE;
+    }
+    *out = *config;
+    if (chord != nullptr && replace_conflict) {
+        for (int32_t a = 0; a < LP_WORLD_ACTION_COUNT; ++a) {
+            if (a == static_cast<int32_t>(action)) continue;
+            int32_t w = 0;
+            for (int32_t j = 0; j < out->key_counts[a] && j < 2; ++j) {
+                if (!world_chord_eq(out->key_chords[a][j], *chord)) {
+                    out->key_chords[a][w++] = out->key_chords[a][j];
+                }
+            }
+            out->key_counts[a] = w;
+        }
+    }
+    LpWorldKeyChord tmp[2];
+    int32_t n = out->key_counts[action];
+    for (int32_t j = 0; j < n && j < 2; ++j) tmp[j] = out->key_chords[action][j];
+    if (chord == nullptr) {
+        if (slot < n) {
+            for (int32_t j = slot; j + 1 < n; ++j) tmp[j] = tmp[j + 1];
+            --n;
+        }
+    } else {
+        while (n <= slot) tmp[n++] = *chord;
+        tmp[slot] = *chord;
+        /* Deduplicate, order preserved. */
+        if (n == 2 && world_chord_eq(tmp[0], tmp[1])) n = 1;
+    }
+    for (int32_t j = 0; j < n; ++j) out->key_chords[action][j] = tmp[j];
+    out->key_counts[action] = n;
+    return LP_OK;
+}
+
+LpStatus lp_world_input_with_gamepad_binding(
+    const LpWorldInputConfig* config, LpWorldAction action,
+    int32_t button_code, int32_t replace_conflict,
+    LpWorldInputConfig* out) {
+    if (config == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!world_action_valid(action)) return LP_INVALID_ARGUMENT;
+    *out = *config;
+    if (button_code != 0 && replace_conflict) {
+        for (int32_t a = 0; a < LP_WORLD_ACTION_COUNT; ++a) {
+            if (a == static_cast<int32_t>(action)) continue;
+            if (out->gamepad[a] == button_code) out->gamepad[a] = 0;
+        }
+    }
+    out->gamepad[action] = button_code;
+    return LP_OK;
+}
+
+LpStatus lp_world_input_resolve_keyboard(
+    const LpWorldInputConfig* config, int32_t key_code,
+    int32_t shift, int32_t ctrl, int32_t alt,
+    int32_t* out) {
+    if (config == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *out = -1;
+    for (int32_t a = 0; a < LP_WORLD_ACTION_COUNT; ++a) {
+        for (int32_t j = 0; j < config->key_counts[a] && j < 2; ++j) {
+            if (lp_world_chord_matches(&config->key_chords[a][j],
+                                       key_code, shift, ctrl, alt)) {
+                *out = a;
+                return LP_OK;
+            }
+        }
+    }
+    return LP_OK;
+}
+
+LpStatus lp_world_input_resolve_gamepad(
+    const LpWorldInputConfig* config, int32_t button_code,
+    int32_t* out) {
+    if (config == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *out = -1;
+    if (button_code == 0) return LP_OK;
+    for (int32_t a = 0; a < LP_WORLD_ACTION_COUNT; ++a) {
+        if (config->gamepad[a] == button_code) {
+            *out = a;
+            return LP_OK;
+        }
+    }
+    return LP_OK;
+}
+
+float lp_world_input_shape_axis(float raw, float deadzone) {
+    float a = std::fabs(raw);
+    if (a <= deadzone) return 0.0f;
+    float denom = 1.0f - deadzone;
+    if (denom < 0.01f) denom = 0.01f;
+    float norm = (a - deadzone) / denom;
+    if (norm < 0.0f) norm = 0.0f;
+    if (norm > 1.0f) norm = 1.0f;
+    return (raw < 0.0f ? -1.0f : 1.0f) * norm * norm;
+}
+
+int32_t lp_world_axes_has_motion(const LpWorldAxesState* axes) {
+    if (axes == nullptr) return 0;
+    return std::fabs(axes->move_forward) > LP_WORLD_AXES_EPSILON ||
+           std::fabs(axes->move_strafe) > LP_WORLD_AXES_EPSILON ||
+           std::fabs(axes->move_up) > LP_WORLD_AXES_EPSILON ||
+           std::fabs(axes->turn_yaw) > LP_WORLD_AXES_EPSILON ||
+           std::fabs(axes->look_yaw) > LP_WORLD_AXES_EPSILON ||
+           std::fabs(axes->look_pitch) > LP_WORLD_AXES_EPSILON ||
+           std::fabs(axes->zoom_delta) > LP_WORLD_AXES_EPSILON;
+}
+
+LpStatus lp_world_input_get_gates(LpWorldInputGates* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_input_set_world_active(int32_t active) {
+    (void)active;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_input_set_text_input_focused(int32_t focused) {
+    (void)focused;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_input_set_viewport_focused(int32_t focused) {
+    (void)focused;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_input_set_overlay_open(int32_t open) {
+    (void)open;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_input_clear_held(void) {
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_input_get_axes(LpWorldAxesState* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_input_dispatch_key(int32_t key_code,
+                                     int32_t down, int32_t shift,
+                                     int32_t ctrl, int32_t alt,
+                                     int32_t is_gamepad,
+                                     int32_t* consumed) {
+    (void)key_code;
+    (void)down;
+    (void)shift;
+    (void)ctrl;
+    (void)alt;
+    (void)is_gamepad;
+    (void)consumed;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_input_get_config(LpWorldInputConfig* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_input_set_config(const LpWorldInputConfig* config) {
+    (void)config;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_input_capture_start(void) {
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_input_capture_take(LpWorldCapturedInput* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_input_capture_cancel(void) {
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_input_capture_set_dialog_button_focused(
+    int32_t focused) {
+    (void)focused;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_hud_virtual_id(int64_t local_id,
+                                 int64_t* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (local_id < 0 || local_id > LP_WORLD_NODE_ID_LOCAL_MASK) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *out = LP_WORLD_HUD_NODE_ID_BASE | local_id;
+    return LP_OK;
+}
+
+LpStatus lp_world_scene_virtual_id(int64_t local_id,
+                                   int64_t* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (local_id < 0 || local_id > LP_WORLD_NODE_ID_LOCAL_MASK) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *out = LP_WORLD_SCENE_NODE_ID_BASE | local_id;
+    return LP_OK;
+}
+
+int32_t lp_world_virtual_id_kind(int64_t virtual_id) {
+    int64_t tag = virtual_id & ~LP_WORLD_NODE_ID_LOCAL_MASK;
+    if (tag == LP_WORLD_HUD_NODE_ID_BASE) return 0;
+    if (tag == LP_WORLD_SCENE_NODE_ID_BASE) return 1;
+    return -1;
+}
+
+int64_t lp_world_virtual_id_local(int64_t virtual_id) {
+    if (lp_world_virtual_id_kind(virtual_id) < 0) return -1;
+    return virtual_id & LP_WORLD_NODE_ID_LOCAL_MASK;
+}
+
+LpStatus lp_world_hud_node_label(const char* known_name,
+                                 const char* hover_text,
+                                 const char* root_label,
+                                 int32_t placement_count,
+                                 int32_t link_number,
+                                 char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    char known[512];
+    char hover[512];
+    char root[256];
+    world_trim_copy(known_name, known, sizeof(known));
+    world_trim_copy(hover_text, hover, sizeof(hover));
+    world_trim_copy(root_label, root, sizeof(root));
+    if (root[0] == '\0') std::snprintf(root, sizeof(root), "HUD");
+    const int32_t has_known = known[0] != '\0';
+    const int32_t has_hover = hover[0] != '\0';
+    std::string label;
+    if (has_known && has_hover && !world_iequals(known, hover)) {
+        label = known;
+        label += ": ";
+        label += hover;
+    } else if (has_hover) {
+        label = hover;
+    } else if (has_known) {
+        label = known;
+    } else {
+        label = root;
+        label += " Button";
+    }
+    char num[32];
+    if (placement_count > 1) {
+        std::snprintf(num, sizeof(num), "%d", static_cast<int>(link_number));
+        label += " (";
+        label += root;
+        label += ", Link ";
+        label += num;
+        label += ")";
+    } else if (!has_known && !has_hover) {
+        label += " (Link 1)";
+    } else {
+        label += " (HUD)";
+    }
+    std::snprintf(out, out_len, "%s", label.c_str());
+    return LP_OK;
+}
+
+LpStatus lp_world_scene_node_label(const char* name,
+                                   const char* hover_text,
+                                   int32_t is_avatar,
+                                   int32_t is_scripted,
+                                   float distance_m,
+                                   int64_t local_id,
+                                   char* out, size_t out_len,
+                                   char* role_out,
+                                   size_t role_out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    if (role_out == nullptr || role_out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    char nm[512];
+    char hover[512];
+    world_trim_copy(name, nm, sizeof(nm));
+    world_trim_copy(hover_text, hover, sizeof(hover));
+    const int32_t has_name = nm[0] != '\0';
+    const int32_t has_hover = hover[0] != '\0';
+    const char* role = "Object";
+    if (is_avatar) {
+        role = "Resident";
+    } else if (has_name || is_scripted || has_hover) {
+        role = "Interactive object";
+    }
+    std::snprintf(role_out, role_out_len, "%s", role);
+    char dist[32];
+    std::snprintf(dist, sizeof(dist), "%.1f meters",
+                  static_cast<double>(distance_m));
+    std::string label;
+    char num[32];
+    std::snprintf(num, sizeof(num), "%lld",
+                  static_cast<long long>(local_id));
+    if (is_avatar) {
+        if (has_name) {
+            label = nm;
+            label += ", Resident, ";
+            label += dist;
+        } else {
+            label = "Resident #";
+            label += num;
+        }
+        std::snprintf(out, out_len, "%s", label.c_str());
+        return LP_OK;
+    }
+    if (has_name) {
+        label = nm;
+        if (has_hover) {
+            label += ": ";
+            label += hover;
+        }
+        label += ", ";
+        label += role;
+        label += ", ";
+        label += dist;
+    } else if (has_hover) {
+        label = hover;
+        label += ", ";
+        label += role;
+        label += ", ";
+        label += dist;
+    } else {
+        label = "Object #";
+        label += num;
+        label += ", Object, ";
+        label += dist;
+    }
+    std::snprintf(out, out_len, "%s", label.c_str());
+    return LP_OK;
+}
+
+LpStatus lp_world_hud_expand_bounds(int32_t left, int32_t top,
+                                    int32_t right, int32_t bottom,
+                                    int32_t min_target_px,
+                                    int32_t view_width,
+                                    int32_t view_height,
+                                    int32_t* out_left,
+                                    int32_t* out_top,
+                                    int32_t* out_right,
+                                    int32_t* out_bottom) {
+    if (out_left == nullptr || out_top == nullptr ||
+        out_right == nullptr || out_bottom == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (view_width <= 0 || view_height <= 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    int32_t min_target = min_target_px;
+    if (min_target > view_width) min_target = view_width;
+    if (min_target > view_height) min_target = view_height;
+    if (min_target < 1) min_target = 1;
+    int32_t l = left, t = top, r = right, b = bottom;
+    if (r - l < min_target) {
+        int32_t half = min_target / 2;
+        float cx = (static_cast<float>(l) + static_cast<float>(r)) * 0.5f;
+        if (cx < 0.0f) cx = 0.0f;
+        if (cx > static_cast<float>(view_width)) cx = static_cast<float>(view_width);
+        int32_t nl = static_cast<int32_t>(std::round(cx)) - half;
+        int32_t max_left = view_width - min_target;
+        if (max_left < 0) max_left = 0;
+        if (nl < 0) nl = 0;
+        if (nl > max_left) nl = max_left;
+        l = nl;
+        r = l + min_target;
+        if (r > view_width) r = view_width;
+    }
+    if (b - t < min_target) {
+        int32_t half = min_target / 2;
+        float cy = (static_cast<float>(t) + static_cast<float>(b)) * 0.5f;
+        if (cy < 0.0f) cy = 0.0f;
+        if (cy > static_cast<float>(view_height)) cy = static_cast<float>(view_height);
+        int32_t nt = static_cast<int32_t>(std::round(cy)) - half;
+        int32_t max_top = view_height - min_target;
+        if (max_top < 0) max_top = 0;
+        if (nt < 0) nt = 0;
+        if (nt > max_top) nt = max_top;
+        t = nt;
+        b = t + min_target;
+        if (b > view_height) b = view_height;
+    }
+    *out_left = l;
+    *out_top = t;
+    *out_right = r;
+    *out_bottom = b;
+    return LP_OK;
+}
+
+int32_t lp_world_touch_is_tap(int32_t travel_px,
+                              int32_t duration_ms,
+                              int32_t exploration_active) {
+    if (travel_px > LP_WORLD_TAP_SLOP_PX) return 0;
+    if (exploration_active) return 1;
+    return duration_ms < LP_WORLD_TAP_MAX_MS ? 1 : 0;
+}
+
+float lp_world_hud_clamp_scale(float scale) {
+    if (scale < LP_WORLD_HUD_SCALE_MIN) return LP_WORLD_HUD_SCALE_MIN;
+    if (scale > LP_WORLD_HUD_SCALE_MAX) return LP_WORLD_HUD_SCALE_MAX;
+    return scale;
+}
+
+float lp_world_hud_clamp_offset(float offset) {
+    if (offset < -LP_WORLD_HUD_OFFSET_MAX) return -LP_WORLD_HUD_OFFSET_MAX;
+    if (offset > LP_WORLD_HUD_OFFSET_MAX) return LP_WORLD_HUD_OFFSET_MAX;
+    return offset;
+}
+
+namespace {
+int world_hud_node_cmp(const void* pa, const void* pb) {
+    const LpWorldHudNode* a = static_cast<const LpWorldHudNode*>(pa);
+    const LpWorldHudNode* b = static_cast<const LpWorldHudNode*>(pb);
+    int32_t ra = a->top / 24;
+    int32_t rb = b->top / 24;
+    if (ra != rb) return ra < rb ? -1 : 1;
+    if (a->left != b->left) return a->left < b->left ? -1 : 1;
+    if (a->hit_priority != b->hit_priority) {
+        return a->hit_priority > b->hit_priority ? -1 : 1;
+    }
+    return 0;
+}
+} // namespace
+
+LpStatus lp_world_hud_nodes_sort(LpWorldHudNode* nodes,
+                                 int32_t count) {
+    if (count < 0) return LP_INVALID_ARGUMENT;
+    if (count > 0 && nodes == nullptr) return LP_INVALID_ARGUMENT;
+    if (count > 1) {
+        std::qsort(nodes, static_cast<size_t>(count),
+                   sizeof(LpWorldHudNode), world_hud_node_cmp);
+    }
+    return LP_OK;
+}
+
+LpStatus lp_world_hud_set_viewport(int32_t width,
+                                   int32_t height) {
+    (void)width;
+    (void)height;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_hud_virtual_nodes_count(int32_t* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_hud_virtual_node_at(int32_t index,
+                                      LpWorldHudNode* out) {
+    (void)index;
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_hud_activate_virtual_prim(
+    int64_t local_id, float center_x, float center_y,
+    int32_t view_width, int32_t view_height,
+    int32_t* activated) {
+    (void)local_id;
+    (void)center_x;
+    (void)center_y;
+    (void)view_width;
+    (void)view_height;
+    (void)activated;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_hud_on_tap(float x, float y,
+                             int32_t view_width,
+                             int32_t view_height,
+                             int32_t* handled) {
+    (void)x;
+    (void)y;
+    (void)view_width;
+    (void)view_height;
+    (void)handled;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_hud_invalidate_nodes(void) {
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_scene_nodes_count(int32_t* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_scene_node_at(int32_t index,
+                                LpWorldSceneNode* out) {
+    (void)index;
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_world_scene_activate_virtual_prim(
+    int64_t local_id, float center_x, float center_y,
+    int32_t view_width, int32_t view_height,
+    int32_t* activated) {
+    (void)local_id;
+    (void)center_x;
+    (void)center_y;
+    (void)view_width;
+    (void)view_height;
+    (void)activated;
+    return LP_NOT_LINKED;
+}
+
 } // extern "C"

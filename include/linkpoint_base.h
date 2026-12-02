@@ -23488,6 +23488,960 @@ LpStatus lp_payment_notice_open(void);
  * no per-install device-id symbol (the shell owns its
  * device id, see the parameters doc §2). */
 
+/* ---- World HUD accessibility + input focus (mirror cycle 78) ---- */
+/* Source: Linkpoint-Android remote main, Merge PR #17
+ * 8c719052f149677711630e220100df564eb7bd59 (2026-12-02T22:05:34Z),
+ * branch commit 06b3d3e9032bb99af829a000a48a6d91159e1581
+ * "fix(a11y,input): add accessible WorldSurfaceView,
+ * single-pointer HUD/world controls, and viewport-scoped key
+ * handling". Read at that merge ONLY. WARNING: remote Android
+ * head 2a87598e contains PR #10's merge, which left DUPLICATE
+ * names/requestedNames declarations in ViewerSession.kt:596-599
+ * — the trunk core does NOT compile at head. Never read the
+ * PR #17 files at remote head; the merge sha above is the
+ * pinned source. Files (all modified by the PR):
+ *   input/WorldInput.kt (WorldInputController, InputConfig,
+ *     KeyChord, WorldAction, InputAxesState, CapturedInput)
+ *   ui/ControlsSettingsScreen.kt (rebind capture dialog)
+ *   ui/WorldScreen.kt (focus wiring, single-pointer D-pad,
+ *     zoom/HUD-scale/fly controls, live-region status)
+ *   world/HudRenderer.kt (virtualNodes, activateVirtualPrim,
+ *     onTap; the HUD ortho camera + translucent pass)
+ *   world/WorldRenderer.kt (Touch routing, scene-node
+ *     projection, buildVirtualAccessibilityNodes,
+ *     handleVirtualNodeClick)
+ *   world/WorldSurfaceView.kt (NEW: the accessible view
+ *     itself — ExploreByTouchHelper-equivalent delegate,
+ *     virtual node IDs, hover/touch exploration)
+ *   input/WorldInputTest.kt (pins the key-scope contract)
+ * Merge-blob SHAs: WorldInput 1d19549a,
+ * ControlsSettingsScreen 94ebc2f4, WorldScreen e1eb176c,
+ * HudRenderer 447d8905, WorldRenderer a1ccf7cd,
+ * WorldSurfaceView b5bdfc4d, WorldInputTest 60db5de9.
+ * Full parity spec + vectors + traps:
+ * ~/workspace/goals/linkpoint-viewer-new-version-continual-development/hidden_files/mirror78-android-spec.md
+ * (spec S1–S18, vectors V1–V18, traps T1–T13) — this
+ * contract is the Linux translation of that spec, not of
+ * the 4-file subset in the original brief.
+ * The base has no C ABI export yet (standing blocker), so
+ * this section is a TARGET CONTRACT like the rest of the
+ * header; the stub computes the pure helpers for real and
+ * fails the session verbs honestly as LP_NOT_LINKED.
+ * See docs/WORLD-HUD-A11Y-PARAMETERS.md for the Linux
+ * parameters (Qt 6 consumption, XDG config, AT-SPI notes)
+ * and the vectors this contract pins. */
+
+/* World actions: every bindable 3D world action in Linkpoint
+ * (WorldInput.kt WorldAction, declaration order preserved —
+ * the resolve rule iterates in this order, so the order is
+ * part of the contract). */
+typedef enum LpWorldAction {
+    LP_WORLD_MOVE_FORWARD = 0,
+    LP_WORLD_MOVE_BACKWARD,
+    LP_WORLD_TURN_LEFT,
+    LP_WORLD_TURN_RIGHT,
+    LP_WORLD_STRAFE_LEFT,
+    LP_WORLD_STRAFE_RIGHT,
+    LP_WORLD_JUMP_FLY_UP,
+    LP_WORLD_CROUCH_FLY_DOWN,
+    LP_WORLD_TOGGLE_FLY,
+    LP_WORLD_TOGGLE_RUN,
+    LP_WORLD_TOGGLE_MOUSELOOK,
+    LP_WORLD_RESET_CAMERA,
+    LP_WORLD_ZOOM_IN,
+    LP_WORLD_ZOOM_OUT,
+    LP_WORLD_ORBIT_UP,
+    LP_WORLD_ORBIT_DOWN,
+    LP_WORLD_ORBIT_LEFT,
+    LP_WORLD_ORBIT_RIGHT,
+    LP_WORLD_INTERACT_RETICLE,
+    LP_WORLD_SIT_OR_STAND,
+    LP_WORLD_TOGGLE_VOICE_MUTE,
+    LP_WORLD_FOCUS_CHAT,
+    LP_WORLD_TOGGLE_ZEN_HUD,
+    LP_WORLD_OPEN_QUICK_MENU,
+    LP_WORLD_ACTION_COUNT
+} LpWorldAction;
+
+typedef enum LpWorldActionCategory {
+    LP_WORLD_CAT_MOVEMENT = 0,
+    LP_WORLD_CAT_CAMERA,
+    LP_WORLD_CAT_INTERACTION,
+    LP_WORLD_CAT_INTERFACE
+} LpWorldActionCategory;
+
+/* Keyboard key codes. These are Qt::Key values (Qt namespace):
+ * Latin letters are their ASCII codes, Space/Equal/Minus
+ * likewise; the navigation keys are the Qt 0x010000xx
+ * range (Escape 0x01000000, Tab 0x01000001, Return
+ * 0x01000004, Home 0x01000010, Left 0x01000012, Up
+ * 0x01000013, Right 0x01000014, Down 0x01000015, PageUp
+ * 0x01000016, PageDown 0x01000017). The trunk's Android
+ * KeyEvent codes are NOT reused here — the Linux shell
+ * reads Qt key events, so the contract speaks Qt. */
+#define LP_WORLD_KEY_ESCAPE   0x01000000
+#define LP_WORLD_KEY_TAB      0x01000001
+#define LP_WORLD_KEY_RETURN   0x01000004
+#define LP_WORLD_KEY_HOME     0x01000010
+#define LP_WORLD_KEY_LEFT     0x01000012
+#define LP_WORLD_KEY_UP       0x01000013
+#define LP_WORLD_KEY_RIGHT    0x01000014
+#define LP_WORLD_KEY_DOWN     0x01000015
+#define LP_WORLD_KEY_PAGEUP   0x01000016
+#define LP_WORLD_KEY_PAGEDOWN 0x01000017
+#define LP_WORLD_KEY_SPACE    0x20
+#define LP_WORLD_KEY_EQUAL    0x3d
+#define LP_WORLD_KEY_MINUS    0x2d
+#define LP_WORLD_KEY_A        0x41
+#define LP_WORLD_KEY_C        0x43
+#define LP_WORLD_KEY_D        0x44
+#define LP_WORLD_KEY_E        0x45
+#define LP_WORLD_KEY_F        0x46
+#define LP_WORLD_KEY_H        0x48
+#define LP_WORLD_KEY_M        0x4d
+#define LP_WORLD_KEY_R        0x52
+#define LP_WORLD_KEY_S        0x53
+#define LP_WORLD_KEY_V        0x56
+#define LP_WORLD_KEY_W        0x57
+
+/* Gamepad button codes. These are the trunk's Android
+ * KeyEvent KEYCODE_BUTTON_* values, reused VERBATIM as the
+ * C ABI's gamepad button-code numbering so the default
+ * table transcribes exactly (WorldInput.kt
+ * DEFAULT_GAMEPAD_BUTTONS). The Linux shell's evdev/SDL
+ * input layer (U-55 owns that mapping) maps physical
+ * buttons onto these codes before the config is applied;
+ * 0 always means unbound. There is no QGamepad in Qt 6. */
+#define LP_WORLD_PAD_NONE     0
+#define LP_WORLD_PAD_DPAD_DOWN 20
+#define LP_WORLD_PAD_A        96
+#define LP_WORLD_PAD_B        97
+#define LP_WORLD_PAD_X        99
+#define LP_WORLD_PAD_Y        100
+#define LP_WORLD_PAD_L1       102
+#define LP_WORLD_PAD_R1       103
+#define LP_WORLD_PAD_L2       104
+#define LP_WORLD_PAD_R2       105
+#define LP_WORLD_PAD_THUMBL   106
+#define LP_WORLD_PAD_THUMBR   107
+#define LP_WORLD_PAD_START    108
+#define LP_WORLD_PAD_SELECT   109
+
+/* Step / timing constants pinned by WorldScreen.kt and
+ * WorldRenderer.kt. The 500 ms / 24 px tap constants,
+ * 350 ms nudge, 0.28 rad turn step, 1.4 m zoom step, and
+ * [0.4, 1.9] HUD scale range are the PORTABLE numbers
+ * (spec §4 / trap T12); the 36 px HUD-node minimum is
+ * NOT copied — see LP_WORLD_MIN_TARGET_DP (trap T1). */
+#define LP_WORLD_HUD_STEP_NUDGE_MS    350   /* tap = one 350 ms step pulse */
+#define LP_WORLD_HUD_STEP_TURN_RAD    0.28f /* one tap turns 0.28 rad */
+#define LP_WORLD_HUD_ZOOM_STEP_METERS 1.4f  /* one zoom tap moves 1.4 m */
+#define LP_WORLD_TAP_MAX_MS           500   /* tap: pointer-up < 500 ms */
+#define LP_WORLD_TAP_SLOP_PX          24    /* tap: Manhattan travel <= 24 px */
+#define LP_WORLD_HUD_SCALE_MIN        0.4f  /* HUD scale clamp (S18) */
+#define LP_WORLD_HUD_SCALE_MAX        1.9f
+#define LP_WORLD_HUD_SCALE_STEP       0.15f /* one scale-button tap */
+#define LP_WORLD_HUD_OFFSET_MAX       1.5f  /* HUD pan clamp, view units */
+#define LP_WORLD_CAMERA_DIST_MIN_M    1.5f  /* pinch zoom clamp, metres */
+#define LP_WORLD_CAMERA_DIST_MAX_M    80.0f
+#define LP_WORLD_ORBIT_YAW_PER_PX     0.006f /* drag-orbit yaw, rad/px */
+#define LP_WORLD_ORBIT_PITCH_PER_PX   0.004f /* drag-orbit pitch, rad/px */
+#define LP_WORLD_ORBIT_PITCH_MIN      -0.2f /* drag-orbit pitch clamp */
+#define LP_WORLD_ORBIT_PITCH_MAX      1.45f
+#define LP_WORLD_HUD_MAX_HOVER_CHARS  64    /* hover-text label truncation */
+#define LP_WORLD_SCENE_MAX_HOVER_CHARS 48   /* scene-node hover truncation */
+#define LP_WORLD_HUD_ORTHO_NEAR       0.1f  /* HUD ortho camera near */
+#define LP_WORLD_HUD_ORTHO_FAR        10.0f /* HUD ortho camera far */
+
+/* Accessibility node budgets (spec S4/S5/S7):
+ * at most 20 scene nodes, within 64 m, re-selected at
+ * most every 1000 ms; node bounds cached at most 750 ms.
+ * Stale bounds older than the cache window are a defect. */
+#define LP_WORLD_MAX_SCENE_NODES      20
+#define LP_WORLD_MAX_SCENE_DISTANCE_M 64.0f
+#define LP_WORLD_SCENE_RESELECT_MS    1000
+#define LP_WORLD_NODE_CACHE_TTL_MS    750
+
+/* ONE minimum target, in dp, for HUD and world nodes
+ * alike (trap T1): the trunk uses 36 raw px for HUD
+ * nodes, 48 raw px for scene nodes, and 48 dp for
+ * Compose controls — on a 3x-density screen 36 px is
+ * ~12 dp, far below any accessibility floor. The Linux
+ * contract does NOT copy the inconsistency: every
+ * virtual node is enlarged to at least 48 dp (the shell
+ * converts dp to px at its device pixel ratio and passes
+ * the px value to lp_world_hud_expand_bounds).
+ * All on-screen controls are likewise >= 48 dp (S16). */
+#define LP_WORLD_MIN_TARGET_DP        48
+
+/* The viewport's spoken name (spec S1 / V1): the 3D view
+ * is a focusable accessibility container named
+ * "3D World Viewport", never hidden from assistive tech
+ * while interactive. */
+#define LP_WORLD_VIEWPORT_NAME "3D World Viewport"
+
+/* Config clamps from InputConfig.parse (coerceIn). */
+#define LP_WORLD_DEADZONE_MIN   0.02f
+#define LP_WORLD_DEADZONE_MAX   0.5f
+#define LP_WORLD_SENS_MIN       0.2f
+#define LP_WORLD_SENS_MAX       3.0f
+#define LP_WORLD_TURNSPEED_MIN  0.5f
+#define LP_WORLD_TURNSPEED_MAX  5.0f
+#define LP_WORLD_HARDWARE_MS    10000  /* axes.hardwareActive recency window */
+#define LP_WORLD_AXES_EPSILON   0.01f  /* InputAxesState.hasMotion threshold */
+
+/* A keyboard chord: key code + modifier flags
+ * (WorldInput.kt KeyChord). Serialized form is
+ * "code:shift:ctrl:alt" (1/0 flags); display form is
+ * "Ctrl+Alt+Shift+<label>" in that modifier order. */
+typedef struct LpWorldKeyChord {
+    int32_t key_code;   /* one of LP_WORLD_KEY_* (0 = empty slot) */
+    int32_t shift;
+    int32_t ctrl;
+    int32_t alt;
+} LpWorldKeyChord;
+
+/* Full editable keyboard & controller configuration
+ * (WorldInput.kt InputConfig). key_chords[action][slot]
+ * holds primary (slot 0) + optional secondary (slot 1);
+ * key_counts[action] is 0..2. gamepad[action] is a
+ * LP_WORLD_PAD_* code, 0 = unbound. Defaults match the
+ * Standard Second Life desktop viewer keyboard controls
+ * and the standard twin-stick gamepad layout. */
+typedef struct LpWorldInputConfig {
+    LpWorldKeyChord key_chords[LP_WORLD_ACTION_COUNT][2];
+    int32_t key_counts[LP_WORLD_ACTION_COUNT];
+    int32_t gamepad[LP_WORLD_ACTION_COUNT];
+    float stick_deadzone;           /* default 0.15 */
+    float look_sensitivity;         /* default 1.0 */
+    float turn_speed_rad_per_sec;   /* default 2.1 */
+    int32_t invert_look_y;
+    int32_t invert_look_x;
+    int32_t keyboard_enabled;
+    int32_t gamepad_enabled;
+} LpWorldInputConfig;
+
+/* Per-frame continuous input axes sampled by the 3D world
+ * loop (WorldInput.kt InputAxesState). */
+typedef struct LpWorldAxesState {
+    float move_forward;
+    float move_strafe;
+    float move_up;
+    float turn_yaw;
+    float look_yaw;
+    float look_pitch;
+    float zoom_delta;
+    int32_t hardware_active;
+} LpWorldAxesState;
+
+/* The four focus gates (WorldInputController). Each losing
+ * edge CLEARS the held axes — that clear is part of the
+ * contract, not an implementation detail:
+ *   world_active false (pause / dispose / leave world),
+ *   text_input_focused true (a text field took focus),
+ *   viewport_focused false (focus left the 3D viewport
+ *     for a HUD chip, drawer, or app navigation control),
+ *   overlay_open true (pick sheet, tool drawer, HUD menu,
+ *     dialog, or capture in progress).
+ * Viewport focus itself is viewportHoldsFocus =
+ * !composeHudFocused && surfaceHasViewFocus (WorldScreen.kt):
+ * a tap on the viewport clears HUD focus and re-asserts it.
+ * Keyboard bindings are suppressed unless world_active &&
+ * viewport_focused && !text_input_focused && !overlay_open;
+ * gamepad bindings skip the viewport_focused gate (the
+ * trunk checks it only for keyboard). Shift+Tab is ALWAYS
+ * allowed to leave the viewport, even if bare Tab is bound. */
+typedef struct LpWorldInputGates {
+    int32_t world_active;
+    int32_t text_input_focused;
+    int32_t viewport_focused;
+    int32_t overlay_open;
+} LpWorldInputGates;
+
+/* Captured input while rebinding in Settings
+ * (WorldInput.kt CapturedInput). kind 0 = keyboard chord,
+ * 1 = gamepad button code. */
+typedef struct LpWorldCapturedInput {
+    int32_t kind;              /* 0 keyboard, 1 gamepad */
+    LpWorldKeyChord chord;     /* valid when kind == 0 */
+    int32_t button_code;       /* valid when kind == 1 */
+} LpWorldCapturedInput;
+
+/* Virtual node IDs (spec S2 / trap T2). The trunk maps
+ * hudVirtualId(localId) = 0x1000_0000 | (localId &
+ * 0x0FFF_FFFF) and sceneVirtualId(localId) =
+ * 0x2000_0000 | (localId & 0x0FFF_FFFF) — a 28-bit mask
+ * under which two objects sharing low 28 bits collide.
+ * This contract uses a COLLISION-FREE mapping instead:
+ * the virtual id is a 64-bit value, the tag ABOVE bit 32
+ * (HUD 0x1_0000_0000, scene 0x2_0000_0000) plus the FULL
+ * 32-bit local id, so a HUD node and a world node for the
+ * same object can never collide and no two distinct local
+ * ids ever collide within one namespace. The shell must
+ * use lp_world_hud_virtual_id / lp_world_scene_virtual_id
+ * and never compute ids itself. */
+#define LP_WORLD_HUD_NODE_ID_BASE   0x100000000LL
+#define LP_WORLD_SCENE_NODE_ID_BASE 0x200000000LL
+#define LP_WORLD_NODE_ID_LOCAL_MASK 0xFFFFFFFFLL
+
+/* One projected worn-HUD prim for TalkBack / Switch Access
+ * exploration (HudRenderer.kt virtualNodes -> VirtualWorldNode).
+ * virtual_id is assigned by lp_world_hud_virtual_id;
+ * label is built by lp_world_hud_node_label; rect is in
+ * screen pixels, already expanded to the 48 dp minimum
+ * target around its centre and clamped to the view.
+ * hit_priority orders overlapping nodes (link 1 first,
+ * then front-most). */
+typedef struct LpWorldHudNode {
+    int64_t virtual_id;
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+    char label[512];
+    int32_t is_hud_prim;       /* always 1 for these nodes */
+    int64_t local_id;
+    float center_x_px;
+    float center_y_px;
+    float hit_priority;
+} LpWorldHudNode;
+
+/* One projected world object / avatar for assistive
+ * exploration (WorldRenderer.kt
+ * buildVirtualAccessibilityNodes). At most
+ * LP_WORLD_MAX_SCENE_NODES, within
+ * LP_WORLD_MAX_SCENE_DISTANCE_M, root objects and
+ * avatars only (never self, never attachments);
+ * scripted, named, or hover-texted targets first,
+ * unnamed unscripted prims only as fallback fill.
+ * distance_m is the camera distance in metres, one
+ * decimal in the label. role is "Resident" (avatar),
+ * "Interactive object" (named/scripted/hover-texted),
+ * or "Object" (fallback fill). */
+typedef struct LpWorldSceneNode {
+    int64_t virtual_id;
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+    char label[512];
+    char role[32];
+    int32_t is_avatar;
+    int64_t local_id;
+    float center_x_px;
+    float center_y_px;
+    float distance_m;
+} LpWorldSceneNode;
+
+/* ---- World action table (pure) ---- */
+
+/*
+ * lp_world_action_label — the action's display label
+ * ("Move Forward", "Toggle Fly", ...). Never NULL out.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_action_label(LpWorldAction action,
+                               char* out, size_t out_len);
+
+/*
+ * lp_world_action_category — Movement / Camera /
+ * Interaction / Interface for the action.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_action_category(LpWorldAction action,
+                                  LpWorldActionCategory* out);
+
+/*
+ * lp_world_action_is_hold — 1 when the action is held
+ * (continuous axes while the key/button is down), 0 when
+ * it is a one-shot discrete action emitted once on
+ * key-down (repeat 0). 14 hold, 10 one-shot.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_action_is_hold(LpWorldAction action,
+                                 int32_t* out);
+
+/* ---- Key chords (pure) ---- */
+
+/*
+ * lp_world_key_label — the display label for one key code:
+ * "Up"/"Down"/"Left"/"Right", "PgUp"/"PgDn", "Home",
+ * "Esc", "Space", "Enter", "Tab", "=", "-"; gamepad codes
+ * "Pad A"/"Pad B"/"Pad X"/"Pad Y", "L1 / LB", "R1 / RB",
+ * "L2 / LT", "R2 / RT", "L3", "R3", "Start", "Select";
+ * otherwise the single ASCII character for a Latin-letter
+ * code, else "KEY_<code>". This is the Linux translation
+ * of KeyChord.keyCodeLabel: the named table is transcribed
+ * verbatim, the Android KeyEvent.keyCodeToString fallback
+ * becomes the ASCII / KEY_<code> fallback (Qt has no
+ * equivalent stringifier in the ABI).
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_key_label(int32_t key_code,
+                            char* out, size_t out_len);
+
+/*
+ * lp_world_chord_label — "Ctrl+Alt+Shift+<key label>",
+ * modifiers in that fixed order, omitted when clear.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_chord_label(const LpWorldKeyChord* chord,
+                              char* out, size_t out_len);
+
+/*
+ * lp_world_chord_serialize — "code:shift:ctrl:alt".
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_chord_serialize(const LpWorldKeyChord* chord,
+                                  char* out, size_t out_len);
+
+/*
+ * lp_world_chord_parse — parse "code:shift:ctrl:alt";
+ * LP_INVALID_ARGUMENT unless exactly 4 colon-separated
+ * fields with a numeric code and 0/1 flags.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_chord_parse(const char* raw,
+                              LpWorldKeyChord* out);
+
+/*
+ * lp_world_chord_matches — exact chord equality
+ * (code + all three modifiers). The resolve rule tries
+ * exact matches first, so Shift+A resolves to STRAFE_LEFT
+ * before bare A resolves to TURN_LEFT.
+ * Pure: computed for real by the stub.
+ */
+int32_t lp_world_chord_matches(const LpWorldKeyChord* chord,
+                               int32_t key_code, int32_t shift,
+                               int32_t ctrl, int32_t alt);
+
+/* ---- Input config (pure) ---- */
+
+/*
+ * lp_world_input_config_defaults — the Standard SL desktop
+ * viewer keyboard defaults + twin-stick gamepad defaults
+ * (InputConfig.DEFAULT_SL_KEYS / DEFAULT_GAMEPAD_BUTTONS,
+ * transcribed field-for-field; see the parameters doc §3
+ * for the full table). Pure: computed for real by the stub.
+ */
+LpStatus lp_world_input_config_defaults(LpWorldInputConfig* out);
+
+/*
+ * lp_world_input_config_serialize — the "v=1" text form:
+ *   v=1
+ *   deadzone=<f> / sensitivity=<f> / turnSpeed=<f>
+ *   invertY=<bool> / invertX=<bool> / kb=<bool> / pad=<bool>
+ *   k.<ACTION>=<chord>,<chord> / g.<ACTION>=<code>
+ * one k./g. pair per action, in LpWorldAction order.
+ * Callers must allow at least 2048 bytes for the output:
+ * the defaults serialize to 1248 bytes, and the worst
+ * case (two max-length chords per action) is under 2048.
+ * A smaller buffer returns LP_INVALID_ARGUMENT and
+ * writes nothing — a 1024-byte buffer is NOT enough
+ * (caught by the cycle-78 harness, which first used
+ * 1024 and failed its W7 serialize checks).
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_input_config_serialize(
+    const LpWorldInputConfig* config,
+    char* out, size_t out_len);
+
+/*
+ * lp_world_input_config_parse — parse the "v=1" form.
+ * Blank/NULL input returns the defaults; unknown action
+ * names are skipped; unparseable scalar lines keep the
+ * current value; deadzone clamps to 0.02..0.5,
+ * sensitivity to 0.2..3.0, turnSpeed to 0.5..5.0.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_input_config_parse(const char* raw,
+                                     LpWorldInputConfig* out);
+
+/*
+ * lp_world_input_find_key_conflict — any OTHER action
+ * already bound to the chord; returns LP_OK and writes
+ * the action, or LP_OK with *out = -1 when there is no
+ * conflict. (Pure helpers use LP_OK/-1 here, not
+ * LP_NOT_LINKED, which is reserved for the missing .so
+ * link.)
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_input_find_key_conflict(
+    const LpWorldInputConfig* config, LpWorldAction action,
+    const LpWorldKeyChord* chord, int32_t* out);
+
+/*
+ * lp_world_input_find_gamepad_conflict — same for a
+ * gamepad button code (0 never conflicts).
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_input_find_gamepad_conflict(
+    const LpWorldInputConfig* config, LpWorldAction action,
+    int32_t button_code, int32_t* out);
+
+/*
+ * lp_world_input_with_key_binding — the config with
+ * [action] bound to [chord] at [slot] (0 primary,
+ * 1 secondary); NULL chord removes the slot. With
+ * replace_conflict, the chord is first removed from
+ * every other action; duplicates within the action are
+ * removed, order preserved. Out-of-range slot or action
+ * is LP_INVALID_ARGUMENT.
+ * TRAVERSAL REFUSAL (trap T13, deliberate divergence
+ * from the trunk's Bind-Tab button): a plain Tab chord
+ * (key Tab, no Ctrl, no Alt — with or without Shift)
+ * is the platform's focus-traversal key and can NEVER
+ * be bound to a world action; binding it returns
+ * LP_ILLEGAL_STATE and the config is unchanged.
+ * Shift+Tab is the guaranteed focus exit (S13) and
+ * always passes through, even if bare Tab were bound.
+ * Ctrl+Tab / Alt+Tab may be bound (they are not
+ * traversal). Pure: computed for real by the stub.
+ */
+LpStatus lp_world_input_with_key_binding(
+    const LpWorldInputConfig* config, LpWorldAction action,
+    const LpWorldKeyChord* chord, int32_t slot,
+    int32_t replace_conflict, LpWorldInputConfig* out);
+
+/*
+ * lp_world_input_with_gamepad_binding — the config with
+ * [action] bound to [button_code]; with replace_conflict
+ * the code is first cleared (to 0) on every other action.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_input_with_gamepad_binding(
+    const LpWorldInputConfig* config, LpWorldAction action,
+    int32_t button_code, int32_t replace_conflict,
+    LpWorldInputConfig* out);
+
+/*
+ * lp_world_input_resolve_keyboard — the action whose
+ * binding exactly matches (code + modifiers), iterating
+ * actions in LpWorldAction order; -1 when nothing
+ * matches. Pure: computed for real by the stub.
+ */
+LpStatus lp_world_input_resolve_keyboard(
+    const LpWorldInputConfig* config, int32_t key_code,
+    int32_t shift, int32_t ctrl, int32_t alt,
+    int32_t* out);
+
+/*
+ * lp_world_input_resolve_gamepad — the action bound to
+ * the gamepad button code; -1 when unbound.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_input_resolve_gamepad(
+    const LpWorldInputConfig* config, int32_t button_code,
+    int32_t* out);
+
+/*
+ * lp_world_input_shape_axis — radial deadzone + quadratic
+ * smoothing on a raw [-1, 1] analog stick axis
+ * (InputConfig.shapeAxis, transcribed verbatim):
+ * |raw| <= deadzone -> 0; else sign * norm^2 where
+ * norm = (|raw| - deadzone) / (1 - deadzone), clamped
+ * to [0, 1] (denominator floored at 0.01).
+ * Pure: computed for real by the stub.
+ */
+float lp_world_input_shape_axis(float raw, float deadzone);
+
+/*
+ * lp_world_axes_has_motion — 1 when any axis magnitude
+ * exceeds 0.01 (InputAxesState.hasMotion).
+ * Pure: computed for real by the stub.
+ */
+int32_t lp_world_axes_has_motion(const LpWorldAxesState* axes);
+
+/* ---- Input focus gates + dispatch (session verbs) ---- */
+
+/*
+ * lp_world_input_get_gates — read back the four focus
+ * gates. Session verb: LP_NOT_LINKED until the base
+ * exports the ABI.
+ */
+LpStatus lp_world_input_get_gates(LpWorldInputGates* out);
+
+/*
+ * lp_world_input_set_world_active — the 3D World screen
+ * is active and eligible for hardware input (set on
+ * compose / resume, cleared on pause / dispose; clearing
+ * also clears held axes and stops movement).
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_input_set_world_active(int32_t active);
+
+/*
+ * lp_world_input_set_text_input_focused — a text field /
+ * IME editor holds focus; while set, WASD must not move
+ * the avatar (setting it clears held axes).
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_input_set_text_input_focused(int32_t focused);
+
+/*
+ * lp_world_input_set_viewport_focused — the 3D viewport
+ * holds keyboard focus rather than HUD chips, drawers,
+ * or app navigation controls (clearing it clears held
+ * axes). Keyboard bindings are gated on this; gamepad
+ * bindings are not.
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_input_set_viewport_focused(int32_t focused);
+
+/*
+ * lp_world_input_set_overlay_open — an overlay, drawer,
+ * dropdown, or modal dialog is open on the World screen
+ * (opening it clears held axes and suppresses bindings).
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_input_set_overlay_open(int32_t open);
+
+/*
+ * lp_world_input_clear_held — release every held action
+ * and zero the stick/trigger state (the recomputeAxes
+ * reset). Session verb: LP_NOT_LINKED until the base
+ * exports the ABI.
+ */
+LpStatus lp_world_input_clear_held(void);
+
+/*
+ * lp_world_input_get_axes — the current per-frame axes.
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_input_get_axes(LpWorldAxesState* out);
+
+/*
+ * lp_world_input_dispatch_key — the pure-Kotlin
+ * dispatchKeyDirect path, shared exactly with onKeyEvent:
+ * key-down adds a hold action / emits a one-shot action
+ * (repeat 0 only); key-up releases it. Returns LP_OK and
+ * writes 1 to *consumed when the key matched a binding
+ * and the gates allowed it, 0 when it fell through
+ * (gates closed, disabled device class, no binding, or
+ * Shift+Tab leaving the viewport). Session verb:
+ * LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_input_dispatch_key(int32_t key_code,
+                                     int32_t down, int32_t shift,
+                                     int32_t ctrl, int32_t alt,
+                                     int32_t is_gamepad,
+                                     int32_t* consumed);
+
+/*
+ * lp_world_input_get_config / set_config — the live
+ * editable config (updateConfig clears held axes and
+ * recomputes). Session verbs: LP_NOT_LINKED until the
+ * base exports the ABI.
+ */
+LpStatus lp_world_input_get_config(LpWorldInputConfig* out);
+LpStatus lp_world_input_set_config(const LpWorldInputConfig* config);
+
+/* ---- Rebind capture (session verbs) ---- */
+
+/*
+ * lp_world_input_capture_start — enter live rebind
+ * capture (the C translation of setting
+ * WorldInputController.captureListener): the next
+ * non-modifier key/button press is captured instead of
+ * dispatched. Esc/Back cancels without overwriting
+ * (see capture_cancel); Tab is left alone so focus can
+ * move between the dialog's buttons; Enter/Space while
+ * a dialog button holds focus activates that button
+ * instead of capturing. Session verb: LP_NOT_LINKED
+ * until the base exports the ABI.
+ */
+LpStatus lp_world_input_capture_start(void);
+
+/*
+ * lp_world_input_capture_take — take the captured input
+ * once capture completes: LP_OK + filled when a key or
+ * button was captured, LP_ILLEGAL_STATE when no capture
+ * is in progress or none has completed yet.
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_input_capture_take(LpWorldCapturedInput* out);
+
+/*
+ * lp_world_input_capture_cancel — cancel capture without
+ * overwriting bindings (the Esc/Back path, which clears
+ * the listener and calls captureCancelListener).
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_input_capture_cancel(void);
+
+/*
+ * lp_world_input_capture_set_dialog_button_focused —
+ * keyboard focus sits on a button inside the rebind
+ * dialog ("Clear Binding" / "Cancel"); while set,
+ * Enter/Space/Numpad-Enter/DPAD-Center activate that
+ * button instead of being captured.
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_input_capture_set_dialog_button_focused(
+    int32_t focused);
+
+/* ---- World HUD accessibility (session verbs + pure) ---- */
+
+/*
+ * lp_world_hud_virtual_id / lp_world_scene_virtual_id —
+ * the collision-free virtual node id for a local id
+ * (spec S2): HUD = 0x1_0000_0000 | local_id, scene =
+ * 0x2_0000_0000 | local_id, full 32-bit local id, no
+ * mask. LP_INVALID_ARGUMENT for a local id outside
+ * [0, 0xFFFFFFFF]. Pure: computed for real by the stub.
+ */
+LpStatus lp_world_hud_virtual_id(int64_t local_id,
+                                 int64_t* out);
+LpStatus lp_world_scene_virtual_id(int64_t local_id,
+                                   int64_t* out);
+
+/*
+ * lp_world_virtual_id_kind — 0 for a HUD node id, 1 for
+ * a scene node id, -1 when the id is in neither
+ * namespace. lp_world_virtual_id_local — the local id
+ * carried by a virtual id, -1 when neither namespace.
+ * Pure: computed for real by the stub.
+ */
+int32_t lp_world_virtual_id_kind(int64_t virtual_id);
+int64_t lp_world_virtual_id_local(int64_t virtual_id);
+
+/*
+ * lp_world_hud_node_label — build one node's label
+ * (HudRenderer.kt virtualNodes, transcribed verbatim):
+ *   knownName + ": " + hoverText when both exist and
+ *     differ (case-insensitive); hoverText alone; knownName
+ *     alone; else "<rootLabel> Button".
+ *   suffix: " (<rootLabel>, Link N)" when more than one
+ *     placement; " (Link 1)" when neither name nor hover
+ *     text exists and there is one placement; " (HUD)"
+ *     otherwise.
+ * hover_text is the first non-blank line of the prim's
+ * hover text, already truncated to 64 chars by the caller
+ * (LP_WORLD_HUD_MAX_HOVER_CHARS); NULL/empty counts as
+ * absent. Pure: computed for real by the stub.
+ */
+LpStatus lp_world_hud_node_label(const char* known_name,
+                                 const char* hover_text,
+                                 const char* root_label,
+                                 int32_t placement_count,
+                                 int32_t link_number,
+                                 char* out, size_t out_len);
+
+/*
+ * lp_world_scene_node_label — build one world node's
+ * label (WorldRenderer.kt buildVirtualAccessibilityNodes,
+ * spec S4/V5, transcribed):
+ *   avatar: "<name>, Resident, <d> meters"; no name ->
+ *     "Resident #<localId>".
+ *   object: "<name>[: hoverText], Interactive object|Object,
+ *     <d> meters"; role "Interactive object" when named,
+ *     scripted, or hover-texted, else "Object"; no name
+ *     and no hover text -> "Object #<localId>, Object,
+ *     <d> meters". Distance is one decimal ("12.3 meters").
+ * hover_text is the first non-blank line, already
+ * truncated to 48 chars by the caller
+ * (LP_WORLD_SCENE_MAX_HOVER_CHARS). The role string is
+ * written to role_out ("Resident", "Interactive object",
+ * or "Object"). Pure: computed for real by the stub.
+ */
+LpStatus lp_world_scene_node_label(const char* name,
+                                   const char* hover_text,
+                                   int32_t is_avatar,
+                                   int32_t is_scripted,
+                                   float distance_m,
+                                   int64_t local_id,
+                                   char* out, size_t out_len,
+                                   char* role_out,
+                                   size_t role_out_len);
+
+/*
+ * lp_world_hud_expand_bounds — expand a projected prim
+ * rect to the minimum target (min_target_px, from the
+ * 48 dp floor at the shell's device pixel ratio)
+ * around its centre, clamped to the view;
+ * already-larger rects are unchanged. A target larger
+ * than the view clamps to the view itself.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_hud_expand_bounds(int32_t left, int32_t top,
+                                    int32_t right, int32_t bottom,
+                                    int32_t min_target_px,
+                                    int32_t view_width,
+                                    int32_t view_height,
+                                    int32_t* out_left,
+                                    int32_t* out_top,
+                                    int32_t* out_right,
+                                    int32_t* out_bottom);
+
+/*
+ * lp_world_hud_nodes_sort — order nodes for TalkBack /
+ * Switch Access exploration: by (top / 24), then left,
+ * then -hit_priority (link 1 first, then front-most).
+ * Sorts in place. Pure: computed for real by the stub.
+ */
+LpStatus lp_world_hud_nodes_sort(LpWorldHudNode* nodes,
+                                 int32_t count);
+
+/*
+ * lp_world_touch_is_tap — the tap rule (spec S10):
+ * pointer-up counts as a tap iff Manhattan travel is
+ * <= 24 px AND (duration < 500 ms OR assistive touch
+ * exploration is active). With exploration on the
+ * duration limit is waived, the slop test is NOT
+ * (trap T6): a long-press drag still orbits/pans.
+ * Pure: computed for real by the stub.
+ */
+int32_t lp_world_touch_is_tap(int32_t travel_px,
+                              int32_t duration_ms,
+                              int32_t exploration_active);
+
+/*
+ * lp_world_hud_clamp_scale / lp_world_hud_clamp_offset —
+ * the HUD geometry clamps (spec S18): scale to
+ * [0.4, 1.9], pan offset to [-1.5, 1.5] view units.
+ * Reset restores scale 1 / offsets 0 (no helper
+ * needed — those are the constants).
+ * Pure: computed for real by the stub.
+ */
+float lp_world_hud_clamp_scale(float scale);
+float lp_world_hud_clamp_offset(float offset);
+
+/*
+ * lp_world_hud_set_viewport — the HUD view size in
+ * pixels; drives the ortho projection (x in
+ * [-aspect, aspect], y in [-1, 1], near 0.1, far 10.0)
+ * and the node projection. Session verb: LP_NOT_LINKED
+ * until the base exports the ABI.
+ */
+LpStatus lp_world_hud_set_viewport(int32_t width,
+                                   int32_t height);
+
+/*
+ * lp_world_hud_virtual_nodes_count — how many projected
+ * HUD-prim nodes the displayed HUD currently exposes
+ * (0 when no HUD is displayed, the snapshot is missing,
+ * or the view is degenerate). Session verb:
+ * LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_hud_virtual_nodes_count(int32_t* out);
+
+/*
+ * lp_world_hud_virtual_node_at — one node by index
+ * (exploration order, as sorted by lp_world_hud_nodes_sort).
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_hud_virtual_node_at(int32_t index,
+                                      LpWorldHudNode* out);
+
+/*
+ * lp_world_hud_activate_virtual_prim — an accessibility
+ * ACTION_CLICK on a node: ray-pick at the node's centre
+ * and send the grab/degrab pair (touchObject with the
+ * picked face/UV/ST); when geometry is still streaming
+ * or hollow at centre, fall back to centre UV (0.5, 0.5)
+ * and face 0. Activation NEVER silently no-ops (spec
+ * S6): a click on a displayed HUD prim always sends a
+ * touch. Returns LP_OK + 1 in *activated on a sent
+ * touch, 0 when nothing was displayed or placed.
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_hud_activate_virtual_prim(
+    int64_t local_id, float center_x, float center_y,
+    int32_t view_width, int32_t view_height,
+    int32_t* activated);
+
+/*
+ * lp_world_hud_on_tap — a tap on the displayed HUD: pick
+ * the face under it (HUD-local ray pick through the ortho
+ * projection) and send the grab/degrab pair with the
+ * SurfaceInfo position (attach anchor + tap).
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_hud_on_tap(float x, float y,
+                             int32_t view_width,
+                             int32_t view_height,
+                             int32_t* handled);
+
+/*
+ * lp_world_hud_invalidate_nodes — drop the cached
+ * virtual nodes and re-project on the next query
+ * (spec S7: cache TTL 750 ms; any HUD select, scale,
+ * reset, or drag-pan invalidates — trap T11: drag-pan
+ * mutates offsets too, so it invalidates as well).
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_hud_invalidate_nodes(void);
+
+/* ---- World scene nodes (session verbs) ---- */
+/* Ordering across kinds (spec §1): HUD nodes first,
+ * then scene nodes. Scene targets are re-selected at
+ * most every LP_WORLD_SCENE_RESELECT_MS from the
+ * already-sorted draw candidates; that re-selection is
+ * base-internal timing, not a verb. */
+
+/*
+ * lp_world_scene_nodes_count — how many projected
+ * world-object/avatar nodes are currently exposed
+ * (0..LP_WORLD_MAX_SCENE_NODES). Session verb:
+ * LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_scene_nodes_count(int32_t* out);
+
+/*
+ * lp_world_scene_node_at — one scene node by index
+ * (HUD nodes first, then scene nodes, in exploration
+ * order). Session verb: LP_NOT_LINKED until the base
+ * exports the ABI.
+ */
+LpStatus lp_world_scene_node_at(int32_t index,
+                                LpWorldSceneNode* out);
+
+/*
+ * lp_world_scene_activate_virtual_prim — an accessibility
+ * ACTION_CLICK on a world node: ray-pick at the node's
+ * centre; if the pick misses or hits a different
+ * object, synthesise a PickHit at the object's world
+ * position (face 0, UV 0.5, 0.5) and open the action
+ * sheet anyway (spec S6: activation never silently
+ * no-ops). Returns LP_OK + 1 in *activated when the
+ * sheet opens, 0 when the object is no longer present.
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_world_scene_activate_virtual_prim(
+    int64_t local_id, float center_x, float center_y,
+    int32_t view_width, int32_t view_height,
+    int32_t* activated);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Filament symbol (the HUD
+ * scene/view/camera, translucent pass, and face upload
+ * are renderer-side; the ortho bounds above are the only
+ * numbers the contract pins); no Qt symbol (the D-pad,
+ * zoom/HUD-scale/fly buttons, rebind dialog, and live-
+ * region banner are Qt 6 widgets — the 48 dp minimum,
+ * the 350 ms / 0.28 rad / 1.4 m step constants, and the
+ * test-tag names live in the parameters doc); no
+ * 60 Hz look/turn/zoom loop symbol and no 10 Hz
+ * AgentUpdate dispatch symbol (the shell loop consumes
+ * lp_world_input_get_axes); no gamepad device-enumeration
+ * symbol (U-55 owns device discovery; the config only
+ * carries button codes); no LEAP/camera verb (cycle 9
+ * owns the camera surface); no per-frame fade/tick symbol
+ * (cycles 5/12 own the light fade); no hover-text fetch
+ * symbol (the label builder takes already-fetched
+ * strings); no touch-strafe symbol (trap T3 — the PR
+ * deleted the touch strafe control; strafe is
+ * hardware-only until a touch strafe control is designed,
+ * recorded as a gap in the parameters doc, not silently
+ * presented as covered by the D-pad); no nudgeHudOffset
+ * symbol (trap T10 — dead code in the PR, no caller;
+ * HUD pan is drag-only plus reset); no performClick
+ * "tap succeeded" signal (trap T5 — the tap-handled
+ * signal is lp_world_hud_on_tap's *handled, not a
+ * always-true click return); no Bind-Tab affordance
+ * (trap T13 — plain Tab can never be bound, see
+ * lp_world_input_with_key_binding). */
+
 
 #ifdef __cplusplus
 }

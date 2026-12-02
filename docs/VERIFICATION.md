@@ -9232,3 +9232,139 @@ does NOT compile at head.
   55 GB floor throughout (no downloads anywhere until
   headroom returns or Joe calls it).
 - Base-seed untouched (read-only reference only).
+
+# Verification record — Linkpoint Linux, mirror cycle 78 (Dec 2, 2026)
+
+Cycle 78 mirror target: world HUD accessibility + input focus,
+landed on Kaleaon/Linkpoint-Android remote main 8c719052f
+(Merge PR #17, 2026-12-02T22:05:34Z; "fix(a11y,input): add
+accessible WorldSurfaceView, single-pointer HUD/world controls,
+and viewport-scoped key handling"). Full parity spec + vectors +
+traps: mirror78-android-spec.md in the new-version goal's
+hidden_files (S1–S18, V1–V18, T1–T13). Read at that merge ONLY:
+Android remote head e71692c4 contains PR #10's merge, which
+left DUPLICATE `names`/`requestedNames` declarations in
+ViewerSession.kt — the trunk core does NOT compile at head.
+
+RECOVERY: the cycle-78 Linux leg was interrupted mid-piece
+with no final report and no commit. Its work stood stranded in
+the working tree (local HEAD 5cc482d, remote head e8d25eaf):
+MODIFIED CMakeLists.txt (+21), include/linkpoint_base.h (+947),
+tools/linkpoint_base_stub.cpp (+1010); NEW
+docs/WORLD-HUD-A11Y-PARAMETERS.md (391 lines) +
+tools/world_hud_harness.cpp (771 lines). No STATE.md entry, no
+VERIFICATION.md record, no LINUX-PARAMETERS.md line had been
+written. Assessment on recovery: the piece was complete in
+scope but UNVERIFIED — the harness had never been compiled or
+run, and it carried real defects (below). This cycle finished
+it: fixed the defects, verified, recorded, and pushed.
+
+## 1. What landed (one bounded chunk)
+
+- World HUD accessibility + input focus C ABI contract in
+  include/linkpoint_base.h: LpWorldAction (24 actions, trunk
+  declaration order) + LpWorldActionCategory, Qt::Key codes
+  (NOT Android KeyEvent codes — the Linux shell reads Qt key
+  events), LpWorldKeyChord + label/serialize/parse/match,
+  LpWorldInputConfig + defaults (Standard SL desktop keys +
+  twin-stick gamepad defaults, transcribed field-for-field)
+  + serialize/parse (the `v=1` text form) + conflict search
+  + with_*_binding (replace semantics), LpWorldAxesState +
+  shapeAxis (radial deadzone + quadratic) + has_motion,
+  LpWorldHudNode / LpWorldSceneNode + label builders (S3/S4),
+  bounds expansion to ONE 48 dp minimum target (T1 — the
+  trunk's 36 px HUD / 48 px split is not copied), node sort
+  (top/24, left, -priority), virtual ids (S2/T2), tap rule
+  (S10/T6), HUD geometry clamps (S18), step constants (S11),
+  and the session verbs (focus gates, dispatch, config
+  get/set, rebind capture, HUD virtual nodes / activate /
+  tap, scene nodes) — all failing honestly as LP_NOT_LINKED
+  until the base exports the ABI.
+- docs/WORLD-HUD-A11Y-PARAMETERS.md (new; Qt 6 consumption:
+  resizable desktop window, keyboard-first Tab/Enter/Esc,
+  XDG config, AT-SPI notes; traps T1–T13; live legs L1–L7).
+- tools/world_hud_harness.cpp (new; W1–W17, 189 checks) +
+  stub extension (pure helpers computed for real, session
+  verbs LP_NOT_LINKED) + CMake target + docs/LINUX-PARAMETERS.md
+  cycle-78 line (per-account `# linkpoint-input-config v1`
+  file under `~/.config/linkpoint/`).
+- Deliberately NOT declared: no Filament implementation
+  symbol, no symbol the base cannot supply yet (the header
+  stays a documented target contract), no touch-strafe
+  control (T3 gap, recorded not faked), no `nudgeHudOffset`
+  (T10 dead code in the PR), no 28-bit ID mask (T2 — the
+  contract uses a collision-free tag-above-bit-32 mapping:
+  HUD 0x1_0000_0000, scene 0x2_0000_0000, full 32-bit local
+  id), no plain-Tab binding (T13 — Tab/Shift+Tab can never
+  be bound to a world action).
+
+## 2. How it was verified
+
+- RECOVERY DEFECTS FOUND AND FIXED (the stranded harness
+  failed 6 of 189 on first run, plus 1 compile warning):
+  (a) W7 serialize ×4 — the harness serialized into a
+  1024-byte buffer, but the full defaults serialize to
+  1248 bytes, so `lp_world_input_config_serialize`
+  returned LP_INVALID_ARGUMENT and wrote nothing (the
+  round-trip check then passed vacuously off the defaults).
+  Fixed: harness buffer 1024 → 4096, and the header
+  serialize comment now documents the 2048-byte minimum
+  (worst case under 2048). (b) W13 virtual ids ×2 — the
+  harness's first two checks expected the trunk's
+  0x10000000|id / 0x20000000|id form, which contradicts
+  the header's documented collision-free mapping AND the
+  harness's own later check (0x10000001 → 0x110000001,
+  which only the tag-above-bit-32 mapping gives). The
+  stub was right; the two checks were corrected to
+  0x100000065 / 0x200000065 and the harness header comment
+  fixed to match. (c) Unused `buf2` variable removed —
+  zero warnings now.
+- world_hud harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, all 189 stub
+  checks pass (W1 15, W2 19, W3 19, W4 7, W5 9, W6 14,
+  W7 13, W8 7, W9 6, W10 5, W11 15, W12 27, W13 14,
+  W14 6, W15 6, W16 7 — the scene-node + invalidate
+  session verbs are checked inside W12; the harness header
+  comment's "W17" is not a separate section)
+- Full re-run TOTAL 5604 [ok] across 62 harnesses (5415
+  cycle-77 baseline + 189 new; run-log diff vs cycle 77
+  shows world_hud_harness as the only added harness and
+  no changed harness; every prior harness matches its
+  baseline count exactly — voice_signaling 132,
+  object_media 64, u57 180, director 236, diagnostics
+  110, i18n 99, language_section 87, u32 83, xr_seam 211,
+  cycle74 88, cycle75 145, cycle76 123, payment 92;
+  zero [FAIL] markers; run log at goal hidden_files/
+  scratch-c78/run_all.log).
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 =
+  grid listening; grid was UP at cycle start, no restore
+  needed); nothing downloaded, /tmp harness binaries
+  removed.
+- Disk: 53 GB free at cycle start and close — BELOW the
+  55 GB floor throughout (no downloads anywhere until
+  headroom returns or Joe calls it).
+
+## 3. Live legs (specified, not run)
+
+- L1–L7 in docs/WORLD-HUD-A11Y-PARAMETERS.md §13 (node
+  labels/bounds live, focus gates, capture exemptions,
+  HUD nodes live, activation live, pointer routing,
+  D-pad/zoom live) — all wait on the `.so` (+ Qt 6, + a
+  live session + the Filament 3D view).
+
+## 4. What is still pending (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM) — the D-pad, zoom/HUD-scale/
+  fly controls, rebind dialog, live-region banner, and the
+  `QAccessibleInterface` children are specified, not built.
+- Base `.so` link (no C ABI export yet — the header remains
+  a documented target contract; the pure helpers run in the
+  stub, the session verbs fail honestly).
+- Touch strafe control (T3 gap) — design decision owed;
+  until then touch-only users cannot strafe.
+- Live legs L1–L7 wait on the `.so` (+ Qt 6, + a live
+  session).
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).

@@ -37,6 +37,11 @@ parameters — a translation, never a copy of another platform's shell
   per-platform `Kaleaon/linkpoint-linux` one, never Android's; the
   Linux installable-asset suffix and installer hand-off mechanism
   are UNPINNED — see docs/U76-SELF-UPDATE-PARAMETERS.md §4–§5.)
+  (Cycle 78: per-account `# linkpoint-input-config v1` text file
+  under `~/.config/linkpoint/` holds the world key/gamepad
+  bindings (`v=1` serialisation — the full defaults are 1248
+  bytes, callers must allow at least 2048; see
+  docs/WORLD-HUD-A11Y-PARAMETERS.md §3.)
 
 ## Platform strings
 - `LoginRequest.platform` is `"Linux"` — never the base default
