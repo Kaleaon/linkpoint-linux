@@ -8296,3 +8296,109 @@ goal hidden_files/scratch-xrc71/run_all.log.
   concurrent work; this cycle's own footprint is ~50 KB of
   sources, no downloads, /tmp harness binaries removed).
 - Base-seed untouched (read-only reference only).
+
+# Verification record — Linkpoint Linux, mirror cycle 72 (Dec 2, 2026)
+
+Mirror cycle 72: Phase 6 XR spike step 1 — RE-VERIFICATION / DELTA
+mirror of the XR seam against committed trunk 94a86e5 (local
+~/workspace/linkpoint-android, committed 11:51 CST, 4 files:
+XrCameraRig.kt, XrSession.kt, XrCameraRigTest.kt, XrSessionTest.kt).
+The trunk seam is NOT on the remote yet (remote Android main is
+still aee881cb); the push is Android session 274's — this cycle did
+NOT push the trunk. Base surface re-pinned field-for-field against
+committed 94a86e5, read read-only: rig math (rotateVector formula,
+eyeView split, flatEyeViews, fovToProjection / symmetricProjection /
+frustum / project), the full state-machine edge table, and the probe
+shapes (Present / Absent / LoaderMissing, throwing probe latches
+ERROR). NO drift beyond the three items below. Base-seed untouched
+(U-67 in flight; Session 2 flag blocks base-seed ops). NO
+WORK-QUEUE claim; shared-core: none. Disk 41 GB free — BELOW the
+55 GB floor; NO downloads this cycle, source-only work.
+
+## 1. Drift items (all three closed in this cycle)
+
+- Drift 1 — flatEyeViews aliasing: the trunk STILL returns `view
+  to view` (XrCameraRig.kt:139-140); the shared-instance aliasing
+  observation was NOT fixed. C structs are copied by value, so
+  `lp_xr_flat_eye_views` has no aliasing: the stub writes the
+  triple element-by-element into two SEPARATE `LpXrEyeView`
+  structs. CONFIRMED by two new T6 checks (mutate left.eye /
+  left.up, right is untouched) and recorded in
+  docs/XR-SEAM-PARAMETERS.md. Behaviour NOT changed to match a
+  Kotlin aliasing hazard.
+- Drift 2 — ERROR-latch reading, PINNED in
+  docs/XR-SEAM-PARAMETERS.md (trunk XrSession.kt:59-60 KDoc): a
+  *failed transition* is a legal transition attempted that fails
+  internally — a throwing probe latches ERROR with last_error set,
+  state, never thrown; an *illegal call* (wrong state) returns
+  LP_ILLEGAL_STATE and never latches ERROR. No behaviour change,
+  no new symbol — the contract already had both.
+- Drift 3 — no 90° pitch test in the trunk suite: ADDED as T10
+  (90° pitch) + T11 (90° roll) in tools/xr_seam_harness.cpp, from
+  the cycle-71 parity spec goldens (head (10, 20, 1.7), IPD
+  0.064): pitch left eye (10, 19.968, 1.7) target (10, 19.968,
+  0.7) up (1,0,0), right (10, 20.032, 1.7) / (10, 20.032, 0.7);
+  roll left eye (10, 20, 1.668) target (11, 20, 1.668) up
+  (0,-1,0), right (10, 20, 1.732) / (11, 20, 1.732). No stub
+  change was needed — no missing symbol; the pure resolvers
+  already compute both. Vectors also recorded in
+  docs/XR-SEAM-PARAMETERS.md (T10/T11).
+
+## 2. Prior surfaces untouched
+
+Login screen + start-location control + animesh + E-1 + U-59 + E-3
++ voice-gate + U-60 + eviction + camera + camera-floater +
+light-fade + LOD-policy + LOD-UI + retry-teleport +
+teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 + U-68 +
+U-69 + U-74 + U-79 + E-4 + E-5 + E-7 + spot-projector +
+spot-shadows + material + HUD + diagnostics + i18n +
+language-section + layout-theme + scope + script-dialogs +
+streaming + filament + AO + photo-studio + omnifilter + U-51 +
+U-52 + U-54 + U-55 + U-56 + U-57 + amblit + amblit wiring +
+ObjectMedia + media-playback + voice-signaling + U-32 contracts
+untouched; the header's XR section is untouched (doc + harness
+only — the contract needed no change).
+
+## 3. Harness results
+
+xr_seam harness compiles clean (g++ -std=c++17 -Wall -Wextra,
+zero warnings) + runs, all 179 stub checks pass (161 cycle-71
+baseline + 18 new: T6 +2 independence, T10 +8, T11 +8). Full
+re-run: ALL 56 harnesses, TOTAL [ok] = 4906 (4888 cycle-71
+baseline + 18 new). The run-log diff vs cycle 71 shows xr_seam
+as the only changed harness; every prior harness matches its
+baseline count exactly (voice_signaling 132, object_media 64,
+u57 180, director 236, diagnostics 110, i18n 99,
+language_section 87, u32 83). Zero [FAIL] markers (the one
+"FAIL" string in the run log is the `TOTAL_FAIL_BRACKET=0`
+label). Login + animesh ran rc 0, base_not_linked, no [ok]
+format. `/tmp` harness binaries removed. Run log:
+goal hidden_files/scratch-xrc72/run_all.log.
+
+## 4. Live legs (not attempted — wait on the .so + a runtime + a device)
+
+- No live leg: no `.so`, no Qt build, no OpenXR SDK, no runtime,
+  no device; the live legs D-U33-L1–L5 (probe Present on a
+  runtime machine, session begin/end on a headset, per-eye
+  present via swapchain images as Filament targets, flat
+  fallback "No XR runtime found" + Back, controller profiles +
+  in-headset UI) wait on the `.so` + the native bridge (session
+  + swapchain creation) + a runtime + a device. Local OpenSim
+  answers on `127.0.0.1:9000` (HTTP 404 = grid listening; grid
+  was UP at cycle start, no restore needed).
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet — the header remains a
+  documented target contract).
+- Live XR legs D-U33-L1–L5 wait on the `.so` + the native bridge
+  + an XR runtime + a device (the Linux OpenXR loader is not
+  staged here — the 1.1.65 AAR is Android-only; a Linux
+  loader/SDK is a later, disk-gated decision).
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 41 GB free at cycle start — BELOW the 55 GB floor (this
+  cycle's own footprint is ~15 KB of sources, no downloads,
+  /tmp harness binaries removed).
+- Base-seed untouched (read-only reference only).

@@ -4,12 +4,14 @@ Mirror cycle 71 (Dec 2, 2026). The XR seam (design §9, session 274):
 `XrCameraRig` per-eye view/projection math, `XrSessionController`
 state machine, `XrRuntimeProbe` + honest no-runtime stub — as a C ABI
 contract in `include/linkpoint_base.h`, verified by
-`tools/xr_seam_harness.cpp` (161 checks, all pass against the stub).
+`tools/xr_seam_harness.cpp` (179 checks, all pass against the stub).
 
 Design §9 is the authority. The Android trunk seam code was still in
 flight / uncommitted when this contract was written; cycle 72
-re-verifies against the landed trunk. The trunk `xr/` files were read
-read-only as a reference for exact constants and test vectors only.
+re-verified it against committed local trunk 94a86e5 (not yet on the
+remote — remote Android main is still aee881cb; the push is Android
+session 274's). The trunk `xr/` files were read read-only as a
+reference for exact constants and test vectors only.
 
 ## The seam, in Linux terms
 
@@ -50,18 +52,26 @@ read-only as a reference for exact constants and test vectors only.
   the flat projection.
 - Flat mode (no session): both eyes take the orbit camera's
   eye/target/up — XR is a second presentation of the one world,
-  never a second world pipeline.
-- Loader is Khronos 1.1.65 (`LP_XR_LOADER_VERSION`); trunk minSdk 26
-  > loader AAR 24. Graphics binding is Vulkan
-  (`XrGraphicsBindingVulkanKHR`); reference space is `LOCAL`.
+  never a second world pipeline. The two C views are independent
+  value copies: `lp_xr_flat_eye_views` writes the triple into two
+  separate `LpXrEyeView` structs, so mutating one eye can never
+  move the other (cycle 72, T6). The trunk's `flatEyeViews` still
+  returns `view to view` — one shared `EyeView` instance — in
+  committed trunk 94a86e5; that is a Kotlin aliasing hazard the C
+  contract deliberately does NOT copy.
 - Session graph: `IDLE → PROBING → READY → SESSION_RUNNING →
   SESSION_STOPPED → IDLE`, with `NO_RUNTIME` as the probe-failure
   terminal from `PROBING` (reset returns to `IDLE`) and `ERROR`
   reachable from any state on a failed transition. Only the legal
   edges exist — anything else returns `LP_ILLEGAL_STATE` (the C
   form of Kotlin's `IllegalStateException`; new `LpStatus` value,
-  added cycle 71). A probe that fails latches `ERROR` with
-  `last_error` set — state, never thrown.
+  added cycle 71). ERROR-latch reading, PINNED (cycle 72, trunk
+  `XrSession.kt:59-60` KDoc): a *failed transition* is a legal
+  transition attempted that fails internally — a throwing probe
+  latches `ERROR` with `last_error` set, state, never thrown; an
+  *illegal call* (a call from the wrong state) returns
+  `LP_ILLEGAL_STATE` and never latches `ERROR`. No behaviour
+  change, no new symbol — the contract already had both.
 - `xrResult` is nullable by design: `has_xr_result == 0` means no
   native probe ran, so no code is invented.
 
@@ -104,7 +114,9 @@ OpenXR is the only VR path).
   zero-norm quaternion is the identity, not a crash.
 - **T5** `rotateVector` agrees with `directionFrom` on +X (90° yaw
   takes +X to +Y, leaves +Z).
-- **T6** flat eye views are identical left and right.
+- **T6** flat eye views are identical left and right — and
+  independent value copies (cycle 72): mutating the left view
+  leaves the right view untouched.
 - **T7** symmetric projection (90° vertical, aspect 1, near 0.1,
   far 100): `m[0] == m[5] == 1`, near → NDC z −1, far → +1,
   centre ray `(0,0,−1)` → NDC z `0.8018018018018018` (perspective
@@ -117,6 +129,18 @@ OpenXR is the only VR path).
   NaN head/quaternion, bogus eye enum, NULL pointers, near 0,
   far == near, inverted FOV, vertical FOV 0, aspect 0,
   projection w == 0, NULL probe / NULL create args.
+- **T10** 90° pitch (q = (0,√2/2,0,√2/2)) about Y, head
+  `(10, 20, 1.7)` — forward +X → `(0,0,−1)` (straight down),
+  up +Z → `(1,0,0)`, right +Y unchanged; left eye
+  `(10, 19.968, 1.7)`, target `(10, 19.968, 0.7)`; right eye
+  `(10, 20.032, 1.7)`, target `(10, 20.032, 0.7)`. Added cycle 72
+  — the trunk suite has no pitch test.
+- **T11** 90° roll (q = (√2/2,0,0,√2/2)) about X, head
+  `(10, 20, 1.7)` — forward +X unchanged, up +Z → `(0,−1,0)`,
+  right +Y → `(0,0,1)`; left eye `(10, 20, 1.668)`, target
+  `(11, 20, 1.668)`; right eye `(10, 20, 1.732)`, target
+  `(11, 20, 1.732)`. Added cycle 72 — the trunk suite has no
+  roll test either.
 - **S1** happy path: `IDLE → PROBING → READY → SESSION_RUNNING →
   SESSION_STOPPED → IDLE`, runtime name carried, reset clears name
   and last error.

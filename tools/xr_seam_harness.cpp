@@ -34,6 +34,9 @@
  * carries NO XrResult code (has_xr_result == 0) because no native
  * probe ran; no native session / swapchain / controller-profile /
  * loader symbol exists here — bridge step 2 is device-gated.
+ * Flat views are two independent value copies (cycle 72): unlike
+ * the trunk's shared-instance `flatEyeViews`, mutating one C
+ * LpXrEyeView can never move the other — T6 proves it.
  * No Cardboard / GVR anywhere.
  */
 
@@ -274,6 +277,76 @@ int main() {
         check_vec("T6: left target == orbit target", target,
                   left.target);
         check_vec("T6: left up == orbit up", up, left.up);
+        /* Drift item 1 (cycle 72): the trunk's flatEyeViews returns
+         * `view to view` — one shared EyeView instance, so a caller
+         * mutating left.eye would mutate right.eye too. C structs
+         * are copied by value: lp_xr_flat_eye_views writes the
+         * triple into two SEPARATE LpXrEyeView structs, so the two
+         * eyes are independent. Prove it — mutate left, right must
+         * not move. */
+        left.eye[0] += 100.0;
+        left.up[2] = -1.0;
+        check("T6: left/right are independent copies (mutating left "
+              "leaves right)",
+              near_eq(right.eye[0], 5.0) && near_eq(right.up[2], 1.0));
+        check("T6: mutated left kept its own values",
+              near_eq(left.eye[0], 105.0) && near_eq(left.up[2], -1.0));
+    }
+
+    /* --- T10: ninetyDegreePitchLooksStraightDown (cycle 72). --- */
+    {
+        const double s = std::sqrt(2.0) / 2.0;
+        const double pitch90[4] = {0.0, s, 0.0, s};
+        const double head[3] = {10.0, 20.0, 1.7};
+        LpXrEyeView left, right;
+        rc = lp_xr_eye_view(head, pitch90, LP_XR_EYE_LEFT,
+                            LP_XR_DEFAULT_IPD_METERS, &left);
+        check("T10: left rc LP_OK", rc == LP_OK);
+        rc = lp_xr_eye_view(head, pitch90, LP_XR_EYE_RIGHT,
+                            LP_XR_DEFAULT_IPD_METERS, &right);
+        check("T10: right rc LP_OK", rc == LP_OK);
+        /* Forward +X -> (0,0,-1) (straight down); up +Z -> (1,0,0);
+         * right +Y unchanged; left eye is head - half·right. */
+        const double exp_le[3] = {10.0, 19.968, 1.7};
+        const double exp_re[3] = {10.0, 20.032, 1.7};
+        const double exp_lt[3] = {10.0, 19.968, 0.7};
+        const double exp_rt[3] = {10.0, 20.032, 0.7};
+        const double exp_up[3] = {1.0, 0.0, 0.0};
+        check_vec("T10: left eye", exp_le, left.eye);
+        check_vec("T10: right eye", exp_re, right.eye);
+        check_vec("T10: left target (straight down)", exp_lt,
+                  left.target);
+        check_vec("T10: right target (straight down)", exp_rt,
+                  right.target);
+        check_vec("T10: left up +X", exp_up, left.up);
+        check_vec("T10: right up +X", exp_up, right.up);
+    }
+
+    /* --- T11: ninetyDegreeRollTiltsUpToMinusY (cycle 72). --- */
+    {
+        const double s = std::sqrt(2.0) / 2.0;
+        const double roll90[4] = {s, 0.0, 0.0, s};
+        const double head[3] = {10.0, 20.0, 1.7};
+        LpXrEyeView left, right;
+        rc = lp_xr_eye_view(head, roll90, LP_XR_EYE_LEFT,
+                            LP_XR_DEFAULT_IPD_METERS, &left);
+        check("T11: left rc LP_OK", rc == LP_OK);
+        rc = lp_xr_eye_view(head, roll90, LP_XR_EYE_RIGHT,
+                            LP_XR_DEFAULT_IPD_METERS, &right);
+        check("T11: right rc LP_OK", rc == LP_OK);
+        /* Forward +X unchanged; up +Z -> (0,-1,0); right +Y ->
+         * (0,0,1); left eye is head - half·right. */
+        const double exp_le[3] = {10.0, 20.0, 1.668};
+        const double exp_re[3] = {10.0, 20.0, 1.732};
+        const double exp_lt[3] = {11.0, 20.0, 1.668};
+        const double exp_rt[3] = {11.0, 20.0, 1.732};
+        const double exp_up[3] = {0.0, -1.0, 0.0};
+        check_vec("T11: left eye", exp_le, left.eye);
+        check_vec("T11: right eye", exp_re, right.eye);
+        check_vec("T11: left target", exp_lt, left.target);
+        check_vec("T11: right target", exp_rt, right.target);
+        check_vec("T11: left up -Y", exp_up, left.up);
+        check_vec("T11: right up -Y", exp_up, right.up);
     }
 
     /* --- T7: symmetricProjectionMapsNearToMinusOneFarToPlusOne. --- */
