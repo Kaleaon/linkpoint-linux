@@ -6428,3 +6428,211 @@ insertion point is byte-identical to cycle 54.
   harness binaries removed.
 - Base-seed untouched (U-67 + U-52 AO overhaul in flight there;
   Session 2 flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 56 (Dec 2, 2026)
+
+## 1. What landed
+
+U-55 Game controller / joystick support (design §14), CORE LANDED
+in linkpoint-base main `a87bd38f` (Nov 30, 2026; suite 1004 -> 1028,
++24: 19 GameControlTest + 5 GameControlSessionTest; konanc
+linux_x64 clean on the final tree, 119 sources; live leg vs the
+local OpenSim: login ok, 13 caps, gate false — the seed answers a
+SimulatorFeatures cap URL whose map lacks the key — controller
+feed stick-up + SOUTH → AgentUpdate `0x411` (AT_POS | UP_POS) with
+0 GameControlData, keyboard W+run → `0x411` with FAST_AT and no
+NUDGE_AT_POS, sit/stand one AgentUpdate each). Base surface pinned
+field-for-field against remote base main `f251ca87` via the GitHub
+API (read-only — the local base-seed clone is STALE at HEAD
+`9ab9dd4`, so nothing below was read from it; base-seed untouched,
+U-67 + U-52 AO overhaul in flight there): `input/GameControl.kt`
+blob `9cb5f8c7` (1321 lines), `input/GameControlTest.kt` blob
+`ad405308` (427 lines), `jvmTest GameControlSessionTest.kt` blob
+`f7b2c8e2` (279 lines), `net/Wire.kt` (AgentControl table +
+Msg.GameControlData High 33 / AgentRequestSit High 6 /
+GameControlInput High 32), `net/Messages.kt` (gameControlData /
+agentRequestSit builders), `ViewerSession.kt` (gameControl engine
++ gameControlEnabled / gameControlActions flows,
+feedGameControlInput, setGameControlMode, cursor position/buttons,
+sitOnGround/standUp one-pulse verbs, requestSitOnObject,
+maybeSendGameControlData, setMovement rewritten onto the engine —
+FAST_AT only), `docs/WORK-QUEUE.md` U-55 landing record (suite
+1028, F55.1–F55.5, gate fix, CME follow-up fix `b836723c`).
+
+- `include/linkpoint_base.h`: new "Game controller / joystick
+  support (U-55)" subsection (+873 lines): constants (axis count
+  6, button count 32, max 32767 / min -32768, threshold 4096,
+  default dead zone 2048 / max 16384, offset max 16384, run
+  0.9/0.7, frame rate 45/1 Hz, resend 100 ms ×4, wire High 33 /
+  High 6 / deprecated High 32); the full 32-bit AgentControl
+  table verbatim from `indra_constants.h:290-357` (bit 19 is
+  NUDGE_AT_POS — there is deliberately NO
+  `LP_AGENT_CONTROL_ALWAYS_RUN`, deleted not deprecated, F295.1);
+  modes (Avatar 0 / Mouselook 1 / Flycam 2 / Captive 3 / Cursor 4 /
+  NONE -1), six canonical axes, 32 canonical buttons (SDL names),
+  semantic slot indices (Avatar 5 / Flycam 7 / Cursor 6), misc /
+  mouse / flycam-misc / flycam-modifier bits;
+  `LpGameControlAxisOptions`, `LpGameControlInputState`,
+  `LpGameControlServerState` (semantic axes sized 7, Flycam max),
+  `LpGameControlActions` (control flags, run state, turn/look +
+  cursor/zoom/scroll amplitudes, misc + mouse bits, seven flycam
+  channels + misc + orbit); nine pure helpers (NOT counted,
+  computed for real by the stub) — `lp_game_control_calibrate`,
+  `lp_game_control_fan_out_trigger_pair`,
+  `lp_game_control_merge_triggers`,
+  `lp_game_control_num_semantic_axes`,
+  `lp_game_control_mode_wire`,
+  `lp_game_control_run_update`,
+  `lp_game_control_default_axis` /
+  `lp_game_control_default_button` /
+  `lp_game_control_default_invert` (the verbatim default mode
+  mappings, action labels the viewer's exact strings, Captive
+  reuses Avatar); and 17 counted session verbs
+  (`lp_game_control_feed_input` /
+  `lp_game_control_feed_keyboard` /
+  `lp_game_control_set_mode` / `lp_game_control_mode` /
+  `lp_game_control_enabled` /
+  `lp_game_control_set_cursor_position` /
+  `lp_game_control_set_cursor_buttons` /
+  `lp_game_control_sit_on_ground` / `lp_game_control_stand_up` /
+  `lp_game_control_request_sit_on_object` /
+  `lp_game_control_server_state` / `lp_game_control_actions` /
+  `lp_game_control_set_server_frame_rate` /
+  `lp_game_control_set_send_to_server` /
+  `lp_game_control_send_to_server` / `lp_game_control_clear` /
+  `lp_game_control_next_packet`), PROPOSED-ONLY — the freeze
+  moves 285 -> 302 standalone / 295 -> 312 standing order.
+  The three rumble functions (`lp_game_control_rumble_trigger` /
+  `lp_game_control_rumble_set_toggles` /
+  `lp_game_control_rumble_toggles`) + `LpGameControlRumbleSettings`
+  are SHELL-LOCAL (no core rumble surface exists — a code search
+  of remote base main `f251ca87` finds zero hits for "rumble" or
+  "haptic"), implemented by the Linux shell's gamepad adapter,
+  NOT part of the base export, and NOT counted in the freeze.
+- `docs/U55-GAME-CONTROL-PARAMETERS.md`: Qt 6 consumption
+  (evdev / SDL-style gamepad source — the Qt layer owns the
+  choice, no `QGamepad` in Qt 6, do not invent one; settings UI
+  under Preferences → Input; per-account persistence under XDG
+  config, `# linkpoint-game-control-settings v1` file, corrupt
+  file fails safe to viewer defaults; rumble mapping; caps-absent
+  / region-disabled behaviour — gate false on the local OpenSim,
+  feed moves the avatar through AgentUpdate flags only),
+  vectors V1–V9, live legs L1–L5, traps, follow-ups.
+- `tools/u55_game_control_harness.cpp` + stub extension + CMake
+  target.
+- Deliberately NOT declared: no GameControlData send symbol (the
+  session's `maybeSendGameControlData` is private — the shell
+  drives sends through feed/mode/cursor verbs); no poll-send
+  symbol (the deadline is the engine's); no LEAP/camera symbol
+  (turn/look amplitudes + flycam channels ride on
+  `LpGameControlActions`; bodyYaw is not integrated from yaw
+  amplitude, F55.4 — a U-61 follow-up); no mode auto-derive symbol
+  (mode is shell-set, F55.5); no LSL `game_control` event symbol
+  (server-side, no viewer code exists for it); no GameControlInput
+  High 32 send symbol (deprecated, never sent); no per-axis-options
+  setter symbol (the shell passes calibrated axes through
+  `feed_input` — the options live in the engine, fed by the shell's
+  own settings file); no rumble strength/duration symbol
+  (unpinned — one brief pulse per trigger until a device needs
+  more).
+
+## 2. What did NOT change
+
+Login screen + start-location control + all 45 prior contracts
+(animesh, E-1, U-59 macro, E-3, voice gate, U-60 text mode,
+eviction, camera, camera floater, light fade, mesh LOD, U-61
+camera, U-62 voice moderation, U-63 i18n, U-64 account creation,
+U-65 omnifilter, U-66 director, U-67 recording consent, U-68
+motion interpolation, U-69 asset streaming, U-74 accessibility,
+U-79 minimap, U-51 area search, U-52 animation override, U-53
+photo studio, U-54 chat history, E-4 water fog, E-5 glow /
+emissive-alpha, E-6 SH ambient, E-7 sun shadows, spot projector,
+spot shadows, streaming, HUD, filament, diagnostics, scope,
+language section, layout theme, LOD UI, teleport, teleport UI)
+untouched; `src/SessionController.cpp` untouched; base-seed
+untouched (U-67 + U-52 AO overhaul in flight there; Session 2
+flag blocks base-seed ops). No WORK-QUEUE claim — U-55 is already
+in base remote main `f251ca87`.
+
+## 3. Verification performed
+
+- `u55_game_control_harness` compiles clean
+  (`g++ -std=c++17 -Wall -Wextra`, zero warnings) + runs, all
+  235 stub checks pass: constants 18, AgentControl table 19
+  (incl. NUDGE_AT_POS `0x80000` at bit 19 and the
+  ALWAYS_RUN-not-defined check), modes 13 (wire + semantic
+  counts), axes/buttons/semantic/misc 55, calibration 12 (the
+  core's vectors incl. dead-zone edges, offset, multiplier
+  inversion/clamps), fan-out/merge 6, run hysteresis 6 (the
+  core's 28000/31000/25000/23000/22000 vectors), default
+  mappings 56 (verbatim Avatar / Mouselook / Cursor / Flycam /
+  Captive tables incl. F55.2 Roll CCW/CW unbound), session
+  verbs 35 (all 17 fail honestly vs the stub; state getters
+  fill the defined empty form — mode AVATAR, all zeros — with
+  rc = failure; argument validation pinned), rumble 11 (all
+  three triggers fail honestly with no device; toggles echo
+  the shell default, all OFF).
+- ALL 46 harnesses re-run after the stub change — compiled
+  clean, zero warnings, ran rc 0, TOTAL 3871 [ok] = 3636
+  cycle-55 baseline + 235 new (every prior harness matches its
+  cycle-55 count exactly: accessibility 163, account_creation
+  114, ao 134, camera_floater 36, camera 73, diagnostics 110,
+  director 236, e1_light 13, e3_light 14, e3_remainder 55,
+  e4_water_fog 60, e6_ambient 21, eviction 28, filament 33,
+  glow 118, hud 76, i18n 99, language_section 87, layout_theme
+  493 [ok] lines — 6757 in its own summary line, the known
+  count-basis discrepancy, 0 failures either way, not chased —
+  light_fade 29, lod_ui 54, macro 22, material 65, mesh_lod 47,
+  motion_interpolation 50, omnifilter 214, photo_studio 129,
+  scope 13, script_dialogs 85, spot_projector 98, spot_shadow
+  53, streaming 78, sun_shadow 120, teleport 32, teleport_ui
+  63, u51_area_search 84, u54_chat_history 92, u60_text_mode
+  29, u62_voice_moderation 105, u67_recording_consent 44,
+  u79_minimap 75, voice_gate 14, water_glint 78; login +
+  animesh ran rc 0 base_not_linked, different output format;
+  macro's 7 / teleport's 4 / teleport_ui's 9 "FAILED" strings
+  are the expected enum/phase names on [ok] lines, unchanged
+  from cycle 55).
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+- In-cycle note, kept on record: the stub's
+  `lp_game_control_calibrate` dead-zone test uses the ternary
+  `v < 0 ? -v < dz : v < dz` — `v` is `long`, so `-v` cannot
+  overflow at -32768; the harness pins the boundary (2047 → 0,
+  2048 → 2048) against the stub.
+
+## 4. Live legs (not claimed)
+
+- Live U-55 legs L1–L5 (L1 caps-absent OpenSim leg: gate false,
+  feed → AgentUpdate `0x411`, 0 GameControlData; L2 mode flips
+  Avatar → Mouselook → Flycam → Cursor → NONE, wire ActionMode
+  + slot counts per mode; L3 sit/stand one-pulse +
+  `requestSitOnObject` against a scripted object; L4 rumble
+  pulses on teleport / IM arrival / collision with per-action
+  toggles; L5 a grid that offers GameControlEnabled — unproven
+  anywhere, the server half rests on the protocol tests + the
+  scripted-socket session test) wait on the `.so` + a live
+  session + a real controller + the Qt 6 build. The turn-rate
+  constant for integrating bodyYaw from yaw amplitude (F55.4)
+  is a U-61 follow-up.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet; this section adds +17
+  counted names — the freeze moves 285 → 302 standalone /
+  295 → 312 standing order, PROPOSED-ONLY until the C-ABI claim
+  freezes them).
+- Live U-55 legs L1–L5 wait on the `.so` + a live session + a
+  real controller + the Qt 6 build.
+- The Qt 6 Preferences → Input page, the gamepad adapter
+  (evdev/SDL source), the per-account settings file
+  writer/reader, and the rumble driver are specified, not built.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start — BELOW the 55 GB floor.
+  Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.
+- Base-seed untouched (U-67 + U-52 AO overhaul in flight there;
+  Session 2 flag blocks base-seed ops).

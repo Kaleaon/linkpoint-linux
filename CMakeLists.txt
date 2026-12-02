@@ -917,3 +917,21 @@ add_executable(u54_chat_history_harness
     tools/u54_chat_history_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(u54_chat_history_harness PRIVATE include)
+
+# u55_game_control_harness — U-55 Game controller / joystick support
+# (mirror cycle 56): the constants + 32-bit AgentControl table
+# (ALWAYS_RUN deleted — it is NUDGE_AT_POS, bit 19), modes/wire
+# values, semantic slot counts, canonical axes/buttons, calibration,
+# trigger fan-out/merge, run hysteresis, the verbatim default mode
+# mappings, the seventeen session verbs, and the SHELL-LOCAL rumble
+# triggers + per-action toggles, against the labelled stub.
+# Same standing as the other harnesses: a LINK CHECK ONLY. No live
+# leg is claimed (no .so, no Qt 6, no physical controller in this
+# VM). The Qt 6 consumption (evdev/SDL-style gamepad source, settings
+# UI, per-account persistence under XDG config, rumble mapping,
+# caps-absent/region-disabled behaviour) is specified in
+# docs/U55-GAME-CONTROL-PARAMETERS.md, not probed here.
+add_executable(u55_game_control_harness
+    tools/u55_game_control_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(u55_game_control_harness PRIVATE include)

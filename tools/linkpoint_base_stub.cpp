@@ -8848,4 +8848,431 @@ LpStatus lp_chat_history_archive_text(const char* resident_id,
     return LP_NOT_LINKED; /* no session: no rows held */
 }
 
+/* ---- Game controller / joystick support (U-55) — stub. ------------- */
+/* Every session call fails honestly (LP_NOT_LINKED; the int getters
+ * return -1). The nine pure helpers are computed for real from the
+ * core's own values (calibration, trigger fan-out/merge, semantic
+ * slot counts, mode wire values, run hysteresis, the verbatim
+ * default mode mappings); the state getters fill the defined empty
+ * form — mode AVATAR, all zeros — and still return LP_NOT_LINKED,
+ * so a caller that ignores the return code gets an empty state,
+ * never a live one. The three SHELL-LOCAL rumble functions are
+ * implemented here only so the harness link-checks: with no
+ * gamepad device in this VM they return LP_NOT_LINKED, and the
+ * toggles getter echoes the shell default (all OFF, opt-in).
+ * The default-mapping tables below are verbatim from
+ * LLGameControllerManager::buildDefaultModeMappings
+ * (llgamecontrol.cpp:713-885) via core/input/GameControl.kt
+ * defaultGameControlMappings(); action labels are the viewer's
+ * exact strings. Captive reuses Avatar's mapping. */
+
+static bool game_control_is_canonical_uuid(const char* s) {
+    if (s == nullptr) return false;
+    if (std::strlen(s) != 36) return false;
+    for (int i = 0; i < 36; i++) {
+        char c = s[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return false;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+            return false; /* lowercase hex only — canonical form */
+        }
+    }
+    return true;
+}
+
+/* Axis binding kind: 0 = None, 1..6 = canonical axis (index + 1),
+ * 7 = Triggers. button: canonical button bit, or -1 when the
+ * default mapping leaves the action unbound. */
+struct GameControlDefaultBinding {
+    int32_t mode; /* LpGameControlMode value; CAPTIVE shares Avatar's rows */
+    const char* label;
+    int32_t axis_kind;
+    int32_t button;
+    int32_t invert; /* 0/1 */
+};
+
+/* Avatar (and Captive) rows. */
+static const GameControlDefaultBinding kGameControlAvatar[] = {
+    {0, "Strafe left/right", 1, -1, 1},
+    {0, "Advance forward/back", 2, -1, 1},
+    {0, "Turn left/right", 3, -1, 1},
+    {0, "Look up/down", 4, -1, 0},
+    {0, "Fly up/down", 7, -1, 0},
+    {0, "Zoom +/-", 0, -1, 0},
+    {0, "Scroll +/-", 0, -1, 0},
+    {0, "Jump", 0, 0, 0},
+    {0, "Crouch", 0, 1, 0},
+    {0, "Toggle sit", 0, 2, 0},
+    {0, "Toggle mouse cursor", 0, 4, 0},
+    {0, "Toggle speak", 0, 5, 0},
+    {0, "Toggle mouselook", 0, 6, 0},
+    {0, "Toggle flycam", 0, 8, 0},
+    {0, "Advance forward", 0, 11, 0},
+    {0, "Advance back", 0, 12, 0},
+    {0, "Strafe left", 0, 13, 0},
+    {0, "Strafe right", 0, 14, 0},
+    {0, "Scroll +", 0, -1, 0},
+    {0, "Scroll -", 0, -1, 0},
+};
+/* Mouselook: Avatar's rows + mouse clicks on the shoulders + ESC. */
+static const GameControlDefaultBinding kGameControlMouselook[] = {
+    {1, "Strafe left/right", 1, -1, 1},
+    {1, "Advance forward/back", 2, -1, 1},
+    {1, "Turn left/right", 3, -1, 1},
+    {1, "Look up/down", 4, -1, 0},
+    {1, "Fly up/down", 7, -1, 0},
+    {1, "Zoom +/-", 0, -1, 0},
+    {1, "Scroll +/-", 0, -1, 0},
+    {1, "Jump", 0, 0, 0},
+    {1, "Crouch", 0, 1, 0},
+    {1, "Toggle sit", 0, 2, 0},
+    {1, "Toggle mouse cursor", 0, 4, 0},
+    {1, "Toggle speak", 0, 5, 0},
+    {1, "Toggle mouselook", 0, 6, 0},
+    {1, "Toggle flycam", 0, 8, 0},
+    {1, "Advance forward", 0, 11, 0},
+    {1, "Advance back", 0, 12, 0},
+    {1, "Strafe left", 0, 13, 0},
+    {1, "Strafe right", 0, 14, 0},
+    {1, "Scroll +", 0, -1, 0},
+    {1, "Scroll -", 0, -1, 0},
+    {1, "Mouse click left", 0, 9, 0},
+    {1, "Mouse click right", 0, 10, 0},
+    {1, "ESC", 0, -1, 0},
+};
+/* Cursor: left stick drives the cursor; buttons are Mouselook's. */
+static const GameControlDefaultBinding kGameControlCursor[] = {
+    {4, "Mouse left/right", 1, -1, 1},
+    {4, "Mouse up/down", 2, -1, 1},
+    {4, "Turn left/right", 3, -1, 1},
+    {4, "Look up/down", 4, -1, 0},
+    {4, "Fly up/down", 7, -1, 0},
+    {4, "Jump", 0, 0, 0},
+    {4, "Crouch", 0, 1, 0},
+    {4, "Toggle sit", 0, 2, 0},
+    {4, "Toggle mouse cursor", 0, 4, 0},
+    {4, "Toggle speak", 0, 5, 0},
+    {4, "Toggle mouselook", 0, 6, 0},
+    {4, "Toggle flycam", 0, 8, 0},
+    {4, "Advance forward", 0, 11, 0},
+    {4, "Advance back", 0, 12, 0},
+    {4, "Strafe left", 0, 13, 0},
+    {4, "Strafe right", 0, 14, 0},
+    {4, "Scroll +", 0, -1, 0},
+    {4, "Scroll -", 0, -1, 0},
+    {4, "Mouse click left", 0, 9, 0},
+    {4, "Mouse click right", 0, 10, 0},
+    {4, "ESC", 0, -1, 0},
+};
+/* Flycam. */
+static const GameControlDefaultBinding kGameControlFlycam[] = {
+    {2, "Truck left/right", 1, -1, 1},
+    {2, "Dolly forward/back", 2, -1, 1},
+    {2, "Pan left/right", 3, -1, 1},
+    {2, "Tilt up/down", 4, -1, 0},
+    {2, "Boom up/down", 7, -1, 0},
+    {2, "Roll CCW/CW", 0, -1, 0},
+    {2, "Zoom out", 0, 0, 0},
+    {2, "Zoom in", 0, 3, 0},
+    {2, "Toggle mouse cursor", 0, 4, 0},
+    {2, "Toggle flycam", 0, 8, 0},
+    {2, "Unroll", 0, -1, 0},
+    {2, "Roll CCW", 0, -1, 0},
+    {2, "Roll CW", 0, -1, 0},
+    {2, "Orbit", 0, 10, 0},
+    {2, "ESC", 0, -1, 0},
+};
+
+static const GameControlDefaultBinding* game_control_default_lookup(
+    int32_t mode, const char* label) {
+    if (label == nullptr) return nullptr;
+    /* Captive (3) reuses Avatar's mapping. */
+    int32_t table_mode = (mode == 3) ? 0 : mode;
+    const GameControlDefaultBinding* table = nullptr;
+    size_t count = 0;
+    switch (table_mode) {
+        case 0:
+            table = kGameControlAvatar;
+            count = sizeof(kGameControlAvatar) /
+                    sizeof(kGameControlAvatar[0]);
+            break;
+        case 1:
+            table = kGameControlMouselook;
+            count = sizeof(kGameControlMouselook) /
+                    sizeof(kGameControlMouselook[0]);
+            break;
+        case 2:
+            table = kGameControlFlycam;
+            count = sizeof(kGameControlFlycam) /
+                    sizeof(kGameControlFlycam[0]);
+            break;
+        case 4:
+            table = kGameControlCursor;
+            count = sizeof(kGameControlCursor) /
+                    sizeof(kGameControlCursor[0]);
+            break;
+        default:
+            return nullptr;
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (std::strcmp(table[i].label, label) == 0) return &table[i];
+    }
+    return nullptr;
+}
+
+int32_t lp_game_control_calibrate(
+    const LpGameControlAxisOptions* options, int32_t raw) {
+    if (options == nullptr) return 0;
+    if (options->dead_zone < 0 ||
+        options->dead_zone > LP_GAME_CONTROL_MAX_DEAD_ZONE)
+        return 0;
+    if (options->offset < -LP_GAME_CONTROL_MAX_AXIS_OFFSET ||
+        options->offset > LP_GAME_CONTROL_MAX_AXIS_OFFSET)
+        return 0;
+    long v = ((long)raw + options->offset) * options->multiplier;
+    if (v > LP_GAME_CONTROL_MAX_AXIS_VALUE)
+        v = LP_GAME_CONTROL_MAX_AXIS_VALUE;
+    if (v < LP_GAME_CONTROL_MIN_AXIS_VALUE)
+        v = LP_GAME_CONTROL_MIN_AXIS_VALUE;
+    if (v < 0 ? -v < options->dead_zone : v < options->dead_zone)
+        return 0;
+    return (int32_t)v;
+}
+
+LpStatus lp_game_control_fan_out_trigger_pair(
+    int32_t value, int32_t* left_trigger, int32_t* right_trigger) {
+    if (left_trigger == nullptr || right_trigger == nullptr)
+        return LP_INVALID_ARGUMENT;
+    if (value < 0) {
+        *left_trigger = (-value > LP_GAME_CONTROL_MAX_AXIS_VALUE)
+                            ? LP_GAME_CONTROL_MAX_AXIS_VALUE
+                            : -value;
+        *right_trigger = 0;
+    } else {
+        *left_trigger = 0;
+        *right_trigger = (value > LP_GAME_CONTROL_MAX_AXIS_VALUE)
+                             ? LP_GAME_CONTROL_MAX_AXIS_VALUE
+                             : value;
+    }
+    return LP_OK;
+}
+
+int32_t lp_game_control_merge_triggers(int32_t left_trigger,
+                                       int32_t right_trigger) {
+    int32_t v = right_trigger - left_trigger;
+    if (v > LP_GAME_CONTROL_MAX_AXIS_VALUE)
+        v = LP_GAME_CONTROL_MAX_AXIS_VALUE;
+    if (v < LP_GAME_CONTROL_MIN_AXIS_VALUE)
+        v = LP_GAME_CONTROL_MIN_AXIS_VALUE;
+    return v;
+}
+
+int32_t lp_game_control_num_semantic_axes(int32_t mode) {
+    switch (mode) {
+        case 0: case 1: case 3: return 5;
+        case 2: return 7;
+        case 4: return 6;
+        case -1: return 0;
+        default: return -1;
+    }
+}
+
+int32_t lp_game_control_mode_wire(int32_t mode) {
+    switch (mode) {
+        case 0: return 0;
+        case 1: return 1;
+        case 2: return 2;
+        case 3: return 3;
+        case 4: return 4;
+        default: return -1;
+    }
+}
+
+int32_t lp_game_control_run_update(int32_t running,
+                                   int32_t movement_magnitude) {
+    /* 0.9 engage / 0.7 release over MAX_AXIS_VALUE 32767:
+     * engage past 29490 (0.9 * 32767 = 29490.3), release
+     * below 22937 (0.7 * 32767 = 22936.9). The core compares
+     * fractions (float), so the boundary is the float
+     * comparison, not an integer cut — the stub uses the
+     * same float comparison. */
+    float fraction = (float)movement_magnitude /
+                     (float)LP_GAME_CONTROL_MAX_AXIS_VALUE;
+    if (fraction > LP_GAME_CONTROL_RUN_ENGAGE_FRACTION) return 1;
+    if (fraction < LP_GAME_CONTROL_RUN_RELEASE_FRACTION) return 0;
+    return running ? 1 : 0;
+}
+
+int32_t lp_game_control_default_axis(int32_t mode,
+                                     const char* label) {
+    const GameControlDefaultBinding* b =
+        game_control_default_lookup(mode, label);
+    if (b == nullptr) return -1;
+    return b->axis_kind;
+}
+
+int32_t lp_game_control_default_button(int32_t mode,
+                                       const char* label) {
+    const GameControlDefaultBinding* b =
+        game_control_default_lookup(mode, label);
+    if (b == nullptr) return -1;
+    return b->button;
+}
+
+int32_t lp_game_control_default_invert(int32_t mode,
+                                       const char* label) {
+    const GameControlDefaultBinding* b =
+        game_control_default_lookup(mode, label);
+    if (b == nullptr) return -1;
+    return b->invert;
+}
+
+LpStatus lp_game_control_feed_input(const float* axes,
+                                    uint32_t buttons) {
+    (void)buttons; /* no engine: the axes are never read */
+    if (axes == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is fed */
+}
+
+LpStatus lp_game_control_feed_keyboard(uint64_t action_flags,
+                                       int32_t is_running) {
+    (void)action_flags;
+    if (is_running != 0 && is_running != 1)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is fed */
+}
+
+LpStatus lp_game_control_set_mode(int32_t mode) {
+    if (mode < -1 || mode > 4) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no mode is set */
+}
+
+int32_t lp_game_control_mode(void) {
+    return -1; /* base not linked: no live mode to read */
+}
+
+int32_t lp_game_control_enabled(void) {
+    return -1; /* base not linked: no live gate to read */
+}
+
+LpStatus lp_game_control_set_cursor_position(
+    int32_t pixel_x, int32_t pixel_y, int32_t rect_width,
+    int32_t rect_height) {
+    (void)pixel_x; (void)pixel_y;
+    if (rect_width < 0 || rect_height < 0)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no cursor is fed */
+}
+
+LpStatus lp_game_control_set_cursor_buttons(int32_t left_down,
+                                            int32_t right_down) {
+    if ((left_down != 0 && left_down != 1) ||
+        (right_down != 0 && right_down != 1))
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no buttons are fed */
+}
+
+LpStatus lp_game_control_sit_on_ground(void) {
+    return LP_NOT_LINKED; /* no session: no AgentUpdate sent */
+}
+
+LpStatus lp_game_control_stand_up(void) {
+    return LP_NOT_LINKED; /* no session: no AgentUpdate sent */
+}
+
+LpStatus lp_game_control_request_sit_on_object(
+    const char* target_id, const float* offset_xyz) {
+    (void)offset_xyz; /* NULL = 0, 0, 0; any values are accepted */
+    if (!game_control_is_canonical_uuid(target_id))
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: no AgentRequestSit sent */
+}
+
+LpStatus lp_game_control_server_state(
+    LpGameControlServerState* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* The defined empty form: mode AVATAR, all zeros. */
+    out->mode = LP_GAME_CONTROL_MODE_AVATAR;
+    for (int i = 0; i < LP_GAME_CONTROL_AXIS_COUNT; i++)
+        out->axes[i] = 0;
+    out->buttons = 0;
+    for (int i = 0; i < 7; i++) out->semantic_axes[i] = 0;
+    out->semantic_buttons = 0;
+    return LP_NOT_LINKED; /* no session: no live state held */
+}
+
+LpStatus lp_game_control_actions(LpGameControlActions* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* The defined empty form: all zeros. */
+    out->control_flags = 0;
+    out->is_running = 0;
+    out->yaw_amplitude = 0.0f;
+    out->pitch_amplitude = 0.0f;
+    out->mouse_dx = 0.0f;
+    out->mouse_dy = 0.0f;
+    out->zoom_amplitude = 0.0f;
+    out->scroll_amplitude = 0.0f;
+    out->misc_bits = 0;
+    out->mouse_button_bits = 0;
+    for (int i = 0; i < 7; i++) out->flycam_channels[i] = 0.0f;
+    out->flycam_misc_bits = 0;
+    out->flycam_orbit = 0;
+    return LP_NOT_LINKED; /* no session: no live actions held */
+}
+
+LpStatus lp_game_control_set_server_frame_rate(float fps) {
+    if (fps != fps) return LP_INVALID_ARGUMENT; /* NaN */
+    (void)fps; /* <= 0 restores the 45 Hz default in the core */
+    return LP_NOT_LINKED; /* no session: no rate is set */
+}
+
+LpStatus lp_game_control_set_send_to_server(int32_t enabled) {
+    if (enabled != 0 && enabled != 1) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no session: nothing is gated */
+}
+
+int32_t lp_game_control_send_to_server(void) {
+    return -1; /* base not linked: no live flag to read */
+}
+
+LpStatus lp_game_control_clear(void) {
+    return LP_NOT_LINKED; /* no session: no engine state held */
+}
+
+int32_t lp_game_control_next_packet(void) {
+    return -1; /* base not linked: no engine sequence to read */
+}
+
+/* ---- Rumble (Games extension) — SHELL-LOCAL stub. ------------- */
+/* These are NOT base symbols: the shell's gamepad adapter
+ * implements them against the device. This stub exists only
+ * so the harness link-checks; with no gamepad device in this
+ * VM every trigger returns LP_NOT_LINKED, and the toggles
+ * getter echoes the shell default (all OFF, opt-in). */
+
+LpStatus lp_game_control_rumble_trigger(int32_t action) {
+    if (action < 0 || action > 2) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no gamepad device present */
+}
+
+LpStatus lp_game_control_rumble_set_toggles(
+    const LpGameControlRumbleSettings* settings) {
+    if (settings == nullptr) return LP_INVALID_ARGUMENT;
+    if ((settings->teleport != 0 && settings->teleport != 1) ||
+        (settings->im_arrival != 0 && settings->im_arrival != 1) ||
+        (settings->collision != 0 && settings->collision != 1))
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no gamepad device present */
+}
+
+LpStatus lp_game_control_rumble_toggles(
+    LpGameControlRumbleSettings* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* The shell default: all OFF (opt-in). */
+    out->teleport = 0;
+    out->im_arrival = 0;
+    out->collision = 0;
+    return LP_NOT_LINKED; /* no gamepad device present */
+}
+
 } // extern "C"

@@ -15984,6 +15984,879 @@ LpStatus lp_chat_history_apply_csv(const char* resident_id,
 LpStatus lp_chat_history_archive_text(const char* resident_id,
                                       char* out, size_t out_len);
 
+/* ---- Game controller / joystick support (U-55, design §14) ---------- */
+/*
+ * Contract for the base's U-55 game-control surface, landed in
+ * linkpoint-base main a87bd38f (local ba1d2bc8, tree 867fd246;
+ * landing record docs/WORK-QUEUE.md U-55; suite 1004 -> 1028,
+ * +24: 19 GameControlTest + 5 GameControlSessionTest; konanc
+ * linux_x64 clean on the final tree, 119 sources; live leg vs
+ * the local OpenSim: login ok, 13 caps, gate false — the seed
+ * answers a SimulatorFeatures cap URL whose map lacks the key
+ * — controller feed stick-up + SOUTH -> AgentUpdate 0x411
+ * (AT_POS | UP_POS) with 0 GameControlData, keyboard W+run ->
+ * 0x411 with FAST_AT and no NUDGE_AT_POS, sit/stand one
+ * AgentUpdate each). Source of truth (read-only — the local
+ * base-seed clone is STALE at HEAD 9ab9dd4, so the surface
+ * below was pinned from remote base main f251ca87 via the
+ * GitHub API, never from the local clone):
+ *   core/input/GameControl.kt — modes, canonical axes/buttons,
+ *     semantic slots, calibration, trigger fan-out/merge,
+ *     default mode mappings verbatim, keyboard translation,
+ *     computeServerState / computeActions, run hysteresis,
+ *     GameControlEngine, region gate
+ *   core/net/Wire.kt — the full 32-bit AgentControl table
+ *     (ALWAYS_RUN deleted — it is NUDGE_AT_POS, bit 19),
+ *     Msg.GameControlData High 33 (send-only), Msg.AgentRequestSit
+ *     High 6, Msg.GameControlInput High 32 (deprecated, never sent)
+ *   core/net/Messages.kt — gameControlData + agentRequestSit
+ *     builders (trailing-zero axis truncation, U32 button blocks,
+ *     unreliable GameControlData, reliable AgentRequestSit)
+ *   core/ViewerSession.kt — gameControl engine +
+ *     gameControlEnabled / gameControlActions flows,
+ *     feedGameControlInput, setGameControlMode, cursor
+ *     position/buttons, sitOnGround/standUp one-pulse verbs,
+ *     requestSitOnObject, maybeSendGameControlData, setMovement
+ *     rewritten onto the engine (FAST_AT only, never the
+ *     deleted bit)
+ *   core/input/GameControlTest.kt (19 tests) +
+ *     jvmTest GameControlSessionTest.kt (5 tests) — the
+ *     vectors the harness below re-pins
+ *   design §14 U-55 — CORE LANDED 2026-11-30.
+ * Official viewer 26.5 @ cf586871 (llgamecontrol.h/.cpp,
+ * message_template-26.5.msg, indra_constants.h,
+ * llappviewer.cpp sendGameControlData, llviewerregion.cpp
+ * gameControlEnabled) governs; never invent protocol
+ * behaviour.
+ *
+ * The mechanism, whole (the viewer's, SDL-neutral so every
+ * shell can feed it):
+ *   - A device normalises hardware to the six canonical axes
+ *     + 32 canonical buttons. Canonical axis values are S16
+ *     in SDL convention: stick up/left is NEGATIVE, stick
+ *     down/right is POSITIVE; triggers are one-sided
+ *     [0, 32767]. A deflection is positive-half minus
+ *     negative-half, so stick-up LEFTY has deflection
+ *     -32767 and the default per-action invert (true for
+ *     Strafe / Advance / Turn) flips it to +32767 -> AT_POS.
+ *     Stick up = forward, end to end (F55.1).
+ *   - A "Fly up/down" action bound to the trigger pair means
+ *     the left trigger feeds the action's negative side and
+ *     the right trigger its positive side.
+ *   - Per-mode mappings bind canonical inputs to logical
+ *     actions; action labels are the viewer's exact strings
+ *     (the keys of the ModeMappings tables) — a shell that
+ *     persists mappings must keep them verbatim. The
+ *     built-in defaults are verbatim from
+ *     LLGameControllerManager::buildDefaultModeMappings
+ *     (llgamecontrol.cpp:713-885); Captive reuses Avatar's
+ *     mapping (the viewer's own makeMode call).
+ *   - One canonical input state feeds BOTH the local avatar
+ *     control (AgentUpdate control flags, via computeActions)
+ *     AND the scripted-object wire state (GameControlData,
+ *     via computeServerState) — the two must never diverge
+ *     (survey F295.4), so both translate from the same state.
+ *   - Calibration (computeModifiedValue): clamp((raw +
+ *     offset) * multiplier), then zero inside the dead zone.
+ *     Defaults: multiplier 1, dead zone 2048 of 32767 (max
+ *     16384), offset 0 (max +/-16384).
+ *   - Trigger fan-out: a bidirectional axis value fans
+ *     across the trigger pair (negative part -> left
+ *     trigger, positive part -> right trigger). The merge
+ *     is the device-routing inverse (right minus left) —
+ *     it is NOT how the semantic slots combine the pair:
+ *     in computeServerState the two halves are separate
+ *     bindings and the slot takes the strongest (max-wins),
+ *     so LT 10000 + RT 25000 gives RISE +25000, not +15000
+ *     (F55.6).
+ *   - Run hysteresis (llgamecontrol.cpp:2383): engage past
+ *     90% of full stick magnitude, release below 70%.
+ *     Analog->digital threshold in computeAgentActions:
+ *     4096 (32768/8).
+ *   - Keyboard translation (setExternalInput): the
+ *     AGENT_CONTROL_* bits that map directly onto a
+ *     canonical axis, at half (walk, 16383) / full (run,
+ *     32767) magnitude, plus the buttons reverse-looked-up
+ *     through the live mapping. Example the survey pins:
+ *     keyboard C (crouch = UP_NEG) yields LEFT_TRIGGER
+ *     -16383 plus BUTTON_EAST pressed (Crouch's default
+ *     binding). F55.1: the keyboard translation writes
+ *     control-flag polarity directly, so keyboard W is
+ *     +16383 on the canonical LEFTY while stick-up is
+ *     -32767; the semantic fold-in agrees (+16383 ADVANCE
+ *     either way).
+ *   - ModeButtons: every pressed button (controller OR
+ *     keyboard-simulated) sets the bit for whichever action
+ *     is CURRENTLY bound to it, looked up against the mode's
+ *     DEFAULT mapping — not the bit matching the button's
+ *     own canonical index. In Cursor mode the hardware mouse
+ *     buttons also count as "Mouse click left/right".
+ *   - GameControlData (High 33, NotTrusted, Zerocoded,
+ *     unreliable, send-only — no parse arm): AgentData
+ *     (AgentID, SessionID, Packet U8 sequence wrapping
+ *     255 -> 0, ActionMode 0 Avatar / 1 Mouselook /
+ *     2 Flycam / 3 Captive / 4 Cursor) + canonical Axes
+ *     (S16, <= 6, trailing zeros truncated) + Buttons (U32
+ *     mask, count 0 when empty) + ModeAxes (S16, per-mode
+ *     slot count: Avatar/Mouselook/Captive 5, Flycam 7,
+ *     Cursor 6, trailing zeros truncated) + ModeButtons
+ *     (U32, bit = the canonical index the action is mapped
+ *     to BY DEFAULT). Zerocoded in the template, but like
+ *     every other zerocoded-template builder it goes out
+ *     through Circuit.send's plain encode — the base never
+ *     zero-encodes outbound packets (F55.3). Body size for
+ *     the empty state is 38 bytes (2 UUIDs + packet + mode +
+ *     3 count bytes).
+ *   - AgentRequestSit (High 6, reliable): AgentData +
+ *     TargetObject (TargetID + Offset vec3). Sitting on the
+ *     ground and standing up are AgentUpdate control flags
+ *     (SIT_ON_GROUND / STAND_UP), not messages: each rides
+ *     exactly ONE AgentUpdate (one-pulse — a lost
+ *     unreliable packet means the sit did not happen and
+ *     the shell retries).
+ *   - The 32-bit AgentControl table is verbatim from
+ *     indra_constants.h:290-357. The base used to carry
+ *     only 9 of them — and its tenth, ALWAYS_RUN = 0x80000,
+ *     was not a viewer flag at all: bit 19 is
+ *     AGENT_CONTROL_NUDGE_AT_POS, and there is no
+ *     ALWAYS_RUN anywhere in the viewer (F295.1). "Always
+ *     run" is a client-side setting; run on the wire is
+ *     just FAST_AT, driven by the 0.9/0.7 stick-magnitude
+ *     hysteresis. ALWAYS_RUN is DELETED here, not
+ *     deprecated: every fast AgentUpdate the base sent
+ *     before this carried a spurious nudge impulse bit
+ *     alongside FAST_AT. There is deliberately NO
+ *     LP_AGENT_CONTROL_ALWAYS_RUN in this header.
+ *   - Send scheduling (the viewer's, in milliseconds): a
+ *     state change pulls the next-send deadline up to at
+ *     most now + the minimum send period (never earlier
+ *     than the already-pending deadline); after a send the
+ *     deadline moves to now + max(resend period, minimum
+ *     period), with the resend period starting at 100 ms
+ *     and x4 per resend. The minimum send period is
+ *     max(1/serverFrameRate, 1/45 Hz); the server frame
+ *     rate defaults to 45 Hz and clamps to [1, 45]; <= 0
+ *     restores the 45 Hz default. The packet sequence
+ *     keeps running across regions.
+ *   - The region gate (llviewerregion.cpp): resolve the
+ *     SimulatorFeatures *capability URL* from the seed,
+ *     then GET that URL — the returned map IS the feature
+ *     map. A seed POST alone does NOT return the features;
+ *     it returns the cap URL. The first draft of the gate
+ *     made the one-step mistake and would have read false
+ *     forever on a grid that offers the feature; the live
+ *     leg caught it before landing. The gate fails closed
+ *     (false) when the region does not answer, does not
+ *     carry the key, or the fetch fails. The session checks
+ *     the gate BEFORE the engine's send poll, so while
+ *     unsupported the resend deadline is left untouched
+ *     and the first frame after the feature appears sends
+ *     immediately. The local OpenSim answers the cap URL
+ *     but its feature map lacks the key, so the gate is
+ *     false there and no GameControlData is ever sent.
+ *   - The LSL half (`game_control` event,
+ *     PERMISSION_GAME_CONTROL, llGetGameControlMode/Axes/
+ *     Buttons) is server-side: no viewer code exists for
+ *     it. The core's half is the GameControlData send +
+ *     mode state that drives the event.
+ *   - No camera model in core (F55.4): turn/look amplitudes
+ *     + flycam channels are EXPOSED on GameControlActions
+ *     for shells to consume; bodyYaw is NOT integrated from
+ *     yaw amplitude (no pinned turn-rate constant — a U-61
+ *     follow-up). The mode is shell-set; the core never
+ *     auto-derives CAPTIVE from the avatar's parent
+ *     (sitting) (F55.5). F55.2 doc/code drift: the template
+ *     doc names Flycam ModeButtons bit 4 "Toggle AltZoom"
+ *     and bit 10 "Roll CW", but the code binds SELECT ->
+ *     "Toggle mouse cursor" and R_SHOULDER -> "Orbit"
+ *     (Roll CCW/CW are unbound by default); the slot INDEX
+ *     is what scripts see, and this contract follows the
+ *     code.
+ *   - Games extension (design §14, Nov 30, 2026): haptics /
+ *     controller rumble — rumble on teleport, on IM
+ *     arrival, on collision, per-action toggles — is the
+ *     feel half of this entry, a shell adapter over the
+ *     core input surface. There is NO core rumble surface:
+ *     a code search of remote base main f251ca87 finds
+ *     zero hits for "rumble" or "haptic" anywhere in the
+ *     tree. The rumble trigger + per-action toggles below
+ *     are therefore SHELL-LOCAL symbols, implemented by
+ *     the Linux shell's gamepad adapter (Qt/evdev layer),
+ *     NOT part of the base export, and NOT counted in the
+ *     freeze. The base export must NOT provide them.
+ *
+ * COUNTED NAMES (this section): +17, PROPOSED-ONLY — the
+ * freeze moves 285 -> 302 standalone / 295 -> 312 standing
+ * order. The nine pure helpers below are computed for real
+ * by the stub and are NOT counted names, exactly as the
+ * cycle-45/51/52/53/54/55 pure helpers. The three
+ * SHELL-LOCAL rumble functions are NOT counted either —
+ * they are not base symbols.
+ * They are PROPOSED-ONLY until the U-55 C-ABI claim freezes
+ * them.
+ *
+ * STATUS (Dec 2, 2026): same as the login/animesh/E-1/macro
+ * surfaces — the base does NOT yet export these symbols.
+ * These declarations are the TARGET CONTRACT the base-side
+ * export must satisfy.
+ */
+
+/* Game-control constants (GameControl.kt, verbatim). */
+#define LP_GAME_CONTROL_AXIS_COUNT 6
+#define LP_GAME_CONTROL_BUTTON_COUNT 32
+#define LP_GAME_CONTROL_MAX_AXIS_VALUE 32767
+#define LP_GAME_CONTROL_MIN_AXIS_VALUE (-32768)
+#define LP_GAME_CONTROL_AXIS_THRESHOLD 4096
+#define LP_GAME_CONTROL_DEFAULT_DEAD_ZONE 2048
+#define LP_GAME_CONTROL_MAX_DEAD_ZONE 16384
+#define LP_GAME_CONTROL_MAX_AXIS_OFFSET 16384
+#define LP_GAME_CONTROL_RUN_ENGAGE_FRACTION 0.9f
+#define LP_GAME_CONTROL_RUN_RELEASE_FRACTION 0.7f
+#define LP_GAME_CONTROL_DEFAULT_SERVER_FRAME_RATE_HZ 45.0f
+#define LP_GAME_CONTROL_MIN_SERVER_FRAME_RATE_HZ 1.0f
+#define LP_GAME_CONTROL_FIRST_RESEND_PERIOD_MS 100L
+#define LP_GAME_CONTROL_RESEND_EXPANSION_RATE 4L
+/* Wire numbers (Wire.kt Msg table, verbatim). */
+#define LP_MSG_GAME_CONTROL_DATA_HIGH 33
+#define LP_MSG_AGENT_REQUEST_SIT_HIGH 6
+#define LP_MSG_GAME_CONTROL_INPUT_HIGH 32 /* deprecated predecessor
+    * ("remove once all simulators support GameControlData").
+    * Never sent — kept so the wire table is complete. */
+
+/* The 32 AGENT_CONTROL_* bits, verbatim from the official
+ * viewer's indra_constants.h:290-357 (@ cf586871).
+ * Bit 19 is NUDGE_AT_POS — there is deliberately NO
+ * LP_AGENT_CONTROL_ALWAYS_RUN in this header (F295.1). */
+#define LP_AGENT_CONTROL_AT_POS         0x1L
+#define LP_AGENT_CONTROL_AT_NEG         0x2L
+#define LP_AGENT_CONTROL_LEFT_POS       0x4L
+#define LP_AGENT_CONTROL_LEFT_NEG       0x8L
+#define LP_AGENT_CONTROL_UP_POS         0x10L
+#define LP_AGENT_CONTROL_UP_NEG         0x20L
+#define LP_AGENT_CONTROL_PITCH_POS      0x40L
+#define LP_AGENT_CONTROL_PITCH_NEG      0x80L
+#define LP_AGENT_CONTROL_YAW_POS        0x100L
+#define LP_AGENT_CONTROL_YAW_NEG        0x200L
+#define LP_AGENT_CONTROL_FAST_AT        0x400L
+#define LP_AGENT_CONTROL_FAST_LEFT      0x800L
+#define LP_AGENT_CONTROL_FAST_UP        0x1000L
+#define LP_AGENT_CONTROL_FLY            0x2000L
+#define LP_AGENT_CONTROL_STOP           0x4000L
+#define LP_AGENT_CONTROL_FINISH_ANIM    0x8000L
+#define LP_AGENT_CONTROL_STAND_UP       0x10000L
+#define LP_AGENT_CONTROL_SIT_ON_GROUND  0x20000L
+#define LP_AGENT_CONTROL_MOUSELOOK      0x40000L
+#define LP_AGENT_CONTROL_NUDGE_AT_POS   0x80000L
+#define LP_AGENT_CONTROL_NUDGE_AT_NEG   0x100000L
+#define LP_AGENT_CONTROL_NUDGE_LEFT_POS 0x200000L
+#define LP_AGENT_CONTROL_NUDGE_LEFT_NEG 0x400000L
+#define LP_AGENT_CONTROL_NUDGE_UP_POS   0x800000L
+#define LP_AGENT_CONTROL_NUDGE_UP_NEG   0x1000000L
+#define LP_AGENT_CONTROL_TURN_LEFT      0x2000000L
+#define LP_AGENT_CONTROL_TURN_RIGHT     0x4000000L
+#define LP_AGENT_CONTROL_AWAY           0x8000000L
+#define LP_AGENT_CONTROL_LBUTTON_DOWN   0x10000000L
+#define LP_AGENT_CONTROL_LBUTTON_UP     0x20000000L
+#define LP_AGENT_CONTROL_ML_LBUTTON_DOWN 0x40000000L
+#define LP_AGENT_CONTROL_ML_LBUTTON_UP  0x80000000L
+
+/* The viewer's game-control mode (GameControlMode.wire).
+ * NONE has no wire value and is never sent. */
+typedef enum LpGameControlMode {
+    LP_GAME_CONTROL_MODE_AVATAR = 0,
+    LP_GAME_CONTROL_MODE_MOUSELOOK = 1,
+    LP_GAME_CONTROL_MODE_FLYCAM = 2,
+    LP_GAME_CONTROL_MODE_CAPTIVE = 3,
+    LP_GAME_CONTROL_MODE_CURSOR = 4,
+    LP_GAME_CONTROL_MODE_NONE = -1
+} LpGameControlMode;
+
+/* The six canonical axes (GameControlAxis.index). */
+typedef enum LpGameControlAxis {
+    LP_GAME_CONTROL_AXIS_LEFT_X = 0,
+    LP_GAME_CONTROL_AXIS_LEFT_Y = 1,
+    LP_GAME_CONTROL_AXIS_RIGHT_X = 2,
+    LP_GAME_CONTROL_AXIS_RIGHT_Y = 3,
+    LP_GAME_CONTROL_AXIS_LEFT_TRIGGER = 4,
+    LP_GAME_CONTROL_AXIS_RIGHT_TRIGGER = 5
+} LpGameControlAxis;
+
+/* The 32 canonical buttons, SDL naming
+ * (GameControlButton.bit). */
+typedef enum LpGameControlButton {
+    LP_GAME_CONTROL_BUTTON_SOUTH = 0,
+    LP_GAME_CONTROL_BUTTON_EAST = 1,
+    LP_GAME_CONTROL_BUTTON_WEST = 2,
+    LP_GAME_CONTROL_BUTTON_NORTH = 3,
+    LP_GAME_CONTROL_BUTTON_SELECT = 4,
+    LP_GAME_CONTROL_BUTTON_HOME = 5,
+    LP_GAME_CONTROL_BUTTON_START = 6,
+    LP_GAME_CONTROL_BUTTON_LEFT_STICK = 7,
+    LP_GAME_CONTROL_BUTTON_RIGHT_STICK = 8,
+    LP_GAME_CONTROL_BUTTON_LEFT_SHOULDER = 9,
+    LP_GAME_CONTROL_BUTTON_RIGHT_SHOULDER = 10,
+    LP_GAME_CONTROL_BUTTON_DPAD_UP = 11,
+    LP_GAME_CONTROL_BUTTON_DPAD_DOWN = 12,
+    LP_GAME_CONTROL_BUTTON_DPAD_LEFT = 13,
+    LP_GAME_CONTROL_BUTTON_DPAD_RIGHT = 14,
+    LP_GAME_CONTROL_BUTTON_MISC1 = 15,
+    LP_GAME_CONTROL_BUTTON_PADDLE1 = 16,
+    LP_GAME_CONTROL_BUTTON_PADDLE2 = 17,
+    LP_GAME_CONTROL_BUTTON_PADDLE3 = 18,
+    LP_GAME_CONTROL_BUTTON_PADDLE4 = 19,
+    LP_GAME_CONTROL_BUTTON_TOUCHPAD = 20,
+    LP_GAME_CONTROL_BUTTON_21 = 21,
+    LP_GAME_CONTROL_BUTTON_22 = 22,
+    LP_GAME_CONTROL_BUTTON_23 = 23,
+    LP_GAME_CONTROL_BUTTON_24 = 24,
+    LP_GAME_CONTROL_BUTTON_25 = 25,
+    LP_GAME_CONTROL_BUTTON_26 = 26,
+    LP_GAME_CONTROL_BUTTON_27 = 27,
+    LP_GAME_CONTROL_BUTTON_28 = 28,
+    LP_GAME_CONTROL_BUTTON_29 = 29,
+    LP_GAME_CONTROL_BUTTON_30 = 30,
+    LP_GAME_CONTROL_BUTTON_31 = 31
+} LpGameControlButton;
+
+/* Semantic axis slot indices, per mode
+ * (GameControlSemantic). Avatar / Mouselook / Captive. */
+#define LP_GAME_CONTROL_SEMANTIC_STRAFE 0
+#define LP_GAME_CONTROL_SEMANTIC_ADVANCE 1
+#define LP_GAME_CONTROL_SEMANTIC_TURN 2
+#define LP_GAME_CONTROL_SEMANTIC_LOOK 3
+#define LP_GAME_CONTROL_SEMANTIC_RISE 4
+/* Flycam. */
+#define LP_GAME_CONTROL_SEMANTIC_TRUCK 0
+#define LP_GAME_CONTROL_SEMANTIC_DOLLY 1
+#define LP_GAME_CONTROL_SEMANTIC_PAN 2
+#define LP_GAME_CONTROL_SEMANTIC_TILT 3
+#define LP_GAME_CONTROL_SEMANTIC_BOOM 4
+#define LP_GAME_CONTROL_SEMANTIC_ROLL 5
+#define LP_GAME_CONTROL_SEMANTIC_ZOOM 6
+/* Cursor. */
+#define LP_GAME_CONTROL_SEMANTIC_CURSOR_DX 0
+#define LP_GAME_CONTROL_SEMANTIC_CURSOR_DY 1
+#define LP_GAME_CONTROL_SEMANTIC_CURSOR_PX 2
+#define LP_GAME_CONTROL_SEMANTIC_CURSOR_PY 3
+#define LP_GAME_CONTROL_SEMANTIC_CURSOR_NX 4
+#define LP_GAME_CONTROL_SEMANTIC_CURSOR_NY 5
+
+/* One-shot button action bits (GameControlMiscAction,
+ * avatarMiscButtonBridge, edge-triggered). */
+#define LP_GAME_CONTROL_MISC_TOGGLE_FLY 1
+#define LP_GAME_CONTROL_MISC_TOGGLE_SIT 2
+#define LP_GAME_CONTROL_MISC_TOGGLE_SPEAK 4
+#define LP_GAME_CONTROL_MISC_TOGGLE_FLYCAM 8
+#define LP_GAME_CONTROL_MISC_TOGGLE_MOUSELOOK 16
+#define LP_GAME_CONTROL_MISC_TOGGLE_MOUSE_CURSOR 32
+#define LP_GAME_CONTROL_MISC_ESCAPE 64
+/* Mouse-button action bits (GameControlMouseButton,
+ * level-triggered). */
+#define LP_GAME_CONTROL_MOUSE_BUTTON_LEFT 1
+#define LP_GAME_CONTROL_MOUSE_BUTTON_RIGHT 2
+/* Flycam one-shot bits (GameControlFlycamMiscAction,
+ * edge-triggered) and level-triggered modifier. */
+#define LP_GAME_CONTROL_FLYCAM_MISC_UNROLL 1
+#define LP_GAME_CONTROL_FLYCAM_MISC_ESCAPE 2
+#define LP_GAME_CONTROL_FLYCAM_MODIFIER_ORBIT 1
+
+/* Per-axis device options (GameControlAxisOptions):
+ * multiplier (default 1; -1 inverts), dead zone (default
+ * 2048 of 32767, max 16384), offset (default 0, max
+ * +/-16384). */
+typedef struct LpGameControlAxisOptions {
+    int32_t multiplier; /* default 1 */
+    int32_t dead_zone;  /* default 2048, range 0..16384 */
+    int32_t offset;     /* default 0, range -16384..16384 */
+} LpGameControlAxisOptions;
+
+/* One snapshot of canonical controller input, after device
+ * calibration (GameControlInputState): the six S16 axes in
+ * SDL convention (stick up/left negative, triggers one-sided
+ * [0, 32767]), the pressed canonical buttons as a U32 mask
+ * (bit = LpGameControlButton), and the Cursor-mode extras —
+ * the shell-fed on-screen cursor position in pixels from the
+ * upper-left of the cursor_rect_width x cursor_rect_height
+ * rect, and the hardware mouse buttons. */
+typedef struct LpGameControlInputState {
+    int32_t axes[LP_GAME_CONTROL_AXIS_COUNT];
+    uint32_t buttons;
+    int32_t cursor_x;
+    int32_t cursor_y;
+    int32_t cursor_rect_width;
+    int32_t cursor_rect_height;
+    int32_t cursor_left_down;  /* 0/1 */
+    int32_t cursor_right_down; /* 0/1 */
+} LpGameControlInputState;
+
+/* The GameControlData wire state for one frame
+ * (GameControlServerState): the mode, the canonical
+ * axes/buttons (controller + keyboard summed, clamped),
+ * and the semantic axes/buttons in the mode's slot order.
+ * semantic_axes is sized for the largest mode (Flycam, 7);
+ * only the first numSemanticAxesForMode(mode) entries are
+ * meaningful. */
+typedef struct LpGameControlServerState {
+    int32_t mode; /* LpGameControlMode */
+    int32_t axes[LP_GAME_CONTROL_AXIS_COUNT];
+    uint32_t buttons;
+    int32_t semantic_axes[7];
+    uint32_t semantic_buttons;
+} LpGameControlServerState;
+
+/* The local-avatar translation of controller input
+ * (GameControlActions): the AGENT_CONTROL_* flags for the
+ * next AgentUpdate, the analog run state, the turn/look
+ * amplitudes in [-1, 1] (which modulate turn speeds — the
+ * shell's camera owns the application, there is no camera
+ * model in core), the cursor/zoom/scroll amplitudes, the
+ * one-shot toggle bits, the held mouse-button bits, and —
+ * Flycam mode only — the seven flycam channels in [-1, 1]
+ * plus its one-shot misc bits and the level-triggered orbit
+ * modifier. FAST_AT is NOT set here: the session adds it
+ * when is_running (run on the wire is just FAST_AT; there
+ * is no ALWAYS_RUN flag). */
+typedef struct LpGameControlActions {
+    uint64_t control_flags;
+    int32_t is_running; /* 0/1 */
+    float yaw_amplitude;
+    float pitch_amplitude;
+    float mouse_dx;
+    float mouse_dy;
+    float zoom_amplitude;
+    float scroll_amplitude;
+    int32_t misc_bits;
+    int32_t mouse_button_bits;
+    float flycam_channels[7];
+    int32_t flycam_misc_bits;
+    int32_t flycam_orbit; /* 0/1 */
+} LpGameControlActions;
+
+/* Rumble triggers (Games extension, SHELL-LOCAL — see the
+ * section banner: no core surface exists for these). */
+typedef enum LpGameControlRumbleAction {
+    LP_GAME_CONTROL_RUMBLE_TELEPORT = 0,
+    LP_GAME_CONTROL_RUMBLE_IM_ARRIVAL = 1,
+    LP_GAME_CONTROL_RUMBLE_COLLISION = 2
+} LpGameControlRumbleAction;
+
+/* Per-action rumble toggles (Games extension, SHELL-LOCAL).
+ * Shell default: all OFF (0) — rumble is opt-in; the user
+ * enables each action in the Qt 6 settings. No strength or
+ * duration is pinned: the adapter rumbles once, briefly,
+ * per trigger; a strength/duration surface is a follow-up
+ * if a device ever needs it. */
+typedef struct LpGameControlRumbleSettings {
+    int32_t teleport;   /* 0/1 */
+    int32_t im_arrival; /* 0/1 */
+    int32_t collision;  /* 0/1 */
+} LpGameControlRumbleSettings;
+
+/* ---- Pure helpers (NOT counted names — computed for real
+ * by the stub, exactly as the cycle-45/51/52/53/54/55 pure
+ * helpers). ---- */
+
+/*
+ * lp_game_control_calibrate — GameControlAxisOptions.calibrate
+ * (computeModifiedValue): clamp((raw + offset) * multiplier),
+ * then zero inside the dead zone. Returns the calibrated S16
+ * value. options must be non-NULL and valid (dead_zone in
+ * 0..16384, offset in -16384..16384); returns 0 and sets
+ * nothing on a NULL options pointer (there is no error
+ * channel on this pure helper — callers validate first).
+ * (pure helper 1 of 9, PROPOSED-ONLY.)
+ */
+int32_t lp_game_control_calibrate(
+    const LpGameControlAxisOptions* options, int32_t raw);
+
+/*
+ * lp_game_control_fan_out_trigger_pair — fanOutTriggerPair:
+ * fans one bidirectional axis value across the canonical
+ * trigger pair (negative part -> left trigger, positive
+ * part -> right trigger). Writes each in [0, 32767] to
+ * *left_trigger / *right_trigger. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT for a NULL out pointer.
+ * (pure helper 2 of 9, PROPOSED-ONLY.)
+ */
+LpStatus lp_game_control_fan_out_trigger_pair(
+    int32_t value, int32_t* left_trigger, int32_t* right_trigger);
+
+/*
+ * lp_game_control_merge_triggers — mergeTriggers: the
+ * device-routing inverse of the fan-out (right minus left,
+ * clamped to [-32768, 32767]). This is NOT how the semantic
+ * slots combine the pair (there the two halves are separate
+ * bindings and the slot takes the strongest, F55.6).
+ * (pure helper 3 of 9, PROPOSED-ONLY.)
+ */
+int32_t lp_game_control_merge_triggers(int32_t left_trigger,
+                                       int32_t right_trigger);
+
+/*
+ * lp_game_control_num_semantic_axes — numSemanticAxesForMode:
+ * Avatar / Mouselook / Captive 5, Flycam 7, Cursor 6, NONE 0.
+ * Returns -1 for an out-of-range mode.
+ * (pure helper 4 of 9, PROPOSED-ONLY.)
+ */
+int32_t lp_game_control_num_semantic_axes(int32_t mode);
+
+/*
+ * lp_game_control_mode_wire — GameControlMode.wire: the
+ * GameControlData ActionMode for a mode (Avatar 0,
+ * Mouselook 1, Flycam 2, Captive 3, Cursor 4). NONE has no
+ * wire value: returns -1 for NONE and for an out-of-range
+ * mode.
+ * (pure helper 5 of 9, PROPOSED-ONLY.)
+ */
+int32_t lp_game_control_mode_wire(int32_t mode);
+
+/*
+ * lp_game_control_run_update — RunState.update: the analog
+ * run hysteresis as a pure step. `running` is the current
+ * state (0/1); `movement_magnitude` is the largest
+ * |Strafe/Advance| deflection this frame (0..32767).
+ * Returns 1 when running after the update, 0 when walking:
+ * engage past 90% of full deflection, release below 70%.
+ * (pure helper 6 of 9, PROPOSED-ONLY.)
+ */
+int32_t lp_game_control_run_update(int32_t running,
+                                   int32_t movement_magnitude);
+
+/*
+ * lp_game_control_default_axis — the built-in default mode
+ * mapping's axis binding for one action label
+ * (defaultGameControlMappings, verbatim from the viewer):
+ * returns 0 for a None binding, 1..6 for a canonical axis
+ * (axis index + 1, so LEFT_X = 1 ... RIGHT_TRIGGER = 6),
+ * 7 for a Triggers binding, and -1 for an unknown mode or
+ * an action label the mode does not bind. `label` is the
+ * viewer's exact action string, e.g. "Strafe left/right".
+ * Captive reuses Avatar's mapping.
+ * (pure helper 7 of 9, PROPOSED-ONLY.)
+ */
+int32_t lp_game_control_default_axis(int32_t mode,
+                                     const char* label);
+
+/*
+ * lp_game_control_default_button — the built-in default mode
+ * mapping's button binding for one action label: returns the
+ * canonical button bit (0..31) the default mapping assigns
+ * the action, or -1 when the action is unbound by default
+ * (e.g. "Scroll +" in Avatar, "Roll CCW" in Flycam) or the
+ * mode/label is unknown. This is the ModeButtons slot rule:
+ * the bit a pressed button sets is the DEFAULT mapping's
+ * bit for its current action, not the button's own index.
+ * (pure helper 8 of 9, PROPOSED-ONLY.)
+ */
+int32_t lp_game_control_default_button(int32_t mode,
+                                       const char* label);
+
+/*
+ * lp_game_control_default_invert — whether the built-in
+ * default mode mapping inverts one action label (Avatar /
+ * Mouselook / Cursor: Strafe, Advance, Turn; Flycam:
+ * Truck, Dolly, Pan). Returns 1 when inverted, 0 when
+ * bound but not inverted, -1 for an unknown mode or an
+ * action label the mode does not bind.
+ * (pure helper 9 of 9, PROPOSED-ONLY.)
+ */
+int32_t lp_game_control_default_invert(int32_t mode,
+                                       const char* label);
+
+/* ---- Session verbs (COUNTED NAMES — 17 of 17, PROPOSED-ONLY).
+ * Every one of these needs a live session and the real .so;
+ * the stub returns LP_NOT_LINKED for each (getters return
+ * -1) and never performs input, movement, or a send. ---- */
+
+/*
+ * lp_game_control_feed_input — ViewerSession.feedGameControlInput:
+ * feeds normalised canonical axes in [-1, 1] (SDL convention:
+ * stick up/left negative, triggers one-sided [0, 1]), in
+ * LEFTX/LEFTY/RIGHTX/RIGHTY/L_TRIG/R_TRIG order, plus the
+ * pressed canonical buttons as a U32 mask (bit =
+ * LpGameControlButton). The engine calibrates (multiplier /
+ * dead zone / offset), translates the input into AgentUpdate
+ * flags (merged with the keyboard flags) and GameControlData
+ * for scripts, and publishes the amplitudes for shells.
+ * Sends an AgentUpdate immediately when connected, plus a
+ * GameControlData when one is due and the region gate is
+ * open. Out-of-range axis values are clamped by the core,
+ * never rejected. Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands, LP_INVALID_ARGUMENT
+ * for a NULL axes pointer.
+ * (counted name 1 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_game_control_feed_input(const float* axes,
+                                    uint32_t buttons);
+
+/*
+ * lp_game_control_feed_keyboard — GameControlEngine.feedKeyboard
+ * (setExternalInput): feeds keyboard control flags (the
+ * AGENT_CONTROL_* bits from setMovement) so keyboard
+ * movement is mirrored into outgoing GameControlData exactly
+ * as the viewer's setExternalInput does — a keyboard-only
+ * user still produces meaningful ModeAxes for scripts.
+ * `is_running` is the keyboard's run state (0/1). Returns
+ * LP_OK on success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for an is_running outside 0/1.
+ * (counted name 2 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_game_control_feed_keyboard(uint64_t action_flags,
+                                       int32_t is_running);
+
+/*
+ * lp_game_control_set_mode — ViewerSession.setGameControlMode:
+ * sets the game-control mode (shell-set; the core never
+ * auto-derives CAPTIVE from sitting, F55.5). Sends a
+ * GameControlData when one is due and the region gate is
+ * open. Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for a mode outside
+ * -1..4.
+ * (counted name 3 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_game_control_set_mode(int32_t mode);
+
+/*
+ * lp_game_control_mode — the engine's current mode as an
+ * LpGameControlMode value, or -1 when the base is not
+ * linked (no live mode to read). The stub always returns -1.
+ * (counted name 4 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+int32_t lp_game_control_mode(void);
+
+/*
+ * lp_game_control_enabled — ViewerSession.gameControlEnabled:
+ * whether the current region advertises SimulatorFeatures
+ * GameControlEnabled (the two-step gate — seed resolves the
+ * cap URL, GET that URL, read the key; fails closed).
+ * Returns 1 when the gate is open, 0 when closed, -1 when
+ * the base is not linked (no live gate to read). The stub
+ * always returns -1.
+ * (counted name 5 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+int32_t lp_game_control_enabled(void);
+
+/*
+ * lp_game_control_set_cursor_position —
+ * ViewerSession.setGameControlCursorPosition: feeds the
+ * shell's on-screen cursor position for Cursor mode
+ * (pixels from the upper-left of the rect_width x
+ * rect_height rect; the module has no notion of window
+ * geometry, so the shell feeds it). Sends a GameControlData
+ * when one is due and the region gate is open. Returns
+ * LP_OK on success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a negative rect dimension.
+ * (counted name 6 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_game_control_set_cursor_position(
+    int32_t pixel_x, int32_t pixel_y, int32_t rect_width,
+    int32_t rect_height);
+
+/*
+ * lp_game_control_set_cursor_buttons —
+ * ViewerSession.setGameControlCursorButtons: feeds the
+ * hardware mouse buttons for Cursor mode (they count as
+ * "Mouse click left/right"). Sends a GameControlData when
+ * one is due and the region gate is open. Returns LP_OK on
+ * success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a button value outside 0/1.
+ * (counted name 7 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_game_control_set_cursor_buttons(int32_t left_down,
+                                            int32_t right_down);
+
+/*
+ * lp_game_control_sit_on_ground — ViewerSession.sitOnGround:
+ * sits the avatar on the ground: one AgentUpdate carrying
+ * SIT_ON_GROUND. The simulator latches the state transition
+ * on receipt; the bit rides exactly one AgentUpdate (a lost
+ * unreliable packet means the sit did not happen — the shell
+ * retries). Returns LP_OK on success, LP_NOT_LINKED until
+ * the export lands.
+ * (counted name 8 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_game_control_sit_on_ground(void);
+
+/*
+ * lp_game_control_stand_up — ViewerSession.standUp: stands
+ * the avatar up: one AgentUpdate carrying STAND_UP — same
+ * one-pulse rule as lp_game_control_sit_on_ground. Returns
+ * LP_OK on success, LP_NOT_LINKED until the export lands.
+ * (counted name 9 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_game_control_stand_up(void);
+
+/*
+ * lp_game_control_request_sit_on_object —
+ * ViewerSession.requestSitOnObject: asks to sit on a
+ * specific object (AgentRequestSit, High 6, reliable):
+ * AgentData + TargetObject (TargetID + Offset vec3).
+ * `target_id` is the object's canonical UUID string;
+ * `offset_xyz` is the sit offset from the object's position
+ * (3 floats; NULL = 0, 0, 0). Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NULL / non-canonical target id.
+ * (counted name 10 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_game_control_request_sit_on_object(
+    const char* target_id, const float* offset_xyz);
+
+/*
+ * lp_game_control_server_state — the engine's latest wire
+ * state (GameControlEngine.serverState): the mode, the
+ * canonical axes/buttons (controller + keyboard summed,
+ * clamped), and the semantic axes/buttons in the mode's
+ * slot order. Fills `out` (mode AVATAR, all zeros, against
+ * the stub) and returns LP_NOT_LINKED until the export
+ * lands; LP_INVALID_ARGUMENT for a NULL out.
+ * (counted name 11 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_game_control_server_state(
+    LpGameControlServerState* out);
+
+/*
+ * lp_game_control_actions — the engine's latest local-avatar
+ * actions (GameControlEngine.lastActions): the
+ * AGENT_CONTROL_* flags, the analog run state, the
+ * turn/look amplitudes in [-1, 1], the cursor/zoom/scroll
+ * amplitudes, the one-shot toggle bits, the held
+ * mouse-button bits, and — Flycam mode only — the seven
+ * flycam channels plus misc bits and the orbit modifier.
+ * Fills `out` (all zeros against the stub) and returns
+ * LP_NOT_LINKED until the export lands; LP_INVALID_ARGUMENT
+ * for a NULL out.
+ * (counted name 12 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_game_control_actions(LpGameControlActions* out);
+
+/*
+ * lp_game_control_set_server_frame_rate —
+ * GameControlEngine.setServerFrameRate: the server frame
+ * rate the GameControlData send is throttled to. Clamps to
+ * [1, 45] Hz; <= 0 restores the 45 Hz default. Returns
+ * LP_OK on success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NaN rate.
+ * (counted name 13 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_game_control_set_server_frame_rate(float fps);
+
+/*
+ * lp_game_control_set_send_to_server —
+ * GameControlEngine.sendToServer: the "Send GameControl Data
+ * to Server" preference (default true). When off, no
+ * GameControlData is ever due (the deadline is left
+ * untouched). Returns LP_OK on success, LP_NOT_LINKED until
+ * the export lands, LP_INVALID_ARGUMENT for a value
+ * outside 0/1.
+ * (counted name 14 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_game_control_set_send_to_server(int32_t enabled);
+
+/*
+ * lp_game_control_send_to_server — the current sendToServer
+ * preference (1 on, 0 off), or -1 when the base is not
+ * linked (no live flag to read). The stub always returns -1.
+ * (counted name 15 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+int32_t lp_game_control_send_to_server(void);
+
+/*
+ * lp_game_control_clear — GameControlEngine.clear: resets
+ * the input state (disconnect) — input, keyboard, run
+ * hysteresis, last actions, send schedule. The packet
+ * sequence keeps running across regions, as in the viewer.
+ * Returns LP_NOT_LINKED until the export lands (the stub
+ * holds no engine state to clear).
+ * (counted name 16 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_game_control_clear(void);
+
+/*
+ * lp_game_control_next_packet — GameControlEngine.nextPacket:
+ * the next GameControlData packet sequence number (U8,
+ * wrapping after 255). Returns the number, or -1 when the
+ * base is not linked (no engine sequence to read). The stub
+ * always returns -1.
+ * (counted name 17 of 17, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+int32_t lp_game_control_next_packet(void);
+
+/* ---- Rumble (Games extension, SHELL-LOCAL — NOT counted
+ * names, NOT part of the base export. The Linux shell's
+ * gamepad adapter implements these against the device
+ * (evdev FF / SDL haptics — the Qt layer owns the choice);
+ * the stub below implements them only so the harness
+ * link-checks, returning LP_NOT_LINKED (no gamepad device
+ * in this VM). The base export must NOT provide them. ---- */
+
+/*
+ * lp_game_control_rumble_trigger — fires one rumble pulse
+ * for a game event (teleport, IM arrival, collision), when
+ * that action's toggle is on. SHELL-LOCAL. Returns LP_OK
+ * when the pulse was queued, LP_NOT_LINKED when no gamepad
+ * device is present, LP_INVALID_ARGUMENT for an action
+ * outside 0..2.
+ */
+LpStatus lp_game_control_rumble_trigger(int32_t action);
+
+/*
+ * lp_game_control_rumble_set_toggles — sets the per-action
+ * rumble toggles (Games extension). SHELL-LOCAL. Returns
+ * LP_OK on success, LP_NOT_LINKED when no gamepad device
+ * is present (the shell keeps the toggles in its own XDG
+ * settings regardless), LP_INVALID_ARGUMENT for a NULL
+ * settings pointer or a toggle outside 0/1.
+ */
+LpStatus lp_game_control_rumble_set_toggles(
+    const LpGameControlRumbleSettings* settings);
+
+/*
+ * lp_game_control_rumble_toggles — reads the per-action
+ * rumble toggles. SHELL-LOCAL. Fills `out` (all OFF against
+ * the stub — the shell default is opt-in) and returns
+ * LP_NOT_LINKED when no gamepad device is present;
+ * LP_INVALID_ARGUMENT for a NULL out.
+ */
+LpStatus lp_game_control_rumble_toggles(
+    LpGameControlRumbleSettings* out);
+
+/* Deliberately NOT declared: no GameControlData send
+ * symbol (the session's maybeSendGameControlData is
+ * private — the shell drives sends through feed/mode/
+ * cursor verbs and the engine's resend schedule); no
+ * poll-send symbol (same reason — the deadline is the
+ * engine's, checked by the session before the gate); no
+ * LEAP/camera symbol (turn/look amplitudes and flycam
+ * channels ride on LpGameControlActions; bodyYaw is not
+ * integrated from yaw amplitude, F55.4 — a U-61
+ * follow-up); no mode auto-derive symbol (mode is
+ * shell-set, F55.5); no LSL game_control event symbol
+ * (server-side, no viewer code exists for it); no
+ * GameControlInput High 32 send symbol (deprecated,
+ * never sent); no per-axis-options setter symbol (the
+ * shell passes calibrated axes through feed_input — the
+ * options live in the engine, fed by the shell's own
+ * settings file); no rumble strength/duration symbol
+ * (unpinned — one brief pulse per trigger until a device
+ * needs more). */
+
 
 #ifdef __cplusplus
 }
