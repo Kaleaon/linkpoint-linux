@@ -610,18 +610,25 @@ int lp_env_scene_light_strength(float* out);
  * at defaults. NOT emissive (must never trip bloom); NOT
  * ambientOcclusion. CONSEQUENCE: DynamicSH.iblIntensity
  * (ambient) — the Lumiya luminance×4 rule — is SUPERSEDED by
- * the probe-scale rule. The Linux amblit-uniform contract
- * (uAmblitGrey / uAmblitLightDir / uAmblitProbeScale +
- * postLightingColor additive) is the material-wiring follow-up,
- * NOT this cycle: no amblit symbol is declared here.
+ * the probe-scale rule. The Linux amblit RESOLVER contract
+ * (the pure functions below, mirror cycle 57) is declared in
+ * the "Analytic amblit term (E-6 remainder)" section that
+ * follows this one; the material-wiring uniform BINDING
+ * (uAmblitGrey / uAmblitLightDir / uAmblitProbeScale into
+ * prim_lit.mat + the postLightingColor additive) is the
+ * follow-up, NOT this cycle.
  *
  * Deliberately NOT declared:
- *   - No amblit symbol in any form — no uAmblitGrey /
- *     uAmblitLightDir / uAmblitProbeScale uniform symbol, no
- *     probeMixWeights / mixAmblitProbe / ambientLightingFactor
- *     symbol, no tmpAmbient / amblitRaw symbol. The pure core
- *     exists in the trunk (Amblit.kt); the shell-side contract
- *     arrives with the material wiring.
+ *   - No amblit MATERIAL / RENDERER binding symbol — no
+ *     uniform-binding call, no prim_lit.mat / masked-sibling
+ *     material symbol, no EnvironmentRenderer bind symbol.
+ *     The pure resolver (tmpAmbient / amblitRaw /
+ *     ambientLightingFactor / amblitGreyPerFrame /
+ *     amblitClassicPerFrame / probeMixWeights /
+ *     mixAmblitProbe / probeScaleForAsset / resolveBind) IS
+ *     declared in the section below (mirror cycle 57); the
+ *     binding that consumes it arrives with the material
+ *     wiring (Android session 262).
  *   - No SH-ambient symbol — the viewer has no SH irradiance
  *     builder; the SH colours carry no ambient term.
  *   - No reflection_probe_ambiance / probe-scale symbol — the
@@ -736,6 +743,313 @@ int lp_env_water_ambient(float rgb[3]);
  * material binding that consumes it.
  */
 int lp_env_sun_ambient(float rgb[3]);
+
+/* ---- Analytic amblit term (E-6 remainder, design §6) -------------- */
+/*
+ * Contract for the base's analytic amblit surface, landed in
+ * Kaleaon/Linkpoint-Android main 36412dcf (session 260, local
+ * 2fd1b7d, tree f84252ae; capture note amblit-term-s260.md).
+ * Source of truth (read-only, do not modify the Android trunk):
+ *   core/.../env/Amblit.kt — the pure resolver (this section's
+ *     functions, one for one) + AmblitTest 13/13 (the harness
+ *     below reproduces every vector)
+ *   core/.../env/DynamicSH.kt:104 — srgbToLinear, the sRGB EOTF
+ *     the grey path decodes with
+ *   design §6 E-6 — CLOSED (session 259) with the remainder
+ *     DECIDED here (session 260, spec-capture
+ *     browser-task:b4e4cbd9, pinned cf58687).
+ *
+ * The viewer MIXES amblit and probe irradiance; it does not add
+ * them. softenLightF.glsl:174 seeds irradiance = amblit_linear,
+ * then sampleReflectionProbes (reflectionProbeF.glsl:774-779,
+ * tapIrradianceMap :569/:571: col = probe * s; col = mix(amblit,
+ * col, min(s, 1.0))) replaces it — so diffuse IBL =
+ * (1-s)·amblit + s²·probe, s = refParams[i].x, the probe's
+ * irradiance scale. s = 0 → pure amblit, s = 1 → pure probe.
+ * adjustIrradiance (softenLightF.glsl:109-117) is a no-op
+ * without HAS_SSAO. The legacy branch (:214/:219/:221/:224)
+ * uses the same mix via sampleReflectionProbesLegacy (:842-864).
+ *
+ * amblit itself (calcAtmosphericVars /
+ * calcAtmosphericVarsLinear, atmosphericsFuncs.glsl:110-125 /
+ * :147-165): tmpAmbient = amb_color + (1 - amb_color) *
+ * cloud_shadow * 0.5, amblit = pow(tmpAmbient, 0.9) * 0.57;
+ * the non-classic branch (:154-159) decodes it sRGB→linear
+ * and desaturates to greyscale luminance (dot with
+ * (0.2126, 0.7152, 0.0722)); :164 amblit *= sky_ambient_scale
+ * (RenderSkyAmbientScale, default 1.5). It is PER-FRAGMENT:
+ * ambientLighting(norm, light_dir) (:137-144: min(|dot|, 1) *
+ * 0.5, squared, 1 - that — a scalar in [0.75, 1.0]) scales it
+ * by the surface normal in calcAtmosphericVarsLinear :152.
+ *
+ * Probe scale default (raw read of llsettingssky.cpp):
+ * reflection_probe_ambiance (:253);
+ * DEFAULT_AUTO_ADJUST_PROBE_AMBIANCE = 1.f (:259-261);
+ * getReflectionProbeAmbiance(auto_adjust) (:3394-3409)
+ * returns 1.0 when auto-adjusting, else the asset value — so
+ * s = 1.0 for legacy/auto-adjust skies (the default, including
+ * the built-in default sky) and the asset value for EEP skies
+ * that carry the key. At s = 1 the viewer diffuse IBL is pure
+ * probe and amblit contributes nothing. An absent key means
+ * auto-adjust (loadValuesFromLLSD :2197-2213 sets
+ * mReflectionProbeAmbiance = 0).
+ *
+ * FILAMENT EXPRESSION — the contract (session-260 decision;
+ * the material wiring that consumes it is the NEXT chunk,
+ * Android session 262, and is NOT declared here):
+ *   (a) The IndirectLight intensity carries the s² probe
+ *       weight: intensity = probeWeight × the SH-derived
+ *       intensity, where probeWeight = wMix × s with wMix =
+ *       clamp(s, 0, 1). The trunk's existing single-intensity
+ *       structure is kept (the specular follows the diffuse
+ *       scale, as today; the viewer's separate refParams.y
+ *       radiance scale is a recorded deviation, NOT
+ *       implemented). CONSEQUENCE: DynamicSH.iblIntensity
+ *       (ambient) — the Lumiya luminance×4 rule — is
+ *       SUPERSEDED by this probe-scale rule; the noon SH
+ *       coefficients themselves are untouched, but the
+ *       iblIntensity pins + IndirectLightManager +
+ *       ReflectionsManager fingerprint change, and the noon
+ *       brightness calibration must be re-checked on device
+ *       after the wiring, never assumed.
+ *   (b) The amblit term enters prim_lit.mat (+ masked
+ *       sibling) as a postLightingColor ADDITIVE:
+ *         postLightingColor += amblitFrag · (1-s) ·
+ *           baseColor/π
+ *       where amblitFrag = uAmblitGrey ×
+ *       ambientLightingFactor(material.normal, uAmblitLightDir),
+ *       computed in-shader from per-frame uniforms. The
+ *       additive ACCUMULATES into postLightingColor — it must
+ *       NEVER overwrite it: postLightingColor is write-once in
+ *       the current projector code (plain `=` inside the
+ *       uUseProjector block), and the amblit term must use
+ *       `+=` into the same slot. At s = 1 the additive
+ *       vanishes and the material is pure probe — exactly the
+ *       viewer at defaults.
+ *   (c) NOT emissive: emissive is the face's own emission and
+ *       feeds the bloom-threshold path (session-258 uGlow) —
+ *       amblit is dim irradiance, not emission, and must never
+ *       trip bloom. NOT ambientOcclusion: it already carries
+ *       the ORM occlusion and would scale the specular IBL
+ *       too; the s² weight belongs on the global IndirectLight
+ *       intensity. No emissive symbol and no ambientOcclusion
+ *       symbol is declared anywhere in this section.
+ *
+ * Per-frame uniforms the shell binds once per frame from one
+ * environment sample (see docs/AMBLIT-PARAMETERS.md):
+ *   uAmblitGrey       — lp_amblit_grey_per_frame (the
+ *                       non-classic grey scalar)
+ *   uAmblitLightDir   — the sample's light direction
+ *                       (lp_env_light_direction, E-1)
+ *   uAmblitProbeScale — the sky's resolved
+ *                       reflectionProbeAmbiance (absent key → 1.0)
+ *   uAmblitWeight     — amblitWeight from probeMixWeights
+ *                       (1 at s = 0, 0 at s = 1; the shader
+ *                       multiplies the additive by it)
+ * lp_amblit_resolve_bind resolves grey + both weights from one
+ * sample so the shader additive and the IBL intensity can never
+ * disagree about the mix.
+ *
+ * TYPES: every amblit value is double, not float — the trunk
+ * resolver is Double and the AmblitTest pins are 1e-12, which
+ * float cannot carry. All functions below are PURE (no session,
+ * no state): the stub computes them for real, exactly like
+ * lp_env_sun_ambient_raise, and they are NOT counted names —
+ * the freeze stays 302 standalone / 312 standing order.
+ * NULL array arguments are ignored silently (no crash, no
+ * output); NULL is never a live value.
+ *
+ * Traps (do NOT copy): waterF.glsl :387/:526 cites are WRONG
+ * (waterF.glsl is 347 lines at cf58687; the correct cites are
+ * :213-217 / :293 / :299 / :301 — see the E-6 section above);
+ * the TS reference generator still raises sunAmbient
+ * (tools/env_ref.ts.txt:385) — that raise is the water-ambient
+ * input only, never the amblit input; the classic RGB path is
+ * kept for the record / mirror shells only — the trunk is
+ * non-classic, and the Linux shell binds the grey scalar.
+ *
+ * Deliberately NOT declared:
+ *   - No material / renderer implementation symbol — no
+ *     prim_lit.mat / masked-sibling symbol, no uniform-bind
+ *     call, no EnvironmentRenderer bind symbol, no
+ *     IndirectLightManager / ReflectionsManager symbol, no
+ *     iblIntensity symbol. The wiring chunk (Android session
+ *     262) owns those; this section is the resolver + the
+ *     Filament-expression contract only.
+ *   - No emissive symbol, no ambientOcclusion symbol (see
+ *     (c) above).
+ *   - No Sky-asset symbol — reflectionProbeAmbiance is a Sky
+ *     asset value read by the base; the shell receives the
+ *     resolved scale (lp_amblit_probe_scale_for_asset) and
+ *     never parses the asset itself.
+ *   - No cloud_shadow / sky_ambient_scale setter — both are
+ *     environment inputs, read-only from the shell.
+ *
+ * STATUS (Dec 2, 2026): same as the login/animesh/E-1/macro
+ * surfaces — the base does NOT yet export these symbols. These
+ * declarations are the TARGET CONTRACT the base-side export
+ * must satisfy.
+ */
+
+/* The amblit constants — Amblit.kt, pinned cf58687. */
+#define LP_AMBLIT_EXPONENT 0.9
+/* pow() exponent — atmosphericsFuncs.glsl:125. */
+#define LP_AMBLIT_SCALE 0.57
+/* `* 0.57` — atmosphericsFuncs.glsl:125. */
+#define LP_AMBLIT_SKY_AMBIENT_SCALE 1.5
+/* sky_ambient_scale — RenderSkyAmbientScale, default 1.5
+   (llsettingsvo.cpp:806). */
+#define LP_AMBLIT_SKY_SUNLIGHT_SCALE 1.5
+/* Record only: sky_sunlight_scale (RenderSkySunlightScale,
+   llsettingsvo.cpp:804) scales `sunlit`, not `amblit`. */
+#define LP_AMBLIT_PROBE_AMBIANCE_AUTO_ADJUST 1.0
+/* DEFAULT_AUTO_ADJUST_PROBE_AMBIANCE — llsettingssky.cpp:259-261.
+   Also the probe-scale default: an absent
+   reflection_probe_ambiance key resolves to 1.0. */
+#define LP_AMBLIT_LUMINANCE_R 0.2126
+#define LP_AMBLIT_LUMINANCE_G 0.7152
+#define LP_AMBLIT_LUMINANCE_B 0.0722
+/* Greyscale luminance weights — calcAtmosphericVarsLinear :156.
+   They sum to exactly 1.0. */
+
+/* The two weights of the viewer mix
+ * diffuse = (1-s)·amblit + s²·probe. */
+typedef struct LpProbeMixWeights {
+    double amblit_weight; /* 1 - clamp(s, 0, 1): 1 at s = 0, 0 at s >= 1. */
+    double probe_weight;  /* clamp(s, 0, 1) * s: s² at 0 <= s <= 1, the
+                             raw scale above 1, 0 below 0. This is the
+                             s² weight the IndirectLight intensity
+                             carries (Filament expression (a)). */
+} LpProbeMixWeights;
+
+/* The per-frame amblit bind: the three values the lit materials
+ * need, resolved from one environment sample. */
+typedef struct LpAmblitBind {
+    double grey;          /* amblitGreyPerFrame — the non-classic grey
+                             scalar for uAmblitGrey. */
+    double amblit_weight; /* Mix weight for uAmblitWeight (1 at s = 0,
+                             0 at s = 1 — at the default scale the
+                             additive vanishes and the material is
+                             pure probe). */
+    double probe_weight;  /* The same mix's probe weight, which the
+                             IndirectLight intensity carries — one
+                             resolver, so the shader additive and the
+                             IBL intensity can never disagree. */
+} LpAmblitBind;
+
+/*
+ * lp_amblit_srgb_to_linear — the sRGB EOTF (display → linear),
+ * DynamicSH.srgbToLinear: c <= 0.04045 ? c / 12.92 :
+ * ((c + 0.055) / 1.055)^2.4. Pure; the grey path decodes with
+ * it. Declared because the decode is part of the grey formula's
+ * contract, not an implementation detail.
+ */
+double lp_amblit_srgb_to_linear(double c);
+
+/*
+ * lp_amblit_tmp_ambient — tmpAmbient = amb_color + (1 -
+ * amb_color) * cloud_shadow * 0.5, per channel
+ * (atmosphericsFuncs.glsl:113). `ambient` is the RAW sky
+ * ambient (the bound ambient_color uniform); `cloud_shadow`
+ * is the sky's cloud_shadow (0..1). Pure; fills out[3].
+ */
+void lp_amblit_tmp_ambient(const double ambient[3],
+                           double cloud_shadow, double out[3]);
+
+/*
+ * lp_amblit_raw — amblit = pow(tmpAmbient, 0.9) * 0.57, per
+ * channel (atmosphericsFuncs.glsl:125) — still in display
+ * space; the non-classic branch decodes it afterwards
+ * (lp_amblit_grey_per_frame). Pure; fills out[3].
+ */
+void lp_amblit_raw(const double tmp_ambient[3], double out[3]);
+
+/*
+ * lp_amblit_ambient_lighting_factor — ambientLighting(norm,
+ * light_dir) (atmosphericsFuncs.glsl:137-144): min(|dot|, 1) *
+ * 0.5, squared, 1 - that — a scalar in [0.75, 1.0]: 1.0 when
+ * the normal is perpendicular to the light direction, 0.75
+ * when parallel or anti-parallel. Applied per fragment in the
+ * material shader; kept here pure so the shells share it.
+ * Pure; the inputs need not be unit length — only their dot
+ * matters, clamped to [0, 1] in magnitude.
+ */
+double lp_amblit_ambient_lighting_factor(const double normal[3],
+                                         const double light_dir[3]);
+
+/*
+ * lp_amblit_grey_per_frame — the non-classic per-frame
+ * amblit: sRGB→linear decode of lp_amblit_raw, then greyscale
+ * luminance, then × sky_ambient_scale
+ * (calcAtmosphericVarsLinear :154-159 + :164). The normal
+ * factor is NOT applied here — the material shader multiplies
+ * it per fragment. Returns the single grey scalar the
+ * uAmblitGrey uniform carries. Pure; `sky_ambient_scale` is
+ * passed explicitly (LP_AMBLIT_SKY_AMBIENT_SCALE 1.5 is the
+ * default, not a hidden constant inside the function).
+ */
+double lp_amblit_grey_per_frame(const double ambient[3],
+                                double cloud_shadow,
+                                double sky_ambient_scale);
+
+/*
+ * lp_amblit_classic_per_frame — the classic per-frame amblit:
+ * the raw RGB value × sky_ambient_scale — no sRGB decode, no
+ * greyscale (calcAtmosphericVarsLinear skips :154-159 in
+ * classic mode; :164 still applies). The trunk is non-classic
+ * only; kept for the record / mirror shells. Pure; fills
+ * out[3].
+ */
+void lp_amblit_classic_per_frame(const double ambient[3],
+                                 double cloud_shadow,
+                                 double sky_ambient_scale,
+                                 double out[3]);
+
+/*
+ * lp_amblit_probe_mix_weights — the mix weights for probe
+ * scale `probe_scale` (tapIrradianceMap :569/:571: col = probe
+ * * s; col = mix(amblit, col, min(s, 1.0))). The mix weight is
+ * clamped to [0, 1]; the pre-scale is the raw value, so s > 1
+ * keeps scaling the probe up (probe_weight = wMix * s) while
+ * the amblit weight is already 0, and s < 0 clamps to pure
+ * amblit. Pure.
+ */
+LpProbeMixWeights lp_amblit_probe_mix_weights(double probe_scale);
+
+/*
+ * lp_amblit_mix — the viewer mix itself, per channel:
+ * (1-s)·amblit + s²·probe (tapIrradianceMap :569/:571, with
+ * the lp_amblit_probe_mix_weights rule). Pure; fills out[3].
+ */
+void lp_amblit_mix(const double amblit[3], const double probe[3],
+                   double probe_scale, double out[3]);
+
+/*
+ * lp_amblit_probe_scale_for_asset — the probe scale for a sky
+ * asset: has_asset_value 0 (absent reflection_probe_ambiance
+ * key — legacy / auto-adjust sky) → 1.0
+ * (LP_AMBLIT_PROBE_AMBIANCE_AUTO_ADJUST); 1 → the asset value
+ * (loadValuesFromLLSD :2197-2213). Pure. C has no nullable
+ * double, so the key's presence rides as the flag — the caller
+ * must pass 0 when the key is absent, never invent a value.
+ */
+double lp_amblit_probe_scale_for_asset(int has_asset_value,
+                                      double asset_value);
+
+/*
+ * lp_amblit_resolve_bind — the per-frame amblit bind (the
+ * wiring chunk's resolver): the three values the lit materials
+ * need, resolved from one environment sample. `ambient` is the
+ * sample's raw ambient (EnvSample.ambientColor — raw sky
+ * ambient by day, moon ambient by night); `cloud_shadow` the
+ * sky's cloud_shadow; `probe_scale` the sky's resolved
+ * reflectionProbeAmbiance. grey is lp_amblit_grey_per_frame
+ * at the default LP_AMBLIT_SKY_AMBIENT_SCALE; the weights are
+ * lp_amblit_probe_mix_weights. Pure.
+ */
+LpAmblitBind lp_amblit_resolve_bind(const double ambient[3],
+                                    double cloud_shadow,
+                                    double probe_scale);
 
 /* ---- Lua scripting / automation (U-59, design §14) ------------------ */
 /*

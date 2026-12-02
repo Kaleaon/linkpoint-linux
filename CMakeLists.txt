@@ -889,10 +889,11 @@ target_include_directories(photo_studio_harness PRIVATE include)
 # golden 0.25 @ cloudShadow 0.5 → 0.4375); the 4 counted session
 # verbs fail honestly (base_not_linked; the stub fills black scene
 # + sun ambient, the fixed mMoonAmbient, cloudShadow 0, sun_up 0).
-# Deliberately NO amblit symbol — the session-260 remainder
-# decision (diffuse IBL = (1-s)·amblit + s²·probe) is recorded in
-# docs/E6-SH-AMBIENT-PARAMETERS.md; its Linux uniform contract is
-# the material-wiring follow-up. Same standing as the other
+# The session-260 remainder decision (diffuse IBL =
+# (1-s)·amblit + s²·probe) is recorded in
+# docs/E6-SH-AMBIENT-PARAMETERS.md; the amblit RESOLVER is probed
+# by amblit_harness (mirror cycle 57) and the material-wiring
+# uniform binding is the follow-up. Same standing as the other
 # harnesses: a LINK CHECK ONLY. No live leg is claimed (no .so, no
 # Qt 6). The Qt 6 consumption (one directional-light/IBL feed from
 # the raw scene ambient, water ambient from the raised sunAmbient,
@@ -902,6 +903,30 @@ add_executable(e6_ambient_harness
     tools/e6_ambient_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(e6_ambient_harness PRIVATE include)
+
+# amblit_harness — analytic amblit term, E-6 remainder (mirror
+# cycle 57): the pure resolver (tmpAmbient / amblitRaw /
+# ambientLightingFactor / amblitGreyPerFrame + classic RGB /
+# probeMixWeights / mixAmblitProbe / probeScaleForAsset /
+# resolveBind + srgbToLinear) computed for real by the stub,
+# pinning the trunk's AmblitTest vectors at 1e-12 (double — float
+# cannot carry the pins), plus the Filament-expression contract
+# constants (0.9 / 0.57 / sky_ambient_scale 1.5 / probe auto-adjust
+# 1.0 / luminance weights) and the s² IndirectLight weight +
+# postLightingColor additive rule (ACCUMULATING, never overwriting)
+# as header contract, not code. Deliberately NO material/renderer
+# symbol, NO emissive symbol, NO ambientOcclusion symbol — the
+# wiring (uAmblitGrey / uAmblitLightDir / uAmblitProbeScale into
+# prim_lit.mat + masked sibling) is the next chunk, not probed
+# here. Same standing as the other harnesses: a LINK CHECK ONLY.
+# No live leg is claimed (no .so, no Qt 6). The Qt 6 consumption
+# (per-frame uniforms, Filament material expression, Linux
+# parameters) is specified in docs/AMBLIT-PARAMETERS.md, not
+# probed here.
+add_executable(amblit_harness
+    tools/amblit_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(amblit_harness PRIVATE include)
 
 # u54_chat_history_harness — U-54 Cross-device chat history (mirror
 # cycle 55): the C ABI conversation-id rule, row shape + validation,

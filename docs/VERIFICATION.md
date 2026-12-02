@@ -6636,3 +6636,167 @@ in base remote main `f251ca87`.
   harness binaries removed.
 - Base-seed untouched (U-67 + U-52 AO overhaul in flight there;
   Session 2 flag blocks base-seed ops).
+
+# Verification record — Linkpoint Linux, mirror cycle 57 (Dec 2, 2026)
+
+## 1. What landed
+
+E-6 analytic amblit term — pure resolver + Filament-expression
+decision (design §6), LANDED in Linkpoint-Android remote main
+`36412dcf` (session 260, local `2fd1b7d`, tree `f84252ae`;
+capture note `amblit-term-s260.md`). Base surface pinned
+field-for-field against the landed trunk (read-only): `core/env/
+Amblit.kt` (the pure resolver + `resolveBind`) and `core/src/test/
+kotlin/app/linkpoint/core/AmblitTest.kt` (13 tests, vectors
+hand-computed and independently re-derived before pinning);
+`DynamicSH.kt:104` `srgbToLinear` (the sRGB EOTF the grey path
+decodes with). Every vector below was re-derived with Python
+before pinning in the harness and reproduces the trunk pin to
+`1e-12`.
+
+- `include/linkpoint_base.h`: new "Analytic amblit term (E-6
+  remainder)" section (+334 lines with the E-6 comment updates):
+  constants `LP_AMBLIT_EXPONENT` 0.9 / `LP_AMBLIT_SCALE` 0.57 /
+  `LP_AMBLIT_SKY_AMBIENT_SCALE` 1.5 / `LP_AMBLIT_SKY_SUNLIGHT_SCALE`
+  1.5 (record only — it scales `sunlit`, not `amblit`) /
+  `LP_AMBLIT_PROBE_AMBIANCE_AUTO_ADJUST` 1.0 (also the
+  probe-scale default) / luminance weights 0.2126 / 0.7152 /
+  0.0722 (sum exactly 1.0); structs `LpProbeMixWeights`
+  (amblit_weight / probe_weight) and `LpAmblitBind` (grey /
+  amblit_weight / probe_weight); ten pure helpers (NOT counted
+  names — the freeze stays 302 standalone / 312 standing
+  order, exactly as the cycle-54 `lp_env_sun_ambient_raise`
+  precedent): `lp_amblit_srgb_to_linear`,
+  `lp_amblit_tmp_ambient`, `lp_amblit_raw`,
+  `lp_amblit_ambient_lighting_factor`,
+  `lp_amblit_grey_per_frame`, `lp_amblit_classic_per_frame`,
+  `lp_amblit_probe_mix_weights`, `lp_amblit_mix`,
+  `lp_amblit_probe_scale_for_asset` (C has no nullable double,
+  so an absent key rides as `has_asset_value` 0 → 1.0),
+  `lp_amblit_resolve_bind` (one resolver for grey + both
+  weights, so the shader additive and the IBL intensity can
+  never disagree about the mix). The Filament expression is
+  contract, not code: (a) the IndirectLight intensity carries
+  the s² probe weight; (b) the amblit term enters `prim_lit.mat`
+  (+ masked sibling) as a `postLightingColor` additive
+  `amblitFrag · (1-s) · baseColor/π`, ACCUMULATING (`+=`),
+  never overwriting the write-once projector slot; (c) NOT
+  emissive, NOT `ambientOcclusion` — no symbol of either kind
+  exists in the section (verified by grep). Every amblit value
+  is double, not float — the trunk resolver is Double and the
+  pins are 1e-12, which float cannot carry. The E-6 section's
+  stale "no amblit symbol is declared here" notes now point at
+  this section; the material-wiring uniform BINDING
+  (`uAmblitGrey` / `uAmblitLightDir` / `uAmblitProbeScale` into
+  `prim_lit.mat`) remains the follow-up, NOT this cycle.
+- `docs/AMBLIT-PARAMETERS.md` (new): the mix, the probe-scale
+  asset rule, the Filament expression, Qt 6 consumption
+  (one `LpAmblitBind` per frame → four uniforms; IndirectLight
+  intensity from `bind.probe_weight`), vectors A1–A14, traps
+  (the `waterF :387/:526` cites are WRONG — correct
+  `:213-217` / `:293` / `:299` / `:301`; the TS reference
+  generator still raises `sunAmbient`; classic is record-only),
+  live legs L1–L4.
+- `tools/amblit_harness.cpp` + stub extension + CMake target:
+  all 13 `AmblitTest` vectors reproduced (tmpAmbient golden
+  0.4375 / identity / full cloud 0.625 / per-channel;
+  amblitRaw pins 0.2708663822776884 / 0.16368951558707745; the
+  four `ambientLightingFactor` pins incl. the s260-fixed
+  `|dot| 0.5 → 0.9375`; grey 0.034345707433052874 /
+  0.08944999032424292 / 0.1724679879013701; classic
+  0.4062995734165326; mix weights at s = 0 / 0.5 / 1 / 1.5 /
+  -0.5; mix vectors; probe-scale asset rule; resolveBind
+  default-sky grey 0.06071076308473411 + weights (0, 1) and the
+  composition check), plus the sRGB branch pins and the
+  constants. The stub computes every pure function for real;
+  NULL array arguments are ignored silently (no crash).
+- Stale-note fixes only, no behaviour change:
+  `docs/E6-SH-AMBIENT-PARAMETERS.md` §5 tail now points at the
+  cycle-57 resolver contract; the e6 CMake block comment and
+  the `e6_ambient_harness.cpp` header comment no longer claim
+  "no amblit symbol".
+
+## 2. What did NOT change
+
+Login screen + start-location control + animesh + E-1 + U-59 +
+E-3 + voice-gate + U-60 + eviction + camera + camera-floater +
+light-fade + LOD-policy + LOD-UI + retry-teleport +
+teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 + U-68 +
+U-69 + U-74 + U-79 + E-4 + E-5 + E-7 + spot-projector +
+spot-shadows + material + HUD + diagnostics + i18n + language
+section + layout-theme + scope + script-dialogs + streaming +
+filament + AO + photo-studio + omnifilter + U-51 + U-52 + U-54
++ U-55 contracts untouched; base-seed untouched (U-67 + U-52
+AO overhaul in flight there; Session 2 flag blocks base-seed
+ops — no WORK-QUEUE claim, no base-side work this cycle).
+
+## 3. Verification performed
+
+- `amblit_harness` compiles clean (`g++ -std=c++17 -Wall
+  -Wextra`, zero warnings) + runs, all 42 stub checks pass
+  (constants 5, sRGB branches 4, tmpAmbient 4, amblitRaw 2,
+  ambientLightingFactor 4, grey 3, classic 1, mix weights 5,
+  mix 3, probe scale 2, resolveBind 8, NULL 1). The 13 trunk
+  vectors reproduce exactly; the mix `s = 0.5` vector prints
+  `0.15000000000000002` in Python and passes at the `1e-12`
+  tolerance, as expected for double arithmetic.
+- ALL 47 harnesses re-run after the stub change — compiled
+  clean, zero warnings, ran rc 0, zero `[FAIL]` markers,
+  TOTAL 3913 [ok] = 3871 cycle-56 baseline + 42 new (every
+  prior harness matches its cycle-56 count exactly;
+  layout_theme 493 [ok] lines, 6757 in its own summary line —
+  known count-basis discrepancy, 0 failures either way, not
+  chased; macro's 7 / teleport's 4 / teleport_ui's 9 "FAILED"
+  strings are the expected enum/phase names in diagnostic +
+  [ok] lines, not failed checks — verified by grep: the macro
+  lines are `outcome=FAILED` diagnostics each followed by its
+  [ok] check, the teleport_ui line is the rendered card text
+  `FAILED` phase name). Login + animesh use a different output
+  format (no [ok] markers) but both ran rc 0 and reported
+  base_not_linked honestly. The stub was compiled once to an
+  object file for the re-run loop (same flags, same result);
+  the amblit harness was also compiled standalone in the
+  direct form (`g++ ... tools/amblit_harness.cpp
+  tools/linkpoint_base_stub.cpp`) with zero warnings.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+- In-cycle note, kept on record: the harness's mix-weights
+  checks combine both weights into one `check()` each (5
+  checks for 5 scales), so the harness total is 42, not the
+  46 first sketched — the count is the `check()` calls, and
+  the re-run total closes exactly (3871 + 42 = 3913).
+
+## 4. Live legs (not claimed)
+
+- Live amblit legs L1–L4 (bind live at s = 1 / 0.5, the mix
+  live across a day-cycle step, noon calibration re-check on
+  device after the wiring, the material wiring itself) wait on
+  the `.so` + a live session + the Android session-262 wiring
+  landing first.
+- The material wiring (next chunk): `uAmblit` in `prim_lit.mat`
+  + masked sibling, `EnvironmentRenderer` bind,
+  `iblIntensity` consequence — NOT this chunk, recorded as
+  follow-up in docs/AMBLIT-PARAMETERS.md §7 and in the
+  header.
+
+## 5. Not verified (pending, labelled in code and docs)
+
+- Qt 6 build (no Qt 6 on VM).
+- Base `.so` link (no C ABI export yet; this section adds +0
+  counted names — the freeze stays 302 standalone / 312
+  standing order, PROPOSED-ONLY until the C-ABI claim freezes
+  them; all ten functions are pure helpers, computed for real
+  by the stub).
+- Live amblit legs L1–L4 wait on the `.so` + a live session +
+  the session-262 wiring.
+- The Qt 6 3D-view binding of the four per-frame uniforms and
+  the Filament `IndirectLight` intensity rule are specified,
+  not built.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Disk: 52 GB free at cycle start — BELOW the 55 GB floor.
+  Nothing was downloaded this cycle; source-only work, /tmp
+  harness binaries removed.
+- Base-seed untouched (U-67 + U-52 AO overhaul in flight there;
+  Session 2 flag blocks base-seed ops).

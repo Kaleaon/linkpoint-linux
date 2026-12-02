@@ -316,6 +316,114 @@ int lp_env_sun_ambient(float rgb[3]) {
     return 1; /* base_not_linked */
 }
 
+/* ---- Analytic amblit term (E-6 remainder) — stub. ----------------- */
+/* Every function here is PURE and is computed for real, exactly
+ * like lp_env_sun_ambient_raise — there is no session to fail
+ * against, so there is no base_not_linked return. The harness
+ * pins the trunk's AmblitTest vectors at 1e-12 (double; float
+ * cannot carry them). NULL array arguments are ignored silently
+ * (no crash, no output). */
+
+double lp_amblit_srgb_to_linear(double c) {
+    if (c <= 0.04045) return c / 12.92;
+    return std::pow((c + 0.055) / 1.055, 2.4);
+}
+
+void lp_amblit_tmp_ambient(const double ambient[3],
+                           double cloud_shadow, double out[3]) {
+    if (ambient == nullptr || out == nullptr) return;
+    for (int i = 0; i < 3; i++)
+        out[i] = ambient[i] + (1.0 - ambient[i]) * cloud_shadow * 0.5;
+}
+
+void lp_amblit_raw(const double tmp_ambient[3], double out[3]) {
+    if (tmp_ambient == nullptr || out == nullptr) return;
+    for (int i = 0; i < 3; i++)
+        out[i] = std::pow(tmp_ambient[i], LP_AMBLIT_EXPONENT) *
+                 LP_AMBLIT_SCALE;
+}
+
+double lp_amblit_ambient_lighting_factor(const double normal[3],
+                                         const double light_dir[3]) {
+    if (normal == nullptr || light_dir == nullptr) return 1.0;
+    double dot = std::fabs(normal[0] * light_dir[0] +
+                           normal[1] * light_dir[1] +
+                           normal[2] * light_dir[2]);
+    if (dot > 1.0) dot = 1.0;
+    const double a = dot * 0.5;
+    return 1.0 - a * a;
+}
+
+double lp_amblit_grey_per_frame(const double ambient[3],
+                                double cloud_shadow,
+                                double sky_ambient_scale) {
+    if (ambient == nullptr) return 0.0;
+    double tmp[3];
+    double raw[3];
+    lp_amblit_tmp_ambient(ambient, cloud_shadow, tmp);
+    lp_amblit_raw(tmp, raw);
+    const double lum = LP_AMBLIT_LUMINANCE_R *
+                           lp_amblit_srgb_to_linear(raw[0]) +
+                       LP_AMBLIT_LUMINANCE_G *
+                           lp_amblit_srgb_to_linear(raw[1]) +
+                       LP_AMBLIT_LUMINANCE_B *
+                           lp_amblit_srgb_to_linear(raw[2]);
+    return lum * sky_ambient_scale;
+}
+
+void lp_amblit_classic_per_frame(const double ambient[3],
+                                 double cloud_shadow,
+                                 double sky_ambient_scale,
+                                 double out[3]) {
+    if (ambient == nullptr || out == nullptr) return;
+    double tmp[3];
+    double raw[3];
+    lp_amblit_tmp_ambient(ambient, cloud_shadow, tmp);
+    lp_amblit_raw(tmp, raw);
+    for (int i = 0; i < 3; i++) out[i] = raw[i] * sky_ambient_scale;
+}
+
+LpProbeMixWeights lp_amblit_probe_mix_weights(double probe_scale) {
+    double w_mix = probe_scale;
+    if (w_mix < 0.0) w_mix = 0.0;
+    if (w_mix > 1.0) w_mix = 1.0;
+    LpProbeMixWeights w;
+    w.amblit_weight = 1.0 - w_mix;
+    w.probe_weight = w_mix * probe_scale;
+    return w;
+}
+
+void lp_amblit_mix(const double amblit[3], const double probe[3],
+                   double probe_scale, double out[3]) {
+    if (amblit == nullptr || probe == nullptr || out == nullptr)
+        return;
+    const LpProbeMixWeights w =
+        lp_amblit_probe_mix_weights(probe_scale);
+    for (int i = 0; i < 3; i++)
+        out[i] = w.amblit_weight * amblit[i] +
+                 w.probe_weight * probe[i];
+}
+
+double lp_amblit_probe_scale_for_asset(int has_asset_value,
+                                      double asset_value) {
+    if (!has_asset_value)
+        return LP_AMBLIT_PROBE_AMBIANCE_AUTO_ADJUST;
+    return asset_value;
+}
+
+LpAmblitBind lp_amblit_resolve_bind(const double ambient[3],
+                                    double cloud_shadow,
+                                    double probe_scale) {
+    LpAmblitBind bind;
+    bind.grey = lp_amblit_grey_per_frame(
+        ambient, cloud_shadow, LP_AMBLIT_SKY_AMBIENT_SCALE);
+    const LpProbeMixWeights w =
+        lp_amblit_probe_mix_weights(probe_scale);
+    bind.amblit_weight = w.amblit_weight;
+    bind.probe_weight = w.probe_weight;
+    return bind;
+}
+
 /* ---- Lua scripting / automation (U-59) — stub. ------------------ */
 /* Every call fails honestly. The settings fill is the core's own
  * viewer defaults (MacroSettings.DEFAULT: automation.macro, /lua,

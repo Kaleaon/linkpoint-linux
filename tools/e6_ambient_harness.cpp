@@ -30,13 +30,12 @@
  * ambient keeps the raised sunAmbient, and the golden
  * (0.4375 raised / 0.25 raw at cloudShadow 0.5) reproduces.
  *
- * Deliberately NOT probed here: no amblit symbol exists (the
- * session-260 remainder decision — diffuse IBL =
- * (1-s)·amblit + s²·probe, Filament expression decided, material
- * wiring is the next chunk). Its Linux uniform contract
- * (uAmblitGrey / uAmblitLightDir / uAmblitProbeScale +
- * postLightingColor additive) is the wiring follow-up, not this
- * harness.
+ * Deliberately NOT probed here: the material wiring is the next
+ * chunk (Android session 262) — no prim_lit.mat uniform bind, no
+ * IndirectLight intensity call, no iblIntensity symbol. The
+ * amblit RESOLVER itself (the pure functions) is probed by
+ * tools/amblit_harness.cpp (mirror cycle 57); this harness
+ * keeps the E-6 split only.
  */
 #include <cstdio>
 

@@ -169,8 +169,10 @@ record / mirror shells.
 The Linux amblit-uniform contract (`uAmblitGrey` /
 `uAmblitLightDir` / `uAmblitProbeScale` + the `postLightingColor`
 additive) is the material-wiring follow-up — NOT declared in this
-cycle, NOT probed by `tools/e6_ambient_harness.cpp`. No amblit
-symbol of any form exists in the Linux contract yet.
+cycle, NOT probed by `tools/e6_ambient_harness.cpp`. The pure
+RESOLVER is declared in the "Analytic amblit term (E-6 remainder)"
+section of `include/linkpoint_base.h` (mirror cycle 57) and probed
+by `tools/amblit_harness.cpp`; see docs/AMBLIT-PARAMETERS.md.
 
 ## 6. Filament consumption (when the 3D view lands)
 
