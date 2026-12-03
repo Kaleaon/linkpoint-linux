@@ -10560,3 +10560,81 @@ truth for this surface.
 - Disk: 53 GB free at cycle start and close — BELOW the 55 GB
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
+
+# Verification record — mirror cycle 91, Killer Frost water prims reflections cubemap bind (Dec 3, 2026)
+
+- Landed: reflections-cubemap-bind C ABI contract in
+  include/linkpoint_base.h (the new cycle-91 section —
+  LpTextureHandle opaque identity, LpEnvironmentMapBind,
+  lp_env_map_bind_resolve [pure, stub computes for real],
+  lp_water_prim_bind_environment_map [session verb,
+  LP_NOT_LINKED]); tools/water_envmap_harness.cpp + stub
+  extension + CMake target;
+  docs/WATER-PRIMS-ENVMAP-PARAMETERS.md (model, all 7 trunk
+  vectors, Qt 6 consumption, traps, live legs L-WPD-12–
+  L-WPD-15, base follow-up BF-WPD-6). Also corrected in
+  place: the five stale "uUseEnvironmentMap stays 0 until
+  the bind lands" notes (cycle-85 create bullet + not-done
+  list, cycle-87 + cycle-88 + cycle-89 "Deliberately NOT
+  declared" bullets) — each now carries an UPDATE cycle 91
+  strike note pointing at the env-map bind section, and
+  docs/WATER-PRIMS-DRAW-PARAMETERS.md §8 / BF-WPD-5's trunk
+  half is now DONE (see the env-map parameters doc).
+- Pinned from the trunk at 0985e441 (diff read via the
+  GitHub API this cycle, compare dedb0723...0985e441,
+  ahead 1 / behind 0; saved in hidden_files/scratch-c91/):
+  resolveEnvironmentMapBind identity gate (same identity
+  incl. null-to-null = no change; real texture = bind +
+  flag 1; null after a real texture = white placeholder +
+  flag 0), bindEnvironmentMap() called from
+  WorldRenderer.syncEnvironment beside the region bind in
+  BOTH branches (teardown-null + rebuild), fresh prim
+  resolves its initial bind against the stored applied
+  state and starts bound. The underwater variant is
+  explicitly NOT in 0985e441 ("the remaining follow-up")
+  — NOT mirrored, no symbol, no harness check.
+- Deliberately NOT declared: no Filament Texture /
+  MaterialInstance / engine symbol (the renderer owns
+  those); no separate region-water bind verb (the trunk's
+  EnvironmentRenderer.bindEnvironmentMap is the same
+  policy inline — the resolver IS the shared piece);
+  no underwater-variant symbol; no water.mat GLSL symbol;
+  no per-frame tick symbol beyond the sync.
+- Verified: water_envmap_harness compiles clean
+  (g++ -std=c++17 -Wall -Wextra, zero warnings) + runs,
+  all 33 stub checks pass (T1–T7 trunk vectors 28, E1 NULL
+  out 2, S1 bind verb 3 — every call fails honestly vs the
+  stub where it must); full suite TOTAL 6731 [ok] across 73
+  harnesses (6698 cycle-90 baseline + 33 new), 0 [FAIL]
+  markers, all exits 0, zero compile warnings — per-harness
+  diff vs the cycle-90 baseline shows ONLY the new
+  harness; all 72 prior counts identical; run log at goal
+  hidden_files/scratch-c91/run_all.log (method note: stub
+  compiled once to /tmp/c91run/stub.o, each harness linked
+  against it; the "FAIL" substrings in prior logs are
+  expected enum words on [ok] lines — macro/teleport/
+  media-playback FAILED — not failed checks). Local OpenSim
+  answers on 127.0.0.1:9000 (HTTP 404 = grid listening;
+  grid was UP at cycle start and close, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+
+### Still pending after cycle 91 (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export
+  yet); live water-prims legs L-WPD-1–L-WPD-15 wait on the
+  .so (+ Qt 6 + the Filament 3D view + a live session with
+  scripted water/displacer prims). L-WPD-12–L-WPD-15
+  (cubemap bind) are now unblocked on the trunk side —
+  their base-export half (lp_water_prim_bind_environment_map
+  + the syncEnvironment call site, both branches) is still
+  owed by the base sessions.
+- Base follow-ups BF-WPD-1..BF-WPD-6 / BF-87-1 are the base
+  sessions' work. The header stays a documented target
+  contract until the export lands.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).

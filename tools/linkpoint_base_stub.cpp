@@ -19329,4 +19329,52 @@ int lp_a11y_text_input_focus_cleanup(void) {
 }
 
 
+/* ------------------------------------------------------------------ */
+/* Killer Frost water prims: REFLECTIONS CUBEMAP BIND                  */
+/* (mirror cycle 91, Dec 3, 2026: Android commit 0985e441).            */
+/* lp_env_map_bind_resolve is transcribed function-for-function        */
+/* from :core resolveEnvironmentMapBind (EnvironmentMapBind.kt)        */
+/* and computed FOR REAL — identity is pointer equality, the           */
+/* C ABI form of the trunk's generic `===`. lp_water_prim_bind_       */
+/* environment_map is a session verb and fails honestly as             */
+/* LP_NOT_LINKED — the base exports no C ABI yet, and the stub         */
+/* holds no live prim-water instances or Filament material             */
+/* instances to bind anything into.                                    */
+/* ------------------------------------------------------------------ */
+
+LpStatus lp_env_map_bind_resolve(LpTextureHandle texture,
+                                 LpTextureHandle applied,
+                                 LpEnvironmentMapBind* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* Same identity (including null-to-null): no change —
+     * the instance already shows the right thing, and the
+     * flag is never re-set. */
+    if (texture == applied) {
+        out->changed = 0;
+        out->texture = nullptr;
+        out->use_environment_map = 0;
+        return LP_OK;
+    }
+    if (texture != nullptr) {
+        /* A real texture after anything else: bind it,
+         * flag 1. */
+        out->changed = 1;
+        out->texture = texture;
+        out->use_environment_map = 1;
+        return LP_OK;
+    }
+    /* Null after a real texture: restore the white
+     * placeholder, flag 0 — the analytic path resumes. */
+    out->changed = 1;
+    out->texture = nullptr;
+    out->use_environment_map = 0;
+    return LP_OK;
+}
+
+LpStatus lp_water_prim_bind_environment_map(LpTextureHandle texture) {
+    (void)texture;
+    return LP_NOT_LINKED; /* no session: no live prim-water instances */
+}
+
+
 } // extern "C"

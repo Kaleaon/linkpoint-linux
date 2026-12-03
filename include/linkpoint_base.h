@@ -27394,7 +27394,11 @@ int lp_water_prim_tracker_marked_count(const LpWaterPrimTracker* tracker);
  *   uNormalMap/uNormalMap2 bound white until the fetch
  *   lands, uUseNormalMap 0; uWaterBlend 0; uEnvironmentMap
  *   whiteCubemap (never sampled), uUseEnvironmentMap 0
- *   (analytic atmosphereColor until the cubemap bind lands);
+ *   (analytic atmosphereColor until the cubemap bind lands
+ *   — UPDATE cycle 91: the bind HAS landed, 0985e441;
+ *   create now resolves the initial bind against the
+ *   stored applied state, so a prim created after the
+ *   cubemap landed starts bound, flag 1);
  *   vertex buffer POSITION FLOAT3, vertexCount =
  *   indexCount; index buffer USHORT 0..indexCount-1
  *   (de-indexed); renderable culling(false),
@@ -27508,9 +27512,11 @@ int lp_water_prim_tracker_marked_count(const LpWaterPrimTracker* tracker);
  * finite-box side walls (water.mat cannot draw them —
  * its vertex stage flattens z — they need their own
  * material); displacer cuts of the region water / other
- * prim water; the reflections cubemap bind
- * (uUseEnvironmentMap stays 0, analytic
- * atmosphereColor); the underwater variant when the eye
+ * prim water; (UPDATE cycle 91: the reflections cubemap
+ * bind IS now landed, 0985e441 — the "uUseEnvironmentMap
+ * stays 0" bullet that stood here is struck, not carried
+ * forward; see the env-map bind section at the end of
+ * this header.) the underwater variant when the eye
  * drops below a prim's level (the "camera inside" parity
  * from the :core decision). The brief's "finite-box side
  * walls" is therefore NOT part of this cycle's landing:
@@ -27830,9 +27836,14 @@ int lp_water_prim_draw_is_hidden(const LpWaterPrimDrawSet* set,
 
 /* Deliberately NOT declared here (do not add without a
  * trunk-or-base source): no displacer-cut symbol (the
- * region-water / other-prim cut is the next chunk); no
- * reflections-cubemap bind symbol (uUseEnvironmentMap
- * stays 0 until the bind lands); no underwater-variant
+ * region-water / other-prim cut is the next chunk);
+ * (UPDATE cycle 91: the reflections-cubemap bind symbol
+ * IS now declared, in the env-map bind section at the
+ * end of this header — 0985e441 landed it on the trunk,
+ * so the "uUseEnvironmentMap stays 0 until the bind
+ * lands" bullet that stood here is struck, not carried
+ * forward.)
+ * no underwater-variant
  * symbol (the eye below a prim's level stays with the
  * underwater renderer work);
  * (UPDATE cycle 88: the finite-box side-wall symbols
@@ -28106,9 +28117,14 @@ LpStatus lp_water_prim_wall_geometry(
 float lp_water_prim_wall_fog_ks(float light_dir_z);
 
 /* Deliberately NOT declared here (do not add without a
- * trunk-or-base source): no reflections-cubemap bind
- * symbol (uUseEnvironmentMap stays 0 until the bind
- * lands); no underwater-variant symbol (the eye below
+ * trunk-or-base source): (UPDATE cycle 91: the
+ * reflections-cubemap bind symbol IS now declared, in
+ * the env-map bind section at the end of this header —
+ * 0985e441 landed it on the trunk, so the
+ * "uUseEnvironmentMap stays 0 until the bind lands"
+ * bullet that stood here is struck, not carried
+ * forward.)
+ * no underwater-variant symbol (the eye below
  * a prim's level stays with the underwater renderer
  * work); no Filament entity / material-instance /
  * vertex-buffer / index-buffer symbol for the wall (the
@@ -28708,10 +28724,14 @@ float lp_displacer_wake_slope(float wake_strength,
  * it; the shell's observable end is the packing from
  * lp_displacer_apply_slots); no water.mat GLSL symbol
  * (the shader is Filament-side; the C ABI carries the
- * packed slots, never the source); no reflections-
- * cubemap bind symbol (uUseEnvironmentMap stays 0
- * until the bind lands — the displacer work does not
- * touch it); no underwater-variant symbol (the eye
+ * packed slots, never the source); (UPDATE cycle 91:
+ * the reflections-cubemap bind symbol IS now declared,
+ * in the env-map bind section at the end of this header
+ * — 0985e441 landed it on the trunk, so the
+ * "uUseEnvironmentMap stays 0 until the bind lands"
+ * bullet that stood here is struck, not carried
+ * forward; the displacer work still does not touch the
+ * bind.) no underwater-variant symbol (the eye
  * below a prim's level stays with the underwater
  * renderer work); no sculpt-displacer symbol (sculpt
  * displacers wait on the LlMesh→PrimMesh supply like
@@ -29266,6 +29286,180 @@ int lp_a11y_text_input_focus_cleanup(void);
  * (shell-side, U-60 text mode is the screen-reader
  * half); no high-contrast-theme symbol (U-74, arrives
  * with the Ktheme mint). */
+
+/* ==================================================================
+ * Killer Frost water prims: REFLECTIONS CUBEMAP BIND
+ * (mirror cycle 91, Dec 3, 2026) — C ABI contract for the
+ * trunk commit 0985e44181ffa59894e4de7d9f45f49b35a7c6dd
+ * ("feat(app): Killer Frost water prims — reflections
+ * cubemap bind for prim water", parent dedb0723,
+ * 2026-12-03T06:38:23Z = 00:38:23 CST Dec 3; 4 files,
+ * +193/-13; v2.0.0.62 live). Full diff read via the
+ * GitHub API this cycle (compare dedb0723...0985e441,
+ * ahead 1 / behind 0; saved in hidden_files/scratch-c91/).
+ * This section mirrors ONLY the cubemap-bind DELTA on top
+ * of the cycle-85 render-decision, cycle-87 draw,
+ * cycle-88 side-wall, and cycle-89 displacer contracts.
+ * Behaviour (verified against the trunk diff):
+ * region water already reflected the reflections cubemap
+ * (design §6 W-3); prim water fell back to the analytic
+ * atmosphereColor. Now the same cubemap feeds every
+ * prim-water instance: WaterPrimRenderer gains
+ * bindEnvironmentMap(), called from
+ * WorldRenderer.syncEnvironment beside the region bind
+ * (BOTH the teardown-null and the rebuild branch), so
+ * both water kinds always see the same texture. The
+ * decision is the new :core pure resolver
+ * resolveEnvironmentMapBind (generic over the texture
+ * type so :core stays Filament-free): identity-gated,
+ * null restores the white placeholder + flag 0. A prim
+ * created after the cubemap landed resolves against the
+ * current applied state and starts in the bound state,
+ * never on the analytic path until a rebind that may
+ * never come. Tests claimed on the trunk:
+ * EnvironmentMapBindTest 7/7, world compile OK,
+ * WaterDisplacerMaterialTest 5/5. The underwater
+ * variant is explicitly NOT in this commit ("the
+ * remaining follow-up") — it is NOT mirrored here.
+ * U-67 is NOT landed in base — no base claim here.
+ * BASE FOLLOW-UP (record only, BF-WPD-6): the
+ * water-prims stack is entirely trunk-only — the
+ * cubemap-bind C ABI surface waits on the base export
+ * like everything else (the base has NO exported C ABI
+ * yet and NO water-prims module). No base-seed work
+ * this cycle (U-67 in flight there; Session 2 flag
+ * blocks base-seed ops). NO WORK-QUEUE claim — the
+ * bind logic lives in the Android trunk core, not
+ * linkpoint-base commonMain.
+ * See docs/WATER-PRIMS-ENVMAP-PARAMETERS.md for the
+ * Filament consumption, the trunk test vectors
+ * reproduced here, traps, and live legs L-WPD-12–
+ * L-WPD-15.
+ */
+
+/* LpTextureHandle — an opaque Filament Texture identity.
+ * The trunk resolver is generic over the texture type
+ * (EnvironmentMapBind<T> / resolveEnvironmentMapBind<T>)
+ * precisely so :core stays Filament-free; the C ABI
+ * expresses that genericity as an opaque handle: the
+ * pointer VALUE is the identity, never dereferenced by
+ * the shell or the resolver. NULL means "no cubemap"
+ * (the unbind). Two handles are the same cubemap only
+ * when the pointers are equal — the trunk rebuilds the
+ * reflections cubemap as a FRESH Texture object when
+ * the SH fingerprint moves, so a rebuild always moves
+ * the identity and a rebind always follows. The shell
+ * never invents a handle: it passes the
+ * ReflectionsManager texture it already owns, or NULL
+ * on teardown / when the format is unsupported / the
+ * first build failed. */
+typedef const void* LpTextureHandle;
+
+/* One resolved reflections-cubemap bind
+ * (EnvironmentMapBind<T> in :core, T = Texture on the
+ * trunk). `changed` is the gate: false writes nothing —
+ * the instance already shows the right thing and the
+ * flag is never re-set. `texture` is meaningful only
+ * when changed is true: the texture to bind to
+ * uEnvironmentMap, or NULL to restore the white
+ * placeholder (the unbind). `use_environment_map` is
+ * the uUseEnvironmentMap value to write when changed
+ * is true (1 = sample the cubemap, 0 = analytic
+ * atmosphereColor path). When changed is false both
+ * are the no-change form (texture NULL, flag 0) and
+ * must be ignored. */
+typedef struct {
+    int changed; /* 1 when the instance's parameters move this sync */
+    LpTextureHandle texture; /* bind this, or NULL = white placeholder */
+    int use_environment_map; /* uUseEnvironmentMap: 1 bound, 0 analytic */
+} LpEnvironmentMapBind;
+
+/*
+ * lp_env_map_bind_resolve — the PURE :core resolver
+ * resolveEnvironmentMapBind<T>, transcribed
+ * function-for-function (EnvironmentMapBind.kt,
+ * 0985e441): identity-gated, nothing else decides.
+ *   texture === applied (including null-to-null) ->
+ *     changed 0, texture NULL, use 0 (no-change form;
+ *     the caller writes nothing);
+ *   a real texture, applied anything else ->
+ *     changed 1, texture = texture, use 1 (bind it);
+ *   null after a real texture -> changed 1,
+ *     texture NULL, use 0 (restore the white
+ *     placeholder, analytic path resumes).
+ * A fresh instance resolves against "nothing applied"
+ * (applied = NULL): with a cubemap already bound it
+ * takes the cubemap at once (changed 1); with none it
+ * stays on its white-placeholder defaults (changed 0)
+ * — so a prim that appears after the cubemap landed
+ * never shows the analytic path until a (possibly
+ * never-coming) rebind. Returns LP_OK and fills
+ * `out`; LP_INVALID_ARGUMENT when out is NULL. Pure:
+ * the stub computes it for real. The harness checks
+ * all 7 trunk EnvironmentMapBindTest vectors verbatim
+ * (stand-in handles here — the resolver is generic).
+ */
+LpStatus lp_env_map_bind_resolve(LpTextureHandle texture,
+                                 LpTextureHandle applied,
+                                 LpEnvironmentMapBind* out);
+
+/*
+ * lp_water_prim_bind_environment_map —
+ * WaterPrimRenderer.bindEnvironmentMap: bind the
+ * reflections cubemap into every live prim-water
+ * instance (design §6, W-3; Killer Frost water prims,
+ * Phase 5 track, step (c)+(d)). The caller is the
+ * shell's syncEnvironment, beside the region water's
+ * bind, in BOTH branches: null on teardown (dynamic-
+ * sky IBL flag off — the cubemap is gone with the
+ * teardown, so the water falls back to the analytic
+ * atmosphereColor) and the live reflections texture
+ * after the rebuild (null while the format is
+ * unsupported or the first build failed, so the water
+ * keeps the analytic path). A null bind restores the
+ * white placeholder and flips the flag back to 0.
+ * Rebinds only when the texture identity moves; a
+ * prim created after a bind starts in the bound state
+ * (the renderer resolves its initial bind against the
+ * stored applied state — see lp_env_map_bind_resolve
+ * with applied = NULL on a fresh instance). The
+ * renderer stores the last texture passed in as its
+ * applied state — the shell never re-reads it; the
+ * shell's only other use of the resolver is the
+ * region water's bind, which applies the SAME
+ * resolver to the region instance (the trunk's
+ * EnvironmentRenderer.bindEnvironmentMap is the same
+ * policy inline — there is no separate :core function
+ * for it, so there is no separate C ABI verb for it
+ * either; the resolver is the shared piece). Returns
+ * LP_NOT_LINKED until the base exports the ABI (the
+ * live prim-water instances and the Filament material
+ * instances are session state — the stub holds
+ * neither). Session verb.
+ */
+LpStatus lp_water_prim_bind_environment_map(LpTextureHandle texture);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Filament Texture /
+ * MaterialInstance / engine symbol (bindEnvironmentMap
+ * takes a Texture on the trunk — the renderer owns it;
+ * the shell's observable end is the identity-gated
+ * resolve from lp_env_map_bind_resolve + the bind verb
+ * above); no separate region-water bind verb (the
+ * trunk's EnvironmentRenderer.bindEnvironmentMap is
+ * the same policy inline — the resolver IS the shared
+ * piece, applied to both water kinds); no underwater-
+ * variant symbol (the eye below a prim's level stays
+ * with the underwater renderer work — "the remaining
+ * follow-up" on the trunk, explicitly NOT in
+ * 0985e441); no water.mat GLSL symbol (the shader is
+ * Filament-side; the C ABI carries the bind decision,
+ * never the source); no per-frame tick symbol beyond
+ * the sync (syncEnvironment IS the cadence — the bind
+ * is re-resolved every sync, so a cubemap rebuild
+ * takes effect on the next sync, one sync behind the
+ * region water at most, same sky either way, no pop);
+ * no Qt symbol. */
 
 
 #ifdef __cplusplus

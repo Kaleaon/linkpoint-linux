@@ -1467,3 +1467,26 @@ add_executable(pr12_a11y_harness
     tools/pr12_a11y_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(pr12_a11y_harness PRIVATE include)
+
+# water_envmap_harness — mirror cycle 91 (Dec 3, 2026): Killer
+# Frost water prims, reflections cubemap bind for prim water
+# (Android remote main 0985e441; the pure :core resolver
+# resolveEnvironmentMapBind + WaterPrimRenderer.
+# bindEnvironmentMap, called from WorldRenderer.syncEnvironment
+# beside the region bind). The pure resolver is computed for
+# real by the stub, transcribed from EnvironmentMapBind.kt /
+# EnvironmentMapBindTest.kt at 0985e441 (all 7 vectors,
+# stand-in texture handles — identity is pointer equality,
+# the C ABI form of the trunk's generic `===`); the bind
+# session verb fails honestly as LP_NOT_LINKED until the base
+# exports the ABI. Same standing as the other harnesses: a
+# LINK CHECK ONLY. The Filament consumption (same cubemap on
+# region + prim water, both syncEnvironment branches, fresh
+# prim starts bound) and the live legs L-WPD-12–L-WPD-15 are
+# specified in docs/WATER-PRIMS-ENVMAP-PARAMETERS.md, not
+# probed here. The underwater variant is explicitly NOT in
+# this commit and is not mirrored here.
+add_executable(water_envmap_harness
+    tools/water_envmap_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(water_envmap_harness PRIVATE include)
