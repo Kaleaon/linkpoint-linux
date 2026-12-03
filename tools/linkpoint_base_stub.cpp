@@ -17869,6 +17869,556 @@ LpStatus lp_inventory_fetch_notecard_text(const char* item_id, const char* asset
     (void)item_id; (void)asset_id; (void)out; (void)out_len;
     return LP_NOT_LINKED;
 }
+/* ---- Killer Frost water prims (mirror cycle 85, Android 0fb524a8 / d24b2cb3) ---- */
+/* The pure helpers are computed here for real, no base state — the same
+ * standing as lp_light_fade_visibility and the mesh-LOD resolver: the
+ * marker test, the surface-face test, the clarity/fog-density formulas,
+ * the untortured-box and yaw-only tests, the description parser, the
+ * face-0 reads, the DEFAULT_WATER filler, and the description-over-EEP
+ * resolution are pinned contract math that pass against the stub by
+ * design. lp_water_prim_plan_for and the tracker verbs fail honestly
+ * (plan_for returns LP_NOT_LINKED, create returns NULL, note/is_marked/
+ * marked_count return -1): the mesh, the SimObject, and the live EEP
+ * Water all live in the base. A caller that mistakes the stub's pure
+ * numbers for a live water prim is still wrong about every prim: no
+ * plan ever reaches the renderer through this surface. */
+
+namespace {
+
+bool wp_is_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
+/* Strict float parse: Kotlin's toFloatOrNull, minus the forms C's
+ * strtof would wrongly accept (hex floats like "0x10", "nan",
+ * "inf"). Accepts [+-]?digits[.digits?][eE[+-]?digits] or
+ * [+-]?.digits[eE...]; rejects everything else, including an
+ * empty string and a trailing-junk string. NaN/inf can never
+ * match the grammar, so no finite check is needed afterwards. */
+bool wp_parse_float(const char* s, size_t len, float* out) {
+    if (s == nullptr || len == 0 || out == nullptr) return false;
+    size_t i = 0;
+    if (s[i] == '+' || s[i] == '-') {
+        i++;
+        if (i >= len) return false;
+    }
+    bool digits = false;
+    while (i < len && s[i] >= '0' && s[i] <= '9') { i++; digits = true; }
+    if (i < len && s[i] == '.') {
+        i++;
+        while (i < len && s[i] >= '0' && s[i] <= '9') { i++; digits = true; }
+    }
+    if (!digits) return false;
+    if (i < len && (s[i] == 'e' || s[i] == 'E')) {
+        i++;
+        if (i < len && (s[i] == '+' || s[i] == '-')) i++;
+        bool exp_digits = false;
+        while (i < len && s[i] >= '0' && s[i] <= '9') { i++; exp_digits = true; }
+        if (!exp_digits) return false;
+    }
+    if (i != len) return false;
+    char buf[64];
+    if (len >= sizeof(buf)) return false;
+    std::memcpy(buf, s, len);
+    buf[len] = '\0';
+    char* end = nullptr;
+    float v = std::strtof(buf, &end);
+    if (end == nullptr || *end != '\0' || !std::isfinite(v)) return false;
+    *out = v;
+    return true;
+}
+
+bool wp_parse_vec(const char* s, size_t len, float* out, int n) {
+    /* Exactly n comma-separated strict floats, no spaces (the
+     * trunk's parseVec2/parseVec3 split on "," and fail the
+     * whole vector when any part fails). */
+    int part = 0;
+    size_t start = 0;
+    for (size_t i = 0; i <= len; i++) {
+        if (i == len || s[i] == ',') {
+            if (part >= n) return false;
+            if (!wp_parse_float(s + start, i - start, &out[part])) return false;
+            part++;
+            start = i + 1;
+        }
+    }
+    return part == n;
+}
+
+float wp_clamp(float v, float lo, float hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+bool wp_parse_uuid(const char* s, size_t len, char out[37]) {
+    /* 8-4-4-4-12 hex; a zero UUID is rejected (the trunk's
+     * parseUuid returns null for it, like a bad value). */
+    if (s == nullptr || len != 36 || out == nullptr) return false;
+    static const int dashes[4] = {8, 13, 18, 23};
+    bool all_zero = true;
+    for (size_t i = 0; i < 36; i++) {
+        bool is_dash = false;
+        for (int d : dashes) if ((int)i == d) is_dash = true;
+        if (is_dash) {
+            if (s[i] != '-') return false;
+        } else {
+            char c = s[i];
+            bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+                       (c >= 'A' && c <= 'F');
+            if (!hex) return false;
+            if (c != '0') all_zero = false;
+        }
+    }
+    if (all_zero) return false;
+    std::memcpy(out, s, 36);
+    out[36] = '\0';
+    return true;
+}
+
+void wp_settings_default(LpWaterPrimSettings* s) {
+    std::memset(s, 0, sizeof(*s));
+    s->is_displacer = 0;
+    s->displacer_cut = LP_WATER_PRIM_CUT_BOTH;
+    s->refraction_mode = LP_WATER_PRIM_REFRACTION_NONE;
+}
+
+} // namespace
+
+int lp_water_prim_is_marker(const char* hover_text) {
+    if (hover_text == nullptr) return 0;
+    /* Kotlin trim: strip chars <= ' ' from both ends. */
+    const char* b = hover_text;
+    while (*b != '\0' && (unsigned char)*b <= ' ') b++;
+    const char* e = hover_text + std::strlen(hover_text);
+    while (e > b && (unsigned char)e[-1] <= ' ') e--;
+    /* Exactly one U+2800: the 3 UTF-8 bytes E2 80 80. */
+    return (e - b == 3 && (unsigned char)b[0] == 0xE2 &&
+            (unsigned char)b[1] == 0x80 && (unsigned char)b[2] == 0x80) ? 1 : 0;
+}
+
+int lp_water_prim_is_surface_face(float scaled_normal_z) {
+    return scaled_normal_z > LP_WATER_PRIM_SURFACE_Z_THRESHOLD ? 1 : 0;
+}
+
+float lp_water_prim_clarity_from_face_alpha(float alpha) {
+    float a = wp_clamp(alpha, 0.0f, 1.0f);
+    float c = (25.0f - 25.0f * a) / 2.0f;
+    return c < LP_WATER_PRIM_MIN_CLARITY ? LP_WATER_PRIM_MIN_CLARITY : c;
+}
+
+float lp_water_prim_fog_density_from_clarity(float clarity) {
+    float c = clarity < LP_WATER_PRIM_MIN_CLARITY ? LP_WATER_PRIM_MIN_CLARITY : clarity;
+    return (float)(-1.0 / ((double)c * std::log(0.98)));
+}
+
+int lp_water_prim_is_untortured_box(const LpPrimParams* params) {
+    if (params == nullptr) return 0;
+    return params->path_curve == 0x10 && params->profile_curve == 1 &&
+           params->path_begin == 0.0f && params->path_end == 1.0f &&
+           params->path_scale_x == 1.0f && params->path_scale_y == 1.0f &&
+           params->shear_x == 0.0f && params->shear_y == 0.0f &&
+           params->twist == 0.0f && params->twist_begin == 0.0f &&
+           params->radius_offset == 0.0f &&
+           params->taper_x == 0.0f && params->taper_y == 0.0f &&
+           params->revolutions == 1.0f && params->skew == 0.0f &&
+           params->profile_begin == 0.0f && params->profile_end == 1.0f &&
+           params->profile_hollow == 0.0f ? 1 : 0;
+}
+
+int lp_water_prim_is_yaw_only(const float quat[4]) {
+    if (quat == nullptr) return 0;
+    return std::fabs(quat[0]) < LP_WATER_PRIM_YAW_EPS &&
+           std::fabs(quat[1]) < LP_WATER_PRIM_YAW_EPS ? 1 : 0;
+}
+
+LpStatus lp_water_prim_parse_description(const char* description,
+                                        LpWaterPrimSettings* out) {
+    if (description == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    wp_settings_default(out);
+    /* Tokens: split on ASCII whitespace (the trunk splits on
+     * Regex("\\s+")); empty tokens never occur after the split. */
+    const char* p = description;
+    while (*p != '\0') {
+        while (*p != '\0' && wp_is_space(*p)) p++;
+        if (*p == '\0') break;
+        const char* tok = p;
+        while (*p != '\0' && !wp_is_space(*p)) p++;
+        size_t len = (size_t)(p - tok);
+        if (len == 0) continue;
+        if (len == 1 && tok[0] == 'd') {
+            out->is_displacer = 1;
+            continue;
+        }
+        char key = tok[0];
+        const char* value = tok + 1;
+        size_t vlen = len - 1;
+        if (vlen == 0) continue;
+        float f = 0.0f;
+        float v2[2];
+        float v3[3];
+        char uuid[37];
+        switch (key) {
+            case 'x':
+                if (vlen == 1 && value[0] == 'r') out->displacer_cut = LP_WATER_PRIM_CUT_REGION;
+                else if (vlen == 1 && value[0] == 'p') out->displacer_cut = LP_WATER_PRIM_CUT_PRIMS;
+                else if (vlen == 2 && value[0] == 'r' && value[1] == 'p') out->displacer_cut = LP_WATER_PRIM_CUT_BOTH;
+                else if (vlen == 1 && value[0] == '0') out->displacer_cut = LP_WATER_PRIM_CUT_NONE;
+                break; /* Anything else: bad value, ignored. */
+            case 'k':
+                if (wp_parse_float(value, vlen, &f)) {
+                    out->wake_strength = wp_clamp(f, 0.0f, 10.0f);
+                    out->has_wake_strength = 1;
+                }
+                break;
+            case 'u':
+                if (wp_parse_float(value, vlen, &f)) {
+                    out->underwater_fog_modifier = wp_clamp(f, 0.0f, 20.0f);
+                    out->has_underwater_fog_modifier = 1;
+                }
+                break;
+            case 'n':
+                if (wp_parse_vec(value, vlen, v3, 3)) {
+                    for (int i = 0; i < 3; i++) out->wavelet_normal_scale[i] = wp_clamp(v3[i], 0.0f, 10.0f);
+                    out->has_wavelet_normal_scale = 1;
+                }
+                break;
+            case 'w':
+                if (wp_parse_vec(value, vlen, v2, 2)) {
+                    for (int i = 0; i < 2; i++) out->large_wave_direction[i] = wp_clamp(v2[i], -20.0f, 20.0f);
+                    out->has_large_wave_direction = 1;
+                }
+                break;
+            case 'v':
+                if (wp_parse_vec(value, vlen, v2, 2)) {
+                    for (int i = 0; i < 2; i++) out->small_wave_direction[i] = wp_clamp(v2[i], -20.0f, 20.0f);
+                    out->has_small_wave_direction = 1;
+                }
+                break;
+            case 'r':
+                if (wp_parse_vec(value, vlen, v2, 2)) {
+                    for (int i = 0; i < 2; i++) out->fresnel[i] = wp_clamp(v2[i], 0.0f, 1.0f);
+                    out->has_fresnel = 1;
+                }
+                break;
+            case 'a':
+                if (wp_parse_float(value, vlen, &f)) {
+                    out->refraction_above = wp_clamp(f, 0.0f, 3.0f);
+                    out->has_refraction_above = 1;
+                }
+                break;
+            case 'b':
+                if (wp_parse_float(value, vlen, &f)) {
+                    out->refraction_below = wp_clamp(f, 0.0f, 3.0f);
+                    out->has_refraction_below = 1;
+                }
+                break;
+            case 'l':
+                if (wp_parse_float(value, vlen, &f)) {
+                    out->blur_multiplier = wp_clamp(f, -0.5f, 0.5f);
+                    out->has_blur_multiplier = 1;
+                }
+                break;
+            case 'm':
+                if (wp_parse_uuid(value, vlen, uuid)) {
+                    std::memcpy(out->normal_map_id, uuid, 37);
+                    out->has_normal_map_id = 1;
+                }
+                break;
+            case 'R':
+                if (vlen == 1 && value[0] == 'i') out->refraction_mode = LP_WATER_PRIM_REFRACTION_IOR;
+                else if (vlen == 1 && value[0] == 's') out->refraction_mode = LP_WATER_PRIM_REFRACTION_SIMPLE;
+                break;
+            case 'D':
+                if (wp_parse_float(value, vlen, &f)) {
+                    out->refraction_depth = wp_clamp(f, 0.1f, 50.0f);
+                    out->has_refraction_depth = 1;
+                }
+                break;
+            case 'P':
+                if (wp_parse_float(value, vlen, &f)) {
+                    out->dispersion = wp_clamp(f, 0.0f, 1.0f);
+                    out->has_dispersion = 1;
+                }
+                break;
+            case 'W':
+                if (wp_parse_float(value, vlen, &f)) {
+                    out->wind_speed = wp_clamp(f, 0.1f, 50.0f);
+                    out->has_wind_speed = 1;
+                }
+                break;
+            case 'O':
+                if (wp_parse_float(value, vlen, &f)) {
+                    float m = std::fmod(f, 360.0f);
+                    out->wind_rotation = std::fmod(m + 360.0f, 360.0f);
+                    out->has_wind_rotation = 1;
+                }
+                break;
+            case 'T':
+                if (wp_parse_float(value, vlen, &f)) {
+                    out->turbulence = wp_clamp(f, 0.0f, 1.0f);
+                    out->has_turbulence = 1;
+                }
+                break;
+            case 'S':
+                if (wp_parse_float(value, vlen, &f)) {
+                    out->time_scale = wp_clamp(f, 0.0f, 4.0f);
+                    out->has_time_scale = 1;
+                }
+                break;
+            case 'C':
+                if (wp_parse_float(value, vlen, &f)) {
+                    out->caustics = wp_clamp(f, 0.0f, 10.0f);
+                    out->has_caustics = 1;
+                }
+                break;
+            case 'V':
+                if (vlen == 1 && (value[0] == '0' || value[0] == '1')) {
+                    out->volumetric_lighting = value[0] == '1' ? 1 : 0;
+                    out->has_volumetric_lighting = 1;
+                }
+                break;
+            case 'Y':
+                if (vlen == 1 && (value[0] == '0' || value[0] == '1')) {
+                    out->dynamic_waves = value[0] == '1' ? 1 : 0;
+                    out->has_dynamic_waves = 1;
+                }
+                break;
+            case 'U':
+                if (vlen == 1 && (value[0] == '0' || value[0] == '1')) {
+                    out->underwater_effect = value[0] == '1' ? 1 : 0;
+                    out->has_underwater_effect = 1;
+                }
+                break;
+            default:
+                /* Unknown keys (including the removed c/f/t/q) are ignored. */
+                break;
+        }
+    }
+    return LP_OK;
+}
+
+LpStatus lp_water_prim_default_settings(LpWaterPrimSettings* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    wp_settings_default(out);
+    return LP_OK;
+}
+
+LpStatus lp_water_prim_default_prim_params(LpPrimParams* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->path_curve = 0x10;
+    out->profile_curve = 1;
+    out->path_end = 1.0f;
+    out->path_scale_x = 1.0f;
+    out->path_scale_y = 1.0f;
+    out->revolutions = 1.0f;
+    out->profile_end = 1.0f;
+    return LP_OK;
+}
+
+LpStatus lp_water_prim_default_eep_water(LpWaterPrimEepWater* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->fog_mod = 0.25;
+    out->fresnel_scale = 0.3999;
+    out->fresnel_offset = 0.5;
+    out->scale_above = 0.0299;
+    out->scale_below = 0.2;
+    out->blur_multiplier = 0.04;
+    out->normal_scale[0] = 1.75f;
+    out->normal_scale[1] = 1.75f;
+    out->normal_scale[2] = 1.75f;
+    out->wave1_direction[0] = 1.04999f;
+    out->wave1_direction[1] = -0.42f;
+    out->wave2_direction[0] = 1.10999f;
+    out->wave2_direction[1] = -1.16f;
+    std::memcpy(out->normal_map_id, LP_WATER_PRIM_DEFAULT_NORMAL_MAP_ID, 37);
+    return LP_OK;
+}
+
+LpStatus lp_water_prim_face_zero_rgb(const float face0_rgba[4],
+                                     int has_entry, float rgb[3]) {
+    if (rgb == nullptr) return LP_INVALID_ARGUMENT;
+    if (has_entry && face0_rgba == nullptr) return LP_INVALID_ARGUMENT;
+    if (has_entry) {
+        rgb[0] = face0_rgba[0];
+        rgb[1] = face0_rgba[1];
+        rgb[2] = face0_rgba[2];
+    } else {
+        rgb[0] = 1.0f;
+        rgb[1] = 1.0f;
+        rgb[2] = 1.0f;
+    }
+    return LP_OK;
+}
+
+float lp_water_prim_clarity_from_entry(const float face0_rgba[4],
+                                       int has_entry) {
+    if (!has_entry || face0_rgba == nullptr)
+        return lp_water_prim_clarity_from_face_alpha(1.0f);
+    return lp_water_prim_clarity_from_face_alpha(face0_rgba[3]);
+}
+
+LpStatus lp_water_prim_resolve_params(const LpWaterPrimSettings* settings,
+                                      const LpWaterPrimEepWater* eep,
+                                      const float face0_rgba[4],
+                                      int has_face0,
+                                      LpWaterPrimParams* out) {
+    if (settings == nullptr || eep == nullptr || out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    if (has_face0 && face0_rgba == nullptr) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    lp_water_prim_face_zero_rgb(face0_rgba, has_face0, out->colour);
+    out->clarity = lp_water_prim_clarity_from_entry(face0_rgba, has_face0);
+    out->fog_density = lp_water_prim_fog_density_from_clarity(out->clarity);
+    out->fog_modifier = settings->has_underwater_fog_modifier
+        ? settings->underwater_fog_modifier : (float)eep->fog_mod;
+    if (settings->has_wavelet_normal_scale) {
+        out->wavelet_normal_scale[0] = settings->wavelet_normal_scale[0];
+        out->wavelet_normal_scale[1] = settings->wavelet_normal_scale[1];
+        out->wavelet_normal_scale[2] = settings->wavelet_normal_scale[2];
+    } else {
+        out->wavelet_normal_scale[0] = eep->normal_scale[0];
+        out->wavelet_normal_scale[1] = eep->normal_scale[1];
+        out->wavelet_normal_scale[2] = eep->normal_scale[2];
+    }
+    if (settings->has_large_wave_direction) {
+        out->large_wave_direction[0] = settings->large_wave_direction[0];
+        out->large_wave_direction[1] = settings->large_wave_direction[1];
+    } else {
+        out->large_wave_direction[0] = eep->wave1_direction[0];
+        out->large_wave_direction[1] = eep->wave1_direction[1];
+    }
+    if (settings->has_small_wave_direction) {
+        out->small_wave_direction[0] = settings->small_wave_direction[0];
+        out->small_wave_direction[1] = settings->small_wave_direction[1];
+    } else {
+        out->small_wave_direction[0] = eep->wave2_direction[0];
+        out->small_wave_direction[1] = eep->wave2_direction[1];
+    }
+    out->fresnel_scale = settings->has_fresnel
+        ? settings->fresnel[0] : (float)eep->fresnel_scale;
+    out->fresnel_offset = settings->has_fresnel
+        ? settings->fresnel[1] : (float)eep->fresnel_offset;
+    out->refraction_above = settings->has_refraction_above
+        ? settings->refraction_above : (float)eep->scale_above;
+    out->refraction_below = settings->has_refraction_below
+        ? settings->refraction_below : (float)eep->scale_below;
+    out->blur_multiplier = settings->has_blur_multiplier
+        ? settings->blur_multiplier : (float)eep->blur_multiplier;
+    if (settings->has_normal_map_id)
+        std::memcpy(out->normal_map_id, settings->normal_map_id, 37);
+    else
+        std::memcpy(out->normal_map_id, eep->normal_map_id, 37);
+    out->refraction_mode = settings->refraction_mode;
+    if (settings->has_refraction_depth) {
+        out->has_refraction_depth = 1;
+        out->refraction_depth = settings->refraction_depth;
+    }
+    if (settings->has_dispersion) {
+        out->has_dispersion = 1;
+        out->dispersion = settings->dispersion;
+    }
+    if (settings->has_wind_speed) {
+        out->has_wind_speed = 1;
+        out->wind_speed = settings->wind_speed;
+    }
+    if (settings->has_wind_rotation) {
+        out->has_wind_rotation = 1;
+        out->wind_rotation = settings->wind_rotation;
+    }
+    if (settings->has_turbulence) {
+        out->has_turbulence = 1;
+        out->turbulence = settings->turbulence;
+    }
+    if (settings->has_time_scale) {
+        out->has_time_scale = 1;
+        out->time_scale = settings->time_scale;
+    }
+    if (settings->has_caustics) {
+        out->has_caustics = 1;
+        out->caustics = settings->caustics;
+    }
+    if (settings->has_volumetric_lighting) {
+        out->has_volumetric_lighting = 1;
+        out->volumetric_lighting = settings->volumetric_lighting;
+    }
+    if (settings->has_dynamic_waves) {
+        out->has_dynamic_waves = 1;
+        out->dynamic_waves = settings->dynamic_waves;
+    }
+    if (settings->has_underwater_effect) {
+        out->has_underwater_effect = 1;
+        out->underwater_effect = settings->underwater_effect;
+    }
+    return LP_OK;
+}
+
+/* ---- Water prims: session verb + tracker (LP_NOT_LINKED until export) ---- */
+
+LpStatus lp_water_prim_plan_for(const char* object_id,
+                                const LpWaterPrimMesh* mesh,
+                                const LpPrimParams* params,
+                                const LpWaterPrimSettings* settings,
+                                const LpWaterPrimEepWater* eep,
+                                const float face0_rgba[4],
+                                int has_face0,
+                                int is_mesh_sculpt,
+                                int has_flexible,
+                                const float scale[3],
+                                const float world_position[3],
+                                const float world_rotation[4],
+                                LpWaterPrimPlan* out) {
+    (void)object_id; (void)mesh; (void)params; (void)settings; (void)eep;
+    (void)face0_rgba; (void)has_face0; (void)is_mesh_sculpt; (void)has_flexible;
+    (void)scale; (void)world_position; (void)world_rotation; (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpWaterPrimTracker* lp_water_prim_tracker_create(void) {
+    return nullptr; /* base_not_linked: no tracker */
+}
+
+void lp_water_prim_tracker_destroy(LpWaterPrimTracker* tracker) {
+    (void)tracker; /* no-op on NULL */
+}
+
+int lp_water_prim_tracker_note(LpWaterPrimTracker* tracker,
+                               const char* object_id,
+                               int is_marker, int is_in_world) {
+    (void)tracker; (void)object_id; (void)is_marker; (void)is_in_world;
+    return -1;
+}
+
+LpStatus lp_water_prim_tracker_mark_fetched(LpWaterPrimTracker* tracker,
+                                           const char* object_id) {
+    (void)tracker; (void)object_id;
+    return LP_NOT_LINKED;
+}
+
+int lp_water_prim_tracker_is_marked(const LpWaterPrimTracker* tracker,
+                                    const char* object_id) {
+    (void)tracker; (void)object_id;
+    return -1;
+}
+
+LpStatus lp_water_prim_tracker_prune(LpWaterPrimTracker* tracker,
+                                     const char** known_ids,
+                                     int known_count) {
+    (void)tracker; (void)known_ids; (void)known_count;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_water_prim_tracker_clear(LpWaterPrimTracker* tracker) {
+    (void)tracker;
+    return LP_NOT_LINKED;
+}
+
+int lp_water_prim_tracker_marked_count(const LpWaterPrimTracker* tracker) {
+    (void)tracker;
+    return -1;
+}
 
 
 } // extern "C"

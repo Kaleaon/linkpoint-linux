@@ -9938,3 +9938,124 @@ build.
 - Disk: 53 GB free at cycle start and close — BELOW the 55 GB
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
+
+## Cycle 85 — Killer Frost water prims, render-decision half (Dec 2, 2026)
+
+Mirror target: the Killer Frost water-prims render-decision half,
+landed on Kaleaon/Linkpoint-Android remote main 0fb524a8
+(commit 0fb524a8f02df3c08520afb84b7bda44a147d68b, parent 474f28cf,
+tree 2e574e9c, committed 2026-12-03T02:46:33Z; 2 files +443/-0:
+WaterPrimRender.kt +254, WaterPrimRenderTest.kt +189;
+WaterPrimRenderTest 13/13). The marker detection + description
+parser half is v2.0.0.53 (commit d24b2cb3, WaterPrim.kt). Both
+files read in full via the GitHub API route this cycle (saved in
+goal hidden_files/scratch-c85/: WaterPrimRender-0fb524a8.kt,
+WaterPrimRenderTest-0fb524a8.kt, WaterPrim-d24b2cb3.kt);
+Env.DEFAULT_WATER pinned from Environment.kt at the same ref
+(also saved). PR #6 content EXCLUDED — s287 flag still pending,
+no PR #6 fetch/checkout/build. NEW-VERSION-DESIGN.md carries NO
+water-prims treatment — the trunk files + studio-plan/
+water-prims-format.md §4 (as cited by the commit) are the design
+truth for this surface.
+
+- Landed: water-prims C ABI contract in include/linkpoint_base.h
+  (+618 lines: LpWaterPrimDisplacerCut / LpWaterPrimRefractionMode /
+  LpPrimParams (17 fields) / LpWaterPrimSettings (all 23 parser
+  fields with has_* flags) / LpWaterPrimEepWater /
+  LpWaterPrimParams (resolved) / LpWaterPrimPlanKind /
+  LpWaterPrimPlan (surface faces capped at 64 with a truncation
+  flag, waterLevel, finite-box flag + world AABB, flexible flag,
+  displacer cut + wake); 14 pure helpers computed for real by
+  the stub — marker test, surface-face test, clarity/fog-density
+  formulas, untortured-box + yaw-only tests, the full description
+  parser (every key + clamp + bad-value rule), face-0 rgb/clarity
+  reads, DEFAULT_WATER filler, description-over-EEP resolution —
+  + plan_for and the 8 tracker verbs failing honestly as
+  LP_NOT_LINKED / NULL / -1); docs/WATER-PRIMS-PARAMETERS.md
+  (new; parser table, render decision, resolution, tracker,
+  trunk test vectors, Qt 6 consumption, live legs L-WP-1–L-WP-7,
+  traps); tools/water_prim_harness.cpp + stub extension + CMake
+  target.
+- Pinned from the trunk files: the marker is exactly one U+2800
+  (trimmed); surface is scaled-normal z > 0.5 STRICTLY; clarity
+  max((25-25a)/2, 0.05) with the 0.05 floor; fog density
+  -1/(clarity*ln 0.98); the untortured-box 17-field test and the
+  yaw-only 1e-4 epsilon; every parser clamp (k [0,10], u [0,20],
+  n [0,10], w/v [-20,20], r [0,1], a/b [0,3], l [-0.5,0.5], D
+  [0.1,50], P [0,1], W [0.1,50], O mod 360, T [0,1], S [0,4], C
+  [0,10], V/Y/U 0/1 only; zero UUID rejected); later tokens win;
+  removed c/f/t/q keys ignored; displacer "d xp k2.5" -> PRIMS +
+  wake 2.5, bare "d" -> BOTH + no wake; description-over-EEP with
+  face-0 colour/clarity; Env.DEFAULT_WATER (fogMod 0.25,
+  fresnelScale 0.3999, fresnelOffset 0.5, scaleAbove 0.0299,
+  scaleBelow 0.2, blur 0.04, normalScale (1.75,1.75,1.75), wave1
+  (1.04999,-0.42), wave2 (1.10999,-1.16), normalMap
+  822ded49-9a6c-f61c-cb89-6df54f42cdf4); the 13 trunk test vectors
+  recorded as real-.so expectations (box face 0 / level 30.5 /
+  bounds (9,18,29.5)-(11,22,30.5); 45 deg yaw widened AABB;
+  30 deg pitch water-but-not-finite; cylinder not finite; flat
+  wide box level 30.05).
+- Deliberately NOT declared: no Filament implementation, no live
+  water draw, no water-material symbol (renderer remainder, next
+  chunk — still owed on Android itself); no camera-inside/
+  underwater symbol (stays with the underwater renderer work);
+  no LlMesh->PrimMesh conversion symbol (base follow-up —
+  mesh/sculpt prims are NotWater until it lands); no flexi-deform
+  symbol; no description-fetch symbol (the tracker only reports
+  Fetch/Clear; the session owns the RequestObjectPropertiesFamily
+  send); no hover-text setter; no EEP Water fetch symbol (the
+  shell passes EEP values in as LpWaterPrimEepWater); no per-prim
+  underwater-program symbol; no Qt symbol.
+- One C-side strictness note, recorded not hidden: the stub's
+  float parser rejects hex floats ("0x10") and nan/inf, matching
+  Kotlin's toFloatOrNull + takeIf-finite; a plain strtof would
+  have accepted the hex form. The harness pins it ("hex float
+  0x10 is rejected, not 16").
+- Base-seed untouched (U-67 in flight there; Session 2 flag
+  blocks base-seed ops; the base C ABI export is base sessions'
+  work, not this repo's). No WORK-QUEUE claim — the water-prims
+  core half is already in Android remote main.
+- Verified: water_prim_harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, all 120 stub checks
+  pass (P1 marker 12, P2 surface 6, P3 clarity 7, P4 fog
+  density 5, P5 untortured 12, P6 yaw-only 7, P7 parser 44, P8
+  face-0 6, P9 resolve + defaults 10, P10 plan_for 3, P11
+  tracker 8).
+  Full suite re-run: TOTAL 6399 [ok] across 67 harnesses (6279
+  cycle-84 baseline + 120 new), 0 [FAIL] markers, all 67 exits
+  0; per-harness counts match the cycle-84 baseline exactly
+  (diagnostics_popup 102, pr15 201, voice_signaling 132,
+  object_media 64, u57 180, director 236, i18n 99,
+  language_section 87, u32 83, xr_seam 211, world_hud 197;
+  login + animesh ran rc 0, base_not_linked, no [ok] format;
+  the "FAIL" substrings in this run's log are expected enum
+  words on [ok] lines — macro FAILED, teleport FAILED,
+  media-playback FAILED — not failed checks, and the cycle-84
+  log counted them the same way). Run log:
+  hidden_files/scratch-c85/run_all.log (method note: stub
+  compiled once to /tmp/c85run/stub.o, each harness linked
+  against it). Local OpenSim answers on 127.0.0.1:9000 (HTTP
+  404 = grid listening; grid was UP at cycle start, no
+  restore needed); nothing downloaded, /tmp harness binaries
+  removed.
+
+### Still pending after cycle 85 (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export
+  yet); live water-prims legs L-WP-1–L-WP-7 wait on the .so
+  (+ Qt 6 + the Filament draw chunk for L-WP-7, + a live
+  session with scripted water prims).
+- The renderer draw (hide the marked prim's faces, draw water
+  on the surface faces at waterLevel, finite-box side walls)
+  is the next chunk — specified, not built; still owed on
+  Android itself.
+- The LlMesh->PrimMesh supply is a base follow-up; mesh/sculpt
+  prims stay NotWater until it lands. Camera-inside parity
+  stays with the underwater renderer work.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).

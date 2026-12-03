@@ -26678,6 +26678,624 @@ LpStatus lp_inventory_fetch_notecard_text(const char* item_id, const char* asset
  * BF-PR15-1 — the base sessions decide the mapping). */
 
 
+/* ==================================================================
+ * Killer Frost water prims — render decision (mirror cycle 85)
+ * ------------------------------------------------------------------
+ * MIRROR TARGET: the render-decision half, landed on
+ * Kaleaon/Linkpoint-Android remote main 0fb524a8
+ * (commit 0fb524a8f02df3c08520afb84b7bda44a147d68b, parent
+ * 474f28cf, tree 2e574e9c, committed 2026-12-03T02:46:33Z;
+ * 2 files +443/-0), read in full via the GitHub API this
+ * cycle (saved in goal hidden_files/scratch-c85/):
+ *   core/.../scene/WaterPrimRender.kt (+254, 13/13 tests)
+ *   core/.../WaterPrimRenderTest.kt (+189)
+ * The marker detection + description parser half is v2.0.0.53
+ * (commit d24b2cb3, WaterPrim.kt, also read via the API this
+ * cycle); planFor consumes WaterPrimSettings from it, so the
+ * parser surface is pinned here too. Behaviour source is
+ * studio-plan/water-prims-format.md §4 as cited by the commit
+ * (NEW-VERSION-DESIGN.md carries NO water-prims treatment —
+ * the trunk files are the design truth for this surface).
+ *
+ * What a water prim IS (spec §1-§2, WaterPrim.kt): an in-world
+ * prim whose hover text is exactly one U+2800 BRAILLE PATTERN
+ * BLANK is water — its description carries the water settings,
+ * its face 0 colour is the water colour, its face 0 alpha is
+ * the clarity. Other viewers just see a normal prim, so the
+ * plain prim stays a fair stand-in for the water.
+ *
+ * What planFor DECIDES (WaterPrimRender.planFor): for a marked
+ * prim, the surface faces (scaled normal z > 0.5, local frame),
+ * the water level (top of those faces, world Z), the untortured
+ * yaw-only box test with its world AABB for the finite-box side
+ * walls, the displacer plan (cut + wake), and the
+ * description-over-EEP parameter resolution with face-0
+ * colour/clarity. The app renderer consumes Plan.Water: it hides
+ * the marked prim's own faces, draws water on the surface faces
+ * at waterLevel, and — for an untortured yaw-only box
+ * (isFiniteBox) — draws the finite water box with visible side
+ * walls down to the prim's bottom. The prim itself stays in the
+ * scene graph for picking (touch/edit/right-click still hit it);
+ * only its faces are hidden.
+ *
+ * "Scaled normal" (spec §4) is the face normal transformed by
+ * the inverse-transpose of the prim's (diagonal) scale — the
+ * geometrically correct normal transform for non-uniform scale —
+ * then normalised; a face is a surface face when that z exceeds
+ * 0.5 (WaterPrim.isSurfaceFace). For uniform scale this reduces
+ * to the raw local normal. The water level is the top (max world
+ * Z) of the surface faces' vertices. The mesh handed in is the
+ * prim's local-frame geometry (PrimVolume.build for parametric
+ * prims). Mesh/sculpt prims are NotWater for now: the spec says
+ * any shape works, but supplying a mesh as a PrimMesh needs the
+ * LlMesh->PrimMesh conversion, which is a follow-up — the
+ * surface/level math here is shape-agnostic once the mesh
+ * arrives. "Camera inside" (ray parity against the mesh) is NOT
+ * computed here: the trunk has no per-prim underwater path yet,
+ * and the spec marks it best-effort. It belongs with the
+ * underwater renderer work, not this decision module.
+ *
+ * Renderer integration (drawing the water in place of the marked
+ * prim's faces) is still owed on Android itself — nothing on
+ * screen changes from the trunk file alone, and the plan stays
+ * labelled unverified until a device/CI run proves it. The same
+ * holds here: this section is the contract + parameters +
+ * harness, NOT a draw.
+ *
+ * TRUNK VECTORS (WaterPrimRenderTest.kt, 13/13 — recorded here
+ * as real-.so expectations; the harness checks the pure helpers
+ * against them and the session verbs fail honestly):
+ *   - default PrimParams() is an untortured box; twist 0.5,
+ *     taperX 0.5, profileHollow 0.5, profileCurve 0, pathCurve
+ *     0x20 each break it.
+ *   - yaw-only: identity and 45 deg about Z pass; x or y 0.1 in
+ *     the quat fails.
+ *   - box (scale 2,4,1; pos 10,20,30; identity): surface is
+ *     face 0 only; level 30.5; finite box; bounds
+ *     (9,18,29.5)-(11,22,30.5); not flexible.
+ *   - 45 deg yaw box: still finite, level still 30.5; AABB
+ *     widens in x/y, half-extents (1+2)/sqrt(2) each way.
+ *   - 30 deg pitch about X: still water (top face still points
+ *     up in the local frame), surface still face 0, but NOT a
+ *     finite box, bounds NULL.
+ *   - cylinder (profileCurve 0): surface face 0, level 30.5,
+ *     NOT a finite box (not a square profile).
+ *   - flat wide box (scale 20,20,0.1): top face kept by the
+ *     inverse-transpose rule; level 30.05.
+ *   - displacer "d xp k2.5": cut PRIMS, wake 2.5; bare "d":
+ *     cut BOTH, wake NULL.
+ *   - empty description vs Env.DEFAULT_WATER: colour white
+ *     (no texture entry), clarity from face alpha 1,
+ *     fogModifier/fresnelScale/fresnelOffset/scaleAbove/
+ *     scaleBelow/blurMultiplier/normalMap/normalScale/wave1/
+ *     wave2 all EEP; refractionMode NULL, windSpeed NULL.
+ *   - "w0.5,-0.3 v1.2,0.8 a0.04 b0.2 C1.5 Ri D2.5": large wave
+ *     (0.5,-0.3), small wave (1.2,0.8), refractionAbove 0.04,
+ *     refractionBelow 0.2, caustics 1.5, refractionMode IOR,
+ *     refractionDepth 2.5.
+ * Env.DEFAULT_WATER (Environment.kt, pinned this cycle):
+ *   fogColor (0.0156,0.149,0.2509), fogDensity 2.0, fogMod
+ *   0.25, fresnelOffset 0.5, fresnelScale 0.3999,
+ *   blurMultiplier 0.04, normalScale (1.75,1.75,1.75),
+ *   scaleAbove 0.0299, scaleBelow 0.2, wave1 (1.04999,-0.42),
+ *   wave2 (1.10999,-1.16), normalMap
+ *   822ded49-9a6c-f61c-cb89-6df54f42cdf4.
+ *
+ * PURE vs SESSION split (same rule as the E-4 fog and cycle-12
+ * fade sections): the marker test, the surface-face test, the
+ * clarity/fog-density formulas, the untortured-box and yaw-only
+ * tests, the description parser, the face-0 colour/clarity
+ * reads, the DEFAULT_WATER filler, and the description-over-EEP
+ * resolution are PURE — no base state is needed, so the stub
+ * computes them for real and the harness checks them against
+ * the trunk vectors. lp_water_prim_plan_for is a SESSION verb:
+ * it needs the base's scene graph (the PrimMesh, the SimObject,
+ * the live EEP Water) — it returns LP_NOT_LINKED until the
+ * export lands. The WaterPrimTracker is pure state in the
+ * trunk, but it is a session-owned object here (one per
+ * session, like the cycle-12 fade set): create returns NULL
+ * and its verbs fail honestly until the export lands.
+ * ================================================================== */
+
+/* Surface-face threshold (WaterPrim.isSurfaceFace: z > 0.5). */
+#define LP_WATER_PRIM_SURFACE_Z_THRESHOLD 0.5f
+/* Minimum clarity (WaterPrim.MIN_CLARITY). */
+#define LP_WATER_PRIM_MIN_CLARITY 0.05f
+/* Yaw-only epsilon (WaterPrimRender.EPS = 1e-4). */
+#define LP_WATER_PRIM_YAW_EPS 1e-4f
+/* Largest surface-face list a plan can carry. The trunk's list
+ * is unbounded; a PrimVolume.build box has 6 faces, a cylinder
+ * 3 — 64 leaves room for tortured prims without a heap
+ * allocation in the plan. surface_faces_truncated records an
+ * overflow instead of silently dropping faces. */
+#define LP_WATER_PRIM_MAX_SURFACE_FACES 64
+/* Env.DEFAULT_WATER.normalMap (LLSettingsWater::DEFAULT_WATER_NORMAL). */
+#define LP_WATER_PRIM_DEFAULT_NORMAL_MAP_ID "822ded49-9a6c-f61c-cb89-6df54f42cdf4"
+
+/* What a displacer cuts (DisplacerCut): region water (`r`),
+ * water prims (`p`), both (`rp`, default), or neither (`0`). */
+typedef enum LpWaterPrimDisplacerCut {
+    LP_WATER_PRIM_CUT_REGION = 0,
+    LP_WATER_PRIM_CUT_PRIMS = 1,
+    LP_WATER_PRIM_CUT_BOTH = 2,
+    LP_WATER_PRIM_CUT_NONE = 3
+} LpWaterPrimDisplacerCut;
+
+/* Refraction mode (`R`): IOR (`i`) or simple (`s`).
+ * NONE means the description left it out (null in the trunk). */
+typedef enum LpWaterPrimRefractionMode {
+    LP_WATER_PRIM_REFRACTION_NONE = 0,
+    LP_WATER_PRIM_REFRACTION_IOR = 1,
+    LP_WATER_PRIM_REFRACTION_SIMPLE = 2
+} LpWaterPrimRefractionMode;
+
+/* Prim shape parameters (PrimParams). The trunk's defaults are
+ * the untortured box: pathCurve 0x10 (line), profileCurve 1
+ * (square), pathBegin 0, pathEnd 1, pathScale 1,1, shear 0,0,
+ * twist 0, twistBegin 0, radiusOffset 0, taper 0,0,
+ * revolutions 1, skew 0, profileBegin 0, profileEnd 1,
+ * profileHollow 0. lp_water_prim_default_prim_params fills
+ * exactly those. */
+typedef struct {
+    int path_curve;
+    int profile_curve;
+    float path_begin;
+    float path_end;
+    float path_scale_x;
+    float path_scale_y;
+    float shear_x;
+    float shear_y;
+    float twist;
+    float twist_begin;
+    float radius_offset;
+    float taper_x;
+    float taper_y;
+    float revolutions;
+    float skew;
+    float profile_begin;
+    float profile_end;
+    float profile_hollow;
+} LpPrimParams;
+
+/* Parsed water-prim description settings (WaterPrimSettings,
+ * spec §3). Every nullable field is "left out" — the renderer
+ * falls back to the region's or parcel's EEP water for it;
+ * each has a has_* flag (1 = present in the description).
+ * is_displacer / displacer_cut are never null: `d` marks a
+ * displacer (not water) and `x` defaults to BOTH. */
+typedef struct {
+    int is_displacer;
+    LpWaterPrimDisplacerCut displacer_cut;
+    int has_wake_strength;
+    float wake_strength;
+    int has_underwater_fog_modifier;
+    float underwater_fog_modifier;
+    int has_wavelet_normal_scale;
+    float wavelet_normal_scale[3];
+    int has_large_wave_direction;
+    float large_wave_direction[2];
+    int has_small_wave_direction;
+    float small_wave_direction[2];
+    int has_fresnel;
+    float fresnel[2];
+    int has_refraction_above;
+    float refraction_above;
+    int has_refraction_below;
+    float refraction_below;
+    int has_blur_multiplier;
+    float blur_multiplier;
+    int has_normal_map_id;
+    char normal_map_id[37];
+    LpWaterPrimRefractionMode refraction_mode;
+    int has_refraction_depth;
+    float refraction_depth;
+    int has_dispersion;
+    float dispersion;
+    int has_wind_speed;
+    float wind_speed;
+    int has_wind_rotation;
+    float wind_rotation;
+    int has_turbulence;
+    float turbulence;
+    int has_time_scale;
+    float time_scale;
+    int has_caustics;
+    float caustics;
+    int has_volumetric_lighting;
+    int volumetric_lighting;
+    int has_dynamic_waves;
+    int dynamic_waves;
+    int has_underwater_effect;
+    int underwater_effect;
+} LpWaterPrimSettings;
+
+/* The EEP water values a resolution falls back to (Water:
+ * fogMod, fresnelScale/Offset, scaleAbove/Below,
+ * blurMultiplier, normalScale, wave1/wave2Direction,
+ * normalMap). The shell reads these from the base EEP surface
+ * (E-1/E-4 territory) and passes them in — this struct carries
+ * values, never a live EEP handle, so resolve_params stays
+ * pure. Doubles mirror Water's Double fields; the trunk casts
+ * them .toFloat() at resolve time. */
+typedef struct {
+    double fog_mod;
+    double fresnel_scale;
+    double fresnel_offset;
+    double scale_above;
+    double scale_below;
+    double blur_multiplier;
+    float normal_scale[3];
+    float wave1_direction[2];
+    float wave2_direction[2];
+    char normal_map_id[37];
+} LpWaterPrimEepWater;
+
+/* Effective water parameters for one prim
+ * (WaterPrimRender.ResolvedWaterParams): the description tokens
+ * win where present, everything else falls back to the
+ * region/parcel EEP water. Colour and clarity always come
+ * from face 0 (spec §2). The renderer-specific keys
+ * (R/D/P/W/O/T/S/C/V/Y/U) pass through as-is; the trunk
+ * water.mat does not consume them yet — they are recorded
+ * here so the renderer can grow into them without a second
+ * parse. */
+typedef struct {
+    float colour[3];
+    float clarity;
+    float fog_density;
+    float fog_modifier;
+    float wavelet_normal_scale[3];
+    float large_wave_direction[2];
+    float small_wave_direction[2];
+    float fresnel_scale;
+    float fresnel_offset;
+    float refraction_above;
+    float refraction_below;
+    float blur_multiplier;
+    char normal_map_id[37];
+    LpWaterPrimRefractionMode refraction_mode;
+    int has_refraction_depth;
+    float refraction_depth;
+    int has_dispersion;
+    float dispersion;
+    int has_wind_speed;
+    float wind_speed;
+    int has_wind_rotation;
+    float wind_rotation;
+    int has_turbulence;
+    float turbulence;
+    int has_time_scale;
+    float time_scale;
+    int has_caustics;
+    float caustics;
+    int has_volumetric_lighting;
+    int volumetric_lighting;
+    int has_dynamic_waves;
+    int dynamic_waves;
+    int has_underwater_effect;
+    int underwater_effect;
+} LpWaterPrimParams;
+
+/* The render plan kind (WaterPrimRender.Plan). */
+typedef enum LpWaterPrimPlanKind {
+    LP_WATER_PRIM_NOT_WATER = 0,
+    LP_WATER_PRIM_WATER = 1,
+    LP_WATER_PRIM_DISPLACER = 2
+} LpWaterPrimPlanKind;
+
+/* The render plan for a marked prim (WaterPrimRender.Plan).
+ * kind NOT_WATER: unmarked, mesh/sculpt, or no surface faces.
+ * kind DISPLACER: a displacer, not water — only displacer_cut
+ * (+ wake when present) is meaningful. kind WATER: surface
+ * faces (local-frame indices), waterLevel (world Z of the top
+ * of the surface faces), params, is_finite_box (untortured
+ * box rotated only around the vertical axis) with box_bounds
+ * (world-space AABB minX,minY,minZ,maxX,maxY,maxZ — valid
+ * only when is_finite_box), is_flexible (the level is from
+ * the undeformed mesh until the flexi deform lands).
+ * object_id is the prim's full UUID (36 chars + NUL); empty
+ * when the plan has no object. */
+typedef struct {
+    LpWaterPrimPlanKind kind;
+    char object_id[37];
+    int surface_face_count;
+    int surface_faces[LP_WATER_PRIM_MAX_SURFACE_FACES];
+    int surface_faces_truncated;
+    float water_level;
+    int is_finite_box;
+    float box_bounds[6];
+    int is_flexible;
+    LpWaterPrimDisplacerCut displacer_cut;
+    int has_wake_strength;
+    float wake_strength;
+    LpWaterPrimParams params;
+} LpWaterPrimPlan;
+
+/* The prim's local-frame mesh (PrimMesh). Opaque: the base
+ * supplies it from its scene graph (PrimVolume.build for
+ * parametric prims); the shell never builds one, so there is
+ * no create verb. Mesh/sculpt prims are NotWater until the
+ * LlMesh->PrimMesh supply lands (base follow-up). */
+typedef struct LpWaterPrimMesh LpWaterPrimMesh;
+
+/* Which marked prims still need their description fetched
+ * (WaterPrimTracker, spec §1). Opaque, one per session. */
+typedef struct LpWaterPrimTracker LpWaterPrimTracker;
+
+/*
+ * lp_water_prim_is_marker — WaterPrim.isWaterMarker: true when
+ * hover_text, trimmed, is exactly one U+2800 marker (spec §1).
+ * The marker is the 3 UTF-8 bytes E2 80 80; surrounding ASCII
+ * whitespace (Kotlin trim: chars <= ' ') is ignored. Returns 1
+ * when marked, 0 otherwise (NULL text is 0). Pure: the stub
+ * computes it.
+ */
+int lp_water_prim_is_marker(const char* hover_text);
+
+/*
+ * lp_water_prim_is_surface_face — WaterPrim.isSurfaceFace: the
+ * surface is the faces whose scaled normal z exceeds 0.5
+ * (spec §4). STRICTLY greater: exactly 0.5 is not a surface
+ * face. NaN is not a surface face. Pure: the stub computes it.
+ */
+int lp_water_prim_is_surface_face(float scaled_normal_z);
+
+/*
+ * lp_water_prim_clarity_from_face_alpha — WaterPrim.
+ * clarityFromFaceAlpha: max((25 - 25*alpha)/2, MIN_CLARITY)
+ * with alpha clamped to [0,1]. Lower alpha means clearer
+ * water; alpha 1 (opaque, or no texture entry) is the
+ * murkiest at the 0.05 floor. Pure: the stub computes it.
+ */
+float lp_water_prim_clarity_from_face_alpha(float alpha);
+
+/*
+ * lp_water_prim_fog_density_from_clarity — WaterPrim.
+ * fogDensityFromClarity: SL fog is 0.98^(distance*density),
+ * so density = -1 / (clarity * ln(0.98)), with clarity
+ * clamped to at least MIN_CLARITY. Pure: the stub computes
+ * it (in double, cast to float, as the trunk does).
+ */
+float lp_water_prim_fog_density_from_clarity(float clarity);
+
+/*
+ * lp_water_prim_is_untortured_box — WaterPrimRender.
+ * isUntorturedBox: square profile (profileCurve 1, no hole),
+ * line path (pathCurve 0x10), everything else at default
+ * (see LpPrimParams). Exact float equality, as the trunk's
+ * == on Floats. Returns 1 when untortured, 0 otherwise
+ * (NULL params is 0). Pure: the stub computes it.
+ */
+int lp_water_prim_is_untortured_box(const LpPrimParams* params);
+
+/*
+ * lp_water_prim_is_yaw_only — WaterPrimRender.isYawOnly: true
+ * when the rotation is about the vertical (Z) axis only,
+ * |x| < 1e-4 and |y| < 1e-4. quat is (x,y,z,w). Returns 1
+ * when yaw-only, 0 otherwise (NULL quat is 0). Pure: the
+ * stub computes it.
+ */
+int lp_water_prim_is_yaw_only(const float quat[4]);
+
+/*
+ * lp_water_prim_parse_description — WaterPrim.parseDescription
+ * (spec §3): space-separated tokens, each a one-letter key
+ * followed directly by its value (no `=`, no space between
+ * them); vectors comma-separated with no spaces; numbers use
+ * period decimals. Unknown tokens and bad values are ignored;
+ * values are clamped to the spec's ranges; a setting left out
+ * is null (has_* 0), meaning "follow the region's or parcel's
+ * EEP water". Old keys `c`/`f`/`t`/`q` were removed — colour
+ * and clarity now come from face 0 — and are ignored as
+ * unknown. An empty description means plain water (all nulls,
+ * not a displacer). Later tokens win over earlier ones for
+ * the same key. Clamps (from the trunk, do not re-derive):
+ *   k wake [0,10]; u fog modifier [0,20]; n vec3 [0,10];
+ *   w/v vec2 [-20,20]; r fresnel vec2 [0,1]; a/b refraction
+ *   [0,3]; l blur [-0.5,0.5]; m normal-map UUID (a zero UUID
+ *   is rejected, like a bad value); R i/s; D depth [0.1,50];
+ *   P dispersion [0,1]; W wind speed [0.1,50]; O wind rotation
+ *   mod 360 (into [0,360)); T turbulence [0,1]; S time scale
+ *   [0,4]; C caustics [0,10]; V/Y/U bool 0/1 only.
+ * x cut: r REGION, p PRIMS, rp BOTH, 0 NONE; anything else is
+ * a bad value and is ignored (the cut stays whatever it was).
+ * A lone `d` token marks a displacer. Returns LP_OK on
+ * success; LP_INVALID_ARGUMENT when description or out is
+ * NULL. Pure: the stub computes it for real.
+ */
+LpStatus lp_water_prim_parse_description(const char* description,
+                                        LpWaterPrimSettings* out);
+
+/*
+ * lp_water_prim_default_settings — WaterPrimSettings() with
+ * all defaults: not a displacer, cut BOTH, every nullable
+ * left out. Returns LP_OK; LP_INVALID_ARGUMENT on NULL out.
+ * Pure: the stub computes it.
+ */
+LpStatus lp_water_prim_default_settings(LpWaterPrimSettings* out);
+
+/*
+ * lp_water_prim_default_prim_params — PrimParams() defaults
+ * (the untortured box; see LpPrimParams). Returns LP_OK;
+ * LP_INVALID_ARGUMENT on NULL out. Pure: the stub computes it.
+ */
+LpStatus lp_water_prim_default_prim_params(LpPrimParams* out);
+
+/*
+ * lp_water_prim_default_eep_water — Env.DEFAULT_WATER
+ * (Environment.kt, pinned this cycle): fogMod 0.25,
+ * fresnelScale 0.3999, fresnelOffset 0.5, scaleAbove 0.0299,
+ * scaleBelow 0.2, blurMultiplier 0.04, normalScale
+ * (1.75,1.75,1.75), wave1 (1.04999,-0.42), wave2
+ * (1.10999,-1.16), normalMap
+ * 822ded49-9a6c-f61c-cb89-6df54f42cdf4. Returns LP_OK;
+ * LP_INVALID_ARGUMENT on NULL out. Pure: the stub computes it.
+ */
+LpStatus lp_water_prim_default_eep_water(LpWaterPrimEepWater* out);
+
+/*
+ * lp_water_prim_face_zero_rgb — WaterPrim.faceZeroRgb: face 0
+ * RGB, or white when the object has no texture entry yet.
+ * face0_rgba is (r,g,b,a); has_entry 0 means "no texture
+ * entry" and returns white regardless of rgba. Returns LP_OK;
+ * LP_INVALID_ARGUMENT when rgb is NULL, or when has_entry is
+ * set and rgba is NULL. Pure: the stub computes it.
+ */
+LpStatus lp_water_prim_face_zero_rgb(const float face0_rgba[4],
+                                     int has_entry, float rgb[3]);
+
+/*
+ * lp_water_prim_clarity_from_entry — WaterPrim.
+ * clarityFromEntry: clarity straight from a live texture
+ * entry (face 0 alpha); no entry means alpha 1 (opaque —
+ * murkiest), i.e. the MIN_CLARITY floor. Returns the clarity;
+ * a NULL rgba with has_entry set is caller error and returns
+ * MIN_CLARITY. Pure: the stub computes it.
+ */
+float lp_water_prim_clarity_from_entry(const float face0_rgba[4],
+                                       int has_entry);
+
+/*
+ * lp_water_prim_resolve_params — WaterPrimRender.resolveParams:
+ * description tokens over EEP water; colour/clarity from
+ * face 0 (spec §2-§3). colour = faceZeroRgb, clarity =
+ * clarityFromEntry, fogDensity = fogDensityFromClarity
+ * (clarity), fogModifier/waveletNormalScale/largeWaveDirection/
+ * smallWaveDirection/fresnel/refractionAbove/refractionBelow/
+ * blurMultiplier/normalMapId = the setting when present, else
+ * the EEP value; the renderer-specific keys (refractionMode,
+ * refractionDepth, dispersion, windSpeed, windRotation,
+ * turbulence, timeScale, caustics, volumetricLighting,
+ * dynamicWaves, underwaterEffect) pass through as-is (absent
+ * stays absent). Returns LP_OK; LP_INVALID_ARGUMENT when
+ * settings, eep, or out is NULL, or when has_face0 is set and
+ * face0_rgba is NULL. Pure: the stub computes it for real.
+ */
+LpStatus lp_water_prim_resolve_params(const LpWaterPrimSettings* settings,
+                                      const LpWaterPrimEepWater* eep,
+                                      const float face0_rgba[4],
+                                      int has_face0,
+                                      LpWaterPrimParams* out);
+
+/*
+ * lp_water_prim_plan_for — WaterPrimRender.planFor: the render
+ * plan for a marked prim. world_position / world_rotation are
+ * the prim's region-space transform — for a root prim they are
+ * the object's own position/rotation; for a child prim the
+ * caller must resolve the linkset chain first, because the
+ * object fields are parent-relative. scale is the prim's
+ * scale; is_mesh_sculpt is 1 when obj.sculpt.kind == MESH
+ * (NotWater); has_flexible is obj.hasFlexible. face0_rgba /
+ * has_face0 carry the face-0 texture entry for the colour/
+ * clarity resolution (NULL rgba with has_face0 0 means "no
+ * texture entry yet"). Returns LP_NOT_LINKED until the export
+ * lands (the mesh, the SimObject, and the live EEP Water all
+ * live in the base); out is left untouched. The trunk's
+ * decision order is pinned for the real implementation:
+ * displacer first, then mesh/sculpt -> NotWater, then empty
+ * surface -> NotWater, else Water with level / finite-box /
+ * bounds / flexibility as in LpWaterPrimPlan.
+ */
+LpStatus lp_water_prim_plan_for(const char* object_id,
+                                const LpWaterPrimMesh* mesh,
+                                const LpPrimParams* params,
+                                const LpWaterPrimSettings* settings,
+                                const LpWaterPrimEepWater* eep,
+                                const float face0_rgba[4],
+                                int has_face0,
+                                int is_mesh_sculpt,
+                                int has_flexible,
+                                const float scale[3],
+                                const float world_position[3],
+                                const float world_rotation[4],
+                                LpWaterPrimPlan* out);
+
+/*
+ * lp_water_prim_tracker_create / destroy — one tracker per
+ * session. create returns NULL until the export lands;
+ * destroy is a no-op on NULL. The session owns the network
+ * send: note() only REPORTS that a fetch (or a clear) is due.
+ */
+LpWaterPrimTracker* lp_water_prim_tracker_create(void);
+void lp_water_prim_tracker_destroy(LpWaterPrimTracker* tracker);
+
+/*
+ * lp_water_prim_tracker_note — WaterPrimTracker.note: fires
+ * Fetch once per marker appearance (the session calls
+ * mark_fetched when the RequestObjectPropertiesFamily
+ * actually goes out, so a batch bound leaves the fetch
+ * pending for the next batch instead of dropping it);
+ * clearing the marker fires Clear so the settings drop; a
+ * later re-appearance fetches again. Returns 0 = None,
+ * 1 = Fetch, 2 = Clear; -1 until the export lands (NULL
+ * tracker or NULL object id is -1 too). is_marker is 1 when
+ * the hover text is the U+2800 marker; is_in_world is 1
+ * when the object is in the region.
+ */
+int lp_water_prim_tracker_note(LpWaterPrimTracker* tracker,
+                               const char* object_id,
+                               int is_marker, int is_in_world);
+
+/*
+ * lp_water_prim_tracker_mark_fetched — the fetch for
+ * object_id went out; later batches must not re-offer it.
+ * Returns LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_water_prim_tracker_mark_fetched(LpWaterPrimTracker* tracker,
+                                           const char* object_id);
+
+/*
+ * lp_water_prim_tracker_is_marked — 1 when object_id is
+ * currently tracked as marked, 0 when not, -1 until the
+ * export lands (NULL tracker or NULL id is -1 too).
+ */
+int lp_water_prim_tracker_is_marked(const LpWaterPrimTracker* tracker,
+                                    const char* object_id);
+
+/*
+ * lp_water_prim_tracker_prune — drop tracked ids for objects
+ * that left the region. known_ids are 36-char UUID strings.
+ * Returns LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_water_prim_tracker_prune(LpWaterPrimTracker* tracker,
+                                     const char** known_ids,
+                                     int known_count);
+
+/*
+ * lp_water_prim_tracker_clear — drop all tracked ids.
+ * Returns LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_water_prim_tracker_clear(LpWaterPrimTracker* tracker);
+
+/*
+ * lp_water_prim_tracker_marked_count — the number of prims
+ * currently tracked as marked; -1 until the export lands
+ * (NULL tracker is -1 too).
+ */
+int lp_water_prim_tracker_marked_count(const LpWaterPrimTracker* tracker);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Filament/renderer symbol (the
+ * draw — hide the marked prim's faces, draw water on the
+ * surface faces at waterLevel, finite-box side walls — is
+ * the next chunk, and is still owed on Android itself); no
+ * camera-inside/underwater symbol (ray parity against the
+ * mesh stays with the underwater renderer work); no
+ * LlMesh->PrimMesh conversion symbol (the mesh supply is a
+ * base follow-up — mesh/sculpt prims are NotWater until it
+ * lands); no flexi-deform symbol (the level is from the
+ * undeformed mesh until the flexi deform lands); no
+ * description-fetch symbol (the tracker only reports
+ * Fetch/Clear events; the RequestObjectPropertiesFamily send
+ * is session-owned, as is the marker re-read); no hover-text
+ * setter symbol; no EEP Water fetch symbol (the shell reads
+ * EEP via the E-1/E-4 surface and passes values in
+ * LpWaterPrimEepWater); no per-prim underwater-program
+ * symbol (the gUnderWaterProgram variant is E-4/water-glint
+ * territory); no Qt symbol (the water-prim UI, if any, is
+ * Qt 6 widgets; layout, keyboard-first Tab/Enter/Esc, and
+ * the resizable window live in the parameters doc). */
+
 
 #ifdef __cplusplus
 }

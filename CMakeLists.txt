@@ -1342,3 +1342,23 @@ add_executable(diagnostics_popup_harness
     tools/diagnostics_popup_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(diagnostics_popup_harness PRIVATE include)
+
+# water_prim_harness — mirror cycle 85 (Dec 2, 2026): Killer Frost
+# water prims, render-decision half (Android remote main 0fb524a8;
+# marker + description-parser half v2.0.0.53 d24b2cb3). The pure
+# helpers (marker test, surface-face test, clarity/fog-density
+# formulas, untortured-box and yaw-only tests, the description
+# parser, the face-0 reads, the DEFAULT_WATER filler, and the
+# description-over-EEP resolution) are computed for real by the
+# stub, transcribed from WaterPrimRender.kt / WaterPrim.kt /
+# WaterPrimRenderTest.kt; plan_for and the tracker verbs fail
+# honestly as LP_NOT_LINKED until the base exports the ABI.
+# Same standing as the other harnesses: a LINK CHECK ONLY. The
+# Qt 6 consumption (hide the marked prim's faces, draw water on
+# the surface faces at waterLevel, finite-box side walls) and the
+# live legs are specified in docs/WATER-PRIMS-PARAMETERS.md, not
+# probed here.
+add_executable(water_prim_harness
+    tools/water_prim_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(water_prim_harness PRIVATE include)
