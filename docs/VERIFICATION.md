@@ -9569,3 +9569,108 @@ follow-up).
 - Disk: 53 GB free at cycle start and close — BELOW the
   55 GB floor throughout (no downloads anywhere until
   headroom returns or Joe calls it).
+
+# Verification record — mirror cycle 81, PR #7 + 1440e2c4 trio (Dec 2, 2026)
+
+## 1. What landed this cycle (one bounded chunk)
+
+- PR #7 a11y contract in `include/linkpoint_base.h` ("PR #7 map
+  tile grid / radar spatial summary / logo & crystal
+  accessibility + 1440e2c4 enforcement trio" section): map grid
+  (`LP_MAP_GRID_CELLS` 5 / `LP_MAP_GRID_RADIUS` 2, "YOU" badge,
+  `lp_map_grid_description`, `lp_map_grid_tiles` — row-major,
+  row 0 north, centre flagged, x/y < 0 filtered);
+  radar (`LpRadarAvatar`, `lp_radar_compass_bearing` full words,
+  `lp_radar_summarize` — empty / count / nearest / bearing /
+  "at current position", never invents a bearing or a distance);
+  logo & crystal (`LpLogoVariant`, `lp_logo_should_animate`,
+  `lp_crystal_is_reduced_motion`, `lp_logo_resolve_content_description`,
+  `lp_logo_lockup_font_sizes_sp`, `lp_logo_scaled_text_px`,
+  `lp_logo_lockup_text_colours`, `lp_crystal_loader_keyframe`
+  — 2600 ms table, `LP_TELEPORT_HERO_MAX_GAP` 85.333336f);
+  trio (`LpThemeAccentKind` / `LpThemeOnColors` /
+  `lp_theme_on_color_for`, `lp_theme_status_token` — the exact
+  statusToken chain).
+- `tools/linkpoint_base_stub.cpp`: all pure helpers computed
+  FOR REAL. No session verb in this section.
+- `tools/pr7_a11y_harness.cpp` (new, CMake target added):
+  152 stub checks, all PR #7 vectors transcribed from
+  `MapRadarLogoAccessibilityTest.kt` (map description fallback
+  + trim, 25-tile layout + (1,1) corner filter to 16, 8
+  compass sectors + 4 boundary cases, radar summaries incl.
+  solo 1-meter-South / overhead / unknown-self / 2D-self /
+  negative-distance fallback, logo gates + description
+  resolution + font-size clamps + 200% linearity, lockup
+  colours, 6 loader keyframes, onColorFor all 9 kinds,
+  status token incl. forest-ok chain equality + raw values
+  aero 2.11 / solarpunk 2.49 STAND).
+- `tools/layout_theme_harness.cpp`: model now enforces status
+  tokens via `lp_theme_status_token` (three surfaces); matrix
+  gains the V4 vectors (accent text, status vs surf2, chip
+  90% alpha, 4 translucent surfaces, void accents) + the PR #7
+  logo lockup (title/subtitle vs bg/surf) over all 270 combos.
+- `docs/PR7-A11Y-PARAMETERS.md` (new): Qt 6 consumption for
+  the grid / radar / logo / crystal / trio (QAccessible grid
+  role, AT-SPI announcement, XDG reduced-motion setting,
+  keyboard-first, live legs L-PR7-1–L-PR7-4).
+- `docs/LAYOUT-THEME-PARAMETERS.md`: trio paragraph corrected
+  from "NOT landed" to LANDED (cycle 81).
+
+## 2. Base surface read (read-only, no base-seed change)
+
+- PR #7 merge `ccfab4bf` (2026-12-02T20:41:23Z) + branch head
+  `e7139666` fetched via the GitHub API (PAT route); all 7
+  file patches saved to
+  `hidden_files/scratch-c81/*.patch` and read in full.
+- `MapTiles.around` pinned from `core/tools/MapTiles.kt` at
+  the same tree (row-major, row 0 north, x/y < 0 filtered).
+- 1440e2c4 diff fetched the same way (`1440-*.patch`): the
+  statusToken chain is ensure-against-both then ensure vs
+  surf2; onColorFor matches by value, translated to the enum
+  form in C (documented, no value-equality ambiguity).
+- No palette token value changed (cycle 80 verified the
+  30x9=270 table verbatim); the 2-pack question (orbital /
+  compact) stays catch-up, untouched, no values invented.
+
+## 3. How it was verified
+
+- `pr7_a11y_harness` compiles clean (g++ -std=c++17 -Wall
+  -Wextra, zero warnings) + runs: 152/152 [ok], 0 FAIL. One
+  self-caught test bug during the run (a "legible token"
+  expectation used 0xFF006600 against forest's DARK surfaces,
+  where it genuinely fails 3.0) — fixed the expectation to a
+  bright token, not the code; re-ran green.
+- `layout_theme_harness` compiles clean + runs: 553 [ok]
+  (unchanged — V4 pairs are silent-counted like the rest of
+  the matrix), 0 FAIL; matrix 13350 pair checks over 270
+  combinations (was 7830), 0 failures, worst text 4.475 /
+  worst chrome 2.983 (was 4.483 / 2.984 — the new V4/logo
+  pairs include tighter cases, still above the 4.45/2.95
+  test thresholds).
+- Full suite re-run: TOTAL 5824 [ok] across 63 harnesses
+  (5672 cycle-80 baseline + 152 new pr7), 0 [FAIL], all 63
+  exits 0; per-harness counts match baselines exactly
+  (world_hud 197, layout_theme 553, voice_signaling 132,
+  object_media 64, u57 180, director 236, diagnostics 110,
+  i18n 99, language_section 87, u32 83; login + animesh ran
+  rc 0, base_not_linked, no [ok] format). Run log:
+  hidden_files/scratch-c81/run_all.log.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+
+## 4. What is still pending (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export
+  yet); live PR #7 legs L-PR7-1–L-PR7-4 + live theme legs
+  L1–L5 wait on the .so (+ Qt 6, + a live session).
+- The 2-pack trunk-only delta (orbital / compact) is the next
+  theme target — needs the design decision for trunk-only
+  packs + all-five-platform landing.
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the
+  55 GB floor throughout (no downloads anywhere until
+  headroom returns or Joe calls it).

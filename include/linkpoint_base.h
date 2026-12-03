@@ -11464,6 +11464,418 @@ int lp_theme_selection_json(char* out, size_t out_len);
  */
 LpStatus lp_theme_reset_defaults(void);
 
+/* ---- PR #7 map tile grid / radar spatial summary / logo & crystal
+ * accessibility + 1440e2c4 enforcement trio (mirror cycle 81) ---------
+ * Sources pinned field-for-field via the GitHub API (PAT route):
+ *   Linkpoint-Android remote main, merge ccfab4bf
+ *   ("Fix map tile grid semantics, radar spatial summary, and logo
+ *   200% font scaling & reduced motion", PR #7, 2026-12-02T20:41:23Z,
+ *   branch head e7139666): MapScreen.kt (+82/-2), PeopleScreens.kt
+ *   (+105/-3), CrystalLoader.kt (+62/-21), LinkpointCrystal.kt
+ *   (+27/-12), TeleportCrystalHero.kt (+25/-8), LinkpointLogo.kt
+ *   (+209/-57), MapRadarLogoAccessibilityTest.kt (+278, new test);
+ *   core MapTiles.kt at the same tree (MapTile / around / tileUrl);
+ *   commit 1440e2c4 ("Theme compliance for Dec features",
+ *   2026-12-02T20:36:13Z, ancestor of 9caf359c): Theme.kt (+14/-4),
+ *   ThemedToolChrome.kt (+24/-3), ThemeAndLayoutTest.kt (+57, V4).
+ * The 1440e2c4 trio was recorded as a PR #7 follow-up in cycle 80
+ * (the Linux contract + harness modelled the PRE-1440e2c4 builder);
+ * this section LANDS it.
+ *
+ * MAP TILE GRID (MapScreen.kt): the world map is a 5x5 fixed grid
+ * (GridCells.Fixed(5)) of MapTiles.around(gridX, gridY, 2) — north
+ * at the top (row 0), centre tile flagged, tiles with x < 0 or
+ * y < 0 filtered out. TalkBack reads ONE stop for the whole grid
+ * (Role.Image + "5 by 5 region map centered on current region
+ * <label>"); the 25 tiles carry NO individual content description
+ * (contentDescription = null) so the screen reader never traverses
+ * 25 stops. The centre tile draws a reticle (halo + ink ring,
+ * 22% radius, 4 ticks) and a "YOU" badge (primaryContainer /
+ * onPrimaryContainer, 1dp border). The search field keeps
+ * ImeAction.Go with the label "Teleport to region or SLurl".
+ * Qt 6 consumption (docs/PR7-A11Y-PARAMETERS.md): a QAccessible
+ * grid role on the map widget, one accessible description for
+ * the grid, tiles as plain cells with no accessible name, centre
+ * cell marked with the "YOU" badge text, keyboard-first
+ * Tab/Enter/Esc, resizable desktop window.
+ *
+ * RADAR SPATIAL SUMMARY (PeopleScreens.kt): the radar canvas is
+ * Role.Image + a one-line summary of the nearby avatars:
+ * "Region radar: 0 other avatars nearby" when empty, else
+ * "Region radar: <N> avatar(s) nearby, nearest <m> meter(s)
+ * <bearing>" — bearing from an 8-point compass (0 deg = North
+ * (+Y), 90 deg = East (+X)), nearest by effective distance
+ * (the avatar's own distance when finite and >= 0, else
+ * computed from the self position, 3D when the self z is
+ * finite). No bearing is ever invented when the self position
+ * is unknown (FAKE_DATA_POLICY); same-position avatars read
+ * "at current position". Clickable resident rows in both
+ * FriendsScreen and RadarScreen carry Role.Button (exactly 2
+ * in PeopleScreens.kt). The full-word bearings ("North-East")
+ * are the radar surface's words; the minimap's
+ * lp_minimap_direction_word returns the abbreviated forms
+ * ("NE") — same sector math, different surface, do not unify.
+ *
+ * LOGO & CRYSTAL (LinkpointLogo.kt / CrystalLoader.kt /
+ * LinkpointCrystal.kt / TeleportCrystalHero.kt): the Full lockup
+ * renders its title/subtitle as real text nodes (not canvas
+ * drawText) so system font scaling to 200% scales linearly —
+ * the old code DIVIDED by fontScale, cancelling the scaling;
+ * the new code never divides. Font sizes derive from the
+ * container width WITHOUT dividing by fontScale
+ * (title = clamp(w*0.074, 14, 28) sp, subtitle =
+ * clamp(w*0.043, 11, 16) sp; non-finite/non-positive width
+ * falls back to 256 dp). Lockup colours resolve from the theme
+ * text tokens (ink / ink2) enforced to WCAG AA 4.5:1 against
+ * BOTH bg and surf. Reduced motion is the animator-duration
+ * scale: scale <= 0 means static — the logo / crystal do not
+ * animate (isStatic), the loader renders its converged frame
+ * (progress 1.0), the teleport hero snaps instead of tweening
+ * (300 ms tween replaced by snap()). Default accessible
+ * descriptions: logo "Linkpoint logo" (Full upgrades it to
+ * "Linkpoint, SecondLife Communicator"), crystal "Linkpoint
+ * crystal logo", loader "Loading", teleport hero "Teleport
+ * transition progress"; a NULL description stays NULL
+ * (decorative — clears semantics, no Role, no description).
+ *
+ * 1440e2c4 TRIO (Theme.kt / ThemedToolChrome.kt /
+ * ThemeAndLayoutTest.kt V4):
+ *   (a) onColorFor — the matched on-colour rule: a label over
+ *       an accent takes THAT accent's on-colour (secondary ->
+ *       onSecondary, tertiary -> onTertiary, error -> onError,
+ *       ok -> onOk, warn -> onWarn, info -> onInfo, badge ->
+ *       onBadge); primary and any custom accent fall back to
+ *       onPrimary. Pre-fix the worst case was 1.73:1 (onPrimary
+ *       vs tertiary@0.9); post-fix worst is 3.92:1 at 90% alpha,
+ *       >= 4.5:1 solid. Android matches by VALUE equality
+ *       against the scheme slots; the C form takes the slot as
+ *       an enum (LpThemeAccentKind) — the shell passes the slot
+ *       it used as the accent, never a guessed colour — so no
+ *       value-equality ambiguity crosses the ABI.
+ *   (b) Status tokens — buildLinkpointExtraColors enforces
+ *       ok/warn/info/badge to 3.0 against bg AND surf AND the
+ *       elevated panel container surf2 (== surfaceContainerHigh)
+ *       via statusToken(raw) = ensureMinContrast(
+ *       ensureMinContrastAgainstBoth(raw, bg, surf, 3.0),
+ *       surf2, 3.0). Pre-fix worst was 1.97:1 (ok, forest x
+ *       polished, measured on surfaceContainerHigh); post-fix
+ *       worst vs the real per-pack panel container is 3.05:1.
+ *       The raw palette values STAND (aero pri 2.11 / solarpunk
+ *       pri 2.49 vs bg, recomputed cycle 80) — the builder
+ *       adjusts them, the table is never edited.
+ *   (c) V4 vectors — decFeatureChromePairingsMeetContrastAcross
+ *       Matrix: secondary/tertiary vs bg+surf >= 2.95;
+ *       ok/warn/info/badge vs surfaceContainerHigh >= 2.95;
+ *       chip pairings at 90% alpha over the dock (onSecondary /
+ *       onTertiary / onError / onWarn vs lerp(surf2, accent,
+ *       0.90)) >= 2.95; translucent-surface text >= 4.45 (HUD
+ *       telemetry strip: surface at 78% over background; picker
+ *       selected tile: primaryContainer at 35% over surface;
+ *       buy drawer: secondaryContainer at 60% over surface;
+ *       incident strip: errorContainer at 35% over surface);
+ *       under void, primary/secondary/tertiary/error vs pure
+ *       black >= 2.95. Test thresholds 4.45 / 2.95 are the
+ *       Android test's float tolerance, not weaker floors
+ *       (D-L-THEME-7). The logo lockup test runs the same
+ *       4.45 rule over every palette x layout combination
+ *       (title/subtitle vs bg and surf).
+ *
+ * DELIBERATELY NOT DECLARED: no Qt Accessible / AT-SPI symbol
+ * (the accessible roles are Qt shell code — QAccessibleInterface
+ * / QAccessibleTextInterface — the C side carries the strings,
+ * the roles and the grid structure only); no tile-fetch symbol
+ * (tiles come from MapTiles.tileUrl, shell-side fetch with the
+ * U-79 §6.3 rules — disk cache, vector fallback on OpenSim);
+ * no TalkBack / screen-reader symbol (Android-only); no
+ * animator-duration-scale READER symbol (the shell reads its
+ * own desktop reduced-motion setting — XDG / GNOME
+ * gtk-interface / KDE — and passes the scale in; the C side
+ * only gates on it); no easing symbol (the loader's
+ * FastOutSlowInEasing between keyframes is shell-side; the C
+ * side carries the keyframe table only); no per-tile
+ * accessible-name symbol (tiles deliberately have none);
+ * no design values for the deferred orbital / compact packs
+ * (cycle 80: design decision owed — untouched).
+ *
+ * FREEZE DELTA: none. Every new symbol below is a PURE helper
+ * (map grid description/tiles, radar bearing/summary, logo /
+ * crystal gates, on-colour resolution, status-token chain) and
+ * carries NO freeze count per this header's convention. The
+ * 1440e2c4 trio changes NO palette token value and NO layout
+ * pack value (cycle 80 verified the 30x9=270 table verbatim).
+ * ================================================================== */
+
+/* ---- PR #7 map tile grid: constants ------------------------------ */
+
+/* GridCells.Fixed(5) / MapTiles.around(..., 2): a (2r+1) square. */
+#define LP_MAP_GRID_CELLS  5
+#define LP_MAP_GRID_RADIUS 2
+/* Centre-tile badge label (MapScreenAccessibility). */
+#define LP_MAP_CENTER_BADGE_LABEL "YOU"
+/* Search-field label (MapScreen.kt, ImeAction.Go). */
+#define LP_MAP_SEARCH_LABEL "Teleport to region or SLurl"
+
+/* ---- PR #7 radar spatial summary: constants ---------------------- */
+
+/* Empty-list summary (RadarAccessibility.EMPTY_SUMMARY). */
+#define LP_RADAR_EMPTY_SUMMARY "Region radar: 0 other avatars nearby"
+
+/* ---- PR #7 logo & crystal: constants ----------------------------- */
+
+/* LinkpointLogoSpec: the 6000 ms animation cycle. */
+#define LP_LOGO_CYCLE_MS 6000
+/* Default accessible descriptions. */
+#define LP_LOGO_DEFAULT_CONTENT_DESCRIPTION      "Linkpoint logo"
+#define LP_LOGO_FULL_CONTENT_DESCRIPTION         "Linkpoint, SecondLife Communicator"
+#define LP_LOGO_LOCKUP_TITLE                     "LINKPOINT"
+#define LP_LOGO_LOCKUP_SUBTITLE                  "SECONDLIFE COMMUNICATOR"
+#define LP_CRYSTAL_DEFAULT_CONTENT_DESCRIPTION   "Linkpoint crystal logo"
+#define LP_CRYSTAL_LOADER_DEFAULT_CONTENT_DESCRIPTION "Loading"
+#define LP_TELEPORT_HERO_DEFAULT_CONTENT_DESCRIPTION  "Teleport transition progress"
+/* CrystalLoader: 2600 ms convergence cycle (keyframes below). */
+#define LP_CRYSTAL_LOADER_CYCLE_MS 2600
+/* CrystalLoader keyframe table size (0@0, 0@312, 1@1040, 1@1612,
+ * 0@2288, 0@2600 ms). */
+#define LP_CRYSTAL_LOADER_KEYFRAME_COUNT 6
+/* TeleportCrystalHeroDefaults.MAX_GAP = 256f / 3f. */
+#define LP_TELEPORT_HERO_MAX_GAP 85.333336f
+/* Lockup font-size rules (LinkpointLogoSpec.lockupFontSizesSp):
+ * title = clamp(w*0.074, 14, 28) sp, subtitle =
+ * clamp(w*0.043, 11, 16) sp; fallback width 256 dp. */
+#define LP_LOGO_LOCKUP_TITLE_FACTOR   0.074f
+#define LP_LOGO_LOCKUP_TITLE_MIN_SP   14.0f
+#define LP_LOGO_LOCKUP_TITLE_MAX_SP   28.0f
+#define LP_LOGO_LOCKUP_SUBTITLE_FACTOR 0.043f
+#define LP_LOGO_LOCKUP_SUBTITLE_MIN_SP 11.0f
+#define LP_LOGO_LOCKUP_SUBTITLE_MAX_SP 16.0f
+#define LP_LOGO_LOCKUP_FALLBACK_WIDTH_DP 256.0f
+/* Lockup letter spacing / line height (em / multiplier). */
+#define LP_LOGO_LOCKUP_TITLE_TRACKING_EM   0.14f
+#define LP_LOGO_LOCKUP_SUBTITLE_TRACKING_EM 0.12f
+#define LP_LOGO_LOCKUP_TITLE_LINE_HEIGHT    1.2f
+#define LP_LOGO_LOCKUP_SUBTITLE_LINE_HEIGHT 1.25f
+
+/* ---- 1440e2c4 trio: constants ------------------------------------- */
+
+/* V4 translucent-surface alphas (ThemeAndLayoutTest V4). */
+#define LP_THEME_CHIP_ALPHA           0.90f
+#define LP_THEME_HUD_TELEMETRY_ALPHA  0.78f
+#define LP_THEME_PICKER_TILE_ALPHA    0.35f
+#define LP_THEME_BUY_DRAWER_ALPHA     0.60f
+#define LP_THEME_INCIDENT_STRIP_ALPHA 0.35f
+
+/* LpMapTile — one MapTile (MapTiles.kt): grid coords, column/row
+ * in the 5x5 grid (row 0 = north), centre flag. */
+typedef struct LpMapTile {
+    int32_t x;
+    int32_t y;
+    int32_t column;
+    int32_t row;
+    int32_t center;
+} LpMapTile;
+
+/* LpRadarAvatar — one NearbyAvatar (Models.kt) as the radar
+ * summary consumes it: region coords in metres (x east, y
+ * north, z already x4 to metres), plus the avatar's own
+ * distance in metres when known (has_distance == 0 means the
+ * distance was null — never invent one). The id/name ride the
+ * lp_nearby_json snapshot; the summary needs neither. */
+typedef struct LpRadarAvatar {
+    double x;
+    double y;
+    double z;
+    double distance;
+    int32_t has_distance;
+} LpRadarAvatar;
+
+/* LpLogoVariant — LinkpointLogoVariant: Mark (512x512 mark only)
+ * or Full (mark + composable title/subtitle lockup). */
+typedef enum LpLogoVariant {
+    LP_LOGO_VARIANT_MARK = 0,
+    LP_LOGO_VARIANT_FULL = 1
+} LpLogoVariant;
+
+/* LpThemeAccentKind — the accent slot an on-colour is matched
+ * for (ThemedToolChrome.kt onColorFor). CUSTOM is any accent
+ * that is none of the scheme's slots; it falls back to
+ * onPrimary, exactly as Android's else branch. */
+typedef enum LpThemeAccentKind {
+    LP_THEME_ACCENT_PRIMARY = 0,
+    LP_THEME_ACCENT_SECONDARY = 1,
+    LP_THEME_ACCENT_TERTIARY = 2,
+    LP_THEME_ACCENT_ERROR = 3,
+    LP_THEME_ACCENT_OK = 4,
+    LP_THEME_ACCENT_WARN = 5,
+    LP_THEME_ACCENT_INFO = 6,
+    LP_THEME_ACCENT_BADGE = 7,
+    LP_THEME_ACCENT_CUSTOM = 8
+} LpThemeAccentKind;
+
+/* LpThemeOnColors — the eight on-colours a matched on-colour is
+ * resolved from (scheme onPrimary/onSecondary/onTertiary/onError
+ * + extra onOk/onWarn/onInfo/onBadge). */
+typedef struct LpThemeOnColors {
+    uint32_t on_primary;
+    uint32_t on_secondary;
+    uint32_t on_tertiary;
+    uint32_t on_error;
+    uint32_t on_ok;
+    uint32_t on_warn;
+    uint32_t on_info;
+    uint32_t on_badge;
+} LpThemeOnColors;
+
+/*
+ * lp_map_grid_description — the single accessible description
+ * for the whole 5x5 map grid (MapScreenAccessibility.
+ * formatMapGridDescription): "5 by 5 region map centered on
+ * current region <label>", where <label> is the trimmed
+ * non-empty region name, else "<gridX>, <gridY>". Returns 0
+ * on success, 1 on NULL out / short buffer (out left empty).
+ * NULL/empty/blank region_name falls back to the coords.
+ */
+int lp_map_grid_description(const char* region_name, int32_t grid_x,
+                            int32_t grid_y, char* out, size_t out_len);
+
+/*
+ * lp_map_grid_tiles — the 25 tiles of MapTiles.around(grid_x,
+ * grid_y, 2): row-major, row 0 = north (y = grid_y + 2 - row),
+ * x = grid_x + col - 2, centre flagged at (2, 2); tiles with
+ * x < 0 or y < 0 are filtered out (fewer than 25 near the
+ * 0,0 corner). out must hold 25 tiles. Returns 0 on success
+ * with *count_out set, 1 on NULL args / out_len < 25.
+ */
+int lp_map_grid_tiles(int32_t grid_x, int32_t grid_y,
+                      LpMapTile* out, size_t out_len,
+                      size_t* count_out);
+
+/*
+ * lp_radar_compass_bearing — the 8-point compass word for a
+ * horizontal offset (dx east, dy north), 0 deg = North (+Y),
+ * 90 deg = East (+X): sector = floor((norm + 22.5) / 45) % 8
+ * (RadarAccessibility.compassBearing). Full words, NOT the
+ * minimap's abbreviations. Returns "?" for non-finite input
+ * — never invent a bearing from no data (Android's NaN path
+ * would silently land on "North"; this contract refuses).
+ */
+const char* lp_radar_compass_bearing(double dx, double dy);
+
+/*
+ * lp_radar_summarize — the one-line radar summary
+ * (RadarAccessibility.summarizeRadar) for the nearby list:
+ * empty -> LP_RADAR_EMPTY_SUMMARY; else "Region radar: <N>
+ * avatar(s) nearby" + ", nearest <m> meter(s)" when a distance
+ * is known + " <bearing>" when the self position is known and
+ * the nearest is not at the self position, or " at current
+ * position" when it is. self_position is [x, y] or [x, y, z]
+ * in metres (NULL / len < 2 = unknown — no bearing, no
+ * computed distance). Distances round half away from zero
+ * (Kotlin roundToInt on non-negative values). Returns 0 on
+ * success, 1 on NULL args / short buffer (out left empty).
+ */
+int lp_radar_summarize(const LpRadarAvatar* avatars, size_t count,
+                       const float* self_position, size_t self_len,
+                       char* out, size_t out_len);
+
+/*
+ * lp_logo_should_animate — the reduced-motion gate
+ * (LinkpointLogoSpec.shouldAnimate / LinkpointCrystalDefaults.
+ * shouldAnimate): animated && animatorDurationScale > 0.
+ * The shell passes its desktop reduced-motion setting as the
+ * scale (0 when reduced motion is on); the C side only gates.
+ */
+int lp_logo_should_animate(int animated, float animator_duration_scale);
+
+/*
+ * lp_crystal_is_reduced_motion — CrystalLoaderDefaults.
+ * isReducedMotion: animatorDurationScale <= 0. The loader
+ * renders its converged static frame (progress 1.0) and the
+ * teleport hero snaps (no 300 ms tween) when this is true.
+ */
+int lp_crystal_is_reduced_motion(float animator_duration_scale);
+
+/*
+ * lp_logo_resolve_content_description — LinkpointLogoSpec.
+ * resolveContentDescription: NULL stays NULL (decorative —
+ * the shell clears semantics); here NULL writes an empty
+ * string, which the shell treats as "no description". The
+ * default "Linkpoint logo" upgrades to "Linkpoint, SecondLife
+ * Communicator" for the Full variant only. Returns 0 on
+ * success, 1 on NULL out / short buffer.
+ */
+int lp_logo_resolve_content_description(int variant,
+                                        const char* content_description,
+                                        char* out, size_t out_len);
+
+/*
+ * lp_logo_lockup_font_sizes_sp — LinkpointLogoSpec.
+ * lockupFontSizesSp: title = clamp(w*0.074, 14, 28) sp,
+ * subtitle = clamp(w*0.043, 11, 16) sp from the container
+ * width in dp, WITHOUT dividing by fontScale — system font
+ * scaling (to 200%) then scales the rendered text linearly.
+ * Non-finite / non-positive width falls back to 256 dp.
+ * Returns 0 on success, 1 on NULL outs.
+ */
+int lp_logo_lockup_font_sizes_sp(float container_width_dp,
+                                 float* title_sp_out,
+                                 float* subtitle_sp_out);
+
+/*
+ * lp_logo_scaled_text_px — LinkpointLogoSpec.scaledTextPx:
+ * sizeSp * density * fontScale. Pure linear product — the
+ * 200% proof is that px(2.0) == 2 * px(1.0) exactly.
+ */
+float lp_logo_scaled_text_px(float size_sp, float density,
+                             float font_scale);
+
+/*
+ * lp_logo_lockup_text_colours — LinkpointLogoSpec.
+ * resolveLockupTextColours: ink / ink2 enforced to WCAG AA
+ * 4.5:1 against BOTH bg and surf (ensureMinContrastAgainstBoth).
+ * Pure — the stub computes it for real. Returns 0 on success,
+ * 1 on NULL outs.
+ */
+int lp_logo_lockup_text_colours(uint32_t ink, uint32_t ink2,
+                                uint32_t bg, uint32_t surf,
+                                uint32_t* title_out,
+                                uint32_t* subtitle_out);
+
+/*
+ * lp_crystal_loader_keyframe — the CrystalLoader 2600 ms
+ * convergence keyframe table (0f at 0, 0f at 312, 1f at 1040,
+ * 1f at 1612, 0f at 2288, 0f at 2600 ms, FastOutSlowInEasing
+ * between keyframes — the easing is shell-side, the table is
+ * the contract). Returns 0 on success, 1 on out-of-range
+ * index / NULL outs.
+ */
+int lp_crystal_loader_keyframe(int index, int32_t* time_ms_out,
+                               float* progress_out);
+
+/*
+ * lp_theme_on_color_for — ColorScheme.onColorFor
+ * (ThemedToolChrome.kt): the matched on-colour for `accent`.
+ * secondary -> onSecondary, tertiary -> onTertiary, error ->
+ * onError, ok -> onOk, warn -> onWarn, info -> onInfo, badge
+ * -> onBadge; primary / custom / unknown kind -> onPrimary.
+ * Pure — the stub computes it for real. Returns 0 on success,
+ * 1 on NULL args.
+ */
+int lp_theme_on_color_for(int accent_kind,
+                          const LpThemeOnColors* on,
+                          uint32_t* out);
+
+/*
+ * lp_theme_status_token — buildLinkpointExtraColors' local
+ * statusToken (Theme.kt, 1440e2c4): ensureMinContrast(
+ * ensureMinContrastAgainstBoth(raw, bg, surf, 3.0), surf2,
+ * 3.0) — status tokens hold chrome contrast against the
+ * elevated panel container surf2 (== surfaceContainerHigh)
+ * as well as bg and surf. Pure — the stub computes it for
+ * real. Returns 0 on success, 1 on NULL out.
+ */
+int lp_theme_status_token(uint32_t raw, uint32_t bg, uint32_t surf,
+                          uint32_t surf2, uint32_t* out);
+
 /* ---- HUD attachments (HUD contract, Dec 1, 2026) ----------------- */
 /*
  * Contract for the shared HUD surface, per the normative

@@ -6494,6 +6494,295 @@ LpStatus lp_theme_reset_defaults(void) {
     return LP_NOT_LINKED;
 }
 
+/* ---- PR #7 map tile grid / radar spatial summary / logo & crystal
+ * accessibility + 1440e2c4 trio (mirror cycle 81) — stub ----------- */
+/* All pure helpers computed FOR REAL (same standing as the theme
+ * contrast math / minimap helpers). No session verbs in this
+ * section: the grid, the summary, the logo gates and the trio
+ * are all pure functions of their inputs. */
+
+int lp_map_grid_description(const char* region_name, int32_t grid_x,
+                            int32_t grid_y, char* out, size_t out_len) {
+    char label[256];
+    const char* p;
+    size_t len;
+    int n;
+    if (out == nullptr || out_len == 0) return 1;
+    out[0] = '\0';
+    /* Trimmed non-empty region name, else "gridX, gridY". */
+    p = region_name;
+    if (p != nullptr) {
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+        if (*p != '\0') {
+            size_t end = std::strlen(p);
+            while (end > 0 && (p[end - 1] == ' ' || p[end - 1] == '\t' ||
+                               p[end - 1] == '\n' || p[end - 1] == '\r'))
+                end--;
+            len = end;
+            if (len >= sizeof(label)) len = sizeof(label) - 1;
+            std::memcpy(label, p, len);
+            label[len] = '\0';
+        } else {
+            std::snprintf(label, sizeof(label), "%d, %d", grid_x, grid_y);
+        }
+    } else {
+        std::snprintf(label, sizeof(label), "%d, %d", grid_x, grid_y);
+    }
+    n = std::snprintf(out, out_len,
+                      "5 by 5 region map centered on current region %s",
+                      label);
+    if (n < 0 || (size_t)n >= out_len) { out[0] = '\0'; return 1; }
+    return 0;
+}
+
+int lp_map_grid_tiles(int32_t grid_x, int32_t grid_y,
+                      LpMapTile* out, size_t out_len,
+                      size_t* count_out) {
+    size_t count = 0;
+    int row, col;
+    if (out == nullptr || out_len < 25 || count_out == nullptr) return 1;
+    /* MapTiles.around: row-major, row 0 = north
+     * (y = grid_y + radius - row), x = grid_x + col - radius;
+     * tiles with x < 0 or y < 0 are filtered out. */
+    for (row = 0; row < 2 * LP_MAP_GRID_RADIUS + 1; row++) {
+        for (col = 0; col < 2 * LP_MAP_GRID_RADIUS + 1; col++) {
+            int32_t x = grid_x + col - LP_MAP_GRID_RADIUS;
+            int32_t y = grid_y + LP_MAP_GRID_RADIUS - row;
+            if (x < 0 || y < 0) continue;
+            out[count].x = x;
+            out[count].y = y;
+            out[count].column = col;
+            out[count].row = row;
+            out[count].center =
+                (col == LP_MAP_GRID_RADIUS && row == LP_MAP_GRID_RADIUS) ? 1 : 0;
+            count++;
+        }
+    }
+    *count_out = count;
+    return 0;
+}
+
+const char* lp_radar_compass_bearing(double dx, double dy) {
+    static const char* kWords[8] = {"North", "North-East", "East",
+                                    "South-East", "South", "South-West",
+                                    "West", "North-West"};
+    double deg, normalized;
+    int sector;
+    if (!std::isfinite(dx) || !std::isfinite(dy)) return "?";
+    /* atan2(dx, dy): 0 deg = North (+Y), 90 deg = East (+X). */
+    deg = std::atan2(dx, dy) * 180.0 / 3.14159265358979323846;
+    normalized = std::fmod(deg, 360.0);
+    if (normalized < 0.0) normalized += 360.0;
+    sector = (int)(std::floor((normalized + 22.5) / 45.0)) % 8;
+    return kWords[sector];
+}
+
+int lp_radar_summarize(const LpRadarAvatar* avatars, size_t count,
+                       const float* self_position, size_t self_len,
+                       char* out, size_t out_len) {
+    int n;
+    if (out == nullptr || out_len == 0) return 1;
+    out[0] = '\0';
+    if (avatars == nullptr && count != 0) return 1;
+    if (count == 0) {
+        if (std::strlen(LP_RADAR_EMPTY_SUMMARY) + 1 > out_len) return 1;
+        std::strncpy(out, LP_RADAR_EMPTY_SUMMARY, out_len - 1);
+        out[out_len - 1] = '\0';
+        return 0;
+    }
+    {
+        /* Effective distance per avatar, then the nearest
+         * (minByOrNull keeps the first on ties). */
+        const int self_known = (self_position != nullptr && self_len >= 2 &&
+                                std::isfinite(self_position[0]) &&
+                                std::isfinite(self_position[1])) ? 1 : 0;
+        const int self_3d = (self_known && self_len >= 3 &&
+                             std::isfinite(self_position[2])) ? 1 : 0;
+        size_t best = 0;
+        double best_d = 0.0;
+        int best_has = 0;
+        size_t i;
+        for (i = 0; i < count; i++) {
+            double d;
+            int has = 0;
+            if (avatars[i].has_distance &&
+                std::isfinite(avatars[i].distance) &&
+                avatars[i].distance >= 0.0) {
+                d = avatars[i].distance;
+                has = 1;
+            } else if (self_known) {
+                double ddx = avatars[i].x - (double)self_position[0];
+                double ddy = avatars[i].y - (double)self_position[1];
+                if (self_3d) {
+                    double ddz = avatars[i].z - (double)self_position[2];
+                    d = std::hypot(std::hypot(ddx, ddy), ddz);
+                } else {
+                    d = std::hypot(ddx, ddy);
+                }
+                has = 1;
+            } else {
+                d = 0.0;
+                has = 0;
+            }
+            if (i == 0 || (has && (!best_has || d < best_d))) {
+                best = i;
+                best_d = d;
+                best_has = has;
+            }
+        }
+        if (!self_known) {
+            if (!best_has) {
+                n = std::snprintf(out, out_len,
+                                  "Region radar: %zu %s nearby",
+                                  count, count == 1 ? "avatar" : "avatars");
+            } else {
+                long meters = std::lround(best_d);
+                n = std::snprintf(out, out_len,
+                                  "Region radar: %zu %s nearby, nearest "
+                                  "%ld %s",
+                                  count, count == 1 ? "avatar" : "avatars",
+                                  meters, meters == 1 ? "meter" : "meters");
+            }
+        } else {
+            double ddx = avatars[best].x - (double)self_position[0];
+            double ddy = avatars[best].y - (double)self_position[1];
+            double d = best_has ? best_d : std::hypot(ddx, ddy);
+            long meters = std::lround(d);
+            if (ddx == 0.0 && ddy == 0.0) {
+                n = std::snprintf(out, out_len,
+                                  "Region radar: %zu %s nearby, nearest "
+                                  "%ld %s at current position",
+                                  count, count == 1 ? "avatar" : "avatars",
+                                  meters, meters == 1 ? "meter" : "meters");
+            } else {
+                const char* bearing = lp_radar_compass_bearing(ddx, ddy);
+                n = std::snprintf(out, out_len,
+                                  "Region radar: %zu %s nearby, nearest "
+                                  "%ld %s %s",
+                                  count, count == 1 ? "avatar" : "avatars",
+                                  meters, meters == 1 ? "meter" : "meters",
+                                  bearing);
+            }
+        }
+        if (n < 0 || (size_t)n >= out_len) { out[0] = '\0'; return 1; }
+        return 0;
+    }
+}
+
+int lp_logo_should_animate(int animated, float animator_duration_scale) {
+    return (animated && animator_duration_scale > 0.0f) ? 1 : 0;
+}
+
+int lp_crystal_is_reduced_motion(float animator_duration_scale) {
+    return (animator_duration_scale <= 0.0f) ? 1 : 0;
+}
+
+int lp_logo_resolve_content_description(int variant,
+                                        const char* content_description,
+                                        char* out, size_t out_len) {
+    const char* resolved;
+    int n;
+    if (out == nullptr || out_len == 0) return 1;
+    out[0] = '\0';
+    if (content_description == nullptr) return 0; /* decorative: empty */
+    resolved = content_description;
+    if (variant == LP_LOGO_VARIANT_FULL &&
+        std::strcmp(content_description,
+                    LP_LOGO_DEFAULT_CONTENT_DESCRIPTION) == 0) {
+        resolved = LP_LOGO_FULL_CONTENT_DESCRIPTION;
+    }
+    n = std::snprintf(out, out_len, "%s", resolved);
+    if (n < 0 || (size_t)n >= out_len) { out[0] = '\0'; return 1; }
+    return 0;
+}
+
+int lp_logo_lockup_font_sizes_sp(float container_width_dp,
+                                 float* title_sp_out,
+                                 float* subtitle_sp_out) {
+    float w, title_sp, subtitle_sp;
+    if (title_sp_out == nullptr || subtitle_sp_out == nullptr) return 1;
+    w = container_width_dp;
+    if (!std::isfinite(w) || w <= 0.0f) w = LP_LOGO_LOCKUP_FALLBACK_WIDTH_DP;
+    title_sp = w * LP_LOGO_LOCKUP_TITLE_FACTOR;
+    if (title_sp < LP_LOGO_LOCKUP_TITLE_MIN_SP)
+        title_sp = LP_LOGO_LOCKUP_TITLE_MIN_SP;
+    if (title_sp > LP_LOGO_LOCKUP_TITLE_MAX_SP)
+        title_sp = LP_LOGO_LOCKUP_TITLE_MAX_SP;
+    subtitle_sp = w * LP_LOGO_LOCKUP_SUBTITLE_FACTOR;
+    if (subtitle_sp < LP_LOGO_LOCKUP_SUBTITLE_MIN_SP)
+        subtitle_sp = LP_LOGO_LOCKUP_SUBTITLE_MIN_SP;
+    if (subtitle_sp > LP_LOGO_LOCKUP_SUBTITLE_MAX_SP)
+        subtitle_sp = LP_LOGO_LOCKUP_SUBTITLE_MAX_SP;
+    *title_sp_out = title_sp;
+    *subtitle_sp_out = subtitle_sp;
+    return 0;
+}
+
+float lp_logo_scaled_text_px(float size_sp, float density,
+                             float font_scale) {
+    return size_sp * density * font_scale;
+}
+
+int lp_logo_lockup_text_colours(uint32_t ink, uint32_t ink2,
+                                uint32_t bg, uint32_t surf,
+                                uint32_t* title_out,
+                                uint32_t* subtitle_out) {
+    if (title_out == nullptr || subtitle_out == nullptr) return 1;
+    if (lp_theme_ensure_min_contrast_against_both(
+            ink, bg, surf, LP_THEME_WCAG_AA_TEXT, title_out) != 0)
+        return 1;
+    if (lp_theme_ensure_min_contrast_against_both(
+            ink2, bg, surf, LP_THEME_WCAG_AA_TEXT, subtitle_out) != 0)
+        return 1;
+    return 0;
+}
+
+int lp_crystal_loader_keyframe(int index, int32_t* time_ms_out,
+                               float* progress_out) {
+    static const struct { int32_t ms; float value; } kKeyframes[6] = {
+        {0, 0.0f}, {312, 0.0f}, {1040, 1.0f},
+        {1612, 1.0f}, {2288, 0.0f}, {2600, 0.0f},
+    };
+    if (index < 0 || index >= LP_CRYSTAL_LOADER_KEYFRAME_COUNT ||
+        time_ms_out == nullptr || progress_out == nullptr)
+        return 1;
+    *time_ms_out = kKeyframes[index].ms;
+    *progress_out = kKeyframes[index].value;
+    return 0;
+}
+
+int lp_theme_on_color_for(int accent_kind,
+                          const LpThemeOnColors* on,
+                          uint32_t* out) {
+    if (on == nullptr || out == nullptr) return 1;
+    switch (accent_kind) {
+        case LP_THEME_ACCENT_SECONDARY: *out = on->on_secondary; break;
+        case LP_THEME_ACCENT_TERTIARY: *out = on->on_tertiary; break;
+        case LP_THEME_ACCENT_ERROR: *out = on->on_error; break;
+        case LP_THEME_ACCENT_OK: *out = on->on_ok; break;
+        case LP_THEME_ACCENT_WARN: *out = on->on_warn; break;
+        case LP_THEME_ACCENT_INFO: *out = on->on_info; break;
+        case LP_THEME_ACCENT_BADGE: *out = on->on_badge; break;
+        default: *out = on->on_primary; break; /* primary/custom/unknown */
+    }
+    return 0;
+}
+
+int lp_theme_status_token(uint32_t raw, uint32_t bg, uint32_t surf,
+                          uint32_t surf2, uint32_t* out) {
+    uint32_t mid;
+    if (out == nullptr) return 1;
+    /* statusToken(raw) = ensureMinContrast(
+     * ensureMinContrastAgainstBoth(raw, bg, surf, 3.0), surf2, 3.0). */
+    if (lp_theme_ensure_min_contrast_against_both(
+            raw, bg, surf, LP_THEME_WCAG_AA_CHROME, &mid) != 0)
+        return 1;
+    if (lp_theme_ensure_min_contrast(mid, surf2,
+                                     LP_THEME_WCAG_AA_CHROME, out) != 0)
+        return 1;
+    return 0;
+}
+
 /* ---- HUD attachments (HUD contract, Dec 1, 2026) — stub --------- */
 /* PURE helpers computed for real (contract §§1/3/4/5/6 math —
  * no session behind them, the same standing as the camera

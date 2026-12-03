@@ -110,16 +110,24 @@ them would require inventing design nav-model / corner
 table. Recorded as catch-up for a later cycle (a
 design decision), not faked as landed.
 
-**1440e2c4 enforcement trio — PR #7 follow-up, NOT
-landed here:** commit 1440e2c4 (in the trunk, ancestor
+**1440e2c4 enforcement trio — LANDED in cycle 81 (mirror cycle
+81, Dec 2, 2026):** commit 1440e2c4 (in the trunk, ancestor
 of 9caf359c) changed NO palette values but adds (a)
 the `onColorFor` matched on-colour mapping, (b)
 status-token enforcement against the third surface
 `surf2` / `surfaceContainerHigh` at 3.0, and (c) the
-V4 test vectors. The Linux contract + harness model
-the PRE-1440e2c4 builder (status tokens enforced
-against bg + surf only). The trio is recorded as a
-PR #7 follow-up for a later cycle.
+V4 test vectors. The Linux contract now carries all three:
+`lp_theme_on_color_for` (enum slot → matched on-colour,
+primary/custom → onPrimary) + `lp_theme_status_token`
+(the exact `statusToken` chain: ensure-against-both then
+ensure vs surf2) in `include/linkpoint_base.h`, the V4
+vectors + PR #7 logo-lockup matrix in the theme harness
+(13350 pair checks over 270 combinations, 0 failures;
+worst text 4.475 / worst chrome 2.983), and the pure
+helpers checked in `tools/pr7_a11y_harness.cpp` (152/152).
+Raw palette values STAND (aero pri 2.11 / solarpunk pri
+2.49 vs bg — the builder adjusts them). Full Qt 6
+consumption: `docs/PR7-A11Y-PARAMETERS.md` §4.
 
 ## 3. Palette count — corrected this cycle
 

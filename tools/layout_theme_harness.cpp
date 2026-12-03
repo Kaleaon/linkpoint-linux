@@ -39,14 +39,14 @@
  * the base / Qt shell, and no live leg is claimed (no
  * .so, no Qt 6, no Filament 3D view yet).
  *
- * NOTE (cycle 80): this model replays the PRE-1440e2c4
- * builder — status tokens (ok/warn/info/badge) are
- * enforced against bg + surf only. The 1440e2c4 third-
- * surface enforcement (surf2 / surfaceContainerHigh),
- * the onColorFor matched on-colour rule, and the V4
- * test vectors are a PR #7 follow-up, deliberately NOT
- * modelled here. The 6 new palettes are checked by the
- * same pre-1440e2c4 model as the original 24.
+ * NOTE (cycle 81): the 1440e2c4 trio LANDED here — status tokens
+ * (ok/warn/info/badge) are now enforced against bg + surf + surf2
+ * via lp_theme_status_token (the exact statusToken chain), the
+ * onColorFor matched on-colour rule lives in
+ * lp_theme_on_color_for (checked in pr7_a11y_harness.cpp), and
+ * the V4 test vectors run in the matrix below. The 6 new
+ * palettes are checked by the same model as the original 24.
+ * The cycle-80 note above (trio NOT modelled) is superseded.
  *
  * Traps this harness pins (do not "fix" them): the
  * Android trunk ships only 6 of the 9 design packs
@@ -878,10 +878,13 @@ int main() {
         } else {
             outv = tk("outv");
         }
-        if (lp_theme_ensure_min_contrast_against_both(tk("ok"), bg, surf, LP_THEME_WCAG_AA_CHROME, &ok) != 0) return 1;
-        if (lp_theme_ensure_min_contrast_against_both(tk("warn"), bg, surf, LP_THEME_WCAG_AA_CHROME, &warn) != 0) return 1;
-        if (lp_theme_ensure_min_contrast_against_both(tk("info"), bg, surf, LP_THEME_WCAG_AA_CHROME, &info) != 0) return 1;
-        if (lp_theme_ensure_min_contrast_against_both(tk("bdg"), bg, surf, LP_THEME_WCAG_AA_CHROME, &badge) != 0) return 1;
+        /* 1440e2c4 statusToken chain: ensure against bg + surf,
+         * then against the elevated panel container surf2 (==
+         * surfaceContainerHigh) — lp_theme_status_token. */
+        if (lp_theme_status_token(tk("ok"), bg, surf, surf2, &ok) != 0) return 1;
+        if (lp_theme_status_token(tk("warn"), bg, surf, surf2, &warn) != 0) return 1;
+        if (lp_theme_status_token(tk("info"), bg, surf, surf2, &info) != 0) return 1;
+        if (lp_theme_status_token(tk("bdg"), bg, surf, surf2, &badge) != 0) return 1;
         if (lp_theme_best_on_color(badge, tk("onbdg"), ink, 1, LP_THEME_WCAG_AA_TEXT, &on_badge) != 0) return 1;
         if (lp_theme_best_on_color(ok, bg, ink, 1, LP_THEME_WCAG_AA_TEXT, &on_ok) != 0) return 1;
         if (lp_theme_best_on_color(warn, bg, ink, 1, LP_THEME_WCAG_AA_TEXT, &on_warn) != 0) return 1;
@@ -933,8 +936,14 @@ int main() {
         /* The full matrix: every palette x layout pair meets
          * the Android test's thresholds (19 text >= 4.45,
          * 8 chrome >= 2.95), the void rule holds, and no
-         * slot leaks the M3 default purple. Failures print
-         * per-combination; the count below is the headline. */
+         * slot leaks the M3 default purple. The V4 vectors
+         * (1440e2c4 decFeatureChromePairingsMeetContrastAcross
+         * Matrix) run here too: secondary/tertiary vs bg+surf,
+         * status tokens vs surf2, chip pairings at 90% alpha,
+         * translucent-surface text, void accents vs black —
+         * plus the PR #7 logo lockup (title/subtitle vs bg and
+         * surf, >= 4.45) over all 270 combinations. Failures
+         * print per-combination; the count below is the headline. */
         int matrix_checks = 0;
         int matrix_failures = 0;
         double worst_text = 99.0;
@@ -1012,6 +1021,134 @@ int main() {
                         matrix_failures++;
                     }
                     if (r < worst_chrome) worst_chrome = r;
+                }
+                /* V4 (1440e2c4): accent text, status tokens on the
+                 * elevated panel container, chip pairings at 90%
+                 * alpha over the dock, translucent-surface text,
+                 * void accents vs pure black. surf2 IS
+                 * surfaceContainerHigh here. */
+                const Pair v4_chrome_pairs[] = {
+                    { s.sec, s.bg, "V4 secondary/bg" }, { s.sec, s.surf, "V4 secondary/surf" },
+                    { s.tert, s.bg, "V4 tertiary/bg" }, { s.tert, s.surf, "V4 tertiary/surf" },
+                    { s.ok, s.surf2, "V4 ok/surf2" }, { s.warn, s.surf2, "V4 warn/surf2" },
+                    { s.info, s.surf2, "V4 info/surf2" }, { s.badge, s.surf2, "V4 badge/surf2" },
+                };
+                for (size_t k = 0; k < sizeof(v4_chrome_pairs) / sizeof(v4_chrome_pairs[0]); k++) {
+                    double r = 0;
+                    matrix_checks++;
+                    if (!ratio_of(v4_chrome_pairs[k].fg, v4_chrome_pairs[k].bg, &r) || r < LP_THEME_TEST_CHROME_MIN) {
+                        std::printf("  [FAIL] matrix %s x %s chrome %s %.2f\n",
+                                    pal.key, layout.key, v4_chrome_pairs[k].label, r);
+                        matrix_failures++;
+                    }
+                    if (r < worst_chrome) worst_chrome = r;
+                }
+                {
+                    /* Chip pairings: matched on-colour vs the
+                     * accent at 90% alpha over the dock (surf2).
+                     * lerp(surf2, accent, 0.90) == blend(surf2,
+                     * accent, 0.90). */
+                    struct ChipPair { uint32_t fg, accent; const char* label; };
+                    const ChipPair chip_pairs[] = {
+                        { s.on_sec, s.sec, "V4 chip onSecondary" },
+                        { s.on_tert, s.tert, "V4 chip onTertiary" },
+                        { s.on_err, s.err, "V4 chip onError" },
+                        { s.on_warn, s.warn, "V4 chip onWarn" },
+                    };
+                    for (size_t k = 0; k < sizeof(chip_pairs) / sizeof(chip_pairs[0]); k++) {
+                        uint32_t dock = 0;
+                        double r = 0;
+                        matrix_checks++;
+                        if (lp_theme_blend(s.surf2, chip_pairs[k].accent,
+                                           LP_THEME_CHIP_ALPHA, &dock) != 0 ||
+                            !ratio_of(chip_pairs[k].fg, dock, &r) ||
+                            r < LP_THEME_TEST_CHROME_MIN) {
+                            std::printf("  [FAIL] matrix %s x %s chrome %s %.2f\n",
+                                        pal.key, layout.key, chip_pairs[k].label, r);
+                            matrix_failures++;
+                        }
+                        if (r < worst_chrome) worst_chrome = r;
+                    }
+                }
+                {
+                    /* Translucent-surface text (>= 4.45): HUD
+                     * telemetry strip (surface 78% over bg),
+                     * picker selected tile (primaryContainer 35%
+                     * over surface), buy drawer (secondaryContainer
+                     * 60% over surface), incident strip
+                     * (errorContainer 35% over surface). */
+                    struct TransPair { uint32_t back_a, back_b; float alpha; const char* label; };
+                    const TransPair trans_pairs[] = {
+                        { s.bg, s.surf, LP_THEME_HUD_TELEMETRY_ALPHA, "V4 hud telemetry strip" },
+                        { s.surf, s.pric, LP_THEME_PICKER_TILE_ALPHA, "V4 picker selected tile" },
+                        { s.surf, s.sec_c, LP_THEME_BUY_DRAWER_ALPHA, "V4 buy confirm drawer" },
+                        { s.surf, s.err_c, LP_THEME_INCIDENT_STRIP_ALPHA, "V4 incident strip" },
+                    };
+                    for (size_t k = 0; k < sizeof(trans_pairs) / sizeof(trans_pairs[0]); k++) {
+                        uint32_t back = 0;
+                        double r = 0;
+                        matrix_checks++;
+                        if (lp_theme_blend(trans_pairs[k].back_a,
+                                           trans_pairs[k].back_b,
+                                           trans_pairs[k].alpha, &back) != 0 ||
+                            !ratio_of(s.ink, back, &r) ||
+                            r < LP_THEME_TEST_TEXT_MIN) {
+                            std::printf("  [FAIL] matrix %s x %s text %s %.2f\n",
+                                        pal.key, layout.key, trans_pairs[k].label, r);
+                            matrix_failures++;
+                        }
+                        if (r < worst_text) worst_text = r;
+                    }
+                }
+                if (layout.use_void_background) {
+                    /* LCARS void: accent labels sit directly on
+                     * pure-black void. */
+                    const Pair void_pairs[] = {
+                        { s.pri, 0xFF000000u, "V4 lcars primary vs void" },
+                        { s.sec, 0xFF000000u, "V4 lcars secondary vs void" },
+                        { s.tert, 0xFF000000u, "V4 lcars tertiary vs void" },
+                        { s.err, 0xFF000000u, "V4 lcars error vs void" },
+                    };
+                    for (size_t k = 0; k < sizeof(void_pairs) / sizeof(void_pairs[0]); k++) {
+                        double r = 0;
+                        matrix_checks++;
+                        if (!ratio_of(void_pairs[k].fg, void_pairs[k].bg, &r) || r < LP_THEME_TEST_CHROME_MIN) {
+                            std::printf("  [FAIL] matrix %s x %s chrome %s %.2f\n",
+                                        pal.key, layout.key, void_pairs[k].label, r);
+                            matrix_failures++;
+                        }
+                        if (r < worst_chrome) worst_chrome = r;
+                    }
+                }
+                {
+                    /* PR #7 logo lockup: title/subtitle colours
+                     * (ink/ink2 enforced to 4.5 vs bg+surf) hold
+                     * >= 4.45 vs bg and surf, every combination. */
+                    uint32_t title_c = 0, subtitle_c = 0;
+                    if (lp_logo_lockup_text_colours(s.ink, s.ink2, s.bg, s.surf,
+                                                    &title_c, &subtitle_c) != 0) {
+                        matrix_checks++;
+                        std::printf("  [FAIL] matrix %s x %s logo lockup did not build\n",
+                                    pal.key, layout.key);
+                        matrix_failures++;
+                    } else {
+                        const Pair lpairs[] = {
+                            { title_c, s.bg, "PR7 logo title/bg" },
+                            { title_c, s.surf, "PR7 logo title/surf" },
+                            { subtitle_c, s.bg, "PR7 logo subtitle/bg" },
+                            { subtitle_c, s.surf, "PR7 logo subtitle/surf" },
+                        };
+                        for (size_t k = 0; k < sizeof(lpairs) / sizeof(lpairs[0]); k++) {
+                            double r = 0;
+                            matrix_checks++;
+                            if (!ratio_of(lpairs[k].fg, lpairs[k].bg, &r) || r < LP_THEME_TEST_TEXT_MIN) {
+                                std::printf("  [FAIL] matrix %s x %s text %s %.2f\n",
+                                            pal.key, layout.key, lpairs[k].label, r);
+                                matrix_failures++;
+                            }
+                            if (r < worst_text) worst_text = r;
+                        }
+                    }
                 }
             }
         }

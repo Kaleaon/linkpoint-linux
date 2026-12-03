@@ -1265,3 +1265,21 @@ add_executable(world_hud_harness
     tools/world_hud_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(world_hud_harness PRIVATE include)
+
+# pr7_a11y_harness — mirror cycle 81 (Dec 2, 2026): PR #7 map tile
+# grid / radar spatial summary / logo & crystal accessibility +
+# the 1440e2c4 onColorFor + status-token pure helpers (Android
+# remote main ccfab4bf / commit 1440e2c4). The pure helpers
+# (grid description/tiles, radar bearing/summary, logo gates,
+# lockup sizes/colours, loader keyframes, on-colour resolution,
+# status-token chain) are computed for real by the stub,
+# transcribed from the trunk diffs + MapRadarLogoAccessibilityTest;
+# there is no session verb in this section. Same standing as the
+# other harnesses: a LINK CHECK ONLY. The Qt 6 consumption
+# (QAccessible grid role, AT-SPI, XDG reduced-motion setting,
+# keyboard-first, XDG config) and the live legs are specified in
+# docs/PR7-A11Y-PARAMETERS.md, not probed here.
+add_executable(pr7_a11y_harness
+    tools/pr7_a11y_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(pr7_a11y_harness PRIVATE include)
