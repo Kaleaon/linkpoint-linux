@@ -26967,7 +26967,10 @@ typedef struct {
  * the end of this header. (UPDATE cycle 96: T is
  * CONSUMED now too — 20ed5243; uTurbulence rides every
  * sync from the entry params, see the T TURBULENCE
- * section at the end of this header. R/D/P/C/V/Y still
+ * section at the end of this header. (UPDATE cycle 105:
+ * Y is CONSUMED now too — e32ae6d3; uDynamicWaves rides every
+ * sync from the entry params, see the Y DYNAMIC WAVES
+ * section at the end of this header. R/D/P/C/V still
  * pass through as-is.) */
 typedef struct {
     float colour[3];
@@ -27862,7 +27865,16 @@ void lp_water_prim_draw_destroy(LpWaterPrimDrawSet* set);
  * for T — its builder signature is frozen by the
  * cycle-95 harness — the T value is resolved by
  * lp_water_prim_turbulence_resolve and carried by
- * this sync from the entry params.) The prims'
+ * this sync from the entry params.) (UPDATE cycle 105:
+ * uDynamicWaves rides every sync too — set from the
+ * entry's params (if (p.dynamicWaves == false) 0f else
+ * 1f) alongside the feed, see the Y DYNAMIC WAVES
+ * section at the end of this header; the feed struct
+ * itself is NOT extended for Y either — the Y value is
+ * resolved by lp_water_prim_dynamic_waves_resolve and
+ * carried by this sync from the entry params. The
+ * region water sets uDynamicWaves 1 at creation, not
+ * through this sync.) The prims'
  * own faces are hidden by the same call (see
  * lp_water_prim_draw_is_hidden); the entities stay in the
  * scene graph, so picking still hits them.
@@ -32075,6 +32087,270 @@ LpStatus lp_water_prim_supply_mesh(const char* asset_id,
  * the z > 0.5 rule per triangle normal); no Qt symbol
  * (Qt 6 owns only the surrounding UI). */
 
+/* ---- Killer Frost water prims: Y DYNAMIC WAVES ON PRIM
+ * WATER (mirror cycle 105, Dec 3, 2026) — the C ABI
+ * consumer contract: the symbols the Qt/Filament side
+ * uses to feed the description's dynamic-waves toggle
+ * into the material as uDynamicWaves, and the CPU-side
+ * reference model of what water.mat does with it in both
+ * paths. Source: Linkpoint-Android remote main
+ * e32ae6d3f62bfdd0ce5875e7cf920284583fb8de (parent
+ * 3b0b7c706451fd1a4f6adb450299e729b40ef4f4, tree
+ * 7984769a9235f85faf1725254d4c47d331a611b9,
+ * committed 2026-12-03T15:22:38Z, "feat(app): Killer
+ * Frost water prims — Y dynamic waves freeze the wave
+ * field"). Files: materials/water.mat +26/-3 (blob
+ * 781e1434abeee6df78591a9c45639c629e391563, 21,397 B),
+ * WaterPrimRenderer.kt +11/-2 (blob
+ * 275644ab65ef9ee6b4e44b7133eeffde6a7075c1, 27,386 B),
+ * WaterPrimRender.kt +5/-3 (blob
+ * 34a5df4e442e866aeb4e87e281f86aab2a62c4d0, 25,769 B),
+ * WaterPrim.kt (blob
+ * 8dac669a3417b14fde715f2759ba6e24cbab8c81, 13,497 B),
+ * EnvironmentRenderer.kt +8/-0 (blob
+ * cff4f24ac2c0127b18cd7ae9472fa5fee00e2ab3, 45,733 B),
+ * WaterDynamicWavesMaterialTest.kt +111 NEW (blob
+ * 7ef323204e0892520c10e9501c9a134a641bf312, 5,558 B),
+ * water.filamat (binary, recompiled with matc 1.81).
+ * Commit + all six text blobs verified via the GitHub
+ * API this cycle (git blob SHA-1 recomputed from the
+ * decoded content with the "blob <size> NUL" frame, all
+ * MATCH; saved in hidden_files/scratch-c105/ along
+ * with the trunk files at e32ae6d3).
+ *
+ * SPEC §3 Y (0/1, default 1): the description key `Y`
+ * parses as a 0/1 boolean (WaterPrim.kt :109:
+ * 'Y' -> parseBool01(value)?.let { s = s.copy(
+ * dynamicWaves = it) }); it flows through
+ * WaterPrimSettings.dynamicWaves into
+ * ResolvedWaterParams.dynamicWaves (WaterPrimRender.kt
+ * :113, :504 — a nullable Boolean?, absent = null) and
+ * the renderer sets it every sync
+ * (WaterPrimRenderer.kt :444):
+ *   mi.setParameter("uDynamicWaves",
+ *       if (p.dynamicWaves == false) 0f else 1f)
+ * Absent is 1 — today's animated surface. The C ABI
+ * already carries the key in LpWaterPrimSettings /
+ * LpWaterPrimParams (has_dynamic_waves /
+ * dynamic_waves, cycles 85/86; the stub's parser
+ * already accepts exactly one char '0' or '1' and
+ * rejects anything else, mirroring parseBool01); this
+ * section adds the uniform-value contract + the two
+ * gate formulas, not a second copy of the key.
+ *
+ * THE .MAT (water.mat at e32ae6d3): the parameter is
+ * declared float with an explicit default 1.0 (:109):
+ *   { type : float,  name : uDynamicWaves, default : 1.0 }
+ * The trunk choice (the .mat comment, :177-186): the
+ * spec gives the key but no formula. Y = 0 freezes the
+ * wave field — the surface holds a static snapshot of
+ * the wave pattern (the spatial terms still vary across
+ * the surface, only the phase stops). The normal-mapped
+ * path gates the scroll time (:189, verbatim):
+ *   float t = materialParams.uTime * 0.5 *
+ *       materialParams.uDynamicWaves;
+ * The analytic fallback gates the phase term (:261,
+ * verbatim):
+ *   float arg = dot(direction[i], vWorld.xy) *
+ *       frequency[i] + materialParams.uTime *
+ *       materialParams.uDynamicWaves * phase[i];
+ * At Y = 0 the scroll time is 0 and the phase term is
+ * 0, so both paths sit at their t = 0 shape. The
+ * glint/fresnel freeze with the normal for free — they
+ * derive from the same normal, so no gate of their own.
+ * Rejected by the trunk (recorded in the .mat comment):
+ * dropping the waves entirely at Y = 0 (a flat normal)
+ * — the key reads as a motion toggle, and a frozen
+ * pattern still reads as water; and gating the
+ * glint/fresnel — they freeze with the normal already.
+ *
+ * THE WAKE IS NOT GATED: the displacer wake reads raw
+ * uTime — displacerCut takes `time` and the four call
+ * sites pass materialParams.uTime (:154-156), and the
+ * wake phase is sin(sd * 6.0 - time * 3.0) (:137) — so
+ * a wake keeps rippling against a frozen surface. S
+ * still scales uTime itself (WaterPrimWind, cycle 94),
+ * so S = 0 freezes everything including the wake while
+ * Y = 0 freezes only the waves. The harness pins this
+ * split with a wake-phase model: the wake phase moves
+ * with uTime at gate 0 while the wave time stays 0.
+ *
+ * THE REGION WATER IS PINNED TO 1: it has no
+ * description, so it is always animated — its instance
+ * sets uDynamicWaves 1 at creation
+ * (EnvironmentRenderer.kt :181-186):
+ *   waterMi.setParameter("uDynamicWaves", 1f)
+ * The .mat default is 1.0 as well, but matc's
+ * reflection output does not expose parameter
+ * defaults, so the region instance does not rely on
+ * it — the explicit set is the contract, and
+ * lp_water_prim_region_water_dynamic_waves pins the
+ * value 1.0f on this side.
+ *
+ * THE FEED: there is NO new session verb for Y — the
+ * per-sync application lives inside the
+ * already-declared lp_water_prim_draw_sync, which
+ * sets uDynamicWaves per kept prim per sync from the
+ * entry's params (if (p.dynamicWaves == false) 0f
+ * else 1f), alongside the LpWaterPrimUniformFeed. The
+ * feed struct itself is NOT extended for Y: its
+ * builder signature is frozen by the cycle-95 harness,
+ * and the Y value already rides the sync on every
+ * entry through LpWaterPrimParams.has_dynamic_waves /
+ * dynamic_waves. lp_water_prim_dynamic_waves_resolve
+ * is the per-sync value the sync must set: absent ->
+ * 1f, present 0 -> 0f, present 1 -> 1f. The
+ * Qt/Filament side calls the sync; it never sets a
+ * water uniform itself.
+ *
+ * EXCLUSIONS (pinned by the trunk test docstring):
+ * the region water never takes a description value and
+ * stays at the explicit 1 (it has no description to
+ * carry a Y from); underwater.mat has no wave terms
+ * and does NOT consume Y (the underwater variant swaps
+ * the material instance — Y rides only the water.mat
+ * instance); the finite-box side walls (prim_blend,
+ * NOT water.mat) do NOT consume Y either.
+ *
+ * TRUNK VECTORS (WaterDynamicWavesMaterialTest.kt, 5/5
+ * at e32ae6d3 — the suite pins the water.mat contract
+ * at source level; the harness transcribes the
+ * checkable ones):
+ * - dynamicWavesUniformDeclared: uDynamicWaves declared
+ *   as float with default 1.0 ("{ type : float, name :
+ *   uDynamicWaves, default : 1.0 }").
+ * - regionWaterSetsDynamicWavesOne: the region-water
+ *   instance sets uDynamicWaves 1f at creation.
+ * - normalPathGatesWaveTime: the scroll-time line is
+ *   the gated one and the un-gated line is gone.
+ * - analyticPathGatesPhase: the phase line is the
+ *   gated one and the un-gated line is gone.
+ * - dynamicWavesReadInExactlyTwoPlacesAndWakeNotGated:
+ *   uDynamicWaves is read exactly twice in water.mat
+ *   (wave time + phase) and no wake call passes the
+ *   gated value (the wake call sites still pass raw
+ *   uTime). This one is TRUNK-SIDE ONLY: no C ABI
+ *   symbol can count reads in a .mat the Linux tree
+ *   does not carry; the harness pins the two
+ *   application sites instead (the wave-time helper +
+ *   the phase-term helper) and the doc records the
+ *   count, plus the wake-phase model.
+ *
+ * TRAPS (do not "fix" them):
+ * - Y = 0 freezes the PHASE, not the pattern — the
+ *   surface keeps its spatial variation (a static
+ *   snapshot), it is never flattened to a flat normal.
+ * - Absent Y is 1 (animated), NOT 0 — the .mat
+ *   default is 1.0 and the renderer line reads
+ *   "== false -> 0 else 1", so only an explicit false
+ *   freezes. Do not "simplify" the resolve to
+ *   has ? value : 0.
+ * - The gate multiplies the TIME (uTime * 0.5 * gate
+ *   / uTime * gate * phase), never the normal or the
+ *   wave amplitude — gating the normal would flatten
+ *   the pattern, which the trunk rejected.
+ * - The wake is NOT gated — do not "fix" the wake call
+ *   sites to pass the gated time; a frozen surface with
+ *   a live wake is the specified behaviour.
+ * - S = 0 and Y = 0 are different freezes: S scales
+ *   uTime itself (wake included), Y gates only the
+ *   wave terms. Do not merge them into one helper.
+ * - The region water sets uDynamicWaves 1 EXPLICITLY
+ *   at creation — do not rely on the .mat default,
+ *   which matc's reflection output cannot confirm.
+ * - Y is parsed as a 0/1 boolean (parseBool01), not a
+ *   float — a description value of "2" or "0.5" is
+ *   rejected by the parser, never coerced; the stub
+ *   already mirrors this (exactly one char, '0'/'1').
+ * - underwater.mat does not consume Y — do not wire
+ *   the gate into the underwater variant.
+ *
+ * COUNTED NAMES (this section): +0 session verbs —
+ * the per-sync application lives inside the
+ * already-declared lp_water_prim_draw_sync. The four
+ * pure helpers (lp_water_prim_dynamic_waves_resolve /
+ * _wave_time / _analytic_phase /
+ * lp_water_prim_region_water_dynamic_waves) are
+ * computed for real by the stub and are NOT counted
+ * names, exactly as the cycle-96 pure helpers. */
+
+/* The uDynamicWaves uniform value (spec §3 `Y`, 0/1;
+ * WaterPrimRenderer.kt :444 — absent is 1, present 0 is
+ * 0, present 1 is 1). */
+#define LP_WATER_PRIM_DYNAMIC_WAVES_DEFAULT 1.0f
+#define LP_WATER_PRIM_DYNAMIC_WAVES_FROZEN 0.0f
+#define LP_WATER_PRIM_DYNAMIC_WAVES_ANIMATED 1.0f
+
+/*
+ * lp_water_prim_dynamic_waves_resolve — the per-sync
+ * uDynamicWaves value for one prim: absent (has_ = 0)
+ * -> 1.0f (today's animated surface); present 0 ->
+ * 0.0f (frozen wave field); present 1 -> 1.0f.
+ * Mirrors WaterPrimRenderer.kt :444 (if
+ * (p.dynamicWaves == false) 0f else 1f). Pure: the
+ * stub computes it for real.
+ */
+float lp_water_prim_dynamic_waves_resolve(int has_dynamic_waves,
+                                          int dynamic_waves);
+
+/*
+ * lp_water_prim_dynamic_waves_wave_time — the
+ * water.mat :189 scroll time on the CPU: t = uTime *
+ * 0.5 * gate. At gate 0 the time is 0 whatever uTime
+ * is, so the normal-mapped scroll offsets sit at
+ * their t = 0 values (the frozen snapshot); at gate 1
+ * it is today's uTime * 0.5. Pure: the stub computes
+ * it for real.
+ */
+float lp_water_prim_dynamic_waves_wave_time(float u_time,
+                                            float gate);
+
+/*
+ * lp_water_prim_dynamic_waves_analytic_phase — the
+ * water.mat :261 phase term on the CPU: term = uTime
+ * * gate * phase[i]. The caller adds it to
+ * dot(direction[i], vWorld.xy) * frequency[i] to get
+ * arg. At gate 0 the term is 0, so the analytic wave
+ * field sits at its t = 0 shape; at gate 1 it is
+ * today's uTime * phase[i]. Pure: the stub computes
+ * it for real.
+ */
+float lp_water_prim_dynamic_waves_analytic_phase(float u_time,
+                                                 float phase,
+                                                 float gate);
+
+/*
+ * lp_water_prim_region_water_dynamic_waves — the region
+ * water's uDynamicWaves value: always 1.0f. The region
+ * water has no description, so it is always animated,
+ * and its instance sets the uniform explicitly at
+ * creation (EnvironmentRenderer.kt :186) rather than
+ * relying on the .mat default 1.0, which matc's
+ * reflection output cannot confirm. Pure: the stub
+ * returns the constant.
+ */
+float lp_water_prim_region_water_dynamic_waves(void);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no new session verb — the
+ * per-sync application lives inside the already-declared
+ * lp_water_prim_draw_sync (the base's sync sets
+ * uDynamicWaves per kept prim per sync from the entry
+ * params); no Filament material-instance / engine /
+ * Texture symbol (the renderer owns those; the shell's
+ * observable end is the draw set + the resolved value
+ * through the pure helpers above); no water.mat GLSL
+ * symbol (the shader text is pinned on the CPU side
+ * through the helpers above, not carried on the ABI);
+ * no LpWaterPrimUniformFeed extension (the feed
+ * builder's signature is frozen by the cycle-95
+ * harness — Y rides the sync from the entry params,
+ * not the feed); no underwater / region-water-setter /
+ * wall symbol for Y (they do not consume it, or — for
+ * the region water — take the pinned constant above,
+ * see the EXCLUSIONS); no per-frame tick symbol beyond
+ * the sync (the sync IS the cadence); no Qt symbol
+ * (Qt 6 owns only the surrounding UI). */
 
 #ifdef __cplusplus
 }

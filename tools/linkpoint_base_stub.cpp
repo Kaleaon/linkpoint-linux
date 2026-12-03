@@ -20336,5 +20336,54 @@ LpStatus lp_water_prim_supply_mesh(const char* asset_id,
     return LP_NOT_LINKED; /* no session: no fetchers, no PrimMesh */
 }
 
+/* ------------------------------------------------------------------
+ * Y DYNAMIC WAVES (mirror cycle 105, Dec 3, 2026): the
+ * description's dynamic-waves toggle as uDynamicWaves —
+ * the wave-time gate in water.mat :189 (normal-mapped
+ * scroll time) and :261 (analytic phase) at e32ae6d3.
+ * Pure helpers, computed for real: the per-sync resolve
+ * (absent -> 1, present 0 -> 0, present 1 -> 1), the two
+ * gate formulas, and the region-water constant 1. The
+ * per-sync application itself lives inside
+ * lp_water_prim_draw_sync (already declared, still
+ * LP_NOT_LINKED) — the stub holds no live draw set, so
+ * there is no session verb to fail honestly here.
+ * ------------------------------------------------------------------ */
+
+float lp_water_prim_dynamic_waves_resolve(int has_dynamic_waves,
+                                          int dynamic_waves) {
+    /* WaterPrimRenderer.kt :444: if (p.dynamicWaves ==
+     * false) 0f else 1f — only an explicit false freezes;
+     * absent is today's animated surface. */
+    if (has_dynamic_waves && !dynamic_waves) {
+        return LP_WATER_PRIM_DYNAMIC_WAVES_FROZEN;
+    }
+    return LP_WATER_PRIM_DYNAMIC_WAVES_ANIMATED;
+}
+
+float lp_water_prim_dynamic_waves_wave_time(float u_time,
+                                            float gate) {
+    /* water.mat :189: float t = materialParams.uTime *
+     * 0.5 * materialParams.uDynamicWaves. */
+    return u_time * 0.5f * gate;
+}
+
+float lp_water_prim_dynamic_waves_analytic_phase(float u_time,
+                                                 float phase,
+                                                 float gate) {
+    /* water.mat :261: the phase term added to
+     * dot(direction[i], vWorld.xy) * frequency[i] —
+     * materialParams.uTime * materialParams.uDynamicWaves
+     * * phase[i]. */
+    return u_time * gate * phase;
+}
+
+float lp_water_prim_region_water_dynamic_waves(void) {
+    /* EnvironmentRenderer.kt :186: the region water
+     * sets uDynamicWaves 1f at creation — it has no
+     * description, so it is always animated, and the
+     * explicit set does not rely on the .mat default. */
+    return LP_WATER_PRIM_DYNAMIC_WAVES_ANIMATED;
+}
 
 } // extern "C"

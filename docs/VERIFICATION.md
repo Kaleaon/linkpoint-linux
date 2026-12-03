@@ -11461,3 +11461,107 @@ truth for this surface.
 - Disk: 53 GB free at cycle start and close — BELOW the 55 GB
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
+
+## Cycle 105 — Y dynamic waves on prim water (Dec 3, 2026)
+
+- Mirror target: Y dynamic waves (water-prims stack),
+  landed on Linkpoint-Android remote main
+  e32ae6d3f62bfdd0ce5875e7cf920284583fb8de (parent
+  3b0b7c70, tree 7984769a, committed 2026-12-03T15:22:38Z
+  = 09:22:38 CST; 7 files +167/−10). Commit message
+  verified first via the GitHub API; all six text blobs
+  fetched raw from raw.githubusercontent.com at e32ae6d3
+  and SHA-1 recomputed with the git blob frame — all
+  MATCH (water.mat 781e1434…, WaterPrimRender.kt
+  34a5df4e…, WaterPrim.kt 8dac669a…, WaterPrimRenderer.kt
+  275644ab…, EnvironmentRenderer.kt cff4f24a…,
+  WaterDynamicWavesMaterialTest.kt 7ef32320…; saved in
+  goal hidden_files/scratch-c105/ along with commit.json
+  and tree.json). The authenticated gh.py helper needs
+  the egress proxy env (http_proxy/https_proxy +
+  SSL_CERT_FILE) or it 401s — same env the push needs.
+- Landed: Y dynamic-waves C ABI contract in
+  include/linkpoint_base.h (LP_WATER_PRIM_DYNAMIC_WAVES_
+  DEFAULT 1.0f / FROZEN 0.0f / ANIMATED 1.0f;
+  lp_water_prim_dynamic_waves_resolve / _wave_time /
+  _analytic_phase / lp_water_prim_region_water_dynamic_
+  waves pure, computed for real by the stub; +0 session
+  verbs — the per-sync application lives inside the
+  already-declared lp_water_prim_draw_sync); KDoc updates
+  in the cycle-85 LpWaterPrimParams comment (Y CONSUMED
+  now, R/D/P/C/V still pass through) and the draw-sync
+  section (uDynamicWaves rides every sync, region water
+  sets 1 at creation, not through the sync);
+  docs/WATER-PRIMS-DYNAMIC-WAVES-PARAMETERS.md (model,
+  trunk vectors, Qt 6 consumption, Linux parameters,
+  traps, live legs L-DW-1–L-DW-6);
+  tools/dynamic_waves_harness.cpp + stub extension +
+  CMake target.
+- Pinned from the trunk at e32ae6d3: Y parses as a 0/1
+  boolean (WaterPrim.kt :109 parseBool01 — "2"/"0.5"
+  rejected, never coerced); ResolvedWaterParams.
+  dynamicWaves Boolean? (:113, :504, absent = null);
+  renderer line :444 (if (p.dynamicWaves == false) 0f
+  else 1f — absent is 1, only explicit false freezes);
+  .mat :109 declaration with default 1.0, :189 scroll-time
+  gate (t = uTime * 0.5 * uDynamicWaves), :261 analytic
+  phase gate (arg = dot * frequency + uTime *
+  uDynamicWaves * phase); region water sets 1f at creation
+  (EnvironmentRenderer.kt :186 — explicit, never relying
+  on the .mat default, which matc reflection cannot
+  confirm); the wake reads raw uTime (:154-156 call sites,
+  :137 sin(sd * 6.0 - time * 3.0)) so it keeps rippling
+  against a frozen surface; S = 0 freezes everything
+  including the wake while Y = 0 freezes only the waves.
+  The trunk's five tests transcribed (the
+  exactly-two-reads vector is TRUNK-SIDE ONLY — no C ABI
+  symbol can count reads in a .mat this tree does not
+  carry; the harness pins the two application sites +
+  the wake-phase model instead).
+- Deliberately NOT declared: no new session verb, no
+  Filament material-instance / engine / Texture symbol, no
+  water.mat GLSL symbol, no LpWaterPrimUniformFeed
+  extension (frozen by the cycle-95 harness), no
+  underwater / wall symbol for Y, no per-frame tick symbol
+  beyond the sync, no Qt symbol. Traps pinned: Y = 0
+  freezes the phase, not the pattern (frozen snapshot,
+  never flat); absent is 1; the gate multiplies the time,
+  never the normal/amplitude; the wake is NOT gated; S
+  and Y are different freezes; the region water sets 1
+  explicitly; Y is a bool, not a float; underwater.mat
+  does not consume Y; matc does NOT resolve //!include
+  (expand against materials/include/ first).
+- Verified: dynamic_waves harness compiles clean
+  (g++ -std=c++17 -Wall -Wextra, zero warnings) + runs,
+  all 39 stub checks pass (D1 3, P1 6, R1 5, W1 8, A1 6,
+  K1 3, F1 5, M1 3); full suite TOTAL 7150 [ok] across 81
+  harnesses (7111 cycle-104 baseline + 39 new), all exits
+  0, zero compile warnings; run log at goal
+  hidden_files/scratch-c105/run_all.log. (The run
+  script's naive "FAIL" count is 6 — all known false
+  positives on [ok] lines: the macro harness's FAILED
+  enum values, the diagnostics-popup / media-playback /
+  teleport FAILED state words, and the Pailistia
+  test-vector print; no harness reported FAIL and no
+  compile failed.) Local OpenSim answers on
+  127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP
+  at cycle start and close, no restore needed); nothing
+  downloaded, /tmp harness binaries removed.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live dynamic-waves
+  legs L-DW-1–L-DW-6 wait on the .so (+ Qt 6 + the
+  Filament 3D view + a live session with scripted water
+  prims).
+- Catch-up for next cycle: base C ABI export landing → link
+  real .so → all 81 harnesses live vs local OpenSim → Qt 6
+  build proof on a machine with Qt.
+- Base follow-ups BF-DW-1 (export landing) is the base
+  sessions' work. The header stays a documented target
+  contract until the export lands.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; Session 2 flag
+  stands). No WORK-QUEUE claim.
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).

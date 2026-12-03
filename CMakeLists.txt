@@ -1630,3 +1630,24 @@ add_executable(mesh_sculpt_supply_harness
     tools/mesh_sculpt_supply_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(mesh_sculpt_supply_harness PRIVATE include)
+
+# dynamic_waves_harness — mirror cycle 105 (Dec 3, 2026):
+# Killer Frost water prims, Y dynamic waves (Android remote
+# main e32ae6d3 — "feat(app): Killer Frost water prims — Y
+# dynamic waves freeze the wave field"). The four pure helpers
+# (resolve / wave time / analytic phase / region-water
+# constant) are computed for real by the stub against the
+# trunk's water.mat :109 declaration, :189 scroll-time gate
+# and :261 phase gate and the WaterDynamicWavesMaterialTest
+# 5/5 vectors; the per-sync application (uDynamicWaves per
+# kept prim per sync inside lp_water_prim_draw_sync) and the
+# wake-phase / scroll-offset models are pinned through
+# harness-local models — the sync itself stays LP_NOT_LINKED
+# until the base exports the ABI. Same standing as the other
+# harnesses: a LINK CHECK ONLY. water.mat DID change on the
+# trunk this cycle (the uDynamicWaves declaration + both gate
+# lines); no Qt 6 build.
+add_executable(dynamic_waves_harness
+    tools/dynamic_waves_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(dynamic_waves_harness PRIVATE include)
