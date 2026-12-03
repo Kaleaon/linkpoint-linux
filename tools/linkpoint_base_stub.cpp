@@ -18580,6 +18580,119 @@ int lp_water_prim_draw_is_hidden(const LpWaterPrimDrawSet* set,
 }
 
 
+/* ---- Killer Frost water prims: FINITE-BOX SIDE WALLS
+ * (mirror cycle 88, Android remote main b8e4fb27) ----
+ * lp_water_prim_wall_geometry_from_bounds is transcribed
+ * function-for-function from WaterPrimRender.wallGeometry
+ * at b8e4fb27; lp_water_prim_wall_fog_ks from
+ * Materials.applyPrimWaterFog's fogKS term
+ * (llsettingsvo.cpp:1123). lp_water_prim_wall_geometry
+ * is a session verb and fails honestly until the export
+ * lands. */
+LpStatus lp_water_prim_wall_geometry_from_bounds(
+    int is_finite_box,
+    const float local_bounds[6],
+    float water_level,
+    const float world_position[3],
+    const float world_rotation[4],
+    const float scale[3],
+    LpWaterPrimWallGeometry* out) {
+    if (local_bounds == nullptr || world_position == nullptr ||
+        world_rotation == nullptr || scale == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    out->index_count = 0;
+    std::memset(out->positions, 0, sizeof(out->positions));
+    std::memset(out->normals, 0, sizeof(out->normals));
+    std::memset(out->uvs, 0, sizeof(out->uvs));
+    if (!is_finite_box) return LP_OK;
+    /* bottom edge: worldPosition.z + local minZ * scale.z
+     * (the LOCAL minZ, unrotated — yaw-only rotation
+     * leaves z alone). A box whose bottom is at or above
+     * its water level (a mirrored box) has no walls. */
+    const float top_z = water_level;
+    const float bottom_z = world_position[2] + local_bounds[2] * scale[2];
+    if (bottom_z >= top_z) return LP_OK;
+    /* Footprint corners in world space (yaw-only rotation
+     * leaves z alone, so the corners are computed at
+     * local z = 0 and take their z from bottomZ/topZ):
+     * (minX,minY), (maxX,minY), (maxX,maxY), (minX,maxY). */
+    float footprint[4][2];
+    for (int i = 0; i < 4; i++) {
+        const float lx = (i == 0 || i == 3) ? local_bounds[0] : local_bounds[3];
+        const float ly = (i == 0 || i == 1) ? local_bounds[1] : local_bounds[4];
+        float v[3] = {lx * scale[0], ly * scale[1], 0.0f};
+        float rotated[3];
+        wp_quat_rotate(world_rotation, v, rotated);
+        footprint[i][0] = world_position[0] + rotated[0];
+        footprint[i][1] = world_position[1] + rotated[1];
+    }
+    float cx = 0.0f, cy = 0.0f;
+    for (int i = 0; i < 4; i++) { cx += footprint[i][0]; cy += footprint[i][1]; }
+    cx /= 4.0f; cy /= 4.0f;
+    /* Walls as (from, to) footprint pairs for the bottom
+     * edge, ordered so the quad is CCW seen from outside:
+     * y=min, y=max, x=max, x=min. Each wall's four
+     * vertices are (from,bottom), (to,bottom), (to,top),
+     * (from,top); triangles (bl, br, tr) + (bl, tr, tl). */
+    static const int kWalls[4][2] = {{0, 1}, {2, 3}, {1, 2}, {3, 0}};
+    static const float kVertUv[4][2] = {{0.0f, 0.0f}, {1.0f, 0.0f},
+                                        {1.0f, 1.0f}, {0.0f, 1.0f}};
+    static const int kTris[6] = {0, 1, 2, 0, 2, 3};
+    int count = 0;
+    for (int w = 0; w < 4; w++) {
+        const float c0x = footprint[kWalls[w][0]][0];
+        const float c0y = footprint[kWalls[w][0]][1];
+        const float c1x = footprint[kWalls[w][1]][0];
+        const float c1y = footprint[kWalls[w][1]][1];
+        /* Skip a degenerate wall (zero width): it has no
+         * visible area and its outward normal would be
+         * undefined. */
+        const float wdx = c1x - c0x, wdy = c1y - c0y;
+        if (wdx * wdx + wdy * wdy < 1e-12f) continue;
+        const float mid_x = (c0x + c1x) / 2.0f;
+        const float mid_y = (c0y + c1y) / 2.0f;
+        float nx = mid_x - cx, ny = mid_y - cy;
+        const float len = std::sqrt(nx * nx + ny * ny);
+        if (len < 1e-6f) continue;
+        nx /= len; ny /= len;
+        const float vx[4] = {c0x, c1x, c1x, c0x};
+        const float vy[4] = {c0y, c1y, c1y, c0y};
+        const float vz[4] = {bottom_z, bottom_z, top_z, top_z};
+        for (int t = 0; t < 6; t++) {
+            const int vi = kTris[t];
+            out->positions[count * 3 + 0] = vx[vi];
+            out->positions[count * 3 + 1] = vy[vi];
+            out->positions[count * 3 + 2] = vz[vi];
+            out->normals[count * 3 + 0] = nx;
+            out->normals[count * 3 + 1] = ny;
+            out->normals[count * 3 + 2] = 0.0f;
+            out->uvs[count * 2 + 0] = kVertUv[vi][0];
+            out->uvs[count * 2 + 1] = kVertUv[vi][1];
+            count++;
+        }
+    }
+    out->index_count = count;
+    return LP_OK;
+}
+
+LpStatus lp_water_prim_wall_geometry(
+    const LpWaterPrimPlan* plan,
+    const LpWaterPrimMesh* mesh,
+    const float world_position[3],
+    const float world_rotation[4],
+    const float scale[3],
+    LpWaterPrimWallGeometry* out) {
+    (void)plan; (void)mesh; (void)world_position; (void)world_rotation;
+    (void)scale; (void)out;
+    return LP_NOT_LINKED;
+}
+
+float lp_water_prim_wall_fog_ks(float light_dir_z) {
+    return 1.0f / std::fmax(light_dir_z, 0.3f);
+}
+
+
 /* ---- PR #18 payment post-merge regressions (mirror cycle 86) ----
  * Pure helpers transcribed function-for-function from the
  * trunk at Android merge 15ea10ce (WorldActionSheet.kt

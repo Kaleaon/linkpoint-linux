@@ -26950,6 +26950,11 @@ typedef struct {
  * parse. */
 typedef struct {
     float colour[3];
+    /* Face-0 alpha (spec §2, b8e4fb27): the wall colour's
+     * alpha — ResolvedWaterParams.wallAlpha, from
+     * WaterPrim.faceZeroAlpha(entry). The wall entity's
+     * uColor is (colour, wallAlpha). */
+    float wall_alpha;
     float clarity;
     float fog_density;
     float fog_modifier;
@@ -27692,7 +27697,15 @@ LpStatus lp_water_prim_surface_footprint(const LpWaterPrimPlan* plan,
  * normal map). object_id is the prim's full UUID; an
  * entry with an empty object_id is skipped by the sync.
  * The shell owns the positions buffer for the duration
- * of the sync call. */
+ * of the sync call.
+ * WALLS (b8e4fb27, cycle 88): wall_positions /
+ * wall_normals / wall_uvs are the de-indexed wall
+ * triangle soup from lp_water_prim_wall_geometry
+ * (x,y,z triples, wall_index_count vertices, 0 when the
+ * plan is not a finite box); the sync reconciles one
+ * prim_blend wall entity per entry that carries walls
+ * (see lp_water_prim_draw_sync). The shell owns the wall
+ * buffers for the duration of the sync call. */
 typedef struct {
     char object_id[37];
     float water_level;
@@ -27700,6 +27713,10 @@ typedef struct {
     int index_count;
     float rotation[4];
     LpWaterPrimParams params;
+    const float* wall_positions;
+    const float* wall_normals;
+    const float* wall_uvs;
+    int wall_index_count;
 } LpWaterPrimDrawEntry;
 
 /* The per-sync frame for the draw (WaterPrimRenderer.sync's
@@ -27756,7 +27773,29 @@ void lp_water_prim_draw_destroy(LpWaterPrimDrawSet* set);
  * (applied-id gated) + PBR glint). The prims' own faces
  * are hidden by the same call (see
  * lp_water_prim_draw_is_hidden); the entities stay in the
- * scene graph, so picking still hits them. Returns
+ * scene graph, so picking still hits them.
+ * WALLS (b8e4fb27, cycle 88): the same sync reconciles
+ * one prim_blend wall entity per entry whose
+ * wall_index_count is 1..65535 (WaterPrimRenderer.
+ * syncWall): create it on the first sync that carries
+ * walls, rebuild it when the wall positions change,
+ * destroy it when the plan stops being a finite box
+ * (wall_index_count 0 or > 65535 — the same USHORT guard
+ * as lp_water_prim_draw_index_guard, never a truncation),
+ * and destroy it with the prim (see destroyPrim). The
+ * wall entity reuses the plain-prim material, NOT
+ * water.mat (water.mat's vertex stage flattens z, so it
+ * cannot draw vertical faces): uColor is the face-0
+ * colour + params.wall_alpha, uGlow 0, uFullbright 0,
+ * uUseTexture 0, uUvXform (1,1,0,0), uRotation 0, white
+ * texture; the live lighting is applied (frame.
+ * light_direction / light_diffuse, see
+ * lp_water_prim_wall_fog_ks) and the wall is fogged by
+ * the prim's OWN water — face-0 colour, clarity fog
+ * density, water_level — not the region's (see
+ * lp_water_prim_wall_fog_ks for the fogKS formula).
+ * Culling and shadows are off on the wall entity, like
+ * the surface entity. Returns
  * LP_NOT_LINKED until the export lands;
  * LP_INVALID_ARGUMENT when set or frame is NULL, or
  * when entry_count > 0 and entries is NULL. The uniform
@@ -27790,14 +27829,17 @@ int lp_water_prim_draw_is_hidden(const LpWaterPrimDrawSet* set,
                                  long local_id);
 
 /* Deliberately NOT declared here (do not add without a
- * trunk-or-base source): no finite-box side-wall symbol
- * (NOT in 7e523fd1 — water.mat flattens z; the walls need
- * their own material, a follow-up on the trunk first);
- * no displacer-cut symbol (the region-water / other-prim
- * cut is the next chunk); no reflections-cubemap bind
- * symbol (uUseEnvironmentMap stays 0 until the bind
- * lands); no underwater-variant symbol (the eye below a
- * prim's level stays with the underwater renderer work);
+ * trunk-or-base source): no displacer-cut symbol (the
+ * region-water / other-prim cut is the next chunk); no
+ * reflections-cubemap bind symbol (uUseEnvironmentMap
+ * stays 0 until the bind lands); no underwater-variant
+ * symbol (the eye below a prim's level stays with the
+ * underwater renderer work);
+ * (UPDATE cycle 88: the finite-box side-wall symbols
+ * ARE now declared, in the wall section directly below
+ * — b8e4fb27 landed them on the trunk, so the "NOT in
+ * 7e523fd1" bullet that stood here is struck, not
+ * carried forward.)
  * no Filament entity / material-instance / vertex-buffer /
  * index-buffer symbol (the renderer owns those; the
  * shell's observable end is the draw set + the hidden
@@ -27810,6 +27852,278 @@ int lp_water_prim_draw_is_hidden(const LpWaterPrimDrawSet* set,
  * verify-plan.sh equivalent (an Android build-script
  * change); no Qt symbol (the draw is Filament/Vulkan in
  * the 3D view; Qt 6 owns only the surrounding UI). */
+
+
+/* ---- Killer Frost water prims: FINITE-BOX SIDE WALLS
+ * (mirror cycle 88) ----
+ * Source: Linkpoint-Android remote main
+ * b8e4fb27e052b7c0338d402544640d9562e0dd33
+ * ("feat(app): Killer Frost water prims — finite-box
+ * side walls", single parent 7e523fd1, committed
+ * 2026-12-03T04:46:13Z = 22:46:13 CST Dec 2; 5 files,
+ * +329/-14; WaterPrimRenderTest 22/22, 5 new). Full diff
+ * read via the GitHub API this cycle (compare
+ * 7e523fd1...b8e4fb27, ahead 1, behind 0; saved in
+ * hidden_files/scratch-c88/walls.diff). Files:
+ *   core/.../scene/WaterPrimRender.kt  (+92/-0)
+ *   core/.../WaterPrimRenderTest.kt    (+98/-0)
+ *   app/.../world/WaterPrimRenderer.kt (+114/-8)
+ *   app/.../world/Materials.kt        (+22/-4)
+ *   app/.../world/WorldRenderer.kt    (+3/-2)
+ * This cycle mirrors ONLY the side-walls DELTA on top of
+ * the cycle-87 draw half. L-WPD-7 (finite-box side walls)
+ * was waiting on the trunk BF-WPD-3 — b8e4fb27 IS that
+ * landing, so L-WPD-7 is now UNBLOCKED (its live leg is
+ * defined in docs/WATER-WALL-PARAMETERS.md).
+ *
+ * THE DELTA, item by item (WaterPrimRender.kt /
+ * WaterPrimRenderer.kt / Materials.kt / WorldRenderer.kt
+ * at b8e4fb27):
+ * (1) WaterPrimRender.wallGeometry(plan, mesh,
+ * worldPosition, worldRotation, scale): the four
+ * vertical side walls of an untortured yaw-only water
+ * box, as a de-indexed triangle soup in world space.
+ * Only Plan.Water.isFiniteBox plans have walls — any
+ * other shape returns an empty geometry (indexCount 0):
+ * non-finite plans, pitched boxes and cylinders get NO
+ * walls. The walls are built from the mesh's LOCAL
+ * bounds, NOT the plan's world AABB: a yaw-rotated box's
+ * AABB is wider than the box itself, so AABB walls would
+ * float outside the prim. Each wall is two triangles (6
+ * vertices, 24 total); the top edge sits at the plan's
+ * water level and the bottom edge at the box's
+ * world-space bottom (worldPosition.z + localBounds[2]
+ * * scale.z — the LOCAL minZ, unrotated: yaw-only
+ * rotation leaves z alone, so the corners are computed
+ * at local z = 0 and take their z from bottomZ/topZ);
+ * uvs run 0..1 across each wall and 0 at the bottom to
+ * 1 at the top. Normals point outward from the box
+ * centre (midpoint-minus-centre, normalised), so the
+ * lighting stays right under a mirrored (negative-scale)
+ * box too. Walls whose width or height is ~0 are
+ * skipped — they are invisible anyway — and a box whose
+ * bottom is at or above its water level (a mirrored box)
+ * has no walls at all. Wall order is fixed: y=min,
+ * y=max, x=max, x=min — so the four outward normals are
+ * -Y, +Y, +X, -X in that order. Degenerate-width skip:
+ * squared wall length < 1e-12; degenerate-normal skip:
+ * centre-distance < 1e-6. mesh.bounds() NULL returns
+ * empty, like a non-finite plan.
+ * (2) ResolvedWaterParams gains wallAlpha (face-0
+ * alpha, WaterPrim.faceZeroAlpha) — mirrored here as the
+ * wall_alpha field of LpWaterPrimParams (see above).
+ * The wall colour's alpha is the plain prim's own side
+ * faces, as other viewers see them (spec §2).
+ * (3) WaterPrimRenderer.syncWall + createWall +
+ * uploadWalls + updateWallUniforms + destroyWall: one
+ * prim_blend entity per finite-box prim (LpWaterPrimDraw
+ * Entry gains the wall_* fields; the draw sync
+ * reconciles it — see lp_water_prim_draw_sync). The
+ * walls reuse the plain-prim material, not water.mat —
+ * water.mat's vertex stage flattens z to uWaterHeight,
+ * so it cannot draw vertical faces — with the prim's
+ * face-0 colour and alpha as uColor. The wall triangle
+ * soup is packed into the prim vertex layout (position
+ * + tangent frame + UV), world space, identity
+ * transform, de-indexed indices 0..indexCount-1.
+ * (4) Materials.applyPrimWaterFog(mi, fogColor,
+ * fogDensity, fogKS, waterHeight, eye): the water-fog
+ * uniforms for one prim's walls — unlike applyFogParams,
+ * which takes the region's Lighting fog, a prim's walls
+ * are fogged by the prim's OWN water: its face-0 colour,
+ * its clarity-derived density, its water level — because
+ * the eye→fragment ray passes through that prim's water.
+ * fogKS is 1 / max(lightDir.z, 0.3)
+ * (llsettingsvo.cpp:1123), the same formula
+ * Lighting.fogKS uses; the caller passes the live light
+ * direction's value. Mirrored here as
+ * lp_water_prim_wall_fog_ks (pure) + the wall fog terms
+ * in the draw-sync comment above. The old applyFogParams
+ * body now delegates to applyPrimWaterFog with the
+ * region Lighting values — the region-water path is
+ * unchanged, only refactored.
+ * (5) WorldRenderer: walls are computed per entry via
+ * wallGeometry(water, mesh, wt.first, wt.second,
+ * o.scale) and the sync now takes the live Lighting —
+ * mirrored here as the wall_* entry fields + the
+ * light_direction/light_diffuse already carried by
+ * LpWaterPrimDrawFrame.
+ *
+ * TRUNK VECTORS ADDED (WaterPrimRenderTest.kt +98; the
+ * suite is now 22 tests — recorded here as real-.so
+ * expectations; the harness checks the pure helpers
+ * against them and the session verbs fail honestly):
+ *   - boxWallsSpanBottomToLevel: box scale (2,4,1) at
+ *     (10,20,30), identity rotation — 24 vertices,
+ *     72 positions, 72 normals, 48 uvs; z in
+ *     [29.5, 30.5], top == waterLevel; x in [9, 11],
+ *     y in [18, 22]; normals outward, horizontal,
+ *     unit, one per wall; the four outward normals are
+ *     -Y, +Y, +X, -X in wall order; uvs in [0,1], each
+ *     wall 0→1 across and 0→1 bottom→top.
+ *   - yawRotatedBoxWallsFollowTheBoxNotTheAabb: 45 deg
+ *     yaw — 24 vertices; every vertex, rotated back by
+ *     -45 deg, sits on local x = ±1 or y = ±2 (the box's
+ *     half-extents). An AABB wall would put vertices
+ *     strictly inside that rectangle. z still
+ *     [29.5, 30.5].
+ *   - pitchedBoxHasNoWalls: Quat(0.25881905, 0, 0,
+ *     0.9659258) — 0 walls (the plan is not finite-box).
+ *   - cylinderHasNoWalls: PrimParams(profileCurve = 0)
+ *     — 0 walls.
+ *   - wallAlphaComesFromFaceZero: face-0 RGBA
+ *     (0.2, 0.4, 0.6, 0.5) → colour (0.2, 0.4, 0.6),
+ *     wallAlpha 0.5, clarity =
+ *     clarityFromFaceAlpha(0.5).
+ *
+ * PURE vs SESSION split (same rule as the cycle-85/87
+ * sections): the wall geometry FROM LOCAL BOUNDS and
+ * the fogKS formula are PURE — no base state is needed,
+ * so the stub computes them for real and the harness
+ * checks them against the trunk vectors. The
+ * mesh-bounds lookup (mesh.bounds()) and the draw sync
+ * (which owns the Filament wall entity) are SESSION
+ * verbs: they need the base's scene graph and the
+ * Filament engine — they return LP_NOT_LINKED until the
+ * export lands. The pitched-box / cylinder no-walls
+ * cases are decided by planFor (isFiniteBox) — a
+ * session verb — so the harness checks them as
+ * is_finite_box == 0 into the pure helper, not as a
+ * plan verdict.
+ *
+ * Carry-overs recorded here, not re-litigated (cycle-87
+ * findings, still true at b8e4fb27): T87-4
+ * (SurfaceGeometry.indexCount is a vertex count, not an
+ * index count — the wall indexCount is likewise a
+ * vertex count: positions.size / 3); T87-5 (wave dirs
+ * rotate by the FULL world rotation, not yaw only —
+ * the wall corners rotate by the full Quat.rotate too,
+ * which is why the yaw-only restriction lives in the
+ * PLAN, not in the geometry math); T87-2/T87-3
+ * (sculpt-displacer ordering/registry gaps). Base
+ * follow-ups BF-WPD-1..BF-WPD-5 / BF-87-1 (base Water
+ * stale, no normalMap, DEFAULT_WATER normal scale
+ * (2,2,2) vs trunk (1.75,1.75,1.75)) are the base
+ * sessions' work — recorded only in
+ * docs/WATER-WALL-PARAMETERS.md, do not land base work
+ * here. BF-WPD-3's trunk half is DONE by b8e4fb27; its
+ * base-export half (lp_water_prim_wall_geometry + the
+ * draw sync carrying walls) is still owed by the base
+ * sessions.
+ *
+ * Unverified until a device/CI run proves it: no
+ * Filament entity for a water prim has ever rendered on
+ * screen — the trunk labels this unverified, and so does
+ * this contract.
+ * ================================================================== */
+
+/* Largest wall vertex count: 4 walls x 2 triangles x 3
+ * vertices (WaterPrimRender.wallGeometry: 24 total;
+ * degenerate walls are SKIPPED, never padded, so a real
+ * geometry never exceeds 24). */
+#define LP_WATER_PRIM_WALL_MAX_VERTICES 24
+
+/* The finite-box side walls of one water prim, as a
+ * de-indexed triangle soup in world space
+ * (WaterPrimRender.WallGeometry): positions / normals are
+ * x,y,z triples, uvs are (u,v) pairs, index_count is a
+ * VERTEX count (positions.size / 3 — T87-4, same as the
+ * surface geometry). Empty geometry is index_count 0
+ * with all three arrays zeroed. */
+typedef struct {
+    float positions[LP_WATER_PRIM_WALL_MAX_VERTICES * 3];
+    float normals[LP_WATER_PRIM_WALL_MAX_VERTICES * 3];
+    float uvs[LP_WATER_PRIM_WALL_MAX_VERTICES * 2];
+    int index_count;
+} LpWaterPrimWallGeometry;
+
+/*
+ * lp_water_prim_wall_geometry_from_bounds — the PURE
+ * core of WaterPrimRender.wallGeometry: build the four
+ * vertical side walls from the mesh's LOCAL bounds
+ * (local_bounds = minX,minY,minZ,maxX,maxY,maxZ), NOT a
+ * world AABB. is_finite_box is the plan's
+ * Plan.Water.isFiniteBox (untortured box, yaw-only
+ * rotation); water_level is the plan's water level
+ * (top edge); world_position / world_rotation (x,y,z,w)
+ * / scale are the linkset-resolved world transform.
+ * Returns LP_OK and fills out; LP_INVALID_ARGUMENT on
+ * NULL local_bounds / world_position / world_rotation /
+ * scale / out. Empty geometry (index_count 0, arrays
+ * zeroed) with LP_OK when: is_finite_box is 0 (non-
+ * finite plan, pitched box, cylinder — the plan, not
+ * this function, decides finiteness); the box's bottom
+ * (world_position.z + local_bounds[2] * scale.z) is at
+ * or above water_level (a mirrored box); or every wall
+ * is degenerate (zero width / zero height). Wall order
+ * is fixed — y=min, y=max, x=max, x=min — with outward
+ * normals -Y, +Y, +X, -X; each wall is two triangles
+ * (bl, br, tr) + (bl, tr, tl) with uvs (0,0), (1,0),
+ * (1,1), (0,0), (1,1), (0,1). Pure: the stub computes
+ * it for real; the harness checks it against the trunk
+ * vectors (boxWallsSpanBottomToLevel,
+ * yawRotatedBoxWallsFollowTheBoxNotTheAabb).
+ */
+LpStatus lp_water_prim_wall_geometry_from_bounds(
+    int is_finite_box,
+    const float local_bounds[6],
+    float water_level,
+    const float world_position[3],
+    const float world_rotation[4],
+    const float scale[3],
+    LpWaterPrimWallGeometry* out);
+
+/*
+ * lp_water_prim_wall_geometry — WaterPrimRender.
+ * wallGeometry(plan, mesh, worldPosition, worldRotation,
+ * scale) as a session verb: reads the mesh's local
+ * bounds (mesh.bounds()) and the plan's isFiniteBox +
+ * waterLevel, then builds the walls exactly as
+ * lp_water_prim_wall_geometry_from_bounds does. Returns
+ * LP_NOT_LINKED until the export lands (NULL mesh
+ * returns LP_INVALID_ARGUMENT when the export lands;
+ * until then LP_NOT_LINKED is the honest answer for any
+ * call, matching the other session verbs in this file).
+ * Pure: NO — it needs the base's PrimMesh.
+ */
+LpStatus lp_water_prim_wall_geometry(
+    const LpWaterPrimPlan* plan,
+    const LpWaterPrimMesh* mesh,
+    const float world_position[3],
+    const float world_rotation[4],
+    const float scale[3],
+    LpWaterPrimWallGeometry* out);
+
+/*
+ * lp_water_prim_wall_fog_ks — the fogKS term
+ * Materials.applyPrimWaterFog takes: 1 / max
+ * (light_dir_z, 0.3) (llsettingsvo.cpp:1123), the same
+ * formula Lighting.fogKS uses. light_dir_z is the live
+ * light direction's z (frame.light_direction[2] in the
+ * draw sync). Pure: the stub computes it for real.
+ * Returns 1.0f / fmaxf(light_dir_z, 0.3f).
+ */
+float lp_water_prim_wall_fog_ks(float light_dir_z);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no displacer-cut symbol (the
+ * region-water / other-prim cut is the next chunk); no
+ * reflections-cubemap bind symbol (uUseEnvironmentMap
+ * stays 0 until the bind lands); no underwater-variant
+ * symbol (the eye below a prim's level stays with the
+ * underwater renderer work); no Filament entity /
+ * material-instance / vertex-buffer / index-buffer
+ * symbol for the wall (the renderer owns those; the
+ * shell's observable end is the wall_* fields of
+ * LpWaterPrimDrawEntry + the draw sync); no Materials /
+ * GpuTextures symbol (the shell's material store, not
+ * the base — applyPrimWaterFog is a shell-side Materials
+ * method, modelled here only as the fogKS formula + the
+ * wall fog terms in the draw-sync comment); no
+ * per-frame tick symbol beyond the sync (the sync IS
+ * the cadence); no Qt symbol (the walls draw in the
+ * Filament/Vulkan 3D view; Qt 6 owns only the
+ * surrounding UI). */
 
 
 /* ---- PR #18 payment post-merge regressions (mirror cycle 86) ----

@@ -357,10 +357,13 @@ yawed corners (8,21,0)/(12,19,0); D3 bounds centre
 - **BF-WPD-2** — LlMesh→PrimMesh supply (already a
   cycle-85 follow-up): until it lands, every sculpt prim
   is NotWater and no sculpt ever draws water.
-- **BF-WPD-3** — finite-box side walls: needs a new
-  material on the trunk first (water.mat flattens z);
-  the Linux contract follows the trunk's material, it
-  does not invent one.
+- **BF-WPD-3** — finite-box side walls: TRUNK HALF DONE
+  (cycle 88: `b8e4fb27`, "finite-box side walls" — the new
+  material is `prim_blend`, not water.mat; the Linux
+  contract is in `docs/WATER-WALL-PARAMETERS.md`).
+  The base-export half is still owed:
+  `lp_water_prim_wall_geometry` + the draw sync carrying
+  the `wall_*` entry fields.
 - **BF-WPD-4** — displacer cuts of the region water /
   other prim water (trunk next chunk).
 - **BF-WPD-5** — reflections cubemap bind
@@ -392,9 +395,11 @@ yawed corners (8,21,0)/(12,19,0); D3 bounds centre
 - L-WPD-6 — glint: the per-sync glint uniforms
   (roughness from blurMultiplier, probe LOD, specular)
   match the E-4 glint surface.
-- L-WPD-7 — side walls (FOLLOW-UP, not this cycle):
-  once BF-WPD-3 lands on the trunk, finite-box side
-  walls draw down to the prim's bottom.
+- L-WPD-7 — side walls (UNBLOCKED cycle 88 — BF-WPD-3
+  landed on the trunk as `b8e4fb27`; the leg is defined in
+  `docs/WATER-WALL-PARAMETERS.md` §7 and waits on the base
+  C ABI export → link real .so): finite-box side walls
+  draw down to the prim's bottom.
 
 ## 11. Traps pinned (do not "fix" them)
 

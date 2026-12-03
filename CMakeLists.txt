@@ -1383,6 +1383,26 @@ add_executable(water_draw_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(water_draw_harness PRIVATE include)
 
+# water_wall_harness — mirror cycle 88 (Dec 2, 2026): Killer Frost
+# water prims, finite-box side walls (Android remote main
+# b8e4fb27; draw half was cycle 87, 7e523fd1). The pure
+# helpers (wall geometry from local bounds, fogKS) are
+# computed for real by the stub, transcribed from
+# WaterPrimRender.wallGeometry / Materials.applyPrimWaterFog
+# / WaterPrimRenderTest.kt (22 tests) at b8e4fb27; the
+# mesh-bounds lookup and the draw sync (which owns the
+# Filament prim_blend wall entity) fail honestly as
+# LP_NOT_LINKED until the base exports the ABI. Same
+# standing as the other harnesses: a LINK CHECK ONLY. The
+# Filament consumption (one prim_blend wall entity per
+# finite-box prim, face-0 colour + wallAlpha, live lighting,
+# fog by the prim's own water) and the live leg L-WPD-7 are
+# specified in docs/WATER-WALL-PARAMETERS.md, not probed here.
+add_executable(water_wall_harness
+    tools/water_wall_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(water_wall_harness PRIVATE include)
+
 # pr18_payment_group_harness — mirror cycle 86 (Dec 2, 2026): PR #18
 # payment post-merge regressions (Android remote main 15ea10ce;
 # WorldActionSheet zero-UUID pay-target fallback, group-owned

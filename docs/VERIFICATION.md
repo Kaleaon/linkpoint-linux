@@ -10265,3 +10265,99 @@ truth for this surface.
 - Disk: 53 GB free at cycle start and close — BELOW the 55 GB
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
+
+# Verification record — mirror cycle 88, Killer Frost water prims finite-box side walls (Dec 2, 2026)
+
+- Landed: finite-box side-walls C ABI contract in
+  include/linkpoint_base.h (+334/-~17 lines across the file:
+  the new cycle-88 wall section — LpWaterPrimWallGeometry,
+  LP_WATER_PRIM_WALL_MAX_VERTICES 24,
+  lp_water_prim_wall_geometry_from_bounds (pure),
+  lp_water_prim_wall_geometry (session verb),
+  lp_water_prim_wall_fog_ks (pure) — plus
+  `wall_alpha` added to LpWaterPrimParams (face-0 alpha),
+  the `wall_*` fields added to LpWaterPrimDrawEntry, the
+  wall reconciliation documented on
+  lp_water_prim_draw_sync, and the cycle-87 "no side-wall
+  symbol" bullet struck with a pointer to the new section);
+  docs/WATER-WALL-PARAMETERS.md (new; delta, trunk pinning,
+  wall + fog uniform tables, Qt 6 consumption, traps, base
+  follow-ups, live leg L-WPD-7); tools/water_wall_harness.cpp
+  + stub extension + CMake target. Also updated in place:
+  docs/WATER-PRIMS-DRAW-PARAMETERS.md BF-WPD-3 (trunk half
+  DONE by b8e4fb27; base-export half still owed) and L-WPD-7
+  (UNBLOCKED — leg defined in the wall doc, §7).
+- Pinned from the trunk at commit b8e4fb27 (full diff read via
+  the GitHub API, saved in hidden_files/scratch-c88/
+  walls.diff; compare 7e523fd1...b8e4fb27, ahead 1, behind 0,
+  5 files, +329/-14): WaterPrimRender.wallGeometry (local
+  bounds, NOT the world AABB; bottom = worldPosition.z +
+  localBounds[2] * scale.z; top = water level; outward
+  normals; 0..1 UVs; wall order y=min, y=max, x=max, x=min
+  → normals -Y,+Y,+X,-X; degenerate skips 1e-12 / 1e-6;
+  mirrored box bottom >= level → empty),
+  ResolvedWaterParams.wallAlpha = face-0 alpha,
+  WaterPrimRenderer.syncWall (create on first walls sync,
+  rebuild on position change, destroy on empty / with the
+  prim; prim_blend entity, uColor face-0 RGB + wallAlpha,
+  uGlow 0, uFullbright 0, uUseTexture 0, uUvXform 1,1,0,0,
+  uRotation 0, white texture, live lighting, culling /
+  shadows off), Materials.applyPrimWaterFog (prim's OWN
+  water: face-0 fog colour, clarity density, water level;
+  fogKS 1 / max(lightDir.z, 0.3), llsettingsvo.cpp:1123),
+  WorldRenderer (walls per entry + sync takes Lighting).
+  The 5 new trunk test vectors are reproduced in the
+  harness: boxWallsSpanBottomToLevel (24 verts, z
+  [29.5,30.5], x [9,11], y [18,22]), yawRotatedBoxWalls
+  FollowTheBoxNotTheAabb (45° yaw, every vertex on local
+  x = ±1 or y = ±2 after rotate-back), pitchedBoxHasNoWalls
+  (Quat(0.25881905,0,0,0.9659258) → 0), cylinderHasNoWalls
+  (profileCurve 0 → 0), wallAlphaComesFromFaceZero (RGBA
+  (0.2,0.4,0.6,0.5) → wallAlpha 0.5).
+- Verified: water_wall_harness compiles clean (g++
+  -std=c++17 -Wall -Wextra, zero warnings — one strncpy
+  truncation warning found on first compile and fixed with
+  an explicit memcpy + NUL) + runs, all 38 stub checks pass
+  (D1 identity box 12, D2 yaw 5, D3 no-walls 5, D4 fogKS 6,
+  D5 session verb 3, D6 draw sync + wallAlpha 7); full suite
+  re-run with the fixed cycle-87 runner (no per-cycle script
+  created): TOTAL 6535 [ok] across 70 harnesses (6497
+  cycle-87 baseline + 38 new), 0 [FAIL] markers, all exits
+  0, zero compile warnings (stub compile rc=0 warnings: 0).
+  Run log: hidden_files/scratch-c88/run_all.log (method note:
+  stub compiled once to /tmp/c88run/stub.o, each harness
+  linked against it; the "FAIL" substrings in the log are
+  expected enum words on [ok] lines — macro/teleport/
+  media-playback FAILED — not failed checks, and the
+  cycle-87 log counted them the same way). Local OpenSim
+  answers on 127.0.0.1:9000 (HTTP 404 = grid listening;
+  grid was UP at cycle start and close, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+- L-WPD-7 is UNBLOCKED: BF-WPD-3 landed on the trunk as
+  b8e4fb27 (prim_blend wall material, not water.mat). The
+  live leg still waits on the base C ABI export → link real
+  .so. Base follow-ups BF-WPD-1..BF-WPD-5 / BF-87-1 are the
+  base sessions' work — recorded only, no base work landed
+  here. Base-seed untouched (U-67 in flight there).
+
+### Still pending after cycle 88 (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export
+  yet); live water-prims legs L-WPD-1–L-WPD-7 wait on the
+  .so (+ Qt 6 + the Filament 3D view + a live session with
+  scripted water prims). L-WPD-7 (finite-box side walls) is
+  now unblocked on the trunk side — its base-export half
+  (lp_water_prim_wall_geometry + the draw sync carrying
+  walls) is still owed by the base sessions.
+- Base follow-ups BF-WPD-1..BF-WPD-5 / BF-87-1 are the base
+  sessions' work (draw-half export, LlMesh→PrimMesh,
+  side-wall export, displacer cuts, cubemap bind +
+  underwater variant, base Water normal scale). The header
+  stays a documented target contract until the export lands.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).
