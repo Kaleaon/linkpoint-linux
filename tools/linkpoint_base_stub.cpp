@@ -19889,5 +19889,120 @@ LpStatus lp_water_prim_build_uniform_feed(
     return LP_OK;
 }
 
+/* ------------------------------------------------------------------
+ * T TURBULENCE (mirror cycle 96, Dec 3, 2026): the description's
+ * turbulence as uTurbulence — the (1 + T) small-wave boost in
+ * water.mat :197 (normal-mapped path) and :246 (analytic
+ * slope) at 20ed5243. Pure helpers, computed for real: the
+ * clamp (the parser's coerceIn), the per-sync resolve
+ * (absent -> 0), the T-aware layer combination, and the
+ * analytic slope scale. The per-sync application itself
+ * lives inside lp_water_prim_draw_sync (already declared,
+ * still LP_NOT_LINKED) — the stub holds no live draw set,
+ * so there is no session verb to fail honestly here.
+ * ------------------------------------------------------------------ */
+
+float lp_water_prim_turbulence_clamp(float turbulence) {
+    /* WaterPrim.kt :105: it.coerceIn(0f, 1f). */
+    if (turbulence < LP_WATER_PRIM_TURBULENCE_MIN) {
+        return LP_WATER_PRIM_TURBULENCE_MIN;
+    }
+    if (turbulence > LP_WATER_PRIM_TURBULENCE_MAX) {
+        return LP_WATER_PRIM_TURBULENCE_MAX;
+    }
+    return turbulence;
+}
+
+LpStatus lp_water_prim_turbulence_resolve(int has_turbulence,
+                                          float turbulence,
+                                          LpWaterPrimTurbulence* out) {
+    if (out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* WaterPrimRenderer.kt :435: p.turbulence ?: 0f — absent
+     * is today's surface exactly. */
+    out->value = has_turbulence
+                     ? lp_water_prim_turbulence_clamp(turbulence)
+                     : LP_WATER_PRIM_TURBULENCE_DEFAULT;
+    out->factor = 1.0f + out->value;
+    return LP_OK;
+}
+
+LpStatus lp_water_prim_turbulence_combine_waves(
+    const float wave1[3],
+    const float wave2[3],
+    const float wave3[3],
+    float turbulence,
+    const float normal_scale_map[3],
+    float normal_out[3],
+    float normal_ibl_out[3]) {
+    if (wave1 == nullptr || wave2 == nullptr || wave3 == nullptr ||
+        normal_scale_map == nullptr || normal_out == nullptr ||
+        normal_ibl_out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* wavef = (wave1 + wave2 * 0.4 * (1 + T) + wave3 * 0.6 *
+     * (1 + T)) * 0.5 (water.mat :197) — the small waves count
+     * relatively stronger; the big wave is never boosted. */
+    const float factor =
+        1.0f + lp_water_prim_turbulence_clamp(turbulence);
+    float wavef[3];
+    for (int i = 0; i < 3; i++) {
+        wavef[i] = (wave1[i] + wave2[i] * LP_WATER_PRIM_WAVE_MIX_SMALL * factor +
+                    wave3[i] * LP_WATER_PRIM_WAVE_MIX_TINY * factor) *
+                   LP_WATER_PRIM_WAVE_MIX_HALF;
+    }
+    /* waveIbl = wavef * uNormalScaleMap, z *= 2.0 (:180-182,
+     * same as the cycle-95 combine) — the scale touches only
+     * the reflection normal. */
+    float wave_ibl[3];
+    for (int i = 0; i < 3; i++) {
+        wave_ibl[i] = wavef[i] * normal_scale_map[i];
+    }
+    wave_ibl[2] *= LP_WATER_PRIM_NORMAL_SCALE_MAP_IBL_Z;
+    /* normalize both; a degenerate all-zero field yields (0,0,0)
+     * rather than NaN — the same documented harness guard as
+     * the cycle-95 combine. */
+    const float len2 = wavef[0] * wavef[0] + wavef[1] * wavef[1] +
+                       wavef[2] * wavef[2];
+    const float len_ibl2 = wave_ibl[0] * wave_ibl[0] +
+                           wave_ibl[1] * wave_ibl[1] +
+                           wave_ibl[2] * wave_ibl[2];
+    if (len2 <= 1e-12f) {
+        normal_out[0] = normal_out[1] = normal_out[2] = 0.0f;
+    } else {
+        const float inv = 1.0f / std::sqrt(len2);
+        normal_out[0] = wavef[0] * inv;
+        normal_out[1] = wavef[1] * inv;
+        normal_out[2] = wavef[2] * inv;
+    }
+    if (len_ibl2 <= 1e-12f) {
+        normal_ibl_out[0] = normal_ibl_out[1] = normal_ibl_out[2] = 0.0f;
+    } else {
+        const float inv = 1.0f / std::sqrt(len_ibl2);
+        normal_ibl_out[0] = wave_ibl[0] * inv;
+        normal_ibl_out[1] = wave_ibl[1] * inv;
+        normal_ibl_out[2] = wave_ibl[2] * inv;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_water_prim_turbulence_analytic_slope(
+    float slope_x,
+    float slope_y,
+    float turbulence,
+    float slope_out[2]) {
+    if (slope_out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* slope *= 1.0 + uTurbulence (water.mat :246) — after the
+     * wave loop, before the normal is built. */
+    const float factor =
+        1.0f + lp_water_prim_turbulence_clamp(turbulence);
+    slope_out[0] = slope_x * factor;
+    slope_out[1] = slope_y * factor;
+    return LP_OK;
+}
+
 
 } // extern "C"

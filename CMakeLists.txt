@@ -1565,3 +1565,25 @@ add_executable(uwavedir_consumer_harness
     tools/uwavedir_consumer_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(uwavedir_consumer_harness PRIVATE include)
+
+# turbulence_harness — mirror cycle 96 (Dec 3, 2026):
+# T turbulence on prim water (Android remote main
+# 20ed5243, "feat(app): Killer Frost water prims — T
+# turbulence on prim water"). The four pure helpers
+# (clamp / resolve / T-aware combine / analytic slope)
+# are computed for real by the stub against the trunk's
+# water.mat :197 wavef line + :246 slope line and the
+# WaterTurbulenceMaterialTest 4/4 vectors; the per-sync
+# application (uTurbulence per kept prim per sync inside
+# lp_water_prim_draw_sync) is pinned through a
+# harness-local model — the sync itself stays
+# LP_NOT_LINKED until the base exports the ABI. Same
+# standing as the other harnesses: a LINK CHECK ONLY.
+# water.mat DID change on the trunk this cycle (the
+# uTurbulence declaration + wavef/slope lines); no Qt 6
+# build. CI NOTE (session 314): CI #42 + Publish #65
+# FAILED on 20ed5243 — recorded, not diagnosed here.
+add_executable(turbulence_harness
+    tools/turbulence_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(turbulence_harness PRIVATE include)

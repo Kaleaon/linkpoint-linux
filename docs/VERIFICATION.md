@@ -11121,3 +11121,120 @@ truth for this surface.
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
 
+## Cycle 96 — T turbulence on prim water (Dec 3, 2026)
+
+- Mirror target: T turbulence on prim water, landed on
+  Linkpoint-Android remote main as commit
+  20ed52435f506029ec9a278738b070891ccfe800 (parent
+  1e424b26, tree 5f55d3f4, committed 2026-12-03T09:45:26Z;
+  5 files, +131/−5). Commit + all five blobs verified via
+  the GitHub API this cycle (git blob SHA-1 recomputed from
+  the decoded content, all MATCH; saved in
+  hidden_files/scratch-c96/ along with the trunk files at
+  20ed5243): water.mat 8f354694 (19,686 B),
+  WaterPrimRenderer.kt 165842ea (26,760 B),
+  WaterPrimRender.kt 4baba386 (24,945 B),
+  WaterTurbulenceMaterialTest.kt a87a1325 (4,402 B),
+  water.filamat c599e419 (31,473 B).
+- Landed: T C ABI contract in include/linkpoint_base.h
+  (LP_WATER_PRIM_TURBULENCE_DEFAULT/MIN/MAX 0/0/1,
+  LpWaterPrimTurbulence {value, factor}, four pure helpers
+  lp_water_prim_turbulence_clamp / _resolve /
+  _combine_waves / _analytic_slope [stub computes for
+  real]; +0 session verbs — the per-sync application lives
+  inside the already-declared lp_water_prim_draw_sync);
+  docs/TURBULENCE-PARAMETERS.md (new; model, the 4 trunk
+  test vectors, feed, exclusions, Qt 6 consumption, traps,
+  live legs L-WPD-34–L-WPD-37, base follow-ups BF-WPD-7 +
+  BF-WPD-8); tools/turbulence_harness.cpp + stub extension
+  + CMake target. Also corrected in place: the
+  LpWaterPrimParams comment (T is CONSUMED now), the
+  lp_water_prim_draw_sync comment (uTurbulence rides every
+  sync alongside the feed; the feed struct is NOT extended
+  — its builder signature is frozen by the cycle-95
+  harness), and the S/W/O "no .mat change" note (water.mat
+  DID change in 20ed5243 — still no GLSL symbol declared).
+- Pinned from the trunk at 20ed5243: spec §3 T (0-1,
+  default 0; parser coerces [0, 1], WaterPrim.kt :105);
+  ResolvedWaterParams.turbulence Float? (WaterPrimRender.kt
+  :103, :489); renderer sets uTurbulence = p.turbulence ?:
+  0f every sync (WaterPrimRenderer.kt :431-435); the .mat
+  declaration (no explicit default — Filament
+  zero-initialises to 0) + the :197 wavef line (small-wave
+  weights 0.4/0.6 carry (1 + T)) + the :246 slope line
+  (slope *= (1 + T) after the wave loop, before the normal
+  is built); the 4 WaterTurbulenceMaterialTest vectors
+  (declaration, small-wave relative boost, slope scale +
+  ordering, exactly-three-reads — the last is trunk-side
+  only, recorded in the doc); the exclusions (region water
+  never sets it, underwater.mat has no wave terms, walls
+  are prim_blend); the rejected alternatives (scaling
+  uNormalScaleMap, scroll jitter).
+- One harness failure owned and fixed in-cycle: the first
+  "small-wave-only normal moves with T" check was WRONG —
+  both small waves scale by the SAME (1 + T), so a
+  small-wave-only field scales uniformly and normalize()
+  erases it. The check now pins the correct behaviour
+  (small-wave-only normal does NOT move; the full fixture
+  DOES move — the boost is relative to the big wave) and
+  the trap is recorded in docs/TURBULENCE-PARAMETERS.md
+  §8. The code was right; the test was wrong.
+- One honest correction of the brief's shorthand, recorded
+  in the header + doc: the glint UNIFORMS
+  (uRoughness/uReflectionLod/uSpecular, from WaterGlint
+  over blurMultiplier) do NOT move with T — the reflected
+  radiance does, through radianceScale (normal path) and
+  reflectance f1 (analytic path), both reading the T-moved
+  normal. The per-layer fresnel (raw layers) does not move
+  with T either.
+- CI NOTE (session 314, recorded — NOT diagnosed, NOT
+  re-landed): BOTH CI run #42 and Publish run #65 FAILED
+  on 20ed5243 — no v2.0.0.65; the latest release is still
+  v2.0.0.64.
+- Deliberately NOT declared: no new session verb (the feed
+  rides lp_water_prim_draw_sync); no LpWaterPrimUniformFeed
+  extension (builder signature frozen by cycle 95 — T rides
+  the sync from the entry params, not the feed); no
+  Filament / engine / Texture symbol; no water.mat GLSL
+  symbol (the shader text is pinned on the CPU side, not
+  carried on the ABI); no underwater / region-water / wall
+  symbol for T (they do not consume it); no R/D/P/C/V/Y
+  symbol (still owed on the trunk — NOT folded into this
+  cycle) and no normal-map fetch symbol (BF-WPD-8). COUNTED
+  NAMES: +0 session verbs; the four pure helpers are NOT
+  counted (cycle-57 precedent).
+- Verified: turbulence_harness compiles clean (g++
+  -std=c++17 -Wall -Wextra, zero warnings) + runs, all 42
+  stub checks pass (C1 constants 3, C2 clamp 5, R1 resolve
+  9, W1 T=0 identity 2, W2 T=1 double-reference 5, W3
+  degenerate 2, A1 analytic slope 5, F1 feed model 4, M1
+  sync-application model 3, E1 NULL errors 4); full suite
+  TOTAL 6996 [ok] across 78 harnesses (6954 cycle-95
+  baseline + 42 new), 0 [FAIL] markers, all exits 0; run
+  log at goal hidden_files/scratch-c96/run_all.log. Local
+  OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start and close, no
+  restore needed); nothing downloaded, /tmp harness
+  binaries removed.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live water-prims
+  legs L-WPD-1–L-WPD-37 wait on the .so (+ Qt 6 + the
+  Filament 3D view + a live session with scripted water
+  prims). L-WPD-34–L-WPD-37 are unblocked on the trunk
+  side but their base-export half (the feed-carrying draw
+  sync, BF-WPD-7, + the normal-map texture handoff,
+  BF-WPD-8) is still owed by the base sessions.
+- Catch-up for next cycle: base C ABI export landing →
+  link real .so → all 78 harnesses live vs local OpenSim →
+  Qt 6 build proof on a machine with Qt.
+- Base follow-ups BF-WPD-1..BF-WPD-8 / BF-87-1 / BF-91-1 /
+  BF-91-2 are the base sessions' work. The header stays a
+  documented target contract until the export lands.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).
+
