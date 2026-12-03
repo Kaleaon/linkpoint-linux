@@ -12141,7 +12141,13 @@ and by the Android leg): draw 32–512 m default 128 (not 64–256/160);
 objects 300–2500 default 1000 (not 300–2000/1200); LOD 0.5–4.0x
 default 1.25 (not 0.5–2.0/1.0). Defaults equal the MID preset.
 
-Landed (local commit, to be pushed): render-settings C ABI contract
+Landed. Local commit 865c234, pushed to Kaleaon/linkpoint-linux main
+as 8fcfba8e (remote tree hash d0c1e019 == local tree hash, verified;
+remote head read immediately before push was still c6d66228, tree
+b0404bf5 == local parent tree — no push race; ref PATCHed, no 422;
+remote head re-read after = 8fcfba8e, parent = c6d66228). Files: 6
+files, +3244 lines (header +602, stub +1066, harness +625 new,
+parameters doc +~460, VERIFICATION record +112, CMake +18).
 in include/linkpoint_base.h (LpRenderPrefs + LpGraphicsQualitySnapshot
 + LpSavedGraphicsPreset + LpRenderResolutionProfile +
 LpDevicePowerState + LpVSyncDecision + LpVSyncLoadState +
