@@ -20937,4 +20937,1070 @@ LpStatus lp_water_prim_refraction_resolve(
     return LP_OK;
 }
 
+/* ==========================================================================
+ * RENDER SETTINGS — mirror cycle 116 (Dec 3, 2026). Pure helpers are
+ * computed FOR REAL from the trunk rules pinned in
+ * include/linkpoint_base.h; session verbs fail honestly
+ * (LP_NOT_LINKED) with the usual echoes. The WRO Choreographer
+ * 30 FPS gate is NOT implemented here — it is test-only dead code
+ * on the trunk; the live gate is lp_vsync_should_render_frame.
+ * ========================================================================== */
+
+/* ---- render-settings clamps ---- */
+
+static float render_clamp_f(float v, float lo, float hi) {
+    /* coerceIn on NaN falls to the lower bound; match that. */
+    if (std::isnan(v)) return lo;
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static int32_t render_clamp_i(int32_t v, int32_t lo, int32_t hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+int lp_render_clamp_draw_distance(float meters, float* out) {
+    if (out == nullptr) return 1;
+    *out = render_clamp_f(meters, LP_RENDER_DRAW_DISTANCE_MIN,
+                           LP_RENDER_DRAW_DISTANCE_MAX);
+    return 0;
+}
+
+int lp_render_clamp_max_objects(int count, int* out) {
+    if (out == nullptr) return 1;
+    *out = render_clamp_i(count, LP_RENDER_MAX_OBJECTS_MIN,
+                          LP_RENDER_MAX_OBJECTS_MAX);
+    return 0;
+}
+
+int lp_render_clamp_lod_factor(float factor, float* out) {
+    if (out == nullptr) return 1;
+    *out = render_clamp_f(factor, LP_RENDER_LOD_FACTOR_MIN,
+                          LP_RENDER_LOD_FACTOR_MAX);
+    return 0;
+}
+
+/* ---- GraphicsPreset table (WorldRenderOptimization.kt) ---- */
+
+struct RenderPresetRow {
+    const char* key;
+    const char* label;
+    float draw;
+    int32_t objs;
+    float lod;
+    int dyn_res;
+    float min_scale;
+    int32_t shadow_detail;
+    float shadow_scale;
+    int glow;
+    int sky_ibl;
+    int gpu_skin;
+    int32_t vram;
+    int32_t arc;
+};
+
+static const RenderPresetRow kRenderPresets[LP_GRAPHICS_PRESET_COUNT] = {
+    {"low", "Low", 64.0f, 500, 0.75f, 1, 0.60f, 0, 0.5f, 0, 0, 1, 128, 50000},
+    {"low_mid", "Low-Mid", 96.0f, 750, 1.0f, 1, 0.65f, 0, 0.75f, 0, 1, 1, 192, 80000},
+    {"mid", "Mid", 128.0f, 1000, 1.25f, 1, 0.70f, 1, 0.75f, 1, 1, 1, 256, 120000},
+    {"mid_high", "Mid-High", 160.0f, 1300, 1.5f, 1, 0.75f, 1, 1.0f, 1, 1, 1, 320, 160000},
+    {"high", "High", 224.0f, 1600, 2.0f, 0, 0.85f, 2, 1.0f, 1, 1, 1, 512, 200000},
+    {"high_ultra", "High+", 320.0f, 2000, 2.5f, 0, 0.90f, 2, 1.25f, 1, 1, 1, 768, 260000},
+    {"ultra", "Ultra", 512.0f, 2500, 4.0f, 0, 1.00f, 2, 1.5f, 1, 1, 1, 1024, 350000},
+};
+
+static void render_preset_fill(int level, LpGraphicsQualitySnapshot* out) {
+    const RenderPresetRow& r = kRenderPresets[level];
+    out->draw_distance_meters = r.draw;
+    out->max_drawn_objects = r.objs;
+    out->lod_factor = r.lod;
+    out->dynamic_resolution_enabled = r.dyn_res;
+    out->shadow_detail = r.shadow_detail;
+    out->shadow_resolution_scale = r.shadow_scale;
+    out->glow_on = r.glow;
+    out->dynamic_sky_ibl = r.sky_ibl;
+    out->gpu_skinning_enabled = r.gpu_skin;
+    out->vram_budget_mb = r.vram;
+    out->max_avatar_complexity = r.arc;
+}
+
+static int render_preset_level_clamped(int level) {
+    if (level < 0) return 0;
+    if (level > LP_GRAPHICS_PRESET_COUNT - 1)
+        return LP_GRAPHICS_PRESET_COUNT - 1;
+    return level;
+}
+
+static int render_key_equal_ci(const char* a, const char* b) {
+    if (a == nullptr || b == nullptr) return 0;
+    while (*a != '\0' && *b != '\0') {
+        if (std::tolower((unsigned char)*a) !=
+            std::tolower((unsigned char)*b))
+            return 0;
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+int lp_render_preset_by_level(int level, LpGraphicsQualitySnapshot* out) {
+    if (out == nullptr) return 1;
+    render_preset_fill(render_preset_level_clamped(level), out);
+    return 0;
+}
+
+int lp_render_preset_key(int level, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    const char* key =
+        kRenderPresets[render_preset_level_clamped(level)].key;
+    std::snprintf(out, out_len, "%s", key);
+    return 0;
+}
+
+int lp_render_preset_label(int level, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    const char* label =
+        kRenderPresets[render_preset_level_clamped(level)].label;
+    std::snprintf(out, out_len, "%s", label);
+    return 0;
+}
+
+int lp_render_preset_by_key(const char* key, int* level_out) {
+    if (level_out == nullptr) return 1;
+    if (key != nullptr && render_key_equal_ci(key, "balanced")) {
+        *level_out = LP_GRAPHICS_PRESET_MID;
+        return 0;
+    }
+    if (key != nullptr) {
+        for (int i = 0; i < LP_GRAPHICS_PRESET_COUNT; i++) {
+            if (render_key_equal_ci(key, kRenderPresets[i].key)) {
+                *level_out = i;
+                return 0;
+            }
+        }
+    }
+    *level_out = LP_GRAPHICS_PRESET_MID;
+    return 0;
+}
+
+int lp_render_snapshot_clamped(const LpGraphicsQualitySnapshot* in,
+                               LpGraphicsQualitySnapshot* out) {
+    if (in == nullptr || out == nullptr) return 1;
+    out->draw_distance_meters = render_clamp_f(
+        in->draw_distance_meters, LP_RENDER_DRAW_DISTANCE_MIN,
+        LP_RENDER_DRAW_DISTANCE_MAX);
+    out->max_drawn_objects = render_clamp_i(
+        in->max_drawn_objects, LP_RENDER_MAX_OBJECTS_MIN,
+        LP_RENDER_MAX_OBJECTS_MAX);
+    out->lod_factor = render_clamp_f(in->lod_factor,
+                                     LP_RENDER_LOD_FACTOR_MIN,
+                                     LP_RENDER_LOD_FACTOR_MAX);
+    out->dynamic_resolution_enabled = in->dynamic_resolution_enabled ? 1 : 0;
+    out->shadow_detail = render_clamp_i(in->shadow_detail,
+                                        LP_RENDER_SHADOW_DETAIL_MIN,
+                                        LP_RENDER_SHADOW_DETAIL_MAX);
+    out->shadow_resolution_scale = render_clamp_f(
+        in->shadow_resolution_scale, LP_RENDER_SHADOW_SCALE_MIN,
+        LP_RENDER_SHADOW_SCALE_MAX);
+    out->glow_on = in->glow_on ? 1 : 0;
+    out->dynamic_sky_ibl = in->dynamic_sky_ibl ? 1 : 0;
+    out->gpu_skinning_enabled = in->gpu_skinning_enabled ? 1 : 0;
+    out->vram_budget_mb = render_clamp_i(in->vram_budget_mb,
+                                         LP_RENDER_VRAM_MIN_MB,
+                                         LP_RENDER_VRAM_MAX_MB);
+    out->max_avatar_complexity = render_clamp_i(
+        in->max_avatar_complexity, LP_RENDER_MAX_ARC_MIN,
+        LP_RENDER_MAX_ARC_MAX);
+    return 0;
+}
+
+int lp_render_snapshot_approx_equals(const LpGraphicsQualitySnapshot* a,
+                                     const LpGraphicsQualitySnapshot* b,
+                                     int* out) {
+    if (a == nullptr || b == nullptr || out == nullptr) return 1;
+    *out = (std::fabs(a->draw_distance_meters -
+                      b->draw_distance_meters) < 1.0f &&
+            a->max_drawn_objects == b->max_drawn_objects &&
+            std::fabs(a->lod_factor - b->lod_factor) < 0.05f &&
+            a->dynamic_resolution_enabled ==
+                b->dynamic_resolution_enabled &&
+            a->shadow_detail == b->shadow_detail &&
+            std::fabs(a->shadow_resolution_scale -
+                      b->shadow_resolution_scale) < 0.05f &&
+            a->glow_on == b->glow_on &&
+            a->dynamic_sky_ibl == b->dynamic_sky_ibl &&
+            a->gpu_skinning_enabled == b->gpu_skinning_enabled &&
+            a->vram_budget_mb == b->vram_budget_mb &&
+            a->max_avatar_complexity == b->max_avatar_complexity)
+               ? 1
+               : 0;
+    return 0;
+}
+
+static int render_preset_matches(const RenderPresetRow& r,
+                                 const LpGraphicsQualitySnapshot& s) {
+    return (std::fabs(r.draw - s.draw_distance_meters) < 1.0f &&
+            r.objs == s.max_drawn_objects &&
+            std::fabs(r.lod - s.lod_factor) < 0.05f &&
+            r.dyn_res == (s.dynamic_resolution_enabled ? 1 : 0) &&
+            r.shadow_detail == s.shadow_detail &&
+            r.glow == (s.glow_on ? 1 : 0) &&
+            r.sky_ibl == (s.dynamic_sky_ibl ? 1 : 0) &&
+            r.gpu_skin == (s.gpu_skinning_enabled ? 1 : 0))
+               ? 1
+               : 0;
+}
+
+int lp_render_matching_preset(const LpGraphicsQualitySnapshot* snapshot,
+                              int* level_out) {
+    if (snapshot == nullptr || level_out == nullptr) return 1;
+    for (int i = 0; i < LP_GRAPHICS_PRESET_COUNT; i++) {
+        if (render_preset_matches(kRenderPresets[i], *snapshot)) {
+            *level_out = i;
+            return 0;
+        }
+    }
+    *level_out = -1;
+    return 0;
+}
+
+int lp_render_nearest_preset_level(const LpGraphicsQualitySnapshot* snapshot,
+                                   int* level_out) {
+    if (snapshot == nullptr || level_out == nullptr) return 1;
+    int matched = -1;
+    if (lp_render_matching_preset(snapshot, &matched) == 0 &&
+        matched >= 0) {
+        *level_out = matched;
+        return 0;
+    }
+    int best = LP_GRAPHICS_PRESET_MID;
+    float best_score = std::numeric_limits<float>::max();
+    for (int i = 0; i < LP_GRAPHICS_PRESET_COUNT; i++) {
+        const RenderPresetRow& p = kRenderPresets[i];
+        float score =
+            std::fabs(p.draw - snapshot->draw_distance_meters) / 64.0f +
+            std::fabs((float)p.objs -
+                      (float)snapshot->max_drawn_objects) /
+                400.0f +
+            std::fabs(p.lod - snapshot->lod_factor) * 1.2f +
+            std::fabs((float)p.shadow_detail -
+                      (float)snapshot->shadow_detail) *
+                1.6f +
+            (p.sky_ibl == (snapshot->dynamic_sky_ibl ? 1 : 0) ? 0.0f
+                                                              : 1.2f) +
+            (p.glow == (snapshot->glow_on ? 1 : 0) ? 0.0f : 0.8f) +
+            (p.dyn_res == (snapshot->dynamic_resolution_enabled ? 1 : 0)
+                 ? 0.0f
+                 : 0.6f);
+        if (score < best_score) {
+            best_score = score;
+            best = i;
+        }
+    }
+    *level_out = best;
+    return 0;
+}
+
+int lp_render_dynamic_resolution_min_scale(float draw_distance_meters,
+                                           int max_drawn_objects,
+                                           float* out) {
+    if (out == nullptr) return 1;
+    if (draw_distance_meters <= 104.0f || max_drawn_objects <= 750) {
+        *out = 0.60f;
+    } else if (draw_distance_meters >= 220.0f &&
+               max_drawn_objects >= 1600) {
+        *out = 0.80f;
+    } else {
+        *out = LP_RENDER_DYNAMIC_RES_MIN_SCALE_DEFAULT;
+    }
+    return 0;
+}
+
+int lp_render_resolve_resolution_profile(int dynamic_resolution_enabled,
+                                         float draw_distance_meters,
+                                         int max_drawn_objects,
+                                         int battery_saver_enabled,
+                                         LpRenderResolutionProfile* out) {
+    if (out == nullptr) return 1;
+    if (battery_saver_enabled) {
+        out->enabled = 1;
+        out->min_scale = LP_RENDER_BATTERY_SAVER_MIN_RES_SCALE;
+        out->max_scale = LP_RENDER_BATTERY_SAVER_MAX_RES_SCALE;
+        out->high_quality_upscaling = 0;
+        return 0;
+    }
+    float min_scale = LP_RENDER_DYNAMIC_RES_MIN_SCALE_DEFAULT;
+    if (lp_render_dynamic_resolution_min_scale(
+            draw_distance_meters, max_drawn_objects, &min_scale) != 0)
+        return 1;
+    out->enabled = dynamic_resolution_enabled ? 1 : 0;
+    out->min_scale = min_scale;
+    out->max_scale = 1.0f;
+    out->high_quality_upscaling = 1;
+    return 0;
+}
+
+int lp_render_should_cast_shadows(int hud, int is_avatar,
+                                  float distance_meters,
+                                  float bounding_radius_meters,
+                                  float draw_distance_meters,
+                                  int has_opaque_face, int* out) {
+    if (out == nullptr) return 1;
+    if (hud) {
+        *out = 0;
+        return 0;
+    }
+    if (is_avatar) {
+        *out = distance_meters <= LP_RENDER_SHADOW_MAX_CASTER_DISTANCE
+                   ? 1
+                   : 0;
+        return 0;
+    }
+    float max_shadow = draw_distance_meters * 0.65f;
+    if (max_shadow > LP_RENDER_SHADOW_MAX_CASTER_DISTANCE)
+        max_shadow = LP_RENDER_SHADOW_MAX_CASTER_DISTANCE;
+    if (distance_meters > max_shadow) {
+        *out = 0;
+        return 0;
+    }
+    if (bounding_radius_meters < LP_RENDER_SHADOW_TINY_RADIUS &&
+        distance_meters > LP_RENDER_SHADOW_TINY_MAX_DISTANCE) {
+        *out = 0;
+        return 0;
+    }
+    *out = has_opaque_face ? 1 : 0;
+    return 0;
+}
+
+int lp_render_avatar_streaming_priority_tier(int is_avatar,
+                                             int is_self_avatar,
+                                             int is_body_attachment,
+                                             int is_self_attachment,
+                                             float dist_sq, int* out) {
+    if (out == nullptr) return 1;
+    if (is_self_avatar || is_self_attachment) {
+        *out = 0;
+        return 0;
+    }
+    if ((is_avatar || is_body_attachment) &&
+        dist_sq <= LP_RENDER_PRIORITY_AVATAR_RANGE_M *
+                       LP_RENDER_PRIORITY_AVATAR_RANGE_M) {
+        *out = 1;
+        return 0;
+    }
+    *out = 2;
+    return 0;
+}
+
+int lp_render_sync_interval_ns(int has_pending_streams, int64_t* out) {
+    if (out == nullptr) return 1;
+    *out = has_pending_streams ? LP_RENDER_STREAMING_SYNC_INTERVAL_NS
+                               : LP_RENDER_IDLE_SYNC_INTERVAL_NS;
+    return 0;
+}
+
+int lp_render_face_requires_cpu_skinning(int fullbright, float alpha,
+                                         int is_invisible, int is_bom,
+                                         int texture_has_alpha,
+                                         int texture_fully_transparent,
+                                         int* out) {
+    if (out == nullptr) return 1;
+    *out = (fullbright || alpha < 0.99f || is_invisible ||
+            (texture_has_alpha && (!is_bom || !texture_fully_transparent)))
+               ? 1
+               : 0;
+    return 0;
+}
+
+int lp_render_can_use_opaque_gpu_skinning(int gpu_skinning_enabled,
+                                          int material_ready,
+                                          int cpu_skin_required,
+                                          int bone_count,
+                                          int all_faces_rigged,
+                                          int any_face_requires_cpu,
+                                          int* out) {
+    if (out == nullptr) return 1;
+    *out = (gpu_skinning_enabled && material_ready &&
+            !cpu_skin_required && bone_count >= 1 && bone_count <= 255 &&
+            all_faces_rigged && !any_face_requires_cpu)
+               ? 1
+               : 0;
+    return 0;
+}
+
+/* ---- VSync ---- */
+
+int lp_vsync_mode_by_key(const char* key, LpVSyncMode* mode_out) {
+    if (mode_out == nullptr) return 1;
+    if (key != nullptr && render_key_equal_ci(key, "strict")) {
+        *mode_out = LP_VSYNC_STRICT;
+        return 0;
+    }
+    if (key != nullptr && render_key_equal_ci(key, "low_latency")) {
+        *mode_out = LP_VSYNC_LOW_LATENCY;
+        return 0;
+    }
+    *mode_out = LP_VSYNC_ADAPTIVE;
+    return 0;
+}
+
+int lp_vsync_mode_key(LpVSyncMode mode, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    const char* key = "adaptive";
+    if (mode == LP_VSYNC_STRICT) key = "strict";
+    if (mode == LP_VSYNC_LOW_LATENCY) key = "low_latency";
+    std::snprintf(out, out_len, "%s", key);
+    return 0;
+}
+
+int lp_vsync_sanitize_refresh_hz(float raw_hz, float* out) {
+    if (out == nullptr) return 1;
+    if (std::isnan(raw_hz) || std::isinf(raw_hz) || raw_hz <= 0.0f) {
+        *out = LP_VSYNC_REFRESH_DEFAULT;
+        return 0;
+    }
+    *out = render_clamp_f(raw_hz, LP_VSYNC_REFRESH_MIN,
+                          LP_VSYNC_REFRESH_MAX);
+    return 0;
+}
+
+int lp_vsync_divisor_for_target(float refresh_hz, float target_fps,
+                                int* out) {
+    if (out == nullptr) return 1;
+    if (target_fps <= 0.0f) {
+        *out = 1;
+        return 0;
+    }
+    int d = (int)std::lround(refresh_hz / target_fps);
+    if (d < 1) d = 1;
+    if (d > 8) d = 8;
+    *out = d;
+    return 0;
+}
+
+int lp_device_power_is_constrained(const LpDevicePowerState* power,
+                                   int* out) {
+    if (power == nullptr || out == nullptr) return 1;
+    *out = (power->app_battery_saver || power->os_power_save_mode ||
+            power->thermal_throttling ||
+            (!power->is_charging &&
+             power->battery_percent >= 1 &&
+             power->battery_percent <=
+                 LP_DEVICE_POWER_LOW_BATTERY_PERCENT))
+               ? 1
+               : 0;
+    return 0;
+}
+
+int lp_device_power_is_unplugged_normal(const LpDevicePowerState* power,
+                                        int* out) {
+    if (power == nullptr || out == nullptr) return 1;
+    int constrained = 0;
+    if (lp_device_power_is_constrained(power, &constrained) != 0)
+        return 1;
+    *out = (!power->is_charging && !constrained) ? 1 : 0;
+    return 0;
+}
+
+static void vsync_decision_fill(LpVSyncDecision* out, LpVSyncMode mode,
+                                float refresh_hz, int interval,
+                                float target_fps, float hint,
+                                float head_room, float scale_rate,
+                                int history, int fixed_source,
+                                int stepped_down,
+                                const char* badge_fmt, float badge_hz,
+                                const char* badge_suffix) {
+    out->mode = mode;
+    out->display_refresh_hz = refresh_hz;
+    out->vsync_interval = interval;
+    out->target_fps = target_fps;
+    out->surface_frame_rate_hint = hint;
+    out->head_room_ratio = head_room;
+    out->scale_rate = scale_rate;
+    out->history_size = history;
+    out->fixed_source_compatibility = fixed_source;
+    out->stepped_down_for_load = stepped_down;
+    if (badge_suffix != nullptr) {
+        std::snprintf(out->status_badge, sizeof(out->status_badge),
+                      badge_fmt, (int)std::lround(badge_hz), badge_suffix);
+    } else {
+        std::snprintf(out->status_badge, sizeof(out->status_badge),
+                      badge_fmt, (int)std::lround(badge_hz));
+    }
+}
+
+int lp_vsync_resolve(LpVSyncMode mode, float display_refresh_hz,
+                     const LpDevicePowerState* power,
+                     int stepped_down_for_load,
+                     LpVSyncDecision* out) {
+    if (power == nullptr || out == nullptr) return 1;
+    float refresh = LP_VSYNC_REFRESH_DEFAULT;
+    if (lp_vsync_sanitize_refresh_hz(display_refresh_hz, &refresh) != 0)
+        return 1;
+    const float eco_fps = (float)LP_RENDER_BATTERY_SAVER_TARGET_FPS;
+
+    /* App Battery Saver caps EVERY mode cleanly to 30 FPS. */
+    if (power->app_battery_saver) {
+        int divisor = 1;
+        if (lp_vsync_divisor_for_target(refresh, eco_fps, &divisor) != 0)
+            return 1;
+        float fps = refresh / (float)divisor;
+        if (fps > eco_fps) fps = eco_fps;
+        vsync_decision_fill(out, mode, refresh, divisor, fps, eco_fps,
+                            0.12f, 0.15f, 12, 1, 0, "Eco %dHz", fps,
+                            nullptr);
+        return 0;
+    }
+
+    if (mode == LP_VSYNC_STRICT) {
+        vsync_decision_fill(out, mode, refresh, 1, refresh, refresh,
+                            0.15f, 0.125f, 15, 1, 0, "Strict %dHz",
+                            refresh, nullptr);
+        return 0;
+    }
+
+    if (mode == LP_VSYNC_LOW_LATENCY) {
+        vsync_decision_fill(out, mode, refresh, 1, refresh, 0.0f, 0.0f,
+                            0.20f, 5, 0, 0, "Low-Lat %dHz", refresh,
+                            nullptr);
+        return 0;
+    }
+
+    /* ADAPTIVE. */
+    int constrained = 0;
+    if (lp_device_power_is_constrained(power, &constrained) != 0)
+        return 1;
+    if (constrained) {
+        int divisor = 1;
+        if (lp_vsync_divisor_for_target(refresh, eco_fps, &divisor) != 0)
+            return 1;
+        float fps = refresh / (float)divisor;
+        if (fps > eco_fps) fps = eco_fps;
+        const char* reason = "low-bat";
+        if (power->thermal_throttling) reason = "thermal";
+        else if (power->os_power_save_mode) reason = "saver";
+        vsync_decision_fill(out, mode, refresh, divisor, fps, eco_fps,
+                            0.12f, 0.15f, 12, 1, 0, "Adapt %dHz (%s)",
+                            fps, reason);
+        return 0;
+    }
+
+    int unplugged_normal = 0;
+    if (lp_device_power_is_unplugged_normal(power, &unplugged_normal) != 0)
+        return 1;
+    if (unplugged_normal) {
+        if (refresh >= LP_VSYNC_HIGH_REFRESH_120_THRESHOLD) {
+            int divisor = 2;
+            if (stepped_down_for_load) {
+                if (lp_vsync_divisor_for_target(refresh, eco_fps,
+                                                &divisor) != 0)
+                    return 1;
+                if (divisor < 3) divisor = 3;
+            }
+            float fps = refresh / (float)divisor;
+            vsync_decision_fill(out, mode, refresh, divisor, fps, fps,
+                                stepped_down_for_load ? 0.12f : 0.10f,
+                                0.16f, 10, 1, stepped_down_for_load,
+                                "Adapt %dHz", fps, nullptr);
+            return 0;
+        }
+        if (refresh >= LP_VSYNC_HIGH_REFRESH_90_THRESHOLD) {
+            int step_half =
+                stepped_down_for_load ||
+                (power->battery_percent >= 1 &&
+                 power->battery_percent <=
+                     LP_DEVICE_POWER_MODERATE_BATTERY_PERCENT);
+            int divisor = step_half ? 2 : 1;
+            float fps = refresh / (float)divisor;
+            /* 90 Hz healthy: divisor stays 1 (90 FPS target); the 60
+             * Hz surface hint is a VRR/LTPO hint, NOT a 60 FPS cap. */
+            float hint = step_half ? fps : 60.0f;
+            vsync_decision_fill(out, mode, refresh, divisor, fps, hint,
+                                step_half ? 0.12f : 0.09f, 0.16f, 10,
+                                step_half ? 1 : 0, stepped_down_for_load,
+                                "Adapt %dHz", fps, nullptr);
+            return 0;
+        }
+        int divisor = stepped_down_for_load ? 2 : 1;
+        float fps = refresh / (float)divisor;
+        vsync_decision_fill(out, mode, refresh, divisor, fps, fps,
+                            stepped_down_for_load ? 0.12f : 0.08f, 0.16f,
+                            9, stepped_down_for_load ? 1 : 0,
+                            stepped_down_for_load, "Adapt %dHz", fps,
+                            nullptr);
+        return 0;
+    }
+
+    /* Plugged in & cool: native refresh, half-rate only under load. */
+    int divisor = stepped_down_for_load ? 2 : 1;
+    float fps = refresh / (float)divisor;
+    if (stepped_down_for_load) {
+        vsync_decision_fill(out, mode, refresh, divisor, fps, fps, 0.12f,
+                            0.18f, 11, 1, 1, "Adapt %dHz (load)", fps,
+                            nullptr);
+    } else {
+        vsync_decision_fill(out, mode, refresh, divisor, fps, fps, 0.06f,
+                            0.18f, 7, 0, 0, "Adapt %dHz", fps, nullptr);
+    }
+    return 0;
+}
+
+int lp_vsync_load_init(LpVSyncLoadState* state) {
+    if (state == nullptr) return 1;
+    state->behind_frames = 0;
+    state->healthy_frames = 0;
+    state->stepped_down = 0;
+    state->step_down_behind_frames = LP_VSYNC_STEP_DOWN_BEHIND_FRAMES;
+    state->step_up_healthy_frames = LP_VSYNC_STEP_UP_HEALTHY_FRAMES;
+    return 0;
+}
+
+int lp_vsync_load_record(LpVSyncLoadState* state, int gpu_fallen_behind,
+                         int* transitioned_out) {
+    if (state == nullptr || transitioned_out == nullptr) return 1;
+    *transitioned_out = 0;
+    if (gpu_fallen_behind) {
+        state->behind_frames++;
+        state->healthy_frames = 0;
+        if (!state->stepped_down &&
+            state->behind_frames >= state->step_down_behind_frames) {
+            state->stepped_down = 1;
+            *transitioned_out = 1;
+        }
+    } else {
+        state->behind_frames = 0;
+        if (state->stepped_down) {
+            state->healthy_frames++;
+            if (state->healthy_frames >= state->step_up_healthy_frames) {
+                state->stepped_down = 0;
+                state->healthy_frames = 0;
+                *transitioned_out = 1;
+            }
+        }
+    }
+    return 0;
+}
+
+int lp_vsync_load_reset(LpVSyncLoadState* state) {
+    if (state == nullptr) return 1;
+    state->behind_frames = 0;
+    state->healthy_frames = 0;
+    state->stepped_down = 0;
+    return 0;
+}
+
+int lp_vsync_should_render_frame(int64_t frame_time_nanos,
+                                 int64_t last_rendered_frame_nanos,
+                                 const LpVSyncDecision* decision,
+                                 int capturing_cubemap, int* out) {
+    if (decision == nullptr || out == nullptr) return 1;
+    if (capturing_cubemap || last_rendered_frame_nanos == 0 ||
+        decision->vsync_interval <= 1) {
+        *out = 1;
+        return 0;
+    }
+    int64_t elapsed = frame_time_nanos - last_rendered_frame_nanos;
+    if (elapsed < 0) {
+        *out = 1;
+        return 0;
+    }
+    float fps = decision->target_fps < 1.0f ? 1.0f : decision->target_fps;
+    int64_t target_ns = (int64_t)(1000000000.0 / (double)fps);
+    int64_t gate = target_ns - LP_VSYNC_FRAME_PACING_TOLERANCE_NS;
+    if (gate < 0) gate = 0;
+    *out = elapsed >= gate ? 1 : 0;
+    return 0;
+}
+
+/* ---- predictive preloading tuning ---- */
+
+int lp_predictive_max_requests_per_pass(int battery_saver_enabled,
+                                        int* out) {
+    if (out == nullptr) return 1;
+    *out = battery_saver_enabled ? LP_PREDICTIVE_BATTERY_MAX_REQUESTS
+                                 : LP_PREDICTIVE_MAX_REQUESTS_PER_PASS;
+    return 0;
+}
+
+int lp_predictive_near_halo_radius_meters(int battery_saver_enabled,
+                                          float* out) {
+    if (out == nullptr) return 1;
+    *out = battery_saver_enabled ? LP_PREDICTIVE_BATTERY_HALO_RADIUS_M
+                                 : LP_PREDICTIVE_NEAR_HALO_RADIUS_M;
+    return 0;
+}
+
+int lp_predictive_effective_interval_ms(int significant_move,
+                                        int64_t* out) {
+    if (out == nullptr) return 1;
+    *out = significant_move ? LP_PREDICTIVE_MIN_INTERVAL_MS / 2
+                            : LP_PREDICTIVE_MIN_INTERVAL_MS;
+    return 0;
+}
+
+int lp_predictive_outer_range_meters(float draw_distance_meters,
+                                     float* out) {
+    if (out == nullptr) return 1;
+    *out = draw_distance_meters * LP_PREDICTIVE_OUTER_RANGE_MULT +
+           LP_PREDICTIVE_OUTER_RANGE_EXTRA_M;
+    return 0;
+}
+
+int lp_predictive_select_target_mip_dimension(float distance_meters,
+                                              float radius_meters,
+                                              int is_avatar,
+                                              int battery_saver_enabled,
+                                              int* out) {
+    if (out == nullptr) return 1;
+    int raw;
+    if (is_avatar) {
+        raw = distance_meters <= 28.0f ? LP_PREDICTIVE_MIP_AVATAR_DIM
+                                       : LP_PREDICTIVE_MIP_DEFAULT_DIM;
+    } else if (distance_meters <= 24.0f ||
+               (radius_meters /
+                    (distance_meters < 1.0f ? 1.0f : distance_meters)) >=
+                   0.14f) {
+        raw = LP_PREDICTIVE_MIP_DEFAULT_DIM;
+    } else {
+        raw = LP_PREDICTIVE_MIP_MIN_DIM;
+    }
+    if (battery_saver_enabled) {
+        int cap = is_avatar ? LP_PREDICTIVE_MIP_DEFAULT_DIM
+                            : LP_PREDICTIVE_MIP_MIN_DIM;
+        if (raw > cap) raw = cap;
+    }
+    *out = raw;
+    return 0;
+}
+
+/* ---- saved-preset JSON codec (fixed schema, fail-open decode) ---- */
+
+int lp_render_preset_name_sanitize(const char* raw, char* out,
+                                   size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    out[0] = '\0';
+    if (raw == nullptr) return 0;
+    /* Trim leading whitespace. */
+    while (*raw == ' ' || *raw == '\t' || *raw == '\n' || *raw == '\r')
+        raw++;
+    /* Copy, collapsing whitespace runs to one space, max 32 chars. */
+    size_t n = 0;
+    int pending_space = 0;
+    int last_was_space = 1; /* leading already trimmed */
+    for (const char* p = raw; *p != '\0'; p++) {
+        int is_space = (*p == ' ' || *p == '\t' || *p == '\n' ||
+                        *p == '\r');
+        if (is_space) {
+            pending_space = 1;
+            continue;
+        }
+        if (pending_space && !last_was_space) {
+            if (n >= LP_RENDER_PRESET_MAX_NAME_LENGTH) break;
+            out[n++] = ' ';
+        }
+        pending_space = 0;
+        last_was_space = 0;
+        if (n >= LP_RENDER_PRESET_MAX_NAME_LENGTH) break;
+        out[n++] = *p;
+    }
+    out[n] = '\0';
+    return 0;
+}
+
+static void render_preset_snapshot_defaults(
+    LpGraphicsQualitySnapshot* s) {
+    s->draw_distance_meters = LP_RENDER_DRAW_DISTANCE_DEFAULT;
+    s->max_drawn_objects = LP_RENDER_MAX_OBJECTS_DEFAULT;
+    s->lod_factor = LP_RENDER_PREFS_LOD_FACTOR_DEFAULT;
+    s->dynamic_resolution_enabled = 1;
+    s->shadow_detail = 1;
+    s->shadow_resolution_scale = 1.0f;
+    s->glow_on = 1;
+    s->dynamic_sky_ibl = 1;
+    s->gpu_skinning_enabled = 1;
+    s->vram_budget_mb = LP_RENDER_VRAM_DEFAULT_MB;
+    s->max_avatar_complexity = LP_RENDER_MAX_ARC_DEFAULT;
+}
+
+static void render_preset_json_escape(const char* in, char* out,
+                                      size_t out_len) {
+    size_t n = 0;
+    for (const char* p = in; *p != '\0' && n + 2 < out_len; p++) {
+        if (*p == '"' || *p == '\\') {
+            out[n++] = '\\';
+            out[n++] = *p;
+        } else if (*p == '\n') {
+            out[n++] = '\\';
+            out[n++] = 'n';
+        } else if (*p == '\t') {
+            out[n++] = '\\';
+            out[n++] = 't';
+        } else {
+            out[n++] = *p;
+        }
+    }
+    out[n] = '\0';
+}
+
+int lp_render_preset_codec_encode(const LpSavedGraphicsPreset* presets,
+                                  int count, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    if (presets == nullptr && count > 0) return 1;
+    if (count < 0) count = 0;
+    if (count > LP_RENDER_PRESET_MAX_SAVED)
+        count = LP_RENDER_PRESET_MAX_SAVED;
+    std::string json = "[";
+    for (int i = 0; i < count; i++) {
+        LpGraphicsQualitySnapshot s;
+        if (lp_render_snapshot_clamped(&presets[i].snapshot, &s) != 0)
+            return 1;
+        char name[LP_RENDER_PRESET_MAX_NAME_LENGTH + 1];
+        if (lp_render_preset_name_sanitize(presets[i].name, name,
+                                           sizeof(name)) != 0)
+            return 1;
+        char esc[LP_RENDER_PRESET_MAX_NAME_LENGTH * 2 + 8];
+        render_preset_json_escape(name, esc, sizeof(esc));
+        char entry[512];
+        std::snprintf(
+            entry, sizeof(entry),
+            "%s{\"name\":\"%s\",\"draw\":%.9g,\"objs\":%d,\"lod\":%.9g,"
+            "\"dynRes\":%s,\"shadows\":%d,\"shadowScale\":%.9g,"
+            "\"glow\":%s,\"skyIbl\":%s,\"gpuSkin\":%s,\"vram\":%d,"
+            "\"arc\":%d}",
+            i == 0 ? "" : ",", esc, (double)s.draw_distance_meters,
+            (int)s.max_drawn_objects, (double)s.lod_factor,
+            s.dynamic_resolution_enabled ? "true" : "false",
+            (int)s.shadow_detail, (double)s.shadow_resolution_scale,
+            s.glow_on ? "true" : "false",
+            s.dynamic_sky_ibl ? "true" : "false",
+            s.gpu_skinning_enabled ? "true" : "false",
+            (int)s.vram_budget_mb, (int)s.max_avatar_complexity);
+        json += entry;
+    }
+    json += "]";
+    if (json.size() + 1 > out_len) return 1;
+    std::snprintf(out, out_len, "%s", json.c_str());
+    return 0;
+}
+
+/* Minimal JSON reader for the fixed preset schema: finds "key":value
+ * inside one object span. Returns 0 and sets *value_out on success. */
+static int render_json_find_key(const char* begin, const char* end,
+                                const char* key, const char** value_out) {
+    size_t key_len = std::strlen(key);
+    for (const char* p = begin; p + key_len + 3 <= end; p++) {
+        if (p[0] != '"') continue;
+        if (std::strncmp(p + 1, key, key_len) != 0) continue;
+        if (p[1 + key_len] != '"') continue;
+        const char* q = p + 1 + key_len + 1;
+        while (q < end && (*q == ' ' || *q == '\t' || *q == '\n' ||
+                           *q == '\r'))
+            q++;
+        if (q >= end || *q != ':') continue;
+        q++;
+        while (q < end && (*q == ' ' || *q == '\t' || *q == '\n' ||
+                           *q == '\r'))
+            q++;
+        if (q >= end) return 1;
+        *value_out = q;
+        return 0;
+    }
+    return 1;
+}
+
+static double render_json_number(const char* v, const char* end,
+                                 double fallback) {
+    char buf[64];
+    size_t n = 0;
+    const char* p = v;
+    while (p < end && n + 1 < sizeof(buf) &&
+           ((*p >= '0' && *p <= '9') || *p == '-' || *p == '+' ||
+            *p == '.' || *p == 'e' || *p == 'E'))
+        buf[n++] = *p++;
+    buf[n] = '\0';
+    if (n == 0) return fallback;
+    char* stop = nullptr;
+    double d = std::strtod(buf, &stop);
+    if (stop == buf) return fallback;
+    return d;
+}
+
+static int render_json_bool(const char* v, const char* end, int fallback) {
+    if (v + 4 <= end && std::strncmp(v, "true", 4) == 0) return 1;
+    if (v + 5 <= end && std::strncmp(v, "false", 5) == 0) return 0;
+    return fallback;
+}
+
+static int render_json_string(const char* v, const char* end, char* out,
+                              size_t out_len) {
+    if (v >= end || *v != '"' || out == nullptr || out_len == 0)
+        return 1;
+    size_t n = 0;
+    const char* p = v + 1;
+    while (p < end && *p != '"' && n + 1 < out_len) {
+        if (*p == '\\' && p + 1 < end) {
+            p++;
+            if (*p == 'n') out[n++] = '\n';
+            else if (*p == 't') out[n++] = '\t';
+            else out[n++] = *p;
+            p++;
+        } else {
+            out[n++] = *p++;
+        }
+    }
+    out[n] = '\0';
+    return 0;
+}
+
+int lp_render_preset_codec_decode(const char* json,
+                                  LpSavedGraphicsPreset* out,
+                                  int capacity, int* count_out) {
+    if (count_out == nullptr) return 1;
+    *count_out = 0;
+    if (out == nullptr && capacity > 0) return 1;
+    if (json == nullptr) return 0; /* fail-open: empty list */
+    while (*json == ' ' || *json == '\t' || *json == '\n' ||
+           *json == '\r')
+        json++;
+    if (*json == '\0' || *json != '[') return 0; /* fail-open */
+    const char* end = json + std::strlen(json);
+    int count = 0;
+    const char* p = json + 1;
+    while (p < end && count < LP_RENDER_PRESET_MAX_SAVED &&
+           count < capacity) {
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' ||
+                           *p == '\r' || *p == ','))
+            p++;
+        if (p >= end || *p == ']') break;
+        if (*p != '{') {
+            /* Not an object: skip to the next ',' or ']' (fail-open). */
+            while (p < end && *p != ',' && *p != ']') p++;
+            continue;
+        }
+        /* Find the matching '}' (no nested objects in this schema). */
+        const char* obj_end = p;
+        int depth = 0;
+        while (obj_end < end) {
+            if (*obj_end == '{') depth++;
+            else if (*obj_end == '}') {
+                depth--;
+                if (depth == 0) break;
+            }
+            obj_end++;
+        }
+        if (obj_end >= end) break; /* unterminated: stop, fail-open */
+        const char* v = nullptr;
+        char raw_name[128];
+        if (render_json_find_key(p, obj_end, "name", &v) != 0 ||
+            render_json_string(v, obj_end, raw_name,
+                               sizeof(raw_name)) != 0) {
+            p = obj_end + 1;
+            continue;
+        }
+        char name[LP_RENDER_PRESET_MAX_NAME_LENGTH + 1];
+        if (lp_render_preset_name_sanitize(raw_name, name,
+                                           sizeof(name)) != 0 ||
+            name[0] == '\0') {
+            p = obj_end + 1;
+            continue;
+        }
+        LpGraphicsQualitySnapshot s;
+        render_preset_snapshot_defaults(&s);
+        if (render_json_find_key(p, obj_end, "draw", &v) == 0)
+            s.draw_distance_meters = (float)render_json_number(
+                v, obj_end, s.draw_distance_meters);
+        if (render_json_find_key(p, obj_end, "objs", &v) == 0)
+            s.max_drawn_objects =
+                (int32_t)render_json_number(v, obj_end,
+                                            s.max_drawn_objects);
+        if (render_json_find_key(p, obj_end, "lod", &v) == 0)
+            s.lod_factor =
+                (float)render_json_number(v, obj_end, s.lod_factor);
+        if (render_json_find_key(p, obj_end, "dynRes", &v) == 0)
+            s.dynamic_resolution_enabled = render_json_bool(
+                v, obj_end, s.dynamic_resolution_enabled);
+        if (render_json_find_key(p, obj_end, "shadows", &v) == 0)
+            s.shadow_detail =
+                (int32_t)render_json_number(v, obj_end, s.shadow_detail);
+        if (render_json_find_key(p, obj_end, "shadowScale", &v) == 0)
+            s.shadow_resolution_scale = (float)render_json_number(
+                v, obj_end, s.shadow_resolution_scale);
+        if (render_json_find_key(p, obj_end, "glow", &v) == 0)
+            s.glow_on = render_json_bool(v, obj_end, s.glow_on);
+        if (render_json_find_key(p, obj_end, "skyIbl", &v) == 0)
+            s.dynamic_sky_ibl =
+                render_json_bool(v, obj_end, s.dynamic_sky_ibl);
+        if (render_json_find_key(p, obj_end, "gpuSkin", &v) == 0)
+            s.gpu_skinning_enabled =
+                render_json_bool(v, obj_end, s.gpu_skinning_enabled);
+        if (render_json_find_key(p, obj_end, "vram", &v) == 0)
+            s.vram_budget_mb =
+                (int32_t)render_json_number(v, obj_end, s.vram_budget_mb);
+        if (render_json_find_key(p, obj_end, "arc", &v) == 0)
+            s.max_avatar_complexity = (int32_t)render_json_number(
+                v, obj_end, s.max_avatar_complexity);
+        LpGraphicsQualitySnapshot clamped;
+        if (lp_render_snapshot_clamped(&s, &clamped) != 0) {
+            p = obj_end + 1;
+            continue;
+        }
+        std::snprintf(out[count].name, sizeof(out[count].name), "%s",
+                      name);
+        out[count].snapshot = clamped;
+        count++;
+        p = obj_end + 1;
+    }
+    *count_out = count;
+    return 0;
+}
+
+/* ---- session verbs (stub: echo defaults / fail honestly) ---- */
+
+static void render_default_settings(LpRenderPrefs* out) {
+    render_preset_fill(LP_GRAPHICS_PRESET_MID, &out->snapshot);
+    out->vsync_mode = LP_VSYNC_ADAPTIVE;
+    out->predictive_texture_preloading = 1;
+    out->battery_saver_enabled = 0;
+    out->haptic_feedback_enabled = 1;
+}
+
+LpStatus lp_render_get_prefs(LpRenderPrefs* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    render_default_settings(out);
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_set_prefs(const LpRenderPrefs* in) {
+    if (in == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_get_saved_presets(char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    std::snprintf(out, out_len, "[]");
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_set_saved_presets(const char* json) {
+    if (json == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_get_vsync_decision(LpVSyncMode mode,
+                                      LpVSyncDecision* out) {
+    (void)mode;
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* No live display/power source in the stub: never fabricate. */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_get_display_power_telemetry(
+    LpDisplayPowerTelemetry* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
 } // extern "C"

@@ -33875,6 +33875,608 @@ LpStatus lp_water_prim_refraction_resolve(
  * symbol beyond the sync (the sync IS the cadence);
  * no Qt symbol (Qt 6 owns only the surrounding UI). */
 
+/* ==========================================================================
+ * RENDER SETTINGS — mirror cycle 116 (Dec 3, 2026)
+ * Android remote main 6bb511b5 ("feat: add asset upload workflow and
+ * render settings", parent d7fb4747, tree c10fd43f) — RENDER-SETTINGS
+ * HALF ONLY. Asset-upload half, haptics infra, world chat bar and
+ * misc UI touches are NOT mirrored here (queued for later cycles).
+ * Trunk blobs SHA-1-verified via the GitHub API PAT route (git blob
+ * frame, all MATCH; saved in goal hidden_files/scratch-c116-linux/):
+ * Prefs.kt 0f5942f8, GraphicsSettingsSection.kt 6c2c1acc,
+ * WorldRenderOptimization.kt 6806e6f1, AdaptiveVSyncController.kt
+ * 54076733, DevicePowerDisplayMonitor.kt dcf4f7cd, WorldRenderer.kt
+ * 390573c0, WorldRenderOptimizationTest.kt 9b489e0e,
+ * AdaptiveVSyncControllerTest.kt 4265ef6a,
+ * PredictiveTexturePreloader.kt a75463f1,
+ * PredictiveTexturePreloaderTest.kt bd1b119a, TextureData.kt
+ * d0a83fcd (TextureFetcher mip constants), GpuTextures.kt e4f027af.
+ * SettingsThemeStyle.kt (+354) is NOT re-mirrored — covered by
+ * cycle-115 equivalents.
+ *
+ * CORRECTED CONSTANTS (the cycle-116 brief's numbers were wrong;
+ * WorldRenderOptimization is the single source of truth and Prefs
+ * delegates to it): draw distance 32..512 m, default 128 m (NOT
+ * 64..256/160); max drawn objects 300..2500, default 1000 (NOT
+ * 300..2000/1200); LOD factor 0.5..4.0x, default 1.25x (NOT
+ * 0.5..2.0/1.0). The defaults equal the MID preset. Ultra sits
+ * exactly at the clamp maxima — a shell capping draw at 256 m or
+ * LOD at 2.0x cannot represent High-Ultra/Ultra.
+ * ========================================================================== */
+
+/* Pref keys (SharedPreferences file "linkpoint" on Android; QSettings
+ * under ~/.config/linkpoint/ on Linux — see docs/RENDER-SETTINGS-
+ * PARAMETERS.md). The vsync setter normalises through byKey, so an
+ * unknown stored key is rewritten to "adaptive" on next write. */
+#define LP_RENDER_PREF_DRAW_DISTANCE      "draw_distance_meters"
+#define LP_RENDER_PREF_MAX_OBJECTS        "max_drawn_objects"
+#define LP_RENDER_PREF_LOD_FACTOR         "mesh_lod_factor"
+#define LP_RENDER_PREF_DYNAMIC_RESOLUTION "dynamic_resolution_enabled"
+#define LP_RENDER_PREF_BATTERY_SAVER      "battery_saver_enabled"
+#define LP_RENDER_PREF_VSYNC_MODE         "vsync_mode"
+#define LP_RENDER_PREF_PREDICTIVE_PRELOAD "predictive_texture_preloading"
+#define LP_RENDER_PREF_SAVED_PRESETS      "saved_graphics_presets_v1"
+#define LP_RENDER_PREF_HAPTIC_FEEDBACK    "haptic_feedback_enabled"
+
+/* WorldRenderOptimization clamp ranges and Prefs defaults. NOTE the
+ * THREE distinct LOD defaults in this header — do not "fix" one to
+ * match another: LP_RENDER_PREFS_LOD_FACTOR_DEFAULT 1.25f is the
+ * trunk PREFS default (the MID preset value); LP_MESH_LOD_FACTOR_
+ * DEFAULT 1.0f (cycle 13) is the MeshLod resolver default; LP_RENDER_
+ * LOD_FACTOR_DEFAULT 0.5f (U-57, official RenderSettings.DEFAULT)
+ * is the official viewer's RenderVolumeLODFactor default. The trunk
+ * chose 1.25 for its Prefs default; the official default stays 0.5
+ * in the U-57 struct. */
+#define LP_RENDER_DRAW_DISTANCE_MIN     32.0f
+#define LP_RENDER_DRAW_DISTANCE_MAX     512.0f
+#define LP_RENDER_DRAW_DISTANCE_DEFAULT 128.0f
+#define LP_RENDER_MAX_OBJECTS_MIN       300
+#define LP_RENDER_MAX_OBJECTS_MAX       2500
+#define LP_RENDER_MAX_OBJECTS_DEFAULT   1000
+#define LP_RENDER_LOD_FACTOR_MIN        0.5f
+#define LP_RENDER_LOD_FACTOR_MAX        4.0f
+#define LP_RENDER_PREFS_LOD_FACTOR_DEFAULT    1.25f
+#define LP_RENDER_DYNAMIC_RES_DEFAULT   1
+#define LP_RENDER_BATTERY_SAVER_DEFAULT 0
+#define LP_RENDER_PREDICTIVE_DEFAULT    1
+#define LP_RENDER_HAPTIC_DEFAULT        1
+
+/* Battery saver: 30 FPS cap + 50..72% render scale, forced in EVERY
+ * VSync mode even with dynamic resolution off. */
+#define LP_RENDER_BATTERY_SAVER_TARGET_FPS      30
+#define LP_RENDER_BATTERY_SAVER_FRAME_NS        33333333L
+#define LP_RENDER_BATTERY_SAVER_TOLERANCE_NS    2000000L
+#define LP_RENDER_BATTERY_SAVER_MIN_RES_SCALE   0.50f
+#define LP_RENDER_BATTERY_SAVER_MAX_RES_SCALE   0.72f
+#define LP_RENDER_DYNAMIC_RES_MIN_SCALE_DEFAULT 0.70f
+
+/* Shadow-caster filter (WorldRenderOptimization.shouldCastShadows). */
+#define LP_RENDER_SHADOW_MAX_CASTER_DISTANCE 96.0f
+#define LP_RENDER_SHADOW_TINY_RADIUS         0.28f
+#define LP_RENDER_SHADOW_TINY_MAX_DISTANCE   28.0f
+#define LP_RENDER_SHADOW_MIN_OPAQUE_ALPHA    0.35f
+
+/* Scene sync cadence + streaming tiers. */
+#define LP_RENDER_STREAMING_SYNC_INTERVAL_NS 120000000L
+#define LP_RENDER_IDLE_SYNC_INTERVAL_NS      500000000L
+#define LP_RENDER_PRIORITY_AVATAR_RANGE_M     32.0f
+
+/* VSync controller constants (AdaptiveVSyncController). */
+#define LP_VSYNC_REFRESH_DEFAULT             60.0f
+#define LP_VSYNC_REFRESH_MIN                 24.0f
+#define LP_VSYNC_REFRESH_MAX                 240.0f
+#define LP_VSYNC_HIGH_REFRESH_90_THRESHOLD   85.0f
+#define LP_VSYNC_HIGH_REFRESH_120_THRESHOLD  110.0f
+#define LP_VSYNC_STEP_DOWN_BEHIND_FRAMES     6
+#define LP_VSYNC_STEP_UP_HEALTHY_FRAMES      90
+#define LP_VSYNC_FRAME_PACING_TOLERANCE_NS   2000000L
+
+/* Saved-preset codec (SavedGraphicsPresetCodec). */
+#define LP_RENDER_PRESET_MAX_SAVED       12
+#define LP_RENDER_PRESET_MAX_NAME_LENGTH 32
+
+/* Snapshot clamp bounds (GraphicsQualitySnapshot.clamped). */
+#define LP_RENDER_SHADOW_DETAIL_MIN    0
+#define LP_RENDER_SHADOW_DETAIL_MAX    2
+#define LP_RENDER_SHADOW_SCALE_MIN     0.5f
+#define LP_RENDER_SHADOW_SCALE_MAX     1.5f
+#define LP_RENDER_VRAM_MIN_MB          64
+#define LP_RENDER_VRAM_MAX_MB          1024
+#define LP_RENDER_MAX_ARC_MIN          20000
+#define LP_RENDER_MAX_ARC_MAX          350000
+
+/* Predictive preloading (PredictiveTexturePreloader + TextureFetcher).
+ * Mip dimensions: MIN 32 / DEFAULT 64 / AVATAR 128 px. */
+#define LP_PREDICTIVE_MIN_INTERVAL_MS        240L
+#define LP_PREDICTIVE_MAX_REQUESTS_PER_PASS   12
+#define LP_PREDICTIVE_BATTERY_MAX_REQUESTS    5
+#define LP_PREDICTIVE_OUTER_FOV_MARGIN_DEG   32.0f
+#define LP_PREDICTIVE_OUTER_RANGE_MULT       1.18f
+#define LP_PREDICTIVE_OUTER_RANGE_EXTRA_M    36.0f
+#define LP_PREDICTIVE_NEAR_HALO_RADIUS_M     18.0f
+#define LP_PREDICTIVE_BATTERY_HALO_RADIUS_M  10.0f
+#define LP_PREDICTIVE_PULLBACK_M             2.5f
+#define LP_PREDICTIVE_LOOKAHEAD_SECONDS      0.65f
+#define LP_PREDICTIVE_MAX_SPEED_MPS          24.0f
+#define LP_PREDICTIVE_AVATAR_BOUNDS_RADIUS_M 2.2f
+#define LP_PREDICTIVE_MIP_MIN_DIM            32
+#define LP_PREDICTIVE_MIP_DEFAULT_DIM        64
+#define LP_PREDICTIVE_MIP_AVATAR_DIM         128
+
+/* Pre-existing snapshot keys driven by presets (not new in 6bb511b5):
+ * shadow_detail default 2, shadow_resolution_scale default 1.0,
+ * glow_on default true, dynamic_sky_ibl default true,
+ * gpu_skinning_enabled default true, vram_budget_mb default 256,
+ * max_avatar_complexity default 120000. */
+#define LP_RENDER_SHADOW_DETAIL_DEFAULT 2
+#define LP_RENDER_SHADOW_SCALE_DEFAULT  1.0f
+#define LP_RENDER_GLOW_DEFAULT          1
+#define LP_RENDER_SKY_IBL_DEFAULT       1
+#define LP_RENDER_GPU_SKINNING_DEFAULT  1
+#define LP_RENDER_VRAM_DEFAULT_MB       256
+#define LP_RENDER_MAX_ARC_DEFAULT       120000
+
+typedef enum LpGraphicsPresetLevel {
+    LP_GRAPHICS_PRESET_LOW = 0,
+    LP_GRAPHICS_PRESET_LOW_MID = 1,
+    LP_GRAPHICS_PRESET_MID = 2,
+    LP_GRAPHICS_PRESET_MID_HIGH = 3,
+    LP_GRAPHICS_PRESET_HIGH = 4,
+    LP_GRAPHICS_PRESET_HIGH_ULTRA = 5,
+    LP_GRAPHICS_PRESET_ULTRA = 6
+} LpGraphicsPresetLevel;
+
+#define LP_GRAPHICS_PRESET_COUNT 7
+#define LP_GRAPHICS_PRESET_RECOMMENDED LP_GRAPHICS_PRESET_MID
+
+typedef enum LpVSyncMode {
+    LP_VSYNC_ADAPTIVE = 0,
+    LP_VSYNC_STRICT = 1,
+    LP_VSYNC_LOW_LATENCY = 2
+} LpVSyncMode;
+
+#define LP_VSYNC_MODE_DEFAULT LP_VSYNC_ADAPTIVE
+
+/* Complete snapshot of all SL-style 3D graphics settings
+ * (GraphicsQualitySnapshot). shadow_detail 1 is currently a NO-OP
+ * in the trunk — MID/Mid-High claim "sun shadows" they do not
+ * render. Do not mirror the claim as behaviour. */
+typedef struct LpGraphicsQualitySnapshot {
+    float draw_distance_meters;
+    int32_t max_drawn_objects;
+    float lod_factor;
+    int dynamic_resolution_enabled;
+    int32_t shadow_detail;
+    float shadow_resolution_scale;
+    int glow_on;
+    int dynamic_sky_ibl;
+    int gpu_skinning_enabled;
+    int32_t vram_budget_mb;
+    int32_t max_avatar_complexity;
+} LpGraphicsQualitySnapshot;
+
+/* Full render-settings Prefs set (snapshot + the non-snapshot keys).
+ * haptic_feedback_enabled is a pref key ONLY this cycle — no haptics
+ * infra is declared (LinkpointHaptics.kt is the other half's file). */
+typedef struct LpRenderPrefs {
+    LpGraphicsQualitySnapshot snapshot;
+    LpVSyncMode vsync_mode;
+    int predictive_texture_preloading;
+    int battery_saver_enabled;
+    int haptic_feedback_enabled;
+} LpRenderPrefs;
+
+typedef struct LpSavedGraphicsPreset {
+    char name[LP_RENDER_PRESET_MAX_NAME_LENGTH + 1];
+    LpGraphicsQualitySnapshot snapshot;
+} LpSavedGraphicsPreset;
+
+typedef struct LpRenderResolutionProfile {
+    int enabled;
+    float min_scale;
+    float max_scale;
+    int high_quality_upscaling;
+} LpRenderResolutionProfile;
+
+/* DevicePowerState. Battery 0% is NOT "low battery":
+ * isPowerConstrained uses battery_percent in 1..20; 0% (an unreadable
+ * sensor edge) falls through to normal pacing. Unreadable battery
+ * defaults to 100%. */
+typedef struct LpDevicePowerState {
+    int is_charging;
+    int32_t battery_percent;
+    int os_power_save_mode;
+    int thermal_throttling;
+    int app_battery_saver;
+} LpDevicePowerState;
+
+#define LP_DEVICE_POWER_LOW_BATTERY_PERCENT      20
+#define LP_DEVICE_POWER_MODERATE_BATTERY_PERCENT 40
+
+typedef struct LpVSyncDecision {
+    LpVSyncMode mode;
+    float display_refresh_hz;
+    int32_t vsync_interval;
+    float target_fps;
+    float surface_frame_rate_hint;
+    float head_room_ratio;
+    float scale_rate;
+    int32_t history_size;
+    int fixed_source_compatibility;
+    int stepped_down_for_load;
+    char status_badge[48];
+} LpVSyncDecision;
+
+/* Adaptive load hysteresis state (AdaptiveVSyncController).
+ * Thresholds are fields so the trunk test's custom 4/6 pair is
+ * expressible; lp_vsync_load_init fills the trunk defaults 6/90. */
+typedef struct LpVSyncLoadState {
+    int32_t behind_frames;
+    int32_t healthy_frames;
+    int stepped_down;
+    int32_t step_down_behind_frames;
+    int32_t step_up_healthy_frames;
+} LpVSyncLoadState;
+
+typedef struct LpPredictivePreloadTelemetry {
+    int enabled;
+    int32_t outer_zone_objects;
+    int32_t queued_this_pass;
+    int64_t total_mips_queued;
+    int64_t total_mips_decoded;
+    int64_t total_mips_upgraded;
+    int64_t last_pass_timestamp_ms;
+} LpPredictivePreloadTelemetry;
+
+typedef struct LpDisplayPowerTelemetry {
+    float refresh_rate_hz;
+    int64_t app_vsync_offset_nanos;
+    int64_t presentation_deadline_nanos;
+    LpDevicePowerState power_state;
+} LpDisplayPowerTelemetry;
+
+/*
+ * lp_render_clamp_draw_distance / _max_objects / _lod_factor —
+ * WorldRenderOptimization clamps. Pure: the stub computes them for
+ * real. NaN clamps to the MIN (coerceIn semantics on NaN fall to the
+ * lower bound — documented, not hidden).
+ */
+int lp_render_clamp_draw_distance(float meters, float* out);
+int lp_render_clamp_max_objects(int count, int* out);
+int lp_render_clamp_lod_factor(float factor, float* out);
+
+/*
+ * lp_render_preset_by_level — the GraphicsPreset table (level 0..6).
+ * byLevel clamps out-of-range levels into 0..6, exactly as the trunk
+ * does. Returns 0; 1 when out is NULL. Pure: the stub computes it
+ * for real from the pinned table.
+ */
+int lp_render_preset_by_level(int level, LpGraphicsQualitySnapshot* out);
+
+/*
+ * lp_render_preset_key / _label — key ("low".."ultra") and label
+ * ("Low".."High+") for a level (level clamped 0..6). Pure.
+ */
+int lp_render_preset_key(int level, char* out, size_t out_len);
+int lp_render_preset_label(int level, char* out, size_t out_len);
+
+/*
+ * lp_render_preset_by_key — GraphicsPreset.byKey. Case-insensitive
+ * key match; "balanced" -> MID; anything unknown (including NULL)
+ * -> MID (RECOMMENDED). Never fails: the fallback IS the contract.
+ * Returns 0; 1 only when level_out is NULL. Pure.
+ */
+int lp_render_preset_by_key(const char* key, int* level_out);
+
+/*
+ * lp_render_snapshot_clamped — GraphicsQualitySnapshot.clamped():
+ * draw 32..512, objects 300..2500, LOD 0.5..4.0, shadowDetail 0..2,
+ * shadowScale 0.5..1.5, VRAM 64..1024, ARC 20000..350000. Pure.
+ */
+int lp_render_snapshot_clamped(const LpGraphicsQualitySnapshot* in,
+                               LpGraphicsQualitySnapshot* out);
+
+/*
+ * lp_render_snapshot_approx_equals — approxEquals: draw within <1 m,
+ * LOD within <0.05, shadowScale within <0.05, everything else exact.
+ * Pure.
+ */
+int lp_render_snapshot_approx_equals(const LpGraphicsQualitySnapshot* a,
+                                     const LpGraphicsQualitySnapshot* b,
+                                     int* out);
+
+/*
+ * lp_render_matching_preset — WorldRenderOptimization.matchingPreset:
+ * exact match with tolerances (draw <1 m, objects exact, LOD <0.05,
+ * dynRes/shadowDetail/glow/skyIbl/gpuSkinning exact). Sets *level_out
+ * to the level, or -1 when the snapshot is custom (no preset
+ * matches). NOTE: shadowScale, VRAM and ARC are NOT compared — a
+ * snapshot differing only in those still matches. Pure.
+ */
+int lp_render_matching_preset(const LpGraphicsQualitySnapshot* snapshot,
+                              int* level_out);
+
+/*
+ * lp_render_nearest_preset_level — nearestPresetLevel: weighted
+ * distance (draw/64 + objects/400 + LOD*1.2 + shadowDetail*1.6 +
+ * skyIbl mismatch 1.2 + glow 0.8 + dynRes 0.6); returns the exact
+ * level when the snapshot matches a preset. Pure.
+ */
+int lp_render_nearest_preset_level(const LpGraphicsQualitySnapshot* snapshot,
+                                   int* level_out);
+
+/*
+ * lp_render_dynamic_resolution_min_scale — budget tiers: draw <=104
+ * m OR objects <=750 -> 0.60; draw >=220 m AND objects >=1600 ->
+ * 0.80; else 0.70. Pure.
+ */
+int lp_render_dynamic_resolution_min_scale(float draw_distance_meters,
+                                           int max_drawn_objects,
+                                           float* out);
+
+/*
+ * lp_render_resolve_resolution_profile —
+ * resolveRenderResolutionProfile. Battery saver ON forces enabled,
+ * min 0.50, max 0.72, low-quality upscaling — regardless of the
+ * dynRes toggle and regardless of draw/objects. OFF: enabled =
+ * dynRes, min = dynamicResolutionMinScale, max 1.0, high-quality
+ * upscaling. Pure.
+ */
+int lp_render_resolve_resolution_profile(int dynamic_resolution_enabled,
+                                         float draw_distance_meters,
+                                         int max_drawn_objects,
+                                         int battery_saver_enabled,
+                                         LpRenderResolutionProfile* out);
+
+/*
+ * lp_render_should_cast_shadows — WorldRenderOptimization
+ * .shouldCastShadows. has_opaque_face is the CALLER-evaluated
+ * texture rule (default face alpha >= 0.35, or any explicit face
+ * >= 0.35): the base owns the texture lookup, the shell owns the
+ * decision. Rules: HUD -> false; avatar -> distance <= 96 m only;
+ * otherwise max shadow distance = min(draw * 0.65, 96); tiny props
+ * (radius < 0.28 m) beyond 28 m -> false; no opaque face -> false.
+ * Pure.
+ */
+int lp_render_should_cast_shadows(int hud, int is_avatar,
+                                  float distance_meters,
+                                  float bounding_radius_meters,
+                                  float draw_distance_meters,
+                                  int has_opaque_face, int* out);
+
+/*
+ * lp_render_avatar_streaming_priority_tier — 0 self avatar /
+ * self attachment; 1 other avatar or body attachment within 32 m
+ * (distSq <= 1024); else 2. Pure.
+ */
+int lp_render_avatar_streaming_priority_tier(int is_avatar,
+                                             int is_self_avatar,
+                                             int is_body_attachment,
+                                             int is_self_attachment,
+                                             float dist_sq, int* out);
+
+/*
+ * lp_render_sync_interval_ns — 120 ms while streaming, 500 ms idle.
+ * Pure.
+ */
+int lp_render_sync_interval_ns(int has_pending_streams, int64_t* out);
+
+/*
+ * lp_render_face_requires_cpu_skinning / _can_use_opaque_gpu_skinning
+ * — the prim_lit_skinned gate. Face needs CPU skinning when
+ * fullbright OR alpha < 0.99 OR invisible OR (texture has alpha AND
+ * (not BoM OR not fully transparent)). Whole-mesh gate: GPU skinning
+ * on, material ready, no CPU skin required, boneCount 1..255, all
+ * faces rigged, no face requiring CPU. Pure.
+ */
+int lp_render_face_requires_cpu_skinning(int fullbright, float alpha,
+                                         int is_invisible, int is_bom,
+                                         int texture_has_alpha,
+                                         int texture_fully_transparent,
+                                         int* out);
+int lp_render_can_use_opaque_gpu_skinning(int gpu_skinning_enabled,
+                                          int material_ready,
+                                          int cpu_skin_required,
+                                          int bone_count,
+                                          int all_faces_rigged,
+                                          int any_face_requires_cpu,
+                                          int* out);
+
+/*
+ * lp_vsync_mode_by_key — VSyncMode.byKey: case-insensitive match;
+ * unknown or NULL -> ADAPTIVE. Never fails: the fallback IS the
+ * contract. Returns 0; 1 only when mode_out is NULL. Pure.
+ */
+int lp_vsync_mode_by_key(const char* key, LpVSyncMode* mode_out);
+
+/*
+ * lp_vsync_mode_key — the key string ("adaptive"/"strict"/
+ * "low_latency") for a mode. Pure.
+ */
+int lp_vsync_mode_key(LpVSyncMode mode, char* out, size_t out_len);
+
+/*
+ * lp_vsync_sanitize_refresh_hz — NaN/inf/<=0 -> 60 Hz; clamp 24..240.
+ * Pure.
+ */
+int lp_vsync_sanitize_refresh_hz(float raw_hz, float* out);
+
+/*
+ * lp_vsync_divisor_for_target — round(refresh/target), clamped 1..8;
+ * target <= 0 -> 1. Pure.
+ */
+int lp_vsync_divisor_for_target(float refresh_hz, float target_fps,
+                                int* out);
+
+/*
+ * lp_device_power_is_constrained / _is_unplugged_normal —
+ * DevicePowerState derivations. Constrained = appBatterySaver OR
+ * osPowerSaveMode OR thermalThrottling OR (unplugged AND battery in
+ * 1..20). UnpluggedNormal = unplugged AND NOT constrained. Pure.
+ */
+int lp_device_power_is_constrained(const LpDevicePowerState* power,
+                                   int* out);
+int lp_device_power_is_unplugged_normal(const LpDevicePowerState* power,
+                                        int* out);
+
+/*
+ * lp_vsync_resolve — AdaptiveVSyncController.resolve: the full
+ * decision tree (see docs/RENDER-SETTINGS-PARAMETERS.md §5). App
+ * Battery Saver caps every mode cleanly to 30 FPS. STRICT: interval
+ * 1, hint = refresh, headRoom 0.15, history 15, fixed source.
+ * LOW_LATENCY: interval 1, hint 0.0 (display unchanged), headRoom
+ * 0.0, history 5, no fixed source. ADAPTIVE: constrained -> 30 FPS
+ * divisor (reason thermal > saver > low-bat); unplugged normal ->
+ * 120/144 Hz halves to 60/72 FPS (divisor >= 3 when stepped down),
+ * 90 Hz halves to 45 FPS when stepped down or battery <= 40% else
+ * divisor 1 with a 60 Hz VRR surface hint (rendered rate stays 90
+ * FPS — the hint is NOT a cap), 60 Hz divisor 1 or 2 when stepped
+ * down; plugged-in & cool -> divisor 1 or 2 when stepped down.
+ * stepped_down_for_load is the caller's hysteresis state (see
+ * lp_vsync_load_record). Pure: the stub computes it for real.
+ */
+int lp_vsync_resolve(LpVSyncMode mode, float display_refresh_hz,
+                     const LpDevicePowerState* power,
+                     int stepped_down_for_load,
+                     LpVSyncDecision* out);
+
+/*
+ * lp_vsync_load_init / _record / _reset — the GPU-backpressure
+ * hysteresis. init fills the trunk defaults (step down after 6
+ * behind frames, step up after 90 healthy) and clears counters.
+ * record returns 1 in *transitioned_out only when the stepped-down
+ * state flips (a single glitch never flips it); healthy frames only
+ * count toward recovery while stepped down. Pure (caller-owned
+ * state, no session).
+ */
+int lp_vsync_load_init(LpVSyncLoadState* state);
+int lp_vsync_load_record(LpVSyncLoadState* state, int gpu_fallen_behind,
+                         int* transitioned_out);
+int lp_vsync_load_reset(LpVSyncLoadState* state);
+
+/*
+ * lp_vsync_should_render_frame — AdaptiveVSyncController
+ * .shouldRenderFrame: THE LIVE 30 FPS gate (called in
+ * WorldRenderer.doFrame). True when cubemap capture, first frame,
+ * vsyncInterval <= 1, or elapsed < 0; else elapsed >=
+ * (1e9/targetFps - 2 ms). TRAP: WorldRenderOptimization
+ * .shouldRenderFrame (the Choreographer gate) is TEST-ONLY DEAD
+ * CODE — called nowhere in production — and is deliberately NOT
+ * declared here. Do not port both gates as if both run. Pure.
+ */
+int lp_vsync_should_render_frame(int64_t frame_time_nanos,
+                                 int64_t last_rendered_frame_nanos,
+                                 const LpVSyncDecision* decision,
+                                 int capturing_cubemap, int* out);
+
+/*
+ * lp_predictive_max_requests_per_pass / _near_halo_radius /
+ * _effective_interval_ms / _outer_range / _select_target_mip_dim —
+ * PredictiveTexturePreloader tuning. Max 12 requests/pass, 5 in
+ * battery saver; near halo 18 m, 10 m in battery saver; tick
+ * interval 240 ms, 120 ms on significant move (speed >= 1.5 m/s or
+ * turn dot < 0.992); outer range = draw * 1.18 + 36 m. Mip
+ * dimension: avatar <= 28 m -> 128, else 64; non-avatar <= 24 m or
+ * radius/distance >= 0.14 -> 64, else 32; battery saver caps at
+ * (avatar ? 64 : 32). The planner itself (tick/planPreloads) needs
+ * the SceneStore and stays base-side — the shell's observable end
+ * is the enable flag + telemetry, not a tick symbol. Pure.
+ */
+int lp_predictive_max_requests_per_pass(int battery_saver_enabled,
+                                        int* out);
+int lp_predictive_near_halo_radius_meters(int battery_saver_enabled,
+                                          float* out);
+int lp_predictive_effective_interval_ms(int significant_move,
+                                        int64_t* out);
+int lp_predictive_outer_range_meters(float draw_distance_meters,
+                                     float* out);
+int lp_predictive_select_target_mip_dimension(float distance_meters,
+                                              float radius_meters,
+                                              int is_avatar,
+                                              int battery_saver_enabled,
+                                              int* out);
+
+/*
+ * lp_render_preset_name_sanitize — SavedGraphicsPresetCodec
+ * .sanitizeName: trim, collapse whitespace runs to single spaces,
+ * truncate to 32 chars. Pure.
+ */
+int lp_render_preset_name_sanitize(const char* raw, char* out,
+                                   size_t out_len);
+
+/*
+ * lp_render_preset_codec_encode / _decode — the saved-presets JSON
+ * codec (key "saved_graphics_presets_v1"). Encode clamps each
+ * snapshot first and keeps the FIRST 12; decode is FAIL-OPEN
+ * (NULL/blank/invalid JSON -> 0 presets, return 0), skips
+ * non-object entries and empty names, applies the trunk's
+ * per-field defaults (draw 128, objs 1000, lod 1.25, dynRes true,
+ * shadows 1 — NOT the Prefs default 2 — shadowScale 1.0, glow
+ * true, skyIbl true, gpuSkin true, vram 256, arc 120000), clamps
+ * every decoded snapshot, keeps at most 12. No name dedupe on
+ * decode. TRAP: saveGraphicsPreset keeps the LAST 12 (takeLast)
+ * while encode keeps the FIRST 12 — they agree only because the
+ * host truncates first. Pure: the stub computes them for real on
+ * this fixed schema.
+ */
+int lp_render_preset_codec_encode(const LpSavedGraphicsPreset* presets,
+                                  int count, char* out, size_t out_len);
+int lp_render_preset_codec_decode(const char* json,
+                                  LpSavedGraphicsPreset* out,
+                                  int capacity, int* count_out);
+
+/*
+ * lp_render_get_prefs / _set_prefs — the live Prefs render
+ * set. The stub echoes the trunk defaults (MID snapshot, adaptive
+ * vsync, predictive on, battery saver off, haptics on) and returns
+ * LP_NOT_LINKED; set returns LP_NOT_LINKED without persisting.
+ * The real .so reads/writes the shell's settings store.
+ */
+LpStatus lp_render_get_prefs(LpRenderPrefs* out);
+LpStatus lp_render_set_prefs(const LpRenderPrefs* in);
+
+/*
+ * lp_render_get_saved_presets / _set_saved_presets — the JSON string
+ * under "saved_graphics_presets_v1". The stub echoes "[]" and
+ * returns LP_NOT_LINKED; set returns LP_NOT_LINKED. The shell
+ * persists the string itself (QSettings on Linux); the base never
+ * owns the store.
+ */
+LpStatus lp_render_get_saved_presets(char* out, size_t out_len);
+LpStatus lp_render_set_saved_presets(const char* json);
+
+/*
+ * lp_render_get_vsync_decision / _get_display_power_telemetry —
+ * live power telemetry + the decision built on it. The stub has no
+ * live display/power source and returns LP_NOT_LINKED leaving *out
+ * untouched — it never fabricates a decision. On Linux the shell
+ * reads QScreen refresh + UPower/sysfs power state (see the
+ * parameters doc) and calls lp_vsync_resolve itself.
+ */
+LpStatus lp_render_get_vsync_decision(LpVSyncMode mode,
+                                      LpVSyncDecision* out);
+LpStatus lp_render_get_display_power_telemetry(
+    LpDisplayPowerTelemetry* out);
+
+/* Deliberately NOT declared here (do not add without a trunk-or-base
+ * source): no WorldRenderOptimization.shouldRenderFrame symbol (the
+ * Choreographer 30 FPS gate is TEST-ONLY DEAD CODE — the live gate
+ * is lp_vsync_should_render_frame); no haptics symbol (pref key
+ * only — LinkpointHaptics.kt is the other half's file); no
+ * D-Bus/UPower/sysfs symbol (Linux reads power state itself and
+ * calls lp_vsync_resolve); no Android DisplayManager/BatteryManager
+ * /PowerManager symbol; no Filament DynamicResolutionOptions /
+ * Renderer.FrameRateOptions / Surface.setFrameRate symbol (the
+ * renderer applies the resolved profile, the ABI carries the
+ * numbers); no Choreographer symbol; no TextureFetcher/requestMip
+ * symbol (base-internal — the shell's observable end is the enable
+ * flag + telemetry); no preloader tick/planner symbol (needs the
+ * SceneStore); no camera-pose symbol; no XR stereo-preview symbol
+ * (the Graphics panel's XR section is out of scope); no cache
+ * auto-purge prefs (cache_auto_purge_enabled /
+ * cache_min_free_disk_mb are the asset/cache half, queued); no Qt
+ * symbol (Qt 6 owns only the surrounding UI). */
+
 #ifdef __cplusplus
 }
 #endif

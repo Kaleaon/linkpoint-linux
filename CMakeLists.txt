@@ -1758,3 +1758,21 @@ add_executable(preset_groups_harness
     tools/preset_groups_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(preset_groups_harness PRIVATE include)
+
+# render_settings_harness — mirror cycle 116 (Dec 3, 2026):
+# Render settings from Android remote main 6bb511b5 (render-settings
+# half ONLY — draw distance / max objects / LOD factor prefs, the
+# 7-step SL Quality & Speed presets, saved-preset JSON codec,
+# dynamic resolution + battery saver, adaptive V-Sync + power state,
+# predictive texture preloading tuning). The pure helpers are
+# computed for real by the stub against the trunk rules; the session
+# verbs (live settings, saved presets, live VSync decision, live
+# power telemetry) fail honestly. Same standing as the other
+# harnesses: a LINK CHECK ONLY. No Qt 6 build; the WRO
+# Choreographer 30 FPS gate is test-only dead code on the trunk and
+# is deliberately NOT declared — the live gate is
+# lp_vsync_should_render_frame.
+add_executable(render_settings_harness
+    tools/render_settings_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(render_settings_harness PRIVATE include)

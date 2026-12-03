@@ -12113,3 +12113,115 @@ truth for this surface.
 - Catch-up for next cycle: base C ABI export landing → link
   real .so → all 86 harnesses live vs local OpenSim → Qt 6
   build proof on a machine with Qt.
+
+## Cycle 116 — RENDER SETTINGS (Dec 3, 2026, ~17:2x–18:0x CST)
+
+Target: Android remote main 6bb511b5 ("feat: add asset upload workflow
+and render settings", parent d7fb4747, tree c10fd43f) — RENDER-SETTINGS
+HALF ONLY. Asset-upload half, haptics infra, world chat bar and misc
+UI touches NOT mirrored (queued for later cycles). Trunk blobs
+SHA-1-verified via the GitHub API PAT route (git blob frame, all
+MATCH; saved in goal hidden_files/scratch-c116-linux/ with
+commit.json): Prefs.kt 0f5942f8, GraphicsSettingsSection.kt 6c2c1acc,
+WorldRenderOptimization.kt 6806e6f1, AdaptiveVSyncController.kt
+54076733, DevicePowerDisplayMonitor.kt dcf4f7cd, WorldRenderer.kt
+390573c0, WorldRenderOptimizationTest.kt 9b489e0e,
+AdaptiveVSyncControllerTest.kt 4265ef6a,
+PredictiveTexturePreloader.kt a75463f1,
+PredictiveTexturePreloaderTest.kt bd1b119a, TextureData.kt d0a83fcd,
+GpuTextures.kt e4f027af. SettingsThemeStyle.kt (+354) NOT re-mirrored
+— covered by cycle-115 equivalents. Parent Prefs.kt at d7fb4747
+fetched the same way (54eef622, MATCH) and diffed locally. The
+Android leg's corrected spec (c116-android/
+C116-ANDROID-RENDER-SETTINGS-SPEC.md) was read and its corrected
+values mirrored, not the brief's numbers.
+
+CORRECTION (brief numbers were wrong, confirmed twice — by the blobs
+and by the Android leg): draw 32–512 m default 128 (not 64–256/160);
+objects 300–2500 default 1000 (not 300–2000/1200); LOD 0.5–4.0x
+default 1.25 (not 0.5–2.0/1.0). Defaults equal the MID preset.
+
+Landed (local commit, to be pushed): render-settings C ABI contract
+in include/linkpoint_base.h (LpRenderPrefs + LpGraphicsQualitySnapshot
++ LpSavedGraphicsPreset + LpRenderResolutionProfile +
+LpDevicePowerState + LpVSyncDecision + LpVSyncLoadState +
+LpPredictivePreloadTelemetry + LpDisplayPowerTelemetry; clamps, the
+7-preset table, snapshot clamp/match/nearest, saved-preset JSON codec,
+shadow-caster filter, dyn-res profile, streaming tiers, GPU skinning
+gates, VSync resolve + hysteresis + live frame gate, predictive
+tuning); docs/RENDER-SETTINGS-PARAMETERS.md (model, trunk vectors,
+Qt 6 consumption, Linux power-state mapping, traps, live legs
+L-RS-1–L-RS-7, base follow-ups BF-RS-1–BF-RS-3); tools/
+render_settings_harness.cpp + stub extension + CMake target; this
+record.
+
+Deliberately NOT declared: no WorldRenderOptimization.shouldRenderFrame
+symbol (the Choreographer 30 FPS gate is TEST-ONLY DEAD CODE — the
+live gate is lp_vsync_should_render_frame); no haptics symbol (pref
+key only); no D-Bus/UPower/sysfs symbol (shell reads power state
+itself); no Android DisplayManager/BatteryManager/PowerManager symbol;
+no Filament DynamicResolutionOptions / Renderer.FrameRateOptions /
+Surface.setFrameRate symbol; no Choreographer symbol; no
+TextureFetcher/requestMip symbol; no preloader tick/planner symbol;
+no camera-pose symbol; no XR stereo-preview symbol; no cache
+auto-purge prefs (asset/cache half, queued); no Qt symbol. Traps
+pinned: brief numbers wrong; Ultra at clamp maxima; Prefs LOD default
+1.25 vs resolver 1.0 (cycle 13) vs official 0.5 (U-57) — three distinct
+defaults; matchingPreset ignores shadowScale/VRAM/ARC; battery saver
+forces 50–72% + 30 FPS in EVERY mode; battery 0% is NOT low battery
+(1–20%); 90 Hz hint 60 Hz is a VRR hint, not a 60 FPS cap; 120/144 Hz
+unplugged halves by design; shadow detail 1 is a trunk no-op; codec
+fail-open/lossy (decode shadows default 1, not Prefs 2; save keeps
+LAST 12, encode FIRST 12); lp_render_get/set_settings already exist
+(U-57) so this cycle's verbs are lp_render_get/set_prefs
+(LpRenderPrefs). Two collisions hit and fixed during the build:
+LP_RENDER_LOD_FACTOR_DEFAULT (U-57, 0.5f) renamed mine to
+LP_RENDER_PREFS_LOD_FACTOR_DEFAULT; LpRenderSettings renamed to
+LpRenderPrefs. One harness-expectation fix owned here: the unplugged
+60 Hz stepped-down badge is "Adapt 30Hz" (the "(load)" suffix exists
+only on the plugged-in branch) — the trunk test asserts no badge
+there; the stub was right, the harness was wrong.
+
+Base-seed untouched (U-67 in flight there; Session 2 flag blocks
+base-seed ops). NO WORK-QUEUE claim — no shared-core work this cycle.
+Login screen + start-location control + animesh + E-1 + U-59 + E-3 +
+voice-gate + U-60 + eviction + camera + camera-floater + light-fade +
+LOD-policy + LOD-UI + retry-teleport + teleport-overlay + U-62 +
+E-3-remainder + U-64 + U-67 + U-68 + U-69 + U-74 + U-79 + E-4 + E-5 +
+E-7 + spot-projector + spot-shadows + material + HUD + diagnostics +
+i18n + language-section + layout-theme + scope + script-dialogs +
+streaming + filament + AO + photo-studio + omnifilter + U-51 + U-52 +
+U-54 + U-55 + U-56 + U-57 + amblit + amblit wiring + ObjectMedia +
+media-playback + voice-signaling + U-32 + PR #7 + PR #5 + PR #15 +
+PR #20 + water-prims + water-draw + water-wall + displacer + PR #12 +
+env-map + underwater + cubemap-source + S/W/O + uWaveDir + T turbulence
++ analytic fallback + mesh/sculpt supply + Y dynamic waves +
+C caustics + TPV + V volumetric + R/D/P + preset-groups contracts
+untouched; all 86 prior harnesses re-run, counts identical to the
+cycle-115 baseline, zero compile warnings.
+
+Verified: render_settings harness compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) + runs, all 167 stub checks pass (R1
+clamps 12, R2 presets 13, R3 snapshot 6, R4 match/nearest 5, R5 codec
+11, R6 shadows 10, R7 dyn-res scale 6, R8 profile 4, R9 tiers/intervals
+9, R10 skinning 12, V1 keys 7, V2 refresh/divisor 10, V3 power 10, V4
+adaptive 8, V5 saver 2, V6 strict/low-lat 2, V7 hysteresis 9, V8 live
+pacing 6, P1 predictive 11, S1 session verbs 6, E1 NULL errors 10);
+full suite TOTAL 7621 [ok] across 87 harnesses (7454 cycle-115
+baseline + 167 new), all exits 0, zero compile warnings, 0
+"[FAIL]" lines (the log's naive "FAIL" count is 1 — the harness's
+own "0 check(s) FAILED" pass summary); run log at goal
+hidden_files/scratch-c116-linux/run_all.log. Local OpenSim answers
+on 127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP at cycle
+start and close, no restore needed); nothing downloaded, /tmp
+harness binaries removed.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so
+link (no C ABI export yet); live render-settings legs L-RS-1–L-RS-7
+wait on the .so + Qt 6 + the Filament 3D view + a live session; the
+Graphics panel UI is specified in the parameters doc, not built
+(Qt sources untouched — they cannot be compile-verified on this VM).
+
+Catch-up for next cycle: base C ABI export landing → link real .so →
+all 87 harnesses live vs local OpenSim → Qt 6 build proof on a
+machine with Qt.
