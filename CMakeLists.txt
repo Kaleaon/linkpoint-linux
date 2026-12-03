@@ -1512,3 +1512,24 @@ add_executable(water_underwater_harness
     tools/water_underwater_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(water_underwater_harness PRIVATE include)
+
+# cubemap_source_harness — mirror cycle 93 (Dec 3, 2026):
+# reflections cubemap source, the live texture feed for the
+# cycle-91 bind seam (Android remote main 84017d51; the pure
+# :core DynamicCubemap generator + the ReflectionsManager
+# lifecycle, consumed through WorldRenderer.syncEnvironment).
+# The ten pure helpers are computed for real by the stub,
+# transcribed from DynamicCubemap.kt at 84017d51 (face mapping,
+# R11F_G11F_B10F packing, mip-chain box average, size
+# accounting — the DynamicCubemapTest vectors that do not need
+# the sky function); the seven session verbs + the region-water
+# bind fail honestly as LP_NOT_LINKED until the base exports
+# the ABI. Same standing as the other harnesses: a LINK CHECK
+# ONLY. The Filament consumption (one cubemap Texture + Skybox,
+# per-face upload, retired-texture deferral) and the live legs
+# L-WPD-21–L-WPD-25 are specified in
+# docs/REFLECTIONS-CUBEMAP-SOURCE-PARAMETERS.md, not probed here.
+add_executable(cubemap_source_harness
+    tools/cubemap_source_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(cubemap_source_harness PRIVATE include)

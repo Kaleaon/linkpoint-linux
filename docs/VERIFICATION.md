@@ -10751,19 +10751,122 @@ truth for this surface.
   grid was UP at cycle start and close, no restore needed);
   nothing downloaded, /tmp harness binaries removed.
 
-### Still pending after cycle 92 (honest, not faked)
+# Verification record — mirror cycle 93, reflections cubemap source (Dec 3, 2026)
+
+- Landed: reflections-cubemap-source C ABI contract in
+  include/linkpoint_base.h (the new cycle-93 section —
+  LP_REFLECTIONS_CUBEMAP_FACE_COUNT 6 + face indices,
+  LP_REFLECTIONS_CUBEMAP_BASE_SIZE 64,
+  LP_REFLECTIONS_CUBEMAP_LEVELS 7,
+  LP_REFLECTIONS_CUBEMAP_TOTAL_BYTES 131064; ten pure
+  helpers lp_cubemap_levels_for / _level_size / _face_bytes /
+  _total_bytes / _face_offset / _face_direction /
+  _pack_channel / _pack_pixel / _unpack_pixel / _box_average
+  [stub computes for real]; seven session verbs
+  lp_env_reflections_texture / _installed / _rebuilds /
+  _destroy_retired / _uninstall / _destroy +
+  lp_region_water_bind_environment_map [LP_NOT_LINKED];
+  the syncEnvironment call-site contract, both branches,
+  feeding lp_water_prim_bind_environment_map from cycle 91;
+  lp_env_reflections_update is NOT re-declared — it stands
+  in the amblit section); tools/cubemap_source_harness.cpp
+  + stub extension + CMake target;
+  docs/REFLECTIONS-CUBEMAP-SOURCE-PARAMETERS.md (model,
+  DynamicCubemapTest + WaterReflectionEnvTest vectors, Qt 6
+  consumption, traps, live legs L-WPD-21–L-WPD-25, base
+  follow-ups BF-WPD-6 extended + BF-91-1 / BF-91-2).
+  Also corrected in place: the amblit section's "no
+  cubemap/skybox builder" bullet and the cycle-91 "no
+  separate region-water bind verb" bullet — each now carries
+  an UPDATE cycle 93 strike note pointing at the new
+  section.
+- Pinned from the trunk at 84017d51 (all blobs SHA-verified
+  via the GitHub API this cycle — git blob SHA-1 recomputed
+  from the decoded content — saved in
+  hidden_files/scratch-c93/): DynamicCubemap.kt 8cf2fe1c
+  (12,818 B), ReflectionsManager.kt d0709bbf (9,275 B),
+  EnvironmentMapBind.kt 37b1c087 (2,695 B, already mirrored
+  cycle 91), DynamicCubemapTest.kt 5e242663 (13,450 B),
+  WaterReflectionEnvTest.kt bf6f23d7 (6,949 B),
+  EnvironmentRenderer.kt c58130bc (45,209 B); extra reads
+  WorldRenderer.kt 8691321d (117,299 B, syncEnvironment
+  :1856–1940), WaterPrimRenderer.kt 1b8a4ec1 (25,562 B, bind
+  :154–167, create-after-bind :325–329, destroy :485–488),
+  DynamicSH.kt 43ecb252 (15,205 B, fingerprint :286,
+  iblIntensity :268). Brief-path correction:
+  DynamicCubemapTest.kt lives at
+  core/src/test/kotlin/app/linkpoint/core/, not core/env/.
+- Traps pinned: T91-2 (fresh Texture object per rebuild —
+  re-upload in place silently never rebinds); retired
+  texture dies only AFTER both binds + the IndirectLight
+  switch; skybox installed before the old skybox is
+  destroyed, and a Skybox does not own its texture;
+  uninstall RESETS the fingerprint; one-sync lag by design;
+  destroy() clears prims but does NOT reset the prim
+  renderer's applied state — only a null bind does (the iOS
+  cycle-91 "destroy resets the applied bind" is that
+  shell's own choice, not the trunk's); the mip chain is a
+  box-filtered approximation, NOT a GGX prefilter; V-flip
+  device-pending; the cubemap is LINEAR (no sRGB decode).
+- Deliberately NOT declared: no DynamicCubemap.generate
+  symbol (sky function base-internal, no Sky/SkyState
+  structs on the C ABI); no Filament Engine/Scene/Texture/
+  Skybox symbol; no format-support getter (trunk-private);
+  no lp_sync_environment symbol (call site is a shell
+  render-loop contract, amblit-section precedent); no
+  water.mat GLSL symbol; no env_mat uniform; no
+  skybox-intensity symbol; no per-frame tick beyond the
+  sync. COUNTED NAMES: +7 session verbs, PROPOSED-ONLY
+  (freeze moves by +7); the ten pure helpers are NOT counted
+  (cycle-57 precedent).
+- Base-seed untouched. Login screen + start-location
+  control + animesh + E-1 + U-59 + E-3 + voice-gate +
+  U-60 + eviction + camera + camera-floater + light-fade
+  + LOD-policy + LOD-UI + retry-teleport +
+  teleport-overlay + U-62 + E-3-remainder + U-64 + U-67
+  + U-68 + U-69 + U-74 + U-79 + E-4 + E-5 + E-7 +
+  spot-projector + spot-shadows + material + HUD +
+  diagnostics + i18n + language-section + layout-theme +
+  scope + script-dialogs + streaming + filament + AO +
+  photo-studio + omnifilter + U-51 + U-52 + U-54 + U-55
+  + U-56 + U-57 + amblit + amblit wiring + ObjectMedia +
+  media-playback + voice-signaling + U-32 + PR #7 + PR #5
+  + PR #15 + PR #20 + water-prims + water-draw +
+  water-wall + displacer + PR #12 + env-map + underwater
+  contracts untouched (except the two cycle-93 strike
+  notes above); all 74 prior harnesses re-run, counts
+  identical to the cycle-92 baseline (diff of the run logs
+  shows ONLY the new harness line), zero compile warnings.
+- Verified: cubemap_source_harness compiles clean (g++
+  -std=c++17 -Wall -Wextra, zero warnings) + runs, all 79
+  stub checks pass (constants 5, levels/size accounting
+  25, face directions 9, packing round-trip 18 + unpack
+  2, mip box-average 2, session verbs 12, syncEnvironment
+  call-site model 6); full suite TOTAL 6844 [ok] across
+  75 harnesses (6765 cycle-92 baseline + 79 new), 0 [FAIL]
+  markers, all exits 0; run log at goal
+  hidden_files/scratch-c93/run_all.log (method note: stub
+  compiled once to /tmp/c93run/stub.o, each harness linked
+  against it; the "FAIL" substrings in prior logs are
+  expected enum words on [ok] lines — macro/teleport/
+  media-playback FAILED — not failed checks). Local OpenSim
+  answers on 127.0.0.1:9000 (HTTP 404 = grid listening;
+  grid was UP at cycle start and close, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+
+### Still pending after cycle 93 (honest, not faked)
 
 - Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export
-  yet); live water-prims legs L-WPD-1–L-WPD-20 wait on the
+  yet); live water-prims legs L-WPD-1–L-WPD-25 wait on the
   .so (+ Qt 6 + the Filament 3D view + a live session with
-  scripted water/displacer prims). L-WPD-16–L-WPD-20
-  (underwater variant) are now unblocked on the trunk side —
-  their base-export half (lp_water_prim_eye_inside_mesh +
-  lp_water_prim_swap_underwater + the draw sync carrying the
-  plan-time flag) is still owed by the base sessions.
-- Base follow-ups BF-WPD-1..BF-WPD-6 / BF-87-1 are the base
-  sessions' work. The header stays a documented target
-  contract until the export lands.
+  scripted water/displacer prims). L-WPD-21–L-WPD-25
+  (cubemap source) are now unblocked on the trunk side —
+  their base-export half (the source verbs +
+  lp_region_water_bind_environment_map + the syncEnvironment
+  call site) is still owed by the base sessions.
+- Base follow-ups BF-WPD-1..BF-WPD-6 / BF-87-1 / BF-91-1 /
+  BF-91-2 are the base sessions' work. The header stays a
+  documented target contract until the export lands.
 - animesh_harness.cpp still has NO CMake target (pre-existing
   since cycle 2, not fixed here).
 - Base-seed untouched (U-67 in flight there; read-only

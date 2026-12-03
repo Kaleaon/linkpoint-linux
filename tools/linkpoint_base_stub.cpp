@@ -19376,6 +19376,197 @@ LpStatus lp_water_prim_bind_environment_map(LpTextureHandle texture) {
     return LP_NOT_LINKED; /* no session: no live prim-water instances */
 }
 
+/* ---- Reflections cubemap SOURCE (mirror cycle 93) --------------------- */
+/* The ten pure helpers are transcribed function-for-function from
+ * :core DynamicCubemap.kt at 84017d51 and computed FOR REAL — the
+ * face mapping (OpenGL cubemap convention), the R11F_G11F_B10F
+ * packing, the mip-chain box average, and the size accounting.
+ * The seven session verbs fail honestly as LP_NOT_LINKED — the
+ * base exports no C ABI yet, and the stub holds no Filament
+ * engine/scene/texture, no skybox, and no live water material
+ * instances to bind anything into. lp_env_reflections_update
+ * already stands in the amblit section above and is NOT
+ * re-implemented here.
+ * ------------------------------------------------------------------ */
+
+int lp_cubemap_levels_for(int size) {
+    if (size < 1 || (size & (size - 1)) != 0) return -1;
+    int levels = 0;
+    for (int s = size; s >= 1; s >>= 1) levels++;
+    return levels;
+}
+
+int lp_cubemap_level_size(int size, int level) {
+    const int levels = lp_cubemap_levels_for(size);
+    if (levels < 0 || level < 0 || level >= levels) return -1;
+    return size >> level;
+}
+
+int lp_cubemap_face_bytes(int size, int level) {
+    const int s = lp_cubemap_level_size(size, level);
+    if (s < 0) return -1;
+    return s * s * 4;
+}
+
+int lp_cubemap_total_bytes(int size) {
+    const int levels = lp_cubemap_levels_for(size);
+    if (levels < 0) return -1;
+    int total = 0;
+    for (int level = 0; level < levels; level++)
+        total += LP_REFLECTIONS_CUBEMAP_FACE_COUNT *
+                 lp_cubemap_face_bytes(size, level);
+    return total;
+}
+
+int lp_cubemap_face_offset(int size, int level, int face) {
+    if (face < 0 || face >= LP_REFLECTIONS_CUBEMAP_FACE_COUNT)
+        return -1;
+    const int fb = lp_cubemap_face_bytes(size, level);
+    if (fb < 0) return -1;
+    return face * fb;
+}
+
+LpStatus lp_cubemap_face_direction(int face, double u, double v,
+                                   double dir[3]) {
+    if (dir == nullptr) return LP_INVALID_ARGUMENT;
+    if (face < 0 || face >= LP_REFLECTIONS_CUBEMAP_FACE_COUNT)
+        return LP_INVALID_ARGUMENT;
+    /* sc = 2u-1, tc = 2v-1; OpenGL cubemap convention, exactly
+     * as DynamicCubemap.faceDirection writes it. */
+    const double sc = 2.0 * u - 1.0;
+    const double tc = 2.0 * v - 1.0;
+    double d[3];
+    switch (face) {
+        case LP_CUBEMAP_FACE_POS_X: d[0] = 1.0; d[1] = -tc; d[2] = -sc; break;
+        case LP_CUBEMAP_FACE_NEG_X: d[0] = -1.0; d[1] = -tc; d[2] = sc; break;
+        case LP_CUBEMAP_FACE_POS_Y: d[0] = sc; d[1] = 1.0; d[2] = tc; break;
+        case LP_CUBEMAP_FACE_NEG_Y: d[0] = sc; d[1] = -1.0; d[2] = -tc; break;
+        case LP_CUBEMAP_FACE_POS_Z: d[0] = sc; d[1] = -tc; d[2] = 1.0; break;
+        default: d[0] = -sc; d[1] = -tc; d[2] = -1.0; break; /* NEG_Z */
+    }
+    const double len = std::sqrt(d[0] * d[0] + d[1] * d[1] +
+                                 d[2] * d[2]);
+    dir[0] = d[0] / len;
+    dir[1] = d[1] / len;
+    dir[2] = d[2] / len;
+    return LP_OK;
+}
+
+namespace {
+
+/* DynamicCubemap.maxField(mantissaBits): the largest finite
+ * field — exponent 30, mantissa all 1s. */
+uint32_t cubemap_max_field(int mantissa_bits) {
+    return (static_cast<uint32_t>(30) << mantissa_bits) |
+           ((static_cast<uint32_t>(1) << mantissa_bits) - 1);
+}
+
+} /* namespace */
+
+uint32_t lp_cubemap_pack_channel(float value, int mantissa_bits) {
+    if (mantissa_bits != 5 && mantissa_bits != 6) return 0;
+    /* Zero, negative and NaN pack to zero: !(value > 0f)
+     * is true for all three, exactly like the trunk. */
+    if (!(value > 0.0f)) return 0;
+    if (std::isinf(value)) return cubemap_max_field(mantissa_bits);
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    int exp = static_cast<int>((bits >> 23) & 0xFF) - 127;
+    const uint32_t mantissa = bits & 0x7FFFFF;
+    const int shift = 23 - mantissa_bits;
+    /* Round half-up, with carry into the exponent. */
+    uint32_t m = (mantissa +
+                  (static_cast<uint32_t>(1) << (shift - 1))) >>
+                 shift;
+    if (m == (static_cast<uint32_t>(1) << mantissa_bits)) {
+        m = 0;
+        exp++;
+    }
+    const int exp_field = exp + 15;
+    if (exp_field <= 0) return 0;
+    if (exp_field >= 31) return cubemap_max_field(mantissa_bits);
+    return (static_cast<uint32_t>(exp_field) << mantissa_bits) | m;
+}
+
+uint32_t lp_cubemap_pack_pixel(float r, float g, float b) {
+    const uint32_t rf = lp_cubemap_pack_channel(r, 6);
+    const uint32_t gf = lp_cubemap_pack_channel(g, 6);
+    const uint32_t bf = lp_cubemap_pack_channel(b, 5);
+    return rf | (gf << 11) | (bf << 22);
+}
+
+void lp_cubemap_unpack_pixel(uint32_t packed, float rgb[3]) {
+    if (rgb == nullptr) return;
+    for (int c = 0; c < 3; c++) {
+        const int mantissa_bits = (c == 2) ? 5 : 6;
+        const int shift = (c == 0) ? 0 : (c == 1) ? 11 : 22;
+        const uint32_t mask =
+            (static_cast<uint32_t>(1) << (mantissa_bits + 5)) - 1;
+        /* The field is (exponent << mantissa_bits) | mantissa;
+         * exponent occupies the top 5 bits of the 11/11/10-bit
+         * channel word. */
+        const uint32_t field = (packed >> shift) & mask;
+        const uint32_t exp_field = field >> mantissa_bits;
+        if (exp_field == 0) {
+            rgb[c] = 0.0f;
+            continue;
+        }
+        const uint32_t m = field &
+            ((static_cast<uint32_t>(1) << mantissa_bits) - 1);
+        const double mantissa =
+            1.0 + static_cast<double>(m) /
+                  static_cast<double>(
+                      static_cast<uint32_t>(1) << mantissa_bits);
+        rgb[c] = static_cast<float>(
+            mantissa * std::pow(2.0, static_cast<int>(exp_field) - 15));
+    }
+}
+
+void lp_cubemap_box_average(const float a[3], const float b[3],
+                            const float c[3], const float d[3],
+                            float out[3]) {
+    if (a == nullptr || b == nullptr || c == nullptr ||
+        d == nullptr || out == nullptr)
+        return;
+    for (int i = 0; i < 3; i++)
+        out[i] = (a[i] + b[i] + c[i] + d[i]) * 0.25f;
+}
+
+LpStatus lp_env_reflections_texture(LpTextureHandle* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    (void)out;
+    return LP_NOT_LINKED; /* no session: no ReflectionsManager */
+}
+
+LpStatus lp_env_reflections_installed(int* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    (void)out;
+    return LP_NOT_LINKED; /* no session: no cubemap skybox */
+}
+
+LpStatus lp_env_reflections_rebuilds(int* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    (void)out;
+    return LP_NOT_LINKED; /* no session: no rebuild counter */
+}
+
+LpStatus lp_env_reflections_destroy_retired(void) {
+    return LP_NOT_LINKED; /* no session: no retired texture */
+}
+
+LpStatus lp_env_reflections_uninstall(void) {
+    return LP_NOT_LINKED; /* no session: no cubemap to tear down */
+}
+
+LpStatus lp_env_reflections_destroy(void) {
+    return LP_NOT_LINKED; /* no session: no manager to destroy */
+}
+
+LpStatus lp_region_water_bind_environment_map(LpTextureHandle texture) {
+    (void)texture;
+    return LP_NOT_LINKED; /* no session: no region water instance */
+}
+
 /* ---- Killer Frost water prims, UNDERWATER VARIANT (mirror cycle 92) ----
  * lp_water_prim_eye_inside_volume is transcribed
  * function-for-function from :core WaterPrimRender.
