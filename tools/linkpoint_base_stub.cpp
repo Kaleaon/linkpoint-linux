@@ -6033,6 +6033,276 @@ LpStatus lp_diagnostics_fingerprint(
     return LP_NOT_LINKED;
 }
 
+/* ---- Diagnostics — POST-CRASH GITHUB POPUP (cycle 84) ---------- */
+/* The encoding, issue-title, URL-composition, popup-decision
+ * and button-label helpers are PURE and computed for real.
+ * The tiered builder needs the stored report + the Markdown
+ * render, so only its validation is real (like the
+ * fingerprint, above); the send / dismiss / reopen / prompt /
+ * unacknowledged-id verbs are session verbs and fail honestly
+ * (LP_NOT_LINKED) with the usual echoes (empty ids / urls,
+ * truncated flag -1). */
+
+static const char* kBugSeverityLabels[6] = {
+    "Fatal Crash", "Native / ANR", "Renderer / Shader",
+    "Network / Grid", "Non-Fatal Error", "User Report",
+};
+
+/* UTF-8 code-point length at p (1–4), 1 for a bad byte. */
+static size_t utf8_step(const unsigned char* p) {
+    if ((*p & 0x80) == 0) return 1;
+    if ((*p & 0xE0) == 0xC0) return 2;
+    if ((*p & 0xF0) == 0xE0) return 3;
+    if ((*p & 0xF8) == 0xF0) return 4;
+    return 1;
+}
+
+int lp_diagnostics_github_encode_query_component(const char* raw,
+                                                 char* out,
+                                                 size_t out_len) {
+    static const char kHex[] = "0123456789ABCDEF";
+    if (raw == nullptr || out == nullptr || out_len == 0) return 1;
+    size_t need = 0;
+    for (const unsigned char* p =
+             reinterpret_cast<const unsigned char*>(raw);
+         *p != '\0'; ++p) {
+        unsigned char c = *p;
+        bool unreserved =
+            (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+            c == '.' || c == '~';
+        need += unreserved ? 1 : 3;
+    }
+    if (need + 1 > out_len) {
+        out[0] = '\0';
+        return 1;
+    }
+    size_t o = 0;
+    for (const unsigned char* p =
+             reinterpret_cast<const unsigned char*>(raw);
+         *p != '\0'; ++p) {
+        unsigned char c = *p;
+        bool unreserved =
+            (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+            c == '.' || c == '~';
+        if (unreserved) {
+            out[o++] = static_cast<char>(c);
+        } else {
+            out[o++] = '%';
+            out[o++] = kHex[(c >> 4) & 0xF];
+            out[o++] = kHex[c & 0xF];
+        }
+    }
+    out[o] = '\0';
+    return 0;
+}
+
+int lp_diagnostics_github_issue_title(
+        LpBugReportSeverity severity, const char* title,
+        const char* exception_class, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    if (severity < LP_BUG_SEVERITY_FATAL_CRASH ||
+        severity > LP_BUG_SEVERITY_USER_FEEDBACK) {
+        return 1;
+    }
+    /* Summary = title, else exception class, else "Bug report"
+     * (blank = empty or all whitespace, as the trunk's
+     * isBlank). */
+    const char* summary = title;
+    auto blank = [](const char* s) {
+        if (s == nullptr) return true;
+        for (const char* p = s; *p != '\0'; ++p) {
+            if (*p != ' ' && *p != '\t' && *p != '\n' &&
+                *p != '\r') {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (blank(summary)) summary = exception_class;
+    if (blank(summary)) summary = "Bug report";
+    std::string full = std::string("[") +
+                       kBugSeverityLabels[severity] + "] " + summary;
+    /* safeSlice to 110 chars on a UTF-8 code-point boundary
+     * (the Kotlin safeSlice cuts on a UTF-16 surrogate-pair
+     * boundary; same rule, different encoding). */
+    size_t chars = 0;
+    size_t cut = 0;
+    const unsigned char* bytes =
+        reinterpret_cast<const unsigned char*>(full.c_str());
+    while (bytes[cut] != '\0' &&
+           chars < LP_DIAGNOSTICS_GITHUB_ISSUE_TITLE_MAX) {
+        size_t step = utf8_step(bytes + cut);
+        cut += step;
+        ++chars;
+    }
+    if (cut + 1 > out_len) {
+        out[0] = '\0';
+        return 1;
+    }
+    std::memcpy(out, full.c_str(), cut);
+    out[cut] = '\0';
+    return 0;
+}
+
+int lp_diagnostics_github_compose_issue_url(const char* title,
+                                            const char* body,
+                                            char* out,
+                                            size_t out_len) {
+    if (title == nullptr || body == nullptr || out == nullptr ||
+        out_len == 0) {
+        return 1;
+    }
+    std::string base =
+        std::string(LP_DIAGNOSTICS_GITHUB_ISSUES_NEW_URL) +
+        "?title=";
+    std::string enc_title;
+    enc_title.resize(std::strlen(title) * 3 + 1);
+    if (lp_diagnostics_github_encode_query_component(
+            title, enc_title.data(), enc_title.size()) != 0) {
+        return 1;
+    }
+    enc_title.resize(std::strlen(enc_title.c_str()));
+    std::string enc_body;
+    enc_body.resize(std::strlen(body) * 3 + 1);
+    if (lp_diagnostics_github_encode_query_component(
+            body, enc_body.data(), enc_body.size()) != 0) {
+        return 1;
+    }
+    enc_body.resize(std::strlen(enc_body.c_str()));
+    std::string url = base + enc_title + "&body=" + enc_body;
+    if (url.size() + 1 > out_len) {
+        out[0] = '\0';
+        return 1;
+    }
+    std::memcpy(out, url.c_str(), url.size() + 1);
+    return 0;
+}
+
+int lp_diagnostics_should_show_post_crash_popup(
+        int has_pending_crash, LpBugReportSeverity severity,
+        int reviewed, LpBugReportStatus status,
+        int is_login_working, int is_overlay_open) {
+    /* LoginCrashPromptLogic.shouldShowPostCrashPopup, verbatim:
+     * no crash -> no; login working or overlay open -> no;
+     * severity must be FATAL_CRASH or NATIVE_OR_ANR; reviewed
+     * -> no; DISMISSED or SENT -> no. */
+    if (!has_pending_crash) return 0;
+    if (is_login_working || is_overlay_open) return 0;
+    if (severity != LP_BUG_SEVERITY_FATAL_CRASH &&
+        severity != LP_BUG_SEVERITY_NATIVE_OR_ANR) {
+        return 0;
+    }
+    if (reviewed) return 0;
+    if (status == LP_BUG_STATUS_DISMISSED ||
+        status == LP_BUG_STATUS_SENT) {
+        return 0;
+    }
+    return 1;
+}
+
+int lp_diagnostics_login_send_button_label(int saved_crash_count,
+                                           char* out,
+                                           size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    std::string label = "Send bug report";
+    if (saved_crash_count > 0) {
+        label += " (" + std::to_string(saved_crash_count) +
+                 " saved)";
+    }
+    if (label.size() + 1 > out_len) {
+        out[0] = '\0';
+        return 1;
+    }
+    std::memcpy(out, label.c_str(), label.size() + 1);
+    return 0;
+}
+
+LpStatus lp_diagnostics_github_build(
+        const char* report_id, const char* additional_notes,
+        int max_encoded_url_length, char* url_out,
+        size_t url_len, int* truncated_out) {
+    (void)additional_notes;
+    (void)max_encoded_url_length;
+    if (report_id == nullptr || report_id[0] == '\0' ||
+        url_out == nullptr || url_len == 0 ||
+        truncated_out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* The tiered builder (T1–T4) needs the stored report +
+     * the Markdown render — a real-.so computation. Fail
+     * honestly; the truncation flag echoes -1 (unknown). */
+    url_out[0] = '\0';
+    *truncated_out = -1;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_diagnostics_send_to_github(const char* report_id,
+                                       const char* notes,
+                                       char* url_out,
+                                       size_t url_len) {
+    (void)notes;
+    if (report_id == nullptr || report_id[0] == '\0' ||
+        url_out == nullptr || url_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    url_out[0] = '\0'; /* no URL launched against the stub */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_diagnostics_create_manual_github_report(
+        const char* summary, const char* notes, char* url_out,
+        size_t url_len) {
+    (void)summary;
+    (void)notes;
+    if (url_out == nullptr || url_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    url_out[0] = '\0'; /* no URL launched against the stub */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_diagnostics_dismiss_crash_prompt(const char* report_id) {
+    if (report_id == nullptr || report_id[0] == '\0') {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_diagnostics_reopen_crash_prompt(const char* report_id) {
+    if (report_id == nullptr || report_id[0] == '\0') {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_diagnostics_pending_crash_prompt(char* id_out,
+                                             size_t id_len) {
+    if (id_out == nullptr || id_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    id_out[0] = '\0'; /* no crash pending against the stub */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_diagnostics_unacknowledged_crash_id_get(char* out,
+                                                    size_t out_len) {
+    if (out == nullptr || out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    out[0] = '\0'; /* no unacknowledged crash against the stub */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_diagnostics_unacknowledged_crash_id_set_sync(
+        const char* report_id) {
+    (void)report_id; /* NULL/empty clears; any id stores — but
+                      * there is no settings file against the
+                      * stub, so the sync write cannot land. */
+    return LP_NOT_LINKED;
+}
+
 /* ---- Layout packs + theme support (mirror cycle 35) ----------- */
 /* Session verbs fail honestly (LP_NOT_LINKED) with the usual
  * echoes: layout_get echoes "modern_glass", palette_get

@@ -10887,6 +10887,426 @@ LpStatus lp_diagnostics_fingerprint(
 
 
 /* ==================================================================
+ * Diagnostics — POST-CRASH GITHUB "SEND BUG REPORT" POPUP ON THE
+ * LOGIN SCREEN (mirror cycle 84, Dec 2, 2026).
+ *
+ * Mirror target: PR #20 "feat(diagnostics): add post-crash GitHub
+ * 'Send bug report' popup on LoginScreen", merged on
+ * Kaleaon/Linkpoint-Android main as
+ * 474f28cf8bf8b2d7f3ad2e35f20d81b4ebbe272a (first parent d24b2cb3,
+ * second parent 9e4790be; merge diff vs first parent = 9 files,
+ * read in full via the GitHub API this cycle, saved in the goal
+ * hidden_files/scratch-c84/pr20.diff). PR #6 content EXCLUDED —
+ * s287 flag still pending, no PR #6 fetch/checkout/build.
+ *
+ * What PR #20 adds on the trunk, in order of the diff:
+ *  - LoginScreen.kt: LoginCrashPromptLogic.shouldShowPostCrashPopup
+ *    (pure decision, below); a "Send bug report" OutlinedButton
+ *    on the login form (label carries the saved crash count);
+ *    CrashDetectedDialog shown with reportOverride = the pending
+ *    crash when the logic says show; StartupOverlay.DIAGNOSTICS
+ *    gains an openedDiagnosticsDirectly flag so Back from a
+ *    directly-opened diagnostics overlay returns to NONE instead
+ *    of SETTINGS; the settings gear button and all close buttons
+ *    gain a 48 dp minimum touch size.
+ *  - Root.kt: CrashDetectedDialog is ALSO shown whenever the
+ *    connection state is not DISCONNECTED — the prompt is no
+ *    longer login-only.
+ *  - AutoBugReporter.kt: dismissCrashPrompt / reopen (reopen is
+ *    the dismiss inverse: DISMISSED -> PENDING, reviewed = false);
+ *    sendBugReportToGitHub (build payload, copy full Markdown to
+ *    the clipboard when a Context exists, launch the pre-filled
+ *    issue URL, mark the report SENT + reviewed, clear the
+ *    pending prompt AND the unacknowledged-crash id; on launch
+ *    failure with no urlLauncher it falls back to shareReport);
+ *    createAndSendManualBugReportToGitHub (USER_FEEDBACK capture
+ *    with a blank summary defaulting to "Bug report from
+ *    Linkpoint v<version>", then the same send path);
+ *    selectPendingCrash / isUnacknowledgedCrash / pendingCrash
+ *    prompt state machine (a dismissed or sent crash never
+ *    re-prompts, including across restarts); Prefs
+ *    unacknowledgedCrashId written SYNCHRONOUSLY (commit = true)
+ *    inside the uncaught-exception handler so it flushes before
+ *    the OS terminates the crashing process.
+ *  - BugReportUi.kt: CrashDetectedDialog gains reportOverride;
+ *    the dialog previews the GitHub payload, warns when the
+ *    stack trace was trimmed for the URL limit ("the full
+ *    sanitized report will also be copied to your clipboard
+ *    automatically"), and offers Send-to-GitHub / Dismiss;
+ *    the bug-report list gains per-report Send-to-GitHub
+ *    (testTag "bug_card_send_github_<fingerprint>") and the
+ *    manual-send button (testTag "manual_bug_send_github").
+ *  - BugReportModels.kt (TRUNK CORE — base follow-up, NOT
+ *    landed here; see §8 of docs/DIAGNOSTICS-POPUP-
+ *    PARAMETERS.md): GitHubBugReportBuilder +
+ *    GitHubIssuePayload, sanitizeReport caps, toMarkdown /
+ *    toGitHubIssueTitle / toGitHubIssueBody. The builder is
+ *    pinned here as a contract; its implementation lives in
+ *    linkpoint-base commonMain when the base sessions land it.
+ *  - Prefs.kt: bug_unacknowledged_crash_id key +
+ *    setUnacknowledgedCrashIdSync; the two edit().put*().apply()
+ *    calls it touches are rewritten to the edit { } form (no
+ *    behaviour change).
+ *  - Tests: CrashCaptureAndLoginPopupTest.kt (+442, 4 tests —
+ *    uncaught-handler sync persist + restart survival, popup
+ *    state transitions on dismiss/send, native/ANR popup +
+ *    manual send, theme touch targets + a11y guardrails) and
+ *    BugReportAndMatParserTest.kt (+129 — the GitHub builder
+ *    golden, below).
+ *
+ * REPO TRANSLATION (deliberate, not a copy): the trunk opens a
+ * pre-filled issue on Kaleaon/Linkpoint-Android. The Linux
+ * shell opens its pre-filled issue on Kaleaon/linkpoint-linux
+ * (LP_DIAGNOSTICS_GITHUB_OWNER_REPO, below) — each model's
+ * reports go to its own repo, per the repo rule. The URL
+ * shape, the 6,500-char budget, the truncation tiers and the
+ * redaction rule are identical; only the owner/repo differs.
+ * The Linux shell's URL launcher is xdg-open (the Linux
+ * equivalent of the trunk's ACTION_VIEW intent); the clipboard
+ * copy is Qt QClipboard code in the shell, not a core verb.
+ *
+ * LINUX EQUIVALENCES (pinned, not invented):
+ *  - ActivityManager.getHistoricalProcessExitReasons (API 30+)
+ *    has NO Linux equivalent: the Qt shell's signal handlers +
+ *    std::set_terminate (docs/DIAGNOSTICS-PARAMETERS.md §3) ARE
+ *    the crash capture, and the queue reload at launch IS the
+ *    previous-exit inspection.
+ *  - Prefs (SharedPreferences, commit = true on the crash path)
+ *    maps to the shell's settings file under
+ *    ~/.config/linkpoint/ — the sync write must fsync before
+ *    the crashing process dies (lp_diagnostics_
+ *    unacknowledged_crash_id_set_sync, below).
+ *  - The 48 dp minimum touch size maps to the Linux 44 px
+ *    touch-target floor already landed (PR #7 a11y); no new
+ *    symbol is declared for it.
+ *  - The trunk's severity labels are pinned verbatim in the
+ *    LpBugReportSeverity comments (cycle 73): "Fatal Crash",
+ *    "Native / ANR", "Renderer / Shader", "Network / Grid",
+ *    "Non-Fatal Error", "User Report". Status labels: "Pending",
+ *    "Sent", "Send Failed", "Dismissed".
+ *
+ * THE BUILDER (GitHubBugReportBuilder.build), pinned as the
+ * contract the real .so must satisfy — the stub does NOT
+ * compute it (like lp_diagnostics_fingerprint, it needs the
+ * full report + Markdown render; valid arguments fail
+ * LP_NOT_LINKED honestly and only the validation is real):
+ *  1. Merge additionalNotes into userNotes (trimmed); sanitize
+ *     the whole report (sanitizeReport caps: title 160,
+ *     exceptionClass 160, message 1,200, stackTrace 64,000,
+ *     threadName 120, appVersion 80, filamentVersion 40,
+ *     androidVersion 80, deviceModel 120, abi 60, regionName
+ *     120, connectionState 60, layoutPack 60, palette 60,
+ *     userNotes 2,000, lastUploadError 240; breadcrumbs capped
+ *     240 each, telemetry lines 240 each).
+ *  2. Issue title = safeSlice("[<severity label>] <summary>",
+ *     110) where summary = title, else exceptionClass, else
+ *     "Bug report". safeSlice cuts on a UTF-16 surrogate-pair
+ *     boundary in Kotlin; the C side cuts on a UTF-8 code-point
+ *     boundary (never mid-code-point).
+ *  3. Body = renderIssueBody (## Crash / Bug Summary with
+ *     severity / exception (thread) / fingerprint (occurrences)
+ *     / timestamp; ## Environment with app + Filament version /
+ *     device / OS + ABI / session · region · theme; ## User
+ *     Notes when non-blank; ## Error Message; ## Stack Trace in
+ *     a ```text fence when non-blank; ## Recent Breadcrumbs,
+ *     last 10, when included; footer "_Sanitized automatically
+ *     by Linkpoint — passwords, auth tokens, session IDs, and
+ *     capability URLs redacted._").
+ *  4. Tiers, against safeBudget = max(maxEncodedUrlLength, 320)
+ *     (default LP_DIAGNOSTICS_GITHUB_MAX_ENCODED_URL_LENGTH
+ *     6,500 — chosen so GitHub's issues/new router never
+ *     rejects the URL with HTTP 414):
+ *     T1 full body (breadcrumbs in) fits -> isTruncated false.
+ *     T2 drop breadcrumbs, keep the full stack -> isTruncated
+ *        is true iff the report HAD breadcrumbs.
+ *     T3 binary-search the longest stack slice that fits (empty
+ *        stack + note must fit first), prefer ending on a stack
+ *        frame newline within 120 chars of the cut, append the
+ *        STACK_TRUNCATION_NOTE ("… [Stack trace truncated to
+ *        fit GitHub URL limit — full sanitized report copied to
+ *        clipboard]") -> isTruncated true.
+ *     T4 fallback: binary-search a body prefix + the
+ *        BODY_TRUNCATION_NOTE ("\n\n… [Report truncated to fit
+ *        GitHub URL limit — full sanitized report copied to
+ *        clipboard]"); if even that fails, title sliced to 40
+ *        and body = "Sanitized crash report copied to
+ *        clipboard." -> isTruncated true.
+ *     The full Markdown (fullMarkdown) is ALWAYS returned
+ *     untruncated — it is what goes to the clipboard, so the
+ *     last stack frames survive even when the URL is cut.
+ *  5. Encoding is RFC 3986 percent-encoding with space -> %20
+ *     (URLEncoder + replace "+" with "%20") — a literal '+' in
+ *     the text encodes as %2B, never as a bare '+'.
+ *  Trunk golden (BugReportAndMatParserTest, reproduced as
+ *  real-.so expectations in the harness): short report ->
+ *  URL starts with "<issues-new>?title=", host github.com,
+ *  path /Kaleaon/Linkpoint-Android/issues/new (Linux:
+ *  /Kaleaon/linkpoint-linux/issues/new), no raw space in the
+ *  query, decoded title starts "[Fatal Crash]" and keeps
+ *  "& <special> #chars?", decoded body keeps "2.0.0 (1)",
+ *  "Google Pixel 9", "15 (API 35)", "LoginScreen.kt:120" and
+ *  contains NO secret-cap-token / mySecretSession /
+ *  superSecretPassword / hidden-cap-999 / userNoteSecret;
+ *  huge stack (350 frames, emoji/surrogates) at budget 3,500
+ *  -> isTruncated true, URL length <= 3,500, body contains
+ *  "Stack trace truncated", code fences balanced (even count),
+ *  fullMarkdown still contains renderFrame_349.
+ *
+ * THE POPUP LOGIC (LoginCrashPromptLogic.shouldShowPostCrashPopup),
+ * pinned pure below — the stub computes it FOR REAL:
+ * show iff a pending crash exists AND severity is FATAL_CRASH or
+ * NATIVE_OR_ANR AND NOT reviewed AND status is neither DISMISSED
+ * nor SENT AND login is not working AND no overlay is open.
+ * A non-fatal report (e.g. NETWORK_ERROR) NEVER prompts. Dismiss
+ * and send both clear the prompt and the unacknowledged id, so
+ * the crash never re-prompts — including across restarts.
+ *
+ * DELIBERATELY NOT DECLARED: no second report schema (base
+ * schema v1 stands); no widened redactor (the trunk's wider
+ * sanitizer is a base-side gap, as cycle 73 recorded); no
+ * dedupe verb (base-side); no handler-install symbol; no
+ * file-write symbol (the shell persists bug-reports/ itself);
+ * no share / clipboard symbol (Qt shell code); no bot token,
+ * no Telegram symbol; no ActivityManager / historical-exit
+ * symbol (no Linux equivalent); no 48 dp symbol (the 44 px
+ * floor already covers it); no OkHttp / Intent symbol.
+ *
+ * FREEZE DELTA (PROPOSED-ONLY): +13 counted names —
+ * lp_diagnostics_github_encode_query_component,
+ * lp_diagnostics_github_issue_title,
+ * lp_diagnostics_github_compose_issue_url,
+ * lp_diagnostics_should_show_post_crash_popup,
+ * lp_diagnostics_login_send_button_label,
+ * lp_diagnostics_github_build, lp_diagnostics_send_to_github,
+ * lp_diagnostics_create_manual_github_report,
+ * lp_diagnostics_dismiss_crash_prompt,
+ * lp_diagnostics_reopen_crash_prompt,
+ * lp_diagnostics_pending_crash_prompt,
+ * lp_diagnostics_unacknowledged_crash_id_get,
+ * lp_diagnostics_unacknowledged_crash_id_set_sync. (13 verbs;
+ * the constants carry no freeze count, per this header's
+ * convention.)
+ * ------------------------------------------------------------------ */
+
+/* Diagnostics GitHub popup constants (PR #20). */
+#define LP_DIAGNOSTICS_GITHUB_OWNER_REPO "Kaleaon/linkpoint-linux"
+#define LP_DIAGNOSTICS_GITHUB_ISSUES_NEW_URL \
+    "https://github.com/Kaleaon/linkpoint-linux/issues/new"
+#define LP_DIAGNOSTICS_GITHUB_MAX_ENCODED_URL_LENGTH 6500
+#define LP_DIAGNOSTICS_GITHUB_MIN_URL_BUDGET 320
+#define LP_DIAGNOSTICS_GITHUB_ISSUE_TITLE_MAX 110
+#define LP_DIAGNOSTICS_GITHUB_ISSUE_TITLE_FALLBACK_MAX 40
+#define LP_DIAGNOSTICS_USER_NOTES_MAX 2000
+#define LP_DIAGNOSTICS_UNACKNOWLEDGED_CRASH_KEY \
+    "bug_unacknowledged_crash_id"
+
+/*
+ * lp_diagnostics_github_encode_query_component — the builder's
+ * encodeQueryComponent, pure: RFC 3986 percent-encoding of
+ * `raw` into `out`. Unreserved [A-Za-z0-9-_.~] pass through;
+ * space encodes as %20 (NOT '+'); every other byte, including
+ * '+' (as %2B) and each UTF-8 byte of a non-ASCII character,
+ * encodes as %XX uppercase hex. Returns 0 on success, 1 when
+ * in/out is NULL, out_len is 0, or the encoded form does not
+ * fit (out is left empty on failure). The stub computes it
+ * FOR REAL.
+ */
+int lp_diagnostics_github_encode_query_component(const char* raw,
+                                                 char* out,
+                                                 size_t out_len);
+
+/*
+ * lp_diagnostics_github_issue_title — the builder's issue
+ * title, pure: "[<severity label>] <summary>", safe-sliced
+ * to LP_DIAGNOSTICS_GITHUB_ISSUE_TITLE_MAX (110) chars.
+ * Summary = `title` when non-blank, else `exception_class`
+ * when non-blank, else "Bug report". The slice cuts on a
+ * UTF-8 code-point boundary (the Kotlin safeSlice cuts on a
+ * UTF-16 surrogate-pair boundary; same rule, different
+ * encoding). The caller passes the SANITIZED title /
+ * exception class (the shell sanitizes first — the stub
+ * slices only). Returns 0 on success, 1 when out is NULL,
+ * out_len is 0, or the title does not fit (the sliced title
+ * is at most 110 chars + NUL, so any out_len >= 111 fits).
+ * The stub computes it FOR REAL.
+ */
+int lp_diagnostics_github_issue_title(
+        LpBugReportSeverity severity, const char* title,
+        const char* exception_class, char* out, size_t out_len);
+
+/*
+ * lp_diagnostics_github_compose_issue_url — the builder's
+ * composeIssueUrl, pure: "<issues-new>?title=<enc(title)>
+ * &body=<enc(body)>", with both components encoded by
+ * lp_diagnostics_github_encode_query_component. Returns 0 on
+ * success, 1 when title/body/out is NULL, out_len is 0, or
+ * the composed URL does not fit. The stub computes it FOR
+ * REAL.
+ */
+int lp_diagnostics_github_compose_issue_url(const char* title,
+                                            const char* body,
+                                            char* out,
+                                            size_t out_len);
+
+/*
+ * lp_diagnostics_should_show_post_crash_popup — the login
+ * popup decision (LoginCrashPromptLogic.shouldShowPostCrash
+ * Popup), pure: returns 1 iff has_pending_crash is non-zero
+ * AND severity is FATAL_CRASH or NATIVE_OR_ANR AND reviewed
+ * is 0 AND status is neither DISMISSED nor SENT AND
+ * is_login_working is 0 AND is_overlay_open is 0; 0
+ * otherwise. A NULL pending crash is has_pending_crash == 0.
+ * Out-of-range severity/status read as "not a crash prompt"
+ * (0). The stub computes it FOR REAL.
+ */
+int lp_diagnostics_should_show_post_crash_popup(
+        int has_pending_crash, LpBugReportSeverity severity,
+        int reviewed, LpBugReportStatus status,
+        int is_login_working, int is_overlay_open);
+
+/*
+ * lp_diagnostics_login_send_button_label — the login form's
+ * "Send bug report" button label, pure: "Send bug report"
+ * when saved_crash_count is 0, "Send bug report (<N> saved)"
+ * otherwise (N = the count of saved FATAL_CRASH /
+ * NATIVE_OR_ANR reports). Returns 0 on success, 1 when out
+ * is NULL, out_len is 0, or the label does not fit; a
+ * negative count reads as 0. The stub computes it FOR REAL.
+ */
+int lp_diagnostics_login_send_button_label(int saved_crash_count,
+                                           char* out,
+                                           size_t out_len);
+
+/*
+ * lp_diagnostics_github_build — GitHubBugReportBuilder.build,
+ * the tiered builder (T1–T4, above): builds the pre-filled
+ * issue URL for the stored report `report_id` with
+ * `additional_notes` merged into the user notes, writing the
+ * URL into `url_out` and the truncation flag into
+ * `truncated_out` (1 when any tier cut content, 0 when the
+ * full body fit). max_encoded_url_length <= 0 reads as the
+ * default 6,500; the effective budget is
+ * max(max_encoded_url_length,
+ * LP_DIAGNOSTICS_GITHUB_MIN_URL_BUDGET). The full Markdown
+ * is NOT returned here — it is what the send verb copies to
+ * the clipboard. The stub does NOT compute it (it needs the
+ * stored report + the Markdown render) and returns
+ * LP_NOT_LINKED honestly for valid arguments; the trunk
+ * golden in the header comment is the real-.so check.
+ * Returns LP_INVALID_ARGUMENT for a NULL/empty report_id,
+ * a NULL url_out / truncated_out, or url_len == 0.
+ */
+LpStatus lp_diagnostics_github_build(
+        const char* report_id, const char* additional_notes,
+        int max_encoded_url_length, char* url_out,
+        size_t url_len, int* truncated_out);
+
+/*
+ * lp_diagnostics_send_to_github — AutoBugReporter.
+ * sendBugReportToGitHub: builds the payload for the stored
+ * report `report_id` (notes merged first, as the trunk's
+ * updateUserNotes does), copies the full Markdown to the
+ * clipboard (Qt shell code), opens the pre-filled issue URL
+ * with xdg-open (the Linux urlLauncher), and — on a launched
+ * URL — marks the report SENT + reviewed, clears the pending
+ * prompt AND the unacknowledged-crash id, and writes the
+ * launched URL into `url_out`. On a launch failure the
+ * report stays PENDING with lastUploadError set (the trunk
+ * falls back to shareReport when no urlLauncher is set; the
+ * Linux shell falls back to the Qt share sheet). Returns
+ * LP_OK on a launched URL, LP_NOT_LINKED until the export
+ * lands (url_out left empty), LP_INVALID_ARGUMENT for a
+ * NULL/empty report_id or a NULL url_out / url_len == 0
+ * (notes may be NULL = no notes).
+ */
+LpStatus lp_diagnostics_send_to_github(const char* report_id,
+                                       const char* notes,
+                                       char* url_out,
+                                       size_t url_len);
+
+/*
+ * lp_diagnostics_create_manual_github_report — AutoBugReporter.
+ * createAndSendManualBugReportToGitHub: captures a
+ * USER_FEEDBACK report from `summary` + `notes` (a blank
+ * summary reads as "Bug report from Linkpoint v<appVersion>"
+ * with the shell's version filled in) and sends it by the
+ * same path as lp_diagnostics_send_to_github, writing the
+ * launched URL into `url_out`. Returns LP_OK on a launched
+ * URL, LP_NOT_LINKED until the export lands (url_out left
+ * empty), LP_INVALID_ARGUMENT for a NULL url_out /
+ * url_len == 0 (summary/notes may be NULL = blank).
+ */
+LpStatus lp_diagnostics_create_manual_github_report(
+        const char* summary, const char* notes, char* url_out,
+        size_t url_len);
+
+/*
+ * lp_diagnostics_dismiss_crash_prompt — AutoBugReporter.
+ * dismissCrashPrompt: the report `report_id` moves PENDING ->
+ * DISMISSED (reviewed = true) when it was pending; the
+ * pending prompt clears and the unacknowledged-crash id is
+ * removed, so the crash never re-prompts — including across
+ * restarts. Other reports are untouched. Returns LP_OK on
+ * success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NULL/empty report_id.
+ */
+LpStatus lp_diagnostics_dismiss_crash_prompt(const char* report_id);
+
+/*
+ * lp_diagnostics_reopen_crash_prompt — the dismiss inverse:
+ * the report `report_id` moves DISMISSED -> PENDING
+ * (reviewed = false), re-raising the pending-crash prompt on
+ * the next login screen. A report in any other status is
+ * untouched. Returns LP_OK on success, LP_NOT_LINKED until
+ * the export lands, LP_INVALID_ARGUMENT for a NULL/empty
+ * report_id.
+ */
+LpStatus lp_diagnostics_reopen_crash_prompt(const char* report_id);
+
+/*
+ * lp_diagnostics_pending_crash_prompt — the pending-crash
+ * prompt read (AutoBugReporter.pendingCrashPrompt): writes
+ * the id of the unreviewed FATAL_CRASH / NATIVE_OR_ANR
+ * report awaiting review into `id_out`, or an empty string
+ * when no crash is pending. The shell shows the popup only
+ * when this id is non-empty AND
+ * lp_diagnostics_should_show_post_crash_popup says so.
+ * Returns LP_OK with the id (real .so), LP_NOT_LINKED until
+ * the export lands (id_out left empty), LP_INVALID_ARGUMENT
+ * for a NULL id_out / id_len == 0.
+ */
+LpStatus lp_diagnostics_pending_crash_prompt(char* id_out,
+                                             size_t id_len);
+
+/*
+ * lp_diagnostics_unacknowledged_crash_id_get — the
+ * Prefs.unacknowledgedCrashId read: the id of the latest
+ * unacknowledged fatal/native crash awaiting review, or an
+ * empty string when none. Returns LP_OK with the id (real
+ * .so), LP_NOT_LINKED until the export lands (out left
+ * empty), LP_INVALID_ARGUMENT for a NULL out / out_len == 0.
+ */
+LpStatus lp_diagnostics_unacknowledged_crash_id_get(char* out,
+                                                    size_t out_len);
+
+/*
+ * lp_diagnostics_unacknowledged_crash_id_set_sync — the
+ * Prefs.setUnacknowledgedCrashIdSync write: stores `report_id`
+ * (NULL or empty clears it) SYNCHRONOUSLY — the settings
+ * file write is fsynced before this call returns, so a value
+ * written inside the uncaught-exception / signal handler is
+ * guaranteed on disk before the OS terminates the crashing
+ * process. Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT only when the id is
+ * non-empty and longer than the settings value can hold
+ * (the shell's settings value cap; the stub has no cap, so
+ * it never returns this for a valid id — see the harness).
+ */
+LpStatus lp_diagnostics_unacknowledged_crash_id_set_sync(
+        const char* report_id);
+
+
+/* ==================================================================
  * Layout packs + theme support (mirror cycle 35, Dec 1, 2026).
  *
  * Mirror target: layout packs + theme support, LANDED in

@@ -1321,3 +1321,24 @@ add_executable(pr15_inventory_harness
     tools/pr15_inventory_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(pr15_inventory_harness PRIVATE include)
+
+# diagnostics_popup_harness — mirror cycle 84 (Dec 2, 2026): PR #20
+# post-crash GitHub "Send bug report" popup on LoginScreen
+# (Android remote main merge 474f28cf). The pure helpers (RFC 3986
+# query encoding, issue-title slicing, issue-URL composition, the
+# login popup decision, the login "Send bug report" button label)
+# are computed for real by the stub, transcribed from the trunk
+# diff + CrashCaptureAndLoginPopupTest.kt / the GitHub builder
+# golden in BugReportAndMatParserTest.kt; the session verbs
+# (tiered builder, send-to-GitHub, manual send, dismiss/reopen,
+# pending prompt, unacknowledged-crash id) fail honestly as
+# LP_NOT_LINKED until the base exports the ABI. Same standing as
+# the other harnesses: a LINK CHECK ONLY. The Qt 6 consumption
+# (login-dialog popup, diagnostics overlay, xdg-open launch,
+# QClipboard copy, XDG config sync write) and the live legs are
+# specified in docs/DIAGNOSTICS-POPUP-PARAMETERS.md, not probed
+# here.
+add_executable(diagnostics_popup_harness
+    tools/diagnostics_popup_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(diagnostics_popup_harness PRIVATE include)

@@ -9828,3 +9828,113 @@ follow-up).
 - Disk: 53 GB free at cycle start and close — BELOW the 55 GB floor
   throughout (no downloads anywhere until headroom returns or Joe
   calls it).
+
+## Cycle 84 — PR #20 post-crash GitHub "Send bug report" popup (Dec 2, 2026)
+
+Mirror target: PR #20 "feat(diagnostics): add post-crash GitHub
+'Send bug report' popup on LoginScreen", merged on
+Kaleaon/Linkpoint-Android main as 474f28cf8bf8b2d7f3ad2e35f20d81b4
+ebbe272a (first parent d24b2cb3, second parent 9e4790be; 9 files,
++1338/-328). Merge diff read in full via the GitHub API route
+this cycle (commit JSON + the 9 file patches, saved in the goal
+hidden_files/scratch-c84/pr20.diff; the trunk-core
+BugReportModels.kt at the merge also fetched via the contents
+API and saved as BugReportModels-474f28cf.kt). PR #6 content
+EXCLUDED — s287 flag still pending, no PR #6 fetch/checkout/
+build.
+
+- Landed: PR #20 C ABI contract in include/linkpoint_base.h
+  (+420 lines: LP_DIAGNOSTICS_GITHUB_OWNER_REPO
+  "Kaleaon/linkpoint-linux" + issues-new URL, 6500-char budget
+  with 320 floor, issue-title caps 110/40, user-notes cap 2000,
+  bug_unacknowledged_crash_id key; 5 pure helpers computed for
+  real by the stub — RFC 3986 query encoding (space -> %20,
+  '+' -> %2B), issue-title slice to 110 on a UTF-8 code-point
+  boundary, issue-URL composition, the login popup decision
+  verbatim from LoginCrashPromptLogic, the login "Send bug
+  report" button label — + 8 session verbs failing honestly
+  as LP_NOT_LINKED: tiered builder T1–T4, send-to-GitHub,
+  manual send, dismiss/reopen, pending prompt,
+  unacknowledged-crash id get/set_sync); docs/DIAGNOSTICS-
+  POPUP-PARAMETERS.md (new; Qt 6 Linux parameters, builder
+  tiers, live legs L-PR20-1–L-PR20-6, traps, base follow-ups
+  BF-PR20-1..BF-PR20-4) + §11 pointer in
+  docs/DIAGNOSTICS-PARAMETERS.md; tools/diagnostics_popup_
+  harness.cpp + stub extension + CMake target.
+- Pinned from the trunk diff: popup truth table (fatal/native
+  show; network/renderer/non-fatal/user never; working/
+  overlay/reviewed/dismissed/sent hide; FAILED still shows);
+  dismiss/send clear prompt + unack id, never re-prompt
+  across restarts; clipboard copy BEFORE the browser launch;
+  blank manual summary -> "Bug report from Linkpoint
+  v<version>"; severity labels verbatim ("Fatal Crash",
+  "Native / ANR", "Renderer / Shader", "Network / Grid",
+  "Non-Fatal Error", "User Report"); builder tiers T1–T4 with
+  the stack/binary-search + body-fallback rules and the
+  untruncated fullMarkdown; the builder golden as a real-.so
+  expectation (short report URL shape + decoded title/body,
+  no secrets; huge stack at budget 3500 -> truncated, URL <=
+  3500, fences balanced, fullMarkdown keeps renderFrame_349).
+- Deliberately NOT declared: no second report schema; no
+  widened redactor (base-side gap); no dedupe verb (base-side);
+  no handler-install symbol; no file-write symbol; no share /
+  clipboard symbol (Qt shell code); no bot token, no Telegram
+  symbol; no ActivityManager / historical-exit symbol (no
+  Linux equivalent — signal handlers + queue reload are the
+  equivalent); no 48 dp symbol (the 44 px floor already
+  covers it); no OkHttp / Intent symbol.
+- REPO TRANSLATION (deliberate, not a copy): every pre-filled
+  issue URL targets Kaleaon/linkpoint-linux, never the
+  trunk's Kaleaon/Linkpoint-Android — each model's reports
+  go to its own repo.
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only — the only base read this cycle was the
+  trunk-core file fetched via the GitHub API, not the local
+  base-seed clone). No WORK-QUEUE claim — PR #20's core half
+  (GitHubBugReportBuilder + sanitizeReport caps) is a base
+  follow-up (BF-PR20-1..BF-PR20-4), not a claim made here.
+- One harness bug caught in-cycle (test-side, not stub):
+  the "emoji at the cut" check indexed buf[113] for the
+  emoji's last byte; the byte is at buf[112] with NUL at
+  buf[113]. Expectation fixed, not the code.
+- Verified: diagnostics_popup_harness compiles clean
+  (g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, all
+  102 stub checks pass (pure helpers computed for real; all
+  13 session-verb paths LP_NOT_LINKED or LP_INVALID_ARGUMENT
+  as specified). Full suite re-run: TOTAL 6279 [ok] across 66
+  harnesses (6177 cycle-83 baseline + 102 new), 0 [FAIL], all
+  66 exits 0; per-harness counts match the cycle-83 baseline
+  exactly (diagnostics 110, pr15 201, voice_signaling 132,
+  object_media 64, u57 180, director 236, i18n 99,
+  language_section 87, u32 83, xr_seam 211; login + animesh ran
+  rc 0, base_not_linked, no [ok] format). Run log:
+  hidden_files/scratch-c84/run_all.log (method note: stub
+  compiled once to /tmp/c84run/stub.o, each harness linked
+  against it). Local OpenSim answers on 127.0.0.1:9000 (HTTP
+  404 = grid listening; grid was UP at cycle start, no
+  restore needed); nothing downloaded, /tmp harness binaries
+  removed.
+
+### Still pending after cycle 84 (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export
+  yet); live PR #20 legs L-PR20-1–L-PR20-6 wait on the .so
+  (+ Qt 6, + a live session, + a browser/xdg-open for the
+  launch legs).
+- Base follow-ups BF-PR20-1..BF-PR20-4 (GitHubBugReportBuilder
+  + sanitizeReport caps in commonMain; sanitizer widening;
+  dedupe by fingerprint; platform label for the builder's
+  Environment section) are the base sessions' work, not this
+  repo's.
+- The stub's issue-title slice cuts on a UTF-8 code-point
+  boundary; the trunk's safeSlice cuts on a UTF-16 surrogate-
+  pair boundary — identical for all valid UTF-8, but a
+  lone-surrogate input (impossible in valid UTF-8 text) is a
+  real-.so check.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).

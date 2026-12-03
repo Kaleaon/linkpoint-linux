@@ -276,3 +276,30 @@ verb (base-side); no handler-install symbol; no file-write
 symbol (the shell persists `bug-reports/` itself); no share /
 clipboard symbol (Qt shell code); no bot token, no Telegram
 symbol anywhere (the endpoint is a bare URL).
+
+## 11. Cycle-84 post-crash GitHub popup addendum (mirror cycle 84)
+
+Mirror target: PR #20 on Kaleaon/Linkpoint-Android main
+(merge `474f28cf`, Dec 2, 2026) — the post-crash GitHub
+"Send bug report" popup on LoginScreen. Full record:
+`docs/DIAGNOSTICS-POPUP-PARAMETERS.md`; contract in
+`include/linkpoint_base.h` (the cycle-84 section); harness
+`tools/diagnostics_popup_harness.cpp` (102 checks).
+
+In one line: an unreviewed FATAL_CRASH / NATIVE_OR_ANR from
+a previous run raises a modal popup on the login dialog
+(and on the main window once connected) offering Send to
+GitHub — a pre-filled issue on **Kaleaon/linkpoint-linux**
+(never the trunk's Linkpoint-Android repo) with the
+sanitized report, URL cut to a 6,500-char budget in four
+truncation tiers, full Markdown copied to the clipboard
+first — or Not now (dismiss, never re-prompts). The popup
+decision, the issue-title slice (110 chars, UTF-8
+code-point boundary), the RFC 3986 encoding (space ->
+`%20`, `+` -> `%2B`) and the button label are pure and
+computed by the stub for real; the tiered builder and the
+send/dismiss/reopen/prompt/unacknowledged-id verbs fail
+honestly as `LP_NOT_LINKED`. The trunk-core
+`GitHubBugReportBuilder` + `sanitizeReport` caps are base
+follow-ups (BF-PR20-1..BF-PR20-4 in the popup parameters
+doc) — base-seed untouched this cycle.
