@@ -19689,5 +19689,82 @@ LpStatus lp_water_prim_swap_underwater(LpWaterPrimDrawSet* set,
     return LP_NOT_LINKED; /* no session: no live draw set */
 }
 
+/* ------------------------------------------------------------------
+ * Killer Frost water prims: S/W/O RENDERER KEYS (mirror cycle 94).
+ * The four pure helpers are transcribed function-for-function
+ * from :core WaterPrimWind at 1e424b26 and computed FOR REAL —
+ * resolve() is the yaw-then-wind-then-speed chain
+ * (lp_water_prim_rotate_wave_direction for the yaw leg, then
+ * the 2D wind rotation, then the W scale), scaledTime is the
+ * S-scaled elapsed time. The per-sync application lives
+ * inside lp_water_prim_draw_sync (already declared, still
+ * LP_NOT_LINKED) — the stub holds no live draw set, so
+ * there is no session verb to fail honestly here.
+ * ------------------------------------------------------------------ */
+
+float lp_water_prim_wind_clamp_speed(float speed) {
+    if (speed < LP_WATER_PRIM_WIND_SPEED_MIN) return LP_WATER_PRIM_WIND_SPEED_MIN;
+    if (speed > LP_WATER_PRIM_WIND_SPEED_MAX) return LP_WATER_PRIM_WIND_SPEED_MAX;
+    return speed;
+}
+
+float lp_water_prim_wind_clamp_time_scale(float time_scale) {
+    if (time_scale < LP_WATER_PRIM_TIME_SCALE_MIN) return LP_WATER_PRIM_TIME_SCALE_MIN;
+    if (time_scale > LP_WATER_PRIM_TIME_SCALE_MAX) return LP_WATER_PRIM_TIME_SCALE_MAX;
+    return time_scale;
+}
+
+LpStatus lp_water_prim_wind_resolve(const float large_local[2],
+                                    const float small_local[2],
+                                    const float rotation[4],
+                                    int has_wind_speed,
+                                    float wind_speed,
+                                    int has_wind_rotation,
+                                    float wind_rotation,
+                                    int has_time_scale,
+                                    float time_scale,
+                                    LpWaterPrimWindResolved* out) {
+    if (large_local == nullptr || small_local == nullptr ||
+        rotation == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* W: absent = 1, coerced to [0.1, 50]. O: absent = 0
+     * degrees, NOT clamped — cos/sin are periodic. S:
+     * absent = 1, coerced to [0, 4]. */
+    const float speed = lp_water_prim_wind_clamp_speed(
+        has_wind_speed ? wind_speed : LP_WATER_PRIM_WIND_SPEED_DEFAULT);
+    const float angle = (has_wind_rotation
+                             ? wind_rotation
+                             : LP_WATER_PRIM_WIND_ROTATION_DEFAULT) *
+                        3.141592653589793f / 180.0f;
+    const float cos_a = std::cos(angle);
+    const float sin_a = std::sin(angle);
+    /* One direction through the chain: prim-local -> world
+     * (the prim's yaw, via the cycle-87 helper — the full
+     * Quat.rotate, truncated to x/y) -> wind rotation ->
+     * scaled by the wind speed. */
+    const float* locals[2] = {large_local, small_local};
+    float* dirs[2] = {out->large_direction, out->small_direction};
+    for (int i = 0; i < 2; i++) {
+        float world[2];
+        LpStatus rc = lp_water_prim_rotate_wave_direction(locals[i], rotation, world);
+        if (rc != LP_OK) return rc;
+        const float x = world[0] * cos_a - world[1] * sin_a;
+        const float y = world[0] * sin_a + world[1] * cos_a;
+        dirs[i][0] = x * speed;
+        dirs[i][1] = y * speed;
+    }
+    out->time_scale = lp_water_prim_wind_clamp_time_scale(
+        has_time_scale ? time_scale : LP_WATER_PRIM_TIME_SCALE_DEFAULT);
+    return LP_OK;
+}
+
+float lp_water_prim_wind_scaled_time(float time_seconds,
+                                     int has_time_scale,
+                                     float time_scale) {
+    return time_seconds * lp_water_prim_wind_clamp_time_scale(
+        has_time_scale ? time_scale : LP_WATER_PRIM_TIME_SCALE_DEFAULT);
+}
+
 
 } // extern "C"

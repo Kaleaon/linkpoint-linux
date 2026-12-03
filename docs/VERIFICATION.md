@@ -10874,3 +10874,121 @@ truth for this surface.
 - Disk: 53 GB free at cycle start and close — BELOW the 55 GB
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
+# Verification record — mirror cycle 94, S/W/O renderer keys on prim water (Dec 3, 2026)
+
+- Landed: S/W/O C ABI contract in include/linkpoint_base.h
+  (the new cycle-94 section — LP_WATER_PRIM_TIME_SCALE_*
+  (default 1, [0, 4]), LP_WATER_PRIM_WIND_SPEED_* (default
+  1, [0.1, 50]), LP_WATER_PRIM_WIND_ROTATION_DEFAULT 0;
+  LpWaterPrimWindResolved; four pure helpers
+  lp_water_prim_wind_clamp_speed /
+  lp_water_prim_wind_clamp_time_scale /
+  lp_water_prim_wind_resolve /
+  lp_water_prim_wind_scaled_time [stub computes for real];
+  NO new session verb — the per-sync application lives
+  inside the already-declared lp_water_prim_draw_sync);
+  tools/swo_keys_harness.cpp + stub extension + CMake
+  target; docs/SWO-RENDERER-KEYS-PARAMETERS.md (model,
+  WaterPrimWindTest vectors, parser ranges, Qt 6
+  consumption, traps, live legs L-WPD-26–L-WPD-29, base
+  follow-up BF-WPD-7). Also corrected in place: the two
+  "renderer-specific keys pass through as-is" notes (the
+  LpWaterPrimParams comment and the lp_water_prim_resolve_-
+  params comment) and the draw-half updateUniforms bullet
+  + the draw-sync comment + the LpWaterPrimDrawFrame
+  comment — each now carries an UPDATE cycle 94 strike
+  note pointing at the new section.
+- Pinned from the trunk at 1e424b26 (commit + all 4 blobs
+  SHA-verified via the GitHub API this cycle — git blob
+  SHA-1 recomputed from the decoded content — saved in
+  hidden_files/scratch-c94/ along with the compare diff
+  84017d51...1e424b26): WaterPrimWind.kt 53acbf22 (4,153 B,
+  NEW), WaterPrimWindTest.kt 52510f2c (4,616 B, NEW),
+  WaterPrimRender.kt a1b151fe (24,866 B, comment only,
+  +5/-3), WaterPrimRenderer.kt f2664418 (26,296 B, +20/-9);
+  extra read WaterPrim.kt 8dac669a (13,497 B, parser
+  ranges: 'W' [0.1, 50], 'O' normalised [0, 360), 'S'
+  [0, 4], 'w'/'v' ±20). Count discrepancy, recorded not
+  reconciled: the commit message says "WaterPrimWindTest
+  11/11" but the file at 1e424b26 holds exactly 10 @Test
+  methods.
+- Traps pinned: O is NOT clamped in the resolver (only
+  the parser normalises it — O = -90 turns, O = 720 is
+  the identity); W and O move ONLY the normal-mapped path
+  (the analytic fallback keeps the fixed web-renderer
+  tables); S = 0 freezes the water but does not stop the
+  sync; the yaw step is the FULL quaternion rotate,
+  truncated to x/y; float trig lands O = 360 within 1e-6
+  of the identity (harness tolerance 1e-5, never exact
+  equality on rotated vectors); present-zero is not
+  absent (present W = 0 clamps to 0.1, present S = 0
+  really freezes — the has_* flags decide).
+- Deliberately NOT declared: no new session verb (the
+  application lives inside lp_water_prim_draw_sync — the
+  trunk applies S/W/O inline in updateUniforms, no
+  separate method to mirror); no Filament material-
+  instance / engine symbol; no water.mat GLSL symbol
+  (the shader already consumes uTime/uWaveDir — no .mat
+  change on the trunk, none here); no analytic-wave-table
+  symbol (the fallback tables are fixed — W/O
+  deliberately do not move them); no displacer-wake
+  symbol of its own (the wake rides uTime through S);
+  no per-frame tick beyond the sync; no Qt symbol.
+  COUNTED NAMES: +0 session verbs; the four pure helpers
+  are NOT counted (cycle-57 precedent).
+- Base-seed untouched. Login screen + start-location
+  control + animesh + E-1 + U-59 + E-3 + voice-gate +
+  U-60 + eviction + camera + camera-floater + light-fade
+  + LOD-policy + LOD-UI + retry-teleport +
+  teleport-overlay + U-62 + E-3-remainder + U-64 + U-67
+  + U-68 + U-69 + U-74 + U-79 + E-4 + E-5 + E-7 +
+  spot-projector + spot-shadows + material + HUD +
+  diagnostics + i18n + language-section + layout-theme +
+  scope + script-dialogs + streaming + filament + AO +
+  photo-studio + omnifilter + U-51 + U-52 + U-54 + U-55
+  + U-56 + U-57 + amblit + amblit wiring + ObjectMedia +
+  media-playback + voice-signaling + U-32 + PR #7 + PR #5
+  + PR #15 + PR #20 + water-prims + water-draw +
+  water-wall + displacer + PR #12 + env-map + underwater
+  + cubemap-source contracts untouched (except the five
+  cycle-94 strike notes above); all 75 prior harnesses
+  re-run, counts identical to the cycle-93 baseline
+  (diff of the run logs shows ONLY the new harness line),
+  zero compile warnings.
+- Verified: swo_keys_harness compiles clean (g++
+  -std=c++17 -Wall -Wextra, zero warnings) + runs, all 53
+  stub checks pass (constants 5, T1 defaults 4, S1 time
+  scale 4, S2 clamp 3, O1 2, O2 2, O3 2, W1 3, W2 2,
+  C1 composition 2, C2 yaw alone 2, E1 NULL errors 4,
+  E2 clamp helpers 6, X1 unclamped O 3, X2 present-zero
+  3, M1 sync-application model 6); full suite TOTAL 6897
+  [ok] across 76 harnesses (6844 cycle-93 baseline + 53
+  new), 0 [FAIL] markers, all exits 0; run log at goal
+  hidden_files/scratch-c94/run_all.log (method note: stub
+  compiled once to /tmp/c94run/stub.o, each harness linked
+  against it; the "FAIL" substrings in prior logs are
+  expected enum words on [ok] lines — macro/teleport/
+  media-playback FAILED — not failed checks). Local OpenSim
+  answers on 127.0.0.1:9000 (HTTP 404 = grid listening;
+  grid was UP at cycle start and close, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+
+### Still pending after cycle 94 (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export
+  yet); live water-prims legs L-WPD-1–L-WPD-29 wait on the
+  .so (+ Qt 6 + the Filament 3D view + a live session with
+  scripted water/displacer prims). L-WPD-26–L-WPD-29 (S/W/O)
+  are now unblocked on the trunk side — their base-export
+  half (the wind helpers + the draw sync carrying the
+  resolver, BF-WPD-7) is still owed by the base sessions.
+- Base follow-ups BF-WPD-1..BF-WPD-7 / BF-87-1 / BF-91-1 /
+  BF-91-2 are the base sessions' work. The header stays a
+  documented target contract until the export lands.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).

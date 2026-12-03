@@ -1533,3 +1533,18 @@ add_executable(cubemap_source_harness
     tools/cubemap_source_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(cubemap_source_harness PRIVATE include)
+
+# swo_keys_harness — mirror cycle 94 (Dec 3, 2026):
+# S/W/O renderer keys on prim water (Android remote main
+# 1e424b26; the :core WaterPrimWind resolver + the per-sync
+# application in WaterPrimRenderer.updateUniforms). The
+# four pure helpers are computed for real by the stub
+# (WaterPrimWindTest vectors verbatim); the per-sync
+# application is pinned through a harness-local model of
+# the sync lines — the sync itself stays LP_NOT_LINKED
+# until the base exports the ABI. Same standing as the
+# other harnesses: a LINK CHECK ONLY. No .mat change.
+add_executable(swo_keys_harness
+    tools/swo_keys_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(swo_keys_harness PRIVATE include)

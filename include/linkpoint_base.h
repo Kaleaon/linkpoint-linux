@@ -26961,7 +26961,11 @@ typedef struct {
  * (R/D/P/W/O/T/S/C/V/Y/U) pass through as-is; the trunk
  * water.mat does not consume them yet — they are recorded
  * here so the renderer can grow into them without a second
- * parse. */
+ * parse. (UPDATE cycle 94: S/W/O are CONSUMED now —
+ * 1e424b26; WaterPrimWind resolves them per sync into
+ * uTime / uWaveDir1 / uWaveDir2, see the S/W/O section at
+ * the end of this header. R/D/P/T/C/V/Y still pass
+ * through as-is.) */
 typedef struct {
     float colour[3];
     /* Face-0 alpha (spec §2, b8e4fb27): the wall colour's
@@ -27196,7 +27200,9 @@ float lp_water_prim_clarity_from_entry(const float face0_rgba[4],
  * refractionDepth, dispersion, windSpeed, windRotation,
  * turbulence, timeScale, caustics, volumetricLighting,
  * dynamicWaves, underwaterEffect) pass through as-is (absent
- * stays absent). Returns LP_OK; LP_INVALID_ARGUMENT when
+ * stays absent). (UPDATE cycle 94: S/W/O are CONSUMED now —
+ * 1e424b26; WaterPrimWind resolves them per sync. The rest
+ * still pass through as-is.) Returns LP_OK; LP_INVALID_ARGUMENT when
  * settings, eep, or out is NULL, or when has_face0 is set and
  * face0_rgba is NULL. Pure: the stub computes it for real.
  */
@@ -27436,7 +27442,18 @@ int lp_water_prim_tracker_marked_count(const LpWaterPrimTracker* tracker);
  *   uCameraPos, uTime, uPixelAngle, uWaterHeight =
  *   plan.waterLevel; uWaveDir1/uWaveDir2 = the description's
  *   prim-local wave directions rotated into world frame by
- *   the prim's yaw (the shader scrolls on world XY);
+ *   the prim's yaw (the shader scrolls on world XY).
+ *   (UPDATE cycle 94: S/W/O are CONSUMED now — 1e424b26.
+ *   uTime is WaterPrimWind.scaledTime(timeSeconds,
+ *   params.time_scale) — S scales the elapsed time, so it
+ *   moves every time-driven term at once (normal-map
+ *   scroll, analytic phase, displacer wake ripple);
+ *   uWaveDir1/uWaveDir2 are the WaterPrimWind-resolved
+ *   directions — prim-local, then the prim yaw, then the
+ *   wind rotation O (degrees, CCW in XY from +Z), then
+ *   scaled by the wind speed W. With no keys the resolved
+ *   values are today's values exactly. See the S/W/O
+ *   section at the end of this header.)
  *   uNormalScaleMap = params.waveletNormalScale;
  *   uWaterBlend 0; the normal map (the description's
  *   single map in BOTH slots, no cross-fade, blend stays
@@ -27761,7 +27778,11 @@ typedef struct {
  * RAISED sun ambient (E-6) used when sun_up is set, else
  * moon_ambient (uSurfaceAmbient); camera is the eye
  * position (uCameraPos); time_seconds is elapsedSeconds
- * (uTime); pixel_angle is radians(60) / viewportHeight
+ * (uTime — the sync scales it by the entry params' time
+ * scale S per entry, cycle 94: uTime = scaledTime(
+ * time_seconds, params.time_scale), so the frame carries
+ * the raw elapsed time and each prim's S applies inside
+ * the sync); pixel_angle is radians(60) / viewportHeight
  * (uPixelAngle). */
 typedef struct {
     float light_direction[3];
@@ -27802,8 +27823,12 @@ void lp_water_prim_draw_destroy(LpWaterPrimDrawSet* set);
  * + fog colour/density + fresnel + light + raised ambient
  * + camera/time/pixelAngle + uWaterHeight = water_level
  * + yaw-rotated wave dirs + normal scale + normal map
- * (applied-id gated) + PBR glint). The prims' own faces
- * are hidden by the same call (see
+ * (applied-id gated) + PBR glint). (UPDATE cycle 94:
+ * "yaw-rotated wave dirs" is now the WaterPrimWind
+ * resolution — yaw, then wind rotation O, then wind
+ * speed W — and uTime is the S-scaled time; see the
+ * S/W/O section at the end of this header.) The prims'
+ * own faces are hidden by the same call (see
  * lp_water_prim_draw_is_hidden); the entities stay in the
  * scene graph, so picking still hits them.
  * WALLS (b8e4fb27, cycle 88): the same sync reconciles
@@ -30341,6 +30366,295 @@ LpStatus lp_region_water_bind_environment_map(LpTextureHandle texture);
  * the stub and are NOT counted names, exactly as the
  * cycle-57 pure helpers. lp_env_reflections_update is NOT
  * re-declared here — it stands in the amblit section. */
+
+
+/* ---- Killer Frost water prims: S/W/O RENDERER KEYS
+ * (mirror cycle 94, Dec 3, 2026) — C ABI contract for the
+ * renderer-specific description keys S (time scale), W
+ * (wind speed) and O (wind rotation) on prim water.
+ * Source: Linkpoint-Android remote main
+ * 1e424b26ef6464395488f6e66650c417434cf5bc
+ * ("feat(app): Killer Frost water prims — S/W/O renderer
+ * keys on prim water", single parent
+ * 84017d5186b488c86e1a2e8d1dc0f9f67353d60f, committed
+ * 2026-12-03T08:31:45Z = 02:31:45 CST; 4 files,
+ * +220/-12; WaterPrimWindTest ("11/11" in the commit
+ * message — the file at 1e424b26 holds 10 @Test methods;
+ * see the TRUNK VECTORS note below). Full commit + all 4
+ * blobs verified via the GitHub API this cycle (git blob
+ * SHA-1 recomputed from the decoded content, all MATCH;
+ * saved in hidden_files/scratch-c94/ along with the
+ * compare diff 84017d51...1e424b26 and WaterPrim.kt at
+ * 1e424b26). Files:
+ *   core/.../scene/WaterPrimWind.kt     (+96, NEW)
+ *   core/.../WaterPrimWindTest.kt       (+99, NEW)
+ *   core/.../scene/WaterPrimRender.kt   (+5/-3, comment only)
+ *   app/.../world/WaterPrimRenderer.kt  (+20/-9)
+ * This cycle mirrors ONLY the S/W/O DELTA on top of the
+ * cycle-92 underwater variant (84017d51) and the cycle-93
+ * cubemap source (same trunk commit — the S/W/O commit's
+ * parent). No .mat change on the trunk — the shader
+ * already consumes uTime/uWaveDir — and none here.
+ *
+ * THE MODEL (WaterPrimWind.kt, pure — no Filament, no
+ * Android — so the app renderer just applies what it
+ * returns; the behaviour is pinned by
+ * WaterPrimWindTest, all 10 test methods reproduced in
+ * tools/swo_keys_harness.cpp):
+ * - S (time scale, 0–4, default 1) scales the elapsed
+ *   time before it reaches the shader: uTime =
+ *   timeSeconds * S. It moves EVERY time-driven term in
+ *   water.mat at once — the normal-map scroll (t = uTime
+ *   * 0.5), the analytic four-wave phase (uTime * phase),
+ *   and the displacer wake ripple (sin(... - time * 3)).
+ *   S = 0 freezes the water; S = 2 doubles its
+ *   animation rate.
+ * - O (wind rotation, degrees, default 0) rotates the
+ *   prim's wave directions in world frame, AFTER the
+ *   prim-yaw rotation that turns them from prim-local to
+ *   world. Counterclockwise in XY viewed from +Z:
+ *   O = 90 turns (1, 0) into (0, 1).
+ * - W (wind speed, 0.1–50, default 1) scales the
+ *   MAGNITUDE of the world-frame wave directions. In the
+ *   normal-map path the scroll offset is uWaveDir * t *
+ *   coeff, so a longer direction scrolls faster — W = 2
+ *   scrolls twice as fast. The analytic fallback keeps
+ *   the fixed web-renderer wave tables
+ *   (uDirection01/23), which are NOT the description's
+ *   wave directions, so W and O move ONLY the
+ *   normal-mapped path; S moves BOTH paths, through
+ *   uTime.
+ * - Missing keys fall back to the no-change defaults
+ *   (S = 1, W = 1, O = 0), so a prim without them renders
+ *   exactly as before. Values are coerced to the spec
+ *   ranges in the resolver as well as in the parser, so
+ *   the resolver is safe on raw floats.
+ * - Composition order is FIXED: prim-local -> prim yaw
+ *   (the trunk's Quat.rotate, full quaternion — the
+ *   shader scrolls on world XY, so only x/y survive) ->
+ *   wind rotation O (2D rotation matrix) -> scale by
+ *   wind speed W. Yaw-then-wind, never wind-then-yaw:
+ *   local (1, 0), yaw 90, wind 90, W 2 gives (-2, 0).
+ *
+ * THE RESOLVER (WaterPrimWind.resolve + scaledTime):
+ * resolve(largeLocal, smallLocal, rotation, windSpeed?,
+ * windRotation?, timeScale?) -> Resolved(largeDirection,
+ * smallDirection, timeScale); scaledTime(timeSeconds,
+ * timeScale?) = timeSeconds * S. Clamps, applied in the
+ * resolver (Kotlin coerceIn on Float):
+ *   W: (windSpeed ?: 1).coerceIn(0.1, 50) — 100 -> 50,
+ *      0 -> 0.1.
+ *   S: (timeScale ?: 1).coerceIn(0, 4) — 9 -> 4, -1 -> 0.
+ *   O: NO clamp in the resolver — (windRotation ?: 0)
+ *      degrees straight to radians. 360 is the identity
+ *      (within float trig error), 180 flips both axes,
+ *      -90 turns (1, 0) into (0, -1). The PARSER
+ *      normalises O to [0, 360) — ((it % 360) + 360) % 360
+ *      — but the resolver never needs to: cos/sin are
+ *      periodic, so a stored 370 behaves as 10.
+ * The C ABI carries the nullable inputs as has_* flags,
+ * the Linux convention (see LpWaterPrimSettings): absent
+ * means the default, never an error.
+ *
+ * THE PARSER (WaterPrim.kt at 1e424b26, pinned here so
+ * the shell never re-derives the ranges): 'W' ->
+ * windSpeed coerceIn(0.1, 50); 'O' -> windRotation
+ * normalised to [0, 360); 'S' -> timeScale coerceIn(0,
+ * 4). The wave directions themselves clamp to +/-20
+ * ('w'/'v'). All three keys are nullable Floats on
+ * WaterPrimSettings and pass through
+ * ResolvedWaterParams unchanged (WaterPrimRender.kt
+ * :486-487 at 1e424b26) — the Linux LpWaterPrimParams
+ * already carries has_wind_speed / wind_speed,
+ * has_wind_rotation / wind_rotation, has_time_scale /
+ * time_scale, and lp_water_prim_resolve_params passes
+ * them through as-is (absent stays absent).
+ *
+ * PER-SYNC APPLICATION (WaterPrimRenderer.kt
+ * updateUniforms, +20/-9): every sync, per kept prim,
+ * the renderer resolves the wind from the prim's
+ * resolved params and its entry rotation, then sets
+ *   uTime = WaterPrimWind.scaledTime(timeSeconds,
+ *           p.timeScale)
+ *   uWaveDir1 = wind.largeDirection (x, y)
+ *   uWaveDir2 = wind.smallDirection (x, y)
+ * replacing the old direct sets (uTime = timeSeconds;
+ * uWaveDir1/2 = the yaw-rotated prim-local dirs via
+ * entry.rotation.rotate(Vec3(...)) — the Vec3 import
+ * is gone, WaterPrimWind is imported instead). The
+ * rest of updateUniforms is untouched. The C ABI has
+ * NO new session verb for this: the application lives
+ * inside lp_water_prim_draw_sync, which already takes
+ * the entries (params + rotation) and the frame (raw
+ * time_seconds) — the base's sync implementation
+ * applies the resolver per entry per sync. The harness
+ * pins the application through a harness-local
+ * reference model of updateUniforms' S/W/O lines,
+ * labelled as a model, not a live call.
+ *
+ * TRUNK VECTORS (WaterPrimWindTest.kt; the commit
+ * message says "11/11" but the file at 1e424b26 contains
+ * exactly 10 @Test methods — the count discrepancy is
+ * the trunk's, recorded here rather than reconciled;
+ * recorded here as real-.so expectations, the harness
+ * checks the pure helpers against them verbatim):
+ *   - defaultsPassThrough: null/null/null -> dirs
+ *     unchanged (1, 0.3) / (0.4, 0.75), timeScale 1,
+ *     scaledTime(10, null) = 10.
+ *   - timeScaleScalesTime: scaledTime(10, 2) = 20,
+ *     (10, 0) = 0, (10, 4) = 40, (10, 0.5) = 5.
+ *   - timeScaleClampedToSpecRange: scaledTime(10, 9)
+ *     = 40, scaledTime(10, -1) = 0; resolve(..., S=9)
+ *     -> timeScale 4.
+ *   - windRotationTurnsDirections: O=90, identity yaw
+ *     -> (1, 0) -> (0, 1); (0, 1) -> (-1, 0).
+ *   - windRotationFullTurnIsIdentity: O=360 -> dirs
+ *     unchanged (1, 0.3) / (0.4, 0.75).
+ *   - windRotationHalfTurnFlips: O=180 -> (1, 0) ->
+ *     (-1, 0); (0, 1) -> (0, -1).
+ *   - windSpeedScalesMagnitude: W=2 -> (1, 0) -> (2, 0),
+ *     (0, 1) -> (0, 2); W=0.5 -> (0.5, 0).
+ *   - windSpeedClampedToSpecRange: W=100 -> (50, 0);
+ *     W=0 -> (0.1, 0).
+ *   - yawThenWindComposes: local (1, 0), yaw 90, W 2,
+ *     O 90 -> (-2, 0) for both dirs.
+ *   - yawAloneStillRotates: yaw 90, no keys -> (1, 0)
+ *     -> (0, 1); (0, 1) -> (-1, 0).
+ *
+ * TRAPS (do not "fix" them):
+ * - O is NOT clamped in the resolver — only the parser
+ *   normalises it. A resolver that clamps O to [0, 360)
+ *   would still pass the trunk vectors but would
+ *   diverge from the trunk on O = -90 (the trunk turns
+ *   it; a clamping resolver would need the same wrap
+ *   rule, not a clamp).
+ * - W and O move ONLY the normal-mapped path. A prim
+ *   whose normal map has not landed yet keeps the
+ *   analytic waves, and W/O do nothing visible to it —
+ *   S still moves it, through uTime.
+ * - S = 0 freezes the water but does NOT stop the
+ *   sync: uniforms still ride every sync, the waves
+ *   just stop advancing.
+ * - The yaw step is the FULL quaternion rotate, not a
+ *   yaw-angle extraction: a pitched prim's wave dirs
+ *   are rotated by its whole rotation and truncated
+ *   to x/y. (A yaw-only prim is the common case — the
+ *   finite-box plan already requires yaw-only.)
+ * - Float trig: the trunk computes cos/sin on Float
+ *   (PI.toFloat()); the stub uses cosf/sinf on
+ *   (float)M_PI. O = 360 lands within 1e-6 of the
+ *   identity — the harness tolerance is 1e-5, never
+ *   exact equality on rotated vectors.
+ * - The old direct uWaveDir sets are GONE from the
+ *   trunk renderer (the Vec3 import went with them);
+ *   the Linux lp_water_prim_rotate_wave_direction
+ *   (the yaw step, cycle 87) is NOT superseded — the
+ *   resolver calls it for the yaw leg, then applies
+ *   wind + speed on top.
+ *
+ * COUNTED NAMES (this section): +0 session verbs — the
+ * per-sync application lives inside the already-declared
+ * lp_water_prim_draw_sync. The four pure helpers
+ * (lp_water_prim_wind_clamp_speed /
+ * lp_water_prim_wind_clamp_time_scale /
+ * lp_water_prim_wind_resolve /
+ * lp_water_prim_wind_scaled_time) are computed for real
+ * by the stub and are NOT counted names, exactly as the
+ * cycle-57 pure helpers. */
+
+/* S/W/O defaults + clamps (WaterPrimWind.resolve /
+ * WaterPrim.kt parser ranges, spec §3). */
+#define LP_WATER_PRIM_TIME_SCALE_DEFAULT 1.0f
+#define LP_WATER_PRIM_TIME_SCALE_MIN 0.0f
+#define LP_WATER_PRIM_TIME_SCALE_MAX 4.0f
+#define LP_WATER_PRIM_WIND_SPEED_DEFAULT 1.0f
+#define LP_WATER_PRIM_WIND_SPEED_MIN 0.1f
+#define LP_WATER_PRIM_WIND_SPEED_MAX 50.0f
+#define LP_WATER_PRIM_WIND_ROTATION_DEFAULT 0.0f
+
+/* One prim's wave directions after wind, plus its
+ * effective time scale (WaterPrimWind.Resolved). */
+typedef struct {
+    float large_direction[2];
+    float small_direction[2];
+    float time_scale;
+} LpWaterPrimWindResolved;
+
+/*
+ * lp_water_prim_wind_clamp_speed — W (wind speed) coerced
+ * to the spec range [0.1, 50] (WaterPrimWind.resolve:
+ * (windSpeed ?: 1).coerceIn(0.1, 50)). Pure: the stub
+ * computes it.
+ */
+float lp_water_prim_wind_clamp_speed(float speed);
+
+/*
+ * lp_water_prim_wind_clamp_time_scale — S (time scale)
+ * coerced to the spec range [0, 4] (WaterPrimWind.resolve
+ * / scaledTime: (timeScale ?: 1).coerceIn(0, 4)). Pure:
+ * the stub computes it.
+ */
+float lp_water_prim_wind_clamp_time_scale(float time_scale);
+
+/*
+ * lp_water_prim_wind_resolve — WaterPrimWind.resolve: the
+ * description's prim-local wave directions (large_local /
+ * small_local, spec §3 `w`/`v`) through the chain
+ * prim-local -> world (the prim's yaw, rotation as a
+ * quaternion [x, y, z, w] — the full Quat.rotate, then
+ * truncated to x/y) -> wind rotation (wind_rotation
+ * degrees, counterclockwise in XY viewed from +Z) ->
+ * scaled by the wind speed. has_wind_speed /
+ * has_wind_rotation / has_time_scale are 1 when the key
+ * is present in the description, 0 when absent (the
+ * default then applies: W = 1, O = 0, S = 1 — missing
+ * keys reproduce today's values exactly). Returns
+ * LP_OK; LP_INVALID_ARGUMENT when large_local,
+ * small_local, rotation, or out is NULL. Pure: the stub
+ * computes it for real.
+ */
+LpStatus lp_water_prim_wind_resolve(const float large_local[2],
+                                    const float small_local[2],
+                                    const float rotation[4],
+                                    int has_wind_speed,
+                                    float wind_speed,
+                                    int has_wind_rotation,
+                                    float wind_rotation,
+                                    int has_time_scale,
+                                    float time_scale,
+                                    LpWaterPrimWindResolved* out);
+
+/*
+ * lp_water_prim_wind_scaled_time — WaterPrimWind.
+ * scaledTime: the elapsed time scaled by S (null = key
+ * absent = 1, no change). time_seconds * S with S
+ * coerced to [0, 4]. Pure: the stub computes it.
+ */
+float lp_water_prim_wind_scaled_time(float time_seconds,
+                                     int has_time_scale,
+                                     float time_scale);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no new session verb — the
+ * per-sync application lives inside the already-declared
+ * lp_water_prim_draw_sync (the base's sync applies the
+ * resolver per entry per sync; the frame carries the raw
+ * elapsed time and each entry carries its own params +
+ * rotation); no Filament material-instance / engine
+ * symbol (the renderer owns those; the shell's
+ * observable end is the draw set + the resolved
+ * directions through the pure helpers above); no
+ * water.mat GLSL symbol (the shader already consumes
+ * uTime/uWaveDir — no .mat change on the trunk, none
+ * here); no analytic-wave-table symbol (the fallback
+ * tables uDirection01/23 are fixed web-renderer tables
+ * the shell never feeds — W/O deliberately do not move
+ * them); no per-frame tick symbol beyond the sync (the
+ * sync IS the cadence); no displacer-wake symbol of its
+ * own (the wake ripple rides uTime through S — it is
+ * covered by scaled_time); no Qt symbol (the S/W/O
+ * values arrive in the description; Qt 6 owns only the
+ * surrounding UI). */
 
 
 #ifdef __cplusplus
