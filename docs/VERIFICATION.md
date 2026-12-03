@@ -11565,3 +11565,108 @@ truth for this surface.
 - Disk: 53 GB free at cycle start and close — BELOW the 55 GB
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
+
+## Cycle 109 — C caustics shimmer on the refracted colour (Dec 3, 2026)
+
+- Mirror target: C caustics shimmer on the refracted
+  colour (water-prims stack, spec §3), landed on
+  Linkpoint-Android remote main
+  73c9bdb648564af3bf0ea0b6becd46f7c68d2e20 (parent
+  41e8d244, tree 1771fe17, committed 2026-12-03T18:12:01Z
+  = 12:12:01 CST; 5 files +142/−3). Commit + all five
+  blobs verified via the GitHub API this cycle (git blob
+  SHA-1 recomputed from the decoded content with the
+  "blob <size> NUL" frame — all MATCH: water.mat
+  d7b21dda…, WaterPrimRender.kt af308e54…,
+  WaterPrimRenderer.kt 0facc9bd…,
+  WaterCausticsMaterialTest.kt 351a11e0…, water.filamat
+  1583d8d8…; saved in goal hidden_files/scratch-c109/
+  along with commit.json and tree.json). The parent
+  41e8d244 is the TPV fix (fix(tpv): real build version
+  at login, in-app ToS acceptance, not-Linden-Lab
+  disclosure) — cycle 110's target, deliberately NOT
+  folded into this cycle.
+- Landed: C-caustics C ABI contract in
+  include/linkpoint_base.h (LP_WATER_PRIM_CAUSTICS_
+  DEFAULT 0.0f / MIN 0.0f / MAX 10.0f;
+  LpWaterPrimCaustics { value, scale = C/10 };
+  lp_water_prim_caustics_clamp / _resolve / _term /
+  _modulate pure, computed for real by the stub; +0
+  session verbs — the per-sync application lives inside
+  the already-declared lp_water_prim_draw_sync); KDoc
+  updates in the cycle-85 LpWaterPrimParams comment (C
+  CONSUMED now, R/D/P/V still pass through) and the
+  draw-sync section (uCaustics rides every sync, region
+  water never sets it and stays at the .mat default 0);
+  docs/C-CAUSTICS-PARAMETERS.md (model, trunk vectors,
+  Qt 6 consumption + Filament consumption spec, Linux
+  parameters, traps, live legs L-CS-1–L-CS-7);
+  tools/caustics_harness.cpp + stub extension + CMake
+  target.
+- Pinned from the trunk at 73c9bdb6: C parses as a float
+  coerced to [0, 10] (WaterPrim.kt :107 coerceIn(0f,
+  10f) — "12" reaches the sync as 10, "Cabc" is
+  rejected); ResolvedWaterParams.caustics Float?
+  (:113, :504, absent = null); renderer line :453
+  (mi.setParameter("uCaustics", p.caustics ?: 0f) —
+  absent is 0, today's colour exactly); .mat :114
+  declaration with default 0.0, :327-328 fragment lines
+  (float caustic = pow(clamp((1.0 - normal.z) * 4.0,
+  0.0, 1.0), 2.0); refracted *= 1.0 +
+  materialParams.uCaustics * 0.1 * caustic;) — one code
+  site after both wave paths, from the final post-wake
+  normal; only the refracted colour is modulated; the
+  clamp happens BEFORE the square (nz = 0 gives term 1,
+  not 16); C = 10 doubles the refracted colour at full
+  tilt; the floor-projection form was rejected (no
+  light-projection pass); the region water never sets it
+  (stays at the .mat default 0); underwater.mat and the
+  finite-box walls do not consume C. The trunk's five
+  tests transcribed (the exactly-one-read and the
+  renderer-sets vectors are TRUNK-SIDE ONLY — no C ABI
+  symbol can count reads in a .mat this tree does not
+  carry, or read a Kotlin source; the harness pins the
+  single application site + a harness-local feed model
+  instead).
+- Deliberately NOT declared: no new session verb, no
+  Filament material-instance / engine / Texture symbol, no
+  water.mat GLSL symbol, no LpWaterPrimUniformFeed
+  extension (frozen by the cycle-95 harness), no
+  underwater / region-water-setter / wall symbol for C, no
+  per-frame tick symbol beyond the sync, no Qt symbol, no
+  water.filamat binary in this tree (a build artifact).
+  Traps pinned: clamp before square; term from the final
+  post-wake normal, once; refracted-only modulation;
+  C = 0 is today's colour exactly; C coerced [0, 10],
+  absent is 0; region water never sets it (the default
+  IS the contract, unlike Y's explicit 1); underwater.mat
+  does not consume C; floor-projection rejected; matc
+  does NOT resolve //!include (expand against
+  materials/include/ first).
+- Verified: caustics harness compiles clean
+  (g++ -std=c++17 -Wall -Wextra, zero warnings) + runs,
+  all 47 stub checks pass (C1 3, P1 9, R1 8, T1 7, M1 8,
+  F1 4, O1 4, E1 4); full suite TOTAL 7197 [ok] across 82
+  harnesses (7150 cycle-105 baseline + 47 new), all exits
+  0, zero compile warnings; run log at goal
+  hidden_files/scratch-c109/run_all.log. (The naive
+  "FAIL" count in that log is 24 — all known false
+  positives on [ok] lines: the macro harness's FAILED
+  enum values, the diagnostics-popup / media-playback /
+  teleport FAILED state words, the Pailistia test-vector
+  print, and the pr18 harness's "0 check(s) FAILED" pass
+  summary; there are 0 "  [FAIL]" lines and 0 compile
+  failures.) Local OpenSim answers on 127.0.0.1:9000
+  (HTTP 404 = grid listening; grid was UP at cycle start
+  and close, no restore needed); nothing downloaded,
+  /tmp harness binaries removed.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live caustics legs
+  L-CS-1–L-CS-7 wait on the .so (+ Qt 6 + the Filament
+  3D view + a live session with scripted water prims).
+- Catch-up for next cycle: base C ABI export landing → link
+  real .so → all 82 harnesses live vs local OpenSim → Qt 6
+  build proof on a machine with Qt.
+- Base follow-ups BF-CS-1 (export landing) is the base
+  sessions' work. The header stays a documented target
+  contract until the export lands.

@@ -26970,8 +26970,11 @@ typedef struct {
  * section at the end of this header. (UPDATE cycle 105:
  * Y is CONSUMED now too — e32ae6d3; uDynamicWaves rides every
  * sync from the entry params, see the Y DYNAMIC WAVES
- * section at the end of this header. R/D/P/C/V still
- * pass through as-is.) */
+ * section at the end of this header. (UPDATE cycle 109:
+ * C is CONSUMED now too — 73c9bdb6; uCaustics rides every
+ * sync from the entry params, see the C CAUSTICS section
+ * at the end of this header. R/D/P/V still pass through
+ * as-is.) */
 typedef struct {
     float colour[3];
     /* Face-0 alpha (spec §2, b8e4fb27): the wall colour's
@@ -27874,7 +27877,15 @@ void lp_water_prim_draw_destroy(LpWaterPrimDrawSet* set);
  * resolved by lp_water_prim_dynamic_waves_resolve and
  * carried by this sync from the entry params. The
  * region water sets uDynamicWaves 1 at creation, not
- * through this sync.) The prims'
+ * through this sync.) (UPDATE cycle 109: uCaustics
+ * rides every sync too — set from the entry's params
+ * (p.caustics ?: 0f) alongside the feed, see the C
+ * CAUSTICS section at the end of this header; the feed
+ * struct itself is NOT extended for C either — the C
+ * value is resolved by lp_water_prim_caustics_resolve
+ * and carried by this sync from the entry params. The
+ * region water never sets uCaustics and stays at the
+ * .mat default 0.) The prims'
  * own faces are hidden by the same call (see
  * lp_water_prim_draw_is_hidden); the entities stay in the
  * scene graph, so picking still hits them.
@@ -32350,6 +32361,303 @@ float lp_water_prim_region_water_dynamic_waves(void);
  * the region water — take the pinned constant above,
  * see the EXCLUSIONS); no per-frame tick symbol beyond
  * the sync (the sync IS the cadence); no Qt symbol
+ * (Qt 6 owns only the surrounding UI). */
+
+/* ---- Killer Frost water prims: C CAUSTICS SHIMMER ON
+ * THE REFRACTED COLOUR (mirror cycle 109, Dec 3, 2026)
+ * — the C ABI consumer contract: the symbols the
+ * Qt/Filament side uses to feed the description's
+ * caustics strength into the material as uCaustics, and
+ * the CPU-side reference model of what water.mat does
+ * with it. Source: Linkpoint-Android remote main
+ * 73c9bdb648564af3bf0ea0b6becd46f7c68d2e20 (parent
+ * 41e8d244d48eb6e84b59aa0bc7e46e0b4be058fb, tree
+ * 1771fe1792935f38df5a7146370ca482fb9bb8b5,
+ * committed 2026-12-03T18:12:01Z, "feat(app): Killer
+ * Frost water prims — C caustics shimmer on the
+ * refracted colour"). Files: materials/water.mat +22/-1
+ * (blob d7b21ddab8959d16ef8a027b6cf93e65d70db609,
+ * 22,874 B), WaterPrimRender.kt +3/-1 (blob
+ * af308e547a08a882f1a16b97b25b5c28cada24dd, 25,900 B),
+ * WaterPrimRenderer.kt +10/-1 (blob
+ * 0facc9bde99dfc841129b5412f7b3c9585dd53b7, 27,970 B),
+ * WaterCausticsMaterialTest.kt +107 NEW (blob
+ * 351a11e0f74dfb5e4e3200cc26db6f7f47b1c620, 5,307 B),
+ * water.filamat (binary, blob
+ * 1583d8d8b0551635c3d8bb736d000833bfe38df4, 31,745 B,
+ * recompiled with matc 1.81). Commit + all five blobs
+ * verified via the GitHub API this cycle (git blob
+ * SHA-1 recomputed from the decoded content with the
+ * "blob <size> NUL" frame, all MATCH; saved in
+ * hidden_files/scratch-c109/ along with the trunk
+ * files at 73c9bdb6). The parent 41e8d244 is the TPV
+ * fix — cycle 110's target, deliberately NOT folded
+ * into this cycle.
+ *
+ * SPEC §3 C (0-10, default 0): the description key `C`
+ * parses as a float coerced to [0, 10] (WaterPrim.kt
+ * :107: 'C' -> parseFloat(value)?.let { s = s.copy(
+ * caustics = it.coerceIn(0f, 10f)) }); it flows through
+ * WaterPrimSettings.caustics into
+ * ResolvedWaterParams.caustics (WaterPrimRender.kt
+ * :113, :504 — a nullable Float?, absent = null) and
+ * the renderer sets it every sync
+ * (WaterPrimRenderer.kt :453):
+ *   mi.setParameter("uCaustics", p.caustics ?: 0f)
+ * Absent is 0 — today's colour exactly. The C ABI
+ * already carries the key in LpWaterPrimSettings /
+ * LpWaterPrimParams (has_caustics / caustics, cycles
+ * 85/86; the stub's parser already clamps it to
+ * [0, 10]); this section adds the uniform-value
+ * contract + the caustic formula, not a second copy
+ * of the key.
+ *
+ * THE .MAT (water.mat at 73c9bdb6): the parameter is
+ * declared float with an explicit default 0.0 (:114):
+ *   { type : float,  name : uCaustics, default : 0.0 }
+ * The trunk choice (the .mat comment, :313-326): the
+ * spec gives the key and range but NO formula, and the
+ * floor-projection form (light focused onto the floor
+ * below the surface) needs a light-projection pass the
+ * trunk does not have — so this is a SURFACE form: the
+ * refracted colour is brightened where the wave field
+ * tilts the surface normal. One code site, after both
+ * wave paths, from the final (post-wake) normal
+ * (:327-328, verbatim):
+ *   float caustic = pow(clamp((1.0 - normal.z) * 4.0,
+ *       0.0, 1.0), 2.0);
+ *   refracted *= 1.0 + materialParams.uCaustics * 0.1
+ *       * caustic;
+ * The clamp happens BEFORE the square: the tilt factor
+ * (1 - normal.z) * 4 is clamped to [0, 1] and then
+ * squared, so caustic is in [0, 1] — flat water
+ * (normal.z = 1) gives 0, a facet tilted to
+ * normal.z <= 0.75 gives 1. The strength scales with
+ * C/10, so C = 0 is today's colour exactly and C = 10
+ * doubles the refracted colour at full tilt. Only the
+ * refracted colour is modulated — the sky reflection
+ * and the glint are not. The wake tilt moves it too
+ * (the normal is post-wake). Rejected by the trunk
+ * (recorded in the test docstring): a caustic pattern
+ * from the interference of the two small-wave layers —
+ * it would need its own pinned pattern and would only
+ * exist in the normal-mapped path, leaving the
+ * analytic fallback without one.
+ *
+ * C = 0 IDENTITY: at C = 0 the multiplier is 1.0 +
+ * 0.0 * caustic = 1.0 whatever the normal, so the
+ * refracted colour is today's colour exactly. The
+ * harness pins this by comparing the C-aware modulate
+ * helper at C = 0 against the raw refracted input, and
+ * by checking the flat-normal term is 0 at every C.
+ *
+ * WHAT MOVES WITH C (and what does not): only the
+ * refracted colour moves, through the normal it
+ * derives from — the sky reflection and the glint
+ * read the same normal but are NOT modulated (their
+ * lines sit outside the two caustic lines). The
+ * normal itself does NOT move with C: C is applied
+ * after the normal is final, so the wave field, the
+ * fresnel and the glint are identical at every C —
+ * the same standing as T's glint uniforms, one step
+ * further: here even the reflected radiance is
+ * untouched. T and Y still do their own work upstream
+ * of the caustic site (T boosts the small-wave slope,
+ * Y gates the phase); the caustic term reads the
+ * normal they produce, so a T-boosted or Y-frozen
+ * field shimmers accordingly — the harness pins the
+ * ordering with a T-moved normal fixture (the same
+ * waves give a larger caustic at T = 1 than at
+ * T = 0, O1).
+ *
+ * THE FEED: there is NO new session verb for C — the
+ * per-sync application lives inside the
+ * already-declared lp_water_prim_draw_sync, which
+ * sets uCaustics per kept prim per sync from the
+ * entry's params (p.caustics ?: 0f), alongside the
+ * LpWaterPrimUniformFeed. The feed struct itself is
+ * NOT extended for C: its builder signature is frozen
+ * by the cycle-95 harness, and the C value already
+ * rides the sync on every entry through
+ * LpWaterPrimParams.has_caustics / caustics.
+ * LpWaterPrimCaustics + lp_water_prim_caustics_
+ * resolve is the per-sync value the sync must set:
+ * absent -> 0f, present -> the parsed (already
+ * [0, 10]-coerced) value. The Qt/Filament side calls
+ * the sync; it never sets a water uniform itself.
+ *
+ * EXCLUSIONS (pinned by the trunk test docstring):
+ * the region water NEVER sets uCaustics and stays at
+ * the .mat default 0 (it has no description to carry
+ * a C from); underwater.mat has no wave terms and does
+ * NOT consume C (the underwater variant swaps the
+ * material instance — C rides only the water.mat
+ * instance); the finite-box side walls (prim_blend,
+ * NOT water.mat) do NOT consume C either.
+ *
+ * TRUNK VECTORS (WaterCausticsMaterialTest.kt, 5/5
+ * at 73c9bdb6 — the suite pins the water.mat contract
+ * at source level; the harness transcribes the
+ * checkable ones):
+ * - causticsUniformDeclared: uCaustics declared as
+ *   float with default 0.0 ("{ type : float, name :
+ *   uCaustics, default : 0.0 }").
+ * - causticTermFromSurfaceNormal: the caustic line
+ *   is the tilt-squared one ("float caustic =
+ *   pow(clamp((1.0 - normal.z) * 4.0, 0.0, 1.0),
+ *   2.0);") — flat water gives 0, tilted facets up
+ *   to 1.
+ * - refractedModulatedByCaustics: the refracted
+ *   line is scaled by 1 + C/10 * caustic, after the
+ *   refracted colour is computed and after the
+ *   caustic term ("refracted *= 1.0 +
+ *   materialParams.uCaustics * 0.1 * caustic;").
+ * - causticsReadInExactlyOnePlace: uCaustics is read
+ *   exactly once in water.mat (the refracted
+ *   modulation). TRUNK-SIDE ONLY: no C ABI symbol
+ *   can count reads in a .mat the Linux tree does
+ *   not carry; the harness pins the single
+ *   application site instead (the modulate helper)
+ *   and the doc records the count.
+ * - primRendererSetsCausticsFromResolvedParams: the
+ *   prim renderer sets uCaustics from p.caustics
+ *   ("mi.setParameter(\"uCaustics\", p.caustics ?:
+ *   0f)"). TRUNK-SIDE ONLY: it reads a Kotlin source
+ *   file; the harness pins the same line through a
+ *   harness-local feed model (F1).
+ *
+ * TRAPS (do not "fix" them):
+ * - The clamp happens BEFORE the square — the tilt
+ *   factor is clamped to [0, 1] and then squared. Do
+ *   not "simplify" to squaring first: (1 - nz) * 4
+ *   exceeds 1 for nz < 0.75, and squaring first
+ *   would let the caustic exceed 1.
+ * - The term is computed from the FINAL post-wake
+ *   normal, once, after both wave paths — do not
+ *   compute it per path, and do not use a pre-wake
+ *   normal: the wake tilt must move the shimmer.
+ * - Only the refracted colour is modulated — do not
+ *   "fix" the sky reflection or the glint to shimmer
+ *   too; they are separate terms and the trunk test
+ *   counts exactly one uCaustics read.
+ * - C = 0 is today's colour exactly, not
+ *   approximately — the multiplier is 1.0 + 0, so
+ *   the C-aware path must reproduce the input
+ *   refracted colour bit-for-bit at C = 0.
+ * - C is parsed coerced to [0, 10] and the renderer
+ *   takes absent as 0 — the C ABI clamp mirrors the
+ *   parser, it is not a second opinion: a
+ *   description value of 12 reaches the sync as 10.
+ * - The region water NEVER sets uCaustics — it stays
+ *   at the .mat default 0, which is also Filament's
+ *   zero-initialisation. Do not "fix" it to set 0
+ *   explicitly; unlike Y's explicit 1, the C
+ *   contract is the default.
+ * - underwater.mat does not consume C — do not wire
+ *   the shimmer into the underwater variant.
+ * - The floor-projection form was REJECTED — do not
+ *   reintroduce a light-projection pass to focus
+ *   caustics onto the floor; the surface form is the
+ *   trunk choice.
+ *
+ * COUNTED NAMES (this section): +0 session verbs —
+ * the per-sync application lives inside the
+ * already-declared lp_water_prim_draw_sync. The four
+ * pure helpers (lp_water_prim_caustics_clamp /
+ * lp_water_prim_caustics_resolve /
+ * lp_water_prim_caustics_term /
+ * lp_water_prim_caustics_modulate) are computed for
+ * real by the stub and are NOT counted names, exactly
+ * as the cycle-96 pure helpers. */
+
+/* C caustics range (spec §3 `C`, 0-10; WaterPrim.kt
+ * :107 coerces the parsed value to [0, 10]; the
+ * renderer takes an absent key as 0). */
+#define LP_WATER_PRIM_CAUSTICS_DEFAULT 0.0f
+#define LP_WATER_PRIM_CAUSTICS_MIN 0.0f
+#define LP_WATER_PRIM_CAUSTICS_MAX 10.0f
+
+/* One prim's per-sync caustics value: the uCaustics
+ * uniform (0..10, 0 when the key is absent) and its
+ * strength scale (C/10) applied to the caustic term. */
+typedef struct {
+    float value;
+    float scale;
+} LpWaterPrimCaustics;
+
+/*
+ * lp_water_prim_caustics_clamp — C coerced to the
+ * spec range [0, 10] (WaterPrim.kt :107 coerceIn(0f,
+ * 10f)). Pure: the stub computes it.
+ */
+float lp_water_prim_caustics_clamp(float caustics);
+
+/*
+ * lp_water_prim_caustics_resolve — the per-sync
+ * uCaustics value for one prim: absent (has_ = 0) ->
+ * value 0.0f, scale 0.0f; present -> the parsed value
+ * clamped to [0, 10] (the parser already coerced it;
+ * the clamp here is the same rule, not a second
+ * opinion) and scale value * 0.1f. Mirrors
+ * WaterPrimRenderer.kt :453 (p.caustics ?: 0f).
+ * Returns LP_OK; LP_INVALID_ARGUMENT when out is
+ * NULL. Pure: the stub computes it for real.
+ */
+LpStatus lp_water_prim_caustics_resolve(int has_caustics,
+                                        float caustics,
+                                        LpWaterPrimCaustics* out);
+
+/*
+ * lp_water_prim_caustics_term — the water.mat :327
+ * caustic term on the CPU: caustic = pow(clamp((1 -
+ * normal_z) * 4, 0, 1), 2). Flat water (normal_z =
+ * 1) gives 0; a facet tilted to normal_z <= 0.75
+ * gives 1. normal_z is the final (post-wake) surface
+ * normal's z — the caller supplies it after both wave
+ * paths, never a per-path normal. Pure: the stub
+ * computes it for real.
+ */
+float lp_water_prim_caustics_term(float normal_z);
+
+/*
+ * lp_water_prim_caustics_modulate — the water.mat
+ * :328 refracted modulation on the CPU:
+ * refracted_out = refracted * (1 + clamp(C) * 0.1 *
+ * term(normal_z)). At C = 0 the output equals the
+ * input exactly; at C = 10 and full tilt (term 1)
+ * the refracted colour doubles. ONLY the refracted
+ * colour is modulated — the caller passes the
+ * refracted colour and nothing else; the sky
+ * reflection and the glint never reach this helper.
+ * Returns LP_OK; LP_INVALID_ARGUMENT when any
+ * pointer is NULL. Pure: the stub computes it for
+ * real.
+ */
+LpStatus lp_water_prim_caustics_modulate(
+    const float refracted[3],
+    float normal_z,
+    float caustics,
+    float refracted_out[3]);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no new session verb — the
+ * per-sync application lives inside the already-declared
+ * lp_water_prim_draw_sync (the base's sync sets
+ * uCaustics per kept prim per sync from the entry
+ * params); no Filament material-instance / engine /
+ * Texture symbol (the renderer owns those; the shell's
+ * observable end is the draw set + the resolved value
+ * through the pure helpers above); no water.mat GLSL
+ * symbol (the shader text is pinned on the CPU side
+ * through the helpers above, not carried on the ABI);
+ * no LpWaterPrimUniformFeed extension (the feed
+ * builder's signature is frozen by the cycle-95
+ * harness — C rides the sync from the entry params,
+ * not the feed); no underwater / region-water-setter /
+ * wall symbol for C (they do not consume it — the
+ * region water stays at the .mat default 0, see the
+ * EXCLUSIONS); no per-frame tick symbol beyond the
+ * sync (the sync IS the cadence); no Qt symbol
  * (Qt 6 owns only the surrounding UI). */
 
 #ifdef __cplusplus

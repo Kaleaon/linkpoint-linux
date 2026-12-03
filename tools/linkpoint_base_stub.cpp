@@ -20386,4 +20386,83 @@ float lp_water_prim_region_water_dynamic_waves(void) {
     return LP_WATER_PRIM_DYNAMIC_WAVES_ANIMATED;
 }
 
+/* ------------------------------------------------------------------
+ * C CAUSTICS (mirror cycle 109, Dec 3, 2026): the
+ * description's caustics strength as uCaustics — the
+ * surface-caustic shimmer on the refracted colour in
+ * water.mat :327-328 at 73c9bdb6. Pure helpers, computed
+ * for real: the [0, 10] clamp, the per-sync resolve
+ * (absent -> 0, present -> the parsed value), the
+ * tilt-squared caustic term from the final (post-wake)
+ * normal, and the refracted-only modulation. The
+ * per-sync application itself lives inside
+ * lp_water_prim_draw_sync (already declared, still
+ * LP_NOT_LINKED) — the stub holds no live draw set, so
+ * there is no session verb to fail honestly here. The
+ * region water never sets uCaustics and stays at the
+ * .mat default 0; there is no region-water helper to
+ * write — the default IS the contract.
+ * ------------------------------------------------------------------ */
+
+float lp_water_prim_caustics_clamp(float caustics) {
+    /* WaterPrim.kt :107: coerceIn(0f, 10f) — the parser
+     * already coerced the value; this is the same rule,
+     * not a second opinion. */
+    return wp_clamp(caustics, LP_WATER_PRIM_CAUSTICS_MIN,
+                    LP_WATER_PRIM_CAUSTICS_MAX);
+}
+
+LpStatus lp_water_prim_caustics_resolve(int has_caustics,
+                                        float caustics,
+                                        LpWaterPrimCaustics* out) {
+    if (out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* WaterPrimRenderer.kt :453: p.caustics ?: 0f —
+     * absent is today's colour exactly. */
+    if (!has_caustics) {
+        out->value = LP_WATER_PRIM_CAUSTICS_DEFAULT;
+        out->scale = 0.0f;
+        return LP_OK;
+    }
+    out->value = lp_water_prim_caustics_clamp(caustics);
+    out->scale = out->value * 0.1f;
+    return LP_OK;
+}
+
+float lp_water_prim_caustics_term(float normal_z) {
+    /* water.mat :327: float caustic = pow(clamp((1.0 -
+     * normal.z) * 4.0, 0.0, 1.0), 2.0); — the clamp
+     * happens BEFORE the square, so the term is in
+     * [0, 1]: flat water (normal.z = 1) gives 0, a facet
+     * tilted to normal.z <= 0.75 gives 1. */
+    float tilt = (1.0f - normal_z) * 4.0f;
+    if (tilt < 0.0f) tilt = 0.0f;
+    if (tilt > 1.0f) tilt = 1.0f;
+    return tilt * tilt;
+}
+
+LpStatus lp_water_prim_caustics_modulate(
+    const float refracted[3],
+    float normal_z,
+    float caustics,
+    float refracted_out[3]) {
+    if (refracted == nullptr || refracted_out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* water.mat :328: refracted *= 1.0 +
+     * materialParams.uCaustics * 0.1 * caustic; — only
+     * the refracted colour is modulated. At C = 0 the
+     * factor is exactly 1.0, so the output equals the
+     * input; at C = 10 and full tilt the refracted
+     * colour doubles. */
+    const float factor =
+        1.0f + lp_water_prim_caustics_clamp(caustics) * 0.1f *
+                   lp_water_prim_caustics_term(normal_z);
+    for (int i = 0; i < 3; i++) {
+        refracted_out[i] = refracted[i] * factor;
+    }
+    return LP_OK;
+}
+
 } // extern "C"

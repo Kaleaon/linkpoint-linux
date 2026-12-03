@@ -1651,3 +1651,25 @@ add_executable(dynamic_waves_harness
     tools/dynamic_waves_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(dynamic_waves_harness PRIVATE include)
+
+# caustics_harness — mirror cycle 109 (Dec 3, 2026):
+# Killer Frost water prims, C caustics shimmer on the
+# refracted colour (Android remote main 73c9bdb6 —
+# "feat(app): Killer Frost water prims — C caustics shimmer
+# on the refracted colour"). The four pure helpers
+# (clamp / resolve / term / modulate) are computed for
+# real by the stub against the trunk's water.mat :114
+# declaration and :327-328 fragment lines and the
+# WaterCausticsMaterialTest 5/5 vectors; the per-sync
+# application (uCaustics per kept prim per sync inside
+# lp_water_prim_draw_sync) and the refracted-only rule
+# are pinned through harness-local models — the sync
+# itself stays LP_NOT_LINKED until the base exports the
+# ABI. Same standing as the other harnesses: a LINK CHECK
+# ONLY. water.mat DID change on the trunk this cycle (the
+# uCaustics declaration + the two fragment lines); no Qt 6
+# build.
+add_executable(caustics_harness
+    tools/caustics_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(caustics_harness PRIVATE include)
