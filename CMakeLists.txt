@@ -1363,6 +1363,26 @@ add_executable(water_prim_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(water_prim_harness PRIVATE include)
 
+# water_draw_harness — mirror cycle 87 (Dec 2, 2026): Killer Frost
+# water prims, draw half (Android remote main 7e523fd1; decision
+# half was cycle 85, 0fb524a8). The pure helpers (sculpt gate,
+# footprint-vertex projection, footprint bounds, index guard,
+# prim-local wave-direction rotation, analytic wave tables) are
+# computed for real by the stub, transcribed from
+# WaterPrimRender.surfaceFootprint / WaterPrimRenderer.sync /
+# footprintBounds / updateUniforms / Math.kt Quat.rotate at
+# 7e523fd1; surface_footprint and the draw-set verbs fail
+# honestly as LP_NOT_LINKED until the base exports the ABI.
+# Same standing as the other harnesses: a LINK CHECK ONLY. The
+# Filament consumption (one water entity per marked prim, hide
+# the prim's faces, draw water on the surface faces at
+# waterLevel) and the live legs are specified in
+# docs/WATER-PRIMS-DRAW-PARAMETERS.md, not probed here.
+add_executable(water_draw_harness
+    tools/water_draw_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(water_draw_harness PRIVATE include)
+
 # pr18_payment_group_harness — mirror cycle 86 (Dec 2, 2026): PR #18
 # payment post-merge regressions (Android remote main 15ea10ce;
 # WorldActionSheet zero-UUID pay-target fallback, group-owned

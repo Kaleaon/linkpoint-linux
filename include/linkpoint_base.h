@@ -26726,21 +26726,30 @@ LpStatus lp_inventory_fetch_notecard_text(const char* item_id, const char* asset
  * to the raw local normal. The water level is the top (max world
  * Z) of the surface faces' vertices. The mesh handed in is the
  * prim's local-frame geometry (PrimVolume.build for parametric
- * prims). Mesh/sculpt prims are NotWater for now: the spec says
- * any shape works, but supplying a mesh as a PrimMesh needs the
+ * prims). ANY sculpt prim is NotWater for now: the spec says any
+ * shape works, but supplying a sculpt as a PrimMesh needs the
  * LlMesh->PrimMesh conversion, which is a follow-up — the
  * surface/level math here is shape-agnostic once the mesh
- * arrives. "Camera inside" (ray parity against the mesh) is NOT
+ * arrives. (7e523fd1, mirror cycle 87, widened this gate:
+ * cycle 85 gated only sculpt kind MESH; the trunk now returns
+ * NotWater for ANY sculpt, because the drawn shape is the
+ * sculpt, not the parametric volume. The C ABI parameter below
+ * was renamed is_mesh_sculpt -> has_sculpt to match; see the
+ * cycle-87 draw section.) "Camera inside" (ray parity against
+ * the mesh) is NOT
  * computed here: the trunk has no per-prim underwater path yet,
  * and the spec marks it best-effort. It belongs with the
  * underwater renderer work, not this decision module.
  *
  * Renderer integration (drawing the water in place of the marked
- * prim's faces) is still owed on Android itself — nothing on
- * screen changes from the trunk file alone, and the plan stays
- * labelled unverified until a device/CI run proves it. The same
- * holds here: this section is the contract + parameters +
- * harness, NOT a draw.
+ * prim's faces) LANDED on Android in 7e523fd1 (mirror cycle 87
+ * below) — but nothing on screen is proven yet: the trunk file
+ * itself is labelled unverified until a device/CI run proves
+ * it, and the same holds here: this section is the contract +
+ * parameters + harness, NOT a draw. The draw half is
+ * contracted in the cycle-87 section below; the finite-box
+ * side walls are NOT in 7e523fd1 (water.mat flattens z) and
+ * stay a follow-up there too.
  *
  * TRUNK VECTORS (WaterPrimRenderTest.kt, 13/13 — recorded here
  * as real-.so expectations; the harness checks the pure helpers
@@ -26984,7 +26993,8 @@ typedef enum LpWaterPrimPlanKind {
 } LpWaterPrimPlanKind;
 
 /* The render plan for a marked prim (WaterPrimRender.Plan).
- * kind NOT_WATER: unmarked, mesh/sculpt, or no surface faces.
+ * kind NOT_WATER: unmarked, any sculpt (since 7e523fd1), or no
+ * surface faces.
  * kind DISPLACER: a displacer, not water — only displacer_cut
  * (+ wake when present) is meaningful. kind WATER: surface
  * faces (local-frame indices), waterLevel (world Z of the top
@@ -27014,7 +27024,7 @@ typedef struct {
 /* The prim's local-frame mesh (PrimMesh). Opaque: the base
  * supplies it from its scene graph (PrimVolume.build for
  * parametric prims); the shell never builds one, so there is
- * no create verb. Mesh/sculpt prims are NotWater until the
+ * no create verb. Any sculpt prim is NotWater until the
  * LlMesh->PrimMesh supply lands (base follow-up). */
 typedef struct LpWaterPrimMesh LpWaterPrimMesh;
 
@@ -27184,17 +27194,21 @@ LpStatus lp_water_prim_resolve_params(const LpWaterPrimSettings* settings,
  * the object's own position/rotation; for a child prim the
  * caller must resolve the linkset chain first, because the
  * object fields are parent-relative. scale is the prim's
- * scale; is_mesh_sculpt is 1 when obj.sculpt.kind == MESH
- * (NotWater); has_flexible is obj.hasFlexible. face0_rgba /
+ * scale; has_sculpt is 1 when obj.sculpt != null, any kind
+ * (NotWater since 7e523fd1 — the parameter was named
+ * is_mesh_sculpt in cycle 85, when only MESH kind gated);
+ * has_flexible is obj.hasFlexible. face0_rgba /
  * has_face0 carry the face-0 texture entry for the colour/
  * clarity resolution (NULL rgba with has_face0 0 means "no
  * texture entry yet"). Returns LP_NOT_LINKED until the export
  * lands (the mesh, the SimObject, and the live EEP Water all
  * live in the base); out is left untouched. The trunk's
  * decision order is pinned for the real implementation:
- * displacer first, then mesh/sculpt -> NotWater, then empty
- * surface -> NotWater, else Water with level / finite-box /
- * bounds / flexibility as in LpWaterPrimPlan.
+ * displacer first, then ANY sculpt -> NotWater (7e523fd1
+ * widened this from MESH-kind-only; the D1/F85-3 sculpt-gate
+ * gap is answered), then empty surface -> NotWater, else
+ * Water with level / finite-box / bounds / flexibility as
+ * in LpWaterPrimPlan.
  */
 LpStatus lp_water_prim_plan_for(const char* object_id,
                                 const LpWaterPrimMesh* mesh,
@@ -27203,7 +27217,7 @@ LpStatus lp_water_prim_plan_for(const char* object_id,
                                 const LpWaterPrimEepWater* eep,
                                 const float face0_rgba[4],
                                 int has_face0,
-                                int is_mesh_sculpt,
+                                int has_sculpt,
                                 int has_flexible,
                                 const float scale[3],
                                 const float world_position[3],
@@ -27275,14 +27289,16 @@ LpStatus lp_water_prim_tracker_clear(LpWaterPrimTracker* tracker);
 int lp_water_prim_tracker_marked_count(const LpWaterPrimTracker* tracker);
 
 /* Deliberately NOT declared here (do not add without a
- * trunk-or-base source): no Filament/renderer symbol (the
- * draw — hide the marked prim's faces, draw water on the
- * surface faces at waterLevel, finite-box side walls — is
- * the next chunk, and is still owed on Android itself); no
+ * trunk-or-base source): no Filament/renderer symbol — the
+ * DRAW half is contracted in the cycle-87 section below
+ * (7e523fd1), NOT here; the finite-box side walls are in
+ * NEITHER section (not in the trunk commit either —
+ * water.mat flattens z; they need their own material,
+ * a follow-up); no
  * camera-inside/underwater symbol (ray parity against the
  * mesh stays with the underwater renderer work); no
  * LlMesh->PrimMesh conversion symbol (the mesh supply is a
- * base follow-up — mesh/sculpt prims are NotWater until it
+ * base follow-up — any sculpt prim is NotWater until it
  * lands); no flexi-deform symbol (the level is from the
  * undeformed mesh until the flexi deform lands); no
  * description-fetch symbol (the tracker only reports
@@ -27295,6 +27311,505 @@ int lp_water_prim_tracker_marked_count(const LpWaterPrimTracker* tracker);
  * territory); no Qt symbol (the water-prim UI, if any, is
  * Qt 6 widgets; layout, keyboard-first Tab/Enter/Esc, and
  * the resizable window live in the parameters doc). */
+
+
+/* ==================================================================
+ * Killer Frost water prims — DRAW half (mirror cycle 87)
+ * ------------------------------------------------------------------
+ * MIRROR TARGET: the draw half, landed on Kaleaon/Linkpoint-Android
+ * remote main 7e523fd1 (commit 7e523fd1ed6e6c5c991bd3c61cf251af612d8de0,
+ * parent 36ff94f7, tree 49d47df30c31509dd3ad6c2efacfc32488e3209d,
+ * committed 2026-12-03T04:05:43Z; 5 files +453/-21), read in FULL
+ * via the GitHub API this cycle (compare 36ff94f7...7e523fd1,
+ * ahead 1, behind 0; saved in goal hidden_files/scratch-c87/
+ * draw-half.diff; Math.kt at 7e523fd1 saved as Math-7e523fd1.kt):
+ *   app/.../world/WaterPrimRenderer.kt      (+260, NEW)
+ *   app/.../world/WorldRenderer.kt          (+74/-0)
+ *   app/.../world/EnvironmentRenderer.kt    (+24/-16)
+ *   core/.../scene/WaterPrimRender.kt       (+42/-5)
+ *   core/.../WaterPrimRenderTest.kt         (+53/-0)
+ * The render-decision half is cycle 85 above (0fb524a8); this
+ * section mirrors ONLY the draw-half DELTA on top of it. The
+ * design source is studio-plan/water-prims-format.md §4 as
+ * cited by the commit (NEW-VERSION-DESIGN.md carries NO
+ * water-prims treatment — the trunk files are the design
+ * truth for this surface). PR #6 content is NOT fetched,
+ * checked out, read, or mirrored in any form (s287 flag —
+ * merge 9d206282 has no Joe go-ahead yet); PR #12 and PR #19
+ * are NOT mirrored this cycle.
+ *
+ * What the draw half DOES (WaterPrimRenderer + WorldRenderer.
+ * syncWaterPrims, EnvironmentRenderer.setAtmosphereUniforms):
+ * one water entity per marked prim — its surface footprint
+ * (the surface faces' triangles in world XY at z = 0; the
+ * water material's vertex stage lifts every vertex to
+ * uWaterHeight, exactly like the region water quad) with its
+ * own water material instance, driven by the plan's resolved
+ * parameters. The prim's own faces are hidden
+ * (INVISIBLE_APPEARANCE via refreshTextures, one face at a
+ * time, only faces not already hidden); the prim entity
+ * itself stays in the scene graph, so picking still hits it
+ * — touch, edit and right-click keep working. The sync runs
+ * on the object-sync cadence (scene version change or
+ * 500 ms), like the region water's ~1/s cadence; the time
+ * and camera uniforms ride every sync, so the waves keep
+ * moving. Uniform sets are unconditional per sync (the
+ * region water does the same); only the normal-map bind is
+ * applied-id gated.
+ *
+ * CORE DELTA in this commit (WaterPrimRender.kt +42/-5):
+ * (a) planFor now returns NotWater for ANY sculpt, not just
+ * mesh kind — the drawn shape is the sculpt, not the
+ * parametric volume. This answers the cycle-85 D1/F85-3
+ * sculpt-gate gap: sculpt type 1 (SCULPT) AND type 5 (MESH)
+ * both plan to NotWater now. The C ABI parameter below was
+ * renamed is_mesh_sculpt -> has_sculpt to match.
+ * (b) NEW surfaceFootprint(plan, mesh, worldPosition,
+ * worldRotation, scale): the surface faces' triangles in
+ * world space, projected to the XY plane at z = 0 — a
+ * de-indexed triangle soup (indexCount = positions/3).
+ * A tilted top face projects to its footprint: the water
+ * surface is flat at the plan's level by the spec's rule,
+ * whatever the prim's tilt; overlapping projected triangles
+ * blend like the region water's single quad. Empty face
+ * indices fall back to the face's vertex order. The entity
+ * transform stays identity (the region water quad works
+ * the same way).
+ *
+ * THE DRAW, piece by piece (WaterPrimRenderer.kt):
+ * - sync(entries, sample, camera, timeSeconds, pixelAngle):
+ *   skip entries with a null objectId or indexCount 0 or
+ *   > 65535 (USHORT index buffer); create one PrimWater
+ *   per new prim; rebuild geometry when the footprint
+ *   positions change; destroy prims that fell out of the
+ *   keep set; push per-sync uniforms for every kept prim.
+ * - create: a fresh water material instance with the
+ *   WATER_WAVES analytic tables (the same constants
+ *   EnvironmentRenderer sets on the region water instance);
+ *   uNormalMap/uNormalMap2 bound white until the fetch
+ *   lands, uUseNormalMap 0; uWaterBlend 0; uEnvironmentMap
+ *   whiteCubemap (never sampled), uUseEnvironmentMap 0
+ *   (analytic atmosphereColor until the cubemap bind lands);
+ *   vertex buffer POSITION FLOAT3, vertexCount =
+ *   indexCount; index buffer USHORT 0..indexCount-1
+ *   (de-indexed); renderable culling(false),
+ *   castShadows(false), receiveShadows(false), bounding
+ *   box from footprintBounds; scene.addEntity.
+ * - footprintBounds(positions, waterLevel): the XY min/max
+ *   of the footprint, Box(centreX, centreY, waterLevel,
+ *   halfX, halfY, 1.0f). (Rebuild does NOT reset the box:
+ *   the entity is built with culling(false), so the stale
+ *   box is never consulted — there is no setBoundingBox
+ *   on RenderableManager.)
+ * - updateUniforms per sync: the shared atmosphere block
+ *   (see below); uFogColor = the plan params' colour
+ *   (face-0 colour, spec §2); uFogDensity = the
+ *   clarity-derived fog density; uFresnelScale /
+ *   uFresnelOffset from the params; uLightDir / uLightColor
+ *   from the EnvSample state; uSurfaceAmbient = the RAISED
+ *   sunAmbient when the sun is up, else moonAmbient
+ *   (design §6, E-6, session 259 — the trunk's flat
+ *   analogue of the viewer's raised amblit for water);
+ *   uCameraPos, uTime, uPixelAngle, uWaterHeight =
+ *   plan.waterLevel; uWaveDir1/uWaveDir2 = the description's
+ *   prim-local wave directions rotated into world frame by
+ *   the prim's yaw (the shader scrolls on world XY);
+ *   uNormalScaleMap = params.waveletNormalScale;
+ *   uWaterBlend 0; the normal map (the description's
+ *   single map in BOTH slots, no cross-fade, blend stays
+ *   0; a map that has not landed yet keeps the analytic
+ *   waves); the PBR glint — uRoughness =
+ *   WaterGlint.glintRoughness(blurMultiplier), uReflectionLod
+ *   = probeLod(rough, DynamicCubemap.levelsFor()),
+ *   uSpecular = waterSpecular(lightDiffuse, lightDirection)
+ *   (the E-4 glint surface, already contracted above as
+ *   lp_water_glint_* — reused here, not redeclared).
+ * - destroyPrim / destroy: scene.remove + destroyEntity +
+ *   EntityManager destroy + destroy both buffers +
+ *   destroyMaterialInstance; destroy() does all prims.
+ *
+ * WORLD INTEGRATION (WorldRenderer.kt +74):
+ * - syncWaterPrims runs inside syncObjects, BEFORE the
+ *   candidate loop, so the hide is in place when the
+ *   prims' faces refresh. sample =
+ *   session.environment.value.sample(now seconds).
+ * - Only parametric prims reach the plan: skip the object
+ *   when it is missing from the region, isAvatar, has a
+ *   sculpt (sculpt != null), or has an attachment root
+ *   (ViewerSession ignores attachments at detection);
+ *   skip when the linkset world transform is null.
+ *   Child prims resolve their world transform through the
+ *   linkset chain; mesh = PrimVolume.build(o.params);
+ *   plan = planFor(o, settings, mesh, sample.water,
+ *   wt.first, wt.second); only Plan.Water continues.
+ * - geometry = surfaceFootprint(water, mesh, wt.first,
+ *   wt.second, o.scale); entries += Entry(water,
+ *   geometry, wt.second); hidden += o.localId.
+ *   waterHiddenLocalIds = hidden; pixelAngle =
+ *   radians(60) / viewportHeight (min 1); then
+ *   waterPrimRenderer.sync(entries, sample, camPos,
+ *   elapsedSeconds, pixelAngle).
+ * - WorldStats gains waterPrims = waterHiddenLocalIds.size
+ *   (marked water prims currently drawn).
+ * - refreshTextures: a localId in waterHiddenLocalIds gets
+ *   every not-yet-hidden face set to
+ *   materials.faceLitMasked(INVISIBLE_APPEARANCE, null,
+ *   cutoff 1.0f), applied[] cleared to null, appliedHidden
+ *   true, appliedIsBom false, appliedNormal / appliedMr /
+ *   appliedEmissive null, pbrFp reset to the never-applied
+ *   sentinel (Int.MIN_VALUE) — so un-hiding re-applies
+ *   through the normal path below. Then return (the normal
+ *   texture path is skipped for hidden prims).
+ * - destroy(): waterPrimRenderer.destroy() runs with the
+ *   other renderers' destroy calls.
+ *
+ * SHARED ATMOSPHERE (EnvironmentRenderer.kt +24/-16):
+ * the private atmosphere() method + f3 helper are lifted
+ * to a top-level internal setAtmosphereUniforms(mi, s)
+ * (the same 13 uniforms: uBlueHorizon, uBlueDensity,
+ * uAmbient, uSunlight, uGlow, uLightNorm (state.
+ * lightDirection), uHazeHorizon, uHazeDensity,
+ * uDensityMultiplier, uMaxY, uCloudShadow, uSunUp (1/0),
+ * uSunMoonGlow (state.sunMoonGlowFactor)). The sky, cloud
+ * and region-water instances call it — and the prim-water
+ * instances call it too — so the four can never disagree.
+ * The Linux side has no EnvSample type: the shell binds
+ * this block from its own environment sample (the E-1/E-4
+ * surface) through the same shared call; the per-sync
+ * frame below carries only the state the draw needs
+ * beyond that block.
+ *
+ * TRUNK VECTORS ADDED (WaterPrimRenderTest.kt +53; the
+ * suite is now 17 tests — recorded here as real-.so
+ * expectations; the harness checks the pure helpers
+ * against them and the session verbs fail honestly):
+ *   - boxFootprintIsTopFaceAtZeroZ: the box top face is a
+ *     swept grid, not one quad — assert the shape, not
+ *     the triangle count: indexCount > 0, % 3 == 0,
+ *     positions.size == indexCount * 3, every z == 0,
+ *     x in [9, 11], y in [18, 22] (box scale 2,4,1 at
+ *     10,20,30, identity).
+ *   - yawRotatedBoxFootprintRotates: 90 deg yaw swaps the
+ *     2x4 footprint — x in [8, 12], y in [19, 21].
+ *   - sculptPrimIsNotWater: SculptInfo(uuid, type 1) ->
+ *     NotWater (only type 5 is MESH; type 1 is SCULPT).
+ *   - meshPrimIsNotWater: SculptInfo(uuid, type 5) ->
+ *     NotWater.
+ *
+ * NOT DONE HERE, BY DESIGN (commit message — do NOT
+ * mirror these as landed; they are follow-ups, recorded
+ * in PLAN-STATE.md on the trunk and here as base
+ * follow-ups BF-WPD-2..BF-WPD-5):
+ * finite-box side walls (water.mat cannot draw them —
+ * its vertex stage flattens z — they need their own
+ * material); displacer cuts of the region water / other
+ * prim water; the reflections cubemap bind
+ * (uUseEnvironmentMap stays 0, analytic
+ * atmosphereColor); the underwater variant when the eye
+ * drops below a prim's level (the "camera inside" parity
+ * from the :core decision). The brief's "finite-box side
+ * walls" is therefore NOT part of this cycle's landing:
+ * the plan still carries is_finite_box + box_bounds
+ * (cycle 85), but nothing draws the walls yet.
+ * verify-plan.sh gains the world-compile section on
+ * Android (Filament 1.81 + android.jar + core-ktx,
+ * staged for SnapshotCapture's androidx.core.graphics.
+ * scale import) — an Android build-script change with
+ * no Linux equivalent; not mirrored.
+ *
+ * Unverified until a device/CI run proves it: no
+ * Filament entity for a water prim has ever rendered on
+ * screen — the trunk labels this unverified, and so does
+ * this contract.
+ *
+ * PURE vs SESSION split (same rule as the cycle-85
+ * section): the sculpt gate, the footprint-vertex
+ * projection, the footprint bounds, the index guard, the
+ * prim-local wave-direction rotation, and the analytic
+ * wave tables are PURE — no base state is needed, so the
+ * stub computes them for real and the harness checks them
+ * against the trunk vectors. surfaceFootprint and the
+ * draw sync are SESSION verbs: they need the base's scene
+ * graph (the PrimMesh, the SimObject, the live EnvSample)
+ * and the Filament engine — they return LP_NOT_LINKED
+ * until the export lands. The draw set is session-owned
+ * (one per session, like the cycle-12 fade set): create
+ * returns NULL and its verbs fail honestly until the
+ * export lands.
+ * ================================================================== */
+
+/* Largest index count a drawn water prim may carry
+ * (WaterPrimRenderer.sync: skip when indexCount == 0 or
+ * > 65535 — the index buffer is USHORT). */
+#define LP_WATER_PRIM_DRAW_INDEX_MAX 65535
+
+/* Analytic wave tables (WATER_WAVES in sky.ts — the same
+ * constants EnvironmentRenderer sets on the region water
+ * instance; the analytic fallback path needs them). The
+ * per-instance uNormalScale is 0.06 (the description's
+ * waveletNormalScale reaches the shader separately as
+ * uNormalScaleMap). */
+typedef struct {
+    float frequency[4];   /* uFrequency */
+    float phase[4];       /* uPhase */
+    float amplitude[4];   /* uAmplitude */
+    float direction01[4]; /* uDirection01 */
+    float direction23[4]; /* uDirection23 */
+    float normal_scale;   /* uNormalScale */
+} LpWaterPrimWaveTables;
+
+/*
+ * lp_water_prim_wave_tables — fill the analytic wave tables
+ * with the trunk's WATER_WAVES constants: frequency
+ * (17.951958, 12.566371, 8.975979, 15.707963), phase
+ * (1.73, 0.64, 1.27, 0.9), amplitude (0.5, 0.5, 0.3,
+ * 0.4), direction01 (1, 0.3, 0.4, 0.75), direction23
+ * (-0.5, 0.7, 0.63, -0.3), normal_scale 0.06. Returns
+ * LP_OK; LP_INVALID_ARGUMENT on NULL out. Pure: the stub
+ * computes it.
+ */
+LpStatus lp_water_prim_wave_tables(LpWaterPrimWaveTables* out);
+
+/*
+ * lp_water_prim_sculpt_is_not_water — the 7e523fd1 sculpt
+ * gate, answering the cycle-85 D1/F85-3 gap: ANY sculpt
+ * (map or mesh) plans to NotWater, because the drawn shape
+ * is the sculpt, not the parametric volume. has_sculpt is
+ * 1 when obj.sculpt != null (any kind). Returns 1 when the
+ * prim is NotWater on this gate, 0 otherwise. Pure: the
+ * stub computes it. (The trunk test vectors — sculpt type
+ * 1 and mesh type 5 both NotWater — are real-.so
+ * expectations: plan_for is the session verb that applies
+ * this gate with the live SimObject.)
+ */
+int lp_water_prim_sculpt_is_not_water(int has_sculpt);
+
+/*
+ * lp_water_prim_footprint_vertex — one vertex of
+ * WaterPrimRender.surfaceFootprint: world = world_position
+ * + world_rotation.rotate(scaled(local, scale)), with the
+ * z forced to 0 — water.mat's vertex stage lifts every
+ * vertex to uWaterHeight, so the mesh carries world XY
+ * only. local is the PrimMesh face-vertex position, scale
+ * the prim's scale (component-wise), world_position /
+ * world_rotation (x,y,z,w) the linkset-resolved world
+ * transform. The rotation is the trunk's Quat.rotate
+ * (Math.kt): v + 2w(u x v) + u x (2(u x v)), u = (x,y,z)
+ * — a positive angle is counter-clockwise about +Z, so a
+ * 90 deg yaw maps (x,y) to (-y,x). Returns LP_OK;
+ * LP_INVALID_ARGUMENT when any pointer is NULL. Pure:
+ * the stub computes it for real.
+ */
+LpStatus lp_water_prim_footprint_vertex(const float local[3],
+                                        const float scale[3],
+                                        const float world_position[3],
+                                        const float world_rotation[4],
+                                        float out[3]);
+
+/*
+ * lp_water_prim_footprint_bounds — WaterPrimRenderer.
+ * footprintBounds: the XY min/max of the footprint
+ * positions, Box(centreX, centreY, waterLevel, halfX,
+ * halfY, 1.0f). positions are the de-indexed footprint
+ * vertices (x,y,0 triples); index_count is the vertex
+ * count; bounds[6] is (centreX, centreY, waterLevel,
+ * halfX, halfY, halfZ=1.0f). Returns LP_OK;
+ * LP_INVALID_ARGUMENT when positions or bounds is NULL
+ * or index_count <= 0. Pure: the stub computes it for
+ * real. (The trunk never resets this box on a rebuild:
+ * the entity is built with culling(false), so the stale
+ * box is never consulted.)
+ */
+LpStatus lp_water_prim_footprint_bounds(const float positions[],
+                                        int index_count,
+                                        float water_level,
+                                        float bounds[6]);
+
+/*
+ * lp_water_prim_draw_index_guard — WaterPrimRenderer.sync's
+ * skip rule: a footprint draws only when 0 < indexCount
+ * <= 65535 (the index buffer is USHORT; an empty footprint
+ * draws nothing). Returns 1 when the count draws, 0 when
+ * the entry is skipped. Pure: the stub computes it.
+ */
+int lp_water_prim_draw_index_guard(int index_count);
+
+/*
+ * lp_water_prim_rotate_wave_direction — the prim-local
+ * wave directions (spec §3, "rotates with prim yaw")
+ * rotated into world frame by the prim's yaw, before they
+ * reach the shader's world-XY scroll: out = rotate((x, y,
+ * 0)) truncated to (x, y). wave_dir is (x, y); the
+ * rotation is the trunk's Quat.rotate (see
+ * lp_water_prim_footprint_vertex). Returns LP_OK;
+ * LP_INVALID_ARGUMENT when any pointer is NULL. Pure:
+ * the stub computes it for real.
+ */
+LpStatus lp_water_prim_rotate_wave_direction(const float wave_dir[2],
+                                            const float world_rotation[4],
+                                            float out[2]);
+
+/*
+ * lp_water_prim_surface_footprint — WaterPrimRender.
+ * surfaceFootprint: the surface faces' triangles in world
+ * space, projected to the XY plane at z = 0 — a
+ * de-indexed triangle soup (indexCount = positions/3).
+ * Only the plan's surface faces are emitted; empty face
+ * indices fall back to the face's vertex order. plan is
+ * the LpWaterPrimPlan.Water from lp_water_prim_plan_for;
+ * mesh is the prim's local-frame PrimMesh; the world
+ * transform is the linkset-resolved one (see plan_for).
+ * out_positions takes capacity_floats floats (3 per
+ * vertex); out_index_count receives the vertex count.
+ * Returns LP_OK, LP_BUFFER_TOO_SMALL when the footprint
+ * needs more room than capacity_floats (call again with
+ * out_index_count * 3), LP_INVALID_ARGUMENT when plan,
+ * mesh, out_positions or out_index_count is NULL, and
+ * LP_NOT_LINKED until the export lands (the mesh lives
+ * in the base); out is left untouched until the export
+ * lands. A tilted top face projects to its footprint —
+ * the water surface is flat at the plan's level by the
+ * spec's rule, whatever the prim's tilt.
+ */
+LpStatus lp_water_prim_surface_footprint(const LpWaterPrimPlan* plan,
+                                        const LpWaterPrimMesh* mesh,
+                                        const float world_position[3],
+                                        const float world_rotation[4],
+                                        const float scale[3],
+                                        float* out_positions,
+                                        int capacity_floats,
+                                        int* out_index_count);
+
+/* One drawn water prim for the sync call: the plan, its
+ * footprint geometry, and the prim's world rotation
+ * (WaterPrimRenderer.Entry). positions are the de-indexed
+ * footprint vertices from lp_water_prim_surface_footprint
+ * (x,y,0 triples, index_count vertices); rotation is
+ * (x,y,z,w); params are the plan's resolved parameters
+ * (LpWaterPrimParams — face-0 colour as fog colour,
+ * clarity fog density, description-over-EEP fresnel /
+ * wave dirs / normal scale / blur, the description's
+ * normal map). object_id is the prim's full UUID; an
+ * entry with an empty object_id is skipped by the sync.
+ * The shell owns the positions buffer for the duration
+ * of the sync call. */
+typedef struct {
+    char object_id[37];
+    float water_level;
+    const float* positions;
+    int index_count;
+    float rotation[4];
+    LpWaterPrimParams params;
+} LpWaterPrimDrawEntry;
+
+/* The per-sync frame for the draw (WaterPrimRenderer.sync's
+ * sample/camera/time/pixelAngle arguments, reduced to the
+ * state the prim uniforms need beyond the shared
+ * atmosphere block, which the shell binds from its own
+ * environment sample — see the section comment).
+ * light_direction / light_diffuse are the EnvSample state
+ * values (uLightDir / uLightColor); sun_ambient is the
+ * RAISED sun ambient (E-6) used when sun_up is set, else
+ * moon_ambient (uSurfaceAmbient); camera is the eye
+ * position (uCameraPos); time_seconds is elapsedSeconds
+ * (uTime); pixel_angle is radians(60) / viewportHeight
+ * (uPixelAngle). */
+typedef struct {
+    float light_direction[3];
+    float light_diffuse[3];
+    float sun_ambient[3];
+    float moon_ambient[3];
+    int sun_up;
+    float camera[3];
+    float time_seconds;
+    float pixel_angle;
+} LpWaterPrimDrawFrame;
+
+/* The drawn water prims (WaterPrimRenderer), one per
+ * session. Opaque: the Filament engine, scene, materials
+ * and texture store live in the shell's 3D view; the base
+ * owns the sync. */
+typedef struct LpWaterPrimDrawSet LpWaterPrimDrawSet;
+
+/*
+ * lp_water_prim_draw_create / destroy — one draw set per
+ * session. create returns NULL until the export lands;
+ * destroy is a no-op on NULL (it destroys every prim
+ * entity, both buffers and the material instance when
+ * the export lands).
+ */
+LpWaterPrimDrawSet* lp_water_prim_draw_create(void);
+void lp_water_prim_draw_destroy(LpWaterPrimDrawSet* set);
+
+/*
+ * lp_water_prim_draw_sync — WaterPrimRenderer.sync, on the
+ * object-sync cadence (scene version change or 500 ms):
+ * reconcile the drawn water prims with entries — skip
+ * entries with an empty object_id or index_count 0 or
+ * > 65535, create one water entity per new prim, rebuild
+ * geometry when the footprint positions change, destroy
+ * prims that fell out of the keep set — and push the
+ * per-sync uniforms for every kept prim (atmosphere block
+ * + fog colour/density + fresnel + light + raised ambient
+ * + camera/time/pixelAngle + uWaterHeight = water_level
+ * + yaw-rotated wave dirs + normal scale + normal map
+ * (applied-id gated) + PBR glint). The prims' own faces
+ * are hidden by the same call (see
+ * lp_water_prim_draw_is_hidden); the entities stay in the
+ * scene graph, so picking still hits them. Returns
+ * LP_NOT_LINKED until the export lands;
+ * LP_INVALID_ARGUMENT when set or frame is NULL, or
+ * when entry_count > 0 and entries is NULL. The uniform
+ * sets are unconditional per sync; only the normal-map
+ * bind is applied-id gated.
+ */
+LpStatus lp_water_prim_draw_sync(LpWaterPrimDrawSet* set,
+                                const LpWaterPrimDrawEntry* entries,
+                                int entry_count,
+                                const LpWaterPrimDrawFrame* frame);
+
+/*
+ * lp_water_prim_draw_count — the number of marked water
+ * prims currently drawn (WorldStats.waterPrims =
+ * waterHiddenLocalIds.size); -1 until the export lands
+ * (NULL set is -1 too).
+ */
+int lp_water_prim_draw_count(const LpWaterPrimDrawSet* set);
+
+/*
+ * lp_water_prim_draw_is_hidden — 1 when local_id's faces
+ * are hidden because the prim is drawn as water (the
+ * WorldRenderer waterHiddenLocalIds set, applied in
+ * refreshTextures via INVISIBLE_APPEARANCE), 0 when not,
+ * -1 until the export lands (NULL set is -1 too).
+ * Un-hiding re-applies through the normal texture path
+ * (the applied state was reset to the never-applied
+ * sentinel when the faces were hidden).
+ */
+int lp_water_prim_draw_is_hidden(const LpWaterPrimDrawSet* set,
+                                 long local_id);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no finite-box side-wall symbol
+ * (NOT in 7e523fd1 — water.mat flattens z; the walls need
+ * their own material, a follow-up on the trunk first);
+ * no displacer-cut symbol (the region-water / other-prim
+ * cut is the next chunk); no reflections-cubemap bind
+ * symbol (uUseEnvironmentMap stays 0 until the bind
+ * lands); no underwater-variant symbol (the eye below a
+ * prim's level stays with the underwater renderer work);
+ * no Filament entity / material-instance / vertex-buffer /
+ * index-buffer symbol (the renderer owns those; the
+ * shell's observable end is the draw set + the hidden
+ * query above); no Materials / GpuTextures symbol (the
+ * shell's texture store, not the base); no per-frame tick
+ * symbol beyond the sync (the sync IS the cadence);
+ * no INVISIBLE_APPEARANCE material symbol (the Android
+ * Materials.faceLitMasked path; the Linux hide is
+ * expressed through lp_water_prim_draw_is_hidden); no
+ * verify-plan.sh equivalent (an Android build-script
+ * change); no Qt symbol (the draw is Filament/Vulkan in
+ * the 3D view; Qt 6 owns only the surrounding UI). */
 
 
 /* ---- PR #18 payment post-merge regressions (mirror cycle 86) ----

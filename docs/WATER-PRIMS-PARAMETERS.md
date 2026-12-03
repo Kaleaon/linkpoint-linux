@@ -246,7 +246,10 @@ hashed by base (see `docs/LINUX-PARAMETERS.md`).
 ## 8. Deliberately NOT declared
 
 - No Filament implementation, no live water draw, no water-material
-  symbol (renderer remainder, next chunk).
+  symbol (renderer remainder — LANDED on the trunk in 7e523fd1
+  and contracted in docs/WATER-PRIMS-DRAW-PARAMETERS.md,
+  mirror cycle 87; the finite-box side walls are NOT in that
+  commit either — water.mat flattens z).
 - No camera-inside/underwater symbol (stays with the underwater
   renderer work).
 - No LlMesh→PrimMesh conversion symbol (base follow-up — mesh/sculpt
@@ -278,8 +281,10 @@ hashed by base (see `docs/LINUX-PARAMETERS.md`).
   back everywhere; the override vector wins where present; face-0
   colour/alpha drive colour/clarity/fog density.
 - L-WP-7 — renderer remainder: the marked prim's faces hide, water
-  draws on the surface faces at waterLevel, finite-box side walls
-  draw to the prim's bottom (needs the Filament draw chunk).
+  draws on the surface faces at waterLevel (contracted in
+  docs/WATER-PRIMS-DRAW-PARAMETERS.md, mirror cycle 87 — live
+  legs L-WPD-1–L-WPD-6 there); finite-box side walls draw to
+  the prim's bottom only once BF-WPD-3 lands (L-WPD-7).
 
 ## 10. Traps pinned (do not "fix" them)
 

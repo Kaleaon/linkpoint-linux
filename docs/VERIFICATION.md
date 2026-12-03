@@ -10154,3 +10154,114 @@ truth for this surface.
 - Disk: 53 GB free at cycle start and close — BELOW the 55 GB
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
+
+# Verification record — mirror cycle 87, Killer Frost water prims draw half (Dec 2, 2026)
+
+- Landed: water-prims DRAW-half C ABI contract in
+  include/linkpoint_base.h (+557/-26 lines across the file:
+  the new cycle-87 draw section — LpWaterPrimWaveTables,
+  lp_water_prim_wave_tables, lp_water_prim_sculpt_is_not_water,
+  lp_water_prim_footprint_vertex, lp_water_prim_footprint_bounds,
+  lp_water_prim_draw_index_guard,
+  lp_water_prim_rotate_wave_direction,
+  lp_water_prim_surface_footprint, LpWaterPrimDrawEntry /
+  LpWaterPrimDrawFrame / LpWaterPrimDrawSet,
+  lp_water_prim_draw_create/destroy/sync/count/is_hidden —
+  plus the cycle-85 corrections the draw half forces: the
+  sculpt gate widened from MESH-kind-only to ANY sculpt
+  (D1/F85-3 answered), lp_water_prim_plan_for's parameter
+  renamed is_mesh_sculpt -> has_sculpt, and the "draw still
+  owed" notes re-pointed at the cycle-87 section);
+  docs/WATER-PRIMS-DRAW-PARAMETERS.md (new; delta, trunk
+  pinning, uniform table, Qt 6 consumption, traps, base
+  follow-ups BF-WPD-1..BF-WPD-5, live legs L-WPD-1–L-WPD-7);
+  tools/water_draw_harness.cpp + stub extension + CMake
+  target. Also corrected in place: docs/WATER-PRIMS-
+  PARAMETERS.md §8 first bullet + L-WP-7 (the draw half is
+  now contracted; side walls still pending).
+- Pinned from the trunk at commit 7e523fd1 (full diff read via
+  the GitHub API, saved in hidden_files/scratch-c87/
+  draw-half.diff; Math.kt at 7e523fd1 saved as
+  Math-7e523fd1.kt for the Quat.rotate pinning):
+  WaterPrimRenderer.sync keep set (skip null objectId /
+  indexCount 0 or > 65535, USHORT), create (WATER_WAVES
+  tables, white normal-map placeholder, uUseEnvironmentMap
+  0, de-indexed USHORT 0..indexCount-1, culling/shadows
+  off), footprintBounds (centre + half-extents, halfZ 1),
+  updateUniforms (atmosphere block + face-0 fog colour /
+  clarity fog density + fresnel + light + raised sun/moon
+  ambient + camera/time/pixelAngle + uWaterHeight +
+  yaw-rotated wave dirs + normal scale + normal map
+  applied-id gated + glint trio);
+  WorldRenderer.syncWaterPrims (before the candidate loop,
+  skip avatar/sculpt/attachment/null-transform, child
+  prims via linkset chain, hidden set via
+  INVISIBLE_APPEARANCE with the sentinel reset,
+  WorldStats.waterPrims); EnvironmentRenderer.
+  setAtmosphereUniforms lifted to top-level internal (the
+  same 13 uniforms for sky/cloud/region water/prim water);
+  planFor sculpt gate widened; surfaceFootprint (de-indexed
+  triangle soup, z = 0, empty indices fall back to vertex
+  order); the 4 new trunk test vectors (box footprint
+  x [9,11] / y [18,22] at z 0; yawed x [8,12] / y [19,21];
+  sculpt type 1 and mesh type 5 both NotWater).
+- CORRECTION recorded, not hidden: the brief's "finite-box
+  side walls" is NOT in commit 7e523fd1 — the commit message
+  says so by design (water.mat flattens z; the walls need
+  their own material). The plan still carries is_finite_box
+  + box_bounds, but nothing draws the walls yet. Recorded
+  as BF-WPD-3 in the parameters doc; the draw half is
+  landed WITHOUT the walls, not with them.
+- Base-seed untouched (U-67 in flight there; Session 2 flag
+  blocks base-seed ops; the base C ABI export is base
+  sessions' work, not this repo's). No WORK-QUEUE claim —
+  the draw half's core change lives in the Android trunk
+  core, not linkpoint-base commonMain. PR #6 content NOT
+  fetched/checked out/read in any form (s287 flag); PR #12
+  and PR #19 NOT mirrored this cycle.
+- Verified: water_draw_harness compiles clean
+  (g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, all
+  47 stub checks pass (D1 sculpt gate 2, D2 footprint
+  vertex 9, D3 footprint bounds 5, D4 index guard 6, D5
+  wave-dir rotation 7, D6 wave tables 7, D7 footprint
+  session verb 4, D8 draw set 7); the cycle-85
+  water_prim_harness still passes (120) after the
+  has_sculpt rename.
+  Full suite re-run: TOTAL 6497 [ok] across 69 harnesses
+  (6450 cycle-86 baseline + 47 new), 0 [FAIL] markers, all
+  69 exits 0; per-harness counts match the cycle-86 baseline
+  exactly (water_prim 120, pr18_payment_group 51, payment
+  92, pr5_group 152, pr15 201, diagnostics_popup 102,
+  voice_signaling 132, object_media 64, u57 180, director
+  236, i18n 99, language_section 87, u32 83, xr_seam 211,
+  world_hud 197; login + animesh ran rc 0,
+  base_not_linked, no [ok] format; the "FAIL" substrings in
+  this run's log are expected enum words on [ok] lines —
+  macro FAILED, teleport FAILED, media-playback FAILED — not
+  failed checks, and the cycle-86 log counted them the same
+  way). Run log: hidden_files/scratch-c87/run_all.log
+  (method note: stub compiled once to /tmp/c87run/stub.o,
+  each harness linked against it). Local OpenSim answers on
+  127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP at
+  cycle start and close, no restore needed); nothing
+  downloaded, /tmp harness binaries removed.
+
+### Still pending after cycle 87 (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export
+  yet); live water-prims draw legs L-WPD-1–L-WPD-6 wait on
+  the .so (+ Qt 6 + the Filament 3D view + a live session
+  with scripted water prims); L-WPD-7 (finite-box side
+  walls) waits on BF-WPD-3 on the trunk first.
+- Base follow-ups BF-WPD-1..BF-WPD-5 are the base sessions'
+  work (draw-half export, LlMesh→PrimMesh, side-wall
+  material, displacer cuts, cubemap bind + underwater
+  variant). The header stays a documented target contract
+  until the export lands.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).

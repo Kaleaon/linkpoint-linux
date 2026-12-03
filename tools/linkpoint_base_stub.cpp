@@ -18364,14 +18364,14 @@ LpStatus lp_water_prim_plan_for(const char* object_id,
                                 const LpWaterPrimEepWater* eep,
                                 const float face0_rgba[4],
                                 int has_face0,
-                                int is_mesh_sculpt,
+                                int has_sculpt,
                                 int has_flexible,
                                 const float scale[3],
                                 const float world_position[3],
                                 const float world_rotation[4],
                                 LpWaterPrimPlan* out) {
     (void)object_id; (void)mesh; (void)params; (void)settings; (void)eep;
-    (void)face0_rgba; (void)has_face0; (void)is_mesh_sculpt; (void)has_flexible;
+    (void)face0_rgba; (void)has_face0; (void)has_sculpt; (void)has_flexible;
     (void)scale; (void)world_position; (void)world_rotation; (void)out;
     return LP_NOT_LINKED;
 }
@@ -18417,6 +18417,165 @@ LpStatus lp_water_prim_tracker_clear(LpWaterPrimTracker* tracker) {
 
 int lp_water_prim_tracker_marked_count(const LpWaterPrimTracker* tracker) {
     (void)tracker;
+    return -1;
+}
+
+/* ---- Killer Frost water prims, DRAW half (mirror cycle 87,
+ * Android 7e523fd1) ----
+ * The pure helpers are computed here for real, no base state:
+ * the sculpt gate, the footprint-vertex projection, the
+ * footprint bounds, the index guard, the prim-local
+ * wave-direction rotation, and the analytic wave tables are
+ * pinned contract math transcribed from WaterPrimRender.kt
+ * (surfaceFootprint), WaterPrimRenderer.kt (sync /
+ * footprintBounds / updateUniforms) and Math.kt (Quat.rotate)
+ * at 7e523fd1. surfaceFootprint and the draw-set verbs fail
+ * honestly (LP_NOT_LINKED / NULL / -1): the PrimMesh, the
+ * SimObject, the live EnvSample and the Filament engine all
+ * live in the base / the shell's 3D view. A caller that
+ * mistakes the stub's pure numbers for drawn water is still
+ * wrong about every prim: no footprint ever reaches the
+ * renderer through this surface. */
+
+/* Trunk Quat.rotate (Math.kt at 7e523fd1): v + 2w(u x v) +
+ * u x (2(u x v)), u = (x,y,z). Quats here are unit, (x,y,z,w);
+ * a positive angle is counter-clockwise about +Z. */
+static void wp_quat_rotate(const float q[4], const float v[3], float out[3]) {
+    float ux = q[0], uy = q[1], uz = q[2], w = q[3];
+    /* t = 2 (u x v) */
+    float tx = 2.0f * (uy * v[2] - uz * v[1]);
+    float ty = 2.0f * (uz * v[0] - ux * v[2]);
+    float tz = 2.0f * (ux * v[1] - uy * v[0]);
+    /* v + t*w + u x t */
+    out[0] = v[0] + tx * w + (uy * tz - uz * ty);
+    out[1] = v[1] + ty * w + (uz * tx - ux * tz);
+    out[2] = v[2] + tz * w + (ux * ty - uy * tx);
+}
+
+LpStatus lp_water_prim_wave_tables(LpWaterPrimWaveTables* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    static const float kFrequency[4] = {17.951958f, 12.566371f, 8.975979f, 15.707963f};
+    static const float kPhase[4] = {1.73f, 0.64f, 1.27f, 0.9f};
+    static const float kAmplitude[4] = {0.5f, 0.5f, 0.3f, 0.4f};
+    static const float kDirection01[4] = {1.0f, 0.3f, 0.4f, 0.75f};
+    static const float kDirection23[4] = {-0.5f, 0.7f, 0.63f, -0.3f};
+    for (int i = 0; i < 4; i++) {
+        out->frequency[i] = kFrequency[i];
+        out->phase[i] = kPhase[i];
+        out->amplitude[i] = kAmplitude[i];
+        out->direction01[i] = kDirection01[i];
+        out->direction23[i] = kDirection23[i];
+    }
+    out->normal_scale = 0.06f;
+    return LP_OK;
+}
+
+int lp_water_prim_sculpt_is_not_water(int has_sculpt) {
+    return has_sculpt ? 1 : 0;
+}
+
+LpStatus lp_water_prim_footprint_vertex(const float local[3],
+                                        const float scale[3],
+                                        const float world_position[3],
+                                        const float world_rotation[4],
+                                        float out[3]) {
+    if (local == nullptr || scale == nullptr || world_position == nullptr ||
+        world_rotation == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* scaled(local, scale), component-wise, then rotate, then translate;
+     * z is forced to 0 — water.mat lifts every vertex to uWaterHeight. */
+    float scaled[3] = {local[0] * scale[0], local[1] * scale[1], local[2] * scale[2]};
+    float rotated[3];
+    wp_quat_rotate(world_rotation, scaled, rotated);
+    out[0] = world_position[0] + rotated[0];
+    out[1] = world_position[1] + rotated[1];
+    out[2] = 0.0f;
+    return LP_OK;
+}
+
+LpStatus lp_water_prim_footprint_bounds(const float positions[],
+                                        int index_count,
+                                        float water_level,
+                                        float bounds[6]) {
+    if (positions == nullptr || bounds == nullptr || index_count <= 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    float min_x = positions[0], max_x = positions[0];
+    float min_y = positions[1], max_y = positions[1];
+    for (int i = 1; i < index_count; i++) {
+        float x = positions[i * 3], y = positions[i * 3 + 1];
+        if (x < min_x) min_x = x;
+        if (x > max_x) max_x = x;
+        if (y < min_y) min_y = y;
+        if (y > max_y) max_y = y;
+    }
+    bounds[0] = (min_x + max_x) / 2.0f;
+    bounds[1] = (min_y + max_y) / 2.0f;
+    bounds[2] = water_level;
+    bounds[3] = (max_x - min_x) / 2.0f;
+    bounds[4] = (max_y - min_y) / 2.0f;
+    bounds[5] = 1.0f;
+    return LP_OK;
+}
+
+int lp_water_prim_draw_index_guard(int index_count) {
+    return (index_count > 0 && index_count <= LP_WATER_PRIM_DRAW_INDEX_MAX) ? 1 : 0;
+}
+
+LpStatus lp_water_prim_rotate_wave_direction(const float wave_dir[2],
+                                            const float world_rotation[4],
+                                            float out[2]) {
+    if (wave_dir == nullptr || world_rotation == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* Rotate (x, y, 0) by the prim's world rotation; the shader
+     * scrolls on world XY, so only x/y come back. */
+    float v[3] = {wave_dir[0], wave_dir[1], 0.0f};
+    float rotated[3];
+    wp_quat_rotate(world_rotation, v, rotated);
+    out[0] = rotated[0];
+    out[1] = rotated[1];
+    return LP_OK;
+}
+
+LpStatus lp_water_prim_surface_footprint(const LpWaterPrimPlan* plan,
+                                        const LpWaterPrimMesh* mesh,
+                                        const float world_position[3],
+                                        const float world_rotation[4],
+                                        const float scale[3],
+                                        float* out_positions,
+                                        int capacity_floats,
+                                        int* out_index_count) {
+    (void)plan; (void)mesh; (void)world_position; (void)world_rotation;
+    (void)scale; (void)out_positions; (void)capacity_floats; (void)out_index_count;
+    return LP_NOT_LINKED;
+}
+
+LpWaterPrimDrawSet* lp_water_prim_draw_create(void) {
+    return nullptr; /* base_not_linked: no draw set */
+}
+
+void lp_water_prim_draw_destroy(LpWaterPrimDrawSet* set) {
+    (void)set; /* no-op on NULL */
+}
+
+LpStatus lp_water_prim_draw_sync(LpWaterPrimDrawSet* set,
+                                const LpWaterPrimDrawEntry* entries,
+                                int entry_count,
+                                const LpWaterPrimDrawFrame* frame) {
+    (void)set; (void)entries; (void)entry_count; (void)frame;
+    return LP_NOT_LINKED;
+}
+
+int lp_water_prim_draw_count(const LpWaterPrimDrawSet* set) {
+    (void)set;
+    return -1;
+}
+
+int lp_water_prim_draw_is_hidden(const LpWaterPrimDrawSet* set,
+                                 long local_id) {
+    (void)set; (void)local_id;
     return -1;
 }
 
