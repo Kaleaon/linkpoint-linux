@@ -18974,4 +18974,359 @@ float lp_displacer_wake_slope(float wake_strength,
 }
 
 
+/* ------------------------------------------------------------------ */
+/* PR #12 accessible form controls + live-region semantics            */
+/* (mirror cycle 90, Dec 3, 2026: Android merge 6f17fea9).           */
+/* Pure helpers transcribed from AccessibleControls.kt /               */
+/* AccessibleControlsTest.kt at 6f17fea9 and computed FOR REAL.        */
+/* Session verbs (announce, text-input focus, coalescer) fail        */
+/* honestly as LP_NOT_LINKED — the base exports no C ABI yet.        */
+/* ------------------------------------------------------------------ */
+
+/* Kotlin Float.roundToInt(): half UP toward +inf — (int)floor(v+0.5).
+ * NOT C roundf (half away from zero): -28.5 -> -28 here, -29 there.
+ * The trunk test vectors (15.2 -> 15, -28.1 -> -28) pass under both;
+ * the halves are where the rules differ, so the Kotlin rule is pinned. */
+static int a11y_kotlin_round_to_int(float v) {
+    return static_cast<int>(std::floor(v + 0.5f));
+}
+
+/* vsnprintf into `out`, NUL-terminated; 0 on a complete write,
+ * LP_INVALID_ARGUMENT when the buffer is NULL/empty or too small. */
+static int a11y_write_formatted(char* out, size_t out_len,
+                                const char* fmt, ...) {
+    if (out == nullptr || out_len == 0 || fmt == nullptr)
+        return LP_INVALID_ARGUMENT;
+    std::va_list args;
+    va_start(args, fmt);
+    int n = std::vsnprintf(out, out_len, fmt, args);
+    va_end(args);
+    if (n < 0 || static_cast<size_t>(n) >= out_len) {
+        out[0] = '\0';
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+/* ASCII case-insensitive equality (formatChatSenderHeader's
+ * `sender.equals(prefix, ignoreCase = true)`). */
+static int a11y_equals_ignore_case(const char* a, const char* b) {
+    if (a == nullptr || b == nullptr) return 0;
+    while (*a != '\0' && *b != '\0') {
+        if (std::tolower(static_cast<unsigned char>(*a)) !=
+            std::tolower(static_cast<unsigned char>(*b)))
+            return 0;
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+/* The chat-body text for one entry (formatChatBodyText): LOCAL +
+ * chat_type 0 -> "(whispers) ", LOCAL + 2 -> "(shouts) ", else
+ * the text unchanged. Writes into `out`, LP_OK / LP_INVALID_ARGUMENT. */
+static int a11y_write_body_text(int kind, int chat_type,
+                                const char* text,
+                                char* out, size_t out_len) {
+    if (text == nullptr) return LP_INVALID_ARGUMENT;
+    if (kind == LP_A11Y_CHAT_LOCAL && chat_type == 0)
+        return a11y_write_formatted(out, out_len, "(whispers) %s", text);
+    if (kind == LP_A11Y_CHAT_LOCAL && chat_type == 2)
+        return a11y_write_formatted(out, out_len, "(shouts) %s", text);
+    return a11y_write_formatted(out, out_len, "%s", text);
+}
+
+int lp_a11y_format_slider_value(float value, int unit,
+                                char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    switch (unit) {
+        case LP_SLIDER_UNIT_PERCENT:
+            return a11y_write_formatted(
+                out, out_len, "%d%%",
+                a11y_kotlin_round_to_int(value * 100.0f));
+        case LP_SLIDER_UNIT_DEGREES:
+            return a11y_write_formatted(
+                out, out_len, "%d\xC2\xB0",
+                a11y_kotlin_round_to_int(value));
+        case LP_SLIDER_UNIT_MEGABYTES:
+            return a11y_write_formatted(
+                out, out_len, "%d MB",
+                a11y_kotlin_round_to_int(value));
+        case LP_SLIDER_UNIT_MILLIMETERS:
+            /* String.format(Locale.US, "%.1f mm", ...) — C "%.1f"
+             * in the C locale is the same decimal form; the exact
+             * binary float rounds identically for the trunk vectors. */
+            return a11y_write_formatted(out, out_len, "%.1f mm",
+                                        static_cast<double>(value));
+        case LP_SLIDER_UNIT_METERS:
+            return a11y_write_formatted(out, out_len, "%.1f m",
+                                        static_cast<double>(value));
+        case LP_SLIDER_UNIT_MULTIPLIER:
+            return a11y_write_formatted(out, out_len, "%.2fx",
+                                        static_cast<double>(value));
+        case LP_SLIDER_UNIT_INTEGER:
+            return a11y_write_formatted(
+                out, out_len, "%d",
+                a11y_kotlin_round_to_int(value));
+        default:
+            out[0] = '\0';
+            return LP_INVALID_ARGUMENT;
+    }
+}
+
+int lp_a11y_milestone_state(int milestone_index,
+                            const int* thresholds,
+                            int threshold_count,
+                            int percent, int is_failed) {
+    if (threshold_count < 0) return -1;
+    if (threshold_count == 0 || thresholds == nullptr) {
+        /* Trunk: empty thresholds, or an out-of-range index,
+         * returns Failed when failed, else Pending. A NULL
+         * pointer with a positive count is the only invalid
+         * call here. */
+        if (thresholds == nullptr && threshold_count > 0) return -1;
+        return is_failed ? LP_A11Y_MILESTONE_FAILED
+                         : LP_A11Y_MILESTONE_PENDING;
+    }
+    if (milestone_index < 0 || milestone_index >= threshold_count)
+        return is_failed ? LP_A11Y_MILESTONE_FAILED
+                         : LP_A11Y_MILESTONE_PENDING;
+    int clamped = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
+    if (!is_failed && clamped >= 100)
+        return LP_A11Y_MILESTONE_COMPLETED;
+    int highest_reached = -1;
+    for (int i = 0; i < threshold_count; i++) {
+        if (clamped >= thresholds[i]) highest_reached = i;
+    }
+    int active = highest_reached >= 0 ? highest_reached : 0;
+    if (milestone_index < active) return LP_A11Y_MILESTONE_COMPLETED;
+    if (milestone_index == active) {
+        if (is_failed) return LP_A11Y_MILESTONE_FAILED;
+        int next = (milestone_index + 1 < threshold_count)
+                       ? thresholds[milestone_index + 1] : -1;
+        if (next >= 0 && clamped >= next)
+            return LP_A11Y_MILESTONE_COMPLETED;
+        if (clamped >= thresholds[milestone_index] ||
+            milestone_index == 0)
+            return LP_A11Y_MILESTONE_IN_PROGRESS;
+        return LP_A11Y_MILESTONE_PENDING;
+    }
+    return LP_A11Y_MILESTONE_PENDING;
+}
+
+const char* lp_a11y_milestone_state_name(int state) {
+    switch (state) {
+        case LP_A11Y_MILESTONE_COMPLETED: return "Completed";
+        case LP_A11Y_MILESTONE_IN_PROGRESS: return "In progress";
+        case LP_A11Y_MILESTONE_PENDING: return "Pending";
+        case LP_A11Y_MILESTONE_FAILED: return "Failed";
+        default: return nullptr;
+    }
+}
+
+float lp_a11y_progress_fraction(int percent) {
+    int clamped = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
+    return static_cast<float>(clamped) / 100.0f;
+}
+
+int lp_a11y_milestone_colors(int reached, int is_failed,
+                             uint32_t surface,
+                             uint32_t surface_variant,
+                             uint32_t on_surface,
+                             uint32_t on_surface_variant,
+                             uint32_t primary, uint32_t error,
+                             uint32_t outline_variant,
+                             LpA11yMilestoneColors* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* resolveTeleportMilestoneColors, composed from the
+     * header's existing theme verbs (PR #7 cycle). */
+    uint32_t item_bg = reached
+        ? (0x80u << 24) | (surface_variant & 0x00FFFFFFu)
+        : 0x00000000u;
+    uint32_t effective_bg = surface | 0xFF000000u;
+    if (reached) {
+        if (lp_theme_blend(surface, surface_variant, 0.5f,
+                           &effective_bg) != LP_OK)
+            return LP_NOT_LINKED;
+    }
+    uint32_t raw_accent = is_failed ? error : primary;
+    uint32_t raw_border = reached ? raw_accent : outline_variant;
+    uint32_t raw_icon = reached ? raw_accent : on_surface_variant;
+    uint32_t raw_text = reached ? on_surface : on_surface_variant;
+    uint32_t safe_border = 0;
+    uint32_t safe_icon = 0;
+    uint32_t safe_text = 0;
+    if (lp_theme_ensure_min_contrast_against_both(
+            raw_border, surface, effective_bg,
+            LP_THEME_WCAG_AA_CHROME, &safe_border) != LP_OK)
+        return LP_NOT_LINKED;
+    if (lp_theme_ensure_min_contrast(
+            raw_icon, effective_bg,
+            LP_THEME_WCAG_AA_CHROME, &safe_icon) != LP_OK)
+        return LP_NOT_LINKED;
+    if (lp_theme_ensure_min_contrast(
+            raw_text, effective_bg,
+            LP_THEME_WCAG_AA_TEXT, &safe_text) != LP_OK)
+        return LP_NOT_LINKED;
+    out->effective_background = effective_bg;
+    out->item_background = item_bg;
+    out->border_color = safe_border;
+    out->icon_tint = safe_icon;
+    out->text_tint = safe_text;
+    return LP_OK;
+}
+
+int lp_a11y_chat_authorship_prefix(int outgoing,
+                                   char* out, size_t out_len) {
+    return a11y_write_formatted(out, out_len, "%s",
+                                outgoing ? "You" : "Incoming");
+}
+
+int lp_a11y_format_chat_sender_header(int outgoing,
+                                      const char* from_name,
+                                      char* out, size_t out_len) {
+    if (from_name == nullptr) return LP_INVALID_ARGUMENT;
+    char prefix[16];
+    if (lp_a11y_chat_authorship_prefix(outgoing, prefix,
+                                       sizeof(prefix)) != LP_OK)
+        return LP_INVALID_ARGUMENT;
+    if (from_name[0] == '\0' ||
+        a11y_equals_ignore_case(from_name, prefix))
+        return a11y_write_formatted(out, out_len, "%s", prefix);
+    return a11y_write_formatted(out, out_len, "%s \xC2\xB7 %s",
+                                prefix, from_name);
+}
+
+int lp_a11y_format_chat_body_text(int kind, int chat_type,
+                                  const char* text,
+                                  char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    return a11y_write_body_text(kind, chat_type, text, out, out_len);
+}
+
+int lp_a11y_format_chat_row_announcement(
+    int outgoing, int kind, const char* from_name,
+    int chat_type, const char* text,
+    const char* formatted_time,
+    char* out, size_t out_len) {
+    if (from_name == nullptr || text == nullptr ||
+        formatted_time == nullptr || out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    char header[384];
+    char body[576];
+    if (lp_a11y_format_chat_sender_header(outgoing, from_name,
+                                          header, sizeof(header)) != LP_OK)
+        return LP_INVALID_ARGUMENT;
+    if (a11y_write_body_text(kind, chat_type, text,
+                             body, sizeof(body)) != LP_OK)
+        return LP_INVALID_ARGUMENT;
+    return a11y_write_formatted(out, out_len, "%s, %s: %s",
+                                header, formatted_time, body);
+}
+
+int lp_a11y_format_coalesced_chat_announcement(
+    const LpChatEntry* entries, int count,
+    char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0 || count < 0) {
+        if (out != nullptr && out_len > 0) out[0] = '\0';
+        return LP_INVALID_ARGUMENT;
+    }
+    if (count == 0) {
+        out[0] = '\0';
+        return LP_OK;
+    }
+    if (entries == nullptr) {
+        out[0] = '\0';
+        return LP_INVALID_ARGUMENT;
+    }
+    const LpChatEntry* latest = &entries[count - 1];
+    char body[576];
+    if (a11y_write_body_text(latest->kind, latest->chat_type,
+                             latest->text, body, sizeof(body)) != LP_OK)
+        return LP_INVALID_ARGUMENT;
+    const char* sender = latest->from_name[0] != '\0'
+                             ? latest->from_name : "Unknown";
+    if (count == 1) {
+        switch (latest->kind) {
+            case LP_A11Y_CHAT_IM:
+                return a11y_write_formatted(
+                    out, out_len, "Incoming message from %s: %s",
+                    sender, body);
+            case LP_A11Y_CHAT_SYSTEM:
+                return a11y_write_formatted(
+                    out, out_len, "System notice: %s", body);
+            default: /* LOCAL / OBJECT_IM */
+                return a11y_write_formatted(
+                    out, out_len, "Incoming from %s: %s",
+                    sender, body);
+        }
+    }
+    return a11y_write_formatted(
+        out, out_len, "%d new messages. Latest from %s: %s",
+        count, sender, body);
+}
+
+LpChatAnnouncementCoalescer* lp_a11y_coalescer_create(
+    long long throttle_ms) {
+    (void)throttle_ms;
+    return nullptr; /* base_not_linked: no coalescer */
+}
+
+void lp_a11y_coalescer_destroy(
+    LpChatAnnouncementCoalescer* coalescer) {
+    (void)coalescer; /* stub: nothing to destroy */
+}
+
+int lp_a11y_coalescer_ingest(
+    LpChatAnnouncementCoalescer* coalescer,
+    const LpChatEntry* entries, int count,
+    const char (*muted_ids)[37], int muted_count) {
+    (void)coalescer;
+    (void)entries;
+    (void)count;
+    (void)muted_ids;
+    (void)muted_count;
+    return LP_NOT_LINKED;
+}
+
+long long lp_a11y_coalescer_remaining_delay_ms(
+    LpChatAnnouncementCoalescer* coalescer, long long now_ms) {
+    (void)coalescer;
+    (void)now_ms;
+    return -1; /* base_not_linked */
+}
+
+int lp_a11y_coalescer_flush(
+    LpChatAnnouncementCoalescer* coalescer,
+    long long now_ms, int force,
+    char* out, size_t out_len) {
+    (void)coalescer;
+    (void)now_ms;
+    (void)force;
+    if (out != nullptr && out_len > 0) out[0] = '\0';
+    return LP_NOT_LINKED;
+}
+
+int lp_a11y_coalescer_has_pending(
+    LpChatAnnouncementCoalescer* coalescer) {
+    (void)coalescer;
+    return 0; /* base_not_linked: nothing pending */
+}
+
+int lp_a11y_announce(int live_region, const char* text) {
+    (void)live_region;
+    (void)text;
+    return LP_NOT_LINKED;
+}
+
+int lp_a11y_text_input_focus_set(int focused) {
+    (void)focused;
+    return LP_NOT_LINKED;
+}
+
+int lp_a11y_text_input_focus_cleanup(void) {
+    return LP_NOT_LINKED;
+}
+
+
 } // extern "C"

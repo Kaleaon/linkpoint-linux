@@ -10479,3 +10479,84 @@ truth for this surface.
 - Disk: 53 GB free at cycle start and close — BELOW the 55 GB
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
+
+# Verification record — mirror cycle 90, PR #12 accessible form controls + live-region semantics (Dec 3, 2026)
+
+- Landed: PR #12 C ABI contract in include/linkpoint_base.h
+  (the new cycle-90 section — LpA11yRole / LpA11yLiveRegion /
+  LpSliderValueUnit (7 units, NO ARC) / LpA11yMilestoneState /
+  LpA11yChatKind / LpA11yProgressKind; LpA11yControl /
+  LpChatEntry / LpA11yMilestoneColors; LP_A11Y_MIN_ROW_HEIGHT_DP
+  48 (trunk reference) / LP_A11Y_MIN_TARGET_PX 44 (Linux floor) /
+  LP_A11Y_CHAT_ANNOUNCE_THROTTLE_MS 1500; 9 pure helpers +
+  coalescer opaque + announce + text-input focus set/cleanup).
+  Pinned from the trunk diff (GitHub API, pulls/12/files:
+  19 files, +1815/-651; AccessibleControls.kt 651 lines +
+  AccessibleControlsTest.kt 271 lines fetched at 6f17fea9;
+  per-file patches in the Linux goal's hidden_files/scratch-c90/).
+- Landed: docs/PR12-A11Y-FORM-CONTROLS-PARAMETERS.md (login
+  screen first; 48 dp -> 44 px translation; slider units +
+  Kotlin rounding rule; polite vs assertive; coalescer state
+  machine; You/Incoming authorship; 17-screen Qt map;
+  progress + milestones; WASD/Space/E/C focus cleanup;
+  traps; live legs L-PR12-1–L-PR12-7; base follow-ups
+  BF-PR12-1–BF-PR12-4). CORRECTION recorded: the trunk
+  applies worldTextInputFocus in AreaSearchPanel, InfoScreens
+  (x4) and OutfitsAppearanceScreen — NOT in ChatScreen, whose
+  Composer does inline focus tracking + cleanup; and the
+  brief's "integer/ARC" is the trunk's INTEGER (no ARC unit
+  exists). A harness bug was caught and fixed in-cycle: the
+  burst entries were zero-filled so chat_type defaulted to 0
+  (whisper) — the trunk test's default is say (1).
+- Landed: tools/pr12_a11y_harness.cpp + stub extension +
+  CMake target. Pure helpers computed for real by the stub
+  (Kotlin roundToInt half-up; milestone colours composed
+  from lp_theme_blend / lp_theme_ensure_min_contrast
+  (_against_both)); session verbs fail honestly as
+  LP_NOT_LINKED (coalescer create -> NULL).
+- Verified: pr12 harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, all 108 stub checks
+  pass (F1 constants 7, F2 trunk slider vectors 11, F3 Kotlin
+  halves + errors 6, F4 milestone states 21, F5 progress
+  fraction 5, F6 milestone colours 21, F7 chat text 17,
+  F8 coalesced text 10, F9 session verbs 10); full suite
+  TOTAL 6698 [ok] across 72 harnesses (6590 cycle-89 baseline
+  + 108 new), 0 [FAIL] markers, all exits 0, zero warnings;
+  every prior harness count identical to the cycle-89
+  baseline; run log at goal hidden_files/scratch-c90/run_all.log
+  (method note: stub compiled once to /tmp/c90run/stub.o, each
+  harness linked against it; the "FAIL" substrings in prior
+  logs are expected enum words on [ok] lines — macro/teleport/
+  media-playback FAILED — not failed checks). Local OpenSim
+  answers on 127.0.0.1:9000 (HTTP 404 = grid listening; grid
+  was UP at cycle start and close, no restore needed); nothing
+  downloaded, /tmp harness binaries removed.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live PR #12 legs
+  L-PR12-1–L-PR12-7 wait on the .so (+ Qt 6 + a live session
+  with Orca); the trunk's 240-combination contrast claim is
+  trunk-measured — Linux re-measures on its own surfaces in
+  L-PR12-5. No live screen-reader leg has run on any shell.
+- Base-seed untouched (U-67 in flight there; Session 2 flag
+  blocks base-seed ops). No WORK-QUEUE claim — PR #12's core
+  half lives in the Android trunk, not linkpoint-base
+  commonMain. PR #6 content NOT fetched/checked out/read in
+  any form (s287 flag).
+
+### Still pending after cycle 90 (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export
+  yet); live PR #12 legs L-PR12-1–L-PR12-7 wait on the .so
+  (+ Qt 6 + a live session with Orca); live water-prims legs
+  L-WPD-1–L-WPD-11 wait on the .so (+ Qt 6 + the Filament 3D
+  view + a live session with scripted water/displacer prims).
+- Base follow-ups BF-PR12-1–BF-PR12-4 / BF-WPD-1..BF-WPD-5 /
+  BF-87-1 are the base sessions' work. The header stays a
+  documented target contract until the export lands.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).

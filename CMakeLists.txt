@@ -1446,3 +1446,24 @@ add_executable(pr18_payment_group_harness
     tools/pr18_payment_group_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(pr18_payment_group_harness PRIVATE include)
+
+# pr12_a11y_harness — mirror cycle 90 (Dec 3, 2026): PR #12
+# accessible form controls + live-region semantics (Android
+# remote main 6f17fea9; AccessibleControls.kt + 17 migrated
+# screens). The pure helpers (slider formatting with the
+# Kotlin roundToInt rule, milestone state, progress fraction,
+# milestone colours composed from the PR #7 theme verbs, chat
+# authorship/header/body/row/coalesced text) are computed for
+# real by the stub, transcribed from AccessibleControls.kt /
+# AccessibleControlsTest.kt at 6f17fea9; the session verbs
+# (announce, text-input focus, coalescer) fail honestly as
+# LP_NOT_LINKED until the base exports the ABI. Same standing
+# as the other harnesses: a LINK CHECK ONLY. The Qt 6
+# consumption (single focus stops, AT-SPI live regions, 44 px
+# floor, login-first parameters) and the live legs are
+# specified in docs/PR12-A11Y-FORM-CONTROLS-PARAMETERS.md,
+# not probed here.
+add_executable(pr12_a11y_harness
+    tools/pr12_a11y_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(pr12_a11y_harness PRIVATE include)

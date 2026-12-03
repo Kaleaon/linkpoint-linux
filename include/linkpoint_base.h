@@ -28723,6 +28723,550 @@ float lp_displacer_wake_slope(float wake_strength,
  * leaves takes effect on the next sync); no Qt
  * symbol. */
 
+/*
+ * ==================================================================
+ * PR #12 accessible form controls + live-region semantics
+ * (mirror cycle 90, Dec 3, 2026) — C ABI contract for the
+ * trunk merge 6f17fea9f6b381686a625aaa91f3b73d0605177c
+ * ("feat(a11y): add accessible form controls and live-region
+ * semantics across Compose UI", PR #12, merged
+ * 2026-12-03T03:27:03Z = 21:27:03 CST Dec 2; 19 files,
+ * +1815/-651; 8 commits, author google-labs-stitch[bot]).
+ * Verified this cycle against the GitHub API (pulls/12/files,
+ * per_page=100 — 19 files, +1815/-651, matches the brief;
+ * full new files AccessibleControls.kt (651 lines) +
+ * AccessibleControlsTest.kt (271 lines) fetched at
+ * 6f17fea9; per-file patches saved in the Linux goal's
+ * hidden_files/scratch-c90/). WCAG 2.2 SC 4.1.2, 1.3.1,
+ * 3.3.2 + SC 4.1.3, 3.3.1, 1.4.1, 1.4.3, 1.4.11.
+ *
+ * The trunk's new file is
+ * app/.../ui/components/AccessibleControls.kt:
+ * ThemedSwitchRow / ThemedCheckboxRow / ThemedRadioRow
+ * (title + summary + indicator merged into ONE
+ * Role.Switch / Checkbox / RadioButton TalkBack focus
+ * stop, inner indicator onCheckedChange = null);
+ * ThemedLabeledSlider + SliderValueUnit
+ * (contentDescription = label, domain-formatted
+ * stateDescription); Modifier.linkpointPoliteStatus /
+ * linkpointAssertiveAlert (LiveRegionMode.Polite /
+ * Assertive); Modifier.worldTextInputFocus (WASD / Space /
+ * E / C focus cleanup); ChatAnnouncementCoalescer
+ * (suppresses scrollback on mount; ignores outgoing +
+ * muted; "You" vs "Incoming" prefixes, never colour
+ * alone; coalesces bursts over 1500 ms).
+ * LinkpointLoadingState.kt gains ProgressBarRangeInfo.
+ * Indeterminate + Polite; TeleportModalSheet.kt gains a
+ * determinate ProgressBarRangeInfo, milestone
+ * stateDescription Completed / In progress / Pending /
+ * Failed, contrast >= 4.5:1 text / >= 3.0:1 border-icon,
+ * polite statusText, assertive errorMessage. 17 screens
+ * migrate (LoginScreen, SocialAndRlvaUi, ChatScreen,
+ * MoreScreens + AppearancePicker, SoundScreen, VoiceUi,
+ * BugReportUi, ParcelAdminScreen, AreaSearchPanel,
+ * GridSearchScreen, InfoScreens, OutfitsAppearanceScreen,
+ * PhototoolsDrawer, WorldActionSheet); the trunk test
+ * AccessibleControlsTest.kt asserts zero raw
+ * Switch / Checkbox / RadioButton / Slider calls remain
+ * in the 10 migrated screens it lists.
+ *
+ * LINUX TRANSLATION — read this before consuming the
+ * contract. Compose semantics become Qt accessibility:
+ * a control row is ONE QAccessibleInterface focus stop
+ * (role + name + value + state, indicator not separately
+ * focusable); a live region is an AT-SPI announcement
+ * routed by the shell (polite = non-interrupting,
+ * assertive = interrupting); a slider's accessible name
+ * is its label and its accessible value text is the
+ * domain-formatted string below, never a raw float.
+ * TARGET FLOOR: the trunk's row minimum is 48 dp
+ * (LP_A11Y_MIN_ROW_HEIGHT_DP). Linux enforces the
+ * design-check loop's 44 px floor instead
+ * (LP_A11Y_MIN_TARGET_PX): every a11y control gets a
+ * Qt minimum size of 44x44 px; 48 dp is the trunk
+ * value carried for reference, NOT the Linux pixel
+ * rule — do not present 48 as a Linux-measured pixel
+ * size. Contrast floors reuse the header's existing
+ * LP_THEME_WCAG_AA_TEXT (4.5) / LP_THEME_WCAG_AA_CHROME
+ * (3.0); the trunk's 240-combination claim (30 palettes
+ * x 8 layout packs) is TRUNK-MEASURED — Linux
+ * re-measures on its own surfaces when Qt exists and
+ * never carries the 240 number as Linux-measured.
+ * The milestone-colour resolver below is composed from
+ * the header's existing lp_theme_blend /
+ * lp_theme_ensure_min_contrast(_against_both) (PR #7
+ * cycle) — the same algorithm the trunk's
+ * ColorContrast.ensureMinContrast runs, so the stub
+ * computes it for real.
+ *
+ * The pure helpers in this section are computed for real
+ * by the stub (transcribed from AccessibleControls.kt /
+ * AccessibleControlsTest.kt at 6f17fea9). The session
+ * verbs (announce, text-input focus, coalescer) fail
+ * honestly as LP_NOT_LINKED until the base exports the
+ * ABI — the base has NO exported C ABI yet, so the
+ * header remains a TARGET CONTRACT, labelled so.
+ * ================================================================== */
+
+/* Trunk row minimum (AccessibleControlsDefaults.
+ * MIN_CONTROL_ROW_HEIGHT = 48.dp). Linux enforces the
+ * 44 px floor below; 48 dp is the trunk value, kept so
+ * the translation is auditable, never as a Linux pixel
+ * claim. */
+#define LP_A11Y_MIN_ROW_HEIGHT_DP 48
+
+/* Linux touch/target floor from the design-check loop
+ * (44 px across login, chat, console, keypad, search,
+ * dock-edit surfaces). Every a11y control's Qt minimum
+ * size is 44x44 px. */
+#define LP_A11Y_MIN_TARGET_PX 44
+
+/* Chat announcement throttle (AccessibleControlsDefaults.
+ * CHAT_ANNOUNCE_THROTTLE_MS = 1500). Bursts inside one
+ * window coalesce into a single polite announcement. */
+#define LP_A11Y_CHAT_ANNOUNCE_THROTTLE_MS 1500L
+
+/* Accessible control roles — the C ABI carries the
+ * role, never a widget handle. Roles map to Qt as:
+ * Switch/Checkbox/RadioButton -> QCheckBox/QRadioButton
+ * with checkable state; Button -> QPushButton; Slider ->
+ * QSlider with accessible name = label and accessible
+ * value text = the formatted string. */
+typedef enum LpA11yRole {
+    LP_A11Y_ROLE_SWITCH = 0,
+    LP_A11Y_ROLE_CHECKBOX = 1,
+    LP_A11Y_ROLE_RADIO = 2,
+    LP_A11Y_ROLE_BUTTON = 3,
+    LP_A11Y_ROLE_SLIDER = 4
+} LpA11yRole;
+
+/* Live-region politeness. Polite = TalkBack LiveRegionMode.
+ * Polite / AT-SPI non-interrupting announcement (status
+ * text, filter counts, validation feedback, progress
+ * notices — WCAG 2.2 SC 4.1.3). Assertive = LiveRegionMode.
+ * Assertive / AT-SPI interrupting announcement (script
+ * permission banner, LoginUi.Failed, grid errors,
+ * teleport errors — SC 4.1.3, 3.3.1). NONE = no live
+ * region; the control is announced only on focus. */
+typedef enum LpA11yLiveRegion {
+    LP_A11Y_LIVE_NONE = 0,
+    LP_A11Y_LIVE_POLITE = 1,
+    LP_A11Y_LIVE_ASSERTIVE = 2
+} LpA11yLiveRegion;
+
+/* Domain value units for a labeled slider
+ * (SliderValueUnit). The trunk has exactly these seven
+ * — there is NO ARC unit; the brief's "integer/ARC" is
+ * the trunk's INTEGER (roundToInt, no suffix). Do not
+ * invent an ARC unit. PERCENT takes a NORMALIZED value
+ * (0..1 -> "75%"); every other unit takes the domain
+ * value directly (15.2 -> "15°", 256 -> "256 MB"). */
+typedef enum LpSliderValueUnit {
+    LP_SLIDER_UNIT_PERCENT = 0,
+    LP_SLIDER_UNIT_DEGREES = 1,
+    LP_SLIDER_UNIT_MEGABYTES = 2,
+    LP_SLIDER_UNIT_MILLIMETERS = 3,
+    LP_SLIDER_UNIT_METERS = 4,
+    LP_SLIDER_UNIT_MULTIPLIER = 5,
+    LP_SLIDER_UNIT_INTEGER = 6
+} LpSliderValueUnit;
+
+/* Teleport milestone states (resolveTeleportMilestoneState).
+ * Names are the exact trunk strings — see
+ * lp_a11y_milestone_state_name. */
+typedef enum LpA11yMilestoneState {
+    LP_A11Y_MILESTONE_COMPLETED = 0,
+    LP_A11Y_MILESTONE_IN_PROGRESS = 1,
+    LP_A11Y_MILESTONE_PENDING = 2,
+    LP_A11Y_MILESTONE_FAILED = 3
+} LpA11yMilestoneState;
+
+/* Chat kinds (ChatKind) for the announcement text. */
+typedef enum LpA11yChatKind {
+    LP_A11Y_CHAT_LOCAL = 0,
+    LP_A11Y_CHAT_IM = 1,
+    LP_A11Y_CHAT_SYSTEM = 2,
+    LP_A11Y_CHAT_OBJECT_IM = 3
+} LpA11yChatKind;
+
+/* Progress kind: Indeterminate (LinkpointLoadingState —
+ * ProgressBarRangeInfo.Indeterminate, no fraction) vs
+ * Determinate (TeleportModalSheet — fraction 0..1 from
+ * lp_a11y_progress_fraction). */
+typedef enum LpA11yProgressKind {
+    LP_A11Y_PROGRESS_INDETERMINATE = 0,
+    LP_A11Y_PROGRESS_DETERMINATE = 1
+} LpA11yProgressKind;
+
+/* One accessible control — the single focus stop. The
+ * shell builds this from its Qt control and hands it to
+ * the base only where the base needs the description
+ * (announcements, coalesced chat rows); the Qt widget
+ * itself stays shell-side. `label` is the accessible
+ * name; `state_text` is the domain-formatted value
+ * ("75%", "15°", "On", "Off") — never a raw float.
+ * `checked` is the switch/checkbox/radio state;
+ * `min_height_dp` is 48 on the trunk and is carried so
+ * the Linux 44 px floor can be audited against it. */
+typedef struct LpA11yControl {
+    int role; /* LpA11yRole */
+    char label[256];
+    char state_text[128];
+    int checked; /* 0/1; switch/checkbox/radio only */
+    int enabled; /* 0/1 */
+    int min_height_dp; /* trunk 48; Linux floor is 44 px */
+} LpA11yControl;
+
+/* One chat/IM entry for the announcement coalescer
+ * (ChatEntry). `from_id` is the UUID text ("" when the
+ * trunk's fromId is null — the mute check then never
+ * matches). `chat_type` matters only for LOCAL: 0 =
+ * whisper, 1 = say, 2 = shout. `text` blank entries are
+ * never announced. */
+typedef struct LpChatEntry {
+    long long id;
+    int kind; /* LpA11yChatKind */
+    char from_name[128];
+    char from_id[37]; /* UUID text, "" when none */
+    int outgoing; /* 0/1 */
+    int chat_type; /* LOCAL only: 0 whisper, 1 say, 2 shout */
+    char text[512];
+    long long timestamp_ms;
+} LpChatEntry;
+
+/* Contrast-safe colours for one teleport milestone tile
+ * (MilestoneAccessibleColors), all ARGB 0xAARRGGBB.
+ * `effective_background` is the blended tile colour the
+ * text/icon/border ratios are measured against;
+ * `item_background` carries the 0.5 alpha when reached
+ * (0x80......) and is fully transparent (0x00000000)
+ * when unreached. */
+typedef struct LpA11yMilestoneColors {
+    uint32_t effective_background;
+    uint32_t item_background;
+    uint32_t border_color;
+    uint32_t icon_tint;
+    uint32_t text_tint;
+} LpA11yMilestoneColors;
+
+/*
+ * lp_a11y_format_slider_value — format a slider value
+ * in its domain unit (AccessibleControlsDefaults.
+ * formatSliderValue). Exact trunk formats:
+ *   PERCENT     round(value * 100) + "%"   ("75%", "0%", "100%")
+ *   DEGREES     round(value) + "°"         ("15°", "-28°")
+ *   MEGABYTES   round(value) + " MB"       ("256 MB")
+ *   MILLIMETERS "%.1f mm" (Locale.US)      ("64.0 mm")
+ *   METERS      "%.1f m"  (Locale.US)      ("4.5 m")
+ *   MULTIPLIER  "%.2fx"   (Locale.US)      ("1.25x")
+ *   INTEGER     round(value)                ("120000")
+ * Rounding is Kotlin's roundToInt (half UP toward +inf:
+ * -28.5 -> -28), NOT C roundf (half away from zero:
+ * -28.5 -> -29) — the stub implements the Kotlin rule.
+ * Pure: the stub computes it for real. Returns LP_OK,
+ * or LP_INVALID_ARGUMENT for a NULL/empty out buffer,
+ * an out buffer too small for the formatted text, or an
+ * unknown unit. `out` is NUL-terminated on success.
+ */
+int lp_a11y_format_slider_value(float value, int unit,
+                                char* out, size_t out_len);
+
+/*
+ * lp_a11y_milestone_state — resolve one teleport
+ * milestone's state (AccessibleControlsDefaults.
+ * resolveTeleportMilestoneState). `thresholds` is the
+ * per-milestone minPercent list (trunk test: {10, 45,
+ * 75, 100}); `percent` is clamped to 0..100.
+ * Rules, verbatim: empty thresholds or an out-of-range
+ * index -> Failed when is_failed, else Pending; percent
+ * >= 100 (not failed) -> every milestone Completed;
+ * otherwise the active milestone is the highest
+ * threshold reached (index 0 while initiating, below
+ * the first threshold); earlier milestones Completed,
+ * the active one Failed when is_failed, Completed when
+ * the NEXT threshold is already reached, else
+ * In progress when percent >= its threshold or it is
+ * index 0, else Pending; later milestones Pending.
+ * Pure: the stub computes it for real. Returns an
+ * LpA11yMilestoneState, or -1 for a NULL thresholds
+ * pointer with threshold_count > 0 or a negative count.
+ */
+int lp_a11y_milestone_state(int milestone_index,
+                            const int* thresholds,
+                            int threshold_count,
+                            int percent, int is_failed);
+
+/*
+ * lp_a11y_milestone_state_name — the exact trunk string
+ * for a milestone state: "Completed", "In progress",
+ * "Pending", "Failed"; NULL for an unknown state.
+ * Pure: the stub returns the constant strings.
+ */
+const char* lp_a11y_milestone_state_name(int state);
+
+/*
+ * lp_a11y_progress_fraction — determinate progress
+ * fraction (buildDeterminateProgressSemantics): percent
+ * coerced to 0..100, divided by 100. 50 -> 0.5f, range
+ * 0..1. Indeterminate progress has NO fraction — the
+ * shell reports LP_A11Y_PROGRESS_INDETERMINATE instead
+ * of calling this. Pure: the stub computes it for real.
+ */
+float lp_a11y_progress_fraction(int percent);
+
+/*
+ * lp_a11y_milestone_colors — contrast-safe colours for
+ * one teleport milestone tile (AccessibleControlsDefaults.
+ * resolveTeleportMilestoneColors), composed from the
+ * header's existing theme verbs: item background is the
+ * surfaceVariant at 0.5 alpha when reached, transparent
+ * otherwise; effective background is blend(surface,
+ * surfaceVariant, 0.5) when reached, surface otherwise;
+ * raw accent is error when failed, primary otherwise;
+ * raw border is the accent when reached, outlineVariant
+ * otherwise; raw icon is the accent when reached,
+ * onSurfaceVariant otherwise; raw text is onSurface when
+ * reached, onSurfaceVariant otherwise; the border is
+ * lifted to LP_THEME_WCAG_AA_CHROME (3.0) against BOTH
+ * surface and effective background, the icon to 3.0
+ * against the effective background, the text to
+ * LP_THEME_WCAG_AA_TEXT (4.5) against the effective
+ * background. Pure: the stub computes it for real via
+ * lp_theme_blend / lp_theme_ensure_min_contrast(_against_
+ * both). The trunk's 240-combination pass (30 palettes x
+ * 8 layout packs, asserted at >= 4.45 text / >= 2.95
+ * icon+border to allow 8-bit quantisation slack) is
+ * TRUNK-MEASURED; Linux re-measures on its own surfaces
+ * when Qt exists. Returns LP_OK, or LP_INVALID_ARGUMENT
+ * for a NULL out pointer.
+ */
+int lp_a11y_milestone_colors(int reached, int is_failed,
+                             uint32_t surface,
+                             uint32_t surface_variant,
+                             uint32_t on_surface,
+                             uint32_t on_surface_variant,
+                             uint32_t primary, uint32_t error,
+                             uint32_t outline_variant,
+                             LpA11yMilestoneColors* out);
+
+/*
+ * lp_a11y_chat_authorship_prefix — non-colour authorship
+ * prefix (chatAuthorshipPrefix): "You" when outgoing,
+ * "Incoming" otherwise — sender identity is never
+ * conveyed by colour alone (WCAG 1.4.1 / 1.3.1). Pure:
+ * the stub writes the constant. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT for a NULL/empty out buffer or a
+ * buffer too small.
+ */
+int lp_a11y_chat_authorship_prefix(int outgoing,
+                                   char* out, size_t out_len);
+
+/*
+ * lp_a11y_format_chat_sender_header — "You · <name>" /
+ * "Incoming · <name>" (formatChatSenderHeader); the bare
+ * prefix alone when the sender name is blank or equals
+ * the prefix (case-insensitive). Pure: the stub computes
+ * it for real. Returns LP_OK, or LP_INVALID_ARGUMENT
+ * for a NULL out buffer, a buffer too small, or a NULL
+ * from_name.
+ */
+int lp_a11y_format_chat_sender_header(int outgoing,
+                                      const char* from_name,
+                                      char* out, size_t out_len);
+
+/*
+ * lp_a11y_format_chat_body_text — chat body with the
+ * LOCAL chat-type voice prefix (formatChatBodyText):
+ * LOCAL + chat_type 0 -> "(whispers) <text>", LOCAL +
+ * chat_type 2 -> "(shouts) <text>", everything else ->
+ * the text unchanged. Pure: the stub computes it for
+ * real. Returns LP_OK, or LP_INVALID_ARGUMENT for a NULL
+ * out buffer, a buffer too small, or NULL text.
+ */
+int lp_a11y_format_chat_body_text(int kind, int chat_type,
+                                  const char* text,
+                                  char* out, size_t out_len);
+
+/*
+ * lp_a11y_format_chat_row_announcement — the full
+ * single-stop spoken description for one 3-part chat
+ * row (formatChatRowAnnouncement): "<header>, <time>:
+ * <body>", e.g. "Incoming · Sam Builder, 12:30 PM:
+ * (shouts) Welcome!". `formatted_time` is the shell's
+ * locale time string, passed through verbatim. Pure:
+ * the stub computes it for real. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT for a NULL out buffer, a buffer
+ * too small, or any NULL input.
+ */
+int lp_a11y_format_chat_row_announcement(
+    int outgoing, int kind, const char* from_name,
+    int chat_type, const char* text,
+    const char* formatted_time,
+    char* out, size_t out_len);
+
+/*
+ * lp_a11y_format_coalesced_chat_announcement — one
+ * announcement for a burst of newly arrived entries
+ * (formatCoalescedChatAnnouncement). Empty list -> "".
+ * One entry: IM -> "Incoming message from <sender>:
+ * <body>"; SYSTEM -> "System notice: <body>"; LOCAL /
+ * OBJECT_IM -> "Incoming from <sender>: <body>".
+ * Several: "<n> new messages. Latest from <sender>:
+ * <body>". The sender is the LATEST entry's from_name,
+ * "Unknown" when blank; the body is the chat-body text
+ * (whisper/shout prefix included). Pure: the stub
+ * computes it for real. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT for a NULL out buffer, a buffer
+ * too small, a NULL entries pointer with count > 0, or
+ * a negative count.
+ */
+int lp_a11y_format_coalesced_chat_announcement(
+    const LpChatEntry* entries, int count,
+    char* out, size_t out_len);
+
+/* Chat announcement coalescer (ChatAnnouncementCoalescer)
+ * — opaque, one per chat surface. The state machine:
+ * the FIRST ingest establishes the baseline high-water
+ * mark (max entry id) and announces NOTHING, so
+ * historical scrollback is never re-announced on mount;
+ * later ingests queue only entries with id > lastSeenId
+ * that are NOT outgoing, NOT from a muted id, and NOT
+ * blank-text; flush emits the coalesced text only once
+ * the throttle window (default LP_A11Y_CHAT_ANNOUNCE_
+ * THROTTLE_MS) has elapsed since the last emit, or when
+ * forced. The shell drives the timing (LaunchedEffect +
+ * delay on the trunk; a QTimer on Linux) and routes the
+ * flushed text through lp_a11y_announce as a polite
+ * live-region announcement. */
+typedef struct LpChatAnnouncementCoalescer LpChatAnnouncementCoalescer;
+
+/*
+ * lp_a11y_coalescer_create — create a coalescer with
+ * the given throttle window in ms (pass
+ * LP_A11Y_CHAT_ANNOUNCE_THROTTLE_MS for the trunk
+ * default 1500). Returns NULL until the base exports
+ * the ABI (stub) or for a negative throttle.
+ */
+LpChatAnnouncementCoalescer* lp_a11y_coalescer_create(
+    long long throttle_ms);
+
+/*
+ * lp_a11y_coalescer_destroy — destroy a coalescer
+ * (NULL is a no-op). Session verb: no-op on the stub.
+ */
+void lp_a11y_coalescer_destroy(
+    LpChatAnnouncementCoalescer* coalescer);
+
+/*
+ * lp_a11y_coalescer_ingest — ingest the current
+ * transcript snapshot (ChatAnnouncementCoalescer.ingest).
+ * `muted_ids` is an array of UUID-text strings ("" entries
+ * never match). Returns 1 when new announceable entries
+ * were queued, 0 when nothing new was queued, or
+ * LP_NOT_LINKED until the export lands (stub); returns
+ * LP_INVALID_ARGUMENT for a NULL coalescer/entries
+ * pointer or a negative count.
+ */
+int lp_a11y_coalescer_ingest(
+    LpChatAnnouncementCoalescer* coalescer,
+    const LpChatEntry* entries, int count,
+    const char (*muted_ids)[37], int muted_count);
+
+/*
+ * lp_a11y_coalescer_remaining_delay_ms — remaining
+ * delay before the next announcement may be emitted at
+ * `now_ms` (remainingDelayMs): 0 when nothing is
+ * pending, the full throttle when nothing has ever been
+ * emitted, otherwise throttle minus elapsed, clamped
+ * at 0. Returns -1 until the export lands (stub) or
+ * for a NULL coalescer.
+ */
+long long lp_a11y_coalescer_remaining_delay_ms(
+    LpChatAnnouncementCoalescer* coalescer, long long now_ms);
+
+/*
+ * lp_a11y_coalescer_flush — flush the queued entries if
+ * the throttle window has elapsed (or when `force` is
+ * set) and write the coalesced announcement text
+ * (flush). Returns 1 when text was written, 0 when
+ * there was nothing to flush or the window has not
+ * elapsed, LP_NOT_LINKED until the export lands (stub),
+ * or LP_INVALID_ARGUMENT for a NULL coalescer/out
+ * buffer or a buffer too small.
+ */
+int lp_a11y_coalescer_flush(
+    LpChatAnnouncementCoalescer* coalescer,
+    long long now_ms, int force,
+    char* out, size_t out_len);
+
+/*
+ * lp_a11y_coalescer_has_pending — 1 when entries are
+ * queued for announcement, 0 otherwise (stub: 0 until
+ * the export lands; NULL coalescer is 0).
+ */
+int lp_a11y_coalescer_has_pending(
+    LpChatAnnouncementCoalescer* coalescer);
+
+/*
+ * lp_a11y_announce — route one announcement text to the
+ * shell's live region at the given politeness
+ * (linkpointPoliteStatus / linkpointAssertiveAlert).
+ * The base owns the text (coalescer, validation, status);
+ * the SHELL owns the delivery (Qt accessible
+ * announcement -> AT-SPI). Session verb: returns
+ * LP_NOT_LINKED until the export lands (stub).
+ * Returns LP_INVALID_ARGUMENT for a NULL text or an
+ * unknown politeness value.
+ */
+int lp_a11y_announce(int live_region, const char* text);
+
+/*
+ * lp_a11y_text_input_focus_set — mirror of
+ * Modifier.worldTextInputFocus: while a text input is
+ * focused, the 3D movement keys (WASD / Space / E / C)
+ * must NOT drive the avatar — the shell sets this flag
+ * from the Qt focus change and the world-input layer
+ * reads it. Session verb: returns LP_NOT_LINKED until
+ * the export lands (stub).
+ */
+int lp_a11y_text_input_focus_set(int focused);
+
+/*
+ * lp_a11y_text_input_focus_cleanup — the DisposableEffect
+ * onDispose half of worldTextInputFocus: if a text field
+ * leaves composition (on Linux: the Qt widget is
+ * destroyed / hidden) while focused, the movement-key
+ * suppression MUST be cleared, or WASD stays stuck off
+ * forever. The shell calls this from the widget's
+ * destructor / hide path whenever the field was focused.
+ * Session verb: returns LP_NOT_LINKED until the export
+ * lands (stub).
+ */
+int lp_a11y_text_input_focus_cleanup(void);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Qt widget symbol (Qt 6 build
+ * is pending — no Qt 6 on this VM; the C ABI carries
+ * roles + labels + values, never widget handles); no
+ * Filament / renderer symbol; no live AT-SPI session
+ * symbol (no shell has run a live screen-reader leg;
+ * Orca delivery is shell-side Qt, specified in
+ * docs/PR12-A11Y-FORM-CONTROLS-PARAMETERS.md); no ARC
+ * slider unit (the trunk has none — the brief's
+ * "integer/ARC" is the trunk's INTEGER); no raw
+ * Switch / Checkbox / RadioButton / Slider symbol (the
+ * migrated screens contain zero raw controls — the
+ * trunk test enforces it); no per-screen symbol (all 17
+ * migrated screens share this one contract — the login
+ * pieces are the parameters doc §1, not extra verbs);
+ * no palette / layout-pack enumeration (the trunk's 240
+ * combinations are trunk-measured, never carried as
+ * Linux-measured); no contrast-ratio symbol of its own
+ * (reuse lp_theme_contrast_ratio); no TTS / STT symbol
+ * (shell-side, U-60 text mode is the screen-reader
+ * half); no high-contrast-theme symbol (U-74, arrives
+ * with the Ktheme mint). */
+
 
 #ifdef __cplusplus
 }
