@@ -9419,38 +9419,65 @@ docs/THEMING-PARITY.md f5a659c4).
   builder's ensureMinContrast (already modelled), not a
   raw-token change. No PR #7 follow-up owed on token values.
 
-## 2. Reference drift found — NOT landed (next-cycle target)
+## 2. Reference drift — 6 palettes LANDED, 2 packs CATCH-UP
 
 Android 9caf359c ships MORE than the brief's 24 x 6 = 144:
 30 palettes x 8 layout packs = 240 combinations
 (ThemeAndLayoutTest asserts 30 / 8, originals preserved).
 The additions arrived in Joe's Studio push e71692c4
-(Dec 2, 16:42 CST) and were kept by 9caf359c:
+(Dec 2, 16:42 CST) and were kept by 9caf359c. A parent
+correction received after the first half of this cycle
+pinned against 30 x 8 = 240, not 24 x 6: the 6 palettes
+are theme-surface drift IN this cycle's scope.
 
-- 6 new palettes, appended after solarpunk in trunk order:
-  cyberv (Cyber Violet), phosphor (Phosphor Matrix),
-  obsidian_copper (Obsidian Copper), celestial (Celestial
-  Sapphire), frost (Nordic Frost, light), parchment
-  (Parchment Warm, light). Family partition becomes
-  7/5/7/11 (TN 7 / CA 5 / DAY 7 / MJ 11).
-- 2 new layout packs: orbital (Orbital HUD, ORBITAL_HUD,
-  corners 14/20/26, border 1, spacing 10, tracking 1.0,
-  uppercase, BOLD) and compact (Compact Dock, COMPACT_DOCK,
-  corners 6/10/14, border 0.75, spacing 8, tracking 0.2).
-- Design defines exactly 9 packs (layout-variations.json:
-  metro, lcars, frutiger_aero, art_deco, terminal,
-  modern_glass, material3, cyberpunk, press) — orbital /
+- **6 new palettes LANDED in this cycle** (clean
+  mechanical transcription — generator reproduced all
+  24 existing stub token rows exactly, and the old
+  FNV-1a 64 golden 0xCDC690D7C6412BBA exactly, before
+  the new rows were generated): cyberv (Cyber Violet),
+  phosphor (Phosphor Matrix), obsidian_copper (Obsidian
+  Copper), celestial (Celestial Sapphire), frost (Nordic
+  Frost, light), parchment (Parchment Warm, light).
+  Family partition becomes 7/5/7/11 (TN 7 / CA 5 / DAY
+  7 / MJ 11). New FNV-1a 64 over all 690 values:
+  0x64C7E3554BD236A4. Files: include/linkpoint_base.h
+  (LP_THEME_PALETTE_COUNT 24 -> 30, COMBINATION_COUNT
+  216 -> 270, D-L-THEME-5/8, trunk-order list),
+  tools/linkpoint_base_stub.cpp (6 defs + 6 token
+  rows), tools/layout_theme_harness.cpp (expected
+  table, family checks, spot checks, FNV golden,
+  matrix 270), docs/LAYOUT-THEME-PARAMETERS.md
+  (§1/§2/§3/§5/§8/§9).
+- **2 new layout packs CATCH-UP, not landed:** orbital
+  (Orbital HUD, ORBITAL_HUD, corners 14/20/26, border
+  1, spacing 10, tracking 1.0, uppercase, BOLD) and
+  compact (Compact Dock, COMPACT_DOCK, corners 6/10/14,
+  border 0.75, spacing 8, tracking 0.2). Design defines
+  exactly 9 packs (layout-variations.json) — orbital /
   compact have NO design-canonical identity, so landing
-  them into the design-order table would invent design ids
-  (cycle-35 rule). The Windows bridge (pc 8cbce1f3) also
-  sits at 24 x 6. This delta is a full new mirror target
-  for a later cycle (all five platforms together — Linux
-  must not run ahead alone), not a fix for this
-  re-verification cycle. Exact values pinned in
+  them into the design-order table would invent design
+  nav-model / corner / density / font-stack values, or
+  restructure the table. Needs a design decision (a
+  later cycle, all five platforms together — Linux must
+  not run ahead alone). Exact values pinned in
   hidden_files/scratch-c80/ (Palettes.kt, LayoutPacks.kt,
   ThemeAndLayoutTest.kt as fetched at 9caf359c).
+- **1440e2c4 enforcement trio — PR #7 follow-up, NOT
+  landed:** commit 1440e2c4 (in the trunk, ancestor of
+  9caf359c) changed NO palette values; it adds only the
+  `onColorFor` matched on-colour mapping, status-token
+  enforcement against the third surface surf2 /
+  `surfaceContainerHigh` at 3.0, and the V4 test vectors
+  (aero pri 2.11 / solarpunk pri 2.49 are RAW values;
+  effective >= 3.0 comes from the scheme builder's
+  ensureMinContrastAgainstBoth adjuster, already
+  modelled). The Linux contract + harness keep the
+  PRE-1440e2c4 builder model. Recorded, do NOT land
+  (PR #7 is a later cycle's target).
 
-## 3. What landed this cycle (one bounded chunk — [c79] fix)
+## 3. What landed this cycle (two bounded chunks)
+
+### 3a. [c79] fix — HUD node ordering
 
 The secondary check found the cycle-78 HUD piece BACKWARDS
 against the corrected [c79] spec (mirror78-android-spec.md
@@ -9473,8 +9500,21 @@ by -hit_priority); no symbol computed hit_priority at all.
   child outranks root despite lower front_view_z).
 - docs/WORLD-HUD-A11Y-PARAMETERS.md: "root prim first" ->
   the +10 rule with the [c79] correction noted.
-- No theme files touched: the theme contract is verified,
-  not re-landed. Base-seed untouched (U-67 in flight).
+- No theme files touched in this chunk: the theme contract
+  is verified, not re-landed. Base-seed untouched (U-67
+  in flight).
+
+### 3b. 6-palette landing (cycle-80 extension)
+
+See §2. Header + stub + harness + params doc, as listed
+there. The generator reproduced the 24 existing token
+rows and the old FNV golden exactly before the new rows
+were generated; the harness's FNV check now pins the
+690-value table at 0x64C7E3554BD236A4. Matrix model
+grows 216 -> 270 combinations (9 x 30), same 19 text +
+8 chrome pair checks per combination, same
+PRE-1440e2c4 builder model (the trio stays a PR #7
+follow-up).
 
 ## 4. How it was verified
 
@@ -9488,6 +9528,20 @@ by -hit_priority); no symbol computed hit_priority at all.
   harness (189 -> 197 [ok]). Run logs:
   hidden_files/scratch-c80/run_all.log (post-fix) and
   run_all-prefix.log (pre-fix baseline).
+- Full harness suite re-run a THIRD time after the
+  6-palette landing (same saved runner, scratch-c74
+  run_all.sh — its header/TOTAL lines differ in format
+  only; per-harness lines identical): TOTAL 5672 [ok],
+  0 [FAIL]; run-log diff vs the post-fix run shows
+  layout_theme_harness as the ONLY changed harness
+  (493 -> 553 [ok] = 48 per-palette loop checks for the
+  6 new palettes + 12 spot checks; the matrix growth
+  216 -> 270 combinations adds 1566 pair checks inside
+  the harness's own counter — 8383 checks, 0 failures —
+  not [ok] lines). The theme harness itself reports
+  matrix 7830 pair checks over 270 combinations, 0
+  failures, worst text 4.483 / worst chrome 2.984.
+  Run log: hidden_files/scratch-c80/run_all-palettes.log.
 - Theme comparison done mechanically (Python over the
   fetched trunk files vs the stub tables), not by eye:
   0 diffs across the 24 shared palettes and 6 landed
@@ -9502,9 +9556,12 @@ by -hit_priority); no symbol computed hit_priority at all.
 - Qt 6 build (no Qt 6 on VM); base .so link (no C ABI
   export yet); live theme legs L1–L5 + live HUD legs L1–L7
   wait on the .so (+ Qt 6, + a live session).
-- The 6-palette / 2-pack Studio delta (section 2) is the
-  next theme target — needs the design decision for
-  trunk-only packs + all-five-platform landing.
+- The 2-pack trunk-only delta (orbital / compact,
+  section 2) is the next theme target — needs the design
+  decision for trunk-only packs + all-five-platform
+  landing. The 1440e2c4 enforcement trio (onColorFor,
+  surf2, V4 vectors) is a PR #7 follow-up for a later
+  cycle.
 - animesh_harness.cpp still has NO CMake target
   (pre-existing since cycle 2, not fixed here).
 - Base-seed untouched (U-67 in flight there; read-only

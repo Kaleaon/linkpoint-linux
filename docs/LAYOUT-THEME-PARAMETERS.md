@@ -32,14 +32,15 @@ React `src/theme/palettes.js`).
   (dp), border width (dp), void flag, uppercase-headers
   flag, spacing unit (dp), header letter-spacing,
   headline weight, geometry_pinned flag.
-- **24 palettes** (`lp_theme_palette_by_index`, trunk
+- **30 palettes** (`lp_theme_palette_by_index`, trunk
   order): ink, lcars, metro, aero, navy, paper, deco,
   noir, emerald, amber, crimson, nouveau, aurora,
   burgundy, calm, charcoal, deep, forest, rose, royalb,
-  royals, slatec, slateg, solarpunk. Each carries: key,
-  name, light flag, family, provenance note. Token values
-  (23 tokens × 24 palettes) travel through
-  `lp_theme_palette_token`.
+  royals, slatec, slateg, solarpunk, cyberv, phosphor,
+  obsidian_copper, celestial, frost, parchment. Each
+  carries: key, name, light flag, family, provenance
+  note. Token values (23 tokens × 30 palettes) travel
+  through `lp_theme_palette_token`.
 - **23 tokens** (`lp_theme_token_key`, in order): bg,
   surf, surf2, ink, ink2, pri, onpri, priC, onpriC, sec,
   onsec, sec2, bdg, onbdg, info, outv, ok, err, warn,
@@ -58,10 +59,11 @@ React `src/theme/palettes.js`).
   white/black, prefer-light threshold 0.35 on background
   luminance, fallback to the maximum-contrast extreme.
 - **Palette families** (`lp_theme_palette_family`):
-  light → DAYLIGHT (5: aero, paper, nouveau, calm,
-  solarpunk); ink/metro/noir/aurora/slatec →
-  TERMINAL_NEON (5); lcars/amber/crimson/slateg →
-  CONSOLE_AMBER (4); the other 10 → METAL_JEWEL.
+  light → DAYLIGHT (7: aero, paper, nouveau, calm,
+  solarpunk, frost, parchment); ink/metro/noir/aurora/
+  slatec/cyberv/phosphor → TERMINAL_NEON (7); lcars/
+  amber/crimson/slateg/obsidian_copper → CONSOLE_AMBER
+  (5); the other 11 → METAL_JEWEL.
 - **Selection verbs** (`lp_theme_layout_get/set`,
   `lp_theme_palette_get/set`, `lp_theme_selection_json`,
   `lp_theme_reset_defaults`): per-install selection,
@@ -96,22 +98,48 @@ design keys: `lp_theme_layout_by_key("polished")` falls
 back to modern_glass. Cross-platform readers must map
 through the design ids.
 
+**Cycle-80 extension (Android 9caf359c):** the trunk
+added two layout packs after 1440e2c4 — `orbital`
+(Orbital HUD) and `compact` (Compact Dock). They are
+Android-only packs with NO design counterpart (design
+§7 defines exactly 9 packs), so they have no
+design-canonical identity for this contract's
+design-order table and are NOT landed here — adding
+them would require inventing design nav-model / corner
+/ density / font-stack values, or restructuring the
+table. Recorded as catch-up for a later cycle (a
+design decision), not faked as landed.
+
+**1440e2c4 enforcement trio — PR #7 follow-up, NOT
+landed here:** commit 1440e2c4 (in the trunk, ancestor
+of 9caf359c) changed NO palette values but adds (a)
+the `onColorFor` matched on-colour mapping, (b)
+status-token enforcement against the third surface
+`surf2` / `surfaceContainerHigh` at 3.0, and (c) the
+V4 test vectors. The Linux contract + harness model
+the PRE-1440e2c4 builder (status tokens enforced
+against bg + surf only). The trio is recorded as a
+PR #7 follow-up for a later cycle.
+
 ## 3. Palette count — corrected this cycle
 
 The brief's "37 colour packs" is the **Ktheme registry**
 count (37 JSON files under
 `Ktheme/themes/examples/`), but the Android trunk ships
-**24 palettes**. This contract pins the 24 trunk-shipped
-palettes and their token values verbatim. The 13
-registry packs the trunk has not ported (among them
-lcars-blue, lcars-tng, linkpoint-cobalt, linkpoint-gold,
-liquid-glass, liquid-glass-dark, material-design,
-material-design-dark, metro-magenta, metro-zune,
-stargate-atlantis, stargate-sg1, windows-phone-metro)
-arrive via the Ktheme sync pipeline (design §7), never
-invented here. Verified combinations are **9 × 24 =
-216**; 333 (= 9 × 37) is the registry-wide figure, not
-the shipped figure.
+**30 palettes** (24 at 4c7ea6f7, +6 in the cycle-80
+extension: cyberv, phosphor, obsidian_copper,
+celestial, frost, parchment — Android 9caf359c).
+This contract pins the 30 trunk-shipped palettes and
+their token values verbatim. Registry packs the trunk
+has not ported arrive via the Ktheme sync pipeline
+(design §7), never invented here. Verified
+combinations are **9 × 30 = 270**; 333 (= 9 × 37)
+is the registry-wide figure, not the shipped figure.
+(The cycle-35 text named 13 unported registry packs;
+that list is not re-asserted here — the count of
+unported registry packs was not re-inventoried this
+cycle, and the 6 new palettes are not among those
+13 names.)
 
 ## 4. Qt 6 consumption — the Appearance picker
 
@@ -227,7 +255,7 @@ the shell only reads the results):
   light AND NOT void.
 
 The harness replays this builder as a labelled local
-model over all 216 combinations and asserts the
+model over all 270 combinations and asserts the
 Android test's matrix (19 text pairs ≥ 4.45, 8 chrome
 pairs ≥ 2.95, void rule, no M3 default-purple bleed).
 
@@ -264,16 +292,16 @@ constants (`LP_THEME_VOID_*`).
 
 ## 8. Test vectors (from the Android trunk)
 
-- `ThemeAndLayoutTest` (135 lines): 24 palettes have
-  unique keys + all 23 tokens; 6 layout packs have unique
+- `ThemeAndLayoutTest`: 30 palettes have
+  unique keys + all 23 tokens; 8 layout packs have unique
   keys + distinct chrome; every palette × layout
   combination meets WCAG contrast and completes all M3
   slots (no default-purple bleed; LCARS void rule);
   palette families partition all palettes (daylight ⟺
   light). The Linux harness replays all four tests: the
-  catalogue checks (9 packs / 24 palettes), the token
-  table (FNV-1a 64 over all 552 values), and the matrix
-  (216 combinations, 19 text + 8 chrome pairs each).
+  catalogue checks (9 packs / 30 palettes), the token
+  table (FNV-1a 64 over all 690 values), and the matrix
+  (270 combinations, 19 text + 8 chrome pairs each).
 - `ColorContrast.kt` vectors, replayed in the harness
   against Python float64 goldens: luminance of black /
   white / ink pri / ink bg / lcars pri / metro pri /
@@ -297,7 +325,7 @@ constants (`LP_THEME_VOID_*`).
   the token table itself was always right (mechanically
   generated). Lesson carried forward: count the list,
   never trust the round number.
-- **The palette count is 24, not 37.** §3.
+- **The palette count is 30, not 37.** §3.
 - **Ensure results can land a hair under the enforced
   ratio.** The binary search converges to the boundary
   in float; rounding to 8-bit channels can drop the

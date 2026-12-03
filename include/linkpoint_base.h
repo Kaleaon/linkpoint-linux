@@ -10924,8 +10924,8 @@ LpStatus lp_diagnostics_fingerprint(
  * trunk implements only 6 of the 9 packs, under renamed
  * keys — polished (= modern_glass), terminal, lcars,
  * metro, rule_rail (= art_deco), press — and its
- * LayoutPacks.kt / ThemeAndLayoutTest.kt assert 6 packs
- * and 24 palettes (144 combinations). The three design
+ * LayoutPacks.kt / ThemeAndLayoutTest.kt asserted 6 packs
+ * and 24 palettes (144 combinations) at 4c7ea6f7. The three design
  * packs Android has NOT landed — frutiger_aero,
  * material3, cyberpunk — are in this contract with their
  * design-canonical identity (nav model, corner profile,
@@ -10936,19 +10936,39 @@ LpStatus lp_diagnostics_fingerprint(
  * corners"). No shell may present them as landed, and
  * no geometry value for them is invented here.
  *
+ * CYCLE-80 EXTENSION (Dec 2, 2026): the trunk at
+ * 9caf359c asserts 8 packs and 30 palettes (240
+ * combinations) — 6 new palettes (cyberv, phosphor,
+ * obsidian_copper, celestial, frost, parchment) and 2
+ * new layout packs (orbital, compact) landed after
+ * 1440e2c4 with zero value changes to the original
+ * 24/6. The 6 palettes are landed in this contract
+ * below (trunk data, D-L-THEME-5). The 2 packs are
+ * NOT landed here: they are Android-only packs with
+ * no design counterpart (mirror80-android-spec.md
+ * §7), so they have no design-canonical identity for
+ * this contract's design-order table — adding them
+ * would require inventing design nav-model / corner /
+ * density / font-stack values, or restructuring the
+ * table. Recorded as catch-up for a later cycle (a
+ * design decision), not faked as landed.
+ *
  * PALETTE COUNT, corrected this cycle: the brief's "37
  * colour packs" is the Ktheme REGISTRY count (37 JSON
  * files under Ktheme/themes/examples/), but the Android
- * trunk ships 24 palettes (Palettes.kt, ported from
- * src/theme/palettes.js; ThemeAndLayoutTest asserts 24
- * with unique keys and 23 tokens each). This contract
- * pins the 24 trunk-shipped palettes and their token
+ * trunk ships 30 palettes (Palettes.kt, ported from
+ * src/theme/palettes.js; ThemeAndLayoutTest asserts 30
+ * with unique keys and 23 tokens each — 24 at 4c7ea6f7,
+ * +6 in the cycle-80 extension below). This contract
+ * pins the 30 trunk-shipped palettes and their token
  * values verbatim (mechanically transcribed from
- * Palettes.kt at 4c7ea6f7 — never hand-typed). The 13
+ * Palettes.kt at 4c7ea6f7 for the first 24, at 9caf359c
+ * for cyberv / phosphor / obsidian_copper / celestial
+ * / frost / parchment — never hand-typed). The 13
  * registry packs the trunk has not ported arrive via the
  * Ktheme sync pipeline (design §7), never invented
- * here. Verified combinations are therefore 9 x 24 =
- * 216; 333 (= 9 x 37) is the registry-wide figure, not
+ * here. Verified combinations are therefore 9 x 30 =
+ * 270; 333 (= 9 x 37) is the registry-wide figure, not
  * the shipped figure.
  *
  * Android key mapping (for cross-platform readers):
@@ -11002,9 +11022,9 @@ LpStatus lp_diagnostics_fingerprint(
  *     extra tokens), its blend fractions pinned as
  *     constants below so the Qt shell reproduces it
  *     exactly, and the harness replays the builder as a
- *     labelled local model over all 216 combinations.
+ *     labelled local model over all 270 combinations.
  *   D-L-THEME-5: palette token values are DATA the base
- *     supplies (23 tokens x 24 palettes); the stub
+ *     supplies (23 tokens x 30 palettes); the stub
  *     carries the trunk table verbatim. Token keys are
  *     the test's required list (bg, surf, surf2, ink,
  *     ink2, pri, onpri, priC, onpriC, sec, onsec, sec2,
@@ -11023,11 +11043,13 @@ LpStatus lp_diagnostics_fingerprint(
  *     tolerance, NOT a weaker rule — enforcement stays
  *     4.5 / 3.0 and the harness asserts the matrix at
  *     the test thresholds, matching Android exactly.
- *   D-L-THEME-8: palette families partition the 24
+ *   D-L-THEME-8: palette families partition the 30
  *     (PaletteDef.family(), LayoutPacks.kt): light ->
- *     DAYLIGHT; ink/metro/noir/aurora/slatec ->
- *     TERMINAL_NEON; lcars/amber/crimson/slateg ->
- *     CONSOLE_AMBER; the other 10 -> METAL_JEWEL.
+ *     DAYLIGHT (7: aero, paper, nouveau, calm,
+ *     solarpunk, frost, parchment); ink/metro/noir/
+ *     aurora/slatec/cyberv/phosphor -> TERMINAL_NEON (7);
+ *     lcars/amber/crimson/slateg/obsidian_copper ->
+ *     CONSOLE_AMBER (5); the other 11 -> METAL_JEWEL.
  *
  * DELIBERATELY NOT DECLARED: no M3 ColorScheme builder
  * (D-L-THEME-4); no Shapes/Typography builder (Qt
@@ -11065,11 +11087,11 @@ LpStatus lp_diagnostics_fingerprint(
 
 /* ---- Layout packs + theme support: constants -------------------- */
 
-/* Catalogue sizes: 9 design packs x 24 trunk palettes = 216
+/* Catalogue sizes: 9 design packs x 30 trunk palettes = 270
  * verified combinations (D-L-THEME-5). */
 #define LP_THEME_LAYOUT_PACK_COUNT 9
-#define LP_THEME_PALETTE_COUNT     24
-#define LP_THEME_COMBINATION_COUNT 216
+#define LP_THEME_PALETTE_COUNT     30
+#define LP_THEME_COMBINATION_COUNT 270
 #define LP_THEME_TOKEN_COUNT       23
 
 /* WCAG 2.1 enforcement (design §7) and the Android test's
@@ -11334,7 +11356,7 @@ int lp_theme_layout_by_key(const char* key, LpLayoutPack* out);
 
 /*
  * lp_theme_palette_count — number of palettes
- * (LP_THEME_PALETTE_COUNT, 24).
+ * (LP_THEME_PALETTE_COUNT, 30).
  */
 int lp_theme_palette_count(int* count_out);
 
@@ -11344,7 +11366,8 @@ int lp_theme_palette_count(int* count_out);
  * lcars, metro, aero, navy, paper, deco, noir, emerald,
  * amber, crimson, nouveau, aurora, burgundy, calm,
  * charcoal, deep, forest, rose, royalb, royals, slatec,
- * slateg, solarpunk). Out of range returns 1.
+ * slateg, solarpunk, cyberv, phosphor, obsidian_copper,
+ * celestial, frost, parchment). Out of range returns 1.
  */
 int lp_theme_palette_by_index(int index, LpPaletteDef* out);
 

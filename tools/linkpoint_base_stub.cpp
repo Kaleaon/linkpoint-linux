@@ -6115,11 +6115,22 @@ static const LpPaletteDef kThemePalettes[LP_THEME_PALETTE_COUNT] = {
     { "slatec", "Slate Cyan", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "slate-cyan, cool modern slate gray with vibrant cyan metallic accents" },
     { "slateg", "Slate Gunmetal", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "slate-gunmetal, industrial slate gray with gunmetal metallic accents" },
     { "solarpunk", "Solarpunk Civic", 1, LP_PALETTE_FAMILY_DAYLIGHT, "solarpunk-civic, optimistic civic palette with daylight greens and trust-building clarity" },
+    /* Cycle-80 extension (Android 9caf359c, after 1440e2c4):
+     * 6 new trunk palettes, appended in trunk order. */
+    { "cyberv", "Cyber Violet", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "cyber-violet, electric violet and cyan glow on deep obsidian-indigo" },
+    { "phosphor", "Phosphor Matrix", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "phosphor-matrix, bright lime CRT phosphor on dark forest-graphite" },
+    { "obsidian_copper", "Obsidian Copper", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "obsidian-copper, warm burnished copper and titanium on dark obsidian" },
+    { "celestial", "Celestial Sapphire", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "celestial-sapphire, ice-blue and pale amethyst on midnight sapphire" },
+    { "frost", "Nordic Frost", 1, LP_PALETTE_FAMILY_DAYLIGHT, "nordic-frost, crisp glacial daylight surfaces with fjord cobalt and spruce" },
+    { "parchment", "Parchment Warm", 1, LP_PALETTE_FAMILY_DAYLIGHT, "parchment-warm, archival linen paper with sepia ink and terracotta accents" },
 };
 
 /* Token values, same order as kThemePalettes x kThemeTokenKeys:
- * mechanically transcribed from Palettes.kt at 4c7ea6f7.
- * FNV-1a 64 over "key|token|%08X\n" rows: 0xCDC690D7C6412BBA. */
+ * mechanically transcribed from Palettes.kt at 4c7ea6f7
+ * (first 24) and at 9caf359c (cycle-80 extension: cyberv /
+ * phosphor / obsidian_copper / celestial / frost /
+ * parchment). FNV-1a 64 over "key|token|%08X\n" rows:
+ * 0x64C7E3554BD236A4. */
 static const uint32_t kThemePaletteTokens[LP_THEME_PALETTE_COUNT][LP_THEME_TOKEN_COUNT] = {
     { 0xFF0A1112u, 0xFF101A1Cu, 0xFF1B2A2Du, 0xFFD7F5E6u, 0xFFA7C8BCu, 0xFF6CFF9Au, 0xFF0A1112u, 0xFF1F6640u, 0xFFD7F5E6u, 0xFF3E4E5Eu, 0xFFD7F5E6u, 0xFF8AD0B0u, 0xFF8AD0B0u, 0xFF0A1112u, 0xFF8AD0B0u, 0xFF365047u, 0xFF6CFF9Au, 0xFFCF6679u, 0xFFFFC98Au, 0xFF1C4A5Cu, 0xFF12333Au, 0xFF10241Du, 0xFF0A1112u }, /* ink */
     { 0xFF120C1Cu, 0xFF1C132Au, 0xFF3D1F5Cu, 0xFFF3E9FFu, 0xFFD0B3E6u, 0xFFF2A65Au, 0xFF120C1Cu, 0xFFCC7A2Bu, 0xFF120C1Cu, 0xFFA485F7u, 0xFF120C1Cu, 0xFFC5678Du, 0xFFA485F7u, 0xFF120C1Cu, 0xFFC5678Du, 0xFF4D2F5Cu, 0xFFF2A65Au, 0xFFCF6679u, 0xFFFFC46Bu, 0xFF3D1F5Cu, 0xFF241338u, 0xFF1C132Au, 0xFF120C1Cu }, /* lcars */
@@ -6145,6 +6156,13 @@ static const uint32_t kThemePaletteTokens[LP_THEME_PALETTE_COUNT][LP_THEME_TOKEN
     { 0xFF1A1F24u, 0xFF232930u, 0xFF3D4854u, 0xFFE8F0F5u, 0xFFB8CAD6u, 0xFF00D9FFu, 0xFF1A1F24u, 0xFF00A8CCu, 0xFF1A1F24u, 0xFF2A333Du, 0xFFE8F0F5u, 0xFF6BA5B8u, 0xFF2A333Du, 0xFFE8F0F5u, 0xFF6BA5B8u, 0xFF4D5A66u, 0xFF2A333Du, 0xFFCF6679u, 0xFF6BA5B8u, 0xFF326273u, 0xFF1F242Au, 0xFF20262Cu, 0xFF1A1F24u }, /* slatec */
     { 0xFF1A2029u, 0xFF232C38u, 0xFF3D4854u, 0xFFE6ECF2u, 0xFFB8C5D6u, 0xFF8F9CA8u, 0xFF1A2029u, 0xFF7D8A94u, 0xFF1A2029u, 0xFF2D3844u, 0xFFE6ECF2u, 0xFF9DAAB6u, 0xFF2D3844u, 0xFFE6ECF2u, 0xFF9DAAB6u, 0xFF4D5A66u, 0xFF2D3844u, 0xFFCF6679u, 0xFF9DAAB6u, 0xFF4C5763u, 0xFF1F2631u, 0xFF202834u, 0xFF1A2029u }, /* slateg */
     { 0xFFF2FBF4u, 0xFFFBFFFCu, 0xFFE2F2E8u, 0xFF1E3A27u, 0xFF456355u, 0xFF38B56Au, 0xFF1E3A27u, 0xFFBFEFD0u, 0xFF1E3A27u, 0xFF4FAEEAu, 0xFF1E3A27u, 0xFFF2C46Cu, 0xFF4FAEEAu, 0xFF1E3A27u, 0xFFF2C46Cu, 0xFFB3D0BFu, 0xFF4FAEEAu, 0xFFBA1A1Au, 0xFFF2C46Cu, 0xFFACDEC0u, 0xFFF7FDF8u, 0xFFF8FEFAu, 0xFFF2FBF4u }, /* solarpunk */
+    /* Cycle-80 extension (Android 9caf359c, after 1440e2c4). */
+    { 0xFF0A0914u, 0xFF131124u, 0xFF211E3Au, 0xFFEDE8FFu, 0xFFC0B8E8u, 0xFFD278FFu, 0xFF0A0914u, 0xFF53287Au, 0xFFEDE8FFu, 0xFF5CE1E6u, 0xFF0A0914u, 0xFFFF6EC7u, 0xFF5CE1E6u, 0xFF0A0914u, 0xFF5CE1E6u, 0xFF3C3660u, 0xFF5CE1E6u, 0xFFFF6B8Bu, 0xFFFFC86Bu, 0xFF251646u, 0xFF100E24u, 0xFF151228u, 0xFF0A0914u }, /* cyberv */
+    { 0xFF061009u, 0xFF0D1B12u, 0xFF182C1Fu, 0xFFE3FCECu, 0xFFA5D1B6u, 0xFF67FF7Du, 0xFF061009u, 0xFF1B572Au, 0xFFE3FCECu, 0xFF72E5D4u, 0xFF061009u, 0xFFB8FF5Cu, 0xFF72E5D4u, 0xFF061009u, 0xFF72E5D4u, 0xFF2B4A35u, 0xFF67FF7Du, 0xFFFF758Fu, 0xFFFFD166u, 0xFF113521u, 0xFF091B11u, 0xFF0C2014u, 0xFF061009u }, /* phosphor */
+    { 0xFF0E0C0Cu, 0xFF1A1616u, 0xFF2B2422u, 0xFFF7ECE6u, 0xFFD2C0B8u, 0xFFE59866u, 0xFF0E0C0Cu, 0xFF6F3E22u, 0xFFF7ECE6u, 0xFFAEC0CCu, 0xFF0E0C0Cu, 0xFFF2C17Eu, 0xFFE59866u, 0xFF0E0C0Cu, 0xFFAEC0CCu, 0xFF4D3E39u, 0xFF8CD19Du, 0xFFFF7A85u, 0xFFF2C17Eu, 0xFF332119u, 0xFF171210u, 0xFF1C1614u, 0xFF0E0C0Cu }, /* obsidian_copper */
+    { 0xFF08111Eu, 0xFF101C30u, 0xFF1C2D49u, 0xFFEAF3FFu, 0xFFB6CAE6u, 0xFF6EC1FFu, 0xFF08111Eu, 0xFF1E4F7Du, 0xFFEAF3FFu, 0xFFB8A4FFu, 0xFF08111Eu, 0xFF7BE8D8u, 0xFF6EC1FFu, 0xFF08111Eu, 0xFF7BE8D8u, 0xFF324869u, 0xFF7BE8D8u, 0xFFFF7A90u, 0xFFFFC978u, 0xFF1B3A63u, 0xFF0D1D36u, 0xFF101F36u, 0xFF08111Eu }, /* celestial */
+    { 0xFFEEF4FAu, 0xFFFAFCFFu, 0xFFDDE8F3u, 0xFF172A3Au, 0xFF3F586Eu, 0xFF1D63B8u, 0xFFFAFCFFu, 0xFFCFE2F7u, 0xFF172A3Au, 0xFF267A62u, 0xFFFAFCFFu, 0xFF4C7C9Eu, 0xFF1D63B8u, 0xFFFAFCFFu, 0xFF25688Cu, 0xFFB0C4D8u, 0xFF207552u, 0xFFBA1A1Au, 0xFF945700u, 0xFFB7D6F0u, 0xFFE3EFF9u, 0xFFD5E3EEu, 0xFFC1D2E0u }, /* frost */
+    { 0xFFF8F3E8u, 0xFFFFFBF2u, 0xFFEBE1CEu, 0xFF2A1F18u, 0xFF5A483Bu, 0xFF9A4A28u, 0xFFFFFBF2u, 0xFFF0D4C2u, 0xFF2A1F18u, 0xFF3F6E4Au, 0xFFFFFBF2u, 0xFF8C6A32u, 0xFF9A4A28u, 0xFFFFFBF2u, 0xFF47697Eu, 0xFFCDBFA7u, 0xFF346B43u, 0xFFBA1A1Au, 0xFF8C5A00u, 0xFFDCD0BAu, 0xFFF3ECE0u, 0xFFE8DEC9u, 0xFFD5C8AFu }, /* parchment */
 };
 
 /* ---- Pure contrast math (ColorContrast.kt, ported) ------------- */

@@ -6,8 +6,9 @@
  * 4c7ea6f73a94d781532fb3c6ffbe5cf1c49133b4, read in full via
  * the GitHub API route this cycle; catalogue authority is
  * linkpoint-design design §7 + docs/layout-variations.json
- * (9 packs) + Palettes.kt (24 palettes, ported from
- * src/theme/palettes.js)).
+ * (9 packs) + Palettes.kt (30 palettes at 9caf359c —
+ * 24 at 4c7ea6f7, +6 in the cycle-80 extension below,
+ * ported from src/theme/palettes.js)).
  *
  * SPDX-License-Identifier: MIT
  *
@@ -19,7 +20,7 @@
  * / Palettes.kt and are checked against goldens computed
  * in Python float64 from the same trunk sources (WCAG
  * luminance / ratio vectors, ensure / ensure-against-both /
- * best-on-color vectors, the full 23x24 token table via
+ * best-on-color vectors, the full 23x30 token table via
  * FNV-1a 64). The session verbs (layout_get/set,
  * palette_get/set, selection_json, reset_defaults) fail
  * honestly (LP_NOT_LINKED) with the usual echoes (the
@@ -29,7 +30,7 @@
  * The scheme-builder MODEL (Theme.kt
  * buildLinkpointColorScheme / buildLinkpointExtraColors,
  * transcribed here as a labelled local model) replays the
- * Android builder over all 9 layouts x 24 palettes = 216
+ * Android builder over all 9 layouts x 30 palettes = 270
  * combinations and asserts the Android test's matrix
  * (ThemeAndLayoutTest: 19 text pairs >= 4.45, 8 chrome
  * pairs >= 2.95, LCARS void rule, no M3 default-purple
@@ -37,6 +38,15 @@
  * Theme.kt, not a live core — the real builder lives in
  * the base / Qt shell, and no live leg is claimed (no
  * .so, no Qt 6, no Filament 3D view yet).
+ *
+ * NOTE (cycle 80): this model replays the PRE-1440e2c4
+ * builder — status tokens (ok/warn/info/badge) are
+ * enforced against bg + surf only. The 1440e2c4 third-
+ * surface enforcement (surf2 / surfaceContainerHigh),
+ * the onColorFor matched on-colour rule, and the V4
+ * test vectors are a PR #7 follow-up, deliberately NOT
+ * modelled here. The 6 new palettes are checked by the
+ * same pre-1440e2c4 model as the original 24.
  *
  * Traps this harness pins (do not "fix" them): the
  * Android trunk ships only 6 of the 9 design packs
@@ -46,15 +56,19 @@
  * LP_THEME_VALUE_UNPINNED and geometry_pinned == 0;
  * Android's renamed keys (polished, rule_rail) map to
  * design ids (modern_glass, art_deco) and never appear
- * in the contract; the shipped palette count is 24, not
- * the registry's 37 — the 13 unported registry packs are
+ * in the contract; the shipped palette count is 30, not
+ * the registry's 37 — the 7 unported registry packs are
  * NOT in this contract; unknown keys fall back at READ
  * time (modern_glass / ink), exactly as Android's byKey;
  * test thresholds 4.45 / 2.95 are float tolerance, not a
  * weaker rule — enforcement stays 4.5 / 3.0; colour
  * goldens are compared within 1 LSB per channel (the
  * Python reference rounds in float64, the stub in
- * float, matching Kotlin Float/Double exactly).
+ * float, matching Kotlin Float/Double exactly). The
+ * trunk's 2 post-1440e2c4 layout packs (orbital,
+ * compact) are Android-only with no design counterpart
+ * and are NOT in this contract's design-order table —
+ * adding them needs a design decision, not an edit here.
  */
 #include <cstdint>
 #include <cstdio>
@@ -222,6 +236,13 @@ static const ExpectedPalette kExpectedPalettes[LP_THEME_PALETTE_COUNT] = {
     { "slatec", "Slate Cyan", 0, LP_PALETTE_FAMILY_TERMINAL_NEON },
     { "slateg", "Slate Gunmetal", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER },
     { "solarpunk", "Solarpunk Civic", 1, LP_PALETTE_FAMILY_DAYLIGHT },
+    /* Cycle-80 extension (Android 9caf359c, after 1440e2c4). */
+    { "cyberv", "Cyber Violet", 0, LP_PALETTE_FAMILY_TERMINAL_NEON },
+    { "phosphor", "Phosphor Matrix", 0, LP_PALETTE_FAMILY_TERMINAL_NEON },
+    { "obsidian_copper", "Obsidian Copper", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER },
+    { "celestial", "Celestial Sapphire", 0, LP_PALETTE_FAMILY_METAL_JEWEL },
+    { "frost", "Nordic Frost", 1, LP_PALETTE_FAMILY_DAYLIGHT },
+    { "parchment", "Parchment Warm", 1, LP_PALETTE_FAMILY_DAYLIGHT },
 };
 
 static int token(const char* palette_key, const char* token_key, uint32_t* out) {
@@ -233,9 +254,9 @@ int main() {
 
     /* ---- Constants ------------------------------------------- */
     check("constants: 9 layout packs", LP_THEME_LAYOUT_PACK_COUNT == 9);
-    check("constants: 24 palettes", LP_THEME_PALETTE_COUNT == 24);
-    check("constants: 216 combinations (9 x 24, not 333)",
-          LP_THEME_COMBINATION_COUNT == 216 &&
+    check("constants: 30 palettes", LP_THEME_PALETTE_COUNT == 30);
+    check("constants: 270 combinations (9 x 30, not 333)",
+          LP_THEME_COMBINATION_COUNT == 270 &&
               LP_THEME_COMBINATION_COUNT ==
                   LP_THEME_LAYOUT_PACK_COUNT * LP_THEME_PALETTE_COUNT);
     check("constants: 23 tokens", LP_THEME_TOKEN_COUNT == 23);
@@ -384,8 +405,8 @@ int main() {
     /* ---- Palette catalogue ----------------------------------- */
     {
         int n = -1;
-        check("palette count is 24",
-              lp_theme_palette_count(&n) == 0 && n == 24);
+        check("palette count is 30",
+              lp_theme_palette_count(&n) == 0 && n == 30);
         check("palette count rejects NULL",
               lp_theme_palette_count(nullptr) != 0);
         for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
@@ -413,7 +434,7 @@ int main() {
             std::snprintf(tag, sizeof(tag), "palette %s family() rule", e.key);
             check(tag, lp_theme_palette_family(e.key, &fam) == 0 && fam == e.family);
         }
-        check("palette: 5 daylight palettes, all light (family partition)",
+        check("palette: 7 daylight palettes, all light (family partition)",
               [&] {
                   int day = 0, day_light = 0;
                   for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
@@ -426,9 +447,9 @@ int main() {
                           return false;
                       }
                   }
-                  return day == 5 && day_light == 5;
+                  return day == 7 && day_light == 7;
               }());
-        check("palette: families partition 5 / 5 / 4 / 10",
+        check("palette: families partition 7 / 5 / 7 / 11",
               [&] {
                   int counts[5] = {0, 0, 0, 0, 0};
                   for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
@@ -436,10 +457,10 @@ int main() {
                       if (lp_theme_palette_by_index(i, &p) != 0) return false;
                       counts[p.family]++;
                   }
-                  return counts[LP_PALETTE_FAMILY_TERMINAL_NEON] == 5 &&
-                         counts[LP_PALETTE_FAMILY_CONSOLE_AMBER] == 4 &&
-                         counts[LP_PALETTE_FAMILY_METAL_JEWEL] == 10 &&
-                         counts[LP_PALETTE_FAMILY_DAYLIGHT] == 5;
+                  return counts[LP_PALETTE_FAMILY_TERMINAL_NEON] == 7 &&
+                         counts[LP_PALETTE_FAMILY_CONSOLE_AMBER] == 5 &&
+                         counts[LP_PALETTE_FAMILY_METAL_JEWEL] == 11 &&
+                         counts[LP_PALETTE_FAMILY_DAYLIGHT] == 7;
               }());
         LpPaletteDef dflt;
         check("palette: unknown key falls back to ink (Android byKey)",
@@ -448,9 +469,9 @@ int main() {
         check("palette: NULL key rejected",
               lp_theme_palette_by_key(nullptr, &dflt) != 0);
         LpPaletteDef oob;
-        check("palette: by_index -1 / 24 rejected",
+        check("palette: by_index -1 / 30 rejected",
               lp_theme_palette_by_index(-1, &oob) != 0 &&
-                  lp_theme_palette_by_index(24, &oob) != 0);
+                  lp_theme_palette_by_index(30, &oob) != 0);
         check("palette: by_index NULL out rejected",
               lp_theme_palette_by_index(0, nullptr) != 0);
         check("palette: family NULL out rejected",
@@ -485,7 +506,8 @@ int main() {
               lp_theme_token_key(0, small, sizeof(small)) != 0);
         check("token: NULL out rejected",
               lp_theme_token_key(0, nullptr, 16) != 0);
-        /* Spot checks, transcribed from Palettes.kt at 4c7ea6f7. */
+        /* Spot checks, transcribed from Palettes.kt at 4c7ea6f7
+         * (first 24) and at 9caf359c (cycle-80 extension). */
         struct Spot { const char* pal; const char* tok; uint32_t want; };
         static const Spot spots[] = {
             { "ink", "bg", 0xFF0A1112u }, { "ink", "pri", 0xFF6CFF9A },
@@ -498,6 +520,12 @@ int main() {
             { "deco", "err", 0xFFFFB4AB }, { "noir", "pri", 0xFFAA43FF },
             { "crimson", "pri", 0xFFDC143C }, { "solarpunk", "bg", 0xFFF2FBF4 },
             { "solarpunk", "pri", 0xFF38B56A }, { "slateg", "pri", 0xFF8F9CA8 },
+            { "cyberv", "bg", 0xFF0A0914u }, { "cyberv", "pri", 0xFFD278FF },
+            { "phosphor", "bg", 0xFF061009u }, { "phosphor", "pri", 0xFF67FF7D },
+            { "obsidian_copper", "bg", 0xFF0E0C0Cu }, { "obsidian_copper", "pri", 0xFFE59866 },
+            { "celestial", "bg", 0xFF08111Eu }, { "celestial", "pri", 0xFF6EC1FF },
+            { "frost", "bg", 0xFFEEF4FAu }, { "frost", "pri", 0xFF1D63B8 },
+            { "parchment", "bg", 0xFFF8F3E8u }, { "parchment", "pri", 0xFF9A4A28 },
         };
         for (size_t i = 0; i < sizeof(spots) / sizeof(spots[0]); i++) {
             uint32_t got = 0;
@@ -529,8 +557,8 @@ int main() {
             }
             if (!hash_ok) break;
         }
-        check("token table: FNV-1a 64 over all 552 values matches Palettes.kt",
-              hash_ok && h == 0xCDC690D7C6412BBAULL);
+        check("token table: FNV-1a 64 over all 690 values matches Palettes.kt",
+              hash_ok && h == 0x64C7E3554BD236A4ULL);
         uint32_t v = 0;
         check("token: unknown palette falls back to ink's token",
               token("nope", "bg", &v) == 0 && v == 0xFF0A1112u);
@@ -987,7 +1015,7 @@ int main() {
                 }
             }
         }
-        std::printf("  matrix: %d pair checks over 216 combinations, %d failures\n",
+        std::printf("  matrix: %d pair checks over 270 combinations, %d failures\n",
                     matrix_checks, matrix_failures);
         std::printf("  matrix: worst text ratio %.3f (floor 4.45), worst chrome ratio %.3f (floor 2.95)\n",
                     worst_text, worst_chrome);
@@ -1001,7 +1029,7 @@ int main() {
                 failures == 0 ? "all stub checks passed (contrast goldens "
                                 "from ColorContrast.kt, catalogue + token "
                                 "table from LayoutPacks.kt / Palettes.kt, "
-                                "216-combination matrix per ThemeAndLayoutTest, "
+                                "270-combination matrix per ThemeAndLayoutTest, "
                                 "session verbs honest vs the stub, no live "
                                 "leg claimed)"
                               : "FAILED",
