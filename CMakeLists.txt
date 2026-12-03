@@ -1717,3 +1717,25 @@ add_executable(v_volumetric_harness
     tools/v_volumetric_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(v_volumetric_harness PRIVATE include)
+
+# r_d_p_refraction_harness — mirror cycle 112 (Dec 3, 2026):
+# Killer Frost water prims, R/D/P refraction resolution —
+# the pure :core resolver as a C ABI contract for the
+# future screen-sample pass (Android remote main d7fb4747
+# — "feat(water): R/D/P refraction resolution — :core
+# contract for the screen-sample pass"). The one pure
+# helper (lp_water_prim_refraction_resolve) is computed
+# for real by the stub against the trunk's
+# WaterPrimRefraction.kt resolve and the
+# WaterPrimRefractionTest 10/10 vectors, plus the parse
+# layer (WaterPrim.kt :93-102) feeding the resolver end
+# to end; the per-sync application is the render-target
+# pass, which does not exist yet — water.mat and
+# underwater.mat have no R/D/P/a/b consumer today, and
+# this harness does not pretend otherwise. Same standing
+# as the other harnesses: a LINK CHECK ONLY. No .mat
+# change, no filamat recompile; no Qt 6 build.
+add_executable(r_d_p_refraction_harness
+    tools/r_d_p_refraction_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(r_d_p_refraction_harness PRIVATE include)

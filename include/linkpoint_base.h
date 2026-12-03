@@ -27197,7 +27197,14 @@ typedef struct {
  * 09a2beda; uVolumetric + uLightDir ride every sync on
  * the prim's underwater instance, see the V VOLUMETRIC
  * LIGHTING section at the end of this header. R/D/P
- * still pass through as-is.) */
+ * still pass through as-is.) (UPDATE cycle 112:
+ * R/D/P are RESOLVED now — d7fb4747; WaterPrimRefraction
+ * .resolve via lp_water_prim_refraction_resolve into
+ * LpWaterPrimRefractionPlan, see the R/D/P REFRACTION
+ * RESOLUTION section at the end of this header. The
+ * plan is the contract the screen-sample pass will
+ * implement — water.mat / underwater.mat still have no
+ * R/D/P/a/b consumer today.) */
 typedef struct {
     float colour[3];
     /* Face-0 alpha (spec §2, b8e4fb27): the wall colour's
@@ -33256,6 +33263,225 @@ LpStatus lp_water_prim_volumetric_modulate(
  * consume it); no per-frame tick symbol beyond the
  * sync (the sync IS the cadence); no Qt symbol (Qt 6
  * owns only the surrounding UI). */
+
+/* ==================================================================
+ * R/D/P REFRACTION RESOLUTION — Killer Frost water prims,
+ * renderer-specific keys R/D/P plus the refraction scales
+ * a/b (spec §3; Phase 5 track, step (c)+(d)) — mirror cycle
+ * 112 (Dec 3, 2026), trunk Linkpoint-Android remote main
+ * d7fb4747 (parent 09a2beda; "feat(water): R/D/P refraction
+ * resolution — :core contract for the screen-sample pass").
+ * Files in d7fb4747: core/.../scene/WaterPrimRefraction.kt
+ * (new) + WaterPrimRender.kt + WaterPrimRefractionTest.kt
+ * (new, 10/10). All three blobs fetched via the GitHub API
+ * this cycle and SHA-1-verified by recomputation (blob
+ * frame); the RefractionMode enum + parse tokens pinned
+ * from WaterPrim.kt at the same tree (blob 8dac669a…,
+ * also SHA-1-verified). Do NOT re-derive the values below
+ * from the stale local Android tree.
+ *
+ * WHAT THIS IS: the pure :core resolver WaterPrimRefraction
+ * .resolve, as a C ABI contract. It turns the parsed
+ * description keys (already in LpWaterPrimSettings, and
+ * already resolved description-over-EEP into
+ * LpWaterPrimParams.refraction_above/below by
+ * resolveParams) into one RefractionPlan the future
+ * screen-sample pass will consume. +0 session verbs —
+ * the per-sync application lives inside the already-
+ * declared lp_water_prim_draw_sync when the pass lands;
+ * the one pure helper (lp_water_prim_refraction_resolve)
+ * is computed for real by the stub and is NOT a counted
+ * name, exactly as the cycle-105/109/111 pure helpers.
+ *
+ * SCOPE, proven by grep on the trunk, not assumed: the
+ * trunk has NO screen sample and NO render-target path
+ * (no RenderTarget / readPixels anywhere in app/ or
+ * core/ — the only SwapChain is the surface one in
+ * WorldRenderer), so true refraction — sampling the
+ * scene behind the water, offset by the wave normal —
+ * cannot be drawn yet. This resolver is the CONTRACT
+ * the render-target pass will implement, not the pass:
+ * water.mat and underwater.mat have NO R/D/P/a/b
+ * consumer today, and this chunk does not pretend
+ * otherwise. The spec itself allows ignoring
+ * renderer-specific keys a renderer cannot support; the
+ * keys are parsed and resolved here so the pass can grow
+ * into them without a second parse. No .mat change, no
+ * filamat recompile, on the trunk or here.
+ *
+ * THE MODEL (WaterPrimRefraction.kt, trunk choices — the
+ * spec gives the keys and ranges but no formulas):
+ * - R (refraction mode, `i` / `s`, default SIMPLE) —
+ *   IOR mode bends the ray by Snell's law with water's
+ *   index of refraction (IOR = 1.33, eta = 1/1.33
+ *   air-to-water); SIMPLE mode offsets the sample by
+ *   the wave normal scaled by the refraction scale,
+ *   with no Snell computation (eta is null). Absent R
+ *   is SIMPLE: the simple offset is what a first
+ *   render-target pass can draw. Parse tokens (WaterPrim
+ *   .kt :98-99): "i" -> IOR, "s" -> SIMPLE; anything
+ *   else is ignored (mode stays absent). Enum order in
+ *   the trunk is { IOR, SIMPLE }; the C enum keeps its
+ *   existing NONE = 0 (absent) / IOR = 1 / SIMPLE = 2
+ *   order — resolve maps NONE to SIMPLE, never to IOR.
+ * - a / b (refraction scale above / below water, 0–3)
+ *   — the offset scale for the sample. Which one is
+ *   active depends on which side of the surface the eye
+ *   is on: `a` above, `b` below (eyeBelowWater). The
+ *   values arrive already resolved (description over
+ *   EEP scaleAbove/scaleBelow, see WaterPrimRender
+ *   .resolveParams :497-498); the EEP defaults are
+ *   0.0299 above / 0.2 below (eep.ts; the trunk test
+ *   pins them). Parse clamps a/b to [0,3] (WaterPrim.kt
+ *   :93-94) and resolve clamps again — the resolver is
+ *   safe on raw floats.
+ * - D (refraction depth, 0.1–50 m, default 1.0) — the
+ *   assumed depth of the water column the refracted ray
+ *   travels, for the fog/attenuation the sample is put
+ *   through. The spec gives no default and EEP has none;
+ *   1.0 m is the trunk's shallow-water default
+ *   (DEFAULT_DEPTH_METERS). Parse clamps D to
+ *   [0.1,50] (WaterPrim.kt :101); resolve clamps again.
+ * - P (dispersion, 0–1, default 0) — the per-channel
+ *   spread of the sample offset: channelScales is
+ *   (1 + P, 1, 1 − P), so P = 0 samples all channels at
+ *   the same offset (no split) and P = 1 spreads red
+ *   and blue to twice / zero offset around green. Parse
+ *   clamps P to [0,1] (WaterPrim.kt :102); resolve
+ *   clamps again.
+ *
+ * TRUNK VECTORS (WaterPrimRefractionTest.kt, 10/10 —
+ * transcribed in docs/R-D-P-REFRACTION-PARAMETERS.md §2
+ * and checked by tools/r_d_p_refraction_harness.cpp):
+ * defaultsAreSimpleWithEepScales, eyeSideSwitchesScale,
+ * descriptionScalesWinOverEep (spec example a0.04 b0.2),
+ * scaleClampedToSpecRange, iorModeCarriesEta,
+ * simpleModeExplicitHasNoEta, depthPassthrough,
+ * depthClampedToSpecRange, dispersionSpreadsChannels,
+ * dispersionClampedToSpecRange.
+ *
+ * TRAPS (do not "fix" them): absent R is SIMPLE, never
+ * IOR — the first pass draws the simple offset; eta is
+ * 1/1.33 ONLY in IOR mode and null (has_eta 0) in SIMPLE,
+ * even when explicitly requested; the active scale is
+ * picked by EYE side, not by which face is drawn — the
+ * same prim resolves a different offsetScale when the
+ * camera ducks under its own surface; D's default 1.0 m
+ * is a trunk choice, not a spec value — never present
+ * it as spec; P = 1 zeroes the blue channel scale
+ * (1 − P = 0), it does not invert it; a/b arrive
+ * already resolved — the resolver never re-reads EEP,
+ * and a caller passing raw description floats must
+ * resolve them first (description over EEP) or pass
+ * the EEP defaults 0.0299 / 0.2; the plan is per-prim
+ * per-sync input, not a material uniform — no .mat
+ * declares R/D/P/a/b, so nothing in the shader reads
+ * the plan until the render-target pass lands.
+ *
+ * COUNTED NAMES (this section): +0 session verbs — the
+ * per-sync application lives inside the already-declared
+ * lp_water_prim_draw_sync. The one pure helper
+ * (lp_water_prim_refraction_resolve) is computed for
+ * real by the stub and is NOT a counted name, exactly
+ * as the cycle-105/109/111 pure helpers. */
+
+/* Water's index of refraction (Snell's law, air to
+ * water — WaterPrimRefraction.IOR). Named _VALUE: the
+ * bare LP_WATER_PRIM_REFRACTION_IOR is the enum member
+ * (mode IOR = 1), not the constant. */
+#define LP_WATER_PRIM_REFRACTION_IOR_VALUE 1.33f
+/* Default refraction depth (m) when D is absent —
+ * shallow water (WaterPrimRefraction
+ * .DEFAULT_DEPTH_METERS). Trunk choice, not a spec
+ * value. */
+#define LP_WATER_PRIM_REFRACTION_DEFAULT_DEPTH_METERS 1.0f
+/* Refraction scale (a/b) range, spec §3. */
+#define LP_WATER_PRIM_REFRACTION_SCALE_MIN 0.0f
+#define LP_WATER_PRIM_REFRACTION_SCALE_MAX 3.0f
+/* Refraction depth (D) range in metres, spec §3. */
+#define LP_WATER_PRIM_REFRACTION_DEPTH_MIN 0.1f
+#define LP_WATER_PRIM_REFRACTION_DEPTH_MAX 50.0f
+/* Dispersion (P) range, spec §3. */
+#define LP_WATER_PRIM_REFRACTION_DISPERSION_MIN 0.0f
+#define LP_WATER_PRIM_REFRACTION_DISPERSION_MAX 1.0f
+/* EEP fallback scales (eep.ts scaleAbove/scaleBelow):
+ * what resolveParams supplies when the description
+ * leaves a/b out. */
+#define LP_WATER_PRIM_REFRACTION_EEP_SCALE_ABOVE 0.0299f
+#define LP_WATER_PRIM_REFRACTION_EEP_SCALE_BELOW 0.2f
+
+/* One prim's refraction plan, ready for the
+ * screen-sample pass (WaterPrimRefraction
+ * .RefractionPlan): the resolved mode, the ACTIVE
+ * offset scale (a above the surface, b below it),
+ * the assumed water depth for the refracted ray,
+ * the dispersion, the air-to-water eta for IOR mode
+ * (has_eta 0 / eta 0.0f for SIMPLE — C has no
+ * nullable float), and the per-channel offset
+ * multipliers (r, g, b) from P: (1 + P, 1, 1 − P).
+ * mode is never NONE here: absent R resolves to
+ * SIMPLE. */
+typedef struct {
+    LpWaterPrimRefractionMode mode;
+    float offset_scale;
+    float depth_meters;
+    float dispersion;
+    int has_eta;
+    float eta;
+    float channel_scales[3];
+} LpWaterPrimRefractionPlan;
+
+/*
+ * lp_water_prim_refraction_resolve — WaterPrimRefraction
+ * .resolve: the refraction plan for one prim.
+ * refraction_above / refraction_below are the
+ * already-resolved a/b scales (description over EEP;
+ * the caller takes them from LpWaterPrimParams or
+ * passes the EEP defaults 0.0299 / 0.2). mode (R) is
+ * the parsed mode — NONE means the description left
+ * R out and resolves to SIMPLE. has_depth / depth
+ * (D) and has_dispersion / dispersion (P) are the
+ * resolved description values (has_* 0 = key absent
+ * -> depth 1.0 m, dispersion 0). eye_below_water
+ * picks which scale is active: 0 looks through the
+ * surface from above with `a`, non-zero from below
+ * with `b`. Every value is coerced to its spec range
+ * here as well as in the parser: scale [0,3], depth
+ * [0.1,50], dispersion [0,1]. eta is 1/1.33f in IOR
+ * mode and absent (has_eta 0) in SIMPLE mode.
+ * Returns LP_OK; LP_INVALID_ARGUMENT when out is
+ * NULL. Pure: the stub computes it for real.
+ */
+LpStatus lp_water_prim_refraction_resolve(
+    float refraction_above, float refraction_below,
+    LpWaterPrimRefractionMode mode,
+    int has_depth, float depth,
+    int has_dispersion, float dispersion,
+    int eye_below_water,
+    LpWaterPrimRefractionPlan* out);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no render-target / screen-sample
+ * symbol (the pass does not exist yet — no RenderTarget
+ * / readPixels on the trunk, no SwapChain but the surface
+ * one; the shell's observable end is the plan through the
+ * pure helper above); no Snell ray-bend helper beyond
+ * eta (the pass bends the ray; the resolver only carries
+ * eta); no fog/attenuation helper for D (D is carried in
+ * the plan for the pass's fog — the pass, not this
+ * contract, decides the attenuation formula); no
+ * water.mat / underwater.mat GLSL symbol (the shaders
+ * have no R/D/P/a/b consumer today and the shader text
+ * is pinned on the CPU side through the helper above,
+ * not carried on the ABI); no LpWaterPrimUniformFeed
+ * extension (the feed builder's signature is frozen by
+ * the cycle-95 harness — R/D/P ride the sync from the
+ * entry params when the pass lands, not the feed); no
+ * region-water-setter symbol for R/D/P (the region
+ * water never sets a refraction plan — the EEP scales
+ * are the fallback, not a plan); no per-frame tick
+ * symbol beyond the sync (the sync IS the cadence);
+ * no Qt symbol (Qt 6 owns only the surrounding UI). */
 
 #ifdef __cplusplus
 }

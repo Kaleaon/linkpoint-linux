@@ -11911,3 +11911,116 @@ truth for this surface.
   ~/workspace/linkpoint-design-work/push/api_push_generic.py
   worked for cycles 105+; the fixed-name
   api_push_linkpoint_linux.py is still owed).
+
+## Cycle 112 — R/D/P refraction resolution, the :core contract for the screen-sample pass (Dec 3, 2026)
+
+- Mirror target: R/D/P refraction resolution (water-prims stack,
+  spec §3 keys R/D/P + refraction scales a/b, Phase 5 track step
+  (c)+(d)), landed in Kaleaon/Linkpoint-Android remote main
+  d7fb4747f2787d99e12f6a0d13d64e91679d8c0c (parent
+  09a2beda811f9676d60a2cea76c6423896288893, tree
+  da2c1c12b1fdd2b6f3e1d56aa7ad6728efbf1b4e, committed
+  2026-12-03T20:41:11Z = 14:41:11 CST; 3 files;
+  "feat(water): R/D/P refraction resolution — :core contract
+  for the screen-sample pass"). Commit + all three text blobs
+  fetched via the GitHub API and SHA-1 recomputed from the
+  decoded content (git blob SHA-1, all MATCH; saved in the Linux
+  goal's hidden_files/scratch-c112/ with commit.json):
+  WaterPrimRefraction.kt a255a7eb… (4,769 B),
+  WaterPrimRender.kt 90851560… (26,174 B),
+  WaterPrimRefractionTest.kt 88f27b1e… (4,056 B). The
+  RefractionMode enum + parse tokens pinned from WaterPrim.kt
+  at the same tree (blob 8dac669a…, 13,497 B, also SHA-1
+  verified): enum { IOR, SIMPLE } (:150), "i" -> IOR /
+  "s" -> SIMPLE (:98-99), a/b [0,3] (:93-94), D [0.1,50]
+  (:101), P [0,1] (:102). NOT read from the stale local
+  Android tree.
+- Landed: R/D/P C ABI contract in include/linkpoint_base.h
+  (LpWaterPrimRefractionPlan: mode never NONE, offset_scale,
+  depth_meters, dispersion, has_eta + eta 1/1.33f IOR-only,
+  channel_scales[3] = (1+P, 1, 1−P); +0 session verbs —
+  lp_water_prim_refraction_resolve pure, stub computes it for
+  real; defines IOR_VALUE 1.33f, DEFAULT_DEPTH_METERS 1.0f,
+  scale [0,3], depth [0.1,50], dispersion [0,1], EEP scales
+  0.0299/0.2; KDoc update in the LpWaterPrimParams comment
+  (R/D/P RESOLVED now — the plan is the contract);
+  docs/R-D-P-REFRACTION-PARAMETERS.md (model, trunk vectors,
+  Qt 6 consumption, Linux parameters, traps, live legs
+  L-RDP-1–L-RDP-7, base follow-ups BF-RDP-1–BF-RDP-3);
+  tools/r_d_p_refraction_harness.cpp + stub extension +
+  CMake target.
+- Deliberately NOT declared: no render-target / screen-sample
+  symbol, no Snell ray-bend helper beyond eta, no
+  fog/attenuation helper for D, no water.mat / underwater.mat
+  GLSL symbol, no LpWaterPrimUniformFeed extension, no
+  region-water-setter symbol for R/D/P, no per-frame tick
+  symbol beyond the sync. Traps pinned: absent R is SIMPLE,
+  never IOR; eta 1/1.33 ONLY in IOR mode; active scale by EYE
+  side; D's 1.0 m default is a trunk choice, not spec; P = 1
+  zeroes blue (1 − P = 0), never inverts; a/b arrive already
+  resolved (description over EEP); the plan is per-prim
+  per-sync input, not a material uniform. Build trap hit and
+  fixed this cycle: a `#define LP_WATER_PRIM_REFRACTION_IOR
+  1.33f` collided with the existing enum member of the same
+  name and broke the stub build — the constant is
+  LP_WATER_PRIM_REFRACTION_IOR_VALUE; do not reintroduce
+  the bare name.
+- Base-seed untouched (U-67 in flight there; Session 2 flag
+  stands). NO WORK-QUEUE claim — no base work. Login screen
+  + start-location control + animesh + E-1 + U-59 + E-3 +
+  voice-gate + U-60 + eviction + camera + camera-floater +
+  light-fade + LOD-policy + LOD-UI + retry-teleport +
+  teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 +
+  U-68 + U-69 + U-74 + U-79 + E-4 + E-5 + E-7 +
+  spot-projector + spot-shadows + material + HUD +
+  diagnostics + i18n + language-section + layout-theme +
+  scope + script-dialogs + streaming + filament + AO +
+  photo-studio + omnifilter + U-51 + U-52 + U-54 + U-55 +
+  U-56 + U-57 + amblit + amblit wiring + ObjectMedia +
+  media-playback + voice-signaling + U-32 + PR #7 + PR #5 +
+  PR #15 + PR #20 + water-prims + water-draw + water-wall +
+  displacer + PR #12 + env-map + underwater + cubemap-source
+  + S/W/O + uWaveDir + T turbulence + analytic fallback +
+  mesh/sculpt supply + Y dynamic waves + C caustics + TPV +
+  V volumetric contracts untouched (except the R/D/P
+  KDoc update above); all 84 prior harnesses re-run, counts
+  identical to the cycle-111 baseline, zero compile warnings.
+- Verified: r_d_p_refraction harness compiles clean (g++
+  -std=c++17 -Wall -Wextra, zero warnings) + runs, all 82 stub
+  checks pass (T1 10, T2 2, T3 2, T4 3, T5 3, T6 2, T7 3,
+  T8 2, T9 4, T10 8, P1 19, P2 4, E1 1, plus the 19
+  plan-helper LP_OK lines counted in those groups — the
+  trunk's 10/10 vectors transcribed, the parse join
+  "Ri D5 P0.5 a0.04 b0.2" checked end to end); full suite
+  TOTAL 7365 [ok] across 85 harnesses (7283 cycle-111
+  baseline + 82 new), all exits 0, zero compile warnings,
+  0 "  [FAIL]" lines; run log at goal
+  hidden_files/scratch-c112/run_all.log. The full suite was
+  compiled with the stub as a single object (same sources,
+  same flags) to keep the run inside the cycle: stub warnings
+  captured at the stub compile (0 bytes), per-harness warnings
+  at each harness compile (0 bytes each). Local OpenSim
+  answers on 127.0.0.1:9000 (HTTP 404 = grid listening; grid
+  was UP at cycle start and close, no restore needed);
+  nothing downloaded, /tmp harness binaries removed; disk 53
+  GB free, below the 55 GB floor, source-only work.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live R/D/P legs
+  L-RDP-1–L-RDP-7 wait on the .so + the render-target pass
+  (BF-RDP-3, a cross-platform chunk — no shell has drawn a
+  live R/D/P leg on screen yet) + Qt 6 + the Filament 3D
+  view + a live session with scripted water prims.
+- Catch-up for next cycle: base C ABI export landing → link
+  real .so → all 85 harnesses live vs local OpenSim → Qt 6
+  build proof on a machine with Qt.
+- Base follow-ups BF-RDP-1 (the base C ABI export itself)
+  and BF-RDP-2 (the base port record: carry the plan through
+  the draw sync when the render-target pass lands — the
+  BF-WPD family) and BF-RDP-3 (the render-target pass
+  itself) are the base sessions' work. The header stays a
+  documented target contract until the export lands.
+- Pusher note: there is still no fixed-name pusher for Linux
+  (api_push_generic.py at
+  ~/workspace/linkpoint-design-work/push/api_push_generic.py
+  worked for cycles 105+; the fixed-name
+  api_push_linkpoint_linux.py is still owed).

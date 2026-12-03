@@ -20632,4 +20632,53 @@ LpStatus lp_water_prim_volumetric_modulate(
     return LP_OK;
 }
 
+LpStatus lp_water_prim_refraction_resolve(
+    float refraction_above, float refraction_below,
+    LpWaterPrimRefractionMode mode,
+    int has_depth, float depth,
+    int has_dispersion, float dispersion,
+    int eye_below_water,
+    LpWaterPrimRefractionPlan* out) {
+    if (out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* WaterPrimRefraction.resolve (d7fb4747): absent R is
+     * SIMPLE — the simple offset is what a first
+     * render-target pass can draw. NONE is the parsed
+     * "left out", never a mode the pass draws. */
+    LpWaterPrimRefractionMode resolved_mode =
+        mode == LP_WATER_PRIM_REFRACTION_NONE
+            ? LP_WATER_PRIM_REFRACTION_SIMPLE
+            : mode;
+    /* P coerced to [0,1] here as well as in the parser;
+     * channel scales are (1 + P, 1, 1 − P). */
+    float p = wp_clamp(has_dispersion ? dispersion : 0.0f,
+                       LP_WATER_PRIM_REFRACTION_DISPERSION_MIN,
+                       LP_WATER_PRIM_REFRACTION_DISPERSION_MAX);
+    /* Active scale by EYE side: `a` above, `b` below —
+     * coerced to [0,3] here as well as in the parser. */
+    float scale = wp_clamp(
+        eye_below_water ? refraction_below : refraction_above,
+        LP_WATER_PRIM_REFRACTION_SCALE_MIN,
+        LP_WATER_PRIM_REFRACTION_SCALE_MAX);
+    out->mode = resolved_mode;
+    out->offset_scale = scale;
+    out->depth_meters = wp_clamp(
+        has_depth ? depth
+                  : LP_WATER_PRIM_REFRACTION_DEFAULT_DEPTH_METERS,
+        LP_WATER_PRIM_REFRACTION_DEPTH_MIN,
+        LP_WATER_PRIM_REFRACTION_DEPTH_MAX);
+    out->dispersion = p;
+    /* eta is 1/1.33 ONLY in IOR mode; SIMPLE carries no
+     * Snell computation (has_eta 0, eta 0.0f). */
+    out->has_eta =
+        resolved_mode == LP_WATER_PRIM_REFRACTION_IOR ? 1 : 0;
+    out->eta = out->has_eta
+        ? 1.0f / LP_WATER_PRIM_REFRACTION_IOR_VALUE : 0.0f;
+    out->channel_scales[0] = 1.0f + p;
+    out->channel_scales[1] = 1.0f;
+    out->channel_scales[2] = 1.0f - p;
+    return LP_OK;
+}
+
 } // extern "C"
