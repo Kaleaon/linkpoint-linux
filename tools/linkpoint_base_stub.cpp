@@ -20149,6 +20149,192 @@ LpStatus lp_water_prim_analytic_normal(
     normal_ibl_out[2] = normal_out[2];
     return LP_OK;
 }
+/* ---- Killer Frost water prims: MESH/SCULPT PRIM SUPPLY
+ * (mirror cycle 104, Android remote main 3b0b7c70) ----
+ * The pure verbs are computed here for real, no base state:
+ * triangulated() transcribed function-for-function from
+ * PrimMesh.triangulated() in PrimVolume.kt at 3b0b7c70 (one
+ * MeshFace per triangle, fresh sequential ids, out-of-range
+ * triples dropped, degenerate kept, empty indices mean
+ * identity, trailing 1-2 indices dropped); the supply-kind
+ * / supply-decision / finite-box-for-supply helpers are the
+ * syncWaterPrims branch + the parametric-only finite-box
+ * gate at the same commit. lp_water_prim_supply_mesh is a
+ * session verb and fails honestly until the export lands. */
+
+static int ms_face_index_count(const LpMeshFace* face) {
+    return (face->index_count > 0) ? face->index_count : face->vertex_count;
+}
+
+static int ms_face_index_at(const LpMeshFace* face, int i) {
+    if (face->index_count > 0) return face->indices[i];
+    return i;
+}
+
+int lp_prim_mesh_face_triangle_count(const LpMeshFace* face) {
+    if (face == nullptr || face->vertex_count < 0 ||
+        face->index_count < 0) {
+        return -1;
+    }
+    if (face->index_count > 0 && face->indices == nullptr) return -1;
+    if (face->index_count == 0 &&
+        (face->positions == nullptr || face->normals == nullptr ||
+         face->uvs == nullptr) && face->vertex_count > 0) {
+        return -1;
+    }
+    const int len = ms_face_index_count(face);
+    int count = 0;
+    for (int i = 0; i + 2 < len; i += 3) {
+        const int a = ms_face_index_at(face, i);
+        const int b = ms_face_index_at(face, i + 1);
+        const int c = ms_face_index_at(face, i + 2);
+        if (a >= 0 && a < face->vertex_count &&
+            b >= 0 && b < face->vertex_count &&
+            c >= 0 && c < face->vertex_count) {
+            count++;
+        }
+    }
+    return count;
+}
+
+static void ms_copy_triangle(const LpMeshFace* face, int a, int b, int c,
+                             int id, LpPrimTriangle* out) {
+    const int v[3] = {a, b, c};
+    out->triangle_id = id;
+    for (int k = 0; k < 3; k++) {
+        out->positions[k * 3] = face->positions[v[k] * 3];
+        out->positions[k * 3 + 1] = face->positions[v[k] * 3 + 1];
+        out->positions[k * 3 + 2] = face->positions[v[k] * 3 + 2];
+        out->normals[k * 3] = face->normals[v[k] * 3];
+        out->normals[k * 3 + 1] = face->normals[v[k] * 3 + 1];
+        out->normals[k * 3 + 2] = face->normals[v[k] * 3 + 2];
+        out->uvs[k * 2] = face->uvs[v[k] * 2];
+        out->uvs[k * 2 + 1] = face->uvs[v[k] * 2 + 1];
+    }
+}
+
+LpStatus lp_prim_mesh_triangulate_face(const LpMeshFace* face,
+                                       int first_id,
+                                       LpPrimTriangle* out,
+                                       int out_capacity,
+                                       int* out_count) {
+    if (face == nullptr || out == nullptr || out_count == nullptr ||
+        first_id < 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    const int count = lp_prim_mesh_face_triangle_count(face);
+    if (count < 0) return LP_INVALID_ARGUMENT;
+    if (out_capacity < count) {
+        *out_count = count;
+        return LP_INVALID_ARGUMENT;
+    }
+    const int len = ms_face_index_count(face);
+    int written = 0;
+    for (int i = 0; i + 2 < len; i += 3) {
+        const int a = ms_face_index_at(face, i);
+        const int b = ms_face_index_at(face, i + 1);
+        const int c = ms_face_index_at(face, i + 2);
+        if (a >= 0 && a < face->vertex_count &&
+            b >= 0 && b < face->vertex_count &&
+            c >= 0 && c < face->vertex_count) {
+            ms_copy_triangle(face, a, b, c, first_id + written,
+                             &out[written]);
+            written++;
+        }
+    }
+    *out_count = written;
+    return LP_OK;
+}
+
+LpStatus lp_prim_mesh_triangulate(const LpMeshFace* faces,
+                                  int face_count,
+                                  LpPrimTriangle* out,
+                                  int out_capacity,
+                                  int* out_count) {
+    if (faces == nullptr || out == nullptr || out_count == nullptr ||
+        face_count < 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    int total = 0;
+    for (int f = 0; f < face_count; f++) {
+        const int c = lp_prim_mesh_face_triangle_count(&faces[f]);
+        if (c < 0) return LP_INVALID_ARGUMENT;
+        total += c;
+    }
+    if (out_capacity < total) {
+        *out_count = total;
+        return LP_INVALID_ARGUMENT;
+    }
+    int written = 0;
+    for (int f = 0; f < face_count; f++) {
+        int n = 0;
+        const LpStatus rc = lp_prim_mesh_triangulate_face(
+            &faces[f], written, &out[written], total - written, &n);
+        if (rc != LP_OK) return rc;
+        written += n;
+    }
+    *out_count = written;
+    return LP_OK;
+}
+
+LpStatus lp_prim_mesh_bounds(const LpPrimTriangle* triangles,
+                             int triangle_count,
+                             float bounds[6]) {
+    if (triangles == nullptr || bounds == nullptr ||
+        triangle_count <= 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    bounds[0] = bounds[3] = triangles[0].positions[0];
+    bounds[1] = bounds[4] = triangles[0].positions[1];
+    bounds[2] = bounds[5] = triangles[0].positions[2];
+    for (int t = 0; t < triangle_count; t++) {
+        for (int v = 0; v < 3; v++) {
+            const float x = triangles[t].positions[v * 3];
+            const float y = triangles[t].positions[v * 3 + 1];
+            const float z = triangles[t].positions[v * 3 + 2];
+            if (x < bounds[0]) bounds[0] = x;
+            if (x > bounds[3]) bounds[3] = x;
+            if (y < bounds[1]) bounds[1] = y;
+            if (y > bounds[4]) bounds[4] = y;
+            if (z < bounds[2]) bounds[2] = z;
+            if (z > bounds[5]) bounds[5] = z;
+        }
+    }
+    return LP_OK;
+}
+
+LpMeshSupplyKind lp_prim_mesh_supply_kind(int has_sculpt,
+                                         int sculpt_type) {
+    if (!has_sculpt) return LP_MESH_SUPPLY_PARAMETRIC;
+    if (sculpt_type == LP_SCULPT_TYPE_MESH) return LP_MESH_SUPPLY_MESH;
+    return LP_MESH_SUPPLY_SCULPT;
+}
+
+LpMeshSupplyKind lp_water_prim_supply_decision(int has_sculpt,
+                                              int sculpt_type,
+                                              int asset_ready) {
+    if (!has_sculpt) return LP_MESH_SUPPLY_PARAMETRIC;
+    if (!asset_ready) return LP_MESH_SUPPLY_PENDING;
+    if (sculpt_type == LP_SCULPT_TYPE_MESH) return LP_MESH_SUPPLY_MESH;
+    return LP_MESH_SUPPLY_SCULPT;
+}
+
+int lp_water_prim_is_finite_box_for_supply(int has_sculpt,
+                                           const LpPrimParams* params,
+                                           const float quat[4]) {
+    if (has_sculpt) return 0;
+    if (params == nullptr || quat == nullptr) return 0;
+    return lp_water_prim_is_untortured_box(params) &&
+           lp_water_prim_is_yaw_only(quat);
+}
+
+LpStatus lp_water_prim_supply_mesh(const char* asset_id,
+                                   int sculpt_type,
+                                   float distance,
+                                   const LpWaterPrimMesh** out) {
+    (void)asset_id; (void)sculpt_type; (void)distance; (void)out;
+    return LP_NOT_LINKED; /* no session: no fetchers, no PrimMesh */
+}
 
 
 } // extern "C"

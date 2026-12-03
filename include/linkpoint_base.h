@@ -27019,8 +27019,11 @@ typedef enum LpWaterPrimPlanKind {
 } LpWaterPrimPlanKind;
 
 /* The render plan for a marked prim (WaterPrimRender.Plan).
- * kind NOT_WATER: unmarked, any sculpt (since 7e523fd1), or no
- * surface faces.
+ * kind NOT_WATER: unmarked, or no surface faces. (UPDATE
+ * cycle 104: the sculpt gate is GONE — 3b0b7c70; a sculpt/mesh
+ * prim plans Water from its triangulated supply, and only a
+ * sculpt with no surface triangle stays NotWater. Before
+ * 3b0b7c70 any sculpt was NotWater, since 7e523fd1.)
  * kind DISPLACER: a displacer, not water — only displacer_cut
  * (+ wake when present) is meaningful. kind WATER: surface
  * faces (local-frame indices), waterLevel (world Z of the top
@@ -27050,8 +27053,12 @@ typedef struct {
 /* The prim's local-frame mesh (PrimMesh). Opaque: the base
  * supplies it from its scene graph (PrimVolume.build for
  * parametric prims); the shell never builds one, so there is
- * no create verb. Any sculpt prim is NotWater until the
- * LlMesh->PrimMesh supply lands (base follow-up). */
+ * no create verb. (UPDATE cycle 104: the LlMesh->PrimMesh
+ * supply HAS landed in contract — 3b0b7c70; mesh/sculpt prims
+ * reach planFor as PrimMesh.triangulated() of the fetched
+ * asset's faces, see the MESH/SCULPT SUPPLY section at the
+ * end of this header. The opaque type stays: the shell
+ * receives the mesh, it never constructs one.) */
 typedef struct LpWaterPrimMesh LpWaterPrimMesh;
 
 /* Which marked prims still need their description fetched
@@ -27217,14 +27224,24 @@ LpStatus lp_water_prim_resolve_params(const LpWaterPrimSettings* settings,
 
 /*
  * lp_water_prim_plan_for — WaterPrimRender.planFor: the render
- * plan for a marked prim. world_position / world_rotation are
+ * plan for a marked prim. (UPDATE cycle 104 — 3b0b7c70: the
+ * sculpt guard is GONE; see the MESH/SCULPT SUPPLY section
+ * at the end of this header. `mesh` is the prim's local-frame
+ * geometry: PrimVolume.build for parametric prims, the
+ * triangulated LlMesh/Sculpt supply for mesh/sculpt prims —
+ * the CALLER resolves the asset first (lp_water_prim_
+ * supply_mesh); a mesh whose asset has not arrived yet is
+ * planned on a LATER sync, not here. `has_sculpt` is 1 when
+ * obj.sculpt != null, any kind — it now gates ONLY the
+ * finite-box rule (a mesh/sculpt prim's params are defaults,
+ * which would false-positive as an untortured box), never
+ * the water decision itself.)
+ * world_position / world_rotation are
  * the prim's region-space transform — for a root prim they are
  * the object's own position/rotation; for a child prim the
  * caller must resolve the linkset chain first, because the
  * object fields are parent-relative. scale is the prim's
- * scale; has_sculpt is 1 when obj.sculpt != null, any kind
- * (NotWater since 7e523fd1 — the parameter was named
- * is_mesh_sculpt in cycle 85, when only MESH kind gated);
+ * scale;
  * has_flexible is obj.hasFlexible. face0_rgba /
  * has_face0 carry the face-0 texture entry for the colour/
  * clarity resolution (NULL rgba with has_face0 0 means "no
@@ -27232,11 +27249,11 @@ LpStatus lp_water_prim_resolve_params(const LpWaterPrimSettings* settings,
  * lands (the mesh, the SimObject, and the live EEP Water all
  * live in the base); out is left untouched. The trunk's
  * decision order is pinned for the real implementation:
- * displacer first, then ANY sculpt -> NotWater (7e523fd1
- * widened this from MESH-kind-only; the D1/F85-3 sculpt-gate
- * gap is answered), then empty surface -> NotWater, else
+ * displacer first, then empty surface -> NotWater, else
  * Water with level / finite-box / bounds / flexibility as
- * in LpWaterPrimPlan.
+ * in LpWaterPrimPlan. (Before 3b0b7c70 the order had ANY
+ * sculpt -> NotWater between displacer and empty-surface —
+ * the D1/F85-3 sculpt-gate gap, answered by the supply.)
  */
 LpStatus lp_water_prim_plan_for(const char* object_id,
                                 const LpWaterPrimMesh* mesh,
@@ -27325,9 +27342,10 @@ int lp_water_prim_tracker_marked_count(const LpWaterPrimTracker* tracker);
  * a follow-up); no
  * camera-inside/underwater symbol (ray parity against the
  * mesh stays with the underwater renderer work); no
- * LlMesh->PrimMesh conversion symbol (the mesh supply is a
- * base follow-up — any sculpt prim is NotWater until it
- * lands); no flexi-deform symbol (the level is from the
+ * LlMesh->PrimMesh conversion symbol HERE (UPDATE cycle 104:
+ * the conversion is contracted in the MESH/SCULPT SUPPLY
+ * section at the end of this header — 3b0b7c70; sculpt prims
+ * are Water now, not NotWater); no flexi-deform symbol (the level is from the
  * undeformed mesh until the flexi deform lands); no
  * description-fetch symbol (the tracker only reports
  * Fetch/Clear events; the RequestObjectPropertiesFamily send
@@ -28566,7 +28584,10 @@ LpStatus lp_payment_object_is_group_owned(const char* object_uuid,
  * wired from WorldRenderer.syncWaterPrims. The
  * displacer prim's own faces stay drawn and it stays
  * pickable; sculpt displacers wait on the
- * LlMesh→PrimMesh supply like sculpt water.
+ * LlMesh→PrimMesh supply like sculpt water. (UPDATE
+ * cycle 104: the supply HAS landed — 3b0b7c70; sculpt/mesh
+ * displacers resolve through it, bounds-based, see the
+ * MESH/SCULPT SUPPLY section at the end of this header.)
  * Tests claimed on the trunk: WaterPrimRenderTest
  * 29/29 (7 new), WaterDisplacerMaterialTest 5/5,
  * matc water.mat OK (v81 unlit, 9 displacer uniforms).
@@ -28821,10 +28842,14 @@ float lp_displacer_wake_slope(float wake_strength,
  * at the end of this header — 84017d51 landed them on
  * the trunk, so the "no underwater-variant symbol"
  * bullet that stood here is struck, not carried
- * forward.) no sculpt-displacer symbol (sculpt
- * displacers wait on the LlMesh→PrimMesh supply like
- * sculpt water — planFor returns NotWater for them,
- * so they never reach lp_displacer_cut_resolve); no
+ * forward.) (UPDATE cycle 104: the "no sculpt-displacer
+ * symbol" bullet is struck too — 3b0b7c70; sculpt/mesh
+ * displacers resolve through the triangulated supply,
+ * bounds-based, so they DO reach lp_displacer_cut_resolve
+ * now, with the triangulated mesh in hand. The
+ * lp_displacer_cut_resolve signature is unchanged — the
+ * caller passes the triangulated mesh instead of a
+ * parametric one.) no
  * per-frame tick symbol beyond the sync (the sync IS
  * the cadence — the displacers are re-selected and
  * re-packed every sync, so a displacer that moves or
@@ -31652,6 +31677,403 @@ LpStatus lp_water_prim_analytic_normal(
  * no R/D/P/C/V/Y symbol (still owed on the trunk —
  * NOT folded into this cycle); no Qt symbol (Qt 6 owns
  * only the surrounding UI). */
+
+
+/* ==================================================================
+ * Killer Frost water prims — MESH/SCULPT PRIM SUPPLY
+ * (mirror cycle 104)
+ * ------------------------------------------------------------------
+ * MIRROR TARGET: the mesh/sculpt prim supply (LlMesh→PrimMesh),
+ * landed on Kaleaon/Linkpoint-Android remote main 3b0b7c70
+ * (commit 3b0b7c706451fd1a4f6adb450299e729b40ef4f4, parent
+ * 1e778827, tree 53e2d24d0c235c56a9b5e9ea065975abf870ddb3,
+ * committed 2026-12-03T14:15:41Z = 08:15:41 CST; 4 files
+ * +200/-34), read in FULL via raw.githubusercontent.com this
+ * cycle (commit message verified first via the GitHub API;
+ * the unauthenticated API then rate-limited, so the files
+ * were fetched raw — saved in goal hidden_files/
+ * scratch-c104/: WaterPrimRender.kt.3b0b7c70,
+ * PrimVolume.kt.3b0b7c70, WorldRenderer.kt.3b0b7c70,
+ * WaterPrimRenderTest.kt.3b0b7c70, plus the 1e778827
+ * parents for the diff):
+ *   core/.../scene/PrimVolume.kt        (+52/-0)
+ *   core/.../scene/WaterPrimRender.kt   (+25/-16)
+ *   app/.../world/WorldRenderer.kt      (+22/-9)
+ *   core/.../WaterPrimRenderTest.kt     (+101/-9)
+ * The design source is studio-plan/water-prims-format.md §4
+ * as cited by the commit (NEW-VERSION-DESIGN.md carries NO
+ * water-prims treatment — the trunk files are the design
+ * truth for this surface).
+ *
+ * What the supply DOES (WorldRenderer.syncWaterPrims at
+ * 3b0b7c70, WaterPrimRender.planFor, PrimMesh.triangulated):
+ * sculpt-map and mesh prims stop returning NotWater. The
+ * app resolves the prim's asset through cpuFacesForPick
+ * (MeshFetcher/SculptFetcher, already cached, request-once)
+ * and hands planFor the triangulated mesh, so the per-face
+ * surface test works per triangle — one LlMesh submesh face,
+ * and a sculpt map's single grid face even more so, spans
+ * the whole shape. While the asset is still downloading the
+ * prim is planned on a later sync. planFor's sculpt guard
+ * is gone; only the finite-box rule stays parametric (a
+ * mesh/sculpt prim's default params would false-positive).
+ * Sculpt/mesh displacers resolve through the same supply
+ * (bounds-based). Tests on the trunk: WaterPrimRenderTest
+ * 39/39 (6 new, 2 removed). Unverified until a device/CI
+ * run proves it.
+ *
+ * THE SUPPLY, piece by piece (WorldRenderer.kt :591-613,
+ * :917-928 at 3b0b7c70):
+ * - cpuFacesForPick(o, distance): thread-safe CPU triangle
+ *   faces for exact ray-picking (the water supply reuses
+ *   the pick path — no second fetch). Non-avatar, pcode
+ *   PRIM only, else null. Sculpt, non-MESH kind: cache key
+ *   "assetId:type" (sculptFaceCache, 64-entry LRU); a hit
+ *   returns at once; else sculpts.request(assetId) — false
+ *   means the request is already in flight, return null;
+ *   sculpts.peek(assetId) — null means still downloading,
+ *   return null; Sculpt.build(image, type) — the sculpt
+ *   map's SINGLE grid face — cached, returned. Sculpt,
+ *   MESH kind: LOD by MeshLod.selectLodName(distance,
+ *   meshRadius(o), lodFactor); meshes.request(assetId)
+ *   (fire-and-forget); meshes.peek(assetId, lod)?.faces —
+ *   null while downloading. Parametric (no sculpt):
+ *   WorldPicker.primFaces(o.params).
+ * - syncWaterPrims: mesh = sculpt != null ?
+ *   PrimMesh(cpuFacesForPick(o, eye-distance) ?: continue
+ *   (planned on a later sync; the fetchers request each
+ *   asset once)).triangulated() : PrimVolume.build(
+ *   o.params). planFor(o, settings, mesh, sample.water,
+ *   wt.first, wt.second) as before. Displacers take
+ *   displacerCut(o, settings, mesh, ...) with the SAME
+ *   triangulated mesh — the cut is bounds-based, so the
+ *   triangulated mesh works for them too. Attachments never
+ *   carry a marker (ViewerSession ignores them at
+ *   detection); child prims resolve their world transform
+ *   through the linkset chain.
+ *
+ * CORE DELTA in this commit (PrimVolume.kt +52,
+ * WaterPrimRender.kt +25/-16):
+ * (a) NEW PrimMesh.triangulated(): one MeshFace per
+ *   triangle, each with a fresh sequential faceIndex and
+ *   indices (0, 1, 2). The triangle is the unit whose
+ *   normal points up or not (water-prims-format.md §4).
+ *   The sequential indices are triangle ids, NOT the
+ *   source SL face numbers — WaterPrimRender treats them
+ *   as the surface units, and nothing downstream reads
+ *   them as SL faces (face-0 colour comes from the
+ *   TextureEntry, hiding is by localId). Skin joints/
+ *   weights are dropped: a water plan is computed on the
+ *   bind pose, and rigged water is out of scope.
+ *   Triangles with an out-of-range index are dropped
+ *   (the decoders already filter, this is defence in
+ *   depth); degenerate (zero-area) triangles are kept —
+ *   they contribute no area to a footprint and their
+ *   vertices are real mesh vertices. Empty indices mean
+ *   identity (0..vertexCount-1), as everywhere in the
+ *   trunk; a trailing 1-2 indices (an incomplete triple)
+ *   are dropped by the while (i + 2 < idx.size) loop.
+ * (b) planFor: the sculpt guard is GONE (the old
+ *   `if (obj.sculpt != null) return Plan.NotWater` and its
+ *   comment are deleted). The finite-box rule is now
+ *   `obj.sculpt == null && isUntorturedBox(obj.params) &&
+ *   isYawOnly(worldRotation)`. Plan.NotWater's KDoc is now
+ *   "Not a water prim (unmarked, or no surface faces)";
+ *   Plan.Water.surfaceFaceIndices is "SL face numbers for
+ *   parametric prims, per-triangle ids for the triangulated
+ *   mesh/sculpt supply". planFor's KDoc records the mesh
+ *   parameter as PrimVolume.build for parametric prims and
+ *   the triangulated supply for mesh/sculpt prims, with the
+ *   asset-not-arrived case planned on a later sync by the
+ *   caller, not here.
+ * (c) The six new trunk tests (WaterPrimRenderTest.kt at
+ *   3b0b7c70, boxObj scale (2,4,1) at (10,20,30), identity
+ *   rotation, PrimParams() defaults):
+ *   - triangulatedSplitsOneFaceIntoTriangles: the trunk's
+ *     singleFaceBoxMesh (all PrimVolume.build faces merged
+ *     into ONE MeshFace(0)) triangulates to one face per
+ *     source triangle, ids 0..expected-1 sequential, each
+ *     vertexCount 3, indices (0,1,2), bounds equal to the
+ *     source bounds.
+ *   - triangulatedDropsOutOfRangeTriangles: one MeshFace,
+ *     3 vertices, indices (0,1,7, 0,1,2) -> exactly 1
+ *     triangle (the (0,1,7) triple is dropped).
+ *   - sculptPrimIsWaterFromTriangulatedMesh: sculpt type 1,
+ *     singleFaceBoxMesh().triangulated() -> Water;
+ *     surfaceFaceIndices.size == topTriangles (face 0's
+ *     indices/3); waterLevel 30.5; isFiniteBox false;
+ *     boxBounds null; footprint indexCount ==
+ *     topTriangles * 3.
+ *   - meshPrimIsWaterNotFiniteBox: sculpt type 5, the
+ *     parametric box's faces triangulated -> Water;
+ *     waterLevel 30.5; isFiniteBox false (default params
+ *     would say untortured box, but the shape is the
+ *     asset); boxBounds null.
+ *   - sculptPrimWithNoSurfaceIsNotWater: a single vertical
+ *     quad (normals (0,-1,0), indices (0,1,2,0,2,3)),
+ *     triangulated -> NotWater (no triangle points up).
+ *   - sculptDisplacerCutFromTriangulatedMesh: sculpt type
+ *     5, description "d xp k2", triangulated parametric
+ *     box -> cut rect (9,18,11,22), zMin 29.5, zMax 30.5,
+ *     cut PRIMS, wakeStrength 2. (The two removed tests
+ *     are sculptPrimIsNotWater and meshPrimIsNotWater —
+ *     the pre-supply behaviour.)
+ *   The trunk's `topTriangles` is face 0 of
+ *   PrimVolume.build(PrimParams()) — its exact count
+ *   depends on the build detail and is NOT pinned here;
+ *   the harness pins the same INVARIANTS with its own
+ *   fixture whose counts are known (top quad = 2
+ *   triangles; see the harness header).
+ *
+ * TRAPS pinned (do not "fix" them):
+ * - The triangulated face ids are triangle ids, NOT SL
+ *   face numbers. Nothing downstream may read them as SL
+ *   faces: face-0 colour comes from the TextureEntry,
+ *   hiding is by localId, and the footprint takes its
+ *   faces from plan.surfaceFaceIndices — which ARE the
+ *   triangle ids for a triangulated mesh.
+ * - The finite-box rule is parametric-only by an explicit
+ *   sculpt == null gate, not by params: a mesh/sculpt
+ *   prim's params are defaults and would false-positive
+ *   as an untortured box.
+ * - While the asset downloads the prim is SKIPPED for this
+ *   sync (`?: continue`), not planned as NotWater: a
+ *   NotWater plan would hide nothing and forget the prim
+ *   until its description re-fetched; the skip keeps it
+ *   in the water-prims set for the next sync.
+ * - The fetchers request each asset ONCE (request returns
+ *   false while in flight; peek returns null until the
+ *   bytes arrive). The shell never re-requests per sync.
+ * - Skin data is DROPPED by triangulated(), not carried:
+ *   a water plan is computed on the bind pose. Rigged
+ *   water is out of scope — do not "fix" this by
+ *   skinning the triangles.
+ * - Degenerate (zero-area) triangles are KEPT: they
+ *   contribute no area to a footprint and their vertices
+ *   are real mesh vertices. Dropping them would change
+ *   the triangle ids.
+ * - The sculpt cache key is "assetId:type", not the asset
+ *   id alone: the same sculpt map with a different type
+ *   builds a different grid.
+ * - MESH kind takes an LOD (selectLodName by distance);
+ *   the sculpt-map kind does NOT — Sculpt.build has no
+ *   LOD. Do not apply an LOD to a sculpt map.
+ * - planFor's surface test is per FACE (mean normal) on
+ *   the trunk — the triangulated mesh makes each face ONE
+ *   triangle, which is what makes the test per-triangle.
+ *   A non-triangulated mesh handed to planFor would test
+ *   whole submesh faces again: the caller must ALWAYS
+ *   triangulate a fetched mesh before planFor.
+ */
+
+/* Sculpt kinds (SculptInfo.type / SculptKind): type 1 is the
+ * sculpt-map kind, type 5 is the mesh kind. Only type 5 is
+ * MESH; every other sculpt type takes the sculpt-map path
+ * (Sculpt.build of the single grid face). */
+#define LP_SCULPT_TYPE_SCULPT             1
+#define LP_SCULPT_TYPE_MESH               5
+
+/* One face of a prim's local-frame mesh (PrimMesh.MeshFace),
+ * in the C ABI's concrete form. face_index is the SL face
+ * number for a parametric prim's face, and a triangle id
+ * for a triangulated mesh's face (see lp_prim_mesh_
+ * triangulate_*). positions / normals are 3 floats per
+ * vertex, uvs 2 per vertex. An empty indices list
+ * (index_count 0, indices NULL) means identity
+ * (0..vertex_count-1), as everywhere in the trunk. Skin
+ * joints/weights are NOT carried: triangulated() drops
+ * them, and the C ABI never transports them. */
+typedef struct {
+    int face_index;
+    int vertex_count;
+    const float* positions;
+    const float* normals;
+    const float* uvs;
+    int index_count;
+    const int* indices;
+} LpMeshFace;
+
+/* One triangle of a triangulated mesh (PrimMesh.
+ * triangulated() output): the triangle's three vertices
+ * copied out of the source face, with its own indices
+ * (0, 1, 2) — the face's indices are always (0,1,2) after
+ * triangulation, so they are not stored here. triangle_id
+ * is the fresh sequential id (output order, 0-based):
+ * triangle ids, NOT SL face numbers. */
+typedef struct {
+    int triangle_id;
+    float positions[9];
+    float normals[9];
+    float uvs[6];
+} LpPrimTriangle;
+
+/* Which geometry reaches planFor for a prim (the
+ * syncWaterPrims branch at 3b0b7c70). PARAMETRIC: no sculpt
+ * — PrimVolume.build(o.params). MESH / SCULPT: the prim
+ * has a sculpt of that kind — the fetched asset's faces,
+ * triangulated. PENDING: the prim has a sculpt whose asset
+ * has not arrived yet — the prim is planned on a LATER
+ * sync, NOT planned as NotWater this sync. */
+typedef enum LpMeshSupplyKind {
+    LP_MESH_SUPPLY_PARAMETRIC = 0,
+    LP_MESH_SUPPLY_MESH = 1,
+    LP_MESH_SUPPLY_SCULPT = 2,
+    LP_MESH_SUPPLY_PENDING = 3
+} LpMeshSupplyKind;
+
+/*
+ * lp_prim_mesh_face_triangle_count — PrimMesh.triangulated()
+ * on ONE face: the number of triangles the face yields.
+ * Triples are stepped in threes (i += 3, while i + 2 <
+ * index_count — a trailing 1-2 indices are dropped); a
+ * triple is counted only when all three indices are in
+ * [0, vertex_count) (out-of-range triples are dropped).
+ * Empty indices mean identity (0..vertex_count-1).
+ * Degenerate (zero-area) triples ARE counted — they are
+ * kept by triangulated(). Returns the count, or -1 when
+ * face is NULL or vertex_count < 0 or index_count < 0.
+ * Pure: the stub computes it for real.
+ */
+int lp_prim_mesh_face_triangle_count(const LpMeshFace* face);
+
+/*
+ * lp_prim_mesh_triangulate_face — PrimMesh.triangulated()
+ * on ONE face: write one LpPrimTriangle per triangle, in
+ * source order, with fresh sequential triangle ids
+ * starting at first_id (0 for a whole-mesh call). Each
+ * triangle copies its three vertices' positions, normals
+ * and uvs out of the source face. Returns LP_OK and sets
+ * *out_count to the triangles written; LP_INVALID_ARGUMENT
+ * when face, out or out_count is NULL, when first_id < 0,
+ * or when out_capacity is smaller than the face's
+ * triangle count — in that case *out_count is set to the
+ * count the caller needs and nothing is written (size the
+ * buffer with lp_prim_mesh_face_triangle_count first).
+ * Pure: the stub computes it for real.
+ */
+LpStatus lp_prim_mesh_triangulate_face(const LpMeshFace* face,
+                                       int first_id,
+                                       LpPrimTriangle* out,
+                                       int out_capacity,
+                                       int* out_count);
+
+/*
+ * lp_prim_mesh_triangulate — PrimMesh.triangulated() on a
+ * whole mesh: triangulate every face in order, triangle ids
+ * sequential across faces (output order). Returns LP_OK and
+ * sets *out_count to the triangles written; LP_INVALID_ARGUMENT
+ * when faces, out or out_count is NULL, when face_count < 0,
+ * or when out_capacity is smaller than the mesh's total
+ * triangle count — in that case *out_count is set to the
+ * count the caller needs and nothing is written (size the
+ * buffer by summing lp_prim_mesh_face_triangle_count).
+ * Pure: the stub computes it for real.
+ */
+LpStatus lp_prim_mesh_triangulate(const LpMeshFace* faces,
+                                  int face_count,
+                                  LpPrimTriangle* out,
+                                  int out_capacity,
+                                  int* out_count);
+
+/*
+ * lp_prim_mesh_bounds — PrimMesh.bounds() over triangulated
+ * triangles: the axis-aligned bounds (minX, minY, minZ,
+ * maxX, maxY, maxZ) of all triangle vertices. Returns LP_OK
+ * and fills bounds; LP_INVALID_ARGUMENT when triangles or
+ * bounds is NULL, or when triangle_count <= 0 (no
+ * triangles — bounds undefined, like PrimMesh.bounds()
+ * returning null). Pure: the stub computes it for real.
+ */
+LpStatus lp_prim_mesh_bounds(const LpPrimTriangle* triangles,
+                             int triangle_count,
+                             float bounds[6]);
+
+/*
+ * lp_prim_mesh_supply_kind — which geometry a prim's mesh
+ * comes from, by its sculpt: has_sculpt 0 -> PARAMETRIC;
+ * sculpt type LP_SCULPT_TYPE_MESH (5) -> MESH; any other
+ * sculpt type -> SCULPT. The kind alone does not say
+ * whether the asset has arrived — see lp_water_prim_
+ * supply_decision for the pending case. Pure: the stub
+ * computes it for real.
+ */
+LpMeshSupplyKind lp_prim_mesh_supply_kind(int has_sculpt,
+                                         int sculpt_type);
+
+/*
+ * lp_water_prim_supply_decision — the syncWaterPrims branch
+ * for one marked prim: PARAMETRIC when there is no sculpt;
+ * PENDING when the prim has a sculpt whose asset has NOT
+ * arrived yet (asset_ready 0) — the prim is skipped this
+ * sync and planned on a later one, never planned as
+ * NotWater; MESH / SCULPT when the asset has arrived
+ * (asset_ready 1). The fetchers request each asset once —
+ * the decision carries no re-request. Pure: the stub
+ * computes it for real.
+ */
+LpMeshSupplyKind lp_water_prim_supply_decision(int has_sculpt,
+                                              int sculpt_type,
+                                              int asset_ready);
+
+/*
+ * lp_water_prim_is_finite_box_for_supply — the finite-box
+ * rule as 3b0b7c70 leaves it: the rule stays PARAMETRIC —
+ * a sculpt prim is NEVER a finite box, whatever its
+ * params say (its params are defaults and would
+ * false-positive; its shape is the asset, not the
+ * parametric volume). Returns 1 when has_sculpt is 0 AND
+ * the params are an untortured box AND the rotation is
+ * yaw-only; 0 otherwise (NULL params or NULL quat is 0).
+ * Pure: the stub computes it for real, from the existing
+ * lp_water_prim_is_untortured_box /
+ * lp_water_prim_is_yaw_only helpers.
+ */
+int lp_water_prim_is_finite_box_for_supply(int has_sculpt,
+                                           const LpPrimParams* params,
+                                           const float quat[4]);
+
+/*
+ * lp_water_prim_supply_mesh — cpuFacesForPick for the water
+ * supply: resolve a mesh/sculpt prim's asset to its local-
+ * frame faces, through the base's cached request-once
+ * fetchers (MeshFetcher / SculptFetcher). asset_id is the
+ * sculpt asset UUID (36 chars + NUL); sculpt_type is
+ * LP_SCULPT_TYPE_MESH (5) for LlMesh or any other sculpt
+ * type for a sculpt map; distance is the eye distance in
+ * metres (the MESH LOD is selected from it — sculpt maps
+ * take no LOD). Returns LP_NOT_LINKED until the base
+ * exports the ABI (the fetchers, the caches and the
+ * PrimMesh all live in the base); out is left untouched.
+ * On the real implementation a NULL *out with LP_OK means
+ * "asset still downloading — plan this prim on a later
+ * sync" (the fetchers requested it once); the shell never
+ * re-requests per sync. Session verb.
+ */
+LpStatus lp_water_prim_supply_mesh(const char* asset_id,
+                                   int sculpt_type,
+                                   float distance,
+                                   const LpWaterPrimMesh** out);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Filament/renderer symbol — the
+ * draw half is contracted in the cycle-87 section (the
+ * supply changes WHAT mesh planFor sees, not how the
+ * renderer draws it); no Sculpt.build / LlMesh.decode
+ * symbol (the asset decode is base-internal — the shell's
+ * observable end is lp_water_prim_supply_mesh, and the
+ * triangulated form is lp_prim_mesh_triangulate_*); no
+ * MeshFetcher / SculptFetcher symbol (request-once +
+ * caching are base-internal; the shell sees only the
+ * PENDING decision); no LOD symbol beyond the existing
+ * cycle-13 lp_mesh_lod_* surface (the MESH LOD is selected
+ * inside the supply, from the distance the shell passes);
+ * no skinning symbol (skin data is dropped by
+ * triangulated() — rigged water is out of scope); no
+ * per-triangle surface-test symbol (the test is planFor's
+ * per-face test, run on the triangulated mesh — the
+ * existing lp_water_prim_is_surface_face already covers
+ * the z > 0.5 rule per triangle normal); no Qt symbol
+ * (Qt 6 owns only the surrounding UI). */
 
 
 #ifdef __cplusplus

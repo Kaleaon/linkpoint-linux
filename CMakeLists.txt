@@ -1609,3 +1609,24 @@ add_executable(analytic_fallback_harness
     tools/analytic_fallback_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(analytic_fallback_harness PRIVATE include)
+
+# mesh_sculpt_supply_harness — mirror cycle 104 (Dec 3, 2026):
+# Killer Frost water prims, mesh/sculpt prim supply
+# (LlMesh→PrimMesh; Android remote main 3b0b7c70 —
+# "feat(app): Killer Frost water prims — mesh/sculpt prim
+# supply (LlMesh→PrimMesh)"). The pure triangulate verbs
+# (PrimMesh.triangulated(): one face per triangle, fresh
+# sequential triangle ids, out-of-range triples dropped,
+# degenerate kept, skin dropped) are computed for real by
+# the stub against the trunk's PrimVolume.kt /
+# WaterPrimRender.kt / WorldRenderer.kt at 3b0b7c70; the
+# supply-kind / supply-decision / finite-box-for-supply
+# helpers pin the syncWaterPrims branch + the parametric-only
+# finite-box gate; the session verb (lp_water_prim_supply_mesh,
+# the cpuFacesForPick end) fails honestly as LP_NOT_LINKED
+# until the base exports the ABI. Same standing as the other
+# harnesses: a LINK CHECK ONLY. No Qt 6 build.
+add_executable(mesh_sculpt_supply_harness
+    tools/mesh_sculpt_supply_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(mesh_sculpt_supply_harness PRIVATE include)
