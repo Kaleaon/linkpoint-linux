@@ -11670,3 +11670,122 @@ truth for this surface.
 - Base follow-ups BF-CS-1 (export landing) is the base
   sessions' work. The header stays a documented target
   contract until the export lands.
+
+## Cycle 110 — TPV 3-gap fix (Dec 3, 2026)
+
+- Mirror target: TPV 3-gap fix, landed in Kaleaon/Linkpoint-Android
+  remote main 41e8d244 (parent e32ae6d3; commit 7b35d2b, 7 files
+  +149/−11) + follow-up 7d63ca88 (full sha
+  7d63ca8866496bdad2d3310f23c0bf5748b45fd0, Login.kt only). TPV
+  Directory application filed Dec 3, 12:09 CST as
+  secondlife/third-party-viewers#29. Verified from the synced local
+  Android tree (head 7d63ca88, read-only): the ebd6ba1 commit
+  ("fix(tpv): real build version at login, in-app ToS acceptance,
+  not-Linden-Lab disclosure") + the 7d63ca88 commit object
+  ("fix(core): LoginClient.describeFailure — null-check the REASONS
+  lookup (TPV compile error)") exist locally; `git diff ebd6ba1
+  7d63ca88 -- Login.kt` is EMPTY — the local recreation already
+  carries the null-check guard, so the 7d63ca88 lesson is pinned
+  from its commit message + the guarded code, not from a diff.
+  The Android leg's parity spec (MIRROR-C110-ANDROID-SPEC.md) did
+  not exist when this cycle started; this leg worked from the
+  Android code + the cycle-1 login contract directly.
+- Landed: TPV C ABI contract in include/linkpoint_base.h
+  (LpLoginRequest gains viewer_version / tos_accepted /
+  critical_read; LP_VIEWER_IDENTITY_FALLBACK_VERSION "2.0.0";
+  LP_GRID_TERMS_URL_SL; LP_NOT_LINDEN_LAB_DISCLOSURE verbatim;
+  lp_grid_terms_url + lp_login_effective_version pure;
+  LpLoginFailure doc: critical label now ends with ":" + the
+  grid-message surfacing rule + the 7d63ca88 null-safety rule);
+  docs/TPV-COMPLIANCE-PARAMETERS.md (§1 version, §2 LoginTest
+  vectors, §3 ToS gate, §4 disclosure, §5 null-check lesson, §6
+  remainders); docs/LINUX-PARAMETERS.md login-behaviour addition;
+  tools/tpv_harness.cpp + stub extension + CMake target.
+- Pinned from the trunk at 41e8d244 + 7d63ca88: LoginRequest
+  viewerVersion (trim, take 32, empty → ViewerIdentity.VERSION;
+  Android passes BuildConfig.VERSION_NAME, CI-stamped
+  2.0.0.<run>); viewer_digest = md5Hex("Linkpoint Viewer
+  <buildVersion>"); agree_to_tos = tosAccepted and read_critical
+  = criticalRead, never hardcoded; Grid.termsUrl =
+  https://lindenlab.com/legal/second-life-terms-and-conditions
+  for Agni/Aditi, "" elsewhere; Prefs key
+  "tos_accepted_<gridKey>", blank grid key never accepted;
+  login blocked until THIS grid's ToS is accepted (dialog +
+  ViewerHost enforcement); criticalMessageSeenGridKey is
+  session-only, never persisted; disclosure wording verbatim
+  (login screen + Settings/About); describeFailure critical
+  branch = label + " " + grid message only when reason ==
+  "critical" AND known != null AND grid message non-blank.
+  LoginTest vectors transcribed: tosIsNotAssertedWithoutExplicitAcceptance
+  (defaults false/false, accepted true/true) and
+  loginVersionReflectsTheBuildVersion ("2.0.0.68" passes through,
+  digest matches, "  " falls back).
+- Deliberately NOT declared: no ToS-persistence lp_ symbol (the
+  store is the shell's QSettings, exactly as Android keeps it in
+  Prefs — the base cannot supply a shell's settings store); no
+  "force accept" / "accept all grids" symbol; no ToS-URL-opener
+  symbol; no critical-message persistence symbol; no digest
+  symbol (computed inside the base); no Qt symbol. The Qt 6 wiring
+  (SessionController fills viewer_version / tos_accepted /
+  critical_read; LoginDialog gains the ToS link + checkbox +
+  disclosure; About gains the disclosure) is SPECIFIED in the
+  parameters doc, not landed — the Qt sources are untouched this
+  cycle because they cannot be compile-verified on this VM.
+- Mid-cycle fix owned here: the stub's new critical label
+  (trailing ":") broke the U-64 account-creation harness's J15
+  expectation, which pinned the OLD label
+  ("...before logging in."). The first full-suite run showed it
+  (account_creation 113 ok / 1 [FAIL], exit 1; suite total 7235
+  vs 7236 expected). The label change is the trunk's deliberate
+  change, so the stale expectation was updated to the new label
+  in tools/account_creation_harness.cpp (1 line); a repo-wide
+  grep for "before logging in." found no other stale pin (the
+  remaining hits are the tos message, a key-reason grid message,
+  and the ViewerHost quote — all correct). Re-ran the affected
+  harnesses (account_creation: all stub checks passed;
+  tpv: 39 [ok]; login: base_not_linked as expected) and then the
+  full suite.
+- Stub audit for the 7d63ca88 shape: the only table lookup in
+  tools/linkpoint_base_stub.cpp is the kLoginReasons table,
+  null-guarded at every use; every other `.find(` is a
+  std::string::find guarded by != npos; every `out` pointer is
+  null-checked before being written. No other nullable-lookup
+  dereference exists in the stub.
+- Base surface pinned read-only against base-seed (U-67 in
+  flight there; NOT touched): base Login.kt :209-217 STILL
+  hardcodes version = ViewerIdentity.VERSION, viewer_digest =
+  md5Hex(ViewerIdentity.IDENTITY), agree_to_tos = true,
+  read_critical = true; its LoginRequest has no viewerVersion /
+  tosAccepted / criticalRead and its Grid has no termsUrl; its
+  ViewerIdentity.VERSION = "2.0.0" (the fallback this contract
+  names). Recorded as BF-TPV-1 (base sessions' work). The base
+  has NO exported C ABI yet, so this stays a documented target
+  contract, as in every prior Linux cycle.
+- Verified: tpv harness compiles clean (g++ -std=c++17 -Wall
+  -Wextra, zero warnings) + runs, all 39 stub checks pass (T1
+  terms URL 9, T2 effective version 12, T3 request shape 3, T4
+  describe failure 11, T5 disclosure 4); full suite TOTAL 7236
+  [ok] across 83 harnesses (7197 cycle-109 baseline + 39 new),
+  all exits 0, zero compile warnings, 0 "  [FAIL]" lines; run log
+  at goal hidden_files/scratch-c110/run_all.log. Local OpenSim
+  answers on 127.0.0.1:9000 (HTTP 404 = grid listening; grid was
+  UP at cycle start and close, no restore needed); nothing
+  downloaded, /tmp harness binaries removed; disk 53 GB free,
+  below the 55 GB floor, source-only work.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base
+  .so link (no C ABI export yet); live TPV legs L-TPV-1–L-TPV-4
+  wait on the .so (+ Qt 6 + a live session).
+- Catch-up for next cycle: base C ABI export landing → link
+  real .so → all 83 harnesses live vs local OpenSim → Qt 6
+  build proof on a machine with Qt.
+- Base follow-ups BF-TPV-1 (buildParams stops hardcoding
+  version/digest/agree_to_tos/read_critical; LoginRequest gains
+  viewerVersion/tosAccepted/criticalRead; Grid gains termsUrl)
+  and BF-TPV-2 (the C ABI export itself) are the base sessions'
+  work. The header stays a documented target contract until the
+  export lands.
+- Pusher note: there is still no fixed-name pusher for Linux
+  (api_push_generic.py at
+  ~/workspace/linkpoint-design-work/push/api_push_generic.py
+  worked for cycles 105+; the fixed-name
+  api_push_linkpoint_linux.py is still owed).

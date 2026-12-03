@@ -74,7 +74,7 @@ static const U64ReasonEntry kLoginReasons[] = {
      "This account is already logged in. Wait a minute and try again, or log out of the other session."},
     {"tos", "terms", "The grid requires you to accept its Terms of Service before logging in."},
     {"update", "update_required", "The grid requires a newer viewer version."},
-    {"critical", "critical_message", "The grid has a critical message that must be read before logging in."},
+    {"critical", "critical_message", "The grid has a critical message that must be read before logging in:"},
     {"disabled", "account_disabled", "This account has been disabled."},
     {"mfa_failure", "mfa_failed", "The multi-factor code was not accepted. Try the next code."},
 };
@@ -114,10 +114,27 @@ int lp_login_describe_failure(const char* reason,
     out->mfa_required =
         (std::strcmp(reason, "mfa_challenge") == 0 ||
          std::strcmp(reason, "mfa_failure") == 0) ? 1 : 0;
-    /* Known reason: the curated message wins. Unknown reason:
-     * the grid's message verbatim when non-blank, else
-     * "Login failed" — no reason is ever invented. */
-    if (known != nullptr) {
+    /* Known reason: the curated message wins — EXCEPT a critical
+     * refusal with a non-blank grid message, where the grid's own
+     * text IS the message the user must read before a retry may
+     * assert read_critical, so it is surfaced verbatim after the
+     * label (TPV fix, Android 41e8d244). The label ends with ":"
+     * and the composite is "<label> <grid message>". The known
+     * pointer is dereferenced ONLY after the null check — the
+     * 7d63ca88 lesson: a REASONS lookup is nullable, never
+     * dereference it bare. Unknown reason: the grid's message
+     * verbatim when non-blank, else "Login failed" — no reason is
+     * ever invented. */
+    if (known != nullptr && std::strcmp(reason, "critical") == 0 &&
+        !u64_is_blank_str(grid_message)) {
+        /* Build "<label> <grid message>" in a temp buffer, then
+         * copy (truncation at the 512-byte message field is the
+         * same rule the struct has always had). The grid message
+         * may itself carry leading/trailing whitespace; keep it
+         * verbatim apart from the single separating space. */
+        std::string composed = std::string(known->message) + " " + grid_message;
+        u64_copy_str(out->message, sizeof(out->message), composed.c_str());
+    } else if (known != nullptr) {
         u64_copy_str(out->message, sizeof(out->message), known->message);
     } else if (!u64_is_blank_str(grid_message)) {
         u64_copy_str(out->message, sizeof(out->message), grid_message);
@@ -128,6 +145,50 @@ int lp_login_describe_failure(const char* reason,
      * reason (the UI shows them alongside the curated text). */
     u64_copy_str(out->grid_message, sizeof(out->grid_message),
                  grid_message != nullptr ? grid_message : "");
+    return 0;
+}
+
+/* ---- TPV 3-gap fix (mirror cycle 110) — stub: pure, computed for real. */
+
+const char* lp_grid_terms_url(const char* grid_key) {
+    /* Pure table over Grid.termsUrl (Login.kt): Agni and Aditi
+     * point at Linden Lab's Second Life terms; every other grid
+     * has no terms URL. A NULL/blank key is not a grid. */
+    if (grid_key == nullptr) return "";
+    if (std::strcmp(grid_key, LP_GRID_AGNI) == 0 ||
+        std::strcmp(grid_key, LP_GRID_ADITI) == 0)
+        return LP_GRID_TERMS_URL_SL;
+    return "";
+}
+
+int lp_login_effective_version(const char* viewer_version,
+                               char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    /* The buildParams version rule (Login.kt): trim, take 32,
+     * empty -> the base's ViewerIdentity.VERSION fallback. */
+    const char* fallback = LP_VIEWER_IDENTITY_FALLBACK_VERSION;
+    if (viewer_version == nullptr) {
+        u64_copy_str(out, out_len, fallback);
+        return 0;
+    }
+    const char* begin = viewer_version;
+    while (*begin == ' ' || *begin == '\t' || *begin == '\n' ||
+           *begin == '\r' || *begin == '\f' || *begin == '\v')
+        begin++;
+    const char* end = viewer_version + std::strlen(viewer_version);
+    while (end > begin && (end[-1] == ' ' || end[-1] == '\t' ||
+                           end[-1] == '\n' || end[-1] == '\r' ||
+                           end[-1] == '\f' || end[-1] == '\v'))
+        end--;
+    if (end <= begin) {
+        u64_copy_str(out, out_len, fallback);
+        return 0;
+    }
+    size_t len = static_cast<size_t>(end - begin);
+    if (len > 32) len = 32;
+    if (len > out_len - 1) len = out_len - 1;
+    std::memcpy(out, begin, len);
+    out[len] = '\0';
     return 0;
 }
 

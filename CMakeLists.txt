@@ -1673,3 +1673,22 @@ add_executable(caustics_harness
     tools/caustics_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(caustics_harness PRIVATE include)
+
+# tpv_harness — mirror cycle 110 (Dec 3, 2026):
+# TPV 3-gap fix (Android remote main 41e8d244 + follow-up
+# 7d63ca88): real build version at login, in-app ToS acceptance
+# gate, not-Linden-Lab disclosure. The two pure functions
+# (lp_grid_terms_url, lp_login_effective_version) are computed
+# for real by the stub against the trunk's Login.kt +
+# LoginTest.kt vectors; lp_login_describe_failure's
+# critical-message surfacing + the 7d63ca88 null-check shape are
+# checked through the stub's real implementation; lp_login with
+# the new request fields fails honestly as base_not_linked.
+# The ToS persistence itself has no lp_ symbol by design
+# (shell-side QSettings) — see docs/TPV-COMPLIANCE-PARAMETERS.md.
+# Same standing as the other harnesses: a LINK CHECK ONLY.
+# No Qt 6 build.
+add_executable(tpv_harness
+    tools/tpv_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(tpv_harness PRIVATE include)

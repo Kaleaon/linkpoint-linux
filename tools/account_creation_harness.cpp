@@ -562,7 +562,7 @@ int main() {
           lp_login_describe_failure("critical", "", &failure) == 0 &&
               std::strcmp(failure.code, "critical_message") == 0 &&
               std::strcmp(failure.message,
-                          "The grid has a critical message that must be read before logging in.") == 0);
+                          "The grid has a critical message that must be read before logging in:") == 0);
     check("J15: disabled -> account_disabled",
           lp_login_describe_failure("disabled", "", &failure) == 0 &&
               std::strcmp(failure.code, "account_disabled") == 0 &&

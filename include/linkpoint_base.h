@@ -78,6 +78,37 @@ typedef struct LpLoginRequest {
     const char* device_id;         /* random per-install id; hashed, never sent raw */
     const char* platform;          /* "Linux" on this shell */
     const char* platform_version;  /* distro string, e.g. "Ubuntu 24.04" */
+    /* ---- TPV 3-gap fix (mirror cycle 110, Dec 3, 2026) ------------- */
+    /* viewer_version: the shell's REAL stamped build version (the
+     * version string the shell's own build system stamps into the
+     * binary — Linux: the CMake project version as stamped by
+     * CI/packaging for Kaleaon/linkpoint-linux; Android:
+     * BuildConfig.VERSION_NAME, CI-stamped "2.0.0.<run>"). It is
+     * sent as the login `version` and folded into `viewer_digest`
+     * (md5Hex("Linkpoint Viewer <version>")). It is NEVER a
+     * hardcoded "2.0.0" and NEVER the base's fallback constant: a
+     * shell that passes NULL or "" gets the base's own
+     * ViewerIdentity.VERSION (LP_VIEWER_IDENTITY_FALLBACK_VERSION)
+     * via lp_login_effective_version, and that fallback exists only
+     * so a caller that genuinely has no build version still logs
+     * in — not as a version to ship. The rule is the trunk's
+     * LoginRequest.viewerVersion (Login.kt, Android remote main
+     * 41e8d244 + 7d63ca88): trim, take 32 chars, empty -> fallback.
+     * tos_accepted: 1 ONLY when the user has actually been shown
+     * this grid's Terms of Service in the shell and explicitly
+     * accepted them (per-grid, persisted — see the ToS contract
+     * below). The base asserts agree_to_tos from this field and
+     * nothing else; it is never hardcoded. Default 0.
+     * critical_read: 1 ONLY after the grid's critical message has
+     * actually been displayed to the user this session (a `critical`
+     * login refusal surfaces it; the next attempt for that grid may
+     * then assert this). The base asserts read_critical from this
+     * field and nothing else; it is never hardcoded. Default 0.
+     * Session-only: never persisted — a critical message shown in
+     * an earlier session does not carry over. */
+    const char* viewer_version;    /* real stamped build version; NULL/"" = base fallback */
+    int32_t tos_accepted;          /* 1 = user accepted THIS grid's ToS in-app */
+    int32_t critical_read;         /* 1 = grid's critical message shown this session */
 } LpLoginRequest;
 
 typedef struct LpLoginResult {
@@ -132,7 +163,31 @@ int lp_login(const LpLoginRequest* request, LpLoginResult* out,
  * its Terms of Service before logging in."; update ->
  * update_required / "The grid requires a newer viewer
  * version."; critical -> critical_message / "The grid has a
- * critical message that must be read before logging in.";
+ * critical message that must be read before logging in:" — NOTE
+ * the trailing colon (TPV fix, Android 41e8d244): for a critical
+ * refusal WITH a non-blank grid message, `message` is the label
+ * + " " + the grid's message verbatim ("...before logging in:
+ * <grid text>"), because the grid's own text IS the message the
+ * user must read before a retry may assert read_critical; with a
+ * blank/absent grid message the label stands alone. For every
+ * other known reason `message` is the curated text; for an unknown
+ * reason it is the grid's message verbatim, or "Login failed"
+ * when that is blank/absent.
+ * NULL-SAFETY RULE (follow-up 7d63ca88 — the 41e8d244 code
+ * dereferenced `known.second` on the nullable REASONS[reason]
+ * lookup, a hard compile error that failed CI #46/#47 + Publish
+ * #69/#70; v2.0.0.71 is live on 7d63ca88): the REASONS lookup is
+ * NULLABLE and must never be dereferenced without a known != NULL
+ * guard. The critical-message branch is taken only when reason ==
+ * "critical" AND the lookup hit AND the grid message is
+ * non-blank; behaviour is unchanged (REASONS contains "critical",
+ * so the branch is taken exactly when it was before). The stub's
+ * lp_login_describe_failure already guards its table pointer this
+ * way, and the cycle-110 audit found no other nullable-lookup
+ * dereference in the stub (every other `.find(` is a
+ * std::string::find guarded by != npos). Any future lookup added
+ * to this surface must carry the same guard — see
+ * docs/TPV-COMPLIANCE-PARAMETERS.md §5.
  * disabled -> account_disabled / "This account has been
  * disabled."; mfa_failure -> mfa_failed / "The multi-factor
  * code was not accepted. Try the next code.". `mfa_required`
@@ -166,6 +221,170 @@ void lp_logout(void);
 
 /* lp_base_version — the shared core's version string ("0.1.0"). */
 const char* lp_base_version(void);
+
+/* ---- TPV 3-gap fix (mirror cycle 110, Dec 3, 2026) ---------------- */
+/*
+ * Contract for the TPV Directory 3-gap fix, landed in
+ * Kaleaon/Linkpoint-Android remote main 41e8d244 (parent e32ae6d3;
+ * commit 7b35d2b, 7 files +149/-11) + follow-up 7d63ca88
+ * (full sha 7d63ca8866496bdad2d3310f23c0bf5748b45fd0, Login.kt
+ * only). TPV Directory application filed Dec 3, 12:09 CST as
+ * secondlife/third-party-viewers#29. Source of truth (read-only):
+ *   core/.../login/Login.kt — LoginRequest.viewerVersion /
+ *     tosAccepted / criticalRead, Grid.termsUrl, buildParams
+ *     version + viewer_digest rules, describeFailure
+ *     critical-message surfacing + the 7d63ca88 null-check
+ *   core/.../ViewerIdentity.kt — CHANNEL "Linkpoint Viewer",
+ *     VERSION fallback (see LP_VIEWER_IDENTITY_FALLBACK_VERSION)
+ *   viewer/data/Prefs.kt — tosAccepted(gridKey) /
+ *     setTosAccepted(gridKey, accepted), key "tos_accepted_<grid>"
+ *   viewer/ui/LoginScreen.kt — ToS link + acceptance checkbox,
+ *     login blocked until accepted; disclosure text
+ *   viewer/ui/MoreScreens.kt — disclosure in Settings/About
+ *   viewer/ViewerHost.kt — host-side ToS enforcement + critical
+ *     message seen-grid tracking (session-only)
+ *   test/.../LoginTest.kt — tosIsNotAssertedWithoutExplicitAcceptance
+ *     + loginVersionReflectsTheBuildVersion (vectors transcribed
+ *     in docs/TPV-COMPLIANCE-PARAMETERS.md §2)
+ *
+ * The three parts, and what this header declares for each:
+ *
+ * (a) REAL BUILD VERSION AT LOGIN — LpLoginRequest.viewer_version
+ *     (above) + lp_login_effective_version (below). The base
+ *     sends `version` = the effective version and
+ *     `viewer_digest` = md5Hex("Linkpoint Viewer <version>").
+ *     The shell MUST fill viewer_version from its own stamped
+ *     build (Linux: the CMake project version as stamped by
+ *     CI/packaging for Kaleaon/linkpoint-linux) and MUST NEVER
+ *     write the literal "2.0.0" there. NULL/"" means "no build
+ *     version known" and falls back to the base's own constant.
+ *
+ * (b) IN-APP ToS ACCEPTANCE GATE — per-grid persisted acceptance.
+ *     Deliberately NO new lp_ symbol is declared for the
+ *     persistence itself: the acceptance lives in the SHELL's
+ *     settings (QSettings, XDG config — see the contract below),
+ *     not in the base, exactly as Android keeps it in Prefs.
+ *     The base's only half is the two LpLoginRequest fields
+ *     (tos_accepted / critical_read) it asserts from — and the
+ *     base-side buildParams change that stops hardcoding them
+ *     (BF-TPV-1, below). The shell enforces the gate twice, as
+ *     Android does: the login dialog blocks the Log in button
+ *     until the box is ticked for THIS grid, AND the session
+ *     controller refuses to start a login with tos_accepted == 0
+ *     (showing "Please read and accept <grid>'s Terms of Service
+ *     on the login screen before logging in."). The base never
+ *     asserts agree_to_tos on the user's behalf.
+ *
+ *     SHELL-SIDE PERSISTENCE CONTRACT (Linux parameters):
+ *       - Store: QSettings ("Linkpoint" / "Linkpoint Viewer"),
+ *         key "tos/tos_accepted_<gridKey>", bool, default false.
+ *         XDG file: ~/.config/linkpoint/linkpoint.conf.
+ *       - Keyed by the grid KEY (LP_GRID_*), never by the grid
+ *         label or login URL: acceptance for Agni says nothing
+ *         about Aditi, and a custom grid's key is its own.
+ *       - A blank grid key is NEVER accepted (acceptance lookup
+ *         returns false; a set for a blank key is a no-op) —
+ *         the Android Prefs.kt rule, verbatim.
+ *       - Acceptance is sticky per grid across restarts (it is
+ *         persisted), but unchecking the box clears it, and
+ *         switching grids re-reads that grid's key — the dialog
+ *         never shows Agni's acceptance while Aditi is selected.
+ *       - critical_read is NOT persisted: it is an in-memory,
+ *         per-session record of the grid whose critical message
+ *         was actually shown (ViewerHost's
+ *         criticalMessageSeenGridKey). A new session starts with
+ *         no grid marked.
+ *       - The ToS LINK shown is lp_grid_terms_url(grid_key):
+ *         Agni/Aditi point at Linden Lab's Second Life terms; a
+ *         grid with no terms URL shows the fallback line
+ *         "Before logging in, read the Terms of Service published
+ *         by <grid> on its website." and the checkbox still gates.
+ *       - No symbol the base cannot supply yet is declared here:
+ *         the base supplies only lp_grid_terms_url (a pure table
+ *         over Grid.termsUrl, which already exists in base
+ *         commonMain) and lp_login_effective_version (the pure
+ *         buildParams version rule). The ToS persistence and the
+ *         dialog are shell-side, specified in
+ *         docs/TPV-COMPLIANCE-PARAMETERS.md §3 and
+ *         docs/LINUX-PARAMETERS.md; the Qt 6 wiring
+ *         (SessionController + LoginDialog) is a follow-up for a
+ *         machine with Qt 6 — the Qt sources are untouched this
+ *         cycle because they cannot be compile-verified on this
+ *         VM, and an unverified Qt edit is worse than a specified
+ *         one.
+ *
+ * (c) NOT-LINDEN-LAB DISCLOSURE — LP_NOT_LINDEN_LAB_DISCLOSURE
+ *     (below), the exact Android wording, shown verbatim on the
+ *     login dialog AND in the Settings/About header. It is a
+ *     string constant, not a symbol: the shell displays it, the
+ *     base never sends it anywhere.
+ *
+ * BASE FOLLOW-UP (not this repo's to land — base sessions' work):
+ *   BF-TPV-1: base-seed buildParams (read-only reference,
+ *     src/commonMain/kotlin/app/linkpoint/core/login/Login.kt
+ *     :209-217 as read this cycle) STILL hardcodes
+ *     version = ViewerIdentity.VERSION, viewer_digest =
+ *     md5Hex(ViewerIdentity.IDENTITY), agree_to_tos = true and
+ *     read_critical = true, and its LoginRequest has no
+ *     viewerVersion / tosAccepted / criticalRead fields and its
+ *     Grid has no termsUrl. Until BF-TPV-1 lands in
+ *     linkpoint-base, the base half of this fix does not exist
+ *     and the contract below stays a documented TARGET, as with
+ *     every prior Linux cycle. The base's ViewerIdentity.VERSION
+ *     ("2.0.0", pinned from base-seed ViewerIdentity.kt) is the
+ *     fallback the contract names — the Android trunk's
+ *     "2.0.0.27" is that shell's build version, not the base's.
+ *   BF-TPV-2: the base C ABI export itself (no @CName exports
+ *     yet) — the standing catch-up item for the whole header.
+ */
+
+/* The base's own version constant (ViewerIdentity.VERSION in
+ * linkpoint-base commonMain, pinned from base-seed read-only):
+ * the fallback lp_login_effective_version returns when the shell
+ * supplies no build version. It is a FALLBACK, never a version a
+ * shell ships — see LpLoginRequest.viewer_version. */
+#define LP_VIEWER_IDENTITY_FALLBACK_VERSION "2.0.0"
+
+/* Second Life Terms of Service URL (Grid.termsUrl for Agni/Aditi
+ * in Login.kt). The Linden Lab terms page the login screen links
+ * to before acceptance. */
+#define LP_GRID_TERMS_URL_SL \
+    "https://lindenlab.com/legal/second-life-terms-and-conditions"
+
+/* The not-Linden-Lab disclosure, verbatim from the Android login
+ * screen (LoginScreen.kt) and Settings/About header
+ * (MoreScreens.kt) — the same wording as the README. Shown on the
+ * Linux login dialog AND in the About surface. */
+#define LP_NOT_LINDEN_LAB_DISCLOSURE \
+    "Linkpoint is an open-source third-party viewer. It is not " \
+    "made by, affiliated with, or endorsed by Linden Lab. " \
+    "Second Life is a trademark of Linden Lab."
+
+/*
+ * lp_grid_terms_url — pure function: where this grid's Terms of
+ * Service can be read, per Grid.termsUrl (Login.kt). Agni and
+ * Aditi return LP_GRID_TERMS_URL_SL; every other grid key
+ * (osgrid, kitely, local, custom, unknown, NULL, "") returns "".
+ * The shell shows the link when non-empty and the fallback line
+ * when empty; the checkbox gates either way. Returns a pointer
+ * to a static string; never NULL.
+ */
+const char* lp_grid_terms_url(const char* grid_key);
+
+/*
+ * lp_login_effective_version — pure function: the buildParams
+ * version rule (Login.kt). Copies `viewer_version` trimmed of
+ * surrounding whitespace and truncated to 32 characters into
+ * `out`; when `viewer_version` is NULL or blank after trimming,
+ * copies LP_VIEWER_IDENTITY_FALLBACK_VERSION instead. Returns 0
+ * on success, non-zero when `out` is NULL or `out_len` is 0
+ * (nothing is written then). The effective version is what login
+ * sends as `version` and folds into `viewer_digest`
+ * (md5Hex("Linkpoint Viewer <version>")); the digest itself is
+ * computed inside the base — no symbol is declared for it here.
+ */
+int lp_login_effective_version(const char* viewer_version,
+                               char* out, size_t out_len);
 
 /* ---- Session scope (linkpointMainScope, mirror cycle 42) -------- */
 /*

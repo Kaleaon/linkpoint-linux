@@ -64,7 +64,27 @@ parameters — a translation, never a copy of another platform's shell
   when Qt 6 exists.
 - Errors are shown verbatim from the base's LoginFailure codes
   (`bad_credentials`, `mfa_required`, `already_logged_in`, …); the
-  shell never invents a reason.
+  shell never invents a reason. A `critical` refusal surfaces the
+  grid's own message verbatim after the label ("The grid has a
+  critical message that must be read before logging in: <grid
+  text>") — see docs/TPV-COMPLIANCE-PARAMETERS.md §5.
+- TPV compliance (cycle 110): the login sends the shell's REAL
+  stamped build version, never a hardcoded "2.0.0"
+  (`LpLoginRequest.viewer_version`); the login dialog presents
+  the grid's Terms of Service (link from
+  `lp_grid_terms_url`, Agni/Aditi → Linden Lab's Second Life
+  terms) with an explicit acceptance checkbox, per-grid persisted
+  in QSettings (`tos/tos_accepted_<gridKey>`, default false), and
+  the Log in button stays disabled until it is ticked for the
+  selected grid — `agree_to_tos` / `read_critical` are asserted
+  only from the user's actual acceptance / reading, never
+  hardcoded; the login dialog and the About surface both carry
+  the not-Linden-Lab disclosure verbatim ("Linkpoint is an
+  open-source third-party viewer. It is not made by, affiliated
+  with, or endorsed by Linden Lab. Second Life is a trademark of
+  Linden Lab."). Full parameters:
+  docs/TPV-COMPLIANCE-PARAMETERS.md. The Qt 6 wiring is a
+  follow-up for a machine with Qt 6.
 - `lp_login` blocks on the grid, so it runs on a worker thread
   (QtConcurrent); the UI never freezes during login.
 - Logout goes through `SessionController::logout()` → base
