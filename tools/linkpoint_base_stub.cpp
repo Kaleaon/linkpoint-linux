@@ -18800,4 +18800,178 @@ LpStatus lp_payment_object_is_group_owned(const char* object_uuid,
 }
 
 
+/* ---- Killer Frost water prims: DISPLACER CUTS
+ * (mirror cycle 89, Android remote main dedb0723) ----
+ * lp_displacer_cut_from_bounds / lp_displacer_cuts_for_level /
+ * lp_displacer_apply_slots / lp_displacer_wake_slope are
+ * transcribed function-for-function from
+ * WaterPrimRender.displacerCut / cutsForLevel /
+ * worldBounds and Materials.applyDisplacers /
+ * water.mat displacerCut at dedb0723; lp_displacer_cut_resolve
+ * is a session verb and fails honestly until the export
+ * lands. */
+LpStatus lp_displacer_cut_from_bounds(
+    const float local_bounds[6],
+    const float scale[3],
+    const float world_position[3],
+    const float world_rotation[4],
+    LpWaterPrimDisplacerCut cut,
+    float wake_strength,
+    LpDisplacerCut* out) {
+    if (local_bounds == nullptr || scale == nullptr ||
+        world_position == nullptr || world_rotation == nullptr ||
+        out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* worldBounds: the 8 corners of the local bounds,
+     * scaled, rotated, translated — then the AABB. */
+    float min_x = 0.0f, min_y = 0.0f, min_z = 0.0f;
+    float max_x = 0.0f, max_y = 0.0f, max_z = 0.0f;
+    for (int corner = 0; corner < 8; corner++) {
+        float local[3] = {
+            (corner & 1) ? local_bounds[3] : local_bounds[0],
+            (corner & 2) ? local_bounds[4] : local_bounds[1],
+            (corner & 4) ? local_bounds[5] : local_bounds[2],
+        };
+        float scaled[3] = {local[0] * scale[0], local[1] * scale[1],
+                           local[2] * scale[2]};
+        float rotated[3];
+        wp_quat_rotate(world_rotation, scaled, rotated);
+        float wx = world_position[0] + rotated[0];
+        float wy = world_position[1] + rotated[1];
+        float wz = world_position[2] + rotated[2];
+        if (corner == 0) {
+            min_x = max_x = wx; min_y = max_y = wy; min_z = max_z = wz;
+        } else {
+            if (wx < min_x) min_x = wx;
+            if (wx > max_x) max_x = wx;
+            if (wy < min_y) min_y = wy;
+            if (wy > max_y) max_y = wy;
+            if (wz < min_z) min_z = wz;
+            if (wz > max_z) max_z = wz;
+        }
+    }
+    out->rect[0] = min_x; out->rect[1] = min_y;
+    out->rect[2] = max_x; out->rect[3] = max_y;
+    out->z_min = min_z; out->z_max = max_z;
+    out->cut = cut;
+    out->wake_strength = wake_strength;
+    return LP_OK;
+}
+
+LpStatus lp_displacer_cut_resolve(
+    const LpWaterPrimSettings* settings,
+    const LpWaterPrimMesh* mesh,
+    const float world_position[3],
+    const float world_rotation[4],
+    const float scale[3],
+    LpDisplacerCut* out) {
+    (void)settings; (void)mesh; (void)world_position;
+    (void)world_rotation; (void)scale; (void)out;
+    return LP_NOT_LINKED; /* no session: no PrimMesh bounds */
+}
+
+static int displacer_cut_matches(LpWaterPrimDisplacerCut cut,
+                                 LpWaterPrimDisplacerCut want) {
+    if (want == LP_WATER_PRIM_CUT_REGION)
+        return cut == LP_WATER_PRIM_CUT_REGION ||
+               cut == LP_WATER_PRIM_CUT_BOTH;
+    if (want == LP_WATER_PRIM_CUT_PRIMS)
+        return cut == LP_WATER_PRIM_CUT_PRIMS ||
+               cut == LP_WATER_PRIM_CUT_BOTH;
+    return 0; /* BOTH and NONE are not valid `want` values */
+}
+
+static float displacer_cut_area(const LpDisplacerCut* c) {
+    return (c->rect[2] - c->rect[0]) * (c->rect[3] - c->rect[1]);
+}
+
+LpStatus lp_displacer_cuts_for_level(
+    const LpDisplacerCut* cuts,
+    int cut_count,
+    float water_level,
+    LpWaterPrimDisplacerCut want,
+    int max,
+    LpDisplacerCut* out,
+    int out_capacity,
+    int* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (cut_count < 0 || max < 0) return LP_INVALID_ARGUMENT;
+    if (cut_count > 0 && cuts == nullptr) return LP_INVALID_ARGUMENT;
+    if (out_capacity > 0 && out == nullptr) return LP_INVALID_ARGUMENT;
+    /* Collect the straddling cuts of the wanted kind,
+     * in input order; the stable sort below keeps input
+     * order on ties (Kotlin sortedByDescending is
+     * stable). Straddle is STRICT: zMin < L < zMax. */
+    std::vector<int> idx;
+    for (int i = 0; i < cut_count; i++) {
+        if (!displacer_cut_matches(cuts[i].cut, want)) continue;
+        if (!(cuts[i].z_min < water_level &&
+              cuts[i].z_max > water_level)) continue;
+        idx.push_back(i);
+    }
+    /* Largest area first (stable). */
+    std::stable_sort(idx.begin(), idx.end(),
+        [&cuts](int a, int b) {
+            return displacer_cut_area(&cuts[a]) >
+                   displacer_cut_area(&cuts[b]);
+        });
+    int take = (int)idx.size();
+    if (take > max) take = max;
+    if (take > out_capacity) take = out_capacity;
+    for (int i = 0; i < take; i++) out[i] = cuts[idx[i]];
+    *out_count = take;
+    return LP_OK;
+}
+
+LpStatus lp_displacer_apply_slots(
+    const LpDisplacerCut* cuts,
+    int cut_count,
+    float out_rects[LP_WATER_PRIM_MAX_DISPLACERS][4],
+    float out_wakes[LP_WATER_PRIM_MAX_DISPLACERS],
+    int* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (cut_count < 0) return LP_INVALID_ARGUMENT;
+    if (cut_count > 0 && cuts == nullptr) return LP_INVALID_ARGUMENT;
+    if (out_rects == nullptr || out_wakes == nullptr)
+        return LP_INVALID_ARGUMENT;
+    int n = cut_count < LP_WATER_PRIM_MAX_DISPLACERS
+                ? cut_count : LP_WATER_PRIM_MAX_DISPLACERS;
+    for (int i = 0; i < LP_WATER_PRIM_MAX_DISPLACERS; i++) {
+        if (i < n) {
+            out_rects[i][0] = cuts[i].rect[0];
+            out_rects[i][1] = cuts[i].rect[1];
+            out_rects[i][2] = cuts[i].rect[2];
+            out_rects[i][3] = cuts[i].rect[3];
+            out_wakes[i] = cuts[i].wake_strength;
+        } else {
+            out_rects[i][0] = 0.0f; out_rects[i][1] = 0.0f;
+            out_rects[i][2] = 0.0f; out_rects[i][3] = 0.0f;
+            out_wakes[i] = 0.0f;
+        }
+    }
+    *out_count = n;
+    return LP_OK;
+}
+
+float lp_displacer_wake_slope(float wake_strength,
+                             float distance_to_edge,
+                             float time_seconds) {
+    /* water.mat displacerCut: inside the footprint the
+     * fragment is discarded (no slope); outside, within
+     * the 1 m band, the slope is (wake/10) * 0.15 *
+     * (1 - sd) * sin(sd*6 - time*3). */
+    if (!(wake_strength > 0.0f)) return 0.0f;
+    if (!(distance_to_edge > 0.0f) ||
+        !(distance_to_edge < LP_WATER_PRIM_WAKE_BAND_METERS))
+        return 0.0f;
+    float falloff = 1.0f - distance_to_edge;
+    return (wake_strength / LP_WATER_PRIM_WAKE_MAX_STRENGTH) *
+           LP_WATER_PRIM_WAKE_MAX_SLOPE * falloff *
+           std::sin(distance_to_edge * 6.0f - time_seconds * 3.0f);
+}
+
+
 } // extern "C"

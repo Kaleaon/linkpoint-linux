@@ -10361,3 +10361,121 @@ truth for this surface.
 - Disk: 53 GB free at cycle start and close — BELOW the 55 GB
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
+
+# Verification record — mirror cycle 89, Killer Frost water prims displacer cuts (Dec 2, 2026)
+
+- Landed: displacer-cut C ABI contract in
+  include/linkpoint_base.h (the new cycle-89 section —
+  LpDisplacerCut, LP_WATER_PRIM_MAX_DISPLACERS 4,
+  LP_WATER_PRIM_WAKE_BAND_METERS 1.0f,
+  LP_WATER_PRIM_WAKE_MAX_SLOPE 0.15f,
+  LP_WATER_PRIM_WAKE_MAX_STRENGTH 10.0f,
+  lp_displacer_cut_from_bounds (pure),
+  lp_displacer_cut_resolve (session verb),
+  lp_displacer_cuts_for_level (pure),
+  lp_displacer_apply_slots (pure),
+  lp_displacer_wake_slope (pure) — plus the cycle-88
+  "no displacer-cut symbol" bullet struck with a pointer
+  to the new section);
+  docs/WATER-PRIMS-DISPLACER-PARAMETERS.md (new; delta,
+  trunk pinning, water.mat uniform table, routing,
+  Qt 6 consumption, traps, base follow-ups, live legs
+  L-WPD-8–L-WPD-11); tools/displacer_harness.cpp + stub
+  extension + CMake target. Also updated in place:
+  docs/WATER-WALL-PARAMETERS.md BF-WPD-4 (trunk half DONE
+  by dedb0723; base-export half still owed) and §10 (the
+  displacer-cut surface IS declared now).
+- Pinned from the trunk at commit dedb0723 (full diff read
+  via the GitHub API, saved in hidden_files/scratch-c89/
+  trunk-commit.json + per-file .patch files +
+  WaterPrimRender.kt / WaterPrim.kt at dedb0723; compare
+  ahead 1 / behind 0, merge_base b8e4fb27, 9 files,
+  +415/-17): WaterPrimRender.displacerCut (world AABB
+  footprint + Z range from the 8 corners of the mesh
+  local bounds, scaled/rotated/translated; wake =
+  settings.wakeStrength ?: 0f; null without bounds),
+  cutsForLevel (kind filter REGION/PRIMS + BOTH, strict
+  straddle zMin < L < zMax, largest first stable, cap 4),
+  MAX_DISPLACERS 4, Materials.applyDisplacers (pack
+  min(n,4), zero missing slots, count gates every slot),
+  water.mat (9 displacer uniforms; discard before the
+  normal fetch; wake perturbs BOTH normals within a 1 m
+  band, slope up to 0.15 at k=10 — TRUNK CHOICE, the spec
+  gives no wake formula; no Z range in the shader),
+  EnvironmentRenderer (region water takes REGION/BOTH at
+  the live level), WaterPrimRenderer (each prim water
+  instance takes PRIMS/BOTH at its own level),
+  WorldRenderer.syncWaterPrims (collects displacers,
+  hands them to both renderers; displacer prim's faces
+  stay drawn + pickable; sculpt displacers skipped).
+  The 7 new WaterPrimRenderTest vectors + 5
+  WaterDisplacerMaterialTest vectors are reproduced in
+  the harness: displacerCutIsWorldAabb (rect (9,18,11,22),
+  z (29.5,30.5), REGION, wake 2.5),
+  displacerCutDefaultsWakeZero (BOTH, wake 0),
+  displacerCutYawRotatedBoxWidensRect (45° yaw → 10/20 ±
+  3/√2), displacerCutNullWithoutBounds,
+  cutsForLevelNeedsStraddlingZ (30 → 1; 31/29/30.5/29.5
+  → 0), cutsForLevelFiltersByKind (REGION → [REGION,
+  BOTH]; PRIMS → [PRIMS, BOTH]),
+  cutsForLevelLargestFirstAndCapped (areas 1,4,9,16,25,36
+  → 36,25,16,9), the 9-uniform declaration, discard
+  before the normal fetch, wake ripples both normals,
+  no Z range in the shader.
+- Verified: displacer_harness compiles clean (g++
+  -std=c++17 -Wall -Wextra, zero warnings — three
+  -Wmisleading-indentation warnings found on first
+  compile in the stub's 8-corner loop and fixed by
+  putting each min/max update on its own line) + runs,
+  all 55 stub checks pass (constants 4, D1 world AABB 5,
+  D2 defaults 3, D3 yaw 3, D4 null-bounds 3, D5 straddle
+  5, D6 kind filter 5, D7 largest-first + cap 3, D8 slot
+  packing 8, D9 wake slope 8, D10 session verb 3, D11
+  error cases 5); full suite re-run with the fixed
+  cycle-87 runner (no per-cycle script created): TOTAL
+  6590 [ok] across 71 harnesses (6535 cycle-88 baseline
+  + 55 new), 0 [FAIL] markers, all exits 0, zero compile
+  warnings (stub compile rc=0 warnings: 0). Run log:
+  hidden_files/scratch-c89/run_all.log (method note:
+  stub compiled once to /tmp/c89run/stub.o, each harness
+  linked against it; the "FAIL" substrings in the log are
+  expected enum words on [ok] lines — macro/teleport/
+  media-playback FAILED — not failed checks, and the
+  cycle-87/88 logs counted them the same way). Local
+  OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start and close, no
+  restore needed); nothing downloaded, /tmp harness
+  binaries removed.
+- L-WPD-8–L-WPD-11 are UNBLOCKED on the trunk side:
+  BF-WPD-4's trunk half landed as dedb0723 (displacer
+  cuts, water.mat discard + wake). The live legs still
+  wait on the base C ABI export → link real .so. Base
+  follow-ups BF-WPD-1..BF-WPD-5 / BF-87-1 are the base
+  sessions' work — recorded only, no base work landed
+  here. Base-seed untouched (U-67 in flight there; the
+  Session 2 flag blocks base-seed ops). No WORK-QUEUE
+  claim — the displacer-cut logic lives in the Android
+  trunk core, not base commonMain.
+
+### Still pending after cycle 89 (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export
+  yet); live water-prims legs L-WPD-1–L-WPD-11 wait on the
+  .so (+ Qt 6 + the Filament 3D view + a live session with
+  scripted water/displacer prims). L-WPD-8–L-WPD-11
+  (displacer cuts) are now unblocked on the trunk side —
+  their base-export half (lp_displacer_cut_resolve + the
+  draw sync carrying the displacers) is still owed by the
+  base sessions.
+- Base follow-ups BF-WPD-1..BF-WPD-5 / BF-87-1 are the base
+  sessions' work (draw-half export, LlMesh→PrimMesh,
+  side-wall export, displacer-cut export, cubemap bind +
+  underwater variant, base Water normal scale). The header
+  stays a documented target contract until the export lands.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).

@@ -173,7 +173,11 @@ live session with scripted water prims), like L-WPD-1–6.
   it lands, every sculpt prim is NotWater and no sculpt
   ever draws water — or walls.
 - **BF-WPD-4** — displacer cuts of the region water /
-  other prim water (trunk next chunk).
+  other prim water: TRUNK HALF DONE (`dedb0723`,
+  cycle 89 — see `docs/WATER-PRIMS-DISPLACER-
+  PARAMETERS.md`). The base-export half
+  (`lp_displacer_cut_resolve` + the draw sync carrying
+  the displacers) is still owed.
 - **BF-WPD-5** — reflections cubemap bind
   (`uUseEnvironmentMap` 0 → 1) and the underwater variant
   (eye below a prim's level).
@@ -215,9 +219,11 @@ live session with scripted water prims), like L-WPD-1–6.
 
 ## 10. Deliberately NOT declared
 
-- No displacer-cut symbol, no reflections-cubemap bind
-  symbol, no underwater-variant symbol (follow-ups, same
-  as the draw half).
+- No reflections-cubemap bind symbol, no
+  underwater-variant symbol (follow-ups, same
+  as the draw half). The displacer-cut surface IS
+  declared now — see `docs/WATER-PRIMS-DISPLACER-
+  PARAMETERS.md` (mirror cycle 89).
 - No Filament entity / material-instance / vertex-buffer /
   index-buffer symbol for the wall (the renderer owns
   those; the shell's observable end is the `wall_*` fields

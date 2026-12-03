@@ -28106,24 +28106,25 @@ LpStatus lp_water_prim_wall_geometry(
 float lp_water_prim_wall_fog_ks(float light_dir_z);
 
 /* Deliberately NOT declared here (do not add without a
- * trunk-or-base source): no displacer-cut symbol (the
- * region-water / other-prim cut is the next chunk); no
- * reflections-cubemap bind symbol (uUseEnvironmentMap
- * stays 0 until the bind lands); no underwater-variant
- * symbol (the eye below a prim's level stays with the
- * underwater renderer work); no Filament entity /
- * material-instance / vertex-buffer / index-buffer
- * symbol for the wall (the renderer owns those; the
- * shell's observable end is the wall_* fields of
- * LpWaterPrimDrawEntry + the draw sync); no Materials /
- * GpuTextures symbol (the shell's material store, not
- * the base — applyPrimWaterFog is a shell-side Materials
- * method, modelled here only as the fogKS formula + the
- * wall fog terms in the draw-sync comment); no
- * per-frame tick symbol beyond the sync (the sync IS
- * the cadence); no Qt symbol (the walls draw in the
+ * trunk-or-base source): no reflections-cubemap bind
+ * symbol (uUseEnvironmentMap stays 0 until the bind
+ * lands); no underwater-variant symbol (the eye below
+ * a prim's level stays with the underwater renderer
+ * work); no Filament entity / material-instance /
+ * vertex-buffer / index-buffer symbol for the wall (the
+ * renderer owns those; the shell's observable end is
+ * the wall_* fields of LpWaterPrimDrawEntry + the draw
+ * sync); no Materials / GpuTextures symbol (the
+ * shell's material store, not the base —
+ * applyPrimWaterFog is a shell-side Materials method,
+ * modelled here only as the fogKS formula + the wall
+ * fog terms in the draw-sync comment); no per-frame
+ * tick symbol beyond the sync (the sync IS the
+ * cadence); no Qt symbol (the walls draw in the
  * Filament/Vulkan 3D view; Qt 6 owns only the
- * surrounding UI). */
+ * surrounding UI). The displacer-cut surface IS
+ * declared now — see the "DISPLACER CUTS" section at
+ * the end of this header (mirror cycle 89). */
 
 
 /* ---- PR #18 payment post-merge regressions (mirror cycle 86) ----
@@ -28410,6 +28411,317 @@ LpStatus lp_payment_object_is_group_owned(const char* object_uuid,
  * single-tap payObject symbol (unchanged from cycle 77);
  * no live-transfer test symbol (real L$ is Joe-gated);
  * no Qt symbol. */
+
+/* ---- Killer Frost water prims: DISPLACER CUTS
+ * (mirror cycle 89, Dec 2, 2026) ----
+ * Source: Linkpoint-Android remote main
+ * dedb0723809d329594ec1ca9cd5e55e1ada68dcb
+ * (author Kaleaon, 2026-12-03T05:49:32Z = 23:49:32 CST
+ * Dec 2; tree fa77115e010e09a8aea1a0f1c57e6d6015a06141;
+ * single-parent child of b8e4fb27 — compare verified
+ * ahead 1 / behind 0, merge_base b8e4fb27).
+ * "feat(app): Killer Frost water prims — displacer cuts
+ * of region + prim water", 9 files, +415/-17. The FULL
+ * diff was read via the GitHub API this cycle and saved
+ * in hidden_files/scratch-c89/ (trunk-commit.json +
+ * per-file .patch files + WaterPrimRender.kt /
+ * WaterPrim.kt at dedb0723); the pinning below is from
+ * that diff, never from a summary. Files:
+ *   materials/water.mat
+ *     (+54/-1 — 9 displacer uniforms)
+ *   app/.../world/EnvironmentRenderer.kt
+ *     (+28 — region water takes REGION/BOTH cuts)
+ *   app/.../world/Materials.kt
+ *     (+29 — applyDisplacers packs the slots)
+ *   app/.../world/WaterPrimRenderer.kt
+ *     (+20/-6 — each prim water instance takes
+ *     PRIMS/BOTH cuts)
+ *   app/.../world/WorldRenderer.kt
+ *     (+24/-9 — syncWaterPrims collects displacers
+ *     and hands them to both water renderers)
+ *   app/.../world/WaterDisplacerMaterialTest.kt
+ *     (new, +112 — 5/5)
+ *   core/.../scene/WaterPrimRender.kt
+ *     (+71/-1 — displacerCut / cutsForLevel /
+ *     MAX_DISPLACERS)
+ *   core/.../WaterPrimRenderTest.kt
+ *     (+77 — 7 new displacer tests; suite 29/29)
+ *   app/.../assets/materials/water.filamat
+ *     (binary, recompiled; matc water.mat OK,
+ *     v81 unlit, 9 displacer uniforms)
+ * Behaviour (verified against the trunk diff):
+ * displacers (spec d/x/k) cut the water surface inside
+ * their world-XY footprint, wake strength ripples the
+ * edge. :core resolves each displacer to a world AABB
+ * footprint + Z range (displacerCut) and picks the cuts
+ * straddling one water level, largest first, capped at
+ * 4 (cutsForLevel). water.mat discards cut fragments
+ * before the normal fetch and perturbs both normals
+ * within a 1 m wake band (trunk choice — the spec
+ * gives no wake formula). Materials.applyDisplacers
+ * packs the slots; region water takes REGION/BOTH cuts
+ * in EnvironmentRenderer; each prim water instance
+ * takes PRIMS/BOTH cuts in WaterPrimRenderer; both
+ * wired from WorldRenderer.syncWaterPrims. The
+ * displacer prim's own faces stay drawn and it stays
+ * pickable; sculpt displacers wait on the
+ * LlMesh→PrimMesh supply like sculpt water.
+ * Tests claimed on the trunk: WaterPrimRenderTest
+ * 29/29 (7 new), WaterDisplacerMaterialTest 5/5,
+ * matc water.mat OK (v81 unlit, 9 displacer uniforms).
+ * This section mirrors ONLY the displacer-cut delta on
+ * top of the cycle-85 render-decision, cycle-87 draw,
+ * and cycle-88 side-walls contracts. It does NOT
+ * redeclare lp_water_prim_* symbols that already
+ * exist; it adds the cut geometry, the resolve +
+ * per-level selection + slot packing, and the wake
+ * slope formula. The DisplacerCut kind enum is
+ * LpWaterPrimDisplacerCut (cycle 85) — REGION, PRIMS,
+ * BOTH, NONE — reused here, not redeclared. The
+ * wake strength arrives already coerced 0..10 by
+ * WaterPrim.parseDescription (`k` token,
+ * WaterPrim.kt :88: parseFloat(value)?.let {
+ * s.copy(wakeStrength = it.coerceIn(0f, 10f)) });
+ * `d` with no `k` means wake 0 (displacerCut uses
+ * settings.wakeStrength ?: 0f).
+ * BASE FOLLOW-UP (record only, BF-WPD-4): the
+ * water-prims stack is entirely trunk-only — the
+ * displacer-cut C ABI surface waits on the base
+ * export like everything else (the base has NO
+ * exported C ABI yet). No base-seed work this cycle
+ * (U-67 in flight there; Session 2 flag blocks
+ * base-seed ops). NO WORK-QUEUE claim — the
+ * displacer-cut logic lives in the Android trunk
+ * core, not base commonMain.
+ * See docs/WATER-PRIMS-DISPLACER-PARAMETERS.md for
+ * the Filament consumption, the trunk test vectors
+ * reproduced here, traps, and live legs L-WPD-8–
+ * L-WPD-11.
+ */
+
+/* Water.mat carries this many displacer slots
+ * (uDisplacerRect0..3, spec §3 `d`/`x`/`k`;
+ * WaterPrimRender.MAX_DISPLACERS). */
+#define LP_WATER_PRIM_MAX_DISPLACERS 4
+/* Wake band width in metres (water.mat displacerCut:
+ * `if (wake > 0.0 && sd < 1.0)` — sd is the distance
+ * from the fragment to the footprint edge, in metres).
+ * TRUNK CHOICE: the spec gives no wake formula, so
+ * the 1 m band is pinned here, not derived. */
+#define LP_WATER_PRIM_WAKE_BAND_METERS 1.0f
+/* Wake slope cap (water.mat displacerCut: the slope
+ * reaches 0.15 at k = 10 — `(wake / 10.0) * 0.15 *
+ * falloff * sin(sd * 6.0 - time * 3.0)`). TRUNK CHOICE
+ * with the band: the spec gives no wake formula. */
+#define LP_WATER_PRIM_WAKE_MAX_SLOPE 0.15f
+/* Wake strength range (spec §3 `k`, 0..10; the parse
+ * coerces into this range — WaterPrim.kt :88). */
+#define LP_WATER_PRIM_WAKE_MAX_STRENGTH 10.0f
+
+/* One displacer cut, resolved to world space
+ * (WaterPrimRender.DisplacerCutGeometry): the prim's
+ * world-space XY footprint as an AABB (minX, minY,
+ * maxX, maxY), its world Z range, what it cuts, and
+ * its wake strength (spec §3, `d`/`x`/`k`).
+ * The footprint is the world AABB of the prim's mesh
+ * bounds — for a yaw-rotated box that is wider than
+ * the box itself, so the cut covers a slightly larger
+ * rectangle than the prim (same caveat as
+ * Plan.Water.boxBounds; the walls in wallGeometry are
+ * built from the true corners instead). The cut
+ * applies to a water surface at level L only when the
+ * prim's Z range straddles L (zMin < L < zMax): a hull
+ * sitting in the water cuts it, a prim floating above
+ * it or sunk below it does not. The displacer prim's
+ * own faces stay drawn — it is a normal prim, not
+ * water — and it stays pickable. */
+typedef struct {
+    float rect[4]; /* minX, minY, maxX, maxY (world XY) */
+    float z_min;
+    float z_max;
+    LpWaterPrimDisplacerCut cut;
+    float wake_strength; /* `k` (spec §3, 0..10); 0 when no `k` */
+} LpDisplacerCut;
+
+/*
+ * lp_displacer_cut_from_bounds — the PURE half of
+ * WaterPrimRender.displacerCut: resolve a displacer to
+ * its world-space cut geometry from the mesh's LOCAL
+ * bounds (PrimMesh.bounds(), min/max, 6 floats) — the
+ * 8 corners of the local bounds, scaled, rotated,
+ * translated (WaterPrimRender.worldBounds: "the 8
+ * corners of the local bounds, scaled, rotated,
+ * translated"), exactly like lp_water_prim_footprint_*
+ * takes local geometry. rect = (minX, minY, maxX,
+ * maxY) of that world AABB; z_min / z_max are the
+ * AABB's z; cut and wake_strength are taken verbatim
+ * from the caller's parsed settings (the parse
+ * already coerced `k` into 0..10; a missing `k`
+ * arrives as 0). Returns LP_OK and fills `out`;
+ * LP_INVALID_ARGUMENT when local_bounds / scale /
+ * world_position / world_rotation / out is NULL.
+ * Pure: the stub computes it for real. The harness
+ * checks it against the trunk vectors verbatim
+ * (displacerCutIsWorldAabb: scale (2,4,1) at
+ * (10,20,30) -> rect (9,18,11,22), z (29.5,30.5);
+ * displacerCutYawRotatedBoxWidensRect: 45 deg yaw ->
+ * 10/20 +/- 3/sqrt(2)).
+ */
+LpStatus lp_displacer_cut_from_bounds(
+    const float local_bounds[6],
+    const float scale[3],
+    const float world_position[3],
+    const float world_rotation[4],
+    LpWaterPrimDisplacerCut cut,
+    float wake_strength,
+    LpDisplacerCut* out);
+
+/*
+ * lp_displacer_cut_resolve — WaterPrimRender.
+ * displacerCut itself: resolve a displacer prim to
+ * its world-space cut geometry, reading the mesh
+ * bounds from the base's PrimMesh (mesh.bounds()) and
+ * the cut + wake from the parsed settings
+ * (LpWaterPrimSettings.displacer_cut /
+ * wake_strength). The world transform is the
+ * linkset-resolved world transform (WorldRenderer.
+ * syncWaterPrims passes wt.first / wt.second /
+ * o.scale); the default world position/rotation are
+ * the object's own (obj.position / obj.rotation).
+ * Returns LP_NOT_LINKED until the base exports the
+ * ABI (the PrimMesh bounds lookup and the SimObject
+ * are session state — the stub holds neither). A
+ * NULL mesh means "no usable bounds" on the trunk
+ * (displacerCut returns null) — here that is
+ * LP_NOT_LINKED all the same, since the stub cannot
+ * tell a missing mesh from a missing export.
+ * Session verb.
+ */
+LpStatus lp_displacer_cut_resolve(
+    const LpWaterPrimSettings* settings,
+    const LpWaterPrimMesh* mesh,
+    const float world_position[3],
+    const float world_rotation[4],
+    const float scale[3],
+    LpDisplacerCut* out);
+
+/*
+ * lp_displacer_cuts_for_level — WaterPrimRender.
+ * cutsForLevel: the displacers that cut the water
+ * surface at `water_level`, most significant first
+ * (largest footprint area), capped at the water.mat
+ * uniform slots (LP_WATER_PRIM_MAX_DISPLACERS — the
+ * caller passes the cap as `max`, default 4 on the
+ * trunk). `want` is the water kind: REGION takes cuts
+ * of REGION/BOTH, PRIMS takes PRIMS/BOTH (BOTH and
+ * NONE are not valid `want` values and match
+ * nothing). A displacer counts only when its Z range
+ * straddles the level — STRICTLY (zMin < L < zMax):
+ * exactly at the top or the bottom does NOT straddle
+ * (trunk cutsForLevelNeedsStraddlingZ). The sort is
+ * stable, largest first; ties keep input order. The
+ * output is a PREFIX of the sorted list — the two
+ * smallest are dropped when 6 straddle and max is 4
+ * (trunk cutsForLevelLargestFirstAndCapped: areas
+ * 1,4,9,16,25,36 -> 36,25,16,9).
+ * `cuts` / `out` may be NULL only when `cut_count`
+ * / `out_capacity` is 0. Returns LP_OK and fills
+ * `out_count` (0 when nothing straddles); returns
+ * LP_INVALID_ARGUMENT on NULL cuts with cut_count > 0,
+ * NULL out with out_capacity > 0, NULL out_count, or
+ * a negative max. Pure: the stub computes it for
+ * real.
+ */
+LpStatus lp_displacer_cuts_for_level(
+    const LpDisplacerCut* cuts,
+    int cut_count,
+    float water_level,
+    LpWaterPrimDisplacerCut want,
+    int max,
+    LpDisplacerCut* out,
+    int out_capacity,
+    int* out_count);
+
+/*
+ * lp_displacer_apply_slots — Materials.applyDisplacers:
+ * pack the cuts already selected for one water's level
+ * (lp_displacer_cuts_for_level) into the water.mat
+ * uniform slots, in order. The list is packed into
+ * the LP_WATER_PRIM_MAX_DISPLACERS slots; missing
+ * slots are zeroed (rect 0,0,0,0, wake 0), and
+ * `out_count` is min(cut_count, 4) — the shader's
+ * uDisplacerCount gates every slot, so a stale slot
+ * is never read. Set unconditionally per sync, like
+ * the other water uniforms — the same contract as
+ * applyPrimWaterFog. `cuts` may be NULL only when
+ * `cut_count` is 0 (an empty list packs all-zero
+ * slots with count 0). Returns LP_OK and fills
+ * out_rects / out_wakes / out_count; returns
+ * LP_INVALID_ARGUMENT on NULL cuts with cut_count > 0,
+ * NULL out_rects / out_wakes / out_count, or a
+ * negative cut_count. Pure: the stub computes it
+ * for real. The Filament side (a MaterialInstance
+ * per water surface) is the renderer's job — this
+ * verb is the packing only, and the harness checks
+ * the packing against the trunk (applyDisplacers:
+ * n = minOf(cuts.size, MAX_DISPLACERS), slots
+ * beyond n zeroed).
+ */
+LpStatus lp_displacer_apply_slots(
+    const LpDisplacerCut* cuts,
+    int cut_count,
+    float out_rects[LP_WATER_PRIM_MAX_DISPLACERS][4],
+    float out_wakes[LP_WATER_PRIM_MAX_DISPLACERS],
+    int* out_count);
+
+/*
+ * lp_displacer_wake_slope — the wake slope scalar from
+ * water.mat displacerCut: for a fragment at distance
+ * `distance_to_edge` (metres) outside a displacer's
+ * footprint edge, with wake strength `wake_strength`
+ * (k, 0..10) at time `time_seconds`:
+ *   slope = (wake / 10.0) * 0.15 * (1.0 - sd)
+ *         * sin(sd * 6.0 - time * 3.0)
+ * for wake > 0 and 0 < sd < 1.0; 0 otherwise (inside
+ * the footprint the fragment is discarded, not
+ * rippled; at or beyond the 1 m band there is no
+ * wake). The shader adds slope * the outward unit
+ * direction (toEdge / max(sd, 1e-4)) to the wake
+ * slope vector, which then perturbs BOTH the surface
+ * normal and the IBL reflection normal
+ * (normal = normalize(vec3(normal.xy + wakeSlope,
+ * normal.z)) — so reflection and glint both feel the
+ * ripple. TRUNK CHOICE: the spec gives no wake
+ * formula — the 1 m band, the 0.15 cap, and the
+ * sin(sd*6 - time*3) ripple are pinned here so a
+ * later change is deliberate. Pure: the stub
+ * computes it for real.
+ */
+float lp_displacer_wake_slope(float wake_strength,
+                              float distance_to_edge,
+                              float time_seconds);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Filament material-instance
+ * / engine symbol (applyDisplacers takes a
+ * MaterialInstance on the trunk — the renderer owns
+ * it; the shell's observable end is the packing from
+ * lp_displacer_apply_slots); no water.mat GLSL symbol
+ * (the shader is Filament-side; the C ABI carries the
+ * packed slots, never the source); no reflections-
+ * cubemap bind symbol (uUseEnvironmentMap stays 0
+ * until the bind lands — the displacer work does not
+ * touch it); no underwater-variant symbol (the eye
+ * below a prim's level stays with the underwater
+ * renderer work); no sculpt-displacer symbol (sculpt
+ * displacers wait on the LlMesh→PrimMesh supply like
+ * sculpt water — planFor returns NotWater for them,
+ * so they never reach lp_displacer_cut_resolve); no
+ * per-frame tick symbol beyond the sync (the sync IS
+ * the cadence — the displacers are re-selected and
+ * re-packed every sync, so a displacer that moves or
+ * leaves takes effect on the next sync); no Qt
+ * symbol. */
 
 
 #ifdef __cplusplus

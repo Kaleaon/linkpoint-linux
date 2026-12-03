@@ -1403,6 +1403,29 @@ add_executable(water_wall_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(water_wall_harness PRIVATE include)
 
+# displacer_harness — mirror cycle 89 (Dec 2, 2026): Killer Frost
+# water prims, displacer cuts of region + prim water (Android
+# remote main dedb0723; side walls were cycle 88, b8e4fb27).
+# The pure helpers (cut from local bounds, per-level
+# selection, slot packing, wake slope) are computed for
+# real by the stub, transcribed from WaterPrimRender.
+# displacerCut / cutsForLevel / worldBounds, Materials.
+# applyDisplacers, water.mat displacerCut, and the 7 new
+# WaterPrimRenderTest vectors + 5 WaterDisplacerMaterialTest
+# vectors at dedb0723; the mesh-bounds lookup (cut_resolve)
+# fails honestly as LP_NOT_LINKED until the base exports
+# the ABI. Same standing as the other harnesses: a LINK
+# CHECK ONLY. The Filament consumption (discard cut
+# fragments before the normal fetch, perturb both normals
+# within the 1 m wake band, displacer prim's faces stay
+# drawn + pickable) and the live legs L-WPD-8–L-WPD-11 are
+# specified in docs/WATER-PRIMS-DISPLACER-PARAMETERS.md,
+# not probed here.
+add_executable(displacer_harness
+    tools/displacer_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(displacer_harness PRIVATE include)
+
 # pr18_payment_group_harness — mirror cycle 86 (Dec 2, 2026): PR #18
 # payment post-merge regressions (Android remote main 15ea10ce;
 # WorldActionSheet zero-UUID pay-target fallback, group-owned
