@@ -1692,3 +1692,28 @@ add_executable(tpv_harness
     tools/tpv_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(tpv_harness PRIVATE include)
+
+# v_volumetric_harness — mirror cycle 111 (Dec 3, 2026):
+# Killer Frost water prims, V volumetric lighting —
+# sun-direction brightening of the underwater fog
+# (Android remote main 09a2beda — "feat(water): V
+# volumetric lighting — sun-direction brightening of
+# the underwater fog"). The three pure helpers
+# (resolve / term / modulate) are computed for real by
+# the stub against the trunk's underwater.mat :47-48
+# declarations, :106-107 gate + term and :109 fog
+# modulation and the WaterVolumetricMaterialTest 5/5
+# vectors; the per-sync application (uVolumetric +
+# uLightDir per kept prim per sync on the prim's
+# underwater instance inside lp_water_prim_draw_sync)
+# and the fog-only rule are pinned through
+# harness-local models — the sync itself stays
+# LP_NOT_LINKED until the base exports the ABI. Same
+# standing as the other harnesses: a LINK CHECK ONLY.
+# underwater.mat DID change on the trunk this cycle
+# (the uLightDir + uVolumetric declarations and the
+# gate/term/modulation lines); no Qt 6 build.
+add_executable(v_volumetric_harness
+    tools/v_volumetric_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(v_volumetric_harness PRIVATE include)

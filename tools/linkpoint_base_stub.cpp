@@ -20526,4 +20526,110 @@ LpStatus lp_water_prim_caustics_modulate(
     return LP_OK;
 }
 
+/* ------------------------------------------------------------------
+ * V VOLUMETRIC LIGHTING (mirror cycle 111, Dec 3, 2026): the
+ * description's volumetric flag as uVolumetric + uLightDir —
+ * the sun-direction brightening of the underwater fog in
+ * underwater.mat :106-109 at 09a2beda. Pure helpers, computed
+ * for real: the per-sync resolve (absent -> 0, present 1 ->
+ * 1, present 0 -> 0), the sun-alignment term
+ * max(dot(view, normalize(lightDir)), 0)^2, and the
+ * fog-only modulation with the .mat gate honoured (at V =
+ * 0 the term is never computed and the fog is returned
+ * unchanged). The per-sync application itself lives inside
+ * lp_water_prim_draw_sync (already declared, still
+ * LP_NOT_LINKED) — the stub holds no live draw set, so
+ * there is no session verb to fail honestly here. The
+ * region water never sets uVolumetric or uLightDir and
+ * stays at the .mat defaults; there is no region-water
+ * helper to write — the defaults ARE the contract.
+ * ------------------------------------------------------------------ */
+
+LpStatus lp_water_prim_volumetric_resolve(int has_volumetric_lighting,
+                                          int volumetric_lighting,
+                                          LpWaterPrimVolumetric* out) {
+    if (out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* WaterPrimRenderer.kt :512: if (p.volumetricLighting
+     * == true) 1f else 0f — absent is today's fog
+     * exactly. */
+    if (!has_volumetric_lighting) {
+        out->value = LP_WATER_PRIM_VOLUMETRIC_DEFAULT;
+        return LP_OK;
+    }
+    out->value = volumetric_lighting != 0 ? 1.0f : 0.0f;
+    return LP_OK;
+}
+
+float lp_water_prim_volumetric_term(const float view[3],
+                                    const float light_dir[3]) {
+    if (view == nullptr || light_dir == nullptr) {
+        return 0.0f;
+    }
+    /* underwater.mat :107: volumetric = pow(max(dot(view,
+     * normalize(materialParams.uLightDir)), 0.0), 2.0);
+     * `view` is unit by construction in the shader
+     * (viewDir is normalized at :65, view = -viewDir at
+     * :77); the stub normalizes both inputs defensively
+     * so a caller passing raw vectors gets the same
+     * term. A zero-length light direction yields 0 —
+     * the renderer only ever passes a real E-1
+     * direction, and the .mat gate means the term is
+     * never computed without one. */
+    float vl = std::sqrt(view[0] * view[0] + view[1] * view[1] +
+                         view[2] * view[2]);
+    float ll = std::sqrt(light_dir[0] * light_dir[0] +
+                         light_dir[1] * light_dir[1] +
+                         light_dir[2] * light_dir[2]);
+    if (vl == 0.0f || ll == 0.0f) {
+        return 0.0f;
+    }
+    float dot = (view[0] * light_dir[0] + view[1] * light_dir[1] +
+                 view[2] * light_dir[2]) /
+                (vl * ll);
+    if (dot < 0.0f) dot = 0.0f;
+    if (dot > 1.0f) dot = 1.0f;
+    return dot * dot;
+}
+
+LpStatus lp_water_prim_volumetric_modulate(
+    const float fog[3],
+    const float view[3],
+    const float light_dir[3],
+    int has_volumetric_lighting,
+    int volumetric_lighting,
+    float fog_out[3]) {
+    if (fog == nullptr || fog_out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* underwater.mat :109: color = color * fogD +
+     * fogLinear * fogL * (1.0 + materialParams.uVolumetric
+     * * volumetric); — only the fog term is modulated.
+     * The gate (:106) is honoured: at V = 0 the term is
+     * NOT computed (view / light_dir are not read, so
+     * they may be NULL) and the fog is returned
+     * unchanged; at V = 1 the term is computed from the
+     * supplied vectors. */
+    LpWaterPrimVolumetric resolved;
+    LpStatus st = lp_water_prim_volumetric_resolve(
+        has_volumetric_lighting, volumetric_lighting, &resolved);
+    if (st != LP_OK) {
+        return st;
+    }
+    float factor = 1.0f;
+    if (resolved.value > LP_WATER_PRIM_VOLUMETRIC_GATE) {
+        if (view == nullptr || light_dir == nullptr) {
+            return LP_INVALID_ARGUMENT;
+        }
+        factor = 1.0f + resolved.value *
+                            lp_water_prim_volumetric_term(view,
+                                                          light_dir);
+    }
+    for (int i = 0; i < 3; i++) {
+        fog_out[i] = fog[i] * factor;
+    }
+    return LP_OK;
+}
+
 } // extern "C"

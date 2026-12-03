@@ -11789,3 +11789,125 @@ truth for this surface.
   ~/workspace/linkpoint-design-work/push/api_push_generic.py
   worked for cycles 105+; the fixed-name
   api_push_linkpoint_linux.py is still owed).
+
+## Cycle 111 — V volumetric lighting, sun-direction brightening of the underwater fog (Dec 3, 2026)
+
+- Mirror target: V volumetric lighting (water-prims stack, spec §3
+  V (0/1)), landed in Kaleaon/Linkpoint-Android remote main
+  09a2beda811f9676d60a2cea76c6423896288893 (parent
+  7d63ca8866496bdad2d3310f23c0bf5748b45fd0, tree
+  b5f4218fe78e41ab2ffbcfeb5c7d909c83b23a8b, committed
+  2026-12-03T19:51:15Z = 13:51:15 CST; 6 files, +169/−5;
+  "feat(water): V volumetric lighting — sun-direction
+  brightening of the underwater fog"). Commit + all five text
+  blobs fetched via the GitHub API and SHA-1 recomputed from the
+  decoded content (git blob SHA-1, all MATCH; saved in the Linux
+  goal's hidden_files/scratch-c111/ with the commit + compare
+  JSON and the trunk files at 09a2beda): underwater.mat
+  b04a2dce (6,247 B), WaterPrimRender.kt 1a7fa384 (26,045 B),
+  WaterPrimRenderer.kt 6bf64893 (29,013 B),
+  WaterUnderwaterMaterialTest.kt d3a15785 (4,745 B),
+  WaterVolumetricMaterialTest.kt 076d04f8 (5,995 B, NEW);
+  underwater.filamat blob 74fd4929 (binary — sha from the
+  compare only, NOT downloaded: a build artifact, and the
+  Linux tree carries no .filamat). The local Android tree is
+  at e3c52d8 (remote 7d63ca88 snapshot) — STALE for this
+  commit; the trunk diff was fetched via the GitHub API only,
+  no trunk-tree checkout (cycle-109 process note).
+- Landed: V volumetric-lighting C ABI contract in
+  include/linkpoint_base.h (LP_WATER_PRIM_VOLUMETRIC_DEFAULT
+  0.0f / LP_WATER_PRIM_VOLUMETRIC_GATE 0.5f;
+  LpWaterPrimVolumetric { value }; lp_water_prim_volumetric_
+  resolve / _term / _modulate pure, computed for real by the
+  stub; KDoc updates in the cycle-85 LpWaterPrimParams comment
+  (V CONSUMED now, R/D/P still pass through) and the draw-sync
+  UNDERWATER paragraph (the uwMi also rides every sync with
+  uVolumetric + uLightDir)); docs/V-VOLUMETRIC-LIGHTING-
+  PARAMETERS.md (model, trunk vectors, Qt 6 consumption +
+  Filament consumption spec, Linux parameters, traps, live
+  legs L-V-1–L-V-7); tools/v_volumetric_harness.cpp + stub
+  extension + CMake target; docs/VERIFICATION.md cycle-111
+  record (this section, same commit).
+- Pinned from the trunk at 09a2beda: V parses as a bool 0/1
+  only (WaterPrim.kt parseBool01); ResolvedWaterParams.
+  volumetricLighting (WaterPrimRender.kt :116, :507, absent =
+  null); renderer line :511-512 (uwMi.setParameter("uLightDir",
+  st.lightDirection...) + uwMi.setParameter("uVolumetric", if
+  (p.volumetricLighting == true) 1f else 0f) — every sync);
+  .mat :47-48 declarations (uLightDir float3 with NO default,
+  uVolumetric float default 0.0), :86-88 fog terms (unchanged),
+  :106-107 gate + term verbatim (volumetric = pow(max(dot(view,
+  normalize(materialParams.uLightDir)), 0.0), 2.0) inside
+  `if (materialParams.uVolumetric > 0.5)`), :109 modulation
+  verbatim (color = color * fogD + fogLinear * fogL * (1.0 +
+  materialParams.uVolumetric * volumetric)); `view` is the unit
+  eye-to-fragment ray (.mat :65/:77: viewDir = toCamera /
+  max(distance, 0.0001), view = -viewDir); the trunk's five
+  tests transcribed (the exactly-two-reads and renderer-sets
+  vectors are TRUNK-SIDE ONLY; the harness pins the single
+  application site + a harness-local feed model instead);
+  WaterUnderwaterMaterialTest's updated fog line (run-12 class
+  stale assertion — the fog terms themselves are unchanged).
+- Deliberately NOT declared: no new session verb, no Filament
+  material-instance / engine / Texture symbol, no
+  underwater.mat GLSL symbol, no LpWaterPrimUniformFeed
+  extension (frozen by the cycle-95 harness), no
+  region-water-setter / water.mat / wall symbol for V (they do
+  not consume it), no per-frame tick symbol beyond the sync,
+  no Qt symbol, no underwater.filamat binary in this tree (a
+  build artifact). The light-shaft form was REJECTED by the
+  trunk (no screen-space ray march) — the surface form is the
+  trunk choice, recorded not re-litigated.
+- Base-seed untouched (U-67 in flight there). Login screen +
+  start-location control + animesh + E-1 + U-59 + E-3 +
+  voice-gate + U-60 + eviction + camera + camera-floater +
+  light-fade + LOD-policy + LOD-UI + retry-teleport +
+  teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 +
+  U-68 + U-69 + U-74 + U-79 + E-4 + E-5 + E-7 +
+  spot-projector + spot-shadows + material + HUD +
+  diagnostics + i18n + language-section + layout-theme +
+  scope + script-dialogs + streaming + filament + AO +
+  photo-studio + omnifilter + U-51 + U-52 + U-54 + U-55 +
+  U-56 + U-57 + amblit + amblit wiring + ObjectMedia +
+  media-playback + voice-signaling + U-32 + PR #7 + PR #5 +
+  PR #15 + PR #20 + water-prims + water-draw + water-wall +
+  displacer + PR #12 + env-map + underwater + cubemap-source
+  + S/W/O + uWaveDir + T turbulence + analytic fallback +
+  mesh/sculpt supply + Y dynamic waves + C caustics + TPV
+  contracts untouched (except the two V-consumed KDoc updates
+  above); all 83 prior harnesses re-run, counts identical to
+  the cycle-110 baseline, zero compile warnings.
+- Verified: v_volumetric harness compiles clean (g++
+  -std=c++17 -Wall -Wextra, zero warnings) + runs, all 47 stub
+  checks pass (V1 2, P1 8, R1 6, T1 10, M1 10, F1 5, O1 3, E1
+  3); full suite TOTAL 7283 [ok] across 84 harnesses (7236
+  cycle-110 baseline + 47 new), all exits 0, zero compile
+  warnings, 0 "  [FAIL]" lines; run log at goal
+  hidden_files/scratch-c111/run_all.log. The full suite was
+  compiled with the stub as a single object (same sources,
+  same flags) to keep the run inside the cycle: stub warnings
+  captured at the stub compile (0 bytes), per-harness warnings
+  at each harness compile (0 bytes each). Local OpenSim
+  answers on 127.0.0.1:9000 (HTTP 404 = grid listening; grid
+  was UP at cycle start and close, no restore needed);
+  nothing downloaded, /tmp harness binaries removed; disk 53
+  GB free, below the 55 GB floor, source-only work.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live volumetric legs
+  L-V-1–L-V-7 wait on the .so (+ Qt 6 + the Filament 3D view
+  + a live session with scripted water prims); no shell has
+  drawn a live V-volumetric leg on screen yet.
+- Catch-up for next cycle: base C ABI export landing → link
+  real .so → all 84 harnesses live vs local OpenSim → Qt 6
+  build proof on a machine with Qt.
+- Base follow-ups BF-V-1 (the base C ABI export itself) and
+  BF-V-2 (the base port record: carry the plan-time
+  `underwater` flag + the uVolumetric/uLightDir per-sync set
+  through the draw sync — the BF-WPD family) are the base
+  sessions' work. The header stays a documented target
+  contract until the export lands.
+- Pusher note: there is still no fixed-name pusher for Linux
+  (api_push_generic.py at
+  ~/workspace/linkpoint-design-work/push/api_push_generic.py
+  worked for cycles 105+; the fixed-name
+  api_push_linkpoint_linux.py is still owed).
