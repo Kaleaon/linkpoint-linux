@@ -24,6 +24,12 @@ UNBLOCKED on the trunk side; their base-export half
 call site carrying it) is still owed by the base sessions.
 The underwater variant is the remaining follow-up on the
 trunk — explicitly NOT in this commit, NOT mirrored here.
+(UPDATE cycle 92: the underwater variant IS now landed,
+84017d51 — the eye test + swap + U0 gate are declared in
+include/linkpoint_base.h and documented in
+docs/WATER-PRIMS-UNDERWATER-PARAMETERS.md, so the "remaining
+follow-up" note that stood here is struck, not carried
+forward.)
 
 ## 1. Model (EnvironmentMapBind.kt, :core)
 
@@ -171,12 +177,22 @@ in as its applied state; the shell never re-reads it.
 - The underwater variant is NOT in this commit. The eye
   below a prim's level still takes the underwater path from
   the earlier work — do not wire the cubemap bind into it
-  until the trunk lands it.
+  until the trunk lands it. (UPDATE cycle 92: there was NO
+  per-prim underwater path before 84017d51 — only the region
+  water had one — and the trunk has now landed the per-prim
+  variant; see docs/WATER-PRIMS-UNDERWATER-PARAMETERS.md.
+  The "do not wire the bind into it" caution is moot: the
+  uwMi and the cubemap bind are independent uniforms on the
+  same instance.)
 
 ## 6. What is NOT in this cycle
 
 - Underwater variant ("the remaining follow-up" on the
   trunk) — not mirrored, no symbol, no harness check.
+  (UPDATE cycle 92: LANDED on the trunk as 84017d51 and
+  mirrored in this repo — see
+  docs/WATER-PRIMS-UNDERWATER-PARAMETERS.md; the bullet
+  that stood here is struck, not carried forward.)
 - No Filament Texture / MaterialInstance / engine symbol —
   the renderer owns those; the shell's observable end is
   the identity-gated resolve + the bind verb.

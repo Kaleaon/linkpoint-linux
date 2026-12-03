@@ -10638,3 +10638,136 @@ truth for this surface.
 - Disk: 53 GB free at cycle start and close — BELOW the 55 GB
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
+
+# Verification record — mirror cycle 92, Killer Frost water prims underwater variant (Dec 3, 2026)
+
+- Landed: underwater-variant C ABI contract in
+  include/linkpoint_base.h (the new cycle-92 section —
+  LP_WATER_PRIM_EYE_RAY_* (1, 0.317, 0.113),
+  LP_WATER_PRIM_RAY_DET_EPS 1e-8,
+  LP_WATER_PRIM_RAY_T_MIN 1e-4,
+  lp_water_prim_eye_inside_volume [pure, stub computes for
+  real], lp_water_prim_underwater_effect [pure],
+  lp_water_prim_eye_inside_mesh [session verb,
+  LP_NOT_LINKED], lp_water_prim_swap_underwater [session
+  verb, LP_NOT_LINKED]); `underwater` plan-time flag added
+  to LpWaterPrimDrawEntry + the swap and walls-density
+  rules in the lp_water_prim_draw_sync comment;
+  tools/water_underwater_harness.cpp + stub extension +
+  CMake target; docs/WATER-PRIMS-UNDERWATER-PARAMETERS.md
+  (model, all 6 trunk vectors, Qt 6 consumption, traps,
+  live legs L-WPD-16–L-WPD-20, base follow-up BF-WPD-5).
+  Also corrected in place: the five stale "no
+  underwater-variant symbol" notes (cycle-85 "NOT computed
+  here", cycle-87 draw-section bullet, draw / wall /
+  displacer "Deliberately NOT declared" bullets, env-map
+  tail bullet) — each now an UPDATE cycle 92 strike note;
+  BF-WPD-5's trunk half is DONE. Also corrected in place:
+  the three stale underwater notes in
+  docs/WATER-PRIMS-ENVMAP-PARAMETERS.md (the "remaining
+  follow-up" intro, the §5 trap that claimed a per-prim
+  underwater path already existed before 84017d51 — it did
+  not, only the region water had one — and the §6 "What is
+  NOT in this cycle" bullet).
+- Pinned from the trunk at 84017d51: isEyeInsideVolume
+  (level gate `eye.z >= waterLevel` first, fixed tilted
+  ray (1, 0.317, 0.113) normalised, Möller–Trumbore
+  |det| < 1e-8 miss, u in [0,1], v >= 0, u+v <= 1,
+  t > 1e-4; odd crossings = inside; worldVertex local →
+  scaled → rotated → translated), isUnderwaterEffect
+  (`underwater && underwaterEffect != false` — absent `U`
+  stays on, only explicit `U0` turns it off), the per-prim
+  uwMi riding every sync with the prim's fog (face-0
+  colour, `modifiedWaterFogDensity(fogDensity, fogModifier,
+  true)` — always the underwater branch) and swapping
+  only on state change, the walls taking the same
+  modified density while underwater (raw above water),
+  the flag computed at plan time in WorldRenderer while
+  the mesh is in hand. All 6 new WaterPrimRenderTest
+  vectors reproduced in the harness (centre eye inside;
+  above-level outside; outside-footprint outside; 45° yaw
+  centre inside + AABB-corner outside; hollow core
+  outside; 30° pitch inside). The `U` key parses as bool
+  0/1 only and `u` clamps to [0, 20] (WaterPrim.kt).
+- Traps pinned, two of them found live this cycle: the
+  harness mesh MUST be the trunk's PrimVolume.build UNIT
+  box — local half-extents (0.5, 0.5, 0.5), scale (2,4,1)
+  stretching it to the world (1, 2, 0.5) the trunk's
+  vectors assume. The first harness wrote the mesh at the
+  WORLD half-extents (1, 2, 0.5), doubling the box in x/y
+  and putting the hollow-wall eye inside the cavity
+  instead of the wall — caught by the U5 wall check
+  failing, fixed by regenerating the mesh at unit-box
+  coords (inner hollow box (0.25, 0.25, 0.5)). And the
+  tilted ray avoids shared edges IN GENERAL, not for
+  every point: the first wall-material eye (local
+  (0.75, 0, 0)) sent the ray through the +x face's shared
+  diagonal, where both triangles reject it — the eye was
+  moved off the diagonal (world (10.75, 20.5, 30)) and the
+  check passes; a failing parity check on one eye position
+  is not proof the mesh is wrong.
+- Deliberately NOT declared: no Filament material-instance
+  / engine symbol, no underwater.mat GLSL symbol, no
+  separate per-prim underwater-uniform struct (the
+  region-water lp_water_underwater_resolve already
+  carries the seven uniforms — the prim form differs only
+  in the fog inputs), no region-water swap verb, no
+  per-frame tick symbol beyond the sync, no sculpt
+  underwater path (planFor returns NotWater for any
+  sculpt). The modified fog density reuses the E-4
+  lp_water_fog_modified_density — no new density symbol.
+- Base-seed untouched. Login screen + start-location
+  control + animesh + E-1 + U-59 + E-3 + voice-gate +
+  U-60 + eviction + camera + camera-floater + light-fade
+  + LOD-policy + LOD-UI + retry-teleport +
+  teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 +
+  U-68 + U-69 + U-74 + U-79 + E-4 + E-5 + E-7 +
+  spot-projector + spot-shadows + material + HUD +
+  diagnostics + i18n + language-section + layout-theme +
+  scope + script-dialogs + streaming + filament + AO +
+  photo-studio + omnifilter + U-51 + U-52 + U-54 + U-55 +
+  U-56 + U-57 + amblit + amblit wiring + ObjectMedia +
+  media-playback + voice-signaling + U-32 + PR #7 + PR #5
+  + PR #15 + PR #20 + water-prims + water-draw +
+  water-wall + displacer + PR #12 + env-map contracts
+  untouched (except the cycle-92 strike notes and the
+  ENVMAP doc corrections above); all 73 prior harnesses
+  re-run, counts identical to the cycle-91 baseline, zero
+  compile warnings.
+- Verified: water_underwater_harness compiles clean (g++
+  -std=c++17 -Wall -Wextra, zero warnings) + runs, all 34
+  stub checks pass (constants 3, U1–U6 trunk vectors 8
+  incl. the level-gate equality case, hollow-wall case,
+  E1 NULL/empty 6, F1 U0 gate 5, W1 fog density 4, S1
+  session verbs 7); full suite TOTAL 6765 [ok] across 74
+  harnesses (6731 cycle-91 baseline + 34 new), 0 [FAIL]
+  markers, all exits 0; run log at goal
+  hidden_files/scratch-c92/run_all.log (method note: stub
+  compiled once to /tmp/c92run/stub.o, each harness linked
+  against it; the "FAIL" substrings in prior logs are
+  expected enum words on [ok] lines — macro/teleport/
+  media-playback FAILED — not failed checks). Local OpenSim
+  answers on 127.0.0.1:9000 (HTTP 404 = grid listening;
+  grid was UP at cycle start and close, no restore needed);
+  nothing downloaded, /tmp harness binaries removed.
+
+### Still pending after cycle 92 (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export
+  yet); live water-prims legs L-WPD-1–L-WPD-20 wait on the
+  .so (+ Qt 6 + the Filament 3D view + a live session with
+  scripted water/displacer prims). L-WPD-16–L-WPD-20
+  (underwater variant) are now unblocked on the trunk side —
+  their base-export half (lp_water_prim_eye_inside_mesh +
+  lp_water_prim_swap_underwater + the draw sync carrying the
+  plan-time flag) is still owed by the base sessions.
+- Base follow-ups BF-WPD-1..BF-WPD-6 / BF-87-1 are the base
+  sessions' work. The header stays a documented target
+  contract until the export lands.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).

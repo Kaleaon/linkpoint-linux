@@ -19376,5 +19376,127 @@ LpStatus lp_water_prim_bind_environment_map(LpTextureHandle texture) {
     return LP_NOT_LINKED; /* no session: no live prim-water instances */
 }
 
+/* ---- Killer Frost water prims, UNDERWATER VARIANT (mirror cycle 92) ----
+ * lp_water_prim_eye_inside_volume is transcribed
+ * function-for-function from :core WaterPrimRender.
+ * isEyeInsideVolume + rayHitsTriangle + worldVertex at
+ * 84017d51 and computed FOR REAL — the fixed tilted ray
+ * (1, 0.317, 0.113), normalised; Möller–Trumbore with
+ * |det| < 1e-8 a miss and t > 1e-4; the eye at or above
+ * the level never inside. lp_water_prim_underwater_
+ * effect is WaterPrimRenderer.isUnderwaterEffect.
+ * lp_water_prim_eye_inside_mesh and lp_water_prim_swap_
+ * underwater are session verbs and fail honestly as
+ * LP_NOT_LINKED — the base exports no C ABI yet, and
+ * the stub holds no live PrimMesh, draw set, or
+ * Filament material instances to swap anything into.
+ * ------------------------------------------------------------------ */
+
+/* Möller–Trumbore: does the ray from origin along dir hit
+ * the triangle a/b/c ahead of the origin? */
+static bool wp_ray_hits_triangle(const float origin[3], const float dir[3],
+                                 const float a[3], const float b[3],
+                                 const float c[3]) {
+    float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    float e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    /* p = dir x e2 */
+    float p[3] = {dir[1] * e2[2] - dir[2] * e2[1],
+                  dir[2] * e2[0] - dir[0] * e2[2],
+                  dir[0] * e2[1] - dir[1] * e2[0]};
+    const float det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+    if (std::fabs(det) < LP_WATER_PRIM_RAY_DET_EPS) return false;
+    const float inv_det = 1.0f / det;
+    float tvec[3] = {origin[0] - a[0], origin[1] - a[1], origin[2] - a[2]};
+    const float u = (tvec[0] * p[0] + tvec[1] * p[1] + tvec[2] * p[2]) * inv_det;
+    if (u < 0.0f || u > 1.0f) return false;
+    /* q = tvec x e1 */
+    float q[3] = {tvec[1] * e1[2] - tvec[2] * e1[1],
+                  tvec[2] * e1[0] - tvec[0] * e1[2],
+                  tvec[0] * e1[1] - tvec[1] * e1[0]};
+    const float v = (dir[0] * q[0] + dir[1] * q[1] + dir[2] * q[2]) * inv_det;
+    if (v < 0.0f || u + v > 1.0f) return false;
+    return (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) * inv_det >
+           LP_WATER_PRIM_RAY_T_MIN;
+}
+
+int lp_water_prim_eye_inside_volume(const float* local_triangles,
+                                    int triangle_count,
+                                    const float eye[3],
+                                    float water_level,
+                                    const float world_position[3],
+                                    const float world_rotation[4],
+                                    const float scale[3]) {
+    if (local_triangles == nullptr || eye == nullptr ||
+        world_position == nullptr || world_rotation == nullptr ||
+        scale == nullptr || triangle_count <= 0) {
+        return 0;
+    }
+    /* The eye at or above the level is never inside,
+     * whatever the mesh says — the water only fills up
+     * to the level. */
+    if (eye[2] >= water_level) return 0;
+    /* The fixed tilted ray, normalised (the trunk's
+     * Vec3(1, 0.317, 0.113).normalized()). */
+    float dir[3] = {LP_WATER_PRIM_EYE_RAY_X, LP_WATER_PRIM_EYE_RAY_Y,
+                    LP_WATER_PRIM_EYE_RAY_Z};
+    const float len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] +
+                                dir[2] * dir[2]);
+    dir[0] /= len; dir[1] /= len; dir[2] /= len;
+    int crossings = 0;
+    for (int t = 0; t < triangle_count; t++) {
+        const float* tri = local_triangles + t * 9;
+        float world[3][3];
+        for (int v = 0; v < 3; v++) {
+            /* worldVertex: local -> scaled -> rotated ->
+             * translated. */
+            float scaled[3] = {tri[v * 3 + 0] * scale[0],
+                               tri[v * 3 + 1] * scale[1],
+                               tri[v * 3 + 2] * scale[2]};
+            float rotated[3];
+            wp_quat_rotate(world_rotation, scaled, rotated);
+            world[v][0] = world_position[0] + rotated[0];
+            world[v][1] = world_position[1] + rotated[1];
+            world[v][2] = world_position[2] + rotated[2];
+        }
+        if (wp_ray_hits_triangle(eye, dir, world[0], world[1], world[2])) {
+            crossings++;
+        }
+    }
+    return (crossings % 2) == 1 ? 1 : 0;
+}
+
+int lp_water_prim_underwater_effect(int eye_inside,
+                                    int has_underwater_effect,
+                                    int underwater_effect) {
+    /* Absent `U` leaves the effect on; only an explicit
+     * U0 turns it off. */
+    if (!eye_inside) return 0;
+    if (has_underwater_effect && !underwater_effect) return 0;
+    return 1;
+}
+
+LpStatus lp_water_prim_eye_inside_mesh(const LpWaterPrimMesh* mesh,
+                                       const float eye[3],
+                                       float water_level,
+                                       const float world_position[3],
+                                       const float world_rotation[4],
+                                       const float scale[3],
+                                       int* out) {
+    if (mesh == nullptr || eye == nullptr || world_position == nullptr ||
+        world_rotation == nullptr || scale == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    (void)water_level;
+    return LP_NOT_LINKED; /* no session: no live PrimMesh */
+}
+
+LpStatus lp_water_prim_swap_underwater(LpWaterPrimDrawSet* set,
+                                       long local_id,
+                                       int underwater) {
+    if (set == nullptr) return LP_INVALID_ARGUMENT;
+    (void)local_id; (void)underwater;
+    return LP_NOT_LINKED; /* no session: no live draw set */
+}
+
 
 } // extern "C"

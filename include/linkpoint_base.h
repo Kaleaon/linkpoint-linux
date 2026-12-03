@@ -26740,6 +26740,11 @@ LpStatus lp_inventory_fetch_notecard_text(const char* item_id, const char* asset
  * computed here: the trunk has no per-prim underwater path yet,
  * and the spec marks it best-effort. It belongs with the
  * underwater renderer work, not this decision module.
+ * (UPDATE cycle 92: the per-prim underwater path IS now
+ * landed, 84017d51 — the eye test + swap + U0 gate are
+ * declared in the underwater section at the end of this
+ * header, so the "NOT computed here" bullet that stood
+ * here is struck, not carried forward.)
  *
  * Renderer integration (drawing the water in place of the marked
  * prim's faces) LANDED on Android in 7e523fd1 (mirror cycle 87
@@ -27516,9 +27521,12 @@ int lp_water_prim_tracker_marked_count(const LpWaterPrimTracker* tracker);
  * bind IS now landed, 0985e441 — the "uUseEnvironmentMap
  * stays 0" bullet that stood here is struck, not carried
  * forward; see the env-map bind section at the end of
- * this header.) the underwater variant when the eye
- * drops below a prim's level (the "camera inside" parity
- * from the :core decision). The brief's "finite-box side
+ * this header.) (UPDATE cycle 92: the underwater variant
+ * IS now landed, 84017d51 — the eye test + swap + U0 gate
+ * are declared in the underwater section at the end of
+ * this header, so the "underwater variant" bullet that
+ * stood here is struck, not carried forward.)
+ * The brief's "finite-box side
  * walls" is therefore NOT part of this cycle's landing:
  * the plan still carries is_finite_box + box_bounds
  * (cycle 85), but nothing draws the walls yet.
@@ -27711,7 +27719,15 @@ LpStatus lp_water_prim_surface_footprint(const LpWaterPrimPlan* plan,
  * plan is not a finite box); the sync reconciles one
  * prim_blend wall entity per entry that carries walls
  * (see lp_water_prim_draw_sync). The shell owns the wall
- * buffers for the duration of the sync call. */
+ * buffers for the duration of the sync call.
+ * UNDERWATER (84017d51, cycle 92): underwater is the
+ * plan-time "camera inside" flag, computed by
+ * WorldRenderer at plan time while the mesh is in hand
+ * (ray parity + below the level — see
+ * lp_water_prim_eye_inside_volume); the sync swaps
+ * this prim's surface to its own underwater material
+ * instance while it holds, unless the entry's params
+ * say U0 (see lp_water_prim_underwater_effect). */
 typedef struct {
     char object_id[37];
     float water_level;
@@ -27723,6 +27739,7 @@ typedef struct {
     const float* wall_normals;
     const float* wall_uvs;
     int wall_index_count;
+    int underwater;
 } LpWaterPrimDrawEntry;
 
 /* The per-sync frame for the draw (WaterPrimRenderer.sync's
@@ -27801,7 +27818,19 @@ void lp_water_prim_draw_destroy(LpWaterPrimDrawSet* set);
  * density, water_level — not the region's (see
  * lp_water_prim_wall_fog_ks for the fogKS formula).
  * Culling and shadows are off on the wall entity, like
- * the surface entity. Returns
+ * the surface entity.
+ * UNDERWATER (84017d51, cycle 92): the same sync swaps
+ * each kept prim's surface entity to its own underwater
+ * material instance while the entry's plan-time
+ * `underwater` flag holds and the entry's params do not
+ * set U0 (see lp_water_prim_swap_underwater) — the uwMi
+ * rides every sync with the prim's fog (face-0 colour,
+ * clarity density modified by the `u` fog modifier,
+ * always the underwater branch), so the swap never
+ * shows stale values — and the wall entity takes the
+ * same modified fog density while underwater (raw
+ * density above water, so the above-water look is
+ * identical). Returns
  * LP_NOT_LINKED until the export lands;
  * LP_INVALID_ARGUMENT when set or frame is NULL, or
  * when entry_count > 0 and entries is NULL. The uniform
@@ -27843,9 +27872,11 @@ int lp_water_prim_draw_is_hidden(const LpWaterPrimDrawSet* set,
  * so the "uUseEnvironmentMap stays 0 until the bind
  * lands" bullet that stood here is struck, not carried
  * forward.)
- * no underwater-variant
- * symbol (the eye below a prim's level stays with the
- * underwater renderer work);
+ * (UPDATE cycle 92: the underwater-variant symbols ARE
+ * now declared, in the underwater section at the end of
+ * this header — 84017d51 landed them on the trunk, so
+ * the "no underwater-variant symbol" bullet that stood
+ * here is struck, not carried forward.)
  * (UPDATE cycle 88: the finite-box side-wall symbols
  * ARE now declared, in the wall section directly below
  * — b8e4fb27 landed them on the trunk, so the "NOT in
@@ -28124,9 +28155,12 @@ float lp_water_prim_wall_fog_ks(float light_dir_z);
  * "uUseEnvironmentMap stays 0 until the bind lands"
  * bullet that stood here is struck, not carried
  * forward.)
- * no underwater-variant symbol (the eye below
- * a prim's level stays with the underwater renderer
- * work); no Filament entity / material-instance /
+ * (UPDATE cycle 92: the underwater-variant symbols ARE
+ * now declared, in the underwater section at the end of
+ * this header — 84017d51 landed them on the trunk, so
+ * the "no underwater-variant symbol" bullet that stood
+ * here is struck, not carried forward.)
+ * no Filament entity / material-instance /
  * vertex-buffer / index-buffer symbol for the wall (the
  * renderer owns those; the shell's observable end is
  * the wall_* fields of LpWaterPrimDrawEntry + the draw
@@ -28731,9 +28765,12 @@ float lp_displacer_wake_slope(float wake_strength,
  * "uUseEnvironmentMap stays 0 until the bind lands"
  * bullet that stood here is struck, not carried
  * forward; the displacer work still does not touch the
- * bind.) no underwater-variant symbol (the eye
- * below a prim's level stays with the underwater
- * renderer work); no sculpt-displacer symbol (sculpt
+ * bind.) (UPDATE cycle 92: the underwater-variant
+ * symbols ARE now declared, in the underwater section
+ * at the end of this header — 84017d51 landed them on
+ * the trunk, so the "no underwater-variant symbol"
+ * bullet that stood here is struck, not carried
+ * forward.) no sculpt-displacer symbol (sculpt
  * displacers wait on the LlMesh→PrimMesh supply like
  * sculpt water — planFor returns NotWater for them,
  * so they never reach lp_displacer_cut_resolve); no
@@ -29459,7 +29496,324 @@ LpStatus lp_water_prim_bind_environment_map(LpTextureHandle texture);
  * is re-resolved every sync, so a cubemap rebuild
  * takes effect on the next sync, one sync behind the
  * region water at most, same sky either way, no pop);
- * no Qt symbol. */
+ * no Qt symbol.
+ * (UPDATE cycle 92: the underwater-variant symbols ARE
+ * now declared, in the underwater section directly
+ * below — 84017d51 landed them on the trunk, so the
+ * "no underwater-variant symbol" bullet that stood here
+ * is struck, not carried forward.) */
+
+/*
+ * ==================================================================
+ * Killer Frost water prims, UNDERWATER VARIANT (mirror cycle
+ * 92, Dec 3, 2026) — C ABI contract for the trunk commit
+ * 84017d5186b488c86e1a2e8d1dc0f9f67353d60f ("feat(app):
+ * Killer Frost water prims — underwater variant when the
+ * eye drops below a prim's level", single parent
+ * 0985e44181ffa59894e4de7d9f45f49b35a7c6dd, tree
+ * 993924d984feb85e88ddd07e393369f68c56028d, committed
+ * 2026-12-03T07:34:27Z = 01:34:27 CST; compare
+ * 0985e441...84017d51 ahead 1 / behind 0; 4 files,
+ * +189/-20: WaterPrimRenderer.kt +71/-13 blob 1b8a4ec1,
+ * WorldRenderer.kt +9/-1 blob 8691321d,
+ * WaterPrimRender.kt +67/-6 blob be15f30e,
+ * WaterPrimRenderTest.kt +42/-0 blob ffb0a184).
+ * Verified this cycle against the GitHub API (commit +
+ * compare + per-file patches, saved in the Linux goal's
+ * hidden_files/scratch-c92/; the full WaterPrimRender.kt
+ * (514 lines), WaterPrimRenderer.kt (489 lines),
+ * WaterPrimRenderTest.kt (459 lines) and WaterPrim.kt
+ * (280 lines) at 84017d51 were fetched and read).
+ *
+ * WHAT LANDED (commit message + diff, not the brief):
+ * :core WaterPrimRender.isEyeInsideVolume — best-effort
+ * "camera inside" test (spec §4): ray parity against
+ * the mesh (Möller–Trumbore along a fixed tilted ray)
+ * plus below the water level; hollow cores read as
+ * outside, a yawed box is tested by parity not its
+ * AABB. New tests 6/6 (WaterPrimRenderTest now 35/35).
+ * :app WaterPrimRenderer swaps each prim's surface to
+ * its own underwater.mat instance (underwater.mat,
+ * prim fog: face-0 colour, clarity density modified
+ * by the 'u' fog modifier) while the eye is inside,
+ * unless the description sets U0; the finite-box walls
+ * take the same modified fog density while underwater.
+ * WorldRenderer computes the flag at plan time, while
+ * the mesh is in hand. Mirrors the region water's swap
+ * in EnvironmentRenderer, per prim. Verified on the
+ * trunk: verify-plan.sh scoped ALL RUNS OK (141 core
+ * tests + 5 material tests), world compile OK.
+ * Labelled unverified until a device/CI run proves it.
+ *
+ * THE TEST (isEyeInsideVolume, WaterPrimRender.kt
+ * :331-378, transcribed function-for-function below):
+ * the eye at or above the water level is never inside,
+ * whatever the mesh says — the water only fills up to
+ * the level. Otherwise a ray is cast from the eye
+ * along one FIXED tilted direction (1, 0.317, 0.113),
+ * normalised, and the triangle crossings counted
+ * (Möller–Trumbore per triangle of the mesh's faces,
+ * fan order, indices when present else sequential);
+ * an odd count means inside. The tilt keeps the ray
+ * off the axis-aligned face planes and away from
+ * shared edges, where a ray through an edge would
+ * count twice and flip the parity — the spec marks
+ * the whole test best-effort. A hollow prim's core
+ * correctly reads as outside (the ray crosses the
+ * inner wall and the outer wall: even parity). A
+ * yawed box is tested by parity against its rotated
+ * triangles, NOT its AABB — a point inside the AABB
+ * but outside the box reads outside. Each vertex is
+ * local → scaled → rotated → translated
+ * (worldVertex: worldPosition + worldRotation.
+ * rotate(scaled(local, scale))).
+ * Möller–Trumbore (rayHitsTriangle, :357-373): e1 =
+ * b - a, e2 = c - a, p = dir x e2, det = e1 . p;
+ * |det| < 1e-8 is a miss (ray parallel to the
+ * triangle); u = (origin - a) . p / det must lie in
+ * [0, 1]; v = dir . ((origin - a) x e1) / det must
+ * be >= 0 with u + v <= 1; the hit counts only when
+ * the forward distance e2 . q / det exceeds 1e-4
+ * (t > 1e-4 — a hit AT the eye does not count).
+ *
+ * THE SWAP (WaterPrimRenderer.kt :176-177, :458-474):
+ * each prim carries its OWN underwater material
+ * instance (materials.underwater.createInstance(),
+ * destroyed with the prim). Every sync the uwMi rides
+ * with the prim's fog — uFogColor = face-0 colour,
+ * uFogDensity = modifiedWaterFogDensity(fogDensity,
+ * fogModifier, true) — ALWAYS the underwater branch:
+ * this instance is only bound while the eye is
+ * inside — uFogKS = waterFogKS(lightDir.z),
+ * uWaterHeight = the prim's level, uCameraPos, the
+ * raised uSurfaceAmbient, uLightColor — so the swap
+ * never shows stale values. The entity swaps material
+ * instances (setMaterialInstanceAt 0) only when the
+ * wanted state changes (wantUnderwater != pw.
+ * underwater); the region water's swap in
+ * EnvironmentRenderer, per prim.
+ * THE GATE (isUnderwaterEffect, :176-177): the eye
+ * is inside AND the description does NOT set U0
+ * (params.underwaterEffect != false — an ABSENT `U`
+ * leaves the effect ON; only an explicit U0 turns
+ * it off; there is no region/parcel EEP water toggle
+ * to fall back to). The `U` key parses as a bool
+ * 0/1 only (WaterPrim.kt :110, parseBool01); `u`
+ * parses the fog modifier as a float clamped to
+ * [0, 20] (WaterPrim.kt :88).
+ * THE WALLS (updateWallUniforms, :287): the
+ * finite-box walls keep drawing while underwater and
+ * take the SAME modified fog density —
+ * modifiedWaterFogDensity(fogDensity, fogModifier,
+ * isUnderwaterEffect(entry)) — through the prim's own
+ * applyPrimWaterFog (face-0 colour, clarity density,
+ * water level). Above water the raw density is
+ * returned unchanged, so the above-water look is
+ * identical. The modified density is
+ * lp_water_fog_modified_density (E-4 section, already
+ * declared): density = pow(density, fog_mod) only
+ * when underwater AND fog_mod > 0 — no new density
+ * symbol is needed here.
+ * PLAN TIME (WorldRenderer.kt :918-929): the flag is
+ * computed in syncWaterPrims at plan time, while the
+ * mesh is in hand — eye = the camera position, the
+ * plan's waterLevel, the object's world position /
+ * rotation / scale — and carried on the Entry
+ * (Entry.underwater). The renderer never re-decides
+ * it per frame.
+ *
+ * TRUNK VECTORS (WaterPrimRenderTest.kt, 6 new, 35/35
+ * — recorded here as real-.so expectations; the
+ * harness checks the pure helpers against them and
+ * the session verbs fail honestly). The box is
+ * boxObj(): scale (2,4,1), position (10,20,30),
+ * identity rotation, PrimParams() default — water
+ * level 30.5, bounds (9,18,29.5)-(11,22,30.5):
+ *   - eyeInsideBoxBelowLevel: eye (10,20,30) -> inside.
+ *   - eyeAboveLevelIsNotInside: eye (10,20,31) -> outside
+ *     (the level gate fires before any ray is cast).
+ *   - eyeOutsideFootprintBelowLevel: eye (13,20,30) ->
+ *     outside (below the level but outside the mesh).
+ *   - eyeInsideYawRotatedBoxButNotAabbCorner: 45 deg
+ *     yaw about Z; eye (10,20,30) -> inside; eye
+ *     (11.5,21.5,30) -> OUTSIDE — inside the yawed
+ *     box's AABB (half-extent 3/sqrt(2) ~= 2.12) but
+ *     outside the box itself (local x 2.12 > half-width
+ *     1 after rotating back): parity, not an AABB test.
+ *   - eyeInHollowCoreIsNotInside: profileHollow 0.5;
+ *     eye (10,20,30) -> outside (the ray crosses the
+ *     inner wall and the outer wall: even parity).
+ *   - eyeInsidePitchedBoxBelowLevel: 30 deg pitch
+ *     about X, Quat (0.25881905, 0, 0, 0.9659258);
+ *     eye (10,20,30) -> inside.
+ *
+ * LINUX TRANSLATION — read this before consuming the
+ * contract. The trunk's PrimMesh is opaque here
+ * (LpWaterPrimMesh — the base supplies it from its
+ * scene graph; the shell never builds one), so the
+ * eye test has TWO forms, like the wall geometry
+ * (from-bounds pure / from-plan session): the PURE
+ * form takes the mesh as explicit local-frame
+ * triangle soup (9 floats per triangle, fan order
+ * as stored) plus the transform, and is computed for
+ * real by the stub; the SESSION form takes the opaque
+ * mesh and fails honestly until the export lands.
+ * The swap verb takes the draw set + the prim's
+ * local id (the same key as lp_water_prim_draw_
+ * is_hidden) — the Filament material-instance swap
+ * itself stays base-side, like the draw sync. The
+ * draw entry gains the plan-time `underwater` flag
+ * so the sync path carries it; the swap verb is the
+ * standalone form for a shell that drives the swap
+ * itself. The underwater.mat uniforms are NOT
+ * re-declared: the region-water underwater resolve
+ * (lp_water_underwater_resolve, cycle-32 section)
+ * already carries the seven uniforms; the prim form
+ * differs only in that the fog colour/density come
+ * from the PRIM (face-0 colour, clarity density
+ * modified by 'u') and the height is the prim's
+ * level — the harness checks those inputs through
+ * lp_water_fog_modified_density, not by re-declaring
+ * the uniform block.
+ *
+ * PURE vs SESSION split (same rule as the E-4 fog and
+ * cycle-12 fade sections): the ray-parity test over
+ * explicit triangles, the U0 gate, and the modified
+ * fog density are PURE — no base state is needed, so
+ * the stub computes them for real and the harness
+ * checks them against the trunk vectors.
+ * lp_water_prim_eye_inside_mesh and
+ * lp_water_prim_swap_underwater are SESSION verbs:
+ * they need the base's scene graph (the PrimMesh,
+ * the live draw set) and the Filament engine — they
+ * return LP_NOT_LINKED until the export lands.
+ * ================================================================== */
+
+/* Fixed tilted ray for the eye test (isEyeInsideVolume:
+ * Vec3(1, 0.317, 0.113).normalized()). The tilt keeps
+ * the ray off the axis-aligned face planes and away
+ * from shared edges. */
+#define LP_WATER_PRIM_EYE_RAY_X 1.0f
+#define LP_WATER_PRIM_EYE_RAY_Y 0.317f
+#define LP_WATER_PRIM_EYE_RAY_Z 0.113f
+/* Möller–Trumbore degeneracy epsilon (|det| < 1e-8 is
+ * a miss — the ray is parallel to the triangle). */
+#define LP_WATER_PRIM_RAY_DET_EPS 1e-8f
+/* Minimum forward hit distance (t > 1e-4 — a hit AT
+ * the eye does not count). */
+#define LP_WATER_PRIM_RAY_T_MIN 1e-4f
+
+/*
+ * lp_water_prim_eye_inside_volume — WaterPrimRender.
+ * isEyeInsideVolume, PURE form over explicit local-frame
+ * triangle soup: is the eye inside this prim's water
+ * volume — inside the closed mesh (ray parity) and below
+ * the water level? local_triangles is triangle_count
+ * triangles of 9 floats each (a, b, c local-frame
+ * vertices, fan order as stored in the mesh); eye is
+ * the camera position; water_level is the plan's level;
+ * world_position / world_rotation (x,y,z,w) / scale are
+ * the prim's region-space transform. Each vertex is
+ * local -> scaled -> rotated -> translated, then the
+ * fixed tilted ray is cast from the eye and the
+ * crossings counted; odd means inside. Returns 1 when
+ * inside, 0 otherwise — including the eye at or above
+ * the level (never inside, whatever the mesh says), an
+ * empty mesh (0 crossings), and NULL arguments (caller
+ * error, 0 — never a crash). Pure: the stub computes it
+ * for real.
+ */
+int lp_water_prim_eye_inside_volume(const float* local_triangles,
+                                    int triangle_count,
+                                    const float eye[3],
+                                    float water_level,
+                                    const float world_position[3],
+                                    const float world_rotation[4],
+                                    const float scale[3]);
+
+/*
+ * lp_water_prim_underwater_effect — WaterPrimRenderer.
+ * isUnderwaterEffect, PURE: the effective underwater
+ * state for one entry — the eye is inside the prim's
+ * water volume, unless the description sets U0.
+ * has_underwater_effect 0 means the description left
+ * `U` out (params.underwaterEffect null) and the
+ * effect stays ON; has 1 with underwater_effect 0 is
+ * an explicit U0 and the effect is OFF; has 1 with
+ * value 1 is an explicit U1 and the effect is ON.
+ * Returns 1 when the swap applies, 0 otherwise.
+ * Pure: the stub computes it for real.
+ */
+int lp_water_prim_underwater_effect(int eye_inside,
+                                    int has_underwater_effect,
+                                    int underwater_effect);
+
+/*
+ * lp_water_prim_eye_inside_mesh — WaterPrimRender.
+ * isEyeInsideVolume, SESSION form over the base's
+ * mesh: the same test as lp_water_prim_eye_inside_
+ * volume, but the mesh is the opaque LpWaterPrimMesh
+ * from the base's scene graph (PrimVolume.build for
+ * parametric prims) instead of caller-supplied
+ * triangles. Returns LP_NOT_LINKED until the export
+ * lands; LP_INVALID_ARGUMENT when mesh, eye,
+ * world_position, world_rotation, scale, or out is
+ * NULL. out is left untouched until the export lands.
+ */
+LpStatus lp_water_prim_eye_inside_mesh(const LpWaterPrimMesh* mesh,
+                                       const float eye[3],
+                                       float water_level,
+                                       const float world_position[3],
+                                       const float world_rotation[4],
+                                       const float scale[3],
+                                       int* out);
+
+/*
+ * lp_water_prim_swap_underwater — WaterPrimRenderer.
+ * sync's per-prim underwater swap, as a standalone
+ * session verb: swap this prim's surface entity to
+ * its own underwater material instance
+ * (underwater.mat with the prim's own fog: face-0
+ * colour, clarity density modified by the `u` fog
+ * modifier — lp_water_fog_modified_density with
+ * underwater = 1, always the underwater branch)
+ * while underwater is 1, and back to the water.mat
+ * instance when it is 0. The swap happens only when
+ * the wanted state differs from the shown state (the
+ * trunk keeps pw.underwater per prim); the uwMi rides
+ * every sync with the prim's fog, so the swap never
+ * shows stale values. local_id is the prim's local id
+ * (the same key as lp_water_prim_draw_is_hidden).
+ * Returns LP_NOT_LINKED until the export lands;
+ * LP_INVALID_ARGUMENT when set is NULL. The draw
+ * sync (lp_water_prim_draw_sync) performs the same
+ * swap from the entry's plan-time `underwater` flag;
+ * this verb is the standalone form.
+ */
+LpStatus lp_water_prim_swap_underwater(LpWaterPrimDrawSet* set,
+                                       long local_id,
+                                       int underwater);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Filament material-instance
+ * / engine symbol (the renderer owns those; the
+ * shell's observable end is the draw set + the swap
+ * verb above); no underwater.mat GLSL symbol (the
+ * shader is Filament-side; the C ABI carries the fog
+ * inputs and the swap decision, never the source);
+ * no separate per-prim underwater-uniform struct (the
+ * region-water lp_water_underwater_resolve already
+ * carries the seven uniforms — the prim form differs
+ * only in the fog inputs, checked through
+ * lp_water_fog_modified_density); no region-water
+ * swap verb (EnvironmentRenderer's swap is the same
+ * policy inline on the region instance — the resolver
+ * and the gate ARE the shared pieces); no
+ * per-frame tick symbol beyond the sync (the sync IS
+ * the cadence — the flag is computed at plan time and
+ * the swap re-checks every sync, so an eye crossing
+ * into/out of a prim's water takes effect on the next
+ * sync); no Qt symbol. */
 
 
 #ifdef __cplusplus

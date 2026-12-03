@@ -1490,3 +1490,25 @@ add_executable(water_envmap_harness
     tools/water_envmap_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(water_envmap_harness PRIVATE include)
+
+# water_underwater_harness — mirror cycle 92 (Dec 3, 2026): Killer
+# Frost water prims, underwater variant when the eye drops below a
+# prim's level (Android remote main 84017d51; the pure :core
+# isEyeInsideVolume ray-parity test + WaterPrimRenderer's per-prim
+# underwater swap + U0 gate, computed at plan time in
+# WorldRenderer). The pure eye test is computed for real by the
+# stub, transcribed from WaterPrimRender.kt at 84017d51 (all 6 new
+# trunk vectors, plus the level-gate equality case and the
+# hollow-wall-material case); the U0 gate and the wall / uwMi fog
+# density are checked through lp_water_fog_modified_density; the
+# eye-over-mesh and swap session verbs fail honestly as
+# LP_NOT_LINKED until the base exports the ABI. Same standing as
+# the other harnesses: a LINK CHECK ONLY. The Filament consumption
+# (one underwater.mat instance per prim, swap on state change,
+# walls taking the modified density while underwater) and the live
+# legs L-WPD-16–L-WPD-20 are specified in
+# docs/WATER-PRIMS-UNDERWATER-PARAMETERS.md, not probed here.
+add_executable(water_underwater_harness
+    tools/water_underwater_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(water_underwater_harness PRIVATE include)
