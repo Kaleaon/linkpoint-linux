@@ -192,10 +192,10 @@ box = 12; see the harness header).
 
 ## 8. Verification
 
-`tools/mesh_sculpt_supply_harness.cpp` (71 checks, all `[ok]`, zero
+`tools/mesh_sculpt_supply_harness.cpp` (69 checks, all `[ok]`, zero
 warnings, g++ -std=c++17 -Wall -Wextra): S1 constants 3, S2 counts 7,
-S3 triangulate-face 16, S4 whole-mesh + bounds 8, S5 kind/decision 9,
-S6 finite-box gate 8, S7 sculpt-water model 5, S8 no-surface model 2,
+S3 triangulate-face 17, S4 whole-mesh + bounds 9, S5 kind/decision 9,
+S6 finite-box gate 9, S7 sculpt-water model 5, S8 no-surface model 2,
 S9 sculpt-displacer model 5, S10 session verb 3. The S7/S8 plan vectors
 are harness-local models of `planFor`'s surface test (mean normal per
 triangle, inverse-transpose scaled, z > 0.5), level rule (world z of the

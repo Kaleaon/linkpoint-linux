@@ -11363,3 +11363,101 @@ truth for this surface.
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
 
+
+## Cycle 104 — mesh/sculpt prim supply (LlMesh→PrimMesh) (Dec 3, 2026)
+
+- Mirror target: the mesh/sculpt prim supply (LlMesh→PrimMesh),
+  landed on Linkpoint-Android remote main
+  3b0b7c706451fd1a4f6adb450299e729b40ef4f4 (parent 1e778827,
+  tree 53e2d24d0c235c56a9b5e9ea065975abf870ddb3, committed
+  2026-12-03T14:15:41Z = 08:15:41 CST; 4 files +200/-34).
+  Commit message verified first via the GitHub API; the
+  unauthenticated API then rate-limited (shared egress IP),
+  so the four files were fetched raw from
+  raw.githubusercontent.com at 3b0b7c70 plus the 1e778827
+  parents for the diff (saved in goal
+  hidden_files/scratch-c104/). NOTE: the authenticated
+  gh.py helper 401s without the egress proxy env in the
+  command — with http_proxy/https_proxy +
+  SSL_CERT_FILE set it returns 200; the same proxy env is
+  what the push needs.
+- Landed: mesh/sculpt supply C ABI contract in
+  include/linkpoint_base.h (LpMeshFace / LpPrimTriangle /
+  LpMeshSupplyKind / LP_SCULPT_TYPE_SCULPT 1 /
+  LP_SCULPT_TYPE_MESH 5; lp_prim_mesh_face_triangle_count /
+  lp_prim_mesh_triangulate_face / lp_prim_mesh_triangulate /
+  lp_prim_mesh_bounds / lp_prim_mesh_supply_kind /
+  lp_water_prim_supply_decision /
+  lp_water_prim_is_finite_box_for_supply pure, computed for
+  real by the stub; lp_water_prim_supply_mesh session verb,
+  LP_NOT_LINKED); KDoc updates in the cycle-85 section
+  (plan_for sculpt guard gone, decision order displacer →
+  empty surface → Water, NOT_WATER now "unmarked, or no
+  surface faces", LpWaterPrimMesh supply landed) and the
+  struck cycle-85 / cycle-89 "no LlMesh→PrimMesh" /
+  "no sculpt-displacer" bullets; docs/MESH-SCULPT-SUPPLY-
+  PARAMETERS.md (Qt 6 consumption, Linux parameters, traps);
+  tools/mesh_sculpt_supply_harness.cpp + stub extension +
+  CMake target.
+- Pinned from the trunk at 3b0b7c70: PrimMesh.triangulated()
+  (one face per triangle, fresh sequential ids — triangle
+  ids, not SL face numbers; skin dropped, bind pose;
+  out-of-range triples dropped, degenerate kept, empty
+  indices mean identity); planFor sculpt guard gone,
+  finite-box now `sculpt == null && isUntorturedBox &&
+  isYawOnly`; syncWaterPrims supply branch (cpuFacesForPick
+  ?: continue — plan on a later sync; fetchers request
+  each asset once; sculpt cache key "assetId:type"; MESH
+  takes an LOD, sculpt maps do not); the six new trunk
+  tests + the two removed (sculptPrimIsNotWater,
+  meshPrimIsNotWater) reproduced in the harness (T3 level
+  30.5, T6 cut rect (9,18,11,22) z (29.5,30.5) PRIMS wake
+  2). The trunk's `topTriangles` count is NOT pinned (it
+  depends on the build detail); the harness pins the same
+  invariants with its own fixture (top quad = 2 triangles,
+  whole box = 12).
+- Deliberately NOT declared: no Sculpt.build / LlMesh.decode
+  symbol, no MeshFetcher / SculptFetcher symbol, no LOD
+  symbol beyond cycle-13, no skinning symbol, no
+  per-triangle surface-test symbol (planFor's per-face test
+  on the triangulated mesh + the existing
+  lp_water_prim_is_surface_face cover it), no Filament /
+  renderer symbol, no Qt symbol. Traps pinned: ids are
+  triangle ids; finite-box is parametric-only by explicit
+  gate; pending is a skip, never NotWater; degenerate
+  triangles kept; sculpt cache key includes the type.
+- Verified: mesh_sculpt_supply harness compiles clean
+  (g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, all
+  69 stub checks pass (S1 3, S2 7, S3 17, S4 9, S5 9, S6 9,
+  S7 5, S8 2, S9 5, S10 3); full suite TOTAL 7111 [ok]
+  across 80 harnesses (7042 cycle-97 baseline + 69 new),
+  0 [FAIL] markers, all exits 0, zero compile warnings;
+  run log at goal hidden_files/scratch-c104/run_all.log.
+  (One count correction made in the follow-up commit: the
+  parameters doc first said 71 checks — the measured total
+  is 69.) Local OpenSim answers on 127.0.0.1:9000 (HTTP 404
+  = grid listening; grid was UP at cycle start and close,
+  no restore needed); nothing downloaded, /tmp harness
+  binaries removed.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live water-prims
+  legs L-WPD-1–L-WPD-37 wait on the .so (+ Qt 6 + the
+  Filament 3D view + a live session with scripted water
+  prims); the sculpt-water live leg (sculpt-map + mesh
+  water prims vs the local OpenSim, asset download →
+  later-sync plan → Water, level 30.5, no finite-box
+  walls) is defined by the trunk tests in §5 of the
+  parameters doc.
+- Catch-up for next cycle: base C ABI export landing → link
+  real .so → all 80 harnesses live vs local OpenSim → Qt 6
+  build proof on a machine with Qt.
+- Base follow-ups BF-WPD-1..BF-WPD-8 / BF-87-1 / BF-91-1 /
+  BF-91-2 are the base sessions' work. The header stays a
+  documented target contract until the export lands.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; Session 2 flag
+  stands). No WORK-QUEUE claim.
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).
