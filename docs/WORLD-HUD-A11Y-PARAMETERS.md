@@ -209,8 +209,11 @@ fill only. Roles match the labels.
 the 8 rotated bounding-box corners through `HudLayout.fitMatrix`),
 enlarged to the 48 dp minimum target, off-screen nodes omitted.
 Overlapping hits resolve HUD-first, then hit priority, then the
-smaller rect. HUD nodes sort by (top/24, left, −priority), root
-prim first. World nodes project through the live camera pose;
+smaller rect. HUD nodes sort by (top/24, left, −priority);
+hit priority is `front_view_z` for the root prim (link 1) and
+`front_view_z + 10` for any non-root prim, so child prims
+outrank the root within a row and in hit resolution ([c79] —
+the cycle-78 text had this backwards, "root prim first"). World nodes project through the live camera pose;
 nodes behind the near plane (0.1) or with centre outside ±1.15 NDC
 are dropped.
 

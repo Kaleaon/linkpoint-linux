@@ -9368,3 +9368,147 @@ it: fixed the defects, verified, recorded, and pushed.
   (pre-existing since cycle 2, not fixed here).
 - Base-seed untouched (U-67 in flight there; read-only
   reference only).
+
+# Verification record — Linkpoint Linux, mirror cycle 80 (Dec 2, 2026)
+
+Cycle 80 mirror target: theme system re-verification / delta
+mirror. Reference: Android trunk theme system at remote main
+9caf359c ("fix(studio-takeover): restore CI/lint/guardrail
+regressions from AI Studio push e71692c4, keep its new work"),
+read in full via the GitHub API route (blob-sha-verified):
+Palettes.kt (blob e90a24e0), LayoutPacks.kt (a8072abe),
+ColorContrast.kt (47279c60), Theme.kt (eee4f31e),
+AppearancePicker.kt (d313aaad), ThemeAndLayoutTest.kt
+(f41be548), Prefs.kt (748f2763). Cross-check: Windows bridge
+at linkpoint-pc remote 8cbce1f3 (Theme.kt e1155ef7,
+docs/THEMING-PARITY.md f5a659c4).
+
+## 1. What was re-verified (theme — VERIFIED-ALREADY, no drift)
+
+- 24 shared palettes: ZERO diffs — names, light flags, notes,
+  and all 23 x 24 = 552 token values verbatim identical
+  between the Linux stub tables (cycle 35, from 4c7ea6f7) and
+  Android 9caf359c (mechanically compared, not eyeballed).
+- 6 landed layout-pack geometries: ZERO diffs — corners,
+  border width, void flag, uppercase headers, spacing,
+  letter spacing, headline weight, font classes (metro,
+  lcars, art_deco/rule_rail, terminal, modern_glass/
+  polished, press).
+- Family partition for the 24: 5/5/4/10 (D-L-THEME-8),
+  matching Android's family() rule.
+- Contrast math (ColorContrast.kt): WCAG 4.5/3.0, 16-step
+  binary search, 0.35 prefer-light threshold, same
+  ensure / ensure-against-both / best-on-color shapes.
+- LCARS void rule: pure-black bg 0xFF000000, surf
+  0xFF0E0E14, surf2 0xFF1A1A24, light-palette ink swap
+  0xFFF4F6FA / 0xFFC2C9D6 — matches Theme.kt forceVoid.
+- Blend fractions pinned in the header match Theme.kt:
+  priC void 0.72, sec containers 0.76/0.65, tert 0.78/0.68,
+  err 0.84/0.72, outv void 0.55, surfLow 0.55, surfHighest
+  0.08/0.10, surfDim light 0.06.
+- Persistence: Prefs keys "palette" / "layout", defaults
+  ink / polished (= design key modern_glass); unknown keys
+  fall back at read time (D-L-THEME-2). Picker surface:
+  AppearanceBottomSheet + SettingsScreen items; Linux
+  params doc specifies Settings -> Appearance, theme.json
+  v1 under ~/.config/linkpoint/.
+- 1440e2c4 contrast values: aero pri 0xFF39B6F0 vs bg
+  ratio 2.11, solarpunk pri 0xFF38B56A vs bg ratio 2.49 —
+  present VERBATIM in both the current reference and the
+  Linux contract. No delta: the >= 3.0 chrome floor is the
+  builder's ensureMinContrast (already modelled), not a
+  raw-token change. No PR #7 follow-up owed on token values.
+
+## 2. Reference drift found — NOT landed (next-cycle target)
+
+Android 9caf359c ships MORE than the brief's 24 x 6 = 144:
+30 palettes x 8 layout packs = 240 combinations
+(ThemeAndLayoutTest asserts 30 / 8, originals preserved).
+The additions arrived in Joe's Studio push e71692c4
+(Dec 2, 16:42 CST) and were kept by 9caf359c:
+
+- 6 new palettes, appended after solarpunk in trunk order:
+  cyberv (Cyber Violet), phosphor (Phosphor Matrix),
+  obsidian_copper (Obsidian Copper), celestial (Celestial
+  Sapphire), frost (Nordic Frost, light), parchment
+  (Parchment Warm, light). Family partition becomes
+  7/5/7/11 (TN 7 / CA 5 / DAY 7 / MJ 11).
+- 2 new layout packs: orbital (Orbital HUD, ORBITAL_HUD,
+  corners 14/20/26, border 1, spacing 10, tracking 1.0,
+  uppercase, BOLD) and compact (Compact Dock, COMPACT_DOCK,
+  corners 6/10/14, border 0.75, spacing 8, tracking 0.2).
+- Design defines exactly 9 packs (layout-variations.json:
+  metro, lcars, frutiger_aero, art_deco, terminal,
+  modern_glass, material3, cyberpunk, press) — orbital /
+  compact have NO design-canonical identity, so landing
+  them into the design-order table would invent design ids
+  (cycle-35 rule). The Windows bridge (pc 8cbce1f3) also
+  sits at 24 x 6. This delta is a full new mirror target
+  for a later cycle (all five platforms together — Linux
+  must not run ahead alone), not a fix for this
+  re-verification cycle. Exact values pinned in
+  hidden_files/scratch-c80/ (Palettes.kt, LayoutPacks.kt,
+  ThemeAndLayoutTest.kt as fetched at 9caf359c).
+
+## 3. What landed this cycle (one bounded chunk — [c79] fix)
+
+The secondary check found the cycle-78 HUD piece BACKWARDS
+against the corrected [c79] spec (mirror78-android-spec.md
+§9): the header and params doc said "link 1 first" / "root
+prim first", but the trunk rule is `priority = (idx > 0 ?
+10f : 0f) + frontViewZ` (HudRenderer.kt:247) — non-root
+prims (+10) outrank the root within a row and in hit
+resolution. The sort comparator itself was neutral (sorts
+by -hit_priority); no symbol computed hit_priority at all.
+
+- include/linkpoint_base.h: LP_WORLD_HUD_NON_ROOT_PRIORITY_BONUS
+  10.0f; corrected the two "link 1 first" comments;
+  new pure lp_world_hud_hit_priority(link_index,
+  front_view_z, priority_out).
+- tools/linkpoint_base_stub.cpp: the helper, computed for
+  real (negative index / NULL out -> LP_INVALID_ARGUMENT).
+- tools/world_hud_harness.cpp: new W17 section, 8 checks
+  (bonus constant, root 0.5 / child 10.5 / child-zero 10.0
+  / root-zero 0.0, both rejections, end-to-end sort:
+  child outranks root despite lower front_view_z).
+- docs/WORLD-HUD-A11Y-PARAMETERS.md: "root prim first" ->
+  the +10 rule with the [c79] correction noted.
+- No theme files touched: the theme contract is verified,
+  not re-landed. Base-seed untouched (U-67 in flight).
+
+## 4. How it was verified
+
+- Full harness suite re-run TWICE (pre-fix baseline, then
+  post-fix): all 62 harnesses compile clean (g++
+  -std=c++17 -Wall -Wextra, zero warnings) and run.
+  Pre-fix TOTAL 5604 [ok], 0 [FAIL] — exactly the
+  cycle-79 baseline. Post-fix TOTAL 5612 [ok], 0 [FAIL]
+  (5604 + 8 new W17 checks); run-log diff vs the pre-fix
+  run shows world_hud_harness as the only changed
+  harness (189 -> 197 [ok]). Run logs:
+  hidden_files/scratch-c80/run_all.log (post-fix) and
+  run_all-prefix.log (pre-fix baseline).
+- Theme comparison done mechanically (Python over the
+  fetched trunk files vs the stub tables), not by eye:
+  0 diffs across the 24 shared palettes and 6 landed
+  pack geometries.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 =
+  grid listening; grid was UP at cycle start, no restore
+  needed); nothing downloaded, /tmp harness binaries
+  removed.
+
+## 5. What is still pending (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI
+  export yet); live theme legs L1–L5 + live HUD legs L1–L7
+  wait on the .so (+ Qt 6, + a live session).
+- The 6-palette / 2-pack Studio delta (section 2) is the
+  next theme target — needs the design decision for
+  trunk-only packs + all-five-platform landing.
+- animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the
+  55 GB floor throughout (no downloads anywhere until
+  headroom returns or Joe calls it).

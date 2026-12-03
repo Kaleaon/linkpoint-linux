@@ -53,8 +53,12 @@
  * unnamed avatar fallback, named object with hover,
  * unnamed unscripted fallback. W15 tap rule: <=24 px
  * and <500 ms, or exploration waives duration only.
- * W16 HUD scale/offset clamps. W17 scene-node + invalidate
- * session verbs fail honestly.
+ * W16 HUD scale/offset clamps. W17 HUD hit priority
+ * ([c79]): root idx 0 -> front_view_z alone, any child
+ * prim idx > 0 -> front_view_z + 10.0, so child prims
+ * outrank the root within a row and in hit resolution.
+ * W12 also covers the scene-node + invalidate session
+ * verbs failing honestly.
  *
  * Traps this harness pins (do not "fix" them): the resolve
  * order is declaration order with exact-chord-first (Shift+A
@@ -70,7 +74,11 @@
  * split is not copied); virtual ids use the full 32-bit
  * local id, never the trunk's 28-bit mask (T2); plain Tab
  * can never be bound to a world action (T13); touch
- * strafe is a recorded gap, not a D-pad feature (T3).
+ * strafe is a recorded gap, not a D-pad feature (T3);
+ * hit priority is NOT "link 1 first" — the cycle-78
+ * reading was backwards ([c79]): non-root prims carry
+ * +10 and outrank the root, front_view_z only breaks
+ * ties among same-link prims.
  */
 
 #include <cstdint>
@@ -763,6 +771,42 @@ int main() {
           float_near(lp_world_hud_clamp_offset(-2.0f), -1.5f, 0.0001f));
     check("offset 0.5 passes through",
           float_near(lp_world_hud_clamp_offset(0.5f), 0.5f, 0.0001f));
+
+    std::printf("W17 HUD hit priority (+10 non-root rule, [c79])\n");
+    float pri = -1.0f;
+    check("non-root bonus constant is 10.0",
+          float_near(LP_WORLD_HUD_NON_ROOT_PRIORITY_BONUS, 10.0f, 0.0001f));
+    rc = lp_world_hud_hit_priority(0, 0.5f, &pri);
+    check("root (idx 0) priority is front_view_z alone",
+          rc == LP_OK && float_near(pri, 0.5f, 0.0001f));
+    rc = lp_world_hud_hit_priority(1, 0.5f, &pri);
+    check("child (idx 1) priority is front_view_z + 10",
+          rc == LP_OK && float_near(pri, 10.5f, 0.0001f));
+    rc = lp_world_hud_hit_priority(2, 0.0f, &pri);
+    check("child (idx 2) with zero depth is 10.0, still above any root",
+          rc == LP_OK && float_near(pri, 10.0f, 0.0001f));
+    rc = lp_world_hud_hit_priority(0, 0.0f, &pri);
+    check("root with zero depth is 0.0",
+          rc == LP_OK && float_near(pri, 0.0f, 0.0001f));
+    rc = lp_world_hud_hit_priority(-1, 0.5f, &pri);
+    check("negative link index rejected",
+          rc == LP_INVALID_ARGUMENT);
+    rc = lp_world_hud_hit_priority(1, 0.5f, nullptr);
+    check("NULL out pointer rejected",
+          rc == LP_INVALID_ARGUMENT);
+    /* Direction end-to-end: same row + left, the child
+     * sorts ahead of the root even when the root is
+     * front-most (root front 0.9, child front 0.1). */
+    LpWorldHudNode dir_nodes[2];
+    std::memset(dir_nodes, 0, sizeof(dir_nodes));
+    dir_nodes[0].top = 10; dir_nodes[0].left = 40;
+    lp_world_hud_hit_priority(0, 0.9f, &dir_nodes[0].hit_priority);
+    dir_nodes[1].top = 12; dir_nodes[1].left = 40;
+    lp_world_hud_hit_priority(1, 0.1f, &dir_nodes[1].hit_priority);
+    rc = lp_world_hud_nodes_sort(dir_nodes, 2);
+    check("child outranks root in sort despite lower front_view_z",
+          rc == LP_OK && float_near(dir_nodes[0].hit_priority, 10.1f, 0.0001f) &&
+          float_near(dir_nodes[1].hit_priority, 0.9f, 0.0001f));
 
     std::printf("world_hud_harness: %d checks, %d failures\n",
                 checks, failures);

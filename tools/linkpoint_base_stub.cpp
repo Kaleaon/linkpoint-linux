@@ -15544,6 +15544,18 @@ int world_hud_node_cmp(const void* pa, const void* pb) {
 }
 } // namespace
 
+LpStatus lp_world_hud_hit_priority(int32_t link_index,
+                                   float front_view_z,
+                                   float* priority_out) {
+    if (priority_out == nullptr) return LP_INVALID_ARGUMENT;
+    if (link_index < 0) return LP_INVALID_ARGUMENT;
+    *priority_out = (link_index > 0
+                          ? LP_WORLD_HUD_NON_ROOT_PRIORITY_BONUS
+                          : 0.0f) +
+                     front_view_z;
+    return LP_OK;
+}
+
 LpStatus lp_world_hud_nodes_sort(LpWorldHudNode* nodes,
                                  int32_t count) {
     if (count < 0) return LP_INVALID_ARGUMENT;

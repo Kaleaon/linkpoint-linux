@@ -23784,14 +23784,24 @@ typedef struct LpWorldCapturedInput {
 #define LP_WORLD_SCENE_NODE_ID_BASE 0x200000000LL
 #define LP_WORLD_NODE_ID_LOCAL_MASK 0xFFFFFFFFLL
 
+/* Non-root HUD prim priority bonus (spec [c79],
+ * HudRenderer.kt virtualNodes :247): a child prim's
+ * hit_priority is front_view_z + 10.0, the root's is
+ * front_view_z alone — so within a row bucket and in
+ * hit resolution, child prims outrank the root. The
+ * cycle-78 contract had this backwards ("link 1
+ * first"); corrected in mirror cycle 80. */
+#define LP_WORLD_HUD_NON_ROOT_PRIORITY_BONUS 10.0f
+
 /* One projected worn-HUD prim for TalkBack / Switch Access
  * exploration (HudRenderer.kt virtualNodes -> VirtualWorldNode).
  * virtual_id is assigned by lp_world_hud_virtual_id;
  * label is built by lp_world_hud_node_label; rect is in
  * screen pixels, already expanded to the 48 dp minimum
  * target around its centre and clamped to the view.
- * hit_priority orders overlapping nodes (link 1 first,
- * then front-most). */
+ * hit_priority orders overlapping nodes (non-root prims
+ * first: a child prim carries +10 over the root, then
+ * front-most — spec [c79]). */
 typedef struct LpWorldHudNode {
     int64_t virtual_id;
     int32_t left;
@@ -24274,9 +24284,27 @@ LpStatus lp_world_hud_expand_bounds(int32_t left, int32_t top,
                                     int32_t* out_bottom);
 
 /*
+ * lp_world_hud_hit_priority — the hit_priority of one
+ * worn-HUD prim's virtual node (spec [c79],
+ * HudRenderer.kt virtualNodes :247):
+ *   priority = (link_index > 0 ? 10.0f : 0.0f) + front_view_z
+ * link_index 0 is the linkset root; any child prim
+ * (link_index > 0) carries the +10 bonus and outranks
+ * the root within a row bucket and in hit resolution.
+ * front_view_z passes through unclamped, as in the
+ * trunk. A negative link_index returns
+ * LP_INVALID_ARGUMENT; a NULL out pointer returns 1.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_hud_hit_priority(int32_t link_index,
+                                   float front_view_z,
+                                   float* priority_out);
+
+/*
  * lp_world_hud_nodes_sort — order nodes for TalkBack /
  * Switch Access exploration: by (top / 24), then left,
- * then -hit_priority (link 1 first, then front-most).
+ * then -hit_priority (non-root prims first via the +10
+ * rule, then front-most — spec [c79]).
  * Sorts in place. Pure: computed for real by the stub.
  */
 LpStatus lp_world_hud_nodes_sort(LpWorldHudNode* nodes,
