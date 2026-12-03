@@ -1587,3 +1587,25 @@ add_executable(turbulence_harness
     tools/turbulence_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(turbulence_harness PRIVATE include)
+
+# analytic_fallback_harness — mirror cycle 97 (Dec 3, 2026):
+# analytic four-wave fallback on prim water (Android remote
+# main 20ed5243, the SAME trunk commit cycle 96 pinned for
+# T — "feat(app): Killer Frost water prims — T turbulence
+# on prim water"). The three pure helpers (slope loop +
+# footprint fade + (1 + T) / fresnel / normal) are computed
+# for real by the stub against the trunk's water.mat
+# :220-254 analytic branch and the WaterPrimRenderer.kt
+# :313-318 wave tables; the per-sync application (wave
+# tables once at create, uTime / uPixelAngle /
+# uFresnelScale / uFresnelOffset / uTurbulence per kept
+# prim per sync inside lp_water_prim_draw_sync) is pinned
+# through a harness-local model — the sync itself stays
+# LP_NOT_LINKED until the base exports the ABI. Same
+# standing as the other harnesses: a LINK CHECK ONLY.
+# water.mat did NOT change on the trunk this cycle (the
+# analytic branch is already in 20ed5243); no Qt 6 build.
+add_executable(analytic_fallback_harness
+    tools/analytic_fallback_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(analytic_fallback_harness PRIVATE include)

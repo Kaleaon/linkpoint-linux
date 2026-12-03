@@ -11238,3 +11238,128 @@ truth for this surface.
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
 
+## Cycle 97 — D96-3 analytic four-wave fallback port (Dec 3, 2026)
+
+- Mirror target: D96-3 analytic four-wave fallback port
+  (water-prims stack) — the trunk has an analytic
+  four-wave fallback for prim water (water.mat :220–254);
+  the Windows bridge has none (cycle-96 finding D96-3).
+  The trunk commit is the SAME one cycle 96 pinned for
+  T: Linkpoint-Android remote main
+  20ed52435f506029ec9a278738b070891ccfe800 (parent
+  1e424b26, tree 5f55d3f4, committed 2026-12-03T09:45:26Z).
+  Commit + all three blobs re-verified via the GitHub API
+  this cycle (git blob SHA-1 recomputed from the decoded
+  content with the "blob <size>\0" frame, all MATCH — the
+  first attempt hashed the raw content and mismatched;
+  the frame is what git hashes): water.mat 8f354694
+  (19,686 B), WaterPrimRenderer.kt 165842ea (26,760 B),
+  WaterPrimRender.kt 4baba386 (24,945 B).
+- Landed: analytic-fallback C ABI contract in
+  include/linkpoint_base.h (wave-table constants
+  LP_WATER_PRIM_ANALYTIC_FREQUENCY / PHASE / AMPLITUDE /
+  DIRECTION01 / DIRECTION23 + NORMAL_SCALE 0.06 + PI
+  3.14159 (the .mat literal) + FOOTPRINT_MIN_VIEW_Z 0.1
+  + RADIANCE_SCALE 1.0; three pure helpers
+  lp_water_prim_analytic_slope [4-wave loop + footprint
+  fade + (1 + T)] / _fresnel / _normal [stub computes for
+  real]; +0 session verbs — the feed rides the existing
+  per-sync loop lp_water_prim_draw_sync); docs/
+  ANALYTIC-FALLBACK-PARAMETERS.md (new; model, wave
+  tables, feed, footprint fade, fresnel order, the
+  wake-exclusion rule, Qt 6 consumption, traps, live
+  legs L-WPD-34–L-WPD-37); tools/
+  analytic_fallback_harness.cpp + stub extension + CMake
+  target; docs/VERIFICATION.md cycle-97 record (this
+  entry).
+- Pinned from the trunk at 20ed5243: the branch gate
+  (uUseNormalMap > 0.5 mapped, else analytic, :158/:220);
+  the .mat :233–254 lines verbatim (footprint =
+  distanceToCamera * uPixelAngle / max(viewDir.z, 0.1);
+  weight = clamp(1 − footprint*frequency/3.14159, 0, 1);
+  arg = dot(direction, vWorld.xy)*frequency + uTime*phase;
+  slope += direction*amplitude*frequency*cos(arg)*weight;
+  slope *= (1 + T); normal = normalize(vec3(−slope *
+  uNormalScale, 1.0)); normalIbl = normal; cosV =
+  max(dot(normal, viewDir), 0); f1 = clamp(uFresnelOffset
+  − uFresnelScale*cosV, 0, 1); reflectance = clamp(f1*f1*4,
+  0, 1); radianceScale = 1.0); the wave tables
+  (WaterPrimRenderer.kt :313–318, same constants
+  EnvironmentRenderer sets on region water); the feed
+  (tables + uNormalScale once at create; uTime =
+  scaledTime(timeSeconds, p.timeScale), uPixelAngle,
+  uFresnelScale/uFresnelOffset from the resolved params
+  — description `fresnel` key or EEP water,
+  WaterPrimRender.kt :478–479, no fixed numeric default —
+  per sync, :403–404/:424–425); the fresnel order
+  (:247–253 before the wake at :255–260); the wake
+  exclusion (wake accumulated before the branch,
+  applied after both branches, NEVER scaled by T).
+- One harness failure owned and fixed in-cycle: the first
+  run failed four S1 slope checks on a 2.5e-5 diff — float
+  noise, not a formula error. The phase arguments are
+  large (tens of radians — wave 0 arg ~55.7), so float
+  rounding of arg (~3e-6 rad) times amplitude × frequency
+  (~9) puts ~2.5e-5 into the slope; the 1e-5 tolerance was
+  too tight for a float-vs-double slope comparison. The
+  tolerance for stub-vs-double slope checks widened to
+  1e-3 with the reason recorded in the harness and the
+  parameters doc §6 (a real error moves the slope by
+  ~0.1–1.0). The code was right; the test was wrong
+  (cycle-96 class).
+- Deliberately NOT declared: no new session verb (the feed
+  rides lp_water_prim_draw_sync); no LpWaterPrimUniformFeed
+  extension (builder signature frozen by cycle 95 — the
+  analytic inputs already ride the sync); no Filament /
+  engine / Texture symbol; no water.mat GLSL symbol (the
+  shader text is pinned on the CPU side, not carried on
+  the ABI); no wake helper (displacerCut is the cycle-89
+  displacer chunk's domain — only the ordering rule is
+  pinned here); no underwater / region-water / wall symbol
+  for the fallback (the region water runs the same branch
+  through the same uniforms; the walls are prim_blend);
+  no normal-map fetch symbol (BF-WPD-8 — the fetch is what
+  retires the fallback); no R/D/P/C/V/Y symbol (still owed
+  on the trunk — NOT folded into this cycle). COUNTED
+  NAMES: +0 session verbs; the three pure helpers are NOT
+  counted (cycle-57 precedent).
+- Verified: analytic_fallback_harness compiles clean (g++
+  -std=c++17 -Wall -Wextra, zero warnings) + runs, all 46
+  stub checks pass (C1 constants 9, S1 slope 10, F1
+  fresnel 6, N1 normal 5, W1 wake exclusion 4, M1 feed
+  model 4, E1 NULL errors 8); full suite TOTAL 7042 [ok]
+  across 79 harnesses (6996 cycle-96 baseline + 46 new),
+  0 [FAIL] markers, all exits 0, zero compile warnings;
+  run log at goal hidden_files/scratch-c97/run_all.log.
+  Suite note: the first full-suite run was SIGTERM-killed
+  at ~6 min with 44/79 sections done (log intact through
+  photo_studio); the remainder was resumed in two chunks
+  from a stub object kept in scratch-c97, and the totals
+  above are from the completed single log (pr12 appears
+  once; analytic 46, turbulence 42 intact). Local OpenSim
+  answers on 127.0.0.1:9000 (HTTP 404 = grid listening;
+  grid was UP at cycle start and close, no restore
+  needed); nothing downloaded, /tmp harness binaries
+  removed.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live water-prims
+  legs L-WPD-1–L-WPD-37 wait on the .so (+ Qt 6 + the
+  Filament 3D view + a live session with scripted water
+  prims). L-WPD-34–L-WPD-37 are unblocked on the trunk
+  side but their base-export half (the feed-carrying draw
+  sync, BF-WPD-7, + the normal-map texture handoff,
+  BF-WPD-8) is still owed by the base sessions.
+- Catch-up for next cycle: base C ABI export landing →
+  link real .so → all 79 harnesses live vs local OpenSim
+  → Qt 6 build proof on a machine with Qt.
+- Base follow-ups BF-WPD-1..BF-WPD-8 / BF-87-1 / BF-91-1 /
+  BF-91-2 are the base sessions' work. The header stays a
+  documented target contract until the export lands.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).
+

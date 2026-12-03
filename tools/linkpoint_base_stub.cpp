@@ -20004,5 +20004,151 @@ LpStatus lp_water_prim_turbulence_analytic_slope(
     return LP_OK;
 }
 
+/* ------------------------------------------------------------------
+ * Analytic four-wave fallback — mirror cycle 97 (Dec 3, 2026):
+ * the water.mat :220-254 uUseNormalMap == 0 branch, the
+ * web renderer's WATER_WAVES model (WaterPrimRenderer.kt
+ * :313-318 wave tables, set once at create; per-sync
+ * uTime / uPixelAngle / uFresnelScale / uFresnelOffset).
+ * Pure helpers, computed for real. The per-sync
+ * application lives inside lp_water_prim_draw_sync
+ * (already declared, still LP_NOT_LINKED) — the stub
+ * holds no live draw set, so there is no session verb
+ * to fail honestly here. The wake is deliberately NOT
+ * an input anywhere below: it is accumulated before
+ * the branch and added to the already-built normal
+ * after it (water.mat :255-260), never scaled by T —
+ * see the WAKE EXCLUSION in the header.
+ * ------------------------------------------------------------------ */
+
+LpStatus lp_water_prim_analytic_slope(
+    const float world_xy[2],
+    float distance_to_camera,
+    float pixel_angle,
+    float view_dir_z,
+    float time,
+    float turbulence,
+    float slope_out[2]) {
+    if (world_xy == nullptr || slope_out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* footprint = distanceToCamera * uPixelAngle /
+     * max(viewDir.z, 0.1) (water.mat :234) — the 0.1
+     * floor is the grazing guard. */
+    const float view_z =
+        view_dir_z < LP_WATER_PRIM_ANALYTIC_FOOTPRINT_MIN_VIEW_Z
+            ? LP_WATER_PRIM_ANALYTIC_FOOTPRINT_MIN_VIEW_Z
+            : view_dir_z;
+    const float footprint =
+        distance_to_camera * pixel_angle / view_z;
+    /* Direction pairs, unpacked from the packed
+     * uDirection01 / uDirection23 tables (:225-230):
+     * dir0 (1, 0.3), dir1 (0.4, 0.75), dir2 (-0.5, 0.7),
+     * dir3 (0.63, -0.3). Pinned as set — NOT unit
+     * vectors, do not normalise. */
+    const float dir_x[4] = {
+        LP_WATER_PRIM_ANALYTIC_DIRECTION01[0],
+        LP_WATER_PRIM_ANALYTIC_DIRECTION01[2],
+        LP_WATER_PRIM_ANALYTIC_DIRECTION23[0],
+        LP_WATER_PRIM_ANALYTIC_DIRECTION23[2]};
+    const float dir_y[4] = {
+        LP_WATER_PRIM_ANALYTIC_DIRECTION01[1],
+        LP_WATER_PRIM_ANALYTIC_DIRECTION01[3],
+        LP_WATER_PRIM_ANALYTIC_DIRECTION23[1],
+        LP_WATER_PRIM_ANALYTIC_DIRECTION23[3]};
+    float slope_x = 0.0f;
+    float slope_y = 0.0f;
+    for (int i = 0; i < 4; i++) {
+        /* weight = clamp(1.0 - footprint * frequency[i]
+         * / 3.14159, 0.0, 1.0) (:237-238) — the .mat's PI
+         * literal, pinned as written. */
+        float weight = 1.0f - footprint *
+            LP_WATER_PRIM_ANALYTIC_FREQUENCY[i] /
+            LP_WATER_PRIM_ANALYTIC_PI;
+        if (weight < 0.0f) weight = 0.0f;
+        if (weight > 1.0f) weight = 1.0f;
+        /* arg = dot(direction[i], vWorld.xy) *
+         * frequency[i] + uTime * phase[i] (:239);
+         * slope += direction[i] * amplitude[i] *
+         * frequency[i] * cos(arg) * weight (:240-241). */
+        const float arg =
+            (dir_x[i] * world_xy[0] + dir_y[i] * world_xy[1]) *
+                LP_WATER_PRIM_ANALYTIC_FREQUENCY[i] +
+            time * LP_WATER_PRIM_ANALYTIC_PHASE[i];
+        const float term =
+            LP_WATER_PRIM_ANALYTIC_AMPLITUDE[i] *
+            LP_WATER_PRIM_ANALYTIC_FREQUENCY[i] *
+            std::cos(arg) * weight;
+        slope_x += dir_x[i] * term;
+        slope_y += dir_y[i] * term;
+    }
+    /* slope *= 1.0 + uTurbulence (:245) — after the wave
+     * loop, before the normal is built; the SAME factor
+     * cycle 96 pinned for both paths. */
+    const float factor =
+        1.0f + lp_water_prim_turbulence_clamp(turbulence);
+    slope_out[0] = slope_x * factor;
+    slope_out[1] = slope_y * factor;
+    return LP_OK;
+}
+
+LpStatus lp_water_prim_analytic_fresnel(
+    const float normal[3],
+    const float view_dir[3],
+    float fresnel_offset,
+    float fresnel_scale,
+    float* reflectance_out) {
+    if (normal == nullptr || view_dir == nullptr ||
+        reflectance_out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* cosV = max(dot(normal, viewDir), 0.0) (:248) —
+     * the .mat clamps below only; the dot of two unit
+     * vectors needs no upper clamp, and none is added. */
+    float cos_v = normal[0] * view_dir[0] +
+                  normal[1] * view_dir[1] +
+                  normal[2] * view_dir[2];
+    if (cos_v < 0.0f) cos_v = 0.0f;
+    /* f1 = clamp(uFresnelOffset - uFresnelScale * cosV,
+     * 0.0, 1.0) (:249-250); reflectance = clamp(f1 * f1
+     * * 4.0, 0.0, 1.0) (:251). The normal here is the
+     * PRE-WAKE analytic normal — the fresnel is computed
+     * before the wake is applied (:255-260). */
+    float f1 = fresnel_offset - fresnel_scale * cos_v;
+    if (f1 < 0.0f) f1 = 0.0f;
+    if (f1 > 1.0f) f1 = 1.0f;
+    float reflectance = f1 * f1 * 4.0f;
+    if (reflectance > 1.0f) reflectance = 1.0f;
+    *reflectance_out = reflectance;
+    return LP_OK;
+}
+
+LpStatus lp_water_prim_analytic_normal(
+    const float slope[2],
+    float normal_scale,
+    float normal_out[3],
+    float normal_ibl_out[3]) {
+    if (slope == nullptr || normal_out == nullptr ||
+        normal_ibl_out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* normal = normalize(vec3(-slope * uNormalScale,
+     * 1.0)) (:246-247); normalIbl = normal (:248) — the
+     * two are the SAME value in the analytic path. The
+     * length is always >= 1 (z is 1.0), so there is no
+     * degenerate zero-length case. */
+    const float nx = -slope[0] * normal_scale;
+    const float ny = -slope[1] * normal_scale;
+    const float inv =
+        1.0f / std::sqrt(nx * nx + ny * ny + 1.0f);
+    normal_out[0] = nx * inv;
+    normal_out[1] = ny * inv;
+    normal_out[2] = inv;
+    normal_ibl_out[0] = normal_out[0];
+    normal_ibl_out[1] = normal_out[1];
+    normal_ibl_out[2] = normal_out[2];
+    return LP_OK;
+}
+
 
 } // extern "C"

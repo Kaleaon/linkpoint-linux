@@ -31332,6 +31332,327 @@ LpStatus lp_water_prim_turbulence_analytic_slope(
  * the sync (the sync IS the cadence); no Qt symbol
  * (Qt 6 owns only the surrounding UI). */
 
+/*
+ * ---- Killer Frost water prims: ANALYTIC FOUR-WAVE
+ * FALLBACK ON PRIM WATER (mirror cycle 97, Dec 3, 2026)
+ * — the C ABI consumer contract: the symbols the
+ * Qt/Filament side uses to feed the analytic fallback
+ * uniforms, and the CPU-side reference model of what
+ * water.mat does in the uUseNormalMap == 0 branch
+ * (:220-254). Source: Linkpoint-Android remote main
+ * 20ed52435f506029ec9a278738b070891ccfe800 (parent
+ * 1e424b26ef6464395488f6e66650c417434cf5bc, tree
+ * 5f55d3f4358c7c95cfe87c00f4b56fefdb2b7c88,
+ * committed 2026-12-03T09:45:26Z) — the SAME trunk
+ * commit cycle 96 pinned for T. Files:
+ * materials/water.mat (blob
+ * 8f3546943a00734f1cfdec8c4f330a90c60444b9, 19,686 B),
+ * WaterPrimRenderer.kt (blob
+ * 165842ea94816ee03af940e2c59dad6b08cc3767, 26,760 B),
+ * WaterPrimRender.kt (blob
+ * 4baba386d781c460cc8faf86302725028104298b, 24,945 B).
+ * Commit + all three blobs re-verified via the GitHub
+ * API this cycle (git blob SHA-1 recomputed from the
+ * decoded content with the "blob <size>\0" frame, all
+ * MATCH — the first attempt hashed the raw content and
+ * mismatched; the frame is what git hashes).
+ *
+ * THE BRANCH: water.mat :158 takes the normal-mapped
+ * path when uUseNormalMap > 0.5 and the analytic
+ * fallback otherwise (:220, "else"). The fallback runs
+ * until the normal map is fetched and bound — the
+ * region water runs it too (it has no description and
+ * never sets uUseNormalMap), and every prim runs it
+ * from create until its map lands. The fallback is the
+ * web renderer's four-wave model (WATER_WAVES in
+ * sky.ts), ported verbatim; the .mat header says so
+ * (:1-7).
+ *
+ * THE .MAT (:220-254, verbatim where quoted):
+ *   vec4 frequency = materialParams.uFrequency;
+ *   vec4 phase = materialParams.uPhase;
+ *   vec4 amplitude = materialParams.uAmplitude;
+ *   vec2 direction[4];
+ *   direction[0] = materialParams.uDirection01.xy;
+ *   direction[1] = materialParams.uDirection01.zw;
+ *   direction[2] = materialParams.uDirection23.xy;
+ *   direction[3] = materialParams.uDirection23.zw;
+ *   float footprint = distanceToCamera *
+ *     materialParams.uPixelAngle / max(viewDir.z, 0.1);
+ *   vec2 slope = vec2(0.0);
+ *   for (int i = 0; i < 4; i++) {
+ *     float weight = clamp(1.0 - footprint *
+ *       frequency[i] / 3.14159, 0.0, 1.0);
+ *     float arg = dot(direction[i], vWorld.xy) *
+ *       frequency[i] + materialParams.uTime * phase[i];
+ *     slope += direction[i] * amplitude[i] *
+ *       frequency[i] * cos(arg) * weight;
+ *   }
+ *   slope *= 1.0 + materialParams.uTurbulence;
+ *   normal = normalize(vec3(-slope *
+ *     materialParams.uNormalScale, 1.0));
+ *   normalIbl = normal;
+ *   float cosV = max(dot(normal, viewDir), 0.0);
+ *   float f1 = clamp(materialParams.uFresnelOffset -
+ *     materialParams.uFresnelScale * cosV, 0.0, 1.0);
+ *   reflectance = clamp(f1 * f1 * 4.0, 0.0, 1.0);
+ *   radianceScale = 1.0;
+ * Note the .mat's PI literal is 3.14159, not the full
+ * constant — the contract pins the literal (see
+ * LP_WATER_PRIM_ANALYTIC_PI below). The direction
+ * pairs are NOT unit vectors (dir0 (1, 0.3) has length
+ * ~1.044) — the tables are pinned as the trunk sets
+ * them; do not "fix" them to unit length.
+ *
+ * THE WAVE TABLES (WaterPrimRenderer.kt :313-318, set
+ * once per material instance at create — the same
+ * constants EnvironmentRenderer sets on the region
+ * water instance; from the web renderer's WATER_WAVES
+ * in sky.ts):
+ *   uFrequency   (17.951958, 12.566371, 8.975979, 15.707963)
+ *   uPhase       (1.73, 0.64, 1.27, 0.9)
+ *   uAmplitude   (0.5, 0.5, 0.3, 0.4)
+ *   uDirection01 (1, 0.3, 0.4, 0.75)
+ *     -> dir0 (1, 0.3), dir1 (0.4, 0.75)
+ *   uDirection23 (-0.5, 0.7, 0.63, -0.3)
+ *     -> dir2 (-0.5, 0.7), dir3 (0.63, -0.3)
+ *   uNormalScale 0.06
+ *
+ * THE FEED: NO new session verb — the feed rides the
+ * existing per-sync loop (lp_water_prim_draw_sync).
+ * The wave tables + uNormalScale are set once at
+ * create (:313-318); per sync updateUniforms sets
+ * uTime = WaterPrimWind.scaledTime(timeSeconds,
+ * p.timeScale) (:424 — S scales the elapsed time, so
+ * it moves the analytic phase too), uPixelAngle
+ * (:425, passed into sync by the caller — the angle
+ * subtended by one pixel at the water, from the
+ * camera field of view and the viewport height), and
+ * uFresnelScale / uFresnelOffset from the resolved
+ * params (:403-404 — the description's `fresnel` key
+ * or the EEP water, WaterPrimRender.kt :478-479; no
+ * fixed numeric default on the trunk, so the fresnel
+ * helper takes them as inputs). uTurbulence rides the
+ * same sync (cycle 96). The Qt/Filament side calls
+ * the sync; it never sets a water uniform itself.
+ *
+ * FOOTPRINT FADE: footprint is the ground footprint
+ * of one pixel, stretched at grazing angles by the
+ * / max(viewDir.z, 0.1) term. A wave whose wavelength
+ * is shorter than two footprints would alias into
+ * speckle, so each wave fades out once it drops below
+ * that limit (weight hits 0 when footprint *
+ * frequency / PI >= 1). The 0.1 floor on viewDir.z is
+ * the grazing guard — a fragment exactly edge-on
+ * (viewDir.z = 0) still gets a finite footprint.
+ *
+ * T = 0 IDENTITY: with uTurbulence 0 the slope is the
+ * raw four-wave sum — today's surface exactly. The
+ * (1 + T) factor is the SAME factor cycle 96 pinned
+ * for both paths (the harness cross-checks it: the
+ * analytic slope at T = 1 equals the cycle-96
+ * lp_water_prim_turbulence_analytic_slope applied to
+ * the T = 0 slope).
+ *
+ * FRESNEL ORDER: the analytic fresnel reads the
+ * PRE-WAKE normal — cosV / f1 / reflectance /
+ * radianceScale are computed at :247-253, BEFORE the
+ * wake is applied at :255-260. The wake perturbs the
+ * normal the lighting uses, but NOT the reflectance
+ * already computed from it.
+ *
+ * WAKE EXCLUSION (the rule this section exists to
+ * pin): the wake slope from nearby displacers is
+ * accumulated BEFORE the branch (displacerCut,
+ * :125-135, :148-152) and applied AFTER both branches
+ * (:255-260):
+ *   normal = normalize(vec3(normal.xy + wakeSlope,
+ *     normal.z));
+ *   normalIbl = normalize(vec3(normalIbl.xy +
+ *     wakeSlope, normalIbl.z));
+ * The wake is NEVER scaled by T and NEVER scaled by
+ * the (1 + T) slope factor — it is added to the
+ * already-built normal, after the slope scale. The
+ * slope helper takes NO wake input (its signature has
+ * no wake parameter); the harness pins the order
+ * through a reference model of the whole branch and
+ * shows the scaled-wake variant would differ.
+ *
+ * TRAPS (do not "fix" them):
+ * - The PI literal is 3.14159 — do not "correct" it
+ *   to the full constant; the contract pins the .mat
+ *   text, and the harness checks against it.
+ * - The direction pairs are not unit vectors — do
+ *   not normalise them; the slope magnitudes follow
+ *   from the tables as set.
+ * - The footprint divides by max(viewDir.z, 0.1),
+ *   not by viewDir.z — do not drop the floor; a
+ *   grazing fragment would divide by ~0.
+ * - The (1 + T) scale happens AFTER the wave loop
+ *   and BEFORE the normal is built — scaling after
+ *   the normalize() would be a no-op.
+ * - normalIbl IS normal in the analytic path — the
+ *   two differ only in the normal-mapped path (where
+ *   the IBL normal takes uNormalScaleMap); do not
+ *   apply the scale map here.
+ * - The fresnel reads the PRE-WAKE normal — do not
+ *   "fix" it to read the waked normal.
+ * - The wake is added AFTER the slope scale and is
+ *   never itself scaled — do not fold it into the
+ *   slope helper or multiply it by (1 + T).
+ * - uFresnelScale / uFresnelOffset have NO fixed
+ *   numeric default on the trunk (description key or
+ *   EEP water) — the helper takes them as inputs; do
+ *   not invent defaults.
+ * - The wave tables are create-time constants, not
+ *   per-sync values — do not re-set them per sync.
+ *
+ * COUNTED NAMES (this section): +0 session verbs —
+ * the per-sync application lives inside the
+ * already-declared lp_water_prim_draw_sync. The three
+ * pure helpers (lp_water_prim_analytic_slope /
+ * lp_water_prim_analytic_fresnel /
+ * lp_water_prim_analytic_normal) are computed for real
+ * by the stub and are NOT counted names, exactly as
+ * the cycle-57 pure helpers. */
+
+/* Analytic four-wave fallback tables — WaterPrimRenderer.kt
+ * :313-318 (WATER_WAVES in sky.ts; the same constants
+ * EnvironmentRenderer sets on the region water instance).
+ * Static const arrays in the header so the stub, the
+ * harnesses and the Qt side all read the same pinned
+ * values with no link dependency. */
+static const float LP_WATER_PRIM_ANALYTIC_FREQUENCY[4] = {
+    17.951958f, 12.566371f, 8.975979f, 15.707963f};
+static const float LP_WATER_PRIM_ANALYTIC_PHASE[4] = {
+    1.73f, 0.64f, 1.27f, 0.9f};
+static const float LP_WATER_PRIM_ANALYTIC_AMPLITUDE[4] = {
+    0.5f, 0.5f, 0.3f, 0.4f};
+static const float LP_WATER_PRIM_ANALYTIC_DIRECTION01[4] = {
+    1.0f, 0.3f, 0.4f, 0.75f};
+static const float LP_WATER_PRIM_ANALYTIC_DIRECTION23[4] = {
+    -0.5f, 0.7f, 0.63f, -0.3f};
+
+/* uNormalScale, set once per material instance at create
+ * (WaterPrimRenderer.kt :318). */
+#define LP_WATER_PRIM_ANALYTIC_NORMAL_SCALE 0.06f
+
+/* The .mat's PI literal (water.mat :238: "/ 3.14159"),
+ * pinned as written — NOT the full constant. */
+#define LP_WATER_PRIM_ANALYTIC_PI 3.14159f
+
+/* The grazing guard in the footprint (water.mat :234:
+ * max(viewDir.z, 0.1)). */
+#define LP_WATER_PRIM_ANALYTIC_FOOTPRINT_MIN_VIEW_Z 0.1f
+
+/* radianceScale in the analytic path (water.mat :253) —
+ * a constant 1.0, not a computed value. */
+#define LP_WATER_PRIM_ANALYTIC_RADIANCE_SCALE 1.0f
+
+/*
+ * lp_water_prim_analytic_slope — the water.mat :233-246
+ * analytic wave loop on the CPU: footprint =
+ * distance_to_camera * pixel_angle / max(view_dir_z,
+ * 0.1); per wave i 0..3, weight = clamp(1.0 -
+ * footprint * frequency[i] / PI, 0, 1), arg =
+ * dot(direction[i], world_xy) * frequency[i] + time *
+ * phase[i], slope += direction[i] * amplitude[i] *
+ * frequency[i] * cos(arg) * weight; then slope *= (1 +
+ * T) with T clamped to [0, 1] (the cycle-96 clamp).
+ * world_xy is the fragment's world XY; time is the
+ * per-sync uTime (already S-scaled by the caller);
+ * distance_to_camera is |uCameraPos - vWorld| and
+ * view_dir_z is the z of the normalised surface->camera
+ * direction. At T = 0 the slope is the raw four-wave
+ * sum. Takes NO wake input — the wake is added after
+ * the normal is built (see the WAKE EXCLUSION above).
+ * Returns LP_OK; LP_INVALID_ARGUMENT when world_xy or
+ * slope_out is NULL. Pure: the stub computes it for
+ * real.
+ */
+LpStatus lp_water_prim_analytic_slope(
+    const float world_xy[2],
+    float distance_to_camera,
+    float pixel_angle,
+    float view_dir_z,
+    float time,
+    float turbulence,
+    float slope_out[2]);
+
+/*
+ * lp_water_prim_analytic_fresnel — the water.mat
+ * :247-252 analytic fresnel on the CPU: cosV =
+ * max(dot(normal, view_dir), 0); f1 = clamp(
+ * fresnel_offset - fresnel_scale * cosV, 0, 1);
+ * reflectance = clamp(f1 * f1 * 4.0, 0, 1). The normal
+ * is the PRE-WAKE analytic normal (the fresnel is
+ * computed before the wake is applied); view_dir is
+ * the normalised surface->camera direction.
+ * fresnel_offset / fresnel_scale are the per-sync
+ * uFresnelOffset / uFresnelScale (description key or
+ * EEP water — no fixed default). radianceScale is the
+ * constant LP_WATER_PRIM_ANALYTIC_RADIANCE_SCALE
+ * (1.0) and needs no helper. Returns LP_OK;
+ * LP_INVALID_ARGUMENT when normal, view_dir or
+ * reflectance_out is NULL. Pure: the stub computes it
+ * for real.
+ */
+LpStatus lp_water_prim_analytic_fresnel(
+    const float normal[3],
+    const float view_dir[3],
+    float fresnel_offset,
+    float fresnel_scale,
+    float* reflectance_out);
+
+/*
+ * lp_water_prim_analytic_normal — the water.mat :247
+ * analytic normal on the CPU: normal = normalize(
+ * vec3(-slope * normal_scale, 1.0)); normal_ibl =
+ * normal (the two are the SAME value in the analytic
+ * path — the uNormalScaleMap applies only in the
+ * normal-mapped path). normal_scale is the create-time
+ * uNormalScale (LP_WATER_PRIM_ANALYTIC_NORMAL_SCALE).
+ * The length is always >= 1 (the z component is 1.0),
+ * so there is no degenerate zero-length case. Returns
+ * LP_OK; LP_INVALID_ARGUMENT when slope, normal_out
+ * or normal_ibl_out is NULL. Pure: the stub computes
+ * it for real.
+ */
+LpStatus lp_water_prim_analytic_normal(
+    const float slope[2],
+    float normal_scale,
+    float normal_out[3],
+    float normal_ibl_out[3]);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no new session verb — the
+ * per-sync application lives inside the already-declared
+ * lp_water_prim_draw_sync (the base's sync sets the
+ * per-sync uniforms uTime / uPixelAngle / uFresnelScale
+ * / uFresnelOffset / uTurbulence per kept prim per
+ * sync, and the wave tables + uNormalScale once at
+ * create); no Filament material-instance / engine /
+ * Texture symbol (the renderer owns those; the shell's
+ * observable end is the draw set + the resolved values
+ * through the pure helpers above); no water.mat GLSL
+ * symbol (the shader text is pinned on the CPU side
+ * through the helpers above, not carried on the ABI);
+ * no LpWaterPrimUniformFeed extension (the feed
+ * builder's signature is frozen by the cycle-95
+ * harness — the analytic inputs already ride the sync,
+ * not the feed); no wake helper (displacerCut is the
+ * cycle-89 displacer chunk's domain and the wake is a
+ * shader-side accumulation — only its ordering rule is
+ * pinned here, see WAKE EXCLUSION above); no
+ * underwater / region-water / wall symbol for the
+ * fallback (the region water runs the same branch
+ * through the same uniforms; the walls are prim_blend
+ * and never take it); no normal-map fetch symbol
+ * (BF-WPD-8 — the fetch is what retires the fallback);
+ * no R/D/P/C/V/Y symbol (still owed on the trunk —
+ * NOT folded into this cycle); no Qt symbol (Qt 6 owns
+ * only the surrounding UI). */
+
 
 #ifdef __cplusplus
 }
