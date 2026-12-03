@@ -18421,4 +18421,111 @@ int lp_water_prim_tracker_marked_count(const LpWaterPrimTracker* tracker) {
 }
 
 
+/* ---- PR #18 payment post-merge regressions (mirror cycle 86) ----
+ * Pure helpers transcribed function-for-function from the
+ * trunk at Android merge 15ea10ce (WorldActionSheet.kt
+ * :419, ViewerSession.kt :1368-1431 / :1501-1506 /
+ * :1876-1884 / :2852-2860, LindenPaymentTest.kt
+ * groupOwnedObjectResolvesGroupOwnerNameForPaymentConfirmation);
+ * the two session verbs fail honestly as LP_NOT_LINKED
+ * until the base exports the ABI. */
+
+static int pr18_is_nil_uuid(const char* s) {
+    return s != nullptr &&
+           std::strcmp(s, "00000000-0000-0000-0000-000000000000") == 0;
+}
+
+static int pr18_is_blank_or_dash(const char* s) {
+    if (s == nullptr || s[0] == '\0') return 1;
+    /* The trunk placeholder "—" (U+2014, E2 80 94). */
+    if (std::strcmp(s, "\xE2\x80\x94") == 0) return 1;
+    for (const char* p = s; *p != '\0'; ++p) {
+        if (*p != ' ' && *p != '\t' && *p != '\r' && *p != '\n' &&
+            *p != '\v' && *p != '\f')
+            return 0;
+    }
+    return 1;
+}
+
+int lp_payment_pay_target_owner_id(const char* owner_uuid_or_null,
+                                   const char* object_owner_uuid_or_null,
+                                   char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return -1;
+    /* C-side guard (Kotlin never passes ""): an empty
+     * string counts as absent, like NULL. */
+    const char* owner = (owner_uuid_or_null != nullptr &&
+                         owner_uuid_or_null[0] != '\0')
+                            ? owner_uuid_or_null
+                            : nullptr;
+    const char* object_owner =
+        (object_owner_uuid_or_null != nullptr &&
+         object_owner_uuid_or_null[0] != '\0')
+            ? object_owner_uuid_or_null
+            : nullptr;
+    const char* effective = nullptr;
+    if (owner != nullptr && !pr18_is_nil_uuid(owner)) {
+        effective = owner;
+    } else if (object_owner != nullptr) {
+        /* The trunk writes obj.ownerId verbatim here —
+         * even when it is itself the nil UUID. */
+        effective = object_owner;
+    }
+    if (effective == nullptr) {
+        out[0] = '\0';
+        return 0;
+    }
+    if (std::strlen(effective) + 1 > out_len) return -1;
+    std::strcpy(out, effective);
+    return 1;
+}
+
+int lp_payment_group_owner_label(const char* resolved_group_name_or_null,
+                                 char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return -1;
+    const char* label = "Group-owned";
+    char combined[256];
+    if (!pr18_is_blank_or_dash(resolved_group_name_or_null)) {
+        /* "<name> (Group)": name + 8 chars + NUL. */
+        size_t need = std::strlen(resolved_group_name_or_null) + 8 + 1;
+        if (need > sizeof(combined)) return -1;
+        std::snprintf(combined, sizeof(combined), "%s (Group)",
+                      resolved_group_name_or_null);
+        label = combined;
+    }
+    if (std::strlen(label) + 1 > out_len) return -1;
+    std::strcpy(out, label);
+    return 1;
+}
+
+int lp_payment_owner_group_decision(int32_t owner_is_nil,
+                                    int32_t group_is_nil,
+                                    LpPaymentOwnerKind* out) {
+    if (out == nullptr) return -1;
+    if (!owner_is_nil) {
+        *out = LP_PAYMENT_OWNER_AGENT;
+    } else if (!group_is_nil) {
+        *out = LP_PAYMENT_OWNER_GROUP;
+    } else {
+        *out = LP_PAYMENT_OWNER_UNKNOWN;
+    }
+    return 1;
+}
+
+LpStatus lp_payment_known_object_owner_name(const char* object_uuid,
+                                            const char* fallback_owner_uuid_or_null,
+                                            char* out, size_t out_len) {
+    (void)fallback_owner_uuid_or_null;
+    if (object_uuid == nullptr || out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_payment_object_is_group_owned(const char* object_uuid,
+                                          int32_t* out) {
+    if (object_uuid == nullptr || out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+
 } // extern "C"

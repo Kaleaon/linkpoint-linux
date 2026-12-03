@@ -1362,3 +1362,24 @@ add_executable(water_prim_harness
     tools/water_prim_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(water_prim_harness PRIVATE include)
+
+# pr18_payment_group_harness — mirror cycle 86 (Dec 2, 2026): PR #18
+# payment post-merge regressions (Android remote main 15ea10ce;
+# WorldActionSheet zero-UUID pay-target fallback, group-owned
+# object owner resolution in the payment-confirmation path,
+# requestGroupNames on the ObjectProperties / ObjectUpdate
+# paths, Medium 5 -> Medium 10 doc correction). The pure
+# helpers (pay-target owner fallback, group-owner label,
+# owner/group decision) are computed for real by the stub,
+# transcribed from WorldActionSheet.kt :419 and ViewerSession.kt
+# :1368-1431 / :1501-1506 / :1876-1884 / :2852-2860 at 15ea10ce;
+# the two session verbs fail honestly as LP_NOT_LINKED until
+# the base exports the ABI. Same standing as the other
+# harnesses: a LINK CHECK ONLY. The Qt 6 consumption (pay
+# dialog owner line, group-owned label) and the live legs are
+# specified in docs/PR18-PAYMENT-GROUP-PARAMETERS.md, not
+# probed here.
+add_executable(pr18_payment_group_harness
+    tools/pr18_payment_group_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(pr18_payment_group_harness PRIVATE include)

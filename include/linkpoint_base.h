@@ -24233,7 +24233,7 @@ int lp_payment_validation_message(LpPaymentValidation validation,
  * lp_payment_request_price — ViewerSession.
  * requestObjectPayPrice: query an object's PayPriceReply
  * (Low 162) via RequestPayPrice (Low 161), and also
- * request its ObjectPropertiesFamily (Medium 5 -> Medium 9)
+ * request its ObjectPropertiesFamily (Medium 5 -> Medium 10)
  * + owner UUIDNameRequest so object name and owner name
  * are known before user confirmation (llfloaterpay.cpp).
  * `owner_uuid` may be NULL (resolved from the scene /
@@ -27295,6 +27295,292 @@ int lp_water_prim_tracker_marked_count(const LpWaterPrimTracker* tracker);
  * territory); no Qt symbol (the water-prim UI, if any, is
  * Qt 6 widgets; layout, keyboard-first Tab/Enter/Esc, and
  * the resizable window live in the parameters doc). */
+
+
+/* ---- PR #18 payment post-merge regressions (mirror cycle 86) ----
+ * Source: Linkpoint-Android remote main, Merge PR #18
+ * 15ea10ce3bf7 (parents 6f17fea9 + 663ab92c;
+ * 2026-12-03T03:27:27Z = 21:27:27 CST Dec 2),
+ * "fix(payments): resolve PR #3 post-merge regressions
+ * cleanly against latest main". Merge diff verified via
+ * the GitHub API (compare 6f17fea9...15ea10ce: ahead 9,
+ * behind 0, 3 files, +75/-5 — the FULL diff was read,
+ * never briefed from a summary; saved in
+ * hidden_files/scratch-c86/pr18.diff). Files:
+ *   app/.../ui/WorldActionSheet.kt
+ *     6d20780b35513f5f4380aacfb16366509ee206fa (+1/-1)
+ *   core/.../ViewerSession.kt
+ *     70819b6b305b5adb93a691b3861a1226d0b8de28 (+9/-4)
+ *   core/.../LindenPaymentTest.kt
+ *     d05dd6ad90f8c865ef9aaf2353329c161667ff28 (+65/-0)
+ * ViewerSession.kt at the merge (236,593 bytes) and
+ * Messages.kt at the merge (net/Messages.kt
+ * 089b730a083c6c2ba34d8400d969e66d304333ef) were fetched
+ * via the API and saved in scratch-c86; the pinning below
+ * is from those files, NOT from remote head.
+ * This section mirrors ONLY the PR #18 DELTA on top of
+ * the cycle-77 payment contract and the cycle-82 PR #5
+ * group contract. It does NOT redeclare lp_payment_* /
+ * lp_group_* symbols that already exist; it adds the
+ * three pure helpers + two session verbs the delta needs,
+ * corrects the Medium number in lp_payment_request_price
+ * (Medium 5 -> Medium 10, not Medium 9 — the cycle-77
+ * doc line was wrong; the U-51 section already had
+ * Medium 10 right), and records the base follow-ups
+ * BF-PR18-1..BF-PR18-3 in
+ * docs/PR18-PAYMENT-GROUP-PARAMETERS.md.
+ * THE DELTA, item by item (ViewerSession.kt line numbers
+ * at 15ea10ce):
+ * (1) WorldActionSheet :419 — pay-target construction:
+ *     ownerId = ownerId?.takeIf { it != UUID(0, 0) }
+ *     ?: obj.ownerId. A zero-UUID resolved owner falls
+ *     back to the object's own ownerId when building the
+ *     pay target. Mirrored as lp_payment_pay_target_owner_id.
+ * (2) ObjectProperties arm :1368-1431 — a `missingGroups`
+ *     list joins `missingAgents`: when a merged item has
+ *     NO valid owner but a valid (non-nil) groupId, the
+ *     object is added to _groupOwnedObjects AND the group
+ *     is collected; when a valid owner DOES appear, the
+ *     object is REMOVED from _groupOwnedObjects. After the
+ *     store update, requestGroupNames(missingGroups.
+ *     distinct()) runs BEFORE requestNames(missingAgents.
+ *     distinct()). Mirrored as lp_payment_owner_group_decision
+ *     (the per-item branch) + the existing
+ *     lp_group_request_names (the send itself — chunked
+ *     at 50, 1..255 per request, already contracted in
+ *     cycle 82; PR #18 adds call sites, not a new verb).
+ * (3) ObjectUpdate arm :1503-1506 — the group-owned path
+ *     (owner nil, groupId != nilId) now calls
+ *     requestGroupNames(listOf(m.groupId)) alongside the
+ *     _groupOwnedObjects += objectId bookkeeping. Same
+ *     decision helper as (2); same existing send verb.
+ * (4) requestObjectPayPrice doc :2808-2811 — the
+ *     ObjectPropertiesFamily request is Medium 5 ->
+ *     Medium 10 (was written Medium 9 in PR #3). The
+ *     correction is pinned as LP_PAYMENT_MSG_* constants
+ *     below; the lp_payment_request_price doc line in the
+ *     cycle-77 section is corrected in place.
+ * (5) knownObjectOwnerName :2852-2860 — TWO changes:
+ *     (a) the group-owned test keys on the OBJECT id now
+ *     (`objectId in _groupOwnedObjects`), not the owner id
+ *     (`ownerId in _groupOwnedObjects` in PR #3 — a real
+ *     bug: the owner id of a group-owned object IS the
+ *     group id, so the old test asked the wrong question
+ *     whenever the owner id was not itself in the set);
+ *     (b) the name now resolves through
+ *     resolveGroupNameOrNull (groupNames cache first —
+ *     fed by UUIDGroupNameReply via applyGroupNames and by
+ *     the agent group list — then the _groups list; blank
+ *     or "—" rejected) instead of the _groups list alone,
+ *     formatted as "<name> (Group)", falling back to the
+ *     literal "Group-owned" while the name is unknown.
+ *     Mirrored as lp_payment_known_object_owner_name
+ *     (session verb) + lp_payment_group_owner_label (pure
+ *     label formatting) + lp_payment_object_is_group_owned
+ *     (the objectId-keyed set membership, mirroring the
+ *     trunk's exposed groupOwnedObjects StateFlow).
+ * (6) Incidental, NO surface: _knownNames.value =
+ *     HashMap(names) -> names.toMap() (:2985, the
+ *     ObjectUpdate name path). Same contents, same
+ *     observable behaviour; recorded here so nobody
+ *     re-"fixes" it, not declared anywhere.
+ * requestGroupNames itself (:1876-1879, unchanged by
+ * PR #18 but now called from the two new sites): filters
+ * out the nil UUID, ids already in `groupNames`, and ids
+ * already in `requestedGroupNames` (the dedup set — a
+ * repeat call sends nothing new); sends in chunks of 50
+ * via Messages.uuidGroupNameRequest(chunk), which
+ * requires 1..255 ids and writes u8 count + big-endian
+ * UUIDs as UUIDGroupNameRequest (Low 237, reliable).
+ * The answers (UUIDGroupNameReply, Low 238) land in
+ * applyGroupNames (:1900-1904). The trunk's
+ * resolveGroupNameOrNull (:1881-1884) is ALREADY
+ * contracted as lp_group_resolve_name (cycle 82); PR #18
+ * only widens WHERE it is used.
+ * BASE CORRECTION (read-only read of local base-seed
+ * 9ab9dd4 — base-seed NOT touched, U-67 in flight):
+ * base does NOT have UUIDGroupNameRequest/Reply. Its
+ * Wire.kt has no 237/238, no uuidGroupNameRequest
+ * builder, no UuidGroupNames incoming; base resolves
+ * group names from AgentGroupDataUpdate /
+ * GroupProfileReply only. Cycle 82's BF-1 already said
+ * exactly this — the cycle-86 brief's premise that base
+ * "already has" 237/238 is WRONG, and is corrected here
+ * (see BF-PR18-1). The trunk's requestGroupNames call
+ * therefore does NOT match any base spelling: there is
+ * no base spelling to match. Until base lands 237/238 +
+ * the group-owned bookkeeping, the two new session verbs
+ * cannot be served by the .so — this section stays a
+ * documented target contract; the stub computes the pure
+ * helpers for real and fails the session verbs honestly
+ * as LP_NOT_LINKED. See docs/PR18-PAYMENT-GROUP-
+ * PARAMETERS.md for the Qt 6 consumption, the trunk
+ * test reproduction, traps, and live legs L-PR18-1–L-PR18-4.
+ */
+
+/* The nil UUID (UUID(0, 0)) — the zero owner / zero group
+ * id the trunk tests with takeIf { it != UUID(0, 0) }. */
+#define LP_PAYMENT_NIL_UUID "00000000-0000-0000-0000-000000000000"
+
+/* ObjectPropertiesFamily message numbers (the Medium 5 ->
+ * Medium 10 correction, PR #18 (4)): 5 is
+ * RequestObjectPropertiesFamily, 10 is the
+ * ObjectPropertiesFamily reply. The cycle-77 payment doc
+ * wrote Medium 9; the trunk doc at 15ea10ce and the U-51
+ * section agree on 10. */
+#define LP_PAYMENT_MSG_REQUEST_OBJECT_PROPERTIES_FAMILY 5
+#define LP_PAYMENT_MSG_OBJECT_PROPERTIES_FAMILY 10
+
+/* The owner/group branch of the ObjectProperties and
+ * ObjectUpdate arms (ViewerSession.kt :1404-1416 and
+ * :1501-1506 at 15ea10ce). AGENT = a valid (non-nil)
+ * owner: remove the object from the group-owned set and
+ * request the AGENT name (requestNames). GROUP = nil
+ * owner + valid (non-nil) group: add the object to the
+ * group-owned set and request the GROUP name
+ * (requestGroupNames). UNKNOWN = both nil: no set change,
+ * no name request. The ObjectProperties arm applies the
+ * branch per merged item; the ObjectUpdate arm applies
+ * the same branch per update. */
+typedef enum LpPaymentOwnerKind {
+    LP_PAYMENT_OWNER_AGENT = 0,
+    LP_PAYMENT_OWNER_GROUP = 1,
+    LP_PAYMENT_OWNER_UNKNOWN = 2
+} LpPaymentOwnerKind;
+
+/*
+ * lp_payment_pay_target_owner_id — WorldActionSheet.kt
+ * :419 at 15ea10ce: ownerId = ownerId?.takeIf
+ * { it != UUID(0, 0) } ?: obj.ownerId. The effective owner
+ * id for the pay target: `owner_uuid` when it is non-NULL
+ * and not the nil UUID; otherwise `object_owner_uuid`
+ * verbatim — even when THAT is the nil UUID (the trunk
+ * writes obj.ownerId as-is; a nil pay-target owner means
+ * "owner unknown" downstream, never an invented id).
+ * Both NULL reads as "no id at all": `out` is set to ""
+ * and the return is 0. Returns 1 and fills `out` with
+ * the 36-char hyphenated UUID when an effective id was
+ * written; returns 0 when both inputs are NULL; returns
+ * -1 when `out` is NULL, `out_len` is 0, or `out_len`
+ * is too short for 36 chars + NUL. Pure: the stub
+ * computes it for real.
+ */
+int lp_payment_pay_target_owner_id(const char* owner_uuid_or_null,
+                                   const char* object_owner_uuid_or_null,
+                                   char* out, size_t out_len);
+
+/*
+ * lp_payment_group_owner_label — ViewerSession.kt
+ * knownObjectOwnerName :2857-2858 at 15ea10ce:
+ * resolveGroupNameOrNull(ownerId)?.let { "$it (Group)" }
+ * ?: "Group-owned". Formats the payment-confirmation
+ * owner label for a group-owned object: a resolved group
+ * name becomes "<name> (Group)"; NULL, empty, all-
+ * whitespace, or the trunk placeholder "—" means the
+ * name is not known yet and yields the literal
+ * "Group-owned" (the trunk test's first assertion —
+ * "Group-owned" BEFORE the UUIDGroupNameReply arrives,
+ * "Creators Guild (Group)" AFTER it). The blank/"—"
+ * rejection mirrors resolveGroupNameOrNull, which
+ * rejects blank and "—" names from both the groupNames
+ * cache and the _groups list; the label helper re-checks
+ * so a caller passing lp_group_resolve_name's "" output
+ * gets the fallback, not " (Group)". Returns 1 and
+ * fills `out`; returns -1 when `out` is NULL, `out_len`
+ * is 0, or `out_len` is too short for the full label +
+ * NUL (a group name is never truncated mid-label).
+ * Pure: the stub computes it for real.
+ */
+int lp_payment_group_owner_label(const char* resolved_group_name_or_null,
+                                 char* out, size_t out_len);
+
+/*
+ * lp_payment_owner_group_decision — the per-item branch
+ * shared by the ObjectProperties arm (:1404-1416) and
+ * the ObjectUpdate arm (:1501-1506) at 15ea10ce.
+ * `owner_is_nil` / `group_is_nil` are 1 when that id is
+ * the nil UUID (or absent), 0 when it is a real id.
+ * owner non-nil -> LP_PAYMENT_OWNER_AGENT (remove from
+ * the group-owned set, request the agent name);
+ * owner nil + group non-nil -> LP_PAYMENT_OWNER_GROUP
+ * (add to the group-owned set, requestGroupNames);
+ * both nil -> LP_PAYMENT_OWNER_UNKNOWN (nothing changes,
+ * nothing is requested). The ObjectProperties arm runs
+ * requestGroupNames(missingGroups.distinct()) AFTER the
+ * store update and BEFORE requestNames(missingAgents.
+ * distinct()) — the order is part of the contract and is
+ * pinned by the harness (GROUP decisions are collected
+ * first). Returns 1 and fills `out`; returns -1 when
+ * `out` is NULL. Pure: the stub computes it for real.
+ */
+int lp_payment_owner_group_decision(int32_t owner_is_nil,
+                                    int32_t group_is_nil,
+                                    LpPaymentOwnerKind* out);
+
+/*
+ * lp_payment_known_object_owner_name — ViewerSession.
+ * knownObjectOwnerName(objectId, fallbackOwnerId?) at
+ * 15ea10ce :2852-2860: resolve the best known owner/group
+ * name for an object, or report unknown. The owner chain
+ * is: _objectOwners[objectId], else `fallback_owner_uuid`
+ * (when non-NULL and non-nil), else the scene object's
+ * ownerId (when non-nil); no owner at all means unknown.
+ * When the OBJECT id is in the group-owned set, the name
+ * resolves through resolveGroupNameOrNull (groupNames
+ * cache first, then the _groups list) formatted as
+ * "<name> (Group)", or "Group-owned" while unknown;
+ * otherwise the agent name from the names map. THE
+ * PR #18 FIX is the objectId-keyed test: the PR #3 code
+ * tested `ownerId in _groupOwnedObjects`, which asks the
+ * wrong question — the owner id of a group-owned object
+ * IS the group id. `fallback_owner_uuid` may be NULL.
+ * Returns LP_OK and fills `out` when a name is known
+ * (including the "Group-owned" fallback — that IS a known
+ * label); returns LP_OK with `out` set to "" when the
+ * owner/name is not yet known (the modal shows its
+ * loading state); LP_INVALID_ARGUMENT on NULL
+ * `object_uuid` / `out` / `out_len` 0; LP_NOT_LINKED
+ * until the base exports the ABI (the group-owned set
+ * and the name cache are session state — the stub holds
+ * none of it). Session verb.
+ */
+LpStatus lp_payment_known_object_owner_name(const char* object_uuid,
+                                            const char* fallback_owner_uuid_or_null,
+                                            char* out, size_t out_len);
+
+/*
+ * lp_payment_object_is_group_owned — the trunk's exposed
+ * groupOwnedObjects StateFlow (ViewerSession.kt :180-181
+ * at 15ea10ce), read as a membership test: 1 when the
+ * OBJECT id is in the group-owned set, 0 when it is not.
+ * The set is maintained by the ObjectProperties arm
+ * (add on nil-owner + valid group, remove on valid
+ * owner) and the ObjectUpdate arm (add on the group-owned
+ * path). The key is the OBJECT id — never the owner id
+ * (see lp_payment_known_object_owner_name). Returns
+ * LP_OK and fills `out`; LP_INVALID_ARGUMENT on NULL
+ * `object_uuid` / `out`; LP_NOT_LINKED until the base
+ * exports the ABI. Session verb.
+ */
+LpStatus lp_payment_object_is_group_owned(const char* object_uuid,
+                                          int32_t* out);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no new requestGroupNames verb —
+ * lp_group_request_names (cycle 82) already IS
+ * ViewerSession.requestGroupNames, chunked at 50 with the
+ * 1..255 builder bound; PR #18 adds call sites, not a
+ * verb; no UUIDGroupNameReply decode helper shell-side
+ * (the reply lands in applyGroupNames, base-side); no
+ * _groupOwnedObjects setter symbol (the set is
+ * session-maintained by the two arms — the shell reads it
+ * via lp_payment_object_is_group_owned only); no
+ * knownNames / _objectOwners reader (the properties-name
+ * path is the U-51 contract); no HashMap/toMap symbol
+ * (the :2985 change is internal, no surface); no
+ * single-tap payObject symbol (unchanged from cycle 77);
+ * no live-transfer test symbol (real L$ is Joe-gated);
+ * no Qt symbol. */
 
 
 #ifdef __cplusplus

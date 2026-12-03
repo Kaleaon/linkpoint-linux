@@ -88,7 +88,7 @@ Session verbs (`ViewerSession.kt` at target):
 
 - `requestObjectPayPrice(objectId, knownOwnerId?, timeoutMs =
   4000)`: sends `RequestPayPrice` (Low 161) + `requestObject
-  PropertiesFamily` (Medium 5 → Medium 9) + owner
+  PropertiesFamily` (Medium 5 → Medium 10) + owner
   `UUIDNameRequest`, awaits `PayPriceReply` (Low 162); on
   arrival stores `ObjectPayPrice` in `payPrices` and completes
   the waiter. Returns null on timeout / disconnect.
@@ -321,6 +321,14 @@ some other way), `lp_payment_*` session verbs cannot be
 served by the `.so` — the header stays a documented target
 contract. The base C ABI export is the standing Linux
 blocker; base-seed untouched this cycle.
+
+PR #18 (cycle 86) adds group-name follow-ups on top of this
+one: base has no `UUIDGroupNameRequest`/`UUIDGroupNameReply`
+(Low 237/238), no `_groupOwnedObjects` bookkeeping, and no
+group-owned branch in owner-name resolution — see
+`docs/PR18-PAYMENT-GROUP-PARAMETERS.md` §5 (BF-PR18-1..BF-PR18-3).
+The Medium number in §1 above was also corrected this cycle
+(Medium 5 → Medium 10, not Medium 9).
 
 ## 10. Live legs (all wait on the `.so` + Qt 6)
 

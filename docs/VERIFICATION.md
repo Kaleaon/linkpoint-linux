@@ -10059,3 +10059,98 @@ truth for this surface.
 - Disk: 53 GB free at cycle start and close — BELOW the 55 GB
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
+
+# Verification record — mirror cycle 86, PR #18 payment post-merge regressions (Dec 2, 2026)
+
+- Landed: PR #18 C ABI contract in include/linkpoint_base.h
+  (+288 lines: LP_PAYMENT_NIL_UUID, LP_PAYMENT_MSG_REQUEST_
+  OBJECT_PROPERTIES_FAMILY 5 / LP_PAYMENT_MSG_OBJECT_
+  PROPERTIES_FAMILY 10, LpPaymentOwnerKind (AGENT/GROUP/
+  UNKNOWN), lp_payment_pay_target_owner_id,
+  lp_payment_group_owner_label,
+  lp_payment_owner_group_decision (pure, computed for real
+  by the stub) + lp_payment_known_object_owner_name and
+  lp_payment_object_is_group_owned (session verbs, failing
+  honestly as LP_NOT_LINKED / LP_INVALID_ARGUMENT on NULL
+  args); docs/PR18-PAYMENT-GROUP-PARAMETERS.md (new; delta,
+  trunk pinning, Qt 6 consumption, traps, base follow-ups
+  BF-PR18-1..BF-PR18-3, live legs L-PR18-1–L-PR18-4);
+  tools/pr18_payment_group_harness.cpp + stub extension +
+  CMake target. Also corrected in place: the cycle-77
+  lp_payment_request_price doc line and
+  docs/PAYMENT-PARAMETERS.md §1 (Medium 5 -> Medium 10, not
+  Medium 9) + a §9 pointer to the PR #18 base follow-ups.
+- Pinned from the trunk at merge 15ea10ce (full diff read via
+  the GitHub API, saved in hidden_files/scratch-c86/pr18.diff;
+  ViewerSession.kt 70819b6b + Messages.kt 089b730a fetched via
+  the API and saved in scratch-c86): WorldActionSheet :419
+  zero-UUID pay-target fallback; ObjectProperties arm
+  missingGroups + remove-on-valid-owner +
+  requestGroupNames(distinct) BEFORE requestNames;
+  ObjectUpdate arm requestGroupNames(listOf(groupId));
+  requestGroupNames nil-filter + known/requested dedup +
+  chunked(50) via Messages.uuidGroupNameRequest (require
+  1..255, Low 237; reply Low 238); knownObjectOwnerName
+  objectId-keyed group-owned test + resolveGroupNameOrNull
+  (cache first, then _groups; blank/"—" rejected) +
+  "Group-owned" fallback; the trunk test vector (nil owner +
+  group -> "Group-owned", then UUIDGroupNameReply "Creators
+  Guild" -> "Creators Guild (Group)").
+- CORRECTION recorded, not hidden: the cycle-86 brief's premise
+  that base "already has UUIDGroupNameRequest Low 237/238 per
+  cycle 82 B82-4" is WRONG. Cycle 82's BF-1 said the opposite,
+  and a read-only check of local base-seed 9ab9dd4 this cycle
+  confirms it (no 237/238 in base Wire.kt, no
+  uuidGroupNameRequest builder, no UuidGroupNames incoming).
+  The trunk's requestGroupNames call therefore does NOT match
+  any base spelling — there is no base spelling to match.
+  Recorded as BF-PR18-1 in the parameters doc.
+- One self-caught test bug fixed mid-run: the "truthy nil
+  flags" check passed (2, 7) — both truthy means BOTH nil,
+  which decides UNKNOWN, not GROUP. Expectation fixed to
+  (2, 0) -> GROUP; the stub was right.
+- Base-seed untouched (U-67 in flight there; Session 2 flag
+  blocks base-seed ops; the base C ABI export is base
+  sessions' work, not this repo's). No WORK-QUEUE claim —
+  the PR #18 core half is already in Android remote main.
+  PR #6 content NOT fetched/checked out/read in any form
+  (s287 flag); PR #12 and PR #19 NOT mirrored this cycle.
+- Verified: pr18_payment_group_harness compiles clean
+  (g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, all
+  51 stub checks pass (R1 pay-target 10, R2 label 10, R3
+  decision 8, R4 Medium/chunk 4, R5 trunk test 11, R6 session
+  verbs 8).
+  Full suite re-run: TOTAL 6450 [ok] across 68 harnesses (6399
+  cycle-85 baseline + 51 new), 0 [FAIL] markers, all 68 exits
+  0; per-harness counts match the cycle-85 baseline exactly
+  (payment 92, pr5_group 152, pr15 201, diagnostics_popup 102,
+  voice_signaling 132, object_media 64, u57 180, director 236,
+  i18n 99, language_section 87, u32 83, xr_seam 211, world_hud
+  197, water_prim 120; login + animesh ran rc 0,
+  base_not_linked, no [ok] format; the "FAIL" substrings in
+  this run's log are expected enum words on [ok] lines —
+  macro FAILED, teleport FAILED, media-playback FAILED — not
+  failed checks, and the cycle-85 log counted them the same
+  way). Run log: hidden_files/scratch-c86/run_all.log
+  (method note: stub compiled once to /tmp/c86run/stub.o,
+  each harness linked against it). Local OpenSim answers on
+  127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP at
+  cycle start, no restore needed); nothing downloaded, /tmp
+  harness binaries removed.
+
+### Still pending after cycle 86 (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export
+  yet); live PR #18 legs L-PR18-1–L-PR18-4 wait on the .so
+  (+ Qt 6 + a live session with a group-owned object).
+- Base follow-ups BF-PR18-1..BF-PR18-3 are the base sessions'
+  work (237/238 + UuidGroupNames decode, group-owned
+  bookkeeping, payment model). The header stays a documented
+  target contract until the export lands.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).
