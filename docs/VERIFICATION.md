@@ -10992,3 +10992,132 @@ truth for this surface.
 - Disk: 53 GB free at cycle start and close — BELOW the 55 GB
   floor throughout (no downloads anywhere until headroom
   returns or Joe calls it).
+
+## Cycle 95 — C94-1 W/O consumer: lit-program uWaveDir uniforms + normal-map scroll (Dec 3, 2026)
+
+- Mirror target: the CONSUMER half of the S/W/O landing on
+  Linkpoint-Android remote main 1e424b26 (the SAME trunk
+  commit cycle 94 mirrored; no new trunk commit this cycle).
+  water.mat is UNCHANGED in 1e424b26 (blob 293ad0ba, 17,743
+  B); WaterPrimRenderer.kt f2664418 (26,296 B),
+  WaterPrimWind.kt 53acbf22 (4,153 B), WaterPrimWindTest.kt
+  52510f2c (4,616 B, exactly 10 @Test methods — the commit
+  message's "11/11" is the trunk's count, not reconciled).
+  All four blobs verified via the GitHub API this cycle
+  (git blob SHA-1 recomputed from the decoded content, all
+  MATCH; saved in hidden_files/scratch-c95/ with the trunk
+  files at 1e424b26).
+- Landed: W/O consumer C ABI contract in
+  include/linkpoint_base.h (LP_WATER_PRIM_SCROLL_* constants
+  transcribed verbatim from water.mat :164-167 — t = uTime *
+  0.5; bigWave (0.04, 0.04) + uWaveDir1*t*0.055; littleA
+  (0.45, 0.9) + uWaveDir2*t*0.13; littleB (0.1, 0.2) +
+  uWaveDir1*t*0.1 — mix weights 0.4/0.6/0.5, gate 0.5,
+  blend 0, IBL z 2.0; LpWaterPrimNormalScroll +
+  lp_water_prim_normal_scroll; lp_water_prim_combine_waves
+  [wavef = (wave1 + wave2*0.4 + wave3*0.6)*0.5, unscaled main
+  normal, IBL normal scaled then z doubled];
+  LpWaterPrimUniformFeed + lp_water_prim_build_uniform_feed
+  [u_time = S-scaled time, resolved dirs, use 0/1, blend 0,
+  scale map, height, pixel angle]; +0 session verbs — the
+  per-sync application lives inside the already-declared
+  lp_water_prim_draw_sync); docs/UWAVEDIR-CONSUMER-
+  PARAMETERS.md (new; consumer model, scroll computation
+  with coefficients pinned against the trunk .mat,
+  analytic-fallback boundary, Qt 6 consumption, traps,
+  live legs L-WPD-30–L-WPD-33, base follow-ups BF-WPD-7 +
+  BF-WPD-8 [new: the normal-map texture handoff, waiting
+  on the base's texture-store design — no void* handle
+  invented]); tools/uwavedir_consumer_harness.cpp + stub
+  extension + CMake target. Also corrected in place: the
+  S/W/O section's per-sync-application paragraph and its
+  "no water.mat GLSL symbol" bullet, and the draw-sync
+  comment's uniform list — each now an UPDATE cycle 95
+  strike note pointing at the consumer section.
+- Pinned from the trunk at 1e424b26: the updateUniforms
+  consumer lines (:422-443 — uTime/uWaveDir1/2 per sync,
+  uWaterBlend 0, the single map in BOTH slots, the
+  applied-id bind gate, uUseNormalMap transitions), the
+  .mat scroll recipe (:164-167) and layer combination
+  (:176-183), the analytic-fallback boundary (water.mat
+  :218 — arg uses the FIXED uDirection01/23 tables +
+  uTime only; W/O are normal-map-path ONLY, S moves both
+  paths). The harness pins the recipe by recomputation
+  (S1: world (10,20), uTime 10 → bigWave (0.675, 0.8825),
+  littleA (4.76, 18.4875), littleB (1.5, 4.15)) and the
+  bind state machine through a harness-local model
+  (bind / no-rebind / rebind-on-change / unbind).
+- Deliberately NOT declared: no new session verb (the feed
+  is applied inside lp_water_prim_draw_sync); no Filament
+  material-instance / engine / Texture symbol; no water.mat
+  GLSL symbol (the shader is unchanged — the recipe is
+  pinned on the CPU side); no texture-handoff verb
+  (BF-WPD-8); no analytic-wave-table symbol here (already
+  contracted as lp_water_prim_wave_tables, cycle 85);
+  no cross-fade / second-map symbol (trunk sets blend 0);
+  no per-frame tick beyond the sync; no Qt symbol.
+  COUNTED NAMES: +0 session verbs; the three pure helpers
+  are NOT counted (cycle-57 precedent).
+- Base-seed untouched. Login screen + start-location control
+  + animesh + E-1 + U-59 + E-3 + voice-gate + U-60 +
+  eviction + camera + camera-floater + light-fade +
+  LOD-policy + LOD-UI + retry-teleport + teleport-overlay +
+  U-62 + E-3-remainder + U-64 + U-67 + U-68 + U-69 + U-74 +
+  U-79 + E-4 + E-5 + E-7 + spot-projector + spot-shadows +
+  material + HUD + diagnostics + i18n + language-section +
+  layout-theme + scope + script-dialogs + streaming +
+  filament + AO + photo-studio + omnifilter + U-51 + U-52 +
+  U-54 + U-55 + U-56 + U-57 + amblit + amblit wiring +
+  ObjectMedia + media-playback + voice-signaling + U-32 +
+  PR #7 + PR #5 + PR #15 + PR #20 + water-prims +
+  water-draw + water-wall + displacer + PR #12 + env-map +
+  underwater + cubemap-source + S/W/O contracts untouched
+  (except the three cycle-95 strike notes); all 76 prior
+  harnesses re-run, counts identical to the cycle-94
+  baseline, zero compile warnings.
+- Verified: uwavedir_consumer_harness compiles clean
+  (g++ -std=c++17 -Wall -Wextra, zero warnings — one
+  -Wunused-variable found and fixed in-cycle: the W2
+  reference's unused want_nf) + runs, all 57 stub checks
+  pass (C1 constants 8, S1 scroll 3, S2 frozen 3, S3
+  layer/direction 5, S4 W/O move scroll 2, W1 combine 2,
+  W2 scaled map 3, W3 degenerate 1, F1 feed 6, F2 feed
+  no-map/frozen 2, E1 NULL errors 9, A1 analytic boundary
+  4, M1 sync-application model 9); full suite TOTAL 6954
+  [ok] across 77 harnesses (6897 cycle-94 baseline + 57
+  new), 0 [FAIL] markers, all exits 0; run log at goal
+  hidden_files/scratch-c95/run_all.log (method note: stub
+  compiled once to /tmp/c95run/stub.o, each harness linked
+  against it — /tmp does not persist across exec calls on
+  this VM, so the whole suite ran in a single exec and the
+  binaries were removed at the end; the 24 "FAIL"
+  substrings are the known expected enum words on [ok]
+  lines — macro 7, teleport 4, teleport_ui 9,
+  media-playback 2, diagnostics_popup 1, pr18 1 — each
+  re-checked line-by-line this cycle, zero real failures).
+  Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start and close, no
+  restore needed); nothing downloaded, /tmp harness
+  binaries removed.
+
+### Still pending after cycle 95 (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export
+  yet); live water-prims legs L-WPD-1–L-WPD-33 wait on the
+  .so (+ Qt 6 + the Filament 3D view + a live session with
+  scripted water/displacer prims). L-WPD-30–L-WPD-33 (W/O
+  consumer) are now unblocked on the trunk side — their
+  base-export half (the feed-carrying draw sync, BF-WPD-7,
+  + the normal-map texture handoff, BF-WPD-8) is still owed
+  by the base sessions.
+- Base follow-ups BF-WPD-1..BF-WPD-8 / BF-87-1 / BF-91-1 /
+  BF-91-2 are the base sessions' work. The header stays a
+  documented target contract until the export lands.
+- animesh_harness.cpp still has NO CMake target (pre-existing
+  since cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only
+  reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB
+  floor throughout (no downloads anywhere until headroom
+  returns or Joe calls it).
+

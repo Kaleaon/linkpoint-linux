@@ -1548,3 +1548,20 @@ add_executable(swo_keys_harness
     tools/swo_keys_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(swo_keys_harness PRIVATE include)
+
+# uwavedir_consumer_harness — mirror cycle 95 (Dec 3, 2026):
+# C94-1 lit-program uWaveDir uniforms + normal-map scroll —
+# the W/O consumer (Android remote main 1e424b26, the same
+# trunk commit cycle 94 mirrored; water.mat UNCHANGED
+# there). The three pure helpers (scroll / combine / feed
+# builder) are computed for real by the stub against the
+# trunk's water.mat recipe + updateUniforms lines; the
+# per-sync application + applied-id bind gate are pinned
+# through harness-local models — the sync itself stays
+# LP_NOT_LINKED until the base exports the ABI. Same
+# standing as the other harnesses: a LINK CHECK ONLY.
+# No .mat change, no Qt 6 build.
+add_executable(uwavedir_consumer_harness
+    tools/uwavedir_consumer_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(uwavedir_consumer_harness PRIVATE include)

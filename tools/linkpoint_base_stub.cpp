@@ -19766,5 +19766,128 @@ float lp_water_prim_wind_scaled_time(float time_seconds,
         has_time_scale ? time_scale : LP_WATER_PRIM_TIME_SCALE_DEFAULT);
 }
 
+/* ------------------------------------------------------------------
+ * W/O CONSUMER (mirror cycle 95, Dec 3, 2026): the lit-program
+ * uWaveDir uniforms + normal-map scroll — the CPU-side reference
+ * model of water.mat :153-183 + WaterPrimRenderer.updateUniforms
+ * :422-443 at 1e424b26. Pure helpers, computed for real: the scroll
+ * coordinates, the layer combination, and the per-sync uniform
+ * feed. The feed itself is applied inside lp_water_prim_draw_sync
+ * (already declared, still LP_NOT_LINKED) — the stub holds no live
+ * draw set, so there is no session verb to fail honestly here.
+ * ------------------------------------------------------------------ */
+
+LpStatus lp_water_prim_normal_scroll(float world_x,
+                                    float world_y,
+                                    float u_time,
+                                    const float wave_dir1[2],
+                                    const float wave_dir2[2],
+                                    LpWaterPrimNormalScroll* out) {
+    if (wave_dir1 == nullptr || wave_dir2 == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* t = uTime * 0.5 (water.mat :164) — the shader's half, applied
+     * to the S-scaled uTime. */
+    const float t = u_time * LP_WATER_PRIM_SCROLL_TIME_HALF;
+    out->big_wave[0] = world_x * LP_WATER_PRIM_SCROLL_BIG_SCALE_X +
+                       wave_dir1[0] * t * LP_WATER_PRIM_SCROLL_BIG_COEFF;
+    out->big_wave[1] = world_y * LP_WATER_PRIM_SCROLL_BIG_SCALE_Y +
+                       wave_dir1[1] * t * LP_WATER_PRIM_SCROLL_BIG_COEFF;
+    out->little_a[0] = world_x * LP_WATER_PRIM_SCROLL_LITTLE_A_SCALE_X +
+                       wave_dir2[0] * t * LP_WATER_PRIM_SCROLL_LITTLE_A_COEFF;
+    out->little_a[1] = world_y * LP_WATER_PRIM_SCROLL_LITTLE_A_SCALE_Y +
+                       wave_dir2[1] * t * LP_WATER_PRIM_SCROLL_LITTLE_A_COEFF;
+    out->little_b[0] = world_x * LP_WATER_PRIM_SCROLL_LITTLE_B_SCALE_X +
+                       wave_dir1[0] * t * LP_WATER_PRIM_SCROLL_LITTLE_B_COEFF;
+    out->little_b[1] = world_y * LP_WATER_PRIM_SCROLL_LITTLE_B_SCALE_Y +
+                       wave_dir1[1] * t * LP_WATER_PRIM_SCROLL_LITTLE_B_COEFF;
+    return LP_OK;
+}
+
+LpStatus lp_water_prim_combine_waves(const float wave1[3],
+                                    const float wave2[3],
+                                    const float wave3[3],
+                                    const float normal_scale_map[3],
+                                    float normal_out[3],
+                                    float normal_ibl_out[3]) {
+    if (wave1 == nullptr || wave2 == nullptr || wave3 == nullptr ||
+        normal_scale_map == nullptr || normal_out == nullptr ||
+        normal_ibl_out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* wavef = (wave1 + wave2 * 0.4 + wave3 * 0.6) * 0.5
+     * (water.mat :176); the main normal is the unscaled field. */
+    float wavef[3];
+    for (int i = 0; i < 3; i++) {
+        wavef[i] = (wave1[i] + wave2[i] * LP_WATER_PRIM_WAVE_MIX_SMALL +
+                    wave3[i] * LP_WATER_PRIM_WAVE_MIX_TINY) *
+                   LP_WATER_PRIM_WAVE_MIX_HALF;
+    }
+    /* waveIbl = wavef * uNormalScaleMap, z *= 2.0 (:180-182) —
+     * the scale touches only the reflection normal. */
+    float wave_ibl[3];
+    for (int i = 0; i < 3; i++) {
+        wave_ibl[i] = wavef[i] * normal_scale_map[i];
+    }
+    wave_ibl[2] *= LP_WATER_PRIM_NORMAL_SCALE_MAP_IBL_Z;
+    /* normalize both; a degenerate all-zero field yields (0,0,0)
+     * rather than NaN — a documented harness guard, not trunk
+     * behaviour (the trunk's GLSL normalize of zero is
+     * undefined; the sampled field is never exactly zero). */
+    const float len2 = wavef[0] * wavef[0] + wavef[1] * wavef[1] +
+                       wavef[2] * wavef[2];
+    const float len_ibl2 = wave_ibl[0] * wave_ibl[0] +
+                           wave_ibl[1] * wave_ibl[1] +
+                           wave_ibl[2] * wave_ibl[2];
+    if (len2 <= 1e-12f) {
+        normal_out[0] = normal_out[1] = normal_out[2] = 0.0f;
+    } else {
+        const float inv = 1.0f / std::sqrt(len2);
+        normal_out[0] = wavef[0] * inv;
+        normal_out[1] = wavef[1] * inv;
+        normal_out[2] = wavef[2] * inv;
+    }
+    if (len_ibl2 <= 1e-12f) {
+        normal_ibl_out[0] = normal_ibl_out[1] = normal_ibl_out[2] = 0.0f;
+    } else {
+        const float inv = 1.0f / std::sqrt(len_ibl2);
+        normal_ibl_out[0] = wave_ibl[0] * inv;
+        normal_ibl_out[1] = wave_ibl[1] * inv;
+        normal_ibl_out[2] = wave_ibl[2] * inv;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_water_prim_build_uniform_feed(
+    const LpWaterPrimWindResolved* resolved,
+    float time_seconds,
+    int has_normal_map,
+    const float normal_scale_map[3],
+    float water_height,
+    float pixel_angle,
+    LpWaterPrimUniformFeed* out) {
+    if (resolved == nullptr || normal_scale_map == nullptr ||
+        out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* uTime = time_seconds * resolved->time_scale — the resolver
+     * already clamped S to [0, 4], so no second clamp here. */
+    out->u_time = time_seconds * resolved->time_scale;
+    out->u_wave_dir1[0] = resolved->large_direction[0];
+    out->u_wave_dir1[1] = resolved->large_direction[1];
+    out->u_wave_dir2[0] = resolved->small_direction[0];
+    out->u_wave_dir2[1] = resolved->small_direction[1];
+    out->u_use_normal_map = has_normal_map ? 1.0f : 0.0f;
+    /* The trunk sets uWaterBlend 0f every sync — one map in both
+     * slots, no cross-fade. */
+    out->u_water_blend = LP_WATER_PRIM_WATER_BLEND_DEFAULT;
+    out->u_normal_scale_map[0] = normal_scale_map[0];
+    out->u_normal_scale_map[1] = normal_scale_map[1];
+    out->u_normal_scale_map[2] = normal_scale_map[2];
+    out->u_water_height = water_height;
+    out->u_pixel_angle = pixel_angle;
+    return LP_OK;
+}
+
 
 } // extern "C"

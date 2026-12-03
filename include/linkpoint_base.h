@@ -27827,7 +27827,13 @@ void lp_water_prim_draw_destroy(LpWaterPrimDrawSet* set);
  * "yaw-rotated wave dirs" is now the WaterPrimWind
  * resolution — yaw, then wind rotation O, then wind
  * speed W — and uTime is the S-scaled time; see the
- * S/W/O section at the end of this header.) The prims'
+ * S/W/O section at the end of this header.) (UPDATE
+ * cycle 95: the consumer feed — uTime/uWaveDir/
+ * uUseNormalMap/uWaterBlend/uNormalScaleMap/
+ * uWaterHeight/uPixelAngle + the applied-id bind state
+ * machine — is contracted in the W/O consumer section
+ * at the end of this header; the feed is what this sync
+ * must set per kept prim per sync.) The prims'
  * own faces are hidden by the same call (see
  * lp_water_prim_draw_is_hidden); the entities stay in the
  * scene graph, so picking still hits them.
@@ -30491,6 +30497,14 @@ LpStatus lp_region_water_bind_environment_map(LpTextureHandle texture);
  * pins the application through a harness-local
  * reference model of updateUniforms' S/W/O lines,
  * labelled as a model, not a live call.
+ * (UPDATE cycle 95: the consumer feed is now
+ * contracted — LpWaterPrimUniformFeed +
+ * lp_water_prim_build_uniform_feed in the W/O consumer
+ * section at the end of this header, with the .mat
+ * scroll recipe pinned as constants + the
+ * lp_water_prim_normal_scroll / _combine_waves pure
+ * helpers. The harness-local model now covers the full
+ * uniform feed, not just the S/W/O lines.)
  *
  * TRUNK VECTORS (WaterPrimWindTest.kt; the commit
  * message says "11/11" but the file at 1e424b26 contains
@@ -30654,7 +30668,355 @@ float lp_water_prim_wind_scaled_time(float time_seconds,
  * own (the wake ripple rides uTime through S — it is
  * covered by scaled_time); no Qt symbol (the S/W/O
  * values arrive in the description; Qt 6 owns only the
- * surrounding UI). */
+ * surrounding UI).
+ * (UPDATE cycle 95: still no GLSL symbol — but the
+ * .mat scroll recipe IS now pinned on the CPU side as
+ * constants + the lp_water_prim_normal_scroll /
+ * _combine_waves pure helpers in the W/O consumer
+ * section at the end of this header; the shader itself
+ * is unchanged. The per-sync application is now
+ * contracted there as the LpWaterPrimUniformFeed the
+ * base's sync must set per kept prim per sync.) */
+
+/* ---- Killer Frost water prims: W/O CONSUMER — lit-program
+ * uWaveDir uniforms + normal-map scroll (mirror cycle 95,
+ * Dec 3, 2026) — the C ABI consumer contract: the symbols
+ * the Qt/Filament side uses to feed the resolved uWaveDir
+ * + S-scaled uTime into the material, and the CPU-side
+ * reference model of what water.mat does with them.
+ * Source: Linkpoint-Android remote main
+ * 1e424b26ef6464395488f6e66650c417434cf5bc (the S/W/O
+ * commit — the SAME trunk commit cycle 94 mirrored; this
+ * cycle mirrors the CONSUMER half of that landing, not a
+ * new trunk commit). water.mat is UNCHANGED in 1e424b26
+ * (blob 293ad0ba984d74660db56ec4f1b41a32380986ff,
+ * materials/water.mat, 17,743 B); WaterPrimRenderer.kt
+ * f266441826b296c317cc0da7e1376b866fecd92b (26,296 B),
+ * WaterPrimWind.kt 53acbf2264e3ca13c50ac2bf9bd49e49c4d12de1
+ * (4,153 B), WaterPrimWindTest.kt
+ * 52510f2c95f357333cba8294a9be75970b637946 (4,616 B).
+ * All four blobs verified via the GitHub API this cycle
+ * (git blob SHA-1 recomputed from the decoded content,
+ * all MATCH; saved in hidden_files/scratch-c95/ along
+ * with the trunk files at 1e424b26). No new trunk commit
+ * this cycle — the trunk side of C94-1 is 1e424b26.
+ *
+ * THE CONSUMER MODEL (WaterPrimRenderer.kt
+ * updateUniforms, 1e424b26 :382-470): every sync, per
+ * kept prim, the renderer resolves the wind from the
+ * prim's resolved params and its entry rotation, then
+ * sets on the prim's material instance:
+ *   uTime = WaterPrimWind.scaledTime(timeSeconds,
+ *           p.timeScale)              — S-scaled time
+ *   uWaveDir1 = wind.largeDirection (x, y)
+ *   uWaveDir2 = wind.smallDirection (x, y)
+ *   uPixelAngle, uWaterHeight = plan.waterLevel,
+ *   uNormalScaleMap = p.waveletNormalScale,
+ *   uWaterBlend = 0f (always — the description's single
+ *   normal map rides BOTH slots, no cross-fade),
+ *   uUseNormalMap = 1f while a normal map is bound,
+ *   0f otherwise (see THE BIND below).
+ * The C ABI carries this as LpWaterPrimUniformFeed +
+ * lp_water_prim_build_uniform_feed (pure — the stub
+ * computes it for real): the feed is the contract the
+ * base's lp_water_prim_draw_sync implementation must
+ * satisfy for every kept prim, every sync. There is NO
+ * new session verb for the feed — the application lives
+ * inside the already-declared lp_water_prim_draw_sync,
+ * which already takes the entries (params + rotation)
+ * and the frame (raw time_seconds); the sync builds the
+ * feed per entry per sync from the cycle-94 resolver and
+ * sets the uniforms. The Qt/Filament side calls the
+ * sync; it never sets a water uniform itself.
+ *
+ * THE SCROLL (water.mat :164-167, the normal-map path —
+ * the lit program's three scrolling coordinate sets, six
+ * fetches, each layer mixed current/next by uWaterBlend,
+ * combined (wave1 + wave2*0.4 + wave3*0.6)*0.5):
+ *   t = uTime * 0.5
+ *   bigWave = vWorld.xy * (0.04, 0.04)
+ *             + uWaveDir1 * t * 0.055
+ *   littleA = vWorld.xy * (0.45, 0.9)
+ *             + uWaveDir2 * t * 0.13
+ *   littleB = vWorld.xy * (0.1, 0.2)
+ *             + uWaveDir1 * t * 0.1
+ * The coefficients are pinned below as
+ * LP_WATER_PRIM_SCROLL_* constants — transcribed
+ * verbatim from the .mat, never re-derived. The
+ * combination (water.mat :176-183) is
+ * lp_water_prim_combine_waves: wavef = (wave1 + wave2 *
+ * 0.4 + wave3 * 0.6) * 0.5; normal = normalize(wavef);
+ * waveIbl = wavef * uNormalScaleMap, waveIbl.z *= 2.0;
+ * normalIbl = normalize(waveIbl). The main surface
+ * normal is the UNSCALED field (waterF:230); the
+ * normal scale touches only the reflection normal
+ * (waterF:226-228). The shader's time is the draw
+ * pool's phase time, elapsed * 0.5 — the 0.5 is the
+ * SCROLL_TIME_HALF below, applied to the S-scaled
+ * uTime, so S = 2 scrolls twice as fast AND advances
+ * the analytic phase twice as fast (see THE BOUNDARY).
+ * The tangent basis is the identity (tangent +X,
+ * bitangent +Y, normal +Z), so the sampled field is
+ * already world-space; the coords are computed from
+ * world XY (the viewer computes them in the vertex
+ * stage on an 8x8 grid while the trunk's water is a
+ * single quad — the horizon sweep, waterV:90-91, is
+ * not part of the normal field).
+ *
+ * THE BIND (WaterPrimRenderer.kt updateUniforms
+ * :435-443): the description's single normal map goes
+ * into BOTH sampler slots (uNormalMap + uNormalMap2),
+ * uWaterBlend stays 0, and the applied-id gate decides
+ * when: bind only when pw.appliedNormalMap !=
+ * p.normalMapId; set uUseNormalMap 1f once when a map
+ * first lands (pw.normalMapEnabled false -> true);
+ * set uUseNormalMap 0f when the map leaves
+ * (pw.normalMapEnabled true -> false, applied cleared).
+ * The map id rides the sync on every entry already —
+ * LpWaterPrimParams.has_normal_map_id / normal_map_id
+ * (cycle 86) — so the base's sync owns the applied
+ * state per prim inside the draw set and the shell
+ * supplies only the id. The harness pins the state
+ * machine through a harness-local model of these lines
+ * (bind / no-rebind / rebind-on-change / unbind), not
+ * a live call — the sync stays LP_NOT_LINKED.
+ *
+ * THE BOUNDARY (analytic fallback, water.mat :195-229):
+ * while uUseNormalMap == 0 the shader uses the FIXED
+ * web-renderer tables (uFrequency / uPhase /
+ * uAmplitude / uDirection01 / uDirection23 — already
+ * contracted as lp_water_prim_wave_tables, cycle 85):
+ *   arg = dot(direction[i], vWorld.xy) * frequency[i]
+ *         + uTime * phase[i]
+ *   slope += direction[i] * amplitude[i] * frequency[i]
+ *          * cos(arg) * weight
+ * W and O do NOT enter that formula anywhere — the
+ * directions are the fixed tables, not the
+ * description's wave directions, so a prim whose
+ * normal map has not landed yet keeps the analytic
+ * waves and W/O do nothing visible to it. S DOES move
+ * it, through uTime (the phase term). In short: W/O
+ * are NORMAL-MAP-PATH ONLY; S moves BOTH paths. The
+ * harness pins this with a harness-local model of the
+ * arg formula: varying the resolved dirs leaves arg
+ * unchanged, varying S moves it.
+ *
+ * THE TEXTURE SEAM (open — NOT a symbol): the shell
+ * owns the Filament texture (it fetches the normal
+ * map); the base's sync needs the fetched texture to
+ * bind it into the two slots. No C ABI symbol can
+ * carry a Filament Texture — there is deliberately no
+ * Filament handle type on the ABI — so the handoff is
+ * NOT declared here and no void* handle is invented.
+ * The map id rides the sync via the params; the
+ * texture handoff waits on the base's texture-store
+ * design — recorded as base follow-up BF-WPD-8. Until
+ * it lands, the consumer contract is the feed + the
+ * scroll model + the bind state machine, all pinned
+ * without a live texture.
+ *
+ * TRUNK VECTORS: the .mat recipe has no unit test on
+ * the trunk (it is GLSL) — the harness pins it by
+ * recomputing the scroll coordinates from the pinned
+ * constants and by checking the feed builder against
+ * the WaterPrimWindTest vectors already reproduced in
+ * the cycle-94 harness (10 @Test methods; the commit
+ * message's "11/11" is the trunk's count, recorded in
+ * the S/W/O section, not reconciled here). The
+ * WaterPrimRenderer vectors for the consumer lines
+ * (uWaterBlend 0, uUseNormalMap transitions, the
+ * applied-id gate) have no trunk test either — the
+ * harness pins them through the harness-local model
+ * of updateUniforms :422-443.
+ *
+ * TRAPS (do not "fix" them):
+ * - The 0.5 in t = uTime * 0.5 is the SHADER's half,
+ *   not S: S scales uTime first (scaledTime), the .mat
+ *   halves it again. S = 2 gives t = timeSeconds, not
+ *   2 * timeSeconds * 0.5 twice over.
+ * - bigWave and littleB scroll on uWaveDir1 (the LARGE
+ *   direction); littleA scrolls on uWaveDir2 (the
+ *   SMALL direction). Swapping them is the easy mistake
+ *   — the harness checks each layer against its own
+ *   direction.
+ * - The three layers have DIFFERENT world scales
+ *   ((0.04, 0.04), (0.45, 0.9), (0.1, 0.2)) AND
+ *   different scroll coefficients (0.055, 0.13, 0.1):
+ *   the scale is the spatial frequency, the coeff is
+ *   the scroll rate — do not collapse them.
+ * - uWaterBlend is 0 ALWAYS on this trunk — the two
+ *   slots hold the SAME map, so the mix() is a no-op.
+ *   A blend != 0 would need a second, distinct map
+ *   and a trunk change; the feed builder hard-codes 0
+ *   and takes no blend input.
+ * - uUseNormalMap is a 0/1 FLAG, and the shader gates
+ *   on > 0.5 — the feed carries exactly 0.0f or 1.0f,
+ *   never a fractional blend.
+ * - The analytic fallback's uDirection01/23 are the
+ *   FIXED web-renderer tables — the description's
+ *   wave directions (spec §3 `w`/`v`) never reach
+ *   them. Feeding the resolved dirs into the analytic
+ *   path would be a divergence, not an improvement.
+ * - S = 0 freezes the scroll (t = 0, coords =
+ *   world * scale) but does NOT stop the sync: the
+ *   feed still rides every sync, the waves just stop
+ *   advancing — and the analytic phase freezes too.
+ * - The combine's waveIbl z-doubling happens AFTER
+ *   the normal-scale multiply (wavef * scale, then
+ *   z *= 2), and the main normal is the unscaled
+ *   field — scaling the main normal would be a
+ *   divergence (waterF:230 vs :226-228).
+ *
+ * COUNTED NAMES (this section): +0 session verbs — the
+ * per-sync application lives inside the already-declared
+ * lp_water_prim_draw_sync, and the texture handoff is
+ * deliberately undeclared (BF-WPD-8). The three pure
+ * helpers (lp_water_prim_normal_scroll /
+ * lp_water_prim_combine_waves /
+ * lp_water_prim_build_uniform_feed) are computed for
+ * real by the stub and are NOT counted names, exactly
+ * as the cycle-57 pure helpers. */
+
+/* Normal-map scroll coefficients (water.mat :164-167,
+ * transcribed verbatim — the shader's literals, not
+ * re-derived values). */
+#define LP_WATER_PRIM_SCROLL_TIME_HALF 0.5f
+#define LP_WATER_PRIM_SCROLL_BIG_SCALE_X 0.04f
+#define LP_WATER_PRIM_SCROLL_BIG_SCALE_Y 0.04f
+#define LP_WATER_PRIM_SCROLL_BIG_COEFF 0.055f
+#define LP_WATER_PRIM_SCROLL_LITTLE_A_SCALE_X 0.45f
+#define LP_WATER_PRIM_SCROLL_LITTLE_A_SCALE_Y 0.9f
+#define LP_WATER_PRIM_SCROLL_LITTLE_A_COEFF 0.13f
+#define LP_WATER_PRIM_SCROLL_LITTLE_B_SCALE_X 0.1f
+#define LP_WATER_PRIM_SCROLL_LITTLE_B_SCALE_Y 0.2f
+#define LP_WATER_PRIM_SCROLL_LITTLE_B_COEFF 0.1f
+/* Wave-layer mix weights (water.mat :176) and the
+ * normal-map gate (water.mat :153, uUseNormalMap >
+ * 0.5) + the always-0 blend (updateUniforms :431). */
+#define LP_WATER_PRIM_WAVE_MIX_SMALL 0.4f
+#define LP_WATER_PRIM_WAVE_MIX_TINY 0.6f
+#define LP_WATER_PRIM_WAVE_MIX_HALF 0.5f
+#define LP_WATER_PRIM_NORMAL_MAP_GATE 0.5f
+#define LP_WATER_PRIM_WATER_BLEND_DEFAULT 0.0f
+/* IBL normal z multiplier (water.mat :182:
+ * waveIbl.z *= 2.0, after the normal-scale multiply). */
+#define LP_WATER_PRIM_NORMAL_SCALE_MAP_IBL_Z 2.0f
+
+/* The three scrolling coordinate sets for one world
+ * point (water.mat :165-167): bigWave (the large
+ * layer, uWaveDir1), littleA (the small layer,
+ * uWaveDir2), littleB (the fine layer, uWaveDir1
+ * again). */
+typedef struct {
+    float big_wave[2];
+    float little_a[2];
+    float little_b[2];
+} LpWaterPrimNormalScroll;
+
+/* The per-sync uniform feed one kept prim's material
+ * instance must receive (WaterPrimRenderer.updateUniforms
+ * :422-443): the S-scaled time, the resolved wave
+ * directions, the normal-map flag + blend, the normal
+ * scale map, the water level and the pixel angle. */
+typedef struct {
+    float u_time;
+    float u_wave_dir1[2];
+    float u_wave_dir2[2];
+    float u_use_normal_map;
+    float u_water_blend;
+    float u_normal_scale_map[3];
+    float u_water_height;
+    float u_pixel_angle;
+} LpWaterPrimUniformFeed;
+
+/*
+ * lp_water_prim_normal_scroll — the water.mat :164-167
+ * scroll recipe on the CPU: t = u_time * 0.5, then the
+ * three coordinate sets from the world XY point and the
+ * resolved wave directions (u_time is the S-scaled time
+ * from lp_water_prim_wind_scaled_time; wave_dir1/2 are
+ * the WaterPrimWind-resolved directions). Returns
+ * LP_OK; LP_INVALID_ARGUMENT when wave_dir1,
+ * wave_dir2, or out is NULL. Pure: the stub computes
+ * it for real.
+ */
+LpStatus lp_water_prim_normal_scroll(float world_x,
+                                    float world_y,
+                                    float u_time,
+                                    const float wave_dir1[2],
+                                    const float wave_dir2[2],
+                                    LpWaterPrimNormalScroll* out);
+
+/*
+ * lp_water_prim_combine_waves — the water.mat :176-183
+ * layer combination on the CPU: wavef = (wave1 + wave2
+ * * 0.4 + wave3 * 0.6) * 0.5; normal = normalize(wavef);
+ * waveIbl = wavef * normal_scale_map, waveIbl.z *= 2.0;
+ * normal_ibl = normalize(waveIbl). wave1/2/3 are the
+ * three sampled layers already decoded to [-1, 1]
+ * (texture rgb * 2.0 - 1.0, mixed current/next by
+ * uWaterBlend — the trunk's blend is 0, so the mix is
+ * the single map). A degenerate all-zero field yields
+ * (0, 0, 0) normals rather than NaN — a documented
+ * harness guard; the trunk's GLSL normalize of a zero
+ * vector is undefined and the sampled field is never
+ * exactly zero in practice. Returns LP_OK;
+ * LP_INVALID_ARGUMENT when any pointer is NULL. Pure:
+ * the stub computes it for real.
+ */
+LpStatus lp_water_prim_combine_waves(const float wave1[3],
+                                    const float wave2[3],
+                                    const float wave3[3],
+                                    const float normal_scale_map[3],
+                                    float normal_out[3],
+                                    float normal_ibl_out[3]);
+
+/*
+ * lp_water_prim_build_uniform_feed — the per-sync feed
+ * for one kept prim (WaterPrimRenderer.updateUniforms
+ * :422-443): u_time = time_seconds * resolved->
+ * time_scale (the resolver already clamped S to
+ * [0, 4]); u_wave_dir1/2 = the resolved directions;
+ * u_use_normal_map = has_normal_map ? 1.0f : 0.0f;
+ * u_water_blend = 0.0f always (the trunk's single map
+ * in both slots — no cross-fade); u_normal_scale_map /
+ * u_water_height / u_pixel_angle pass through. Returns
+ * LP_OK; LP_INVALID_ARGUMENT when resolved,
+ * normal_scale_map, or out is NULL. Pure: the stub
+ * computes it for real. (The base's draw-sync
+ * implementation must set exactly this feed per kept
+ * prim per sync; the applied-id bind state machine —
+ * bind only on map-id change, uUseNormalMap on the
+ * transitions — is the sync's, documented in the
+ * section comment above.)
+ */
+LpStatus lp_water_prim_build_uniform_feed(
+    const LpWaterPrimWindResolved* resolved,
+    float time_seconds,
+    int has_normal_map,
+    const float normal_scale_map[3],
+    float water_height,
+    float pixel_angle,
+    LpWaterPrimUniformFeed* out);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no new session verb — the
+ * per-sync feed is applied inside the already-declared
+ * lp_water_prim_draw_sync; no Filament material-instance
+ * / engine / Texture symbol (the renderer owns those;
+ * the shell's observable end is the draw set + the feed
+ * through the pure helpers above); no water.mat GLSL
+ * symbol (the shader is unchanged — the recipe is pinned
+ * on the CPU side, not in the shader); no texture-handoff
+ * verb (the normal-map texture rides no C ABI type yet —
+ * BF-WPD-8, the base's texture-store design); no
+ * analytic-wave-table symbol here (the fallback tables
+ * are already contracted as lp_water_prim_wave_tables,
+ * cycle 85 — W/O deliberately do not move them); no
+ * per-frame tick symbol beyond the sync (the sync IS the
+ * cadence); no cross-fade / second-map symbol (the trunk
+ * sets uWaterBlend 0 with one map in both slots); no Qt
+ * symbol (Qt 6 owns only the surrounding UI). */
 
 
 #ifdef __cplusplus
