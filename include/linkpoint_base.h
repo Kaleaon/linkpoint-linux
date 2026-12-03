@@ -24906,6 +24906,742 @@ LpStatus lp_world_scene_activate_virtual_prim(
  * lp_world_input_with_key_binding). */
 
 
+/* ---- PR #5 group chat sessions / group notices / interactive
+ * pending offer cards (mirror cycle 82) -------------------------
+ *
+ * Source: Linkpoint-Android remote main, PR #5 merged 0637ec86
+ * (2026-12-02T20:37:27Z, "feat: group chat sessions, group
+ * notices, and interactive pending offer cards", 13 files,
+ * +2467/-108). The full diff is saved in the goal hidden_files
+ * scratch-c82/pr5.diff; every constant, number, and rule below
+ * is transcribed from that diff (core ViewerSession.kt
+ * +564/-21, model/Models.kt +90/-1, net/Messages.kt +196/-10,
+ * net/Wire.kt +4, net/Caps.kt +1/-1, tools/Ics.kt +107,
+ * GroupAndOffersTest.kt +667) — nothing is invented.
+ *
+ * What PR #5 does, in one paragraph: group chat becomes a
+ * lazily-started, bounded session per group (cap-first via the
+ * ChatSessionRequest capability, UDP IM_SESSION_GROUP_START
+ * fallback); incoming group lines live in a per-group history
+ * isolated from 1-to-1 IMs; pushed group notices (dialog 32)
+ * land in a newest-first list with attachment accept/decline;
+ * inventory offers, group invitations, lures, and friendship
+ * offers become interactive pending-offer cards with one-tap
+ * accept/decline; event-like notices export to .ics.
+ *
+ * BASE DIVERGENCE — read before implementing the export
+ * (verified by direct read of local base-seed, read-only):
+ * linkpoint-base ALREADY has most of the notice/offer surface
+ * (U-14 groups, U-24 offers): requestGroupNotices /
+ * requestGroupNotice / sendGroupNotice / setGroupAcceptNotices /
+ * respondToGroupNoticeAttachment, openGroupChat / sendGroupChat /
+ * leaveGroupChat, acceptGroupChatInvite / dismissGroupChatInvite,
+ * GroupNotice / GroupNoticeSummary / GroupChatSession /
+ * GroupChatInvite models, ChatterBox caps events, and the
+ * ImDialog constants (SESSION_DROP = 18, GROUP_NOTICE = 32,
+ * 33/34, 35/36, 37). What the trunk adds — and what the base
+ * export must still gain — is listed as BF-1..BF-7 in
+ * docs/PR5-GROUP-CHAT-PARAMETERS.md. The contract below pins
+ * the TRUNK shape; where base already has an equivalent under
+ * a different name/shape, the doc names the mapping instead
+ * of inventing a second truth.
+ *
+ * Session verbs return LpStatus and LP_NOT_LINKED until the
+ * base exports the ABI. Pure helpers (bucket parse/encode,
+ * asset-type labels, notice payload split, .ics event build)
+ * return int (0 ok, 1 bad argument / not found) and the stub
+ * computes them FOR REAL.
+ */
+
+/* ---- PR #5: caps + wire numbers ------------------------------ */
+
+/* Caps.WANTED gains "ChatSessionRequest" (2nd, after
+ * EventQueueGet) — the capability group sessions start and
+ * invitations accept/decline through. */
+#define LP_CAP_CHAT_SESSION_REQUEST "ChatSessionRequest"
+
+/* ImprovedInstantMessage dialog codes (EInstantMessage,
+ * llinstantmessage.h), as the trunk's ImDialog object pins
+ * them (Messages.kt). Names that differ from base's ImDialog
+ * for the SAME number are noted: base calls 18 SESSION_DROP
+ * and 22 REQUEST_TELEPORT; the trunk calls them SESSION_LEAVE
+ * and LURE_USER. The contract uses the trunk names; the
+ * numbers are what the wire sees. The trunk's table is a
+ * SUBSET of base's: base also has SESSION_ADD 13,
+ * SESSION_OFFLINE_ADD 14, SESSION_CARDLESS_START 16,
+ * REQUEST_LURE 26, GOTO_URL 28, GROUP_VOTE 7 — none of
+ * those is a PR #5 symbol (see the NOT-declared list). */
+#define LP_IM_DIALOG_MESSAGE_FROM_AGENT            0
+#define LP_IM_DIALOG_GROUP_INVITATION              3
+#define LP_IM_DIALOG_INVENTORY_OFFERED             4
+#define LP_IM_DIALOG_INVENTORY_ACCEPTED            5
+#define LP_IM_DIALOG_INVENTORY_DECLINED            6
+#define LP_IM_DIALOG_TASK_INVENTORY_OFFERED        9
+#define LP_IM_DIALOG_TASK_INVENTORY_ACCEPTED       10
+#define LP_IM_DIALOG_TASK_INVENTORY_DECLINED       11
+#define LP_IM_DIALOG_SESSION_GROUP_START           15
+#define LP_IM_DIALOG_SESSION_SEND                  17
+#define LP_IM_DIALOG_SESSION_LEAVE                 18
+#define LP_IM_DIALOG_MESSAGE_FROM_OBJECT           19
+#define LP_IM_DIALOG_LURE_USER                     22
+#define LP_IM_DIALOG_GROUP_NOTICE                  32
+#define LP_IM_DIALOG_GROUP_NOTICE_INVENTORY_ACCEPTED 33
+#define LP_IM_DIALOG_GROUP_NOTICE_INVENTORY_DECLINED 34
+#define LP_IM_DIALOG_GROUP_INVITATION_ACCEPT       35
+#define LP_IM_DIALOG_GROUP_INVITATION_DECLINE      36
+#define LP_IM_DIALOG_GROUP_NOTICE_REQUESTED        37
+#define LP_IM_DIALOG_FRIENDSHIP_OFFERED            38
+#define LP_IM_DIALOG_FRIENDSHIP_ACCEPTED           39
+#define LP_IM_DIALOG_FRIENDSHIP_DECLINED           40
+#define LP_IM_DIALOG_TYPING_START                  41
+#define LP_IM_DIALOG_TYPING_STOP                   42
+
+/* Low message numbers new in PR #5 (Wire.kt). AgentGroupDataUpdate
+ * (389) already existed in base; the trunk only adds its decode
+ * (the base decode is the same shape — see the doc). */
+#define LP_MSG_UUID_GROUP_NAME_REQUEST   237
+#define LP_MSG_UUID_GROUP_NAME_REPLY     238
+#define LP_MSG_AGENT_DATA_UPDATE_REQUEST 386
+#define LP_MSG_AGENT_GROUP_DATA_UPDATE   389
+
+/* ---- PR #5: session bounds ------------------------------------ */
+
+/* Maximum concurrent active group chat sessions kept joined at
+ * once (ViewerSession.MAX_ACTIVE_GROUP_SESSIONS = 16). Opening
+ * a 17th evicts the OLDEST (LRU order) with a dialog-18 leave. */
+#define LP_GROUP_CHAT_MAX_ACTIVE_SESSIONS 16
+/* Maximum received group notices retained in session memory
+ * (MAX_GROUP_NOTICES = 100, newest first). */
+#define LP_GROUP_NOTICES_MAX_RETAINED 100
+/* Maximum lines retained per open group chat session
+ * (MAX_GROUP_CHAT_PER_SESSION = 500, takeLast). */
+#define LP_GROUP_CHAT_MAX_LINES_PER_SESSION 500
+/* UUIDGroupNameRequest chunk size (requestGroupNames chunks
+ * at 50, 1..255 ids per request). */
+#define LP_GROUP_NAME_REQUEST_CHUNK 50
+/* Self-echo dedup window in ms (appendGroupChatEntry: our own
+ * optimistic outgoing line is not duplicated if the simulator
+ * echoes it back within 10_000 ms with identical text). */
+#define LP_GROUP_CHAT_SELF_ECHO_WINDOW_MS 10000
+/* Group-notice .ics export: default duration 60 minutes,
+ * clamped to a 15-minute minimum; reminder 15 minutes
+ * before start (Ics.fromGroupNotice / GroupAndOffersTest). */
+#define LP_GROUP_NOTICE_ICS_DURATION_MINUTES 60
+#define LP_GROUP_NOTICE_ICS_MIN_DURATION_MINUTES 15
+#define LP_GROUP_NOTICE_ICS_REMINDER_MINUTES 15
+
+/* LpPendingOfferKind — the four PendingOffer subtypes the
+ * trunk renders as interactive cards (Models.kt). Base's
+ * PendingOffer has the same four under different names
+ * (Inventory, GroupInvite) plus ScriptDialog /
+ * ScriptPermissions / LoadUrl, which PR #5 does not touch. */
+typedef enum LpPendingOfferKind {
+    LP_OFFER_LURE = 0,             /* teleport lure, dialog 22 */
+    LP_OFFER_FRIEND = 1,           /* friendship offer, dialog 38 */
+    LP_OFFER_INVENTORY_OFFER = 2,  /* dialog 4 (resident) / 9 (task) */
+    LP_OFFER_GROUP_INVITATION = 3  /* dialog 3 */
+} LpPendingOfferKind;
+
+/* LpNoticeAttachmentState — NoticeAttachmentState (Models.kt).
+ * A notice's attachment starts AVAILABLE; accepting or
+ * declining moves it exactly once (the session verbs no-op
+ * unless the state is AVAILABLE). */
+typedef enum LpNoticeAttachmentState {
+    LP_NOTICE_ATTACHMENT_AVAILABLE = 0,
+    LP_NOTICE_ATTACHMENT_ACCEPTED = 1,
+    LP_NOTICE_ATTACHMENT_DECLINED = 2
+} LpNoticeAttachmentState;
+
+/* LpPendingOffer — one PendingOffer (Models.kt), flattened for
+ * the C ABI. Fields that belong to only one kind are documented
+ * per kind; unused fields are zero/empty. `id` is the offer's
+ * key: the IM session/transaction id where the protocol gives
+ * one, else a local random id. `from_agent_id` is the sender
+ * (for GroupInvitation it is the group id, matching the trunk's
+ * `override val fromAgentId get() = groupId`). */
+typedef struct LpPendingOffer {
+    char id[37];
+    LpPendingOfferKind kind;
+    char from_name[128];
+    char text[512];
+    char from_id[37];
+    /* InventoryOffer only: */
+    int32_t asset_type;            /* -1 when the bucket had none */
+    char object_id[37];            /* "" when the bucket had none */
+    int32_t is_task_offer;         /* 1 = scripted-object offer (dialog 9) */
+    int32_t from_group;
+    /* GroupInvitation only: */
+    char group_id[37];
+    char group_name[128];
+    int32_t membership_fee;        /* L$, 0 = free to join */
+    char role_id[37];              /* "" when the bucket had none */
+    int32_t use_offline_cap;       /* 1 = accept/decline also POSTs the cap */
+} LpPendingOffer;
+
+/* LpGroupChatEntry — one GroupChatEntry (Models.kt): one line
+ * in a group chat session, kept separate from 1-to-1 IMs.
+ * `id` is the session-local line id (ViewerSession.nextId()). */
+typedef struct LpGroupChatEntry {
+    int64_t id;
+    char group_id[37];
+    char from_id[37];              /* "" when the sender id is unknown */
+    char from_name[128];
+    char text[1024];
+    int32_t outgoing;
+    int64_t timestamp_ms;
+} LpGroupChatEntry;
+
+/* LpGroupNotice — one GroupNotice (Models.kt): a received group
+ * notice (IM_GROUP_NOTICE, dialog 32) with optional inventory
+ * attachment metadata. `timestamp_ms` is the IM timestamp in
+ * seconds * 1000, else the session clock at receipt.
+ * `attachment_asset_type` is -1 when there is no attachment;
+ * `attachment_name` is "" then. NOTE the base model differs:
+ * base GroupNotice has `timestampSec` (seconds, not ms) and
+ * `attachment` as a GroupNoticeAttachment struct (no state
+ * field); the trunk's attachmentState is the new piece —
+ * see BF-6 in the parameters doc. */
+typedef struct LpGroupNotice {
+    char id[37];
+    char group_id[37];
+    char group_name[128];
+    char sender_name[128];
+    char subject[256];
+    char body[2048];
+    int64_t timestamp_ms;
+    int32_t has_attachment;
+    int32_t attachment_asset_type;
+    char attachment_name[128];
+    LpNoticeAttachmentState attachment_state;
+} LpGroupNotice;
+
+/* LpGroupNoticeSummary — one GroupNoticeSummary (Models.kt):
+ * one row of a group's notice list (GroupNoticesListReply,
+ * Low 59); the body is fetched per notice via
+ * lp_notice_request_detail. */
+typedef struct LpGroupNoticeSummary {
+    char id[37];
+    int64_t timestamp_sec;
+    char from_name[128];
+    char subject[256];
+    int32_t has_attachment;
+    int32_t asset_type;
+} LpGroupNoticeSummary;
+
+/* LpParsedInventoryOfferBucket — Messages.ParsedInventoryOfferBucket:
+ * `[S8 assetType][UUID itemId?]`; empty bucket -> asset_type -1,
+ * no object id. */
+typedef struct LpParsedInventoryOfferBucket {
+    int32_t asset_type;
+    char object_id[37];            /* "" when absent */
+    int32_t has_object_id;
+} LpParsedInventoryOfferBucket;
+
+/* LpParsedGroupInvitationBucket — Messages.ParsedGroupInvitationBucket:
+ * `[S32 feeBE][UUID roleId?][U8 useOfflineCap?]`; fee is clamped
+ * >= 0; < 4 bytes -> fee 0, no role, no offline cap. */
+typedef struct LpParsedGroupInvitationBucket {
+    int32_t membership_fee;
+    char role_id[37];              /* "" when absent */
+    int32_t has_role_id;
+    int32_t use_offline_cap;
+} LpParsedGroupInvitationBucket;
+
+/* LpParsedGroupNotice — Messages.ParsedGroupNotice: subject/body
+ * split from the IM text plus the attachment description from
+ * the binary bucket `[U8 hasInv][U8 assetType][UUID groupId]
+ * [itemName\0]`. `group_id` falls back to the sender id when
+ * the bucket carries no group (bucket < 18 bytes). */
+typedef struct LpParsedGroupNotice {
+    char group_id[37];
+    char subject[256];
+    char body[2048];
+    int32_t has_attachment;
+    int32_t attachment_asset_type; /* -1 when no attachment */
+    char attachment_name[128];     /* "" when none */
+} LpParsedGroupNotice;
+
+/* LpIcsEvent — one IcsEvent (tools/Ics.kt) as the .ics export
+ * consumes it: all times are UTC basic format
+ * `yyyyMMdd'T'HHmmss'Z'` (Ics.date). `uid` is
+ * "<notice-id>@linkpoint". The reminder is fixed at 15 minutes
+ * (fromGroupNotice reminders = listOf(15)); the build emits
+ * exactly one VALARM. */
+typedef struct LpIcsEvent {
+    char uid[128];
+    char summary[256];
+    char dtstart_utc[32];
+    char dtend_utc[32];
+    char description[2048];        /* "" when none */
+    char location[512];            /* "" when none (no SLurl found) */
+    char dtstamp_utc[32];
+} LpIcsEvent;
+
+/*
+ * lp_offer_asset_type_label — PendingOffer.assetTypeLabelFor:
+ * 0 Texture, 1 Sound, 2 Calling Card, 3 Landmark, 5 Clothing,
+ * 6 Object, 7 Notecard, 8 Folder, 10 Script, 13 Body Part,
+ * 20 Animation, 21 Gesture, 49 Mesh, 56 Settings, 57 Material,
+ * anything else "Item". Returns 0 on success, 1 on NULL out /
+ * short buffer. Pure helper — computed for real by the stub.
+ */
+int lp_offer_asset_type_label(int32_t asset_type, char* out,
+                              size_t out_len);
+
+/*
+ * lp_offer_parse_inventory_bucket — Messages.parseInventoryOfferBucket.
+ * Empty bucket -> asset_type -1, has_object_id 0. One byte ->
+ * that asset type, no object id. 17+ bytes -> asset type plus
+ * the 16-byte big-endian UUID at [1..17); a zero UUID reads as
+ * no object id. Returns 0 on success, 1 on NULL bucket/out.
+ * Pure helper — computed for real by the stub.
+ */
+int lp_offer_parse_inventory_bucket(const uint8_t* bucket, size_t len,
+                                    LpParsedInventoryOfferBucket* out);
+
+/*
+ * lp_offer_encode_inventory_bucket — Messages.encodeInventoryOfferBucket:
+ * [U8 assetType][UUID objectId] (17 bytes; object id defaults to
+ * the zero UUID when NULL/empty). `written` gets 17 on success.
+ * Returns 0 on success, 1 on NULL out / short buffer.
+ * Pure helper — computed for real by the stub.
+ */
+int lp_offer_encode_inventory_bucket(int32_t asset_type,
+                                     const char* object_id_or_null,
+                                     uint8_t* out, size_t out_len,
+                                     size_t* written);
+
+/*
+ * lp_offer_parse_invitation_bucket — Messages.parseGroupInvitationBucket.
+ * < 4 bytes -> fee 0, no role, offline 0. 4 bytes -> fee only.
+ * 5 bytes -> fee + U8 offline flag. >= 20 bytes -> fee + role UUID
+ * + optional U8 offline flag. Fee is clamped >= 0. A zero role UUID
+ * reads as no role. Returns 0 on success, 1 on NULL bucket/out.
+ * Pure helper — computed for real by the stub.
+ */
+int lp_offer_parse_invitation_bucket(const uint8_t* bucket, size_t len,
+                                     LpParsedGroupInvitationBucket* out);
+
+/*
+ * lp_offer_encode_invitation_bucket — Messages.encodeGroupInvitationBucket:
+ * [S32 feeBE] + (role UUID + U8 offline when a role is given) or
+ * (U8 offline when no role but offline is set). Fee is clamped
+ * >= 0. `written` gets the byte count on success. Returns 0 on
+ * success, 1 on NULL out / short buffer. Pure helper — computed
+ * for real by the stub.
+ */
+int lp_offer_encode_invitation_bucket(int32_t membership_fee,
+                                      const char* role_id_or_null,
+                                      int32_t use_offline_cap,
+                                      uint8_t* out, size_t out_len,
+                                      size_t* written);
+
+/*
+ * lp_notice_parse_payload — Messages.parseGroupNoticePayload.
+ * Subject/body split: on '|' -> split there (both trimmed); else
+ * on the first newline within the first 80 chars -> split there;
+ * else subject = first 80 chars, body = whole message. Bucket
+ * >= 18 bytes: [U8 hasInv][U8 assetType][UUID groupId][name\0];
+ * the group id falls back to `from_agent_id` when the bucket
+ * group is the zero UUID. Bucket < 18 bytes -> group =
+ * `from_agent_id`, no attachment. Returns 0 on success, 1 on
+ * NULL message/out. Pure helper — computed for real by the stub.
+ */
+int lp_notice_parse_payload(const char* from_agent_id,
+                            const char* raw_message,
+                            const uint8_t* bucket, size_t len,
+                            LpParsedGroupNotice* out);
+
+/*
+ * lp_notice_encode_bucket — Messages.encodeGroupNoticeBucket:
+ * [U8 hasAttachment][U8 assetType][UUID groupId] + (UTF-8 item
+ * name + NUL when there is an attachment with a name).
+ * `written` gets the byte count on success. Returns 0 on
+ * success, 1 on NULL group_id/out / short buffer. Pure helper
+ * — computed for real by the stub.
+ */
+int lp_notice_encode_bucket(const char* group_id,
+                            int32_t has_attachment, int32_t asset_type,
+                            const char* item_name_or_null,
+                            uint8_t* out, size_t out_len,
+                            size_t* written);
+
+/*
+ * lp_invitation_extract_group_name — Messages.extractGroupNameFromInvitationText:
+ * the group name when the invite text follows the standard
+ * SL/OpenSim templates — "invited you to join [a|the] group:\n<name>"
+ * or "invited you to join [a|the] [group] \"<name>\"" (straight,
+ * curly, or single quotes) — else no name. Returns 0 when a name
+ * was found (out filled), 1 when none was found or on NULL
+ * text/out (out left empty). Case-insensitive match. Pure helper
+ * — computed for real by the stub.
+ */
+int lp_invitation_extract_group_name(const char* text, char* out,
+                                     size_t out_len);
+
+/*
+ * lp_uuid_bytes — Messages.uuidBytes: the 16-byte big-endian
+ * encoding of a UUID string ("xxxxxxxx-xxxx-..."), for
+ * ImprovedInstantMessage binary buckets (e.g. the destination
+ * inventory folder). Returns 0 on success, 1 on NULL/ malformed
+ * UUID / NULL out. Pure helper — computed for real by the stub.
+ */
+int lp_uuid_bytes(const char* uuid_str, uint8_t* out, size_t out_len);
+
+/*
+ * lp_ics_looks_like_event — Ics.looksLikeEventNotice: true when
+ * the subject+body mentions an event word (event, party, dj,
+ * live, meeting, class, show, concert, set, slt, am, pm, or an
+ * ISO date) or a secondlife:// SLurl. Case-insensitive.
+ * Returns 1 when it looks like an event, 0 otherwise (NULL
+ * subject/body count as empty). Pure helper — computed for
+ * real by the stub.
+ */
+int lp_ics_looks_like_event(const char* subject, const char* body);
+
+/*
+ * lp_ics_file_name — Ics.fileName: non-alphanumerics become '-',
+ * leading/trailing '-' trimmed, first 40 chars, + ".ics";
+ * an empty base becomes "notice.ics". Returns 0 on success,
+ * 1 on NULL summary/out / short buffer. Pure helper — computed
+ * for real by the stub.
+ */
+int lp_ics_file_name(const char* summary, char* out, size_t out_len);
+
+/*
+ * lp_ics_from_group_notice — Ics.fromGroupNotice: build the
+ * IcsEvent for a GroupNotice. The start instant is extracted
+ * from subject+body — ISO `YYYY-M-D [H:MM]`, US `M/D/YYYY
+ * [H[:MM] am|pm]`, or a bare time `H[:MM] am|pm [TZ]` (today,
+ * else tomorrow when already past) — else the next upcoming
+ * hour from `now_unix_sec`. The zone is SLT/PST/PDT
+ * (America/Los_Angeles) when the text names it, UTC/GMT when
+ * it names that, else the caller's default (default_utc_offset
+ * minutes east of UTC; 0 = UTC). Duration defaults to 60
+ * minutes, clamped to a 15-minute minimum. uid is
+ * "<notice-id>@linkpoint"; summary is the subject, falling
+ * back to the group name (unless "—") then "Second Life group
+ * notice"; description is "Group: <group>\nFrom: <sender>\n\n
+ * <body>" (parts omitted when blank); location is the first
+ * secondlife:// URL found, else "". dtstamp is `now_unix_sec`.
+ * The stub pins the December golden exactly (2026-12-05 20:00
+ * SLT -> 20261206T040000Z) using fixed PST (-8h) / PDT (-7h)
+ * offsets; the real export MUST resolve SLT through the zone
+ * database (bare "SLT" is PST in winter, PDT in summer) —
+ * see the parameters doc. Returns 0 on success, 1 on NULL
+ * notice/out. Pure helper — computed for real by the stub.
+ */
+int lp_ics_from_group_notice(const LpGroupNotice* notice,
+                             int64_t now_unix_sec,
+                             int32_t default_utc_offset_minutes,
+                             int64_t duration_minutes,
+                             LpIcsEvent* out);
+
+/*
+ * lp_ics_event_text — Ics.build: the exact .ics file text for
+ * an LpIcsEvent (RFC 5545, CRLF line endings, 75-octet
+ * folding): BEGIN:VCALENDAR / VERSION:2.0 /
+ * PRODID:-//Linkpoint Viewer//Group notices//EN /
+ * CALSCALE:GREGORIAN / BEGIN:VEVENT / UID / DTSTAMP /
+ * DTSTART / DTEND / SUMMARY (empty summary -> "Second Life
+ * notice") / DESCRIPTION? / LOCATION? / BEGIN:VALARM /
+ * ACTION:DISPLAY / DESCRIPTION:Reminder / TRIGGER:-PT15M /
+ * END:VALARM / END:VEVENT / END:VCALENDAR. Text fields are
+ * escaped (\ -> \\, ; -> \;, , -> \,, newline -> \n).
+ * Returns 0 on success, 1 on NULL event/out / short buffer.
+ * Pure helper — computed for real by the stub.
+ */
+int lp_ics_event_text(const LpIcsEvent* event, char* out,
+                      size_t out_len);
+
+/*
+ * lp_group_start_session — ViewerSession.startGroupSession:
+ * lazily start a group chat session on demand. If the region
+ * advertises ChatSessionRequest, POST {"method": "start
+ * session", "session-id": <group>} (LLSD) and fall back to UDP
+ * IM_SESSION_GROUP_START (dialog 15) when the POST fails;
+ * without the cap, send the UDP start directly. The session
+ * joins the active set (bounded by
+ * LP_GROUP_CHAT_MAX_ACTIVE_SESSIONS = 16; opening a 17th
+ * evicts the oldest with a dialog-18 leave). A repeated start
+ * of an already-started session is a no-op (it still refreshes
+ * the LRU order). The zero UUID and a disconnected session
+ * are no-ops. Session verb: LP_NOT_LINKED until the base
+ * exports the ABI.
+ */
+LpStatus lp_group_start_session(const char* group_id);
+
+/*
+ * lp_group_send_chat — ViewerSession.sendGroupChat: send a
+ * message to a group chat session (IM_SESSION_SEND, dialog
+ * 17), starting the session lazily first when it is not
+ * active. Blank text (after trim) and the zero UUID are
+ * dropped silently; the outgoing line is appended locally
+ * as an optimistic entry (deduped against the simulator echo
+ * within LP_GROUP_CHAT_SELF_ECHO_WINDOW_MS). Session verb:
+ * LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_group_send_chat(const char* group_id, const char* text);
+
+/*
+ * lp_group_leave_session — ViewerSession.leaveGroupSession:
+ * explicitly leave an active group chat session
+ * (IM_SESSION_LEAVE, dialog 18). Leaving a session that is
+ * not active only clears local state and sends nothing.
+ * Also called when a group is left (LeaveGroupReply success)
+ * while connected. Session verb: LP_NOT_LINKED until the base
+ * exports the ABI.
+ */
+LpStatus lp_group_leave_session(const char* group_id);
+
+/*
+ * lp_group_active_sessions_count / lp_group_active_session_at —
+ * the activeGroupSessions set (ViewerSession.activeGroupSessions):
+ * the lazily started sessions currently active, in LRU order
+ * (oldest first — the eviction order). count fills *out with
+ * the count (0..16); at fills out with the group UUID at
+ * `index` (LP_INVALID_ARGUMENT out of range). Session verbs:
+ * LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_group_active_sessions_count(int32_t* out);
+LpStatus lp_group_active_session_at(int32_t index, char* out,
+                                    size_t out_len);
+
+/*
+ * lp_group_chat_count / lp_group_chat_entry_at — the groupChat
+ * map (ViewerSession.groupChat): per-group history, isolated
+ * from 1-to-1 IMs, newest last, capped at
+ * LP_GROUP_CHAT_MAX_LINES_PER_SESSION (500, takeLast).
+ * count fills *out (0 when the group has no lines); at fills
+ * out with the entry at `index` (LP_INVALID_ARGUMENT out of
+ * range). Session verbs: LP_NOT_LINKED until the base exports
+ * the ABI.
+ */
+LpStatus lp_group_chat_count(const char* group_id, int32_t* out);
+LpStatus lp_group_chat_entry_at(const char* group_id, int32_t index,
+                                LpGroupChatEntry* out);
+
+/*
+ * lp_group_request_names — ViewerSession.requestGroupNames:
+ * ask the grid for the names of the given group UUIDs
+ * (UUIDGroupNameRequest, Low 237; 1..255 ids per request,
+ * chunked at LP_GROUP_NAME_REQUEST_CHUNK = 50). UUIDs already
+ * known or already requested are skipped, so a repeat call
+ * sends nothing new. The answers (UUIDGroupNameReply, Low
+ * 238) update the group list, pending invitation cards, and
+ * notice group names. `count` must be >= 1. Session verb:
+ * LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_group_request_names(const char** group_ids, size_t count);
+
+/*
+ * lp_group_resolve_name — ViewerSession.resolveGroupNameOrNull
+ * as the shell reads it: the group's display name, resolved
+ * from the name cache, the group list, or "" when unknown —
+ * the shell renders "—" for unknown (the trunk's placeholder;
+ * the C ABI returns the empty string and lets the shell own
+ * the placeholder). Returns LP_OK on success,
+ * LP_INVALID_ARGUMENT on NULL args. Session verb:
+ * LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_group_resolve_name(const char* group_id, char* out,
+                               size_t out_len);
+
+/*
+ * lp_notice_count / lp_notice_at — the groupNotices list
+ * (ViewerSession.groupNotices): received group notices,
+ * newest first, capped at LP_GROUP_NOTICES_MAX_RETAINED
+ * (100). count fills *out; at fills out with the notice at
+ * `index` (LP_INVALID_ARGUMENT out of range). Session verbs:
+ * LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_notice_count(int32_t* out);
+LpStatus lp_notice_at(int32_t index, LpGroupNotice* out);
+
+/*
+ * lp_notice_accept_attachment — ViewerSession.acceptGroupNoticeAttachment:
+ * accept the inventory attachment on a received GroupNotice
+ * (IM_GROUP_NOTICE_INVENTORY_ACCEPTED, dialog 33, addressed
+ * to the notice's group, session id = notice id, binary
+ * bucket = the destination folder UUID from
+ * lp_group_default_folder_for_asset_type). No-ops unless the
+ * notice has an attachment in state AVAILABLE; on success the
+ * notice's state becomes ACCEPTED. Session verb: LP_NOT_LINKED
+ * until the base exports the ABI.
+ */
+LpStatus lp_notice_accept_attachment(const char* notice_id);
+
+/*
+ * lp_notice_decline_attachment — ViewerSession.declineGroupNoticeAttachment:
+ * decline the inventory attachment on a received GroupNotice
+ * (IM_GROUP_NOTICE_INVENTORY_DECLINED, dialog 34, empty
+ * bucket). No-ops unless the notice has an attachment in
+ * state AVAILABLE; on success the state becomes DECLINED.
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_notice_decline_attachment(const char* notice_id);
+
+/*
+ * lp_notice_request_list — ViewerSession.requestGroupNotices
+ * (base U-14, already in base): ask for a group's notice
+ * summaries; the answer (GroupNoticesListReply, Low 59)
+ * fills the per-group summary list, newest first. Session
+ * verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_notice_request_list(const char* group_id);
+
+/*
+ * lp_notice_request_detail — ViewerSession.requestGroupNotice
+ * (base U-14, already in base): ask for one notice's full
+ * text; the answer (dialog 37) fills the notice store.
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_notice_request_detail(const char* notice_id);
+
+/*
+ * lp_notice_send — ViewerSession.sendGroupNotice (base U-14,
+ * already in base): post a notice to a group — an IM to the
+ * group with dialog 32, text "subject|body", session id the
+ * zero UUID, and — with an attachment — the bucket carrying
+ * the LibreMetaverse attachment LLSD ({item_id, owner_id});
+ * without one the bucket is empty. `attachment_item_id`
+ * NULL/empty = no attachment. Session verb: LP_NOT_LINKED
+ * until the base exports the ABI.
+ */
+LpStatus lp_notice_send(const char* group_id, const char* subject,
+                        const char* body,
+                        const char* attachment_item_id_or_null);
+
+/*
+ * lp_notice_summary_count / lp_notice_summary_at — the
+ * groupNoticeSummaries map (ViewerSession.groupNoticeSummaries):
+ * per-group archived notice summaries from GroupNoticesListReply
+ * (Low 59), newest first. (PR #5 RENAMED the trunk's old
+ * `groupNotices` flow to `groupNoticeSummaries` — the pushed
+ * notices live in `groupNotices`; do not confuse the two.)
+ * Session verbs: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_notice_summary_count(const char* group_id, int32_t* out);
+LpStatus lp_notice_summary_at(const char* group_id, int32_t index,
+                              LpGroupNoticeSummary* out);
+
+/*
+ * lp_group_set_accept_notices — ViewerSession.setGroupAcceptNotices
+ * (base U-14, already in base): set whether a group's notices
+ * reach us and whether it lists in our profile
+ * (SetGroupAcceptNotices). The local group copy is updated in
+ * step; the next AgentGroupDataUpdate confirms it. Session verb:
+ * LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_group_set_accept_notices(const char* group_id,
+                                     int32_t accept_notices,
+                                     int32_t list_in_profile);
+
+/*
+ * lp_group_default_folder_for_asset_type — ViewerSession.defaultFolderForAssetType:
+ * the resident's preferred destination folder for an incoming
+ * asset type, as a UUID string: asset type 8 (Folder) -> the
+ * inventory root; else the first folder whose typeDefault
+ * equals the asset type; asset type 49 (Mesh) with no such
+ * folder -> the first folder with typeDefault 6 (Objects);
+ * else the inventory root. NOTE the base rule differs: base
+ * im/Offers.destinationFolderId prefers a ROOT CHILD with the
+ * type, then any folder with the type, then root — it has no
+ * 49->6 fallback and no 8->root short-circuit (see BF-5 in
+ * the parameters doc; the trunk rule is pinned here). Session
+ * verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_group_default_folder_for_asset_type(int32_t asset_type,
+                                               char* out,
+                                               size_t out_len);
+
+/*
+ * lp_group_is_protected_system_folder — ViewerSession.isProtectedSystemFolder:
+ * 1 when the id is the zero UUID, the inventory root, or a
+ * folder with typeDefault >= 0 (a system folder); 0 otherwise.
+ * The decline path uses it as a guardrail: a declined offer
+ * referencing a system folder or the root is NEVER moved to
+ * Trash. Session verb: LP_NOT_LINKED until the base exports
+ * the ABI.
+ */
+LpStatus lp_group_is_protected_system_folder(const char* id,
+                                             int32_t* out);
+
+/*
+ * lp_offer_count / lp_offer_at — the offers list
+ * (ViewerSession.offers): pending offers awaiting an answer,
+ * in arrival order. count fills *out; at fills out with the
+ * offer at `index` (LP_INVALID_ARGUMENT out of range).
+ * Session verbs: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_offer_count(int32_t* out);
+LpStatus lp_offer_at(int32_t index, LpPendingOffer* out);
+
+/*
+ * lp_offer_accept — ViewerSession.acceptOffer: answer a pending
+ * offer, then remove it from the list. Per kind:
+ * - Lure: no wire message (a lure refusal needs no
+ *   TeleportLureRequest either — the card just closes).
+ * - Friend: AcceptFriendship (cards folder).
+ * - InventoryOffer (resident): IM dialog 5 (INVENTORY_ACCEPTED);
+ *   task offer: dialog 10 (TASK_INVENTORY_ACCEPTED) with the
+ *   destination folder UUID in the binary bucket.
+ * - GroupInvitation: IM dialog 35 (GROUP_INVITATION_ACCEPT) to
+ *   the group; when useOfflineCap, also POST "accept invitation"
+ *   to ChatSessionRequest; the group joins the local group list
+ *   (AcceptNotices = true) and AgentDataUpdateRequest is sent
+ *   (plus MoneyBalanceRequest when the fee > 0).
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_offer_accept(const char* offer_id);
+
+/*
+ * lp_offer_decline — ViewerSession.declineOffer: refuse a pending
+ * offer, then remove it from the list. Per kind:
+ * - Lure: no wire message.
+ * - Friend: DeclineFriendship.
+ * - InventoryOffer (resident): IM dialog 6 (INVENTORY_DECLINED),
+ *   then the offered item/folder is moved to Trash — UNLESS it
+ *   is the root or a protected system folder (see
+ *   lp_group_is_protected_system_folder), which is never moved
+ *   or mutated; asset type 8 or a folder id -> MoveInventoryFolder,
+ *   else MoveInventoryItem. Task offer: dialog 11
+ *   (TASK_INVENTORY_DECLINED), no Trash move.
+ * - GroupInvitation: IM dialog 36 (GROUP_INVITATION_DECLINE) to
+ *   the group; when useOfflineCap, also POST "decline invitation"
+ *   to ChatSessionRequest; the group is NOT added.
+ * Session verb: LP_NOT_LINKED until the base exports the ABI.
+ */
+LpStatus lp_offer_decline(const char* offer_id);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Qt symbol (the Groups/Chat dock,
+ * offer cards, notice detail sheet, and .ics share sheet are
+ * Qt 6 widgets — dock/panel layout, keyboard-first Tab/Enter/
+ * Esc, and the resizable window live in the parameters doc);
+ * no groupTarget symbol (ViewerHost.groupTarget — the "open a
+ * group chat from Groups" navigation state — is shell-side,
+ * not a base verb); no ChatterBoxInvitation dismiss symbol
+ * (the trunk auto-accepts an invitation when its session is
+ * already active and has no dismiss verb; base's
+ * dismissGroupChatInvite is local-only and not a PR #5
+ * surface); no typing-indicator symbol (dialogs 41/42 are
+ * explicitly NOT shown — "typing stop and other dialogs are
+ * not shown"); no SESSION_ADD (13) / SESSION_OFFLINE_ADD (14)
+ * / SESSION_CARDLESS_START (16) symbol (base has them; the
+ * trunk's ImDialog subset does not — reconcile at the base,
+ * BF-7); no mute-list symbol for group mute (the mute check
+ * is session-internal); no per-account notice file symbol
+ * (notices are session memory only, capped at 100, cleared on
+ * login/logout/teleport-region-change); no SLT zone-database
+ * symbol (the stub's fixed PST/PDT offsets pin the December
+ * golden only — the real export resolves SLT via tzdb);
+ * no Filament/renderer symbol; no LEAP/camera verb (cycle 9
+ * owns the camera surface); no inventory-fetch symbol for
+ * the destination folder (the session fetches it after an
+ * accept; the shell only needs the folder id). */
+
+
 #ifdef __cplusplus
 }
 #endif

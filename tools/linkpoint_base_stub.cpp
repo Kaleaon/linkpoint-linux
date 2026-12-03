@@ -15947,4 +15947,927 @@ LpStatus lp_world_scene_activate_virtual_prim(
     return LP_NOT_LINKED;
 }
 
+/* ---- PR #5 group chat / notices / offers (mirror cycle 82) -----
+ * Pure helpers are computed FOR REAL (bucket parse/encode,
+ * asset-type labels, notice payload split, .ics event build);
+ * session verbs return LP_NOT_LINKED until the base exports
+ * the ABI. Sources: the PR #5 diff (scratch-c82/pr5.diff) and
+ * GroupAndOffersTest.kt goldens — nothing is invented.
+ *
+ * STUB LIMIT (documented, not hidden): the .ics zone handling
+ * uses fixed PST (-8h) / PDT (-7h) offsets. The trunk resolves
+ * SLT through java.time's America/Los_Angeles zone, so bare
+ * "SLT" is PST in winter and PDT in summer; the stub treats
+ * bare SLT/PST as -8h and an explicit PDT token as -7h. The
+ * December golden (2026-12-05 20:00 SLT -> 20261206T040000Z)
+ * is exact; a summer SLT vector is a real-.so check.
+ */
+
+static bool pr5_parse_uuid(const char* s, uint8_t out[16]) {
+    int i, v;
+    if (s == nullptr || out == nullptr) return false;
+    /* "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" (36 chars). */
+    if (std::strlen(s) != 36) return false;
+    if (s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-') return false;
+    for (i = 0; i < 36; i++) {
+        char c;
+        if (i == 8 || i == 13 || i == 18 || i == 23) continue;
+        c = s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+              (c >= 'A' && c <= 'F')))
+            return false;
+    }
+    for (i = 0; i < 16; i++) {
+        int hi, lo;
+        const char* p = s + (i < 4 ? i * 2 : i < 6 ? i * 2 + 1 : i < 8 ? i * 2 + 2 : i < 10 ? i * 2 + 3 : i * 2 + 4);
+        auto hex = [](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            return c - 'A' + 10;
+        };
+        hi = hex(p[0]);
+        lo = hex(p[1]);
+        v = (hi << 4) | lo;
+        out[i] = (uint8_t)v;
+    }
+    return true;
+}
+
+static bool pr5_uuid_is_zero(const uint8_t b[16]) {
+    int i;
+    for (i = 0; i < 16; i++) if (b[i] != 0) return false;
+    return true;
+}
+
+static void pr5_format_uuid(const uint8_t b[16], char out[37]) {
+    std::snprintf(out, 37,
+                  "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-"
+                  "%02x%02x%02x%02x%02x%02x",
+                  b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+                  b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
+}
+
+/* Copy src into dst (NUL-terminated, truncated to dst_len-1);
+ * returns false when dst is NULL or dst_len is 0. */
+static bool pr5_copy(char* dst, size_t dst_len, const char* src) {
+    size_t n;
+    if (dst == nullptr || dst_len == 0) return false;
+    if (src == nullptr) src = "";
+    n = std::strlen(src);
+    if (n >= dst_len) n = dst_len - 1;
+    std::memcpy(dst, src, n);
+    dst[n] = '\0';
+    return true;
+}
+
+/* Trim ASCII whitespace from both ends into dst. */
+static void pr5_trim_copy(char* dst, size_t dst_len, const char* src) {
+    const char* end;
+    size_t n;
+    if (dst == nullptr || dst_len == 0) return;
+    if (src == nullptr) src = "";
+    while (*src == ' ' || *src == '\t' || *src == '\n' || *src == '\r') src++;
+    end = src + std::strlen(src);
+    while (end > src && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\n' || end[-1] == '\r')) end--;
+    n = (size_t)(end - src);
+    if (n >= dst_len) n = dst_len - 1;
+    std::memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+static bool pr5_is_blank(const char* s) {
+    if (s == nullptr) return true;
+    while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') s++;
+    return *s == '\0';
+}
+
+/* Days from civil (Howard Hinnant's algorithm); inverse below. */
+static int64_t pr5_days_from_civil(int y, unsigned m, unsigned d) {
+    int64_t era;
+    unsigned yoe, doy, doe;
+    y -= (m <= 2) ? 1 : 0;
+    era = (y >= 0 ? y : y - 399) / 400;
+    yoe = (unsigned)(y - era * 400);
+    doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (int64_t)doe - 719468;
+}
+
+static void pr5_civil_from_days(int64_t z, int* y, unsigned* m, unsigned* d) {
+    int64_t era;
+    unsigned doe, yoe, doy, mp;
+    z += 719468;
+    era = (z >= 0 ? z : z - 146096) / 146097;
+    doe = (unsigned)(z - era * 146097);
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    *y = (int)(yoe) + (int)(era * 400);
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    mp = (5 * doy + 2) / 153;
+    *d = doy - (153 * mp + 2) / 5 + 1;
+    *m = mp + (mp < 10 ? 3 : -9);
+    *y += (*m <= 2) ? 1 : 0;
+}
+
+static void pr5_format_utc_basic(int64_t unix, char out[32]) {
+    int64_t days = unix / 86400;
+    int64_t rem = unix % 86400;
+    int y;
+    unsigned mo, d;
+    int hh, mm, ss;
+    if (rem < 0) { rem += 86400; days--; }
+    pr5_civil_from_days(days, &y, &mo, &d);
+    hh = (int)(rem / 3600);
+    mm = (int)((rem % 3600) / 60);
+    ss = (int)(rem % 60);
+    std::snprintf(out, 32, "%04d%02u%02uT%02d%02d%02dZ", y, mo, d, hh, mm, ss);
+}
+
+int lp_offer_asset_type_label(int32_t asset_type, char* out,
+                              size_t out_len) {
+    const char* label;
+    if (out == nullptr || out_len == 0) return 1;
+    switch (asset_type) {
+        case 0: label = "Texture"; break;
+        case 1: label = "Sound"; break;
+        case 2: label = "Calling Card"; break;
+        case 3: label = "Landmark"; break;
+        case 5: label = "Clothing"; break;
+        case 6: label = "Object"; break;
+        case 7: label = "Notecard"; break;
+        case 8: label = "Folder"; break;
+        case 10: label = "Script"; break;
+        case 13: label = "Body Part"; break;
+        case 20: label = "Animation"; break;
+        case 21: label = "Gesture"; break;
+        case 49: label = "Mesh"; break;
+        case 56: label = "Settings"; break;
+        case 57: label = "Material"; break;
+        default: label = "Item"; break;
+    }
+    return pr5_copy(out, out_len, label) ? 0 : 1;
+}
+
+int lp_offer_parse_inventory_bucket(const uint8_t* bucket, size_t len,
+                                    LpParsedInventoryOfferBucket* out) {
+    uint8_t id_bytes[16];
+    if (bucket == nullptr || out == nullptr) return 1;
+    out->asset_type = -1;
+    out->object_id[0] = '\0';
+    out->has_object_id = 0;
+    if (len == 0) return 0;
+    out->asset_type = (int32_t)(int8_t)bucket[0];
+    if (len >= 17) {
+        std::memcpy(id_bytes, bucket + 1, 16);
+        if (!pr5_uuid_is_zero(id_bytes)) {
+            pr5_format_uuid(id_bytes, out->object_id);
+            out->has_object_id = 1;
+        }
+    }
+    return 0;
+}
+
+int lp_offer_encode_inventory_bucket(int32_t asset_type,
+                                     const char* object_id_or_null,
+                                     uint8_t* out, size_t out_len,
+                                     size_t* written) {
+    uint8_t id_bytes[16];
+    int i;
+    if (out == nullptr || out_len < 17 || written == nullptr) return 1;
+    for (i = 0; i < 16; i++) id_bytes[i] = 0;
+    if (object_id_or_null != nullptr && object_id_or_null[0] != '\0') {
+        if (!pr5_parse_uuid(object_id_or_null, id_bytes)) return 1;
+    }
+    out[0] = (uint8_t)(asset_type & 0xFF);
+    std::memcpy(out + 1, id_bytes, 16);
+    *written = 17;
+    return 0;
+}
+
+int lp_offer_parse_invitation_bucket(const uint8_t* bucket, size_t len,
+                                     LpParsedGroupInvitationBucket* out) {
+    uint8_t id_bytes[16];
+    int32_t fee;
+    if (bucket == nullptr || out == nullptr) return 1;
+    out->membership_fee = 0;
+    out->role_id[0] = '\0';
+    out->has_role_id = 0;
+    out->use_offline_cap = 0;
+    if (len < 4) return 0;
+    fee = (int32_t)(((uint32_t)bucket[0] << 24) | ((uint32_t)bucket[1] << 16) |
+                    ((uint32_t)bucket[2] << 8) | (uint32_t)bucket[3]);
+    if (fee < 0) fee = 0;
+    out->membership_fee = fee;
+    if (len == 5) {
+        out->use_offline_cap = bucket[4] != 0 ? 1 : 0;
+        return 0;
+    }
+    if (len >= 20) {
+        std::memcpy(id_bytes, bucket + 4, 16);
+        if (!pr5_uuid_is_zero(id_bytes)) {
+            pr5_format_uuid(id_bytes, out->role_id);
+            out->has_role_id = 1;
+        }
+        if (len >= 21) out->use_offline_cap = bucket[20] != 0 ? 1 : 0;
+    }
+    return 0;
+}
+
+int lp_offer_encode_invitation_bucket(int32_t membership_fee,
+                                      const char* role_id_or_null,
+                                      int32_t use_offline_cap,
+                                      uint8_t* out, size_t out_len,
+                                      size_t* written) {
+    uint8_t id_bytes[16];
+    uint32_t fee;
+    size_t need = 4;
+    int i;
+    if (out == nullptr || written == nullptr) return 1;
+    if (membership_fee < 0) membership_fee = 0;
+    fee = (uint32_t)membership_fee;
+    for (i = 0; i < 16; i++) id_bytes[i] = 0;
+    if (role_id_or_null != nullptr && role_id_or_null[0] != '\0') {
+        if (!pr5_parse_uuid(role_id_or_null, id_bytes)) return 1;
+        need = 21;
+    } else if (use_offline_cap) {
+        need = 5;
+    }
+    if (out_len < need) return 1;
+    out[0] = (uint8_t)((fee >> 24) & 0xFF);
+    out[1] = (uint8_t)((fee >> 16) & 0xFF);
+    out[2] = (uint8_t)((fee >> 8) & 0xFF);
+    out[3] = (uint8_t)(fee & 0xFF);
+    if (role_id_or_null != nullptr && role_id_or_null[0] != '\0') {
+        std::memcpy(out + 4, id_bytes, 16);
+        out[20] = use_offline_cap ? 1 : 0;
+    } else if (use_offline_cap) {
+        out[4] = 1;
+    }
+    *written = need;
+    return 0;
+}
+
+int lp_notice_parse_payload(const char* from_agent_id,
+                            const char* raw_message,
+                            const uint8_t* bucket, size_t len,
+                            LpParsedGroupNotice* out) {
+    char trimmed[2048];
+    const char* pipe;
+    const char* nl;
+    uint8_t id_bytes[16];
+    if (raw_message == nullptr || out == nullptr) return 1;
+    out->group_id[0] = '\0';
+    out->subject[0] = '\0';
+    out->body[0] = '\0';
+    out->has_attachment = 0;
+    out->attachment_asset_type = -1;
+    out->attachment_name[0] = '\0';
+    pr5_trim_copy(trimmed, sizeof(trimmed), raw_message);
+    pipe = std::strchr(trimmed, '|');
+    if (pipe != nullptr) {
+        char before[256];
+        size_t n = (size_t)(pipe - trimmed);
+        if (n >= sizeof(before)) n = sizeof(before) - 1;
+        std::memcpy(before, trimmed, n);
+        before[n] = '\0';
+        pr5_trim_copy(out->subject, sizeof(out->subject), before);
+        pr5_trim_copy(out->body, sizeof(out->body), pipe + 1);
+    } else {
+        nl = std::strchr(trimmed, '\n');
+        if (nl != nullptr && (nl - trimmed) >= 1 && (nl - trimmed) <= 80) {
+            char before[256];
+            size_t n = (size_t)(nl - trimmed);
+            if (n >= sizeof(before)) n = sizeof(before) - 1;
+            std::memcpy(before, trimmed, n);
+            before[n] = '\0';
+            pr5_trim_copy(out->subject, sizeof(out->subject), before);
+            pr5_trim_copy(out->body, sizeof(out->body), nl + 1);
+        } else {
+            char first80[96];
+            size_t n = std::strlen(trimmed);
+            if (n > 80) n = 80;
+            std::memcpy(first80, trimmed, n);
+            first80[n] = '\0';
+            pr5_trim_copy(out->subject, sizeof(out->subject), first80);
+            pr5_copy(out->body, sizeof(out->body), trimmed);
+        }
+    }
+    if (bucket != nullptr && len >= 18) {
+        int has_inv = bucket[0] != 0 ? 1 : 0;
+        std::memcpy(id_bytes, bucket + 2, 16);
+        if (!pr5_uuid_is_zero(id_bytes)) {
+            pr5_format_uuid(id_bytes, out->group_id);
+        } else if (from_agent_id != nullptr) {
+            pr5_copy(out->group_id, sizeof(out->group_id), from_agent_id);
+        }
+        out->has_attachment = has_inv;
+        if (has_inv) {
+            size_t end, i;
+            out->attachment_asset_type = (int32_t)bucket[1];
+            if (len > 18) {
+                end = len;
+                for (i = 18; i < len; i++) {
+                    if (bucket[i] == 0) { end = i; break; }
+                }
+                if (end > 18) {
+                    char name[128];
+                    size_t n = end - 18;
+                    if (n >= sizeof(name)) n = sizeof(name) - 1;
+                    std::memcpy(name, bucket + 18, n);
+                    name[n] = '\0';
+                    pr5_trim_copy(out->attachment_name,
+                                  sizeof(out->attachment_name), name);
+                }
+            }
+        }
+    } else if (from_agent_id != nullptr) {
+        pr5_copy(out->group_id, sizeof(out->group_id), from_agent_id);
+    }
+    return 0;
+}
+
+int lp_notice_encode_bucket(const char* group_id,
+                            int32_t has_attachment, int32_t asset_type,
+                            const char* item_name_or_null,
+                            uint8_t* out, size_t out_len,
+                            size_t* written) {
+    uint8_t id_bytes[16];
+    size_t name_len = 0;
+    size_t need;
+    if (group_id == nullptr || out == nullptr || written == nullptr) return 1;
+    if (!pr5_parse_uuid(group_id, id_bytes)) return 1;
+    if (has_attachment && item_name_or_null != nullptr) name_len = std::strlen(item_name_or_null);
+    need = 18 + (has_attachment && name_len > 0 ? name_len + 1 : 0);
+    if (out_len < need) return 1;
+    out[0] = has_attachment ? 1 : 0;
+    out[1] = (uint8_t)(asset_type & 0xFF);
+    std::memcpy(out + 2, id_bytes, 16);
+    if (has_attachment && name_len > 0) {
+        std::memcpy(out + 18, item_name_or_null, name_len);
+        out[18 + name_len] = 0;
+    }
+    *written = need;
+    return 0;
+}
+
+/* Case-insensitive "invited you to join" scan; returns the offset
+ * just past the phrase, or -1. */
+static long pr5_invite_phrase(const std::string& text) {
+    static const std::regex re("invited you to join",
+                               std::regex_constants::icase);
+    std::smatch m;
+    if (!std::regex_search(text, m, re)) return -1;
+    return (long)m.position() + (long)m.length();
+}
+
+int lp_invitation_extract_group_name(const char* text, char* out,
+                                     size_t out_len) {
+    std::string s;
+    long pos;
+    size_t i;
+    if (text == nullptr || out == nullptr || out_len == 0) return 1;
+    out[0] = '\0';
+    s = text;
+    pos = pr5_invite_phrase(s);
+    if (pos < 0) return 1;
+    i = (size_t)pos;
+    /* Skip spaces; optional article "a"/"the". */
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) i++;
+    if ((i + 1 < s.size() && (s[i] == 'a' || s[i] == 'A') && s[i + 1] == ' ') ||
+        (i + 3 < s.size() && (s[i] == 't' || s[i] == 'T') &&
+         (s[i + 1] == 'h' || s[i + 1] == 'H') && (s[i + 2] == 'e' || s[i + 2] == 'E') &&
+         s[i + 3] == ' ')) {
+        i += (s[i] == 'a' || s[i] == 'A') ? 2 : 4;
+        while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) i++;
+    }
+    /* Pattern 1: "group:" then a newline, then the name line. */
+    if (i + 5 < s.size() &&
+        (s[i] == 'g' || s[i] == 'G') && (s[i + 1] == 'r' || s[i + 1] == 'R') &&
+        (s[i + 2] == 'o' || s[i + 2] == 'O') && (s[i + 3] == 'u' || s[i + 3] == 'U') &&
+        (s[i + 4] == 'p' || s[i + 4] == 'P')) {
+        size_t j = i + 5;
+        while (j < s.size() && (s[j] == ' ' || s[j] == '\t')) j++;
+        if (j < s.size() && s[j] == ':') {
+            size_t line_start, line_end;
+            j++;
+            while (j < s.size() && (s[j] == ' ' || s[j] == '\t' || s[j] == '\r' || s[j] == '\n')) j++;
+            line_start = j;
+            line_end = j;
+            while (line_end < s.size() && s[line_end] != '\r' && s[line_end] != '\n') line_end++;
+            if (line_end > line_start) {
+                std::string name = s.substr(line_start, line_end - line_start);
+                char tmp[256];
+                pr5_trim_copy(tmp, sizeof(tmp), name.c_str());
+                if (tmp[0] != '\0') return pr5_copy(out, out_len, tmp) ? 0 : 1;
+            }
+            return 1;
+        }
+        /* No colon: fall through to the quoted form ("group \"name\""). */
+        i = j;
+    }
+    /* Pattern 2: optional "group", then a quote, then the name. */
+    if (i + 5 < s.size() &&
+        (s[i] == 'g' || s[i] == 'G') && (s[i + 1] == 'r' || s[i + 1] == 'R') &&
+        (s[i + 2] == 'o' || s[i + 2] == 'O') && (s[i + 3] == 'u' || s[i + 3] == 'U') &&
+        (s[i + 4] == 'p' || s[i + 4] == 'P') &&
+        (i + 5 >= s.size() || s[i + 5] == ' ' || s[i + 5] == '\t')) {
+        i += 5;
+        while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) i++;
+    }
+    if (i < s.size() && (s[i] == '"' || s[i] == '\'' ||
+                         (i + 2 < s.size() && (unsigned char)s[i] == 0xE2 &&
+                          (unsigned char)s[i + 1] == 0x80 && (unsigned char)s[i + 2] == 0x9C))) {
+        size_t qlen = (s[i] == '"' || s[i] == '\'') ? 1 : 3;
+        size_t name_start = i + qlen;
+        size_t j = name_start;
+        while (j < s.size()) {
+            if (s[j] == '"' || s[j] == '\'' ||
+                (j + 2 < s.size() && (unsigned char)s[j] == 0xE2 &&
+                 (unsigned char)s[j + 1] == 0x80 && (unsigned char)s[j + 2] == 0x9D) ||
+                s[j] == '\r' || s[j] == '\n')
+                break;
+            j++;
+        }
+        if (j > name_start) {
+            std::string name = s.substr(name_start, j - name_start);
+            char tmp[256];
+            pr5_trim_copy(tmp, sizeof(tmp), name.c_str());
+            if (tmp[0] != '\0') return pr5_copy(out, out_len, tmp) ? 0 : 1;
+        }
+    }
+    return 1;
+}
+
+int lp_uuid_bytes(const char* uuid_str, uint8_t* out, size_t out_len) {
+    uint8_t id_bytes[16];
+    if (uuid_str == nullptr || out == nullptr || out_len < 16) return 1;
+    if (!pr5_parse_uuid(uuid_str, id_bytes)) return 1;
+    std::memcpy(out, id_bytes, 16);
+    return 0;
+}
+
+/* Case-insensitive whole-word search (std::regex \b...\b). */
+static bool pr5_has_word_ci(const std::string& text, const char* word) {
+    std::string pattern = std::string("\\b") + word + "\\b";
+    std::regex re(pattern, std::regex_constants::icase);
+    return std::regex_search(text, re);
+}
+
+static int pr5_to24_hour(int hour, const std::string& ampm) {
+    if (ampm.empty()) return hour < 0 ? 0 : (hour > 23 ? 23 : hour);
+    int h = hour % 12;
+    std::string low = ampm;
+    for (size_t i = 0; i < low.size(); i++) low[i] = (char)std::tolower((unsigned char)low[i]);
+    return low == "pm" ? h + 12 : h;
+}
+
+/* Zone offset in minutes for a notice text: PDT token -> -420,
+ * SLT/PST token -> -480, UTC/GMT token -> 0, else the default. */
+static int pr5_notice_zone_offset(const std::string& text, int default_offset) {
+    if (pr5_has_word_ci(text, "PDT")) return -420;
+    if (pr5_has_word_ci(text, "SLT") || pr5_has_word_ci(text, "PST")) return -480;
+    if (pr5_has_word_ci(text, "UTC") || pr5_has_word_ci(text, "GMT")) return 0;
+    return default_offset;
+}
+
+/* Parse the notice start instant (Ics.parseNoticeStartInstant):
+ * ISO date, US date, bare AM/PM time, else next upcoming hour.
+ * Returns false only when no pattern matched (caller falls back). */
+static bool pr5_parse_notice_start(const std::string& text, int64_t now,
+                                   int default_offset, int64_t* start_out) {
+    std::smatch m;
+    int zone_off = pr5_notice_zone_offset(text, default_offset);
+    /* ISO: 20YY-M-D [H:MM] */
+    {
+        static const std::regex re("\\b(20[0-9]{2})-([0-9]{1,2})-([0-9]{1,2})"
+                                   "(?:[T\\s]+([0-9]{1,2}):([0-9]{2}))?\\b");
+        if (std::regex_search(text, m, re)) {
+            int y = std::atoi(m[1].str().c_str());
+            int mo = std::atoi(m[2].str().c_str());
+            int d = std::atoi(m[3].str().c_str());
+            int hh = m[4].matched ? std::atoi(m[4].str().c_str()) : 12;
+            int mm = m[5].matched ? std::atoi(m[5].str().c_str()) : 0;
+            if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && hh >= 0 && hh <= 23 &&
+                mm >= 0 && mm <= 59) {
+                int64_t days = pr5_days_from_civil(y, (unsigned)mo, (unsigned)d);
+                int cy;
+                unsigned cmo, cd;
+                pr5_civil_from_days(days, &cy, &cmo, &cd);
+                if (cy == y && (int)cmo == mo && (int)cd == d) {
+                    *start_out = days * 86400 + hh * 3600 + mm * 60 -
+                                 (int64_t)zone_off * 60;
+                    return true;
+                }
+            }
+        }
+    }
+    /* US: M/D/20YY [H[:MM] am|pm] */
+    {
+        static const std::regex re("\\b([0-9]{1,2})/([0-9]{1,2})/(20[0-9]{2})"
+                                   "(?:\\s+(?:at\\s+)?([0-9]{1,2})(?::([0-9]{2}))?"
+                                   "\\s*(am|pm|AM|PM)?)?\\b");
+        if (std::regex_search(text, m, re)) {
+            int mo = std::atoi(m[1].str().c_str());
+            int d = std::atoi(m[2].str().c_str());
+            int y = std::atoi(m[3].str().c_str());
+            int raw = m[4].matched ? std::atoi(m[4].str().c_str()) : -1;
+            int mm = m[5].matched ? std::atoi(m[5].str().c_str()) : 0;
+            int hh = raw >= 0 ? pr5_to24_hour(raw, m[6].matched ? m[6].str() : "") : 12;
+            if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && hh >= 0 && hh <= 23 &&
+                mm >= 0 && mm <= 59) {
+                int64_t days = pr5_days_from_civil(y, (unsigned)mo, (unsigned)d);
+                int cy;
+                unsigned cmo, cd;
+                pr5_civil_from_days(days, &cy, &cmo, &cd);
+                if (cy == y && (int)cmo == mo && (int)cd == d) {
+                    *start_out = days * 86400 + hh * 3600 + mm * 60 -
+                                 (int64_t)zone_off * 60;
+                    return true;
+                }
+            }
+        }
+    }
+    /* Bare time: H[:MM] am|pm [TZ] — today in that zone, else tomorrow. */
+    {
+        static const std::regex re("\\b([0-9]{1,2})(?::([0-9]{2}))?\\s*"
+                                   "(am|pm|AM|PM)\\s*(SLT|PST|PDT|UTC|GMT)?\\b");
+        if (std::regex_search(text, m, re)) {
+            int raw = std::atoi(m[1].str().c_str());
+            int mm = m[2].matched ? std::atoi(m[2].str().c_str()) : 0;
+            std::string ampm = m[3].str();
+            std::string tz = m[4].matched ? m[4].str() : "";
+            int off = zone_off;
+            int hh;
+            int64_t days;
+            int64_t cand;
+            std::string tzlow = tz;
+            for (size_t i = 0; i < tzlow.size(); i++) tzlow[i] = (char)std::tolower((unsigned char)tzlow[i]);
+            if (tzlow == "pdt") off = -420;
+            else if (tzlow == "slt" || tzlow == "pst") off = -480;
+            else if (tzlow == "utc" || tzlow == "gmt") off = 0;
+            if (raw >= 1 && raw <= 12 && mm >= 0 && mm <= 59) {
+                hh = pr5_to24_hour(raw, ampm);
+                /* Local date "today" in that zone. */
+                int64_t shifted = now + (int64_t)off * 60;
+                int64_t zdays = shifted / 86400;
+                if (shifted < 0 && shifted % 86400 != 0) zdays--;
+                days = zdays;
+                cand = days * 86400 + hh * 3600 + mm * 60 - (int64_t)off * 60;
+                if (cand <= now) cand += 86400;
+                *start_out = cand;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+int lp_ics_looks_like_event(const char* subject, const char* body) {
+    std::string combined;
+    static const std::regex hint("\\b(event|party|dj|live|meeting|class|show|concert|set|slt|am|pm|20[0-9]{2}-[0-9]{1,2}-[0-9]{1,2})\\b",
+                                 std::regex_constants::icase);
+    static const std::regex slurl("secondlife://[^\\s<>\"]+",
+                                  std::regex_constants::icase);
+    if (subject != nullptr) combined += subject;
+    combined += "\n";
+    if (body != nullptr) combined += body;
+    if (std::regex_search(combined, hint)) return 1;
+    if (std::regex_search(combined, slurl)) return 1;
+    return 0;
+}
+
+int lp_ics_file_name(const char* summary, char* out, size_t out_len) {
+    std::string base;
+    size_t i, start, end;
+    if (summary == nullptr || out == nullptr || out_len == 0) return 1;
+    for (i = 0; summary[i] != '\0'; i++) {
+        char c = summary[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9'))
+            base += c;
+        else
+            base += '-';
+    }
+    start = 0;
+    while (start < base.size() && base[start] == '-') start++;
+    end = base.size();
+    while (end > start && base[end - 1] == '-') end--;
+    base = base.substr(start, end - start);
+    if (base.size() > 40) base = base.substr(0, 40);
+    if (base.empty()) base = "notice";
+    base += ".ics";
+    if (base.size() + 1 > out_len) return 1;
+    std::memcpy(out, base.c_str(), base.size() + 1);
+    return 0;
+}
+
+int lp_ics_from_group_notice(const LpGroupNotice* notice,
+                             int64_t now_unix_sec,
+                             int32_t default_utc_offset_minutes,
+                             int64_t duration_minutes,
+                             LpIcsEvent* out) {
+    std::string combined, location, summary, description;
+    int64_t start, dur;
+    std::smatch m;
+    if (notice == nullptr || out == nullptr) return 1;
+    combined = std::string(notice->subject) + "\n" + notice->body;
+    if (!pr5_parse_notice_start(combined, now_unix_sec,
+                                (int)default_utc_offset_minutes, &start)) {
+        /* Next upcoming hour from now. */
+        start = (now_unix_sec / 3600 + 1) * 3600;
+    }
+    dur = duration_minutes <= 0 ? LP_GROUP_NOTICE_ICS_DURATION_MINUTES
+                                : duration_minutes;
+    if (dur < LP_GROUP_NOTICE_ICS_MIN_DURATION_MINUTES)
+        dur = LP_GROUP_NOTICE_ICS_MIN_DURATION_MINUTES;
+    {
+        static const std::regex slurl("secondlife://[^\\s<>\"]+",
+                                      std::regex_constants::icase);
+        if (std::regex_search(combined, m, slurl)) location = m[0].str();
+    }
+    if (!pr5_is_blank(notice->subject)) {
+        summary = notice->subject;
+    } else if (!pr5_is_blank(notice->group_name) &&
+               std::strcmp(notice->group_name, "\xE2\x80\x94") != 0) {
+        summary = notice->group_name;
+    } else {
+        summary = "Second Life group notice";
+    }
+    if (!pr5_is_blank(notice->group_name) &&
+        std::strcmp(notice->group_name, "\xE2\x80\x94") != 0) {
+        description += "Group: ";
+        description += notice->group_name;
+        description += "\n";
+    }
+    if (!pr5_is_blank(notice->sender_name)) {
+        description += "From: ";
+        description += notice->sender_name;
+        description += "\n";
+    }
+    if (!pr5_is_blank(notice->body)) {
+        std::string body_trim;
+        char tmp[2048];
+        pr5_trim_copy(tmp, sizeof(tmp), notice->body);
+        body_trim = tmp;
+        if (!description.empty()) description += "\n";
+        description += body_trim;
+    }
+    pr5_copy(out->uid, sizeof(out->uid), "");
+    {
+        std::string uid = std::string(notice->id) + "@linkpoint";
+        pr5_copy(out->uid, sizeof(out->uid), uid.c_str());
+    }
+    pr5_copy(out->summary, sizeof(out->summary), summary.c_str());
+    pr5_format_utc_basic(start, out->dtstart_utc);
+    pr5_format_utc_basic(start + dur * 60, out->dtend_utc);
+    pr5_copy(out->description, sizeof(out->description), description.c_str());
+    pr5_copy(out->location, sizeof(out->location), location.c_str());
+    pr5_format_utc_basic(now_unix_sec, out->dtstamp_utc);
+    return 0;
+}
+
+/* Escape one .ics text value (Ics.escape): \ -> \\, ; -> \;, , -> \,, newline -> \n. */
+static std::string pr5_ics_escape(const char* s) {
+    std::string out;
+    size_t i;
+    if (s == nullptr) return out;
+    for (i = 0; s[i] != '\0'; i++) {
+        char c = s[i];
+        if (c == '\\') out += "\\\\";
+        else if (c == ';') out += "\\;";
+        else if (c == ',') out += "\\,";
+        else if (c == '\r') {
+            if (s[i + 1] == '\n') i++;
+            out += "\\n";
+        } else if (c == '\n') out += "\\n";
+        else out += c;
+    }
+    return out;
+}
+
+/* Fold one content line to 75 octets (Ics.fold); continuation
+ * lines start with a space. Never splits a UTF-8 sequence. */
+static std::string pr5_ics_fold(const std::string& line) {
+    std::string out, cur;
+    size_t size = 0, i = 0;
+    while (i < line.size()) {
+        unsigned char c = (unsigned char)line[i];
+        size_t ulen = 1;
+        if ((c & 0xE0) == 0xC0) ulen = 2;
+        else if ((c & 0xF0) == 0xE0) ulen = 3;
+        else if ((c & 0xF8) == 0xF0) ulen = 4;
+        if (i + ulen > line.size()) ulen = line.size() - i;
+        if (size + ulen > 75) {
+            out += cur;
+            out += "\r\n";
+            cur = " ";
+            size = 1;
+        }
+        cur.append(line, i, ulen);
+        size += ulen;
+        i += ulen;
+    }
+    out += cur;
+    return out;
+}
+
+int lp_ics_event_text(const LpIcsEvent* event, char* out,
+                      size_t out_len) {
+    std::vector<std::string> lines;
+    std::string text, summary;
+    size_t i;
+    if (event == nullptr || out == nullptr || out_len == 0) return 1;
+    if (event->uid[0] == '\0') return 1;
+    lines.push_back("BEGIN:VCALENDAR");
+    lines.push_back("VERSION:2.0");
+    lines.push_back("PRODID:-//Linkpoint Viewer//Group notices//EN");
+    lines.push_back("CALSCALE:GREGORIAN");
+    lines.push_back("BEGIN:VEVENT");
+    lines.push_back(std::string("UID:") + event->uid);
+    lines.push_back(std::string("DTSTAMP:") + event->dtstamp_utc);
+    lines.push_back(std::string("DTSTART:") + event->dtstart_utc);
+    lines.push_back(std::string("DTEND:") + event->dtend_utc);
+    summary = event->summary;
+    if (summary.empty()) summary = "Second Life notice";
+    lines.push_back(std::string("SUMMARY:") + pr5_ics_escape(summary.c_str()));
+    if (event->description[0] != '\0')
+        lines.push_back(std::string("DESCRIPTION:") + pr5_ics_escape(event->description));
+    if (event->location[0] != '\0')
+        lines.push_back(std::string("LOCATION:") + pr5_ics_escape(event->location));
+    lines.push_back("BEGIN:VALARM");
+    lines.push_back("ACTION:DISPLAY");
+    lines.push_back("DESCRIPTION:Reminder");
+    lines.push_back("TRIGGER:-PT15M");
+    lines.push_back("END:VALARM");
+    lines.push_back("END:VEVENT");
+    lines.push_back("END:VCALENDAR");
+    for (i = 0; i < lines.size(); i++) {
+        text += pr5_ics_fold(lines[i]);
+        text += "\r\n";
+    }
+    if (text.size() + 1 > out_len) return 1;
+    std::memcpy(out, text.c_str(), text.size() + 1);
+    return 0;
+}
+
+/* ---- PR #5 session verbs: LP_NOT_LINKED until the base exports
+ * the ABI (same standing as every other session verb). */
+
+LpStatus lp_group_start_session(const char* group_id) {
+    (void)group_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_group_send_chat(const char* group_id, const char* text) {
+    (void)group_id;
+    (void)text;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_group_leave_session(const char* group_id) {
+    (void)group_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_group_active_sessions_count(int32_t* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_group_active_session_at(int32_t index, char* out,
+                                    size_t out_len) {
+    (void)index;
+    (void)out;
+    (void)out_len;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_group_chat_count(const char* group_id, int32_t* out) {
+    (void)group_id;
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_group_chat_entry_at(const char* group_id, int32_t index,
+                                LpGroupChatEntry* out) {
+    (void)group_id;
+    (void)index;
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_group_request_names(const char** group_ids, size_t count) {
+    (void)group_ids;
+    (void)count;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_group_resolve_name(const char* group_id, char* out,
+                               size_t out_len) {
+    (void)group_id;
+    (void)out;
+    (void)out_len;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_notice_count(int32_t* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_notice_at(int32_t index, LpGroupNotice* out) {
+    (void)index;
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_notice_accept_attachment(const char* notice_id) {
+    (void)notice_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_notice_decline_attachment(const char* notice_id) {
+    (void)notice_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_notice_request_list(const char* group_id) {
+    (void)group_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_notice_request_detail(const char* notice_id) {
+    (void)notice_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_notice_send(const char* group_id, const char* subject,
+                        const char* body,
+                        const char* attachment_item_id_or_null) {
+    (void)group_id;
+    (void)subject;
+    (void)body;
+    (void)attachment_item_id_or_null;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_notice_summary_count(const char* group_id, int32_t* out) {
+    (void)group_id;
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_notice_summary_at(const char* group_id, int32_t index,
+                              LpGroupNoticeSummary* out) {
+    (void)group_id;
+    (void)index;
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_group_set_accept_notices(const char* group_id,
+                                     int32_t accept_notices,
+                                     int32_t list_in_profile) {
+    (void)group_id;
+    (void)accept_notices;
+    (void)list_in_profile;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_group_default_folder_for_asset_type(int32_t asset_type,
+                                               char* out,
+                                               size_t out_len) {
+    (void)asset_type;
+    (void)out;
+    (void)out_len;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_group_is_protected_system_folder(const char* id,
+                                             int32_t* out) {
+    (void)id;
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_offer_count(int32_t* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_offer_at(int32_t index, LpPendingOffer* out) {
+    (void)index;
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_offer_accept(const char* offer_id) {
+    (void)offer_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_offer_decline(const char* offer_id) {
+    (void)offer_id;
+    return LP_NOT_LINKED;
+}
+
 } // extern "C"

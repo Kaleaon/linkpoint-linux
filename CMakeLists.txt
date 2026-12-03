@@ -1283,3 +1283,20 @@ add_executable(pr7_a11y_harness
     tools/pr7_a11y_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(pr7_a11y_harness PRIVATE include)
+
+# pr5_group_harness — mirror cycle 82 (Dec 2, 2026): PR #5 group
+# chat sessions / group notices / interactive pending offer cards
+# (Android remote main merge 0637ec86). The pure helpers (bucket
+# parse/encode, asset-type labels, notice payload split,
+# invitation group-name extraction, .ics event build) are computed
+# for real by the stub, transcribed from the trunk diff +
+# GroupAndOffersTest.kt goldens; the session verbs fail honestly
+# as LP_NOT_LINKED until the base exports the ABI. Same standing
+# as the other harnesses: a LINK CHECK ONLY. The Qt 6 consumption
+# (Groups/Chat dock, offer cards, notice detail sheet, .ics share
+# sheet, keyboard-first, XDG config) and the live legs are specified
+# in docs/PR5-GROUP-CHAT-PARAMETERS.md, not probed here.
+add_executable(pr5_group_harness
+    tools/pr5_group_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(pr5_group_harness PRIVATE include)

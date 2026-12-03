@@ -9674,3 +9674,75 @@ follow-up).
 - Disk: 53 GB free at cycle start and close — BELOW the
   55 GB floor throughout (no downloads anywhere until
   headroom returns or Joe calls it).
+
+# Verification record — mirror cycle 82, PR #5 group chat / notices / offers (Dec 2, 2026)
+
+## 1. What landed this cycle (one bounded chunk)
+
+- PR #5 C ABI contract in `include/linkpoint_base.h` (+736 lines): `LP_IM_DIALOG_*`
+  (all 24 trunk codes, with the base-name divergences noted: 18 SESSION_LEAVE vs
+  SESSION_DROP, 22 LURE_USER vs REQUEST_TELEPORT), Low 237/238/386/389, bounds
+  16/100/500/50/10000 ms, ICS 60/15/15 min; `LpPendingOffer` (4 kinds),
+  `LpGroupChatEntry`, `LpGroupNotice` (+ `LpNoticeAttachmentState`), `LpGroupNoticeSummary`,
+  `LpParsedInventoryOfferBucket`, `LpParsedGroupInvitationBucket`, `LpParsedGroupNotice`,
+  `LpIcsEvent`; 13 pure helpers + 24 session verbs (see `docs/PR5-GROUP-CHAT-PARAMETERS.md`).
+- `docs/PR5-GROUP-CHAT-PARAMETERS.md` (new): model, Qt 6 consumption (dock/panel layout,
+  keyboard-first Tab/Enter/Esc, resizable window, XDG config), test vectors, traps,
+  base divergence inventory + BF-1..BF-7, live legs L-PR5-1–L-PR5-5.
+- `tools/pr5_group_harness.cpp` + stub extension + CMake target (new).
+- Base-seed untouched. Login screen + start-location control + all 63 prior contracts
+  untouched.
+
+## 2. Base surface read (read-only, no base-seed change)
+
+- PR #5's core half lives in the ANDROID TRUNK core, not linkpoint-base commonMain —
+  verified by reading the merged diff (GitHub API, merge 0637ec86, saved as
+  `scratch-c82/pr5.diff`); no WORK-QUEUE claim, no base work this cycle.
+- CORRECTION: cycles 77–81 recorded PR #5 as "still unmerged". The GitHub API says
+  merged: True, `merge_commit_sha` 0637ec86, merged 2026-12-02T20:37:27Z, and it is an
+  ancestor of Android main. It had NEVER been mirrored to any shell before this cycle.
+- Base ALREADY has the notice/offer surface (U-14/U-24), verified by direct read of
+  local base-seed (read-only): `requestGroupNotices` / `requestGroupNotice` /
+  `sendGroupNotice` / `setGroupAcceptNotices` / `respondToGroupNoticeAttachment`,
+  `openGroupChat` / `sendGroupChat` / `leaveGroupChat`, `acceptGroupChatInvite` /
+  `dismissGroupChatInvite`, `GroupNotice` / `GroupNoticeSummary` / `GroupChatSession` /
+  `GroupChatInvite`, ChatterBox caps events, `ImDialog` (incl. SESSION_DROP = 18).
+  The trunk-new pieces are BF-1..BF-7 (237/238 name request, 386 data-update request,
+  16-session LRU bound, isolated groupChat map, attachmentState machine, bucket codecs,
+  `Ics.fromGroupNotice`, ImDialog naming) — recorded as base follow-ups in
+  `docs/PR5-GROUP-CHAT-PARAMETERS.md`, NOT claimed as landed.
+
+## 3. How it was verified
+
+- `pr5_group_harness` compiles clean (g++ -std=c++17 -Wall -Wextra, zero warnings)
+  + runs: 152/152 [ok], 0 FAIL. One self-caught test bug during the run: a
+  `looksLikeEvent` expectation used "meet at 8pm", which does NOT match the trunk's
+  `\bpm\b` (no word boundary between "8" and "p") — fixed the expectation (added the
+  spaced "8 pm" positive case), not the code; re-ran green.
+- Full suite re-run: TOTAL 5976 [ok] across 64 harnesses (5824 cycle-81 baseline +
+  152 new pr5), 0 [FAIL], all 64 exits 0; per-harness counts match baselines exactly
+  (pr7 152, layout_theme 553, world_hud 197; login + animesh ran rc 0,
+  base_not_linked, no [ok] format). The 23 "FAIL" strings in the log are the
+  pre-existing expected `MacroOutcome.FAILED` enum values on [ok] lines plus the
+  teleport retry-card status string — not failed checks. Run log:
+  hidden_files/scratch-c82/run_all.log. Method note: the stub was compiled once to
+  `/tmp/pr5run/stub.o` with the same flags (zero warnings) and each harness linked
+  against it — identical translation units; the per-harness full recompile would
+  have taken ~35 minutes at the observed ~33 s stub compile.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP at
+  cycle start, no restore needed); nothing downloaded, /tmp harness binaries removed.
+
+## 4. What is still pending (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet); live PR #5 legs
+  L-PR5-1–L-PR5-5 wait on the .so (+ Qt 6, + a live session, + a group — Joe-gated).
+- Base follow-ups BF-1..BF-7 (237/238, 386, LRU bound, isolated groupChat, destination
+  rule, attachmentState, bucket codecs + Ics.fromGroupNotice) are the base sessions'
+  work, not this repo's.
+- The stub's .ics zone handling uses fixed PST (−8h) / PDT (−7h) offsets; the real
+  export must resolve SLT via tzdb (a summer SLT vector is a real-.so check).
+- animesh_harness.cpp still has NO CMake target (pre-existing since cycle 2, not
+  fixed here).
+- Base-seed untouched (U-67 in flight there; read-only reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB floor throughout
+  (no downloads anywhere until headroom returns or Joe calls it).
