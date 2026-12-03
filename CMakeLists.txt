@@ -1300,3 +1300,24 @@ add_executable(pr5_group_harness
     tools/pr5_group_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(pr5_group_harness PRIVATE include)
+
+# pr15_inventory_harness — mirror cycle 83 (Dec 2, 2026): PR #15
+# AISv3 inventory mutations + item actions in InventoryScreen
+# (Android remote main merge e2a91ee2). The pure helpers
+# (HTTP method dispatch, AIS URL building + id extraction,
+# inventory-state helpers, action capabilities, name
+# cleaning, notecard parse/encode) are computed for real by
+# the stub, transcribed from the trunk diff + AisClientTest /
+# InventoryMutationsSessionTest / InventoryRepositoryTest /
+# NotecardParserTest / InventoryActionLogicTest goldens; the
+# session verbs fail honestly as LP_NOT_LINKED until the base
+# exports the ABI. Same standing as the other harnesses: a
+# LINK CHECK ONLY. The Qt 6 consumption (InventoryScreen
+# workspace, search, breadcrumb, action sheet, rename/move
+# dialogs, landmark confirm, notecard reader modal,
+# keyboard-first, XDG config) and the live legs are specified
+# in docs/PR15-INVENTORY-PARAMETERS.md, not probed here.
+add_executable(pr15_inventory_harness
+    tools/pr15_inventory_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(pr15_inventory_harness PRIVATE include)

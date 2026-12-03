@@ -25641,6 +25641,623 @@ LpStatus lp_offer_decline(const char* offer_id);
  * the destination folder (the session fetches it after an
  * accept; the shell only needs the folder id). */
 
+/* ---- PR #15 AISv3 inventory mutations + item actions in
+ * InventoryScreen (mirror cycle 83) ---------------------------
+ *
+ * Source: Linkpoint-Android remote main, PR #15 merged e2a91ee2
+ * (2026-12-03T01:27:39Z, "feat(inventory): wire AISv3 inventory
+ * mutations and item actions in InventoryScreen", 20 files,
+ * +2961/-418 vs first parent 03109733). The full diff is saved
+ * in the goal hidden_files scratch-c83/pr15.diff; every
+ * constant, number, and rule below is transcribed from that
+ * diff (core net/Http.kt +143/-7, net/Caps.kt +1,
+ * inventory/AisClient.kt +181/-21,
+ * inventory/InventoryRepository.kt +58/-71,
+ * inventory/UdpInventoryDataSource.kt +92/-5,
+ * inventory/NotecardParser.kt +130 (new),
+ * tools/NotecardParser.kt +4/-25, model/Models.kt +138/-2,
+ * core/ViewerSession.kt +322/-40, cache/CachingHttp.kt +15,
+ * app net/OkHttpViewerHttp.kt +88 (new),
+ * ui/InventoryActionLogic.kt +151 (new),
+ * ui/InfoScreens.kt +736/-238, ViewerHost.kt +2/-4, plus
+ * AisClientTest.kt +123, InventoryMutationsSessionTest.kt
+ * +459 (new), InventoryRepositoryTest.kt +64,
+ * NotecardParserTest.kt +60 (new),
+ * InventoryActionLogicTest.kt +173 (new),
+ * MockGrid.kt +21/-5) — nothing is invented.
+ *
+ * What PR #15 does, in one paragraph: InventoryScreen becomes
+ * a daily inventory workspace. The session gains an AISv3
+ * mutation path (rename/move/purge over the InventoryAPIv3
+ * capability, with a UDP fallback for grids that refuse or
+ * lack it — OpenSim offers no InventoryAPIv3 at all) and a
+ * matching UDP packet sender for the live circuit; the HTTP
+ * seam gains a generic request() verb (PATCH/MOVE/COPY ride a
+ * raw TCP/TLS fallback on the JVM actual); the inventory model
+ * gains Trash/subtree/breadcrumb/search/move-target helpers;
+ * notecards gain a byte-exact Linden-text parser; and the
+ * screen gains global search, a long-press action sheet
+ * (rename / move / move-to-Trash / delete-permanently /
+ * empty-Trash, all guarded by protected-system-folder rules),
+ * a landmark teleport confirmation, and a UTF-8 notecard
+ * reader with SLurl extraction.
+ *
+ * BASE DIVERGENCE — read before implementing the export
+ * (verified by direct read of local base-seed 9ab9dd4,
+ * read-only; base-seed untouched). linkpoint-base U-22
+ * ("AIS3 inventory wiring", 3afe61c) ALREADY has an AIS3
+ * surface, and it DISAGREES with the trunk PR #15 shape in
+ * seven places. The contract below pins the TRUNK shape;
+ * the base export must reconcile, not silently pick one:
+ * - BF-PR15-1: base AisOperations has NO rename/move/purge
+ *   verbs. It has updateItem/updateCategory (PATCH with a
+ *   partial-updates map of LLSD values, Boolean result) plus
+ *   createLink, and its KDoc states the MOVE-verb shape was
+ *   "a lineage invention no reference implements" and was
+ *   removed in U-22. The trunk ADDS renameFolder/renameItem
+ *   (PATCH {"name": ...}), moveItem (MOVE verb + optional
+ *   follow-up rename), purgeFolder (DELETE .../children),
+ *   and keeps moveCategory (MOVE verb). Reconciliation is the
+ *   base sessions' decision: adopt the trunk verbs, or map
+ *   rename -> updateCategory and move -> UDP only.
+ * - BF-PR15-2: fallback policy differs. Trunk
+ *   withFallback falls back on AisCapabilityUnavailableException
+ *   OR AisHttpException 405/501, for EVERY op including
+ *   moves. Base has TWO routers: routed (only
+ *   AisCapabilityUnavailableException -> UDP) for
+ *   non-idempotent ops, routedIdempotent (ANY
+ *   AisHttpException -> UDP) for idempotent field-sets —
+ *   and rule 4: moves are NEVER routed, they always ride
+ *   UDP. The trunk's 405-override session test (move folder
+ *   falls back to a UDP MoveInventoryFolder) exercises the
+ *   trunk rule; the base rule would send that move over UDP
+ *   without ever trying AIS.
+ * - BF-PR15-3: session surface differs. Base ViewerSession
+ *   has suspend createInventoryFolder/renameInventoryItem/
+ *   renameInventoryFolder (Uuid args, no Async/fire-and-
+ *   forget pair); a rename of an unknown record falls back
+ *   to updateItemById/updateCategoryById when the cap exists,
+ *   else throws. The trunk has Async + fire-and-forget pairs
+ *   for every verb, a requireMutableFolder guard (protected
+ *   -> notice + IllegalArgumentException), a 63-char name
+ *   cap, and a pending-id swap (create returns the pending
+ *   id at once, swaps in the server id when it arrives).
+ *   Base deletes reconcile a 410 (already gone) by removing
+ *   the local copy and refetching; the trunk has no 410
+ *   reconciliation.
+ * - BF-PR15-4: base model/Models.kt has NONE of the
+ *   InventoryState helpers (trashFolderId,
+ *   isProtectedFolder, isInSubtree, isItemInTrash,
+ *   isFolderInTrash, subtreeFolderIds, folderBreadcrumb,
+ *   navigationPathTo, searchFolders, searchItems,
+ *   eligibleMoveTargets) — all trunk-new in PR #15.
+ * - BF-PR15-5: base has NO NotecardParser anywhere in
+ *   commonMain (neither inventory/ nor tools/). The
+ *   byte-level Linden-text parser + encodeLindenNotecard
+ *   are trunk-new; the base's tools/NotecardParser
+ *   delegation target does not exist there yet.
+ * - BF-PR15-6: base Http.request default routes GET/POST
+ *   only and throws UnsupportedOperationException for any
+ *   other verb; "every platform actual overrides it with
+ *   full verb support" and the Linux actual is libcurl
+ *   (design steps 5-7). The JVM UrlConnectionHttp raw
+ *   TCP/TLS fallback for PATCH/MOVE/COPY is NOT the Linux
+ *   shape — libcurl sends those verbs natively.
+ * - BF-PR15-7: base ViewerSession has NO
+ *   purgeInventoryFolder / fetchNotecardText /
+ *   trashInventory* verbs, and base UdpInventoryDataSource
+ *   has no purgeFolder/renameFolder/renameItem (only
+ *   moveItem at :82). The trunk's Trash-first delete flow
+ *   and notecard fetch are trunk-new.
+ * The full mapping lives in docs/PR15-INVENTORY-
+ * PARAMETERS.md; the contract pins trunk values.
+ *
+ * Session verbs return LpStatus and LP_NOT_LINKED until the
+ * base exports the ABI. Pure helpers return int (0 ok, 1
+ * bad argument / not found) and the stub computes them FOR
+ * REAL.
+ */
+
+/* ---- PR #15: caps + constants -------------------------------- */
+
+/* Caps.WANTED gains "InventoryAPIv3" — the capability the
+ * session reads from the seed-caps map to build its AIS
+ * client (ViewerSession.buildInventoryRepository). Absent on
+ * OpenSim: the repository then runs every op over UDP. */
+#define LP_CAP_INVENTORY_API_V3 "InventoryAPIv3"
+
+/* AIS transport refusal statuses. HttpAisTransport throws
+ * AisCapabilityUnavailableException on exactly these two,
+ * and InventoryRepository.withFallback treats exactly these
+ * two AisHttpException statuses as "provably never ran, use
+ * UDP". Any other non-2xx status is an AisHttpException
+ * that propagates. */
+#define LP_AIS_HTTP_STATUS_METHOD_NOT_ALLOWED 405
+#define LP_AIS_HTTP_STATUS_NOT_IMPLEMENTED 501
+
+/* ViewerSession name rule, applied to every create/rename:
+ * trim, blank create -> "New Folder", blank rename -> error,
+ * take(63) — 63 chars, not 64, not 255. */
+#define LP_INVENTORY_NAME_MAX 63
+
+/* Folder-type defaults (InventoryFolder.typeDefault).
+ * FT_TRASH = 14 is the Trash system folder; FT_LOST_AND_FOUND
+ * = 16 is the only other system folder purge is allowed to
+ * empty (purgeInventoryFolderAsync: protected AND NOT
+ * 14/16 -> error). typeDefault == -1 means "no system type"
+ * (a user folder). */
+#define LP_INVENTORY_FT_TRASH 14
+#define LP_INVENTORY_FT_LOST_AND_FOUND 16
+
+/* Asset types (InventoryItem.assetType) the action logic
+ * names. Landmark (3) taps to a teleport confirmation,
+ * notecard (7) taps to the UTF-8 reader, everything else
+ * taps to the action sheet. */
+#define LP_INVENTORY_ASSET_TEXTURE 0
+#define LP_INVENTORY_ASSET_SOUND 1
+#define LP_INVENTORY_ASSET_CALLING_CARD 2
+#define LP_INVENTORY_ASSET_LANDMARK 3
+#define LP_INVENTORY_ASSET_CLOTHING 5
+#define LP_INVENTORY_ASSET_OBJECT 6
+#define LP_INVENTORY_ASSET_NOTECARD 7
+#define LP_INVENTORY_ASSET_SCRIPT 10
+#define LP_INVENTORY_ASSET_BODY_PART 13
+#define LP_INVENTORY_ASSET_ANIMATION 20
+#define LP_INVENTORY_ASSET_GESTURE 21
+#define LP_INVENTORY_ASSET_MESH 49
+#define LP_INVENTORY_ASSET_SETTINGS 56
+
+/* Http.request default timeout (Http.kt, all verbs) and the
+ * notecard fetch timeout (ViewerSession.fetchNotecardText,
+ * ViewerAsset ?notecard_id= GET). */
+#define LP_HTTP_TIMEOUT_MS_DEFAULT 30000
+#define LP_NOTECARD_FETCH_TIMEOUT_MS 25000
+
+/* ---- PR #15: HTTP method dispatch ---------------------------- */
+
+/* Http.request(method, ...) dispatch (core/net/Http.kt).
+ * The interface default routes GET/POST/PUT/DELETE to the
+ * matching verb and throws UnsupportedOperationException for
+ * anything else. UrlConnectionHttp overrides request() and
+ * routes every verb through HttpURLConnection — except that
+ * HttpURLConnection rejects PATCH/MOVE/COPY with a
+ * ProtocolException, which the override catches and re-runs
+ * over a raw TCP/TLS socket (rawSocketRequest: HTTP/1.1,
+ * "Host:" + "Connection: close", Content-Length always
+ * sent, chunked + Content-Length + 204/304 bodies read).
+ * CachingHttp.request routes GET/POST/PUT/DELETE to its
+ * cached verbs and delegates everything else. The Linux
+ * shape is DIFFERENT (BF-PR15-6): the libcurl actual sends
+ * PATCH/MOVE/COPY natively — no raw-socket fallback exists
+ * on Linux, and none is declared here. */
+typedef enum LpHttpMethod {
+    LP_HTTP_METHOD_GET = 0,
+    LP_HTTP_METHOD_POST = 1,
+    LP_HTTP_METHOD_PUT = 2,
+    LP_HTTP_METHOD_DELETE = 3,
+    LP_HTTP_METHOD_PATCH = 4,
+    LP_HTTP_METHOD_MOVE = 5,
+    LP_HTTP_METHOD_COPY = 6,
+    LP_HTTP_METHOD_UNSUPPORTED = 7
+} LpHttpMethod;
+
+/* Classify a method string (case-insensitive; "patch" is
+ * PATCH). Returns 0 ok, 1 when method is NULL/empty/unknown
+ * (out is then LP_HTTP_METHOD_UNSUPPORTED). */
+int lp_http_method_kind(const char* method, LpHttpMethod* out);
+
+/* 1 when the JVM UrlConnectionHttp actual must use its raw
+ * TCP/TLS socket for this verb (PATCH/MOVE/COPY — the verbs
+ * HttpURLConnection rejects), 0 otherwise. This is a JVM
+ * fact, recorded so a reader does not copy the fallback
+ * into the Linux libcurl actual, which sends all seven
+ * verbs natively. */
+int lp_http_method_needs_raw_socket(LpHttpMethod method);
+
+/* ---- PR #15: AIS URL building -------------------------------- */
+
+/* AisClient baseUrl rule: capabilityUrl.trimEnd('/') — one
+ * trailing slash is stripped, so "http://grid.example/ais/"
+ * and ".../ais" build identical URLs (AisClientTest uses
+ * the trailing-slash form and asserts the slash-free URL).
+ * All builders below apply the trim; out holds the URL.
+ * Returns 0 ok, 1 bad argument / too small. */
+int lp_ais_category_url(const char* base_url, const char* folder_id,
+                        char* out, size_t out_len);
+int lp_ais_item_url(const char* base_url, const char* item_id,
+                    char* out, size_t out_len);
+/* DELETE target for purgeFolder: <base>/category/<id>/children. */
+int lp_ais_category_children_url(const char* base_url, const char* folder_id,
+                                 char* out, size_t out_len);
+/* The Destination header value for MOVE/COPY: the category
+ * URL of the target folder (identical to
+ * lp_ais_category_url of the target). */
+int lp_ais_destination_url(const char* base_url, const char* target_folder_id,
+                           char* out, size_t out_len);
+
+/* ---- PR #15: AIS id extraction ------------------------------- */
+
+/* AisClient.extractIdFromResponse. Priority, verbatim:
+ * 1. blank body -> fallback id (caller supplies it; the
+ *    stub returns 1 "not found" instead — it has no caller
+ *    fallback to return);
+ * 2. body starting with '<' (after trimStart) -> LLSD-XML:
+ *    keys category_id, item_id, folder_id, id in that order,
+ *    then _embedded categories/items/links (list first entry,
+ *    or map entries in order, key as last resort);
+ * 3. JSON: top-level item_id, then category_id, then id
+ *    (empty strings skipped); then _embedded items[0]
+ *    item_id/id, links[0] item_id/id, categories[0]
+ *    category_id/id/item_id; then the _embedded map form
+ *    (JsonArray items, or JsonObject children keyed by id,
+ *    checking category_id/item_id/id, then the map key);
+ * 4. nothing -> fallback id.
+ * The stub implements the same key priority by scanning
+ * the whole body in trunk order (item_id, category_id,
+ * id, asset_id-as-last-resort for the map form) plus the
+ * LLSD-XML key scan. ONE documented approximation: a body
+ * carrying BOTH a top-level category_id AND an _embedded
+ * item_id would diverge (trunk returns the top-level
+ * category_id first); no trunk golden covers it.
+ * Returns 0 ok with the id in out, 1 when no id is found
+ * or an argument is bad. */
+int lp_ais_extract_id(const char* body, char* out, size_t out_len);
+
+/* ---- PR #15: inventory state --------------------------------- */
+
+/* InventoryFolder / InventoryItem, trunk field order
+ * (Models.kt). Names are capped at 63 chars by the session
+ * (LP_INVENTORY_NAME_MAX); the buffers hold 63 + NUL.
+ * parent_id is "" when has_parent is 0 (the root folder's
+ * parent is null in the trunk; the login skeleton carries
+ * UUID(0,0) as the root's parentId in the session test —
+ * the C struct uses has_parent so both spellings map).
+ * description holds up to 255 chars (the trunk has no cap;
+ * 255 is the stub buffer, documented). asset_id is ""
+ * when has_asset_id is 0. */
+typedef struct LpInventoryFolder {
+    char id[37];
+    char parent_id[37];
+    int has_parent;
+    char name[64];
+    int32_t type_default;
+    int32_t version;
+} LpInventoryFolder;
+
+typedef struct LpInventoryItem {
+    char id[37];
+    char parent_id[37];
+    char name[64];
+    int32_t asset_type;
+    int32_t inv_type;
+    char description[256];
+    char asset_id[37];
+    int has_asset_id;
+} LpInventoryItem;
+
+/* InventoryFolder.isProtectedDefault: typeDefault != -1.
+ * System root and default-typed folders cannot be renamed,
+ * moved, or deleted. (The trunk's OLD session guard was
+ * typeDefault >= 0; the new model rule is != -1 — same
+ * result for every real typeDefault, since -1 is the only
+ * non-system value.) */
+int lp_inventory_is_protected_default(int32_t type_default);
+
+/* InventoryState.isProtectedFolder: rootId, or the folder's
+ * isProtectedDefault. Unknown folder id -> 0 (not
+ * protected; the session throws "Folder not found"
+ * separately). Returns 1 protected, 0 not. */
+int lp_inventory_is_protected_folder(const char* root_id,
+                                     const LpInventoryFolder* folders, size_t count,
+                                     const char* folder_id);
+
+/* InventoryState.trashFolderId: the folder with
+ * typeDefault == FT_TRASH (14), or none. Returns 0 with
+ * the id in out, 1 when the skeleton has no Trash. */
+int lp_inventory_trash_folder_id(const LpInventoryFolder* folders, size_t count,
+                                 char out[37]);
+
+/* InventoryState.isInSubtree: true when folderOrAncestorId
+ * equals ancestorId or lies inside its subtree. Cycle-safe:
+ * the walk stops on a repeated id (visited set) and
+ * returns 0 rather than looping forever on a corrupt
+ * skeleton. */
+int lp_inventory_is_in_subtree(const LpInventoryFolder* folders, size_t count,
+                               const char* folder_or_ancestor_id,
+                               const char* ancestor_id);
+
+/* InventoryState.isItemInTrash: the item sits directly in
+ * Trash or inside a subfolder under Trash. No Trash in the
+ * skeleton -> 0. */
+int lp_inventory_is_item_in_trash(const LpInventoryFolder* folders, size_t count,
+                                  const LpInventoryItem* item);
+
+/* InventoryState.isFolderInTrash: the folder is inside
+ * Trash, STRICTLY below the Trash root itself (the Trash
+ * root is not "in Trash"). No Trash -> 0. */
+int lp_inventory_is_folder_in_trash(const LpInventoryFolder* folders, size_t count,
+                                    const char* folder_id);
+
+/* InventoryState.subtreeFolderIds: folderId plus all known
+ * descendant folder ids, breadth-first, duplicates
+ * removed. out_ids holds up to out_capacity ids (37 bytes
+ * each); out_count receives the total (which may exceed
+ * capacity — the caller re-calls with room). Returns 0 ok,
+ * 1 bad argument. */
+int lp_inventory_subtree_folder_ids(const LpInventoryFolder* folders, size_t count,
+                                    const char* folder_id,
+                                    char (*out_ids)[37], size_t out_capacity,
+                                    size_t* out_count);
+
+/* InventoryState.folderBreadcrumb: the human-readable "/"
+ * path, e.g. "My Inventory / Builds / Skyboxes". Walks
+ * up to the root (cycle-safe, stops at an unknown folder);
+ * a blank folder name renders as "Folder"; no segments
+ * (unknown id) renders as "—" (U+2014). Returns 0 ok, 1
+ * bad argument / too small. */
+int lp_inventory_folder_breadcrumb(const LpInventoryFolder* folders, size_t count,
+                                   const char* root_id, const char* folder_id,
+                                   char* out, size_t out_len);
+
+/* InventoryState.navigationPathTo: the path from
+ * immediately below rootId down to folderId (the UI path
+ * state). Root itself -> empty (out_count 0). Stops at an
+ * unknown folder. Returns 0 ok, 1 bad argument. */
+int lp_inventory_navigation_path_to(const LpInventoryFolder* folders, size_t count,
+                                    const char* root_id, const char* folder_id,
+                                    char (*out_ids)[37], size_t out_capacity,
+                                    size_t* out_count);
+
+/* InventoryState.children: direct children of folder,
+ * sorted by name (lowercase). out_ids holds up to
+ * out_capacity ids; out_count receives the total. */
+int lp_inventory_children(const LpInventoryFolder* folders, size_t count,
+                          const char* folder_id,
+                          char (*out_ids)[37], size_t out_capacity,
+                          size_t* out_count);
+
+/* InventoryState.searchFolders: all known folders except
+ * rootId whose name contains the query, case-insensitive,
+ * sorted by name (lowercase). A blank/whitespace-only
+ * query matches NOTHING (empty result, not "everything").
+ * The query is trimmed before matching. */
+int lp_inventory_search_folders(const LpInventoryFolder* folders, size_t count,
+                                const char* root_id, const char* query,
+                                char (*out_ids)[37], size_t out_capacity,
+                                size_t* out_count);
+
+/* InventoryState.searchItems: all loaded items (across all
+ * folders) whose name OR description contains the query,
+ * case-insensitive, deduplicated by id, sorted by name
+ * (lowercase). Blank query -> empty result. */
+int lp_inventory_search_items(const LpInventoryItem* items, size_t count,
+                              const char* query,
+                              char (*out_ids)[37], size_t out_capacity,
+                              size_t* out_count);
+
+/* Items directly in one folder (the non-search half of
+ * resolveVisibleEntries). No sort is applied — the trunk
+ * keeps the fetch order; the session re-sorts after a
+ * rename. */
+int lp_inventory_items_in_folder(const LpInventoryItem* items, size_t count,
+                                 const char* folder_id,
+                                 char (*out_ids)[37], size_t out_capacity,
+                                 size_t* out_count);
+
+/* InventoryState.eligibleMoveTargets: destination folders
+ * for a move. Excludes Trash and its descendants (use
+ * "Move to Trash" explicitly for trashing) and, when
+ * moving a folder, that folder and its descendants (no
+ * cycles). Sorted root-first, then by breadcrumb
+ * (lowercase). moving_folder_id NULL/"" means "moving an
+ * item": only the Trash exclusion applies. */
+int lp_inventory_eligible_move_targets(const LpInventoryFolder* folders, size_t count,
+                                       const char* root_id,
+                                       const char* moving_folder_id,
+                                       char (*out_ids)[37], size_t out_capacity,
+                                       size_t* out_count);
+
+/* ---- PR #15: action logic (InventoryActionLogic) ------------- */
+
+/* Primary single-tap behavior on an item (pure, testable):
+ * landmark -> teleport confirmation, notecard -> reader,
+ * everything else -> action sheet. */
+typedef enum LpInventoryPrimaryTap {
+    LP_INVENTORY_TAP_LANDMARK_TELEPORT_CONFIRM = 0,
+    LP_INVENTORY_TAP_NOTECARD_READER = 1,
+    LP_INVENTORY_TAP_ACTION_SHEET = 2
+} LpInventoryPrimaryTap;
+
+int lp_inventory_primary_tap_decision(int32_t asset_type,
+                                      LpInventoryPrimaryTap* out);
+
+/* assetTypeLabel: 0 Texture, 1 Sound, 2 Calling card, 3
+ * Landmark, 5 Clothing, 6 Object, 7 Notecard, 10 Script,
+ * 13 Body part, 20 Animation, 21 Gesture, 49 Mesh, 56
+ * Settings, anything else "Item (<type>)". Returns 0 ok,
+ * 1 bad argument / too small. */
+int lp_inventory_asset_type_label(int32_t asset_type, char* out, size_t out_len);
+
+/* InventoryActionCapabilities, trunk field order. The rules
+ * (capabilitiesFor):
+ * - Protected system folders (typeDefault != -1 or rootId)
+ *   can NEVER be renamed, moved, or deleted.
+ * - Deleting user folders/items moves them to Trash first
+ *   when Trash exists and they are not already in Trash;
+ *   permanent deletion is only offered (with
+ *   confirmation) once in Trash or when the grid has no
+ *   Trash folder.
+ * - The Trash root itself can be emptied (purge) but never
+ *   renamed/moved/deleted; no subfolder can be created
+ *   under it.
+ * - Items are never "protected"; an item's
+ *   canCreateSubfolder is 0 when the item sits in Trash
+ *   (the action sheet offers no "create subfolder" there). */
+typedef struct LpInventoryActionCapabilities {
+    int is_protected_system_folder;
+    int is_trash_root_folder;
+    int can_create_subfolder;
+    int can_rename;
+    int can_move;
+    int can_move_to_trash;
+    int can_delete_permanently_with_confirm;
+    int can_empty_trash_with_confirm;
+} LpInventoryActionCapabilities;
+
+int lp_inventory_capabilities_for_folder(const LpInventoryFolder* folders, size_t count,
+                                         const char* root_id,
+                                         const LpInventoryFolder* folder,
+                                         LpInventoryActionCapabilities* out);
+int lp_inventory_capabilities_for_item(const LpInventoryFolder* folders, size_t count,
+                                       const char* root_id,
+                                       const LpInventoryItem* item,
+                                       LpInventoryActionCapabilities* out);
+
+/* resolveVisibleEntries: blank query -> the direct children
+ * and items of currentFolderId (is_global_search 0);
+ * non-blank query -> searchFolders/searchItems across ALL
+ * loaded folders and items (is_global_search 1). The two
+ * halves are the children/items_in_folder/search helpers
+ * above; this one function returns only the mode flag so
+ * the shell picks the right half. Returns 0 ok, 1 bad
+ * argument. */
+int lp_inventory_visible_is_global_search(const char* query, int* out);
+
+/* ViewerSession name rule, pure form: trim, take(63). A
+ * blank name on create becomes "New Folder"; a blank name
+ * on rename is an error (returns 1, out untouched). Multi-
+ * byte note: the trunk takes 63 UTF-16 units; the stub
+ * takes 63 BYTES — ASCII-identical, and a UTF-8 name cut
+ * mid-code-point is a real-.so check, not a stub case.
+ * Returns 0 ok, 1 blank-on-rename / bad argument. */
+int lp_inventory_clean_name(const char* raw, int is_create,
+                            char* out, size_t out_len);
+
+/* ---- PR #15: notecard parsing -------------------------------- */
+
+/* NotecardParser.extractBodyText — byte-exact, from the
+ * official LLNotecard::importStream wire format
+ * (llnotecard.cpp):
+ *   Linden text version 2
+ *   {
+ *   LLEmbeddedItems version 1
+ *   {
+ *   count 0
+ *   }
+ *   Text length <byte_count>
+ *   <byte_count UTF-8 bytes>}
+ * "Text length" is a UTF-8 BYTE length, not UTF-16 units.
+ * Rules the stub implements for real:
+ * - skip a UTF-8 BOM (EF BB BF);
+ * - no "Linden text version" header (after horizontal
+ *   whitespace) -> the whole input is the body (a raw
+ *   UTF-8 OpenSim text asset);
+ * - scan line-by-line in RAW BYTES for the outer
+ *   "Text length <N>" (braceDepth <= 1, so an embedded
+ *   item's description at depth >= 2 never matches);
+ * - take min(N, remaining) bytes as the body;
+ * - strip trailing NUL terminators; CRLF line endings
+ *   become LF.
+ * Returns 0 ok with NUL-terminated UTF-8 in out, 1 bad
+ * argument / too small. */
+int lp_notecard_extract_body_text(const uint8_t* bytes, size_t len,
+                                  char* out, size_t out_len);
+
+/* NotecardParser.encodeLindenNotecard: encode a plain
+ * UTF-8 string into a standard "Linden text version 2"
+ * payload (header with "Text length <utf8 byte count>",
+ * body, trailing "\n}\n"). Returns 0 ok, 1 bad argument /
+ * too small. */
+int lp_notecard_encode_linden(const char* body_text, size_t body_len,
+                              char* out, size_t out_len);
+
+/* ---- PR #15: session verbs ----------------------------------- */
+
+/* ViewerSession inventory verbs (Async surface + the
+ * fire-and-forget sync wrappers that launch them). The
+ * trunk calls buildInventoryRepository() per verb: the AIS
+ * URL comes from capabilities["InventoryAPIv3"] (absent ->
+ * AIS client is NULL -> UDP directly); the UDP sender
+ * transmits the real circuit packets (CreateInventoryFolder
+ * / UpdateInventoryFolder / MoveInventoryFolder /
+ * RemoveInventoryFolder / PurgeInventoryDescendents /
+ * MoveInventoryItem / RemoveInventoryItem). Fallback:
+ * AisCapabilityUnavailableException, or an AisHttpException
+ * with status 405/501, re-runs the op over UDP; any other
+ * AIS failure propagates (and the fire-and-forget wrapper
+ * posts a ViewerNotice.Error). Guards the base export must
+ * enforce (the stub returns LP_NOT_LINKED for all of
+ * them): requireMutableFolder (protected system folder ->
+ * error, never a packet), no-move-into-self-or-descendant
+ * (error), blank rename (error), Trash-missing trash op
+ * (IllegalStateException "This grid has no Trash folder."),
+ * purge allowed on a protected folder ONLY when its
+ * typeDefault is 14 or 16. Name rule: trim + take(63);
+ * create returns the server-assigned id when the AIS/UDP
+ * call returns a parseable id != parentId, else the
+ * pending (client-generated) id.
+ *
+ * FetchInventoryDescendents2 merge rule (session test
+ * golden): when a fetch reports type_default -1 for an
+ * already-known system folder, the skeleton's typeDefault
+ * is preserved (Trash stays 14, Textures stays 0) — the
+ * export must merge, not overwrite.
+ *
+ * All return LpStatus; LP_NOT_LINKED until the export
+ * lands. out_new_id (create) receives the new folder id
+ * as a 36-char UUID string. fetch_notecard_text resolves
+ * the ViewerAsset capability ("?notecard_id=<assetId>",
+ * 25 s timeout, cache key "notecard_<assetId>") and
+ * returns the extracted body text in out. */
+LpStatus lp_inventory_create_folder(const char* parent_id, const char* name,
+                                    char out_new_id[37]);
+LpStatus lp_inventory_rename_folder(const char* folder_id, const char* new_name);
+LpStatus lp_inventory_move_folder(const char* folder_id, const char* new_parent_id);
+LpStatus lp_inventory_trash_folder(const char* folder_id);
+LpStatus lp_inventory_remove_folder(const char* folder_id);
+LpStatus lp_inventory_rename_item(const char* item_id, const char* new_name);
+LpStatus lp_inventory_move_item(const char* item_id, const char* target_folder_id,
+                                const char* new_name);
+LpStatus lp_inventory_trash_item(const char* item_id);
+LpStatus lp_inventory_remove_item(const char* item_id);
+LpStatus lp_inventory_purge_folder(const char* folder_id);
+LpStatus lp_inventory_fetch_notecard_text(const char* item_id, const char* asset_id,
+                                          char* out, size_t out_len);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Qt symbol (the InventoryScreen
+ * workspace — search field, breadcrumb, action sheet,
+ * rename/move dialogs, landmark confirm, notecard reader
+ * modal — is Qt 6 widgets; layout, keyboard-first
+ * Tab/Enter/Esc, and the resizable window live in the
+ * parameters doc); no OkHttpViewerHttp symbol (Android-only
+ * OkHttp Http actual; the Linux Http actual is libcurl per
+ * base Http.kt design steps 5-7, BF-PR15-6); no
+ * CachingHttp.request symbol (the cache layer is
+ * base-internal: GET/POST/PUT/DELETE route to cached verbs,
+ * other verbs delegate — no shell-visible surface); no
+ * group-chat echo-order symbol (the merge diff moves the
+ * appendGroupChatEntry call before the circuit send and
+ * widens the self-echo dedup window to -2000..10000 ms —
+ * session-internal, recorded in the parameters doc); no
+ * SLT zone-database symbol (the stub has no timezone data;
+ * the real export resolves SLT via tzdb — the PR #5 .ics
+ * rule stands); no wear/attach verb symbol (the action
+ * sheet shows "Wear / Attach" for objects and "Wear" for
+ * clothing/body parts, but PR #15 adds no wear call — the
+ * label is UI-only); no gesture-play symbol (the sheet's
+ * Gesture entry is UI-only); no per-account inventory file
+ * symbol (inventory is session memory + grid state; the
+ * only files are the XDG settings files other cycles own);
+ * no Filament/renderer symbol; no LEAP/camera verb (cycle
+ * 9 owns the camera surface); no fetch-descendents symbol
+ * (the fetch path predates PR #15 and is owned by the
+ * inventory-fetch cycle — PR #15 only adds the
+ * typeDefault-merge rule above); no AIS createLink /
+ * updateItem / updateCategory symbol (base U-22 verbs,
+ * BF-PR15-1 — the base sessions decide the mapping). */
+
+
 
 #ifdef __cplusplus
 }

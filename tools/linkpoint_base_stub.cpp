@@ -16870,4 +16870,735 @@ LpStatus lp_offer_decline(const char* offer_id) {
     return LP_NOT_LINKED;
 }
 
+/* ---- PR #15 AISv3 inventory mutations + item actions -------- */
+/* PURE helpers are computed FOR REAL by this stub (transcribed
+ * from the PR #15 diff — see include/linkpoint_base.h).
+ * Session verbs return LP_NOT_LINKED until the base exports
+ * the ABI. */
+
+static std::string pr15_trim_end_slash(const std::string& s) {
+    size_t end = s.size();
+    while (end > 0 && s[end - 1] == '/') end--;
+    return s.substr(0, end);
+}
+
+static bool pr15_copy_out(const std::string& value, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return false;
+    if (value.size() + 1 > out_len) return false;
+    std::memcpy(out, value.data(), value.size());
+    out[value.size()] = '\0';
+    return true;
+}
+
+static std::string pr15_lower_ascii(const std::string& s) {
+    std::string r = s;
+    for (char& c : r) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return r;
+}
+
+static std::string pr15_trim_ws(const std::string& s) {
+    size_t b = 0, e = s.size();
+    while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r' || s[b] == '\n')) b++;
+    while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r' || s[e - 1] == '\n')) e--;
+    return s.substr(b, e - b);
+}
+
+static bool pr15_contains_ci(const std::string& haystack, const std::string& needle) {
+    if (needle.empty()) return true;
+    return pr15_lower_ascii(haystack).find(pr15_lower_ascii(needle)) != std::string::npos;
+}
+
+static int pr15_find_folder(const LpInventoryFolder* folders, size_t count, const char* id) {
+    if (folders == nullptr || id == nullptr) return -1;
+    for (size_t i = 0; i < count; i++) {
+        if (std::strcmp(folders[i].id, id) == 0) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+int lp_http_method_kind(const char* method, LpHttpMethod* out) {
+    if (out == nullptr) return 1;
+    *out = LP_HTTP_METHOD_UNSUPPORTED;
+    if (method == nullptr || method[0] == '\0') return 1;
+    std::string m = pr15_lower_ascii(method);
+    if (m == "get") *out = LP_HTTP_METHOD_GET;
+    else if (m == "post") *out = LP_HTTP_METHOD_POST;
+    else if (m == "put") *out = LP_HTTP_METHOD_PUT;
+    else if (m == "delete") *out = LP_HTTP_METHOD_DELETE;
+    else if (m == "patch") *out = LP_HTTP_METHOD_PATCH;
+    else if (m == "move") *out = LP_HTTP_METHOD_MOVE;
+    else if (m == "copy") *out = LP_HTTP_METHOD_COPY;
+    else return 1;
+    return 0;
+}
+
+int lp_http_method_needs_raw_socket(LpHttpMethod method) {
+    /* JVM UrlConnectionHttp only: HttpURLConnection rejects
+     * PATCH/MOVE/COPY with ProtocolException. The Linux
+     * libcurl actual sends all seven verbs natively. */
+    return (method == LP_HTTP_METHOD_PATCH || method == LP_HTTP_METHOD_MOVE ||
+            method == LP_HTTP_METHOD_COPY) ? 1 : 0;
+}
+
+static int pr15_build_url(const char* base_url, const char* kind, const char* id,
+                          const char* suffix, char* out, size_t out_len) {
+    if (base_url == nullptr || kind == nullptr || id == nullptr || id[0] == '\0' ||
+        out == nullptr || out_len == 0) return 1;
+    std::string url = pr15_trim_end_slash(base_url) + "/" + kind + "/" + id;
+    if (suffix != nullptr) url += suffix;
+    return pr15_copy_out(url, out, out_len) ? 0 : 1;
+}
+
+int lp_ais_category_url(const char* base_url, const char* folder_id,
+                        char* out, size_t out_len) {
+    return pr15_build_url(base_url, "category", folder_id, nullptr, out, out_len);
+}
+
+int lp_ais_item_url(const char* base_url, const char* item_id,
+                    char* out, size_t out_len) {
+    return pr15_build_url(base_url, "item", item_id, nullptr, out, out_len);
+}
+
+int lp_ais_category_children_url(const char* base_url, const char* folder_id,
+                                 char* out, size_t out_len) {
+    return pr15_build_url(base_url, "category", folder_id, "/children", out, out_len);
+}
+
+int lp_ais_destination_url(const char* base_url, const char* target_folder_id,
+                           char* out, size_t out_len) {
+    return pr15_build_url(base_url, "category", target_folder_id, nullptr, out, out_len);
+}
+
+/* Read the string value after one "\"key\"" occurrence in a JSON
+ * body starting the scan at `from`. Returns the value and sets
+ * `next` past the closing quote; empty string when the key is
+ * absent or its value is not a JSON string. */
+static std::string pr15_json_value_after(const std::string& body, const std::string& key,
+                                         size_t from, size_t* next) {
+    std::string pat = "\"" + key + "\"";
+    size_t k = body.find(pat, from);
+    if (k == std::string::npos) return "";
+    size_t p = k + pat.size();
+    while (p < body.size() && (body[p] == ' ' || body[p] == '\t' || body[p] == '\r' || body[p] == '\n')) p++;
+    if (p >= body.size() || body[p] != ':') return "";
+    p++;
+    while (p < body.size() && (body[p] == ' ' || body[p] == '\t' || body[p] == '\r' || body[p] == '\n')) p++;
+    if (p >= body.size() || body[p] != '"') return "";
+    p++;
+    std::string val;
+    while (p < body.size()) {
+        if (body[p] == '\\' && p + 1 < body.size()) { val += body[p + 1]; p += 2; continue; }
+        if (body[p] == '"') { if (next != nullptr) *next = p + 1; return val; }
+        val += body[p];
+        p++;
+    }
+    return "";
+}
+
+/* Read the <uuid>/<string> value after one "<key>KEY</key>" in an
+ * LLSD-XML body. Empty string when absent. */
+static std::string pr15_llsd_value_after(const std::string& xml, const std::string& key) {
+    std::string pat = "<key>" + key + "</key>";
+    size_t k = xml.find(pat);
+    if (k == std::string::npos) return "";
+    size_t p = k + pat.size();
+    size_t tag = std::string::npos;
+    std::string close;
+    size_t u = xml.find("<uuid>", p);
+    size_t s = xml.find("<string>", p);
+    if (u != std::string::npos && (s == std::string::npos || u < s)) { tag = u + 6; close = "</uuid>"; }
+    else if (s != std::string::npos) { tag = s + 8; close = "</string>"; }
+    else return "";
+    size_t e = xml.find(close, tag);
+    if (e == std::string::npos) return "";
+    return xml.substr(tag, e - tag);
+}
+
+int lp_ais_extract_id(const char* body, char* out, size_t out_len) {
+    if (body == nullptr || out == nullptr || out_len == 0) return 1;
+    std::string b = body;
+    size_t start = b.find_first_not_of(" \t\r\n");
+    if (start == std::string::npos) return 1;
+    b = b.substr(start);
+    if (!b.empty() && b[0] == '<') {
+        /* LLSD-XML: keys category_id, item_id, folder_id, id. */
+        static const char* kKeys[] = {"category_id", "item_id", "folder_id", "id"};
+        for (const char* key : kKeys) {
+            std::string v = pr15_llsd_value_after(b, key);
+            if (!v.empty()) return pr15_copy_out(v, out, out_len) ? 0 : 1;
+        }
+        return 1;
+    }
+    /* JSON: trunk priority item_id, category_id, id (empty
+     * strings skipped); asset_id is the map-form last resort.
+     * Documented approximation: the scan is whole-body, so a
+     * body with BOTH a top-level category_id and an _embedded
+     * item_id diverges from the trunk (no trunk golden). */
+    static const char* kKeys[] = {"item_id", "category_id", "id", "asset_id"};
+    for (const char* key : kKeys) {
+        size_t from = 0;
+        while (true) {
+            size_t next = 0;
+            std::string v = pr15_json_value_after(b, key, from, &next);
+            if (!v.empty()) return pr15_copy_out(v, out, out_len) ? 0 : 1;
+            if (next == 0) break;
+            from = next;
+        }
+    }
+    return 1;
+}
+
+int lp_inventory_is_protected_default(int32_t type_default) {
+    return type_default != -1 ? 1 : 0;
+}
+
+int lp_inventory_is_protected_folder(const char* root_id,
+                                     const LpInventoryFolder* folders, size_t count,
+                                     const char* folder_id) {
+    if (root_id == nullptr || folder_id == nullptr) return 0;
+    if (std::strcmp(folder_id, root_id) == 0) return 1;
+    int idx = pr15_find_folder(folders, count, folder_id);
+    if (idx < 0) return 0;
+    return folders[idx].type_default != -1 ? 1 : 0;
+}
+
+int lp_inventory_trash_folder_id(const LpInventoryFolder* folders, size_t count,
+                                 char out[37]) {
+    if (folders == nullptr || out == nullptr) return 1;
+    for (size_t i = 0; i < count; i++) {
+        if (folders[i].type_default == LP_INVENTORY_FT_TRASH) {
+            return pr15_copy_out(folders[i].id, out, 37) ? 0 : 1;
+        }
+    }
+    return 1;
+}
+
+int lp_inventory_is_in_subtree(const LpInventoryFolder* folders, size_t count,
+                               const char* folder_or_ancestor_id,
+                               const char* ancestor_id) {
+    if (folders == nullptr || folder_or_ancestor_id == nullptr || ancestor_id == nullptr) return 0;
+    std::vector<std::string> visited;
+    std::string cur = folder_or_ancestor_id;
+    while (!cur.empty()) {
+        if (std::find(visited.begin(), visited.end(), cur) != visited.end()) return 0;
+        visited.push_back(cur);
+        if (cur == ancestor_id) return 1;
+        int idx = pr15_find_folder(folders, count, cur.c_str());
+        if (idx < 0 || !folders[idx].has_parent) return 0;
+        cur = folders[idx].parent_id;
+    }
+    return 0;
+}
+
+int lp_inventory_is_item_in_trash(const LpInventoryFolder* folders, size_t count,
+                                  const LpInventoryItem* item) {
+    if (folders == nullptr || item == nullptr) return 0;
+    char trash[37];
+    if (lp_inventory_trash_folder_id(folders, count, trash) != 0) return 0;
+    return lp_inventory_is_in_subtree(folders, count, item->parent_id, trash);
+}
+
+int lp_inventory_is_folder_in_trash(const LpInventoryFolder* folders, size_t count,
+                                    const char* folder_id) {
+    if (folders == nullptr || folder_id == nullptr) return 0;
+    char trash[37];
+    if (lp_inventory_trash_folder_id(folders, count, trash) != 0) return 0;
+    if (std::strcmp(folder_id, trash) == 0) return 0;
+    return lp_inventory_is_in_subtree(folders, count, folder_id, trash);
+}
+
+int lp_inventory_subtree_folder_ids(const LpInventoryFolder* folders, size_t count,
+                                    const char* folder_id,
+                                    char (*out_ids)[37], size_t out_capacity,
+                                    size_t* out_count) {
+    if (folders == nullptr || folder_id == nullptr || out_count == nullptr) return 1;
+    std::vector<std::string> seen;
+    std::vector<std::string> queue;
+    queue.push_back(folder_id);
+    while (!queue.empty()) {
+        std::string cur = queue.front();
+        queue.erase(queue.begin());
+        if (std::find(seen.begin(), seen.end(), cur) != seen.end()) continue;
+        seen.push_back(cur);
+        for (size_t i = 0; i < count; i++) {
+            if (folders[i].has_parent && std::strcmp(folders[i].parent_id, cur.c_str()) == 0 &&
+                std::find(seen.begin(), seen.end(), std::string(folders[i].id)) == seen.end()) {
+                queue.push_back(folders[i].id);
+            }
+        }
+    }
+    *out_count = seen.size();
+    if (out_ids == nullptr) return 0;
+    size_t n = seen.size() < out_capacity ? seen.size() : out_capacity;
+    for (size_t i = 0; i < n; i++) {
+        if (!pr15_copy_out(seen[i], out_ids[i], 37)) return 1;
+    }
+    return 0;
+}
+
+int lp_inventory_folder_breadcrumb(const LpInventoryFolder* folders, size_t count,
+                                   const char* root_id, const char* folder_id,
+                                   char* out, size_t out_len) {
+    if (folders == nullptr || root_id == nullptr || folder_id == nullptr ||
+        out == nullptr || out_len == 0) return 1;
+    std::vector<std::string> segments;
+    std::vector<std::string> visited;
+    std::string cur = folder_id;
+    while (!cur.empty()) {
+        if (std::find(visited.begin(), visited.end(), cur) != visited.end()) break;
+        visited.push_back(cur);
+        int idx = pr15_find_folder(folders, count, cur.c_str());
+        if (idx < 0) break;
+        std::string name = folders[idx].name;
+        if (pr15_trim_ws(name).empty()) name = "Folder";
+        segments.push_back(name);
+        if (cur == root_id) break;
+        if (!folders[idx].has_parent) break;
+        cur = folders[idx].parent_id;
+    }
+    if (segments.empty()) return pr15_copy_out("\xE2\x80\x94", out, out_len) ? 0 : 1;
+    std::string joined;
+    for (size_t i = segments.size(); i-- > 0;) {
+        if (!joined.empty()) joined += " / ";
+        joined += segments[i];
+    }
+    return pr15_copy_out(joined, out, out_len) ? 0 : 1;
+}
+
+int lp_inventory_navigation_path_to(const LpInventoryFolder* folders, size_t count,
+                                    const char* root_id, const char* folder_id,
+                                    char (*out_ids)[37], size_t out_capacity,
+                                    size_t* out_count) {
+    if (folders == nullptr || root_id == nullptr || folder_id == nullptr || out_count == nullptr) return 1;
+    std::vector<std::string> chain;
+    if (std::strcmp(folder_id, root_id) != 0) {
+        std::vector<std::string> visited;
+        std::string cur = folder_id;
+        while (!cur.empty() && cur != root_id) {
+            if (std::find(visited.begin(), visited.end(), cur) != visited.end()) break;
+            visited.push_back(cur);
+            int idx = pr15_find_folder(folders, count, cur.c_str());
+            if (idx < 0) break;
+            chain.push_back(folders[idx].id);
+            if (!folders[idx].has_parent) break;
+            cur = folders[idx].parent_id;
+        }
+        std::reverse(chain.begin(), chain.end());
+    }
+    *out_count = chain.size();
+    if (out_ids == nullptr) return 0;
+    size_t n = chain.size() < out_capacity ? chain.size() : out_capacity;
+    for (size_t i = 0; i < n; i++) {
+        if (!pr15_copy_out(chain[i], out_ids[i], 37)) return 1;
+    }
+    return 0;
+}
+
+static int pr15_sort_by_name(const LpInventoryFolder* folders,
+                             std::vector<int>& idx) {
+    std::sort(idx.begin(), idx.end(), [&](int a, int b) {
+        return pr15_lower_ascii(folders[a].name) < pr15_lower_ascii(folders[b].name);
+    });
+    return 0;
+}
+
+int lp_inventory_children(const LpInventoryFolder* folders, size_t count,
+                          const char* folder_id,
+                          char (*out_ids)[37], size_t out_capacity,
+                          size_t* out_count) {
+    if (folders == nullptr || folder_id == nullptr || out_count == nullptr) return 1;
+    std::vector<int> idx;
+    for (size_t i = 0; i < count; i++) {
+        if (folders[i].has_parent && std::strcmp(folders[i].parent_id, folder_id) == 0) {
+            idx.push_back(static_cast<int>(i));
+        }
+    }
+    pr15_sort_by_name(folders, idx);
+    *out_count = idx.size();
+    if (out_ids == nullptr) return 0;
+    size_t n = idx.size() < out_capacity ? idx.size() : out_capacity;
+    for (size_t i = 0; i < n; i++) {
+        if (!pr15_copy_out(folders[idx[i]].id, out_ids[i], 37)) return 1;
+    }
+    return 0;
+}
+
+int lp_inventory_search_folders(const LpInventoryFolder* folders, size_t count,
+                                const char* root_id, const char* query,
+                                char (*out_ids)[37], size_t out_capacity,
+                                size_t* out_count) {
+    if (folders == nullptr || root_id == nullptr || query == nullptr || out_count == nullptr) return 1;
+    std::string q = pr15_trim_ws(query);
+    *out_count = 0;
+    if (q.empty()) return 0;
+    std::vector<int> idx;
+    for (size_t i = 0; i < count; i++) {
+        if (std::strcmp(folders[i].id, root_id) == 0) continue;
+        if (pr15_contains_ci(folders[i].name, q)) idx.push_back(static_cast<int>(i));
+    }
+    pr15_sort_by_name(folders, idx);
+    *out_count = idx.size();
+    if (out_ids == nullptr) return 0;
+    size_t n = idx.size() < out_capacity ? idx.size() : out_capacity;
+    for (size_t i = 0; i < n; i++) {
+        if (!pr15_copy_out(folders[idx[i]].id, out_ids[i], 37)) return 1;
+    }
+    return 0;
+}
+
+int lp_inventory_search_items(const LpInventoryItem* items, size_t count,
+                              const char* query,
+                              char (*out_ids)[37], size_t out_capacity,
+                              size_t* out_count) {
+    if (items == nullptr || query == nullptr || out_count == nullptr) return 1;
+    std::string q = pr15_trim_ws(query);
+    *out_count = 0;
+    if (q.empty()) return 0;
+    std::vector<int> idx;
+    std::vector<std::string> seen;
+    for (size_t i = 0; i < count; i++) {
+        if (std::find(seen.begin(), seen.end(), std::string(items[i].id)) != seen.end()) continue;
+        if (pr15_contains_ci(items[i].name, q) || pr15_contains_ci(items[i].description, q)) {
+            seen.push_back(items[i].id);
+            idx.push_back(static_cast<int>(i));
+        }
+    }
+    std::sort(idx.begin(), idx.end(), [&](int a, int b) {
+        return pr15_lower_ascii(items[a].name) < pr15_lower_ascii(items[b].name);
+    });
+    *out_count = idx.size();
+    if (out_ids == nullptr) return 0;
+    size_t n = idx.size() < out_capacity ? idx.size() : out_capacity;
+    for (size_t i = 0; i < n; i++) {
+        if (!pr15_copy_out(items[idx[i]].id, out_ids[i], 37)) return 1;
+    }
+    return 0;
+}
+
+int lp_inventory_items_in_folder(const LpInventoryItem* items, size_t count,
+                                 const char* folder_id,
+                                 char (*out_ids)[37], size_t out_capacity,
+                                 size_t* out_count) {
+    if (items == nullptr || folder_id == nullptr || out_count == nullptr) return 1;
+    std::vector<int> idx;
+    for (size_t i = 0; i < count; i++) {
+        if (std::strcmp(items[i].parent_id, folder_id) == 0) idx.push_back(static_cast<int>(i));
+    }
+    *out_count = idx.size();
+    if (out_ids == nullptr) return 0;
+    size_t n = idx.size() < out_capacity ? idx.size() : out_capacity;
+    for (size_t i = 0; i < n; i++) {
+        if (!pr15_copy_out(items[idx[i]].id, out_ids[i], 37)) return 1;
+    }
+    return 0;
+}
+
+int lp_inventory_eligible_move_targets(const LpInventoryFolder* folders, size_t count,
+                                       const char* root_id,
+                                       const char* moving_folder_id,
+                                       char (*out_ids)[37], size_t out_capacity,
+                                       size_t* out_count) {
+    if (folders == nullptr || root_id == nullptr || out_count == nullptr) return 1;
+    char trash[37];
+    bool has_trash = lp_inventory_trash_folder_id(folders, count, trash) == 0;
+    std::vector<int> idx;
+    for (size_t i = 0; i < count; i++) {
+        if (has_trash && lp_inventory_is_in_subtree(folders, count, folders[i].id, trash)) continue;
+        if (moving_folder_id != nullptr && moving_folder_id[0] != '\0' &&
+            lp_inventory_is_in_subtree(folders, count, folders[i].id, moving_folder_id)) continue;
+        idx.push_back(static_cast<int>(i));
+    }
+    std::sort(idx.begin(), idx.end(), [&](int a, int b) {
+        bool a_root = std::strcmp(folders[a].id, root_id) == 0;
+        bool b_root = std::strcmp(folders[b].id, root_id) == 0;
+        if (a_root != b_root) return a_root;
+        char ba[512], bb[512];
+        lp_inventory_folder_breadcrumb(folders, count, root_id, folders[a].id, ba, sizeof(ba));
+        lp_inventory_folder_breadcrumb(folders, count, root_id, folders[b].id, bb, sizeof(bb));
+        return pr15_lower_ascii(ba) < pr15_lower_ascii(bb);
+    });
+    *out_count = idx.size();
+    if (out_ids == nullptr) return 0;
+    size_t n = idx.size() < out_capacity ? idx.size() : out_capacity;
+    for (size_t i = 0; i < n; i++) {
+        if (!pr15_copy_out(folders[idx[i]].id, out_ids[i], 37)) return 1;
+    }
+    return 0;
+}
+
+int lp_inventory_primary_tap_decision(int32_t asset_type,
+                                      LpInventoryPrimaryTap* out) {
+    if (out == nullptr) return 1;
+    if (asset_type == LP_INVENTORY_ASSET_LANDMARK) {
+        *out = LP_INVENTORY_TAP_LANDMARK_TELEPORT_CONFIRM;
+    } else if (asset_type == LP_INVENTORY_ASSET_NOTECARD) {
+        *out = LP_INVENTORY_TAP_NOTECARD_READER;
+    } else {
+        *out = LP_INVENTORY_TAP_ACTION_SHEET;
+    }
+    return 0;
+}
+
+int lp_inventory_asset_type_label(int32_t asset_type, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    std::string label;
+    switch (asset_type) {
+        case 0: label = "Texture"; break;
+        case 1: label = "Sound"; break;
+        case 2: label = "Calling card"; break;
+        case LP_INVENTORY_ASSET_LANDMARK: label = "Landmark"; break;
+        case LP_INVENTORY_ASSET_CLOTHING: label = "Clothing"; break;
+        case LP_INVENTORY_ASSET_OBJECT: label = "Object"; break;
+        case LP_INVENTORY_ASSET_NOTECARD: label = "Notecard"; break;
+        case 10: label = "Script"; break;
+        case LP_INVENTORY_ASSET_BODY_PART: label = "Body part"; break;
+        case 20: label = "Animation"; break;
+        case LP_INVENTORY_ASSET_GESTURE: label = "Gesture"; break;
+        case 49: label = "Mesh"; break;
+        case 56: label = "Settings"; break;
+        default: {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "Item (%d)", static_cast<int>(asset_type));
+            label = buf;
+            break;
+        }
+    }
+    return pr15_copy_out(label, out, out_len) ? 0 : 1;
+}
+
+static void pr15_fill_caps(LpInventoryActionCapabilities* out,
+                           int prot, int trash_root, int subfolder, int rename,
+                           int move, int to_trash, int perm, int empty_trash) {
+    out->is_protected_system_folder = prot;
+    out->is_trash_root_folder = trash_root;
+    out->can_create_subfolder = subfolder;
+    out->can_rename = rename;
+    out->can_move = move;
+    out->can_move_to_trash = to_trash;
+    out->can_delete_permanently_with_confirm = perm;
+    out->can_empty_trash_with_confirm = empty_trash;
+}
+
+int lp_inventory_capabilities_for_folder(const LpInventoryFolder* folders, size_t count,
+                                         const char* root_id,
+                                         const LpInventoryFolder* folder,
+                                         LpInventoryActionCapabilities* out) {
+    if (folders == nullptr || root_id == nullptr || folder == nullptr || out == nullptr) return 1;
+    char trash[37];
+    bool has_trash = lp_inventory_trash_folder_id(folders, count, trash) == 0;
+    int prot = lp_inventory_is_protected_folder(root_id, folders, count, folder->id);
+    int is_trash_root = (folder->type_default == LP_INVENTORY_FT_TRASH) ||
+                        (has_trash && std::strcmp(folder->id, trash) == 0);
+    int in_trash = lp_inventory_is_folder_in_trash(folders, count, folder->id);
+    pr15_fill_caps(out,
+        prot,
+        is_trash_root ? 1 : 0,
+        is_trash_root ? 0 : 1,
+        prot ? 0 : 1,
+        prot ? 0 : 1,
+        (!prot && has_trash && !in_trash && !is_trash_root) ? 1 : 0,
+        (!prot && (in_trash || !has_trash)) ? 1 : 0,
+        is_trash_root ? 1 : 0);
+    return 0;
+}
+
+int lp_inventory_capabilities_for_item(const LpInventoryFolder* folders, size_t count,
+                                       const char* root_id,
+                                       const LpInventoryItem* item,
+                                       LpInventoryActionCapabilities* out) {
+    if (folders == nullptr || root_id == nullptr || item == nullptr || out == nullptr) return 1;
+    (void)root_id;
+    char trash[37];
+    bool has_trash = lp_inventory_trash_folder_id(folders, count, trash) == 0;
+    int in_trash = lp_inventory_is_item_in_trash(folders, count, item);
+    int parent_in_trash = (has_trash &&
+        lp_inventory_is_in_subtree(folders, count, item->parent_id, trash)) ? 1 : 0;
+    pr15_fill_caps(out,
+        0, /* items are never protected system folders */
+        0,
+        (!has_trash || !parent_in_trash) ? 1 : 0,
+        1, /* items can always be renamed */
+        1, /* items can always be moved */
+        (has_trash && !in_trash) ? 1 : 0,
+        (in_trash || !has_trash) ? 1 : 0,
+        0);
+    return 0;
+}
+
+int lp_inventory_visible_is_global_search(const char* query, int* out) {
+    if (query == nullptr || out == nullptr) return 1;
+    *out = pr15_trim_ws(query).empty() ? 0 : 1;
+    return 0;
+}
+
+int lp_inventory_clean_name(const char* raw, int is_create,
+                            char* out, size_t out_len) {
+    if (raw == nullptr || out == nullptr || out_len == 0) return 1;
+    std::string clean = pr15_trim_ws(raw);
+    if (clean.empty()) {
+        if (!is_create) return 1;
+        clean = "New Folder";
+    }
+    if (clean.size() > LP_INVENTORY_NAME_MAX) clean = clean.substr(0, LP_INVENTORY_NAME_MAX);
+    return pr15_copy_out(clean, out, out_len) ? 0 : 1;
+}
+
+/* ---- PR #15: notecard parsing (byte-exact) ------------------- */
+
+static void pr15_decode_clean_utf8(const uint8_t* bytes, size_t offset, size_t length,
+                                   std::string& out) {
+    if (length == 0) { out.clear(); return; }
+    size_t actual = length;
+    while (actual > 0 && bytes[offset + actual - 1] == 0) actual--;
+    out.assign(reinterpret_cast<const char*>(bytes + offset), actual);
+    /* CRLF -> LF, exactly like the trunk's replace("\r\n", "\n"). */
+    std::string fixed;
+    for (size_t i = 0; i < out.size(); i++) {
+        if (out[i] == '\r' && i + 1 < out.size() && out[i + 1] == '\n') continue;
+        fixed += out[i];
+    }
+    out = fixed;
+}
+
+static size_t pr15_skip_bom(const uint8_t* bytes, size_t len) {
+    if (len >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) return 3;
+    return 0;
+}
+
+static bool pr15_starts_with_at(const uint8_t* bytes, size_t offset, const char* prefix,
+                                size_t limit) {
+    size_t plen = std::strlen(prefix);
+    if (offset + plen > limit) return false;
+    return std::memcmp(bytes + offset, prefix, plen) == 0;
+}
+
+int lp_notecard_extract_body_text(const uint8_t* bytes, size_t len,
+                                  char* out, size_t out_len) {
+    if (bytes == nullptr || len == 0 || out == nullptr || out_len == 0) {
+        if (bytes != nullptr && len == 0 && out != nullptr && out_len > 0) {
+            out[0] = '\0';
+            return 0;
+        }
+        return 1;
+    }
+    static const char* kHeader = "Linden text version ";
+    static const char* kMarker = "Text length ";
+    size_t start = pr15_skip_bom(bytes, len);
+    size_t hs = start;
+    while (hs < len && (bytes[hs] == ' ' || bytes[hs] == '\t')) hs++;
+    std::string body;
+    if (!pr15_starts_with_at(bytes, hs, kHeader, len)) {
+        pr15_decode_clean_utf8(bytes, start, len - start, body);
+        return pr15_copy_out(body, out, out_len) ? 0 : 1;
+    }
+    size_t cursor = start;
+    int brace_depth = 0;
+    while (cursor < len) {
+        size_t line_end = len;
+        for (size_t i = cursor; i < len; i++) {
+            if (bytes[i] == '\n') { line_end = i; break; }
+        }
+        size_t content_end = line_end;
+        if (line_end < len && line_end > cursor && bytes[line_end - 1] == '\r') content_end = line_end - 1;
+        size_t trimmed = cursor;
+        while (trimmed < content_end && (bytes[trimmed] == ' ' || bytes[trimmed] == '\t')) trimmed++;
+        if (brace_depth <= 1 && pr15_starts_with_at(bytes, trimmed, kMarker, content_end)) {
+            size_t num_start = trimmed + std::strlen(kMarker);
+            std::string num(reinterpret_cast<const char*>(bytes + num_start), content_end - num_start);
+            num = pr15_trim_ws(num);
+            char* endp = nullptr;
+            long byte_len = std::strtol(num.c_str(), &endp, 10);
+            if (endp != nullptr && *endp == '\0' && line_end < len) {
+                size_t body_start = line_end + 1;
+                size_t safe = 0;
+                if (byte_len > 0 && body_start < len) {
+                    safe = static_cast<size_t>(byte_len);
+                    if (safe > len - body_start) safe = len - body_start;
+                }
+                pr15_decode_clean_utf8(bytes, body_start, safe, body);
+                return pr15_copy_out(body, out, out_len) ? 0 : 1;
+            }
+        }
+        for (size_t i = trimmed; i < content_end; i++) {
+            if (bytes[i] == '{') brace_depth++;
+            else if (bytes[i] == '}' && brace_depth > 0) brace_depth--;
+        }
+        if (line_end >= len) break;
+        cursor = line_end + 1;
+    }
+    pr15_decode_clean_utf8(bytes, start, len - start, body);
+    return pr15_copy_out(body, out, out_len) ? 0 : 1;
+}
+
+int lp_notecard_encode_linden(const char* body_text, size_t body_len,
+                              char* out, size_t out_len) {
+    if (body_text == nullptr || out == nullptr || out_len == 0) return 1;
+    std::string header = "Linden text version 2\n{\nLLEmbeddedItems version 1\n{\ncount 0\n}\nText length " +
+                         std::to_string(body_len) + "\n";
+    std::string payload = header +
+                          std::string(body_text, body_len) + "\n}\n";
+    return pr15_copy_out(payload, out, out_len) ? 0 : 1;
+}
+
+/* ---- PR #15: session verbs (LP_NOT_LINKED until export) ------ */
+
+LpStatus lp_inventory_create_folder(const char* parent_id, const char* name,
+                                    char out_new_id[37]) {
+    (void)parent_id; (void)name; (void)out_new_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_inventory_rename_folder(const char* folder_id, const char* new_name) {
+    (void)folder_id; (void)new_name;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_inventory_move_folder(const char* folder_id, const char* new_parent_id) {
+    (void)folder_id; (void)new_parent_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_inventory_trash_folder(const char* folder_id) {
+    (void)folder_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_inventory_remove_folder(const char* folder_id) {
+    (void)folder_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_inventory_rename_item(const char* item_id, const char* new_name) {
+    (void)item_id; (void)new_name;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_inventory_move_item(const char* item_id, const char* target_folder_id,
+                                const char* new_name) {
+    (void)item_id; (void)target_folder_id; (void)new_name;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_inventory_trash_item(const char* item_id) {
+    (void)item_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_inventory_remove_item(const char* item_id) {
+    (void)item_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_inventory_purge_folder(const char* folder_id) {
+    (void)folder_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_inventory_fetch_notecard_text(const char* item_id, const char* asset_id,
+                                          char* out, size_t out_len) {
+    (void)item_id; (void)asset_id; (void)out; (void)out_len;
+    return LP_NOT_LINKED;
+}
+
+
 } // extern "C"

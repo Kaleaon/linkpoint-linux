@@ -9746,3 +9746,85 @@ follow-up).
 - Base-seed untouched (U-67 in flight there; read-only reference only).
 - Disk: 53 GB free at cycle start and close — BELOW the 55 GB floor throughout
   (no downloads anywhere until headroom returns or Joe calls it).
+
+## Cycle 83 — PR #15 AISv3 inventory mutations + item actions (2026-12-02)
+
+- Merge diff verified via the GitHub API (compare 03109733...e2a91ee2,
+  merge_base == first parent 03109733): 20 files, +2961/-418. File list
+  checked against the diff, never from the PR summary alone
+  (cycle-78 lesson). PR #6 content EXCLUDED (s287 flag still pending —
+  no PR #6 fetch/checkout/build/mirror). Full diff saved in
+  hidden_files/scratch-c83/pr15.diff.
+- Landed: PR #15 C ABI contract in include/linkpoint_base.h (+617 lines:
+  cap + constants, HTTP method dispatch, AIS URL builders + id
+  extraction, inventory-state helpers, action logic, notecard
+  parse/encode, 11 session verbs); docs/PR15-INVENTORY-PARAMETERS.md
+  (Qt 6 consumption, contract map, base divergence BF-PR15-1..BF-PR15-7,
+  traps, live legs L-PR15-1–L-PR15-5); tools/pr15_inventory_harness.cpp
+  + stub extension + CMake target.
+- Pinned from the trunk diff + test goldens: AIS URL trimEnd('/') rule;
+  PATCH {"name"} rename, MOVE + Destination move, DELETE .../children
+  purge; 405/501-only unavailability; withFallback on
+  AisCapabilityUnavailableException or AisHttpException 405/501; 63-char
+  name cap (blank create -> "New Folder", blank rename -> error);
+  typeDefault -1 merge preservation (Trash stays 14, Textures stays 0);
+  Trash-first delete flow; protected = typeDefault != -1 or root;
+  purge allowed on protected only for 14/16; notecard byte-exact parse
+  (Text length = UTF-8 bytes, braceDepth <= 1, NUL strip, CRLF -> LF);
+  MockGrid typeDefaults (Textures 0, Objects 6, Notecards 7, Calling
+  Cards 2) + ViewerAsset notecard serve.
+- Base divergence recorded (read-only read of local base-seed 9ab9dd4):
+  base U-22 has NO rename/move/purge AIS verbs (updateItem/updateCategory
+  + createLink instead; MOVE-verb shape explicitly removed as "a lineage
+  invention"), a different fallback policy (routed vs routedIdempotent;
+  moves NEVER routed), a different session surface (suspend-only, no
+  Async pairs, 410 reconciliation the trunk lacks), none of the
+  InventoryState helpers, no NotecardParser anywhere, an Http.request
+  default that routes GET/POST only (Linux actual is libcurl — the JVM
+  raw-socket fallback is NOT the Linux shape), and no purge/fetch/trash
+  verbs. The contract pins the TRUNK shape; reconciliation is the base
+  sessions' work.
+- Self-caught test bugs fixed mid-run (expectations, not code): the
+  multi-byte "Text length" is 85 UTF-8 bytes, not 84; the CRLF body
+  "Line A\r\nLine B" is 14 bytes, not 13; the CRLF-empty wire length
+  was hardcoded 46 (actual 44 — would have read out of bounds) and is
+  now strlen-derived.
+- Verified: pr15 harness compiles clean (g++ -std=c++17 -Wall -Wextra,
+  zero warnings) + runs, all 201 stub checks pass (pure helpers computed
+  for real; all 11 session verbs LP_NOT_LINKED). Full suite re-run:
+  TOTAL 6177 [ok] across 65 harnesses (5976 cycle-82 baseline + 201
+  new), 0 [FAIL], all 65 exits 0; per-harness counts match the cycle-82
+  baseline exactly (pr5 152, pr7 152, layout_theme 553, world_hud 197;
+  login + animesh ran rc 0, base_not_linked, no [ok] format). Run log:
+  hidden_files/scratch-c83/run_all.log. Method note: the stub was
+  compiled once to /tmp/pr15run/stub.o with the same flags (zero
+  warnings) and each harness linked against it — identical translation
+  units.
+- Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid listening;
+  grid was UP at cycle start, no restore needed); nothing downloaded,
+  /tmp harness binaries removed.
+
+### Still pending after cycle 83 (honest, not faked)
+
+- Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet); live
+  PR #15 legs L-PR15-1–L-PR15-5 wait on the .so (+ Qt 6, + a live
+  session; L-PR15-1 is the OpenSim UDP-fallback path, since OpenSim
+  offers no InventoryAPIv3).
+- Base follow-ups BF-PR15-1..BF-PR15-7 (AIS move/rename/purge verbs vs
+  base U-22 updateItem/updateCategory; fallback policy; session
+  surface; InventoryState helpers; NotecardParser; Http.request
+  verb support; purge/fetch/trash verbs) are the base sessions' work,
+  not this repo's.
+- The stub's AIS id extractor scans JSON keys whole-body in trunk
+  priority order; a body with BOTH a top-level category_id and an
+  _embedded item_id would diverge from the trunk — no trunk golden
+  covers it (real-.so check).
+- The stub's clean_name takes 63 BYTES; the trunk takes 63 UTF-16
+  units — ASCII-identical, a UTF-8 name cut mid-code-point is a
+  real-.so check.
+- animesh_harness.cpp still has NO CMake target (pre-existing since
+  cycle 2, not fixed here).
+- Base-seed untouched (U-67 in flight there; read-only reference only).
+- Disk: 53 GB free at cycle start and close — BELOW the 55 GB floor
+  throughout (no downloads anywhere until headroom returns or Joe
+  calls it).
