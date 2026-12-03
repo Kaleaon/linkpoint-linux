@@ -12024,3 +12024,92 @@ truth for this surface.
   ~/workspace/linkpoint-design-work/push/api_push_generic.py
   worked for cycles 105+; the fixed-name
   api_push_linkpoint_linux.py is still owed).
+
+## Cycle 115 — Collapsible preset groups in the appearance picker (Dec 3, 2026)
+
+- Mirror target: collapsible preset groups in the appearance
+  picker, landed in Kaleaon/Linkpoint-Android remote main
+  c3c5a6e0ad0ed2782d1a1aba29ac1eb1ea072fe9 (parent
+  6bb511b51f42fd10102e328293bf009ccfee7010, tree
+  db5ab016eb43951db14da7437a4156beb6b310d7, committed
+  2026-12-03T22:17:08Z = 16:17:08 CST; 3 files, +257/−30;
+  "feat(ui): add collapsible preset groups to appearance
+  picker — Introduce expandable sections for theme palettes
+  with color previews and toggle controls to improve
+  organization in the appearance settings"). Commit + all
+  three text blobs fetched via the GitHub API and SHA-1
+  recomputed from the decoded content (git blob SHA-1, all
+  MATCH; saved in the Linux goal's hidden_files/scratch-c115/
+  with commit.json): AppearancePicker.kt 6dcb1fe6…,
+  SettingsThemeStyle.kt ba8b27ee…, SettingsThemeStyleTest.kt
+  e2a1a10a…. The parent versions of all three at 6bb511b5
+  were fetched the same way and diffed locally (parent-*.kt
+  in scratch-c115/) — the diff is the ONLY thing this cycle
+  ports: the colour-preset section gains collapsible groups
+  and PresetGroupHeaderStrip gains expand/collapse
+  affordances; layout tiles, wireframes, palette rows, the
+  family chips, PRESET_GROUP_ORDER and the accent/tagline
+  tables pre-existed. PaletteFamily labels + family()
+  mapping pinned from LayoutPacks.kt at c3c5a6e0. NOT read
+  from the stale local Android tree.
+- Landed: collapsible-preset-groups C ABI contract in
+  include/linkpoint_base.h (4-bit expanded mask, bit = 1u <<
+  order index over PRESET_GROUP_ORDER TERMINAL_NEON,
+  CONSOLE_AMBER, METAL_JEWEL, DAYLIGHT; counts 7/5/11/7,
+  ALL 30; taglines + labels verbatim; LpPresetGroupHeader
+  with tri-state expanded, active-preset badge + name,
+  preview rule active-group = active palette's five tokens
+  bg/surf/pri/sec/sec2, other-group = first six palettes'
+  "pri"; LpPresetGroupActiveSummary; pure helpers
+  lp_preset_group_order / _count / _tagline / _label /
+  _visible / _family_bit / _is_expanded / _toggle /
+  _expand_all / _minimize_all / _all_visible_expanded /
+  _visible_mask / _count_text / _header / _active_summary,
+  stub computes them for real; session verbs
+  lp_preset_group_get/set_expanded_mask and
+  lp_preset_group_get/set_selected_family echo defaults
+  (mask 0, filter ALL) + LP_NOT_LINKED);
+  docs/PRESET-GROUPS-PARAMETERS.md (model, trunk vectors
+  T1–T7, Qt 6 consumption, Linux parameters, traps, live
+  legs L-PG-1–L-PG-6, base follow-ups BF-PG-1–BF-PG-2);
+  tools/preset_groups_harness.cpp + stub extension + CMake
+  target.
+- Deliberately NOT declared: no haptic symbol (Android
+  CHIP_TAP only); no animation symbol (AnimatedVisibility
+  is Compose — the Qt shell uses QPropertyAnimation,
+  shell-side); no testTag / objectName symbol; no
+  persistence symbol for the expanded mask (session-only
+  by design, like the trunk's rememberSaveable — a restart
+  reopens with all groups minimized); no icon symbol
+  (ExpandLess / ExpandMore are Qt style icons); no
+  layout-pack or palette-row symbol (unchanged by this
+  commit). Traps pinned: default ALL MINIMIZED; expand-all
+  / minimize-all touch VISIBLE groups only; all-visible-
+  expanded is false when no group is visible; preview rule
+  is active-five-tokens vs first-six-pri, never reversed;
+  count badge reads "$count presets"; the active summary
+  shows even when everything is minimized.
+- Verified: preset_groups_harness compiles clean
+  (g++ -std=c++17 -Wall -Wextra, zero warnings) + runs,
+  all 89 stub checks pass (G1 order 6, G2 counts 6, G3
+  taglines 7, G4 labels 5, G5 visible 4, G6 mask math 21,
+  G7 count text 5, G8 header model 7, G9 summary 3, S1
+  session verbs 6, E1 NULL errors 19); full suite TOTAL
+  7454 [ok] across 86 harnesses (7365 cycle-112 baseline +
+  89 new), 0 [FAIL] markers, all exits 0, zero compile
+  warnings; run log at goal hidden_files/scratch-c115/
+  run_all.log (method note: stub compiled once to
+  /tmp/c115run/stub.o, each harness linked against it;
+  login + animesh harnesses use a different output format
+  with no [ok] markers but both ran rc=0 and reported
+  base_not_linked honestly). Local OpenSim answers on
+  127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP
+  at cycle start and close, no restore needed); nothing
+  downloaded, /tmp harness binaries removed.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live preset-group
+  legs L-PG-1–L-PG-6 wait on the .so + Qt 6 + the
+  appearance picker UI + a live session.
+- Catch-up for next cycle: base C ABI export landing → link
+  real .so → all 86 harnesses live vs local OpenSim → Qt 6
+  build proof on a machine with Qt.

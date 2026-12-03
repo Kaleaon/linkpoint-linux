@@ -1739,3 +1739,22 @@ add_executable(r_d_p_refraction_harness
     tools/r_d_p_refraction_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(r_d_p_refraction_harness PRIVATE include)
+
+# preset_groups_harness — mirror cycle 115 (Dec 3, 2026):
+# Collapsible preset groups in the appearance picker —
+# the per-group expand/collapse model (Android remote main
+# c3c5a6e0 — "feat(ui): add collapsible preset groups to
+# appearance picker"). The pure helpers (group order /
+# counts / taglines / labels / visible set / mask math /
+# count text / header model / active summary) are computed
+# for real by the stub against the trunk's
+# AppearancePicker.kt + SettingsThemeStyle.kt +
+# SettingsThemeStyleTest.kt rules; the session verbs
+# (live expanded mask + family filter) fail honestly.
+# Same standing as the other harnesses: a LINK CHECK ONLY.
+# No Qt 6 build; the expanded mask is session-only
+# (rememberSaveable), never persisted to theme.json.
+add_executable(preset_groups_harness
+    tools/preset_groups_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(preset_groups_harness PRIVATE include)

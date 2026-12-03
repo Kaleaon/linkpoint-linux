@@ -12112,6 +12112,398 @@ int lp_theme_selection_json(char* out, size_t out_len);
  */
 LpStatus lp_theme_reset_defaults(void);
 
+/* ---- Collapsible preset groups in the appearance picker
+ * (mirror cycle 115, Dec 3, 2026) -------------------------
+ * Mirror target: collapsible preset groups, LANDED in
+ * Kaleaon/Linkpoint-Android remote main c3c5a6e0
+ * (2026-12-03T22:17:08Z, parent 6bb511b5; +257/-30):
+ * AppearancePicker.kt (+179/-19),
+ * SettingsThemeStyle.kt (+56/-11),
+ * SettingsThemeStyleTest.kt (+22/-0, one new test).
+ * All three blobs SHA-1-verified via the GitHub API this
+ * cycle and saved in goal
+ * hidden_files/scratch-c115/ (commit.json + the three
+ * trunk files + parent-*.kt diffs against 6bb511b5).
+ *
+ * What the trunk commit actually adds (diff vs parent,
+ * not the whole picker): the colour-preset section of
+ * AppearanceColourPackSection gains collapsible groups
+ * and PresetGroupHeaderStrip gains expand/collapse
+ * affordances. Everything else in the picker — layout
+ * pack tiles, wireframe previews, palette rows, the
+ * family filter chips, PRESET_GROUP_ORDER, the
+ * presetGroupAccent / sectionAccent / presetGroupTagline
+ * tables — already existed in the parent and is NOT
+ * re-landed here; the Linux catalogue contract for it
+ * is cycle 35 (layout packs + theme support above).
+ *
+ * TRUNK MODEL (AppearancePicker.kt :267-468, the new
+ * code only):
+ * - All four groups start MINIMIZED: expandedGroupKeys
+ *   is a rememberSaveable empty list; a group shows its
+ *   palette rows only after the user expands it.
+ * - "Colour Presets (N)" title (N = Palettes.ALL.size,
+ *   30) + an Expand all / Minimize all toggle that acts
+ *   on the VISIBLE groups only (allVisibleExpanded is
+ *   false when no group is visible).
+ * - A compact active-preset summary strip, always
+ *   visible even when every group is minimized: the
+ *   active palette's five swatches (bg, surf, pri, sec,
+ *   sec2) + "Active: <name>" + "<group label> · Tap any
+ *   preset group below to expand".
+ * - One collapsible Surface per visible group: a
+ *   56 dp-min toggle header (Role.Button, onClickLabel
+ *   "Expand <label>" / "Minimize <label>", semantics
+ *   stateDescription "Expanded" / "Minimized"), border
+ *   1.5 dp in the group accent when the group contains
+ *   the active preset OR is expanded, else 1 dp outline;
+ *   surfaceContainer when expanded, surfaceContainerLow
+ *   when minimized; palette rows inside AnimatedVisibility
+ *   (fade + expand/shrink vertically) under a divider.
+ * - Header preview swatches (PresetGroupHeaderStrip):
+ *   when the group CONTAINS the active preset, the
+ *   active palette's five tokens (bg, surf, pri, sec,
+ *   sec2); otherwise the first six palettes in the
+ *   group's "pri" token; shown ONLY while minimized
+ *   (expanded != true). The header also gains an active
+ *   preset badge (the active palette's name, primary
+ *   accent), a "$count presets" count badge (was
+ *   "$count"), and an ExpandLess / ExpandMore icon
+ *   whenever the expanded state is known (expanded !=
+ *   null).
+ * - The family filter (PaletteFamily.ALL vs one family)
+ *   decides which groups render: ALL renders
+ *   PRESET_GROUP_ORDER (TERMINAL_NEON, CONSOLE_AMBER,
+ *   METAL_JEWEL, DAYLIGHT); a single family renders
+ *   just that family. Groups with no palettes are
+ *   skipped (none are empty — the trunk test asserts
+ *   every non-ALL group is non-empty).
+ * - Haptics (CHIP_TAP) fire on toggle / expand-all /
+ *   palette-select; there is no haptic symbol in this
+ *   contract — haptics are an Android shell behaviour,
+ *   the Linux shell uses its own feedback (Qt: no
+ *   vibration API on desktop).
+ *
+ * LINUX TRANSLATION: the expanded set is a 4-bit mask
+ * (one bit per renderable family; ALL is a filter, not
+ * a group, and has no bit). The mask math is PURE and
+ * the stub computes it for real; the per-window live
+ * mask is a session verb that echoes the default
+ * (all minimized, mask 0) and returns LP_NOT_LINKED
+ * until the export lands. The expanded state is
+ * SESSION-ONLY, exactly like the trunk's
+ * rememberSaveable: it survives a window resize /
+ * recomposition, it is NOT written to theme.json v1
+ * (D-L-THEME-6) and it does NOT survive a restart —
+ * the shell keeps it in memory per appearance window.
+ * The selection itself (layout / palette keys) is
+ * unchanged and still goes through lp_theme_*.
+ *
+ * Family labels (LayoutPacks.kt PaletteFamily, pinned
+ * verbatim at c3c5a6e0): ALL "All", TERMINAL_NEON
+ * "Terminal & Neon", CONSOLE_AMBER "Console & Amber",
+ * METAL_JEWEL "Metal & Jewel", DAYLIGHT "Daylight".
+ * Taglines (SettingsThemeStyle.presetGroupTagline,
+ * pre-existing, pinned verbatim): see
+ * lp_preset_group_tagline.
+ *
+ * Deliberately NOT declared: no haptic symbol; no
+ * animation symbol (AnimatedVisibility is Compose —
+ * the Qt shell animates with QPropertyAnimation,
+ * shell-side); no testTag / objectName symbol (Qt
+ * objectNames are shell-side); no persistence symbol
+ * for the expanded mask (session-only by design); no
+ * icon symbol (ExpandLess / ExpandMore are Qt style
+ * icons); no layout-pack symbol (tiles unchanged by
+ * this commit); no per-palette row symbol (PaletteRow
+ * unchanged — it only moved inside AnimatedVisibility).
+ * Traps pinned: the default is ALL MINIMIZED (the
+ * trunk test asserts the emptyList initialiser in
+ * source — a shell that opens with groups expanded
+ * breaks parity); expand-all touches VISIBLE groups
+ * only (a filtered-out group keeps its bit); the
+ * preview rule is ACTIVE-group = active palette's
+ * five tokens, OTHER group = first six palettes'
+ * "pri" — never the other way round; the count badge
+ * reads "$count presets", not "$count"; the active
+ * summary shows even when everything is minimized.
+ */
+
+/* ---- Collapsible preset groups: constants ------------------ */
+
+/* The four renderable preset groups, in PRESET_GROUP_ORDER
+ * (AppearancePicker.kt). ALL is a filter, not a group. */
+#define LP_PRESET_GROUP_COUNT 4
+#define LP_PRESET_GROUP_ORDER_TERMINAL_NEON  0
+#define LP_PRESET_GROUP_ORDER_CONSOLE_AMBER  1
+#define LP_PRESET_GROUP_ORDER_METAL_JEWEL    2
+#define LP_PRESET_GROUP_ORDER_DAYLIGHT       3
+
+/* Palette counts per family (cycle-35 catalogue, verified
+ * against the trunk family() mapping at c3c5a6e0):
+ * TERMINAL_NEON 7 (ink, metro, noir, aurora, slatec,
+ * cyberv, phosphor), CONSOLE_AMBER 5 (lcars, amber,
+ * crimson, slateg, obsidian_copper), METAL_JEWEL 11
+ * (navy, deco, emerald, burgundy, charcoal, deep,
+ * forest, rose, royalb, royals, celestial), DAYLIGHT 7
+ * (aero, paper, nouveau, calm, solarpunk, frost,
+ * parchment). */
+#define LP_PRESET_GROUP_COUNT_TERMINAL_NEON 7
+#define LP_PRESET_GROUP_COUNT_CONSOLE_AMBER 5
+#define LP_PRESET_GROUP_COUNT_METAL_JEWEL   11
+#define LP_PRESET_GROUP_COUNT_DAYLIGHT      7
+
+/* Preview rules (AppearancePicker.kt :~410-418, :~345-360):
+ * an active group previews its active palette's five
+ * tokens (bg, surf, pri, sec, sec2); any other group
+ * previews at most the first six palettes' "pri". */
+#define LP_PRESET_GROUP_ACTIVE_SWATCH_COUNT 5
+#define LP_PRESET_GROUP_PREVIEW_MAX         6
+
+/* Default expanded mask: all groups minimized
+ * (mutableStateOf(emptyList<String>())). */
+#define LP_PRESET_GROUP_DEFAULT_MASK 0u
+
+/* Expanded-state tri-state for the header model: -1
+ * means the expanded state is unknown (the trunk's
+ * expanded = null — no chevron is drawn); 0 minimized,
+ * 1 expanded. */
+#define LP_PRESET_GROUP_EXPANDED_UNKNOWN   (-1)
+#define LP_PRESET_GROUP_EXPANDED_MINIMIZED 0
+#define LP_PRESET_GROUP_EXPANDED_EXPANDED  1
+
+/* ---- Collapsible preset groups: structs -------------------- */
+
+/* One preset group's header, as the Qt shell renders it
+ * (PresetGroupHeaderStrip + the collapsible Surface).
+ * `label` is the family label ("Terminal & Neon" ...);
+ * `tagline` the presetGroupTagline string; `count` the
+ * number of palettes in the group; `expanded` the
+ * tri-state above; `has_active_preset` is non-zero when
+ * this group contains the active palette, and then
+ * `active_preset_name` holds that palette's name (else
+ * empty); `preview_count` is 5 for the active group
+ * (the active palette's bg/surf/pri/sec/sec2) or up to
+ * 6 for other groups (first palettes' "pri"), and
+ * `preview_argb` holds those ARGB values in that order.
+ * No preview is ever shown while expanded — the shell
+ * hides the strip when expanded == 1, matching the
+ * trunk's `expanded != true` guard. */
+typedef struct LpPresetGroupHeader {
+    LpPaletteFamily family;
+    char label[32];
+    char tagline[128];
+    int32_t count;
+    int32_t expanded;
+    int32_t has_active_preset;
+    char active_preset_name[64];
+    int32_t preview_count;
+    uint32_t preview_argb[LP_PRESET_GROUP_PREVIEW_MAX];
+} LpPresetGroupHeader;
+
+/* The always-visible active-preset summary strip
+ * (testTag "colour_presets_active_summary"): the active
+ * palette's key + name, its family label, and its five
+ * swatches in fixed token order bg, surf, pri, sec,
+ * sec2. */
+typedef struct LpPresetGroupActiveSummary {
+    char palette_key[32];
+    char palette_name[64];
+    char family_label[32];
+    uint32_t swatch_argb[LP_PRESET_GROUP_ACTIVE_SWATCH_COUNT];
+} LpPresetGroupActiveSummary;
+
+/* ---- Collapsible preset groups: pure helpers ---------------- */
+/* All PURE (no session, no freeze count). The stub
+ * computes them for real from the cycle-35 catalogue
+ * tables + the trunk rules pinned above. NULL out
+ * returns 1; an unknown family / out-of-range index
+ * returns 1 (except where a fallback is documented). */
+
+/*
+ * lp_preset_group_order — the family at `index`
+ * (0 .. LP_PRESET_GROUP_COUNT - 1, PRESET_GROUP_ORDER:
+ * TERMINAL_NEON, CONSOLE_AMBER, METAL_JEWEL,
+ * DAYLIGHT). Out of range returns 1.
+ */
+int lp_preset_group_order(int index, LpPaletteFamily* family_out);
+
+/*
+ * lp_preset_group_count — number of palettes in
+ * `family` (7 / 5 / 11 / 7; ALL returns
+ * LP_THEME_PALETTE_COUNT, 30).
+ */
+int lp_preset_group_count(LpPaletteFamily family, int* count_out);
+
+/*
+ * lp_preset_group_tagline — the presetGroupTagline
+ * string for `family`, verbatim from
+ * SettingsThemeStyle.kt at c3c5a6e0:
+ *   ALL: "All curated colour packs across every preset group"
+ *   TERMINAL_NEON: "High-contrast telemetry, phosphor & neon dark themes"
+ *   CONSOLE_AMBER: "LCARS, warm amber, crimson & tactical command palettes"
+ *   METAL_JEWEL: "Deep jewel tones paired with gold, silver, bronze & platinum"
+ *   DAYLIGHT: "High-legibility paper, aero, civic & glacial light themes"
+ * Short buffer returns 1.
+ */
+int lp_preset_group_tagline(LpPaletteFamily family, char* out, size_t out_len);
+
+/*
+ * lp_preset_group_label — the PaletteFamily label for
+ * `family`, verbatim from LayoutPacks.kt at c3c5a6e0:
+ * ALL "All", TERMINAL_NEON "Terminal & Neon",
+ * CONSOLE_AMBER "Console & Amber", METAL_JEWEL
+ * "Metal & Jewel", DAYLIGHT "Daylight". Short buffer
+ * returns 1.
+ */
+int lp_preset_group_label(LpPaletteFamily family, char* out, size_t out_len);
+
+/*
+ * lp_preset_group_visible — the groups to render for a
+ * family filter: ALL fills `out` with the four groups
+ * in PRESET_GROUP_ORDER; any other family fills it
+ * with just that family. `count_out` is 4 or 1.
+ * `out` must hold LP_PRESET_GROUP_COUNT entries.
+ */
+int lp_preset_group_visible(LpPaletteFamily selected_family,
+                            LpPaletteFamily* out, int* count_out);
+
+/*
+ * lp_preset_group_family_bit — the mask bit for
+ * `family` (bit = 1u << order index). ALL has no bit
+ * and returns 1.
+ */
+int lp_preset_group_family_bit(LpPaletteFamily family, uint32_t* bit_out);
+
+/*
+ * lp_preset_group_is_expanded — 1 in `out` when
+ * `family`'s bit is set in `mask`, else 0. ALL
+ * returns 1.
+ */
+int lp_preset_group_is_expanded(uint32_t mask, LpPaletteFamily family,
+                                int* out);
+
+/*
+ * lp_preset_group_toggle — `mask` with `family`'s bit
+ * flipped (the per-group header tap). ALL returns 1.
+ */
+int lp_preset_group_toggle(uint32_t mask, LpPaletteFamily family,
+                          uint32_t* out);
+
+/*
+ * lp_preset_group_expand_all — `mask` with every bit
+ * in `visible_mask` set (the "Expand all" toggle when
+ * not all visible groups are expanded). Bits outside
+ * `visible_mask` are untouched — a filtered-out group
+ * keeps its bit.
+ */
+int lp_preset_group_expand_all(uint32_t mask, uint32_t visible_mask,
+                              uint32_t* out);
+
+/*
+ * lp_preset_group_minimize_all — `mask` with every bit
+ * in `visible_mask` cleared (the "Minimize all"
+ * toggle when all visible groups are expanded).
+ */
+int lp_preset_group_minimize_all(uint32_t mask, uint32_t visible_mask,
+                                uint32_t* out);
+
+/*
+ * lp_preset_group_all_visible_expanded — 1 in `out`
+ * when `visible_mask` is non-empty AND every bit in
+ * it is set in `mask` (the trunk's allVisibleExpanded:
+ * groupsToRender.isNotEmpty() && all { ... }), else 0.
+ */
+int lp_preset_group_all_visible_expanded(uint32_t mask,
+                                         uint32_t visible_mask,
+                                         int* out);
+
+/*
+ * lp_preset_group_visible_mask — the mask with one bit
+ * per group in the `visible` list (`count` entries, as
+ * returned by lp_preset_group_visible). Used to feed
+ * expand_all / minimize_all / all_visible_expanded.
+ */
+int lp_preset_group_visible_mask(const LpPaletteFamily* visible,
+                                 int count, uint32_t* mask_out);
+
+/*
+ * lp_preset_group_count_text — the count badge text:
+ * "<count> presets" (the trunk's "$count presets" —
+ * the parent's "$count" is superseded). Negative count
+ * returns 1; short buffer returns 1.
+ */
+int lp_preset_group_count_text(int count, char* out, size_t out_len);
+
+/*
+ * lp_preset_group_header — the full header model for
+ * `family` given the active palette key and the
+ * expanded `mask`. The active palette falls back to
+ * ink on an unknown key (D-L-THEME-2). `has_active_preset`
+ * is non-zero exactly when the active palette's family
+ * is `family`; then `active_preset_name` is the active
+ * palette's name and `preview_count` is 5 with the
+ * active palette's bg/surf/pri/sec/sec2 tokens, else
+ * `preview_count` is up to 6 with the first palettes
+ * in the group (trunk order) and their "pri" token.
+ * `expanded` is EXPANDED (1) when the family's bit is
+ * set, else MINIMIZED (0) — never UNKNOWN; the shell
+ * passes UNKNOWN only for headers whose state it does
+ * not know, which this call never produces.
+ */
+int lp_preset_group_header(const char* active_palette_key,
+                           LpPaletteFamily family, uint32_t expanded_mask,
+                           LpPresetGroupHeader* out);
+
+/*
+ * lp_preset_group_active_summary — the always-visible
+ * summary strip for `active_palette_key` (fallback ink
+ * on unknown key): key, name, family label, and the
+ * five swatches bg/surf/pri/sec/sec2 in that order.
+ */
+int lp_preset_group_active_summary(const char* active_palette_key,
+                                   LpPresetGroupActiveSummary* out);
+
+/* ---- Collapsible preset groups: session state --------------- */
+/* COUNTED verbs (freeze +6, PROPOSED-ONLY). The expanded
+ * mask + family filter are per-window session state,
+ * exactly like the trunk's rememberSaveable: the
+ * getters echo the defaults (mask 0 = all minimized,
+ * filter ALL) and return LP_NOT_LINKED until the export
+ * lands; the setters validate and return LP_NOT_LINKED.
+ * Nothing here is persisted to theme.json — a restart
+ * reopens with all groups minimized, matching the
+ * trunk's fresh-sheet behaviour. */
+
+/*
+ * lp_preset_group_get_expanded_mask — the live expanded
+ * mask for this window (echoes LP_PRESET_GROUP_DEFAULT_MASK,
+ * 0, until the export lands). Returns LP_NOT_LINKED.
+ */
+LpStatus lp_preset_group_get_expanded_mask(uint32_t* mask_out);
+
+/*
+ * lp_preset_group_set_expanded_mask — replace the live
+ * expanded mask (bits outside the four group bits are
+ * rejected with LP_INVALID_ARGUMENT). Returns
+ * LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_preset_group_set_expanded_mask(uint32_t mask);
+
+/*
+ * lp_preset_group_get_selected_family — the live family
+ * filter (echoes LP_PALETTE_FAMILY_ALL until the export
+ * lands). Returns LP_NOT_LINKED.
+ */
+LpStatus lp_preset_group_get_selected_family(LpPaletteFamily* family_out);
+
+/*
+ * lp_preset_group_set_selected_family — set the family
+ * filter (any PaletteFamily value is valid, including
+ * ALL). Returns LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_preset_group_set_selected_family(LpPaletteFamily family);
+
 /* ---- PR #7 map tile grid / radar spatial summary / logo & crystal
  * accessibility + 1440e2c4 enforcement trio (mirror cycle 81) ---------
  * Sources pinned field-for-field via the GitHub API (PAT route):

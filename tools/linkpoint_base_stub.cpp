@@ -6825,6 +6825,262 @@ LpStatus lp_theme_reset_defaults(void) {
     return LP_NOT_LINKED;
 }
 
+/* ---- Collapsible preset groups (mirror cycle 115) — stub ------ */
+/* Pure helpers computed FOR REAL from the cycle-35 catalogue
+ * tables + the trunk rules pinned in the header; session
+ * verbs fail honestly (LP_NOT_LINKED) with the usual
+ * echoes. The mask bit for a family is 1u << its
+ * PRESET_GROUP_ORDER index. */
+
+static const LpPaletteFamily kPresetGroupOrder[LP_PRESET_GROUP_COUNT] = {
+    LP_PALETTE_FAMILY_TERMINAL_NEON,
+    LP_PALETTE_FAMILY_CONSOLE_AMBER,
+    LP_PALETTE_FAMILY_METAL_JEWEL,
+    LP_PALETTE_FAMILY_DAYLIGHT,
+};
+
+static const char* kPresetGroupTaglines[5] = {
+    /* ALL */ "All curated colour packs across every preset group",
+    /* TERMINAL_NEON */ "High-contrast telemetry, phosphor & neon dark themes",
+    /* CONSOLE_AMBER */ "LCARS, warm amber, crimson & tactical command palettes",
+    /* METAL_JEWEL */ "Deep jewel tones paired with gold, silver, bronze & platinum",
+    /* DAYLIGHT */ "High-legibility paper, aero, civic & glacial light themes",
+};
+
+static const char* kPresetGroupLabels[5] = {
+    "All", "Terminal & Neon", "Console & Amber", "Metal & Jewel", "Daylight",
+};
+
+static int preset_group_order_index(LpPaletteFamily family) {
+    for (int i = 0; i < LP_PRESET_GROUP_COUNT; i++) {
+        if (kPresetGroupOrder[i] == family) return i;
+    }
+    return -1;
+}
+
+int lp_preset_group_order(int index, LpPaletteFamily* family_out) {
+    if (family_out == nullptr) return 1;
+    if (index < 0 || index >= LP_PRESET_GROUP_COUNT) return 1;
+    *family_out = kPresetGroupOrder[index];
+    return 0;
+}
+
+int lp_preset_group_count(LpPaletteFamily family, int* count_out) {
+    if (count_out == nullptr) return 1;
+    switch (family) {
+        case LP_PALETTE_FAMILY_ALL: *count_out = LP_THEME_PALETTE_COUNT; return 0;
+        case LP_PALETTE_FAMILY_TERMINAL_NEON: *count_out = LP_PRESET_GROUP_COUNT_TERMINAL_NEON; return 0;
+        case LP_PALETTE_FAMILY_CONSOLE_AMBER: *count_out = LP_PRESET_GROUP_COUNT_CONSOLE_AMBER; return 0;
+        case LP_PALETTE_FAMILY_METAL_JEWEL: *count_out = LP_PRESET_GROUP_COUNT_METAL_JEWEL; return 0;
+        case LP_PALETTE_FAMILY_DAYLIGHT: *count_out = LP_PRESET_GROUP_COUNT_DAYLIGHT; return 0;
+        default: return 1;
+    }
+}
+
+int lp_preset_group_tagline(LpPaletteFamily family, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    if (family < LP_PALETTE_FAMILY_ALL || family > LP_PALETTE_FAMILY_DAYLIGHT) return 1;
+    const char* s = kPresetGroupTaglines[family];
+    if (std::strlen(s) + 1 > out_len) return 1;
+    std::strncpy(out, s, out_len - 1);
+    out[out_len - 1] = '\0';
+    return 0;
+}
+
+int lp_preset_group_label(LpPaletteFamily family, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    if (family < LP_PALETTE_FAMILY_ALL || family > LP_PALETTE_FAMILY_DAYLIGHT) return 1;
+    const char* s = kPresetGroupLabels[family];
+    if (std::strlen(s) + 1 > out_len) return 1;
+    std::strncpy(out, s, out_len - 1);
+    out[out_len - 1] = '\0';
+    return 0;
+}
+
+int lp_preset_group_visible(LpPaletteFamily selected_family,
+                            LpPaletteFamily* out, int* count_out) {
+    if (out == nullptr || count_out == nullptr) return 1;
+    if (selected_family == LP_PALETTE_FAMILY_ALL) {
+        for (int i = 0; i < LP_PRESET_GROUP_COUNT; i++) out[i] = kPresetGroupOrder[i];
+        *count_out = LP_PRESET_GROUP_COUNT;
+        return 0;
+    }
+    if (preset_group_order_index(selected_family) < 0) return 1;
+    out[0] = selected_family;
+    *count_out = 1;
+    return 0;
+}
+
+int lp_preset_group_family_bit(LpPaletteFamily family, uint32_t* bit_out) {
+    if (bit_out == nullptr) return 1;
+    const int i = preset_group_order_index(family);
+    if (i < 0) return 1; /* ALL has no bit */
+    *bit_out = 1u << i;
+    return 0;
+}
+
+int lp_preset_group_is_expanded(uint32_t mask, LpPaletteFamily family,
+                                int* out) {
+    if (out == nullptr) return 1;
+    uint32_t bit = 0;
+    if (lp_preset_group_family_bit(family, &bit) != 0) return 1;
+    *out = ((mask & bit) != 0) ? 1 : 0;
+    return 0;
+}
+
+int lp_preset_group_toggle(uint32_t mask, LpPaletteFamily family,
+                          uint32_t* out) {
+    if (out == nullptr) return 1;
+    uint32_t bit = 0;
+    if (lp_preset_group_family_bit(family, &bit) != 0) return 1;
+    *out = mask ^ bit;
+    return 0;
+}
+
+int lp_preset_group_expand_all(uint32_t mask, uint32_t visible_mask,
+                              uint32_t* out) {
+    if (out == nullptr) return 1;
+    *out = mask | visible_mask;
+    return 0;
+}
+
+int lp_preset_group_minimize_all(uint32_t mask, uint32_t visible_mask,
+                                uint32_t* out) {
+    if (out == nullptr) return 1;
+    *out = mask & ~visible_mask;
+    return 0;
+}
+
+int lp_preset_group_all_visible_expanded(uint32_t mask,
+                                         uint32_t visible_mask,
+                                         int* out) {
+    if (out == nullptr) return 1;
+    /* The trunk's allVisibleExpanded: non-empty AND all set. */
+    *out = (visible_mask != 0 && (mask & visible_mask) == visible_mask) ? 1 : 0;
+    return 0;
+}
+
+int lp_preset_group_visible_mask(const LpPaletteFamily* visible,
+                                 int count, uint32_t* mask_out) {
+    if (visible == nullptr || mask_out == nullptr) return 1;
+    if (count < 0 || count > LP_PRESET_GROUP_COUNT) return 1;
+    uint32_t m = 0;
+    for (int i = 0; i < count; i++) {
+        uint32_t bit = 0;
+        if (lp_preset_group_family_bit(visible[i], &bit) != 0) return 1;
+        m |= bit;
+    }
+    *mask_out = m;
+    return 0;
+}
+
+int lp_preset_group_count_text(int count, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    if (count < 0) return 1;
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%d presets", count);
+    if (std::strlen(buf) + 1 > out_len) return 1;
+    std::strncpy(out, buf, out_len - 1);
+    out[out_len - 1] = '\0';
+    return 0;
+}
+
+int lp_preset_group_header(const char* active_palette_key,
+                           LpPaletteFamily family, uint32_t expanded_mask,
+                           LpPresetGroupHeader* out) {
+    if (active_palette_key == nullptr || out == nullptr) return 1;
+    if (preset_group_order_index(family) < 0) return 1;
+    std::memset(out, 0, sizeof(*out));
+    out->family = family;
+    if (lp_preset_group_label(family, out->label, sizeof(out->label)) != 0) return 1;
+    if (lp_preset_group_tagline(family, out->tagline, sizeof(out->tagline)) != 0) return 1;
+    int count = 0;
+    if (lp_preset_group_count(family, &count) != 0) return 1;
+    out->count = count;
+    int expanded = 0;
+    if (lp_preset_group_is_expanded(expanded_mask, family, &expanded) != 0) return 1;
+    out->expanded = expanded ? LP_PRESET_GROUP_EXPANDED_EXPANDED
+                             : LP_PRESET_GROUP_EXPANDED_MINIMIZED;
+    /* Active palette (fallback ink on unknown key) + its family. */
+    LpPaletteDef active;
+    if (lp_theme_palette_by_key(active_palette_key, &active) != 0) return 1;
+    out->has_active_preset = (active.family == family) ? 1 : 0;
+    if (out->has_active_preset) {
+        std::strncpy(out->active_preset_name, active.name,
+                     sizeof(out->active_preset_name) - 1);
+        out->active_preset_name[sizeof(out->active_preset_name) - 1] = '\0';
+        /* The active group previews the active palette's
+         * five tokens: bg, surf, pri, sec, sec2. */
+        static const char* kActiveTokens[LP_PRESET_GROUP_ACTIVE_SWATCH_COUNT] = {
+            "bg", "surf", "pri", "sec", "sec2",
+        };
+        for (int i = 0; i < LP_PRESET_GROUP_ACTIVE_SWATCH_COUNT; i++) {
+            if (lp_theme_palette_token(active.key, kActiveTokens[i],
+                                       &out->preview_argb[i]) != 0) return 1;
+        }
+        out->preview_count = LP_PRESET_GROUP_ACTIVE_SWATCH_COUNT;
+    } else {
+        /* Any other group previews the first six palettes'
+         * "pri" token, in trunk order. */
+        int n = 0;
+        for (int i = 0; i < LP_THEME_PALETTE_COUNT && n < LP_PRESET_GROUP_PREVIEW_MAX; i++) {
+            if (kThemePalettes[i].family != family) continue;
+            if (lp_theme_palette_token(kThemePalettes[i].key, "pri",
+                                       &out->preview_argb[n]) != 0) return 1;
+            n++;
+        }
+        out->preview_count = n;
+    }
+    return 0;
+}
+
+int lp_preset_group_active_summary(const char* active_palette_key,
+                                   LpPresetGroupActiveSummary* out) {
+    if (active_palette_key == nullptr || out == nullptr) return 1;
+    std::memset(out, 0, sizeof(*out));
+    LpPaletteDef active;
+    if (lp_theme_palette_by_key(active_palette_key, &active) != 0) return 1;
+    std::strncpy(out->palette_key, active.key, sizeof(out->palette_key) - 1);
+    out->palette_key[sizeof(out->palette_key) - 1] = '\0';
+    std::strncpy(out->palette_name, active.name, sizeof(out->palette_name) - 1);
+    out->palette_name[sizeof(out->palette_name) - 1] = '\0';
+    if (lp_preset_group_label(active.family, out->family_label,
+                              sizeof(out->family_label)) != 0) return 1;
+    static const char* kActiveTokens[LP_PRESET_GROUP_ACTIVE_SWATCH_COUNT] = {
+        "bg", "surf", "pri", "sec", "sec2",
+    };
+    for (int i = 0; i < LP_PRESET_GROUP_ACTIVE_SWATCH_COUNT; i++) {
+        if (lp_theme_palette_token(active.key, kActiveTokens[i],
+                                   &out->swatch_argb[i]) != 0) return 1;
+    }
+    return 0;
+}
+
+/* ---- Session state (fail honestly) ---------------------------- */
+LpStatus lp_preset_group_get_expanded_mask(uint32_t* mask_out) {
+    if (mask_out == nullptr) return LP_INVALID_ARGUMENT;
+    *mask_out = LP_PRESET_GROUP_DEFAULT_MASK; /* echo, all minimized */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_preset_group_set_expanded_mask(uint32_t mask) {
+    if (mask & ~((1u << LP_PRESET_GROUP_COUNT) - 1u)) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_preset_group_get_selected_family(LpPaletteFamily* family_out) {
+    if (family_out == nullptr) return LP_INVALID_ARGUMENT;
+    *family_out = LP_PALETTE_FAMILY_ALL; /* echo */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_preset_group_set_selected_family(LpPaletteFamily family) {
+    if (family < LP_PALETTE_FAMILY_ALL || family > LP_PALETTE_FAMILY_DAYLIGHT) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_NOT_LINKED;
+}
+
 /* ---- PR #7 map tile grid / radar spatial summary / logo & crystal
  * accessibility + 1440e2c4 trio (mirror cycle 81) — stub ----------- */
 /* All pure helpers computed FOR REAL (same standing as the theme
