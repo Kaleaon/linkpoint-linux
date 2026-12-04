@@ -1922,3 +1922,22 @@ add_executable(o2_docked_harness
     tools/o2_docked_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(o2_docked_harness PRIVATE include)
+
+# o5_layout_harness — mirror cycle 131 (Dec 4, 2026):
+# O5 layout-pack switcher (the in-app pack switch, live, no
+# relogin) from linkpoint-pc remote main 67d11c48
+# (local 7b0b330, tree 88ed49d5, parent f02e37ba;
+# PcDockedWindow.kt switchPack + loadLayoutState +
+# saveLayoutState, PcLayoutModel.kt fromPropertiesForPack,
+# Main.kt Settings combo + header quick-switcher, SelfTest
+# V-O5-1..V-O5-13). The pure switcher decisions (the switch
+# sequence, the forced per-pack loader, the merge-save, the
+# nav-chrome placement data, the pack display strings, the
+# status line) are computed for real by the stub; the harness
+# vectors are the conformance suite the real .so must
+# reproduce number-for-number. Same standing as the other
+# harnesses: a LINK CHECK ONLY. No Qt 6 build.
+add_executable(o5_layout_harness
+    tools/o5_layout_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(o5_layout_harness PRIVATE include)

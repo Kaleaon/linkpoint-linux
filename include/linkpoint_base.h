@@ -37865,6 +37865,259 @@ LpStatus lp_gamepad_dispatch_direct(int32_t button_code,
                                     int32_t is_gamepad,
                                     int32_t* consumed);
 
+/* ==================================================================
+ * O5 LAYOUT-PACK SWITCHER — the in-app pack switch, live, no
+ * relogin (mirror cycle 131, Dec 4, 2026: linkpoint-pc remote
+ * main 67d11c48, "O5 layout-pack switcher: switchPack + header
+ * quick-switcher + per-pack persistence (V-O5-1..12)", parent
+ * f02e37ba, tree 88ed49d5; local pc-seed 7b0b330;
+ * layout/swing/PcDockedWindow.kt switchPack :484 +
+ * loadLayoutState :627 + saveLayoutState :652,
+ * PcLayoutModel.kt fromPropertiesForPack :871, Main.kt
+ * Settings combo :2661-2680 + header quick-switcher
+ * :3058-3065, SelfTest runO5LayoutPackSwitchChecks
+ * V-O5-1..V-O5-13; spec hidden_files/
+ * o5-layout-pack-switcher-spec.md).
+ *
+ * WHAT IT IS: the bridge adapter operation that switches the
+ * docked session window from one layout pack to another while
+ * the session stays up — geometry first, theme second
+ * (D-O5-10). The Linux shell mirrors it as this C ABI
+ * contract — the switch sequence, the forced per-pack loader,
+ * the merge-save, the nav-chrome placement data, the pack
+ * display strings and the status line — translated into
+ * Linux/Qt 6 parameters (see
+ * docs/O5-LAYOUT-PACK-PARAMETERS.md). The base has NO
+ * exported C ABI yet, so this is a documented TARGET
+ * CONTRACT the base-side export must satisfy (same standing
+ * as every prior cycle): the stub implements the pure parts
+ * FOR REAL, and the harness vectors V-O5-1..V-O5-12 are the
+ * conformance suite the real .so must reproduce
+ * number-for-number. The live Qt widgets (Settings combo,
+ * header quick-switcher QComboBox, the re-render) are
+ * shell-side; the contract pins the decisions they must
+ * follow.
+ *
+ * SWITCH SEQUENCE (spec §3.1, PcDockedWindow.switchPack):
+ * 1. Resolve — an unknown requested key resolves to
+ *    polished, never throws (D-O5-6; lp_layout_resolved_
+ *    pack_key).
+ * 2. No-op check — the requested key equals the current
+ *    pack: nothing persists, nothing re-renders.
+ * 3. Persist the choice — the shell writes layoutKey
+ *    (AppConfig on the bridge; ~/.config/linkpoint/
+ *    linkpoint.conf on Linux). The adapter never touches
+ *    the app config itself.
+ * 4. Load the TARGET pack's stored state (per-pack memory,
+ *    D-O5-3) or its defaults on first use (D-O5-4), then the
+ *    repair pass (lp_layout_apply_pack — a no-op on the
+ *    switch path by construction, C-O5-8; the call pins the
+ *    sequence for a future geometry-record change).
+ * 5. Transition — the new state replaces the old one and
+ *    persists (merge-save, step 4's file); floating-dialog
+ *    visibility re-syncs; the window re-renders.
+ * 6. Re-theme — the theme half runs after the geometry
+ *    half, with the CURRENT palette key (D-O5-7). The
+ *    theme half is shell-side (lp_theme_layout_by_key /
+ *    the Qt palette apply); the contract pins only that a
+ *    pack switch never changes the palette.
+ * 7. Re-home chrome — the toolbar contents follow the new
+ *    pack's navChrome (spec §4.2, lp_layout_chrome_
+ *    placement). The bridge has no movable toolbar
+ *    component today (C-O5-5), so this is placement DATA;
+ *    the component move waits on a toolbar component
+ *    existing.
+ * 8. Sync + report — both combos show the new key; the
+ *    status line reads "Layout: {pack} · {palette}", or
+ *    "Layout: {pack} (applies when Zen is off)" in Zen
+ *    (lp_layout_switch_status).
+ *
+ * PER-PACK MEMORY (D-O5-3, C-O5-7): switching packs loads
+ * the target pack's stored state — Joe arranges polished,
+ * tries lcars, switches back, and polished is exactly as
+ * he left it. The pre-O5 loader read layout.packKey from
+ * the FILE and the pre-O5 save overwrote the whole file,
+ * so per-pack memory did not exist; O5 fixed both:
+ * lp_layout_from_properties_for_pack loads the NAMED
+ * pack's namespaced keys and never reads layout.packKey
+ * from the map, and lp_layout_merge_save_properties
+ * deletes only layout.pack.<packKey>.* keys, so every
+ * other pack's stored state survives. The top-level
+ * layout.packKey / layout.paletteKey / layout.zen lines
+ * are the last-saved session values, as before.
+ *
+ * ZEN + PALETTE ARE SESSION-LEVEL (D-O5-7, D-O5-9):
+ * switching packs while Zen is on changes the stored
+ * geometry UNDER Zen — the new pack's state loads and
+ * persists, but the visible window stays Zen (world only)
+ * until Zen toggles off, when the new pack's geometry
+ * shows (lp_layout_visible_count is 0 in Zen; Zen off
+ * restores the exact stored state). The palette is never
+ * re-resolved, never changed, never moved by a pack
+ * switch: lp_layout_switch_pack takes the caller's
+ * palette key and carries it into the loaded state (an
+ * unknown/NULL/blank key leaves the current palette
+ * unchanged, the O1 resolved-palette rule).
+ *
+ * FIRST USE IS DEFAULTS (D-O5-4): no stored state for
+ * the target pack -> lp_layout_default_state(target).
+ * No "copy my polished layout into lcars" step exists;
+ * that is a separate copy-layout feature, not the
+ * switcher.
+ *
+ * FAIL-OPEN (D-O5-10, spec §7): a corrupt target-pack
+ * state loads that pack's defaults (schemaVersion > 1
+ * -> the NAMED pack's defaults, not polished's); an
+ * unknown panel id is dropped; an unknown slot falls
+ * back to the panel's default slot; a negative size
+ * clamps to 0. No switch failure ever closes the session
+ * window, logs the user out, or touches the session.
+ *
+ * FLOATING + NARROW ON SWITCH (C-O5-6, spec §4.3/§4.4):
+ * already-floating panels keep their rects, re-clamped
+ * to the VIEWPORT only (O1 V-O1-13) — there is NO
+ * sideDockMaxWidthDp shrink on the switch path; the
+ * pack's floating defaults apply only to panels floated
+ * AFTER the switch. The narrow rule runs on every
+ * switch: below 720 dp the side docks collapse to their
+ * 240-dp minimum and overflow panels move to FLOATING
+ * rather than clipping. The 320 -> 240 re-derivation
+ * (C-O5-4): the lcars rail is 76 dp, but the rail width
+ * clamps to the 240-dp minimum, so a 320-dp friends dock
+ * re-derives to 240, never 76.
+ *
+ * TABBED WINDOW (spec §6): theme-only. Switching the
+ * layout key with no docked window changes the persisted
+ * key and the resolved theme and creates no
+ * LpLayoutState. The persisted key is what the next
+ * docked login opens in — the pre-selection path.
+ *
+ * DELIBERATELY NOT DECLARED: no Qt widget / QComboBox /
+ * QMainWindow symbol (the Qt 6 shell consumes the model,
+ * it does not live in the ABI), no Swing/JComboBox symbol,
+ * no Filament/renderer symbol (D-O5-12: the 3D BASE never
+ * re-renders its content on a pack switch — only its
+ * visible rect changes), no theme-token symbol (the
+ * layout-theme section owns colours; the WCAG re-resolve
+ * is pinned there, not here), no toolbar-component move
+ * symbol (C-O5-5 — no movable component exists yet), no
+ * keyboard-shortcut symbol (G-O5-4), no copy-layout
+ * symbol (D-O5-4), no live-session symbol (the switch is
+ * pure over the O1 model + a properties text), no
+ * LEAP/camera symbol (U-61 owns the camera).
+ * ================================================================== */
+
+/* ---- Forced per-pack loader (C-O5-7) ----------------------- */
+/* Load the NAMED pack's namespaced keys from a properties
+ * text that may hold several packs (the layout file after
+ * the O5 merge-save). Unlike lp_layout_from_properties
+ * this never reads `layout.packKey` from the text — the
+ * caller names the pack, so a switch into lcars loads
+ * lcars' stored panels, not whatever pack was saved last.
+ * Unknown key -> polished; schemaVersion > 1 -> the
+ * NAMED pack's defaults; NULL/empty text -> the named
+ * pack's defaults; never throws to the caller. The
+ * current palette key is the session's live palette (an
+ * unknown/NULL/blank stored palette leaves it unchanged
+ * — the O1 resolved-palette rule). Caller frees with
+ * lp_layout_destroy. */
+LpStatus lp_layout_from_properties_for_pack(const char* text,
+                                           const char* pack_key,
+                                           LpViewport viewport,
+                                           const char* current_palette_key,
+                                           LpLayoutState** out);
+
+/* ---- Merge-save (C-O5-7, D-O5-3) -------------------------- */
+/* Merge one pack's serialised state into an existing
+ * properties text (the layout file), WITHOUT destroying
+ * the other packs' stored states. Deletes only the
+ * `layout.pack.<state packKey>.*` keys from the existing
+ * text (a panel that stopped floating leaves floatXdp
+ * behind otherwise), then overlays the state's full
+ * serialisation (top-level layout.packKey /
+ * layout.paletteKey / layout.zen are the last-saved
+ * session values, as before; every other pack's keys
+ * survive untouched). NULL/empty existing text starts a
+ * fresh file. Returns LP_INVALID_ARGUMENT when out_cap
+ * is too small; *out_len is the full length needed. */
+LpStatus lp_layout_merge_save_properties(const char* existing_text,
+                                         const LpLayoutState* state,
+                                         char* out, size_t out_cap,
+                                         size_t* out_len);
+
+/* ---- The switch itself (spec §3.1) ------------------------ */
+/* Switch `state` IN PLACE to the requested pack (the
+ * adapter's switchPack, steps 1-5; the theme half is the
+ * shell's step 6 and runs after this returns). Resolves
+ * the key (unknown -> polished); no-ops when the
+ * resolved key equals the current pack (state untouched);
+ * otherwise loads the target pack's stored state from
+ * `properties_text` (NULL/empty -> that pack's defaults),
+ * runs the applyPack repair pass (a no-op by
+ * construction, C-O5-8), and carries the session-level
+ * zen flag and the caller's palette key across (an
+ * unknown/NULL/blank palette_key leaves the current
+ * palette unchanged). The viewport is the state's own.
+ * Returns LP_INVALID_ARGUMENT for a NULL state or
+ * requested key; the state is unchanged on that error. */
+LpStatus lp_layout_switch_pack(LpLayoutState* state,
+                               const char* requested_key,
+                               const char* palette_key,
+                               const char* properties_text);
+
+/* ---- navChrome placement (spec §4.2, C-O5-5) -------------- */
+/* The navigation-chrome placement for a pack: the adapter
+ * switches on the pack's navChrome value, never the pack
+ * key, so a future pack lands in the table by
+ * construction. Unknown key -> the polished placement
+ * (BOTTOM_DOCK). The six bridge placements: polished
+ * BOTTOM_DOCK, terminal BOTTOM_TERMINAL, lcars
+ * LCARS_SPLIT_FRAME, metro TOP_PIVOT, rule_rail
+ * LEFT_RAIL, press BOTTOM_EDITORIAL. This is placement
+ * DATA — the bridge has no movable toolbar component to
+ * re-home today (C-O5-5); the component move waits on a
+ * toolbar component existing. */
+LpLayoutNavChrome lp_layout_chrome_placement(const char* pack_key);
+/* The placement for a navChrome value directly (the
+ * adapter's switch input): the value passes through
+ * unchanged — a future pack whose navChrome is TOP_PIVOT
+ * lands in the top strip by construction (V-O5-11). */
+LpLayoutNavChrome lp_layout_chrome_placement_for_nav_chrome(
+    LpLayoutNavChrome chrome);
+
+/* ---- Switcher display strings (spec §2) ------------------- */
+/* The pack's display name as the switcher lists it
+ * ("Polished / Glass", "Terminal", "Sweep Console",
+ * "Metro", "Rule & Rail", "Press") — PcLayoutPacks names,
+ * data, never invented copy. Unknown key -> the polished
+ * name. Returns LP_INVALID_ARGUMENT for a NULL/short
+ * buffer. */
+LpStatus lp_layout_pack_display_name(const char* pack_key, char* out,
+                                     size_t out_len);
+/* The pack's subtitle as the Settings combo's description
+ * line and the header combo's tooltip show it
+ * ("Rounded glass dock, soft surfaces, airy spacing",
+ * "Sharp 2dp wireframes, monospace telemetry, command
+ * bar", "LCARS split-frame elbow rail on pure-black
+ * void", "Flat 0dp tiles, oversized typography, top pivot
+ * strip", "Architectural side rail, fine hairline rules,
+ * crisp corners", "Editorial serif masthead, ink
+ * hairlines, ruled index bar"). Unknown key -> the
+ * polished subtitle. Returns LP_INVALID_ARGUMENT for a
+ * NULL/short buffer. */
+LpStatus lp_layout_pack_subtitle(const char* pack_key, char* out,
+                                 size_t out_len);
+
+/* ---- Status line (spec §3 step 8) ------------------------ */
+/* The status line after a switch: "Layout: {pack name} ·
+ * {palette name}" (palette name from the theme palette
+ * table; an unknown palette key is written as its key),
+ * or "Layout: {pack name} (applies when Zen is off)"
+ * while Zen is on (D-O5-9). NULL state -> 
+ * LP_INVALID_ARGUMENT. */
+LpStatus lp_layout_switch_status(const LpLayoutState* state, char* out,
+                                 size_t out_len);
+
 }
 #endif
 

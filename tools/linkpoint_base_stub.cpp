@@ -24670,9 +24670,14 @@ LpStatus lp_layout_to_properties(const LpLayoutState* state, char* out,
     return LP_OK;
 }
 
-LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
-                                   const char* current_palette_key,
-                                   LpLayoutState** out) {
+/* The shared loader behind lp_layout_from_properties (no
+ * override: the pack comes from the map's layout.packKey)
+ * and lp_layout_from_properties_for_pack (O5: the caller
+ * names the pack — see the O5 section below). */
+static LpStatus o1_from_properties_impl(const char* text, LpViewport viewport,
+                                        const char* current_palette_key,
+                                        const char* pack_override,
+                                        LpLayoutState** out) {
     if (out == nullptr) return LP_INVALID_ARGUMENT;
     *out = nullptr;
     LpViewport vp = o1_norm_viewport(viewport);
@@ -24711,15 +24716,24 @@ LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
         int parsed = 0;
         if (o1_parse_int(v->c_str(), &parsed)) version = parsed;
     }
-    if (version > 1) {
-        return lp_layout_default_state(LP_LAYOUT_DEFAULT_PACK_KEY, vp, out);
-    }
+    /* The forced pack resolves first (O5 C-O5-7): when a pack is
+     * named, the > 1 fallback is THAT pack's defaults, not
+     * polished's; the unforced loader reads layout.packKey from
+     * the map, as before. (V-O1-7's version-99 case has packKey
+     * "nope" -> polished either way, so its expectation is
+     * unchanged.) */
     char pack_resolved[16];
-    {
+    if (pack_override != nullptr) {
+        lp_layout_resolved_pack_key(pack_override, pack_resolved,
+                                    sizeof(pack_resolved));
+    } else {
         const std::string* pk = get("layout.packKey");
         lp_layout_resolved_pack_key(
             pk == nullptr ? LP_LAYOUT_DEFAULT_PACK_KEY : pk->c_str(),
             pack_resolved, sizeof(pack_resolved));
+    }
+    if (version > 1) {
+        return lp_layout_default_state(pack_resolved, vp, out);
     }
     char palette_resolved[32];
     {
@@ -24891,6 +24905,258 @@ LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
     }
     o1_apply_narrow_rule(state);
     *out = state;
+    return LP_OK;
+}
+
+LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
+                                   const char* current_palette_key,
+                                   LpLayoutState** out) {
+    return o1_from_properties_impl(text, viewport, current_palette_key,
+                                   nullptr, out);
+}
+
+/* ---- O5 layout-pack switcher (mirror cycle 131, Dec 4, 2026:
+ * linkpoint-pc 67d11c48) -----------------------------------
+ * PURE SWITCHER DECISIONS — the stub implements the O5
+ * contract FOR REAL: the forced per-pack loader, the
+ * merge-save, the switch itself, the nav-chrome placement
+ * data, the pack display strings and the status line. The
+ * live Qt widgets (Settings combo, header quick-switcher)
+ * are shell-side; the harness vectors V-O5-1..V-O5-12 are
+ * the conformance suite the real .so must reproduce
+ * number-for-number. */
+
+LpStatus lp_layout_from_properties_for_pack(const char* text,
+                                           const char* pack_key,
+                                           LpViewport viewport,
+                                           const char* current_palette_key,
+                                           LpLayoutState** out) {
+    if (pack_key == nullptr) return LP_INVALID_ARGUMENT;
+    return o1_from_properties_impl(text, viewport, current_palette_key,
+                                   pack_key, out);
+}
+
+/* Parse "key=value\n" text into an ordered map (first-seen
+ * order; a repeated key keeps its first position and takes
+ * the LAST value — the same rule the O1 loader's std::map
+ * gives the loader, and the rule the trunk's Properties
+ * load gives the bridge). */
+static void o5_parse_ordered(const char* text,
+                             std::vector<std::pair<std::string, std::string> >* rows) {
+    rows->clear();
+    if (text == nullptr) return;
+    std::string body(text);
+    size_t pos = 0;
+    while (pos < body.size()) {
+        size_t eol = body.find('\n', pos);
+        std::string line = body.substr(
+            pos, eol == std::string::npos ? std::string::npos : eol - pos);
+        if (!line.empty() && line[line.size() - 1] == '\r') {
+            line.erase(line.size() - 1);
+        }
+        size_t eq = line.find('=');
+        if (eq != std::string::npos) {
+            std::string key = line.substr(0, eq);
+            std::string value = line.substr(eq + 1);
+            bool seen = false;
+            for (size_t i = 0; i < rows->size(); i++) {
+                if ((*rows)[i].first == key) {
+                    (*rows)[i].second = value;
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) rows->push_back(std::make_pair(key, value));
+        }
+        if (eol == std::string::npos) break;
+        pos = eol + 1;
+    }
+}
+
+LpStatus lp_layout_merge_save_properties(const char* existing_text,
+                                         const LpLayoutState* state,
+                                         char* out, size_t out_cap,
+                                         size_t* out_len) {
+    if (state == nullptr) return LP_INVALID_ARGUMENT;
+    std::vector<std::pair<std::string, std::string> > rows;
+    o5_parse_ordered(existing_text, &rows);
+    /* Drop only this pack's namespaced keys (D-O5-3): every
+     * other pack's stored state survives untouched. */
+    std::string prefix = "layout.pack." + state->pack_key + ".";
+    std::vector<std::pair<std::string, std::string> > kept;
+    for (size_t i = 0; i < rows.size(); i++) {
+        if (rows[i].first.compare(0, prefix.size(), prefix) != 0) {
+            kept.push_back(rows[i]);
+        }
+    }
+    /* Overlay the state's full serialisation (top-level
+     * layout.packKey / paletteKey / zen are the last-saved
+     * session values, as before). */
+    std::string fresh = o1_to_properties_text(state);
+    std::vector<std::pair<std::string, std::string> > fresh_rows;
+    o5_parse_ordered(fresh.c_str(), &fresh_rows);
+    for (size_t i = 0; i < fresh_rows.size(); i++) {
+        bool seen = false;
+        for (size_t j = 0; j < kept.size(); j++) {
+            if (kept[j].first == fresh_rows[i].first) {
+                kept[j].second = fresh_rows[i].second;
+                seen = true;
+                break;
+            }
+        }
+        if (!seen) kept.push_back(fresh_rows[i]);
+    }
+    std::string merged;
+    for (size_t i = 0; i < kept.size(); i++) {
+        merged += kept[i].first + "=" + kept[i].second + "\n";
+    }
+    if (out_len != nullptr) *out_len = merged.size() + 1;
+    if (out == nullptr || out_cap == 0) return LP_INVALID_ARGUMENT;
+    if (out_cap < merged.size() + 1) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, merged.c_str(), merged.size() + 1);
+    return LP_OK;
+}
+
+LpStatus lp_layout_switch_pack(LpLayoutState* state,
+                               const char* requested_key,
+                               const char* palette_key,
+                               const char* properties_text) {
+    if (state == nullptr || requested_key == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    char resolved[16];
+    lp_layout_resolved_pack_key(requested_key, resolved, sizeof(resolved));
+    /* No-op check (spec §3.1 step 2): the requested pack is
+     * already current — nothing persists, nothing re-renders. */
+    if (state->pack_key == resolved) return LP_OK;
+    /* Load the TARGET pack's stored state, or its defaults on
+     * first use (D-O5-3/D-O5-4). The forced loader never reads
+     * layout.packKey from the text. */
+    LpLayoutState* loaded = nullptr;
+    LpStatus st = o1_from_properties_impl(properties_text, state->viewport,
+                                          state->palette_key.c_str(),
+                                          resolved, &loaded);
+    if (st != LP_OK || loaded == nullptr) return st;
+    /* Zen and the palette are session-level, not per-pack
+     * (D-O5-7/D-O5-9): the current values are carried into
+     * the loaded state — a switch in Zen stays in Zen, and
+     * the stored palette never clobbers the live one. */
+    bool zen = state->zen;
+    char palette_resolved[32];
+    lp_layout_resolved_palette_key(palette_key, state->palette_key.c_str(),
+                                   palette_resolved,
+                                   sizeof(palette_resolved));
+    /* Step-4 repair pass (C-O5-8): applyPack is a no-op here
+     * by construction — the forced loader already returns the
+     * requested pack's state with clamped rects — but the call
+     * pins the sequence, so a future geometry-record change
+     * that needs a repair pass has its hook. */
+    loaded->zen = zen;
+    loaded->palette_key = palette_resolved;
+    lp_layout_apply_pack(loaded, resolved);
+    *state = *loaded;
+    delete loaded;
+    return LP_OK;
+}
+
+/* The six bridge packs' switcher data (PcLayoutPacks in
+ * pc-seed Theme.kt): display name, subtitle, navChrome.
+ * Note the design-table aliases: bridge "polished" is the
+ * design "modern_glass" pack and bridge "rule_rail" is the
+ * design "art_deco" pack — the navChrome values agree
+ * (BOTTOM_DOCK / LEFT_RAIL), so the placement table below
+ * is the same table either way. */
+struct O5PackRow {
+    const char* key;
+    const char* display_name;
+    const char* subtitle;
+    LpLayoutNavChrome nav_chrome;
+};
+
+static const O5PackRow kO5Packs[LP_LAYOUT_PACK_COUNT] = {
+    { "polished", "Polished / Glass",
+      "Rounded glass dock, soft surfaces, airy spacing",
+      LP_NAV_CHROME_BOTTOM_DOCK },
+    { "terminal", "Terminal",
+      "Sharp 2dp wireframes, monospace telemetry, command bar",
+      LP_NAV_CHROME_BOTTOM_TERMINAL },
+    { "lcars", "Sweep Console",
+      "LCARS split-frame elbow rail on pure-black void",
+      LP_NAV_CHROME_LCARS_SPLIT_FRAME },
+    { "metro", "Metro",
+      "Flat 0dp tiles, oversized typography, top pivot strip",
+      LP_NAV_CHROME_TOP_PIVOT },
+    { "rule_rail", "Rule & Rail",
+      "Architectural side rail, fine hairline rules, crisp corners",
+      LP_NAV_CHROME_LEFT_RAIL },
+    { "press", "Press",
+      "Editorial serif masthead, ink hairlines, ruled index bar",
+      LP_NAV_CHROME_BOTTOM_EDITORIAL },
+};
+
+static const O5PackRow* o5_pack_row(const char* pack_key) {
+    char resolved[16];
+    lp_layout_resolved_pack_key(pack_key, resolved, sizeof(resolved));
+    for (int i = 0; i < LP_LAYOUT_PACK_COUNT; i++) {
+        if (std::strcmp(kO5Packs[i].key, resolved) == 0) {
+            return &kO5Packs[i];
+        }
+    }
+    return &kO5Packs[0];
+}
+
+LpLayoutNavChrome lp_layout_chrome_placement(const char* pack_key) {
+    return o5_pack_row(pack_key)->nav_chrome;
+}
+
+LpLayoutNavChrome lp_layout_chrome_placement_for_nav_chrome(
+    LpLayoutNavChrome chrome) {
+    return chrome;
+}
+
+LpStatus lp_layout_pack_display_name(const char* pack_key, char* out,
+                                     size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    const char* name = o5_pack_row(pack_key)->display_name;
+    std::strncpy(out, name, out_len - 1);
+    out[out_len - 1] = '\0';
+    return LP_OK;
+}
+
+LpStatus lp_layout_pack_subtitle(const char* pack_key, char* out,
+                                 size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    const char* subtitle = o5_pack_row(pack_key)->subtitle;
+    std::strncpy(out, subtitle, out_len - 1);
+    out[out_len - 1] = '\0';
+    return LP_OK;
+}
+
+LpStatus lp_layout_switch_status(const LpLayoutState* state, char* out,
+                                 size_t out_len) {
+    if (state == nullptr || out == nullptr || out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    char pack_name[64];
+    lp_layout_pack_display_name(state->pack_key.c_str(), pack_name,
+                                sizeof(pack_name));
+    if (state->zen) {
+        std::snprintf(out, out_len, "Layout: %s (applies when Zen is off)",
+                      pack_name);
+        return LP_OK;
+    }
+    /* Palette name from the theme palette table; an unknown
+     * palette key is written as its key (the shell never
+     * invents a palette name). */
+    LpPaletteDef palette;
+    std::string palette_name;
+    if (lp_theme_palette_by_key(state->palette_key.c_str(), &palette) == 0) {
+        palette_name = palette.name;
+    } else {
+        palette_name = state->palette_key;
+    }
+    std::snprintf(out, out_len, "Layout: %s \xc2\xb7 %s", pack_name,
+                  palette_name.c_str());
     return LP_OK;
 }
 
