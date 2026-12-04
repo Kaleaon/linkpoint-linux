@@ -13973,3 +13973,112 @@ still 06735d7ad5bc77ad7e17148a034da48a62a173cf, tree
 874284ae == local parent tree — no push race; ref updated,
 no 422; remote head re-read after = a055a7ee, parent =
 06735d7a).
+
+## Mirror cycle 143 — WinUI 3 shell bootstrap: Qt Linguist strings catalogue (Dec 4, 2026)
+- TARGET: WinUI 3 shell CI-first hello-world (blueprint pass 3),
+  LANDED on linkpoint-pc remote main 9c58556e (tree 2e26023d;
+  2026-12-04T22:09:25Z; 15 files, +550/−0, all under winui/ +
+  .github/workflows/winui-ci.yml). Target files read from GitHub
+  via gh.py (tree 2e26023d, then contents reads at ref 9c58556e).
+  CORRECTION to the task brief, owned here: the brief said NO
+  Strings files are in the file list — WRONG. The tree contains
+  winui/Strings/en|fr|ja/Resources.resw (34,449 / 36,745 /
+  38,147 bytes) + winui/generate_resw.py (8,852 bytes). The
+  commit message's PRI claim is file-backed; what is NOT proven
+  is the runtime load (see RED CI below). WinUI
+  MainWindow.xaml.cpp loads screen.login via the MRT Core
+  ResourceLoader (tries "screen.login" then "screen/login"),
+  hardcoded fallback "Login", StatusText naming the winner.
+  winui-ci.yml: windows-latest, msbuild restore + build step 5
+  "Build LinkpointWinUI (Release, x64)", verify .exe + .pri +
+  Microsoft.UI.Xaml.dll, upload artifact.
+- LANDED: i18n/generate_ts.py (port of generate_resw.py's
+  inventory reader; --check-only round-trips values + key
+  sets + count + {name} placeholder sets, G-U63-L2) +
+  i18n/linkpoint_{en,fr,ja}.ts (1,822 lines each, 346 keys,
+  27 contexts, context = dotted-key prefix, key in
+  <comment>) + include/linkpoint_linux/Strings.h (lpTr() =
+  QCoreApplication::translate with the prefix as context) +
+  src/LoginDialog.cpp wired for login.avatar_name /
+  login.password / screen.login (LoginDialog.cpp:62, :66-67,
+  :85, :125) + src/main.cpp QTranslator load (:38-41,
+  linkpoint_<locale>.qm beside the binary, English fallback,
+  interim QLocale::system() resolver) + CMakeLists.txt
+  guarded qt_add_translations block + i18n_catalogue_harness
+  target + docs/WINUI-BOOTSTRAP-PARAMETERS.md + README status.
+  VISIBLE-TEXT CHANGE owned here: the login button read
+  "Log in" and now reads the catalogue value "Login" (fr
+  "Connexion", ja "ログイン"). Shell-owned literals (no core
+  key, stay literal C++): window title, "Grid:", grid display
+  names, "First Last", avatar-name tooltip, "Start at:" /
+  "Last location" / "Home", "Logging in…" — table in
+  WINUI-BOOTSTRAP-PARAMETERS.md §3.
+- Base surface: U-63 core inventory read from linkpoint-base
+  remote main via gh.py (StringKeys.kt 717 lines,
+  StringsTable.kt 752 lines, COUNT == ALL.size == 346 — the
+  U-63 doc's 346, not 347; the grep count of 347 included the
+  `val ALL: List<StringKey>` declaration line). Local
+  base-seed inventory verified byte-identical to remote main
+  (diff clean) before generating. Base-seed NOT touched.
+  login.* keys: 16 LOGIN_* + SCREEN_LOGIN ("Login" /
+  "Connexion" / "ログイン"); no core key exists for "Log in"
+  (verb), "Logging in…", "Grid:", "Start at:", "Last
+  location", "Home", grid display names, or the tooltip —
+  verified by direct grep of StringKeys.kt.
+- Verified: generator run + --check-only: 346 keys x 3
+  languages, placeholders identical; i18n_catalogue_harness
+  compiles clean (g++ -std=c++17 -Wall -Wextra, zero
+  warnings) + runs, 48/48 [ok], 0 failures (346 messages
+  each, identical key sets + contexts, en source ==
+  translation, no empty values, placeholder sets identical,
+  three pinned wired values verbatim, dialog really calls
+  lpTr with those sources, old literals gone from the wired
+  spots, main.cpp really installs the translator). Full suite
+  TOTAL 9327 [ok] across 105 harnesses (9279 cycle-142
+  baseline + 48 new — exact, no drift; keyed join of
+  per-harness counts shows zero drift, the only new line is
+  i18n_catalogue_harness), 0 [FAIL] lines, zero compile
+  warnings, all exits 0. Run log at goal
+  hidden_files/scratch-c143-linux/run_all.log. CMake
+  configure clean (exit 0, /tmp build dir removed) — syntax
+  only; the Qt app target + .ts -> .qm step stay skipped on
+  this VM. Local OpenSim answers on 127.0.0.1:9000 (HTTP 404
+  = grid listening; grid was UP at cycle start and close, no
+  restore needed); nothing downloaded, suite binaries built
+  into the scratch dir on the home disk. Disk 63 GB free at
+  cycle close — ABOVE the 55 GB floor.
+- Bugs owned in-cycle (all mine, none in the catalogue): (1)
+  generator sys.argv[1] instead of sys.argv[1:]; (2)
+  render_ts used the language's own text for <source> instead
+  of the English text (caught by --check-only on
+  camera.preset.builtin_locked); (3) harness byKey held
+  pointers into a messages vector that was then copied
+  (cats[lang] = cat) — first run failed 7 checks on dangling
+  pointers (ja "passing" was luck), fixed by rebuilding the
+  index after the copy (rebuildIndex).
+- RED CI (Windows leg's job, NOT copied): winui-ci run
+  47439887394 on 9c58556e completed/FAILURE at job
+  145414539039 step 5 "Build LinkpointWinUI (Release, x64)".
+  No WinUI build artifact, project file, or msbuild step was
+  copied; no green build claimed anywhere it has not run.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM —
+  lrelease the three .ts to .qm, run the app, switch locale
+  to fr/ja, confirm the dialog renders "Nom d'avatar" /
+  "アバター名" and the button "Connexion" / "ログイン");
+  base .so link (no C ABI export yet); live login vs the
+  local OpenSim waits on the .so; language picker (U-63
+  §8.2) specified, not built; WinUI CI diagnosis is the
+  Windows leg's job.
+- Catch-up for next cycle: base C ABI export landing -> link
+  real .so -> all 105 harnesses live vs local OpenSim -> Qt 6
+  build proof on a machine with Qt.
+
+PUSH (cycle 143): local commit cf55676, pushed to
+Kaleaon/linkpoint-linux main as
+5513f79a285e11e6031b8152cb4567e23ea0fb8c (remote tree
+24ae36538d7560dea641143d998351a35995eaa0 == local tree,
+verified; remote head read immediately before push was
+still 5ee784abc09802d0a9245454c192ee4a6e63a396, tree
+703332f60f1013969cabd987b379b3059f0ebf0a == local parent
+tree — no push race; ref updated, no 422; remote head
+re-read after = 5513f79a, parent = 5ee784ab).
