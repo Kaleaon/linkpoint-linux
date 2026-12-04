@@ -12340,3 +12340,127 @@ verified; remote head read immediately before push was
 still 1f35d76c, tree 61dab3b2 == local parent tree — no push
 race; ref PATCHed, no 422 on the first attempt; remote head
 re-read after = a84c2bf2, parent = 1f35d76c).
+
+## Cycle 118 — screen-space refraction consumption (Dec 3, 2026)
+
+Mirror cycle 118: water.mat samples the RefractionPass texture
+with the resolved R/D/P offset — the shader half the cycle-117
+scaffold was built for. Trunk: Linkpoint-Android remote main
+11b5e5d2 (parent 9ec76b87, "feat(water): screen-space
+refraction — water.mat samples the RefractionPass texture
+(R/D/P)"). All eight source blobs fetched via the GitHub API
+PAT route this cycle and SHA-1-verified by recomputation (git
+blob frame, all MATCH; saved in goal
+hidden_files/scratch-c118-linux/ with commit.json +
+compare.json + diff.txt): water.mat 5570e66d…, WaterPrimRefraction.kt
+5504fd3a…, WaterPrimRender.kt 3e8e7061…, WaterPrimRenderer.kt
+3148b86f…, EnvironmentRenderer.kt b150854e…, WorldRenderer.kt
+69e63ee2…, WaterRefractionMaterialTest.kt df332104…,
+WaterPrimRefractionTest.kt 61c94cd6…. The .filamat blob
+40ab81a6… (33,157 B) also SHA-1-verified: SREV_TAM header,
+material version 81, `shadingModel : unlit` (water.mat :10),
+sampler table uNormalMap 1 / uNormalMap2 2 / uEnvironmentMap 3 /
+uRefractionMap 4 — binding 4 read from the binary, not
+assumed. Trunk verification: verify-plan.sh scoped ALL RUNS OK
+(176 core + 61 material tests) + WORLD COMPILE OK.
+
+Landed: screen-space refraction C ABI contract in
+include/linkpoint_base.h (uRefraction* uniform set: names,
+defaults 0.0/0.0/0.0/0.0/0.0/1.0, sampler binding 4, v81 unlit,
+gate uUseRefraction > 0.5, fog-path constant 0.6; pure helpers
+lp_water_refraction_bind_resolve / lp_water_refraction_fog_factor
+/ lp_water_refraction_sample_active, computed for real by the
+stub; +2 session verbs lp_region_water_bind_refraction_map /
+lp_water_prim_bind_refraction_map, identity-gated, same pattern
+as the cubemap bind; per-sync plan resolution reuses the
+already-declared lp_water_prim_refraction_resolve — +0 new plan
+symbols; the region plan is that same helper called with the
+EEP scales + SIMPLE defaults) + the eye-side-aware IOR eta
+update to the resolver (1/1.33 above the surface, 1.33 below
+it — the shader takes the plan's eta straight) + UPDATE cycle
+118 notes in the R/D/P section (SCOPE, model, traps, vectors,
+deliberately-not-declared) and the render-target section
+(WHAT THIS IS, traps, deliberately-not-declared — the
+"unconsumed" bullets are struck, not carried forward);
+docs/WATER-REFRACTION-PARAMETERS.md (model, trunk vectors,
+Filament consumption specified-not-built, Qt 6 consumption,
+traps, live legs L-WR-1–L-WR-10, base follow-ups BF-WR-1–
+BF-WR-5, the three known-unverified points as open items §8);
+tools/water_refraction_harness.cpp + stub extension + CMake
+target; T11 iorEtaInvertsBelowWater added to
+tools/r_d_p_refraction_harness.cpp; UPDATE notes in
+docs/R-D-P-REFRACTION-PARAMETERS.md (§2–§4, §6, §8) and
+docs/WATER-RENDER-TARGET-PARAMETERS.md (§3) and the
+water_target harness comment.
+
+Deliberately NOT declared: no Filament Texture /
+MaterialInstance / engine symbol, no per-eye / stereo pass
+symbol (stereo samples the last mono-pass texture), no
+underwater-variant symbol (underwater.mat has no surface to
+refract through), no finite-box-wall symbol (no wave terms),
+no water.mat / underwater.mat GLSL symbol (shader text is
+pinned on the CPU side, not carried on the ABI), no
+double-tone-mapping / transparent-ghost fix symbol (the two
+known-unverified points are open items, not symbols), no
+region-water plan symbol (the region plan IS the existing
+resolver), no per-frame tick symbol beyond the sync, no Qt
+symbol.
+
+Base-seed untouched (U-67 in flight there). Login screen +
+start-location control + animesh + E-1 + U-59 + E-3 +
+voice-gate + U-60 + eviction + camera + camera-floater +
+light-fade + LOD-policy + LOD-UI + retry-teleport +
+teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 + U-68
++ U-69 + U-74 + U-79 + E-4 + E-5 + E-7 + spot-projector +
+spot-shadows + material + HUD + diagnostics + i18n +
+language-section + layout-theme + scope + script-dialogs +
+streaming + filament + AO + photo-studio + omnifilter + U-51
++ U-52 + U-54 + U-55 + U-56 + U-57 + amblit + amblit wiring
++ ObjectMedia + media-playback + voice-signaling + U-32 +
+PR #7 + PR #5 + PR #15 + PR #20 + water-prims + water-draw +
+water-wall + displacer + PR #12 + env-map + underwater +
+cubemap-source + S/W/O + W/O-consumer + turbulence + analytic
+fallback + mesh/sculpt supply + Y dynamic waves + C caustics
++ TPV + V volumetric + R/D/P + preset-groups + render-settings
++ water-target contracts untouched (except the cycle-118
+UPDATE notes above); all 88 prior harnesses re-run, counts
+identical to the cycle-117 baseline except the R/D/P harness
+(82 -> 88, +4 T11 checks + 2 plan() LP_OK checks), zero
+compile warnings.
+
+Verified: water_refraction harness compiles clean (g++
+-std=c++17 -Wall -Wextra, zero warnings) + runs, all 59 stub
+checks pass (U1 15 uniform constants, F1 8 fog goldens, G1 5
+gate checks, B1 14 bind-resolve vectors, B2 4 bind verbs
+failing honestly, R1 10 region-plan checks, S1 2 fog-over-
+resolved-D checks, E1 1 NULL check); full suite TOTAL 7742
+[ok] across 89 harnesses (7677 cycle-117 baseline + 59 new +
+6 R/D/P T11), all exits 0, zero compile warnings, 0
+"  [FAIL]" lines; run log at goal hidden_files/scratch-c118-linux/
+run_all.log (stub compiled once to stub.o, then each harness
+linked against it). Local OpenSim answers on 127.0.0.1:9000
+(HTTP 404 = grid listening; grid was UP at cycle start and
+close, no restore needed); nothing downloaded, /tmp harness
+binaries removed.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+base .so link (no C ABI export yet); live refraction legs
+L-WR-1–L-WR-10 wait on the .so + Qt 6 + the Filament 3D view
++ a live session with scripted water prims; the three known-
+unverified points (double tone-mapping, transparent-blend
+ghost at low opacity, stereo last-mono-pass texture) are open
+items carried in the header + doc §8, not fixed here;
+animesh_harness.cpp still has NO CMake target (pre-existing
+since cycle 2, not fixed here).
+
+Catch-up for next cycle: base C ABI export landing → link
+real .so → all 89 harnesses live vs local OpenSim → Qt 6
+build proof on a machine with Qt.
+
+PUSH: local commit 16a1acf, pushed to Kaleaon/linkpoint-linux
+main as 49bf4f39dd48672e492c5e3cc88c21297b33af7b (remote tree
+36d5fd7ab7b9958e4c90ecbf150ba14c8feb764b == local tree,
+verified; remote head read immediately before push was
+still 716e5800, tree 3b0a6407 == local parent tree — no push
+race; ref updated directly, no 422 on the first attempt;
+remote head re-read after = 49bf4f39, parent = 716e5800).
