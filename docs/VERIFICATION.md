@@ -12332,3 +12332,11 @@ fixed here).
 Catch-up for next cycle: base C ABI export landing → link
 real .so → all 88 harnesses live vs local OpenSim → Qt 6
 build proof on a machine with Qt.
+
+PUSH: local commit 8be544a, pushed to Kaleaon/linkpoint-linux
+main as a84c2bf2997f63bf2a76e7d7b38f7a9c2e7422ca (remote tree
+fbe07cf621c69052c609c532f5d115f73c96e00a == local tree,
+verified; remote head read immediately before push was
+still 1f35d76c, tree 61dab3b2 == local parent tree — no push
+race; ref PATCHed, no 422 on the first attempt; remote head
+re-read after = a84c2bf2, parent = 1f35d76c).
