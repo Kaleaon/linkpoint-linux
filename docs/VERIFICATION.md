@@ -12464,3 +12464,114 @@ verified; remote head read immediately before push was
 still 716e5800, tree 3b0a6407 == local parent tree — no push
 race; ref updated directly, no 422 on the first attempt;
 remote head re-read after = 49bf4f39, parent = 716e5800).
+
+## Cycle 119 — per-eye refraction pass for the stereoscopic preview (Dec 3, 2026)
+
+Mirror cycle 119: WorldRenderer owns two more RefractionPass
+instances (left/right), sharing the mono pass's scene and
+camera, each resized in surfaceChanged to its eye viewport
+(width/2 and width-width/2), each rendered from its eye's
+pose and bound before that eye's main render — the stereo
+preview no longer samples the last mono-pass texture. Trunk:
+Linkpoint-Android remote main e5839404 (parent 11b5e5d2,
+"feat(water): per-eye refraction pass for the stereoscopic
+preview"; committed 2026-12-04T01:48:08Z = 19:48:08 CST Dec 3;
+CI #58 + Publish #79 success, v2.0.0.79 live 19:58 CST).
+Commit + full diff fetched via the GitHub API PAT route this
+cycle and saved in goal hidden_files/scratch-c119-linux/
+(commit.json + diff.txt). No new unit test in the trunk
+(frame-loop wiring over the existing RefractionPass, reused
+unchanged — compile-verified only); verify-plan.sh scoped ALL
+RUNS OK (176 core + 61 material tests) + WORLD COMPILE OK.
+
+Landed: per-eye refraction C ABI contract in
+include/linkpoint_base.h (LpWaterRefractionEye LEFT 0 / RIGHT 1
++ LP_WATER_REFRACTION_EYE_COUNT 2; pure helpers
+lp_water_refraction_eye_viewport /
+lp_water_refraction_eye_target_describe /
+lp_water_refraction_stereo_aspect /
+lp_water_refraction_eye_bind_needed, computed for real by the
+stub; +2 counted names lp_water_refraction_pass_texture +
+lp_water_refraction_bind_water_refraction_map, the single
+call-site bind verb; the per-eye pass lifecycle reuses the
+already-declared lp_water_refraction_pass_* verbs — +0) +
+UPDATE cycle 119 notes striking the stale "no per-eye pass"
+bullets in the render-target section (frame-loop hook + traps)
+and the consumption section (traps, known-unverified (3),
+deliberately-not-declared); docs/PER-EYE-REFRACTION-
+PARAMETERS.md (model, contract table, test vectors
+V1/T1/A1/N1/P1/B1/L1, Qt 6 consumption, Linux parameters,
+traps, live legs L-PE-1–L-PE-8, base follow-ups BF-WR-1–
+BF-WR-5); tools/per_eye_refraction_harness.cpp + stub
+extension + CMake target; docs/WATER-REFRACTION-
+PARAMETERS.md §8 item 3 struck (CLOSED) + §4 UPDATE note.
+
+Trunk choices pinned: three RefractionPass instances sharing
+scene + camera; eye resize width/2 (left) and width-width/2
+(right) — the odd pixel goes to the RIGHT eye (1921 ->
+960/961); the pass halves internally, so an eye target is
+half its eye viewport (quarter of the full width); stereo
+aspect halfW/max(height,1) with the LEFT halfW for both eyes;
+per-eye binds after update() and before each main render,
+winning over the ~1/s mono sync for that frame; a null eye
+texture is NO bind call at all (never a null bind, never
+refraction switched off); leaving stereo restores the mono
+texture on the TRANSITION (may be null before the first
+resize — the null-bind placeholder policy then applies); the
+cubemap capture still samples the mono texture (no per-eye
+pass there); the R/D/P plan is eye-independent (no per-eye
+plan symbol); two quarter-res targets of extra memory.
+
+Deliberately NOT declared: no Filament Texture / RenderTarget
+/ View handle symbol, no per-eye cubemap symbol, no stereo
+camera-rig symbol (XR-SEAM owns the rig), no per-eye R/D/P
+plan symbol, no double-tone-mapping / transparent-ghost fix
+symbol (the two known-unverified points stay open items, not
+symbols), no water.mat / underwater.mat GLSL symbol (no .mat
+change in the trunk), no Qt symbol.
+
+Base-seed untouched (U-67 in flight there). Login screen +
+start-location control + all prior contracts untouched
+(except the cycle-119 UPDATE notes above); all 89 prior
+harnesses re-run, counts identical to the cycle-118 baseline,
+zero compile warnings (the single "warning" string in
+run_all.log is a harness output line — log level enum INFO 0 /
+WARNING 1 / ERROR 2 — not a compiler warning).
+
+Verified: per-eye refraction harness compiles clean (g++
+-std=c++17 -Wall -Wextra, zero warnings) + runs, all 38 stub
+checks pass (V1 14 eye-viewport split checks, T1 8 eye-target
+shape checks, A1 4 stereo-aspect checks, N1 3 null-eye checks,
+P1 2 pass-texture checks, B1 4 single-call-site bind verbs
+failing honestly, L1 3 lifecycle NULL guards); full suite
+TOTAL 7780 [ok] across 90 harnesses (7742 cycle-118 baseline
++ 38 new), all exits 0, zero compile warnings, 0 "  [FAIL]"
+lines; run log at goal hidden_files/scratch-c119-linux/
+run_all.log (stub compiled once to stub.o, then each harness
+linked against it). Local OpenSim answers on 127.0.0.1:9000
+(HTTP 404 = grid listening; grid was UP at cycle start and
+close, no restore needed); nothing downloaded, /tmp harness
+binaries removed.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+base .so link (no C ABI export yet); live per-eye legs
+L-PE-1–L-PE-8 wait on the .so + Qt 6 + the Filament 3D view
++ a live session with scripted water prims + a stereoscopic
+preview run; the two known-unverified points (double
+tone-mapping, transparent-blend ghost at low opacity) stay
+open, carried in the header + doc §6; the cycle-118 point (3)
+"stereo samples the last mono-pass texture" is CLOSED by this
+chunk; animesh_harness.cpp still has NO CMake target
+(pre-existing since cycle 2, not fixed here).
+
+Catch-up for next cycle: base C ABI export landing → link
+real .so → all 90 harnesses live vs local OpenSim → Qt 6
+build proof on a machine with Qt.
+
+PUSH: local commit 4f27fe9, pushed to Kaleaon/linkpoint-linux
+main as 342800148df60d3627530d0d9f95f2aad413812e (remote tree
+57dd35881096d879005a4eaa13be8acfe9bc5f20 == local tree,
+verified; remote head read immediately before push was
+still d0f6add5, tree 8e7754d7 == local parent tree — no push
+race; ref PATCHed, no 422 on the first attempt; remote head
+re-read after = 34280014, parent = d0f6add5).
