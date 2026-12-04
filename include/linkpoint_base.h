@@ -39869,6 +39869,200 @@ LpStatus lp_chat_torn_off_prune(const char (*detached)[37],
                                 char (*out)[37], size_t cap,
                                 size_t* out_count);
 
+/* ---- Inventory favourites + filter tabs (be19cf5b slice 3,
+ * mirror cycle 140, Dec 4, 2026) ----
+ * Pinned from linkpoint-pc remote main be19cf5b (local twin
+ * c257520 in pc-seed), Inventory.kt — ONLY the inventory
+ * favourites + filter tabs slice. Do NOT fold in the other
+ * bundle slices (O7-a slice 1 landed cycle 138, chat
+ * modernisation cycle 139, minimap / adaptive quality /
+ * font scaling / O4 panels queued). The pure helpers run
+ * for real in the stub; the favourites save/load verbs are
+ * local filesystem operations and run for real too. No
+ * session verb here — the base is still not linked, and
+ * favourites are bridge-local by design (a viewer
+ * convenience, never grid state).
+ *
+ * Asset-type numbers are pinned NUMERICALLY from
+ * Inventory.kt — do not rename 49 or 57 without checking
+ * llassettype.h (49 is the mesh family member; 57 is the
+ * PC slice's second texture-family member). The named
+ * constants below are the llassettype.h values the slice
+ * uses; the two unpinned numbers stay literals in the
+ * matcher, exactly as the PC wrote them. */
+#define LP_ASSET_TYPE_TEXTURE    0
+#define LP_ASSET_TYPE_SOUND      1
+#define LP_ASSET_TYPE_CLOTHING   5
+#define LP_ASSET_TYPE_OBJECT     6
+#define LP_ASSET_TYPE_LSL_TEXT   10
+#define LP_ASSET_TYPE_BODYPART   13
+#define LP_ASSET_TYPE_ANIMATION  20
+#define LP_ASSET_TYPE_GESTURE    21
+
+/* Filter tabs, in the PC's declaration order (the tab row
+ * iterates the enum in this order; ALL first, OTHER last).
+ * Labels are the PC's exact strings, star included. */
+typedef enum LpInventoryFilterTab {
+    LP_INV_TAB_ALL = 0,
+    LP_INV_TAB_FAVOURITES = 1,
+    LP_INV_TAB_TEXTURES = 2,
+    LP_INV_TAB_OBJECTS = 3,
+    LP_INV_TAB_WEARABLES = 4,
+    LP_INV_TAB_MEDIA = 5,
+    LP_INV_TAB_SCRIPTS = 6,
+    LP_INV_TAB_OTHER = 7,
+    LP_INV_TAB_COUNT = 8
+} LpInventoryFilterTab;
+
+/* lp_inventory_filter_tab_label — the tab's UI label:
+ * "All", "★ Favourites", "Textures", "Objects",
+ * "Wearables", "Sound & Anim", "Scripts", "Other".
+ * Returns NULL for an out-of-range tab. Pure. */
+const char* lp_inventory_filter_tab_label(LpInventoryFilterTab tab);
+
+/* lp_inventory_item_matches_tab — PcInventoryFilterTab
+ * family rule (Inventory.kt inventoryItemMatchesTab):
+ * ALL and FAVOURITES always match (FAVOURITES is
+ * filtered by id in the tree functions, not here);
+ * TEXTURES 0/57, OBJECTS 6/49, WEARABLES 5/13,
+ * MEDIA 1/20/21, SCRIPTS 10, OTHER = none of those
+ * ten. Returns 1 match, 0 no match, -1 for a NULL
+ * item or an out-of-range tab. Pure. */
+int lp_inventory_item_matches_tab(const LpInventoryItem* item,
+                                  LpInventoryFilterTab tab);
+
+/* lp_inventory_filter_items_by_tab — the kept item ids,
+ * in input order (Inventory.kt filterInventoryTreeByTab,
+ * flattened: the Linux inventory model is flat arrays,
+ * not a tree node type). ALL returns every id unchanged.
+ * For FAVOURITES an item is kept only when its id is in
+ * favourite_ids. `*out_count` receives the total kept
+ * (which may exceed cap — the caller re-calls with
+ * room). Returns LP_OK, or LP_INVALID_ARGUMENT for a
+ * NULL items pointer with count > 0, a NULL
+ * favourite_ids pointer with favourite_count > 0, a
+ * NULL out_count, or a NULL out pointer with cap > 0.
+ * Pure: computed for real by the stub. */
+LpStatus lp_inventory_filter_items_by_tab(const LpInventoryItem* items,
+                                          size_t count,
+                                          LpInventoryFilterTab tab,
+                                          const char (*favourite_ids)[37],
+                                          size_t favourite_count,
+                                          char (*out_ids)[37], size_t cap,
+                                          size_t* out_count);
+
+/* lp_inventory_visible_folders_for_tab — the folder ids
+ * that survive the tab filter, in skeleton order
+ * (Inventory.kt: "folders survive only on a kept item's
+ * path"). A folder survives iff at least one kept item
+ * sits in it or in any folder below it, walking
+ * parent_id links (cycle-safe: a repeated id stops the
+ * walk). ALL keeps every folder. `*out_count` receives
+ * the total (which may exceed cap). Same returns as
+ * lp_inventory_filter_items_by_tab, plus a NULL
+ * folders pointer with folder_count > 0 is invalid.
+ * Pure: computed for real by the stub. */
+LpStatus lp_inventory_visible_folders_for_tab(
+    const LpInventoryFolder* folders, size_t folder_count,
+    const LpInventoryItem* items, size_t item_count,
+    LpInventoryFilterTab tab,
+    const char (*favourite_ids)[37], size_t favourite_count,
+    char (*out_ids)[37], size_t cap, size_t* out_count);
+
+/* Inventory favourites file (PcInventoryFavourites):
+ * one id per line under a "# linkpoint-inventory-favourites
+ * v1" header, ids sorted lexicographically. Linux
+ * parameter: the file lives in the XDG config dir,
+ * ~/.config/linkpoint/linkpoint-inventory-favourites.txt
+ * (the PC writes it next to the install; the Linux shell
+ * never writes into its install tree). */
+#define LP_INVENTORY_FAVOURITES_FILE_NAME \
+    "linkpoint-inventory-favourites.txt"
+#define LP_INVENTORY_FAVOURITES_HEADER \
+    "# linkpoint-inventory-favourites v1"
+
+/* lp_inventory_favourites_serialize — the v1 file text
+ * for `ids` (sorted, header first, one id per line,
+ * trailing newline after every line including the last).
+ * `*out_len` receives the full length including the
+ * NUL. Returns LP_OK, or LP_INVALID_ARGUMENT for a NULL
+ * ids pointer with count > 0, a NULL out_len, or a NULL
+ * out / too-small out_cap. Pure. */
+LpStatus lp_inventory_favourites_serialize(const char (*ids)[37],
+                                           size_t count,
+                                           char* out, size_t out_cap,
+                                           size_t* out_len);
+
+/* lp_inventory_favourites_parse — the v1 file text back
+ * into ids (PcInventoryFavourites.parse): FAIL-OPEN —
+ * NULL or blank text parses to an empty set, never an
+ * error; comment lines (#) and blank lines are skipped;
+ * a line that is not a well-formed UUID (36 chars, hex
+ * with dashes at 8/13/18/23) is skipped, never fatal;
+ * duplicates collapse (the PC parses into a Set).
+ * Output order is first-seen order. `*out_count`
+ * receives the total parsed (which may exceed cap).
+ * Returns LP_OK, or LP_INVALID_ARGUMENT for a NULL
+ * out_count or a NULL out pointer with cap > 0. Pure. */
+LpStatus lp_inventory_favourites_parse(const char* text,
+                                       char (*out)[37], size_t cap,
+                                       size_t* out_count);
+
+/* lp_inventory_favourites_toggle — the set with item_id
+ * added when absent, removed when present
+ * (PcInventoryFavourites.toggle). Removal preserves the
+ * input order; an added id is appended. `*out_count`
+ * receives the total (which may exceed cap). Returns
+ * LP_OK, or LP_INVALID_ARGUMENT for a NULL item_id, a
+ * NULL ids pointer with count > 0, a NULL out_count, or
+ * a NULL out pointer with cap > 0. Pure. */
+LpStatus lp_inventory_favourites_toggle(const char (*ids)[37],
+                                        size_t count,
+                                        const char* item_id,
+                                        char (*out)[37], size_t cap,
+                                        size_t* out_count);
+
+/* lp_inventory_favourites_contains — 1 when item_id is
+ * in ids, 0 when not, -1 for a NULL item_id or a NULL
+ * ids pointer with count > 0. Pure. */
+int lp_inventory_favourites_contains(const char (*ids)[37],
+                                     size_t count,
+                                     const char* item_id);
+
+/* lp_inventory_favourites_file_path — the XDG favourites
+ * path: <config-dir>/linkpoint/<file name>, where the
+ * config dir comes from o7a_xdg_config_dir (the same
+ * helper the snooze path uses). `*out_len` receives the
+ * full length including the NUL. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT for a NULL out_len or a NULL out /
+ * too-small out_cap. Pure. */
+LpStatus lp_inventory_favourites_file_path(char* out, size_t out_cap,
+                                           size_t* out_len);
+
+/* lp_inventory_favourites_save — write the v1 file text
+ * for `ids` to `path` via lp_layout_save_atomic (temp
+ * file in the same directory + fsync + rename(2); no
+ * temp remains on success or failure). Returns LP_OK, or
+ * LP_INVALID_ARGUMENT for a NULL path or a NULL ids
+ * pointer with count > 0, or LP_ILLEGAL_STATE when the
+ * write fails. Runs for real against the local
+ * filesystem. */
+LpStatus lp_inventory_favourites_save(const char* path,
+                                      const char (*ids)[37],
+                                      size_t count);
+
+/* lp_inventory_favourites_load — read the v1 file at
+ * `path` back into ids (PcInventoryFavourites.load):
+ * FAIL-OPEN — a missing file loads as an empty set
+ * (LP_OK, count 0), never an error; a corrupt file
+ * parses to whatever well-formed ids it holds. Same
+ * returns as lp_inventory_favourites_parse, plus a NULL
+ * path is invalid. Runs for real against the local
+ * filesystem. */
+LpStatus lp_inventory_favourites_load(const char* path,
+                                      char (*out)[37], size_t cap,
+                                      size_t* out_count);
+
 }
 #endif
 

@@ -27277,4 +27277,381 @@ LpStatus lp_chat_torn_off_prune(const char (*detached)[37],
     return LP_OK;
 }
 
+/* ---- Inventory favourites + filter tabs (be19cf5b slice 3,
+ * mirror cycle 140) ----
+ * The pure helpers run for real; lp_inventory_favourites_
+ * save/load are local filesystem operations and run for
+ * real too. No session verb here — the base is still not
+ * linked. */
+
+static bool invfav_is_hex(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+           (c >= 'A' && c <= 'F');
+}
+
+/* Well-formed UUID text: 36 chars, hex with dashes at
+ * 8/13/18/23 (the shape Uuid.parse accepts for the ids
+ * the PC writes; anything else is a corrupt line and is
+ * skipped, never fatal). */
+static bool invfav_is_uuid(const char* s) {
+    if (s == nullptr) return false;
+    if (std::strlen(s) != 36) return false;
+    for (int k = 0; k < 36; ++k) {
+        if (k == 8 || k == 13 || k == 18 || k == 23) {
+            if (s[k] != '-') return false;
+        } else if (!invfav_is_hex(s[k])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static int invfav_find_uuid(const char (*arr)[37], size_t count,
+                            const char* id) {
+    for (size_t k = 0; k < count; ++k) {
+        if (std::strcmp(arr[k], id) == 0) return static_cast<int>(k);
+    }
+    return -1;
+}
+
+const char* lp_inventory_filter_tab_label(LpInventoryFilterTab tab) {
+    switch (tab) {
+        case LP_INV_TAB_ALL: return "All";
+        case LP_INV_TAB_FAVOURITES: return "★ Favourites";
+        case LP_INV_TAB_TEXTURES: return "Textures";
+        case LP_INV_TAB_OBJECTS: return "Objects";
+        case LP_INV_TAB_WEARABLES: return "Wearables";
+        case LP_INV_TAB_MEDIA: return "Sound & Anim";
+        case LP_INV_TAB_SCRIPTS: return "Scripts";
+        case LP_INV_TAB_OTHER: return "Other";
+        default: return nullptr;
+    }
+}
+
+int lp_inventory_item_matches_tab(const LpInventoryItem* item,
+                                  LpInventoryFilterTab tab) {
+    if (item == nullptr) return -1;
+    switch (tab) {
+        case LP_INV_TAB_ALL:
+        case LP_INV_TAB_FAVOURITES:
+            return 1;
+        case LP_INV_TAB_TEXTURES:
+            return (item->asset_type == 0 || item->asset_type == 57)
+                       ? 1
+                       : 0;
+        case LP_INV_TAB_OBJECTS:
+            return (item->asset_type == 6 || item->asset_type == 49)
+                       ? 1
+                       : 0;
+        case LP_INV_TAB_WEARABLES:
+            return (item->asset_type == 5 || item->asset_type == 13)
+                       ? 1
+                       : 0;
+        case LP_INV_TAB_MEDIA:
+            return (item->asset_type == 1 || item->asset_type == 20 ||
+                    item->asset_type == 21)
+                       ? 1
+                       : 0;
+        case LP_INV_TAB_SCRIPTS:
+            return item->asset_type == 10 ? 1 : 0;
+        case LP_INV_TAB_OTHER:
+            return (item->asset_type != 0 && item->asset_type != 57 &&
+                    item->asset_type != 6 && item->asset_type != 49 &&
+                    item->asset_type != 5 && item->asset_type != 13 &&
+                    item->asset_type != 1 && item->asset_type != 20 &&
+                    item->asset_type != 21 && item->asset_type != 10)
+                       ? 1
+                       : 0;
+        default:
+            return -1;
+    }
+}
+
+static bool invfav_item_kept(const LpInventoryItem* item,
+                             LpInventoryFilterTab tab,
+                             const char (*favourite_ids)[37],
+                             size_t favourite_count) {
+    if (lp_inventory_item_matches_tab(item, tab) != 1) return false;
+    if (tab == LP_INV_TAB_FAVOURITES) {
+        return invfav_find_uuid(favourite_ids, favourite_count,
+                                item->id) >= 0;
+    }
+    return true;
+}
+
+LpStatus lp_inventory_filter_items_by_tab(
+    const LpInventoryItem* items, size_t count,
+    LpInventoryFilterTab tab,
+    const char (*favourite_ids)[37], size_t favourite_count,
+    char (*out_ids)[37], size_t cap, size_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (items == nullptr && count > 0) return LP_INVALID_ARGUMENT;
+    if (favourite_ids == nullptr && favourite_count > 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (out_ids == nullptr && cap > 0) return LP_INVALID_ARGUMENT;
+    if (tab < LP_INV_TAB_ALL || tab >= LP_INV_TAB_COUNT) {
+        return LP_INVALID_ARGUMENT;
+    }
+    size_t kept = 0;
+    for (size_t k = 0; k < count; ++k) {
+        if (!invfav_item_kept(&items[k], tab, favourite_ids,
+                              favourite_count)) {
+            continue;
+        }
+        if (kept < cap && out_ids != nullptr) {
+            std::memcpy(out_ids[kept], items[k].id, 37);
+        }
+        ++kept;
+    }
+    *out_count = kept;
+    return LP_OK;
+}
+
+static int invfav_folder_index(const LpInventoryFolder* folders,
+                               size_t count, const char* id) {
+    for (size_t k = 0; k < count; ++k) {
+        if (std::strcmp(folders[k].id, id) == 0) {
+            return static_cast<int>(k);
+        }
+    }
+    return -1;
+}
+
+LpStatus lp_inventory_visible_folders_for_tab(
+    const LpInventoryFolder* folders, size_t folder_count,
+    const LpInventoryItem* items, size_t item_count,
+    LpInventoryFilterTab tab,
+    const char (*favourite_ids)[37], size_t favourite_count,
+    char (*out_ids)[37], size_t cap, size_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (folders == nullptr && folder_count > 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (items == nullptr && item_count > 0) return LP_INVALID_ARGUMENT;
+    if (favourite_ids == nullptr && favourite_count > 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (out_ids == nullptr && cap > 0) return LP_INVALID_ARGUMENT;
+    if (tab < LP_INV_TAB_ALL || tab >= LP_INV_TAB_COUNT) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* Mark every folder on a kept item's path: walk each
+     * kept item's parent chain up to the root. The walk
+     * is bounded by folder_count + 1 steps, so a corrupt
+     * parent cycle stops instead of looping. */
+    std::string marked(folder_count, '\0');
+    for (size_t k = 0; k < item_count; ++k) {
+        if (!invfav_item_kept(&items[k], tab, favourite_ids,
+                              favourite_count)) {
+            continue;
+        }
+        const char* cur = items[k].parent_id;
+        for (size_t step = 0; step <= folder_count; ++step) {
+            if (cur == nullptr || cur[0] == '\0') break;
+            int idx = invfav_folder_index(folders, folder_count, cur);
+            if (idx < 0) break;
+            if (marked[static_cast<size_t>(idx)] != 0) break;
+            marked[static_cast<size_t>(idx)] = 1;
+            cur = folders[idx].parent_id;
+        }
+    }
+    size_t kept = 0;
+    for (size_t k = 0; k < folder_count; ++k) {
+        if (marked[k] == 0) continue;
+        if (kept < cap && out_ids != nullptr) {
+            std::memcpy(out_ids[kept], folders[k].id, 37);
+        }
+        ++kept;
+    }
+    *out_count = kept;
+    return LP_OK;
+}
+
+/* The v1 file text for `ids`, ids sorted lexicographically
+ * (the PC sorts the string forms). Insertion sort — the
+ * set is small and the order must be deterministic. */
+static std::string invfav_serialize_string(const char (*ids)[37],
+                                           size_t count) {
+    std::string out(LP_INVENTORY_FAVOURITES_HEADER);
+    out += "\n";
+    /* Sort a copy by insertion (the set is small and the
+     * order must be deterministic), then emit. */
+    char* buf = nullptr;
+    if (count > 0) {
+        buf = new char[count * 37];
+        for (size_t k = 0; k < count; ++k) {
+            std::memcpy(buf + k * 37, ids[k], 37);
+        }
+        for (size_t k = 1; k < count; ++k) {
+            char tmp[37];
+            std::memcpy(tmp, buf + k * 37, 37);
+            size_t j = k;
+            while (j > 0 &&
+                   std::strcmp(buf + (j - 1) * 37, tmp) > 0) {
+                std::memcpy(buf + j * 37, buf + (j - 1) * 37, 37);
+                --j;
+            }
+            std::memcpy(buf + j * 37, tmp, 37);
+        }
+        for (size_t k = 0; k < count; ++k) {
+            out.append(buf + k * 37, std::strlen(buf + k * 37));
+            out += "\n";
+        }
+        delete[] buf;
+    }
+    return out;
+}
+
+LpStatus lp_inventory_favourites_serialize(const char (*ids)[37],
+                                           size_t count,
+                                           char* out, size_t out_cap,
+                                           size_t* out_len) {
+    if (out_len == nullptr) return LP_INVALID_ARGUMENT;
+    if (ids == nullptr && count > 0) return LP_INVALID_ARGUMENT;
+    std::string built = invfav_serialize_string(ids, count);
+    *out_len = built.size() + 1;
+    if (out == nullptr || out_cap == 0) return LP_INVALID_ARGUMENT;
+    if (out_cap < built.size() + 1) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, built.c_str(), built.size() + 1);
+    return LP_OK;
+}
+
+/* Parse one line: trim whitespace, skip blanks and
+ * comments, keep only well-formed UUIDs, dedupe
+ * (first-seen order). */
+static size_t invfav_parse_into(const char* text, char (*out)[37],
+                                size_t cap) {
+    size_t kept = 0;
+    if (text == nullptr) return 0;
+    const char* p = text;
+    while (*p != '\0') {
+        const char* eol = std::strchr(p, '\n');
+        size_t len = eol != nullptr
+                         ? static_cast<size_t>(eol - p)
+                         : std::strlen(p);
+        /* Trim trailing \r / spaces / tabs. */
+        while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ' ||
+                           p[len - 1] == '\t')) {
+            --len;
+        }
+        while (len > 0 && (*p == ' ' || *p == '\t')) {
+            ++p;
+            --len;
+        }
+        if (len > 0 && len < 37 && p[0] != '#') {
+            char line[37];
+            std::memcpy(line, p, len);
+            line[len] = '\0';
+            if (invfav_is_uuid(line) &&
+                invfav_find_uuid(out, kept, line) < 0) {
+                if (kept < cap && out != nullptr) {
+                    std::memcpy(out[kept], line, 37);
+                }
+                ++kept;
+            }
+        }
+        if (eol == nullptr) break;
+        p = eol + 1;
+    }
+    return kept;
+}
+
+LpStatus lp_inventory_favourites_parse(const char* text,
+                                       char (*out)[37], size_t cap,
+                                       size_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (out == nullptr && cap > 0) return LP_INVALID_ARGUMENT;
+    *out_count = invfav_parse_into(text, out, cap);
+    return LP_OK;
+}
+
+LpStatus lp_inventory_favourites_toggle(const char (*ids)[37],
+                                        size_t count,
+                                        const char* item_id,
+                                        char (*out)[37], size_t cap,
+                                        size_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (item_id == nullptr) return LP_INVALID_ARGUMENT;
+    if (ids == nullptr && count > 0) return LP_INVALID_ARGUMENT;
+    if (out == nullptr && cap > 0) return LP_INVALID_ARGUMENT;
+    int at = invfav_find_uuid(ids, count, item_id);
+    size_t total = at >= 0 ? count - 1 : count + 1;
+    size_t written = 0;
+    for (size_t k = 0; k < count; ++k) {
+        if (static_cast<int>(k) == at) continue;
+        if (written < cap && out != nullptr) {
+            std::memcpy(out[written], ids[k], 37);
+        }
+        ++written;
+    }
+    if (at < 0) {
+        if (written < cap && out != nullptr) {
+            std::memcpy(out[written], item_id,
+                        std::strlen(item_id) + 1);
+        }
+        ++written;
+    }
+    *out_count = total;
+    (void)written;
+    return LP_OK;
+}
+
+int lp_inventory_favourites_contains(const char (*ids)[37],
+                                     size_t count,
+                                     const char* item_id) {
+    if (item_id == nullptr) return -1;
+    if (ids == nullptr && count > 0) return -1;
+    return invfav_find_uuid(ids, count, item_id) >= 0 ? 1 : 0;
+}
+
+LpStatus lp_inventory_favourites_file_path(char* out, size_t out_cap,
+                                           size_t* out_len) {
+    if (out_len == nullptr) return LP_INVALID_ARGUMENT;
+    char dir[4096];
+    LpStatus st = o7a_xdg_config_dir(dir, sizeof(dir), nullptr);
+    if (st != LP_OK) return st;
+    std::string path(dir);
+    path += "/linkpoint/";
+    path += LP_INVENTORY_FAVOURITES_FILE_NAME;
+    *out_len = path.size() + 1;
+    if (out == nullptr || out_cap == 0) return LP_INVALID_ARGUMENT;
+    if (out_cap < path.size() + 1) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, path.c_str(), path.size() + 1);
+    return LP_OK;
+}
+
+LpStatus lp_inventory_favourites_save(const char* path,
+                                      const char (*ids)[37],
+                                      size_t count) {
+    if (path == nullptr) return LP_INVALID_ARGUMENT;
+    if (ids == nullptr && count > 0) return LP_INVALID_ARGUMENT;
+    std::string built = invfav_serialize_string(ids, count);
+    return lp_layout_save_atomic(path, built.c_str());
+}
+
+LpStatus lp_inventory_favourites_load(const char* path,
+                                      char (*out)[37], size_t cap,
+                                      size_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (path == nullptr) return LP_INVALID_ARGUMENT;
+    if (out == nullptr && cap > 0) return LP_INVALID_ARGUMENT;
+    std::FILE* f = std::fopen(path, "rb");
+    if (f == nullptr) return LP_OK; /* missing file: empty set */
+    std::string text;
+    char chunk[4096];
+    size_t n;
+    while ((n = std::fread(chunk, 1, sizeof(chunk), f)) > 0) {
+        text.append(chunk, n);
+    }
+    std::fclose(f);
+    *out_count = invfav_parse_into(text.c_str(), out, cap);
+    return LP_OK;
+}
+
 } // extern "C"

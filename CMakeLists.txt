@@ -2053,3 +2053,20 @@ add_executable(chat_modernisation_harness
     tools/chat_modernisation_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(chat_modernisation_harness PRIVATE include)
+
+# inventory_favourites_harness — mirror cycle 140 (Dec 4, 2026):
+# linkpoint-pc remote main be19cf5b ("Modernization pass 2:
+# ..., inventory favourites + filter tabs, ...", local twin
+# c257520). ONLY slice 3: the 8 filter tabs (ALL / FAVOURITES
+# / TEXTURES / OBJECTS / WEARABLES / MEDIA / SCRIPTS / OTHER),
+# the family matcher, the tree filter (folders survive only
+# on a kept item's path), and the per-install favourites set
+# (v1 file, fail-open load, atomic save, XDG path). All pure
+# helpers computed for real by the stub; the favourites
+# save/load verbs are local filesystem operations and run
+# for real too. Same standing as the other harnesses: a
+# LINK CHECK ONLY. No Qt 6 build.
+add_executable(inventory_favourites_harness
+    tools/inventory_favourites_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(inventory_favourites_harness PRIVATE include)
