@@ -1819,3 +1819,24 @@ add_executable(water_refraction_harness
     tools/water_refraction_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(water_refraction_harness PRIVATE include)
+
+# per_eye_refraction_harness — mirror cycle 119 (Dec 3, 2026):
+# Per-eye refraction pass for the stereoscopic preview from
+# Android remote main e5839404 ("feat(water): per-eye
+# refraction pass for the stereoscopic preview"). The pure
+# helpers (eye-viewport split with the odd pixel to the
+# right eye, eye target shape, stereo aspect, null-eye
+# predicate) are computed for real by the stub against
+# the trunk's WorldRenderer.surfaceChanged / doFrame
+# stereo-branch rules; the pass-texture accessor returns
+# NULL and the single call-site bind verb fails honestly
+# (no Filament engine in the stub). The cycle-118 point
+# "stereo samples the last mono-pass texture" is CLOSED
+# by this chunk; the other two known-unverified points
+# (double tone-mapping, transparent-blend ghost) stay
+# open items, not checks. Same standing as the other
+# harnesses: a LINK CHECK ONLY. No Qt 6 build.
+add_executable(per_eye_refraction_harness
+    tools/per_eye_refraction_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(per_eye_refraction_harness PRIVATE include)

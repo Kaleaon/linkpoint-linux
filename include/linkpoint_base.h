@@ -34602,7 +34602,11 @@ LpStatus lp_render_get_display_power_telemetry(
  *   stereoscopic preview and the 360° cubemap capture
  *   get NO refraction pass yet (the texture is
  *   unconsumed; a per-eye pass is a follow-up for the
- *   shader-consumption chunk).
+ *   shader-consumption chunk — UPDATE cycle 118: the
+ *   texture IS consumed now; UPDATE cycle 119: the
+ *   stereoscopic preview HAS per-eye passes now —
+ *   e5839404; only the cubemap capture still has
+ *   none and still samples the mono texture).
  * - Trunk verification: verify-plan.sh scoped ALL RUNS
  *   OK (175 core incl. new WaterRenderLayersTest 10/10
  *   + 50 material tests) + WORLD COMPILE OK. Labelled
@@ -34642,7 +34646,10 @@ LpStatus lp_render_get_display_power_telemetry(
  * the SCREEN-SPACE REFRACTION CONSUMPTION section);
  * stereo + cubemap have no pass — a caller rendering
  * them must not assume a refraction texture exists
- * for those paths.
+ * for those paths (UPDATE cycle 119: STEREO now has
+ * per-eye passes — e5839404, PER-EYE REFRACTION PASS
+ * section; the cubemap capture still has none and
+ * still samples the mono texture).
  *
  * COUNTED NAMES (this section): +5 session verbs — the
  * pass lifecycle (create / destroy / resize / render /
@@ -35039,7 +35046,9 @@ LpStatus lp_water_refraction_pass_is_ready(
  * rebuilds the target as a fresh Texture object, so
  * an identity check IS the rebind trigger; stereo
  * samples the LAST mono-pass texture (no per-eye
- * pass yet).
+ * pass yet — UPDATE cycle 119: CLOSED, e5839404;
+ * each eye now renders its own pass and binds its
+ * own texture before its main render).
  *
  * KNOWN UNVERIFIED POINTS (carried from the .mat
  * comment, NOT fixed silently — the trunk records
@@ -35054,7 +35063,10 @@ LpStatus lp_water_refraction_pass_is_ready(
  * colour, so a faint un-offset ghost remains at low
  * opacity; (3) STEREO samples the last mono-pass
  * texture — the stereoscopic preview has no
- * refraction pass and a per-eye pass is a follow-up.
+ * refraction pass and a per-eye pass is a follow-up
+ * (UPDATE cycle 119: CLOSED by e5839404 — the
+ * per-eye contract lives in the PER-EYE REFRACTION
+ * PASS section; (1) and (2) stay open).
  * See docs/WATER-REFRACTION-PARAMETERS.md §8.
  *
  * COUNTED NAMES (this section): +2 session verbs —
@@ -35228,7 +35240,10 @@ LpStatus lp_water_prim_bind_refraction_map(LpTextureHandle texture);
  * two bind verbs above); no per-eye / stereo pass
  * symbol (mono path only — the stereoscopic preview
  * samples the last mono-pass texture; a per-eye pass
- * is a follow-up); no underwater-variant symbol
+ * is a follow-up — UPDATE cycle 119: the follow-up
+ * HAS now landed — e5839404; the per-eye contract
+ * lives in the PER-EYE REFRACTION PASS section, so
+ * this bullet is struck, not carried forward); no underwater-variant symbol
  * (underwater.mat has no surface to refract through
  * and does not consume R/D/P); no finite-box-wall
  * symbol (the walls have no wave terms and do not
@@ -35246,6 +35261,301 @@ LpStatus lp_water_prim_bind_refraction_map(LpTextureHandle texture);
  * IS the cadence — the uniforms are set
  * unconditionally every sync); no Qt symbol (Qt 6
  * owns only the surrounding UI). */
+
+/* ==========================================================================
+ * PER-EYE REFRACTION PASS — the stereoscopic preview
+ * renders its own behind-water scene per eye, mirror
+ * cycle 119 (Dec 3, 2026), trunk Linkpoint-Android
+ * remote main e5839404 (parent 11b5e5d2,
+ * "feat(water): per-eye refraction pass for the
+ * stereoscopic preview"). Files in e5839404 (3,
+ * +88/−18): app/.../world/RefractionPass.kt +8/−7 +
+ * WorldRenderer.kt +77/−9 + materials/water.mat +3/−2
+ * (comment only — no .mat change; water.mat already
+ * samples uRefractionMap). Commit + diff fetched via
+ * the GitHub API PAT route this cycle and saved in
+ * goal hidden_files/scratch-c119-linux/ (commit.json
+ * + diff.txt). Do NOT re-derive the values below
+ * from the stale local Android tree. No new unit test
+ * in the trunk (frame-loop wiring over the existing
+ * RefractionPass, reused unchanged — compile-verified
+ * only, per the repo rule for app/.../world/);
+ * verify-plan.sh scoped ALL RUNS OK (176 core + 61
+ * material tests) + WORLD COMPILE OK.
+ *
+ * WHAT THIS IS: the cycle-118 consumption contract
+ * bound ONE texture (the mono pass's) into both
+ * waters, so the stereoscopic preview sampled the
+ * last mono-pass texture in both halves. This section
+ * declares the per-eye surface: WorldRenderer owns
+ * TWO MORE RefractionPass instances (left/right),
+ * sharing the mono pass's scene and camera, each
+ * resized to its eye viewport, each rendered from
+ * the pose the camera holds and bound before that
+ * eye's main render. The mono pass is unchanged —
+ * the three passes are three instances of the same
+ * class, and the existing pass lifecycle
+ * (create/destroy/resize/render/is_ready) covers
+ * each of them; this section adds only the eye split,
+ * the eye target shape, the stereo aspect, the
+ * null-eye rule, the pass-texture accessor, and the
+ * single call-site bind verb.
+ *
+ * THE MODEL (WorldRenderer.kt + RefractionPass.kt,
+ * trunk choices):
+ * - Three passes, one class. refractionPass (mono) +
+ *   refractionPassLeft + refractionPassRight, all
+ *   RefractionPass(engine, scene, camera) — same
+ *   scene, same camera. The pass reads whatever pose
+ *   the shared camera holds when it renders, so each
+ *   eye's pass renders the behind-water scene from
+ *   its eye's pose. All three are destroyed with the
+ *   renderer.
+ * - Eye resize (surfaceChanged). The pass halves
+ *   internally (same half-res rule as the mono pass),
+ *   so each eye TARGET is half its eye viewport:
+ *   left resize(width / 2, height), right resize
+ *   (width − width / 2, height) — the odd pixel goes
+ *   to the RIGHT eye (1921 -> 960 / 961), so the two
+ *   eye viewports always sum to the full width and
+ *   the half-res targets keep the stereo aspect the
+ *   camera is projected with. Resize is a no-op once
+ *   sized; the passes are ready whenever the mono
+ *   pass is, so the stereo branch never binds a null
+ *   eye texture in practice.
+ * - Stereo aspect. The camera is projected with
+ *   stereoAspect = halfW / max(viewportHeight, 1)
+ *   (halfW = width / 2, the LEFT eye's width — both
+ *   eyes project at the same aspect; the right eye
+ *   differs by at most one pixel of width).
+ * - doFrame stereo branch, per eye, in order:
+ *   lookAt the eye pose; render that eye's pass;
+ *   bind that eye's texture (bindWaterRefractionMap);
+ *   render the eye's main view. The binds land after
+ *   update() and before each main render, so they win
+ *   over the ~1/s mono bind syncEnvironment applies
+ *   for that frame. A null eye texture (pass not yet
+ *   resized) leaves the current bind ALONE instead of
+ *   switching refraction off for that eye — the trunk
+ *   is `texture?.let { bindWaterRefractionMap(it) }`,
+ *   i.e. no bind call at all, never a null bind.
+ * - The single call site. bindWaterRefractionMap
+ *   binds ONE texture to the region water AND every
+ *   prim-water instance (the same two binds
+ *   syncEnvironment applies for the mono pass), so
+ *   one verb owns the pair; both renderers
+ *   identity-gate, so re-binding the texture already
+ *   applied is a no-op, and binding left then right
+ *   in one frame applies each in turn. A null texture
+ *   binds the white placeholder with uUseRefraction 0
+ *   (the renderers' policy) — the stereo branch never
+ *   passes null, but the mono-restore bind may,
+ *   before the first resize.
+ * - Leaving stereo. The mono branch restores the mono
+ *   texture the moment stereo ends
+ *   (bindWaterRefractionMap(refractionPass.texture))
+ *   instead of waiting up to a second for the next
+ *   syncEnvironment — the water materials still hold
+ *   the right-eye texture at that point, so the
+ *   restore is unconditional on the transition, not
+ *   on the sync cadence.
+ * - The cubemap capture still samples the MONO
+ *   texture (no per-eye pass there). The mono bind in
+ *   syncEnvironment only ever (re)asserts the mono
+ *   texture now.
+ * - Memory. Two quarter-res targets (each eye target
+ *   is half its eye viewport); the pass render itself
+ *   is unavoidable — each eye needs its own
+ *   behind-water scene.
+ *
+ * TRUNK VECTORS: none new — the trunk adds no unit
+ * test for this chunk (frame-loop wiring,
+ * compile-verified only). This contract's checks live
+ * in tools/per_eye_refraction_harness.cpp: the eye
+ * split (1920 -> 960/960, 1921 -> 960/961, 1 -> 0/1),
+ * the eye target shape (half the eye viewport, min
+ * 1×1), the stereo aspect (halfW / max(height, 1)),
+ * the null-eye rule, the pass-texture accessor, and
+ * the single call-site bind verb failing honestly.
+ * See docs/PER-EYE-REFRACTION-PARAMETERS.md §4.
+ *
+ * TRAPS (do not "fix" them): the odd pixel goes to
+ * the RIGHT eye (width − width/2), not the left — the
+ * split is (w/2, w − w/2), never (w/2, w/2) with a
+ * pixel dropped; the pass halves INTERNALLY, so an
+ * eye target is half the EYE viewport (quarter of
+ * the full width), not half the full viewport; the
+ * stereo aspect uses the LEFT eye's halfW for both
+ * eyes; a null eye texture is NO BIND AT ALL — never
+ * a null bind, never refraction switched off for
+ * that eye (the null-bind placeholder policy belongs
+ * to the mono-restore path only); the per-eye binds
+ * win over the mono sync bind for that frame because
+ * they land after update() and before each main
+ * render — the ~1/s sync does NOT re-assert the mono
+ * texture mid-frame; leaving stereo restores the
+ * mono texture on the TRANSITION, not on the next
+ * sync; the cubemap capture has no per-eye pass and
+ * keeps sampling the mono texture; the R/D/P plan is
+ * eye-independent — the passes change WHICH texture
+ * is bound, not the resolved plan (no per-eye plan
+ * symbol); the eye passes share the mono pass's scene
+ * and camera — no second scene, no second camera.
+ *
+ * KNOWN UNVERIFIED POINTS: the cycle-118 point (3)
+ * "stereo samples the last mono-pass texture" is
+ * CLOSED by this chunk (see the UPDATE note in the
+ * consumption section). The other two stay OPEN and
+ * are carried in docs/PER-EYE-REFRACTION-
+ * PARAMETERS.md §6: (1) possible double
+ * tone-mapping of the sample; (2) the
+ * transparent-blend ghost at low opacity.
+ *
+ * COUNTED NAMES (this section): +1 session verb —
+ * lp_water_refraction_bind_water_refraction_map (the
+ * single call-site bind). The pass-texture accessor
+ * is a session-state read (+1 counted name:
+ * lp_water_refraction_pass_texture). The pure helpers
+ * (eye viewport split, eye target describe, stereo
+ * aspect, eye bind-needed) are computed for real by
+ * the stub and are NOT counted names, exactly as the
+ * cycle-105/109/111/112/117/118 pure helpers. The
+ * per-eye pass lifecycle reuses the already-declared
+ * lp_water_refraction_pass_* verbs (+0). */
+
+/* Which eye a per-eye refraction pass belongs to
+ * (WorldRenderer.refractionPassLeft /
+ * refractionPassRight). */
+typedef enum LpWaterRefractionEye {
+    LP_WATER_REFRACTION_EYE_LEFT = 0,
+    LP_WATER_REFRACTION_EYE_RIGHT = 1
+} LpWaterRefractionEye;
+
+/* Number of per-eye refraction passes (left + right).
+ * The mono pass is a third instance of the same class,
+ * not counted here. */
+#define LP_WATER_REFRACTION_EYE_COUNT 2
+
+/*
+ * lp_water_refraction_eye_viewport — the eye-viewport
+ * split (WorldRenderer.surfaceChanged): left is
+ * (viewport_width / 2, viewport_height), right is
+ * (viewport_width − viewport_width / 2,
+ * viewport_height) — the odd pixel goes to the right
+ * eye, so the two widths always sum to the full
+ * width. Integer division, truncating toward zero
+ * exactly like Kotlin's for non-negative widths;
+ * heights pass through unchanged. Returns LP_OK;
+ * LP_INVALID_ARGUMENT when eye is out of range or
+ * out_w / out_h is NULL. Pure: the stub computes it
+ * for real.
+ */
+LpStatus lp_water_refraction_eye_viewport(
+    int viewport_width, int viewport_height,
+    LpWaterRefractionEye eye, int* out_w, int* out_h);
+
+/*
+ * lp_water_refraction_eye_target_describe — the full
+ * target shape for one eye: the eye viewport from
+ * lp_water_refraction_eye_viewport, then the half-res
+ * size from lp_water_refraction_target_size plus the
+ * fixed format fields (colour RGBA8 / 1 level /
+ * sampleable, depth DEPTH24 / 1 level). An eye target
+ * is half its eye viewport — quarter of the full
+ * width. Returns LP_OK; LP_INVALID_ARGUMENT when eye
+ * is out of range or out is NULL. Pure: the stub
+ * computes it for real.
+ */
+LpStatus lp_water_refraction_eye_target_describe(
+    int viewport_width, int viewport_height,
+    LpWaterRefractionEye eye,
+    LpWaterRefractionTarget* out);
+
+/*
+ * lp_water_refraction_stereo_aspect — the projection
+ * aspect for the stereo branch
+ * (WorldRenderer.doFrame): half_width /
+ * max(viewport_height, 1) — half_width is the LEFT
+ * eye's width (viewport_width / 2); both eyes project
+ * at this same aspect. Pure: the stub computes it
+ * for real.
+ */
+float lp_water_refraction_stereo_aspect(
+    int half_width, int viewport_height);
+
+/*
+ * lp_water_refraction_eye_bind_needed — the null-eye
+ * rule (WorldRenderer.doFrame stereo branch):
+ * 1 when eye_texture is non-NULL (bind it before
+ * that eye's main render), 0 when NULL (no bind call
+ * at all — the current bind is left alone, refraction
+ * is never switched off for that eye). This is the
+ * trunk's `texture?.let { bindWaterRefractionMap(it)
+ * }` as a pure predicate. Pure: the stub computes it
+ * for real.
+ */
+int lp_water_refraction_eye_bind_needed(
+    LpTextureHandle eye_texture);
+
+/*
+ * lp_water_refraction_pass_texture — the pass's
+ * current target texture (RefractionPass.texture):
+ * NULL before the first resize (no target exists
+ * yet), the target texture after. The stereo branch
+ * reads the eye passes' textures through this and
+ * binds only the non-NULL ones; the mono branch
+ * reads the mono pass's texture for the
+ * leaving-stereo restore (which MAY be null before
+ * the first resize — the null-bind placeholder policy
+ * then applies). Returns NULL until the export lands
+ * (the stub holds no pass — create returns NULL).
+ */
+LpTextureHandle lp_water_refraction_pass_texture(
+    const LpWaterRefractionPass* pass);
+
+/*
+ * lp_water_refraction_bind_water_refraction_map —
+ * WorldRenderer.bindWaterRefractionMap: the single
+ * call site that binds ONE refraction texture to the
+ * region water AND every prim-water instance (the
+ * same two binds syncEnvironment applies for the mono
+ * pass). Called per eye in the doFrame stereo branch
+ * (after update(), before that eye's main render) and
+ * for the mono restore when leaving stereo; the mono
+ * sync keeps calling it through syncEnvironment.
+ * [texture] is the eye pass's texture, the mono
+ * pass's texture, or null — a null bind binds the
+ * white placeholder with uUseRefraction 0 (the
+ * renderers' policy; the stereo branch never passes
+ * null). Rebinds only when the texture identity
+ * moves. Returns LP_NOT_LINKED until the base exports
+ * the ABI (the water material instances are session
+ * state — the stub holds neither). Session verb.
+ */
+LpStatus lp_water_refraction_bind_water_refraction_map(
+    LpTextureHandle texture);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Filament Texture /
+ * RenderTarget / View handle symbol (the pass texture
+ * is carried as the opaque LpTextureHandle, as in the
+ * cycle-118 binds — the renderer owns the Filament
+ * objects); no per-eye cubemap symbol (the 360°
+ * cubemap capture has no per-eye pass and keeps
+ * sampling the mono texture); no stereo camera-rig
+ * symbol (the rig + eye poses are the XR-SEAM
+ * contract's — this section takes the eye pose as
+ * given); no per-eye R/D/P plan symbol (the plan
+ * resolution is eye-independent — the passes change
+ * WHICH texture is bound, not the resolved plan);
+ * no double-tone-mapping / transparent-ghost fix
+ * symbol (the two known unverified points are open
+ * items, not symbols — see §6 of
+ * docs/PER-EYE-REFRACTION-PARAMETERS.md); no
+ * water.mat / underwater.mat GLSL symbol (the shader
+ * text is pinned on the CPU side, not carried on the
+ * ABI — and this chunk changes no .mat); no Qt symbol
+ * (Qt 6 owns only the surrounding UI). */
 
 #ifdef __cplusplus
 }

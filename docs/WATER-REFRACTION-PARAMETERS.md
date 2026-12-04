@@ -159,7 +159,11 @@ eta since this cycle — no new plan symbol):
   region-water plan symbol (the region plan IS the
   existing resolver); no per-frame tick symbol beyond the
   sync (the sync IS the cadence); no Qt symbol (Qt 6 owns
-  only the surrounding UI).
+  only the surrounding UI). UPDATE cycle 119: the per-eye
+  pass HAS now landed — e5839404; the contract lives in
+  the header PER-EYE REFRACTION PASS section + docs
+  /PER-EYE-REFRACTION-PARAMETERS.md, and §8 item 3 above
+  is struck.
 
 ## 5. The feed
 
@@ -227,10 +231,14 @@ this contract:
    un-offset ghost remains at low opacity. Settles when a
    device run measures it against the analytic path
    (BF-WR-3).
-3. **Stereo samples the last mono-pass texture.** The
-   stereoscopic preview has no refraction pass and samples
-   the last mono-pass texture there; a per-eye pass is a
-   follow-up (BF-WR-4).
+3. **Stereo samples the last mono-pass texture — CLOSED
+   cycle 119.** The stereoscopic preview renders its own
+   per-eye refraction pass and binds that eye's texture
+   before each eye's main render, so each half samples
+   the scene from its own eye (e5839404; contract in the
+   header PER-EYE REFRACTION PASS section + tools
+   /per_eye_refraction_harness.cpp + docs
+   /PER-EYE-REFRACTION-PARAMETERS.md).
 
 ## 9. Traps (do not "fix" them)
 

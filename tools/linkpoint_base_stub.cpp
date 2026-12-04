@@ -22207,4 +22207,94 @@ LpStatus lp_water_prim_bind_refraction_map(LpTextureHandle texture) {
     return LP_NOT_LINKED; /* no session: no live prim-water instances */
 }
 
+/* ------------------------------------------------------------------ */
+/* Per-eye refraction pass (mirror cycle 119, Dec 3, 2026: Android    */
+/* commit e5839404). The pure helpers are transcribed from the        */
+/* trunk's WorldRenderer.surfaceChanged / doFrame stereo branch and   */
+/* computed FOR REAL: the eye-viewport split (odd pixel to the        */
+/* right eye), the eye target shape (half the eye viewport via the    */
+/* existing target-size helper), the stereo aspect (halfW /           */
+/* max(height, 1)), and the null-eye predicate (the trunk's           */
+/* `texture?.let { bindWaterRefractionMap(it) }`). The pass-texture   */
+/* accessor returns NULL — the stub holds no pass (create returns     */
+/* NULL) — and the single call-site bind verb fails honestly as       */
+/* LP_NOT_LINKED: no Filament engine, no water material instances.    */
+/* ------------------------------------------------------------------ */
+
+LpStatus lp_water_refraction_eye_viewport(
+    int viewport_width, int viewport_height,
+    LpWaterRefractionEye eye, int* out_w, int* out_h) {
+    if (out_w == nullptr || out_h == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* surfaceChanged: left is width / 2, right is
+     * width − width / 2 — the odd pixel goes to the
+     * right eye, so the two widths always sum to the
+     * full width. C++ int division truncates toward
+     * zero exactly like Kotlin's for non-negative
+     * widths; heights pass through unchanged. */
+    switch (eye) {
+        case LP_WATER_REFRACTION_EYE_LEFT:
+            *out_w = viewport_width / 2;
+            break;
+        case LP_WATER_REFRACTION_EYE_RIGHT:
+            *out_w = viewport_width - viewport_width / 2;
+            break;
+        default:
+            return LP_INVALID_ARGUMENT;
+    }
+    *out_h = viewport_height;
+    return LP_OK;
+}
+
+LpStatus lp_water_refraction_eye_target_describe(
+    int viewport_width, int viewport_height,
+    LpWaterRefractionEye eye,
+    LpWaterRefractionTarget* out) {
+    if (out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    int w = 0, h = 0;
+    LpStatus st = lp_water_refraction_eye_viewport(
+        viewport_width, viewport_height, eye, &w, &h);
+    if (st != LP_OK) {
+        return st;
+    }
+    /* The eye target is half its eye viewport — the
+     * same half-res rule as the mono pass, at the
+     * stereo aspect. Reuse the target-size helper so
+     * the halving + 1×1 floor live in exactly one
+     * place. */
+    return lp_water_refraction_target_describe(w, h, out);
+}
+
+float lp_water_refraction_stereo_aspect(
+    int half_width, int viewport_height) {
+    /* doFrame stereo branch: halfW / max(height, 1) —
+     * the camera is projected at this aspect for both
+     * eyes (half_width is the LEFT eye's width). */
+    int h = viewport_height < 1 ? 1 : viewport_height;
+    return static_cast<float>(half_width) / static_cast<float>(h);
+}
+
+int lp_water_refraction_eye_bind_needed(
+    LpTextureHandle eye_texture) {
+    /* The trunk's `?.let`: a null eye texture is no
+     * bind call at all — the current bind is left
+     * alone, refraction is never switched off. */
+    return eye_texture != nullptr ? 1 : 0;
+}
+
+LpTextureHandle lp_water_refraction_pass_texture(
+    const LpWaterRefractionPass* pass) {
+    (void)pass;
+    return nullptr; /* base_not_linked: no pass, no target */
+}
+
+LpStatus lp_water_refraction_bind_water_refraction_map(
+    LpTextureHandle texture) {
+    (void)texture;
+    return LP_NOT_LINKED; /* no session: no water material instances */
+}
+
 } // extern "C"
