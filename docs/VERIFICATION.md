@@ -13581,3 +13581,100 @@ still 4c86e4bfaacf2e3e374f55ba43cfc209aa1d62d0, tree
 79a6c296b9da78f8f8cdc2b0ff4833c27276613d == local parent
 tree — no push race; ref updated, no 422; remote head
 re-read after = 780d13a5, parent = 4c86e4bf).
+
+## Mirror cycle 139 — be19cf5b slice 2: chat modernisation (@mentions, group snooze, torn-off IM) (Linux) — LANDED
+- START: mirror target = be19cf5b slice 2 — chat modernisation
+(@mentions, group snooze, torn-off IM), LANDED on linkpoint-pc
+remote main be19cf5b (local twin c257520, tree 88ed49d5, in
+pc-seed; remote be19cf5b is the same content under a different
+sha — verified by tree, not by sha). Read ONLY the ChatModern.kt
+slice from c257520 (read-only reference). Do NOT fold in: O7-a
+slice 1 (mirrored in cycle 138), inventory favourites, minimap,
+adaptive quality, font scaling, O4 panels. STATE.md session lock:
+CLEAR — cycle 138 completed 13:0x CST, no session in flight. Disk
+65 GB free — ABOVE the 55 GB floor; source-only work, no
+downloads. Base-seed NOT to be touched (U-67 in flight there;
+Session 2 flag blocks base-seed ops). NO WORK-QUEUE claim —
+chat modernisation lives in the PC trunk, not base commonMain.
+- Landed: chat-modernisation C ABI contract in
+include/linkpoint_base.h (LpMentionMatch +
+lp_chat_mention_name_forms / lp_chat_find_mentions /
+lp_chat_is_mention_for; LP_CHAT_SNOOZE_ONE_HOUR_MS /
+EIGHT_HOURS_MS / INDEFINITE + LpChatSnoozeEntry +
+lp_chat_snooze_is_snoozed / until / serialize / parse /
+prune_expired / file_path / save / load; lp_chat_torn_off_
+is_detached / detach / reattach / prune) + tools/
+chat_modernisation_harness.cpp (V-CM-1..V-CM-8, 74 checks) +
+stub extension (pure helpers computed for real; snooze save/load
+are local filesystem operations and run for real too) + CMake
+target + docs/CHAT-MODERNISATION-PARAMETERS.md.
+- Pinned from pc-seed c257520 (read-only reference): the
+MentionDetector rules (name forms full/first/last-unless-
+"Resident", '@' + bare forms, longest first, word boundaries
+both sides, word char = letter/digit/'_'/'.', case-insensitive,
+non-overlapping in order; isMentionFor excludes outgoing,
+history and self lines), the GroupSnooze rules (1h / 8h /
+indefinite, v1 "# linkpoint-group-snooze v1" serialisation
+sorted by group id, fail-open load, atomic save, duplicate id
+keeps first position and takes the last value), the
+TornOffConversations set logic (detach / reattach / prune).
+Translated to Linux parameters, never copied: resizable desktop
+window (torn-off IM = separate Qt top-level window),
+keyboard-first Tab/Enter/Esc, XDG config ~/.config/linkpoint/
+(snooze file linkpoint-group-snooze-<safe>.properties, username
+sanitised), password never stored, per-install device id hashed
+by base.
+- Deliberately NOT declared: no completion-popup symbol (Qt
+widget, shell-side), no send/chat verb, no notification symbol,
+no mention-highlight rendering symbol, no IM-window symbol (Qt
+top-level), no snooze-setter session verb (the shell owns the
+map; the base pushes no notifications to suppress). Two
+harness-side corrections owned in-cycle (both my own
+expectations, not stub bugs): "@Kaleaon Resident" is 17 chars
+(span 0..17, not 0..16) and "Kaleaon Resident" is 16 (span
+0..16, not 0..15); in "x@kaleaon" the '@' form cannot start
+after a word char but the BARE name after it still matches
+(span 2..9, token "kaleaon" — '@' is not a word character,
+and the token keeps the text's case).
+- Verified: chat_modernisation_harness compiles clean (g++
+-std=c++17 -Wall -Wextra, zero warnings) + runs, 74/74 [ok];
+CMake configure + build of the chat_modernisation_harness
+target clean (zero warnings), binary runs 74 checks, 0
+failures; full suite TOTAL 9051 [ok] across 101 harnesses
+(8977 cycle-138 baseline + 74 new — exact, no drift), 0
+[FAIL] lines, zero compile warnings, all exits 0 (gamepad
+122/122, o7a_slice1 73/73, modernization_137 49/49, o2_docked
+193/193 — identical to cycle 138; login + animesh use a
+different output format with no [ok] markers but both ran,
+exit 0). Run log at goal
+hidden_files/scratch-c139-linux/run_all.log. Suite note: the
+first sweep pass was SIGTERM-killed mid-run by an exec-service
+restart (34/101 logged, all passing, /tmp binaries wiped);
+the resume pass recompiled the stub onto the home disk and
+re-ran only the unlogged harnesses — the log is the union of
+both passes. Local OpenSim answers on 127.0.0.1:9000 (HTTP 404
+= grid listening; grid was UP at cycle start and close, no
+restore needed); nothing downloaded, /tmp harness binaries
+removed. Disk 65 GB free at cycle close — ABOVE the 55 GB
+floor.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+base .so link (no C ABI export yet); live chat legs L-CM-1–
+L-CM-5 (live mention surfacing, completion popup, snooze
+round-trip + expiry + crash-safe save, torn-off IM window,
+atomic-save crash leg) wait on the .so + Qt 6 + a live
+session; the other be19cf5b bundle slices (inventory
+favourites, minimap, adaptive quality, font scaling, O4
+panels) and the O7-a slice-2 frame wiring are queued.
+- Catch-up for next cycle: base C ABI export landing -> link
+real .so -> all 101 harnesses live vs local OpenSim -> Qt 6
+build proof on a machine with Qt.
+
+PUSH (cycle 139): local commit 989e285, pushed to
+Kaleaon/linkpoint-linux main as
+a9b442c3706b728aa659a50273a00546a984d8fd (remote tree
+51d0af660be7b0690342268a8c3ccbb9fc42b796 == local tree,
+verified; remote head read immediately before push was
+still e7faee10c2fcc89cb395f45491e35046bdb0989b, tree
+46657d970711af2352c2b0a3e2d0700a1c643bfe == local parent
+tree — no push race; ref updated, no 422; remote head
+re-read after = a9b442c3, parent = e7faee10).
