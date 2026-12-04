@@ -1878,3 +1878,20 @@ add_executable(o1_layout_harness
     tools/o1_layout_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(o1_layout_harness PRIVATE include)
+
+# gamepad_harness — mirror cycle 123 (Dec 3, 2026):
+# gamepad controller mapping visualizer from
+# Linkpoint-Android remote main 738b1860
+# (WorldInput.kt +320/-40, ControllerMappingDiagram.kt NEW
+# +1063, ControlsSettingsScreen.kt +246/-149, MoreScreens.kt
+# +32/-4, GamepadVisualMappingTest.kt NEW +120). The pure
+# model (presets, catalog, labels, rebind/unbind, v=2
+# serialization, stick-mode axes) is computed for real by
+# the stub; the harness vectors T1-T8 are the conformance
+# suite the real .so must reproduce number-for-number.
+# Same standing as the other harnesses: a LINK CHECK ONLY.
+# No Qt 6 build.
+add_executable(gamepad_harness
+    tools/gamepad_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(gamepad_harness PRIVATE include)

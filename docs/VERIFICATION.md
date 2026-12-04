@@ -12858,3 +12858,98 @@ verified; remote head read immediately before push was
 still 09f65a4f, tree 75fd691b == local parent tree — no push
 race; ref updated directly, no 422 on the first attempt;
 remote head re-read after = 35636a7a, parent = 09f65a4f).
+
+## Cycle 123 — gamepad controller mapping visualizer (Dec 3, 2026, ~01:0x CST close)
+- Trunk: Linkpoint-Android 738b1860 (parent c3c5a6e0, tree
+  8755f001; "feat: add gamepad controller mapping
+  visualizer", committed 2026-12-03T22:28:16Z = 16:28:16 CST;
+  CI #55 + Publish #76 success, v2.0.0.76 LIVE). All 5
+  in-scope blobs SHA-1-verified via the GitHub API PAT route
+  (WorldInput 48fe2588, ControllerMappingDiagram b0228464,
+  ControlsSettingsScreen 12ebb970, MoreScreens 87cbdc50,
+  GamepadVisualMappingTest a6b0b5eb — all MATCH); saved in
+  hidden_files/scratch-c123-linux/ (commit.json + diff.txt +
+  trunk/ + blobs.json + fetch.py). NOT from the stale local
+  Android tree.
+- Landed: gamepad visualizer C ABI contract in
+  include/linkpoint_base.h (LpLeftStickMode SL_STRAFE /
+  SL_TURN; LpGamepadPreset SL_STANDARD / SL_CAMERA_ORBIT;
+  LpGamepadZone; LpGamepadButtonSpec; LpGamepadLiveState;
+  preset label/summary/mode/binding accessors;
+  lp_world_input_matching_gamepad_preset /
+  with_gamepad_preset / with_gamepad_button_mapped (button
+  -> action, clears previous owner; action -1 = unbind;
+  button 0 = unchanged) / clear_gamepad; catalog count/at/
+  by_code (16 entries, trunk order); button + short-action
+  + stick-summary labels; left-stick axes split;
+  is_button_code (96..110); live session verbs
+  visual_mapper_set_active / live_get / dispatch_direct,
+  LP_NOT_LINKED until the .so lands) + LpWorldInputConfig
+  gains left_stick_mode (appended last; serialize is v=2
+  with the leftStickMode line) + stub extension (the pure
+  model computed for real) + tools/gamepad_harness.cpp
+  (122 checks, T1-T8) + CMake target +
+  docs/GAMEPAD-VISUALIZER-PARAMETERS.md (Qt 6 diagram UI
+  spec, native input path, traps, live legs L-GP-1-L-GP-6,
+  base follow-ups BF-GP-1-BF-GP-3).
+- CORRECTION (owned this cycle, trunk changed the defaults
+  in 738b1860 itself — cycle 78 was correct against the old
+  trunk): the old 11-entry DEFAULT_GAMEPAD_BUTTONS map is
+  REPLACED by the 16-entry SL_STANDARD preset — D-pad move
+  (19/20/21/22) and LT/RT zoom (104/105) are bound now,
+  Sit/Stand lost DPAD_DOWN (unbound in SL_STANDARD; L1
+  only in SL_CAMERA_ORBIT). Stub defaults fixed (7 pad
+  values); world_hud harness checks corrected (Select zen
+  HUD + Sit/Stand unbound; D-pad moves + LT/RT zoom bound;
+  Pad L2 resolves ZOOM_OUT; v=2 header + leftStickMode
+  line; +2 checks, 197 -> 199); WORLD-HUD-A11Y §3 table
+  corrected; header "defaults serialize to 1248 bytes"
+  corrected to 1279 (measured). Serialize bumped v=1 ->
+  v=2 with the leftStickMode line; parse accepts v=1 files
+  (no line -> SL_STRAFE default) and keeps the current
+  mode on an unknown leftStickMode value.
+- Harness-side fix owned this cycle (found on the first
+  full-suite run): my section append dropped the
+  lp_layout_from_properties declaration from the header,
+  so o1_layout failed to compile (0/165); restored the
+  declaration verbatim and the full suite re-ran clean.
+  Lesson: an append edit must reproduce every line its
+  old_text consumed — re-check the tail after appending.
+- Deliberately NOT declared: no Qt widget / QPainter
+  diagram symbol, no evdev/SDL device symbol (U-55 owns
+  the device path), no rumble/haptic symbol (U-55
+  shell-local; the trunk's haptic ticks are Android-only),
+  no Filament/renderer symbol, no live GameControl wire
+  symbol (U-55 owns GameControlData High 33), no
+  keyCodeToString-style fallback beyond lp_world_key_label,
+  no diagram Canvas geometry (zones + 48 dp floor +
+  keyboard-first are pinned in the parameters doc), no
+  third preset (only the two the trunk ships).
+- Base-seed untouched (U-67 in flight there). Login screen
+  + start-location control + all prior contracts untouched
+  (except the cycle-123 defaults/serialize corrections
+  above); all 92 prior harnesses re-run, counts identical
+  to the cycle-122 baseline except world_hud (197 -> 199),
+  zero compile warnings.
+- Verified: gamepad harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, all 122 stub
+  checks pass (T1 21, T2 13, T3 16, T4 18, T5 4, T6 29,
+  T7 16, T8 5); full suite TOTAL 8298 [ok] across 93
+  harnesses (8174 cycle-122 baseline + 2 world_hud + 122
+  new — exact, no drift), all exits 0, zero compile
+  warnings, 0 "  [FAIL]" lines; run log at goal
+  hidden_files/scratch-c123-linux/run_all.log (stub
+  compiled once to stub.o, then each harness linked
+  against it). Local OpenSim answers on 127.0.0.1:9000
+  (HTTP 404 = grid listening; grid was UP at cycle start
+  and close, no restore needed); nothing downloaded,
+  /tmp harness binaries removed.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live gamepad legs
+  L-GP-1–L-GP-6 wait on the .so + Qt 6 + a real
+  controller + a live session; animesh_harness.cpp still
+  has NO CMake target (pre-existing since cycle 2, not
+  fixed here).
+- Catch-up for next cycle: base C ABI export landing ->
+  link real .so -> all 93 harnesses live vs local OpenSim
+  -> Qt 6 build proof on a machine with Qt.

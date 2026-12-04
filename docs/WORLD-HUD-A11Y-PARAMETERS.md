@@ -67,9 +67,9 @@ Interface 3); 14 hold, 10 one-shot. Full table in the contract
 
 | Action | Primary | Secondary | Gamepad |
 |---|---|---|---|
-| Move Forward | W | Up | — |
-| Move Backward | S | Down | — |
-| Turn Left / Right | A / D | Left / Right | — |
+| Move Forward | W | Up | D-Pad Up |
+| Move Backward | S | Down | D-Pad Down |
+| Turn Left / Right | A / D | Left / Right | D-Pad Left / Right |
 | Strafe Left / Right | Shift+A / Shift+D | Shift+Left / Shift+Right | — |
 | Jump / Fly Up | E | PgUp | A |
 | Crouch / Fly Down | C | PgDn | B |
@@ -77,10 +77,10 @@ Interface 3); 14 hold, 10 one-shot. Full table in the contract
 | Toggle Always Run | Ctrl+R | — | L3 |
 | Toggle Mouselook | M | — | R1 |
 | Reset Camera | Esc | — | R3 |
-| Zoom In / Out | Ctrl+= / Ctrl+− | — | — |
+| Zoom In / Out | Ctrl+= / Ctrl+− | — | RT / LT |
 | Orbit Up/Down/Left/Right | Alt+Up/Down/Left/Right | — | — |
 | Touch / Interact Target | Space | — | X |
-| Sit / Stand | Ctrl+Shift+S | — | DPAD-Down |
+| Sit / Stand | Ctrl+Shift+S | — | — |
 | Toggle Voice Mic | Alt+V | — | L1 |
 | Focus Local Chat | Enter | — | — |
 | Hide / Show HUD | Ctrl+Alt+H | — | Select |
@@ -103,6 +103,17 @@ quadratic smoothing (`lp_world_input_shape_axis`); axes clamp
 fwd/strafe/up/turn/zoom to [−1, 1], look yaw/pitch to [−3, 3];
 `hardwareActive` while input arrived <10 s ago or any gamepad
 is connected.
+
+CORRECTION (mirror cycle 123, Dec 3, 2026): the gamepad
+column above is the SL_STANDARD preset as of trunk
+`738b1860`, which replaced the old 11-entry default map
+with the 16-entry preset — D-pad move and LT/RT zoom are
+bound now, Sit/Stand lost DPAD-Down (unbound in
+SL_STANDARD; L1 only in SL_CAMERA_ORBIT). The previous
+table (Move/Turn/Zoom unbound, Sit/Stand DPAD-Down) is
+struck. Serialization is v=2 with a `leftStickMode` line
+(see `docs/GAMEPAD-VISUALIZER-PARAMETERS.md` §2.6);
+defaults serialize to 1279 bytes.
 
 ## 4. Focus gates (S12/S13) — the state machine
 

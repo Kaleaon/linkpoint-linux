@@ -28,7 +28,10 @@
  * camera, Ctrl+= zoom in, Space interact, Enter focus chat,
  * Ctrl+Alt+H zen HUD, Ctrl+F quick menu; gamepad A jump,
  * B crouch, X interact, Y fly, R1 mouselook, L1 voice mute,
- * Start quick menu, Select zen HUD, DPAD_DOWN sit/stand.
+ * Start quick menu, Select zen HUD, D-pad move, LT/RT zoom;
+ * Sit/Stand unbound (mirror cycle 123: 738b1860 replaced
+ * the old 11-entry default map with the 16-entry
+ * SL_STANDARD preset — DPAD_DOWN sit/stand is struck).
  * W4 shapeAxis: raw 0 / at deadzone / 0.5 / -1 / 1 at dz 0.15
  * (0, 0, ~0.1696, -1, 1); W5 resolve: Shift+A -> STRAFE_LEFT
  * (exact-chord-first, before bare A -> TURN_LEFT), Ctrl+R ->
@@ -283,12 +286,20 @@ int main() {
           cfg.gamepad[LP_WORLD_TOGGLE_MOUSELOOK] == LP_WORLD_PAD_R1 &&
           cfg.gamepad[LP_WORLD_TOGGLE_VOICE_MUTE] == LP_WORLD_PAD_L1 &&
           cfg.gamepad[LP_WORLD_OPEN_QUICK_MENU] == LP_WORLD_PAD_START);
-    check("gamepad Select zen HUD / DPAD_DOWN sit-stand",
+    check("gamepad Select zen HUD; Sit/Stand unbound (SL_STANDARD)",
           cfg.gamepad[LP_WORLD_TOGGLE_ZEN_HUD] == LP_WORLD_PAD_SELECT &&
-          cfg.gamepad[LP_WORLD_SIT_OR_STAND] == LP_WORLD_PAD_DPAD_DOWN);
-    check("gamepad unbound where the trunk leaves it unbound",
-          cfg.gamepad[LP_WORLD_MOVE_FORWARD] == 0 &&
-          cfg.gamepad[LP_WORLD_ZOOM_IN] == 0);
+          cfg.gamepad[LP_WORLD_SIT_OR_STAND] == 0);
+    check("gamepad D-pad moves + LT/RT zoom bound (SL_STANDARD)",
+          cfg.gamepad[LP_WORLD_MOVE_FORWARD] == LP_WORLD_PAD_DPAD_UP &&
+          cfg.gamepad[LP_WORLD_MOVE_BACKWARD] == LP_WORLD_PAD_DPAD_DOWN &&
+          cfg.gamepad[LP_WORLD_TURN_LEFT] == LP_WORLD_PAD_DPAD_LEFT &&
+          cfg.gamepad[LP_WORLD_TURN_RIGHT] == LP_WORLD_PAD_DPAD_RIGHT &&
+          cfg.gamepad[LP_WORLD_ZOOM_IN] == LP_WORLD_PAD_R2 &&
+          cfg.gamepad[LP_WORLD_ZOOM_OUT] == LP_WORLD_PAD_L2);
+    check("gamepad unbound where the preset leaves it unbound",
+          cfg.gamepad[LP_WORLD_ORBIT_UP] == 0 &&
+          cfg.gamepad[LP_WORLD_STRAFE_LEFT] == 0 &&
+          cfg.gamepad[LP_WORLD_FOCUS_CHAT] == 0);
     check("scalar defaults 0.15 / 1.0 / 2.1, both enabled",
           float_near(cfg.stick_deadzone, 0.15f, 0.001f) &&
           float_near(cfg.look_sensitivity, 1.0f, 0.001f) &&
@@ -338,8 +349,8 @@ int main() {
     check("button 0 never resolves",
           rc == LP_OK && iv == -1);
     rc = lp_world_input_resolve_gamepad(&cfg, LP_WORLD_PAD_L2, &iv);
-    check("unbound Pad L2 resolves nothing",
-          rc == LP_OK && iv == -1);
+    check("Pad L2 resolves ZOOM_OUT (SL_STANDARD)",
+          rc == LP_OK && iv == LP_WORLD_ZOOM_OUT);
 
     std::printf("W6 conflicts + with_*_binding\n");
     c = chord(LP_WORLD_KEY_W);
@@ -415,8 +426,10 @@ int main() {
 
     std::printf("W7 config serialize / parse round-trip + clamps\n");
     rc = lp_world_input_config_serialize(&cfg, buf, sizeof(buf));
-    check("defaults serialize with v=1 header",
-          rc == LP_OK && std::strncmp(buf, "v=1\n", 4) == 0);
+    check("defaults serialize with v=2 header",
+          rc == LP_OK && std::strncmp(buf, "v=2\n", 4) == 0);
+    check("serialized leftStickMode line (v=2)",
+          std::strstr(buf, "leftStickMode=SL_STRAFE\n") != nullptr);
     check("serialized deadzone line",
           std::strstr(buf, "deadzone=0.15\n") != nullptr);
     check("serialized k.MOVE_FORWARD line",
@@ -430,6 +443,7 @@ int main() {
           chord_eq(cfg2.key_chords[LP_WORLD_MOVE_FORWARD][0],
                    chord(LP_WORLD_KEY_W)) &&
           cfg2.gamepad[LP_WORLD_JUMP_FLY_UP] == LP_WORLD_PAD_A &&
+          cfg2.left_stick_mode == LP_LEFT_STICK_SL_STRAFE &&
           float_near(cfg2.stick_deadzone, 0.15f, 0.001f) &&
           float_near(cfg2.turn_speed_rad_per_sec, 2.1f, 0.001f));
     rc = lp_world_input_config_parse(nullptr, &cfg2);

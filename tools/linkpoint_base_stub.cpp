@@ -15775,10 +15775,10 @@ LpStatus lp_world_input_config_defaults(LpWorldInputConfig* out) {
     /* Transcribed from InputConfig.DEFAULT_SL_KEYS /
      * DEFAULT_GAMEPAD_BUTTONS (Qt key codes; see header). */
     static const Def kDefs[] = {
-        {LP_WORLD_MOVE_FORWARD, {world_chord(LP_WORLD_KEY_W), world_chord(LP_WORLD_KEY_UP)}, 2, 0},
-        {LP_WORLD_MOVE_BACKWARD, {world_chord(LP_WORLD_KEY_S), world_chord(LP_WORLD_KEY_DOWN)}, 2, 0},
-        {LP_WORLD_TURN_LEFT, {world_chord(LP_WORLD_KEY_A), world_chord(LP_WORLD_KEY_LEFT)}, 2, 0},
-        {LP_WORLD_TURN_RIGHT, {world_chord(LP_WORLD_KEY_D), world_chord(LP_WORLD_KEY_RIGHT)}, 2, 0},
+        {LP_WORLD_MOVE_FORWARD, {world_chord(LP_WORLD_KEY_W), world_chord(LP_WORLD_KEY_UP)}, 2, LP_WORLD_PAD_DPAD_UP},
+        {LP_WORLD_MOVE_BACKWARD, {world_chord(LP_WORLD_KEY_S), world_chord(LP_WORLD_KEY_DOWN)}, 2, LP_WORLD_PAD_DPAD_DOWN},
+        {LP_WORLD_TURN_LEFT, {world_chord(LP_WORLD_KEY_A), world_chord(LP_WORLD_KEY_LEFT)}, 2, LP_WORLD_PAD_DPAD_LEFT},
+        {LP_WORLD_TURN_RIGHT, {world_chord(LP_WORLD_KEY_D), world_chord(LP_WORLD_KEY_RIGHT)}, 2, LP_WORLD_PAD_DPAD_RIGHT},
         {LP_WORLD_STRAFE_LEFT, {world_chord(LP_WORLD_KEY_A, 1), world_chord(LP_WORLD_KEY_LEFT, 1)}, 2, 0},
         {LP_WORLD_STRAFE_RIGHT, {world_chord(LP_WORLD_KEY_D, 1), world_chord(LP_WORLD_KEY_RIGHT, 1)}, 2, 0},
         {LP_WORLD_JUMP_FLY_UP, {world_chord(LP_WORLD_KEY_E), world_chord(LP_WORLD_KEY_PAGEUP)}, 2, LP_WORLD_PAD_A},
@@ -15787,19 +15787,26 @@ LpStatus lp_world_input_config_defaults(LpWorldInputConfig* out) {
         {LP_WORLD_TOGGLE_RUN, {world_chord(LP_WORLD_KEY_R, 0, 1)}, 1, LP_WORLD_PAD_THUMBL},
         {LP_WORLD_TOGGLE_MOUSELOOK, {world_chord(LP_WORLD_KEY_M)}, 1, LP_WORLD_PAD_R1},
         {LP_WORLD_RESET_CAMERA, {world_chord(LP_WORLD_KEY_ESCAPE)}, 1, LP_WORLD_PAD_THUMBR},
-        {LP_WORLD_ZOOM_IN, {world_chord(LP_WORLD_KEY_EQUAL, 0, 1)}, 1, 0},
-        {LP_WORLD_ZOOM_OUT, {world_chord(LP_WORLD_KEY_MINUS, 0, 1)}, 1, 0},
+        {LP_WORLD_ZOOM_IN, {world_chord(LP_WORLD_KEY_EQUAL, 0, 1)}, 1, LP_WORLD_PAD_R2},
+        {LP_WORLD_ZOOM_OUT, {world_chord(LP_WORLD_KEY_MINUS, 0, 1)}, 1, LP_WORLD_PAD_L2},
         {LP_WORLD_ORBIT_UP, {world_chord(LP_WORLD_KEY_UP, 0, 0, 1)}, 1, 0},
         {LP_WORLD_ORBIT_DOWN, {world_chord(LP_WORLD_KEY_DOWN, 0, 0, 1)}, 1, 0},
         {LP_WORLD_ORBIT_LEFT, {world_chord(LP_WORLD_KEY_LEFT, 0, 0, 1)}, 1, 0},
         {LP_WORLD_ORBIT_RIGHT, {world_chord(LP_WORLD_KEY_RIGHT, 0, 0, 1)}, 1, 0},
         {LP_WORLD_INTERACT_RETICLE, {world_chord(LP_WORLD_KEY_SPACE)}, 1, LP_WORLD_PAD_X},
-        {LP_WORLD_SIT_OR_STAND, {world_chord(LP_WORLD_KEY_S, 1, 1)}, 1, LP_WORLD_PAD_DPAD_DOWN},
+        {LP_WORLD_SIT_OR_STAND, {world_chord(LP_WORLD_KEY_S, 1, 1)}, 1, 0},
         {LP_WORLD_TOGGLE_VOICE_MUTE, {world_chord(LP_WORLD_KEY_V, 0, 0, 1)}, 1, LP_WORLD_PAD_L1},
         {LP_WORLD_FOCUS_CHAT, {world_chord(LP_WORLD_KEY_RETURN)}, 1, 0},
         {LP_WORLD_TOGGLE_ZEN_HUD, {world_chord(LP_WORLD_KEY_H, 0, 1, 1)}, 1, LP_WORLD_PAD_SELECT},
         {LP_WORLD_OPEN_QUICK_MENU, {world_chord(LP_WORLD_KEY_F, 0, 1)}, 1, LP_WORLD_PAD_START},
     };
+    /* Gamepad defaults corrected in mirror cycle 123 (Dec 3,
+     * 2026): 738b1860 replaced the old 11-entry
+     * DEFAULT_GAMEPAD_BUTTONS map with the 16-entry
+     * SL_STANDARD preset bindings — D-pad move (19/20/21/22)
+     * and LT/RT zoom (104/105) are bound now, and
+     * SIT_OR_STAND lost its DPAD_DOWN binding (unbound in
+     * SL_STANDARD; L1 only in SL_CAMERA_ORBIT). */
     for (size_t i = 0; i < sizeof(kDefs) / sizeof(kDefs[0]); ++i) {
         const Def& d = kDefs[i];
         for (int32_t j = 0; j < d.n; ++j) {
@@ -15815,6 +15822,7 @@ LpStatus lp_world_input_config_defaults(LpWorldInputConfig* out) {
     out->invert_look_x = 0;
     out->keyboard_enabled = 1;
     out->gamepad_enabled = 1;
+    out->left_stick_mode = LP_LEFT_STICK_SL_STRAFE;
     return LP_OK;
 }
 
@@ -15824,7 +15832,7 @@ LpStatus lp_world_input_config_serialize(
     if (config == nullptr || out == nullptr || out_len == 0) {
         return LP_INVALID_ARGUMENT;
     }
-    std::string s = "v=1\n";
+    std::string s = "v=2\n";
     char num[32];
     world_fmt_float(config->stick_deadzone, num, sizeof(num));
     s += "deadzone="; s += num; s += "\n";
@@ -15836,6 +15844,15 @@ LpStatus lp_world_input_config_serialize(
     s += "invertX="; s += config->invert_look_x ? "true" : "false"; s += "\n";
     s += "kb="; s += config->keyboard_enabled ? "true" : "false"; s += "\n";
     s += "pad="; s += config->gamepad_enabled ? "true" : "false"; s += "\n";
+    /* v=2 line, added by the trunk in 738b1860 (mirror cycle
+     * 123): the left-stick mode is part of the persisted
+     * config now, written after pad= and before the k./g.
+     * pairs, in the trunk's own line order. */
+    s += "leftStickMode=";
+    s += config->left_stick_mode == LP_LEFT_STICK_SL_TURN
+             ? "SL_TURN"
+             : "SL_STRAFE";
+    s += "\n";
     for (int32_t a = 0; a < LP_WORLD_ACTION_COUNT; ++a) {
         s += "k.";
         s += kWorldActions[a].name;
@@ -15921,6 +15938,17 @@ LpStatus lp_world_input_config_parse(const char* raw,
         } else if (std::strcmp(k, "pad") == 0) {
             out->gamepad_enabled =
                 world_parse_bool(v, out->gamepad_enabled);
+        } else if (std::strcmp(k, "leftStickMode") == 0) {
+            /* v=2 line (mirror cycle 123): an unknown value
+             * keeps the current mode, mirroring the trunk's
+             * runCatching { LeftStickMode.valueOf(v) }
+             * .getOrDefault(leftStick). A v=1 file has no
+             * such line and keeps the default SL_STRAFE. */
+            if (std::strcmp(v, "SL_STRAFE") == 0) {
+                out->left_stick_mode = LP_LEFT_STICK_SL_STRAFE;
+            } else if (std::strcmp(v, "SL_TURN") == 0) {
+                out->left_stick_mode = LP_LEFT_STICK_SL_TURN;
+            }
         } else if (std::strncmp(k, "k.", 2) == 0) {
             int32_t a = world_action_by_name(k + 2);
             if (a < 0) continue;
@@ -24857,6 +24885,418 @@ LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
     o1_apply_narrow_rule(state);
     *out = state;
     return LP_OK;
+}
+
+/* ---- Gamepad controller mapping visualizer (mirror cycle
+ * 123, Dec 3, 2026: Linkpoint-Android 738b1860) ---- */
+
+namespace {
+
+struct GamepadPresetBinding {
+    LpWorldAction action;
+    int32_t code;
+};
+
+/* Transcribed from GamepadPreset.bindings (WorldInput.kt),
+ * declaration order follows LpWorldAction. */
+const GamepadPresetBinding kGamepadSlStandard[] = {
+    {LP_WORLD_MOVE_FORWARD, LP_WORLD_PAD_DPAD_UP},
+    {LP_WORLD_MOVE_BACKWARD, LP_WORLD_PAD_DPAD_DOWN},
+    {LP_WORLD_TURN_LEFT, LP_WORLD_PAD_DPAD_LEFT},
+    {LP_WORLD_TURN_RIGHT, LP_WORLD_PAD_DPAD_RIGHT},
+    {LP_WORLD_JUMP_FLY_UP, LP_WORLD_PAD_A},
+    {LP_WORLD_CROUCH_FLY_DOWN, LP_WORLD_PAD_B},
+    {LP_WORLD_TOGGLE_FLY, LP_WORLD_PAD_Y},
+    {LP_WORLD_TOGGLE_RUN, LP_WORLD_PAD_THUMBL},
+    {LP_WORLD_TOGGLE_MOUSELOOK, LP_WORLD_PAD_R1},
+    {LP_WORLD_RESET_CAMERA, LP_WORLD_PAD_THUMBR},
+    {LP_WORLD_ZOOM_IN, LP_WORLD_PAD_R2},
+    {LP_WORLD_ZOOM_OUT, LP_WORLD_PAD_L2},
+    {LP_WORLD_INTERACT_RETICLE, LP_WORLD_PAD_X},
+    {LP_WORLD_TOGGLE_VOICE_MUTE, LP_WORLD_PAD_L1},
+    {LP_WORLD_TOGGLE_ZEN_HUD, LP_WORLD_PAD_SELECT},
+    {LP_WORLD_OPEN_QUICK_MENU, LP_WORLD_PAD_START},
+};
+
+const GamepadPresetBinding kGamepadSlCameraOrbit[] = {
+    {LP_WORLD_JUMP_FLY_UP, LP_WORLD_PAD_A},
+    {LP_WORLD_CROUCH_FLY_DOWN, LP_WORLD_PAD_B},
+    {LP_WORLD_TOGGLE_FLY, LP_WORLD_PAD_Y},
+    {LP_WORLD_TOGGLE_RUN, LP_WORLD_PAD_THUMBL},
+    {LP_WORLD_TOGGLE_MOUSELOOK, LP_WORLD_PAD_R1},
+    {LP_WORLD_RESET_CAMERA, LP_WORLD_PAD_THUMBR},
+    {LP_WORLD_ZOOM_IN, LP_WORLD_PAD_R2},
+    {LP_WORLD_ZOOM_OUT, LP_WORLD_PAD_L2},
+    {LP_WORLD_ORBIT_UP, LP_WORLD_PAD_DPAD_UP},
+    {LP_WORLD_ORBIT_DOWN, LP_WORLD_PAD_DPAD_DOWN},
+    {LP_WORLD_ORBIT_LEFT, LP_WORLD_PAD_DPAD_LEFT},
+    {LP_WORLD_ORBIT_RIGHT, LP_WORLD_PAD_DPAD_RIGHT},
+    {LP_WORLD_INTERACT_RETICLE, LP_WORLD_PAD_X},
+    {LP_WORLD_SIT_OR_STAND, LP_WORLD_PAD_L1},
+    {LP_WORLD_TOGGLE_ZEN_HUD, LP_WORLD_PAD_SELECT},
+    {LP_WORLD_OPEN_QUICK_MENU, LP_WORLD_PAD_START},
+};
+
+int32_t gamepad_preset_binding_raw(LpGamepadPreset preset,
+                                   LpWorldAction action) {
+    const GamepadPresetBinding* table = nullptr;
+    size_t n = 0;
+    if (preset == LP_GAMEPAD_PRESET_SL_STANDARD) {
+        table = kGamepadSlStandard;
+        n = sizeof(kGamepadSlStandard) / sizeof(kGamepadSlStandard[0]);
+    } else if (preset == LP_GAMEPAD_PRESET_SL_CAMERA_ORBIT) {
+        table = kGamepadSlCameraOrbit;
+        n = sizeof(kGamepadSlCameraOrbit) / sizeof(kGamepadSlCameraOrbit[0]);
+    } else {
+        return 0;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (table[i].action == action) return table[i].code;
+    }
+    return 0;
+}
+
+int32_t gamepad_preset_valid(LpGamepadPreset p) {
+    return p >= 0 && p < LP_GAMEPAD_PRESET_COUNT;
+}
+
+struct GamepadCatalogEntry {
+    int32_t code;
+    const char* glyph;
+    const char* name;
+    LpGamepadZone zone;
+    const char* hint;
+};
+
+/* Transcribed from GamepadButtonCatalog.ALL_BUTTONS
+ * (WorldInput.kt), order preserved. */
+const GamepadCatalogEntry kGamepadCatalog[] = {
+    {LP_WORLD_PAD_L2, "LT", "Left Trigger (L2 / LT)", LP_GAMEPAD_ZONE_SHOULDERS, "SL Zoom Out"},
+    {LP_WORLD_PAD_L1, "LB", "Left Bumper (L1 / LB)", LP_GAMEPAD_ZONE_SHOULDERS, "SL Voice Mic"},
+    {LP_WORLD_PAD_R1, "RB", "Right Bumper (R1 / RB)", LP_GAMEPAD_ZONE_SHOULDERS, "SL Mouselook"},
+    {LP_WORLD_PAD_R2, "RT", "Right Trigger (R2 / RT)", LP_GAMEPAD_ZONE_SHOULDERS, "SL Zoom In"},
+    {LP_WORLD_PAD_DPAD_UP, "\xe2\x96\xb2", "D-Pad Up", LP_GAMEPAD_ZONE_DPAD, "SL Move Forward"},
+    {LP_WORLD_PAD_DPAD_DOWN, "\xe2\x96\xbc", "D-Pad Down", LP_GAMEPAD_ZONE_DPAD, "SL Move Back"},
+    {LP_WORLD_PAD_DPAD_LEFT, "\xe2\x97\x80", "D-Pad Left", LP_GAMEPAD_ZONE_DPAD, "SL Turn Left"},
+    {LP_WORLD_PAD_DPAD_RIGHT, "\xe2\x96\xb6", "D-Pad Right", LP_GAMEPAD_ZONE_DPAD, "SL Turn Right"},
+    {LP_WORLD_PAD_Y, "Y", "Y / Triangle", LP_GAMEPAD_ZONE_FACE, "SL Toggle Fly"},
+    {LP_WORLD_PAD_X, "X", "X / Square", LP_GAMEPAD_ZONE_FACE, "SL Interact"},
+    {LP_WORLD_PAD_B, "B", "B / Circle", LP_GAMEPAD_ZONE_FACE, "SL Crouch / Fly Down"},
+    {LP_WORLD_PAD_A, "A", "A / Cross", LP_GAMEPAD_ZONE_FACE, "SL Jump / Fly Up"},
+    {LP_WORLD_PAD_SELECT, "View", "Select / View", LP_GAMEPAD_ZONE_CENTER, "SL Hide HUD"},
+    {LP_WORLD_PAD_START, "Menu", "Start / Menu", LP_GAMEPAD_ZONE_CENTER, "SL Quick Menu"},
+    {LP_WORLD_PAD_THUMBL, "L3", "Left Stick Click (L3)", LP_GAMEPAD_ZONE_STICKS, "SL Always Run"},
+    {LP_WORLD_PAD_THUMBR, "R3", "Right Stick Click (R3)", LP_GAMEPAD_ZONE_STICKS, "SL Reset Camera"},
+};
+
+/* Transcribed from ControllerMappingLabels.shortActionLabel,
+ * indexed by LpWorldAction. */
+const char* kGamepadShortActionLabels[LP_WORLD_ACTION_COUNT] = {
+    "Move Fwd",    /* MOVE_FORWARD */
+    "Move Back",   /* MOVE_BACKWARD */
+    "Turn Left",   /* TURN_LEFT */
+    "Turn Right",  /* TURN_RIGHT */
+    "Strafe L",    /* STRAFE_LEFT */
+    "Strafe R",    /* STRAFE_RIGHT */
+    "Jump / Up",   /* JUMP_FLY_UP */
+    "Crouch / Dn", /* CROUCH_FLY_DOWN */
+    "Toggle Fly",  /* TOGGLE_FLY */
+    "Always Run",  /* TOGGLE_RUN */
+    "Mouselook",   /* TOGGLE_MOUSELOOK */
+    "Reset Cam",   /* RESET_CAMERA */
+    "Zoom In",     /* ZOOM_IN */
+    "Zoom Out",    /* ZOOM_OUT */
+    "Orbit Up",    /* ORBIT_UP */
+    "Orbit Down",  /* ORBIT_DOWN */
+    "Orbit Left",  /* ORBIT_LEFT */
+    "Orbit Right", /* ORBIT_RIGHT */
+    "Interact",    /* INTERACT_RETICLE */
+    "Sit / Stand", /* SIT_OR_STAND */
+    "Voice Mic",   /* TOGGLE_VOICE_MUTE */
+    "Local Chat",  /* FOCUS_CHAT */
+    "Hide HUD",    /* TOGGLE_ZEN_HUD */
+    "Quick Menu",  /* OPEN_QUICK_MENU */
+};
+
+void gamepad_copy_spec(LpGamepadButtonSpec* out,
+                       const GamepadCatalogEntry* e) {
+    out->code = e->code;
+    std::snprintf(out->short_glyph, sizeof(out->short_glyph), "%s",
+                  e->glyph);
+    std::snprintf(out->full_name, sizeof(out->full_name), "%s",
+                  e->name);
+    out->zone = e->zone;
+    std::snprintf(out->sl_hint, sizeof(out->sl_hint), "%s", e->hint);
+}
+
+} // namespace
+
+LpStatus lp_gamepad_preset_label(LpGamepadPreset preset,
+                                 char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    if (!gamepad_preset_valid(preset)) return LP_INVALID_ARGUMENT;
+    std::snprintf(out, out_len, "%s",
+                  preset == LP_GAMEPAD_PRESET_SL_STANDARD
+                      ? "SL Standard"
+                      : "SL Camera & Flycam");
+    return LP_OK;
+}
+
+LpStatus lp_gamepad_preset_summary(LpGamepadPreset preset,
+                                   char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    if (!gamepad_preset_valid(preset)) return LP_INVALID_ARGUMENT;
+    std::snprintf(out, out_len, "%s",
+                  preset == LP_GAMEPAD_PRESET_SL_STANDARD
+                      ? "Twin-stick movement & camera rotation, A Jump, B Crouch, X Interact, Y Fly, LT/RT Zoom, D-Pad Move"
+                      : "Left stick Move & Turn, D-Pad Camera Orbit, LT/RT Zoom, LB Sit/Stand, RB Mouselook, R3 Reset Camera");
+    return LP_OK;
+}
+
+LpStatus lp_gamepad_preset_left_stick_mode(
+    LpGamepadPreset preset, LpLeftStickMode* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!gamepad_preset_valid(preset)) return LP_INVALID_ARGUMENT;
+    *out = preset == LP_GAMEPAD_PRESET_SL_STANDARD
+               ? LP_LEFT_STICK_SL_STRAFE
+               : LP_LEFT_STICK_SL_TURN;
+    return LP_OK;
+}
+
+LpStatus lp_gamepad_preset_binding(LpGamepadPreset preset,
+                                   LpWorldAction action,
+                                   int32_t* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!gamepad_preset_valid(preset)) return LP_INVALID_ARGUMENT;
+    if (!world_action_valid(action)) return LP_INVALID_ARGUMENT;
+    *out = gamepad_preset_binding_raw(preset, action);
+    return LP_OK;
+}
+
+LpStatus lp_world_input_matching_gamepad_preset(
+    const LpWorldInputConfig* config, int32_t* out) {
+    if (config == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *out = -1;
+    for (int32_t p = 0; p < LP_GAMEPAD_PRESET_COUNT; ++p) {
+        LpGamepadPreset preset = static_cast<LpGamepadPreset>(p);
+        LpLeftStickMode mode = LP_LEFT_STICK_SL_STRAFE;
+        lp_gamepad_preset_left_stick_mode(preset, &mode);
+        if (config->left_stick_mode != mode) continue;
+        int32_t matches = 1;
+        for (int32_t a = 0; a < LP_WORLD_ACTION_COUNT; ++a) {
+            if (config->gamepad[a] !=
+                gamepad_preset_binding_raw(
+                    preset, static_cast<LpWorldAction>(a))) {
+                matches = 0;
+                break;
+            }
+        }
+        if (matches) {
+            *out = p;
+            return LP_OK;
+        }
+    }
+    return LP_OK;
+}
+
+LpStatus lp_world_input_with_gamepad_preset(
+    const LpWorldInputConfig* config, LpGamepadPreset preset,
+    LpWorldInputConfig* out) {
+    if (config == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!gamepad_preset_valid(preset)) return LP_INVALID_ARGUMENT;
+    *out = *config;
+    for (int32_t a = 0; a < LP_WORLD_ACTION_COUNT; ++a) {
+        out->gamepad[a] = gamepad_preset_binding_raw(
+            preset, static_cast<LpWorldAction>(a));
+    }
+    LpLeftStickMode mode = LP_LEFT_STICK_SL_STRAFE;
+    lp_gamepad_preset_left_stick_mode(preset, &mode);
+    out->left_stick_mode = static_cast<int32_t>(mode);
+    return LP_OK;
+}
+
+LpStatus lp_world_input_with_gamepad_button_mapped(
+    const LpWorldInputConfig* config, int32_t button_code,
+    int32_t action, LpWorldInputConfig* out) {
+    if (config == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (action != -1 && !world_action_valid(
+                             static_cast<LpWorldAction>(action))) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *out = *config;
+    /* Button 0 is a no-op returning the config unchanged
+     * (the trunk returns `this` when buttonCode == 0). */
+    if (button_code == 0) return LP_OK;
+    for (int32_t a = 0; a < LP_WORLD_ACTION_COUNT; ++a) {
+        if (out->gamepad[a] == button_code) out->gamepad[a] = 0;
+    }
+    if (action >= 0) {
+        out->gamepad[action] = button_code;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_world_input_clear_gamepad(
+    const LpWorldInputConfig* config, LpWorldInputConfig* out) {
+    if (config == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *out = *config;
+    for (int32_t a = 0; a < LP_WORLD_ACTION_COUNT; ++a) {
+        out->gamepad[a] = 0;
+    }
+    return LP_OK;
+}
+
+int32_t lp_gamepad_catalog_count(void) {
+    return LP_GAMEPAD_CATALOG_COUNT;
+}
+
+LpStatus lp_gamepad_catalog_at(int32_t index,
+                               LpGamepadButtonSpec* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (index < 0 || index >= LP_GAMEPAD_CATALOG_COUNT) {
+        return LP_INVALID_ARGUMENT;
+    }
+    gamepad_copy_spec(out, &kGamepadCatalog[index]);
+    return LP_OK;
+}
+
+LpStatus lp_gamepad_catalog_by_code(int32_t code,
+                                    LpGamepadButtonSpec* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    for (int32_t i = 0; i < LP_GAMEPAD_CATALOG_COUNT; ++i) {
+        if (kGamepadCatalog[i].code == code) {
+            gamepad_copy_spec(out, &kGamepadCatalog[i]);
+            return LP_OK;
+        }
+    }
+    return LP_INVALID_ARGUMENT;
+}
+
+LpStatus lp_gamepad_button_label(int32_t code,
+                                 char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    const char* label = nullptr;
+    switch (code) {
+        case 0: label = "Unbound"; break;
+        case LP_WORLD_PAD_DPAD_UP: label = "D-Pad Up"; break;
+        case LP_WORLD_PAD_DPAD_DOWN: label = "D-Pad Down"; break;
+        case LP_WORLD_PAD_DPAD_LEFT: label = "D-Pad Left"; break;
+        case LP_WORLD_PAD_DPAD_RIGHT: label = "D-Pad Right"; break;
+        case LP_WORLD_PAD_A: label = "Pad A"; break;
+        case LP_WORLD_PAD_B: label = "Pad B"; break;
+        case LP_WORLD_PAD_X: label = "Pad X"; break;
+        case LP_WORLD_PAD_Y: label = "Pad Y"; break;
+        case LP_WORLD_PAD_L1: label = "L1 / LB"; break;
+        case LP_WORLD_PAD_R1: label = "R1 / RB"; break;
+        case LP_WORLD_PAD_L2: label = "L2 / LT"; break;
+        case LP_WORLD_PAD_R2: label = "R2 / RT"; break;
+        case LP_WORLD_PAD_THUMBL: label = "L3 (Left Stick)"; break;
+        case LP_WORLD_PAD_THUMBR: label = "R3 (Right Stick)"; break;
+        case LP_WORLD_PAD_START: label = "Start / Menu"; break;
+        case LP_WORLD_PAD_SELECT: label = "Select / View"; break;
+        default: break;
+    }
+    if (label != nullptr) {
+        std::snprintf(out, out_len, "%s", label);
+        return LP_OK;
+    }
+    /* Any other code falls back to lp_world_key_label
+     * (the trunk's KeyChord.keyCodeLabel fallback). */
+    return lp_world_key_label(code, out, out_len);
+}
+
+LpStatus lp_gamepad_short_action_label(int32_t action,
+                                       char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    if (action == -1) {
+        std::snprintf(out, out_len, "Unbound");
+        return LP_OK;
+    }
+    if (!world_action_valid(static_cast<LpWorldAction>(action))) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::snprintf(out, out_len, "%s",
+                  kGamepadShortActionLabels[action]);
+    return LP_OK;
+}
+
+LpStatus lp_gamepad_left_stick_summary(LpLeftStickMode mode,
+                                       char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    if (mode != LP_LEFT_STICK_SL_STRAFE &&
+        mode != LP_LEFT_STICK_SL_TURN) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::snprintf(out, out_len, "%s",
+                  mode == LP_LEFT_STICK_SL_STRAFE ? "Move & Strafe"
+                                                  : "Move & Turn");
+    return LP_OK;
+}
+
+LpStatus lp_gamepad_right_stick_summary(int32_t invert_x,
+                                        int32_t invert_y,
+                                        char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    std::string s = "Camera Rotate";
+    if (invert_x || invert_y) {
+        s += " (Inv";
+        if (invert_x) s += " X";
+        if (invert_y) s += " Y";
+        s += ")";
+    }
+    std::snprintf(out, out_len, "%s", s.c_str());
+    return LP_OK;
+}
+
+LpStatus lp_world_input_left_stick_axes(
+    LpLeftStickMode mode, float left_x, float left_y,
+    float* fwd, float* strafe, float* turn) {
+    if (fwd == nullptr || strafe == nullptr || turn == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (mode != LP_LEFT_STICK_SL_STRAFE &&
+        mode != LP_LEFT_STICK_SL_TURN) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *fwd = -left_y;
+    *strafe = mode == LP_LEFT_STICK_SL_STRAFE ? -left_x : 0.0f;
+    *turn = mode == LP_LEFT_STICK_SL_TURN ? -left_x : 0.0f;
+    return LP_OK;
+}
+
+int32_t lp_gamepad_is_button_code(int32_t code) {
+    return code >= LP_WORLD_PAD_A && code <= LP_WORLD_PAD_MODE
+               ? 1
+               : 0;
+}
+
+LpStatus lp_gamepad_visual_mapper_set_active(int32_t active) {
+    (void)active;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_gamepad_live_get(LpGamepadLiveState* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_gamepad_dispatch_direct(int32_t button_code,
+                                    int32_t down,
+                                    int32_t is_gamepad,
+                                    int32_t* consumed) {
+    (void)button_code;
+    (void)down;
+    (void)is_gamepad;
+    (void)consumed;
+    return LP_NOT_LINKED;
 }
 
 } // extern "C"

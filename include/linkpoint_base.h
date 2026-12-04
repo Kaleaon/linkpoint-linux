@@ -25088,7 +25088,10 @@ typedef enum LpWorldActionCategory {
  * buttons onto these codes before the config is applied;
  * 0 always means unbound. There is no QGamepad in Qt 6. */
 #define LP_WORLD_PAD_NONE     0
+#define LP_WORLD_PAD_DPAD_UP   19
 #define LP_WORLD_PAD_DPAD_DOWN 20
+#define LP_WORLD_PAD_DPAD_LEFT 21
+#define LP_WORLD_PAD_DPAD_RIGHT 22
 #define LP_WORLD_PAD_A        96
 #define LP_WORLD_PAD_B        97
 #define LP_WORLD_PAD_X        99
@@ -25101,6 +25104,15 @@ typedef enum LpWorldActionCategory {
 #define LP_WORLD_PAD_THUMBR   107
 #define LP_WORLD_PAD_START    108
 #define LP_WORLD_PAD_SELECT   109
+#define LP_WORLD_PAD_MODE     110
+/* DPAD_UP / DPAD_LEFT / DPAD_RIGHT + MODE added in mirror
+ * cycle 123 (Dec 3, 2026): the cycle-78 defines only
+ * covered the codes the OLD default table used, so the
+ * D-pad move codes the SL_STANDARD preset binds (19/21/22)
+ * had no names. MODE (110) is the top of the
+ * isGamepadButtonCode range (BUTTON_A..BUTTON_MODE) and
+ * bounds lp_gamepad_is_button_code; it is NOT in the
+ * 16-button diagram catalog. */
 
 /* Step / timing constants pinned by WorldScreen.kt and
  * WorldRenderer.kt. The 500 ms / 24 px tap constants,
@@ -25194,6 +25206,14 @@ typedef struct LpWorldInputConfig {
     int32_t invert_look_x;
     int32_t keyboard_enabled;
     int32_t gamepad_enabled;
+    int32_t left_stick_mode;        /* LpLeftStickMode; default
+                                     * SL_STRAFE. Appended in mirror
+                                     * cycle 123 (Dec 3, 2026): the
+                                     * trunk added the field to
+                                     * InputConfig + its v=2
+                                     * serialization in 738b1860. It
+                                     * sits last so the earlier
+                                     * fields keep their layout. */
 } LpWorldInputConfig;
 
 /* Per-frame continuous input axes sampled by the 3D world
@@ -25412,15 +25432,21 @@ int32_t lp_world_chord_matches(const LpWorldKeyChord* chord,
 LpStatus lp_world_input_config_defaults(LpWorldInputConfig* out);
 
 /*
- * lp_world_input_config_serialize — the "v=1" text form:
- *   v=1
+ * lp_world_input_config_serialize — the "v=2" text form
+ * (v=2 since mirror cycle 123, Dec 3, 2026: the trunk
+ * bumped the version in 738b1860 when it added the
+ * leftStickMode line to InputConfig.serialize):
+ *   v=2
  *   deadzone=<f> / sensitivity=<f> / turnSpeed=<f>
  *   invertY=<bool> / invertX=<bool> / kb=<bool> / pad=<bool>
+ *   leftStickMode=<SL_STRAFE|SL_TURN>
  *   k.<ACTION>=<chord>,<chord> / g.<ACTION>=<code>
  * one k./g. pair per action, in LpWorldAction order.
  * Callers must allow at least 2048 bytes for the output:
- * the defaults serialize to 1248 bytes, and the worst
+ * the defaults serialize to 1279 bytes, and the worst
  * case (two max-length chords per action) is under 2048.
+ * (1279 measured by the cycle-123 gamepad harness; the
+ * v=1 form was 1248.)
  * A smaller buffer returns LP_INVALID_ARGUMENT and
  * writes nothing — a 1024-byte buffer is NOT enough
  * (caught by the cycle-78 harness, which first used
@@ -37091,6 +37117,404 @@ LpStatus lp_layout_to_properties(const LpLayoutState* state, char* out,
 LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
                                    const char* current_palette_key,
                                    LpLayoutState** out);
+
+/* ==================================================================
+ * GAMEPAD CONTROLLER MAPPING VISUALIZER — the interactive
+ * visual controller mapper (mirror cycle 123, Dec 3, 2026:
+ * Linkpoint-Android remote main 738b1860, "feat: add gamepad
+ * controller mapping visualizer", parent c3c5a6e0, tree
+ * 8755f001; CI #55 + Publish #76 success, v2.0.0.76 LIVE;
+ * WorldInput.kt +320/-40, ControllerMappingDiagram.kt NEW
+ * +1063, ControlsSettingsScreen.kt +246/-149, MoreScreens.kt
+ * +32/-4, GamepadVisualMappingTest.kt NEW +120).
+ *
+ * WHAT IT IS: the trunk added built-in gamepad presets, a
+ * left-stick mode, a 16-button diagram catalog, a live
+ * press/stick telemetry state, and a Canvas-drawn clickable
+ * gamepad diagram in Controls settings (preset chips, rebind
+ * dialog, clear-all) plus a Controls summary in MoreScreens.
+ * The Linux shell mirrors it as this C ABI contract — the
+ * same presets, the same catalog, the same rebind/unbind
+ * semantics, the same v=2 serialization — translated into
+ * Linux/Qt 6 parameters (see
+ * docs/GAMEPAD-VISUALIZER-PARAMETERS.md). The base has NO
+ * exported C ABI yet, so this is a documented TARGET
+ * CONTRACT the base-side export must satisfy (same standing
+ * as every prior cycle): the stub implements the pure model
+ * FOR REAL, and the harness vectors T1–T8 are the
+ * conformance suite the real .so must reproduce
+ * number-for-number. The live-state verbs fail honestly as
+ * LP_NOT_LINKED until the export lands.
+ *
+ * DEFAULTS CHANGE (738b1860 replaced the old 11-entry
+ * DEFAULT_GAMEPAD_BUTTONS map with GamepadPreset.SL_STANDARD
+ * bindings — the cycle-78 transcription was correct against
+ * the OLD trunk, the trunk itself moved):
+ *   ADDED: MOVE_FORWARD->DPAD_UP(19), MOVE_BACKWARD->
+ *   DPAD_DOWN(20), TURN_LEFT->DPAD_LEFT(21), TURN_RIGHT->
+ *   DPAD_RIGHT(22), ZOOM_OUT->L2(104), ZOOM_IN->R2(105).
+ *   REMOVED: SIT_OR_STAND->DPAD_DOWN (unbound in
+ *   SL_STANDARD; it is L1 only in SL_CAMERA_ORBIT).
+ * The stub defaults, the world_hud harness checks, and the
+ * WORLD-HUD-A11Y parameters table are all corrected to the
+ * new table in this cycle; the old checks are struck, not
+ * carried forward. SL_CAMERA_ORBIT binds the same face /
+ * shoulder / centre buttons, swaps the D-pad to ORBIT_*,
+ * puts SIT_OR_STAND on L1, and sets SL_TURN.
+ *
+ * SERIALIZATION is v=2 now (was v=1): the trunk bumped the
+ * version when it added the leftStickMode line. Parse
+ * accepts v=1 files (no leftStickMode line -> the default
+ * SL_STRAFE) and v=2 files; an unknown leftStickMode value
+ * keeps the current value (the trunk's getOrDefault). The
+ * "v=" line itself carries no semantics in parse.
+ *
+ * REBIND RULE (withGamepadButtonMapped, transcribed
+ * verbatim): binding physical button B to action A clears
+ * B from EVERY action first (the previous owner loses it),
+ * then sets A to B. Binding null (action -1 here) unbinds
+ * B from every action. Button 0 is a no-op returning the
+ * config unchanged. A config whose bindings + left-stick
+ * mode match a preset EXACTLY reports that preset; any
+ * deviation — including a single rebind or an unbind —
+ * matches NO preset ("Custom"). Clear-all zeroes every
+ * gamepad binding and keeps the left-stick mode + keys, so
+ * it also matches no preset.
+ *
+ * LEFT-STICK MODE (recomputeAxes, stick contribution only):
+ * forward is always -leftStickY; SL_STRAFE puts -leftStickX
+ * on strafe, SL_TURN puts -leftStickX on turn. Held-key
+ * contributions (W/S, D-pad) and the [−1, 1] / look clamps
+ * are session-side and NOT in the pure helper. The axis
+ * shaping (radial deadzone + quadratic smoothing) is the
+ * already-declared lp_world_input_shape_axis.
+ *
+ * LIVE TELEMETRY (WorldInputController.gamepadLive): while
+ * the visual mapper is mounted, physical presses update
+ * the live state (pressed set + last button) WITHOUT
+ * reaching the 3D world; deactivating the mapper CLEARS the
+ * live state. The mapper also refreshes the connected-
+ * gamepad list on mount. Dispatch through the mapper
+ * returns "not consumed" — a press in the mapper never
+ * consumes UI navigation.
+ *
+ * TRAPS (do NOT copy): the ABI numbering reuses the
+ * trunk's Android KeyEvent codes VERBATIM (the cycle-78
+ * settled decision) — but that numbering is the SHARED
+ * LOGICAL numbering, never a Linux input value. The Linux
+ * evdev/SDL layer (U-55 owns that mapping) translates
+ * physical buttons onto LP_WORLD_PAD_* codes; no Linux
+ * device path may emit Android KeyEvent integers directly,
+ * and no new numbering may be invented. The diagram's
+ * 16-button catalog is the whole mappable set — BUTTON_C,
+ * BUTTON_Z and BUTTON_MODE are dispatchable codes (the
+ * 96..110 predicate) but have no diagram hotspot. The
+ * catalog's SL hints describe the SL_STANDARD defaults,
+ * not the current binding (in SL_CAMERA_ORBIT the D-pad
+ * orbits). The rebind dialog has NO Esc/Back cancel for a
+ * gamepad capture (trap T9, carried from cycle 78) — only
+ * the dialog's Cancel button cancels. No hex colours in
+ * the diagram (the trunk test asserts no Color(0x...));
+ * the Qt diagram uses the theme palette.
+ *
+ * DELIBERATELY NOT DECLARED: no Qt widget / QPainter
+ * diagram symbol (the Qt 6 shell consumes the model, it
+ * does not live in the ABI), no evdev/SDL device symbol
+ * (U-55 owns the device path), no rumble/haptic symbol
+ * (U-55 shell-local owns it; the trunk's haptic ticks are
+ * Android-only), no Filament/renderer symbol, no live
+ * GameControl wire symbol (U-55 owns GameControlData High
+ * 33), no keyCodeToString-style fallback beyond
+ * lp_world_key_label, no diagram Canvas geometry (zones +
+ * 48 dp minimum target + keyboard-first interaction are
+ * pinned in the parameters doc, the pixel layout is
+ * shell-side).
+ * ================================================================== */
+
+/* How the physical game controller's left analog stick
+ * horizontal axis behaves (WorldInput.kt LeftStickMode). */
+typedef enum LpLeftStickMode {
+    LP_LEFT_STICK_SL_STRAFE = 0,  /* Twin-stick: move + strafe */
+    LP_LEFT_STICK_SL_TURN = 1     /* SL Classic: move + turn */
+} LpLeftStickMode;
+
+/* Standard physical game controller layout presets aligned
+ * with Second Life defaults (WorldInput.kt GamepadPreset). */
+typedef enum LpGamepadPreset {
+    LP_GAMEPAD_PRESET_SL_STANDARD = 0,
+    LP_GAMEPAD_PRESET_SL_CAMERA_ORBIT = 1,
+    LP_GAMEPAD_PRESET_COUNT
+} LpGamepadPreset;
+
+/* Visual layout zone on the interactive physical controller
+ * diagram (WorldInput.kt GamepadZone). */
+typedef enum LpGamepadZone {
+    LP_GAMEPAD_ZONE_SHOULDERS = 0,
+    LP_GAMEPAD_ZONE_DPAD,
+    LP_GAMEPAD_ZONE_FACE,
+    LP_GAMEPAD_ZONE_CENTER,
+    LP_GAMEPAD_ZONE_STICKS
+} LpGamepadZone;
+
+/* Metadata for one physical game controller button in the
+ * visual mapper catalog (WorldInput.kt GamepadButtonSpec).
+ * code is a LP_WORLD_PAD_* value; short_glyph is the
+ * hotspot badge ("LT", "A", "▲"); full_name is the dialog
+ * title ("Left Trigger (L2 / LT)", "D-Pad Up"); sl_hint is
+ * the SL default shown in the dialog subtitle ("SL Zoom
+ * Out", "SL Move Forward"). */
+typedef struct LpGamepadButtonSpec {
+    int32_t code;
+    char short_glyph[8];
+    char full_name[64];
+    LpGamepadZone zone;
+    char sl_hint[64];
+} LpGamepadButtonSpec;
+
+/* The diagram catalog holds exactly 16 physical controls
+ * (GamepadButtonCatalog.ALL_BUTTONS). */
+#define LP_GAMEPAD_CATALOG_COUNT 16
+
+/* Live controller button + stick telemetry used by the
+ * visual mapper in Settings (WorldInput.kt GamepadLiveState).
+ * pressed[] holds LP_WORLD_PAD_* codes currently down, in
+ * press order (at most the 16 catalog codes); last_button_code
+ * is the most recent DOWN code, meaningful only when
+ * has_last_button is 1. Triggers are 0..1 floats. */
+typedef struct LpGamepadLiveState {
+    int32_t pressed[LP_GAMEPAD_CATALOG_COUNT];
+    int32_t pressed_count;
+    float left_stick_x;
+    float left_stick_y;
+    float right_stick_x;
+    float right_stick_y;
+    float left_trigger;
+    float right_trigger;
+    int32_t last_button_code;
+    int32_t has_last_button;
+} LpGamepadLiveState;
+
+/* ---- Presets (pure) ---- */
+
+/*
+ * lp_gamepad_preset_label — "SL Standard" /
+ * "SL Camera & Flycam".
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_gamepad_preset_label(LpGamepadPreset preset,
+                                 char* out, size_t out_len);
+
+/*
+ * lp_gamepad_preset_summary — the preset's one-line
+ * summary, shown under the preset chips (SL_STANDARD:
+ * "Twin-stick movement & camera rotation, A Jump, B
+ * Crouch, X Interact, Y Fly, LT/RT Zoom, D-Pad Move";
+ * SL_CAMERA_ORBIT: "Left stick Move & Turn, D-Pad Camera
+ * Orbit, LT/RT Zoom, LB Sit/Stand, RB Mouselook, R3 Reset
+ * Camera").
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_gamepad_preset_summary(LpGamepadPreset preset,
+                                   char* out, size_t out_len);
+
+/*
+ * lp_gamepad_preset_left_stick_mode — the preset's stick
+ * mode (SL_STANDARD -> SL_STRAFE, SL_CAMERA_ORBIT ->
+ * SL_TURN).
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_gamepad_preset_left_stick_mode(
+    LpGamepadPreset preset, LpLeftStickMode* out);
+
+/*
+ * lp_gamepad_preset_binding — the code the preset binds to
+ * [action], or 0 when the preset leaves the action unbound.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_gamepad_preset_binding(LpGamepadPreset preset,
+                                   LpWorldAction action,
+                                   int32_t* out);
+
+/* ---- Config: presets + rebind (pure) ---- */
+
+/*
+ * lp_world_input_matching_gamepad_preset — which built-in
+ * preset the config's gamepad bindings + left-stick mode
+ * match EXACTLY, or -1 when no preset matches (a custom
+ * config, including a single rebind or unbind, matches
+ * nothing). *out is the preset index, or -1.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_input_matching_gamepad_preset(
+    const LpWorldInputConfig* config, int32_t* out);
+
+/*
+ * lp_world_input_with_gamepad_preset — the config with the
+ * preset's bindings + left-stick mode applied; keyboard
+ * bindings and axis tuning are kept intact.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_input_with_gamepad_preset(
+    const LpWorldInputConfig* config, LpGamepadPreset preset,
+    LpWorldInputConfig* out);
+
+/*
+ * lp_world_input_with_gamepad_button_mapped — the config
+ * with physical [button_code] bound to [action], clearing
+ * any previous binding on [button_code] first (the
+ * previous owner loses the button). [action] -1 means
+ * null: unbind [button_code] from every action. A
+ * [button_code] of 0 returns the config UNCHANGED.
+ * Out-of-range action (other than -1) or button code is
+ * LP_INVALID_ARGUMENT. (WorldInput.kt
+ * withGamepadButtonMapped, transcribed verbatim.)
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_input_with_gamepad_button_mapped(
+    const LpWorldInputConfig* config, int32_t button_code,
+    int32_t action, LpWorldInputConfig* out);
+
+/*
+ * lp_world_input_clear_gamepad — the config with every
+ * gamepad binding zeroed (the "Clear Pad" button);
+ * left-stick mode, keyboard bindings and axis tuning are
+ * kept. The result matches no preset.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_input_clear_gamepad(
+    const LpWorldInputConfig* config, LpWorldInputConfig* out);
+
+/* ---- Catalog + labels (pure) ---- */
+
+/*
+ * lp_gamepad_catalog_count — the catalog size, always 16.
+ * Pure: computed for real by the stub.
+ */
+int32_t lp_gamepad_catalog_count(void);
+
+/*
+ * lp_gamepad_catalog_at — the catalog entry at [index]
+ * (trunk order: LT, LB, RB, RT, D-Pad Up/Down/Left/Right,
+ * Y, X, B, A, View, Menu, L3, R3). Index out of range is
+ * LP_INVALID_ARGUMENT.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_gamepad_catalog_at(int32_t index,
+                               LpGamepadButtonSpec* out);
+
+/*
+ * lp_gamepad_catalog_by_code — the catalog entry for a
+ * LP_WORLD_PAD_* code, or LP_INVALID_ARGUMENT when the
+ * code has no diagram entry (0, BUTTON_C, BUTTON_Z,
+ * BUTTON_MODE, keyboard codes).
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_gamepad_catalog_by_code(int32_t code,
+                                    LpGamepadButtonSpec* out);
+
+/*
+ * lp_gamepad_button_label — the display label for one
+ * gamepad code (KeyChord.gamepadButtonLabel): 0 ->
+ * "Unbound"; D-pad "D-Pad Up/Down/Left/Right"; "Pad A/B/X/Y";
+ * "L1 / LB", "R1 / RB", "L2 / LT", "R2 / RT"; "L3 (Left
+ * Stick)", "R3 (Right Stick)"; "Start / Menu", "Select /
+ * View"; any other code falls back to lp_world_key_label.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_gamepad_button_label(int32_t code,
+                                 char* out, size_t out_len);
+
+/*
+ * lp_gamepad_short_action_label — the concise 1-2 word
+ * badge name shown inside a diagram hotspot
+ * (ControllerMappingLabels.shortActionLabel): "Move Fwd",
+ * "Jump / Up", "Mouselook", "Reset Cam", "Interact",
+ * "Voice Mic", "Hide HUD", "Quick Menu", ...; action -1
+ * (null) -> "Unbound".
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_gamepad_short_action_label(int32_t action,
+                                       char* out, size_t out_len);
+
+/*
+ * lp_gamepad_left_stick_summary — "Move & Strafe" /
+ * "Move & Turn" (ControllerMappingLabels.leftStickSummary).
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_gamepad_left_stick_summary(LpLeftStickMode mode,
+                                       char* out, size_t out_len);
+
+/*
+ * lp_gamepad_right_stick_summary — "Camera Rotate", plus
+ * " (Inv X)" / " (Inv Y)" / " (Inv X Y)" when the look
+ * axes are inverted (X first, then Y — the trunk's
+ * append order). (ControllerMappingLabels.
+ * rightStickSummary.)
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_gamepad_right_stick_summary(int32_t invert_x,
+                                        int32_t invert_y,
+                                        char* out, size_t out_len);
+
+/* ---- Left-stick axes + dispatch predicate (pure) ---- */
+
+/*
+ * lp_world_input_left_stick_axes — the stick contribution
+ * to the per-frame axes (WorldInputController.recomputeAxes,
+ * stick part only): forward is always -left_y; SL_STRAFE
+ * puts -left_x on strafe, SL_TURN puts -left_x on turn,
+ * the other is 0. Held-key contributions (W/S, D-pad) and
+ * the [−1, 1] / look clamps are session-side, not here.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_input_left_stick_axes(
+    LpLeftStickMode mode, float left_x, float left_y,
+    float* fwd, float* strafe, float* turn);
+
+/*
+ * lp_gamepad_is_button_code — 1 when [code] is a gamepad
+ * button code (WorldInputController.isGamepadButtonCode:
+ * KEYCODE_BUTTON_A..KEYCODE_BUTTON_MODE, 96..110 here),
+ * 0 otherwise. The predicate is wider than the catalog:
+ * BUTTON_C / BUTTON_Z / BUTTON_MODE count, but have no
+ * diagram hotspot.
+ * Pure: computed for real by the stub.
+ */
+int32_t lp_gamepad_is_button_code(int32_t code);
+
+/* ---- Live telemetry (session verbs) ---- */
+
+/*
+ * lp_gamepad_visual_mapper_set_active — set the visual
+ * mapper active flag. While active, physical presses
+ * update the live state without reaching the 3D world;
+ * deactivating CLEARS the live state. The mapper also
+ * refreshes the connected-gamepad list on activation.
+ * Returns LP_NOT_LINKED until the export lands (the
+ * stub holds no session).
+ */
+LpStatus lp_gamepad_visual_mapper_set_active(int32_t active);
+
+/*
+ * lp_gamepad_live_get — the current live button + stick
+ * state (GamepadLiveState). Returns LP_NOT_LINKED until
+ * the export lands (the stub holds no session).
+ */
+LpStatus lp_gamepad_live_get(LpGamepadLiveState* out);
+
+/*
+ * lp_gamepad_dispatch_direct — feed one physical button
+ * press/release to the controller (WorldInputController.
+ * dispatchKeyDirect, gamepad path). *consumed is 0 while
+ * the visual mapper is active (a press in the mapper
+ * never consumes UI navigation) and 1 when the press
+ * reaches the world. Returns LP_NOT_LINKED until the
+ * export lands (the stub holds no session).
+ */
+LpStatus lp_gamepad_dispatch_direct(int32_t button_code,
+                                    int32_t down,
+                                    int32_t is_gamepad,
+                                    int32_t* consumed);
 
 }
 #endif
