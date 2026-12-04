@@ -13262,3 +13262,95 @@ verified; remote head read immediately before push was
 separate step, no push race; ref PATCHed, no 422 on the first
 attempt; remote head re-read after = 15bdcf6c, parent =
 6ca50439).
+
+## Cycle 133 — .anim rotation interpolation (slerp) (Dec 4, 2026, ~09:26 CST close)
+- Target: slerp .anim rotation interpolation, LANDED on
+  Linkpoint-Android remote main
+  8b9d7f38f0b1cb77c759a174587661fd094a0853 (parent
+  9ef900e741266af48d8f5779636d4e23a6a797cf, committed
+  13:54:23Z = 07:54:23 CST Dec 4, 2026, "fix(core): slerp
+  .anim rotation interpolation instead of nlerp"). Files
+  (3, +195/−3): AnimDecoder.kt +40/−1 (slerpQuat + the
+  sampleRotation call-site switch), AnimationPlayer.kt
+  +2/−2 (two blend-accumulation call sites),
+  AnimationSlerpTest.kt +153 new (7 tests). Trunk commit +
+  AnimDecoder.kt fetched via the GitHub API PAT route this
+  cycle and saved in goal hidden_files/scratch-c133-linux/
+  (slerp-commit.json + AnimDecoder-8b9d7f38.kt, blob-sha
+  verified 336fa52d — the first GH_DECODE=1 fetch had a
+  12-byte wrapper artifact, so the file was re-fetched
+  raw and hash-matched before any transcription).
+- LANDED: slerp C ABI contract in include/linkpoint_base.h
+  (lp_anim_slerp_quat + lp_anim_nlerp_quat, pure, computed
+  for real in the stub; quaternions as float [4] in
+  [x, y, z, w] order, the Director-section convention;
+  shortest arc, near-identical fallback at dot > 1 − 1e-6,
+  degenerate nlerp returns IDENTITY — the pinned
+  difference from lp_director_nlerp, which returns `a`)
+  + tools/anim_slerp_harness.cpp (S1–S8, 32 checks,
+  translating all 7 trunk tests + the nlerp fallback's
+  own pins + argument guards) + CMake target +
+  docs/ANIM-SLERP-PARAMETERS.md (model, contract,
+  vectors, base note, Qt 6 consumption, live legs
+  L-ANIM-1–L-ANIM-4, traps, base follow-ups). COUNTED
+  NAMES +0 — the two pure helpers are NOT counted
+  names, exactly as the cycle-105/109/111/112/117/118/
+  119 pure helpers; the freeze is unchanged by this
+  chunk. No session verb: the shell calls the pure
+  helpers directly.
+- Verified: anim_slerp harness compiles clean (g++
+  -std=c++17 -Wall -Wextra, zero warnings) + runs, all 32
+  stub checks pass — including the S1 discriminator
+  (slerp 22.5 deg, z = 0.19509, vs nlerp ~21.6 deg,
+  z = 0.18735 at t = 0.25 of a 90-degree turn), which
+  proves the harness can tell the fix from the old
+  behaviour; full suite TOTAL 8760 [ok] across 97
+  harnesses (8728 + 32 new — exact, no drift), 0 "FAIL"
+  lines, zero compile warnings (the "warning" matches in
+  the log are [ok] check names, not compiler warnings),
+  all exits 0; run log at goal hidden_files/
+  scratch-c133-linux/run_all.log (stub compiled once to
+  stub.o, then each harness linked against it). One
+  full-suite run was SIGTERM-killed at ~41 s by the
+  runtime during the session compaction (no output, no
+  log damage — the log had been reset at run start);
+  re-run fresh and clean, 333 s. Local OpenSim answers
+  on 127.0.0.1:9000 (restored in the preliminary leg);
+  nothing downloaded, /tmp harness binaries removed.
+  Disk 52 GB free at cycle close — BELOW the 55 GB
+  floor.
+- Base note (read-only finding, no base touch): base-seed
+  ALREADY has slerp — KeyframeMotion.kt:163 nlerp(t, a,
+  b) dispatches to slerp when dot < 0, and slerp(t, a, b)
+  at :175 with the nlerp fallback at dot > 0.9995f. The
+  trunk fix brings the trunk's core/ module in line with
+  what base already does. Threshold divergence recorded,
+  not resolved: trunk fallback at dot > 1 − 1e-6, base at
+  dot > 0.9995f — the base loop owns any alignment.
+  DirectorSampler nlerps rotation between keyframes
+  (DirectorPlayback :201) — a different surface, also
+  base-loop territory. The trunk's verify-plan.sh scoped
+  run (183 core incl. 7 new + 36 material + 26 app-water
+  = 245, ALL RUNS OK) is cited from the commit message,
+  not re-run here — the Linux leg ran the translated
+  harness, not the trunk's JUnit suite.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on
+  VM); base .so link (no C ABI export yet); live legs
+  L-ANIM-1–L-ANIM-4 wait on the .so + Qt 6 + a live
+  session; the keyframe-track lookup + player weight
+  loop are player composition over these helpers — the
+  harness pins the interpolation step, not the player.
+- Catch-up for next cycle: base C ABI export landing ->
+  link real .so -> all 97 harnesses live vs local
+  OpenSim -> Qt 6 build proof on a machine with Qt.
+
+PUSH: local commit ee8821d, pushed to Kaleaon/linkpoint-linux
+main as 34c7101bab6ef3aa2235dcad9e12a0e22f592028 (remote tree
+d18edd989db6dd350a1ab58178cde4c6c9bfa138 == local tree,
+verified; remote head read immediately before push was
+b412fd2836a87add57b90cc4238849ce8d82b06c, tree
+0144db465b5f2bb051087ed18db0e5f7c4ad38e0 == local parent tree
+0144db465b5f2bb051087ed18db0e5f7c4ad38e0 — head gate passed in
+a separate step, no push race; ref PATCHed, no 422 on the
+first attempt; remote head re-read after = 34c7101b,
+parent = b412fd28).
