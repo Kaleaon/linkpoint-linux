@@ -13111,3 +13111,84 @@ verified; remote head read immediately before push was
 still ca5056eb, tree b1596bf9 == local parent tree — no push
 race; ref updated directly, no 422 on the first attempt;
 remote head re-read after = 8c866976, parent = ca5056eb).
+
+## Cycle 131 — O5 layout-pack switcher (Dec 4, 2026, ~06:4x CST close)
+- Target: O5 layout-pack switcher (in-app pack switch, live, no
+  relogin), LANDED on linkpoint-pc remote main 67d11c48 (local
+  pc-seed 7b0b330, tree 88ed49d5, parent f02e37ba, committed
+  06:05:36 CST Dec 4 2026; "O5 layout-pack switcher: switchPack +
+  header quick-switcher + per-pack persistence (V-O5-1..12)").
+  Spec hidden_files/o5-layout-pack-switcher-spec.md, read in full;
+  trunk sources read directly (PcDockedWindow.kt switchPack :484,
+  loadLayoutState :627, saveLayoutState :652; PcLayoutModel.kt
+  fromPropertiesForPack :871, applyPack :507; Main.kt Settings
+  combo :2661-2680, header quick-switcher :3058-3065; SelfTest
+  runO5LayoutPackSwitchChecks V-O5-1..V-O5-13).
+- LANDED: O5 C ABI contract in include/linkpoint_base.h
+  (lp_layout_from_properties_for_pack — the forced per-pack
+  loader; lp_layout_merge_save_properties; lp_layout_switch_pack
+  — in-place, steps 1-5 of spec §3.1; lp_layout_chrome_placement
+  + lp_layout_chrome_placement_for_nav_chrome;
+  lp_layout_pack_display_name / lp_layout_pack_subtitle;
+  lp_layout_switch_status) + stub extension (the pure switcher
+  decisions computed for real) + tools/o5_layout_harness.cpp
+  (V-O5-1..V-O5-13) + CMake target + docs/O5-LAYOUT-PACK-
+  PARAMETERS.md (switch sequence, per-pack memory, Zen+palette,
+  floating+narrow, navChrome table, Linux parameters, vectors,
+  live legs L-O5-1–L-O5-8).
+- Stub change owned this cycle (the O1 loader refactor): the O1
+  loader body is now a shared static o1_from_properties_impl
+  with a pack_override parameter; lp_layout_from_properties
+  calls it with nullptr (unforced, as before) and the new
+  lp_layout_from_properties_for_pack calls it with the named
+  pack. The version > 1 fallback now loads the resolved pack's
+  defaults in both paths (Kotlin's fromPropertiesOrDefaults
+  behaviour); V-O1-7's version-99 case has packKey "nope" ->
+  polished either way, so its expectation is unchanged — the
+  full-suite re-run confirms zero drift.
+- Corrections carried verbatim: C-O5-4 (320 -> 240, never 76 —
+  the 240-dp minimum clamps the 76-dp lcars rail); C-O5-6 (no
+  sideDockMaxWidthDp shrink on the switch path — floating rects
+  clamp to the viewport only); C-O5-7 (forced loader never reads
+  layout.packKey from the file + merge-save deletes only the
+  switched pack's namespaced keys); C-O5-8 (the applyPack repair
+  pass is a no-op on the switch path by construction, kept to pin
+  the sequence). C-O5-5 (no movable toolbar component — placement
+  is data) is pinned by lp_layout_chrome_placement_for_nav_chrome.
+- Verified: o5_layout harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, all 220 stub checks pass
+  (named V-O5-1 1, V-O5-2 1, V-O5-3 1, V-O5-4 1, V-O5-5 1,
+  V-O5-6 1, V-O5-7 1, V-O5-8 1, V-O5-9 1, V-O5-10 1, V-O5-11 1,
+  V-O5-12 1, V-O5-13 1; plus 207 shared-helper checks);
+  CMake configure + build of the o5_layout_harness target clean
+  (zero warnings), binary runs 220 checks, 0 failures; full suite
+  TOTAL 8694 [ok] across 95 harnesses (8474 cycle-126 baseline +
+  220 new — exact, no drift; diff vs
+  scratch-c126-linux/run_all.log shows only the added o5 line),
+  0 "FAIL" lines, zero compile warnings, all exits 0; run log at
+  goal hidden_files/scratch-c131-linux/run_all.log (stub compiled
+  once to stub.o, then each harness linked against it). Local
+  OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid listening;
+  grid was UP at cycle start and close, no restore needed);
+  nothing downloaded, /tmp harness binaries removed. Disk 52 GB
+  free at cycle start and close — BELOW the 55 GB floor.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base
+  .so link (no C ABI export yet); live O5 legs L-O5-1–L-O5-8
+  wait on the .so + Qt 6 + a live session; G-O5-1–G-O5-10 stay
+  open as the spec records them.
+- Catch-up for next cycle: base C ABI export landing -> link
+  real .so -> all 95 harnesses live vs local OpenSim -> Qt 6
+  build proof on a machine with Qt.
+
+PUSH: local commit 5ede3bf, pushed to Kaleaon/linkpoint-linux
+main as a1949b033b45fd326668ea91231b50665a6292e5 (remote tree
+fb1896435c75a727700d8bc37aaa19402ffd8700 == local tree,
+verified; remote head read immediately before push was
+0103ee3fb6359f729aba91cf3bdd2fce1a579e47, tree
+381d16027406ed55e7fa69744321851a0169b9cb == local parent tree
+381d16027406ed55e7fa69744321851a0169b9cb — the remote head sha
+differs from the local parent sha (62609a7) but the TREES match:
+the remote line is the API-recreated form of the same content,
+so no push race and nothing reverted; ref PATCHed, no 422 on
+the first attempt; remote head re-read after = a1949b03,
+parent = 0103ee3f).
