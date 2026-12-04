@@ -26768,4 +26768,513 @@ LpStatus lp_layout_save_atomic(const char* path,
     return LP_OK;
 }
 
+/* ---- Chat modernisation (be19cf5b slice 2, mirror cycle 139) ----
+ * The pure helpers run for real; lp_chat_snooze_save/load are
+ * local filesystem operations and run for real too. No session
+ * verb here — the base is still not linked. */
+
+static bool chatmod_is_word_char(unsigned char c) {
+    return std::isalnum(c) != 0 || c == '_' || c == '.';
+}
+
+static char chatmod_lower_ascii(char c) {
+    if (c >= 'A' && c <= 'Z') return static_cast<char>(c - 'A' + 'a');
+    return c;
+}
+
+static bool chatmod_region_matches_ci(const char* text, size_t pos,
+                                      const char* form, size_t len) {
+    for (size_t k = 0; k < len; ++k) {
+        if (chatmod_lower_ascii(text[pos + k]) !=
+            chatmod_lower_ascii(form[k])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool chatmod_equals_ci(const char* a, const char* b) {
+    size_t la = std::strlen(a);
+    size_t lb = std::strlen(b);
+    if (la != lb) return false;
+    for (size_t k = 0; k < la; ++k) {
+        if (chatmod_lower_ascii(a[k]) != chatmod_lower_ascii(b[k])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The name forms that count as addressing full_name
+ * (MentionDetector.nameForms): full, first, last unless the
+ * last is "Resident" (case-insensitive), in that order,
+ * de-duplicated (case-sensitive, the LinkedHashSet rule). */
+static std::vector<std::string> chatmod_name_forms(
+    const std::string& full_name) {
+    std::vector<std::string> parts;
+    size_t i = 0;
+    size_t n = full_name.size();
+    while (i < n) {
+        while (i < n && std::isspace(
+                   static_cast<unsigned char>(full_name[i])) != 0) {
+            ++i;
+        }
+        if (i >= n) break;
+        size_t start = i;
+        while (i < n && std::isspace(
+                   static_cast<unsigned char>(full_name[i])) == 0) {
+            ++i;
+        }
+        parts.push_back(full_name.substr(start, i - start));
+    }
+    std::vector<std::string> forms;
+    if (parts.empty()) return forms;
+    std::string joined = parts[0];
+    for (size_t k = 1; k < parts.size(); ++k) {
+        joined += " ";
+        joined += parts[k];
+    }
+    forms.push_back(joined);
+    forms.push_back(parts[0]);
+    if (parts.size() > 1 &&
+        !chatmod_equals_ci(parts.back().c_str(), "Resident")) {
+        forms.push_back(parts.back());
+    }
+    std::vector<std::string> out;
+    for (const std::string& f : forms) {
+        bool seen = false;
+        for (const std::string& o : out) {
+            if (o == f) { seen = true; break; }
+        }
+        if (!seen) out.push_back(f);
+    }
+    return out;
+}
+
+static bool chatmod_is_blank(const char* s) {
+    if (s == nullptr) return true;
+    while (*s != '\0') {
+        if (std::isspace(static_cast<unsigned char>(*s)) == 0) {
+            return false;
+        }
+        ++s;
+    }
+    return true;
+}
+
+LpStatus lp_chat_mention_name_forms(const char* full_name,
+                                    char (*forms)[128],
+                                    size_t cap, size_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (chatmod_is_blank(full_name)) return LP_INVALID_ARGUMENT;
+    if (forms == nullptr && cap > 0) return LP_INVALID_ARGUMENT;
+    std::vector<std::string> all =
+        chatmod_name_forms(std::string(full_name));
+    size_t kept = 0;
+    for (const std::string& f : all) {
+        if (f.size() > 127) continue; /* never written, never counted */
+        if (kept < cap && forms != nullptr) {
+            std::memcpy(forms[kept], f.c_str(), f.size() + 1);
+        }
+        ++kept;
+    }
+    *out_count = kept;
+    return LP_OK;
+}
+
+LpStatus lp_chat_find_mentions(const char* text,
+                               const char* full_name,
+                               LpMentionMatch* out, size_t cap,
+                               size_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (text == nullptr || full_name == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (out == nullptr && cap > 0) return LP_INVALID_ARGUMENT;
+    if (chatmod_is_blank(text) || chatmod_is_blank(full_name)) {
+        return LP_OK;
+    }
+    /* Candidates: "@"+form and form per name form, longest
+     * first (stable, so "@form" keeps its lead over "form"
+     * at equal length, the Kotlin flatMap + sortedByDescending
+     * order). A candidate longer than 255 bytes never matches
+     * (the token buffer bound). */
+    std::vector<std::string> forms =
+        chatmod_name_forms(std::string(full_name));
+    std::vector<std::string> cands;
+    for (const std::string& f : forms) {
+        cands.push_back("@" + f);
+        cands.push_back(f);
+    }
+    std::stable_sort(cands.begin(), cands.end(),
+                     [](const std::string& a, const std::string& b) {
+                         return a.size() > b.size();
+                     });
+    size_t text_len = std::strlen(text);
+    size_t found = 0;
+    size_t i = 0;
+    while (i < text_len) {
+        bool at_boundary =
+            (i == 0) ||
+            !chatmod_is_word_char(
+                static_cast<unsigned char>(text[i - 1]));
+        bool matched = false;
+        if (at_boundary) {
+            for (const std::string& form : cands) {
+                size_t flen = form.size();
+                if (flen == 0 || flen > 255) continue;
+                if (i + flen > text_len) continue;
+                if (!chatmod_region_matches_ci(text, i, form.c_str(),
+                                               flen)) {
+                    continue;
+                }
+                size_t end = i + flen;
+                if (end < text_len &&
+                    chatmod_is_word_char(
+                        static_cast<unsigned char>(text[end]))) {
+                    continue;
+                }
+                if (found < cap && out != nullptr) {
+                    out[found].start = static_cast<int32_t>(i);
+                    out[found].end_exclusive =
+                        static_cast<int32_t>(end);
+                    std::memcpy(out[found].token, text + i, flen);
+                    out[found].token[flen] = '\0';
+                }
+                ++found;
+                i = end;
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) ++i;
+    }
+    *out_count = found;
+    return LP_OK;
+}
+
+int lp_chat_is_mention_for(const LpChatEntry* entry,
+                           int32_t history,
+                           const char* full_name) {
+    if (entry == nullptr || full_name == nullptr) return -1;
+    if (entry->outgoing != 0 || history != 0) return 0;
+    if (chatmod_equals_ci(entry->from_name, full_name)) return 0;
+    size_t count = 0;
+    LpStatus st = lp_chat_find_mentions(entry->text, full_name,
+                                        nullptr, 0, &count);
+    if (st != LP_OK) return -1;
+    return count > 0 ? 1 : 0;
+}
+
+int lp_chat_snooze_is_snoozed(int64_t until_ms, int64_t now_ms) {
+    return (until_ms == LP_CHAT_SNOOZE_INDEFINITE ||
+            now_ms < until_ms) ? 1 : 0;
+}
+
+int64_t lp_chat_snooze_until(int64_t now_ms, int64_t duration_ms) {
+    if (duration_ms == LP_CHAT_SNOOZE_INDEFINITE) {
+        return LP_CHAT_SNOOZE_INDEFINITE;
+    }
+    if (duration_ms > 0 && now_ms > INT64_MAX - duration_ms) {
+        return INT64_MAX;
+    }
+    return now_ms + duration_ms;
+}
+
+static std::string chatmod_snooze_serialize_string(
+    const LpChatSnoozeEntry* entries, size_t count) {
+    std::vector<LpChatSnoozeEntry> sorted(entries, entries + count);
+    std::sort(sorted.begin(), sorted.end(),
+              [](const LpChatSnoozeEntry& a,
+                 const LpChatSnoozeEntry& b) {
+                  return std::strcmp(a.group_id, b.group_id) < 0;
+              });
+    std::string out("# linkpoint-group-snooze v1\n");
+    char line[128];
+    for (const LpChatSnoozeEntry& e : sorted) {
+        std::snprintf(line, sizeof(line), "%s=%lld\n", e.group_id,
+                      static_cast<long long>(e.until_ms));
+        out += line;
+    }
+    return out;
+}
+
+LpStatus lp_chat_snooze_serialize(const LpChatSnoozeEntry* entries,
+                                  size_t count,
+                                  char* out, size_t cap,
+                                  size_t* out_len) {
+    if ((entries == nullptr && count > 0) || out == nullptr ||
+        out_len == nullptr || cap == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::string built = chatmod_snooze_serialize_string(entries, count);
+    *out_len = built.size() + 1;
+    if (cap < built.size() + 1) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, built.c_str(), built.size() + 1);
+    return LP_OK;
+}
+
+static bool chatmod_is_valid_uuid(const char* s) {
+    if (s == nullptr || std::strlen(s) != 36) return false;
+    for (int k = 0; k < 36; ++k) {
+        char c = s[k];
+        if (k == 8 || k == 13 || k == 18 || k == 23) {
+            if (c != '-') return false;
+        } else if (std::isxdigit(static_cast<unsigned char>(c)) == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static std::string chatmod_trim(const std::string& s) {
+    size_t b = 0;
+    size_t e = s.size();
+    while (b < e && std::isspace(static_cast<unsigned char>(s[b])) != 0) {
+        ++b;
+    }
+    while (e > b && std::isspace(
+                       static_cast<unsigned char>(s[e - 1])) != 0) {
+        --e;
+    }
+    return s.substr(b, e - b);
+}
+
+/* Parse into `out` (first `cap` distinct entries); returns the
+ * distinct-entry count. Duplicate ids keep first position and
+ * take the last value (the LinkedHashMap put semantics). */
+static size_t chatmod_snooze_parse_into(
+    const char* text, LpChatSnoozeEntry* out, size_t cap) {
+    size_t distinct = 0;
+    if (text == nullptr) return 0;
+    std::vector<std::string> seen;
+    std::string whole(text);
+    size_t pos = 0;
+    while (pos <= whole.size()) {
+        size_t nl = whole.find('\n', pos);
+        std::string line = (nl == std::string::npos)
+                               ? whole.substr(pos)
+                               : whole.substr(pos, nl - pos);
+        pos = (nl == std::string::npos) ? whole.size() + 1 : nl + 1;
+        std::string t = chatmod_trim(line);
+        if (t.empty() || t[0] == '#') continue;
+        size_t eq = t.find('=');
+        if (eq == std::string::npos || eq == 0) continue;
+        std::string id = chatmod_trim(t.substr(0, eq));
+        std::string val = chatmod_trim(t.substr(eq + 1));
+        if (!chatmod_is_valid_uuid(id.c_str())) continue;
+        if (val.empty()) continue;
+        char* endptr = nullptr;
+        errno = 0;
+        long long until = std::strtoll(val.c_str(), &endptr, 10);
+        if (errno != 0 || endptr == nullptr || *endptr != '\0') {
+            continue;
+        }
+        size_t found = static_cast<size_t>(-1);
+        for (size_t k = 0; k < seen.size(); ++k) {
+            if (seen[k] == id) { found = k; break; }
+        }
+        if (found != static_cast<size_t>(-1)) {
+            if (found < cap && out != nullptr) {
+                out[found].until_ms = static_cast<int64_t>(until);
+            }
+            continue;
+        }
+        seen.push_back(id);
+        if (distinct < cap && out != nullptr) {
+            std::memcpy(out[distinct].group_id, id.c_str(), 37);
+            out[distinct].until_ms = static_cast<int64_t>(until);
+        }
+        ++distinct;
+    }
+    return distinct;
+}
+
+LpStatus lp_chat_snooze_parse(const char* text,
+                             LpChatSnoozeEntry* out, size_t cap,
+                             size_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (out == nullptr && cap > 0) return LP_INVALID_ARGUMENT;
+    *out_count = chatmod_snooze_parse_into(text, out, cap);
+    return LP_OK;
+}
+
+LpStatus lp_chat_snooze_prune_expired(const LpChatSnoozeEntry* entries,
+                                      size_t count, int64_t now_ms,
+                                      LpChatSnoozeEntry* out, size_t cap,
+                                      size_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (entries == nullptr && count > 0) return LP_INVALID_ARGUMENT;
+    if (out == nullptr && cap > 0) return LP_INVALID_ARGUMENT;
+    size_t kept = 0;
+    for (size_t k = 0; k < count; ++k) {
+        if (entries[k].until_ms != LP_CHAT_SNOOZE_INDEFINITE &&
+            now_ms >= entries[k].until_ms) {
+            continue;
+        }
+        if (kept < cap && out != nullptr) out[kept] = entries[k];
+        ++kept;
+    }
+    *out_count = kept;
+    return LP_OK;
+}
+
+static std::string chatmod_safe_snooze_name(const char* grid_key,
+                                            const char* username) {
+    std::string raw(grid_key);
+    raw += "-";
+    raw += username;
+    for (size_t k = 0; k < raw.size(); ++k) {
+        unsigned char c = static_cast<unsigned char>(raw[k]);
+        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') || c == '_' || c == '.' ||
+                  c == '-';
+        if (!ok) raw[k] = '_';
+    }
+    return raw;
+}
+
+LpStatus lp_chat_snooze_file_path(const char* grid_key,
+                                 const char* username,
+                                 char* out, size_t out_cap,
+                                 size_t* out_len) {
+    if (grid_key == nullptr || username == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    char dir[4096];
+    LpStatus st = o7a_xdg_config_dir(dir, sizeof(dir), nullptr);
+    if (st != LP_OK) return st;
+    std::string path(dir);
+    path += "/linkpoint/linkpoint-group-snooze-";
+    path += chatmod_safe_snooze_name(grid_key, username);
+    path += ".properties";
+    if (out_len != nullptr) *out_len = path.size() + 1;
+    if (out == nullptr || out_cap == 0) return LP_INVALID_ARGUMENT;
+    if (out_cap < path.size() + 1) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, path.c_str(), path.size() + 1);
+    return LP_OK;
+}
+
+LpStatus lp_chat_snooze_save(const char* path,
+                            const LpChatSnoozeEntry* entries,
+                            size_t count) {
+    if (path == nullptr) return LP_INVALID_ARGUMENT;
+    if (entries == nullptr && count > 0) return LP_INVALID_ARGUMENT;
+    std::string built =
+        chatmod_snooze_serialize_string(entries, count);
+    return lp_layout_save_atomic(path, built.c_str());
+}
+
+LpStatus lp_chat_snooze_load(const char* path,
+                            LpChatSnoozeEntry* out, size_t cap,
+                            size_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (path == nullptr) return LP_INVALID_ARGUMENT;
+    if (out == nullptr && cap > 0) return LP_INVALID_ARGUMENT;
+    std::FILE* f = std::fopen(path, "rb");
+    if (f == nullptr) return LP_OK; /* missing file: empty map */
+    std::string text;
+    char chunk[4096];
+    size_t n;
+    while ((n = std::fread(chunk, 1, sizeof(chunk), f)) > 0) {
+        text.append(chunk, n);
+    }
+    std::fclose(f);
+    *out_count = chatmod_snooze_parse_into(text.c_str(), out, cap);
+    return LP_OK;
+}
+
+static int chatmod_find_uuid(const char (*arr)[37], size_t count,
+                             const char* id) {
+    for (size_t k = 0; k < count; ++k) {
+        if (std::strcmp(arr[k], id) == 0) return static_cast<int>(k);
+    }
+    return -1;
+}
+
+int lp_chat_torn_off_is_detached(const char (*detached)[37],
+                                 size_t count,
+                                 const char* partner) {
+    if (partner == nullptr) return -1;
+    if (detached == nullptr && count > 0) return -1;
+    return chatmod_find_uuid(detached, count, partner) >= 0 ? 1 : 0;
+}
+
+LpStatus lp_chat_torn_off_detach(const char (*detached)[37],
+                                 size_t count,
+                                 const char* partner,
+                                 char (*out)[37], size_t cap,
+                                 size_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (partner == nullptr) return LP_INVALID_ARGUMENT;
+    if (detached == nullptr && count > 0) return LP_INVALID_ARGUMENT;
+    if (out == nullptr && cap > 0) return LP_INVALID_ARGUMENT;
+    bool present =
+        chatmod_find_uuid(detached, count, partner) >= 0;
+    size_t total = count + (present ? 0 : 1);
+    size_t written = 0;
+    for (size_t k = 0; k < count && written < cap; ++k) {
+        std::memcpy(out[written], detached[k], 37);
+        ++written;
+    }
+    if (!present && count < cap && out != nullptr) {
+        std::memcpy(out[count], partner, std::strlen(partner) + 1);
+    }
+    *out_count = total;
+    return LP_OK;
+}
+
+LpStatus lp_chat_torn_off_reattach(const char (*detached)[37],
+                                   size_t count,
+                                   const char* partner,
+                                   char (*out)[37], size_t cap,
+                                   size_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (partner == nullptr) return LP_INVALID_ARGUMENT;
+    if (detached == nullptr && count > 0) return LP_INVALID_ARGUMENT;
+    if (out == nullptr && cap > 0) return LP_INVALID_ARGUMENT;
+    size_t kept = 0;
+    for (size_t k = 0; k < count; ++k) {
+        if (std::strcmp(detached[k], partner) == 0) continue;
+        if (kept < cap && out != nullptr) {
+            std::memcpy(out[kept], detached[k], 37);
+        }
+        ++kept;
+    }
+    *out_count = kept;
+    return LP_OK;
+}
+
+LpStatus lp_chat_torn_off_prune(const char (*detached)[37],
+                                size_t count,
+                                const char (*live)[37],
+                                size_t live_count,
+                                char (*out)[37], size_t cap,
+                                size_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (detached == nullptr && count > 0) return LP_INVALID_ARGUMENT;
+    if (live == nullptr && live_count > 0) return LP_INVALID_ARGUMENT;
+    if (out == nullptr && cap > 0) return LP_INVALID_ARGUMENT;
+    size_t kept = 0;
+    for (size_t k = 0; k < count; ++k) {
+        if (chatmod_find_uuid(live, live_count, detached[k]) < 0) {
+            continue;
+        }
+        if (kept < cap && out != nullptr) {
+            std::memcpy(out[kept], detached[k], 37);
+        }
+        ++kept;
+    }
+    *out_count = kept;
+    return LP_OK;
+}
+
 } // extern "C"

@@ -39570,6 +39570,305 @@ LpStatus lp_viewport_file_path(char* out, size_t out_cap,
 LpStatus lp_layout_save_atomic(const char* path,
                                const char* properties_text);
 
+/* ---- Chat modernisation (be19cf5b slice 2) ------------- */
+/*
+ * ChatModern.kt (linkpoint-pc remote main be19cf5b,
+ * "Modernization pass 2", local twin c257520): @mentions,
+ * per-group snooze, torn-off IM conversations. All three
+ * are bridge-side and pure where it matters — mention
+ * detection runs over the core's existing ChatEntry fields
+ * (sender name, text, outgoing/history flags; no base
+ * change needed), snooze is a bridge notification
+ * preference (the base pushes no notifications of its
+ * own), and the torn-off registry is window bookkeeping.
+ * The Linux shell expresses them in its own parameters
+ * (docs/CHAT-MODERNISATION-PARAMETERS.md): the mention
+ * completion popup is a Qt widget over
+ * lp_chat_find_mentions; snooze state persists per
+ * account under ~/.config/linkpoint/; a torn-off IM is a
+ * separate Qt top-level window. No symbol here opens a
+ * chat, sends a message, or raises a notification — the
+ * session verbs stay where they already are.
+ *
+ * Deliberately NOT declared: no completion-popup symbol
+ * (Qt widget, shell-side), no send/chat verb, no
+ * notification symbol, no mention-highlight rendering
+ * symbol, no IM-window symbol (Qt top-level), no
+ * snooze-setter session verb (the shell owns the map;
+ * the base pushes no notifications to suppress).
+ */
+
+/* LpMentionMatch — one detected mention: the matched span
+ * [start, end_exclusive) in the text, plus the matched
+ * token as written (case preserved). `token` is bounded
+ * to 255 bytes: a name form longer than that never
+ * matches (see lp_chat_find_mentions). */
+typedef struct LpMentionMatch {
+    int32_t start;
+    int32_t end_exclusive;
+    char token[256];
+} LpMentionMatch;
+
+/*
+ * lp_chat_mention_name_forms — the name forms that count
+ * as addressing `full_name` (MentionDetector.nameForms):
+ * the full name, the first name, and the last name when
+ * it is not the generic "Resident" (case-insensitive) —
+ * in that order, de-duplicated. `forms` is an array of
+ * `cap` buffers of 128 bytes each; `*out_count` is the
+ * number of forms (may exceed `cap`; only the first
+ * `cap` are written). A form longer than 127 bytes is
+ * skipped (never written, never counted). Returns LP_OK,
+ * or LP_INVALID_ARGUMENT for a NULL/blank full_name, a
+ * NULL out_count, or a NULL forms pointer with cap > 0.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_chat_mention_name_forms(const char* full_name,
+                                    char (*forms)[128],
+                                    size_t cap, size_t* out_count);
+
+/*
+ * lp_chat_find_mentions — all mention spans in `text`
+ * for `full_name` (MentionDetector.findMentions), in
+ * order, non-overlapping. A mention is a whole-token
+ * match (word boundaries, case-insensitive) against any
+ * name form, with or without a leading '@' ("@Kaleaon",
+ * "@Kaleaon Resident", "Kaleaon"); the longest form wins
+ * ("@Kaleaon Resident" beats "@Kaleaon"). A match may
+ * only start at a token boundary (start of text, or the
+ * previous byte is not a word character) and must end at
+ * a token boundary too — a substring inside a longer
+ * word never counts ("Kaleaons" is not a mention of
+ * "Kaleaon"). A word character is a letter, a digit, '_'
+ * or '.'. Blank text or a blank full name matches
+ * nothing. Returns LP_OK, or LP_INVALID_ARGUMENT for a
+ * NULL text/full_name/out_count, or a NULL out pointer
+ * with cap > 0. `*out_count` is the number of matches
+ * (may exceed `cap`; only the first `cap` are written).
+ * A name form longer than 255 bytes never matches (the
+ * token buffer bound). Pure: computed for real by the
+ * stub. ASCII NOTE: case folding and the word-character
+ * test are ASCII here (isalnum); the Kotlin rule is
+ * Unicode — the real .so follows Kotlin, and a
+ * non-ASCII name or text is the one place the stub and
+ * the .so may disagree.
+ */
+LpStatus lp_chat_find_mentions(const char* text,
+                               const char* full_name,
+                               LpMentionMatch* out, size_t cap,
+                               size_t* out_count);
+
+/*
+ * lp_chat_is_mention_for — true (1) when `entry` should
+ * be surfaced as a mention of `full_name`
+ * (MentionDetector.isMentionFor): a live, incoming line
+ * (never our own words, never a history row, never a
+ * system line from the resident themself) whose text
+ * mentions the resident. `history` is a separate
+ * parameter because LpChatEntry carries no history flag
+ * (the base model has none). Returns 1/0, or -1 for a
+ * NULL entry/full_name. Pure: computed for real by the
+ * stub.
+ */
+int lp_chat_is_mention_for(const LpChatEntry* entry,
+                           int32_t history,
+                           const char* full_name);
+
+/* Group-snooze durations (GroupSnooze, Catznip pattern):
+ * 1 hour, 8 hours, or until turned back on. */
+#define LP_CHAT_SNOOZE_ONE_HOUR_MS 3600000LL
+#define LP_CHAT_SNOOZE_EIGHT_HOURS_MS 28800000LL
+#define LP_CHAT_SNOOZE_INDEFINITE INT64_MAX
+
+/* LpChatSnoozeEntry — one snoozed group: the group UUID
+ * text and the snooze expiry epoch ms
+ * (LP_CHAT_SNOOZE_INDEFINITE = no expiry). */
+typedef struct LpChatSnoozeEntry {
+    char group_id[37];
+    int64_t until_ms;
+} LpChatSnoozeEntry;
+
+/*
+ * lp_chat_snooze_is_snoozed — 1 while the group is
+ * snoozed at `now_ms` (GroupSnooze.isSnoozed): the
+ * expiry is LP_CHAT_SNOOZE_INDEFINITE, or now is
+ * before it. 0 otherwise. Pure: computed for real by
+ * the stub.
+ */
+int lp_chat_snooze_is_snoozed(int64_t until_ms, int64_t now_ms);
+
+/*
+ * lp_chat_snooze_until — the expiry epoch ms for a
+ * snooze of `duration_ms` starting at `now_ms`
+ * (GroupSnooze.snooze): LP_CHAT_SNOOZE_INDEFINITE when
+ * the duration is INDEFINITE, else now + duration,
+ * saturating at INT64_MAX. Pure: computed for real by
+ * the stub.
+ */
+int64_t lp_chat_snooze_until(int64_t now_ms, int64_t duration_ms);
+
+/*
+ * lp_chat_snooze_serialize — the snooze map as a
+ * properties text (GroupSnooze.serialize): the header
+ * "# linkpoint-group-snooze v1", then one "uuid=until"
+ * line per entry, sorted by group-id string. Returns
+ * LP_OK, or LP_INVALID_ARGUMENT for a NULL entries
+ * pointer with count > 0, a NULL out/out_len, a zero
+ * cap, or a short buffer (*out_len is the full length
+ * needed incl. NUL). Pure: computed for real by the
+ * stub.
+ */
+LpStatus lp_chat_snooze_serialize(const LpChatSnoozeEntry* entries,
+                                  size_t count,
+                                  char* out, size_t cap,
+                                  size_t* out_len);
+
+/*
+ * lp_chat_snooze_parse — the snooze map from a
+ * properties text (GroupSnooze.parse). Blank lines and
+ * '#' comment lines are skipped; a line without '=',
+ * with an unparseable UUID, or with an unparseable
+ * expiry is skipped. A duplicate group id keeps its
+ * first position and takes the LAST value (the
+ * LinkedHashMap put semantics). A NULL/empty text
+ * parses to an empty map. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT for a NULL out_count, or a NULL
+ * out pointer with cap > 0. `*out_count` is the number
+ * of distinct entries (may exceed `cap`; only the first
+ * `cap` are written). The UUID check is strict
+ * (8-4-4-4-12 hex with dashes). Pure: computed for
+ * real by the stub.
+ */
+LpStatus lp_chat_snooze_parse(const char* text,
+                             LpChatSnoozeEntry* out, size_t cap,
+                             size_t* out_count);
+
+/*
+ * lp_chat_snooze_prune_expired — the map with expired
+ * timed snoozes dropped (GroupSnooze.pruneExpired):
+ * indefinite entries are kept, timed entries are kept
+ * only while now is before their expiry. Order is
+ * preserved. Returns LP_OK, or LP_INVALID_ARGUMENT for
+ * a NULL entries pointer with count > 0, a NULL
+ * out_count, or a NULL out pointer with cap > 0.
+ * `*out_count` may exceed `cap`. Pure: computed for
+ * real by the stub.
+ */
+LpStatus lp_chat_snooze_prune_expired(const LpChatSnoozeEntry* entries,
+                                      size_t count, int64_t now_ms,
+                                      LpChatSnoozeEntry* out, size_t cap,
+                                      size_t* out_count);
+
+/*
+ * lp_chat_snooze_file_path — the per-account snooze
+ * file path (GroupSnooze.snoozeFile, Linux parameters):
+ * $XDG_CONFIG_HOME/linkpoint/linkpoint-group-snooze-
+ * <safe>.properties, or ~/.config/linkpoint/ when
+ * XDG_CONFIG_HOME is unset/empty (HOME unset ->
+ * LP_INVALID_ARGUMENT). `safe` is (gridKey + "-" +
+ * username) with every byte outside [A-Za-z0-9_.-]
+ * replaced by '_'. Returns LP_INVALID_ARGUMENT for a
+ * NULL grid_key/username/out, a zero cap, or a short
+ * buffer (*out_len is the full length needed incl.
+ * NUL). Pure: computed for real by the stub.
+ */
+LpStatus lp_chat_snooze_file_path(const char* grid_key,
+                                 const char* username,
+                                 char* out, size_t out_cap,
+                                 size_t* out_len);
+
+/*
+ * lp_chat_snooze_save — persist the snooze map
+ * (GroupSnooze.save): serialize, then write atomically
+ * via lp_layout_save_atomic (temp file in the same
+ * directory + fsync + rename(2)) — a crash mid-write
+ * can never leave a torn snooze file. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT for a NULL path, or a NULL
+ * entries pointer with count > 0; LP_ILLEGAL_STATE when
+ * the file cannot be written. This is a local
+ * filesystem operation — it runs for real in the stub,
+ * no base link needed.
+ */
+LpStatus lp_chat_snooze_save(const char* path,
+                            const LpChatSnoozeEntry* entries,
+                            size_t count);
+
+/*
+ * lp_chat_snooze_load — load the snooze map from a file
+ * (GroupSnooze.load). FAIL-OPEN, the PC semantics: a
+ * missing or unreadable file, or a file that does not
+ * parse, loads as an EMPTY map with LP_OK — the normal
+ * first-run state, never an error. Returns
+ * LP_INVALID_ARGUMENT only for a NULL path/out_count,
+ * or a NULL out pointer with cap > 0. `*out_count` is
+ * the number of distinct entries (may exceed `cap`).
+ * This is a local filesystem operation — it runs for
+ * real in the stub, no base link needed.
+ */
+LpStatus lp_chat_snooze_load(const char* path,
+                            LpChatSnoozeEntry* out, size_t cap,
+                            size_t* out_count);
+
+/*
+ * lp_chat_torn_off_is_detached — 1 when `partner` is in
+ * the torn-off set (TornOffConversations.isDetached), 0
+ * otherwise, -1 for a NULL detached pointer with count
+ * > 0 or a NULL partner. `detached` is an array of
+ * `count` UUID-text buffers of 37 bytes each. Pure:
+ * computed for real by the stub.
+ */
+int lp_chat_torn_off_is_detached(const char (*detached)[37],
+                                 size_t count,
+                                 const char* partner);
+
+/*
+ * lp_chat_torn_off_detach — the torn-off set with
+ * `partner` added (TornOffConversations.detach): the
+ * partner is appended when absent and the set is
+ * copied unchanged when already present. Order is
+ * preserved. Returns LP_OK, or LP_INVALID_ARGUMENT for
+ * a NULL detached pointer with count > 0, a NULL
+ * partner, a NULL out_count, or a NULL out pointer with
+ * cap > 0. `*out_count` may exceed `cap`. Pure:
+ * computed for real by the stub.
+ */
+LpStatus lp_chat_torn_off_detach(const char (*detached)[37],
+                                 size_t count,
+                                 const char* partner,
+                                 char (*out)[37], size_t cap,
+                                 size_t* out_count);
+
+/*
+ * lp_chat_torn_off_reattach — the torn-off set with
+ * `partner` removed (TornOffConversations.reattach):
+ * absent partners leave the set unchanged. Order is
+ * preserved. Same returns and cap rule as
+ * lp_chat_torn_off_detach. Pure: computed for real by
+ * the stub.
+ */
+LpStatus lp_chat_torn_off_reattach(const char (*detached)[37],
+                                   size_t count,
+                                   const char* partner,
+                                   char (*out)[37], size_t cap,
+                                   size_t* out_count);
+
+/*
+ * lp_chat_torn_off_prune — the torn-off set keeping only
+ * partners that still have a conversation
+ * (TornOffConversations.prune): the intersection with
+ * `live`, in detached order. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT for a NULL detached/live pointer
+ * with count > 0, a NULL out_count, or a NULL out
+ * pointer with cap > 0. `*out_count` may exceed `cap`.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_chat_torn_off_prune(const char (*detached)[37],
+                                size_t count,
+                                const char (*live)[37],
+                                size_t live_count,
+                                char (*out)[37], size_t cap,
+                                size_t* out_count);
+
 }
 #endif
 

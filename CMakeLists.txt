@@ -2036,3 +2036,20 @@ add_executable(o7a_slice1_harness
     tools/o7a_slice1_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(o7a_slice1_harness PRIVATE include)
+
+# chat_modernisation_harness — mirror cycle 139 (Dec 4, 2026):
+# linkpoint-pc remote main be19cf5b ("Modernization pass 2:
+# ..., chat modernisation (@mentions, group snooze, torn-off
+# IM), ...", local twin c257520). ONLY slice 2: @mentions
+# (word-boundary detection, name forms, isMentionFor),
+# per-group snooze (Catznip durations, v1 file, atomic
+# save, XDG path) and the torn-off IM registry (detach /
+# reattach / prune set logic). All pure helpers computed
+# for real by the stub; the snooze save/load verbs are
+# local filesystem operations and run for real too. Same
+# standing as the other harnesses: a LINK CHECK ONLY.
+# No Qt 6 build.
+add_executable(chat_modernisation_harness
+    tools/chat_modernisation_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(chat_modernisation_harness PRIVATE include)
