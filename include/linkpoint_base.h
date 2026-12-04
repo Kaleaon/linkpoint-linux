@@ -38510,6 +38510,486 @@ LpStatus lp_layout_pack_subtitle(const char* pack_key, char* out,
 LpStatus lp_layout_switch_status(const LpLayoutState* state, char* out,
                                  size_t out_len);
 
+/* ==========================================================================
+ * MEMORY PRESSURE + CLAMP SAMPLER + AVATAR PREFETCH (PERF) —
+ * mirror cycle 136 (Dec 4, 2026), trunk Linkpoint-Android
+ * remote main a3349b9a (parent 8b9d7f38, "perf: optimize
+ * memory management and texture sampling", committed
+ * 2026-12-04T16:11:19Z). Files in a3349b9a (21, +647/−137):
+ * app/.../AndroidManifest.xml +1 (largeHeap) +
+ * gradle.properties +1 (configuration-cache) +
+ * app/.../viewer/LinkpointApp.kt +12 (onTrimMemory) +
+ * ViewerHost.kt +17/−1 (trimMemory + avatar requestMip) +
+ * world/EnvironmentRenderer.kt +3/−3 +
+ * world/Materials.kt +7 (clampLinearSampler) +
+ * world/WaterPrimRenderer.kt +2/−2 +
+ * world/WorldRenderer.kt +6 (surfaceChanged unbind/rebind)
+ * + world/WaterRefractionMaterialTest.kt +44 (2 tests) +
+ * core/.../ViewerSession.kt +23/−18 (forEachObject rewrite
+ * + pruneMediaImpls fix) + audio/SoundFetcher.kt +14
+ * (trimMemory) + audio/SoundScene.kt +88/−86 (re-indent
+ * only) + cache/BackgroundAssetCache.kt +15/−4 +
+ * env/DynamicCubemap.kt +26/−11 + image/TextureData.kt
+ * +129/−4 (bounded LRU decoded caches + trimMemory) +
+ * net/CapabilityAssetCache.kt +65/−3 (maxCachedBytes +
+ * trimMemory) + scene/AssetFetcher.kt +72/−5 (mesh/sculpt
+ * budgets + trimMemory) + scene/SceneStore.kt +4 +
+ * core/.../TextureTest.kt +46 (budget + trim test) +
+ * public/assets/aistudio/linkpoint-bug-6d6e08bb48b02b76
+ * 82022019_f394fe64.md +72 (Joe's OOM bug report — NOT
+ * mirrored as a file; tracked as L-PERF-OOM-1 below).
+ * Commit record + every patch fetched via the GitHub API
+ * PAT route this cycle (goal hidden_files scratch
+ * /tmp/c136-android-commit.json is ephemeral; the vectors
+ * below are transcribed from the fetched patches, not
+ * from the stale local Android tree).
+ *
+ * WHAT THIS IS — three mirrorable parts, one contract:
+ *
+ * (1) MEMORY PRESSURE (LinkpointApp.onTrimMemory +
+ * ViewerHost.trimMemory + the fetcher budgets). The
+ * trunk raises the heap ceiling (largeHeap=true) AND
+ * releases decoded asset buffers when the OS says so:
+ * onTrimMemory trims when level >= TRIM_MEMORY_UI_HIDDEN
+ * (20) or level == 10 (RUNNING_LOW, the API < 34 literal
+ * — the trunk references no deprecated constants), and
+ * trims AGGRESSIVELY when level >= TRIM_MEMORY_BACKGROUND
+ * (40) or level == 15 (RUNNING_CRITICAL). trimMemory
+ * always releases textures + sculpts; aggressive adds
+ * meshes + materials + sounds. Raw asset bytes stay in
+ * the disk cache — trim drops DECODED pixels only, so a
+ * visible asset re-decodes without re-downloading.
+ * Budgets (the trunk's constructor defaults, all bytes
+ * unless noted): TextureFetcher full-res decoded 24 MiB,
+ * preview mips 6 MiB; MeshFetcher raw mesh bytes 12 MiB,
+ * decoded meshes 192 ENTRIES (count, not bytes);
+ * SculptFetcher decoded sculpt maps 4 MiB;
+ * CapabilityAssetCache maxCachedBytes + sizeOf per
+ * cache (materials/sounds keep the unbounded default
+ * until trim — no byte cap in this commit). Eviction is
+ * LRU, oldest first, and NEVER evicts the just-added
+ * entry (the trunk's `if (entry.key == id) continue`).
+ * ViewerSession's pruneMediaImpls is part of the same
+ * fix: it early-returns when mediaImpls is empty and
+ * looks each remaining impl up by fullId instead of
+ * materialising the whole scene into a set — the exact
+ * allocation that OOM'd (see L-PERF-OOM-1).
+ *
+ * (2) CLAMP SAMPLER (Materials.clampLinearSampler +
+ * the three uRefractionMap binds + surfaceChanged).
+ * clampLinearSampler = TextureSampler(MinFilter.LINEAR,
+ * MagFilter.LINEAR, WrapMode.CLAMP_TO_EDGE): LINEAR (not
+ * LINEAR_MIPMAP_LINEAR) because the RefractionPass
+ * target is single-level with no mipmap chain, and
+ * CLAMP_TO_EDGE because refracted UVs near the viewport
+ * edge must not wrap to the opposite side of the screen.
+ * It replaces materials.sampler (LINEAR_MIPMAP_LINEAR +
+ * REPEAT) on uRefractionMap in exactly three places:
+ * EnvironmentRenderer initial white bind, bind, and
+ * unbind; WaterPrimRenderer.applyRefractionMapBind (bind
+ * + white fallback). The repeating mipmap sampler must
+ * NEVER bind uRefractionMap again (the trunk test
+ * asserts both the presence and the absence).
+ * WorldRenderer.surfaceChanged unbinds FIRST
+ * (bindWaterRefractionMap(null)) so no water
+ * MaterialInstance retains a reference to a texture
+ * destroyed inside RefractionPass.resize(), resizes
+ * the mono + both per-eye passes, then rebinds the new
+ * mono target immediately instead of waiting up to ~1 s
+ * for the next throttled syncEnvironment().
+ *
+ * (3) AVATAR PREFETCH AT LOWER MIPS (ViewerHost +
+ * TextureFetcher). Off-screen avatars no longer decode
+ * full 512px RGBA8 bitmaps into heap: requestTexture
+ * becomes requestMip(id, AVATAR_PRELOAD_MIP_DIM = 128)
+ * — raw J2K warms the disk cache and a lightweight
+ * 128px preview decodes instead (128²×4 = 64 KiB vs
+ * 512²×4 = 1 MiB, 16× less heap per texture). Mip dims
+ * (TextureFetcher companion): MIN 32, DEFAULT 64,
+ * AVATAR 128. A source already <= the target dimension
+ * promotes directly to the full cache (no second decode
+ * when the avatar enters the viewport).
+ *
+ * LINUX PARAMETERS (different-parameters rule): there
+ * is no onTrimMemory and no largeHeap on Linux — the
+ * shell observes pressure from /proc/meminfo + PSI
+ * (memory.pressure) or the desktop session's
+ * low-memory signal and calls lp_memory_trim with the
+ * mapped level; the contract is WHAT is released in
+ * WHAT order, never the Android lifecycle call. The
+ * heap ceiling does not exist to raise: the budgets
+ * above ARE the Linux ceiling. Config lives under XDG
+ * ~/.config/linkpoint/; the window is resizable, input
+ * is keyboard-first (Tab/Enter/Esc) — none of that
+ * changes. gradle.properties configuration-cache is
+ * build-only and has no Linux symbol. SoundScene's
+ * +88/−86 is a re-indent of tick() under one
+ * synchronized block (no behaviour change) and has no
+ * symbol. DynamicCubemap / BackgroundAssetCache /
+ * SceneStore changes in this commit are trunk-vendored
+ * core — the header is a documented target contract
+ * the base-side export must satisfy; the base C ABI
+ * export is still pending (base sessions' work), so the
+ * two session verbs below fail honestly as
+ * LP_NOT_LINKED against the stub, as in prior cycles.
+ *
+ * L-PERF-OOM-1 (tracked, from Joe's bug report
+ * f394fe64 — OutOfMemoryError, DefaultDispatcher-
+ * worker-19, 2026-12-04T15:40:09Z, app 2.0.0, Android
+ * 15, region Pailistia, "Failed to allocate a 32 byte
+ * allocation with 1792 free bytes ... target footprint
+ * 201326592" = the 192 MiB heap limit): the OOM fired
+ * in ViewerSession.pruneMediaImpls building a HashSet
+ * of EVERY object id (snapshot().toSet()) on a hot
+ * path (checkObjectMedia per onMessage). The trunk fix
+ * in this same commit (early-return on empty impls +
+ * findByFullId per impl, no snapshot) is the rule the
+ * Linux prune path must follow: NEVER materialise a
+ * full object-id set to prune; per-key lookup only.
+ * Pinned by lp_memory_prune_scan below. The Linux leg
+ * does not mirror the bug-report file itself.
+ *
+ * TRUNK VECTORS (WaterRefractionMaterialTest.kt +44,
+ * 2 tests; TextureTest.kt +46, 1 test — transcribed in
+ * docs/PERF-MEMORY-SAMPLER-PREFETCH-PARAMETERS.md §2
+ * and checked by tools/perf_harness.cpp, except the
+ * source-text checks, which the trunk runs against the
+ * Kotlin sources and which this harness encodes as the
+ * same constants + the same decisions through the pure
+ * helpers): refractionSamplerClampsToEdgeWithoutMipmaps,
+ * surfaceChangedUnbindsAndRebindsRefractionMap,
+ * fetcherEnforcesDecodedByteBudgetAndTrimMemory.
+ *
+ * TRAPS (do not "fix" them): the trim order is
+ * textures + sculpts FIRST, meshes/materials/sounds
+ * ONLY when aggressive — a moderate trim that drops
+ * meshes re-downloads visible geometry; raw bytes are
+ * NEVER dropped by trim (disk cache only — a trim
+ * that clears the disk cache is a bug, not a saving);
+ * the mip budget (6 MiB) is SEPARATE from the full
+ * budget (24 MiB) — one pool for both double-counts
+ * the eviction; the just-added entry is NEVER evicted
+ * by its own insert (the LRU loop skips it); a source
+ * <= the target mip dim is NOT a preview (it promotes
+ * straight to full — treating it as a preview
+ * double-decodes on viewport entry); the clamp sampler
+ * has NO mipmap chain — LINEAR_MIPMAP_LINEAR on a
+ * single-level target is the old bug, not an upgrade;
+ * the unbind in surfaceChanged comes BEFORE the
+ * resize, the rebind AFTER the per-eye resizes —
+ * rebinding between the mono and eye resizes leaves a
+ * stale eye texture bound; level 10/15 are the
+ * RUNNING_LOW/RUNNING_CRITICAL literals for API < 34
+ * (the trunk avoids the deprecated constants
+ * deliberately — do not "modernise" them away);
+ * pruneMediaImpls with an EMPTY impl map does NO
+ * work at all (no snapshot, no lookup — the early
+ * return IS the fix).
+ *
+ * COUNTED NAMES (this section): +2 session verbs —
+ * lp_memory_trim + lp_avatar_prefetch_request. The
+ * pure helpers (trim order, budgets, LRU eviction,
+ * prune scan, sampler descriptor, resize steps, mip
+ * dims) are computed for real by the stub and are NOT
+ * counted names, exactly as the cycle-105/109/111/
+ * 112/117/118/119/133 pure helpers. */
+
+/* ---- Memory-pressure budgets (trunk defaults) ---- */
+/* Full-res decoded texture bytes awaiting GPU upload
+ * (TextureFetcher DEFAULT_MAX_DECODED_CACHE_BYTES). */
+#define LP_MEMORY_TEXTURE_FULL_BUDGET_BYTES (24L * 1024 * 1024)
+/* Preview-mipmap decoded bytes awaiting GPU upload
+ * (TextureFetcher DEFAULT_MAX_MIP_CACHE_BYTES). */
+#define LP_MEMORY_TEXTURE_MIP_BUDGET_BYTES (6L * 1024 * 1024)
+/* Raw mesh bytes in RAM (MeshFetcher
+ * DEFAULT_MAX_RAW_MESH_CACHE_BYTES). */
+#define LP_MEMORY_MESH_RAW_BUDGET_BYTES (12L * 1024 * 1024)
+/* Decoded sculpt-map bytes (SculptFetcher
+ * DEFAULT_MAX_SCULPT_CACHE_BYTES). */
+#define LP_MEMORY_SCULPT_BUDGET_BYTES (4L * 1024 * 1024)
+/* Decoded-mesh ENTRY budget — a count, not bytes
+ * (MeshFetcher DEFAULT_MAX_DECODED_MESH_ENTRIES). */
+#define LP_MEMORY_MESH_DECODED_BUDGET_ENTRIES 192
+/* Avatar prefetch mip dimension (TextureFetcher
+ * AVATAR_PRELOAD_MIP_DIM) and the other preload dims
+ * (MIN_PRELOAD_MIP_DIM / DEFAULT_PRELOAD_MIP_DIM).
+ * LP_AVATAR_FULL_DECODE_DIM is the full decode the
+ * prefetch replaces (ViewerHost.kt comment: "full
+ * 512px RGBA8 bitmaps"). */
+#define LP_PREFETCH_MIN_MIP_DIM 32
+#define LP_PREFETCH_DEFAULT_MIP_DIM 64
+#define LP_AVATAR_PRELOAD_MIP_DIM 128
+#define LP_AVATAR_FULL_DECODE_DIM 512
+
+/* Asset-cache kinds, in trim order (ViewerHost.trimMemory:
+ * textures + sculpts always; meshes + materials + sounds
+ * only when aggressive). The texture kinds split because
+ * the trunk budgets full-res and mip decoded bytes in
+ * separate pools; the mesh kinds split because raw bytes
+ * are byte-budgeted while decoded meshes are
+ * entry-budgeted. */
+typedef enum LpAssetCacheKind {
+    LP_CACHE_TEXTURE_FULL = 0, /* full-res decoded textures */
+    LP_CACHE_TEXTURE_MIP = 1,  /* preview mipmaps */
+    LP_CACHE_SCULPT = 2,       /* decoded sculpt maps */
+    LP_CACHE_MESH_RAW = 3,     /* raw mesh bytes */
+    LP_CACHE_MESH_DECODED = 4, /* decoded meshes */
+    LP_CACHE_MATERIAL = 5,     /* decoded materials */
+    LP_CACHE_SOUND = 6         /* decoded sounds */
+} LpAssetCacheKind;
+
+/* Memory-pressure level the shell passes to
+ * lp_memory_trim. MODERATE is the trunk's
+ * TRIM_MEMORY_UI_HIDDEN (20) / RUNNING_LOW (10) case:
+ * textures + sculpts only. AGGRESSIVE is the trunk's
+ * TRIM_MEMORY_BACKGROUND (40) / RUNNING_CRITICAL (15)
+ * case: everything. The Android level numbers live in
+ * the parameters doc §3 (the mapping table), not in
+ * this enum — Linux observes pressure its own way. */
+typedef enum LpMemoryTrimLevel {
+    LP_MEMORY_TRIM_MODERATE = 0,
+    LP_MEMORY_TRIM_AGGRESSIVE = 1
+} LpMemoryTrimLevel;
+
+/* Which preload mip dimension a prefetch asks for
+ * (TextureFetcher companion constants). */
+typedef enum LpPrefetchKind {
+    LP_PREFETCH_MIN = 0,     /* 32px */
+    LP_PREFETCH_DEFAULT = 1, /* 64px */
+    LP_PREFETCH_AVATAR = 2   /* 128px */
+} LpPrefetchKind;
+
+/* Filament TextureSampler fields, as the ABI carries
+ * them (the Filament object itself stays shell-side).
+ * MinFilter LINEAR means "no mipmap chain" — the
+ * trunk's clampLinearSampler uses it because the
+ * RefractionPass target is single-level. */
+typedef enum LpSamplerMinFilter {
+    LP_SAMPLER_MIN_LINEAR = 0,
+    LP_SAMPLER_MIN_LINEAR_MIPMAP_LINEAR = 1
+} LpSamplerMinFilter;
+
+typedef enum LpSamplerMagFilter {
+    LP_SAMPLER_MAG_LINEAR = 0
+} LpSamplerMagFilter;
+
+typedef enum LpSamplerWrapMode {
+    LP_SAMPLER_WRAP_REPEAT = 0,
+    LP_SAMPLER_WRAP_CLAMP_TO_EDGE = 1
+} LpSamplerWrapMode;
+
+typedef struct {
+    LpSamplerMinFilter min_filter;
+    LpSamplerMagFilter mag_filter;
+    LpSamplerWrapMode wrap_mode;
+} LpTextureSampler;
+
+/* The surfaceChanged resize sequence
+ * (WorldRenderer.surfaceChanged, a3349b9a): unbind the
+ * refraction map BEFORE any pass resize, resize the
+ * passes, rebind the new mono target AFTER. */
+typedef enum LpRefractionResizeStep {
+    LP_REFRACTION_RESIZE_UNBIND = 0, /* bindWaterRefractionMap(null) */
+    LP_REFRACTION_RESIZE_PASS = 1,   /* refractionPass (+ per-eye) resize */
+    LP_REFRACTION_RESIZE_REBIND = 2  /* bindWaterRefractionMap(refractionPass.texture) */
+} LpRefractionResizeStep;
+
+/*
+ * lp_memory_trim_caches — the PURE trim-order decision
+ * (ViewerHost.trimMemory, transcribed): fills `out`
+ * with the cache kinds to release, in release order.
+ * aggressive == 0 (moderate): TEXTURE_FULL,
+ * TEXTURE_MIP, SCULPT (3 kinds). aggressive != 0:
+ * those three plus MESH_RAW, MESH_DECODED, MATERIAL,
+ * SOUND (7 kinds). Returns LP_OK and *count; returns
+ * LP_INVALID_ARGUMENT when out or count is NULL, or
+ * out_len is smaller than the list (3 moderate, 7
+ * aggressive). Pure: the stub computes it for real.
+ */
+LpStatus lp_memory_trim_caches(int aggressive, LpAssetCacheKind* out,
+                               size_t out_len, size_t* count);
+
+/*
+ * lp_memory_budget_bytes — the PURE byte budget for a
+ * cache kind (the trunk's constructor defaults): 24 MiB
+ * TEXTURE_FULL, 6 MiB TEXTURE_MIP, 12 MiB MESH_RAW,
+ * 4 MiB SCULPT. Returns -1 when the kind has NO byte
+ * budget: MESH_DECODED (entry-budgeted — see
+ * lp_memory_budget_entries) and MATERIAL / SOUND (the
+ * trunk leaves them unbounded until trim). Returns -2
+ * when kind is out of range. Pure: the stub computes
+ * it for real.
+ */
+int64_t lp_memory_budget_bytes(LpAssetCacheKind kind);
+
+/*
+ * lp_memory_budget_entries — the PURE entry budget for
+ * a cache kind: 192 for MESH_DECODED, 0 for every kind
+ * budgeted in bytes or unbounded. Returns -1 when kind
+ * is out of range. Pure: the stub computes it for real.
+ */
+int32_t lp_memory_budget_entries(LpAssetCacheKind kind);
+
+/*
+ * lp_memory_lru_evict — the PURE LRU eviction count
+ * (TextureFetcher.trackFullDecoded / trackMipDecoded /
+ * CapabilityAssetCache.trackCached, transcribed):
+ * `sizes` holds the cached entries' byte sizes in
+ * LRU order, OLDEST first; `budget_bytes` is the
+ * pool's cap; `new_bytes` is the entry being added.
+ * Returns in *evict_count how many OLDEST entries to
+ * drop so that (total − evicted + new_bytes) <=
+ * budget_bytes, evicting the minimum that fits. The
+ * new entry is never itself evicted (it is not in the
+ * list — the trunk's `if (entry.key == id) continue`).
+ * If even evicting everything cannot fit the new
+ * entry, *evict_count == count (drop them all; the
+ * new entry still lands). Returns LP_OK;
+ * LP_INVALID_ARGUMENT when evict_count is NULL, when
+ * sizes is NULL with count > 0, or when budget_bytes
+ * or new_bytes is negative. Pure: the stub computes
+ * it for real.
+ */
+LpStatus lp_memory_lru_evict(const int64_t* sizes, size_t count,
+                             int64_t budget_bytes, int64_t new_bytes,
+                             size_t* evict_count);
+
+/*
+ * lp_memory_prune_scan — the PURE prune-scan decision
+ * pinning L-PERF-OOM-1 (ViewerSession.pruneMediaImpls
+ * after a3349b9a): given `media_impl_count` live media
+ * impls, returns how the prune scans. count == 0:
+ * *snapshot_allocations == 0 AND *per_key_lookups == 0
+ * — the early return, NO work at all (the fix: the old
+ * code built the full id set before discovering the map
+ * was empty). count > 0: *snapshot_allocations == 0
+ * (NEVER materialise a full object-id set) and
+ * *per_key_lookups == count (one findByFullId per impl).
+ * Returns LP_OK; LP_INVALID_ARGUMENT when either out
+ * pointer is NULL or media_impl_count is negative.
+ * Pure: the stub computes it for real.
+ */
+LpStatus lp_memory_prune_scan(int32_t media_impl_count,
+                              int32_t* snapshot_allocations,
+                              int32_t* per_key_lookups);
+
+/*
+ * lp_refraction_sampler — the PURE clamp-linear sampler
+ * descriptor (Materials.clampLinearSampler, a3349b9a):
+ * fills `out` with min LINEAR, mag LINEAR, wrap
+ * CLAMP_TO_EDGE. Returns LP_OK; LP_INVALID_ARGUMENT
+ * when out is NULL. Pure: the stub computes it for real.
+ */
+LpStatus lp_refraction_sampler(LpTextureSampler* out);
+
+/*
+ * lp_texture_sampler_is_mipmapped — 1 when the
+ * sampler's min filter walks a mipmap chain
+ * (LINEAR_MIPMAP_LINEAR), 0 when it samples a single
+ * level (LINEAR). Returns -1 when sampler is NULL.
+ * Pure: the stub computes it for real.
+ */
+int lp_texture_sampler_is_mipmapped(const LpTextureSampler* sampler);
+
+/*
+ * lp_refraction_sampler_is_clamp_linear — 1 when the
+ * sampler IS the clamp-linear sampler (min LINEAR,
+ * mag LINEAR, wrap CLAMP_TO_EDGE), 0 otherwise. The
+ * trunk test's "never binds uRefractionMap with the
+ * repeating mipmap sampler" is this predicate on the
+ * sampler actually bound. Returns -1 when sampler is
+ * NULL. Pure: the stub computes it for real.
+ */
+int lp_refraction_sampler_is_clamp_linear(const LpTextureSampler* sampler);
+
+/*
+ * lp_refraction_resize_steps — the PURE surfaceChanged
+ * resize sequence (WorldRenderer.surfaceChanged,
+ * a3349b9a): fills `out` with UNBIND, PASS, REBIND in
+ * that order — unbind BEFORE any pass resize, rebind
+ * AFTER the per-eye resizes. Returns LP_OK and *count
+ * == 3; LP_INVALID_ARGUMENT when out or count is NULL
+ * or out_len < 3. Pure: the stub computes it for real.
+ */
+LpStatus lp_refraction_resize_steps(LpRefractionResizeStep* out,
+                                    size_t out_len, size_t* count);
+
+/*
+ * lp_prefetch_mip_dim — the PURE preload-mip dimension
+ * for a prefetch kind (TextureFetcher companion):
+ * MIN 32, DEFAULT 64, AVATAR 128. Returns -1 when kind
+ * is out of range. Pure: the stub computes it for real.
+ */
+int32_t lp_prefetch_mip_dim(LpPrefetchKind kind);
+
+/*
+ * lp_prefetch_promotes_to_full — 1 when a prefetch at
+ * `target_dim` of a source of `source_dim` promotes
+ * directly to the full cache (source_dim <= target_dim
+ * — the trunk's "source texture is already <=
+ * targetMaxDimension" branch, so entering the viewport
+ * never triggers a redundant second decode), 0 when it
+ * stays a preview mip. Returns -1 when either
+ * dimension is <= 0. Pure: the stub computes it for
+ * real.
+ */
+int lp_prefetch_promotes_to_full(int32_t source_dim, int32_t target_dim);
+
+/*
+ * lp_prefetch_preview_bytes — the PURE heap bytes of one
+ * RGBA8 preview at `dim` (dim × dim × 4): 128 -> 65536,
+ * 512 -> 1048576 — the 16× the avatar prefetch saves
+ * per texture. Returns -1 when dim <= 0. Pure: the
+ * stub computes it for real.
+ */
+int64_t lp_prefetch_preview_bytes(int32_t dim);
+
+/*
+ * lp_memory_trim — the shell's memory-pressure entry
+ * point (LinkpointApp.onTrimMemory + ViewerHost.
+ * trimMemory, Linux parameters: the shell calls this
+ * when /proc/meminfo + PSI or the desktop session
+ * reports pressure, with the level mapped per the
+ * parameters doc §3). MODERATE releases textures +
+ * sculpts; AGGRESSIVE additionally releases meshes +
+ * materials + sounds. Raw bytes stay in the disk cache
+ * in both cases. Returns LP_NOT_LINKED until the
+ * export lands; LP_INVALID_ARGUMENT when level is out
+ * of range.
+ */
+LpStatus lp_memory_trim(LpMemoryTrimLevel level);
+
+/*
+ * lp_avatar_prefetch_request — request a lower-mip
+ * preview of an off-screen avatar's texture
+ * (ViewerHost requestMip path, a3349b9a): `texture_uuid`
+ * is the asset UUID string, `mip_dim` the preview
+ * dimension (128 for avatars — see
+ * lp_prefetch_mip_dim). The raw J2K warms the disk
+ * cache; only the preview decodes into heap. Returns
+ * LP_NOT_LINKED until the export lands;
+ * LP_INVALID_ARGUMENT when texture_uuid is NULL/empty
+ * or mip_dim <= 0.
+ */
+LpStatus lp_avatar_prefetch_request(const char* texture_uuid,
+                                    int32_t mip_dim);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no largeHeap symbol (no Linux
+ * analogue — the budgets above ARE the ceiling); no
+ * onTrimMemory symbol (Android lifecycle — Linux
+ * observes /proc/meminfo + PSI); no gradle
+ * configuration-cache symbol (build-only); no
+ * SoundScene tick symbol (the +88/−86 is a re-indent,
+ * no behaviour change); no DynamicCubemap /
+ * BackgroundAssetCache / SceneStore symbol from this
+ * commit (trunk-vendored core, base-side); no
+ * per-kind trim verb (one trim entry point — the order
+ * is data from lp_memory_trim_caches); no Qt symbol
+ * (Qt 6 owns only the surrounding UI); no Filament
+ * TextureSampler handle symbol (the ABI carries the
+ * descriptor, Filament objects stay shell-side). */
+
 }
 #endif
 

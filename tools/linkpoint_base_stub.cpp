@@ -26077,4 +26077,182 @@ LpStatus lp_gamepad_dispatch_direct(int32_t button_code,
     return LP_NOT_LINKED;
 }
 
+/* ==========================================================================
+ * MEMORY PRESSURE + CLAMP SAMPLER + AVATAR PREFETCH (PERF) —
+ * mirror cycle 136 (Dec 4, 2026). Trunk: Linkpoint-Android
+ * a3349b9a. Pure helpers are computed for real; the two
+ * session verbs return LP_NOT_LINKED until the export lands
+ * in linkpoint-base. See the header section for the contract,
+ * the trunk vectors, and the traps. */
+
+LpStatus lp_memory_trim_caches(int aggressive, LpAssetCacheKind* out,
+                               size_t out_len, size_t* count) {
+    static const LpAssetCacheKind kModerate[] = {
+        LP_CACHE_TEXTURE_FULL, LP_CACHE_TEXTURE_MIP, LP_CACHE_SCULPT};
+    static const LpAssetCacheKind kAggressive[] = {
+        LP_CACHE_TEXTURE_FULL, LP_CACHE_TEXTURE_MIP, LP_CACHE_SCULPT,
+        LP_CACHE_MESH_RAW,     LP_CACHE_MESH_DECODED, LP_CACHE_MATERIAL,
+        LP_CACHE_SOUND};
+    const LpAssetCacheKind* list = aggressive != 0 ? kAggressive : kModerate;
+    const size_t needed = aggressive != 0 ? 7 : 3;
+    if (out == nullptr || count == nullptr || out_len < needed) {
+        return LP_INVALID_ARGUMENT;
+    }
+    for (size_t i = 0; i < needed; i++) out[i] = list[i];
+    *count = needed;
+    return LP_OK;
+}
+
+int64_t lp_memory_budget_bytes(LpAssetCacheKind kind) {
+    switch (kind) {
+        case LP_CACHE_TEXTURE_FULL:
+            return LP_MEMORY_TEXTURE_FULL_BUDGET_BYTES;
+        case LP_CACHE_TEXTURE_MIP:
+            return LP_MEMORY_TEXTURE_MIP_BUDGET_BYTES;
+        case LP_CACHE_MESH_RAW:
+            return LP_MEMORY_MESH_RAW_BUDGET_BYTES;
+        case LP_CACHE_SCULPT:
+            return LP_MEMORY_SCULPT_BUDGET_BYTES;
+        case LP_CACHE_MESH_DECODED:
+        case LP_CACHE_MATERIAL:
+        case LP_CACHE_SOUND:
+            return -1; /* no byte budget: count-budgeted or unbounded */
+        default:
+            return -2; /* out of range */
+    }
+}
+
+int32_t lp_memory_budget_entries(LpAssetCacheKind kind) {
+    switch (kind) {
+        case LP_CACHE_MESH_DECODED:
+            return LP_MEMORY_MESH_DECODED_BUDGET_ENTRIES;
+        case LP_CACHE_TEXTURE_FULL:
+        case LP_CACHE_TEXTURE_MIP:
+        case LP_CACHE_SCULPT:
+        case LP_CACHE_MESH_RAW:
+        case LP_CACHE_MATERIAL:
+        case LP_CACHE_SOUND:
+            return 0; /* not entry-budgeted */
+        default:
+            return -1; /* out of range */
+    }
+}
+
+LpStatus lp_memory_lru_evict(const int64_t* sizes, size_t count,
+                             int64_t budget_bytes, int64_t new_bytes,
+                             size_t* evict_count) {
+    if (evict_count == nullptr ||
+        (sizes == nullptr && count > 0) || budget_bytes < 0 ||
+        new_bytes < 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    int64_t total = 0;
+    for (size_t i = 0; i < count; i++) total += sizes[i];
+    /* Evict oldest first, the minimum that fits the new entry.
+     * The new entry is not in the list, so it is never itself
+     * evicted (the trunk's `if (entry.key == id) continue`). */
+    size_t evict = 0;
+    int64_t evicted = 0;
+    while (evict < count &&
+           total - evicted + new_bytes > budget_bytes) {
+        evicted += sizes[evict];
+        evict++;
+    }
+    *evict_count = evict;
+    return LP_OK;
+}
+
+LpStatus lp_memory_prune_scan(int32_t media_impl_count,
+                              int32_t* snapshot_allocations,
+                              int32_t* per_key_lookups) {
+    if (snapshot_allocations == nullptr || per_key_lookups == nullptr ||
+        media_impl_count < 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* L-PERF-OOM-1: NEVER materialise a full object-id set to
+     * prune. Empty map: no work at all (the early return).
+     * Non-empty: one findByFullId per impl, zero snapshots. */
+    *snapshot_allocations = 0;
+    *per_key_lookups = media_impl_count;
+    return LP_OK;
+}
+
+LpStatus lp_refraction_sampler(LpTextureSampler* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    out->min_filter = LP_SAMPLER_MIN_LINEAR;
+    out->mag_filter = LP_SAMPLER_MAG_LINEAR;
+    out->wrap_mode = LP_SAMPLER_WRAP_CLAMP_TO_EDGE;
+    return LP_OK;
+}
+
+int lp_texture_sampler_is_mipmapped(const LpTextureSampler* sampler) {
+    if (sampler == nullptr) return -1;
+    return sampler->min_filter == LP_SAMPLER_MIN_LINEAR_MIPMAP_LINEAR
+               ? 1
+               : 0;
+}
+
+int lp_refraction_sampler_is_clamp_linear(
+    const LpTextureSampler* sampler) {
+    if (sampler == nullptr) return -1;
+    return sampler->min_filter == LP_SAMPLER_MIN_LINEAR &&
+                   sampler->mag_filter == LP_SAMPLER_MAG_LINEAR &&
+                   sampler->wrap_mode == LP_SAMPLER_WRAP_CLAMP_TO_EDGE
+               ? 1
+               : 0;
+}
+
+LpStatus lp_refraction_resize_steps(LpRefractionResizeStep* out,
+                                    size_t out_len, size_t* count) {
+    static const LpRefractionResizeStep kSteps[] = {
+        LP_REFRACTION_RESIZE_UNBIND, LP_REFRACTION_RESIZE_PASS,
+        LP_REFRACTION_RESIZE_REBIND};
+    if (out == nullptr || count == nullptr || out_len < 3) {
+        return LP_INVALID_ARGUMENT;
+    }
+    for (size_t i = 0; i < 3; i++) out[i] = kSteps[i];
+    *count = 3;
+    return LP_OK;
+}
+
+int32_t lp_prefetch_mip_dim(LpPrefetchKind kind) {
+    switch (kind) {
+        case LP_PREFETCH_MIN:
+            return LP_PREFETCH_MIN_MIP_DIM;
+        case LP_PREFETCH_DEFAULT:
+            return LP_PREFETCH_DEFAULT_MIP_DIM;
+        case LP_PREFETCH_AVATAR:
+            return LP_AVATAR_PRELOAD_MIP_DIM;
+        default:
+            return -1;
+    }
+}
+
+int lp_prefetch_promotes_to_full(int32_t source_dim, int32_t target_dim) {
+    if (source_dim <= 0 || target_dim <= 0) return -1;
+    return source_dim <= target_dim ? 1 : 0;
+}
+
+int64_t lp_prefetch_preview_bytes(int32_t dim) {
+    if (dim <= 0) return -1;
+    return static_cast<int64_t>(dim) * static_cast<int64_t>(dim) * 4;
+}
+
+LpStatus lp_memory_trim(LpMemoryTrimLevel level) {
+    if (level != LP_MEMORY_TRIM_MODERATE &&
+        level != LP_MEMORY_TRIM_AGGRESSIVE) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_avatar_prefetch_request(const char* texture_uuid,
+                                    int32_t mip_dim) {
+    if (texture_uuid == nullptr || texture_uuid[0] == '\0' ||
+        mip_dim <= 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_NOT_LINKED;
+}
+
 } // extern "C"

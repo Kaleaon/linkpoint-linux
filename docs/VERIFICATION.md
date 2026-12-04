@@ -13354,3 +13354,95 @@ b412fd2836a87add57b90cc4238849ce8d82b06c, tree
 a separate step, no push race; ref PATCHed, no 422 on the
 first attempt; remote head re-read after = 34c7101b,
 parent = b412fd28).
+
+## Cycle 136 — perf: memory pressure + clamp sampler + avatar prefetch (Dec 4, 2026, ~10:3x CST close)
+- Target: "perf: optimize memory management and texture
+  sampling", LANDED on Linkpoint-Android remote main
+  a3349b9aded73d654e3cf62e0141fc949ce42918 (parent
+  8b9d7f38f0b1cb77c759a174587661fd094a0853, committed
+  2026-12-04T16:11:19Z = 10:11:19 CST, "perf: optimize
+  memory management and texture sampling"). Files (21,
+  +647/−137): AndroidManifest.xml +1 (largeHeap),
+  gradle.properties +1 (configuration-cache, build-only),
+  LinkpointApp.kt +12 (onTrimMemory), ViewerHost.kt
+  +17/−1 (trimMemory + avatar requestMip), Materials.kt
+  +7 (clampLinearSampler), EnvironmentRenderer.kt +3/−3,
+  WaterPrimRenderer.kt +2/−2, WorldRenderer.kt +6
+  (surfaceChanged unbind/rebind), WaterRefractionMaterial-
+  Test.kt +44 (2 tests), ViewerSession.kt +23/−18
+  (forEachObject rewrite + pruneMediaImpls fix),
+  SoundFetcher.kt +14 (trimMemory), SoundScene.kt +88/−86
+  (re-indent only), BackgroundAssetCache.kt +15/−4,
+  DynamicCubemap.kt +26/−11, TextureData.kt +129/−4
+  (bounded LRU decoded caches + trimMemory),
+  CapabilityAssetCache.kt +65/−3 (maxCachedBytes +
+  trimMemory), AssetFetcher.kt +72/−5 (mesh/sculpt budgets
+  + trimMemory), SceneStore.kt +4, TextureTest.kt +46
+  (budget + trim test), plus Joe's OOM bug report
+  public/assets/aistudio/linkpoint-bug-6d6e08bb48b02b76-
+  82022019_f394fe64.md +72 (NOT mirrored as a file —
+  tracked as L-PERF-OOM-1). Commit record + every patch
+  fetched via the GitHub API PAT route this cycle and read
+  from the fetched JSON (not from the stale local Android
+  tree).
+- LANDED: PERF C ABI contract in include/linkpoint_base.h
+  (memory-pressure trim order + budgets + LRU eviction +
+  prune scan + clamp-linear sampler descriptor + resize
+  steps + prefetch mip dims; session verbs lp_memory_trim
+  + lp_avatar_prefetch_request) + tools/perf_harness.cpp
+  (V-PERF-1..V-PERF-8, 78 checks, translating the trunk's
+  2 WaterRefractionMaterialTest tests + the TextureTest
+  budget/trim test + the trim-order/budget/eviction
+  decisions) + CMake target +
+  docs/PERF-MEMORY-SAMPLER-PREFETCH-PARAMETERS.md (source,
+  vectors, Android→Linux level mapping, trim/budget
+  tables, L-PERF-OOM-1, sampler, resize, prefetch, live
+  legs L-PERF-1–L-PERF-7, gaps G-PERF-1–G-PERF-6).
+  COUNTED NAMES +2 session verbs (lp_memory_trim,
+  lp_avatar_prefetch_request). The pure helpers are NOT
+  counted names, exactly as the cycle-105/109/111/112/
+  117/118/119/133 pure helpers.
+- Verified: perf harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, all 78 stub
+  checks pass — including the discriminators (second
+  12 KB texture evicts the first under a 16 KB cap; 128px
+  preview 65536 B vs 512px full 1048576 B = 16x; empty
+  impl map prunes with 0 snapshots + 0 lookups; the
+  repeating mipmap sampler FAILS is_clamp_linear while
+  the clamp sampler passes); CMake configure + build of
+  the perf_harness target clean (zero warnings), binary
+  runs 0 failures; full suite TOTAL 8838 [ok] across 98
+  harnesses (8760 + 78 new — exact, no drift), 0 [FAIL]
+  lines, zero compile warnings, all exits 0; per-harness
+  summary-line diff vs scratch-c134-linux/run_all.log is
+  EMPTY except the added perf_harness line (the section
+  bodies differ only by the old log's bare "exit=0" echo
+  line — harness outputs byte-identical); run log at goal
+  hidden_files/scratch-c136-linux/run_all.log (stub
+  compiled once to stub.o, then each harness linked
+  against it; binaries removed after each run). Local
+  OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start and close, no
+  restore needed); nothing downloaded, /tmp harness
+  binaries removed. Disk 66 GB free at cycle close —
+  ABOVE the 55 GB floor (was 52 GB at cycle 134).
+- Base note (read-only finding, no base touch): the
+  commit's trunk core changes (TextureData,
+  CapabilityAssetCache, AssetFetcher, ViewerSession
+  prefetch wiring, SoundFetcher/SoundScene,
+  BackgroundAssetCache, DynamicCubemap, SceneStore) are
+  trunk-vendored core — the header is a documented target
+  contract the base-side export must satisfy; the base C
+  ABI export is still pending (base sessions' work, U-67
+  in flight, Session 2 flag blocks base-seed ops). The
+  trunk's verify-plan.sh scoped run is cited from the
+  commit message, not re-run here — the Linux leg ran the
+  translated harness, not the trunk's JUnit suite.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on
+  VM); base .so link (no C ABI export yet); live legs
+  L-PERF-1–L-PERF-7 wait on the .so + Qt 6 + a live
+  session; G-PERF-1 (Linux pressure thresholds unpinned)
+  stays open as the spec records it.
+- Catch-up for next cycle: base C ABI export landing ->
+  link real .so -> all 98 harnesses live vs local
+  OpenSim -> Qt 6 build proof on a machine with Qt.

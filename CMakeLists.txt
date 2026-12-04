@@ -1983,3 +1983,21 @@ add_executable(anim_slerp_harness
     tools/anim_slerp_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(anim_slerp_harness PRIVATE include)
+
+# perf_harness — mirror cycle 136 (Dec 4, 2026):
+# "perf: optimize memory management and texture sampling"
+# from Linkpoint-Android remote main a3349b9a (parent
+# 8b9d7f38). Memory-pressure trim order + budgets (24/6/12/4
+# MiB, 192 decoded-mesh entries) + LRU eviction + the
+# L-PERF-OOM-1 prune rule, the clamp-linear sampler for
+# uRefractionMap + the surfaceChanged unbind/resize/rebind
+# order, and the 128px avatar prefetch mip (16x heap
+# saving) — all pure helpers computed for real by the stub;
+# the two session verbs (lp_memory_trim +
+# lp_avatar_prefetch_request) return LP_NOT_LINKED until
+# the base export lands. Same standing as the other
+# harnesses: a LINK CHECK ONLY. No Qt 6 build.
+add_executable(perf_harness
+    tools/perf_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(perf_harness PRIVATE include)
