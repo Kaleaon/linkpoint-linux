@@ -12961,3 +12961,88 @@ verified; remote head read immediately before push was
 still aefaf150, tree 88755a5a == local parent tree — no push
 race; ref updated directly, no 422 on the first attempt;
 remote head re-read after = a0051cf7, parent = aefaf150).
+
+## Cycle 125 — O2 docked session window (Dec 4, 2026, ~02:5x CST close)
+- Target: O2 docked session window (Windows bridge milestone),
+  LANDED on linkpoint-pc remote main ee11e998 (local eb41fed in
+  ~/workspace/linkpoint-repos-work/pc-seed — READ-ONLY reference):
+  layout/swing/PcDockedWindow.kt NEW +604, PcLayoutModel.kt +7
+  (floatRect gated on open), Main.kt +159/- (wiring + raisePanel
+  fix), AppConfig.kt +10 (layout.docked.enabled flag), SelfTest
+  V-O2-1..V-O2-12. The O1 layout model was mirrored to Linux in
+  cycle 122 — this cycle builds the O2 adapter contract on it.
+- Landed: O2 docked-window C ABI contract in
+  include/linkpoint_base.h (the 25 Main.kt tab slots + titles in
+  addTab order; the 10-id migrated set; MORE · LEGACY strip
+  membership + strip index in registry order, asset_upload
+  last at 14; layout.docked.enabled flag parse/serialize with
+  Kotlin == "true" semantics, default OFF; lp_layout_docked_home
+  (the V-O2-4 when-chain, STRIP before the floating-default
+  arm) + lp_layout_docked_live_home (the live slot — a closed
+  panel maps NOWHERE, HIDDEN); dialog visibility
+  (!zen && open && FLOATING) + float-rect chain (model rect,
+  else panel rect, else (100,100,480,360)); raise with the
+  post-open re-read (V-O2-11); chat modes LOCAL/IM/GROUP;
+  minimap-corner rule; guarded-builder placeholder texts
+  with the M5.1 3D fallback verbatim in Linux wording) +
+  stub extension (the pure adapter decisions computed for
+  real) + tools/o2_docked_harness.cpp (176 checks, V-O2-1..
+  V-O2-12 translated) + CMake target +
+  docs/O2-DOCKED-SESSION-WINDOW-PARAMETERS.md (Qt 6
+  consumption: QMainWindow central docked root, separate
+  non-modal QDialogs, XDG config, keyboard-first, traps).
+- O2 MODEL FIX, carried in the stub (the PcLayoutModel.kt
+  +7): lp_layout_from_properties now gates the float-rect
+  read on open — a closed panel whose def floats no longer
+  loads a centred rect the default state does not have
+  (that broke the persistence round-trip; V-O2-9 garbage
+  case). The O1 harness is unaffected (still 165 checks);
+  the O2 harness pins the gate both directions (hand-written
+  float keys on a closed panel load with no float rect; a
+  floated-then-closed panel round-trips its saved rect
+  through the prev keys and reopening restores it).
+- Harness-side fix owned this cycle (found on the first
+  run): V-O2-12 asserted o2Run == 11 AFTER the section's
+  own increment made it 12. The trunk evaluates the count
+  before incrementing (the o2() argument is evaluated
+  first), so the check now evaluates before incrementing
+  — the model was untouched.
+- Deliberately NOT declared: no Qt widget / QDialog /
+  QMainWindow symbol, no Filament/renderer symbol, no
+  Swing/JDialog/DialogHandle symbol (Qt owns QDialog
+  lifetime; close-to-HIDDEN handle identity is a
+  shell-side pointer), no pack/palette token-colour symbol,
+  no live-session symbol, no LEAP/camera symbol, no
+  draggable-divider symbol (G-O2-6), no strip rect in the
+  model (the 240-dp band is an adapter choice), no
+  per-frame tick, no separate close-floating symbol (its
+  model half is the already-declared lp_layout_close_panel).
+- Base-seed untouched (U-67 in flight there). Login screen
+  + start-location control + all prior contracts untouched
+  (except the cycle-125 loader-gate fix above); all 93 prior
+  harnesses re-run, counts identical to the cycle-123
+  baseline (diff vs scratch-c123-linux/run_all.log is
+  empty), zero compile warnings.
+- Verified: o2_docked harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, all 176 stub checks
+  pass (V-O2-1 10, V-O2-2 12, V-O2-3 8, V-O2-4 31, V-O2-5 6,
+  V-O2-6 8, V-O2-7 12, V-O2-8 8, V-O2-9 9, V-O2-10 4, V-O2-11 9,
+  V-O2-12 1; named 118 + 58 shared-helper checks = 176); full suite TOTAL 8474
+  [ok] across 94 harnesses (8298 cycle-123 baseline + 176
+  new — exact, no drift), all exits 0, zero compile
+  warnings, 0 "  [FAIL]" lines; run log at goal
+  hidden_files/scratch-c125-linux/run_all.log (stub compiled
+  once to stub.o, then each harness linked against it).
+  Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start and close, no
+  restore needed); nothing downloaded, /tmp harness
+  binaries removed.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live O2 legs
+  L-O2-1–L-O2-8 wait on the .so + Qt 6 + a live session;
+  G-O2-1 stays open (never-tabbed panels await O4);
+  animesh_harness.cpp still has NO CMake target
+  (pre-existing since cycle 2, not fixed here).
+- Catch-up for next cycle: base C ABI export landing ->
+  link real .so -> all 94 harnesses live vs local OpenSim
+  -> Qt 6 build proof on a machine with Qt.

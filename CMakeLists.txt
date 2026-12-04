@@ -1895,3 +1895,22 @@ add_executable(gamepad_harness
     tools/gamepad_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(gamepad_harness PRIVATE include)
+
+# o2_docked_harness — mirror cycle 125 (Dec 4, 2026):
+# O2 docked session window (the Swing adapter over the O1
+# layout model) from linkpoint-pc remote main ee11e998
+# (local eb41fed; PcDockedWindow.kt NEW +604,
+# PcLayoutModel.kt +7 floatRect gated on open, Main.kt
+# +159/- wiring + raisePanel fix, AppConfig.kt +10
+# layout.docked.enabled flag, SelfTest V-O2-1..V-O2-12).
+# The pure adapter decisions (the 25 tab slots, the flag
+# parse, the V-O2-4 home chains, dialog visibility + rect,
+# raise, chat modes, minimap corner, guarded-builder texts)
+# are computed for real by the stub; the harness vectors are
+# the conformance suite the real .so must reproduce
+# number-for-number. Same standing as the other harnesses:
+# a LINK CHECK ONLY. No Qt 6 build.
+add_executable(o2_docked_harness
+    tools/o2_docked_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(o2_docked_harness PRIVATE include)

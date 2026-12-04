@@ -24809,7 +24809,14 @@ LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
         }
         LpRect float_rect;
         int has_float = 0;
-        if (slot_ok == LP_DOCK_FLOATING) {
+        /* O2 fix (linkpoint-pc eb41fed, PcLayoutModel.kt +7):
+         * a closed panel carries NO float rect (O1 V-O1-6
+         * canonical closed representation) — the read is
+         * gated on open, so a closed panel whose def floats
+         * no longer loads a centred rect the default state
+         * does not have (that broke the persistence
+         * round-trip; V-O2-9 garbage case). */
+        if (open && slot_ok == LP_DOCK_FLOATING) {
             const std::string* fx = get(prefix + ".floatXdp");
             const std::string* fy = get(prefix + ".floatYdp");
             const std::string* fw = get(prefix + ".floatWidthDp");
@@ -24884,6 +24891,356 @@ LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
     }
     o1_apply_narrow_rule(state);
     *out = state;
+    return LP_OK;
+}
+
+/* ---- O2 docked session window (mirror cycle 125, Dec 4,
+ * 2026: linkpoint-pc ee11e998 / local eb41fed) --------------
+ * PURE ADAPTER DECISIONS — the stub implements the O2
+ * contract FOR REAL: the 25 tab slots, the flag parse, the
+ * V-O2-4 home chains, dialog visibility + rect, raise,
+ * chat modes, minimap corner, guarded-builder texts. The
+ * live Qt widgets (docked root, floating QDialogs) are
+ * shell-side; the harness vectors V-O2-1..V-O2-12 are the
+ * conformance suite the real .so must reproduce
+ * number-for-number. The O1 loader fix above (float-rect
+ * read gated on open) is part of this cycle. */
+
+struct O2TabRow {
+    const char* id;
+    const char* title; /* Main.kt tab title */
+};
+
+/* The 25 Main.kt tab slots, in addTab order (26 addTab
+ * calls at 2a4d10c — the 26th is the 3D fallback JLabel,
+ * V-O2-5, not a 26th home). */
+static const O2TabRow kO2Tabs[] = {
+    {"world_3d", "3D view"},
+    {"chat", "Local chat"},
+    {"chat.im", "Messages"},
+    {"friends", "Friends"},
+    {"radar", "Nearby"},
+    {"map", "Map"},
+    {"offers", "Offers"},
+    {"groups", "Groups"},
+    {"transactions", "Transactions"},
+    {"mute_list", "Mute"},
+    {"inventory", "Inventory"},
+    {"search", "Search"},
+    {"profile", "Profile"},
+    {"area_search", "Area search"},
+    {"blacklist", "Blacklist"},
+    {"animation_override", "Animation override"},
+    {"poser", "Poser"},
+    {"photo_tools", "Photo tools"},
+    {"material_editor", "Material editor"},
+    {"asset_upload", "Asset Upload"},
+    {"settings", "Settings"},
+    {"automation", "Automation"},
+    {"text_mode", "Text mode"},
+    {"camera", "Camera"},
+    {"voice", "Voice"},
+};
+
+/* Migrated in O2 (PcDockedSessionWindow.buildLegacyStrip
+ * `migrated` set): world_3d, chat, chat.im, friends, radar,
+ * map, offers, settings, camera, voice. */
+static const char* kO2Migrated[] = {
+    "world_3d", "chat", "chat.im", "friends", "radar", "map",
+    "offers", "settings", "camera", "voice",
+};
+
+static int o2_tab_index(const char* id) {
+    if (id == nullptr) return -1;
+    for (int i = 0; i < LP_LAYOUT_DOCKED_TAB_COUNT; i++) {
+        if (std::strcmp(kO2Tabs[i].id, id) == 0) return i;
+    }
+    return -1;
+}
+
+static int o2_is_migrated_id(const char* id) {
+    if (id == nullptr) return 0;
+    for (size_t i = 0; i < sizeof(kO2Migrated) / sizeof(kO2Migrated[0]); i++) {
+        if (std::strcmp(kO2Migrated[i], id) == 0) return 1;
+    }
+    return 0;
+}
+
+int lp_layout_docked_tab_count(void) {
+    return LP_LAYOUT_DOCKED_TAB_COUNT;
+}
+
+LpStatus lp_layout_docked_tab_id(int index, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0 || index < 0 ||
+        index >= LP_LAYOUT_DOCKED_TAB_COUNT) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::strncpy(out, kO2Tabs[index].id, out_len - 1);
+    out[out_len - 1] = '\0';
+    return LP_OK;
+}
+
+LpStatus lp_layout_docked_tab_title(const char* id, char* out,
+                                   size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    int idx = o2_tab_index(id);
+    const char* title = nullptr;
+    if (idx >= 0) {
+        title = kO2Tabs[idx].title;
+    } else {
+        /* Registry title is the fallback for ids the tab
+         * list does not name (unknown ids still fail). */
+        LpPanelDef def;
+        if (lp_layout_def_by_id(id, &def) == LP_OK) title = def.title;
+    }
+    if (title == nullptr) return LP_INVALID_ARGUMENT;
+    std::strncpy(out, title, out_len - 1);
+    out[out_len - 1] = '\0';
+    return LP_OK;
+}
+
+int lp_layout_docked_is_migrated(const char* id) {
+    return o2_is_migrated_id(id);
+}
+
+int lp_layout_docked_in_legacy_strip(const char* id) {
+    /* The strip carries the tab slots that have not
+     * migrated — registry ids with no builder (teleport,
+     * parcel, objects, notices, cache, diagnostics,
+     * offline_grid, grid_console, outfits) are NOT in the
+     * strip; they stay where they are today until their O4
+     * migration reads their host (G-O2-1). */
+    return o2_tab_index(id) >= 0 && !o2_is_migrated_id(id);
+}
+
+int lp_layout_docked_legacy_strip_index(const char* id) {
+    if (!lp_layout_docked_in_legacy_strip(id)) return -1;
+    /* Strip order is the trunk's buildLegacyStrip order:
+     * registry order first, then non-registry builder
+     * extras in builder order (asset_upload is the only
+     * one today, last). */
+    int index = 0;
+    for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+        LpPanelDef def;
+        if (lp_layout_panel_def(i, &def) != LP_OK) continue;
+        if (!lp_layout_docked_in_legacy_strip(def.id)) continue;
+        if (std::strcmp(def.id, id) == 0) return index;
+        index++;
+    }
+    for (int i = 0; i < LP_LAYOUT_DOCKED_TAB_COUNT; i++) {
+        const char* tab = kO2Tabs[i].id;
+        if (o1_registry_index(tab) >= 0) continue;
+        if (!lp_layout_docked_in_legacy_strip(tab)) continue;
+        if (std::strcmp(tab, id) == 0) return index;
+        index++;
+    }
+    return -1;
+}
+
+int lp_layout_docked_enabled_default(void) {
+    return 0; /* OFF — scope §9, the overhaul never strands Joe. */
+}
+
+int lp_layout_docked_enabled_parse(const char* value) {
+    /* Kotlin `== "true"`: only exactly "true" is on. */
+    return value != nullptr && std::strcmp(value, "true") == 0;
+}
+
+LpStatus lp_layout_docked_enabled_serialize(int enabled, char* out,
+                                           size_t out_cap, size_t* out_len) {
+    std::string text = std::string(LP_LAYOUT_DOCKED_CONFIG_KEY) + "=" +
+                       (enabled ? "true" : "false") + "\n";
+    if (out_len != nullptr) *out_len = text.size() + 1;
+    if (out == nullptr || out_cap == 0) return LP_INVALID_ARGUMENT;
+    if (out_cap < text.size() + 1) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, text.c_str(), text.size() + 1);
+    return LP_OK;
+}
+
+/* The V-O2-4 when-chain; with_raise_target = 1 keeps the
+ * FLOATING-default arm (a closed floating panel's home is
+ * the dialog it opens on raise), = 0 drops it (the live
+ * slot: a closed panel maps NOWHERE — HIDDEN). */
+static LpLayoutDockedHome o2_home_impl(const LpLayoutState* state,
+                                       const char* panel_id,
+                                       int has_builder,
+                                       int with_raise_target) {
+    if (state == nullptr || panel_id == nullptr ||
+        panel_id[0] == '\0') {
+        return LP_DOCKED_HOME_NOWHERE;
+    }
+    if (std::strcmp(panel_id, "world_3d") == 0) {
+        return LP_DOCKED_HOME_BASE;
+    }
+    if (std::strcmp(panel_id, "chat.im") == 0) {
+        return LP_DOCKED_HOME_CHAT_MODE;
+    }
+    int idx = o1_registry_index(panel_id);
+    LpPanelState ps;
+    if (idx < 0) {
+        /* A non-registry id: a builder extra joins the
+         * strip (asset_upload today); without a builder it
+         * has no home. */
+        return has_builder ? LP_DOCKED_HOME_STRIP
+                           : LP_DOCKED_HOME_NOWHERE;
+    }
+    if (lp_layout_panel_state(state, panel_id, &ps) != LP_OK) {
+        return LP_DOCKED_HOME_NOWHERE;
+    }
+    if (ps.open && ps.slot == LP_DOCK_FLOATING) {
+        return LP_DOCKED_HOME_FLOATING;
+    }
+    if (std::strcmp(panel_id, "map") == 0 && !ps.open) {
+        return LP_DOCKED_HOME_CORNER;
+    }
+    if (ps.open) return LP_DOCKED_HOME_DOCKED;
+    /* STRIP is checked BEFORE the floating-default arm, so
+     * unmigrated floating panels (profile/transactions)
+     * map to the strip, where the adapter hosts them. */
+    if (lp_layout_docked_in_legacy_strip(panel_id)) {
+        return LP_DOCKED_HOME_STRIP;
+    }
+    if (with_raise_target) {
+        LpPanelDef def;
+        if (lp_layout_def_by_id(panel_id, &def) == LP_OK &&
+            def.default_slot == LP_DOCK_FLOATING) {
+            return LP_DOCKED_HOME_FLOATING;
+        }
+    }
+    return LP_DOCKED_HOME_NOWHERE;
+}
+
+LpLayoutDockedHome lp_layout_docked_home(const LpLayoutState* state,
+                                        const char* panel_id,
+                                        int has_builder) {
+    return o2_home_impl(state, panel_id, has_builder, 1);
+}
+
+LpLayoutDockedHome lp_layout_docked_live_home(const LpLayoutState* state,
+                                             const char* panel_id,
+                                             int has_builder) {
+    return o2_home_impl(state, panel_id, has_builder, 0);
+}
+
+int lp_layout_docked_dialog_visible(const LpLayoutState* state,
+                                   const char* panel_id) {
+    if (state == nullptr) return 0;
+    LpPanelState ps;
+    if (lp_layout_panel_state(state, panel_id, &ps) != LP_OK) return 0;
+    /* syncDialogVisibility: visible exactly when its panel
+     * is open, floating, and Zen is off. */
+    return !state->zen && ps.open && ps.slot == LP_DOCK_FLOATING;
+}
+
+LpStatus lp_layout_docked_float_rect(const LpLayoutState* state,
+                                    const char* panel_id, LpRect* out) {
+    if (state == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    LpPanelDef def;
+    if (lp_layout_def_by_id(panel_id, &def) != LP_OK) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!def.can_float) return LP_INVALID_ARGUMENT;
+    LpPanelState ps;
+    if (lp_layout_panel_state(state, panel_id, &ps) != LP_OK) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* openFloating chain: the model's float rect, else the
+     * panel rect, else the (100, 100, 480, 360) fallback. */
+    if (ps.has_float_rect) {
+        *out = ps.float_rect;
+        return LP_OK;
+    }
+    LpRect rect;
+    if (lp_layout_panel_rect(state, panel_id, &rect)) {
+        *out = rect;
+        return LP_OK;
+    }
+    out->x_dp = LP_LAYOUT_DOCKED_FLOAT_FALLBACK_X_DP;
+    out->y_dp = LP_LAYOUT_DOCKED_FLOAT_FALLBACK_Y_DP;
+    out->width_dp = LP_LAYOUT_DOCKED_FLOAT_FALLBACK_WIDTH_DP;
+    out->height_dp = LP_LAYOUT_DOCKED_FLOAT_FALLBACK_HEIGHT_DP;
+    return LP_OK;
+}
+
+LpStatus lp_layout_docked_raise_panel(LpLayoutState* state,
+                                     const char* panel_id,
+                                     int* out_is_floating) {
+    if (state == nullptr || out_is_floating == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (o1_registry_index(panel_id) < 0) return LP_INVALID_ARGUMENT;
+    LpPanelState before;
+    if (lp_layout_panel_state(state, panel_id, &before) != LP_OK) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!before.open) {
+        LpStatus st = lp_layout_open_panel(state, panel_id);
+        if (st != LP_OK) return st;
+    }
+    /* Re-read the state AFTER opening: the captured
+     * pre-open state still reads HIDDEN for a freshly
+     * opened floating panel — without this, the first
+     * raise opens it in the model but shows no dialog
+     * (V-O2-11). */
+    LpPanelState after;
+    if (lp_layout_panel_state(state, panel_id, &after) != LP_OK) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *out_is_floating = (after.slot == LP_DOCK_FLOATING) ? 1 : 0;
+    return LP_OK;
+}
+
+LpStatus lp_layout_docked_chat_mode(const char* mode_id, char* out,
+                                   size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    const char* mode = "LOCAL";
+    if (mode_id != nullptr) {
+        if (std::strcmp(mode_id, "chat.im") == 0) mode = "IM";
+        else if (std::strcmp(mode_id, "chat.group") == 0) mode = "GROUP";
+    }
+    if (std::strlen(mode) + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::strcpy(out, mode);
+    return LP_OK;
+}
+
+int lp_layout_docked_minimap_corner_shown(const LpLayoutState* state) {
+    if (state == nullptr) return 0;
+    LpPanelState map;
+    if (lp_layout_panel_state(state, "map", &map) != LP_OK) return 0;
+    /* The corner shows the map while the Map panel is
+     * closed; in Zen the corner is hidden with the rest
+     * of the chrome. */
+    return !state->zen && !map.open;
+}
+
+LpStatus lp_layout_docked_unavailable_text(const char* panel_id,
+                                          int builder_failed,
+                                          char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    char title[64];
+    if (lp_layout_docked_tab_title(panel_id, title, sizeof(title)) !=
+        LP_OK) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::string text;
+    if (!builder_failed) {
+        text = std::string("The ") + title +
+               " panel is not available in this build.";
+    } else if (std::strcmp(panel_id, "world_3d") == 0) {
+        /* The M5.1 3D guard fallback, verbatim in Linux
+         * wording: the log path is the shell's log
+         * location, specified here. */
+        text = "The 3D view could not start on this machine — see "
+               "~/.config/linkpoint/linkpoint.log. Everything else "
+               "works.";
+    } else {
+        text = std::string("The ") + title +
+               " panel could not start — see "
+               "~/.config/linkpoint/linkpoint.log. Everything else "
+               "works.";
+    }
+    if (text.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, text.c_str(), text.size() + 1);
     return LP_OK;
 }
 

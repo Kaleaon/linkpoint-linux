@@ -37119,6 +37119,355 @@ LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
                                    LpLayoutState** out);
 
 /* ==================================================================
+ * O2 DOCKED SESSION WINDOW — the Swing adapter over the O1
+ * layout model (mirror cycle 125, Dec 4, 2026: linkpoint-pc
+ * remote main ee11e998, "O2 docked session window — Swing
+ * adapter over the O1 layout model + SelfTest vectors
+ * V-O2-1..V-O2-12", local eb41fed; layout/swing/
+ * PcDockedWindow.kt NEW +604, PcLayoutModel.kt +7 (floatRect
+ * gated on open), Main.kt +159/- (wiring + raisePanel fix),
+ * AppConfig.kt +10 (layout.docked.enabled flag), SelfTest.kt
+ * V-O2-1..V-O2-12).
+ *
+ * WHAT IT IS: the bridge adapter that replaces the session
+ * window's tab strip with the docked root when the
+ * layout.docked.enabled flag is on — the 3D view as the BASE
+ * layer, side docks left/right, Chat at the bottom, the
+ * minimap corner, floating dialogs for Offers/Settings/
+ * Camera/Voice, and a MORE · LEGACY strip for panels that
+ * have not migrated yet in O4. The Linux shell mirrors it
+ * as this C ABI contract — the pure decision functions the
+ * Qt 6 shell needs to build the same window (QMainWindow
+ * central widget + separate QDialog windows for floating
+ * panels), translated into Linux parameters (see
+ * docs/O2-DOCKED-SESSION-WINDOW-PARAMETERS.md). The base
+ * has NO exported C ABI yet, so this is a documented TARGET
+ * CONTRACT the base-side export must satisfy (same standing
+ * as every prior cycle): the stub implements the pure parts
+ * FOR REAL, and the harness vectors V-O2-1..V-O2-12 are the
+ * conformance suite the real .so must reproduce
+ * number-for-number. The live Qt widgets (docked root,
+ * floating QDialogs, guarded builders) are shell-side; the
+ * contract pins the decisions they must follow.
+ *
+ * FLAG (AppConfig.kt +10, read once at session-window build
+ * time; takes effect at the next login, never mid-session —
+ * O2 D-O2-1/D-O2-2): layout.docked.enabled, default OFF —
+ * the overhaul never strands Joe without a working viewer
+ * (scope §9). The Settings tab owns the only in-app
+ * checkbox for it; there is no command-line override.
+ * Parse is Kotlin `== "true"`: only exactly "true" is on;
+ * a missing key loads false.
+ *
+ * THE 25 TAB SLOTS (Main.kt, 26 addTab calls at 2a4d10c —
+ * the 26th is the 3D fallback JLabel, V-O2-5, not a 26th
+ * home): world_3d, chat, chat.im, friends, radar, map,
+ * offers, groups, transactions, mute_list, inventory,
+ * search, profile, area_search, blacklist,
+ * animation_override, poser, photo_tools, material_editor,
+ * asset_upload, settings, automation, text_mode, camera,
+ * voice. chat.im is the IM-mode content of the Chat panel
+ * (the Messages tab), not a registry entry; asset_upload
+ * is a bridge extra added after O1, also not a registry
+ * entry. Extended-gated panels (Messages/Friends/Groups)
+ * count with builders present, as Main.kt passes them when
+ * Extended; in Basic mode Friends/Groups are closed in the
+ * initial state and chat.im has no builder.
+ *
+ * MIGRATED IN O2 (10 ids): world_3d, chat, chat.im,
+ * friends, radar, map, offers, settings, camera, voice.
+ * The rest of the registry + asset_upload live in the
+ * MORE · LEGACY strip in registry order (asset_upload
+ * last, as the only non-registry strip id). Panels that
+ * were never tabs (Notices, Teleport, Objects, Parcel,
+ * Cache, Diagnostics) are NOT in the strip — they stay
+ * where they are today until their O4 migration reads
+ * their host (G-O2-1). The strip takes a fixed 240-dp band
+ * in the RIGHT stack and the open RIGHT panels scale into
+ * what is left — an O2 adapter choice; the model holds no
+ * strip rect (LP_LAYOUT_DOCKED_STRIP_HEIGHT_DP).
+ *
+ * HOME RESOLUTION (V-O2-4, the trunk's when-chain, in
+ * order): world_3d -> BASE; chat.im -> CHAT_MODE; an open
+ * panel in FLOATING -> FLOATING; a closed map -> CORNER;
+ * an open panel -> DOCKED; a strip id -> STRIP (checked
+ * BEFORE the floating-default arm, so unmigrated floating
+ * panels such as profile/transactions map to the strip,
+ * where the adapter hosts them today); a panel whose def
+ * defaults to FLOATING -> FLOATING (its home is the dialog
+ * it opens on raise); otherwise NOWHERE. Every one of the
+ * 25 tab slots has exactly one home; the four migrated
+ * floating panels (offers/settings/camera/voice) are NOT
+ * built until floated (V-O2-4 — the Qt shell builds them
+ * lazily on first float, exactly like the Swing adapter).
+ *
+ * LIVE SLOT (V-O2-4 STRIP-first FLOATING fallback): the
+ * live slot is where the component lives RIGHT NOW. A
+ * closed panel maps NOWHERE in the live slot — HIDDEN —
+ * even when its def floats: the FLOATING arm of the home
+ * chain is a RAISE TARGET, not a live location. The strip
+ * is the exception: a closed strip panel still has its
+ * tab (the strip is rebuilt from the registry on every
+ * render; the gate hides gated panels at render time via
+ * panel state, never by dropping the tab).
+ *
+ * FLOATING DIALOGS (D-O2-10): one handle per floating
+ * panel; close hides the handle and moves the panel to
+ * HIDDEN — it never disposes the component, so reopening
+ * re-shows the SAME handle at its saved rect. Docking
+ * disposes the floating dialog (the panel is leaving the
+ * floating world; closing-to-HIDDEN is for closes, not
+ * docks — the component itself is re-parented by the
+ * render). Dialog visibility follows the model exactly:
+ * visible iff !zen && open && slot == FLOATING
+ * (syncDialogVisibility). The dialog rect chain is the
+ * model's float rect, else the panel rect, else the
+ * (100, 100, 480, 360) fallback. Floating dialogs die
+ * with the frame (dispose on window close / logout).
+ *
+ * RAISE (V-O2-11, the Main.kt raisePanel fix): raising a
+ * closed floating panel must re-read the state AFTER
+ * opening it — the captured pre-open state still reads
+ * HIDDEN, and without the re-read the first raise opens
+ * the panel in the model but shows no dialog. Raise is:
+ * open if closed, re-read, show the dialog iff the slot
+ * is now FLOATING. Re-raise re-shows the SAME handle.
+ *
+ * ZEN (V-O2-8, O1 §6): Zen never mutates panels. Zen ON
+ * leaves only the BASE in the root and hides every
+ * floating dialog and the minimap corner; the frame
+ * header, status line and BASE stay. Zen OFF restores the
+ * exact pre-Zen state (the model was never mutated).
+ * The ZEN toggle lives beside DIRECTOR in the header,
+ * docked mode only.
+ *
+ * PERSISTENCE (V-O2-9): the layout state file is separate
+ * from the app config on purpose — AppConfig.save() writes
+ * only its known keys and would drop the layout keys on
+ * every save. Linux: the same O1 §7 schema in
+ * ~/.config/linkpoint/layout.conf (lp_layout_to_properties
+ * / lp_layout_from_properties); the docked flag lives in
+ * the app config (~/.config/linkpoint/linkpoint.conf).
+ * Fail-open load (D-O1-9): a missing or corrupt file loads
+ * the pack default. O2 MODEL FIX, carried here (the
+ * PcLayoutModel.kt +7): a closed panel carries NO float
+ * rect — the loader gates the float-rect read on open, so
+ * a closed panel whose def floats no longer loads a
+ * centred rect the default state does not have (that
+ * broke the persistence round-trip; the stub's
+ * lp_layout_from_properties is fixed the same way).
+ *
+ * GUARDED BUILDERS (D-O2-9, the M5.1 lesson): builders
+ * run once, lazily, and are cached — a throwing builder
+ * yields the honest placeholder in its slot and a log
+ * line, and the window still opens. The 3D guard is the
+ * same rule at the BASE: a null/failed 3D view is the
+ * "could not start" note, not a crash. The placeholder
+ * texts are pinned by lp_layout_docked_unavailable_text.
+ *
+ * CHAT MODES (spec §2): the Chat panel holds LOCAL / IM /
+ * GROUP modes in one panel. LOCAL is the local-chat tab
+ * content, IM is the Messages tab content, GROUP is a chip
+ * + a GROUPS raise button (the one groups list lives in
+ * the Groups panel — O4-groups D-O4-groups-2 — so GROUP
+ * mode carries no second list). showChatMode opens the
+ * Chat panel first when it is closed.
+ *
+ * MINIMAP CORNER: the corner renders the Map panel's
+ * compact form — it IS the map component, re-parented (a
+ * view of the Map panel, not a second Map). While the Map
+ * panel is open the corner stays empty: the full map is
+ * visible in the RIGHT dock then, and the corner would
+ * duplicate it.
+ *
+ * SIDE DOCKS (G-O2-6, invoked at implementation time):
+ * one vertical stack per side, equal-split heights from
+ * the model's panelRect math. No draggable dividers — a
+ * JSplitPane's user-draggable dividers would fight the
+ * model math, and divider positions are not model state.
+ * If Joe wants draggable dividers, the model gains
+ * divider state first; the adapter follows the model, not
+ * the other way round.
+ *
+ * DELIBERATELY NOT DECLARED: no Qt widget / QDialog /
+ * QMainWindow symbol (the Qt 6 shell consumes the model,
+ * it does not live in the ABI), no Filament/renderer
+ * symbol, no Swing/JDialog/DialogHandle symbol (Qt owns
+ * QDialog lifetime; close-to-HIDDEN handle identity is a
+ * shell-side pointer), no pack/palette token-colour symbol
+ * (the layout-theme section owns colours), no live-session
+ * symbol (the adapter is pure over the O1 model + the
+ * flag), no LEAP/camera symbol (U-61 owns the camera), no
+ * draggable-divider symbol (G-O2-6), no strip rect in the
+ * model (the 240-dp band is an adapter choice), no
+ * per-frame tick (the adapter re-renders on transitions,
+ * not on a timer).
+ * ================================================================== */
+
+/* O2 constants (PcDockedWindow.kt companion). */
+#define LP_LAYOUT_DOCKED_STRIP_HEIGHT_DP 240
+#define LP_LAYOUT_DOCKED_TAB_COUNT       25
+#define LP_LAYOUT_DOCKED_MIGRATED_COUNT 10
+#define LP_LAYOUT_DOCKED_CONFIG_KEY      "layout.docked.enabled"
+/* Fallback floating rect (PcDockedWindow.kt openFloating):
+ * the model's float rect, else the panel rect, else this.
+ * The 480x360 is the trunk's literal here, not the pack
+ * geometry's floating default size. */
+#define LP_LAYOUT_DOCKED_FLOAT_FALLBACK_X_DP      100
+#define LP_LAYOUT_DOCKED_FLOAT_FALLBACK_Y_DP      100
+#define LP_LAYOUT_DOCKED_FLOAT_FALLBACK_WIDTH_DP  480
+#define LP_LAYOUT_DOCKED_FLOAT_FALLBACK_HEIGHT_DP 360
+
+/* Where a panel's component lives in the docked window
+ * (V-O2-4). NOWHERE means the panel has no live home —
+ * a closed panel in the live slot, or an id the adapter
+ * does not host. */
+typedef enum LpLayoutDockedHome {
+    LP_DOCKED_HOME_BASE = 0,      /* world_3d: the 3D view */
+    LP_DOCKED_HOME_DOCKED = 1,    /* open in a side/bottom dock */
+    LP_DOCKED_HOME_CORNER = 2,    /* closed map: minimap corner */
+    LP_DOCKED_HOME_CHAT_MODE = 3, /* chat.im: a Chat panel mode */
+    LP_DOCKED_HOME_FLOATING = 4,  /* open in a floating dialog */
+    LP_DOCKED_HOME_STRIP = 5,     /* MORE · LEGACY strip tab */
+    LP_DOCKED_HOME_NOWHERE = 6    /* no home */
+} LpLayoutDockedHome;
+
+/* Why a panel component is unavailable (guarded-builder
+ * drill, D-O2-9 / V-O2-5 / V-O2-10). */
+typedef enum LpLayoutDockedUnavailableReason {
+    LP_DOCKED_UNAVAILABLE_NO_BUILDER = 0, /* no builder for the id */
+    LP_DOCKED_UNAVAILABLE_BUILDER_FAILED = 1 /* builder threw */
+} LpLayoutDockedUnavailableReason;
+
+/* ---- The 25 tab slots (Main.kt, V-O2-4) ------------------ */
+/* Tab-slot count: 25 (26 addTab calls; the 26th is the 3D
+ * fallback JLabel, V-O2-5, not a 26th home). */
+int lp_layout_docked_tab_count(void);
+/* Tab-slot id by index [0, 25), in Main.kt addTab order.
+ * Returns LP_INVALID_ARGUMENT out of range. */
+LpStatus lp_layout_docked_tab_id(int index, char* out, size_t out_len);
+/* Display title for a tab-slot id (the Main.kt tab titles;
+ * the registry title is the fallback for ids the tab list
+ * does not name). Returns LP_INVALID_ARGUMENT for an
+ * unknown id (NULL/"" included). */
+LpStatus lp_layout_docked_tab_title(const char* id, char* out,
+                                   size_t out_len);
+/* 1 when the id migrated in O2 (world_3d, chat, chat.im,
+ * friends, radar, map, offers, settings, camera, voice),
+ * else 0. */
+int lp_layout_docked_is_migrated(const char* id);
+/* 1 when the id lives in the MORE · LEGACY strip: a
+ * registry entry NOT in the migrated set (asset_upload is
+ * NOT a registry entry — it joins the strip as a builder
+ * extra; see lp_layout_docked_home's has_builder arm).
+ * chat.im is migrated, never in the strip. */
+int lp_layout_docked_in_legacy_strip(const char* id);
+/* Index of the id in the strip, in strip order (registry
+ * order, then non-registry builder extras in builder
+ * order — asset_upload is the only one today, index 23),
+ * or -1 when the id is not in the strip. */
+int lp_layout_docked_legacy_strip_index(const char* id);
+
+/* ---- The docked flag (AppConfig.kt +10) ------------------ */
+/* Default: OFF (0) — the overhaul never strands Joe
+ * without a working viewer (scope §9). */
+int lp_layout_docked_enabled_default(void);
+/* Parse one property value with Kotlin `== "true"`
+ * semantics: only exactly "true" is on; NULL, "" and
+ * anything else — including "True" and "1" — is off. */
+int lp_layout_docked_enabled_parse(const char* value);
+/* Serialise the flag as its one property line
+ * ("layout.docked.enabled=true\n" / "...=false\n").
+ * Returns LP_INVALID_ARGUMENT when out_cap is too small;
+ * *out_len is the full length needed. */
+LpStatus lp_layout_docked_enabled_serialize(int enabled, char* out,
+                                           size_t out_cap, size_t* out_len);
+
+/* ---- Home resolution (V-O2-4) --------------------------- */
+/* The V-O2-4 when-chain, in order: BASE (world_3d),
+ * CHAT_MODE (chat.im), FLOATING (open + FLOATING),
+ * CORNER (closed map), DOCKED (open), STRIP
+ * (unmigrated — checked BEFORE the floating-default arm,
+ * so unmigrated floating panels such as profile /
+ * transactions map to the strip), FLOATING (a closed
+ * panel whose def defaults to FLOATING — its home is the
+ * dialog it opens on raise), NOWHERE. has_builder is 1
+ * when the shell has a builder for a non-registry id
+ * (asset_upload today): such an id maps to STRIP. NULL
+ * state or unknown id -> NOWHERE. */
+LpLayoutDockedHome lp_layout_docked_home(const LpLayoutState* state,
+                                        const char* panel_id,
+                                        int has_builder);
+/* The LIVE slot (V-O2-4 STRIP-first FLOATING fallback):
+ * where the component lives RIGHT NOW. Same chain as
+ * lp_layout_docked_home EXCEPT the floating-default arm
+ * is dropped: a closed panel maps NOWHERE in the live
+ * slot — HIDDEN — even when its def floats. A closed
+ * strip panel still maps to STRIP (its tab exists; the
+ * gate hides it at render time, never by dropping it). */
+LpLayoutDockedHome lp_layout_docked_live_home(const LpLayoutState* state,
+                                             const char* panel_id,
+                                             int has_builder);
+
+/* ---- Floating dialogs (D-O2-10) ------------------------- */
+/* Dialog visibility follows the model exactly: 1 iff
+ * !zen && open && slot == FLOATING (syncDialogVisibility).
+ * NULL state or unknown id -> 0. */
+int lp_layout_docked_dialog_visible(const LpLayoutState* state,
+                                   const char* panel_id);
+/* The dialog rect for a panel (openFloating chain): the
+ * model's float rect when it has one, else the panel
+ * rect, else the (100, 100, 480, 360) fallback. Returns
+ * LP_INVALID_ARGUMENT for an unknown id or a def that
+ * cannot float (canFloat == 0, e.g. world_3d). */
+LpStatus lp_layout_docked_float_rect(const LpLayoutState* state,
+                                    const char* panel_id, LpRect* out);
+/* Raise a panel (V-O2-11, the raisePanel fix): open it
+ * when closed (restoring its previous slot — O1 V-O1-3),
+ * then RE-READ the state and report whether the slot is
+ * now FLOATING through *out_is_floating — the shell shows
+ * the dialog exactly then. Without the re-read, the first
+ * raise of a closed floating panel opens it in the model
+ * but shows no dialog. Raising an already-open panel is
+ * a no-op (state unchanged). Returns
+ * LP_INVALID_ARGUMENT for an unknown id; NULL
+ * out_is_floating is LP_INVALID_ARGUMENT. */
+LpStatus lp_layout_docked_raise_panel(LpLayoutState* state,
+                                     const char* panel_id,
+                                     int* out_is_floating);
+
+/* ---- Chat modes (spec §2) ------------------------------- */
+/* The Chat panel mode for a mode id: "chat.im" -> "IM",
+ * "chat.group" -> "GROUP", anything else (including
+ * "chat" and NULL) -> "LOCAL". The shell opens the Chat
+ * panel first (lp_layout_open_panel) when it is closed. */
+LpStatus lp_layout_docked_chat_mode(const char* mode_id, char* out,
+                                   size_t out_len);
+
+/* ---- Minimap corner (spec §2) --------------------------- */
+/* 1 when the minimap corner shows the map: the Map panel
+ * is closed and Zen is off. While the Map panel is open
+ * the corner stays empty (the full map is visible in the
+ * RIGHT dock); in Zen the corner is hidden with the rest
+ * of the chrome. NULL state -> 0. */
+int lp_layout_docked_minimap_corner_shown(const LpLayoutState* state);
+
+/* ---- Guarded builders (D-O2-9 / V-O2-5 / V-O2-10) ------- */
+/* The honest placeholder text for a panel the shell
+ * cannot build. reason NO_BUILDER: "The <title> panel is
+ * not available in this build." reason BUILDER_FAILED:
+ * "The <title> panel could not start — see
+ * ~/.config/linkpoint/linkpoint.log. Everything else
+ * works." (world_3d uses its title "3D view" in the same
+ * shape — the M5.1 fallback verbatim in Linux wording;
+ * the log path is the shell's log location, specified
+ * here.) Returns LP_INVALID_ARGUMENT for an unknown id
+ * or a NULL/short buffer. */
+LpStatus lp_layout_docked_unavailable_text(const char* panel_id,
+                                          int builder_failed,
+                                          char* out, size_t out_len);
+
+/* ==================================================================
  * GAMEPAD CONTROLLER MAPPING VISUALIZER — the interactive
  * visual controller mapper (mirror cycle 123, Dec 3, 2026:
  * Linkpoint-Android remote main 738b1860, "feat: add gamepad
