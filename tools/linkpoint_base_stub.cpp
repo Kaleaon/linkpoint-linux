@@ -16685,9 +16685,9 @@ static void pr5_civil_from_days(int64_t z, int* y, unsigned* m, unsigned* d) {
     *y += (*m <= 2) ? 1 : 0;
 }
 
-static void pr5_format_utc_basic(int64_t unix, char out[32]) {
-    int64_t days = unix / 86400;
-    int64_t rem = unix % 86400;
+static void pr5_format_utc_basic(int64_t unix_seconds, char out[32]) {
+    int64_t days = unix_seconds / 86400;
+    int64_t rem = unix_seconds % 86400;
     int y;
     unsigned mo, d;
     int hh, mm, ss;
