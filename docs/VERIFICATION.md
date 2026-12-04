@@ -13964,5 +13964,12 @@ re-read after = b83a7784, parent = 938411c2).
   real .so -> all 104 harnesses live vs local OpenSim -> Qt 6
   build proof on a machine with Qt.
 
-PUSH (cycle 142): local commit TBD, pushed to
-Kaleaon/linkpoint-linux main as TBD.
+PUSH (cycle 142): local commit e919636, pushed to
+Kaleaon/linkpoint-linux main as
+a055a7ee61ea0dfea58a39f3ce4c7e6c735f10de (remote tree
+5d5a8e5d7f47d2fb6be9824431289935dd19c44f == local tree,
+verified; remote head read immediately before push was
+still 06735d7ad5bc77ad7e17148a034da48a62a173cf, tree
+874284ae == local parent tree — no push race; ref updated,
+no 422; remote head re-read after = a055a7ee, parent =
+06735d7a).
