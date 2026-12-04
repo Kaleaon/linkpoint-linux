@@ -13192,3 +13192,73 @@ the remote line is the API-recreated form of the same content,
 so no push race and nothing reverted; ref PATCHed, no 422 on
 the first attempt; remote head re-read after = a1949b03,
 parent = 0103ee3f).
+
+## Cycle 132 — Refraction-pass tone-mapping / post-processing (Dec 4, 2026, ~09:04 CST close)
+- Target: refraction-pass tone-mapping / post-processing fix, LANDED
+  on Linkpoint-Android remote main
+  6d1e7a7f5865a87a77080593f7febd536d1b66ce (parent
+  e58394041d5319640d519e59696e6ad06ffdc13e, committed 11:59:21Z =
+  05:59:21 CST Dec 4, 2026; "fix(water): disable post-processing
+  on the refraction pass"). Files (3, +41/−9): RefractionPass.kt
+  +15/−0, WaterRefractionMaterialTest.kt +19/−4 (new test
+  refractionPassDisablesPostProcessing), materials/water.mat +7/−5
+  (comment only — no .mat change). Commit + diff fetched via the
+  GitHub API PAT route by the cancelled cycle-132 leg and saved in
+  goal hidden_files/scratch-c132-linux/ (commit.json + diff.txt);
+  the trunk one-liner (`view.isPostProcessingEnabled = false`) and
+  the new trunk test (source contains that line) re-verified from
+  the saved diff this cycle — do NOT re-derive from the stale
+  local Android tree.
+- LANDED (recovered from the cancelled cycle-132 Linux leg's
+  stranded tree — reviewed + re-verified this cycle, no content
+  change): tone-mapping C ABI contract in
+  include/linkpoint_base.h (LpToneMappingMode / LpViewKind /
+  LpViewPostConfig; lp_refraction_post_enabled +
+  lp_refraction_tone_mapping + lp_view_post_config pure helpers
+  computed for real; lp_water_refraction_pass_post_enabled +1
+  session verb, PROPOSED-ONLY) + stub extension + tools/
+  tone_mapping_harness.cpp (T1–T7, 34 checks) + CMake target +
+  docs/TONE-MAPPING-REFRACTION-PARAMETERS.md (model, contract,
+  vectors, .mat comment, known-unverified points, Qt 6
+  consumption, live legs L-TM-1–L-TM-4). The stranded leg's own
+  run had already shown tone_mapping 34/34 in its partial
+  run_all.log (which stopped at water_target_harness when the
+  leg was cancelled); the full suite was re-run fresh this cycle
+  (see below). Header UPDATE notes close the cycle-118
+  known-unverified point (1), possible double tone-mapping of
+  the sample, in the consumption + per-eye sections; point (2),
+  the transparent-blend ghost at low opacity, stays OPEN
+  (BF-WR-3, carried in the parameters doc §6).
+- Verified: tone_mapping harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, all 34 stub checks pass
+  (T1 5, T2 5, T3 4, T4 2, T5 3, T6 8, T7 7); full suite TOTAL
+  8728 [ok] across 96 harnesses (8694 cycle-131 baseline + 34
+  new — exact, no drift), 0 "FAIL" lines, zero compile warnings
+  (the 5 "warning" matches in the log are [ok] check names, not
+  compiler warnings), all exits 0; run log at goal
+  hidden_files/scratch-c133-linux/run_all.log (stub compiled once
+  to stub.o, then each harness linked against it). Local OpenSim
+  was INACTIVE at cycle start, restored once via
+  opensim-instance/ensure-running.sh, then answers on
+  127.0.0.1:9000 (HTTP 404 = grid listening); nothing
+  downloaded, /tmp harness binaries removed. Disk 52 GB free at
+  cycle start and close — BELOW the 55 GB floor.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base
+  .so link (no C ABI export yet); live legs L-TM-1–L-TM-4 wait
+  on the .so + Qt 6 + a live session; the transparent-blend
+  ghost (BF-WR-3) stays open; a device run is still the only
+  proof the two views agree pixel-for-pixel.
+- Catch-up for next cycle: base C ABI export landing -> link
+  real .so -> all 96 harnesses live vs local OpenSim -> Qt 6
+  build proof on a machine with Qt.
+
+PUSH: local commit 7338f3c, pushed to Kaleaon/linkpoint-linux
+main as 15bdcf6ca58be8c223c65bd4e402a3d4856490b3 (remote tree
+b572001d7b33d4e80e86e896c0ef2dd402ef8946 == local tree,
+verified; remote head read immediately before push was
+6ca5043935bfc9af00f7ee4373ba7fa2fa6fade6, tree
+99b7ba6b192154f3ebdfb1d3d763062ec3e496a4 == local parent tree
+99b7ba6b192154f3ebdfb1d3d763062ec3e496a4 — head gate passed in a
+separate step, no push race; ref PATCHed, no 422 on the first
+attempt; remote head re-read after = 15bdcf6c, parent =
+6ca50439).
