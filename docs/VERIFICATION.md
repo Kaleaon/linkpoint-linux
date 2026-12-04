@@ -13054,3 +13054,60 @@ verified; remote head read immediately before push was
 still c45611ea, tree 059302c5 == local parent tree — no push
 race; ref updated directly, no 422 on the first attempt;
 remote head re-read after = 436d246f, parent = c45611ea).
+
+## Cycle 126 — O2 re-verification + animesh CMake target (Dec 4, 2026, ~03:5x CST close)
+- Target: complete the owed cycle-125 legs. (a) Re-verify the
+  cycle-125 O2 landing (no drift since remote ca5056eb). (b) Land
+  the animesh_harness.cpp CMake target — a pre-existing gap since
+  cycle 2, on the catch-up list. The live O2 legs L-O2-1–L-O2-8
+  still wait on the base .so + Qt 6 — NOT attempted, NOT faked.
+- (a) VERIFIED-ALREADY: full suite re-run BEFORE the change:
+  TOTAL 8474 [ok] across 94 harnesses, zero [FAIL], zero compile
+  warnings, all exits 0; diff vs scratch-c125-linux/run_all.log
+  is empty. O2 harness specifically: 176 checks, 0 failures
+  (V-O2-1..V-O2-12). No drift since cycle 125.
+- (b) LANDED: CMake target for animesh_harness, restored verbatim
+  in its chronological slot (between login_harness and
+  e1_light_harness, same pattern as every other harness target).
+  Root cause of the gap: cycle 2 added the target (15fc21f) and
+  cycle 3's E-1 edit overwrote the block instead of inserting
+  after it (e93ebc8) — the target was lost, not never written.
+- Real bug found and fixed IN-CYCLE (stub, not contract): the
+  stub did NOT compile under CMake's default -std=gnu++17 —
+  'unix' is a predefined GCC macro in gnu mode, so
+  pr5_format_utc_basic's 'int64_t unix' parameter errored
+  ("expected ',' or '...' before numeric constant"). Renamed
+  to unix_seconds (3 lines: definition + 2 uses); no behaviour
+  change. This means NO CMake harness target had ever actually
+  been built via CMake before — the g++ run loop uses
+  -std=c++17 (strict mode, no 'unix' macro), so the defect
+  never surfaced. The animesh target is the first CMake-built
+  harness; the same latent defect would have hit any other
+  target built via CMake, and is now fixed for all of them.
+- Verified: cmake configure + build of animesh_harness clean
+  (zero warnings), binary runs with output identical to the
+  pre-change g++ run (base_not_linked throughout, rc=0);
+  full suite re-run AFTER the change: TOTAL 8474 [ok], diff vs
+  the pre-change run log empty, pr5 harness still 152; run logs
+  at goal hidden_files/scratch-c126-linux/run_all.log and
+  run_all_after.log (stub compiled once to stub.o, then each
+  harness linked against it). Local OpenSim answers on
+  127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP at
+  cycle start and close, no restore needed); nothing
+  downloaded, /tmp harness binaries removed. Disk 53 GB free
+  at cycle start and close — BELOW the 55 GB floor.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live O2 legs
+  L-O2-1–L-O2-8 wait on the .so + Qt 6 + a live session;
+  G-O2-1 stays open (never-tabbed panels await O4).
+- Catch-up for next cycle: base C ABI export landing ->
+  link real .so -> all 94 harnesses live vs local OpenSim
+  -> Qt 6 build proof on a machine with Qt.
+
+PUSH: local commit 8f0ec02, pushed to Kaleaon/linkpoint-linux
+main as 8c866976191824fdaf0605aa68949ce2a18352ed (remote tree
+e87b461fbbb6bebc4565036f539d42cd8f8c852a == local tree,
+verified; remote head read immediately before push was
+still ca5056eb, tree b1596bf9 == local parent tree — no push
+race; ref updated directly, no 422 on the first attempt;
+remote head re-read after = 8c866976, parent = ca5056eb).
