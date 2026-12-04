@@ -12575,3 +12575,200 @@ verified; remote head read immediately before push was
 still d0f6add5, tree 8e7754d7 == local parent tree — no push
 race; ref PATCHed, no 422 on the first attempt; remote head
 re-read after = 34280014, parent = d0f6add5).
+
+## Cycle 120 — asset upload workflow, Local Asset Upload Studio (Dec 3, 2026)
+
+Mirror cycle 120: the viewer can now take a local file and
+put it in the resident's inventory through the region's
+NewFileAgentInventory capability, for six asset kinds
+(MESH / IMAGE / ANIMATION / SOUND / MATERIAL / TEXT):
+meshes go .dae -> glTF 2.0 (.glb) -> LLMesh, every other kind
+goes up as raw bytes with a pre-flight header inspection;
+around it, the background asset cache (async write-behind +
+disk-space auto-purge + avatar-asset prefetch), the predictive
+texture preloader (low-res J2K mips for objects about to enter
+the viewport), and avatar-system support fixes (texture merge,
+fitted-mesh skinning, pelvis offset). Trunk:
+Linkpoint-Android remote main
+6bb511b51f42fd10102e328293bf009ccfee7010 (parent d7fb4747,
+"feat: add asset upload workflow and render settings";
+committed 16:08 CST Dec 3), ASSET-UPLOAD HALF ONLY — the
+render-settings half was mirrored in cycle 116, preset groups
+in cycle 115, LinkpointHaptics / WorldChatBar / misc UI touches
+are NOT this cycle. Commit + full diff fetched via the GitHub
+API PAT route this cycle (gh_commit.py + blob fetch with SHA-1
+recomputation in the git blob frame; all 18 in-scope blobs
+MATCH) and saved in goal hidden_files/scratch-c120-linux/
+(commit.json + diff.txt + diffs/ + trunk/ + blobs.json +
+fetch.py). Trunk tests for this half: AssetUploadLogicTest,
+ColladaToGltfConverterTest, PredictiveTexturePreloaderTest,
+AvatarSystemTest, CacheAndCredentialsTest.
+
+Landed: asset-upload C ABI contract in
+include/linkpoint_base.h (LpUploadKind 6 + LpMeshConversionStage
+6 + LpMeshParser 3 + LpColladaUpAxis 4 + LpAssetCacheBucket 6
+(the trunk's table, NOT the cycle-75 LpCacheBucket) +
+LpPurgeReason 5 + LpUploadSoundWarning 5 +
+LpUploadAnimationWarning 5; structs LpColladaOptions /
+LpColladaMaterial / LpUploadImageInfo / LpUploadSoundInfo /
+LpUploadAnimationInfo / LpUploadTextInfo / LpDiskSpacePolicy /
+LpAutoPurgeSummary / LpBackgroundCacheTelemetry /
+LpPredictiveTextureRequest; +20 counted names PROPOSED-ONLY —
+9 upload verbs lp_upload_has_capability /
+lp_upload_new_file_agent_inventory / lp_upload_texture /
+lp_upload_mesh_model / lp_upload_sound_asset /
+lp_upload_animation_asset / lp_upload_material_asset /
+lp_upload_notecard_asset / lp_upload_script_asset, 8 background
+cache verbs lp_background_cache_start/stop /
+lp_background_cache_flush_pending_writes /
+lp_background_cache_run_maintenance_now /
+lp_background_cache_gltf_asset /
+lp_background_cache_get_cached_gltf_asset /
+lp_background_cache_prefetch_avatar_assets /
+lp_background_cache_telemetry_get, 3 preloader verbs
+lp_predictive_preload_tick / lp_predictive_preload_set_enabled
+/ lp_predictive_preload_telemetry_get; pure helpers computed
+for real by the stub — kind detection, permission mask,
+readiness gate, five inspectors, Collada axis/shininess/GLB/
+fan/up-axis, mesh quantize/route/embedded/vertex-bound, cache
+bucket weight/purge-priority/key/policy/purge-reason/headroom,
+preloader significant-move/motion-speed/approach-bonus/avatar+
+world scores, avatar texture-unset/merge/collision-volume/
+pelvis-offset/ready-gate) + tools/asset_upload_harness.cpp
+(229 checks) + CMake target + docs/ASSET-UPLOAD-PARAMETERS.md
+(model, contract table, test vectors, Qt 6 consumption, traps,
+live legs L-AU-1–L-AU-5, base follow-ups F-AU-1–F-AU-6).
+
+Trunk choices pinned: six kinds with costs 10/10/10/10/0/0 and
+default folders 49/0/20/1/57/7 (script folder 10, not the TEXT
+kind's 7); permission mask base MOVE + MODIFY/COPY/TRANSFER,
+all-off forces TRANSFER on (mask 0x82000), all-on 581632;
+readiness gate needs a Mesh inspection first for MESH, then
+GLTF_READY + glb + llMesh (Collada) or DIRECT_GLTF_READY +
+llMesh (direct glTF); two-step upload (LLSD metadata to the cap,
+then raw bytes to the uploader URL), target folder = explicit
+id, else first folder with matching typeDefault, else root,
+else UUID(0,0); dialog name ≤ 63 / desc ≤ 127 chars, last 10
+receipts, wide two-pane ≥ 820 dp (panel max 1160 dp) else
+stacked (720 dp); Collada → glTF: Z_UP → (x,z,−y), X_UP →
+(−y,x,z), shininess s → 1 − (s/128)*0.85 clamped [0.15,1]
+(default 0.85), GLB magic 0x46546C67 v2, JSON padded 0x20,
+BIN padded 0x00, 4-byte aligned; mesh encode: parseModel
+routes by magic + ext (glTF magic/.glb → parseGlb, .gltf or
+leading '{' → parseGltfJson, else parseCollada), glTF JSON
+accepts embedded base64 data: URIs only, per-submesh vertex
+count 1..65535, u16 quantization, LLSD header version 1 /
+creator "Linkpoint Mesh Uploader" / high_lod {offset 0, size N};
+cache buckets DOWNLOADS 0.07 purge 0 / SOUNDS 0.08 purge 1 /
+STREAMING 0.20 purge 2 / MESHES_ASSETS 0.20 purge 3 /
+TEXTURES 0.30 purge 4 / GLTF_ASSETS 0.15 purge 5 (lower purges
+first); DiskSpacePolicy minFree 512 MiB, highWater 0.90,
+lowWater 0.75, maxAge 14 days, autoPurge on; auto-purge order
+stale-age → low-disk (reason wins) → high-water (or
+MANUAL_MAINTENANCE on a forced sweep under high-water);
+preloader tick 240 ms / 120 ms on significant move (speed ≥
+1.5 m/s or turn dot < 0.992), disabled → empty + telemetry,
+teleport > 30 m ignored, dt clamped [0.016, 2.0] s, speed
+capped 24 m/s; outer range min(draw×1.18, draw+36), battery
+min(draw×1.08, draw+16); avatar scores self 0 / outer-only
+10 + dist×0.6 − bonus / in-viewport 40 + dist×0.8 (bonus
+ignored); world score 100 + dist − min(radius×2, 12) − bonus;
+mip dims avatar ≤ 28 m → 128 else 64, world ≤ 24 m or
+radius/dist ≥ 0.14 → 64 else 32, battery caps 64/32; avatar
+merge: default slot takes concrete incoming iff (authoritative
+OR previous unset), face slots take anything when previous is
+not concrete; fitted-mesh collision volume applies the joint
+rest scale iff non-unit scale AND max inverse-bind row norm >
+1.5; pelvis offset is 0 when the blended pose controls mPelvis.
+
+CORRECTION (cycle 120, owned here — the inherited summary had
+drifted from the trunk blobs, and re-reading the verified blobs
+caught it before landing): (1) cycle 116's
+lp_predictive_outer_range_meters computed the SUM
+(draw×1.18 + 36) and its harness locked in 160 m → 224.8 m;
+the trunk takes the MINIMUM minOf(clampedDraw×1.18,
+clampedDraw + 36) with clampedDraw ≥ 16 m, so 160 m → 188.8 m
+— stub + cycle-116 harness expectation + header comment fixed
+this cycle, check count unchanged (render_settings_harness
+still 167). (2) The inspectors, as first drafted from the
+summary, were wrong in detail against the blobs and were
+corrected before landing: OggS is magic-only (a .ogg ext with
+non-OggS bytes is NOT Ogg); WAV needs size ≥ 44 and formats
+as "RIFF WAVE (.wav)"; the not-PCM warning fires ONLY when a
+fmt chunk was found with format != 1 (a missing fmt chunk
+warns NOTHING); data bytes are clamped to the buffer;
+duration only when byteRate > 0 AND dataBytes > 0; the BVH
+HIERARCHY window is 4096 bytes in inspectAnimation (64 bytes
+in detectKind — different functions, different windows);
+"Frames:" / "Frame Time:" match case-insensitively; jointCount
+is null (−1) when 0; a non-plausible .anim header reports
+duration/priority null; the too-small animation formats as
+"Animation"; the dot-less fallback is "IMAGE" / "AUDIO" (not
+the whole name); the Collada "<COLLADA" match is
+case-insensitive and needs a payload ≥ 16 bytes; the magic
+fallback needs the full 4-byte PNG signature and the 3-byte
+JPEG prefix (size ≥ 4); the MESH readiness gate needs a Mesh
+inspection, not just the stage; the permission mask with
+modify+copy and no transfer is 0x8C000 (no forcing — copy is
+on), copy-only is 0x88000. All corrected in the stub + header
+comments + harness before the push; the harness's first run
+caught the six wrong expectations (all harness-side, none
+stub-side) and they were fixed the same way.
+
+Deliberately NOT declared: no SHA-256 in the stub (same
+standing as the diagnostics fingerprint — only the key FORMAT
+rule is pinned: gltf_conv_ / gltf_asset_ + 64 lowercase hex);
+no Filament/Qt symbols; no XML parser / full glTF JSON parser
+in the stub (full Collada→glTF conversion and GltfMaterial
+parse are base-side follow-ups F-AU-1/F-AU-2); no live upload /
+live session symbols beyond the twenty verbs; no
+AgentWearablesRequest symbol (carried in the trunk diff, no
+new symbol — belongs to the teleport surface, F-AU-6).
+
+Base-seed untouched (U-67 in flight there). Login screen +
+start-location control + all prior contracts untouched
+(except the cycle-120 outer-range correction above, which
+touches one cycle-116 stub function + one cycle-116 harness
+expectation + one cycle-116 header comment line — all
+corrected to the trunk, check counts unchanged).
+
+Verified: asset_upload harness compiles clean (g++
+-std=c++17 -Wall -Wextra, zero warnings) + runs, all 229 stub
+checks pass (A kind detection 20, B Collada source 5, C
+permissions/costs/folders 12, D readiness gate 13, E byte-size
+7, F image inspector 9, G sound inspector 14, H animation
+inspector 12, I text inspector 6, J material gate 5, K Collada
+axis 6, L shininess 5, M GLB header 6, N fan triangulation 7,
+O up-axis parse 7, P mesh encoder 16, Q cache/policy/purge 19,
+R preloader planner 17, S avatar support 21, T session verbs
+22); full suite TOTAL 8009 [ok] across 91 harnesses (7780
+cycle-119 baseline + 229 new — exact, no unexplained drift),
+all exits 0, zero compile warnings, 0 "  [FAIL]" lines; run
+log at goal hidden_files/scratch-c120-linux/run_all.log (stub
+compiled once to stub.o, then each harness linked against it).
+Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+listening; grid was UP at cycle start and close, no restore
+needed); nothing downloaded, /tmp harness binaries removed.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+base .so link (no C ABI export yet); live upload legs
+L-AU-1–L-AU-5 wait on the .so + Qt 6 + a live session with
+real asset caps (L$10 per mesh/image/animation/sound, L-AU-3
+is Joe-gated); full Collada→glTF conversion, glTF JSON
+validation, mesh LLMesh encode, SHA-256 key derivation and
+the twenty session verbs as real base exports (F-AU-1–F-AU-5);
+cycle-75 LpCacheBucket vs trunk 6-bucket reconciliation
+(F-AU-4); animesh_harness.cpp still has NO CMake target
+(pre-existing since cycle 2, not fixed here).
+
+Catch-up for next cycle: base C ABI export landing → link
+real .so → all 91 harnesses live vs local OpenSim → Qt 6
+build proof on a machine with Qt.
+
+PUSH: local commit a1cfa64, pushed to Kaleaon/linkpoint-linux
+main as 15d97634ca8111e8c17d7be4f6ee8d66e76740b5 (remote tree
+0897b18d22bef351f588de4db1f01b88c86fbd1a == local tree,
+verified; remote head read immediately before push was
+still 6a2b0863, tree 45e41fac == local parent tree — no push
+race; ref PATCHed, no 422 on the first attempt; remote head
+re-read after = 15d97634, parent = 6a2b0863).
