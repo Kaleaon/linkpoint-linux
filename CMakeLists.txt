@@ -42,6 +42,24 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
     target_link_libraries(linkpoint PRIVATE
         Qt6::Widgets Qt6::Concurrent
         ${LINKPOINT_BASE_DIR}/liblinkpoint_base.so)
+    # Strings catalogue (U-63 §8.1, D-U63-L6): the generated .ts files
+    # compile to .qm beside the binary (main.cpp loads them at
+    # startup). Guarded on LinguistTools so a Qt install without it
+    # still configures the app — the .qm step is pending, not faked.
+    # The .ts files themselves are generated, never hand-edited
+    # (i18n/generate_ts.py). lrelease does NOT check {name}
+    # placeholders (G-U63-L2); the generator + the i18n catalogue
+    # harness below do.
+    find_package(Qt6 QUIET COMPONENTS LinguistTools)
+    if(Qt6LinguistTools_FOUND)
+        qt_add_translations(linkpoint TS_FILES
+            i18n/linkpoint_en.ts
+            i18n/linkpoint_fr.ts
+            i18n/linkpoint_ja.ts)
+        message(STATUS "linkpoint (Qt app): .ts -> .qm enabled")
+    else()
+        message(STATUS "linkpoint (Qt app): .ts -> .qm SKIPPED — Qt6 LinguistTools not found (Qt proof pending)")
+    endif()
     message(STATUS "linkpoint (Qt app): configured against ${LINKPOINT_BASE_DIR}")
 else()
     if(NOT Qt6_FOUND)
@@ -2109,3 +2127,19 @@ add_executable(adaptive_quality_harness
     tools/adaptive_quality_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(adaptive_quality_harness PRIVATE include)
+
+# i18n_catalogue_harness — mirror cycle 143 (Dec 4, 2026):
+# WinUI 3 shell bootstrap (linkpoint-pc remote main 9c58556e):
+# the Qt Linguist catalogues i18n/linkpoint_{en,fr,ja}.ts, GENERATED
+# by i18n/generate_ts.py from the U-63 core inventory (346 keys).
+# Parses the three .ts files (no Qt, no lrelease on this VM), checks
+# key sets / contexts identical, en source == translation, no empty
+# values, {name} placeholder sets identical (G-U63-L2), the three
+# pinned login-dialog values verbatim from the core table, and that
+# src/LoginDialog.cpp really calls lpTr with those sources and
+# src/main.cpp really installs the translator. Same standing as the
+# other harnesses: a CATALOGUE CHECK ONLY. No Qt 6 build.
+add_executable(i18n_catalogue_harness
+    tools/i18n_catalogue_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(i18n_catalogue_harness PRIVATE include)

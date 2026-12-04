@@ -13,8 +13,10 @@
  * ever used after its owner is gone.
  */
 #include <QApplication>
+#include <QLocale>
 #include <QMainWindow>
 #include <QMessageBox>
+#include <QTranslator>
 
 #include "linkpoint_base.h"
 #include "linkpoint_linux/LoginDialog.h"
@@ -25,6 +27,18 @@ int main(int argc, char* argv[]) {
     QApplication::setApplicationName("Linkpoint Viewer");
     QApplication::setOrganizationName("Linkpoint");
     QApplication::setApplicationVersion("0.1.0");
+
+    // Strings catalogue (U-63 §8.1, D-U63-L6): compiled .qm files ship
+    // beside the binary; load the one for the system locale, fall
+    // back to the English literals when none is found — never blank,
+    // never a startup failure. Interim resolver: QLocale::system().
+    // The preference store + lp_language_resolve wiring (U-63 §8.2
+    // picker) replaces this once the picker lands; the translator
+    // install itself does not change.
+    QTranslator translator;
+    if (translator.load(QLocale::system(), "linkpoint", "_",
+                        QCoreApplication::applicationDirPath()))
+        app.installTranslator(&translator);
 
     linkpoint::SessionController session;
 

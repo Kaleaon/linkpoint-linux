@@ -74,8 +74,16 @@ profiles, diagnostics, layout packs, chat modernisation,
 inventory favourites, minimap rings + camera wedge, adaptive
 quality, and more). Each surface ships with a non-Qt harness in
 `tools/` that compiles with the system g++ and runs against the
-labelled stub. As of mirror cycle 142 (Dec 4, 2026): 104
-harnesses, 9279 checks, 0 failures — see `docs/VERIFICATION.md`.
+labelled stub. As of mirror cycle 143 (Dec 4, 2026): 105
+harnesses, 9327 checks, 0 failures — see `docs/VERIFICATION.md`.
+The login dialog's strings now come from the U-63 catalogue
+(`i18n/linkpoint_{en,fr,ja}.ts`, generated from the core
+inventory; `src/LoginDialog.cpp` translates `login.avatar_name`,
+`login.password`, `screen.login` via `lpTr()`, and `src/main.cpp`
+loads the compiled `.qm` at startup) — see
+`docs/WINUI-BOOTSTRAP-PARAMETERS.md`. The Qt 6 build that compiles
+the `.ts` to `.qm` and runs the dialog is still pending: no Qt 6
+on this VM.
 Every one of those surfaces is still a documented target
 contract until the base exports its C ABI and the real `.so`
 exists; nothing here claims a Qt 6 build or a live leg.
