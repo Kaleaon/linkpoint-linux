@@ -11,6 +11,13 @@ The O1 layout model was mirrored to Linux in cycle 122 (C ABI
 contract + parameters + harness) — this doc builds the O2
 adapter contract on that.
 
+Updated by mirror cycle 137 (Dec 4, 2026): linkpoint-pc
+remote main `e044a841` flips the docked default to ON
+(parse `!= "false"`), opens the docked session window
+maximised, and feeds live resizes into the model — see §2a,
+§15 (V-O2-1 re-pinned, V-O2-13/V-O2-14), §16 (L-O2-9/L-O2-10),
+§17 and §18.
+
 ## 1. What O2 is
 
 O2 replaces the session window's tab strip with the docked root
@@ -34,19 +41,52 @@ decisions they must follow.
 
 ## 2. The flag
 
-`layout.docked.enabled`, default OFF (AppConfig.kt +10).
-Default OFF is load-bearing — the overhaul never strands Joe
-without a working viewer (scope §9). Read once, at
-session-window build time; toggling takes effect at the next
-login, never mid-session (O2 D-O2-1/D-O2-2). The Settings tab
-owns the only in-app checkbox for it; there is no
-command-line override.
+`layout.docked.enabled`, default ON since the 2026-12-04
+modernization programme (Joe's order: "fix and modernize
+all of linkpoint-pc") — the world-first docked window is
+the default experience, and the tabbed window stays
+reachable by unchecking the Settings toggle (an explicitly
+stored "false" is honoured forever; only a missing key
+defaults to docked). Before that commit the default was
+OFF (scope §9: the overhaul never strands Joe without a
+working viewer). Read once, at session-window build time;
+toggling takes effect at the next login, never mid-session
+(O2 D-O2-1/D-O2-2). The Settings tab owns the only in-app
+checkbox for it; there is no command-line override.
 
 Linux: the flag lives in the app config
 `~/.config/linkpoint/linkpoint.conf` as the
-`layout.docked.enabled` key. Parse is Kotlin `== "true"`:
-only exactly `"true"` is on; a missing key loads false
+`layout.docked.enabled` key. Parse is Kotlin `!= "false"`:
+only exactly `"false"` is off; a missing key loads true
 (`lp_layout_docked_enabled_parse`, `lp_layout_docked_enabled_serialize`).
+Before the modernization the parse was `== "true"`.
+
+## 2a. Maximised open + live resize (modernization 2026-12-04)
+
+In docked mode the session window opens MAXIMISED — the
+3D world is the base layer and fills the screen,
+Firestorm-style (`lp_layout_docked_open_maximised`:
+1 iff docked is enabled). The tabbed fallback keeps the
+historic 880×560 centred open
+(`LP_LAYOUT_DOCKED_FALLBACK_WIDTH/HEIGHT_DP`). The
+maximised open is a default, not a stored state — it is
+not persisted.
+
+The docked root's resize listener feeds the real size into
+the model (`lp_layout_docked_resize_viewport`, the PC's
+V-O2-12, V-O2-13 here): a resize is a model transition
+like every other gesture (D-O2-11) — panels keep their
+slots/sizes, float rects are re-clamped by the render
+path, and the new viewport persists through
+onStateChange. Non-positive sizes are ignored (a
+minimising frame reports 0×0 on some platforms — never a
+real viewport) and a same-size resize is a no-op. The
+listener fires on layout once visible; the first real size
+is pushed explicitly so the first paint is already
+correct. The BASE has no panel rect (it is the
+unobstructed area), so the harness observes the re-lay
+through the chat dock rect and the minimap corner rect,
+both of which derive from the stored viewport.
 
 ## 3. The 25 tab slots
 
@@ -335,15 +375,15 @@ model stays density-agnostic.
   the trunk's viewer-mode gating.
 - Viewer-mode gating follows the tabbed window.
 
-## 15. Test vectors (trunk V-O2-1..V-O2-12, translated)
+## 15. Test vectors (trunk V-O2-1..V-O2-14, translated)
 
-The harness is `tools/o2_docked_harness.cpp` (176 checks,
+The harness is `tools/o2_docked_harness.cpp` (193 checks,
 all passing against the stub). The trunk vectors are
 Swing-shaped; each row is the Linux translation:
 
 | vector | trunk | Linux harness |
 |---|---|---|
-| V-O2-1 | flag default + AppConfig round-trip | default 0; serialize true/false lines; parse "true"/"false"/NULL/""/"True"/"1"; serialize→parse round-trip |
+| V-O2-1 | flag default + AppConfig round-trip (UPDATED 2026-12-04: default ON) | default 1; serialize true/false lines; parse "true"→on, "false"→off, NULL/""/"True"/"1"→on; serialize→parse round-trips both ways |
 | V-O2-2 | flag-on root is a JLayeredPane, never the tabbed pane | BASE/DOCKED/DOCKED/DOCKED/CORNER/CHAT_MODE homes; visible 3; dock rects exist; corner shown; no dialog visible |
 | V-O2-3 | default-open set through the adapter | chat BOTTOM, friends LEFT, radar RIGHT; fraction 0.558; groups strip 0; asset_upload strip 14; offers/chat.im not in strip |
 | V-O2-4 | tab-count parity — every tab slot has exactly one home | all 25 homes != NOWHERE; open panels DOCKED; four floating panels home FLOATING but live NOWHERE; profile/transactions STRIP (STRIP first) |
@@ -354,7 +394,8 @@ Swing-shaped; each row is the Linux translation:
 | V-O2-9 | persistence round-trip through the adapter's file | non-trivial state round-trips equal; garbage keys load defaults; bad unicode escape loads defaults; the O2 gate (closed floating panel loads no float rect); prev-key round-trip + reopen restores |
 | V-O2-10 | guarded-builder drill | throwing inventory builder text; inventory strip slot (index 2); builder-less registry panel falls back to its registry title; chat.im title "Messages" |
 | V-O2-11 | raise from closed opens the floating dialog | raise reports FLOATING (the re-read); dialog visible on first raise; 480×360 rect; close hides; re-raise re-shows with identical state; unknown id INVALID; raising an open docked panel is a no-op |
-| V-O2-12 | the whole vector set ran | o2Run == 11 before this vector's own increment |
+| V-O2-13 | live resize + maximised open (modernization 2026-12-04; the PC's V-O2-12 — Linux V-O2-12 was the old meta vector, renumbered to V-O2-14) | resizeViewport(1600, 900) reports a change; chat dock re-lays (0, 780, 1600, 120); minimap corner follows (1408, 588, 192, 192); friends keeps LEFT (0, 56, 320, 724); slots survive; same-size / 0×0 / negative / NULL resizes are no-ops; docked opens maximised, tabbed keeps 880×560 |
+| V-O2-14 | the whole vector set ran | o2Run == 12 before this vector's own increment |
 
 ## 16. Pending (honest, not faked)
 
@@ -377,7 +418,11 @@ Swing-shaped; each row is the Linux translation:
   L-O2-6 guarded builder live (a throwing panel shows the
   placeholder and the window still opens); L-O2-7 narrow
   window (720 dp) with the docked root; L-O2-8 Basic mode
-  (no Messages/Friends/Groups builders).
+  (no Messages/Friends/Groups builders); L-O2-9 the maximised
+  open in docked mode vs the 880×560 centred tabbed open;
+  L-O2-10 live resize (maximise/restore/drag) re-laying the
+  docks with panel slots surviving, and the first paint
+  already at the real size.
 - G-O2-1 stays open: panels that were never tabs (Notices,
   Teleport, Objects, Parcel, Cache, Diagnostics) stay where
   they are until their O4 migration reads their host.
@@ -398,13 +443,22 @@ model (the 240-dp band is an adapter choice), no per-frame
 tick (the adapter re-renders on transitions, not on a
 timer), no separate close-floating symbol (its model half
 is the already-declared `lp_layout_close_panel`; the
-handle-retention is shell-side).
+handle-retention is shell-side), no maximised-state
+persistence symbol (the maximised open is a default, not
+stored state).
 
 ## 18. Traps (do NOT copy)
 
 - The flag is read once at session-window build time and
   takes effect at the next login — toggling it mid-session
   does nothing (D-O2-1/D-O2-2).
+- Since the 2026-12-04 modernization the flag defaults ON:
+  a missing key loads docked, and only an explicitly stored
+  "false" opens the tabbed window. Do not re-apply the old
+  `== "true"` parse — "True" and "1" are ON now.
+- A minimising frame reports 0×0 on some platforms — a
+  non-positive resize is never a real viewport; ignore it,
+  do not store it.
 - The layout state file must stay separate from the app
   config: AppConfig.save() drops unknown keys, so writing
   layout keys into it loses them on every save.

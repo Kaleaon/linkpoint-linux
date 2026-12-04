@@ -37544,12 +37544,34 @@ LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
  *
  * FLAG (AppConfig.kt +10, read once at session-window build
  * time; takes effect at the next login, never mid-session —
- * O2 D-O2-1/D-O2-2): layout.docked.enabled, default OFF —
- * the overhaul never strands Joe without a working viewer
- * (scope §9). The Settings tab owns the only in-app
- * checkbox for it; there is no command-line override.
- * Parse is Kotlin `== "true"`: only exactly "true" is on;
- * a missing key loads false.
+ * O2 D-O2-1/D-O2-2): layout.docked.enabled, default ON since
+ * the 2026-12-04 modernization programme (Joe's order: "fix
+ * and modernize all of linkpoint-pc") — the world-first
+ * docked window is the default experience, and the tabbed
+ * window stays reachable by unchecking the Settings toggle
+ * (an explicitly stored "false" is honoured forever; only a
+ * missing key defaults to docked). The Settings tab owns the
+ * only in-app checkbox for it; there is no command-line
+ * override. Parse is Kotlin `!= "false"`: only exactly
+ * "false" is off; a missing key loads true.
+ *
+ * MAXIMISED OPEN + LIVE RESIZE (modernization 2026-12-04,
+ * completes O2 as the default experience): in docked mode
+ * the session window opens MAXIMISED — the 3D world is the
+ * base layer and fills the screen, Firestorm-style; the
+ * tabbed fallback keeps the historic 880x560 centred open
+ * (LP_LAYOUT_DOCKED_FALLBACK_WIDTH/HEIGHT_DP). The docked
+ * root's resize listener feeds the real size into the model
+ * (lp_layout_docked_resize_viewport, V-O2-12 on the PC,
+ * V-O2-13 here): a resize is a model transition like every
+ * other gesture (D-O2-11) — panels keep their slots/sizes,
+ * float rects are re-clamped by the render path, and the new
+ * viewport persists through onStateChange. Non-positive
+ * sizes are ignored (a minimising frame reports 0x0 on some
+ * platforms — never a real viewport) and a same-size resize
+ * is a no-op. The listener fires on layout once visible;
+ * the first real size is pushed explicitly so the first
+ * paint is already correct.
  *
  * THE 25 TAB SLOTS (Main.kt, 26 addTab calls at 2a4d10c —
  * the 26th is the 3D fallback JLabel, V-O2-5, not a 26th
@@ -37693,7 +37715,8 @@ LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
  * draggable-divider symbol (G-O2-6), no strip rect in the
  * model (the 240-dp band is an adapter choice), no
  * per-frame tick (the adapter re-renders on transitions,
- * not on a timer).
+ * not on a timer), no maximised-state persistence symbol
+ * (the maximised open is a default, not stored state).
  * ================================================================== */
 
 /* O2 constants (PcDockedWindow.kt companion). */
@@ -37761,12 +37784,16 @@ int lp_layout_docked_in_legacy_strip(const char* id);
 int lp_layout_docked_legacy_strip_index(const char* id);
 
 /* ---- The docked flag (AppConfig.kt +10) ------------------ */
-/* Default: OFF (0) — the overhaul never strands Joe
- * without a working viewer (scope §9). */
+/* Default: ON (1) since the 2026-12-04 modernization — the
+ * docked window is the default experience; an explicitly
+ * stored "false" is honoured forever (the tabbed fallback).
+ * Before that commit the default was OFF (scope §9). */
 int lp_layout_docked_enabled_default(void);
-/* Parse one property value with Kotlin `== "true"`
- * semantics: only exactly "true" is on; NULL, "" and
- * anything else — including "True" and "1" — is off. */
+/* Parse one property value with Kotlin `!= "false"`
+ * semantics (modernization 2026-12-04): only exactly
+ * "false" is off; NULL (a missing key), "" and anything
+ * else — including "True" and "1" — is on. Before that
+ * commit the parse was `== "true"`. */
 int lp_layout_docked_enabled_parse(const char* value);
 /* Serialise the flag as its one property line
  * ("layout.docked.enabled=true\n" / "...=false\n").
@@ -37774,6 +37801,27 @@ int lp_layout_docked_enabled_parse(const char* value);
  * *out_len is the full length needed. */
 LpStatus lp_layout_docked_enabled_serialize(int enabled, char* out,
                                            size_t out_cap, size_t* out_len);
+
+/* ---- Maximised open + live resize (modernization 2026-12-04) ---- */
+/* The tabbed fallback's open size (Main.kt): 880x560, centred. */
+#define LP_LAYOUT_DOCKED_FALLBACK_WIDTH_DP  880
+#define LP_LAYOUT_DOCKED_FALLBACK_HEIGHT_DP 560
+/* 1 when the session window opens maximised: docked mode only
+ * (docked_enabled != 0). The tabbed fallback keeps the 880x560
+ * centred open. The maximised open is a default, not a stored
+ * state — it is not persisted. */
+int lp_layout_docked_open_maximised(int docked_enabled);
+/* Live resize (PcDockedWindow.kt resizeViewport, V-O2-12 on the
+ * PC, V-O2-13 here): feed the docked root's real size into the
+ * model. Returns 1 when the viewport actually changed, 0 when
+ * it is a no-op: NULL state, a non-positive size (a minimising
+ * frame reports 0x0 on some platforms — never a real viewport),
+ * or the same size as the current viewport. On a change the
+ * model's viewport is replaced; panels keep their slots/sizes,
+ * float rects are re-clamped by the render path, and the new
+ * viewport persists through onStateChange. */
+int lp_layout_docked_resize_viewport(LpLayoutState* state,
+                                     int width_dp, int height_dp);
 
 /* ---- Home resolution (V-O2-4) --------------------------- */
 /* The V-O2-4 when-chain, in order: BASE (world_3d),
@@ -38989,6 +39037,302 @@ LpStatus lp_avatar_prefetch_request(const char* texture_uuid,
  * (Qt 6 owns only the surrounding UI); no Filament
  * TextureSampler handle symbol (the ABI carries the
  * descriptor, Filament objects stay shell-side). */
+
+/* ==================================================================
+ * O3 LOGIN SCREEN — saved profiles + grid chips + title +
+ * fullscreen-capable column (mirror cycle 137, Dec 4, 2026:
+ * linkpoint-pc remote main e044a841, "Modernization
+ * 2026-12-04: docked window default + maximised + live
+ * resize (O2 complete), O3 login (pack geometry, LOGIN 4010
+ * title, saved profiles, Aditi/Kitely chips,
+ * fullscreen-capable), Diagnostics header dialog (G-D1)",
+ * committed 2026-12-04T16:29:13Z, parent 5f6bfc83;
+ * AppConfig.kt +70/-7, Main.kt +297/-23, SelfTest.kt
+ * +143/-8, PcDockedWindow.kt +17/-0).
+ *
+ * WHAT IT IS: the PC login screen's O3 half — a saved-profile
+ * dropdown above the avatar-name row, the Aditi + Kitely grid
+ * chips in the picker, the screen's canonical title, and a
+ * fullscreen-capable centred form column. The Linux shell
+ * mirrors it as this C ABI contract — the pure profile
+ * decisions the Qt 6 shell needs to build the same screen
+ * (QComboBox + Save/Remove buttons above the name row),
+ * translated into Linux parameters (see
+ * docs/O3-LOGIN-PROFILES-PARAMETERS.md). The base has NO
+ * exported C ABI yet, so this is a documented TARGET
+ * CONTRACT the base-side export must satisfy (same standing
+ * as every prior cycle): the stub implements the pure parts
+ * FOR REAL, and the harness vectors V-O3-1..V-O3-8 are the
+ * conformance suite the real .so must reproduce
+ * number-for-number. The live Qt widgets are shell-side;
+ * the contract pins the decisions they must follow.
+ *
+ * THE PROFILE (AppConfig.kt PcLoginProfile, O3 spec §6):
+ * avatar name + grid + start location. NEVER a password —
+ * the schema has no credential field by construction (the
+ * M1 spec §6 rule). Label: "avatarName (gridKey)".
+ * KNOWN_GRID_KEYS = agni, aditi, osgrid, kitely, custom,
+ * local; anything else loads as Agni (fail-open, V-O3-5).
+ * sanitized(): name trimmed, gridKey fail-open, customUrl
+ * trimmed, start validated (see lp_login_start_valid — the
+ * Linux stand-in for LoginClient.normalizeStart, which is
+ * base-side and has no lp_ symbol here: "last", "home", or
+ * a parseable "uri:..." destination, else "last").
+ *
+ * THE PICKER (Main.kt PICKER_GRIDS, O3 spec §2 item 3):
+ * Agni / Aditi / OSgrid / Kitely / Local grid, in that
+ * order, then the separate "+ CUSTOM" entry (the custom
+ * grid is NOT a picker chip — it is its own row, exactly
+ * as on the PC). The four shared grids agree with
+ * Grid.ALL (the base carries all four); "local" is the
+ * shell-side development grid. A SLurl host's known grid
+ * key switches the picker exactly when it has a picker
+ * index (lp_login_picker_grid_index): aditi and kitely
+ * hop SLurls switch now (SelfTest c74, updated by this
+ * commit — the old "no kitely/aditi entry" behaviour is
+ * gone); an unknown host never switches.
+ *
+ * THE TITLE (O3 spec §3, LCARS study): the screen names
+ * itself — LOGIN · 4010 — in the pack's header treatment.
+ * The bar spans the width at any window size; the form
+ * below stays a centred column.
+ *
+ * THE COLUMN (O3 spec §4/§7): at any window size the form
+ * column never stretches past ~480 px; at smaller sizes it
+ * takes the full width (lp_login_form_column_width =
+ * coerceIn(0, 480)). The window is resizable and honours
+ * a maximised state. The default open stays the centred
+ * 460x430 until Joe answers O-3 (D-O3-3) — capable, not
+ * forced.
+ *
+ * PERSISTENCE (AppConfig.kt toProperties/fromProperties,
+ * O3 spec §6): flat indexed keys, count clamped 0..64;
+ * a blank name drops the entry, an unknown grid key loads
+ * as Agni, an unparsable start loads as "last", and a
+ * corrupt count loads as no profiles — never a throw.
+ * Linux: QSettings ("Linkpoint" / "Linkpoint Viewer"),
+ * XDG file ~/.config/linkpoint/linkpoint.conf, keys
+ * "login/profiles/count" +
+ * "login/profiles/<i>/name|gridKey|customUrl|start"
+ * (the PC's "layout.login.profile.$i.*" shape translated
+ * to QSettings groups; the values are identical). No
+ * password is ever stored with a profile.
+ *
+ * DELIBERATELY NOT DECLARED: no Qt widget / QComboBox
+ * symbol (the Qt 6 shell consumes the model, it does not
+ * live in the ABI), no grid-label symbol (the picker
+ * labels come from the base Grid records — never invented
+ * here), no lp_login_normalize_start symbol (base-side;
+ * the C side pins parse -> to_start_uri -> parse
+ * identity instead, see the SLurl section), no ToS symbol
+ * (the cycle-110 ToS gate is untouched — profiles never
+ * carry acceptance), no live-session symbol (selecting a
+ * profile fills the form; it never logs in), no
+ * per-profile password symbol (the schema has no such
+ * field, by construction).
+ * ================================================================== */
+
+/* The login screen's canonical title (O3 spec §3). */
+#define LP_LOGIN_SCREEN_TITLE "LOGIN · 4010"
+/* Saved-profile load cap (O3 spec §6): the stored count
+ * clamps to [0, 64]; a corrupt count loads as no profiles. */
+#define LP_LOGIN_PROFILE_MAX_COUNT 64
+/* The login form's centred-column cap in dp (O3 spec §4/§7). */
+#define LP_LOGIN_FORM_COLUMN_CAP_DP 480
+/* The login window's default open size in dp (O3 spec §7):
+ * centred 460x430 until Joe answers O-3 (D-O3-3). */
+#define LP_LOGIN_WINDOW_DEFAULT_WIDTH_DP  460
+#define LP_LOGIN_WINDOW_DEFAULT_HEIGHT_DP 430
+/* The custom-grid key (the picker "+ CUSTOM" row). */
+#define LP_GRID_CUSTOM "custom"
+
+/* One saved login profile (O3 spec §6): avatar name +
+ * grid + start location. NEVER a password — the schema
+ * has no credential field by construction. Buffer sizes
+ * are C carriage for the values, not base limits. */
+typedef struct LpLoginProfile {
+    char name[128];
+    char grid_key[16];
+    char custom_url[512];
+    char start[256];
+} LpLoginProfile;
+
+/* 1 when grid_key is one of the six known keys (agni,
+ * aditi, osgrid, kitely, custom, local); 0 otherwise
+ * (NULL included) — the fail-open test of V-O3-5. */
+int lp_login_profile_grid_key_known(const char* grid_key);
+/* 1 when start is a loadable start value: "last", "home",
+ * or a parseable "uri:..." destination (lp_slurl_parse);
+ * 0 otherwise (NULL included). The Linux stand-in for
+ * LoginClient.normalizeStart, which is base-side: the
+ * V-O3-5 vector ("uri:Bad Region!&1&2" -> "last") agrees
+ * with it, because "Bad Region!" fails the SLurl region
+ * match. A plain region name or Region/x/y/z is NOT a
+ * valid start here — LpLoginRequest.start takes only
+ * "last" / "home" / "uri:..." (cycle 1). */
+int lp_login_start_valid(const char* start);
+/* Sanitize one profile the way PcLoginProfile.sanitized
+ * does: name trimmed, unknown gridKey -> "agni", customUrl
+ * trimmed, invalid start -> "last". Returns
+ * LP_INVALID_ARGUMENT when in or out is NULL, or when the
+ * trimmed name is empty — a blank name drops the entry at
+ * load (V-O3-5); the caller never stores it. */
+LpStatus lp_login_profile_sanitize(const LpLoginProfile* in,
+                                   LpLoginProfile* out);
+/* The dropdown label: "name (gridKey)" (O3 spec §3).
+ * Returns LP_INVALID_ARGUMENT for a NULL profile/out or
+ * a short buffer. */
+LpStatus lp_login_profile_label(const LpLoginProfile* profile,
+                                char* out, size_t out_len);
+/* The load-time count clamp: raw_count clamped to
+ * [0, LP_LOGIN_PROFILE_MAX_COUNT]. A corrupt/non-numeric
+ * count loads as 0 — shell-side parse, not this symbol. */
+int lp_login_profiles_load_count(int raw_count);
+/* Upsert a saved profile by (name, gridKey) — the form's
+ * SAVE PROFILE rule (O3 spec §6): an existing entry with
+ * the same name + grid is replaced in place, a new one
+ * appends. A blank name never saves (out == in, count
+ * unchanged, LP_OK). Callers pass SANITIZED profiles.
+ * Returns LP_INVALID_ARGUMENT for NULL in/profile/out/
+ * out_count, or when the append would exceed out_cap. */
+LpStatus lp_login_profiles_upsert(const LpLoginProfile* in,
+                                  size_t in_count,
+                                  const LpLoginProfile* profile,
+                                  LpLoginProfile* out, size_t out_cap,
+                                  size_t* out_count);
+/* Remove the saved profile with this exact name +
+ * gridKey — the form's REMOVE rule (O3 spec §3). Returns
+ * LP_INVALID_ARGUMENT for NULL in/name/grid_key/out/
+ * out_count, or when the result would exceed out_cap. */
+LpStatus lp_login_profiles_remove(const LpLoginProfile* in,
+                                  size_t in_count,
+                                  const char* name,
+                                  const char* grid_key,
+                                  LpLoginProfile* out, size_t out_cap,
+                                  size_t* out_count);
+
+/* ---- Grid chips (O3 spec §2 item 3) --------------------- */
+/* Picker chip count: 5 (agni, aditi, osgrid, kitely,
+ * local, in that order). */
+int lp_login_picker_grid_count(void);
+/* Picker chip key by index [0, 5), in PICKER_GRIDS order.
+ * Returns LP_INVALID_ARGUMENT out of range. */
+LpStatus lp_login_picker_grid_key(int index, char* out,
+                                  size_t out_len);
+/* Picker index for a grid key, or -1 when it has none:
+ * the SLurl c74 switch rule — a SLurl host's known grid
+ * key switches the picker exactly when it has a picker
+ * index (aditi -> 1, kitely -> 3); "custom" and unknown
+ * keys have none (the custom grid is its own row, and an
+ * unknown host never switches). */
+int lp_login_picker_grid_index(const char* grid_key);
+
+/* The login form's centred-column width in dp (O3 spec
+ * §4/§7): viewport_width clamped to [0, 480] — the
+ * column caps at 480 at maximised widths and takes the
+ * full width when narrower. Pure, so the selftest pins
+ * the fullscreen-capable rule without a window. */
+int lp_login_form_column_width(int viewport_width);
+
+/* ==================================================================
+ * G-D1 DIAGNOSTICS HEADER DIALOG (mirror cycle 137, Dec 4,
+ * 2026: linkpoint-pc remote main e044a841 — see the O3
+ * section above for the commit record).
+ *
+ * WHAT IT IS: a Diagnostics button in the session window's
+ * header action row (in BOTH window shapes) opening a dialog
+ * with the live values — version, grid/region, the bug-report
+ * queue, the cache limit, the log file, and the honest
+ * SimStats line. The registry's Diagnostics panel stays
+ * HIDDEN in the docked model until its O4 migration, so this
+ * dialog is the reachable surface today (G-D1). The Linux
+ * shell mirrors it as this C ABI contract — the pure line
+ * builder the Qt 6 shell needs (QDialog, refreshed on every
+ * open), translated into Linux parameters (see
+ * docs/G-D1-DIAGNOSTICS-DIALOG-PARAMETERS.md). The base has
+ * NO exported C ABI yet, so this is a documented TARGET
+ * CONTRACT the base-side export must satisfy (same standing
+ * as every prior cycle): the stub implements the pure parts
+ * FOR REAL, and the harness vectors V-D1-1..V-D1-3 are the
+ * conformance suite the real .so must reproduce
+ * number-for-number. The live Qt widgets are shell-side;
+ * the contract pins the decisions they must follow.
+ *
+ * THE LINES (Main.kt diagnosticsSummaryLines, 8 lines):
+ *   0 "Linkpoint Linux v<version> — Diagnostics · 5020"
+ *   1 "Grid: <gridKey>"
+ *   2 "Region: <regionName>" / "Region: not connected"
+ *   3 "Queued bug reports: <pending> (crash reports: <crashes>)"
+ *   4 "Asset cache limit: <limit> MB"
+ *   5 "Log file: <name> (<bytes> bytes)"
+ *   6 "Simulator statistics (ping / packet loss / frame time):
+ *      NOT CONNECTED — the shared core has no SimStats surface
+ *      yet, so nothing here is estimated."
+ *   7 "3D renderer: Filament on Vulkan (native shell)."
+ * Everything shown is a real value read from the running app;
+ * the one surface the base does not have yet — simulator
+ * statistics — is named NOT CONNECTED rather than estimated
+ * (the honest-state rule; base B3.13 owns the decoder).
+ *
+ * LINUX TRANSLATIONS (deliberate, not copies): line 0 names
+ * the Linux shell ("Linkpoint Linux", not "Linkpoint PC");
+ * line 5 carries NO rotation claim — the PC's "rotates at
+ * 1 MiB" is an AppLog property, and the Linux log's rotation
+ * is unpinned (G-D1-1); line 7 names the Linux renderer
+ * (Filament on Vulkan — the native shell IS the renderer
+ * here, where the PC's bridge line says the Filament/Vulkan
+ * renderer belongs to the native shell). The PC dialog's
+ * 9th line (the render-settings summary) is NOT in this
+ * contract — the Linux shell appends its own line from the
+ * existing render-settings surface when it has one.
+ *
+ * SOURCES: version = the shell's stamped build version;
+ * gridKey = the session grid; regionName = the session
+ * region ("" when unconnected); pending/crashes = the
+ * shell's bug-report queue counts (the shell owns the
+ * queue files; the base's lp_diagnostics_pending_count is
+ * the queue-size read); cacheLimitMb = the asset-cache
+ * limit; logFileName/logBytes = the shell's log file
+ * (~/.config/linkpoint/linkpoint.log).
+ *
+ * DELIBERATELY NOT DECLARED: no SimStats symbol (base
+ * B3.13 owns the decoder — nothing here is estimated), no
+ * Qt widget / QDialog symbol, no render-settings symbol
+ * (the existing render-settings surface owns it), no log
+ * -rotation symbol (G-D1-1), no live-session symbol (the
+ * dialog reads values the shell already holds).
+ * ================================================================== */
+
+/* The Diagnostics screen code (shared screen-code namespace
+ * with LOGIN · 4010) and the dialog title. */
+#define LP_DIAGNOSTICS_DIALOG_CODE "5020"
+#define LP_DIAGNOSTICS_DIALOG_TITLE "Diagnostics"
+#define LP_DIAGNOSTICS_SUMMARY_LINE_COUNT 8
+
+/* The diagnostics dialog's inputs — every value read from
+ * the running app at open time. Buffer sizes are C carriage
+ * for the values, not base limits. */
+typedef struct LpDiagnosticsSummaryInput {
+    char version[64];
+    char grid_key[16];
+    char region_name[128];
+    int32_t pending_reports;
+    int32_t pending_crashes;
+    int32_t cache_limit_mb;
+    char log_file_name[128];
+    int64_t log_bytes;
+} LpDiagnosticsSummaryInput;
+
+/* The diagnostics summary's line count: 8. */
+int lp_diagnostics_summary_line_count(void);
+/* One diagnostics summary line by index [0, 8), built from
+ * the live values in `in` (see the line list above). A blank
+ * region_name gives "Region: not connected". Returns
+ * LP_INVALID_ARGUMENT for a NULL in/out, a short buffer,
+ * or an index out of range. */
+LpStatus lp_diagnostics_summary_line(int index,
+                                    const LpDiagnosticsSummaryInput* in,
+                                    char* out, size_t out_len);
 
 }
 #endif

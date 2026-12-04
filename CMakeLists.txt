@@ -2001,3 +2001,21 @@ add_executable(perf_harness
     tools/perf_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(perf_harness PRIVATE include)
+
+# modernization_137_harness — mirror cycle 137 (Dec 4, 2026):
+# linkpoint-pc remote main e044a841 ("Modernization
+# 2026-12-04", parent 5f6bfc83). O3 login screen: saved
+# profiles (sanitize / label / upsert / remove / load-count
+# clamp) + Aditi/Kitely grid chips (picker order + c74
+# SLurl switching) + LOGIN · 4010 title + fullscreen-capable
+# 480 dp column cap; G-D1 diagnostics header dialog (8 live
+# lines, honest NOT CONNECTED SimStats line); the O2 docked
+# default flip (ON) + maximised open + live resize live in
+# tools/o2_docked_harness.cpp (V-O2-1 re-pinned, V-O2-13
+# added). All pure helpers computed for real by the stub;
+# no new session verbs in this cycle. Same standing as the
+# other harnesses: a LINK CHECK ONLY. No Qt 6 build.
+add_executable(modernization_137_harness
+    tools/modernization_137_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(modernization_137_harness PRIVATE include)

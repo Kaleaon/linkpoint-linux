@@ -25459,12 +25459,14 @@ int lp_layout_docked_legacy_strip_index(const char* id) {
 }
 
 int lp_layout_docked_enabled_default(void) {
-    return 0; /* OFF — scope §9, the overhaul never strands Joe. */
+    return 1; /* ON since the 2026-12-04 modernization — the docked
+               * window is the default experience. */
 }
 
 int lp_layout_docked_enabled_parse(const char* value) {
-    /* Kotlin `== "true"`: only exactly "true" is on. */
-    return value != nullptr && std::strcmp(value, "true") == 0;
+    /* Kotlin `!= "false"` (modernization 2026-12-04): only
+     * exactly "false" is off; a missing key (NULL) loads on. */
+    return value == nullptr || std::strcmp(value, "false") != 0;
 }
 
 LpStatus lp_layout_docked_enabled_serialize(int enabled, char* out,
@@ -25476,6 +25478,28 @@ LpStatus lp_layout_docked_enabled_serialize(int enabled, char* out,
     if (out_cap < text.size() + 1) return LP_INVALID_ARGUMENT;
     std::memcpy(out, text.c_str(), text.size() + 1);
     return LP_OK;
+}
+
+/* ---- Maximised open + live resize (mirror cycle 137) -------- */
+
+int lp_layout_docked_open_maximised(int docked_enabled) {
+    return docked_enabled != 0;
+}
+
+int lp_layout_docked_resize_viewport(LpLayoutState* state,
+                                     int width_dp, int height_dp) {
+    if (state == nullptr || width_dp <= 0 || height_dp <= 0) return 0;
+    if (state->viewport.width_px == width_dp &&
+        state->viewport.height_px == height_dp) {
+        return 0;
+    }
+    /* A resize is a model transition (D-O2-11): panels keep
+     * their slots/sizes — their rects derive from the stored
+     * viewport on read, so the new size re-lays them — and
+     * float rects are re-clamped by the render path. */
+    state->viewport.width_px = width_dp;
+    state->viewport.height_px = height_dp;
+    return 1;
 }
 
 /* The V-O2-4 when-chain; with_raise_target = 1 keeps the
@@ -26253,6 +26277,262 @@ LpStatus lp_avatar_prefetch_request(const char* texture_uuid,
         return LP_INVALID_ARGUMENT;
     }
     return LP_NOT_LINKED;
+}
+
+/* ---- O3 login profiles + grid chips (mirror cycle 137) ------ */
+/* Trim ASCII whitespace (space, tab, LF, CR) from both ends
+ * into dst (always NUL-terminated, at most dst_len - 1 chars
+ * copied). dst_len == 0 writes nothing. */
+static void o3_trim_copy(char* dst, size_t dst_len, const char* src) {
+    if (dst == nullptr || dst_len == 0) return;
+    if (src == nullptr) {
+        dst[0] = '\0';
+        return;
+    }
+    while (*src == ' ' || *src == '\t' || *src == '\n' || *src == '\r') {
+        src++;
+    }
+    size_t len = std::strlen(src);
+    while (len > 0 && (src[len - 1] == ' ' || src[len - 1] == '\t' ||
+                       src[len - 1] == '\n' || src[len - 1] == '\r')) {
+        len--;
+    }
+    if (len > dst_len - 1) len = dst_len - 1;
+    std::memcpy(dst, src, len);
+    dst[len] = '\0';
+}
+
+int lp_login_profile_grid_key_known(const char* grid_key) {
+    if (grid_key == nullptr) return 0;
+    return std::strcmp(grid_key, LP_GRID_AGNI) == 0 ||
+           std::strcmp(grid_key, LP_GRID_ADITI) == 0 ||
+           std::strcmp(grid_key, LP_GRID_OSGRID) == 0 ||
+           std::strcmp(grid_key, LP_GRID_KITELY) == 0 ||
+           std::strcmp(grid_key, LP_GRID_CUSTOM) == 0 ||
+           std::strcmp(grid_key, LP_GRID_LOCAL) == 0;
+}
+
+int lp_login_start_valid(const char* start) {
+    if (start == nullptr) return 0;
+    if (std::strcmp(start, "last") == 0 ||
+        std::strcmp(start, "home") == 0) {
+        return 1;
+    }
+    /* A "uri:..." start is valid exactly when the SLurl
+     * parser accepts it — the Linux stand-in for
+     * LoginClient.normalizeStart. */
+    if (std::strncmp(start, "uri:", 4) != 0) return 0;
+    LpSlurlDestination dest;
+    /* NOTE: lp_slurl_parse returns 1 on a match (0 = no
+     * destination, -1 = NULL) — NOT LP_OK. */
+    return lp_slurl_parse(start, &dest) == 1;
+}
+
+LpStatus lp_login_profile_sanitize(const LpLoginProfile* in,
+                                   LpLoginProfile* out) {
+    if (in == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    char name[128];
+    o3_trim_copy(name, sizeof(name), in->name);
+    if (name[0] == '\0') return LP_INVALID_ARGUMENT;
+    char custom_url[512];
+    o3_trim_copy(custom_url, sizeof(custom_url), in->custom_url);
+    char start[256];
+    o3_trim_copy(start, sizeof(start), in->start);
+    std::memset(out, 0, sizeof(*out));
+    std::strncpy(out->name, name, sizeof(out->name) - 1);
+    std::strncpy(out->grid_key,
+                 lp_login_profile_grid_key_known(in->grid_key)
+                     ? in->grid_key
+                     : LP_GRID_AGNI,
+                 sizeof(out->grid_key) - 1);
+    std::strncpy(out->custom_url, custom_url,
+                 sizeof(out->custom_url) - 1);
+    std::strncpy(out->start,
+                 lp_login_start_valid(start) ? start : "last",
+                 sizeof(out->start) - 1);
+    return LP_OK;
+}
+
+LpStatus lp_login_profile_label(const LpLoginProfile* profile,
+                                char* out, size_t out_len) {
+    if (profile == nullptr || out == nullptr || out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::string label = std::string(profile->name) + " (" +
+                        profile->grid_key + ")";
+    if (label.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, label.c_str(), label.size() + 1);
+    return LP_OK;
+}
+
+int lp_login_profiles_load_count(int raw_count) {
+    if (raw_count < 0) return 0;
+    if (raw_count > LP_LOGIN_PROFILE_MAX_COUNT) {
+        return LP_LOGIN_PROFILE_MAX_COUNT;
+    }
+    return raw_count;
+}
+
+LpStatus lp_login_profiles_upsert(const LpLoginProfile* in,
+                                  size_t in_count,
+                                  const LpLoginProfile* profile,
+                                  LpLoginProfile* out, size_t out_cap,
+                                  size_t* out_count) {
+    if (in == nullptr || profile == nullptr || out == nullptr ||
+        out_count == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* A blank name never saves: the list passes through
+     * unchanged (the PC's upsertLoginProfile blank-name
+     * rule). */
+    char name[128];
+    o3_trim_copy(name, sizeof(name), profile->name);
+    if (name[0] == '\0') {
+        if (out_cap < in_count) return LP_INVALID_ARGUMENT;
+        for (size_t i = 0; i < in_count; i++) out[i] = in[i];
+        *out_count = in_count;
+        return LP_OK;
+    }
+    for (size_t i = 0; i < in_count; i++) {
+        if (std::strcmp(in[i].name, profile->name) == 0 &&
+            std::strcmp(in[i].grid_key, profile->grid_key) == 0) {
+            /* Replace in place. */
+            if (out_cap < in_count) return LP_INVALID_ARGUMENT;
+            for (size_t j = 0; j < in_count; j++) out[j] = in[j];
+            out[i] = *profile;
+            *out_count = in_count;
+            return LP_OK;
+        }
+    }
+    if (in_count + 1 > out_cap) return LP_INVALID_ARGUMENT;
+    for (size_t i = 0; i < in_count; i++) out[i] = in[i];
+    out[in_count] = *profile;
+    *out_count = in_count + 1;
+    return LP_OK;
+}
+
+LpStatus lp_login_profiles_remove(const LpLoginProfile* in,
+                                  size_t in_count,
+                                  const char* name,
+                                  const char* grid_key,
+                                  LpLoginProfile* out, size_t out_cap,
+                                  size_t* out_count) {
+    if (in == nullptr || name == nullptr || grid_key == nullptr ||
+        out == nullptr || out_count == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    size_t kept = 0;
+    for (size_t i = 0; i < in_count; i++) {
+        if (std::strcmp(in[i].name, name) == 0 &&
+            std::strcmp(in[i].grid_key, grid_key) == 0) {
+            continue;
+        }
+        if (kept >= out_cap) return LP_INVALID_ARGUMENT;
+        out[kept++] = in[i];
+    }
+    *out_count = kept;
+    return LP_OK;
+}
+
+/* ---- Grid chips (O3 spec §2 item 3) ------------------------ */
+
+static const char* const kO3PickerGridKeys[] = {
+    LP_GRID_AGNI, LP_GRID_ADITI, LP_GRID_OSGRID, LP_GRID_KITELY,
+    LP_GRID_LOCAL,
+};
+
+int lp_login_picker_grid_count(void) {
+    return 5;
+}
+
+LpStatus lp_login_picker_grid_key(int index, char* out,
+                                  size_t out_len) {
+    if (index < 0 || index >= lp_login_picker_grid_count() ||
+        out == nullptr || out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    const char* key = kO3PickerGridKeys[index];
+    if (std::strlen(key) + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, key, std::strlen(key) + 1);
+    return LP_OK;
+}
+
+int lp_login_picker_grid_index(const char* grid_key) {
+    if (grid_key == nullptr) return -1;
+    for (int i = 0; i < lp_login_picker_grid_count(); i++) {
+        if (std::strcmp(grid_key, kO3PickerGridKeys[i]) == 0) return i;
+    }
+    return -1;
+}
+
+int lp_login_form_column_width(int viewport_width) {
+    if (viewport_width < 0) return 0;
+    if (viewport_width > LP_LOGIN_FORM_COLUMN_CAP_DP) {
+        return LP_LOGIN_FORM_COLUMN_CAP_DP;
+    }
+    return viewport_width;
+}
+
+/* ---- G-D1 diagnostics header dialog (mirror cycle 137) ----- */
+
+int lp_diagnostics_summary_line_count(void) {
+    return LP_DIAGNOSTICS_SUMMARY_LINE_COUNT;
+}
+
+LpStatus lp_diagnostics_summary_line(int index,
+                                    const LpDiagnosticsSummaryInput* in,
+                                    char* out, size_t out_len) {
+    if (in == nullptr || out == nullptr || out_len == 0 ||
+        index < 0 || index >= LP_DIAGNOSTICS_SUMMARY_LINE_COUNT) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::string line;
+    char num[32];
+    switch (index) {
+        case 0:
+            line = std::string("Linkpoint Linux v") + in->version +
+                   " — Diagnostics · " + LP_DIAGNOSTICS_DIALOG_CODE;
+            break;
+        case 1:
+            line = std::string("Grid: ") + in->grid_key;
+            break;
+        case 2:
+            line = std::string("Region: ") +
+                   (in->region_name[0] == '\0' ? "not connected"
+                                               : in->region_name);
+            break;
+        case 3:
+            std::snprintf(num, sizeof(num), "%d", in->pending_reports);
+            line = std::string("Queued bug reports: ") + num +
+                   " (crash reports: ";
+            std::snprintf(num, sizeof(num), "%d", in->pending_crashes);
+            line += num;
+            line += ")";
+            break;
+        case 4:
+            std::snprintf(num, sizeof(num), "%d", in->cache_limit_mb);
+            line = std::string("Asset cache limit: ") + num + " MB";
+            break;
+        case 5:
+            std::snprintf(num, sizeof(num), "%lld",
+                          static_cast<long long>(in->log_bytes));
+            line = std::string("Log file: ") + in->log_file_name +
+                   " (" + num + " bytes)";
+            break;
+        case 6:
+            line = "Simulator statistics (ping / packet loss / frame "
+                   "time): NOT CONNECTED — the shared core has no "
+                   "SimStats surface yet, so nothing here is estimated.";
+            break;
+        case 7:
+            line = "3D renderer: Filament on Vulkan (native shell).";
+            break;
+        default:
+            return LP_INVALID_ARGUMENT;
+    }
+    if (line.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, line.c_str(), line.size() + 1);
+    return LP_OK;
 }
 
 } // extern "C"

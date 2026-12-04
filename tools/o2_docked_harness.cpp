@@ -3,7 +3,13 @@
  * O2 DOCKED SESSION WINDOW surface (mirror cycle 125, Dec 4,
  * 2026: linkpoint-pc remote main ee11e998, "O2 docked session
  * window — Swing adapter over the O1 layout model + SelfTest
- * vectors V-O2-1..V-O2-12", local eb41fed;
+ * vectors V-O2-1..V-O2-12", local eb41fed; updated by mirror
+ * cycle 137 (Dec 4, 2026: linkpoint-pc remote main e044a841 —
+ * the docked window is now the default, the session window
+ * opens maximised in docked mode, and the docked root feeds
+ * live resizes into the model — V-O2-1 re-pinned to default
+ * ON, V-O2-13 live resize + maximised open added, V-O2-14
+ * is the meta vector).
  * layout/swing/PcDockedWindow.kt NEW +604, PcLayoutModel.kt +7
  * (floatRect gated on open), Main.kt +159/- (wiring +
  * raisePanel fix), AppConfig.kt +10 (layout.docked.enabled
@@ -21,8 +27,10 @@
  * SPDX-License-Identifier: MIT
  *
  * Traps this harness pins (do NOT "fix" them):
- * the flag defaults OFF and only exactly "true" turns it on
- * (Kotlin == "true": "True" and "1" are off); every one of
+ * the flag defaults ON since the 2026-12-04 modernization
+ * and only exactly "false" turns it off (Kotlin
+ * != "false": "True" and "1" are ON, and a missing key
+ * loads ON); every one of
  * the 25 tab slots has exactly one home and none is NOWHERE,
  * but a closed floating panel maps NOWHERE in the LIVE slot
  * (its FLOATING home is a raise target, not a live location);
@@ -119,10 +127,15 @@ int main() {
     std::printf("O2 docked session window harness\n");
     int o2Run = 0;
 
-    /* ---- V-O2-1: flag default + AppConfig round-trip ---- */
+    /* ---- V-O2-1: flag default + AppConfig round-trip ----
+     * UPDATED by the 2026-12-04 modernization programme
+     * (mirror cycle 137): the docked window is now the
+     * DEFAULT experience — a fresh config and a missing key
+     * both load docked ON, while an explicitly stored "false"
+     * (the tabbed fallback) round-trips and is honoured. */
     o2Run++;
-    check("V-O2-1 flag default off (dockedLayoutEnabled false)",
-          lp_layout_docked_enabled_default() == 0);
+    check("V-O2-1 flag default on (dockedLayoutEnabled true)",
+          lp_layout_docked_enabled_default() == 1);
     {
         char buf[64];
         size_t len = 0;
@@ -144,14 +157,14 @@ int main() {
           lp_layout_docked_enabled_parse("true") == 1);
     check("V-O2-1 parse(\"false\") is off",
           lp_layout_docked_enabled_parse("false") == 0);
-    check("V-O2-1 parse(NULL) is off (a missing key loads false)",
-          lp_layout_docked_enabled_parse(nullptr) == 0);
-    check("V-O2-1 parse(\"\") is off",
-          lp_layout_docked_enabled_parse("") == 0);
-    check("V-O2-1 parse(\"True\") is off (Kotlin == \"true\" is exact)",
-          lp_layout_docked_enabled_parse("True") == 0);
-    check("V-O2-1 parse(\"1\") is off",
-          lp_layout_docked_enabled_parse("1") == 0);
+    check("V-O2-1 parse(NULL) is on (a missing key loads true)",
+          lp_layout_docked_enabled_parse(nullptr) == 1);
+    check("V-O2-1 parse(\"\") is on",
+          lp_layout_docked_enabled_parse("") == 1);
+    check("V-O2-1 parse(\"True\") is on (Kotlin != \"false\" is exact)",
+          lp_layout_docked_enabled_parse("True") == 1);
+    check("V-O2-1 parse(\"1\") is on",
+          lp_layout_docked_enabled_parse("1") == 1);
     {
         /* Round-trip: serialize(true), read the value back, parse it. */
         char buf[64];
@@ -163,6 +176,19 @@ int main() {
         }
         check("V-O2-1 serialize(true) then parse round-trips on",
               lp_layout_docked_enabled_parse(value.c_str()) == 1);
+    }
+    {
+        /* Round-trip: serialize(false), read the value back — an
+         * explicitly stored "false" is honoured forever. */
+        char buf[64];
+        lp_layout_docked_enabled_serialize(0, buf, sizeof(buf), nullptr);
+        const char* eq = std::strchr(buf, '=');
+        std::string value = eq != nullptr ? std::string(eq + 1) : "";
+        if (!value.empty() && value[value.size() - 1] == '\n') {
+            value.erase(value.size() - 1);
+        }
+        check("V-O2-1 serialize(false) then parse round-trips off",
+              lp_layout_docked_enabled_parse(value.c_str()) == 0);
     }
 
     /* ---- V-O2-2: flag-on root is the docked root, never the tabbed pane ---- */
@@ -552,11 +578,65 @@ int main() {
         lp_layout_destroy(s);
     }
 
-    /* ---- V-O2-12: the whole vector set ran (c84 V20 pattern) ----
+    /* ---- V-O2-13: live resize + maximised open
+     * (modernization 2026-12-04, mirror cycle 137 — the PC's
+     * V-O2-12, translated: resizeViewport(1600, 900) moves
+     * the model viewport and re-lays the docks at the new
+     * size; same-size and 0x0 resizes are no-ops; panel
+     * slots survive. The BASE has no panel rect (it is the
+     * unobstructed area), so the re-lay is observed through
+     * the chat dock rect and the minimap corner rect, both
+     * of which derive from the stored viewport.) ---- */
+    o2Run++;
+    {
+        LpLayoutState* s = make_state("polished", 1920, 1080);
+        check("V-O2-13 docked mode opens maximised; tabbed keeps 880x560",
+              lp_layout_docked_open_maximised(1) == 1 &&
+                  lp_layout_docked_open_maximised(0) == 0 &&
+                  LP_LAYOUT_DOCKED_FALLBACK_WIDTH_DP == 880 &&
+                  LP_LAYOUT_DOCKED_FALLBACK_HEIGHT_DP == 560);
+        LpRect chat_before;
+        check("V-O2-13 chat dock rect at 1920x1080 is (0, 960, 1920, 120)",
+              lp_layout_panel_rect(s, "chat", &chat_before) == 1 &&
+                  rect_eq(chat_before, 0, 960, 1920, 120));
+        int changed = lp_layout_docked_resize_viewport(s, 1600, 900);
+        check("V-O2-13 resizeViewport(1600, 900) reports a change",
+              changed == 1);
+        LpRect chat_after;
+        check("V-O2-13 the chat dock re-lays at the new size (0, 780, 1600, 120)",
+              lp_layout_panel_rect(s, "chat", &chat_after) == 1 &&
+                  rect_eq(chat_after, 0, 780, 1600, 120));
+        LpRect corner;
+        check("V-O2-13 the minimap corner follows the viewport (1408, 588, 192, 192)",
+              lp_layout_chrome_rect_at(s, 1, &corner) == LP_OK &&
+                  rect_eq(corner, 1408, 588, 192, 192));
+        LpRect friends_rect;
+        check("V-O2-13 friends keeps its LEFT slot at the new size (0, 56, 320, 724)",
+              panel(s, "friends").slot == LP_DOCK_LEFT &&
+                  lp_layout_panel_rect(s, "friends", &friends_rect) == 1 &&
+                  rect_eq(friends_rect, 0, 56, 320, 724));
+        check("V-O2-13 panel slots survive the resize (chat BOTTOM, radar RIGHT)",
+              panel(s, "chat").slot == LP_DOCK_BOTTOM &&
+                  panel(s, "radar").slot == LP_DOCK_RIGHT);
+        check("V-O2-13 a same-size resize is a no-op",
+              lp_layout_docked_resize_viewport(s, 1600, 900) == 0);
+        check("V-O2-13 a 0x0 resize is a no-op (a minimising frame reports 0x0)",
+              lp_layout_docked_resize_viewport(s, 0, 0) == 0);
+        check("V-O2-13 a negative resize is a no-op",
+              lp_layout_docked_resize_viewport(s, -100, 900) == 0);
+        check("V-O2-13 a NULL-state resize is a no-op",
+              lp_layout_docked_resize_viewport(nullptr, 1600, 900) == 0);
+        check("V-O2-13 the viewport is still 1600x900 after the no-ops",
+              lp_layout_panel_rect(s, "chat", &chat_after) == 1 &&
+                  rect_eq(chat_after, 0, 780, 1600, 120));
+        lp_layout_destroy(s);
+    }
+
+    /* ---- V-O2-14: the whole vector set ran (c84 V20 pattern) ----
      * The count is evaluated BEFORE this vector's own
      * increment (the trunk's o2() evaluates its argument
-     * before incrementing): 11 vectors ran before this one. */
-    check("V-O2-12 all 11 docked-window vectors ran", o2Run == 11);
+     * before incrementing): 12 vectors ran before this one. */
+    check("V-O2-14 all 12 docked-window vectors ran", o2Run == 12);
     o2Run++;
 
     std::printf("o2_docked: %d check(s), %d failure(s)\n", checks, failures);
