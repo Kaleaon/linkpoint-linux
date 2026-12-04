@@ -34406,7 +34406,9 @@ int lp_vsync_should_render_frame(int64_t frame_time_nanos,
  * PredictiveTexturePreloader tuning. Max 12 requests/pass, 5 in
  * battery saver; near halo 18 m, 10 m in battery saver; tick
  * interval 240 ms, 120 ms on significant move (speed >= 1.5 m/s or
- * turn dot < 0.992); outer range = draw * 1.18 + 36 m. Mip
+ * turn dot < 0.992); outer range = min(draw * 1.18, draw + 36) m
+ * (CORRECTED cycle 120: cycle 116 wrote the sum; the trunk takes
+ * the minimum, with draw clamped >= 16 m). Mip
  * dimension: avatar <= 28 m -> 128, else 64; non-avatar <= 24 m or
  * radius/distance >= 0.14 -> 64, else 32; battery saver caps at
  * (avatar ? 64 : 32). The planner itself (tick/planPreloads) needs
@@ -35558,6 +35560,1152 @@ LpStatus lp_water_refraction_bind_water_refraction_map(
  * (Qt 6 owns only the surrounding UI). */
 
 #ifdef __cplusplus
+/* ==========================================================================
+ * ASSET UPLOAD WORKFLOW — the Local Asset Upload Studio,
+ * mirror cycle 120 (Dec 3, 2026), trunk Linkpoint-Android
+ * remote main 6bb511b5 (parent d7fb4747,
+ * "feat: add asset upload workflow and render settings").
+ * This cycle mirrors ONLY the asset-upload half of that
+ * 51-file commit. The render-settings half was mirrored
+ * in cycle 116; preset groups in cycle 115; LinkpointHaptics,
+ * WorldChatBar and the misc UI touches in the same commit
+ * are NOT this cycle (later-cycle candidates). Files in
+ * 6bb511b5 (51, +11292/−1058): the upload half is
+ * app/.../ui/AssetUploadLogic.kt +526 (new),
+ * AssetUploadPreviewCards.kt +715 (new), MeshUploadDialog.kt
+ * +692/−176, core/.../scene/ColladaToGltfConverter.kt +771
+ * (new), core/.../cache/BackgroundAssetCache.kt +460 (new),
+ * core/.../scene/PredictiveTexturePreloader.kt +568 (new),
+ * MeshUploadEncoder.kt +36/−5, ViewerSession.kt +151/−10
+ * upload hunks, DiskByteCache.kt +298/−33, TextureData.kt
+ * +237/−35, AvatarAppearance.kt +49/−1, AvatarRig.kt +55/−5,
+ * SceneStore.kt +30/−6, tests AssetUploadLogicTest +155,
+ * ColladaToGltfConverterTest +213,
+ * PredictiveTexturePreloaderTest +360, AvatarSystemTest +207,
+ * CacheAndCredentialsTest +244. Every blob SHA-1-verified
+ * against the commit tree this cycle (git blob frame, all
+ * MATCH) and saved in goal
+ * hidden_files/scratch-c120-linux/ (commit.json + diff.txt +
+ * diffs/ + trunk/). Do NOT re-derive the values below from
+ * the stale local Android tree. The core/ pieces are trunk
+ * core/, NOT linkpoint-base commonMain — whether they port
+ * to base first is a base decision, NOT decided here;
+ * base-seed untouched (U-67 in flight there).
+ *
+ * WHAT THIS IS: the viewer can now take a local file and
+ * put it in the resident's inventory through the region's
+ * NewFileAgentInventory capability, for six asset kinds
+ * (MESH / IMAGE / ANIMATION / SOUND / MATERIAL / TEXT).
+ * Meshes go .dae -> glTF 2.0 (.glb) -> LLMesh; every other
+ * kind goes up as its raw bytes with a pre-flight header
+ * inspection. The studio is a two-pane dialog (wide) or a
+ * stacked column (narrow): pane 1 picks the kind + file and
+ * runs the conversion/inspection; pane 2 sets the inventory
+ * name, description, next-owner permissions and target
+ * folder, then fires the upload. Around it, the same commit
+ * lands the machinery the studio stands on: a background
+ * asset-cache engine (async write-behind + disk-space
+ * auto-purge + avatar-asset prefetch), a predictive texture
+ * preloader (low-res J2K mips for objects about to enter
+ * the viewport), and avatar-system support fixes (texture
+ * merge, fitted-mesh skinning, pelvis offset).
+ *
+ * THE MODEL (AssetUploadLogic.kt + MeshUploadDialog.kt):
+ * - Six kinds, each with a short label, title, extensions,
+ *   hint, expected L$ cost and default folder type:
+ *   MESH "3D Mesh" .dae/.glb/.gltf, L$10, folder 49
+ *   ("Objects / Meshes"); IMAGE "Image"
+ *   .png/.jpg/.webp/.tga/.j2k, L$10, folder 0 ("Textures");
+ *   ANIMATION "Animation" .anim/.bvh, L$10, folder 20
+ *   ("Animations"); SOUND "Sound" .wav/.ogg, L$10, folder 1
+ *   ("Sounds"); MATERIAL "Material" .gltf/.json, L$0,
+ *   folder 57 ("Materials"); TEXT "Notecard / LSL"
+ *   .txt/.lsl, L$0, folder 7 ("Notecards / Scripts").
+ *   A script asset uploads with inventory type "script"
+ *   and typeDefault folder 10, NOT the TEXT kind's 7.
+ * - Kind detection (detectKind, extension first, then
+ *   magic bytes, then the fallback kind): Collada source
+ *   (.dae ext, or "<COLLADA" in the first 512 bytes,
+ *   case-insensitive, payload >= 16 bytes) -> MESH; .glb
+ *   ext or "glTF" magic -> MESH; .gltf with
+ *   "\"meshes\"" in the first 4096 bytes -> MESH, without
+ *   -> MATERIAL; .json with "pbrMetallicRoughness" or
+ *   "\"materials\"" in the first 2048 bytes -> MATERIAL;
+ *   image exts -> IMAGE; .anim/.bvh -> ANIMATION;
+ *   .wav/.ogg -> SOUND; .lsl/.txt -> TEXT; magic fallback
+ *   (size >= 4): the full 4-byte PNG signature
+ *   (89 50 4E 47) or the 3-byte JPEG prefix (FF D8 FF) ->
+ *   IMAGE, RIFF/OggS -> SOUND, leading "HIERARCHY"
+ *   (bytes >= 9, first 64 bytes trimmed) -> ANIMATION;
+ *   else the fallback kind. The .bmp ext is IMAGE by
+ *   extension only (no magic rule).
+ * - Permissions. nextOwnerPermissionsMask(modify, copy,
+ *   transfer): base PERM_MOVE (0x80000); OR PERM_MODIFY
+ *   (0x4000), PERM_COPY (0x8000), PERM_TRANSFER (0x2000)
+ *   per toggle. SL enforces at least Copy OR Transfer on
+ *   next-owner permissions: if BOTH copy and transfer are
+ *   off, transfer is forced ON (modify is NOT forced).
+ *   All-on mask = 0x8E000 = 581632, which is also the
+ *   ViewerSession default nextOwnerMask. The dialog keeps
+ *   the same invariant in the UI (turning off the last of
+ *   copy/transfer turns the other back on).
+ * - Readiness gate (isReadyForGridUpload): any parseError
+ *   blocks everything. MESH needs a Mesh inspection first
+ *   (no Mesh inspection, no upload, whatever the stage);
+ *   from Collada it then needs stage GLTF_READY + non-null
+ *   glbBytes + non-empty llMeshBytes; direct .glb/.gltf
+ *   needs DIRECT_GLTF_READY + non-empty llMeshBytes;
+ *   MATERIAL needs a Material inspection + non-empty raw
+ *   bytes; IMAGE/ANIMATION/SOUND/TEXT need non-empty raw
+ *   bytes only. A pending or in-progress conversion MUST
+ *   block the upload (trunk test).
+ * - Upload flow (ViewerSession, two-step via the region's
+ *   NewFileAgentInventory cap): (1) POST LLSD metadata to
+ *   obtain an `uploader` URL; (2) POST raw asset bytes.
+ *   LLSD metadata: name (dialog caps 63 chars), description
+ *   (session caps 127 chars, default "Uploaded from
+ *   Linkpoint"), everyone_mask 0, group_mask 0,
+ *   next_owner_mask (default 581632), expected_upload_cost
+ *   (10 mesh/image/animation/sound, 0 material/text).
+ *   Target folder: the explicit folder id when given,
+ *   else the first inventory folder whose typeDefault
+ *   matches the kind, else the inventory root, else
+ *   UUID(0,0). Upload cap: CONNECTED and the cap string
+ *   non-blank (hasUploadCapability). New verbs this
+ *   commit: uploadMaterialAsset (material/57, cost 0),
+ *   uploadNotecardAsset (notecard/7, cost 0),
+ *   uploadScriptAsset (lsltext/script/10, cost 0); the
+ *   four older verbs gain targetFolderId + nextOwnerMask
+ *   parameters. Each successful upload posts a system
+ *   message ("Uploaded texture \"name\"" etc.) and the
+ *   studio keeps the last 10 receipts (newest first).
+ * - The dialog: kind chips (testTag upload_kind_<name>),
+ *   file pickers (zero-permission Android Photo Picker for
+ *   images, Document Picker otherwise; .glb export via
+ *   CreateDocument "model/gltf-binary"), name/desc fields
+ *   (63/127 caps), permission chips (defaults all ON),
+ *   folder choice (Current Folder vs Default when an
+ *   initial folder id is given), capability pill ("Grid
+ *   Ready" vs "Connected region does not advertise
+ *   NewFileAgentInventory" vs "Not connected to a grid —
+ *   you can still convert .dae → glTF 2.0 and save .glb
+ *   locally"), submit button enabled only when the
+ *   payload is ready AND not uploading AND the cap is
+ *   present. Wide layout at >= 820 dp (two panes, panel
+ *   max 1160 dp); narrow stacks (max 720 dp).
+ * - Conversion pipeline card (ColladaToGltfPipelineCard):
+ *   3-step pill (1 Collada .dae / glTF Source, 2 glTF 2.0
+ *   .glb, 3 Grid LLMesh), Y-up + unit-scale toggles
+ *   (changing them re-arms PENDING_CONVERSION with "tap
+ *   Convert .dae → glTF 2.0 before uploading"), Convert /
+ *   Reconvert / Save .glb actions, diagnostics banner,
+ *   glTF JSON inspector toggle. The converted .glb is
+ *   cached under "gltf_conv_" + SHA-256(salt + 0x00 +
+ *   payload) (salt = options string) and round-tripped
+ *   through MeshUploadEncoder.parseGlb before LLMesh
+ *   encoding, so a converted payload is proven valid
+ *   before it is offered for upload.
+ *
+ * COLLADA -> glTF 2.0 (ColladaToGltfConverter.kt, pure
+ * Kotlin, no platform code):
+ * - Parses <asset> (up_axis, default Y_UP when blank;
+ *   <unit meter>, default 1.0 when absent/invalid;
+ *   authoring_tool, default "Unknown"), <library_effects>
+ *   (phong/blinn/lambert/constant, diffuse color,
+ *   emission, shininess) + <library_materials> (id, name,
+ *   instance_effect url), <library_geometries>
+ *   (<triangles> + <polylist>). XML hardening: doctype
+ *   declarations disallowed, external entities off, entity
+ *   expansion off. Throws IllegalArgumentException on an
+ *   empty payload, malformed XML, or no triangulated
+ *   geometry.
+ * - Axis: Z_UP -> (x, z, -y); X_UP -> (-y, x, z); Y_UP
+ *   unchanged; applied only when convertToYUp is true.
+ *   Unit scale multiplies positions by the <unit meter>
+ *   factor when applyUnitScale is true.
+ * - Materials: baseColorFactor from diffuse (default
+ *   1,1,1,1, each clamped 0..1), metallic always 0,
+ *   roughness from shininess s in 0..128 as
+ *   1 - (s/128)*0.85 clamped to [0.15, 1] (default 0.85
+ *   when absent), emissive from emission (default 0,0,0).
+ *   Material lookup by id, then by name, then by
+ *   <bind_material> symbol -> target id.
+ * - Geometry: <vertices> POSITION/NORMAL/TEXCOORD inputs
+ *   resolve through the vertices map; <triangles> corners
+ *   are taken as-is (3 per triangle); <polylist> is fan
+ *   triangulated (vcount k -> (0,k,k+1) for k in 1..vc-2).
+ *   Vertices dedup by "posIndex/normIndex/uvIndex" key.
+ *   Missing normals -> face-normal accumulation, then
+ *   normalize (zero-length -> (0,1,0)); missing UVs ->
+ *   zeros. Normals are re-normalized after the axis
+ *   transform when present.
+ * - GLB packing: magic "glTF" 0x46546C67, version 2,
+ *   JSON chunk "JSON" padded with 0x20 spaces, BIN chunk
+ *   "BIN\0" padded with 0x00, everything 4-byte aligned.
+ *   One scene/node/mesh, generator "Linkpoint
+ *   Collada-to-glTF Converter", asset version "2.0",
+ *   POSITION/NORMAL/TEXCOORD_0 accessors, indices
+ *   UNSIGNED_SHORT (<= 65535 verts) else UNSIGNED_INT,
+ *   mode 4 (TRIANGLES), POSITION min/max bounds in the
+ *   accessor, emissiveFactor emitted only when some
+ *   component > 0.001.
+ * - Trunk golden vector (ColladaToGltfConverterTest):
+ *   Blender 4.2, Z_UP, unit 0.01 cm, phong diffuse
+ *   (0.2,0.6,0.8,1.0), shininess 64 -> roughness 0.575;
+ *   vertex (0,200,100) cm -> (0,1,-2) m; model
+ *   "crate_mesh", 1 submesh, 3 verts, 1 tri; GLB size %
+ *   4 == 0; LLMesh round-trips through LlMesh.decode
+ *   (1 face, 3 verts); diagnostics healthy. Options off
+ *   -> vertex stays (0,200,100).
+ *
+ * MESH ENCODER (MeshUploadEncoder.kt — pre-existing file,
+ * +36/−5 this commit):
+ * - parseModel routes by magic + extension: "glTF" magic
+ *   or .glb -> parseGlb; .gltf or first non-whitespace
+ *   byte '{' -> parseGltfJson; else parseCollada.
+ * - parseGltfJson accepts ONLY embedded base64 data: URIs
+ *   ("data:...;base64,..."); an external .bin URI throws
+ *   ("Export as binary .glb or embedded .gltf.").
+ *   parseGltfDocument honours the buffer INDEX of each
+ *   bufferView (new this commit — the old code read only
+ *   buffer 0). Missing indices -> sequential 0..n-1;
+ *   missing NORMAL -> computed face normals; missing
+ *   TEXCOORD_0 -> zeros. Index component types 5121/5123/
+ *   5125 (ubyte/ushort/uint).
+ * - encodeToLlMesh: per submesh, vertex count 1..65535
+ *   (else IllegalArgumentException), >= 1 triangle;
+ *   positions/normals/UVs quantized to u16 against the
+ *   submesh domain (degenerate position span widened by
+ *   1e-4, UV span widened by 1.0 when degenerate; normals
+ *   quantized against [-1,1], missing normal defaults
+ *   (0,0,1)); indices clamped to [0, vertCount-1] and
+ *   truncated to a multiple of 3. LLSD map keys:
+ *   PositionDomain{Min,Max}, Position, Normal,
+ *   TexCoord0Domain{Min,Max}, TexCoord0, TriangleList.
+ *   Header LLSD: version 1, creator "Linkpoint Mesh
+ *   Uploader", high_lod {offset 0, size <deflated size>};
+ *   the high-LOD block is the deflated LLSD of the
+ *   submesh maps. Output = header bytes + deflated block.
+ *
+ * INSPECTORS (AssetUploadLogic.kt — pure, JVM-testable):
+ * - Image: PNG (89 50, size >= 4), JPEG (FF D8, size >= 3),
+ *   WebP (RIFF....WEBP, size >= 12), JPEG 2000 (FF 4F,
+ *   size >= 4), else .tga/.j2k/.jp2 by extension, else
+ *   the extension uppercased ("IMAGE" when there is no
+ *   extension). Power-of-two = both dimensions > 0 and
+ *   (v & (v-1)) == 0.
+ * - Sound: OggS MAGIC ONLY (size >= 4; a .ogg extension
+ *   with non-OggS bytes is NOT Ogg) -> "Ogg Vorbis (.ogg)",
+ *   everything null, no warning. RIFF/WAVE needs size >= 44
+ *   (the extension alone does not make a WAV): walk chunks
+ *   from offset 12 (fmt "fmt " >= 16 bytes:
+ *   format/channels/rate/byteRate/bits; "data": dataBytes
+ *   clamped to the bytes actually present; chunk step =
+ *   dataStart + chunkSize + (chunkSize & 1); a negative
+ *   chunk size breaks the walk); duration = dataBytes /
+ *   byteRate, only when byteRate > 0 AND dataBytes > 0.
+ *   Format label "RIFF WAVE (.wav)". Warnings in order:
+ *   a fmt chunk WAS found and format != 1 -> "not
+ *   uncompressed PCM" (a missing fmt chunk warns NOTHING);
+ *   duration > 30.05 s -> over 30 s; rate != 44100 -> not
+ *   44.1 kHz. Else: extension uppercased ("AUDIO" when
+ *   there is no extension) + "Unrecognized audio header"
+ *   warning. Trunk vector: 1 s mono 44100 Hz 16-bit PCM ->
+ *   channels 1, rate 44100, bits 16, duration 1.0 s, no
+ *   warning.
+ * - Animation: BVH when .bvh or the first 4096 bytes,
+ *   trimmed, start with "HIERARCHY": joints = count of
+ *   whole-word ROOT/JOINT (jointCount is null when 0),
+ *   frames = "Frames: N" (case-insensitive), frameTime =
+ *   "Frame Time: f" (case-insensitive), duration = frames *
+ *   frameTime; format label "Biovision Hierarchy (.bvh)".
+ *   Warnings: 0 joints -> no hierarchy; duration > 60.5 s
+ *   -> over 60 s. Binary .anim (>= 12 bytes, LE, any
+ *   extension): version u16, subVersion u16, priority i32,
+ *   duration f32; plausible = v1.0, priority -1..6,
+ *   duration finite 0..600 s; duration AND priority are
+ *   null when the header is NOT plausible; else "Binary
+ *   header does not match standard SL .anim v1.0 format."
+ *   Too small + not BVH -> format label "Animation" and
+ *   the too-small warning. Trunk vector: BVH 2 joints, 60
+ *   frames, Frame Time 0.0333333 -> duration ~2.0 s, no
+ *   warning.
+ * - Material: trimmed text must start with "{" (else
+ *   "Not a valid glTF 2.0 PBR material JSON document."),
+ *   then GltfMaterial.parseGltf. The C helper pins only
+ *   the starts-with-"{" gate + the detectKind material
+ *   markers; full JSON validation is a base-side parse
+ *   (see base follow-ups).
+ * - Text: isLsl = .lsl ext OR (contains "default" AND
+ *   contains "state_entry"); lineCount = Kotlin
+ *   text.lines().size (newlines + 1; empty text = 1);
+ *   preview = first 8 lines, capped at 420 chars.
+ *   C divergence (pinned): Kotlin lines() also splits on
+ *   a bare carriage return; the C helper counts '\n'
+ *   only, so a lone-'\r' file reports fewer lines.
+ *
+ * BACKGROUND ASSET CACHE (BackgroundAssetCache.kt):
+ * - Engine: async write-behind for every DiskByteCache
+ *   bucket (in-flight payloads stay readable in memory via
+ *   pendingReader, so decoding never stalls on disk I/O);
+ *   a 128-deep write queue (SUSPEND on overflow — the
+ *   caller falls back to a synchronous write when the
+ *   queue is saturated); a monitor loop sweeping every
+ *   45 s (plus a signal when 8 MiB have been written
+ *   since the last sweep); an avatar prefetcher polling
+ *   the SceneStore every 1.5 s and warming own + nearby
+ *   avatars (max 24) on scene-version change.
+ * - glTF cache: converted/downloaded .glb/.gltf stored in
+ *   the GLTF_ASSETS bucket under "gltf_asset_" + key;
+ *   conversion inputs cached under "gltf_conv_" + key.
+ *   Key = SHA-256 hex of (salt bytes + 0x00 + payload)
+ *   (salt first, then one zero byte, then the payload).
+ *   Empty payloads are never cached. get returns the
+ *   pending write-behind bytes first, then disk.
+ * - Prefetch order: own avatar first, then nearby avatars
+ *   closest-first; per avatar: baked texture slots
+ *   (HEAD/UPPER/LOWER/EYES/HAIR/SKIRT/LEFTARM/LEFTLEG/
+ *   AUX1/AUX2/AUX3), active .anim tracks, then body
+ *   attachments (HUD attachments skipped): rigged-mesh
+ *   sculpts -> mesh, other sculpts -> sculpt, material ids
+ *   -> material + its already-parsed PBR channel textures,
+ *   face textures resolved through the avatar appearance.
+ *   NULL_ID / BLANK_ID / IMG_INVISIBLE /
+ *   IMG_DEFAULT_AVATAR textures are never requested.
+ *   Telemetry: running, pendingWrites, completedWrites,
+ *   bytesWrittenInBackground, avatarAssetsPrefetched,
+ *   gltfAssetsCached, lastSweepMs, lastPurge.
+ * - Disk buckets (DiskByteCache.kt, this commit adds the
+ *   purgePriority + the GLTF_ASSETS bucket to the manager
+ *   surface): DOWNLOADS "downloads" weight 0.07 purge 0,
+ *   SOUNDS "sounds" 0.08 purge 1, STREAMING "streaming"
+ *   0.20 purge 2, MESHES_ASSETS "meshes_assets" 0.20 purge
+ *   3, TEXTURES "textures" 0.30 purge 4, GLTF_ASSETS
+ *   "gltf_assets" 0.15 purge 5. Lower purgePriority is
+ *   reclaimed FIRST (avatar glTF/textures survive longest).
+ *   DIVERGENCE (recorded, not papered over): the cycle-75
+ *   LpCacheBucket in this header has only 5 buckets (no
+ *   GLTF_ASSETS) and no purgePriority — the new
+ *   LpAssetCacheBucket below is the trunk's 6-bucket table
+ *   and does NOT replace the cycle-75 enum (its users keep
+ *   it); the two tables must be reconciled when the base
+ *   C ABI export lands.
+ * - DiskSpacePolicy: minFreeDiskBytes default 512 MiB
+ *   (clamp 0..; policy MIN 128 MiB, MAX 4096 MiB are the
+ *   settings bounds), highWaterRatio 0.90 (clamp
+ *   0.50..0.99), lowWaterRatio 0.75 (clamp 0.25..highWater),
+ *   maxAssetAgeMs 14 days (0 disables), autoPurgeEnabled
+ *   default true. setDiskSpacePolicy applies exactly those
+ *   clamps.
+ * - autoPurgeIfNeeded(nowMs, forceSweep), in order:
+ *   (1) stale-age sweep (cutoff = now - maxAge; only when
+ *   maxAge > 0 and cutoff > 0; reason STALE_AGE if it
+ *   removed files); (2) low-disk (liveFree < minFree:
+ *   reclaim minFree + safetyHeadroom - liveFree, where
+ *   safetyHeadroom = minFree/6 capped at 128 MiB; reason
+ *   LOW_DISK_SPACE if it removed files — this reason WINS
+ *   over the high-water reason); (3) high-water (usage >
+ *   highWaterBytes, or forceSweep and usage > lowWaterBytes:
+ *   trim down to lowWaterBytes; reason CACHE_HIGH_WATER,
+ *   or MANUAL_MAINTENANCE when forceSweep and usage <=
+ *   highWaterBytes — set only if the reason is not already
+ *   LOW_DISK_SPACE). Disabled + no force -> summary with
+ *   reason NONE and the live diskPressureActive flag.
+ *   timestampMs = nowMs only when files were removed,
+ *   else 0. Eviction walks buckets in purgePriority order
+ *   (DOWNLOADS first), evictOldest(take) per bucket until
+ *   the byte target is met; evictOldest(bytesToFree <= 0)
+ *   and purgeOlderThan(cutoff <= 0) are no-ops returning an
+ *   empty result. trimToSize(target) evicts LRU until
+ *   bytesUsed <= target. put() with a backgroundWriter
+ *   hands the write off and returns; when the writer
+ *   declines (queue saturated or payload over the bucket
+ *   limit) the write lands synchronously via putImmediate.
+ *   Trunk vectors (CacheAndCredentialsTest): low-disk
+ *   purge reclaims DOWNLOADS/SOUNDS first and the avatar
+ *   glTF asset survives (reason LOW_DISK_SPACE,
+ *   >= 2 files, >= 20 KiB freed); stale-age removes the
+ *   120 s-old entry and keeps the 5 s-old one (reason
+ *   STALE_AGE); high-water trims > 80 KiB of a 100 KiB
+ *   budget down to <= 60 KiB and the glTF entry survives
+ *   (reason CACHE_HIGH_WATER); write-behind glTF is
+ *   readable immediately and flushed on flushPendingWrites
+ *   (completedWrites >= 1).
+ *
+ * PREDICTIVE TEXTURE PRELOADER
+ * (PredictiveTexturePreloader.kt):
+ * NOTE (cycle 120): the tuning helpers
+ * lp_predictive_max_requests_per_pass,
+ * lp_predictive_near_halo_radius_meters,
+ * lp_predictive_effective_interval_ms,
+ * lp_predictive_outer_range_meters and
+ * lp_predictive_select_target_mip_dimension, the
+ * LP_PREDICTIVE_* tuning constants and the
+ * LpPredictivePreloadTelemetry struct already landed in
+ * cycle 116 and are NOT re-declared here — this cycle
+ * adds only the planner/score helpers below and the three
+ * session verbs. CORRECTION (cycle 120, owned here):
+ * cycle 116's lp_predictive_outer_range_meters computed
+ * the SUM (draw * 1.18 + 36) and its harness locked in
+ * 160 m -> 224.8 m; the trunk at 6bb511b5 computes the
+ * MINIMUM minOf(clampedDraw * 1.18, clampedDraw + 36)
+ * with clampedDraw >= 16 m, so 160 m -> 188.8 m. The
+ * stub and the cycle-116 harness expectation are fixed
+ * in this cycle (same check count, corrected value).
+ * - tick() is throttled: min interval 240 ms, halved to
+ *   120 ms on significant movement (speed >= 1.5 m/s OR
+ *   turn dot < 0.992); the first pass always runs
+ *   (lastPassMs == 0). Disabled -> empty list + telemetry
+ *   (enabled=false, queuedThisPass=0). A teleport jump
+ *   (> 30 m in one interval) is ignored for velocity
+ *   (speed 0); dt is clamped to [0.016, 2.0] s; speed is
+ *   clamped to 24 m/s. resetMotion() clears the pose
+ *   history (call on region change / teleport).
+ * - Zones: viewport frustum (near 0.1, far = drawDistance
+ *   clamped >= 16, FOV clamped 20..120, aspect >= 0.2);
+ *   outer frustum = same pose pulled back 2.5 m along the
+ *   forward vector, FOV + 32 deg (max 142), far = outerFar
+ *   + 2.5; look-ahead frustum (only when speed >= 0.4 m/s
+ *   OR turn dot < 0.997): eye advanced by velocity * 0.65 s,
+ *   forward bent by turnDirection * 0.45, FOV + 18 deg
+ *   (max 135), far = outerFar; near halo = 18 m sphere
+ *   (10 m on battery saver) around the eye.
+ *   outerFar = min(draw * 1.18, draw + 36) — or on battery
+ *   saver min(draw * 1.08, draw + 16).
+ * - Avatars: baked slots (HEAD/UPPER/LOWER/EYES/HAIR/
+ *   SKIRT only — six, not the prefetcher's eleven) +
+ *   body-attachment textures (HUD attachments skipped);
+ *   self is always in the predictive set (score 0);
+ *   in-viewport avatars score 40 + dist * 0.8; outer-only
+ *   avatars score 10 + dist * 0.6 - approachBonus.
+ *   World prims: ONLY outer-zone prims (in-viewport prims
+ *   are skipped — the viewport sync already fetches them
+ *   full-res); score 100 + dist - min(radius * 2, 12) -
+ *   approachBonus. approachBonus = velocity-alignment *
+ *   18 (speed >= 0.4) + turn-alignment * 22 (turn dot <
+ *   0.997), each dot clamped >= 0. Requests dedup by
+ *   texture id (keeps the max target dim, the MIN score,
+ *   ORs the avatar/outer flags), sorted by score ascending,
+ *   capped at 12 per pass (5 on battery saver).
+ * - Target mip dims: avatar <= 28 m -> 128, else 64;
+ *   world <= 24 m OR angular size (radius/dist) >= 0.14
+ *   -> 64, else 32; battery saver caps avatars at 64 and
+ *   world at 32. NULL_ID / BLANK_ID / IMG_INVISIBLE /
+ *   IMG_DEFAULT_AVATAR are never requested; already-ready-
+ *   or-queued textures are skipped.
+ * - TextureFetcher (TextureData.kt, this commit):
+ *   requestMip(id, targetDim) returns false when the full
+ *   texture or a mip is already cached/queued, or when
+ *   there is no capability and no local raw bytes; the
+ *   target is clamped to [32, maxDimension]; a source
+ *   already <= target promotes DIRECTLY to the full cache
+ *   (no preview mip, no second decode); a real preview
+ *   mip decodes only the J2K wavelet levels down to the
+ *   target (discardLevelsFor: halve while max(w,h) >
+ *   target) and is flagged isPreviewMip; promoting to full
+ *   res reuses the cached J2K bytes with ZERO extra HTTP
+ *   fetches (disk cache "tex_<uuid>", else a 32-entry
+ *   in-memory raw LRU); preloadedMipCount /
+ *   upgradedToFullCount count the two transitions; peekBest
+ *   = full ?: mip; release() drops decoded pixels (failures
+ *   are kept so bad textures are not re-requested).
+ *   Concurrency: full gate 2, preload gate 2, HTTP gate 4;
+ *   timeout 60 s; Accept "image/x-j2c". Trunk vectors:
+ *   128x128 checker preload at 32 px -> preview mip <= 32
+ *   px, 1 HTTP call, then promote -> full 128x128, still
+ *   1 HTTP call; 61x37 image at 64 px -> promotes directly
+ *   (not a preview); peripheral + near-halo prims preload,
+ *   centre + far-behind do not; avatar baked + glTF base
+ *   textures outrank world prims; pan look-ahead ranks the
+ *   turn-direction object first; battery saver caps world
+ *   mips at 32 px.
+ *
+ * AVATAR-SYSTEM SUPPORT (rode in 6bb511b5, not upload UI,
+ * but the upload studio's avatar prefetch + uploaded
+ * rigged meshes depend on it — mirrored here, labelled):
+ * - mergeTextureEntries(previous, incoming, authoritative):
+ *   incoming null -> previous; previous null -> incoming.
+ *   Default slot: incoming wins iff it is concrete
+ *   (not NULL_ID / IMG_DEFAULT_AVATAR) AND (authoritative
+ *   OR previous is unset). Face slots: incoming wins iff
+ *   previous is NOT concrete (any incoming, even unset,
+ *   replaces it) OR (incoming is concrete AND
+ *   authoritative). Authoritative = AvatarAppearance Low
+ *   158; non-authoritative = ObjectUpdate /
+ *   ImprovedTerseObjectUpdate. SceneStore applies the
+ *   merge on appearance (authoritative), on ObjectUpdate
+ *   (non-authoritative), and on motion updates for avatars
+ *   (non-authoritative); a Killed change for an avatar
+ *   also removes its avatar state now.
+ * - hiddenClassicSlots gains an optional readyAttachmentIds
+ *   filter: when supplied, only attachments whose geometry
+ *   finished loading (localId in the set) hide classic
+ *   body slots — no more headless/invisible avatars while
+ *   mesh bodies stream in.
+ * - AvatarRig: when the blended pose controls mPelvis,
+ *   the pelvisOffsetZ is NOT applied (effective offset 0);
+ *   the AvatarPose pelvis Z uses the effective offset.
+ * - MeshSkinner: fitted-mesh collision volumes — when a
+ *   joint's inverseBind carries the baked inverse of its
+ *   avatar_skeleton.xml rest scale (detected by a row norm
+ *   > 1.5 in the inverse-bind matrix, rest scale ~3.1x..33x
+ *   for PELVIS/CHEST/LEFT_PEC etc.), the joint's rest scale
+ *   is applied to JointWorld so the fitted mesh cancels to
+ *   1:1 and deforms with shape sliders. Unit-scale joints
+ *   and unit-scale inverse-binds pass through untouched.
+ *   Skinning fallback adds pelvisOffset * heightScale to
+ *   the fallback matrix Z (translation element 14) when
+ *   the offset is non-zero. Trunk vector: an SL-standard
+ *   fitted inverseBind (inverse(T * S)) yields palette
+ *   diagonal ~1.0 (not 8x–20x exploded).
+ * - ViewerSession, carried (no new symbol): after a
+ *   teleport completes, the session now sends
+ *   AgentWearablesRequest (agentId, sessionId) alongside
+ *   the AgentUpdate — the wearables re-request that the
+ *   avatar prefetch relies on.
+ *
+ * TRAPS (do not "fix" them):
+ * - The commit mixes halves: render-settings, chat,
+ *   haptics and misc UI hunks share files with the upload
+ *   hunks (ViewerHost, WorldScreen, Root, MoreScreens,
+ *   Prefs, AppearancePicker). Only the upload hunks are
+ *   mirrored here; the other halves are later cycles'.
+ * - The trunk test greps for .gltf material detection by
+ *   "\"meshes\"" presence — a material .gltf WITHOUT a
+ *   meshes array is MATERIAL, even if it is a mesh file
+ *   with no meshes. Do not "fix" the detector to sniff
+ *   harder.
+ * - The permission fallback forces TRANSFER, never COPY:
+ *   all-off -> Transfer ON, Modify OFF, Copy OFF
+ *   (mask 0x82000 = 532480). The dialog UI enforces the
+ *   same invariant by flipping the OTHER toggle on.
+ * - Material upload is FREE (expected cost 0) and so is
+ *   text; the studio still shows "Free" for them, never
+ *   "L$0". Script assets use folder type 10, not the TEXT
+ *   kind's 7.
+ * - The converted .glb round-trips through parseGlb BEFORE
+ *   LLMesh encoding — a conversion that produces an
+ *   unparseable .glb never reaches the upload gate.
+ * - The preloader NEVER preloads in-viewport world prims
+ *   (score rule excludes them) — only outer-zone prims and
+ *   avatars. A harness that expects centre prims to be
+ *   queued is wrong, not the contract.
+ * - Battery saver does NOT halve the mip dim: it caps
+ *   avatars at 64 and world at 32, and halves the per-pass
+ *   cap (12 -> 5) and the halo (18 -> 10 m).
+ * - The background cache's write queue is SUSPEND on
+ *   overflow — the caller falls back to a synchronous
+ *   write, so a saturated queue never drops a payload.
+ * - The cycle-75 LpCacheBucket (5 buckets, no GLTF_ASSETS,
+ *   no purgePriority) is NOT the trunk's CacheBucket —
+ *   use LpAssetCacheBucket for this section's tables.
+ * - C vs Kotlin rounding: lp_upload_format_byte_size uses
+ *   C %.1f / %.2f (round-half-even); Kotlin's %.1f rounds
+ *   half-up — a .05-boundary byte count can differ by one
+ *   unit in the last place. The harness checks non-tie
+ *   values only.
+ * - C counts TEXT charCount in BYTES (UTF-8); Kotlin
+ *   text.length counts UTF-16 code units — they differ on
+ *   non-BMP characters. The contract pins bytes.
+ * - The .anim plausibility window is priority -1..6 and
+ *   duration 0..600 s — a priority-7 .anim is NOT plausible
+ *   per the trunk, even though SL priorities run 0..4
+ *   (the trunk's window is wider by design).
+ *
+ * COUNTED NAMES (this section): +20 session verbs —
+ * lp_upload_has_capability, lp_upload_new_file_agent_inventory,
+ * lp_upload_texture, lp_upload_mesh_model,
+ * lp_upload_sound_asset, lp_upload_animation_asset,
+ * lp_upload_material_asset, lp_upload_notecard_asset,
+ * lp_upload_script_asset (9 upload), lp_background_cache_start,
+ * lp_background_cache_stop, lp_background_cache_flush_pending_writes,
+ * lp_background_cache_run_maintenance_now,
+ * lp_background_cache_gltf_asset,
+ * lp_background_cache_get_cached_gltf_asset,
+ * lp_background_cache_prefetch_avatar_assets,
+ * lp_background_cache_telemetry_get (8 background cache),
+ * lp_predictive_preload_tick, lp_predictive_preload_set_enabled,
+ * lp_predictive_preload_telemetry_get (3 preloader).
+ * PROPOSED-ONLY — the freeze is owned by the base claim,
+ * not decided here. The pure helpers below are computed
+ * for real by the stub and are NOT counted names, exactly
+ * as the cycle-105/109/111/112/117/118/119 pure helpers.
+ * The avatar-system support helpers are pure and NOT
+ * counted. Structs, enums and LP_UPLOAD_* constants carry
+ * no freeze count, per this header's convention. */
+
+/* Upload kinds (AssetUploadLogic.UploadAssetKind, in the
+ * trunk's declaration order). */
+typedef enum LpUploadKind {
+    LP_UPLOAD_KIND_MESH = 0,
+    LP_UPLOAD_KIND_IMAGE = 1,
+    LP_UPLOAD_KIND_ANIMATION = 2,
+    LP_UPLOAD_KIND_SOUND = 3,
+    LP_UPLOAD_KIND_MATERIAL = 4,
+    LP_UPLOAD_KIND_TEXT = 5
+} LpUploadKind;
+#define LP_UPLOAD_KIND_COUNT 6
+
+/* Mesh conversion stages (AssetUploadLogic.MeshConversionStage,
+ * in the trunk's declaration order). */
+typedef enum LpMeshConversionStage {
+    LP_MESH_STAGE_NO_FILE = 0,
+    LP_MESH_STAGE_COLLADA_LOADED_PENDING_CONVERSION = 1,
+    LP_MESH_STAGE_CONVERTING_COLLADA_TO_GLTF = 2,
+    LP_MESH_STAGE_GLTF_READY = 3,
+    LP_MESH_STAGE_DIRECT_GLTF_READY = 4,
+    LP_MESH_STAGE_CONVERSION_FAILED = 5
+} LpMeshConversionStage;
+
+/* Which model parser handles a payload
+ * (MeshUploadEncoder.parseModel routing). */
+typedef enum LpMeshParser {
+    LP_MESH_PARSER_GLB = 0,
+    LP_MESH_PARSER_GLTF_JSON = 1,
+    LP_MESH_PARSER_COLLADA = 2
+} LpMeshParser;
+
+/* Collada up-axis values (ColladaToGltfConverter). UNKNOWN
+ * covers any non-blank value that is none of Y_UP / Z_UP /
+ * X_UP — the trunk keeps it verbatim and applies no axis
+ * rotation for it; a blank value means Y_UP. */
+typedef enum LpColladaUpAxis {
+    LP_COLLADA_UP_Y_UP = 0,
+    LP_COLLADA_UP_Z_UP = 1,
+    LP_COLLADA_UP_X_UP = 2,
+    LP_COLLADA_UP_UNKNOWN = 3
+} LpColladaUpAxis;
+
+/* Disk cache buckets (DiskByteCache.CacheBucket, in the
+ * trunk's declaration order). This is the trunk's 6-bucket
+ * table WITH the GLTF_ASSETS bucket and purge priorities —
+ * it is NOT the cycle-75 LpCacheBucket (5 buckets, no
+ * GLTF_ASSETS, no purgePriority); see the section comment. */
+typedef enum LpAssetCacheBucket {
+    LP_ASSET_CACHE_BUCKET_SOUNDS = 0,
+    LP_ASSET_CACHE_BUCKET_STREAMING = 1,
+    LP_ASSET_CACHE_BUCKET_TEXTURES = 2,
+    LP_ASSET_CACHE_BUCKET_MESHES_ASSETS = 3,
+    LP_ASSET_CACHE_BUCKET_GLTF_ASSETS = 4,
+    LP_ASSET_CACHE_BUCKET_DOWNLOADS = 5
+} LpAssetCacheBucket;
+#define LP_ASSET_CACHE_BUCKET_COUNT 6
+
+/* Why an auto-purge sweep removed files
+ * (DiskByteCache.PurgeReason). */
+typedef enum LpPurgeReason {
+    LP_PURGE_REASON_NONE = 0,
+    LP_PURGE_REASON_LOW_DISK_SPACE = 1,
+    LP_PURGE_REASON_CACHE_HIGH_WATER = 2,
+    LP_PURGE_REASON_STALE_AGE = 3,
+    LP_PURGE_REASON_MANUAL_MAINTENANCE = 4
+} LpPurgeReason;
+
+/* Sound-inspection warnings (AssetUploadLogic.inspectSound,
+ * in the trunk's evaluation order). */
+typedef enum LpUploadSoundWarning {
+    LP_UPLOAD_SOUND_WARNING_NONE = 0,
+    LP_UPLOAD_SOUND_WARNING_NOT_PCM = 1,
+    LP_UPLOAD_SOUND_WARNING_TOO_LONG = 2,
+    LP_UPLOAD_SOUND_WARNING_WRONG_RATE = 3,
+    LP_UPLOAD_SOUND_WARNING_UNRECOGNIZED = 4
+} LpUploadSoundWarning;
+
+/* Animation-inspection warnings
+ * (AssetUploadLogic.inspectAnimation). */
+typedef enum LpUploadAnimationWarning {
+    LP_UPLOAD_ANIMATION_WARNING_NONE = 0,
+    LP_UPLOAD_ANIMATION_WARNING_NO_HIERARCHY = 1,
+    LP_UPLOAD_ANIMATION_WARNING_TOO_LONG = 2,
+    LP_UPLOAD_ANIMATION_WARNING_BAD_HEADER = 3,
+    LP_UPLOAD_ANIMATION_WARNING_TOO_SMALL = 4
+} LpUploadAnimationWarning;
+
+/* Second Life next-owner permission bits (AssetUploadLogic).
+ * The all-on mask 0x8E000 == 581632 is also the
+ * ViewerSession default nextOwnerMask. */
+#define LP_UPLOAD_PERM_TRANSFER 0x00002000
+#define LP_UPLOAD_PERM_MODIFY   0x00004000
+#define LP_UPLOAD_PERM_COPY     0x00008000
+#define LP_UPLOAD_PERM_MOVE     0x00080000
+#define LP_UPLOAD_NEXT_OWNER_MASK_DEFAULT 581632
+
+/* Expected L$ upload cost per kind (UploadAssetKind). */
+#define LP_UPLOAD_COST_MESH      10
+#define LP_UPLOAD_COST_IMAGE     10
+#define LP_UPLOAD_COST_ANIMATION 10
+#define LP_UPLOAD_COST_SOUND     10
+#define LP_UPLOAD_COST_MATERIAL  0
+#define LP_UPLOAD_COST_TEXT      0
+
+/* Default inventory folder type per kind
+ * (UploadAssetKind.defaultFolderType). A script asset
+ * uploads with typeDefault 10, NOT the TEXT kind's 7. */
+#define LP_UPLOAD_FOLDER_MESH      49
+#define LP_UPLOAD_FOLDER_IMAGE     0
+#define LP_UPLOAD_FOLDER_ANIMATION 20
+#define LP_UPLOAD_FOLDER_SOUND     1
+#define LP_UPLOAD_FOLDER_MATERIAL  57
+#define LP_UPLOAD_FOLDER_TEXT      7
+#define LP_UPLOAD_FOLDER_SCRIPT    10
+
+/* Studio dialog limits (MeshUploadDialog.kt): inventory
+ * name 63 chars, description 127 chars, last 10 receipts,
+ * wide two-pane layout at >= 820 dp (panel max 1160 dp),
+ * narrow stacked layout (panel max 720 dp). */
+#define LP_UPLOAD_NAME_MAX_LEN 63
+#define LP_UPLOAD_DESC_MAX_LEN 127
+#define LP_UPLOAD_RECEIPTS_MAX 10
+#define LP_UPLOAD_DIALOG_WIDE_DP 820
+#define LP_UPLOAD_DIALOG_MAX_WIDTH_WIDE_DP 1160
+#define LP_UPLOAD_DIALOG_MAX_WIDTH_NARROW_DP 720
+
+/* The upload capability name (ViewerSession). */
+#define LP_UPLOAD_CAPABILITY_NAME "NewFileAgentInventory"
+/* Default upload description (ViewerSession + dialog). */
+#define LP_UPLOAD_DEFAULT_DESCRIPTION "Uploaded from Linkpoint"
+/* LLMesh header (MeshUploadEncoder.encodeToLlMesh). */
+#define LP_MESH_LLMESH_VERSION 1
+#define LP_MESH_LLMESH_CREATOR "Linkpoint Mesh Uploader"
+#define LP_MESH_LLMESH_MAX_VERTICES 65535
+
+/* glTF 2.0 binary container (ColladaToGltfConverter). */
+#define LP_COLLADA_GLB_MAGIC   0x46546C67 /* "glTF" */
+#define LP_COLLADA_GLB_VERSION 2
+#define LP_COLLADA_CHUNK_JSON  0x4E4F534A /* "JSON" */
+#define LP_COLLADA_CHUNK_BIN   0x004E4942 /* "BIN\0" */
+#define LP_COLLADA_GENERATOR   "Linkpoint Collada-to-glTF Converter"
+
+/* Predictive texture preloader constants
+ * (PredictiveTexturePreloader + TextureFetcher). */
+/* The tuning constants below already landed in cycle 116
+ * (LP_PREDICTIVE_MIN_INTERVAL_MS 240, MAX_REQUESTS_PER_PASS 12,
+ * BATTERY_MAX_REQUESTS 5, OUTER_FOV_MARGIN_DEG 32, OUTER_RANGE_MULT
+ * 1.18, OUTER_RANGE_EXTRA_M 36, NEAR_HALO_RADIUS_M 18,
+ * BATTERY_HALO_RADIUS_M 10, PULLBACK_M 2.5, LOOKAHEAD_SECONDS 0.65,
+ * MAX_SPEED_MPS 24, AVATAR_BOUNDS_RADIUS_M 2.2, MIP_MIN_DIM 32,
+ * MIP_DEFAULT_DIM 64, MIP_AVATAR_DIM 128) — they are NOT
+ * re-declared here. Only the four constants cycle 116 did not
+ * define are added. */
+#define LP_PREDICTIVE_SIGNIFICANT_SPEED_MPS 1.5f
+#define LP_PREDICTIVE_SIGNIFICANT_TURN_DOT 0.992f
+#define LP_PREDICTIVE_LOOKAHEAD_TURN_DOT 0.997f
+#define LP_PREDICTIVE_TELEPORT_JUMP_METERS 30.0f
+
+/* Background asset cache constants
+ * (BackgroundAssetCacheEngine). */
+#define LP_BACKGROUND_CACHE_SWEEP_INTERVAL_MS 45000L
+#define LP_BACKGROUND_CACHE_PREFETCH_POLL_MS 1500L
+#define LP_BACKGROUND_CACHE_WRITE_PURGE_THRESHOLD_BYTES (8L * 1024L * 1024L)
+#define LP_BACKGROUND_CACHE_MAX_PENDING_WRITE_QUEUE 128
+#define LP_BACKGROUND_CACHE_PREFETCH_MAX_AVATARS 24
+#define LP_BACKGROUND_CACHE_GLTF_KEY_PREFIX "gltf_asset_"
+#define LP_BACKGROUND_CACHE_CONV_KEY_PREFIX "gltf_conv_"
+
+/* Disk-space policy constants (DiskByteCache.DiskSpacePolicy).
+ * MIN/MAX_FREE_DISK_MB are the settings bounds; DEFAULT is
+ * the policy default. MAX_ASSET_AGE_MS is 14 days. */
+#define LP_DISK_POLICY_MIN_FREE_DISK_MB 128
+#define LP_DISK_POLICY_DEFAULT_MIN_FREE_DISK_MB 512
+#define LP_DISK_POLICY_MAX_FREE_DISK_MB 4096
+#define LP_DISK_POLICY_DEFAULT_MAX_ASSET_AGE_MS (14L * 24L * 60L * 60L * 1000L)
+#define LP_DISK_POLICY_HIGH_WATER_RATIO 0.90f
+#define LP_DISK_POLICY_LOW_WATER_RATIO 0.75f
+#define LP_DISK_POLICY_SAFETY_HEADROOM_CAP_BYTES (128L * 1024L * 1024L)
+
+/* Avatar texture sentinels (AvatarTextureSlots /
+ * FaceAppearance, trunk values at 6bb511b5). */
+#define LP_AVATAR_TEXTURE_NULL_ID "00000000-0000-0000-0000-000000000000"
+#define LP_AVATAR_TEXTURE_IMG_DEFAULT_AVATAR "c228d1cf-4b5d-4ba8-84f4-899a0796aa97"
+#define LP_AVATAR_TEXTURE_IMG_INVISIBLE "38b86f85-2575-52a9-a531-23108d8da837"
+
+/* Collada conversion options (ColladaToGltfOptions). */
+typedef struct LpColladaOptions {
+    int32_t convert_to_y_up;  /* default 1 */
+    int32_t apply_unit_scale; /* default 1 */
+} LpColladaOptions;
+
+/* One PBR material extracted from Collada
+ * <library_effects> / <library_materials>. */
+typedef struct LpColladaMaterial {
+    char id[128];
+    char name[128];
+    float base_color[4]; /* default 1,1,1,1 */
+    float metallic;      /* always 0 in the trunk */
+    float roughness;     /* default 0.85 */
+    float emissive[3];   /* default 0,0,0 */
+} LpColladaMaterial;
+
+/* Format-specific pre-flight inspection results
+ * (AssetUploadLogic.AssetInspection). Unknown numeric
+ * fields are -1 (ints) / -1.0f (floats), mirroring the
+ * trunk's nulls. */
+typedef struct LpUploadImageInfo {
+    char format[16];
+    int32_t width_px;
+    int32_t height_px;
+    int32_t byte_size;
+    int32_t is_power_of_two;
+} LpUploadImageInfo;
+
+typedef struct LpUploadSoundInfo {
+    char format[32];
+    int32_t channels;
+    int32_t sample_rate_hz;
+    int32_t bits_per_sample;
+    float duration_sec;
+    LpUploadSoundWarning warning;
+    int32_t byte_size;
+} LpUploadSoundInfo;
+
+typedef struct LpUploadAnimationInfo {
+    char format[40];
+    int32_t joint_count;
+    int32_t frame_count;
+    float duration_sec;
+    int32_t priority;
+    LpUploadAnimationWarning warning;
+    int32_t byte_size;
+} LpUploadAnimationInfo;
+
+typedef struct LpUploadTextInfo {
+    int32_t is_lsl_script;
+    int32_t line_count;
+    int32_t char_count; /* bytes in C; Kotlin counts UTF-16 units */
+    int32_t byte_size;
+} LpUploadTextInfo;
+
+/* Disk-space auto-purge policy (DiskByteCache). */
+typedef struct LpDiskSpacePolicy {
+    int64_t min_free_disk_bytes;
+    float high_water_ratio;
+    float low_water_ratio;
+    int64_t max_asset_age_ms;
+    int32_t auto_purge_enabled;
+} LpDiskSpacePolicy;
+
+/* Result of one auto-purge sweep (DiskByteCache). */
+typedef struct LpAutoPurgeSummary {
+    int32_t files_removed;
+    int64_t bytes_freed;
+    LpPurgeReason reason;
+    int64_t timestamp_ms;
+    int32_t disk_pressure_active;
+} LpAutoPurgeSummary;
+
+/* Live telemetry of the background cache engine
+ * (BackgroundAssetCacheEngine). */
+typedef struct LpBackgroundCacheTelemetry {
+    int32_t running;
+    int32_t pending_writes;
+    int64_t completed_writes;
+    int64_t bytes_written;
+    int64_t avatar_assets_prefetched;
+    int64_t gltf_assets_cached;
+    int64_t last_sweep_ms;
+} LpBackgroundCacheTelemetry;
+
+/* The predictive preloader telemetry struct
+ * (LpPredictivePreloadTelemetry) already landed in cycle 116 —
+ * it is NOT re-declared here; the telemetry_get verb below
+ * uses it. (Cycle 116's field is last_pass_timestamp_ms.) */
+
+/* One predictive low-resolution mipmap preload decision.
+ * The texture id is a 36-char UUID string + NUL. */
+typedef struct LpPredictiveTextureRequest {
+    char texture_id[37];
+    int32_t target_max_dimension;
+    float priority_score;
+    int32_t is_avatar_asset;
+    int32_t in_outer_frustum_zone;
+} LpPredictiveTextureRequest;
+
+/* --- Upload kind / detection (pure, stub-computed) --- */
+/* Detect the upload kind by extension, then magic bytes,
+ * then the fallback kind — the trunk's detectKind order,
+ * exactly (see the section comment). file_name may be NULL
+ * (extension sniffing is then skipped). */
+LpUploadKind lp_upload_kind_detect(const char* file_name, const unsigned char* bytes, size_t len, LpUploadKind fallback);
+/* True (1) when the payload is a Collada source: a .dae
+ * extension, or "<COLLADA" (case-insensitive) in the first
+ * 512 bytes of a payload of at least 16 bytes. */
+int lp_upload_is_collada_source(const char* file_name, const unsigned char* bytes, size_t len);
+/* Next-owner permission mask from the three toggles; when
+ * both copy and transfer are off, transfer is forced ON
+ * (SL requires at least Copy OR Transfer). */
+int lp_upload_next_owner_mask(int modify, int copy, int transfer);
+/* Expected L$ cost of the kind (10 / 10 / 10 / 10 / 0 / 0). */
+int lp_upload_expected_cost(LpUploadKind kind);
+/* Default inventory folder type of the kind (49 / 0 / 20 /
+ * 1 / 57 / 7). */
+int lp_upload_default_folder_type(LpUploadKind kind);
+/* Folder type for a TEXT-kind upload: 10 when it is an
+ * LSL script (uploadScriptAsset), 7 otherwise. */
+int lp_upload_script_folder_type(int is_lsl_script);
+/* The readiness gate (AssetUploadLogic.isReadyForGridUpload):
+ * any parse error blocks everything; MESH needs a Mesh
+ * inspection first, then GLTF_READY (Collada, glb implied
+ * by the stage) or DIRECT_GLTF_READY (direct glTF) plus
+ * non-empty llMesh; MATERIAL needs a Material inspection
+ * + non-empty raw bytes; IMAGE / ANIMATION / SOUND / TEXT
+ * need non-empty raw bytes only. has_inspection is 1 when
+ * the payload carries the inspection its kind requires
+ * (Mesh for MESH, Material for MATERIAL). */
+int lp_upload_is_ready(LpUploadKind kind, LpMeshConversionStage stage, int has_inspection, int has_llmesh, int has_raw_bytes, int has_parse_error);
+/* Byte-size formatter ("512 B" / "1.5 KB" / "2.50 MB",
+ * formatByteSize). Returns LP_INVALID_ARGUMENT when out
+ * is NULL or out_len is 0. */
+LpStatus lp_upload_format_byte_size(int bytes, char* out, size_t out_len);
+/* Pre-flight image inspection (AssetUploadLogic.inspectImage).
+ * width_px / height_px are the decoded dimensions the
+ * caller supplies (the stub does not decode images); the
+ * format string and power-of-two flag come from the bytes.
+ * Magic size floors: PNG >= 4, JPEG >= 3, WebP >= 12,
+ * JPEG 2000 >= 4; a dot-less name formats as "IMAGE".
+ * Returns LP_INVALID_ARGUMENT on NULL bytes/out. */
+LpStatus lp_upload_image_inspect(const unsigned char* bytes, size_t len, const char* file_name, int width_px, int height_px, LpUploadImageInfo* out);
+/* Pre-flight sound inspection (AssetUploadLogic.inspectSound):
+ * OggS by magic only (size >= 4); RIFF/WAVE needs size >= 44
+ * and the chunk walk from offset 12 (fmt >= 16 bytes,
+ * data bytes clamped to the buffer, negative chunk size
+ * breaks the walk; duration only when byteRate > 0 AND
+ * dataBytes > 0; format label "RIFF WAVE (.wav)"; the
+ * not-PCM warning fires only when a fmt chunk was found
+ * with format != 1); anything else formats as the
+ * uppercased extension ("AUDIO" when dot-less) with the
+ * unrecognized warning. Returns LP_INVALID_ARGUMENT on
+ * NULL bytes/out. */
+LpStatus lp_upload_sound_inspect(const unsigned char* bytes, size_t len, const char* file_name, LpUploadSoundInfo* out);
+/* Pre-flight animation inspection
+ * (AssetUploadLogic.inspectAnimation): BVH when .bvh or the
+ * first 4096 bytes, trimmed, start with "HIERARCHY"
+ * (joints whole-word ROOT/JOINT, null when 0; "Frames:" /
+ * "Frame Time:" matched case-insensitively; label
+ * "Biovision Hierarchy (.bvh)"), or the binary .anim
+ * header (>= 12 bytes, any extension: version / subVersion
+ * / priority / duration, duration and priority null when
+ * not plausible), else label "Animation" with the
+ * too-small warning. Returns LP_INVALID_ARGUMENT on NULL
+ * bytes/out. */
+LpStatus lp_upload_animation_inspect(const unsigned char* bytes, size_t len, const char* file_name, LpUploadAnimationInfo* out);
+/* Pre-flight text inspection (AssetUploadLogic.inspectText):
+ * LSL detection (.lsl ext, or "default" + "state_entry"),
+ * line count (Kotlin text.lines().size), char count in
+ * bytes. Returns LP_INVALID_ARGUMENT on NULL bytes/out. */
+LpStatus lp_upload_text_inspect(const unsigned char* bytes, size_t len, const char* file_name, LpUploadTextInfo* out);
+/* Material gate (AssetUploadLogic.inspectMaterial): the
+ * trimmed payload must start with "{". Full glTF JSON
+ * validation is a base-side parse (GltfMaterial.parseGltf),
+ * NOT this helper. */
+int lp_upload_material_looks_valid(const unsigned char* bytes, size_t len);
+
+/* --- Collada -> glTF 2.0 (pure, stub-computed) --- */
+/* Up-axis transform (ColladaToGltfConverter.transformVector):
+ * Z_UP -> (x, z, -y); X_UP -> (-y, x, z); Y_UP unchanged.
+ * Returns LP_INVALID_ARGUMENT on NULL out pointers. */
+LpStatus lp_collada_axis_transform(float x, float y, float z, LpColladaUpAxis up, float* out_x, float* out_y, float* out_z);
+/* Phong/Blinn shininess (0..128) -> PBR roughness:
+ * 1 - (s/128)*0.85, clamped to [0.15, 1]; default 0.85
+ * when has_shininess is 0. */
+float lp_collada_shininess_to_roughness(float shininess, int has_shininess);
+/* GLB header check (magic "glTF", version 2, JSON chunk
+ * "JSON", BIN chunk "BIN\0", total size a multiple of 4).
+ * 1 = a well-formed GLB header, 0 = not. */
+int lp_collada_glb_header_valid(const unsigned char* bytes, size_t len);
+/* Fan-triangulate a <polylist>'s vcount list into corner
+ * indices (vcount k -> (0,k,k+1) for k in 1..vc-2). A
+ * polygon whose corners run past corner_count stops the
+ * fan. Returns LP_INVALID_ARGUMENT on NULL pointers or
+ * when out_cap is too small; *out_count is the number of
+ * corner indices written (0 when vcounts is empty). */
+LpStatus lp_collada_fan_triangulate(const int* vcounts, int vcount_len, int corner_count, int* out_tris, int out_cap, int* out_count);
+/* Parse a Collada up_axis string: "Y_UP" / "Z_UP" / "X_UP"
+ * (case-insensitive — the trunk uppercases the trimmed
+ * value before comparing); blank or NULL -> Y_UP; anything
+ * else -> UNKNOWN (which, like Y_UP, rotates nothing). */
+LpColladaUpAxis lp_collada_up_axis_from_string(const char* s);
+
+/* --- Mesh upload encoder (pure, stub-computed) --- */
+/* Quantize one float component to a u16 against its
+ * submesh domain (MeshUploadEncoder.encodeToLlMesh):
+ * domain [min_v, max_v] where min_v <= max_v; values are
+ * clamped to the domain and mapped to [0, 65535].
+ * A degenerate (zero-span) domain maps to 0. */
+int lp_mesh_quantize(float v, float min_v, float max_v);
+/* parseModel routing: "glTF" magic (first 4 bytes) or a
+ * .glb extension -> GLB; a .gltf extension or first
+ * non-whitespace byte '{' -> GLTF_JSON; otherwise COLLADA.
+ * file_name may be NULL. */
+LpMeshParser lp_mesh_parse_model_route(const unsigned char* bytes, size_t len, const char* file_name);
+/* True (1) when a glTF buffer URI is an embedded base64
+ * data: URI ("data:" + ";base64,") — the only kind
+ * parseGltfJson accepts. An external .bin URI returns 0
+ * and is rejected by the trunk ("not self-contained"). */
+int lp_mesh_gltf_json_is_embedded(const char* uri);
+/* Per-submesh vertex count bound (encodeToLlMesh):
+ * 1..65535 inclusive. */
+int lp_mesh_submesh_vertex_count_ok(int vert_count);
+
+/* --- Background asset cache / disk policy (pure,
+ * stub-computed) --- */
+/* Directory name for a bucket ("sounds" / "streaming" /
+ * "textures" / "meshes_assets" / "gltf_assets" /
+ * "downloads"), in LpAssetCacheBucket declaration order.
+ * Returns LP_INVALID_ARGUMENT on NULL out / out_len 0. */
+LpStatus lp_asset_cache_bucket_dir_name(LpAssetCacheBucket bucket, char* out, size_t out_len);
+/* Budget weight of a bucket (0.08 / 0.20 / 0.30 / 0.20 /
+ * 0.15 / 0.07, in LpAssetCacheBucket declaration order).
+ * Returns LP_INVALID_ARGUMENT on NULL out or an unknown
+ * bucket. */
+LpStatus lp_asset_cache_bucket_weight(LpAssetCacheBucket bucket, float* out);
+/* Purge priority of a bucket (lower is reclaimed first):
+ * DOWNLOADS 0, SOUNDS 1, STREAMING 2, MESHES_ASSETS 3,
+ * TEXTURES 4, GLTF_ASSETS 5. */
+int lp_asset_cache_bucket_purge_priority(LpAssetCacheBucket bucket);
+/* True (1) when bucket a is reclaimed before bucket b
+ * (lower purgePriority first); 0 when b is first or the
+ * priorities tie. */
+int lp_asset_cache_bucket_purges_before(LpAssetCacheBucket a, LpAssetCacheBucket b);
+/* Key well-formedness: a cache key must start with the
+ * prefix and be followed by 64 lowercase hex characters
+ * (SHA-256 hex of salt + 0x00 + payload). 1 = wellformed,
+ * 0 = not. */
+int lp_asset_cache_key_is_wellformed(const char* key, const char* prefix);
+/* Clamp a disk-space policy exactly as
+ * AssetCacheManager.setDiskSpacePolicy does: minFree >= 0,
+ * highWater in [0.50, 0.99], lowWater in [0.25, highWater],
+ * maxAssetAge >= 0 (0 disables the age sweep). The
+ * autoPurge flag passes through. Returns
+ * LP_INVALID_ARGUMENT on NULL in/out. */
+LpStatus lp_disk_space_policy_clamp(const LpDiskSpacePolicy* in, LpDiskSpacePolicy* out);
+/* The autoPurgeIfNeeded reason precedence: low-disk wins
+ * over high-water, high-water wins over stale-age, and a
+ * forced sweep that reclaimed below the high-water mark
+ * reports MANUAL_MAINTENANCE. Each count argument is the
+ * number of files the corresponding pass removed;
+ * usage_over_high_water is 1 when the cache usage is
+ * above the high-water byte budget. */
+LpPurgeReason lp_disk_purge_reason_select(int stale_removed, int low_disk_removed, int high_water_removed, int force_sweep, int usage_over_high_water);
+/* Low-disk safety headroom: minFree/6, capped at 128 MiB
+ * (DiskByteCache.SAFETY_HEADROOM_CAP_BYTES). */
+int64_t lp_disk_safety_headroom(int64_t min_free_disk_bytes);
+
+/* --- Predictive texture preloader (pure, stub-computed) --- */
+/* Significant movement: speed >= 1.5 m/s OR turn dot <
+ * 0.992. A significant move halves the tick interval. */
+int lp_predictive_significant_move(float speed_mps, float turn_dot);
+/* Motion speed from one pose interval: dt clamped to
+ * [0.016, 2.0] s; a jump > 30 m (teleport) counts as
+ * speed 0; the result is clamped to 24 m/s. */
+float lp_predictive_motion_speed(float dist_moved_m, float dt_sec);
+/* Approach bonus: velocity-alignment * 18 (only when
+ * speed >= 0.4 m/s) plus turn-alignment * 22 (only when
+ * turn dot < 0.997); each dot is clamped >= 0. dir is the
+ * unit vector from the camera to the object; inv_dist is
+ * 1 / distance; vel is the velocity vector; turn_dir is
+ * the unit turn direction. */
+float lp_predictive_approach_bonus(float dir_x, float dir_y, float dir_z, float inv_dist, float vel_x, float vel_y, float vel_z, float speed_mps, float turn_dir_x, float turn_dir_y, float turn_dir_z, float turn_dot);
+/* Avatar predictive score: self = 0; outer-zone-only =
+ * 10 + dist * 0.6 - approach bonus; in-viewport = 40 +
+ * dist * 0.8. (Trunk note: in-viewport avatars use 40 +
+ * dist * 0.8 with NO approach bonus.) */
+float lp_predictive_avatar_score(int is_self, int in_outer_only, float dist_m, float approach_bonus);
+/* World-prim predictive score: 100 + dist -
+ * min(radius * 2, 12) - approach bonus. */
+float lp_predictive_world_score(float dist_m, float radius_m, float approach_bonus);
+
+/* --- Avatar-system support (pure, stub-computed) --- */
+/* True (1) when the texture id is an unset sentinel:
+ * NULL_ID (zero UUID) or IMG_DEFAULT_AVATAR. The
+ * comparison is case-insensitive; NULL returns 1. */
+int lp_avatar_texture_is_unset(const char* texture_id);
+/* mergeTextureEntries, default slot: the incoming texture
+ * wins iff it is concrete (not unset) AND (authoritative
+ * OR the previous slot is unset). */
+int lp_avatar_merge_take_default(int incoming_unset, int prev_unset, int authoritative);
+/* mergeTextureEntries, face slots: the incoming texture
+ * wins iff the previous slot is NOT concrete (any
+ * incoming, even unset, replaces it) OR (incoming is
+ * concrete AND authoritative). */
+int lp_avatar_merge_take_face(int incoming_unset, int prev_concrete, int authoritative);
+/* Fitted-mesh collision-volume scale: apply the joint
+ * rest scale iff the scale is non-unit AND the largest
+ * inverse-bind row norm is > 1.5. 1 = apply, 0 = pass
+ * through. */
+int lp_avatar_collision_volume_scale_apply(float sx, float sy, float sz, float r0, float r1, float r2);
+/* Pelvis offset when the blended pose controls mPelvis:
+ * the offset is NOT applied (effective offset 0). */
+float lp_avatar_pelvis_offset_effective(int anim_controls_pelvis, float pelvis_offset_z);
+/* hiddenClassicSlots ready gate: when no ready set is
+ * supplied (ready_set_present = 0) every attachment
+ * hides its classic slots; otherwise only attachments
+ * whose local id is in the ready set do. */
+int lp_avatar_hidden_slot_ready_gated(int ready_set_present, int local_id_in_ready);
+
+/* --- Session verbs (counted, PROPOSED-ONLY) --- */
+/* All twenty session verbs below are PROPOSED-ONLY (the
+ * freeze is owned by the base claim, not decided here)
+ * and return LP_NOT_LINKED from the stub until the export
+ * lands in linkpoint-base. They never fake a live leg:
+ * a real upload needs a live session AND the region's
+ * NewFileAgentInventory capability, which the stub cannot
+ * know. Out pointers are NOT touched on LP_NOT_LINKED. */
+/* 1. Does the connected region advertise the
+ * NewFileAgentInventory capability? */
+LpStatus lp_upload_has_capability(int* out);
+/* 2. The two-step upload (ViewerSession.uploadNewFileAgentInventory):
+ * LLSD metadata to the cap, then raw bytes to the returned
+ * uploader URL. asset_type / inventory_type are the trunk's
+ * asset/inventory type strings ("texture"/"texture",
+ * "mesh"/"mesh", "sound"/"sound", "animation"/"animation",
+ * "material"/"material", "notecard"/"notecard",
+ * "lsltext"/"script"). type_default_folder is the
+ * LP_UPLOAD_FOLDER_* value for the kind. target_folder_id
+ * may be NULL or "" (default-folder lookup: first folder
+ * whose typeDefault matches, else the inventory root, else
+ * UUID(0,0)). next_owner_mask defaults to 581632 when the
+ * caller passes 0. The new asset's id is written to
+ * out_asset_id (36 chars + NUL) on success. */
+LpStatus lp_upload_new_file_agent_inventory(const char* asset_type, const char* inventory_type, int32_t type_default_folder, const char* name, const unsigned char* payload, size_t payload_len, const char* description, int32_t expected_cost, const char* target_folder_id, int32_t next_owner_mask, char* out_asset_id, size_t out_len);
+/* 3-9. Typed upload verbs (ViewerSession.upload*Asset):
+ * texture (texture/0, cost 10), mesh (mesh/49, 10),
+ * sound (sound/1, 10), animation (animation/20, 10),
+ * material (material/57, 0), notecard (notecard/7, 0),
+ * script (lsltext/script/10, 0). Each passes the caller's
+ * target_folder_id (NULL/"" = default-folder lookup) and
+ * next_owner_mask (0 = 581632) through to the two-step
+ * verb above, and writes the new asset id on success. */
+LpStatus lp_upload_texture(const char* name, const unsigned char* bytes, size_t len, const char* description, const char* target_folder_id, int32_t next_owner_mask, char* out_asset_id, size_t out_len);
+LpStatus lp_upload_mesh_model(const char* name, const unsigned char* bytes, size_t len, const char* description, const char* target_folder_id, int32_t next_owner_mask, char* out_asset_id, size_t out_len);
+LpStatus lp_upload_sound_asset(const char* name, const unsigned char* bytes, size_t len, const char* description, const char* target_folder_id, int32_t next_owner_mask, char* out_asset_id, size_t out_len);
+LpStatus lp_upload_animation_asset(const char* name, const unsigned char* bytes, size_t len, const char* description, const char* target_folder_id, int32_t next_owner_mask, char* out_asset_id, size_t out_len);
+LpStatus lp_upload_material_asset(const char* name, const unsigned char* bytes, size_t len, const char* description, const char* target_folder_id, int32_t next_owner_mask, char* out_asset_id, size_t out_len);
+LpStatus lp_upload_notecard_asset(const char* name, const unsigned char* bytes, size_t len, const char* description, const char* target_folder_id, int32_t next_owner_mask, char* out_asset_id, size_t out_len);
+LpStatus lp_upload_script_asset(const char* name, const unsigned char* bytes, size_t len, const char* description, const char* target_folder_id, int32_t next_owner_mask, char* out_asset_id, size_t out_len);
+/* 10-17. Background asset cache engine
+ * (BackgroundAssetCacheEngine / DiskByteCache):
+ * start/stop the engine, flush the pending write-behind
+ * queue, run one maintenance sweep now (force_sweep = the
+ * manual-maintenance path), cache or fetch a converted /
+ * downloaded glTF asset by key, prefetch the own + nearby
+ * avatars' assets, read the engine telemetry. */
+LpStatus lp_background_cache_start(void);
+LpStatus lp_background_cache_stop(void);
+LpStatus lp_background_cache_flush_pending_writes(void);
+LpStatus lp_background_cache_run_maintenance_now(int force_sweep, LpAutoPurgeSummary* out);
+LpStatus lp_background_cache_gltf_asset(const char* asset_key, const unsigned char* payload, size_t len);
+LpStatus lp_background_cache_get_cached_gltf_asset(const char* asset_key, unsigned char* out, size_t out_cap, size_t* out_len);
+LpStatus lp_background_cache_prefetch_avatar_assets(int max_avatars, int* out_requested);
+LpStatus lp_background_cache_telemetry_get(LpBackgroundCacheTelemetry* out);
+/* 18-20. Predictive texture preloader
+ * (PredictiveTexturePreloader): one throttled tick
+ * (writes how many low-res mips were queued; 0 when
+ * disabled or throttled), enable/disable the preloader,
+ * read its telemetry. */
+LpStatus lp_predictive_preload_tick(int* out_queued_count);
+LpStatus lp_predictive_preload_set_enabled(int enabled);
+LpStatus lp_predictive_preload_telemetry_get(LpPredictivePreloadTelemetry* out);
+
 }
 #endif
 

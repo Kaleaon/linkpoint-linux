@@ -1840,3 +1840,27 @@ add_executable(per_eye_refraction_harness
     tools/per_eye_refraction_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(per_eye_refraction_harness PRIVATE include)
+
+# asset_upload_harness — mirror cycle 120 (Dec 3, 2026):
+# Asset upload workflow (Local Asset Upload Studio) from
+# Android remote main 6bb511b5 ("feat: add asset upload
+# workflow and render settings", asset-upload half only).
+# The pure helpers (kind detection, permission mask,
+# readiness gate, inspectors, Collada axis/shininess/GLB/
+# fan, mesh encoder routing, cache buckets/policy/purge,
+# preloader planner scores, avatar-system support) are
+# computed for real by the stub against the trunk's
+# AssetUploadLogic / ColladaToGltfConverter /
+# MeshUploadEncoder / DiskByteCache / BackgroundAssetCache /
+# PredictiveTexturePreloader / AvatarAppearance / AvatarRig
+# rules; the twenty session verbs fail honestly as
+# LP_NOT_LINKED (a real upload needs a live session AND the
+# region's NewFileAgentInventory capability). Also carries
+# the cycle-120 correction to lp_predictive_outer_range_meters
+# (trunk takes min(draw*1.18, draw+36), not the sum cycle 116
+# computed). Same standing as the other harnesses: a LINK
+# CHECK ONLY. No Qt 6 build.
+add_executable(asset_upload_harness
+    tools/asset_upload_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(asset_upload_harness PRIVATE include)

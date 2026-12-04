@@ -873,9 +873,10 @@ int main() {
                   ms == 240 &&
                   lp_predictive_effective_interval_ms(1, &ms) == 0 &&
                   ms == 120);
-        check("P1 outer range 160m -> 224.8m",
+        check("P1 outer range 160m -> 188.8m (CORRECTED cycle 120: "
+              "trunk takes min(draw*1.18, draw+36), not the sum)",
               lp_predictive_outer_range_meters(160.0f, &f) == 0 &&
-                  feq(f, 224.8f, 0.01f));
+                  feq(f, 188.8f, 0.01f));
         check("P1 mip: avatar <=28m -> 128",
               lp_predictive_select_target_mip_dimension(20.0f, 2.0f, 1, 0,
                                                         &n) == 0 &&

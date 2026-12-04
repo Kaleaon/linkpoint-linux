@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <strings.h>
 #include <limits>
 
 #include <regex>
@@ -21651,8 +21652,16 @@ int lp_predictive_effective_interval_ms(int significant_move,
 int lp_predictive_outer_range_meters(float draw_distance_meters,
                                      float* out) {
     if (out == nullptr) return 1;
-    *out = draw_distance_meters * LP_PREDICTIVE_OUTER_RANGE_MULT +
-           LP_PREDICTIVE_OUTER_RANGE_EXTRA_M;
+    /* Trunk (PredictiveTexturePreloader.kt): outerFar =
+     * minOf(clampedDraw * 1.18f, clampedDraw + 36f), with
+     * clampedDraw = drawDistance.coerceAtLeast(16f).
+     * CORRECTED cycle 120: cycle 116 computed the SUM
+     * (draw * 1.18 + 36) — 160 m gave 224.8 m; the trunk
+     * gives min(188.8, 196) = 188.8 m. */
+    float draw = draw_distance_meters < 16.0f ? 16.0f : draw_distance_meters;
+    float a = draw * LP_PREDICTIVE_OUTER_RANGE_MULT;
+    float b = draw + LP_PREDICTIVE_OUTER_RANGE_EXTRA_M;
+    *out = a < b ? a : b;
     return 0;
 }
 
@@ -22295,6 +22304,1130 @@ LpStatus lp_water_refraction_bind_water_refraction_map(
     LpTextureHandle texture) {
     (void)texture;
     return LP_NOT_LINKED; /* no session: no water material instances */
+}
+
+/* ==========================================================================
+ * ASSET UPLOAD WORKFLOW — mirror cycle 120 (Dec 3, 2026).
+ * Trunk: Linkpoint-Android 6bb511b5, asset-upload half only.
+ * Pure helpers are computed for real; the twenty session
+ * verbs return LP_NOT_LINKED until the export lands in
+ * linkpoint-base. See the header section for the contract,
+ * the trunk vectors, and the traps. */
+namespace {
+
+/* --- asset-upload helpers (file scope, au_ prefix) --- */
+
+uint16_t au_u16le(const unsigned char* b) {
+    return static_cast<uint16_t>(b[0] | (b[1] << 8));
+}
+
+uint32_t au_u32le(const unsigned char* b) {
+    return static_cast<uint32_t>(b[0]) |
+           (static_cast<uint32_t>(b[1]) << 8) |
+           (static_cast<uint32_t>(b[2]) << 16) |
+           (static_cast<uint32_t>(b[3]) << 24);
+}
+
+int32_t au_i32le(const unsigned char* b) {
+    return static_cast<int32_t>(au_u32le(b));
+}
+
+float au_f32le(const unsigned char* b) {
+    uint32_t u = au_u32le(b);
+    float f = 0.0f;
+    std::memcpy(&f, &u, sizeof(f));
+    return f;
+}
+
+/* Case-insensitive extension match on the file name
+ * (Kotlin substringAfterLast('.') semantics: no dot means
+ * the whole name is the extension, so a dot-less name
+ * never matches a non-empty ext). */
+bool au_has_ext(const char* name, const char* ext) {
+    if (name == nullptr || ext == nullptr) return false;
+    const char* dot = std::strrchr(name, '.');
+    if (dot == nullptr) return false;
+    const char* e = dot + 1;
+    size_t n = std::strlen(e);
+    size_t m = std::strlen(ext);
+    if (n != m) return false;
+    for (size_t i = 0; i < n; i++) {
+        if (std::tolower(static_cast<unsigned char>(e[i])) !=
+            std::tolower(static_cast<unsigned char>(ext[i])))
+            return false;
+    }
+    return true;
+}
+
+/* Uppercase extension (Kotlin:
+ * fileName.substringAfterLast('.', <default>).uppercase() —
+ * when there is no dot the DEFAULT is returned, not the
+ * whole name). */
+void au_ext_upper(const char* name, const char* def, char* out, size_t cap) {
+    const char* dot = name != nullptr ? std::strrchr(name, '.') : nullptr;
+    const char* s = dot != nullptr ? dot + 1 : def;
+    size_t i = 0;
+    while (s[i] != '\0' && i + 1 < cap) {
+        out[i] = static_cast<char>(
+            std::toupper(static_cast<unsigned char>(s[i])));
+        i++;
+    }
+    out[i] = '\0';
+}
+
+/* Case-sensitive substring search inside the first
+ * `window` bytes of the payload. */
+bool au_head_contains(const unsigned char* b, size_t len, size_t window,
+                      const char* needle) {
+    size_t nlen = std::strlen(needle);
+    if (nlen == 0) return true;
+    size_t w = len < window ? len : window;
+    if (w < nlen) return false;
+    for (size_t i = 0; i + nlen <= w; i++) {
+        if (std::memcmp(b + i, needle, nlen) == 0) return true;
+    }
+    return false;
+}
+
+/* Case-insensitive substring search inside the first
+ * `window` bytes of the payload (the trunk's
+ * contains(..., ignoreCase = true)). */
+bool au_head_contains_ci(const unsigned char* b, size_t len, size_t window,
+                         const char* needle) {
+    size_t nlen = std::strlen(needle);
+    if (nlen == 0) return true;
+    size_t w = len < window ? len : window;
+    if (w < nlen) return false;
+    for (size_t i = 0; i + nlen <= w; i++) {
+        bool match = true;
+        for (size_t k = 0; k < nlen; k++) {
+            if (std::tolower(b[i + k]) !=
+                std::tolower(static_cast<unsigned char>(needle[k]))) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return true;
+    }
+    return false;
+}
+
+/* Whole-text contains (case-sensitive). */
+bool au_text_contains(const unsigned char* b, size_t len, const char* needle) {
+    return au_head_contains(b, len, len, needle);
+}
+
+/* Does the payload, after leading whitespace, start with
+ * the given token (the trunk's trimStart().startsWith)? */
+bool au_trimmed_starts_with(const unsigned char* b, size_t len,
+                            const char* token) {
+    size_t tlen = std::strlen(token);
+    size_t i = 0;
+    while (i < len && std::isspace(b[i])) i++;
+    if (len - i < tlen) return false;
+    return std::memcmp(b + i, token, tlen) == 0;
+}
+
+bool au_is_power_of_two(int v) {
+    return v > 0 && (v & (v - 1)) == 0;
+}
+
+/* Count whole-word occurrences of ROOT / JOINT in a BVH
+ * text (the trunk's joints count). A word is a run of
+ * [A-Za-z0-9_]. */
+int au_count_bvh_joints(const unsigned char* b, size_t len) {
+    int count = 0;
+    size_t i = 0;
+    while (i < len) {
+        unsigned char c = b[i];
+        if (std::isalnum(c) || c == '_') {
+            size_t start = i;
+            while (i < len &&
+                   (std::isalnum(b[i]) || b[i] == '_'))
+                i++;
+            size_t wlen = i - start;
+            if ((wlen == 4 && std::memcmp(b + start, "ROOT", 4) == 0) ||
+                (wlen == 5 && std::memcmp(b + start, "JOINT", 5) == 0))
+                count++;
+        } else {
+            i++;
+        }
+    }
+    return count;
+}
+
+/* Parse the integer after a "Frames:" key, or -1 when the
+ * key is absent or has no digits after it. The trunk's
+ * regex is IGNORE_CASE, so the key match is
+ * case-insensitive. */
+int au_parse_frames_after(const unsigned char* b, size_t len,
+                          const char* key) {
+    size_t klen = std::strlen(key);
+    if (len < klen) return -1;
+    for (size_t i = 0; i + klen <= len; i++) {
+        if (strncasecmp(reinterpret_cast<const char*>(b + i), key, klen) ==
+            0) {
+            size_t j = i + klen;
+            while (j < len && (b[j] == ' ' || b[j] == '\t')) j++;
+            int v = 0;
+            bool any = false;
+            while (j < len && std::isdigit(b[j])) {
+                v = v * 10 + (b[j] - '0');
+                any = true;
+                j++;
+            }
+            return any ? v : -1;
+        }
+    }
+    return -1;
+}
+
+/* Parse the float after a "Frame Time:" key, or -1.0f
+ * when absent / unparseable. */
+float au_parse_frame_time_after(const unsigned char* b, size_t len,
+                                const char* key) {
+    size_t klen = std::strlen(key);
+    if (len < klen) return -1.0f;
+    for (size_t i = 0; i + klen <= len; i++) {
+        if (strncasecmp(reinterpret_cast<const char*>(b + i), key, klen) ==
+            0) {
+            size_t j = i + klen;
+            while (j < len && (b[j] == ' ' || b[j] == '\t')) j++;
+            char buf[64];
+            size_t n = 0;
+            while (j < len && n + 1 < sizeof(buf) &&
+                   (std::isdigit(b[j]) || b[j] == '.' || b[j] == '-' ||
+                    b[j] == '+' || b[j] == 'e' || b[j] == 'E')) {
+                buf[n++] = static_cast<char>(b[j++]);
+            }
+            buf[n] = '\0';
+            if (n == 0) return -1.0f;
+            char* end = nullptr;
+            double v = std::strtod(buf, &end);
+            if (end == buf) return -1.0f;
+            return static_cast<float>(v);
+        }
+    }
+    return -1.0f;
+}
+
+} // namespace
+
+/* --- Upload kind / detection --- */
+
+LpUploadKind lp_upload_kind_detect(const char* file_name,
+                                   const unsigned char* bytes, size_t len,
+                                   LpUploadKind fallback) {
+    if (lp_upload_is_collada_source(file_name, bytes, len))
+        return LP_UPLOAD_KIND_MESH;
+    if (au_has_ext(file_name, "glb")) return LP_UPLOAD_KIND_MESH;
+    if (len >= 4 && std::memcmp(bytes, "glTF", 4) == 0)
+        return LP_UPLOAD_KIND_MESH;
+    if (au_has_ext(file_name, "gltf")) {
+        if (au_head_contains(bytes, len, 4096, "\"meshes\""))
+            return LP_UPLOAD_KIND_MESH;
+        return LP_UPLOAD_KIND_MATERIAL;
+    }
+    if (au_has_ext(file_name, "json")) {
+        if (au_head_contains(bytes, len, 2048, "pbrMetallicRoughness") ||
+            au_head_contains(bytes, len, 2048, "\"materials\""))
+            return LP_UPLOAD_KIND_MATERIAL;
+    }
+    if (au_has_ext(file_name, "png") || au_has_ext(file_name, "jpg") ||
+        au_has_ext(file_name, "jpeg") || au_has_ext(file_name, "webp") ||
+        au_has_ext(file_name, "tga") || au_has_ext(file_name, "j2k") ||
+        au_has_ext(file_name, "jp2") || au_has_ext(file_name, "bmp"))
+        return LP_UPLOAD_KIND_IMAGE;
+    if (au_has_ext(file_name, "anim") || au_has_ext(file_name, "bvh"))
+        return LP_UPLOAD_KIND_ANIMATION;
+    if (au_has_ext(file_name, "wav") || au_has_ext(file_name, "ogg"))
+        return LP_UPLOAD_KIND_SOUND;
+    if (au_has_ext(file_name, "lsl") || au_has_ext(file_name, "txt"))
+        return LP_UPLOAD_KIND_TEXT;
+    /* Magic-byte fallback: the trunk requires the full
+     * 4-byte PNG signature (89 50 4E 47) and the 3-byte
+     * JPEG prefix (FF D8 FF), both gated on size >= 4. */
+    if (len >= 4 && bytes[0] == 0x89 && bytes[1] == 0x50 &&
+        bytes[2] == 0x4E && bytes[3] == 0x47)
+        return LP_UPLOAD_KIND_IMAGE; /* PNG */
+    if (len >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF)
+        return LP_UPLOAD_KIND_IMAGE; /* JPEG */
+    if (len >= 4 &&
+        (std::memcmp(bytes, "RIFF", 4) == 0 ||
+         std::memcmp(bytes, "OggS", 4) == 0))
+        return LP_UPLOAD_KIND_SOUND;
+    if (len >= 9 && au_trimmed_starts_with(bytes, len < 64 ? len : 64,
+                                           "HIERARCHY"))
+        return LP_UPLOAD_KIND_ANIMATION;
+    return fallback;
+}
+
+int lp_upload_is_collada_source(const char* file_name,
+                                 const unsigned char* bytes, size_t len) {
+    if (au_has_ext(file_name, "dae")) return 1;
+    /* The trunk needs at least 16 bytes before it looks,
+     * and the "<COLLADA" match is case-insensitive. */
+    if (bytes != nullptr && len >= 16 &&
+        au_head_contains_ci(bytes, len, 512, "<COLLADA"))
+        return 1;
+    return 0;
+}
+
+int lp_upload_next_owner_mask(int modify, int copy, int transfer) {
+    int mask = LP_UPLOAD_PERM_MOVE;
+    if (modify) mask |= LP_UPLOAD_PERM_MODIFY;
+    if (copy) mask |= LP_UPLOAD_PERM_COPY;
+    if (transfer) mask |= LP_UPLOAD_PERM_TRANSFER;
+    /* SL enforces at least Copy OR Transfer on next-owner
+     * permissions — when both are off, transfer is forced
+     * on (modify is NOT forced). */
+    if (!copy && !transfer) mask |= LP_UPLOAD_PERM_TRANSFER;
+    return mask;
+}
+
+int lp_upload_expected_cost(LpUploadKind kind) {
+    switch (kind) {
+        case LP_UPLOAD_KIND_MESH: return LP_UPLOAD_COST_MESH;
+        case LP_UPLOAD_KIND_IMAGE: return LP_UPLOAD_COST_IMAGE;
+        case LP_UPLOAD_KIND_ANIMATION: return LP_UPLOAD_COST_ANIMATION;
+        case LP_UPLOAD_KIND_SOUND: return LP_UPLOAD_COST_SOUND;
+        case LP_UPLOAD_KIND_MATERIAL: return LP_UPLOAD_COST_MATERIAL;
+        case LP_UPLOAD_KIND_TEXT: return LP_UPLOAD_COST_TEXT;
+    }
+    return 0;
+}
+
+int lp_upload_default_folder_type(LpUploadKind kind) {
+    switch (kind) {
+        case LP_UPLOAD_KIND_MESH: return LP_UPLOAD_FOLDER_MESH;
+        case LP_UPLOAD_KIND_IMAGE: return LP_UPLOAD_FOLDER_IMAGE;
+        case LP_UPLOAD_KIND_ANIMATION: return LP_UPLOAD_FOLDER_ANIMATION;
+        case LP_UPLOAD_KIND_SOUND: return LP_UPLOAD_FOLDER_SOUND;
+        case LP_UPLOAD_KIND_MATERIAL: return LP_UPLOAD_FOLDER_MATERIAL;
+        case LP_UPLOAD_KIND_TEXT: return LP_UPLOAD_FOLDER_TEXT;
+    }
+    return 0;
+}
+
+int lp_upload_script_folder_type(int is_lsl_script) {
+    return is_lsl_script ? LP_UPLOAD_FOLDER_SCRIPT : LP_UPLOAD_FOLDER_TEXT;
+}
+
+int lp_upload_is_ready(LpUploadKind kind, LpMeshConversionStage stage,
+                       int has_inspection, int has_llmesh,
+                       int has_raw_bytes, int has_parse_error) {
+    if (has_parse_error) return 0;
+    switch (kind) {
+        case LP_UPLOAD_KIND_MESH:
+            /* The trunk casts the inspection to
+             * AssetInspection.Mesh first — no Mesh
+             * inspection, no upload, whatever the stage.
+             * GLTF_READY implies the conversion produced a
+             * .glb (the stage is only reached on success);
+             * the caller passes has_llmesh for the non-empty
+             * LLMesh bytes. */
+            if (!has_inspection) return 0;
+            if (stage == LP_MESH_STAGE_GLTF_READY) return has_llmesh ? 1 : 0;
+            if (stage == LP_MESH_STAGE_DIRECT_GLTF_READY)
+                return has_llmesh ? 1 : 0;
+            return 0;
+        case LP_UPLOAD_KIND_MATERIAL:
+            return (has_inspection && has_raw_bytes) ? 1 : 0;
+        default:
+            return has_raw_bytes ? 1 : 0;
+    }
+}
+
+LpStatus lp_upload_format_byte_size(int bytes, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    if (bytes >= 1024 * 1024) {
+        std::snprintf(out, out_len, "%.2f MB",
+                      static_cast<double>(bytes) / (1024.0 * 1024.0));
+    } else if (bytes >= 1024) {
+        std::snprintf(out, out_len, "%.1f KB",
+                      static_cast<double>(bytes) / 1024.0);
+    } else {
+        std::snprintf(out, out_len, "%d B", bytes);
+    }
+    return LP_OK;
+}
+
+LpStatus lp_upload_image_inspect(const unsigned char* bytes, size_t len,
+                                 const char* file_name, int width_px,
+                                 int height_px, LpUploadImageInfo* out) {
+    if (bytes == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    const char* format = nullptr;
+    char ext_upper[32];
+    au_ext_upper(file_name, "IMAGE", ext_upper, sizeof(ext_upper));
+    if (len >= 4 && bytes[0] == 0x89 && bytes[1] == 0x50) {
+        format = "PNG";
+    } else if (len >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
+        format = "JPEG";
+    } else if (len >= 12 && std::memcmp(bytes, "RIFF", 4) == 0 &&
+               std::memcmp(bytes + 8, "WEBP", 4) == 0) {
+        format = "WebP";
+    } else if (len >= 4 && bytes[0] == 0xFF && bytes[1] == 0x4F) {
+        format = "JPEG 2000";
+    } else if (au_has_ext(file_name, "tga")) {
+        format = "TGA";
+    } else if (au_has_ext(file_name, "j2k") ||
+               au_has_ext(file_name, "jp2")) {
+        format = "JPEG 2000";
+    } else {
+        format = ext_upper;
+    }
+    /* %.15s: the format field is 16 bytes; an unknown
+     * extension longer than 15 chars truncates (the trunk's
+     * known formats are all <= 9 chars). */
+    std::snprintf(out->format, sizeof(out->format), "%.15s", format);
+    out->width_px = width_px;
+    out->height_px = height_px;
+    out->byte_size = static_cast<int32_t>(len);
+    out->is_power_of_two =
+        (au_is_power_of_two(width_px) && au_is_power_of_two(height_px))
+            ? 1
+            : 0;
+    return LP_OK;
+}
+
+LpStatus lp_upload_sound_inspect(const unsigned char* bytes, size_t len,
+                                 const char* file_name, LpUploadSoundInfo* out) {
+    if (bytes == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    char ext_upper[32];
+    au_ext_upper(file_name, "AUDIO", ext_upper, sizeof(ext_upper));
+    out->channels = -1;
+    out->sample_rate_hz = -1;
+    out->bits_per_sample = -1;
+    out->duration_sec = -1.0f;
+    out->warning = LP_UPLOAD_SOUND_WARNING_NONE;
+    out->byte_size = static_cast<int32_t>(len);
+
+    /* OggS is magic-only in the trunk — a .ogg extension
+     * with non-OggS bytes is NOT Ogg. */
+    bool is_ogg = len >= 4 && std::memcmp(bytes, "OggS", 4) == 0;
+    if (is_ogg) {
+        std::snprintf(out->format, sizeof(out->format), "Ogg Vorbis (.ogg)");
+        return LP_OK;
+    }
+
+    /* WAV needs size >= 44 and the RIFF/WAVE fourccs — the
+     * extension alone does not make a WAV. */
+    bool is_wav = len >= 44 && std::memcmp(bytes, "RIFF", 4) == 0 &&
+                  std::memcmp(bytes + 8, "WAVE", 4) == 0;
+    if (!is_wav) {
+        std::snprintf(out->format, sizeof(out->format), "%s", ext_upper);
+        out->warning = LP_UPLOAD_SOUND_WARNING_UNRECOGNIZED;
+        return LP_OK;
+    }
+
+    /* RIFF/WAVE chunk walk from offset 12. Chunk step is
+     * dataStart + chunkSize + (chunkSize & 1) — odd-sized
+     * chunks are word-aligned. chunkSize is SIGNED in the
+     * trunk: a negative size breaks the walk; a data chunk
+     * is clamped to the bytes actually present. */
+    int audio_format = -1;
+    int channels = -1;
+    int sample_rate = -1;
+    int byte_rate = 0;
+    int bits = -1;
+    int64_t data_bytes = 0;
+    size_t pos = 12;
+    while (pos + 8 <= len) {
+        int32_t chunk_size = au_i32le(bytes + pos + 4);
+        size_t data_start = pos + 8;
+        if (chunk_size < 0 || data_start > len) break;
+        if (std::memcmp(bytes + pos, "fmt ", 4) == 0 && chunk_size >= 16 &&
+            data_start + 16 <= len) {
+            audio_format = au_u16le(bytes + data_start);
+            channels = au_u16le(bytes + data_start + 2);
+            sample_rate = static_cast<int>(au_u32le(bytes + data_start + 4));
+            byte_rate = static_cast<int>(au_u32le(bytes + data_start + 8));
+            bits = au_u16le(bytes + data_start + 14);
+        } else if (std::memcmp(bytes + pos, "data", 4) == 0) {
+            int64_t avail =
+                static_cast<int64_t>(len - data_start);
+            data_bytes = chunk_size < avail ? chunk_size : avail;
+        }
+        size_t next = data_start + static_cast<size_t>(chunk_size) +
+                      (static_cast<size_t>(chunk_size) & 1);
+        if (next <= pos) break; /* malformed size: stop, do not loop */
+        pos = next;
+    }
+
+    std::snprintf(out->format, sizeof(out->format), "RIFF WAVE (.wav)");
+    out->channels = channels;
+    out->sample_rate_hz = sample_rate;
+    out->bits_per_sample = bits;
+    if (byte_rate > 0 && data_bytes > 0) {
+        out->duration_sec =
+            static_cast<float>(data_bytes) / static_cast<float>(byte_rate);
+    }
+    /* Warning order (trunk): not-PCM ONLY when a fmt chunk
+     * was actually found and its format is not 1 (a missing
+     * fmt chunk leaves audioFormat -1 and warns NOTHING),
+     * then too long, then wrong rate. */
+    if (audio_format != -1 && audio_format != 1) {
+        out->warning = LP_UPLOAD_SOUND_WARNING_NOT_PCM;
+    } else if (out->duration_sec > 30.05f) {
+        out->warning = LP_UPLOAD_SOUND_WARNING_TOO_LONG;
+    } else if (sample_rate >= 0 && sample_rate != 44100) {
+        out->warning = LP_UPLOAD_SOUND_WARNING_WRONG_RATE;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_upload_animation_inspect(const unsigned char* bytes, size_t len,
+                                     const char* file_name,
+                                     LpUploadAnimationInfo* out) {
+    if (bytes == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    out->joint_count = -1;
+    out->frame_count = -1;
+    out->duration_sec = -1.0f;
+    out->priority = -1;
+    out->warning = LP_UPLOAD_ANIMATION_WARNING_NONE;
+    out->byte_size = static_cast<int32_t>(len);
+
+    /* The trunk's HIERARCHY check reads the first 4096
+     * bytes (not 64 — that window belongs to detectKind). */
+    bool is_bvh = au_has_ext(file_name, "bvh") ||
+                  au_trimmed_starts_with(bytes, len < 4096 ? len : 4096,
+                                         "HIERARCHY");
+    if (is_bvh) {
+        int joints = au_count_bvh_joints(bytes, len);
+        int frames = au_parse_frames_after(bytes, len, "Frames:");
+        float frame_time =
+            au_parse_frame_time_after(bytes, len, "Frame Time:");
+        std::snprintf(out->format, sizeof(out->format),
+                      "Biovision Hierarchy (.bvh)");
+        /* jointCount is null in the trunk when there are no
+         * joints (takeIf { it > 0 }). */
+        out->joint_count = joints > 0 ? joints : -1;
+        out->frame_count = frames;
+        if (frames >= 0 && frame_time > 0.0f) {
+            out->duration_sec =
+                static_cast<float>(frames) * frame_time;
+        }
+        if (joints == 0) {
+            out->warning = LP_UPLOAD_ANIMATION_WARNING_NO_HIERARCHY;
+        } else if (out->duration_sec > 60.5f) {
+            out->warning = LP_UPLOAD_ANIMATION_WARNING_TOO_LONG;
+        }
+        return LP_OK;
+    }
+
+    if (len >= 12) {
+        /* Binary .anim header, little-endian: version u16,
+         * subVersion u16, priority i32, duration f32. */
+        int version = au_u16le(bytes);
+        int sub_version = au_u16le(bytes + 2);
+        int priority = au_i32le(bytes + 4);
+        float duration = au_f32le(bytes + 8);
+        bool plausible = version == 1 && sub_version == 0 &&
+                         priority >= -1 && priority <= 6 &&
+                         std::isfinite(duration) && duration >= 0.0f &&
+                         duration <= 600.0f;
+        std::snprintf(out->format, sizeof(out->format), "%s",
+                      plausible ? "Second Life Binary (.anim v1.0)"
+                                : "Animation Binary");
+        /* Duration and priority are null in the trunk when
+         * the header is not plausible (takeIf { plausible }). */
+        out->priority = plausible ? priority : -1;
+        out->duration_sec = plausible ? duration : -1.0f;
+        if (!plausible) {
+            out->warning = LP_UPLOAD_ANIMATION_WARNING_BAD_HEADER;
+        }
+        return LP_OK;
+    }
+
+    std::snprintf(out->format, sizeof(out->format), "Animation");
+    out->warning = LP_UPLOAD_ANIMATION_WARNING_TOO_SMALL;
+    return LP_OK;
+}
+
+LpStatus lp_upload_text_inspect(const unsigned char* bytes, size_t len,
+                                const char* file_name, LpUploadTextInfo* out) {
+    if (bytes == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    bool is_lsl = au_has_ext(file_name, "lsl") ||
+                  (au_text_contains(bytes, len, "default") &&
+                   au_text_contains(bytes, len, "state_entry"));
+    int lines = 1;
+    for (size_t i = 0; i < len; i++) {
+        if (bytes[i] == '\n') lines++;
+    }
+    out->is_lsl_script = is_lsl ? 1 : 0;
+    out->line_count = lines;
+    out->char_count = static_cast<int32_t>(len);
+    out->byte_size = static_cast<int32_t>(len);
+    return LP_OK;
+}
+
+int lp_upload_material_looks_valid(const unsigned char* bytes, size_t len) {
+    if (bytes == nullptr || len == 0) return 0;
+    size_t i = 0;
+    while (i < len && std::isspace(bytes[i])) i++;
+    return (i < len && bytes[i] == '{') ? 1 : 0;
+}
+
+/* --- Collada -> glTF 2.0 --- */
+
+LpStatus lp_collada_axis_transform(float x, float y, float z,
+                                   LpColladaUpAxis up, float* out_x,
+                                   float* out_y, float* out_z) {
+    if (out_x == nullptr || out_y == nullptr || out_z == nullptr)
+        return LP_INVALID_ARGUMENT;
+    switch (up) {
+        case LP_COLLADA_UP_Z_UP:
+            *out_x = x;
+            *out_y = z;
+            *out_z = -y;
+            break;
+        case LP_COLLADA_UP_X_UP:
+            *out_x = -y;
+            *out_y = x;
+            *out_z = z;
+            break;
+        default: /* Y_UP and UNKNOWN: unchanged */
+            *out_x = x;
+            *out_y = y;
+            *out_z = z;
+            break;
+    }
+    return LP_OK;
+}
+
+float lp_collada_shininess_to_roughness(float shininess, int has_shininess) {
+    if (!has_shininess) return 0.85f;
+    float r = 1.0f - (shininess / 128.0f) * 0.85f;
+    if (r < 0.15f) r = 0.15f;
+    if (r > 1.0f) r = 1.0f;
+    return r;
+}
+
+int lp_collada_glb_header_valid(const unsigned char* bytes, size_t len) {
+    if (bytes == nullptr || len < 20) return 0;
+    if (au_u32le(bytes) != LP_COLLADA_GLB_MAGIC) return 0;
+    if (au_u32le(bytes + 4) != LP_COLLADA_GLB_VERSION) return 0;
+    if (au_u32le(bytes + 8) != static_cast<uint32_t>(len)) return 0;
+    if (len % 4 != 0) return 0;
+    if (au_u32le(bytes + 16) != LP_COLLADA_CHUNK_JSON) return 0;
+    uint32_t json_len = au_u32le(bytes + 12);
+    if (20 + static_cast<size_t>(json_len) > len) return 0;
+    return 1;
+}
+
+LpStatus lp_collada_fan_triangulate(const int* vcounts, int vcount_len,
+                                    int corner_count, int* out_tris,
+                                    int out_cap, int* out_count) {
+    if (vcounts == nullptr || out_tris == nullptr || out_count == nullptr ||
+        vcount_len < 0 || corner_count < 0 || out_cap < 0)
+        return LP_INVALID_ARGUMENT;
+    int written = 0;
+    int cursor = 0;
+    for (int i = 0; i < vcount_len; i++) {
+        int vc = vcounts[i];
+        if (vc < 0) return LP_INVALID_ARGUMENT;
+        if (cursor + vc > corner_count) break;
+        for (int k = 1; k <= vc - 2; k++) {
+            if (written + 3 > out_cap) return LP_INVALID_ARGUMENT;
+            out_tris[written++] = cursor;
+            out_tris[written++] = cursor + k;
+            out_tris[written++] = cursor + k + 1;
+        }
+        cursor += vc;
+    }
+    *out_count = written;
+    return LP_OK;
+}
+
+LpColladaUpAxis lp_collada_up_axis_from_string(const char* s) {
+    if (s == nullptr) return LP_COLLADA_UP_Y_UP;
+    while (std::isspace(static_cast<unsigned char>(*s))) s++;
+    size_t n = std::strlen(s);
+    while (n > 0 &&
+           std::isspace(static_cast<unsigned char>(s[n - 1])))
+        n--;
+    if (n == 0) return LP_COLLADA_UP_Y_UP;
+    /* The trunk uppercases the trimmed value before
+     * comparing (upAxis.trim().uppercase()), so the match
+     * is case-insensitive. */
+    if (n == 4 && strncasecmp(s, "Y_UP", 4) == 0)
+        return LP_COLLADA_UP_Y_UP;
+    if (n == 4 && strncasecmp(s, "Z_UP", 4) == 0)
+        return LP_COLLADA_UP_Z_UP;
+    if (n == 4 && strncasecmp(s, "X_UP", 4) == 0)
+        return LP_COLLADA_UP_X_UP;
+    return LP_COLLADA_UP_UNKNOWN;
+}
+
+/* --- Mesh upload encoder --- */
+
+int lp_mesh_quantize(float v, float min_v, float max_v) {
+    if (max_v <= min_v) return 0;
+    float clamped = v < min_v ? min_v : (v > max_v ? max_v : v);
+    float scaled = (clamped - min_v) / (max_v - min_v) * 65535.0f;
+    int q = static_cast<int>(std::round(scaled));
+    if (q < 0) q = 0;
+    if (q > 65535) q = 65535;
+    return q;
+}
+
+LpMeshParser lp_mesh_parse_model_route(const unsigned char* bytes, size_t len,
+                                      const char* file_name) {
+    if (len >= 4 && std::memcmp(bytes, "glTF", 4) == 0)
+        return LP_MESH_PARSER_GLB;
+    if (au_has_ext(file_name, "glb")) return LP_MESH_PARSER_GLB;
+    if (au_has_ext(file_name, "gltf")) return LP_MESH_PARSER_GLTF_JSON;
+    /* First non-whitespace byte '{' means glTF JSON. */
+    for (size_t i = 0; i < len; i++) {
+        if (std::isspace(bytes[i])) continue;
+        if (bytes[i] == '{') return LP_MESH_PARSER_GLTF_JSON;
+        break;
+    }
+    return LP_MESH_PARSER_COLLADA;
+}
+
+int lp_mesh_gltf_json_is_embedded(const char* uri) {
+    if (uri == nullptr) return 0;
+    if (std::strncmp(uri, "data:", 5) != 0) return 0;
+    return std::strstr(uri, ";base64,") != nullptr ? 1 : 0;
+}
+
+int lp_mesh_submesh_vertex_count_ok(int vert_count) {
+    return (vert_count >= 1 && vert_count <= LP_MESH_LLMESH_MAX_VERTICES)
+               ? 1
+               : 0;
+}
+
+/* --- Background asset cache / disk policy --- */
+
+LpStatus lp_asset_cache_bucket_dir_name(LpAssetCacheBucket bucket, char* out,
+                                        size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    const char* dir = nullptr;
+    switch (bucket) {
+        case LP_ASSET_CACHE_BUCKET_SOUNDS: dir = "sounds"; break;
+        case LP_ASSET_CACHE_BUCKET_STREAMING: dir = "streaming"; break;
+        case LP_ASSET_CACHE_BUCKET_TEXTURES: dir = "textures"; break;
+        case LP_ASSET_CACHE_BUCKET_MESHES_ASSETS:
+            dir = "meshes_assets";
+            break;
+        case LP_ASSET_CACHE_BUCKET_GLTF_ASSETS: dir = "gltf_assets"; break;
+        case LP_ASSET_CACHE_BUCKET_DOWNLOADS: dir = "downloads"; break;
+    }
+    if (dir == nullptr) return LP_INVALID_ARGUMENT;
+    std::snprintf(out, out_len, "%s", dir);
+    return LP_OK;
+}
+
+LpStatus lp_asset_cache_bucket_weight(LpAssetCacheBucket bucket, float* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    switch (bucket) {
+        case LP_ASSET_CACHE_BUCKET_SOUNDS: *out = 0.08f; return LP_OK;
+        case LP_ASSET_CACHE_BUCKET_STREAMING: *out = 0.20f; return LP_OK;
+        case LP_ASSET_CACHE_BUCKET_TEXTURES: *out = 0.30f; return LP_OK;
+        case LP_ASSET_CACHE_BUCKET_MESHES_ASSETS: *out = 0.20f; return LP_OK;
+        case LP_ASSET_CACHE_BUCKET_GLTF_ASSETS: *out = 0.15f; return LP_OK;
+        case LP_ASSET_CACHE_BUCKET_DOWNLOADS: *out = 0.07f; return LP_OK;
+    }
+    return LP_INVALID_ARGUMENT;
+}
+
+int lp_asset_cache_bucket_purge_priority(LpAssetCacheBucket bucket) {
+    switch (bucket) {
+        case LP_ASSET_CACHE_BUCKET_DOWNLOADS: return 0;
+        case LP_ASSET_CACHE_BUCKET_SOUNDS: return 1;
+        case LP_ASSET_CACHE_BUCKET_STREAMING: return 2;
+        case LP_ASSET_CACHE_BUCKET_MESHES_ASSETS: return 3;
+        case LP_ASSET_CACHE_BUCKET_TEXTURES: return 4;
+        case LP_ASSET_CACHE_BUCKET_GLTF_ASSETS: return 5;
+    }
+    return -1;
+}
+
+int lp_asset_cache_bucket_purges_before(LpAssetCacheBucket a,
+                                        LpAssetCacheBucket b) {
+    int pa = lp_asset_cache_bucket_purge_priority(a);
+    int pb = lp_asset_cache_bucket_purge_priority(b);
+    if (pa < 0 || pb < 0) return 0;
+    return pa < pb ? 1 : 0;
+}
+
+int lp_asset_cache_key_is_wellformed(const char* key, const char* prefix) {
+    if (key == nullptr || prefix == nullptr) return 0;
+    size_t plen = std::strlen(prefix);
+    if (std::strncmp(key, prefix, plen) != 0) return 0;
+    const char* hex = key + plen;
+    if (std::strlen(hex) != 64) return 0;
+    for (int i = 0; i < 64; i++) {
+        char c = hex[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+            return 0;
+    }
+    return 1;
+}
+
+LpStatus lp_disk_space_policy_clamp(const LpDiskSpacePolicy* in,
+                                    LpDiskSpacePolicy* out) {
+    if (in == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    out->min_free_disk_bytes =
+        in->min_free_disk_bytes < 0 ? 0 : in->min_free_disk_bytes;
+    float high = in->high_water_ratio;
+    if (high < 0.50f) high = 0.50f;
+    if (high > 0.99f) high = 0.99f;
+    float low = in->low_water_ratio;
+    if (low < 0.25f) low = 0.25f;
+    if (low > high) low = high;
+    out->high_water_ratio = high;
+    out->low_water_ratio = low;
+    out->max_asset_age_ms =
+        in->max_asset_age_ms < 0 ? 0 : in->max_asset_age_ms;
+    out->auto_purge_enabled = in->auto_purge_enabled;
+    return LP_OK;
+}
+
+LpPurgeReason lp_disk_purge_reason_select(int stale_removed,
+                                          int low_disk_removed,
+                                          int high_water_removed,
+                                          int force_sweep,
+                                          int usage_over_high_water) {
+    if (low_disk_removed > 0) return LP_PURGE_REASON_LOW_DISK_SPACE;
+    if (high_water_removed > 0) {
+        if (force_sweep && !usage_over_high_water)
+            return LP_PURGE_REASON_MANUAL_MAINTENANCE;
+        return LP_PURGE_REASON_CACHE_HIGH_WATER;
+    }
+    if (stale_removed > 0) return LP_PURGE_REASON_STALE_AGE;
+    return LP_PURGE_REASON_NONE;
+}
+
+int64_t lp_disk_safety_headroom(int64_t min_free_disk_bytes) {
+    if (min_free_disk_bytes <= 0) return 0;
+    int64_t headroom = min_free_disk_bytes / 6;
+    if (headroom > LP_DISK_POLICY_SAFETY_HEADROOM_CAP_BYTES)
+        headroom = LP_DISK_POLICY_SAFETY_HEADROOM_CAP_BYTES;
+    return headroom;
+}
+
+/* --- Predictive texture preloader --- */
+
+int lp_predictive_significant_move(float speed_mps, float turn_dot) {
+    return (speed_mps >= LP_PREDICTIVE_SIGNIFICANT_SPEED_MPS ||
+            turn_dot < LP_PREDICTIVE_SIGNIFICANT_TURN_DOT)
+               ? 1
+               : 0;
+}
+
+float lp_predictive_motion_speed(float dist_moved_m, float dt_sec) {
+    if (dist_moved_m > LP_PREDICTIVE_TELEPORT_JUMP_METERS) return 0.0f;
+    if (dist_moved_m < 0.0f) dist_moved_m = 0.0f;
+    float dt = dt_sec;
+    if (dt < 0.016f) dt = 0.016f;
+    if (dt > 2.0f) dt = 2.0f;
+    float speed = dist_moved_m / dt;
+    if (speed > LP_PREDICTIVE_MAX_SPEED_MPS)
+        speed = LP_PREDICTIVE_MAX_SPEED_MPS;
+    return speed;
+}
+
+float lp_predictive_approach_bonus(float dir_x, float dir_y, float dir_z,
+                                   float inv_dist, float vel_x, float vel_y,
+                                   float vel_z, float speed_mps,
+                                   float turn_dir_x, float turn_dir_y,
+                                   float turn_dir_z, float turn_dot) {
+    (void)inv_dist; /* the trunk passes 1/dist but uses the
+                     * normalized velocity dot only */
+    float bonus = 0.0f;
+    if (speed_mps >= 0.4f) {
+        float len = std::sqrt(vel_x * vel_x + vel_y * vel_y + vel_z * vel_z);
+        if (len > 0.0f) {
+            float dot = (vel_x * dir_x + vel_y * dir_y + vel_z * dir_z) / len;
+            if (dot > 0.0f) bonus += dot * 18.0f;
+        }
+    }
+    if (turn_dot < LP_PREDICTIVE_LOOKAHEAD_TURN_DOT) {
+        float dot = turn_dir_x * dir_x + turn_dir_y * dir_y +
+                    turn_dir_z * dir_z;
+        if (dot > 0.0f) bonus += dot * 22.0f;
+    }
+    return bonus;
+}
+
+float lp_predictive_avatar_score(int is_self, int in_outer_only, float dist_m,
+                                 float approach_bonus) {
+    if (is_self) return 0.0f;
+    if (in_outer_only) return 10.0f + dist_m * 0.6f - approach_bonus;
+    /* In-viewport avatars: 40 + dist * 0.8, NO approach bonus
+     * (the trunk's in-viewport branch). */
+    return 40.0f + dist_m * 0.8f;
+}
+
+float lp_predictive_world_score(float dist_m, float radius_m,
+                                float approach_bonus) {
+    float shrink = radius_m * 2.0f;
+    if (shrink > 12.0f) shrink = 12.0f;
+    return 100.0f + dist_m - shrink - approach_bonus;
+}
+
+/* --- Avatar-system support --- */
+
+int lp_avatar_texture_is_unset(const char* texture_id) {
+    if (texture_id == nullptr) return 1;
+    auto eq_ci = [](const char* a, const char* b) {
+        while (*a != '\0' && *b != '\0') {
+            if (std::tolower(static_cast<unsigned char>(*a)) !=
+                std::tolower(static_cast<unsigned char>(*b)))
+                return false;
+            a++;
+            b++;
+        }
+        return *a == '\0' && *b == '\0';
+    };
+    return (eq_ci(texture_id, LP_AVATAR_TEXTURE_NULL_ID) ||
+            eq_ci(texture_id, LP_AVATAR_TEXTURE_IMG_DEFAULT_AVATAR))
+               ? 1
+               : 0;
+}
+
+int lp_avatar_merge_take_default(int incoming_unset, int prev_unset,
+                                 int authoritative) {
+    return (!incoming_unset && (authoritative || prev_unset)) ? 1 : 0;
+}
+
+int lp_avatar_merge_take_face(int incoming_unset, int prev_concrete,
+                              int authoritative) {
+    return (!prev_concrete || (!incoming_unset && authoritative)) ? 1 : 0;
+}
+
+int lp_avatar_collision_volume_scale_apply(float sx, float sy, float sz,
+                                           float r0, float r1, float r2) {
+    bool unit_scale = sx == 1.0f && sy == 1.0f && sz == 1.0f;
+    float max_row = r0;
+    if (r1 > max_row) max_row = r1;
+    if (r2 > max_row) max_row = r2;
+    return (!unit_scale && max_row > 1.5f) ? 1 : 0;
+}
+
+float lp_avatar_pelvis_offset_effective(int anim_controls_pelvis,
+                                        float pelvis_offset_z) {
+    return anim_controls_pelvis ? 0.0f : pelvis_offset_z;
+}
+
+int lp_avatar_hidden_slot_ready_gated(int ready_set_present,
+                                      int local_id_in_ready) {
+    return (!ready_set_present || local_id_in_ready) ? 1 : 0;
+}
+
+/* --- Session verbs (counted, PROPOSED-ONLY) ---
+ * All twenty return LP_NOT_LINKED: a real upload needs a
+ * live session AND the region's NewFileAgentInventory
+ * capability, which the stub cannot know. Out pointers are
+ * never touched. */
+
+LpStatus lp_upload_has_capability(int* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_upload_new_file_agent_inventory(
+    const char* asset_type, const char* inventory_type,
+    int32_t type_default_folder, const char* name,
+    const unsigned char* payload, size_t payload_len,
+    const char* description, int32_t expected_cost,
+    const char* target_folder_id, int32_t next_owner_mask,
+    char* out_asset_id, size_t out_len) {
+    (void)asset_type;
+    (void)inventory_type;
+    (void)type_default_folder;
+    (void)name;
+    (void)payload;
+    (void)payload_len;
+    (void)description;
+    (void)expected_cost;
+    (void)target_folder_id;
+    (void)next_owner_mask;
+    (void)out_asset_id;
+    (void)out_len;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_upload_texture(const char* name, const unsigned char* bytes,
+                           size_t len, const char* description,
+                           const char* target_folder_id,
+                           int32_t next_owner_mask, char* out_asset_id,
+                           size_t out_len) {
+    (void)name;
+    (void)bytes;
+    (void)len;
+    (void)description;
+    (void)target_folder_id;
+    (void)next_owner_mask;
+    (void)out_asset_id;
+    (void)out_len;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_upload_mesh_model(const char* name, const unsigned char* bytes,
+                              size_t len, const char* description,
+                              const char* target_folder_id,
+                              int32_t next_owner_mask, char* out_asset_id,
+                              size_t out_len) {
+    (void)name;
+    (void)bytes;
+    (void)len;
+    (void)description;
+    (void)target_folder_id;
+    (void)next_owner_mask;
+    (void)out_asset_id;
+    (void)out_len;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_upload_sound_asset(const char* name, const unsigned char* bytes,
+                               size_t len, const char* description,
+                               const char* target_folder_id,
+                               int32_t next_owner_mask, char* out_asset_id,
+                               size_t out_len) {
+    (void)name;
+    (void)bytes;
+    (void)len;
+    (void)description;
+    (void)target_folder_id;
+    (void)next_owner_mask;
+    (void)out_asset_id;
+    (void)out_len;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_upload_animation_asset(const char* name, const unsigned char* bytes,
+                                   size_t len, const char* description,
+                                   const char* target_folder_id,
+                                   int32_t next_owner_mask,
+                                   char* out_asset_id, size_t out_len) {
+    (void)name;
+    (void)bytes;
+    (void)len;
+    (void)description;
+    (void)target_folder_id;
+    (void)next_owner_mask;
+    (void)out_asset_id;
+    (void)out_len;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_upload_material_asset(const char* name, const unsigned char* bytes,
+                                  size_t len, const char* description,
+                                  const char* target_folder_id,
+                                  int32_t next_owner_mask,
+                                  char* out_asset_id, size_t out_len) {
+    (void)name;
+    (void)bytes;
+    (void)len;
+    (void)description;
+    (void)target_folder_id;
+    (void)next_owner_mask;
+    (void)out_asset_id;
+    (void)out_len;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_upload_notecard_asset(const char* name, const unsigned char* bytes,
+                                  size_t len, const char* description,
+                                  const char* target_folder_id,
+                                  int32_t next_owner_mask,
+                                  char* out_asset_id, size_t out_len) {
+    (void)name;
+    (void)bytes;
+    (void)len;
+    (void)description;
+    (void)target_folder_id;
+    (void)next_owner_mask;
+    (void)out_asset_id;
+    (void)out_len;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_upload_script_asset(const char* name, const unsigned char* bytes,
+                                size_t len, const char* description,
+                                const char* target_folder_id,
+                                int32_t next_owner_mask, char* out_asset_id,
+                                size_t out_len) {
+    (void)name;
+    (void)bytes;
+    (void)len;
+    (void)description;
+    (void)target_folder_id;
+    (void)next_owner_mask;
+    (void)out_asset_id;
+    (void)out_len;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_background_cache_start(void) {
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_background_cache_stop(void) {
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_background_cache_flush_pending_writes(void) {
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_background_cache_run_maintenance_now(int force_sweep,
+                                                 LpAutoPurgeSummary* out) {
+    (void)force_sweep;
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_background_cache_gltf_asset(const char* asset_key,
+                                         const unsigned char* payload,
+                                         size_t len) {
+    (void)asset_key;
+    (void)payload;
+    (void)len;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_background_cache_get_cached_gltf_asset(const char* asset_key,
+                                                   unsigned char* out,
+                                                   size_t out_cap,
+                                                   size_t* out_len) {
+    (void)asset_key;
+    (void)out;
+    (void)out_cap;
+    (void)out_len;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_background_cache_prefetch_avatar_assets(int max_avatars,
+                                                    int* out_requested) {
+    (void)max_avatars;
+    (void)out_requested;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_background_cache_telemetry_get(LpBackgroundCacheTelemetry* out) {
+    (void)out;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_predictive_preload_tick(int* out_queued_count) {
+    (void)out_queued_count;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_predictive_preload_set_enabled(int enabled) {
+    (void)enabled;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_predictive_preload_telemetry_get(
+    LpPredictivePreloadTelemetry* out) {
+    (void)out;
+    return LP_NOT_LINKED;
 }
 
 } // extern "C"
