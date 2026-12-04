@@ -13456,3 +13456,128 @@ f86e3ea5ae25ea7a185b95417665e3dcc80f7f21 == local parent tree
 f86e3ea5ae25ea7a185b95417665e3dcc80f7f21 — head gate passed,
 no push race; ref PATCHed, no 422 on the first attempt;
 remote head re-read after = 4c466ced, parent = be65f579).
+
+## Mirror cycle 137 — O3 login profiles + G-D1 diagnostics (Linux) — LANDED (completed late by the cycle-138 leg)
+The cycle-137 leg wrote the code + docs + harness into the
+working tree and verified it but ended before committing;
+the cycle-138 leg inspected the staged/untracked content,
+re-ran the harness, and committed + pushed it as its own
+commit. Source: linkpoint-pc remote main e044a841
+("Modernization 2026-12-04: docked window default +
+maximised + live resize (O2 complete), O3 login (pack
+geometry, LOGIN 4010 title, saved profiles, Aditi/Kitely
+chips, fullscreen-capable), Diagnostics header dialog
+(G-D1)", committed 2026-12-04T16:29:13Z, parent 5f6bfc83;
+AppConfig.kt +70/-7, Main.kt +297/-23, SelfTest.kt
++143/-8, PcDockedWindow.kt +17/-0).
+- Landed: O3 saved-profile contract (LpLoginProfile,
+lp_login_profile_* label/sanitize/upsert/remove/load,
+lp_login_picker_grid_* Aditi/Kitely chips,
+lp_login_form_column_width, lp_login_start_valid; NEVER a
+password — no credential field by construction) + G-D1
+diagnostics dialog contract (LpDiagnosticsSummaryInput,
+lp_diagnostics_summary_line/_count, 8 live lines, honest
+NOT CONNECTED SimStats line) + the O2 docked-default flip
+(layout.docked.enabled default ON, parse `!= "false"`,
+maximised open, live resize lp_layout_docked_resize_viewport,
+880x560 tabbed fallback) in include/linkpoint_base.h,
+docs/O2-DOCKED-SESSION-WINDOW-PARAMETERS.md and
+tools/o2_docked_harness.cpp (V-O2-1 re-pinned, V-O2-13
+added); docs/O3-LOGIN-PROFILES-PARAMETERS.md +
+docs/G-D1-DIAGNOSTICS-DIALOG-PARAMETERS.md;
+tools/modernization_137_harness.cpp + stub extension +
+CMake target.
+- Verified by the completing leg: modernization_137_harness
+compiles clean (g++ -std=c++17 -Wall -Wextra) + runs,
+49/49 [ok]; o2_docked_harness re-run, 193/193 [ok];
+local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+listening); nothing downloaded.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+base .so link (no C ABI export yet); live O3/G-D1 legs
+wait on the .so + Qt 6 + a live session.
+
+PUSH (cycle 137): local commit cf398f5, pushed to
+Kaleaon/linkpoint-linux main as
+4c86e4bfaacf2e3e374f55ba43cfc209aa1d62d0 (remote tree
+79a6c296b9da78f8f8cdc2b0ff4833c27276613d == local tree,
+verified; remote head read fresh immediately before push
+was still 303f7bd6e461401d5e726996aa9bcc59cf771b66, tree
+1e3800c7c4fe0cd0381e7b32ce133d9fce30e2b4 == local parent
+tree — no push race; ref updated, no 422; remote head
+re-read after = 4c86e4bf, parent = 303f7bd6). Push note:
+api_push_generic.py lives at
+~/workspace/linkpoint-design-work/push/api_push_generic.py
+(the brief's linkpoint-repos-work/push/ path does not
+exist); used with GH_REPO_NAME=linkpoint-linux and FULL
+40-char shas.
+
+## Mirror cycle 138 — O7-a slice 1: TOGGLE_HUD rename + alias, atomic layout save, saved viewport (Linux) — LANDED
+Source: linkpoint-pc remote main be19cf5b ("Modernization
+pass 2: O7-a slice 1 (TOGGLE_HUD rename + alias, atomic
+layout save, saved viewport), ...", local twin c257520 in
+pc-seed; PcLayoutModel.kt +14, GamepadMapping.kt +6,
+PcDockedWindow.kt viewport/resize hunks, Main.kt
+layout-save/viewport hunks, SelfTest.kt
+runO7ZenPersistenceChecks, 4 vectors). ONLY slice 1 is
+mirrored — the other six bundle slices (chat modernisation,
+inventory favourites, minimap, adaptive quality, font
+scaling, O4 panels) are queued for later cycles, and the
+Main.kt frame-wiring half of O7-a (D-O7-1/2/4/5/6/7/10 +
+V-O7-1..6/9/10) lands as slice 2. AppConfig.kt +4 in the
+same commit is the adaptive-quality slice, NOT O7-a —
+deliberately not mirrored; the mute_list FLOATING default
+is the O4 slice, likewise not mirrored.
+- Landed: O7-a slice-1 C ABI contract in
+include/linkpoint_base.h (LP_WORLD_TOGGLE_HUD alias
+enumerator, same value as LP_WORLD_TOGGLE_ZEN_HUD;
+lp_world_action_from_name / lp_world_action_name;
+LpWindowGeometry + lp_viewport_save_geometry /
+lp_viewport_restore_geometry; lp_layout_saved_viewport;
+lp_layout_file_path / lp_viewport_file_path (XDG);
+lp_layout_save_atomic — temp file in the same directory +
+fsync + rename(2)) + the two saved-viewport keys written
+by the stub's o1_to_properties_text (additive, schema
+stays v1) + tools/o7a_slice1_harness.cpp (V-O7-7 atomic
+save, V-O7-8 saved viewport, V-O7-11 rename, V-O7-12
+quit-in-Zen, window-geometry vectors; 73 checks) + stub
+extension + CMake target + docs/O7A-SLICE-1-PARAMETERS.md.
+The gamepad harness's pinned serialised-defaults length
+moves 1279 -> 1271 with the rename (TOGGLE_ZEN_HUD is 14
+chars, TOGGLE_HUD 10, twice) — the only other file
+touched, and the delta was verified against the pre-change
+stub (old stub: 1279, 122/122; new stub: 1271, 122/122).
+- Verified: o7a_slice1_harness compiles clean (g++
+-std=c++17 -Wall -Wextra, zero warnings) + runs, 73/73
+[ok]; gamepad_harness re-run 122/122 [ok]; named
+harnesses re-run after the stub change (login, animesh,
+e1_light, macro, e3_light, perf, o2_docked 193/193,
+modernization_137 49/49) — all still base_not_linked as
+expected; full suite TOTAL 8977 [ok] across 100 harnesses
+(8838 cycle-136 baseline + 17 o2 growth from cycle 137 +
+49 cycle-137 + 73 new — exact, no drift), 0 [FAIL] lines,
+zero compile warnings, all exits 0. Run log at goal
+hidden_files/scratch-c138-linux/run_all.log. Local OpenSim
+answers on 127.0.0.1:9000 (HTTP 404 = grid listening; grid
+was UP at cycle start and close, no restore needed);
+nothing downloaded, /tmp harness binaries removed. Disk
+64 GB free at cycle close — ABOVE the 55 GB floor.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+base .so link (no C ABI export yet); live O7-a legs
+(atomic save under crash/interrupt, saved-viewport load
+on a wide monitor, rename alias against old user config
+files) wait on the .so + Qt 6 + a live session; slice 2
+(Main.kt frame wiring, V-O7-1..6/9/10) and the other six
+bundle slices are queued.
+- Catch-up for next cycle: base C ABI export landing ->
+link real .so -> all 100 harnesses live vs local OpenSim
+-> Qt 6 build proof on a machine with Qt.
+
+PUSH (cycle 138): local commit 75db908, pushed to
+Kaleaon/linkpoint-linux main as
+780d13a5b6c3c199538d5f5cc08aac919bbceacb (remote tree
+247abfb486468fcc9e7faec61efb00791b3918fb == local tree,
+verified; remote head read immediately before push was
+still 4c86e4bfaacf2e3e374f55ba43cfc209aa1d62d0, tree
+79a6c296b9da78f8f8cdc2b0ff4833c27276613d == local parent
+tree — no push race; ref updated, no 422; remote head
+re-read after = 780d13a5, parent = 4c86e4bf).
