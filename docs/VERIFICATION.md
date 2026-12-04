@@ -12772,3 +12772,89 @@ verified; remote head read immediately before push was
 still 6a2b0863, tree 45e41fac == local parent tree — no push
 race; ref PATCHed, no 422 on the first attempt; remote head
 re-read after = 15d97634, parent = 6a2b0863).
+
+## Cycle 122 — O1 layout-model core (Dec 3, 2026, ~23:5x CST close)
+- Trunk: linkpoint-pc remote main 6347fa00 ("O1 layout-model
+  core", committed 21:29:44 CST Dec 3, parent 859993c1;
+  PcLayoutModel.kt +933, SelfTest runO1LayoutModelChecks
+  V-O1-1..V-O1-13). Authority verified: local pc-seed HEAD
+  feaa2ed, parent c755625 = O1, O1 tree d47c558e...; heads.sh
+  confirms linkpoint-pc remote head = 6347fa00. Read
+  READ-ONLY; pc-seed untouched.
+- Landed + pushed: O1 C ABI contract in
+  include/linkpoint_base.h (LpLayoutModel: 32-entry
+  dock-slot registry, per-pack geometry for the 6 bridge
+  packs, Zen, persistence schema v1, unobstructed-fraction
+  math; the 0.558 measured value + G-O1-2 open call; HIDDEN
+  closed-panel shape; unknown-palette-keys rule;
+  deliberately NO symbol the base cannot supply yet and NO
+  Qt/Filament implementation) + stub extension (the pure
+  model implemented for real: registry + geometry tables,
+  panel ops, rects, union-area sweep, fail-open
+  persistence loader) + tools/o1_layout_harness.cpp (165
+  checks) + CMake target + docs/O1-LAYOUT-MODEL-PARAMETERS.md.
+  Local commit 1fc33f7 -> remote
+  35636a7a75c0a91efbeda9244457af10f39ed16e (tree ae89f30a
+  == local tree; head read immediately before push was
+  still 09f65a4f, tree 75fd691b == local parent tree — no
+  push race; ref updated directly, no 422 on the first
+  attempt; remote head re-read after = 35636a7a, parent =
+  09f65a4f).
+- CORRECTION CARRIED, NOT FIXED (Windows session 360):
+  V-O1-1's >=0.85 default fraction is NOT attainable with
+  the spec's own default-open set + geometry (toolbar +
+  chat alone cover 16.3%); the vector asserts the true
+  measured 0.558 and records the shortfall as Joe/design's
+  call (G-O1-2). The model is NOT fudged to reach 0.85.
+  Harness-side fixes owned this cycle (both found on the
+  first run, model untouched): V-O1-11's bottom/base id
+  pointers dangled into a reused loop buffer (copied to
+  local arrays), and V-O1-14's run count was evaluated
+  after incrementing (the trunk evaluates it before —
+  13 vectors ran before the 14th call).
+- Verified: o1_layout harness compiles clean (g++
+  -std=c++17 -Wall -Wextra, zero warnings) + runs, all 165
+  stub checks pass (V-O1-1 34, V-O1-2 5, V-O1-3 7, V-O1-4 4,
+  V-O1-5 4, V-O1-6 4, V-O1-7 6, V-O1-8 6, V-O1-9 4,
+  V-O1-10 8, V-O1-11 5, V-O1-12 6, V-O1-13 3, V-O1-14 1
+  named checks, plus 68 shared-helper checks — default_state
+  / panel_state / fraction / to_properties / from_properties
+  returning LP_OK — for 165 total); full suite TOTAL
+  8174 [ok] across 92 harnesses (8009 cycle-121 baseline +
+  165 new — exact, no drift), all exits 0, zero compile
+  warnings, 0 "  [FAIL]" lines; run log at goal
+  hidden_files/scratch-c122-linux/run_all.log (stub
+  compiled once to stub.o, then each harness linked
+  against it). Local OpenSim answers on 127.0.0.1:9000
+  (HTTP 404 = grid listening; grid was UP at cycle start
+  and close, no restore needed); nothing downloaded,
+  /tmp harness binaries removed.
+- Deliberately NOT declared: no Qt widget symbol, no
+  Filament/renderer symbol, no Swing/WinUI adapter symbol
+  (O2), no pack/palette token-colour symbol (layout-theme
+  owns colours), no live-session symbol (the model is
+  pure), no LEAP/camera symbol (U-61 owns the camera).
+- Base-seed untouched (U-67 in flight there). Login screen
+  + start-location control + all prior contracts untouched;
+  all 91 prior harnesses re-run, counts identical to the
+  cycle-121 baseline, zero compile warnings.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live layout legs
+  (default layout vs local OpenSim, pack switch live, Zen
+  toggle live, narrow-window live, layout.conf round-trip
+  in the real ~/.config/linkpoint/ layout) wait on the .so
+  + Qt 6 + a live session; G-O1-2 stays open (the 0.85
+  desktop budget is Joe/design's call); animesh_harness.cpp
+  still has NO CMake target (pre-existing since cycle 2,
+  not fixed here).
+- Catch-up for next cycle: base C ABI export landing ->
+  link real .so -> all 92 harnesses live vs local OpenSim
+  -> Qt 6 build proof on a machine with Qt.
+
+PUSH: local commit 1fc33f7, pushed to Kaleaon/linkpoint-linux
+main as 35636a7a75c0a91efbeda9244457af10f39ed16e (remote tree
+ae89f30aaf5a7b5ecf0f7cf064e0451037e344ed == local tree,
+verified; remote head read immediately before push was
+still 09f65a4f, tree 75fd691b == local parent tree — no push
+race; ref updated directly, no 422 on the first attempt;
+remote head re-read after = 35636a7a, parent = 09f65a4f).
