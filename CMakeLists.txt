@@ -2070,3 +2070,20 @@ add_executable(inventory_favourites_harness
     tools/inventory_favourites_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(inventory_favourites_harness PRIVATE include)
+
+# minimap_rings_harness — mirror cycle 141 (Dec 4, 2026):
+# linkpoint-pc remote main be19cf5b ("Modernization pass 2:
+# ..., minimap range rings + camera wedge, ...", local twin
+# c257520). ONLY slice 4: the three chat-range rings
+# (Whisper 10 m / Chat 20 m / Shout 96 m), the ring radius
+# at a zoom span, the visible-rings filter, the camera
+# bearing from the orbit camera's yaw (-yaw, 0 = north),
+# the bearing point, and the camera FOV wedge (centre +
+# two edge points at +/-30 deg, radius 0.55 x centre).
+# All pure helpers computed for real by the stub; no
+# session verb in this section. Same standing as the other
+# harnesses: a LINK CHECK ONLY. No Qt 6 build.
+add_executable(minimap_rings_harness
+    tools/minimap_rings_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(minimap_rings_harness PRIVATE include)

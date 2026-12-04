@@ -8814,6 +8814,107 @@ LpStatus lp_minimap_waypoint_teleport(void) {
     return LP_NOT_LINKED; /* no session / verb not landed */
 }
 
+/* ---- Minimap range rings + camera wedge (be19cf5b slice 4) ------- */
+/* Pure helpers are computed FOR REAL here (shell-side math
+ * pinned by the PC SelfTest vectors). No session verb in
+ * this section, so nothing here can fail as base_not_linked
+ * — the helpers are the shell's own math, and the wedge's
+ * yaw input is simply absent (NULL provider) until the
+ * Filament 3D view exists. */
+
+static const LpMinimapRangeRing kMinimapRings[LP_MINIMAP_RING_COUNT] = {
+    {"Whisper", LP_MINIMAP_RING_WHISPER_M},
+    {"Chat", LP_MINIMAP_RING_CHAT_M},
+    {"Shout", LP_MINIMAP_RING_SHOUT_M},
+};
+
+int lp_minimap_range_ring(int32_t index, LpMinimapRangeRing* out) {
+    if (out == nullptr) return -1;
+    if (index < 0 || index >= LP_MINIMAP_RING_COUNT) return 0;
+    *out = kMinimapRings[index];
+    return 1;
+}
+
+double lp_minimap_ring_radius_px(double range_m, float span_m,
+                                 int32_t canvas_px) {
+    if (std::isnan(range_m) || range_m < 0.0 || std::isnan(span_m) ||
+        span_m <= 0.0f || canvas_px <= 0)
+        return -1.0;
+    /* Same scale as lp_minimap_project: canvas_px / span_m. */
+    return range_m * (static_cast<double>(canvas_px) /
+                      static_cast<double>(span_m));
+}
+
+int lp_minimap_visible_rings(float span_m, int32_t canvas_px,
+                             LpMinimapRangeRing* out, int32_t max_out) {
+    int count = 0;
+    double edge;
+    int i;
+    if (std::isnan(span_m) || span_m <= 0.0f || canvas_px <= 0)
+        return -1;
+    if (out != nullptr && max_out < 0) return -1;
+    edge = static_cast<double>(canvas_px) / 2.0;
+    for (i = 0; i < LP_MINIMAP_RING_COUNT; i++) {
+        if (lp_minimap_ring_radius_px(kMinimapRings[i].range_m, span_m,
+                                      canvas_px) <= edge) {
+            if (out != nullptr && count < max_out)
+                out[count] = kMinimapRings[i];
+            count++;
+        }
+    }
+    return count;
+}
+
+double lp_minimap_camera_bearing_degrees(float yaw_rad) {
+    double deg;
+    if (std::isnan(yaw_rad) || std::isinf(yaw_rad)) return -1.0;
+    /* -yaw, normalised to [0, 360) — PC cameraBearingDegrees. */
+    deg = -static_cast<double>(yaw_rad) * 180.0 /
+          3.14159265358979323846;
+    deg = std::fmod(deg, 360.0);
+    if (deg < 0.0) deg += 360.0;
+    return deg;
+}
+
+int lp_minimap_bearing_point(double centre, double bearing_deg,
+                             double radius_px, double* px, double* py) {
+    double rad;
+    if (px == nullptr || py == nullptr) return -1;
+    if (std::isnan(centre) || std::isnan(bearing_deg) ||
+        std::isnan(radius_px) || std::isinf(centre) ||
+        std::isinf(bearing_deg) || std::isinf(radius_px) ||
+        radius_px < 0.0)
+        return -1;
+    rad = bearing_deg * 3.14159265358979323846 / 180.0;
+    *px = centre + radius_px * std::sin(rad);
+    *py = centre - radius_px * std::cos(rad);
+    return 1;
+}
+
+int lp_minimap_camera_wedge(double centre, double bearing_deg,
+                            double radius_px, double half_angle_deg,
+                            double* xs, double* ys) {
+    double x1 = 0.0, y1 = 0.0, x2 = 0.0, y2 = 0.0;
+    if (xs == nullptr || ys == nullptr) return -1;
+    if (std::isnan(centre) || std::isnan(bearing_deg) ||
+        std::isnan(radius_px) || std::isnan(half_angle_deg) ||
+        std::isinf(centre) || std::isinf(bearing_deg) ||
+        std::isinf(radius_px) || std::isinf(half_angle_deg) ||
+        radius_px < 0.0 || half_angle_deg <= 0.0 ||
+        half_angle_deg > 90.0)
+        return -1;
+    if (lp_minimap_bearing_point(centre, bearing_deg - half_angle_deg,
+                                 radius_px, &x1, &y1) != 1)
+        return -1;
+    if (lp_minimap_bearing_point(centre, bearing_deg + half_angle_deg,
+                                 radius_px, &x2, &y2) != 1)
+        return -1;
+    xs[0] = centre; ys[0] = centre;
+    xs[1] = x1;     ys[1] = y1;
+    xs[2] = x2;     ys[2] = y2;
+    return 1;
+}
+
 /* ---- Glow / bloom (E-5, design §6) ------------------------------- */
 /* Pure helpers are computed FOR REAL here (the viewer formulas
  * pinned by Glow.kt — buffer resolution, kernel pass count,

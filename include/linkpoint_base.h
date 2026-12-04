@@ -15425,6 +15425,171 @@ LpStatus lp_minimap_waypoint_clear(void);
  * when no waypoint is set.
  */
 LpStatus lp_minimap_waypoint_teleport(void);
+
+/* ---- Minimap range rings + camera wedge (be19cf5b slice 4) -------- */
+/*
+ * Minimap range rings + camera wedge — linkpoint-pc remote main
+ * be19cf5b ("Modernization pass 2: ... minimap range rings +
+ * camera wedge, ...", local twin c257520, tree ac5a4e02),
+ * Minimap.kt +83 lines + SelfTest.kt runPass2Checks V-P2
+ * minimap vectors, mirrored in mirror cycle 141. ONLY slice 4
+ * of that 13-file bundle: O7-a slice 1 (cycle 138), chat
+ * modernisation (cycle 139), inventory favourites (cycle 140),
+ * adaptive quality (slice 5), font scaling (slice 6) and the
+ * O4 panels (slice 7) are NOT folded in here.
+ *
+ * What slice 4 is (Firestorm minimap parity, per the PC
+ * comment): the SL voice/chat ranges — whisper 10 m, say
+ * 20 m, shout 96 m — drawn as concentric rings around the
+ * self marker so range reads at a glance, plus a camera
+ * FOV wedge showing where the 3D camera looks, from the
+ * orbit camera's real yaw. The rings use the same scale as
+ * lp_minimap_project (scale = canvas_px / span_m); a ring
+ * larger than the span is NOT drawn, never clipped into a
+ * lie (PC: radius <= size / 2). The wedge is centre + two
+ * edge points at +/-30 degrees around the camera bearing,
+ * radius 0.55 x centre, filled yellow at alpha 70; the rings
+ * are white at alpha 110 with the label at (centre + 3,
+ * centre - r + 11). The RINGS toggle defaults ON (PC:
+ * showRangeRings = true); it is shell-side UI state, no
+ * C-ABI symbol is minted for it.
+ *
+ * D-U79-5 UPDATE: the U-79 section above says "the self
+ * marker is a plain dot in M2 — no arrow, no FOV wedge".
+ * Slice 4 supersedes that for the CAMERA wedge only: the
+ * wedge comes from the orbit camera's yaw (a real 3D-view
+ * source), never from a guessed heading. ROTATE stays
+ * M3-gated (no heading symbol, no lp_minimap_rotate_*);
+ * the self marker stays a plain dot; the wedge is the
+ * camera's direction, not the avatar's. On Linux the
+ * camera-yaw provider is NULL until the Filament 3D view
+ * exists — the wedge is simply not drawn then, never
+ * invented (PC: cameraYawProvider null -> no wedge).
+ *
+ * COUNTED NAMES: +0. Every symbol in this section is a
+ * pure helper computed for real by the stub — no session
+ * verb, no capabilities key, nothing for the C-ABI claim
+ * to freeze. (The U-79 +4 PROPOSED-ONLY verbs stand
+ * unchanged above.)
+ *
+ * K-MM-R1 (flag, not silently corrected): PC pins the
+ * shout ring at 96.0 m. The SL wiki documents shout as
+ * 100 m (whisper 10 / say 20 / shout 100), and 96 appears
+ * nowhere else in the PC tree — no corroborating constant.
+ * The 96 m value is landed verbatim as-shipped; Firestorm-
+ * source confirmation is owed, and the mirror coordinator
+ * will confirm and fix all five platforms together if 100
+ * is right. The harness pins 96.0 as the landed value.
+ *
+ * Pure helpers in this section (lp_minimap_range_ring,
+ * lp_minimap_ring_radius_px, lp_minimap_visible_rings,
+ * lp_minimap_camera_bearing_degrees,
+ * lp_minimap_bearing_point, lp_minimap_camera_wedge) are
+ * computed FOR REAL by the stub — they are shell-side math
+ * pinned by the PC SelfTest vectors (radius 46.875 at
+ * 20 m / 128 m / 300 px; CLOSE shows Whisper+Chat, FAR
+ * shows all three; bearing -yaw with 0 = north and
+ * -90 deg yaw = east; wedge centre + two edge points,
+ * east edge right of centre).
+ */
+
+/* The three chat-range rings, in PC order (whisper, chat,
+ * shout). The label is the ring's drawn text; range_m is
+ * the ring's radius in metres. */
+typedef struct LpMinimapRangeRing {
+    char label[16];
+    double range_m;
+} LpMinimapRangeRing;
+
+#define LP_MINIMAP_RING_COUNT 3
+#define LP_MINIMAP_RING_WHISPER_M 10.0
+#define LP_MINIMAP_RING_CHAT_M 20.0
+#define LP_MINIMAP_RING_SHOUT_M 96.0
+
+/* Camera wedge: half-angle around the camera bearing (PC
+ * default 30.0 deg) and radius as a fraction of the canvas
+ * centre (PC: centre * 0.55). */
+#define LP_MINIMAP_WEDGE_HALF_ANGLE_DEG 30.0
+#define LP_MINIMAP_WEDGE_RADIUS_FRACTION 0.55
+
+/*
+ * lp_minimap_range_ring — the i-th pinned ring (0 = Whisper
+ * 10 m, 1 = Chat 20 m, 2 = Shout 96 m). Fills `out`.
+ * Returns 1 on success, 0 for an out-of-range index,
+ * -1 for a NULL out. Pure helper: computed for real by
+ * the stub.
+ */
+int lp_minimap_range_ring(int32_t index, LpMinimapRangeRing* out);
+
+/*
+ * lp_minimap_ring_radius_px — a ring's radius in canvas
+ * pixels at a zoom span (PC minimapRingRadiusPx): range_m *
+ * (canvas_px / span_m). Returns the radius, or -1.0 for
+ * invalid arguments (negative/NaN range, span_m <= 0 or
+ * NaN, canvas_px <= 0). Pure helper: computed for real by
+ * the stub. Survey: 20 m at span 128 m on a 300 px canvas
+ * = 46.875 px.
+ */
+double lp_minimap_ring_radius_px(double range_m, float span_m,
+                                 int32_t canvas_px);
+
+/*
+ * lp_minimap_visible_rings — the rings that fit inside the
+ * edge circle at this zoom (PC visibleRangeRings): a ring
+ * is drawn only when its radius is <= canvas_px / 2.
+ * Fills `out` (up to max_out entries, in ring order) when
+ * out is non-NULL and max_out > 0, and returns the full
+ * visible count (which may exceed max_out). Returns -1 for
+ * invalid arguments (span_m <= 0 or NaN, canvas_px <= 0,
+ * max_out < 0 with a non-NULL out). Pure helper: computed
+ * for real by the stub. Survey: CLOSE (64 m, 300 px) shows
+ * Whisper + Chat; FAR (256 m, 300 px) shows all three.
+ */
+int lp_minimap_visible_rings(float span_m, int32_t canvas_px,
+                             LpMinimapRangeRing* out, int32_t max_out);
+
+/*
+ * lp_minimap_camera_bearing_degrees — the camera's bearing
+ * on the north-up minimap, from the orbit camera's yaw
+ * (PC cameraBearingDegrees): forward2d is (-sin yaw,
+ * cos yaw), whose bearing (atan2(dx, dy), clockwise from
+ * north) is exactly -yaw, normalised to [0, 360).
+ * yaw 0 = north (0 deg); yaw -PI/2 = east (90 deg).
+ * Returns the bearing in degrees, or -1.0 for a NaN/infinite
+ * yaw. Pure helper: computed for real by the stub.
+ */
+double lp_minimap_camera_bearing_degrees(float yaw_rad);
+
+/*
+ * lp_minimap_bearing_point — a point on the canvas at
+ * bearing_deg and radius_px from the centre (PC
+ * minimapBearingPoint, north-up): px = centre +
+ * radius_px * sin(bearing), py = centre - radius_px *
+ * cos(bearing). Fills `px`/`py`. Returns 1 on success,
+ * -1 for invalid arguments (NULL out, NaN/infinite inputs,
+ * negative radius). Pure helper: computed for real by the
+ * stub. Survey: centre 150, bearing 90 deg, radius 80 px
+ * = (230, 150).
+ */
+int lp_minimap_bearing_point(double centre, double bearing_deg,
+                             double radius_px, double* px, double* py);
+
+/*
+ * lp_minimap_camera_wedge — the camera FOV wedge polygon
+ * (PC cameraWedgePoints): centre + two edge points at
+ * +/-half_angle_deg around bearing_deg, at radius_px.
+ * Fills xs[3]/ys[3]: [0] is the centre, [1] the
+ * bearing-half_angle edge, [2] the bearing+half_angle edge.
+ * Returns 1 on success, -1 for invalid arguments (NULL out,
+ * NaN/infinite inputs, negative radius, half_angle_deg
+ * <= 0 or > 90). Pure helper: computed for real by the
+ * stub. Survey: wedge(150, 90 deg, 80 px) has 3 points and
+ * its [2] edge point lies right of centre (x > 150).
+ */
+int lp_minimap_camera_wedge(double centre, double bearing_deg,
+                            double radius_px, double half_angle_deg,
+                            double* xs, double* ys);
+
 /* ---- Glow / bloom (E-5, design §6) --------------------------------- */
 /*
  * Glow / bloom — design §6 E-5, CLOSED in the Android trunk
