@@ -22003,4 +22003,128 @@ LpStatus lp_render_get_display_power_telemetry(
     return LP_NOT_LINKED;
 }
 
+/* ==========================================================================
+ * WATER RENDER-TARGET PASS — mirror cycle 117 (Dec 3, 2026).
+ * Pure helpers are computed FOR REAL from the trunk rules pinned in
+ * include/linkpoint_base.h (WaterRenderLayers.kt +
+ * RefractionPass.kt, 9ec76b87); the pass lifecycle fails honestly
+ * (LP_NOT_LINKED / NULL) — the stub has no Filament engine, so no
+ * pass ever exists here. The texture is unconsumed on the trunk:
+ * no readback / sampler symbol is implemented, and none is faked.
+ * ========================================================================== */
+
+int lp_water_render_layer_mask(uint32_t mask) {
+    /* WaterRenderLayers.waterOnlyLayerMask: bits 0-1 replaced
+     * by WATER_LAYER_VALUES (0x02), higher bits kept. */
+    return static_cast<int>(
+        (mask & ~static_cast<uint32_t>(LP_WATER_RENDER_LAYER_SELECT)) |
+        static_cast<uint32_t>(LP_WATER_RENDER_LAYER_VALUES));
+}
+
+int lp_water_render_layer_is_on_water(uint32_t mask) {
+    /* WaterRenderLayers.isOnWaterLayer. */
+    return (mask & static_cast<uint32_t>(LP_WATER_RENDER_LAYER_MASK)) != 0
+               ? 1
+               : 0;
+}
+
+int lp_water_render_layer_water_visible(uint32_t visible_layers) {
+    /* WaterRenderLayers.waterVisible. */
+    return (visible_layers &
+            static_cast<uint32_t>(LP_WATER_RENDER_LAYER_MASK)) != 0
+               ? 1
+               : 0;
+}
+
+int lp_water_render_entity_on_water_layer(LpWaterLayerEntity kind) {
+    /* The three trunk call sites move; OTHER (and any
+     * out-of-range kind) stays on layer 0. The underwater
+     * variant is not a kind — it rides the prim surface. */
+    switch (kind) {
+        case LP_WATER_LAYER_ENTITY_REGION_WATER:
+        case LP_WATER_LAYER_ENTITY_PRIM_SURFACE:
+        case LP_WATER_LAYER_ENTITY_FINITE_BOX_WALL:
+            return 1;
+        case LP_WATER_LAYER_ENTITY_OTHER:
+        default:
+            return 0;
+    }
+}
+
+LpStatus lp_water_refraction_target_size(
+    int viewport_width, int viewport_height,
+    int* out_w, int* out_h) {
+    if (out_w == nullptr || out_h == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* RefractionPass.resize: integer division, then
+     * coerceAtLeast(1) per dimension. C++ int division
+     * truncates toward zero exactly like Kotlin's. */
+    int w = viewport_width / LP_WATER_REFRACTION_TARGET_DIVISOR;
+    int h = viewport_height / LP_WATER_REFRACTION_TARGET_DIVISOR;
+    if (w < LP_WATER_REFRACTION_TARGET_MIN_SIZE) {
+        w = LP_WATER_REFRACTION_TARGET_MIN_SIZE;
+    }
+    if (h < LP_WATER_REFRACTION_TARGET_MIN_SIZE) {
+        h = LP_WATER_REFRACTION_TARGET_MIN_SIZE;
+    }
+    *out_w = w;
+    *out_h = h;
+    return LP_OK;
+}
+
+LpStatus lp_water_refraction_target_describe(
+    int viewport_width, int viewport_height,
+    LpWaterRefractionTarget* out) {
+    if (out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    int w = 0, h = 0;
+    LpStatus st = lp_water_refraction_target_size(
+        viewport_width, viewport_height, &w, &h);
+    if (st != LP_OK) {
+        return st;
+    }
+    out->viewport_width = viewport_width;
+    out->viewport_height = viewport_height;
+    out->target_width = w;
+    out->target_height = h;
+    /* Fixed trunk shape (RefractionPass.resize): 1 level
+     * each; colour RGBA8 + SAMPLEABLE; depth DEPTH24. */
+    out->color_levels = 1;
+    out->depth_levels = 1;
+    out->color_is_rgba8 = 1;
+    out->color_sampleable = 1;
+    out->depth_is_depth24 = 1;
+    return LP_OK;
+}
+
+LpWaterRefractionPass* lp_water_refraction_pass_create(void) {
+    return nullptr; /* base_not_linked: no Filament engine */
+}
+
+void lp_water_refraction_pass_destroy(LpWaterRefractionPass* pass) {
+    (void)pass; /* no-op on NULL */
+}
+
+LpStatus lp_water_refraction_pass_resize(
+    LpWaterRefractionPass* pass,
+    int viewport_width, int viewport_height) {
+    (void)viewport_width;
+    (void)viewport_height;
+    if (pass == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_water_refraction_pass_render(LpWaterRefractionPass* pass) {
+    if (pass == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_water_refraction_pass_is_ready(
+    const LpWaterRefractionPass* pass, int* out) {
+    if (pass == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
 } // extern "C"

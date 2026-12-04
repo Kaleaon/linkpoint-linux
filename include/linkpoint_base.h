@@ -33695,7 +33695,12 @@ LpStatus lp_water_prim_volumetric_modulate(
  * the render-target pass will implement, not the pass:
  * water.mat and underwater.mat have NO R/D/P/a/b
  * consumer today, and this chunk does not pretend
- * otherwise. The spec itself allows ignoring
+ * otherwise. UPDATE cycle 117: the scaffold HAS now
+ * landed on the trunk (9ec76b87 — RefractionPass, second
+ * View + half-res offscreen target; the texture is still
+ * unconsumed, no shader reads it yet) and is carried as
+ * a contract in the WATER RENDER-TARGET PASS section at
+ * the end of this header. The spec itself allows ignoring
  * renderer-specific keys a renderer cannot support; the
  * keys are parsed and resolved here so the pass can grow
  * into them without a second parse. No .mat change, no
@@ -33854,10 +33859,11 @@ LpStatus lp_water_prim_refraction_resolve(
 
 /* Deliberately NOT declared here (do not add without a
  * trunk-or-base source): no render-target / screen-sample
- * symbol (the pass does not exist yet — no RenderTarget
- * / readPixels on the trunk, no SwapChain but the surface
- * one; the shell's observable end is the plan through the
- * pure helper above); no Snell ray-bend helper beyond
+ * symbol IN THIS SECTION (UPDATE cycle 117: the scaffold
+ * now exists on the trunk, 9ec76b87, and its contract
+ * lives in the WATER RENDER-TARGET PASS section at the
+ * end of this header — the shell's observable end for
+ * the plan stays the pure helper above); no Snell ray-bend helper beyond
  * eta (the pass bends the ray; the resolver only carries
  * eta); no fog/attenuation helper for D (D is carried in
  * the plan for the pass's fog — the pass, not this
@@ -34476,6 +34482,331 @@ LpStatus lp_render_get_display_power_telemetry(
  * auto-purge prefs (cache_auto_purge_enabled /
  * cache_min_free_disk_mb are the asset/cache half, queued); no Qt
  * symbol (Qt 6 owns only the surrounding UI). */
+
+/* ==================================================================
+ * WATER RENDER-TARGET PASS — the screen-sample pass scaffold,
+ * mirror cycle 117 (Dec 3, 2026), trunk Linkpoint-Android
+ * remote main 9ec76b87 (parent 738b1860, committed
+ * 2026-12-03T22:59:21Z = 16:59:21 CST, pushed 17:23:25 CST;
+ * "feat(water): render-target pass scaffold — water layer +
+ * second View + offscreen target"; CI #56 + Publish #77
+ * completed/success, v2.0.0.77 live). Files in 9ec76b87 (6,
+ * +288/−3): core/.../scene/WaterRenderLayers.kt (new, +69)
+ * + core/.../WaterRenderLayersTest.kt (new, +60, 10/10)
+ * + app/.../world/RefractionPass.kt (new, +122)
+ * + WorldRenderer.kt (+20) + WaterPrimRenderer.kt (+11/−2)
+ * + EnvironmentRenderer.kt (+6/−1). All six blobs fetched via
+ * the GitHub API PAT route this cycle and SHA-1-verified by
+ * recomputation (git blob frame, all MATCH; saved in goal
+ * hidden_files/scratch-c117-linux/ with commit.json +
+ * compare.json). Do NOT re-derive the values below from
+ * the stale local Android tree.
+ *
+ * WHAT THIS IS: the scaffold for the screen-sample pass the
+ * cycle-112 R/D/P resolver was written for (BF-RDP-3, the
+ * cycle-112 recorded next chunk). Water entities move onto
+ * their own Filament layer (bit 1); a second View renders
+ * the same Scene from the same Camera into a half-res
+ * offscreen target with the water layer deselected, so the
+ * target holds the scene behind the water. This section
+ * carries the layer assignment + the target shape + the
+ * pass lifecycle as a C ABI contract. It is a SCAFFOLD:
+ * the texture is NOT sampled by any shader yet — water.mat
+ * has no refraction sampler and the resolved R/D/P offset
+ * is not applied anywhere. R/D/P still change no pixel
+ * until the shader-consumption chunk lands. This chunk
+ * does not pretend otherwise.
+ *
+ * THE MODEL (WaterRenderLayers.kt + RefractionPass.kt,
+ * trunk choices — Filament's own defaults govern the
+ * rest):
+ * - Layers are an 8-bit mask. A renderable defaults to
+ *   layer 0 only (mask 0x01 — RenderableManager.h: "By
+ *   default, this is 0x1") and a View shows only layer 0
+ *   by default (View.h: "By default, only layer 0
+ *   (bitmask 0x01) is visible"). Water lives on bit 1
+ *   (WATER_LAYER = 1, mask 0x02) — the trunk choice; no
+ *   other layer is assigned yet, so bit 1 is free for
+ *   the whole water set.
+ * - Which entities move: the region water (Environment
+ *   Renderer, one 3072 m quad), the prim-water surfaces
+ *   (WaterPrimRenderer, one entity per kept prim) and the
+ *   finite-box walls (WaterPrimRenderer, one entity per
+ *   kept wall) — all three call .layerMask(SELECT,
+ *   VALUES) = .layerMask(0x03, 0x02), i.e. bits 0–1 are
+ *   replaced by 0x02 and all higher bits are kept
+ *   (waterOnlyLayerMask). The underwater variant swaps
+ *   material instances on the SAME surface entity, so it
+ *   needs no separate layer and moves with the surface.
+ *   Nothing else moves: non-water renderables stay on
+ *   layer 0.
+ * - The main View opts INTO water explicitly
+ *   (view.setLayerEnabled(WATER_LAYER, true)) — without
+ *   it the water would vanish from the main render,
+ *   because a View shows only layer 0 by default. Main
+ *   view layers: 0x03 (layer 0 + water).
+ * - The refraction View opts OUT of water
+ *   (view.setLayerEnabled(WATER_LAYER, false)) — the
+ *   explicit form of the default, surviving any later
+ *   main-View layer change. Refraction view layers:
+ *   0x01 (layer 0 only).
+ * - The target is half the viewport size, same aspect
+ *   (the main Camera's projection stays valid):
+ *   w = max(viewportWidth / 2, 1), h =
+ *   max(viewportHeight / 2, 1) — integer division, then
+ *   coerceAtLeast(1). It has its OWN depth texture: the
+ *   pass renders a full 3D scene, so it needs depth
+ *   testing, not just a colour attachment. Colour:
+ *   RGBA8, 1 level, SAMPLER_2D, COLOR_ATTACHMENT |
+ *   SAMPLEABLE. Depth: DEPTH24, 1 level, SAMPLER_2D,
+ *   DEPTH_ATTACHMENT. RenderTarget: COLOR0 = colour,
+ *   DEPTH = depth; view.viewport = (0, 0, w, h).
+ * - Frame-loop hook (WorldRenderer, mono path only):
+ *   resize in surfaceChanged; render in doFrame between
+ *   beginFrame and endFrame, BEFORE the main view;
+ *   destroy with the renderer. resize is a no-op when
+ *   the size is unchanged and a target already exists;
+ *   render is a no-op before the first resize. The
+ *   stereoscopic preview and the 360° cubemap capture
+ *   get NO refraction pass yet (the texture is
+ *   unconsumed; a per-eye pass is a follow-up for the
+ *   shader-consumption chunk).
+ * - Trunk verification: verify-plan.sh scoped ALL RUNS
+ *   OK (175 core incl. new WaterRenderLayersTest 10/10
+ *   + 50 material tests) + WORLD COMPILE OK. Labelled
+ *   unverified until a device/CI run proves it (repo
+ *   AGENTS.md: only compile-verification exists for
+ *   app/.../world/).
+ *
+ * TRUNK VECTORS (WaterRenderLayersTest.kt, 10/10 —
+ * transcribed in docs/WATER-RENDER-TARGET-PARAMETERS.md
+ * §2 and checked by tools/water_target_harness.cpp):
+ * waterLayerIsBitOne, defaultLayerIsBitZero,
+ * mainViewShowsDefaultPlusWater,
+ * refractionViewShowsDefaultOnly,
+ * layerMaskSelectAndValues,
+ * defaultRenderableMovesToWaterOnly,
+ * waterOnlyKeepsHigherBits, waterOnlyIsIdempotent,
+ * isOnWaterLayer, waterVisiblePredicate.
+ *
+ * TRAPS (do not "fix" them): the main View must opt
+ * in — a View shows layer 0 ONLY by default, so the
+ * scaffold without setLayerEnabled(WATER_LAYER, true)
+ * deletes the water from the main render; the
+ * refraction View's deselect is the explicit form of
+ * the default, not a redundant call; waterOnlyLayer
+ * Mask replaces bits 0–1 and KEEPS higher bits (0xFF
+ * -> 0xFE, not 0x02 — a renderable with other layers
+ * keeps them); the half-res target keeps the aspect
+ * by halving BOTH dimensions (the Camera projection
+ * is untouched); the target is half-res, NOT
+ * quarter-area by a different rule — w/2 AND h/2;
+ * the depth texture is NOT optional — a full 3D scene
+ * without depth testing is not the pass; the texture
+ * is unconsumed — declaring a sampler / readback
+ * symbol now would be inventing the next chunk;
+ * stereo + cubemap have no pass — a caller rendering
+ * them must not assume a refraction texture exists
+ * for those paths.
+ *
+ * COUNTED NAMES (this section): +5 session verbs — the
+ * pass lifecycle (create / destroy / resize / render /
+ * is_ready). The pure helpers (layer-mask math, target
+ * size + describe, entity predicate) are computed for
+ * real by the stub and are NOT counted names, exactly
+ * as the cycle-105/109/111/112 pure helpers. */
+
+/* Water layer bit index (WaterRenderLayers.WATER_LAYER).
+ * Bit 1 is the trunk choice for water; no other layer
+ * is assigned yet. */
+#define LP_WATER_RENDER_LAYER 1
+/* Mask with only the water bit set. */
+#define LP_WATER_RENDER_LAYER_MASK 0x02
+/* Mask with only the default layer (layer 0) set. */
+#define LP_WATER_RENDER_DEFAULT_LAYER_MASK 0x01
+/* Layers the main View shows: default + water. */
+#define LP_WATER_RENDER_MAIN_VIEW_LAYERS 0x03
+/* Layers the refraction View shows: default only —
+ * water excluded. */
+#define LP_WATER_RENDER_REFRACTION_VIEW_LAYERS 0x01
+/* The `select` argument for RenderableManager.Builder
+ * .layerMask when moving an entity onto the water layer:
+ * bits 0 and 1 are the ones this pass owns, everything
+ * above bit 1 is left alone. */
+#define LP_WATER_RENDER_LAYER_SELECT 0x03
+/* The `values` argument paired with
+ * LP_WATER_RENDER_LAYER_SELECT: bit 1 set, bit 0 clear
+ * — the entity ends up on the water layer only. */
+#define LP_WATER_RENDER_LAYER_VALUES 0x02
+/* Target-size divisor: the refraction target is half
+ * the viewport in each dimension (RefractionPass
+ * .resize). */
+#define LP_WATER_REFRACTION_TARGET_DIVISOR 2
+/* Target-size floor: a 1×1 viewport still gets a 1×1
+ * target (coerceAtLeast(1) on each dimension). */
+#define LP_WATER_REFRACTION_TARGET_MIN_SIZE 1
+
+/* Which water entity kind a layer move applies to
+ * (the three trunk call sites, plus OTHER for the
+ * negative case — non-water renderables stay on
+ * layer 0 and never move). The underwater variant is
+ * NOT a fourth kind: it swaps material instances on
+ * the same surface entity. */
+typedef enum LpWaterLayerEntity {
+    LP_WATER_LAYER_ENTITY_REGION_WATER = 0,
+    LP_WATER_LAYER_ENTITY_PRIM_SURFACE = 1,
+    LP_WATER_LAYER_ENTITY_FINITE_BOX_WALL = 2,
+    LP_WATER_LAYER_ENTITY_OTHER = 3
+} LpWaterLayerEntity;
+
+/* The refraction target shape (RefractionPass.resize):
+ * the half-res offscreen target for one viewport size.
+ * Colour is RGBA8, 1 level, SAMPLER_2D, COLOR_ATTACHMENT
+ * | SAMPLEABLE; depth is DEPTH24, 1 level, SAMPLER_2D,
+ * DEPTH_ATTACHMENT. The fields below are 1 exactly when
+ * the trunk shape holds — they are the contract, not
+ * runtime probes. */
+typedef struct {
+    int viewport_width;
+    int viewport_height;
+    int target_width;
+    int target_height;
+    int color_levels;
+    int depth_levels;
+    int color_is_rgba8;
+    int color_sampleable;
+    int depth_is_depth24;
+} LpWaterRefractionTarget;
+
+/* Opaque refraction pass (one per session, owned by the
+ * shell's Filament renderer — the WorldRenderer
+ * analogue). The stub has no Filament engine, so create
+ * returns NULL until the export lands. */
+typedef struct LpWaterRefractionPass LpWaterRefractionPass;
+
+/*
+ * lp_water_render_layer_mask — WaterRenderLayers
+ * .waterOnlyLayerMask: the renderable mask that results
+ * from moving `mask` onto the water layer only: bits
+ * 0–1 are replaced by LP_WATER_RENDER_LAYER_VALUES,
+ * all higher bits are kept. A default renderable
+ * (0x01) becomes 0x02; 0xFF becomes 0xFE. Pure: the
+ * stub computes it for real.
+ */
+int lp_water_render_layer_mask(uint32_t mask);
+
+/*
+ * lp_water_render_layer_is_on_water — WaterRenderLayers
+ * .isOnWaterLayer: true (1) when `mask` has the water
+ * bit set, else 0. Pure: the stub computes it for real.
+ */
+int lp_water_render_layer_is_on_water(uint32_t mask);
+
+/*
+ * lp_water_render_layer_water_visible — WaterRenderLayers
+ * .waterVisible: true (1) when a View showing
+ * `visible_layers` renders the water layer, else 0.
+ * Pure: the stub computes it for real.
+ */
+int lp_water_render_layer_water_visible(uint32_t visible_layers);
+
+/*
+ * lp_water_render_entity_on_water_layer — 1 when an
+ * entity of `kind` moves onto the water layer in this
+ * pass (region water, prim-water surfaces, finite-box
+ * walls), 0 for LP_WATER_LAYER_ENTITY_OTHER and for any
+ * out-of-range kind. The underwater variant is not a
+ * kind: it rides the prim surface's entity. Pure: the
+ * stub computes it for real.
+ */
+int lp_water_render_entity_on_water_layer(LpWaterLayerEntity kind);
+
+/*
+ * lp_water_refraction_target_size — RefractionPass
+ * .resize halving: w = max(viewport_width / 2, 1),
+ * h = max(viewport_height / 2, 1) — integer division,
+ * then coerceAtLeast(1) per dimension. Returns LP_OK;
+ * LP_INVALID_ARGUMENT when out_w or out_h is NULL.
+ * Pure: the stub computes it for real.
+ */
+LpStatus lp_water_refraction_target_size(
+    int viewport_width, int viewport_height,
+    int* out_w, int* out_h);
+
+/*
+ * lp_water_refraction_target_describe — the full target
+ * shape for one viewport size: the half-res size from
+ * lp_water_refraction_target_size plus the fixed
+ * format fields (colour RGBA8 / 1 level / sampleable,
+ * depth DEPTH24 / 1 level). Returns LP_OK;
+ * LP_INVALID_ARGUMENT when out is NULL. Pure: the stub
+ * computes it for real.
+ */
+LpStatus lp_water_refraction_target_describe(
+    int viewport_width, int viewport_height,
+    LpWaterRefractionTarget* out);
+
+/*
+ * lp_water_refraction_pass_create / _destroy — own one
+ * refraction pass. create returns NULL until the export
+ * lands (base_not_linked); destroy accepts NULL
+ * (no-op). One pass per session.
+ */
+LpWaterRefractionPass* lp_water_refraction_pass_create(void);
+void lp_water_refraction_pass_destroy(LpWaterRefractionPass* pass);
+
+/*
+ * lp_water_refraction_pass_resize — (re)create the
+ * offscreen target at half the viewport size (the
+ * surfaceChanged hook). No-op when the size is
+ * unchanged and a target already exists; safe to call
+ * before the first frame. Returns LP_OK;
+ * LP_INVALID_ARGUMENT when pass is NULL;
+ * LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_water_refraction_pass_resize(
+    LpWaterRefractionPass* pass,
+    int viewport_width, int viewport_height);
+
+/*
+ * lp_water_refraction_pass_render — render the
+ * behind-water scene into the target (the doFrame mono
+ * -path hook, before the main view, between beginFrame
+ * and endFrame). No-op before the first resize.
+ * Returns LP_OK; LP_INVALID_ARGUMENT when pass is
+ * NULL; LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_water_refraction_pass_render(LpWaterRefractionPass* pass);
+
+/*
+ * lp_water_refraction_pass_is_ready — 1 into *out once
+ * a target exists (i.e. after the first resize), 0
+ * before. Returns LP_OK; LP_INVALID_ARGUMENT when pass
+ * or out is NULL; LP_NOT_LINKED until the export lands
+ * (the stub never has a target to report).
+ */
+LpStatus lp_water_refraction_pass_is_ready(
+    const LpWaterRefractionPass* pass, int* out);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no readback / screen-sample
+ * symbol (the texture is NOT sampled by any shader yet
+ * — water.mat has no refraction sampler; the next chunk
+ * owns the sample + the resolved R/D/P offset); no
+ * shader-consumption symbol (no .mat declares the
+ * refraction texture); no per-eye / stereo pass symbol
+ * (mono path only — the stereoscopic preview and the
+ * 360° cubemap capture get no refraction pass yet); no
+ * Filament Texture / RenderTarget / View handle symbol
+ * (Filament-owned objects stay shell-side; the ABI
+ * carries the layer + target contract, not the
+ * handles); no surfaceChanged symbol beyond the pass
+ * resize (the shell calls resize from its own
+ * surfaceChanged); no underwater-variant layer symbol
+ * (same entity, material swap only); no layer
+ * assignment for any other entity kind (bit 1 is
+ * water's alone; no other layer is assigned yet); no
+ * Qt symbol (Qt 6 owns only the surrounding UI). */
 
 #ifdef __cplusplus
 }

@@ -1776,3 +1776,21 @@ add_executable(render_settings_harness
     tools/render_settings_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(render_settings_harness PRIVATE include)
+
+# water_target_harness — mirror cycle 117 (Dec 3, 2026):
+# Water render-target pass scaffold from Android remote main
+# 9ec76b87 ("feat(water): render-target pass scaffold — water
+# layer + second View + offscreen target"). The pure helpers
+# (layer-mask math, target size + describe, entity predicate)
+# are computed for real by the stub against the trunk's
+# WaterRenderLayers.kt + RefractionPass.kt rules and the
+# WaterRenderLayersTest 10/10 vectors; the pass lifecycle
+# (create / destroy / resize / render / is_ready) fails
+# honestly (no Filament engine in the stub). The texture is
+# unconsumed on the trunk — no readback / sampler symbol is
+# declared or checked. Same standing as the other harnesses:
+# a LINK CHECK ONLY. No Qt 6 build.
+add_executable(water_target_harness
+    tools/water_target_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(water_target_harness PRIVATE include)

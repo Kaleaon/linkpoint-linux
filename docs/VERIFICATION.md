@@ -12231,3 +12231,104 @@ Graphics panel UI is specified in the parameters doc, not built
 Catch-up for next cycle: base C ABI export landing → link real .so →
 all 87 harnesses live vs local OpenSim → Qt 6 build proof on a
 machine with Qt.
+
+## Cycle 117 — water render-target pass scaffold (Dec 3, 2026)
+
+Mirror target: Android trunk commit
+9ec76b8764c92d125aded992f11fd2628753b171 (parent
+738b1860b69ba1c8903ce0e9b801bb9ae8277caf, tree
+a36a4d0c2065b53e39a35979d047789099987372, committed
+2026-12-03T22:59:21Z = 16:59:21 CST, pushed 17:23:25 CST;
+"feat(water): render-target pass scaffold — water layer +
+second View + offscreen target"; CI #56 + Publish #77
+completed/success, v2.0.0.77 live). 6 files +288/−3, all six
+blobs fetched via the GitHub API PAT route and SHA-1-verified
+by recomputation (git blob frame, all MATCH): WaterRenderLayers.kt
+e2912daa… (2,947 B), WaterRenderLayersTest.kt 6e9c7e9c…
+(2,122 B), RefractionPass.kt 09b1d311… (5,052 B),
+WorldRenderer.kt 80a62181… (143,756 B), WaterPrimRenderer.kt
+16cc7327… (29,622 B), EnvironmentRenderer.kt befb9893…
+(46,069 B). Full diff fetched via the compare API and read
+in full. Saved in goal hidden_files/scratch-c117-linux/
+(six .kt files + commit.json + compare.json + gh_fetch.py).
+
+Landed: water render-target C ABI contract in
+include/linkpoint_base.h (layer constants WATER_LAYER 1 /
+masks 0x02/0x01/0x03/0x01/0x03/0x02; LpWaterLayerEntity
+region/surface/wall/other; LpWaterRefractionTarget half-res
+shape; opaque LpWaterRefractionPass + 5 lifecycle verbs;
+pure helpers layer mask / is-on-water / water-visible /
+entity predicate / target size / target describe, computed
+for real by the stub, NOT counted names; +5 session verbs
+total) + two cycle-112 R/D/P cross-reference updates (the
+SCOPE paragraph and the "no render-target symbol" item now
+point at the new section — the scaffold has landed, the
+texture is still unconsumed); docs/WATER-RENDER-TARGET-
+PARAMETERS.md (model, trunk vectors, Filament consumption
+specified-not-built, Qt 6 consumption, traps, live legs
+L-WT-1–L-WT-7, base follow-ups BF-WT-1–BF-WT-3);
+tools/water_target_harness.cpp + stub extension + CMake
+target.
+
+Deliberately NOT declared: no readback / screen-sample
+symbol (the texture is NOT sampled by any shader yet —
+water.mat has no refraction sampler; the next chunk owns
+the sample + the resolved R/D/P offset); no shader-
+consumption symbol; no per-eye / stereo pass symbol (mono
+path only — stereoscopic preview + 360° cubemap capture
+get no refraction pass yet); no Filament Texture /
+RenderTarget / View handle symbol (Filament-owned objects
+stay shell-side); no surfaceChanged symbol beyond the pass
+resize; no underwater-variant layer symbol (same entity,
+material swap only); no layer assignment for any other
+entity kind (bit 1 is water's alone); no Qt symbol.
+
+Base-seed untouched (U-67 in flight there). Login screen +
+start-location control + animesh + E-1 + U-59 + E-3 +
+voice-gate + U-60 + eviction + camera + camera-floater +
+light-fade + LOD-policy + LOD-UI + retry-teleport +
+teleport-overlay + U-62 + E-3-remainder + U-64 + U-67 +
+U-68 + U-69 + U-74 + U-79 + E-4 + E-5 + E-7 +
+spot-projector + spot-shadows + material + HUD +
+diagnostics + i18n + language-section + layout-theme +
+scope + script-dialogs + streaming + filament + AO +
+photo-studio + omnifilter + U-51 + U-52 + U-54 + U-55 +
+U-56 + U-57 + amblit + amblit wiring + ObjectMedia +
+media-playback + voice-signaling + U-32 + PR #7 + PR #5 +
+PR #15 + PR #20 + water-prims + water-draw + water-wall +
+displacer + PR #12 + env-map + underwater + cubemap-source
++ S/W/O + W/O-consumer + turbulence + analytic fallback +
+mesh/sculpt supply + Y dynamic waves + C caustics + TPV +
+V volumetric + R/D/P + preset-groups + render-settings
+contracts untouched (except the two R/D/P pointer updates
+above); all 87 prior harnesses re-run after the stub
+extension, counts identical to the cycle-116 baseline,
+zero compile warnings.
+
+Verified: water_target harness compiles clean (g++
+-std=c++17 -Wall -Wextra, zero warnings) + runs, all 56
+stub checks pass (T1–T10 trunk vectors 20, S1 target size
+8, S2 describe 9, S3 entity predicate 5, S4 lifecycle 6,
+S5 NULL errors 3, S6 consistency 5); full suite TOTAL 7677
+[ok] across 88 harnesses (7621 cycle-116 baseline + 56
+new), all exits 0, zero compile warnings, 0 "  [FAIL]"
+lines; run log at goal hidden_files/scratch-c117-linux/
+run_all.log (stub compiled once to stub.o, then each
+harness linked against it). Local OpenSim answers on
+127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP at
+cycle start and close, no restore needed); nothing
+downloaded, /tmp harness binaries removed.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+base .so link (no C ABI export yet); live water-target
+legs L-WT-1–L-WT-7 wait on the .so + Qt 6 + the Filament
+3D view + a live session with scripted water prims;
+shader consumption (water.mat sampler + resolved R/D/P
+offset) is the trunk's next chunk — mirror it when it
+lands, do not invent it here; animesh_harness.cpp still
+has NO CMake target (pre-existing since cycle 2, not
+fixed here).
+
+Catch-up for next cycle: base C ABI export landing → link
+real .so → all 88 harnesses live vs local OpenSim → Qt 6
+build proof on a machine with Qt.
