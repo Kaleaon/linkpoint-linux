@@ -40228,6 +40228,287 @@ LpStatus lp_inventory_favourites_load(const char* path,
                                       char (*out)[37], size_t cap,
                                       size_t* out_count);
 
+/* ---- Adaptive quality (DeltaFPS, be19cf5b slice 5) ------------------- */
+/*
+ * Adaptive quality — be19cf5b slice 5 (mirror cycle 142,
+ * Dec 4, 2026), PC PcRenderOptimization.kt (+85 lines) +
+ * View3DPanel.kt onFpsSample hook (+3) + SelfTest.kt
+ * runPass2Checks V-P2 adaptive-quality vectors + AppConfig.kt
+ * adaptiveQualityEnabled (+4) + Main.kt arm/apply wiring.
+ * ONLY slice 5 of that 13-file bundle: O7-a slice 1
+ * (cycle 138), chat modernisation (cycle 139), inventory
+ * favourites (cycle 140) and minimap rings/wedge
+ * (cycle 141) are NOT in this section; font scaling
+ * (slice 6) and the O4 panels (slice 7) are queued.
+ *
+ * The idea (PC comment, verbatim in spirit): the official
+ * viewer's DeltaFPS work and Cool VL's low-VRAM engineering
+ * share one idea — when the frame rate stays low, quality
+ * steps DOWN on its own; when headroom returns, it steps
+ * back UP — but never above the level the user chose. This
+ * controller is that decision, pure: it consumes FPS samples
+ * (the 3D view already computes them, ~2/sec) and the user's
+ * ceiling preset level, and emits a target level only when
+ * the evidence is sustained (hysteresis + cooldown, so a
+ * single busy frame or a teleport spike never flaps the
+ * settings).
+ *
+ * Texture/VRAM discipline is the preset ladder itself:
+ * every step down lowers draw distance, object budget and
+ * LOD together (the cycle-116 snapshots), which is what
+ * bounds texture working set. There is NO separate VRAM
+ * counter on PC — none is invented here, and no symbol
+ * below counts VRAM.
+ *
+ * The controller (PcAdaptiveQualityController):
+ *   - ceilingLevel: the user's chosen preset level; adaptive
+ *     quality never exceeds it. currentLevel starts at the
+ *     ceiling.
+ *   - evaluate(fps): fps <= 0 is "no sample" (no counters
+ *     move, no cooldown consumed). Otherwise one counter
+ *     moves: fps < LOW_FPS (24) grows lowSamples and clears
+ *     highSamples; fps > HIGH_FPS (55) grows highSamples and
+ *     clears lowSamples; the middle band (24..55 inclusive)
+ *     clears BOTH counters. A change is emitted only when
+ *     samplesSinceChange >= COOLDOWN_SAMPLES (10): 6
+ *     sustained low samples drop one level (never below
+ *     MIN_LEVEL 0); 20 sustained high samples restore one
+ *     level (never above the ceiling). A change resets its
+ *     counter and samplesSinceChange to 0. Otherwise the
+ *     decision is null with reason "cooldown" or "holding".
+ *   - onUserPreset(level): a manual preset pick re-pins
+ *     ceiling AND current to the level and clears all
+ *     counters; samplesSinceChange is re-armed to
+ *     COOLDOWN_SAMPLES (a manual pick is never followed by
+ *     an immediate adaptive step).
+ *   - The FPS sampler (View3DPanel): frames counted since
+ *     the last stamp; every >= 500 ms the FPS is
+ *     frames * 1000 / max(1, elapsed_ms) (integer division)
+ *     and onFpsSample fires (~2/sec). The sampler rule is
+ *     lp_adaptive_quality_fps_from_frames below.
+ *   - The enable flag (AppConfig.adaptiveQualityEnabled):
+ *     property "adaptive_quality_enabled", default OFF
+ *     (false) — the user's preset is never changed silently
+ *     until they opt in. Parse is `== "true"` (fail-open to
+ *     false on a missing/unknown value, like the other
+ *     AppConfig booleans).
+ *   - The ceiling source (Main.armAdaptiveQuality): the
+ *     currently matched preset level for the stored render
+ *     snapshot, or RECOMMENDED (MID, level 2) when the
+ *     stored snapshot is custom (no preset matches). The
+ *     controller is re-armed only when the ceiling changes.
+ *     Applying a step rewrites the stored preset, which
+ *     would raise the ceiling — the shell re-pins the
+ *     controller's current level to the level it chose
+ *     (the controller tracks current/ceiling itself).
+ *
+ * The preset ladder (PcGraphicsPreset, levels 0..6):
+ *   level key        label      draw   objects  lod
+ *   0     low        Low         64 m    500    0.75
+ *   1     low_mid    Low-Mid     96 m    750    1.00
+ *   2     mid        Mid        128 m   1000    1.25  RECOMMENDED
+ *   3     mid_high   Mid-High   160 m   1300    1.50
+ *   4     high       High       224 m   1600    2.00
+ *   5     high_ultra High+      320 m   2000    2.50
+ *   6     ultra      Ultra      512 m   2500    4.00
+ * byLevel coerces out-of-range levels into [0, 6]; byKey
+ * is case-insensitive and falls back to RECOMMENDED for an
+ * unknown key. lp_adaptive_quality_preset mirrors byLevel
+ * (out-of-range level returns 0, never a clamped preset);
+ * lp_adaptive_quality_preset_by_key mirrors byKey exactly,
+ * including the RECOMMENDED fallback.
+ *
+ * Linux parameters: the Qt 6 Settings GRAPHICS section
+ * carries the "Adaptive quality" checkbox (label per PC
+ * Main.kt: "Adaptive quality (auto-lower preset on
+ * sustained low FPS, restore on headroom)"); the stored
+ * key is "adaptive_quality_enabled" in the XDG config
+ * properties file (default off); the FPS sampler is the
+ * Filament 3D view's frame counter — the sampler stays
+ * UNWIRED until that view exists, never a guessed frame
+ * rate (the controller takes fps as an input; no symbol
+ * here invents one). Quality persistence is the existing
+ * render-snapshot store (the applied preset snapshot is
+ * what gets written; the controller itself holds no file).
+ * Per-install device id: none — adaptive quality is
+ * per-account config, not per-device.
+ *
+ * K-AQ-1 (stub arithmetic, flagged not silently changed):
+ * the PC computes fps as Kotlin Int arithmetic
+ * (frames * 1000 / elapsed, 32-bit, would wrap past
+ * ~2.1M frames in a 500 ms window); the stub computes in
+ * 64-bit and clamps to INT32_MAX, so the value never wraps.
+ * No real sampler can produce that many frames; the
+ * observable values are identical.
+ *
+ * Deliberately NOT declared: no VRAM-counter symbol (PC
+ * has none); no apply-preset-snapshot verb (the shell
+ * applies the snapshot through the existing render-
+ * settings path); no dynamic-resolution / battery-saver
+ * symbol (separate features, same AppConfig file, not
+ * this slice); no per-frame render-scale symbol; no Qt
+ * widget symbol; no telemetry / logging symbol (the
+ * reason string is the status-line/log text).
+ *
+ * The controller and the pure helpers in this section
+ * (lp_adaptive_quality_preset, _by_key,
+ * _fps_from_frames, the evaluate decision) are computed
+ * FOR REAL by the stub — they are shell-side math pinned
+ * by the PC SelfTest vectors (ceiling 3, 60 samples at
+ * 10 fps: drops in 1..3, ends at level 0; ceiling 4 from
+ * level 2, 80 samples at 60 fps: exactly 2 restores,
+ * ends at the ceiling 4; a manual preset re-pins
+ * ceiling+current; evaluate(0) is a null decision).
+ */
+
+/* One preset level of the adaptive-quality ladder. `key`
+ * is the AppConfig / preset-codec key ("low", "low_mid",
+ * "mid", "mid_high", "high", "high_ultra", "ultra");
+ * `label` is the UI label ("Low", "Low-Mid", "Mid",
+ * "Mid-High", "High", "High+", "Ultra"). */
+typedef struct LpAdaptiveQualityPreset {
+    int32_t level;
+    char key[16];
+    char label[16];
+    float draw_distance_m;
+    int32_t max_drawn_objects;
+    float lod_factor;
+} LpAdaptiveQualityPreset;
+
+/* The controller's opaque state (ceiling, current level,
+ * low/high sample counters, samples-since-change). The
+ * stub allocates it; the base export must do the same. */
+typedef struct LpAdaptiveQualityController LpAdaptiveQualityController;
+
+/* One controller decision. `has_target` is 1 when the
+ * applied level should change to `target_level`, 0 when
+ * the current level stands. `reason` is the status-line /
+ * log text: "no sample", "cooldown", "holding",
+ * "sustained low fps (<fps>)" or "sustained headroom
+ * (<fps>)". */
+typedef struct LpAdaptiveQualityDecision {
+    int32_t has_target;
+    int32_t target_level;
+    char reason[64];
+} LpAdaptiveQualityDecision;
+
+#define LP_ADAPTIVE_QUALITY_PRESET_COUNT 7
+#define LP_ADAPTIVE_QUALITY_LOW_FPS 24
+#define LP_ADAPTIVE_QUALITY_HIGH_FPS 55
+#define LP_ADAPTIVE_QUALITY_LOW_SAMPLES_TO_DROP 6
+#define LP_ADAPTIVE_QUALITY_HIGH_SAMPLES_TO_RESTORE 20
+#define LP_ADAPTIVE_QUALITY_COOLDOWN_SAMPLES 10
+#define LP_ADAPTIVE_QUALITY_MIN_LEVEL 0
+#define LP_ADAPTIVE_QUALITY_MAX_LEVEL 6
+#define LP_ADAPTIVE_QUALITY_RECOMMENDED_LEVEL 2
+#define LP_ADAPTIVE_QUALITY_FPS_SAMPLE_MS 500
+#define LP_ADAPTIVE_QUALITY_ENABLED_KEY "adaptive_quality_enabled"
+#define LP_ADAPTIVE_QUALITY_ENABLED_DEFAULT 0
+
+/*
+ * lp_adaptive_quality_preset — the ladder entry for
+ * `level` (PC PcGraphicsPreset.byLevel: 0 Low 64/500/0.75,
+ * 1 Low-Mid 96/750/1.0, 2 Mid 128/1000/1.25, 3 Mid-High
+ * 160/1300/1.5, 4 High 224/1600/2.0, 5 High-Ultra
+ * 320/2000/2.5, 6 Ultra 512/2500/4.0). Fills `out`.
+ * Returns 1 on success, 0 for an out-of-range level,
+ * -1 for a NULL out. Pure helper: computed for real by
+ * the stub.
+ */
+int lp_adaptive_quality_preset(int32_t level,
+                               LpAdaptiveQualityPreset* out);
+
+/*
+ * lp_adaptive_quality_preset_by_key — the ladder entry
+ * for `key` (PC PcGraphicsPreset.byKey: case-insensitive;
+ * an unknown key falls back to RECOMMENDED, level 2).
+ * Fills `out`. Returns 1 on success, -1 for a NULL key
+ * or NULL out. Pure helper: computed for real by the stub.
+ */
+int lp_adaptive_quality_preset_by_key(const char* key,
+                                      LpAdaptiveQualityPreset* out);
+
+/*
+ * lp_adaptive_quality_create — a new controller with
+ * ceiling `ceiling_level` and current level equal to it
+ * (PC PcAdaptiveQualityController(ceilingLevel), current
+ * defaults to the ceiling). The ceiling is coerced into
+ * [MIN_LEVEL, MAX_LEVEL] (PC byLevel clamps the same
+ * way). Counters start at 0; samples-since-change starts
+ * at COOLDOWN_SAMPLES, so the first sample is eligible.
+ * Returns the controller, or NULL on allocation failure.
+ */
+LpAdaptiveQualityController* lp_adaptive_quality_create(
+    int32_t ceiling_level);
+
+/*
+ * lp_adaptive_quality_destroy — free a controller
+ * (NULL is a no-op). */
+void lp_adaptive_quality_destroy(LpAdaptiveQualityController* c);
+
+/*
+ * lp_adaptive_quality_evaluate — feed one FPS sample
+ * (PC PcAdaptiveQualityController.evaluate, verbatim):
+ * fps <= 0 returns a null decision with reason
+ * "no sample" and moves no counter; fps < 24 grows
+ * lowSamples and clears highSamples; fps > 55 grows
+ * highSamples and clears lowSamples; 24..55 clears
+ * both. While samples-since-change < 10 the decision is
+ * null with reason "cooldown". At 6 sustained low samples
+ * (and current > MIN_LEVEL) the level drops one and the
+ * decision carries reason "sustained low fps (<fps>)";
+ * at 20 sustained high samples (and current < ceiling)
+ * the level rises one with reason "sustained headroom
+ * (<fps>)". Otherwise the decision is null with reason
+ * "holding". Fills `out`. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT for a NULL controller or NULL out.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_adaptive_quality_evaluate(
+    LpAdaptiveQualityController* c, int32_t fps,
+    LpAdaptiveQualityDecision* out);
+
+/*
+ * lp_adaptive_quality_on_user_preset — the user picked a
+ * preset by hand (PC onUserPreset): it becomes the
+ * ceiling AND the applied level, all counters clear, and
+ * samples-since-change is re-armed to COOLDOWN_SAMPLES.
+ * The level is coerced into [MIN_LEVEL, MAX_LEVEL].
+ * Returns LP_OK, or LP_INVALID_ARGUMENT for a NULL
+ * controller. Pure: computed for real by the stub.
+ */
+LpStatus lp_adaptive_quality_on_user_preset(
+    LpAdaptiveQualityController* c, int32_t level);
+
+/*
+ * lp_adaptive_quality_ceiling_level — the controller's
+ * ceiling level, or -1 for a NULL controller. Pure.
+ */
+int32_t lp_adaptive_quality_ceiling_level(
+    const LpAdaptiveQualityController* c);
+
+/*
+ * lp_adaptive_quality_current_level — the controller's
+ * currently applied level, or -1 for a NULL controller.
+ * Pure.
+ */
+int32_t lp_adaptive_quality_current_level(
+    const LpAdaptiveQualityController* c);
+
+/*
+ * lp_adaptive_quality_fps_from_frames — the View3DPanel
+ * sampler rule (PC: fps = frames * 1000 /
+ * max(1, elapsed_ms), integer division, computed every
+ * >= 500 ms, ~2/sec). Returns the FPS, or -1 for invalid
+ * arguments (negative frames, negative elapsed_ms).
+ * K-AQ-1: computed in 64-bit and clamped to INT32_MAX
+ * (the PC's 32-bit multiply would wrap past ~2.1M
+ * frames per window; no real sampler reaches that).
+ * Pure helper: computed for real by the stub.
+ */
+int32_t lp_adaptive_quality_fps_from_frames(int32_t frames,
+                                            int64_t elapsed_ms);
+
 }
 #endif
 

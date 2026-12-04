@@ -13862,3 +13862,107 @@ still 938411c229cfdf12f36714cc20875b61b860f662, tree
 9a74c563be9dacb996423e452e4212822cbac29e == local parent
 tree — no push race; ref updated, no 422; remote head
 re-read after = b83a7784, parent = 938411c2).
+
+## Mirror cycle 142 — be19cf5b slice 5: adaptive quality (DeltaFPS) (Dec 4, 2026)
+- TARGET: be19cf5b slice 5 — adaptive quality (DeltaFPS),
+  LANDED on linkpoint-pc remote main be19cf5b (local twin
+  c257520 in pc-seed, tree ac5a4e02; 13-file bundle,
+  +1169/−40). Read ONLY the PcRenderOptimization.kt slice
+  (+85 lines) + the View3DPanel.kt onFpsSample hook (+3) +
+  its SelfTest vectors + the AppConfig.kt
+  adaptiveQualityEnabled (+4) + the Main.kt arm/apply
+  wiring from that twin. Do NOT fold in: O7-a slice 1
+  (cycle 138), chat modernisation (cycle 139), inventory
+  favourites (cycle 140), minimap rings/wedge (cycle 141),
+  font scaling / AccessibilitySettings.kt (queued slice 6),
+  O4 panel migrations + PANELS launcher (queued slice 7).
+  The Windows leg's authoritative slice spec was not in
+  hand for this cycle — the slice is pinned against the PC
+  diff itself; if the Windows spec disagrees on any value,
+  the diff wins and this record is corrected.
+- LANDED: adaptive-quality C ABI contract in
+  include/linkpoint_base.h (LpAdaptiveQualityPreset + the
+  7-level ladder Low 64/500/0.75 through Ultra 512/2500/4.0,
+  RECOMMENDED = Mid level 2; LpAdaptiveQualityController
+  opaque + LpAdaptiveQualityDecision {has_target,
+  target_level, reason[64]}; constants LOW_FPS 24 /
+  HIGH_FPS 55 / LOW_SAMPLES_TO_DROP 6 /
+  HIGH_SAMPLES_TO_RESTORE 20 / COOLDOWN_SAMPLES 10 /
+  MIN_LEVEL 0 / MAX_LEVEL 6 / RECOMMENDED_LEVEL 2 /
+  FPS_SAMPLE_MS 500 / ENABLED_KEY
+  "adaptive_quality_enabled" / ENABLED_DEFAULT 0;
+  lp_adaptive_quality_preset / _by_key (case-insensitive,
+  unknown key falls back to RECOMMENDED) / _create /
+  _destroy / _evaluate / _on_user_preset /
+  _ceiling_level / _current_level /
+  _fps_from_frames (frames * 1000 / max(1, elapsed_ms)))
+  + tools/adaptive_quality_harness.cpp (V-AQ-1..V-AQ-13,
+  78 checks) + stub extension (controller + pure helpers
+  computed for real; K-AQ-1: fps in 64-bit, clamped to
+  INT32_MAX, where the PC's 32-bit multiply would wrap)
+  + CMake target + docs/ADAPTIVE-QUALITY-PARAMETERS.md.
+- Pinned from pc-seed c257520 (read-only reference): the
+  controller logic verbatim (fps <= 0 is "no sample" and
+  moves no counter; middle band 24..55 clears both
+  counters; 6 sustained low drops one level, 20 sustained
+  high restores one, 10-sample cooldown, never below 0,
+  never above the ceiling; onUserPreset re-pins ceiling +
+  current and re-arms); the SelfTest goldens (ceiling 3,
+  60 samples at 10 fps: 3 drops, ends at 0; ceiling 4
+  from level 2, 80 samples at 60 fps: exactly 2 restores,
+  ends at 4; manual preset re-pins; evaluate(0) is null);
+  the sampler rule (frames counted since the last stamp,
+  every >= 500 ms, ~2/sec); the enable flag (default OFF —
+  the preset is never changed silently until opt-in);
+  the ceiling source (matched preset level, or RECOMMENDED
+  when the snapshot is custom). Translated to Linux
+  parameters: Qt 6 Settings GRAPHICS checkbox (label per
+  PC Main.kt), XDG config key (no new file), FPS sampler
+  UNWIRED until the Filament 3D view exists (never a
+  guessed frame rate), quality persistence is the existing
+  render-snapshot store (the controller holds no file).
+- HAND-TRACED TIMING (do not "fix"): counters keep growing
+  DURING the cooldown, so drops land at samples 6/16/26
+  (not 6/21/36) and restores at 20/40 (not 20/49). The
+  harness pins both. One harness-side correction owned
+  in-cycle (my own expectation, not a stub bug): the first
+  V-AQ-12c run expected "holding" on the sample right
+  after a restore — that sample is still in cooldown; the
+  check now drains the 10-sample cooldown first.
+- Deliberately NOT declared: no VRAM-counter symbol (the PC
+  has none — the ladder IS the texture/VRAM discipline);
+  no apply-preset-snapshot verb (the shell applies through
+  the existing render-settings path); no
+  dynamic-resolution / battery-saver symbol (separate
+  features, same AppConfig file, not this slice); no
+  per-frame render-scale symbol; no Qt widget symbol; no
+  telemetry symbol (the reason string is the status-line /
+  log text); no matchingPresetForBridge / ceiling-source
+  symbol (shell rule, G-AQ-L3); no sampler symbol beyond
+  the pure fps_from_frames rule (G-AQ-L2).
+- Verified: adaptive_quality harness compiles clean
+  (g++ -std=c++17 -Wall -Wextra, zero warnings) + runs,
+  78/78 [ok]; full suite TOTAL 9279 [ok] across 104
+  harnesses (9201 cycle-141 baseline + 78 new — exact, no
+  drift; keyed join of per-harness counts shows zero drift,
+  the only new line is adaptive_quality_harness), 0 [FAIL]
+  lines, zero compile warnings, all exits 0. Run log at
+  goal hidden_files/scratch-c142-linux/run_all.log. Local
+  OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start and close, no
+  restore needed); nothing downloaded, suite binaries built
+  into the scratch dir on the home disk. Disk 64 GB free at
+  cycle close — ABOVE the 55 GB floor.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live adaptive legs
+  L-AQ-1–L-AQ-4 wait on the .so + Qt 6 + a live session;
+  the other be19cf5b bundle slices (font scaling, O4
+  panels) and the O7-a slice-2 frame wiring are queued;
+  the Windows leg's spec cross-check is owed if it lands
+  after this push (diff wins on any disagreement).
+- Catch-up for next cycle: base C ABI export landing -> link
+  real .so -> all 104 harnesses live vs local OpenSim -> Qt 6
+  build proof on a machine with Qt.
+
+PUSH (cycle 142): local commit TBD, pushed to
+Kaleaon/linkpoint-linux main as TBD.

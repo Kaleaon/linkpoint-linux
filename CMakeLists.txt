@@ -2087,3 +2087,25 @@ add_executable(minimap_rings_harness
     tools/minimap_rings_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(minimap_rings_harness PRIVATE include)
+
+# adaptive_quality_harness — mirror cycle 142 (Dec 4, 2026):
+# linkpoint-pc remote main be19cf5b ("Modernization pass 2:
+# ..., adaptive quality (DeltaFPS), ...", local twin
+# c257520). ONLY slice 5: the DeltaFPS controller
+# (PcAdaptiveQualityController — LOW 24 / HIGH 55, 6 low
+# samples to drop, 20 high samples to restore, 10-sample
+# cooldown, never below level 0, never above the user's
+# ceiling), the 7-level preset ladder (Low 64/500/0.75
+# through Ultra 512/2500/4.0, RECOMMENDED = Mid), the
+# View3DPanel sampler rule (frames * 1000 / max(1,
+# elapsed), ~2/sec), and the AppConfig
+# adaptiveQualityEnabled flag (default OFF). The
+# controller + pure helpers are computed for real by the
+# stub; the FPS sampler stays unwired until the Filament
+# 3D view exists — no frame rate is ever guessed. Same
+# standing as the other harnesses: a LINK CHECK ONLY.
+# No Qt 6 build.
+add_executable(adaptive_quality_harness
+    tools/adaptive_quality_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(adaptive_quality_harness PRIVATE include)

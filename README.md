@@ -65,6 +65,21 @@ Honest state of the proof — nothing here is claimed beyond what ran:
 - **Live login: PENDING.** Waits on the `.so` link; then the harness
   runs against the local OpenSim at `http://127.0.0.1:9000/`.
 
+The C ABI contract in `include/linkpoint_base.h` has since grown
+well past login: it now covers the mirrored shell surfaces
+(animesh, sun/moon light, punctual lights + fade, LOD policy +
+UI, camera presets + floater, teleport + overlay, voice gate +
+moderation, text mode, macros, GPU texture eviction, login
+profiles, diagnostics, layout packs, chat modernisation,
+inventory favourites, minimap rings + camera wedge, adaptive
+quality, and more). Each surface ships with a non-Qt harness in
+`tools/` that compiles with the system g++ and runs against the
+labelled stub. As of mirror cycle 142 (Dec 4, 2026): 104
+harnesses, 9279 checks, 0 failures — see `docs/VERIFICATION.md`.
+Every one of those surfaces is still a documented target
+contract until the base exports its C ABI and the real `.so`
+exists; nothing here claims a Qt 6 build or a live leg.
+
 ## Licence
 
 MIT — see [LICENSE](LICENSE).

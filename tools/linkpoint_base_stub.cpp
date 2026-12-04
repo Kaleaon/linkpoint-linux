@@ -28,6 +28,7 @@
 
 #include <regex>
 #include <map>
+#include <new>
 #include <string>
 #include <vector>
 #include <unistd.h> /* getpid (atomic-save temp name), fsync */
@@ -8913,6 +8914,184 @@ int lp_minimap_camera_wedge(double centre, double bearing_deg,
     xs[1] = x1;     ys[1] = y1;
     xs[2] = x2;     ys[2] = y2;
     return 1;
+}
+
+/* ---- Adaptive quality (DeltaFPS, be19cf5b slice 5) --------------- */
+/* The controller + pure helpers are computed FOR REAL here:
+ * PcAdaptiveQualityController.evaluate verbatim (PC
+ * PcRenderOptimization.kt), the 7-level preset ladder
+ * (PcGraphicsPreset), the byKey fallback to RECOMMENDED,
+ * and the View3DPanel sampler rule (frames * 1000 /
+ * max(1, elapsed_ms)). No session, no grid, no guessed
+ * frame rate: the controller takes fps as an input and
+ * the sampler stays unwired until the Filament 3D view
+ * exists. K-AQ-1: fps is computed in 64-bit and clamped
+ * to INT32_MAX (the PC's 32-bit multiply would wrap past
+ * ~2.1M frames per 500 ms window; no real sampler
+ * reaches that). */
+struct LpAdaptiveQualityController {
+    int32_t ceiling_level;
+    int32_t current_level;
+    int32_t low_samples;
+    int32_t high_samples;
+    int32_t samples_since_change;
+};
+
+static const LpAdaptiveQualityPreset kAdaptiveQualityPresets[
+    LP_ADAPTIVE_QUALITY_PRESET_COUNT] = {
+    {0, "low", "Low", 64.0f, 500, 0.75f},
+    {1, "low_mid", "Low-Mid", 96.0f, 750, 1.0f},
+    {2, "mid", "Mid", 128.0f, 1000, 1.25f},
+    {3, "mid_high", "Mid-High", 160.0f, 1300, 1.5f},
+    {4, "high", "High", 224.0f, 1600, 2.0f},
+    {5, "high_ultra", "High+", 320.0f, 2000, 2.5f},
+    {6, "ultra", "Ultra", 512.0f, 2500, 4.0f},
+};
+
+int lp_adaptive_quality_preset(int32_t level,
+                               LpAdaptiveQualityPreset* out) {
+    if (out == nullptr) return -1;
+    if (level < LP_ADAPTIVE_QUALITY_MIN_LEVEL ||
+        level > LP_ADAPTIVE_QUALITY_MAX_LEVEL)
+        return 0;
+    *out = kAdaptiveQualityPresets[level];
+    return 1;
+}
+
+int lp_adaptive_quality_preset_by_key(const char* key,
+                                      LpAdaptiveQualityPreset* out) {
+    int i;
+    if (key == nullptr || out == nullptr) return -1;
+    for (i = 0; i < LP_ADAPTIVE_QUALITY_PRESET_COUNT; i++) {
+        const char* k = kAdaptiveQualityPresets[i].key;
+        size_t j = 0;
+        int match = 1;
+        /* Case-insensitive compare (PC byKey ignoreCase). */
+        while (key[j] != '\0' || k[j] != '\0') {
+            char a = key[j];
+            char b = k[j];
+            if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
+            if (a != b) { match = 0; break; }
+            j++;
+        }
+        if (match) {
+            *out = kAdaptiveQualityPresets[i];
+            return 1;
+        }
+    }
+    /* Unknown key falls back to RECOMMENDED (PC byKey). */
+    *out = kAdaptiveQualityPresets[LP_ADAPTIVE_QUALITY_RECOMMENDED_LEVEL];
+    return 1;
+}
+
+LpAdaptiveQualityController* lp_adaptive_quality_create(
+    int32_t ceiling_level) {
+    LpAdaptiveQualityController* c =
+        new (std::nothrow) LpAdaptiveQualityController();
+    if (c == nullptr) return nullptr;
+    if (ceiling_level < LP_ADAPTIVE_QUALITY_MIN_LEVEL)
+        ceiling_level = LP_ADAPTIVE_QUALITY_MIN_LEVEL;
+    if (ceiling_level > LP_ADAPTIVE_QUALITY_MAX_LEVEL)
+        ceiling_level = LP_ADAPTIVE_QUALITY_MAX_LEVEL;
+    c->ceiling_level = ceiling_level;
+    c->current_level = ceiling_level;
+    c->low_samples = 0;
+    c->high_samples = 0;
+    c->samples_since_change = LP_ADAPTIVE_QUALITY_COOLDOWN_SAMPLES;
+    return c;
+}
+
+void lp_adaptive_quality_destroy(LpAdaptiveQualityController* c) {
+    delete c;
+}
+
+LpStatus lp_adaptive_quality_evaluate(
+    LpAdaptiveQualityController* c, int32_t fps,
+    LpAdaptiveQualityDecision* out) {
+    if (c == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    out->has_target = 0;
+    out->target_level = c->current_level;
+    if (fps <= 0) {
+        std::snprintf(out->reason, sizeof(out->reason), "no sample");
+        return LP_OK;
+    }
+    c->samples_since_change++;
+    if (fps < LP_ADAPTIVE_QUALITY_LOW_FPS) {
+        c->low_samples++;
+        c->high_samples = 0;
+    } else if (fps > LP_ADAPTIVE_QUALITY_HIGH_FPS) {
+        c->high_samples++;
+        c->low_samples = 0;
+    } else {
+        c->low_samples = 0;
+        c->high_samples = 0;
+    }
+    if (c->samples_since_change < LP_ADAPTIVE_QUALITY_COOLDOWN_SAMPLES) {
+        std::snprintf(out->reason, sizeof(out->reason), "cooldown");
+        return LP_OK;
+    }
+    if (c->low_samples >= LP_ADAPTIVE_QUALITY_LOW_SAMPLES_TO_DROP &&
+        c->current_level > LP_ADAPTIVE_QUALITY_MIN_LEVEL) {
+        c->current_level--;
+        c->low_samples = 0;
+        c->samples_since_change = 0;
+        out->has_target = 1;
+        out->target_level = c->current_level;
+        std::snprintf(out->reason, sizeof(out->reason),
+                      "sustained low fps (%d)", fps);
+        return LP_OK;
+    }
+    if (c->high_samples >= LP_ADAPTIVE_QUALITY_HIGH_SAMPLES_TO_RESTORE &&
+        c->current_level < c->ceiling_level) {
+        c->current_level++;
+        c->high_samples = 0;
+        c->samples_since_change = 0;
+        out->has_target = 1;
+        out->target_level = c->current_level;
+        std::snprintf(out->reason, sizeof(out->reason),
+                      "sustained headroom (%d)", fps);
+        return LP_OK;
+    }
+    std::snprintf(out->reason, sizeof(out->reason), "holding");
+    return LP_OK;
+}
+
+LpStatus lp_adaptive_quality_on_user_preset(
+    LpAdaptiveQualityController* c, int32_t level) {
+    if (c == nullptr) return LP_INVALID_ARGUMENT;
+    if (level < LP_ADAPTIVE_QUALITY_MIN_LEVEL)
+        level = LP_ADAPTIVE_QUALITY_MIN_LEVEL;
+    if (level > LP_ADAPTIVE_QUALITY_MAX_LEVEL)
+        level = LP_ADAPTIVE_QUALITY_MAX_LEVEL;
+    c->ceiling_level = level;
+    c->current_level = level;
+    c->low_samples = 0;
+    c->high_samples = 0;
+    c->samples_since_change = LP_ADAPTIVE_QUALITY_COOLDOWN_SAMPLES;
+    return LP_OK;
+}
+
+int32_t lp_adaptive_quality_ceiling_level(
+    const LpAdaptiveQualityController* c) {
+    if (c == nullptr) return -1;
+    return c->ceiling_level;
+}
+
+int32_t lp_adaptive_quality_current_level(
+    const LpAdaptiveQualityController* c) {
+    if (c == nullptr) return -1;
+    return c->current_level;
+}
+
+int32_t lp_adaptive_quality_fps_from_frames(int32_t frames,
+                                            int64_t elapsed_ms) {
+    int64_t fps;
+    if (frames < 0 || elapsed_ms < 0) return -1;
+    if (elapsed_ms < 1) elapsed_ms = 1;
+    fps = (static_cast<int64_t>(frames) * 1000) / elapsed_ms;
+    if (fps > 2147483647LL) return 2147483647;
+    return static_cast<int32_t>(fps);
 }
 
 /* ---- Glow / bloom (E-5, design §6) ------------------------------- */
