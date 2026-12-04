@@ -33700,7 +33700,12 @@ LpStatus lp_water_prim_volumetric_modulate(
  * View + half-res offscreen target; the texture is still
  * unconsumed, no shader reads it yet) and is carried as
  * a contract in the WATER RENDER-TARGET PASS section at
- * the end of this header. The spec itself allows ignoring
+ * the end of this header. UPDATE cycle 118: the shader
+ * consumption HAS now landed on the trunk (11b5e5d2 —
+ * water.mat samples the RefractionPass texture with the
+ * resolved plan) and is carried as a contract in the
+ * SCREEN-SPACE REFRACTION CONSUMPTION section at the end
+ * of this header. The spec itself allows ignoring
  * renderer-specific keys a renderer cannot support; the
  * keys are parsed and resolved here so the pass can grow
  * into them without a second parse. No .mat change, no
@@ -33711,7 +33716,10 @@ LpStatus lp_water_prim_volumetric_modulate(
  * - R (refraction mode, `i` / `s`, default SIMPLE) —
  *   IOR mode bends the ray by Snell's law with water's
  *   index of refraction (IOR = 1.33, eta = 1/1.33
- *   air-to-water); SIMPLE mode offsets the sample by
+ *   air-to-water above the surface, 1.33 water-to-air
+ *   below it — UPDATE cycle 118: the resolver is now
+ *   eye-side-aware, the shader takes the plan's eta
+ *   straight); SIMPLE mode offsets the sample by
  *   the wave normal scaled by the refraction scale,
  *   with no Snell computation (eta is null). Absent R
  *   is SIMPLE: the simple offset is what a first
@@ -33755,12 +33763,18 @@ LpStatus lp_water_prim_volumetric_modulate(
  * scaleClampedToSpecRange, iorModeCarriesEta,
  * simpleModeExplicitHasNoEta, depthPassthrough,
  * depthClampedToSpecRange, dispersionSpreadsChannels,
- * dispersionClampedToSpecRange.
+ * dispersionClampedToSpecRange. UPDATE cycle 118: the
+ * trunk test is now 11/11 — iorEtaInvertsBelowWater
+ * (eta 1.33 below the surface, 1/1.33 above it) is
+ * checked as T11 in the same harness.
  *
  * TRAPS (do not "fix" them): absent R is SIMPLE, never
  * IOR — the first pass draws the simple offset; eta is
- * 1/1.33 ONLY in IOR mode and null (has_eta 0) in SIMPLE,
- * even when explicitly requested; the active scale is
+ * 1/1.33 above the surface / 1.33 below it ONLY in IOR
+ * mode (UPDATE cycle 118: eye-side-aware — the resolver,
+ * not the shader, owns the side) and null (has_eta 0)
+ * in SIMPLE, even when explicitly requested; the active
+ * scale is
  * picked by EYE side, not by which face is drawn — the
  * same prim resolves a different offsetScale when the
  * camera ducks under its own surface; D's default 1.0 m
@@ -33771,9 +33785,10 @@ LpStatus lp_water_prim_volumetric_modulate(
  * and a caller passing raw description floats must
  * resolve them first (description over EEP) or pass
  * the EEP defaults 0.0299 / 0.2; the plan is per-prim
- * per-sync input, not a material uniform — no .mat
- * declares R/D/P/a/b, so nothing in the shader reads
- * the plan until the render-target pass lands.
+ * per-sync input, not a material uniform — UPDATE
+ * cycle 118: water.mat DOES now declare the
+ * uRefraction* uniforms and reads the plan — see the
+ * SCREEN-SPACE REFRACTION CONSUMPTION section.
  *
  * COUNTED NAMES (this section): +0 session verbs — the
  * per-sync application lives inside the already-declared
@@ -33812,10 +33827,11 @@ LpStatus lp_water_prim_volumetric_modulate(
  * .RefractionPlan): the resolved mode, the ACTIVE
  * offset scale (a above the surface, b below it),
  * the assumed water depth for the refracted ray,
- * the dispersion, the air-to-water eta for IOR mode
- * (has_eta 0 / eta 0.0f for SIMPLE — C has no
- * nullable float), and the per-channel offset
- * multipliers (r, g, b) from P: (1 + P, 1, 1 − P).
+ * the dispersion, the eye-side-aware eta for IOR
+ * mode (1/1.33 above the surface, 1.33 below it —
+ * UPDATE cycle 118; has_eta 0 / eta 0.0f for SIMPLE
+ * — C has no nullable float), and the per-channel
+ * offset multipliers (r, g, b) from P: (1 + P, 1, 1 − P).
  * mode is never NONE here: absent R resolves to
  * SIMPLE. */
 typedef struct {
@@ -33844,8 +33860,12 @@ typedef struct {
  * surface from above with `a`, non-zero from below
  * with `b`. Every value is coerced to its spec range
  * here as well as in the parser: scale [0,3], depth
- * [0.1,50], dispersion [0,1]. eta is 1/1.33f in IOR
- * mode and absent (has_eta 0) in SIMPLE mode.
+ * [0.1,50], dispersion [0,1]. eta is 1/1.33f above
+ * the surface / 1.33f below it in IOR mode (UPDATE
+ * cycle 118: eye-side-aware — the shader's refract()
+ * takes the plan's eta straight, so the resolver, not
+ * the shader, owns the side) and absent (has_eta 0)
+ * in SIMPLE mode.
  * Returns LP_OK; LP_INVALID_ARGUMENT when out is
  * NULL. Pure: the stub computes it for real.
  */
@@ -33871,7 +33891,12 @@ LpStatus lp_water_prim_refraction_resolve(
  * water.mat / underwater.mat GLSL symbol (the shaders
  * have no R/D/P/a/b consumer today and the shader text
  * is pinned on the CPU side through the helper above,
- * not carried on the ABI); no LpWaterPrimUniformFeed
+ * not carried on the ABI — UPDATE cycle 118: water.mat
+ * DOES now consume R/D/P/a/b; the uRefraction* uniform
+ * set is carried in the SCREEN-SPACE REFRACTION
+ * CONSUMPTION section. underwater.mat still has no
+ * surface to refract through and does not consume
+ * R/D/P); no LpWaterPrimUniformFeed
  * extension (the feed builder's signature is frozen by
  * the cycle-95 harness — R/D/P ride the sync from the
  * entry params when the pass lands, not the feed); no
@@ -34515,7 +34540,14 @@ LpStatus lp_render_get_display_power_telemetry(
  * has no refraction sampler and the resolved R/D/P offset
  * is not applied anywhere. R/D/P still change no pixel
  * until the shader-consumption chunk lands. This chunk
- * does not pretend otherwise.
+ * does not pretend otherwise. UPDATE cycle 118: the
+ * shader-consumption chunk HAS now landed on the trunk
+ * (11b5e5d2 — water.mat samples the RefractionPass
+ * texture with the resolved offset); the consumption
+ * contract lives in the SCREEN-SPACE REFRACTION
+ * CONSUMPTION section at the end of this header. The
+ * scaffold paragraph above is the cycle-117 record and
+ * stands as written.
  *
  * THE MODEL (WaterRenderLayers.kt + RefractionPass.kt,
  * trunk choices — Filament's own defaults govern the
@@ -34604,7 +34636,10 @@ LpStatus lp_render_get_display_power_telemetry(
  * the depth texture is NOT optional — a full 3D scene
  * without depth testing is not the pass; the texture
  * is unconsumed — declaring a sampler / readback
- * symbol now would be inventing the next chunk;
+ * symbol now would be inventing the next chunk
+ * (UPDATE cycle 118: the next chunk HAS now landed —
+ * 11b5e5d2; the sampler + consumption contract live in
+ * the SCREEN-SPACE REFRACTION CONSUMPTION section);
  * stereo + cubemap have no pass — a caller rendering
  * them must not assume a refraction texture exists
  * for those paths.
@@ -34792,9 +34827,15 @@ LpStatus lp_water_refraction_pass_is_ready(
  * trunk-or-base source): no readback / screen-sample
  * symbol (the texture is NOT sampled by any shader yet
  * — water.mat has no refraction sampler; the next chunk
- * owns the sample + the resolved R/D/P offset); no
+ * owns the sample + the resolved R/D/P offset — UPDATE
+ * cycle 118: the sample + resolved offset HAVE now
+ * landed, 11b5e5d2; the consumption contract lives in
+ * the SCREEN-SPACE REFRACTION CONSUMPTION section, so
+ * this bullet is struck, not carried forward); no
  * shader-consumption symbol (no .mat declares the
- * refraction texture); no per-eye / stereo pass symbol
+ * refraction texture — UPDATE cycle 118: water.mat DOES
+ * now declare it; same section, same strike); no
+ * per-eye / stereo pass symbol
  * (mono path only — the stereoscopic preview and the
  * 360° cubemap capture get no refraction pass yet); no
  * Filament Texture / RenderTarget / View handle symbol
@@ -34807,6 +34848,404 @@ LpStatus lp_water_refraction_pass_is_ready(
  * assignment for any other entity kind (bit 1 is
  * water's alone; no other layer is assigned yet); no
  * Qt symbol (Qt 6 owns only the surrounding UI). */
+
+/* ==========================================================================
+ * SCREEN-SPACE REFRACTION CONSUMPTION — water.mat samples
+ * the RefractionPass texture (R/D/P), mirror cycle 118
+ * (Dec 3, 2026), trunk Linkpoint-Android remote main
+ * 11b5e5d2 (parent 9ec76b87, "feat(water): screen-space
+ * refraction — water.mat samples the RefractionPass
+ * texture (R/D/P)"). Files in 11b5e5d2 (9, +422/−23):
+ * materials/water.mat +64/−1 + app/.../assets/materials
+ * /water.filamat (recompiled with matc 1.81) +
+ * app/.../world/WaterPrimRenderer.kt +64/−1 +
+ * EnvironmentRenderer.kt +57/−0 + WorldRenderer.kt +11/−0
+ * + core/.../scene/WaterPrimRefraction.kt +16/−17 +
+ * WaterPrimRender.kt +5/−4 + app/.../world
+ * /WaterRefractionMaterialTest.kt (new, +195, 11/11) +
+ * core/.../WaterPrimRefractionTest.kt +10/−0 (11/11).
+ * All eight source blobs fetched via the GitHub API PAT
+ * route this cycle and SHA-1-verified by recomputation
+ * (git blob frame, all MATCH; saved in goal
+ * hidden_files/scratch-c118-linux/ with commit.json +
+ * compare.json + diff.txt). The .filamat blob
+ * 40ab81a6… (33,157 B) also SHA-1-verified: SREV_TAM
+ * header, material version 81, `shadingModel : unlit`
+ * (water.mat :10), sampler table uNormalMap 1 /
+ * uNormalMap2 2 / uEnvironmentMap 3 / uRefractionMap 4
+ * — binding 4 read from the binary, not assumed. Do
+ * NOT re-derive the values below from the stale local
+ * Android tree.
+ *
+ * WHAT THIS IS: the shader half the cycle-117 scaffold
+ * was built for. The RefractionPass texture (the scene
+ * behind the water, water entities excluded) is now
+ * CONSUMED: water.mat samples it at the fragment's
+ * screen UV with the resolved R/D/P offset, instead of
+ * the analytic fog tint. This section carries the
+ * uRefraction* uniform set + the identity-gated bind
+ * (region water + prim-water surfaces) + the per-sync
+ * plan resolution + the fog term as a C ABI contract.
+ * The underwater variant (underwater.mat) has no
+ * surface to refract through and does NOT consume
+ * R/D/P; the finite-box walls do not consume it either
+ * (they have no wave terms — the trunk binds the
+ * texture only to the region water and the prim-water
+ * surfaces).
+ *
+ * THE MODEL (water.mat + WaterPrimRefraction.kt +
+ * WaterPrimRenderer.kt + EnvironmentRenderer.kt +
+ * WorldRenderer.kt, trunk choices — the spec gives the
+ * keys and ranges but no formulas):
+ * - Uniforms (water.mat parameters block, v81 unlit):
+ *   uRefractionMap (sampler2d, sampler binding 4 — the
+ *   fourth sampler after uNormalMap 1 / uNormalMap2 2 /
+ *   uEnvironmentMap 3), uUseRefraction (float, default
+ *   0.0 — 0 until the first bind lands, so unbound water
+ *   renders exactly as before), uRefractionOffset
+ *   (float, default 0.0), uRefractionEta (float,
+ *   default 0.0), uRefractionDispersion (float, default
+ *   0.0), uRefractionDepth (float, default 1.0 — the
+ *   same shallow-water default as
+ *   LP_WATER_PRIM_REFRACTION_DEFAULT_DEPTH_METERS).
+ *   The .filamat carries all six names + the binding;
+ *   uUseRefraction is read in exactly ONE place in
+ *   water.mat (the block gate).
+ * - The sample (water.mat fragment, after the analytic
+ *   refracted colour, before the caustics modulation):
+ *   the fragment's screen UV is where this water
+ *   fragment lands on screen
+ *   (getNormalizedViewportCoord().xy — the builtin
+ *   returns a vec3 in this Filament version), so the
+ *   sample is the scene behind the surface at that
+ *   point. SIMPLE mode offsets by the wave normal:
+ *   offsetDir = normal.xy, sample at refractUv +
+ *   offsetDir * refractOff (refractOff is the resolved
+ *   offsetScale). IOR mode refracts the view ray by
+ *   Snell's law: refr = refract(-viewDir, normal, eta)
+ *   with eta from the plan (1/1.33 above the surface,
+ *   1.33 below it — the resolver owns the side, see
+ *   below), and offsets by the refracted ray's xy —
+ *   falling back to the wave normal on total internal
+ *   reflection (refract returns the zero vector; the
+ *   trunk tests dot(refr, refr) > 0.0001 before
+ *   taking refr.xy). Dispersion samples the three
+ *   channels at the resolver's spread (1 + P, 1,
+ *   1 − P): P = 0 samples all channels together,
+ *   P = 1 spreads red and blue around green.
+ * - The fog term: the sample is the scene WITHOUT
+ *   water fog, so it is fogged toward the analytic
+ *   tint by the refracted ray's path through the
+ *   water column: refractFog = 1 − exp(−fogDensity *
+ *   0.6 * D), the same exponential shape and the same
+ *   0.6 fog-path constant as the opacity term, with
+ *   the resolved depth D in place of the view-path
+ *   length — murky water (or a deep D) keeps the
+ *   analytic tint, clear shallow water shows the
+ *   scene: refracted = mix(sampled, refracted,
+ *   refractFog). The caustics modulation below still
+ *   applies to the sampled colour; the fresnel mix
+ *   with the sky reflection, the glint and the
+ *   opacity alpha are unchanged.
+ * - The bind (EnvironmentRenderer.bindRefractionMap /
+ *   WaterPrimRenderer.bindRefractionMap, both called
+ *   from WorldRenderer.syncEnvironment beside the
+ *   cubemap bind, outside the IBL if/else — the pass
+ *   renders regardless, so the bind rides outside it):
+ *   identity-gated, the same pattern as the cubemap
+ *   bind. The texture is RefractionPass.texture, or
+ *   null before the first resize. A null bind leaves
+ *   the analytic path in place (the flag stays 0, so
+ *   the texture is never read). The region renderer
+ *   keeps the enabled flag (refractionMapEnabled) and
+ *   flips uUseRefraction only on a real bind/unbind,
+ *   never per sync; the prim renderer sets
+ *   uUseRefraction 1/0 per instance on every bind
+ *   call, and a prim created after a bind starts in
+ *   the bound state (create resolves its initial bind
+ *   against the stored applied state — the same
+ *   "applied = NULL on a fresh instance" rule as the
+ *   cubemap bind). Both water kinds always see the
+ *   same texture: the two binds take the same
+ *   argument in the same sync.
+ * - The per-sync plan (WaterPrimRefraction.resolve,
+ *   via the already-declared
+ *   lp_water_prim_refraction_resolve — +0 new plan
+ *   symbols this cycle): set unconditionally every
+ *   sync like the other water uniforms; the shader
+ *   only reads them while uUseRefraction is 1. The
+ *   prim plan resolves from the description (p.
+ *   refractionAbove/Below/Mode/Depth/dispersion) with
+ *   eye_below = camera_z < entry.plan.waterLevel.
+ *   The REGION plan resolves from the EEP water's a/b
+ *   scales (w.scaleAbove/scaleBelow) with mode null,
+ *   depth null → 1.0 m, dispersion null → 0, and
+ *   eye_below = camera_z < waterHeight — i.e. the
+ *   region water is the same pure helper called with
+ *   the EEP defaults (0.0299 / 0.2), not a second
+ *   resolver. UPDATE cycle 118: eta is now
+ *   EYE-SIDE-AWARE in the resolver — IOR mode returns
+ *   1/1.33 above the surface and 1.33 below it
+ *   (water-to-air); SIMPLE still carries no eta. The
+ *   region water has no description, so its plan is
+ *   always the EEP scales + SIMPLE defaults.
+ * - Initial state (both renderers): white placeholder
+ *   + uUseRefraction 0 on the region instance at
+ *   creation and on every prim instance at create —
+ *   the analytic path until the first bind lands.
+ *
+ * TRUNK VECTORS (WaterRefractionMaterialTest.kt, 11/11
+ * + WaterPrimRefractionTest.kt 11/11 — transcribed in
+ * docs/WATER-REFRACTION-PARAMETERS.md §2 and checked
+ * by tools/water_refraction_harness.cpp, except the
+ * source-text checks, which the trunk runs against
+ * water.mat / the renderer sources and which this
+ * harness encodes as the same constants + the same
+ * formulas through the pure helpers):
+ * refractionUniformsDeclared,
+ * refractionSampleUsesScreenUv,
+ * simpleModeOffsetsByWaveNormal, iorModeRefractsViewRay,
+ * dispersionSpreadsChannels,
+ * depthFogsSampleTowardAnalyticTint,
+ * refractionBlockOrdering,
+ * useRefractionReadInExactlyOnePlace,
+ * primRendererBindsAndResolvesRefraction,
+ * regionRendererBindsAndResolvesRefraction,
+ * worldRendererBindsRefractionTextureToBothWaters;
+ * iorEtaInvertsBelowWater (checked as T11 in
+ * tools/r_d_p_refraction_harness.cpp).
+ *
+ * TRAPS (do not "fix" them): uUseRefraction 0 until
+ * the first bind lands — unbound water renders EXACTLY
+ * as before, and a null bind never reads the texture;
+ * the gate is uUseRefraction > 0.5, not != 0 — the
+ * flag is a float and 0.5 itself does NOT sample;
+ * the fog constant is 0.6, the SAME constant as the
+ * opacity term — do not "correct" it to 1.0; D is the
+ * PATH LENGTH through the water column (the resolved
+ * depth), not the view-path length and not the camera
+ * distance; eta is eye-side-aware in the RESOLVER —
+ * the shader takes the plan's eta straight and never
+ * inverts it itself; the TIR fallback tests
+ * dot(refr, refr) > 0.0001, not refr != 0 — a
+ * near-zero refracted ray still falls back to the
+ * wave normal; dispersion P = 1 zeroes the blue
+ * channel's offset (1 − P = 0), it does not invert
+ * it; the region plan is the EEP scales + SIMPLE
+ * defaults — the region water has no description and
+ * never takes a prim's R/D/P keys; the underwater
+ * variant and the finite-box walls do NOT consume
+ * R/D/P; the bind is identity-gated — a resize
+ * rebuilds the target as a fresh Texture object, so
+ * an identity check IS the rebind trigger; stereo
+ * samples the LAST mono-pass texture (no per-eye
+ * pass yet).
+ *
+ * KNOWN UNVERIFIED POINTS (carried from the .mat
+ * comment, NOT fixed silently — the trunk records
+ * them as open, and so does this contract): (1)
+ * possible DOUBLE TONE-MAPPING of the sample — the
+ * refraction texture is sampled raw, so if the
+ * refraction View tone-maps its target, the sample
+ * is double-tone-mapped through the main view;
+ * (2) the TRANSPARENT-BLEND GHOST at low opacity —
+ * the transparent blend still composites the live
+ * framebuffer behind the surface under the sampled
+ * colour, so a faint un-offset ghost remains at low
+ * opacity; (3) STEREO samples the last mono-pass
+ * texture — the stereoscopic preview has no
+ * refraction pass and a per-eye pass is a follow-up.
+ * See docs/WATER-REFRACTION-PARAMETERS.md §8.
+ *
+ * COUNTED NAMES (this section): +2 session verbs —
+ * the two binds (region water + prim water). The pure
+ * helpers (bind resolve, fog factor, sample-active
+ * gate) are computed for real by the stub and are NOT
+ * counted names, exactly as the cycle-105/109/111/
+ * 112/117 pure helpers. The per-sync plan resolution
+ * reuses the already-declared
+ * lp_water_prim_refraction_resolve (+0). */
+
+/* Refraction uniform names (water.mat parameters
+ * block, v81 unlit — the .filamat carries all six). */
+#define LP_WATER_REFRACTION_UNIFORM_MAP "uRefractionMap"
+#define LP_WATER_REFRACTION_UNIFORM_USE "uUseRefraction"
+#define LP_WATER_REFRACTION_UNIFORM_OFFSET "uRefractionOffset"
+#define LP_WATER_REFRACTION_UNIFORM_ETA "uRefractionEta"
+#define LP_WATER_REFRACTION_UNIFORM_DISPERSION "uRefractionDispersion"
+#define LP_WATER_REFRACTION_UNIFORM_DEPTH "uRefractionDepth"
+/* Sampler binding of uRefractionMap in the compiled
+ * water.filamat (v81): the fourth sampler after
+ * uNormalMap 1 / uNormalMap2 2 / uEnvironmentMap 3.
+ * Read from the binary's sampler table, not assumed. */
+#define LP_WATER_REFRACTION_MAP_SAMPLER_BINDING 4
+/* Compiled water.filamat material version (matc 1.81):
+ * SREV_TAM header version field 81. */
+#define LP_WATER_REFRACTION_MATERIAL_VERSION 81
+/* The shader gate: the refraction block runs only
+ * while uUseRefraction > 0.5 (water.mat fragment).
+ * 0.5 itself does NOT sample. */
+#define LP_WATER_REFRACTION_USE_GATE 0.5f
+/* Fog-path constant in the refraction fog term
+ * 1 − exp(−fogDensity * 0.6 * D): the SAME 0.6 as the
+ * opacity term's fog path, not a second constant. */
+#define LP_WATER_REFRACTION_FOG_PATH 0.6f
+/* uRefraction* defaults (water.mat parameters block):
+ * everything 0.0 except the depth, which is the same
+ * shallow-water 1.0 m as
+ * LP_WATER_PRIM_REFRACTION_DEFAULT_DEPTH_METERS. */
+#define LP_WATER_REFRACTION_USE_DEFAULT 0.0f
+#define LP_WATER_REFRACTION_OFFSET_DEFAULT 0.0f
+#define LP_WATER_REFRACTION_ETA_DEFAULT 0.0f
+#define LP_WATER_REFRACTION_DISPERSION_DEFAULT 0.0f
+/* TIR fallback threshold (water.mat fragment):
+ * dot(refr, refr) > 0.0001 keeps the refracted ray,
+ * else the wave normal. */
+#define LP_WATER_REFRACTION_TIR_EPSILON 0.0001f
+
+/* One resolved refraction-texture bind
+ * (EnvironmentRenderer.bindRefractionMap /
+ * WaterPrimRenderer.bindRefractionMap, same
+ * identity-gated policy as LpEnvironmentMapBind).
+ * `changed` is the gate: false writes nothing —
+ * the instance already shows the right thing and
+ * the flag is never re-set. `texture` is meaningful
+ * only when changed is true: the texture to bind to
+ * uRefractionMap, or NULL to restore the white
+ * placeholder (the unbind). `use_refraction` is the
+ * uUseRefraction value to write when changed is true
+ * (1 = sample the RefractionPass texture, 0 =
+ * analytic fog tint). When changed is false both are
+ * the no-change form (texture NULL, flag 0) and must
+ * be ignored. */
+typedef struct {
+    int changed; /* 1 when the instance's parameters move this sync */
+    LpTextureHandle texture; /* bind this, or NULL = white placeholder */
+    int use_refraction; /* uUseRefraction: 1 bound, 0 analytic */
+} LpWaterRefractionBind;
+
+/*
+ * lp_water_refraction_bind_resolve — the PURE bind
+ * resolver for the refraction texture (the trunk's
+ * bindRefractionMap identity gate, transcribed
+ * function-for-function, same three cases as
+ * lp_env_map_bind_resolve):
+ *   texture === applied (including null-to-null) ->
+ *     changed 0, texture NULL, use 0 (no-change form;
+ *     the caller writes nothing);
+ *   a real texture, applied anything else ->
+ *     changed 1, texture = texture, use 1 (bind it);
+ *   null after a real texture -> changed 1,
+ *     texture NULL, use 0 (restore the white
+ *     placeholder, analytic path resumes).
+ * A fresh instance resolves against "nothing applied"
+ * (applied = NULL): with a texture already bound it
+ * takes the texture at once (changed 1); with none it
+ * stays on its white-placeholder defaults (changed 0)
+ * — so a prim created after the pass produced its
+ * first texture starts in the bound state, and one
+ * created before it never shows the sampled path
+ * until a (possibly never-coming) rebind. Returns
+ * LP_OK and fills `out`; LP_INVALID_ARGUMENT when
+ * out is NULL. Pure: the stub computes it for real.
+ */
+LpStatus lp_water_refraction_bind_resolve(LpTextureHandle texture,
+                                          LpTextureHandle applied,
+                                          LpWaterRefractionBind* out);
+
+/*
+ * lp_water_refraction_fog_factor — the refraction fog
+ * term (water.mat fragment): 1 − exp(−fog_density *
+ * 0.6 * depth_meters), the same exponential shape and
+ * the same 0.6 fog-path constant as the opacity term,
+ * with the resolved depth D in place of the view-path
+ * length. fog_density is the material's uFogDensity;
+ * depth_meters is the plan's depthMeters (already
+ * clamped 0.1–50 by the resolver). 0 density or 0
+ * depth gives 0 (the sample shows un-fogged); a deep
+ * D or murky water tends to 1 (the analytic tint
+ * wins). Pure: the stub computes it for real — no
+ * clamping, exactly as the shader.
+ */
+float lp_water_refraction_fog_factor(float fog_density,
+                                     float depth_meters);
+
+/*
+ * lp_water_refraction_sample_active — the shader gate
+ * (water.mat fragment): 1 when use_refraction >
+ * 0.5f, else 0. The flag is a float and 0.5 itself
+ * does NOT sample. Pure: the stub computes it for
+ * real.
+ */
+int lp_water_refraction_sample_active(float use_refraction);
+
+/*
+ * lp_region_water_bind_refraction_map —
+ * EnvironmentRenderer.bindRefractionMap: bind the
+ * RefractionPass texture into the region water
+ * instance. The caller is the shell's syncEnvironment,
+ * beside the cubemap bind, outside the IBL if/else
+ * (the pass renders regardless). [texture] is
+ * RefractionPass.texture, or null before the first
+ * resize — a null bind leaves the analytic path in
+ * place (the flag stays 0, so the texture is never
+ * read). Rebinds only when the texture identity
+ * moves; the enabled flag flips only on a real
+ * bind/unbind, never per sync. Returns
+ * LP_NOT_LINKED until the base exports the ABI (the
+ * region water's Filament material instance is
+ * session state — the stub holds neither). Session
+ * verb.
+ */
+LpStatus lp_region_water_bind_refraction_map(LpTextureHandle texture);
+
+/*
+ * lp_water_prim_bind_refraction_map —
+ * WaterPrimRenderer.bindRefractionMap: bind the
+ * RefractionPass texture into every live prim-water
+ * instance. The caller is the shell's syncEnvironment,
+ * beside the cubemap bind, outside the IBL if/else.
+ * [texture] is RefractionPass.texture, or null before
+ * the first resize — a null bind leaves the analytic
+ * path in place (the flag stays 0, so the texture is
+ * never read). Rebinds only when the texture identity
+ * moves; a prim created after a bind starts in the
+ * bound state (the renderer resolves its initial bind
+ * against the stored applied state). Returns
+ * LP_NOT_LINKED until the base exports the ABI (the
+ * live prim-water instances and the Filament material
+ * instances are session state — the stub holds
+ * neither). Session verb.
+ */
+LpStatus lp_water_prim_bind_refraction_map(LpTextureHandle texture);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Filament Texture /
+ * MaterialInstance / engine symbol (bindRefractionMap
+ * takes a Texture on the trunk — the renderer owns it;
+ * the shell's observable end is the identity-gated
+ * resolve from lp_water_refraction_bind_resolve + the
+ * two bind verbs above); no per-eye / stereo pass
+ * symbol (mono path only — the stereoscopic preview
+ * samples the last mono-pass texture; a per-eye pass
+ * is a follow-up); no underwater-variant symbol
+ * (underwater.mat has no surface to refract through
+ * and does not consume R/D/P); no finite-box-wall
+ * symbol (the walls have no wave terms and do not
+ * consume R/D/P); no water.mat / underwater.mat GLSL
+ * symbol (the shader text is pinned on the CPU side
+ * through the constants + pure helpers above, not
+ * carried on the ABI); no double-tone-mapping /
+ * transparent-ghost fix symbol (the two known
+ * unverified points are open items, not symbols —
+ * see §8 of docs/WATER-REFRACTION-PARAMETERS.md);
+ * no region-water plan symbol (the region plan IS
+ * lp_water_prim_refraction_resolve called with the
+ * EEP scales + SIMPLE defaults — no second resolver);
+ * no per-frame tick symbol beyond the sync (the sync
+ * IS the cadence — the uniforms are set
+ * unconditionally every sync); no Qt symbol (Qt 6
+ * owns only the surrounding UI). */
 
 #ifdef __cplusplus
 }

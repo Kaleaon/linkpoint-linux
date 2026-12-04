@@ -20,13 +20,22 @@
  * screen sample and no render-target path, water.mat and
  * underwater.mat have no R/D/P/a/b consumer today, and this
  * harness does not pretend otherwise. The plan is the
- * contract; the pass is the follow-up.
+ * contract; the pass is the follow-up. UPDATE cycle 118:
+ * the shader half HAS now landed on the trunk (11b5e5d2
+ * — water.mat samples the RefractionPass texture with the
+ * resolved offset); the consumption contract lives in the
+ * SCREEN-SPACE REFRACTION CONSUMPTION section of the
+ * header and is checked by tools/water_refraction_harness
+ * .cpp. The plan is still the contract; the sample is now
+ * drawn from it.
  *
  * SPDX-License-Identifier: MIT
  *
  * Traps this harness pins (do not "fix" them): absent R is
  * SIMPLE, never IOR — the first pass draws the simple
- * offset; eta is 1/1.33 ONLY in IOR mode and absent
+ * offset; eta is 1/1.33 above the surface / 1.33 below it
+ * ONLY in IOR mode (UPDATE cycle 118: eye-side-aware —
+ * the resolver, not the shader, owns the side) and absent
  * (has_eta 0) in SIMPLE, even when explicitly requested;
  * the active scale is picked by EYE side, not by which face
  * is drawn — the same prim resolves a different offsetScale
@@ -37,9 +46,9 @@
  * the resolver never re-reads EEP, and a caller passing raw
  * description floats must resolve them first (description
  * over EEP) or pass the EEP defaults 0.0299 / 0.2; the plan
- * is per-prim per-sync input, not a material uniform — no
- * .mat declares R/D/P/a/b, so nothing in the shader reads
- * the plan until the render-target pass lands.
+ * is per-prim per-sync input — UPDATE cycle 118: water.mat
+ * DOES now declare the uRefraction* uniforms and reads the
+ * plan (see tools/water_refraction_harness.cpp).
  */
 #include <cmath>
 #include <cstdio>
@@ -236,6 +245,27 @@ int main() {
               nearf(n.channel_scales[1], 1.0f, 1e-6f));
         check("T10 P=-0.5 channelScales b 1",
               nearf(n.channel_scales[2], 1.0f, 1e-6f));
+    }
+
+    /* T11 — iorEtaInvertsBelowWater (trunk test 11, added
+     * in 11b5e5d2). Snell's law runs the other way under
+     * the surface: water-to-air eta is 1.33, not 1/1.33.
+     * The shader's refract() takes the plan's eta
+     * straight, so the resolver — not the shader — owns
+     * the side. */
+    {
+        LpWaterPrimRefractionPlan below =
+            plan(kEepAbove, kEepBelow, LP_WATER_PRIM_REFRACTION_IOR,
+                 0, 0.0f, 0, 0.0f, 1);
+        check("T11 IOR below eye has_eta 1", below.has_eta == 1);
+        check("T11 IOR below eye eta is 1.33",
+              nearf(below.eta, 1.33f, 1e-6f));
+        LpWaterPrimRefractionPlan above =
+            plan(kEepAbove, kEepBelow, LP_WATER_PRIM_REFRACTION_IOR,
+                 0, 0.0f, 0, 0.0f, 0);
+        check("T11 IOR above eye has_eta 1", above.has_eta == 1);
+        check("T11 IOR above eye eta is 1/1.33",
+              nearf(above.eta, 1.0f / 1.33f, 1e-6f));
     }
 
     /* P1 — parse layer feeds the resolver end to end

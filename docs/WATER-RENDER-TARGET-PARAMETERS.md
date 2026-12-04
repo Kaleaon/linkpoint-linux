@@ -115,6 +115,12 @@ are +5 session verbs.
   still change no pixel until the shader-consumption chunk
   lands. This chunk does not pretend otherwise, and declares
   NO readback / sampler symbol.
+  UPDATE cycle 118: the shader-consumption chunk HAS now
+  landed on the trunk (11b5e5d2 — water.mat samples the
+  RefractionPass texture with the resolved offset); the
+  consumption contract lives in
+  docs/WATER-REFRACTION-PARAMETERS.md. The scaffold record
+  above stands as written.
 
 ## 4. Filament consumption (specified, not built)
 

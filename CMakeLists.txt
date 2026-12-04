@@ -1790,7 +1790,32 @@ target_include_directories(render_settings_harness PRIVATE include)
 # unconsumed on the trunk — no readback / sampler symbol is
 # declared or checked. Same standing as the other harnesses:
 # a LINK CHECK ONLY. No Qt 6 build.
+# UPDATE cycle 118: the texture IS now consumed — water.mat
+# samples it (11b5e5d2); the consumption contract + harness
+# live in the water_refraction_harness target below.
 add_executable(water_target_harness
     tools/water_target_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(water_target_harness PRIVATE include)
+
+# water_refraction_harness — mirror cycle 118 (Dec 3, 2026):
+# Screen-space refraction consumption from Android remote
+# main 11b5e5d2 ("feat(water): screen-space refraction —
+# water.mat samples the RefractionPass texture (R/D/P)").
+# The pure helpers (bind resolve, fog factor, sample-active
+# gate) are computed for real by the stub against the
+# trunk's water.mat fragment formulas + the
+# WaterRefractionMaterialTest 11/11 vectors; the region
+# plan is the existing lp_water_prim_refraction_resolve
+# called with the EEP scales + SIMPLE defaults; the two
+# bind verbs (region + prim water) fail honestly (no
+# Filament engine in the stub). The three known-unverified
+# points from the .mat comment (double tone-mapping, the
+# transparent-blend ghost, stereo sampling the last
+# mono-pass texture) are open items, not checks. Same
+# standing as the other harnesses: a LINK CHECK ONLY.
+# No Qt 6 build.
+add_executable(water_refraction_harness
+    tools/water_refraction_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(water_refraction_harness PRIVATE include)

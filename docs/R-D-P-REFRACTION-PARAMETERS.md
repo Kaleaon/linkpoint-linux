@@ -33,7 +33,11 @@ resolution — :core contract for the screen-sample pass").
 
 All ten transcribed into tools/r_d_p_refraction_harness.cpp
 (T1–T10) plus parse-integration checks (P1–P2) and a NULL
-check (E1); 82 [ok] checks total, 0 failures.
+check (E1); 82 [ok] checks total, 0 failures. UPDATE cycle
+118: the trunk test is now 11/11 — iorEtaInvertsBelowWater
+(eta 1.33 below the surface, 1/1.33 above it) is checked as
+T11 in the same harness (88 [ok] checks total: 82 + 4 T11
+checks + 2 plan() LP_OK checks).
 
 | # | Trunk test | What it pins |
 |---|-----------|--------------|
@@ -47,6 +51,7 @@ check (E1); 82 [ok] checks total, 0 failures.
 | T8 | depthClampedToSpecRange | D 100 -> 50, D 0.01 -> 0.1 |
 | T9 | dispersionSpreadsChannels | P 0.5: dispersion 0.5, channelScales (1.5, 1, 0.5) |
 | T10 | dispersionClampedToSpecRange | P 2 -> dispersion 1, scales (2,1,0); P -0.5 -> 0, scales (1,1,1) |
+| T11 | iorEtaInvertsBelowWater (cycle 118) | IOR eta 1.33 below the surface, 1/1.33 above it |
 
 ## 3. The model
 
@@ -56,9 +61,12 @@ screen-sample pass) + `lp_water_prim_refraction_resolve`
 
 - **R (refraction mode, `i` / `s`, default SIMPLE).** IOR mode
   bends the ray by Snell's law with water's index of
-  refraction (IOR = 1.33, eta = 1/1.33 air-to-water); SIMPLE
-  mode offsets the sample by the wave normal scaled by the
-  refraction scale, with no Snell computation (eta null).
+  refraction (IOR = 1.33, eta = 1/1.33 air-to-water above the
+  surface, 1.33 water-to-air below it — UPDATE cycle 118:
+  the resolver is now eye-side-aware, the shader takes the
+  plan's eta straight); SIMPLE mode offsets the sample by
+  the wave normal scaled by the refraction scale, with no
+  Snell computation (eta null).
   Absent R is SIMPLE: the simple offset is what a first
   render-target pass can draw.
 - **a / b (refraction scale above / below water, 0–3).** The
@@ -81,7 +89,9 @@ screen-sample pass) + `lp_water_prim_refraction_resolve`
 - Values are coerced to the spec ranges at resolve as well
   as in the parser, so the resolver is safe on raw floats.
   The C plan carries `has_eta` (C has no nullable float):
-  1 with eta 1/1.33f in IOR mode, 0 with eta 0.0f in SIMPLE.
+  1 with eta 1/1.33f above the surface / 1.33f below it in
+  IOR mode (UPDATE cycle 118: eye-side-aware), 0 with eta
+  0.0f in SIMPLE.
   `mode` in the plan is never NONE: absent R resolves to
   SIMPLE. The C enum keeps its existing NONE = 0 (absent) /
   IOR = 1 / SIMPLE = 2 order — the trunk enum is
@@ -116,6 +126,14 @@ screen-sample pass) + `lp_water_prim_refraction_resolve`
   resolved here so the pass can grow into them without a
   second parse. No .mat change, no filamat recompile, on
   the trunk or here.
+  UPDATE cycle 118: the screen sample + the render-target
+  pass + the shader consumption HAVE now all landed
+  (9ec76b87 scaffold, 11b5e5d2 water.mat consumption) —
+  water.mat DOES now declare the uRefraction* uniforms and
+  sample the RefractionPass texture with the resolved plan;
+  the consumption contract lives in
+  docs/WATER-REFRACTION-PARAMETERS.md. The paragraph above
+  is the cycle-112 record and stands as written.
 
 ## 5. The feed
 
@@ -130,14 +148,21 @@ takes a live session handle.
 ## 6. Exclusions
 
 - No render-target / screen-sample symbol (the pass does
-  not exist yet).
+  not exist yet — UPDATE cycle 118: it exists now; the
+  consumption contract is docs/WATER-REFRACTION-
+  PARAMETERS.md).
 - No Snell ray-bend helper beyond eta (the pass bends the
   ray; the resolver only carries eta).
 - No fog/attenuation helper for D (D is carried in the plan
   for the pass's fog — the pass, not this contract, decides
-  the attenuation formula).
+  the attenuation formula — UPDATE cycle 118: the formula
+  is now pinned, 1 − exp(−fogDensity * 0.6 * D), as
+  lp_water_refraction_fog_factor in the consumption
+  section).
 - No water.mat / underwater.mat GLSL symbol (the shaders
-  have no R/D/P/a/b consumer today).
+  have no R/D/P/a/b consumer today — UPDATE cycle 118:
+  water.mat DOES now consume R/D/P/a/b; see
+  docs/WATER-REFRACTION-PARAMETERS.md).
 - No LpWaterPrimUniformFeed extension (see §5).
 - No region-water-setter symbol for R/D/P (the region water
   never sets a refraction plan — the EEP scales are the
@@ -173,8 +198,9 @@ takes a live session handle.
 
 - Absent R is SIMPLE, never IOR — the first pass draws the
   simple offset.
-- eta is 1/1.33 ONLY in IOR mode and null (has_eta 0) in
-  SIMPLE, even when explicitly requested.
+- eta is 1/1.33 above the surface / 1.33 below it ONLY in
+  IOR mode (UPDATE cycle 118: eye-side-aware) and null
+  (has_eta 0) in SIMPLE, even when explicitly requested.
 - The active scale is picked by EYE side, not by which face
   is drawn — the same prim resolves a different
   offsetScale when the camera ducks under its own surface.

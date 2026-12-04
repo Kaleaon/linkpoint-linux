@@ -19,7 +19,11 @@
  * trunk — water.mat has no refraction sampler and the
  * resolved R/D/P offset is not applied anywhere — so this
  * harness declares NO readback / sampler check and does
- * not pretend the scaffold refracts anything.
+ * not pretend the scaffold refracts anything. UPDATE
+ * cycle 118: the texture IS now consumed (11b5e5d2 —
+ * water.mat samples it); the consumption contract +
+ * harness live in tools/water_refraction_harness.cpp.
+ * This harness still checks the scaffold only.
  *
  * SPDX-License-Identifier: MIT
  *

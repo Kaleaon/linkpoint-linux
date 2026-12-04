@@ -20925,12 +20925,19 @@ LpStatus lp_water_prim_refraction_resolve(
         LP_WATER_PRIM_REFRACTION_DEPTH_MIN,
         LP_WATER_PRIM_REFRACTION_DEPTH_MAX);
     out->dispersion = p;
-    /* eta is 1/1.33 ONLY in IOR mode; SIMPLE carries no
-     * Snell computation (has_eta 0, eta 0.0f). */
+    /* eta is eye-side-aware in IOR mode (UPDATE cycle
+     * 118, 11b5e5d2): 1/1.33 air-to-water above the
+     * surface, 1.33 water-to-air below it — the shader's
+     * refract() takes the plan's eta straight, so the
+     * resolver, not the shader, owns the side. SIMPLE
+     * carries no Snell computation (has_eta 0, eta
+     * 0.0f). */
     out->has_eta =
         resolved_mode == LP_WATER_PRIM_REFRACTION_IOR ? 1 : 0;
     out->eta = out->has_eta
-        ? 1.0f / LP_WATER_PRIM_REFRACTION_IOR_VALUE : 0.0f;
+        ? (eye_below_water ? LP_WATER_PRIM_REFRACTION_IOR_VALUE
+                           : 1.0f / LP_WATER_PRIM_REFRACTION_IOR_VALUE)
+        : 0.0f;
     out->channel_scales[0] = 1.0f + p;
     out->channel_scales[1] = 1.0f;
     out->channel_scales[2] = 1.0f - p;
@@ -22125,6 +22132,79 @@ LpStatus lp_water_refraction_pass_is_ready(
     const LpWaterRefractionPass* pass, int* out) {
     if (pass == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
     return LP_NOT_LINKED;
+}
+
+/* ------------------------------------------------------------------ */
+/* Screen-space refraction CONSUMPTION (mirror cycle 118, Dec 3,      */
+/* 2026: Android commit 11b5e5d2). The bind resolver is transcribed   */
+/* function-for-function from the trunk's bindRefractionMap identity  */
+/* gate (same three cases as lp_env_map_bind_resolve) and computed    */
+/* FOR REAL; the fog factor and the sample-active gate are the         */
+/* water.mat fragment formulas, computed FOR REAL (expf, no            */
+/* clamping — exactly as the shader). The two bind verbs are session  */
+/* verbs and fail honestly as LP_NOT_LINKED — the base exports no      */
+/* C ABI yet, and the stub holds no live water material instances.     */
+/* The per-sync plan resolution reuses lp_water_prim_refraction_       */
+/* resolve (updated this cycle: IOR eta is eye-side-aware); the        */
+/* region plan is that same helper called with the EEP scales +        */
+/* SIMPLE defaults, so no second resolver exists here.                 */
+/* ------------------------------------------------------------------ */
+
+LpStatus lp_water_refraction_bind_resolve(LpTextureHandle texture,
+                                          LpTextureHandle applied,
+                                          LpWaterRefractionBind* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* Same identity (including null-to-null): no change —
+     * the instance already shows the right thing, and the
+     * flag is never re-set. */
+    if (texture == applied) {
+        out->changed = 0;
+        out->texture = nullptr;
+        out->use_refraction = 0;
+        return LP_OK;
+    }
+    if (texture != nullptr) {
+        /* A real texture after anything else: bind it,
+         * flag 1. */
+        out->changed = 1;
+        out->texture = texture;
+        out->use_refraction = 1;
+        return LP_OK;
+    }
+    /* Null after a real texture: restore the white
+     * placeholder, flag 0 — the analytic path resumes. */
+    out->changed = 1;
+    out->texture = nullptr;
+    out->use_refraction = 0;
+    return LP_OK;
+}
+
+float lp_water_refraction_fog_factor(float fog_density,
+                                     float depth_meters) {
+    /* water.mat fragment: 1 − exp(−fogDensity * 0.6 * D),
+     * the same exponential shape and 0.6 fog-path
+     * constant as the opacity term, with the resolved
+     * depth D in place of the view-path length. No
+     * clamping, exactly as the shader. */
+    return 1.0f - std::exp(-fog_density *
+                            LP_WATER_REFRACTION_FOG_PATH *
+                            depth_meters);
+}
+
+int lp_water_refraction_sample_active(float use_refraction) {
+    /* water.mat fragment gate: the block runs only while
+     * uUseRefraction > 0.5. 0.5 itself does NOT sample. */
+    return use_refraction > LP_WATER_REFRACTION_USE_GATE ? 1 : 0;
+}
+
+LpStatus lp_region_water_bind_refraction_map(LpTextureHandle texture) {
+    (void)texture;
+    return LP_NOT_LINKED; /* no session: no region water instance */
+}
+
+LpStatus lp_water_prim_bind_refraction_map(LpTextureHandle texture) {
+    (void)texture;
+    return LP_NOT_LINKED; /* no session: no live prim-water instances */
 }
 
 } // extern "C"
