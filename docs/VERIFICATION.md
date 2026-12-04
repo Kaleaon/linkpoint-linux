@@ -13763,3 +13763,102 @@ still 7a81b2df562d66198fdef2778e5f687e964b032d, tree
 ebeb5b964983c5f366ada752d6e718d76891eaaf == local parent
 tree — no push race; ref updated, no 422; remote head
 re-read after = 07d610e8, parent = 7a81b2df).
+
+## Mirror cycle 141 — be19cf5b slice 4: minimap range rings + camera wedge (Dec 4, 2026)
+- TARGET: be19cf5b slice 4 — minimap range rings + camera wedge
+  (Minimap.kt), LANDED on linkpoint-pc remote main be19cf5b
+  (local twin c257520 in pc-seed, tree ac5a4e02; 13-file bundle,
+  +1169/−40). Read ONLY the Minimap.kt slice (+83 lines) plus
+  its SelfTest vectors from that twin. Do NOT fold in: O7-a
+  slice 1 (cycle 138), chat modernisation (cycle 139),
+  inventory favourites (cycle 140), adaptive quality (slice 5),
+  font scaling (slice 6), O4 panels (slice 7).
+- LANDED: minimap range-rings + camera-wedge C ABI contract in
+  include/linkpoint_base.h (LpMinimapRangeRing + the pinned
+  table Whisper 10 m / Chat 20 m / Shout 96 m;
+  LP_MINIMAP_WEDGE_HALF_ANGLE_DEG 30.0 /
+  LP_MINIMAP_WEDGE_RADIUS_FRACTION 0.55; lp_minimap_range_ring /
+  lp_minimap_ring_radius_px (range * canvas/span) /
+  lp_minimap_visible_rings (radius <= canvas/2, count + fill) /
+  lp_minimap_camera_bearing_degrees (-yaw, [0,360)) /
+  lp_minimap_bearing_point (centre + r*sin, centre - r*cos) /
+  lp_minimap_camera_wedge (centre + two edge points at
+  +/-half-angle); +0 counted names — all pure helpers, nothing
+  for the C-ABI claim to freeze) + tools/minimap_rings_harness.cpp
+  (V-MM-R1..R7, 55 checks) + stub extension + CMake target +
+  docs/MINIMAP-RINGS-PARAMETERS.md.
+- Pinned from pc-seed c257520 (read-only reference): the ring
+  table + labels, the radius formula + 46.875 px golden (20 m /
+  128 m / 300 px), the visible-rings filter (CLOSE shows
+  Whisper+Chat, FAR shows all three), the bearing rule (-yaw,
+  0 = north, -90 deg yaw = east), the wedge shape (centre +
+  two edge points, east edge right of centre), the draw values
+  (rings white alpha 110, labels at centre+3 / centre-r+11;
+  wedge yellow alpha 70, radius centre*0.55), the RINGS toggle
+  default ON. Translated to Linux parameters: double-precision
+  helpers (PC is Double throughout), XDG config (no new key —
+  the toggle is per-session UI state), resizable Qt desktop
+  window, keyboard-first Tab/Enter/Esc.
+- D-U79-5 UPDATE (recorded in the header + the parameters
+  doc): U-79 said "no FOV wedge in M2". Slice 4 supersedes
+  that for the CAMERA wedge only — the wedge comes from the
+  orbit camera's yaw (a real 3D-view source), never from a
+  guessed heading. ROTATE stays M3-gated (no heading symbol);
+  the self marker stays a plain dot. On Linux the yaw provider
+  is NULL until the Filament 3D view exists, so no wedge is
+  drawn — never invented.
+- K-MM-R1 (OPEN, coordinator-owned — landed as-shipped at 96,
+  never silently changed to 100): the shout ring is 96.0 m on
+  PC, but the SL wiki documents shout as 100 m and 96 appears
+  nowhere else in the PC tree (no corroborating constant).
+  Firestorm-source confirmation is owed; the mirror
+  coordinator will confirm and fix all five platforms together
+  if 100 is right. Recorded in the header, the harness and
+  docs/MINIMAP-RINGS-PARAMETERS.md §6.
+- One harness-side correction owned in-cycle (my own
+  expectation, not a stub bug): the first run failed V-MM-R4f
+  (bearing of yaw 2PI) — a float yaw of exactly 2PI is not
+  exactly 2PI, so the bearing lands at 359.99999... deg rather
+  than 0. That is north within tolerance (PC's Double math has
+  the same residue; PC simply never tests 2PI). The check now
+  accepts 0 or 360 within 0.01 deg, and the residue is
+  documented as K-MM-R2 in the parameters doc. The stub
+  faithfully implements -yaw mod 360 and was NOT changed.
+- Deliberately NOT declared: no RINGS-toggle symbol (shell-side
+  UI state), no camera-yaw-provider symbol (the wedge takes yaw
+  as an input), no heading/rotate symbol (M3-gated), no
+  Filament/renderer symbol, no minimap object blocks, no beacon,
+  no new event kind (refresh rides LP_EVENT_NEARBY + LP_EVENT_REGION
+  + the 1 s poll, as U-79 already specifies).
+- Verified: minimap_rings harness compiles clean
+  (g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, 55/55
+  [ok]; full suite TOTAL 9201 [ok] across 103 harnesses (9146
+  cycle-140 baseline + 55 new — exact, no drift; keyed join of
+  the per-harness counts shows zero drift, the only new line
+  is minimap_rings_harness), 0 [FAIL] lines, zero compile
+  warnings, all exits 0. Run log at goal
+  hidden_files/scratch-c141-linux/run_all.log. Local OpenSim
+  answers on 127.0.0.1:9000 (HTTP 404 = grid listening; grid
+  was UP at cycle start and close, no restore needed); nothing
+  downloaded, suite binaries built into the scratch dir on the
+  home disk. Disk 64 GB free at cycle close — ABOVE the 55 GB
+  floor.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live minimap legs
+  L-MM-R1–L-MM-R4 wait on the .so + Qt 6 + a live session;
+  the other be19cf5b bundle slices (adaptive quality, font
+  scaling, O4 panels) and the O7-a slice-2 frame wiring are
+  queued; K-MM-R1 (96 vs 100 m shout) awaits the coordinator.
+- Catch-up for next cycle: base C ABI export landing -> link
+  real .so -> all 103 harnesses live vs local OpenSim -> Qt 6
+  build proof on a machine with Qt.
+
+PUSH (cycle 141): local commit ca6793e, pushed to
+Kaleaon/linkpoint-linux main as
+b83a7784b87082011724d1ab79773d5b0cc5c245 (remote tree
+8923f1b85dce3f65e2f438eb0af4e9d0a7c1c9da == local tree,
+verified; remote head read immediately before push was
+still 938411c229cfdf12f36714cc20875b61b860f662, tree
+9a74c563be9dacb996423e452e4212822cbac29e == local parent
+tree — no push race; ref updated, no 422; remote head
+re-read after = b83a7784, parent = 938411c2).
