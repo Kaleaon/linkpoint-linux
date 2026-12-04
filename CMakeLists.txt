@@ -1941,3 +1941,27 @@ add_executable(o5_layout_harness
     tools/o5_layout_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(o5_layout_harness PRIVATE include)
+
+# tone_mapping_harness — mirror cycle 132 (Dec 4, 2026):
+# Refraction-pass tone-mapping / post-processing fix from
+# Linkpoint-Android remote main 6d1e7a7f (parent e5839404;
+# RefractionPass.kt +15, WaterRefractionMaterialTest.kt
+# +19/-4 with the new refractionPassDisablesPostProcessing
+# test, materials/water.mat +7/-5 comment only). The pure
+# helpers (the refraction post accessor, the effective
+# sample operator LINEAR, the view post resolver — main
+# from the E-5 glow gate, every refraction kind post OFF
+# regardless of glow, HUD post OFF) are computed for real
+# by the stub; the harness vectors are the conformance
+# suite the real .so must reproduce number-for-number.
+# The session verb (pass post_enabled) fails honestly as
+# LP_NOT_LINKED (no Filament engine in the stub). This
+# chunk CLOSES the cycle-118 known-unverified point (1),
+# possible double tone-mapping of the refraction sample;
+# the transparent-blend ghost stays an open item. Same
+# standing as the other harnesses: a LINK CHECK ONLY.
+# No Qt 6 build.
+add_executable(tone_mapping_harness
+    tools/tone_mapping_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(tone_mapping_harness PRIVATE include)

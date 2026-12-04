@@ -22335,6 +22335,88 @@ LpStatus lp_water_refraction_bind_water_refraction_map(
     return LP_NOT_LINKED; /* no session: no water material instances */
 }
 
+/* ------------------------------------------------------------------ */
+/* Refraction-pass tone-mapping / post-processing (mirror cycle 132,   */
+/* Dec 4, 2026: Android commit 6d1e7a7f). The pure helpers are         */
+/* transcribed from the trunk's RefractionPass.kt constructor rule     */
+/* (view.isPostProcessingEnabled = false) + the E-5 glow gate for     */
+/* the main View + HudRenderer.kt:88 for the HUD view, and computed   */
+/* FOR REAL: the refraction post accessor is the constant 0, the      */
+/* effective sample operator is LINEAR (no tone mapping), and the     */
+/* view resolver answers MAIN from the glow flag and every             */
+/* refraction kind (mono + both eyes) with post OFF regardless of     */
+/* glow — LINEAR would be the wrong fix there (it leaves FXAA /       */
+/* dithering / gamma-encoding running on the half-res target). The     */
+/* session verb fails honestly as LP_NOT_LINKED: the stub holds no    */
+/* pass (create returns NULL), so no View exists to read.              */
+/* ------------------------------------------------------------------ */
+
+int lp_refraction_post_enabled(void) {
+    /* RefractionPass.kt, 6d1e7a7f: the refraction View
+     * never runs post-processing — all three instances
+     * of the class (mono + both eyes) alike. */
+    return 0;
+}
+
+LpToneMappingMode lp_refraction_tone_mapping(void) {
+    /* The effective operator on the sample: LINEAR,
+     * this pipeline's name for "no tone mapping". Post
+     * is OFF, so no grade is applied at all. */
+    return LP_TONE_MAPPING_LINEAR;
+}
+
+LpStatus lp_view_post_config(LpViewKind kind, int glow_enabled,
+                             LpViewPostConfig* out) {
+    if (out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    switch (kind) {
+        case LP_VIEW_KIND_MAIN:
+            /* E-5 glow gate: the main View is
+             * post-processed exactly when glow is on;
+             * its operator is LINEAR while post is on
+             * (and inert while off). FXAA runs inside
+             * the post chain, so it runs exactly when
+             * post runs. */
+            out->post_processing_enabled = glow_enabled != 0 ? 1 : 0;
+            out->tone_mapping = LP_TONE_MAPPING_LINEAR;
+            out->fxaa_enabled = out->post_processing_enabled;
+            return LP_OK;
+        case LP_VIEW_KIND_REFRACTION_MONO:
+        case LP_VIEW_KIND_REFRACTION_LEFT:
+        case LP_VIEW_KIND_REFRACTION_RIGHT:
+            /* 6d1e7a7f: post OFF, always — even with
+             * glow on. The configured operator is the
+             * Filament default ACES_LEGACY, left in
+             * place by the constructor and INERT while
+             * post is off (it never executes). FXAA
+             * never runs on the target. */
+            out->post_processing_enabled = 0;
+            out->tone_mapping = LP_TONE_MAPPING_ACES_LEGACY;
+            out->fxaa_enabled = 0;
+            return LP_OK;
+        case LP_VIEW_KIND_HUD:
+            /* HudRenderer.kt:88 — same convention as
+             * the main View: post OFF, LINEAR (the
+             * materials already output display-ready
+             * colour). FXAA never runs on the HUD. */
+            out->post_processing_enabled = 0;
+            out->tone_mapping = LP_TONE_MAPPING_LINEAR;
+            out->fxaa_enabled = 0;
+            return LP_OK;
+        default:
+            return LP_INVALID_ARGUMENT;
+    }
+}
+
+LpStatus lp_water_refraction_pass_post_enabled(
+    const LpWaterRefractionPass* pass, int* out) {
+    if (pass == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_NOT_LINKED; /* no session: no pass, no View to read */
+}
+
 /* ==========================================================================
  * ASSET UPLOAD WORKFLOW — mirror cycle 120 (Dec 3, 2026).
  * Trunk: Linkpoint-Android 6bb511b5, asset-upload half only.

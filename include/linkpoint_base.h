@@ -35094,7 +35094,9 @@ LpStatus lp_water_refraction_pass_is_ready(
  * refraction pass and a per-eye pass is a follow-up
  * (UPDATE cycle 119: CLOSED by e5839404 — the
  * per-eye contract lives in the PER-EYE REFRACTION
- * PASS section; (1) and (2) stay open).
+ * PASS section; (1) CLOSED by cycle 132, 6d1e7a7f —
+ * the REFRACTION-PASS TONE-MAPPING / POST-PROCESSING
+ * section; (2) stays open).
  * See docs/WATER-REFRACTION-PARAMETERS.md §8.
  *
  * COUNTED NAMES (this section): +2 session verbs —
@@ -35433,11 +35435,13 @@ LpStatus lp_water_prim_bind_refraction_map(LpTextureHandle texture);
  * KNOWN UNVERIFIED POINTS: the cycle-118 point (3)
  * "stereo samples the last mono-pass texture" is
  * CLOSED by this chunk (see the UPDATE note in the
- * consumption section). The other two stay OPEN and
- * are carried in docs/PER-EYE-REFRACTION-
- * PARAMETERS.md §6: (1) possible double
- * tone-mapping of the sample; (2) the
- * transparent-blend ghost at low opacity.
+ * consumption section). Point (1), possible double
+ * tone-mapping of the sample, is CLOSED by cycle
+ * 132, 6d1e7a7f — the REFRACTION-PASS TONE-MAPPING /
+ * POST-PROCESSING section. Point (2), the
+ * transparent-blend ghost at low opacity, stays
+ * OPEN and is carried in
+ * docs/PER-EYE-REFRACTION-PARAMETERS.md §6.
  *
  * COUNTED NAMES (this section): +1 session verb —
  * lp_water_refraction_bind_water_refraction_map (the
@@ -35576,14 +35580,280 @@ LpStatus lp_water_refraction_bind_water_refraction_map(
  * given); no per-eye R/D/P plan symbol (the plan
  * resolution is eye-independent — the passes change
  * WHICH texture is bound, not the resolved plan);
- * no double-tone-mapping / transparent-ghost fix
- * symbol (the two known unverified points are open
- * items, not symbols — see §6 of
- * docs/PER-EYE-REFRACTION-PARAMETERS.md); no
+ * no transparent-ghost fix symbol (the remaining
+ * known unverified point is an open item, not a
+ * symbol — see §6 of
+ * docs/PER-EYE-REFRACTION-PARAMETERS.md; UPDATE
+ * cycle 132: the double-tone-mapping half of this
+ * bullet is CLOSED — the refraction post-processing
+ * contract lives in the REFRACTION-PASS
+ * TONE-MAPPING / POST-PROCESSING section); no
  * water.mat / underwater.mat GLSL symbol (the shader
  * text is pinned on the CPU side, not carried on the
  * ABI — and this chunk changes no .mat); no Qt symbol
  * (Qt 6 owns only the surrounding UI). */
+
+/* ==========================================================================
+ * REFRACTION-PASS TONE-MAPPING / POST-PROCESSING — the
+ * refraction View runs post-processing OFF, mirror cycle
+ * 132 (Dec 4, 2026), trunk Linkpoint-Android remote main
+ * 6d1e7a7f (parent e5839404, "fix(water): disable
+ * post-processing on the refraction pass"). Files in
+ * 6d1e7a7f (3, +41/−9):
+ * app/.../world/RefractionPass.kt +15/−0 +
+ * app/.../world/WaterRefractionMaterialTest.kt +19/−4
+ * (new test refractionPassDisablesPostProcessing) +
+ * materials/water.mat +7/−5 (comment only — no .mat
+ * change). Commit + diff fetched via the GitHub API PAT
+ * route this cycle and saved in goal
+ * hidden_files/scratch-c132-linux/ (commit.json +
+ * diff.txt). Do NOT re-derive the values below from
+ * the stale local Android tree.
+ *
+ * WHAT THIS IS: the cycle-118 known-unverified point
+ * (1) — possible double tone-mapping of the refraction
+ * sample — is CLOSED by this chunk (see the UPDATE
+ * notes in the consumption + per-eye sections). The
+ * refraction View ran Filament defaults: post-
+ * processing ON, and the default tone-mapping operator
+ * is ACES_LEGACY (ColorGrading.h) — so the offscreen
+ * target carried a single misplaced ACES_LEGACY grade
+ * (+ FXAA on the half-res target) while the directly-
+ * visible scene never gets that grade (the main View
+ * runs post OFF when glow is off, and LINEAR — no tone
+ * mapping — when glow is on). The fix is one line in
+ * RefractionPass: view.isPostProcessingEnabled = false.
+ * The refraction sample now matches the main view's
+ * linear pipeline: water.mat samples the target raw,
+ * and neither view grades it.
+ *
+ * THE MODEL (RefractionPass.kt + WorldRenderer.kt +
+ * HudRenderer.kt + the E-5 glow gate, trunk choices):
+ * - One View, one rule. RefractionPass configures its
+ *   View in the constructor, so the rule holds for all
+ *   three instances of the class — the mono pass and
+ *   both per-eye passes (cycle 119) alike: post-
+ *   processing OFF, always, regardless of glow. The
+ *   pass renders into a half-res offscreen target that
+ *   water.mat samples raw; a grade on that target
+ *   would be baked into every refracted pixel and
+ *   could never be undone downstream.
+ * - The main View (E-5 glow gate): post-processing
+ *   runs exactly when glow is on (the trunk's
+ *   sRenderGlow gate inside generateGlow), and its
+ *   tone-mapping operator is LINEAR while post is on
+ *   — LINEAR is the no-tone-mapping operator in this
+ *   pipeline: the materials already output
+ *   display-ready colour, so the post chain must not
+ *   tone-map twice. When glow is off the main View
+ *   runs post OFF too, so the directly-visible scene
+ *   is never graded either way.
+ * - The HUD view follows the same convention as the
+ *   main View (HudRenderer.kt:88): post-processing
+ *   OFF, LINEAR — materials already output
+ *   display-ready colour.
+ * - LINEAR is the WRONG fix for the refraction View:
+ *   setting the operator to LINEAR with post ON would
+ *   leave FXAA, dithering and gamma-encoding running
+ *   on the half-res target (RefractionPass.kt comment
+ *   — View.h sanctions disabling post-processing
+ *   "when using custom render targets (see
+ *   RenderTarget)"). The fix disables the whole post
+ *   chain, not one operator inside it.
+ * - FXAA is the Filament default anti-aliasing mode
+ *   and executes inside the post-processing stage, so
+ *   it runs exactly when post-processing runs: on the
+ *   main View only while glow is on, never on any
+ *   refraction target, never on the HUD view. The
+ *   halved-resolution target is the worst place for
+ *   FXAA — it would soften a texture that water.mat
+ *   then magnifies back to full screen.
+ * - The effective operator on the refraction sample is
+ *   LINEAR (no tone mapping): post OFF means no grade
+ *   is applied at all, and LINEAR is this pipeline's
+ *   name for "no tone mapping" (the main View's
+ *   operator when glow is on). The View's configured
+ *   default (ACES_LEGACY, ColorGrading.h) is inert on
+ *   the refraction View — it never executes — and is
+ *   recorded in the resolver only so a reader can see
+ *   what the default WOULD have graded.
+ *
+ * TRUNK VECTORS: one new trunk test —
+ * refractionPassDisablesPostProcessing
+ * (WaterRefractionMaterialTest.kt): the test reads
+ * RefractionPass.kt source and asserts it contains
+ * "view.isPostProcessingEnabled = false". This
+ * contract's checks live in
+ * tools/tone_mapping_harness.cpp: the post-OFF rule
+ * for all three refraction passes (T1, the translated
+ * trunk test), the main-view glow gate + LINEAR
+ * parity (T2), the LINEAR-is-the-wrong-fix trap (T3:
+ * no refraction kind ever runs post, even with glow
+ * on), the HUD convention (T4), the effective sample
+ * operator (T5), the enum pins (T6) and the argument
+ * guards (T7). The .mat comment change is recorded
+ * in docs/TONE-MAPPING-REFRACTION-PARAMETERS.md §5 —
+ * the .mat text itself is checked by the trunk test,
+ * not by this harness.
+ *
+ * TRAPS (do not "fix" them): post OFF, not LINEAR —
+ * LINEAR with post ON still runs FXAA/dithering/
+ * gamma-encoding on the target; the fix is one line
+ * because the pass configures its View in the
+ * constructor — all three passes (mono + both eyes)
+ * inherit it, there is no per-eye post symbol; the
+ * main View is post-processed IFF glow is on — the
+ * glow gate is the only thing that turns the main
+ * View's post chain on; LINEAR means "no tone
+ * mapping" here — it is NOT a grade, and it is NOT
+ * the refraction View's fix; the Filament default
+ * operator is ACES_LEGACY (ColorGrading.h) — a
+ * refraction View left at defaults carries that
+ * grade, which is exactly the bug this chunk fixes;
+ * FXAA follows post-processing — it cannot be
+ * disabled separately on the refraction target
+ * because it never runs there; the cubemap capture
+ * still samples the mono texture, so it inherits
+ * this fix with no further change.
+ *
+ * KNOWN UNVERIFIED POINTS: the cycle-118 point (1)
+ * "possible double tone-mapping of the sample" is
+ * CLOSED by this chunk — the sample carries no grade
+ * on any pass. The remaining point (2), the
+ * transparent-blend ghost at low opacity, stays OPEN
+ * and is carried in
+ * docs/TONE-MAPPING-REFRACTION-PARAMETERS.md §6:
+ * the transparent blend still composites the live
+ * framebuffer behind the surface under the sampled
+ * colour, so a faint un-offset ghost remains at low
+ * opacity. A device run is still the only proof the
+ * two views agree pixel-for-pixel — this contract
+ * pins the View configuration, not the pixels.
+ *
+ * COUNTED NAMES (this section): +1 session verb —
+ * lp_water_refraction_pass_post_enabled (the
+ * pass's post-processing state as a session-state
+ * read). The pure helpers (the refraction post
+ * accessor, the tone-mapping accessor, the view post
+ * resolver) are computed for real by the stub and
+ * are NOT counted names, exactly as the
+ * cycle-105/109/111/112/117/118/119 pure helpers.
+ * The pass lifecycle reuses the already-declared
+ * lp_water_refraction_pass_* verbs (+0). */
+
+/* Tone-mapping operators (filament::ColorGrading
+ * ::ToneMapping, ColorGrading.h — same order as the
+ * Filament enum). LINEAR is the no-tone-mapping
+ * operator in this pipeline; ACES_LEGACY is the
+ * Filament default — the operator a View left at
+ * defaults grades with. */
+typedef enum LpToneMappingMode {
+    LP_TONE_MAPPING_LINEAR = 0,
+    LP_TONE_MAPPING_ACES_LEGACY = 1,
+    LP_TONE_MAPPING_ACES = 2,
+    LP_TONE_MAPPING_FILMIC = 3,
+    LP_TONE_MAPPING_AGX = 4,
+    LP_TONE_MAPPING_GENERIC = 5,
+    LP_TONE_MAPPING_DISPLAY_RANGE = 6
+} LpToneMappingMode;
+
+/* Which Filament View a post-processing config
+ * belongs to (the three refraction passes are three
+ * instances of the same RefractionPass class, so they
+ * share one rule but get one kind each — the resolver
+ * answers all three identically). */
+typedef enum LpViewKind {
+    LP_VIEW_KIND_MAIN = 0,
+    LP_VIEW_KIND_REFRACTION_MONO = 1,
+    LP_VIEW_KIND_REFRACTION_LEFT = 2,
+    LP_VIEW_KIND_REFRACTION_RIGHT = 3,
+    LP_VIEW_KIND_HUD = 4
+} LpViewKind;
+
+/* The post-processing configuration of one View:
+ * whether the post chain runs at all, the tone-
+ * mapping operator it is configured with (inert
+ * when post is off — it only executes inside the
+ * post chain), and whether FXAA runs (it executes
+ * inside the post chain, so it runs exactly when
+ * post-processing runs). */
+typedef struct {
+    int post_processing_enabled;
+    LpToneMappingMode tone_mapping;
+    int fxaa_enabled;
+} LpViewPostConfig;
+
+/*
+ * lp_refraction_post_enabled — the trunk's
+ * `view.isPostProcessingEnabled = false`
+ * (RefractionPass.kt, 6d1e7a7f) as a contract
+ * constant: 0, always — the refraction View never
+ * runs post-processing, on any of its three
+ * instances (mono + both eyes), regardless of glow.
+ * Pure: the stub returns the constant.
+ */
+int lp_refraction_post_enabled(void);
+
+/*
+ * lp_refraction_tone_mapping — the effective
+ * tone-mapping operator on the refraction sample:
+ * LINEAR (no tone mapping). Post-processing is OFF,
+ * so no grade is applied at all; LINEAR is this
+ * pipeline's name for "no tone mapping" (the main
+ * View's operator when glow is on). Pure: the stub
+ * returns the constant.
+ */
+LpToneMappingMode lp_refraction_tone_mapping(void);
+
+/*
+ * lp_view_post_config — the post-processing config
+ * of one View, from the trunk rules (E-5 glow gate
+ * for the main View; the 6d1e7a7f post-OFF rule for
+ * all three refraction passes; HudRenderer.kt:88 for
+ * the HUD view):
+ * - MAIN: post = glow_enabled ? 1 : 0; tone LINEAR;
+ *   fxaa = post (FXAA runs inside the post chain).
+ * - REFRACTION_MONO / LEFT / RIGHT: post = 0 always
+ *   (even with glow on — LINEAR would be the wrong
+ *   fix); tone = ACES_LEGACY, the Filament default
+ *   the constructor leaves in place, INERT while
+ *   post is off; fxaa = 0.
+ * - HUD: post = 0; tone LINEAR (the display-ready
+ *   convention shared with the main View); fxaa = 0.
+ * Returns LP_OK; LP_INVALID_ARGUMENT when kind is
+ * out of range or out is NULL. Pure: the stub
+ * computes it for real.
+ */
+LpStatus lp_view_post_config(LpViewKind kind, int glow_enabled,
+                             LpViewPostConfig* out);
+
+/*
+ * lp_water_refraction_pass_post_enabled — the live
+ * pass's post-processing state (the RefractionPass
+ * View's isPostProcessingEnabled): 0 into *out once
+ * the export lands (the trunk sets false in the
+ * constructor). Returns LP_OK; LP_INVALID_ARGUMENT
+ * when pass or out is NULL; LP_NOT_LINKED until the
+ * export lands (the stub holds no pass — create
+ * returns NULL). Session verb.
+ */
+LpStatus lp_water_refraction_pass_post_enabled(
+    const LpWaterRefractionPass* pass, int* out);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no post-processing setter
+ * (the trunk sets it once in the RefractionPass
+ * constructor — the shell never toggles it per frame);
+ * no per-eye post symbol (all three passes are the
+ * same class with the same constructor rule); no
+ * dithering / gamma-encoding symbol (post-chain
+ * internals — OFF with the chain, never configured
+ * separately); no bloom / glow symbol here (the E-5
+ * glow gate owns the main View's post switch); no
+ * Filament View / ColorGrading handle symbol
+ * (Filament-owned objects stay shell-side); no
+ * water.mat GLSL symbol (this chunk changes no .mat);
+ * no Qt symbol (Qt 6 owns only the surrounding UI). */
 
 #ifdef __cplusplus
 /* ==========================================================================
