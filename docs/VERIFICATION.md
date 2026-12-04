@@ -13678,3 +13678,88 @@ still e7faee10c2fcc89cb395f45491e35046bdb0989b, tree
 46657d970711af2352c2b0a3e2d0700a1c643bfe == local parent
 tree — no push race; ref updated, no 422; remote head
 re-read after = a9b442c3, parent = e7faee10).
+
+## Mirror cycle 140 — be19cf5b slice 3: inventory favourites + filter tabs (Dec 4, 2026)
+- TARGET: be19cf5b slice 3 — inventory favourites + filter tabs
+  (Inventory.kt), LANDED on linkpoint-pc remote main be19cf5b
+  (local twin c257520 in pc-seed, tree ac5a4e02; 13-file bundle,
+  +1169/−40). Read ONLY the Inventory.kt slice from c257520.
+  Do NOT fold in: O7-a slice 1 (cycle 138), chat modernisation
+  (cycle 139), minimap, adaptive quality, font scaling, O4 panels
+  (all queued).
+- LANDED: inventory-favourites + filter-tabs C ABI contract in
+  include/linkpoint_base.h (LpInventoryFilterTab 8 tabs in the
+  PC's declaration order + lp_inventory_filter_tab_label with
+  the exact labels incl. "★ Favourites" / "Sound & Anim";
+  lp_inventory_item_matches_tab — TEXTURES 0/57, OBJECTS 6/49,
+  WEARABLES 5/13, MEDIA 1/20/21, SCRIPTS 10, OTHER = complement
+  of the ten; ALL/FAVOURITES always match in the matcher, the
+  id test lives in the tree functions; lp_inventory_filter_
+  items_by_tab + lp_inventory_visible_folders_for_tab — folders
+  survive only on a kept item's path, cycle-safe parent walk;
+  favourites v1 file — lp_inventory_favourites_serialize /
+  parse / toggle / contains / file_path (XDG
+  ~/.config/linkpoint/linkpoint-inventory-favourites.txt) /
+  save (atomic via lp_layout_save_atomic) / load (fail-open))
+  + tools/inventory_favourites_harness.cpp (V-INV-1..V-INV-10,
+  95 checks) + stub extension + CMake target +
+  docs/INVENTORY-FAVOURITES-PARAMETERS.md.
+- Pinned from pc-seed c257520 (read-only reference): the tab
+  enum + labels, the family matcher numbers, the tree filter
+  (ALL identity, FAVOURITES id-gated, folders on kept paths),
+  the favourites v1 format (header + sorted ids, one per line),
+  fail-open parse (comments/blanks/bad-UUID skipped, duplicates
+  collapse), toggle, the "★ Favourite" button behaviour
+  ("Pick an item to favourite." / "Favourited <name>." /
+  "Removed <name> from favourites."), the "★ " item-line prefix
+  (Qt rendering rule, contains() is the contract half), text
+  filter applied before the tab filter. Translated to Linux
+  parameters: flat-array model (no tree node type — filter
+  splits into kept-item-ids + visible-folder-ids), XDG config
+  path (the PC writes next to the install; the Linux shell
+  never writes into its install tree), resizable Qt desktop
+  window, keyboard-first Tab/Enter/Esc.
+- Deliberately NOT declared: no completion-popup / Qt widget
+  symbol, no send/chat verb, no inventory fetch/mutation verb
+  (the U-60/PR15 surface owns fetch + mutation), no
+  star-rendering symbol, no grid-state symbol (favourites are
+  bridge-local by design), no asset-type rename for 49/57
+  (values pinned numerically; llassettype.h check owed).
+- One harness-side correction owned in-cycle (my own
+  expectation, not a stub bug): lexicographic sort puts
+  ...0004 (script) before ...0006 (anim) — the first run
+  failed V-INV-6 on my wrong expected order (tex, anim,
+  script); the stub sorted correctly (tex, script, anim).
+- Verified: inventory_favourites harness compiles clean
+  (g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, 95/95
+  [ok]; full suite TOTAL 9146 [ok] across 102 harnesses (9051
+  cycle-139 baseline + 95 new — exact, no drift), 0 [FAIL]
+  lines, zero compile warnings, all exits 0 (per-harness
+  summary diff vs scratch-c139-linux/run_all.log shows ONLY
+  the added inventory_favourites_harness line). Run log at
+  goal hidden_files/scratch-c140-linux/run_all.log. Local
+  OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start and close, no restore
+  needed); nothing downloaded, /tmp harness binaries removed
+  (suite binaries built into the scratch dir on the home disk,
+  removed after the run — the cycle-139 /tmp wipe lesson).
+  Disk 65 GB free at cycle close — ABOVE the 55 GB floor.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live inventory legs
+  L-INV-1–L-INV-4 wait on the .so + Qt 6 + a live session;
+  the other be19cf5b bundle slices (minimap, adaptive quality,
+  font scaling, O4 panels) and the O7-a slice-2 frame wiring
+  are queued.
+- Catch-up for next cycle: base C ABI export landing -> link
+  real .so -> all 102 harnesses live vs local OpenSim -> Qt 6
+  build proof on a machine with Qt.
+
+PUSH (cycle 140): local commit 28ba94a, pushed to
+Kaleaon/linkpoint-linux main as
+07d610e8cc7ea6bafc5302ebc5ce1fab3f631cfd (remote tree
+f779dbbfcb6ee44b5f691ceea942b5bfb93a95f4 == local tree,
+verified; remote head read immediately before push was
+still 7a81b2df562d66198fdef2778e5f687e964b032d, tree
+ebeb5b964983c5f366ada752d6e718d76891eaaf == local parent
+tree — no push race; ref updated, no 422; remote head
+re-read after = 07d610e8, parent = 7a81b2df).
