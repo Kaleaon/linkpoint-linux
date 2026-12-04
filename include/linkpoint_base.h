@@ -25034,6 +25034,16 @@ typedef enum LpWorldAction {
     LP_WORLD_TOGGLE_VOICE_MUTE,
     LP_WORLD_FOCUS_CHAT,
     LP_WORLD_TOGGLE_ZEN_HUD,
+    /* O7-a slice 1 (D-O7-3, mirror cycle 138): the rename.
+     * TOGGLE_HUD is the canonical name; TOGGLE_ZEN_HUD is
+     * kept as a source-level alias with the SAME value, so
+     * existing code keeps compiling and LP_WORLD_ACTION_COUNT
+     * and every other action's ordinal are unchanged. The
+     * serialised name is always "TOGGLE_HUD" (see
+     * lp_world_action_name); "TOGGLE_ZEN_HUD" in a config
+     * file still binds this action (see
+     * lp_world_action_from_name). */
+    LP_WORLD_TOGGLE_HUD = LP_WORLD_TOGGLE_ZEN_HUD,
     LP_WORLD_OPEN_QUICK_MENU,
     LP_WORLD_ACTION_COUNT
 } LpWorldAction;
@@ -25365,6 +25375,36 @@ LpStatus lp_world_action_category(LpWorldAction action,
  */
 LpStatus lp_world_action_is_hold(LpWorldAction action,
                                  int32_t* out);
+
+/*
+ * lp_world_action_from_name — resolve a config-file action
+ * name to its LpWorldAction (O7-a slice 1, D-O7-3, mirror
+ * cycle 138: the TOGGLE_HUD rename alias). The old name
+ * "TOGGLE_ZEN_HUD" resolves to LP_WORLD_TOGGLE_HUD, so
+ * config files written before the rename keep working
+ * (both the `k.` keyboard and `g.` gamepad lines — the
+ * alias is honoured by lp_world_input_config_parse).
+ * Every other name resolves by its canonical spelling
+ * only. Unknown names (NULL/"" included) return
+ * LP_INVALID_ARGUMENT and leave *out untouched.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_action_from_name(const char* name,
+                                   LpWorldAction* out);
+
+/*
+ * lp_world_action_name — the action's canonical serialised
+ * name (O7-a slice 1, D-O7-3): "TOGGLE_HUD" for the HUD
+ * toggle, never "TOGGLE_ZEN_HUD" — serialisation writes
+ * the new name (lp_world_input_config_serialize). Returns
+ * LP_INVALID_ARGUMENT for an out-of-range action, a NULL
+ * out, or a short buffer (*out_len is NOT set on failure;
+ * on success it is the full length needed incl. NUL).
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_action_name(LpWorldAction action,
+                              char* out, size_t out_cap,
+                              size_t* out_len);
 
 /* ---- Key chords (pure) ---- */
 
@@ -39333,6 +39373,202 @@ int lp_diagnostics_summary_line_count(void);
 LpStatus lp_diagnostics_summary_line(int index,
                                     const LpDiagnosticsSummaryInput* in,
                                     char* out, size_t out_len);
+
+/* ==================================================================
+ * O7-A SLICE 1 — TOGGLE_HUD rename + alias, atomic layout
+ * save, saved viewport (mirror cycle 138, Dec 4, 2026:
+ * linkpoint-pc remote main be19cf5b, "Modernization pass
+ * 2: O7-a slice 1 (TOGGLE_HUD rename + alias, atomic
+ * layout save, saved viewport), ...", local twin c257520
+ * in pc-seed; PcLayoutModel.kt +14, GamepadMapping.kt
+ * +6, PcDockedWindow.kt viewport/resize hunks, Main.kt
+ * layout-save/viewport hunks, SelfTest.kt
+ * runO7ZenPersistenceChecks, 4 vectors. ONLY slice 1 is
+ * mirrored here — the other six bundle slices (chat
+ * modernisation, inventory favourites, minimap, adaptive
+ * quality, font scaling, O4 panels) are queued for later
+ * cycles, and the Main.kt frame-wiring half of O7-a
+ * (D-O7-1/2/4/5/6/7/10 + V-O7-1..6/9/10) lands as slice
+ * 2. AppConfig.kt +4 in the same commit is the adaptive-
+ * quality slice, NOT O7-a — deliberately not mirrored.
+ *
+ * (1) RENAME + ALIAS (D-O7-3, V-O7-11): PcWorldAction.
+ * TOGGLE_ZEN_HUD -> TOGGLE_HUD; the display label stays
+ * "Hide / Show HUD", the Ctrl+Alt+H chord is unchanged,
+ * the gamepad SELECT binding stays 109 (LP_WORLD_PAD_
+ * SELECT). Old config lines (`k.` or `g.` TOGGLE_ZEN_HUD)
+ * bind TOGGLE_HUD; serialisation writes TOGGLE_HUD only.
+ * The enum alias lives with LpWorldAction above; the
+ * name-resolution verbs are lp_world_action_from_name /
+ * lp_world_action_name there. The stub's action table
+ * carries the new name; its parse path honours the alias.
+ *
+ * (2) ATOMIC LAYOUT SAVE (D-O7-9, V-O7-7): the PC's
+ * PcDockedSessionWindow.saveLayoutState writes through
+ * AtomicFiles (temp file + ATOMIC_MOVE, plain-replace
+ * fallback) so a crash mid-write can never truncate the
+ * only copy of all six packs' state; the temp file is
+ * removed on the failure path, a failed save logs
+ * "layout save failed" and returns false, and the O5
+ * merge-save semantics are unchanged. Linux equivalent:
+ * lp_layout_save_atomic below (temp file in the SAME
+ * directory + rename(2); no temp remains on success; a
+ * failed save leaves the previous file byte-identical).
+ * The layout file lives at ~/.config/linkpoint/
+ * layout.properties (lp_layout_file_path, XDG).
+ *
+ * (3) SAVED VIEWPORT (D-O7-8, V-O7-8): the PC's
+ * toProperties writes additive layout.viewportWidthDp /
+ * layout.viewportHeightDp keys (schema stays v1) and
+ * loadLayoutState reads them back as the load viewport,
+ * so a load never crushes a wide-monitor layout with the
+ * 880x560 placeholder: a 1200-wide float rect saved at
+ * 1600x900 survives a load at a live 880x560 viewport.
+ * Files written before O7 carry neither key and load
+ * exactly as today (fail-open: the live viewport is the
+ * load viewport). Linux equivalent: the stub's
+ * o1_to_properties_text writes the two keys from the
+ * state's viewport; lp_layout_saved_viewport resolves
+ * the load viewport from a properties text (both keys
+ * present and > 0 -> saved, else the live viewport).
+ *
+ * (3b) WINDOW GEOMETRY (the Linux half of the saved
+ * viewport — the PC's saved viewport is a layout-file
+ * record, the Linux shell ALSO persists the resizable
+ * desktop window's own geometry): LpWindowGeometry
+ * (position/size/maximised) serialised by
+ * lp_viewport_save_geometry and restored by
+ * lp_viewport_restore_geometry, persisted per XDG
+ * conventions in ~/.config/linkpoint/ (lp_viewport_
+ * file_path); restored on launch, fail-open to the
+ * 880x560 centred default when no record exists.
+ *
+ * (4) QUIT-IN-ZEN (V-O7-12): save with zen = true ->
+ * load -> zen true and the pre-Zen dock state identical
+ * to the saved state. No new symbol: the round-trip
+ * runs through lp_layout_to_properties /
+ * lp_layout_from_properties_for_pack (zen is already a
+ * top-level key); the harness pins it here.
+ *
+ * DELIBERATELY NOT DECLARED: no Qt widget / QMainWindow
+ * symbol (the Qt 6 shell consumes the model, it does
+ * not live in the ABI), no AtomicFiles/Java symbol (the
+ * Linux save is rename(2), not ATOMIC_MOVE), no
+ * frame-wiring symbol (slice 2: the resize feed, the
+ * Zen chrome toggle, the HUD-box wiring), no O4 panel
+ * symbol, no adaptive-quality symbol, no font-scaling
+ * symbol, no chat/inventory/minimap symbol (the other
+ * six bundle slices). The base has no C ABI export yet
+ * (standing blocker), so this section is a TARGET
+ * CONTRACT like the rest of the header; the pure
+ * helpers are computed for real by the stub and the
+ * file verb fails honestly as LP_NOT_LINKED when the
+ * base is absent — lp_layout_save_atomic is a local
+ * filesystem operation and runs for real in the stub.
+ * See docs/O7A-SLICE-1-PARAMETERS.md for the Linux
+ * parameters and the vectors this contract pins.
+ * ================================================================== */
+
+/* ---- Saved viewport keys (D-O7-8) ----------------------- */
+/* The two additive layout-file keys. Schema stays v1. */
+#define LP_LAYOUT_VIEWPORT_WIDTH_KEY  "layout.viewportWidthDp"
+#define LP_LAYOUT_VIEWPORT_HEIGHT_KEY "layout.viewportHeightDp"
+/* The window-geometry file's keys (window geometry record). */
+#define LP_VIEWPORT_GEOMETRY_X_KEY         "window.xDp"
+#define LP_VIEWPORT_GEOMETRY_Y_KEY         "window.yDp"
+#define LP_VIEWPORT_GEOMETRY_WIDTH_KEY     "window.widthDp"
+#define LP_VIEWPORT_GEOMETRY_HEIGHT_KEY    "window.heightDp"
+#define LP_VIEWPORT_GEOMETRY_MAXIMISED_KEY "window.maximised"
+/* Fail-open window defaults (the PC's default open until
+ * Joe answers O-3, D-O3-3): 880x560, centred (x = y = -1
+ * means "centre on the primary display"), not maximised. */
+#define LP_VIEWPORT_DEFAULT_WIDTH_DP  880
+#define LP_VIEWPORT_DEFAULT_HEIGHT_DP 560
+#define LP_VIEWPORT_CENTRED           (-1)
+
+/* The resizable desktop window's geometry: position in dp
+ * (x = y = LP_VIEWPORT_CENTRED centres it), size in dp,
+ * maximised flag (1 = maximised). The maximised open the
+ * PC defaults to in docked mode is a default, not stored
+ * state (cycle 137); the maximised flag here IS stored —
+ * it records the window's state at quit so a maximised
+ * session restores maximised. */
+typedef struct LpWindowGeometry {
+    int32_t x_dp;
+    int32_t y_dp;
+    int32_t width_dp;
+    int32_t height_dp;
+    int32_t maximised;
+} LpWindowGeometry;
+
+/* ---- Saved viewport (D-O7-8, pure) ---------------------- */
+/* Resolve the load viewport from a layout properties text:
+ * when BOTH layout.viewportWidthDp and layout.viewport-
+ * HeightDp are present and > 0, *out is the saved
+ * viewport; otherwise *out is live_viewport (fail-open —
+ * files written before O7 load exactly as today). A NULL
+ * text behaves as a file with no keys. Returns
+ * LP_INVALID_ARGUMENT for a NULL out only. Pure:
+ * computed for real by the stub. */
+LpStatus lp_layout_saved_viewport(const char* properties_text,
+                                  LpViewport live_viewport,
+                                  LpViewport* out);
+
+/* ---- Window geometry (pure) ----------------------------- */
+/* Serialise a window geometry to properties lines
+ * (window.xDp / window.yDp / window.widthDp /
+ * window.heightDp / window.maximised). Returns
+ * LP_INVALID_ARGUMENT for a NULL geometry/out, a zero
+ * cap, or a short buffer (*out_len is the full length
+ * needed incl. NUL). Pure: computed for real by the
+ * stub. */
+LpStatus lp_viewport_save_geometry(const LpWindowGeometry* geometry,
+                                   char* out, size_t out_cap,
+                                   size_t* out_len);
+/* Parse a window geometry from a properties text.
+ * Missing/invalid keys fail open to the defaults
+ * (880x560, centred, not maximised); a non-positive
+ * width/height falls back to the default size; any other
+ * maximised spelling than exactly "true" reads false.
+ * A NULL/empty text gives the defaults. Returns
+ * LP_INVALID_ARGUMENT for a NULL out only. Pure:
+ * computed for real by the stub. */
+LpStatus lp_viewport_restore_geometry(const char* text,
+                                      LpWindowGeometry* out);
+
+/* ---- Layout / viewport file paths (XDG, pure) ----------- */
+/* The layout file path: $XDG_CONFIG_HOME/linkpoint/
+ * layout.properties, or ~/.config/linkpoint/
+ * layout.properties when XDG_CONFIG_HOME is unset/empty
+ * (HOME unset -> LP_INVALID_ARGUMENT). The window-
+ * geometry file path is the same directory's
+ * window-geometry.properties. Returns
+ * LP_INVALID_ARGUMENT for a NULL out, a zero cap, or a
+ * short buffer (*out_len is the full length needed incl.
+ * NUL). Pure: computed for real by the stub. */
+LpStatus lp_layout_file_path(char* out, size_t out_cap,
+                             size_t* out_len);
+LpStatus lp_viewport_file_path(char* out, size_t out_cap,
+                              size_t* out_len);
+
+/* ---- Atomic layout save (D-O7-9) ------------------------ */
+/* Write properties_text to `path` atomically: the text
+ * goes to a temp file in the SAME directory (path +
+ * ".tmp-<pid>"), is flushed to disk, and is then moved
+ * over `path` with rename(2) — a crash or interrupt
+ * mid-write can never leave a torn layout file, and the
+ * previous file survives byte-identical on any failure.
+ * No temp file remains after a successful save; the temp
+ * file is removed on the failure path. Returns LP_OK on
+ * success, LP_INVALID_ARGUMENT for a NULL path/text,
+ * LP_ILLEGAL_STATE when the temp file cannot be created
+ * or written, flushed, or renamed (the previous file is
+ * untouched then). The caller logs "layout save failed"
+ * on a non-OK return (the PC logs via AppLog). This is a
+ * local filesystem operation — it runs for real in the
+ * stub, no base link needed. */
+LpStatus lp_layout_save_atomic(const char* path,
+                               const char* properties_text);
 
 }
 #endif

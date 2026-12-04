@@ -30,6 +30,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <unistd.h> /* getpid (atomic-save temp name), fsync */
 
 extern "C" {
 
@@ -15554,7 +15555,7 @@ const WorldActionInfo kWorldActions[LP_WORLD_ACTION_COUNT] = {
     {"SIT_OR_STAND", "Sit / Stand", LP_WORLD_CAT_INTERACTION, 0},
     {"TOGGLE_VOICE_MUTE", "Toggle Voice Mic", LP_WORLD_CAT_INTERACTION, 0},
     {"FOCUS_CHAT", "Focus Local Chat", LP_WORLD_CAT_INTERFACE, 0},
-    {"TOGGLE_ZEN_HUD", "Hide / Show HUD", LP_WORLD_CAT_INTERFACE, 0},
+    {"TOGGLE_HUD", "Hide / Show HUD", LP_WORLD_CAT_INTERFACE, 0},
     {"OPEN_QUICK_MENU", "Open Quick Menu", LP_WORLD_CAT_INTERFACE, 0},
 };
 
@@ -15603,6 +15604,13 @@ int32_t world_parse_bool(const char* v, int32_t fallback) {
 }
 
 int32_t world_action_by_name(const char* name) {
+    if (name == nullptr) return -1;
+    /* O7-a slice 1 (D-O7-3): the rename alias — config files
+     * written before the rename carry TOGGLE_ZEN_HUD; they
+     * bind TOGGLE_HUD. */
+    if (std::strcmp(name, "TOGGLE_ZEN_HUD") == 0) {
+        return LP_WORLD_TOGGLE_HUD;
+    }
     for (int32_t i = 0; i < LP_WORLD_ACTION_COUNT; ++i) {
         if (std::strcmp(name, kWorldActions[i].name) == 0) return i;
     }
@@ -15662,6 +15670,29 @@ LpStatus lp_world_action_is_hold(LpWorldAction action,
     if (out == nullptr) return LP_INVALID_ARGUMENT;
     if (!world_action_valid(action)) return LP_INVALID_ARGUMENT;
     *out = kWorldActions[action].is_hold;
+    return LP_OK;
+}
+
+/* O7-a slice 1 (D-O7-3): name resolution with the rename
+ * alias. */
+LpStatus lp_world_action_from_name(const char* name,
+                                  LpWorldAction* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    int32_t found = world_action_by_name(name);
+    if (found < 0) return LP_INVALID_ARGUMENT;
+    *out = static_cast<LpWorldAction>(found);
+    return LP_OK;
+}
+
+LpStatus lp_world_action_name(LpWorldAction action,
+                             char* out, size_t out_cap,
+                             size_t* out_len) {
+    if (!world_action_valid(action)) return LP_INVALID_ARGUMENT;
+    const char* name = kWorldActions[action].name;
+    if (out_len != nullptr) *out_len = std::strlen(name) + 1;
+    if (out == nullptr || out_cap == 0) return LP_INVALID_ARGUMENT;
+    if (out_cap < std::strlen(name) + 1) return LP_INVALID_ARGUMENT;
+    std::snprintf(out, out_cap, "%s", name);
     return LP_OK;
 }
 
@@ -24773,6 +24804,14 @@ static std::string o1_to_properties_text(const LpLayoutState* state) {
     out += "layout.packKey=" + state->pack_key + "\n";
     out += "layout.paletteKey=" + state->palette_key + "\n";
     out += std::string("layout.zen=") + (state->zen ? "true" : "false") + "\n";
+    /* O7-a slice 1 (D-O7-8): the viewport the state was
+     * saved at, so a load never crushes a wide-monitor
+     * layout with the 880x560 placeholder. Additive keys,
+     * schema stays v1. */
+    std::snprintf(buf, sizeof(buf), "%d", state->viewport.width_px);
+    out += std::string("layout.viewportWidthDp=") + buf + "\n";
+    std::snprintf(buf, sizeof(buf), "%d", state->viewport.height_px);
+    out += std::string("layout.viewportHeightDp=") + buf + "\n";
     for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
         const LpPanelState* ps = &state->panels[i];
         std::string prefix = "layout.pack." + state->pack_key + ".panel." +
@@ -26532,6 +26571,200 @@ LpStatus lp_diagnostics_summary_line(int index,
     }
     if (line.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
     std::memcpy(out, line.c_str(), line.size() + 1);
+    return LP_OK;
+}
+
+/* ==================================================================
+ * O7-A SLICE 1 (mirror cycle 138) — see the header section.
+ * The pure helpers run for real; lp_layout_save_atomic is a
+ * local filesystem operation and runs for real too.
+ * ================================================================== */
+
+/* Look one "key=value" line up in a properties text. */
+static bool o7a_get_key(const char* text, const char* key,
+                        std::string* value_out) {
+    if (text == nullptr || key == nullptr) return false;
+    std::string body(text);
+    std::string want(key);
+    want += "=";
+    size_t pos = 0;
+    while (pos < body.size()) {
+        size_t eol = body.find('\n', pos);
+        std::string line = body.substr(
+            pos, eol == std::string::npos ? std::string::npos : eol - pos);
+        if (!line.empty() && line[line.size() - 1] == '\r') {
+            line.erase(line.size() - 1);
+        }
+        if (line.compare(0, want.size(), want) == 0) {
+            if (value_out != nullptr) {
+                *value_out = line.substr(want.size());
+            }
+            return true;
+        }
+        if (eol == std::string::npos) break;
+        pos = eol + 1;
+    }
+    return false;
+}
+
+static bool o7a_parse_int_strict(const char* s, int* out) {
+    if (s == nullptr || *s == '\0') return false;
+    char* end = nullptr;
+    errno = 0;
+    long v = std::strtol(s, &end, 10);
+    if (errno != 0 || end == s || *end != '\0') return false;
+    if (v < INT_MIN || v > INT_MAX) return false;
+    *out = static_cast<int>(v);
+    return true;
+}
+
+LpStatus lp_layout_saved_viewport(const char* properties_text,
+                                  LpViewport live_viewport,
+                                  LpViewport* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    std::string w, h;
+    int sw = 0, sh = 0;
+    if (o7a_get_key(properties_text, LP_LAYOUT_VIEWPORT_WIDTH_KEY, &w) &&
+        o7a_get_key(properties_text, LP_LAYOUT_VIEWPORT_HEIGHT_KEY, &h) &&
+        o7a_parse_int_strict(w.c_str(), &sw) &&
+        o7a_parse_int_strict(h.c_str(), &sh) && sw > 0 && sh > 0) {
+        out->width_px = sw;
+        out->height_px = sh;
+        return LP_OK;
+    }
+    *out = live_viewport;
+    return LP_OK;
+}
+
+LpStatus lp_viewport_save_geometry(const LpWindowGeometry* geometry,
+                                   char* out, size_t out_cap,
+                                   size_t* out_len) {
+    if (geometry == nullptr) return LP_INVALID_ARGUMENT;
+    char buf[256];
+    std::snprintf(buf, sizeof(buf),
+                  "window.xDp=%d\nwindow.yDp=%d\nwindow.widthDp=%d\n"
+                  "window.heightDp=%d\nwindow.maximised=%s\n",
+                  static_cast<int>(geometry->x_dp),
+                  static_cast<int>(geometry->y_dp),
+                  static_cast<int>(geometry->width_dp),
+                  static_cast<int>(geometry->height_dp),
+                  geometry->maximised ? "true" : "false");
+    if (out_len != nullptr) *out_len = std::strlen(buf) + 1;
+    if (out == nullptr || out_cap == 0) return LP_INVALID_ARGUMENT;
+    if (out_cap < std::strlen(buf) + 1) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, buf, std::strlen(buf) + 1);
+    return LP_OK;
+}
+
+LpStatus lp_viewport_restore_geometry(const char* text,
+                                      LpWindowGeometry* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    out->x_dp = LP_VIEWPORT_CENTRED;
+    out->y_dp = LP_VIEWPORT_CENTRED;
+    out->width_dp = LP_VIEWPORT_DEFAULT_WIDTH_DP;
+    out->height_dp = LP_VIEWPORT_DEFAULT_HEIGHT_DP;
+    out->maximised = 0;
+    std::string v;
+    int parsed = 0;
+    if (o7a_get_key(text, LP_VIEWPORT_GEOMETRY_X_KEY, &v) &&
+        o7a_parse_int_strict(v.c_str(), &parsed)) {
+        out->x_dp = parsed;
+    }
+    if (o7a_get_key(text, LP_VIEWPORT_GEOMETRY_Y_KEY, &v) &&
+        o7a_parse_int_strict(v.c_str(), &parsed)) {
+        out->y_dp = parsed;
+    }
+    if (o7a_get_key(text, LP_VIEWPORT_GEOMETRY_WIDTH_KEY, &v) &&
+        o7a_parse_int_strict(v.c_str(), &parsed) && parsed > 0) {
+        out->width_dp = parsed;
+    }
+    if (o7a_get_key(text, LP_VIEWPORT_GEOMETRY_HEIGHT_KEY, &v) &&
+        o7a_parse_int_strict(v.c_str(), &parsed) && parsed > 0) {
+        out->height_dp = parsed;
+    }
+    if (o7a_get_key(text, LP_VIEWPORT_GEOMETRY_MAXIMISED_KEY, &v)) {
+        out->maximised = (v == "true") ? 1 : 0;
+    }
+    return LP_OK;
+}
+
+static LpStatus o7a_xdg_config_dir(char* out, size_t out_cap,
+                                   size_t* out_len) {
+    const char* xdg = std::getenv("XDG_CONFIG_HOME");
+    std::string dir;
+    if (xdg != nullptr && xdg[0] != '\0') {
+        dir = xdg;
+    } else {
+        const char* home = std::getenv("HOME");
+        if (home == nullptr || home[0] == '\0') {
+            return LP_INVALID_ARGUMENT;
+        }
+        dir = home;
+        dir += "/.config";
+    }
+    if (out_len != nullptr) *out_len = dir.size() + 1;
+    if (out == nullptr || out_cap == 0) return LP_INVALID_ARGUMENT;
+    if (out_cap < dir.size() + 1) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, dir.c_str(), dir.size() + 1);
+    return LP_OK;
+}
+
+LpStatus lp_layout_file_path(char* out, size_t out_cap,
+                             size_t* out_len) {
+    char dir[4096];
+    LpStatus st = o7a_xdg_config_dir(dir, sizeof(dir), nullptr);
+    if (st != LP_OK) return st;
+    std::string path(dir);
+    path += "/linkpoint/layout.properties";
+    if (out_len != nullptr) *out_len = path.size() + 1;
+    if (out == nullptr || out_cap == 0) return LP_INVALID_ARGUMENT;
+    if (out_cap < path.size() + 1) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, path.c_str(), path.size() + 1);
+    return LP_OK;
+}
+
+LpStatus lp_viewport_file_path(char* out, size_t out_cap,
+                              size_t* out_len) {
+    char dir[4096];
+    LpStatus st = o7a_xdg_config_dir(dir, sizeof(dir), nullptr);
+    if (st != LP_OK) return st;
+    std::string path(dir);
+    path += "/linkpoint/window-geometry.properties";
+    if (out_len != nullptr) *out_len = path.size() + 1;
+    if (out == nullptr || out_cap == 0) return LP_INVALID_ARGUMENT;
+    if (out_cap < path.size() + 1) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, path.c_str(), path.size() + 1);
+    return LP_OK;
+}
+
+LpStatus lp_layout_save_atomic(const char* path,
+                               const char* properties_text) {
+    if (path == nullptr || properties_text == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::string tmp(path);
+    char pidbuf[32];
+    std::snprintf(pidbuf, sizeof(pidbuf), ".tmp-%ld",
+                  static_cast<long>(::getpid()));
+    tmp += pidbuf;
+    std::FILE* f = std::fopen(tmp.c_str(), "w");
+    if (f == nullptr) return LP_ILLEGAL_STATE;
+    size_t len = std::strlen(properties_text);
+    bool ok = true;
+    if (len > 0 && std::fwrite(properties_text, 1, len, f) != len) {
+        ok = false;
+    }
+    if (ok && std::fflush(f) != 0) ok = false;
+    if (ok && ::fsync(::fileno(f)) != 0) ok = false;
+    if (std::fclose(f) != 0) ok = false;
+    if (!ok) {
+        std::remove(tmp.c_str());
+        return LP_ILLEGAL_STATE;
+    }
+    if (std::rename(tmp.c_str(), path) != 0) {
+        std::remove(tmp.c_str());
+        return LP_ILLEGAL_STATE;
+    }
     return LP_OK;
 }
 

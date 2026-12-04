@@ -2019,3 +2019,20 @@ add_executable(modernization_137_harness
     tools/modernization_137_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(modernization_137_harness PRIVATE include)
+
+# o7a_slice1_harness — mirror cycle 138 (Dec 4, 2026):
+# linkpoint-pc remote main be19cf5b ("Modernization pass 2:
+# O7-a slice 1 (TOGGLE_HUD rename + alias, atomic layout
+# save, saved viewport), ...", local twin c257520).
+# ONLY slice 1: the TOGGLE_HUD rename + alias (V-O7-11),
+# the atomic layout save (V-O7-7), the saved viewport
+# (V-O7-8), the quit-in-Zen round-trip (V-O7-12), and the
+# Linux window-geometry half of the saved viewport
+# (position/size/maximised, XDG). All pure helpers computed
+# for real by the stub; lp_layout_save_atomic is a local
+# filesystem operation and runs for real too. Same standing
+# as the other harnesses: a LINK CHECK ONLY. No Qt 6 build.
+add_executable(o7a_slice1_harness
+    tools/o7a_slice1_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(o7a_slice1_harness PRIVATE include)

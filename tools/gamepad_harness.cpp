@@ -526,8 +526,12 @@ int main(void) {
           rc == LP_OK && std::strncmp(buf, "v=2\n", 4) == 0);
     check("serialized leftStickMode line",
           std::strstr(buf, "leftStickMode=SL_STRAFE\n") != nullptr);
-    check("serialized defaults length is 1279",
-          std::strlen(buf) == 1279);
+    /* O7-a slice 1 (D-O7-3, mirror cycle 138): the rename
+     * TOGGLE_ZEN_HUD (14 chars) -> TOGGLE_HUD (10 chars)
+     * shortens both the k. and g. lines by 4 each, so the
+     * serialised defaults are 1279 - 8 = 1271 bytes. */
+    check("serialized defaults length is 1271",
+          std::strlen(buf) == 1271);
     check("serialize into a 64-byte buffer rejected",
           lp_world_input_config_serialize(&cfg, buf, 64) ==
               LP_INVALID_ARGUMENT);
