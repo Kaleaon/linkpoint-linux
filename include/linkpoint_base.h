@@ -36706,6 +36706,392 @@ LpStatus lp_predictive_preload_tick(int* out_queued_count);
 LpStatus lp_predictive_preload_set_enabled(int enabled);
 LpStatus lp_predictive_preload_telemetry_get(LpPredictivePreloadTelemetry* out);
 
+/* ==================================================================
+ * O1 LAYOUT-MODEL CORE — dock / panel-registry / per-pack geometry
+ * (mirror cycle 122, Dec 3, 2026: linkpoint-pc remote main
+ * 6347fa00, "O1 layout-model core", parent 859993c1;
+ * app/src/main/kotlin/app/linkpoint/pc/layout/PcLayoutModel.kt
+ * +933, SelfTest runO1LayoutModelChecks V-O1-1..V-O1-13).
+ *
+ * The pure-Kotlin dock / panel-registry / per-pack geometry model
+ * the WinUI 3 shell adopts later (desktop-overhaul-scope.md §4
+ * item 1; spec hidden_files/o1-layout-model-spec.md, pc-seed).
+ * No window, no Swing: pure data + pure functions over
+ * immutable state. The Linux shell mirrors it as this C ABI
+ * contract — the same registry, the same six pack geometries,
+ * the same panel operations, the same persistence schema —
+ * translated into Linux/Qt 6 parameters (see
+ * docs/O1-LAYOUT-MODEL-PARAMETERS.md). The base has NO exported
+ * C ABI yet, so this is a documented TARGET CONTRACT the
+ * base-side export must satisfy (same standing as every prior
+ * cycle): the stub implements the pure model FOR REAL, and the
+ * harness vectors V-O1-1..V-O1-13 are the conformance suite
+ * the real .so must reproduce number-for-number.
+ *
+ * SPEC CORRECTION (Windows session 360, carried verbatim):
+ * the spec §9 V-O1-1 threshold (default-state unobstructed
+ * fraction >= 0.85 on 1920x1080) is NOT attainable with the
+ * spec's own §4.2 default-open set + §5.2 geometry — toolbar
+ * (1920x56) + chat bar (1920x120) alone cover 16.3% of the
+ * viewport, and Friends + Radar at 320 dp each bring the
+ * default to 44.2% covered (fraction 0.558). The model
+ * computes the fraction exactly per §2 (union area, chrome
+ * counted); V-O1-1 asserts the true measured value and
+ * records the shortfall as an open decision (G-O1-2: the 85%
+ * number is mobile-stated; Joe/design own the desktop
+ * number). Nothing here fudges the geometry to hit the
+ * threshold — do NOT "fix" the model to reach 0.85.
+ *
+ * REGISTRY (spec §4): 32 entries — 21 design screens + 11
+ * bridge extras. WORLD_3D is the only BASE entry (D-O1-3);
+ * LOGIN is not registered (D-O1-4); NEARBY is an alias view
+ * of RADAR, not a panel (spec §4.3). Bridge extras carry no
+ * code (code == ""). Default-open set: world_3d, chat,
+ * friends, radar. Chat is BOTTOM, canClose == 0, canMinimise
+ * == 1. world_3d canFloat/canClose/canMinimise are all 0.
+ *
+ * PER-PACK GEOMETRY (spec §5.2, six bridge packs): polished,
+ * terminal, lcars, metro, rule_rail, press. lcars rail 76 dp
+ * is the standards-contract value; the rest are reasoned
+ * defaults awaiting Joe's eye on his PC (O2 visual proof).
+ * Unknown pack keys resolve to polished (D-O1-10/D-O1-11 —
+ * the model never throws on a pack). Unknown palette keys
+ * leave the current palette unchanged (V-O1-2) — palette
+ * is orthogonal to layout, the loader never clobbers it.
+ * Default palette is "ink" (24 known keys: ink, lcars,
+ * metro, aero, navy, paper, deco, noir, emerald, amber,
+ * crimson, nouveau, aurora, burgundy, calm, charcoal, deep,
+ * forest, rose, royalb, royals, slatec, slateg, solarpunk —
+ * PcPalettes.ALL in pc-seed Theme.kt).
+ *
+ * CANONICAL CLOSED-PANEL REPRESENTATION (V-O1-6): a closed
+ * panel stores slot HIDDEN with no float rect — the same
+ * shape closePanel produces — so the persistence round-trip
+ * is exact. Its default slot lives in the def for reopening.
+ * prevSlot/prevFloatRect remember where a closed panel lived
+ * so reopening restores it (V-O1-3); they are null while the
+ * panel is open. Minimised collapses the panel to its slot's
+ * 48-dp header strip (spec §8 note).
+ *
+ * ZEN (spec §6): never mutates panels — when zen is true the
+ * dock state is intact but hidden, so toggling Zen twice
+ * round-trips to the identical state by construction (V-O1-9).
+ * Unobstructed fraction is 1.0 in Zen (the toggle itself is
+ * excluded as chrome below the measurement threshold).
+ *
+ * NARROW RULE (spec §3.2): viewport width < 720 dp is
+ * NARROW. Side docks collapse to their 240-dp minimum; when
+ * the two side-dock minima plus the 240-dp world floor exceed
+ * the viewport width, the RIGHT dock's panels move to
+ * FLOATING (24-dp cascade) rather than clipping content.
+ *
+ * PERSISTENCE (spec §7, schemaVersion 1): keys are
+ * namespaced per pack — layout.pack.<key>.panel.<id>.* —
+ * plus layout.schemaVersion / layout.packKey /
+ * layout.paletteKey / layout.zen. O1-implementation
+ * extensions of the §7 schema (needed for a true round-trip,
+ * V-O1-6): layout.panel.<id>.minimised, .prevSlot,
+ * .prevFloatXdp/.prevFloatYdp/.prevFloatWidthDp/
+ * .prevFloatHeightDp. Fail-open load (D-O1-9): a missing key
+ * takes the panel/pack default; an unknown panel id is
+ * dropped; an unknown slot falls back to the panel's default
+ * slot; an out-of-range size clamps to the pack's min/max;
+ * a corrupt file — or a schemaVersion newer than the code
+ * understands — loads whole-layout defaults. Loading never
+ * throws to the caller.
+ *
+ * DELIBERATELY NOT DECLARED: no Qt widget symbol (the Qt 6
+ * shell consumes the model, it does not live in the ABI),
+ * no Filament/renderer symbol, no Swing/WinUI adapter symbol
+ * (O2 owns the adapter), no pack/palette token-colour symbol
+ * (the layout-theme section owns colours), no live-session
+ * symbol (the model is pure — it takes a viewport, not a
+ * session), no LEAP/camera symbol (U-61 owns the camera).
+ * ================================================================== */
+
+/* O1 constants (spec §2/§3.2, D-O1-1). */
+#define LP_LAYOUT_MIN_UNOBSTRUCTED_FRACTION 0.85f
+#define LP_LAYOUT_HEADER_STRIP_DP           48
+#define LP_LAYOUT_NARROW_BREAKPOINT_DP      720
+#define LP_LAYOUT_MIN_WORLD_WIDTH_DP        240
+#define LP_LAYOUT_FLOAT_CASCADE_DP          24
+#define LP_LAYOUT_REGISTRY_COUNT            32
+#define LP_LAYOUT_PACK_COUNT                6
+#define LP_LAYOUT_SCHEMA_VERSION            1
+#define LP_LAYOUT_DEFAULT_PACK_KEY          "polished"
+#define LP_LAYOUT_DEFAULT_PALETTE_KEY       "ink"
+/* Measured default unobstructed fraction on 1920x1080, polished
+ * pack (V-O1-1): toolbar 107,520 + chat 230,400 + Friends
+ * 289,280 + Radar 289,280 = 916,480 of 2,073,600; the minimap
+ * sits fully inside Radar's rect and adds nothing. Below the
+ * 0.85 budget — spec correction G-O1-2, not a model failure. */
+#define LP_LAYOUT_DEFAULT_FRACTION_POLISHED_1920X1080 0.558f
+/* Persistence file (Linux parameters): per-account text file
+ * under ~/.config/linkpoint/; the shell writes it, the base
+ * parses the text through lp_layout_from_properties. */
+#define LP_LAYOUT_CONFIG_FILENAME "layout.conf"
+
+/* Dock slots (spec §3.1). BASE is the 3D world only; HIDDEN
+ * is a real slot. */
+typedef enum LpDockSlot {
+    LP_DOCK_TOP = 0,
+    LP_DOCK_BOTTOM = 1,
+    LP_DOCK_LEFT = 2,
+    LP_DOCK_RIGHT = 3,
+    LP_DOCK_FLOATING = 4,
+    LP_DOCK_HIDDEN = 5,
+    LP_DOCK_BASE = 6
+} LpDockSlot;
+
+/* Viewport class (spec §3.2): WIDE >= 720 dp, NARROW below. */
+typedef enum LpViewportClass {
+    LP_VIEWPORT_WIDE = 0,
+    LP_VIEWPORT_NARROW = 1
+} LpViewportClass;
+
+/* The session window's content area. The shell supplies
+ * dp-converted size (the model is density-agnostic);
+ * width/height < 1 clamp to 1. */
+typedef struct LpViewport {
+    int32_t width_px;
+    int32_t height_px;
+} LpViewport;
+
+/* A viewport-relative rectangle in dp. */
+typedef struct LpRect {
+    int32_t x_dp;
+    int32_t y_dp;
+    int32_t width_dp;
+    int32_t height_dp;
+} LpRect;
+
+/* One registry entry (spec §4.1). allowed_slots is a bitmask
+ * of (1u << LpDockSlot). code is "" for bridge extras (no
+ * design screen, no code). min_width_dp/min_height_dp are 0
+ * for every registry entry in O1 (sizes derive from the pack
+ * geometry, not the def). */
+typedef struct LpPanelDef {
+    char id[32];
+    char code[8];
+    char title[32];
+    LpDockSlot default_slot;
+    uint32_t allowed_slots;
+    int32_t default_open;
+    int32_t min_width_dp;
+    int32_t min_height_dp;
+    int32_t can_float;
+    int32_t can_close;
+    int32_t can_minimise;
+    int32_t bridge_extra;
+} LpPanelDef;
+
+/* Per-pack geometry record (spec §5.1). min_metadata_dp is
+ * the terminal pack's 12-unit metadata floor; 0 for the other
+ * packs. */
+typedef struct LpPackGeometry {
+    char pack_key[16];
+    int32_t dock_rail_width_dp;
+    int32_t dock_bar_height_dp;
+    int32_t chat_bar_height_dp;
+    int32_t toolbar_height_dp;
+    int32_t minimap_size_dp;
+    int32_t panel_gap_dp;
+    int32_t floating_default_width_dp;
+    int32_t floating_default_height_dp;
+    int32_t side_dock_min_width_dp;
+    int32_t side_dock_max_width_dp;
+    int32_t zen_hides_chrome;
+    int32_t min_metadata_dp;
+} LpPackGeometry;
+
+/* Per-panel state. prev_slot/prev_float_rect remember where
+ * a closed panel lived so reopening restores it (V-O1-3);
+ * has_prev_slot/has_prev_float_rect are 0 while the panel
+ * is open. */
+typedef struct LpPanelState {
+    int32_t open;
+    LpDockSlot slot;
+    int32_t width_dp;
+    int32_t height_dp;
+    int32_t has_float_rect;
+    LpRect float_rect;
+    int32_t stack_index;
+    int32_t minimised;
+    int32_t has_prev_slot;
+    LpDockSlot prev_slot;
+    int32_t has_prev_float_rect;
+    LpRect prev_float_rect;
+} LpPanelState;
+
+/* Whole-layout state — opaque. The stub owns a faithful
+ * re-implementation of the trunk model; the real .so must
+ * reproduce the same numbers (the harness vectors are the
+ * conformance suite). */
+typedef struct LpLayoutState LpLayoutState;
+
+/* ---- Registry + geometry (pure; computed for real) -------- */
+/* Registry size: 32 (21 design screens + 11 bridge extras). */
+int lp_layout_registry_count(void);
+/* Registry entry by index [0, 32). Returns LP_INVALID_ARGUMENT
+ * out of range. */
+LpStatus lp_layout_panel_def(int index, LpPanelDef* out);
+/* Registry lookup by id. Returns LP_INVALID_ARGUMENT when the
+ * id is unknown (NULL/"" included). */
+LpStatus lp_layout_def_by_id(const char* id, LpPanelDef* out);
+/* Geometry for a pack key; unknown keys resolve to the
+ * polished default (D-O1-10/D-O1-11). */
+LpStatus lp_layout_geometry(const char* pack_key, LpPackGeometry* out);
+/* Resolved pack key for a possibly-unknown key (D-O1-10):
+ * unknown -> "polished". */
+LpStatus lp_layout_resolved_pack_key(const char* pack_key, char* out,
+                                     size_t out_len);
+/* Resolved palette key (V-O1-2): a known key is adopted; an
+ * unknown, NULL or blank key leaves the current palette
+ * unchanged — palette is orthogonal to layout, the loader
+ * never clobbers it. */
+LpStatus lp_layout_resolved_palette_key(const char* palette_key,
+                                        const char* current_palette_key,
+                                        char* out, size_t out_len);
+/* 1 when key is one of the 24 known palette keys
+ * (PcPalettes.ALL), else 0. */
+int lp_layout_palette_known(const char* key);
+/* Viewport class for a viewport (spec §3.2). */
+LpViewportClass lp_layout_viewport_class(LpViewport viewport);
+/* Dock width for a side slot under a pack, clamped to the
+ * pack's min/max (the lcars 76-dp frame rail clamps up to
+ * the 240-dp minimum — stored widths always equal rendered
+ * widths). */
+int lp_layout_side_dock_width(const LpPackGeometry* geometry);
+/* Default (width, height) for a panel in its default slot
+ * under a pack: side docks take the pack rail width, the
+ * chat bar its height, floating panels the pack's floating
+ * default size. Returns LP_INVALID_ARGUMENT for an unknown
+ * panel id. */
+LpStatus lp_layout_default_size_for(const char* panel_id,
+                                    const LpPackGeometry* geometry,
+                                    int* out_width_dp, int* out_height_dp);
+/* Clamp a floating rect fully inside the viewport; a rect
+ * larger than the viewport shrinks to it (V-O1-13). */
+LpStatus lp_layout_clamp_float_rect(LpRect rect, LpViewport viewport,
+                                    LpRect* out);
+/* Exact union area of axis-aligned rects (x-slab sweep),
+ * in square dp. */
+int64_t lp_layout_union_area(const LpRect* rects, size_t count);
+
+/* ---- Whole-layout state (pure; stub computes for real) ---- */
+/* Fresh default state for a pack (D-O1-8/D-O1-10: unknown
+ * pack key falls back to polished). Applies the narrow rule
+ * when the viewport is NARROW. Default palette "ink",
+ * zen off. Caller frees with lp_layout_destroy. */
+LpStatus lp_layout_default_state(const char* pack_key,
+                                 LpViewport viewport,
+                                 LpLayoutState** out);
+void lp_layout_destroy(LpLayoutState* state);
+/* State accessors. */
+LpStatus lp_layout_pack_key(const LpLayoutState* state, char* out,
+                            size_t out_len);
+LpStatus lp_layout_palette_key(const LpLayoutState* state, char* out,
+                               size_t out_len);
+int lp_layout_is_zen(const LpLayoutState* state);
+/* Per-panel state by id. Returns LP_INVALID_ARGUMENT for an
+ * unknown id. */
+LpStatus lp_layout_panel_state(const LpLayoutState* state,
+                               const char* panel_id, LpPanelState* out);
+/* Open a panel: a HIDDEN panel restores its previous slot
+ * and floating rect (V-O1-3); an already-open panel is
+ * unchanged. Unknown id -> LP_INVALID_ARGUMENT, state
+ * unchanged. */
+LpStatus lp_layout_open_panel(LpLayoutState* state, const char* panel_id);
+/* Close a panel: moves it to HIDDEN, keeps its placement
+ * for reopen (V-O1-3). Permanent chrome (canClose == 0)
+ * and WORLD_3D never close; an already-closed panel is
+ * unchanged. */
+LpStatus lp_layout_close_panel(LpLayoutState* state, const char* panel_id);
+/* Minimise: collapses to the slot's 48-dp header strip; the
+ * panel stays open and un-minimise restores the full size
+ * (V-O1-5). */
+LpStatus lp_layout_minimise_panel(LpLayoutState* state, const char* panel_id);
+LpStatus lp_layout_unminimise_panel(LpLayoutState* state, const char* panel_id);
+/* Move a panel to a slot. A slot outside the panel's
+ * allowed set (including reserved TOP/BOTTOM for non-chat
+ * panels and BASE for anything but WORLD_3D) falls back to
+ * the panel's default slot — the model records the
+ * correction by using the default, never silently accepting
+ * the request (spec §3.1). WORLD_3D never moves. Moving
+ * opens the panel. */
+LpStatus lp_layout_move_panel(LpLayoutState* state, const char* panel_id,
+                              LpDockSlot slot, int32_t stack_index);
+/* Float a panel at a rect (clamped to the viewport,
+ * V-O1-13). Requires canFloat; WORLD_3D never floats. */
+LpStatus lp_layout_float_panel(LpLayoutState* state, const char* panel_id,
+                               LpRect rect);
+/* Dock a panel: its floating rect is discarded on docking,
+ * never reused stale (V-O1-4). FLOATING as the target falls
+ * back to the panel's default slot. */
+LpStatus lp_layout_dock_panel(LpLayoutState* state, const char* panel_id,
+                              LpDockSlot slot);
+/* Pack switch (D-O1-8): open panels stay open, floating
+ * rects are re-clamped, dock sizes re-derive from the new
+ * pack. Pack switch never closes a panel and never resets
+ * dock state. Same pack -> no change. */
+LpStatus lp_layout_apply_pack(LpLayoutState* state, const char* pack_key);
+/* Zen toggle (spec §6): flips the flag only — the dock
+ * state is never mutated, so Zen off restores the exact
+ * pre-Zen state. */
+LpStatus lp_layout_set_zen(LpLayoutState* state, int on);
+/* Panels actually visible right now: none in Zen, else
+ * every open panel except WORLD_3D (the base layer).
+ * visible_at returns the panel id at index [0, count). */
+int lp_layout_visible_count(const LpLayoutState* state);
+LpStatus lp_layout_visible_at(const LpLayoutState* state, int index,
+                              char* out_id, size_t out_len);
+/* The on-screen rectangle of one visible panel, or 0 when
+ * it occupies no area (hidden, base layer, or Zen).
+ * Stacked side-dock panels split the available height
+ * equally after minimised panels take their 48-dp strips.
+ * Returns 1 and fills *out when the panel has a rect. */
+int lp_layout_panel_rect(const LpLayoutState* state, const char* panel_id,
+                         LpRect* out);
+/* Reserved chrome rects (spec §2): the toolbar strip and
+ * the minimap corner always count as covered area. Empty
+ * in Zen. */
+int lp_layout_chrome_rect_count(const LpLayoutState* state);
+LpStatus lp_layout_chrome_rect_at(const LpLayoutState* state, int index,
+                                  LpRect* out);
+/* Unobstructed fraction (spec §2): 1 minus the union area
+ * of all visible docked + floating panels and reserved
+ * chrome, clipped to the viewport, over the viewport area.
+ * 1.0 in Zen and for a zero-size viewport. */
+LpStatus lp_layout_unobstructed_fraction(const LpLayoutState* state,
+                                         float* out);
+/* Definition errors; returns the error count (0 = valid).
+ * Catches duplicate ids, a default slot outside the panel's
+ * allowed set, a panel claiming BASE other than WORLD_3D, a
+ * panel claiming TOP/BOTTOM other than CHAT (BOTTOM), and a
+ * missing geometry record for a pack key.
+ * validate_message returns the error at index [0, count)
+ * as text. */
+int lp_layout_validate_count(const LpLayoutState* state);
+LpStatus lp_layout_validate_message(const LpLayoutState* state, int index,
+                                    char* out, size_t out_len);
+/* ---- Persistence (spec §7, schemaVersion 1) ---------------- */
+/* Serialise to "key=value\n" lines (the shell's layout.conf
+ * body). Returns LP_INVALID_ARGUMENT when out_cap is too
+ * small; *out_len is the full length needed. */
+LpStatus lp_layout_to_properties(const LpLayoutState* state, char* out,
+                                 size_t out_cap, size_t* out_len);
+/* Fail-open load (D-O1-9) from "key=value\n" text: a missing
+ * key takes the panel/pack default; an unknown panel id is
+ * dropped; an unknown slot falls back to the panel's default
+ * slot; an out-of-range size clamps to the pack's min/max;
+ * a corrupt file — or a schemaVersion newer than the code
+ * understands — loads whole-layout defaults. Loading never
+ * fails the caller (NULL text loads defaults). Caller frees
+ * with lp_layout_destroy. */
+LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
+                                   const char* current_palette_key,
+                                   LpLayoutState** out);
+
 }
 #endif
 

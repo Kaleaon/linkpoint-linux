@@ -27,6 +27,7 @@
 #include <limits>
 
 #include <regex>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -23428,6 +23429,1434 @@ LpStatus lp_predictive_preload_telemetry_get(
     LpPredictivePreloadTelemetry* out) {
     (void)out;
     return LP_NOT_LINKED;
+}
+
+/* ---- O1 layout-model core (mirror cycle 122, Dec 3, 2026) -------- */
+/* PURE MODEL — the stub implements the trunk model FOR REAL:
+ * the 32-entry registry, the six pack geometries, and every
+ * panel operation / rect / fraction / persistence rule from
+ * PcLayoutModel.kt (linkpoint-pc remote main 6347fa00).
+ * The real .so must reproduce the same numbers; the harness
+ * vectors V-O1-1..V-O1-13 are the conformance suite.
+ * Do NOT "fix" the model to reach 0.85: the measured default
+ * fraction is 0.558 (G-O1-2, Joe/design's call). */
+
+#define LP_LAYOUT_SLOT_BIT(slot) (1u << (unsigned)(slot))
+
+struct O1RegistryRow {
+    const char* id;
+    const char* code; /* "" = bridge extra, no design screen */
+    const char* title;
+    LpDockSlot default_slot;
+    uint32_t allowed_slots;
+    int default_open;
+    int can_float;
+    int can_close;
+    int can_minimise;
+    int bridge_extra;
+};
+
+/* Registry order is the Kotlin REGISTRY order — it is the
+ * stack order for side docks (stable sort by stackIndex) and
+ * the persistence iteration order. */
+static const O1RegistryRow kO1Registry[] = {
+    {"world_3d", "1010", "3D VIEW", LP_DOCK_BASE,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_BASE), 1, 0, 0, 0, 0},
+    {"radar", "1020", "RADAR", LP_DOCK_RIGHT,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     1, 1, 1, 1, 0},
+    {"map", "1030", "MAP", LP_DOCK_RIGHT,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"teleport", "1040", "TELEPORT", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"parcel", "1050", "PARCEL", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"objects", "1060", "OBJECTS", LP_DOCK_RIGHT,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"chat", "2010", "CHAT", LP_DOCK_BOTTOM,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_BOTTOM) | LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     1, 1, 0, 1, 0},
+    {"friends", "2020", "FRIENDS", LP_DOCK_LEFT,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     1, 1, 1, 1, 0},
+    {"groups", "2030", "GROUPS", LP_DOCK_LEFT,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"notices", "2040", "NOTICES", LP_DOCK_LEFT,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"mute_list", "2050", "MUTE LIST", LP_DOCK_HIDDEN,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"inventory", "3010", "INVENTORY", LP_DOCK_RIGHT,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"outfits", "3020", "OUTFITS", LP_DOCK_RIGHT,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"profile", "3030", "PROFILE", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"transactions", "3040", "TRANSACTIONS", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"search", "4020", "SEARCH", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"settings", "4030", "SETTINGS", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"cache", "5010", "CACHE", LP_DOCK_HIDDEN,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"diagnostics", "5020", "DIAGNOSTICS", LP_DOCK_HIDDEN,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"offline_grid", "5030", "OFFLINE GRID", LP_DOCK_HIDDEN,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"grid_console", "5040", "GRID CONSOLE", LP_DOCK_HIDDEN,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 0},
+    {"area_search", "", "AREA SEARCH", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 1},
+    {"blacklist", "", "BLACKLIST", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 1},
+    {"animation_override", "", "ANIMATION OVERRIDE", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 1},
+    {"poser", "", "POSER", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 1},
+    {"photo_tools", "", "PHOTO TOOLS", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 1},
+    {"material_editor", "", "MATERIAL EDITOR", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 1},
+    {"automation", "", "AUTOMATION", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 1},
+    {"text_mode", "", "TEXT MODE", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 1},
+    {"camera", "", "CAMERA", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 1},
+    {"voice", "", "VOICE", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 1},
+    {"offers", "", "OFFERS", LP_DOCK_FLOATING,
+     LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
+         LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
+     0, 1, 1, 1, 1},
+};
+
+/* Per-pack geometry (spec §5.2), same field order as
+ * LpPackGeometry after pack_key. lcars rail 76 dp is the
+ * standards-contract value; the rest are reasoned defaults
+ * awaiting Joe's eye on his PC (O2 visual proof). */
+struct O1GeometryRow {
+    const char* pack_key;
+    int dock_rail_width_dp;
+    int dock_bar_height_dp;
+    int chat_bar_height_dp;
+    int toolbar_height_dp;
+    int minimap_size_dp;
+    int panel_gap_dp;
+    int floating_default_width_dp;
+    int floating_default_height_dp;
+    int side_dock_min_width_dp;
+    int side_dock_max_width_dp;
+    int zen_hides_chrome;
+    int min_metadata_dp;
+};
+static const O1GeometryRow kO1Geometry[] = {
+    {"polished", 320, 56, 120, 56, 192, 8, 480, 360, 240, 480, 1, 0},
+    {"terminal", 300, 48, 140, 48, 192, 8, 480, 360, 240, 480, 1, 12},
+    {"lcars", 76, 48, 120, 48, 192, 4, 480, 360, 240, 480, 1, 0},
+    {"metro", 320, 64, 120, 64, 192, 8, 480, 360, 240, 480, 1, 0},
+    {"rule_rail", 280, 56, 110, 56, 192, 6, 480, 360, 240, 480, 1, 0},
+    {"press", 300, 56, 110, 56, 192, 8, 480, 360, 240, 480, 1, 0},
+};
+
+/* The 24 known palette keys (PcPalettes.ALL, pc-seed Theme.kt),
+ * in list order. Colours live in the layout-theme section;
+ * the layout model only needs key membership. */
+static const char* kO1PaletteKeys[] = {
+    "ink", "lcars", "metro", "aero", "navy", "paper", "deco",
+    "noir", "emerald", "amber", "crimson", "nouveau", "aurora",
+    "burgundy", "calm", "charcoal", "deep", "forest", "rose",
+    "royalb", "royals", "slatec", "slateg", "solarpunk",
+};
+
+static int o1_registry_index(const char* id) {
+    if (id == nullptr) return -1;
+    for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+        if (std::strcmp(kO1Registry[i].id, id) == 0) return i;
+    }
+    return -1;
+}
+
+static const O1GeometryRow* o1_geometry_row(const char* pack_key) {
+    if (pack_key != nullptr) {
+        for (size_t i = 0; i < sizeof(kO1Geometry) / sizeof(kO1Geometry[0]); i++) {
+            if (std::strcmp(kO1Geometry[i].pack_key, pack_key) == 0) {
+                return &kO1Geometry[i];
+            }
+        }
+    }
+    return &kO1Geometry[0]; /* polished default (D-O1-10) */
+}
+
+static void o1_fill_geometry(const O1GeometryRow* row, LpPackGeometry* out) {
+    std::memset(out, 0, sizeof(*out));
+    std::strncpy(out->pack_key, row->pack_key, sizeof(out->pack_key) - 1);
+    out->dock_rail_width_dp = row->dock_rail_width_dp;
+    out->dock_bar_height_dp = row->dock_bar_height_dp;
+    out->chat_bar_height_dp = row->chat_bar_height_dp;
+    out->toolbar_height_dp = row->toolbar_height_dp;
+    out->minimap_size_dp = row->minimap_size_dp;
+    out->panel_gap_dp = row->panel_gap_dp;
+    out->floating_default_width_dp = row->floating_default_width_dp;
+    out->floating_default_height_dp = row->floating_default_height_dp;
+    out->side_dock_min_width_dp = row->side_dock_min_width_dp;
+    out->side_dock_max_width_dp = row->side_dock_max_width_dp;
+    out->zen_hides_chrome = row->zen_hides_chrome;
+    out->min_metadata_dp = row->min_metadata_dp;
+}
+
+static void o1_fill_def(const O1RegistryRow* row, LpPanelDef* out) {
+    std::memset(out, 0, sizeof(*out));
+    std::strncpy(out->id, row->id, sizeof(out->id) - 1);
+    std::strncpy(out->code, row->code, sizeof(out->code) - 1);
+    std::strncpy(out->title, row->title, sizeof(out->title) - 1);
+    out->default_slot = row->default_slot;
+    out->allowed_slots = row->allowed_slots;
+    out->default_open = row->default_open;
+    out->min_width_dp = 0;
+    out->min_height_dp = 0;
+    out->can_float = row->can_float;
+    out->can_close = row->can_close;
+    out->can_minimise = row->can_minimise;
+    out->bridge_extra = row->bridge_extra;
+}
+
+static int o1_clampi(int v, int lo, int hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static LpViewport o1_norm_viewport(LpViewport vp) {
+    LpViewport out;
+    out.width_px = vp.width_px < 1 ? 1 : vp.width_px;
+    out.height_px = vp.height_px < 1 ? 1 : vp.height_px;
+    return out;
+}
+
+int lp_layout_registry_count(void) {
+    return LP_LAYOUT_REGISTRY_COUNT;
+}
+
+LpStatus lp_layout_panel_def(int index, LpPanelDef* out) {
+    if (out == nullptr || index < 0 || index >= LP_LAYOUT_REGISTRY_COUNT) {
+        return LP_INVALID_ARGUMENT;
+    }
+    o1_fill_def(&kO1Registry[index], out);
+    return LP_OK;
+}
+
+LpStatus lp_layout_def_by_id(const char* id, LpPanelDef* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    int idx = o1_registry_index(id);
+    if (idx < 0) return LP_INVALID_ARGUMENT;
+    o1_fill_def(&kO1Registry[idx], out);
+    return LP_OK;
+}
+
+LpStatus lp_layout_geometry(const char* pack_key, LpPackGeometry* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    o1_fill_geometry(o1_geometry_row(pack_key), out);
+    return LP_OK;
+}
+
+LpStatus lp_layout_resolved_pack_key(const char* pack_key, char* out,
+                                     size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    const O1GeometryRow* row = o1_geometry_row(pack_key);
+    std::strncpy(out, row->pack_key, out_len - 1);
+    out[out_len - 1] = '\0';
+    return LP_OK;
+}
+
+int lp_layout_palette_known(const char* key) {
+    if (key == nullptr) return 0;
+    for (size_t i = 0; i < sizeof(kO1PaletteKeys) / sizeof(kO1PaletteKeys[0]); i++) {
+        if (std::strcmp(kO1PaletteKeys[i], key) == 0) return 1;
+    }
+    return 0;
+}
+
+LpStatus lp_layout_resolved_palette_key(const char* palette_key,
+                                        const char* current_palette_key,
+                                        char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    const char* current = (current_palette_key != nullptr &&
+                           current_palette_key[0] != '\0')
+                              ? current_palette_key
+                              : LP_LAYOUT_DEFAULT_PALETTE_KEY;
+    const char* resolved = current;
+    if (palette_key != nullptr && palette_key[0] != '\0' &&
+        lp_layout_palette_known(palette_key)) {
+        resolved = palette_key;
+    }
+    std::strncpy(out, resolved, out_len - 1);
+    out[out_len - 1] = '\0';
+    return LP_OK;
+}
+
+LpViewportClass lp_layout_viewport_class(LpViewport viewport) {
+    LpViewport vp = o1_norm_viewport(viewport);
+    return vp.width_px >= LP_LAYOUT_NARROW_BREAKPOINT_DP
+               ? LP_VIEWPORT_WIDE
+               : LP_VIEWPORT_NARROW;
+}
+
+int lp_layout_side_dock_width(const LpPackGeometry* geometry) {
+    if (geometry == nullptr) return 0;
+    return o1_clampi(geometry->dock_rail_width_dp,
+                     geometry->side_dock_min_width_dp,
+                     geometry->side_dock_max_width_dp);
+}
+
+LpStatus lp_layout_default_size_for(const char* panel_id,
+                                    const LpPackGeometry* geometry,
+                                    int* out_width_dp, int* out_height_dp) {
+    if (out_width_dp == nullptr || out_height_dp == nullptr ||
+        geometry == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    int idx = o1_registry_index(panel_id);
+    if (idx < 0) return LP_INVALID_ARGUMENT;
+    LpDockSlot slot = kO1Registry[idx].default_slot;
+    switch (slot) {
+        case LP_DOCK_LEFT:
+        case LP_DOCK_RIGHT:
+            *out_width_dp = lp_layout_side_dock_width(geometry);
+            *out_height_dp = 0;
+            break;
+        case LP_DOCK_BOTTOM:
+            *out_width_dp = 0;
+            *out_height_dp = geometry->chat_bar_height_dp;
+            break;
+        case LP_DOCK_TOP:
+            *out_width_dp = 0;
+            *out_height_dp = geometry->dock_bar_height_dp;
+            break;
+        case LP_DOCK_FLOATING:
+            *out_width_dp = geometry->floating_default_width_dp;
+            *out_height_dp = geometry->floating_default_height_dp;
+            break;
+        default:
+            *out_width_dp = 0;
+            *out_height_dp = 0;
+            break;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_layout_clamp_float_rect(LpRect rect, LpViewport viewport,
+                                    LpRect* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    LpViewport vp = o1_norm_viewport(viewport);
+    int w = o1_clampi(rect.width_dp, 1, vp.width_px);
+    int h = o1_clampi(rect.height_dp, 1, vp.height_px);
+    out->x_dp = o1_clampi(rect.x_dp, 0, vp.width_px - w < 0 ? 0 : vp.width_px - w);
+    out->y_dp = o1_clampi(rect.y_dp, 0, vp.height_px - h < 0 ? 0 : vp.height_px - h);
+    out->width_dp = w;
+    out->height_dp = h;
+    return LP_OK;
+}
+
+int64_t lp_layout_union_area(const LpRect* rects, size_t count) {
+    if (rects == nullptr || count == 0) return 0;
+    /* X-slab sweep, verbatim from PcLayoutModel.unionArea. */
+    std::vector<int> xs;
+    for (size_t i = 0; i < count; i++) {
+        xs.push_back(rects[i].x_dp);
+        xs.push_back(rects[i].x_dp + rects[i].width_dp);
+    }
+    std::sort(xs.begin(), xs.end());
+    xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
+    int64_t area = 0;
+    for (size_t i = 0; i + 1 < xs.size(); i++) {
+        int x0 = xs[i];
+        int x1 = xs[i + 1];
+        if (x1 <= x0) continue;
+        std::vector<std::pair<int, int>> spans;
+        for (size_t j = 0; j < count; j++) {
+            if (rects[j].x_dp <= x0 &&
+                rects[j].x_dp + rects[j].width_dp >= x1) {
+                spans.push_back(std::make_pair(
+                    rects[j].y_dp, rects[j].y_dp + rects[j].height_dp));
+            }
+        }
+        std::sort(spans.begin(), spans.end());
+        int64_t covered_y = 0;
+        int cur_start = INT_MIN;
+        int cur_end = INT_MIN;
+        for (size_t k = 0; k < spans.size(); k++) {
+            int y0 = spans[k].first;
+            int y1 = spans[k].second;
+            if (y0 > cur_end) {
+                if (cur_end > INT_MIN) covered_y += (int64_t)(cur_end - cur_start);
+                cur_start = y0;
+                cur_end = y1;
+            } else if (y1 > cur_end) {
+                cur_end = y1;
+            }
+        }
+        if (cur_end > INT_MIN) covered_y += (int64_t)(cur_end - cur_start);
+        area += (int64_t)(x1 - x0) * covered_y;
+    }
+    return area;
+}
+
+/* ---- O1 state machine (pure; stub computes for real) ------------ */
+
+struct LpLayoutState {
+    std::string pack_key;
+    std::string palette_key;
+    bool zen;
+    LpViewport viewport;
+    LpPanelState panels[LP_LAYOUT_REGISTRY_COUNT];
+};
+
+static LpRect o1_centred_float_rect(int width_dp, int height_dp,
+                                    LpViewport vp) {
+    int w = width_dp > vp.width_px ? vp.width_px : width_dp;
+    int h = height_dp > vp.height_px ? vp.height_px : height_dp;
+    LpRect out;
+    out.x_dp = (vp.width_px - w) / 2 < 0 ? 0 : (vp.width_px - w) / 2;
+    out.y_dp = (vp.height_px - h) / 2 < 0 ? 0 : (vp.height_px - h) / 2;
+    out.width_dp = w;
+    out.height_dp = h;
+    return out;
+}
+
+static void o1_clamp_float_rect_in_place(LpRect* rect, LpViewport vp) {
+    LpRect clamped;
+    lp_layout_clamp_float_rect(*rect, vp, &clamped);
+    *rect = clamped;
+}
+
+/* defaultSizeFor with an overridden default slot (Kotlin's
+ * panelDef.copy(defaultSlot = slot)). */
+static void o1_default_size_for_slot(LpDockSlot slot,
+                                     const LpPackGeometry* geometry,
+                                     int* out_w, int* out_h) {
+    switch (slot) {
+        case LP_DOCK_LEFT:
+        case LP_DOCK_RIGHT:
+            *out_w = lp_layout_side_dock_width(geometry);
+            *out_h = 0;
+            break;
+        case LP_DOCK_BOTTOM:
+            *out_w = 0;
+            *out_h = geometry->chat_bar_height_dp;
+            break;
+        case LP_DOCK_TOP:
+            *out_w = 0;
+            *out_h = geometry->dock_bar_height_dp;
+            break;
+        case LP_DOCK_FLOATING:
+            *out_w = geometry->floating_default_width_dp;
+            *out_h = geometry->floating_default_height_dp;
+            break;
+        default:
+            *out_w = 0;
+            *out_h = 0;
+            break;
+    }
+}
+
+static LpPanelState o1_default_panel_state(int idx,
+                                           const LpPackGeometry* geometry,
+                                           LpViewport vp) {
+    LpPanelState st;
+    std::memset(&st, 0, sizeof(st));
+    const O1RegistryRow* row = &kO1Registry[idx];
+    if (std::strcmp(row->id, "world_3d") == 0) {
+        st.open = 1;
+        st.slot = LP_DOCK_BASE;
+        st.width_dp = 0;
+        st.height_dp = 0;
+        st.has_float_rect = 0;
+        st.stack_index = 0;
+        return st;
+    }
+    int w = 0;
+    int h = 0;
+    o1_default_size_for_slot(row->default_slot, geometry, &w, &h);
+    /* Canonical closed representation (V-O1-6): a closed panel's
+     * slot is HIDDEN and it carries no float rect. */
+    st.open = row->default_open;
+    st.slot = row->default_open ? row->default_slot : LP_DOCK_HIDDEN;
+    st.width_dp = w;
+    st.height_dp = h;
+    st.has_float_rect = 0;
+    if (row->default_open && row->default_slot == LP_DOCK_FLOATING) {
+        st.float_rect = o1_centred_float_rect(w, h, vp);
+        st.has_float_rect = 1;
+    }
+    st.stack_index = 0;
+    st.minimised = 0;
+    st.has_prev_slot = 0;
+    st.has_prev_float_rect = 0;
+    return st;
+}
+
+/* Narrow-viewport pass over a panel array (spec §3.2). */
+static void o1_apply_narrow_rule_panels(LpPanelState* panels,
+                                        LpViewport vp,
+                                        const LpPackGeometry* geometry) {
+    if (vp.width_px >= LP_LAYOUT_NARROW_BREAKPOINT_DP) return;
+    int dock_w = geometry->side_dock_min_width_dp;
+    for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+        if ((panels[i].slot == LP_DOCK_LEFT ||
+             panels[i].slot == LP_DOCK_RIGHT) &&
+            panels[i].open &&
+            std::strcmp(kO1Registry[i].id, "world_3d") != 0) {
+            panels[i].width_dp = dock_w;
+        }
+    }
+    if (dock_w + dock_w + LP_LAYOUT_MIN_WORLD_WIDTH_DP > vp.width_px) {
+        int cascade = 0;
+        for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+            if (panels[i].slot == LP_DOCK_RIGHT && panels[i].open &&
+                std::strcmp(kO1Registry[i].id, "world_3d") != 0) {
+                LpRect rect = o1_centred_float_rect(
+                    geometry->floating_default_width_dp,
+                    geometry->floating_default_height_dp, vp);
+                int max_x = vp.width_px - rect.width_dp;
+                int max_y = vp.height_px - rect.height_dp;
+                rect.x_dp = rect.x_dp + cascade * LP_LAYOUT_FLOAT_CASCADE_DP;
+                if (rect.x_dp > (max_x < 0 ? 0 : max_x)) {
+                    rect.x_dp = max_x < 0 ? 0 : max_x;
+                }
+                rect.y_dp = rect.y_dp + cascade * LP_LAYOUT_FLOAT_CASCADE_DP;
+                if (rect.y_dp > (max_y < 0 ? 0 : max_y)) {
+                    rect.y_dp = max_y < 0 ? 0 : max_y;
+                }
+                cascade++;
+                panels[i].slot = LP_DOCK_FLOATING;
+                panels[i].float_rect = rect;
+                panels[i].has_float_rect = 1;
+                panels[i].width_dp = rect.width_dp;
+                panels[i].height_dp = rect.height_dp;
+            }
+        }
+    }
+}
+
+static void o1_apply_narrow_rule(LpLayoutState* state) {
+    LpPackGeometry geometry;
+    lp_layout_geometry(state->pack_key.c_str(), &geometry);
+    o1_apply_narrow_rule_panels(state->panels, state->viewport, &geometry);
+}
+
+LpStatus lp_layout_default_state(const char* pack_key,
+                                 LpViewport viewport,
+                                 LpLayoutState** out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    *out = nullptr;
+    LpViewport vp = o1_norm_viewport(viewport);
+    char resolved[16];
+    lp_layout_resolved_pack_key(pack_key, resolved, sizeof(resolved));
+    LpPackGeometry geometry;
+    lp_layout_geometry(resolved, &geometry);
+    LpLayoutState* state = new LpLayoutState();
+    state->pack_key = resolved;
+    state->palette_key = LP_LAYOUT_DEFAULT_PALETTE_KEY;
+    state->zen = false;
+    state->viewport = vp;
+    for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+        state->panels[i] = o1_default_panel_state(i, &geometry, vp);
+    }
+    o1_apply_narrow_rule(state);
+    *out = state;
+    return LP_OK;
+}
+
+void lp_layout_destroy(LpLayoutState* state) {
+    delete state;
+}
+
+LpStatus lp_layout_pack_key(const LpLayoutState* state, char* out,
+                            size_t out_len) {
+    if (state == nullptr || out == nullptr || out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::strncpy(out, state->pack_key.c_str(), out_len - 1);
+    out[out_len - 1] = '\0';
+    return LP_OK;
+}
+
+LpStatus lp_layout_palette_key(const LpLayoutState* state, char* out,
+                               size_t out_len) {
+    if (state == nullptr || out == nullptr || out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::strncpy(out, state->palette_key.c_str(), out_len - 1);
+    out[out_len - 1] = '\0';
+    return LP_OK;
+}
+
+int lp_layout_is_zen(const LpLayoutState* state) {
+    return (state != nullptr && state->zen) ? 1 : 0;
+}
+
+LpStatus lp_layout_panel_state(const LpLayoutState* state,
+                               const char* panel_id, LpPanelState* out) {
+    if (state == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    int idx = o1_registry_index(panel_id);
+    if (idx < 0) return LP_INVALID_ARGUMENT;
+    *out = state->panels[idx];
+    return LP_OK;
+}
+
+LpStatus lp_layout_open_panel(LpLayoutState* state, const char* panel_id) {
+    if (state == nullptr) return LP_INVALID_ARGUMENT;
+    int idx = o1_registry_index(panel_id);
+    if (idx < 0) return LP_INVALID_ARGUMENT;
+    LpPanelState* cur = &state->panels[idx];
+    if (cur->open) return LP_OK;
+    LpPackGeometry geometry;
+    lp_layout_geometry(state->pack_key.c_str(), &geometry);
+    LpDockSlot slot = cur->has_prev_slot ? cur->prev_slot
+                                         : kO1Registry[idx].default_slot;
+    LpRect rect;
+    int has_rect = 0;
+    if (slot == LP_DOCK_FLOATING) {
+        if (cur->has_prev_float_rect) {
+            rect = cur->prev_float_rect;
+            has_rect = 1;
+        } else {
+            rect = o1_centred_float_rect(
+                geometry.floating_default_width_dp,
+                geometry.floating_default_height_dp, state->viewport);
+            has_rect = 1;
+        }
+    }
+    int w = 0;
+    int h = 0;
+    if (slot == LP_DOCK_FLOATING && has_rect) {
+        w = rect.width_dp;
+        h = rect.height_dp;
+    } else {
+        o1_default_size_for_slot(slot, &geometry, &w, &h);
+    }
+    cur->open = 1;
+    cur->slot = slot;
+    cur->width_dp = w;
+    cur->height_dp = h;
+    cur->has_float_rect = has_rect;
+    if (has_rect) cur->float_rect = rect;
+    cur->has_prev_slot = 0;
+    cur->has_prev_float_rect = 0;
+    return LP_OK;
+}
+
+LpStatus lp_layout_close_panel(LpLayoutState* state, const char* panel_id) {
+    if (state == nullptr) return LP_INVALID_ARGUMENT;
+    int idx = o1_registry_index(panel_id);
+    if (idx < 0) return LP_INVALID_ARGUMENT;
+    LpPanelState* cur = &state->panels[idx];
+    if (!kO1Registry[idx].can_close || !cur->open) return LP_OK;
+    cur->prev_slot = cur->slot;
+    cur->has_prev_slot = 1;
+    cur->prev_float_rect = cur->float_rect;
+    cur->has_prev_float_rect = cur->has_float_rect;
+    cur->open = 0;
+    cur->slot = LP_DOCK_HIDDEN;
+    cur->has_float_rect = 0;
+    return LP_OK;
+}
+
+LpStatus lp_layout_minimise_panel(LpLayoutState* state, const char* panel_id) {
+    if (state == nullptr) return LP_INVALID_ARGUMENT;
+    int idx = o1_registry_index(panel_id);
+    if (idx < 0) return LP_INVALID_ARGUMENT;
+    LpPanelState* cur = &state->panels[idx];
+    if (!kO1Registry[idx].can_minimise || !cur->open || cur->minimised) {
+        return LP_OK;
+    }
+    cur->minimised = 1;
+    return LP_OK;
+}
+
+LpStatus lp_layout_unminimise_panel(LpLayoutState* state,
+                                    const char* panel_id) {
+    if (state == nullptr) return LP_INVALID_ARGUMENT;
+    int idx = o1_registry_index(panel_id);
+    if (idx < 0) return LP_INVALID_ARGUMENT;
+    LpPanelState* cur = &state->panels[idx];
+    if (!cur->minimised) return LP_OK;
+    cur->minimised = 0;
+    return LP_OK;
+}
+
+LpStatus lp_layout_move_panel(LpLayoutState* state, const char* panel_id,
+                              LpDockSlot slot, int32_t stack_index) {
+    if (state == nullptr) return LP_INVALID_ARGUMENT;
+    int idx = o1_registry_index(panel_id);
+    if (idx < 0) return LP_INVALID_ARGUMENT;
+    if (std::strcmp(kO1Registry[idx].id, "world_3d") == 0) return LP_OK;
+    LpPackGeometry geometry;
+    lp_layout_geometry(state->pack_key.c_str(), &geometry);
+    LpDockSlot target =
+        (kO1Registry[idx].allowed_slots & LP_LAYOUT_SLOT_BIT(slot)) != 0
+            ? slot
+            : kO1Registry[idx].default_slot;
+    int w = 0;
+    int h = 0;
+    o1_default_size_for_slot(target, &geometry, &w, &h);
+    LpPanelState* cur = &state->panels[idx];
+    LpRect rect;
+    int has_rect = 0;
+    if (target == LP_DOCK_FLOATING) {
+        if (cur->has_float_rect) {
+            rect = cur->float_rect;
+            o1_clamp_float_rect_in_place(&rect, state->viewport);
+            has_rect = 1;
+        } else {
+            rect = o1_centred_float_rect(w, h, state->viewport);
+            has_rect = 1;
+        }
+    }
+    cur->open = 1;
+    cur->slot = target;
+    cur->width_dp = w;
+    cur->height_dp = h;
+    cur->has_float_rect = has_rect;
+    if (has_rect) cur->float_rect = rect;
+    cur->stack_index = stack_index < 0 ? 0 : stack_index;
+    cur->has_prev_slot = 0;
+    cur->has_prev_float_rect = 0;
+    return LP_OK;
+}
+
+LpStatus lp_layout_float_panel(LpLayoutState* state, const char* panel_id,
+                               LpRect rect) {
+    if (state == nullptr) return LP_INVALID_ARGUMENT;
+    int idx = o1_registry_index(panel_id);
+    if (idx < 0) return LP_INVALID_ARGUMENT;
+    if (!kO1Registry[idx].can_float ||
+        std::strcmp(kO1Registry[idx].id, "world_3d") == 0) {
+        return LP_OK;
+    }
+    LpRect clamped;
+    lp_layout_clamp_float_rect(rect, state->viewport, &clamped);
+    LpPanelState* cur = &state->panels[idx];
+    cur->open = 1;
+    cur->slot = LP_DOCK_FLOATING;
+    cur->width_dp = clamped.width_dp;
+    cur->height_dp = clamped.height_dp;
+    cur->float_rect = clamped;
+    cur->has_float_rect = 1;
+    cur->has_prev_slot = 0;
+    cur->has_prev_float_rect = 0;
+    return LP_OK;
+}
+
+LpStatus lp_layout_dock_panel(LpLayoutState* state, const char* panel_id,
+                              LpDockSlot slot) {
+    if (state == nullptr) return LP_INVALID_ARGUMENT;
+    int idx = o1_registry_index(panel_id);
+    if (idx < 0) return LP_INVALID_ARGUMENT;
+    if (std::strcmp(kO1Registry[idx].id, "world_3d") == 0) return LP_OK;
+    LpPackGeometry geometry;
+    lp_layout_geometry(state->pack_key.c_str(), &geometry);
+    LpDockSlot target =
+        ((kO1Registry[idx].allowed_slots & LP_LAYOUT_SLOT_BIT(slot)) != 0 &&
+         slot != LP_DOCK_FLOATING)
+            ? slot
+            : kO1Registry[idx].default_slot;
+    int w = 0;
+    int h = 0;
+    o1_default_size_for_slot(target, &geometry, &w, &h);
+    LpPanelState* cur = &state->panels[idx];
+    cur->open = 1;
+    cur->slot = target;
+    cur->width_dp = w;
+    cur->height_dp = h;
+    cur->has_float_rect = 0;
+    cur->has_prev_slot = 0;
+    cur->has_prev_float_rect = 0;
+    return LP_OK;
+}
+
+LpStatus lp_layout_apply_pack(LpLayoutState* state, const char* pack_key) {
+    if (state == nullptr) return LP_INVALID_ARGUMENT;
+    char resolved[16];
+    lp_layout_resolved_pack_key(pack_key, resolved, sizeof(resolved));
+    if (state->pack_key == resolved) return LP_OK;
+    LpPackGeometry geometry;
+    lp_layout_geometry(resolved, &geometry);
+    for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+        LpPanelState* ps = &state->panels[i];
+        if (ps->slot == LP_DOCK_FLOATING && ps->has_float_rect) {
+            o1_clamp_float_rect_in_place(&ps->float_rect, state->viewport);
+            ps->width_dp = ps->float_rect.width_dp;
+            ps->height_dp = ps->float_rect.height_dp;
+        } else if (ps->slot == LP_DOCK_LEFT || ps->slot == LP_DOCK_RIGHT) {
+            ps->width_dp = lp_layout_side_dock_width(&geometry);
+        } else if (ps->slot == LP_DOCK_BOTTOM) {
+            ps->height_dp = geometry.chat_bar_height_dp;
+        }
+    }
+    state->pack_key = resolved;
+    o1_apply_narrow_rule_panels(state->panels, state->viewport, &geometry);
+    return LP_OK;
+}
+
+LpStatus lp_layout_set_zen(LpLayoutState* state, int on) {
+    if (state == nullptr) return LP_INVALID_ARGUMENT;
+    state->zen = on ? true : false;
+    return LP_OK;
+}
+
+int lp_layout_visible_count(const LpLayoutState* state) {
+    if (state == nullptr || state->zen) return 0;
+    int count = 0;
+    for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+        if (std::strcmp(kO1Registry[i].id, "world_3d") != 0 &&
+            state->panels[i].open) {
+            count++;
+        }
+    }
+    return count;
+}
+
+LpStatus lp_layout_visible_at(const LpLayoutState* state, int index,
+                              char* out_id, size_t out_len) {
+    if (state == nullptr || out_id == nullptr || out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (state->zen) return LP_INVALID_ARGUMENT;
+    int at = 0;
+    for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+        if (std::strcmp(kO1Registry[i].id, "world_3d") != 0 &&
+            state->panels[i].open) {
+            if (at == index) {
+                std::strncpy(out_id, kO1Registry[i].id, out_len - 1);
+                out_id[out_len - 1] = '\0';
+                return LP_OK;
+            }
+            at++;
+        }
+    }
+    return LP_INVALID_ARGUMENT;
+}
+
+/* Open panels in a side dock, in stack order (stable sort
+ * by stackIndex over registry order). */
+static std::vector<int> o1_side_stack(const LpLayoutState* state,
+                                      LpDockSlot slot) {
+    std::vector<int> out;
+    for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+        if (state->panels[i].open && state->panels[i].slot == slot) {
+            out.push_back(i);
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [&](int a, int b) {
+        return state->panels[a].stack_index < state->panels[b].stack_index;
+    });
+    return out;
+}
+
+int lp_layout_panel_rect(const LpLayoutState* state, const char* panel_id,
+                         LpRect* out) {
+    if (state == nullptr || out == nullptr) return 0;
+    int idx = o1_registry_index(panel_id);
+    if (idx < 0) return 0;
+    if (state->zen) return 0;
+    const LpPanelState* ps = &state->panels[idx];
+    if (!ps->open) return 0;
+    LpPackGeometry geometry;
+    lp_layout_geometry(state->pack_key.c_str(), &geometry);
+    LpViewport vp = state->viewport;
+    int top_h = geometry.toolbar_height_dp;
+    int bottom_h = geometry.chat_bar_height_dp;
+    LpRect rect;
+    switch (ps->slot) {
+        case LP_DOCK_BASE:
+        case LP_DOCK_HIDDEN:
+            return 0;
+        case LP_DOCK_TOP:
+            rect.x_dp = 0;
+            rect.y_dp = 0;
+            rect.width_dp = vp.width_px;
+            rect.height_dp = geometry.dock_bar_height_dp;
+            break;
+        case LP_DOCK_BOTTOM:
+            rect.x_dp = 0;
+            rect.y_dp = vp.height_px - bottom_h;
+            rect.width_dp = vp.width_px;
+            rect.height_dp = ps->minimised ? LP_LAYOUT_HEADER_STRIP_DP : bottom_h;
+            break;
+        case LP_DOCK_LEFT:
+        case LP_DOCK_RIGHT: {
+            int width = lp_layout_side_dock_width(&geometry);
+            int x = (ps->slot == LP_DOCK_LEFT) ? 0 : vp.width_px - width;
+            std::vector<int> siblings = o1_side_stack(state, ps->slot);
+            int avail_h = vp.height_px - top_h - bottom_h;
+            if (avail_h < 0) avail_h = 0;
+            int minimised_count = 0;
+            for (size_t i = 0; i < siblings.size(); i++) {
+                if (state->panels[siblings[i]].minimised) minimised_count++;
+            }
+            int full_count = (int)siblings.size() - minimised_count;
+            if (full_count < 1) full_count = 1;
+            int full_h = (avail_h - minimised_count * LP_LAYOUT_HEADER_STRIP_DP) /
+                         full_count;
+            if (full_h < LP_LAYOUT_HEADER_STRIP_DP) {
+                full_h = LP_LAYOUT_HEADER_STRIP_DP;
+            }
+            int y = 0;
+            int h = 0;
+            if (ps->minimised) {
+                int min_before = 0;
+                for (size_t i = 0; i < siblings.size(); i++) {
+                    if (siblings[i] == idx) break;
+                    if (state->panels[siblings[i]].minimised) min_before++;
+                }
+                y = top_h + min_before * LP_LAYOUT_HEADER_STRIP_DP;
+                h = LP_LAYOUT_HEADER_STRIP_DP;
+            } else {
+                int full_before = 0;
+                for (size_t i = 0; i < siblings.size(); i++) {
+                    if (siblings[i] == idx) break;
+                    if (!state->panels[siblings[i]].minimised) full_before++;
+                }
+                y = top_h + minimised_count * LP_LAYOUT_HEADER_STRIP_DP +
+                    full_before * full_h;
+                h = full_h;
+            }
+            rect.x_dp = x;
+            rect.y_dp = y;
+            rect.width_dp = width;
+            rect.height_dp = h;
+            break;
+        }
+        case LP_DOCK_FLOATING: {
+            if (ps->has_float_rect) {
+                rect = ps->float_rect;
+            } else {
+                rect = o1_centred_float_rect(ps->width_dp, ps->height_dp, vp);
+            }
+            if (ps->minimised) rect.height_dp = LP_LAYOUT_HEADER_STRIP_DP;
+            break;
+        }
+    }
+    *out = rect;
+    return 1;
+}
+
+int lp_layout_chrome_rect_count(const LpLayoutState* state) {
+    if (state == nullptr || state->zen) return 0;
+    return 2;
+}
+
+LpStatus lp_layout_chrome_rect_at(const LpLayoutState* state, int index,
+                                  LpRect* out) {
+    if (state == nullptr || out == nullptr || index < 0 || index > 1) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (state->zen) return LP_INVALID_ARGUMENT;
+    LpPackGeometry geometry;
+    lp_layout_geometry(state->pack_key.c_str(), &geometry);
+    LpViewport vp = state->viewport;
+    if (index == 0) {
+        out->x_dp = 0;
+        out->y_dp = 0;
+        out->width_dp = vp.width_px;
+        out->height_dp = geometry.toolbar_height_dp;
+    } else {
+        int minimap = geometry.minimap_size_dp;
+        out->x_dp = vp.width_px - minimap < 0 ? 0 : vp.width_px - minimap;
+        out->y_dp = vp.height_px - geometry.chat_bar_height_dp - minimap < 0
+                        ? 0
+                        : vp.height_px - geometry.chat_bar_height_dp - minimap;
+        out->width_dp = minimap;
+        out->height_dp = minimap;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_layout_unobstructed_fraction(const LpLayoutState* state,
+                                         float* out) {
+    if (state == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    if (state->zen) {
+        *out = 1.0f;
+        return LP_OK;
+    }
+    LpViewport vp = state->viewport;
+    int64_t total = (int64_t)vp.width_px * (int64_t)vp.height_px;
+    if (total <= 0) {
+        *out = 1.0f;
+        return LP_OK;
+    }
+    std::vector<LpRect> rects;
+    int chrome = lp_layout_chrome_rect_count(state);
+    for (int i = 0; i < chrome; i++) {
+        LpRect r;
+        lp_layout_chrome_rect_at(state, i, &r);
+        rects.push_back(r);
+    }
+    for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+        LpRect r;
+        if (lp_layout_panel_rect(state, kO1Registry[i].id, &r)) {
+            rects.push_back(r);
+        }
+    }
+    int64_t covered = lp_layout_union_area(rects.data(), rects.size());
+    if (covered > total) covered = total;
+    *out = 1.0f - (float)covered / (float)total;
+    return LP_OK;
+}
+
+static std::vector<std::string> o1_validate(const LpLayoutState* state) {
+    std::vector<std::string> errors;
+    std::vector<std::string> seen;
+    for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+        const O1RegistryRow* row = &kO1Registry[i];
+        bool dup = false;
+        for (size_t j = 0; j < seen.size(); j++) {
+            if (seen[j] == row->id) dup = true;
+        }
+        if (dup) {
+            errors.push_back(std::string("duplicate panel id ") + row->id);
+        }
+        seen.push_back(row->id);
+        if ((row->allowed_slots & LP_LAYOUT_SLOT_BIT(row->default_slot)) == 0) {
+            errors.push_back(std::string("panel ") + row->id +
+                             " default slot not in allowed slots");
+        }
+        if (row->default_slot == LP_DOCK_BASE &&
+            std::strcmp(row->id, "world_3d") != 0) {
+            errors.push_back(std::string("panel ") + row->id +
+                             " claims BASE (only WORLD_3D may)");
+        }
+        if ((row->default_slot == LP_DOCK_TOP ||
+             row->default_slot == LP_DOCK_BOTTOM) &&
+            std::strcmp(row->id, "chat") != 0) {
+            errors.push_back(std::string("panel ") + row->id +
+                             " claims reserved slot (only CHAT may claim BOTTOM)");
+        }
+    }
+    for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+        const O1RegistryRow* row = &kO1Registry[i];
+        if (std::strcmp(row->id, "world_3d") == 0) continue;
+        if ((row->allowed_slots & LP_LAYOUT_SLOT_BIT(LP_DOCK_BASE)) != 0) {
+            errors.push_back(std::string("panel ") + row->id + " allows BASE");
+        }
+    }
+    LpPackGeometry geometry;
+    lp_layout_geometry(state->pack_key.c_str(), &geometry);
+    char resolved[16];
+    lp_layout_resolved_pack_key(state->pack_key.c_str(), resolved,
+                                sizeof(resolved));
+    if (std::strcmp(geometry.pack_key, resolved) != 0) {
+        errors.push_back(std::string("no geometry for pack ") + state->pack_key);
+    }
+    return errors;
+}
+
+int lp_layout_validate_count(const LpLayoutState* state) {
+    if (state == nullptr) return -1;
+    return (int)o1_validate(state).size();
+}
+
+LpStatus lp_layout_validate_message(const LpLayoutState* state, int index,
+                                    char* out, size_t out_len) {
+    if (state == nullptr || out == nullptr || out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::vector<std::string> errors = o1_validate(state);
+    if (index < 0 || index >= (int)errors.size()) return LP_INVALID_ARGUMENT;
+    std::strncpy(out, errors[index].c_str(), out_len - 1);
+    out[out_len - 1] = '\0';
+    return LP_OK;
+}
+
+/* ---- O1 persistence (spec §7, schemaVersion 1) ------------------ */
+
+static const char* o1_slot_name(LpDockSlot slot) {
+    switch (slot) {
+        case LP_DOCK_TOP: return "TOP";
+        case LP_DOCK_BOTTOM: return "BOTTOM";
+        case LP_DOCK_LEFT: return "LEFT";
+        case LP_DOCK_RIGHT: return "RIGHT";
+        case LP_DOCK_FLOATING: return "FLOATING";
+        case LP_DOCK_HIDDEN: return "HIDDEN";
+        case LP_DOCK_BASE: return "BASE";
+    }
+    return "HIDDEN";
+}
+
+static int o1_slot_from_name(const char* name, LpDockSlot* out) {
+    if (name == nullptr) return 0;
+    if (std::strcmp(name, "TOP") == 0) { *out = LP_DOCK_TOP; return 1; }
+    if (std::strcmp(name, "BOTTOM") == 0) { *out = LP_DOCK_BOTTOM; return 1; }
+    if (std::strcmp(name, "LEFT") == 0) { *out = LP_DOCK_LEFT; return 1; }
+    if (std::strcmp(name, "RIGHT") == 0) { *out = LP_DOCK_RIGHT; return 1; }
+    if (std::strcmp(name, "FLOATING") == 0) { *out = LP_DOCK_FLOATING; return 1; }
+    if (std::strcmp(name, "HIDDEN") == 0) { *out = LP_DOCK_HIDDEN; return 1; }
+    if (std::strcmp(name, "BASE") == 0) { *out = LP_DOCK_BASE; return 1; }
+    return 0;
+}
+
+/* Kotlin toIntOrNull: optional sign + digits, whole string, fits int. */
+static int o1_parse_int(const char* s, int* out) {
+    if (s == nullptr || *s == '\0') return 0;
+    const char* p = s;
+    int neg = 0;
+    if (*p == '+' || *p == '-') {
+        neg = (*p == '-');
+        p++;
+        if (*p == '\0') return 0;
+    }
+    long long v = 0;
+    for (; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9') return 0;
+        v = v * 10 + (*p - '0');
+        if (v > 3000000000LL) return 0;
+    }
+    if (neg) v = -v;
+    if (v > INT_MAX || v < INT_MIN) return 0;
+    *out = (int)v;
+    return 1;
+}
+
+/* Kotlin toBooleanStrictOrNull: only "true"/"false". */
+static int o1_parse_bool_strict(const char* s, int* out) {
+    if (s == nullptr) return 0;
+    if (std::strcmp(s, "true") == 0) { *out = 1; return 1; }
+    if (std::strcmp(s, "false") == 0) { *out = 0; return 1; }
+    return 0;
+}
+
+static std::string o1_to_properties_text(const LpLayoutState* state) {
+    std::string out;
+    char buf[64];
+    out += "layout.schemaVersion=1\n";
+    out += "layout.packKey=" + state->pack_key + "\n";
+    out += "layout.paletteKey=" + state->palette_key + "\n";
+    out += std::string("layout.zen=") + (state->zen ? "true" : "false") + "\n";
+    for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+        const LpPanelState* ps = &state->panels[i];
+        std::string prefix = "layout.pack." + state->pack_key + ".panel." +
+                             kO1Registry[i].id;
+        std::snprintf(buf, sizeof(buf), "%d", ps->open ? 1 : 0);
+        out += prefix + ".open=" + (ps->open ? "true" : "false") + "\n";
+        out += prefix + ".slot=" + o1_slot_name(ps->slot) + "\n";
+        std::snprintf(buf, sizeof(buf), "%d", ps->width_dp);
+        out += prefix + ".widthDp=" + buf + "\n";
+        std::snprintf(buf, sizeof(buf), "%d", ps->height_dp);
+        out += prefix + ".heightDp=" + buf + "\n";
+        std::snprintf(buf, sizeof(buf), "%d", ps->stack_index);
+        out += prefix + ".stackIndex=" + buf + "\n";
+        out += prefix + ".minimised=" + std::string(ps->minimised ? "true" : "false") + "\n";
+        if (ps->has_float_rect) {
+            std::snprintf(buf, sizeof(buf), "%d", ps->float_rect.x_dp);
+            out += prefix + ".floatXdp=" + buf + "\n";
+            std::snprintf(buf, sizeof(buf), "%d", ps->float_rect.y_dp);
+            out += prefix + ".floatYdp=" + buf + "\n";
+            std::snprintf(buf, sizeof(buf), "%d", ps->float_rect.width_dp);
+            out += prefix + ".floatWidthDp=" + buf + "\n";
+            std::snprintf(buf, sizeof(buf), "%d", ps->float_rect.height_dp);
+            out += prefix + ".floatHeightDp=" + buf + "\n";
+        }
+        if (ps->has_prev_slot) {
+            out += prefix + ".prevSlot=" + o1_slot_name(ps->prev_slot) + "\n";
+        }
+        if (ps->has_prev_float_rect) {
+            std::snprintf(buf, sizeof(buf), "%d", ps->prev_float_rect.x_dp);
+            out += prefix + ".prevFloatXdp=" + buf + "\n";
+            std::snprintf(buf, sizeof(buf), "%d", ps->prev_float_rect.y_dp);
+            out += prefix + ".prevFloatYdp=" + buf + "\n";
+            std::snprintf(buf, sizeof(buf), "%d", ps->prev_float_rect.width_dp);
+            out += prefix + ".prevFloatWidthDp=" + buf + "\n";
+            std::snprintf(buf, sizeof(buf), "%d", ps->prev_float_rect.height_dp);
+            out += prefix + ".prevFloatHeightDp=" + buf + "\n";
+        }
+    }
+    return out;
+}
+
+LpStatus lp_layout_to_properties(const LpLayoutState* state, char* out,
+                                 size_t out_cap, size_t* out_len) {
+    if (state == nullptr) return LP_INVALID_ARGUMENT;
+    std::string text = o1_to_properties_text(state);
+    if (out_len != nullptr) *out_len = text.size() + 1;
+    if (out == nullptr || out_cap == 0) return LP_INVALID_ARGUMENT;
+    if (out_cap < text.size() + 1) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, text.c_str(), text.size() + 1);
+    return LP_OK;
+}
+
+LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
+                                   const char* current_palette_key,
+                                   LpLayoutState** out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    *out = nullptr;
+    LpViewport vp = o1_norm_viewport(viewport);
+    const char* current =
+        (current_palette_key != nullptr && current_palette_key[0] != '\0')
+            ? current_palette_key
+            : LP_LAYOUT_DEFAULT_PALETTE_KEY;
+    /* Parse "key=value\n" lines into a map (unknown keys kept;
+     * unknown panel ids are dropped by the per-panel loop). */
+    std::map<std::string, std::string> map;
+    if (text != nullptr) {
+        std::string body(text);
+        size_t pos = 0;
+        while (pos < body.size()) {
+            size_t eol = body.find('\n', pos);
+            std::string line = body.substr(
+                pos, eol == std::string::npos ? std::string::npos : eol - pos);
+            if (!line.empty() && line[line.size() - 1] == '\r') {
+                line.erase(line.size() - 1);
+            }
+            size_t eq = line.find('=');
+            if (eq != std::string::npos) {
+                map[line.substr(0, eq)] = line.substr(eq + 1);
+            }
+            if (eol == std::string::npos) break;
+            pos = eol + 1;
+        }
+    }
+    auto get = [&](const std::string& key) -> const std::string* {
+        auto it = map.find(key);
+        return it == map.end() ? nullptr : &it->second;
+    };
+    int version = 1;
+    const std::string* v = get("layout.schemaVersion");
+    if (v != nullptr) {
+        int parsed = 0;
+        if (o1_parse_int(v->c_str(), &parsed)) version = parsed;
+    }
+    if (version > 1) {
+        return lp_layout_default_state(LP_LAYOUT_DEFAULT_PACK_KEY, vp, out);
+    }
+    char pack_resolved[16];
+    {
+        const std::string* pk = get("layout.packKey");
+        lp_layout_resolved_pack_key(
+            pk == nullptr ? LP_LAYOUT_DEFAULT_PACK_KEY : pk->c_str(),
+            pack_resolved, sizeof(pack_resolved));
+    }
+    char palette_resolved[32];
+    {
+        const std::string* pal = get("layout.paletteKey");
+        lp_layout_resolved_palette_key(
+            pal == nullptr ? nullptr : pal->c_str(), current,
+            palette_resolved, sizeof(palette_resolved));
+    }
+    int zen = 0;
+    {
+        const std::string* z = get("layout.zen");
+        if (z != nullptr) {
+            int b = 0;
+            if (o1_parse_bool_strict(z->c_str(), &b)) zen = b;
+        }
+    }
+    LpPackGeometry geometry;
+    lp_layout_geometry(pack_resolved, &geometry);
+    LpLayoutState* state = new LpLayoutState();
+    state->pack_key = pack_resolved;
+    state->palette_key = palette_resolved;
+    state->zen = zen ? true : false;
+    state->viewport = vp;
+    for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+        const O1RegistryRow* row = &kO1Registry[i];
+        LpPanelState def = o1_default_panel_state(i, &geometry, vp);
+        if (std::strcmp(row->id, "world_3d") == 0) {
+            state->panels[i] = def;
+            continue;
+        }
+        std::string prefix = std::string("layout.pack.") + pack_resolved +
+                             ".panel." + row->id;
+        int open = def.open;
+        {
+            const std::string* s = get(prefix + ".open");
+            if (s != nullptr) {
+                int b = 0;
+                if (o1_parse_bool_strict(s->c_str(), &b)) open = b;
+            }
+        }
+        LpDockSlot slot = row->default_slot;
+        {
+            const std::string* s = get(prefix + ".slot");
+            if (s != nullptr) {
+                LpDockSlot parsed;
+                if (o1_slot_from_name(s->c_str(), &parsed)) slot = parsed;
+            }
+        }
+        LpDockSlot slot_ok =
+            (row->allowed_slots & LP_LAYOUT_SLOT_BIT(slot)) != 0
+                ? slot
+                : row->default_slot;
+        int width = def.width_dp;
+        {
+            const std::string* s = get(prefix + ".widthDp");
+            if (s != nullptr) {
+                int parsed = 0;
+                if (o1_parse_int(s->c_str(), &parsed)) width = parsed;
+            }
+        }
+        width = o1_clampi(width, 0, vp.width_px);
+        int height = def.height_dp;
+        {
+            const std::string* s = get(prefix + ".heightDp");
+            if (s != nullptr) {
+                int parsed = 0;
+                if (o1_parse_int(s->c_str(), &parsed)) height = parsed;
+            }
+        }
+        height = o1_clampi(height, 0, vp.height_px);
+        int stack_index = 0;
+        {
+            const std::string* s = get(prefix + ".stackIndex");
+            if (s != nullptr) {
+                int parsed = 0;
+                if (o1_parse_int(s->c_str(), &parsed)) stack_index = parsed;
+            }
+        }
+        if (stack_index < 0) stack_index = 0;
+        int minimised = 0;
+        {
+            const std::string* s = get(prefix + ".minimised");
+            if (s != nullptr) {
+                int b = 0;
+                if (o1_parse_bool_strict(s->c_str(), &b)) minimised = b;
+            }
+        }
+        LpRect float_rect;
+        int has_float = 0;
+        if (slot_ok == LP_DOCK_FLOATING) {
+            const std::string* fx = get(prefix + ".floatXdp");
+            const std::string* fy = get(prefix + ".floatYdp");
+            const std::string* fw = get(prefix + ".floatWidthDp");
+            const std::string* fh = get(prefix + ".floatHeightDp");
+            int x = 0, y = 0, w = 0, h = 0;
+            if (fx != nullptr && fy != nullptr && fw != nullptr &&
+                fh != nullptr && o1_parse_int(fx->c_str(), &x) &&
+                o1_parse_int(fy->c_str(), &y) &&
+                o1_parse_int(fw->c_str(), &w) &&
+                o1_parse_int(fh->c_str(), &h)) {
+                LpRect raw;
+                raw.x_dp = x;
+                raw.y_dp = y;
+                raw.width_dp = w;
+                raw.height_dp = h;
+                lp_layout_clamp_float_rect(raw, vp, &float_rect);
+                has_float = 1;
+            } else {
+                float_rect = o1_centred_float_rect(
+                    geometry.floating_default_width_dp,
+                    geometry.floating_default_height_dp, vp);
+                has_float = 1;
+            }
+        }
+        LpDockSlot prev_slot = LP_DOCK_HIDDEN;
+        int has_prev_slot = 0;
+        {
+            const std::string* s = get(prefix + ".prevSlot");
+            if (s != nullptr) {
+                LpDockSlot parsed;
+                if (o1_slot_from_name(s->c_str(), &parsed)) {
+                    prev_slot = parsed;
+                    has_prev_slot = 1;
+                }
+            }
+        }
+        LpRect prev_float;
+        int has_prev_float = 0;
+        {
+            const std::string* fx = get(prefix + ".prevFloatXdp");
+            const std::string* fy = get(prefix + ".prevFloatYdp");
+            const std::string* fw = get(prefix + ".prevFloatWidthDp");
+            const std::string* fh = get(prefix + ".prevFloatHeightDp");
+            int x = 0, y = 0, w = 0, h = 0;
+            if (fx != nullptr && fy != nullptr && fw != nullptr &&
+                fh != nullptr && o1_parse_int(fx->c_str(), &x) &&
+                o1_parse_int(fy->c_str(), &y) &&
+                o1_parse_int(fw->c_str(), &w) &&
+                o1_parse_int(fh->c_str(), &h)) {
+                prev_float.x_dp = x;
+                prev_float.y_dp = y;
+                prev_float.width_dp = w;
+                prev_float.height_dp = h;
+                has_prev_float = 1;
+            }
+        }
+        LpPanelState st;
+        std::memset(&st, 0, sizeof(st));
+        st.open = open;
+        st.slot = open ? slot_ok : LP_DOCK_HIDDEN;
+        st.width_dp = width;
+        st.height_dp = height;
+        st.has_float_rect = has_float;
+        if (has_float) st.float_rect = float_rect;
+        st.stack_index = stack_index;
+        st.minimised = minimised;
+        st.has_prev_slot = open ? 0 : has_prev_slot;
+        if (st.has_prev_slot) st.prev_slot = prev_slot;
+        st.has_prev_float_rect = open ? 0 : has_prev_float;
+        if (st.has_prev_float_rect) st.prev_float_rect = prev_float;
+        state->panels[i] = st;
+    }
+    o1_apply_narrow_rule(state);
+    *out = state;
+    return LP_OK;
 }
 
 } // extern "C"

@@ -1864,3 +1864,17 @@ add_executable(asset_upload_harness
     tools/asset_upload_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(asset_upload_harness PRIVATE include)
+
+# o1_layout_harness — mirror cycle 122 (Dec 3, 2026):
+# O1 layout-model core (dock / panel-registry / per-pack
+# geometry) from linkpoint-pc remote main 6347fa00
+# (PcLayoutModel.kt +933, SelfTest V-O1-1..V-O1-13). The pure
+# model (registry, six pack geometries, panel ops, rects,
+# unobstructed fraction, persistence) is computed for real
+# by the stub; the harness vectors are the conformance suite
+# the real .so must reproduce number-for-number. Same standing
+# as the other harnesses: a LINK CHECK ONLY. No Qt 6 build.
+add_executable(o1_layout_harness
+    tools/o1_layout_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(o1_layout_harness PRIVATE include)
