@@ -13046,3 +13046,11 @@ remote head re-read after = a0051cf7, parent = aefaf150).
 - Catch-up for next cycle: base C ABI export landing ->
   link real .so -> all 94 harnesses live vs local OpenSim
   -> Qt 6 build proof on a machine with Qt.
+
+PUSH: local commit f980ed6, pushed to Kaleaon/linkpoint-linux
+main as 436d246f2d23ed8784d4f442f95ba7c9c387710c (remote tree
+a5e9407232c6b14231d064e9c14482bdf78933da == local tree,
+verified; remote head read immediately before push was
+still c45611ea, tree 059302c5 == local parent tree — no push
+race; ref updated directly, no 422 on the first attempt;
+remote head re-read after = 436d246f, parent = c45611ea).
