@@ -35855,6 +35855,128 @@ LpStatus lp_water_refraction_pass_post_enabled(
  * water.mat GLSL symbol (this chunk changes no .mat);
  * no Qt symbol (Qt 6 owns only the surrounding UI). */
 
+/* ==========================================================================
+ * .anim ROTATION INTERPOLATION (SLERP) — spherical linear
+ * interpolation between unit quaternions, mirror cycle 133
+ * (Dec 4, 2026), trunk Linkpoint-Android remote main
+ * 8b9d7f38f0b1cb77c759a174587661fd094a0853 (parent
+ * 9ef900e741266af48d8f5779636d4e23a6a797cf,
+ * "fix(core): slerp .anim rotation interpolation instead of
+ * nlerp"). Files in 8b9d7f38 (3, +195/−3):
+ * core/.../scene/AnimDecoder.kt +40/−1 (slerpQuat + the
+ * sampleRotation call-site switch),
+ * core/.../scene/AnimationPlayer.kt +2/−2 (two
+ * blend-accumulation call sites),
+ * core/.../test/.../AnimationSlerpTest.kt +153 new (7 tests).
+ * Trunk sources fetched via the GitHub API PAT route this
+ * cycle and saved in goal hidden_files/scratch-c133-linux/
+ * (slerp-commit.json + AnimDecoder-8b9d7f38.kt, blob-sha
+ * verified 336fa52d). Do NOT re-derive the values below
+ * from the stale local Android tree.
+ *
+ * WHAT THIS IS: KeyframeAnim.sampleRotation and
+ * AnimationPlayer's blend accumulation used normalized lerp,
+ * which is not constant-angular-velocity like the official
+ * viewer's slerp (LLKeyframeMotion). Nlerp runs fast near
+ * the keys and slow mid-span; the difference is small per
+ * key but accumulates across a multi-key track. The fix
+ * adds KeyframeAnim.slerpQuat and uses it at all three call
+ * sites; nlerpQuat stays as the near-identical fallback
+ * only.
+ *
+ * THE MODEL (AnimDecoder.kt, transcribed verbatim — the
+ * stub computes the same arithmetic in float):
+ * - slerpQuat(a, b, t): dot = a·b; when dot < 0 negate b
+ *   (q and −q are the same rotation — shortest arc) and
+ *   dot = −dot; when dot > 1 − 1e-6 fall back to nlerpQuat
+ *   (near-identical, where sin(theta) ~ 0 would divide by
+ *   ~0); else theta = acos(dot clamped [−1, 1]),
+ *   sinTheta = sin(theta), w0 = sin((1−t)·theta)/sinTheta,
+ *   w1 = sin(t·theta)/sinTheta, result = a·w0 + b·w1.
+ * - nlerpQuat(a, b, t): negate b when dot < 0; lerp each
+ *   component (omt = 1−t); len = sqrt(x²+y²+z²+w²); when
+ *   len > 1e-6 return the normalized lerp, else IDENTITY
+ *   (0, 0, 0, 1).
+ * - Call sites (all three, trunk): sampleRotation (was
+ *   nlerpQuat) + AnimationPlayer's blend accumulation
+ *   (identity→rot at the first contribution, acc→rot at
+ *   every later one, ratio = take/(totalApplied+take)).
+ * - Do NOT invent a different fallback threshold: 1 − 1e-6
+ *   is pinned. Do NOT "fix" nlerp anywhere else.
+ *
+ * TRUNK VECTORS (AnimationSlerpTest, 7 tests — translated
+ * in tools/anim_slerp_harness.cpp): quarter-turn constant
+ * velocity (t=0.25 of a 90° turn about Z → 22.5°, z =
+ * 0.19509, w = 0.98079 — the discriminator: nlerp gives
+ * ~21.6°, z = 0.18735); midpoint half-angle (t=0.5 → 45°,
+ * z = 0.38268, w = 0.92388); endpoints return inputs
+ * exactly; antipodal shortest arc (−rot90 at t=0.5 → the
+ * same 45° about +Z, z stays positive); near-identical
+ * fallback (0.01° turn: finite, unit length, half-turn
+ * stays tiny); sampleRotation through the public API
+ * (2 s span, t=0.5 s → 22.5°); player ease-in blend
+ * (0.25 s into a 1 s ease-in → weight 0.25 → 22.5°).
+ * All at the trunk's 1e-3 / 1e-6 tolerances.
+ *
+ * BASE NOTE (read-only — no base touch this cycle):
+ * base-seed ALREADY has slerp: KeyframeMotion.kt:163
+ * nlerp(t, a, b) dispatches to slerp when dot < 0, and
+ * slerp(t, a, b) at :175 with the nlerp fallback at dot >
+ * 0.9995f. The trunk fix brings the trunk's core/ module
+ * in line with what base already does. Threshold
+ * divergence, recorded not resolved here: trunk fallback
+ * at dot > 1 − 1e-6, base at dot > 0.9995f — the base
+ * loop owns any alignment. DirectorSampler nlerps
+ * rotation between keyframes (DirectorPlayback :201) —
+ * a different surface, also base-loop territory.
+ *
+ * COUNTED NAMES (this section): +0 — the two pure helpers
+ * are NOT counted names, exactly as the cycle-105/109/111/
+ * 112/117/118/119 pure helpers. No session verb: the shell
+ * calls the pure helpers directly; no live session state
+ * is read. The freeze is unchanged by this chunk. */
+
+/*
+ * lp_anim_slerp_quat — spherical linear interpolation between
+ * unit quaternions a and b at t (KeyframeAnim.slerpQuat,
+ * AnimDecoder.kt, 8b9d7f38): shortest arc (negates b when the
+ * dot is negative); falls back to lp_anim_nlerp_quat when the
+ * quaternions are near-identical (dot > 1 − 1e-6). Quaternions
+ * are float [4] in [x, y, z, w] order, as in the Director
+ * section's lp_director_nlerp. Returns 0 on success; 1 when
+ * any pointer is NULL. Pure: the stub computes it for real.
+ */
+int lp_anim_slerp_quat(const float a[4], const float b[4], float t,
+                       float out[4]);
+
+/*
+ * lp_anim_nlerp_quat — normalized lerp between unit quaternions
+ * (KeyframeAnim.nlerpQuat, AnimDecoder.kt): negates b when the
+ * dot is negative; lerps each component; normalizes when the
+ * length exceeds 1e-6, else returns IDENTITY (0, 0, 0, 1).
+ * Kept as the near-identical fallback for lp_anim_slerp_quat,
+ * not as a general interpolator. NOTE the degenerate-case
+ * difference from lp_director_nlerp, which returns `a` on a
+ * degenerate length: the two functions have different
+ * contracts and both are pinned. Returns 0 on success; 1 when
+ * any pointer is NULL. Pure: the stub computes it.
+ */
+int lp_anim_nlerp_quat(const float a[4], const float b[4], float t,
+                       float out[4]);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no sampleRotation / keyframe-track
+ * symbol (the track type + key lookup live in the animation
+ * player surface, not this helper chunk); no blend-accumulation
+ * symbol (AnimationPlayer's weight loop is shell-side
+ * composition over these two helpers); no ease-in/ease-out
+ * symbol (the player owns the weight curve); no Quat struct
+ * (quaternions travel as float [4], the Director-section
+ * convention); no double-precision variant (the trunk is
+ * float throughout — a double slerp would not reproduce the
+ * trunk's goldens bit-for-bit); no Qt symbol (Qt 6 owns only
+ * the surrounding UI). */
+
 #ifdef __cplusplus
 /* ==========================================================================
  * ASSET UPLOAD WORKFLOW — the Local Asset Upload Studio,

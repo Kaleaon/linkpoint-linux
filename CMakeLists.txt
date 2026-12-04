@@ -1965,3 +1965,21 @@ add_executable(tone_mapping_harness
     tools/tone_mapping_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(tone_mapping_harness PRIVATE include)
+
+# anim_slerp_harness — mirror cycle 133 (Dec 4, 2026):
+# .anim rotation interpolation (slerp) from Linkpoint-Android
+# remote main 8b9d7f38 (parent 9ef900e7; AnimDecoder.kt +40/-1,
+# AnimationPlayer.kt +2/-2, AnimationSlerpTest.kt +153 new, 7
+# tests). The two pure helpers (lp_anim_slerp_quat +
+# lp_anim_nlerp_quat) are computed for real by the stub; the
+# harness vectors are the conformance suite the real .so must
+# reproduce number-for-number — including the discriminator
+# (slerp 22.5 deg vs nlerp ~21.6 deg at t=0.25 of a 90-degree
+# turn), without which the harness could not prove the fix.
+# No session verb here (the shell calls the pure helpers
+# directly). Same standing as the other harnesses: a LINK
+# CHECK ONLY. No Qt 6 build.
+add_executable(anim_slerp_harness
+    tools/anim_slerp_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(anim_slerp_harness PRIVATE include)

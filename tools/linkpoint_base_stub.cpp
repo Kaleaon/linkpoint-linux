@@ -22417,6 +22417,79 @@ LpStatus lp_water_refraction_pass_post_enabled(
     return LP_NOT_LINKED; /* no session: no pass, no View to read */
 }
 
+/* ------------------------------------------------------------------ */
+/* .anim rotation interpolation — slerp / nlerp (mirror cycle 133,   */
+/* Dec 4, 2026: Android commit 8b9d7f38). Transcribed verbatim from  */
+/* KeyframeAnim.slerpQuat / nlerpQuat (AnimDecoder.kt) in float:     */
+/* slerp takes the shortest arc (negates b when the dot is           */
+/* negative) and falls back to nlerp when the quaternions are        */
+/* near-identical (dot > 1 - 1e-6, where sin(theta) ~ 0 would        */
+/* divide by ~0); nlerp negates b on a negative dot, lerps, and     */
+/* normalizes when the length exceeds 1e-6, else returns IDENTITY.  */
+/* The two helpers are computed FOR REAL; there is no session verb  */
+/* here — the shell calls the pure helpers directly.                 */
+/* ------------------------------------------------------------------ */
+
+static float anim_q_dot(const float a[4], const float b[4]) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+}
+
+int lp_anim_nlerp_quat(const float a[4], const float b[4], float t,
+                       float out[4]) {
+    if (a == nullptr || b == nullptr || out == nullptr) return 1;
+    /* Trunk nlerpQuat: negate b when the dot is negative. */
+    float bx = b[0], by = b[1], bz = b[2], bw = b[3];
+    if (anim_q_dot(a, b) < 0.0f) {
+        bx = -bx; by = -by; bz = -bz; bw = -bw;
+    }
+    const float omt = 1.0f - t;
+    const float x = a[0] * omt + bx * t;
+    const float y = a[1] * omt + by * t;
+    const float z = a[2] * omt + bz * t;
+    const float w = a[3] * omt + bw * t;
+    const float len =
+        std::sqrt(x * x + y * y + z * z + w * w);
+    if (len > 1e-6f) {
+        out[0] = x / len; out[1] = y / len;
+        out[2] = z / len; out[3] = w / len;
+    } else {
+        /* Trunk: IDENTITY on a degenerate length (this is the
+         * pinned difference from lp_director_nlerp, which
+         * returns `a` there). */
+        out[0] = 0.0f; out[1] = 0.0f; out[2] = 0.0f; out[3] = 1.0f;
+    }
+    return 0;
+}
+
+int lp_anim_slerp_quat(const float a[4], const float b[4], float t,
+                       float out[4]) {
+    if (a == nullptr || b == nullptr || out == nullptr) return 1;
+    /* Trunk slerpQuat: shortest arc first. */
+    float bx = b[0], by = b[1], bz = b[2], bw = b[3];
+    float dot = anim_q_dot(a, b);
+    if (dot < 0.0f) {
+        bx = -bx; by = -by; bz = -bz; bw = -bw;
+        dot = -dot;
+    }
+    if (dot > 1.0f - 1e-6f) {
+        /* Near-identical: the nlerp fallback (the trunk passes
+         * the already-negated b, so the dot stays non-negative
+         * inside the fallback too). */
+        const float neg_b[4] = {bx, by, bz, bw};
+        return lp_anim_nlerp_quat(a, neg_b, t, out);
+    }
+    const float theta = std::acos(
+        dot < -1.0f ? -1.0f : (dot > 1.0f ? 1.0f : dot));
+    const float sin_theta = std::sin(theta);
+    const float w0 = std::sin((1.0f - t) * theta) / sin_theta;
+    const float w1 = std::sin(t * theta) / sin_theta;
+    out[0] = a[0] * w0 + bx * w1;
+    out[1] = a[1] * w0 + by * w1;
+    out[2] = a[2] * w0 + bz * w1;
+    out[3] = a[3] * w0 + bw * w1;
+    return 0;
+}
+
 /* ==========================================================================
  * ASSET UPLOAD WORKFLOW — mirror cycle 120 (Dec 3, 2026).
  * Trunk: Linkpoint-Android 6bb511b5, asset-upload half only.
