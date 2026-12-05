@@ -20,6 +20,15 @@
  * must reproduce the same numbers; these vectors are its
  * conformance suite.
  *
+ * Mirror cycle 152, Dec 4, 2026: Android D219
+ * (8a5f81cc, "canonical layout display names per design
+ * D219") renames the switcher display names 'Sweep
+ * Console' -> 'LCARS' and 'Rule & Rail' -> 'Art Deco'
+ * (keys lcars / rule_rail unchanged); V-O5-13 pins the
+ * six canonical names + the two stable keys, and V-O5-1 /
+ * V-O5-6 / V-O5-11 follow the new strings. "Pip-Boy" has
+ * no pack in the trunk — nothing is invented for it.
+ *
  * SPDX-License-Identifier: MIT
  *
  * Traps this harness pins (do NOT "fix" them):
@@ -209,7 +218,7 @@ int main() {
         check("V-O5-1 switch polished -> lcars returns LP_OK",
               lp_layout_switch_pack(w, "lcars", "ink", file.c_str()) == LP_OK);
         int toB = open_set(w) == open_set(b) && pack_key_of(w) == "lcars";
-        int statusB = status_of(w) == "Layout: Sweep Console \xc2\xb7 Ink Terminal";
+        int statusB = status_of(w) == "Layout: LCARS \xc2\xb7 Ink Terminal";
         check("V-O5-1 switch polished -> lcars returns LP_OK (2)",
               lp_layout_switch_pack(w, "polished", "ink", file.c_str()) == LP_OK);
         int backA = open_set(w) == open_set(a) && pack_key_of(w) == "polished";
@@ -335,7 +344,7 @@ int main() {
         int zenOn = lp_layout_is_zen(w) == 1 && pack_key_of(w) == "lcars" &&
                     lp_layout_visible_count(w) == 0;
         int zenStatus = status_of(w) ==
-                        "Layout: Sweep Console (applies when Zen is off)";
+                        "Layout: LCARS (applies when Zen is off)";
         check("V-O5-6 setZen off returns LP_OK",
               lp_layout_set_zen(w, 0) == LP_OK);
         int zenOff = lp_layout_is_zen(w) == 0 && state_eq(w, b);
@@ -491,8 +500,8 @@ int main() {
             LP_NAV_CHROME_LEFT_RAIL, LP_NAV_CHROME_BOTTOM_EDITORIAL,
         };
         static const char* names[] = { "Polished / Glass", "Terminal",
-                                       "Sweep Console", "Metro",
-                                       "Rule & Rail", "Press" };
+                                       "LCARS", "Metro",
+                                       "Art Deco", "Press" };
         static const char* subtitles[] = {
             "Rounded glass dock, soft surfaces, airy spacing",
             "Sharp 2dp wireframes, monospace telemetry, command bar",
@@ -562,12 +571,45 @@ int main() {
         lp_layout_destroy(loaded);
     }
 
-    /* ---- V-O5-13: the whole vector set ran (trunk pattern).
+    /* ---- V-O5-13: D219 canonical display names (mirror cycle
+     * 152, Android 8a5f81cc). The trunk's ThemeAndLayoutTest
+     * pins LCARS/lcars, Art Deco/rule_rail, Terminal, Metro;
+     * keys are stable identifiers and must NOT change — only
+     * the user-facing display names follow the design repo.
+     * "Pip-Boy" appears only in the D219 test comment (the
+     * canonical JSON short forms) and has no layout pack, no
+     * key and no display name anywhere in the trunk (code
+     * search 0 hits) or the design doc — nothing to mirror
+     * for it here, and no pack is invented. ---- */
+    {
+        static const char* packs[] = { "polished", "terminal", "lcars",
+                                       "metro", "rule_rail", "press" };
+        static const char* names[] = { "Polished / Glass", "Terminal",
+                                       "LCARS", "Metro",
+                                       "Art Deco", "Press" };
+        int allOk = 1;
+        for (int i = 0; i < 6; i++) {
+            char name[64];
+            if (lp_layout_pack_display_name(packs[i], name, sizeof(name)) != LP_OK ||
+                std::strcmp(name, names[i]) != 0) allOk = 0;
+        }
+        /* The two renamed keys resolve to the canonical names
+         * and stay stable identifiers. */
+        char lcars[64], deco[64];
+        int keysOk = lp_layout_pack_display_name("lcars", lcars, sizeof(lcars)) == LP_OK &&
+                     std::strcmp(lcars, "LCARS") == 0 &&
+                     lp_layout_pack_display_name("rule_rail", deco, sizeof(deco)) == LP_OK &&
+                     std::strcmp(deco, "Art Deco") == 0;
+        v05("D219 canonical display names: LCARS (lcars), Art Deco (rule_rail), Terminal, Metro — keys unchanged, only the user-facing names follow the design repo; no 'Sweep Console' / 'Rule & Rail' string remains in the switcher",
+            allOk && keysOk);
+    }
+
+    /* ---- V-O5-14: the whole vector set ran (trunk pattern).
      * The count is evaluated BEFORE this check's own
-     * increment, so it must read 12 here. ---- */
+     * increment, so it must read 13 here. ---- */
     {
         int ran_before = o5Run;
-        v05("all 12 layout-pack-switch vectors ran", ran_before == 12);
+        v05("all 13 layout-pack-switch vectors ran", ran_before == 13);
     }
 
     std::printf("o5_layout_harness: %d checks, %d failures\n", checks, failures);

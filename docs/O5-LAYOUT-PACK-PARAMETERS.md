@@ -11,6 +11,24 @@ Trunk sources (read-only reference): `layout/swing/PcDockedWindow.kt`
 `Main.kt` Settings combo :2661–2680, header quick-switcher :3058–3065;
 `SelfTest.kt` `runO5LayoutPackSwitchChecks` V-O5-1..V-O5-13.
 
+Mirror cycle 152, Dec 4, 2026: Android D219 (8a5f81cc,
+"canonical layout display names per design D219") renames
+the switcher display names 'Sweep Console' → 'LCARS' and
+'Rule & Rail' → 'Art Deco'; keys (`lcars`, `rule_rail`)
+are stable identifiers and unchanged. "Pip-Boy" appears
+only in the D219 test comment and has no layout pack, no
+key and no display name anywhere in the trunk (code search
+0 hits) or the design doc — nothing is invented for it on
+Linux. V-O5-13 pins the six canonical names + the two
+stable keys. Secondary item d2b69dcf (BugReport `toMarkdown`
+wrapper heading) does NOT touch Linux: the Linux surface
+is the full-scene inventory markdown itself (`## Full 3D
+Scene Inventory (All Objects: N)`, `Face N:`), which the
+trunk's `SceneDiagnostics.kt` emits verbatim under
+`toMarkdown`'s separate `## Full 3D Scene Report` wrapper
+— a different surface, and the Linux pins already match
+the trunk source exactly, so nothing changes there.
+
 ## 1. What O5 is
 
 The in-app pack switch: the user changes layout packs inside the
@@ -175,8 +193,8 @@ exists.
   there, so its switch stays theme-only (§6 below).
 - **Switcher items.** Same items, same order, in both combos:
   `lp_layout_pack_display_name` + key — "Polished / Glass
-  (polished)", "Terminal (terminal)", "Sweep Console (lcars)",
-  "Metro (metro)", "Rule & Rail (rule_rail)", "Press (press)".
+  (polished)", "Terminal (terminal)", "LCARS (lcars)",
+  "Metro (metro)", "Art Deco (rule_rail)", "Press (press)".
   No pack is ever hidden, disabled, or reordered by the switcher.
   The combo's tooltip / the description line under the Settings
   combo shows the selected pack's `lp_layout_pack_subtitle`
@@ -253,7 +271,7 @@ Joe-run (O5-e).
   (lcars, Friends closed + Map open RIGHT) persisted per pack;
   switch polished → lcars yields exactly B's open set; switch back
   yields exactly A's. Status after the switch:
-  "Layout: Sweep Console · Ink Terminal". (D-O5-3; the core
+  "Layout: LCARS · Ink Terminal". (D-O5-3; the core
   switcher vector.)
 - **V-O5-2** First use is defaults: no stored state for metro →
   switch yields `defaultState("metro", viewport)` exactly.
@@ -273,7 +291,7 @@ Joe-run (O5-e).
   layout-theme section, not re-asserted here.)
 - **V-O5-6** Zen composition: Zen on + switch polished → lcars →
   `zen == true`, stored pack is lcars, `visiblePanels` empty,
-  status "Layout: Sweep Console (applies when Zen is off)"; Zen
+  status "Layout: LCARS (applies when Zen is off)"; Zen
   off → the lcars geometry shows and the pre-Zen lcars state is
   byte-identical to the stored one.
 - **V-O5-7** Persistence round-trip across two switches: A → B → A

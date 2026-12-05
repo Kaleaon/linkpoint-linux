@@ -38919,8 +38919,8 @@ LpLayoutNavChrome lp_layout_chrome_placement_for_nav_chrome(
 
 /* ---- Switcher display strings (spec §2) ------------------- */
 /* The pack's display name as the switcher lists it
- * ("Polished / Glass", "Terminal", "Sweep Console",
- * "Metro", "Rule & Rail", "Press") — PcLayoutPacks names,
+ * ("Polished / Glass", "Terminal", "LCARS",
+ * "Metro", "Art Deco", "Press") — PcLayoutPacks names,
  * data, never invented copy. Unknown key -> the polished
  * name. Returns LP_INVALID_ARGUMENT for a NULL/short
  * buffer. */
