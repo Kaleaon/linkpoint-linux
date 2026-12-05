@@ -507,7 +507,9 @@ int main() {
         check("token: NULL out rejected",
               lp_theme_token_key(0, nullptr, 16) != 0);
         /* Spot checks, transcribed from Palettes.kt at 4c7ea6f7
-         * (first 24) and at 9caf359c (cycle-80 extension). */
+         * (first 24) and at 9caf359c (cycle-80 extension);
+         * solarpunk pri updated by D206 (Android d8dc1da7,
+         * mirror cycle 157: 0xFF38B56A -> 0xFF1D7B43). */
         struct Spot { const char* pal; const char* tok; uint32_t want; };
         static const Spot spots[] = {
             { "ink", "bg", 0xFF0A1112u }, { "ink", "pri", 0xFF6CFF9A },
@@ -519,7 +521,7 @@ int main() {
             { "paper", "pri", 0xFF2C2C2C }, { "deco", "pri", 0xFFD4AF37 },
             { "deco", "err", 0xFFFFB4AB }, { "noir", "pri", 0xFFAA43FF },
             { "crimson", "pri", 0xFFDC143C }, { "solarpunk", "bg", 0xFFF2FBF4 },
-            { "solarpunk", "pri", 0xFF38B56A }, { "slateg", "pri", 0xFF8F9CA8 },
+            { "solarpunk", "pri", 0xFF1D7B43 }, { "slateg", "pri", 0xFF8F9CA8 },
             { "cyberv", "bg", 0xFF0A0914u }, { "cyberv", "pri", 0xFFD278FF },
             { "phosphor", "bg", 0xFF061009u }, { "phosphor", "pri", 0xFF67FF7D },
             { "obsidian_copper", "bg", 0xFF0E0C0Cu }, { "obsidian_copper", "pri", 0xFFE59866 },
@@ -538,7 +540,9 @@ int main() {
                        spots[i].want);
         }
         /* Full-table hash: FNV-1a 64 over "key|token|%08X\n"
-         * rows, computed in Python from Palettes.kt. */
+         * rows, computed in Python from Palettes.kt.
+         * D206 (Android d8dc1da7, mirror cycle 157) moved
+         * it from 0x64C7E3554BD236A4 to 0x66882463A5C819BC. */
         uint64_t h = 0xcbf29ce484222325ULL;
         int hash_ok = 1;
         for (int pi = 0; pi < LP_THEME_PALETTE_COUNT; pi++) {
@@ -558,7 +562,7 @@ int main() {
             if (!hash_ok) break;
         }
         check("token table: FNV-1a 64 over all 690 values matches Palettes.kt",
-              hash_ok && h == 0x64C7E3554BD236A4ULL);
+              hash_ok && h == 0x66882463A5C819BCULL);
         uint32_t v = 0;
         check("token: unknown palette falls back to ink's token",
               token("nope", "bg", &v) == 0 && v == 0xFF0A1112u);

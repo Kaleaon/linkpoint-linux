@@ -119,8 +119,10 @@ against bg, surf, AND the elevated panel container surf2 (==
 `surfaceContainerHigh`). Pre-fix worst was 1.97:1 (ok, forest
 x polished, measured on the panel container); post-fix worst
 vs the real per-pack panel container is 3.05:1. Raw palette
-values STAND (aero pri 2.11 / solarpunk pri 2.49 vs bg) — the
-builder adjusts them, the table is never edited.
+values STAND — except the D206 pri escapes: design D206
+edited the table itself (aero pri now 4.89 / solarpunk pri
+5.01 vs bg, mirror cycle 157), so the builder no longer
+adjusts those two; the table is otherwise never edited.
 
 ### (c) V4 vectors — what the Qt side must hold
 
@@ -187,7 +189,9 @@ floors (D-L-THEME-7).
 - `onPrimary` over a non-primary accent — the pre-1440e2c4 bug.
 - Enforcing status tokens against bg/surf only — the
   pre-1440e2c4 defect (worst 1.97:1 on the panel container).
-- Editing palette values to "fix" aero 2.11 / solarpunk 2.49 —
-  the raw values stand; the builder adjusts them.
+- Editing palette values to "fix" a ratio — the raw values
+  stand and the builder adjusts them; the sole exception is
+  design D206 itself, which edited aero/solarpunk pri in the
+  table (4.89 / 5.01 vs bg, mirror cycle 157).
 - Inventing design values for the deferred orbital / compact
   packs (cycle 80: design decision owed — untouched).

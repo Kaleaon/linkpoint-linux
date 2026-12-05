@@ -14598,3 +14598,99 @@ a94fa41ab949c583543887ae690976d07731be14 == local parent
 tree — no push race; ref PATCHed, no 422 on the first
 attempt; remote head re-read after = aec6c8ab, parent =
 d42a436e).
+## Mirror cycle 157 — design D206 warn-on-surf2 lift + pri escapes (Dec 5, 2026)
+
+- Target: design D206 port (W1), LANDED on Linkpoint-Android
+  remote main d8dc1da7ba5d803f1a5c897e03e6e81037e1f941 (parent
+  8a5f81cc), Palettes.kt +8/−8, ThemeAndLayoutTest.kt +52/−0.
+  Pinned from Palettes.kt at d8dc1da7 via the GitHub API
+  (commit.json + the full file read at that ref) — NOT from
+  the brief alone, and NOT from the stale local Android tree.
+  All 25 values verified verbatim against that file.
+- D206 (25 values, keys unchanged): warn/sec2/info lifted
+  TOGETHER on 7 palettes so raw warn-on-surf2 reaches >=
+  4.55:1 (nouveau 2.36, calm 2.50, forest 3.70, rose 4.27,
+  slatec 3.42, slateg 3.93, solarpunk 1.40 -> 4.55-4.58);
+  D127 aero/solarpunk pri escapes folded in (pri darkened,
+  onpri white; aero pri vs bg 2.11 -> 4.89, solarpunk 2.49
+  -> 5.01). Aero pri 0xFF12729F / onpri 0xFFFFFFFF; nouveau
+  sec2/info/warn 0xFF8C502F; calm 0xFF506E87; forest
+  0xFFA4B99D; rose 0xFFCDB0B0; slatec 0xFF92BCCB; slateg
+  0xFFACB7C1; solarpunk pri 0xFF1D7B43 / onpri 0xFFFFFFFF /
+  sec2/info/warn 0xFF90630D.
+- Landed (11 files): the 25 values in
+  tools/linkpoint_base_stub.cpp (kThemePaletteTokens, 8 rows;
+  FNV-1a 64 over the 690 values moves 0x64C7E3554BD236A4 ->
+  0x66882463A5C819BC — recomputed from the edited table, with
+  the old hash reproduced from the pre-edit table as a
+  control) + D-L-THEME-9 in include/linkpoint_base.h + new
+  tools/d206_palette_harness.cpp (44 checks: all 25 values,
+  warn/surf2 >= 4.55 on the 7 lifted palettes, pri/bg >= 4.5
+  on aero + solarpunk, the onwarn gap, 6 neighbour pins, the
+  palette count) + CMake target + docs/D206-PALETTES-
+  PARAMETERS.md + README status update (109 harnesses /
+  9653 checks).
+- Ripple (owned in-cycle, not drift): the first full sweep
+  after the table edit failed preset_groups_harness (2
+  [FAIL]: G8 daylight previews + G9 aero summary pin the old
+  aero/solarpunk pri) — its 3 goldens now follow D206 (aero
+  pri 0xFF12729F, solarpunk pri 0xFF1D7B43), and the "raw
+  values stand" doctrine is closed for the pri escapes in 4
+  more places: pr7_a11y_harness (its 2 checks now pin aero
+  4.89 / solarpunk 5.01 vs bg; count stays 152), the header's
+  status-token comment, docs/LAYOUT-THEME-PARAMETERS.md and
+  docs/PR7-A11Y-PARAMETERS.md (incl. the "do NOT edit palette
+  values" trap, which now names D206 as the sole exception),
+  docs/PRESET-GROUPS-PARAMETERS.md T5. The doctrine survives
+  for every other token: the builder still adjusts, the table
+  is otherwise never edited to fix a ratio.
+- onwarn gap (recorded, NOT invented): PaletteDef carries no
+  onwarn token, so neither does this contract
+  (LP_THEME_TOKEN_COUNT stays 23; no token key is "onwarn";
+  lp_theme_palette_token rejects "onwarn"). The d206 harness
+  pins all three. If a future design adds onwarn, it lands
+  as a 24th token on all five shells together.
+- Base-seed untouched (U-67 in flight there; flag-blocked —
+  read-only reference only). Login screen + start-location
+  control + all prior contracts untouched.
+- Verified: d206_palette_harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, 44/44 [ok] (ratios
+  computed by the stub: warn/surf2 4.5541 nouveau, 4.5566
+  calm, 4.5613 forest, 4.5798 rose, 4.5611 slatec, 4.5698
+  slateg, 4.5518 solarpunk; pri/bg 4.8933 aero, 5.0122
+  solarpunk — matching the Android commit message to 4
+  decimals); layout_theme_harness re-run after the FNV
+  update, 553 sweep [ok] (matrix worst text 4.475 >= 4.45,
+  worst chrome 2.983 >= 2.95); full suite TOTAL 9653 [ok]
+  across 109 harnesses (9609 cycle-152 baseline + 44 new —
+  exact; keyed join of per-harness counts vs
+  scratch-c152-linux/run_all.log shows zero drift, the only
+  added line is d206_palette_harness), 0 "  [FAIL]" lines
+  anywhere, zero compile warnings, all exits 0. Sweep-method
+  notes: stub compiled once to stub.o and linked per harness
+  (same flags); the "  [FAIL]" spaced pattern is the count
+  (bare "FAIL" grep gives false positives — cycle-105/152
+  trap); i18n_catalogue prints "[ok]" with no leading
+  spaces, counted with the unspaced pattern from the repo
+  root (48/48), same as cycles 145–146. Run log at goal
+  hidden_files/scratch-c157-linux/run_all.log. Local OpenSim
+  answers on 127.0.0.1:9000 (HTTP 404 = grid listening; grid
+  was UP at cycle start and close, no restore needed);
+  nothing downloaded, suite binaries built into the scratch
+  dir on the home disk, binaries removed after the run, log
+  kept. Disk 59 GB free at cycle close — ABOVE the 55 GB floor.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet — the stub proves the
+  contract only); live D206 legs (the lifted warn text on a
+  real surf2 surface, the aero/solarpunk primary buttons in
+  the real Qt 6 Appearance picker) wait on the .so + Qt 6 +
+  a live session; onwarn is a design decision, not a Linux
+  invention.
+- Push note: cycle 152's "api_push_generic.py does NOT exist"
+  claim was WRONG — it exists at
+  ~/workspace/linkpoint-design-work/push/api_push_generic.py
+  (the cycle-152 leg checked only linkpoint-repos-work/push/
+  + cleverferret-cleanup/). This cycle pushes with it,
+  GH_REPO_NAME=linkpoint-linux (bare name — the owner prefix
+  doubles Kaleaon/ in the URL and fails).
+

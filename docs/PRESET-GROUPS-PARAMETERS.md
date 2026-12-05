@@ -215,9 +215,10 @@ the Linux catalogue contract for them is cycle 35
   palette's five tokens (ink: bg 0xFF0A1112, surf
   0xFF101A1C, pri 0xFF6CFF9A, sec 0xFF3E4E5E, sec2
   0xFF8AD0B0); DAYLIGHT with active ink = aero/paper/
-  nouveau/calm/solarpunk/frost `pri` (0xFF39B6F0,
-  0xFF2C2C2C, 0xFF7B5737, 0xFF38779E, 0xFF38B56A,
-  0xFF1D63B8); CONSOLE_AMBER caps at its own size (5,
+  nouveau/calm/solarpunk/frost `pri` (0xFF12729F,
+  0xFF2C2C2C, 0xFF7B5737, 0xFF38779E, 0xFF1D7B43,
+  0xFF1D63B8 — aero/solarpunk updated by D206, mirror cycle
+  157); CONSOLE_AMBER caps at its own size (5,
   first lcars `pri` 0xFFF2A65A); METAL_JEWEL caps at 6
   (first navy `pri` 0xFFD4AF37).
 - T6 — count badge text: "7 presets", "30 presets",

@@ -125,8 +125,11 @@ vectors + PR #7 logo-lockup matrix in the theme harness
 (13350 pair checks over 270 combinations, 0 failures;
 worst text 4.475 / worst chrome 2.983), and the pure
 helpers checked in `tools/pr7_a11y_harness.cpp` (152/152).
-Raw palette values STAND (aero pri 2.11 / solarpunk pri
-2.49 vs bg — the builder adjusts them). Full Qt 6
+Raw palette values STAND — except the D206 pri escapes:
+design D206 edited the table itself (aero pri now 4.89 /
+solarpunk pri 5.01 vs bg, mirror cycle 157), so the builder
+no longer adjusts those two; the table is otherwise never
+edited to fix a ratio. Full Qt 6
 consumption: `docs/PR7-A11Y-PARAMETERS.md` §4.
 
 ## 3. Palette count — corrected this cycle

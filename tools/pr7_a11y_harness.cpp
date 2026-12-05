@@ -42,9 +42,11 @@
  *   guessed string;
  * - status tokens are enforced against THREE surfaces (bg, surf,
  *   surf2) — two is the pre-1440e2c4 defect (worst 1.97:1);
- * - raw palette values STAND (aero pri 2.11 / solarpunk pri
- *   2.49 vs bg) — the builder adjusts them, the table is never
- *   edited.
+ * - raw palette values STAND — except the D206 pri escapes
+ *   (aero pri 4.89 / solarpunk pri 5.01 vs bg, D206, mirror
+ *   cycle 157): design D206 edited the table itself to close
+ *   the escapes, so the builder no longer has to. The table
+ *   is otherwise never edited to fix a ratio.
  */
 #include <cmath>
 #include <cstdint>
@@ -521,14 +523,18 @@ int main(void) {
         check("status token: legible token unchanged", kept == 0xFF6CFF9Au);
         check("status token: NULL out rejected",
               lp_theme_status_token(raw_ok, bg, surf, surf2, nullptr) != 0);
-        /* Raw values STAND: aero pri 2.11 / solarpunk pri 2.49 vs bg. */
+        /* D206 closed the pri escapes in the table itself
+         * (mirror cycle 157): aero pri 0xFF12729F vs bg is
+         * 4.89, solarpunk pri 0xFF1D7B43 vs bg is 5.01 — the
+         * old 2.11 / 2.49 values are history, kept in
+         * docs/D206-PALETTES-PARAMETERS.md. */
         double r = 0.0;
-        check("raw values stand: aero pri vs bg is 2.11",
-              lp_theme_contrast_ratio(0xFF39B6F0u, 0xFFEAF7FFu, &r) == 0 &&
-                  std::fabs(r - 2.11) < 0.02);
-        check("raw values stand: solarpunk pri vs bg is 2.49",
-              lp_theme_contrast_ratio(0xFF38B56Au, 0xFFF2FBF4u, &r) == 0 &&
-                  std::fabs(r - 2.49) < 0.02);
+        check("D206: aero pri vs bg is 4.89",
+              lp_theme_contrast_ratio(0xFF12729Fu, 0xFFEAF7FFu, &r) == 0 &&
+                  std::fabs(r - 4.89) < 0.02);
+        check("D206: solarpunk pri vs bg is 5.01",
+              lp_theme_contrast_ratio(0xFF1D7B43u, 0xFFF2FBF4u, &r) == 0 &&
+                  std::fabs(r - 5.01) < 0.02);
     }
 
     std::printf("pr7_a11y_harness: %s (%d checks, %d failures)\n",

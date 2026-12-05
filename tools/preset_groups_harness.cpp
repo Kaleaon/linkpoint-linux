@@ -261,11 +261,11 @@ int main() {
                   h.count == 7 && h.has_active_preset == 0 &&
                   h.active_preset_name[0] == '\0' &&
                   h.preview_count == 6 &&
-                  h.preview_argb[0] == 0xFF39B6F0u && /* aero */
+                  h.preview_argb[0] == 0xFF12729Fu && /* aero (D206) */
                   h.preview_argb[1] == 0xFF2C2C2Cu && /* paper */
                   h.preview_argb[2] == 0xFF7B5737u && /* nouveau */
                   h.preview_argb[3] == 0xFF38779Eu && /* calm */
-                  h.preview_argb[4] == 0xFF38B56Au && /* solarpunk */
+                  h.preview_argb[4] == 0xFF1D7B43u && /* solarpunk (D206) */
                   h.preview_argb[5] == 0xFF1D63B8u);  /* frost */
         /* CONSOLE_AMBER has only 5 palettes — preview caps
          * at the group size, not at 6; first is lcars pri. */
@@ -312,7 +312,7 @@ int main() {
                   std::strcmp(s.palette_name, "Frutiger Aero") == 0 &&
                   std::strcmp(s.family_label, "Daylight") == 0 &&
                   s.swatch_argb[0] == 0xFFEAF7FFu && /* aero bg */
-                  s.swatch_argb[2] == 0xFF39B6F0u);  /* aero pri */
+                  s.swatch_argb[2] == 0xFF12729Fu);  /* aero pri (D206) */
     }
 
     /* S1 — session verbs fail honestly (LP_NOT_LINKED). */

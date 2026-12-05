@@ -644,6 +644,21 @@ add_executable(layout_theme_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(layout_theme_harness PRIVATE include)
 
+# d206_palette_harness — mirror cycle 157 (Dec 5, 2026):
+# design D206 port (W1) from Linkpoint-Android remote main
+# d8dc1da7 (Palettes.kt +8/-8, ThemeAndLayoutTest.kt +52/-0):
+# warn/sec2/info lifted together on 7 palettes so raw
+# warn-on-surf2 reaches >= 4.55:1, plus the D127
+# aero/solarpunk pri escapes (pri darkened, onpri white).
+# 25 token values pinned + both contrast bars + the
+# onwarn gap (no onwarn token in PaletteDef, none
+# invented). Same standing as the other harnesses: a LINK
+# CHECK ONLY. No live leg is claimed (no .so, no Qt 6).
+add_executable(d206_palette_harness
+    tools/d206_palette_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(d206_palette_harness PRIVATE include)
+
 # HUD attachments harness (no Qt) -----------------------------------
 # HUD expansion cycle (Dec 1, 2026): the HUD surface in
 # include/linkpoint_base.h (the "HUD attachments" section),

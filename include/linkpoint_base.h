@@ -11698,6 +11698,20 @@ LpStatus lp_diagnostics_unacknowledged_crash_id_set_sync(
  *     aurora/slatec/cyberv/phosphor -> TERMINAL_NEON (7);
  *     lcars/amber/crimson/slateg/obsidian_copper ->
  *     CONSOLE_AMBER (5); the other 11 -> METAL_JEWEL.
+ *   D-L-THEME-9 (design D206, Android d8dc1da7, mirror
+ *     cycle 157): warn/sec2/info lifted TOGETHER on 7
+ *     palettes so raw warn-on-surf2 reaches >= 4.55:1
+ *     (nouveau, calm, forest, rose, slatec, slateg,
+ *     solarpunk); the D127 aero/solarpunk pri escapes
+ *     folded in (pri darkened, onpri white) so pri-vs-bg
+ *     reaches WCAG AA text (4.5:1) on aero + solarpunk.
+ *     25 token values changed, keys unchanged; the stub
+ *     table carries them verbatim (FNV-1a 64 over the
+ *     690 values: 0x66882463A5C819BC) and the d206 harness
+ *     pins all 25 + both bars. onwarn is NOT expressible:
+ *     PaletteDef carries no onwarn token (LP_THEME_TOKEN_
+ *     COUNT stays 23) — the gap is recorded in
+ *     docs/D206-PALETTES-PARAMETERS.md, no token invented.
  *
  * DELIBERATELY NOT DECLARED: no M3 ColorScheme builder
  * (D-L-THEME-4); no Shapes/Typography builder (Qt
@@ -12600,9 +12614,11 @@ LpStatus lp_preset_group_set_selected_family(LpPaletteFamily family);
  *       surf2, 3.0). Pre-fix worst was 1.97:1 (ok, forest x
  *       polished, measured on surfaceContainerHigh); post-fix
  *       worst vs the real per-pack panel container is 3.05:1.
- *       The raw palette values STAND (aero pri 2.11 / solarpunk
- *       pri 2.49 vs bg, recomputed cycle 80) — the builder
- *       adjusts them, the table is never edited.
+ *       The raw palette values STAND — except the D206 pri
+ *       escapes (aero pri 4.89 / solarpunk pri 5.01 vs bg,
+ *       D206, mirror cycle 157): design D206 edited the table
+ *       itself to close them. The builder still adjusts the
+ *       other tokens; the table is otherwise never edited.
  *   (c) V4 vectors — decFeatureChromePairingsMeetContrastAcross
  *       Matrix: secondary/tertiary vs bg+surf >= 2.95;
  *       ok/warn/info/badge vs surfaceContainerHigh >= 2.95;
