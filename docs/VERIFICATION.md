@@ -14842,3 +14842,74 @@ local a51ca56 -> remote 13946f5d4cd936e154e9582b76284b430a6e22a1
 one retry — the first invocation passed target/parent in the
 wrong order and 422'd on a base_tree that does not exist on
 the remote, no tree/commit created).
+
+## Mirror cycle 177 (Dec 5, 2026) — 3D RENDERING BACKEND SELECTOR (Android 24c0ee3)
+
+Mirror target: Kaleaon/Linkpoint-Android remote main
+24c0ee3d15400dcffae0caa6d9c50744781fa69e "feat: implement 3D
+rendering backend selector" (Dec 5, 2026, 10:54 CST; 32 files,
++7869/-783). Pinned from the trunk at that ref via the local
+Android tree (git show 24c0ee3), not from the brief alone.
+
+Landed: backend-selector C ABI contract in
+include/linkpoint_base.h (LpRenderBackend enum with trunk
+keys/labels/summaries verbatim; LpRenderBackendStatus;
+lp_render_backend_by_key, _key/_label/_short_label/_summary,
+_decode_gles_version, _detected_label, _engine_label,
+_supports_gpu_skinning, _show_fallback_banner,
+_evaluate_pre_flight, _build_init_failure_status — all pure,
+stub-computed for real; session verbs get/set/status/
+dismiss/create_engine/reinit_engine failing honestly
+LP_NOT_LINKED; shared-culler constants + local-light
+budgeter with lp_local_light_score/_is_eligible/_reach_sq/
+_select_top, the select computed for real) + tools/
+render_backend_harness.cpp (110 checks) + stub extension +
+CMake target + docs/RENDER-BACKEND-PARAMETERS.md + README
+status (112 harnesses / 9875 checks).
+
+Linux translations pinned, not papered over: the probe input
+is the Vulkan API version (detected label "Vulkan M.m" /
+"Unknown Vulkan", never the trunk's "OpenGL ES M.m");
+pre-flight never gates FILAMENT on the detected version and
+unknown (0, 0) proceeds — the trunk's `major in 1..<3 ->
+fall back to GLES` rule has no Linux analogue, so FILAMENT
++ GLES 2.0 stays FILAMENT here; the only Linux pre-flight
+fallback is OPENGL_ES requested -> FILAMENT active with a
+reason naming Linux; an init failure does NOT switch engines
+(no second engine — active stays FILAMENT, fallback 0, the
+reason records the detail, surfaced as a fatal error, not
+as the banner); invariant fallbackOccurred == 1 exactly
+when active != requested. The GLES renderer itself (~5000
+lines of gles/) is Android/OpenGL-specific and is NOT
+copied; no pose-coordinator symbol (its pieces are the
+cycle-2 animesh and cycle-175 constraint contracts); no
+culler entry point (needs SimObject/SceneStore types);
+no tier constants (WorldRenderOptimization, not this
+commit); no NativeBufferPool / MaterialCacheKeys symbol.
+
+Verified: render_backend harness compiles clean
+(g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, 110/110
+[ok] (backend lookups, byKey truth table, GLES decode vectors
+0x00030002 -> 3.2 etc., Vulkan detected labels, engine labels
+GLES 3.0/2.0, GPU-skinning rule, pre-flight incl. the FILAMENT
++ ES 2.0 Linux divergence, init-failure incl. the 120-char
+detail truncation, session verbs LP_NOT_LINKED, light-budgeter
+select replay of the trunk test — Filament ids 1..24, GLES
+ids 1..8, edge cases excluded, tie-break by id — Linux XDG
+settings model + status card/status line formats); full suite
+TOTAL 9875 [ok] across 112 harnesses (9765 cycle-176 baseline
++ 110 new — exact; sorted diff vs scratch-c176-linux/run_all.log
+shows zero drift, the only added line is
+render_backend_harness), 0 "  [FAIL]" lines anywhere, zero
+compile warnings, all exits 0. Run log at goal hidden_files/
+scratch-c177-linux/run_all.log. Local OpenSim answers on
+127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP at
+cycle start and close, no restore needed); nothing downloaded,
+suite binaries built into the scratch dir on the home disk,
+binaries removed after the run, log kept. Disk 59 GB free at
+cycle close — ABOVE the 55 GB floor.
+
+Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
+local d16a50d -> remote 2c7d1dae31319e42f0bfbec259e7e06c11b18c2e
+(remote tree 36b16e4c == local tree, parent 1c072415, verified;
+remote head re-read after = 2c7d1dae, no 422, first attempt).
