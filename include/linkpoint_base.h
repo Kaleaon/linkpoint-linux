@@ -43290,6 +43290,477 @@ LpStatus lp_local_region_status(LpLocalRegionState* out);
  * symbol (the "mock" preset is GONE — byKey maps it
  * to LOCAL, it is never a grid of its own). */
 
+/* ---- Aurora / god rays (mirror cycle 181, Dec 5, 2026) ---- */
+
+/* Aurora-Viewer-inspired atmosphere (Android commit
+ * c6c98df0 "feat(graphics): add atmospheric aurora and
+ * god rays", parent b9b7629c, 55 files; the aurora
+ * surface is core/.../env/AuroraAtmosphere.kt (+260,
+ * new) + core/.../AuroraAtmosphereTest.kt (+162, new),
+ * the two Filament materials assets/materials/
+ * aurora_sky.mat (+53, new) and god_rays.mat (+54,
+ * new), EnvironmentRenderer.updateAurora (+97) and
+ * Materials.auroraSky / godRays (+4), Prefs aurora_*
+ * keys (+44), GraphicsSettingsSection "Aurora
+ * Atmosphere and Shaders" (+56), PhototoolsDrawer
+ * force-preview (+18), WorldRenderer.evaluate call +
+ * syncAuroraFog + scaled bloom (+40), and the GLES
+ * twin (GlesEnvironmentPasses +194/-47, new
+ * GlesPostBloomPass +299) which is Android/OpenGL-only
+ * and is NOT mirrored here — Linux renders this
+ * surface through Filament only.
+ *
+ * The solver (AuroraAtmosphere.evaluate) is PURE
+ * Kotlin math over one EnvSample + one CameraPose:
+ * it has NO dependency on the adaptive-optimisation
+ * pipeline the same commit bundles (SpatialOctree,
+ * SharedRenderResourcePool, SharedTextureStreamer,
+ * AdaptiveFrameGovernor, BackgroundFramePrepWorker,
+ * PriorityTextureLoadQueue) — those files are
+ * recorded as carried/queued in
+ * docs/AURORA-GOD-RAYS-PARAMETERS.md, no symbol of
+ * theirs is declared here. The one shared flag whose
+ * EFFECT touches that pipeline is
+ * progressive_avatar_streaming: the flag itself is
+ * mirrored (settings field + Prefs key); the
+ * priority-streaming behaviour it gates lives in the
+ * queued pipeline, not in this contract.
+ *
+ * Inputs the solver reads from the EnvSample
+ * (Environment.kt / RegionEnvironment.kt): the
+ * state's lightDirection (the sun when up, the moon
+ * when only it is up, (0,0,-1) when neither is up),
+ * sunUp, lightColor (sunUp ? sunDiffuse :
+ * moonDiffuse — note NOT the raw sunlightColor),
+ * ambientColor (sunUp ? sunAmbient : moonAmbient),
+ * sky.cloudPosDensity1[2] (cloud coverage, default
+ * 0.35 when the vec4 is short), sky.hazeDensity,
+ * sky.hazeHorizon, sky.blueHorizon, and the water
+ * fogColor / fogDensity / fogMod. The C ABI takes
+ * those as the flattened LpAuroraEnvInput below —
+ * the shell fills it from the EnvSample the base
+ * already hands it; no EnvSample type crosses the
+ * C ABI. CameraPose is eye / center / up (default
+ * (0,0,1)) / fovYDegrees (default 60).
+ *
+ * The frame the solver returns is consumed three
+ * ways by the Filament renderer (EnvironmentRenderer
+ * .updateAurora + WorldRenderer.syncAuroraFog +
+ * syncGlow): the aurora-sky material uniforms, the
+ * god-rays material uniforms, and the scene fog +
+ * bloom parameters. All three mappings are pure and
+ * are pinned here as helpers the stub computes for
+ * real; the Filament material compile + uniform
+ * upload + scene add/remove is shell-side Qt/Filament
+ * code (no Qt 6 / Filament on this VM) and has no
+ * session verb here — there is no base export yet,
+ * and inventing one would fake a live leg. */
+
+/* Prefs keys (Prefs.kt, c6c98df0): seven aurora_*
+ * keys. skyAuroraForcePreview has NO Prefs key —
+ * ViewerHost.setAuroraSkyForcePreview updates only
+ * the in-memory StateFlow (PhotoTools-only, never
+ * persisted); the Linux shell keeps it session-only
+ * too (see the parameters doc). The hover-height
+ * keys avatar_hover_z_<uuid> added by the same
+ * commit are NOT aurora — recorded as queued, not
+ * declared here. */
+#define LP_AURORA_PREFS_KEY_GOD_RAYS_ENABLED "aurora_god_rays_enabled"
+#define LP_AURORA_PREFS_KEY_GOD_RAYS_INTENSITY "aurora_god_rays_intensity"
+#define LP_AURORA_PREFS_KEY_SKY_ENABLED "aurora_sky_enabled"
+#define LP_AURORA_PREFS_KEY_SKY_INTENSITY "aurora_sky_intensity"
+#define LP_AURORA_PREFS_KEY_FOG_DENSITY_MULTIPLIER "aurora_fog_density_multiplier"
+#define LP_AURORA_PREFS_KEY_BLOOM_STRENGTH "aurora_bloom_strength"
+#define LP_AURORA_PREFS_KEY_PROGRESSIVE_AVATAR_STREAMING "aurora_progressive_avatar_streaming"
+
+/* Defaults (AuroraRenderSettings + Prefs getters):
+ * both toggles on, intensities 0.65 / 0.55, fog
+ * multiplier 1.0, bloom 0.55, progressive streaming
+ * on. Ranges are enforced by normalized() and by
+ * the Prefs getters/setters alike. */
+#define LP_AURORA_GOD_RAYS_INTENSITY_DEFAULT 0.65f
+#define LP_AURORA_SKY_INTENSITY_DEFAULT 0.55f
+#define LP_AURORA_FOG_DENSITY_MULTIPLIER_DEFAULT 1.0f
+#define LP_AURORA_BLOOM_STRENGTH_DEFAULT 0.55f
+#define LP_AURORA_GOD_RAYS_INTENSITY_MIN 0.0f
+#define LP_AURORA_GOD_RAYS_INTENSITY_MAX 1.0f
+#define LP_AURORA_SKY_INTENSITY_MIN 0.0f
+#define LP_AURORA_SKY_INTENSITY_MAX 1.0f
+#define LP_AURORA_FOG_DENSITY_MULTIPLIER_MIN 0.0f
+#define LP_AURORA_FOG_DENSITY_MULTIPLIER_MAX 2.0f
+#define LP_AURORA_BLOOM_STRENGTH_MIN 0.0f
+#define LP_AURORA_BLOOM_STRENGTH_MAX 1.5f
+
+/* Fixed aurora colours (AuroraAtmosphere): emerald
+ * primary, violet secondary, cool moon-ray tint. */
+#define LP_AURORA_EMERALD_R 0.14f
+#define LP_AURORA_EMERALD_G 0.92f
+#define LP_AURORA_EMERALD_B 0.60f
+#define LP_AURORA_VIOLET_R 0.56f
+#define LP_AURORA_VIOLET_G 0.24f
+#define LP_AURORA_VIOLET_B 0.90f
+#define LP_AURORA_MOON_RAY_TINT_R 0.68f
+#define LP_AURORA_MOON_RAY_TINT_G 0.80f
+#define LP_AURORA_MOON_RAY_TINT_B 1.00f
+
+/* God-ray envelope constants (evaluate): the
+ * alignment smoothstep edges, the horizon-fade
+ * edges, the golden-hour boost (1 + 0.35 * (1 -
+ * smoothstep(0.08, 0.65, |lz|))), the cloud-accent
+ * base 0.78 + 0.32 * smoothstep(0.05, 0.55, cc) *
+ * (1 - 0.55 * smoothstep(0.75, 1.0, cc)), the moon
+ * body scale 0.58 (sun 1.0), the off-screen fade
+ * smoothstep(0.0, 0.6, offScreenDist), the
+ * projection denominator floor 0.12, the NDC clamp
+ * +/-1.6, the aspect clamp [0.35, 4.0], the FOV
+ * clamp [25, 120] degrees, the tanHalfY floor 0.1,
+ * and the default cloud coverage 0.35 when
+ * cloudPosDensity1 has no third component. */
+#define LP_AURORA_ALIGNMENT_EDGE0 0.12f
+#define LP_AURORA_ALIGNMENT_EDGE1 0.96f
+#define LP_AURORA_HORIZON_FADE_EDGE0 -0.08f
+#define LP_AURORA_HORIZON_FADE_EDGE1 0.12f
+#define LP_AURORA_GOLDEN_BOOST 0.35f
+#define LP_AURORA_CLOUD_ACCENT_BASE 0.78f
+#define LP_AURORA_CLOUD_ACCENT_GAIN 0.32f
+#define LP_AURORA_MOON_BODY_SCALE 0.58f
+#define LP_AURORA_OFF_SCREEN_FADE_EDGE1 0.6f
+#define LP_AURORA_PROJ_DENOM_FLOOR 0.12f
+#define LP_AURORA_NDC_CLAMP 1.6f
+#define LP_AURORA_ASPECT_MIN 0.35f
+#define LP_AURORA_ASPECT_MAX 4.0f
+#define LP_AURORA_FOV_MIN_DEGREES 25.0f
+#define LP_AURORA_FOV_MAX_DEGREES 120.0f
+#define LP_AURORA_TAN_HALF_FLOOR 0.1f
+#define LP_AURORA_CLOUD_COVERAGE_DEFAULT 0.35f
+
+/* Aurora visibility curve (evaluate): the twilight
+ * curve is 1 - smoothstep(-0.10, 0.16, sunZ) where
+ * sunZ is lz when the sun is up and -|lz| at night;
+ * at night the visibility is at least 0.85; force
+ * preview pins it to 1.0. The curtain phase advances
+ * 0.18 rad per second, wrapped to [0, 2*pi). */
+#define LP_AURORA_TWILIGHT_EDGE0 -0.10f
+#define LP_AURORA_TWILIGHT_EDGE1 0.16f
+#define LP_AURORA_NIGHT_VISIBILITY_FLOOR 0.85f
+#define LP_AURORA_PHASE_RATE 0.18f
+
+/* Fog constants (evaluate): the dry haze base is
+ * clamp(hazeDensity, 0.05, 2.5) * 0.0042 +
+ * clamp(hazeHorizon, 0, 1.5) * 0.0018, then times
+ * the multiplier and clamped to [0, 0.035]; the
+ * underwater fog is clamp(modifiedWaterFogDensity,
+ * 0.02, 4.0); the dry height falloff is
+ * clamp(0.012 + 0.006 * multiplier, 0.004, 0.03),
+ * underwater 0.0; the horizon day mix is 0.76 by
+ * day, 0.42 by night; the inscatter power is 6.5 by
+ * day, 5.0 by night. */
+#define LP_AURORA_HAZE_DENSITY_MIN 0.05f
+#define LP_AURORA_HAZE_DENSITY_MAX 2.5f
+#define LP_AURORA_HAZE_BASE_COEF 0.0042f
+#define LP_AURORA_HAZE_HORIZON_COEF 0.0018f
+#define LP_AURORA_FOG_DENSITY_MAX 0.035f
+#define LP_AURORA_UNDERWATER_FOG_MIN 0.02f
+#define LP_AURORA_UNDERWATER_FOG_MAX 4.0f
+#define LP_AURORA_FOG_FALLOFF_BASE 0.012f
+#define LP_AURORA_FOG_FALLOFF_PER_MULT 0.006f
+#define LP_AURORA_FOG_FALLOFF_MIN 0.004f
+#define LP_AURORA_FOG_FALLOFF_MAX 0.03f
+#define LP_AURORA_FOG_DAY_MIX 0.76f
+#define LP_AURORA_FOG_NIGHT_MIX 0.42f
+#define LP_AURORA_FOG_INSCATTER_DAY 6.5f
+#define LP_AURORA_FOG_INSCATTER_NIGHT 5.0f
+
+/* Bloom / exposure (evaluate + WorldRenderer
+ * syncGlow): bloom is on when glow is on AND the
+ * strength is over 0.01; the threshold is
+ * clamp(1.05 - 0.18 * min(strength, 1.0), 0.75,
+ * 1.15); exposure is 1.0 by day, 1.08 by night; the
+ * post pass scales the strength by 0.65 and clamps
+ * to [0, 1]. */
+#define LP_AURORA_BLOOM_ENABLE_THRESHOLD 0.01f
+#define LP_AURORA_BLOOM_THRESHOLD_BASE 1.05f
+#define LP_AURORA_BLOOM_THRESHOLD_GAIN 0.18f
+#define LP_AURORA_BLOOM_THRESHOLD_MIN 0.75f
+#define LP_AURORA_BLOOM_THRESHOLD_MAX 1.15f
+#define LP_AURORA_EXPOSURE_DAY 1.0f
+#define LP_AURORA_EXPOSURE_NIGHT 1.08f
+#define LP_AURORA_BLOOM_POST_SCALE 0.65f
+
+/* Filament pass identity (aurora_sky.mat /
+ * god_rays.mat + EnvironmentRenderer): both
+ * materials are unlit + additive, no culling, no
+ * depth write / depth culling, vertexDomain device;
+ * the sky dome is an icosphere(2) with priority 1,
+ * the god-rays quad is a fullscreen triangle pair
+ * with priority 7 and the water layer mask (kept
+ * out of the refraction pass); both bounding boxes
+ * are +/-1e6. A pass is shown only while its
+ * strength is over 0.005 (updateAurora) and only
+ * while the sky layer is visible; the rays uniform
+ * aspect is coerced to at least 0.2. */
+#define LP_AURORA_MATERIAL_SKY "aurora_sky"
+#define LP_AURORA_MATERIAL_GOD_RAYS "god_rays"
+#define LP_AURORA_SKY_PRIORITY 1
+#define LP_AURORA_GOD_RAYS_PRIORITY 7
+#define LP_AURORA_VISIBILITY_THRESHOLD 0.005f
+#define LP_AURORA_GOD_RAYS_ASPECT_MIN 0.2f
+#define LP_AURORA_SKY_ICOSPHERE_SUBDIVISIONS 2
+#define LP_AURORA_BOUNDING_BOX_HALF_EXTENT 1.0e6f
+
+/* Filament uniform names (the .mat parameters,
+ * set by updateAurora): aurora_sky takes
+ * uAuroraStrength, uAuroraPhase, uTime,
+ * uAuroraPrimary, uAuroraSecondary; god_rays takes
+ * uSunScreenPos, uRayColor, uRayStrength, uTime,
+ * uAspect. */
+#define LP_AURORA_UNIFORM_SKY_STRENGTH "uAuroraStrength"
+#define LP_AURORA_UNIFORM_SKY_PHASE "uAuroraPhase"
+#define LP_AURORA_UNIFORM_SKY_TIME "uTime"
+#define LP_AURORA_UNIFORM_SKY_PRIMARY "uAuroraPrimary"
+#define LP_AURORA_UNIFORM_SKY_SECONDARY "uAuroraSecondary"
+#define LP_AURORA_UNIFORM_RAYS_SUN_POS "uSunScreenPos"
+#define LP_AURORA_UNIFORM_RAYS_COLOR "uRayColor"
+#define LP_AURORA_UNIFORM_RAYS_STRENGTH "uRayStrength"
+#define LP_AURORA_UNIFORM_RAYS_TIME "uTime"
+#define LP_AURORA_UNIFORM_RAYS_ASPECT "uAspect"
+
+/* Scene-fog sync constants (WorldRenderer
+ * .syncAuroraFog): the sync runs only when the fog
+ * density is over 0.0005; density / falloff are
+ * quantized times 1000, horizon colours times 100
+ * (Kotlin roundToInt — halves away from zero, as
+ * std::lround here); the change hash is
+ * ((r * 31 + g) * 31 + b) + (underwater ? 997 : 0);
+ * fog distance is 2.5 underwater, 28.0 otherwise;
+ * maximum opacity is 0.88 underwater, else
+ * clamp(density * 20, 0.05, 0.72); the applied
+ * density is clamp(density * 0.06, 0.01, 0.25)
+ * underwater, clamp(density * 0.45, 0.001, 0.05)
+ * otherwise; inscatter start / size are 0 / -1
+ * underwater, 18 / 24 otherwise. */
+#define LP_AURORA_FOG_SYNC_ENABLE_THRESHOLD 0.0005f
+#define LP_AURORA_FOG_SYNC_HASH_UNDERWATER 997
+#define LP_AURORA_FOG_DISTANCE_UNDERWATER 2.5f
+#define LP_AURORA_FOG_DISTANCE_DRY 28.0f
+#define LP_AURORA_FOG_MAX_OPACITY_UNDERWATER 0.88f
+#define LP_AURORA_FOG_MAX_OPACITY_MIN 0.05f
+#define LP_AURORA_FOG_MAX_OPACITY_MAX 0.72f
+#define LP_AURORA_FOG_DENSITY_UNDERWATER_MIN 0.01f
+#define LP_AURORA_FOG_DENSITY_UNDERWATER_MAX 0.25f
+#define LP_AURORA_FOG_DENSITY_DRY_MIN 0.001f
+#define LP_AURORA_FOG_DENSITY_DRY_MAX 0.05f
+#define LP_AURORA_FOG_INSCATTER_START_DRY 18.0f
+#define LP_AURORA_FOG_INSCATTER_SIZE_DRY 24.0f
+
+/* LpAuroraRenderSettings — AuroraRenderSettings
+ * (AuroraAtmosphere.kt). The booleans are 0/1 ints.
+ * sky_aurora_force_preview is session-only: it is
+ * NOT persisted (no Prefs key) and defaults to 0
+ * on every launch. normalized() clamps the four
+ * multipliers to their ranges; the toggles and the
+ * streaming flag pass through unchanged. */
+typedef struct LpAuroraRenderSettings {
+    int god_rays_enabled;
+    float god_rays_intensity;
+    int sky_aurora_enabled;
+    float sky_aurora_intensity;
+    int sky_aurora_force_preview;
+    float fog_density_multiplier;
+    float bloom_strength;
+    int progressive_avatar_streaming;
+} LpAuroraRenderSettings;
+
+/* LpAuroraEnvInput — the flattened EnvSample fields
+ * AuroraAtmosphere.evaluate reads, in Z-up region
+ * coordinates. light_direction is the state's
+ * lightDirection (already the sun / moon / (0,0,-1)
+ * selection); light_color is EnvSample.lightColor
+ * (sunDiffuse by day, moonDiffuse by night);
+ * ambient_color is EnvSample.ambientColor
+ * (sunAmbient by day, moonAmbient by night);
+ * cloud_pos_density1_z is sky.cloudPosDensity1[2]
+ * (pass LP_AURORA_CLOUD_COVERAGE_DEFAULT when the
+ * vec4 is short); water_* are the region water's
+ * fog values. All colours are linear floats. */
+typedef struct LpAuroraEnvInput {
+    float light_direction[3];
+    int sun_up;
+    float light_color[3];
+    float ambient_color[3];
+    float cloud_pos_density1_z;
+    float haze_density;
+    float haze_horizon;
+    float blue_horizon[3];
+    float water_fog_color[3];
+    float water_fog_density;
+    float water_fog_mod;
+} LpAuroraEnvInput;
+
+/* LpAuroraCameraPose — CameraPose (CameraRig.kt):
+ * eye / center / up (default up (0,0,1)) and the
+ * vertical field of view in degrees (default 60).
+ * LpVec3 is the header's existing Vec3 type. */
+typedef struct LpAuroraCameraPose {
+    LpVec3 eye;
+    LpVec3 center;
+    LpVec3 up;
+    float fov_y_degrees;
+} LpAuroraCameraPose;
+
+/* LpAuroraAtmosphereFrame — AuroraAtmosphereFrame
+ * (AuroraAtmosphere.kt), field for field: the
+ * per-frame solved god-ray strength + sun screen
+ * position, ray colour, light identity + alignment,
+ * aurora strength + phase + colours, fog density +
+ * falloff + horizon + inscatter colour + power,
+ * underwater flag, bloom enabled + strength +
+ * threshold, exposure. */
+typedef struct LpAuroraAtmosphereFrame {
+    float god_rays_strength;
+    float sun_screen_u;
+    float sun_screen_v;
+    float god_rays_color[3];
+    int light_is_sun;
+    float sun_alignment;
+    float aurora_strength;
+    float aurora_phase;
+    float aurora_primary_color[3];
+    float aurora_secondary_color[3];
+    float fog_density;
+    float fog_height_falloff;
+    float fog_horizon_color[3];
+    float fog_inscatter_color[3];
+    float fog_inscatter_power;
+    int underwater;
+    int bloom_enabled;
+    float bloom_strength;
+    float bloom_threshold;
+    float exposure;
+} LpAuroraAtmosphereFrame;
+
+/* LpAuroraFogApply — the WorldRenderer.syncAuroraFog
+ * output the Filament scene fog takes: whether the
+ * sync runs at all (density over the enable
+ * threshold), the quantized change hash, the fog
+ * distance / maximum opacity / applied density /
+ * height falloff, the inscatter start / size, and
+ * whether the fog colour comes from the IBL
+ * (dynamicSkyIbl && !underwater). */
+typedef struct LpAuroraFogApply {
+    int enabled;
+    int32_t change_hash;
+    float distance;
+    float maximum_opacity;
+    float density;
+    float height_falloff;
+    float inscatter_start;
+    float inscatter_size;
+    int fog_color_from_ibl;
+} LpAuroraFogApply;
+
+/* Defaults (AuroraRenderSettings.DEFAULT + the Prefs
+ * getters): toggles on, 0.65 / 0.55, force preview
+ * off, fog 1.0, bloom 0.55, streaming on. Returns 0
+ * on success, 1 when out is NULL. */
+int lp_aurora_settings_default(LpAuroraRenderSettings* out);
+
+/* normalized(): returns the settings with the four
+ * multipliers coerced into their ranges (the trunk
+ * copy()s, so the input is never mutated). Returns 0
+ * on success, 1 when in or out is NULL. */
+int lp_aurora_settings_normalize(const LpAuroraRenderSettings* in,
+                                  LpAuroraRenderSettings* out);
+
+/* The trunk's internal smoothstep (AuroraAtmosphere
+ * .smoothstep): the Hermite t*t*(3-2t) ramp, with the
+ * degenerate edge0 == edge1 case returning 0 below
+ * the edge and 1 at/above it. Exposed so the harness
+ * pins the exact envelope edges evaluate() uses. */
+float lp_aurora_smoothstep(float edge0, float edge1, float x);
+
+/* WaterFog.cameraUnderWater: 1 when the camera eye
+ * is below the region water height (eye_z <
+ * water_height — exactly at the plane is NOT
+ * underwater), else 0. */
+int lp_aurora_is_underwater(float eye_z, float water_height);
+
+/* WaterFog.getModifiedWaterFogDensity
+ * (llsettingswater.cpp:378-401): above water the raw
+ * density returns unchanged; only underwater AND
+ * fogMod > 0 does it modify — the modifier clamps
+ * to [0, 10], a negative density with a non-integer
+ * modifier becomes 1.0 (viewer BUG-233797/233798),
+ * then density = pow(density, fogMod). */
+float lp_aurora_modified_water_fog_density(float density, float fog_mod,
+                                           int underwater);
+
+/* The solver itself (AuroraAtmosphere.evaluate):
+ * fills out with the per-frame atmosphere for the
+ * given environment sample, camera, aspect ratio,
+ * water height, elapsed seconds, settings (which
+ * are normalized first, exactly as the trunk does)
+ * and glow toggle. Pure math — no session, no
+ * renderer, no base export needed; the stub
+ * computes it for real. Returns 0 on success, 1
+ * when env, camera, settings or out is NULL, or
+ * when any required input is non-finite. */
+int lp_aurora_evaluate(const LpAuroraEnvInput* env,
+                       const LpAuroraCameraPose* camera,
+                       float aspect_ratio, float water_height,
+                       float time_seconds,
+                       const LpAuroraRenderSettings* settings,
+                       int glow_enabled,
+                       LpAuroraAtmosphereFrame* out);
+
+/* updateAurora visibility gates: 1 when the aurora
+ * sky pass is shown (aurora_strength over 0.005)
+ * / the god-rays pass is shown (god_rays_strength
+ * over 0.005). The full gate also needs showSky &&
+ * skyLayerVisible && a compiled material && a built
+ * entity — those are renderer state, not frame
+ * state, so they are NOT here. Returns 0 when frame
+ * is NULL. */
+int lp_aurora_sky_visible(const LpAuroraAtmosphereFrame* frame);
+int lp_aurora_rays_visible(const LpAuroraAtmosphereFrame* frame);
+
+/* syncGlow scaled bloom strength (WorldRenderer
+ * :836-838): clamp(bloom_strength * 0.65, 0, 1) —
+ * the strength the post pass actually uses. */
+float lp_aurora_bloom_scaled_strength(float bloom_strength);
+
+/* WorldRenderer.syncAuroraFog: maps a solved frame
+ * (+ the renderer's dynamicSkyIbl flag) onto the
+ * Filament scene fog. Returns 0 on success, 1 when
+ * frame or out is NULL. The hash uses lround
+ * (Kotlin roundToInt halves away from zero). */
+int lp_aurora_fog_apply(const LpAuroraAtmosphereFrame* frame,
+                        int dynamic_sky_ibl, LpAuroraFogApply* out);
+
+/* Deliberately NOT declared here (do not add without
+ * a trunk-or-base source): no Filament material /
+ * Engine / SwapChain symbol (the .mat files compile
+ * shell-side via filamat; the Linux Filament
+ * consumer binds the uniform names above); no GLES
+ * symbol (GlesEnvironmentPasses / GlesPostBloomPass
+ * are Android/OpenGL-only — the Linux renderer
+ * never runs them); no adaptive-pipeline symbol
+ * (SpatialOctree, SharedRenderResourcePool,
+ * SharedTextureStreamer, AdaptiveFrameGovernor,
+ * BackgroundFramePrepWorker, PriorityTextureLoadQueue
+ * — the same commit's performance work, queued in
+ * the parameters doc, not this contract); no
+ * progressive-streaming verb (the flag's effect is
+ * the queued pipeline's job); no TeleportModalSheet
+ * symbol (the same commit's sheet rework is not
+ * aurora); no avatar-hover-height symbol (the same
+ * commit's avatar_hover_z Prefs are queued, not
+ * aurora); no screenshot asset (the commit's
+ * public/assets/aistudio/screenshot_1_b14490be.png
+ * is a stray capture, never copied); no EnvSample /
+ * Sky / Water type (the flattened LpAuroraEnvInput
+ * is the whole surface the solver needs). */
+
 }
 #endif
 

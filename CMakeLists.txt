@@ -2350,3 +2350,20 @@ add_executable(anim_constraints_harness
     tools/anim_constraints_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(anim_constraints_harness PRIVATE include)
+
+# aurora_god_rays_harness — mirror cycle 181 (Dec 5, 2026):
+# Android c6c98df0 "feat(graphics): add atmospheric aurora and
+# god rays". The solver (AuroraAtmosphere.evaluate) is pure math
+# over one EnvSample + one CameraPose and is computed FOR REAL by
+# the stub (196 checks: the three trunk tests, exact frame goldens
+# from an independent Python reference model, envelope edges, the
+# water-fog density rules, the fog-sync hash goldens, argument
+# validation). There is no session verb for this surface — the
+# solver is stateless and the Filament material compile + uniform
+# upload + scene add/remove is shell-side Qt/Filament code. Same
+# standing as the other harnesses: a CONTRACT CHECK ONLY.
+# No Qt 6 build, no Filament on this VM.
+add_executable(aurora_god_rays_harness
+    tools/aurora_god_rays_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(aurora_god_rays_harness PRIVATE include)

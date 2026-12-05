@@ -30351,4 +30351,371 @@ LpStatus lp_local_region_status(LpLocalRegionState* out) {
     return LP_NOT_LINKED;
 }
 
+/* ---- Aurora / god rays (mirror cycle 181) ------------------ */
+/* Pure helpers computed FOR REAL (AuroraAtmosphere.kt at
+ * c6c98df0). No session verb exists for this surface: the
+ * solver is stateless math and the Filament pass is
+ * shell-side, so there is nothing to fail with
+ * LP_NOT_LINKED here — the honest limit is the live
+ * Filament / Qt 6 leg, not the contract. */
+
+namespace {
+
+float aurora_clamp(float v, float lo, float hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+float aurora_vec3_len(float x, float y, float z) {
+    return std::sqrt(x * x + y * y + z * z);
+}
+
+/* normalizeOrDefault (AuroraAtmosphere.kt): the unit
+ * vector, or the fallback when the length is at most
+ * 1e-5. */
+void aurora_normalize_or_default(float x, float y, float z, float fx, float fy, float fz,
+                                 float* ox, float* oy, float* oz) {
+    float len = aurora_vec3_len(x, y, z);
+    if (len > 1e-5f) {
+        *ox = x / len;
+        *oy = y / len;
+        *oz = z / len;
+    } else {
+        *ox = fx;
+        *oy = fy;
+        *oz = fz;
+    }
+}
+
+} // namespace
+
+int lp_aurora_settings_default(LpAuroraRenderSettings* out) {
+    if (out == nullptr) return 1;
+    out->god_rays_enabled = 1;
+    out->god_rays_intensity = LP_AURORA_GOD_RAYS_INTENSITY_DEFAULT;
+    out->sky_aurora_enabled = 1;
+    out->sky_aurora_intensity = LP_AURORA_SKY_INTENSITY_DEFAULT;
+    out->sky_aurora_force_preview = 0;
+    out->fog_density_multiplier = LP_AURORA_FOG_DENSITY_MULTIPLIER_DEFAULT;
+    out->bloom_strength = LP_AURORA_BLOOM_STRENGTH_DEFAULT;
+    out->progressive_avatar_streaming = 1;
+    return 0;
+}
+
+int lp_aurora_settings_normalize(const LpAuroraRenderSettings* in,
+                                 LpAuroraRenderSettings* out) {
+    if (in == nullptr || out == nullptr) return 1;
+    *out = *in;
+    out->god_rays_intensity = aurora_clamp(in->god_rays_intensity,
+                                           LP_AURORA_GOD_RAYS_INTENSITY_MIN,
+                                           LP_AURORA_GOD_RAYS_INTENSITY_MAX);
+    out->sky_aurora_intensity = aurora_clamp(in->sky_aurora_intensity,
+                                             LP_AURORA_SKY_INTENSITY_MIN,
+                                             LP_AURORA_SKY_INTENSITY_MAX);
+    out->fog_density_multiplier = aurora_clamp(in->fog_density_multiplier,
+                                               LP_AURORA_FOG_DENSITY_MULTIPLIER_MIN,
+                                               LP_AURORA_FOG_DENSITY_MULTIPLIER_MAX);
+    out->bloom_strength = aurora_clamp(in->bloom_strength,
+                                       LP_AURORA_BLOOM_STRENGTH_MIN,
+                                       LP_AURORA_BLOOM_STRENGTH_MAX);
+    return 0;
+}
+
+float lp_aurora_smoothstep(float edge0, float edge1, float x) {
+    if (edge0 == edge1) return x < edge0 ? 0.0f : 1.0f;
+    float t = aurora_clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+int lp_aurora_is_underwater(float eye_z, float water_height) {
+    return eye_z < water_height ? 1 : 0;
+}
+
+float lp_aurora_modified_water_fog_density(float density, float fog_mod,
+                                           int underwater) {
+    if (!underwater || fog_mod <= 0.0f) return density;
+    float mod = aurora_clamp(fog_mod, 0.0f, 10.0f);
+    float d = density;
+    if (d < 0.0f && std::fmod(mod, 1.0f) != 0.0f) d = 1.0f;
+    return std::pow(d, mod);
+}
+
+int lp_aurora_evaluate(const LpAuroraEnvInput* env,
+                       const LpAuroraCameraPose* camera,
+                       float aspect_ratio, float water_height,
+                       float time_seconds,
+                       const LpAuroraRenderSettings* settings,
+                       int glow_enabled,
+                       LpAuroraAtmosphereFrame* out) {
+    if (env == nullptr || camera == nullptr || settings == nullptr || out == nullptr) {
+        return 1;
+    }
+    /* The trunk takes doubles from EnvSample and floats
+     * from CameraPose; every input here must be finite
+     * (a NaN light direction would silently poison the
+     * frame — refuse it instead). */
+    const float* check_vals[] = {
+        env->light_direction, env->light_color, env->ambient_color,
+        env->blue_horizon, env->water_fog_color
+    };
+    for (int i = 0; i < 5; i++) {
+        for (int j = 0; j < 3; j++) {
+            if (!std::isfinite(check_vals[i][j])) return 1;
+        }
+    }
+    if (!std::isfinite(env->cloud_pos_density1_z) ||
+        !std::isfinite(env->haze_density) ||
+        !std::isfinite(env->haze_horizon) ||
+        !std::isfinite(env->water_fog_density) ||
+        !std::isfinite(env->water_fog_mod) ||
+        !std::isfinite(camera->eye.x) || !std::isfinite(camera->eye.y) ||
+        !std::isfinite(camera->eye.z) ||
+        !std::isfinite(camera->center.x) || !std::isfinite(camera->center.y) ||
+        !std::isfinite(camera->center.z) ||
+        !std::isfinite(camera->up.x) || !std::isfinite(camera->up.y) ||
+        !std::isfinite(camera->up.z) ||
+        !std::isfinite(camera->fov_y_degrees) ||
+        !std::isfinite(aspect_ratio) || !std::isfinite(water_height) ||
+        !std::isfinite(time_seconds)) {
+        return 1;
+    }
+
+    LpAuroraRenderSettings cfg;
+    lp_aurora_settings_normalize(settings, &cfg);
+    const int underwater = lp_aurora_is_underwater(camera->eye.z, water_height);
+
+    /* Active directional light, normalized, Z-up. */
+    float lx = env->light_direction[0];
+    float ly = env->light_direction[1];
+    float lz = env->light_direction[2];
+    float l_len = aurora_vec3_len(lx, ly, lz);
+    if (l_len < 1e-5f) l_len = 1e-5f;
+    lx /= l_len;
+    ly /= l_len;
+    lz /= l_len;
+
+    /* Camera orthonormal basis in Z-up region coordinates. */
+    float fwd_x, fwd_y, fwd_z;
+    aurora_normalize_or_default(camera->center.x - camera->eye.x,
+                                camera->center.y - camera->eye.y,
+                                camera->center.z - camera->eye.z,
+                                1.0f, 0.0f, 0.0f, &fwd_x, &fwd_y, &fwd_z);
+    float up_x, up_y, up_z;
+    aurora_normalize_or_default(camera->up.x, camera->up.y, camera->up.z,
+                                0.0f, 0.0f, 1.0f, &up_x, &up_y, &up_z);
+    float right_x = fwd_y * up_z - fwd_z * up_y;
+    float right_y = fwd_z * up_x - fwd_x * up_z;
+    float right_z = fwd_x * up_y - fwd_y * up_x;
+    float rx, ry, rz;
+    aurora_normalize_or_default(right_x, right_y, right_z,
+                                0.0f, -1.0f, 0.0f, &rx, &ry, &rz);
+    float cam_up_x = ry * fwd_z - rz * fwd_y;
+    float cam_up_y = rz * fwd_x - rx * fwd_z;
+    float cam_up_z = rx * fwd_y - ry * fwd_x;
+    float cux, cuy, cuz;
+    aurora_normalize_or_default(cam_up_x, cam_up_y, cam_up_z,
+                                0.0f, 0.0f, 1.0f, &cux, &cuy, &cuz);
+
+    const float forward_dot = fwd_x * lx + fwd_y * ly + fwd_z * lz;
+    const float right_dot = rx * lx + ry * ly + rz * lz;
+    const float up_dot = cux * lx + cuy * ly + cuz * lz;
+
+    /* Project the light direction to normalized screen
+     * coordinates [0, 1] (clamped safely off-screen). */
+    const float safe_aspect = aurora_clamp(aspect_ratio, LP_AURORA_ASPECT_MIN,
+                                           LP_AURORA_ASPECT_MAX);
+    const float fov_rad = aurora_clamp(camera->fov_y_degrees, LP_AURORA_FOV_MIN_DEGREES,
+                                       LP_AURORA_FOV_MAX_DEGREES) *
+                          static_cast<float>(M_PI) / 180.0f;
+    float tan_half_y = std::tan(fov_rad * 0.5f);
+    if (tan_half_y < LP_AURORA_TAN_HALF_FLOOR) tan_half_y = LP_AURORA_TAN_HALF_FLOOR;
+    const float tan_half_x = tan_half_y * safe_aspect;
+    const float proj_denom = forward_dot > LP_AURORA_PROJ_DENOM_FLOOR
+                                 ? forward_dot : LP_AURORA_PROJ_DENOM_FLOOR;
+    const float ndc_x = aurora_clamp(right_dot / (proj_denom * tan_half_x),
+                                     -LP_AURORA_NDC_CLAMP, LP_AURORA_NDC_CLAMP);
+    const float ndc_y = aurora_clamp(up_dot / (proj_denom * tan_half_y),
+                                    -LP_AURORA_NDC_CLAMP, LP_AURORA_NDC_CLAMP);
+    out->sun_screen_u = ndc_x * 0.5f + 0.5f;
+    out->sun_screen_v = ndc_y * 0.5f + 0.5f;
+
+    /* Crepuscular god-ray envelope. */
+    const float alignment = lp_aurora_smoothstep(LP_AURORA_ALIGNMENT_EDGE0,
+                                                 LP_AURORA_ALIGNMENT_EDGE1, forward_dot);
+    const float horizon_fade = lp_aurora_smoothstep(LP_AURORA_HORIZON_FADE_EDGE0,
+                                                    LP_AURORA_HORIZON_FADE_EDGE1, lz);
+    const float golden_boost = 1.0f + LP_AURORA_GOLDEN_BOOST *
+        (1.0f - lp_aurora_smoothstep(0.08f, 0.65f, std::fabs(lz)));
+    const float cloud_coverage = aurora_clamp(env->cloud_pos_density1_z, 0.0f, 1.0f);
+    const float cloud_accent = LP_AURORA_CLOUD_ACCENT_BASE +
+        LP_AURORA_CLOUD_ACCENT_GAIN *
+        lp_aurora_smoothstep(0.05f, 0.55f, cloud_coverage) *
+        (1.0f - 0.55f * lp_aurora_smoothstep(0.75f, 1.0f, cloud_coverage));
+    const float body_scale = env->sun_up ? 1.0f : LP_AURORA_MOON_BODY_SCALE;
+    float off_screen_dist = std::fabs(ndc_x) - 1.0f;
+    if (std::fabs(ndc_y) - 1.0f > off_screen_dist) off_screen_dist = std::fabs(ndc_y) - 1.0f;
+    if (off_screen_dist < 0.0f) off_screen_dist = 0.0f;
+    const float off_screen_fade = 1.0f - lp_aurora_smoothstep(
+        0.0f, LP_AURORA_OFF_SCREEN_FADE_EDGE1, off_screen_dist);
+
+    if (!cfg.god_rays_enabled || underwater || cfg.god_rays_intensity <= 0.001f) {
+        out->god_rays_strength = 0.0f;
+    } else {
+        out->god_rays_strength = aurora_clamp(
+            cfg.god_rays_intensity * alignment * horizon_fade * golden_boost *
+            cloud_accent * body_scale * off_screen_fade, 0.0f, 1.0f);
+    }
+
+    /* Ray colour: warm gold blended with the region's
+     * actual light colour by day, cool moon tint by
+     * night. The trunk reads sample.lightColor (the
+     * attenuated sun/moon diffuse), NOT the raw
+     * sunlight colour. */
+    if (env->sun_up) {
+        out->god_rays_color[0] = aurora_clamp(env->light_color[0] * 0.78f + 0.28f,
+                                              0.35f, 1.25f);
+        out->god_rays_color[1] = aurora_clamp(env->light_color[1] * 0.72f + 0.20f,
+                                              0.28f, 1.15f);
+        out->god_rays_color[2] = aurora_clamp(env->light_color[2] * 0.58f + 0.10f,
+                                              0.18f, 1.05f);
+    } else {
+        out->god_rays_color[0] = aurora_clamp(
+            LP_AURORA_MOON_RAY_TINT_R * 0.75f + env->light_color[0] * 0.35f,
+            0.35f, 1.0f);
+        out->god_rays_color[1] = aurora_clamp(
+            LP_AURORA_MOON_RAY_TINT_G * 0.75f + env->light_color[1] * 0.35f,
+            0.45f, 1.0f);
+        out->god_rays_color[2] = aurora_clamp(
+            LP_AURORA_MOON_RAY_TINT_B * 0.80f + env->light_color[2] * 0.30f,
+            0.60f, 1.1f);
+    }
+
+    /* Sky aurora visibility: twilight / night curve,
+     * or forced by PhotoTools preview. */
+    const float sun_z = env->sun_up ? lz : -std::fabs(lz);
+    float night_visibility;
+    if (cfg.sky_aurora_force_preview) {
+        night_visibility = 1.0f;
+    } else {
+        const float twilight = 1.0f - lp_aurora_smoothstep(
+            LP_AURORA_TWILIGHT_EDGE0, LP_AURORA_TWILIGHT_EDGE1, sun_z);
+        night_visibility = env->sun_up ? twilight
+            : (twilight > LP_AURORA_NIGHT_VISIBILITY_FLOOR
+                   ? twilight : LP_AURORA_NIGHT_VISIBILITY_FLOOR);
+    }
+    if (!cfg.sky_aurora_enabled || underwater || cfg.sky_aurora_intensity <= 0.001f) {
+        out->aurora_strength = 0.0f;
+    } else {
+        out->aurora_strength = aurora_clamp(cfg.sky_aurora_intensity * night_visibility,
+                                            0.0f, 1.0f);
+    }
+    float phase = std::fmod(time_seconds * LP_AURORA_PHASE_RATE,
+                            2.0f * static_cast<float>(M_PI));
+    if (phase < 0.0f) phase += 2.0f * static_cast<float>(M_PI);
+    out->aurora_phase = phase;
+
+    out->light_is_sun = env->sun_up ? 1 : 0;
+    out->sun_alignment = alignment;
+    out->aurora_primary_color[0] = LP_AURORA_EMERALD_R;
+    out->aurora_primary_color[1] = LP_AURORA_EMERALD_G;
+    out->aurora_primary_color[2] = LP_AURORA_EMERALD_B;
+    out->aurora_secondary_color[0] = LP_AURORA_VIOLET_R;
+    out->aurora_secondary_color[1] = LP_AURORA_VIOLET_G;
+    out->aurora_secondary_color[2] = LP_AURORA_VIOLET_B;
+
+    /* Atmospheric fog. */
+    const float haze_base =
+        aurora_clamp(env->haze_density, LP_AURORA_HAZE_DENSITY_MIN,
+                     LP_AURORA_HAZE_DENSITY_MAX) * LP_AURORA_HAZE_BASE_COEF +
+        aurora_clamp(env->haze_horizon, 0.0f, 1.5f) * LP_AURORA_HAZE_HORIZON_COEF;
+    if (underwater) {
+        out->fog_density = aurora_clamp(
+            lp_aurora_modified_water_fog_density(env->water_fog_density,
+                                                 env->water_fog_mod, 1),
+            LP_AURORA_UNDERWATER_FOG_MIN, LP_AURORA_UNDERWATER_FOG_MAX);
+    } else {
+        out->fog_density = aurora_clamp(haze_base * cfg.fog_density_multiplier,
+                                        0.0f, LP_AURORA_FOG_DENSITY_MAX);
+    }
+    out->fog_height_falloff = underwater
+        ? 0.0f
+        : aurora_clamp(LP_AURORA_FOG_FALLOFF_BASE +
+                           LP_AURORA_FOG_FALLOFF_PER_MULT * cfg.fog_density_multiplier,
+                       LP_AURORA_FOG_FALLOFF_MIN, LP_AURORA_FOG_FALLOFF_MAX);
+
+    if (underwater) {
+        for (int i = 0; i < 3; i++) {
+            out->fog_horizon_color[i] = aurora_clamp(env->water_fog_color[i], 0.0f, 1.0f);
+        }
+    } else {
+        const float day_mix = env->sun_up ? LP_AURORA_FOG_DAY_MIX : LP_AURORA_FOG_NIGHT_MIX;
+        const float lo[3] = { 0.02f, 0.03f, 0.05f };
+        for (int i = 0; i < 3; i++) {
+            out->fog_horizon_color[i] = aurora_clamp(
+                env->blue_horizon[i] * day_mix + env->ambient_color[i] * (1.0f - day_mix),
+                lo[i], 1.0f);
+        }
+    }
+    for (int i = 0; i < 3; i++) {
+        out->fog_inscatter_color[i] = aurora_clamp(out->god_rays_color[i], 0.15f, 1.15f);
+    }
+    out->fog_inscatter_power = env->sun_up ? LP_AURORA_FOG_INSCATTER_DAY
+                                           : LP_AURORA_FOG_INSCATTER_NIGHT;
+
+    /* Bloom + exposure. */
+    out->bloom_enabled = (glow_enabled && cfg.bloom_strength > LP_AURORA_BLOOM_ENABLE_THRESHOLD)
+                             ? 1 : 0;
+    out->bloom_strength = out->bloom_enabled ? cfg.bloom_strength : 0.0f;
+    float bloom_capped = out->bloom_strength < 1.0f ? out->bloom_strength : 1.0f;
+    out->bloom_threshold = aurora_clamp(
+        LP_AURORA_BLOOM_THRESHOLD_BASE - LP_AURORA_BLOOM_THRESHOLD_GAIN * bloom_capped,
+        LP_AURORA_BLOOM_THRESHOLD_MIN, LP_AURORA_BLOOM_THRESHOLD_MAX);
+    out->exposure = env->sun_up ? LP_AURORA_EXPOSURE_DAY : LP_AURORA_EXPOSURE_NIGHT;
+    out->underwater = underwater;
+    return 0;
+}
+
+int lp_aurora_sky_visible(const LpAuroraAtmosphereFrame* frame) {
+    if (frame == nullptr) return 0;
+    return frame->aurora_strength > LP_AURORA_VISIBILITY_THRESHOLD ? 1 : 0;
+}
+
+int lp_aurora_rays_visible(const LpAuroraAtmosphereFrame* frame) {
+    if (frame == nullptr) return 0;
+    return frame->god_rays_strength > LP_AURORA_VISIBILITY_THRESHOLD ? 1 : 0;
+}
+
+float lp_aurora_bloom_scaled_strength(float bloom_strength) {
+    return aurora_clamp(bloom_strength * LP_AURORA_BLOOM_POST_SCALE, 0.0f, 1.0f);
+}
+
+int lp_aurora_fog_apply(const LpAuroraAtmosphereFrame* frame,
+                        int dynamic_sky_ibl, LpAuroraFogApply* out) {
+    if (frame == nullptr || out == nullptr) return 1;
+    const int uw = frame->underwater ? 1 : 0;
+    out->enabled = frame->fog_density > LP_AURORA_FOG_SYNC_ENABLE_THRESHOLD ? 1 : 0;
+    const int32_t qr = static_cast<int32_t>(std::lround(frame->fog_horizon_color[0] * 100.0f));
+    const int32_t qg = static_cast<int32_t>(std::lround(frame->fog_horizon_color[1] * 100.0f));
+    const int32_t qb = static_cast<int32_t>(std::lround(frame->fog_horizon_color[2] * 100.0f));
+    out->change_hash = ((qr * 31 + qg) * 31 + qb) +
+                       (uw ? LP_AURORA_FOG_SYNC_HASH_UNDERWATER : 0);
+    out->distance = uw ? LP_AURORA_FOG_DISTANCE_UNDERWATER : LP_AURORA_FOG_DISTANCE_DRY;
+    out->maximum_opacity = uw
+        ? LP_AURORA_FOG_MAX_OPACITY_UNDERWATER
+        : aurora_clamp(frame->fog_density * 20.0f,
+                       LP_AURORA_FOG_MAX_OPACITY_MIN, LP_AURORA_FOG_MAX_OPACITY_MAX);
+    out->density = uw
+        ? aurora_clamp(frame->fog_density * 0.06f,
+                       LP_AURORA_FOG_DENSITY_UNDERWATER_MIN,
+                       LP_AURORA_FOG_DENSITY_UNDERWATER_MAX)
+        : aurora_clamp(frame->fog_density * 0.45f,
+                       LP_AURORA_FOG_DENSITY_DRY_MIN, LP_AURORA_FOG_DENSITY_DRY_MAX);
+    out->height_falloff = frame->fog_height_falloff;
+    out->inscatter_start = uw ? 0.0f : LP_AURORA_FOG_INSCATTER_START_DRY;
+    out->inscatter_size = uw ? -1.0f : LP_AURORA_FOG_INSCATTER_SIZE_DRY;
+    out->fog_color_from_ibl = (dynamic_sky_ibl && !uw) ? 1 : 0;
+    return 0;
+}
+
 } // extern "C"
