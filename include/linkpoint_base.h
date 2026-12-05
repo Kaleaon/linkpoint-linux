@@ -42793,6 +42793,503 @@ int lp_prim_mesh_face_count(const LpPrimMesh* mesh);
 LpStatus lp_prim_volume_mesh_bounds(const LpPrimMesh* mesh,
                              LpAabb* out);
 
+
+/* ==================================================================
+ * PR #23: on-device local region simulator (mirror cycle 180)
+ * ------------------------------------------------------------------
+ * MIRROR TARGET: Android PR #23 "on-device local region
+ * simulator", merge b9b7629c on Kaleaon/Linkpoint-Android main
+ * (first parent e70ddb41, 4 commits, 11 files +1042/-39,
+ * Joe-merged), read in full via the GitHub API this cycle
+ * (compare e70ddb41...b9b7629c, saved in goal hidden_files
+ * scratch-c180-linux/):
+ *   core/.../sim/LocalGridServer.kt (+655, new)
+ *   app/.../LocalGridService.kt (+158, new)
+ *   core/.../login/Login.kt (+12/-6, Grid.LOCAL)
+ *   core/.../login/XmlRpc.kt (+37/-11, methodResponse +
+ *     parseMethodCall)
+ *   app/.../data/Prefs.kt (+24/-1, local-grid prefs)
+ *   app/.../ui/MoreScreens.kt (+117, settings panel)
+ *   app/.../ui/LoginScreen.kt (+1/-4, LOCAL always listed)
+ *   core/.../LocalGridServerTest.kt (+167, new, 3 tests)
+ *   core/.../LoginTest.kt (+7, LOCAL replaces MOCK)
+ *   README.md (+21/-4), AndroidManifest.xml (+5)
+ * Core tests 210 -> 214.
+ *
+ * What PR #23 does, in one paragraph: the Android app can
+ * HOST a deliberately small, single-region OpenSimulator-
+ * compatible runtime on the device itself — XML-RPC login,
+ * seed capabilities, a small inventory tree, one UDP region,
+ * prim/avatar updates and nearby chat. A resident picks any
+ * name, gets a stable agent id, and lands at the centre of
+ * a flat 24 m terrain with four starter prims. LAN sharing
+ * is a private-network-only mode guarded by an 8-digit
+ * invite code used as the login password. Script execution,
+ * physics, uploads and crossings are NOT implemented.
+ *
+ * Linux shape of the same thing: the simulator itself is
+ * base-side (LocalGridServer in the trunk core); the Linux
+ * shell owns only the lifecycle UI (enable toggle, Device
+ * only / Share on LAN, login URL + invite code display)
+ * and logs in against the local grid through the EXISTING
+ * login path with the new Grid.LOCAL preset. This section
+ * therefore declares (a) the pinned constants, (b) the
+ * pure rules the shell can compute without a live server
+ * (name normalisation, private-LAN test, URL building,
+ * legacy-key migration, invite-code shape, movement math,
+ * avatar local-id, region handle, chat cap, scene objects,
+ * inventory skeleton), and (c) three session verbs
+ * (start / stop / status) that fail honestly until the
+ * base exports them. The HTTP server, the UDP packet
+ * codec, the terrain DCT encoder, the XML-RPC
+ * methodResponse/parseMethodCall pair, and the nameUUID
+ * account/root/inventory-id derivation are all
+ * base-internal — the shell never re-implements them.
+ * The Android foreground service + notification has NO
+ * Linux counterpart in this contract: Linux lifecycle is
+ * a systemd user unit / tray indicator, specified in
+ * docs/PR23-LOCAL-REGION-PARAMETERS.md, not a C ABI
+ * symbol.
+ * ================================================================== */
+
+/* ---- PR #23: constants --------------------------------------- */
+
+/* Default ports (LocalGridServer companion object):
+ * the login URL is http://127.0.0.1:19000/login and the UDP
+ * region listens on 19001. These are the DEFAULTS — the
+ * server accepts 0 for either port and reports the bound
+ * port in its endpoint, so the shell must use the endpoint
+ * the start verb returns, never assume the defaults. */
+#define LP_LOCAL_REGION_DEFAULT_HTTP_PORT 19000
+#define LP_LOCAL_REGION_DEFAULT_UDP_PORT 19001
+
+/* Region identity (LocalGridServer companion object):
+ * name "Linkpoint Local", gridnick "linkpointlocal",
+ * REGION_X = REGION_Y = 1000, so the login reply carries
+ * region_x = region_y = 1000 * 256 = 256000, and
+ * REGION_ID is the nameUUID of "linkpoint-local-region"
+ * (base-internal derivation — the shell never computes it). */
+#define LP_LOCAL_REGION_NAME "Linkpoint Local"
+#define LP_LOCAL_REGION_GRID_NICK "linkpointlocal"
+#define LP_LOCAL_REGION_X 1000
+#define LP_LOCAL_REGION_Y 1000
+#define LP_LOCAL_REGION_REGION_X 256000
+#define LP_LOCAL_REGION_REGION_Y 256000
+
+/* Terrain + water + spawn (LocalGridServer companion
+ * object): the terrain is FLAT at 24.0 m everywhere (all
+ * 16x16 LayerData patches carry the same height), the
+ * water is at 20.0 m, and every avatar spawns at
+ * (128, 128, TERRAIN_HEIGHT + 1) = (128, 128, 25). */
+#define LP_LOCAL_REGION_TERRAIN_HEIGHT 24.0f
+#define LP_LOCAL_REGION_WATER_HEIGHT 20.0f
+#define LP_LOCAL_REGION_SPAWN_X 128.0f
+#define LP_LOCAL_REGION_SPAWN_Y 128.0f
+#define LP_LOCAL_REGION_SPAWN_Z 25.0f
+
+/* Grid preset (Login.kt, PR #23): the local grid joins
+ * Grid.ALL as key "local", label "On-device Local
+ * Region", loginUrl http://127.0.0.1:19000/login. The old
+ * debug-only "mock" preset is GONE from ALL; the key
+ * "mock" survives only as LEGACY_MOCK_KEY, and
+ * Grid.byKey("mock") returns LOCAL (the login screen no
+ * longer gates the preset on DEBUG — LOCAL is listed in
+ * every build). */
+#define LP_LOCAL_REGION_GRID_KEY "local"
+#define LP_LOCAL_REGION_GRID_LABEL "On-device Local Region"
+#define LP_LOCAL_REGION_LOGIN_URL "http://127.0.0.1:19000/login"
+#define LP_LOCAL_REGION_LEGACY_MOCK_KEY "mock"
+
+/* HTTP limits (LocalGridServer.handleHttp): headers are
+ * capped at 16 KiB total (over -> 431, empty body),
+ * bodies at 1 MiB (over -> 413, empty body); a socket
+ * read timeout is 12 s. Non-POST to a non-grid-info path
+ * is 405; an unknown capability token is 403; an unknown
+ * path is 404; a malformed request line is 400. */
+#define LP_LOCAL_REGION_MAX_HEADER_BYTES (16 * 1024)
+#define LP_LOCAL_REGION_MAX_BODY_BYTES (1 * 1024 * 1024)
+#define LP_LOCAL_REGION_HTTP_TIMEOUT_MS 12000
+
+/* Event-queue long poll (LocalGridServer.route /eq/):
+ * the seed capability answers EventQueueGet and
+ * FetchInventoryDescendents2; the event queue sleeps
+ * EVENT_QUEUE_POLL_MS (8 s) and answers id 1 with an
+ * EMPTY events list — the local region never pushes an
+ * event. An interrupted poll answers 499. */
+#define LP_LOCAL_REGION_EVENT_QUEUE_POLL_MS 8000
+
+/* Login rules (LocalGridServer.login): names are
+ * normalised to at most 31 characters (see
+ * lp_local_region_normalize_name); a blank first name
+ * falls back to "Resident", a blank last name to
+ * "Visitor". The invite-code check, when a code is set,
+ * compares LoginClient.hashPassword(inviteCode) against
+ * the supplied passwd with MessageDigest.isEqual
+ * (constant-time); a wrong code answers login "false",
+ * reason "key", message
+ * "The local region invite code is not correct." — and
+ * the login client maps that to LoginFailure
+ * "bad_credentials" (LocalGridServerTest). A successful
+ * login answers message "Welcome to Linkpoint Local
+ * Region" and carries inventory-root + inventory-
+ * skeleton + an empty buddy-list. */
+#define LP_LOCAL_REGION_NAME_MAX_CHARS 31
+#define LP_LOCAL_REGION_NAME_FALLBACK_FIRST "Resident"
+#define LP_LOCAL_REGION_NAME_FALLBACK_LAST "Visitor"
+#define LP_LOCAL_REGION_INVITE_WRONG_REASON "key"
+#define LP_LOCAL_REGION_INVITE_WRONG_MESSAGE \
+    "The local region invite code is not correct."
+#define LP_LOCAL_REGION_WELCOME_MESSAGE "Welcome to Linkpoint Local Region"
+
+/* Invite code shape (Prefs.localGridAccessCode): the
+ * code is an 8-digit zero-padded decimal, generated
+ * once from SecureRandom().nextInt(100_000_000) and
+ * kept in secure storage; it is SHARED, not per
+ * account — anyone who knows it can choose a resident
+ * name. It is used as the login PASSWORD on a visiting
+ * viewer (add the login URL as a custom grid first).
+ * The shell stores the code, never hashes it — the
+ * hash comparison is base-internal. */
+#define LP_LOCAL_REGION_INVITE_CODE_LENGTH 8
+
+/* Chat rule (LocalGridServer.handlePacket ChatFromViewer):
+ * the viewer's text is truncated to 1024 characters
+ * before broadcast; the broadcast is a ChatFromSimulator
+ * with the sender's first name, agent id twice, type 1,
+ * source 1, audible 1, and the sender's position, sent
+ * to EVERY connected peer including the sender. */
+#define LP_LOCAL_REGION_CHAT_MAX_CHARS 1024
+
+/* Movement rule (LocalGridServer.movePeer, AgentUpdate):
+ * the controls bitmask drives the peer: 0x1 +x, 0x2 -x,
+ * 0x4 +y, 0x8 -y; the step is 1.0 m when 0x400 (run) is
+ * set, else 0.35 m. Both directions set cancel out (the
+ * trunk applies +step then -step). Position is clamped
+ * to [1, 255] on both axes and z is RESET to
+ * TERRAIN_HEIGHT + 1 (25.0) on every move — the local
+ * region has no flying, no jumping, and no terrain
+ * following. */
+#define LP_LOCAL_REGION_MOVE_FORWARD 0x1
+#define LP_LOCAL_REGION_MOVE_BACK 0x2
+#define LP_LOCAL_REGION_MOVE_LEFT 0x4
+#define LP_LOCAL_REGION_MOVE_RIGHT 0x8
+#define LP_LOCAL_REGION_MOVE_RUN 0x400
+#define LP_LOCAL_REGION_MOVE_STEP_WALK 0.35f
+#define LP_LOCAL_REGION_MOVE_STEP_RUN 1.0f
+#define LP_LOCAL_REGION_POSITION_MIN 1.0f
+#define LP_LOCAL_REGION_POSITION_MAX 255.0f
+
+/* Avatar + prim identity (LocalGridServer.avatarUpdate /
+ * primitiveUpdate): an avatar's local id is
+ * 40 + (agentId.leastSignificantBits & 0x7FFF); its
+ * scale is (0.45, 0.6, 1.9) and its PCode is 47. A
+ * scene prim's PCode is 9. The four starter prims are
+ * pinned by lp_local_region_scene_object. */
+#define LP_LOCAL_REGION_AVATAR_LOCAL_ID_BASE 40
+#define LP_LOCAL_REGION_AVATAR_LOCAL_ID_MASK 0x7FFF
+#define LP_LOCAL_REGION_AVATAR_PCODE 47
+#define LP_LOCAL_REGION_PRIM_PCODE 9
+
+/* Region handshake (LocalGridServer.sendInitialRegion):
+ * AgentMovementComplete carries the spawn position, a
+ * (1, 0, 0) look-at, the region handle
+ * (REGION_X*256 << 32) | (REGION_Y*256), look-at 0 and
+ * 0 flags; RegionHandshake carries flags 13, the region
+ * name, the region id, false (no map?), WATER_HEIGHT,
+ * 1.0f, a zero UUID, then 4 zero UUIDs, 4 zero UUIDs,
+ * 4 x TERRAIN_HEIGHT, 4 x 0.0f. Then 256 LayerData
+ * packets (16x16 patches, LAYER_LAND), the four scene
+ * prims, and the avatar update. CompleteAgentMovement
+ * RESETS the peer to the spawn point before sending all
+ * of this; RegionHandshakeReply is acknowledged and
+ * otherwise ignored. */
+#define LP_LOCAL_REGION_HANDSHAKE_FLAGS 13
+#define LP_LOCAL_REGION_LAYER_DATA_PATCHES 256
+
+/* Inventory skeleton (LocalGridServer.inventorySkeleton /
+ * inventoryChildren / inventoryItem): the login reply's
+ * inventory-skeleton is exactly four folders — My
+ * Inventory (type_default 8, parent the zero UUID),
+ * Objects (6), Notecards (7), Textures (0) — and the
+ * FetchInventoryDescendents2 answers are: root -> the
+ * three child categories, version 1; Objects -> one item
+ * "Starter cube" (type 6); Notecards -> one item
+ * "Welcome" (type 7); Textures -> one item
+ * "Local texture" (type 0). Every item's desc is
+ * "Local region starter item" and type == inv_type. The
+ * folder/item/asset ids are deterministic nameUUIDs
+ * ("$root:$name", "$folderId:$name", "$itemId:asset")
+ * computed base-side — the shell NEVER derives them;
+ * lp_local_region_skeleton_* pins only names, types and
+ * parents. A fetch for any other folder id answers an
+ * empty folder list. */
+#define LP_LOCAL_REGION_SKELETON_FOLDER_COUNT 4
+#define LP_LOCAL_REGION_SKELETON_ITEM_COUNT 3
+#define LP_LOCAL_REGION_INVENTORY_ITEM_DESC "Local region starter item"
+
+/* ---- PR #23: endpoint + state ------------------------------ */
+
+/* LpLocalRegionEndpoint — what a started simulator
+ * listens on. host is the ADVERTISED host (127.0.0.1
+ * device-only, the private LAN address when shared);
+ * login_url is "http://<host>:<http_port>/login" and is
+ * the URL the shell shows (and the visitor adds as a
+ * custom grid). The bound ports may differ from the
+ * defaults when the server was started with port 0. */
+typedef struct LpLocalRegionEndpoint {
+    char host[64];
+    int http_port;
+    int udp_port;
+    char login_url[160];
+} LpLocalRegionEndpoint;
+
+/* LpLocalRegionSettings — the shell's start request.
+ * enabled false means "do not start" (the service
+ * equivalent on Android stops itself and clears the
+ * persisted flag); shareable true means "Share on
+ * Wi-Fi/LAN" (bind 0.0.0.0, advertise the private LAN
+ * address, require the invite code), false means
+ * "Device only" (bind 127.0.0.1, no invite code). The
+ * invite code itself is NOT in this struct — it lives
+ * in the shell's secure storage and the base reads it
+ * through the same prefs surface the Android Prefs
+ * uses. */
+typedef struct LpLocalRegionSettings {
+    int enabled;
+    int shareable;
+} LpLocalRegionSettings;
+
+/* LpLocalRegionStatus — the hosted simulator's lifecycle,
+ * mirroring LocalGridStatus (LocalGridService.kt):
+ * Stopped / Starting / Hosting / Failed. */
+typedef enum LpLocalRegionStatus {
+    LP_LOCAL_REGION_STOPPED = 0,
+    LP_LOCAL_REGION_STARTING = 1,
+    LP_LOCAL_REGION_HOSTING = 2,
+    LP_LOCAL_REGION_FAILED = 3
+} LpLocalRegionStatus;
+
+/* LpLocalRegionState — the current lifecycle snapshot
+ * the shell renders. login_url and invite_code are
+ * meaningful only while HOSTING (invite_code only when
+ * shareable); failure holds the start error while
+ * FAILED. A Failed status resets the persisted enabled
+ * flag (the Android service clears localGridEnabled on
+ * a start exception); a stop while not Failed reports
+ * Stopped. */
+typedef struct LpLocalRegionState {
+    LpLocalRegionStatus status;
+    char login_url[160];
+    int shareable;
+    char invite_code[16];
+    char failure[256];
+} LpLocalRegionState;
+
+/* LpLocalRegionSceneObject — one of the four pinned
+ * starter prims (LocalGridServer.SCENE_OBJECTS):
+ *   1: (128, 128, 25.0) 2x2x2
+ *   2: (134, 128, 25.5) 2x2x3
+ *   3: (122, 128, 25.0) 3x3x2
+ *   4: (128, 134, 25.0) 3x3x2
+ * z is TERRAIN_HEIGHT + 1 (25.0) except prim 2, which
+ * sits half a metre higher at 25.5. */
+typedef struct LpLocalRegionSceneObject {
+    int64_t local_id;
+    float x;
+    float y;
+    float z;
+    float sx;
+    float sy;
+    float sz;
+} LpLocalRegionSceneObject;
+
+/* ---- PR #23: pure helpers (computed by the stub) ------------ */
+
+/* LocalGridServer.normalizeName: trim, strip every
+ * character outside [A-Za-z0-9' -], trim again, take at
+ * most 31 characters; a blank result becomes the
+ * fallback ("Resident" / "Visitor" at the call site).
+ * Returns 0 and fills out on success; 1 when out is
+ * NULL, out_len is 0, or fallback is NULL. The fallback
+ * is copied verbatim (it is already clean). */
+int lp_local_region_normalize_name(const char* input, const char* fallback,
+                                   char* out, size_t out_len);
+
+/* LocalGridService.isPrivateLanAddress: 1 when host is a
+ * private LAN IPv4 address — first octet 10, or
+ * 172.16..172.31, or 192.168 — else 0 (including NULL,
+ * malformed, loopback, and public addresses). The LAN
+ * address itself is picked shell-side from the up,
+ * non-loopback, non-virtual interfaces, Wi-Fi first;
+ * no private address found is a start failure ("No
+ * private Wi-Fi/LAN address found. Connect to Wi-Fi
+ * or choose device-only mode."). */
+int lp_local_region_is_private_lan_address(const char* host);
+
+/* Endpoint URL builders (LocalGridServer.Endpoint):
+ * login_url is "http://<host>:<http_port>/login";
+ * grid_info_url is "http://<host>:<http_port>/
+ * get_grid_info" (the /get_grid_info answer carries
+ * gridnick "linkpointlocal", gridname "Linkpoint
+ * Local", and the login URL). Returns 0 on success, 1
+ * when host/out is NULL, out_len is 0, the port is out
+ * of range (1..65535), or the URL does not fit. */
+int lp_local_region_login_url(const char* host, int http_port,
+                              char* out, size_t out_len);
+int lp_local_region_grid_info_url(const char* host, int http_port,
+                                  char* out, size_t out_len);
+
+/* Grid-key rules (Login.kt, PR #23): 1 when key is
+ * exactly "local". lp_local_region_grid_key_for_legacy
+ * maps the legacy "mock" key to "local" (Grid.byKey
+ * returns LOCAL for LEGACY_MOCK_KEY) and copies any
+ * other key unchanged — the Linux shell applies it to
+ * the saved grid key at load, the same migration the
+ * Android Prefs.gridKey getter performs. Returns 0 on
+ * success, 1 on a NULL argument or an out buffer that
+ * does not fit. */
+int lp_local_region_is_local_grid_key(const char* key);
+int lp_local_region_grid_key_for_legacy(const char* key,
+                                        char* out, size_t out_len);
+
+/* Invite-code shape (Prefs.localGridAccessCode): 1
+ * when code is exactly 8 decimal digits (the generated
+ * shape: SecureRandom nextInt(100_000_000), zero-padded
+ * to 8), else 0 (including NULL). This checks the
+ * SHAPE only — a well-formed code can still be the
+ * wrong code; the server answers that with reason
+ * "key". */
+int lp_local_region_invite_code_is_wellformed(const char* code);
+
+/* Movement math (LocalGridServer.movePeer): the step
+ * for a controls bitmask — 1.0 m when the run bit
+ * (0x400) is set, else 0.35 m. lp_local_region_move_
+ * delta fills *dx and *dy from the four direction bits
+ * (0x1 +x, 0x2 -x, 0x4 +y, 0x8 -y): opposite bits
+ * cancel, exactly as the trunk's sequential += / -=.
+ * lp_local_region_clamp_position coerces x and y into
+ * [1, 255] and sets *out_z to TERRAIN_HEIGHT + 1.
+ * Each returns 0 on success, 1 on a NULL out pointer. */
+float lp_local_region_move_step(int controls);
+int lp_local_region_move_delta(int controls, float* dx, float* dy);
+int lp_local_region_clamp_position(float x, float y,
+                                   float* out_x, float* out_y, float* out_z);
+
+/* LocalGridServer.avatarUpdate: the avatar local id is
+ * 40 + (agentId.leastSignificantBits & 0x7FFF). */
+int lp_local_region_avatar_local_id(int64_t agent_least_significant_bits);
+
+/* Region handle (sendInitialRegion AgentMovementComplete):
+ * (region_x * 256 << 32) | (region_y * 256), where
+ * region_x / region_y are the REGION_X / REGION_Y
+ * grid coordinates (1000 / 1000 for the local region).
+ * For the local region the handle is
+ * (256000ULL << 32) | 256000. */
+uint64_t lp_local_region_region_handle(int32_t region_x, int32_t region_y);
+
+/* Chat cap (handlePacket ChatFromViewer): the visible
+ * length of a chat text of the given length — the
+ * length itself when <= 1024, else 1024; 0 for a
+ * negative length. */
+int lp_local_region_chat_visible_length(int length);
+
+/* The four pinned starter prims, in SCENE_OBJECTS
+ * order (local ids 1..4). Returns 0 and fills out on
+ * success; 1 when index is outside 0..3 or out is
+ * NULL. */
+int lp_local_region_scene_object(int index, LpLocalRegionSceneObject* out);
+
+/* Inventory skeleton (inventorySkeleton /
+ * inventoryChildren / inventoryItem): folder index
+ * 0..3 fills name (up to 63 chars + NUL), type_default
+ * and parent_name ("My Inventory" has the empty
+ * parent name — its parent is the zero UUID):
+ *   0 "My Inventory" 8, parent ""
+ *   1 "Objects" 6, parent "My Inventory"
+ *   2 "Notecards" 7, parent "My Inventory"
+ *   3 "Textures" 0, parent "My Inventory"
+ * Item index 0..2 fills name, type and folder_name:
+ *   0 "Starter cube" 6, folder "Objects"
+ *   1 "Welcome" 7, folder "Notecards"
+ *   2 "Local texture" 0, folder "Textures"
+ * Returns 0 on success, 1 on a bad index or a NULL
+ * out pointer. The UUIDs are NOT here: folder, item
+ * and asset ids are deterministic nameUUIDs the base
+ * computes from these names; the shell displays the
+ * names the login reply already carries. */
+int lp_local_region_skeleton_folder(int index, char* name, size_t name_len,
+                                    int32_t* type_default, char* parent_name,
+                                    size_t parent_name_len);
+int lp_local_region_skeleton_item(int index, char* name, size_t name_len,
+                                  int32_t* type, char* folder_name,
+                                  size_t folder_name_len);
+
+/* ---- PR #23: session verbs --------------------------------- */
+
+/* Start the hosted simulator (LocalGridService
+ * onStartCommand + LocalGridServer.start): binds the
+ * HTTP + UDP sockets (device-only: 127.0.0.1, no invite
+ * code; shareable: 0.0.0.0, private LAN address, invite
+ * code from secure storage), loads the persisted
+ * residents file, and starts the accept + UDP threads.
+ * A second start while running is an error (the trunk
+ * check()s "Local simulator is already running"). On
+ * success fills out_endpoint (the bound ports may
+ * differ from the defaults) and the status becomes
+ * Hosting; on failure the status becomes Failed with
+ * the message, and the persisted enabled flag is
+ * cleared. Returns LP_NOT_LINKED until the export
+ * lands; LP_INVALID_ARGUMENT when settings or
+ * out_endpoint is NULL. */
+LpStatus lp_local_region_start(const LpLocalRegionSettings* settings,
+                               LpLocalRegionEndpoint* out_endpoint);
+
+/* Stop the hosted simulator (LocalGridService.onDestroy /
+ * stopServer): closes both sockets, shuts the worker
+ * pool down, clears peers, circuits and capability
+ * owners. Returns LP_NOT_LINKED until the export lands. */
+LpStatus lp_local_region_stop(void);
+
+/* Current lifecycle snapshot (LocalGridRuntime.status):
+ * Stopped / Starting / Hosting (with login_url,
+ * shareable, invite_code) / Failed (with the failure
+ * message). Returns LP_NOT_LINKED until the export
+ * lands; LP_INVALID_ARGUMENT when out is NULL. */
+LpStatus lp_local_region_status(LpLocalRegionState* out);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no HTTP server / socket symbol
+ * (LocalGridServer binds its own ServerSocket +
+ * DatagramSocket base-side; the shell never opens a
+ * socket for the simulator — the only localhost port
+ * this work uses is the mirror coordinator's 18777);
+ * no UDP PacketCodec encode/decode symbol (base-
+ * internal); no terrain DCT encoder symbol
+ * (FlatTerrainEncoder is base-internal; the shell
+ * receives LayerData like any other region); no
+ * XML-RPC methodResponse / parseMethodCall symbol
+ * (XmlRpc is base-internal; the shell logs in through
+ * LoginClient); no account/root/inventory-id
+ * derivation symbol (nameUUIDFromBytes is base-
+ * internal; ids arrive in the login reply); no
+ * foreground-service / notification symbol (Android-
+ * only; the Linux lifecycle is a systemd user unit /
+ * tray indicator in the parameters doc); no LAN
+ * interface enumeration symbol (shell-side Qt/network
+ * code — only the private-LAN rule is a pure helper);
+ * no invite-code hash symbol (LoginClient.hashPassword
+ * comparison is base-internal; the shell stores the
+ * code, never hashes it); no seed-capability /
+ * event-queue / inventory-fetch verb (those travel
+ * over the normal LoginClient / ViewerSession paths
+ * once logged in — the shell reuses the existing
+ * login + inventory verbs); no script / physics /
+ * upload / crossing symbol (PR #23 implements none
+ * of them — "not implemented" is the trunk's own
+ * statement, not a gap to fill here); no mock-grid
+ * symbol (the "mock" preset is GONE — byKey maps it
+ * to LOCAL, it is never a grid of its own). */
+
 }
 #endif
 

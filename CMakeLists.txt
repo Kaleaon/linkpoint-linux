@@ -713,6 +713,30 @@ add_executable(pr22_inventory_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(pr22_inventory_harness PRIVATE include)
 
+# pr23_local_region_harness — mirror cycle 180 (Dec 5, 2026): PR #23
+# on-device local region simulator in include/linkpoint_base.h
+# (the "PR #23: on-device local region simulator" section).
+# The pure helpers (name normalisation, private-LAN test, URL
+# building, legacy-key migration, invite-code shape, movement
+# math, avatar local-id, region handle, chat cap, scene
+# objects, inventory skeleton) are computed by the stub FOR
+# REAL from LocalGridServer.kt / LocalGridService.kt /
+# Login.kt / XmlRpc.kt / Prefs.kt at Android b9b7629c and
+# are checked against the trunk test vectors
+# (LocalGridServerTest, LoginTest). The session verbs
+# (lp_local_region_start, lp_local_region_stop,
+# lp_local_region_status) return LP_NOT_LINKED: a LINK
+# CHECK ONLY. No live simulator leg is claimed (no .so, no
+# Qt 6, no Filament 3D view yet). The Qt 6 consumption
+# (settings panel, keyboard-first Tab/Enter/Esc, resizable
+# window, XDG config, systemd user unit / tray indicator)
+# is specified in docs/PR23-LOCAL-REGION-PARAMETERS.md,
+# not probed here.
+add_executable(pr23_local_region_harness
+    tools/pr23_local_region_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(pr23_local_region_harness PRIVATE include)
+
 # Layout packs + theme support harness (no Qt) ---------------------
 # Mirror cycle 35 (Dec 1, 2026): the layout-packs + theme surface
 # in include/linkpoint_base.h (the "Layout packs + theme support"

@@ -30087,4 +30087,268 @@ LpStatus lp_prim_volume_mesh_bounds(const LpPrimMesh* mesh,
     return LP_NOT_LINKED;
 }
 
+/* ---- PR #23: on-device local region simulator (mirror cycle 180,
+ * Android PR #23, merge b9b7629c) ----
+ * The pure helpers are computed here for real, no base state — the
+ * same standing as the PR #22 pure helpers: name normalisation,
+ * the private-LAN test, URL building, the legacy-key migration,
+ * the invite-code shape, movement math, the avatar local-id
+ * formula, the region handle, the chat cap, the scene objects
+ * and the inventory skeleton are pinned contract rules that pass
+ * against the stub by design. The session verbs (start / stop /
+ * status) fail honestly with LP_NOT_LINKED: the server, the
+ * sockets, the residents file and the capability tokens all
+ * live in the base. A caller that mistakes the stub's pure
+ * numbers for a running local region is still wrong about
+ * every peer: no login ever reaches a simulator through
+ * this surface. */
+
+namespace {
+
+bool pr23_is_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
+bool pr23_is_name_char(char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+           (c >= '0' && c <= '9') || c == '\'' || c == ' ' || c == '-';
+}
+
+bool pr23_is_digit(char c) {
+    return c >= '0' && c <= '9';
+}
+
+/* Parse one dotted-quad octet: digits only, 0..255, no sign,
+ * no empty part, no leading/trailing junk. Advances *pos past
+ * the digits. */
+bool pr23_parse_octet(const char* s, size_t len, size_t* pos, int* out) {
+    size_t i = *pos;
+    if (i >= len || !pr23_is_digit(s[i])) return false;
+    int value = 0;
+    while (i < len && pr23_is_digit(s[i])) {
+        value = value * 10 + (s[i] - '0');
+        if (value > 255) return false;
+        i++;
+    }
+    *pos = i;
+    *out = value;
+    return true;
+}
+
+int pr23_build_url(const char* host, int http_port, const char* path,
+                   char* out, size_t out_len) {
+    if (host == nullptr || host[0] == '\0' || out == nullptr || out_len == 0) return 1;
+    if (http_port < 1 || http_port > 65535) return 1;
+    int n = std::snprintf(out, out_len, "http://%s:%d%s", host, http_port, path);
+    if (n < 0 || static_cast<size_t>(n) >= out_len) return 1;
+    return 0;
+}
+
+} // namespace
+
+int lp_local_region_normalize_name(const char* input, const char* fallback,
+                                   char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0 || fallback == nullptr) return 1;
+    const char* s = input != nullptr ? input : "";
+    /* Trim, strip disallowed characters, trim again, take 31 —
+     * the trunk's normalizeName order. */
+    std::string cleaned;
+    for (const char* p = s; *p != '\0'; p++) {
+        if (pr23_is_name_char(*p)) cleaned.push_back(*p);
+    }
+    size_t begin = 0;
+    while (begin < cleaned.size() && pr23_is_space(cleaned[begin])) begin++;
+    size_t end = cleaned.size();
+    while (end > begin && pr23_is_space(cleaned[end - 1])) end--;
+    std::string result = cleaned.substr(begin, end - begin);
+    if (result.size() > LP_LOCAL_REGION_NAME_MAX_CHARS) {
+        result.resize(LP_LOCAL_REGION_NAME_MAX_CHARS);
+    }
+    if (result.empty()) result = fallback;
+    if (result.size() + 1 > out_len) return 1;
+    std::strncpy(out, result.c_str(), out_len);
+    out[out_len - 1] = '\0';
+    return 0;
+}
+
+int lp_local_region_is_private_lan_address(const char* host) {
+    if (host == nullptr || host[0] == '\0') return 0;
+    size_t len = std::strlen(host);
+    size_t pos = 0;
+    int octets[4];
+    for (int i = 0; i < 4; i++) {
+        if (!pr23_parse_octet(host, len, &pos, &octets[i])) return 0;
+        if (i < 3) {
+            if (pos >= len || host[pos] != '.') return 0;
+            pos++;
+        }
+    }
+    if (pos != len) return 0;
+    if (octets[0] == 10) return 1;
+    if (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31) return 1;
+    if (octets[0] == 192 && octets[1] == 168) return 1;
+    return 0;
+}
+
+int lp_local_region_login_url(const char* host, int http_port,
+                              char* out, size_t out_len) {
+    return pr23_build_url(host, http_port, "/login", out, out_len);
+}
+
+int lp_local_region_grid_info_url(const char* host, int http_port,
+                                  char* out, size_t out_len) {
+    return pr23_build_url(host, http_port, "/get_grid_info", out, out_len);
+}
+
+int lp_local_region_is_local_grid_key(const char* key) {
+    if (key == nullptr) return 0;
+    return std::strcmp(key, LP_LOCAL_REGION_GRID_KEY) == 0 ? 1 : 0;
+}
+
+int lp_local_region_grid_key_for_legacy(const char* key,
+                                        char* out, size_t out_len) {
+    if (key == nullptr || out == nullptr || out_len == 0) return 1;
+    const char* value = std::strcmp(key, LP_LOCAL_REGION_LEGACY_MOCK_KEY) == 0
+                            ? LP_LOCAL_REGION_GRID_KEY : key;
+    if (std::strlen(value) + 1 > out_len) return 1;
+    std::strncpy(out, value, out_len);
+    out[out_len - 1] = '\0';
+    return 0;
+}
+
+int lp_local_region_invite_code_is_wellformed(const char* code) {
+    if (code == nullptr) return 0;
+    if (std::strlen(code) != LP_LOCAL_REGION_INVITE_CODE_LENGTH) return 0;
+    for (int i = 0; i < LP_LOCAL_REGION_INVITE_CODE_LENGTH; i++) {
+        if (!pr23_is_digit(code[i])) return 0;
+    }
+    return 1;
+}
+
+float lp_local_region_move_step(int controls) {
+    return (controls & LP_LOCAL_REGION_MOVE_RUN) != 0
+               ? LP_LOCAL_REGION_MOVE_STEP_RUN
+               : LP_LOCAL_REGION_MOVE_STEP_WALK;
+}
+
+int lp_local_region_move_delta(int controls, float* dx, float* dy) {
+    if (dx == nullptr || dy == nullptr) return 1;
+    float step = lp_local_region_move_step(controls);
+    *dx = ((controls & LP_LOCAL_REGION_MOVE_FORWARD) != 0 ? step : 0.0f) -
+          ((controls & LP_LOCAL_REGION_MOVE_BACK) != 0 ? step : 0.0f);
+    *dy = ((controls & LP_LOCAL_REGION_MOVE_LEFT) != 0 ? step : 0.0f) -
+          ((controls & LP_LOCAL_REGION_MOVE_RIGHT) != 0 ? step : 0.0f);
+    return 0;
+}
+
+int lp_local_region_clamp_position(float x, float y,
+                                   float* out_x, float* out_y, float* out_z) {
+    if (out_x == nullptr || out_y == nullptr || out_z == nullptr) return 1;
+    *out_x = x < LP_LOCAL_REGION_POSITION_MIN ? LP_LOCAL_REGION_POSITION_MIN
+             : (x > LP_LOCAL_REGION_POSITION_MAX ? LP_LOCAL_REGION_POSITION_MAX : x);
+    *out_y = y < LP_LOCAL_REGION_POSITION_MIN ? LP_LOCAL_REGION_POSITION_MIN
+             : (y > LP_LOCAL_REGION_POSITION_MAX ? LP_LOCAL_REGION_POSITION_MAX : y);
+    *out_z = LP_LOCAL_REGION_TERRAIN_HEIGHT + 1.0f;
+    return 0;
+}
+
+int lp_local_region_avatar_local_id(int64_t agent_least_significant_bits) {
+    return LP_LOCAL_REGION_AVATAR_LOCAL_ID_BASE +
+           static_cast<int>(agent_least_significant_bits &
+                            LP_LOCAL_REGION_AVATAR_LOCAL_ID_MASK);
+}
+
+uint64_t lp_local_region_region_handle(int32_t region_x, int32_t region_y) {
+    return (static_cast<uint64_t>(static_cast<int64_t>(region_x) * 256) << 32) |
+           static_cast<uint64_t>(static_cast<int64_t>(region_y) * 256);
+}
+
+int lp_local_region_chat_visible_length(int length) {
+    if (length <= 0) return 0;
+    return length > LP_LOCAL_REGION_CHAT_MAX_CHARS ? LP_LOCAL_REGION_CHAT_MAX_CHARS
+                                                  : length;
+}
+
+int lp_local_region_scene_object(int index, LpLocalRegionSceneObject* out) {
+    static const LpLocalRegionSceneObject kObjects[4] = {
+        {1, 128.0f, 128.0f, 25.0f, 2.0f, 2.0f, 2.0f},
+        {2, 134.0f, 128.0f, 25.5f, 2.0f, 2.0f, 3.0f},
+        {3, 122.0f, 128.0f, 25.0f, 3.0f, 3.0f, 2.0f},
+        {4, 128.0f, 134.0f, 25.0f, 3.0f, 3.0f, 2.0f},
+    };
+    if (out == nullptr || index < 0 || index > 3) return 1;
+    *out = kObjects[index];
+    return 0;
+}
+
+int lp_local_region_skeleton_folder(int index, char* name, size_t name_len,
+                                    int32_t* type_default, char* parent_name,
+                                    size_t parent_name_len) {
+    struct Row { const char* name; int32_t type; const char* parent; };
+    static const Row kFolders[4] = {
+        {"My Inventory", 8, ""},
+        {"Objects", 6, "My Inventory"},
+        {"Notecards", 7, "My Inventory"},
+        {"Textures", 0, "My Inventory"},
+    };
+    if (index < 0 || index > 3 || name == nullptr || name_len == 0 ||
+        type_default == nullptr || parent_name == nullptr || parent_name_len == 0) {
+        return 1;
+    }
+    if (std::strlen(kFolders[index].name) + 1 > name_len ||
+        std::strlen(kFolders[index].parent) + 1 > parent_name_len) {
+        return 1;
+    }
+    std::strncpy(name, kFolders[index].name, name_len);
+    name[name_len - 1] = '\0';
+    *type_default = kFolders[index].type;
+    std::strncpy(parent_name, kFolders[index].parent, parent_name_len);
+    parent_name[parent_name_len - 1] = '\0';
+    return 0;
+}
+
+int lp_local_region_skeleton_item(int index, char* name, size_t name_len,
+                                  int32_t* type, char* folder_name,
+                                  size_t folder_name_len) {
+    struct Row { const char* name; int32_t type; const char* folder; };
+    static const Row kItems[3] = {
+        {"Starter cube", 6, "Objects"},
+        {"Welcome", 7, "Notecards"},
+        {"Local texture", 0, "Textures"},
+    };
+    if (index < 0 || index > 2 || name == nullptr || name_len == 0 ||
+        type == nullptr || folder_name == nullptr || folder_name_len == 0) {
+        return 1;
+    }
+    if (std::strlen(kItems[index].name) + 1 > name_len ||
+        std::strlen(kItems[index].folder) + 1 > folder_name_len) {
+        return 1;
+    }
+    std::strncpy(name, kItems[index].name, name_len);
+    name[name_len - 1] = '\0';
+    *type = kItems[index].type;
+    std::strncpy(folder_name, kItems[index].folder, folder_name_len);
+    folder_name[folder_name_len - 1] = '\0';
+    return 0;
+}
+
+LpStatus lp_local_region_start(const LpLocalRegionSettings* settings,
+                               LpLocalRegionEndpoint* out_endpoint) {
+    if (settings == nullptr || out_endpoint == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_local_region_stop(void) {
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_local_region_status(LpLocalRegionState* out) {
+    if (out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_NOT_LINKED;
+}
+
 } // extern "C"
