@@ -14181,3 +14181,133 @@ c1e2badd9372b25fe233e10d29c5d8fde9484d61 == local parent
 tree — no push race; ref updated, no 422 on the first
 attempt; remote head re-read after = b00832a5, parent =
 535b1f16).
+
+## Mirror cycle 145 — be19cf5b slice 7 (LAST slice): O4 panel migrations + PANELS launcher (Dec 4, 2026)
+- TARGET: be19cf5b slice 7 — O4 panel migrations + PANELS
+  launcher, LANDED on linkpoint-pc remote main be19cf5b
+  (local twin c257520, tree ac5a4e02; 13-file bundle, +1169/−40).
+  Read ONLY the PcDockedWindow.kt slice (migratedPanelIds,
+  renderPanelsLauncher, panelLauncherEntries,
+  togglePanelFromLauncher) + the PcLayoutModel.kt mute_list
+  default hunk + the SelfTest.kt O4 launcher vector and the
+  V-O2-3 / V-O2-10 updates from that twin. Do NOT fold in:
+  O7-a slice 1 (cycle 138), chat modernisation (cycle 139),
+  inventory favourites (cycle 140), minimap rings/wedge
+  (cycle 141), adaptive quality (cycle 142), font scaling
+  (cycles 143/144) — and NOT the viewport-save keys +
+  atomic-save/viewport-load hunks in the same two files
+  (O7-a slice-1 material, cycle 138) or pass 3 (a later PC
+  commit: cache/diagnostics/offline_grid/grid_console
+  FLOATING defaults, asset_upload registry entry).
+- LANDED: O4 panels-launcher C ABI contract in
+  include/linkpoint_base.h (LP_LAYOUT_PANELS_LAUNCHER_*_DP
+  geometry 6/6/110/26; LP_LAYOUT_PANELS_LAUNCHER_O4_COUNT
+  14; LP_LAYOUT_DOCKED_MIGRATED_COUNT 10 -> 24 — the single
+  migrated set; lp_layout_panels_launcher_count/id (entries
+  over an explicit builder set: registry order, bridge
+  extras last), lp_layout_panels_launcher_entry_label
+  ("Close <title>" / title), lp_layout_panels_launcher_toggle
+  (open closes, closed raises); opaque LpGuardedPanelCache
+  + create/destroy/build/count — the builder runs exactly
+  once per window; LP_DOCKED_HOME_LAUNCHER = 7, the new
+  home-chain arm: a closed migrated panel's home is the
+  PANELS launcher, checked BEFORE the floating-default arm,
+  a raise target not a live location) + the mute_list DEF
+  default HIDDEN -> FLOATING in the stub registry (the
+  PcLayoutModel.kt:184 fix — HIDDEN made openPanel a no-op)
+  + tools/o4_panels_harness.cpp (V-O4-1..V-O4-9, 150 checks)
+  + stub extension + CMake target +
+  docs/O4-PANELS-LAUNCHER-PARAMETERS.md + README status
+  update (107 harnesses / 9536 checks).
+- Pinned from pc-seed c257520 (read-only reference): the
+  24-id migrated set (O2 10 + O4 pass-2 14); the launcher
+  geometry (6, 6, 110, 26, POPUP_LAYER); the entries rule
+  (registry order + extras last); the toggle semantics;
+  the live titles map IS the tab titles (Main.kt:3385), so
+  the Linux labels come from the tab table; the SelfTest p2
+  O4 launcher vector — reproduced as V-O4-2 (24 entries,
+  the seven PC-pinned ids, asset_upload absent, inventory
+  out of the strip, mute_list DEF FLOATING); the PC V-O2-4
+  when-chain with its new LAUNCHER arm (checked before the
+  floating-default arm — a closed migrated FLOATING-default
+  panel maps LAUNCHER, not FLOATING). Translated to Linux
+  parameters: QToolButton "PANELS ▾" + QMenu specified-not-
+  built (no Qt 6 on VM), keyboard-first Tab/Enter/Esc,
+  per-window guarded-builder cache, no new config file.
+- Two harness-side corrections owned in-cycle (my own
+  scaffolding, not stub bugs): the first o4 draft checked
+  the mute_list STATE slot as FLOATING — the O1 canonical
+  closed shape keeps it HIDDEN with no prev slot; only the
+  DEF default changed (V-O4-6 now pins DEF FLOATING + state
+  HIDDEN + openPanel restoring FLOATING); and the first
+  draft checked closed floating panels' home as FLOATING —
+  the PC chain puts the LAUNCHER arm first, so they map
+  LAUNCHER (V-O2-4 / V-O4-6 updated, and the stub gained
+  the LAUNCHER arm). A real stub bug caught by the
+  compiler: the first o4_launcher_id_at draft returned
+  `def.id` — LpPanelDef.id is a char[32] value array, so
+  that was a dangling pointer to a local; rewritten to
+  copy into a caller buffer (and to return
+  LP_INVALID_ARGUMENT on a short buffer).
+- The O2 harness's stale vectors updated to the slice-7
+  truth: V-O2-3 (Groups a launcher panel, asset_upload
+  the only strip id at index 0), V-O2-4 (LAUNCHER homes,
+  live NOWHERE), V-O2-6 (closed friends' home is
+  LAUNCHER), V-O2-10 (inventory a launcher panel, not a
+  strip slot). Docs updated to match: O2 §4 + home-chain
+  list + vector table + traps, O1 mute_list row + note,
+  O7A §5 (the mute_list change it deferred is now landed).
+- Deliberately NOT declared: no Qt widget / QToolButton /
+  QMenu symbol, no Swing/JButton/JPopupMenu symbol, no
+  O7-a slice-1 symbol, no pass-3 symbol (cache /
+  diagnostics / offline_grid / grid_console FLOATING
+  defaults, asset_upload registry entry), no per-panel
+  builder symbol (builders are shell-side; the launcher
+  takes the builder set as an explicit argument),
+  no Filament/renderer symbol, no live-session symbol.
+- Base-seed untouched (U-67 in flight there; Session 2
+  flag blocks base-seed ops). Login screen + start-location
+  control + animesh + E-1 + U-59 + E-3 + voice-gate + U-60
+  + eviction + camera + camera-floater + light-fade +
+  LOD-policy + LOD-UI + retry-teleport + teleport-overlay +
+  U-62 + E-3-remainder + U-64 + U-67 + U-68 + adaptive
+  quality + i18n catalogue + font scaling contracts
+  untouched.
+- Verified: o4_panels harness compiles clean (g++
+  -std=c++17 -Wall -Wextra, zero warnings) + runs, 150/150
+  [ok]; o2_docked harness re-run after the stub change,
+  195/195 [ok] (193 cycle-144 baseline + 2: the extra
+  LAUNCHER checks in V-O2-4); full suite TOTAL 9536 [ok]
+  across 107 harnesses (9384 cycle-144 baseline + 2 o2
+  drift + 150 new — exact, no other drift; keyed join of
+  per-harness counts shows zero drift, the only new line
+  is o4_panels_harness), 0 "[FAIL]" lines anywhere, zero
+  compile warnings, all exits 0. Sweep-method note: the
+  i18n_catalogue harness is CWD-sensitive (it reads
+  i18n/*.ts relative to the working directory) — the first
+  sweep run from the scratch dir failed its 3 reads (0
+  checks); re-run from the repo root it passes 48/48, and
+  the run log line is corrected to that. Run log at goal
+  hidden_files/scratch-c145-linux/run_all.log. Local
+  OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start and close, no
+  restore needed); nothing downloaded, suite binaries
+  built into the scratch dir on the home disk, binaries
+  removed after the run, log kept. Disk 62 GB free at cycle
+  close — ABOVE the 55 GB floor.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live O4 legs
+  L-O4-1–L-O4-5 wait on the .so + Qt 6 + a live session;
+  the O7-a slice-2 frame wiring is queued; K-FS-1 (count
+  semantics) awaits the coordinator.
+
+PUSH (cycle 145): local commit e998c65, pushed to
+Kaleaon/linkpoint-linux main as
+52b125d65d0a4ee5c8dfca301be3e73f4e826ac2 (remote tree
+8fd74681dcfbbdd1b7b34c2d34e6b5d48fcc3a88 == local tree,
+verified; remote head read fresh immediately before push was
+still d867c01f57c75ded431896f8ed91563b0ad6d61c, tree
+da84aef01d9181d3bc1339896097468f808dcc30 == local parent
+tree — no push race; ref PATCHed, no 422 on the first
+attempt; remote head re-read after = 52b125d6, parent =
+d867c01f).
