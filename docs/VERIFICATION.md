@@ -14311,3 +14311,88 @@ da84aef01d9181d3bc1339896097468f808dcc30 == local parent
 tree — no push race; ref PATCHed, no 422 on the first
 attempt; remote head re-read after = 52b125d6, parent =
 d867c01f).
+
+## Mirror cycle 146 — Shout ring 96-vs-100: Firestorm-source confirmation + fix (Dec 4, 2026)
+- TARGET: minimap Shout range ring, 96 m as-shipped on all
+  five (cycle 141) vs 100 m — Firestorm-source confirmation
+  owed since cycle 141, coordinator-owned catch-up item.
+  Rule: source says 100 -> change the ring constant to 100
+  in the shell; source says 96 -> record the confirmation,
+  change nothing; inconclusive -> record honestly, change
+  nothing. Never guess the value.
+- SOURCE (verified from the source itself, NOT from the
+  coordinator's pre-check): Firestorm
+  indra/newview/llnetmap.cpp:893 (master, blob
+  7aebc317d727bf0fc713501370d3294b2dc2063d) draws the shout
+  ring at LFSimFeatureHandler::shoutRange(); that handler
+  defaults to 100 (lfsimfeaturehandler.cpp:39,
+  mShoutRange(100), blob
+  79c93ef5db1bd2c7a6dd9a1aec96e7b7625fea09), overridable
+  per-sim only via the "shout-range" OpenSimExtras feature
+  (:105, default 100), reset to 100 on region change
+  (:263); the commented-out upstream lines just above
+  (:890) drew drawRing(100.0, ...). No 96 appears anywhere
+  in Firestorm's chat-range path (the only "96" in
+  llnetmap.cpp is inside 4096, MAP_SCALE_MAX). The
+  coordinator's warned-about code-search pin (three files
+  at ref 847bfc54 with no SHOUT/CHAT_ match) was NOT used.
+  The official viewer's current develop llnetmap.cpp has
+  no chat-ring drawing at all (blob
+  c9dd6c97704e789fc5526c6368781f5b6fc576ff), so Firestorm
+  is the governing minimap source here. Verdict: 100.
+- LANDED: LP_MINIMAP_RING_SHOUT_M 96.0 -> 100.0 in
+  include/linkpoint_base.h (K-MM-R1 block rewritten as
+  RESOLVED with the citation; lp_minimap_range_ring doc
+  now "2 = Shout 100 m"); the stub ring table follows the
+  #define (tools/linkpoint_base_stub.cpp:8829, unchanged);
+  tools/minimap_rings_harness.cpp vectors updated
+  (V-MM-R1c pins 100.0; V-MM-R2c radius(100 m, span 256 m,
+  300 px) == 117.1875 px; V-MM-R3i edge case now span
+  200 m, radius exactly 150 px == canvas/2; V-MM-R7b/c
+  use 100.0); docs/MINIMAP-RINGS-PARAMETERS.md updated
+  (table, MEDIUM 234.375 px / FAR 117.1875 px, K-MM-R1
+  RESOLVED with the citation, L-MM-R4 resolved); the
+  CMakeLists.txt minimap comment and the
+  adaptive_quality_harness.cpp K-MM-R1 cross-reference
+  updated. No other file changed: the shadow/draw-distance
+  96s (LP_RENDER_SHADOW_MAX_CASTER_DISTANCE 96.0f, Low-Mid
+  96 m) are unrelated and untouched; the cycle-141
+  VERIFICATION record below is history and stands.
+- VERIFIED: minimap_rings harness compiles clean
+  (g++ -std=c++17 -Wall -Wextra, zero warnings) + runs,
+  55/55 [ok]; full suite TOTAL 9536 [ok] across 107
+  harnesses (9488 sweep + 48 i18n re-run from the repo
+  root — the i18n_catalogue harness is CWD-sensitive, same
+  as cycle 145), keyed join vs the cycle-145 run_all.log
+  shows ZERO drift, 0 "[FAIL]" lines anywhere, zero
+  compile warnings, all exits 0. Run log at goal
+  hidden_files/scratch-c146-linux/run_all.log. Local
+  OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start and close, no
+  restore needed); nothing downloaded, suite binaries
+  built into the scratch dir on the home disk, binaries
+  removed after the run, log kept. Disk 62 GB free at cycle
+  close — ABOVE the 55 GB floor.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live Shout-ring leg
+  (L-MM-R1/L-MM-R4: rings drawn at CLOSE/MEDIUM/FAR with
+  the shout ring at 100 m) waits on the .so + Qt 6 + a live
+  session — and no live two-avatar 96–100 m Shout-range
+  leg is feasible here, so it is recorded as NOT RUN, not
+  faked. The other four platforms fix together per the
+  coordinator's rule.
+
+PUSH (cycle 146): local commit db4958f, pushed to
+Kaleaon/linkpoint-linux main as
+4e134f76bfc8c59d4df93db1871a3d79d203e889 (remote tree
+5a73bc987590c80e8c4ac02feae1066d93c07bc3 == local tree,
+verified; remote head read fresh immediately before push was
+still 63da54da0c99031b636637ef45f1fa21b64dcf51, tree
+a9d6af7cbbf1d698e02f5101991199da3adcd369 == local parent
+tree — no push race; ref PATCHed, no 422 on the first
+attempt; remote head re-read after = 4e134f76, parent =
+63da54da). Push note: the first api_push_generic.py run
+404'd on /git/blobs — GH_REPO_NAME was passed as
+"Kaleaon/linkpoint-linux" but the script already prefixes
+"Kaleaon/", so the repo path doubled; retried with
+GH_REPO_NAME=linkpoint-linux and it landed first try.
