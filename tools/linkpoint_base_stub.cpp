@@ -28773,4 +28773,227 @@ LpStatus lp_diagnostics_face_line_prefix(int32_t face_index,
     return LP_OK;
 }
 
+/* ---- .anim joint constraints (Phase 1), mirror cycle 175 ----
+ * Pure helpers computed for real (transcribed from
+ * AnimConstraints.kt at Android e62cc9fb); the stateful solve
+ * fails honestly LP_NOT_LINKED — the base has NO exported C
+ * ABI yet (no @CName exports, no .so). */
+
+static float c175_clamp01(float v) {
+    return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+}
+
+static float c175_vec_len(const LpVec3* v) {
+    return std::sqrt(v->x * v->x + v->y * v->y + v->z * v->z);
+}
+
+static LpQuat c175_normalize_quat(LpQuat q) {
+    float n = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    if (n > 1e-6f) {
+        q.x /= n;
+        q.y /= n;
+        q.z /= n;
+        q.w /= n;
+    } else {
+        q.x = 0.0f;
+        q.y = 0.0f;
+        q.z = 0.0f;
+        q.w = 1.0f;
+    }
+    return q;
+}
+
+static float c175_read_le_float(const unsigned char* p) {
+    float v;
+    std::memcpy(&v, p, 4);
+    return v;
+}
+
+static void c175_read_fixed_string(const unsigned char* p, char* out,
+                                   size_t out_len) {
+    size_t i = 0;
+    while (i + 1 < out_len && i < 16 && p[i] != '\0') {
+        out[i] = static_cast<char>(p[i]);
+        i++;
+    }
+    out[i] = '\0';
+}
+
+float lp_anim_constraint_clamp_rescale(float value, float in_min,
+                                       float in_max, float out_min,
+                                       float out_max) {
+    if (in_max - in_min <= 1e-9f) {
+        return value >= in_min ? out_max : out_min;
+    }
+    float t = c175_clamp01((value - in_min) / (in_max - in_min));
+    return out_min + t * (out_max - out_min);
+}
+
+float lp_anim_constraint_weight(const LpAnimConstraint* constraint,
+                                float time_sec) {
+    if (constraint == nullptr) {
+        return std::numeric_limits<float>::quiet_NaN();
+    }
+    if (time_sec < constraint->ease_in_start) return 0.0f;
+    if (time_sec > constraint->ease_out_stop) return 0.0f;
+    if (constraint->ease_out_stop == 0.0f) return 1.0f;
+    float ease_in = lp_anim_constraint_clamp_rescale(
+        time_sec, constraint->ease_in_start, constraint->ease_in_stop,
+        0.0f, 1.0f);
+    float ease_out = lp_anim_constraint_clamp_rescale(
+        time_sec, constraint->ease_out_start, constraint->ease_out_stop,
+        1.0f, 0.0f);
+    float w = ease_in < ease_out ? ease_in : ease_out;
+    return c175_clamp01(w);
+}
+
+int lp_anim_constraint_shortest_arc(const LpVec3* from,
+                                    const LpVec3* to, LpQuat* out) {
+    if (from == nullptr || to == nullptr || out == nullptr) return -1;
+    if (c175_vec_len(from) < 1e-9f || c175_vec_len(to) < 1e-9f) {
+        out->x = 0.0f;
+        out->y = 0.0f;
+        out->z = 0.0f;
+        out->w = 1.0f;
+        return 1;
+    }
+    float fl = c175_vec_len(from);
+    float tl = c175_vec_len(to);
+    float fx = from->x / fl, fy = from->y / fl, fz = from->z / fl;
+    float tx = to->x / tl, ty = to->y / tl, tz = to->z / tl;
+    float dot = fx * tx + fy * ty + fz * tz;
+    if (dot > 1.0f) dot = 1.0f;
+    if (dot < -1.0f) dot = -1.0f;
+    if (dot > 1.0f - 1e-6f) {
+        out->x = 0.0f;
+        out->y = 0.0f;
+        out->z = 0.0f;
+        out->w = 1.0f;
+        return 1;
+    }
+    if (dot < -1.0f + 1e-6f) {
+        /* 180 degrees: any axis perpendicular to `from`. */
+        float ax, ay, az;
+        if (std::fabs(fx) < 0.9f) {
+            /* (1,0,0) x f */
+            ax = 0.0f * fz - 0.0f * fy;
+            ay = 0.0f * fx - 1.0f * fz;
+            az = 1.0f * fy - 0.0f * fx;
+        } else {
+            /* (0,1,0) x f */
+            ax = 1.0f * fz - 0.0f * fy;
+            ay = 0.0f * fx - 0.0f * fz;
+            az = 0.0f * fy - 1.0f * fx;
+        }
+        float al = std::sqrt(ax * ax + ay * ay + az * az);
+        LpQuat q;
+        q.x = ax / al;
+        q.y = ay / al;
+        q.z = az / al;
+        q.w = 0.0f;
+        *out = q;
+        return 1;
+    }
+    /* cross = f x t; q = (cross, 1 + dot), normalized. */
+    float cx = fy * tz - fz * ty;
+    float cy = fz * tx - fx * tz;
+    float cz = fx * ty - fy * tx;
+    LpQuat q;
+    q.x = cx;
+    q.y = cy;
+    q.z = cz;
+    q.w = 1.0f + dot;
+    *out = c175_normalize_quat(q);
+    return 1;
+}
+
+int lp_anim_constraint_applies(const LpAnimConstraint* constraint,
+                               float time_sec) {
+    if (constraint == nullptr) return -1;
+    if (constraint->constraint_type != LP_ANIM_CONSTRAINT_TYPE_POINT &&
+        constraint->constraint_type != LP_ANIM_CONSTRAINT_TYPE_PLANE) {
+        return 0;
+    }
+    if (std::strcmp(constraint->target_volume,
+                    LP_ANIM_CONSTRAINT_GROUND_TARGET) == 0) {
+        return 0;
+    }
+    if (constraint->chain_length < 0 ||
+        constraint->chain_length >
+            LP_ANIM_CONSTRAINT_MAX_CHAIN_LENGTH) {
+        return 0;
+    }
+    float w = lp_anim_constraint_weight(constraint, time_sec);
+    return w > LP_ANIM_CONSTRAINT_MIN_WEIGHT ? 1 : 0;
+}
+
+int lp_anim_pose_is_nonnull(int32_t rotations_empty,
+                            int32_t positions_empty,
+                            int32_t constraints_empty) {
+    return (rotations_empty == 0 || positions_empty == 0 ||
+            constraints_empty == 0)
+               ? 1
+               : 0;
+}
+
+int lp_anim_constraint_decode_record(const unsigned char* record,
+                                     LpAnimConstraint* out) {
+    if (record == nullptr || out == nullptr) return -1;
+    std::memset(out, 0, sizeof(*out));
+    out->chain_length = record[0];
+    out->constraint_type = record[1];
+    c175_read_fixed_string(record + 2, out->source_volume,
+                           sizeof(out->source_volume));
+    out->source_offset.x = c175_read_le_float(record + 18);
+    out->source_offset.y = c175_read_le_float(record + 22);
+    out->source_offset.z = c175_read_le_float(record + 26);
+    c175_read_fixed_string(record + 30, out->target_volume,
+                           sizeof(out->target_volume));
+    out->target_offset.x = c175_read_le_float(record + 46);
+    out->target_offset.y = c175_read_le_float(record + 50);
+    out->target_offset.z = c175_read_le_float(record + 54);
+    out->target_dir.x = c175_read_le_float(record + 58);
+    out->target_dir.y = c175_read_le_float(record + 62);
+    out->target_dir.z = c175_read_le_float(record + 66);
+    out->ease_in_start = c175_read_le_float(record + 70);
+    out->ease_in_stop = c175_read_le_float(record + 74);
+    out->ease_out_start = c175_read_le_float(record + 78);
+    out->ease_out_stop = c175_read_le_float(record + 82);
+    if (out->chain_length < 0 ||
+        out->chain_length > LP_ANIM_CONSTRAINT_MAX_CHAIN_LENGTH ||
+        (out->constraint_type != LP_ANIM_CONSTRAINT_TYPE_POINT &&
+         out->constraint_type != LP_ANIM_CONSTRAINT_TYPE_PLANE)) {
+        return 0;
+    }
+    return 1;
+}
+
+LpStatus lp_anim_constraints_solve(
+    const char* const* joint_names,
+    const char* const* joint_parents,
+    const LpVec3* local_offsets,
+    const LpQuat* local_rotations,
+    const LpVec3* world_positions,
+    const LpQuat* world_rotations,
+    int32_t joint_count,
+    const LpAnimConstraintApplication* applications,
+    int32_t application_count,
+    LpQuat* out_rotations,
+    LpVec3* out_extra_positions) {
+    if (joint_names == nullptr || joint_parents == nullptr ||
+        local_offsets == nullptr || local_rotations == nullptr ||
+        world_positions == nullptr || world_rotations == nullptr ||
+        applications == nullptr || out_rotations == nullptr ||
+        out_extra_positions == nullptr || joint_count < 0 ||
+        application_count < 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    for (int32_t i = 0; i < joint_count; i++) {
+        if (joint_names[i] == nullptr) return LP_INVALID_ARGUMENT;
+    }
+    /* The solver lives in the Android trunk core, not in any
+     * exported base surface: base_not_linked, never faked. */
+    return LP_NOT_LINKED;
+}
+
 } // extern "C"

@@ -2214,3 +2214,21 @@ add_executable(ci65_fix_harness
     tools/ci65_fix_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(ci65_fix_harness PRIVATE include)
+
+# anim_constraints_harness — mirror cycle 175 (Dec 5, 2026):
+# Android e62cc9fb ".anim joint constraints — POINT/PLANE solver,
+# player collection, rig FK apply (Phase 1)". The pure helpers
+# (ease-window weight incl. the easeOutStop == 0 viewer quirk,
+# clampRescale, shortest-arc, the skip predicate, the
+# constraints-only-pose-is-non-null rule, the 86-byte decoder
+# record) are computed for real by the stub; the stateful solve
+# (chain shear + verlet relaxation + shortest-arc fixups +
+# end-joint orientation preservation, chainLength-0 positional
+# move, solve-after-FK + re-run FK) fails honestly
+# base_not_linked — the solver lives in the Android trunk core
+# and the base has NO exported C ABI yet. Same standing as the
+# other harnesses: a CONTRACT CHECK ONLY. No Qt 6 build.
+add_executable(anim_constraints_harness
+    tools/anim_constraints_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(anim_constraints_harness PRIVATE include)

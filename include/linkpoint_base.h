@@ -41150,6 +41150,248 @@ LpStatus lp_diagnostics_full_scene_heading(int32_t object_count,
 LpStatus lp_diagnostics_face_line_prefix(int32_t face_index,
                                          char* out, size_t out_len);
 
+/* ---- .anim joint constraints (Phase 1) -------------------------- */
+
+/* LpVec3 — the trunk's Vec3 (x, y, z), avatar-root space unless
+ * noted. The header had no Vec3 type until this section; the
+ * constraint solver is its first user. */
+typedef struct LpVec3 {
+    float x;
+    float y;
+    float z;
+} LpVec3;
+
+/* .anim joint-constraint constants (AnimConstraints.kt, remote
+ * Kaleaon/Linkpoint-Android main e62cc9fb, parent d8dc1da7):
+ * POINT pulls the source volume straight at the target point;
+ * PLANE pulls it at the target point projected onto the plane
+ * through the keyframed source position whose normal points from
+ * the target joint to the target point. GROUND is the viewer-
+ * reserved target volume name; there is no ground in avatar-
+ * root space, so GROUND constraints are skipped, never faked.
+ * Chain lengths above 3 are not applied (SL Wiki: 4 crashes
+ * the viewer, > 4 prevents the animation from playing).
+ * JOINT_LENGTH_K / MAX_ITERATIONS are the viewer's verlet
+ * relaxation constants; MIN_ACCELERATION_SQUARED is 0.0005^2,
+ * the per-iteration early-exit threshold; UNREACHABLE_SLOP is
+ * the 0.95 reachability factor. MAX_CONSTRAINTS_PER_ANIM is
+ * the decoder's cap (AnimDecoder.kt MAX_CONSTRAINTS = 64);
+ * the 86-byte record is 1 + 1 + 16 + 12 + 16 + 12 + 12 + 16
+ * (chain length u8, type u8, source volume, source offset,
+ * target volume, target offset, target direction, four ease
+ * floats — all little-endian on the wire). */
+#define LP_ANIM_CONSTRAINT_TYPE_POINT 0
+#define LP_ANIM_CONSTRAINT_TYPE_PLANE 1
+#define LP_ANIM_CONSTRAINT_GROUND_TARGET "GROUND"
+#define LP_ANIM_CONSTRAINT_MAX_CHAIN_LENGTH 3
+#define LP_ANIM_CONSTRAINT_JOINT_LENGTH_K 0.7f
+#define LP_ANIM_CONSTRAINT_MAX_ITERATIONS 20
+#define LP_ANIM_CONSTRAINT_MIN_ACCELERATION_SQUARED 0.00000025f
+#define LP_ANIM_CONSTRAINT_UNREACHABLE_SLOP 0.95f
+#define LP_ANIM_CONSTRAINT_MAX_PER_ANIM 64
+#define LP_ANIM_CONSTRAINT_RECORD_BYTES 86
+/* A constraint whose ease weight is at or below this is
+ * skipped (AnimConstraints.kt: `easeWeight <= 1e-4f`). */
+#define LP_ANIM_CONSTRAINT_MIN_WEIGHT 0.0001f
+
+/* LpAnimConstraint — KeyframeAnim.AnimConstraint (AnimDecoder.kt
+ * :48-61, decoded from the 86-byte record above). The volume
+ * buffers hold the decoder's fixed 16-byte wire strings as
+ * NUL-terminated C strings (15 chars + NUL; a 16-char volume
+ * name is truncated, never overrun — the trunk's volumes are
+ * joint names such as L_HAND / R_HAND / CHEST, far shorter).
+ * target_dir is parsed but unused by the viewer's
+ * applyConstraint in this source version, so it is unused
+ * here too — it is carried, not invented into a behaviour. */
+typedef struct LpAnimConstraint {
+    int32_t chain_length;      /* NOT inclusive of the source bone */
+    int32_t constraint_type;   /* 0 = POINT, 1 = PLANE */
+    char source_volume[16];    /* joint name, e.g. "L_HAND" */
+    LpVec3 source_offset;      /* offset from the source joint */
+    char target_volume[16];    /* joint name, or "GROUND" */
+    LpVec3 target_offset;      /* offset from the target joint */
+    LpVec3 target_dir;         /* parsed, unused (see above) */
+    float ease_in_start;
+    float ease_in_stop;
+    float ease_out_start;
+    float ease_out_stop;
+} LpAnimConstraint;
+
+/* LpAnimConstraintApplication — one live constraint with the
+ * animation-sample time it applies at (AnimConstraints.
+ * ConstraintApplication). AnimationPlayer.evaluate collects
+ * the live animations' constraints into BlendedPose.
+ * constraints exactly this way: flatMap over the live
+ * animations, each constraint paired with that animation's
+ * sampleTime — the shell's player must do the same, never
+ * re-time a constraint to the frame clock. */
+typedef struct LpAnimConstraintApplication {
+    LpAnimConstraint constraint;
+    float sample_time_sec;
+} LpAnimConstraintApplication;
+
+/*
+ * lp_anim_constraint_weight — AnimConstraints.constraintWeight
+ * (pure): min(clampRescale(time, easeInStart, easeInStop, 0, 1),
+ * clampRescale(time, easeOutStart, easeOutStop, 1, 0)), 0 before
+ * easeInStart, 0 after easeOutStop — INCLUDING the viewer's
+ * quirk that easeOutStop == 0 deactivates the constraint for
+ * any time > 0 (the `time > easeOutStop` early return runs
+ * before the weight formula's `easeOutStop == 0 ? 1 : ...`
+ * branch), while the formula itself treats 0 as "no ease-out"
+ * (weight 1 at time 0). Mirrored exactly; the quirk is pinned
+ * by the harness, never "fixed". Returns NaN for a NULL
+ * constraint. Computed for real by the stub.
+ */
+float lp_anim_constraint_weight(const LpAnimConstraint* constraint,
+                                float time_sec);
+
+/*
+ * lp_anim_constraint_clamp_rescale — AnimConstraints.
+ * clampRescale (pure): clamp_rescale with a guard for
+ * degenerate (zero-span) windows — when in_max - in_min <=
+ * 1e-9 the value maps to out_max iff value >= in_min, else
+ * out_min. Returns NaN for a NULL-free call is impossible
+ * (no pointers); the inputs are floats throughout. Computed
+ * for real by the stub.
+ */
+float lp_anim_constraint_clamp_rescale(float value, float in_min,
+                                       float in_max, float out_min,
+                                       float out_max);
+
+/*
+ * lp_anim_constraint_shortest_arc — AnimConstraints.shortestArc
+ * (pure): the shortest-arc rotation taking `from` onto `to`
+ * (neither need be unit). Identity for a zero-length input or
+ * a parallel pair; a 180-degree turn picks any axis
+ * perpendicular to `from` (x-axis cross unless |from.x| >=
+ * 0.9, then y-axis cross), matching the trunk's branch.
+ * Returns 1 and fills `out` on success, -1 for invalid
+ * arguments (NULL from / to / out). Computed for real by
+ * the stub (normalizeQuat exactly as the trunk).
+ */
+int lp_anim_constraint_shortest_arc(const LpVec3* from,
+                                    const LpVec3* to, LpQuat* out);
+
+/*
+ * lp_anim_constraint_applies — the skip predicate of
+ * AnimConstraints.apply (pure): 1 when this constraint
+ * would be applied at `time_sec`, 0 when it is skipped —
+ * unknown type (not POINT / PLANE), target volume GROUND,
+ * chain length outside 0..3, or ease weight at or below
+ * 1e-4. Unknown source/target volumes and unreachable
+ * targets are NOT decided here (they need the rig); the
+ * solver skips those. Returns -1 for a NULL constraint.
+ * Computed for real by the stub.
+ */
+int lp_anim_constraint_applies(const LpAnimConstraint* constraint,
+                               float time_sec);
+
+/*
+ * lp_anim_pose_is_nonnull — the AvatarRenderer.kt rule
+ * (pure): a pose is non-null iff its rotations OR positions
+ * OR constraints are non-empty — a constraints-only animation
+ * (no joint tracks) still contributes, because its
+ * constraints solve in AvatarRig.computePose. The three
+ * arguments are "is empty" flags (1 = empty). Returns 1
+ * when the pose counts as non-null, 0 when it is null.
+ * Computed for real by the stub.
+ */
+int lp_anim_pose_is_nonnull(int32_t rotations_empty,
+                            int32_t positions_empty,
+                            int32_t constraints_empty);
+
+/*
+ * lp_anim_constraint_decode_record — decode ONE 86-byte
+ * .anim constraint record (AnimDecoder.kt decode, the
+ * `buf.remaining() >= 4` + `numConstraints in 1..64` block)
+ * into an LpAnimConstraint (pure): chain length u8, type u8,
+ * 16-byte source volume, 3 LE floats source offset, 16-byte
+ * target volume, 3 LE floats target offset, 3 LE floats
+ * target direction, 4 LE floats ease windows. Volume strings
+ * are read as fixed 16-byte fields up to the first NUL (the
+ * trunk's readFixedString). Returns 1 and fills `out` on
+ * success, -1 for invalid arguments (NULL record / out),
+ * 0 when the record is well-formed but the chain length or
+ * type is outside the applied range — the record decodes,
+ * the solver will skip it. Computed for real by the stub.
+ */
+int lp_anim_constraint_decode_record(const unsigned char* record,
+                                     LpAnimConstraint* out);
+
+/*
+ * lp_anim_constraints_solve — AnimConstraints.apply +
+ * AvatarRig.computePose's solve-after-FK + re-run-FK step
+ * (stateful session verb): apply `applications` to the posed
+ * skeleton and return the solved rotations (a FULL map: every
+ * input entry, chain joints replaced) in `out_rotations` and
+ * the extra local position offsets (only joints a
+ * chainLength == 0 positional constraint moved) in
+ * `out_extra_positions`, both parallel to `joint_names`
+ * (parent-before-child order; `joint_parents[i]` is the
+ * parent joint's name, NULL for the root). `local_offsets`
+ * are the per-joint local offsets in parent space (rest +
+ * shape morph + .anim position tracks, scaled — the same
+ * values the FK pass used); `local_rotations` the local
+ * rotations the FK pass used; `world_positions` /
+ * `world_rotations` the FK result for those inputs. The
+ * base-side export performs the FK re-runs internally after
+ * each joint fixup (the trunk's runFk closure), exactly as
+ * the viewer's live joints do — there is no FK callback
+ * across the C ABI. Semantics, in order: chain shear toward
+ * the goal, viewer verlet relaxation (JOINT_LENGTH_K 0.7,
+ * max 20 iterations, early exit below 0.0005^2), shortest-
+ * arc fixups root-down, the end joint keeps its pre-solve
+ * world orientation; chainLength == 0 is positional only
+ * (the source joint's local position offset moves by
+ * source_to_target * weight, in the source joint's parent
+ * space); GROUND / unknown-type / chain > 3 / unreachable
+ * targets are skipped. Returns LP_OK on success,
+ * LP_NOT_LINKED until the base export lands, LP_INVALID_
+ * ARGUMENT for a NULL array, a negative count, or a NULL
+ * joint name. The stub returns LP_NOT_LINKED (LP_INVALID_
+ * ARGUMENT for bad arguments first).
+ *
+ * Known deviations from the viewer (stateless first cut —
+ * the solver is a pure function of one frame, documented in
+ * the trunk's file KDoc and carried here verbatim): the
+ * viewer smooths the reachability weight over frames
+ * (mWeight lerps 0.3/frame toward 1 when reachable, 0.1/
+ * frame toward 0 when not) and keeps the previous frame's
+ * intermediate positions in pelvis space (mPositions,
+ * mFixupDistanceRMS); here the reachability weight applies
+ * immediately (1 / 0) and each frame starts from the
+ * keyframed pose, so constraints are slightly stiffer
+ * frame-to-frame. The viewer scales the relaxation
+ * iteration count by the character's pixel area (1..20);
+ * here it is always at most 20 with the same early exit.
+ * The viewer's `velocities` array is uninitialised stack
+ * memory on the first frame; here it starts at zero (the
+ * sane value). The viewer requires every chain joint to
+ * have a joint-motion track; here any rig joint may be a
+ * chain joint (the procedural locomotion pose supplies
+ * rotations the animation does not track). A chainLength
+ * == 0 constraint moves the source joint itself here; the
+ * viewer moves the END joint (the source joint's parent)
+ * and only when its joint state has POS usage (pelvis only
+ * in practice) — the two agree on the source point's world
+ * delta, and this rig has no parent above mPelvis and no
+ * POS-usage flags, so moving the source joint is the
+ * adaptation that preserves the delta.
+ */
+LpStatus lp_anim_constraints_solve(
+    const char* const* joint_names,
+    const char* const* joint_parents,
+    const LpVec3* local_offsets,
+    const LpQuat* local_rotations,
+    const LpVec3* world_positions,
+    const LpQuat* world_rotations,
+    int32_t joint_count,
+    const LpAnimConstraintApplication* applications,
+    int32_t application_count,
+    LpQuat* out_rotations,
+    LpVec3* out_extra_positions);
+
 }
 #endif
 
