@@ -43937,6 +43937,813 @@ int lp_aurora_fog_apply(const LpAuroraAtmosphereFrame* frame,
  * Sky / Water type (the flattened LpAuroraEnvInput
  * is the whole surface the solver needs). */
 
+/* ---- Radar parity — slash commands, Teleport Back/Forward,
+ * Auto-Pilot + Follow, friend ops, Set Home / Landmark,
+ * TeleportRequest offers, tappable 5x5 Map, radar tap-to-TP
+ * (mirror cycle 184, Dec 5, 2026) ---------------------------- */
+/* Source: Android remote main c1c850b5 "feat(chat): add slash
+ * command support to composer" (Joe, 2026-12-05T21:53:03Z,
+ * parent 591704cf, 16 files, +~2000/-~150; shipped GREEN as
+ * v2.0.0.100, CI #89 + Publish #100 success), pinned from the
+ * s474 audit (goal hidden_files/s474-c1c850b5-audit.md) + the
+ * 16 s474-c1c850b5-patch-*.txt files + the trunk sources read
+ * in the local Android tree (WorldChatBar.kt
+ * parseViewerSlashCommand / parseLocalChatCommand,
+ * SlurlParser.kt, ViewerSession.kt radar block,
+ * MapScreen.kt tileTapToLocalCoords / regionHandleForGrid,
+ * PeopleScreens.kt RadarAccessibility, Models.kt
+ * FriendRights / TeleportHistoryState / AutoPilotState /
+ * PendingOffer.TeleportRequest, Messages.kt / Wire.kt).
+ * NOT from the brief alone.
+ *
+ * What this contract is: the Radar chunk as a C ABI surface
+ * over linkpoint-base. The slash parser, the teleport-history
+ * state machine, the Auto-Pilot step rule, the map/radar
+ * coordinate mapping, the teleport-to-avatar offset, the
+ * landmark-name defaults and the aurora normal transform are
+ * PURE — the stub computes them for real. The session verbs
+ * (send chat, teleport, follow, friend ops, set home,
+ * landmark create) return LP_NOT_LINKED until the base
+ * exports its C ABI; their WIRE CODECS are pinned VERBATIM
+ * in the comments below (protocol — never re-invented):
+ * the s474 audit verified every one byte-exact against the
+ * Lumiya heritage decompiled tree
+ * (~/workspace/lumiya-repair/decompiled/.../slproto/messages/).
+ *
+ * The 7c1b7849 delta (merge PR #24: the `.let` UDP fix in
+ * LocalGridServer + the nrmLen -> transformedLength rename)
+ * is QUEUED for cycle 185 once CI is green — it is NOT
+ * ported here. The `.let` semantics are recorded as the rule
+ * in docs/RADAR-PARITY-PARAMETERS.md §7: the server acks the
+ * FIRST UseCircuitCode to the stored peer. c1c850b5's
+ * LocalGrid test resend workaround (resend UseCircuitCode
+ * every 400 ms until acked) is NOT copied as a design.
+ *
+ * The five known follow-ups from audit §4 are recorded in
+ * docs/RADAR-PARAMETERS §6 and in the notes below — they are
+ * NOT fixed silently here:
+ *  (1) landmark synthetic item never reconciled
+ *      (UpdateCreateInventoryItem Low 267 has no decoder);
+ *  (2) teleportToAvatar coarse tz = max(coarseZ, myZ);
+ *  (3) history mutated before the teleport attempt;
+ *  (4) Auto-Pilot has no stall/timeout;
+ *  (5) /follow /lookat silent on no name match. */
+
+/* ChatFromViewer type byte (WorldChatBar.kt LocalChatRange):
+ * WHISPER 0, SAY 1, SHOUT 2. */
+#define LP_CHAT_TYPE_WHISPER 0
+#define LP_CHAT_TYPE_SAY     1
+#define LP_CHAT_TYPE_SHOUT   2
+
+/* IM dialog byte for a teleport request (ImDialog, Messages.kt):
+ * Lumiya SLChatEvent.IM_TELEPORT_REQUEST = 0x1a. */
+#define LP_IM_DIALOG_TELEPORT_REQUEST 26
+
+/* Wire message ids (Wire.kt Msg.low — the full id is
+ * 0xFFFF0000 | low; SocialTest pins the full values):
+ * TerminateFriendship Low 300, CreateInventoryItem Low 305,
+ * GrantUserRights Low 320, ChangeUserRights Low 321,
+ * SetStartLocationRequest Low 324, UpdateCreateInventoryItem
+ * Low 267 (constant only — NO decoder exists in the trunk,
+ * see follow-up (1)). */
+#define LP_MSG_TERMINATE_FRIENDSHIP       0xFFFF012C
+/* LP_MSG_CREATE_INVENTORY_ITEM (Low 305) already exists
+ * above (U-60); its full id is the _ID define: */
+#define LP_MSG_CREATE_INVENTORY_ITEM_ID    0xFFFF0131
+#define LP_MSG_GRANT_USER_RIGHTS          0xFFFF0140
+#define LP_MSG_CHANGE_USER_RIGHTS         0xFFFF0141
+#define LP_MSG_SET_START_LOCATION_REQUEST 0xFFFF0144
+#define LP_MSG_UPDATE_CREATE_INVENTORY_ITEM 0xFFFF010B
+
+/* Friend permission bitmask (Models.kt FriendRights):
+ * ONLINE 1, MAP 2, MODIFY 4. GrantUserRights clamps the
+ * mask to ONLINE|MAP|MODIFY before sending. */
+#define LP_FRIEND_RIGHT_ONLINE 1
+#define LP_FRIEND_RIGHT_MAP    2
+#define LP_FRIEND_RIGHT_MODIFY 4
+#define LP_FRIEND_RIGHTS_ALL   7
+
+/* Teleport history (ViewerSession.kt recordDepartureForHistory):
+ * 32-entry cap (takeLast(32) on both stacks), 1 m dedupe on
+ * all three axes against the last back entry (same region
+ * handle). */
+#define LP_TELEPORT_HISTORY_MAX 32
+#define LP_TELEPORT_HISTORY_DEDUPE_M 1.0f
+
+/* Radar geometry (PeopleScreens.kt RadarAccessibility):
+ * a region is 256 m across; the Say ring is 20 m, the Shout
+ * ring 96 m; the avatar-dot hit radius is 24 dp. */
+#define LP_RADAR_REGION_SIZE_M   256.0f
+#define LP_RADAR_SAY_RANGE_M     20.0f
+#define LP_RADAR_SHOUT_RANGE_M   96.0f
+#define LP_RADAR_HIT_RADIUS_DP   24.0f
+
+/* Auto-Pilot tick + thresholds (ViewerSession.kt stepAutoPilot
+ * / agentUpdateLoop): the loop ticks every 100 ms while
+ * Auto-Pilot is active (else 1000 ms); arrival needs
+ * horizDist <= stopDistance AND |dz| <= 3.5 m; flight starts
+ * when |dz| > 4.0 m; fast walking when horizDist > 8.0 m. */
+#define LP_AUTOPILOT_TICK_MS       100
+#define LP_AUTOPILOT_ARRIVE_DZ_M  3.5f
+#define LP_AUTOPILOT_FLY_DZ_M     4.0f
+#define LP_AUTOPILOT_FAST_DIST_M  8.0f
+#define LP_AUTOPILOT_FOLLOW_STOP_DEFAULT_M 2.5f
+#define LP_AUTOPILOT_WALK_STOP_DEFAULT_M   2.0f
+#define LP_AUTOPILOT_STOP_MIN_FOLLOW_M     1.0f
+#define LP_AUTOPILOT_STOP_MIN_WALK_M       0.8f
+#define LP_AUTOPILOT_STOP_MAX_M            10.0f
+
+/* Map tile tap (MapScreen.kt tileTapToLocalCoords): local
+ * coords clamp to 1..254 inside the tile. */
+#define LP_MAP_TILE_COORD_MIN 1.0f
+#define LP_MAP_TILE_COORD_MAX 254.0f
+
+/* Teleport-to-avatar personal-space offset
+ * (ViewerSession.kt teleportToAvatar): 1.5 m toward the
+ * viewer's current position; destination clamps to
+ * 1..255 m in x/y, 1..4095 m in z. */
+#define LP_RADAR_TP_AVATAR_OFFSET_M 1.5f
+#define LP_RADAR_TP_DEST_MIN_M      1.0f
+#define LP_RADAR_TP_DEST_MAX_XY_M   255.0f
+#define LP_RADAR_TP_DEST_MAX_Z_M    4095.0f
+
+/* Aurora normal transform (GlesShaderLibrary.kt c1c850b5
+ * transformNormal): the zero-length guard threshold and
+ * the fallback normal. */
+#define LP_AURORA_TRANSFORM_NORMAL_EPS 1e-5f
+
+/* LpSlashCommandKind — the parsed slash-command action
+ * (WorldChatBar.kt SlashCommandAction). NONE means "no
+ * action": empty input, or a command that requires an
+ * argument it was not given (/tp, /follow, /lookat,
+ * /shout, /whisper, /say with no argument; bare "/<n>"
+ * with no message body). The caller leaves the input
+ * box untouched on NONE. */
+typedef enum LpSlashCommandKind {
+    LP_SLASH_NONE = 0,
+    LP_SLASH_SEND_CHAT = 1,
+    LP_SLASH_TELEPORT_LOCAL = 2,
+    LP_SLASH_TELEPORT_DESTINATION = 3,
+    LP_SLASH_TELEPORT_HOME = 4,
+    LP_SLASH_SET_HOME = 5,
+    LP_SLASH_CREATE_LANDMARK = 6,
+    LP_SLASH_FOLLOW = 7,
+    LP_SLASH_STOP_AUTOPILOT = 8,
+    LP_SLASH_LOOK_AT = 9
+} LpSlashCommandKind;
+
+/* LpSlashCommand — one parsed slash command. Only the
+ * fields of the parsed kind are meaningful:
+ *  SEND_CHAT: message, chat_type (LP_CHAT_TYPE_*), channel
+ *    (0 = local chat; /<n> sets the channel).
+ *  TELEPORT_LOCAL: x, y, z when z_present, else the
+ *    caller's current z (the trunk falls back to the
+ *    session region position z, else 30).
+ *  TELEPORT_DESTINATION: region_name, x, y, z (defaults
+ *    128/128/25 on the non-SLurl paths; 128/128/30 when
+ *    the region came from an SLurl with no coords).
+ *  CREATE_LANDMARK: landmark_name when has_landmark_name,
+ *    else the default name (see
+ *    lp_radar_landmark_default_name).
+ *  FOLLOW / LOOK_AT: query (the name fragment to match
+ *    case-insensitively against nearby avatars).
+ * Fixed buffers: over-long input is truncated at the
+ * buffer (255 / 1023 chars + NUL); the wire truncates
+ * names at 254 bytes anyway. */
+typedef struct LpSlashCommand {
+    LpSlashCommandKind kind;
+    float x;
+    float y;
+    float z;
+    int32_t z_present;
+    char region_name[256];
+    char landmark_name[256];
+    int32_t has_landmark_name;
+    char query[256];
+    char message[1024];
+    int32_t chat_type;
+    int32_t channel;
+} LpSlashCommand;
+
+/* LpTeleportHistoryEntry — one departure snapshot in the
+ * session's Teleport Back / Forward stack (Models.kt
+ * TeleportHistoryEntry): region name + 64-bit handle +
+ * local coords + the departure time in ms (the caller
+ * supplies the clock; the C side never reads one). */
+typedef struct LpTeleportHistoryEntry {
+    char region_name[256];
+    int64_t region_handle;
+    float x;
+    float y;
+    float z;
+    int64_t timestamp_ms;
+} LpTeleportHistoryEntry;
+
+/* LpTeleportHistory — the session-scoped Back / Forward
+ * stacks (Models.kt TeleportHistoryState), caller-owned,
+ * fixed at LP_TELEPORT_HISTORY_MAX entries each. Initialise
+ * with lp_teleport_history_init before first use. */
+typedef struct LpTeleportHistory {
+    LpTeleportHistoryEntry back[LP_TELEPORT_HISTORY_MAX];
+    LpTeleportHistoryEntry forward[LP_TELEPORT_HISTORY_MAX];
+    int32_t back_count;
+    int32_t forward_count;
+} LpTeleportHistory;
+
+/* LpAutoPilotMode — which Auto-Pilot state a step is for
+ * (Models.kt AutoPilotState): WalkingTo walks to fixed
+ * coords; Following re-resolves the target's coords every
+ * tick from the scene / coarse list (the caller supplies
+ * the resolved coords — the C side never looks an avatar
+ * up). The two modes differ only at arrival: WalkingTo
+ * STOPS (arrived = 1); Following FACES the target and
+ * pauses (facing_only = 1) until the target moves again. */
+typedef enum LpAutoPilotMode {
+    LP_AUTOPILOT_WALKING_TO = 0,
+    LP_AUTOPILOT_FOLLOWING = 1
+} LpAutoPilotMode;
+
+/* LpAutoPilotStep — one tick's movement output from
+ * lp_auto_pilot_step: forward 0/1, up -1/0/1, yaw in
+ * radians (atan2(dy, dx), or the body's yaw when the
+ * target is within 0.05 m horizontally), fly 0/1, fast
+ * 0/1, arrived / facing_only as above. All five movement
+ * fields are 0 and arrived/facing_only are 0 when the
+ * step is a no-op only in the sense the trunk defines —
+ * see lp_auto_pilot_step. */
+typedef struct LpAutoPilotStep {
+    int32_t forward;
+    int32_t up;
+    float yaw;
+    int32_t fly;
+    int32_t fast;
+    int32_t arrived;
+    int32_t facing_only;
+} LpAutoPilotStep;
+
+/* lp_slash_parse — the Lumiya / Second Life slash-command
+ * parser (WorldChatBar.kt parseViewerSlashCommand +
+ * parseLocalChatCommand + parseTeleportCommandArg), pure:
+ * the stub computes it for real. `raw` is the composer
+ * text; `range_chat_type` is the composer's current
+ * LocalChatRange type byte (LP_CHAT_TYPE_*; anything
+ * outside 0..2 is treated as SAY). Returns LP_OK and
+ * fills `out`; LP_INVALID_ARGUMENT when raw or out is
+ * NULL.
+ *
+ * Rules, transcribed in order (do not reorder — the order
+ * IS the behaviour):
+ *  - blank input -> NONE.
+ *  - no leading '/' -> SEND_CHAT(message = trimmed,
+ *    chat_type = range, channel 0).
+ *  - command token = the word after '/' up to the first
+ *    space, lowercased; argText = the rest, trimmed:
+ *    "home"/"gth" with no arg -> TELEPORT_HOME;
+ *    "sethome" with no arg -> SET_HOME; "stop" with no
+ *    arg -> STOP_AUTOPILOT; "landmark"/"lm" -> CREATE_
+ *    LANDMARK (name = argText, or none); "follow" ->
+ *    FOLLOW(query) / NONE when argText is empty;
+ *    "lookat" -> LOOK_AT(query) / NONE when empty;
+ *    "shout"/"whisper"/"say" -> SEND_CHAT(argText, that
+ *    range's type, 0) / NONE when empty; "tp"/"teleport"
+ *    -> the teleport-arg rules below / NONE when empty.
+ *  - anything else falls back to parseLocalChatCommand:
+ *    "/<digits> <body>" -> SEND_CHAT(body, range type,
+ *    channel = digits); bare "/<digits>" with no body ->
+ *    NONE; "/me ..." and every other "/..." -> SEND_CHAT
+ *    with the message VERBATIM ("/me dances" stays
+ *    "/me dances"), range type, channel 0. In particular
+ *    "/home <extra>" and "/stop <extra>" do NOT teleport
+ *    or stop — they fall through here and are sent as
+ *    chat. Unknown "/foo" is sent as chat, never dropped.
+ *
+ * Teleport-arg rules (parseTeleportCommandArg), in order:
+ *  1. contains "://" -> SlurlParser.parse: secondlife://,
+ *     sl://, hop://, http(s)://maps.secondlife.com and
+ *     slurl.com, uri:Region&x&y&z; segments Region/x/y/z
+ *     with defaults 128/128/30 (SlurlParser DEFAULT_X/Y/Z;
+ *     coords are rounded to ints and clamped x/y 0..255,
+ *     z 0..4095). A URL that does not parse (e.g.
+ *     https://example.com/...) falls through to 2-5.
+ *  2. tokens split on whitespace, ',' and '/' — 2..3
+ *     tokens, all numeric -> TELEPORT_LOCAL(x, y,
+ *     z or none): "/tp 128 64 30", "/tp 128, 64",
+ *     "/tp 128/128/30".
+ *  3. contains '/': split on '/', trimmed, empties
+ *     dropped — 3+ parts with parts[1], parts[2] numeric
+ *     -> TELEPORT_DESTINATION(parts[0], x, y,
+ *     z = parts[3] or 25): "Ahern/128/128/25".
+ *  4. space tokens, 3+: last three numeric -> region =
+ *     the leading tokens joined with spaces, x/y/z =
+ *     those three ("Sandbox Island 50 60 22"); last two
+ *     numeric -> region = leading tokens, x/y = those
+ *     two, z = 25.
+ *  5. otherwise -> TELEPORT_DESTINATION(argText, 128,
+ *     128, 25): a bare region name.
+ * Dispatch (shell-side, ViewerSession/WorldChatBar):
+ * SEND_CHAT -> lp_radar_send_chat; TELEPORT_LOCAL ->
+ * lp_radar_teleport_local (z falls back to the session
+ * region position z, else 30); TELEPORT_DESTINATION ->
+ * the name-based teleport (lp_teleport) when a lookup is
+ * needed, lp_radar_teleport_local for the same-region
+ * fast path (the trunk launches the cross-region lookup
+ * on a coroutine scope; with no scope only the
+ * same-region path runs); TELEPORT_HOME -> the session
+ * teleport-home verb; SET_HOME -> lp_radar_set_home_here;
+ * CREATE_LANDMARK -> lp_radar_create_landmark_here;
+ * STOP_AUTOPILOT -> lp_radar_stop_auto_pilot("Auto-Pilot
+ * stopped"); FOLLOW / LOOK_AT -> the first nearby avatar
+ * whose name contains the query (case-insensitive),
+ * then lp_radar_start_follow_avatar / the camera focus;
+ * with NO name match the trunk does NOTHING and clears
+ * the input (follow-up (5) — recorded, not fixed). */
+LpStatus lp_slash_parse(const char* raw, int32_t range_chat_type,
+                        LpSlashCommand* out);
+
+/* lp_teleport_history_init — zero a caller-owned history
+ * (both stacks empty). Pure: the stub computes it for
+ * real. No-op on NULL. */
+void lp_teleport_history_init(LpTeleportHistory* history);
+
+/* lp_teleport_history_record — record a departure
+ * (ViewerSession.kt recordDepartureForHistory), pure: the
+ * stub computes it for real. If the last back entry has
+ * the same region handle and is within
+ * LP_TELEPORT_HISTORY_DEDUPE_M on x, y AND z, only the
+ * forward stack is cleared; otherwise the snapshot is
+ * pushed on the back stack (takeLast(32) — the oldest
+ * entry drops) and the forward stack is cleared. A NULL
+ * snapshot records nothing. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT when history is NULL. The caller
+ * records BEFORE the teleport attempt — the trunk records
+ * the departure in teleport(), teleportHome(),
+ * teleportLocal(), teleportByRegionHandle() and on lure
+ * accept, i.e. before the attempt succeeds (follow-up
+ * (3): a failed attempt still consumes the step). */
+LpStatus lp_teleport_history_record(LpTeleportHistory* history,
+    const LpTeleportHistoryEntry* snapshot);
+
+/* lp_teleport_history_back — one step backward
+ * (ViewerSession.kt teleportBack), pure: the stub computes
+ * it for real. Returns 1 and fills `out` with the popped
+ * back entry when one exists (the back stack loses its
+ * last entry; `current`, when non-NULL, is pushed on the
+ * forward stack, takeLast(32)); returns 0 when the back
+ * stack is empty (nothing is mutated). LP_INVALID_ARGUMENT
+ * when history or out is NULL. The caller then teleports
+ * to `out` with recordHistory = false. */
+int lp_teleport_history_back(LpTeleportHistory* history,
+    const LpTeleportHistoryEntry* current,
+    LpTeleportHistoryEntry* out);
+
+/* lp_teleport_history_forward — one step forward
+ * (ViewerSession.kt teleportForward), pure: the stub
+ * computes it for real. Symmetric to _back: returns 1
+ * and fills `out` with the popped forward entry (`current`,
+ * when non-NULL, is pushed on the back stack, takeLast(32));
+ * returns 0 when the forward stack is empty. */
+int lp_teleport_history_forward(LpTeleportHistory* history,
+    const LpTeleportHistoryEntry* current,
+    LpTeleportHistoryEntry* out);
+
+/* lp_teleport_history_can_go_back / _can_go_forward —
+ * the Map screen's Back / Forward button enablement
+ * (Models.kt TeleportHistoryState.canGoBack/canGoForward).
+ * Pure: the stub computes them for real. Return 1 when
+ * the stack is non-empty, 0 when empty or history is NULL. */
+int lp_teleport_history_can_go_back(const LpTeleportHistory* history);
+int lp_teleport_history_can_go_forward(const LpTeleportHistory* history);
+
+/* lp_auto_pilot_clamp_stop_distance — the stop-distance
+ * clamp for startFollowAvatar / startAutoPilotTo: follow
+ * clamps to 1..10 m, walk-to to 0.8..10 m (the trunk
+ * coerceIn calls). Pure: the stub computes it for real.
+ * NaN or infinite input clamps to the mode's minimum
+ * (the C side never passes NaN onward). `is_follow`
+ * non-zero selects the follow range. */
+float lp_auto_pilot_clamp_stop_distance(float stop_distance_m,
+                                        int32_t is_follow);
+
+/* lp_auto_pilot_step — one Auto-Pilot tick
+ * (ViewerSession.kt stepAutoPilot), pure: the stub
+ * computes it for real. `my_*` is the avatar's current
+ * region position; `target_*` is the walk-to destination
+ * or the follow target's resolved position (scene
+ * position when the avatar is within draw distance, else
+ * the coarse-list position — the caller resolves it, the
+ * C side never looks an avatar up); `stop_distance_m`
+ * is the already-clamped stop distance; `body_yaw` is
+ * the current body yaw in radians; `mode` selects
+ * WalkingTo / Following. Returns LP_OK and fills `out`;
+ * LP_INVALID_ARGUMENT when out is NULL or mode is
+ * neither value.
+ * Rules: horizDist = hypot(dx, dy); totalDist =
+ * sqrt(dx^2+dy^2+dz^2); yaw = atan2(dy, dx) when
+ * horizDist > 0.05, else body_yaw. WalkingTo: when
+ * horizDist <= stop AND |dz| <= LP_AUTOPILOT_ARRIVE_DZ_M
+ * the step reports arrived = 1 and all movement 0
+ * (the trunk stops with "Arrived at <label>").
+ * Following: at the same range it reports facing_only =
+ * 1 — face the target (yaw set), forward/up 0 — and
+ * pauses until the target moves again. Otherwise:
+ * fly = (|dz| > LP_AUTOPILOT_FLY_DZ_M); up = +1 when
+ * fly and dz > 2, -1 when fly and dz < -2, else 0;
+ * forward = 1 when horizDist > stop, else 0; fast = 1
+ * when horizDist > LP_AUTOPILOT_FAST_DIST_M.
+ * The 100 ms tick, the manual-movement cancel (any
+ * non-zero setMovement not from Auto-Pilot idles it)
+ * and the teleport cancel are SESSION rules — the
+ * shell drives them from the loop, not from this
+ * function. There is NO stall/timeout in the trunk
+ * (follow-up (4)): an unreachable target is walked
+ * toward forever until the user stops it. */
+LpStatus lp_auto_pilot_step(float my_x, float my_y, float my_z,
+    float target_x, float target_y, float target_z,
+    float stop_distance_m, float body_yaw, int32_t mode,
+    LpAutoPilotStep* out);
+
+/* lp_friend_rights_clamp — the GrantUserRights mask clamp
+ * (ViewerSession.kt grantFriendRights): mask &
+ * (ONLINE|MAP|MODIFY). Pure: the stub computes it for
+ * real. */
+int lp_friend_rights_clamp(int32_t rights_mask);
+
+/* lp_radar_teleport_to_avatar_offset — the 1.5 m
+ * personal-space offset (ViewerSession.kt
+ * teleportToAvatar), pure: the stub computes it for real.
+ * `my_*` is the viewer's position, `target_*` the target
+ * avatar's position (scene position preferred; coarse
+ * position otherwise — the caller picks the source).
+ * The destination is the target plus 1.5 m toward the
+ * viewer (offset (-1.5, 0) when the horizontal distance
+ * is <= 0.1 m), clamped to 1..255 m in x/y and 1..4095 m
+ * in z. Returns LP_OK; LP_INVALID_ARGUMENT when any out
+ * pointer is NULL. NOTE (follow-up (2)): the trunk's
+ * coarse branch takes tz = max(coarseZ, myZ) — a user
+ * flying above the target teleports to their own altitude
+ * above the target, then falls; computeDistanceToAvatar
+ * uses the raw coarse z, inconsistently. This helper
+ * takes tz as given: the caller applies the trunk's
+ * coarse rule (or the corrected one, once follow-up (2)
+ * lands) before calling. */
+LpStatus lp_radar_teleport_to_avatar_offset(float my_x, float my_y,
+    float target_x, float target_y, float target_z,
+    float* out_x, float* out_y, float* out_z);
+
+/* lp_radar_look_at_from_yaw — the Set-Home lookAt vector
+ * (ViewerSession.kt setHomeHere): (cos(bodyYaw),
+ * sin(bodyYaw), 0). Pure: the stub computes it for real.
+ * Returns LP_OK; LP_INVALID_ARGUMENT when any out
+ * pointer is NULL. */
+LpStatus lp_radar_look_at_from_yaw(float body_yaw, float* out_x,
+                                   float* out_y, float* out_z);
+
+/* lp_radar_landmark_default_name — the Landmark name
+ * fallback (ViewerSession.kt createLandmarkHere): the
+ * parcel name when non-blank, else just the region:
+ * "<parcel>, <sim> (x, y, z)" or "<sim> (x, y, z)".
+ * `sim_name` NULL/empty falls back to "Region" (the
+ * trunk's `simName ?: "Region"`). Pure: the stub computes
+ * it for real. Returns 0 on success, 1 on NULL out /
+ * short buffer (out left empty). */
+int lp_radar_landmark_default_name(const char* parcel_name,
+    const char* sim_name, int32_t x, int32_t y, int32_t z,
+    char* out, size_t out_len);
+
+/* lp_radar_landmark_default_description — the Landmark
+ * description fallback: "<sim> (x, y, z)", same "Region"
+ * fallback for a NULL/empty sim name. Pure: the stub
+ * computes it for real. Returns 0 on success, 1 on NULL
+ * out / short buffer. */
+int lp_radar_landmark_default_description(const char* sim_name,
+    int32_t x, int32_t y, int32_t z, char* out, size_t out_len);
+
+/* ---- Radar session verbs (LP_NOT_LINKED until the base
+ * exports its C ABI) --------------------------------------- */
+/* lp_radar_send_chat — dispatch a parsed SEND_CHAT action
+ * (ViewerSession.sendChat via WorldChatBar.kt
+ * dispatchChatOrSlashCommand): the ChatFromViewer send
+ * with `chat_type` 0 whisper / 1 say / 2 shout and
+ * `channel` (0 = local chat; /<n> sets the channel).
+ * Returns LP_NOT_LINKED until the export lands (the stub
+ * returns LP_NOT_LINKED and sends nothing);
+ * LP_INVALID_ARGUMENT when message is NULL. */
+LpStatus lp_radar_send_chat(const char* message, int32_t chat_type,
+                            int32_t channel);
+
+/* lp_radar_teleport_local — the instant same-region
+ * teleport (ViewerSession.kt teleportLocal, the Aurora
+ * fast local jump): skips MapNameRequest, child-circuit
+ * settling and any loading overlay. `record_history`
+ * non-zero records the departure first (the default for
+ * a fresh teleport); Back/Forward call it with
+ * record_history = 0. The RLVa teleport-location
+ * restriction is enforced base-side (the call fails
+ * there when restricted). Returns LP_NOT_LINKED until the
+ * export lands; LP_INVALID_ARGUMENT when the coords are
+ * non-finite. */
+LpStatus lp_radar_teleport_local(float x, float y, float z,
+                                int32_t record_history);
+
+/* lp_radar_teleport_by_region_handle — teleport directly
+ * to a 64-bit region handle at local coords
+ * (ViewerSession.kt teleportByRegionHandle): the
+ * zero-screen fast path when the handle matches the
+ * current region, else the remote banner path. Coords
+ * clamp x/y 0..256, z 0..4096 (the trunk coerceIn).
+ * `label` is the destination label for the teleport
+ * session ("Map Destination" default); `record_history`
+ * as in lp_radar_teleport_local. Returns LP_NOT_LINKED
+ * until the export lands; LP_INVALID_ARGUMENT when the
+ * handle is 0 or the coords are non-finite. */
+LpStatus lp_radar_teleport_by_region_handle(int64_t region_handle,
+    float x, float y, float z, const char* label,
+    int32_t record_history);
+
+/* lp_radar_teleport_back / lp_radar_teleport_forward —
+ * the Map screen's Back / Forward buttons
+ * (ViewerSession.kt teleportBack / teleportForward):
+ * pop one history entry (lp_teleport_history_back /
+ * _forward) and teleport to it with recordHistory =
+ * false. Returns LP_NOT_LINKED until the export lands;
+ * LP_ILLEGAL_STATE when the respective stack is empty.
+ * NOTE (follow-up (3)): the trunk mutates the stacks
+ * BEFORE the teleport attempt — a failed attempt still
+ * consumes the step. */
+LpStatus lp_radar_teleport_back(void);
+LpStatus lp_radar_teleport_forward(void);
+
+/* lp_radar_teleport_to_avatar — teleport directly to a
+ * nearby avatar (ViewerSession.kt teleportToAvatar):
+ * scene position when the avatar is within draw distance,
+ * else the coarse-list position; the 1.5 m offset comes
+ * from lp_radar_teleport_to_avatar_offset. Refuses the
+ * agent's own id and an avatar not in the current region.
+ * Returns LP_NOT_LINKED until the export lands;
+ * LP_INVALID_ARGUMENT when avatar_id is NULL;
+ * LP_ILLEGAL_STATE for self / not-nearby. */
+LpStatus lp_radar_teleport_to_avatar(const char* avatar_id);
+
+/* lp_radar_start_follow_avatar — continuously steer
+ * toward an avatar in the current region
+ * (ViewerSession.kt startFollowAvatar): refuses the
+ * agent's own id and an avatar that is neither in the
+ * scene nor on the coarse list ("Resident is not nearby
+ * to follow"). `name` may be NULL (the base resolves the
+ * display name); `stop_distance_m` is clamped by
+ * lp_auto_pilot_clamp_stop_distance (follow range).
+ * Returns LP_NOT_LINKED until the export lands;
+ * LP_INVALID_ARGUMENT when avatar_id is NULL. */
+LpStatus lp_radar_start_follow_avatar(const char* avatar_id,
+    const char* name, float stop_distance_m);
+
+/* lp_radar_start_auto_pilot_to — walk (or fly when the
+ * altitude differs significantly) to local region coords
+ * (ViewerSession.kt startAutoPilotTo): `z` is the
+ * destination altitude (the trunk defaults a NULL z to
+ * the avatar's current z); `label` defaults to
+ * "(x, y)"; `stop_distance_m` is clamped by
+ * lp_auto_pilot_clamp_stop_distance (walk range).
+ * Returns LP_NOT_LINKED until the export lands. */
+LpStatus lp_radar_start_auto_pilot_to(float x, float y, float z,
+    const char* label, float stop_distance_m);
+
+/* lp_radar_stop_auto_pilot — cancel any active Auto-Pilot
+ * walk-to or Follow-Avatar session and halt movement
+ * (ViewerSession.kt stopAutoPilot): idles the state and,
+ * when connected, zeroes movement; `reason` may be NULL
+ * (the trunk announces it as a system message when
+ * non-blank). Returns LP_NOT_LINKED until the export
+ * lands. */
+LpStatus lp_radar_stop_auto_pilot(const char* reason);
+
+/* lp_radar_request_teleport — ask another resident to
+ * offer us a teleport (ViewerSession.kt requestTeleport):
+ * sends an ImprovedInstantMessage with dialog
+ * LP_IM_DIALOG_TELEPORT_REQUEST (26) and a FRESH session
+ * UUID per request (sessionIdForIm = UUID.randomUUID();
+ * the IM session id itself is the login session id).
+ * Refuses the agent's own id. The default message is
+ * "Could you send me a teleport?" when `message` is NULL
+ * or empty. Returns LP_NOT_LINKED until the export lands;
+ * LP_INVALID_ARGUMENT when to_id is NULL. */
+LpStatus lp_radar_request_teleport(const char* to_id,
+                                   const char* message);
+
+/* lp_radar_remove_friend — terminate a friendship
+ * (ViewerSession.kt removeFriend). WIRE, VERBATIM
+ * (Messages.kt terminateFriendship, s474-audit §2,
+ * Lumiya TerminateFriendship.smali):
+ *   TerminateFriendship, Low 300 (LP_MSG_TERMINATE_FRIENDSHIP)
+ *   AgentData { AgentID (uuid), SessionID (uuid) }
+ *   ExFriendID (uuid)
+ * Reliable (true). The trunk removes the friend from the
+ * local list optimistically and announces "Removed <name>
+ * from Friends". The sim's echo decodes as
+ * Incoming.TerminateFriendship: AgentID, then SessionID
+ * SKIPPED only when >= 32 bytes remain, then ExFriendID.
+ * Returns LP_NOT_LINKED until the export lands;
+ * LP_INVALID_ARGUMENT when friend_id is NULL. */
+LpStatus lp_radar_remove_friend(const char* friend_id);
+
+/* lp_radar_grant_friend_rights — update granted
+ * online/map/modify rights for a friend
+ * (ViewerSession.kt grantFriendRights). WIRE, VERBATIM
+ * (Messages.kt grantUserRights, s474-audit §2, Lumiya
+ * GrantUserRights.smali — the audit's first suspicion of
+ * a missing count byte was WRONG: Lumiya has NO
+ * AgentRelated block here):
+ *   GrantUserRights, Low 320 (LP_MSG_GRANT_USER_RIGHTS)
+ *   AgentData { AgentID (uuid), SessionID (uuid) }
+ *   u8(1)
+ *   FriendID (uuid)
+ *   RightsMask (s32, clamped by lp_friend_rights_clamp)
+ * Reliable (true). The trunk updates the local rightsGiven
+ * optimistically. The sim's echo decodes as
+ * Incoming.ChangeUserRights (see below). Returns
+ * LP_NOT_LINKED until the export lands;
+ * LP_INVALID_ARGUMENT when friend_id is NULL. */
+LpStatus lp_radar_grant_friend_rights(const char* friend_id,
+                                     int32_t rights_mask);
+
+/* lp_radar_set_home_here — set the resident's Home start
+ * location to the current region & position
+ * (ViewerSession.kt setHomeHere). WIRE, VERBATIM
+ * (Messages.kt setStartLocationRequest, s474-audit §2):
+ *   SetStartLocationRequest, Low 324
+ *   (LP_MSG_SET_START_LOCATION_REQUEST)
+ *   AgentData { AgentID (uuid), SessionID (uuid) }
+ *   SimName (str1, first 254 chars)
+ *   LocationID (u32, default 1 = Home)
+ *   LocationPos (vec3)
+ *   LocationLookAt (vec3, default (1, 0, 0))
+ * Reliable (true). Position defaults are 128/128/30 when
+ * the session has no position; lookAt comes from
+ * lp_radar_look_at_from_yaw(bodyYaw). The call fails
+ * (LP_ILLEGAL_STATE) with no current region or no region
+ * name. Returns LP_NOT_LINKED until the export lands. */
+LpStatus lp_radar_set_home_here(void);
+
+/* lp_radar_create_landmark_here — create a Landmark
+ * inventory item at the resident's current region and
+ * coordinates (ViewerSession.kt createLandmarkHere).
+ * WIRE, VERBATIM (Messages.kt createInventoryItem,
+ * s474-audit §2, Lumiya CreateInventoryItem.smali —
+ * field order CallbackID/FolderID/TransactionID/
+ * NextOwnerMask/Type/InvType/WearableType/Name/
+ * Description):
+ *   CreateInventoryItem, Low 305 (LP_MSG_CREATE_INVENTORY_ITEM_ID)
+ *   AgentData { AgentID (uuid), SessionID (uuid) }
+ *   CallbackID (u32, default 0)
+ *   FolderID (uuid — the Landmarks system folder)
+ *   TransactionID (uuid — a fresh random UUID)
+ *   NextOwnerMask (u32, default 0x0008E000)
+ *   Type (u8, assetType 3 = Landmark)
+ *   InvType (u8, 3 = Landmark)
+ *   WearableType (u8, 0)
+ *   Name (str1, first 254 chars)
+ *   Description (str1, first 254 chars)
+ * Reliable (true). `name` / `description` NULL or empty
+ * select the defaults (lp_radar_landmark_default_name /
+ * _description). `out_tx_id`, when non-NULL, receives
+ * the transaction UUID as a 36-char string + NUL (the
+ * trunk inserts a SYNTHETIC local item with id = the
+ * transaction UUID — follow-up (1): nothing reconciles
+ * it with the sim's real item id, because
+ * UpdateCreateInventoryItem (Low 267) has no decoder;
+ * the phantom id stands until an inventory refresh, and
+ * actions on it would target a nonexistent item id).
+ * Returns LP_NOT_LINKED until the export lands;
+ * LP_INVALID_ARGUMENT when out_tx_id is non-NULL with a
+ * buffer shorter than 37 bytes. */
+LpStatus lp_radar_create_landmark_here(const char* name,
+    const char* description, char* out_tx_id,
+    size_t out_tx_id_len);
+
+/* lp_radar_offer_teleport_accept_note — the TeleportRequest
+ * offer flow (ViewerSession.kt onMessage /
+ * acceptOffer / declineOffer, Models.kt
+ * PendingOffer.TeleportRequest). There is NO new wire
+ * symbol here on purpose: an incoming IM with dialog 26
+ * surfaces a PendingOffer.TeleportRequest (id = the IM
+ * session id, or a fresh UUID when it is the zero UUID;
+ * deduped by id; announced as "<name> requested a
+ * teleport: <text>"). ACCEPTING sends a lure via the
+ * existing offer-teleport verb; DECLINING sends NO packet
+ * (a refusal needs none — the offer is just removed from
+ * the banner). This comment is the contract: any
+ * implementation that sends a packet on refusal, or that
+ * reuses the request's session id for the lure, is wrong.
+ * (Declared as a note only — no function follows.) */
+
+/* ---- Map / radar coordinate mapping (pure) ------------------ */
+/* lp_map_tile_tap_to_local_coords — convert a tap offset
+ * inside a map tile to clamped local region coordinates
+ * (MapScreen.kt MapScreenAccessibility.tileTapToLocalCoords),
+ * pure: the stub computes it for real. tile_w / tile_h
+ * are coerced to >= 1; localX = tapX / w * 256 clamped
+ * 1..254; localY = (1 - tapY / h) * 256 clamped 1..254 —
+ * NORTH (+Y) is at the TOP (the Y flip). Returns LP_OK;
+ * LP_INVALID_ARGUMENT when any out pointer is NULL. */
+LpStatus lp_map_tile_tap_to_local_coords(float tap_x, float tap_y,
+    float tile_w, float tile_h, float* out_x, float* out_y);
+
+/* lp_region_handle_for_grid — build a 64-bit Second Life /
+ * OpenSim region handle from grid coordinates
+ * (MapScreen.kt regionHandleForGrid): (gridX*256 shl 32) |
+ * (gridY*256). Pure: the stub computes it for real. */
+int64_t lp_region_handle_for_grid(int32_t grid_x, int32_t grid_y);
+
+/* lp_radar_region_to_canvas — convert local region coords
+ * (0..256) to a radar canvas pixel offset
+ * (PeopleScreens.kt RadarAccessibility.
+ * regionCoordsToCanvasOffset), pure: the stub computes it
+ * for real. u = clamp(x/256, 0, 1); v = 1 - clamp(y/256,
+ * 0, 1); out = (u * canvas_w, v * canvas_h) — north (+Y)
+ * maps toward the top (smaller canvas Y). Returns LP_OK;
+ * LP_INVALID_ARGUMENT when any out pointer is NULL. */
+LpStatus lp_radar_region_to_canvas(float region_x, float region_y,
+    float canvas_w, float canvas_h, float* out_x, float* out_y);
+
+/* lp_radar_canvas_to_region — convert a tap on the radar
+ * canvas to clamped region coordinates
+ * (PeopleScreens.kt RadarAccessibility.
+ * canvasOffsetToRegionCoords), pure: the stub computes it
+ * for real. w/h coerced to >= 1; rx = tapX / w * 256
+ * clamped 0..256; ry = (1 - tapY / h) * 256 clamped
+ * 0..256. Returns LP_OK; LP_INVALID_ARGUMENT when any
+ * out pointer is NULL. */
+LpStatus lp_radar_canvas_to_region(float tap_x, float tap_y,
+    float canvas_w, float canvas_h, float* out_x, float* out_y);
+
+/* lp_radar_hit_test — find the nearest avatar dot within
+ * `hit_radius_px` of a canvas tap
+ * (PeopleScreens.kt RadarAccessibility.
+ * hitTestAvatarOnCanvas), pure: the stub computes it for
+ * real. `xs`/`ys` are the nearby avatars' region coords
+ * (parallel arrays, `count` entries). Returns the index
+ * of the nearest avatar whose dot is within the radius,
+ * or -1 when none was hit (or when xs/ys are NULL).
+ * Ties go to the LATER avatar (the trunk's `dist <=
+ * bestDist` replaces on equal distance). A hit SELECTS
+ * the avatar (the radar shows its actions) — it never
+ * teleports. A miss dispatches by mode: tap-to-teleport
+ * mode -> lp_radar_teleport_local(rx, ry, myZ or 30);
+ * otherwise -> lp_radar_start_auto_pilot_to(rx, ry,
+ * myZ or 30). */
+int lp_radar_hit_test(float tap_x, float tap_y, float canvas_w,
+    float canvas_h, const float* xs, const float* ys,
+    size_t count, float hit_radius_px);
+
+/* ---- Aurora normal transform, c1c850b5 form (pure) ----------- */
+/* lp_aurora_transform_normal — the trunk's GLSL transformNormal
+ * helper as restored in c1c850b5 (GlesShaderLibrary.kt, all
+ * four lit/rigged shaders, ES2 + ES3), transcribed EXACTLY,
+ * pure: the stub computes it for real:
+ *   x = m[0].xyz; y = m[1].xyz; z = m[2].xyz;
+ *   rawNrm = cross(y, z) * n.x + cross(z, x) * n.y
+ *          + cross(x, y) * n.z;
+ *   len = length(rawNrm);
+ *   out = len > 1e-5 ? rawNrm / len : (0, 0, 1)
+ * `transform` is a float[16] column-major mat4 (transform[0]
+ * is the first COLUMN); `normal` / `out` are vec3. Returns
+ * LP_OK; LP_INVALID_ARGUMENT when any pointer is NULL.
+ * This is NOT lp_normal_transform_inverse_transpose (PR #21,
+ * cycle 179): that contract carries the determinant-sign
+ * factor (out = sign(det) * cofactor * n, normalised) and
+ * REFUSES a singular matrix (1e-12 guard, no fallback).
+ * The c1c850b5 helper has NO sign factor and a 1e-5 guard
+ * with a (0, 0, 1) fallback — for a mirrored
+ * (negative-determinant) model matrix the two disagree on
+ * the normal's direction, and for a near-singular matrix
+ * this one falls back where the PR #21 one refuses. Both
+ * stand: the PR #21 symbol is the Filament material path's
+ * rule; this symbol is the trunk GLSL helper's rule as
+ * shipped in v2.0.0.100. NOT a GLES shader — Linux is
+ * Filament on Vulkan; the formula is the contract. */
+LpStatus lp_aurora_transform_normal(const float* transform,
+    const float* normal, float* out);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no TeleportRequest offer VERB
+ * beyond the note above (accept = the existing lure verb,
+ * decline = no packet); no UpdateCreateInventoryItem
+ * decoder (Low 267 — follow-up (1), the trunk has none
+ * either); no Auto-Pilot stall/timeout symbol (follow-up
+ * (4)); no "Resident not nearby" notice symbol for
+ * /follow /lookat (follow-up (5) — the trunk stays
+ * silent); no radar-dot tap-to-TP verb beyond the
+ * mapping helpers + lp_radar_teleport_local /
+ * lp_radar_start_auto_pilot_to (the tap dispatch is the
+ * shell's, per the hit-test note); no Qt widget symbol
+ * (the Map screen, the radar canvas, the Auto-Pilot
+ * status banner and the Back/Forward buttons are Qt 6
+ * shell UI — see docs/RADAR-PARITY-PARAMETERS.md); no
+ * GLES shader symbol (see lp_aurora_transform_normal);
+ * no LocalGrid resend symbol (the c1c850b5 test
+ * workaround is not a design — see the section head
+ * note on 7c1b7849). */
+
 }
 #endif
 

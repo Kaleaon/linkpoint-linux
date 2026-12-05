@@ -2385,3 +2385,20 @@ add_executable(signer_gate_harness
     tools/signer_gate_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(signer_gate_harness PRIVATE include)
+
+# radar_parity_harness — mirror cycle 184 (Dec 5, 2026):
+# Android c1c850b5 "feat(chat): add slash command support to
+# composer" (Joe, 2026-12-05T21:53:03Z; shipped GREEN as
+# v2.0.0.100). The pure functions (slash parser, teleport
+# history, Auto-Pilot step + stop clamp, friend-rights clamp,
+# teleport-to-avatar offset, home look-at, landmark-name
+# defaults, map/radar coordinate mapping, hit test, aurora
+# normal transform) are computed FOR REAL by the stub (125
+# checks); every session verb fails honestly as
+# LP_NOT_LINKED. Same standing as the other harnesses: a
+# CONTRACT CHECK ONLY. No Qt 6 build, no Filament on this VM,
+# no live leg (see docs/RADAR-PARITY-PARAMETERS.md).
+add_executable(radar_parity_harness
+    tools/radar_parity_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(radar_parity_harness PRIVATE include)

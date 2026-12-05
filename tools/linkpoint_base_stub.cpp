@@ -30774,4 +30774,991 @@ int lp_aurora_fog_apply(const LpAuroraAtmosphereFrame* frame,
     return 0;
 }
 
+/* ---- Radar parity (mirror cycle 184, Android c1c850b5) -------- */
+/* Pure functions compute for real; session verbs return
+ * LP_NOT_LINKED. See include/linkpoint_base.h. */
+
+static std::string radar_trim(const std::string& s) {
+    size_t b = 0;
+    while (b < s.size() && std::isspace(static_cast<unsigned char>(s[b]))) b++;
+    size_t e = s.size();
+    while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) e--;
+    return s.substr(b, e - b);
+}
+
+static std::string radar_trim_chars(const std::string& s, char c) {
+    size_t b = s.find_first_not_of(c);
+    if (b == std::string::npos) return "";
+    size_t e = s.find_last_not_of(c);
+    return s.substr(b, e - b + 1);
+}
+
+static std::string radar_lower(const std::string& s) {
+    std::string r = s;
+    for (size_t i = 0; i < r.size(); i++)
+        r[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(r[i])));
+    return r;
+}
+
+static bool radar_starts_ci(const std::string& s, const char* prefix) {
+    size_t n = std::strlen(prefix);
+    if (s.size() < n) return false;
+    for (size_t i = 0; i < n; i++)
+        if (std::tolower(static_cast<unsigned char>(s[i])) !=
+            std::tolower(static_cast<unsigned char>(prefix[i]))) return false;
+    return true;
+}
+
+static bool radar_contains_ci(const std::string& s, const char* needle) {
+    return radar_lower(s).find(radar_lower(needle)) != std::string::npos;
+}
+
+static void radar_copy(char* dst, size_t dst_len, const std::string& src) {
+    if (dst == nullptr || dst_len == 0) return;
+    size_t n = src.size() < dst_len - 1 ? src.size() : dst_len - 1;
+    std::memcpy(dst, src.data(), n);
+    dst[n] = '\0';
+}
+
+/* Strict full-consumption float parse (Kotlin toFloatOrNull:
+ * strtof accepts "nan"/"inf" spellings the same way). */
+static bool radar_parse_float(const std::string& s, float* out) {
+    if (s.empty()) return false;
+    const char* b = s.c_str();
+    char* end = nullptr;
+    errno = 0;
+    float v = std::strtof(b, &end);
+    if (end == b || *end != '\0') return false;
+    *out = v;
+    return true;
+}
+
+static bool radar_parse_int(const std::string& s, int32_t* out) {
+    if (s.empty()) return false;
+    const char* b = s.c_str();
+    char* end = nullptr;
+    errno = 0;
+    long v = std::strtol(b, &end, 10);
+    if (end == b || *end != '\0' || errno == ERANGE) return false;
+    if (v < INT32_MIN || v > INT32_MAX) return false;
+    *out = static_cast<int32_t>(v);
+    return true;
+}
+
+static std::vector<std::string> radar_split_any(const std::string& s,
+                                                 const char* delims) {
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (i < s.size()) {
+        while (i < s.size() && std::strchr(delims, s[i]) != nullptr) i++;
+        if (i >= s.size()) break;
+        size_t j = i;
+        while (j < s.size() && std::strchr(delims, s[j]) == nullptr) j++;
+        out.push_back(s.substr(i, j - i));
+        i = j;
+    }
+    return out;
+}
+
+static std::vector<std::string> radar_split_ws(const std::string& s) {
+    return radar_split_any(s, " \t\n\r\f\v");
+}
+
+static std::vector<std::string> radar_split_char(const std::string& s,
+                                                  char c) {
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (true) {
+        size_t j = s.find(c, i);
+        if (j == std::string::npos) {
+            out.push_back(s.substr(i));
+            break;
+        }
+        out.push_back(s.substr(i, j - i));
+        i = j + 1;
+    }
+    return out;
+}
+
+/* Split on c, trim each part, drop empties (the trunk's
+ * `split('/').map { it.trim() }.filter { it.isNotEmpty() }`). */
+static std::vector<std::string> radar_split_trim_drop(
+    const std::string& s, char c) {
+    std::vector<std::string> raw = radar_split_char(s, c);
+    std::vector<std::string> out;
+    for (size_t i = 0; i < raw.size(); i++) {
+        std::string t = radar_trim(raw[i]);
+        if (!t.empty()) out.push_back(t);
+    }
+    return out;
+}
+
+static std::string radar_join(const std::vector<std::string>& parts,
+                              size_t begin, size_t end) {
+    std::string out;
+    for (size_t i = begin; i < end && i < parts.size(); i++) {
+        if (i > begin) out += " ";
+        out += parts[i];
+    }
+    return out;
+}
+
+static float radar_clampf(float v, float lo, float hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static void radar_set_send_chat(LpSlashCommand* out,
+                                const std::string& message, int chat_type,
+                                int channel) {
+    out->kind = LP_SLASH_SEND_CHAT;
+    radar_copy(out->message, sizeof(out->message), message);
+    out->chat_type = chat_type;
+    out->channel = channel;
+}
+
+/* parseLocalChatCommand (WorldChatBar.kt): "/<digits> <body>"
+ * -> channel; bare "/<digits>" -> no action; anything else
+ * starting with '/' -> the message verbatim, channel 0. */
+static void radar_fallback_chat(const std::string& trimmed, int range,
+                                LpSlashCommand* out) {
+    size_t space = trimmed.find(' ');
+    if (space == std::string::npos) {
+        if (trimmed.size() > 1) {
+            int32_t ch = 0;
+            if (radar_parse_int(trimmed.substr(1), &ch)) {
+                out->kind = LP_SLASH_NONE;
+                return;
+            }
+        }
+    } else if (space > 1) {
+        int32_t ch = 0;
+        if (radar_parse_int(trimmed.substr(1, space - 1), &ch)) {
+            std::string body = radar_trim(trimmed.substr(space + 1));
+            if (body.empty()) {
+                out->kind = LP_SLASH_NONE;
+                return;
+            }
+            radar_set_send_chat(out, body, range, ch);
+            return;
+        }
+    }
+    radar_set_send_chat(out, trimmed, range, 0);
+}
+
+static bool radar_host_ok(const std::string& host) {
+    /* HOST_AUTHORITY_REGEX: ([ipv6] | hostname)(:port)? */
+    if (host.empty()) return false;
+    std::string h = host;
+    size_t colon = h.rfind(':');
+    if (colon != std::string::npos && colon > 0 && h[0] != '[') {
+        std::string port = h.substr(colon + 1);
+        if (port.empty() || port.size() > 5) return false;
+        for (size_t i = 0; i < port.size(); i++)
+            if (!std::isdigit(static_cast<unsigned char>(port[i]))) return false;
+        h = h.substr(0, colon);
+    }
+    if (h.empty()) return false;
+    if (h[0] == '[') {
+        if (h.size() < 3 || h[h.size() - 1] != ']') return false;
+        for (size_t i = 1; i + 1 < h.size(); i++) {
+            char c = h[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+                  (c >= 'A' && c <= 'F') || c == ':'))
+                return false;
+        }
+        return true;
+    }
+    for (size_t i = 0; i < h.size(); i++) {
+        char c = h[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+              (c >= 'A' && c <= 'Z') || c == '.' || c == '-'))
+            return false;
+    }
+    return true;
+}
+
+static bool radar_region_name_ok(const std::string& name) {
+    /* REGION_NAME_REGEX: [\w .'-]{1,64} */
+    if (name.empty() || name.size() > 64) return false;
+    for (size_t i = 0; i < name.size(); i++) {
+        char c = name[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+              (c >= 'A' && c <= 'Z') || c == '_' || c == ' ' ||
+              c == '.' || c == '\'' || c == '-'))
+            return false;
+    }
+    return true;
+}
+
+static int radar_hex_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static std::string radar_percent_decode(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '%' && i + 2 < s.size()) {
+            int hi = radar_hex_val(s[i + 1]);
+            int lo = radar_hex_val(s[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out += static_cast<char>((hi << 4) | lo);
+                i += 2;
+                continue;
+            }
+        }
+        out += s[i];
+    }
+    return out;
+}
+
+/* SlurlParser.parseCoordinate: int, else double rounded to
+ * int, finite; then clamped. */
+static bool radar_parse_coord(const std::string& token, int32_t lo,
+                              int32_t hi, int32_t* out) {
+    std::string t = radar_trim(token);
+    if (t.empty()) return false;
+    char* end = nullptr;
+    errno = 0;
+    long iv = std::strtol(t.c_str(), &end, 10);
+    if (end != t.c_str() && *end == '\0' && errno != ERANGE) {
+        if (iv < lo) iv = lo;
+        if (iv > hi) iv = hi;
+        *out = static_cast<int32_t>(iv);
+        return true;
+    }
+    errno = 0;
+    double dv = std::strtod(t.c_str(), &end);
+    if (end == t.c_str() || *end != '\0' || !std::isfinite(dv)) return false;
+    long rv = std::lround(dv);
+    if (rv < lo) rv = lo;
+    if (rv > hi) rv = hi;
+    *out = static_cast<int32_t>(rv);
+    return true;
+}
+
+static bool radar_parse_region_segments(
+    const std::vector<std::string>& segs, std::string* region,
+    float* x, float* y, float* z) {
+    if (segs.empty() || segs.size() > 4) return false;
+    for (size_t i = 0; i < segs.size(); i++)
+        if (segs[i].empty()) return false;
+    std::string decoded = radar_trim(radar_percent_decode(segs[0]));
+    if (!radar_region_name_ok(decoded)) return false;
+    int32_t xi = 128, yi = 128, zi = 30;
+    if (segs.size() >= 2 &&
+        !radar_parse_coord(segs[1], 0, 255, &xi)) return false;
+    if (segs.size() >= 3 &&
+        !radar_parse_coord(segs[2], 0, 255, &yi)) return false;
+    if (segs.size() >= 4 &&
+        !radar_parse_coord(segs[3], 0, 4095, &zi)) return false;
+    *region = decoded;
+    *x = static_cast<float>(xi);
+    *y = static_cast<float>(yi);
+    *z = static_cast<float>(zi);
+    return true;
+}
+
+static bool radar_slurl_viewer_scheme(const std::string& body,
+    std::string* region, float* x, float* y, float* z) {
+    std::string trimmed = radar_trim(body);
+    if (trimmed.empty()) return false;
+    std::string norm = radar_trim_chars(trimmed, '/');
+    /* secondlife:///app/... and secondlife://app/... */
+    std::string app = norm;
+    size_t cut = 0;
+    while (cut < app.size() && app[cut] == '/') cut++;
+    app = app.substr(cut);
+    if (radar_starts_ci(app, "app/")) {
+        std::string after = app.substr(4);
+        std::string rem;
+        if (radar_starts_ci(after, "teleport/")) rem = after.substr(9);
+        else if (radar_starts_ci(after, "worldmap/")) rem = after.substr(9);
+        else return false;
+        std::string clean = radar_trim_chars(rem, '/');
+        if (clean.empty()) return false;
+        return radar_parse_region_segments(
+            radar_split_char(clean, '/'), region, x, y, z);
+    }
+    std::string clean = app;
+    while (!clean.empty() && clean[clean.size() - 1] == '/')
+        clean.resize(clean.size() - 1);
+    if (clean.empty()) return false;
+    std::vector<std::string> segs = radar_split_char(clean, '/');
+    if (segs.size() >= 3 && radar_lower(segs[1]) == "secondlife" &&
+        radar_host_ok(segs[0]) &&
+        segs[0].find('.') != std::string::npos) {
+        std::vector<std::string> rest(segs.begin() + 2, segs.end());
+        return radar_parse_region_segments(rest, region, x, y, z);
+    }
+    return radar_parse_region_segments(segs, region, x, y, z);
+}
+
+static bool radar_slurl_hop_scheme(const std::string& body,
+    std::string* region, float* x, float* y, float* z) {
+    size_t slash = body.find('/');
+    if (slash == std::string::npos || slash == 0 ||
+        slash + 1 >= body.size()) return false;
+    std::string host = radar_trim(body.substr(0, slash));
+    if (!radar_host_ok(host)) return false;
+    std::string rem = radar_trim_chars(body.substr(slash + 1), '/');
+    if (rem.empty()) return false;
+    if (radar_starts_ci(rem, "app/")) {
+        std::string after = rem.substr(4);
+        std::string loc;
+        if (radar_starts_ci(after, "teleport/")) loc = after.substr(9);
+        else if (radar_starts_ci(after, "worldmap/")) loc = after.substr(9);
+        else return false;
+        std::string clean = radar_trim_chars(loc, '/');
+        if (clean.empty()) return false;
+        return radar_parse_region_segments(
+            radar_split_char(clean, '/'), region, x, y, z);
+    }
+    return radar_parse_region_segments(
+        radar_split_char(rem, '/'), region, x, y, z);
+}
+
+/* SlurlParser.parseUrl (the /tp call path only ever reaches
+ * it when the arg contains "://"; the bare-region and
+ * uri: paths are handled by the /tp forms below, not here). */
+static bool radar_parse_slurl(const std::string& raw,
+    std::string* region, float* x, float* y, float* z) {
+    std::string stripped = raw;
+    size_t q = stripped.find_first_of("?#");
+    if (q != std::string::npos) stripped = stripped.substr(0, q);
+    if (radar_starts_ci(stripped, "secondlife://"))
+        return radar_slurl_viewer_scheme(stripped.substr(13),
+                                         region, x, y, z);
+    if (radar_starts_ci(stripped, "sl://"))
+        return radar_slurl_viewer_scheme(stripped.substr(5),
+                                         region, x, y, z);
+    if (radar_starts_ci(stripped, "hop://"))
+        return radar_slurl_hop_scheme(stripped.substr(6),
+                                      region, x, y, z);
+    const char* http_scheme = nullptr;
+    size_t http_len = 0;
+    if (radar_starts_ci(stripped, "https://")) {
+        http_scheme = "https://";
+        http_len = 8;
+    } else if (radar_starts_ci(stripped, "http://")) {
+        http_scheme = "http://";
+        http_len = 7;
+    }
+    (void)http_scheme;
+    if (http_len > 0) {
+        std::string body = stripped.substr(http_len);
+        size_t slash = body.find('/');
+        if (slash == std::string::npos || slash == 0 ||
+            slash + 1 >= body.size()) return false;
+        std::string host = radar_lower(body.substr(0, slash));
+        size_t colon = host.find(':');
+        if (colon != std::string::npos) host = host.substr(0, colon);
+        if (host != "maps.secondlife.com" && host != "slurl.com" &&
+            host != "www.slurl.com") return false;
+        std::string path = radar_trim_chars(body.substr(slash + 1), '/');
+        if (!radar_starts_ci(path, "secondlife/")) return false;
+        std::string rem = path.substr(11);
+        if (rem.empty()) return false;
+        return radar_parse_region_segments(
+            radar_split_char(rem, '/'), region, x, y, z);
+    }
+    return false;
+}
+
+static void radar_parse_tp_arg(const std::string& arg,
+                               LpSlashCommand* out) {
+    /* 1. SLurl / hop:// URI first. */
+    if (radar_contains_ci(arg, "://")) {
+        std::string region;
+        float x = 0, y = 0, z = 0;
+        if (radar_parse_slurl(arg, &region, &x, &y, &z)) {
+            out->kind = LP_SLASH_TELEPORT_DESTINATION;
+            radar_copy(out->region_name, sizeof(out->region_name),
+                       region);
+            out->x = x;
+            out->y = y;
+            out->z = z;
+            return;
+        }
+    }
+    /* 2. Numeric local coordinates. */
+    std::vector<std::string> numtoks =
+        radar_split_any(arg, " \t\n\r,/");
+    if (numtoks.size() >= 2 && numtoks.size() <= 3) {
+        float v[3] = {0, 0, 0};
+        bool ok = true;
+        for (size_t i = 0; i < numtoks.size(); i++)
+            if (!radar_parse_float(numtoks[i], &v[i])) ok = false;
+        if (ok) {
+            out->kind = LP_SLASH_TELEPORT_LOCAL;
+            out->x = v[0];
+            out->y = v[1];
+            if (numtoks.size() == 3) {
+                out->z = v[2];
+                out->z_present = 1;
+            }
+            return;
+        }
+    }
+    /* 3. "RegionName/x/y/z" or "RegionName/x/y". */
+    if (arg.find('/') != std::string::npos) {
+        std::vector<std::string> parts =
+            radar_split_trim_drop(arg, '/');
+        if (parts.size() >= 3) {
+            float x = 0, y = 0;
+            if (radar_parse_float(parts[1], &x) &&
+                radar_parse_float(parts[2], &y)) {
+                float z = 25.0f;
+                if (parts.size() >= 4) {
+                    float zv = 0;
+                    if (radar_parse_float(parts[3], &zv)) z = zv;
+                }
+                out->kind = LP_SLASH_TELEPORT_DESTINATION;
+                radar_copy(out->region_name,
+                           sizeof(out->region_name), parts[0]);
+                out->x = x;
+                out->y = y;
+                out->z = z;
+                return;
+            }
+        }
+    }
+    /* 4. "RegionName x y [z]" — trailing 2 or 3 numerics. */
+    std::vector<std::string> stok = radar_split_ws(arg);
+    if (stok.size() >= 3) {
+        float last = 0, prev = 0, prev2 = 0;
+        if (radar_parse_float(stok[stok.size() - 1], &last) &&
+            radar_parse_float(stok[stok.size() - 2], &prev)) {
+            bool has3 = false;
+            if (stok.size() >= 4 &&
+                radar_parse_float(stok[stok.size() - 3], &prev2))
+                has3 = true;
+            out->kind = LP_SLASH_TELEPORT_DESTINATION;
+            if (has3) {
+                radar_copy(out->region_name,
+                           sizeof(out->region_name),
+                           radar_join(stok, 0, stok.size() - 3));
+                out->x = prev2;
+                out->y = prev;
+                out->z = last;
+            } else {
+                radar_copy(out->region_name,
+                           sizeof(out->region_name),
+                           radar_join(stok, 0, stok.size() - 2));
+                out->x = prev;
+                out->y = last;
+                out->z = 25.0f;
+            }
+            return;
+        }
+    }
+    /* 5. Bare region name at the default centre. */
+    out->kind = LP_SLASH_TELEPORT_DESTINATION;
+    radar_copy(out->region_name, sizeof(out->region_name), arg);
+    out->x = 128.0f;
+    out->y = 128.0f;
+    out->z = 25.0f;
+}
+
+LpStatus lp_slash_parse(const char* raw, int32_t range_chat_type,
+                        LpSlashCommand* out) {
+    if (raw == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->kind = LP_SLASH_NONE;
+    out->chat_type = LP_CHAT_TYPE_SAY;
+    out->channel = 0;
+    out->x = 128.0f;
+    out->y = 128.0f;
+    out->z = 25.0f;
+    int range = (range_chat_type >= LP_CHAT_TYPE_WHISPER &&
+                 range_chat_type <= LP_CHAT_TYPE_SHOUT)
+                    ? static_cast<int>(range_chat_type)
+                    : LP_CHAT_TYPE_SAY;
+    std::string trimmed = radar_trim(raw);
+    if (trimmed.empty()) return LP_OK;
+    if (trimmed[0] != '/') {
+        radar_set_send_chat(out, trimmed, range, 0);
+        return LP_OK;
+    }
+    size_t space = trimmed.find(' ');
+    std::string cmd = radar_lower(
+        space == std::string::npos ? trimmed.substr(1)
+                                   : trimmed.substr(1, space - 1));
+    std::string arg = space == std::string::npos
+                          ? ""
+                          : radar_trim(trimmed.substr(space + 1));
+    if (cmd == "home" || cmd == "gth") {
+        if (arg.empty()) {
+            out->kind = LP_SLASH_TELEPORT_HOME;
+            return LP_OK;
+        }
+        radar_fallback_chat(trimmed, range, out);
+        return LP_OK;
+    }
+    if (cmd == "sethome") {
+        if (arg.empty()) {
+            out->kind = LP_SLASH_SET_HOME;
+            return LP_OK;
+        }
+        radar_fallback_chat(trimmed, range, out);
+        return LP_OK;
+    }
+    if (cmd == "stop") {
+        if (arg.empty()) {
+            out->kind = LP_SLASH_STOP_AUTOPILOT;
+            return LP_OK;
+        }
+        radar_fallback_chat(trimmed, range, out);
+        return LP_OK;
+    }
+    if (cmd == "landmark" || cmd == "lm") {
+        out->kind = LP_SLASH_CREATE_LANDMARK;
+        if (!arg.empty()) {
+            out->has_landmark_name = 1;
+            radar_copy(out->landmark_name, sizeof(out->landmark_name),
+                       arg);
+        }
+        return LP_OK;
+    }
+    if (cmd == "follow") {
+        if (arg.empty()) return LP_OK;
+        out->kind = LP_SLASH_FOLLOW;
+        radar_copy(out->query, sizeof(out->query), arg);
+        return LP_OK;
+    }
+    if (cmd == "lookat") {
+        if (arg.empty()) return LP_OK;
+        out->kind = LP_SLASH_LOOK_AT;
+        radar_copy(out->query, sizeof(out->query), arg);
+        return LP_OK;
+    }
+    if (cmd == "shout") {
+        if (arg.empty()) return LP_OK;
+        radar_set_send_chat(out, arg, LP_CHAT_TYPE_SHOUT, 0);
+        return LP_OK;
+    }
+    if (cmd == "whisper") {
+        if (arg.empty()) return LP_OK;
+        radar_set_send_chat(out, arg, LP_CHAT_TYPE_WHISPER, 0);
+        return LP_OK;
+    }
+    if (cmd == "say") {
+        if (arg.empty()) return LP_OK;
+        radar_set_send_chat(out, arg, LP_CHAT_TYPE_SAY, 0);
+        return LP_OK;
+    }
+    if (cmd == "tp" || cmd == "teleport") {
+        if (arg.empty()) return LP_OK;
+        radar_parse_tp_arg(arg, out);
+        return LP_OK;
+    }
+    radar_fallback_chat(trimmed, range, out);
+    return LP_OK;
+}
+
+void lp_teleport_history_init(LpTeleportHistory* history) {
+    if (history == nullptr) return;
+    std::memset(history, 0, sizeof(*history));
+}
+
+LpStatus lp_teleport_history_record(LpTeleportHistory* history,
+    const LpTeleportHistoryEntry* snapshot) {
+    if (history == nullptr) return LP_INVALID_ARGUMENT;
+    if (snapshot == nullptr) return LP_OK;
+    if (history->back_count > 0) {
+        const LpTeleportHistoryEntry& last =
+            history->back[history->back_count - 1];
+        if (last.region_handle == snapshot->region_handle &&
+            std::fabs(last.x - snapshot->x) < LP_TELEPORT_HISTORY_DEDUPE_M &&
+            std::fabs(last.y - snapshot->y) < LP_TELEPORT_HISTORY_DEDUPE_M &&
+            std::fabs(last.z - snapshot->z) < LP_TELEPORT_HISTORY_DEDUPE_M) {
+            history->forward_count = 0;
+            return LP_OK;
+        }
+    }
+    if (history->back_count >= LP_TELEPORT_HISTORY_MAX) {
+        std::memmove(&history->back[0], &history->back[1],
+                     sizeof(LpTeleportHistoryEntry) *
+                         (LP_TELEPORT_HISTORY_MAX - 1));
+        history->back_count = LP_TELEPORT_HISTORY_MAX - 1;
+    }
+    history->back[history->back_count++] = *snapshot;
+    history->forward_count = 0;
+    return LP_OK;
+}
+
+int lp_teleport_history_back(LpTeleportHistory* history,
+    const LpTeleportHistoryEntry* current,
+    LpTeleportHistoryEntry* out) {
+    if (history == nullptr || out == nullptr) return 0;
+    if (history->back_count <= 0) return 0;
+    *out = history->back[--history->back_count];
+    if (current != nullptr) {
+        if (history->forward_count >= LP_TELEPORT_HISTORY_MAX) {
+            std::memmove(&history->forward[0], &history->forward[1],
+                         sizeof(LpTeleportHistoryEntry) *
+                             (LP_TELEPORT_HISTORY_MAX - 1));
+            history->forward_count = LP_TELEPORT_HISTORY_MAX - 1;
+        }
+        history->forward[history->forward_count++] = *current;
+    }
+    return 1;
+}
+
+int lp_teleport_history_forward(LpTeleportHistory* history,
+    const LpTeleportHistoryEntry* current,
+    LpTeleportHistoryEntry* out) {
+    if (history == nullptr || out == nullptr) return 0;
+    if (history->forward_count <= 0) return 0;
+    *out = history->forward[--history->forward_count];
+    if (current != nullptr) {
+        if (history->back_count >= LP_TELEPORT_HISTORY_MAX) {
+            std::memmove(&history->back[0], &history->back[1],
+                         sizeof(LpTeleportHistoryEntry) *
+                             (LP_TELEPORT_HISTORY_MAX - 1));
+            history->back_count = LP_TELEPORT_HISTORY_MAX - 1;
+        }
+        history->back[history->back_count++] = *current;
+    }
+    return 1;
+}
+
+int lp_teleport_history_can_go_back(const LpTeleportHistory* history) {
+    if (history == nullptr) return 0;
+    return history->back_count > 0 ? 1 : 0;
+}
+
+int lp_teleport_history_can_go_forward(
+    const LpTeleportHistory* history) {
+    if (history == nullptr) return 0;
+    return history->forward_count > 0 ? 1 : 0;
+}
+
+float lp_auto_pilot_clamp_stop_distance(float stop_distance_m,
+                                        int32_t is_follow) {
+    float lo = is_follow ? LP_AUTOPILOT_STOP_MIN_FOLLOW_M
+                         : LP_AUTOPILOT_STOP_MIN_WALK_M;
+    if (!std::isfinite(stop_distance_m)) return lo;
+    if (stop_distance_m < lo) return lo;
+    if (stop_distance_m > LP_AUTOPILOT_STOP_MAX_M)
+        return LP_AUTOPILOT_STOP_MAX_M;
+    return stop_distance_m;
+}
+
+LpStatus lp_auto_pilot_step(float my_x, float my_y, float my_z,
+    float target_x, float target_y, float target_z,
+    float stop_distance_m, float body_yaw, int32_t mode,
+    LpAutoPilotStep* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (mode != LP_AUTOPILOT_WALKING_TO &&
+        mode != LP_AUTOPILOT_FOLLOWING) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    float dx = target_x - my_x;
+    float dy = target_y - my_y;
+    float dz = target_z - my_z;
+    float horiz = static_cast<float>(
+        std::hypot(static_cast<double>(dx), static_cast<double>(dy)));
+    out->yaw = horiz > 0.05f
+                   ? static_cast<float>(std::atan2(
+                         static_cast<double>(dy),
+                         static_cast<double>(dx)))
+                   : body_yaw;
+    bool in_range = horiz <= stop_distance_m &&
+                    std::fabs(dz) <= LP_AUTOPILOT_ARRIVE_DZ_M;
+    if (in_range) {
+        if (mode == LP_AUTOPILOT_WALKING_TO) out->arrived = 1;
+        else out->facing_only = 1;
+        return LP_OK;
+    }
+    bool should_fly = std::fabs(dz) > LP_AUTOPILOT_FLY_DZ_M;
+    out->fly = should_fly ? 1 : 0;
+    if (should_fly && dz > 2.0f) out->up = 1;
+    else if (should_fly && dz < -2.0f) out->up = -1;
+    else out->up = 0;
+    out->forward = horiz > stop_distance_m ? 1 : 0;
+    out->fast = horiz > LP_AUTOPILOT_FAST_DIST_M ? 1 : 0;
+    return LP_OK;
+}
+
+int lp_friend_rights_clamp(int32_t rights_mask) {
+    return rights_mask & LP_FRIEND_RIGHTS_ALL;
+}
+
+LpStatus lp_radar_teleport_to_avatar_offset(float my_x, float my_y,
+    float target_x, float target_y, float target_z,
+    float* out_x, float* out_y, float* out_z) {
+    if (out_x == nullptr || out_y == nullptr || out_z == nullptr)
+        return LP_INVALID_ARGUMENT;
+    float dx = my_x - target_x;
+    float dy = my_y - target_y;
+    float len = static_cast<float>(
+        std::hypot(static_cast<double>(dx), static_cast<double>(dy)));
+    float offset_x = len > 0.1f ? (dx / len) * LP_RADAR_TP_AVATAR_OFFSET_M
+                                : -LP_RADAR_TP_AVATAR_OFFSET_M;
+    float offset_y = len > 0.1f ? (dy / len) * LP_RADAR_TP_AVATAR_OFFSET_M
+                                : 0.0f;
+    *out_x = radar_clampf(target_x + offset_x, LP_RADAR_TP_DEST_MIN_M,
+                          LP_RADAR_TP_DEST_MAX_XY_M);
+    *out_y = radar_clampf(target_y + offset_y, LP_RADAR_TP_DEST_MIN_M,
+                          LP_RADAR_TP_DEST_MAX_XY_M);
+    *out_z = radar_clampf(target_z, LP_RADAR_TP_DEST_MIN_M,
+                          LP_RADAR_TP_DEST_MAX_Z_M);
+    return LP_OK;
+}
+
+LpStatus lp_radar_look_at_from_yaw(float body_yaw, float* out_x,
+                                   float* out_y, float* out_z) {
+    if (out_x == nullptr || out_y == nullptr || out_z == nullptr)
+        return LP_INVALID_ARGUMENT;
+    *out_x = std::cos(body_yaw);
+    *out_y = std::sin(body_yaw);
+    *out_z = 0.0f;
+    return LP_OK;
+}
+
+int lp_radar_landmark_default_name(const char* parcel_name,
+    const char* sim_name, int32_t x, int32_t y, int32_t z,
+    char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    const char* sim = (sim_name != nullptr && sim_name[0] != '\0')
+                          ? sim_name
+                          : "Region";
+    int n = 0;
+    if (parcel_name != nullptr && parcel_name[0] != '\0')
+        n = std::snprintf(out, out_len, "%s, %s (%d, %d, %d)",
+                          parcel_name, sim, static_cast<int>(x),
+                          static_cast<int>(y), static_cast<int>(z));
+    else
+        n = std::snprintf(out, out_len, "%s (%d, %d, %d)", sim,
+                          static_cast<int>(x), static_cast<int>(y),
+                          static_cast<int>(z));
+    if (n < 0 || static_cast<size_t>(n) >= out_len) {
+        out[0] = '\0';
+        return 1;
+    }
+    return 0;
+}
+
+int lp_radar_landmark_default_description(const char* sim_name,
+    int32_t x, int32_t y, int32_t z, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    const char* sim = (sim_name != nullptr && sim_name[0] != '\0')
+                          ? sim_name
+                          : "Region";
+    int n = std::snprintf(out, out_len, "%s (%d, %d, %d)", sim,
+                          static_cast<int>(x), static_cast<int>(y),
+                          static_cast<int>(z));
+    if (n < 0 || static_cast<size_t>(n) >= out_len) {
+        out[0] = '\0';
+        return 1;
+    }
+    return 0;
+}
+
+LpStatus lp_radar_send_chat(const char* message, int32_t chat_type,
+                            int32_t channel) {
+    (void)chat_type;
+    (void)channel;
+    if (message == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_radar_teleport_local(float x, float y, float z,
+                                int32_t record_history) {
+    (void)record_history;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_radar_teleport_by_region_handle(int64_t region_handle,
+    float x, float y, float z, const char* label,
+    int32_t record_history) {
+    (void)label;
+    (void)record_history;
+    if (region_handle == 0) return LP_INVALID_ARGUMENT;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_radar_teleport_back(void) {
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_radar_teleport_forward(void) {
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_radar_teleport_to_avatar(const char* avatar_id) {
+    if (avatar_id == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_radar_start_follow_avatar(const char* avatar_id,
+    const char* name, float stop_distance_m) {
+    (void)name;
+    (void)stop_distance_m;
+    if (avatar_id == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_radar_start_auto_pilot_to(float x, float y, float z,
+    const char* label, float stop_distance_m) {
+    (void)x;
+    (void)y;
+    (void)z;
+    (void)label;
+    (void)stop_distance_m;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_radar_stop_auto_pilot(const char* reason) {
+    (void)reason;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_radar_request_teleport(const char* to_id,
+                                   const char* message) {
+    (void)message;
+    if (to_id == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_radar_remove_friend(const char* friend_id) {
+    if (friend_id == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_radar_grant_friend_rights(const char* friend_id,
+                                     int32_t rights_mask) {
+    (void)rights_mask;
+    if (friend_id == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_radar_set_home_here(void) {
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_radar_create_landmark_here(const char* name,
+    const char* description, char* out_tx_id,
+    size_t out_tx_id_len) {
+    (void)name;
+    (void)description;
+    if (out_tx_id != nullptr && out_tx_id_len < 37)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* base not linked */
+}
+
+LpStatus lp_map_tile_tap_to_local_coords(float tap_x, float tap_y,
+    float tile_w, float tile_h, float* out_x, float* out_y) {
+    if (out_x == nullptr || out_y == nullptr)
+        return LP_INVALID_ARGUMENT;
+    float w = tile_w < 1.0f ? 1.0f : tile_w;
+    float h = tile_h < 1.0f ? 1.0f : tile_h;
+    *out_x = radar_clampf(tap_x / w * LP_RADAR_REGION_SIZE_M,
+                          LP_MAP_TILE_COORD_MIN, LP_MAP_TILE_COORD_MAX);
+    *out_y = radar_clampf((1.0f - tap_y / h) * LP_RADAR_REGION_SIZE_M,
+                          LP_MAP_TILE_COORD_MIN, LP_MAP_TILE_COORD_MAX);
+    return LP_OK;
+}
+
+int64_t lp_region_handle_for_grid(int32_t grid_x, int32_t grid_y) {
+    uint64_t hi = static_cast<uint64_t>(
+        static_cast<int64_t>(grid_x) * 256LL);
+    uint64_t lo = static_cast<uint64_t>(
+        static_cast<int64_t>(grid_y) * 256LL) & 0xFFFFFFFFULL;
+    return static_cast<int64_t>((hi << 32) | lo);
+}
+
+LpStatus lp_radar_region_to_canvas(float region_x, float region_y,
+    float canvas_w, float canvas_h, float* out_x, float* out_y) {
+    if (out_x == nullptr || out_y == nullptr)
+        return LP_INVALID_ARGUMENT;
+    float u = radar_clampf(region_x / LP_RADAR_REGION_SIZE_M, 0.0f, 1.0f);
+    float v = 1.0f - radar_clampf(region_y / LP_RADAR_REGION_SIZE_M,
+                                  0.0f, 1.0f);
+    *out_x = u * canvas_w;
+    *out_y = v * canvas_h;
+    return LP_OK;
+}
+
+LpStatus lp_radar_canvas_to_region(float tap_x, float tap_y,
+    float canvas_w, float canvas_h, float* out_x, float* out_y) {
+    if (out_x == nullptr || out_y == nullptr)
+        return LP_INVALID_ARGUMENT;
+    float w = canvas_w < 1.0f ? 1.0f : canvas_w;
+    float h = canvas_h < 1.0f ? 1.0f : canvas_h;
+    *out_x = radar_clampf(tap_x / w * LP_RADAR_REGION_SIZE_M, 0.0f,
+                          LP_RADAR_REGION_SIZE_M);
+    *out_y = radar_clampf((1.0f - tap_y / h) * LP_RADAR_REGION_SIZE_M,
+                          0.0f, LP_RADAR_REGION_SIZE_M);
+    return LP_OK;
+}
+
+int lp_radar_hit_test(float tap_x, float tap_y, float canvas_w,
+    float canvas_h, const float* xs, const float* ys,
+    size_t count, float hit_radius_px) {
+    if (xs == nullptr || ys == nullptr) return -1;
+    int best = -1;
+    float best_dist = hit_radius_px;
+    for (size_t i = 0; i < count; i++) {
+        float px = 0, py = 0;
+        lp_radar_region_to_canvas(xs[i], ys[i], canvas_w, canvas_h,
+                                  &px, &py);
+        float d = static_cast<float>(std::hypot(
+            static_cast<double>(px - tap_x),
+            static_cast<double>(py - tap_y)));
+        if (d <= best_dist) {
+            best_dist = d;
+            best = static_cast<int>(i);
+        }
+    }
+    return best;
+}
+
+static void radar_cross3(const float* a, const float* b, float* out) {
+    out[0] = a[1] * b[2] - a[2] * b[1];
+    out[1] = a[2] * b[0] - a[0] * b[2];
+    out[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+LpStatus lp_aurora_transform_normal(const float* transform,
+    const float* normal, float* out) {
+    if (transform == nullptr || normal == nullptr || out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    /* Column-major mat4: m[0] is the first column. */
+    float x[3] = {transform[0], transform[1], transform[2]};
+    float y[3] = {transform[4], transform[5], transform[6]};
+    float z[3] = {transform[8], transform[9], transform[10]};
+    float cyz[3], czx[3], cxy[3];
+    radar_cross3(y, z, cyz);
+    radar_cross3(z, x, czx);
+    radar_cross3(x, y, cxy);
+    float raw[3];
+    raw[0] = cyz[0] * normal[0] + czx[0] * normal[1] +
+             cxy[0] * normal[2];
+    raw[1] = cyz[1] * normal[0] + czx[1] * normal[1] +
+             cxy[1] * normal[2];
+    raw[2] = cyz[2] * normal[0] + czx[2] * normal[1] +
+             cxy[2] * normal[2];
+    float len = std::sqrt(raw[0] * raw[0] + raw[1] * raw[1] +
+                          raw[2] * raw[2]);
+    if (len > LP_AURORA_TRANSFORM_NORMAL_EPS) {
+        out[0] = raw[0] / len;
+        out[1] = raw[1] / len;
+        out[2] = raw[2] / len;
+    } else {
+        out[0] = 0.0f;
+        out[1] = 0.0f;
+        out[2] = 1.0f;
+    }
+    return LP_OK;
+}
+
 } // extern "C"
