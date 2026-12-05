@@ -42089,6 +42089,333 @@ LpStatus lp_local_lights_select_top(
     float max_range_meters, int64_t* out_ids,
     int32_t out_capacity, int32_t* out_count);
 
+/* Aurora geometry / rendering parity — PR #21 (mirror cycle 178).
+ *
+ * Mirror target: Kaleaon/Linkpoint-Android remote main merge
+ * 81ff505b "Merge pull request #21 from
+ * Kaleaon/kaleaon-aurora-reference-review" (Dec 5, 2026; parents
+ * 98b61e9e + 7b8b9b7e; 9 files, +154/-21) — "Fix geometry and
+ * rendering parity gaps" (Aurora Viewer comparison). The two
+ * branch commits are e278af37 "Fix geometry and skinning parity
+ * gaps" (Dec 5, 2026 17:53 UTC) and 7b8b9b7e "Fix PR 21 failing
+ * unit checks" (Dec 5, 2026 18:02 UTC). CI #76 + Publish #95
+ * both completed/success on the merge; release v2.0.0.95 shipped.
+ * Pinned from the trunk at those refs via the GitHub API
+ * (gh.py GET /repos/Kaleaon/Linkpoint-Android/commits/<sha>,
+ * full per-file patches read, NOT from the brief alone) — the
+ * local Android tree does not contain 81ff505b. Water-track
+ * audit: s460-pr21-water-audit.md (Android goal hidden_files,
+ * read-only) — NO Water* file touched; the flexi recompute is
+ * compatible with the water surface rule (faces with local
+ * scaled normal z > 0.5); see the flexi note below.
+ *
+ * THE TRUNK CHANGE (four rules, all in core + the GLES shader
+ * catalog):
+ *   1. PrimVolume circular paths (PrimVolume.kt +21/-10,
+ *      Objects.kt +1/-1): pathCurve 0x30 is now the
+ *      ALTERNATING circle2 (was lumped with 0x20 circle);
+ *      circular-path steps apply radiusOffset (linear
+ *      radius lerp), skew (z shift) and shearX/shearY, and
+ *      circle2 steps alternate their z offset by +/-0.5;
+ *      closedRing gained five extra conjuncts; cut
+ *      half-circle (sphere) profiles now get end caps.
+ *   2. Flexible-prim normals (DynamicPrimEffects.kt +37/-1):
+ *      after bending positions, per-vertex normals are
+ *      recomputed from the deformed triangles (area-weighted
+ *      cross products, normalised; degenerate triangles fall
+ *      back to the original normalised normal) instead of
+ *      returning the input normals unchanged.
+ *   3. Skinning (AvatarRig.kt +4/-4): an unknown/custom joint
+ *      no longer falls back to pelvis * bindShape; it keeps
+ *      its inverse-bind transform, i.e. pelvis *
+ *      inverseBind[j] * bindShape, so its vertices stay in
+ *      the mesh's authored bind pose.
+ *   4. Normal transforms (GlesShaderLibrary.kt +18/-5, then
+ *      +4/-4 in 7b8b9b7e): the PRIM_LIT and RIGGED_MESH
+ *      vertex shaders (ES2 + ES3, four shaders) transform
+ *      normals with the inverse-transpose (cofactor matrix)
+ *      instead of mat3(uModel) * aNormal. GlesEngineTest
+ *      pins the shader source contains
+ *      "cross(y, z) * normal.x" and "transformNormal(uModel"
+ *      and does NOT contain "mat3(uModel) *".
+ *   Tests added: PrimVolumeTest +28/+3 (circle2 alternation,
+ *   radiusOffset/skew/shear, cut-sphere caps),
+ *   RiggedMeshTest +26 (unknown-joint fallback),
+ *   ViewerParityTest +7 (flexi normals differ + unit
+ *   length), GlesEngineTest +12 (inverse-transpose in all
+ *   four lit shaders).
+ *
+ * WHAT THIS SECTION DECLARES. The four rules as pure C ABI
+ * helpers (computed by the stub FOR REAL, checked against
+ * the trunk's own test vectors) plus the prim-mesh session
+ * verbs (LP_NOT_LINKED vs the stub — no .so yet). The GLES
+ * shaders themselves are Android/OpenGL-specific and are
+ * NOT copied: Linux is Filament on Vulkan. The
+ * inverse-transpose rule travels as pure math (the GLSL
+ * formula, transcribed exactly) and the Filament material
+ * applies it; see docs/PR21-GEOMETRY-PARAMETERS.md.
+ *
+ * The circular-path hole-size mapping remains an
+ * approximation (trunk KDoc, still true after PR #21):
+ * hole-size scaling on circular paths uses a fixed torus
+ * proportion. Profile cuts on a half-circle (sphere)
+ * profile still do not get their own end faces — only the
+ * path ends are now capped.
+ */
+
+/* ---- PR #21 constants ------------------------------------------ */
+
+/* Path-curve high nibbles (PrimParams.pathCurve). 0x30 is the
+ * ALTERNATING circle2 (Objects.kt doc, e278af37); other values
+ * are treated as a line. */
+#define LP_PRIM_PATH_LINE    0x10
+#define LP_PRIM_PATH_CIRCLE  0x20
+#define LP_PRIM_PATH_CIRCLE2 0x30
+
+/* Profile-curve low nibble 5 = half circle (sphere profile). */
+#define LP_PRIM_PROFILE_HALF_CIRCLE 5
+
+/* circle2 alternate z offset: +0.5 on even steps, -0.5 on odd
+ * steps (PrimVolume.kt, e278af37). */
+#define LP_PRIM_PATH_CIRCLE2_ALTERNATE_OFFSET 0.5f
+
+/* closedRing epsilons (PrimVolume.kt, e278af37): b <= 1e-4,
+ * e >= 0.9999, |rev - 1| < 1e-3, and each of radiusOffset /
+ * skew / taperX / taperY / (twist - twistBegin) < 1e-3 in
+ * absolute value. */
+#define LP_PRIM_PATH_BEGIN_EPS 1e-4f
+#define LP_PRIM_PATH_END_EPS   0.9999f
+#define LP_PRIM_PATH_REV_EPS   1e-3f
+#define LP_PRIM_PATH_RULE_EPS  1e-3f
+
+/* Flexi normal recompute: a triangle whose accumulated
+ * (unnormalised) normal is at or below this length is
+ * degenerate and falls back to the original normalised
+ * normal (DynamicPrimEffects.kt, e278af37). */
+#define LP_FLEXI_NORMAL_DEGENERATE_EPS 1e-12f
+
+/* ---- PR #21 path parameters ------------------------------------ */
+
+/* LpPrimPathParams — the PrimParams fields the PR #21 circular-
+ * path rules read (PrimVolume.kt build path section). Fields
+ * the trunk clamps before use are marked; the contract takes
+ * the caller's values as given and the pure helpers apply the
+ * trunk's formulas to them (the clamps live in the build
+ * verb, base-side). */
+typedef struct LpPrimPathParams {
+    int32_t path_curve;    /* high nibble: 0x10 line, 0x20 circle,
+                              0x30 alternating circle2 */
+    int32_t profile_curve; /* low nibble; 5 = half circle */
+    float path_begin;      /* b, trunk-clamped to [0, 0.99] */
+    float path_end;        /* e, trunk-clamped to [b + 0.01, 1] */
+    float revolutions;     /* rev */
+    float path_scale_x;    /* p.pathScaleX */
+    float radius_offset;   /* p.radiusOffset */
+    float skew;            /* p.skew */
+    float shear_x;         /* p.shearX */
+    float shear_y;         /* p.shearY */
+    float taper_x;         /* p.taperX */
+    float taper_y;         /* p.taperY */
+    float twist;           /* p.twist */
+    float twist_begin;     /* p.twistBegin */
+} LpPrimPathParams;
+
+/* lp_prim_path_is_circle2 — 1 when (path_curve & 0xF0) == 0x30,
+ * else 0. Pure. */
+int lp_prim_path_is_circle2(int32_t path_curve);
+/* lp_prim_path_is_circle — 1 when the high nibble is 0x20 or
+ * 0x30, else 0. Pure. */
+int lp_prim_path_is_circle(int32_t path_curve);
+/* lp_prim_path_radius_start — r0 * (1 + radius_offset) when
+ * radius_offset < 0, else r0 (PrimVolume.kt, e278af37). Pure. */
+float lp_prim_path_radius_start(float r0, float radius_offset);
+/* lp_prim_path_radius_end — r0 * (1 - radius_offset) when
+ * radius_offset > 0, else r0. Pure. */
+float lp_prim_path_radius_end(float r0, float radius_offset);
+/* lp_prim_path_radius_at — linear lerp radius_start ->
+ * radius_end over t (the trunk evaluates it per step at
+ * t = b + (e - b) * k / (n - 1)). Pure. */
+float lp_prim_path_radius_at(float radius_start,
+                             float radius_end, float t);
+/* lp_prim_path_alternate_offset — the circle2 z offset for
+ * step k: +0.5 when is_circle2 and k is even, -0.5 when
+ * is_circle2 and k is odd, 0 otherwise. Pure. */
+float lp_prim_path_alternate_offset(int32_t is_circle2,
+                                    int32_t k);
+/* lp_prim_path_step — one circular-path step position
+ * (PrimVolume.kt Step construction, e278af37):
+ *   x = radius * cos_a + shear_y * radius * sin_a
+ *   y = radius * sin_a
+ *   z = (t - 0.5) * skew + shear_x * radius * sin_a
+ *       + alternate_offset
+ * Pure. Returns LP_OK, or LP_INVALID_ARGUMENT when out is
+ * NULL. */
+LpStatus lp_prim_path_step(float radius, float cos_a,
+                           float sin_a, float shear_x,
+                           float shear_y, float skew, float t,
+                           float alternate_offset,
+                           LpVec3* out);
+/* lp_prim_path_closed_ring — the trunk's closedRing predicate
+ * (PrimVolume.kt, e278af37): b <= 1e-4 && e >= 0.9999 &&
+ * |rev - 1| < 1e-3 && |radiusOffset| < 1e-3 && |skew| < 1e-3
+ * && |taperX| < 1e-3 && |taperY| < 1e-3 &&
+ * |twist - twistBegin| < 1e-3 && (!circle2 ||
+ * pathScaleX >= 0.99). Returns 1 (closed) or 0 (open), or -1
+ * when params is NULL. Pure. */
+int lp_prim_path_closed_ring(const LpPrimPathParams* params);
+/* lp_prim_path_cap_needed — end caps are built exactly when
+ * the ring is NOT closed (PrimVolume.kt: "Close open path
+ * ends, including cut half-circle profiles"). Returns 1 when
+ * closed_ring == 0, 0 when closed_ring == 1, -1 otherwise.
+ * Pure. */
+int lp_prim_path_cap_needed(int32_t closed_ring);
+/* lp_prim_path_cap_centre_is_origin — the cap fan centre:
+ * 1 when the centre is V2(0, 0) (the common case), 0 when it
+ * is the profile loop's first point (ring.pts[0]) — the
+ * latter only when the profile is open AND NOT a half
+ * circle (PrimVolume.kt, e278af37). Pure. */
+int lp_prim_path_cap_centre_is_origin(int32_t prof_open,
+                                      int32_t prof_half_circle);
+/* lp_prim_path_cap_start_index — the cap fan's first ring
+ * point index: 1 when the profile is open AND NOT a half
+ * circle (the centre already is ring.pts[0]), else 0.
+ * Pure. */
+int lp_prim_path_cap_start_index(int32_t prof_open,
+                                 int32_t prof_half_circle);
+
+/* ---- PR #21 flexible-prim normals ------------------------------ */
+
+/* lp_flexi_recompute_normals — the DynamicPrimEffects.kt
+ * recompute (e278af37), as a pure function over plain arrays:
+ * for every index triplet (ia, ib, ic) with all three in
+ * [0, vertex_count), accumulate the deformed triangle's
+ * cross product (ab x ac, NOT normalised — area-weighted)
+ * into each of its three vertices' normals; then normalise
+ * each vertex normal, falling back (when the accumulated
+ * length is <= LP_FLEXI_NORMAL_DEGENERATE_EPS) to the
+ * original normal at that vertex, normalised (with the
+ * trunk's getOrElse defaults 0, 0, 1 when the input array
+ * is short). positions/normals_in/normals_out are
+ * vertex_count * 3 floats; indices is index_count int32s.
+ * A trailing partial triplet (index_count % 3 != 0) is
+ * silently ignored, exactly as the trunk's
+ * `while (tri + 2 < face.indices.size)` loop does. Pure:
+ * the stub computes it for real. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT when any array pointer is NULL with
+ * a positive count, or when vertex_count / index_count < 0.
+ *
+ * WATER COMPATIBILITY (s460 audit): the water surface rule
+ * reads face normals (local scaled normal z > 0.5), so on a
+ * flexible water-marked prim it now sees the DEFORMED
+ * normals — the correct shape, not a regression. No water
+ * detection, level, box, displacer, or parser code is in
+ * the changed hunks. */
+LpStatus lp_flexi_recompute_normals(
+    const float* positions, const float* normals_in,
+    const int32_t* indices, int32_t vertex_count,
+    int32_t index_count, float* normals_out);
+
+/* ---- PR #21 inverse-transpose normal transform ---------------- */
+
+/* lp_normal_transform_determinant_sign — sign(dot(x,
+ * cross(y, z))) where x/y/z are the first three columns'
+ * xyz of the 4x4 column-major transform (the GLSL
+ * transformNormal helper, GlesShaderLibrary.kt, e278af37).
+ * Returns +1, -1, or 0 (singular / zero determinant).
+ * Returns 0.0f when transform is NULL. Pure. */
+float lp_normal_transform_determinant_sign(
+    const float* transform);
+/* lp_normal_transform_inverse_transpose — the trunk's GLSL
+ * transformNormal, transcribed exactly (GlesShaderLibrary.kt,
+ * e278af37, indentation fixed in 7b8b9b7e):
+ *   x = transform[0].xyz; y = transform[1].xyz;
+ *   z = transform[2].xyz;
+ *   s = sign(dot(x, cross(y, z)));
+ *   out = normalize(s * (cross(y, z) * n.x
+ *                        + cross(z, x) * n.y
+ *                        + cross(x, y) * n.z))
+ * transform is a float[16] column-major matrix (GLSL mat4
+ * layout: transform[0] is the first COLUMN); normal/out are
+ * vec3. Pure: the stub computes it for real. Returns LP_OK,
+ * or LP_INVALID_ARGUMENT when any pointer is NULL, or when
+ * the unnormalised result has length <= 1e-12 (a singular
+ * model matrix has no defined inverse-transpose — the GLSL
+ * normalize(0) is undefined, so the contract refuses
+ * instead of inventing a normal; the shell must never feed
+ * a singular model matrix, and the Filament material path
+ * guarantees a non-singular one). The Linux Filament
+ * material applies this formula to every lit normal; it is
+ * NOT a copied GLSL shader — Linux is Filament on Vulkan.
+ * (This is the general form of the "scaled normal" rule
+ * the water section already cites for diagonal scale:
+ * inverse-transpose, then normalise.) */
+LpStatus lp_normal_transform_inverse_transpose(
+    const float* transform, const float* normal, float* out);
+
+/* ---- PR #21 4x4 matrix multiply -------------------------------- */
+
+/* lp_mat4_mul — out = a * b for float[16] column-major
+ * matrices (the trunk's mul4, AvatarRig.kt). Pure: the stub
+ * computes it for real. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT when any pointer is NULL. */
+LpStatus lp_mat4_mul(const float* a, const float* b,
+                     float* out);
+
+/* ---- PR #21 skinning: unknown-joint fallback ------------------- */
+
+/* lp_skin_unknown_joint_matrix — the MeshSkinner.palette
+ * fallback for an unknown/custom joint (AvatarRig.kt,
+ * e278af37): out = pelvis * inverseBind[j] * bindShape —
+ * the joint keeps its inverse-bind transform, so its
+ * vertices remain in the mesh's authored bind pose. The
+ * OLD fallback (pelvis * bindShape, i.e. parenting the
+ * custom joint rigidly to the pelvis in bind pose) is NOT
+ * this function and must not be reintroduced: with a
+ * non-identity inverseBind the two differ, and the trunk
+ * test pins the new one. All three inputs and out are
+ * float[16] column-major matrices. Pure: the stub computes
+ * it for real. Returns LP_OK, or LP_INVALID_ARGUMENT when
+ * any pointer is NULL. */
+LpStatus lp_skin_unknown_joint_matrix(
+    const float* pelvis, const float* inverse_bind,
+    const float* bind_shape, float* out);
+
+/* ---- PR #21 prim-mesh session verbs ---------------------------- */
+
+/* LpPrimMesh — an opaque built prim mesh (PrimVolume.build
+ * result), owned by the base. Created by lp_prim_mesh_build,
+ * destroyed by lp_prim_mesh_destroy. */
+typedef struct LpPrimMesh LpPrimMesh;
+
+/* lp_prim_mesh_build — build the parametric prim mesh for
+ * params (PrimVolume.build, incl. the PR #21 circular-path
+ * rules, circle2 alternation, and cut half-circle end
+ * caps). Returns LP_OK and *out on success; LP_NOT_LINKED
+ * until the base exports its C ABI (the stub returns
+ * LP_NOT_LINKED and leaves *out NULL). Returns
+ * LP_INVALID_ARGUMENT when params or out is NULL. */
+LpStatus lp_prim_mesh_build(const LpPrimPathParams* params,
+                            LpPrimMesh** out);
+/* lp_prim_mesh_destroy — free a mesh from lp_prim_mesh_build.
+ * No-op on NULL. */
+void lp_prim_mesh_destroy(LpPrimMesh* mesh);
+/* lp_prim_mesh_face_count — number of faces in the built mesh
+ * (face indices 0 top, 1..m outer sides, m+1 bottom, then
+ * inner side and profile cuts). Returns the count, or -1
+ * when mesh is NULL / base not linked. */
+int lp_prim_mesh_face_count(const LpPrimMesh* mesh);
+/* lp_prim_volume_mesh_bounds — the mesh's axis-aligned bounds in
+ * prim-local space (the trunk PrimVolumeTest bounds()
+ * vector: [minX, minY, minZ, maxX, maxY, maxZ]). This is the
+ * session verb on a built LpPrimMesh; it is distinct from the
+ * existing pure lp_prim_mesh_bounds (over caller-supplied
+ * LpPrimTriangle arrays, cycle 87 mesh-sculpt supply).
+ * Returns LP_OK and fills out; LP_NOT_LINKED until the base
+ * exports its C ABI; LP_INVALID_ARGUMENT when mesh or out
+ * is NULL. */
+LpStatus lp_prim_volume_mesh_bounds(const LpPrimMesh* mesh,
+                             LpAabb* out);
+
 }
 #endif
 

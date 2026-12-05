@@ -658,6 +658,36 @@ add_executable(render_backend_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(render_backend_harness PRIVATE include)
 
+# Aurora geometry / rendering parity harness (no Qt) --------------
+# Mirror cycle 178 (Dec 5, 2026): the PR #21 geometry rules in
+# include/linkpoint_base.h (the "Aurora geometry / rendering
+# parity — PR #21" section). The pure helpers (circular-path
+# radiusOffset/skew/shear/circle2 alternation/closedRing/cap
+# rules, flexi normal recompute from deformed triangles,
+# inverse-transpose normal transform, mat4 multiply,
+# unknown-joint skinning fallback) are computed by the stub
+# FOR REAL from the trunk diffs at Android e278af37 +
+# 7b8b9b7e (merge 81ff505b) and are checked against the
+# trunk's own test vectors (PrimVolumeTest circle2 /
+# radiusOffset / skew / cut-sphere caps, RiggedMeshTest
+# unknown-joint golden 0.7 / -0.1 / pelvis[14]+0.05,
+# ViewerParityTest flexi normals differ + unit length);
+# the prim-mesh session verbs (build/destroy/face_count/
+# bounds) fail honestly with LP_NOT_LINKED. The GLES
+# shaders are NOT copied (Android/OpenGL-specific); the
+# inverse-transpose travels as pure math and the Filament
+# material applies it. Same standing as the other
+# harnesses: a LINK CHECK ONLY. No live geometry leg is
+# claimed (no .so, no Qt 6, no Filament 3D view yet). The
+# Qt 6 consumption (Filament material normal path, water
+# surface rule on deformed normals, no new XDG file) is
+# specified in docs/PR21-GEOMETRY-PARAMETERS.md, not
+# probed here.
+add_executable(pr21_geometry_harness
+    tools/pr21_geometry_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(pr21_geometry_harness PRIVATE include)
+
 # Layout packs + theme support harness (no Qt) ---------------------
 # Mirror cycle 35 (Dec 1, 2026): the layout-packs + theme surface
 # in include/linkpoint_base.h (the "Layout packs + theme support"

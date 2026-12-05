@@ -14913,3 +14913,83 @@ Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
 local d16a50d -> remote 2c7d1dae31319e42f0bfbec259e7e06c11b18c2e
 (remote tree 36b16e4c == local tree, parent 1c072415, verified;
 remote head re-read after = 2c7d1dae, no 422, first attempt).
+
+## Mirror cycle 178 (Dec 5, 2026) — ANDROID PR #21 AURORA GEOMETRY / RENDERING PARITY (merge 81ff505b, v2.0.0.95)
+
+Mirror target: Kaleaon/Linkpoint-Android remote main merge
+81ff505b "Merge pull request #21 from
+Kaleaon/kaleaon-aurora-reference-review" (Dec 5, 2026;
+parents 98b61e9e + 7b8b9b7e; 9 files, +154/-21) — "Fix
+geometry and rendering parity gaps" (Aurora Viewer
+comparison). Branch commits e278af37 "Fix geometry and
+skinning parity gaps" (Dec 5, 2026 17:53 UTC) + 7b8b9b7e
+"Fix PR 21 failing unit checks" (Dec 5, 2026 18:02 UTC);
+CI #76 + Publish #95 SUCCESS; release v2.0.0.95 shipped.
+Pinned from the trunk at those refs via the GitHub API
+(gh.py GET commits, full per-file patches read), NOT from
+the brief alone — the local Android tree does not contain
+81ff505b. Water-track audit s460-pr21-water-audit.md
+(Android goal hidden_files, read-only): NO Water* file
+touched; flexi recompute compatible with the water surface
+rule (normal-z > 0.5).
+
+Landed: PR #21 C ABI contract in include/linkpoint_base.h
+(LpPrimPathParams; pure helpers lp_prim_path_is_circle2 /
+_is_circle / _radius_start / _radius_end / _radius_at /
+_alternate_offset / _step / _closed_ring / _cap_needed /
+_cap_centre_is_origin / _cap_start_index;
+lp_flexi_recompute_normals; lp_normal_transform_
+determinant_sign / _inverse_transpose; lp_mat4_mul;
+lp_skin_unknown_joint_matrix; prim-mesh session verbs
+lp_prim_mesh_build / _destroy / _face_count /
+lp_prim_volume_mesh_bounds failing honestly LP_NOT_LINKED;
+LP_PRIM_PATH_* / LP_FLEXI_NORMAL_DEGENERATE_EPS
+constants) + tools/pr21_geometry_harness.cpp (103 checks)
++ stub extension + CMake target + docs/PR21-GEOMETRY-
+PARAMETERS.md + README status (113 harnesses / 9978 checks).
+
+Linux translations pinned, not papered over: the four GLES
+shaders are NOT copied (Android/OpenGL-specific — Linux is
+Filament on Vulkan); the inverse-transpose travels as pure
+math and the Filament material applies it. The trunk's
+source-grep test has no Linux analogue — the harness proves
+the formula where naive mat3 differs (shear keeps (0,1,0),
+non-uniform scale gives (1,2,0)/sqrt(5)) and where the
+determinant sign matters (mirror -> (-1,0,0)), plus the
+rigged double application. The trunk's GLSL normalize(0)
+is undefined for a singular matrix; this contract REFUSES
+a singular matrix (LP_INVALID_ARGUMENT) instead of
+inventing a normal. The trunk's flexi short-array getOrElse
+case has no C-ABI analogue (full arrays only) and is not
+pinned. A trailing partial index triplet is silently
+ignored, exactly as the trunk's while loop. One own catch
+in-cycle: lp_prim_mesh_bounds already existed (pure,
+triangles version, cycle 87) — the new session verb is
+lp_prim_volume_mesh_bounds, and the pre-existing function
+was left untouched (verified by grep after the rename).
+
+Verified: pr21_geometry harness compiles clean
+(g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, 103/103
+[ok] (circle2 alternation z spread 1.0, radiusOffset step x
+0.5->0.25, skew bounds +/-0.2, shear (-0.15, 0.5, 0.2),
+closedRing all ten conjunct cases, cut-sphere cap rules,
+flexi bent-quad goldens (-1,-1,2)/sqrt(6) etc. + degenerate
+/ out-of-range / partial-triplet fallbacks, inverse-transpose
+vectors incl. the shear-vs-naive proof, RiggedMeshTest
+golden 0.7 / -0.1 / pelvis[14]+0.05 at 1e-5, old fallback
+0.3 shown different, session verbs LP_NOT_LINKED, Linux
+consumption model); full suite TOTAL 9978 [ok] across 113
+harnesses (9875 cycle-177 baseline + 103 new — exact; the
+c177 log total vs a naive per-file grep differed by 48
+because i18n_catalogue_harness prints "[ok]" at column 0 —
+reconciled: per-harness diff vs scratch-c177-linux shows
+zero drift, the only added line is pr21_geometry_harness),
+0 "  [FAIL]" lines anywhere, zero compile warnings, all
+exits 0. Run log at goal hidden_files/
+scratch-c178-linux/run_all.log (binaries removed after the
+run, logs kept; the stub was compiled once to stub.o and
+reused — the per-harness logs are identical in form to
+prior cycles). Local OpenSim answers on 127.0.0.1:9000
+(HTTP 404 = grid listening; grid was UP at cycle start and
+close, no restore needed); nothing downloaded. Disk 59 GB
+free at cycle close — ABOVE the 55 GB floor.

@@ -29485,4 +29485,326 @@ LpStatus lp_local_lights_select_top(
     return LP_OK;
 }
 
+/* ---- Aurora geometry / rendering parity — PR #21 (cycle 178). -- */
+/* The pure helpers are computed FOR REAL from the trunk diffs
+ * at Android e278af37 + 7b8b9b7e (merge 81ff505b). The
+ * prim-mesh session verbs fail honestly with LP_NOT_LINKED
+ * (no .so, no base C ABI export yet). */
+
+int lp_prim_path_is_circle2(int32_t path_curve) {
+    return (path_curve & 0xF0) == LP_PRIM_PATH_CIRCLE2 ? 1 : 0;
+}
+
+int lp_prim_path_is_circle(int32_t path_curve) {
+    int32_t nibble = path_curve & 0xF0;
+    return (nibble == LP_PRIM_PATH_CIRCLE ||
+            nibble == LP_PRIM_PATH_CIRCLE2)
+               ? 1
+               : 0;
+}
+
+float lp_prim_path_radius_start(float r0,
+                                float radius_offset) {
+    /* radiusStart = r0 * (offset < 0 ? 1 + offset : 1). */
+    return r0 * (radius_offset < 0.0f ? 1.0f + radius_offset
+                                      : 1.0f);
+}
+
+float lp_prim_path_radius_end(float r0, float radius_offset) {
+    /* radiusEnd = r0 * (offset > 0 ? 1 - offset : 1). */
+    return r0 * (radius_offset > 0.0f ? 1.0f - radius_offset
+                                      : 1.0f);
+}
+
+float lp_prim_path_radius_at(float radius_start,
+                             float radius_end, float t) {
+    return radius_start + (radius_end - radius_start) * t;
+}
+
+float lp_prim_path_alternate_offset(int32_t is_circle2,
+                                    int32_t k) {
+    if (!is_circle2) return 0.0f;
+    /* Even steps +0.5, odd steps -0.5 (PrimVolume.kt). */
+    return (k % 2 == 0)
+               ? LP_PRIM_PATH_CIRCLE2_ALTERNATE_OFFSET
+               : -LP_PRIM_PATH_CIRCLE2_ALTERNATE_OFFSET;
+}
+
+LpStatus lp_prim_path_step(float radius, float cos_a,
+                           float sin_a, float shear_x,
+                           float shear_y, float skew, float t,
+                           float alternate_offset,
+                           LpVec3* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* Step construction (PrimVolume.kt, e278af37):
+     * x = radius*c + shearY*radius*s
+     * y = radius*s
+     * z = (t - 0.5)*skew + shearX*radius*s + alternateOffset */
+    out->x = radius * cos_a + shear_y * radius * sin_a;
+    out->y = radius * sin_a;
+    out->z = (t - 0.5f) * skew + shear_x * radius * sin_a +
+             alternate_offset;
+    return LP_OK;
+}
+
+int lp_prim_path_closed_ring(const LpPrimPathParams* params) {
+    if (params == nullptr) return -1;
+    /* b <= 1e-4 && e >= 0.9999 && |rev - 1| < 1e-3 &&
+     * |radiusOffset| < 1e-3 && |skew| < 1e-3 &&
+     * |taperX| < 1e-3 && |taperY| < 1e-3 &&
+     * |twist - twistBegin| < 1e-3 &&
+     * (!circle2 || pathScaleX >= 0.99). */
+    if (params->path_begin > LP_PRIM_PATH_BEGIN_EPS) return 0;
+    if (params->path_end < LP_PRIM_PATH_END_EPS) return 0;
+    float rev_diff = params->revolutions - 1.0f;
+    if (rev_diff < 0.0f) rev_diff = -rev_diff;
+    if (rev_diff >= LP_PRIM_PATH_REV_EPS) return 0;
+    float a = params->radius_offset;
+    if (a < 0.0f) a = -a;
+    if (a >= LP_PRIM_PATH_RULE_EPS) return 0;
+    a = params->skew;
+    if (a < 0.0f) a = -a;
+    if (a >= LP_PRIM_PATH_RULE_EPS) return 0;
+    a = params->taper_x;
+    if (a < 0.0f) a = -a;
+    if (a >= LP_PRIM_PATH_RULE_EPS) return 0;
+    a = params->taper_y;
+    if (a < 0.0f) a = -a;
+    if (a >= LP_PRIM_PATH_RULE_EPS) return 0;
+    a = params->twist - params->twist_begin;
+    if (a < 0.0f) a = -a;
+    if (a >= LP_PRIM_PATH_RULE_EPS) return 0;
+    if (lp_prim_path_is_circle2(params->path_curve) &&
+        params->path_scale_x < 0.99f) {
+        return 0;
+    }
+    return 1;
+}
+
+int lp_prim_path_cap_needed(int32_t closed_ring) {
+    if (closed_ring == 0) return 1;
+    if (closed_ring == 1) return 0;
+    return -1;
+}
+
+int lp_prim_path_cap_centre_is_origin(int32_t prof_open,
+                                      int32_t prof_half_circle) {
+    /* Centre is ring.pts[0] only when open AND NOT half
+     * circle; otherwise V2(0, 0). */
+    return (prof_open && !prof_half_circle) ? 0 : 1;
+}
+
+int lp_prim_path_cap_start_index(int32_t prof_open,
+                                 int32_t prof_half_circle) {
+    /* First ring point index 1 only when open AND NOT half
+     * circle (the centre already is ring.pts[0]); else 0. */
+    return (prof_open && !prof_half_circle) ? 1 : 0;
+}
+
+LpStatus lp_flexi_recompute_normals(
+    const float* positions, const float* normals_in,
+    const int32_t* indices, int32_t vertex_count,
+    int32_t index_count, float* normals_out) {
+    if (vertex_count < 0 || index_count < 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (vertex_count > 0 &&
+        (positions == nullptr || normals_in == nullptr ||
+         normals_out == nullptr)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (index_count > 0 && indices == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (vertex_count == 0) return LP_OK;
+    /* Area-weighted accumulation (DynamicPrimEffects.kt):
+     * per triangle, cross(ab, ac) added unnormalised to
+     * each of its three vertices. Out-of-range indices are
+     * skipped; a trailing partial triplet is ignored. */
+    for (int32_t v = 0; v < vertex_count * 3; v++) {
+        normals_out[v] = 0.0f;
+    }
+    int32_t tri = 0;
+    while (tri + 2 < index_count) {
+        int32_t ia = indices[tri];
+        int32_t ib = indices[tri + 1];
+        int32_t ic = indices[tri + 2];
+        if (ia >= 0 && ia < vertex_count && ib >= 0 &&
+            ib < vertex_count && ic >= 0 &&
+            ic < vertex_count) {
+            int32_t a = ia * 3, b = ib * 3, c = ic * 3;
+            float abx = positions[b] - positions[a];
+            float aby = positions[b + 1] - positions[a + 1];
+            float abz = positions[b + 2] - positions[a + 2];
+            float acx = positions[c] - positions[a];
+            float acy = positions[c + 1] - positions[a + 1];
+            float acz = positions[c + 2] - positions[a + 2];
+            float nx = aby * acz - abz * acy;
+            float ny = abz * acx - abx * acz;
+            float nz = abx * acy - aby * acx;
+            normals_out[a] += nx;
+            normals_out[a + 1] += ny;
+            normals_out[a + 2] += nz;
+            normals_out[b] += nx;
+            normals_out[b + 1] += ny;
+            normals_out[b + 2] += nz;
+            normals_out[c] += nx;
+            normals_out[c + 1] += ny;
+            normals_out[c + 2] += nz;
+        }
+        tri += 3;
+    }
+    for (int32_t v = 0; v < vertex_count; v++) {
+        int32_t i = v * 3;
+        float x = normals_out[i];
+        float y = normals_out[i + 1];
+        float z = normals_out[i + 2];
+        float len = std::sqrt(x * x + y * y + z * z);
+        if (len > LP_FLEXI_NORMAL_DEGENERATE_EPS) {
+            normals_out[i] = x / len;
+            normals_out[i + 1] = y / len;
+            normals_out[i + 2] = z / len;
+        } else {
+            /* Degenerate: fall back to the original normal,
+             * normalised (trunk getOrElse defaults 0, 0, 1
+             * when the input array is short). */
+            float ox = normals_in[i];
+            float oy = normals_in[i + 1];
+            float oz = normals_in[i + 2];
+            float olen = std::sqrt(ox * ox + oy * oy + oz * oz);
+            if (olen < LP_FLEXI_NORMAL_DEGENERATE_EPS) {
+                olen = LP_FLEXI_NORMAL_DEGENERATE_EPS;
+            }
+            normals_out[i] = ox / olen;
+            normals_out[i + 1] = oy / olen;
+            normals_out[i + 2] = oz / olen;
+        }
+    }
+    return LP_OK;
+}
+
+/* Cross product helper for the normal transform (column
+ * vectors, plain float[3]). */
+static void c178_cross(const float* a, const float* b,
+                       float* out) {
+    out[0] = a[1] * b[2] - a[2] * b[1];
+    out[1] = a[2] * b[0] - a[0] * b[2];
+    out[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+float lp_normal_transform_determinant_sign(
+    const float* transform) {
+    if (transform == nullptr) return 0.0f;
+    /* x/y/z are the first three columns' xyz (GLSL mat4
+     * layout: transform[0] is the first column). */
+    float x[3] = {transform[0], transform[1], transform[2]};
+    float y[3] = {transform[4], transform[5], transform[6]};
+    float z[3] = {transform[8], transform[9], transform[10]};
+    float yz[3];
+    c178_cross(y, z, yz);
+    float dot = x[0] * yz[0] + x[1] * yz[1] + x[2] * yz[2];
+    if (dot > 0.0f) return 1.0f;
+    if (dot < 0.0f) return -1.0f;
+    return 0.0f;
+}
+
+LpStatus lp_normal_transform_inverse_transpose(
+    const float* transform, const float* normal, float* out) {
+    if (transform == nullptr || normal == nullptr ||
+        out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    float x[3] = {transform[0], transform[1], transform[2]};
+    float y[3] = {transform[4], transform[5], transform[6]};
+    float z[3] = {transform[8], transform[9], transform[10]};
+    float yz[3], zx[3], xy[3];
+    c178_cross(y, z, yz);
+    c178_cross(z, x, zx);
+    c178_cross(x, y, xy);
+    float dot = x[0] * yz[0] + x[1] * yz[1] + x[2] * yz[2];
+    float s = (dot > 0.0f) ? 1.0f : (dot < 0.0f ? -1.0f : 0.0f);
+    /* s * (cross(y,z)*nx + cross(z,x)*ny + cross(x,y)*nz),
+     * then normalise. */
+    float rx = s * (yz[0] * normal[0] + zx[0] * normal[1] +
+                    xy[0] * normal[2]);
+    float ry = s * (yz[1] * normal[0] + zx[1] * normal[1] +
+                    xy[1] * normal[2]);
+    float rz = s * (yz[2] * normal[0] + zx[2] * normal[1] +
+                    xy[2] * normal[2]);
+    float len = std::sqrt(rx * rx + ry * ry + rz * rz);
+    if (len <= 1e-12f) {
+        /* Singular model matrix: no defined
+         * inverse-transpose (the GLSL normalize(0) is
+         * undefined); refuse rather than invent a normal. */
+        return LP_INVALID_ARGUMENT;
+    }
+    out[0] = rx / len;
+    out[1] = ry / len;
+    out[2] = rz / len;
+    return LP_OK;
+}
+
+LpStatus lp_mat4_mul(const float* a, const float* b,
+                     float* out) {
+    if (a == nullptr || b == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* Column-major: out[col*4 + row] =
+     * sum_k a[k*4 + row] * b[col*4 + k]. */
+    float tmp[16];
+    for (int col = 0; col < 4; col++) {
+        for (int row = 0; row < 4; row++) {
+            float sum = 0.0f;
+            for (int k = 0; k < 4; k++) {
+                sum += a[k * 4 + row] * b[col * 4 + k];
+            }
+            tmp[col * 4 + row] = sum;
+        }
+    }
+    for (int i = 0; i < 16; i++) out[i] = tmp[i];
+    return LP_OK;
+}
+
+LpStatus lp_skin_unknown_joint_matrix(
+    const float* pelvis, const float* inverse_bind,
+    const float* bind_shape, float* out) {
+    if (pelvis == nullptr || inverse_bind == nullptr ||
+        bind_shape == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* out = pelvis * (inverseBind * bindShape) — the trunk
+     * does mul4(inverseBind[j], bindShape, tmp) then
+     * mul4(pelvis, tmp). */
+    float tmp[16];
+    LpStatus rc = lp_mat4_mul(inverse_bind, bind_shape, tmp);
+    if (rc != LP_OK) return rc;
+    return lp_mat4_mul(pelvis, tmp, out);
+}
+
+LpStatus lp_prim_mesh_build(const LpPrimPathParams* params,
+                            LpPrimMesh** out) {
+    if (params == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    *out = nullptr; /* base_not_linked: no mesh built */
+    return LP_NOT_LINKED;
+}
+
+void lp_prim_mesh_destroy(LpPrimMesh* mesh) {
+    (void)mesh; /* no-op: the stub never creates a mesh */
+}
+
+int lp_prim_mesh_face_count(const LpPrimMesh* mesh) {
+    (void)mesh;
+    return -1; /* base_not_linked */
+}
+
+LpStatus lp_prim_volume_mesh_bounds(const LpPrimMesh* mesh,
+                             LpAabb* out) {
+    if (mesh == nullptr || out == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_NOT_LINKED;
+}
+
 } // extern "C"
