@@ -14082,3 +14082,102 @@ still 5ee784abc09802d0a9245454c192ee4a6e63a396, tree
 703332f60f1013969cabd987b379b3059f0ebf0a == local parent
 tree — no push race; ref updated, no 422; remote head
 re-read after = 5513f79a, parent = 5ee784ab).
+
+## Mirror cycle 144 — be19cf5b slice 6: whole-UI font scaling (PcUiFontScale) (Dec 4, 2026)
+- TARGET: be19cf5b slice 6 — whole-UI font scaling
+  (PcUiFontScale), LANDED on linkpoint-pc remote main be19cf5b
+  (local twin c257520, tree ac5a4e02; 13-file bundle, +1169/−40).
+  Read ONLY the AccessibilitySettings.kt slice (PcUiFontScale
+  object) + the Main.kt applyTextScaleToChatPanes wiring (+3) +
+  its SelfTest.kt runPass2 p2 vector from that twin. Do NOT
+  fold in: O7-a slice 1 (cycle 138), chat modernisation (cycle
+  139), inventory favourites (cycle 140), minimap rings/wedge
+  (cycle 141), adaptive quality (cycle 142), O4 panel
+  migrations + PANELS launcher (queued slice 7).
+- LANDED: whole-UI font-scaling C ABI contract in
+  include/linkpoint_base.h (lp_ui_font_scaled_size — the
+  PcUiFontScale.scaledSize mirror, sharing the U-74 factor
+  rule; opaque LpUiFontTree + create / destroy / add /
+  node_count / node_base_pt / node_current_pt / apply — the
+  contract model the Qt walk must satisfy: original-size
+  capture on first pass, no compounding, SYSTEM restores
+  exactly, 0.01pt threshold; FREEZE DELTA +7 names,
+  PROPOSED-ONLY — the claim decides whether the tree model
+  is a base export at all, the pure function carries no
+  count per D-U74-C8) + tools/font_scale_harness.cpp
+  (V-FS-1..V-FS-6, 57 checks) + stub extension + CMake
+  target + docs/FONT-SCALING-PARAMETERS.md + README status
+  update (106 harnesses / 9384 checks).
+- Pinned from pc-seed c257520 (read-only reference): the
+  scaledSize goldens (12 LARGE→15, SYSTEM→12, XL→18),
+  the applyToTree walk (client property
+  "linkpoint.baseFontSize", whole session frame, not just
+  the three chat panes), the SelfTest p2 vector (XL→18,
+  repeat no-compound, SYSTEM restores 12) — reproduced
+  verbatim as V-FS-2. Translated to Linux parameters: QFont
+  point-size walk specified-not-built (no Qt 6 on VM),
+  original size in a Qt dynamic property, XDG persistence
+  riding the existing accessibility-settings file
+  (text_scale key — no new file, no new symbol).
+- K-FS-1 (OPEN, coordinator-owned — landed as-shipped):
+  the PC KDoc says applyToTree "returns the number of
+  components whose font was (re)set", but the code counts
+  EVERY component that HAS a font, even a no-op re-apply.
+  The Linux model follows the CODE (V-FS-6 pins it). If
+  the PC code ever changes to count only re-derived
+  components, all five platforms change together.
+- Deliberately NOT declared: no QFont/Qt widget symbol, no
+  Filament/rendering symbol, no font-family symbol, no
+  DPI/system-font-scale symbol, no chat-pane-only verb
+  (slice 6 supersedes the chat-only reach), no new
+  persistence file/path symbol, no custom-percentage symbol
+  (O-FS-1, Joe's call).
+- One harness-side correction owned in-cycle (my own
+  scaffolding, not a stub bug): the first V-FS-4l draft
+  carried a placeholder check (`|| 1`, always true) next
+  to the real empty-tree check — removed before the first
+  run, so no vacuous check ever ran.
+- Base-seed untouched (U-67 in flight there; Session 2
+  flag blocks base-seed ops). Login screen + start-location
+  control + animesh + E-1 + U-59 + E-3 + voice-gate + U-60
+  + eviction + camera + camera-floater + light-fade +
+  LOD-policy + LOD-UI + retry-teleport + teleport-overlay +
+  U-62 + E-3-remainder + U-64 + U-67 + U-68 + adaptive
+  quality + i18n catalogue contracts untouched.
+- Verified: font_scale harness compiles clean (g++
+  -std=c++17 -Wall -Wextra, zero warnings) + runs, 57/57
+  [ok]; full suite TOTAL 9384 [ok] across 106 harnesses
+  (9327 cycle-143 baseline + 57 new — exact, no drift;
+  keyed join of per-harness counts shows zero drift, the
+  only new line is font_scale_harness), 0 real failures,
+  zero compile warnings, all exits 0. The 24 "FAIL"
+  strings in the sweep are all expected enum/phase names
+  on [ok] lines or "0 check(s) FAILED" summaries, verified
+  by grep: macro 7 (MacroOutcome.FAILED), teleport 4
+  (FAILED phase), teleport_ui 9 (FAILED phase + card
+  line), diagnostics_popup 1, media_playback 2, pr18 /
+  render_settings / tpv 1 each (summary lines). Run log at
+  goal hidden_files/scratch-c144-linux/run_all.log. Local
+  OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+  listening; grid was UP at cycle start and close, no
+  restore needed); nothing downloaded, suite binaries built
+  into the scratch dir on the home disk, binaries removed
+  after the run, log kept. Disk 63 GB free at cycle close —
+  ABOVE the 55 GB floor.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live font legs
+  L-FS-1–L-FS-3 wait on the .so + Qt 6 + a live session;
+  the O4 panel migrations (slice 7) and the O7-a slice-2
+  frame wiring are queued; K-FS-1 (count semantics) awaits
+  the coordinator.
+
+PUSH (cycle 144): local commit 1a6b2ea, pushed to
+Kaleaon/linkpoint-linux main as
+b00832a55b6e95975246474b70ad1f0847c56e9a (remote tree
+b7d37a6b6e8b3a721e3cf4a11d6228fb22b7561b == local tree,
+verified; remote head read fresh immediately before push was
+still 535b1f16b57b0eda891afc37152bae60ff891d70, tree
+c1e2badd9372b25fe233e10d29c5d8fde9484d61 == local parent
+tree — no push race; ref updated, no 422 on the first
+attempt; remote head re-read after = b00832a5, parent =
+535b1f16).
