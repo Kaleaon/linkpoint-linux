@@ -15210,6 +15210,9 @@ downloaded. Disk 58 GB free at cycle close — ABOVE the
 55 GB floor.
 
 Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
-local <FILL> -> remote <FILL> (remote tree <FILL> == local
-tree, parent 2564a4d5, verified; remote head re-read after =
-<FILL>).
+local 435c451 -> remote 1d4f639675828a3b1d55240fe1b3e0366b4de902
+(remote tree fd215d46 == local tree, parent 2564a4d5, verified;
+remote head re-read after = 1d4f6396, no 422, second attempt —
+the first push invocation was interrupted by a service restart
+before any remote object was created (tree 404-checked, head
+still 2564a4d5); the retry landed first try).
