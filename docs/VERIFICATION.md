@@ -14835,3 +14835,10 @@ UP at cycle start and close, no restore needed); nothing
 downloaded, suite binaries built into the scratch dir on the
 home disk, binaries removed after the run, log kept. Disk 59 GB
 free at cycle close — ABOVE the 55 GB floor.
+
+Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
+local a51ca56 -> remote 13946f5d4cd936e154e9582b76284b430a6e22a1
+(remote tree 4146f9fd == local tree, parent 4bdd12c1, verified;
+one retry — the first invocation passed target/parent in the
+wrong order and 422'd on a base_tree that does not exist on
+the remote, no tree/commit created).
