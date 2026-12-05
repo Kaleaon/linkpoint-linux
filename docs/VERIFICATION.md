@@ -15041,3 +15041,44 @@ Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
 local 1518f73 -> remote b5a01421331f55aed21998aeb33af5dd7a69ba7a
 (remote tree 29cbb4a0 == local tree, parent 21a89c70, verified;
 remote head re-read after = b5a01421, no 422, first attempt).
+
+## Mirror cycle 180 (Dec 5, 2026) — Android PR #23 on-device local region simulator
+
+Verified: pr23_local_region harness compiles clean
+(g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, 235/235
+[ok] (name normalisation incl. the trim-strip-trim-take(31)
+order and both fallbacks, private-LAN test incl. the
+172.15/172.32 boundaries, URL builders, legacy "mock" ->
+"local" migration, invite-code shape incl. the test code
+73190428, movement math incl. opposite-direction cancel
+and the 1.0/0.35 steps, clamp to [1, 255] with z pinned at
+25.0, avatar local-id 15-bit mask, region handle golden
+1099511628032000, chat cap 1024, the four starter prims
+incl. prim 2 at 25.5, the inventory skeleton folders +
+items, session verbs LP_NOT_LINKED, constants); one
+harness-side correction owned in-cycle (my own scaffolding,
+not a stub bug): the first header draft wrote "*dx/*dy"
+inside a comment, which -Wcomment flags — reworded, and
+the stub + harness then compiled with zero warnings.
+Full suite TOTAL 10359 [ok] across 115 harnesses (10124
+cycle-179 baseline + 235 new — exact; keyed join vs
+scratch-c179-linux/run_all.log shows zero drift, the only
+added line is pr23_local_region_harness), 0 "  [FAIL]"
+lines anywhere, zero compile warnings, all exits 0. The
+i18n_catalogue_harness reads its .ts files relative to
+cwd, so the sweep run from $HOME showed it at rc=1 with
+3 [FAIL]; re-run from the repo root it is 48/48, exactly
+its cycle-179 count — the corrected line is what the run
+log records. Run log at goal hidden_files/
+scratch-c180-linux/run_all.log (binaries removed after the
+run, logs kept; the stub was compiled once to stub.o and
+reused — the per-harness logs are identical in form to
+prior cycles). Local OpenSim answers on 127.0.0.1:9000
+(HTTP 404 = grid listening; grid was UP at cycle start and
+at sweep close, no restore needed); nothing downloaded.
+Disk 59 GB free at cycle close — ABOVE the 55 GB floor.
+
+Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
+local 1eb2eb4 -> remote 143e61973a5ff975bced75a7bc2cdcb16d190835
+(remote tree fc6dc39d == local tree, parent 02af941a, verified;
+remote head re-read after = 143e6197, no 422, first attempt).
