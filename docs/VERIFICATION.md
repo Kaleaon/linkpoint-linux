@@ -15127,3 +15127,52 @@ remote head re-read after = ac4a0d3f, no 422, first attempt —
 the first invocation passed the repo name instead of the
 repo dir and failed before any API call; retried with the
 dir and it landed first try).
+
+## Mirror cycle 182 — README / workflow auto-update (Android c48e8edd + 591704cf)
+
+Target: Android README/workflow auto-update — live shields.io badge +
+marker-wrapped `Current release` block (`<!-- LATEST-RELEASE:START -->` /
+`<!-- LATEST-RELEASE:END -->`) + an `update-readme` job in publish.yml
+that rewrites the marker block to the just-published version (needs
+[build, release], contents: write, `[skip ci]` commit as
+github-actions[bot], 3x retry on fresh main; README-only pushes
+paths-ignored, so no loop). Android remote head 591704cf verified via
+the API (commit "ci: auto-update README latest-release line after each
+publish"); the README marker block and the update-readme job were read
+at that commit, not from the brief alone.
+
+Linux honesty rule applied, because this repo has NO GitHub releases:
+`GET /repos/Kaleaon/linkpoint-linux/releases` returned `[]` on
+2026-12-05 — zero releases, verified from the live API, not assumed.
+Nothing in this cycle names a version that does not exist.
+
+Landed (README/workflow ONLY — no C ABI symbols, no new harness; there
+is no contract surface here and inventing one would be fake parity):
+- README.md: live shields.io badge for Kaleaon/linkpoint-linux (line 5;
+  honest with zero releases — shields shows "no releases") + the
+  pre-existing honest line `**Current release:** none published yet`
+  (carried since cycle 1, accurate not stale) wrapped in the marker
+  block (lines 7-9), so the future update-readme job has its anchor.
+  Decision recorded in docs/README-RELEASE-LINUX.md: markers added now
+  with the honest placeholder inside them rather than deferred, because
+  the anchor must exist before the first release workflow runs.
+- docs/README-RELEASE-LINUX.md (new): the zero-releases fact, the
+  marker decision, and the update-readme job pattern translated to
+  this repo (repo name swapped in the three URLs; `needs` names to be
+  fitted to the real workflow) as PENDING-UNTIL-FIRST-RELEASE. This
+  repo has no `.github/workflows/` at all — no publish workflow was
+  invented; a release workflow with no release to publish would be
+  fake parity. The pattern must be YAML-parsed when it lands in a
+  real workflow file.
+
+Verified: README badge/marker lines grep-pinned (lines 5, 7-9);
+zero-releases fact from the live API; existing harness suite untouched
+(nothing under tools/ changed, no re-run needed — no compiled code
+changed). No Qt 6 build here (no Qt 6 on VM) — Linux proof pending, as
+ever. Base-seed untouched (U-67 in flight there; Session 2 flag blocks
+base-seed ops). Disk 58 GB free at cycle close — ABOVE the 55 GB floor.
+
+Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
+local 920d3f8 -> remote 18a4fc44f83e9154953fbcab198a8b9f83eabc99
+(remote tree ed640f78 == local tree, parent 8360efdd, verified;
+remote head re-read after = 18a4fc44, no 422, first attempt).
