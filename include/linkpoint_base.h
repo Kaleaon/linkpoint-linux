@@ -27729,7 +27729,12 @@ int lp_notecard_encode_linden(const char* body_text, size_t body_len,
  * typeDefault is 14 or 16. Name rule: trim + take(63);
  * create returns the server-assigned id when the AIS/UDP
  * call returns a parseable id != parentId, else the
- * pending (client-generated) id.
+ * pending (client-generated) id. SUPERSEDED by PR #22
+ * (mirror cycle 179): the pending-id fallback is GONE —
+ * the service reply must parse as a UUID different from
+ * the parent, else the create FAILS (see
+ * lp_inventory_validate_created_folder_id and the PR #22
+ * section below). The PR #15 text above is history.
  *
  * FetchInventoryDescendents2 merge rule (session test
  * golden): when a fetch reports type_default -1 for an
@@ -27790,6 +27795,378 @@ LpStatus lp_inventory_fetch_notecard_text(const char* item_id, const char* asset
  * typeDefault-merge rule above); no AIS createLink /
  * updateItem / updateCategory symbol (base U-22 verbs,
  * BF-PR15-1 — the base sessions decide the mapping). */
+
+
+/* ==================================================================
+ * PR #22 inventory consistency / mutations (mirror cycle 179)
+ * ------------------------------------------------------------------
+ * MIRROR TARGET: Android PR #22 "Fix inventory consistency and
+ * mutations", merge e70ddb41f7be1b935d86599eabf8c7f04abe2933
+ * (parents 81ff505b + b8257bad, 2026-12-05T18:36:57Z; 7 files
+ * +392/-102; CI #77 on b8257bad SUCCESS, CI #78 + Publish #96
+ * on e70ddb41 SUCCESS; release v2.0.0.96 published
+ * 2026-12-05T18:47:30Z). The full diff was read this cycle
+ * via the GitHub API (compare 81ff505b...e70ddb41, saved in
+ * goal hidden_files scratch-c179-linux/) and cross-checked
+ * against the s462 audit
+ * (hidden_files/s462-pr22-inventory-audit.md); every
+ * constant, number, and rule below is transcribed from that
+ * diff, nothing is invented.
+ *
+ * What PR #22 does, in one paragraph: inventory becomes
+ * server-authoritative end to end. fetchInventoryFolder
+ * FAILS LOUDLY on a malformed FetchInventoryDescendents2
+ * response instead of silently skipping records (missing
+ * folder, missing folder list, missing categories/items,
+ * missing ids, or a child under the wrong parent all throw
+ * IOException); type fields accept numeric or string form
+ * (parseInventoryType + Aurora-style name tables, with a
+ * defaultInventoryType fallback); inventoryAssetId resolves
+ * linked_id -> asset_id -> shadow_id XOR the SL link key.
+ * A refresh now PURGES stale descendants: folders present
+ * locally under a refreshed parent but absent from the
+ * server reply are removed with their whole subtree
+ * (subtreeFolderIds) — cached items and `loaded` entries
+ * go too. createInventoryFolder (both variants) no longer
+ * falls back to a locally-generated UUID when the service
+ * returns garbage: UUID.fromString throws, and
+ * require(newId != parentId). The sync variant now checks
+ * that InventoryAPIv3 is NOT available ("Use
+ * createInventoryFolderAsync when InventoryAPIv3 is
+ * available"). Outfit save switched to the async create
+ * (server-assigned folder id), no longer fabricates linked
+ * items with random UUIDs in local state, and clears the
+ * new folder from local items/loaded so the next open
+ * re-fetches from the server. UdpInventoryDataSource:
+ * copyFolder throws AisCapabilityUnavailableException 501
+ * instead of sending a move and returning a fabricated
+ * "udp-copy-..." ID (UDP has no folder copy);
+ * deleteFolder purges descendants first
+ * (PurgeInventoryDescendents, then RemoveInventoryFolder);
+ * all UUID parsing is strict (parseUuid throws
+ * IllegalArgumentException with the bad value) instead of
+ * silently skipping the packet; renameFolder no longer
+ * defaults a bad parent to the zero UUID. AisClient:
+ * createFolder requires a non-blank server-assigned ID
+ * different from the parent, else AisHttpException.
+ * InfoScreens: inventory load failures get a Retry button
+ * (inventoryLoadAttempt re-triggers the fetch effect);
+ * CancellationException is rethrown, not swallowed.
+ *
+ * RESIDUAL invented-ID path (s462 finding 1, NOT fixed
+ * by PR #22, recorded here as a known gap — do NOT
+ * declare it as a symbol): UdpInventoryDataSource.
+ * createFolder still returns a fabricated
+ * "udp-folder-$name-$parentId" when packetSender == null
+ * (the no-sender / test-offline path only — no packet can
+ * be sent there, so the ID is a local placeholder). Any
+ * caller treating it as server-assigned would be wrong.
+ * The shell can DETECT such ids with
+ * lp_inventory_id_is_fabricated_udp and must refuse them;
+ * the base export must never emit one on a live path.
+ *
+ * DELIBERATE tradeoff (s462 finding 2): a region
+ * returning a malformed FetchInventoryDescendents2
+ * response now fails the WHOLE folder load instead of
+ * showing a partial listing. That is the Aurora-alignment
+ * intent (fail loudly vs silent staleness) and the new
+ * retry UI mitigates it — but a region with a
+ * quirky-but-tolerable response shape will now read as a
+ * hard inventory failure where it previously half-worked.
+ * The Linux shell surfaces the failure + Retry, never a
+ * partial listing.
+ *
+ * Session verbs return LpStatus and LP_NOT_LINKED until
+ * the base exports the ABI. Pure helpers return int (0
+ * ok, 1 bad argument / not found) and the stub computes
+ * them FOR REAL.
+ */
+
+/* ---- PR #22: constants --------------------------------------- */
+
+/* The SL link key inventoryAssetId XORs a shadow_id with
+ * (ViewerSession.kt inventoryAssetId, verbatim):
+ * 3c115e51-04f4-523c-9fa6-98aff1034730. A shadow_id of the
+ * zero UUID is skipped BEFORE the XOR (takeUnless zero);
+ * a zero result after resolution is dropped too. */
+#define LP_INVENTORY_LINK_KEY "3c115e51-04f4-523c-9fa6-98aff1034730"
+
+/* The status a UDP folder copy must fail with:
+ * AisCapabilityUnavailableException 501 — UDP has no
+ * single-message folder-copy operation (UdpInventoryData-
+ * Source.copyFolder). Same value as
+ * LP_AIS_HTTP_STATUS_NOT_IMPLEMENTED (PR #15); the copy
+ * rule names it separately because it is a transport
+ * refusal, not an HTTP answer. */
+#define LP_INVENTORY_COPY_OVER_UDP_STATUS 501
+
+/* ---- PR #22: strict UUID parsing ----------------------------- */
+
+/* UdpInventoryDataSource.parseUuid (PR #22): UUID.fromString
+ * or throw IllegalArgumentException("Invalid inventory
+ * UUID: $raw"). Strict: 8-4-4-4-12 hex with hyphens in
+ * exactly those places, nothing else. The C form returns
+ * 0 ok with the canonical lowercase 36-char form in out,
+ * 1 when raw is NULL/empty/malformed (out untouched).
+ * The zero UUID parses fine — it IS a UUID; callers that
+ * must reject it do so explicitly (see
+ * lp_inventory_resolve_asset_id). */
+int lp_inventory_parse_uuid(const char* raw, char out[37]);
+
+/* 1 when id is a fabricated UDP placeholder — starts with
+ * "udp-folder-" (the PR #22 residual, null-sender path)
+ * or "udp-copy-" (the pre-PR #22 copy fabrication, now
+ * removed at the source). 0 otherwise, including for a
+ * real UUID or a NULL/empty id. The shell must never
+ * treat a 1 here as server-assigned. */
+int lp_inventory_id_is_fabricated_udp(const char* id);
+
+/* ---- PR #22: inventory type parsing -------------------------- */
+
+/* ViewerSession.parseInventoryType(value, nameToType):
+ * a Number -> its int; a String -> trim, toIntOrNull else
+ * the name table (lowercased); anything else -> -1.
+ * The C form takes the value as a string (numbers arrive
+ * as their decimal text) and a table selector: is_asset
+ * 1 -> inventoryAssetType, 0 -> inventoryType. Returns 0
+ * with *out = the parsed type, or -1 when the value
+ * matches neither a number nor a table name. A NULL value
+ * is -1. A numeric string that overflows int is -1, not
+ * a wrap. */
+
+/* inventoryAssetType (Aurora-style asset-name table,
+ * ViewerSession.kt, verbatim, lowercase keys):
+ * texture 0, sound 1, callcard 2, landmark 3, clothing 5,
+ * object 6, notecard 7, category 8, lsltext 10, lslbyte 11,
+ * txtr_tga 12, bodypart 13, snapshot 15, jpeg 19, animatn
+ * 20, gesture 21, simstate 22, link 24, link_f 25, mesh
+ * 49, settings 56, material 57; anything else -1.
+ * NOTE: "wearable" is NOT in this table (it is an
+ * inventory-type name, not an asset name); "root" is not
+ * either; "script" is not either (asset 10 is "lsltext"). */
+int lp_inventory_asset_type_from_name(const char* name, int* out);
+
+/* inventoryType (Aurora-style inventory-name table,
+ * ViewerSession.kt, verbatim, lowercase keys):
+ * texture 0, sound 1, callcard 2, landmark 3, object 6,
+ * notecard 7, category 8, root 9, script 10, snapshot 15,
+ * attach 17, wearable 18, animation 19, gesture 20,
+ * mesh 22, settings 25, material 26; anything else -1.
+ * NOTE: the two tables DISAGREE on purpose — "gesture"
+ * is asset 21 but inventory type 20; "mesh" is asset 49
+ * but inventory type 22; "animation" is asset 20 but
+ * inventory type 19; "settings" is asset 56 but inventory
+ * type 25; "material" is asset 57 but inventory type 26.
+ * Never use one table for the other field. */
+int lp_inventory_type_from_name(const char* name, int* out);
+
+int lp_inventory_parse_type_value(const char* value, int is_asset_type,
+                                  int* out);
+
+/* ViewerSession.defaultInventoryType(assetType), verbatim:
+ * 0,12 -> 0; 1,17 -> 1; 2,3,6,7 -> assetType; 4,10,11
+ * -> 10; 5,13 -> 18; 8..16 -> 8; 20 -> 19; 21 -> 20;
+ * 40 -> 23; 45 -> 24; 49 -> 22; 56 -> 25; 57 -> 26;
+ * 58 -> 27; 59 -> 28; anything else -> -1. Used when
+ * the fetch reply carries no usable inv_type: parse of
+ * inv_type returning -1 falls back here (the session
+ * test golden: a landmark item with type "landmark" and
+ * NO inv_type resolves to assetType 3, invType 3). */
+int lp_inventory_default_type(int32_t asset_type);
+
+/* ---- PR #22: inventory asset-id resolution ------------------- */
+
+/* ViewerSession.inventoryAssetId(item), verbatim:
+ * linked_id (when the key is present) -> asset_id (when
+ * linked_id is absent) -> shadow_id XOR LP_INVENTORY_LINK_KEY
+ * (when neither is present, and only when the shadow is
+ * NOT the zero UUID). The result is dropped when it IS
+ * the zero UUID. TRUNK QUIRK, pinned: when linked_id is
+ * present but zero, the result is NONE — there is NO
+ * fallback to asset_id (the `when` picks the linked_id
+ * branch, then takeUnless zeroes it). The C form takes
+ * the three ids as strings; an argument that is NULL or
+ * "" counts as absent. Returns 0 ok with the resolved id
+ * in out, 1 when there is no asset id (out[0] = '\0').
+ * A malformed (non-UUID) present id is also 1 — the
+ * strict fetch fails the whole folder load rather than
+ * guessing. */
+int lp_inventory_resolve_asset_id(const char* linked_id, const char* asset_id,
+                                  const char* shadow_id, char out[37]);
+
+/* ---- PR #22: created-folder-id validation -------------------- */
+
+/* The PR #22 create rule, shared by AisClient.createFolder
+ * and ViewerSession.createInventoryFolderAsync: the
+ * service reply MUST carry a new folder id. Returns 0 ok
+ * when created_id is non-blank AND different from
+ * parent_id (case-insensitive — the trunk compares with
+ * ignoreCase); 1 when created_id is NULL/blank or equals
+ * the parent. The AisClient failure is AisHttpException
+ * (status code of the response — the session test golden
+ * is 201 — message "AIS folder creation response did not
+ * include a new folder ID"); the session failure is
+ * require(newId != parentId) ("Inventory service returned
+ * the parent as the new folder ID."). The C helper is the
+ * predicate; the export throws the matching exception.
+ * NOTE the PR #15 fallback is gone: extractIdFromResponse
+ * is now called with a BLANK fallback (""), so a reply
+ * with no id yields "" here and fails — it no longer
+ * silently falls back to the parent id. */
+int lp_inventory_validate_created_folder_id(const char* created_id,
+                                           const char* parent_id);
+
+/* The sync-create guard (ViewerSession.createInventory-
+ * Folder): check(InventoryAPIv3 is NOT available) —
+ * "Use createInventoryFolderAsync when InventoryAPIv3 is
+ * available." Returns 1 when the sync path MUST refuse
+ * (ais_v3_available != 0 — the caller routes to the async
+ * create instead), 0 when the sync path may run (no AIS
+ * capability: UDP only). The check fires before any
+ * packet is built, so it cannot fire on any existing path
+ * that already routes through async (s462 verified: the
+ * only sync call site is the packet builder + outfit save,
+ * and outfit save is async now). */
+int lp_inventory_sync_create_must_use_async(int ais_v3_available);
+
+/* ---- PR #22: fetch strictness + stale-descendant purge ------ */
+
+/* fetchInventoryFolder parent rule (ViewerSession.kt):
+ * a child folder/item whose parent_id is present but !=
+ * the requested folder id throws IOException ("...
+ * under the wrong parent."); a MISSING parent_id defaults
+ * to the requested folder id. Returns 1 when the child
+ * belongs under folder_id (child_parent_id NULL/empty
+ * counts as belonging), 0 when it is under the wrong
+ * parent. The remaining fetch failures are session-verb
+ * rules on lp_inventory_fetch_folder below (missing
+ * folder, missing folder list, missing categories/items,
+ * missing ids, requested folder absent from the reply) —
+ * they need the parsed LLSD response, not a pure helper. */
+int lp_inventory_fetch_child_parent_matches(const char* child_parent_id,
+                                            const char* folder_id);
+
+/* The stale-descendant purge (ViewerSession.fetchInventory-
+ * Folder, PR #22): after a refresh, every folder present
+ * locally under a refreshed parent but ABSENT from the
+ * server reply is removed with its WHOLE subtree
+ * (subtreeFolderIds) — cached items and `loaded` entries
+ * go too. Given the local folder set, one refreshed
+ * parent id, and the child ids the server returned for
+ * that parent, fills out_ids with the folders to remove
+ * (each missing direct child plus its descendants,
+ * duplicates removed, breadth-first via
+ * lp_inventory_subtree_folder_ids). out_count receives
+ * the total (which may exceed capacity — re-call with
+ * room). Returns 0 ok, 1 bad argument. The session test
+ * golden: refreshing the root while "Projects" is hidden
+ * removes Projects AND its child Drafts, and clears both
+ * from `loaded` and `items`. */
+int lp_inventory_stale_descendant_ids(const LpInventoryFolder* folders, size_t count,
+                                      const char* refreshed_parent_id,
+                                      const char (*returned_child_ids)[37],
+                                      size_t returned_count,
+                                      char (*out_ids)[37], size_t out_capacity,
+                                      size_t* out_count);
+
+/* ---- PR #22: UDP delete order + load retry ------------------- */
+
+/* deleteFolder packet order (UdpInventoryDataSource, PR
+ * #22 + InventoryRepositoryTest golden): PurgeInventory-
+ * Descendents FIRST, then RemoveInventoryFolder. step 0
+ * -> "PurgeInventoryDescendents", step 1 -> "RemoveInventoryFolder";
+ * any other step returns 1. The pre-PR #22 order sent
+ * only RemoveInventoryFolder; a trashed folder's contents
+ * were left behind. lp_inventory_remove_folder (PR #15)
+ * inherits this rule — the export must send the purge
+ * before the remove. */
+int lp_inventory_delete_folder_packet_order(int step, char* out, size_t out_len);
+
+/* InventoryScreen retry rule (InfoScreens.kt, PR #22):
+ * the Retry button (testTag "inventory_retry_load") is
+ * offered exactly when a folder load FAILED and the
+ * folder is NOT loaded and the failure was NOT a
+ * cancellation. Returns 1 when the shell shows Retry, 0
+ * otherwise. A cancellation rethrows (the fetch effect
+ * never sets an error for it), and a retry bumps
+ * inventoryLoadAttempt, which re-runs the fetch effect
+ * for the same folder — no new state is invented. */
+int lp_inventory_load_retry_offered(int load_failed, int folder_loaded,
+                                    int cancelled);
+
+/* ---- PR #22: session verbs ----------------------------------- */
+
+/* ViewerSession.fetchInventoryFolder — the strict fetch.
+ * Requires a live session + the FetchInventoryDescendents2
+ * capability (absent -> IOException "This region does not
+ * offer inventory fetching"); non-OK HTTP -> IOException
+ * ("Inventory service answered HTTP <status>"); then the
+ * PR #22 fail-loud rules, in order: response not a map ->
+ * "Inventory service returned an invalid response.";
+ * no folder list -> "... returned no folder list.";
+ * a record not a map -> "... returned an invalid folder.";
+ * a folder without an ID -> "... returned a folder
+ * without an ID."; missing categories or items -> "...
+ * returned an incomplete folder listing."; a child folder
+ * without an ID -> "... returned a child folder without
+ * an ID."; a child under the wrong parent -> "... returned
+ * a child folder under the wrong parent."; an item without
+ * an ID -> "... returned an item without an ID."; an item
+ * under the wrong parent -> "... returned an item under
+ * the wrong parent."; the requested folder absent from the
+ * reply -> "Inventory service did not return the requested
+ * folder.". Type parsing follows the helpers above
+ * (type_default prefers "type_default", else
+ * "preferred_type"; the PR #15 skeleton-merge rule for
+ * typeDefault -1 on a known system folder still stands).
+ * On success the state update applies the stale-descendant
+ * purge (lp_inventory_stale_descendant_ids). Returns
+ * LP_NOT_LINKED until the export lands. */
+LpStatus lp_inventory_fetch_folder(const char* folder_id);
+
+/* UdpInventoryDataSource.copyFolder / InventoryRepository.
+ * copyCategory — the PR #22 refusal. UDP has no folder
+ * copy: the export MUST fail with
+ * LP_INVENTORY_COPY_OVER_UDP_STATUS (501,
+ * AisCapabilityUnavailableException "Cannot copy inventory
+ * folder <id> to <target> over UDP; UDP only supports
+ * moving folders.") and MUST NOT enqueue a MoveInventory-
+ * Folder packet — the repository test asserts the
+ * operation log is EMPTY after a rejected copy. No id is
+ * returned on this path, fabricated or otherwise. Returns
+ * LP_NOT_LINKED until the export lands (the stub cannot
+ * produce the 501 — it has no live transport). */
+LpStatus lp_inventory_copy_folder(const char* folder_id, const char* target_folder_id);
+
+/* ViewerSession.saveCurrentOutfitAs — the PR #22 outfit
+ * save. Creates the outfit folder via the ASYNC create
+ * (server-assigned id; the sync path's check forbids it
+ * here), links each worn item into it with
+ * LinkInventoryItem (linkInvType: assetType 5 or 13 ->
+ * invType 18, else the item's invType), then CLEARS the
+ * new folder from local items/loaded so the next open
+ * re-fetches from the server. NO linked items with random
+ * UUIDs are fabricated in local state anymore (the
+ * pre-PR #22 code built them and marked the folder
+ * loaded). Returns LP_NOT_LINKED until the export lands;
+ * out_new_id receives the server-assigned folder id. */
+LpStatus lp_inventory_save_outfit(const char* name, char out_new_id[37]);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no UDP createFolder fabricated-id
+ * symbol — the "udp-folder-$name-$parentId" null-sender
+ * return is the PR #22 RESIDUAL, recorded as a known gap
+ * above; the shell detects such ids with
+ * lp_inventory_id_is_fabricated_udp and the export must
+ * never emit one on a live path; no per-folder fetch
+ * cache symbol (the fetch state IS InventoryState.items/
+ * loaded, owned by the PR #15 section); no AIS
+ * createLink / updateItem / updateCategory symbol (base
+ * U-22 verbs, BF-PR15-1 — unchanged by PR #22); no
+ * inventory-screen widget symbol (the Retry button is Qt
+ * 6 widgets; layout, keyboard-first Tab/Enter/Esc, and
+ * the resizable window live in the parameters doc); no
+ * Filament/renderer symbol; no wear/attach verb symbol. */
 
 
 /* ==================================================================

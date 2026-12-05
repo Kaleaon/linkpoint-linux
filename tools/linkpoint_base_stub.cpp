@@ -18572,6 +18572,286 @@ LpStatus lp_inventory_fetch_notecard_text(const char* item_id, const char* asset
     (void)item_id; (void)asset_id; (void)out; (void)out_len;
     return LP_NOT_LINKED;
 }
+
+/* ---- PR #22 inventory consistency / mutations (mirror cycle 179) ---- */
+
+static bool pr22_is_hex(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+static int pr22_hex_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return c - 'A' + 10;
+}
+
+/* Parse a UUID string into 16 bytes. Strict: 8-4-4-4-12 hex,
+ * hyphens exactly at 8, 13, 18, 23. */
+static bool pr22_parse_uuid_bytes(const char* raw, uint8_t b[16]) {
+    if (raw == nullptr) return false;
+    if (std::strlen(raw) != 36) return false;
+    if (raw[8] != '-' || raw[13] != '-' || raw[18] != '-' || raw[23] != '-') return false;
+    int bi = 0;
+    for (int i = 0; i < 36; i++) {
+        if (raw[i] == '-') continue;
+        if (!pr22_is_hex(raw[i]) || !pr22_is_hex(raw[i + 1])) return false;
+        b[bi++] = static_cast<uint8_t>((pr22_hex_val(raw[i]) << 4) | pr22_hex_val(raw[i + 1]));
+        i++;
+    }
+    return bi == 16;
+}
+
+static void pr22_format_uuid(const uint8_t b[16], char out[37]) {
+    static const char* kHex = "0123456789abcdef";
+    int o = 0;
+    for (int i = 0; i < 16; i++) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) out[o++] = '-';
+        out[o++] = kHex[b[i] >> 4];
+        out[o++] = kHex[b[i] & 0xf];
+    }
+    out[o] = '\0';
+}
+
+static bool pr22_uuid_is_zero(const uint8_t b[16]) {
+    for (int i = 0; i < 16; i++) if (b[i] != 0) return false;
+    return true;
+}
+
+int lp_inventory_parse_uuid(const char* raw, char out[37]) {
+    if (out == nullptr) return 1;
+    uint8_t b[16];
+    if (!pr22_parse_uuid_bytes(raw, b)) return 1;
+    pr22_format_uuid(b, out);
+    return 0;
+}
+
+int lp_inventory_id_is_fabricated_udp(const char* id) {
+    if (id == nullptr || id[0] == '\0') return 0;
+    return (std::strncmp(id, "udp-folder-", 11) == 0 ||
+            std::strncmp(id, "udp-copy-", 9) == 0) ? 1 : 0;
+}
+
+struct Pr22NameType { const char* name; int value; };
+
+static int pr22_lookup_name(const Pr22NameType* table, size_t n,
+                            const std::string& lower) {
+    for (size_t i = 0; i < n; i++) {
+        if (lower == table[i].name) return table[i].value;
+    }
+    return -1;
+}
+
+int lp_inventory_asset_type_from_name(const char* name, int* out) {
+    if (out == nullptr) return 1;
+    *out = -1;
+    if (name == nullptr) return 0;
+    static const Pr22NameType kTable[] = {
+        {"texture", 0}, {"sound", 1}, {"callcard", 2}, {"landmark", 3},
+        {"clothing", 5}, {"object", 6}, {"notecard", 7}, {"category", 8},
+        {"lsltext", 10}, {"lslbyte", 11}, {"txtr_tga", 12}, {"bodypart", 13},
+        {"snapshot", 15}, {"jpeg", 19}, {"animatn", 20}, {"gesture", 21},
+        {"simstate", 22}, {"link", 24}, {"link_f", 25}, {"mesh", 49},
+        {"settings", 56}, {"material", 57},
+    };
+    std::string lower = pr15_lower_ascii(pr15_trim_ws(name));
+    *out = pr22_lookup_name(kTable, sizeof(kTable) / sizeof(kTable[0]), lower);
+    return 0;
+}
+
+int lp_inventory_type_from_name(const char* name, int* out) {
+    if (out == nullptr) return 1;
+    *out = -1;
+    if (name == nullptr) return 0;
+    static const Pr22NameType kTable[] = {
+        {"texture", 0}, {"sound", 1}, {"callcard", 2}, {"landmark", 3},
+        {"object", 6}, {"notecard", 7}, {"category", 8}, {"root", 9},
+        {"script", 10}, {"snapshot", 15}, {"attach", 17}, {"wearable", 18},
+        {"animation", 19}, {"gesture", 20}, {"mesh", 22}, {"settings", 25},
+        {"material", 26},
+    };
+    std::string lower = pr15_lower_ascii(pr15_trim_ws(name));
+    *out = pr22_lookup_name(kTable, sizeof(kTable) / sizeof(kTable[0]), lower);
+    return 0;
+}
+
+int lp_inventory_parse_type_value(const char* value, int is_asset_type, int* out) {
+    if (out == nullptr) return 1;
+    *out = -1;
+    if (value == nullptr) return 0;
+    std::string v = pr15_trim_ws(value);
+    if (!v.empty()) {
+        /* Numeric form: optional sign, digits only, int32 range. */
+        size_t i = 0;
+        if (v[0] == '+' || v[0] == '-') i = 1;
+        bool all_digits = i < v.size();
+        for (; i < v.size(); i++) {
+            if (v[i] < '0' || v[i] > '9') { all_digits = false; break; }
+        }
+        if (all_digits) {
+            errno = 0;
+            char* end = nullptr;
+            long parsed = std::strtol(v.c_str(), &end, 10);
+            if (errno == 0 && end != nullptr && *end == '\0' &&
+                parsed >= INT32_MIN && parsed <= INT32_MAX) {
+                *out = static_cast<int>(parsed);
+                return 0;
+            }
+            return 0; /* Out-of-range numeric: trunk toIntOrNull -> -1. */
+        }
+    }
+    return is_asset_type ? lp_inventory_asset_type_from_name(v.c_str(), out)
+                         : lp_inventory_type_from_name(v.c_str(), out);
+}
+
+int lp_inventory_default_type(int32_t asset_type) {
+    switch (asset_type) {
+        case 0: case 12: return 0;
+        case 1: case 17: return 1;
+        case 2: case 3: case 6: case 7: return asset_type;
+        case 4: case 10: case 11: return 10;
+        case 5: case 13: return 18;
+        /* in 8..16 -> 8, AFTER the arms above: Kotlin `when`
+         * matches in order, so 10/11 -> 10, 12 -> 0, 13 -> 18
+         * win; only 8, 9, 14, 15, 16 reach this arm. */
+        case 8: case 9: case 14: case 15: case 16: return 8;
+        case 20: return 19;
+        case 21: return 20;
+        case 40: return 23;
+        case 45: return 24;
+        case 49: return 22;
+        case 56: return 25;
+        case 57: return 26;
+        case 58: return 27;
+        case 59: return 28;
+        default: return -1;
+    }
+}
+
+int lp_inventory_resolve_asset_id(const char* linked_id, const char* asset_id,
+                                  const char* shadow_id, char out[37]) {
+    if (out == nullptr) return 1;
+    out[0] = '\0';
+    /* linked_id present wins; zero or malformed -> NONE (no fallback). */
+    if (linked_id != nullptr && linked_id[0] != '\0') {
+        uint8_t b[16];
+        if (!pr22_parse_uuid_bytes(linked_id, b)) return 1;
+        if (pr22_uuid_is_zero(b)) return 1;
+        pr22_format_uuid(b, out);
+        return 0;
+    }
+    if (asset_id != nullptr && asset_id[0] != '\0') {
+        uint8_t b[16];
+        if (!pr22_parse_uuid_bytes(asset_id, b)) return 1;
+        if (pr22_uuid_is_zero(b)) return 1;
+        pr22_format_uuid(b, out);
+        return 0;
+    }
+    if (shadow_id != nullptr && shadow_id[0] != '\0') {
+        uint8_t s[16];
+        if (!pr22_parse_uuid_bytes(shadow_id, s)) return 1;
+        if (pr22_uuid_is_zero(s)) return 1;
+        uint8_t k[16];
+        if (!pr22_parse_uuid_bytes(LP_INVENTORY_LINK_KEY, k)) return 1;
+        uint8_t r[16];
+        for (int i = 0; i < 16; i++) r[i] = static_cast<uint8_t>(s[i] ^ k[i]);
+        if (pr22_uuid_is_zero(r)) return 1;
+        pr22_format_uuid(r, out);
+        return 0;
+    }
+    return 1;
+}
+
+int lp_inventory_validate_created_folder_id(const char* created_id,
+                                           const char* parent_id) {
+    if (created_id == nullptr || created_id[0] == '\0') return 1;
+    if (parent_id != nullptr && parent_id[0] != '\0' &&
+        strcasecmp(created_id, parent_id) == 0) return 1;
+    return 0;
+}
+
+int lp_inventory_sync_create_must_use_async(int ais_v3_available) {
+    return ais_v3_available != 0 ? 1 : 0;
+}
+
+int lp_inventory_fetch_child_parent_matches(const char* child_parent_id,
+                                            const char* folder_id) {
+    if (child_parent_id == nullptr || child_parent_id[0] == '\0') return 1;
+    if (folder_id == nullptr || folder_id[0] == '\0') return 0;
+    return strcasecmp(child_parent_id, folder_id) == 0 ? 1 : 0;
+}
+
+int lp_inventory_stale_descendant_ids(const LpInventoryFolder* folders, size_t count,
+                                      const char* refreshed_parent_id,
+                                      const char (*returned_child_ids)[37],
+                                      size_t returned_count,
+                                      char (*out_ids)[37], size_t out_capacity,
+                                      size_t* out_count) {
+    if (out_count == nullptr) return 1;
+    *out_count = 0;
+    if (refreshed_parent_id == nullptr || refreshed_parent_id[0] == '\0') return 1;
+    if (count > 0 && folders == nullptr) return 1;
+    if (returned_count > 0 && returned_child_ids == nullptr) return 1;
+    if (out_capacity > 0 && out_ids == nullptr) return 1;
+    std::vector<std::string> removed;
+    for (size_t i = 0; i < count; i++) {
+        const LpInventoryFolder& f = folders[i];
+        if (f.has_parent == 0) continue;
+        if (std::strcmp(f.parent_id, refreshed_parent_id) != 0) continue;
+        bool returned = false;
+        for (size_t j = 0; j < returned_count; j++) {
+            if (std::strcmp(f.id, returned_child_ids[j]) == 0) { returned = true; break; }
+        }
+        if (returned) continue;
+        char subtree[256][37];
+        size_t sub_count = 0;
+        if (lp_inventory_subtree_folder_ids(folders, count, f.id, subtree, 256,
+                                            &sub_count) != 0) return 1;
+        for (size_t j = 0; j < sub_count; j++) {
+            std::string id(subtree[j]);
+            bool dup = false;
+            for (const std::string& r : removed) {
+                if (r == id) { dup = true; break; }
+            }
+            if (!dup) removed.push_back(id);
+        }
+    }
+    *out_count = removed.size();
+    size_t copy_n = removed.size() < out_capacity ? removed.size() : out_capacity;
+    for (size_t i = 0; i < copy_n; i++) {
+        std::strncpy(out_ids[i], removed[i].c_str(), 37);
+        out_ids[i][36] = '\0';
+    }
+    return 0;
+}
+
+int lp_inventory_delete_folder_packet_order(int step, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    const char* v = nullptr;
+    if (step == 0) v = "PurgeInventoryDescendents";
+    else if (step == 1) v = "RemoveInventoryFolder";
+    else return 1;
+    return pr15_copy_out(v, out, out_len) ? 0 : 1;
+}
+
+int lp_inventory_load_retry_offered(int load_failed, int folder_loaded,
+                                    int cancelled) {
+    return (load_failed != 0 && folder_loaded == 0 && cancelled == 0) ? 1 : 0;
+}
+
+LpStatus lp_inventory_fetch_folder(const char* folder_id) {
+    (void)folder_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_inventory_copy_folder(const char* folder_id, const char* target_folder_id) {
+    (void)folder_id; (void)target_folder_id;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_inventory_save_outfit(const char* name, char out_new_id[37]) {
+    (void)name; (void)out_new_id;
+    return LP_NOT_LINKED;
+}
 /* ---- Killer Frost water prims (mirror cycle 85, Android 0fb524a8 / d24b2cb3) ---- */
 /* The pure helpers are computed here for real, no base state — the same
  * standing as lp_light_fade_visibility and the mesh-LOD resolver: the

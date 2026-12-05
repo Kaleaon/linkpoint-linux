@@ -688,6 +688,31 @@ add_executable(pr21_geometry_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(pr21_geometry_harness PRIVATE include)
 
+# pr22_inventory_harness — mirror cycle 179 (Dec 5, 2026): PR #22
+# inventory consistency/mutations in include/linkpoint_base.h
+# (the "PR #22 inventory consistency / mutations" section).
+# The pure helpers (strict UUID parse, fabricated-id
+# detection, type-name tables, default type, asset-id
+# resolution, created-id validation, sync-create guard,
+# fetch parent rule, stale-descendant purge, delete packet
+# order, load retry rule) are computed by the stub FOR REAL
+# from ViewerSession.kt / AisClient.kt /
+# UdpInventoryDataSource.kt / InfoScreens.kt at Android
+# e70ddb41 and are checked against the trunk test vectors
+# (AisClientTest, InventoryMutationsSessionTest,
+# InventoryRepositoryTest). The session verbs
+# (lp_inventory_fetch_folder, lp_inventory_copy_folder,
+# lp_inventory_save_outfit) return LP_NOT_LINKED: a LINK
+# CHECK ONLY. No live inventory leg is claimed (no .so, no
+# Qt 6, no Filament 3D view yet). The Qt 6 consumption
+# (InventoryScreen Retry button, keyboard-first
+# Tab/Enter/Esc, resizable window, XDG config) is specified
+# in docs/PR22-INVENTORY-PARAMETERS.md, not probed here.
+add_executable(pr22_inventory_harness
+    tools/pr22_inventory_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(pr22_inventory_harness PRIVATE include)
+
 # Layout packs + theme support harness (no Qt) ---------------------
 # Mirror cycle 35 (Dec 1, 2026): the layout-packs + theme surface
 # in include/linkpoint_base.h (the "Layout packs + theme support"
