@@ -14491,3 +14491,110 @@ still c0b55394427c90bea211bc81590c129b0e295f00, tree
 tree — no push race; ref PATCHed, no 422 on the first
 attempt; remote head re-read after = a3f5ec81, parent =
 c0b55394; commit readback confirms all 7 files).
+
+## Mirror cycle 152 — Android D219 canonical layout display names + d2b69dcf BugReport format (Dec 4, 2026)
+
+- Target: Android D219, LANDED on Linkpoint-Android remote main
+  8a5f81cc4378b427c7f1da1724f3bc825fbd562e (tree 744ae155,
+  parent d2b69dcf), + parent d2b69dcf (BugReport markdown test
+  alignment) as the secondary item. Pinned from the trunk at
+  8a5f81cc via the GitHub API (commit.json + LayoutPacks.kt +
+  ThemeAndLayoutTest.kt + BugReportModels.kt +
+  SceneDiagnostics.kt read at that ref, saved in goal
+  hidden_files/scratch-c152-linux/) — NOT from the stale local
+  Android tree.
+- D219 (5 files, +23/−7 on the trunk): LayoutPacks.LCARS.name
+  "Sweep Console" → "LCARS"; LayoutPacks.RULE_RAIL.name
+  "Rule & Rail" → "Art Deco"; keys ("lcars", "rule_rail")
+  unchanged; new test pins LCARS/lcars, Art Deco/rule_rail,
+  Terminal, Metro.
+- Pip-Boy resolution (stated explicitly): "Pip-Boy" appears
+  ONLY in the D219 test comment ("Metro, Pip-Boy, Terminal,
+  LCARS" — the canonical JSON short forms) and NOWHERE else
+  in the trunk (code search 0 hits) or in
+  NEW-VERSION-DESIGN.md — no layout pack, no key, no display
+  name. It maps to NOTHING in the layout-pack surface; no pack
+  is invented for it on Linux. The four pinned names are
+  LCARS, Art Deco, Terminal, Metro.
+- Landed (5 files, +77/−17): the O5 switcher display strings
+  in tools/linkpoint_base_stub.cpp (kO5Packs: "Sweep Console"
+  → "LCARS", "Rule & Rail" → "Art Deco"; keys unchanged) +
+  the header contract comment in include/linkpoint_base.h +
+  tools/o5_layout_harness.cpp (V-O5-1/V-O5-6/V-O5-11 follow
+  the new strings; new V-O5-13 pins the six canonical names
+  + the two stable keys; V-O5-14 "whole set ran" count 12 →
+  13) + docs/O5-LAYOUT-PACK-PARAMETERS.md (switcher items,
+  V-O5-1/V-O5-6 status strings, D219 + Pip-Boy + diagnostics
+  note) + README status update (108 harnesses / 9609 checks).
+  The theme catalogue (kThemeLayouts) already carried "LCARS"
+  (key lcars) and "Art Deco" (design-alias key art_deco, the
+  bridge rule_rail pack) — untouched; no key changed anywhere.
+- Diagnostics finding (secondary d2b69dcf): the shipped
+  toMarkdown format was verified from the Android
+  BugReportModels.kt SOURCE at 8a5f81cc (not from the brief's
+  quote): ONE combined "## 3D Scene & Snapshot Attachments"
+  section with "- **3D Scene Scope:** N drawn / M scene
+  objects captured", plus a separate "## Full 3D Scene
+  Report" wrapper that embeds sceneReportMarkdown verbatim.
+  The Linux surface is that embedded inventory markdown
+  itself — "## Full 3D Scene Inventory (All Objects: N)"
+  (SceneDiagnostics.kt:795) + "Face N:" lines (:827) — a
+  DIFFERENT surface from toMarkdown's wrapper, and the Linux
+  pins (lp_diagnostics_full_scene_heading,
+  lp_diagnostics_face_line_prefix, cycle-151 V-CI65-D1/D2)
+  already match the trunk source exactly. Change nothing;
+  no toMarkdown wrapper string exists anywhere in the
+  Linux tree (grep rc=1). Do NOT fake a live diagnostics leg.
+- Base-seed untouched (U-67 in flight there; Session 2 flag
+  blocks base-seed ops). Login screen + start-location
+  control + all prior contracts untouched.
+- Verified: o5_layout harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, 221/221 [ok] (220
+  cycle-151 baseline + 1 new D219 vector); full suite TOTAL
+  9609 [ok] across 108 harnesses (9608 cycle-151 baseline +
+  1 new — exact; keyed join of per-harness counts vs
+  scratch-c151-linux/run_all.log shows zero drift, the only
+  changed line is o5_layout_harness 220 → 221), 0 "[FAIL]"
+  lines anywhere, zero compile warnings, all exits 0.
+  Sweep-method notes: (1) the stub was compiled once to
+  stub.o and linked per harness (same flags) instead of
+  recompiling stub.cpp 108 times — identical code, same
+  counts; (2) the first sweep pass used a naive bare-"FAIL"
+  grep and reported 27 false positives (the word FAIL inside
+  passing check names / summary lines like "0 check(s)
+  FAILED") — the corrected count uses "  [FAIL]" (two
+  leading spaces, bracketed), which is 0 everywhere (the
+  cycle-105 note records the same trap); (3) the i18n
+  catalogue harness prints "[ok]" with no leading spaces,
+  so its 48 checks are counted with the unspaced pattern and
+  the run was from the repo root (48/48), same as cycles
+  145–146. Run log at goal
+  hidden_files/scratch-c152-linux/run_all.log. Local OpenSim
+  was DOWN at sweep time (curl 000) and UP again at close
+  (HTTP 404 = grid listening; no restore action taken — the
+  suite runs against the stub and does not need the grid);
+  nothing downloaded, suite binaries built into the scratch
+  dir on the home disk, binaries removed after the run, log
+  kept. Disk 60 GB free at cycle close — ABOVE the 55 GB floor.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live D219 legs (the
+  LCARS / Art Deco names in the real Qt 6 switcher combos +
+  status line) wait on the .so + Qt 6 + a live session.
+- Push note: api_push_generic.py does NOT exist in the
+  workspace (checked linkpoint-repos-work/push/ +
+  cleverferret-cleanup/; the brief's reference is stale), so
+  this cycle pushed in explicit steps via gh.py (5 blobs →
+  tree → commit → PATCH ref), all verified — same method as
+  cycle 123. A fixed-name api_push_linkpoint_linux.py copy
+  would be the durable fix, not minted here.
+
+PUSH (cycle 152): local commit 36100c6, pushed to
+Kaleaon/linkpoint-linux main as
+aec6c8abceb3943c29534abbfb64b228dbf67cfc (remote tree
+f3419ab9769a83f4a7ddc206e6c0a9e05070d94e == local tree,
+verified; remote head read fresh immediately before push was
+still d42a436e4a6200a338087cb032b8214342f81308, tree
+a94fa41ab949c583543887ae690976d07731be14 == local parent
+tree — no push race; ref PATCHed, no 422 on the first
+attempt; remote head re-read after = aec6c8ab, parent =
+d42a436e).
