@@ -14709,3 +14709,53 @@ re-read after = bb9e69dc, parent = 0a2e2834; 13 files,
 ~/workspace/linkpoint-design-work/push/api_push_generic.py,
 GH_REPO_NAME=linkpoint-linux) — first cycle to use it for
 this repo.
+
+## Mirror cycle 175 — .anim joint constraints, Phase 1 (Android e62cc9fb)
+
+PUSH: local commit 5a93a25, pushed to Kaleaon/linkpoint-linux main as
+13dc16ef3e38f1f01ce64fd89c422b8fec441650 (remote tree
+006939fb8d5b529cf1a80a480ffa7a7516495fb1 == local tree, verified;
+remote head read fresh immediately before push was still
+acfaf113c0ab51882def6c85b235bb283fe5a116, tree f82f9421 == local
+parent tree — no push race; ref updated, no 422 on the first
+attempt; remote head re-read after = 13dc16ef, parent = acfaf113).
+Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux).
+
+Landed: .anim joint-constraints C ABI contract in
+include/linkpoint_base.h (LpVec3 — the header's first Vec3 type;
+LpAnimConstraint mirroring KeyframeAnim.AnimConstraint incl. the
+86-byte wire record layout; LpAnimConstraintApplication;
+lp_anim_constraint_weight / clamp_rescale / shortest_arc /
+applies / pose_is_nonnull / decode_record as pure helpers +
+lp_anim_constraints_solve as the stateful entry point) +
+tools/anim_constraints_harness.cpp (V-AC-1..V-AC-8, 47 checks) +
+stub extension + CMake target + docs/ANIM-CONSTRAINTS-PARAMETERS.md
++ README status (110 harnesses / 9700 checks).
+
+Pinned from the trunk at e62cc9fb via the GitHub API (commit.json +
+AnimConstraints.kt + AnimConstraintsTest.kt + the AnimationPlayer /
+AvatarRig / AvatarRenderer diffs vs parent d8dc1da7 + AnimDecoder.kt
+constraint record), NOT from the brief alone: the ease-window weight
+formula incl. the easeOutStop == 0 viewer quirk (0 at t=0.5, 1 at
+t=0), JOINT_LENGTH_K 0.7 / max 20 iterations / 0.0005^2 early exit /
+0.95 unreachable slop, chain length NOT inclusive of the source bone
+(chain 2 = elbow + shoulder), chain > 3 skipped, GROUND skipped,
+end joint keeps pre-solve world orientation, chainLength == 0 moves
+the source joint itself in parent space, solve-after-FK + re-run FK,
+constraints-only poses non-null, the 86-byte record layout
+(1+1+16+12+16+12+12+16), MAX_CONSTRAINTS 64, and the six stateless
+first-cut deviations carried verbatim from the trunk KDoc.
+
+Verified: anim_constraints harness compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) + runs, 47/47 [ok]; full suite TOTAL
+9700 [ok] across 110 harnesses (9653 cycle-157 baseline + 47 new —
+exact; keyed join vs scratch-c157-linux/run_all.log shows zero
+drift, the only added line is anim_constraints_harness), 0
+"  [FAIL]" lines anywhere, zero compile warnings, all exits 0.
+Run log at goal
+hidden_files/scratch-c175-linux/run_all.log. Local OpenSim answers
+on 127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP at cycle
+start and close, no restore needed); nothing downloaded, suite
+binaries built into the scratch dir on the home disk, binaries
+removed after the run, log kept. Disk 59 GB free at cycle close —
+ABOVE the 55 GB floor.
