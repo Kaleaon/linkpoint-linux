@@ -2143,3 +2143,19 @@ add_executable(i18n_catalogue_harness
     tools/i18n_catalogue_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(i18n_catalogue_harness PRIVATE include)
+
+# font_scale_harness — mirror cycle 144 (Dec 4, 2026):
+# be19cf5b slice 6 whole-UI font scaling (PcUiFontScale):
+# the pure scaled-size function + the whole-tree apply
+# contract model (original-size capture on first pass, no
+# compounding, SYSTEM restores exactly) + the text_scale
+# persistence round-trip through the existing
+# accessibility-settings file. The tree model is computed
+# for real by the stub; the real Qt walk (QFont point-size
+# walk over the whole session window) is specified, not
+# built — no Qt 6 on this VM. Same standing as the other
+# harnesses: a CONTRACT CHECK ONLY. No Qt 6 build.
+add_executable(font_scale_harness
+    tools/font_scale_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(font_scale_harness PRIVATE include)

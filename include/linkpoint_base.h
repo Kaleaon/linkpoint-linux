@@ -40509,6 +40509,188 @@ int32_t lp_adaptive_quality_current_level(
 int32_t lp_adaptive_quality_fps_from_frames(int32_t frames,
                                             int64_t elapsed_ms);
 
+/* ---- Whole-UI font scaling (be19cf5b slice 6, mirror cycle 144) ---- */
+/*
+ * Whole-UI font scaling — be19cf5b slice 6, landed on
+ * linkpoint-pc remote main be19cf5b (local twin c257520, tree
+ * ac5a4e02; 13-file bundle, +1169/-40). Read ONLY the
+ * AccessibilitySettings.kt slice (PcUiFontScale object) +
+ * the Main.kt applyTextScaleToChatPanes wiring (+3) + its
+ * SelfTest.kt runPass2 p2 vector from that twin. Do NOT fold
+ * in: O7-a slice 1 (cycle 138), chat modernisation (cycle
+ * 139), inventory favourites (cycle 140), minimap rings/wedge
+ * (cycle 141), adaptive quality (cycle 142), O4 panel
+ * migrations + PANELS launcher (queued slice 7).
+ *
+ * Source behaviour (PC, verified from the c257520 diff):
+ *   - AccessibilitySettings.kt: new `PcUiFontScale` object.
+ *     `scaledSize(basePt, scale)` is pure;
+ *     `applyToTree(root, scale)` walks the whole component
+ *     tree and re-derives every component's font from the
+ *     ORIGINAL size captured on first walk (client property
+ *     "linkpoint.baseFontSize"), so switching scales
+ *     repeatedly never compounds; SYSTEM (1.0x) restores the
+ *     originals exactly. Returns the count of components
+ *     whose font was (re)set.
+ *   - Main.kt `applyTextScaleToChatPanes` now calls
+ *     `PcUiFontScale.applyToTree(frame,
+ *     accessibilitySettings.textScale)` — the whole session
+ *     frame, not just the three chat panes. Before this
+ *     chunk, TextScale reached only the three chat panes.
+ *   - TextScale pre-existing (SYSTEM/LARGE/EXTRA_LARGE):
+ *     LARGE = 1.25x (12pt -> 15pt), EXTRA_LARGE = 1.5x
+ *     (12pt -> 18pt).
+ *   - SelfTest vectors: scaledSize(12f, LARGE) == 15f,
+ *     SYSTEM == 12f; applyToTree EXTRA_LARGE -> 18f,
+ *     repeat -> no compounding, SYSTEM restores 12f.
+ *   - Design anchor: the official viewer's font scaling
+ *     covers the whole UI; accessibility is Linkpoint's
+ *     lead lane.
+ *
+ * What already exists in this header (NOT re-declared here):
+ * the U-74 accessibility pack (LP_ACCESSIBILITY_TEXT_SCALE_*
+ * 0/1/2, factors 1.25f/1.50f, lp_accessibility_text_scale_
+ * factor, lp_accessibility_scaled_pt with the T2/T3 goldens
+ * 16pt -> 20.0/24.0, 14pt -> 17.5/21.0, 12pt -> 15.0/18.0,
+ * and the counted session verbs lp_accessibility_get/set_
+ * settings over the `# linkpoint-accessibility-settings v1`
+ * format text). This section adds ONLY the slice-6 piece
+ * the U-74 section never had: the whole-tree apply
+ * contract. The pure scaled-size function below is the
+ * PcUiFontScale.scaledSize mirror and shares the U-74
+ * factor rule (one rule, single source — it delegates to
+ * lp_accessibility_text_scale_factor, it does not
+ * re-derive the multipliers).
+ *
+ * Persistence rides the existing file (no new file, no new
+ * symbol): the per-account `# linkpoint-accessibility-
+ * settings v1` text, `text_scale=system|large|extra_large`
+ * line, at the XDG path pinned in the U-74 section:
+ *   ~/.config/linkpoint/accessibility/<normalized-account>/
+ *   accessibility-settings.txt
+ * The harness re-checks the text_scale round-trip through
+ * the existing lp_accessibility_parse / lp_accessibility_
+ * serialize (already stubbed for real) — a stored
+ * extra_large must survive a parse/serialize cycle
+ * byte-identical, and an unknown text_scale value must
+ * fail safe to system.
+ *
+ * The tree model (LpUiFontTree) is the CONTRACT the Qt
+ * walk must satisfy, not a base-owned widget tree: the
+ * base never sees Qt widgets, so no symbol here walks a
+ * real widget tree. Each node is one widget that HAS a
+ * font; its base point size is captured on first apply
+ * (the add call records it — the model equivalent of the
+ * PC's first-walk client-property capture) and never
+ * changes afterwards. The Qt consumption (docs/FONT-
+ * SCALING-PARAMETERS.md) performs the real walk with
+ * QFont point sizes and a Qt dynamic property holding the
+ * original size; the model pins the semantics the walk
+ * must exhibit: original-size capture, no compounding,
+ * SYSTEM restores exactly, count per apply.
+ *
+ * COUNT SEMANTICS (K-FS-1, read the PC code, not its
+ * KDoc): the PC KDoc says applyToTree "returns the number
+ * of components whose font was (re)set", but the code
+ * increments the count for EVERY component that HAS a
+ * font — even when the target size is within 0.01pt of the
+ * current size and nothing is re-derived. The model
+ * follows the code: lp_ui_font_tree_apply returns the
+ * node count, including a no-op re-apply. The harness
+ * pins this (V-FS-6).
+ *
+ * FREEZE DELTA (recorded, NOT decided here — the freeze
+ * is the C-ABI claim's job): +7 names, PROPOSED-ONLY.
+ * The seven are the tree verbs (create / destroy / add /
+ * node_count / node_base_pt / node_current_pt / apply);
+ * the pure scaled-size function carries NO freeze count
+ * (D-U74-C8 / LOD-resolver standing: pure helpers are not
+ * counted). The claim decides whether the tree model is
+ * a base export at all — the Qt walk is shell-side, so
+ * the likely outcome is the model stays a harness
+ * reference and the counted surface stays at the U-74
+ * +2 (get/set_settings). Until the claim freezes it,
+ * nothing here is a promise the base will export.
+ *
+ * STATUS (Dec 4, 2026): same as the login surface — the
+ * base does NOT yet export these symbols. These
+ * declarations are the TARGET CONTRACT the base-side
+ * export must satisfy.
+ */
+
+/*
+ * lp_ui_font_scaled_size — the PcUiFontScale.scaledSize
+ * mirror (pure): base_pt scaled by the TextScale factor
+ * (system 1.0, large 1.25, extra_large 1.50 — the U-74
+ * rule). Goldens: 12pt LARGE -> 15.0, EXTRA_LARGE -> 18.0,
+ * SYSTEM -> 12.0; 16pt -> 20.0 / 24.0; 14pt -> 17.5 /
+ * 21.0. A negative base_pt returns -1.0f; an out-of-range
+ * scale fails safe to 1.0x (the U-74 factor rule).
+ */
+float lp_ui_font_scaled_size(float base_pt, int32_t text_scale);
+
+/* LpUiFontTree — the whole-tree apply contract model
+ * (opaque). One node per widget that has a font. */
+typedef struct LpUiFontTree LpUiFontTree;
+
+/*
+ * lp_ui_font_tree_create — a new empty tree (no nodes, no
+ * scale applied). Returns NULL only on allocation failure.
+ * Pure model: computed for real by the stub.
+ */
+LpUiFontTree* lp_ui_font_tree_create(void);
+
+/*
+ * lp_ui_font_tree_destroy — free the tree. NULL-safe.
+ */
+void lp_ui_font_tree_destroy(LpUiFontTree* tree);
+
+/*
+ * lp_ui_font_tree_add — add one widget with base point
+ * size `base_pt` (the ORIGINAL size, captured once — the
+ * model equivalent of the PC's first-walk client-property
+ * capture; later applies never change it). Returns the
+ * node id (>= 0), or -1 for a NULL tree or a negative
+ * base_pt.
+ */
+int32_t lp_ui_font_tree_add(LpUiFontTree* tree, float base_pt);
+
+/*
+ * lp_ui_font_tree_node_count — the number of nodes in the
+ * tree, or -1 for a NULL tree.
+ */
+int32_t lp_ui_font_tree_node_count(const LpUiFontTree* tree);
+
+/*
+ * lp_ui_font_tree_node_base_pt — the ORIGINAL point size
+ * captured for node `id` (never changes across applies),
+ * or -1.0f for a NULL tree or an unknown id.
+ */
+float lp_ui_font_tree_node_base_pt(const LpUiFontTree* tree,
+                                   int32_t id);
+
+/*
+ * lp_ui_font_tree_node_current_pt — the node's CURRENT
+ * point size after the last apply (== base size before
+ * any apply), or -1.0f for a NULL tree or an unknown id.
+ */
+float lp_ui_font_tree_node_current_pt(const LpUiFontTree* tree,
+                                      int32_t id);
+
+/*
+ * lp_ui_font_tree_apply — apply `text_scale` to every
+ * node in the tree (the PcUiFontScale.applyToTree mirror):
+ * each node's current size is re-derived from its
+ * ORIGINAL base size (never from the current size — no
+ * compounding), and a node whose current size is within
+ * 0.01pt of the target keeps its font (the PC's 0.01f
+ * threshold). Returns the node count (K-FS-1: every node
+ * with a font counts, including a no-op re-apply), or -1
+ * for a NULL tree or an out-of-range scale (the sizes
+ * are left untouched in that case).
+ */
+int32_t lp_ui_font_tree_apply(LpUiFontTree* tree, int32_t text_scale);
+
 }
 #endif
 

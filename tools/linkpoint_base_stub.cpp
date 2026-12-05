@@ -27934,4 +27934,84 @@ LpStatus lp_inventory_favourites_load(const char* path,
     return LP_OK;
 }
 
+/* ---- Whole-UI font scaling (be19cf5b slice 6) — stub. ------------ */
+/* Pure scaled-size + the tree contract model, computed for real
+ * (no session, no network, no Qt). The scaled-size rule is the
+ * U-74 factor rule (single source — lp_accessibility_text_scale_
+ * factor); the tree captures each node's ORIGINAL base size once
+ * at add time and re-derives from it on every apply, so repeated
+ * applies never compound and SYSTEM restores the originals
+ * exactly. Count follows the PC code (K-FS-1): every node with
+ * a font counts, including a no-op re-apply. */
+
+float lp_ui_font_scaled_size(float base_pt, int32_t text_scale) {
+    if (base_pt < 0.0f) return -1.0f;
+    return base_pt * lp_accessibility_text_scale_factor(text_scale);
+}
+
+struct LpUiFontTree {
+    std::vector<float> base_pts;    /* original size, captured at add */
+    std::vector<float> current_pts; /* size after the last apply */
+};
+
+LpUiFontTree* lp_ui_font_tree_create(void) {
+    return new (std::nothrow) LpUiFontTree();
+}
+
+void lp_ui_font_tree_destroy(LpUiFontTree* tree) {
+    delete tree;
+}
+
+int32_t lp_ui_font_tree_add(LpUiFontTree* tree, float base_pt) {
+    if (tree == nullptr) return -1;
+    if (base_pt < 0.0f) return -1;
+    int32_t id = static_cast<int32_t>(tree->base_pts.size());
+    tree->base_pts.push_back(base_pt);
+    tree->current_pts.push_back(base_pt);
+    return id;
+}
+
+int32_t lp_ui_font_tree_node_count(const LpUiFontTree* tree) {
+    if (tree == nullptr) return -1;
+    return static_cast<int32_t>(tree->base_pts.size());
+}
+
+float lp_ui_font_tree_node_base_pt(const LpUiFontTree* tree,
+                                   int32_t id) {
+    if (tree == nullptr) return -1.0f;
+    if (id < 0 ||
+        id >= static_cast<int32_t>(tree->base_pts.size()))
+        return -1.0f;
+    return tree->base_pts[static_cast<size_t>(id)];
+}
+
+float lp_ui_font_tree_node_current_pt(const LpUiFontTree* tree,
+                                      int32_t id) {
+    if (tree == nullptr) return -1.0f;
+    if (id < 0 ||
+        id >= static_cast<int32_t>(tree->current_pts.size()))
+        return -1.0f;
+    return tree->current_pts[static_cast<size_t>(id)];
+}
+
+int32_t lp_ui_font_tree_apply(LpUiFontTree* tree, int32_t text_scale) {
+    if (tree == nullptr) return -1;
+    if (text_scale < LP_ACCESSIBILITY_TEXT_SCALE_SYSTEM ||
+        text_scale > LP_ACCESSIBILITY_TEXT_SCALE_EXTRA_LARGE)
+        return -1;
+    int32_t count = 0;
+    for (size_t i = 0; i < tree->base_pts.size(); i++) {
+        float target = lp_ui_font_scaled_size(tree->base_pts[i],
+                                              text_scale);
+        float current = tree->current_pts[i];
+        float diff = target - current;
+        if (diff < 0.0f) diff = -diff;
+        /* The PC's 0.01f threshold: a node already within
+         * 0.01pt of the target keeps its font. */
+        if (diff > 0.01f) tree->current_pts[i] = target;
+        count++; /* K-FS-1: every node with a font counts. */
+    }
+    return count;
+}
+
 } // extern "C"
