@@ -2,7 +2,11 @@
 
 **Linkpoint Viewer for Linux** — the desktop Linux app.
 
+[![Latest release](https://img.shields.io/github/v/release/Kaleaon/linkpoint-linux?label=latest%20release)](https://github.com/Kaleaon/linkpoint-linux/releases/latest)
+
+<!-- LATEST-RELEASE:START -->
 **Current release:** none published yet · [Releases](https://github.com/Kaleaon/linkpoint-linux/releases)
+<!-- LATEST-RELEASE:END -->
 
 A native Linux shell over
 [linkpoint-base](https://github.com/Kaleaon/linkpoint-base), the shared
