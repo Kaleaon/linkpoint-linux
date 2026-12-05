@@ -15216,3 +15216,54 @@ remote head re-read after = 1d4f6396, no 422, second attempt —
 the first push invocation was interrupted by a service restart
 before any remote object was created (tree 404-checked, head
 still 2564a4d5); the retry landed first try).
+
+## Mirror cycle 184 (Dec 5, 2026) — Android Radar parity slash commands (c1c850b5)
+
+Verified: radar_parity harness compiles clean
+(g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, 125/125
+[ok] (§A the slash parser — the trunk's own WorldChatBarTest
+vectors plus hop://, bare-region, `/teleport` alias,
+case-insensitivity, `/home <extra>` and bare-`/<n>` traps;
+§B the wire constants — SocialTest full ids Low 300/305/
+320/321/324/267 → `0xFFFF012C/0131/0140/0141/0144/010B`,
+IM dialog 26, chat bytes whisper 0 / say 1 / shout 2,
+rights bits 1/2/4 + clamp — and every session verb failing
+honestly vs the stub; §C the teleport-history state machine
+— 32 cap with oldest-drop, 1 m dedupe, Back/Forward
+symmetry, forward cleared on a new departure; §D the
+Auto-Pilot step — arrival / fly / fast / yaw rules plus
+the 1–10 m follow and 0.8–10 m walk stop clamps; §E the
+map/radar mapping — the trunk's
+MapRadarLogoAccessibilityTest tile-tap and region-handle
+vectors plus canvas round-trip, clamp edges and hit-test
+ties; §F the aurora transformNormal — identity, uniform
+scale, non-uniform inverse-transpose, +90° Z rotation,
+singular-matrix and zero-normal (0, 0, 1) fallbacks; §G
+the 1.5 m teleport-to-avatar offset, home lookAt from yaw,
+and the landmark name/description defaults). One harness
+bug owned in-cycle: the E09 canvas-clamp expectation had
+the Y direction backwards (a tap below the canvas clamps
+to region y 0, not 256 — north is at the top); fixed in
+the test, not the stub. Full suite TOTAL 10721 [ok] across
+118 harnesses (10596 cycle-183 baseline + 125 new — exact;
+keyed join vs scratch-c183-linux/run_all.log shows zero
+drift, the only added line is radar_parity_harness — an
+early 48-check "drift" on i18n_catalogue_harness was a
+counting artifact of the run loop's `  [ok]` grep: that
+harness prints `[ok]` at column 0; recounting both logs
+with the `[ok]` pattern gives 10596 / 10721 exactly), 0
+"  [FAIL]" lines anywhere, zero compile warnings, all
+exits 0. Run log at goal
+hidden_files/scratch-c184-linux/run_all.log (binaries
+removed after the run, logs kept; the stub was compiled
+once to stub.o and reused). The remote compare
+591704cf...c1c850b5 was read via gh.py (ahead 1, 16 files,
+merge-base = 591704cf). Local OpenSim answers on
+127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP at
+cycle close, no restore needed). Nothing downloaded. Disk
+58 GB free at cycle close — ABOVE the 55 GB floor.
+
+Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
+local e7fd132 -> remote 5672e38cbc6b31d92b2b3a0ac244a05e7bc9b41d
+(remote tree 39cfd15a == local tree, parent 2f17c8f7, verified;
+remote head re-read after = 5672e38c, no 422, first attempt).
