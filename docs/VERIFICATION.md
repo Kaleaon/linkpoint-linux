@@ -14998,3 +14998,46 @@ Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
 local 17431a6 -> remote 106b8af2b8674671826cdc30ff812977427ad823
 (remote tree 321e7326 == local tree, parent 8c0e97d3, verified;
 remote head re-read after = 106b8af2, no 422, first attempt).
+
+## Mirror cycle 179 (Dec 5, 2026) — Android PR #22 inventory consistency/mutations
+
+Verified: pr22_inventory harness compiles clean
+(g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, 146/146
+[ok] (strict UUID parse + canonicalisation, fabricated-id
+detection, both type-name tables incl. the deliberate
+disagreements, numeric-or-name parsing + overflow, the full
+27-row defaultInventoryType table incl. the when-order
+subtlety 9 -> 8, asset-id resolution incl. the shadow XOR
+round-trip and the zero-linked-id trunk quirk, created-id
+validation incl. case-insensitive parent equality, the
+sync-create guard, the stale-descendant purge golden
+(Projects + Drafts), fetch parent rule, purge-before-remove
+packet order, retry rule, the AisClientTest blank-fallback
+golden, the session-test landmark chain end to end, session
+verbs LP_NOT_LINKED, constants); full suite TOTAL 10124 [ok]
+across 114 harnesses (9978 cycle-178 baseline + 146 new —
+exact; keyed join vs scratch-c178-linux/run_all.log shows
+zero drift, the only added line is pr22_inventory_harness),
+0 "  [FAIL]" lines anywhere, zero compile warnings, all
+exits 0. Two harness-side corrections owned in-cycle (my own
+scaffolding, not stub bugs): the first default_type draft
+used a C++ switch range 8..16 that duplicated the earlier
+10/11/12/13 arms (Kotlin `when` matches in order; the
+corrected arm lists only 8/9/14/15/16) and the first
+V-DEFAULT table pinned asset 9 -> -1 where the trunk's
+8..16 arm gives 8. Run log at goal hidden_files/
+scratch-c179-linux/run_all.log (binaries removed after the
+run, logs kept; the stub was compiled once to stub.o and
+reused — the per-harness logs are identical in form to
+prior cycles). Local OpenSim answers on 127.0.0.1:9000
+(HTTP 404 = grid listening; grid was UP at cycle start,
+DOWN at sweep close (curl 000), restored once via
+opensim-instance/ensure-running.sh — service active, listener
+back at 404 after ~50 s boot; the suite runs against the
+stub, so the outage changed nothing); nothing downloaded.
+Disk 59 GB free at cycle close — ABOVE the 55 GB floor.
+
+Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
+local 1518f73 -> remote b5a01421331f55aed21998aeb33af5dd7a69ba7a
+(remote tree 29cbb4a0 == local tree, parent 21a89c70, verified;
+remote head re-read after = b5a01421, no 422, first attempt).
