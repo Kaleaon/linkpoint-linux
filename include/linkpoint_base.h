@@ -24898,6 +24898,182 @@ LpStatus lp_update_download_verify(const char* path,
 LpStatus lp_update_install_handoff(const char* path);
 
 /* ==================================================================
+ * SIGNER-MATCH GATE (mirror cycle 183, Dec 5, 2026) — the
+ * downloaded update must carry the installed app's signing
+ * key before the installer ever sees it (TeleFlip parity),
+ * landed on Linkpoint-Android remote main 76a562ab
+ * "feat(update): signer-match gate before install (TeleFlip
+ * parity)" (2026-12-05T17:00:01Z; parent 24c0ee3d, +204/-1,
+ * 3 files; ancestor of remote head 591704cf).
+ * Trunk surface (commit object + full patches pinned via
+ * the GitHub API, PAT route; the commit JSON is saved in
+ * goal hidden_files scratch-c183-linux/commit-76a562ab.json):
+ *   update/UpdateSigner.kt        (new, +98)
+ *   update/UpdateController.kt    (+15/-1 — the gate call)
+ *   update/UpdateSignerTest.kt    (new, +91, 7 tests)
+ * Trunk semantics (UpdateSigner, read at 76a562ab, not
+ * from the brief): sha256Hex is lower-case hex SHA-256;
+ * signaturesMatch is true only when both sides are
+ * non-empty AND the SETS of SHA-256 digests of the raw
+ * signature bytes are equal (order-insensitive; a subset
+ * or superset never matches; duplicates collapse to the
+ * set); apkMatchesInstalledSigner is fail-closed and
+ * never throws — any read failure returns false. API
+ * split: GET_SIGNING_CERTIFICATES (API 28+) returns
+ * SigningInfo.apkContentsSigners; minSdk 26 still needs
+ * the GET_SIGNATURES fallback for API 26/27.
+ * UpdateController runs the gate right after download,
+ * before install: a mismatch deletes the file and
+ * surfaces UpdateUiState.Failed with the plain-language
+ * message pinned below
+ * (LP_UPDATE_SIGNER_GATE_FAILURE_MSG).
+ *
+ * LINUX TRANSLATION (deliberate, not a copy):
+ * - The pure digest-set comparison
+ *   (lp_update_signatures_match, over lp_update_sha256_hex)
+ *   is base-owned logic expressed as a contract the
+ *   base-side export must satisfy — exactly as prior
+ *   cycles did. The base has NO exported C ABI yet; this
+ *   header declares the TARGET contract, it does not fake
+ *   a .so. The stub has no SHA-256 (same standing as
+ *   the cycle-73 diagnostics fingerprint and the U76
+ *   download-verify SHA-256 half): the digest functions
+ *   fail honestly as LP_NOT_LINKED until the base
+ *   exports them. The harness verifies the 7 trunk
+ *   vectors' EXPECTED outcomes with a harness-local
+ *   SHA-256 oracle (tools/signer_gate_harness.cpp,
+ *   test-only, never in the stub or the header) and
+ *   verifies every contract call fails honestly vs the
+ *   stub.
+ * - There is NO Android API split on Linux: no
+ *   GET_SIGNING_CERTIFICATES / GET_SIGNATURES, no
+ *   PackageManager, no SigningInfo. How the base reads
+ *   the installed app's signing identity and the
+ *   downloaded package's signatures on Linux is the
+ *   future updater's work — see
+ *   docs/SIGNER-GATE-PARAMETERS.md §3. No .deb / .rpm /
+ *   AppImage verifier is invented here.
+ * - The gate RULE is pinned and platform-independent:
+ *   verify before install; on mismatch delete the
+ *   download and report Failed with the plain-language
+ *   message (lp_update_signer_gate_decision +
+ *   lp_update_signer_gate_failure_message, both pure,
+ *   both computed for real by the stub).
+ * - The possible base follow-up — the pure digest-set
+ *   comparison living in linkpoint-base commonMain
+ *   eventually — is a coordinator decision, recorded in
+ *   the parameters doc §6, not decided this cycle.
+ *   Base-seed untouched this cycle (U-67 in flight
+ *   there; Session 2 flag blocks base-seed ops).
+ *
+ * FREEZE DELTA (PROPOSED-ONLY, the claim owns the
+ * freeze): +5 counted names — lp_update_sha256_hex,
+ * lp_update_signatures_match,
+ * lp_update_apk_matches_installed_signer,
+ * lp_update_signer_gate_failure_message,
+ * lp_update_signer_gate_decision. The LpSignatureBytes
+ * struct and the LP_UPDATE_SIGNER_GATE_* constants
+ * carry no freeze count, per this header's convention.
+ * ================================================================== */
+
+/* The plain-language Failed message the trunk surfaces
+ * on a signer mismatch (UpdateController.kt, verbatim):
+ * "The downloaded update isn't signed with Linkpoint's
+ * key, so it wasn't installed." */
+#define LP_UPDATE_SIGNER_GATE_FAILURE_MSG \
+    "The downloaded update isn't signed with Linkpoint's key, so it wasn't installed."
+
+/* One raw signature (one signing certificate's encoded
+ * bytes), as the trunk's List<ByteArray> carries them:
+ * `bytes` points at `len` raw bytes; the base digests
+ * them with SHA-256 (lp_update_sha256_hex) and compares
+ * the digest SETS. An empty (len 0) entry digests as the
+ * empty input, exactly as the trunk's
+ * sha256Hex(ByteArray(0)) does. */
+typedef struct LpSignatureBytes {
+    const uint8_t* bytes;
+    size_t len;
+} LpSignatureBytes;
+
+/*
+ * lp_update_sha256_hex — UpdateSigner.sha256Hex: lower-case
+ * hex SHA-256 of `bytes` (len bytes). Returns LP_OK and
+ * writes exactly 64 hex chars + NUL; LP_INVALID_ARGUMENT
+ * when `out` is NULL, `out_len` < 65, or `bytes` is NULL
+ * with len > 0; LP_NOT_LINKED until the base exports the
+ * ABI — no SHA-256 lives in the stub (same standing as
+ * the cycle-73 diagnostics fingerprint). Known vectors
+ * (the trunk's UpdateSignerTest): empty input ->
+ * e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855;
+ * "abc" ->
+ * ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad.
+ */
+LpStatus lp_update_sha256_hex(const uint8_t* bytes, size_t len,
+                              char* out, size_t out_len);
+
+/*
+ * lp_update_signatures_match — UpdateSigner.signaturesMatch:
+ * true (out 1) only when BOTH sides carry at least one
+ * signature AND the SETS of SHA-256 digests of the raw
+ * signature bytes are equal. Order does not matter; an
+ * empty side never matches; a subset or superset never
+ * matches; duplicate certificates collapse to the set.
+ * Returns LP_OK and fills `out`; LP_INVALID_ARGUMENT
+ * when any pointer is NULL, a count is negative, or a
+ * list entry has NULL bytes with len > 0;
+ * LP_NOT_LINKED until the base exports the ABI (the
+ * digest needs a real SHA-256; no SHA-256 in the stub).
+ * The trunk's 7 vectors are asserted in
+ * tools/signer_gate_harness.cpp against a harness-local
+ * oracle; against the stub every call here fails
+ * honestly as LP_NOT_LINKED.
+ */
+LpStatus lp_update_signatures_match(const LpSignatureBytes* installed,
+                                    int32_t installed_count,
+                                    const LpSignatureBytes* apk,
+                                    int32_t apk_count,
+                                    int32_t* out);
+
+/*
+ * lp_update_apk_matches_installed_signer —
+ * UpdateSigner.apkMatchesInstalledSigner, Linux form:
+ * true (out 1) when the downloaded package at
+ * `package_path` is signed with the installed app's key.
+ * Fail-closed, never throws: ANY failure — unknown
+ * installed identity, unreadable package, missing
+ * signing info — returns LP_OK with out 0, never an
+ * error. Returns LP_INVALID_ARGUMENT when `package_path`
+ * or `out` is NULL; LP_NOT_LINKED until the base
+ * exports the ABI and the Linux signing-identity reader
+ * exists (see docs/SIGNER-GATE-PARAMETERS.md §3 — no
+ * .deb/.rpm/AppImage verifier is invented here).
+ */
+LpStatus lp_update_apk_matches_installed_signer(const char* package_path,
+                                                int32_t* out);
+
+/*
+ * lp_update_signer_gate_failure_message — the Failed
+ * message for a signer mismatch, verbatim from the trunk
+ * (LP_UPDATE_SIGNER_GATE_FAILURE_MSG). Returns 1 and
+ * writes the message; returns 0 when `out` is NULL or
+ * `out_len` is too small. Pure: the stub computes it for
+ * real.
+ */
+int lp_update_signer_gate_failure_message(char* out, size_t out_len);
+
+/*
+ * lp_update_signer_gate_decision — the controller rule as
+ * pure logic (UpdateController's gate branch): 1 =
+ * proceed to install, 0 = delete the download and report
+ * Failed with lp_update_signer_gate_failure_message.
+ * `signer_match` 1 proceeds; any other value (0 = a
+ * mismatch or a fail-closed read failure) deletes +
+ * fails. Returns 1 and fills `out`; returns -1 when
+ * `out` is NULL. Pure: the stub computes it for real.
+ */
+int lp_update_signer_gate_decision(int32_t signer_match, int32_t* out);
+
+/* ==================================================================
  * LINDEN L$ PAYMENT (mirror cycle 77, Dec 2, 2026) — confirmed
  * L$ payment modal, PayPriceReply support, and tappable
  * balance notices, landed on Linkpoint-Android remote main

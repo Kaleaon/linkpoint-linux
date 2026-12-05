@@ -15458,6 +15458,62 @@ LpStatus lp_update_install_handoff(const char* path) {
     return LP_NOT_LINKED;
 }
 
+/* ---- Signer-match gate (mirror cycle 183) ----------------------- */
+/* The digest functions fail honestly as LP_NOT_LINKED: the stub
+ * has no SHA-256 (same standing as the cycle-73 diagnostics
+ * fingerprint and the U76 download-verify SHA-256 half). The
+ * gate rule itself (failure message + proceed/delete decision)
+ * is pure string/logic and the stub computes it for real. The
+ * harness verifies the trunk's 7 vectors' EXPECTED outcomes
+ * with a harness-local SHA-256 oracle (test-only, in
+ * tools/signer_gate_harness.cpp — never in this stub). */
+
+LpStatus lp_update_sha256_hex(const uint8_t* bytes, size_t len,
+                              char* out, size_t out_len) {
+    if (out == nullptr || out_len < 65) return LP_INVALID_ARGUMENT;
+    if (bytes == nullptr && len > 0) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* No SHA-256 in the stub. */
+}
+
+LpStatus lp_update_signatures_match(const LpSignatureBytes* installed,
+                                    int32_t installed_count,
+                                    const LpSignatureBytes* apk,
+                                    int32_t apk_count,
+                                    int32_t* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (installed_count < 0 || apk_count < 0) return LP_INVALID_ARGUMENT;
+    if (installed == nullptr && installed_count > 0) return LP_INVALID_ARGUMENT;
+    if (apk == nullptr && apk_count > 0) return LP_INVALID_ARGUMENT;
+    for (int32_t i = 0; i < installed_count; i++) {
+        if (installed[i].bytes == nullptr && installed[i].len > 0)
+            return LP_INVALID_ARGUMENT;
+    }
+    for (int32_t i = 0; i < apk_count; i++) {
+        if (apk[i].bytes == nullptr && apk[i].len > 0)
+            return LP_INVALID_ARGUMENT;
+    }
+    return LP_NOT_LINKED; /* Digest needs a real SHA-256. */
+}
+
+LpStatus lp_update_apk_matches_installed_signer(const char* package_path,
+                                                int32_t* out) {
+    if (package_path == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* No signing-identity reader in the stub. */
+}
+
+int lp_update_signer_gate_failure_message(char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 0;
+    if (std::strlen(LP_UPDATE_SIGNER_GATE_FAILURE_MSG) + 1 > out_len) return 0;
+    std::strcpy(out, LP_UPDATE_SIGNER_GATE_FAILURE_MSG);
+    return 1;
+}
+
+int lp_update_signer_gate_decision(int32_t signer_match, int32_t* out) {
+    if (out == nullptr) return -1;
+    *out = (signer_match == 1) ? 1 : 0;
+    return 1;
+}
+
 /* ---- Linden L$ payment (mirror cycle 77) ----------------------- */
 /* PURE helpers (ObjectPayPrice / PaymentValidator /
  * LindenPaymentModalDefaults): the stub computes them for

@@ -2367,3 +2367,21 @@ add_executable(aurora_god_rays_harness
     tools/aurora_god_rays_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(aurora_god_rays_harness PRIVATE include)
+
+# signer_gate_harness — mirror cycle 183 (Dec 5, 2026):
+# Android 76a562ab "feat(update): signer-match gate before install
+# (TeleFlip parity)". The digest functions (lp_update_sha256_hex,
+# lp_update_signatures_match) fail honestly as LP_NOT_LINKED — the
+# stub has no SHA-256 (same standing as the cycle-73 diagnostics
+# fingerprint); the harness verifies the 7 trunk vectors' EXPECTED
+# outcomes with a harness-local SHA-256 oracle (test-only, in the
+# harness file) and verifies every contract call fails honestly vs
+# the stub. The gate rule (failure message + proceed/delete
+# decision) is pure and computed for real by the stub (41 checks).
+# Same standing as the other harnesses: a CONTRACT CHECK ONLY.
+# No Qt 6 build, no Filament on this VM, no package-signature
+# verifier invented (see docs/SIGNER-GATE-PARAMETERS.md).
+add_executable(signer_gate_harness
+    tools/signer_gate_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(signer_gate_harness PRIVATE include)

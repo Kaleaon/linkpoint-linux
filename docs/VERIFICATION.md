@@ -15176,3 +15176,40 @@ Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
 local 920d3f8 -> remote 18a4fc44f83e9154953fbcab198a8b9f83eabc99
 (remote tree ed640f78 == local tree, parent 8360efdd, verified;
 remote head re-read after = 18a4fc44, no 422, first attempt).
+
+## Mirror cycle 183 (Dec 5, 2026) — Android signer-match gate (76a562ab)
+
+Verified: signer_gate harness compiles clean
+(g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, 41/41
+[ok] (§A every contract call fails honestly vs the stub with
+LP_NOT_LINKED for each of the 7 trunk vectors' inputs, plus
+argument validation; §B the 7 vectors' EXPECTED outcomes
+verified for real against a harness-local SHA-256 oracle —
+the two known vectors empty e3b0c442…2b855 and "abc"
+ba7816bf…015ad, identical matches, different does not,
+order-insensitive multi-signer, subset/superset does not,
+empty side never matches, duplicates collapse; §C the gate
+rule computed for real by the stub — the verbatim
+plain-language failure message and proceed-on-match /
+delete-plus-fail otherwise, fail-closed on any other
+value). The digest functions fail honestly because the stub
+has no SHA-256 (same standing as the cycle-73 diagnostics
+fingerprint); the oracle lives only in the harness file and
+never in the stub or the header. Full suite TOTAL 10596
+[ok] across 117 harnesses (10555 cycle-181 baseline + 41
+new — exact; sorted diff vs
+scratch-c181-linux/run_all.log shows zero drift, the only
+added line is signer_gate_harness), 0 "  [FAIL]" lines
+anywhere, zero compile warnings, all exits 0. Run log at
+goal hidden_files/scratch-c183-linux/run_all.log (binaries
+removed after the run, logs kept; the stub was compiled
+once to stub.o and reused). No live-socket work this cycle
+(harness is non-network); local OpenSim not re-checked (no
+socket work, no harness run against it). Nothing
+downloaded. Disk 58 GB free at cycle close — ABOVE the
+55 GB floor.
+
+Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
+local <FILL> -> remote <FILL> (remote tree <FILL> == local
+tree, parent 2564a4d5, verified; remote head re-read after =
+<FILL>).
