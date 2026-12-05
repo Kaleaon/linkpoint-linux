@@ -28285,4 +28285,489 @@ int32_t lp_ui_font_tree_apply(LpUiFontTree* tree, int32_t text_scale) {
     return count;
 }
 
+/* ---- CI #65 fix mirror (cycle 151) — stub. ---- */
+/* Tool wiring is stateful: the stub holds no session state, so
+ * lp_world_tool_active_get echoes NONE, lp_world_tool_active_set
+ * returns LP_NOT_LINKED (LP_INVALID_ARGUMENT for an out-of-range
+ * tool), and lp_world_tool_gestures_sheet_open returns 0. The
+ * pure helpers are computed for real: the procedural pelvis
+ * offset + rotations (AvatarRig.kt euler XYZ-order +
+ * normalizeQuat, transcribed joint-for-joint), the bug-report
+ * token sanitize chain, and the diagnostics heading / face-line
+ * prefix. */
+LpWorldTool lp_world_tool_active_get(void) {
+    return LP_WORLD_TOOL_NONE;
+}
+
+LpStatus lp_world_tool_active_set(LpWorldTool tool) {
+    if (tool < LP_WORLD_TOOL_NONE || tool >= LP_WORLD_TOOL_COUNT) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_NOT_LINKED; /* base_not_linked: no session state */
+}
+
+int lp_world_tool_gestures_sheet_open(void) {
+    return 0; /* active tool is NONE */
+}
+
+float lp_avatar_procedural_pelvis_offset_z(LpAvatarMotion motion,
+                                           float phase_seconds,
+                                           float h_scale) {
+    switch (motion) {
+        case LP_AVATAR_MOTION_WALK:
+        case LP_AVATAR_MOTION_RUN: {
+            float freq = (motion == LP_AVATAR_MOTION_RUN) ? 9.5f : 6.2f;
+            float amp = (motion == LP_AVATAR_MOTION_RUN) ? 0.05f : 0.025f;
+            float c = std::cos(phase_seconds * freq);
+            return std::fabs(c) * amp * h_scale;
+        }
+        case LP_AVATAR_MOTION_SIT:
+            return -0.30f * h_scale;
+        case LP_AVATAR_MOTION_SIT_GROUND:
+            return -0.58f * h_scale;
+        case LP_AVATAR_MOTION_FLY:
+            return 0.05f * std::sin(phase_seconds * 2.1f) * h_scale;
+        case LP_AVATAR_MOTION_HOVER:
+        case LP_AVATAR_MOTION_FALL:
+        case LP_AVATAR_MOTION_JUMP:
+            return 0.04f * std::sin(phase_seconds * 2.2f) * h_scale;
+        case LP_AVATAR_MOTION_CROUCH:
+            return -0.32f * h_scale;
+        case LP_AVATAR_MOTION_STAND:
+            return 0.0f;
+        default:
+            return std::numeric_limits<float>::quiet_NaN();
+    }
+}
+
+/* euler(rx, ry, rz) — AvatarRig.kt:520, XYZ-order, normalized. */
+static LpQuat c151_euler(float rx, float ry, float rz) {
+    float cx = std::cos(rx * 0.5f), sx = std::sin(rx * 0.5f);
+    float cy = std::cos(ry * 0.5f), sy = std::sin(ry * 0.5f);
+    float cz = std::cos(rz * 0.5f), sz = std::sin(rz * 0.5f);
+    LpQuat q;
+    q.x = sx * cy * cz - cx * sy * sz;
+    q.y = cx * sy * cz + sx * cy * sz;
+    q.z = cx * cy * sz - sx * sy * cz;
+    q.w = cx * cy * cz + sx * sy * sz;
+    float n = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    if (n > 0.0f) {
+        q.x /= n;
+        q.y /= n;
+        q.z /= n;
+        q.w /= n;
+    }
+    return q;
+}
+
+static float c151_at_least_zero(float v) {
+    return v < 0.0f ? 0.0f : v;
+}
+
+/* One joint's procedural rotation, or "not in this motion's map".
+ * Returns 1 and fills `out`, or 0. Transcribed joint-for-joint
+ * from AvatarRig.kt proceduralLocalRotations (b5d51ec9). */
+static int c151_procedural_joint(LpAvatarMotion motion, float phase,
+                                 const char* joint, LpQuat* out) {
+    float breath = std::sin(phase * 1.4f);
+    switch (motion) {
+        case LP_AVATAR_MOTION_STAND:
+            if (std::strcmp(joint, "mTorso") == 0) {
+                *out = c151_euler(0.0f, 0.015f * breath, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mChest") == 0) {
+                *out = c151_euler(0.0f, 0.02f * breath, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mHead") == 0) {
+                *out = c151_euler(0.0f, -0.02f * breath,
+                                  0.025f * std::sin(phase * 0.55f));
+                return 1;
+            }
+            if (std::strcmp(joint, "mCollarLeft") == 0) {
+                *out = c151_euler(-0.14f, 0.0f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mCollarRight") == 0) {
+                *out = c151_euler(0.14f, 0.0f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mShoulderLeft") == 0) {
+                *out = c151_euler(-1.14f, -0.04f, -0.05f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mShoulderRight") == 0) {
+                *out = c151_euler(1.14f, -0.04f, 0.05f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mElbowLeft") == 0) {
+                *out = c151_euler(-0.10f, -0.18f, 0.14f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mElbowRight") == 0) {
+                *out = c151_euler(0.10f, -0.18f, -0.14f);
+                return 1;
+            }
+            return 0;
+        case LP_AVATAR_MOTION_WALK:
+        case LP_AVATAR_MOTION_RUN: {
+            int run = (motion == LP_AVATAR_MOTION_RUN);
+            float freq = run ? 9.5f : 6.2f;
+            float stride = run ? 0.62f : 0.38f;
+            float arm_swing = run ? 0.55f : 0.30f;
+            float s = std::sin(phase * freq);
+            if (std::strcmp(joint, "mPelvis") == 0) {
+                *out = c151_euler(0.0f, run ? 0.12f : 0.04f, 0.06f * s);
+                return 1;
+            }
+            if (std::strcmp(joint, "mChest") == 0) {
+                *out = c151_euler(0.0f, 0.04f, -0.08f * s);
+                return 1;
+            }
+            if (std::strcmp(joint, "mHipLeft") == 0) {
+                *out = c151_euler(0.0f, -stride * s, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mHipRight") == 0) {
+                *out = c151_euler(0.0f, stride * s, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mKneeLeft") == 0) {
+                *out = c151_euler(
+                    0.0f, stride * 0.85f * c151_at_least_zero(-s) + 0.08f,
+                    0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mKneeRight") == 0) {
+                *out = c151_euler(
+                    0.0f, stride * 0.85f * c151_at_least_zero(s) + 0.08f,
+                    0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mCollarLeft") == 0) {
+                *out = c151_euler(-0.14f, 0.0f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mCollarRight") == 0) {
+                *out = c151_euler(0.14f, 0.0f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mShoulderLeft") == 0) {
+                *out = c151_euler(-1.12f, arm_swing * s, -0.05f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mShoulderRight") == 0) {
+                *out = c151_euler(1.12f, -arm_swing * s, 0.05f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mElbowLeft") == 0) {
+                *out = c151_euler(-0.10f, run ? -0.95f : -0.35f, 0.12f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mElbowRight") == 0) {
+                *out = c151_euler(0.10f, run ? -0.95f : -0.35f, -0.12f);
+                return 1;
+            }
+            return 0;
+        }
+        case LP_AVATAR_MOTION_SIT:
+        case LP_AVATAR_MOTION_SIT_GROUND: {
+            int ground = (motion == LP_AVATAR_MOTION_SIT_GROUND);
+            float knee = ground ? 1.85f : 1.45f;
+            if (std::strcmp(joint, "mTorso") == 0) {
+                *out = c151_euler(0.0f, 0.06f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mHipLeft") == 0) {
+                *out = c151_euler(0.06f, -1.48f, 0.08f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mHipRight") == 0) {
+                *out = c151_euler(-0.06f, -1.48f, -0.08f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mKneeLeft") == 0) {
+                *out = c151_euler(0.0f, knee, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mKneeRight") == 0) {
+                *out = c151_euler(0.0f, knee, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mCollarLeft") == 0) {
+                *out = c151_euler(-0.12f, 0.0f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mCollarRight") == 0) {
+                *out = c151_euler(0.12f, 0.0f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mShoulderLeft") == 0) {
+                *out = c151_euler(-1.05f, -0.22f, -0.08f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mShoulderRight") == 0) {
+                *out = c151_euler(1.05f, -0.22f, 0.08f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mElbowLeft") == 0) {
+                *out = c151_euler(-0.12f, -0.55f, 0.20f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mElbowRight") == 0) {
+                *out = c151_euler(0.12f, -0.55f, -0.20f);
+                return 1;
+            }
+            return 0;
+        }
+        case LP_AVATAR_MOTION_FLY: {
+            float bob = std::sin(phase * 2.1f);
+            if (std::strcmp(joint, "mPelvis") == 0) {
+                *out = c151_euler(0.0f, 0.52f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mChest") == 0) {
+                *out = c151_euler(0.0f, -0.15f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mHead") == 0) {
+                *out = c151_euler(0.0f, -0.32f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mHipLeft") == 0) {
+                *out = c151_euler(0.0f, 0.16f + 0.06f * bob, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mHipRight") == 0) {
+                *out = c151_euler(0.0f, 0.24f - 0.06f * bob, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mKneeLeft") == 0) {
+                *out = c151_euler(0.0f, 0.22f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mKneeRight") == 0) {
+                *out = c151_euler(0.0f, 0.34f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mShoulderLeft") == 0) {
+                *out = c151_euler(-0.85f, 0.28f, -0.15f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mShoulderRight") == 0) {
+                *out = c151_euler(0.85f, 0.28f, 0.15f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mElbowLeft") == 0) {
+                *out = c151_euler(-0.10f, -0.30f, 0.10f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mElbowRight") == 0) {
+                *out = c151_euler(0.10f, -0.30f, -0.10f);
+                return 1;
+            }
+            return 0;
+        }
+        case LP_AVATAR_MOTION_HOVER:
+        case LP_AVATAR_MOTION_FALL:
+        case LP_AVATAR_MOTION_JUMP:
+            if (std::strcmp(joint, "mHipLeft") == 0) {
+                *out = c151_euler(0.0f, -0.22f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mHipRight") == 0) {
+                *out = c151_euler(0.0f, 0.14f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mKneeLeft") == 0) {
+                *out = c151_euler(0.0f, 0.45f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mKneeRight") == 0) {
+                *out = c151_euler(0.0f, 0.28f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mShoulderLeft") == 0) {
+                *out = c151_euler(-0.88f, -0.05f, -0.10f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mShoulderRight") == 0) {
+                *out = c151_euler(0.88f, -0.05f, 0.10f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mElbowLeft") == 0) {
+                *out = c151_euler(-0.12f, -0.38f, 0.16f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mElbowRight") == 0) {
+                *out = c151_euler(0.12f, -0.38f, -0.16f);
+                return 1;
+            }
+            return 0;
+        case LP_AVATAR_MOTION_CROUCH:
+            if (std::strcmp(joint, "mTorso") == 0) {
+                *out = c151_euler(0.0f, 0.25f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mHipLeft") == 0) {
+                *out = c151_euler(0.0f, -0.82f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mHipRight") == 0) {
+                *out = c151_euler(0.0f, -0.82f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mKneeLeft") == 0) {
+                *out = c151_euler(0.0f, 1.42f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mKneeRight") == 0) {
+                *out = c151_euler(0.0f, 1.42f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mAnkleLeft") == 0) {
+                *out = c151_euler(0.0f, -0.58f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mAnkleRight") == 0) {
+                *out = c151_euler(0.0f, -0.58f, 0.0f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mShoulderLeft") == 0) {
+                *out = c151_euler(-1.05f, -0.18f, -0.05f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mShoulderRight") == 0) {
+                *out = c151_euler(1.05f, -0.18f, 0.05f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mElbowLeft") == 0) {
+                *out = c151_euler(-0.10f, -0.45f, 0.14f);
+                return 1;
+            }
+            if (std::strcmp(joint, "mElbowRight") == 0) {
+                *out = c151_euler(0.10f, -0.45f, -0.14f);
+                return 1;
+            }
+            return 0;
+        default:
+            return 0;
+    }
+}
+
+int32_t lp_avatar_procedural_rotations_count(LpAvatarMotion motion,
+                                             float phase_seconds) {
+    (void)phase_seconds; /* the count is phase-independent */
+    switch (motion) {
+        case LP_AVATAR_MOTION_STAND:
+            return 9;
+        case LP_AVATAR_MOTION_WALK:
+        case LP_AVATAR_MOTION_RUN:
+            return 12;
+        case LP_AVATAR_MOTION_SIT:
+        case LP_AVATAR_MOTION_SIT_GROUND:
+            return 11;
+        case LP_AVATAR_MOTION_FLY:
+            return 11;
+        case LP_AVATAR_MOTION_HOVER:
+        case LP_AVATAR_MOTION_FALL:
+        case LP_AVATAR_MOTION_JUMP:
+            return 8;
+        case LP_AVATAR_MOTION_CROUCH:
+            return 11;
+        default:
+            return -1;
+    }
+}
+
+int lp_avatar_procedural_rotation(LpAvatarMotion motion,
+                                  float phase_seconds,
+                                  const char* joint_name,
+                                  LpQuat* out) {
+    if (joint_name == nullptr || out == nullptr) return -1;
+    if (motion < LP_AVATAR_MOTION_STAND ||
+        motion >= LP_AVATAR_MOTION_COUNT) {
+        return -1;
+    }
+    return c151_procedural_joint(motion, phase_seconds, joint_name, out);
+}
+
+int lp_bugreport_sanitize_token(const char* input,
+                                char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return -1;
+    if (input == nullptr) return -1;
+    /* '/' -> '_' */
+    std::string s;
+    for (const char* p = input; *p != '\0'; p++) {
+        s += (*p == '/') ? '_' : *p;
+    }
+    /* ".." -> '_' (all non-overlapping occurrences, left to right) */
+    std::string t;
+    for (size_t i = 0; i < s.size();) {
+        if (i + 1 < s.size() && s[i] == '.' && s[i + 1] == '.') {
+            t += '_';
+            i += 2;
+        } else {
+            t += s[i];
+            i++;
+        }
+    }
+    /* [^A-Za-z0-9._-] -> '_' */
+    for (size_t i = 0; i < t.size(); i++) {
+        char c = t[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+              c == '-')) {
+            t[i] = '_';
+        }
+    }
+    /* "_+" -> '_' (collapse runs) */
+    std::string u;
+    for (size_t i = 0; i < t.size(); i++) {
+        if (t[i] == '_' && !u.empty() && u.back() == '_') continue;
+        u += t[i];
+    }
+    /* trim '.' and '_' from both ends */
+    size_t lo = 0, hi = u.size();
+    while (lo < hi && (u[lo] == '.' || u[lo] == '_')) lo++;
+    while (hi > lo && (u[hi - 1] == '.' || u[hi - 1] == '_')) hi--;
+    std::string cleaned = u.substr(lo, hi - lo);
+    if (cleaned.size() > 120) cleaned.resize(120);
+    /* A trailing '_' left by the 120-cut is NOT re-trimmed:
+     * the trunk takes(120) after the trim, in that order. */
+    if (cleaned.empty()) {
+        out[0] = '\0';
+        return 0;
+    }
+    std::strncpy(out, cleaned.c_str(), out_len - 1);
+    out[out_len - 1] = '\0';
+    return 1;
+}
+
+LpStatus lp_diagnostics_full_scene_heading(int32_t object_count,
+                                           char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0 || object_count < 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::string heading = "## Full 3D Scene Inventory (All Objects: " +
+                          std::to_string(object_count) + ")";
+    if (heading.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::strncpy(out, heading.c_str(), out_len - 1);
+    out[out_len - 1] = '\0';
+    return LP_OK;
+}
+
+LpStatus lp_diagnostics_face_line_prefix(int32_t face_index,
+                                         char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0 || face_index < 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::string line = "Face " + std::to_string(face_index) + ":";
+    if (line.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::strncpy(out, line.c_str(), out_len - 1);
+    out[out_len - 1] = '\0';
+    return LP_OK;
+}
+
 } // extern "C"

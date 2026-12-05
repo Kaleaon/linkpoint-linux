@@ -2182,3 +2182,20 @@ add_executable(o4_panels_harness
     tools/o4_panels_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(o4_panels_harness PRIVATE include)
+
+# ci65_fix_harness — mirror cycle 151 (Dec 4, 2026):
+# Android CI #65 fix (b5d51ec9): Gestures chip wiring (tool
+# identity, active-tool query/set, gestures-sheet open state),
+# procedural-pose factoring (proceduralLocalRotations +
+# proceduralPelvisOffsetZ, factored out of computePose),
+# bug-report sanitizeFileToken "_" collapse, and the
+# diagnostics full-scene heading ("All Objects: N") + face
+# line ("Face N:"). The pure helpers are computed for real by
+# the stub; the stateful tool set fails honestly vs the stub;
+# the real Qt widgets (Gestures chip + sheet) are specified,
+# not built — no Qt 6 on this VM. Same standing as the other
+# harnesses: a CONTRACT CHECK ONLY. No Qt 6 build.
+add_executable(ci65_fix_harness
+    tools/ci65_fix_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(ci65_fix_harness PRIVATE include)

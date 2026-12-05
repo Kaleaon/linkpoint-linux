@@ -40878,6 +40878,262 @@ float lp_ui_font_tree_node_current_pt(const LpUiFontTree* tree,
  */
 int32_t lp_ui_font_tree_apply(LpUiFontTree* tree, int32_t text_scale);
 
+/*
+ * CI #65 FIX MIRROR (mirror cycle 151, Dec 4, 2026) —
+ * Android "fix(ci): restore CI #65 — Gestures chip wiring,
+ * modifier-first lint, procedural pose factoring", landed on
+ * Linkpoint-Android remote main b5d51ec95146a749bc021709e31a1bc83cb2188a
+ * (tree 28677c2c, parent 0f7a0472, 7 files +120/-31; Android loop
+ * session 425; CI run 66 + Publish 87 in progress on the new head).
+ * This section mirrors the mirrorable substance as a C ABI contract
+ * + parameters doc (docs/CI65-FIX-PARAMETERS.md) + harness
+ * (tools/ci65_fix_harness.cpp), following the established Linux
+ * pattern (cycles 1-6, 136-147). Four parts:
+ *
+ * (a) WORLD-TOOL WIRING (Gestures chip) — WorldScreen.kt +24/-1:
+ *   GESTURES added to ActiveWorldTool, a themed Gestures HUD chip
+ *   (test tag "world_gestures_chip", WavingHand icon, 48 dp min
+ *   height), and the GESTURES -> WorldGesturesSheet branch (sheet
+ *   max width 400 dp, top/end/start/bottom padding, aligned
+ *   TopEnd). The chip toggles: tap while GESTURES is active ->
+ *   NONE, else -> GESTURES; tapping also clears selectedPick.
+ *   The sheet + test EXISTED on remote main but had NO UI entry
+ *   point — the sheet was unreachable. The Linux mirror is the
+ *   wiring contract only: the tool identity, the active-tool
+ *   query/set, and the gestures-sheet open state (open iff the
+ *   active tool is GESTURES). The Gestures FEATURE itself (the
+ *   sheet content, the gesture list, playback) already has its
+ *   base surface in the U-60 section (lp_play_gesture /
+ *   lp_play_gesture_asset, Gesture v2) — no new feature symbol
+ *   is declared here, and NO gestures engine is invented.
+ *   The WorldGesturesSheet.kt +1/-1 (modifier-first lint reorder)
+ *   has NO Linux analogue: Qt has no modifier-first parameter
+ *   convention and no such lint — recorded in the parameters
+ *   doc, no symbol.
+ *
+ * (b) PROCEDURAL-POSE FACTORING — AvatarRig.kt +53/-23,
+ *   AvatarRenderer.kt +19/-4: proceduralLocalRotations +
+ *   proceduralPelvisOffsetZ factored OUT of computePose, so
+ *   callers (and tests) can reference the procedural pose
+ *   directly; AvatarRenderer feeds the procedural pose to the
+ *   player as AnimationPlayer.evaluate's baseRotations at its
+ *   two stepAnimations call sites (the 0f-phase site and the
+ *   cadence site), and stepAnimations gains the baseRotations
+ *   parameter (default emptyMap). The two halves must stay in
+ *   sync — both are the same motion spec, split by what they
+ *   depend on (rotations are height-independent; the pelvis
+ *   offset is the ONLY procedural term that depends on hScale).
+ *   computePose itself is NOT declared here: only its factored
+ *   halves are the contract, so tests can reference them. The
+ *   stepAnimations baseRotations feed is the renderer's
+ *   evaluate() call — no new symbol; the shell's observable
+ *   end is the two factored functions below.
+ *
+ * (c) BUG-REPORT TOKEN SANITIZE — BugReportModels.kt +1:
+ *   sanitizeFileToken collapses runs of "_" to one (the missing
+ *   step that turned "../../unsafe/../../snap.jpg" into
+ *   "unsafe_____snap.jpg" — one "_" per traversal character).
+ *   The full chain, in order: '/' -> '_'; ".." -> '_' (all
+ *   non-overlapping occurrences, left to right); [^A-Za-z0-9._-]
+ *   -> '_'; "_+" -> '_' (collapse runs); trim '.' and '_' from
+ *   both ends; take(120); blank -> no token.
+ *
+ * (d) DIAGNOSTICS HEADING / FACE LINE — SceneDiagnostics.kt
+ *   +1/-1, SceneDiagnosticsTest.kt +1/-1: toFullSceneMarkdown
+ *   heads the full-scene variant "## Full 3D Scene Inventory
+ *   (All Objects: N)" (was "(200 of 200)" — the count shown is
+ *   the total object count, not the detail-list size); the
+ *   in-sight variant "## Detailed In-Sight Scene Inventory
+ *   (Top X of Y)" is UNCHANGED and is NOT re-declared here.
+ *   The formatter's face line is "Face N:" (two-space indent
+ *   + "- " prefix in the markdown: "  - Face 19: shader=..."),
+ *   and the test probe aligns to it (was "f19:").
+ *
+ * Deliberately NOT declared: no gestures-engine symbol, no
+ * modifier-first lint symbol, no computePose symbol (only its
+ * factored halves), no stepAnimations/evaluate symbol (the
+ * renderer feed), no in-sight heading symbol (unchanged),
+ * no WorldScreen/ThemedHudChip Qt widget symbol (the chip is
+ * specified in docs/CI65-FIX-PARAMETERS.md, not built — no
+ * Qt 6 on this VM), no login screen / start-location /
+ * animesh / E-1 / U-59 symbol (untouched), no Shout symbol
+ * (cycle 146, untouched).
+ *
+ * STATUS (Dec 4, 2026): same as the login surface — the base
+ * does NOT yet export these symbols. These declarations are
+ * the TARGET CONTRACT the base-side export must satisfy.
+ */
+
+/* LpWorldTool — the world HUD's active tool (WorldScreen.kt
+ * ActiveWorldTool, in trunk order). NONE is the default: no
+ * sheet open. GESTURES is the cycle-151 addition. */
+typedef enum LpWorldTool {
+    LP_WORLD_TOOL_NONE = 0,
+    LP_WORLD_TOOL_AREA_SEARCH = 1,
+    LP_WORLD_TOOL_PHOTOTOOLS = 2,
+    LP_WORLD_TOOL_VOICE_MIXER = 3,
+    LP_WORLD_TOOL_RLVA_AUDIT = 4,
+    LP_WORLD_TOOL_BUILD_STUDIO = 5,
+    LP_WORLD_TOOL_DIAGNOSTICS = 6,
+    LP_WORLD_TOOL_GESTURES = 7
+} LpWorldTool;
+#define LP_WORLD_TOOL_COUNT 8
+
+/* The Gestures HUD chip's test tag (WorldScreen.kt:
+ * .testTag("world_gestures_chip")). */
+#define LP_WORLD_GESTURES_CHIP_TEST_TAG "world_gestures_chip"
+/* The Gestures sheet's max width (WorldScreen.kt GESTURES
+ * branch: .widthIn(max = 400.dp)). */
+#define LP_WORLD_GESTURES_SHEET_MAX_WIDTH_DP 400
+/* The HUD chips' min height (WorldScreen.kt: every
+ * ThemedHudChip carries .defaultMinSize(minHeight = 48.dp)). */
+#define LP_WORLD_HUD_CHIP_MIN_HEIGHT_DP 48
+
+/*
+ * lp_world_tool_active_get — the currently active world tool
+ * (NONE when no sheet is open). The stub echoes NONE.
+ */
+LpWorldTool lp_world_tool_active_get(void);
+
+/*
+ * lp_world_tool_active_set — set the active world tool (the
+ * chip's onClick: tap the active tool's chip -> NONE, else
+ * -> that tool; tapping also clears selectedPick). Returns
+ * LP_NOT_LINKED from the stub (no session state); returns
+ * LP_INVALID_ARGUMENT for an out-of-range tool.
+ */
+LpStatus lp_world_tool_active_set(LpWorldTool tool);
+
+/*
+ * lp_world_tool_gestures_sheet_open — 1 iff the active tool
+ * is GESTURES (the GESTURES -> WorldGesturesSheet branch is
+ * taken), else 0. The stub returns 0 (active is NONE).
+ */
+int lp_world_tool_gestures_sheet_open(void);
+
+/* LpAvatarMotion — AvatarMotionPose (AvatarAppearance.kt:260,
+ * in trunk order). */
+typedef enum LpAvatarMotion {
+    LP_AVATAR_MOTION_STAND = 0,
+    LP_AVATAR_MOTION_WALK = 1,
+    LP_AVATAR_MOTION_RUN = 2,
+    LP_AVATAR_MOTION_SIT = 3,
+    LP_AVATAR_MOTION_SIT_GROUND = 4,
+    LP_AVATAR_MOTION_FLY = 5,
+    LP_AVATAR_MOTION_HOVER = 6,
+    LP_AVATAR_MOTION_CROUCH = 7,
+    LP_AVATAR_MOTION_FALL = 8,
+    LP_AVATAR_MOTION_JUMP = 9
+} LpAvatarMotion;
+#define LP_AVATAR_MOTION_COUNT 10
+
+/* AvatarRig constants (AvatarRig.kt:19-20): the avatar rest
+ * height and the sole-to-pelvis distance the pelvis base Z
+ * is built from. */
+#define LP_AVATAR_REST_HEIGHT 1.90f
+#define LP_AVATAR_SOLE_TO_PELVIS 1.09f
+
+/* LpQuat — a unit quaternion (x, y, z, w), AvatarRig's Quat.
+ * The trunk's euler(rx, ry, rz) builds it XYZ-order with
+ * normalizeQuat; the stub reproduces that exact construction. */
+typedef struct LpQuat {
+    float x;
+    float y;
+    float z;
+    float w;
+} LpQuat;
+
+/* The largest procedural-rotation map any motion produces
+ * (WALK / RUN: 12 joints). */
+#define LP_AVATAR_PROCEDURAL_ROTATIONS_MAX 12
+
+/*
+ * lp_avatar_procedural_pelvis_offset_z — AvatarRig.
+ * proceduralPelvisOffsetZ(motion, phaseSeconds, hScale)
+ * (pure): WALK/RUN |cos(phase*freq)| * (0.05 RUN / 0.025
+ * WALK) * hScale with freq 9.5 RUN / 6.2 WALK; SIT -0.30 *
+ * hScale; SIT_GROUND -0.58 * hScale; FLY 0.05 * sin(phase *
+ * 2.1) * hScale; HOVER/FALL/JUMP 0.04 * sin(phase * 2.2) *
+ * hScale; CROUCH -0.32 * hScale; STAND and anything else
+ * 0. hScale is avatar height / LP_AVATAR_REST_HEIGHT (the
+ * caller passes it; the trunk computes it from the clamped
+ * height inside computePose). NaN for an out-of-range
+ * motion; a NaN phase propagates (trunk-faithful: sin/cos
+ * of NaN is NaN). Computed for real by the stub.
+ */
+float lp_avatar_procedural_pelvis_offset_z(LpAvatarMotion motion,
+                                           float phase_seconds,
+                                           float h_scale);
+
+/*
+ * lp_avatar_procedural_rotations_count — the number of joints
+ * in AvatarRig.proceduralLocalRotations(motion, phaseSeconds)
+ * (pure): STAND 9, WALK/RUN 12, SIT/SIT_GROUND 11, FLY 11,
+ * HOVER/FALL/JUMP 8, CROUCH 11. Joints not listed keep bind
+ * pose. -1 for an out-of-range motion. Computed for real by
+ * the stub.
+ */
+int32_t lp_avatar_procedural_rotations_count(LpAvatarMotion motion,
+                                             float phase_seconds);
+
+/*
+ * lp_avatar_procedural_rotation — one joint's procedural
+ * local rotation from AvatarRig.proceduralLocalRotations
+ * (pure): the trunk returns a Map<String, Quat>, so the
+ * lookup is BY JOINT NAME — there is no canonical index
+ * order (Kotlin HashMap iteration order is unspecified),
+ * and no index-based accessor is declared. Returns 1 and
+ * fills `out` when the joint is in this motion's map, 0
+ * when the joint is not in the map (it keeps bind pose),
+ * -1 for invalid arguments (NULL joint name, NULL out, or
+ * an out-of-range motion). Computed for real by the stub
+ * (euler XYZ-order + normalizeQuat, exactly as the trunk).
+ */
+int lp_avatar_procedural_rotation(LpAvatarMotion motion,
+                                  float phase_seconds,
+                                  const char* joint_name,
+                                  LpQuat* out);
+
+/*
+ * lp_bugreport_sanitize_token — BugReportSanitizer.
+ * sanitizeFileToken (BugReportModels.kt, pure): the full
+ * chain, in order — '/' -> '_'; ".." -> '_' (all
+ * non-overlapping occurrences, left to right);
+ * [^A-Za-z0-9._-] -> '_'; collapse runs of "_" to one;
+ * trim '.' and '_' from both ends; take(120). Returns 1
+ * and writes the token when it is non-blank, 0 and writes
+ * "" when the input sanitizes to blank (NULL input is
+ * invalid, -1), -1 for invalid arguments (NULL out,
+ * out_len 0). The pinned vector: "../../unsafe/../../snap.jpg"
+ * -> "unsafe_snap.jpg". Computed for real by the stub.
+ */
+int lp_bugreport_sanitize_token(const char* input,
+                                char* out, size_t out_len);
+
+/*
+ * lp_diagnostics_full_scene_heading — SceneDiagnosticsFormatter.
+ * toFullSceneMarkdown's full-scene heading (pure): "## Full
+ * 3D Scene Inventory (All Objects: N)" where N is the TOTAL
+ * object count (snapshot.objects.size), NOT the detail-list
+ * size. Returns LP_OK, LP_INVALID_ARGUMENT for a negative
+ * count, a NULL out, an out_len of 0, or a buffer too small
+ * for the heading. Computed for real by the stub.
+ */
+LpStatus lp_diagnostics_full_scene_heading(int32_t object_count,
+                                           char* out, size_t out_len);
+
+/*
+ * lp_diagnostics_face_line_prefix — the SceneDiagnostics
+ * formatter's face-line prefix (pure): "Face N:" — the
+ * markdown writes "  - Face 19: shader=`...` hidden=...",
+ * and the test probe aligns to "Face 19:". Returns LP_OK,
+ * LP_INVALID_ARGUMENT for a negative face index, a NULL
+ * out, an out_len of 0, or a buffer too small. Computed
+ * for real by the stub.
+ */
+LpStatus lp_diagnostics_face_line_prefix(int32_t face_index,
+                                         char* out, size_t out_len);
+
 }
 #endif
 

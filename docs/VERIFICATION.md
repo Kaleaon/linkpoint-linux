@@ -14396,3 +14396,87 @@ attempt; remote head re-read after = 4e134f76, parent =
 "Kaleaon/linkpoint-linux" but the script already prefixes
 "Kaleaon/", so the repo path doubled; retried with
 GH_REPO_NAME=linkpoint-linux and it landed first try.
+
+## Mirror cycle 151 — Android CI #65 fix: Gestures chip wiring, modifier-first lint, procedural pose factoring (Dec 4, 2026)
+
+Mirror target: Linkpoint-Android remote main
+b5d51ec95146a749bc021709e31a1bc83cb2188a (tree 28677c2c, parent
+0f7a0472), "fix(ci): restore CI #65 — Gestures chip wiring,
+modifier-first lint, procedural pose factoring" (7 files,
++120/-31; Android loop session 425; CI run 66 + Publish 87 in
+progress on the new head at session close). Pinned field-for-field
+from the commit record fetched via the GitHub API (commit.json
+saved in goal hidden_files/scratch-c151-linux/
+android-b5d51ec9-commit.json); AvatarRig.kt + AvatarAppearance.kt
++ SceneDiagnostics.kt read at that ref — NOT from the stale local
+Android tree.
+- LANDED: CI #65 fix C ABI contract in include/linkpoint_base.h
+  (LpWorldTool in trunk ActiveWorldTool order, GESTURES == 7,
+  LP_WORLD_TOOL_COUNT 8; LP_WORLD_GESTURES_CHIP_TEST_TAG
+  "world_gestures_chip"; LP_WORLD_GESTURES_SHEET_MAX_WIDTH_DP 400;
+  LP_WORLD_HUD_CHIP_MIN_HEIGHT_DP 48; lp_world_tool_active_get /
+  _set / _gestures_sheet_open; LpAvatarMotion in trunk order,
+  LP_AVATAR_REST_HEIGHT 1.90f, LP_AVATAR_SOLE_TO_PELVIS 1.09f,
+  LpQuat; lp_avatar_procedural_pelvis_offset_z /
+  _procedural_rotations_count / _procedural_rotation (by joint
+  name — no index accessor, Kotlin HashMap order is unspecified);
+  lp_bugreport_sanitize_token (full chain incl. "_+" collapse);
+  lp_diagnostics_full_scene_heading ("## Full 3D Scene Inventory
+  (All Objects: N)", total count) + lp_diagnostics_face_line_prefix
+  ("Face N:")) + tools/ci65_fix_harness.cpp (V-CI65-T1/T2/P1/P2/P3/
+  S1/D1/D2, 72 checks) + stub extension + CMake target +
+  docs/CI65-FIX-PARAMETERS.md + README status update (108
+  harnesses / 9608 checks).
+- Pinned from the trunk at b5d51ec9: the Gestures chip (themed HUD
+  chip, toggles the active tool, clears selectedPick; the sheet +
+  test existed but had NO UI entry point); the procedural factoring
+  (rotations height-independent, pelvis offset the ONLY hScale-
+  dependent term; the two halves must stay in sync; the
+  stepAnimations baseRotations feed at both call sites); the
+  joint counts (STAND 9, WALK/RUN 12, SIT/SIT_GROUND 11, FLY 11,
+  HOVER/FALL/JUMP 8, CROUCH 11) and the euler XYZ-order +
+  normalizeQuat construction (quat goldens computed in float32);
+  the sanitize chain (pinned "../../unsafe/../../snap.jpg" ->
+  "unsafe_snap.jpg"); the All-Objects heading (total count, not
+  the detail-list size) and the "Face 19:" line (the test probe
+  was "f19:").
+- One harness-side correction owned in-cycle (my own scaffolding,
+  not a stub bug): the first ci65 draft pinned the SIT_GROUND
+  mKneeLeft golden as (0, 0.7998171, 0, 0.6001955) — a hand
+  computation; the float32 euler of (0, 1.85, 0) is (0,
+  0.7986208, 0, 0.6018346) (sin/cos of 0.925), and the harness
+  now pins the computed value. All other goldens were computed
+  the same way before writing and passed first run.
+- Deliberately NOT declared: no gestures-engine symbol, no
+  modifier-first lint symbol (no Linux analogue), no computePose
+  symbol (only its factored halves), no stepAnimations/evaluate
+  symbol (the renderer feed), no in-sight heading symbol
+  (unchanged), no Qt widget symbol, no login screen /
+  start-location / animesh / E-1 / U-59 symbol (untouched), no
+  Shout symbol (cycle 146, untouched).
+- Base-seed untouched (U-67 in flight there; Session 2 flag
+  blocks base-seed ops). Login screen + start-location control +
+  all prior contracts untouched.
+- Verified: ci65_fix harness compiles clean (g++ -std=c++17
+  -Wall -Wextra, zero warnings) + runs, 72/72 [ok]; full suite
+  TOTAL 9608 [ok] across 108 harnesses (9536 cycle-146 baseline
+  + 72 new — exact, no other drift; keyed join of per-harness
+  counts vs scratch-c146-linux/run_all.log shows zero drift, the
+  only new line is ci65_fix_harness), 0 "[FAIL]" lines anywhere,
+  zero compile warnings, all exits 0. Sweep-method note: the
+  sweep grep counts "  [ok]" (two leading spaces), which the
+  i18n_catalogue harness does not print — its 48 checks were
+  re-run from the repo root (48/48) and added to the sweep total
+  (9560 + 48 = 9608), same as cycles 145-146. Run log at goal
+  hidden_files/scratch-c151-linux/run_all.log. Local OpenSim
+  answers on 127.0.0.1:9000 (HTTP 404 = grid listening; grid was
+  UP at cycle start and close, no restore needed); nothing
+  downloaded, suite binaries built into the scratch dir on the
+  home disk, binaries removed after the run, log kept. Disk 61 GB
+  free at cycle close — ABOVE the 55 GB floor.
+- PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM);
+  base .so link (no C ABI export yet); live CI65 legs L-CI65-1–
+  L-CI65-6 (Gestures chip toggle + sheet play, procedural pose
+  live read-back, sanitize live export, diagnostics live
+  heading/face lines, Qt 6 build proof, suite re-run) wait on
+  the .so + Qt 6 + a live session.
