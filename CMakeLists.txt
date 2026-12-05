@@ -619,6 +619,21 @@ add_executable(diagnostics_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(diagnostics_harness PRIVATE include)
 
+# Diagnostics auto-upload context-gate harness (no Qt) --------------
+# Mirror cycle 176 (Dec 5, 2026): Android 98b61e9e "fix(diagnostics):
+# never auto-upload bug reports without an Android context" — the
+# shouldAutoUpload() gate (context && auto-send && valid endpoint
+# && non-blank key) over the four automatic flush sites, the nine
+# flush-site classification, and the noAndroidContextNeverAutoUploads
+# regression replayed as a harness-local model. The two pure helpers
+# (lp_diagnostics_should_auto_upload, lp_diagnostics_flush_site_is_
+# automatic) are computed by the stub for real; the session verbs
+# still fail honestly LP_NOT_LINKED (no .so, no Qt 6, no live leg).
+add_executable(diagnostics_autoupload_harness
+    tools/diagnostics_autoupload_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(diagnostics_autoupload_harness PRIVATE include)
+
 # Layout packs + theme support harness (no Qt) ---------------------
 # Mirror cycle 35 (Dec 1, 2026): the layout-packs + theme surface
 # in include/linkpoint_base.h (the "Layout packs + theme support"

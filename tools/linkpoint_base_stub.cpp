@@ -6368,6 +6368,48 @@ LpStatus lp_diagnostics_unacknowledged_crash_id_set_sync(
     return LP_NOT_LINKED;
 }
 
+/* ---- Diagnostics — AUTO-UPLOAD CONTEXT GATE (cycle 176). ------- */
+/* PURE: both helpers are computed for real, no session, no
+ * network — the trunk's shouldAutoUpload() conjunction and
+ * the flush-site classification from AutoBugReporter.kt at
+ * Android 98b61e9e. */
+int lp_diagnostics_should_auto_upload(int has_runtime_context,
+                                      int auto_send_enabled,
+                                      int endpoint_valid,
+                                      int has_app_key) {
+    /* The trunk's conjunction, verbatim: context != null &&
+     * autoUploadEnabled && isValidEndpoint && appKey
+     * non-blank. Any zero input blocks the upload; nonzero
+     * inputs count as true. */
+    return (has_runtime_context != 0 && auto_send_enabled != 0 &&
+            endpoint_valid != 0 && has_app_key != 0)
+               ? 1
+               : 0;
+}
+
+int lp_diagnostics_flush_site_is_automatic(
+        LpDiagnosticsFlushSite site) {
+    /* The first four sites are the automatic ones
+     * (LAUNCH, HISTORICAL_EXIT, CAPTURE_ASYNC,
+     * CAPTURE_SYNC); the five explicit / user-triggered
+     * sites — and any out-of-range value — are not. */
+    switch (site) {
+        case LP_DIAG_FLUSH_LAUNCH:
+        case LP_DIAG_FLUSH_HISTORICAL_EXIT:
+        case LP_DIAG_FLUSH_CAPTURE_ASYNC:
+        case LP_DIAG_FLUSH_CAPTURE_SYNC:
+            return 1;
+        case LP_DIAG_FLUSH_MANUAL_NOW:
+        case LP_DIAG_FLUSH_LOGIN:
+        case LP_DIAG_FLUSH_CONNECTIVITY:
+        case LP_DIAG_FLUSH_SETTINGS:
+        case LP_DIAG_FLUSH_ENDPOINT:
+            return 0;
+        default:
+            return 0;
+    }
+}
+
 /* ---- Layout packs + theme support (mirror cycle 35) ----------- */
 /* Session verbs fail honestly (LP_NOT_LINKED) with the usual
  * echoes: layout_get echoes "modern_glass", palette_get

@@ -11535,6 +11535,242 @@ LpStatus lp_diagnostics_unacknowledged_crash_id_set_sync(
 
 
 /* ==================================================================
+ * Diagnostics — AUTO-UPLOAD CONTEXT GATE (mirror cycle 176).
+ *
+ * Mirror target: Kaleaon/Linkpoint-Android remote main
+ * 98b61e9e133a240715a8881b61c0d8a8f6f0af47 (committed
+ * 2026-12-05T17:10:39Z, parent exactly 76a562ab0df46ced4bb3
+ * e2e26dba1c6e054aac75; CI + Publish SUCCESS, release
+ * v2.0.0.94 published 17:21 UTC) — "fix(diagnostics):
+ * never auto-upload bug reports without an Android
+ * context". Two files, +14/-4 and +52/-0:
+ *   app/.../diagnostics/AutoBugReporter.kt (+14/-4)
+ *   app/.../diagnostics/CrashCaptureAndLoginPopupTest.kt
+ *     (+52/-0)
+ * Pinned from the trunk at that ref via the GitHub API
+ * (commit.json + both files read in full), NOT from the
+ * brief alone. Scratch copies at goal hidden_files/
+ * scratch-c176-linux/.
+ *
+ * THE BUG. JVM unit tests construct AutoBugReporter with
+ * `context = null` while the default prefs leave auto-
+ * upload ON (Prefs.bugAutoUploadEnabled defaults true —
+ * `sp.getBoolean("bug_auto_upload", true)`) against the
+ * production endpoint (BugReportFormatter.DEFAULT_ENDPOINT
+ * = "https://bug-report-endpoint.kalaeon.workers.dev/report",
+ * core/.../diagnostics/BugReportModels.kt:260) with a real
+ * CI key (BuildConfig.BUG_REPORT_KEY, GitHub secret
+ * BUG_REPORT_KEY; email fallback only). Every test /
+ * publish run therefore POSTed every synthetic crash a
+ * test captured to the production bug-report endpoint as
+ * if a user had hit it. Real crashes stay genuine bugs —
+ * the gate is about context, not silencing real reports.
+ *
+ * THE FIX. Automatic flushes now require a real Android
+ * context via shouldAutoUpload():
+ *   context != null && autoUploadEnabled.value &&
+ *       isValidEndpoint(uploadEndpoint.value) &&
+ *       appKey.isNotBlank()
+ * applied at all FOUR automatic sites (the diff's four
+ * hunks, AutoBugReporter.kt at 98b61e9e):
+ *   1. init launch flush — :167-168, reason "launch"
+ *      (was: `if (autoUploadEnabled.value)`).
+ *   2. historical-exit tail flush —
+ *      inspectPreviousProcessExitReasons, :1172-1173
+ *      (was: `autoUploadEnabled && isValidEndpoint`).
+ *   3. persistAndPublish async branch — :1322-1323,
+ *      flushPendingInternal(isManual = false)
+ *      (was: `autoUploadEnabled && isValidEndpoint &&
+ *      appKey.isNotBlank()`).
+ *   4. persistAndPublish non-sync branch — :1331-1332,
+ *      uploadPendingReportsAsync("capture") (same old
+ *      triple condition as 3).
+ * The fatal-capture path (syncToDisk == true, the
+ * UncaughtExceptionHandler on the dying thread) NEVER
+ * flushes over the network — unchanged, and NOT one of
+ * the four sites.
+ *
+ * EXPLICIT FLUSHES UNTOUCHED. The trunk's KDoc names
+ * exactly three, and the diff leaves them alone:
+ *   - uploadPendingReportsNow() — manual, isManual = true
+ *     (:560; flushPendingInternal(isManual = true)).
+ *   - onLoginCompleted() — :211-214, gated ONLY by
+ *     autoUploadEnabled.value ("login").
+ *   - onConnectivityRestored() — :218-221, gated ONLY by
+ *     autoUploadEnabled.value ("connectivity").
+ * Two further user-triggered flushes are likewise NOT
+ * gated by shouldAutoUpload() (the diff leaves them
+ * untouched — they were never gated by it):
+ *   - setAutoUploadEnabled(true) — :188-190 ("settings").
+ *   - setUploadEndpoint(valid) — :204-206
+ *     ("endpoint_updated").
+ * The gate is a context check on AUTOMATIC flushes only;
+ * a user pressing "Send bug report now", logging in, or
+ * regaining connectivity is never blocked by it.
+ *
+ * THE THREE LEAKING TESTS. The diff adds
+ * `bugAutoUploadEnabled = false` (with the comment "Keep
+ * synthetic test crashes local: default prefs auto-upload
+ * to the production endpoint.") to three tests that
+ * construct the reporter with context = null:
+ *   - uncaughtHandlerSynchronouslyPersists... (test :134)
+ *   - the GitHub/URL-launcher test (:226)
+ *   - bugReportExporterSanitizesFileNames... (:359)
+ * The rule for every test harness: a reporter built
+ * without a context MUST disable auto-upload, or its
+ * synthetic crashes leak to production.
+ *
+ * THE REGRESSION TEST. noAndroidContextNeverAutoUploads
+ * (CrashCaptureAndLoginPopupTest.kt:432-477):
+ * context = null, bugAutoUploadEnabled deliberately left
+ * at its default (true), endpoint pointed at a loopback
+ * HttpServer on 127.0.0.1:0, appKey
+ * "test-bug-report-key", installDefaultHandler = false;
+ * captureEvent(NATIVE_OR_ANR, "ANR on main thread",
+ * "Input dispatching timed out"); sleep 500 ms so a
+ * Dispatchers.IO auto-flush has a chance to fire;
+ * assert 0 requests reached the server; then an explicit
+ * uploadPendingReportsNow() sends exactly 1 (batch.sent
+ * == 1, requestCount == 1). The guard gates automatic
+ * uploads only — the explicit flush still works.
+ *
+ * isValidEndpoint (AutoBugReporter.kt:1401-1416), pinned:
+ * trimmed, non-empty, no whitespace anywhere, a parsable
+ * URI, no userInfo; https requires a host containing '.'
+ * or == "localhost"; http requires host == "127.0.0.1"
+ * or == "localhost"; anything else is invalid. NOTE the
+ * stub's lp_diagnostics_endpoint_valid (cycle 73) is a
+ * PREFIX approximation of this rule (https:// prefix ->
+ * 1, http://127.0.0.1 / http://localhost prefix -> 1) —
+ * it does NOT enforce the host-dot / no-userinfo /
+ * no-whitespace rules. That divergence is recorded, not
+ * papered over: lp_diagnostics_should_auto_upload below
+ * takes endpoint_valid as an INPUT, so the predicate
+ * itself stays exact and the endpoint rule stays owned
+ * by lp_diagnostics_endpoint_valid.
+ *
+ * LINUX TRANSLATION. The "real Android context" is the
+ * linked base runtime context: on Linux, a live Qt 6
+ * shell process with liblinkpoint-base.so linked. A
+ * harness / test construction with no linked context
+ * must never auto-upload — the same four automatic
+ * sites (launch flush, previous-run exit tail flush,
+ * both capture flushes) are gated, and the same three
+ * explicit flushes (manual now, on-login,
+ * on-connectivity-restored) plus the two settings-driven
+ * flushes stay untouched. The auto-upload preference
+ * persists in XDG config ~/.config/linkpoint/ (default
+ * ON, Joe's order — LP_DIAGNOSTICS_AUTO_SEND_DEFAULT);
+ * the endpoint override defaults to empty (= the Linux
+ * default URL). The Linux default endpoint stays
+ * LP_DIAGNOSTICS_DEFAULT_ENDPOINT (the undeployed Vercel
+ * URL) — the trunk production endpoint below is the
+ * ANDROID trunk's endpoint at 98b61e9e, pinned for the
+ * harness's validity checks, NOT a Linux default.
+ *
+ * DELIBERATELY NOT DECLARED: no live upload path (the
+ * base has NO exported C ABI yet — every call fails
+ * honestly LP_NOT_LINKED vs the stub); no context-setter
+ * verb (the runtime context is the linked .so + the live
+ * Qt shell, not a settable value); no new queue verb
+ * (the queue is lp_diagnostics_* above); no test-only
+ * auto-upload-off symbol (the tests' fix is a settings
+ * value, lp_diagnostics_auto_send_set(0), not a verb).
+ * The two pure helpers below carry NO freeze count per
+ * this header's convention (lp_diagnostics_redact,
+ * lp_diagnostics_endpoint_valid,
+ * lp_diagnostics_severity_to_kind likewise carry none).
+ * ================================================================== */
+
+/* The Android trunk's production bug-report endpoint at
+ * 98b61e9e (BugReportFormatter.DEFAULT_ENDPOINT) — the
+ * endpoint the context-less tests were POSTing synthetic
+ * reports to. NOT the Linux default: the Linux default
+ * stays LP_DIAGNOSTICS_DEFAULT_ENDPOINT. */
+#define LP_DIAGNOSTICS_ANDROID_PRODUCTION_ENDPOINT \
+    "https://bug-report-endpoint.kalaeon.workers.dev/report"
+
+/* LpDiagnosticsFlushSite — every flush trigger in
+ * AutoBugReporter at 98b61e9e, in trunk order. The first
+ * four are AUTOMATIC (unsolicited, background) and are
+ * the only sites shouldAutoUpload() gates; the last five
+ * are EXPLICIT / user-triggered and are never gated by
+ * the context check. */
+typedef enum LpDiagnosticsFlushSite {
+    /* Automatic: init launch flush ("launch"). */
+    LP_DIAG_FLUSH_LAUNCH = 0,
+    /* Automatic: historical-exit tail flush
+     * (inspectPreviousProcessExitReasons). */
+    LP_DIAG_FLUSH_HISTORICAL_EXIT = 1,
+    /* Automatic: persistAndPublish async branch
+     * (flushPendingInternal(isManual = false)). */
+    LP_DIAG_FLUSH_CAPTURE_ASYNC = 2,
+    /* Automatic: persistAndPublish non-sync branch
+     * (uploadPendingReportsAsync("capture")). */
+    LP_DIAG_FLUSH_CAPTURE_SYNC = 3,
+    /* Explicit: uploadPendingReportsNow() (manual). */
+    LP_DIAG_FLUSH_MANUAL_NOW = 4,
+    /* Explicit: onLoginCompleted() ("login"). */
+    LP_DIAG_FLUSH_LOGIN = 5,
+    /* Explicit: onConnectivityRestored() ("connectivity"). */
+    LP_DIAG_FLUSH_CONNECTIVITY = 6,
+    /* User-triggered: setAutoUploadEnabled(true)
+     * ("settings"). */
+    LP_DIAG_FLUSH_SETTINGS = 7,
+    /* User-triggered: setUploadEndpoint(valid)
+     * ("endpoint_updated"). */
+    LP_DIAG_FLUSH_ENDPOINT = 8
+} LpDiagnosticsFlushSite;
+#define LP_DIAG_FLUSH_COUNT 9
+/* Number of AUTOMATIC sites (the first four). */
+#define LP_DIAG_FLUSH_AUTOMATIC_COUNT 4
+
+/*
+ * lp_diagnostics_should_auto_upload — the trunk's
+ * shouldAutoUpload() as a PURE predicate (no session, no
+ * network, no freeze count). Returns 1 iff ALL FOUR hold:
+ *   has_runtime_context != 0 (a real app/runtime context
+ *     is linked — on Linux, the live Qt 6 shell with the
+ *     base .so; 0 means a context-less construction such
+ *     as a test harness),
+ *   auto_send_enabled != 0 (the auto-upload preference,
+ *     LP_DIAGNOSTICS_AUTO_SEND_DEFAULT = 1),
+ *   endpoint_valid != 0 (the endpoint passes
+ *     lp_diagnostics_endpoint_valid — the caller supplies
+ *     that verdict; this predicate does not re-implement
+ *     the endpoint rule),
+ *   has_app_key != 0 (a non-blank ingest key is
+ *     configured).
+ * Any zero input returns 0. Nonzero-but-not-1 inputs
+ * count as true (C truthiness, as the trunk's Booleans
+ * are). The stub computes it FOR REAL — it is the second
+ * diagnostics pure verb that needs no base link (with
+ * lp_diagnostics_redact). A context-less construction
+ * with default prefs (auto-send ON, valid production
+ * endpoint, real key) returns 0 — that is the regression
+ * the trunk's noAndroidContextNeverAutoUploads pins.
+ */
+int lp_diagnostics_should_auto_upload(int has_runtime_context,
+                                      int auto_send_enabled,
+                                      int endpoint_valid,
+                                      int has_app_key);
+
+/*
+ * lp_diagnostics_flush_site_is_automatic — the site
+ * classification, PURE (no session, no freeze count).
+ * Returns 1 for the four automatic sites (LAUNCH,
+ * HISTORICAL_EXIT, CAPTURE_ASYNC, CAPTURE_SYNC) and 0
+ * for the five explicit / user-triggered sites and for
+ * any out-of-range value. The stub computes it FOR REAL.
+ * Only a site this returns 1 for may be gated by
+ * lp_diagnostics_should_auto_upload; an explicit site
+ * must never consult the context.
+ */
+int lp_diagnostics_flush_site_is_automatic(
+        LpDiagnosticsFlushSite site);
+
+
+/* ==================================================================
  * Layout packs + theme support (mirror cycle 35, Dec 1, 2026).
  *
  * Mirror target: layout packs + theme support, LANDED in

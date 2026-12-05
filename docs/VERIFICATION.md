@@ -14759,3 +14759,79 @@ start and close, no restore needed); nothing downloaded, suite
 binaries built into the scratch dir on the home disk, binaries
 removed after the run, log kept. Disk 59 GB free at cycle close —
 ABOVE the 55 GB floor.
+
+## Mirror cycle 176 — diagnostics auto-upload context gate (Android 98b61e9e)
+
+Mirror target: Kaleaon/Linkpoint-Android remote main
+98b61e9e133a240715a8881b61c0d8a8f6f0af47 "fix(diagnostics):
+never auto-upload bug reports without an Android context"
+(parent exactly 76a562ab0df46ced4bb3e2e26dba1c6e054aac75,
+authored 2026-12-05T17:10:39Z; CI + Publish SUCCESS, release
+v2.0.0.94 published 17:21 UTC). Remote heads at cycle start:
+base f251ca87, Android 98b61e9e, pc 21e6984a, Apple 5a813bea,
+mac 78f18a34, linux 4bdd12c1.
+
+Landed: diagnostics auto-upload context-gate C ABI contract in
+include/linkpoint_base.h (LpDiagnosticsFlushSite, 9 sites in
+trunk order — 4 automatic, 5 explicit/user-triggered;
+LP_DIAG_FLUSH_COUNT 9, LP_DIAG_FLUSH_AUTOMATIC_COUNT 4;
+LP_DIAGNOSTICS_ANDROID_PRODUCTION_ENDPOINT; pure helpers
+lp_diagnostics_should_auto_upload + lp_diagnostics_flush_site_is_
+automatic, no freeze count per the header's pure-helper
+convention) + tools/diagnostics_autoupload_harness.cpp (65
+checks) + stub extension (both pure helpers computed for real)
++ CMake target + docs/DIAGNOSTICS-AUTOUPLOAD-PARAMETERS.md +
+README status (111 harnesses / 9765 checks).
+
+Pinned from the trunk at 98b61e9e via the GitHub API
+(commit.json + AutoBugReporter.kt + CrashCaptureAndLoginPopup-
+Test.kt + BugReportModels.kt + Prefs.kt read in full), NOT from
+the brief alone: shouldAutoUpload() = context != null &&
+autoUploadEnabled && isValidEndpoint(uploadEndpoint) &&
+appKey.isNotBlank(); the four automatic sites (init launch
+flush :167-168 "launch", historical-exit tail flush :1172-1173,
+both persistAndPublish capture flushes :1322-1323 async and
+:1331-1332 "capture"); the three explicit flushes untouched
+(uploadPendingReportsNow :560, onLoginCompleted :211-214,
+onConnectivityRestored :218-221) plus the two settings-driven
+flushes never gated by it (setAutoUploadEnabled :188-190
+"settings", setUploadEndpoint :204-206 "endpoint_updated");
+the three leaking tests setting bugAutoUploadEnabled = false
+(test :134, :226, :359); the regression test
+noAndroidContextNeverAutoUploads (:432-477 — context-less +
+default auto-upload true + loopback endpoint + test key ->
+0 requests in 500 ms, explicit flush still sends exactly 1);
+isValidEndpoint (:1401-1416 — https host needs '.' or
+localhost, http only 127.0.0.1/localhost, no userInfo, no
+whitespace); the production endpoint
+https://bug-report-endpoint.kalaeon.workers.dev/report
+(BugReportModels.kt:260); Prefs defaults (bugAutoUploadEnabled
+true, bugAutoCaptureEnabled true, bugAutoSaveDownloadsEnabled
+false; endpoint defaults to BuildConfig.BUG_REPORT_ENDPOINT).
+
+Deliberately NOT declared: no live upload path (the base has NO
+exported C ABI yet — every call fails honestly LP_NOT_LINKED vs
+the stub); no context-setter verb (the runtime context is the
+linked .so + the live Qt shell); no new queue verb; no test-only
+auto-upload-off symbol (the tests' fix is the settings value
+lp_diagnostics_auto_send_set(0)). Recorded divergence, not
+papered over: the stub's lp_diagnostics_endpoint_valid (cycle
+73) is a PREFIX approximation of the trunk's isValidEndpoint
+(no host-dot / no-userinfo / no-whitespace enforcement) —
+pinned by a harness check; should_auto_upload takes the
+endpoint verdict as an input so the predicate itself stays
+exact.
+
+Verified: diagnostics_autoupload harness compiles clean
+(g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, 65/65
+[ok]; full suite TOTAL 9765 [ok] across 111 harnesses (9700
+cycle-175 baseline + 65 new — exact; sorted diff vs
+scratch-c175-linux/run_all.log shows zero drift, the only
+added line is diagnostics_autoupload_harness), 0 "  [FAIL]"
+lines anywhere, zero compile warnings, all exits 0. Run log at
+goal hidden_files/scratch-c176-linux/run_all.log. Local OpenSim
+answers on 127.0.0.1:9000 (HTTP 404 = grid listening; grid was
+UP at cycle start and close, no restore needed); nothing
+downloaded, suite binaries built into the scratch dir on the
+home disk, binaries removed after the run, log kept. Disk 59 GB
+free at cycle close — ABOVE the 55 GB floor.
