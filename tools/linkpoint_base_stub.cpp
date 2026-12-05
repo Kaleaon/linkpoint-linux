@@ -29038,4 +29038,451 @@ LpStatus lp_anim_constraints_solve(
     return LP_NOT_LINKED;
 }
 
+/* ---- Render backend selector (mirror cycle 177). ------------- */
+/* PURE (computed for real, no session, no network): the
+ * backend key/label/summary lookups, the GLES version
+ * decode, the detected/engine labels, the GPU-skinning
+ * rule, the banner predicate, the pre-flight evaluation,
+ * the init-failure status builder, and the local-light
+ * budgeter (score, eligibility, reach, select). The
+ * session verbs (get/set/status/dismiss/create/re-init)
+ * fail honestly LP_NOT_LINKED — the base has no
+ * exported C ABI yet — with the preference getter
+ * echoing the default FILAMENT, as the other sections
+ * do. Pure validation (unknown backend, NULL outs,
+ * too-small buffers) returns 0 / LP_INVALID_ARGUMENT
+ * without a session. */
+
+static int c177_str_case_equal(const char* a, const char* b) {
+    if (a == nullptr || b == nullptr) return 0;
+    while (*a != '\0' && *b != '\0') {
+        if (std::tolower((unsigned char)*a) !=
+            std::tolower((unsigned char)*b)) {
+            return 0;
+        }
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static int c177_copy_str(const char* src, char* out,
+                         int32_t out_len) {
+    if (src == nullptr || out == nullptr || out_len <= 0) {
+        return 0;
+    }
+    size_t n = std::strlen(src);
+    if ((int32_t)n >= out_len) return 0;
+    std::memcpy(out, src, n + 1);
+    return 1;
+}
+
+LpRenderBackend lp_render_backend_by_key(const char* key) {
+    /* The trunk's byKey, verbatim: case-insensitive;
+     * NULL / empty / unknown -> DEFAULT (FILAMENT). */
+    if (key == nullptr) return LP_RENDER_BACKEND_DEFAULT;
+    if (c177_str_case_equal(key,
+                            LP_RENDER_BACKEND_KEY_FILAMENT)) {
+        return LP_RENDER_BACKEND_FILAMENT;
+    }
+    if (c177_str_case_equal(key,
+                            LP_RENDER_BACKEND_KEY_OPENGL_ES)) {
+        return LP_RENDER_BACKEND_OPENGL_ES;
+    }
+    return LP_RENDER_BACKEND_DEFAULT;
+}
+
+int lp_render_backend_key(LpRenderBackend backend, char* out,
+                          int32_t out_len) {
+    switch (backend) {
+        case LP_RENDER_BACKEND_FILAMENT:
+            return c177_copy_str(LP_RENDER_BACKEND_KEY_FILAMENT,
+                                 out, out_len);
+        case LP_RENDER_BACKEND_OPENGL_ES:
+            return c177_copy_str(LP_RENDER_BACKEND_KEY_OPENGL_ES,
+                                 out, out_len);
+        default:
+            return 0;
+    }
+}
+
+int lp_render_backend_label(LpRenderBackend backend, char* out,
+                            int32_t out_len) {
+    switch (backend) {
+        case LP_RENDER_BACKEND_FILAMENT:
+            return c177_copy_str(
+                LP_RENDER_BACKEND_LABEL_FILAMENT, out, out_len);
+        case LP_RENDER_BACKEND_OPENGL_ES:
+            return c177_copy_str(
+                LP_RENDER_BACKEND_LABEL_OPENGL_ES, out, out_len);
+        default:
+            return 0;
+    }
+}
+
+int lp_render_backend_short_label(LpRenderBackend backend,
+                                  char* out, int32_t out_len) {
+    switch (backend) {
+        case LP_RENDER_BACKEND_FILAMENT:
+            return c177_copy_str(
+                LP_RENDER_BACKEND_SHORT_LABEL_FILAMENT, out,
+                out_len);
+        case LP_RENDER_BACKEND_OPENGL_ES:
+            return c177_copy_str(
+                LP_RENDER_BACKEND_SHORT_LABEL_OPENGL_ES, out,
+                out_len);
+        default:
+            return 0;
+    }
+}
+
+int lp_render_backend_summary(LpRenderBackend backend,
+                              char* out, int32_t out_len) {
+    switch (backend) {
+        case LP_RENDER_BACKEND_FILAMENT:
+            return c177_copy_str(
+                LP_RENDER_BACKEND_SUMMARY_FILAMENT, out, out_len);
+        case LP_RENDER_BACKEND_OPENGL_ES:
+            return c177_copy_str(
+                LP_RENDER_BACKEND_SUMMARY_OPENGL_ES, out, out_len);
+        default:
+            return 0;
+    }
+}
+
+int lp_render_backend_decode_gles_version(int32_t packed,
+                                          int32_t* out_major,
+                                          int32_t* out_minor) {
+    /* The trunk's decodeGlEsVersion, verbatim: packed
+     * hex, high word major, low word minor; <= 0 ->
+     * (0, 0). */
+    if (out_major == nullptr || out_minor == nullptr) return 0;
+    if (packed <= 0) {
+        *out_major = 0;
+        *out_minor = 0;
+        return 1;
+    }
+    *out_major = (packed >> 16) & 0xFFFF;
+    *out_minor = packed & 0xFFFF;
+    return 1;
+}
+
+int lp_render_backend_detected_label(int32_t major,
+                                     int32_t minor, char* out,
+                                     int32_t out_len) {
+    /* Linux translation of the trunk's detectedGlesLabel:
+     * "Vulkan M.m" / "Unknown Vulkan" (the trunk renders
+     * "OpenGL ES M.m" / "Unknown GLES"). */
+    char buf[LP_RENDER_BACKEND_LABEL_MAX];
+    if (major > 0) {
+        std::snprintf(buf, sizeof(buf), "Vulkan %d.%d",
+                      (int)major, (int)minor);
+    } else {
+        std::snprintf(buf, sizeof(buf), "Unknown Vulkan");
+    }
+    return c177_copy_str(buf, out, out_len);
+}
+
+int lp_render_backend_engine_label(LpRenderBackend backend,
+                                   int32_t gles_major,
+                                   char* out, int32_t out_len) {
+    /* The trunk's WorldStats.engineLabel /
+     * GlesVersionPolicy.engineLabel: FILAMENT -> "Filament";
+     * OPENGL_ES -> "GLES 3.0" when major >= 3, else
+     * "GLES 2.0". */
+    switch (backend) {
+        case LP_RENDER_BACKEND_FILAMENT:
+            return c177_copy_str("Filament", out, out_len);
+        case LP_RENDER_BACKEND_OPENGL_ES:
+            return c177_copy_str(
+                (gles_major >= 3) ? "GLES 3.0" : "GLES 2.0",
+                out, out_len);
+        default:
+            return 0;
+    }
+}
+
+int lp_render_backend_supports_gpu_skinning(
+    int32_t gles_major, int32_t max_vertex_uniform_vectors) {
+    /* The trunk's GlesVersionPolicy.supportsGpuSkinning,
+     * verbatim. */
+    return (gles_major >= 3 &&
+            max_vertex_uniform_vectors >= 256)
+               ? 1
+               : 0;
+}
+
+int lp_render_backend_show_fallback_banner(
+    const LpRenderBackendStatus* status) {
+    /* The trunk's showFallbackBanner: fallbackOccurred &&
+     * !noticeDismissed. */
+    if (status == nullptr) return 0;
+    return (status->fallback_occurred != 0 &&
+            status->notice_dismissed == 0)
+               ? 1
+               : 0;
+}
+
+static void c177_status_init(LpRenderBackendStatus* out,
+                             LpRenderBackend requested,
+                             LpRenderBackend active,
+                             int32_t major, int32_t minor,
+                             int32_t fallback,
+                             const char* reason) {
+    out->requested_backend = requested;
+    out->active_backend = active;
+    out->detected_major = major;
+    out->detected_minor = minor;
+    out->fallback_occurred = fallback;
+    out->notice_dismissed = 0;
+    if (reason == nullptr) {
+        out->fallback_reason[0] = '\0';
+    } else {
+        std::snprintf(out->fallback_reason,
+                      sizeof(out->fallback_reason), "%s", reason);
+    }
+}
+
+int lp_render_backend_evaluate_pre_flight(
+    LpRenderBackend requested, int32_t detected_major,
+    int32_t detected_minor, LpRenderBackendStatus* out) {
+    /* The trunk's evaluatePreFlight under the Linux
+     * rules (header rule 2): FILAMENT requested always
+     * proceeds (no Vulkan version gates pre-flight, and
+     * unknown version 0 proceeds like the trunk);
+     * OPENGL_ES requested falls back to FILAMENT with a
+     * reason, because there is no GLES engine on Linux. */
+    if (out == nullptr) return 0;
+    if (requested != LP_RENDER_BACKEND_FILAMENT &&
+        requested != LP_RENDER_BACKEND_OPENGL_ES) {
+        return 0;
+    }
+    if (requested == LP_RENDER_BACKEND_OPENGL_ES) {
+        c177_status_init(
+            out, requested, LP_RENDER_BACKEND_FILAMENT,
+            detected_major, detected_minor, 1,
+            "The OpenGL ES engine is not available on Linux "
+            "(Filament on Vulkan only). Linkpoint "
+            "automatically switched to the Filament engine.");
+        return 1;
+    }
+    c177_status_init(out, requested,
+                     LP_RENDER_BACKEND_FILAMENT,
+                     detected_major, detected_minor, 0, "");
+    return 1;
+}
+
+int lp_render_backend_build_init_failure_status(
+    LpRenderBackend requested, int32_t detected_major,
+    int32_t detected_minor, const char* detail,
+    LpRenderBackendStatus* out) {
+    /* The trunk's buildInitFailureFallback under the
+     * Linux rule (3): no second engine, so active stays
+     * the pre-flight active backend for the request
+     * (FILAMENT either way); fallback_occurred is 1
+     * exactly when the request was OPENGL_ES (the
+     * pre-flight fallback already happened). The detail
+     * is trimmed and truncated to 120 chars like the
+     * trunk; a NULL/empty detail uses "initialization
+     * failure". */
+    if (out == nullptr) return 0;
+    if (requested != LP_RENDER_BACKEND_FILAMENT &&
+        requested != LP_RENDER_BACKEND_OPENGL_ES) {
+        return 0;
+    }
+    char clean[LP_RENDER_BACKEND_DETAIL_MAX + 1];
+    if (detail == nullptr) {
+        std::snprintf(clean, sizeof(clean),
+                      "initialization failure");
+    } else {
+        /* Trim leading/trailing whitespace, then take
+         * at most 120 chars — the trunk's
+         * message?.trim()?.take(120). */
+        const char* start = detail;
+        while (*start != '\0' &&
+               std::isspace((unsigned char)*start)) {
+            start++;
+        }
+        size_t len = std::strlen(start);
+        while (len > 0 &&
+               std::isspace((unsigned char)start[len - 1])) {
+            len--;
+        }
+        if (len == 0) {
+            std::snprintf(clean, sizeof(clean),
+                          "initialization failure");
+        } else {
+            if (len > LP_RENDER_BACKEND_DETAIL_MAX) {
+                len = LP_RENDER_BACKEND_DETAIL_MAX;
+            }
+            std::memcpy(clean, start, len);
+            clean[len] = '\0';
+        }
+    }
+    char reason[LP_RENDER_BACKEND_FALLBACK_REASON_MAX];
+    std::snprintf(reason, sizeof(reason),
+                  "Filament could not initialize on this GPU "
+                  "(%s). No fallback engine is available on "
+                  "Linux.",
+                  clean);
+    c177_status_init(
+        out, requested, LP_RENDER_BACKEND_FILAMENT,
+        detected_major, detected_minor,
+        (requested == LP_RENDER_BACKEND_OPENGL_ES) ? 1 : 0,
+        reason);
+    return 1;
+}
+
+LpStatus lp_render_backend_get(LpRenderBackend* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* The stub echoes the default: FILAMENT. */
+    *out = LP_RENDER_BACKEND_DEFAULT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_backend_set(LpRenderBackend backend) {
+    if (backend != LP_RENDER_BACKEND_FILAMENT &&
+        backend != LP_RENDER_BACKEND_OPENGL_ES) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_backend_get_status(
+    LpRenderBackendStatus* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_backend_dismiss_fallback_notice(void) {
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_backend_create_engine(
+    LpRenderBackend requested, LpRenderBackendStatus* out_status) {
+    if (out_status == nullptr) return LP_INVALID_ARGUMENT;
+    std::memset(out_status, 0, sizeof(*out_status));
+    (void)requested;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_render_backend_reinit_engine(
+    LpRenderBackend backend, LpRenderBackendStatus* out_status) {
+    if (out_status == nullptr) return LP_INVALID_ARGUMENT;
+    if (backend != LP_RENDER_BACKEND_FILAMENT &&
+        backend != LP_RENDER_BACKEND_OPENGL_ES) {
+        return LP_INVALID_ARGUMENT;
+    }
+    std::memset(out_status, 0, sizeof(*out_status));
+    return LP_NOT_LINKED;
+}
+
+/* ---- Shared scene culling / local light budgeter (cycle 177). - */
+/* The culler constants are header-only (no functions).
+ * The budgeter helpers are PURE and computed for real
+ * from LocalLightBudgeter.selectTopLights at Android
+ * 24c0ee3 (SharedSceneCuller.kt). */
+
+float lp_local_light_score(float dist_sq, float radius,
+                           float intensity) {
+    /* score = max(distSq - radius^2 * 0.5, 0) /
+     * max(intensity, 0.1); lower wins. */
+    float effective = dist_sq - radius * radius * 0.5f;
+    if (effective < 0.0f) effective = 0.0f;
+    float denom = intensity;
+    if (denom < LP_LOCAL_LIGHT_MIN_INTENSITY_DENOM) {
+        denom = LP_LOCAL_LIGHT_MIN_INTENSITY_DENOM;
+    }
+    return effective / denom;
+}
+
+int lp_local_light_is_eligible(float radius, float intensity) {
+    return (radius > LP_LOCAL_LIGHT_MIN_RADIUS &&
+            intensity > LP_LOCAL_LIGHT_MIN_INTENSITY)
+               ? 1
+               : 0;
+}
+
+float lp_local_light_reach_sq(float max_range_meters,
+                              float radius) {
+    float reach = max_range_meters + radius;
+    return reach * reach;
+}
+
+struct C177LightScore {
+    float score;
+    int64_t id;
+};
+
+static int c177_light_score_cmp(const void* a, const void* b) {
+    const C177LightScore* x = (const C177LightScore*)a;
+    const C177LightScore* y = (const C177LightScore*)b;
+    if (x->score < y->score) return -1;
+    if (x->score > y->score) return 1;
+    if (x->id < y->id) return -1;
+    if (x->id > y->id) return 1;
+    return 0;
+}
+
+LpStatus lp_local_lights_select_top(
+    const LpLocalLightCandidate* candidates, int32_t count,
+    LpVec3 camera_pos, int32_t max_lights,
+    float max_range_meters, int64_t* out_ids,
+    int32_t out_capacity, int32_t* out_count) {
+    if (out_count == nullptr) return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    if (count < 0 || max_lights < 0 ||
+        out_capacity < max_lights) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (count > 0 && candidates == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (max_lights > 0 && out_ids == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (count == 0 || max_lights == 0) return LP_OK;
+    /* Score + filter in one pass, then sort by
+     * (score, id) and take the first max_lights. The
+     * trunk sorts the full scored list and then takes;
+     * same result. */
+    C177LightScore* scored =
+        (C177LightScore*)std::malloc(sizeof(C177LightScore) *
+                                     (size_t)count);
+    if (scored == nullptr) return LP_ILLEGAL_STATE;
+    int32_t scored_count = 0;
+    for (int32_t i = 0; i < count; i++) {
+        const LpLocalLightCandidate* c = &candidates[i];
+        if (lp_local_light_is_eligible(c->radius,
+                                       c->intensity) == 0) {
+            continue;
+        }
+        float dx = c->pos.x - camera_pos.x;
+        float dy = c->pos.y - camera_pos.y;
+        float dz = c->pos.z - camera_pos.z;
+        float dist_sq = dx * dx + dy * dy + dz * dz;
+        if (dist_sq >
+            lp_local_light_reach_sq(max_range_meters,
+                                    c->radius)) {
+            continue;
+        }
+        scored[scored_count].score =
+            lp_local_light_score(dist_sq, c->radius,
+                                 c->intensity);
+        scored[scored_count].id = c->id;
+        scored_count++;
+    }
+    std::qsort(scored, (size_t)scored_count,
+               sizeof(C177LightScore), c177_light_score_cmp);
+    int32_t take = scored_count;
+    if (take > max_lights) take = max_lights;
+    for (int32_t i = 0; i < take; i++) {
+        out_ids[i] = scored[i].id;
+    }
+    *out_count = take;
+    std::free(scored);
+    return LP_OK;
+}
+
 } // extern "C"

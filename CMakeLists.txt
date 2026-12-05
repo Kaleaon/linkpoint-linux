@@ -634,6 +634,30 @@ add_executable(diagnostics_autoupload_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(diagnostics_autoupload_harness PRIVATE include)
 
+# 3D rendering backend selector harness (no Qt) --------------------
+# Mirror cycle 177 (Dec 5, 2026): the backend selector + probe +
+# auto-fallback + engine re-init contract in
+# include/linkpoint_base.h (the "Render backend selector"
+# section). The pure helpers (backend key/label/summary
+# lookups, GLES version decode, detected/engine labels,
+# GPU-skinning rule, banner predicate, pre-flight
+# evaluation, init-failure status builder, local-light
+# budgeter score/eligibility/reach/select) are computed
+# by the stub FOR REAL from RenderBackendProbe.kt /
+# WorldRenderEngine.kt / SharedSceneCuller.kt at Android
+# 24c0ee3 and are checked against the trunk's own test
+# vectors (GlesEngineTest + FilamentSharedCoreTest);
+# the session verbs (get/set/status/dismiss/create/
+# re-init) fail honestly with LP_NOT_LINKED (no .so, no
+# Qt 6, no live leg). The Qt 6 consumption (Preferences
+# -> Graphics -> 3D Render Engine, status card, fallback
+# banner, keyed viewport re-init) is specified in
+# docs/RENDER-BACKEND-PARAMETERS.md, not probed here.
+add_executable(render_backend_harness
+    tools/render_backend_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(render_backend_harness PRIVATE include)
+
 # Layout packs + theme support harness (no Qt) ---------------------
 # Mirror cycle 35 (Dec 1, 2026): the layout-packs + theme surface
 # in include/linkpoint_base.h (the "Layout packs + theme support"

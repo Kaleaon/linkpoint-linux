@@ -41628,6 +41628,467 @@ LpStatus lp_anim_constraints_solve(
     LpQuat* out_rotations,
     LpVec3* out_extra_positions);
 
+/* Render backend selector — 3D rendering backend selection,
+ * environment probing, auto-fallback, and engine re-init
+ * (mirror cycle 177).
+ *
+ * Mirror target: Kaleaon/Linkpoint-Android remote main
+ * 24c0ee3d15400dcffae0caa6d9c50744781fa69e (committed
+ * 2026-12-05T16:54:15Z, parent 6d1e7a7f) — "feat: implement
+ * 3D rendering backend selector". 32 files, +7869/-783.
+ * Pinned from the trunk at that ref via the local
+ * Android tree (git show 24c0ee3 — the object is in the
+ * local clone; the remote head has since moved on), NOT
+ * from the brief alone. Scratch notes: this section's
+ * vectors are quoted in docs/RENDER-BACKEND-PARAMETERS.md.
+ *
+ * THE TRUNK CHANGE (what landed on Android). Before this
+ * commit the world viewport had exactly one engine: the
+ * Filament WorldRenderer, constructed unconditionally in
+ * WorldScreen. After it, the viewport constructs through
+ * RenderBackendProbe.createEngineWithFallback(), which
+ * probes the device's declared OpenGL ES version BEFORE
+ * touching Filament (Engine.create requires GLES 3.0+)
+ * and wraps Filament init in a fail-safe guard, so an
+ * old GPU, an ES 2.0 driver, or a fatal EGL/material
+ * init error falls back to the new Lumiya-inspired
+ * GlesWorldRenderer instead of crashing the viewport.
+ * Both engines implement the new WorldRenderEngine
+ * interface (WorldRenderEngine.kt, +109): the same
+ * camera rig, settings, HUD, pick, diagnostics, and
+ * attach/start/stop/destroy lifecycle, so the UI code
+ * (WorldDiagnosticsPanel, WorldPerformanceOverlay) now
+ * talks to the interface, not to WorldRenderer. The
+ * selected backend is a persisted preference
+ * (Prefs.renderEngineBackendKey, key
+ * "render_engine_backend", default "filament"), exposed
+ * in GraphicsSettingsPanel as a "3D Render Engine"
+ * section with one radio row per backend plus a status
+ * card ("Detected GPU: <label> · Active: <label>") and
+ * a dismissible in-viewport fallback banner
+ * (testTag "render_fallback_banner", title "Switched to
+ * OpenGL ES"). Switching backends re-initializes the
+ * engine: Root.kt keys the movable WorldScreen content
+ * on renderEngineBackend, so a change tears down the
+ * previous engine + SurfaceView and mounts the newly
+ * selected one; WorldScreen re-runs
+ * createEngineWithFallback on the new key and pushes
+ * the resulting status to the host.
+ *
+ * THE SHARED CORE (same commit, same trunk). The
+ * backend split forced three previously Filament-only
+ * pieces out into backend-agnostic shared code, used
+ * identically by both engines:
+ *   - SharedSceneCuller (SharedSceneCuller.kt, +259):
+ *     a unified 2-pass visibility culler and
+ *     streaming-priority sorter. Pass 1 evaluates
+ *     avatars against draw distance, frustum bounds
+ *     (beyond an 8 m near-camera guard), and the
+ *     RenderDebugFilter, recording culled avatar IDs
+ *     so their attachments are skipped cheaply. Pass 2
+ *     evaluates non-HUD body attachments (skipping
+ *     JellyDolled or culled owners) and world
+ *     prims/meshes/sculpts (excluding water-hidden
+ *     prims), then sorts by streaming-priority tier
+ *     followed by ascending distance squared. The
+ *     trunk test pins the order: self avatar (tier 0)
+ *     precedes other avatar (tier 1) which precedes
+ *     world prims (tier 2, near -> far) — ids
+ *     [1, 2, 10, 11] in FilamentSharedCoreTest.
+ *   - LocalLightBudgeter (same file): scores local
+ *     lights by effective reach relative to camera
+ *     distance (distanceSq - radius^2 bias plus
+ *     intensity weighting) and caps per backend:
+ *     24 for Filament, 8 for GLES. The trunk test
+ *     pins: 40 lights at increasing distance plus
+ *     three edge cases (radius 0, intensity 0,
+ *     out of range) -> Filament keeps ids 1..24,
+ *     GLES keeps ids 1..8.
+ *   - SharedAvatarPoseCoordinator
+ *     (SharedAvatarPoseCoordinator.kt, +396): owns
+ *     .anim keyframe blending, VisualParams shape
+ *     morphing, alt_inverse_bind_matrix joint position
+ *     overrides, BoM classic-slot visibility, ARC
+ *     JellyDoll evaluation, Animesh stepping, bone
+ *     palette flattening, and rigid/rigged attachment
+ *     world transforms — identically for both engines.
+ *   - SharedSceneDiagnostics
+ *     (SharedSceneDiagnostics.kt, +629): the unified
+ *     backend-agnostic scene-diagnostics snapshot
+ *     builder, diagnostic ray-target collector, and
+ *     TalkBack virtual-node projector.
+ * The GLES engine itself (gles/, ~5000 lines:
+ * GlesWorldRenderer, GlesContextManager, GlesDrawList,
+ * GlesEnvironmentPasses, GlesGeometryCache,
+ * GlesSceneDiagnostics, GlesShaderLibrary,
+ * GlesTextureCache) is Android/OpenGL-specific and is
+ * NOT mirrored here: Linux is Filament on Vulkan.
+ *
+ * LINUX TRANSLATION. Linux has ONE engine: Filament on
+ * Vulkan. There is no GLES engine behind the
+ * "opengl_es" key on Linux, so the selector contract
+ * below keeps the trunk's SHAPE (backend enum, keys,
+ * labels, status struct, probe, pre-flight, init-
+ * failure builder, re-init verb) while the Linux RULES
+ * differ in exactly the places the platform differs:
+ *   1. The probe input is the Vulkan API version
+ *      reported by the Filament Vulkan backend
+ *      (vkEnumerateInstanceVersion), NOT an Android
+ *      GLES version. The status struct keeps the
+ *      trunk's major/minor fields; on Linux they
+ *      carry the Vulkan major/minor.
+ *   2. The trunk's pre-flight rule (FILAMENT requested
+ *      + GLES major in 1..<3 -> fall back to GLES)
+ *      has NO Linux analogue: no Vulkan version gates
+ *      pre-flight here (no Vulkan minimum is pinned —
+ *      never invent one; the Filament Vulkan backend
+ *      decides at init time), and an unknown version
+ *      (major 0) proceeds, mirroring the trunk's
+ *      proceed-on-unknown. The only Linux pre-flight
+ *      fallback is a REQUESTED backend that does not
+ *      exist here: OPENGL_ES requested -> FILAMENT
+ *      active, fallbackOccurred = 1, with a reason
+ *      saying so. A shared/persisted "opengl_es"
+ *      value (e.g. from a synced profile) therefore
+ *      degrades gracefully instead of crashing.
+ *   3. The trunk's init-failure fallback switches to
+ *      the GLES engine. Linux has no second engine,
+ *      so an init failure does NOT switch: active
+ *      stays FILAMENT, fallbackOccurred stays 0, and
+ *      the reason records the failure detail. The
+ *      Linux shell surfaces that as a fatal error,
+ *      NOT as the fallback banner (the banner shows
+ *      only when fallbackOccurred && !dismissed).
+ *   4. Invariant (both trunk and Linux):
+ *      fallbackOccurred == 1 exactly when active !=
+ *      requested. fallback_reason is non-empty when a
+ *      fallback occurred OR engine creation failed.
+ *   5. The Qt 6 settings page lists ONLY Filament
+ *      (the OpenGL ES entry is omitted on Linux —
+ *      there is no engine behind it); the contract
+ *      still parses the "opengl_es" key and pre-
+ *      flights it to Filament, per rule 2.
+ *   6. The GLES version decode
+ *      (lp_render_backend_decode_gles_version) is
+ *      the trunk's pure function, pinned verbatim:
+ *      Android's ConfigurationInfo.reqGlEsVersion
+ *      packed hex (0x00030002 -> 3.2). The Linux
+ *      Vulkan probe reports major/minor directly
+ *      and never packs a version; the decode exists
+ *      so the shared contract interprets a packed
+ *      GLES value identically everywhere.
+ *   7. The engine label feeds the status line and
+ *      the perf overlay: "[Filament] N/M objs ·
+ *      fps · MB" and "PERF [Filament] · ...". On
+ *      Linux the label is always "Filament" (the
+ *      GLES "GLES 3.0"/"GLES 2.0" labels exist only
+ *      for the shared contract).
+ *   8. Whether the camera pose survives a backend
+ *      switch on Linux is a LIVE leg, not pinned
+ *      here: the trunk keys the viewport on the
+ *      backend value and rebuilds the engine; the
+ *      Linux shell must verify pose continuity
+ *      against the real .so.
+ *
+ * DELIBERATELY NOT DECLARED. No GLES renderer symbol
+ * (no GlesWorldRenderer, no EGL context manager, no
+ * GLES shader catalog, no GLES draw list — all
+ * Android/OpenGL-specific); no Filament Engine /
+ * SwapChain symbol (the engine lives behind the
+ * create/re-init verbs, as on the trunk); no pose-
+ * coordinator symbol of its own (its observable
+ * pieces are the animesh contract — cycle 2 — and
+ * the .anim constraint contract — cycle 175 — already
+ * landed; the coordinator class itself has no C ABI
+ * surface); no culler entry point (collectCandidates
+ * needs SimObject/SceneStore types the C ABI does not
+ * carry — the culler constants and the light-
+ * budgeter select below are the contract's
+ * observable end); no tier constants (the priority
+ * tiers come from WorldRenderOptimization, not from
+ * this commit's new files — the trunk test's
+ * resulting order is pinned in the parameters doc,
+ * the tier numbers are not invented here); no
+ * NativeBufferPool / MaterialCacheKeys symbol (the
+ * Filament shared core's allocation/caching
+ * internals, not a shell-observable surface).
+ */
+
+/* LpRenderBackend — the trunk's RenderEngineBackend enum
+ * (WorldRenderEngine.kt), keys/labels/summaries verbatim.
+ * DEFAULT is FILAMENT on every platform. */
+typedef enum LpRenderBackend {
+    LP_RENDER_BACKEND_FILAMENT = 0,
+    LP_RENDER_BACKEND_OPENGL_ES = 1
+} LpRenderBackend;
+
+#define LP_RENDER_BACKEND_COUNT 2
+#define LP_RENDER_BACKEND_DEFAULT \
+    LP_RENDER_BACKEND_FILAMENT
+#define LP_RENDER_BACKEND_KEY_FILAMENT "filament"
+#define LP_RENDER_BACKEND_KEY_OPENGL_ES "opengl_es"
+#define LP_RENDER_BACKEND_LABEL_FILAMENT "Filament (PBR)"
+#define LP_RENDER_BACKEND_LABEL_OPENGL_ES "OpenGL ES (Lumiya)"
+#define LP_RENDER_BACKEND_SHORT_LABEL_FILAMENT "Filament"
+#define LP_RENDER_BACKEND_SHORT_LABEL_OPENGL_ES "OpenGL ES"
+#define LP_RENDER_BACKEND_SUMMARY_FILAMENT \
+    "Physically based PBR materials, sky IBL, cascaded " \
+    "sun shadows, and bloom"
+#define LP_RENDER_BACKEND_SUMMARY_OPENGL_ES \
+    "Lightweight GLES 3.0 (with ES 2.0 fallback) shader " \
+    "& draw-list engine modeled on Lumiya"
+/* The persisted preference key (trunk Prefs key
+ * "render_engine_backend", XDG config on Linux). */
+#define LP_RENDER_BACKEND_PREF_KEY "render_engine_backend"
+/* Trunk RenderBackendProbe.FILAMENT_MIN_GLES_MAJOR = 3:
+ * Filament requires GLES 3.0+. GLES-only constant: it
+ * gates NOTHING on Linux (see rule 2 above). */
+#define LP_RENDER_FILAMENT_MIN_GLES_MAJOR 3
+/* The trunk truncates an init-failure detail to 120
+ * chars (buildInitFailureFallback, .take(120)). */
+#define LP_RENDER_BACKEND_DETAIL_MAX 120
+#define LP_RENDER_BACKEND_FALLBACK_REASON_MAX 256
+#define LP_RENDER_BACKEND_LABEL_MAX 32
+
+/* LpRenderBackendStatus — the trunk's RenderBackendStatus
+ * data class (RenderBackendProbe.kt). detected_major /
+ * detected_minor carry the GLES version on Android and
+ * the Vulkan API version on Linux (rule 1). The
+ * fallback_reason buffer is empty ("") when no fallback
+ * occurred and no creation failed. */
+typedef struct LpRenderBackendStatus {
+    LpRenderBackend requested_backend;
+    LpRenderBackend active_backend;
+    int32_t detected_major;
+    int32_t detected_minor;
+    int32_t fallback_occurred; /* 1 exactly when
+                                  * active != requested */
+    char fallback_reason[LP_RENDER_BACKEND_FALLBACK_REASON_MAX];
+    int32_t notice_dismissed;
+} LpRenderBackendStatus;
+
+/* lp_render_backend_by_key — the trunk's
+ * RenderEngineBackend.byKey: case-insensitive match on
+ * "filament" / "opengl_es"; NULL, empty, or unknown ->
+ * LP_RENDER_BACKEND_DEFAULT (FILAMENT). Pure: the stub
+ * computes it for real. */
+LpRenderBackend lp_render_backend_by_key(const char* key);
+
+/* lp_render_backend_key / _label / _short_label /
+ * _summary — the trunk enum's key/label/shortLabel/
+ * summary for a backend, copied into out (NUL-
+ * terminated). Returns 1 on success, 0 when out is
+ * NULL, out_len is too small, or the backend is not a
+ * known value. Pure: the stub computes them for real. */
+int lp_render_backend_key(LpRenderBackend backend, char* out,
+                          int32_t out_len);
+int lp_render_backend_label(LpRenderBackend backend, char* out,
+                            int32_t out_len);
+int lp_render_backend_short_label(LpRenderBackend backend,
+                                  char* out, int32_t out_len);
+int lp_render_backend_summary(LpRenderBackend backend,
+                              char* out, int32_t out_len);
+
+/* lp_render_backend_decode_gles_version — the trunk's
+ * RenderBackendProbe.decodeGlEsVersion, verbatim:
+ * packed hex 0x00030002 -> (3, 2); 0x00030000 -> (3, 0);
+ * 0x00020000 -> (2, 0); <= 0 -> (0, 0). Returns 1 on
+ * success, 0 when either out pointer is NULL. Pure:
+ * the stub computes it for real. */
+int lp_render_backend_decode_gles_version(int32_t packed,
+                                          int32_t* out_major,
+                                          int32_t* out_minor);
+
+/* lp_render_backend_detected_label — the trunk's
+ * RenderBackendStatus.detectedGlesLabel, translated:
+ * the trunk renders "OpenGL ES M.m" (or "Unknown
+ * GLES" when major is 0); Linux renders "Vulkan M.m"
+ * (or "Unknown Vulkan"). Returns 1 on success, 0 when
+ * out is NULL or out_len is too small. Pure: the stub
+ * computes it for real. */
+int lp_render_backend_detected_label(int32_t major,
+                                     int32_t minor, char* out,
+                                     int32_t out_len);
+
+/* lp_render_backend_engine_label — the trunk's
+ * WorldStats.engineLabel: FILAMENT -> "Filament";
+ * OPENGL_ES -> GlesVersionPolicy.engineLabel(major):
+ * major >= 3 -> "GLES 3.0", else "GLES 2.0". Returns 1
+ * on success, 0 when out is NULL, out_len is too
+ * small, or the backend is not a known value. Pure:
+ * the stub computes it for real. */
+int lp_render_backend_engine_label(LpRenderBackend backend,
+                                   int32_t gles_major,
+                                   char* out, int32_t out_len);
+
+/* lp_render_backend_supports_gpu_skinning — the trunk's
+ * GlesVersionPolicy.supportsGpuSkinning, verbatim:
+ * major >= 3 AND max_vertex_uniform_vectors >= 256.
+ * GLES-tier rule only: the Linux Filament/Vulkan path
+ * never consults it. Pure: the stub computes it for
+ * real. Returns 1 or 0. */
+int lp_render_backend_supports_gpu_skinning(
+    int32_t gles_major, int32_t max_vertex_uniform_vectors);
+
+/* lp_render_backend_show_fallback_banner — the trunk's
+ * RenderBackendStatus.showFallbackBanner: fallback_
+ * occurred && !notice_dismissed. NULL status -> 0.
+ * Pure: the stub computes it for real. */
+int lp_render_backend_show_fallback_banner(
+    const LpRenderBackendStatus* status);
+
+/* lp_render_backend_evaluate_pre_flight — the trunk's
+ * RenderBackendProbe.evaluatePreFlight, under the Linux
+ * rules (2): FILAMENT requested -> active FILAMENT,
+ * fallback 0, empty reason, for ANY detected version
+ * (including 0 = unknown); OPENGL_ES requested ->
+ * active FILAMENT, fallback 1, reason "The OpenGL ES
+ * engine is not available on Linux (Filament on
+ * Vulkan only). Linkpoint automatically switched to
+ * the Filament engine.", banner visible until
+ * dismissed. out->notice_dismissed is always 0 on a
+ * fresh evaluation. Returns 1 on success, 0 when out
+ * is NULL or the requested backend is not a known
+ * value. Pure: the stub computes it for real. */
+int lp_render_backend_evaluate_pre_flight(
+    LpRenderBackend requested, int32_t detected_major,
+    int32_t detected_minor, LpRenderBackendStatus* out);
+
+/* lp_render_backend_build_init_failure_status — the
+ * trunk's RenderBackendProbe.buildInitFailureFallback,
+ * under the Linux rule (3): there is no second engine,
+ * so the status keeps active = the pre-flight active
+ * backend for the requested value (FILAMENT for either
+ * request — an OPENGL_ES request was already mapped
+ * to FILAMENT by pre-flight, so fallback_occurred is 1
+ * for it and 0 for FILAMENT), and the reason is
+ * "Filament could not initialize on this GPU
+ * (<detail>). No fallback engine is available on
+ * Linux." Detail is trimmed and truncated to
+ * LP_RENDER_BACKEND_DETAIL_MAX chars like the trunk;
+ * a NULL or empty detail uses "initialization
+ * failure". The Linux shell surfaces this as a fatal
+ * error, not as the fallback banner. Returns 1 on
+ * success, 0 when out is NULL or the requested backend
+ * is not a known value. Pure: the stub computes it for
+ * real. */
+int lp_render_backend_build_init_failure_status(
+    LpRenderBackend requested, int32_t detected_major,
+    int32_t detected_minor, const char* detail,
+    LpRenderBackendStatus* out);
+
+/* Session verbs — the live selector. All return
+ * LP_NOT_LINKED until the base export lands; the
+ * preference verbs validate their arguments first
+ * (unknown backend -> LP_INVALID_ARGUMENT, NULL out ->
+ * LP_INVALID_ARGUMENT) without a session, the same
+ * rule as the other sections. */
+/* lp_render_backend_get — the persisted preference
+ * (XDG key LP_RENDER_BACKEND_PREF_KEY, default
+ * "filament"). The stub echoes the default. */
+LpStatus lp_render_backend_get(LpRenderBackend* out);
+/* lp_render_backend_set — persist the preference and
+ * re-evaluate pre-flight with the cached detected
+ * version (the trunk's ViewerHost.setRenderEngine-
+ * Backend). Does NOT re-init the engine: the Qt shell
+ * keys the 3D viewport on the backend value and the
+ * re-init happens there (lp_render_backend_reinit_
+ * engine). */
+LpStatus lp_render_backend_set(LpRenderBackend backend);
+/* lp_render_backend_get_status — the live
+ * RenderBackendStatus snapshot (requested, active,
+ * detected version, fallback state, dismiss state). */
+LpStatus lp_render_backend_get_status(
+    LpRenderBackendStatus* out);
+/* lp_render_backend_dismiss_fallback_notice — the
+ * trunk's ViewerHost.dismissRenderFallbackNotice:
+ * sets notice_dismissed (a no-op when already set). */
+LpStatus lp_render_backend_dismiss_fallback_notice(void);
+/* lp_render_backend_create_engine — the trunk's
+ * RenderBackendProbe.createEngineWithFallback: probe
+ * the capability, pre-flight, construct the requested
+ * engine, and on a Filament init failure record the
+ * failure status (Linux rule 3). Fills out_status
+ * with the resolved status. */
+LpStatus lp_render_backend_create_engine(
+    LpRenderBackend requested, LpRenderBackendStatus* out_status);
+/* lp_render_backend_reinit_engine — the keyed re-init
+ * (trunk Root.kt key(renderEngineBackend)): tear down
+ * the current engine + SwapChain and mount the newly
+ * selected backend, then fill out_status. The Qt
+ * shell keys the 3D viewport widget on the backend
+ * value so a preference change reaches this verb. */
+LpStatus lp_render_backend_reinit_engine(
+    LpRenderBackend backend, LpRenderBackendStatus* out_status);
+
+/* Shared scene culling — the trunk's SharedSceneCuller
+ * (SharedSceneCuller.kt), contract constants. The
+ * collectCandidates entry point itself is NOT declared
+ * (it needs SimObject/SceneStore types the C ABI does
+ * not carry); the constants below plus the light
+ * budgeter are the contract's observable end, and the
+ * 2-pass model is pinned in docs/RENDER-BACKEND-
+ * PARAMETERS.md. */
+#define LP_SCENE_CULL_NEAR_GUARD_DIST_SQ 64.0f
+/* 8 m near-camera frustum guard, squared. */
+#define LP_SCENE_CULL_AVATAR_FRUSTUM_RADIUS 2.5f
+#define LP_SCENE_CULL_MAX_CANDIDATES 2048
+
+/* Local light budgeter — the trunk's LocalLightBudgeter
+ * (SharedSceneCuller.kt), verbatim. Per-backend caps:
+ * Filament 24, GLES 8 (the Linux Filament/Vulkan path
+ * uses the Filament cap). Eligibility: radius > 0.05
+ * and intensity > 0.001. Reach: a light counts only
+ * when distSq <= (max_range + radius)^2. Score (lower
+ * wins): max(distSq - radius^2 * 0.5, 0) /
+ * max(intensity, 0.1). Deterministic order: score
+ * ascending, ties broken by ascending id. */
+#define LP_LOCAL_LIGHT_MAX_FILAMENT 24
+#define LP_LOCAL_LIGHT_MAX_GLES 8
+#define LP_LOCAL_LIGHT_MIN_RADIUS 0.05f
+#define LP_LOCAL_LIGHT_MIN_INTENSITY 0.001f
+#define LP_LOCAL_LIGHT_MIN_INTENSITY_DENOM 0.1f
+
+/* LpLocalLightCandidate — one light-bearing prim for
+ * the budgeter select. */
+typedef struct LpLocalLightCandidate {
+    int64_t id; /* local id, the tie-break key */
+    LpVec3 pos;
+    float radius;
+    float intensity;
+} LpLocalLightCandidate;
+
+/* lp_local_light_score — the budgeter score for one
+ * candidate at dist_sq from the camera. Pure: the stub
+ * computes it for real. */
+float lp_local_light_score(float dist_sq, float radius,
+                           float intensity);
+/* lp_local_light_is_eligible — the budgeter gates:
+ * radius > LP_LOCAL_LIGHT_MIN_RADIUS and intensity >
+ * LP_LOCAL_LIGHT_MIN_INTENSITY. Pure: the stub computes
+ * it for real. Returns 1 or 0. */
+int lp_local_light_is_eligible(float radius, float intensity);
+/* lp_local_light_reach_sq — the squared reach for one
+ * candidate: (max_range_meters + radius)^2. Pure: the
+ * stub computes it for real. */
+float lp_local_light_reach_sq(float max_range_meters,
+                              float radius);
+/* lp_local_lights_select_top — the budgeter select:
+ * filter by eligibility + reach, score, sort by
+ * (score, id), take at most max_lights, writing the
+ * winning ids (best first) into out_ids. out_count
+ * receives the number written. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT when candidates/out_ids/
+ * out_count is NULL with count > 0, count < 0,
+ * max_lights < 0, or out_capacity < max_lights. Pure
+ * (deterministic sort over caller-supplied arrays):
+ * the stub computes it for real. */
+LpStatus lp_local_lights_select_top(
+    const LpLocalLightCandidate* candidates, int32_t count,
+    LpVec3 camera_pos, int32_t max_lights,
+    float max_range_meters, int64_t* out_ids,
+    int32_t out_capacity, int32_t* out_count);
+
 }
 #endif
 
