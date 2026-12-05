@@ -46,7 +46,7 @@ parameters (§5 below).
 | friends | 2020 | FRIENDS | LEFT | yes |
 | groups | 2030 | GROUPS | LEFT | no |
 | notices | 2040 | NOTICES | LEFT | no |
-| mute_list | 2050 | MUTE LIST | HIDDEN | no |
+| mute_list | 2050 | MUTE LIST | FLOATING | no |
 | inventory | 3010 | INVENTORY | RIGHT | no |
 | outfits | 3020 | OUTFITS | RIGHT | no |
 | profile | 3030 | PROFILE | FLOATING | no |
@@ -63,6 +63,14 @@ default closed, can float / close / minimise): area_search,
 blacklist, animation_override, poser, photo_tools,
 material_editor, automation, text_mode, camera, voice,
 offers.
+
+NOTE (mirror cycle 145, be19cf5b slice 7): mute_list's
+default is FLOATING since O4 pass 2 — HIDDEN as a default
+made openPanel a no-op (it restores prevSlot ?: defaultSlot),
+so the panel could never be raised from the PANELS launcher.
+A closed panel's STATE slot is still HIDDEN (the canonical
+closed representation); only the DEF default changed. See
+docs/O4-PANELS-LAUNCHER-PARAMETERS.md §3.
 
 Rules (D-O1-3/D-O1-4, spec §4.3):
 

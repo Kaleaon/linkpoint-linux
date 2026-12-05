@@ -2159,3 +2159,26 @@ add_executable(font_scale_harness
     tools/font_scale_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(font_scale_harness PRIVATE include)
+
+# o4_panels_harness — mirror cycle 145 (Dec 4, 2026):
+# be19cf5b slice 7 (LAST slice) O4 panel migrations +
+# PANELS launcher: the single 24-id migrated set (O2 10 +
+# O4 pass-2 14), the launcher entries over an explicit
+# builder set (registry order, bridge extras last —
+# chat.im last), the "Close <title>" / title labels from
+# the live state, the toggle (open closes, closed raises),
+# the mute_list FLOATING default + raisability, the
+# guarded-builder once-only cache, the launcher geometry
+# (6, 6, 110, 26), and the LAUNCHER home in the V-O2-4
+# chain (a closed migrated panel's home is the launcher).
+# The O2 harness's V-O2-3 / V-O2-4 / V-O2-6 / V-O2-10
+# vectors are updated to the same truth in this cycle.
+# The pure decisions are computed for real by the stub;
+# the real Qt widgets (QToolButton "PANELS ▾" + QMenu)
+# are specified, not built — no Qt 6 on this VM. Same
+# standing as the other harnesses: a CONTRACT CHECK ONLY.
+# No Qt 6 build.
+add_executable(o4_panels_harness
+    tools/o4_panels_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(o4_panels_harness PRIVATE include)

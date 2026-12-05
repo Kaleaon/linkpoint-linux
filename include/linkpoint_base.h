@@ -37793,11 +37793,16 @@ LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
  * Extended; in Basic mode Friends/Groups are closed in the
  * initial state and chat.im has no builder.
  *
- * MIGRATED IN O2 (10 ids): world_3d, chat, chat.im,
- * friends, radar, map, offers, settings, camera, voice.
- * The rest of the registry + asset_upload live in the
- * MORE · LEGACY strip in registry order (asset_upload
- * last, as the only non-registry strip id). Panels that
+ * MIGRATED (one set, O2 + O4 pass 2 — 24 ids):
+ * world_3d, chat, chat.im, friends, radar, map, offers,
+ * settings, camera, voice (O2) + profile, groups,
+ * transactions, search, inventory, mute_list, area_search,
+ * blacklist, animation_override, poser, photo_tools,
+ * material_editor, automation, text_mode (O4 pass 2,
+ * be19cf5b slice 7, mirror cycle 145). One source for the
+ * legacy strip and the PANELS launcher (PcDockedWindow.kt
+ * migratedPanelIds()): the strip now holds ONLY
+ * asset_upload — every other tab migrated. Panels that
  * were never tabs (Notices, Teleport, Objects, Parcel,
  * Cache, Diagnostics) are NOT in the strip — they stay
  * where they are today until their O4 migration reads
@@ -37810,15 +37815,26 @@ LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
  * order): world_3d -> BASE; chat.im -> CHAT_MODE; an open
  * panel in FLOATING -> FLOATING; a closed map -> CORNER;
  * an open panel -> DOCKED; a strip id -> STRIP (checked
- * BEFORE the floating-default arm, so unmigrated floating
- * panels such as profile/transactions map to the strip,
- * where the adapter hosts them today); a panel whose def
- * defaults to FLOATING -> FLOATING (its home is the dialog
- * it opens on raise); otherwise NOWHERE. Every one of the
- * 25 tab slots has exactly one home; the four migrated
- * floating panels (offers/settings/camera/voice) are NOT
- * built until floated (V-O2-4 — the Qt shell builds them
- * lazily on first float, exactly like the Swing adapter).
+ * BEFORE the floating-default arm — since O4 pass 2 the
+ * only strip id is the non-registry extra asset_upload,
+ * which reaches STRIP through the has_builder arm, not
+ * this one; no registry id is unmigrated any more, so the
+ * arm fires for no registry panel today); a closed
+ * MIGRATED panel -> LAUNCHER (O4 pass 2 — its home is the
+ * PANELS launcher, which raises it on click; checked
+ * BEFORE the floating-default arm, so the migrated
+ * profile/transactions/mute_list map LAUNCHER, not
+ * FLOATING); a panel whose def defaults to FLOATING ->
+ * FLOATING (its home is the dialog it opens on raise —
+ * unreachable for the 25 tabs since O4 pass 2, kept as
+ * the fallback for unmigrated floating panels); otherwise
+ * NOWHERE. Every one of the 25 tab slots has exactly one
+ * home; the four migrated floating panels
+ * (offers/settings/camera/voice) are NOT built until
+ * floated (V-O2-4 — the Qt shell builds them lazily on
+ * first float, exactly like the Swing adapter). The LAUNCHER
+ * arm is a RAISE TARGET, not a live location: the live
+ * slot still maps a closed panel NOWHERE.
  *
  * LIVE SLOT (V-O2-4 STRIP-first FLOATING fallback): the
  * live slot is where the component lives RIGHT NOW. A
@@ -37882,7 +37898,11 @@ LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
  * line, and the window still opens. The 3D guard is the
  * same rule at the BASE: a null/failed 3D view is the
  * "could not start" note, not a crash. The placeholder
- * texts are pinned by lp_layout_docked_unavailable_text.
+ * texts are pinned by lp_layout_docked_unavailable_text;
+ * the once-only cache itself is modelled by the O4
+ * LpGuardedPanelCache (lp_layout_guarded_*): the builder
+ * runs exactly once per window, later builds serve the
+ * cached component/placeholder with no re-log.
  *
  * CHAT MODES (spec §2): the Chat panel holds LOCAL / IM /
  * GROUP modes in one panel. LOCAL is the local-chat tab
@@ -37927,7 +37947,12 @@ LpStatus lp_layout_from_properties(const char* text, LpViewport viewport,
 /* O2 constants (PcDockedWindow.kt companion). */
 #define LP_LAYOUT_DOCKED_STRIP_HEIGHT_DP 240
 #define LP_LAYOUT_DOCKED_TAB_COUNT       25
-#define LP_LAYOUT_DOCKED_MIGRATED_COUNT 10
+/* Migrated count: the single migrated set (O2 10 + O4
+ * pass-2 14). Was 10 before be19cf5b slice 7 (mirror
+ * cycle 145); the O2-only count is history, not a
+ * separate set — buildLegacyStrip and panelLauncherEntries
+ * share migratedPanelIds(). */
+#define LP_LAYOUT_DOCKED_MIGRATED_COUNT 24
 #define LP_LAYOUT_DOCKED_CONFIG_KEY      "layout.docked.enabled"
 /* Fallback floating rect (PcDockedWindow.kt openFloating):
  * the model's float rect, else the panel rect, else this.
@@ -37949,7 +37974,13 @@ typedef enum LpLayoutDockedHome {
     LP_DOCKED_HOME_CHAT_MODE = 3, /* chat.im: a Chat panel mode */
     LP_DOCKED_HOME_FLOATING = 4,  /* open in a floating dialog */
     LP_DOCKED_HOME_STRIP = 5,     /* MORE · LEGACY strip tab */
-    LP_DOCKED_HOME_NOWHERE = 6    /* no home */
+    LP_DOCKED_HOME_NOWHERE = 6,   /* no home */
+    LP_DOCKED_HOME_LAUNCHER = 7   /* closed migrated panel: the
+                                   * PANELS launcher raises it
+                                   * (O4 pass 2; a raise target,
+                                   * not a live location — the
+                                   * live slot still reads
+                                   * NOWHERE for it) */
 } LpLayoutDockedHome;
 
 /* Why a panel component is unavailable (guarded-builder
@@ -37972,9 +38003,14 @@ LpStatus lp_layout_docked_tab_id(int index, char* out, size_t out_len);
  * unknown id (NULL/"" included). */
 LpStatus lp_layout_docked_tab_title(const char* id, char* out,
                                    size_t out_len);
-/* 1 when the id migrated in O2 (world_3d, chat, chat.im,
- * friends, radar, map, offers, settings, camera, voice),
- * else 0. */
+/* 1 when the id migrated (the single migrated set, O2 10
+ * + O4 pass-2 14 = 24: world_3d, chat, chat.im, friends,
+ * radar, map, offers, settings, camera, voice, profile,
+ * groups, transactions, search, inventory, mute_list,
+ * area_search, blacklist, animation_override, poser,
+ * photo_tools, material_editor, automation, text_mode),
+ * else 0. asset_upload never migrated — it stays in the
+ * strip. */
 int lp_layout_docked_is_migrated(const char* id);
 /* 1 when the id lives in the MORE · LEGACY strip: a
  * registry entry NOT in the migrated set (asset_upload is
@@ -37984,8 +38020,9 @@ int lp_layout_docked_is_migrated(const char* id);
 int lp_layout_docked_in_legacy_strip(const char* id);
 /* Index of the id in the strip, in strip order (registry
  * order, then non-registry builder extras in builder
- * order — asset_upload is the only one today, index 23),
- * or -1 when the id is not in the strip. */
+ * order — asset_upload is the only one today, index 0:
+ * since O4 pass 2 it is the ONLY strip id), or -1 when
+ * the id is not in the strip. */
 int lp_layout_docked_legacy_strip_index(const char* id);
 
 /* ---- The docked flag (AppConfig.kt +10) ------------------ */
@@ -38032,22 +38069,29 @@ int lp_layout_docked_resize_viewport(LpLayoutState* state,
 /* The V-O2-4 when-chain, in order: BASE (world_3d),
  * CHAT_MODE (chat.im), FLOATING (open + FLOATING),
  * CORNER (closed map), DOCKED (open), STRIP
- * (unmigrated — checked BEFORE the floating-default arm,
- * so unmigrated floating panels such as profile /
- * transactions map to the strip), FLOATING (a closed
- * panel whose def defaults to FLOATING — its home is the
- * dialog it opens on raise), NOWHERE. has_builder is 1
- * when the shell has a builder for a non-registry id
- * (asset_upload today): such an id maps to STRIP. NULL
- * state or unknown id -> NOWHERE. */
+ * (unmigrated — checked BEFORE the floating-default arm;
+ * since O4 pass 2 no registry id is unmigrated, so the
+ * arm fires for no registry panel today — the only strip
+ * id, asset_upload, is non-registry and reaches STRIP
+ * through the has_builder arm), LAUNCHER (a closed
+ * migrated panel — O4 pass 2, checked BEFORE the
+ * floating-default arm, so migrated floating panels map
+ * LAUNCHER, not FLOATING; a raise target, not a live
+ * location — the live slot drops this arm too),
+ * FLOATING (a closed panel whose def defaults to
+ * FLOATING — its home is the dialog it opens on raise),
+ * NOWHERE. has_builder is 1 when the shell has a builder
+ * for a non-registry id (asset_upload today): such an id
+ * maps to STRIP. NULL state or unknown id -> NOWHERE. */
 LpLayoutDockedHome lp_layout_docked_home(const LpLayoutState* state,
                                         const char* panel_id,
                                         int has_builder);
 /* The LIVE slot (V-O2-4 STRIP-first FLOATING fallback):
  * where the component lives RIGHT NOW. Same chain as
  * lp_layout_docked_home EXCEPT the floating-default arm
- * is dropped: a closed panel maps NOWHERE in the live
- * slot — HIDDEN — even when its def floats. A closed
+ * AND the launcher arm are dropped: a closed panel maps
+ * NOWHERE in the live slot — HIDDEN — even when its def
+ * floats or it is a migrated launcher panel. A closed
  * strip panel still maps to STRIP (its tab exists; the
  * gate hides it at render time, never by dropping it). */
 LpLayoutDockedHome lp_layout_docked_live_home(const LpLayoutState* state,
@@ -38111,6 +38155,138 @@ int lp_layout_docked_minimap_corner_shown(const LpLayoutState* state);
 LpStatus lp_layout_docked_unavailable_text(const char* panel_id,
                                           int builder_failed,
                                           char* out, size_t out_len);
+
+/* ==================================================================
+ * O4 PANELS LAUNCHER — the PANELS launcher + pass-2 panel
+ * migrations (mirror cycle 145, Dec 4, 2026: linkpoint-pc
+ * remote main be19cf5b, "Modernization pass 2: ..., O4 panel
+ * migrations + PANELS launcher, ...", local twin c257520,
+ * tree ac5a4e02; layout/swing/PcDockedWindow.kt +98/-,
+ * layout/PcLayoutModel.kt +14/- (mute_list default only —
+ * the viewport-save keys in the same files are O7-a slice 1,
+ * cycle 138, NOT re-mirrored here), SelfTest.kt O4 launcher
+ * vector + the V-O2-3 / V-O2-10 updates).
+ *
+ * The launcher is the one affordance that opens every
+ * migrated panel: a panel that leaves the legacy strip is
+ * always reachable from it. Pass 2 migrates 14 panels out
+ * of the strip (profile, groups, transactions, search,
+ * inventory, mute_list, area_search, blacklist,
+ * animation_override, poser, photo_tools, material_editor,
+ * automation, text_mode); the strip shrinks to
+ * asset_upload alone. A closed migrated panel's home IS
+ * the launcher (it raises on click).
+ *
+ * LINUX TRANSLATION (Qt 6 parameters, specified in
+ * docs/O4-PANELS-LAUNCHER-PARAMETERS.md): the Swing
+ * JButton "PANELS ▾" becomes a QToolButton with the same
+ * text and tooltip at the same docked-root geometry, and
+ * the JPopupMenu becomes a QMenu built on click from the
+ * live state — same entries, same labels, same toggle.
+ * The Qt widgets are specified, not built (no Qt 6 on
+ * this VM); the pure decisions below are computed FOR
+ * REAL by the stub and are the conformance suite the real
+ * .so must reproduce.
+ *
+ * MUTE_LIST (PcLayoutModel.kt:184): the default slot is
+ * FLOATING, not HIDDEN — HIDDEN as a default made
+ * openPanel a no-op (it restores prevSlot ?: defaultSlot),
+ * so the panel could never be raised from the launcher.
+ * FLOATING is in its allowed set. The registry entry in
+ * the stub carries this; V-O4-6 pins it.
+ *
+ * DELIBERATELY NOT DECLARED: no Qt widget / QToolButton /
+ * QMenu symbol (the Qt 6 shell consumes the model, it
+ * does not live in the ABI), no Swing/JButton/JPopupMenu
+ * symbol, no O7-a slice-1 symbol (viewport-save keys,
+ * atomic save — cycle 138), no pass-3 symbol (cache /
+ * diagnostics / offline_grid / grid_console FLOATING
+ * defaults, asset_upload registry entry — a later
+ * commit on the PC, not be19cf5b slice 7), no per-panel
+ * builder symbol (builders are shell-side; the launcher
+ * takes the builder set as an explicit argument, so the
+ * same pure function serves Extended and Basic mode),
+ * no live-session symbol.
+ * ================================================================== */
+
+/* O4 constants (PcDockedWindow.kt renderPanelsLauncher). */
+#define LP_LAYOUT_PANELS_LAUNCHER_X_DP      6
+#define LP_LAYOUT_PANELS_LAUNCHER_Y_DP      6
+#define LP_LAYOUT_PANELS_LAUNCHER_WIDTH_DP  110
+#define LP_LAYOUT_PANELS_LAUNCHER_HEIGHT_DP 26
+/* Migrated in O4 pass 2 (14 ids). The full migrated set
+ * is LP_LAYOUT_DOCKED_MIGRATED_COUNT (24). */
+#define LP_LAYOUT_PANELS_LAUNCHER_O4_COUNT 14
+
+/* ---- The launcher entries (PcDockedWindow.kt
+ * panelLauncherEntries, pure bookkeeping, selftest-pinned)
+ * ---- */
+/* Number of launcher entries for the given builder set:
+ * every migrated panel with a builder in this window, in
+ * registry order, bridge extras last (chat.im is the only
+ * extra today: migrated, has a builder, no registry def —
+ * it sorts last). builder_ids is the shell's builder set
+ * (the PC SelfTest passes exactly the 25 tab ids);
+ * builder_count <= 0 or a NULL set yields 0. Duplicate
+ * builder ids count once. */
+int lp_layout_panels_launcher_count(const char* const* builder_ids,
+                                    int builder_count);
+/* Launcher entry id by index [0, count). Returns
+ * LP_INVALID_ARGUMENT out of range, or for a NULL/empty
+ * builder set. */
+LpStatus lp_layout_panels_launcher_id(const char* const* builder_ids,
+                                      int builder_count, int index,
+                                      char* out, size_t out_len);
+/* The menu label for a launcher entry (renderPanelsLauncher
+ * menu build): "Close <title>" when the panel is open,
+ * else the bare title. Title is the tab title, else the
+ * registry title, else the id itself (the PC's
+ * titles[id] ?: def?.title ?: id fallback). An id with no
+ * panel state (chat.im — a Chat mode, not a registry
+ * panel) is never open, so its label is the bare title.
+ * Returns LP_INVALID_ARGUMENT for a NULL/empty id or a
+ * NULL/short buffer. */
+LpStatus lp_layout_panels_launcher_entry_label(
+    const LpLayoutState* state, const char* id, char* out,
+    size_t out_len);
+/* Toggle a launcher panel (togglePanelFromLauncher): an
+ * open panel closes, a closed panel raises (opens, then
+ * re-reads — the V-O2-11 raise rule). *out_raised is 1
+ * when the panel was raised (opened), 0 when it was
+ * closed. Returns LP_INVALID_ARGUMENT for an unknown id,
+ * an id the launcher does not offer (not migrated —
+ * asset_upload included), a NULL state, or a NULL
+ * out_raised. */
+LpStatus lp_layout_panels_launcher_toggle(LpLayoutState* state,
+                                          const char* id,
+                                          int* out_raised);
+
+/* ---- Guarded-builder once-only cache (D-O2-9, V-O2-10)
+ * ---- */
+/* Opaque per-window cache: each panel id's builder runs at
+ * most once per window; later builds serve the cached
+ * component (or the cached honest placeholder from
+ * lp_layout_docked_unavailable_text) with no re-log.
+ * The cache records that the builder RAN, not its
+ * outcome — the component/placeholder is shell-side. */
+typedef struct LpGuardedPanelCache LpGuardedPanelCache;
+/* Create an empty cache (NULL on allocation failure);
+ * destroy frees it (destroy(NULL) is safe). */
+LpGuardedPanelCache* lp_layout_guarded_cache_create(void);
+void lp_layout_guarded_cache_destroy(LpGuardedPanelCache* cache);
+/* Run (or serve from cache) the builder for id. *out_ran
+ * is 1 when the builder actually ran (first build for
+ * this id in this window), 0 when the build was served
+ * from the cache. Returns LP_INVALID_ARGUMENT for a NULL
+ * cache, an unknown id (no tab slot and no registry def),
+ * or a NULL out_ran. */
+LpStatus lp_layout_guarded_build(LpGuardedPanelCache* cache,
+                                 const char* id, int* out_ran);
+/* How many times the builder for id ran in this window:
+ * 0 (never) or 1 (exactly once — the rule). Returns -1
+ * for a NULL cache or an unknown id. */
+int lp_layout_guarded_build_count(const LpGuardedPanelCache* cache,
+                                  const char* id);
 
 /* ==================================================================
  * GAMEPAD CONTROLLER MAPPING VISUALIZER — the interactive

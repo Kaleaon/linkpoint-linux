@@ -9,7 +9,13 @@
  * opens maximised in docked mode, and the docked root feeds
  * live resizes into the model — V-O2-1 re-pinned to default
  * ON, V-O2-13 live resize + maximised open added, V-O2-14
- * is the meta vector).
+ * is the meta vector); updated by mirror cycle 145 (Dec 4,
+ * 2026: be19cf5b slice 7 / O4 pass 2 — the migrated set
+ * grows 10 -> 24, the strip shrinks to asset_upload alone,
+ * a closed migrated panel's home is the PANELS launcher
+ * (LP_DOCKED_HOME_LAUNCHER, before the floating-default
+ * arm), mute_list defaults FLOATING — V-O2-3 / V-O2-4 /
+ * V-O2-6 / V-O2-10 updated to the new truth).
  * layout/swing/PcDockedWindow.kt NEW +604, PcLayoutModel.kt +7
  * (floatRect gated on open), Main.kt +159/- (wiring +
  * raisePanel fix), AppConfig.kt +10 (layout.docked.enabled
@@ -34,9 +40,14 @@
  * the 25 tab slots has exactly one home and none is NOWHERE,
  * but a closed floating panel maps NOWHERE in the LIVE slot
  * (its FLOATING home is a raise target, not a live location);
- * STRIP is checked BEFORE the floating-default arm, so
- * unmigrated floating panels (profile/transactions) map to
- * the strip; the four migrated floating panels are NOT built
+ * STRIP is checked BEFORE the floating-default arm, but
+ * since O4 pass 2 (mirror cycle 145) no registry panel
+ * reaches the strip any more — the only strip id is the
+ * non-registry extra asset_upload, and a closed migrated
+ * panel's home is the PANELS launcher (LAUNCHER), checked
+ * before the floating-default arm, so the migrated
+ * profile/transactions/mute_list map LAUNCHER when closed;
+ * the four migrated floating panels are NOT built
  * until floated; a closed panel carries NO float rect (the O2
  * +7 loader gate — a closed panel whose def floats no longer
  * loads a centred rect the default state does not have);
@@ -223,7 +234,11 @@ int main() {
         lp_layout_destroy(s);
     }
 
-    /* ---- V-O2-3: default-open set through the adapter ---- */
+    /* ---- V-O2-3: default-open set through the adapter ----
+     * UPDATED by be19cf5b slice 7 / O4 pass 2 (mirror cycle
+     * 145): Groups migrated out of the strip (it is a
+     * launcher panel now) and Asset Upload is the only
+     * strip id left, at index 0. */
     o2Run++;
     {
         LpLayoutState* s = make_state("polished", 1920, 1080);
@@ -235,10 +250,11 @@ int main() {
               panel(s, "radar").slot == LP_DOCK_RIGHT);
         check("V-O2-3 unobstructed fraction still 0.558",
               nearf(fraction(s), 0.558f, 0.002f));
-        check("V-O2-3 Groups lives in the legacy strip (index 0)",
-              lp_layout_docked_legacy_strip_index("groups") == 0);
-        check("V-O2-3 Asset Upload lives in the legacy strip (index 14, last)",
-              lp_layout_docked_legacy_strip_index("asset_upload") == 14);
+        check("V-O2-3 Groups is a launcher panel now, not in the strip (index -1)",
+              lp_layout_docked_legacy_strip_index("groups") == -1 &&
+                  lp_layout_docked_is_migrated("groups") == 1);
+        check("V-O2-3 Asset Upload is the only strip id left (index 0)",
+              lp_layout_docked_legacy_strip_index("asset_upload") == 0);
         check("V-O2-3 offers is migrated, never in the strip",
               lp_layout_docked_legacy_strip_index("offers") == -1);
         check("V-O2-3 chat.im is migrated, never in the strip",
@@ -269,19 +285,27 @@ int main() {
               home(s, "chat") == LP_DOCKED_HOME_DOCKED &&
                   home(s, "friends") == LP_DOCKED_HOME_DOCKED &&
                   home(s, "radar") == LP_DOCKED_HOME_DOCKED);
-        check("V-O2-4 the four floating panels' home is FLOATING (the dialog they open on raise)",
-              home(s, "offers") == LP_DOCKED_HOME_FLOATING &&
-                  home(s, "settings") == LP_DOCKED_HOME_FLOATING &&
-                  home(s, "camera") == LP_DOCKED_HOME_FLOATING &&
-                  home(s, "voice") == LP_DOCKED_HOME_FLOATING);
+        check("V-O2-4 the four floating panels' home is LAUNCHER when closed (the PANELS launcher raises them; the dialog is what the raise opens)",
+              home(s, "offers") == LP_DOCKED_HOME_LAUNCHER &&
+                  home(s, "settings") == LP_DOCKED_HOME_LAUNCHER &&
+                  home(s, "camera") == LP_DOCKED_HOME_LAUNCHER &&
+                  home(s, "voice") == LP_DOCKED_HOME_LAUNCHER);
         check("V-O2-4 the four floating panels map NOWHERE in the LIVE slot (closed = HIDDEN)",
               live_home(s, "offers") == LP_DOCKED_HOME_NOWHERE &&
                   live_home(s, "settings") == LP_DOCKED_HOME_NOWHERE &&
                   live_home(s, "camera") == LP_DOCKED_HOME_NOWHERE &&
                   live_home(s, "voice") == LP_DOCKED_HOME_NOWHERE);
-        check("V-O2-4 STRIP is checked first: profile/transactions map to the strip, not FLOATING",
-              home(s, "profile") == LP_DOCKED_HOME_STRIP &&
-                  home(s, "transactions") == LP_DOCKED_HOME_STRIP);
+        check("V-O2-4 STRIP is checked first, but since O4 pass 2 the migrated profile/transactions/mute_list map LAUNCHER when closed (their home is the PANELS launcher), not STRIP and not FLOATING",
+              home(s, "profile") == LP_DOCKED_HOME_LAUNCHER &&
+                  home(s, "transactions") == LP_DOCKED_HOME_LAUNCHER &&
+                  home(s, "mute_list") == LP_DOCKED_HOME_LAUNCHER);
+        check("V-O2-4 the closed groups/inventory panels map LAUNCHER too (docked-default migrated panels raise from the launcher)",
+              home(s, "groups") == LP_DOCKED_HOME_LAUNCHER &&
+                  home(s, "inventory") == LP_DOCKED_HOME_LAUNCHER);
+        check("V-O2-4 the migrated profile/transactions/mute_list map NOWHERE in the LIVE slot (closed = HIDDEN; the launcher is a raise target, not a live location)",
+              live_home(s, "profile") == LP_DOCKED_HOME_NOWHERE &&
+                  live_home(s, "transactions") == LP_DOCKED_HOME_NOWHERE &&
+                  live_home(s, "mute_list") == LP_DOCKED_HOME_NOWHERE);
         lp_layout_destroy(s);
     }
 
@@ -333,8 +357,8 @@ int main() {
                   panel(s, "friends").open == 0);
         check("V-O2-6 closed friends maps NOWHERE in the live slot",
               live_home(s, "friends") == LP_DOCKED_HOME_NOWHERE);
-        check("V-O2-6 closed friends has no home either (migrated, not strip)",
-              home(s, "friends") == LP_DOCKED_HOME_NOWHERE);
+        check("V-O2-6 closed friends' home is LAUNCHER (migrated, not strip — the launcher raises it)",
+              home(s, "friends") == LP_DOCKED_HOME_LAUNCHER);
         LpRect r;
         check("V-O2-6 closed friends leaves the dock tree (no rect)",
               lp_layout_panel_rect(s, "friends", &r) == 0);
@@ -516,7 +540,14 @@ int main() {
         lp_layout_destroy(def);
     }
 
-    /* ---- V-O2-10: guarded-builder drill (the M5.1 lesson, adapter-side) ---- */
+    /* ---- V-O2-10: guarded-builder drill (the M5.1 lesson, adapter-side)
+     * UPDATED by be19cf5b slice 7 / O4 pass 2 (mirror cycle
+     * 145): inventory is a launcher panel now, not a strip
+     * slot — the guarded builder yields the honest
+     * placeholder there, the window still opens, and the
+     * builder runs exactly once (cached placeholder, no
+     * re-log — the once-only cache is pinned by
+     * lp_layout_guarded_* in the O4 harness). */
     o2Run++;
     {
         char buf[256];
@@ -527,8 +558,9 @@ int main() {
                   std::strcmp(buf, "The Inventory panel could not start — see "
                                    "~/.config/linkpoint/linkpoint.log. Everything else "
                                    "works.") == 0);
-        check("V-O2-10 the inventory keeps its strip slot (index 2)",
-              lp_layout_docked_legacy_strip_index("inventory") == 2);
+        check("V-O2-10 the inventory is a launcher panel now, not in the strip (index -1)",
+              lp_layout_docked_legacy_strip_index("inventory") == -1 &&
+                  lp_layout_docked_is_migrated("inventory") == 1);
         st = lp_layout_docked_unavailable_text("teleport", 0, buf,
                                                sizeof(buf));
         check("V-O2-10 a builder-less registry panel falls back to its registry title",

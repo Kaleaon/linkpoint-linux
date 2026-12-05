@@ -207,7 +207,9 @@ state identical.
 - `AppConfig.kt` +4 (`adaptiveQualityEnabled`) — that is the
   adaptive-quality slice, not O7-a.
 - The `mute_list` FLOATING default change in
-  `PcLayoutModel.kt` — that is the O4 slice.
+  `PcLayoutModel.kt` — that is the O4 slice. UPDATE
+  (mirror cycle 145): it landed as be19cf5b slice 7 —
+  see docs/O4-PANELS-LAUNCHER-PARAMETERS.md.
 - The Main.kt frame-wiring half (D-O7-1/2/4/5/6/7/10 +
   V-O7-1..6/9/10) — slice 2.
 - The other six bundle slices (chat modernisation,

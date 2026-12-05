@@ -74,8 +74,8 @@ profiles, diagnostics, layout packs, chat modernisation,
 inventory favourites, minimap rings + camera wedge, adaptive
 quality, and more). Each surface ships with a non-Qt harness in
 `tools/` that compiles with the system g++ and runs against the
-labelled stub. As of mirror cycle 144 (Dec 4, 2026): 106
-harnesses, 9384 checks, 0 failures — see `docs/VERIFICATION.md`.
+labelled stub. As of mirror cycle 145 (Dec 4, 2026): 107
+harnesses, 9536 checks, 0 failures — see `docs/VERIFICATION.md`.
 The login dialog's strings now come from the U-63 catalogue
 (`i18n/linkpoint_{en,fr,ja}.ts`, generated from the core
 inventory; `src/LoginDialog.cpp` translates `login.avatar_name`,

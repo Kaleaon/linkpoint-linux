@@ -131,19 +131,23 @@ Basic mode Friends/Groups are closed in the initial state
 and `chat.im` has no builder (the adapter shows its honest
 not-available label).
 
-## 4. Migrated in O2 — and the MORE · LEGACY strip
+## 4. Migrated — and the MORE · LEGACY strip
 
-Migrated (10 ids): world_3d, chat, chat.im, friends, radar,
-map, offers, settings, camera, voice.
+Migrated (24 ids, one set — O2 10 + O4 pass-2 14, be19cf5b
+slice 7, mirror cycle 145): world_3d, chat, chat.im, friends,
+radar, map, offers, settings, camera, voice (O2) + profile,
+groups, transactions, search, inventory, mute_list,
+area_search, blacklist, animation_override, poser,
+photo_tools, material_editor, automation, text_mode (O4
+pass 2). `migratedPanelIds()` is the single source for the
+strip and the PANELS launcher (see
+docs/O4-PANELS-LAUNCHER-PARAMETERS.md).
 
-Everything else in the 25 lives in the MORE · LEGACY strip,
-in registry order, with `asset_upload` last (the only
-non-registry strip id). Strip order (15):
-groups(0), mute_list(1), inventory(2), profile(3),
-transactions(4), search(5), area_search(6), blacklist(7),
-animation_override(8), poser(9), photo_tools(10),
-material_editor(11), automation(12), text_mode(13),
-asset_upload(14) — `lp_layout_docked_legacy_strip_index()`.
+Everything else in the 25 used to live in the MORE · LEGACY
+strip; since O4 pass 2 the strip holds ONLY `asset_upload`
+(index 0, the only non-registry strip id). A closed migrated
+panel's home is the PANELS launcher (LAUNCHER — it raises
+on click), checked before the floating-default arm.
 
 Panels that were never tabs (Notices, Teleport, Objects,
 Parcel, Cache, Diagnostics) are NOT in the strip — they stay
@@ -171,11 +175,19 @@ in order:
 4. closed map → CORNER
 5. open panel → DOCKED
 6. strip id → STRIP — checked BEFORE the floating-default
-   arm, so unmigrated floating panels (profile/transactions)
-   map to the strip, where the adapter hosts them today
-7. panel whose def defaults to FLOATING → FLOATING (its home
-   is the dialog it opens on raise)
-8. otherwise NOWHERE
+   arm; since O4 pass 2 (mirror cycle 145) no registry id
+   is unmigrated any more, so this arm fires for no
+   registry panel today (the only strip id, asset_upload,
+   is non-registry)
+7. closed migrated panel → LAUNCHER — its home is the
+   PANELS launcher (it raises on click), checked BEFORE
+   the floating-default arm, so the migrated
+   profile/transactions/mute_list map LAUNCHER, not
+   FLOATING
+8. panel whose def defaults to FLOATING → FLOATING (its home
+   is the dialog it opens on raise — unreachable for the 25
+   tabs since O4 pass 2, kept as the fallback)
+9. otherwise NOWHERE
 
 Every one of the 25 tab slots has exactly one home. The four
 migrated floating panels (offers/settings/camera/voice) are
@@ -385,14 +397,14 @@ Swing-shaped; each row is the Linux translation:
 |---|---|---|
 | V-O2-1 | flag default + AppConfig round-trip (UPDATED 2026-12-04: default ON) | default 1; serialize true/false lines; parse "true"→on, "false"→off, NULL/""/"True"/"1"→on; serialize→parse round-trips both ways |
 | V-O2-2 | flag-on root is a JLayeredPane, never the tabbed pane | BASE/DOCKED/DOCKED/DOCKED/CORNER/CHAT_MODE homes; visible 3; dock rects exist; corner shown; no dialog visible |
-| V-O2-3 | default-open set through the adapter | chat BOTTOM, friends LEFT, radar RIGHT; fraction 0.558; groups strip 0; asset_upload strip 14; offers/chat.im not in strip |
-| V-O2-4 | tab-count parity — every tab slot has exactly one home | all 25 homes != NOWHERE; open panels DOCKED; four floating panels home FLOATING but live NOWHERE; profile/transactions STRIP (STRIP first) |
+| V-O2-3 | default-open set through the adapter | chat BOTTOM, friends LEFT, radar RIGHT; fraction 0.558; groups a launcher panel (strip -1); asset_upload the only strip id (index 0); offers/chat.im not in strip |
+| V-O2-4 | tab-count parity — every tab slot has exactly one home | all 25 homes != NOWHERE; open panels DOCKED; four floating panels home LAUNCHER but live NOWHERE; profile/transactions/groups/inventory LAUNCHER (LAUNCHER before the floating-default arm) |
 | V-O2-5 | 3D guard fallback (the 26th addTab call) | exact 3D "could not start" text; inventory failed/not-available texts; unknown id INVALID; title "3D view" |
-| V-O2-6 | close/reopen round-trip | friends closes to HIDDEN, both homes NOWHERE, no rect; reopen restores LEFT at 320 dp, DOCKED, rect back |
+| V-O2-6 | close/reopen round-trip | friends closes to HIDDEN, home LAUNCHER, live NOWHERE, no rect; reopen restores LEFT at 320 dp, DOCKED, rect back |
 | V-O2-7 | floating dialogs — one handle per panel, close-to-HIDDEN | float offers at (100,100,480,360); dialog visible; rect chain; close → HIDDEN, no float rect, prev rect kept; reopen restores; settings/camera/voice float; world_3d/unknown cannot float |
 | V-O2-8 | Zen round-trip | Zen ON: visible 0, dialog hidden, corner hidden, no rect; Zen OFF: exact state equality, dialog + corner back |
 | V-O2-9 | persistence round-trip through the adapter's file | non-trivial state round-trips equal; garbage keys load defaults; bad unicode escape loads defaults; the O2 gate (closed floating panel loads no float rect); prev-key round-trip + reopen restores |
-| V-O2-10 | guarded-builder drill | throwing inventory builder text; inventory strip slot (index 2); builder-less registry panel falls back to its registry title; chat.im title "Messages" |
+| V-O2-10 | guarded-builder drill | throwing inventory builder text; inventory a launcher panel now (strip -1); builder-less registry panel falls back to its registry title; chat.im title "Messages" |
 | V-O2-11 | raise from closed opens the floating dialog | raise reports FLOATING (the re-read); dialog visible on first raise; 480×360 rect; close hides; re-raise re-shows with identical state; unknown id INVALID; raising an open docked panel is a no-op |
 | V-O2-13 | live resize + maximised open (modernization 2026-12-04; the PC's V-O2-12 — Linux V-O2-12 was the old meta vector, renumbered to V-O2-14) | resizeViewport(1600, 900) reports a change; chat dock re-lays (0, 780, 1600, 120); minimap corner follows (1408, 588, 192, 192); friends keeps LEFT (0, 56, 320, 724); slots survive; same-size / 0×0 / negative / NULL resizes are no-ops; docked opens maximised, tabbed keeps 880×560 |
 | V-O2-14 | the whole vector set ran | o2Run == 12 before this vector's own increment |
@@ -463,10 +475,11 @@ stored state).
   config: AppConfig.save() drops unknown keys, so writing
   layout keys into it loses them on every save.
 - A closed floating panel maps NOWHERE in the live slot —
-  do not read its FLOATING home as a live location (V-O2-4).
-- STRIP is checked before the floating-default arm: an
-  unmigrated floating panel (profile/transactions) is a
-  strip tab, not a dialog (V-O2-4).
+  do not read its LAUNCHER home as a live location (V-O2-4).
+  The launcher is a raise target, like the FLOATING arm.
+- STRIP is checked before the floating-default arm, and the
+  LAUNCHER arm is checked before it too: a closed migrated
+  panel maps LAUNCHER, never FLOATING (V-O2-4).
 - The first raise of a closed floating panel shows no
   dialog unless the state is re-read after opening
   (V-O2-11).

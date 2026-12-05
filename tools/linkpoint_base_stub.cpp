@@ -23993,7 +23993,12 @@ static const O1RegistryRow kO1Registry[] = {
      LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
          LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
      0, 1, 1, 1, 0},
-    {"mute_list", "2050", "MUTE LIST", LP_DOCK_HIDDEN,
+    /* Pass 2 (O4, be19cf5b slice 7, mirror cycle 145):
+     * default FLOATING, not HIDDEN — HIDDEN as a default
+     * slot made openPanel a no-op (it restores prevSlot ?:
+     * defaultSlot), so the panel could never be raised from
+     * the PANELS launcher. FLOATING is in its allowed set. */
+    {"mute_list", "2050", "MUTE LIST", LP_DOCK_FLOATING,
      LP_LAYOUT_SLOT_BIT(LP_DOCK_LEFT) | LP_LAYOUT_SLOT_BIT(LP_DOCK_RIGHT) |
          LP_LAYOUT_SLOT_BIT(LP_DOCK_FLOATING) | LP_LAYOUT_SLOT_BIT(LP_DOCK_HIDDEN),
      0, 1, 1, 1, 0},
@@ -25690,6 +25695,20 @@ static const char* kO2Migrated[] = {
     "offers", "settings", "camera", "voice",
 };
 
+/* Migrated in O4 pass 2 (PcDockedSessionWindow.migratedPanelIds,
+ * be19cf5b slice 7, mirror cycle 145): profile, groups,
+ * transactions, search, inventory, mute_list, area_search,
+ * blacklist, animation_override, poser, photo_tools,
+ * material_editor, automation, text_mode. Together with
+ * the O2 set this is THE migrated set (24 ids) — the one
+ * source for the legacy strip and the PANELS launcher. */
+static const char* kO4Migrated[] = {
+    "profile", "groups", "transactions", "search", "inventory",
+    "mute_list", "area_search", "blacklist", "animation_override",
+    "poser", "photo_tools", "material_editor", "automation",
+    "text_mode",
+};
+
 static int o2_tab_index(const char* id) {
     if (id == nullptr) return -1;
     for (int i = 0; i < LP_LAYOUT_DOCKED_TAB_COUNT; i++) {
@@ -25702,6 +25721,9 @@ static int o2_is_migrated_id(const char* id) {
     if (id == nullptr) return 0;
     for (size_t i = 0; i < sizeof(kO2Migrated) / sizeof(kO2Migrated[0]); i++) {
         if (std::strcmp(kO2Migrated[i], id) == 0) return 1;
+    }
+    for (size_t i = 0; i < sizeof(kO4Migrated) / sizeof(kO4Migrated[0]); i++) {
+        if (std::strcmp(kO4Migrated[i], id) == 0) return 1;
     }
     return 0;
 }
@@ -25858,11 +25880,28 @@ static LpLayoutDockedHome o2_home_impl(const LpLayoutState* state,
         return LP_DOCKED_HOME_CORNER;
     }
     if (ps.open) return LP_DOCKED_HOME_DOCKED;
-    /* STRIP is checked BEFORE the floating-default arm, so
-     * unmigrated floating panels (profile/transactions)
-     * map to the strip, where the adapter hosts them. */
+    /* STRIP is checked BEFORE the floating-default arm.
+     * Since O4 pass 2 no registry id is unmigrated any
+     * more, so this arm fires for no registry panel today
+     * (profile/transactions used to map here; they are
+     * migrated now and reach LAUNCHER through the arm
+     * below). The only strip id left, asset_upload, is
+     * non-registry and reaches STRIP through the
+     * has_builder arm above. The arm stays: the rule is
+     * still the rule if a future migration ever
+     * un-migrates a panel. */
     if (lp_layout_docked_in_legacy_strip(panel_id)) {
         return LP_DOCKED_HOME_STRIP;
+    }
+    /* O4 pass 2: a closed migrated panel's home is the
+     * PANELS launcher (it raises on click) — checked
+     * BEFORE the floating-default arm, so the migrated
+     * profile/transactions/mute_list map LAUNCHER, not
+     * FLOATING. Only in the home chain (with_raise_target):
+     * in the live slot a closed panel maps NOWHERE — the
+     * launcher is a raise target, not a live location. */
+    if (with_raise_target && o2_is_migrated_id(panel_id)) {
+        return LP_DOCKED_HOME_LAUNCHER;
     }
     if (with_raise_target) {
         LpPanelDef def;
@@ -26006,6 +26045,238 @@ LpStatus lp_layout_docked_unavailable_text(const char* panel_id,
     if (text.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
     std::memcpy(out, text.c_str(), text.size() + 1);
     return LP_OK;
+}
+
+/* ---- O4 panels launcher (mirror cycle 145, Dec 4, 2026:
+ * linkpoint-pc be19cf5b slice 7 / local c257520) -------- */
+/* PURE ADAPTER DECISIONS — the stub implements the O4
+ * contract FOR REAL: the 24-id migrated set (shared with
+ * the strip), the launcher entries over an explicit
+ * builder set (registry order, bridge extras last),
+ * the "Close <title>" / title labels from the live state,
+ * the toggle (open closes, closed raises — the V-O2-11
+ * re-read), and the guarded-builder once-only cache.
+ * The live Qt widgets (QToolButton "PANELS ▾" + QMenu)
+ * are shell-side; the harness vectors V-O4-1..V-O4-8 are
+ * the conformance suite the real .so must reproduce. */
+
+static int o4_has_builder(const char* const* builder_ids,
+                          int builder_count, const char* id) {
+    if (builder_ids == nullptr || builder_count <= 0 ||
+        id == nullptr) {
+        return 0;
+    }
+    for (int i = 0; i < builder_count; i++) {
+        if (builder_ids[i] != nullptr &&
+            std::strcmp(builder_ids[i], id) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Copy the launcher entry at ordinal index into out, or
+ * return 0: registry order first (migrated registry ids
+ * with a builder), then bridge extras (migrated builders
+ * with no registry def — chat.im today) in builder order,
+ * duplicates collapsed. */
+static int o4_launcher_id_at(const char* const* builder_ids,
+                              int builder_count, int index,
+                              char* out, size_t out_len) {
+    if (builder_ids == nullptr || builder_count <= 0 ||
+        index < 0 || out == nullptr || out_len == 0) {
+        return 0;
+    }
+    int at = 0;
+    for (int i = 0; i < LP_LAYOUT_REGISTRY_COUNT; i++) {
+        LpPanelDef def;
+        if (lp_layout_panel_def(i, &def) != LP_OK) continue;
+        if (!o2_is_migrated_id(def.id)) continue;
+        if (!o4_has_builder(builder_ids, builder_count, def.id)) {
+            continue;
+        }
+        if (at == index) {
+            if (std::strlen(def.id) + 1 > out_len) return 0;
+            std::strcpy(out, def.id);
+            return 1;
+        }
+        at++;
+    }
+    for (int b = 0; b < builder_count; b++) {
+        const char* id = builder_ids[b];
+        if (id == nullptr || id[0] == '\0') continue;
+        if (o1_registry_index(id) >= 0) continue;
+        if (!o2_is_migrated_id(id)) continue;
+        int dup = 0;
+        for (int j = 0; j < b; j++) {
+            if (builder_ids[j] != nullptr &&
+                std::strcmp(builder_ids[j], id) == 0) {
+                dup = 1;
+                break;
+            }
+        }
+        if (dup) continue;
+        if (at == index) {
+            if (std::strlen(id) + 1 > out_len) return 0;
+            std::strcpy(out, id);
+            return 1;
+        }
+        at++;
+    }
+    return 0;
+}
+
+int lp_layout_panels_launcher_count(const char* const* builder_ids,
+                                    int builder_count) {
+    if (builder_ids == nullptr || builder_count <= 0) return 0;
+    int n = 0;
+    char id[32];
+    while (o4_launcher_id_at(builder_ids, builder_count, n, id,
+                             sizeof(id))) {
+        n++;
+    }
+    return n;
+}
+
+LpStatus lp_layout_panels_launcher_id(const char* const* builder_ids,
+                                      int builder_count, int index,
+                                      char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    if (!o4_launcher_id_at(builder_ids, builder_count, index, out,
+                           out_len)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_layout_panels_launcher_entry_label(
+    const LpLayoutState* state, const char* id, char* out,
+    size_t out_len) {
+    if (id == nullptr || id[0] == '\0' || out == nullptr ||
+        out_len == 0) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* Title: the tab title (the live window's titles map
+     * is exactly the tab titles — Main.kt:3385), else the
+     * registry title, else the id itself (the PC's
+     * titles[id] ?: def?.title ?: id fallback). */
+    char title[64];
+    if (lp_layout_docked_tab_title(id, title, sizeof(title)) !=
+        LP_OK) {
+        std::strncpy(title, id, sizeof(title) - 1);
+        title[sizeof(title) - 1] = '\0';
+    }
+    int open = 0;
+    if (state != nullptr) {
+        LpPanelState ps;
+        if (lp_layout_panel_state(state, id, &ps) == LP_OK) {
+            open = ps.open;
+        }
+    }
+    /* An id with no panel state (chat.im — a Chat mode,
+     * not a registry panel) is never open, so its label
+     * is the bare title. */
+    std::string label =
+        open ? std::string("Close ") + title : std::string(title);
+    if (label.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, label.c_str(), label.size() + 1);
+    return LP_OK;
+}
+
+LpStatus lp_layout_panels_launcher_toggle(LpLayoutState* state,
+                                          const char* id,
+                                          int* out_raised) {
+    if (state == nullptr || out_raised == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* The launcher offers migrated panels only. */
+    if (!o2_is_migrated_id(id)) return LP_INVALID_ARGUMENT;
+    LpPanelState ps;
+    if (lp_layout_panel_state(state, id, &ps) != LP_OK) {
+        return LP_INVALID_ARGUMENT;
+    }
+    if (ps.open) {
+        LpStatus st = lp_layout_close_panel(state, id);
+        if (st != LP_OK) return st;
+        *out_raised = 0;
+        return LP_OK;
+    }
+    /* Closed panels raise: open, then re-read (the
+     * V-O2-11 raise rule — lp_layout_docked_raise_panel
+     * does both). */
+    int floating = 0;
+    LpStatus st = lp_layout_docked_raise_panel(state, id, &floating);
+    if (st != LP_OK) return st;
+    *out_raised = 1;
+    return LP_OK;
+}
+
+/* The guarded-builder cache: one slot per known panel id
+ * (registry + tab extras share the id space; 25 tabs +
+ * 32 registry ids overlap heavily, 40 slots cover both
+ * with room). built is 0 until the builder runs once. */
+struct LpGuardedPanelCache {
+    char ids[40][32];
+    int built[40];
+    int count;
+};
+
+LpGuardedPanelCache* lp_layout_guarded_cache_create(void) {
+    LpGuardedPanelCache* cache = new (std::nothrow) LpGuardedPanelCache();
+    if (cache == nullptr) return nullptr;
+    std::memset(cache, 0, sizeof(*cache));
+    return cache;
+}
+
+void lp_layout_guarded_cache_destroy(LpGuardedPanelCache* cache) {
+    delete cache;
+}
+
+static int guarded_index(const LpGuardedPanelCache* cache,
+                         const char* id) {
+    if (cache == nullptr || id == nullptr) return -1;
+    for (int i = 0; i < cache->count; i++) {
+        if (std::strcmp(cache->ids[i], id) == 0) return i;
+    }
+    return -1;
+}
+
+LpStatus lp_layout_guarded_build(LpGuardedPanelCache* cache,
+                                 const char* id, int* out_ran) {
+    if (cache == nullptr || out_ran == nullptr) {
+        return LP_INVALID_ARGUMENT;
+    }
+    /* Known ids only: a tab slot or a registry def. */
+    if (id == nullptr || id[0] == '\0' ||
+        (o2_tab_index(id) < 0 && o1_registry_index(id) < 0)) {
+        return LP_INVALID_ARGUMENT;
+    }
+    int idx = guarded_index(cache, id);
+    if (idx >= 0) {
+        /* Served from the cache: the builder does NOT run
+         * again, and nothing is re-logged. */
+        *out_ran = 0;
+        return LP_OK;
+    }
+    if (cache->count >= 40) return LP_INVALID_ARGUMENT;
+    std::strncpy(cache->ids[cache->count], id, 31);
+    cache->ids[cache->count][31] = '\0';
+    cache->built[cache->count] = 1;
+    cache->count++;
+    *out_ran = 1;
+    return LP_OK;
+}
+
+int lp_layout_guarded_build_count(const LpGuardedPanelCache* cache,
+                                  const char* id) {
+    if (cache == nullptr) return -1;
+    if (id == nullptr || id[0] == '\0' ||
+        (o2_tab_index(id) < 0 && o1_registry_index(id) < 0)) {
+        return -1;
+    }
+    int idx = guarded_index(cache, id);
+    if (idx < 0) return 0;
+    return cache->built[idx];
 }
 
 /* ---- Gamepad controller mapping visualizer (mirror cycle
