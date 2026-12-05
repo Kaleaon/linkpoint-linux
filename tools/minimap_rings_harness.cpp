@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: MIT
  *
  * ONLY slice 4 of the 13-file be19cf5b bundle: the three
- * chat-range rings (Whisper 10 m / Chat 20 m / Shout 96 m), the
+ * chat-range rings (Whisper 10 m / Chat 20 m / Shout 100 m), the
  * ring radius at a zoom span, the visible-rings filter, the
  * camera bearing from the orbit camera's yaw (-yaw, 0 = north),
  * the bearing point on the north-up canvas, and the camera FOV
@@ -31,11 +31,11 @@
  * Traps this harness pins (do not "fix" them): a ring larger
  * than the span is NOT drawn, never clipped into a lie
  * (radius <= canvas/2 is the draw test); the shout ring is
- * 96.0 m as landed on PC — the SL wiki documents shout as
- * 100 m and 96 appears nowhere else in the PC tree
- * (K-MM-R1: Firestorm-source confirmation owed; the mirror
- * coordinator confirms and fixes all five together if 100 is
- * right — never silently corrected here); the wedge comes
+ * 100.0 m (K-MM-R1, RESOLVED cycle 146: Firestorm draws it
+ * at LFSimFeatureHandler::shoutRange(), default 100 —
+ * llnetmap.cpp:893 + lfsimfeaturehandler.cpp:39; the 96.0 m
+ * as-shipped value was wrong and is corrected here, never
+ * silently); the wedge comes
  * from the orbit camera's yaw, never from a guessed heading
  * — ROTATE stays M3-gated and there is no heading symbol;
  * the wedge radius is 0.55 x centre and the half-angle is
@@ -94,9 +94,9 @@ int main() {
           rc == 1 && std::strcmp(ring.label, "Chat") == 0 &&
               deq(ring.range_m, 20.0, 1e-9));
     rc = lp_minimap_range_ring(2, &ring);
-    check("V-MM-R1c ring 2 is Shout 96 m (K-MM-R1: SL documents 100 m)",
+    check("V-MM-R1c ring 2 is Shout 100 m (K-MM-R1 resolved cycle 146: Firestorm shoutRange() default 100)",
           rc == 1 && std::strcmp(ring.label, "Shout") == 0 &&
-              deq(ring.range_m, 96.0, 1e-9));
+              deq(ring.range_m, 100.0, 1e-9));
     check("V-MM-R1d ring table has exactly 3 entries",
           LP_MINIMAP_RING_COUNT == 3);
     check("V-MM-R1e ring index 3 is out of range (rc 0, no fill)",
@@ -113,8 +113,8 @@ int main() {
     check("V-MM-R2b radius(10 m, span 64 m, 300 px) == 46.875 px",
           deq(lp_minimap_ring_radius_px(10.0, 64.0f, 300), 46.875,
               0.01));
-    check("V-MM-R2c radius(96 m, span 256 m, 300 px) == 112.5 px",
-          deq(lp_minimap_ring_radius_px(96.0, 256.0f, 300), 112.5,
+    check("V-MM-R2c radius(100 m, span 256 m, 300 px) == 117.1875 px",
+          deq(lp_minimap_ring_radius_px(100.0, 256.0f, 300), 117.1875,
               0.01));
     check("V-MM-R2d radius(20 m, span 64 m, 300 px) == 93.75 px",
           deq(lp_minimap_ring_radius_px(20.0, 64.0f, 300), 93.75,
@@ -168,9 +168,9 @@ int main() {
     check("V-MM-R3h visible with canvas 0 is invalid (-1)",
           lp_minimap_visible_rings(128.0f, 0, rings, 3) == -1);
     check("V-MM-R3i shout ring at the edge: radius 150 px == canvas/2 is drawn",
-          deq(lp_minimap_ring_radius_px(96.0, 192.0f, 300), 150.0,
+          deq(lp_minimap_ring_radius_px(100.0, 200.0f, 300), 150.0,
               0.01) &&
-              lp_minimap_visible_rings(192.0f, 300, rings, 3) == 3);
+              lp_minimap_visible_rings(200.0f, 300, rings, 3) == 3);
 
     /* V-MM-R4 — camera bearing is -yaw (PC SelfTest vectors). */
     check("V-MM-R4a bearing(yaw 0) == 0 deg (north)",
@@ -284,9 +284,9 @@ int main() {
               lp_minimap_ring_radius_px(10.0, span, 300) <
                       lp_minimap_ring_radius_px(20.0, span, 300) &&
                   lp_minimap_ring_radius_px(20.0, span, 300) <
-                      lp_minimap_ring_radius_px(96.0, span, 300));
+                      lp_minimap_ring_radius_px(100.0, span, 300));
         check("V-MM-R7c shout ring at MEDIUM is outside the edge circle",
-              lp_minimap_ring_radius_px(96.0, span, 300) > 150.0);
+              lp_minimap_ring_radius_px(100.0, span, 300) > 150.0);
     }
 
     std::printf("minimap_rings: %d checks, %d failures\n", checks, failures);

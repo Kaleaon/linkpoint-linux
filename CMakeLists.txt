@@ -2093,7 +2093,7 @@ target_include_directories(inventory_favourites_harness PRIVATE include)
 # linkpoint-pc remote main be19cf5b ("Modernization pass 2:
 # ..., minimap range rings + camera wedge, ...", local twin
 # c257520). ONLY slice 4: the three chat-range rings
-# (Whisper 10 m / Chat 20 m / Shout 96 m), the ring radius
+# (Whisper 10 m / Chat 20 m / Shout 100 m), the ring radius
 # at a zoom span, the visible-rings filter, the camera
 # bearing from the orbit camera's yaw (-yaw, 0 = north),
 # the bearing point, and the camera FOV wedge (centre +

@@ -44,8 +44,9 @@
  * enabled flag defaults OFF — the user's preset is never
  * changed silently until they opt in; there is NO VRAM
  * counter anywhere (the preset ladder IS the texture/VRAM
- * discipline); the shout-ring 96 m question (K-MM-R1) is
- * unrelated and stays open in the minimap section.
+ * discipline); the shout-ring question (K-MM-R1) is resolved
+ * in the minimap section (100 m, cycle 146) and is unrelated
+ * here.
  *
  * NOTE on the check count: this harness counts checks live
  * (the `checks` counter, printed at the end) instead of a

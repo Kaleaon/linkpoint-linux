@@ -9,10 +9,14 @@ slice 1 (cycle 138), chat modernisation (cycle 139), inventory
 favourites (cycle 140), adaptive quality (slice 5), font scaling
 (slice 6) and the O4 panels (slice 7) are NOT in this document.
 
+Cycle 146 amendment (Dec 4, 2026): shout ring 96.0 → 100.0 m
+(K-MM-R1 RESOLVED — Firestorm `LFSimFeatureHandler::shoutRange()`
+defaults to 100; see §6).
+
 ## §1 — What slice 4 is
 
 Firestorm minimap parity (per the PC comment): the SL voice/chat
-ranges — whisper 10 m, say 20 m, shout 96 m — drawn as concentric
+ranges — whisper 10 m, say 20 m, shout 100 m — drawn as concentric
 rings around the self marker so range reads at a glance, plus a
 camera FOV wedge showing where the 3D camera looks, from the orbit
 camera's real yaw. The rings use the same scale as the U-79
@@ -31,7 +35,7 @@ The rings are white at alpha 110 with the label drawn at
 |---|---|---|
 | Whisper ring | 10.0 m | PC `MINIMAP_RANGE_RINGS` |
 | Chat ring | 20.0 m | PC `MINIMAP_RANGE_RINGS` |
-| Shout ring | 96.0 m | PC `MINIMAP_RANGE_RINGS` — see K-MM-R1 |
+| Shout ring | 100.0 m | Firestorm `LFSimFeatureHandler::shoutRange()`, default 100 (llnetmap.cpp:893, lfsimfeaturehandler.cpp:39) — K-MM-R1 resolved cycle 146 |
 | Ring radius | `range_m * (canvas_px / span_m)` | PC `minimapRingRadiusPx` |
 | Visible test | `radius <= canvas_px / 2` | PC `visibleRangeRings` |
 | Camera bearing | `-yaw`, normalised to [0, 360) | PC `cameraBearingDegrees` |
@@ -45,8 +49,8 @@ The rings are white at alpha 110 with the label drawn at
 Zoom spans are the pinned U-79 values (CLOSE 64 / MEDIUM 128 /
 FAR 256 m). At CLOSE and MEDIUM only Whisper + Chat fit inside the
 edge circle; at FAR all three fit. The shout ring's radius at
-MEDIUM (225 px on a 300 px canvas) is outside the edge circle
-(150 px) — it appears only at FAR (112.5 px).
+MEDIUM (234.375 px on a 300 px canvas) is outside the edge circle
+(150 px) — it appears only at FAR (117.1875 px).
 
 Camera bearing: forward2d is (-sin yaw, cos yaw), whose bearing
 (atan2(dx, dy), clockwise from north) is exactly -yaw. Yaw 0 =
@@ -87,18 +91,18 @@ Mirroring the PC SelfTest V-P2 minimap vectors, plus the cases PC
 skips:
 
 - V-MM-R1 — the pinned ring table: Whisper 10 m, Chat 20 m,
-  Shout 96 m; exactly 3 entries; index 3 / -1 out of range;
+  Shout 100 m; exactly 3 entries; index 3 / -1 out of range;
   NULL out invalid.
 - V-MM-R2 — radius golden: 20 m at span 128 m on 300 px =
-  46.875 px (PC vector); 10 m at 64 m = 46.875 px; 96 m at
-  256 m = 112.5 px; 20 m at 64 m = 93.75 px; 0 m = 0 px;
+  46.875 px (PC vector); 10 m at 64 m = 46.875 px; 100 m at
+  256 m = 117.1875 px; 20 m at 64 m = 93.75 px; 0 m = 0 px;
   span 0 / canvas 0 / negative / NaN range all invalid.
 - V-MM-R3 — visible rings: CLOSE (64 m) shows Whisper + Chat;
   MEDIUM (128 m) shows Whisper + Chat (PC skips this case);
   FAR (256 m) shows all three; the pinned zoom spans drive the
   same counts; max_out 1 returns the full count 2 and fills 1;
   NULL out still returns the count; span/canvas 0 invalid; at
-  span 192 m the shout radius is exactly 150 px == canvas/2
+  span 200 m the shout radius is exactly 150 px == canvas/2
   and IS drawn (the test is `<=`, not `<`).
 - V-MM-R4 — bearing: yaw 0 = 0 deg (north); yaw -PI/2 = 90 deg
   (east, PC vector); yaw +PI/2 = 270 deg; yaw +/-PI = 180 deg;
@@ -144,13 +148,25 @@ already specifies.
 
 ## §6 — Traps, flags and gaps
 
-- K-MM-R1 (OPEN, coordinator-owned): the shout ring is 96.0 m
-  as landed on PC. The SL wiki documents shout as 100 m, and 96
-  appears nowhere else in the PC tree — no corroborating
-  constant. Landed as-shipped (96), never silently changed to
-  100. Firestorm-source confirmation is owed; the mirror
-  coordinator will confirm and fix all five platforms together
-  if 100 is right.
+- K-MM-R1 (RESOLVED mirror cycle 146, Dec 4, 2026): the shout
+  ring is 100.0 m, not the 96.0 m landed as-shipped on PC.
+  Firestorm `indra/newview/llnetmap.cpp:893` (master, blob
+  7aebc317d727bf0fc713501370d3294b2dc2063d) draws the shout ring
+  at `LFSimFeatureHandler::shoutRange()`; that handler defaults
+  to 100 (`lfsimfeaturehandler.cpp:39`, `mShoutRange(100)`, blob
+  79c93ef5db1bd2c7a6dd9a1aec96e7b7625fea09), overridable per-sim
+  only via the `"shout-range"` OpenSimExtras feature (:105,
+  default 100), reset to 100 on region change (:263) — and the
+  commented-out upstream lines just above (:890) drew
+  `drawRing(100.0, ...)`. No 96 appears anywhere in
+  Firestorm's chat-range path (the only "96" in llnetmap.cpp
+  is inside 4096, `MAP_SCALE_MAX`). The official viewer's
+  current develop llnetmap.cpp has no chat-ring drawing at
+  all (blob c9dd6c97704e789fc5526c6368781f5b6fc576ff), so
+  Firestorm is the governing minimap source. The ring table,
+  the harness goldens and this doc changed together this
+  cycle; the other four platforms fix together per the
+  coordinator's rule.
 - K-MM-R2 (float residue): a yaw of exactly +/-2PI as a float
   is not exactly 2PI, so the bearing lands at 359.99999... deg
   rather than 0. That is north within tolerance — the shell
@@ -188,6 +204,9 @@ already specifies.
   no wedge with no 3D view.
 - L-MM-R3: RINGS toggle hides/shows the rings without touching
   markers, waypoint or wedge.
-- L-MM-R4: shout-ring value resolved (K-MM-R1) — if 100 m is
-  confirmed, the ring table, the harness goldens and this doc
-  change together on all five platforms.
+- L-MM-R4: shout-ring value resolved (K-MM-R1) — 100 m
+  confirmed from Firestorm source this cycle (cycle 146);
+  the ring table, the harness goldens and this doc changed
+  together; the live leg (rings drawn at CLOSE/MEDIUM/FAR
+  with the shout ring at 100 m) still waits on the .so +
+  a live session.

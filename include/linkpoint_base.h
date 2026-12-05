@@ -15440,7 +15440,7 @@ LpStatus lp_minimap_waypoint_teleport(void);
  *
  * What slice 4 is (Firestorm minimap parity, per the PC
  * comment): the SL voice/chat ranges — whisper 10 m, say
- * 20 m, shout 96 m — drawn as concentric rings around the
+ * 20 m, shout 100 m — drawn as concentric rings around the
  * self marker so range reads at a glance, plus a camera
  * FOV wedge showing where the 3D camera looks, from the
  * orbit camera's real yaw. The rings use the same scale as
@@ -15472,14 +15472,25 @@ LpStatus lp_minimap_waypoint_teleport(void);
  * to freeze. (The U-79 +4 PROPOSED-ONLY verbs stand
  * unchanged above.)
  *
- * K-MM-R1 (flag, not silently corrected): PC pins the
- * shout ring at 96.0 m. The SL wiki documents shout as
- * 100 m (whisper 10 / say 20 / shout 100), and 96 appears
- * nowhere else in the PC tree — no corroborating constant.
- * The 96 m value is landed verbatim as-shipped; Firestorm-
- * source confirmation is owed, and the mirror coordinator
- * will confirm and fix all five platforms together if 100
- * is right. The harness pins 96.0 as the landed value.
+ * K-MM-R1 (RESOLVED mirror cycle 146, Dec 4, 2026): the
+ * source says 100, so the ring is 100.0 m. Firestorm
+ * indra/newview/llnetmap.cpp:893 (master, blob
+ * 7aebc317d727bf0fc713501370d3294b2dc2063d) draws the shout
+ * ring at LFSimFeatureHandler::shoutRange(); that handler
+ * defaults to 100 (lfsimfeaturehandler.cpp:39,
+ * mShoutRange(100), blob
+ * 79c93ef5db1bd2c7a6dd9a1aec96e7b7625fea09), overridable
+ * per-sim only via the "shout-range" OpenSimExtras feature
+ * (:105, default 100), reset to 100 on region change
+ * (:263) — and the commented-out upstream lines just above
+ * (:890) drew drawRing(100.0, ...). No 96 appears anywhere
+ * in Firestorm's chat-range path (the only "96" in
+ * llnetmap.cpp is inside 4096, MAP_SCALE_MAX). The 96 m
+ * as-shipped value was wrong; the harness now pins 100.0.
+ * The official viewer's current develop llnetmap.cpp has
+ * no chat-ring drawing at all (blob
+ * c9dd6c97704e789fc5526c6368781f5b6fc576ff), so Firestorm
+ * is the governing minimap source here.
  *
  * Pure helpers in this section (lp_minimap_range_ring,
  * lp_minimap_ring_radius_px, lp_minimap_visible_rings,
@@ -15504,7 +15515,7 @@ typedef struct LpMinimapRangeRing {
 #define LP_MINIMAP_RING_COUNT 3
 #define LP_MINIMAP_RING_WHISPER_M 10.0
 #define LP_MINIMAP_RING_CHAT_M 20.0
-#define LP_MINIMAP_RING_SHOUT_M 96.0
+#define LP_MINIMAP_RING_SHOUT_M 100.0
 
 /* Camera wedge: half-angle around the camera bearing (PC
  * default 30.0 deg) and radius as a fraction of the canvas
@@ -15514,7 +15525,7 @@ typedef struct LpMinimapRangeRing {
 
 /*
  * lp_minimap_range_ring — the i-th pinned ring (0 = Whisper
- * 10 m, 1 = Chat 20 m, 2 = Shout 96 m). Fills `out`.
+ * 10 m, 1 = Chat 20 m, 2 = Shout 100 m). Fills `out`.
  * Returns 1 on success, 0 for an out-of-range index,
  * -1 for a NULL out. Pure helper: computed for real by
  * the stub.
