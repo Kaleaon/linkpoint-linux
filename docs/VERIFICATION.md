@@ -15082,3 +15082,48 @@ Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
 local 1eb2eb4 -> remote 143e61973a5ff975bced75a7bc2cdcb16d190835
 (remote tree fc6dc39d == local tree, parent 02af941a, verified;
 remote head re-read after = 143e6197, no 422, first attempt).
+
+## Mirror cycle 181 (Dec 5, 2026) — Android aurora / god rays (c6c98df0)
+
+Verified: aurora_god_rays harness compiles clean
+(g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, 196/196
+[ok] (the three trunk tests transcribed — facing low sun,
+away from sun, underwater; night moon; high noon normal
+vs force preview; bloom + fog vs the glow toggle — plus
+exact frame goldens from an independent Python reference
+model of the trunk solver, envelope edges incl. the 0.78
+cloud-accent base and the aspect/FOV clamps, phase wrap,
+the 0.001 intensity cutoff, the 0.005 visibility gate,
+the water-fog density rules incl. the viewer
+negative-density bug case, the fog-sync hash goldens
+45689 dry / 3409 underwater, and NULL/NaN argument
+validation). The solver is pure math and the stub
+computes it for real; there is no session verb for this
+surface. One counting correction owned in-cycle (same
+class as cycle 178): the sweep grep counts only
+indented "  [ok]" lines, and i18n_catalogue_harness
+prints "[ok]" at column 0 — its run_all.log line read
+ok=0 while its .out shows 48 checks, 0 failures; the
+line was corrected to ok=48 (verified the only harness
+printing column-0 [ok], and no column-0 [FAIL] exists
+anywhere), so the suite total is 10555 = 10359 + 196.
+Full suite TOTAL 10555 [ok] across 116 harnesses (10359
+cycle-180 baseline + 196 new — exact; sorted diff vs
+scratch-c180-linux/run_all.log shows zero drift, the only
+added line is aurora_god_rays_harness), 0 "  [FAIL]"
+lines anywhere, zero compile warnings, all exits 0. Run
+log at goal hidden_files/scratch-c181-linux/run_all.log
+(binaries removed after the run, logs kept; the stub was
+compiled once to stub.o and reused). Local OpenSim
+answers on 127.0.0.1:9000 (HTTP 404 = grid listening;
+grid was UP at cycle start and at sweep close, no
+restore needed); nothing downloaded. Disk 58 GB free at
+cycle close — ABOVE the 55 GB floor.
+
+Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
+local 2a87dd6 -> remote ac4a0d3fd6d281beae133cb6ffa2cdb0a4fa2a8a
+(remote tree 4432d06b == local tree, parent e70df9ba, verified;
+remote head re-read after = ac4a0d3f, no 422, first attempt —
+the first invocation passed the repo name instead of the
+repo dir and failed before any API call; retried with the
+dir and it landed first try).
