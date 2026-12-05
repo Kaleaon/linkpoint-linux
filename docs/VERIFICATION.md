@@ -14993,3 +14993,8 @@ prior cycles). Local OpenSim answers on 127.0.0.1:9000
 (HTTP 404 = grid listening; grid was UP at cycle start and
 close, no restore needed); nothing downloaded. Disk 59 GB
 free at cycle close — ABOVE the 55 GB floor.
+
+Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
+local 17431a6 -> remote 106b8af2b8674671826cdc30ff812977427ad823
+(remote tree 321e7326 == local tree, parent 8c0e97d3, verified;
+remote head re-read after = 106b8af2, no 422, first attempt).
