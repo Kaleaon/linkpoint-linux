@@ -205,16 +205,14 @@ Qt 6 widgets in the shell — no Qt symbols in the contract.
    happens. Fix: surface a "Resident not nearby" notice
    like `startFollowAvatar` does.
 
-## 7. The 7c1b7849 delta — QUEUED for cycle 185
+## 7. The 7c1b7849 delta — LANDED in cycle 186 (Android d6a4cc1c)
 
 The PR #24 merge (7c1b7849, parents c1c850b5 + b82d864b)
-is **not** ported here: CI #91 on the merge is red (two
-merge-resolution artifacts — a deleted `circuitSentAt`
-variable still referenced by the LocalGrid test, and the
-`nrmLen` → `transformedLength` rename split across the
-shader helper and its test). It is queued for cycle 185
-once CI is green. What is recorded as the rule, so the
-next cycle ports the right thing:
+was repaired by Android commit d6a4cc1c ("fix(ci): repair
+PR #24 merge — restore circuitSentAt + align normal-guard
+name", CI #92 green, shipped v2.0.0.102) and is mirrored
+here in cycle 186. The merge had two merge-resolution
+artifacts; each lands (or is recorded) as follows:
 
 - **The real UDP fix** is the `.let` form in
   LocalGridServer: `.let { existing -> …; active }` — the
@@ -225,12 +223,29 @@ next cycle ports the right thing:
   copied as a design — it worked around the server acking
   the first packet to a placeholder address, and it was
   removed by the merge.
-- **The aurora rename**: the shader helper local `nrmLen`
-  becomes `transformedLength` in all four helper copies
-  (branch intent, d8cae133), and the test pins
-  `"transformedLength > 1e-5"`. The c1c850b5 form in this
-  cycle keeps the `nrmLen` local and the 1e-5 threshold —
-  the rename rides with the merge, not before it.
+- **The aurora rename — LANDED**: the shader helper local
+  `nrmLen` becomes `transformedLength` in all four helper
+  copies (GlesShaderLibrary.kt, +8/−8), and the test pins
+  `"transformedLength > 1e-5"`. On Linux the same rename is
+  `lp_aurora_transform_normal` (header doc + stub local,
+  cycle 184 form): `transformedLength`, 1e-5 guard,
+  (0, 0, 1) fallback — the rename changes no numbers. The
+  radar harness pins the guard boundary at F09/F10
+  (transformedLength 2e-5 normalises, 5e-6 falls back),
+  the Linux form of the trunk's GlesEngineTest :165 pin.
+- **The `circuitSentAt` restoration — VERIFIED-ALREADY
+  (no contract surface)**: d6a4cc1c restores one line in
+  LocalGridServerTest.kt only — `var circuitSentAt =
+  System.currentTimeMillis()` right after the first
+  UseCircuitCode send. It is test scaffolding, not
+  protocol: the Linux LocalGrid contract (cycle 180)
+  declares no send-timestamp surface — no `circuitSentAt`,
+  no `movementSentAt`, no per-send timestamp verb — and
+  nothing in it dropped a declaration. The send ORDER the
+  timestamp measures (first UseCircuitCode, then
+  CompleteAgentMovement) is already pinned in §5 above.
+  Nothing to land; recorded here so the next audit does
+  not re-raise it as a missing symbol.
 
 ## 8. Map / radar — Linux parameters
 

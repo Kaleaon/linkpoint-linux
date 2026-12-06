@@ -31749,12 +31749,12 @@ LpStatus lp_aurora_transform_normal(const float* transform,
              cxy[1] * normal[2];
     raw[2] = cyz[2] * normal[0] + czx[2] * normal[1] +
              cxy[2] * normal[2];
-    float len = std::sqrt(raw[0] * raw[0] + raw[1] * raw[1] +
-                          raw[2] * raw[2]);
-    if (len > LP_AURORA_TRANSFORM_NORMAL_EPS) {
-        out[0] = raw[0] / len;
-        out[1] = raw[1] / len;
-        out[2] = raw[2] / len;
+    float transformedLength = std::sqrt(raw[0] * raw[0] + raw[1] * raw[1] +
+                                        raw[2] * raw[2]);
+    if (transformedLength > LP_AURORA_TRANSFORM_NORMAL_EPS) {
+        out[0] = raw[0] / transformedLength;
+        out[1] = raw[1] / transformedLength;
+        out[2] = raw[2] / transformedLength;
     } else {
         out[0] = 0.0f;
         out[1] = 0.0f;

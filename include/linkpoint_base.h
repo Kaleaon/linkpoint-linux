@@ -43972,9 +43972,13 @@ int lp_aurora_fog_apply(const LpAuroraAtmosphereFrame* frame,
  *
  * The 7c1b7849 delta (merge PR #24: the `.let` UDP fix in
  * LocalGridServer + the nrmLen -> transformedLength rename)
- * is QUEUED for cycle 185 once CI is green — it is NOT
- * ported here. The `.let` semantics are recorded as the rule
- * in docs/RADAR-PARITY-PARAMETERS.md §7: the server acks the
+ * LANDED on Linux in mirror cycle 186 (Android d6a4cc1c,
+ * "fix(ci): repair PR #24 merge", CI #92 green): the rename
+ * is lp_aurora_transform_normal (cycle 184) — its stub local
+ * is now `transformedLength`, the 1e-5 guard pinned by the
+ * radar harness F09/F10 boundary checks. The `.let`
+ * semantics are recorded as the rule in
+ * docs/RADAR-PARITY-PARAMETERS.md §7: the server acks the
  * FIRST UseCircuitCode to the stored peer. c1c850b5's
  * LocalGrid test resend workaround (resend UseCircuitCode
  * every 400 ms until acked) is NOT copied as a design.
@@ -44703,8 +44707,12 @@ int lp_radar_hit_test(float tap_x, float tap_y, float canvas_w,
  *   x = m[0].xyz; y = m[1].xyz; z = m[2].xyz;
  *   rawNrm = cross(y, z) * n.x + cross(z, x) * n.y
  *          + cross(x, y) * n.z;
- *   len = length(rawNrm);
- *   out = len > 1e-5 ? rawNrm / len : (0, 0, 1)
+ *   transformedLength = length(rawNrm);
+ *   out = transformedLength > 1e-5 ? rawNrm / transformedLength : (0, 0, 1)
+ * (d6a4cc1c renamed the trunk helper's local from `nrmLen` to
+ * `transformedLength` in all four copies; the stub follows the
+ * trunk name exactly, cycle 186. The rename changes no numbers:
+ * the 1e-5 guard and the (0, 0, 1) fallback are unchanged.)
  * `transform` is a float[16] column-major mat4 (transform[0]
  * is the first COLUMN); `normal` / `out` are vec3. Returns
  * LP_OK; LP_INVALID_ARGUMENT when any pointer is NULL.
@@ -44792,9 +44800,8 @@ LpStatus lp_aurora_transform_normal(const float* transform,
  * symbol is needed for it.
  *
  * The 7c1b7849 delta (.let UDP fix + nrmLen to transformedLength
- * rename) is NOT ported here — queued separately. The
- * transformedLength RULE is recorded where the pipeline touches
- * normal transforms: it is exactly lp_aurora_transform_normal
+ * rename) LANDED on Linux in mirror cycle 186 (Android d6a4cc1c):
+ * the transformedLength name is exactly lp_aurora_transform_normal
  * (cycle 184, already in this header) — inverse-transpose normal
  * via cofactor columns, 1e-5 zero-length guard, (0, 0, 1)
  * fallback, NO determinant-sign factor (unlike the PR #21

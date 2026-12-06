@@ -53,7 +53,10 @@
  *   of refusing a singular matrix;
  * - the c1c850b5 LocalGrid resend workaround is NOT a
  *   design (see docs/RADAR-PARITY-PARAMETERS.md §7);
- *   the 7c1b7849 `.let` UDP fix is queued for cycle 185.
+ *   the 7c1b7849 `.let` UDP fix is recorded as the rule in
+ *   §7, and the d6a4cc1c rename landed in cycle 186: the
+ *   stub local is `transformedLength`, guard pinned at
+ *   F09/F10.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -628,6 +631,26 @@ int main() {
                       LP_INVALID_ARGUMENT &&
                   lp_aurora_transform_normal(ident, n_x, nullptr) ==
                       LP_INVALID_ARGUMENT);
+        /* d6a4cc1c guard-boundary pin (the trunk's GlesEngineTest
+         * :165 "transformedLength > 1e-5"): diag(a, 1, 1) with
+         * n = (0, 1, 0) gives transformedLength = a exactly
+         * (cofactor ca = a), so a = 2e-5 normalises and a = 5e-6
+         * falls back. Column-major diag(a, 1, 1). */
+        const float thin_above[16] = {2e-5f, 0, 0, 0, 0, 1, 0, 0,
+                                      0,    0, 1, 0, 0, 0, 0, 1};
+        const float thin_below[16] = {5e-6f, 0, 0, 0, 0, 1, 0, 0,
+                                      0,    0, 1, 0, 0, 0, 0, 1};
+        const float n_y[3] = {0, 1, 0};
+        check("F09 transformedLength 2e-5 > 1e-5 normalises",
+              lp_aurora_transform_normal(thin_above, n_y, out) ==
+                      LP_OK &&
+                  feq(out[0], 0, 0.001f) && feq(out[1], 1, 0.001f) &&
+                  feq(out[2], 0, 0.001f));
+        check("F10 transformedLength 5e-6 < 1e-5 falls back",
+              lp_aurora_transform_normal(thin_below, n_y, out) ==
+                      LP_OK &&
+                  feq(out[0], 0, 0.001f) && feq(out[1], 0, 0.001f) &&
+                  feq(out[2], 1, 0.001f));
     }
 
     /* ---- §G teleport-to-avatar offset, home look-at, landmark names ---- */
