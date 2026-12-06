@@ -15323,3 +15323,78 @@ stub.o and reused). Local OpenSim answers on 127.0.0.1:9000
 (HTTP 404 = grid listening; grid was UP at cycle close, no
 restore needed). Nothing downloaded. Disk 57 GB free at cycle
 close — ABOVE the 55 GB floor.
+
+## Mirror cycle 186 (Dec 5, 2026) — Android PR #24 merge repair delta (d6a4cc1c)
+
+PRELIMINARY STEP — cycle 185 close-out. The brief's "interrupted
+cycle-185 work" was in fact complete on arrival: local HEAD 709c0ea
+(adaptive-optimization pipeline remainder) was already committed,
+its VERIFICATION.md record already written, its full-suite run log
+already in goal hidden_files/scratch-c185-linux/run_all.log (TOTAL
+10971 [ok] / 119 harnesses), and — verified at cycle-186 start via
+the GitHub API — remote main head e4aaf06d already carried the
+identical content (parent 92b06a81, tree a11f88cf == local 709c0ea
+tree). Nothing was left uncommitted and nothing needed re-pushing;
+the interruption was only the STATE.md completion line, which this
+cycle records. No cycle-185 file was touched.
+
+DELTA — Android remote commit d6a4cc1c "fix(ci): repair PR #24
+merge — restore circuitSentAt + align normal-guard name" (parent
+12562dbd; CI #92 SUCCESS, shipped v2.0.0.102, published 2026-12-05
+17:18:04 CST), read from the commit object via gh.py
+(GH_LIMIT=1000000; saved in scratch-c186-linux/commit-d6a4cc1c.json).
+Two files, +9/−8: GlesShaderLibrary.kt renames the shared
+transformNormal helper local `nrmLen` to `transformedLength` at all
+4 sites (guard `> 1e-5`, fallback (0,0,1) unchanged);
+LocalGridServerTest.kt restores `var circuitSentAt =
+System.currentTimeMillis()` after the first useCircuitCode send.
+
+(1) Naming drift EXISTED and is LANDED: the Linux stub's
+lp_aurora_transform_normal used the local `len` and the header doc
+transcribed `len = length(rawNrm)` — the trunk now names it
+`transformedLength`. Renamed in both places (header doc +
+tools/linkpoint_base_stub.cpp); the 1e-5 guard
+(LP_AURORA_TRANSFORM_NORMAL_EPS) and the (0,0,1) fallback were
+already aligned and are unchanged. The radar harness pins the
+guard boundary with two new checks, F09/F10 — the Linux form of
+the trunk's GlesEngineTest :165 "transformedLength > 1e-5" pin:
+diag(2e-5,1,1) with n=(0,1,0) gives transformedLength 2e-5 > 1e-5
+and normalises to (0,1,0); diag(5e-6,1,1) gives 5e-6 < 1e-5 and
+falls back to (0,0,1). The two header notes that recorded the
+7c1b7849 delta as QUEUED / NOT ported now record it LANDED, and
+docs/RADAR-PARITY-PARAMETERS.md §7 is rewritten as LANDED.
+(2) circuitSentAt — VERIFIED-ALREADY, no contract surface: the
+restoration is one line in LocalGridServerTest.kt only — test
+scaffolding, not protocol. The Linux LocalGrid contract (cycle
+180) declares no send-timestamp surface (no circuitSentAt, no
+movementSentAt, no per-send timestamp verb) and nothing in it
+dropped a declaration; the send ORDER the timestamp measures
+(first UseCircuitCode, then CompleteAgentMovement) was already
+pinned in RADAR-PARITY §5. Recorded in §7 so the next audit does
+not re-raise it as a missing symbol. The PR #21
+lp_normal_transform_inverse_transpose is untouched by this delta
+(1e-12 guard, determinant-sign factor, refuses singular — a
+different symbol with a different rule).
+
+LANDED. Local commit 6804199, pushed to Kaleaon/linkpoint-linux
+main as 9dfd462e (remote tree hash 95fdf72f == local tree hash,
+verified; remote head read fresh immediately before push was still
+e4aaf06d, tree a11f88cf == local parent tree — no push race; ref
+PATCHed, no 422 on the first attempt; remote head re-read after =
+9dfd462e, parent = e4aaf06d). Files: include/linkpoint_base.h,
+tools/linkpoint_base_stub.cpp, tools/radar_parity_harness.cpp,
+docs/RADAR-PARITY-PARAMETERS.md, README.md (10971 -> 10973 checks).
+
+Verified: radar_parity harness compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) + runs, 127/127 [ok] (125 cycle-184
+baseline + F09/F10 new); full suite TOTAL 10973 [ok] across 119
+harnesses (10971 cycle-185 baseline + 2 new — exact; sorted diff
+vs scratch-c185-linux/run_all.log shows zero drift, the only
+changed line is radar_parity_harness), 0 "[FAIL]" lines anywhere,
+zero compile warnings, all exits 0. Run log at goal
+hidden_files/scratch-c186-linux/run_all.log (binaries removed
+after the run, logs kept; the stub was compiled once to stub.o and
+reused). Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+listening; grid was UP at cycle start and at cycle close, no
+restore needed). Nothing downloaded. Disk 57 GB free at cycle
+close — ABOVE the 55 GB floor.
