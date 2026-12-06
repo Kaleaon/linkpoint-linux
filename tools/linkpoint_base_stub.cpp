@@ -28,6 +28,8 @@
 
 #include <regex>
 #include <map>
+#include <unordered_map>
+#include <unordered_set>
 #include <new>
 #include <string>
 #include <vector>
@@ -31759,6 +31761,2318 @@ LpStatus lp_aurora_transform_normal(const float* transform,
         out[2] = 1.0f;
     }
     return LP_OK;
+}
+
+/* ==================================================================
+ * Adaptive-optimization pipeline (mirror cycle 185, Dec 5, 2026).
+ * Android remote commit c6c98df0 — the pipeline remainder only
+ * (cycle 181 mirrored the aurora / god-rays half). The pure
+ * functions below are computed FOR REAL (same standing as the
+ * teleport history, not as the fade set): the octree is pure
+ * data-structure math, the governor / queue / pool bookkeeping /
+ * streamer state machine / culler decisions are deterministic
+ * state machines over caller-supplied inputs. Anything needing
+ * the base .so, a live session, a TextureFetcher, or a GPU is
+ * NOT here: the streamer has no fetcher (pumped tracks stay
+ * STREAMING — dispatch order and counts are what this stub
+ * proves), and the prep worker prepares synchronously on
+ * schedule() (no background thread exists in the stub).
+ * The LRU lists below are linear scans, not hash maps: the
+ * ordering semantics are identical to the trunk's access-order
+ * LinkedHashMaps, and the stub's pools are harness-sized.
+ * ================================================================== */
+
+/* ---- Frustum plane tests (pure) -------------------------------- */
+/* planes: 6 x (nx, ny, nz, d); inside when n.p + d >= 0. */
+
+
+int lp_frustum_intersects_sphere(const float* planes, float cx,
+    float cy, float cz, float radius) {
+    if (planes == nullptr) return 1;
+    for (int i = 0; i < 6; i++) {
+        const float* p = planes + i * 4;
+        if (p[0] * cx + p[1] * cy + p[2] * cz + p[3] < -radius)
+            return 0;
+    }
+    return 1;
+}
+
+int lp_frustum_intersects_aabb(const float* planes, float min_x,
+    float min_y, float min_z, float max_x, float max_y,
+    float max_z) {
+    if (planes == nullptr) return 1;
+    /* Positive p-vertex per plane (FrustumCuller.intersectsAabb). */
+    for (int i = 0; i < 6; i++) {
+        const float* p = planes + i * 4;
+        float px = p[0] >= 0.0f ? max_x : min_x;
+        float py = p[1] >= 0.0f ? max_y : min_y;
+        float pz = p[2] >= 0.0f ? max_z : min_z;
+        if (p[0] * px + p[1] * py + p[2] * pz + p[3] < 0.0f)
+            return 0;
+    }
+    return 1;
+}
+
+/* ---- Spatial octree (pure, faithful port of SpatialOctree.kt) --- */
+
+struct PipelineOctreeEntry {
+    int64_t id;
+    float cx;
+    float cy;
+    float cz;
+    float radius;
+    struct PipelineOctreeNode* owner;
+};
+
+struct PipelineOctreeNode {
+    float minX;
+    float minY;
+    float minZ;
+    float maxX;
+    float maxY;
+    float maxZ;
+    float midX;
+    float midY;
+    float midZ;
+    int depth;
+    PipelineOctreeNode* parent;
+    std::vector<PipelineOctreeEntry*> entries;
+    PipelineOctreeNode* children[8];
+    int totalCount;
+
+    PipelineOctreeNode(float x0, float y0, float z0, float x1,
+        float y1, float z1, int d, PipelineOctreeNode* p)
+        : minX(x0), minY(y0), minZ(z0), maxX(x1), maxY(y1), maxZ(z1),
+          midX((x0 + x1) * 0.5f), midY((y0 + y1) * 0.5f),
+          midZ((z0 + z1) * 0.5f), depth(d), parent(p), totalCount(0) {
+        for (int i = 0; i < 8; i++) children[i] = nullptr;
+    }
+
+    bool containsSphere(float cx, float cy, float cz, float r) const {
+        return cx - r >= minX && cx + r <= maxX &&
+               cy - r >= minY && cy + r <= maxY &&
+               cz - r >= minZ && cz + r <= maxZ;
+    }
+
+    float minDistSqToPoint(float px, float py, float pz) const {
+        float dx = px < minX ? minX - px : (px > maxX ? px - maxX : 0.0f);
+        float dy = py < minY ? minY - py : (py > maxY ? py - maxY : 0.0f);
+        float dz = pz < minZ ? minZ - pz : (pz > maxZ ? pz - maxZ : 0.0f);
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    int childIndexFor(float cx, float cy, float cz, float r) const {
+        bool left = cx + r <= midX;
+        bool right = cx - r >= midX;
+        if (!left && !right) return -1;
+        bool downY = cy + r <= midY;
+        bool upY = cy - r >= midY;
+        if (!downY && !upY) return -1;
+        bool downZ = cz + r <= midZ;
+        bool upZ = cz - r >= midZ;
+        if (!downZ && !upZ) return -1;
+        int bx = right ? 1 : 0;
+        int by = upY ? 2 : 0;
+        int bz = upZ ? 4 : 0;
+        return bx | by | bz;
+    }
+
+    PipelineOctreeNode* getOrCreateChild(int idx) {
+        if (children[idx] != nullptr) return children[idx];
+        float cMinX = (idx & 1) != 0 ? midX : minX;
+        float cMaxX = (idx & 1) != 0 ? maxX : midX;
+        float cMinY = (idx & 2) != 0 ? midY : minY;
+        float cMaxY = (idx & 2) != 0 ? maxY : midY;
+        float cMinZ = (idx & 4) != 0 ? midZ : minZ;
+        float cMaxZ = (idx & 4) != 0 ? maxZ : midZ;
+        children[idx] = new (std::nothrow) PipelineOctreeNode(
+            cMinX, cMinY, cMinZ, cMaxX, cMaxY, cMaxZ, depth + 1, this);
+        return children[idx];
+    }
+};
+
+struct LpSpatialOctree {
+    float minCoord;
+    float maxCoord;
+    float minZ;
+    float maxZ;
+    PipelineOctreeNode* root;
+    std::vector<PipelineOctreeEntry*> overflow;
+    std::unordered_map<int64_t, PipelineOctreeEntry*> byId;
+
+    LpSpatialOctree(float lo, float hi, float zlo, float zhi)
+        : minCoord(lo), maxCoord(hi), minZ(zlo), maxZ(zhi),
+          root(new (std::nothrow) PipelineOctreeNode(
+              lo, lo, zlo, hi, hi, zhi, 0, nullptr)) {}
+};
+
+static void pipeline_octree_delete_subtree(PipelineOctreeNode* node) {
+    if (node == nullptr) return;
+    for (int i = 0; i < 8; i++)
+        pipeline_octree_delete_subtree(node->children[i]);
+    delete node;
+}
+
+static void pipeline_octree_swap_remove(
+    std::vector<PipelineOctreeEntry*>& list, size_t index) {
+    size_t last = list.size() - 1;
+    if (index != last) list[index] = list[last];
+    list.pop_back();
+}
+
+static void pipeline_octree_split(PipelineOctreeNode* node) {
+    for (int i = static_cast<int>(node->entries.size()) - 1; i >= 0; i--) {
+        PipelineOctreeEntry* e = node->entries[static_cast<size_t>(i)];
+        int idx = node->childIndexFor(e->cx, e->cy, e->cz, e->radius);
+        if (idx >= 0) {
+            pipeline_octree_swap_remove(node->entries,
+                static_cast<size_t>(i));
+            PipelineOctreeNode* child = node->getOrCreateChild(idx);
+            if (child == nullptr) {
+                node->entries.push_back(e);
+                continue;
+            }
+            child->totalCount++;
+            child->entries.push_back(e);
+            e->owner = child;
+        }
+    }
+}
+
+static void pipeline_octree_insert(LpSpatialOctree* tree,
+    PipelineOctreeEntry* entry) {
+    if (!tree->root->containsSphere(entry->cx, entry->cy, entry->cz,
+            entry->radius)) {
+        entry->owner = nullptr;
+        tree->overflow.push_back(entry);
+        return;
+    }
+    PipelineOctreeNode* cur = tree->root;
+    cur->totalCount++;
+    while (cur->depth < LP_OCTREE_MAX_DEPTH) {
+        float spanX = cur->maxX - cur->minX;
+        if (spanX * 0.5f < LP_OCTREE_MIN_NODE_SPAN) break;
+        int idx = cur->childIndexFor(entry->cx, entry->cy, entry->cz,
+            entry->radius);
+        if (idx < 0) break;
+        bool hasChildren = false;
+        for (int i = 0; i < 8; i++)
+            if (cur->children[i] != nullptr) { hasChildren = true; break; }
+        bool canDescend = hasChildren ||
+            static_cast<int>(cur->entries.size()) >=
+                LP_OCTREE_MAX_NODE_ENTRIES;
+        if (!canDescend) break;
+        PipelineOctreeNode* child = cur->getOrCreateChild(idx);
+        if (child == nullptr) break;
+        cur = child;
+        cur->totalCount++;
+    }
+    cur->entries.push_back(entry);
+    entry->owner = cur;
+    if (cur->depth < LP_OCTREE_MAX_DEPTH &&
+        static_cast<int>(cur->entries.size()) >
+            LP_OCTREE_MAX_NODE_ENTRIES &&
+        (cur->maxX - cur->minX) * 0.5f >= LP_OCTREE_MIN_NODE_SPAN) {
+        pipeline_octree_split(cur);
+    }
+}
+
+static void pipeline_octree_detach(LpSpatialOctree* tree,
+    PipelineOctreeEntry* entry) {
+    PipelineOctreeNode* owner = entry->owner;
+    if (owner == nullptr) {
+        for (size_t i = 0; i < tree->overflow.size(); i++) {
+            if (tree->overflow[i] == entry) {
+                pipeline_octree_swap_remove(tree->overflow, i);
+                break;
+            }
+        }
+        return;
+    }
+    for (size_t i = 0; i < owner->entries.size(); i++) {
+        if (owner->entries[i] == entry) {
+            pipeline_octree_swap_remove(owner->entries, i);
+            PipelineOctreeNode* p = owner;
+            while (p != nullptr) {
+                p->totalCount = p->totalCount - 1 < 0
+                    ? 0 : p->totalCount - 1;
+                p = p->parent;
+            }
+            break;
+        }
+    }
+    entry->owner = nullptr;
+}
+
+static void pipeline_octree_test_and_emit(PipelineOctreeEntry* e,
+    float camX, float camY, float camZ, float maxDistSq,
+    const float* planes, float nearGuardDistSq,
+    int64_t* outIds, size_t capacity, size_t* outCount,
+    int* outCulled) {
+    float dx = e->cx - camX;
+    float dy = e->cy - camY;
+    float dz = e->cz - camZ;
+    float d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 > maxDistSq) {
+        /* Large meshes whose centre is slightly beyond draw
+         * distance still count when their radius reaches inside. */
+        float maxReach = std::sqrt(maxDistSq) + e->radius;
+        if (d2 > maxReach * maxReach) return;
+    }
+    if (planes != nullptr && d2 > nearGuardDistSq &&
+        !lp_frustum_intersects_sphere(planes, e->cx, e->cy, e->cz,
+            e->radius)) {
+        (*outCulled)++;
+        return;
+    }
+    if (*outCount < capacity) {
+        outIds[*outCount] = e->id;
+        (*outCount)++;
+    }
+}
+
+static void pipeline_octree_query_node(PipelineOctreeNode* node,
+    float camX, float camY, float camZ, float maxDistSq,
+    const float* planes, float nearGuardDistSq,
+    int64_t* outIds, size_t capacity, size_t* outCount,
+    int* outCulled) {
+    if (node->totalCount <= 0) return;
+    if (node->minDistSqToPoint(camX, camY, camZ) > maxDistSq) return;
+    if (planes != nullptr &&
+        !lp_frustum_intersects_aabb(planes, node->minX, node->minY,
+            node->minZ, node->maxX, node->maxY, node->maxZ)) {
+        *outCulled += node->totalCount;
+        return;
+    }
+    for (size_t i = 0; i < node->entries.size(); i++) {
+        pipeline_octree_test_and_emit(node->entries[i], camX, camY,
+            camZ, maxDistSq, planes, nearGuardDistSq, outIds,
+            capacity, outCount, outCulled);
+    }
+    for (int k = 0; k < 8; k++) {
+        PipelineOctreeNode* child = node->children[k];
+        if (child != nullptr && child->totalCount > 0) {
+            pipeline_octree_query_node(child, camX, camY, camZ,
+                maxDistSq, planes, nearGuardDistSq, outIds, capacity,
+                outCount, outCulled);
+        }
+    }
+}
+
+LpSpatialOctree* lp_octree_create(float min_coord, float max_coord,
+    float min_z, float max_z) {
+    if (!std::isfinite(min_coord) || !std::isfinite(max_coord) ||
+        !std::isfinite(min_z) || !std::isfinite(max_z) ||
+        min_coord >= max_coord || min_z >= max_z) {
+        min_coord = LP_OCTREE_DEFAULT_MIN_COORD;
+        max_coord = LP_OCTREE_DEFAULT_MAX_COORD;
+        min_z = LP_OCTREE_DEFAULT_MIN_Z;
+        max_z = LP_OCTREE_DEFAULT_MAX_Z;
+    }
+    LpSpatialOctree* tree = new (std::nothrow) LpSpatialOctree(
+        min_coord, max_coord, min_z, max_z);
+    if (tree == nullptr || tree->root == nullptr) {
+        delete tree;
+        return nullptr;
+    }
+    return tree;
+}
+
+void lp_octree_destroy(LpSpatialOctree* tree) {
+    if (tree == nullptr) return;
+    for (auto& kv : tree->byId) delete kv.second;
+    pipeline_octree_delete_subtree(tree->root);
+    delete tree;
+}
+
+void lp_octree_clear(LpSpatialOctree* tree) {
+    if (tree == nullptr) return;
+    for (auto& kv : tree->byId) delete kv.second;
+    tree->byId.clear();
+    tree->overflow.clear();
+    pipeline_octree_delete_subtree(tree->root);
+    tree->root = new (std::nothrow) PipelineOctreeNode(
+        tree->minCoord, tree->minCoord, tree->minZ, tree->maxCoord,
+        tree->maxCoord, tree->maxZ, 0, nullptr);
+}
+
+int lp_octree_size(const LpSpatialOctree* tree) {
+    if (tree == nullptr) return -1;
+    return static_cast<int>(tree->byId.size());
+}
+
+LpStatus lp_octree_upsert(LpSpatialOctree* tree, int64_t id,
+    float cx, float cy, float cz, float radius) {
+    if (tree == nullptr) return LP_INVALID_ARGUMENT;
+    if (!std::isfinite(cx) || !std::isfinite(cy) ||
+        !std::isfinite(cz))
+        return LP_OK; /* ignored silently, like the trunk */
+    float safeRadius = std::fabs(radius);
+    if (safeRadius < LP_OCTREE_MIN_RADIUS)
+        safeRadius = LP_OCTREE_MIN_RADIUS;
+    auto it = tree->byId.find(id);
+    if (it == tree->byId.end()) {
+        PipelineOctreeEntry* entry =
+            new (std::nothrow) PipelineOctreeEntry();
+        if (entry == nullptr) return LP_ILLEGAL_STATE;
+        entry->id = id;
+        entry->cx = cx;
+        entry->cy = cy;
+        entry->cz = cz;
+        entry->radius = safeRadius;
+        entry->owner = nullptr;
+        tree->byId[id] = entry;
+        pipeline_octree_insert(tree, entry);
+        return LP_OK;
+    }
+    PipelineOctreeEntry* existing = it->second;
+    if (std::fabs(existing->cx - cx) < LP_OCTREE_EPSILON &&
+        std::fabs(existing->cy - cy) < LP_OCTREE_EPSILON &&
+        std::fabs(existing->cz - cz) < LP_OCTREE_EPSILON &&
+        std::fabs(existing->radius - safeRadius) < LP_OCTREE_EPSILON) {
+        return LP_OK; /* no-op move */
+    }
+    PipelineOctreeNode* owner = existing->owner;
+    existing->cx = cx;
+    existing->cy = cy;
+    existing->cz = cz;
+    existing->radius = safeRadius;
+    /* Fast path: still belongs to the same node and needs no
+     * relocation (unless a deeper child now encloses it). */
+    if (owner != nullptr &&
+        owner->containsSphere(cx, cy, cz, safeRadius)) {
+        int deeperIdx = -1;
+        if (owner->depth < LP_OCTREE_MAX_DEPTH) {
+            bool hasChildren = false;
+            for (int i = 0; i < 8; i++)
+                if (owner->children[i] != nullptr) {
+                    hasChildren = true;
+                    break;
+                }
+            if (hasChildren)
+                deeperIdx = owner->childIndexFor(cx, cy, cz,
+                    safeRadius);
+        }
+        if (deeperIdx < 0) return LP_OK;
+    }
+    pipeline_octree_detach(tree, existing);
+    pipeline_octree_insert(tree, existing);
+    return LP_OK;
+}
+
+LpStatus lp_octree_remove(LpSpatialOctree* tree, int64_t id) {
+    if (tree == nullptr) return LP_INVALID_ARGUMENT;
+    auto it = tree->byId.find(id);
+    if (it == tree->byId.end()) return LP_OK;
+    PipelineOctreeEntry* existing = it->second;
+    tree->byId.erase(it);
+    pipeline_octree_detach(tree, existing);
+    delete existing;
+    return LP_OK;
+}
+
+LpStatus lp_octree_query(const LpSpatialOctree* tree, float cam_x,
+    float cam_y, float cam_z, float max_distance_m,
+    const float* frustum_planes, float near_guard_dist_sq,
+    int64_t* out_ids, size_t capacity, size_t* out_count,
+    int* out_culled) {
+    if (tree == nullptr || out_ids == nullptr ||
+        out_count == nullptr || out_culled == nullptr)
+        return LP_INVALID_ARGUMENT;
+    if (!std::isfinite(max_distance_m) || max_distance_m < 0.0f)
+        return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    *out_culled = 0;
+    float maxDistSq = max_distance_m * max_distance_m;
+    for (size_t i = 0; i < tree->overflow.size(); i++) {
+        pipeline_octree_test_and_emit(tree->overflow[i], cam_x, cam_y,
+            cam_z, maxDistSq, frustum_planes, near_guard_dist_sq,
+            out_ids, capacity, out_count, out_culled);
+    }
+    if (tree->root->totalCount > 0) {
+        pipeline_octree_query_node(tree->root, cam_x, cam_y, cam_z,
+            maxDistSq, frustum_planes, near_guard_dist_sq, out_ids,
+            capacity, out_count, out_culled);
+    }
+    return LP_OK;
+}
+
+/* ---- Adaptive frame governor (pure) ---------------------------- */
+
+static void pipeline_governor_snapshot_for(LpBudgetTier tier,
+    float ema_ms, float target_ms, LpBudgetSnapshot* snap) {
+    snap->tier = tier;
+    snap->ema_frame_ms = ema_ms;
+    snap->target_frame_ms = target_ms;
+    switch (tier) {
+    case LP_BUDGET_BALANCED:
+        snap->upload_time_budget_ns = 1800000LL;
+        snap->max_uploads_per_frame = 4;
+        snap->max_preload_uploads_per_frame = 2;
+        snap->max_upload_bytes_per_frame = 2LL * 1024 * 1024;
+        snap->max_create_per_sync = 14;
+        snap->lod_scale_multiplier = 0.84f;
+        snap->max_particles = 768;
+        snap->particle_step_divisor = 2;
+        snap->distant_discard_boost = 1;
+        snap->prefer_compact_opaque_rgb565 = 0;
+        snap->predictive_preloads_allowed = 1;
+        break;
+    case LP_BUDGET_CONSERVE:
+        snap->upload_time_budget_ns = 900000LL;
+        snap->max_uploads_per_frame = 2;
+        snap->max_preload_uploads_per_frame = 0;
+        snap->max_upload_bytes_per_frame = 1LL * 1024 * 1024;
+        snap->max_create_per_sync = 8;
+        snap->lod_scale_multiplier = 0.68f;
+        snap->max_particles = 384;
+        snap->particle_step_divisor = 3;
+        snap->distant_discard_boost = 2;
+        snap->prefer_compact_opaque_rgb565 = 1;
+        snap->predictive_preloads_allowed = 0;
+        break;
+    case LP_BUDGET_FULL:
+    default:
+        snap->upload_time_budget_ns = 4000000LL;
+        snap->max_uploads_per_frame = 8;
+        snap->max_preload_uploads_per_frame = 4;
+        snap->max_upload_bytes_per_frame = 4LL * 1024 * 1024;
+        snap->max_create_per_sync = 28;
+        snap->lod_scale_multiplier = 1.0f;
+        snap->max_particles = 1536;
+        snap->particle_step_divisor = 1;
+        snap->distant_discard_boost = 0;
+        snap->prefer_compact_opaque_rgb565 = 0;
+        snap->predictive_preloads_allowed = 1;
+        break;
+    }
+}
+
+void lp_frame_governor_init(LpFrameGovernor* gov,
+    int32_t step_down_frames, int32_t step_up_frames) {
+    if (gov == nullptr) return;
+    gov->tier = LP_BUDGET_FULL;
+    gov->ema_ms = 16.0f;
+    gov->overloaded_frames = 0;
+    gov->healthy_frames = 0;
+    gov->step_down_frames = step_down_frames <= 0
+        ? LP_FRAME_GOVERNOR_DEFAULT_STEP_DOWN : step_down_frames;
+    gov->step_up_frames = step_up_frames <= 0
+        ? LP_FRAME_GOVERNOR_DEFAULT_STEP_UP : step_up_frames;
+    pipeline_governor_snapshot_for(LP_BUDGET_FULL, 16.0f, 16.67f,
+        &gov->snapshot);
+}
+
+LpStatus lp_frame_governor_record(LpFrameGovernor* gov,
+    int64_t frame_duration_ns, float target_fps,
+    int32_t battery_saver, LpBudgetSnapshot* out) {
+    if (gov == nullptr) return LP_INVALID_ARGUMENT;
+    float safeTargetFps = target_fps;
+    if (!std::isfinite(safeTargetFps))
+        safeTargetFps = 60.0f;
+    if (safeTargetFps < LP_FRAME_GOVERNOR_MIN_TARGET_FPS)
+        safeTargetFps = LP_FRAME_GOVERNOR_MIN_TARGET_FPS;
+    if (safeTargetFps > LP_FRAME_GOVERNOR_MAX_TARGET_FPS)
+        safeTargetFps = LP_FRAME_GOVERNOR_MAX_TARGET_FPS;
+    float targetMs = 1000.0f / safeTargetFps;
+    if (frame_duration_ns >= 1LL &&
+        frame_duration_ns <= LP_FRAME_GOVERNOR_MAX_SAMPLE_NS) {
+        float sampleMs =
+            static_cast<float>(frame_duration_ns) / 1000000.0f;
+        gov->ema_ms = gov->ema_ms *
+                (1.0f - LP_FRAME_GOVERNOR_EMA_ALPHA) +
+            sampleMs * LP_FRAME_GOVERNOR_EMA_ALPHA;
+    }
+
+    if (battery_saver) {
+        gov->tier = LP_BUDGET_CONSERVE;
+        gov->overloaded_frames = 0;
+        gov->healthy_frames = 0;
+        pipeline_governor_snapshot_for(gov->tier, gov->ema_ms,
+            targetMs, &gov->snapshot);
+        if (out != nullptr) *out = gov->snapshot;
+        return LP_OK;
+    }
+
+    float pressureMs = targetMs * LP_FRAME_GOVERNOR_PRESSURE_RATIO;
+    float relaxMs = targetMs * LP_FRAME_GOVERNOR_RELAX_RATIO;
+    if (gov->ema_ms > pressureMs) {
+        gov->overloaded_frames++;
+        gov->healthy_frames = 0;
+        if (gov->overloaded_frames >= gov->step_down_frames &&
+            gov->tier != LP_BUDGET_CONSERVE) {
+            gov->tier = gov->tier == LP_BUDGET_FULL
+                ? LP_BUDGET_BALANCED : LP_BUDGET_CONSERVE;
+            gov->overloaded_frames = 0;
+        }
+    } else if (gov->ema_ms < relaxMs) {
+        gov->healthy_frames++;
+        gov->overloaded_frames = 0;
+        if (gov->healthy_frames >= gov->step_up_frames &&
+            gov->tier != LP_BUDGET_FULL) {
+            gov->tier = gov->tier == LP_BUDGET_CONSERVE
+                ? LP_BUDGET_BALANCED : LP_BUDGET_FULL;
+            gov->healthy_frames = 0;
+        }
+    } else {
+        if (gov->overloaded_frames > 0) gov->overloaded_frames--;
+        if (gov->healthy_frames > 0) gov->healthy_frames--;
+    }
+    pipeline_governor_snapshot_for(gov->tier, gov->ema_ms, targetMs,
+        &gov->snapshot);
+    if (out != nullptr) *out = gov->snapshot;
+    return LP_OK;
+}
+
+LpStatus lp_frame_governor_snapshot_for(LpBudgetTier tier,
+    float ema_ms, float target_ms, LpBudgetSnapshot* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (tier != LP_BUDGET_FULL && tier != LP_BUDGET_BALANCED &&
+        tier != LP_BUDGET_CONSERVE)
+        return LP_INVALID_ARGUMENT;
+    pipeline_governor_snapshot_for(tier, ema_ms, target_ms, out);
+    return LP_OK;
+}
+
+/* ---- Priority texture load queue (pure) ------------------------ */
+/* Linear-scan implementation: the ordering semantics are
+ * identical to the trunk's PriorityQueue (tier, distance,
+ * generation); the stub's queues are harness-sized. */
+
+struct PipelineQueueRequest {
+    std::string id;
+    int32_t tier;
+    float distSq;
+    int32_t targetMaxDim;
+    bool highPriority;
+    int64_t generation;
+};
+
+struct PipelinePriorityQueue {
+    std::vector<PipelineQueueRequest> heap;
+    std::map<std::string, PipelineQueueRequest> latest;
+    int64_t nextGeneration = 1;
+};
+
+struct LpPriorityTextureQueue {
+    PipelinePriorityQueue impl;
+};
+
+static bool pipeline_queue_less(const PipelineQueueRequest& a,
+    const PipelineQueueRequest& b) {
+    if (a.tier != b.tier) return a.tier < b.tier;
+    if (a.distSq != b.distSq) return a.distSq < b.distSq;
+    return a.generation < b.generation;
+}
+
+static int pipeline_queue_poll_impl(PipelinePriorityQueue* q,
+    int32_t max_tier, PipelineQueueRequest* out) {
+    size_t best = q->heap.size();
+    for (size_t i = 0; i < q->heap.size(); i++) {
+        const PipelineQueueRequest& cand = q->heap[i];
+        auto it = q->latest.find(cand.id);
+        if (it == q->latest.end() ||
+            it->second.generation != cand.generation) {
+            continue; /* stale generation: skipped on drain */
+        }
+        if (best == q->heap.size() ||
+            pipeline_queue_less(cand, q->heap[best]))
+            best = i;
+    }
+    if (best == q->heap.size()) {
+        /* Drop stale entries the scan skipped. */
+        std::vector<PipelineQueueRequest> kept;
+        for (size_t i = 0; i < q->heap.size(); i++) {
+            const PipelineQueueRequest& cand = q->heap[i];
+            auto it = q->latest.find(cand.id);
+            if (it != q->latest.end() &&
+                it->second.generation == cand.generation)
+                kept.push_back(cand);
+        }
+        q->heap.swap(kept);
+        return 0;
+    }
+    PipelineQueueRequest head = q->heap[best];
+    if (head.tier > max_tier) return 0;
+    q->heap.erase(q->heap.begin() +
+        static_cast<std::ptrdiff_t>(best));
+    q->latest.erase(head.id);
+    if (out != nullptr) *out = head;
+    return 1;
+}
+
+static LpStatus pipeline_queue_enqueue_impl(
+    PipelinePriorityQueue* q, const char* id, int32_t tier,
+    float dist_sq, int32_t target_max_dim, int32_t high_priority) {
+    if (id == nullptr) return LP_INVALID_ARGUMENT;
+    float safeDist = dist_sq;
+    if (!std::isfinite(safeDist) || safeDist < 0.0f) safeDist = 0.0f;
+    std::string key(id);
+    auto it = q->latest.find(key);
+    if (it != q->latest.end()) {
+        const PipelineQueueRequest& existing = it->second;
+        if (existing.tier <= tier &&
+            existing.distSq <=
+                safeDist * LP_TEXTURE_QUEUE_DEDUPE_DIST_FACTOR &&
+            existing.targetMaxDim >= target_max_dim) {
+            return LP_OK; /* kept: no re-enqueue */
+        }
+        PipelineQueueRequest req;
+        req.id = key;
+        req.tier = existing.tier < tier ? existing.tier : tier;
+        req.distSq = safeDist;
+        req.targetMaxDim = existing.targetMaxDim > target_max_dim
+            ? existing.targetMaxDim : target_max_dim;
+        req.highPriority =
+            high_priority != 0 || existing.highPriority;
+        req.generation = q->nextGeneration++;
+        q->latest[key] = req;
+        q->heap.push_back(req);
+        return LP_OK;
+    }
+    PipelineQueueRequest req;
+    req.id = key;
+    req.tier = tier;
+    req.distSq = safeDist;
+    req.targetMaxDim = target_max_dim;
+    req.highPriority = high_priority != 0;
+    req.generation = q->nextGeneration++;
+    q->latest[key] = req;
+    q->heap.push_back(req);
+    return LP_OK;
+}
+
+LpPriorityTextureQueue* lp_priority_queue_create(void) {
+    return new (std::nothrow) LpPriorityTextureQueue();
+}
+
+void lp_priority_queue_destroy(LpPriorityTextureQueue* queue) {
+    delete queue;
+}
+
+void lp_priority_queue_clear(LpPriorityTextureQueue* queue) {
+    if (queue == nullptr) return;
+    queue->impl.heap.clear();
+    queue->impl.latest.clear();
+}
+
+int lp_priority_queue_count(const LpPriorityTextureQueue* queue) {
+    if (queue == nullptr) return -1;
+    return static_cast<int>(queue->impl.latest.size());
+}
+
+LpStatus lp_priority_queue_enqueue(LpPriorityTextureQueue* queue,
+    const char* id, int32_t tier, float dist_sq,
+    int32_t target_max_dim, int32_t high_priority) {
+    if (queue == nullptr) return LP_INVALID_ARGUMENT;
+    return pipeline_queue_enqueue_impl(&queue->impl, id, tier,
+        dist_sq, target_max_dim, high_priority);
+}
+
+int lp_priority_queue_poll(LpPriorityTextureQueue* queue,
+    int32_t max_tier, LpPriorityTextureRequest* out) {
+    if (queue == nullptr || out == nullptr) return -1;
+    PipelineQueueRequest req;
+    int got = pipeline_queue_poll_impl(&queue->impl, max_tier, &req);
+    if (got == 0) return 0;
+    std::strncpy(out->id, req.id.c_str(), sizeof(out->id) - 1);
+    out->id[sizeof(out->id) - 1] = '\0';
+    out->tier = req.tier;
+    out->dist_sq = req.distSq;
+    out->target_max_dim = req.targetMaxDim;
+    out->high_priority = req.highPriority ? 1 : 0;
+    out->generation = req.generation;
+    return 1;
+}
+
+int lp_priority_queue_drain(LpPriorityTextureQueue* queue,
+    int32_t max_items, int32_t max_tier,
+    LpPriorityTextureRequest* out, size_t capacity) {
+    if (queue == nullptr || out == nullptr || max_items < 0)
+        return -1;
+    int drained = 0;
+    while (drained < max_items &&
+        static_cast<size_t>(drained) < capacity) {
+        PipelineQueueRequest req;
+        int got = pipeline_queue_poll_impl(&queue->impl, max_tier,
+            &req);
+        if (got == 0) break;
+        LpPriorityTextureRequest* slot = &out[drained];
+        std::strncpy(slot->id, req.id.c_str(), sizeof(slot->id) - 1);
+        slot->id[sizeof(slot->id) - 1] = '\0';
+        slot->tier = req.tier;
+        slot->dist_sq = req.distSq;
+        slot->target_max_dim = req.targetMaxDim;
+        slot->high_priority = req.highPriority ? 1 : 0;
+        slot->generation = req.generation;
+        drained++;
+    }
+    return drained;
+}
+
+/* ---- Shared render resource pool (pure bookkeeping) ------------ */
+
+struct PipelineTextureEntry {
+    std::string id;
+    int64_t dataBytes = 0;
+    int64_t topDownBytes = 0;
+    bool isPreview = false;
+    int32_t targetMaxDim = 0;
+    int64_t totalBytes() const { return dataBytes + topDownBytes; }
+};
+
+struct PipelineGeometryEntry {
+    std::string key;
+    int64_t cpuBytes = 0;
+    int64_t glesPackedBytes = 0;
+    int64_t filamentPackedBytes = 0;
+    bool hasGles = false;
+    bool hasFilament = false;
+    int64_t totalBytes() const {
+        return cpuBytes + glesPackedBytes + filamentPackedBytes;
+    }
+};
+
+struct PipelineStreamTrack {
+    std::string id;
+    int32_t tier = 0;
+    float distSq = 0.0f;
+    int32_t targetMaxDim = 0;
+    bool highPriority = false;
+    bool prepareTopDown = false;
+    bool isPrefetchOnly = false;
+    LpTextureStreamState status = LP_STREAM_QUEUED;
+    int32_t activeDispatchedDim = 0;
+};
+
+struct LpRenderResourcePool {
+    int64_t maxTextureBytes;
+    int64_t maxGeometryBytes;
+    std::vector<PipelineTextureEntry> texLru; /* front = least recent */
+    int64_t texBytes = 0;
+    std::vector<PipelineGeometryEntry> geomLru;
+    int64_t geomBytes = 0;
+    int64_t texHits = 0;
+    int64_t texMisses = 0;
+    int64_t geomHits = 0;
+    int64_t geomMisses = 0;
+    int64_t packedHits = 0;
+    PipelinePriorityQueue pending;
+    PipelinePriorityQueue ready;
+    std::map<std::string, PipelineStreamTrack> tracks;
+    std::map<std::string, char> activeIds;
+    int64_t completedStreams = 0;
+    int64_t completedPrefetches = 0;
+    int64_t failedStreams = 0;
+};
+
+static int64_t pipeline_estimate_texture_bytes(
+    const int64_t* level_sizes, int32_t level_count) {
+    if (level_count < 0) return -1;
+    if (level_count > 0 && level_sizes == nullptr) return -1;
+    int64_t sum = LP_RENDER_POOL_TEXTURE_OBJECT_OVERHEAD;
+    for (int32_t i = 0; i < level_count; i++) {
+        if (level_sizes[i] < 0) return -1;
+        sum += level_sizes[i];
+    }
+    return sum;
+}
+
+static int64_t pipeline_estimate_geometry_bytes(
+    const LpMeshFaceCounts* faces, int32_t face_count) {
+    if (face_count < 0) return -1;
+    if (face_count > 0 && faces == nullptr) return -1;
+    int64_t sum = LP_RENDER_POOL_GEOMETRY_BASE_BYTES;
+    for (int32_t i = 0; i < face_count; i++) {
+        const LpMeshFaceCounts& f = faces[i];
+        if (f.position_count < 0 || f.normal_count < 0 ||
+            f.uv_count < 0 || f.index_count < 0 ||
+            f.skin_joint_count < 0 || f.skin_weight_count < 0)
+            return -1;
+        sum += LP_RENDER_POOL_GEOMETRY_FACE_OVERHEAD;
+        sum += (static_cast<int64_t>(f.position_count) +
+                f.normal_count + f.uv_count + f.index_count +
+                f.skin_joint_count + f.skin_weight_count) * 4LL;
+    }
+    return sum;
+}
+
+static std::string pipeline_geometry_key_string(
+    const LpGeometryKey* key) {
+    char buf[256];
+    std::snprintf(buf, sizeof(buf), "%d|%s|%s|%d|%d|%d|%llu",
+        static_cast<int>(key->kind), key->asset_id, key->lod,
+        static_cast<int>(key->mirror_mask),
+        static_cast<int>(key->sculpt_type),
+        static_cast<int>(key->max_bone_index),
+        static_cast<unsigned long long>(key->prim_params_hash));
+    return std::string(buf);
+}
+
+static void pipeline_pool_evict_textures(LpRenderResourcePool* pool,
+    int64_t target_bytes, const char* protect_id) {
+    if (pool->texBytes <= target_bytes) return;
+    size_t i = 0;
+    while (i < pool->texLru.size() && pool->texBytes > target_bytes) {
+        if (protect_id != nullptr &&
+            pool->texLru[i].id == protect_id) {
+            i++;
+            continue;
+        }
+        pool->texBytes -= pool->texLru[i].totalBytes();
+        if (pool->texBytes < 0) pool->texBytes = 0;
+        pool->texLru.erase(pool->texLru.begin() +
+            static_cast<std::ptrdiff_t>(i));
+    }
+}
+
+static void pipeline_pool_evict_geometry(LpRenderResourcePool* pool,
+    int64_t target_bytes, const char* protect_key) {
+    if (pool->geomBytes <= target_bytes) return;
+    size_t i = 0;
+    while (i < pool->geomLru.size() && pool->geomBytes > target_bytes) {
+        if (protect_key != nullptr &&
+            pool->geomLru[i].key == protect_key) {
+            i++;
+            continue;
+        }
+        pool->geomBytes -= pool->geomLru[i].totalBytes();
+        if (pool->geomBytes < 0) pool->geomBytes = 0;
+        pool->geomLru.erase(pool->geomLru.begin() +
+            static_cast<std::ptrdiff_t>(i));
+    }
+}
+
+static PipelineTextureEntry* pipeline_pool_find_texture(
+    LpRenderResourcePool* pool, const std::string& id) {
+    for (size_t i = 0; i < pool->texLru.size(); i++)
+        if (pool->texLru[i].id == id) return &pool->texLru[i];
+    return nullptr;
+}
+
+static void pipeline_pool_touch_texture(LpRenderResourcePool* pool,
+    const std::string& id) {
+    for (size_t i = 0; i < pool->texLru.size(); i++) {
+        if (pool->texLru[i].id == id) {
+            PipelineTextureEntry e = pool->texLru[i];
+            pool->texLru.erase(pool->texLru.begin() +
+                static_cast<std::ptrdiff_t>(i));
+            pool->texLru.push_back(e);
+            return;
+        }
+    }
+}
+
+static PipelineGeometryEntry* pipeline_pool_find_geometry(
+    LpRenderResourcePool* pool, const std::string& key) {
+    for (size_t i = 0; i < pool->geomLru.size(); i++)
+        if (pool->geomLru[i].key == key) return &pool->geomLru[i];
+    return nullptr;
+}
+
+static void pipeline_pool_touch_geometry(LpRenderResourcePool* pool,
+    const std::string& key) {
+    for (size_t i = 0; i < pool->geomLru.size(); i++) {
+        if (pool->geomLru[i].key == key) {
+            PipelineGeometryEntry e = pool->geomLru[i];
+            pool->geomLru.erase(pool->geomLru.begin() +
+                static_cast<std::ptrdiff_t>(i));
+            pool->geomLru.push_back(e);
+            return;
+        }
+    }
+}
+
+LpRenderResourcePool* lp_render_pool_create(
+    int64_t max_texture_bytes, int64_t max_geometry_bytes) {
+    LpRenderResourcePool* pool =
+        new (std::nothrow) LpRenderResourcePool();
+    if (pool == nullptr) return nullptr;
+    pool->maxTextureBytes = max_texture_bytes <= 0
+        ? LP_RENDER_POOL_DEFAULT_MAX_TEXTURE_BYTES
+        : max_texture_bytes;
+    if (pool->maxTextureBytes < LP_RENDER_POOL_MIN_BYTES)
+        pool->maxTextureBytes = LP_RENDER_POOL_MIN_BYTES;
+    pool->maxGeometryBytes = max_geometry_bytes <= 0
+        ? LP_RENDER_POOL_DEFAULT_MAX_GEOMETRY_BYTES
+        : max_geometry_bytes;
+    if (pool->maxGeometryBytes < LP_RENDER_POOL_MIN_BYTES)
+        pool->maxGeometryBytes = LP_RENDER_POOL_MIN_BYTES;
+    return pool;
+}
+
+void lp_render_pool_destroy(LpRenderResourcePool* pool) {
+    delete pool;
+}
+
+void lp_render_pool_clear(LpRenderResourcePool* pool) {
+    if (pool == nullptr) return;
+    lp_texture_streamer_clear(pool);
+    pool->texLru.clear();
+    pool->texBytes = 0;
+    pool->geomLru.clear();
+    pool->geomBytes = 0;
+}
+
+LpStatus lp_render_pool_update_vram_budget(LpRenderResourcePool* pool,
+    int32_t vram_budget_mb) {
+    if (pool == nullptr) return LP_INVALID_ARGUMENT;
+    int64_t clamped = vram_budget_mb;
+    if (clamped < 64) clamped = 64;
+    if (clamped > 1024) clamped = 1024;
+    int64_t texCap = clamped / 2;
+    if (texCap < 32) texCap = 32;
+    if (texCap > 256) texCap = 256;
+    int64_t geomCap = clamped / 3;
+    if (geomCap < 32) geomCap = 32;
+    if (geomCap > 192) geomCap = 192;
+    pool->maxTextureBytes = texCap * 1024LL * 1024LL;
+    pool->maxGeometryBytes = geomCap * 1024LL * 1024LL;
+    pipeline_pool_evict_textures(pool, pool->maxTextureBytes,
+        nullptr);
+    pipeline_pool_evict_geometry(pool, pool->maxGeometryBytes,
+        nullptr);
+    return LP_OK;
+}
+
+int64_t lp_render_pool_estimate_texture_bytes(
+    const int64_t* level_sizes, int32_t level_count) {
+    return pipeline_estimate_texture_bytes(level_sizes,
+        level_count);
+}
+
+int64_t lp_render_pool_estimate_geometry_bytes(
+    const LpMeshFaceCounts* faces, int32_t face_count) {
+    return pipeline_estimate_geometry_bytes(faces, face_count);
+}
+
+int lp_render_pool_put_texture(LpRenderResourcePool* pool,
+    const char* id, const int64_t* level_sizes, int32_t level_count,
+    int32_t is_preview_mip, int32_t target_max_dim,
+    int64_t top_down_bytes, int64_t* out_entry_bytes) {
+    if (pool == nullptr || id == nullptr || top_down_bytes < 0)
+        return -1;
+    int64_t dataBytes = pipeline_estimate_texture_bytes(level_sizes,
+        level_count);
+    if (dataBytes < 0) return -1;
+    std::string key(id);
+    PipelineTextureEntry* existing =
+        pipeline_pool_find_texture(pool, key);
+    if (existing != nullptr && !existing->isPreview &&
+        is_preview_mip != 0) {
+        /* Full entries are NEVER downgraded to preview mips. */
+        int64_t existingTotal = existing->totalBytes();
+        if (top_down_bytes > 0 && existing->topDownBytes == 0 &&
+            existingTotal + top_down_bytes <=
+                pool->maxTextureBytes) {
+            existing->topDownBytes = top_down_bytes;
+            pool->texBytes += top_down_bytes;
+            existingTotal += top_down_bytes;
+            pipeline_pool_evict_textures(pool,
+                pool->maxTextureBytes, id);
+        }
+        /* The trunk's textureLru[id] lookup refreshes LRU order,
+         * so the stub touches here too (after using `existing`). */
+        pipeline_pool_touch_texture(pool, key);
+        if (out_entry_bytes != nullptr)
+            *out_entry_bytes = existingTotal;
+        return 1;
+    }
+    int64_t topDown = 0;
+    if (top_down_bytes > 0 &&
+        dataBytes + top_down_bytes <= pool->maxTextureBytes)
+        topDown = top_down_bytes;
+    int64_t entryBytes = dataBytes + topDown;
+    if (entryBytes > pool->maxTextureBytes) {
+        /* Too large for the budget: returned, NOT stored. */
+        if (out_entry_bytes != nullptr) *out_entry_bytes = entryBytes;
+        return 0;
+    }
+    if (existing != nullptr) {
+        pool->texBytes -= existing->totalBytes();
+        if (pool->texBytes < 0) pool->texBytes = 0;
+        for (size_t i = 0; i < pool->texLru.size(); i++) {
+            if (pool->texLru[i].id == key) {
+                pool->texLru.erase(pool->texLru.begin() +
+                    static_cast<std::ptrdiff_t>(i));
+                break;
+            }
+        }
+    }
+    PipelineTextureEntry entry;
+    entry.id = key;
+    entry.dataBytes = dataBytes;
+    entry.topDownBytes = topDown;
+    entry.isPreview = is_preview_mip != 0;
+    entry.targetMaxDim = target_max_dim;
+    pool->texLru.push_back(entry);
+    pool->texBytes += entryBytes;
+    pipeline_pool_evict_textures(pool, pool->maxTextureBytes, id);
+    if (out_entry_bytes != nullptr) *out_entry_bytes = entryBytes;
+    return 1;
+}
+
+int lp_render_pool_get_texture(LpRenderResourcePool* pool,
+    const char* id, int64_t* out_entry_bytes,
+    int32_t* out_is_preview) {
+    if (pool == nullptr || id == nullptr) return -1;
+    PipelineTextureEntry* entry =
+        pipeline_pool_find_texture(pool, std::string(id));
+    if (entry == nullptr) {
+        pool->texMisses++;
+        return 0;
+    }
+    pool->texHits++;
+    int64_t entryBytes = entry->totalBytes();
+    int32_t entryPreview = entry->isPreview ? 1 : 0;
+    pipeline_pool_touch_texture(pool, std::string(id));
+    if (out_entry_bytes != nullptr) *out_entry_bytes = entryBytes;
+    if (out_is_preview != nullptr) *out_is_preview = entryPreview;
+    return 1;
+}
+
+int lp_render_pool_peek_texture(LpRenderResourcePool* pool,
+    const char* id, int64_t* out_entry_bytes,
+    int32_t* out_is_preview) {
+    if (pool == nullptr || id == nullptr) return -1;
+    PipelineTextureEntry* entry =
+        pipeline_pool_find_texture(pool, std::string(id));
+    if (entry == nullptr) return 0;
+    /* Peek does not touch hit / miss stats, but — like the
+     * trunk's LinkedHashMap access-order get — it does refresh
+     * LRU order. */
+    int64_t entryBytes = entry->totalBytes();
+    int32_t entryPreview = entry->isPreview ? 1 : 0;
+    pipeline_pool_touch_texture(pool, std::string(id));
+    if (out_entry_bytes != nullptr) *out_entry_bytes = entryBytes;
+    if (out_is_preview != nullptr) *out_is_preview = entryPreview;
+    return 1;
+}
+
+LpStatus lp_render_pool_attach_top_down(LpRenderResourcePool* pool,
+    const char* id, int64_t top_down_bytes) {
+    if (pool == nullptr || id == nullptr || top_down_bytes < 0)
+        return LP_INVALID_ARGUMENT;
+    PipelineTextureEntry* entry =
+        pipeline_pool_find_texture(pool, std::string(id));
+    if (entry == nullptr) return LP_OK;
+    if (entry->topDownBytes != 0) return LP_OK;
+    if (entry->totalBytes() + top_down_bytes >
+        pool->maxTextureBytes)
+        return LP_OK;
+    entry->topDownBytes = top_down_bytes;
+    pool->texBytes += top_down_bytes;
+    pipeline_pool_evict_textures(pool, pool->maxTextureBytes, id);
+    return LP_OK;
+}
+
+int lp_render_pool_put_geometry(LpRenderResourcePool* pool,
+    const LpGeometryKey* key, const LpMeshFaceCounts* faces,
+    int32_t face_count, int64_t* out_entry_bytes) {
+    if (pool == nullptr || key == nullptr) return -1;
+    int64_t cpuBytes =
+        pipeline_estimate_geometry_bytes(faces, face_count);
+    if (cpuBytes < 0) return -1;
+    std::string keyStr = pipeline_geometry_key_string(key);
+    PipelineGeometryEntry* existing =
+        pipeline_pool_find_geometry(pool, keyStr);
+    if (existing != nullptr) {
+        int64_t entryBytes = existing->totalBytes();
+        pipeline_pool_touch_geometry(pool, keyStr);
+        if (out_entry_bytes != nullptr) *out_entry_bytes = entryBytes;
+        return 1;
+    }
+    if (cpuBytes > pool->maxGeometryBytes) {
+        if (out_entry_bytes != nullptr) *out_entry_bytes = cpuBytes;
+        return 0;
+    }
+    PipelineGeometryEntry entry;
+    entry.key = keyStr;
+    entry.cpuBytes = cpuBytes;
+    pool->geomLru.push_back(entry);
+    pool->geomBytes += cpuBytes;
+    pipeline_pool_evict_geometry(pool, pool->maxGeometryBytes,
+        keyStr.c_str());
+    if (out_entry_bytes != nullptr) *out_entry_bytes = cpuBytes;
+    return 1;
+}
+
+int lp_render_pool_get_geometry(LpRenderResourcePool* pool,
+    const LpGeometryKey* key, int64_t* out_entry_bytes) {
+    if (pool == nullptr || key == nullptr) return -1;
+    std::string keyStr = pipeline_geometry_key_string(key);
+    PipelineGeometryEntry* entry =
+        pipeline_pool_find_geometry(pool, keyStr);
+    if (entry == nullptr) {
+        pool->geomMisses++;
+        return 0;
+    }
+    pool->geomHits++;
+    int64_t entryBytes = entry->totalBytes();
+    pipeline_pool_touch_geometry(pool, keyStr);
+    if (out_entry_bytes != nullptr) *out_entry_bytes = entryBytes;
+    return 1;
+}
+
+static LpStatus pipeline_pool_attach_packed(
+    LpRenderResourcePool* pool, const LpGeometryKey* key,
+    const LpMeshFaceCounts* faces, int32_t face_count,
+    int64_t packed_bytes, bool is_filament) {
+    if (pool == nullptr || key == nullptr) return LP_INVALID_ARGUMENT;
+    if (packed_bytes < 0) return LP_INVALID_ARGUMENT;
+    std::string keyStr = pipeline_geometry_key_string(key);
+    PipelineGeometryEntry* existing =
+        pipeline_pool_find_geometry(pool, keyStr);
+    if (existing != nullptr) {
+        /* The trunk's geometryLru[key] lookup refreshes LRU
+         * order; re-find after the touch (the pointer dangles). */
+        pipeline_pool_touch_geometry(pool, keyStr);
+        existing = pipeline_pool_find_geometry(pool, keyStr);
+        bool already = is_filament ? existing->hasFilament
+            : existing->hasGles;
+        if (already) return LP_OK;
+        if (existing->totalBytes() + packed_bytes >
+            pool->maxGeometryBytes)
+            return LP_OK;
+        if (is_filament) {
+            existing->filamentPackedBytes = packed_bytes;
+            existing->hasFilament = true;
+        } else {
+            existing->glesPackedBytes = packed_bytes;
+            existing->hasGles = true;
+        }
+        pool->geomBytes += packed_bytes;
+        pipeline_pool_evict_geometry(pool, pool->maxGeometryBytes,
+            keyStr.c_str());
+        return LP_OK;
+    }
+    /* New key: store the faces (bare) when they fit, then the
+     * packed slabs when they fit on top — the trunk's minimal
+     * entry when the packed total exceeds the budget. */
+    int64_t cpuBytes =
+        pipeline_estimate_geometry_bytes(faces, face_count);
+    if (cpuBytes < 0) return LP_INVALID_ARGUMENT;
+    if (cpuBytes > pool->maxGeometryBytes) return LP_OK;
+    PipelineGeometryEntry entry;
+    entry.key = keyStr;
+    entry.cpuBytes = cpuBytes;
+    pool->geomLru.push_back(entry);
+    pool->geomBytes += cpuBytes;
+    pipeline_pool_evict_geometry(pool, pool->maxGeometryBytes,
+        keyStr.c_str());
+    existing = pipeline_pool_find_geometry(pool, keyStr);
+    if (existing == nullptr) return LP_OK; /* evicted already */
+    if (existing->totalBytes() + packed_bytes <=
+        pool->maxGeometryBytes) {
+        if (is_filament) {
+            existing->filamentPackedBytes = packed_bytes;
+            existing->hasFilament = true;
+        } else {
+            existing->glesPackedBytes = packed_bytes;
+            existing->hasGles = true;
+        }
+        pool->geomBytes += packed_bytes;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_render_pool_attach_gles_packed(LpRenderResourcePool* pool,
+    const LpGeometryKey* key, const LpMeshFaceCounts* faces,
+    int32_t face_count, int64_t vertex_bytes, int64_t index_bytes) {
+    if (vertex_bytes < 0 || index_bytes < 0)
+        return LP_INVALID_ARGUMENT;
+    return pipeline_pool_attach_packed(pool, key, faces, face_count,
+        vertex_bytes + index_bytes, false);
+}
+
+LpStatus lp_render_pool_attach_filament_packed(
+    LpRenderResourcePool* pool, const LpGeometryKey* key,
+    const LpMeshFaceCounts* faces, int32_t face_count,
+    int64_t vertex_bytes, int64_t skin_bytes, int64_t index_bytes) {
+    if (vertex_bytes < 0 || skin_bytes < 0 || index_bytes < 0)
+        return LP_INVALID_ARGUMENT;
+    return pipeline_pool_attach_packed(pool, key, faces, face_count,
+        vertex_bytes + skin_bytes + index_bytes, true);
+}
+
+void lp_render_pool_record_packed_hit(LpRenderResourcePool* pool) {
+    if (pool == nullptr) return;
+    pool->packedHits++;
+}
+
+LpStatus lp_render_pool_trim_memory(LpRenderResourcePool* pool,
+    int32_t aggressive) {
+    if (pool == nullptr) return LP_INVALID_ARGUMENT;
+    if (aggressive) {
+        lp_texture_streamer_clear(pool);
+        pool->texLru.clear();
+        pool->texBytes = 0;
+        pool->geomLru.clear();
+        pool->geomBytes = 0;
+        return LP_OK;
+    }
+    /* Gentle: drop extra top-down duplicates first, then evict
+     * both pools to half budget. (The staging / scratch native
+     * slab pools are not modelled in the stub — nothing observable
+     * hangs off them here.) */
+    for (size_t i = 0; i < pool->texLru.size(); i++) {
+        if (pool->texLru[i].topDownBytes != 0) {
+            pool->texBytes -= pool->texLru[i].topDownBytes;
+            if (pool->texBytes < 0) pool->texBytes = 0;
+            pool->texLru[i].topDownBytes = 0;
+        }
+    }
+    pipeline_pool_evict_textures(pool, pool->maxTextureBytes / 2,
+        nullptr);
+    pipeline_pool_evict_geometry(pool, pool->maxGeometryBytes / 2,
+        nullptr);
+    return LP_OK;
+}
+
+LpStatus lp_render_pool_stats(const LpRenderResourcePool* pool,
+    LpPoolStats* out) {
+    if (pool == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    out->texture_entries = static_cast<int32_t>(pool->texLru.size());
+    out->texture_pool_bytes = pool->texBytes;
+    out->texture_budget_bytes = pool->maxTextureBytes;
+    out->texture_hits = pool->texHits;
+    out->texture_misses = pool->texMisses;
+    out->geometry_entries = static_cast<int32_t>(pool->geomLru.size());
+    out->geometry_pool_bytes = pool->geomBytes;
+    out->geometry_budget_bytes = pool->maxGeometryBytes;
+    out->geometry_hits = pool->geomHits;
+    out->geometry_misses = pool->geomMisses;
+    out->packed_hits = pool->packedHits;
+    out->streaming_queued =
+        static_cast<int32_t>(pool->pending.latest.size());
+    out->streaming_active =
+        static_cast<int32_t>(pool->activeIds.size());
+    out->ready_for_gpu =
+        static_cast<int32_t>(pool->ready.latest.size());
+    out->async_streams_completed = pool->completedStreams;
+    out->async_prefetches_completed = pool->completedPrefetches;
+    out->failed_streams = pool->failedStreams;
+    return LP_OK;
+}
+
+int32_t lp_render_pool_texture_count(const LpRenderResourcePool* pool) {
+    if (pool == nullptr) return -1;
+    return static_cast<int32_t>(pool->texLru.size());
+}
+
+int64_t lp_render_pool_texture_bytes(const LpRenderResourcePool* pool) {
+    if (pool == nullptr) return -1;
+    return pool->texBytes;
+}
+
+int32_t lp_render_pool_geometry_count(
+    const LpRenderResourcePool* pool) {
+    if (pool == nullptr) return -1;
+    return static_cast<int32_t>(pool->geomLru.size());
+}
+
+int64_t lp_render_pool_geometry_bytes(
+    const LpRenderResourcePool* pool) {
+    if (pool == nullptr) return -1;
+    return pool->geomBytes;
+}
+
+/* ---- Shared texture streamer (state machine; no fetcher) ------- */
+/* The stub has no TextureFetcher: decode completion arrives from
+ * the base's fetcher in the real build, so a pumped track stays
+ * STREAMING here and the completed / failed counters stay 0.
+ * Dispatch order, prefetch pausing, drain order and tier caps are
+ * what this stub proves. */
+
+static int pipeline_streamer_track_state(LpRenderResourcePool* pool,
+    const char* id) {
+    auto it = pool->tracks.find(std::string(id));
+    if (it == pool->tracks.end()) return -1;
+    return static_cast<int>(it->second.status);
+}
+
+int lp_texture_streamer_request(LpRenderResourcePool* pool,
+    const char* id, int32_t tier, float dist_sq,
+    int32_t target_max_dim, int32_t high_priority,
+    int32_t prepare_top_down, int32_t enqueue_gpu_upload) {
+    if (pool == nullptr || id == nullptr) return -1;
+    int32_t safeTarget = target_max_dim;
+    if (safeTarget < LP_TEXTURE_MIN_PRELOAD_MIP_DIM)
+        safeTarget = LP_TEXTURE_MIN_PRELOAD_MIP_DIM;
+    float safeDist = dist_sq;
+    if (!std::isfinite(safeDist) || safeDist < 0.0f) safeDist = 0.0f;
+    std::string key(id);
+
+    int64_t pooledBytes = 0;
+    int32_t pooledPreview = 0;
+    int gotPooled = lp_render_pool_peek_texture(pool, id,
+        &pooledBytes, &pooledPreview);
+    (void)pooledBytes;
+
+    auto trackIt = pool->tracks.find(key);
+    bool hasTrack = trackIt != pool->tracks.end();
+
+    if (gotPooled == 1 && pooledPreview == 0) {
+        /* A pooled full entry at or above the requested target
+         * returns at once. The stub stores the target dimension
+         * with the track; when no track exists the entry was put
+         * directly, and its target is read back from the pool
+         * entry below. */
+        int32_t entryTarget = 0;
+        {
+            PipelineTextureEntry* e =
+                pipeline_pool_find_texture(pool, key);
+            if (e != nullptr) entryTarget = e->targetMaxDim;
+        }
+        if (entryTarget >= safeTarget) {
+            if (enqueue_gpu_upload != 0) {
+                pipeline_queue_enqueue_impl(&pool->ready, id, tier,
+                    safeDist, entryTarget, high_priority);
+            }
+            if (hasTrack)
+                trackIt->second.status = LP_STREAM_POOLED_FULL;
+            /* The trunk's fast path returns pool.getTexture(id):
+             * a hit. */
+            int64_t ignoredBytes = 0;
+            int32_t ignoredPreview = 0;
+            lp_render_pool_get_texture(pool, id, &ignoredBytes,
+                &ignoredPreview);
+            return static_cast<int>(LP_STREAM_POOLED_FULL);
+        }
+    }
+    if (gotPooled == 1 && enqueue_gpu_upload != 0) {
+        int32_t entryTarget = 0;
+        PipelineTextureEntry* e =
+            pipeline_pool_find_texture(pool, key);
+        if (e != nullptr) entryTarget = e->targetMaxDim;
+        pipeline_queue_enqueue_impl(&pool->ready, id, tier, safeDist,
+            entryTarget, high_priority);
+    }
+
+    if (hasTrack) {
+        PipelineStreamTrack& track = trackIt->second;
+        if (track.status == LP_STREAM_FAILED) {
+            if (gotPooled == 1)
+                return pooledPreview != 0
+                    ? static_cast<int>(LP_STREAM_POOLED_PREVIEW)
+                    : static_cast<int>(LP_STREAM_POOLED_FULL);
+            return static_cast<int>(LP_STREAM_FAILED);
+        }
+        bool upgradedNeed = safeTarget > track.targetMaxDim ||
+            tier < track.tier || track.isPrefetchOnly;
+        track.tier = track.tier < tier ? track.tier : tier;
+        if (safeDist < track.distSq) track.distSq = safeDist;
+        if (safeTarget > track.targetMaxDim)
+            track.targetMaxDim = safeTarget;
+        track.highPriority =
+            track.highPriority || high_priority != 0;
+        track.prepareTopDown =
+            track.prepareTopDown || prepare_top_down != 0;
+        track.isPrefetchOnly = false;
+        if (!upgradedNeed &&
+            track.status == LP_STREAM_STREAMING &&
+            track.activeDispatchedDim >= safeTarget) {
+            return gotPooled == 1 && pooledPreview != 0
+                ? static_cast<int>(LP_STREAM_POOLED_PREVIEW)
+                : static_cast<int>(track.status);
+        }
+        if (track.status == LP_STREAM_STREAMING &&
+            track.activeDispatchedDim >= track.targetMaxDim) {
+            return static_cast<int>(track.status);
+        }
+        track.status = LP_STREAM_QUEUED;
+    } else {
+        PipelineStreamTrack track;
+        track.id = key;
+        track.tier = tier;
+        track.distSq = safeDist;
+        track.targetMaxDim = safeTarget;
+        track.highPriority = high_priority != 0;
+        track.prepareTopDown = prepare_top_down != 0;
+        track.isPrefetchOnly = false;
+        track.status = (gotPooled == 1 && pooledPreview != 0)
+            ? LP_STREAM_POOLED_PREVIEW : LP_STREAM_QUEUED;
+        pool->tracks[key] = track;
+    }
+    pipeline_queue_enqueue_impl(&pool->pending, id, tier, safeDist,
+        safeTarget, high_priority);
+    return pipeline_streamer_track_state(pool, id);
+}
+
+int lp_texture_streamer_prefetch(LpRenderResourcePool* pool,
+    const char* id, int32_t target_max_dim, float priority_score,
+    int32_t prepare_top_down) {
+    if (pool == nullptr || id == nullptr) return -1;
+    if (lp_render_pool_peek_texture(pool, id, nullptr, nullptr) == 1)
+        return 0;
+    std::string key(id);
+    if (pool->tracks.find(key) != pool->tracks.end()) return 0;
+    int32_t safeTarget = target_max_dim;
+    if (safeTarget < LP_TEXTURE_MIN_PRELOAD_MIP_DIM)
+        safeTarget = LP_TEXTURE_MIN_PRELOAD_MIP_DIM;
+    float safeScore = priority_score;
+    if (!std::isfinite(safeScore) || safeScore < 0.0f) safeScore = 0.0f;
+    PipelineStreamTrack track;
+    track.id = key;
+    track.tier = LP_TEXTURE_TIER_PREVIEW_MIP;
+    track.distSq = safeScore;
+    track.targetMaxDim = safeTarget;
+    track.highPriority = false;
+    track.prepareTopDown = prepare_top_down != 0;
+    track.isPrefetchOnly = true;
+    track.status = LP_STREAM_QUEUED;
+    pool->tracks[key] = track;
+    pipeline_queue_enqueue_impl(&pool->pending, id,
+        LP_TEXTURE_TIER_PREVIEW_MIP, safeScore, safeTarget, 0);
+    return 1;
+}
+
+int lp_texture_streamer_pump(LpRenderResourcePool* pool,
+    int32_t max_dispatches, int32_t max_concurrent_prefetch,
+    int32_t prepare_top_down) {
+    if (pool == nullptr) return -1;
+    if (max_dispatches <= 0) return 0;
+    int dispatched = 0;
+    while (dispatched < max_dispatches) {
+        PipelineQueueRequest req;
+        int got = pipeline_queue_poll_impl(&pool->pending,
+            INT32_MAX, &req);
+        if (got == 0) break;
+        bool isPrefetch =
+            req.tier >= LP_TEXTURE_TIER_PREVIEW_MIP;
+        if (isPrefetch &&
+            static_cast<int32_t>(pool->activeIds.size()) >=
+                max_concurrent_prefetch) {
+            pipeline_queue_enqueue_impl(&pool->pending, req.id.c_str(),
+                req.tier, req.distSq, req.targetMaxDim,
+                req.highPriority ? 1 : 0);
+            break;
+        }
+        auto trackIt = pool->tracks.find(req.id);
+        PipelineStreamTrack* track = trackIt == pool->tracks.end()
+            ? nullptr : &trackIt->second;
+        bool wantTopDown = prepare_top_down != 0 ||
+            (track != nullptr && track->prepareTopDown);
+        (void)wantTopDown; /* no decoded data exists in the stub
+                              to build a top-down slab from */
+        int64_t pooledBytes = 0;
+        int32_t pooledPreview = 0;
+        int gotPooled = lp_render_pool_peek_texture(pool,
+            req.id.c_str(), &pooledBytes, &pooledPreview);
+        int32_t pooledTarget = 0;
+        if (gotPooled == 1) {
+            PipelineTextureEntry* e =
+                pipeline_pool_find_texture(pool, req.id);
+            if (e != nullptr) pooledTarget = e->targetMaxDim;
+        }
+        if (gotPooled == 1 && pooledPreview == 0 &&
+            pooledTarget >= req.targetMaxDim) {
+            if (track != nullptr)
+                track->status = LP_STREAM_POOLED_FULL;
+            pipeline_queue_enqueue_impl(&pool->ready, req.id.c_str(),
+                req.tier, req.distSq, pooledTarget,
+                req.highPriority ? 1 : 0);
+            continue;
+        }
+        if (isPrefetch && gotPooled == 1) {
+            if (track != nullptr)
+                track->status = pooledPreview != 0
+                    ? LP_STREAM_POOLED_PREVIEW : LP_STREAM_POOLED_FULL;
+            continue;
+        }
+        if (track != nullptr &&
+            track->status == LP_STREAM_STREAMING &&
+            track->activeDispatchedDim >= req.targetMaxDim) {
+            continue;
+        }
+        if (track != nullptr) {
+            track->status = LP_STREAM_STREAMING;
+            track->activeDispatchedDim = req.targetMaxDim;
+            track->prepareTopDown = wantTopDown;
+        }
+        pool->activeIds[req.id] = 1;
+        /* No fetcher exists in the stub: the dispatch is counted
+         * and the track stays STREAMING (the decode never lands).
+         * The real base calls fetcher.observeFullAsync /
+         * observeMipAsync here. */
+        dispatched++;
+    }
+    return dispatched;
+}
+
+int lp_texture_streamer_stream_state(LpRenderResourcePool* pool,
+    const char* id) {
+    if (pool == nullptr || id == nullptr) return -1;
+    return pipeline_streamer_track_state(pool, id);
+}
+
+int lp_texture_streamer_enqueue_ready_if_pooled(
+    LpRenderResourcePool* pool, const char* id, int32_t tier,
+    float dist_sq, int32_t high_priority) {
+    if (pool == nullptr || id == nullptr) return -1;
+    int64_t entryBytes = 0;
+    int32_t entryPreview = 0;
+    if (lp_render_pool_peek_texture(pool, id, &entryBytes,
+            &entryPreview) != 1)
+        return 0;
+    int32_t entryTarget = 0;
+    PipelineTextureEntry* e =
+        pipeline_pool_find_texture(pool, std::string(id));
+    if (e != nullptr) entryTarget = e->targetMaxDim;
+    pipeline_queue_enqueue_impl(&pool->ready, id, tier, dist_sq,
+        entryTarget, high_priority);
+    return 1;
+}
+
+int lp_texture_streamer_drain_ready(LpRenderResourcePool* pool,
+    int32_t max_items, int32_t max_tier, char (*out_ids)[37],
+    size_t capacity) {
+    if (pool == nullptr || out_ids == nullptr || max_items < 0)
+        return -1;
+    int drained = 0;
+    while (drained < max_items &&
+        static_cast<size_t>(drained) < capacity) {
+        PipelineQueueRequest req;
+        int got = pipeline_queue_poll_impl(&pool->ready, max_tier,
+            &req);
+        if (got == 0) break;
+        if (lp_render_pool_peek_texture(pool, req.id.c_str(),
+                nullptr, nullptr) != 1)
+            continue; /* vanished entry: skipped, not counted */
+        std::strncpy(out_ids[drained], req.id.c_str(), 36);
+        out_ids[drained][36] = '\0';
+        drained++;
+    }
+    return drained;
+}
+
+LpStatus lp_texture_streamer_stats(const LpRenderResourcePool* pool,
+    LpTextureStreamerStats* out) {
+    if (pool == nullptr || out == nullptr) return LP_INVALID_ARGUMENT;
+    out->queued = static_cast<int32_t>(pool->pending.latest.size());
+    out->active = static_cast<int32_t>(pool->activeIds.size());
+    out->ready_for_gpu =
+        static_cast<int32_t>(pool->ready.latest.size());
+    out->streams_completed = pool->completedStreams;
+    out->prefetches_completed = pool->completedPrefetches;
+    out->failed = pool->failedStreams;
+    return LP_OK;
+}
+
+void lp_texture_streamer_clear(LpRenderResourcePool* pool) {
+    if (pool == nullptr) return;
+    pool->pending.heap.clear();
+    pool->pending.latest.clear();
+    pool->ready.heap.clear();
+    pool->ready.latest.clear();
+    pool->tracks.clear();
+    pool->activeIds.clear();
+}
+
+/* ---- Shared scene culler (pure decisions) ---------------------- */
+
+int lp_culler_priority_tier(int32_t is_avatar,
+    int32_t is_self_avatar, int32_t is_body_attachment,
+    int32_t is_self_attachment, float dist_sq) {
+    if (is_self_avatar != 0 || is_self_attachment != 0) return 0;
+    if ((is_avatar != 0 || is_body_attachment != 0) &&
+        dist_sq <= LP_SCENE_CULLER_PRIORITY_AVATAR_RANGE_M *
+            LP_SCENE_CULLER_PRIORITY_AVATAR_RANGE_M)
+        return 1;
+    return 2;
+}
+
+int lp_culler_avatar_visible(float dist_sq, float max_dist_sq,
+    int32_t in_frustum, int32_t is_self, float near_guard_dist_sq,
+    int32_t isolated) {
+    if (isolated == 0 && dist_sq > max_dist_sq) return 0;
+    if (isolated == 0 && is_self == 0 && dist_sq > near_guard_dist_sq &&
+        in_frustum == 0)
+        return 0;
+    return 1;
+}
+
+int lp_culler_world_visible(float dist_sq, float max_dist_sq,
+    float radius, int32_t in_frustum, float near_guard_dist_sq,
+    int32_t isolated) {
+    if (isolated == 0 && dist_sq > max_dist_sq) return 0;
+    if (isolated == 0 && dist_sq > near_guard_dist_sq &&
+        in_frustum == 0)
+        return 0;
+    (void)radius;
+    return 1;
+}
+
+static float pipeline_dist_sq(float ax, float ay, float az, float bx,
+    float by, float bz) {
+    float dx = ax - bx;
+    float dy = ay - by;
+    float dz = az - bz;
+    return dx * dx + dy * dy + dz * dz;
+}
+
+static float pipeline_scale_length(const LpVec3& s) {
+    return std::sqrt(s.x * s.x + s.y * s.y + s.z * s.z);
+}
+
+static float pipeline_world_radius(const LpSceneCullObject* o) {
+    float r = 0.5f * pipeline_scale_length(o->scale);
+    return r < 1.0f ? 1.0f : r;
+}
+
+static bool pipeline_id_in(const int64_t* ids, size_t count,
+    int64_t id) {
+    if (ids == nullptr) return false;
+    for (size_t i = 0; i < count; i++)
+        if (ids[i] == id) return true;
+    return false;
+}
+
+static const LpSceneCullObject* pipeline_find_object(
+    const LpSceneCullObject* objects, size_t count, int64_t id) {
+    for (size_t i = 0; i < count; i++)
+        if (objects[i].local_id == id) return &objects[i];
+    return nullptr;
+}
+
+static bool pipeline_is_hud(int32_t attachment_point) {
+    return attachment_point >= LP_ATTACHMENT_HUD_FIRST &&
+        attachment_point <= LP_ATTACHMENT_HUD_LAST;
+}
+
+/* Walk parent_id up to 8 levels to the attachment root (the
+ * object with a non-zero attachment point); NULL when there is
+ * none, the chain breaks, or the depth cap is hit. */
+static const LpSceneCullObject* pipeline_attachment_root(
+    const LpSceneCullObject* objects, size_t count,
+    const LpSceneCullObject* o) {
+    const LpSceneCullObject* cur = o;
+    for (int depth = 0; depth < 8; depth++) {
+        if (cur == nullptr) return nullptr;
+        if (cur->attachment_point != 0) return cur;
+        if (cur->parent_id == 0) return nullptr;
+        cur = pipeline_find_object(objects, count, cur->parent_id);
+    }
+    return nullptr;
+}
+
+/* Non-HUD body attachments of one avatar: attachment roots that
+ * are direct children of the avatar plus each root's linkset
+ * subtree (root first, depth capped at 8). */
+static void pipeline_body_attachments(
+    const LpSceneCullObject* objects, size_t count,
+    int64_t avatar_id, std::vector<const LpSceneCullObject*>* out) {
+    for (size_t i = 0; i < count; i++) {
+        const LpSceneCullObject* o = &objects[i];
+        if (o->parent_id != avatar_id) continue;
+        if (o->attachment_point == 0) continue;
+        if (pipeline_is_hud(o->attachment_point)) continue;
+        out->push_back(o);
+        /* Linkset subtree, root first. */
+        std::vector<const LpSceneCullObject*> frontier;
+        frontier.push_back(o);
+        for (int depth = 0; depth < 8 && !frontier.empty(); depth++) {
+            std::vector<const LpSceneCullObject*> next;
+            for (size_t f = 0; f < frontier.size(); f++) {
+                for (size_t j = 0; j < count; j++) {
+                    const LpSceneCullObject* child = &objects[j];
+                    if (child->parent_id == frontier[f]->local_id) {
+                        out->push_back(child);
+                        next.push_back(child);
+                    }
+                }
+            }
+            frontier.swap(next);
+        }
+    }
+}
+
+static bool pipeline_candidate_less(const LpSceneDrawCandidate& a,
+    const LpSceneDrawCandidate& b) {
+    if (a.priority_tier != b.priority_tier)
+        return a.priority_tier < b.priority_tier;
+    return a.dist_sq < b.dist_sq;
+}
+
+/* Stable insertion sort by (tier, distSq) — the trunk's
+ * sortWith(compareBy tier thenBy distSq) is stable; qsort is
+ * not, so the stub sorts by hand. */
+static void pipeline_sort_candidates(
+    std::vector<LpSceneDrawCandidate>* cands) {
+    for (size_t i = 1; i < cands->size(); i++) {
+        LpSceneDrawCandidate key = (*cands)[i];
+        size_t j = i;
+        while (j > 0 && pipeline_candidate_less(key, (*cands)[j - 1])) {
+            (*cands)[j] = (*cands)[j - 1];
+            j--;
+        }
+        (*cands)[j] = key;
+    }
+}
+
+struct PipelineCullWork {
+    std::vector<LpSceneDrawCandidate> candidates;
+    std::vector<int64_t> culledAvatarIds;
+    int avatars = 0;
+    int attachments = 0;
+    int culled = 0;
+};
+
+static void pipeline_collect_flat(const LpSceneCullObject* objects,
+    size_t count, float camX, float camY, float camZ,
+    float drawDistanceM, const float* planes,
+    const int64_t* waterHidden, size_t waterHiddenCount,
+    const int64_t* jellyDolled, size_t jellyCount,
+    int64_t isolatedId, int64_t selfId, PipelineCullWork* work) {
+    float maxDistSq = drawDistanceM * drawDistanceM;
+    /* Pass 1: avatars. */
+    for (size_t i = 0; i < count; i++) {
+        const LpSceneCullObject* o = &objects[i];
+        if (o->is_avatar == 0) continue;
+        work->avatars++;
+        float d2 = pipeline_dist_sq(o->position.x, o->position.y,
+            o->position.z, camX, camY, camZ);
+        bool isolated = o->local_id == isolatedId;
+        if (!isolated && d2 > maxDistSq) {
+            work->culledAvatarIds.push_back(o->local_id);
+            continue;
+        }
+        int inFrustum = planes == nullptr ? 1
+            : lp_frustum_intersects_sphere(planes, o->position.x,
+                o->position.y, o->position.z,
+                LP_SCENE_CULLER_AVATAR_FRUSTUM_RADIUS);
+        if (!isolated && o->local_id != selfId && d2 >
+                LP_SCENE_CULLER_NEAR_GUARD_DIST_SQ && inFrustum == 0) {
+            work->culledAvatarIds.push_back(o->local_id);
+            work->culled++;
+            continue;
+        }
+        bool isSelf = o->local_id == selfId;
+        LpSceneDrawCandidate c;
+        c.local_id = o->local_id;
+        c.priority_tier = lp_culler_priority_tier(1, isSelf ? 1 : 0,
+            0, 0, d2);
+        c.dist_sq = d2;
+        c.pos = o->position;
+        c.rot = o->rotation;
+        c.owner_avatar_id = 0;
+        c.attach_root_id = 0;
+        work->candidates.push_back(c);
+    }
+    /* Pass 2: body attachments and world prims / meshes / sculpts. */
+    for (size_t i = 0; i < count; i++) {
+        const LpSceneCullObject* o = &objects[i];
+        if (o->is_avatar != 0) continue;
+        bool isolated = o->local_id == isolatedId;
+        if (!isolated &&
+            pipeline_id_in(waterHidden, waterHiddenCount,
+                o->local_id))
+            continue;
+        const LpSceneCullObject* root =
+            pipeline_attachment_root(objects, count, o);
+        if (root != nullptr) {
+            if (pipeline_is_hud(root->attachment_point)) continue;
+            const LpSceneCullObject* owner =
+                pipeline_find_object(objects, count, root->parent_id);
+            if (owner == nullptr || owner->is_avatar == 0) continue;
+            if (!isolated && pipeline_id_in(jellyDolled, jellyCount,
+                    owner->local_id))
+                continue;
+            if (!isolated &&
+                pipeline_id_in(work->culledAvatarIds.data(),
+                    work->culledAvatarIds.size(), owner->local_id)) {
+                work->culled++;
+                continue;
+            }
+            work->attachments++;
+            float d2 = pipeline_dist_sq(owner->position.x,
+                owner->position.y, owner->position.z, camX, camY,
+                camZ);
+            if (!isolated && d2 > maxDistSq) continue;
+            bool isSelfAtt = owner->local_id == selfId;
+            LpSceneDrawCandidate c;
+            c.local_id = o->local_id;
+            c.priority_tier = lp_culler_priority_tier(0, 0, 1,
+                isSelfAtt ? 1 : 0, d2);
+            c.dist_sq = d2;
+            c.pos = owner->position;
+            c.rot = owner->rotation;
+            c.owner_avatar_id = owner->local_id;
+            c.attach_root_id = root->local_id;
+            work->candidates.push_back(c);
+            continue;
+        }
+        float d2 = pipeline_dist_sq(o->position.x, o->position.y,
+            o->position.z, camX, camY, camZ);
+        if (!isolated && d2 > maxDistSq) continue;
+        float radius = pipeline_world_radius(o);
+        int inFrustum = planes == nullptr ? 1
+            : lp_frustum_intersects_sphere(planes, o->position.x,
+                o->position.y, o->position.z, radius);
+        if (!isolated && d2 > LP_SCENE_CULLER_NEAR_GUARD_DIST_SQ &&
+            inFrustum == 0) {
+            work->culled++;
+            continue;
+        }
+        LpSceneDrawCandidate c;
+        c.local_id = o->local_id;
+        c.priority_tier = 2;
+        c.dist_sq = d2;
+        c.pos = o->position;
+        c.rot = o->rotation;
+        c.owner_avatar_id = 0;
+        c.attach_root_id = 0;
+        work->candidates.push_back(c);
+    }
+    pipeline_sort_candidates(&work->candidates);
+}
+
+static void pipeline_collect_indexed(const LpSceneCullObject* objects,
+    size_t count, const LpSpatialOctree* octree, float camX,
+    float camY, float camZ, float drawDistanceM,
+    const float* planes, const int64_t* waterHidden,
+    size_t waterHiddenCount, const int64_t* jellyDolled,
+    size_t jellyCount, int64_t isolatedId, int64_t selfId,
+    PipelineCullWork* work) {
+    float maxDistSq = drawDistanceM * drawDistanceM;
+    if (isolatedId >= 0) {
+        const LpSceneCullObject* single =
+            pipeline_find_object(objects, count, isolatedId);
+        if (single == nullptr) return;
+        const LpSceneCullObject* root =
+            pipeline_attachment_root(objects, count, single);
+        const LpSceneCullObject* owner = nullptr;
+        if (root != nullptr) {
+            const LpSceneCullObject* parent = pipeline_find_object(
+                objects, count, root->parent_id);
+            if (parent != nullptr && parent->is_avatar != 0)
+                owner = parent;
+        }
+        LpVec3 wtPos = owner != nullptr ? owner->position
+            : single->position;
+        LpQuat wtRot = owner != nullptr ? owner->rotation
+            : single->rotation;
+        float d2 = pipeline_dist_sq(wtPos.x, wtPos.y, wtPos.z, camX,
+            camY, camZ);
+        bool isBodyAtt = root != nullptr &&
+            !pipeline_is_hud(root->attachment_point);
+        LpSceneDrawCandidate c;
+        c.local_id = single->local_id;
+        c.priority_tier = lp_culler_priority_tier(
+            single->is_avatar,
+            (single->is_avatar != 0 &&
+                single->local_id == selfId) ? 1 : 0,
+            isBodyAtt ? 1 : 0,
+            (owner != nullptr && owner->local_id == selfId) ? 1 : 0,
+            d2);
+        c.dist_sq = d2;
+        c.pos = wtPos;
+        c.rot = wtRot;
+        c.owner_avatar_id = owner != nullptr ? owner->local_id : 0;
+        c.attach_root_id = root != nullptr ? root->local_id : 0;
+        work->candidates.push_back(c);
+        work->avatars = single->is_avatar != 0 ? 1 : 0;
+        work->attachments = owner != nullptr ? 1 : 0;
+        return;
+    }
+    /* Pass 1: avatars + their non-HUD body attachments. */
+    for (size_t i = 0; i < count; i++) {
+        const LpSceneCullObject* av = &objects[i];
+        if (av->is_avatar == 0) continue;
+        float d2 = pipeline_dist_sq(av->position.x, av->position.y,
+            av->position.z, camX, camY, camZ);
+        work->avatars++;
+        if (d2 > maxDistSq) {
+            work->culledAvatarIds.push_back(av->local_id);
+            continue;
+        }
+        int inFrustum = planes == nullptr ? 1
+            : lp_frustum_intersects_sphere(planes, av->position.x,
+                av->position.y, av->position.z,
+                LP_SCENE_CULLER_AVATAR_FRUSTUM_RADIUS);
+        if (av->local_id != selfId && d2 >
+                LP_SCENE_CULLER_NEAR_GUARD_DIST_SQ && inFrustum == 0) {
+            work->culledAvatarIds.push_back(av->local_id);
+            work->culled++;
+            std::vector<const LpSceneCullObject*> atts;
+            pipeline_body_attachments(objects, count, av->local_id,
+                &atts);
+            work->culled += static_cast<int>(atts.size());
+            continue;
+        }
+        bool isSelf = av->local_id == selfId;
+        LpSceneDrawCandidate c;
+        c.local_id = av->local_id;
+        c.priority_tier = lp_culler_priority_tier(1, isSelf ? 1 : 0,
+            0, 0, d2);
+        c.dist_sq = d2;
+        c.pos = av->position;
+        c.rot = av->rotation;
+        c.owner_avatar_id = 0;
+        c.attach_root_id = 0;
+        work->candidates.push_back(c);
+
+        std::vector<const LpSceneCullObject*> atts;
+        pipeline_body_attachments(objects, count, av->local_id,
+            &atts);
+        bool jelly = pipeline_id_in(jellyDolled, jellyCount,
+            av->local_id);
+        for (size_t a = 0; a < atts.size(); a++) {
+            const LpSceneCullObject* att = atts[a];
+            if (pipeline_id_in(waterHidden, waterHiddenCount,
+                    att->local_id))
+                continue;
+            work->attachments++;
+            if (jelly) continue;
+            const LpSceneCullObject* root =
+                pipeline_attachment_root(objects, count, att);
+            if (root == nullptr) continue;
+            LpSceneDrawCandidate ac;
+            ac.local_id = att->local_id;
+            ac.priority_tier = lp_culler_priority_tier(0, 0, 1,
+                isSelf ? 1 : 0, d2);
+            ac.dist_sq = d2;
+            ac.pos = av->position;
+            ac.rot = av->rotation;
+            ac.owner_avatar_id = av->local_id;
+            ac.attach_root_id = root->local_id;
+            work->candidates.push_back(ac);
+        }
+    }
+    /* Pass 2: spatial octree query over world objects. */
+    if (octree != nullptr) {
+        size_t cap = lp_octree_size(octree);
+        std::vector<int64_t> visibleIds;
+        visibleIds.resize(cap > 0 ? cap : 1);
+        size_t outCount = 0;
+        int outCulled = 0;
+        lp_octree_query(octree, camX, camY, camZ, drawDistanceM,
+            planes, LP_OCTREE_NEAR_GUARD_DIST_SQ, visibleIds.data(),
+            visibleIds.size(), &outCount, &outCulled);
+        work->culled += outCulled;
+        for (size_t v = 0; v < outCount; v++) {
+            const LpSceneCullObject* o = pipeline_find_object(
+                objects, count, visibleIds[v]);
+            if (o == nullptr) continue;
+            if (pipeline_id_in(waterHidden, waterHiddenCount,
+                    o->local_id))
+                continue;
+            float d2 = pipeline_dist_sq(o->position.x, o->position.y,
+                o->position.z, camX, camY, camZ);
+            if (d2 > maxDistSq) continue;
+            LpSceneDrawCandidate c;
+            c.local_id = o->local_id;
+            c.priority_tier = 2;
+            c.dist_sq = d2;
+            c.pos = o->position;
+            c.rot = o->rotation;
+            c.owner_avatar_id = 0;
+            c.attach_root_id = 0;
+            work->candidates.push_back(c);
+        }
+    } else {
+        /* No octree: the flat scan stands in for the query. */
+        for (size_t i = 0; i < count; i++) {
+            const LpSceneCullObject* o = &objects[i];
+            if (o->is_avatar != 0) continue;
+            if (pipeline_attachment_root(objects, count, o) !=
+                nullptr)
+                continue;
+            if (pipeline_id_in(waterHidden, waterHiddenCount,
+                    o->local_id))
+                continue;
+            float d2 = pipeline_dist_sq(o->position.x, o->position.y,
+                o->position.z, camX, camY, camZ);
+            if (d2 > maxDistSq) continue;
+            float radius = pipeline_world_radius(o);
+            int inFrustum = planes == nullptr ? 1
+                : lp_frustum_intersects_sphere(planes, o->position.x,
+                    o->position.y, o->position.z, radius);
+            if (d2 > LP_SCENE_CULLER_NEAR_GUARD_DIST_SQ &&
+                inFrustum == 0) {
+                work->culled++;
+                continue;
+            }
+            LpSceneDrawCandidate c;
+            c.local_id = o->local_id;
+            c.priority_tier = 2;
+            c.dist_sq = d2;
+            c.pos = o->position;
+            c.rot = o->rotation;
+            c.owner_avatar_id = 0;
+            c.attach_root_id = 0;
+            work->candidates.push_back(c);
+        }
+    }
+    pipeline_sort_candidates(&work->candidates);
+}
+
+LpStatus lp_scene_culler_collect(const LpSceneCullObject* objects,
+    size_t object_count, const LpSpatialOctree* octree, float cam_x,
+    float cam_y, float cam_z, float draw_distance_m,
+    const float* frustum_planes, const int64_t* water_hidden_ids,
+    size_t water_hidden_count, const int64_t* jelly_dolled_ids,
+    size_t jelly_count, int64_t isolated_local_id,
+    int64_t self_local_id, int32_t is_mouselook,
+    LpSceneDrawCandidate* out_candidates, size_t capacity,
+    size_t* out_count, LpSceneCullCounts* out_counts,
+    int64_t* out_culled_avatar_ids, size_t culled_capacity) {
+    (void)is_mouselook; /* carried for the debug filter; the
+                           stub's structural pass does not filter
+                           on it (see the header) */
+    if (out_candidates == nullptr || out_count == nullptr ||
+        out_counts == nullptr || out_culled_avatar_ids == nullptr)
+        return LP_INVALID_ARGUMENT;
+    if (objects == nullptr && object_count > 0)
+        return LP_INVALID_ARGUMENT;
+    if (!std::isfinite(draw_distance_m) || draw_distance_m < 0.0f)
+        return LP_INVALID_ARGUMENT;
+    PipelineCullWork work;
+    if (octree != nullptr) {
+        pipeline_collect_indexed(objects, object_count, octree,
+            cam_x, cam_y, cam_z, draw_distance_m, frustum_planes,
+            water_hidden_ids, water_hidden_count, jelly_dolled_ids,
+            jelly_count, isolated_local_id, self_local_id, &work);
+    } else {
+        pipeline_collect_flat(objects, object_count, cam_x, cam_y,
+            cam_z, draw_distance_m, frustum_planes, water_hidden_ids,
+            water_hidden_count, jelly_dolled_ids, jelly_count,
+            isolated_local_id, self_local_id, &work);
+    }
+    *out_count = 0;
+    for (size_t i = 0; i < work.candidates.size() &&
+        *out_count < capacity; i++) {
+        out_candidates[*out_count] = work.candidates[i];
+        (*out_count)++;
+    }
+    out_counts->avatars = work.avatars;
+    out_counts->attachments = work.attachments;
+    out_counts->culled = work.culled;
+    size_t culledWritten = 0;
+    for (size_t i = 0; i < work.culledAvatarIds.size() &&
+        culledWritten < culled_capacity; i++) {
+        out_culled_avatar_ids[culledWritten] =
+            work.culledAvatarIds[i];
+        culledWritten++;
+    }
+    out_counts->culled_avatar_count =
+        static_cast<int32_t>(culledWritten);
+    return LP_OK;
+}
+
+
+int64_t lp_scene_sync_interval_ns(int32_t has_pending_streams) {
+    return has_pending_streams != 0
+        ? LP_SCENE_SYNC_STREAMING_INTERVAL_NS
+        : LP_SCENE_SYNC_IDLE_INTERVAL_NS;
+}
+
+/* ---- Texture data helpers (pure) ------------------------------- */
+
+int lp_texture_expected_gpu_mip_levels(int32_t width, int32_t height) {
+    if (width < 1 || height < 1) return -1;
+    int m = width > height ? width : height;
+    return static_cast<int>(std::floor(std::log2(
+        static_cast<double>(m)))) + 1;
+}
+
+int64_t lp_texture_gpu_bytes_dims(int32_t width, int32_t height,
+    const int64_t* level_sizes, int32_t level_count) {
+    if (width < 1 || height < 1 || level_count < 0) return -1;
+    if (level_count > 0 && level_sizes == nullptr) return -1;
+    for (int32_t i = 0; i < level_count; i++)
+        if (level_sizes[i] < 0) return -1;
+    if (level_count > 1 || (width <= 1 && height <= 1)) {
+        int64_t sum = 0;
+        for (int32_t i = 0; i < level_count; i++)
+            sum += level_sizes[i];
+        return sum;
+    }
+    int64_t sum = 0;
+    int64_t w = width;
+    int64_t h = height;
+    while (true) {
+        sum += w * h * 4LL;
+        if (w <= 1 && h <= 1) break;
+        w = w / 2 < 1 ? 1 : w / 2;
+        h = h / 2 < 1 ? 1 : h / 2;
+    }
+    return sum;
+}
+
+LpStatus lp_texture_pack_rgb565(const uint8_t* rgba,
+    int32_t pixel_count, uint8_t* out) {
+    if (rgba == nullptr || out == nullptr || pixel_count < 0)
+        return LP_INVALID_ARGUMENT;
+    for (int32_t i = 0; i < pixel_count; i++) {
+        int r = (rgba[i * 4] & 0xFF) >> 3;
+        int g = (rgba[i * 4 + 1] & 0xFF) >> 2;
+        int b = (rgba[i * 4 + 2] & 0xFF) >> 3;
+        int packed = (r << 11) | (g << 5) | b;
+        out[i * 2] = static_cast<uint8_t>(packed & 0xFF);
+        out[i * 2 + 1] =
+            static_cast<uint8_t>((packed >> 8) & 0xFF);
+    }
+    return LP_OK;
+}
+
+int32_t lp_j2k_recommended_target_dimension(float distance_m,
+    float bounding_radius_m, int32_t max_dimension,
+    int32_t discard_boost, int32_t is_avatar_or_attachment) {
+    int32_t safeMax = max_dimension;
+    if (safeMax < LP_TEXTURE_MIN_PRELOAD_MIP_DIM)
+        safeMax = LP_TEXTURE_MIN_PRELOAD_MIP_DIM;
+    float safeDist = distance_m;
+    if (!std::isfinite(safeDist) || safeDist < 0.0f) safeDist = 0.0f;
+    if (is_avatar_or_attachment != 0 && safeDist <= 28.0f)
+        return safeMax;
+    float safeRadius = bounding_radius_m;
+    if (safeRadius < 0.25f) safeRadius = 0.25f;
+    float denom = safeDist > 1.0f ? safeDist : 1.0f;
+    float angular = safeRadius / denom;
+    int shift;
+    if (safeDist <= 14.0f || angular >= 0.30f) shift = 0;
+    else if (safeDist <= 38.0f || angular >= 0.10f) shift = 1;
+    else if (safeDist <= 85.0f || angular >= 0.04f) shift = 2;
+    else shift = 3;
+    if (safeDist > 16.0f && discard_boost > 0) {
+        int boost = discard_boost;
+        if (boost > 2) boost = 2;
+        shift += boost;
+    }
+    int32_t result = safeMax >> shift;
+    if (result < LP_TEXTURE_MIN_PRELOAD_MIP_DIM)
+        result = LP_TEXTURE_MIN_PRELOAD_MIP_DIM;
+    if (result > safeMax) result = safeMax;
+    return result;
+}
+
+/* ---- Background frame prep worker ------------------------------ */
+
+struct LpFramePrepWorker {
+    bool closed = false;
+    bool hasLatest = false;
+    LpPreparedScene key;
+    std::vector<LpSceneDrawCandidate> candidates;
+    LpSceneCullCounts counts;
+    std::vector<int64_t> culledAvatarIds;
+};
+
+int lp_frame_prep_snapshot_matches(const LpPreparedScene* stored,
+    const LpPreparedScene* current) {
+    if (stored == nullptr || current == nullptr) return 0;
+    if (stored->scene_version != current->scene_version) return 0;
+    if (stored->draw_distance_m != current->draw_distance_m)
+        return 0;
+    if (stored->is_mouselook != current->is_mouselook) return 0;
+    if (stored->isolated_local_id != current->isolated_local_id)
+        return 0;
+    if (stored->self_local_id != current->self_local_id) return 0;
+    float d2 = pipeline_dist_sq(stored->cam_pos.x, stored->cam_pos.y,
+        stored->cam_pos.z, current->cam_pos.x, current->cam_pos.y,
+        current->cam_pos.z);
+    return d2 <= LP_FRAME_PREP_CAMERA_TOLERANCE_DIST_SQ ? 1 : 0;
+}
+
+LpFramePrepWorker* lp_frame_prep_create(void) {
+    return new (std::nothrow) LpFramePrepWorker();
+}
+
+void lp_frame_prep_destroy(LpFramePrepWorker* worker) {
+    delete worker;
+}
+
+void lp_frame_prep_invalidate(LpFramePrepWorker* worker) {
+    if (worker == nullptr) return;
+    worker->hasLatest = false;
+}
+
+void lp_frame_prep_shutdown(LpFramePrepWorker* worker) {
+    if (worker == nullptr) return;
+    worker->closed = true;
+    worker->hasLatest = false;
+}
+
+LpStatus lp_frame_prep_schedule(LpFramePrepWorker* worker,
+    const LpSceneCullObject* objects, size_t object_count,
+    const LpSpatialOctree* octree, int64_t scene_version,
+    float cam_x, float cam_y, float cam_z, float draw_distance_m,
+    const float* frustum_planes, const int64_t* water_hidden_ids,
+    size_t water_hidden_count, const int64_t* jelly_dolled_ids,
+    size_t jelly_count, int64_t isolated_local_id,
+    int64_t self_local_id, int32_t is_mouselook) {
+    if (worker == nullptr) return LP_INVALID_ARGUMENT;
+    if (objects == nullptr && object_count > 0)
+        return LP_INVALID_ARGUMENT;
+    if (!std::isfinite(draw_distance_m) || draw_distance_m < 0.0f)
+        return LP_INVALID_ARGUMENT;
+    if (worker->closed) return LP_OK; /* dropped silently */
+    /* THE STUB PREPARES SYNCHRONOUSLY: the real base runs this on
+     * its single background thread; freshness and ordering are
+     * identical, only the thread differs. */
+    PipelineCullWork work;
+    if (octree != nullptr) {
+        pipeline_collect_indexed(objects, object_count, octree,
+            cam_x, cam_y, cam_z, draw_distance_m, frustum_planes,
+            water_hidden_ids, water_hidden_count, jelly_dolled_ids,
+            jelly_count, isolated_local_id, self_local_id, &work);
+    } else {
+        pipeline_collect_flat(objects, object_count, cam_x, cam_y,
+            cam_z, draw_distance_m, frustum_planes, water_hidden_ids,
+            water_hidden_count, jelly_dolled_ids, jelly_count,
+            isolated_local_id, self_local_id, &work);
+    }
+    worker->key.scene_version = scene_version;
+    worker->key.cam_pos.x = cam_x;
+    worker->key.cam_pos.y = cam_y;
+    worker->key.cam_pos.z = cam_z;
+    worker->key.draw_distance_m = draw_distance_m;
+    worker->key.is_mouselook = is_mouselook;
+    worker->key.isolated_local_id = isolated_local_id;
+    worker->key.self_local_id = self_local_id;
+    worker->candidates.swap(work.candidates);
+    worker->counts.avatars = work.avatars;
+    worker->counts.attachments = work.attachments;
+    worker->counts.culled = work.culled;
+    worker->counts.culled_avatar_count =
+        static_cast<int32_t>(work.culledAvatarIds.size());
+    worker->culledAvatarIds.swap(work.culledAvatarIds);
+    worker->hasLatest = true;
+    return LP_OK;
+}
+
+int lp_frame_prep_consume_if_fresh(LpFramePrepWorker* worker,
+    int64_t scene_version, float cam_x, float cam_y, float cam_z,
+    float draw_distance_m, int32_t is_mouselook,
+    int64_t isolated_local_id, int64_t self_local_id,
+    LpSceneDrawCandidate* out_candidates, size_t capacity,
+    size_t* out_count, LpSceneCullCounts* out_counts) {
+    if (worker == nullptr || out_candidates == nullptr ||
+        out_count == nullptr || out_counts == nullptr)
+        return -1;
+    if (!worker->hasLatest) return 0;
+    LpPreparedScene current;
+    current.scene_version = scene_version;
+    current.cam_pos.x = cam_x;
+    current.cam_pos.y = cam_y;
+    current.cam_pos.z = cam_z;
+    current.draw_distance_m = draw_distance_m;
+    current.is_mouselook = is_mouselook;
+    current.isolated_local_id = isolated_local_id;
+    current.self_local_id = self_local_id;
+    if (lp_frame_prep_snapshot_matches(&worker->key, &current) == 0)
+        return 0; /* stale: kept, not cleared */
+    *out_count = 0;
+    for (size_t i = 0; i < worker->candidates.size() &&
+        *out_count < capacity; i++) {
+        out_candidates[*out_count] = worker->candidates[i];
+        (*out_count)++;
+    }
+    *out_counts = worker->counts;
+    worker->hasLatest = false;
+    worker->candidates.clear();
+    worker->culledAvatarIds.clear();
+    return 1;
 }
 
 } // extern "C"

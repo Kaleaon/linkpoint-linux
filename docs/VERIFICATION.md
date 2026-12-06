@@ -15267,3 +15267,59 @@ Pushed via api_push_generic.py (GH_REPO_NAME=linkpoint-linux):
 local e7fd132 -> remote 5672e38cbc6b31d92b2b3a0ac244a05e7bc9b41d
 (remote tree 39cfd15a == local tree, parent 2f17c8f7, verified;
 remote head re-read after = 5672e38c, no 422, first attempt).
+
+## Mirror cycle 185 (Dec 5, 2026) — Android adaptive-optimization pipeline remainder (c6c98df0)
+
+Verified: pipeline_harness compiles clean
+(g++ -std=c++17 -Wall -Wextra, zero warnings) + runs, 250/250
+[ok] (§A frustum plane builder + sphere/AABB tests; §B the
+spatial octree — the trunk's SpatialOctreeAndSceneIndexTest
+vectors (insert 1..6, frustum query 1,2 in / 3,4,5,6 out,
+culled >= 2, move 4 and 5 in, remove 5, no-op upsert, NaN
+ignored, radius reach, 40-entry split); §C the adaptive frame
+governor — the trunk's stepDown 4 / stepUp 6 sequence (8x28 ms
+-> BALANCED, +10x28 ms -> CONSERVE, 16x8 ms -> BALANCED, +20x8 ms
+-> FULL, battery saver -> immediate CONSERVE) plus the full tier
+table, target-FPS clamp 24..144 and out-of-range-sample
+ignoring; §D the priority texture queue — the trunk's drain
+order [self, otherAv, far], poll last = near, dedupe-keep and
+max-tier poll; §E the render resource pool — the trunk's
+1152 B/entry eviction golden (budget 2500, touch A, C evicts
+B), gentle/aggressive trim, 332 B triangle face, GLES +96 /
+Filament +112 packed overhead, VRAM budgets 256/64/1024 MB ->
+tex 128/32/256 MiB, geom 85/32/192 MiB; §F the texture
+streamer — dispatch order (self wins first pump), prefetch
+pause at 6 active, ready-for-GPU drain in (tier, distSq)
+order with tier-4 prefetch last, and the stub boundary
+asserted honestly (no fetcher: pumped tracks stay STREAMING,
+completion counters stay 0); §G the scene culler — the trunk's
+flat-vs-indexed scenario ([10, 12, 20], counts agree) plus the
+documented JellyDoll counting asymmetry asserted per path,
+water-hidden, and the isolated fast path; §H the texture
+helpers — RGB565 goldens, 4x4 -> 3 mip levels / 84 bytes, J2K
+targets (including the correction that the trunk asserts only
+<= 64 for the 100 m / boost-2 case and the exact value is 32,
+floored to the 32 px preload minimum — not 16); §I the
+background frame prep worker — 1.5 m freshness, version /
+draw / mouselook / self / isolated staleness, invalidate and
+shutdown-drop; §J the local-light budgeter through the
+EXISTING cycle-178 functions — c6c98df0 only relocates it, so
+nothing was re-declared). Two in-cycle fixes owned here: the
+header splice initially re-declared LpLocalLightCandidate /
+lp_local_light_select_top (already landed in cycle 178) and an
+over-broad line deletion wiped 2134 lines — recovered by
+restoring the header from git and re-splicing the corrected
+section; and 8 first-run harness failures, all harness-side
+expectations (left-plane d arithmetic, packed-overhead folding,
+culler tier 2 vs 3, isolated bypass, J2K floor) — the stub
+matched the trunk in each case. Full suite TOTAL 10971 [ok]
+across 119 harnesses (10721 cycle-184 baseline + 250 new —
+exact; keyed join vs scratch-c184-linux/run_all.log shows zero
+drift, the only added line is pipeline_harness), 0 "[FAIL]"
+lines anywhere, zero compile warnings, all exits 0. Run log at
+goal hidden_files/scratch-c185-linux/run_all.log (binaries
+removed after the run, logs kept; the stub was compiled once to
+stub.o and reused). Local OpenSim answers on 127.0.0.1:9000
+(HTTP 404 = grid listening; grid was UP at cycle close, no
+restore needed). Nothing downloaded. Disk 57 GB free at cycle
+close — ABOVE the 55 GB floor.

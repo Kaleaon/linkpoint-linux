@@ -2402,3 +2402,23 @@ add_executable(radar_parity_harness
     tools/radar_parity_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(radar_parity_harness PRIVATE include)
+
+# pipeline_harness — mirror cycle 185 (Dec 5, 2026):
+# Android c6c98df0 "feat(graphics): add atmospheric aurora and
+# god rays" (pipeline remainder only; cycle 181 mirrored the
+# aurora/god-rays half). The pure functions (spatial octree,
+# adaptive frame governor, priority texture queue, render
+# resource pool, texture streamer state machine, scene culler
+# flat + indexed paths, texture / J2K helpers, background frame
+# prep worker, local-light budgeter via the existing cycle-178
+# functions) are computed FOR REAL by the stub (250 checks);
+# the streamer has no fetcher (pumped tracks stay STREAMING)
+# and the prep worker prepares synchronously on schedule() in
+# the stub; every session verb fails honestly as LP_NOT_LINKED.
+# Same standing as the other harnesses: a CONTRACT CHECK ONLY.
+# No Qt 6 build, no Filament on this VM, no live leg (see
+# docs/ADAPTIVE-PIPELINE-PARAMETERS.md).
+add_executable(pipeline_harness
+    tools/pipeline_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(pipeline_harness PRIVATE include)

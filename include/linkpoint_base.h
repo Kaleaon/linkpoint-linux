@@ -44744,6 +44744,1026 @@ LpStatus lp_aurora_transform_normal(const float* transform,
  * workaround is not a design — see the section head
  * note on 7c1b7849). */
 
+/* ==================================================================
+ * Adaptive-optimization pipeline (mirror cycle 185, Dec 5, 2026).
+ * Android remote commit c6c98df0 "feat(graphics): add atmospheric
+ * aurora and god rays" (parent b9b7629c) — the PIPELINE REMAINDER
+ * only. Cycle 181 mirrored the aurora / god-rays half of the same
+ * commit; this section is everything else in it:
+ *   core/scene/SpatialOctree.kt (328, NEW),
+ *   viewer/world/shared/AdaptiveFrameGovernor.kt (165, NEW),
+ *   viewer/world/shared/BackgroundFramePrepWorker.kt (136, NEW),
+ *   viewer/world/shared/PriorityTextureLoadQueue.kt (117, NEW),
+ *   viewer/world/shared/SharedRenderResourcePool.kt (569, NEW),
+ *   viewer/world/shared/SharedTextureStreamer.kt (459, NEW),
+ *   viewer/world/shared/SharedSceneCuller.kt (444 — the brief's
+ *   185 was the diff size; the file at c6c98df0 is 444 lines),
+ *   viewer/world/AdaptiveOptimizationPipelineTest.kt (316, NEW),
+ *   viewer/world/SharedRenderResourcePoolTest.kt (422, NEW),
+ *   core/SpatialOctreeAndSceneIndexTest.kt (270, NEW),
+ * plus the supporting diffs in the same commit: SceneStore.kt
+ * (+325, scene index), FrustumCuller.kt (+21, intersectsAabb),
+ * TextureData.kt (+236, targetMaxDimension / expectedGpuMipLevels
+ * / packRgb565 / J2kHeader.recommendedTargetDimension),
+ * TextureEviction.kt (+23, gpuBytes hardware pyramid),
+ * CapabilityAssetCache.kt (+6, priority gate),
+ * AssetFetcher.kt (+53, MeshFetcher maxConcurrent 4 to 6,
+ * peekNonBlocking, preferredLod + highPriority),
+ * AvatarRig.kt (+107, MeshSkinner unit-scale + alias + row 3),
+ * ViewerSession.kt (+125).
+ *
+ * CORRECTION to the cycle brief, pinned from the diff (not the
+ * brief): the ViewerSession.kt +125 is NOT an adaptive-FPS feed.
+ * It is teleport presentation + hover height: startTeleportSession
+ * gains a TeleportPresentationMode (BANNER_REMOTE default, dismiss
+ * 180 ms; SILENT_LOCAL dismiss 0 ms), teleport() takes a
+ * same-region fast path (isSameRegionDestination: current handle
+ * != 0 and names equal ignoring case; teleportLocal clamps
+ * x/y 0..256, z 0..4096 and skips MapNameRequest / child
+ * settling / loading overlay), and setLocalHoverHeight clamps
+ * z to [-0.50, +0.50] m and maps it onto VisualParams.IDX_HOVER
+ * as round((clamped + 0.5) * 255). That work is QUEUED with the
+ * TeleportModalSheet rework (cycle 181) — it is NOT declared
+ * here. The adaptive-FPS feed itself is the renderers' per-frame
+ * call: WorldRenderer / GlesWorldRenderer beginFrame measures
+ * the frame interval and calls
+ * lp_frame_governor_record; the governor's snapshot budgets
+ * (below) are what the frame loop consumes. No ViewerSession
+ * symbol is needed for it.
+ *
+ * The 7c1b7849 delta (.let UDP fix + nrmLen to transformedLength
+ * rename) is NOT ported here — queued separately. The
+ * transformedLength RULE is recorded where the pipeline touches
+ * normal transforms: it is exactly lp_aurora_transform_normal
+ * (cycle 184, already in this header) — inverse-transpose normal
+ * via cofactor columns, 1e-5 zero-length guard, (0, 0, 1)
+ * fallback, NO determinant-sign factor (unlike the PR #21
+ * lp_normal_transform_inverse_transpose, which carries the sign
+ * and refuses singular matrices at 1e-12). The pipeline's
+ * Filament tangent path (PackedFilamentMeshFace, SurfaceOrientation
+ * packing) normalises by that rule; the 7c1b7849 rename changes
+ * no numbers.
+ *
+ * The GLES twin in the same commit (RetainedGlesDrawCache,
+ * GlesDrawListPlanner, GlesShaderCatalog FrameUniforms /
+ * BoneUniforms UBO blocks, VAO support, GlesGeometryCache /
+ * GlesWorldRenderer / GlesTextureCache / GlesEnvironmentPasses
+ * wiring) is NOT mirrored by design: Linux renders via Filament
+ * on Vulkan only, never GLES. The pipeline test's GLES
+ * draw-cache and shader-wiring checks are therefore recorded
+ * in docs/ADAPTIVE-PIPELINE-PARAMETERS.md, not declared here.
+ *
+ * Everything below is renderer-side: no protocol behaviour is
+ * invented. Pure functions are computed FOR REAL by the stub
+ * (octree, governor, queue, pool bookkeeping, streamer state
+ * machine, culler decisions, texture helpers, prep-worker
+ * freshness); anything needing the base .so, a live session, a
+ * fetcher, or a GPU fails honestly as LP_NOT_LINKED. The stub
+ * is a contract check only, never a renderer.
+ * ================================================================== */
+
+/* ---- Adaptive pipeline: shared constants ----------------------- */
+
+/* SpatialOctree defaults (core/scene/SpatialOctree.kt companion):
+ * the region box is X/Y -128..384, Z -64..4096 — one 256 m region
+ * plus a 128 m margin each side (and skyboxes up to 4096 m).
+ * MAX_DEPTH 6, MAX_NODE_ENTRIES 16, MIN_NODE_SPAN 4 m,
+ * MIN_RADIUS 0.25 m, EPSILON 0.05 m (upsert no-op threshold),
+ * DEFAULT_NEAR_GUARD_DIST_SQ 64 (8 m — spheres nearer than this
+ * skip the frustum test entirely). */
+#define LP_OCTREE_DEFAULT_MIN_COORD    (-128.0f)
+#define LP_OCTREE_DEFAULT_MAX_COORD    384.0f
+#define LP_OCTREE_DEFAULT_MIN_Z        (-64.0f)
+#define LP_OCTREE_DEFAULT_MAX_Z        4096.0f
+#define LP_OCTREE_MAX_DEPTH            6
+#define LP_OCTREE_MAX_NODE_ENTRIES     16
+#define LP_OCTREE_MIN_NODE_SPAN        4.0f
+#define LP_OCTREE_MIN_RADIUS           0.25f
+#define LP_OCTREE_EPSILON              0.05f
+#define LP_OCTREE_NEAR_GUARD_DIST_SQ   64.0f
+
+/* AdaptiveFrameGovernor constants (AdaptiveFrameGovernor.kt
+ * companion): EMA_ALPHA 0.14, PRESSURE_RATIO 1.08 (step down
+ * when EMA exceeds 108 percent of target), RELAX_RATIO 0.78
+ * (step up when EMA falls below 78 percent of target),
+ * step-down after 10 overloaded frames, step-up after 45
+ * healthy frames. Frame samples outside 1 ns..250 ms are
+ * ignored for the EMA; target FPS is coerced to 24..144. */
+#define LP_FRAME_GOVERNOR_EMA_ALPHA          0.14f
+#define LP_FRAME_GOVERNOR_PRESSURE_RATIO     1.08f
+#define LP_FRAME_GOVERNOR_RELAX_RATIO        0.78f
+#define LP_FRAME_GOVERNOR_DEFAULT_STEP_DOWN  10
+#define LP_FRAME_GOVERNOR_DEFAULT_STEP_UP    45
+#define LP_FRAME_GOVERNOR_MIN_TARGET_FPS     24.0f
+#define LP_FRAME_GOVERNOR_MAX_TARGET_FPS     144.0f
+#define LP_FRAME_GOVERNOR_MAX_SAMPLE_NS      250000000LL
+
+/* PriorityTextureLoadQueue tiers (PriorityTextureLoadQueue.kt
+ * companion): self avatar 0, other avatar or HUD 1, near world
+ * 2, distant world 3, predictive preview mip 4. Dedupe merge
+ * rule: an existing entry is kept (no re-enqueue) when its tier
+ * is <= the new tier AND its distance is <= 1.15x the new
+ * distance AND its target dimension is >= the new target;
+ * otherwise the merged entry takes the min tier, the new
+ * distance, the max target, and high-priority OR-ed. */
+#define LP_TEXTURE_TIER_SELF_AVATAR         0
+#define LP_TEXTURE_TIER_OTHER_AVATAR_OR_HUD 1
+#define LP_TEXTURE_TIER_WORLD_NEAR          2
+#define LP_TEXTURE_TIER_WORLD_DISTANT       3
+#define LP_TEXTURE_TIER_PREVIEW_MIP         4
+#define LP_TEXTURE_QUEUE_DEDUPE_DIST_FACTOR 1.15f
+
+/* SharedTextureStreamer constants (SharedTextureStreamer.kt
+ * companion): 16 dispatches per pump, at most 6 concurrent
+ * prefetch streams — a prefetch pauses (re-enqueued, pump
+ * breaks) while 6 prefetches are already in flight so viewport
+ * textures never contend with background preloads. */
+#define LP_TEXTURE_STREAMER_DEFAULT_MAX_DISPATCHES            16
+#define LP_TEXTURE_STREAMER_DEFAULT_MAX_CONCURRENT_PREFETCH   6
+
+/* SharedRenderResourcePool constants (SharedRenderResourcePool.kt
+ * companion): pool budgets default to 128 MiB textures / 96 MiB
+ * geometry, minimum 1024 bytes each; texture byte estimate is
+ * 128 overhead + the sum of the decoded level sizes; geometry
+ * byte estimate is 64 + per face (64 + 4 bytes per position /
+ * normal / uv / index / skin-joint / skin-weight element);
+ * packed GLES faces carry 96 overhead bytes, packed Filament
+ * faces 112. Staging pool: 4 KiB min slab, 4 MiB max retained
+ * slab, 12 MiB max retained total; scratch pool: 4 KiB / 2 MiB /
+ * 8 MiB. updateVramBudgetMb clamps the VRAM budget to
+ * 64..1024 MB, then texture cap = clamp(mb/2, 32, 256) MiB and
+ * geometry cap = clamp(mb/3, 32, 192) MiB. */
+#define LP_RENDER_POOL_MIN_BYTES                 1024LL
+#define LP_RENDER_POOL_DEFAULT_MAX_TEXTURE_BYTES (128LL * 1024 * 1024)
+#define LP_RENDER_POOL_DEFAULT_MAX_GEOMETRY_BYTES (96LL * 1024 * 1024)
+#define LP_RENDER_POOL_TEXTURE_OBJECT_OVERHEAD   128LL
+#define LP_RENDER_POOL_GEOMETRY_BASE_BYTES       64LL
+#define LP_RENDER_POOL_GEOMETRY_FACE_OVERHEAD    64LL
+#define LP_RENDER_POOL_PACKED_GLES_OVERHEAD      96LL
+#define LP_RENDER_POOL_PACKED_FILAMENT_OVERHEAD  112LL
+#define LP_RENDER_POOL_STAGING_MIN_SLAB_BYTES    (4 * 1024LL)
+#define LP_RENDER_POOL_STAGING_MAX_SLAB_BYTES    (4LL * 1024 * 1024)
+#define LP_RENDER_POOL_STAGING_MAX_TOTAL_BYTES   (12LL * 1024 * 1024)
+#define LP_RENDER_POOL_SCRATCH_MIN_SLAB_BYTES    (4 * 1024LL)
+#define LP_RENDER_POOL_SCRATCH_MAX_SLAB_BYTES    (2LL * 1024 * 1024)
+#define LP_RENDER_POOL_SCRATCH_MAX_TOTAL_BYTES   (8LL * 1024 * 1024)
+
+/* TextureFetcher mip dimensions (TextureData.kt companion):
+ * MIN_PRELOAD_MIP_DIM 32 (the floor every target dimension is
+ * clamped to), DEFAULT_PRELOAD_MIP_DIM 64, AVATAR_PRELOAD_MIP_DIM
+ * 128 (the fast preview mip fired for high-priority avatar
+ * textures while the full decode is in flight). */
+#define LP_TEXTURE_MIN_PRELOAD_MIP_DIM     32
+#define LP_TEXTURE_DEFAULT_PRELOAD_MIP_DIM 64
+#define LP_TEXTURE_AVATAR_PRELOAD_MIP_DIM  128
+
+/* SharedSceneCuller constants (SharedSceneCuller.kt): the 8 m
+ * near-camera frustum guard (squared), the 2.5 m avatar frustum
+ * sphere radius, the 32 m avatar-priority range (squared for the
+ * tier test), and the scene-sync poll intervals (120 ms while
+ * streams are pending, 500 ms idle). The local-light caps and
+ * gates (Filament 24 / GLES 8, radius > 0.05, intensity > 0.001)
+ * are NOT redefined here: LocalLightBudgeter was already mirrored
+ * in cycle 178 (PR #21) as lp_local_lights_select_top —
+ * c6c98df0 only relocates that object into SharedSceneCuller.kt,
+ * changing no numbers. HUD attachment points are 31..38
+ * (CENTER_2 31, TOP_RIGHT 32, TOP 33, TOP_LEFT 34, CENTER 35,
+ * BOTTOM_LEFT 36, BOTTOM 37, BOTTOM_RIGHT 38). */
+#define LP_SCENE_CULLER_NEAR_GUARD_DIST_SQ  64.0f
+#define LP_SCENE_CULLER_AVATAR_FRUSTUM_RADIUS 2.5f
+#define LP_SCENE_CULLER_PRIORITY_AVATAR_RANGE_M 32.0f
+#define LP_SCENE_SYNC_STREAMING_INTERVAL_NS  120000000LL
+#define LP_SCENE_SYNC_IDLE_INTERVAL_NS       500000000LL
+#define LP_ATTACHMENT_HUD_FIRST              31
+#define LP_ATTACHMENT_HUD_LAST               38
+
+/* BackgroundFramePrepWorker: a prepared snapshot stays fresh
+ * while the camera stays within 1.5 m of the prepared position
+ * (2.25 m squared), with the same scene version, draw distance,
+ * mouselook flag, debug filter and self id. */
+#define LP_FRAME_PREP_CAMERA_TOLERANCE_DIST_SQ 2.25f
+
+/* ---- Frustum plane tests (pure) -------------------------------- */
+/* lp_frustum_intersects_sphere / lp_frustum_intersects_aabb —
+ * the FrustumCuller tests the octree query and the culler use
+ * (FrustumCuller.kt + the c6c98df0 intersectsAabb addition):
+ * `planes` is 6 planes x (nx, ny, nz, d), inside when
+ * n.p + d >= 0 for every plane; the AABB test uses the positive
+ * p-vertex per plane. A NULL planes pointer means "no culler"
+ * (the trunk's nullable FrustumCuller) — every sphere / box is
+ * reported intersecting. Pure: the stub computes them for real.
+ * Returns 1 when intersecting, 0 when outside, and -1 when
+ * `planes` is non-NULL but the call is otherwise unusable
+ * (never in practice — planes is a plain 24-float array). */
+int lp_frustum_intersects_sphere(const float* planes, float cx,
+    float cy, float cz, float radius);
+int lp_frustum_intersects_aabb(const float* planes, float min_x,
+    float min_y, float min_z, float max_x, float max_y,
+    float max_z);
+
+/* ---- Spatial octree (pure data structure) ---------------------- */
+/* LpSpatialOctree — SpatialOctree.kt, Lumiya SpatialTree-shaped:
+ * thread-safe incremental region octree, O(log N + K) frustum
+ * and draw-distance pruning. Each entry lives in at most one
+ * node — the deepest octant that completely encloses its
+ * bounding sphere — with an overflow bucket for extreme
+ * out-of-region coordinates (high skyboxes, mega-prims).
+ * Node capacity 16 entries, split while depth < 6 and the node
+ * span halves to >= 4 m; an entry that straddles a mid-plane
+ * stays in its parent. Updates and removals locate the owning
+ * node in O(1) via the id map. The stub implements the octree
+ * FOR REAL (it is pure data-structure math, no base session) —
+ * the same standing as the teleport history, not as the fade
+ * set. Destroy frees it; NULL handles are safe no-ops except
+ * where a return value is documented. */
+typedef struct LpSpatialOctree LpSpatialOctree;
+
+/* lp_octree_create — the trunk's SpatialOctree(minCoord,
+ * maxCoord, minZ, maxZ) with the defaults above. Non-finite or
+ * inverted bounds fall back to the defaults (a NULL return
+ * means allocation failed). */
+LpSpatialOctree* lp_octree_create(float min_coord, float max_coord,
+    float min_z, float max_z);
+void lp_octree_destroy(LpSpatialOctree* tree);
+void lp_octree_clear(LpSpatialOctree* tree);
+int lp_octree_size(const LpSpatialOctree* tree);
+
+/* lp_octree_upsert — insert or move an entry. Non-finite
+ * coordinates are ignored silently (the trunk returns without
+ * touching the tree); radius is abs() then at least 0.25.
+ * A no-op move (position and radius within 0.05 of the stored
+ * entry) touches nothing. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT when tree is NULL. */
+LpStatus lp_octree_upsert(LpSpatialOctree* tree, int64_t id,
+    float cx, float cy, float cz, float radius);
+LpStatus lp_octree_remove(LpSpatialOctree* tree, int64_t id);
+
+/* lp_octree_query — collect the ids whose bounding sphere lies
+ * within max_distance_m of the camera and intersects the
+ * frustum (except within near_guard_dist_sq, default 64 — pass
+ * LP_OCTREE_NEAR_GUARD_DIST_SQ). A large mesh whose centre is
+ * slightly beyond draw distance is still returned when its
+ * radius reaches inside (reach = maxDistance + radius).
+ * `frustum_planes` is NULL for distance-only queries.
+ * out_ids holds at most `capacity` ids; out_count is the number
+ * actually written (truncated at capacity — the trunk has no
+ * cap, the shell sizes the buffer from lp_octree_size);
+ * out_culled counts frustum-rejected entries (node-level AABB
+ * rejections count their whole subtree, sphere rejections count
+ * 1 — the trunk test asserts culled >= 2, never an exact
+ * number). Returns LP_OK, LP_INVALID_ARGUMENT when tree,
+ * out_ids, out_count or out_culled is NULL, or when
+ * max_distance_m is negative / non-finite. */
+LpStatus lp_octree_query(const LpSpatialOctree* tree, float cam_x,
+    float cam_y, float cam_z, float max_distance_m,
+    const float* frustum_planes, float near_guard_dist_sq,
+    int64_t* out_ids, size_t capacity, size_t* out_count,
+    int* out_culled);
+
+/* ---- Adaptive frame governor (pure) ---------------------------- */
+/* LpBudgetTier — AdaptiveFrameGovernor.BudgetTier: FULL 0,
+ * BALANCED 1, CONSERVE 2. */
+typedef enum LpBudgetTier {
+    LP_BUDGET_FULL = 0,
+    LP_BUDGET_BALANCED = 1,
+    LP_BUDGET_CONSERVE = 2
+} LpBudgetTier;
+
+/* LpBudgetSnapshot — AdaptiveFrameGovernor.BudgetSnapshot, the
+ * per-frame budgets the render loop consumes: upload time budget
+ * (ns), max uploads / preload uploads / upload bytes per frame,
+ * max object creates per sync, LOD scale multiplier, max
+ * particles, particle step divisor, distant J2K discard boost,
+ * compact-opaque-RGB565 preference, predictive preloads allowed.
+ * Tier table (AdaptiveFrameGovernor.snapshotFor, exact):
+ *   FULL:     4,000,000 ns, 8 uploads, 4 preloads, 4 MiB,
+ *             28 creates, lod 1.00, 1536 particles, div 1,
+ *             boost 0, rgb565 0, preloads 1
+ *   BALANCED: 1,800,000 ns, 4 uploads, 2 preloads, 2 MiB,
+ *             14 creates, lod 0.84, 768 particles, div 2,
+ *             boost 1, rgb565 0, preloads 1
+ *   CONSERVE:   900,000 ns, 2 uploads, 0 preloads, 1 MiB,
+ *              8 creates, lod 0.68, 384 particles, div 3,
+ *             boost 2, rgb565 1, preloads 0
+ * Battery Saver forces CONSERVE immediately (target 30 FPS is
+ * the shell's policy — the governor itself takes the flag). */
+typedef struct LpBudgetSnapshot {
+    LpBudgetTier tier;
+    float ema_frame_ms;
+    float target_frame_ms;
+    int64_t upload_time_budget_ns;
+    int32_t max_uploads_per_frame;
+    int32_t max_preload_uploads_per_frame;
+    int64_t max_upload_bytes_per_frame;
+    int32_t max_create_per_sync;
+    float lod_scale_multiplier;
+    int32_t max_particles;
+    int32_t particle_step_divisor;
+    int32_t distant_discard_boost;
+    int32_t prefer_compact_opaque_rgb565;
+    int32_t predictive_preloads_allowed;
+} LpBudgetSnapshot;
+
+/* LpFrameGovernor — caller-owned governor state (same standing
+ * as LpTeleportHistory: fixed struct, no allocation). Initialise
+ * with lp_frame_governor_init before first use; step thresholds
+ * of 0 mean "use the defaults" (10 down / 45 up). The EMA
+ * starts at 16.0 ms and the snapshot at FULL / 16.0 / 16.67. */
+typedef struct LpFrameGovernor {
+    LpBudgetTier tier;
+    float ema_ms;
+    int32_t overloaded_frames;
+    int32_t healthy_frames;
+    int32_t step_down_frames;
+    int32_t step_up_frames;
+    LpBudgetSnapshot snapshot;
+} LpFrameGovernor;
+
+void lp_frame_governor_init(LpFrameGovernor* gov,
+    int32_t step_down_frames, int32_t step_up_frames);
+
+/* lp_frame_governor_record — record one measured frame interval
+ * (nanoseconds) against target_fps with the battery-saver flag,
+ * and return the resolved snapshot for the upcoming frame in
+ * `out` (NULL out still advances the governor). The EMA moves
+ * by 0.14 toward each in-range sample (1 ns..250 ms; out-of-range
+ * samples leave the EMA alone); target FPS coerces to 24..144.
+ * Step-down: EMA above 108 percent of target for
+ * step_down_frames consecutive overloaded frames moves FULL to
+ * BALANCED to CONSERVE (one tier per threshold); step-up: EMA
+ * below 78 percent of target for step_up_frames consecutive
+ * healthy frames moves back one tier at a time; in-between frames
+ * decay both counters by 1 (never below 0). Battery saver forces
+ * CONSERVE at once and zeroes both counters. Pure: the stub
+ * computes it for real. Returns LP_OK, or LP_INVALID_ARGUMENT
+ * when gov is NULL. */
+LpStatus lp_frame_governor_record(LpFrameGovernor* gov,
+    int64_t frame_duration_ns, float target_fps,
+    int32_t battery_saver, LpBudgetSnapshot* out);
+
+/* lp_frame_governor_snapshot_for — the pure tier table: the
+ * snapshot for `tier` at the given EMA / target. Returns LP_OK,
+ * LP_INVALID_ARGUMENT when out is NULL or tier is out of range. */
+LpStatus lp_frame_governor_snapshot_for(LpBudgetTier tier,
+    float ema_ms, float target_ms, LpBudgetSnapshot* out);
+
+/* ---- Priority texture load queue (pure) ------------------------ */
+/* LpPriorityTextureRequest — PriorityTextureLoadQueue.Request:
+ * texture UUID string, priority tier, squared distance, target
+ * max dimension, high-priority flag, and the generation the
+ * dedupe rule stamps (older generations in the heap are skipped
+ * on drain). */
+typedef struct LpPriorityTextureRequest {
+    char id[37];
+    int32_t tier;
+    float dist_sq;
+    int32_t target_max_dim;
+    int32_t high_priority;
+    int64_t generation;
+} LpPriorityTextureRequest;
+
+/* LpPriorityTextureQueue — the deduplicated priority queue
+ * (Lumiya GLLoadQueue-inspired): drains closest, highest-tier
+ * textures first (self avatar, nearby avatars / HUDs, near
+ * prims, distant world, predictive preview mips) within the
+ * frame's time and byte budget. Opaque; the stub implements it
+ * FOR REAL. Destroy frees it. */
+typedef struct LpPriorityTextureQueue LpPriorityTextureQueue;
+
+LpPriorityTextureQueue* lp_priority_queue_create(void);
+void lp_priority_queue_destroy(LpPriorityTextureQueue* queue);
+void lp_priority_queue_clear(LpPriorityTextureQueue* queue);
+int lp_priority_queue_count(const LpPriorityTextureQueue* queue);
+
+/* lp_priority_queue_enqueue — enqueue (or merge) a request.
+ * Non-finite or negative distances clamp to 0. The dedupe /
+ * merge rule is LP_TEXTURE_QUEUE_DEDUPE_DIST_FACTOR above.
+ * high_priority defaults in the trunk to tier <= 1 — the caller
+ * passes it explicitly here (the C ABI has no default args).
+ * Returns LP_OK, LP_INVALID_ARGUMENT when queue or id is NULL. */
+LpStatus lp_priority_queue_enqueue(LpPriorityTextureQueue* queue,
+    const char* id, int32_t tier, float dist_sq,
+    int32_t target_max_dim, int32_t high_priority);
+
+/* lp_priority_queue_poll — pop the highest-priority request at
+ * or below max_tier (pass LP_TEXTURE_TIER_PREVIEW_MIP for all).
+ * Stale heap entries (superseded generations) are skipped
+ * internally. Returns 1 when a request was written to `out`,
+ * 0 when the queue is empty or nothing is within max_tier,
+ * -1 on bad arguments (NULL queue or out). */
+int lp_priority_queue_poll(LpPriorityTextureQueue* queue,
+    int32_t max_tier, LpPriorityTextureRequest* out);
+
+/* lp_priority_queue_drain — pop up to max_items requests at or
+ * below max_tier into `out` (capacity entries). The trunk's
+ * drainBudgeted runs a consumer callback per item; the C form
+ * drains into a caller array instead (the shell consumes from
+ * the array under its own frame budget — same order, same cap).
+ * Returns the drained count, or -1 on bad arguments. */
+int lp_priority_queue_drain(LpPriorityTextureQueue* queue,
+    int32_t max_items, int32_t max_tier,
+    LpPriorityTextureRequest* out, size_t capacity);
+
+/* ---- Shared render resource pool (pure bookkeeping) ------------ */
+/* LpGeometryKeyKind — SharedGeometryKey variants: Prim (keyed by
+ * a stable hash of the canonical PrimParams encoding),
+ * Mesh (asset + LOD + mirror), Sculpt (asset + type + mirror),
+ * RiggedMesh (asset + LOD + max bone index). */
+typedef enum LpGeometryKeyKind {
+    LP_GEOM_PRIM = 0,
+    LP_GEOM_MESH = 1,
+    LP_GEOM_SCULPT = 2,
+    LP_GEOM_RIGGED_MESH = 3
+} LpGeometryKeyKind;
+
+/* LpGeometryKey — one SharedGeometryKey. prim_params_hash is the
+ * shell's stable hash (FNV-1a over the packed PrimParams) of the
+ * prim's parameters; two prims with different parameters MUST
+ * hash differently — a collision is a shell bug, not pool
+ * behaviour. asset_id is the UUID string ("" for Prim); lod is
+ * the LOD name ("high_lod" etc., "" when unused). */
+typedef struct LpGeometryKey {
+    int32_t kind;
+    char asset_id[37];
+    char lod[16];
+    int32_t mirror_mask;
+    int32_t sculpt_type;
+    int32_t max_bone_index;
+    uint64_t prim_params_hash;
+} LpGeometryKey;
+
+/* LpMeshFaceCounts — one MeshFace reduced to what the pool's
+ * byte accounting needs (SharedRenderResourcePool.
+ * estimateGeometryBytes): the element counts of positions /
+ * normals / uvs / indices / skin joints / skin weights. */
+typedef struct LpMeshFaceCounts {
+    int32_t face_index;
+    int32_t position_count;
+    int32_t normal_count;
+    int32_t uv_count;
+    int32_t index_count;
+    int32_t skin_joint_count;
+    int32_t skin_weight_count;
+} LpMeshFaceCounts;
+
+/* LpPoolStats — SharedRenderPoolStats: residency, budgets,
+ * hit / miss counters, packed-slab hits, and the streamer's
+ * queued / active / ready / completed / failed counters. */
+typedef struct LpPoolStats {
+    int32_t texture_entries;
+    int64_t texture_pool_bytes;
+    int64_t texture_budget_bytes;
+    int64_t texture_hits;
+    int64_t texture_misses;
+    int32_t geometry_entries;
+    int64_t geometry_pool_bytes;
+    int64_t geometry_budget_bytes;
+    int64_t geometry_hits;
+    int64_t geometry_misses;
+    int64_t packed_hits;
+    int32_t streaming_queued;
+    int32_t streaming_active;
+    int32_t ready_for_gpu;
+    int64_t async_streams_completed;
+    int64_t async_prefetches_completed;
+    int64_t failed_streams;
+} LpPoolStats;
+
+/* LpRenderResourcePool — SharedRenderResourcePool: session-scoped,
+ * thread-safe, byte-bounded LRU pool of decoded textures,
+ * tessellated / mirrored CPU geometry, pre-packed per-backend
+ * direct buffer slabs (tracked by byte size — the slabs
+ * themselves are owned by the backend upload path), and the
+ * async texture streamer. It persists across render-backend
+ * swaps so toggling engines rebuilds the scene from RAM without
+ * re-decoding, re-parsing, re-tessellating or re-packing.
+ * Opaque; the stub implements the bookkeeping FOR REAL (LRU
+ * order, byte budgets, eviction, hit / miss counters). The
+ * byte budgets clamp to at least 1024; a 0 / negative budget
+ * means "use the default" (128 MiB textures / 96 MiB geometry).
+ * Destroy frees it (and shuts down its streamer). */
+typedef struct LpRenderResourcePool LpRenderResourcePool;
+
+LpRenderResourcePool* lp_render_pool_create(int64_t max_texture_bytes,
+    int64_t max_geometry_bytes);
+void lp_render_pool_destroy(LpRenderResourcePool* pool);
+void lp_render_pool_clear(LpRenderResourcePool* pool);
+
+/* lp_render_pool_update_vram_budget — update both RAM budgets
+ * from Settings -> VRAM Budget (SharedRenderResourcePool.
+ * updateVramBudgetMb): clamp MB to 64..1024, texture cap =
+ * clamp(mb/2, 32, 256) MiB, geometry cap = clamp(mb/3, 32, 192)
+ * MiB, then evict to the new budgets. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT when pool is NULL. */
+LpStatus lp_render_pool_update_vram_budget(LpRenderResourcePool* pool,
+    int32_t vram_budget_mb);
+
+/* lp_render_pool_estimate_texture_bytes — 128 + the sum of the
+ * decoded level sizes (SharedRenderResourcePool.
+ * estimateTextureBytes). Returns the estimate (>= 0), or -1 on
+ * bad arguments (NULL sizes with a positive count, a negative
+ * level size, a negative count). */
+int64_t lp_render_pool_estimate_texture_bytes(
+    const int64_t* level_sizes, int32_t level_count);
+
+/* lp_render_pool_estimate_geometry_bytes — 64 + per face (64 +
+ * 4 per position / normal / uv / index / skin-joint /
+ * skin-weight element). Returns the estimate (>= 0), or -1 on
+ * bad arguments. */
+int64_t lp_render_pool_estimate_geometry_bytes(
+    const LpMeshFaceCounts* faces, int32_t face_count);
+
+/* lp_render_pool_put_texture — store decoded TextureData in the
+ * cross-backend LRU pool. Full-resolution entries are NEVER
+ * downgraded back to preview mips (a preview put against an
+ * existing full entry returns the existing entry, attaching the
+ * top-down slab when it fits); a full put replaces a preview in
+ * place. An entry whose bytes exceed the whole budget is
+ * returned but NOT stored (it must not wipe the cache).
+ * Eviction is LRU with the just-put entry protected.
+ * `top_down_bytes` is 0 when no Filament top-down level-0 slab
+ * is attached (a slab larger than the remaining budget is
+ * dropped, never stored half). Returns 1 when the entry is
+ * stored, 0 when it was returned unstored (oversize), -1 on bad
+ * arguments. out_entry_bytes (when non-NULL) is the entry's
+ * total bytes (data + top-down slab). */
+int lp_render_pool_put_texture(LpRenderResourcePool* pool,
+    const char* id, const int64_t* level_sizes, int32_t level_count,
+    int32_t is_preview_mip, int32_t target_max_dim,
+    int64_t top_down_bytes, int64_t* out_entry_bytes);
+
+/* lp_render_pool_get_texture — retrieve a pooled texture (a hit:
+ * updates LRU order and the hit counter). Returns 1 on a hit
+ * (out_entry_bytes / out_is_preview filled when non-NULL),
+ * 0 on a miss, -1 on bad arguments. */
+int lp_render_pool_get_texture(LpRenderResourcePool* pool,
+    const char* id, int64_t* out_entry_bytes,
+    int32_t* out_is_preview);
+
+/* lp_render_pool_peek_texture — peek without mutating hit / miss
+ * stats or LRU order (preload checks). Same 1 / 0 / -1 return. */
+int lp_render_pool_peek_texture(LpRenderResourcePool* pool,
+    const char* id, int64_t* out_entry_bytes,
+    int32_t* out_is_preview);
+
+/* lp_render_pool_attach_top_down — attach a Filament top-down
+ * direct RGBA level-0 slab produced during upload (so future
+ * backend swaps reuse it via duplicate cursors without
+ * re-allocating or row-flipping). No-op when the id is unknown,
+ * the data differs, a slab is already attached, or the slab
+ * would exceed the budget. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT when pool or id is NULL. */
+LpStatus lp_render_pool_attach_top_down(LpRenderResourcePool* pool,
+    const char* id, int64_t top_down_bytes);
+
+/* lp_render_pool_put_geometry — store (or retrieve existing)
+ * geometry: build-once via getGeometry, then attach packed
+ * slabs. An existing entry keeps its faces; packed slabs attach
+ * only when absent and fitting. An entry over budget is stored
+ * WITHOUT its packed slabs when the bare faces still fit, and
+ * returned unstored when even the bare faces exceed the budget.
+ * Returns 1 stored, 0 returned unstored, -1 on bad arguments.
+ * out_entry_bytes is the stored entry's total bytes. */
+int lp_render_pool_put_geometry(LpRenderResourcePool* pool,
+    const LpGeometryKey* key, const LpMeshFaceCounts* faces,
+    int32_t face_count, int64_t* out_entry_bytes);
+
+/* lp_render_pool_get_geometry — look up a cached geometry entry
+ * (a hit updates LRU order and the hit counter). Returns 1 on a
+ * hit, 0 on a miss, -1 on bad arguments. */
+int lp_render_pool_get_geometry(LpRenderResourcePool* pool,
+    const LpGeometryKey* key, int64_t* out_entry_bytes);
+
+/* lp_render_pool_attach_gles_packed / attach_filament_packed —
+ * attach pre-packed backend slabs to an existing geometry entry
+ * (or store the faces with them when the key is new — the
+ * putGeometry path). gles byte size = vertex + index + 96
+ * overhead per face; filament = vertex + skin + index + 112
+ * per face. The caller passes the TOTALS (already summed over
+ * faces, overhead included). No-op when the entry already has
+ * that backend's slabs or they do not fit. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT on bad arguments. */
+LpStatus lp_render_pool_attach_gles_packed(LpRenderResourcePool* pool,
+    const LpGeometryKey* key, const LpMeshFaceCounts* faces,
+    int32_t face_count, int64_t vertex_bytes, int64_t index_bytes);
+LpStatus lp_render_pool_attach_filament_packed(
+    LpRenderResourcePool* pool, const LpGeometryKey* key,
+    const LpMeshFaceCounts* faces, int32_t face_count,
+    int64_t vertex_bytes, int64_t skin_bytes, int64_t index_bytes);
+
+void lp_render_pool_record_packed_hit(LpRenderResourcePool* pool);
+
+/* lp_render_pool_trim_memory — release staging / scratch slabs
+ * and trim under memory pressure. Aggressive: clear the streamer
+ * and empty both pools. Gentle: drop extra top-down duplicates
+ * first, then evict both pools to half budget. Returns LP_OK,
+ * or LP_INVALID_ARGUMENT when pool is NULL. */
+LpStatus lp_render_pool_trim_memory(LpRenderResourcePool* pool,
+    int32_t aggressive);
+
+LpStatus lp_render_pool_stats(const LpRenderResourcePool* pool,
+    LpPoolStats* out);
+int32_t lp_render_pool_texture_count(const LpRenderResourcePool* pool);
+int64_t lp_render_pool_texture_bytes(const LpRenderResourcePool* pool);
+int32_t lp_render_pool_geometry_count(const LpRenderResourcePool* pool);
+int64_t lp_render_pool_geometry_bytes(const LpRenderResourcePool* pool);
+
+/* ---- Shared texture streamer (state machine; no fetcher) ------- */
+/* LpTextureStreamState — TextureStreamState: QUEUED 0, STREAMING
+ * 1, POOLED_PREVIEW 2, POOLED_FULL 3, FAILED 4. */
+typedef enum LpTextureStreamState {
+    LP_STREAM_QUEUED = 0,
+    LP_STREAM_STREAMING = 1,
+    LP_STREAM_POOLED_PREVIEW = 2,
+    LP_STREAM_POOLED_FULL = 3,
+    LP_STREAM_FAILED = 4
+} LpTextureStreamState;
+
+/* LpTextureStreamerStats — SharedTextureStreamerStats. */
+typedef struct LpTextureStreamerStats {
+    int32_t queued;
+    int32_t active;
+    int32_t ready_for_gpu;
+    int64_t streams_completed;
+    int64_t prefetches_completed;
+    int64_t failed;
+} LpTextureStreamerStats;
+
+/* The streamer lives inside the pool (SharedRenderResourcePool.
+ * textureStreamer) — there is no separate create; the pool owns
+ * it and lp_render_pool_destroy shuts it down. All functions
+ * below take the pool and operate on its streamer. The stub has
+ * NO fetcher: decode completion arrives from the base's
+ * TextureFetcher in the real build, so in the stub a pumped
+ * track stays STREAMING (the dispatch order and counts are what
+ * the stub proves) and streams_completed / prefetches_completed
+ * stay 0. A caller that mistakes a stub STREAMING track for a
+ * decoded texture is wrong about every texture: nothing is ever
+ * decoded by this surface. */
+
+/* lp_texture_streamer_request — request a texture stream for a
+ * visible (or soon-to-be-drawn) object. Returns an already-pooled
+ * full entry's state at once when present (target met); stages a
+ * pooled preview mip and queues the full decode otherwise; merges
+ * into an existing track (min tier, min distance, max target,
+ * high-priority OR, prefetch-only cleared) when one exists. A
+ * FAILED track returns the pooled state when a preview is pooled,
+ * else FAILED. Returns the state, or -1 on bad arguments (NULL
+ * pool or id). enqueue_gpu_upload (non-zero) stages the pooled
+ * entry into the ready-for-GPU queue when one is pooled. */
+int lp_texture_streamer_request(LpRenderResourcePool* pool,
+    const char* id, int32_t tier, float dist_sq,
+    int32_t target_max_dim, int32_t high_priority,
+    int32_t prepare_top_down, int32_t enqueue_gpu_upload);
+
+/* lp_texture_streamer_prefetch — enqueue a lower-priority
+ * predictive mip pre-fetch (tier 4, distance = priority score)
+ * for an object approaching the viewport. Returns 1 when newly
+ * queued, 0 when the id is already pooled, tracked, or known to
+ * the fetcher (never duplicates, never preempts visible
+ * textures), -1 on bad arguments. */
+int lp_texture_streamer_prefetch(LpRenderResourcePool* pool,
+    const char* id, int32_t target_max_dim, float priority_score,
+    int32_t prepare_top_down);
+
+/* lp_texture_streamer_pump — dispatch queued async decodes in
+ * strict priority order (visible tiers always ahead of
+ * pre-fetches). A prefetch pauses while max_concurrent_prefetch
+ * streams are already active (re-enqueued, pump breaks). An
+ * already-pooled full entry is marked POOLED_FULL and staged for
+ * GPU upload WITHOUT counting as a dispatch. Returns the number
+ * of dispatches, or -1 on bad arguments. A 0 / negative
+ * max_dispatches dispatches nothing. */
+int lp_texture_streamer_pump(LpRenderResourcePool* pool,
+    int32_t max_dispatches, int32_t max_concurrent_prefetch,
+    int32_t prepare_top_down);
+
+/* lp_texture_streamer_stream_state — the track's state, or -1
+ * when the id has no track. */
+int lp_texture_streamer_stream_state(LpRenderResourcePool* pool,
+    const char* id);
+
+/* lp_texture_streamer_enqueue_ready_if_pooled — promote an
+ * already-pooled texture into the GPU upload queue. Returns 1
+ * when enqueued, 0 when the id is not pooled, -1 on bad args. */
+int lp_texture_streamer_enqueue_ready_if_pooled(
+    LpRenderResourcePool* pool, const char* id, int32_t tier,
+    float dist_sq, int32_t high_priority);
+
+/* lp_texture_streamer_drain_ready — drain decoded pooled textures
+ * waiting for GPU upload in strict (tier, distance) order within
+ * the caller's budget (max_items, max_tier). Entries whose pool
+ * entry vanished are skipped WITHOUT counting. The trunk's
+ * drainReadyForGpu runs a consumer callback per item; the C form
+ * drains the ids into a caller array (the shell looks each entry
+ * up in the pool and uploads it). Returns the drained count, or
+ * -1 on bad arguments. */
+int lp_texture_streamer_drain_ready(LpRenderResourcePool* pool,
+    int32_t max_items, int32_t max_tier, char (*out_ids)[37],
+    size_t capacity);
+
+LpStatus lp_texture_streamer_stats(const LpRenderResourcePool* pool,
+    LpTextureStreamerStats* out);
+void lp_texture_streamer_clear(LpRenderResourcePool* pool);
+
+/* ---- Shared scene culler (pure decisions) ---------------------- */
+/* LpSceneCullObject — one SimObject reduced to what the culler's
+ * two passes read: local id, parent id (0 = no parent),
+ * attachment point (0 = not attached; 31..38 = HUD), avatar /
+ * mesh / sculpt flags (prim = neither mesh nor sculpt), world
+ * position (already composed through the linkset — the trunk
+ * reads scene.worldTransform; the shell passes the composed
+ * position), and scale (the world radius is
+ * max(0.5 * |scale|, 1.0), the same rule the SceneStore uses
+ * when it upserts world objects into the octree). */
+typedef struct LpSceneCullObject {
+    int64_t local_id;
+    int64_t parent_id;
+    int32_t attachment_point;
+    int32_t is_avatar;
+    int32_t is_mesh;
+    int32_t is_sculpt;
+    LpVec3 position;
+    LpQuat rotation;
+    LpVec3 scale;
+} LpSceneCullObject;
+
+/* LpSceneDrawCandidate — SharedSceneCuller.SceneDrawCandidate:
+ * local id, streaming priority tier, squared distance, owner
+ * avatar id (0 when none), attachment root id (0 when none). */
+typedef struct LpSceneDrawCandidate {
+    int64_t local_id;
+    int32_t priority_tier;
+    float dist_sq;
+    LpVec3 pos;
+    LpQuat rot;
+    int64_t owner_avatar_id;
+    int64_t attach_root_id;
+} LpSceneDrawCandidate;
+
+/* LpSceneCullCounts — SceneCullingResult counts: avatars seen
+ * (with a world transform), attachments counted, frustum-culled
+ * entries, and culled avatar ids (written to the caller's
+ * array by lp_scene_culler_collect). */
+typedef struct LpSceneCullCounts {
+    int32_t avatars;
+    int32_t attachments;
+    int32_t culled;
+    int32_t culled_avatar_count;
+} LpSceneCullCounts;
+
+/* lp_culler_priority_tier — WorldRenderOptimization.
+ * avatarStreamingPriorityTier, exact: self avatar or self
+ * attachment 0; other avatar or body attachment within 32 m
+ * (dist_sq <= 32^2) 1; everything else 2. Pure. */
+int lp_culler_priority_tier(int32_t is_avatar,
+    int32_t is_self_avatar, int32_t is_body_attachment,
+    int32_t is_self_attachment, float dist_sq);
+
+/* lp_culler_avatar_visible — the pass-1 avatar rule: in range
+ * (dist_sq <= max_dist_sq, or isolated) AND inside the frustum
+ * sphere (radius 2.5) when beyond the 8 m near guard and not
+ * self (self avatars skip the frustum test). Returns 1 visible,
+ * 0 culled. Pure. */
+int lp_culler_avatar_visible(float dist_sq, float max_dist_sq,
+    int32_t in_frustum, int32_t is_self, float near_guard_dist_sq,
+    int32_t isolated);
+
+/* lp_culler_world_visible — the pass-2 world-object rule: in
+ * range (dist_sq <= max_dist_sq, or isolated) AND inside the
+ * frustum sphere of the given radius when beyond the near guard.
+ * Returns 1 visible, 0 culled. Pure. */
+int lp_culler_world_visible(float dist_sq, float max_dist_sq,
+    float radius, int32_t in_frustum, float near_guard_dist_sq,
+    int32_t isolated);
+
+/* lp_scene_culler_collect — SharedSceneCuller.collectCandidates,
+ * both overloads in one function: pass 1 evaluates avatars
+ * (draw distance, frustum beyond the 8 m guard, culled avatar
+ * ids recorded) and their non-HUD body attachments (JellyDolled
+ * or culled owners skipped); pass 2 evaluates world prims /
+ * meshes / sculpts (water-hidden prims excluded) and sorts by
+ * (priority tier, ascending distance squared), stable — equal
+ * keys keep pass order. With `octree` non-NULL, pass 2 runs the
+ * INDEXED path (the octree query over world objects, O(log N +
+ * visible)); with NULL it runs the FLAT path (a full scan, the
+ * trunk's list overload). The two paths agree on candidates,
+ * avatars and attachments when no owner is JellyDolled and no
+ * avatar is culled — the trunk's own flat-vs-indexed test. KNOWN
+ * trunk asymmetry, recorded not hidden: the indexed path counts
+ * attachments before the JellyDoll skip and counts a
+ * frustum-culled avatar's whole attachment set as culled, while
+ * the flat path counts attachments only past the JellyDoll /
+ * culled-owner gates and counts each culled-owner attachment
+ * singly; and the indexed path admits large prims whose centre
+ * is past draw distance when their radius reaches inside (the
+ * octree rule) while the flat path drops them on distance alone.
+ * `isolated_local_id` >= 0 takes the trunk's indexed single-
+ * object fast path (that object alone, tiered, or an empty
+ * result when it is missing / has no world transform); pass -1
+ * for no isolation. `is_mouselook` is carried for the debug
+ * filter's shouldDrawObject call — the filter's content
+ * decisions (which kinds to draw) are shell-side until the base
+ * exports RenderDebugFilter, so the stub's structural pass does
+ * not filter on it; see docs/ADAPTIVE-PIPELINE-PARAMETERS.md.
+ * Attachment roots are found by walking parent_id up to 8
+ * levels (the SceneStore linkset depth cap); a cycle or a
+ * missing parent falls through to the world-object path.
+ * Returns LP_OK; LP_INVALID_ARGUMENT when objects is NULL with
+ * a positive count, or any out pointer is NULL. out_count is
+ * the number of candidates written (truncated at capacity);
+ * counts and the culled-avatar list are always filled. */
+LpStatus lp_scene_culler_collect(const LpSceneCullObject* objects,
+    size_t object_count, const LpSpatialOctree* octree, float cam_x,
+    float cam_y, float cam_z, float draw_distance_m,
+    const float* frustum_planes, const int64_t* water_hidden_ids,
+    size_t water_hidden_count, const int64_t* jelly_dolled_ids,
+    size_t jelly_count, int64_t isolated_local_id,
+    int64_t self_local_id, int32_t is_mouselook,
+    LpSceneDrawCandidate* out_candidates, size_t capacity,
+    size_t* out_count, LpSceneCullCounts* out_counts,
+    int64_t* out_culled_avatar_ids, size_t culled_capacity);
+
+/* lp_scene_sync_interval_ns — WorldRenderOptimization.
+ * syncIntervalNanos: 120,000,000 ns while meshes or textures are
+ * still streaming in, 500,000,000 ns idle. Pure. */
+int64_t lp_scene_sync_interval_ns(int32_t has_pending_streams);
+
+/* ---- Texture data helpers (pure) ------------------------------- */
+/* lp_texture_expected_gpu_mip_levels — TextureData.
+ * expectedGpuMipLevels: floor(log2(max(width, height))) + 1,
+ * at least 1. Returns the count, or -1 when width / height is
+ * below 1. */
+int lp_texture_expected_gpu_mip_levels(int32_t width, int32_t height);
+
+/* lp_texture_gpu_bytes_dims — TextureEviction.gpuBytes as changed
+ * in c6c98df0: with more than one CPU level, or at 1x1, the sum
+ * of the provided level sizes; with a single level (or none) at
+ * larger dimensions, the computed RGBA8 hardware mipmap pyramid
+ * down to 1x1 (w*h*4, halving each side to at least 1). The
+ * trunk golden: a 4x4 texture with a single CPU base level
+ * accounts 84 bytes (16+4+1 pixels x 4). Returns the byte count
+ * (>= 0), or -1 on bad arguments (NULL sizes with a positive
+ * count, a negative level size, a negative count, width /
+ * height below 1). */
+int64_t lp_texture_gpu_bytes_dims(int32_t width, int32_t height,
+    const int64_t* level_sizes, int32_t level_count);
+
+/* lp_texture_pack_rgb565 — TextureOps.packRgb565: pack bottom-up
+ * RGBA8 texels into tightly-packed little-endian RGB565 (2 bytes
+ * per pixel): r >> 3, g >> 2, b >> 3, (r << 11) | (g << 5) | b,
+ * low byte first. `rgba` must hold 4 * pixel_count bytes and
+ * `out` 2 * pixel_count bytes. Goldens: red 0xF800, green 0x07E0,
+ * blue 0x001F, white 0xFFFF. Returns LP_OK, or
+ * LP_INVALID_ARGUMENT when a pointer is NULL or pixel_count is
+ * negative. Pure. */
+LpStatus lp_texture_pack_rgb565(const uint8_t* rgba,
+    int32_t pixel_count, uint8_t* out);
+
+/* lp_j2k_recommended_target_dimension — J2kHeader.
+ * recommendedTargetDimension (Lumiya-inspired screen-coverage
+ * and distance-based J2K decode target): avatars / attachments
+ * within 28 m decode full max_dimension; otherwise the shift is
+ * 0 when distance <= 14 m or angular ratio (radius / distance)
+ * >= 0.30, 1 when distance <= 38 m or ratio >= 0.10, 2 when
+ * distance <= 85 m or ratio >= 0.04, else 3; discard_boost
+ * (clamped 0..2) adds when distance > 16 m. The result is
+ * (max_dimension >> shift) clamped to
+ * [LP_TEXTURE_MIN_PRELOAD_MIP_DIM, max_dimension]. Non-finite
+ * or negative distances clamp to 0; radius clamps to at least
+ * 0.25; max_dimension clamps to at least 32. Pure. */
+int32_t lp_j2k_recommended_target_dimension(float distance_m,
+    float bounding_radius_m, int32_t max_dimension,
+    int32_t discard_boost, int32_t is_avatar_or_attachment);
+
+/* ---- Background frame prep worker ------------------------------ */
+/* LpPreparedScene — BackgroundFramePrepWorker.PreparedScene reduced
+ * to its freshness key: scene version, camera position, draw
+ * distance, mouselook flag, isolated local id (-1 = none), self
+ * local id (-1 = none). */
+typedef struct LpPreparedScene {
+    int64_t scene_version;
+    LpVec3 cam_pos;
+    float draw_distance_m;
+    int32_t is_mouselook;
+    int64_t isolated_local_id;
+    int64_t self_local_id;
+} LpPreparedScene;
+
+/* lp_frame_prep_snapshot_matches — PreparedScene.matches, exact:
+ * same scene version, draw distance, mouselook flag, isolated id
+ * and self id, and the camera within 1.5 m (squared distance
+ * <= 2.25). Returns 1 on a match, 0 otherwise. Pure. */
+int lp_frame_prep_snapshot_matches(const LpPreparedScene* stored,
+    const LpPreparedScene* current);
+
+/* LpFramePrepWorker — BackgroundFramePrepWorker: the single-thread
+ * background scene preparation worker. It offloads the octree
+ * frustum cull + candidate sort from the frame loop; the latest
+ * prepared snapshot swaps onto the render thread. In the real
+ * base it runs on its own daemon thread ("linkpoint-frame-prep")
+ * and schedule() drops duplicate work while busy. THE STUB
+ * PREPARES SYNCHRONOUSLY on schedule() (no thread exists in the
+ * stub) — the busy-drop rule is therefore recorded, not verified,
+ * and the freshness / ordering semantics are identical. Opaque;
+ * destroy frees it (and shuts the worker down). */
+typedef struct LpFramePrepWorker LpFramePrepWorker;
+
+LpFramePrepWorker* lp_frame_prep_create(void);
+void lp_frame_prep_destroy(LpFramePrepWorker* worker);
+void lp_frame_prep_invalidate(LpFramePrepWorker* worker);
+void lp_frame_prep_shutdown(LpFramePrepWorker* worker);
+
+/* lp_frame_prep_schedule — submit a culling job (the
+ * BackgroundFramePrepWorker.schedule inputs: scene objects,
+ * camera, draw distance, frustum planes, water-hidden and
+ * JellyDolled ids, isolated / self ids, mouselook). Dropped
+ * silently when the worker is shut down (the trunk returns
+ * without doing anything when closed or busy). The prepared
+ * result is the indexed culler collect over the same inputs.
+ * Returns LP_OK, or LP_INVALID_ARGUMENT on bad arguments. */
+LpStatus lp_frame_prep_schedule(LpFramePrepWorker* worker,
+    const LpSceneCullObject* objects, size_t object_count,
+    const LpSpatialOctree* octree, int64_t scene_version,
+    float cam_x, float cam_y, float cam_z, float draw_distance_m,
+    const float* frustum_planes, const int64_t* water_hidden_ids,
+    size_t water_hidden_count, const int64_t* jelly_dolled_ids,
+    size_t jelly_count, int64_t isolated_local_id,
+    int64_t self_local_id, int32_t is_mouselook);
+
+/* lp_frame_prep_consume_if_fresh — consume and clear the latest
+ * prepared result when it matches the current scene and camera
+ * cell (lp_frame_prep_snapshot_matches). Returns 1 when a result
+ * was consumed (candidates + counts filled), 0 when there is no
+ * result or it is stale (nothing written), -1 on bad arguments. */
+int lp_frame_prep_consume_if_fresh(LpFramePrepWorker* worker,
+    int64_t scene_version, float cam_x, float cam_y, float cam_z,
+    float draw_distance_m, int32_t is_mouselook,
+    int64_t isolated_local_id, int64_t self_local_id,
+    LpSceneDrawCandidate* out_candidates, size_t capacity,
+    size_t* out_count, LpSceneCullCounts* out_counts);
+
+/* ---- Scene index (base-side; no handle declared) --------------- */
+/* The SceneStore index (SceneStore.kt +325 in c6c98df0) is
+ * base-side state — the shell never holds the store, so no
+ * LpSceneStore handle is declared here. What the shell observes
+ * is the octree above plus lp_scene_culler_collect. The index
+ * rules the base must satisfy, recorded so a future export can
+ * be checked against them:
+ * - O(1) findByFullId via a full-id to local-id map; typed
+ *   buckets avatars() / lightObjects() / particleObjects() /
+ *   animeshObjects() (animesh = non-attachment MESH sculpts with
+ *   isAnimesh), wornHudCandidates(owner) (direct HUD roots),
+ *   bodyAttachmentsOf(avatar) (roots + linked children, linkset
+ *   subtree walk capped at depth 8);
+ * - world objects (non-avatar, non-attachment) are upserted
+ *   into the SpatialOctree at their world position with radius
+ *   max(0.5 * |scale|, 1.0); avatars and attachments are REMOVED
+ *   from the octree; queryVisibleWorldObjects is the octree query
+ *   mapped back to objects;
+ * - updateObjectLocal strips a light from the light bucket when
+ *   the update clears it; clear() empties every index;
+ * - setAvatarHoverHeight clamps z to [-0.50, +0.50] m and bumps
+ *   the scene version so both backends reflect it next frame.
+ * The MeshFetcher / CapabilityAssetCache priority rules are
+ * likewise base-internal and reach the shell only as the tier
+ * ints above: MeshFetcher maxConcurrent 4 to 6, request() gains
+ * preferredLod + highPriority (self / nearby avatars and worn
+ * attachments stream ahead of distant scenery), peekNonBlocking
+ * returns an already-decoded LOD or kicks an async decode when
+ * raw bytes have landed without stalling the frame thread;
+ * CapabilityAssetCache gains a priority gate semaphore of
+ * maxConcurrent / 2 (at least 2) for high-priority requests.
+ * The AvatarRig MeshSkinner rules in the same commit: joint alias
+ * BACK to UPPER_BACK; the palette enforces an affine row 3
+ * (0, 0, 0, 1) so GPU skinning matches 3x4 CPU skinning even
+ * when a mesh asset carries malformed row-3 entries; unit scale
+ * is inferred per skin (median mean-row-norm of standard
+ * skeleton joints — 1.0 for metres, 0.01 for centimetre-authored
+ * meshes, 0.0254 for inches — with a collision-volume fallback);
+ * a collision volume's inverse-bind row norms above 1.5x the
+ * reference unit scale (or above 1.5 with the combined-bind
+ * fallback when no reference scale was found) post-multiply the
+ * joint by diag(jointDef.scale). */
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no GLES draw-cache / shader-catalog /
+ * VAO symbol (Linux is Filament only — see the section head);
+ * no RenderDebugFilter symbol (its content decisions are
+ * shell-side until the base exports it); no TextureFetcher /
+ * J2K decoder symbol (decoding is the base's; the shell passes
+ * level sizes and target dimensions); no MeshFetcher /
+ * CapabilityAssetCache symbol (base-internal; priority reaches
+ * the shell as tier ints); no AvatarRig / MeshSkinner symbol
+ * (base-internal; the alias / row-3 / unit-scale rules are
+ * recorded above); no ViewerSession teleport / hover-height
+ * symbol (queued with the TeleportModalSheet rework — see the
+ * section head); no 7c1b7849 delta symbol (queued separately);
+ * no Qt widget symbol (governor readouts, pool diagnostics and
+ * the prep-worker's status are Qt 6 shell UI — see
+ * docs/ADAPTIVE-PIPELINE-PARAMETERS.md); no live-scene symbol
+ * (the SceneStore handle stays base-side until the export). */
+
 }
 #endif
 
