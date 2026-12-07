@@ -73,6 +73,12 @@ asserts the bar, not a golden ratio.
   No new symbol — the palette token table is data the base
   supplies (D-L-THEME-5); `LP_THEME_TOKEN_COUNT` stays 23,
   `LP_THEME_PALETTE_COUNT` stays 30.
+
+  **D220 amendment (mirror cycle 234, Dec 6, 2026):** the
+  count above is now historical — D220 grew the catalogue
+  to 41 palettes (docs/D220-PALETTES-PARAMETERS.md). The 25
+  D206 values are unchanged; only the catalogue-count check
+  in `tools/d206_palette_harness.cpp` moved 30 -> 41.
 - `tools/linkpoint_base_stub.cpp`: `kThemePaletteTokens`
   carries the 25 new values verbatim. FNV-1a 64 over the
   690 `"key|token|%08X\n"` rows moves

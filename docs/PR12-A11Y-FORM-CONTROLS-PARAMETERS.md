@@ -264,10 +264,10 @@ no per-screen symbol. Counts below are the trunk's
   otherwise; border is lifted to ≥3.0 against BOTH the
   surface and the effective background, icon to ≥3.0 and
   text to ≥4.5 against the effective background.
-  The trunk asserts this across 30 palettes × 8 layout
-  packs = 240 combinations at ≥4.45 text / ≥2.95
+  The trunk asserts this across 41 palettes × 8 layout
+  packs = 328 combinations at ≥4.45 text / ≥2.95
   icon+border (the 0.05 slack allows 8-bit quantisation).
-  **That 240 number is trunk-measured.** Linux
+  **That 328 number is trunk-measured.** Linux
   re-measures on its own Qt surfaces when Qt exists and
   never carries 240 as Linux-measured. The harness checks
   the composition + floors on three schemes (unreached,

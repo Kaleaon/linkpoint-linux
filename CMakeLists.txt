@@ -777,6 +777,26 @@ add_executable(d206_palette_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(d206_palette_harness PRIVATE include)
 
+# d220_palette_harness — mirror cycle 234 (Dec 6, 2026):
+# design D220 port (W11) from Linkpoint-Android remote main
+# 9e8e10e9 "feat(theme): mint the 11 D220 palette presets
+# (41 Ktheme palettes)": cobalt, gold, lcars_tng, metro_cyan,
+# metro_zune, stargate_atlantis, stargate_sg1, material_design,
+# material_design_dark, liquid_glass, liquid_glass_dark —
+# token values verbatim from design palettes.js mkPal,
+# families per the design FAMILIES table (s500 correction),
+# M3 seeds pinned as deliberate baselines (leak check
+# carves exactly those two keys out), groups 11/9/12/9,
+# metro renamed "Windows Phone Metro", forest/royalb/
+# slateg families corrected. 253 token values pinned +
+# catalogue shape + WCAG AA bars + group counts. Same
+# standing as the other harnesses: a LINK CHECK ONLY. No
+# live leg is claimed (no .so, no Qt 6).
+add_executable(d220_palette_harness
+    tools/d220_palette_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(d220_palette_harness PRIVATE include)
+
 # HUD attachments harness (no Qt) -----------------------------------
 # HUD expansion cycle (Dec 1, 2026): the HUD surface in
 # include/linkpoint_base.h (the "HUD attachments" section),

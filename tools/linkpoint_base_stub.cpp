@@ -6472,7 +6472,7 @@ static const LpLayoutPack kThemeLayouts[LP_THEME_LAYOUT_PACK_COUNT] = {
 static const LpPaletteDef kThemePalettes[LP_THEME_PALETTE_COUNT] = {
     { "ink", "Ink Terminal", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "ink-terminal-modern, phosphor green on near-black" },
     { "lcars", "LCARS Amber", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "lcars, amber + violet + mauve on aubergine" },
-    { "metro", "Metro Cyan", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "windows-phone-metro, flat cyan on deep blue" },
+    { "metro", "Windows Phone Metro", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "windows-phone-metro, flat cyan on deep blue" },
     { "aero", "Frutiger Aero", 1, LP_PALETTE_FAMILY_DAYLIGHT, "frutiger-aero, sky and nature, light-first" },
     { "navy", "Navy Gold", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "navy-gold, metallic gold on navy" },
     { "paper", "Paper & Ink", 1, LP_PALETTE_FAMILY_DAYLIGHT, "paper-ink, hueless, maximum legibility" },
@@ -6487,12 +6487,12 @@ static const LpPaletteDef kThemePalettes[LP_THEME_PALETTE_COUNT] = {
     { "calm", "Calm Clinical", 1, LP_PALETTE_FAMILY_DAYLIGHT, "calm-clinical, low-stress healthcare/admin palette with clear status readability" },
     { "charcoal", "Charcoal Champagne", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "charcoal-champagne, sophisticated charcoal gray with warm champagne accents" },
     { "deep", "Deep Purple Platinum", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "deep-purple-platinum, deep purple background with luxurious platinum metallic accents" },
-    { "forest", "Forest Copper", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "forest-copper, deep forest green with warm copper metallic accents" },
+    { "forest", "Forest Copper", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "forest-copper, deep forest green with warm copper metallic accents" },
     { "rose", "Rose Gold", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "rose-gold, warm and elegant rose gold with burgundy undertones" },
-    { "royalb", "Royal Bronze", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "royal-bronze, regal deep purple with luxurious bronze metallic accents" },
+    { "royalb", "Royal Bronze", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "royal-bronze, regal deep purple with luxurious bronze metallic accents" },
     { "royals", "Royal Silver", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "royal-silver, royal purple background with elegant silver metallic accents" },
     { "slatec", "Slate Cyan", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "slate-cyan, cool modern slate gray with vibrant cyan metallic accents" },
-    { "slateg", "Slate Gunmetal", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "slate-gunmetal, industrial slate gray with gunmetal metallic accents" },
+    { "slateg", "Slate Gunmetal", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "slate-gunmetal, industrial slate gray with gunmetal metallic accents" },
     { "solarpunk", "Solarpunk Civic", 1, LP_PALETTE_FAMILY_DAYLIGHT, "solarpunk-civic, optimistic civic palette with daylight greens and trust-building clarity" },
     /* Cycle-80 extension (Android 9caf359c, after 1440e2c4):
      * 6 new trunk palettes, appended in trunk order. */
@@ -6502,6 +6502,23 @@ static const LpPaletteDef kThemePalettes[LP_THEME_PALETTE_COUNT] = {
     { "celestial", "Celestial Sapphire", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "celestial-sapphire, ice-blue and pale amethyst on midnight sapphire" },
     { "frost", "Nordic Frost", 1, LP_PALETTE_FAMILY_DAYLIGHT, "nordic-frost, crisp glacial daylight surfaces with fjord cobalt and spruce" },
     { "parchment", "Parchment Warm", 1, LP_PALETTE_FAMILY_DAYLIGHT, "parchment-warm, archival linen paper with sepia ink and terracotta accents" },
+    /* D220 extension (design W11, Android 9e8e10e9, mirror
+     * cycle 234): 11 new trunk palettes, appended in mkPal
+     * order. Families per the design FAMILIES table (s500
+     * correction), not the computed default; metro renamed
+     * "Windows Phone Metro" above (decision 2); forest /
+     * royalb / slateg families corrected above (s500). */
+    { "cobalt", "Linkpoint Cobalt", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "linkpoint-cobalt, deep cobalt blue metallic on near-black" },
+    { "gold", "Linkpoint Gold", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "linkpoint-gold, metallic gold on deep navy obsidian" },
+    { "lcars_tng", "LCARS — TNG", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "lcars-tng, canonical TNG Okuda palette on pure black" },
+    { "metro_cyan", "Metro Cyan", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "metro-cyan, vivid cyan tiles on black" },
+    { "metro_zune", "Metro Zune Orange", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "metro-zune, published WP7 Metro orange on black with neutral greys" },
+    { "stargate_atlantis", "Stargate Atlantis", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "stargate-atlantis, Atlantean blue glass and bronze" },
+    { "stargate_sg1", "Stargate SG-1", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "stargate-sg1, iris-bronze and event-horizon teal" },
+    { "material_design", "Material Design 3", 1, LP_PALETTE_FAMILY_DAYLIGHT, "material-design, M3 baseline light scheme, seed #6750A4" },
+    { "material_design_dark", "Material Design 3 Dark", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "material-design-dark, M3 baseline dark scheme, seed #6750A4" },
+    { "liquid_glass", "Liquid Glass", 1, LP_PALETTE_FAMILY_DAYLIGHT, "liquid-glass, Apple Liquid Glass light, HIG system colours" },
+    { "liquid_glass_dark", "Liquid Glass Dark", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "liquid-glass-dark, Apple Liquid Glass dark, HIG system colours" },
 };
 
 /* Token values, same order as kThemePalettes x kThemeTokenKeys:
@@ -6511,8 +6528,14 @@ static const LpPaletteDef kThemePalettes[LP_THEME_PALETTE_COUNT] = {
  * parchment). D206 (Android d8dc1da7, mirror cycle 157):
  * 25 values changed on 8 palettes (aero pri/onpri;
  * nouveau/calm/forest/rose/slatec/slateg sec2/info/warn;
- * solarpunk pri/onpri/sec2/info/warn). FNV-1a 64 over
- * "key|token|%08X\n" rows: 0x66882463A5C819BC. */
+ * solarpunk pri/onpri/sec2/info/warn). D220 (design W11,
+ * Android 9e8e10e9, mirror cycle 234): 11 new rows
+ * appended (cobalt / gold / lcars_tng / metro_cyan /
+ * metro_zune / stargate_atlantis / stargate_sg1 /
+ * material_design / material_design_dark / liquid_glass /
+ * liquid_glass_dark), token values verbatim from design
+ * palettes.js mkPal via s469-d220-tokens.json. FNV-1a 64 over
+ * "key|token|%08X\n" rows: 0xBC0721A7588D15D7. */
 static const uint32_t kThemePaletteTokens[LP_THEME_PALETTE_COUNT][LP_THEME_TOKEN_COUNT] = {
     { 0xFF0A1112u, 0xFF101A1Cu, 0xFF1B2A2Du, 0xFFD7F5E6u, 0xFFA7C8BCu, 0xFF6CFF9Au, 0xFF0A1112u, 0xFF1F6640u, 0xFFD7F5E6u, 0xFF3E4E5Eu, 0xFFD7F5E6u, 0xFF8AD0B0u, 0xFF8AD0B0u, 0xFF0A1112u, 0xFF8AD0B0u, 0xFF365047u, 0xFF6CFF9Au, 0xFFCF6679u, 0xFFFFC98Au, 0xFF1C4A5Cu, 0xFF12333Au, 0xFF10241Du, 0xFF0A1112u }, /* ink */
     { 0xFF120C1Cu, 0xFF1C132Au, 0xFF3D1F5Cu, 0xFFF3E9FFu, 0xFFD0B3E6u, 0xFFF2A65Au, 0xFF120C1Cu, 0xFFCC7A2Bu, 0xFF120C1Cu, 0xFFA485F7u, 0xFF120C1Cu, 0xFFC5678Du, 0xFFA485F7u, 0xFF120C1Cu, 0xFFC5678Du, 0xFF4D2F5Cu, 0xFFF2A65Au, 0xFFCF6679u, 0xFFFFC46Bu, 0xFF3D1F5Cu, 0xFF241338u, 0xFF1C132Au, 0xFF120C1Cu }, /* lcars */
@@ -6545,6 +6568,20 @@ static const uint32_t kThemePaletteTokens[LP_THEME_PALETTE_COUNT][LP_THEME_TOKEN
     { 0xFF08111Eu, 0xFF101C30u, 0xFF1C2D49u, 0xFFEAF3FFu, 0xFFB6CAE6u, 0xFF6EC1FFu, 0xFF08111Eu, 0xFF1E4F7Du, 0xFFEAF3FFu, 0xFFB8A4FFu, 0xFF08111Eu, 0xFF7BE8D8u, 0xFF6EC1FFu, 0xFF08111Eu, 0xFF7BE8D8u, 0xFF324869u, 0xFF7BE8D8u, 0xFFFF7A90u, 0xFFFFC978u, 0xFF1B3A63u, 0xFF0D1D36u, 0xFF101F36u, 0xFF08111Eu }, /* celestial */
     { 0xFFEEF4FAu, 0xFFFAFCFFu, 0xFFDDE8F3u, 0xFF172A3Au, 0xFF3F586Eu, 0xFF1D63B8u, 0xFFFAFCFFu, 0xFFCFE2F7u, 0xFF172A3Au, 0xFF267A62u, 0xFFFAFCFFu, 0xFF4C7C9Eu, 0xFF1D63B8u, 0xFFFAFCFFu, 0xFF25688Cu, 0xFFB0C4D8u, 0xFF207552u, 0xFFBA1A1Au, 0xFF945700u, 0xFFB7D6F0u, 0xFFE3EFF9u, 0xFFD5E3EEu, 0xFFC1D2E0u }, /* frost */
     { 0xFFF8F3E8u, 0xFFFFFBF2u, 0xFFEBE1CEu, 0xFF2A1F18u, 0xFF5A483Bu, 0xFF9A4A28u, 0xFFFFFBF2u, 0xFFF0D4C2u, 0xFF2A1F18u, 0xFF3F6E4Au, 0xFFFFFBF2u, 0xFF8C6A32u, 0xFF9A4A28u, 0xFFFFFBF2u, 0xFF47697Eu, 0xFFCDBFA7u, 0xFF346B43u, 0xFFBA1A1Au, 0xFF8C5A00u, 0xFFDCD0BAu, 0xFFF3ECE0u, 0xFFE8DEC9u, 0xFFD5C8AFu }, /* parchment */
+    /* D220 extension (design W11, Android 9e8e10e9, mirror
+     * cycle 234): token values verbatim from design
+     * palettes.js mkPal via s469-d220-tokens.json. */
+    { 0xFF030712u, 0xFF111827u, 0xFF1F2937u, 0xFFF9FAFBu, 0xFF9CA3AFu, 0xFF38BDF8u, 0xFF030712u, 0xFF0369A1u, 0xFFE0F2FEu, 0xFF818CF8u, 0xFF030712u, 0xFFF43F5Eu, 0xFF818CF8u, 0xFF030712u, 0xFFF43F5Eu, 0xFF374961u, 0xFF38BDF8u, 0xFFF16060u, 0xFFF59E0Bu, 0xFF123A6Bu, 0xFF0A2038u, 0xFF0E1626u, 0xFF030712u }, /* cobalt */
+    { 0xFF0A0D14u, 0xFF141722u, 0xFF1F293Du, 0xFFF3F4F6u, 0xFF9CA3AFu, 0xFFD4AF37u, 0xFF0A0D14u, 0xFF856D34u, 0xFFFFF8DCu, 0xFF818CF8u, 0xFF0A0D14u, 0xFF38BDF8u, 0xFF818CF8u, 0xFF0A0D14u, 0xFF38BDF8u, 0xFF354769u, 0xFFD4AF37u, 0xFFF16060u, 0xFFF59E0Bu, 0xFF16305Cu, 0xFF0E1F3Fu, 0xFF121A2Eu, 0xFF0A0D14u }, /* gold */
+    { 0xFF000000u, 0xFF000000u, 0xFF1F1F3Du, 0xFFFFCC99u, 0xFFFFCC99u, 0xFFFF9900u, 0xFF000000u, 0xFFFFCC99u, 0xFF000000u, 0xFFCC99CCu, 0xFF000000u, 0xFFCC6699u, 0xFFCC99CCu, 0xFF000000u, 0xFFCC6699u, 0xFFCC99CCu, 0xFFFF9900u, 0xFFFF4040u, 0xFFFFC46Bu, 0xFF333366u, 0xFF1F1F3Du, 0xFF1A1A33u, 0xFF000000u }, /* lcars_tng */
+    { 0xFF000000u, 0xFF0F0F0Fu, 0xFF272E35u, 0xFFF0F8FFu, 0xFFB8CAD6u, 0xFF00AEEFu, 0xFF001A33u, 0xFF0078D7u, 0xFF000508u, 0xFF2D89EFu, 0xFF001A33u, 0xFF00CC6Au, 0xFF2D89EFu, 0xFF001A33u, 0xFF00CC6Au, 0xFF4B4B4Bu, 0xFF00AEEFu, 0xFFF46672u, 0xFFF0A30Au, 0xFF0F3A5Cu, 0xFF081F33u, 0xFF0D1A26u, 0xFF000000u }, /* metro_cyan */
+    { 0xFF000000u, 0xFF000000u, 0xFF242424u, 0xFFFFFFFFu, 0xFFCCCCCCu, 0xFFF09609u, 0xFF000000u, 0xFF9F6306u, 0xFFFFFFFFu, 0xFFCCCCCCu, 0xFF000000u, 0xFF999999u, 0xFFF09609u, 0xFF000000u, 0xFFCCCCCCu, 0xFF333333u, 0xFFF09609u, 0xFFF25360u, 0xFFF0A30Au, 0xFF3A1A10u, 0xFF24120Bu, 0xFF201510u, 0xFF181818u }, /* metro_zune */
+    { 0xFF0B1B2Eu, 0xFF133355u, 0xFF1A4068u, 0xFFE8EFF7u, 0xFF8FB0CCu, 0xFFC7A56Au, 0xFF0B1B2Eu, 0xFF8A6E3Du, 0xFFFFF9EDu, 0xFF6FCFE8u, 0xFF001E2Bu, 0xFFE8D7A3u, 0xFF6FCFE8u, 0xFF001E2Bu, 0xFFE8D7A3u, 0xFF255E92u, 0xFFC4A062u, 0xFFD99A98u, 0xFFF59E0Bu, 0xFF1A4068u, 0xFF0E2A44u, 0xFF10283Fu, 0xFF0B1B2Eu }, /* stargate_atlantis */
+    { 0xFF04141Cu, 0xFF0E2C3Eu, 0xFF143A52u, 0xFFE8F4FFu, 0xFF94B5C9u, 0xFFFFC15Au, 0xFF1A0E04u, 0xFFB07820u, 0xFF251800u, 0xFF4FE0FFu, 0xFF001E2Bu, 0xFFBE68FFu, 0xFF4FE0FFu, 0xFF001E2Bu, 0xFFBE68FFu, 0xFF235B79u, 0xFFFFC15Au, 0xFFFF7575u, 0xFFF59E0Bu, 0xFF143A52u, 0xFF0A2536u, 0xFF0E2C3Eu, 0xFF04141Cu }, /* stargate_sg1 */
+    { 0xFFFEF7FFu, 0xFFFEF7FFu, 0xFFE7E0ECu, 0xFF1D1B20u, 0xFF49454Fu, 0xFF6750A4u, 0xFFFFFFFFu, 0xFFEADDFFu, 0xFF21005Du, 0xFF625B71u, 0xFFFFFFFFu, 0xFF7D5260u, 0xFF625B71u, 0xFFFFFFFFu, 0xFF7D5260u, 0xFFCAC4D0u, 0xFF6750A4u, 0xFFB3261Eu, 0xFF92400Eu, 0xFFEADDFFu, 0xFFD0BCFFu, 0xFFE6E0E9u, 0xFFDED8E1u }, /* material_design — deliberate M3 baseline: pri IS the M3 seed #6750A4 (see D-L-THEME-10) */
+    { 0xFF141218u, 0xFF141218u, 0xFF49454Fu, 0xFFE6E0E9u, 0xFFCAC4D0u, 0xFFD0BCFFu, 0xFF381E72u, 0xFF4F378Bu, 0xFFEADDFFu, 0xFFCCC2DCu, 0xFF332D41u, 0xFFEFB8C8u, 0xFFCCC2DCu, 0xFF332D41u, 0xFFEFB8C8u, 0xFF676270u, 0xFFD0BCFFu, 0xFFF2B8B5u, 0xFFF6A41Au, 0xFF4F378Bu, 0xFF381E72u, 0xFF211F26u, 0xFF141218u }, /* material_design_dark — deliberate M3 baseline: pri IS the M3 dark seed #D0BCFF (see D-L-THEME-10) */
+    { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFF2F2F7u, 0xFF000000u, 0xFF3C3C43u, 0xFF0E64F3u, 0xFFFFFFFFu, 0xFFE4EEFEu, 0xFF092149u, 0xFF564ADEu, 0xFFFFFFFFu, 0xFF008198u, 0xFF564ADEu, 0xFFFFFFFFu, 0xFF008198u, 0xFFC7C7CCu, 0xFF1E6EF4u, 0xFFD9142Au, 0xFF92400Eu, 0xFFE4EEFEu, 0xFFC7DBFCu, 0xFFF2F2F7u, 0xFFE5E5EAu }, /* liquid_glass */
+    { 0xFF000000u, 0xFF000000u, 0xFF1C1C1Eu, 0xFFFFFFFFu, 0xFFEBEBF5u, 0xFF0091FFu, 0xFF000000u, 0xFF002C4Cu, 0xFF5CB8FFu, 0xFF6D7CFFu, 0xFF000000u, 0xFF00D2E0u, 0xFF6D7CFFu, 0xFF000000u, 0xFF00D2E0u, 0xFF2C2C2Eu, 0xFF0091FFu, 0xFFFF4245u, 0xFFF59E0Bu, 0xFF002C4Cu, 0xFF000000u, 0xFF2C2C2Eu, 0xFF000000u }, /* liquid_glass_dark */
 };
 
 /* ---- Pure contrast math (ColorContrast.kt, ported) ------------- */

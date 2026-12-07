@@ -71,19 +71,19 @@ int main() {
               lp_preset_group_order(-1, &f) == 1);
     }
 
-    /* G2 — palette counts per family (7 / 5 / 11 / 7). */
+    /* G2 — palette counts per family (11 / 9 / 12 / 9, D220). */
     {
         int n = -1;
-        check("G2 TERMINAL_NEON 7",
-              lp_preset_group_count(LP_PALETTE_FAMILY_TERMINAL_NEON, &n) == 0 && n == 7);
-        check("G2 CONSOLE_AMBER 5",
-              lp_preset_group_count(LP_PALETTE_FAMILY_CONSOLE_AMBER, &n) == 0 && n == 5);
-        check("G2 METAL_JEWEL 11",
-              lp_preset_group_count(LP_PALETTE_FAMILY_METAL_JEWEL, &n) == 0 && n == 11);
-        check("G2 DAYLIGHT 7",
-              lp_preset_group_count(LP_PALETTE_FAMILY_DAYLIGHT, &n) == 0 && n == 7);
-        check("G2 ALL 30",
-              lp_preset_group_count(LP_PALETTE_FAMILY_ALL, &n) == 0 && n == 30);
+        check("G2 TERMINAL_NEON 11",
+              lp_preset_group_count(LP_PALETTE_FAMILY_TERMINAL_NEON, &n) == 0 && n == 11);
+        check("G2 CONSOLE_AMBER 9",
+              lp_preset_group_count(LP_PALETTE_FAMILY_CONSOLE_AMBER, &n) == 0 && n == 9);
+        check("G2 METAL_JEWEL 12",
+              lp_preset_group_count(LP_PALETTE_FAMILY_METAL_JEWEL, &n) == 0 && n == 12);
+        check("G2 DAYLIGHT 9",
+              lp_preset_group_count(LP_PALETTE_FAMILY_DAYLIGHT, &n) == 0 && n == 9);
+        check("G2 ALL 41",
+              lp_preset_group_count(LP_PALETTE_FAMILY_ALL, &n) == 0 && n == 41);
         check("G2 invalid family",
               lp_preset_group_count((LpPaletteFamily)99, &n) == 1);
     }
@@ -211,12 +211,12 @@ int main() {
     /* G7 — count badge text ("$count presets"). */
     {
         char buf[32];
-        check("G7 7 presets",
-              lp_preset_group_count_text(7, buf, sizeof(buf)) == 0 &&
-                  std::strcmp(buf, "7 presets") == 0);
-        check("G7 30 presets",
-              lp_preset_group_count_text(30, buf, sizeof(buf)) == 0 &&
-                  std::strcmp(buf, "30 presets") == 0);
+        check("G7 11 presets",
+              lp_preset_group_count_text(11, buf, sizeof(buf)) == 0 &&
+                  std::strcmp(buf, "11 presets") == 0);
+        check("G7 41 presets",
+              lp_preset_group_count_text(41, buf, sizeof(buf)) == 0 &&
+                  std::strcmp(buf, "41 presets") == 0);
         check("G7 0 presets",
               lp_preset_group_count_text(0, buf, sizeof(buf)) == 0 &&
                   std::strcmp(buf, "0 presets") == 0);
@@ -238,7 +238,7 @@ int main() {
                   h.family == LP_PALETTE_FAMILY_TERMINAL_NEON &&
                   std::strcmp(h.label, "Terminal & Neon") == 0 &&
                   std::strcmp(h.tagline, "High-contrast telemetry, phosphor & neon dark themes") == 0 &&
-                  h.count == 7 && h.expanded == LP_PRESET_GROUP_EXPANDED_MINIMIZED &&
+                  h.count == 11 && h.expanded == LP_PRESET_GROUP_EXPANDED_MINIMIZED &&
                   h.has_active_preset == 1 &&
                   std::strcmp(h.active_preset_name, "Ink Terminal") == 0 &&
                   h.preview_count == 5 &&
@@ -258,7 +258,7 @@ int main() {
         check("G8 other group previews first six pri",
               lp_preset_group_header("ink", LP_PALETTE_FAMILY_DAYLIGHT,
                                      0, &h) == 0 &&
-                  h.count == 7 && h.has_active_preset == 0 &&
+                  h.count == 9 && h.has_active_preset == 0 &&
                   h.active_preset_name[0] == '\0' &&
                   h.preview_count == 6 &&
                   h.preview_argb[0] == 0xFF12729Fu && /* aero (D206) */
@@ -267,19 +267,19 @@ int main() {
                   h.preview_argb[3] == 0xFF38779Eu && /* calm */
                   h.preview_argb[4] == 0xFF1D7B43u && /* solarpunk (D206) */
                   h.preview_argb[5] == 0xFF1D63B8u);  /* frost */
-        /* CONSOLE_AMBER has only 5 palettes — preview caps
-         * at the group size, not at 6; first is lcars pri. */
-        check("G8 small group previews its own size",
+        /* CONSOLE_AMBER has 9 palettes (D220) — preview caps
+         * at 6, not at the group size; first is lcars pri. */
+        check("G8 console group previews cap at 6",
               lp_preset_group_header("ink", LP_PALETTE_FAMILY_CONSOLE_AMBER,
                                      0, &h) == 0 &&
-                  h.count == 5 && h.preview_count == 5 &&
+                  h.count == 9 && h.preview_count == 6 &&
                   h.preview_argb[0] == 0xFFF2A65Au); /* lcars */
-        /* METAL_JEWEL has 11 palettes — preview caps at 6;
+        /* METAL_JEWEL has 12 palettes (D220) — preview caps at 6;
          * first is navy pri. */
         check("G8 large group previews cap at 6",
               lp_preset_group_header("ink", LP_PALETTE_FAMILY_METAL_JEWEL,
                                      0, &h) == 0 &&
-                  h.count == 11 && h.preview_count == 6 &&
+                  h.count == 12 && h.preview_count == 6 &&
                   h.preview_argb[0] == 0xFFD4AF37u); /* navy */
         check("G8 unknown palette falls back to ink",
               lp_preset_group_header("nope", LP_PALETTE_FAMILY_TERMINAL_NEON,

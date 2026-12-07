@@ -11840,20 +11840,27 @@ int lp_diagnostics_flush_site_is_automatic(
  * PALETTE COUNT, corrected this cycle: the brief's "37
  * colour packs" is the Ktheme REGISTRY count (37 JSON
  * files under Ktheme/themes/examples/), but the Android
- * trunk ships 30 palettes (Palettes.kt, ported from
- * src/theme/palettes.js; ThemeAndLayoutTest asserts 30
+ * trunk ships 41 palettes (Palettes.kt, ported from
+ * src/theme/palettes.js; ThemeAndLayoutTest asserts 41
  * with unique keys and 23 tokens each — 24 at 4c7ea6f7,
- * +6 in the cycle-80 extension below). This contract
- * pins the 30 trunk-shipped palettes and their token
+ * +6 in the cycle-80 extension below, +11 design D220
+ * in mirror cycle 234, Android 9e8e10e9). This contract
+ * pins the 41 trunk-shipped palettes and their token
  * values verbatim (mechanically transcribed from
  * Palettes.kt at 4c7ea6f7 for the first 24, at 9caf359c
  * for cyberv / phosphor / obsidian_copper / celestial
- * / frost / parchment — never hand-typed). The 13
- * registry packs the trunk has not ported arrive via the
- * Ktheme sync pipeline (design §7), never invented
- * here. Verified combinations are therefore 9 x 30 =
- * 270; 333 (= 9 x 37) is the registry-wide figure, not
- * the shipped figure.
+ * / frost / parchment, and from design palettes.js
+ * mkPal via s469-d220-tokens.json for the 11 D220 keys
+ * — never hand-typed). The 13 registry packs the trunk
+ * has not ported arrive via the Ktheme sync pipeline
+ * (design §7), never invented here. Verified
+ * combinations are therefore 9 x 41 = 369; 333
+ * (= 9 x 37) is the registry-wide figure, not the
+ * shipped figure. Design main holds 45 mkPal keys
+ * (s556 clarification 1); the 10 keys still missing
+ * after D220 are the next palette queue (pipboy,
+ * pipboy_amber, vaporwave, retro_os, cassette, bauhaus,
+ * midcentury, vaulttec, lcars_blue, metro_magenta).
  *
  * Android key mapping (for cross-platform readers):
  * polished -> modern_glass, rule_rail -> art_deco.
@@ -11906,9 +11913,9 @@ int lp_diagnostics_flush_site_is_automatic(
  *     extra tokens), its blend fractions pinned as
  *     constants below so the Qt shell reproduces it
  *     exactly, and the harness replays the builder as a
- *     labelled local model over all 270 combinations.
+ *     labelled local model over all 369 combinations.
  *   D-L-THEME-5: palette token values are DATA the base
- *     supplies (23 tokens x 30 palettes); the stub
+ *     supplies (23 tokens x 41 palettes); the stub
  *     carries the trunk table verbatim. Token keys are
  *     the test's required list (bg, surf, surf2, ink,
  *     ink2, pri, onpri, priC, onpriC, sec, onsec, sec2,
@@ -11927,13 +11934,18 @@ int lp_diagnostics_flush_site_is_automatic(
  *     tolerance, NOT a weaker rule — enforcement stays
  *     4.5 / 3.0 and the harness asserts the matrix at
  *     the test thresholds, matching Android exactly.
- *   D-L-THEME-8: palette families partition the 30
- *     (PaletteDef.family(), LayoutPacks.kt): light ->
- *     DAYLIGHT (7: aero, paper, nouveau, calm,
- *     solarpunk, frost, parchment); ink/metro/noir/
- *     aurora/slatec/cyberv/phosphor -> TERMINAL_NEON (7);
- *     lcars/amber/crimson/slateg/obsidian_copper ->
- *     CONSOLE_AMBER (5); the other 11 -> METAL_JEWEL.
+ *   D-L-THEME-8: palette families partition the 41
+ *     (PaletteDef.family(), LayoutPacks.kt, corrected
+ *     by the design FAMILIES table — see D-L-THEME-10):
+ *     light -> DAYLIGHT (9: aero, paper, nouveau, calm,
+ *     solarpunk, frost, parchment, material_design,
+ *     liquid_glass); ink/metro/noir/aurora/slatec/
+ *     cyberv/phosphor/metro_cyan/metro_zune/
+ *     material_design_dark/liquid_glass_dark ->
+ *     TERMINAL_NEON (11); lcars/amber/crimson/
+ *     obsidian_copper/forest/royalb/lcars_tng/
+ *     stargate_atlantis/stargate_sg1 -> CONSOLE_AMBER
+ *     (9); the other 12 -> METAL_JEWEL.
  *   D-L-THEME-9 (design D206, Android d8dc1da7, mirror
  *     cycle 157): warn/sec2/info lifted TOGETHER on 7
  *     palettes so raw warn-on-surf2 reaches >= 4.55:1
@@ -11948,6 +11960,48 @@ int lp_diagnostics_flush_site_is_automatic(
  *     PaletteDef carries no onwarn token (LP_THEME_TOKEN_
  *     COUNT stays 23) — the gap is recorded in
  *     docs/D206-PALETTES-PARAMETERS.md, no token invented.
+ *   D-L-THEME-10 (design D220, Android 9e8e10e9, mirror
+ *     cycle 234): the 11 D220 presets land as trunk
+ *     palettes 31..41, token values verbatim from design
+ *     palettes.js mkPal (s469-d220-tokens.json, re-verified
+ *     identical at design main 06aa2863 by s556):
+ *     cobalt, gold, lcars_tng, metro_cyan, metro_zune,
+ *     stargate_atlantis, stargate_sg1, material_design,
+ *     material_design_dark, liquid_glass,
+ *     liquid_glass_dark. Families follow the design
+ *     FAMILIES table (s500 correction), NOT the old
+ *     computed default: metro_cyan / metro_zune /
+ *     material_design_dark / liquid_glass_dark ->
+ *     TERMINAL_NEON; lcars_tng / stargate_atlantis /
+ *     stargate_sg1 -> CONSOLE_AMBER; cobalt / gold ->
+ *     METAL_JEWEL; material_design / liquid_glass ->
+ *     DAYLIGHT (light rule). Groups after D220:
+ *     TERMINAL 11 / CONSOLE 9 / METAL 12 / DAYLIGHT 9.
+ *     Three pre-existing keys were mis-familied and are
+ *     corrected in the same landing (s500 finding,
+ *     Android 9e8e10e9): forest + royalb ->
+ *     CONSOLE_AMBER, slateg -> METAL_JEWEL (the two
+ *     slate keys had been confused). The M3-purple leak
+ *     check carves out the two deliberate M3 baselines
+ *     (decision B, test-only — design values untouched):
+ *     material_design raw pri IS the M3 seed #6750A4
+ *     (6.12:1 vs bg/surf, passes through) and
+ *     material_design_dark raw pri IS #D0BCFF (10.91:1),
+ *     so the leak assert skips exactly those two keys;
+ *     the check still guards the other 39 palettes.
+ *     Existing `metro` is renamed "Windows Phone Metro"
+ *     (its design JSON id name) so the new "Metro Cyan"
+ *     is the only entry with that display name; the key
+ *     `metro` is unchanged. The palette data is shell-side
+ *     theme data: no base palette surface exists yet, so
+ *     this contract carries the table (D-L-THEME-5) and
+ *     declares NO symbol the base cannot supply. The
+ *     stub table carries the 11 rows verbatim (FNV-1a 64
+ *     over the 943 values: 0xBC0721A7588D15D7) and the
+ *     d220 harness pins all 253 values + the two M3
+ *     seeds + the group counts. D243 frost/parchment
+ *     sec2 values are already in the table and are
+ *     untouched by this landing.
  *
  * DELIBERATELY NOT DECLARED: no M3 ColorScheme builder
  * (D-L-THEME-4); no Shapes/Typography builder (Qt
@@ -11985,11 +12039,11 @@ int lp_diagnostics_flush_site_is_automatic(
 
 /* ---- Layout packs + theme support: constants -------------------- */
 
-/* Catalogue sizes: 9 design packs x 30 trunk palettes = 270
+/* Catalogue sizes: 9 design packs x 41 trunk palettes = 369
  * verified combinations (D-L-THEME-5). */
 #define LP_THEME_LAYOUT_PACK_COUNT 9
-#define LP_THEME_PALETTE_COUNT     30
-#define LP_THEME_COMBINATION_COUNT 270
+#define LP_THEME_PALETTE_COUNT     41
+#define LP_THEME_COMBINATION_COUNT 369
 #define LP_THEME_TOKEN_COUNT       23
 
 /* WCAG 2.1 enforcement (design §7) and the Android test's
@@ -12254,7 +12308,7 @@ int lp_theme_layout_by_key(const char* key, LpLayoutPack* out);
 
 /*
  * lp_theme_palette_count — number of palettes
- * (LP_THEME_PALETTE_COUNT, 30).
+ * (LP_THEME_PALETTE_COUNT, 41).
  */
 int lp_theme_palette_count(int* count_out);
 
@@ -12265,7 +12319,10 @@ int lp_theme_palette_count(int* count_out);
  * amber, crimson, nouveau, aurora, burgundy, calm,
  * charcoal, deep, forest, rose, royalb, royals, slatec,
  * slateg, solarpunk, cyberv, phosphor, obsidian_copper,
- * celestial, frost, parchment). Out of range returns 1.
+ * celestial, frost, parchment, cobalt, gold, lcars_tng,
+ * metro_cyan, metro_zune, stargate_atlantis, stargate_sg1,
+ * material_design, material_design_dark, liquid_glass,
+ * liquid_glass_dark). Out of range returns 1.
  */
 int lp_theme_palette_by_index(int index, LpPaletteDef* out);
 
@@ -12302,7 +12359,7 @@ int lp_theme_token_key(int index, char* out, size_t out_len);
 
 /*
  * lp_theme_palette_family — the family of `palette_key`
- * (D-L-THEME-8). An unknown key falls back to ink's
+ * (D-L-THEME-8 / D-L-THEME-10). An unknown key falls back to ink's
  * family (TERMINAL_NEON).
  */
 int lp_theme_palette_family(const char* palette_key,
@@ -12490,18 +12547,23 @@ LpStatus lp_theme_reset_defaults(void);
 #define LP_PRESET_GROUP_ORDER_DAYLIGHT       3
 
 /* Palette counts per family (cycle-35 catalogue, verified
- * against the trunk family() mapping at c3c5a6e0):
- * TERMINAL_NEON 7 (ink, metro, noir, aurora, slatec,
- * cyberv, phosphor), CONSOLE_AMBER 5 (lcars, amber,
- * crimson, slateg, obsidian_copper), METAL_JEWEL 11
+ * against the trunk family() mapping at c3c5a6e0; D220,
+ * mirror cycle 234, Android 9e8e10e9 — families per the
+ * design FAMILIES table, s500 correction):
+ * TERMINAL_NEON 11 (ink, metro, noir, aurora, slatec,
+ * cyberv, phosphor, metro_cyan, metro_zune,
+ * material_design_dark, liquid_glass_dark),
+ * CONSOLE_AMBER 9 (lcars, amber, crimson,
+ * obsidian_copper, forest, royalb, lcars_tng,
+ * stargate_atlantis, stargate_sg1), METAL_JEWEL 12
  * (navy, deco, emerald, burgundy, charcoal, deep,
- * forest, rose, royalb, royals, celestial), DAYLIGHT 7
- * (aero, paper, nouveau, calm, solarpunk, frost,
- * parchment). */
-#define LP_PRESET_GROUP_COUNT_TERMINAL_NEON 7
-#define LP_PRESET_GROUP_COUNT_CONSOLE_AMBER 5
-#define LP_PRESET_GROUP_COUNT_METAL_JEWEL   11
-#define LP_PRESET_GROUP_COUNT_DAYLIGHT      7
+ * rose, royals, celestial, cobalt, gold, slateg),
+ * DAYLIGHT 9 (aero, paper, nouveau, calm, solarpunk,
+ * frost, parchment, material_design, liquid_glass). */
+#define LP_PRESET_GROUP_COUNT_TERMINAL_NEON 11
+#define LP_PRESET_GROUP_COUNT_CONSOLE_AMBER 9
+#define LP_PRESET_GROUP_COUNT_METAL_JEWEL   12
+#define LP_PRESET_GROUP_COUNT_DAYLIGHT      9
 
 /* Preview rules (AppearancePicker.kt :~410-418, :~345-360):
  * an active group previews its active palette's five
@@ -12580,8 +12642,8 @@ int lp_preset_group_order(int index, LpPaletteFamily* family_out);
 
 /*
  * lp_preset_group_count — number of palettes in
- * `family` (7 / 5 / 11 / 7; ALL returns
- * LP_THEME_PALETTE_COUNT, 30).
+ * `family` (11 / 9 / 12 / 9, D220; ALL returns
+ * LP_THEME_PALETTE_COUNT, 41).
  */
 int lp_preset_group_count(LpPaletteFamily family, int* count_out);
 
@@ -30616,10 +30678,10 @@ float lp_displacer_wake_slope(float wake_strength,
  * rule — do not present 48 as a Linux-measured pixel
  * size. Contrast floors reuse the header's existing
  * LP_THEME_WCAG_AA_TEXT (4.5) / LP_THEME_WCAG_AA_CHROME
- * (3.0); the trunk's 240-combination claim (30 palettes
+ * (3.0); the trunk's 328-combination claim (41 palettes
  * x 8 layout packs) is TRUNK-MEASURED — Linux
  * re-measures on its own surfaces when Qt exists and
- * never carries the 240 number as Linux-measured.
+ * never carries the 328 number as Linux-measured.
  * The milestone-colour resolver below is composed from
  * the header's existing lp_theme_blend /
  * lp_theme_ensure_min_contrast(_against_both) (PR #7
@@ -30861,7 +30923,7 @@ float lp_a11y_progress_fraction(int percent);
  * LP_THEME_WCAG_AA_TEXT (4.5) against the effective
  * background. Pure: the stub computes it for real via
  * lp_theme_blend / lp_theme_ensure_min_contrast(_against_
- * both). The trunk's 240-combination pass (30 palettes x
+ * both). The trunk's 328-combination pass (41 palettes x
  * 8 layout packs, asserted at >= 4.45 text / >= 2.95
  * icon+border to allow 8-bit quantisation slack) is
  * TRUNK-MEASURED; Linux re-measures on its own surfaces

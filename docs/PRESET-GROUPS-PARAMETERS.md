@@ -35,7 +35,7 @@ the Linux catalogue contract for them is cycle 35
   a `rememberSaveable` empty list; a group shows its
   palette rows only after the user expands it. The trunk
   test asserts the empty-list initialiser in source.
-- **"Colour Presets (N)" title** (N = 30) + an **Expand
+- **"Colour Presets (N)" title** (N = 41, D220) + an **Expand
   all / Minimize all toggle** acting on the VISIBLE
   groups only (`allVisibleExpanded` is false when no
   group is visible).
@@ -114,8 +114,8 @@ the Linux catalogue contract for them is cycle 35
   METAL_JEWEL "Deep jewel tones paired with gold,
   silver, bronze & platinum"; DAYLIGHT "High-legibility
   paper, aero, civic & glacial light themes".
-- **Counts**: TERMINAL_NEON 7, CONSOLE_AMBER 5,
-  METAL_JEWEL 11, DAYLIGHT 7, ALL 30.
+- **Counts** (D220, mirror cycle 234): TERMINAL_NEON 11, CONSOLE_AMBER 9,
+  METAL_JEWEL 12, DAYLIGHT 9, ALL 41.
 
 ## 3. Qt 6 consumption (Linux parameters)
 
@@ -195,8 +195,8 @@ the Linux catalogue contract for them is cycle 35
 ## 5. Vectors (transcribed from the trunk test + diff)
 
 - T1 — every non-ALL group is non-empty (trunk test):
-  TERMINAL_NEON 7, CONSOLE_AMBER 5, METAL_JEWEL 11,
-  DAYLIGHT 7.
+  TERMINAL_NEON 11, CONSOLE_AMBER 9, METAL_JEWEL 12,
+  DAYLIGHT 9 (D220, mirror cycle 234).
 - T2 — all groups default to minimized (trunk test
   asserts `mutableStateOf(emptyList<String>())` in
   source + `AnimatedVisibility(` + the three testTags
@@ -218,10 +218,10 @@ the Linux catalogue contract for them is cycle 35
   nouveau/calm/solarpunk/frost `pri` (0xFF12729F,
   0xFF2C2C2C, 0xFF7B5737, 0xFF38779E, 0xFF1D7B43,
   0xFF1D63B8 — aero/solarpunk updated by D206, mirror cycle
-  157); CONSOLE_AMBER caps at its own size (5,
-  first lcars `pri` 0xFFF2A65A); METAL_JEWEL caps at 6
+  157); CONSOLE_AMBER caps at 6 (9 palettes, first lcars
+  `pri` 0xFFF2A65A — D220, mirror cycle 234); METAL_JEWEL caps at 6
   (first navy `pri` 0xFFD4AF37).
-- T6 — count badge text: "7 presets", "30 presets",
+- T6 — count badge text: "11 presets", "41 presets",
   "0 presets" (G7).
 - T7 — session verbs echo defaults + `LP_NOT_LINKED`
   (S1); out-of-range mask bits and invalid family

@@ -84,7 +84,7 @@ non-positive width falls back to 256 dp),
 | CrystalLoader 2600 ms cycle keyframes (0@0, 0@312, 1@1040, 1@1612, 0@2288, 0@2600 ms, FastOutSlowInEasing) | Keyframe table from `lp_crystal_loader_keyframe`; the easing between keyframes is the Qt animation's easing curve (`QEasingCurve::InOutCubic` is the closest Qt analogue — the exact FastOutSlowInEasing curve is shell-side, never re-derived in C) |
 | TeleportCrystalHero: 300 ms tween, `snap()` under reduced motion; `MAX_GAP = 256f / 3f` | `QPropertyAnimation` 300 ms under motion, instant `setValue` under reduced motion; `LP_TELEPORT_HERO_MAX_GAP` |
 | Default descriptions: logo "Linkpoint logo" (Full: "Linkpoint, SecondLife Communicator"), crystal "Linkpoint crystal logo", loader "Loading", hero "Teleport transition progress"; NULL = decorative (clears semantics) | `lp_logo_resolve_content_description` (NULL in → empty out = decorative, no accessible name); the crystal/loader/hero defaults are the constants; a decorative logo beside a "Linkpoint" heading carries NO accessible name, so there is no duplicate stop |
-| Lockup contrast test across every palette x layout combination (>= 4.45 vs bg and surf) | Runs in the theme harness matrix (270 combinations) via `lp_logo_lockup_text_colours` — the Qt side reuses the same enforced colours, never its own |
+| Lockup contrast test across every palette x layout combination (>= 4.45 vs bg and surf) | Runs in the theme harness matrix (369 combinations) via `lp_logo_lockup_text_colours` — the Qt side reuses the same enforced colours, never its own |
 
 Font scaling proof (the old bug, do not reintroduce it): the
 pre-PR #7 code DIVIDED the logical size by fontScale, cancelling
@@ -126,7 +126,7 @@ adjusts those two; the table is otherwise never edited.
 
 ### (c) V4 vectors — what the Qt side must hold
 
-Run in the theme harness matrix (270 combinations, 13350 pair
+Run in the theme harness matrix (369 combinations, 18245 pair
 checks, 0 failures this cycle): secondary/tertiary vs bg+surf
 ≥ 2.95; ok/warn/info/badge vs surf2 ≥ 2.95; chip pairings at
 90% alpha over the dock (onSecondary/onTertiary/onError/onWarn

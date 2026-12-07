@@ -6,9 +6,10 @@
  * 4c7ea6f73a94d781532fb3c6ffbe5cf1c49133b4, read in full via
  * the GitHub API route this cycle; catalogue authority is
  * linkpoint-design design §7 + docs/layout-variations.json
- * (9 packs) + Palettes.kt (30 palettes at 9caf359c —
+ * (9 packs) + Palettes.kt (41 palettes at 9e8e10e9 —
  * 24 at 4c7ea6f7, +6 in the cycle-80 extension below,
- * ported from src/theme/palettes.js)).
+ * +11 design D220 in mirror cycle 234, ported from
+ * src/theme/palettes.js)).
  *
  * SPDX-License-Identifier: MIT
  *
@@ -20,7 +21,7 @@
  * / Palettes.kt and are checked against goldens computed
  * in Python float64 from the same trunk sources (WCAG
  * luminance / ratio vectors, ensure / ensure-against-both /
- * best-on-color vectors, the full 23x30 token table via
+ * best-on-color vectors, the full 23x41 token table via
  * FNV-1a 64). The session verbs (layout_get/set,
  * palette_get/set, selection_json, reset_defaults) fail
  * honestly (LP_NOT_LINKED) with the usual echoes (the
@@ -30,7 +31,7 @@
  * The scheme-builder MODEL (Theme.kt
  * buildLinkpointColorScheme / buildLinkpointExtraColors,
  * transcribed here as a labelled local model) replays the
- * Android builder over all 9 layouts x 30 palettes = 270
+ * Android builder over all 9 layouts x 41 palettes = 369
  * combinations and asserts the Android test's matrix
  * (ThemeAndLayoutTest: 19 text pairs >= 4.45, 8 chrome
  * pairs >= 2.95, LCARS void rule, no M3 default-purple
@@ -56,9 +57,9 @@
  * LP_THEME_VALUE_UNPINNED and geometry_pinned == 0;
  * Android's renamed keys (polished, rule_rail) map to
  * design ids (modern_glass, art_deco) and never appear
- * in the contract; the shipped palette count is 30, not
- * the registry's 37 — the 7 unported registry packs are
- * NOT in this contract; unknown keys fall back at READ
+ * in the contract; the shipped palette count is 41, not
+ * the registry's 37 — the design-main mkPal keys not yet
+ * ported (10 after D220) are NOT in this contract; unknown keys fall back at READ
  * time (modern_glass / ink), exactly as Android's byKey;
  * test thresholds 4.45 / 2.95 are float tolerance, not a
  * weaker rule — enforcement stays 4.5 / 3.0; colour
@@ -214,7 +215,7 @@ struct ExpectedPalette {
 static const ExpectedPalette kExpectedPalettes[LP_THEME_PALETTE_COUNT] = {
     { "ink", "Ink Terminal", 0, LP_PALETTE_FAMILY_TERMINAL_NEON },
     { "lcars", "LCARS Amber", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER },
-    { "metro", "Metro Cyan", 0, LP_PALETTE_FAMILY_TERMINAL_NEON },
+    { "metro", "Windows Phone Metro", 0, LP_PALETTE_FAMILY_TERMINAL_NEON },
     { "aero", "Frutiger Aero", 1, LP_PALETTE_FAMILY_DAYLIGHT },
     { "navy", "Navy Gold", 0, LP_PALETTE_FAMILY_METAL_JEWEL },
     { "paper", "Paper & Ink", 1, LP_PALETTE_FAMILY_DAYLIGHT },
@@ -229,12 +230,12 @@ static const ExpectedPalette kExpectedPalettes[LP_THEME_PALETTE_COUNT] = {
     { "calm", "Calm Clinical", 1, LP_PALETTE_FAMILY_DAYLIGHT },
     { "charcoal", "Charcoal Champagne", 0, LP_PALETTE_FAMILY_METAL_JEWEL },
     { "deep", "Deep Purple Platinum", 0, LP_PALETTE_FAMILY_METAL_JEWEL },
-    { "forest", "Forest Copper", 0, LP_PALETTE_FAMILY_METAL_JEWEL },
+    { "forest", "Forest Copper", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER },
     { "rose", "Rose Gold", 0, LP_PALETTE_FAMILY_METAL_JEWEL },
-    { "royalb", "Royal Bronze", 0, LP_PALETTE_FAMILY_METAL_JEWEL },
+    { "royalb", "Royal Bronze", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER },
     { "royals", "Royal Silver", 0, LP_PALETTE_FAMILY_METAL_JEWEL },
     { "slatec", "Slate Cyan", 0, LP_PALETTE_FAMILY_TERMINAL_NEON },
-    { "slateg", "Slate Gunmetal", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER },
+    { "slateg", "Slate Gunmetal", 0, LP_PALETTE_FAMILY_METAL_JEWEL },
     { "solarpunk", "Solarpunk Civic", 1, LP_PALETTE_FAMILY_DAYLIGHT },
     /* Cycle-80 extension (Android 9caf359c, after 1440e2c4). */
     { "cyberv", "Cyber Violet", 0, LP_PALETTE_FAMILY_TERMINAL_NEON },
@@ -243,6 +244,23 @@ static const ExpectedPalette kExpectedPalettes[LP_THEME_PALETTE_COUNT] = {
     { "celestial", "Celestial Sapphire", 0, LP_PALETTE_FAMILY_METAL_JEWEL },
     { "frost", "Nordic Frost", 1, LP_PALETTE_FAMILY_DAYLIGHT },
     { "parchment", "Parchment Warm", 1, LP_PALETTE_FAMILY_DAYLIGHT },
+    /* D220 extension (design W11, Android 9e8e10e9, mirror
+     * cycle 234): 11 new trunk palettes, mkPal order.
+     * Families per the design FAMILIES table (s500
+     * correction); metro renamed "Windows Phone Metro"
+     * above; forest / royalb / slateg families corrected
+     * above (s500 finding, Android 9e8e10e9). */
+    { "cobalt", "Linkpoint Cobalt", 0, LP_PALETTE_FAMILY_METAL_JEWEL },
+    { "gold", "Linkpoint Gold", 0, LP_PALETTE_FAMILY_METAL_JEWEL },
+    { "lcars_tng", "LCARS — TNG", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER },
+    { "metro_cyan", "Metro Cyan", 0, LP_PALETTE_FAMILY_TERMINAL_NEON },
+    { "metro_zune", "Metro Zune Orange", 0, LP_PALETTE_FAMILY_TERMINAL_NEON },
+    { "stargate_atlantis", "Stargate Atlantis", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER },
+    { "stargate_sg1", "Stargate SG-1", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER },
+    { "material_design", "Material Design 3", 1, LP_PALETTE_FAMILY_DAYLIGHT },
+    { "material_design_dark", "Material Design 3 Dark", 0, LP_PALETTE_FAMILY_TERMINAL_NEON },
+    { "liquid_glass", "Liquid Glass", 1, LP_PALETTE_FAMILY_DAYLIGHT },
+    { "liquid_glass_dark", "Liquid Glass Dark", 0, LP_PALETTE_FAMILY_TERMINAL_NEON },
 };
 
 static int token(const char* palette_key, const char* token_key, uint32_t* out) {
@@ -254,9 +272,9 @@ int main() {
 
     /* ---- Constants ------------------------------------------- */
     check("constants: 9 layout packs", LP_THEME_LAYOUT_PACK_COUNT == 9);
-    check("constants: 30 palettes", LP_THEME_PALETTE_COUNT == 30);
-    check("constants: 270 combinations (9 x 30, not 333)",
-          LP_THEME_COMBINATION_COUNT == 270 &&
+    check("constants: 41 palettes", LP_THEME_PALETTE_COUNT == 41);
+    check("constants: 369 combinations (9 x 41, not 333)",
+          LP_THEME_COMBINATION_COUNT == 369 &&
               LP_THEME_COMBINATION_COUNT ==
                   LP_THEME_LAYOUT_PACK_COUNT * LP_THEME_PALETTE_COUNT);
     check("constants: 23 tokens", LP_THEME_TOKEN_COUNT == 23);
@@ -405,8 +423,8 @@ int main() {
     /* ---- Palette catalogue ----------------------------------- */
     {
         int n = -1;
-        check("palette count is 30",
-              lp_theme_palette_count(&n) == 0 && n == 30);
+        check("palette count is 41",
+              lp_theme_palette_count(&n) == 0 && n == 41);
         check("palette count rejects NULL",
               lp_theme_palette_count(nullptr) != 0);
         for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
@@ -434,7 +452,7 @@ int main() {
             std::snprintf(tag, sizeof(tag), "palette %s family() rule", e.key);
             check(tag, lp_theme_palette_family(e.key, &fam) == 0 && fam == e.family);
         }
-        check("palette: 7 daylight palettes, all light (family partition)",
+        check("palette: 9 daylight palettes, all light (family partition)",
               [&] {
                   int day = 0, day_light = 0;
                   for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
@@ -447,9 +465,9 @@ int main() {
                           return false;
                       }
                   }
-                  return day == 7 && day_light == 7;
+                  return day == 9 && day_light == 9;
               }());
-        check("palette: families partition 7 / 5 / 7 / 11",
+        check("palette: families partition 11 / 9 / 12 / 9 (D220, FAMILIES table)",
               [&] {
                   int counts[5] = {0, 0, 0, 0, 0};
                   for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
@@ -457,10 +475,10 @@ int main() {
                       if (lp_theme_palette_by_index(i, &p) != 0) return false;
                       counts[p.family]++;
                   }
-                  return counts[LP_PALETTE_FAMILY_TERMINAL_NEON] == 7 &&
-                         counts[LP_PALETTE_FAMILY_CONSOLE_AMBER] == 5 &&
-                         counts[LP_PALETTE_FAMILY_METAL_JEWEL] == 11 &&
-                         counts[LP_PALETTE_FAMILY_DAYLIGHT] == 7;
+                  return counts[LP_PALETTE_FAMILY_TERMINAL_NEON] == 11 &&
+                         counts[LP_PALETTE_FAMILY_CONSOLE_AMBER] == 9 &&
+                         counts[LP_PALETTE_FAMILY_METAL_JEWEL] == 12 &&
+                         counts[LP_PALETTE_FAMILY_DAYLIGHT] == 9;
               }());
         LpPaletteDef dflt;
         check("palette: unknown key falls back to ink (Android byKey)",
@@ -469,9 +487,9 @@ int main() {
         check("palette: NULL key rejected",
               lp_theme_palette_by_key(nullptr, &dflt) != 0);
         LpPaletteDef oob;
-        check("palette: by_index -1 / 30 rejected",
+        check("palette: by_index -1 / 41 rejected",
               lp_theme_palette_by_index(-1, &oob) != 0 &&
-                  lp_theme_palette_by_index(30, &oob) != 0);
+                  lp_theme_palette_by_index(41, &oob) != 0);
         check("palette: by_index NULL out rejected",
               lp_theme_palette_by_index(0, nullptr) != 0);
         check("palette: family NULL out rejected",
@@ -542,7 +560,9 @@ int main() {
         /* Full-table hash: FNV-1a 64 over "key|token|%08X\n"
          * rows, computed in Python from Palettes.kt.
          * D206 (Android d8dc1da7, mirror cycle 157) moved
-         * it from 0x64C7E3554BD236A4 to 0x66882463A5C819BC. */
+         * it from 0x64C7E3554BD236A4 to 0x66882463A5C819BC.
+         * D220 (Android 9e8e10e9, mirror cycle 234) moves
+         * it to 0xBC0721A7588D15D7 (943 values). */
         uint64_t h = 0xcbf29ce484222325ULL;
         int hash_ok = 1;
         for (int pi = 0; pi < LP_THEME_PALETTE_COUNT; pi++) {
@@ -561,8 +581,8 @@ int main() {
             }
             if (!hash_ok) break;
         }
-        check("token table: FNV-1a 64 over all 690 values matches Palettes.kt",
-              hash_ok && h == 0x66882463A5C819BCULL);
+        check("token table: FNV-1a 64 over all 943 values matches Palettes.kt",
+              hash_ok && h == 0xBC0721A7588D15D7ULL);
         uint32_t v = 0;
         check("token: unknown palette falls back to ink's token",
               token("nope", "bg", &v) == 0 && v == 0xFF0A1112u);
@@ -946,7 +966,7 @@ int main() {
          * status tokens vs surf2, chip pairings at 90% alpha,
          * translucent-surface text, void accents vs black —
          * plus the PR #7 logo lockup (title/subtitle vs bg and
-         * surf, >= 4.45) over all 270 combinations. Failures
+         * surf, >= 4.45) over all 369 combinations. Failures
          * print per-combination; the count below is the headline. */
         int matrix_checks = 0;
         int matrix_failures = 0;
@@ -978,10 +998,20 @@ int main() {
                     std::printf("  [FAIL] matrix %s x %s polarity\n", pal.key, layout.key);
                     matrix_failures++;
                 }
-                /* No M3 default purple bleed. */
+                /* No M3 default purple bleed — except the two
+                 * deliberate M3 baselines (D220, decision B,
+                 * Android 9e8e10e9): material_design /
+                 * material_design_dark ARE the M3 baseline by
+                 * design, so an exact match is intended, not a
+                 * leak. The check still guards the other 39
+                 * palettes. */
                 matrix_checks++;
-                if (s.pri == 0xFF6750A4u || s.pri == 0xFFD0BCFFu ||
-                    s.sec_c == 0xFFE8DEF8u || s.sec_c == 0xFF4A4458u) {
+                const int is_m3_baseline =
+                    std::strcmp(pal.key, "material_design") == 0 ||
+                    std::strcmp(pal.key, "material_design_dark") == 0;
+                if (!is_m3_baseline &&
+                    (s.pri == 0xFF6750A4u || s.pri == 0xFFD0BCFFu ||
+                     s.sec_c == 0xFFE8DEF8u || s.sec_c == 0xFF4A4458u)) {
                     std::printf("  [FAIL] matrix %s x %s M3 purple bleed\n", pal.key, layout.key);
                     matrix_failures++;
                 }
@@ -1156,7 +1186,7 @@ int main() {
                 }
             }
         }
-        std::printf("  matrix: %d pair checks over 270 combinations, %d failures\n",
+        std::printf("  matrix: %d pair checks over 369 combinations, %d failures\n",
                     matrix_checks, matrix_failures);
         std::printf("  matrix: worst text ratio %.3f (floor 4.45), worst chrome ratio %.3f (floor 2.95)\n",
                     worst_text, worst_chrome);
@@ -1170,7 +1200,7 @@ int main() {
                 failures == 0 ? "all stub checks passed (contrast goldens "
                                 "from ColorContrast.kt, catalogue + token "
                                 "table from LayoutPacks.kt / Palettes.kt, "
-                                "270-combination matrix per ThemeAndLayoutTest, "
+                                "369-combination matrix per ThemeAndLayoutTest, "
                                 "session verbs honest vs the stub, no live "
                                 "leg claimed)"
                               : "FAILED",

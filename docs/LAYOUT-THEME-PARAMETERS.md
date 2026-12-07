@@ -32,14 +32,19 @@ React `src/theme/palettes.js`).
   (dp), border width (dp), void flag, uppercase-headers
   flag, spacing unit (dp), header letter-spacing,
   headline weight, geometry_pinned flag.
-- **30 palettes** (`lp_theme_palette_by_index`, trunk
+- **41 palettes** (`lp_theme_palette_by_index`, trunk
   order): ink, lcars, metro, aero, navy, paper, deco,
   noir, emerald, amber, crimson, nouveau, aurora,
   burgundy, calm, charcoal, deep, forest, rose, royalb,
   royals, slatec, slateg, solarpunk, cyberv, phosphor,
-  obsidian_copper, celestial, frost, parchment. Each
+  obsidian_copper, celestial, frost, parchment, cobalt,
+  gold, lcars_tng, metro_cyan, metro_zune,
+  stargate_atlantis, stargate_sg1, material_design,
+  material_design_dark, liquid_glass, liquid_glass_dark
+  (the last 11 are design D220, mirror cycle 234 —
+  docs/D220-PALETTES-PARAMETERS.md). Each
   carries: key, name, light flag, family, provenance
-  note. Token values (23 tokens × 30 palettes) travel
+  note. Token values (23 tokens × 41 palettes) travel
   through `lp_theme_palette_token`.
 - **23 tokens** (`lp_theme_token_key`, in order): bg,
   surf, surf2, ink, ink2, pri, onpri, priC, onpriC, sec,
@@ -59,11 +64,17 @@ React `src/theme/palettes.js`).
   white/black, prefer-light threshold 0.35 on background
   luminance, fallback to the maximum-contrast extreme.
 - **Palette families** (`lp_theme_palette_family`):
-  light → DAYLIGHT (7: aero, paper, nouveau, calm,
-  solarpunk, frost, parchment); ink/metro/noir/aurora/
-  slatec/cyberv/phosphor → TERMINAL_NEON (7); lcars/
-  amber/crimson/slateg/obsidian_copper → CONSOLE_AMBER
-  (5); the other 11 → METAL_JEWEL.
+  light → DAYLIGHT (9: aero, paper, nouveau, calm,
+  solarpunk, frost, parchment, material_design,
+  liquid_glass); ink/metro/noir/aurora/slatec/cyberv/
+  phosphor/metro_cyan/metro_zune/material_design_dark/
+  liquid_glass_dark → TERMINAL_NEON (11); lcars/amber/
+  crimson/obsidian_copper/forest/royalb/lcars_tng/
+  stargate_atlantis/stargate_sg1 → CONSOLE_AMBER (9);
+  the other 12 → METAL_JEWEL. Families follow the design
+  FAMILIES table (D-L-THEME-10), not the computed rule —
+  the old rule mis-familied 5 of the 11 D220 keys and 3
+  pre-existing keys (forest, royalb, slateg; s500).
 - **Selection verbs** (`lp_theme_layout_get/set`,
   `lp_theme_palette_get/set`, `lp_theme_selection_json`,
   `lp_theme_reset_defaults`): per-install selection,
@@ -137,15 +148,24 @@ consumption: `docs/PR7-A11Y-PARAMETERS.md` §4.
 The brief's "37 colour packs" is the **Ktheme registry**
 count (37 JSON files under
 `Ktheme/themes/examples/`), but the Android trunk ships
-**30 palettes** (24 at 4c7ea6f7, +6 in the cycle-80
+**41 palettes** (24 at 4c7ea6f7, +6 in the cycle-80
 extension: cyberv, phosphor, obsidian_copper,
-celestial, frost, parchment — Android 9caf359c).
-This contract pins the 30 trunk-shipped palettes and
+celestial, frost, parchment — Android 9caf359c; +11
+design D220 in mirror cycle 234: cobalt, gold, lcars_tng,
+metro_cyan, metro_zune, stargate_atlantis, stargate_sg1,
+material_design, material_design_dark, liquid_glass,
+liquid_glass_dark — Android 9e8e10e9).
+This contract pins the 41 trunk-shipped palettes and
 their token values verbatim. Registry packs the trunk
 has not ported arrive via the Ktheme sync pipeline
 (design §7), never invented here. Verified
-combinations are **9 × 30 = 270**; 333 (= 9 × 37)
+combinations are **9 × 41 = 369**; 333 (= 9 × 37)
 is the registry-wide figure, not the shipped figure.
+Design main holds 45 mkPal keys (s556 clarification 1);
+the 10 keys still missing after D220 are the next palette
+queue (pipboy, pipboy_amber, vaporwave, retro_os,
+cassette, bauhaus, midcentury, vaulttec, lcars_blue,
+metro_magenta).
 (The cycle-35 text named 13 unported registry packs;
 that list is not re-asserted here — the count of
 unported registry packs was not re-inventoried this
@@ -266,9 +286,10 @@ the shell only reads the results):
   light AND NOT void.
 
 The harness replays this builder as a labelled local
-model over all 270 combinations and asserts the
+model over all 369 combinations and asserts the
 Android test's matrix (19 text pairs ≥ 4.45, 8 chrome
-pairs ≥ 2.95, void rule, no M3 default-purple bleed).
+pairs ≥ 2.95, void rule, no M3 default-purple bleed
+except the two deliberate M3 baselines).
 
 ## 6. Persistence
 
@@ -303,16 +324,17 @@ constants (`LP_THEME_VOID_*`).
 
 ## 8. Test vectors (from the Android trunk)
 
-- `ThemeAndLayoutTest`: 30 palettes have
+- `ThemeAndLayoutTest`: 41 palettes have
   unique keys + all 23 tokens; 8 layout packs have unique
   keys + distinct chrome; every palette × layout
   combination meets WCAG contrast and completes all M3
-  slots (no default-purple bleed; LCARS void rule);
+  slots (no default-purple bleed, carving out the two
+  deliberate M3 baselines; LCARS void rule);
   palette families partition all palettes (daylight ⟺
   light). The Linux harness replays all four tests: the
-  catalogue checks (9 packs / 30 palettes), the token
-  table (FNV-1a 64 over all 690 values), and the matrix
-  (270 combinations, 19 text + 8 chrome pairs each).
+  catalogue checks (9 packs / 41 palettes), the token
+  table (FNV-1a 64 over all 943 values), and the matrix
+  (369 combinations, 19 text + 8 chrome pairs each).
 - `ColorContrast.kt` vectors, replayed in the harness
   against Python float64 goldens: luminance of black /
   white / ink pri / ink bg / lcars pri / metro pri /
