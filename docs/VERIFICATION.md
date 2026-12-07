@@ -15398,3 +15398,119 @@ reused). Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
 listening; grid was UP at cycle start and at cycle close, no
 restore needed). Nothing downloaded. Disk 57 GB free at cycle
 close — ABOVE the 55 GB floor.
+
+## Mirror cycle 234 (Dec 6, 2026) — design D220 palette presets (Android 9e8e10e9)
+
+Design D220 (W11, design main 06aa2863) mints the remaining 11
+palette JSON presets, landed on Android as remote main 9e8e10e9
+"feat(theme): mint the 11 D220 palette presets (41 Ktheme
+palettes)" (2026-12-06T23:36:00Z, 17:36 CST; Publish #105 + CI
+#95 green; v2.0.0.105 "Linkpoint 2.0.3" live) — commit object
+read via gh.py (GH_LIMIT=1000000); the message confirms the
+landing decisions (FAMILIES-table families, M3 carve-out,
+metro rename, groups 11/9/12/9) and the Python replication of
+the full theme-matrix asserts passing 41x8 with the carve-out.
+Token values verified verbatim from s469-d220-tokens.json
+(re-verified identical at design main by s556); families per
+the design FAMILIES table (s500 correction), not the old
+computed default.
+
+LANDED. Local commit 1870f5b, pushed to Kaleaon/linkpoint-linux
+main as 5823dd47 (remote tree hash 03101c7b == local tree hash,
+verified; remote head read fresh immediately before push was
+still 344d214e, tree 7a136f30 == local parent tree — no push
+race; ref PATCHed, no 422 on the first attempt; remote head
+re-read after = 5823dd47, parent = 344d214e). Files:
+include/linkpoint_base.h (D-L-THEME-10, counts 30->41 /
+270->369, preset-group count constants 7/5/11/7 -> 11/9/12/9,
+trunk 240 -> 328 references), tools/linkpoint_base_stub.cpp
+(11 palette rows + 11 token rows, metro rename, three family
+corrections), tools/d220_palette_harness.cpp (new, 341 checks),
+tools/layout_theme_harness.cpp (expected catalogue + constants
++ FNV + M3 carve-out in the matrix), tools/d206_palette_harness.cpp
+(count check 30 -> 41 only), tools/preset_groups_harness.cpp
+(G2 counts, G7 examples, G8 header counts),
+docs/D220-PALETTES-PARAMETERS.md (new),
+docs/LAYOUT-THEME-PARAMETERS.md (counts, families, §8 vectors),
+docs/PRESET-GROUPS-PARAMETERS.md (counts, T1/T5/T6),
+docs/PR7-A11Y-PARAMETERS.md (369 / 18245),
+docs/PR12-A11Y-FORM-CONTROLS-PARAMETERS.md (328),
+docs/D206-PALETTES-PARAMETERS.md (D220 amendment note),
+CMakeLists.txt (d220 target), README.md (119 -> 120 harnesses,
+10973 -> 11402 checks).
+
+What landed: the 11 D220 presets as trunk palettes 31..41
+(cobalt, gold, lcars_tng, metro_cyan, metro_zune,
+stargate_atlantis, stargate_sg1, material_design,
+material_design_dark, liquid_glass, liquid_glass_dark),
+token values verbatim from design palettes.js mkPal (253
+values, FNV-1a 64 over the 943 rows 0x66882463A5C819BC ->
+0xBC0721A7588D15D7 — the old hash was reproduced from the
+pre-edit table as a control first). Families per the
+FAMILIES table: metro_cyan / metro_zune /
+material_design_dark / liquid_glass_dark -> TERMINAL_NEON;
+lcars_tng / stargate_atlantis / stargate_sg1 ->
+CONSOLE_AMBER; cobalt / gold -> METAL_JEWEL;
+material_design / liquid_glass -> DAYLIGHT. Groups now
+TERMINAL 11 / CONSOLE 9 / METAL 12 / DAYLIGHT 9. The
+M3-purple leak check carves out exactly the two deliberate
+M3 baselines (decision B, test-only — material_design pri
+IS #6750A4 at 6.12:1, material_design_dark pri IS #D0BCFF
+at 10.91:1; design values untouched); the check still guards
+the other 39 palettes. Existing `metro` renamed "Windows
+Phone Metro" (key + tokens unchanged) so the new "Metro
+Cyan" is the only entry with that display name. Three
+pre-existing family corrections in the same landing (s500):
+forest + royalb -> CONSOLE_AMBER, slateg -> METAL_JEWEL.
+D243 frost/parchment sec2 values were already in the table
+and are untouched.
+
+One real catch found by the full-suite re-run (not by the
+three theme harnesses): tools/preset_groups_harness.cpp
+failed 2 checks — lp_preset_group_count is driven by the
+hardcoded LP_PRESET_GROUP_COUNT_* header constants, not by
+the catalogue table, so the per-family G2 checks still
+passed on the stale 7/5/11/7 while G2 ALL (which reads
+LP_THEME_PALETTE_COUNT) failed, and the G8 small-group
+preview check failed because CONSOLE_AMBER now holds 9
+palettes, so its preview fills the cap of 6 instead of its
+old size of 5. Fixed in the same commit: constants ->
+11/9/12/9, G2 counts, G8 header counts (TERMINAL 11,
+DAYLIGHT 9, CONSOLE 9 with preview cap 6, METAL 12), G7
+examples 11/41, and the PRESET-GROUPS doc counts. The
+first suite run caught it; the clean re-run below is the
+record of record.
+
+Verified: d220_palette_harness compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) + runs, 341/341 [ok] (253 token
+values, catalogue shape, M3 seeds, five pri bars 6.1230 /
+10.9073 / 5.0777 / 9.8085 / 8.3008, groups 11/9/12/9,
+daylight ⟺ light over all 41, Metro rename, slate
+corrections, fallbacks); layout_theme_harness 18886/18886
+[ok] (369-combination matrix, 18245 pair checks, 0 failures;
+worst text 4.475 >= 4.45, worst chrome 2.981 >= 2.95);
+d206_palette_harness 44/44 [ok]; preset_groups_harness 0
+failures; full suite TOTAL 11402 [ok] across 120 harnesses
+(10973 cycle-186 baseline + 341 d220 + 88 layout_theme
+catalogue checks — exact; sorted diff vs
+scratch-c186-linux/run_all.log shows zero drift, the only
+changed lines are d220_palette_harness (new) and
+layout_theme_harness), 0 "[FAIL]" lines anywhere, zero
+compile warnings, all exits 0. Run log at goal
+hidden_files/scratch-c234-linux/run_all.log (binaries removed
+after the run, logs kept; the stub was compiled once to stub.o
+and reused). Local OpenSim answers on 127.0.0.1:9000 (HTTP 404
+= grid listening; grid was UP at cycle start and at cycle
+close, no restore needed). Nothing downloaded. Disk 57 GB free
+at cycle close — ABOVE the 55 GB floor.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base
+.so link (no C ABI export yet — the stub proves the contract
+only; the real .so must reproduce the 253 values); live D220
+leg (picker grouping, theme.json round-trip, void-pack
+rendering of lcars_tng) waits on the .so + Qt 6. Remaining
+palette queue (design main, 10 keys): pipboy, pipboy_amber,
+vaporwave, retro_os, cassette, bauhaus, midcentury, vaulttec,
+lcars_blue, metro_magenta (likely D221/D222; retro_os +
+cassette will break the daylight ⟺ light assertion when they
+land and must carve it, per s500).
