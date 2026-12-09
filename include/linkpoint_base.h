@@ -51349,6 +51349,603 @@ int32_t lp_appearance_crt_is_enabled(const LpAppearanceCrtState* state);
  * symbol; no dispatch / movement / joystick symbol
  * (forward/back untouched — see above). */
 
+/* =====================================================================
+ * Mirror cycle 351 (Dec 9, 2026): R3 — PeopleScreens RadarScreen
+ * 4-pack style branches (Android a60b1d1c "feat(viewer): add new
+ * UI layout packs and movement preferences", v2.0.0.106
+ * "Linkpoint 2.0.4", LIVE; remote Android main d7557524;
+ * parent cea65f1af32c09f2a428309244150adcc2b96224).
+ * Depends on R1 (cycle 349, remote 92e37cb5) and R2
+ * (cycle 350, remote 2ae9d3d5): the NavChrome enum
+ * (cycle 337, completed cycle 348) and the CRT toggle
+ * state (cycle 350, LpAppearanceCrtState) are consumed
+ * here, not re-landed.
+ *
+ * THIRD bounded piece of the section-1c remainder named
+ * in D348-18 (R1 SettingsThemeStyle done; R2
+ * AppearancePicker done; R3 this cycle; R4 MoreScreens;
+ * R5 DesignPackShells + Root dispatch + CRT riders
+ * queued). Scope is the RadarScreen 4-pack style
+ * branches ONLY — every hunk of the PeopleScreens.kt
+ * diff is inside RadarScreen (head :462) / its
+ * radarPlot lambda (:519); the friends-list UI below
+ * :878 is untouched by the diff (D-C351-10).
+ *
+ * What changed in PeopleScreens.kt (head blob
+ * 4f540701fcd24eb4fc0d0ec661bd0d05b0dad377, 1182 lines,
+ * 61,276 B vs parent blob 324d91b7285338b8335e693861b
+ * 36737de0ddcb1, 987 lines, 49,114 B; diff +208/-13,
+ * computed LOCALLY this cycle from the two SHA-1-verified
+ * blobs fetched fresh via the GitHub API; diff saved as
+ * goal hidden_files/scratch-c351-linux/peoplescreens
+ * .diff). All line numbers below are head-blob lines:
+ *  - Imports (:58-:70): LocalCrtEffectsEnabled,
+ *    LocalLinkpointLayout, NavChrome, PI, cos, min, sin
+ *    — the imports the new branches need, nothing else.
+ *  - RadarScreen reads (:469-:476): layout =
+ *    LocalLinkpointLayout.current, navChrome =
+ *    layout.navChrome, crtEnabled =
+ *    LocalCrtEffectsEnabled.current, primaryContainer
+ *    and onSurface from the colour scheme. The shell
+ *    reads navChrome from the layout; no new symbol is
+ *    needed for the read (lp_layout_chrome_placement_
+ *    for_nav_chrome already maps pack -> chrome).
+ *  - Scope Surface (:539-:563): radarShape (LIQUID_GLASS
+ *    / M3_EXPRESSIVE -> shapes.medium, else small);
+ *    radarSurfaceColor (PIP_BOY / BOTTOM_TERMINAL ->
+ *    background; LIQUID_GLASS -> surfaceContainerLow
+ *    alpha 0.78; M3_EXPRESSIVE -> surfaceContainer;
+ *    else surfaceContainerLow); radarBorder (PIP_BOY
+ *    1.5 dp primary alpha 0.78; STARGATE_COMMAND 1.5 dp
+ *    primary alpha 0.58; LIQUID_GLASS 1 dp onSurface
+ *    alpha 0.22; M3_EXPRESSIVE 1.25 dp primary alpha
+ *    0.45; else 1 dp outline); testTag
+ *    "radar_scope_frame" on the Surface.
+ *  - Scope backdrop (:577): black alpha 0.54 for
+ *    PIP_BOY, 0.42 otherwise.
+ *  - Canvas frame (:616-:625): scopeCenter = canvas
+ *    centre, scopeRadius = min(w, h) * 0.46; frameColor
+ *    (PIP_BOY primary alpha 0.72; STARGATE_COMMAND
+ *    primary alpha 0.52; LIQUID_GLASS onSurface alpha
+ *    0.24; M3_EXPRESSIVE primary alpha 0.42; else
+ *    outline); frame stroke 2.5f for M3_EXPRESSIVE,
+ *    2f otherwise (parent: fixed 2f outline).
+ *  - Crosshairs (:628-:645): crosshairColor (PIP_BOY
+ *    primary alpha crt ? 0.42 : 0.30; STARGATE_COMMAND
+ *    primary alpha 0.34; LIQUID_GLASS onSurface alpha
+ *    0.20; else outline alpha 0.35 — the else arm is
+ *    the parent value, pinned as the anchor).
+ *  - Scope reticles (:647-:758): one `when (navChrome)`
+ *    with a branch per new pack, else Unit:
+ *    PIP_BOY — phosphor perimeter ring (primary alpha
+ *    crt ? 0.32 : 0.22, stroke 1.4) + 16 radial ticks
+ *    at 22.5-degree steps (cardinal i % 4 == 0: 9 px
+ *    long, alpha 0.72, width 2; minor: 4.5 px, alpha
+ *    0.38, width 1.2) + 6 cross-tick steps (1..7
+ *    skipping 4, at step/8 of w/h, +/- 4 px, alpha
+ *    0.45, width 1.2); STARGATE_COMMAND — dial ring
+ *    (primary alpha 0.36, stroke 1.75) + 7 chevrons
+ *    from -90 degrees at 360/7 spacing (outer
+ *    scopeRadius + 4 px, inner scopeRadius - 8 px;
+ *    chevron 0 primary width 3.2, others secondary
+ *    alpha 0.85 width 2.2) + 4 corner brackets (b =
+ *    14 px, primary alpha 0.85, width 2.5, two legs
+ *    per corner); LIQUID_GLASS — halo ring (primary
+ *    alpha 0.14, stroke 5) + ring (onSurface alpha
+ *    0.24, stroke 1.2); M3_EXPRESSIVE — filled disc
+ *    (primaryContainer alpha 0.14) + ring (primary
+ *    alpha 0.34, stroke 2).
+ *  - Shout ring (:765-:776): tertiary alpha 0.52 for
+ *    PIP_BOY, 0.42 otherwise; stroke 2f for
+ *    M3_EXPRESSIVE, 1.5f otherwise; dash 8/6
+ *    unchanged (pre-existing).
+ *  - Say ring (:778-:795): LIQUID_GLASS halo ring
+ *    (primary alpha 0.16, stroke 6); M3_EXPRESSIVE
+ *    filled disc (primaryContainer alpha 0.18); say
+ *    ring itself primary alpha 0.85 for PIP_BOY,
+ *    0.65 otherwise, stroke 2.4f for M3_EXPRESSIVE,
+ *    1.75f otherwise.
+ *  - Heading cone (:798-:831): coneAlpha (PIP_BOY crt ?
+ *    0.34 : 0.26; STARGATE_COMMAND 0.30; LIQUID_GLASS
+ *    0.22; M3_EXPRESSIVE 0.32; else 0.26 — the else
+ *    arm is the parent value); PIP_BOY / STARGATE_
+ *    COMMAND add a sweep-arc rim (primary alpha 0.82,
+ *    stroke 1.75, useCenter false) + a leading vector
+ *    ray (primary alpha 0.90, stroke 1.75) along the
+ *    yaw. The cone geometry itself (50-degree sweep,
+ *    25-degree half-angle, coneRadius = sayRadius *
+ *    1.45 coerced to >= 24) is PRE-EXISTING and is
+ *    not re-pinned here.
+ *
+ * LINUX DECISIONS (named, D-C351-*):
+ *  D-C351-1 Colours are roles, never ARGB (D-C349-2 /
+ *    D-C350-2 restated): every colour in this section
+ *    is an LpRadarScopeColorRole; the role resolves
+ *    through the cycle-337 lp_theme_* helpers. R3 does
+ *    NOT need the 10 missing palettes (D-C350-8): no
+ *    palette name or value appears anywhere in the
+ *    RadarScreen diff — the palette-parity piece stays
+ *    queued, untouched by this cycle.
+ *  D-C351-2 dp converts by device-pixel-ratio
+ *    (D-C349-3 restated); Canvas px values (stroke
+ *    widths, tick lengths, bracket b = 14 px, the
+ *    +/- 4 px cross-tick half-length, dash 8/6) are
+ *    pinned as floats in the op structs and scaled by
+ *    the Qt shell at draw time.
+ *  D-C351-3 Reticle geometry is affine in scopeRadius
+ *    (D-C350-1's rule, restated for the radar canvas):
+ *    radial lines carry px offsets from scopeRadius
+ *    (inner -tickLen / -8, outer 0 / +4); axis ticks
+ *    carry the step/8 fraction of w/h plus an absolute
+ *    +/- 4 px half-length; rings / discs carry a
+ *    radius fraction of scopeRadius (always 1.0 here
+ *    — the field exists so the shape stays general).
+ *  D-C351-4 The CRT seam stays UNSET (-1) in the stub
+ *    (D-C350-4 restated): the CRT-gated helpers take
+ *    an explicit crt_enabled (-1 / 0 / 1); UNSET maps
+ *    to the OFF branch for pure computation, exactly
+ *    as lp_appearance_crt_is_enabled returns 0 for
+ *    UNSET. The host default-true (Android's
+ *    LocalCrtEffectsEnabled default) is NOT pinned
+ *    here; R5 wires it through lp_appearance_crt_set
+ *    / lp_appearance_crt_is_enabled and passes the
+ *    result into these helpers. A crt_enabled outside
+ *    {-1, 0, 1} is LP_INVALID_ARGUMENT.
+ *  D-C351-5 R3 adds NO style-change call site:
+ *    RadarScreen only READS navChrome (head :470).
+ *    The style-toggle NEUTRAL reset (D-C347-3,
+ *    restated as D-C350-6) is restated here, not
+ *    re-landed — no reset call is needed on this
+ *    path, because nothing here changes the pack.
+ *  D-C351-6 FORWARD/BACK untouched — asserted, not
+ *    assumed: the diff contains no dispatch, movement,
+ *    forward, joystick or move reference at all
+ *    (grep over peoplescreens.diff this cycle: zero
+ *    hits outside the pre-existing heading-cone yaw
+ *    display, which is a read-only angle, not a
+ *    dispatch). No dispatch symbol is declared or
+ *    touched; fwd and turn stay SEPARATE parameters
+ *    in lp_movement_dispatch.
+ *  D-C351-7 V-910.1 stands, not touched — LCARS
+ *    chat-bar input 20/10/20/10 + feed 16/8/8/8
+ *    re-pinned in the harness as non-regression
+ *    (cycle 348).
+ *  D-C351-8 Fixed buffers are the ABI bound: the
+ *    "radar_scope_frame" test tag is a #define, not
+ *    a computed string; no helper writes a caller
+ *    buffer in this section at all.
+ *  D-C351-9 Pre-existing branches are anchors: the
+ *    `else` arms (small shape, surfaceContainerLow,
+ *    1 dp outline border, black 0.42, outline frame
+ *    2f, outline alpha 0.35 crosshair, tertiary alpha
+ *    0.42 shout ring, primary alpha 0.65 say ring,
+ *    cone 0.26, no reticle / halo / sweep) are pinned
+ *    from the PARENT blob as the non-4-pack baseline.
+ *  D-C351-10 The People screen itself is NOT in this
+ *    diff: the friends list, nearby list and avatar
+ *    actions below head :878 are untouched; no symbol
+ *    for them is declared here (radar avatar actions
+ *    are the cycle-184 radar-parity contract).
+ *
+ * FORWARD/BACK on Linux is UNTOUCHED by this contract:
+ * the scope Surface, the frame, the crosshairs, the
+ * reticles, the shout/say rings and the heading cone
+ * are pure style tables; no dispatch symbol is
+ * declared or touched; fwd and turn stay SEPARATE
+ * parameters in lp_movement_dispatch. The one
+ * movement-adjacent rule is the style-toggle NEUTRAL
+ * reset (D-C347-3, restated as D-C351-5): this piece
+ * adds no call site that must perform it.
+ *
+ * NEW BASE GAPS: none. This section is pure style
+ * tables plus the CRT seam (D-C351-4); nothing here
+ * waits on the base C ABI export except the eventual
+ * Qt radar widget consuming it and the host CRT
+ * session verb (R5). The standing gaps are unchanged:
+ * base .so link, Qt 6 build, palette parity (D-C350-8).
+ */
+
+/* Scope geometry fractions (PeopleScreens.kt :616-:617):
+ * scopeCenter is the canvas centre (0.5, 0.5);
+ * scopeRadius is min(w, h) * 0.46. */
+#define LP_RADAR_SCOPE_RADIUS_FRACTION      0.46f
+#define LP_RADAR_SCOPE_CENTER_X_FRACTION    0.5f
+#define LP_RADAR_SCOPE_CENTER_Y_FRACTION    0.5f
+
+/* Scope test tag (PeopleScreens.kt :560, verbatim). */
+#define LP_RADAR_SCOPE_FRAME_TEST_TAG "radar_scope_frame"
+
+/* PIP_BOY reticle constants (PeopleScreens.kt :649-:688):
+ * 16 ticks at 22.5 degrees; cardinal (i % 4 == 0) 9 px /
+ * alpha 0.72 / width 2, minor 4.5 px / alpha 0.38 /
+ * width 1.2; cross-tick steps 1..7 skipping 4 at step/8
+ * of w/h, +/- 4 px half-length, alpha 0.45, width 1.2;
+ * perimeter ring stroke 1.4. */
+#define LP_RADAR_SCOPE_TICK_COUNT            16
+#define LP_RADAR_SCOPE_TICK_STEP_DEG         22.5f
+#define LP_RADAR_SCOPE_TICK_CARDINAL_LEN_PX   9.0f
+#define LP_RADAR_SCOPE_TICK_MINOR_LEN_PX      4.5f
+#define LP_RADAR_SCOPE_TICK_CARDINAL_ALPHA    0.72f
+#define LP_RADAR_SCOPE_TICK_MINOR_ALPHA       0.38f
+#define LP_RADAR_SCOPE_TICK_CARDINAL_WIDTH_PX  2.0f
+#define LP_RADAR_SCOPE_TICK_MINOR_WIDTH_PX    1.2f
+#define LP_RADAR_SCOPE_CROSS_TICK_HALF_PX     4.0f
+#define LP_RADAR_SCOPE_CROSS_TICK_ALPHA       0.45f
+#define LP_RADAR_SCOPE_CROSS_TICK_WIDTH_PX    1.2f
+#define LP_RADAR_SCOPE_PIP_RING_WIDTH_PX      1.4f
+
+/* STARGATE_COMMAND reticle constants
+ * (PeopleScreens.kt :690-:744): 7 chevrons from -90
+ * degrees at 360/7 spacing; outer scopeRadius + 4 px,
+ * inner scopeRadius - 8 px; chevron 0 width 3.2, others
+ * 2.2 (secondary alpha 0.85); corner brackets b = 14 px,
+ * alpha 0.85, width 2.5. */
+#define LP_RADAR_SCOPE_CHEVRON_COUNT          7
+#define LP_RADAR_SCOPE_CHEVRON_START_DEG    -90.0f
+#define LP_RADAR_SCOPE_CHEVRON_OUTER_PX       4.0f
+#define LP_RADAR_SCOPE_CHEVRON_INNER_PX      -8.0f
+#define LP_RADAR_SCOPE_CHEVRON_FIRST_WIDTH_PX 3.2f
+#define LP_RADAR_SCOPE_CHEVRON_WIDTH_PX       2.2f
+#define LP_RADAR_SCOPE_CHEVRON_ALPHA          0.85f
+#define LP_RADAR_SCOPE_BRACKET_LEN_PX        14.0f
+#define LP_RADAR_SCOPE_BRACKET_ALPHA          0.85f
+#define LP_RADAR_SCOPE_BRACKET_WIDTH_PX       2.5f
+
+/* Shout-ring dash (PeopleScreens.kt :765-:776,
+ * pre-existing, unchanged by the diff). */
+#define LP_RADAR_SCOPE_SHOUT_DASH_ON_PX   8.0f
+#define LP_RADAR_SCOPE_SHOUT_DASH_OFF_PX  6.0f
+
+/* LpRadarScopeColorRole — the colour ROLE of a radar
+ * scope element (D-C351-1). Roles resolve through the
+ * cycle-337 lp_theme_* helpers; no ARGB travels here. */
+typedef enum LpRadarScopeColorRole {
+    LP_RADAR_COLOR_PRIMARY = 0,
+    LP_RADAR_COLOR_SECONDARY = 1,
+    LP_RADAR_COLOR_TERTIARY = 2,
+    LP_RADAR_COLOR_PRIMARY_CONTAINER = 3,
+    LP_RADAR_COLOR_ON_SURFACE = 4,
+    LP_RADAR_COLOR_OUTLINE = 5,
+    LP_RADAR_COLOR_BACKGROUND = 6,
+    LP_RADAR_COLOR_SURFACE_CONTAINER = 7,
+    LP_RADAR_COLOR_SURFACE_CONTAINER_LOW = 8
+} LpRadarScopeColorRole;
+
+/* LpRadarScopeShapeKind — the scope Surface shape
+ * (PeopleScreens.kt :539-:541): LIQUID_GLASS /
+ * M3_EXPRESSIVE take shapes.medium, every other chrome
+ * shapes.small. */
+typedef enum LpRadarScopeShapeKind {
+    LP_RADAR_SHAPE_SMALL = 0,
+    LP_RADAR_SHAPE_MEDIUM = 1
+} LpRadarScopeShapeKind;
+
+/* LpRadarScopeSurface — the scope Surface colour
+ * (PeopleScreens.kt :543-:548). alpha is 1.0f except
+ * LIQUID_GLASS (0.78). */
+typedef struct LpRadarScopeSurface {
+    LpRadarScopeColorRole role;
+    float alpha;
+} LpRadarScopeSurface;
+
+/* LpRadarScopeBorder — the scope Surface border
+ * (PeopleScreens.kt :549-:558): width in dp, role,
+ * alpha. */
+typedef struct LpRadarScopeBorder {
+    float width_dp;
+    LpRadarScopeColorRole role;
+    float alpha;
+} LpRadarScopeBorder;
+
+/* LpRadarScopeGeometry — the scope centre / radius as
+ * fractions of the canvas (PeopleScreens.kt :616-:617).
+ * Pure: identical for every chrome. */
+typedef struct LpRadarScopeGeometry {
+    float center_x_frac;
+    float center_y_frac;
+    float radius_frac;
+} LpRadarScopeGeometry;
+
+/* LpRadarScopeFrame — the canvas frame rect
+ * (PeopleScreens.kt :618-:625): role, alpha, stroke
+ * width in px. */
+typedef struct LpRadarScopeFrame {
+    LpRadarScopeColorRole role;
+    float alpha;
+    float stroke_width_px;
+} LpRadarScopeFrame;
+
+/* LpRadarScopeCrosshair — the quadrant crosshair colour
+ * (PeopleScreens.kt :628-:634): role, alpha. Stroke
+ * width is a fixed 1f in the source (not a symbol). */
+typedef struct LpRadarScopeCrosshair {
+    LpRadarScopeColorRole role;
+    float alpha;
+} LpRadarScopeCrosshair;
+
+/* LpRadarReticleOpKind — the Canvas primitive of one
+ * scope-reticle draw call (PeopleScreens.kt :647-:758).
+ * RING is drawCircle with Stroke; DISC is drawCircle
+ * filled; RADIAL_LINE is a drawLine from the scope
+ * centre outward at an angle; AXIS_TICK is a short
+ * drawLine across an axis at a w/h fraction; BRACKET
+ * is one leg of a corner bracket. */
+typedef enum LpRadarReticleOpKind {
+    LP_RADAR_RETICLE_RING = 0,
+    LP_RADAR_RETICLE_DISC = 1,
+    LP_RADAR_RETICLE_RADIAL_LINE = 2,
+    LP_RADAR_RETICLE_AXIS_TICK = 3,
+    LP_RADAR_RETICLE_BRACKET = 4
+} LpRadarReticleOpKind;
+
+/* LpRadarScopeReticleOp — one draw call in a chrome's
+ * scope-reticle branch, in source order (D-C351-3).
+ * Field meaning depends on kind:
+ *  RING / DISC: radius_frac (x scopeRadius), centre =
+ *    scopeCenter; stroke_width_px is 0 for DISC.
+ *  RADIAL_LINE: angle_deg; start = scopeCenter +
+ *    (cos, sin) * (scopeRadius + inner_px_offset),
+ *    end = scopeCenter + (cos, sin) * (scopeRadius +
+ *    outer_px_offset).
+ *  AXIS_TICK: axis 0 = vertical tick at x = pos_frac *
+ *    w, from (x, cy - half_len_px) to (x, cy +
+ *    half_len_px); axis 1 = horizontal tick at y =
+ *    pos_frac * h, from (cx - half_len_px, y) to
+ *    (cx + half_len_px, y).
+ *  BRACKET: corner 0 = top-left, 1 = top-right,
+ *    2 = bottom-left, 3 = bottom-right; leg 0 / 1 are
+ *    the two legs from that corner; length_px is b.
+ * Unused fields are 0. */
+typedef struct LpRadarScopeReticleOp {
+    LpRadarReticleOpKind kind;
+    LpRadarScopeColorRole role;
+    float alpha;
+    float stroke_width_px;
+    float angle_deg;
+    float inner_px_offset;
+    float outer_px_offset;
+    float radius_frac;
+    int32_t axis;
+    float pos_frac;
+    float half_len_px;
+    int32_t corner;
+    int32_t leg;
+    float length_px;
+} LpRadarScopeReticleOp;
+
+/* LpRadarScopeShoutRing — the 96 m Shout ring
+ * (PeopleScreens.kt :765-:776): role, alpha, stroke
+ * width in px, dash on/off in px (pre-existing 8/6). */
+typedef struct LpRadarScopeShoutRing {
+    LpRadarScopeColorRole role;
+    float alpha;
+    float stroke_width_px;
+    float dash_on_px;
+    float dash_off_px;
+} LpRadarScopeShoutRing;
+
+/* LpRadarSayHaloKind — what the Say ring halo is
+ * (PeopleScreens.kt :778-:786): none, a stroked ring
+ * (LIQUID_GLASS) or a filled disc (M3_EXPRESSIVE). */
+typedef enum LpRadarSayHaloKind {
+    LP_RADAR_SAY_HALO_NONE = 0,
+    LP_RADAR_SAY_HALO_RING = 1,
+    LP_RADAR_SAY_HALO_DISC = 2
+} LpRadarSayHaloKind;
+
+/* LpRadarScopeSayHalo — the Say ring halo. When kind is
+ * NONE the other fields are 0; stroke_width_px is 0
+ * for DISC. */
+typedef struct LpRadarScopeSayHalo {
+    LpRadarSayHaloKind kind;
+    LpRadarScopeColorRole role;
+    float alpha;
+    float stroke_width_px;
+} LpRadarScopeSayHalo;
+
+/* LpRadarScopeSayRing — the 20 m Say ring itself
+ * (PeopleScreens.kt :787-:795): role, alpha, stroke
+ * width in px. */
+typedef struct LpRadarScopeSayRing {
+    LpRadarScopeColorRole role;
+    float alpha;
+    float stroke_width_px;
+} LpRadarScopeSayRing;
+
+/* LpRadarScopeSweep — the heading-cone sweep-arc rim +
+ * leading vector ray (PeopleScreens.kt :812-:831).
+ * has_rim is 1 iff PIP_BOY / STARGATE_COMMAND; when 0
+ * the other fields are 0. The cone geometry (50-degree
+ * sweep, 25-degree half-angle) is pre-existing and is
+ * not part of this struct. */
+typedef struct LpRadarScopeSweep {
+    int32_t has_rim;
+    float rim_alpha;
+    float rim_stroke_px;
+    float ray_alpha;
+    float ray_stroke_px;
+} LpRadarScopeSweep;
+
+/*
+ * lp_radar_scope_shape — the scope Surface shape
+ * (PeopleScreens.kt :539-:541). Pure. LIQUID_GLASS /
+ * M3_EXPRESSIVE -> MEDIUM, every other real chrome ->
+ * SMALL. Returns LP_INVALID_ARGUMENT for NULL out or
+ * NONE / unknown chrome.
+ */
+LpStatus lp_radar_scope_shape(LpLayoutNavChrome chrome,
+                              LpRadarScopeShapeKind* out);
+
+/*
+ * lp_radar_scope_surface — the scope Surface colour
+ * (PeopleScreens.kt :543-:548). Pure. PIP_BOY /
+ * BOTTOM_TERMINAL -> BACKGROUND alpha 1; LIQUID_GLASS
+ * -> SURFACE_CONTAINER_LOW alpha 0.78; M3_EXPRESSIVE
+ * -> SURFACE_CONTAINER alpha 1; else SURFACE_CONTAINER_
+ * LOW alpha 1. Returns LP_INVALID_ARGUMENT for NULL
+ * out or NONE / unknown chrome.
+ */
+LpStatus lp_radar_scope_surface(LpLayoutNavChrome chrome,
+                                LpRadarScopeSurface* out);
+
+/*
+ * lp_radar_scope_border — the scope Surface border
+ * (PeopleScreens.kt :549-:558). Pure. PIP_BOY 1.5 dp
+ * PRIMARY alpha 0.78; STARGATE_COMMAND 1.5 dp PRIMARY
+ * alpha 0.58; LIQUID_GLASS 1 dp ON_SURFACE alpha 0.22;
+ * M3_EXPRESSIVE 1.25 dp PRIMARY alpha 0.45; else 1 dp
+ * OUTLINE alpha 1. Returns LP_INVALID_ARGUMENT for
+ * NULL out or NONE / unknown chrome.
+ */
+LpStatus lp_radar_scope_border(LpLayoutNavChrome chrome,
+                               LpRadarScopeBorder* out);
+
+/*
+ * lp_radar_scope_bg_black_alpha — the black backdrop
+ * alpha over the scope (PeopleScreens.kt :577). Pure.
+ * 0.54 for PIP_BOY, 0.42 for every other real chrome.
+ * Returns LP_THEME_VALUE_UNPINNED (-1.0f) for NONE /
+ * unknown chrome.
+ */
+float lp_radar_scope_bg_black_alpha(LpLayoutNavChrome chrome);
+
+/*
+ * lp_radar_scope_geometry — the scope centre / radius
+ * fractions (PeopleScreens.kt :616-:617). Pure:
+ * centre (0.5, 0.5), radius 0.46 — identical for every
+ * chrome. Returns LP_INVALID_ARGUMENT for NULL out.
+ */
+LpStatus lp_radar_scope_geometry(LpRadarScopeGeometry* out);
+
+/*
+ * lp_radar_scope_frame — the canvas frame rect
+ * (PeopleScreens.kt :618-:625). Pure. PIP_BOY PRIMARY
+ * alpha 0.72 stroke 2; STARGATE_COMMAND PRIMARY alpha
+ * 0.52 stroke 2; LIQUID_GLASS ON_SURFACE alpha 0.24
+ * stroke 2; M3_EXPRESSIVE PRIMARY alpha 0.42 stroke
+ * 2.5; else OUTLINE alpha 1 stroke 2. Returns
+ * LP_INVALID_ARGUMENT for NULL out or NONE / unknown
+ * chrome.
+ */
+LpStatus lp_radar_scope_frame(LpLayoutNavChrome chrome,
+                              LpRadarScopeFrame* out);
+
+/*
+ * lp_radar_scope_crosshair — the quadrant crosshair
+ * colour (PeopleScreens.kt :628-:634). Pure. PIP_BOY
+ * PRIMARY alpha crt ? 0.42 : 0.30; STARGATE_COMMAND
+ * PRIMARY alpha 0.34; LIQUID_GLASS ON_SURFACE alpha
+ * 0.20; else OUTLINE alpha 0.35. crt_enabled is
+ * -1 (UNSET, treated as 0 — D-C351-4), 0 or 1; any
+ * other value is LP_INVALID_ARGUMENT, as is NULL out
+ * or NONE / unknown chrome.
+ */
+LpStatus lp_radar_scope_crosshair(LpLayoutNavChrome chrome,
+                                  int32_t crt_enabled,
+                                  LpRadarScopeCrosshair* out);
+
+/*
+ * lp_radar_scope_reticle_op_count — the number of
+ * Canvas draw calls in `chrome`'s scope-reticle branch
+ * (PeopleScreens.kt :647-:758). Pure. Returns
+ * LP_INVALID_ARGUMENT for NULL out or NONE / unknown
+ * chrome. Counts: PIP_BOY 29 (ring + 16 ticks + 12
+ * cross-ticks), STARGATE_COMMAND 16 (ring + 7 chevrons
+ * + 8 bracket legs), LIQUID_GLASS 2, M3_EXPRESSIVE 2,
+ * every other real chrome 0 (else -> Unit).
+ */
+LpStatus lp_radar_scope_reticle_op_count(LpLayoutNavChrome chrome,
+                                         int32_t* out);
+
+/*
+ * lp_radar_scope_reticle_op — the `index`-th draw call
+ * in `chrome`'s scope-reticle branch, in source order.
+ * Pure. crt_enabled follows D-C351-4 (-1 / 0 / 1; the
+ * PIP_BOY ring alpha is crt ? 0.32 : 0.22). Returns
+ * LP_INVALID_ARGUMENT for NULL out, NONE / unknown
+ * chrome, a crt_enabled outside {-1, 0, 1}, or an
+ * index outside [0, op_count). See
+ * LpRadarScopeReticleOp for the per-kind field
+ * encoding (D-C351-3).
+ */
+LpStatus lp_radar_scope_reticle_op(LpLayoutNavChrome chrome,
+                                   int32_t index,
+                                   int32_t crt_enabled,
+                                   LpRadarScopeReticleOp* out);
+
+/*
+ * lp_radar_scope_shout_ring — the 96 m Shout ring
+ * (PeopleScreens.kt :765-:776). Pure. Role TERTIARY;
+ * alpha 0.52 for PIP_BOY, 0.42 otherwise; stroke 2f
+ * for M3_EXPRESSIVE, 1.5f otherwise; dash 8/6
+ * (pre-existing). Returns LP_INVALID_ARGUMENT for
+ * NULL out or NONE / unknown chrome.
+ */
+LpStatus lp_radar_scope_shout_ring(LpLayoutNavChrome chrome,
+                                   LpRadarScopeShoutRing* out);
+
+/*
+ * lp_radar_scope_say_halo — the Say ring halo
+ * (PeopleScreens.kt :778-:786). Pure. LIQUID_GLASS ->
+ * RING PRIMARY alpha 0.16 stroke 6; M3_EXPRESSIVE ->
+ * DISC PRIMARY_CONTAINER alpha 0.18; every other real
+ * chrome -> NONE. Returns LP_INVALID_ARGUMENT for NULL
+ * out or NONE / unknown chrome.
+ */
+LpStatus lp_radar_scope_say_halo(LpLayoutNavChrome chrome,
+                                 LpRadarScopeSayHalo* out);
+
+/*
+ * lp_radar_scope_say_ring — the 20 m Say ring itself
+ * (PeopleScreens.kt :787-:795). Pure. Role PRIMARY;
+ * alpha 0.85 for PIP_BOY, 0.65 otherwise; stroke 2.4f
+ * for M3_EXPRESSIVE, 1.75f otherwise. Returns
+ * LP_INVALID_ARGUMENT for NULL out or NONE / unknown
+ * chrome.
+ */
+LpStatus lp_radar_scope_say_ring(LpLayoutNavChrome chrome,
+                                 LpRadarScopeSayRing* out);
+
+/*
+ * lp_radar_scope_cone_alpha — the heading-cone fill
+ * alpha (PeopleScreens.kt :798-:805). Pure. PIP_BOY
+ * crt ? 0.34 : 0.26; STARGATE_COMMAND 0.30;
+ * LIQUID_GLASS 0.22; M3_EXPRESSIVE 0.32; else 0.26
+ * (the parent value). crt_enabled follows D-C351-4.
+ * Returns LP_THEME_VALUE_UNPINNED (-1.0f) for NONE /
+ * unknown chrome or a crt_enabled outside {-1, 0, 1}.
+ */
+float lp_radar_scope_cone_alpha(LpLayoutNavChrome chrome,
+                                int32_t crt_enabled);
+
+/*
+ * lp_radar_scope_sweep — the heading-cone sweep-arc
+ * rim + leading vector ray (PeopleScreens.kt :812-:
+ * 831). Pure. has_rim 1 iff PIP_BOY /
+ * STARGATE_COMMAND (rim alpha 0.82 stroke 1.75, ray
+ * alpha 0.90 stroke 1.75); 0 for every other real
+ * chrome. Returns LP_INVALID_ARGUMENT for NULL out or
+ * NONE / unknown chrome.
+ */
+LpStatus lp_radar_scope_sweep(LpLayoutNavChrome chrome,
+                              LpRadarScopeSweep* out);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Qt widget symbol (the radar
+ * scope, its Surface and the Canvas reticles are Qt 6
+ * shell UI — see docs/C351-PEOPLESCREENS-PARAMETERS.md);
+ * no colour symbol (roles only, D-C351-1); no palette-
+ * value symbol (the 10 new palettes are the palette-
+ * parity piece, D-C350-8 — R3 does not need them,
+ * D-C351-1); no family() symbol; no friends-list /
+ * nearby-list / avatar-action symbol (the People screen
+ * below head :878 is untouched, D-C351-10; avatar
+ * actions are the cycle-184 radar-parity contract); no
+ * cone-geometry symbol (the 50-degree sweep is
+ * pre-existing); no Filament / renderer symbol; no
+ * dispatch / movement / joystick symbol (forward/back
+ * untouched — see D-C351-6 above). */
+
 }
 #endif
 

@@ -38988,4 +38988,432 @@ int32_t lp_appearance_crt_is_enabled(const LpAppearanceCrtState* state) {
     return state->enabled == 1 ? 1 : 0;
 }
 
+/* ---- Mirror cycle 351: R3 PeopleScreens RadarScreen
+ * 4-pack style branches (pure)
+ * -----------------------------------------------------
+ * All pure: computed FOR REAL from the a60b1d1c tables.
+ * No session, no .so, no palette — colours are roles
+ * (D-C351-1), so nothing here waits on the export except
+ * the eventual Qt radar widget consuming it and the host
+ * CRT session verb (R5, D-C351-4). LP_NAV_CHROME_NONE
+ * (0) and any value outside 1..12 is LP_INVALID_ARGUMENT
+ * for the LpStatus helpers; the float helpers return
+ * LP_THEME_VALUE_UNPINNED (-1.0f) for those (D-C349-7
+ * convention). crt_enabled is -1 (UNSET, treated as 0),
+ * 0 or 1; anything else is LP_INVALID_ARGUMENT (for the
+ * LpStatus helpers) or LP_THEME_VALUE_UNPINNED (for the
+ * float helpers). */
+
+static int lp_radar_valid_c351(LpLayoutNavChrome chrome) {
+    return chrome >= LP_NAV_CHROME_BOTTOM_DOCK &&
+           chrome <= LP_NAV_CHROME_COMPACT_DOCK;
+}
+
+static int lp_radar_crt_valid_c351(int32_t crt_enabled) {
+    return crt_enabled == -1 || crt_enabled == 0 ||
+           crt_enabled == 1;
+}
+
+static int lp_radar_crt_on_c351(int32_t crt_enabled) {
+    return crt_enabled == 1 ? 1 : 0;
+}
+
+static LpRadarScopeReticleOp lp_radar_op_c351(
+    LpRadarReticleOpKind kind, LpRadarScopeColorRole role,
+    float alpha, float stroke) {
+    LpRadarScopeReticleOp op{};
+    op.kind = kind;
+    op.role = role;
+    op.alpha = alpha;
+    op.stroke_width_px = stroke;
+    return op;
+}
+
+LpStatus lp_radar_scope_shape(LpLayoutNavChrome chrome,
+                              LpRadarScopeShapeKind* out) {
+    if (out == nullptr || !lp_radar_valid_c351(chrome))
+        return LP_INVALID_ARGUMENT;
+    *out = (chrome == LP_NAV_CHROME_LIQUID_GLASS ||
+            chrome == LP_NAV_CHROME_M3_EXPRESSIVE)
+               ? LP_RADAR_SHAPE_MEDIUM
+               : LP_RADAR_SHAPE_SMALL;
+    return LP_OK;
+}
+
+LpStatus lp_radar_scope_surface(LpLayoutNavChrome chrome,
+                                LpRadarScopeSurface* out) {
+    if (out == nullptr || !lp_radar_valid_c351(chrome))
+        return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_PIP_BOY:
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+        out->role = LP_RADAR_COLOR_BACKGROUND;
+        out->alpha = 1.0f;
+        break;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->role = LP_RADAR_COLOR_SURFACE_CONTAINER_LOW;
+        out->alpha = 0.78f;
+        break;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        out->role = LP_RADAR_COLOR_SURFACE_CONTAINER;
+        out->alpha = 1.0f;
+        break;
+    default:
+        out->role = LP_RADAR_COLOR_SURFACE_CONTAINER_LOW;
+        out->alpha = 1.0f;
+        break;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_radar_scope_border(LpLayoutNavChrome chrome,
+                               LpRadarScopeBorder* out) {
+    if (out == nullptr || !lp_radar_valid_c351(chrome))
+        return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_PIP_BOY:
+        out->width_dp = 1.5f;
+        out->role = LP_RADAR_COLOR_PRIMARY;
+        out->alpha = 0.78f;
+        break;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->width_dp = 1.5f;
+        out->role = LP_RADAR_COLOR_PRIMARY;
+        out->alpha = 0.58f;
+        break;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->width_dp = 1.0f;
+        out->role = LP_RADAR_COLOR_ON_SURFACE;
+        out->alpha = 0.22f;
+        break;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        out->width_dp = 1.25f;
+        out->role = LP_RADAR_COLOR_PRIMARY;
+        out->alpha = 0.45f;
+        break;
+    default:
+        out->width_dp = 1.0f;
+        out->role = LP_RADAR_COLOR_OUTLINE;
+        out->alpha = 1.0f;
+        break;
+    }
+    return LP_OK;
+}
+
+float lp_radar_scope_bg_black_alpha(LpLayoutNavChrome chrome) {
+    if (!lp_radar_valid_c351(chrome))
+        return LP_THEME_VALUE_UNPINNED;
+    return chrome == LP_NAV_CHROME_PIP_BOY ? 0.54f : 0.42f;
+}
+
+LpStatus lp_radar_scope_geometry(LpRadarScopeGeometry* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    out->center_x_frac = LP_RADAR_SCOPE_CENTER_X_FRACTION;
+    out->center_y_frac = LP_RADAR_SCOPE_CENTER_Y_FRACTION;
+    out->radius_frac = LP_RADAR_SCOPE_RADIUS_FRACTION;
+    return LP_OK;
+}
+
+LpStatus lp_radar_scope_frame(LpLayoutNavChrome chrome,
+                              LpRadarScopeFrame* out) {
+    if (out == nullptr || !lp_radar_valid_c351(chrome))
+        return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_PIP_BOY:
+        out->role = LP_RADAR_COLOR_PRIMARY;
+        out->alpha = 0.72f;
+        out->stroke_width_px = 2.0f;
+        break;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->role = LP_RADAR_COLOR_PRIMARY;
+        out->alpha = 0.52f;
+        out->stroke_width_px = 2.0f;
+        break;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->role = LP_RADAR_COLOR_ON_SURFACE;
+        out->alpha = 0.24f;
+        out->stroke_width_px = 2.0f;
+        break;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        out->role = LP_RADAR_COLOR_PRIMARY;
+        out->alpha = 0.42f;
+        out->stroke_width_px = 2.5f;
+        break;
+    default:
+        out->role = LP_RADAR_COLOR_OUTLINE;
+        out->alpha = 1.0f;
+        out->stroke_width_px = 2.0f;
+        break;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_radar_scope_crosshair(LpLayoutNavChrome chrome,
+                                  int32_t crt_enabled,
+                                  LpRadarScopeCrosshair* out) {
+    if (out == nullptr || !lp_radar_valid_c351(chrome) ||
+        !lp_radar_crt_valid_c351(crt_enabled))
+        return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_PIP_BOY:
+        out->role = LP_RADAR_COLOR_PRIMARY;
+        out->alpha = lp_radar_crt_on_c351(crt_enabled) ? 0.42f
+                                                       : 0.30f;
+        break;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->role = LP_RADAR_COLOR_PRIMARY;
+        out->alpha = 0.34f;
+        break;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->role = LP_RADAR_COLOR_ON_SURFACE;
+        out->alpha = 0.20f;
+        break;
+    default:
+        out->role = LP_RADAR_COLOR_OUTLINE;
+        out->alpha = 0.35f;
+        break;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_radar_scope_reticle_op_count(LpLayoutNavChrome chrome,
+                                         int32_t* out) {
+    if (out == nullptr || !lp_radar_valid_c351(chrome))
+        return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_PIP_BOY:
+        *out = 29;
+        break;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        *out = 16;
+        break;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        *out = 2;
+        break;
+    default:
+        *out = 0;
+        break;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_radar_scope_reticle_op(LpLayoutNavChrome chrome,
+                                   int32_t index,
+                                   int32_t crt_enabled,
+                                   LpRadarScopeReticleOp* out) {
+    if (out == nullptr || !lp_radar_valid_c351(chrome) ||
+        !lp_radar_crt_valid_c351(crt_enabled))
+        return LP_INVALID_ARGUMENT;
+    int32_t count = 0;
+    if (lp_radar_scope_reticle_op_count(chrome, &count) != LP_OK)
+        return LP_INVALID_ARGUMENT;
+    if (index < 0 || index >= count) return LP_INVALID_ARGUMENT;
+    const int crt_on = lp_radar_crt_on_c351(crt_enabled);
+    switch (chrome) {
+    case LP_NAV_CHROME_PIP_BOY: {
+        /* 0: perimeter ring; 1..16: 16 radial ticks;
+         * 17..28: 6 cross-tick steps x 2 axes. */
+        if (index == 0) {
+            *out = lp_radar_op_c351(
+                LP_RADAR_RETICLE_RING, LP_RADAR_COLOR_PRIMARY,
+                crt_on ? 0.32f : 0.22f,
+                LP_RADAR_SCOPE_PIP_RING_WIDTH_PX);
+            out->radius_frac = 1.0f;
+            return LP_OK;
+        }
+        if (index >= 1 && index <= 16) {
+            const int i = index - 1;
+            const int cardinal = (i % 4 == 0) ? 1 : 0;
+            const float tick_len =
+                cardinal ? LP_RADAR_SCOPE_TICK_CARDINAL_LEN_PX
+                         : LP_RADAR_SCOPE_TICK_MINOR_LEN_PX;
+            *out = lp_radar_op_c351(
+                LP_RADAR_RETICLE_RADIAL_LINE,
+                LP_RADAR_COLOR_PRIMARY,
+                cardinal ? LP_RADAR_SCOPE_TICK_CARDINAL_ALPHA
+                         : LP_RADAR_SCOPE_TICK_MINOR_ALPHA,
+                cardinal ? LP_RADAR_SCOPE_TICK_CARDINAL_WIDTH_PX
+                         : LP_RADAR_SCOPE_TICK_MINOR_WIDTH_PX);
+            out->angle_deg =
+                (float)i * LP_RADAR_SCOPE_TICK_STEP_DEG;
+            out->inner_px_offset = -tick_len;
+            out->outer_px_offset = 0.0f;
+            return LP_OK;
+        }
+        /* Cross ticks: steps 1,2,3,5,6,7; vertical tick
+         * first, then horizontal, per step. */
+        static const int kSteps[6] = {1, 2, 3, 5, 6, 7};
+        const int k = (index - 17) / 2;
+        const int axis = (index - 17) % 2;
+        *out = lp_radar_op_c351(
+            LP_RADAR_RETICLE_AXIS_TICK, LP_RADAR_COLOR_PRIMARY,
+            LP_RADAR_SCOPE_CROSS_TICK_ALPHA,
+            LP_RADAR_SCOPE_CROSS_TICK_WIDTH_PX);
+        out->axis = axis;
+        out->pos_frac = (float)kSteps[k] / 8.0f;
+        out->half_len_px = LP_RADAR_SCOPE_CROSS_TICK_HALF_PX;
+        return LP_OK;
+    }
+    case LP_NAV_CHROME_STARGATE_COMMAND: {
+        /* 0: dial ring; 1..7: 7 chevrons; 8..15: 4 corner
+         * brackets x 2 legs. */
+        if (index == 0) {
+            *out = lp_radar_op_c351(
+                LP_RADAR_RETICLE_RING, LP_RADAR_COLOR_PRIMARY,
+                0.36f, 1.75f);
+            out->radius_frac = 1.0f;
+            return LP_OK;
+        }
+        if (index >= 1 && index <= 7) {
+            const int i = index - 1;
+            const int first = (i == 0) ? 1 : 0;
+            *out = lp_radar_op_c351(
+                LP_RADAR_RETICLE_RADIAL_LINE,
+                first ? LP_RADAR_COLOR_PRIMARY
+                      : LP_RADAR_COLOR_SECONDARY,
+                first ? 1.0f : LP_RADAR_SCOPE_CHEVRON_ALPHA,
+                first ? LP_RADAR_SCOPE_CHEVRON_FIRST_WIDTH_PX
+                      : LP_RADAR_SCOPE_CHEVRON_WIDTH_PX);
+            out->angle_deg =
+                LP_RADAR_SCOPE_CHEVRON_START_DEG +
+                (float)i * (360.0f / 7.0f);
+            out->inner_px_offset = LP_RADAR_SCOPE_CHEVRON_INNER_PX;
+            out->outer_px_offset = LP_RADAR_SCOPE_CHEVRON_OUTER_PX;
+            return LP_OK;
+        }
+        const int leg_index = index - 8;
+        *out = lp_radar_op_c351(
+            LP_RADAR_RETICLE_BRACKET, LP_RADAR_COLOR_PRIMARY,
+            LP_RADAR_SCOPE_BRACKET_ALPHA,
+            LP_RADAR_SCOPE_BRACKET_WIDTH_PX);
+        out->corner = leg_index / 2;
+        out->leg = leg_index % 2;
+        out->length_px = LP_RADAR_SCOPE_BRACKET_LEN_PX;
+        return LP_OK;
+    }
+    case LP_NAV_CHROME_LIQUID_GLASS: {
+        if (index == 0) {
+            *out = lp_radar_op_c351(
+                LP_RADAR_RETICLE_RING, LP_RADAR_COLOR_PRIMARY,
+                0.14f, 5.0f);
+            out->radius_frac = 1.0f;
+            return LP_OK;
+        }
+        *out = lp_radar_op_c351(
+            LP_RADAR_RETICLE_RING, LP_RADAR_COLOR_ON_SURFACE,
+            0.24f, 1.2f);
+        out->radius_frac = 1.0f;
+        return LP_OK;
+    }
+    case LP_NAV_CHROME_M3_EXPRESSIVE: {
+        if (index == 0) {
+            *out = lp_radar_op_c351(
+                LP_RADAR_RETICLE_DISC,
+                LP_RADAR_COLOR_PRIMARY_CONTAINER, 0.14f, 0.0f);
+            out->radius_frac = 1.0f;
+            return LP_OK;
+        }
+        *out = lp_radar_op_c351(
+            LP_RADAR_RETICLE_RING, LP_RADAR_COLOR_PRIMARY,
+            0.34f, 2.0f);
+        out->radius_frac = 1.0f;
+        return LP_OK;
+    }
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+LpStatus lp_radar_scope_shout_ring(LpLayoutNavChrome chrome,
+                                   LpRadarScopeShoutRing* out) {
+    if (out == nullptr || !lp_radar_valid_c351(chrome))
+        return LP_INVALID_ARGUMENT;
+    out->role = LP_RADAR_COLOR_TERTIARY;
+    out->alpha = chrome == LP_NAV_CHROME_PIP_BOY ? 0.52f : 0.42f;
+    out->stroke_width_px =
+        chrome == LP_NAV_CHROME_M3_EXPRESSIVE ? 2.0f : 1.5f;
+    out->dash_on_px = LP_RADAR_SCOPE_SHOUT_DASH_ON_PX;
+    out->dash_off_px = LP_RADAR_SCOPE_SHOUT_DASH_OFF_PX;
+    return LP_OK;
+}
+
+LpStatus lp_radar_scope_say_halo(LpLayoutNavChrome chrome,
+                                 LpRadarScopeSayHalo* out) {
+    if (out == nullptr || !lp_radar_valid_c351(chrome))
+        return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->kind = LP_RADAR_SAY_HALO_RING;
+        out->role = LP_RADAR_COLOR_PRIMARY;
+        out->alpha = 0.16f;
+        out->stroke_width_px = 6.0f;
+        break;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        out->kind = LP_RADAR_SAY_HALO_DISC;
+        out->role = LP_RADAR_COLOR_PRIMARY_CONTAINER;
+        out->alpha = 0.18f;
+        out->stroke_width_px = 0.0f;
+        break;
+    default:
+        out->kind = LP_RADAR_SAY_HALO_NONE;
+        out->role = LP_RADAR_COLOR_PRIMARY;
+        out->alpha = 0.0f;
+        out->stroke_width_px = 0.0f;
+        break;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_radar_scope_say_ring(LpLayoutNavChrome chrome,
+                                 LpRadarScopeSayRing* out) {
+    if (out == nullptr || !lp_radar_valid_c351(chrome))
+        return LP_INVALID_ARGUMENT;
+    out->role = LP_RADAR_COLOR_PRIMARY;
+    out->alpha = chrome == LP_NAV_CHROME_PIP_BOY ? 0.85f : 0.65f;
+    out->stroke_width_px =
+        chrome == LP_NAV_CHROME_M3_EXPRESSIVE ? 2.4f : 1.75f;
+    return LP_OK;
+}
+
+float lp_radar_scope_cone_alpha(LpLayoutNavChrome chrome,
+                                int32_t crt_enabled) {
+    if (!lp_radar_valid_c351(chrome) ||
+        !lp_radar_crt_valid_c351(crt_enabled))
+        return LP_THEME_VALUE_UNPINNED;
+    switch (chrome) {
+    case LP_NAV_CHROME_PIP_BOY:
+        return lp_radar_crt_on_c351(crt_enabled) ? 0.34f : 0.26f;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        return 0.30f;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        return 0.22f;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        return 0.32f;
+    default:
+        return 0.26f;
+    }
+}
+
+LpStatus lp_radar_scope_sweep(LpLayoutNavChrome chrome,
+                              LpRadarScopeSweep* out) {
+    if (out == nullptr || !lp_radar_valid_c351(chrome))
+        return LP_INVALID_ARGUMENT;
+    if (chrome == LP_NAV_CHROME_PIP_BOY ||
+        chrome == LP_NAV_CHROME_STARGATE_COMMAND) {
+        out->has_rim = 1;
+        out->rim_alpha = 0.82f;
+        out->rim_stroke_px = 1.75f;
+        out->ray_alpha = 0.90f;
+        out->ray_stroke_px = 1.75f;
+    } else {
+        out->has_rim = 0;
+        out->rim_alpha = 0.0f;
+        out->rim_stroke_px = 0.0f;
+        out->ray_alpha = 0.0f;
+        out->ray_stroke_px = 0.0f;
+    }
+    return LP_OK;
+}
+
 } // extern "C"

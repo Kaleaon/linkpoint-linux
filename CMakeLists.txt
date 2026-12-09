@@ -2628,6 +2628,21 @@ add_executable(settingsthemestyle_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(settingsthemestyle_harness PRIVATE include)
 
+# peoplescreens_harness — mirror cycle 351 (Dec 9, 2026):
+# Android a60b1d1c R3 PeopleScreens RadarScreen 4-pack style
+# branches (scope Surface / frame / crosshairs / reticles /
+# shout+say rings / heading cone + sweep rim). The pure
+# helpers are computed FOR REAL by the stub (681 checks);
+# there are NO counted session verbs in this section —
+# PeopleScreens is pure style tables plus the CRT seam
+# (D-C351-4). Same standing as the other harnesses: a
+# CONTRACT CHECK ONLY. No Qt 6 build, no Filament on this
+# VM, no live leg (see docs/C351-PEOPLESCREENS-PARAMETERS.md).
+add_executable(peoplescreens_harness
+    tools/peoplescreens_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(peoplescreens_harness PRIVATE include)
+
 # appearancepicker_harness — mirror cycle 350 (Dec 9, 2026):
 # Android a60b1d1c R2 AppearancePicker wireframe preview
 # 4-pack branches + live preview card (corner radius moves,
