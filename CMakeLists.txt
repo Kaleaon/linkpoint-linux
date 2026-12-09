@@ -2659,6 +2659,24 @@ add_executable(morescreens_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(morescreens_harness PRIVATE include)
 
+# designpackshells_harness — mirror cycle 353 (Dec 9, 2026):
+# Android a60b1d1c R5 DesignPackShells (NEW file, +991/-0) +
+# Root 4-shell dispatch (+340/-41) + CRT riders (dispatch
+# table, shell names / slots / geometry, CRT scanline
+# overlay params, chevron strip, telemetry cells, Account
+# Hub tags + presence dot). The pure helpers are computed
+# FOR REAL by the stub (210 checks); there is ONE counted
+# session verb in this section — lp_designpackshells_
+# crt_set_host (ViewerHost.setCrtEffectsEnabled), which
+# returns LP_NOT_LINKED until the export lands (D-C353-4).
+# Same standing as the other harnesses: a CONTRACT CHECK
+# ONLY. No Qt 6 build, no Filament on this VM, no live leg
+# (see docs/C353-DESIGNPACKSHELLS-PARAMETERS.md).
+add_executable(designpackshells_harness
+    tools/designpackshells_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(designpackshells_harness PRIVATE include)
+
 # appearancepicker_harness — mirror cycle 350 (Dec 9, 2026):
 # Android a60b1d1c R2 AppearancePicker wireframe preview
 # 4-pack branches + live preview card (corner radius moves,

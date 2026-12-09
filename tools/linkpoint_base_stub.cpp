@@ -40046,4 +40046,328 @@ LpStatus lp_more_presence_display_label(LpPresenceStatus status,
     return LP_OK;
 }
 
+/* ---- Mirror cycle 353: R5 DesignPackShells + Root
+ * 4-shell dispatch + CRT riders (pure, except the one
+ * counted host verb)
+ * -----------------------------------------------------
+ * All pure companions computed FOR REAL from the
+ * a60b1d1c tables. No palette — colours are roles
+ * (D-C353-1), so nothing here waits on the export
+ * except the eventual Qt shell widgets consuming it
+ * and the host CRT session verb (D-C353-4). The
+ * dispatch table, shell names, slot tags, geometry,
+ * CRT overlay params, chevron strip, telemetry cells
+ * and hub tags are the a60b1d1c source values verbatim.
+ * LP_NAV_CHROME_NONE (0) and any value outside 1..12
+ * is LP_DESIGNPACKSHELL_NONE for the dispatch helper.
+ */
+static const char* lp_designpackshells_name_c353(
+    LpDesignPackShell shell) {
+    switch (shell) {
+        case LP_DESIGNPACKSHELL_LCARS_SPLIT_FRAME:
+            return "LcarsSplitFrameShell";
+        case LP_DESIGNPACKSHELL_METRO_PIVOT:
+            return "MetroPivotShell";
+        case LP_DESIGNPACKSHELL_RULE_AND_RAIL:
+            return "RuleAndRailShell";
+        case LP_DESIGNPACKSHELL_TERMINAL_WIREFRAME:
+            return "TerminalWireframeShell";
+        case LP_DESIGNPACKSHELL_PRESS_EDITORIAL:
+            return "PressEditorialShell";
+        case LP_DESIGNPACKSHELL_POLISHED_GLASS:
+            return "PolishedGlassShell";
+        case LP_DESIGNPACKSHELL_ORBITAL_HUD:
+            return "OrbitalHudShell";
+        case LP_DESIGNPACKSHELL_COMPACT_DOCK:
+            return "CompactDockShell";
+        case LP_DESIGNPACKSHELL_PIP_BOY_CONSOLE:
+            return "PipBoyConsoleShell";
+        case LP_DESIGNPACKSHELL_STARGATE_COMMAND:
+            return "StargateCommandShell";
+        case LP_DESIGNPACKSHELL_LIQUID_GLASS:
+            return "LiquidGlassShell";
+        case LP_DESIGNPACKSHELL_M3_EXPRESSIVE:
+            return "M3ExpressiveShell";
+        default:
+            return nullptr;
+    }
+}
+
+static const char* lp_designpackshells_tag_prefix_c353(
+    LpDesignPackShell shell) {
+    /* Only the 4 R5 shells have tags pinned here: the
+     * 8 pre-existing shells' testTags are out of R5
+     * scope (their tags are not in this diff), so the
+     * slot helper returns LP_INVALID_ARGUMENT for them
+     * rather than inventing a tag. */
+    switch (shell) {
+        case LP_DESIGNPACKSHELL_PIP_BOY_CONSOLE:
+            return "shell_pipboy";
+        case LP_DESIGNPACKSHELL_STARGATE_COMMAND:
+            return "shell_stargate";
+        case LP_DESIGNPACKSHELL_LIQUID_GLASS:
+            return "shell_liquid_glass";
+        case LP_DESIGNPACKSHELL_M3_EXPRESSIVE:
+            return "shell_m3_expressive";
+        default:
+            return nullptr;
+    }
+}
+
+LpDesignPackShell lp_designpackshells_shell_for_chrome(
+    LpLayoutNavChrome chrome) {
+    switch (chrome) {
+        case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+            return LP_DESIGNPACKSHELL_LCARS_SPLIT_FRAME;
+        case LP_NAV_CHROME_TOP_PIVOT:
+            return LP_DESIGNPACKSHELL_METRO_PIVOT;
+        case LP_NAV_CHROME_LEFT_RAIL:
+            return LP_DESIGNPACKSHELL_RULE_AND_RAIL;
+        case LP_NAV_CHROME_BOTTOM_TERMINAL:
+            return LP_DESIGNPACKSHELL_TERMINAL_WIREFRAME;
+        case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+            return LP_DESIGNPACKSHELL_PRESS_EDITORIAL;
+        case LP_NAV_CHROME_BOTTOM_DOCK:
+            return LP_DESIGNPACKSHELL_POLISHED_GLASS;
+        case LP_NAV_CHROME_ORBITAL_HUD:
+            return LP_DESIGNPACKSHELL_ORBITAL_HUD;
+        case LP_NAV_CHROME_COMPACT_DOCK:
+            return LP_DESIGNPACKSHELL_COMPACT_DOCK;
+        case LP_NAV_CHROME_PIP_BOY:
+            return LP_DESIGNPACKSHELL_PIP_BOY_CONSOLE;
+        case LP_NAV_CHROME_STARGATE_COMMAND:
+            return LP_DESIGNPACKSHELL_STARGATE_COMMAND;
+        case LP_NAV_CHROME_LIQUID_GLASS:
+            return LP_DESIGNPACKSHELL_LIQUID_GLASS;
+        case LP_NAV_CHROME_M3_EXPRESSIVE:
+            return LP_DESIGNPACKSHELL_M3_EXPRESSIVE;
+        default:
+            return LP_DESIGNPACKSHELL_NONE;
+    }
+}
+
+LpStatus lp_designpackshells_shell_name(LpDesignPackShell shell,
+                                        char* out, size_t out_len) {
+    const char* name = lp_designpackshells_name_c353(shell);
+    if (name == nullptr) return LP_INVALID_ARGUMENT;
+    if (!presence_copy_fit(out, out_len, name))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_designpackshells_slot_test_tag(
+    LpDesignPackShell shell, LpDesignPackShellSlot slot,
+    char* out, size_t out_len) {
+    const char* prefix =
+        lp_designpackshells_tag_prefix_c353(shell);
+    if (prefix == nullptr) return LP_INVALID_ARGUMENT;
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    std::string tag;
+    switch (slot) {
+        case LP_DESIGNPACKSHELL_SLOT_ROOT:
+            tag = std::string(prefix) + "_root";
+            break;
+        case LP_DESIGNPACKSHELL_SLOT_RAIL:
+            /* M3 Expressive has a rail tag in source
+             * (shell_m3_expressive_rail); every shell
+             * with a rail/dock declares both. */
+            tag = std::string(prefix) + "_rail";
+            break;
+        case LP_DESIGNPACKSHELL_SLOT_DOCK:
+            /* Pip-Boy has NO dock slot: its bottom bar
+             * is the telemetry bar, not a dock
+             * (D-C353-10). */
+            if (shell == LP_DESIGNPACKSHELL_PIP_BOY_CONSOLE)
+                return LP_INVALID_ARGUMENT;
+            tag = std::string(prefix) + "_dock";
+            break;
+        case LP_DESIGNPACKSHELL_SLOT_TOP_TABS:
+            if (shell != LP_DESIGNPACKSHELL_PIP_BOY_CONSOLE)
+                return LP_INVALID_ARGUMENT;
+            tag = "shell_pipboy_top_tabs";
+            break;
+        case LP_DESIGNPACKSHELL_SLOT_TELEMETRY_BAR:
+            if (shell != LP_DESIGNPACKSHELL_PIP_BOY_CONSOLE)
+                return LP_INVALID_ARGUMENT;
+            tag = "shell_pipboy_telemetry_bar";
+            break;
+        case LP_DESIGNPACKSHELL_SLOT_CRT_OVERLAY:
+            if (shell != LP_DESIGNPACKSHELL_PIP_BOY_CONSOLE)
+                return LP_INVALID_ARGUMENT;
+            tag = "pipboy_crt_scanline_overlay";
+            break;
+        default:
+            return LP_INVALID_ARGUMENT;
+    }
+    if (!presence_copy_fit(out, out_len, tag))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_designpackshells_geometry(
+    LpDesignPackShell shell, LpDesignPackShellGeometry* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    const float u = LP_THEME_VALUE_UNPINNED;
+    switch (shell) {
+        case LP_DESIGNPACKSHELL_PIP_BOY_CONSOLE:
+            out->rail_width_dp = 118.0f;
+            out->rail_tab_min_height_dp = 48.0f;
+            out->tab_corner_dp = 2.0f;
+            out->dock_tab_min_height_dp = u;
+            out->dock_label_sp = u;
+            return LP_OK;
+        case LP_DESIGNPACKSHELL_STARGATE_COMMAND:
+            out->rail_width_dp = 96.0f;
+            out->rail_tab_min_height_dp = 52.0f;
+            out->tab_corner_dp = 4.0f;
+            out->dock_tab_min_height_dp = 52.0f;
+            out->dock_label_sp = 9.0f;
+            return LP_OK;
+        case LP_DESIGNPACKSHELL_LIQUID_GLASS:
+            out->rail_width_dp = 84.0f;
+            out->rail_tab_min_height_dp = 52.0f;
+            out->tab_corner_dp = 20.0f;
+            out->dock_tab_min_height_dp = 48.0f;
+            out->dock_label_sp = 10.0f;
+            return LP_OK;
+        case LP_DESIGNPACKSHELL_M3_EXPRESSIVE:
+            out->rail_width_dp = u;
+            out->rail_tab_min_height_dp = u;
+            out->tab_corner_dp = u;
+            out->dock_tab_min_height_dp = u;
+            out->dock_label_sp = u;
+            return LP_OK;
+        default:
+            /* NONE / unknown / one of the 8 pre-existing
+             * shells: geometry is out of R5 scope. */
+            return LP_INVALID_ARGUMENT;
+    }
+}
+
+float lp_designpackshells_wide_breakpoint_dp(void) {
+    return LP_DESIGNPACKSHELLS_WIDE_BREAKPOINT_DP;
+}
+
+int32_t lp_designpackshells_crt_overlay_active(
+    LpLayoutNavChrome chrome, int32_t crt_enabled) {
+    /* Same rule as lp_appearance_live_preview_crt_overlay
+     * (R2): PIP_BOY only, and only when the effective
+     * state is ON. UNSET (-1) reads as OFF. */
+    return (chrome == LP_NAV_CHROME_PIP_BOY &&
+            crt_enabled == 1) ? 1 : 0;
+}
+
+LpStatus lp_designpackshells_crt_overlay_params(
+    int32_t is_light, LpDesignPackCrtOverlay* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    out->line_alpha_light = 0.045f;
+    out->line_alpha_dark = 0.14f;
+    out->glow_alpha_light = 0.03f;
+    out->glow_alpha_dark = 0.045f;
+    out->vignette_alpha_light = 0.06f;
+    out->vignette_alpha_dark = 0.22f;
+    out->step_dp = 3.0f;
+    out->stroke_dp = 1.0f;
+    out->gradient_stop_mid = 0.68f;
+    out->gradient_center_x = 0.5f;
+    out->gradient_center_y = 0.45f;
+    out->gradient_radius_fraction = 0.78f;
+    (void)is_light;
+    return LP_OK;
+}
+
+int32_t lp_designpackshells_crt_host_default(void) {
+    return 1;
+}
+
+int32_t lp_designpackshells_crt_effective(int32_t crt_state) {
+    return crt_state == 1 ? 1 : 0;
+}
+
+LpStatus lp_designpackshells_crt_set_host(int32_t enabled) {
+    if (enabled != 0 && enabled != 1)
+        return LP_INVALID_ARGUMENT;
+    /* Session verb: needs the live ViewerHost (writes
+     * prefs + the flow). Honest failure until the
+     * base export lands. */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_designpackshells_chevron_strip(
+    LpDesignPackShell shell, LpDesignPackChevronStrip* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (shell != LP_DESIGNPACKSHELL_STARGATE_COMMAND)
+        return LP_INVALID_ARGUMENT;
+    out->count = LP_DESIGNPACKSHELLS_CHEVRON_COUNT;
+    out->height_dp = 10.0f;
+    out->gap_dp = 6.0f;
+    out->tip_dp = 4.0f;
+    return LP_OK;
+}
+
+int32_t lp_designpackshells_chevron_active_index(
+    int32_t tab_ordinal) {
+    if (tab_ordinal < 0) return 0;
+    if (tab_ordinal > LP_DESIGNPACKSHELLS_CHEVRON_COUNT - 1)
+        return LP_DESIGNPACKSHELLS_CHEVRON_COUNT - 1;
+    return tab_ordinal;
+}
+
+LpStatus lp_designpackshells_chevron_color(
+    int32_t index, int32_t active_index,
+    LpNavChromeColorRole* role, float* alpha) {
+    if (role == nullptr || alpha == nullptr)
+        return LP_INVALID_ARGUMENT;
+    if (index < 0 ||
+        index >= LP_DESIGNPACKSHELLS_CHEVRON_COUNT)
+        return LP_INVALID_ARGUMENT;
+    if (active_index < 0 ||
+        active_index >= LP_DESIGNPACKSHELLS_CHEVRON_COUNT)
+        return LP_INVALID_ARGUMENT;
+    if (index == active_index) {
+        *role = LP_NAV_COLOR_PRIMARY;
+        *alpha = 1.0f;
+    } else if (index < active_index) {
+        *role = LP_NAV_COLOR_SECONDARY;
+        *alpha = 0.7f;
+    } else {
+        *role = LP_NAV_COLOR_OUTLINE_VARIANT;
+        *alpha = 0.45f;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_designpackshells_telemetry_cell_label(
+    int32_t index, char* out, size_t out_len) {
+    static const char* kLabels[] = {"TAB", "BAL", "STAT"};
+    if (index < 0 ||
+        index >= LP_DESIGNPACKSHELLS_TELEMETRY_CELL_COUNT)
+        return LP_INVALID_ARGUMENT;
+    if (!presence_copy_fit(out, out_len, kLabels[index]))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+int32_t lp_designpackshells_teleport_history_visible(
+    int32_t can_go_back, int32_t can_go_forward) {
+    return (can_go_back != 0 || can_go_forward != 0) ? 1 : 0;
+}
+
+LpStatus lp_designpackshells_hub_presence_tag(
+    LpPresenceStatus status, char* out, size_t out_len) {
+    const char* suffix = nullptr;
+    switch (status) {
+        case LP_PRESENCE_ONLINE: suffix = "online"; break;
+        case LP_PRESENCE_AWAY: suffix = "away"; break;
+        case LP_PRESENCE_BUSY: suffix = "busy"; break;
+        default: return LP_INVALID_ARGUMENT;
+    }
+    std::string tag =
+        std::string(LP_DESIGNPACKSHELLS_HUB_PRESENCE_TAG_PREFIX) +
+        suffix;
+    if (!presence_copy_fit(out, out_len, tag))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
 } // extern "C"

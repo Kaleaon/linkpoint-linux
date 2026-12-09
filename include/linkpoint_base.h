@@ -52591,6 +52591,562 @@ LpStatus lp_more_presence_display_label(LpPresenceStatus status,
  * D-C352-6 above); no destination-screen symbol (the 17
  * screens' contents are untouched, D-C352-10). */
 
+/* =====================================================================
+ * Mirror cycle 353 (Dec 9, 2026): R5 — DesignPackShells +
+ * Root 4-shell dispatch + CRT riders (Android a60b1d1c
+ * "feat(viewer): add new UI layout packs and movement
+ * preferences", v2.0.0.106 "Linkpoint 2.0.4", LIVE; remote
+ * Android main d7557524; parent
+ * cea65f1af32c09f2a428309244150adcc2b96224).
+ * Depends on R1 (cycle 349, remote 92e37cb5), R2
+ * (cycle 350, remote 2ae9d3d5), R3 (cycle 351, remote
+ * 061d619) and R4 (cycle 352, remote 33e1a0b6): the
+ * NavChrome enum (cycle 337, completed cycle 348), the
+ * CRT toggle state (cycle 350, LpAppearanceCrtState),
+ * the presence contract (cycle 343) and the More-hub
+ * presence-dot role (cycle 352, lp_more_presence_dot_role)
+ * are consumed here, not re-landed.
+ *
+ * FIFTH and LAST bounded piece of the section-1c
+ * remainder named in D348-18. Scope is DesignPackShells.kt
+ * (NEW file, +991/-0) + the Root.kt dispatch hunks
+ * (+340/-41) ONLY.
+ *
+ * What changed (all line numbers are head-blob lines;
+ * DesignPackShells.kt head blob
+ * 81229d7db40b39538e3f6b672070401302a99d48, 991 lines;
+ * Root.kt head blob
+ * 18fa1635f1171abffbc2b5e452f6180025ac969a, 2401 lines,
+ * vs parent blob
+ * 11a3bd14b40b4e5e97cb753623b5e0200623df77, 2102 lines;
+ * diffs computed LOCALLY this cycle from the two
+ * SHA-1-verified blobs; diff saved as goal
+ * hidden_files/scratch-c353-linux/Root.diff):
+ *  - DesignPackShells.kt is NEW. Four shells, numbered
+ *    9-12 in their KDoc (shells 1-8 are the pre-existing
+ *    eight: LCARS split frame, Metro pivot, rule+rail,
+ *    terminal wireframe, press editorial, polished glass,
+ *    orbital HUD, compact dock — all dispatched by the
+ *    same `when (layout.navChrome)` in Root.kt, head
+ *    :308-:510, 12 arms total):
+ *      9. PipBoyConsoleShell (:99): "[ PIP-OS ]" rail
+ *         header, 118 dp wide rail, 48 dp rail tabs with
+ *         2 dp corners, 1.5 dp dividers, bracketed
+ *         "[ $title ]" + uppercased subtitle, mobile
+ *         notched top tab bar (56 dp min width, 48 dp
+ *         min height, 1.1 sp letter spacing), bottom
+ *         telemetry bar (TAB / BAL / STAT cells) shown
+ *         only when !isWide && !imeVisible, CRT scanline
+ *         overlay at the end (enabled =
+ *         LocalCrtEffectsEnabled.current).
+ *     10. StargateCommandShell (:379): 7-chevron
+ *         telemetry strip (10 dp high, 6 dp gaps, 4 dp
+ *         tip) across the top edge, "SGC" rail header
+ *         (2 sp letter spacing), 96 dp rail, 52 dp
+ *         rail tabs with 4 dp corners, subtitle
+ *         "CHEVRON N · ...", bottom dock of 52 dp tabs
+ *         with 9 sp labels and an 18 dp (active) / 8 dp
+ *         (inactive) indicator bar 2.5 dp high;
+ *         activeChevronIndex =
+ *         selectedTab.ordinal.coerceIn(0, 6).
+ *     11. LiquidGlassShell (:635): floating frosted
+ *         capsule canopy + bottom navigation island;
+ *         84 dp rail, 28 dp corners, surfaceContainerHigh
+ *         alpha 0.84 (rail) / 0.86 (top capsule) / 0.88
+ *         (dock), glass rim vertical gradient (onSurface
+ *         0.26 -> primary 0.18), tonal/shadow elevation
+ *         6 (rail/dock) / 4 (top capsule); rail tabs
+ *         52 dp min height, 20 dp pill, 20 dp icons;
+ *         dock tabs 48 dp min height, 22 dp pill,
+ *         19 dp icons, 10 sp labels; labels NOT
+ *         uppercased.
+ *     12. M3ExpressiveShell (:851): Material 3
+ *         NavigationRail + NavigationBar with oversized
+ *         pill active indicators, surfaceContainerLow
+ *         background, content Surface with 24 dp top
+ *         corners; subtitle in primary SemiBold; no
+ *         fixed rail width / tab min-height in source
+ *         (NavigationRail defaults — unpinned here).
+ *    Every shell takes the same 12 arguments (title,
+ *    subtitle, balance, selectedTab: Tab, isWide, snack,
+ *    host: ViewerHost, onSelectTab, onOpenBalance,
+ *    onOpenMyProfile, onOpenAppearance, onLogout) plus
+ *    a content slot, and hides its bottom bar when the
+ *    IME is visible (rememberImeVisible, Root.kt).
+ *  - CrtScanlineOverlay (:44, public): non-blocking,
+ *    pointer-transparent CRT phosphor scanline + subtle
+ *    vignette overlay; enabled defaults to
+ *    LocalCrtEffectsEnabled.current; step 3 dp, stroke
+ *    1 dp; light: line alpha 0.045, glow 0.03,
+ *    vignette 0.06; dark: line 0.14 black, glow 0.045,
+ *    vignette 0.22 black; radial gradient stops 0.0 /
+ *    0.68 / 1.0, centre (0.5w, 0.45h), radius
+ *    max(w, h) * 0.78; testTag
+ *    "pipboy_crt_scanline_overlay". Only Pip-Boy
+ *    renders it; Stargate / Liquid Glass / M3
+ *    Expressive never do, whatever the CRT state.
+ *  - Root.kt dispatch (head :443-:510): four new arms
+ *    on the existing `when (layout.navChrome)` —
+ *    PIP_BOY -> PipBoyConsoleShell, STARGATE_COMMAND ->
+ *    StargateCommandShell, LIQUID_GLASS ->
+ *    LiquidGlassShell, M3_EXPRESSIVE ->
+ *    M3ExpressiveShell — each with the identical
+ *    argument list as the 8 pre-existing arms
+ *    (formattedTitle / residentSubtitle / balanceText /
+ *    tab / isWide / snack / host / onSelectTab
+ *    { tab = it } / onOpenBalancePill /
+ *    host::openOwnProfile / onOpenAppearance
+ *    { showAppearanceSheet = true } / host::logout,
+ *    content = activeContent(tab, false)
+ *    { zenMode = !zenMode }). Wide breakpoint:
+ *    maxWidth >= 680 dp (Root.kt head :303).
+ *  - CRT riders (Root.kt head :76/:81): LinkpointApp
+ *    collects host.crtEffectsEnabled and passes it to
+ *    LinkpointTheme(crtEffectsEnabled = ...), so the
+ *    host value flows into LocalCrtEffectsEnabled —
+ *    this is the host session verb R5 wires (see
+ *    D-C353-4). The overlay default, the theme default
+ *    and the Prefs default are all true.
+ *  - HeaderActionIcons (Root.kt, private -> internal):
+ *    reworked into three anchors — 1: compact L$
+ *    balance pill, 2: theme & layout selector
+ *    (appearance button), 3: unified Account Hub
+ *    (avatar + presence dot -> profile, presence,
+ *    TP history, alts, log out). The teleport
+ *    Back/Forward buttons MOVE from the top bar into
+ *    the hub sheet (same testTags, same enablement,
+ *    same callbacks, sheet dismissed first); the
+ *    profile button becomes a "My Profile" FilledTonal
+ *    button in the sheet; logout becomes a separate
+ *    error-outlined footer button (never next to
+ *    theme). Presence dot: ONLINE primary / AWAY
+ *    tertiary / BUSY error (cycle-343 rule, reused
+ *    via lp_more_presence_dot_role). Presence chips:
+ *    "account_hub_presence_<status>"; auto-reply:
+ *    "account_hub_autoreply_button"; alt switcher:
+ *    "topbar_alt_switcher_button".
+ *  - Visibility widened private -> internal so
+ *    DesignPackShells.kt can use them: HeaderActionIcons,
+ *    rememberImeVisible, keyboardSafeScaffoldBody.
+ *
+ * Decisions (named in the header):
+ *  D-C353-1 Colours are roles, never ARGB — R5 does NOT
+ *    need the 10 missing palettes (D-C350-8): all ten
+ *    keys (pipboy_green / pipboy_amber / pipboy_blue /
+ *    pipboy_white, synthwave, cyber_ice, lcars_picard,
+ *    stargate_destiny, pipboy_manual, liquid_sky) grep
+ *    zero hits in both R5 files; the "Stargate" hits
+ *    are the shell name / testTags, not the palette
+ *    key `stargate_destiny`; no ARGB hex appears in
+ *    the added lines.
+ *  D-C353-2 dp converts by device-pixel-ratio; all dp
+ *    values pinned as floats; -1.0f (LP_THEME_VALUE_
+ *    UNPINNED) means "no pinned value in the diff"
+ *    (M3 Expressive rail width / tab min-height are
+ *    NavigationRail defaults, not source values).
+ *  D-C353-3 The dispatch is a pure chrome -> shell
+ *    selection; the 4 new arms take the identical
+ *    12-argument call shape as the 8 pre-existing
+ *    arms; wide breakpoint 680 dp.
+ *  D-C353-4 CRT reconciliation — THE ONE RULE: host
+ *    default-true. Prefs `crt_effects_enabled`
+ *    defaults true (Prefs.kt:27:
+ *    sp.getBoolean("crt_effects_enabled", true));
+ *    ViewerHost:345 seeds its MutableStateFlow from
+ *    prefs; Theme.kt:56 LocalCrtEffectsEnabled
+ *    defaults true, :246 the LinkpointTheme parameter
+ *    defaults true; Root.kt:76/:81 collects the host
+ *    flow and provides it to the theme. The stub keeps
+ *    UNSET (-1) -> OFF branch in the pure helpers
+ *    (the R2/R3/R4 convention) until the host verb
+ *    runs; lp_designpackshells_crt_host_default()
+ *    pins 1; lp_designpackshells_crt_set_host is the
+ *    session verb (LP_NOT_LINKED in the stub).
+ *  D-C353-5 R5 adds NO style-change call site
+ *    (setLayout / setPalette are pre-existing context;
+ *    Palettes.byKey / LayoutPacks.byKey are unchanged
+ *    lines) — the NEUTRAL reset rule is restated, not
+ *    re-landed; fwd and turn stay SEPARATE parameters
+ *    in lp_movement_dispatch.
+ *  D-C353-6 Forward/back untouched — grep over both R5
+ *    files for dispatch / movement / forward /
+ *    joystick / setMovement returns zero
+ *    movement-dispatch hits; the only forward/back
+ *    hits are teleport-history Back/Forward, which
+ *    RELOCATE (top bar -> Account Hub sheet) with
+ *    testTags, enablement and callbacks unchanged.
+ *  D-C353-7 V-910.1 stands, not touched — LCARS
+ *    chat-bar input 20/10/20/10 + feed 16/8/8/8
+ *    re-pinned in the harness as non-regression;
+ *    neither R5 file touches WorldChatBar.
+ *  D-C353-8 R5 consumes R1-R4, it does not re-land
+ *    them: R2's AppearancePicker live-preview calls
+ *    CrtScanlineOverlay (:345-346, isPipBoy &&
+ *    crtEffectsEnabled) — R5 defines the component
+ *    R2 calls; R3's PeopleScreens reads
+ *    LocalCrtEffectsEnabled (:471); R4's MoreScreens
+ *    passes crtEnabled into the settings panel
+ *    (:808-816); R1's style branches dress the shells
+ *    the dispatch selects. This header reuses
+ *    LpAppearanceCrtState (R2) and
+ *    lp_more_presence_dot_role (R4) — no new CRT
+ *    state struct, no new dot-role symbol.
+ *  D-C353-9 Fixed buffers are the ABI bound (test
+ *    tags are #defines; no helper writes a caller
+ *    buffer beyond its length; string helpers return
+ *    LP_INVALID_ARGUMENT on a too-small out).
+ *  D-C353-10 Surface-slot mapping as Linux defines
+ *    it: shell slots ROOT / RAIL / DOCK / TOP_TABS /
+ *    TELEMETRY_BAR / CRT_OVERLAY; a shell has only
+ *    the slots its source declares (telemetry bar +
+ *    top tabs + CRT overlay are Pip-Boy-only; the
+ *    chevron strip is Stargate-only and carries NO
+ *    testTag in source, so it has geometry but no
+ *    slot); the slot helper returns
+ *    LP_INVALID_ARGUMENT for a slot the shell does
+ *    not have.
+ *  D-C353-11 The Account Hub is a relocation target,
+ *    not a new screen: three anchors (balance pill /
+ *    appearance / account hub); the hub sheet reuses
+ *    the cycle-343 presence contract (dot role via
+ *    lp_more_presence_dot_role, label via
+ *    lp_presence_status_label) and the cycle-341
+ *    saved-accounts contract (alt switcher); logout
+ *    stays a separate footer button, never next to
+ *    theme.
+ *  D-C353-12 NEW GAP (found by the harness, not fixed
+ *    here): the R2 preview predicate
+ *    lp_appearance_live_preview_crt_overlay reads
+ *    UNSET (-1) as ON (`crt_enabled != 0`), while the
+ *    R5 shell overlay, the R3 radar CRT helpers and
+ *    lp_appearance_crt_is_enabled all read UNSET as
+ *    OFF (`== 1`). While the CRT state is UNSET the
+ *    Appearance Picker live preview would show
+ *    scanlines and the Pip-Boy shell would not. In
+ *    Android there is no UNSET (the value is a
+ *    Boolean, default true), so this only bites the
+ *    pre-host Linux stub; the fix belongs to the R2
+ *    contract (align the predicate to `== 1`) and is
+ *    recorded here so it is not silently changed
+ *    inside R5's pin.
+ *
+ * FORWARD/BACK on Linux is UNTOUCHED by this contract:
+ * no dispatch symbol is declared or touched; the
+ * teleport Back/Forward relocation is a UI move with
+ * identical behaviour. R5 does NOT need the 10 missing
+ * palettes (D-C353-1).
+ *
+ * The pure companions are computed FOR REAL by the stub.
+ * There is ONE counted session verb in this section:
+ * lp_designpackshells_crt_set_host (ViewerHost.
+ * setCrtEffectsEnabled — writes prefs + the flow);
+ * it returns LP_NOT_LINKED until the export lands.
+ */
+
+/* One design-pack shell: the 12 NavChrome arms of the
+ * Root.kt `when (layout.navChrome)` dispatch, in
+ * dispatch order. NONE means no shell (NONE chrome). */
+typedef enum LpDesignPackShell {
+    LP_DESIGNPACKSHELL_NONE = 0,
+    LP_DESIGNPACKSHELL_LCARS_SPLIT_FRAME = 1,
+    LP_DESIGNPACKSHELL_METRO_PIVOT = 2,
+    LP_DESIGNPACKSHELL_RULE_AND_RAIL = 3,
+    LP_DESIGNPACKSHELL_TERMINAL_WIREFRAME = 4,
+    LP_DESIGNPACKSHELL_PRESS_EDITORIAL = 5,
+    LP_DESIGNPACKSHELL_POLISHED_GLASS = 6,
+    LP_DESIGNPACKSHELL_ORBITAL_HUD = 7,
+    LP_DESIGNPACKSHELL_COMPACT_DOCK = 8,
+    LP_DESIGNPACKSHELL_PIP_BOY_CONSOLE = 9,
+    LP_DESIGNPACKSHELL_STARGATE_COMMAND = 10,
+    LP_DESIGNPACKSHELL_LIQUID_GLASS = 11,
+    LP_DESIGNPACKSHELL_M3_EXPRESSIVE = 12
+} LpDesignPackShell;
+
+#define LP_DESIGNPACKSHELL_COUNT 12
+
+/* One shell surface slot (D-C353-10). A shell has only
+ * the slots its source declares. */
+typedef enum LpDesignPackShellSlot {
+    LP_DESIGNPACKSHELL_SLOT_ROOT = 0,
+    LP_DESIGNPACKSHELL_SLOT_RAIL = 1,
+    LP_DESIGNPACKSHELL_SLOT_DOCK = 2,
+    LP_DESIGNPACKSHELL_SLOT_TOP_TABS = 3,
+    LP_DESIGNPACKSHELL_SLOT_TELEMETRY_BAR = 4,
+    LP_DESIGNPACKSHELL_SLOT_CRT_OVERLAY = 5
+} LpDesignPackShellSlot;
+
+/* Geometry a shell pins in source (dp; -1.0f =
+ * LP_THEME_VALUE_UNPINNED = no pinned value in the
+ * diff, D-C353-2). Rail width: Pip-Boy 118, Stargate
+ * 96, Liquid Glass 84, M3 Expressive unpinned
+ * (NavigationRail default). Rail tab min height:
+ * Pip-Boy 48, Stargate 52, Liquid Glass 52, M3
+ * Expressive unpinned. Tab corner: Pip-Boy 2,
+ * Stargate 4, Liquid Glass rail pill 20 (dock pill
+ * 22 — see the doc), M3 Expressive unpinned.
+ * Dock tab min height: Stargate 52, Liquid Glass 48,
+ * M3 Expressive unpinned, Pip-Boy unpinned (its
+ * bottom bar is the telemetry bar, not tabs).
+ * Dock label sp: Stargate 9, Liquid Glass 10,
+ * others unpinned. */
+typedef struct LpDesignPackShellGeometry {
+    float rail_width_dp;
+    float rail_tab_min_height_dp;
+    float tab_corner_dp;
+    float dock_tab_min_height_dp;
+    float dock_label_sp;
+} LpDesignPackShellGeometry;
+
+/* CRT scanline overlay parameters (CrtScanlineOverlay,
+ * DesignPackShells.kt :44-:94). Alphas are the
+ * straight values from source; the overlay is light /
+ * dark by LocalLinkpoint.current.isLight. */
+typedef struct LpDesignPackCrtOverlay {
+    float line_alpha_light;
+    float line_alpha_dark;
+    float glow_alpha_light;
+    float glow_alpha_dark;
+    float vignette_alpha_light;
+    float vignette_alpha_dark;
+    float step_dp;
+    float stroke_dp;
+    float gradient_stop_mid;
+    float gradient_center_x;
+    float gradient_center_y;
+    float gradient_radius_fraction;
+} LpDesignPackCrtOverlay;
+
+/* Stargate 7-chevron telemetry strip
+ * (StargateChevronStrip, DesignPackShells.kt :600-633):
+ * 7 chevrons, 10 dp high, 6 dp gaps, 4 dp tip. */
+typedef struct LpDesignPackChevronStrip {
+    int32_t count;
+    float height_dp;
+    float gap_dp;
+    float tip_dp;
+} LpDesignPackChevronStrip;
+
+/* Wide breakpoint of the Root.kt dispatch (head :303):
+ * maxWidth >= 680 dp is the wide (rail) form. */
+#define LP_DESIGNPACKSHELLS_WIDE_BREAKPOINT_DP 680.0f
+
+#define LP_DESIGNPACKSHELLS_TELEMETRY_CELL_COUNT 3
+#define LP_DESIGNPACKSHELLS_CHEVRON_COUNT 7
+
+/* Account Hub test tags (Root.kt diff, HeaderActionIcons
+ * rework; D-C353-11). */
+#define LP_DESIGNPACKSHELLS_HUB_SHEET_TAG "account_hub_sheet"
+#define LP_DESIGNPACKSHELLS_HUB_BUTTON_TAG "topbar_account_hub_button"
+#define LP_DESIGNPACKSHELLS_HUB_AUTOREPLY_TAG "account_hub_autoreply_button"
+#define LP_DESIGNPACKSHELLS_HUB_ALT_SWITCHER_TAG "topbar_alt_switcher_button"
+#define LP_DESIGNPACKSHELLS_HUB_PRESENCE_TAG_PREFIX "account_hub_presence_"
+
+/* Relocated-but-preserved test tags: the teleport
+ * Back/Forward buttons, profile button, logout button
+ * and appearance button keep their tags across the move
+ * from the top bar into the Account Hub sheet. */
+#define LP_DESIGNPACKSHELLS_TAG_TELEPORT_BACK "topbar_teleport_back_button"
+#define LP_DESIGNPACKSHELLS_TAG_TELEPORT_FORWARD "topbar_teleport_forward_button"
+#define LP_DESIGNPACKSHELLS_TAG_MY_PROFILE "topbar_my_profile_button"
+#define LP_DESIGNPACKSHELLS_TAG_LOGOUT "topbar_logout_button"
+#define LP_DESIGNPACKSHELLS_TAG_APPEARANCE "topbar_appearance_button"
+
+/*
+ * lp_designpackshells_shell_for_chrome — the Root.kt
+ * `when (layout.navChrome)` dispatch as a pure table:
+ * each of the 12 chromes maps to its shell; NONE /
+ * unknown chrome maps to LP_DESIGNPACKSHELL_NONE.
+ * Pure.
+ */
+LpDesignPackShell lp_designpackshells_shell_for_chrome(
+    LpLayoutNavChrome chrome);
+
+/*
+ * lp_designpackshells_shell_name — the Kotlin
+ * composable name of a shell: "LcarsSplitFrameShell",
+ * "MetroPivotShell", "RuleAndRailShell",
+ * "TerminalWireframeShell", "PressEditorialShell",
+ * "PolishedGlassShell", "OrbitalHudShell",
+ * "CompactDockShell", "PipBoyConsoleShell",
+ * "StargateCommandShell", "LiquidGlassShell",
+ * "M3ExpressiveShell". Pure. Returns
+ * LP_INVALID_ARGUMENT for a NULL / too-small out or
+ * a NONE / unknown shell.
+ */
+LpStatus lp_designpackshells_shell_name(LpDesignPackShell shell,
+                                        char* out, size_t out_len);
+
+/*
+ * lp_designpackshells_slot_test_tag — the testTag of a
+ * shell's surface slot (D-C353-10): "shell_<name>_root" /
+ * "_rail" / "_dock", Pip-Boy-only
+ * "shell_pipboy_top_tabs", "shell_pipboy_telemetry_bar",
+ * "pipboy_crt_scanline_overlay". The Stargate chevron
+ * strip carries NO testTag in source, so it has no
+ * slot here (its geometry is pinned by
+ * lp_designpackshells_chevron_strip instead). The 8
+ * pre-existing shells' testTags are out of R5 scope
+ * (not in this diff), so this helper returns
+ * LP_INVALID_ARGUMENT for them rather than inventing
+ * a tag. Pure. Returns LP_INVALID_ARGUMENT for a NULL
+ * / too-small out, a NONE / unknown shell, one of the
+ * 8 pre-existing shells, or a slot the shell does not
+ * have.
+ */
+LpStatus lp_designpackshells_slot_test_tag(
+    LpDesignPackShell shell, LpDesignPackShellSlot slot,
+    char* out, size_t out_len);
+
+/*
+ * lp_designpackshells_geometry — a shell's pinned
+ * geometry (see LpDesignPackShellGeometry). Pure.
+ * Returns LP_INVALID_ARGUMENT for a NULL out, a NONE
+ * / unknown shell, or one of the 8 pre-existing
+ * shells (their geometry is out of R5 scope).
+ */
+LpStatus lp_designpackshells_geometry(
+    LpDesignPackShell shell, LpDesignPackShellGeometry* out);
+
+/*
+ * lp_designpackshells_wide_breakpoint_dp — 680.0f, the
+ * Root.kt wide breakpoint. Pure.
+ */
+float lp_designpackshells_wide_breakpoint_dp(void);
+
+/*
+ * lp_designpackshells_crt_overlay_active — 1 iff the
+ * shell for `chrome` renders the CRT scanline overlay
+ * when crt_enabled is 1: PIP_BOY only (the same rule
+ * as lp_appearance_live_preview_crt_overlay, R2 —
+ * the overlay is a Pip-Boy-only effect). crt_enabled
+ * is -1 (UNSET, treated as 0), 0 or 1. Pure.
+ */
+int32_t lp_designpackshells_crt_overlay_active(
+    LpLayoutNavChrome chrome, int32_t crt_enabled);
+
+/*
+ * lp_designpackshells_crt_overlay_params — the
+ * CrtScanlineOverlay alphas + step/stroke/gradient
+ * for the light (is_light != 0) or dark form. Pure.
+ * Returns LP_INVALID_ARGUMENT for a NULL out.
+ */
+LpStatus lp_designpackshells_crt_overlay_params(
+    int32_t is_light, LpDesignPackCrtOverlay* out);
+
+/*
+ * lp_designpackshells_crt_host_default — the host
+ * default for CRT effects: 1 (true). Pinned by R5
+ * (D-C353-4): Prefs `crt_effects_enabled` defaults
+ * true, ViewerHost seeds its flow from prefs, the
+ * theme default and the LocalCrtEffectsEnabled
+ * default are both true. Pure.
+ */
+int32_t lp_designpackshells_crt_host_default(void);
+
+/*
+ * lp_designpackshells_crt_effective — the effective CRT
+ * state the pure helpers read: 1 iff crt_state == 1;
+ * UNSET (-1) and 0 both read as 0 (OFF branch — the
+ * R2/R3/R4 stub convention, D-C353-4). The shell
+ * starts at the host default once the host verb runs;
+ * before that it reads UNSET as OFF. Pure.
+ */
+int32_t lp_designpackshells_crt_effective(int32_t crt_state);
+
+/*
+ * lp_designpackshells_crt_set_host — the host session
+ * verb: ViewerHost.setCrtEffectsEnabled(enabled)
+ * (ViewerHost.kt :940-941: writes prefs.crtEffectsEnabled
+ * and the crtEffectsEnabled flow, which Root.kt feeds
+ * into LinkpointTheme). COUNTED session verb: the stub
+ * returns LP_NOT_LINKED (it needs the live host);
+ * LP_INVALID_ARGUMENT for enabled outside 0/1.
+ */
+LpStatus lp_designpackshells_crt_set_host(int32_t enabled);
+
+/*
+ * lp_designpackshells_chevron_strip — the Stargate
+ * 7-chevron telemetry strip geometry (count 7,
+ * height 10 dp, gap 6 dp, tip 4 dp). Pure. Returns
+ * LP_INVALID_ARGUMENT for a NULL out or any shell
+ * other than STARGATE_COMMAND.
+ */
+LpStatus lp_designpackshells_chevron_strip(
+    LpDesignPackShell shell, LpDesignPackChevronStrip* out);
+
+/*
+ * lp_designpackshells_chevron_active_index — the active
+ * chevron: selectedTab.ordinal coerced into [0, 6]
+ * (StargateCommandShell :402). Pure. Any ordinal
+ * below 0 clamps to 0, above 6 clamps to 6.
+ */
+int32_t lp_designpackshells_chevron_active_index(
+    int32_t tab_ordinal);
+
+/*
+ * lp_designpackshells_chevron_color — a chevron's
+ * colour role + alpha (StargateChevronStrip :617-622):
+ * locked (index == active) -> PRIMARY alpha 1.0;
+ * engaged (index < active) -> SECONDARY alpha 0.7;
+ * else -> OUTLINE_VARIANT alpha 0.45. Pure. Returns
+ * LP_INVALID_ARGUMENT for a NULL role / alpha, an
+ * index outside [0, 6], or an active index outside
+ * [0, 6].
+ */
+LpStatus lp_designpackshells_chevron_color(
+    int32_t index, int32_t active_index,
+    LpNavChromeColorRole* role, float* alpha);
+
+/*
+ * lp_designpackshells_telemetry_cell_label — the
+ * Pip-Boy telemetry bar cell labels, source order
+ * (PipBoyConsoleShell :323-338): 0 "TAB", 1 "BAL",
+ * 2 "STAT". Pure. Returns LP_INVALID_ARGUMENT for a
+ * NULL / too-small out or an index outside
+ * [0, LP_DESIGNPACKSHELLS_TELEMETRY_CELL_COUNT).
+ */
+LpStatus lp_designpackshells_telemetry_cell_label(
+    int32_t index, char* out, size_t out_len);
+
+/*
+ * lp_designpackshells_teleport_history_visible — 1 iff
+ * the Account Hub shows the Teleport History section:
+ * teleportHistory.canGoBack || canGoForward
+ * (Root.kt diff, hub sheet). Pure.
+ */
+int32_t lp_designpackshells_teleport_history_visible(
+    int32_t can_go_back, int32_t can_go_forward);
+
+/*
+ * lp_designpackshells_hub_presence_tag — the Account
+ * Hub presence-chip testTag for a status:
+ * "account_hub_presence_online" / "_away" / "_busy"
+ * (Root.kt diff: "account_hub_presence_${st.name
+ * .lowercase()}"). Pure. Returns LP_INVALID_ARGUMENT
+ * for a NULL / too-small out or an unknown status.
+ */
+LpStatus lp_designpackshells_hub_presence_tag(
+    LpPresenceStatus status, char* out, size_t out_len);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Qt widget symbol (the four
+ * shells, the Account Hub sheet and the telemetry bar
+ * are Qt 6 shell UI — see
+ * docs/C353-DESIGNPACKSHELLS-PARAMETERS.md); no colour
+ * symbol (roles only, D-C353-1); no palette-value
+ * symbol (the 10 new palettes are the palette-parity
+ * piece, D-C350-8 — R5 does not need them, D-C353-1);
+ * no family() symbol; no Filament / renderer symbol;
+ * no dispatch / movement / joystick symbol
+ * (forward/back untouched — see D-C353-6 above); no
+ * destination-screen symbol; no geometry symbol for
+ * the 8 pre-existing shells (out of R5 scope); no
+ * second CRT state struct (the R2 LpAppearanceCrtState
+ * is consumed, not re-landed — D-C353-8); no presence
+ * dot-role symbol (lp_more_presence_dot_role is reused
+ * — D-C353-11); no live-session symbol beyond the one
+ * counted host verb above. */
+
 }
 #endif
 
