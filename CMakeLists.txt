@@ -2643,6 +2643,22 @@ add_executable(peoplescreens_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(peoplescreens_harness PRIVATE include)
 
+# morescreens_harness — mirror cycle 352 (Dec 9, 2026):
+# Android a60b1d1c R4 MoreScreens More-hub rework 4-pack style
+# branches (MoreSection / MoreScreen enums, hub style tables,
+# profile card + presence dot, quick tiles, section rows,
+# settings-panel CRT args). The pure helpers are computed FOR
+# REAL by the stub (873 checks); there are NO counted session
+# verbs in this section — MoreScreens is pure hub metadata +
+# style tables plus the CRT panel wiring (D-C352-4). Same
+# standing as the other harnesses: a CONTRACT CHECK ONLY. No
+# Qt 6 build, no Filament on this VM, no live leg (see
+# docs/C352-MORESCREENS-PARAMETERS.md).
+add_executable(morescreens_harness
+    tools/morescreens_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(morescreens_harness PRIVATE include)
+
 # appearancepicker_harness — mirror cycle 350 (Dec 9, 2026):
 # Android a60b1d1c R2 AppearancePicker wireframe preview
 # 4-pack branches + live preview card (corner radius moves,

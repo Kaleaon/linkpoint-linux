@@ -51946,6 +51946,651 @@ LpStatus lp_radar_scope_sweep(LpLayoutNavChrome chrome,
  * dispatch / movement / joystick symbol (forward/back
  * untouched — see D-C351-6 above). */
 
+/* =====================================================================
+ * Mirror cycle 352 (Dec 9, 2026): R4 — MoreScreens More-hub rework
+ * 4-pack style branches (Android a60b1d1c "feat(viewer): add new
+ * UI layout packs and movement preferences", v2.0.0.106
+ * "Linkpoint 2.0.4", LIVE; remote Android main d7557524;
+ * parent cea65f1af32c09f2a428309244150adcc2b96224).
+ * Depends on R1 (cycle 349, remote 92e37cb5), R2 (cycle 350,
+ * remote 2ae9d3d5) and the cycle-343 presence contract: the
+ * NavChrome enum (cycle 337, completed cycle 348), the
+ * SettingsThemeStyle helpers (R1: listSpacing, formatTitle,
+ * uppercaseHeaders, borderWidth), the AppearanceSettingsPanel
+ * CRT args (R2: LpAppearanceCrtState) and the presence
+ * status labels (cycle 343: lp_presence_status_label) are
+ * consumed here, not re-landed.
+ *
+ * FOURTH bounded piece of the section-1c remainder named
+ * in D348-18 (R1 SettingsThemeStyle done; R2 AppearancePicker
+ * done; R3 PeopleScreens done; R4 this cycle; R5
+ * DesignPackShells + Root dispatch + CRT riders queued).
+ * Scope is the More-hub rework ONLY — every hunk of the
+ * MoreScreens.kt diff is in the imports, the MoreSection /
+ * MoreScreen enums, the More hub list (head :228-:528) or
+ * the settings appearance panel's CRT args (head :808-:817);
+ * the 17 destination screens themselves are untouched by
+ * the diff (D-C352-10).
+ *
+ * What changed in MoreScreens.kt (head blob
+ * 4af3a13174960ac511ec1173c9be0203259113f9, 1294 lines,
+ * 63,386 B vs parent blob 74613d7bafe38a77a1e54ac8d8372d
+ * 81c9adc744, 897 lines, 43,455 B; diff +431/-34,
+ * computed LOCALLY this cycle from the two SHA-1-verified
+ * blobs fetched fresh via the GitHub API; diff saved as
+ * goal hidden_files/scratch-c352-linux/MoreScreens_verified
+ * .diff). All line numbers below are head-blob lines:
+ *  - Imports (:6-:47): BorderStroke, CircleShape,
+ *    RoundedCornerShape, KeyboardArrowRight, VolumeUp,
+ *    Block, BugReport, Checkroom, CloudUpload, Contacts,
+ *    Event, Groups, Inventory2, Landscape, Radar,
+ *    RecordVoiceOver, Search, Settings, ViewInAr, clip,
+ *    ImageVector, FontWeight, TextOverflow, NavChrome,
+ *    ThemedSectionTitle — the imports the new hub needs,
+ *    nothing else.
+ *  - MoreSection (:90-:94): AVATAR_CREATION ("Avatar &
+ *    Creation"), WORLD_SOCIAL ("World & Social"),
+ *    VIEWER_SYSTEM ("Viewer & System").
+ *  - MoreScreen (:96-:186): reworked from (label,
+ *    showInMoreList) to (label, shortTitle, subtitle,
+ *    icon, section, isQuickTile); 17 entries in source
+ *    order — INVENTORY, OUTFITS, GROUPS, GRID_SEARCH
+ *    (the four quick tiles), GESTURES, ASSET_UPLOAD,
+ *    CONTROLS (AVATAR_CREATION), AREA_SEARCH, OBJECTS,
+ *    PARCEL, SOUND, CONTACTS, BLOCKED, CALENDAR
+ *    (WORLD_SOCIAL), SETTINGS, DIAGNOSTICS
+ *    (VIEWER_SYSTEM), DEVELOPER_SETTINGS (section null
+ *    — hidden from the list, as showInMoreList = false
+ *    was in the parent, D-C352-9).
+ *  - Hub reads (:231-:241): cs, layout, navChrome,
+ *    presence (host.session.presenceConfig),
+ *    quickTiles = entries filtered by isQuickTile,
+ *    hubSpacing = SettingsThemeStyle.listSpacing(layout)
+ *    (R1 helper, lp_settings_list_spacing).
+ *  - Hub style tables (:242-:291): six `when
+ *    (navChrome)` tables, one per element — profileShape
+ *    (3/4/26/24 dp), tileShape (2/4/20/18),
+ *    sectionShape (3/4/22/20), profileSurfaceColor
+ *    (background / surfaceContainer / surfaceContainerHigh
+ *    alpha 0.78 / surfaceContainerHigh), tileSurfaceColor
+ *    (background / surfaceContainerLow / surfaceContainer
+ *    alpha 0.74 / surfaceContainer), sectionSurfaceColor
+ *    (background / surfaceContainerLow / surfaceContainerLow
+ *    alpha 0.72 / surfaceContainerLow), cardBorder (1.25 dp
+ *    primary alpha 0.70 / 1.25 dp primary alpha 0.48 /
+ *    1 dp onSurface alpha 0.20 / 1 dp outlineVariant alpha
+ *    0.7; else layout.borderWidth if > 0 dp else null).
+ *    The `else` arm in every table is the parent theme
+ *    shape (large / medium) or the parent border rule —
+ *    pinned as the anchor (D-C352-9).
+ *  - Profile card (:297-:386): presence dot (ONLINE ->
+ *    primary, AWAY -> tertiary, BUSY -> error);
+ *    resident title — PIP_BOY "[ LABEL ]" uppercased,
+ *    else the label verbatim; title colour primary for
+ *    PIP_BOY else onSurface; avatar box 44 dp, icon 28 dp,
+ *    box corner 4 dp for PIP_BOY / STARGATE_COMMAND else
+ *    CircleShape, bg primaryContainer, icon tint primary
+ *    for PIP_BOY else onPrimaryContainer; chevron
+ *    KeyboardArrowRight, tint primary for PIP_BOY /
+ *    STARGATE_COMMAND else onSurfaceVariant; subtitle
+ *    "My profile · Bio, picks, classifieds & notes";
+ *    testTag "more_item_my_profile".
+ *  - Quick tiles (:388-:456): 2-column grid (chunked(2)),
+ *    minHeight 68 dp, row spacing 8 dp; icon box 36 dp /
+ *    icon 20 dp, box corner 12 dp for LIQUID_GLASS /
+ *    M3_EXPRESSIVE else shapes.small, bg primary alpha
+ *    0.16 for PIP_BOY else primaryContainer alpha 0.72,
+ *    icon tint primary for PIP_BOY else onPrimaryContainer;
+ *    title via SettingsThemeStyle.formatTitle(shortTitle)
+ *    (R1), subtitle verbatim; testTag
+ *    "more_item_<name>" per tile, grid tag
+ *    "more_quick_tiles".
+ *  - Sections (:458-:528): one Surface per MoreSection
+ *    with ThemedSectionTitle(section.title); rows minHeight
+ *    56 dp, icon 22 dp, chevron 20 dp (onSurfaceVariant
+ *    alpha 0.7), divider outlineVariant alpha 0.55
+ *    starting at 48 dp; hub padding 12 dp, hub spacing
+ *    listSpacing coerced to >= 10 dp.
+ *  - Settings appearance panel (:808-:817): the panel now
+ *    reads host.crtEffectsEnabled and passes
+ *    crtEffectsEnabled + onToggleCrtEffects =
+ *    host::setCrtEffectsEnabled — the R2 toggle state
+ *    (LpAppearanceCrtState), wired into the panel call
+ *    site here. No new CRT state is declared (D-C352-4).
+ *
+ * LINUX DECISIONS (named, D-C352-*):
+ *  D-C352-1 Colours are roles, never ARGB (D-C351-1
+ *    restated): every colour in this section is an
+ *    LpMoreColorRole; the role resolves through the
+ *    cycle-337 lp_theme_* helpers. R4 does NOT need the
+ *    10 missing palettes (D-C350-8): no palette name or
+ *    value appears anywhere in the MoreScreens diff —
+ *    all ten keys (pipboy_green, pipboy_amber,
+ *    pipboy_blue, pipboy_white, synthwave, cyber_ice,
+ *    lcars_picard, stargate_destiny, pipboy_manual,
+ *    liquid_sky) grep zero hits, and no ARGB hex appears
+ *    in the added lines. The palette-parity piece stays
+ *    queued, untouched by this cycle.
+ *  D-C352-2 dp converts by device-pixel-ratio
+ *    (D-C351-2 restated); all dp values in this section
+ *    (corner radii, border widths, sizes, spacing,
+ *    divider start) are pinned as floats and scaled by
+ *    the Qt shell at draw time.
+ *  D-C352-3 Hub geometry is affine in the R1 list
+ *    spacing: hub spacing = max(listSpacing, 10 dp);
+ *    tile-grid / section-column spacings (8 dp / 6 dp)
+ *    and the hub padding (12 dp) are constants.
+ *  D-C352-4 The CRT seam stays UNSET (-1) in the stub
+ *    (D-C351-4 restated): R4 wires the existing R2
+ *    toggle (lp_appearance_crt_set / is_enabled) into
+ *    the settings appearance panel — it does NOT change
+ *    the seam, add a CRT-gated branch to the hub tables
+ *    (none of the six `when` tables reads crtEnabled),
+ *    or pin a host default. The host default-true
+ *    (Android's LocalCrtEffectsEnabled default) is NOT
+ *    pinned here; it is wired in R5 via
+ *    lp_appearance_crt_set / is_enabled.
+ *  D-C352-5 R4 adds NO style-change call site: the
+ *    setLayout / setPalette wires in the settings panel
+ *    are PRE-EXISTING context (parent :419-:420), not
+ *    added lines. The only new host verb is
+ *    host::setCrtEffectsEnabled — a CRT-effects toggle,
+ *    not a style change: it does not re-layout the world
+ *    chrome, so no NEUTRAL reset is added on this path.
+ *    The rule (D-C347-3, restated as D-C351-5) stands:
+ *    any style-change call site MUST reset the joystick
+ *    to NEUTRAL via lp_world_chrome_joystick_reset_for_
+ *    style_change before applying the new style.
+ *  D-C352-6 FORWARD/BACK untouched — asserted, not
+ *    assumed: grep over MoreScreens_verified.diff for
+ *    dispatch / movement / forward / joystick /
+ *    setMovement returns exactly one hit, the CONTROLS
+ *    subtitle string "Movement pad, camera & shortcuts"
+ *    (a label, not a reference); no dispatch symbol is
+ *    declared or touched; fwd and turn stay SEPARATE
+ *    parameters in lp_movement_dispatch.
+ *  D-C352-7 V-910.1 stands, not touched — LCARS chat-bar
+ *    input 20/10/20/10 and feed 16/8/8/8 re-pinned in
+ *    the harness as non-regression (cycle 348).
+ *  D-C352-8 Fixed buffers are the ABI bound: labels,
+ *    short titles, subtitles, section titles, profile
+ *    titles and test tags are written into caller
+ *    buffers; every string helper returns
+ *    LP_INVALID_ARGUMENT for a NULL / too-small buffer.
+ *    Test tags are #defines (LP_MORE_QUICK_TILES_TAG,
+ *    LP_MORE_PROFILE_TAG); per-screen tags come from
+ *    lp_more_screen_test_tag.
+ *  D-C352-9 Pre-existing branches are anchors: the
+ *    `else` arms of the six `when` tables (theme shapes
+ *    large / medium, parent border rule), the
+ *    DEVELOPER_SETTINGS section-null mapping (parent
+ *    showInMoreList = false), and the setLayout /
+ *    setPalette wires are transcribed from the PARENT
+ *    blob, not invented.
+ *  D-C352-10 The 17 destination screens are NOT in
+ *    this diff: only the hub list, the enum metadata and
+ *    the settings-panel CRT args changed. No symbol for
+ *    any destination screen's content (inventory folders,
+ *    outfits, groups, search, gestures, upload, controls,
+ *    area search, objects, parcel, sound, contacts,
+ *    blocked, calendar, settings, diagnostics, developer
+ *    settings) is declared here.
+ *  D-C352-11 Presence dot + label reuse the cycle-343
+ *    contract: the dot role follows lp_presence_status
+ *    values (ONLINE primary / AWAY tertiary / BUSY
+ *    error); the display label is lp_presence_status_
+ *    label, uppercased (ASCII, D-C343-2 class) iff
+ *    layout.uppercaseHeaders (R1).
+ *
+ * FORWARD/BACK on Linux is UNTOUCHED by this contract
+ * (D-C352-6): pure hub metadata + style tables + the
+ * CRT panel wiring; no dispatch symbol is declared or
+ * touched; the NEUTRAL reset needs no call on this
+ * path (D-C352-5).
+ *
+ * The pure companions are computed FOR REAL by the
+ * stub. There are NO counted session verbs in this
+ * section: the hub reads host.session.presenceConfig
+ * (cycle 343), host.activeAccountLabel() (cycle 341)
+ * and host.crtEffectsEnabled (R2) — all pre-existing
+ * contracts; the base session verbs for those reads
+ * wait on the export (R5).
+ */
+
+/* LpMoreSection — the More hub sections (MoreScreens.kt
+ * :90-:94). NONE is the section-null value carried by
+ * DEVELOPER_SETTINGS (D-C352-9). */
+typedef enum LpMoreSection {
+    LP_MORE_SECTION_NONE = 0,
+    LP_MORE_SECTION_AVATAR_CREATION = 1,
+    LP_MORE_SECTION_WORLD_SOCIAL = 2,
+    LP_MORE_SECTION_VIEWER_SYSTEM = 3
+} LpMoreSection;
+
+/* LpMoreScreen — the More hub entries (MoreScreens.kt
+ * :96-:186), in source order. */
+typedef enum LpMoreScreen {
+    LP_MORE_SCREEN_INVENTORY = 0,
+    LP_MORE_SCREEN_OUTFITS = 1,
+    LP_MORE_SCREEN_GROUPS = 2,
+    LP_MORE_SCREEN_GRID_SEARCH = 3,
+    LP_MORE_SCREEN_GESTURES = 4,
+    LP_MORE_SCREEN_ASSET_UPLOAD = 5,
+    LP_MORE_SCREEN_CONTROLS = 6,
+    LP_MORE_SCREEN_AREA_SEARCH = 7,
+    LP_MORE_SCREEN_OBJECTS = 8,
+    LP_MORE_SCREEN_PARCEL = 9,
+    LP_MORE_SCREEN_SOUND = 10,
+    LP_MORE_SCREEN_CONTACTS = 11,
+    LP_MORE_SCREEN_BLOCKED = 12,
+    LP_MORE_SCREEN_CALENDAR = 13,
+    LP_MORE_SCREEN_SETTINGS = 14,
+    LP_MORE_SCREEN_DIAGNOSTICS = 15,
+    LP_MORE_SCREEN_DEVELOPER_SETTINGS = 16
+} LpMoreScreen;
+
+#define LP_MORE_SCREEN_COUNT 17
+#define LP_MORE_SCREEN_LABEL_MAX 32
+#define LP_MORE_SCREEN_SHORT_TITLE_MAX 16
+#define LP_MORE_SCREEN_SUBTITLE_MAX 48
+#define LP_MORE_SECTION_TITLE_MAX 24
+#define LP_MORE_SCREEN_TEST_TAG_MAX 40
+#define LP_MORE_PROFILE_TITLE_MAX 96
+#define LP_MORE_PROFILE_SUBTITLE_MAX 48
+#define LP_MORE_PRESENCE_LABEL_MAX 32
+
+/* LpMoreIcon — the Material icon per MoreScreen entry
+ * (MoreScreens.kt :96-:186), plus ACCOUNT_CIRCLE for the
+ * profile-card avatar. Names follow the Compose icon. */
+typedef enum LpMoreIcon {
+    LP_MORE_ICON_INVENTORY2 = 0,
+    LP_MORE_ICON_CHECKROOM = 1,
+    LP_MORE_ICON_GROUPS = 2,
+    LP_MORE_ICON_SEARCH = 3,
+    LP_MORE_ICON_RECORD_VOICE_OVER = 4,
+    LP_MORE_ICON_CLOUD_UPLOAD = 5,
+    LP_MORE_ICON_GAMEPAD = 6,
+    LP_MORE_ICON_RADAR = 7,
+    LP_MORE_ICON_VIEW_IN_AR = 8,
+    LP_MORE_ICON_LANDSCAPE = 9,
+    LP_MORE_ICON_VOLUME_UP = 10,
+    LP_MORE_ICON_CONTACTS = 11,
+    LP_MORE_ICON_BLOCK = 12,
+    LP_MORE_ICON_EVENT = 13,
+    LP_MORE_ICON_SETTINGS = 14,
+    LP_MORE_ICON_BUG_REPORT = 15,
+    LP_MORE_ICON_BUILD = 16,
+    LP_MORE_ICON_ACCOUNT_CIRCLE = 17
+} LpMoreIcon;
+
+/* LpMoreColorRole — the colour ROLE of a More-hub element
+ * (D-C352-1). Roles resolve through the cycle-337
+ * lp_theme_* helpers; no ARGB travels here. */
+typedef enum LpMoreColorRole {
+    LP_MORE_COLOR_PRIMARY = 0,
+    LP_MORE_COLOR_PRIMARY_CONTAINER = 1,
+    LP_MORE_COLOR_ON_PRIMARY_CONTAINER = 2,
+    LP_MORE_COLOR_TERTIARY = 3,
+    LP_MORE_COLOR_ERROR = 4,
+    LP_MORE_COLOR_ON_SURFACE = 5,
+    LP_MORE_COLOR_ON_SURFACE_VARIANT = 6,
+    LP_MORE_COLOR_OUTLINE = 7,
+    LP_MORE_COLOR_OUTLINE_VARIANT = 8,
+    LP_MORE_COLOR_BACKGROUND = 9,
+    LP_MORE_COLOR_SURFACE_CONTAINER = 10,
+    LP_MORE_COLOR_SURFACE_CONTAINER_LOW = 11,
+    LP_MORE_COLOR_SURFACE_CONTAINER_HIGH = 12
+} LpMoreColorRole;
+
+/* LpMoreCorner — one hub corner radius (MoreScreens.kt
+ * :242-:262). radius_dp is LP_THEME_VALUE_UNPINNED and
+ * is_theme_shape is 1 exactly on the `else` arm, where
+ * the diff takes a Material theme shape (large / medium)
+ * instead of a dp value (D-C352-9). */
+typedef struct LpMoreCorner {
+    float radius_dp;
+    int32_t is_theme_shape;
+} LpMoreCorner;
+
+/* LpMoreHubShape — the three hub corner radii
+ * (MoreScreens.kt :242-:262): profile 3/4/26/24 dp,
+ * tile 2/4/20/18 dp, section 3/4/22/20 dp, in
+ * PIP_BOY / STARGATE_COMMAND / LIQUID_GLASS /
+ * M3_EXPRESSIVE order; else the theme shape. */
+typedef struct LpMoreHubShape {
+    LpMoreCorner profile;
+    LpMoreCorner tile;
+    LpMoreCorner section;
+} LpMoreHubShape;
+
+/* LpMoreColor — a role + alpha pair. */
+typedef struct LpMoreColor {
+    LpMoreColorRole role;
+    float alpha;
+} LpMoreColor;
+
+/* LpMoreHubSurface — the three hub surface colours
+ * (MoreScreens.kt :263-:283): profile background /
+ * surfaceContainer / surfaceContainerHigh alpha 0.78 /
+ * surfaceContainerHigh; tile background /
+ * surfaceContainerLow / surfaceContainer alpha 0.74 /
+ * surfaceContainer; section background /
+ * surfaceContainerLow / surfaceContainerLow alpha 0.72 /
+ * surfaceContainerLow. Alpha is 1.0f unless stated. */
+typedef struct LpMoreHubSurface {
+    LpMoreColor profile;
+    LpMoreColor tile;
+    LpMoreColor section;
+} LpMoreHubSurface;
+
+/* LpMoreHubBorder — the hub card border (MoreScreens.kt
+ * :284-:291): 1.25 dp primary alpha 0.70 (PIP_BOY),
+ * 1.25 dp primary alpha 0.48 (STARGATE_COMMAND), 1 dp
+ * onSurface alpha 0.20 (LIQUID_GLASS), 1 dp
+ * outlineVariant alpha 0.7 (M3_EXPRESSIVE); else the
+ * parent rule — present iff layout.borderWidth > 0,
+ * width = borderWidth, role OUTLINE_VARIANT, alpha 1.0
+ * (D-C352-9). */
+typedef struct LpMoreHubBorder {
+    int32_t present;
+    float width_dp;
+    LpMoreColorRole role;
+    float alpha;
+} LpMoreHubBorder;
+
+/* LpMoreHubAvatar — the profile-card avatar + title +
+ * chevron (MoreScreens.kt :297-:386): box 44 dp, icon
+ * 28 dp; box corner 4 dp for PIP_BOY / STARGATE_COMMAND,
+ * CircleShape otherwise (box_is_circle); bg always
+ * PRIMARY_CONTAINER; icon tint PRIMARY iff PIP_BOY else
+ * ON_PRIMARY_CONTAINER; title colour PRIMARY iff PIP_BOY
+ * else ON_SURFACE; chevron tint PRIMARY iff PIP_BOY /
+ * STARGATE_COMMAND else ON_SURFACE_VARIANT. */
+typedef struct LpMoreHubAvatar {
+    float box_dp;
+    float icon_dp;
+    int32_t box_is_circle;
+    float box_corner_dp;
+    LpMoreColorRole box_role;
+    LpMoreColorRole icon_role;
+    LpMoreColorRole title_role;
+    LpMoreColorRole chevron_role;
+} LpMoreHubAvatar;
+
+/* LpMoreHubTile — one quick tile (MoreScreens.kt
+ * :388-:456): minHeight 68 dp; icon box 36 dp, icon
+ * 20 dp; icon-box corner 12 dp for LIQUID_GLASS /
+ * M3_EXPRESSIVE else shapes.small (icon_box_is_theme);
+ * bg PRIMARY alpha 0.16 for PIP_BOY else
+ * PRIMARY_CONTAINER alpha 0.72; icon tint PRIMARY iff
+ * PIP_BOY else ON_PRIMARY_CONTAINER. */
+typedef struct LpMoreHubTile {
+    float min_height_dp;
+    float icon_box_dp;
+    float icon_dp;
+    int32_t icon_box_is_theme;
+    float icon_box_corner_dp;
+    LpMoreColor bg;
+    LpMoreColorRole icon_role;
+} LpMoreHubTile;
+
+/* LpMoreHubSectionRow — one section-list row
+ * (MoreScreens.kt :458-:528): minHeight 56 dp, icon
+ * 22 dp, chevron 20 dp at alpha 0.7, divider
+ * outlineVariant alpha 0.55 starting at 48 dp. No
+ * chrome input: identical for every pack. */
+typedef struct LpMoreHubSectionRow {
+    float min_height_dp;
+    float icon_dp;
+    float chevron_dp;
+    float chevron_alpha;
+    float divider_alpha;
+    float divider_start_dp;
+} LpMoreHubSectionRow;
+
+#define LP_MORE_HUB_PADDING_DP 12.0f
+#define LP_MORE_HUB_MIN_SPACING_DP 10.0f
+#define LP_MORE_HUB_TILE_GRID_SPACING_DP 8.0f
+#define LP_MORE_HUB_SECTION_ITEM_SPACING_DP 6.0f
+#define LP_MORE_QUICK_TILES_TAG "more_quick_tiles"
+#define LP_MORE_PROFILE_TAG "more_item_my_profile"
+
+/*
+ * lp_more_screen_at — the MoreScreen entry at a source-order
+ * index (MoreScreens.kt :96-:186). Pure. Returns
+ * LP_INVALID_ARGUMENT for a NULL out or an index outside
+ * 0..LP_MORE_SCREEN_COUNT-1.
+ */
+LpStatus lp_more_screen_at(int32_t index, LpMoreScreen* out);
+
+/*
+ * lp_more_screen_label — the entry label, verbatim
+ * (MoreScreens.kt :96-:186). Pure. Returns
+ * LP_INVALID_ARGUMENT for a NULL / too-small out or an
+ * unknown screen.
+ */
+LpStatus lp_more_screen_label(LpMoreScreen screen,
+                              char* out, size_t out_len);
+
+/*
+ * lp_more_screen_short_title — the quick-tile title,
+ * verbatim (MoreScreens.kt :96-:186); for non-tile
+ * entries this is the label (shortTitle defaults to
+ * label in the enum). Pure. Same return contract as
+ * lp_more_screen_label.
+ */
+LpStatus lp_more_screen_short_title(LpMoreScreen screen,
+                                    char* out, size_t out_len);
+
+/*
+ * lp_more_screen_subtitle — the entry subtitle, verbatim
+ * (MoreScreens.kt :96-:186); "" for DEVELOPER_SETTINGS,
+ * which carries no subtitle. Pure. Same return contract
+ * as lp_more_screen_label.
+ */
+LpStatus lp_more_screen_subtitle(LpMoreScreen screen,
+                                 char* out, size_t out_len);
+
+/*
+ * lp_more_screen_icon — the entry icon (MoreScreens.kt
+ * :96-:186). Pure. Returns LP_INVALID_ARGUMENT for a
+ * NULL out or an unknown screen.
+ */
+LpStatus lp_more_screen_icon(LpMoreScreen screen, LpMoreIcon* out);
+
+/*
+ * lp_more_screen_section — the entry's section
+ * (MoreScreens.kt :96-:186): AVATAR_CREATION /
+ * WORLD_SOCIAL / VIEWER_SYSTEM, or NONE for
+ * DEVELOPER_SETTINGS (D-C352-9). Pure. Returns
+ * LP_INVALID_ARGUMENT for a NULL out or an unknown
+ * screen.
+ */
+LpStatus lp_more_screen_section(LpMoreScreen screen,
+                                LpMoreSection* out);
+
+/*
+ * lp_more_screen_is_quick_tile — 1 iff the entry is one
+ * of the four quick tiles (INVENTORY, OUTFITS, GROUPS,
+ * GRID_SEARCH). Pure. Returns -1 for an unknown screen.
+ */
+int32_t lp_more_screen_is_quick_tile(LpMoreScreen screen);
+
+/*
+ * lp_more_screen_in_more_list — 1 iff the entry appears
+ * in the hub list: 0 only for DEVELOPER_SETTINGS (parent
+ * showInMoreList = false, D-C352-9). Pure. Returns -1
+ * for an unknown screen.
+ */
+int32_t lp_more_screen_in_more_list(LpMoreScreen screen);
+
+/*
+ * lp_more_screen_test_tag — "more_item_<name>" with the
+ * enum name lowercased (MoreScreens.kt :386/:456/:528).
+ * Pure. Returns LP_INVALID_ARGUMENT for a NULL /
+ * too-small out or an unknown screen.
+ */
+LpStatus lp_more_screen_test_tag(LpMoreScreen screen,
+                                 char* out, size_t out_len);
+
+/*
+ * lp_more_section_title — the section title, verbatim:
+ * "Avatar & Creation" / "World & Social" /
+ * "Viewer & System" (MoreScreens.kt :90-:94). Pure.
+ * Returns LP_INVALID_ARGUMENT for a NULL / too-small
+ * out or an unknown section (NONE included).
+ */
+LpStatus lp_more_section_title(LpMoreSection section,
+                               char* out, size_t out_len);
+
+/*
+ * lp_more_section_screen_count — the number of entries
+ * in a section: 3 AVATAR_CREATION, 7 WORLD_SOCIAL, 2
+ * VIEWER_SYSTEM (MoreScreens.kt :96-:186). Pure.
+ * Returns LP_INVALID_ARGUMENT for a NULL out or an
+ * unknown section (NONE included).
+ */
+LpStatus lp_more_section_screen_count(LpMoreSection section,
+                                      int32_t* out);
+
+/*
+ * lp_more_section_screen_at — the entry at a
+ * source-order index within a section (MoreScreens.kt
+ * :96-:186). Pure. Returns LP_INVALID_ARGUMENT for a
+ * NULL out, an unknown section, or an index outside
+ * the section.
+ */
+LpStatus lp_more_section_screen_at(LpMoreSection section,
+                                   int32_t index,
+                                   LpMoreScreen* out);
+
+/*
+ * lp_more_hub_shape — the three hub corner radii
+ * (MoreScreens.kt :242-:262). Pure. Returns
+ * LP_INVALID_ARGUMENT for a NULL out or NONE /
+ * unknown chrome.
+ */
+LpStatus lp_more_hub_shape(LpLayoutNavChrome chrome,
+                           LpMoreHubShape* out);
+
+/*
+ * lp_more_hub_surface — the three hub surface colours
+ * (MoreScreens.kt :263-:283). Pure. Returns
+ * LP_INVALID_ARGUMENT for a NULL out or NONE /
+ * unknown chrome.
+ */
+LpStatus lp_more_hub_surface(LpLayoutNavChrome chrome,
+                             LpMoreHubSurface* out);
+
+/*
+ * lp_more_hub_border — the hub card border
+ * (MoreScreens.kt :284-:291). Pure. border_width_dp is
+ * the R1 layout.borderWidth the `else` arm reads;
+ * ignored for the four new packs. Returns
+ * LP_INVALID_ARGUMENT for a NULL out, NONE / unknown
+ * chrome, or a NaN border width.
+ */
+LpStatus lp_more_hub_border(LpLayoutNavChrome chrome,
+                            float border_width_dp,
+                            LpMoreHubBorder* out);
+
+/*
+ * lp_more_hub_avatar — the profile-card avatar + title
+ * + chevron (MoreScreens.kt :297-:386). Pure. Returns
+ * LP_INVALID_ARGUMENT for a NULL out or NONE /
+ * unknown chrome.
+ */
+LpStatus lp_more_hub_avatar(LpLayoutNavChrome chrome,
+                            LpMoreHubAvatar* out);
+
+/*
+ * lp_more_hub_tile — one quick tile's geometry + icon
+ * colours (MoreScreens.kt :388-:456). Pure. Returns
+ * LP_INVALID_ARGUMENT for a NULL out or NONE /
+ * unknown chrome.
+ */
+LpStatus lp_more_hub_tile(LpLayoutNavChrome chrome,
+                          LpMoreHubTile* out);
+
+/*
+ * lp_more_hub_section_row — one section-list row's
+ * geometry (MoreScreens.kt :458-:528). Pure — no chrome
+ * input. Returns LP_INVALID_ARGUMENT for a NULL out.
+ */
+LpStatus lp_more_hub_section_row(LpMoreHubSectionRow* out);
+
+/*
+ * lp_more_hub_spacing — the hub LazyColumn spacing
+ * (MoreScreens.kt :241 + :296): hubSpacing =
+ * SettingsThemeStyle.listSpacing(layout), coerced to
+ * >= 10 dp. Pure. Takes the R1 list-spacing value as
+ * its input. Returns LP_THEME_VALUE_UNPINNED (-1.0f)
+ * for a NaN input.
+ */
+float lp_more_hub_spacing(float list_spacing_dp);
+
+/*
+ * lp_more_presence_dot_role — the profile-card presence
+ * dot role (MoreScreens.kt :298-:302): ONLINE -> PRIMARY,
+ * AWAY -> TERTIARY, BUSY -> ERROR (D-C352-11). Pure.
+ * Returns LP_INVALID_ARGUMENT for a NULL out or an
+ * unknown status.
+ */
+LpStatus lp_more_presence_dot_role(LpPresenceStatus status,
+                                   LpMoreColorRole* out);
+
+/*
+ * lp_more_profile_title — the resident title
+ * (MoreScreens.kt :303-:307): PIP_BOY renders
+ * "[ <account label uppercased> ]", every other chrome
+ * renders the label verbatim. Pure. Uppercase is ASCII
+ * only (D-C343-2 class); non-ASCII bytes pass through
+ * unchanged. Returns LP_INVALID_ARGUMENT for a NULL
+ * label / out, a too-small out, or NONE / unknown
+ * chrome.
+ */
+LpStatus lp_more_profile_title(const char* account_label,
+                               LpLayoutNavChrome chrome,
+                               char* out, size_t out_len);
+
+/*
+ * lp_more_profile_subtitle — the profile-card subtitle,
+ * verbatim: "My profile · Bio, picks, classifieds &
+ * notes" (MoreScreens.kt :380). Pure. Returns
+ * LP_INVALID_ARGUMENT for a NULL / too-small out.
+ */
+LpStatus lp_more_profile_subtitle(char* out, size_t out_len);
+
+/*
+ * lp_more_presence_display_label — the presence label as
+ * shown beside the dot (MoreScreens.kt :355-:359):
+ * lp_presence_status_label, uppercased (ASCII, D-C343-2
+ * class) iff layout.uppercaseHeaders (R1). Pure. Returns
+ * LP_INVALID_ARGUMENT for a NULL / too-small out or an
+ * unknown status.
+ */
+LpStatus lp_more_presence_display_label(LpPresenceStatus status,
+                                        int32_t uppercase_headers,
+                                        char* out, size_t out_len);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Qt widget symbol (the hub
+ * list, the profile card, the quick tiles, the section
+ * lists and the settings panel are Qt 6 shell UI — see
+ * docs/C352-MORESCREENS-PARAMETERS.md); no colour symbol
+ * (roles only, D-C352-1); no palette-value symbol (the
+ * 10 new palettes are the palette-parity piece, D-C350-8
+ * — R4 does not need them, D-C352-1); no family() symbol;
+ * no formatTitle symbol (R1); no CRT state symbol (the
+ * R2 LpAppearanceCrtState is consumed, not re-landed —
+ * the settings panel's crtEffectsEnabled /
+ * onToggleCrtEffects ride lp_appearance_crt_set /
+ * is_enabled, D-C352-4); no haptic symbol (shell-side);
+ * no Filament / renderer symbol; no dispatch / movement
+ * / joystick symbol (forward/back untouched — see
+ * D-C352-6 above); no destination-screen symbol (the 17
+ * screens' contents are untouched, D-C352-10). */
+
 }
 #endif
 

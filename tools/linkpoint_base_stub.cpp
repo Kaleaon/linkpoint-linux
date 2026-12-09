@@ -39416,4 +39416,634 @@ LpStatus lp_radar_scope_sweep(LpLayoutNavChrome chrome,
     return LP_OK;
 }
 
+/* ---- Mirror cycle 352: R4 MoreScreens More-hub rework
+ * 4-pack style branches (pure)
+ * -----------------------------------------------------
+ * All pure: computed FOR REAL from the a60b1d1c tables.
+ * No session, no .so, no palette — colours are roles
+ * (D-C352-1), so nothing here waits on the export except
+ * the eventual Qt More-hub widget consuming it and the
+ * host CRT session verb (R5, D-C352-4). LP_NAV_CHROME_NONE
+ * (0) and any value outside 1..12 is LP_INVALID_ARGUMENT
+ * for the LpStatus helpers; the float helper returns
+ * LP_THEME_VALUE_UNPINNED (-1.0f) for a NaN input.
+ * CRT state is the R2 LpAppearanceCrtState — no new CRT
+ * symbol here (D-C352-4). */
+
+static int lp_more_valid_c352(LpLayoutNavChrome chrome) {
+    return chrome >= LP_NAV_CHROME_BOTTOM_DOCK &&
+           chrome <= LP_NAV_CHROME_COMPACT_DOCK;
+}
+
+static int lp_more_screen_valid_c352(LpMoreScreen screen) {
+    return screen >= LP_MORE_SCREEN_INVENTORY &&
+           screen <= LP_MORE_SCREEN_DEVELOPER_SETTINGS;
+}
+
+static int lp_more_section_valid_c352(LpMoreSection section) {
+    return section >= LP_MORE_SECTION_AVATAR_CREATION &&
+           section <= LP_MORE_SECTION_VIEWER_SYSTEM;
+}
+
+/* Verbatim metadata tables, source order (MoreScreens.kt
+ * :96-:186). */
+static const char* const kMoreLabel_c352[LP_MORE_SCREEN_COUNT] = {
+    "Inventory",
+    "Outfits, wear & shape",
+    "Groups",
+    "Grid search",
+    "Gestures",
+    "Upload local assets",
+    "Controls & keybindings",
+    "Area search",
+    "Nearby objects",
+    "Land & parcel admin",
+    "Sound, voice & media",
+    "Contacts",
+    "Blocked & muted",
+    "Calendar event (.ics)",
+    "Settings & appearance",
+    "Diagnostics & bug reports",
+    "Developer settings",
+};
+
+static const char* const kMoreShortTitle_c352[LP_MORE_SCREEN_COUNT] = {
+    "Inventory",
+    "Outfits",
+    "Groups",
+    "Grid Search",
+    "Gestures",
+    "Upload local assets",
+    "Controls & keybindings",
+    "Area search",
+    "Nearby objects",
+    "Land & parcel admin",
+    "Sound, voice & media",
+    "Contacts",
+    "Blocked & muted",
+    "Calendar event (.ics)",
+    "Settings & appearance",
+    "Diagnostics & bug reports",
+    "Developer settings",
+};
+
+static const char* const kMoreSubtitle_c352[LP_MORE_SCREEN_COUNT] = {
+    "Folders, wearables & items",
+    "Looks, attachments & shape",
+    "Notices, roles & tags",
+    "Places, people & events",
+    "Trigger animations, sounds & text",
+    "Import textures, sounds & animations",
+    "Movement pad, camera & shortcuts",
+    "Find objects across the region",
+    "Inspect, touch, sit or edit prims",
+    "Parcel info, media & access tools",
+    "Audio mix, parcel stream & WebRTC",
+    "Saved resident notes & links",
+    "Manage muted residents & objects",
+    "Create & export in-world invites",
+    "Themes, layout packs & graphics",
+    "Connection health, logs & reports",
+    "",
+};
+
+static const LpMoreIcon kMoreIcon_c352[LP_MORE_SCREEN_COUNT] = {
+    LP_MORE_ICON_INVENTORY2,
+    LP_MORE_ICON_CHECKROOM,
+    LP_MORE_ICON_GROUPS,
+    LP_MORE_ICON_SEARCH,
+    LP_MORE_ICON_RECORD_VOICE_OVER,
+    LP_MORE_ICON_CLOUD_UPLOAD,
+    LP_MORE_ICON_GAMEPAD,
+    LP_MORE_ICON_RADAR,
+    LP_MORE_ICON_VIEW_IN_AR,
+    LP_MORE_ICON_LANDSCAPE,
+    LP_MORE_ICON_VOLUME_UP,
+    LP_MORE_ICON_CONTACTS,
+    LP_MORE_ICON_BLOCK,
+    LP_MORE_ICON_EVENT,
+    LP_MORE_ICON_SETTINGS,
+    LP_MORE_ICON_BUG_REPORT,
+    LP_MORE_ICON_BUILD,
+};
+
+static const LpMoreSection kMoreSection_c352[LP_MORE_SCREEN_COUNT] = {
+    LP_MORE_SECTION_NONE, /* INVENTORY: quick tile, no section */
+    LP_MORE_SECTION_NONE, /* OUTFITS: quick tile, no section */
+    LP_MORE_SECTION_NONE, /* GROUPS: quick tile, no section */
+    LP_MORE_SECTION_NONE, /* GRID_SEARCH: quick tile, no section */
+    LP_MORE_SECTION_AVATAR_CREATION,
+    LP_MORE_SECTION_AVATAR_CREATION,
+    LP_MORE_SECTION_AVATAR_CREATION,
+    LP_MORE_SECTION_WORLD_SOCIAL,
+    LP_MORE_SECTION_WORLD_SOCIAL,
+    LP_MORE_SECTION_WORLD_SOCIAL,
+    LP_MORE_SECTION_WORLD_SOCIAL,
+    LP_MORE_SECTION_WORLD_SOCIAL,
+    LP_MORE_SECTION_WORLD_SOCIAL,
+    LP_MORE_SECTION_WORLD_SOCIAL,
+    LP_MORE_SECTION_VIEWER_SYSTEM,
+    LP_MORE_SECTION_VIEWER_SYSTEM,
+    LP_MORE_SECTION_NONE, /* DEVELOPER_SETTINGS: section null */
+};
+
+static const char* const kMoreTestTag_c352[LP_MORE_SCREEN_COUNT] = {
+    "more_item_inventory",
+    "more_item_outfits",
+    "more_item_groups",
+    "more_item_grid_search",
+    "more_item_gestures",
+    "more_item_asset_upload",
+    "more_item_controls",
+    "more_item_area_search",
+    "more_item_objects",
+    "more_item_parcel",
+    "more_item_sound",
+    "more_item_contacts",
+    "more_item_blocked",
+    "more_item_calendar",
+    "more_item_settings",
+    "more_item_diagnostics",
+    "more_item_developer_settings",
+};
+
+/* Section members, source order (MoreScreens.kt :96-:186). */
+static const LpMoreScreen kMoreAvatarCreation_c352[3] = {
+    LP_MORE_SCREEN_GESTURES,
+    LP_MORE_SCREEN_ASSET_UPLOAD,
+    LP_MORE_SCREEN_CONTROLS,
+};
+
+static const LpMoreScreen kMoreWorldSocial_c352[7] = {
+    LP_MORE_SCREEN_AREA_SEARCH,
+    LP_MORE_SCREEN_OBJECTS,
+    LP_MORE_SCREEN_PARCEL,
+    LP_MORE_SCREEN_SOUND,
+    LP_MORE_SCREEN_CONTACTS,
+    LP_MORE_SCREEN_BLOCKED,
+    LP_MORE_SCREEN_CALENDAR,
+};
+
+static const LpMoreScreen kMoreViewerSystem_c352[2] = {
+    LP_MORE_SCREEN_SETTINGS,
+    LP_MORE_SCREEN_DIAGNOSTICS,
+};
+
+/* ASCII-only uppercase into out (D-C343-2 class): 'a'..'z'
+ * fold, every other byte — including UTF-8 continuation
+ * bytes — passes through unchanged. Returns 0 when the
+ * result would not fit. */
+static int lp_more_ascii_upper_copy_c352(const char* raw, char* out,
+                                         size_t out_len) {
+    if (raw == nullptr || out == nullptr || out_len == 0) return 0;
+    const size_t n = std::strlen(raw);
+    if (n + 1 > out_len) return 0;
+    for (size_t i = 0; i < n; i++) {
+        const unsigned char c =
+            static_cast<unsigned char>(raw[i]);
+        out[i] = static_cast<char>(
+            (c >= 'a' && c <= 'z') ? (c - 'a' + 'A') : c);
+    }
+    out[n] = '\0';
+    return 1;
+}
+
+LpStatus lp_more_screen_at(int32_t index, LpMoreScreen* out) {
+    if (out == nullptr || index < 0 ||
+        index >= LP_MORE_SCREEN_COUNT)
+        return LP_INVALID_ARGUMENT;
+    *out = static_cast<LpMoreScreen>(index);
+    return LP_OK;
+}
+
+LpStatus lp_more_screen_label(LpMoreScreen screen,
+                              char* out, size_t out_len) {
+    if (!lp_more_screen_valid_c352(screen))
+        return LP_INVALID_ARGUMENT;
+    if (!presence_copy_fit(out, out_len,
+                           kMoreLabel_c352[screen]))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_more_screen_short_title(LpMoreScreen screen,
+                                    char* out, size_t out_len) {
+    if (!lp_more_screen_valid_c352(screen))
+        return LP_INVALID_ARGUMENT;
+    if (!presence_copy_fit(out, out_len,
+                           kMoreShortTitle_c352[screen]))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_more_screen_subtitle(LpMoreScreen screen,
+                                 char* out, size_t out_len) {
+    if (!lp_more_screen_valid_c352(screen))
+        return LP_INVALID_ARGUMENT;
+    if (!presence_copy_fit(out, out_len,
+                           kMoreSubtitle_c352[screen]))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_more_screen_icon(LpMoreScreen screen, LpMoreIcon* out) {
+    if (out == nullptr || !lp_more_screen_valid_c352(screen))
+        return LP_INVALID_ARGUMENT;
+    *out = kMoreIcon_c352[screen];
+    return LP_OK;
+}
+
+LpStatus lp_more_screen_section(LpMoreScreen screen,
+                                LpMoreSection* out) {
+    if (out == nullptr || !lp_more_screen_valid_c352(screen))
+        return LP_INVALID_ARGUMENT;
+    *out = kMoreSection_c352[screen];
+    return LP_OK;
+}
+
+int32_t lp_more_screen_is_quick_tile(LpMoreScreen screen) {
+    if (!lp_more_screen_valid_c352(screen)) return -1;
+    return (screen == LP_MORE_SCREEN_INVENTORY ||
+            screen == LP_MORE_SCREEN_OUTFITS ||
+            screen == LP_MORE_SCREEN_GROUPS ||
+            screen == LP_MORE_SCREEN_GRID_SEARCH) ? 1 : 0;
+}
+
+int32_t lp_more_screen_in_more_list(LpMoreScreen screen) {
+    if (!lp_more_screen_valid_c352(screen)) return -1;
+    return screen == LP_MORE_SCREEN_DEVELOPER_SETTINGS ? 0 : 1;
+}
+
+LpStatus lp_more_screen_test_tag(LpMoreScreen screen,
+                                 char* out, size_t out_len) {
+    if (!lp_more_screen_valid_c352(screen))
+        return LP_INVALID_ARGUMENT;
+    if (!presence_copy_fit(out, out_len,
+                           kMoreTestTag_c352[screen]))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_more_section_title(LpMoreSection section,
+                               char* out, size_t out_len) {
+    if (!lp_more_section_valid_c352(section))
+        return LP_INVALID_ARGUMENT;
+    const char* title = nullptr;
+    switch (section) {
+    case LP_MORE_SECTION_AVATAR_CREATION:
+        title = "Avatar & Creation";
+        break;
+    case LP_MORE_SECTION_WORLD_SOCIAL:
+        title = "World & Social";
+        break;
+    case LP_MORE_SECTION_VIEWER_SYSTEM:
+        title = "Viewer & System";
+        break;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+    if (!presence_copy_fit(out, out_len, title))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_more_section_screen_count(LpMoreSection section,
+                                      int32_t* out) {
+    if (out == nullptr || !lp_more_section_valid_c352(section))
+        return LP_INVALID_ARGUMENT;
+    switch (section) {
+    case LP_MORE_SECTION_AVATAR_CREATION:
+        *out = 3;
+        return LP_OK;
+    case LP_MORE_SECTION_WORLD_SOCIAL:
+        *out = 7;
+        return LP_OK;
+    case LP_MORE_SECTION_VIEWER_SYSTEM:
+        *out = 2;
+        return LP_OK;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+LpStatus lp_more_section_screen_at(LpMoreSection section,
+                                   int32_t index,
+                                   LpMoreScreen* out) {
+    if (out == nullptr || !lp_more_section_valid_c352(section))
+        return LP_INVALID_ARGUMENT;
+    switch (section) {
+    case LP_MORE_SECTION_AVATAR_CREATION:
+        if (index < 0 || index >= 3) return LP_INVALID_ARGUMENT;
+        *out = kMoreAvatarCreation_c352[index];
+        return LP_OK;
+    case LP_MORE_SECTION_WORLD_SOCIAL:
+        if (index < 0 || index >= 7) return LP_INVALID_ARGUMENT;
+        *out = kMoreWorldSocial_c352[index];
+        return LP_OK;
+    case LP_MORE_SECTION_VIEWER_SYSTEM:
+        if (index < 0 || index >= 2) return LP_INVALID_ARGUMENT;
+        *out = kMoreViewerSystem_c352[index];
+        return LP_OK;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+static LpMoreCorner lp_more_corner_c352(float radius_dp) {
+    LpMoreCorner c;
+    c.radius_dp = radius_dp;
+    c.is_theme_shape = 0;
+    return c;
+}
+
+static LpMoreCorner lp_more_theme_corner_c352(void) {
+    LpMoreCorner c;
+    c.radius_dp = LP_THEME_VALUE_UNPINNED;
+    c.is_theme_shape = 1;
+    return c;
+}
+
+LpStatus lp_more_hub_shape(LpLayoutNavChrome chrome,
+                           LpMoreHubShape* out) {
+    if (out == nullptr || !lp_more_valid_c352(chrome))
+        return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_PIP_BOY:
+        out->profile = lp_more_corner_c352(3.0f);
+        out->tile = lp_more_corner_c352(2.0f);
+        out->section = lp_more_corner_c352(3.0f);
+        break;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->profile = lp_more_corner_c352(4.0f);
+        out->tile = lp_more_corner_c352(4.0f);
+        out->section = lp_more_corner_c352(4.0f);
+        break;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->profile = lp_more_corner_c352(26.0f);
+        out->tile = lp_more_corner_c352(20.0f);
+        out->section = lp_more_corner_c352(22.0f);
+        break;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        out->profile = lp_more_corner_c352(24.0f);
+        out->tile = lp_more_corner_c352(18.0f);
+        out->section = lp_more_corner_c352(20.0f);
+        break;
+    default:
+        /* else arm: MaterialTheme.shapes.large / medium /
+         * medium (D-C352-9). */
+        out->profile = lp_more_theme_corner_c352();
+        out->tile = lp_more_theme_corner_c352();
+        out->section = lp_more_theme_corner_c352();
+        break;
+    }
+    return LP_OK;
+}
+
+static LpMoreColor lp_more_color_c352(LpMoreColorRole role,
+                                      float alpha) {
+    LpMoreColor c;
+    c.role = role;
+    c.alpha = alpha;
+    return c;
+}
+
+LpStatus lp_more_hub_surface(LpLayoutNavChrome chrome,
+                             LpMoreHubSurface* out) {
+    if (out == nullptr || !lp_more_valid_c352(chrome))
+        return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_PIP_BOY:
+        out->profile = lp_more_color_c352(
+            LP_MORE_COLOR_BACKGROUND, 1.0f);
+        out->tile = lp_more_color_c352(
+            LP_MORE_COLOR_BACKGROUND, 1.0f);
+        out->section = lp_more_color_c352(
+            LP_MORE_COLOR_BACKGROUND, 1.0f);
+        break;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->profile = lp_more_color_c352(
+            LP_MORE_COLOR_SURFACE_CONTAINER, 1.0f);
+        out->tile = lp_more_color_c352(
+            LP_MORE_COLOR_SURFACE_CONTAINER_LOW, 1.0f);
+        out->section = lp_more_color_c352(
+            LP_MORE_COLOR_SURFACE_CONTAINER_LOW, 1.0f);
+        break;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->profile = lp_more_color_c352(
+            LP_MORE_COLOR_SURFACE_CONTAINER_HIGH, 0.78f);
+        out->tile = lp_more_color_c352(
+            LP_MORE_COLOR_SURFACE_CONTAINER, 0.74f);
+        out->section = lp_more_color_c352(
+            LP_MORE_COLOR_SURFACE_CONTAINER_LOW, 0.72f);
+        break;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        out->profile = lp_more_color_c352(
+            LP_MORE_COLOR_SURFACE_CONTAINER_HIGH, 1.0f);
+        out->tile = lp_more_color_c352(
+            LP_MORE_COLOR_SURFACE_CONTAINER, 1.0f);
+        out->section = lp_more_color_c352(
+            LP_MORE_COLOR_SURFACE_CONTAINER_LOW, 1.0f);
+        break;
+    default:
+        /* else arm: surfaceContainerHigh /
+         * surfaceContainer / surfaceContainerLow. */
+        out->profile = lp_more_color_c352(
+            LP_MORE_COLOR_SURFACE_CONTAINER_HIGH, 1.0f);
+        out->tile = lp_more_color_c352(
+            LP_MORE_COLOR_SURFACE_CONTAINER, 1.0f);
+        out->section = lp_more_color_c352(
+            LP_MORE_COLOR_SURFACE_CONTAINER_LOW, 1.0f);
+        break;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_more_hub_border(LpLayoutNavChrome chrome,
+                            float border_width_dp,
+                            LpMoreHubBorder* out) {
+    if (out == nullptr || !lp_more_valid_c352(chrome))
+        return LP_INVALID_ARGUMENT;
+    if (std::isnan(border_width_dp)) return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_PIP_BOY:
+        out->present = 1;
+        out->width_dp = 1.25f;
+        out->role = LP_MORE_COLOR_PRIMARY;
+        out->alpha = 0.70f;
+        break;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->present = 1;
+        out->width_dp = 1.25f;
+        out->role = LP_MORE_COLOR_PRIMARY;
+        out->alpha = 0.48f;
+        break;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->present = 1;
+        out->width_dp = 1.0f;
+        out->role = LP_MORE_COLOR_ON_SURFACE;
+        out->alpha = 0.20f;
+        break;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        out->present = 1;
+        out->width_dp = 1.0f;
+        out->role = LP_MORE_COLOR_OUTLINE_VARIANT;
+        out->alpha = 0.7f;
+        break;
+    default:
+        /* else arm: BorderStroke(layout.borderWidth,
+         * outlineVariant) iff borderWidth > 0, else null. */
+        out->present = border_width_dp > 0.0f ? 1 : 0;
+        out->width_dp = out->present ? border_width_dp : 0.0f;
+        out->role = LP_MORE_COLOR_OUTLINE_VARIANT;
+        out->alpha = 1.0f;
+        break;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_more_hub_avatar(LpLayoutNavChrome chrome,
+                            LpMoreHubAvatar* out) {
+    if (out == nullptr || !lp_more_valid_c352(chrome))
+        return LP_INVALID_ARGUMENT;
+    out->box_dp = 44.0f;
+    out->icon_dp = 28.0f;
+    out->box_role = LP_MORE_COLOR_PRIMARY_CONTAINER;
+    if (chrome == LP_NAV_CHROME_PIP_BOY ||
+        chrome == LP_NAV_CHROME_STARGATE_COMMAND) {
+        out->box_is_circle = 0;
+        out->box_corner_dp = 4.0f;
+        out->chevron_role = LP_MORE_COLOR_PRIMARY;
+    } else {
+        out->box_is_circle = 1;
+        out->box_corner_dp = LP_THEME_VALUE_UNPINNED;
+        out->chevron_role = LP_MORE_COLOR_ON_SURFACE_VARIANT;
+    }
+    out->icon_role = (chrome == LP_NAV_CHROME_PIP_BOY)
+        ? LP_MORE_COLOR_PRIMARY
+        : LP_MORE_COLOR_ON_PRIMARY_CONTAINER;
+    out->title_role = (chrome == LP_NAV_CHROME_PIP_BOY)
+        ? LP_MORE_COLOR_PRIMARY
+        : LP_MORE_COLOR_ON_SURFACE;
+    return LP_OK;
+}
+
+LpStatus lp_more_hub_tile(LpLayoutNavChrome chrome,
+                          LpMoreHubTile* out) {
+    if (out == nullptr || !lp_more_valid_c352(chrome))
+        return LP_INVALID_ARGUMENT;
+    out->min_height_dp = 68.0f;
+    out->icon_box_dp = 36.0f;
+    out->icon_dp = 20.0f;
+    if (chrome == LP_NAV_CHROME_LIQUID_GLASS ||
+        chrome == LP_NAV_CHROME_M3_EXPRESSIVE) {
+        out->icon_box_is_theme = 0;
+        out->icon_box_corner_dp = 12.0f;
+    } else {
+        out->icon_box_is_theme = 1;
+        out->icon_box_corner_dp = LP_THEME_VALUE_UNPINNED;
+    }
+    if (chrome == LP_NAV_CHROME_PIP_BOY) {
+        out->bg = lp_more_color_c352(LP_MORE_COLOR_PRIMARY,
+                                     0.16f);
+        out->icon_role = LP_MORE_COLOR_PRIMARY;
+    } else {
+        out->bg = lp_more_color_c352(
+            LP_MORE_COLOR_PRIMARY_CONTAINER, 0.72f);
+        out->icon_role = LP_MORE_COLOR_ON_PRIMARY_CONTAINER;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_more_hub_section_row(LpMoreHubSectionRow* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    out->min_height_dp = 56.0f;
+    out->icon_dp = 22.0f;
+    out->chevron_dp = 20.0f;
+    out->chevron_alpha = 0.7f;
+    out->divider_alpha = 0.55f;
+    out->divider_start_dp = 48.0f;
+    return LP_OK;
+}
+
+float lp_more_hub_spacing(float list_spacing_dp) {
+    if (std::isnan(list_spacing_dp))
+        return LP_THEME_VALUE_UNPINNED;
+    return list_spacing_dp > LP_MORE_HUB_MIN_SPACING_DP
+        ? list_spacing_dp
+        : LP_MORE_HUB_MIN_SPACING_DP;
+}
+
+LpStatus lp_more_presence_dot_role(LpPresenceStatus status,
+                                   LpMoreColorRole* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    switch (status) {
+    case LP_PRESENCE_ONLINE:
+        *out = LP_MORE_COLOR_PRIMARY;
+        return LP_OK;
+    case LP_PRESENCE_AWAY:
+        *out = LP_MORE_COLOR_TERTIARY;
+        return LP_OK;
+    case LP_PRESENCE_BUSY:
+        *out = LP_MORE_COLOR_ERROR;
+        return LP_OK;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+LpStatus lp_more_profile_title(const char* account_label,
+                               LpLayoutNavChrome chrome,
+                               char* out, size_t out_len) {
+    if (account_label == nullptr || out == nullptr ||
+        out_len == 0 || !lp_more_valid_c352(chrome))
+        return LP_INVALID_ARGUMENT;
+    if (chrome == LP_NAV_CHROME_PIP_BOY) {
+        /* "[ <LABEL uppercased> ]" — four extra bytes. */
+        const size_t n = std::strlen(account_label);
+        if (n + 5 > out_len) return LP_INVALID_ARGUMENT;
+        char* upper = new char[n + 1];
+        if (!lp_more_ascii_upper_copy_c352(account_label, upper,
+                                           n + 1)) {
+            delete[] upper;
+            return LP_INVALID_ARGUMENT;
+        }
+        out[0] = '[';
+        out[1] = ' ';
+        std::memcpy(out + 2, upper, n);
+        out[2 + n] = ' ';
+        out[2 + n + 1] = ']';
+        out[2 + n + 2] = '\0';
+        delete[] upper;
+        return LP_OK;
+    }
+    if (!presence_copy_fit(out, out_len, account_label))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_more_profile_subtitle(char* out, size_t out_len) {
+    if (!presence_copy_fit(
+            out, out_len,
+            "My profile · Bio, picks, classifieds & notes"))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_more_presence_display_label(LpPresenceStatus status,
+                                        int32_t uppercase_headers,
+                                        char* out, size_t out_len) {
+    char base[LP_MORE_PRESENCE_LABEL_MAX];
+    LpStatus rc = lp_presence_status_label(status, base,
+                                           sizeof(base));
+    if (rc != LP_OK) return rc;
+    if (uppercase_headers != 0) {
+        if (!lp_more_ascii_upper_copy_c352(base, out, out_len))
+            return LP_INVALID_ARGUMENT;
+        return LP_OK;
+    }
+    if (!presence_copy_fit(out, out_len, base))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
 } // extern "C"
