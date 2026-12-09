@@ -2503,6 +2503,21 @@ add_executable(savedaccounts_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(savedaccounts_harness PRIVATE include)
 
+# shopping_tools_harness — mirror cycle 342 (Dec 9, 2026):
+# Android a60b1d1c InventoryShoppingToolsUi (Quick Unpacker +
+# texture preview + notecard editor + wear folder). The pure
+# companions (box name, titles, summaries, texture flip +
+# zoom/pan clamps, notecard editor rules, wear filter + notice)
+# are computed FOR REAL by the stub (136 checks); every session
+# verb fails honestly as LP_NOT_LINKED. Same standing as the
+# other harnesses: a CONTRACT CHECK ONLY. No Qt 6 build, no
+# Filament on this VM, no live leg (see
+# docs/C342-SHOPPING-TOOLS-PARAMETERS.md).
+add_executable(shopping_tools_harness
+    tools/shopping_tools_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(shopping_tools_harness PRIVATE include)
+
 # chatlog_harness — mirror cycle 340 (Dec 8, 2026):
 # Android a60b1d1c ChatLogStore (chat-log filter + plain-text
 # export). The pure companions (sanitizeKey, encode/decodeRecord,

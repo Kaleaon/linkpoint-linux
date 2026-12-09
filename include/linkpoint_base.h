@@ -27931,11 +27931,14 @@ int lp_inventory_eligible_move_targets(const LpInventoryFolder* folders, size_t 
 
 /* Primary single-tap behavior on an item (pure, testable):
  * landmark -> teleport confirmation, notecard -> reader,
+ * texture -> texture preview (C342: a60b1d1c routes texture
+ * taps to InventoryTexturePreviewDialog, not the action sheet),
  * everything else -> action sheet. */
 typedef enum LpInventoryPrimaryTap {
     LP_INVENTORY_TAP_LANDMARK_TELEPORT_CONFIRM = 0,
     LP_INVENTORY_TAP_NOTECARD_READER = 1,
-    LP_INVENTORY_TAP_ACTION_SHEET = 2
+    LP_INVENTORY_TAP_ACTION_SHEET = 2,
+    LP_INVENTORY_TAP_TEXTURE_PREVIEW = 3
 } LpInventoryPrimaryTap;
 
 int lp_inventory_primary_tap_decision(int32_t asset_type,
@@ -47539,6 +47542,387 @@ LpStatus lp_savedaccount_remove(const char* root_dir,
  * no D243 symbol (D243 is NOT landed anywhere). */
 
 
+
+/* ---- C342 Inventory Shopping Tools (Quick Unpacker + texture preview + notecard editor + wear folder) ---------- */
+/*
+ * Source (Android a60b1d1c "feat(viewer): add new UI layout packs and
+ * movement preferences", v2.0.0.106; parent cea65f1a; remote Android
+ * main d7557524), fetched fresh via the GitHub API and SHA-verified
+ * this cycle:
+ *  - InventoryShoppingToolsUi.kt blob e9572564b1394f1b530199c857d08d0042772a71
+ *    (25,891 B / 608 lines): InventoryTexturePreviewDialog,
+ *    NotecardEditorDialog, InventoryUnpackStatusBanner.
+ *  - InventoryActionLogic.kt blob 0f92479c3d5cf3204428bf1b49edf6e235543d9a
+ *    (5,802 B / 155 lines): ASSET_TEXTURE = 0 / ASSET_ANIMATION = 20,
+ *    OPEN_TEXTURE_PREVIEW tap decision.
+ *  - InventoryActionLogicTest.kt blob 6d013be903ce627d3a5b57261e9e5c0e67b603c3
+ *    (8,219 B / 178 lines): texture -> OPEN_TEXTURE_PREVIEW, object
+ *    (assetType 6) -> OPEN_ACTION_SHEET.
+ *  - ViewerHost.kt blob a545103611e0f825089b4340a1482bfd01ddaf7e
+ *    (85,979 B / 1890 lines): UnpackProgressState :121-127,
+ *    unpackProgress :261, unpackBoxItem :1785-1889,
+ *    dismissUnpackProgress :1787.
+ *  - ViewerSession.kt (trunk core): saveNotecardText /
+ *    createNotecardAsync / copyTaskInventoryToFolder /
+ *    wearFolderOutfitItems — pinned from the a60b1d1c commit patch
+ *    (17,750 bytes; the contents API refuses this file, so no blob
+ *    SHA this cycle — the patch text is the record).
+ *  - InfoScreens.kt blob c4caaec84ac6b2ab6da198a855af014b37b75dac
+ *    (102,338 B): "Unpack Box (Rez & Copy Contents)" sheet row
+ *    (assetType == 6 only), "Wear / Add (N)" folder chip, Edit /
+ *    New notecard sheet wiring.
+ *
+ * What landed on Android (this cycle mirrors all of it, in C ABI
+ * form — no Compose, no ViewerHost, no coroutine):
+ *
+ *  (1) QUICK UNPACKER (ViewerHost.unpackBoxItem): rezzes a boxed
+ *      inventory object (assetType == 6) briefly in front of the
+ *      avatar, fetches its task inventory, copies all contents
+ *      into a newly created folder of the same name, then deletes
+ *      the temporary rezzed box. Progress is a four-state flow
+ *      (UnpackProgressState): Idle / Working(itemName, stepLabel) /
+ *      Done(itemName, summary) / Error(itemName, reason). The banner
+ *      (InventoryUnpackStatusBanner) shows title "Unpacking <name>"
+ *      / "Unpacked <name>" / "Could not unpack <name>" with the
+ *      step label / summary / reason as detail, and offers Dismiss
+ *      only when NOT Working.
+ *  (2) TEXTURE PREVIEW (InventoryTexturePreviewDialog, assetType
+ *      == 0): downloads + J2K-decodes the texture (host.textures.
+ *      awaitTexture), flips the bottom-up RGBA8 mip 0 upright into
+ *      an ARGB_8888 bitmap, and shows it zoomable (1x / 2x / 4x
+ *      presets, pinch/pan, zoom clamped [1, 4], pan clamped
+ *      +/-360 px, pan reset when zoom <= 1.01), with an alpha
+ *      checkerboard toggle (14dp cells), a "W x Hpx - RGBA (alpha)
+ *      / RGB opaque" line, and a Copy-UUID button. Primary tap on
+ *      a texture item now opens this preview (was: action sheet).
+ *  (3) NOTECARD EDITOR (NotecardEditorDialog): Create (folderId,
+ *      title defaults "New Notecard") or Edit (item + initialText).
+ *      Create saves via ViewerSession.createNotecardAsync, Edit
+ *      via saveNotecardText. canSave = !saving && (edit || title
+ *      not blank); isDirty = create || body != initialBody;
+ *      byteCount = UTF-8 bytes of the body.
+ *  (4) WEAR FOLDER (ViewerSession.wearFolderOutfitItems): batch
+ *      wear/attach every wearable (assetType 5, 13) and attachment
+ *      (assetType 6) item inside a folder — e.g. a Received Items
+ *      shopping folder — via rezSingleAttachmentFromInv with
+ *      attachmentPt 0. Returns the dispatched count; RLVa
+ *      canModifyOutfit() returning false posts an error notice and
+ *      returns 0.
+ *  (5) SHEET GATING (InfoScreens.kt): "Unpack Box (Rez & Copy
+ *      Contents)" is offered ONLY for assetType == 6 objects
+ *      (supporting text "Rezzes box, copies contents into a
+ *      folder, then cleans up"); "Wear / Attach" stays for 5/13/6;
+ *      "Edit Notecard" is a sheet row for notecard (assetType 7)
+ *      items.
+ *
+ * Linux decisions, named:
+ *  D-C342-1 (tap extension): the C341-era tap enum gains
+ *    LP_INVENTORY_TAP_TEXTURE_PREVIEW = 3 and
+ *    lp_inventory_primary_tap_decision maps assetType 0 to it.
+ *    Landmark / notecard / object mappings are unchanged. The
+ *    pr15 harness S6 texture check is updated to match — this
+ *    mirrors the Android test change in the same commit, not a
+ *    Linux invention.
+ *  D-C342-2 (engine shape): unpackBoxItem is an Android coroutine
+ *    with poll loops; the C ABI does NOT declare a per-frame tick.
+ *    The flow is counted session verbs (start / state / dismiss)
+ *    plus pure label/format helpers, and the poll constants are
+ *    pinned so the base export honours the same timing. The shell
+ *    drives nothing per frame.
+ *  D-C342-3 (blank rules): Kotlin ifBlank / trim() are Unicode;
+ *    the stub folds ASCII whitespace only (<= U+0020 bytes — the
+ *    D-C340-1 class). A multi-byte UTF-8 space is never trimmed
+ *    or split by the stub. take(63) / take(127) are BYTE counts
+ *    here (Kotlin takes UTF-16 units) — ASCII-identical.
+ *  D-C342-4 (fixed buffers are the ABI bound): LpUnpackState
+ *    item_name[256] / detail[512]; over-long names truncate
+ *    (D261 convention). The trunk has no caps.
+ *  D-C342-5 (no ViewerNotice): the trunk posts ViewerNotice.Error
+ *    on RLVa-restricted wear and on fire-and-forget failures; the
+ *    Linux contract returns the count / LP_NOT_LINKED and leaves
+ *    notices to the shell, which has no ViewerNotice equivalent
+ *    (same stance as C340).
+ *  D-C342-6 (no texture store symbol): the preview fetch reuses
+ *    no existing texture-store symbol (eviction is a store, not a
+ *    fetch); lp_texture_preview_fetch is its own counted verb.
+ *
+ * Deliberately NOT declared: no Compose / ViewerHost / coroutine
+ * symbol; no J2K decoder symbol (base-side texture fetch); no
+ * UpdateNotecardAgentInventory caps symbol (base-internal two-step
+ * upload); no AIS / CreateInventoryItem packet symbol (the create
+ * verb covers it); no InventoryAPIv3 / AIS symbol; no RLVa symbol
+ * (base-side gate, same as the wear verb's count-0 result); no
+ * "Wear All" for non-folder targets; no QuickPrefsDrawer symbol
+ * (next cycle); no PresenceAndLogsUi symbol (queued follow-up);
+ * no D243 symbol (D243 is NOT landed anywhere).
+ *
+ * BASE FOLLOW-UP (specified, not faked): NONE of the unpack /
+ * notecard / wear verbs exist in linkpoint-base (read-only check
+ * this cycle: base-seed ViewerSession.kt has fetchInventoryFolder
+ * and createInventoryFolder only). The base export must add:
+ * rezInventoryItem, inspectObject, requestTaskInventory,
+ * copyTaskInventoryToFolder (MoveTaskInventory), deleteObject,
+ * createNotecardAsync, saveNotecardText, fetchNotecardText,
+ * wearFolderOutfitItems, plus the texture fetch behind
+ * awaitTexture. Until it lands, every lp_* verb below returns
+ * LP_NOT_LINKED and never rezzes, copies, or deletes anything.
+ * The existing lp_inventory_create_folder (PR15) covers the
+ * unpack's folder creation, with the parentId fallback applied
+ * by the caller on failure. The unpack's final
+ * fetchInventoryFolder is the shell's normal folder refresh, not
+ * a new symbol.
+ */
+
+/* Unpack poll timing, verbatim from ViewerHost.unpackBoxItem:
+ * rez detection polls 16 x 300 ms; task-inventory polls 14 x
+ * 350 ms; 60 ms between per-item copies; 350 ms before the
+ * cleanup delete. */
+#define LP_UNPACK_REZ_POLLS 16
+#define LP_UNPACK_REZ_POLL_MS 300
+#define LP_UNPACK_CONTENTS_POLLS 14
+#define LP_UNPACK_CONTENTS_POLL_MS 350
+#define LP_UNPACK_COPY_DELAY_MS 60
+#define LP_UNPACK_CLEANUP_DELAY_MS 350
+#define LP_UNPACK_BOX_NAME_FALLBACK "Unpacked Item"
+
+/* Verbatim unpack error reasons (ViewerHost.unpackBoxItem).
+ * LP_UNPACK_ERR_EMPTY is a format: the box name is embedded —
+ * see lp_unpack_empty_reason. */
+#define LP_UNPACK_ERR_NOT_CONNECTED "Not connected to a region."
+#define LP_UNPACK_ERR_NO_REZ "Box did not rez here. Check that this parcel allows building/rezzing, or move to a sandbox."
+#define LP_UNPACK_ERR_FAILED "Unpacking failed."
+
+/* Texture preview constants (InventoryShoppingToolsUi.kt):
+ * zoom clamped [1, 4]; pan clamped +/-360; pan resets when zoom
+ * <= 1.01; a zoom preset counts as active within 0.25; the alpha
+ * checkerboard cell is 14dp. */
+#define LP_TEXTURE_PREVIEW_ZOOM_MIN 1.0f
+#define LP_TEXTURE_PREVIEW_ZOOM_MAX 4.0f
+#define LP_TEXTURE_PREVIEW_PAN_LIMIT 360.0f
+#define LP_TEXTURE_PREVIEW_PAN_RESET_ZOOM 1.01f
+#define LP_TEXTURE_PREVIEW_PRESET_TOLERANCE 0.25f
+#define LP_TEXTURE_PREVIEW_CHECKER_CELL_DP 14
+
+/* Notecard editor bounds (ViewerSession.createNotecardAsync):
+ * name trimmed, blank -> "New Note", take(63); description
+ * trimmed, take(127). */
+#define LP_NOTECARD_NAME_MAX 63
+#define LP_NOTECARD_DESC_MAX 127
+
+typedef enum LpUnpackProgressKind {
+    LP_UNPACK_IDLE = 0,
+    LP_UNPACK_WORKING = 1,
+    LP_UNPACK_DONE = 2,
+    LP_UNPACK_ERROR = 3
+} LpUnpackProgressKind;
+
+/* One snapshot of the unpack flow. detail holds the step label
+ * (Working), the summary (Done) or the reason (Error); it is
+ * empty for Idle. Fixed buffers are the ABI bound (D-C342-4). */
+typedef struct LpUnpackState {
+    LpUnpackProgressKind kind;
+    char item_name[256];
+    char detail[512];
+} LpUnpackState;
+
+/* ---- C342 pure helpers (stub computes FOR REAL) ---------- */
+
+/* lp_unpack_box_name: item.name.ifBlank { "Unpacked Item" }.
+ * Blank = empty or all ASCII whitespace (D-C342-3). Returns 0
+ * ok, 1 bad argument / too small. */
+int lp_unpack_box_name(const char* name, char* out, size_t out_len);
+
+/* lp_unpack_title: "Unpacking <name>" (Working), "Unpacked
+ * <name>" (Done), "Could not unpack <name>" (Error), "" (Idle).
+ * Returns 0 ok, 1 bad argument / bad kind / too small. */
+int lp_unpack_title(LpUnpackProgressKind kind, const char* item_name,
+                    char* out, size_t out_len);
+
+/* lp_unpack_done_summary: "Copied N item(s) into \"<box>\"."
+ * — singular "item" for exactly 1, "items" otherwise (the
+ * Kotlin `if (copied == 1) "" else "s"`). Returns 0 ok, 1 bad
+ * argument / too small. */
+int lp_unpack_done_summary(int32_t copied, const char* box_name,
+                           char* out, size_t out_len);
+
+/* lp_unpack_empty_reason: "No copyable items were found inside
+ * \"<box>\" (it may use a touch-to-unpack script — try wearing
+ * or touching it in-world)." — the empty-contents error, with
+ * the box name embedded. Returns 0 ok, 1 bad argument / too
+ * small. */
+int lp_unpack_empty_reason(const char* box_name,
+                           char* out, size_t out_len);
+
+/* lp_unpack_is_dismissable: the banner offers Dismiss only when
+ * NOT Working (Working has no dismiss button). Returns 1
+ * dismissable, 0 not. */
+int lp_unpack_is_dismissable(LpUnpackProgressKind kind);
+
+/* lp_inventory_unpack_offered: the "Unpack Box (Rez & Copy
+ * Contents)" sheet row is offered ONLY for assetType == 6
+ * (ASSET_OBJECT). Returns 1 offered, 0 not. */
+int lp_inventory_unpack_offered(int32_t asset_type);
+
+/* lp_texture_preview_validate: textureDataToImageBitmap's guard
+ * — width/height must be > 0 and the RGBA8 buffer must hold at
+ * least width*height*4 bytes. Returns 0 ok, 1 bad argument
+ * (too small / non-positive / overflow). */
+int lp_texture_preview_validate(int32_t width, int32_t height,
+                                size_t buffer_bytes);
+
+/* lp_texture_preview_rgba8_to_argb8888_upright: the flip —
+ * TextureData stores row 0 at the bottom (SL v = 0); the
+ * preview flips vertically into ARGB_8888 pixels
+ * (a<<24)|(r<<16)|(g<<8)|b. dst must hold width*height
+ * uint32_t. Returns 0 ok, 1 bad argument / too small. */
+int lp_texture_preview_rgba8_to_argb8888_upright(const uint8_t* src,
+                                                 size_t src_len,
+                                                 int32_t width,
+                                                 int32_t height,
+                                                 uint32_t* dst,
+                                                 size_t dst_len);
+
+/* Zoom / pan clamps (InventoryTexturePreviewDialog):
+ * zoom clamped [1, 4]; pan clamped +/-360; pan resets (returns
+ * 1) when zoom <= 1.01; a preset counts as active when
+ * |zoom - preset| < 0.25. */
+float lp_texture_preview_zoom_clamp(float zoom);
+float lp_texture_preview_pan_clamp(float value);
+int lp_texture_preview_pan_reset(float zoom);
+int lp_texture_preview_preset_active(float zoom, float preset);
+
+/* lp_texture_preview_info_text: "<w> x <h>px - RGBA (alpha)" /
+ * "<w> x <h>px - RGB opaque". Returns 0 ok, 1 bad argument /
+ * too small. */
+int lp_texture_preview_info_text(int32_t width, int32_t height,
+                                 int has_alpha,
+                                 char* out, size_t out_len);
+
+/* Notecard editor pure rules (NotecardEditorDialog):
+ * canSave = !saving && (!isCreate || title not blank);
+ * isDirty = isCreate || body != initialBody; byteCount is the
+ * UTF-8 BYTE length of the body (strlen in C). */
+int lp_notecard_editor_can_save(int is_create, int saving,
+                                int title_blank);
+int lp_notecard_editor_is_dirty(int is_create, const char* body,
+                                const char* initial_body);
+size_t lp_notecard_editor_byte_count(const char* body);
+
+/* lp_notecard_clean_name / lp_notecard_clean_desc:
+ * createNotecardAsync's cleanName / cleanDesc — trim (ASCII
+ * whitespace, D-C342-3), name blank -> "New Note", take(63) /
+ * take(127) bytes. A blank description cleans to "". Returns 0
+ * ok, 1 bad argument / too small. */
+int lp_notecard_clean_name(const char* name, char* out, size_t out_len);
+int lp_notecard_clean_desc(const char* description,
+                           char* out, size_t out_len);
+
+/* lp_inventory_is_wear_folder_item: wearFolderOutfitItems wears
+ * assetType 5 (clothing), 13 (body part) and 6 (object) only.
+ * Returns 1 wearable, 0 not. */
+int lp_inventory_is_wear_folder_item(int32_t asset_type);
+
+/* lp_inventory_wear_folder_notice: the folder-chip / sheet
+ * notice after wearFolderOutfitItems. worn > 0:
+ * "Wearing/adding N outfit item(s) from \"<folder>\".";
+ * worn == 0 and the folder contents were loaded:
+ * "No wearable items found in this folder."; worn == 0 and
+ * not loaded: "No loaded wearable items inside \"<folder>\".
+ * Open the folder first to load its contents." Returns 0 ok,
+ * 1 bad argument / too small. */
+int lp_inventory_wear_folder_notice(int32_t worn,
+                                    const char* folder_name,
+                                    int loaded,
+                                    char* out, size_t out_len);
+
+/* ---- C342 counted session verbs (stub: LP_NOT_LINKED) ---------- */
+/*
+ * All of these return LP_NOT_LINKED until the base export lands
+ * (see the BASE FOLLOW-UP note above) and never rez, copy,
+ * delete, upload, or wear anything. NULL required pointers
+ * return LP_INVALID_ARGUMENT.
+ *
+ * lp_unpack_start mirrors ViewerHost.unpackBoxItem(item): gates
+ * on CONNECTED (not connected posts Error "Not connected to a
+ * region." and returns LP_OK — the flow started, it just failed
+ * fast); then rezzes the box, polls 16 x 300 ms for the new
+ * root non-avatar object (preferring a name match ignoring
+ * case, else owner == self, else the first candidate), inspects
+ * it, requests its task inventory, polls 14 x 350 ms for
+ * contents, creates a folder of the box name under the item's
+ * parent (falling back to the parent folder id on failure),
+ * copies each entry with 60 ms between copies
+ * (MoveTaskInventory), waits 350 ms, deletes the temporary box,
+ * refreshes the destination folder, and posts Done with
+ * "Copied N item(s) into \"<box>\".". Empty contents deletes
+ * the box and posts the empty error. Any exception posts Error
+ * with the message (or "Unpacking failed."); cancellation
+ * rethrows and posts nothing.
+ *
+ * lp_texture_preview_fetch mirrors host.textures.awaitTexture:
+ * downloads + J2K-decodes the texture and returns the bottom-up
+ * RGBA8 mip 0 (use lp_texture_preview_rgba8_to_argb8888_upright
+ * to flip it). rgba_len must hold width*height*4 bytes.
+ *
+ * lp_notecard_create mirrors ViewerSession.createNotecardAsync:
+ * CreateInventoryItem (assetType = 7, invType = 7), 4 polls
+ * (450 ms then 600 ms) for the server-assigned item, falling
+ * back to a synthetic item (id = the transaction id) when it
+ * never materializes; uploads bodyText via saveNotecardText
+ * only when the item materialized AND bodyText is non-empty.
+ * out_item_id receives the item id (37-char UUID string).
+ *
+ * lp_notecard_save_text mirrors ViewerSession.saveNotecardText:
+ * two-step UpdateNotecardAgentInventory capability upload
+ * (step 1: 30 s, step 2: 45 s; state must be "complete");
+ * out_new_asset_id receives the new asset id, or "" when the
+ * region returns none.
+ *
+ * lp_notecard_fetch_text mirrors host.session.fetchNotecardText
+ * (the Edit flow's initial-text load).
+ *
+ * lp_inventory_wear_folder_outfit mirrors
+ * ViewerSession.wearFolderOutfitItems: dispatches
+ * rezSingleAttachmentFromInv (attachmentPt 0) for every loaded
+ * wearable/attachment item in the folder; out_count receives
+ * the dispatched count (0 when none found or RLVa-restricted).
+ *
+ * lp_inventory_rez_item / lp_object_inspect /
+ * lp_task_inventory_request / lp_task_inventory_copy_to_folder
+ * / lp_object_delete are the unpack engine's underlying verbs
+ * (rezInventoryItem / inspectObject / requestTaskInventory /
+ * copyTaskInventoryToFolder = MoveTaskInventory / deleteObject);
+ * the shell's observable end is lp_unpack_*, these are declared
+ * so the export contract is complete.
+ */
+LpStatus lp_unpack_start(const LpInventoryItem* item);
+LpStatus lp_unpack_state_get(LpUnpackState* out);
+LpStatus lp_unpack_dismiss(void);
+LpStatus lp_texture_preview_fetch(const char* asset_id,
+                                  uint8_t* rgba_out, size_t rgba_len,
+                                  int32_t* out_width,
+                                  int32_t* out_height,
+                                  int32_t* out_has_alpha);
+LpStatus lp_notecard_create(const char* folder_id, const char* name,
+                            const char* body_text,
+                            const char* description,
+                            char* out_item_id,
+                            size_t out_item_id_len);
+LpStatus lp_notecard_save_text(const char* item_id,
+                               const char* plain_text,
+                               char* out_new_asset_id,
+                               size_t out_new_asset_id_len);
+LpStatus lp_notecard_fetch_text(const char* item_id,
+                                char* out, size_t out_len);
+LpStatus lp_inventory_wear_folder_outfit(const char* folder_id,
+                                         int32_t* out_count);
+LpStatus lp_inventory_rez_item(const char* item_id);
+LpStatus lp_object_inspect(int64_t local_id);
+LpStatus lp_task_inventory_request(int64_t local_id);
+LpStatus lp_task_inventory_copy_to_folder(int64_t local_id,
+                                         const char* folder_id,
+                                         const char* item_id);
+LpStatus lp_object_delete(int64_t local_id);
 
 }
 #endif

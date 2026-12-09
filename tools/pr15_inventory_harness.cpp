@@ -440,9 +440,12 @@ int main() {
         check("object taps to the action sheet",
               lp_inventory_primary_tap_decision(6, &tap) == 0 &&
               tap == LP_INVENTORY_TAP_ACTION_SHEET);
-        check("texture taps to the action sheet",
+        /* C342: a60b1d1c routes texture taps to the preview, not
+         * the action sheet — mirrors the Android test change in
+         * the same commit (InventoryActionLogicTest). */
+        check("texture taps to the texture preview",
               lp_inventory_primary_tap_decision(0, &tap) == 0 &&
-              tap == LP_INVENTORY_TAP_ACTION_SHEET);
+              tap == LP_INVENTORY_TAP_TEXTURE_PREVIEW);
         check("primary tap rejects NULL out",
               lp_inventory_primary_tap_decision(3, nullptr) != 0);
     }

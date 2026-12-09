@@ -15977,3 +15977,91 @@ out first and lands pre-filled) wait on the .so + Qt 6. Presence
 queued; the rest of a60b1d1c (shopping tools, QuickPrefsDrawer,
 login changes, WorldScreen rework, core ViewerSession changes) is
 queued for cycles 342+.
+
+## Mirror cycle 342 — Inventory Shopping Tools: Quick Unpacker + texture preview + notecard editor + wear folder (Dec 9, 2026)
+
+Mirror target: InventoryShoppingToolsUi from Android a60b1d1c
+("feat(viewer): add new UI layout packs and movement preferences",
+v2.0.0.106). STATE.md session lock: CLEAR — cycle 341 completed
+Dec 8 23:5x CST, no session in flight. Disk 55 GB free — AT the
+55 GB floor; NO downloads, source-only. Base-seed NOT to be
+touched (U-67 in flight there). NO WORK-QUEUE claim — shopping
+tools live in Android's own app/ + trunk core, not linkpoint-base.
+Android parity spec (mirror-inventoryshopping-parity-spec.md)
+does NOT exist — worked from the Android blobs fetched fresh this
+cycle via the GitHub API and SHA-verified.
+
+Pinned from the fetched blobs, NOT from the brief alone:
+InventoryShoppingToolsUi.kt blob e9572564 (25,891 B / 608 lines),
+InventoryActionLogic.kt blob 0f92479c (5,802 B / 155 lines),
+InventoryActionLogicTest.kt blob 6d013be9 (8,219 B / 178 lines),
+ViewerHost.kt blob a5451036 (85,979 B / 1890 lines;
+UnpackProgressState :121-127, unpackProgress :261, unpackBoxItem
+:1785-1889), InfoScreens.kt blob c4caaec8 (102,338 B; "Unpack
+Box (Rez & Copy Contents)" sheet row, assetType == 6 only,
+"Wear / Add (N)" folder chip, Edit / New notecard wiring).
+ViewerSession.kt trunk verbs (saveNotecardText /
+createNotecardAsync / copyTaskInventoryToFolder /
+wearFolderOutfitItems) pinned from the a60b1d1c commit patch
+(17,750 bytes; the contents API refuses that file, so no blob
+SHA this cycle — the patch text is the record).
+
+Landed: C342 shopping-tools C ABI contract in
+include/linkpoint_base.h (+385 lines: LpUnpackProgressKind /
+LpUnpackState, poll constants 16x300 ms / 14x350 ms / 60 ms /
+350 ms, texture zoom/pan constants, notecard 63/127 bounds, 19
+pure helpers, 13 counted session verbs); tap enum gains
+LP_INVENTORY_TAP_TEXTURE_PREVIEW = 3 and texture now routes to
+it (D-C342-1); tools/shopping_tools_harness.cpp (136 checks) +
+stub extension (pure companions computed FOR REAL, session
+verbs fail honestly as LP_NOT_LINKED); docs/C342-SHOPPING-TOOLS-
+PARAMETERS.md (Qt 6 consumption: texture preview dialog,
+notecard editor dialog, unpack banner, sheet rows; V1–V16
+vectors; traps); CMakeLists.txt (shopping_tools_harness
+target); README.md (126 harnesses / 12562 checks). The pr15 S6
+texture check is updated to TEXTURE_PREVIEW — mirroring the
+Android test change in the same commit, not a Linux invention.
+
+Decisions (named in the header): D-C342-1 tap extension;
+D-C342-2 engine shape (counted verbs + pure helpers, no
+per-frame tick; poll constants pinned for the export); D-C342-3
+ASCII-only blank/trim + byte take (D-C340-1 class); D-C342-4
+fixed buffers are the ABI bound (D261 convention); D-C342-5 no
+ViewerNotice symbol; D-C342-6 no texture-store symbol reuse.
+
+One real catch owned in-cycle: the first harness run failed
+1/136 — lp_unpack_is_dismissable returned 1 for an unknown kind
+(99); the harness expects fail-closed (0). Fixed in the stub
+(switch with default 0). The first compile also carried two
+-Wstringop-truncation warnings from strncpy of 36-char UUIDs
+into 37-char buffers; replaced with snprintf — zero warnings
+now.
+
+Verified: shopping_tools_harness compiles clean (g++
+-std=c++17 -Wall -Wextra, zero warnings) + runs, 136/136 [ok];
+full suite TOTAL 12562 [ok] across 126 harnesses (12426
+cycle-341 baseline + 136 shopping_tools — exact; sorted diff
+vs scratch-c341-linux/run_all.log shows zero drift, only the
+new shopping_tools_harness line; pr15 count unchanged at 201),
+0 "[FAIL]" lines anywhere, zero compile warnings, all exits 0.
+Run log at Linux goal hidden_files/scratch-c342-linux/run_all.log
+(binaries removed after the run, logs kept; stub compiled once
+to stub.o and reused). Local OpenSim answers on 127.0.0.1:9000
+(HTTP 404 = grid listening; grid was UP at cycle start and at
+cycle close, no restore needed); nothing downloaded; /tmp
+harness binaries removed; disk 55 GB at close (AT the floor).
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base
+.so link (no C ABI export yet — NONE of the unpack / notecard
+/ wear verbs exist in linkpoint-base; read-only check this
+cycle found only fetchInventoryFolder + createInventoryFolder
+in base-seed ViewerSession.kt; the export must add
+rezInventoryItem, inspectObject, requestTaskInventory,
+copyTaskInventoryToFolder, deleteObject, createNotecardAsync,
+saveNotecardText, fetchNotecardText, wearFolderOutfitItems, plus
+the texture fetch behind awaitTexture); live shopping-tools
+legs (real boxed-object unpack, real J2K texture preview,
+notecard create/edit round-trip, wear-folder from Received
+Items) wait on the .so + Qt 6. QuickPrefsDrawer, login changes,
+WorldScreen rework, core ViewerSession changes, and
+PresenceAndLogsUi remain queued for cycles 343+.

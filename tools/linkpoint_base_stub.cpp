@@ -18449,6 +18449,9 @@ int lp_inventory_primary_tap_decision(int32_t asset_type,
         *out = LP_INVENTORY_TAP_LANDMARK_TELEPORT_CONFIRM;
     } else if (asset_type == LP_INVENTORY_ASSET_NOTECARD) {
         *out = LP_INVENTORY_TAP_NOTECARD_READER;
+    } else if (asset_type == LP_INVENTORY_ASSET_TEXTURE) {
+        /* C342: a60b1d1c routes texture taps to the preview. */
+        *out = LP_INVENTORY_TAP_TEXTURE_PREVIEW;
     } else {
         *out = LP_INVENTORY_TAP_ACTION_SHEET;
     }
@@ -35820,5 +35823,402 @@ LpStatus lp_savedaccount_remove(const char* root_dir,
     return LP_NOT_LINKED; /* no .so yet: nothing persisted */
 }
 
+
+/* ---- C342 Inventory Shopping Tools ---------- */
+/* Mirror cycle 342 (Dec 9, 2026): Android a60b1d1c,
+ * InventoryShoppingToolsUi.kt blob e9572564 (608 lines),
+ * InventoryActionLogic.kt blob 0f92479c (155 lines),
+ * ViewerHost.kt blob a5451036 (unpackBoxItem :1785-1889),
+ * ViewerSession.kt trunk patch (saveNotecardText /
+ * createNotecardAsync / copyTaskInventoryToFolder /
+ * wearFolderOutfitItems), InfoScreens.kt blob c4caaec8. The pure
+ * companions (box name, titles, summaries, texture flip +
+ * zoom/pan clamps, notecard editor rules, wear filter + notice)
+ * are computed FOR REAL here — pure string/number functions
+ * with no session and no I/O, exactly like the chatlog and
+ * saved-accounts companions. Every session verb returns
+ * LP_NOT_LINKED until the base exports it (see the header: none
+ * of rezInventoryItem / inspectObject / requestTaskInventory /
+ * copyTaskInventoryToFolder / deleteObject / createNotecardAsync
+ * / saveNotecardText / fetchNotecardText / wearFolderOutfitItems
+ * exists in linkpoint-base yet). */
+
+static bool c342_is_blank_byte(unsigned char c) {
+    /* Kotlin trim() / isBlank(): chars <= U+0020. Byte-wise: a
+     * multi-byte UTF-8 lead/continuation byte is >= 0x80, so no
+     * multi-byte char is ever trimmed or split (D-C342-3). */
+    return c <= ' ';
+}
+
+static std::string c342_trim(const char* s) {
+    size_t n = std::strlen(s);
+    size_t b = 0;
+    while (b < n && c342_is_blank_byte((unsigned char)s[b])) b++;
+    size_t e = n;
+    while (e > b && c342_is_blank_byte((unsigned char)s[e - 1]))
+        e--;
+    return std::string(s + b, e - b);
+}
+
+static bool c342_is_blank(const char* s) {
+    if (s == nullptr) return true;
+    for (const char* p = s; *p; p++)
+        if (!c342_is_blank_byte((unsigned char)*p)) return false;
+    return true;
+}
+
+/* Copy src into dst when it fits; returns false (dst untouched)
+ * when it does not. Fixed buffers ARE the ABI bound (D-C342-4). */
+static bool c342_copy_out(const std::string& src, char* dst,
+                          size_t dst_len) {
+    if (dst == nullptr || dst_len == 0) return false;
+    if (src.size() + 1 > dst_len) return false;
+    std::memcpy(dst, src.data(), src.size());
+    dst[src.size()] = '\0';
+    return true;
+}
+
+int lp_unpack_box_name(const char* name, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return 1;
+    /* item.name.ifBlank { "Unpacked Item" } — a non-blank name
+     * is used verbatim (no trim). */
+    std::string b = c342_is_blank(name)
+        ? std::string(LP_UNPACK_BOX_NAME_FALLBACK)
+        : std::string(name == nullptr ? "" : name);
+    return c342_copy_out(b, out, out_len) ? 0 : 1;
+}
+
+int lp_unpack_title(LpUnpackProgressKind kind, const char* item_name,
+                    char* out, size_t out_len) {
+    if (item_name == nullptr || out == nullptr || out_len == 0)
+        return 1;
+    std::string t;
+    switch (kind) {
+        case LP_UNPACK_IDLE: t = ""; break;
+        case LP_UNPACK_WORKING: t = "Unpacking "; break;
+        case LP_UNPACK_DONE: t = "Unpacked "; break;
+        case LP_UNPACK_ERROR: t = "Could not unpack "; break;
+        default: return 1;
+    }
+    if (kind != LP_UNPACK_IDLE) t += item_name;
+    return c342_copy_out(t, out, out_len) ? 0 : 1;
+}
+
+int lp_unpack_done_summary(int32_t copied, const char* box_name,
+                           char* out, size_t out_len) {
+    if (copied < 0 || box_name == nullptr || out == nullptr ||
+        out_len == 0)
+        return 1;
+    /* "Copied N item(s) into \"<box>\"." — singular only for 1. */
+    std::string s = "Copied " + std::to_string(copied) + " item";
+    if (copied != 1) s += "s";
+    s += " into \"";
+    s += box_name;
+    s += "\".";
+    return c342_copy_out(s, out, out_len) ? 0 : 1;
+}
+
+int lp_unpack_empty_reason(const char* box_name,
+                           char* out, size_t out_len) {
+    if (box_name == nullptr || out == nullptr || out_len == 0)
+        return 1;
+    /* Verbatim, em dash included (U+2014). */
+    std::string s = "No copyable items were found inside \"";
+    s += box_name;
+    s += "\" (it may use a touch-to-unpack script \xE2\x80\x94 try wearing or touching it in-world).";
+    return c342_copy_out(s, out, out_len) ? 0 : 1;
+}
+
+int lp_unpack_is_dismissable(LpUnpackProgressKind kind) {
+    /* The banner offers Dismiss only when NOT Working; an
+     * unknown kind is not dismissable (fail closed). */
+    switch (kind) {
+        case LP_UNPACK_IDLE:
+        case LP_UNPACK_DONE:
+        case LP_UNPACK_ERROR: return 1;
+        default: return 0;
+    }
+}
+
+int lp_inventory_unpack_offered(int32_t asset_type) {
+    /* "Unpack Box (Rez & Copy Contents)" is offered ONLY for
+     * assetType == 6 (ASSET_OBJECT). */
+    return asset_type == LP_INVENTORY_ASSET_OBJECT ? 1 : 0;
+}
+
+int lp_texture_preview_validate(int32_t width, int32_t height,
+                                size_t buffer_bytes) {
+    if (width <= 0 || height <= 0) return 1;
+    int64_t need = (int64_t)width * (int64_t)height * 4;
+    if ((int64_t)buffer_bytes < need) return 1;
+    return 0;
+}
+
+int lp_texture_preview_rgba8_to_argb8888_upright(const uint8_t* src,
+                                                 size_t src_len,
+                                                 int32_t width,
+                                                 int32_t height,
+                                                 uint32_t* dst,
+                                                 size_t dst_len) {
+    if (src == nullptr || dst == nullptr) return 1;
+    if (lp_texture_preview_validate(width, height, src_len) != 0)
+        return 1;
+    if (dst_len < (size_t)width * (size_t)height) return 1;
+    for (int32_t y = 0; y < height; y++) {
+        /* TextureData stores row 0 at the bottom (SL v = 0). */
+        int32_t src_row = height - 1 - y;
+        size_t src_base = (size_t)src_row * (size_t)width * 4;
+        size_t dst_base = (size_t)y * (size_t)width;
+        for (int32_t x = 0; x < width; x++) {
+            size_t s = src_base + (size_t)x * 4;
+            uint32_t r = src[s];
+            uint32_t g = src[s + 1];
+            uint32_t b = src[s + 2];
+            uint32_t a = src[s + 3];
+            dst[dst_base + x] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+    return 0;
+}
+
+float lp_texture_preview_zoom_clamp(float zoom) {
+    /* Kotlin coerceIn(1f, 4f): NaN passes through both
+     * comparisons, so NaN stays NaN — same here. */
+    if (zoom < LP_TEXTURE_PREVIEW_ZOOM_MIN)
+        return LP_TEXTURE_PREVIEW_ZOOM_MIN;
+    if (zoom > LP_TEXTURE_PREVIEW_ZOOM_MAX)
+        return LP_TEXTURE_PREVIEW_ZOOM_MAX;
+    return zoom;
+}
+
+float lp_texture_preview_pan_clamp(float value) {
+    if (value < -LP_TEXTURE_PREVIEW_PAN_LIMIT)
+        return -LP_TEXTURE_PREVIEW_PAN_LIMIT;
+    if (value > LP_TEXTURE_PREVIEW_PAN_LIMIT)
+        return LP_TEXTURE_PREVIEW_PAN_LIMIT;
+    return value;
+}
+
+int lp_texture_preview_pan_reset(float zoom) {
+    return zoom <= LP_TEXTURE_PREVIEW_PAN_RESET_ZOOM ? 1 : 0;
+}
+
+int lp_texture_preview_preset_active(float zoom, float preset) {
+    return std::fabs(zoom - preset) <
+                   LP_TEXTURE_PREVIEW_PRESET_TOLERANCE
+               ? 1
+               : 0;
+}
+
+int lp_texture_preview_info_text(int32_t width, int32_t height,
+                                 int has_alpha,
+                                 char* out, size_t out_len) {
+    if (width <= 0 || height <= 0 || out == nullptr || out_len == 0)
+        return 1;
+    /* "<w> x <h>px - RGBA (alpha)" / "<w> x <h>px - RGB opaque"
+     * (U+00D7 MULTIPLICATION SIGN, U+00B7 MIDDLE DOT). */
+    std::string s = std::to_string(width);
+    s += " \xC3\x97 ";
+    s += std::to_string(height);
+    s += "px \xC2\xB7 ";
+    s += has_alpha ? "RGBA (alpha)" : "RGB opaque";
+    return c342_copy_out(s, out, out_len) ? 0 : 1;
+}
+
+int lp_notecard_editor_can_save(int is_create, int saving,
+                                int title_blank) {
+    /* canSave = !saving && (!isCreate || title not blank). */
+    if (saving) return 0;
+    if (is_create && title_blank) return 0;
+    return 1;
+}
+
+int lp_notecard_editor_is_dirty(int is_create, const char* body,
+                                const char* initial_body) {
+    /* isDirty = isCreate || body != initialBody. */
+    if (is_create) return 1;
+    if (body == nullptr && initial_body == nullptr) return 0;
+    if (body == nullptr || initial_body == nullptr) return 1;
+    return std::strcmp(body, initial_body) != 0 ? 1 : 0;
+}
+
+size_t lp_notecard_editor_byte_count(const char* body) {
+    /* UTF-8 BYTE length — strlen in C. */
+    return body == nullptr ? 0 : std::strlen(body);
+}
+
+int lp_notecard_clean_name(const char* name, char* out, size_t out_len) {
+    if (name == nullptr || out == nullptr || out_len == 0) return 1;
+    /* cleanName: trim, blank -> "New Note", take(63) BYTES
+     * (Kotlin takes UTF-16 units — ASCII-identical, D-C342-3). */
+    std::string t = c342_trim(name);
+    if (t.empty()) t = "New Note";
+    if (t.size() > (size_t)LP_NOTECARD_NAME_MAX)
+        t.resize((size_t)LP_NOTECARD_NAME_MAX);
+    return c342_copy_out(t, out, out_len) ? 0 : 1;
+}
+
+int lp_notecard_clean_desc(const char* description,
+                           char* out, size_t out_len) {
+    if (description == nullptr || out == nullptr || out_len == 0)
+        return 1;
+    std::string t = c342_trim(description);
+    if (t.size() > (size_t)LP_NOTECARD_DESC_MAX)
+        t.resize((size_t)LP_NOTECARD_DESC_MAX);
+    return c342_copy_out(t, out, out_len) ? 0 : 1;
+}
+
+int lp_inventory_is_wear_folder_item(int32_t asset_type) {
+    return asset_type == LP_INVENTORY_ASSET_CLOTHING ||
+                   asset_type == LP_INVENTORY_ASSET_BODY_PART ||
+                   asset_type == LP_INVENTORY_ASSET_OBJECT
+               ? 1
+               : 0;
+}
+
+int lp_inventory_wear_folder_notice(int32_t worn,
+                                    const char* folder_name,
+                                    int loaded,
+                                    char* out, size_t out_len) {
+    if (folder_name == nullptr || out == nullptr || out_len == 0)
+        return 1;
+    std::string s;
+    if (worn > 0) {
+        s = "Wearing/adding " + std::to_string(worn) + " outfit item";
+        if (worn != 1) s += "s";
+        s += " from \"";
+        s += folder_name;
+        s += "\".";
+    } else if (loaded) {
+        s = "No wearable items found in this folder.";
+    } else {
+        s = "No loaded wearable items inside \"";
+        s += folder_name;
+        s += "\". Open the folder first to load its contents.";
+    }
+    /* Over-long folder names truncate the NAME to fit (the fixed
+     * wording never truncates); the notice is still complete
+     * when the folder name fits. */
+    if (s.size() + 1 > out_len) {
+        if (worn > 0 || !loaded) {
+            std::string fixed_pre;
+            std::string fixed_post;
+            if (worn > 0) {
+                fixed_pre = "Wearing/adding " + std::to_string(worn) +
+                            " outfit item";
+                if (worn != 1) fixed_pre += "s";
+                fixed_pre += " from \"";
+                fixed_post = "\".";
+            } else {
+                fixed_pre = "No loaded wearable items inside \"";
+                fixed_post =
+                    "\". Open the folder first to load its contents.";
+            }
+            if (out_len - 1 < fixed_pre.size() + fixed_post.size())
+                return 1;
+            size_t budget = out_len - 1 - fixed_pre.size() -
+                            fixed_post.size();
+            s = fixed_pre +
+                std::string(folder_name).substr(0, budget) + fixed_post;
+        } else {
+            return 1;
+        }
+    }
+    return c342_copy_out(s, out, out_len) ? 0 : 1;
+}
+
+/* ---- C342 counted session verbs (stub: LP_NOT_LINKED) ---- */
+
+LpStatus lp_unpack_start(const LpInventoryItem* item) {
+    if (item == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: nothing rezzed */
+}
+
+LpStatus lp_unpack_state_get(LpUnpackState* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: no flow exists */
+}
+
+LpStatus lp_unpack_dismiss(void) {
+    return LP_NOT_LINKED; /* no .so yet: nothing to dismiss */
+}
+
+LpStatus lp_texture_preview_fetch(const char* asset_id,
+                                  uint8_t* rgba_out, size_t rgba_len,
+                                  int32_t* out_width,
+                                  int32_t* out_height,
+                                  int32_t* out_has_alpha) {
+    if (asset_id == nullptr || rgba_out == nullptr ||
+        out_width == nullptr || out_height == nullptr ||
+        out_has_alpha == nullptr)
+        return LP_INVALID_ARGUMENT;
+    (void)rgba_len;
+    return LP_NOT_LINKED; /* no .so yet: no texture fetch */
+}
+
+LpStatus lp_notecard_create(const char* folder_id, const char* name,
+                            const char* body_text,
+                            const char* description,
+                            char* out_item_id,
+                            size_t out_item_id_len) {
+    if (folder_id == nullptr || name == nullptr ||
+        body_text == nullptr || description == nullptr ||
+        out_item_id == nullptr || out_item_id_len == 0)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: nothing created */
+}
+
+LpStatus lp_notecard_save_text(const char* item_id,
+                               const char* plain_text,
+                               char* out_new_asset_id,
+                               size_t out_new_asset_id_len) {
+    if (item_id == nullptr || plain_text == nullptr ||
+        out_new_asset_id == nullptr || out_new_asset_id_len == 0)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: nothing uploaded */
+}
+
+LpStatus lp_notecard_fetch_text(const char* item_id,
+                                char* out, size_t out_len) {
+    if (item_id == nullptr || out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: nothing fetched */
+}
+
+LpStatus lp_inventory_wear_folder_outfit(const char* folder_id,
+                                         int32_t* out_count) {
+    if (folder_id == nullptr || out_count == nullptr)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: nothing worn */
+}
+
+LpStatus lp_inventory_rez_item(const char* item_id) {
+    if (item_id == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: nothing rezzed */
+}
+
+LpStatus lp_object_inspect(int64_t local_id) {
+    (void)local_id;
+    return LP_NOT_LINKED; /* no .so yet: no object query */
+}
+
+LpStatus lp_task_inventory_request(int64_t local_id) {
+    (void)local_id;
+    return LP_NOT_LINKED; /* no .so yet: no task inventory */
+}
+
+LpStatus lp_task_inventory_copy_to_folder(int64_t local_id,
+                                         const char* folder_id,
+                                         const char* item_id) {
+    if (folder_id == nullptr || item_id == nullptr)
+        return LP_INVALID_ARGUMENT;
+    (void)local_id;
+    return LP_NOT_LINKED; /* no .so yet: nothing copied */
+}
+
+LpStatus lp_object_delete(int64_t local_id) {
+    (void)local_id;
+    return LP_NOT_LINKED; /* no .so yet: nothing deleted */
+}
 
 } // extern "C"
