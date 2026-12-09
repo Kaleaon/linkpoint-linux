@@ -40646,4 +40646,146 @@ LpStatus lp_d261_ao_sit_latch_step(LpD261AoSitLatch* latch,
     return LP_OK;
 }
 
+/* ---- Mirror cycle 357: activeContent dispatcher (pure) ---- */
+
+LpStatus lp_root_tab_label(LpRootTab tab, char* out, size_t out_len) {
+    const char* label = nullptr;
+    switch (tab) {
+        case LP_ROOT_TAB_CHAT: label = LP_ROOT_TAB_LABEL_CHAT; break;
+        case LP_ROOT_TAB_PEOPLE:
+            label = LP_ROOT_TAB_LABEL_PEOPLE;
+            break;
+        case LP_ROOT_TAB_RADAR: label = LP_ROOT_TAB_LABEL_RADAR; break;
+        case LP_ROOT_TAB_MAP: label = LP_ROOT_TAB_LABEL_MAP; break;
+        case LP_ROOT_TAB_WORLD: label = LP_ROOT_TAB_LABEL_WORLD; break;
+        case LP_ROOT_TAB_MORE: label = LP_ROOT_TAB_LABEL_MORE; break;
+        default: return LP_INVALID_ARGUMENT;
+    }
+    if (!presence_copy_fit(out, out_len, label))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpRootTab lp_root_tab_for_ordinal(int32_t ordinal) {
+    if (ordinal < 0 || ordinal >= LP_ROOT_TAB_COUNT)
+        return LP_ROOT_TAB_NONE;
+    return static_cast<LpRootTab>(ordinal);
+}
+
+LpRootScreen lp_active_content_screen_for_tab(LpRootTab tab) {
+    switch (tab) {
+        case LP_ROOT_TAB_CHAT: return LP_ROOT_SCREEN_CHAT_SCREEN;
+        case LP_ROOT_TAB_PEOPLE:
+            return LP_ROOT_SCREEN_FRIENDS_SCREEN;
+        case LP_ROOT_TAB_RADAR: return LP_ROOT_SCREEN_RADAR_SCREEN;
+        case LP_ROOT_TAB_MAP: return LP_ROOT_SCREEN_MAP_SCREEN;
+        case LP_ROOT_TAB_WORLD: return LP_ROOT_SCREEN_WORLD_VIEWPORT;
+        case LP_ROOT_TAB_MORE: return LP_ROOT_SCREEN_MORE_SCREEN;
+        default: return LP_ROOT_SCREEN_NONE;
+    }
+}
+
+LpStatus lp_active_content_screen_name(LpRootScreen screen,
+                                       char* out, size_t out_len) {
+    const char* name = nullptr;
+    switch (screen) {
+        case LP_ROOT_SCREEN_CHAT_SCREEN:
+            name = LP_ROOT_SCREEN_NAME_CHAT;
+            break;
+        case LP_ROOT_SCREEN_FRIENDS_SCREEN:
+            name = LP_ROOT_SCREEN_NAME_FRIENDS;
+            break;
+        case LP_ROOT_SCREEN_RADAR_SCREEN:
+            name = LP_ROOT_SCREEN_NAME_RADAR;
+            break;
+        case LP_ROOT_SCREEN_MAP_SCREEN:
+            name = LP_ROOT_SCREEN_NAME_MAP;
+            break;
+        case LP_ROOT_SCREEN_WORLD_VIEWPORT:
+            name = LP_ROOT_SCREEN_NAME_WORLD;
+            break;
+        case LP_ROOT_SCREEN_MORE_SCREEN:
+            name = LP_ROOT_SCREEN_NAME_MORE;
+            break;
+        default: return LP_INVALID_ARGUMENT;
+    }
+    if (!presence_copy_fit(out, out_len, name))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_active_content_screen_mounted_by_dispatcher(
+    LpRootTab tab, int32_t* mounted) {
+    if (mounted == nullptr) return LP_INVALID_ARGUMENT;
+    if (lp_active_content_screen_for_tab(tab) ==
+        LP_ROOT_SCREEN_NONE)
+        return LP_INVALID_ARGUMENT;
+    *mounted = 1;
+    return LP_OK;
+}
+
+int32_t lp_active_content_zen_scaffold(LpRootTab tab, int32_t zen) {
+    return (tab == LP_ROOT_TAB_WORLD && zen != 0) ? 1 : 0;
+}
+
+int32_t lp_active_content_split_cockpit(LpRootTab tab, int32_t is_zen,
+                                        float avail_width_dp,
+                                        int32_t split_enabled) {
+    return (tab == LP_ROOT_TAB_WORLD && is_zen == 0 &&
+            avail_width_dp >=
+                LP_ACTIVE_CONTENT_SPLIT_COCKPIT_BREAKPOINT_DP &&
+            split_enabled != 0) ? 1 : 0;
+}
+
+int32_t lp_active_content_split_expand_visible(
+    LpRootTab tab, int32_t is_zen, float avail_width_dp,
+    int32_t split_enabled) {
+    return (tab == LP_ROOT_TAB_WORLD && is_zen == 0 &&
+            avail_width_dp >=
+                LP_ACTIVE_CONTENT_SPLIT_COCKPIT_BREAKPOINT_DP &&
+            split_enabled == 0) ? 1 : 0;
+}
+
+int32_t lp_active_content_keep_world_ready(
+    int32_t keep_world_in_background, int32_t world_visited,
+    LpRootTab tab) {
+    return (keep_world_in_background != 0 && world_visited != 0 &&
+            tab != LP_ROOT_TAB_WORLD &&
+            lp_active_content_screen_for_tab(tab) !=
+                LP_ROOT_SCREEN_NONE) ? 1 : 0;
+}
+
+int32_t lp_active_content_autopilot_banner_visible(
+    LpRootTab tab, int32_t is_zen) {
+    if (is_zen != 0) return 0;
+    if (tab == LP_ROOT_TAB_RADAR) return 0;
+    return lp_active_content_screen_for_tab(tab) !=
+                   LP_ROOT_SCREEN_NONE ? 1 : 0;
+}
+
+float lp_active_content_radar_yaw_deg(float body_yaw_radians) {
+    return static_cast<float>(
+        -body_yaw_radians * 180.0 / 3.14159265358979323846);
+}
+
+float lp_active_content_radar_cone_start_deg(float yaw_deg) {
+    return yaw_deg - LP_ACTIVE_CONTENT_RADAR_CONE_HALF_DEG;
+}
+
+LpStatus lp_active_content_radar_defaults(
+    int32_t* show_map_backdrop, int32_t* tap_to_teleport_mode) {
+    if (show_map_backdrop == nullptr ||
+        tap_to_teleport_mode == nullptr)
+        return LP_INVALID_ARGUMENT;
+    *show_map_backdrop = LP_ACTIVE_CONTENT_RADAR_BACKDROP_DEFAULT;
+    *tap_to_teleport_mode =
+        LP_ACTIVE_CONTENT_RADAR_TAP_TELEPORT_DEFAULT;
+    return LP_OK;
+}
+
+int32_t lp_active_content_more_settings_redirect(
+    int32_t open_settings_requested) {
+    return open_settings_requested != 0 ? 1 : 0;
+}
+
 } // extern "C"

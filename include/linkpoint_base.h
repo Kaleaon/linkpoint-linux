@@ -53532,6 +53532,438 @@ LpStatus lp_d261_ao_sit_latch_step(LpD261AoSitLatch* latch,
  * exists — the feed reads the same inputs, it does not
  * re-dispatch them). */
 
+/* =====================================================================
+ * Mirror cycle 357 (Dec 9, 2026): the Apple mount decision —
+ * Android's activeContent dispatcher pattern (Android
+ * a60b1d1c "feat(viewer): add new UI layout packs and
+ * movement preferences", v2.0.0.106 "Linkpoint 2.0.4",
+ * LIVE; remote Android main d7557524; parent
+ * cea65f1af32c09f2a428309244150adcc2b96224).
+ * Depends on R1 (cycle 349), R2 (cycle 350), R3 (cycle
+ * 351), R4 (cycle 352) and R5 (cycle 353): the NavChrome
+ * enum (cycle 337, completed cycle 348), the
+ * chrome -> shell dispatch (cycle 353,
+ * lp_designpackshells_shell_for_chrome), the radar scope
+ * contract (cycle 351, LpRadarAvatar / lp_radar_*), the
+ * More hub (cycle 352, LpMoreScreen / lp_more_*), the
+ * presence contract (cycle 343, lp_presence_status_label
+ * / lp_presence_account_label) and the movement dispatch
+ * (cycle 346, LpMovementInput / lp_movement_dispatch)
+ * are consumed here, not re-landed.
+ *
+ * THE GAP THIS CLOSES: cycle 353 landed the chrome ->
+ * shell dispatch (which shell frames the content) but
+ * NOT the tab -> screen dispatch (which screen IS the
+ * content). Grep over the header before this cycle found
+ * no LpTab / tab -> screen symbol anywhere: the six-arm
+ * activeContent dispatcher, the content-slot rule and
+ * the per-mount host-input table had no contract symbol.
+ * This section lands exactly that — the dispatcher, not
+ * the screens (their internals are cycles 1/343/351/352
+ * and the radar/map/chat contracts).
+ *
+ * What changed (all line numbers are head-blob lines;
+ * Root.kt head blob
+ * 18fa1635f1171abffbc2b5e452f6180025ac969a, 2401 lines,
+ * vs parent blob
+ * 11a3bd14b40b4e5e97cb753623b5e0200623df77, 2102 lines;
+ * PeopleScreens.kt head blob
+ * 4f540701fcd24eb4fc0d0ec661bd0d05b0dad377 (1182 lines,
+ * 61,276 B); MoreScreens.kt head blob
+ * 4af3a13174960ac511ec1173c9be0203259113f9 (1294 lines,
+ * 63,386 B); all three blobs re-fetched FRESH via
+ * gh_fetch.py --blob this cycle and SHA-1-verified
+ * locally, all MATCH):
+ *  - Tab enum (Root.kt :62-:69): six tabs in ordinal
+ *    order — CHAT ("Chat", Chat icon), PEOPLE
+ *    ("People", People), RADAR ("Radar", Radar), MAP
+ *    ("Map", Map), WORLD ("World", ViewInAr), MORE
+ *    ("More", MoreHoriz). Ordinals are the Kotlin enum
+ *    ordinals 0..5.
+ *  - activeContent (Root.kt :222-:288): a movableContentOf
+ *    keyed by host — `movableContentOf { currentTab: Tab,
+ *    isZen: Boolean, toggleZen: () -> Unit -> ... }` — so
+ *    each screen's internal state (and WorldScreen's
+ *    live Filament WorldRenderer) survives ANY layout
+ *    pack swap, tab swap, split-cockpit toggle or
+ *    rotation. The dispatcher owns, in order:
+ *      1. Banners when !isZen: OffersBanner always;
+ *         AutoPilotStatusBanner on every tab EXCEPT
+ *         RADAR (currentTab != Tab.RADAR); then
+ *         ScriptPermissionBanner + ScriptDialogCard.
+ *      2. The content box (weight 1f): split cockpit
+ *         when currentTab == WORLD && !isZen &&
+ *         availWidth >= 840 dp && splitCockpitEnabled
+ *         (world 0.64f + AdaptiveSplitCockpitPane
+ *         0.36f); else a full box holding the
+ *         background world viewport when currentTab !=
+ *         WORLD && keepWorldReady, then the `when
+ *         (currentTab)` six-arm switch:
+ *           CHAT  -> ChatScreen(host)
+ *           PEOPLE -> FriendsScreen(host)
+ *           RADAR -> RadarScreen(host)
+ *           MAP   -> MapScreen(host)
+ *           WORLD -> worldViewport(true, isZen,
+ *                      toggleZen) { tab = Tab.CHAT }
+ *                    + the split-cockpit expand button
+ *                    when !isZen && availWidth >=
+ *                    840 dp && !splitCockpitEnabled
+ *                    (48 dp, testTag
+ *                    "split_cockpit_expand")
+ *           MORE  -> MoreScreen(host)
+ *      3. Trailing, always: ErrorRecoveryModal(host,
+ *         onNavigateFallback = { tab = it }) +
+ *         TeleportModalSheet(session).
+ *  - The shells take ONLY a content slot (Root.kt
+ *    :297/:322/:338/:355/:372/:389/:406/:423/:440/
+ *    :457/:474/:491, all twelve arms identical):
+ *    `content = activeContent(tab, false)
+ *    { zenMode = !zenMode }` plus the same 12 arguments
+ *    (title / subtitle / balance / selectedTab / isWide
+ *    / snack / host / onSelectTab / onOpenBalance /
+ *    onOpenMyProfile / onOpenAppearance / onLogout).
+ *    A shell NEVER mounts a screen itself; the
+ *    dispatcher owns the tab -> screen switch.
+ *  - Zen mode (Root.kt :291-:300): when zenMode && tab
+ *    == WORLD the app renders its own Scaffold with
+ *    `activeContent(tab, true) { zenMode = false }` —
+ *    zero window insets, no shell at all.
+ *  - Wide breakpoint (Root.kt :303): maxWidth >= 680 dp
+ *    is the wide (rail) form — already pinned by cycle
+ *    353 (lp_designpackshells_wide_breakpoint_dp);
+ *    this section REUSES it, no new breakpoint symbol
+ *    (D-C357-3). The 840 dp split-cockpit breakpoint
+ *    is a SEPARATE predicate, WORLD-only.
+ *  - keepWorldReady (Root.kt :240/:257-:259): when
+ *    keepWorldInBackground && worldVisited, the world
+ *    viewport stays mounted (invisible, isWorldVisible
+ *    = false) behind every non-WORLD tab so the
+ *    renderer is never torn down; its focusChat sets
+ *    tab = CHAT.
+ *  - worldViewport (Root.kt :201-:214): movableContentOf
+ *    keyed by host, re-keyed by renderEngineBackend
+ *    (Filament <-> OpenGL ES swaps tear the engine +
+ *    SurfaceView down cleanly); WorldScreen(host,
+ *    isActive, zenMode, onToggleZen, onFocusChat,
+ *    onOpenGraphicsSettings = { openSettingsRequested
+ *    = true; tab = Tab.MORE }).
+ *  - RADAR mount inputs (PeopleScreens.kt :462-:488,
+ *    :794-:829): host.session.nearby / region / friends
+ *    / mutedIds / autoPilot; self point `me =
+ *    region?.position`; heading cone (50 deg FOV wedge)
+ *    oriented by host.session.bodyYawRadians —
+ *    yawDeg = -toDegrees(bodyYawRadians); showMapBackdrop
+ *    default true, tapToTeleportMode default true
+ *    (rememberSaveable); navChrome + crtEnabled dress
+ *    the scope (R3 pinned the scope backdrop + shape /
+ *    surface / border per chrome); radarSummary =
+ *    RadarAccessibility.summarizeRadar(nearby, me).
+ *  - MORE mount inputs (MoreScreens.kt :212-:241,
+ *    :300-:311): host.session.presenceConfig (presence
+ *    dot + label ride the cycle-343 contract);
+ *    resident title = host.activeAccountLabel() (the
+ *    cycle-341 saved-account label), PIP_BOY brackets
+ *    + uppercases it ("[ LABEL ]"); openSettingsRequested
+ *    drives the hub into SETTINGS (returnScreen = null);
+ *    hubSpacing = SettingsThemeStyle.listSpacing(layout)
+ *    (R1, coerced by lp_more_hub_spacing).
+ *  - CHAT / PEOPLE / MAP mounts take host only
+ *    (ChatScreen(host), FriendsScreen(host),
+ *    MapScreen(host)) — no per-mount inputs beyond the
+ *    session the host already carries.
+ *
+ * Decisions (named in the header):
+ *  D-C357-1 The dispatcher is a pure tab -> screen
+ *    table; every screen takes host only. The WORLD arm
+ *    is the worldViewport movable content, not a screen
+ *    composable — the screen enum names it
+ *    WORLD_VIEWPORT, and the doc says so.
+ *  D-C357-2 Content-slot rule: a shell takes only a
+ *    content slot + the 12 arguments; it never mounts a
+ *    screen itself. lp_active_content_screen_mounted_by_
+ *    dispatcher pins it: 1 for every one of the six
+ *    tabs, LP_INVALID_ARGUMENT for NONE / unknown.
+ *  D-C357-3 Wide breakpoint 680 dp is REUSED from cycle
+ *    353 (lp_designpackshells_wide_breakpoint_dp) —
+ *    no new symbol; the harness re-pins it as
+ *    non-regression. The 840 dp split-cockpit
+ *    breakpoint is its own predicate
+ *    (lp_active_content_split_cockpit), WORLD-only.
+ *  D-C357-4 Radar yaw: yawDeg = -toDegrees(
+ *    bodyYawRadians) — the minus is part of the pin
+ *    (PeopleScreens.kt :796); the heading cone is a
+ *    50 deg FOV wedge, yawDeg +/- 25 deg. The cone is
+ *    drawn from the self point; no cone symbol beyond
+ *    the yaw conversion + the wedge half-angle.
+ *  D-C357-5 Radar defaults are pinned as the
+ *    rememberSaveable initials: showMapBackdrop = 1,
+ *    tapToTeleportMode = 1. The shell stores the
+ *    toggled values; the contract pins only the
+ *    initials.
+ *  D-C357-6 keepWorldReady: the background viewport is
+ *    mounted iff keepWorldInBackground && worldVisited
+ *    && currentTab != WORLD; its focusChat sets tab =
+ *    CHAT. The predicate is pure; the mount itself is
+ *    Qt shell behaviour.
+ *  D-C357-7 MORE mount consumes the cycle-341 label
+ *    (lp_presence_account_label) and the cycle-343
+ *    presence (lp_presence_status_label /
+ *    lp_more_presence_dot_role) — no new label /
+ *    presence symbol here. The PIP_BOY bracket +
+ *    uppercase of the resident title is a MoreScreens
+ *    rule (:304-:308), pinned in the doc, not a
+ *    symbol.
+ *  D-C357-8 Forward/back untouched — grep over the
+ *    activeContent body + the three blobs for
+ *    setMovement / dispatch / joystick returns zero
+ *    movement-dispatch hits; no dispatch symbol is
+ *    declared or touched; LpMovementInput keeps fwd
+ *    and turn as SEPARATE int32 fields and
+ *    lp_movement_dispatch is unchanged. This piece
+ *    adds NO style-change call site, so the D-C350-6
+ *    NEUTRAL-reset rule is restated, not re-landed.
+ *  D-C357-9 V-910.1 stands, not touched — LCARS
+ *    chat-bar input 20/10/20/10 + feed 16/8/8/8
+ *    re-pinned in the harness as non-regression;
+ *    activeContent does not touch WorldChatBar.
+ *  D-C357-10 Banners are dispatcher-owned: OffersBanner
+ *    always, AutoPilotStatusBanner on every tab EXCEPT
+ *    RADAR, ScriptPermissionBanner + ScriptDialogCard
+ *    after them, all shown only when !isZen.
+ *    ErrorRecoveryModal + TeleportModalSheet are
+ *    dispatcher-owned trailing content, always
+ *    mounted. The harness pins the RADAR banner
+ *    exception (auto-pilot banner hidden on RADAR).
+ *  D-C357-11 Zen scaffold: 1 iff tab == WORLD && zen —
+ *    the zen Scaffold replaces the shell entirely
+ *    (zero insets); the shell arms always call
+ *    activeContent(tab, false).
+ *  D-C357-12 Fixed buffers are the ABI bound (tab /
+ *    screen names are #defines; string helpers return
+ *    LP_INVALID_ARGUMENT on a NULL / too-small out).
+ *
+ * FORWARD/BACK on Linux is UNTOUCHED by this contract:
+ * no movement symbol is declared or touched. This
+ * section adds NO session verb — every mount takes the
+ * host the shell already holds, and every value the
+ * dispatcher reads (nearby / region / friends /
+ * mutedIds / autoPilot / bodyYawRadians / presence /
+ * account label) is already contracted elsewhere.
+ * The pure companions are computed FOR REAL by the stub.
+ *
+ * Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no ChatScreen / FriendsScreen /
+ * RadarScreen / MapScreen / MoreScreen internals symbol
+ * (their contracts are cycles 1/343/351/352 + the
+ * radar/map/chat contracts); no WorldScreen internals
+ * symbol (cycle 346 owns the movement dispatch; the
+ * renderer is a later chunk); no split-cockpit pane
+ * symbol (AdaptiveSplitCockpitPane is shell UI); no
+ * banner symbol (OffersBanner / AutoPilotStatusBanner /
+ * ScriptPermissionBanner / ScriptDialogCard are
+ * dispatcher-owned composables, their contents are
+ * already contracted); no ErrorRecoveryModal /
+ * TeleportModalSheet symbol (trailing content, already
+ * contracted); no Qt widget / Filament / renderer
+ * symbol; no setMovement dispatch symbol. */
+
+/* One root tab: the Tab enum (Root.kt :62-:69), in
+ * Kotlin ordinal order. NONE means no tab. */
+typedef enum LpRootTab {
+    LP_ROOT_TAB_NONE = -1,
+    LP_ROOT_TAB_CHAT = 0,
+    LP_ROOT_TAB_PEOPLE = 1,
+    LP_ROOT_TAB_RADAR = 2,
+    LP_ROOT_TAB_MAP = 3,
+    LP_ROOT_TAB_WORLD = 4,
+    LP_ROOT_TAB_MORE = 5
+} LpRootTab;
+
+#define LP_ROOT_TAB_COUNT 6
+
+/* One mounted screen: the activeContent `when
+ * (currentTab)` arm (Root.kt :260-:281). WORLD_VIEWPORT
+ * is the worldViewport movable content, not a screen
+ * composable (D-C357-1). */
+typedef enum LpRootScreen {
+    LP_ROOT_SCREEN_NONE = 0,
+    LP_ROOT_SCREEN_CHAT_SCREEN = 1,
+    LP_ROOT_SCREEN_FRIENDS_SCREEN = 2,
+    LP_ROOT_SCREEN_RADAR_SCREEN = 3,
+    LP_ROOT_SCREEN_MAP_SCREEN = 4,
+    LP_ROOT_SCREEN_WORLD_VIEWPORT = 5,
+    LP_ROOT_SCREEN_MORE_SCREEN = 6
+} LpRootScreen;
+
+/* Tab labels (Root.kt :62-:69): "Chat" / "People" /
+ * "Radar" / "Map" / "World" / "More". */
+#define LP_ROOT_TAB_LABEL_CHAT "Chat"
+#define LP_ROOT_TAB_LABEL_PEOPLE "People"
+#define LP_ROOT_TAB_LABEL_RADAR "Radar"
+#define LP_ROOT_TAB_LABEL_MAP "Map"
+#define LP_ROOT_TAB_LABEL_WORLD "World"
+#define LP_ROOT_TAB_LABEL_MORE "More"
+
+/* Screen composable names (Root.kt :260-:281). */
+#define LP_ROOT_SCREEN_NAME_CHAT "ChatScreen"
+#define LP_ROOT_SCREEN_NAME_FRIENDS "FriendsScreen"
+#define LP_ROOT_SCREEN_NAME_RADAR "RadarScreen"
+#define LP_ROOT_SCREEN_NAME_MAP "MapScreen"
+#define LP_ROOT_SCREEN_NAME_WORLD "worldViewport"
+#define LP_ROOT_SCREEN_NAME_MORE "MoreScreen"
+
+/* Split-cockpit breakpoint (Root.kt :240): availWidth
+ * >= 840 dp, WORLD-only. Distinct from the 680 dp wide
+ * breakpoint (D-C357-3). */
+#define LP_ACTIVE_CONTENT_SPLIT_COCKPIT_BREAKPOINT_DP 840.0f
+
+/* Split-cockpit pane weights (Root.kt :243-:250):
+ * world 0.64, pane 0.36. */
+#define LP_ACTIVE_CONTENT_SPLIT_WORLD_WEIGHT 0.64f
+#define LP_ACTIVE_CONTENT_SPLIT_PANE_WEIGHT 0.36f
+
+/* Radar heading-cone wedge (PeopleScreens.kt :794-:806):
+ * 50 deg FOV, i.e. yawDeg +/- 25 deg. */
+#define LP_ACTIVE_CONTENT_RADAR_CONE_FOV_DEG 50.0f
+#define LP_ACTIVE_CONTENT_RADAR_CONE_HALF_DEG 25.0f
+
+/* Radar toggle initials (PeopleScreens.kt :486-:487,
+ * rememberSaveable defaults, D-C357-5). */
+#define LP_ACTIVE_CONTENT_RADAR_BACKDROP_DEFAULT 1
+#define LP_ACTIVE_CONTENT_RADAR_TAP_TELEPORT_DEFAULT 1
+
+/* Split-cockpit expand button (Root.kt :267-:277):
+ * 48 dp min size, testTag "split_cockpit_expand". */
+#define LP_ACTIVE_CONTENT_SPLIT_EXPAND_MIN_DP 48.0f
+#define LP_ACTIVE_CONTENT_SPLIT_EXPAND_TAG "split_cockpit_expand"
+
+/*
+ * lp_root_tab_label — the Tab label: "Chat" / "People" /
+ * "Radar" / "Map" / "World" / "More" (Root.kt :62-:69).
+ * Pure. Returns LP_INVALID_ARGUMENT for a NULL /
+ * too-small out or a NONE / unknown tab.
+ */
+LpStatus lp_root_tab_label(LpRootTab tab, char* out, size_t out_len);
+
+/*
+ * lp_root_tab_for_ordinal — the Tab for a Kotlin enum
+ * ordinal 0..5 (CHAT 0, PEOPLE 1, RADAR 2, MAP 3,
+ * WORLD 4, MORE 5). Pure. Returns LP_ROOT_TAB_NONE
+ * for an ordinal outside 0..5.
+ */
+LpRootTab lp_root_tab_for_ordinal(int32_t ordinal);
+
+/*
+ * lp_active_content_screen_for_tab — the activeContent
+ * `when (currentTab)` dispatch as a pure table
+ * (Root.kt :260-:281): CHAT -> ChatScreen, PEOPLE ->
+ * FriendsScreen, RADAR -> RadarScreen, MAP ->
+ * MapScreen, WORLD -> worldViewport, MORE ->
+ * MoreScreen. Pure. Returns LP_ROOT_SCREEN_NONE for a
+ * NONE / unknown tab.
+ */
+LpRootScreen lp_active_content_screen_for_tab(LpRootTab tab);
+
+/*
+ * lp_active_content_screen_name — the mounted screen's
+ * composable name: "ChatScreen" / "FriendsScreen" /
+ * "RadarScreen" / "MapScreen" / "worldViewport" /
+ * "MoreScreen". Pure. Returns LP_INVALID_ARGUMENT for
+ * a NULL / too-small out or a NONE / unknown screen.
+ */
+LpStatus lp_active_content_screen_name(LpRootScreen screen,
+                                       char* out, size_t out_len);
+
+/*
+ * lp_active_content_screen_mounted_by_dispatcher — the
+ * content-slot rule (D-C357-2): 1 for every one of the
+ * six tabs — every screen is mounted through the
+ * dispatcher, never directly by a shell. Pure.
+ * Returns LP_INVALID_ARGUMENT for a NONE / unknown
+ * tab.
+ */
+LpStatus lp_active_content_screen_mounted_by_dispatcher(
+    LpRootTab tab, int32_t* mounted);
+
+/*
+ * lp_active_content_zen_scaffold — 1 iff tab == WORLD
+ * && zen != 0 (D-C357-11): the zen Scaffold replaces
+ * the shell entirely (Root.kt :291-:300, zero window
+ * insets, activeContent(tab, true)). Pure.
+ */
+int32_t lp_active_content_zen_scaffold(LpRootTab tab, int32_t zen);
+
+/*
+ * lp_active_content_split_cockpit — 1 iff the split
+ * cockpit is used (Root.kt :240): currentTab == WORLD
+ * && !isZen && availWidth >= 840 dp &&
+ * splitCockpitEnabled. Pure.
+ */
+int32_t lp_active_content_split_cockpit(LpRootTab tab, int32_t is_zen,
+                                        float avail_width_dp,
+                                        int32_t split_enabled);
+
+/*
+ * lp_active_content_split_expand_visible — 1 iff the
+ * split-cockpit expand button shows (Root.kt :267):
+ * WORLD arm, !isZen, availWidth >= 840 dp,
+ * !splitCockpitEnabled. Pure.
+ */
+int32_t lp_active_content_split_expand_visible(
+    LpRootTab tab, int32_t is_zen, float avail_width_dp,
+    int32_t split_enabled);
+
+/*
+ * lp_active_content_keep_world_ready — 1 iff the world
+ * viewport stays mounted behind a non-WORLD tab
+ * (Root.kt :257-:259, D-C357-6): keepWorldInBackground
+ * && worldVisited && currentTab != WORLD. Pure.
+ */
+int32_t lp_active_content_keep_world_ready(
+    int32_t keep_world_in_background, int32_t world_visited,
+    LpRootTab tab);
+
+/*
+ * lp_active_content_autopilot_banner_visible — the
+ * AutoPilotStatusBanner rule (Root.kt :227-:234,
+ * D-C357-10): shown when !isZen on every tab EXCEPT
+ * RADAR. Pure.
+ */
+int32_t lp_active_content_autopilot_banner_visible(
+    LpRootTab tab, int32_t is_zen);
+
+/*
+ * lp_active_content_radar_yaw_deg — the radar heading
+ * angle (PeopleScreens.kt :796, D-C357-4): yawDeg =
+ * -toDegrees(bodyYawRadians). Pure.
+ */
+float lp_active_content_radar_yaw_deg(float body_yaw_radians);
+
+/*
+ * lp_active_content_radar_cone_start_deg — the heading
+ * cone's start angle (PeopleScreens.kt :806): yawDeg -
+ * 25 deg. Pure.
+ */
+float lp_active_content_radar_cone_start_deg(float yaw_deg);
+
+/*
+ * lp_active_content_radar_defaults — the RadarScreen
+ * toggle initials (PeopleScreens.kt :486-:487,
+ * D-C357-5): showMapBackdrop = 1, tapToTeleportMode =
+ * 1. Pure. Returns LP_INVALID_ARGUMENT for a NULL
+ * out.
+ */
+LpStatus lp_active_content_radar_defaults(
+    int32_t* show_map_backdrop, int32_t* tap_to_teleport_mode);
+
+/*
+ * lp_active_content_more_settings_redirect — 1 iff the
+ * More hub must open SETTINGS on mount (MoreScreens.kt
+ * :215-:222): openSettingsRequested is set. Pure.
+ */
+int32_t lp_active_content_more_settings_redirect(
+    int32_t open_settings_requested);
+
 }
 #endif
 

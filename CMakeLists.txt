@@ -2709,3 +2709,20 @@ add_executable(appearancepicker_harness
     tools/appearancepicker_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(appearancepicker_harness PRIVATE include)
+
+# activecontent_harness — mirror cycle 357 (Dec 9, 2026):
+# Android a60b1d1c activeContent dispatcher (Tab enum +
+# six-arm tab -> screen dispatch + content-slot rule +
+# zen scaffold + split cockpit + keepWorldReady +
+# auto-pilot banner rule + radar yaw/cone/defaults +
+# More settings redirect). The pure helpers are computed
+# FOR REAL by the stub (120 checks); there are ZERO
+# counted session verbs in this section — every mount
+# takes the host the shell already holds. Same standing
+# as the other harnesses: a CONTRACT CHECK ONLY. No Qt 6
+# build, no Filament on this VM, no live leg (see
+# docs/C357-ACTIVECONTENT-PARAMETERS.md).
+add_executable(activecontent_harness
+    tools/activecontent_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(activecontent_harness PRIVATE include)
