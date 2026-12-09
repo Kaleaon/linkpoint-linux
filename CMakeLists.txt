@@ -2562,3 +2562,19 @@ add_executable(quickprefs_harness
     tools/quickprefs_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(quickprefs_harness PRIVATE include)
+
+# worldscreen_dispatch_harness — mirror cycle 346 (Dec 9, 2026):
+# Android a60b1d1c WorldScreen rework, movement-dispatch half
+# W1–W4 (state-change / 96 ms dispatch, 160 ms nav-key pulses,
+# viewport focus helper, 220 ms DPad hold suppression). The pure
+# companions (dispatch decision + yaw thresholds, axis/fast
+# resolution, pulse map, DPad hold gate, focus gate) are computed
+# FOR REAL by the stub (125 checks); every counted session verb
+# fails honestly as LP_NOT_LINKED. Same standing as the other
+# harnesses: a CONTRACT CHECK ONLY. No Qt 6 build, no Filament
+# on this VM, no live leg (see
+# docs/C346-WORLDSCREEN-DISPATCH-PARAMETERS.md).
+add_executable(worldscreen_dispatch_harness
+    tools/worldscreen_dispatch_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(worldscreen_dispatch_harness PRIVATE include)

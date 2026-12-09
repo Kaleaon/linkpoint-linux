@@ -37093,4 +37093,215 @@ LpStatus lp_quickprefs_clear_fixed_environment(void) {
     return LP_NOT_LINKED; /* no .so yet: no fixed env to clear */
 }
 
+/* ---- WorldScreen movement dispatch, W1–W4 (mirror cycle 346) ------ */
+/* Pure companions computed FOR REAL (dispatch decision, pulse
+ * map, DPad hold gate, focus gate); the counted session verbs
+ * fail honestly as LP_NOT_LINKED. */
+
+static int dispatch_axis_in_range(int32_t v) {
+    return v >= -1 && v <= 1;
+}
+
+static int dispatch_flag_is_bool(int32_t v) {
+    return v == 0 || v == 1;
+}
+
+LpStatus lp_movement_dispatch_state_defaults(
+    LpMovementDispatchState* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    out->last_fwd = 0;
+    out->last_strafe = 0;
+    out->last_up = 0;
+    out->last_turn = 0;
+    out->last_fly = 0;
+    out->last_mouselook = 0;
+    out->last_yaw = 0.0f;
+    out->move_refresh_accum_ms = 0;
+    return LP_OK;
+}
+
+int32_t lp_movement_resolve_axis(int32_t hw, int32_t touch) {
+    return hw != 0 ? hw : touch;
+}
+
+int32_t lp_movement_run_fast(int32_t stick_active,
+                             int32_t run_detent) {
+    if (stick_active == 0) return 1;
+    return run_detent == 1 ? 1 : 0;
+}
+
+int32_t lp_movement_has_input(const LpMovementInput* in) {
+    if (in == nullptr) return 0;
+    return (in->fwd != 0 || in->strafe != 0 || in->up != 0 ||
+            in->turn != 0) ? 1 : 0;
+}
+
+int32_t lp_movement_yaw_changed(float cur_yaw, float last_yaw,
+                                int32_t has_input) {
+    const float threshold =
+        has_input != 0 ? LP_DISPATCH_YAW_THRESHOLD_INPUT
+                       : LP_DISPATCH_YAW_THRESHOLD_IDLE;
+    float d = cur_yaw - last_yaw;
+    if (d < 0.0f) d = -d;
+    return d > threshold ? 1 : 0;
+}
+
+int32_t lp_movement_should_dispatch(
+    const LpMovementDispatchState* last,
+    const LpMovementInput* cur, float cur_yaw,
+    int32_t autopilot_idle, int64_t step_ms,
+    LpMovementDispatchState* next) {
+    if (last == nullptr || cur == nullptr || next == nullptr)
+        return -1;
+    const int32_t has_input = lp_movement_has_input(cur);
+    const int32_t state_changed =
+        (cur->fwd != last->last_fwd ||
+         cur->strafe != last->last_strafe ||
+         cur->up != last->last_up ||
+         cur->turn != last->last_turn ||
+         cur->fly != last->last_fly ||
+         cur->mouselook != last->last_mouselook) ? 1 : 0;
+    const int32_t yaw_changed =
+        lp_movement_yaw_changed(cur_yaw, last->last_yaw, has_input);
+    const int64_t accum = last->move_refresh_accum_ms + step_ms;
+    const int32_t should =
+        (state_changed != 0 ||
+         (has_input != 0 &&
+          (accum >= LP_DISPATCH_CADENCE_MS || yaw_changed != 0)) ||
+         (has_input == 0 && yaw_changed != 0 &&
+          autopilot_idle != 0)) ? 1 : 0;
+    next->last_fwd = last->last_fwd;
+    next->last_strafe = last->last_strafe;
+    next->last_up = last->last_up;
+    next->last_turn = last->last_turn;
+    next->last_fly = last->last_fly;
+    next->last_mouselook = last->last_mouselook;
+    next->last_yaw = last->last_yaw;
+    next->move_refresh_accum_ms = accum;
+    if (should != 0) {
+        next->last_fwd = cur->fwd;
+        next->last_strafe = cur->strafe;
+        next->last_up = cur->up;
+        next->last_turn = cur->turn;
+        next->last_fly = cur->fly;
+        next->last_mouselook = cur->mouselook;
+        next->last_yaw = cur_yaw;
+        next->move_refresh_accum_ms = 0;
+    }
+    return should;
+}
+
+LpStatus lp_movement_pulse_for_action(LpWorldAction action,
+                                      LpMovementPulse* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    out->action = action;
+    out->duration_ms = LP_KEY_TAP_PULSE_MS;
+    out->orbit_step_rad = 0.0f;
+    switch (action) {
+    case LP_WORLD_MOVE_FORWARD:
+        out->channel = LP_MOVEMENT_PULSE_FWD;
+        out->dir = 1;
+        return LP_OK;
+    case LP_WORLD_MOVE_BACKWARD:
+        out->channel = LP_MOVEMENT_PULSE_FWD;
+        out->dir = -1;
+        return LP_OK;
+    case LP_WORLD_STRAFE_LEFT:
+        out->channel = LP_MOVEMENT_PULSE_STRAFE;
+        out->dir = 1;
+        return LP_OK;
+    case LP_WORLD_STRAFE_RIGHT:
+        out->channel = LP_MOVEMENT_PULSE_STRAFE;
+        out->dir = -1;
+        return LP_OK;
+    case LP_WORLD_TURN_LEFT:
+        out->channel = LP_MOVEMENT_PULSE_TURN;
+        out->dir = 1;
+        out->orbit_step_rad = LP_KEY_TAP_TURN_RAD;
+        return LP_OK;
+    case LP_WORLD_TURN_RIGHT:
+        out->channel = LP_MOVEMENT_PULSE_TURN;
+        out->dir = -1;
+        out->orbit_step_rad = LP_KEY_TAP_TURN_RAD;
+        return LP_OK;
+    case LP_WORLD_JUMP_FLY_UP:
+        out->channel = LP_MOVEMENT_PULSE_VERTICAL;
+        out->dir = 1;
+        return LP_OK;
+    case LP_WORLD_CROUCH_FLY_DOWN:
+        out->channel = LP_MOVEMENT_PULSE_VERTICAL;
+        out->dir = -1;
+        return LP_OK;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+int32_t lp_dpad_click_suppressed(int64_t press_started_ms,
+                                 int64_t click_ms) {
+    if (press_started_ms <= 0) return 0;
+    return (click_ms - press_started_ms) >=
+                   LP_DPAD_HOLD_THRESHOLD_MS ? 1 : 0;
+}
+
+int64_t lp_dpad_press_duration(int64_t press_started_ms,
+                               int64_t click_ms) {
+    if (press_started_ms <= 0) return 0;
+    return click_ms - press_started_ms;
+}
+
+int32_t lp_viewport_focus_should_request(int32_t visible,
+                                         int32_t overlay_open,
+                                         int32_t text_input_focused,
+                                         int32_t hud_focused) {
+    return (visible != 0 && overlay_open == 0 &&
+            text_input_focused == 0 && hud_focused == 0) ? 1 : 0;
+}
+
+LpStatus lp_movement_dispatch(const LpMovementInput* in,
+                              float yaw, int32_t from_autopilot) {
+    (void)yaw;
+    if (in == nullptr) return LP_INVALID_ARGUMENT;
+    if (!dispatch_axis_in_range(in->fwd) ||
+        !dispatch_axis_in_range(in->strafe) ||
+        !dispatch_axis_in_range(in->up) ||
+        !dispatch_axis_in_range(in->turn))
+        return LP_INVALID_ARGUMENT;
+    if (!dispatch_flag_is_bool(in->fly) ||
+        !dispatch_flag_is_bool(in->mouselook) ||
+        !dispatch_flag_is_bool(in->fast))
+        return LP_INVALID_ARGUMENT;
+    if (from_autopilot != 0) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: no setMovement sent */
+}
+
+LpStatus lp_movement_pulse(LpWorldAction action) {
+    LpMovementPulse pulse;
+    const LpStatus rc = lp_movement_pulse_for_action(action, &pulse);
+    if (rc != LP_OK) return rc;
+    (void)pulse;
+    return LP_NOT_LINKED; /* no .so yet: no pulse enqueued */
+}
+
+LpStatus lp_movement_release_holding_key(int32_t key_code) {
+    (void)key_code;
+    return LP_NOT_LINKED; /* no .so yet: no held actions */
+}
+
+LpStatus lp_viewport_request_focus(int32_t clear_compose_focus) {
+    if (!dispatch_flag_is_bool(clear_compose_focus))
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: no viewport widget */
+}
+
+LpStatus lp_movement_autopilot_state(LpMovementAutoPilotState* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: no AutoPilot state */
+}
+
+LpStatus lp_movement_locomotion_snapshot(LpLocomotionState* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: no locomotion snapshot */
+}
+
 } // extern "C"

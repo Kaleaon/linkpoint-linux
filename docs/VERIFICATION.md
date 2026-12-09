@@ -16199,3 +16199,110 @@ teleport, draw/complexity/glow/battery switches -> live
 renderer change) wait on the .so + Qt 6. Login changes,
 WorldScreen rework, and core ViewerSession changes remain queued
 for cycles 345+.
+
+## Cycle 346 — WorldScreen movement dispatch, W1–W4 (Dec 9, 2026)
+
+Mirror target: the movement-dispatch half (W1–W4) of the WorldScreen
+rework from Android a60b1d1c ("feat(viewer): add new UI layout packs
+and movement preferences", v2.0.0.106) — the Joe bug-report fix
+(forward/back buttons only turned). Eighth bounded piece of the rest
+of a60b1d1c (after theme data c337, movement prefs c338, D261 AO
+c339, ChatLogStore c340, SavedAccountProfiles c341, shopping tools
+c342, PresenceAndLogsUi c343, QuickPrefsDrawer c344, login changes
+c345 VERIFIED-ALREADY). STATE.md session lock: CLEAR — cycle 345
+completed Dec 9 ~02:1x CST, no session in flight. Disk 55 GB free —
+AT the 55 GB floor; NO downloads, source-only. Base-seed NOT to be
+touched (U-67 in flight there). NO WORK-QUEUE claim — the dispatch
+lives in Android's own app/ module + trunk core, not linkpoint-base.
+Android parity spec (mirror-worldscreen-dispatch-parity-spec.md)
+does NOT exist — worked from the c346 patches + the session-905
+scope survey directly.
+
+Landed: C346 WorldScreen dispatch C ABI contract in
+include/linkpoint_base.h (+486 lines: LP_DISPATCH_CADENCE_MS 96,
+yaw thresholds 0.02/0.04, KEY_TAP_PULSE_MS 160, KEY_TAP_TURN_RAD
+0.08, STEP_NUDGE_MS 350, STEP_TURN_RAD 0.28,
+DPAD_HOLD_THRESHOLD_MS 220, pulse buffer 32;
+LpMovementAutoPilotState (MOVEMENT infix — the plain
+LP_AUTOPILOT_* names are taken by the existing LpAutoPilotMode
+step enum, which has no Idle), LpMovementInput,
+LpMovementDispatchState, LpLocomotionState, LpMovementPulse +
+channel enum, 9 pure helpers, 6 counted session verbs);
+tools/worldscreen_dispatch_harness.cpp (125 checks) + stub
+extension (pure companions computed FOR REAL, session verbs fail
+honestly as LP_NOT_LINKED); docs/C346-WORLDSCREEN-DISPATCH-
+PARAMETERS.md (Qt 6 consumption, V1–V6 vectors, traps, the
+forward/back answer); CMakeLists.txt (worldscreen_dispatch_harness
+target); README.md (129 harnesses / 13090 checks).
+
+Pinned from the patch text, NOT from the brief alone:
+c346-WorldScreen.patch (1,582 lines) + c346-WorldInput.patch (71
+lines) in the Apple goal's hidden_files/test-vectors/ (extracted
+by the session-905 scope survey from the cea65f1a...a60b1d1c
+compare, 46 files) + cycle346-worldscreen-scope.md +
+WorldScreen.kt blob 005e1121 (112,775 B, pinned in cycle 344) +
+trunk ViewerSession.kt blob f43ea556 (setMovement :5914) + base
+ViewerSession.kt blob 1188ea69 (base setMovement :5157).
+
+Decisions (named in the header): D-C346-1 dispatch state is
+shell-owned and threaded, never a hidden global; D-C346-2 Qt key
+auto-repeat is NOT a pulse (ignore QKeyEvent::isAutoRepeat());
+D-C346-3 the 220 ms hold gate is translated to the on-screen
+pad's click handler, keyboard keys use the pulse path;
+D-C346-4 focus is a Qt widget request gated by the pure helper;
+D-C346-5 from_autopilot is shell-always-0 (export rejects 1);
+D-C346-6 no wire / Filament symbol (orbit step rides the pulse
+struct as data); D-C346-7 the run rule is passed through, not
+decided here; D-C346-8 fixed buffers are the ABI bound, pulse
+buffer 32, 33rd pulse dropped. BASE FOLLOW-UP (specified, not
+faked): B346-1 setMovement shape (turn/mouselook/fromAutoPilot);
+B346-2 AutoPilotState exposure; B346-3 locomotion snapshot;
+B346-4 run-rule divergence (trunk counts strafe, base does not)
+— the export must add all four, U-67 queue.
+
+One real catch owned in-cycle: the first compile failed on
+`LP_AUTOPILOT_FOLLOWING` / `LP_AUTOPILOT_WALKING_TO` colliding
+with the existing LpAutoPilotMode step enum (:44330) — the new
+state enum now carries the MOVEMENT infix
+(LpMovementAutoPilotState, LP_MOVEMENT_AUTOPILOT_*), and the
+header records why the two enums must not be merged.
+
+Forward/back answer (Joe's live bug report): this contract does
+NOT change forward/back movement behaviour on Linux — there is
+no Linux forward/back path to change. This header had NO
+lp_set_movement verb before this cycle (only a comment mention
+at :15008); keyboard/gamepad input rides the U-55 game-control
+engine, untouched here; Linux has no world viewport / DPad /
+forward-back buttons yet. The new lp_movement_dispatch keeps
+fwd and turn as SEPARATE parameters and the pulse map pins
+MOVE_FORWARD/BACKWARD to the fwd channel only, so the Android
+failure mode (forward/back dispatching as turn) cannot be
+expressed through it. The exact future path (Qt key / pad ->
+LpMovementInput.fwd -> lp_movement_dispatch -> base setMovement
+-> AgentUpdate) is recorded in the header and the parameters doc.
+
+Verified: worldscreen_dispatch_harness compiles clean (g++
+-std=c++17 -Wall -Wextra, zero warnings) + runs, 125/125 [ok];
+full suite re-run, all 129 harnesses compile clean (zero
+warnings) + run, TOTAL 13090 [ok] across 129 harnesses (12965
+cycle-345 baseline + 125 worldscreen_dispatch — exact;
+per-harness [ok] counts diffed vs scratch-c344-linux shows zero
+drift, only the new worldscreen_dispatch_harness line; pr15 count
+unchanged at 201), 0 "[FAIL]" lines anywhere (the 26 "FAIL"
+substrings in run_all.log are expected strings on [ok] lines:
+macro MacroOutcome.FAILED enum values, "0 check(s) FAILED"
+summaries, the Pailistia card "FAILED" label), all exits 0. Run
+log at Linux goal hidden_files/scratch-c346-linux/run_all.log.
+Local OpenSim answers on 127.0.0.1:9000 (HTTP 404 = grid
+listening; grid was UP at cycle start and at cycle close, no
+restore needed); nothing downloaded; /tmp harness binaries
+removed; disk 55 GB at close — AT the 55 GB floor.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base
+.so link (no C ABI export yet — NONE of the dispatch verbs exist
+in linkpoint-base; B346-1–B346-4 are the export's work); live
+dispatch legs (state-change / 96 ms refresh / yaw thresholds /
+pulse steps / DPad hold / focus regain vs a live session) wait
+on the .so + the future world viewport. W5–W9 (cockpit, movement
+pad / joystick toggle, Cam/Hover collapse, drawer mounts,
+chat-bar onMessageSent) remain queued for cycle 347+.

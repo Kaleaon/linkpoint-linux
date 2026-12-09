@@ -48916,6 +48916,492 @@ LpStatus lp_quickprefs_apply_sky_preset(
  * Returns LP_NOT_LINKED until the export lands. */
 LpStatus lp_quickprefs_clear_fixed_environment(void);
 
+/* ---- WorldScreen movement dispatch, W1–W4 (mirror cycle 346) -------
+ * Mirror cycle 346 (Dec 9, 2026): the movement-dispatch half
+ * (W1–W4) of the WorldScreen rework in Android remote commit
+ * a60b1d1c "feat(viewer): add new UI layout packs and movement
+ * preferences" (parent cea65f1a; remote Android main d7557524,
+ * v2.0.0.106 "Linkpoint 2.0.4", LIVE). W5–W9 (Compact Essentials
+ * Cockpit, movement pad / joystick toggle, Cam/Hover collapse,
+ * drawer mounts, chat-bar onMessageSent) are the NEXT cycle, NOT
+ * this one. The ThemedToolChrome / WorldChatBar-geometry /
+ * AdaptiveSplitCockpit NavChrome branches are the queued
+ * 4-new-packs piece, NOT this rework.
+ *
+ * Source of truth (read-only): the c346 patches in the Apple
+ * goal's hidden_files/test-vectors/ (c346-WorldScreen.patch,
+ * 1,582 lines; c346-WorldInput.patch, 71 lines — extracted by
+ * the session-905 scope survey from the cea65f1a...a60b1d1c
+ * compare, 46 files) + cycle346-worldscreen-scope.md (session
+ * 905) + WorldScreen.kt blob 005e11213901af53a959f0ea54829bea25f1cc4b
+ * (112,775 B, pinned in cycle 344) + trunk ViewerSession.kt
+ * blob f43ea556 (setMovement :5914) + base ViewerSession.kt
+ * blob 1188ea69 (base setMovement :5157). The Android parity
+ * spec (mirror-worldscreen-dispatch-parity-spec.md) does NOT
+ * exist — this section is pinned from the patch text directly.
+ *
+ * What Android landed, W1–W4 only:
+ *  W1 Movement dispatch reworked (the Joe bug-report fix —
+ *     forward/back buttons only turned). The 16/33 ms loop now
+ *     dispatches on STATE CHANGE (fwd/strafe/vertical/turn/
+ *     fly/mouselook) OR every 96 ms while input is held OR on
+ *     yaw change (threshold 0.02 rad with input, 0.04 without;
+ *     no-input yaw dispatch only while `autoPilot is Idle`).
+ *     Strafe is now dispatched from the stick (was
+ *     hardware-only); `fast` comes from `stick.runDetent`
+ *     (else true). The dispatch call is trunk
+ *     setMovement(forward, strafe, up, yaw, fly, fast,
+ *     turn, mouselook, fromAutoPilot=false).
+ *  W2 Hardware nav-key pulses. New WorldInput.movementPulses
+ *     flow (MutableSharedFlow, buffer 32): a first ACTION_DOWN
+ *     of a holdable key emits a pulse even when ACTION_UP
+ *     arrives between frame ticks. WorldScreen maps
+ *     MOVE_FORWARD/BACKWARD -> fwd pulse, STRAFE_LEFT/RIGHT
+ *     -> strafe pulse, TURN_LEFT/RIGHT -> turn pulse (0.08
+ *     rad), JUMP/CROUCH -> vertical pulse — all 160 ms.
+ *     Companion fix: `releaseAllHoldingKey` now returns Bool;
+ *     an ACTION_UP with changed modifiers still releases a
+ *     held action bound to that physical key, so movement
+ *     never sticks.
+ *  W3 Viewport focus helper `requestViewportFocus(
+ *     clearComposeFocus)` — called on surface touch-down, on
+ *     overlay close, on message sent (WorldChatBar.
+ *     onMessageSent, W9 — NOT this cycle), on surface
+ *     attach/update. This is the 2.0.4 focus half of the
+ *     bug-report fix.
+ *  W4 DPad hold fix. `DirectionalPadButton` records press
+ *     start (SystemClock.uptimeMillis); `onClick` is
+ *     suppressed when the press lasted >= 220 ms (a
+ *     sustained hold already moves via the loop; only a tap
+ *     steps).
+ *  Constants (WorldScreen.kt tail): STEP_NUDGE_MS 350,
+ *  STEP_TURN_RAD 0.28, KEY_TAP_PULSE_MS 160,
+ *  KEY_TAP_TURN_RAD 0.08, DPAD_HOLD_THRESHOLD_MS 220.
+ *
+ * FORWARD/BACK — read this before asking whether this
+ * contract changes forward/back movement on Linux (Joe's
+ * live bug report is Android forward/back buttons only
+ * turning): it does NOT change it, because there is no
+ * Linux forward/back path to change. This header had NO
+ * `lp_set_movement` verb before this cycle (the only prior
+ * mention is a comment at :15008); keyboard/gamepad input
+ * on Linux rides the U-55 game-control engine
+ * (lp_joystick_feed_axes -> AGENT_CONTROL_* flags), which
+ * this cycle does not touch; and Linux has no world
+ * viewport UI, no DPad, and no forward/back buttons yet.
+ * The new lp_movement_dispatch below is a TARGET contract
+ * for the future viewport: it keeps fwd and turn as
+ * SEPARATE parameters and the pulse map pins
+ * MOVE_FORWARD/BACKWARD to the fwd channel only, so the
+ * Android failure mode (forward/back dispatching as turn)
+ * cannot be expressed through it. The exact path
+ * forward/back will take once the viewport lands: Qt key /
+ * on-screen pad -> LpMovementInput.fwd -> lp_movement_
+ * dispatch -> base setMovement(forward=fwd, turn=turn) ->
+ * AgentUpdate. Until the export lands that path is
+ * contract-only (LP_NOT_LINKED).
+ *
+ * BASE GAPS B346-1–B346-4 (base follow-ups, specified not
+ * faked — the verbs below are the documented TARGET
+ * contract the base-side export must satisfy; do NOT touch
+ * base-seed — U-67 in flight there):
+ *  B346-1 setMovement shape. Trunk: setMovement(forward,
+ *     strafe, up, yaw, fly, fast, turn=0, mouselook=false,
+ *     fromAutoPilot=false) — turn -> TURN_LEFT/RIGHT +
+ *     YAW_POS/NEG, mouselook -> MOUSELOOK flag, manual input
+ *     cancels AutoPilot. Base :5157: (forward, strafe, up,
+ *     yaw, fly, fast) — NO turn, NO mouselook, NO
+ *     fromAutoPilot, NO AutoPilot cancel, NO _locomotion
+ *     publish, NO AWAY flag in sendAgentUpdate.
+ *  B346-2 AutoPilotState exposure. Trunk has `autoPilot:
+ *     StateFlow` (Idle / Following / WalkingTo,
+ *     core/model/AutoPilotState); the W1 no-input-yaw
+ *     condition reads it. Base: absent entirely.
+ *  B346-3 Locomotion snapshot. Trunk publishes
+ *     `_locomotion` (AoLocomotionState: forward/strafe/up/
+ *     turn/isFlying/isRunning/isSeated/isGroundSitting)
+ *     from setMovement. Base: absent.
+ *  B346-4 Run-rule divergence. Trunk run = (fast ||
+ *     alwaysRun) && (forward != 0 || strafe != 0) -> FAST_AT
+ *     + ALWAYS_RUN. Base `keyboardRunning = fast &&
+ *     forward != 0` — strafe-only never runs on base, and
+ *     alwaysRun is not consulted. (Known siblings: base
+ *     lacks setLocalHoverHeight / setAlwaysRun /
+ *     setFixedEnvironment / setPresence — the QuickPrefs
+ *     session-verbs gap from cycles 343–344.)
+ *
+ * LINUX DECISIONS (named, D-C346-*):
+ *  D-C346-1 Dispatch state is shell-owned and threaded,
+ *     never hidden in a global: the shell keeps one
+ *     LpMovementDispatchState per session, advances it once
+ *     per frame tick (16 ms, 33 ms when battery-saver /
+ *     targetFps <= 35 — the same stepMs rule as Android),
+ *     and calls lp_movement_dispatch only when
+ *     lp_movement_should_dispatch returns 1. The stub's
+ *     pure companions take the state by value and return
+ *     the next state; no stub global is mutated.
+ *  D-C346-2 Qt key auto-repeat is NOT a pulse. Android
+ *     emits a pulse only on a first ACTION_DOWN with
+ *     repeatCount == 0; the Linux equivalent is to ignore
+ *     QKeyEvent::isAutoRepeat() for the first-down pulse.
+ *     Held keys ride the held-axes path, never the pulse
+ *     path. A pulse is a 160 ms step, not a held state.
+ *  D-C346-3 The 220 ms hold gate is translated, not
+ *     copied: on Linux the "DPad" is the on-screen pad of
+ *     the future world viewport, and the gate applies to
+ *     its click handler (lp_dpad_click_suppressed).
+ *     Keyboard keys never go through a click handler —
+ *     they use the pulse path (W2) instead. A keyboard
+ *     key held >= 220 ms is a hold, not a suppressed tap.
+ *  D-C346-4 Focus is a Qt widget request, not a Compose
+ *     one: requestViewportFocus becomes a
+ *     QWidget::setFocus(Qt::OtherFocusReason) on the
+ *     Filament viewport widget, gated by the pure
+ *     lp_viewport_focus_should_request helper (visible,
+ *     no overlay open, no text input focused, no HUD
+ *     focused). There is no focusManager / surfaceView on
+ *     Linux; the helper is the portable half of W3.
+ *  D-C346-5 from_autopilot is shell-always-0. Manual
+ *     input cancels AutoPilot base-side; the shell never
+ *     sends fromAutoPilot=1 (AutoPilot lives base-side,
+ *     B346-2). A dispatch with from_autopilot=1 is
+ *     rejected as LP_INVALID_ARGUMENT.
+ *  D-C346-6 No wire symbol, no Filament symbol. The
+ *     export sends the AgentUpdate; the shell never sees
+ *     it. The turn pulse's 0.08 rad orbit step is applied
+ *     by the shell to its own camera rig (Android:
+ *     renderer.cameraRig.orbit) — on Linux that rig is the
+ *     future Filament rig, so the step rides the pulse
+ *     struct as data, not as a call.
+ *  D-C346-7 The run rule is passed through, not decided
+ *     here: the dispatch carries `fast` verbatim (stick
+ *     runDetent when the stick is active, else true — the
+ *     Android rule); the (fast || alwaysRun) && (fwd ||
+ *     strafe) decision and the FAST_AT / ALWAYS_RUN flags
+ *     are the export's (B346-4 records the base
+ *     divergence). The shell never sets ALWAYS_RUN itself.
+ *  D-C346-8 Fixed buffers are the ABI bound (D261
+ *     convention): no string crosses this section, so no
+ *     truncation rule is needed; the pulse buffer capacity
+ *     (32) is the only bound, and a 33rd pulse is dropped
+ *     by the export, never queued. */
+
+/* Dispatch cadence (W1): the 96 ms refresh while input is
+ * held. The loop still ticks every 16/33 ms for look/turn/
+ * zoom; only the setMovement dispatch is gated on this. */
+#define LP_DISPATCH_CADENCE_MS 96L
+
+/* Yaw-change thresholds (W1): dispatch on yaw change past
+ * 0.02 rad while input is held, 0.04 rad while idle. The
+ * idle branch additionally requires AutoPilot Idle
+ * (B346-2) — see lp_movement_should_dispatch. */
+#define LP_DISPATCH_YAW_THRESHOLD_INPUT 0.02f
+#define LP_DISPATCH_YAW_THRESHOLD_IDLE 0.04f
+
+/* Key-tap pulse (W2): every pulse lasts 160 ms; a turn
+ * pulse additionally orbits the camera rig by 0.08 rad. */
+#define LP_KEY_TAP_PULSE_MS 160L
+#define LP_KEY_TAP_TURN_RAD 0.08f
+
+/* Step nudge (pre-existing, W2 reuses it with a duration
+ * parameter): a step pulse's default length is 350 ms; a
+ * turn step orbits by 0.28 rad when a full step is taken. */
+#define LP_STEP_NUDGE_MS 350L
+#define LP_STEP_TURN_RAD 0.28f
+
+/* DPad hold threshold (W4): a press lasting >= 220 ms is a
+ * sustained hold, not a tap — its onClick is suppressed. */
+#define LP_DPAD_HOLD_THRESHOLD_MS 220L
+
+/* Pulse buffer capacity (W2): the movementPulses flow holds
+ * 32; a 33rd pulse is dropped, never queued (D-C346-8). */
+#define LP_MOVEMENT_PULSE_BUFFER_CAPACITY 32
+
+/* LpMovementAutoPilotState — trunk core/model/AutoPilotState
+ * (B346-2 target contract): Idle / Following / WalkingTo.
+ * The W1 no-input-yaw dispatch reads Idle only. NOTE the
+ * names carry the MOVEMENT infix on purpose: the plain
+ * LP_AUTOPILOT_* names are TAKEN by the existing
+ * LpAutoPilotMode step enum above (WalkingTo / Following
+ * as lp_auto_pilot_step modes — that enum has no Idle and
+ * is not the StateFlow state). Do NOT rename either. */
+typedef enum LpMovementAutoPilotState {
+    LP_MOVEMENT_AUTOPILOT_IDLE = 0,
+    LP_MOVEMENT_AUTOPILOT_FOLLOWING = 1,
+    LP_MOVEMENT_AUTOPILOT_WALKING_TO = 2
+} LpMovementAutoPilotState;
+
+/* LpMovementInput — one frame tick's resolved movement
+ * input, exactly the arguments of trunk setMovement minus
+ * yaw (yaw rides separately — it is the camera rig's, not
+ * the input's) and minus fromAutoPilot (shell-always-0,
+ * D-C346-5). fwd/strafe/up/turn are -1/0/1; fly/mouselook/
+ * fast are 0/1. Resolution order (Android loop): hardware
+ * axes win over touch/stick/step when non-zero, else the
+ * touch value; `fast` is stick.runDetent when the stick is
+ * active, else true (lp_movement_run_fast). */
+typedef struct LpMovementInput {
+    int32_t fwd;
+    int32_t strafe;
+    int32_t up;
+    int32_t turn;
+    int32_t fly;
+    int32_t mouselook;
+    int32_t fast;
+} LpMovementInput;
+
+/* LpMovementDispatchState — the "last dispatched" snapshot
+ * the W1 loop keeps between ticks (D-C346-1). last_* are
+ * the values of the last dispatched setMovement; last_yaw
+ * is the rig yaw at that dispatch; move_refresh_accum_ms
+ * is the ms accumulated since that dispatch (reset to 0
+ * on dispatch, advanced by stepMs every tick). */
+typedef struct LpMovementDispatchState {
+    int32_t last_fwd;
+    int32_t last_strafe;
+    int32_t last_up;
+    int32_t last_turn;
+    int32_t last_fly;
+    int32_t last_mouselook;
+    float last_yaw;
+    int64_t move_refresh_accum_ms;
+} LpMovementDispatchState;
+
+/* LpLocomotionState — trunk AoLocomotionState, published
+ * from setMovement (B346-3 target contract). The shell's
+ * observable end of the locomotion snapshot: the AO engine
+ * (cycle 339) and the presence anim swap (cycle 343) read
+ * these flags; the shell never writes them. */
+typedef struct LpLocomotionState {
+    int32_t fwd;
+    int32_t strafe;
+    int32_t up;
+    int32_t turn;
+    int32_t is_flying;
+    int32_t is_running;
+    int32_t is_seated;
+    int32_t is_ground_sitting;
+} LpLocomotionState;
+
+/* LpMovementPulseChannel — which dispatch channel a W2
+ * pulse feeds. A pulse is a 160 ms step on exactly one
+ * channel; turn pulses additionally carry the 0.08 rad
+ * orbit step (D-C346-6). */
+typedef enum LpMovementPulseChannel {
+    LP_MOVEMENT_PULSE_FWD = 0,
+    LP_MOVEMENT_PULSE_STRAFE = 1,
+    LP_MOVEMENT_PULSE_TURN = 2,
+    LP_MOVEMENT_PULSE_VERTICAL = 3
+} LpMovementPulseChannel;
+
+/* LpMovementPulse — one W2 key-tap pulse, as produced by
+ * lp_movement_pulse_for_action. `action` is the
+ * LpWorldAction that was pressed; `channel`/`dir` are the
+ * dispatch channel and step direction (-1/1);
+ * `duration_ms` is always LP_KEY_TAP_PULSE_MS (160);
+ * `orbit_step_rad` is LP_KEY_TAP_TURN_RAD (0.08) for turn
+ * pulses, 0 otherwise. */
+typedef struct LpMovementPulse {
+    LpWorldAction action;
+    LpMovementPulseChannel channel;
+    int32_t dir;
+    int64_t duration_ms;
+    float orbit_step_rad;
+} LpMovementPulse;
+
+/*
+ * lp_movement_dispatch_state_defaults — the zero state: no
+ * movement dispatched, yaw 0, accumulator 0. Pure: computed
+ * for real by the stub.
+ */
+LpStatus lp_movement_dispatch_state_defaults(
+    LpMovementDispatchState* out);
+
+/*
+ * lp_movement_resolve_axis — hardware-over-touch (W1):
+ * the hardware axis wins when non-zero, else the touch /
+ * stick / step value. Pure: computed for real by the stub.
+ */
+int32_t lp_movement_resolve_axis(int32_t hw, int32_t touch);
+
+/*
+ * lp_movement_run_fast — `fast` (W1): stick.runDetent when
+ * the stick is active, else true. run_detent is 0/1; any
+ * other value is treated as 0. Pure: computed for real by
+ * the stub.
+ */
+int32_t lp_movement_run_fast(int32_t stick_active,
+                             int32_t run_detent);
+
+/*
+ * lp_movement_has_input — 1 when any of fwd/strafe/up/
+ * turn is non-zero (W1 `hasInput`). NULL input is 0, never
+ * a crash. Pure: computed for real by the stub.
+ */
+int32_t lp_movement_has_input(const LpMovementInput* in);
+
+/*
+ * lp_movement_yaw_changed — the W1 yaw gate: |cur_yaw -
+ * last_yaw| > 0.02 with input, > 0.04 without. Pure:
+ * computed for real by the stub.
+ */
+int32_t lp_movement_yaw_changed(float cur_yaw, float last_yaw,
+                                int32_t has_input);
+
+/*
+ * lp_movement_should_dispatch — the W1 dispatch decision,
+ * verbatim: stateChanged || (hasInput && (accum >= 96 ||
+ * yawChanged)) || (!hasInput && yawChanged && autopilot
+ * idle). `last` is the last-dispatched snapshot, `cur` the
+ * resolved input this tick, `cur_yaw` the rig yaw,
+ * `autopilot_idle` is 1 exactly when the trunk AutoPilot
+ * state is Idle (B346-2), `step_ms` is this tick's length
+ * (16 or 33). `next` always receives the advanced state:
+ * the accumulator grows by step_ms, and on dispatch it
+ * resets to 0 and the last_* fields take `cur` / cur_yaw.
+ * Returns 1 when the shell must call lp_movement_dispatch
+ * this tick, 0 when it must not, -1 for a NULL last/cur/
+ * next. Pure: computed for real by the stub (D-C346-1).
+ */
+int32_t lp_movement_should_dispatch(
+    const LpMovementDispatchState* last,
+    const LpMovementInput* cur, float cur_yaw,
+    int32_t autopilot_idle, int64_t step_ms,
+    LpMovementDispatchState* next);
+
+/*
+ * lp_movement_pulse_for_action — the W2 pulse map:
+ * MOVE_FORWARD/BACKWARD -> FWD +/-1, STRAFE_LEFT/RIGHT ->
+ * STRAFE +1/-1, TURN_LEFT/RIGHT -> TURN +1/-1 with the
+ * 0.08 rad orbit step, JUMP_FLY_UP/CROUCH_FLY_DOWN ->
+ * VERTICAL +1/-1. Every pulse lasts 160 ms. Any other
+ * action (TOGGLE_FLY, TOGGLE_RUN, camera, one-shot, ...)
+ * is not a pulse: returns LP_INVALID_ARGUMENT and leaves
+ * *out untouched. Pure: computed for real by the stub.
+ */
+LpStatus lp_movement_pulse_for_action(LpWorldAction action,
+                                      LpMovementPulse* out);
+
+/*
+ * lp_dpad_click_suppressed — the W4 hold gate: 1 when the
+ * press started (started_ms > 0) and lasted >= 220 ms at
+ * click time, so the onClick must NOT fire; 0 otherwise —
+ * including started_ms == 0 (Android never recorded a
+ * press start, so the click fires) and a click that
+ * precedes its press start. Pure: computed for real by
+ * the stub (D-C346-3).
+ */
+int32_t lp_dpad_click_suppressed(int64_t press_started_ms,
+                                 int64_t click_ms);
+
+/*
+ * lp_dpad_press_duration — press length in ms (click_ms -
+ * press_started_ms) when a press was recorded, else 0.
+ * Pure: computed for real by the stub.
+ */
+int64_t lp_dpad_press_duration(int64_t press_started_ms,
+                               int64_t click_ms);
+
+/*
+ * lp_viewport_focus_should_request — the portable half of
+ * W3 (D-C346-4): 1 exactly when the viewport is visible
+ * AND no overlay is open AND no text input is focused AND
+ * no HUD is focused — the four gates Android checks before
+ * sv.requestFocus() on touch-down, overlay close, message
+ * sent, and surface attach/update. Pure: computed for real
+ * by the stub.
+ */
+int32_t lp_viewport_focus_should_request(int32_t visible,
+                                         int32_t overlay_open,
+                                         int32_t text_input_focused,
+                                         int32_t hud_focused);
+
+/*
+ * lp_movement_dispatch — the W1 dispatch itself, the
+ * TARGET contract for trunk setMovement(forward, strafe,
+ * up, yaw, fly, fast, turn, mouselook, fromAutoPilot)
+ * (B346-1): forward/strafe/up/turn ride LpMovementInput
+ * (each -1..1), yaw is the rig yaw in radians, fly /
+ * mouselook / fast are 0/1, from_autopilot must be 0
+ * (D-C346-5 — the shell never sends 1). The export
+ * publishes the locomotion snapshot (B346-3), applies the
+ * trunk run rule (B346-4), and cancels AutoPilot on manual
+ * input. Returns LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NULL input, an axis outside
+ * -1..1, a flag outside 0/1, or from_autopilot != 0.
+ */
+LpStatus lp_movement_dispatch(const LpMovementInput* in,
+                              float yaw, int32_t from_autopilot);
+
+/*
+ * lp_movement_pulse — enqueue one W2 pulse (buffer 32,
+ * D-C346-8): the export holds the pulse for 160 ms as a
+ * step on its channel (turn pulses additionally orbit the
+ * rig 0.08 rad). Returns LP_NOT_LINKED until the export
+ * lands, LP_INVALID_ARGUMENT for an action that is not one
+ * of the eight pulse actions (see
+ * lp_movement_pulse_for_action).
+ */
+LpStatus lp_movement_pulse(LpWorldAction action);
+
+/*
+ * lp_movement_release_holding_key — the W2 companion fix:
+ * release every held action bound to the physical key
+ * `key_code`, and return LP_OK. An ACTION_UP whose
+ * modifiers changed (e.g. Shift released before the arrow
+ * key) still releases the held action, so movement never
+ * sticks. `key_code` is the platform key code (Qt::Key on
+ * Linux); the held-action table itself lives in the
+ * export. Returns LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_movement_release_holding_key(int32_t key_code);
+
+/*
+ * lp_viewport_request_focus — W3 as a session verb: ask
+ * the Filament viewport widget for keyboard focus
+ * (QWidget::setFocus, D-C346-4), clearing the Compose /
+ * HUD focus first when clear_compose_focus is 1. The
+ * caller checks lp_viewport_focus_should_request first;
+ * the export re-checks the gates. Returns LP_NOT_LINKED
+ * until the export lands, LP_INVALID_ARGUMENT for a
+ * clear_compose_focus outside 0/1.
+ */
+LpStatus lp_viewport_request_focus(int32_t clear_compose_focus);
+
+/*
+ * lp_movement_autopilot_state — the trunk `autoPilot`
+ * StateFlow, read-only (B346-2 target contract): the W1
+ * no-input-yaw dispatch needs to know Idle. Returns
+ * LP_NOT_LINKED until the export lands, LP_INVALID_
+ * ARGUMENT for a NULL out.
+ */
+LpStatus lp_movement_autopilot_state(LpMovementAutoPilotState* out);
+
+/*
+ * lp_movement_locomotion_snapshot — the trunk `_locomotion`
+ * snapshot, read-only (B346-3 target contract): the AO
+ * engine and presence anim swap read these flags. Returns
+ * LP_NOT_LINKED until the export lands, LP_INVALID_
+ * ARGUMENT for a NULL out.
+ */
+LpStatus lp_movement_locomotion_snapshot(LpLocomotionState* out);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no AgentUpdate / wire symbol (the
+ * export sends it — D-C346-6); no Filament camera-rig /
+ * orbit symbol (the rig is the future 3D view's; the 0.08
+ * rad step rides the pulse struct as data); no joystick
+ * resolve symbol (cycle 338, lp_joystick_resolve); no
+ * movement-style / axis-mode symbol (cycle 338,
+ * lp_movement_get/set_style and _mode); no W5–W9 symbol
+ * (cockpit, pad toggle, Cam/Hover collapse, drawer mounts,
+ * onMessageSent — next cycle); no layout-pack symbol (the
+ * 4-new-packs piece); no Qt widget symbol (the viewport,
+ * the DPad, and the focus request's widget half are Qt 6
+ * shell UI — see docs/C346-WORLDSCREEN-DISPATCH-
+ * PARAMETERS.md); no live-scene symbol (the SceneStore
+ * handle stays base-side until the export). */
+
 }
 #endif
 
