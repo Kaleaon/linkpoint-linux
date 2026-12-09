@@ -189,7 +189,9 @@ the layout-pack section; swatch dots resolve through
   geometry, framing, typography and navigation chrome — pairs
   independently with any of the N colour presets."
   (`lp_appearance_layout_pack_section_subtitle`, N as a parameter:
-  Android's is 51 at a60b1d1c; Linux still pins 41 — D-C350-8).
+  Android's is 51 at a60b1d1c; Linux pins 51 too since cycle 355
+  — `LP_APPEARANCE_PALETTE_COUNT`, an alias of
+  `LP_THEME_PALETTE_COUNT`, D-C350-8 CLOSED).
 - CRT switch row (`lp_appearance_crt_switch_visible`,
   `lp_appearance_crt_set` / `lp_appearance_crt_is_enabled`):
   visible iff the pack is PIP_BOY AND a toggle handler exists.
@@ -211,7 +213,10 @@ the layout-pack section; swatch dots resolve through
   synthwave, cyber_ice, lcars_picard, stargate_destiny,
   pipboy_manual, liquid_sky — Android 41 → 51 palettes in this
   commit) and the `LayoutPacks.family()` set additions for them:
-  the PALETTE-PARITY piece, queued — not this cycle (D-C350-8).
+  the PALETTE-PARITY piece, CLOSED in mirror cycle 355 (D-C350-8)
+  — see "Cycle 355 — D-C350-8 closed" below. Colour values live
+  in the cycle-337 theme catalogue and are consumed, not
+  duplicated, by this contract.
 - The `LayoutPacks.typographyFor` headline-weight reshuffle: already
   in `LpThemeHeadlineWeight`, not re-landed.
 - `CrtScanlineOverlay` itself, the CHIP_TAP haptic, the
@@ -282,9 +287,11 @@ after the style flips.
 - Do not apply a combo by layout key alone: selection is the exact
   key PAIR (D-C350-5), and applying it needs the NEUTRAL reset first
   (D-C350-6).
-- Do not copy the 51-palette count into the Linux catalogue: the
-  subtitle helper takes the count as a parameter because Linux
-  still pins 41 (D-C350-8).
+- The 51-palette count IS the Linux count since cycle 355
+  (`LP_APPEARANCE_PALETTE_COUNT` = `LP_THEME_PALETTE_COUNT` = 51,
+  D-C350-8 CLOSED): the subtitle helper still takes the count as a
+  parameter, and the Linux caller passes 51. Do not reintroduce a
+  41 anywhere in this contract.
 - The Android test file did NOT change in a60b1d1c for this file —
   do not claim an Android test pins the 4-pack values; the Linux
   harness pins them from the diff.
@@ -292,18 +299,78 @@ after the style flips.
 ## Verification
 
 `tools/appearancepicker_harness.cpp` compiles clean
-(g++ -std=c++17 -Wall -Wextra, zero warnings) and runs 259/259 [ok]
-against the stub (pure companions computed for real): 12 exact
-wireframe radii + 2 invalid-chrome checks; 12 frame-bg checks + 2
-invalid; 12 op counts (24 checks) + 3 invalid-input checks; 48 ops
-× 2 checks (rc + full affine struct) + 5 invalid-op checks; 6 live
-border-width coercions; 3 live titles + 3 invalid-input checks;
-4 second badges + 2 invalid-input checks; 3 CRT-overlay checks;
-6-combo catalogue (1 count + 30 field checks + 3 invalid-input
-checks); 6 selection-rule checks; 5 section-title + 5
-section-subtitle checks; 3 CRT-switch visibility + 3 verbatim
-strings + 7 CRT-state checks; 4 V-910.1 non-regression checks.
+(g++ -std=c++17 -Wall -Wextra, zero warnings) and runs 493/493 [ok]
+against the stub (pure companions computed for real): the 259
+cycle-350 checks (12 exact wireframe radii + 2 invalid-chrome
+checks; 12 frame-bg checks + 2 invalid; 12 op counts (24 checks)
++ 3 invalid-input checks; 48 ops × 2 checks (rc + full affine
+struct) + 5 invalid-op checks; 6 live border-width coercions; 3
+live titles + 3 invalid-input checks; 4 second badges + 2
+invalid-input checks; 3 CRT-overlay checks; 6-combo catalogue
+(1 count + 30 field checks + 3 invalid-input checks); 6
+selection-rule checks; 5 section-title + 5 section-subtitle
+checks; 3 CRT-switch visibility + 3 verbatim strings + 7
+CRT-state checks; 4 V-910.1 non-regression checks) plus the 234
+cycle-355 D-C350-8 checks: picker count 51 (constant, theme
+count, `lp_theme_palette_count`, subtitle at the Linux count);
+10 new palettes' identity (key round-trip, name, light flag,
+family — 5 each); 6 featured-combo palettes resolving in the
+picker catalogue (layout + palette key round-trips, family,
+family label — 7 each) + the live-title catalogue-name
+cross-check (3) + bg/pri/sec swatch tokens for the two new
+featured palettes (12); full 51-key family cross-check (by_index
+rc + trunk-rule family match per palette, group counts 16/12/12/11
+against the literals AND the `LP_PRESET_GROUP_COUNT_*` constants,
+sum 51, `lp_preset_group_count` for all 5 families).
 Full-suite re-run with zero drift — see docs/VERIFICATION.md.
+
+## Cycle 355 — D-C350-8 closed (Dec 9, 2026)
+
+The palette-parity piece lands in this contract as verified
+consumption of the cycle-337 theme catalogue — no colour value
+is duplicated here:
+
+- `LP_APPEARANCE_PALETTE_COUNT` (header, C350 section) = 51, an
+  alias of `LP_THEME_PALETTE_COUNT`, so the picker's count and the
+  theme catalogue's count cannot drift. The subtitle's Linux count
+  is "51 colour presets."
+- All 6 featured-combo palettes resolve in the picker catalogue
+  (key round-trips through `lp_theme_palette_by_key` /
+  `lp_theme_layout_by_key` — the rc alone is NOT proof, both
+  helpers fall back on unknown keys and still return 0): their
+  families are pipboy_green TERMINAL_NEON, pipboy_amber
+  CONSOLE_AMBER, stargate_atlantis CONSOLE_AMBER, liquid_glass
+  DAYLIGHT (light), material_design_dark TERMINAL_NEON, lcars_tng
+  CONSOLE_AMBER; their family labels are the trunk
+  `PaletteFamily.label` strings via `lp_preset_group_label`.
+  The combo strip's 3 swatch dots (bg/pri/sec) are pinned for the
+  two new featured palettes.
+- The 10 new palettes' identity (key, name, light flag, family)
+  is pinned in this harness; their 230 token values stay pinned
+  in the c337 theme harness.
+- Family-set zero drift: the harness re-derives the family of
+  every one of the 51 palettes from the trunk `family()` rule
+  (light → DAYLIGHT; TERMINAL 16 / CONSOLE 12 explicit key sets;
+  else METAL_JEWEL) and compares it with the catalogue's family
+  column, and re-counts the groups (16/12/12/11) against both the
+  literals and the `LP_PRESET_GROUP_COUNT_*` constants and
+  `lp_preset_group_count`. The rule sets were verified against the
+  fetched Palettes.kt blob (7c14e8c3…) this cycle: the derived
+  METAL_JEWEL 12 and DAYLIGHT 11 key lists match the header's
+  pinned lists exactly, and the stub's 51-row palette table
+  matches the blob on key order, light flag, and family with zero
+  mismatches — no disagreement between the blob and the in-tree
+  c337 ground truth, so no finding to record.
+- Decisions: D-C350-8 CLOSED — palette values and family sets are
+  consumed via the cycle-337 helpers, never re-declared in this
+  section; the picker's own additions are the count alias and the
+  harness cross-checks. The D-C350-6 NEUTRAL-reset rule is
+  unchanged by this piece (no new call site: no combo or tile tap
+  is added, only the catalogue behind the existing taps grows).
+  Forward/back untouched — pure style data; fwd and turn stay
+  SEPARATE in `lp_movement_dispatch`. V-910.1 stands (re-pinned).
+  Evidence: Linux goal
+  hidden_files/scratch-c355-linux/c355-evidence.txt.
 
 ## Pending (honest, not faked)
 
@@ -319,6 +386,6 @@ Full-suite re-run with zero drift — see docs/VERIFICATION.md.
   palette with the NEUTRAL reset) wait on Qt 6 + the future
   appearance UI.
 - The §1c remainder after R2: DesignPackShells.kt, MoreScreens.kt,
-  PeopleScreens.kt, Root 4-shell dispatch (R3–R5) — queued for
-  later cycles. The palette-parity piece (10 new palettes +
-  family() sets) is queued alongside.
+  PeopleScreens.kt, Root 4-shell dispatch (R3–R5) — landed in
+  cycles 351–353. The palette-parity piece (10 new palettes +
+  family() sets) is CLOSED in cycle 355 (D-C350-8) — see above.

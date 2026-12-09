@@ -18,7 +18,10 @@
  *    680 (14,455 B) vs parent e019d86a8a6c77ffc941de1f1ff74
  *    048c255f5d0 (10,487 B) — the FEATURED_COMBOS catalogue
  *    + the 4 new pack definitions. The 10 new Palettes.kt
- *    palettes (41 -> 51) are NOT pinned here (D-C350-8).
+ *    palettes (41 -> 51) ARE pinned here since cycle 355
+ *    (D-C350-8 CLOSED) — see the D-C350-8 section in
+ *    main(): picker count 51, 6 featured-combo palettes
+ *    resolve, full 51-key family cross-check.
  * The Android parity spec does NOT exist — this harness pins
  * the diff directly, as cycles 347/348/349 did.
  *
@@ -53,8 +56,9 @@
  *    exact key-pair selection rule (D-C350-5).
  *  - Layout-pack section title "Layout Pack (N)" and the
  *    verbatim subtitle with the palette count as a
- *    parameter (Android 51 at a60b1d1c; Linux still pins
- *    41 — D-C350-8).
+ *    parameter (Android 51 at a60b1d1c; Linux pins 51
+ *    since cycle 355 — LP_APPEARANCE_PALETTE_COUNT,
+ *    D-C350-8 CLOSED).
  *  - CRT switch row: visible iff Pip-Boy AND a toggle
  *    handler exists; title / summary / test tag verbatim;
  *    toggle state set/is_enabled (no pinned default —
@@ -297,6 +301,127 @@ static void check_op(const char* name,
         failures++;
     }
 }
+
+static void check_argb(const char* name, uint32_t got, uint32_t want) {
+    checks++;
+    const int ok = (got == want);
+    std::printf("  [%s] %s (got 0x%08X, want 0x%08X)\n",
+                ok ? "ok" : "FAIL", name, got, want);
+    if (!ok) failures++;
+}
+
+/* ---- D-C350-8 (cycle 355): trunk family() rule, re-derived ----
+ * LayoutPacks.kt at a60b1d1c, family() :359-373: light ->
+ * DAYLIGHT; the 16 TERMINAL_NEON keys / 12 CONSOLE_AMBER
+ * keys below; anything else dark -> METAL_JEWEL. The
+ * harness re-derives the family from (light, key) and
+ * compares it with the catalogue's family column for all
+ * 51 palettes — a hand-maintained family column cannot
+ * drift from the trunk rule without failing here. The
+ * light flags themselves are pinned independently: the
+ * 10 new palettes in kPickerNew below, the old 41 in
+ * the d220/d206 harnesses. */
+static const char* kTerminalKeys[16] = {
+    "ink", "metro", "noir", "aurora", "slatec", "cyberv",
+    "phosphor", "metro_cyan", "metro_zune",
+    "material_design_dark", "liquid_glass_dark",
+    "pipboy_green", "pipboy_blue", "pipboy_white",
+    "synthwave", "cyber_ice",
+};
+
+static const char* kConsoleKeys[12] = {
+    "lcars", "amber", "crimson", "obsidian_copper",
+    "lcars_tng", "stargate_atlantis", "stargate_sg1",
+    "forest", "royalb",
+    "pipboy_amber", "lcars_picard", "stargate_destiny",
+};
+
+static int key_in_set(const char* key, const char* const* set, int n) {
+    for (int i = 0; i < n; i++) {
+        if (std::strcmp(key, set[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static LpPaletteFamily picker_family_for(const char* key, int32_t light) {
+    if (light != 0) return LP_PALETTE_FAMILY_DAYLIGHT;
+    if (key_in_set(key, kTerminalKeys, 16))
+        return LP_PALETTE_FAMILY_TERMINAL_NEON;
+    if (key_in_set(key, kConsoleKeys, 12))
+        return LP_PALETTE_FAMILY_CONSOLE_AMBER;
+    return LP_PALETTE_FAMILY_METAL_JEWEL;
+}
+
+/* The 10 cycle-337 palettes, trunk order (indices 41..50):
+ * identity only (key / name / light / family). Token
+ * values are pinned in full by the c337 theme harness
+ * (230 values); this contract pins the identity the
+ * picker shows (name, light flag, family) plus the 3
+ * swatch tokens (bg/pri/sec) for the two that ride the
+ * featured-combo strip — see the combo section below. */
+struct PickerNewPalette {
+    const char* key;
+    const char* name;
+    int32_t light;
+    LpPaletteFamily family;
+};
+
+static const PickerNewPalette kPickerNew[10] = {
+    { "pipboy_green", "Pip-Boy 3000 Green", 0,
+      LP_PALETTE_FAMILY_TERMINAL_NEON },
+    { "pipboy_amber", "Pip-Boy Mojave Amber", 0,
+      LP_PALETTE_FAMILY_CONSOLE_AMBER },
+    { "pipboy_blue", "Pip-Boy Vault Blue", 0,
+      LP_PALETTE_FAMILY_TERMINAL_NEON },
+    { "pipboy_white", "Pip-Boy Monochrome", 0,
+      LP_PALETTE_FAMILY_TERMINAL_NEON },
+    { "synthwave", "Synthwave Arcade", 0,
+      LP_PALETTE_FAMILY_TERMINAL_NEON },
+    { "cyber_ice", "Cyber Ice", 0,
+      LP_PALETTE_FAMILY_TERMINAL_NEON },
+    { "lcars_picard", "LCARS \xe2\x80\x94 Picard", 0,
+      LP_PALETTE_FAMILY_CONSOLE_AMBER },
+    { "stargate_destiny", "Stargate Destiny", 0,
+      LP_PALETTE_FAMILY_CONSOLE_AMBER },
+    { "pipboy_manual", "Pip-Boy Field Manual", 1,
+      LP_PALETTE_FAMILY_DAYLIGHT },
+    { "liquid_sky", "Liquid Sky Daylight", 1,
+      LP_PALETTE_FAMILY_DAYLIGHT },
+};
+
+/* The 6 featured-combo palettes' families (LayoutPacks.kt
+ * family() rule) + the trunk PaletteFamily.label strings
+ * the picker shows as the first badge. Combo order is
+ * the catalogue order (pipboy_3000, mojave_amber,
+ * stargate_atlantis, liquid_glass_light,
+ * m3_expressive_dark, lcars_tng). */
+static const LpPaletteFamily kComboFamily[6] = {
+    LP_PALETTE_FAMILY_TERMINAL_NEON,
+    LP_PALETTE_FAMILY_CONSOLE_AMBER,
+    LP_PALETTE_FAMILY_CONSOLE_AMBER,
+    LP_PALETTE_FAMILY_DAYLIGHT,
+    LP_PALETTE_FAMILY_TERMINAL_NEON,
+    LP_PALETTE_FAMILY_CONSOLE_AMBER,
+};
+
+static const char* kComboFamilyLabel[6] = {
+    "Terminal & Neon", "Console & Amber", "Console & Amber",
+    "Daylight", "Terminal & Neon", "Console & Amber",
+};
+
+/* Swatch tokens (bg/pri/sec) for the two NEW palettes that
+ * ride the featured-combo strip — transcribed from the
+ * c337 theme harness table (Palettes.kt at a60b1d1c).
+ * The strip draws exactly these 3 dots per chip. */
+struct PickerSwatch {
+    const char* key;
+    uint32_t bg, pri, sec;
+};
+
+static const PickerSwatch kComboSwatch[2] = {
+    { "pipboy_green", 0xFF040D06u, 0xFF20FF6Bu, 0xFF38E89Au },
+    { "pipboy_amber", 0xFF100A03u, 0xFFFFB642u, 0xFFFF9642u },
+};
 
 int main() {
     char name[160];
@@ -1064,6 +1189,206 @@ int main() {
                      LP_INVALID_ARGUMENT);
         check_int("crtState NULL is_enabled 0",
                   lp_appearance_crt_is_enabled(nullptr), 0);
+    }
+
+    /* ---- D-C350-8 CLOSED (cycle 355): palette parity in the picker ----
+     * The 10 new palettes + family() sets land here as
+     * VERIFIED CONSUMPTION of the cycle-337 theme
+     * catalogue: colour values live in lp_theme_* (the
+     * c337 harness pins all 230 token values) and are
+     * NOT duplicated in this file. What this section
+     * pins is the picker's side: its count is 51, the 6
+     * featured-combo palettes resolve in the picker
+     * catalogue with their families + labels + swatch
+     * tokens, the 10 new palettes' identity is present,
+     * and the full 51-key family partition matches the
+     * trunk family() rule with zero drift. by_key falls
+     * back to a default on an unknown key and still
+     * returns 0, so every "resolves" check below pairs
+     * the rc with a key round-trip — the round-trip is
+     * the proof, not the rc. */
+    check_int("pickerPaletteCount LP_APPEARANCE_PALETTE_COUNT is 51",
+              LP_APPEARANCE_PALETTE_COUNT, 51);
+    check_int("pickerPaletteCount equals LP_THEME_PALETTE_COUNT",
+              LP_APPEARANCE_PALETTE_COUNT, LP_THEME_PALETTE_COUNT);
+    {
+        int count = -1;
+        check_int("pickerPaletteCount lp_theme_palette_count rc",
+                  lp_theme_palette_count(&count), 0);
+        check_int("pickerPaletteCount lp_theme_palette_count is 51",
+                  count, 51);
+    }
+    check_status("sectionSubtitle (LP_APPEARANCE_PALETTE_COUNT) rc",
+                 lp_appearance_layout_pack_section_subtitle(
+                     LP_APPEARANCE_PALETTE_COUNT, buf, sizeof(buf)),
+                 LP_OK);
+    check_str("sectionSubtitle Linux count is 51 colour presets.", buf,
+              "Structural geometry, framing, typography and navigation "
+              "chrome \xe2\x80\x94 pairs independently with any of the "
+              "51 colour presets.");
+
+    /* ---- D-C350-8: the 10 new palettes' identity ------------ */
+    for (int i = 0; i < 10; i++) {
+        const PickerNewPalette& e = kPickerNew[i];
+        LpPaletteDef def{};
+        std::snprintf(name, sizeof(name), "pickerNew[%d] by_key rc", i);
+        check_int(name, lp_theme_palette_by_key(e.key, &def), 0);
+        std::snprintf(name, sizeof(name), "pickerNew %s key round-trip",
+                      e.key);
+        check_str(name, def.key, e.key);
+        std::snprintf(name, sizeof(name), "pickerNew %s name", e.key);
+        check_str(name, def.name, e.name);
+        std::snprintf(name, sizeof(name), "pickerNew %s light flag",
+                      e.key);
+        check_int(name, def.light, e.light);
+        std::snprintf(name, sizeof(name), "pickerNew %s family", e.key);
+        check_int(name, (int32_t)def.family, (int32_t)e.family);
+    }
+
+    /* ---- D-C350-8: featured-combo palettes resolve ---------- */
+    {
+        static const char* kComboPalettes[6] = {
+            "pipboy_green", "pipboy_amber", "stargate_atlantis",
+            "liquid_glass", "material_design_dark", "lcars_tng",
+        };
+        static const char* kComboLayouts[6] = {
+            "pipboy", "pipboy", "stargate",
+            "liquid_glass", "m3_expressive", "lcars",
+        };
+        for (int i = 0; i < 6; i++) {
+            LpLayoutPack layout{};
+            LpPaletteDef pal{};
+            std::snprintf(name, sizeof(name),
+                          "pickerCombo[%d] layout resolves rc", i);
+            check_int(name,
+                      lp_theme_layout_by_key(kComboLayouts[i], &layout),
+                      0);
+            std::snprintf(name, sizeof(name),
+                          "pickerCombo[%d] layout key", i);
+            check_str(name, layout.key, kComboLayouts[i]);
+            std::snprintf(name, sizeof(name),
+                          "pickerCombo[%d] palette resolves rc", i);
+            check_int(name,
+                      lp_theme_palette_by_key(kComboPalettes[i], &pal),
+                      0);
+            std::snprintf(name, sizeof(name),
+                          "pickerCombo[%d] palette key", i);
+            check_str(name, pal.key, kComboPalettes[i]);
+            std::snprintf(name, sizeof(name),
+                          "pickerCombo[%d] palette family", i);
+            check_int(name, (int32_t)pal.family,
+                      (int32_t)kComboFamily[i]);
+            std::snprintf(name, sizeof(name),
+                          "pickerCombo[%d] family label rc", i);
+            check_int(name,
+                      lp_preset_group_label(kComboFamily[i], buf,
+                                            sizeof(buf)),
+                      0);
+            std::snprintf(name, sizeof(name),
+                          "pickerCombo[%d] family label", i);
+            check_str(name, buf, kComboFamilyLabel[i]);
+        }
+        /* Live-card title uses the catalogue name: combo 0's
+         * palette name is "Pip-Boy 3000 Green" (the name the
+         * c350 liveTitle check hardcodes) — the picker must
+         * read it from the catalogue, not a second copy. */
+        {
+            LpPaletteDef green{};
+            check_int("pickerCombo liveTitle palette by_key rc",
+                      lp_theme_palette_by_key("pipboy_green", &green),
+                      0);
+            check_status("pickerCombo liveTitle rc",
+                         lp_appearance_live_preview_title(
+                             LP_NAV_CHROME_PIP_BOY, "Pip-Boy",
+                             green.name, buf, sizeof(buf)),
+                         LP_OK);
+            check_str("pickerCombo liveTitle uses catalogue name",
+                      buf, "[ Pip-Boy \xc2\xb7 Pip-Boy 3000 Green ]");
+        }
+        /* Swatch tokens for the two NEW palettes that ride
+         * the featured-combo strip (3 dots: bg/pri/sec). */
+        for (int i = 0; i < 2; i++) {
+            const PickerSwatch& s = kComboSwatch[i];
+            uint32_t v = 0;
+            std::snprintf(name, sizeof(name),
+                          "pickerCombo swatch %s.bg rc", s.key);
+            check_int(name,
+                      lp_theme_palette_token(s.key, "bg", &v), 0);
+            std::snprintf(name, sizeof(name),
+                          "pickerCombo swatch %s.bg", s.key);
+            check_argb(name, v, s.bg);
+            std::snprintf(name, sizeof(name),
+                          "pickerCombo swatch %s.pri rc", s.key);
+            check_int(name,
+                      lp_theme_palette_token(s.key, "pri", &v), 0);
+            std::snprintf(name, sizeof(name),
+                          "pickerCombo swatch %s.pri", s.key);
+            check_argb(name, v, s.pri);
+            std::snprintf(name, sizeof(name),
+                          "pickerCombo swatch %s.sec rc", s.key);
+            check_int(name,
+                      lp_theme_palette_token(s.key, "sec", &v), 0);
+            std::snprintf(name, sizeof(name),
+                          "pickerCombo swatch %s.sec", s.key);
+            check_argb(name, v, s.sec);
+        }
+    }
+
+    /* ---- D-C350-8: family-set zero-drift cross-check -------- */
+    {
+        int term = 0, cons = 0, metal = 0, day = 0;
+        for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
+            LpPaletteDef p{};
+            std::snprintf(name, sizeof(name),
+                          "pickerFamily by_index %d rc", i);
+            check_int(name, lp_theme_palette_by_index(i, &p), 0);
+            std::snprintf(name, sizeof(name),
+                          "pickerFamily %s matches trunk rule", p.key);
+            check_int(name, (int32_t)p.family,
+                      (int32_t)picker_family_for(p.key, p.light));
+            switch (p.family) {
+                case LP_PALETTE_FAMILY_TERMINAL_NEON: term++; break;
+                case LP_PALETTE_FAMILY_CONSOLE_AMBER: cons++; break;
+                case LP_PALETTE_FAMILY_METAL_JEWEL: metal++; break;
+                case LP_PALETTE_FAMILY_DAYLIGHT: day++; break;
+                default: failures++; break;
+            }
+        }
+        check_int("pickerFamily TERMINAL_NEON count is 16", term, 16);
+        check_int("pickerFamily TERMINAL_NEON is LP_PRESET_GROUP_COUNT_TERMINAL_NEON",
+                  term, LP_PRESET_GROUP_COUNT_TERMINAL_NEON);
+        check_int("pickerFamily CONSOLE_AMBER count is 12", cons, 12);
+        check_int("pickerFamily CONSOLE_AMBER is LP_PRESET_GROUP_COUNT_CONSOLE_AMBER",
+                  cons, LP_PRESET_GROUP_COUNT_CONSOLE_AMBER);
+        check_int("pickerFamily METAL_JEWEL count is 12", metal, 12);
+        check_int("pickerFamily METAL_JEWEL is LP_PRESET_GROUP_COUNT_METAL_JEWEL",
+                  metal, LP_PRESET_GROUP_COUNT_METAL_JEWEL);
+        check_int("pickerFamily DAYLIGHT count is 11", day, 11);
+        check_int("pickerFamily DAYLIGHT is LP_PRESET_GROUP_COUNT_DAYLIGHT",
+                  day, LP_PRESET_GROUP_COUNT_DAYLIGHT);
+        check_int("pickerFamily groups sum to 51",
+                  term + cons + metal + day, 51);
+        {
+            static const LpPaletteFamily kFams[5] = {
+                LP_PALETTE_FAMILY_ALL,
+                LP_PALETTE_FAMILY_TERMINAL_NEON,
+                LP_PALETTE_FAMILY_CONSOLE_AMBER,
+                LP_PALETTE_FAMILY_METAL_JEWEL,
+                LP_PALETTE_FAMILY_DAYLIGHT,
+            };
+            static const int kFamCounts[5] = { 51, 16, 12, 12, 11 };
+            for (int i = 0; i < 5; i++) {
+                int c = -1;
+                std::snprintf(name, sizeof(name),
+                              "pickerFamily lp_preset_group_count[%d] rc",
+                              i);
+                check_int(name, lp_preset_group_count(kFams[i], &c), 0);
+                std::snprintf(name, sizeof(name),
+                              "pickerFamily lp_preset_group_count[%d] is %d",
+                              i, kFamCounts[i]);
+                check_int(name, c, kFamCounts[i]);
+            }
+        }
     }
 
     /* ---- V-910.1 non-regression (cycle 348) ---------------- */

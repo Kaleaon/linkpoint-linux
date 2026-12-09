@@ -50955,19 +50955,27 @@ LpStatus lp_settings_group_marker(LpLayoutNavChrome chrome,
  *    from the parent blob so the harness pins the
  *    whole 12-chrome table; a future diff that moves
  *    one must move its anchor here too.
- *  D-C350-8 NOT landed here (queued, do not add
- *    without a trunk-or-base source): the 10 new
- *    Palettes.kt palettes (pipboy_green/amber/blue/
+ *  D-C350-8 CLOSED in mirror cycle 355 (Dec 9, 2026): the
+ *    10 new Palettes.kt palettes (pipboy_green/amber/blue/
  *    white, synthwave, cyber_ice, lcars_picard,
- *    stargate_destiny, pipboy_manual, liquid_sky —
- *    Android 41 -> 51 palettes in this commit) and
- *    the LayoutPacks.family() set additions for them
- *    are the PALETTE-PARITY piece, not R2 — the combo
- *    catalogue pins their KEYS only (strings), never
- *    their colour values; the section-subtitle helper
- *    therefore takes palette_count as a parameter
- *    (Android's is 51 at a60b1d1c; Linux still pins
- *    41 from cycle 337). The LayoutPacks.typographyFor
+ *    stargate_destiny, pipboy_manual, liquid_sky — Android
+ *    41 -> 51 palettes in a60b1d1c) and the LayoutPacks.
+ *    family() set additions for them land in the picker
+ *    contract as VERIFIED CONSUMPTION of the cycle-337
+ *    theme catalogue — the colour values and the family
+ *    sets live in lp_theme_* / lp_preset_group_* (cycle
+ *    337) and are NOT duplicated here; the picker pins
+ *    its own count (LP_APPEARANCE_PALETTE_COUNT, 51,
+ *    an alias of LP_THEME_PALETTE_COUNT so the two
+ *    tables cannot drift), the resolution of all 6
+ *    featured-combo palettes in the picker catalogue,
+ *    the 10 new palettes' identity + swatch tokens, and
+ *    a full 51-key family cross-check against the
+ *    trunk family() rule (TERMINAL 16 / CONSOLE 12 /
+ *    light -> DAYLIGHT / else METAL_JEWEL) with zero
+ *    drift. The section-subtitle helper still takes
+ *    palette_count as a parameter; the Linux count is
+ *    now 51. The LayoutPacks.typographyFor
  *    headline-weight reshuffle is already in
  *    LpThemeHeadlineWeight and is not re-landed.
  *  D-C350-9 Fixed buffers are the ABI bound (D261
@@ -51041,6 +51049,13 @@ LpStatus lp_settings_group_marker(LpLayoutNavChrome chrome,
 #define LP_APPEARANCE_COMBO_BORDER_SELECTED_DP  1.5f
 #define LP_APPEARANCE_COMBO_BORDER_UNSELECTED_DP 1.0f
 #define LP_APPEARANCE_FEATURED_COMBO_COUNT       6
+
+/* The picker's palette count (cycle 355, D-C350-8
+ * CLOSED): 51 palettes, an alias of
+ * LP_THEME_PALETTE_COUNT — the subtitle's Linux count
+ * is "51 colour presets." and the two tables cannot
+ * drift apart. */
+#define LP_APPEARANCE_PALETTE_COUNT LP_THEME_PALETTE_COUNT
 
 /* CRT switch row strings (AppearanceLayoutPackSection,
  * verbatim) + test tags (LiveDesignPreviewCard,
@@ -51297,7 +51312,8 @@ LpStatus lp_appearance_layout_pack_section_title(int32_t layout_count,
  * framing, typography and navigation chrome — pairs
  * independently with any of the N colour presets."
  * Pure. N is the palette count (Android: 51 at
- * a60b1d1c; Linux still pins 41 — D-C350-8).
+ * a60b1d1c; Linux pins 51 — LP_APPEARANCE_PALETTE_COUNT,
+ * cycle 355, D-C350-8 CLOSED).
  * Returns LP_INVALID_ARGUMENT for NULL / too-small
  * out or a palette_count < 1.
  */
@@ -51341,9 +51357,14 @@ int32_t lp_appearance_crt_is_enabled(const LpAppearanceCrtState* state);
  * (D-C350-3); no haptic symbol (CHIP_TAP is shell-side,
  * D-C350-10); no CrtScanlineOverlay symbol (the overlay
  * itself is a Qt/Filament render effect, D-C350-10);
- * no palette-value symbol (the 10 new palettes are the
- * palette-parity piece, D-C350-8); no family() symbol
- * (the set additions ride the palette-parity piece);
+ * no palette-value symbol (the 10 new palettes' values
+ * live in the cycle-337 theme catalogue; the picker
+ * consumes them through lp_theme_palette_* and pins
+ * that consumption in the harness, D-C350-8 CLOSED
+ * cycle 355); no family() symbol (the set additions
+ * are the cycle-337 lp_theme_palette_family /
+ * lp_preset_group_* tables; the picker cross-checks
+ * the full 51-key partition in the harness);
  * no headline-weight symbol (already in
  * LpThemeHeadlineWeight); no Filament / renderer
  * symbol; no dispatch / movement / joystick symbol
