@@ -53147,6 +53147,370 @@ LpStatus lp_designpackshells_hub_presence_tag(
  * — D-C353-11); no live-session symbol beyond the one
  * counted host verb above. */
 
+/* ---- C354 NotecardEncoder + locomotion feed (D261 follow-ups) ---------- */
+/* Mirror cycle 354 (Dec 9, 2026): Android a60b1d1c
+ * ("feat(viewer): add new UI layout packs and movement
+ * preferences", v2.0.0.106 "Linkpoint 2.0.4", LIVE; full sha
+ * a60b1d1ce7477f1946cd67cc0c63a1fc678f0500, parent
+ * cea65f1af32c09f2a428309244150adcc2b96224). Two follow-ups to
+ * the cycle-339 D261 AO landing, both read at the pinned rev
+ * (git show / git grep at a60b1d1c — the local Android tree
+ * HEAD 3616dcf is NOT on that line, never a working-tree
+ * grep for these files):
+ *
+ *  1. NotecardEncoder (core/.../tools/PresenceAndAo.kt
+ *     :433-454, blob 983ef37b, 454 lines): object
+ *     NotecardEncoder, one function encodeLindenTextV2
+ *     (plainText): ByteArray — wraps plain UTF-8 text into
+ *     SL's standard `Linden text version 2` notecard asset
+ *     envelope for upload via UpdateNotecardAgentInventory.
+ *     Rules, verbatim: normalize \r\n and \r -> \n; body =
+ *     UTF-8 bytes; header "Linden text version 2\n{\n
+ *     LLEmbeddedItems version 1\n{\ncount 0\n}\nText
+ *     length <byteCount>\n"; footer "\n}\n". ZERO call
+ *     sites in a60b1d1c (git grep over *.kt finds only the
+ *     definition) — no upload flow is wired; encode-only.
+ *  2. Locomotion snapshot (PresenceAndAo.kt:171-197
+ *     AoLocomotionState + ViewerSession.kt, blob f43ea556,
+ *     6,022 lines): the feed that fills the snapshot the
+ *     cycle-339 contract already declares
+ *     (LpD261AoLocomotion + lp_d261_ao_detect_slot).
+ *     setMovement() (ViewerSession.kt:5912-5955) publishes
+ *     _locomotion on every movement call; followOwnAvatar()
+ *     (:5965-5990) owns isSeated from scene parenting.
+ *
+ * NAMING (D-C354-1 — read before adding a name here):
+ * the locomotion feed keeps the D261 infix
+ * (lp_d261_ao_feed_* / LpD261AoSitLatch) because its
+ * output type IS LpD261AoLocomotion (cycle 339). The
+ * notecard surface uses the bare lp_notecard_* prefix:
+ * NotecardEncoder is NOT AO-scoped — it lives in
+ * PresenceAndAo.kt only by colocation, and the live
+ * upload path calls the inventory NotecardParser, not
+ * the D261 engine (D-C354-2). A bare lp_ao_* name would
+ * still collide with the U-52 Firestorm AO section.
+ *
+ * TWIN ENCODERS (D-C354-2 — the one subtlety in this
+ * cycle, verified line-for-line at a60b1d1c): there are
+ * TWO encoders producing the same envelope. (a)
+ * NotecardEncoder.encodeLindenTextV2 (PresenceAndAo.kt
+ * :437-454, pinned here): normalizes \r\n and \r -> \n
+ * BEFORE taking UTF-8 bytes; zero call sites. (b)
+ * NotecardParser.encodeLindenNotecard
+ * (core/.../inventory/NotecardParser.kt): does NOT
+ * normalize — bodyText.toByteArray(UTF_8) directly —
+ * and is the LIVE one: ViewerSession.saveNotecardText
+ * (:2877) calls it for the real upload, and the
+ * PresenceAndAoTest round-trip test
+ * ("NotecardParser encodes and decodes Linden text
+ * round-trip with UTF-8", body "Welcome to
+ * Linkpoint!\nLine 2 — café & 3D worlds ✨\n
+ * secondlife://Ahern/128/128/25") exercises it, not
+ * the PresenceAndAo encoder. The two encoders differ
+ * ONLY on CR input: a bare \r becomes \n under (a)
+ * and survives under (b) (the decode side,
+ * decodeCleanUtf8, collapses \r\n -> \n only). The
+ * envelope bytes are otherwise identical, so a
+ * NotecardEncoder-encoded asset decodes identically
+ * through extractBodyText. This contract pins encoder
+ * (a) because the brief pins it, and the extract
+ * companion mirrors inventory NotecardParser
+ * .extractBodyText because that is the decode side the
+ * test exercises. Do NOT "unify" them — the difference
+ * is landed Android behaviour, and the upload path
+ * (b) is the one the shell will call when the base
+ * verbs land.
+ *
+ * COUNTED SESSION VERBS (D-C354-3): ZERO in this
+ * section. The feed is pure — computed from input
+ * state the shell already owns (keyboard / joystick /
+ * fly / sit state) — and the notecard surface is
+ * encode + extract only. The upload verbs are
+ * standing base gaps and are NOT declared here:
+ * ViewerSession.saveNotecardText (UpdateNotecardAgent-
+ * Inventory two-step: LLSD item_id POST, then the
+ * payload POST to the returned uploader URL, 30 s /
+ * 45 s timeouts, returns the new asset id) and the
+ * load path (ViewerAsset capability GET + extract-
+ * BodyText) need the UpdateNotecardAgentInventory +
+ * ViewerAsset caps and a live session — until the base
+ * verbs land they stay honestly unimplemented, never
+ * LP_NOT_LINKED stubs pretending to be a send. The AO
+ * send surface stays lp_d261_ao_send (cycle 339). No
+ * WORK-QUEUE claim: both pieces live in Android's
+ * trunk core/, not linkpoint-base; base-seed untouched
+ * (U-67 in flight there, Windows-loop Session 2 flag
+ * blocks base-seed ops).
+ *
+ * THE FEED, verbatim from ViewerSession.kt at
+ * a60b1d1c (setMovement :5912-5955, followOwnAvatar
+ * :5965-5990, sitOn/standUp :3024-3051, RLVa force
+ * sit/unsit :2997-3006):
+ *  - _locomotion is a MutableStateFlow(AoLocomotion-
+ *    State()) published at :245-247 as the public
+ *    `locomotion: StateFlow<AoLocomotionState>`.
+ *  - setMovement(forward, strafe, up, yaw, fly,
+ *    fast = true, turn, mouselook, fromAutoPilot):
+ *    strafe positive = left; up is +1 rise / -1
+ *    descend when flying; turn +1 left / -1 right.
+ *    runActive = (fast || _alwaysRun.value) &&
+ *    (forward != 0 || strafe != 0) (:5936) — D-C354-7:
+ *    (fast || alwaysRun) alone never runs; turn-only
+ *    input never runs. controlFlags are built from the
+ *    same inputs (AT_POS/AT_NEG, LEFT_POS/LEFT_NEG,
+ *    UP_POS/UP_NEG, TURN_LEFT+YAW_POS / TURN_RIGHT+
+ *    YAW_NEG, FLY, MOUSELOOK, FAST_AT+ALWAYS_RUN when
+ *    runActive) and the snapshot is published as
+ *    AoLocomotionState(forward, strafe, up, turn,
+ *    isFlying = fly, isRunning = runActive, isSeated
+ *    = _isSeated.value, isGroundSitting = (f and
+ *    AgentControl.SIT_ON_GROUND) != 0L) (:5940-5955).
+ *    SIT_ON_GROUND is 0x20000L (base Wire.kt:440;
+ *    already LP_AGENT_CONTROL_SIT_ON_GROUND here).
+ *  - isSeated has TWO writers (D-C354-6): setMovement
+ *    only PUBLISHES _isSeated.value into the snapshot;
+ *    followOwnAvatar OWNS _isSeated from scene
+ *    parenting (parented = scene.findByFullId(agentId)
+ *    .parentId != 0L). The shell must feed is_seated
+ *    from the latch step output, never from its own
+ *    parenting read directly. If _locomotion.isSeated
+ *    != _isSeated, the snapshot is updated with a copy
+ *    (:5982-5984) — a one-line shell assignment, no
+ *    symbol. The 600 ms STAND_UP latch (standUpLatch-
+ *    UntilMs, :5970 / sendAgentUpdate :5958-5964) rides
+ *    the AgentUpdate send only — it is NOT in the
+ *    snapshot and gets no symbol.
+ *  - The pending-sit latch: sitOn / RLVa ForceSit set
+ *    pendingSitState = true, pendingSitUntilMs =
+ *    clock() + 3000, standUpLatchUntilMs = 0,
+ *    _isSeated = true immediately; standUp / Force-
+ *    Unsit set pendingSitState = false, pendingUntil
+ *    = clock() + 3000, standUpLatchUntilMs = clock()
+ *    + 600, _isSeated = false immediately. On each
+ *    followOwnAvatar tick: if a pending state exists
+ *    and parented == pending, the pending clears (and
+ *    if !parented the stand-up latch resets to 0) and
+ *    _isSeated = parented; else if now >= pendingUntil
+ *    the pending clears and _isSeated = parented;
+ *    else _isSeated is unchanged. With no pending
+ *    state, _isSeated = parented directly.
+ *  - detectSlot() is the cycle-339 consumer of this
+ *    feed (lp_d261_ao_detect_slot — NOT re-declared):
+ *    seated -> SIT, ground-sit -> GROUND_SIT, flying
+ *    -> FLY_UP / FLY_DOWN / FLY / HOVER, up -> JUMP /
+ *    CROUCH, fwd/strafe -> RUN if running else WALK,
+ *    turn -> TURN_LEFT / TURN_RIGHT, else STAND. This
+ *    closes the cycle-339 locomotion-feed gap
+ *    (FLY/HOVER/SIT/GROUND_SIT/RUN could not trigger
+ *    on the shells) at contract level.
+ *
+ * THE EXTRACT COMPANION, verbatim from inventory
+ * NotecardParser.extractBodyText (D-C354-4): never
+ * throws; empty input -> ""; a UTF-8 BOM is skipped;
+ * leading horizontal whitespace (space/tab) before
+ * the header is skipped; if the bytes do NOT start
+ * with "Linden text version ", the whole input is
+ * returned as clean UTF-8 (trailing NULs stripped,
+ * \r\n -> \n); otherwise lines are scanned for the
+ * OUTER `Text length <N>` at brace depth <= 1
+ * (embedded items live at depth >= 2, so an embedded
+ * item's own Text length line is never mistaken for
+ * the outer one), the body is N bytes clamped to
+ * what is available, and the body is decoded clean
+ * (trailing NULs stripped, \r\n -> \n). No Text
+ * length line -> the whole input cleaned, never an
+ * error. The harness pins the Android test vector
+ * verbatim plus the depth-2 trap.
+ *
+ * PRESENCE BASE VERBS are NOT this cycle (cycle 343
+ * did the UI; base verbs blocked on U-67/flag). The
+ * decode side of the AO profile is AoCodec.parse
+ * (cycle 339, lp_d261_ao_codec_decode) — NOT redone;
+ * the harness round-trips codec text THROUGH the
+ * notecard envelope (encode profile -> encode
+ * notecard -> extract -> decode profile) instead.
+ */
+
+/* Notecard envelope markers (NotecardEncoder /
+ * NotecardParser, identical in both encoders). The
+ * header is built as: "Linden text version 2\n{\n
+ * LLEmbeddedItems version 1\n{\ncount 0\n}\nText
+ * length <byteCount>\n" + body + "\n}\n". Text length
+ * is the UTF-8 BYTE count of the normalized body, not
+ * a character count (NotecardParser.kt doc: "Notice
+ * `Text length` specifies the UTF-8 **byte** length
+ * of the body, not UTF-16 code units"). */
+#define LP_NOTECARD_TEXT_LENGTH_MARKER "Text length "
+#define LP_NOTECARD_FOOTER "\n}\n"
+
+/* Sit-transition grace (ViewerSession.kt companion:
+ * SIT_TRANSITION_GRACE_MS = 3000L) and the stand-up
+ * latch (STAND_UP_LATCH_MS = 600L). */
+#define LP_D261_AO_SIT_TRANSITION_GRACE_MS 3000L
+#define LP_D261_AO_STAND_UP_LATCH_MS 600L
+
+/* LpD261AoSitLatch — the pending-sit latch state
+ * (ViewerSession.kt: pendingSitState / pendingSit-
+ * UntilMs / standUpLatchUntilMs, :5903-5905). pending
+ * is -1 = no pending transition, 0 = standing up,
+ * 1 = sitting down. One per session; the shell owns
+ * it and steps it on every followOwnAvatar tick. */
+typedef struct LpD261AoSitLatch {
+    int32_t pending; /* -1 none, 0 stand, 1 sit */
+    int64_t pending_until_ms;
+    int64_t stand_up_latch_until_ms;
+} LpD261AoSitLatch;
+
+/* ---- Pure helpers (NOT counted names — computed for real
+ * by the stub, exactly as the cycle-339 D261 pure helpers).
+ * ---- */
+
+/*
+ * lp_notecard_encode_linden_v2 — NotecardEncoder.
+ * encodeLindenTextV2 (PresenceAndAo.kt:437-454): normalize
+ * \r\n and \r -> \n, take UTF-8 bytes, wrap in the
+ * `Linden text version 2` envelope. Pure; computed FOR
+ * REAL by the stub. out_len must hold the whole envelope
+ * plus a NUL terminator; on success *written_out is the
+ * envelope byte count (excluding the NUL). On a too-small
+ * buffer returns LP_INVALID_ARGUMENT and *written_out is
+ * the required envelope byte count. NULL plain_text / out
+ * / written_out, or out_len == 0, is LP_INVALID_ARGUMENT.
+ * (Normalization is byte-level: 0x0D never appears inside
+ * a multi-byte UTF-8 sequence, so no multi-byte character
+ * is ever split.)
+ */
+LpStatus lp_notecard_encode_linden_v2(const char* plain_text,
+    char* out, size_t out_len, size_t* written_out);
+
+/*
+ * lp_notecard_extract_linden_v2 — inventory NotecardParser
+ * .extractBodyText: the decode side of the envelope (see
+ * D-C354-4 for the tolerance rules). Pure; computed FOR
+ * REAL by the stub. asset is raw bytes of length
+ * asset_len (it may contain NULs and multi-byte UTF-8);
+ * out receives the extracted body text plus a NUL
+ * terminator, *written_out is the body byte count
+ * (excluding the NUL). On a too-small buffer returns
+ * LP_INVALID_ARGUMENT and *written_out is the required
+ * body byte count. NULL asset (with asset_len > 0) /
+ * out / written_out, or out_len == 0, is
+ * LP_INVALID_ARGUMENT. An empty asset decodes to an
+ * empty body (LP_OK). This function NEVER fails on
+ * envelope shape: a missing header or a missing Text
+ * length line returns the whole input cleaned, exactly
+ * as the Kotlin does.
+ */
+LpStatus lp_notecard_extract_linden_v2(const char* asset,
+    size_t asset_len, char* out, size_t out_len,
+    size_t* written_out);
+
+/*
+ * lp_d261_ao_feed_is_running — the runActive rule
+ * (ViewerSession.kt:5936): (fast || alwaysRun) &&
+ * (forward != 0 || strafe != 0). Any nonzero input
+ * counts as true. Pure; computed FOR REAL by the stub.
+ */
+int32_t lp_d261_ao_feed_is_running(int32_t fast,
+    int32_t always_run, int32_t forward, int32_t strafe);
+
+/*
+ * lp_d261_ao_feed_is_ground_sitting — the ground-sit
+ * rule (ViewerSession.kt:5948): (controlFlags and
+ * AgentControl.SIT_ON_GROUND) != 0L. Pure; computed FOR
+ * REAL by the stub. Pass LP_AGENT_CONTROL_SIT_ON_GROUND
+ * (0x20000L) or a full control-flags word.
+ */
+int32_t lp_d261_ao_feed_is_ground_sitting(
+    int64_t control_flags);
+
+/*
+ * lp_d261_ao_feed_build — the setMovement snapshot
+ * publish (ViewerSession.kt:5940-5955) as one pure
+ * call: fills *out exactly as _locomotion.value =
+ * AoLocomotionState(...) does — is_flying = fly,
+ * is_running from lp_d261_ao_feed_is_running, is_seated
+ * as passed (the shell passes the latch step output,
+ * D-C354-6), is_ground_sitting from
+ * lp_d261_ao_feed_is_ground_sitting. Pure; computed FOR
+ * REAL by the stub. NULL out is LP_INVALID_ARGUMENT.
+ * The caller feeds the result to lp_d261_ao_detect_slot
+ * (cycle 339) and lp_d261_ao_controller_evaluate.
+ */
+LpStatus lp_d261_ao_feed_build(int32_t forward,
+    int32_t strafe, int32_t up, int32_t turn, int32_t fly,
+    int32_t fast, int32_t always_run, int32_t is_seated,
+    int64_t control_flags, LpD261AoLocomotion* out);
+
+/*
+ * lp_d261_ao_sit_latch_init — a fresh latch: no pending
+ * transition, both clocks zero. Pure; computed FOR REAL
+ * by the stub. NULL latch is LP_INVALID_ARGUMENT.
+ */
+LpStatus lp_d261_ao_sit_latch_init(LpD261AoSitLatch* latch);
+
+/*
+ * lp_d261_ao_sit_latch_request_sit — sitOn / RLVa
+ * ForceSit (ViewerSession.kt:2997-3000 / :3034-3037):
+ * pending = sit, pending_until = now + 3000,
+ * stand-up latch = 0. (The immediate _isSeated = true
+ * is the caller's state, not the latch's.) Pure;
+ * computed FOR REAL by the stub. NULL latch is
+ * LP_INVALID_ARGUMENT.
+ */
+LpStatus lp_d261_ao_sit_latch_request_sit(
+    LpD261AoSitLatch* latch, int64_t now_ms);
+
+/*
+ * lp_d261_ao_sit_latch_request_stand — standUp / RLVa
+ * ForceUnsit (ViewerSession.kt:3003-3006 /
+ * :3048-3051): pending = stand, pending_until =
+ * now + 3000, stand-up latch = now + 600. (The
+ * immediate _isSeated = false is the caller's state,
+ * not the latch's.) Pure; computed FOR REAL by the
+ * stub. NULL latch is LP_INVALID_ARGUMENT.
+ */
+LpStatus lp_d261_ao_sit_latch_request_stand(
+    LpD261AoSitLatch* latch, int64_t now_ms);
+
+/*
+ * lp_d261_ao_sit_latch_step — one followOwnAvatar
+ * tick (ViewerSession.kt:5965-5990) against the latch:
+ * if a pending transition exists and parented ==
+ * pending, the pending clears (and if !parented the
+ * stand-up latch resets to 0) and *is_seated_out =
+ * parented; else if now_ms >= pending_until_ms the
+ * pending clears and *is_seated_out = parented; else
+ * *is_seated_out = is_seated_in (unchanged). With no
+ * pending transition, *is_seated_out = parented.
+ * parented is 1 when the avatar's scene node has a
+ * nonzero parentId, else 0. Pure; computed FOR REAL by
+ * the stub. NULL latch / is_seated_out is
+ * LP_INVALID_ARGUMENT. The shell writes the returned
+ * is_seated into the next lp_d261_ao_feed_build call
+ * and, when it differs from the last published
+ * snapshot's is_seated, republishes (ViewerSession
+ * :5982-5984).
+ */
+LpStatus lp_d261_ao_sit_latch_step(LpD261AoSitLatch* latch,
+    int32_t parented, int64_t now_ms, int32_t is_seated_in,
+    int32_t* is_seated_out);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no upload verb — saveNotecardText
+ * (UpdateNotecardAgentInventory two-step) and the
+ * ViewerAsset load path are standing base gaps
+ * (D-C354-3); no presence verb (cycle 343 did the UI;
+ * base verbs blocked on U-67/flag); no second detectSlot
+ * symbol (lp_d261_ao_detect_slot, cycle 339, is the
+ * consumer); no send symbol (lp_d261_ao_send, cycle
+ * 339); no stand-up-latch send symbol (the 600 ms
+ * STAND_UP flag rides sendAgentUpdate only, D-C354-6);
+ * no Qt widget / Filament / renderer symbol; no
+ * setMovement dispatch symbol (lp_set_movement already
+ * exists — the feed reads the same inputs, it does not
+ * re-dispatch them). */
+
 }
 #endif
 

@@ -40370,4 +40370,280 @@ LpStatus lp_designpackshells_hub_presence_tag(
     return LP_OK;
 }
 
+/* ---- C354 NotecardEncoder + locomotion feed (D261 follow-ups) ---------- */
+/* Mirror cycle 354 (Dec 9, 2026). The pure companions are computed FOR
+ * REAL here — encode / extract are pure byte functions and the feed is
+ * pure input-state arithmetic (no session, no I/O), exactly like the
+ * cycle-339 D261 codec/controller above. There are ZERO counted session
+ * verbs in this section (D-C354-3): the upload verbs are standing base
+ * gaps and are not declared at all. */
+
+static bool c354_starts_with_at(const char* bytes, size_t offset,
+                                const char* prefix, size_t limit) {
+    const size_t plen = std::strlen(prefix);
+    if (offset + plen > limit) return false;
+    return std::memcmp(bytes + offset, prefix, plen) == 0;
+}
+
+static size_t c354_skip_hws(const char* bytes, size_t from, size_t to) {
+    size_t i = from;
+    while (i < to && (bytes[i] == ' ' || bytes[i] == '\t')) i++;
+    return i;
+}
+
+/* decodeCleanUtf8 (inventory NotecardParser.kt): strip trailing NUL
+ * terminators, then collapse \r\n -> \n (a lone \r survives). */
+static std::string c354_decode_clean(const char* bytes, size_t offset,
+                                     size_t length) {
+    size_t actual = length;
+    while (actual > 0 && bytes[offset + actual - 1] == '\0') actual--;
+    std::string out;
+    out.reserve(actual);
+    for (size_t i = 0; i < actual; i++) {
+        const char c = bytes[offset + i];
+        if (c == '\r' && i + 1 < actual &&
+            bytes[offset + i + 1] == '\n')
+            continue; /* \r\n -> \n: drop the \r, the \n follows */
+        out.push_back(c);
+    }
+    return out;
+}
+
+LpStatus lp_notecard_encode_linden_v2(const char* plain_text,
+    char* out, size_t out_len, size_t* written_out) {
+    if (plain_text == nullptr || out == nullptr ||
+        written_out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    /* Normalize \r\n and \r -> \n at byte level (0x0D never
+     * appears inside a multi-byte UTF-8 sequence). */
+    std::string body;
+    const size_t n = std::strlen(plain_text);
+    body.reserve(n);
+    for (size_t i = 0; i < n; i++) {
+        const unsigned char c =
+            static_cast<unsigned char>(plain_text[i]);
+        if (c == '\r') {
+            if (i + 1 < n && plain_text[i + 1] == '\n')
+                continue; /* \r\n -> \n: drop the \r */
+            body.push_back('\n');
+        } else {
+            body.push_back(static_cast<char>(c));
+        }
+    }
+    const std::string header =
+        std::string("Linden text version 2\n{\n"
+                    "LLEmbeddedItems version 1\n{\ncount 0\n}\n") +
+        LP_NOTECARD_TEXT_LENGTH_MARKER +
+        std::to_string(body.size()) + "\n";
+    const std::string footer(LP_NOTECARD_FOOTER);
+    const size_t total = header.size() + body.size() + footer.size();
+    if (out_len < total + 1) {
+        *written_out = total;
+        return LP_INVALID_ARGUMENT;
+    }
+    std::memcpy(out, header.data(), header.size());
+    std::memcpy(out + header.size(), body.data(), body.size());
+    std::memcpy(out + header.size() + body.size(), footer.data(),
+                footer.size());
+    out[total] = '\0';
+    *written_out = total;
+    return LP_OK;
+}
+
+LpStatus lp_notecard_extract_linden_v2(const char* asset,
+    size_t asset_len, char* out, size_t out_len,
+    size_t* written_out) {
+    if (written_out == nullptr || out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    if (asset == nullptr && asset_len > 0)
+        return LP_INVALID_ARGUMENT;
+    if (asset_len == 0) {
+        out[0] = '\0';
+        *written_out = 0;
+        return LP_OK;
+    }
+    static const char kHeaderPrefix[] = "Linden text version ";
+    static const char kLengthMarker[] = "Text length ";
+    size_t start_offset = 0;
+    if (asset_len >= 3 &&
+        static_cast<unsigned char>(asset[0]) == 0xEF &&
+        static_cast<unsigned char>(asset[1]) == 0xBB &&
+        static_cast<unsigned char>(asset[2]) == 0xBF)
+        start_offset = 3; /* UTF-8 BOM */
+    const size_t header_start =
+        c354_skip_hws(asset, start_offset, asset_len);
+    std::string body;
+    if (!c354_starts_with_at(asset, header_start, kHeaderPrefix,
+                             asset_len)) {
+        /* No header: the whole input is the body. */
+        body = c354_decode_clean(asset, start_offset,
+                                 asset_len - start_offset);
+    } else {
+        bool found = false;
+        size_t cursor = start_offset;
+        int brace_depth = 0;
+        while (cursor < asset_len) {
+            size_t line_end = asset_len;
+            bool has_nl = false;
+            for (size_t i = cursor; i < asset_len; i++) {
+                if (asset[i] == '\n') {
+                    line_end = i;
+                    has_nl = true;
+                    break;
+                }
+            }
+            size_t content_end = line_end;
+            if (has_nl && line_end > cursor &&
+                asset[line_end - 1] == '\r')
+                content_end = line_end - 1;
+            const size_t trimmed =
+                c354_skip_hws(asset, cursor, content_end);
+            if (brace_depth <= 1 &&
+                c354_starts_with_at(asset, trimmed, kLengthMarker,
+                                    content_end)) {
+                /* Parse the integer after "Text length "
+                 * (Kotlin: trimmed.toIntOrNull()). */
+                size_t p = trimmed + std::strlen(kLengthMarker);
+                while (p < content_end &&
+                       (asset[p] == ' ' || asset[p] == '\t'))
+                    p++;
+                size_t q = content_end;
+                while (q > p &&
+                       (asset[q - 1] == ' ' || asset[q - 1] == '\t'))
+                    q--;
+                bool negative = false;
+                if (p < q && asset[p] == '-') {
+                    negative = true;
+                    p++;
+                }
+                bool digits = p < q;
+                long value = 0;
+                for (size_t i = p; i < q; i++) {
+                    if (asset[i] < '0' || asset[i] > '9') {
+                        digits = false;
+                        break;
+                    }
+                    value = value * 10 + (asset[i] - '0');
+                    if (value > 1073741824L) value = 1073741824L;
+                }
+                if (digits && has_nl) {
+                    const size_t body_start = line_end + 1;
+                    const size_t avail = asset_len - body_start;
+                    size_t safe = negative
+                        ? 0
+                        : static_cast<size_t>(value);
+                    if (safe > avail) safe = avail;
+                    body = c354_decode_clean(asset, body_start, safe);
+                    found = true;
+                    break;
+                }
+            }
+            for (size_t i = trimmed; i < content_end; i++) {
+                if (asset[i] == '{') brace_depth++;
+                else if (asset[i] == '}' && brace_depth > 0)
+                    brace_depth--;
+            }
+            if (!has_nl) break;
+            cursor = line_end + 1;
+        }
+        if (!found)
+            body = c354_decode_clean(asset, start_offset,
+                                     asset_len - start_offset);
+    }
+    if (out_len < body.size() + 1) {
+        *written_out = body.size();
+        return LP_INVALID_ARGUMENT;
+    }
+    std::memcpy(out, body.data(), body.size());
+    out[body.size()] = '\0';
+    *written_out = body.size();
+    return LP_OK;
+}
+
+int32_t lp_d261_ao_feed_is_running(int32_t fast,
+    int32_t always_run, int32_t forward, int32_t strafe) {
+    /* runActive = (fast || alwaysRun) && (forward != 0 ||
+     * strafe != 0) — ViewerSession.kt:5936. */
+    return (fast || always_run) && (forward != 0 || strafe != 0)
+        ? 1 : 0;
+}
+
+int32_t lp_d261_ao_feed_is_ground_sitting(int64_t control_flags) {
+    /* (f and AgentControl.SIT_ON_GROUND) != 0L —
+     * ViewerSession.kt:5948. */
+    return (control_flags & LP_AGENT_CONTROL_SIT_ON_GROUND) != 0
+        ? 1 : 0;
+}
+
+LpStatus lp_d261_ao_feed_build(int32_t forward,
+    int32_t strafe, int32_t up, int32_t turn, int32_t fly,
+    int32_t fast, int32_t always_run, int32_t is_seated,
+    int64_t control_flags, LpD261AoLocomotion* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->forward = forward;
+    out->strafe = strafe;
+    out->up = up;
+    out->turn = turn;
+    out->is_flying = fly ? 1 : 0;
+    out->is_running = lp_d261_ao_feed_is_running(fast, always_run,
+                                                 forward, strafe);
+    out->is_seated = is_seated ? 1 : 0;
+    out->is_ground_sitting =
+        lp_d261_ao_feed_is_ground_sitting(control_flags);
+    return LP_OK;
+}
+
+LpStatus lp_d261_ao_sit_latch_init(LpD261AoSitLatch* latch) {
+    if (latch == nullptr) return LP_INVALID_ARGUMENT;
+    latch->pending = -1;
+    latch->pending_until_ms = 0;
+    latch->stand_up_latch_until_ms = 0;
+    return LP_OK;
+}
+
+LpStatus lp_d261_ao_sit_latch_request_sit(
+    LpD261AoSitLatch* latch, int64_t now_ms) {
+    if (latch == nullptr) return LP_INVALID_ARGUMENT;
+    latch->pending = 1;
+    latch->pending_until_ms =
+        now_ms + LP_D261_AO_SIT_TRANSITION_GRACE_MS;
+    latch->stand_up_latch_until_ms = 0;
+    return LP_OK;
+}
+
+LpStatus lp_d261_ao_sit_latch_request_stand(
+    LpD261AoSitLatch* latch, int64_t now_ms) {
+    if (latch == nullptr) return LP_INVALID_ARGUMENT;
+    latch->pending = 0;
+    latch->pending_until_ms =
+        now_ms + LP_D261_AO_SIT_TRANSITION_GRACE_MS;
+    latch->stand_up_latch_until_ms =
+        now_ms + LP_D261_AO_STAND_UP_LATCH_MS;
+    return LP_OK;
+}
+
+LpStatus lp_d261_ao_sit_latch_step(LpD261AoSitLatch* latch,
+    int32_t parented, int64_t now_ms, int32_t is_seated_in,
+    int32_t* is_seated_out) {
+    if (latch == nullptr || is_seated_out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    /* followOwnAvatar (ViewerSession.kt:5965-5990). */
+    if (latch->pending != -1) {
+        if (parented == latch->pending) {
+            latch->pending = -1;
+            if (!parented) latch->stand_up_latch_until_ms = 0;
+            *is_seated_out = parented ? 1 : 0;
+        } else if (now_ms >= latch->pending_until_ms) {
+            latch->pending = -1;
+            *is_seated_out = parented ? 1 : 0;
+        } else {
+            *is_seated_out = is_seated_in ? 1 : 0;
+        }
+    } else {
+        *is_seated_out = parented ? 1 : 0;
+    }
+    return LP_OK;
+}
+
 } // extern "C"

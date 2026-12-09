@@ -2677,6 +2677,22 @@ add_executable(designpackshells_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(designpackshells_harness PRIVATE include)
 
+# c354_notecard_locomotion_harness — mirror cycle 354 (Dec 9, 2026):
+# Android a60b1d1c D261 follow-ups: NotecardEncoder (Linden text
+# version 2 envelope, encode-only, zero call sites on Android) +
+# the locomotion feed (setMovement publish + followOwnAvatar
+# pending-sit latch) that fills the cycle-339 LpD261AoLocomotion
+# snapshot. The pure helpers are computed FOR REAL by the stub;
+# there are ZERO counted session verbs in this section — the
+# upload verbs are standing base gaps and are not declared
+# (D-C354-3). Same standing as the other harnesses: a CONTRACT
+# CHECK ONLY. No Qt 6 build, no Filament on this VM, no live leg
+# (see docs/C354-NOTECARD-LOCOMOTION-PARAMETERS.md).
+add_executable(c354_notecard_locomotion_harness
+    tools/c354_notecard_locomotion_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(c354_notecard_locomotion_harness PRIVATE include)
+
 # appearancepicker_harness — mirror cycle 350 (Dec 9, 2026):
 # Android a60b1d1c R2 AppearancePicker wireframe preview
 # 4-pack branches + live preview card (corner radius moves,
