@@ -15514,3 +15514,120 @@ vaporwave, retro_os, cassette, bauhaus, midcentury, vaulttec,
 lcars_blue, metro_magenta (likely D221/D222; retro_os +
 cassette will break the daylight ⟺ light assertion when they
 land and must carve it, per s500).
+
+## Mirror cycle 337 (Dec 8, 2026) — C337 theme data: 10 new palettes + 4 new layout packs (Android a60b1d1c)
+
+Android a60b1d1c "feat(viewer): add new UI layout packs and
+movement preferences" (parent cea65f1a; remote Android main
+now d7557524, a docs-only README commit for release v2.0.0.106
+"Linkpoint 2.0.4", LIVE) — THEME DATA ONLY. The 10 new
+palettes + 4 new layout packs, fetched via the GitHub
+contents API this cycle (Palettes.kt + LayoutPacks.kt at
+a60b1d1c, saved in goal hidden_files/scratch-c337-linux/
+alongside the cea65f1a predecessors) and diffed
+programmatically: Palettes.kt has ZERO removed lines (old 41
+unchanged); LayoutPacks.kt is additions only. D243 values
+still absent from the new Palettes.kt (D243 NOT landed —
+0 matches in both fetched files).
+
+LANDED. Local commit f842e1c, pushed to Kaleaon/linkpoint-linux
+main as 3d25e8fe (remote tree hash 96b13608 == local tree hash,
+verified; remote head read fresh immediately before push was
+still 8d485638, tree c9f8f20a == local parent tree — no push
+race; ref PATCHed, no 422 on the first attempt; remote head
+re-read after = 3d25e8fe, parent = 8d485638). Files:
+include/linkpoint_base.h (D-L-THEME-11, counts 41->51 /
+369->663, NavChrome +4, preset-group count constants
+11/9/12/9 -> 16/12/12/11), tools/linkpoint_base_stub.cpp
+(10 palette rows + 10 token rows, 4 layout rows),
+tools/c337_theme_harness.cpp (new, 400 checks),
+tools/layout_theme_harness.cpp (catalogue + constants + FNV
++ matrix 663), tools/d206_palette_harness.cpp (count check
+41 -> 51 only), tools/d220_palette_harness.cpp (count 51,
+groups, daylight), tools/preset_groups_harness.cpp (G2
+counts, G7, G8 header counts), docs/C337-THEME-PARAMETERS.md
+(new), docs/LAYOUT-THEME-PARAMETERS.md (counts, families,
+§8 vectors), docs/D220-PALETTES-PARAMETERS.md (cycle-337
+amendment note), docs/D206-PALETTES-PARAMETERS.md (cycle-337
+amendment note), docs/PRESET-GROUPS-PARAMETERS.md (counts,
+T1/T5/T6), docs/PR7-A11Y-PARAMETERS.md (663 / 32691),
+CMakeLists.txt (c337 target), README.md (120 -> 121
+harnesses, 11402 -> 11946 checks).
+
+What landed: the 10 new palettes as trunk palettes 41..50
+(pipboy_green, pipboy_amber, pipboy_blue, pipboy_white,
+synthwave, cyber_ice, lcars_picard, stargate_destiny,
+pipboy_manual, liquid_sky), token values verbatim from the
+fetched Palettes.kt (230 values, FNV-1a 64 over the 1173 rows
+0xBC0721A7588D15D7 -> 0x63492BFF2B08B4F0 — the old hash was
+reproduced from the pre-edit table as a control first).
+Light flags: only liquid_sky + pipboy_manual light. Families
+per the trunk's full 51-key FAMILIES table: pipboy_green /
+pipboy_blue / pipboy_white / synthwave / cyber_ice ->
+TERMINAL_NEON; pipboy_amber / lcars_picard /
+stargate_destiny -> CONSOLE_AMBER; liquid_sky /
+pipboy_manual -> DAYLIGHT; METAL_JEWEL gains nothing.
+Groups now TERMINAL 16 / CONSOLE 12 / METAL 12 / DAYLIGHT 11.
+The 4 new packs (pipboy 2/3/4dp, 1.5 border, mono, 8dp
+spacing, 1.3 tracking, Bold; stargate 4/6/10, 1.25, 10dp,
+1.4, Bold; liquid_glass 16/22/28, 1.0, 12dp, 0.15, SemiBold;
+m3_expressive 12/20/28, 1.0, 12dp, 0.1, Bold) with
+FEATURED_COMBOS pipboy_3000, mojave_amber,
+stargate_atlantis, liquid_glass_light, m3_expressive_dark,
+lcars_tng — all resolve. Only pipboy has a design entry
+(layout-variations.json TABS/SHARP/COMFORTABLE, "Share Tech
+Mono"); stargate / liquid_glass / m3_expressive are
+TRUNK-MAPPED (documented as such in C337-THEME-PARAMETERS.md,
+not design-canonical — the design repo should pin or
+correct them).
+
+CORRECTION: the cycle-234 "remaining palette queue" guess
+(pipboy, pipboy_amber, vaporwave, retro_os, cassette,
+bauhaus, midcentury, vaulttec, lcars_blue, metro_magenta)
+was WRONG — only pipboy_amber matches the actual landing
+keys; the trunk now ships all 51 keys in its FAMILIES
+table; no further palette keys are queued from the trunk
+side.
+
+One real catch found by the full-suite run (not by the three
+theme harnesses): tools/d206_palette_harness.cpp failed 1
+check — it carried a hardcoded "palette count is 41" check
+the earlier grep for LP_THEME_PALETTE_COUNT had missed
+(a literal 41). Fixed in the same commit: count -> 51 +
+D206 doc amendment. The first suite run caught it; the
+clean re-run below is the record of record.
+
+Verified: c337_theme_harness compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) + runs, 400/400 [ok] (230 token
+values, 4 pack geometries, 6 FEATURED_COMBOS resolve, 10 pri
+bars, groups 16/12/12/11, daylight ⟺ light over all 51,
+old-41-unchanged spot checks, fallbacks);
+layout_theme_harness 33476/33476 [ok] (663-combination
+matrix, 32691 pair checks, 0 failures; worst text 4.475 >=
+4.45, worst chrome 2.981 >= 2.95 — identical floors to cycle
+234); d220_palette_harness 341/341 [ok];
+d206_palette_harness 44/44 [ok]; preset_groups_harness 0
+failures; full suite TOTAL 11946 [ok] across 121 harnesses
+(11402 cycle-234 baseline + 400 c337 + 144 layout_theme
+catalogue checks — exact; sorted diff vs
+scratch-c234-linux/run_all.log shows zero drift, the only
+changed lines are c337_theme_harness (new) and
+layout_theme_harness), 0 "[FAIL]" lines anywhere, zero
+compile warnings, all exits 0. Run log at goal
+hidden_files/scratch-c337-linux/run_all.log (binaries removed
+after the run, logs kept; the stub was compiled once to stub.o
+and reused). Local OpenSim answers on 127.0.0.1:9000 (HTTP 404
+= grid listening; grid was UP at cycle start and at cycle
+close, no restore needed). Nothing downloaded. Disk 56 GB free
+at cycle close — ABOVE the 55 GB floor.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base
+.so link (no C ABI export yet — the stub proves the contract
+only; the real .so must reproduce the 230 values); live C337
+leg (picker grouping, theme.json round-trip, the four new
+packs on a resizable desktop window, pipboy monospace
+rendering) waits on the .so + Qt 6. The rest of a60b1d1c
+(movement preferences, VirtualTouchJoystick, AO/presence,
+ChatLogStore, SavedAccountProfiles, shopping tools,
+QuickPrefsDrawer, login changes, WorldScreen rework, core
+ViewerSession changes) is queued for cycles 338+.
