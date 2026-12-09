@@ -40969,4 +40969,305 @@ int32_t lp_login_crt_overlay_enabled(LpLayoutNavChrome chrome,
             crt_enabled == 1) ? 1 : 0;
 }
 
+/* ==================================================================
+ * CYCLE 369 — MATERIALS / RENDERER HALF (853f4c00). Pure
+ * FilamentRenderPolicy resolvers, computed FOR REAL (the trunk
+ * originals are pure Kotlin in :core; same standing as
+ * lp_glow_resolve_bloom / lp_login_header_for_pack). There is
+ * no session verb in this section: the applied plans and the
+ * environment renderer's in-scene flags are shell-side
+ * Filament state, read by the shell, not by base (D-C369-1).
+ * ================================================================== */
+
+namespace {
+
+float materials_clampf(float v, float lo, float hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+} // namespace
+
+LpStatus lp_render_debug_filter_defaults(LpRenderDebugFilter* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->show_clouds_and_stars = 1;
+    out->show_sky_aurora = 1;
+    out->show_god_rays = 1;
+    out->show_filament_bloom = 1;
+    out->show_filament_view_fog = 0;
+    out->enable_dynamic_resolution = 1;
+    return LP_OK;
+}
+
+LpStatus lp_render_policy_resolve_post_process(
+    int32_t glow_on,
+    float settings_bloom_strength,
+    int32_t frame_present,
+    float frame_bloom_strength,
+    const LpRenderDebugFilter* filter,
+    LpFilamentPostProcessPlan* out) {
+    float requested;
+    int bloom_active;
+    if (filter == nullptr || out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    requested = frame_present != 0 ? frame_bloom_strength
+                                   : settings_bloom_strength;
+    bloom_active = glow_on != 0 &&
+                   filter->show_filament_bloom != 0 &&
+                   settings_bloom_strength > 0.01f &&
+                   requested > 0.01f;
+    if (!bloom_active) {
+        out->post_processing_enabled = 0;
+        out->bloom_enabled = 0;
+        out->bloom_strength = 0.0f;
+        out->bloom_resolution =
+            lp_glow_buffer_resolution(LP_GLOW_RESOLUTION_POW_DEFAULT);
+        out->bloom_levels =
+            LP_RENDER_POLICY_SAFE_FILAMENT_BLOOM_LEVELS;
+        out->bloom_threshold = 1;
+        out->bloom_highlight_clamp =
+            LP_RENDER_POLICY_MAX_BLOOM_HIGHLIGHT_CLAMP;
+        out->bloom_anamorphism = 1.0f;
+        out->bloom_lens_flare = 0;
+        out->bloom_additive = 1;
+        std::snprintf(out->tone_mapping_label,
+                      sizeof(out->tone_mapping_label), "%s", "OFF");
+        return LP_OK;
+    }
+    {
+        /* safeStrength = (requested * 0.35).coerceIn(0.02, 0.28),
+         * then the lp_glow_resolve_bloom result for
+         * GlowSettings(strength = safeStrength), with the
+         * policy clamps applied (strength <= 0.28, resolution
+         * <= 384, levels = SAFE). */
+        float safe_strength = materials_clampf(
+            requested * LP_RENDER_POLICY_BLOOM_STRENGTH_SCALE,
+            LP_RENDER_POLICY_BLOOM_STRENGTH_MIN,
+            LP_RENDER_POLICY_MAX_FILAMENT_BLOOM_STRENGTH);
+        LpGlowSettings glow{};
+        LpGlowBloomOptions base{};
+        int rc;
+        (void)lp_glow_defaults(&glow);
+        glow.strength = safe_strength;
+        rc = lp_glow_resolve_bloom(&glow, 1, &base);
+        if (rc != 0) return LP_INVALID_ARGUMENT;
+        out->post_processing_enabled = 1;
+        out->bloom_enabled = 1;
+        out->bloom_strength = materials_clampf(
+            base.strength, 0.0f,
+            LP_RENDER_POLICY_MAX_FILAMENT_BLOOM_STRENGTH);
+        out->bloom_resolution = base.resolution >
+                LP_RENDER_POLICY_BLOOM_RESOLUTION_MAX
+            ? LP_RENDER_POLICY_BLOOM_RESOLUTION_MAX
+            : base.resolution;
+        out->bloom_levels =
+            LP_RENDER_POLICY_SAFE_FILAMENT_BLOOM_LEVELS;
+        out->bloom_threshold = 1;
+        out->bloom_highlight_clamp =
+            LP_RENDER_POLICY_MAX_BLOOM_HIGHLIGHT_CLAMP;
+        out->bloom_anamorphism = 1.0f;
+        out->bloom_lens_flare = 0;
+        out->bloom_additive = base.blend_additive;
+        std::snprintf(out->tone_mapping_label,
+                      sizeof(out->tone_mapping_label), "%s", "LINEAR");
+        return LP_OK;
+    }
+}
+
+LpStatus lp_render_policy_resolve_view_fog(
+    float fog_density,
+    const float fog_horizon_color[3],
+    int32_t underwater,
+    float draw_distance_meters,
+    float camera_far,
+    const LpRenderDebugFilter* filter,
+    LpFilamentViewFogPlan* out) {
+    int enabled;
+    if (filter == nullptr || out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    enabled = filter->show_filament_view_fog != 0 &&
+              underwater == 0 &&
+              fog_density > LP_RENDER_POLICY_VIEW_FOG_DENSITY_GATE;
+    if (!enabled) {
+        out->enabled = 0;
+        out->distance = 0.0f;
+        out->cut_off_distance =
+            std::numeric_limits<float>::infinity();
+        out->maximum_opacity = 0.0f;
+        out->density = 0.0f;
+        out->height = 0.0f;
+        out->height_falloff = 0.0f;
+        out->in_scattering_start = 0.0f;
+        out->in_scattering_size = -1.0f;
+        out->fog_color_from_ibl = 0;
+        out->color_r = 0.0f;
+        out->color_g = 0.0f;
+        out->color_b = 0.0f;
+        return LP_OK;
+    }
+    {
+        float hi = camera_far - 40.0f;
+        if (hi < LP_RENDER_POLICY_VIEW_FOG_CUTOFF_MIN_M)
+            hi = LP_RENDER_POLICY_VIEW_FOG_CUTOFF_MIN_M;
+        out->enabled = 1;
+        out->distance = LP_RENDER_POLICY_VIEW_FOG_DISTANCE_M;
+        out->cut_off_distance = materials_clampf(
+            draw_distance_meters *
+                LP_RENDER_POLICY_VIEW_FOG_CUTOFF_FACTOR,
+            LP_RENDER_POLICY_VIEW_FOG_CUTOFF_MIN_M, hi);
+        out->maximum_opacity = materials_clampf(
+            fog_density * LP_RENDER_POLICY_VIEW_FOG_MAX_OPACITY_FACTOR,
+            LP_RENDER_POLICY_VIEW_FOG_MAX_OPACITY_MIN,
+            LP_RENDER_POLICY_VIEW_FOG_MAX_OPACITY_MAX);
+        out->density = materials_clampf(
+            fog_density * LP_RENDER_POLICY_VIEW_FOG_DENSITY_FACTOR,
+            LP_RENDER_POLICY_VIEW_FOG_DENSITY_MIN,
+            LP_RENDER_POLICY_VIEW_FOG_DENSITY_MAX);
+        /* Z-up safe: height and heightFalloff are forced 0,
+         * fogColorFromIbl is forced false, in-scattering is
+         * disabled (start 0, size -1). */
+        out->height = 0.0f;
+        out->height_falloff = 0.0f;
+        out->in_scattering_start = 0.0f;
+        out->in_scattering_size = -1.0f;
+        out->fog_color_from_ibl = 0;
+        if (fog_horizon_color == nullptr) {
+            out->color_r = 0.6f;
+            out->color_g = 0.7f;
+            out->color_b = 0.85f;
+        } else {
+            out->color_r = materials_clampf(fog_horizon_color[0],
+                                            0.0f, 1.0f);
+            out->color_g = materials_clampf(fog_horizon_color[1],
+                                            0.0f, 1.0f);
+            out->color_b = materials_clampf(fog_horizon_color[2],
+                                            0.0f, 1.0f);
+        }
+        return LP_OK;
+    }
+}
+
+int32_t lp_render_policy_dynamic_resolution_enabled(
+    int32_t user_enabled,
+    const LpRenderDebugFilter* filter) {
+    if (filter == nullptr) return -1;
+    return (user_enabled != 0 &&
+            filter->enable_dynamic_resolution != 0) ? 1 : 0;
+}
+
+float lp_render_policy_god_rays_strength(
+    float raw_strength,
+    int32_t show_sky,
+    const LpRenderDebugFilter* filter) {
+    if (filter == nullptr) return -1.0f;
+    if (show_sky == 0 || filter->show_god_rays == 0) return 0.0f;
+    if (!std::isfinite(raw_strength) ||
+        raw_strength <= LP_GOD_RAYS_STRENGTH_DISCARD)
+        return 0.0f;
+    return materials_clampf(
+        raw_strength * LP_RENDER_POLICY_GOD_RAYS_STRENGTH_SCALE,
+        0.0f, LP_RENDER_POLICY_MAX_FILAMENT_GOD_RAYS_STRENGTH);
+}
+
+float lp_render_policy_sky_aurora_strength(
+    float raw_strength,
+    int32_t show_sky,
+    const LpRenderDebugFilter* filter) {
+    if (filter == nullptr) return -1.0f;
+    if (show_sky == 0 || filter->show_sky_aurora == 0) return 0.0f;
+    if (!std::isfinite(raw_strength) ||
+        raw_strength <= LP_SKY_AURORA_STRENGTH_DISCARD)
+        return 0.0f;
+    return materials_clampf(raw_strength, 0.0f, 1.0f);
+}
+
+LpStatus lp_sky_dome_defaults(LpSkyDome* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->dome_radius_m = LP_SKY_DOME_RADIUS_M;
+    out->camera_far_m = LP_SKY_DOME_CAMERA_FAR_M;
+    out->reversed_z_far_plane_ndc =
+        LP_RENDER_POLICY_REVERSED_Z_FAR_PLANE_NDC;
+    out->depth_culling = 1;
+    out->aurora_elev_discard = LP_SKY_AURORA_ELEV_DISCARD;
+    out->aurora_strength_discard = LP_SKY_AURORA_STRENGTH_DISCARD;
+    out->cloud_scale_discard = LP_CLOUD_SCALE_DISCARD;
+    out->cloud_alpha_discard = LP_CLOUD_ALPHA_DISCARD;
+    out->star_alpha_discard = LP_STAR_ALPHA_DISCARD;
+    out->god_rays_strength_discard = LP_GOD_RAYS_STRENGTH_DISCARD;
+    out->god_rays_intensity_discard = LP_GOD_RAYS_INTENSITY_DISCARD;
+    out->clouds_premultiplied_alpha = 1;
+    out->god_rays_radial_decay = LP_GOD_RAYS_RADIAL_DECAY;
+    out->god_rays_pattern_base = LP_GOD_RAYS_PATTERN_BASE;
+    out->god_rays_pattern_scale = LP_GOD_RAYS_PATTERN_SCALE;
+    out->god_rays_core_decay = LP_GOD_RAYS_CORE_DECAY;
+    out->god_rays_core_gain = LP_GOD_RAYS_CORE_GAIN;
+    out->god_rays_intensity_factor = LP_GOD_RAYS_INTENSITY_FACTOR;
+    out->god_rays_intensity_max = LP_GOD_RAYS_INTENSITY_MAX;
+    return LP_OK;
+}
+
+int32_t lp_env_layer_clouds_stars_visible(
+    const LpEnvironmentLayerVisibility* v) {
+    if (v == nullptr) return -1;
+    return (v->show_sky != 0 && v->show_clouds_and_stars != 0)
+               ? 1 : 0;
+}
+
+int32_t lp_env_layer_aurora_visible(
+    const LpEnvironmentLayerVisibility* v) {
+    if (v == nullptr) return -1;
+    return (v->show_sky != 0) ? 1 : 0;
+}
+
+int32_t lp_env_layer_god_rays_visible(
+    const LpEnvironmentLayerVisibility* v) {
+    if (v == nullptr) return -1;
+    return (v->show_sky != 0 && v->show_god_rays != 0) ? 1 : 0;
+}
+
+LpStatus lp_render_pipeline_telemetry_gles(
+    int32_t is_es3,
+    int32_t glow_on,
+    int32_t show_filament_bloom,
+    float aurora_bloom_strength,
+    int32_t show_sky,
+    int32_t show_sky_aurora,
+    int32_t sky_aurora_enabled,
+    int32_t show_god_rays,
+    int32_t god_rays_enabled,
+    float god_rays_intensity,
+    LpRenderPipelineTelemetry* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    std::snprintf(out->backend_label, sizeof(out->backend_label),
+                  "%s", is_es3 != 0 ? "OpenGL ES 3.0"
+                                    : "OpenGL ES 2.0");
+    out->post_processing_enabled = (glow_on != 0) ? 1 : 0;
+    std::snprintf(out->tone_mapping, sizeof(out->tone_mapping),
+                  "%s", glow_on != 0 ? "ACES" : "DIRECT");
+    out->bloom_enabled =
+        (glow_on != 0 && show_filament_bloom != 0) ? 1 : 0;
+    out->bloom_strength =
+        (glow_on != 0) ? aurora_bloom_strength : 0.0f;
+    out->bloom_levels = (glow_on != 0) ? 2 : 0;
+    out->bloom_highlight_clamp = 1.0f;
+    out->view_fog_enabled = 0;
+    out->view_fog_ibl_color = 0;
+    out->dynamic_resolution_enabled = 0;
+    out->max_render_scale_percent = 100;
+    out->aurora_sky_active =
+        (show_sky != 0 && show_sky_aurora != 0 &&
+         sky_aurora_enabled != 0) ? 1 : 0;
+    out->god_rays_active =
+        (show_sky != 0 && show_god_rays != 0 &&
+         god_rays_enabled != 0) ? 1 : 0;
+    out->god_rays_strength =
+        (show_god_rays != 0) ? god_rays_intensity : 0.0f;
+    out->refraction_pass_active = 0;
+    return LP_OK;
+}
+
 } // extern "C"

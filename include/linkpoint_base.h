@@ -54346,8 +54346,550 @@ LpStatus lp_login_container_for_pack(LpLayoutNavChrome chrome,
  * as lp_designpackshells_crt_overlay_active
  * applied at the LoginScreen mount point. Pure.
  */
+/*
+ * lp_login_crt_overlay_enabled — 1 iff the
+ * LoginScreen mounts CrtScanlineOverlay
+ * (LoginScreen.kt :1085-:1087): chrome ==
+ * PIP_BOY AND crt_enabled == 1. Pip-Boy ONLY
+ * (D-C353-4 / D-C358-3); UNSET (-1) and 0 both
+ * read as 0. This is the same one-rule predicate
+ * as lp_designpackshells_crt_overlay_active
+ * applied at the LoginScreen mount point. Pure.
+ */
 int32_t lp_login_crt_overlay_enabled(LpLayoutNavChrome chrome,
                                      int32_t crt_enabled);
+
+/* ==================================================================
+ * CYCLE 369 — MATERIALS / RENDERER HALF: DEPTH CULLING + SKY-DOME
+ * CLIPPING (Android 2.0.5 landing 853f4c00, Dec 9, 2026:
+ * "feat(materials): enable depth culling and correct sky dome
+ * clipping"; parent d7557524; remote Android main fe51689d is a
+ * README-only marker on top; v2.0.0.107 LIVE). Source: the 14
+ * materials/renderer files in that commit, read from the saved
+ * patches (goal hidden_files/c369-materials-patches.txt) and
+ * verified against the commit via the GitHub API (STATUS 200,
+ * message + tree 8696df3c match). This cycle mirrors ONLY the
+ * materials/renderer half. The UI-shell half of the same commit
+ * (ClassicAppShells / LiquidGlassShaders / SkinNativeControls +
+ * UI deltas, incl. the "glass effects state configuration in
+ * ViewerHost" named in the commit message) is cycle 370 — NO
+ * symbol for it here.
+ *
+ * What 853f4c00 changed, in trunk terms:
+ *  - aurora_sky.mat / clouds.mat / god_rays.mat / stars.mat
+ *    (app/src/main/assets/materials/ + the materials/ source
+ *    copies): depthCulling false -> true; the sky dome is now
+ *    a real 1050 m dome (< CAMERA_FAR = 1100 m) followed via
+ *    Filament's projection matrix instead of a far-plane pin
+ *    (clip.xyww, z/w = 1.0 = NEAR plane under reversed Z), so
+ *    foreground terrain / prims / avatars occlude sky, clouds,
+ *    stars and god rays on both GLES and Vulkan. The zero-output
+ *    arms (baseColor = vec4(0.0); return) became `discard`, so
+ *    a disabled layer writes NO translucent veil: clouds use
+ *    premultiplied alpha for Filament's transparent blend
+ *    (ONE / ONE_MINUS_SRC_ALPHA); god rays were retuned
+ *    (radial 2.15 -> 2.45, pattern 0.45+0.95 -> 0.35+0.90,
+ *    core 7.5/0.42 -> 9.0/0.24, factor 0.52 -> 0.42, clamp
+ *    0.85 -> 0.45) with an intensity discard at 0.002.
+ *  - EnvironmentRenderer.kt: setLayerVisibility gains
+ *    showCloudsAndStars (default true); clouds/stars leave the
+ *    scene when !showSky OR !showCloudsAndStars, while aurora
+ *    sky and god rays leave ONLY when !showSky; updateAurora
+ *    takes effective strengths (policy-resolved) and tracks
+ *    lastAppliedGodRaysStrength / activeGodRaysStrength.
+ *  - Materials.kt: clouds/stars load through
+ *    MobileMaterialCompiler.loadOrCompile(..., preferSourceOverAsset
+ *    = true) with a load() fallback.
+ *  - WorldRenderer.kt: the glow/fog syncs move from inline
+ *    math to FilamentRenderPolicy plans (appliedPostProcessPlan
+ *    / appliedViewFogPlan replace appliedGlowBloom /
+ *    lastAppliedFogHash); the diagnostics snapshot carries a
+ *    RenderPipelineTelemetry; the GLES renderer reports the
+ *    same telemetry shape with its own fixed values.
+ *  - core/.../FilamentRenderPolicy.kt (NEW, +202): the pure
+ *    policy resolvers this section mirrors.
+ *  - core/.../SceneDiagnostics.kt: RenderDebugFilter gains
+ *    six toggles; RenderPipelineTelemetry (15 fields) is added
+ *    to the snapshot; the formatter prints the new filter
+ *    fields + a "Render Pipeline & Post-Processing Telemetry"
+ *    section.
+ *
+ * Standing of this section: the five policy resolvers, the
+ * filter defaults, the sky-dome defaults, the layer
+ * predicates and the GLES telemetry helper are PURE — the
+ * trunk originals are pure Kotlin in :core, so the stub
+ * computes them FOR REAL (same standing as
+ * lp_glow_resolve_bloom and lp_login_header_for_pack).
+ * There is NO session verb in this cycle: the applied plans
+ * and the environment renderer's in-scene flags are
+ * shell-side Filament state, which the shell reads from its
+ * own renderer, not from base (D-C369-1). The
+ * LpRenderPipelineTelemetry struct is filled by the shell
+ * from the two resolved plans + the renderer flags, exactly
+ * as WorldRenderer.buildSnapshot does; the GLES half is the
+ * one pure assembly and is pinned by
+ * lp_render_pipeline_telemetry_gles below.
+ *
+ * Decisions (named D-C369-*):
+ *  D-C369-1 (above): pure resolvers only; no session verb.
+ *  D-C369-2: the `show_sky` argument of the two strength
+ *    resolvers is the FOLDED layer visibility WorldRenderer
+ *    computes (renderDebugFilter.showSky &&
+ *    isolatedLocalId == null); the resolver's own
+ *    filter.showSky / isolatedLocalId checks are subsumed by
+ *    it and are NOT re-tested separately.
+ *  D-C369-3: SAFE_FILAMENT_BLOOM_LEVELS is
+ *    LP_GLOW_FILAMENT_LEVELS_MIN (= 3, already in this
+ *    header) — the trunk's "tighter 3-level Gaussian
+ *    pyramid"; no new numeric constant is invented for it.
+ *  D-C369-4: the view-fog OFF plan carries cutOffDistance
+ *    +infinity (the trunk's Float.POSITIVE_INFINITY); the
+ *    stub returns INFINITY from <cmath>.
+ *  D-C369-5: a NULL fog-horizon colour array reads as the
+ *    trunk's getOrElse defaults 0.6 / 0.7 / 0.85; a
+ *    non-NULL array is clamped component-wise to [0, 1].
+ *  D-C369-6: NO Filament material / entity / compile symbol
+ *    and NO MobileMaterialCompiler symbol (the filamat-android
+ *    on-device compile path is Android-only); the .mat
+ *    sources are NOT copied into this repo — the Linux
+ *    Filament materials are a later chunk, specified in
+ *    docs/C369-MATERIALS-PARAMETERS.md.
+ *  D-C369-7: NO glass-effects / ViewerHost symbol (cycle 370).
+ *  D-C369-8: LpRenderDebugFilter carries ONLY the six
+ *    toggles this cycle adds. The pre-existing toggles
+ *    (showSelfAvatar, showTerrain, showWater, showSky,
+ *    hiddenLocalIds, isolatedLocalId, ...) are owned by
+ *    other cycles' contracts and are NOT re-declared here;
+ *    the new toggles EXTEND the filter predicate — a shell
+ *    that reports "filtered" ANDs them with the existing
+ *    ones, it does not replace the predicate.
+ *  D-C369-9: the view-fog resolver never reads
+ *    fogHeightFalloff (the old syncAuroraFog hash did; the
+ *    policy drops it — heightFalloff is forced 0, Z-up
+ *    safe), so it takes NO such parameter. Do not add one.
+ *  D-C369-10: the 384 px bloom-resolution cap, the 0.35 /
+ *    0.02 bloom-strength shaping, the 0.65 god-rays scale
+ *    and the view-fog numbers (distance 36, factor 1.10,
+ *    min 64, opacity factor 14 / [0.04, 0.45], density
+ *    factor 0.25 / [0.0005, 0.012]) are trunk literals from
+ *    FilamentRenderPolicy.kt — pinned here as named
+ *    constants, never presented as viewer values.
+ * ================================================================== */
+
+/* Filament 1.81 reversed-Z far-plane NDC value
+ * (FilamentRenderPolicy.REVERSED_Z_FAR_PLANE_NDC): sky-dome,
+ * cloud, star and aurora shaders pin clip-space Z to 0.0
+ * (the FAR plane), NEVER clip.w (z/w = 1.0, the NEAR plane
+ * under reversed Z — the pre-853f4c00 clip.xyww bug). */
+#define LP_RENDER_POLICY_REVERSED_Z_FAR_PLANE_NDC 0.0f
+
+/* Maximum highlight radiance fed into Filament's bloom mip
+ * chain (MAX_BLOOM_HIGHLIGHT_CLAMP = 4.0). */
+#define LP_RENDER_POLICY_MAX_BLOOM_HIGHLIGHT_CLAMP 4.0f
+
+/* Upper bound on Filament additive bloom strength
+ * (MAX_FILAMENT_BLOOM_STRENGTH = 0.28). */
+#define LP_RENDER_POLICY_MAX_FILAMENT_BLOOM_STRENGTH 0.28f
+
+/* Conservative cap on additive crepuscular god-ray
+ * intensity (MAX_FILAMENT_GOD_RAYS_STRENGTH = 0.45). */
+#define LP_RENDER_POLICY_MAX_FILAMENT_GOD_RAYS_STRENGTH 0.45f
+
+/* Tighter 3-level Gaussian pyramid (SAFE_FILAMENT_BLOOM_LEVELS
+ * = GLOW_FILAMENT_LEVELS_MIN, D-C369-3). */
+#define LP_RENDER_POLICY_SAFE_FILAMENT_BLOOM_LEVELS \
+    LP_GLOW_FILAMENT_LEVELS_MIN
+
+/* Bloom resolution cap applied to the resolved glow buffer
+ * resolution (base.resolution.coerceAtMost(384)). */
+#define LP_RENDER_POLICY_BLOOM_RESOLUTION_MAX 384
+
+/* Post-process strength shaping: safeStrength =
+ * (requested * 0.35).coerceIn(0.02, 0.28). */
+#define LP_RENDER_POLICY_BLOOM_STRENGTH_SCALE 0.35f
+#define LP_RENDER_POLICY_BLOOM_STRENGTH_MIN 0.02f
+
+/* God-rays strength shaping: (raw * 0.65).coerceIn(0, 0.45). */
+#define LP_RENDER_POLICY_GOD_RAYS_STRENGTH_SCALE 0.65f
+
+/* View-fog plan literals (resolveViewFog): distance 36 m;
+ * cutOff = (drawDistance * 1.10).coerceIn(64, max(cameraFar
+ * - 40, 64)); maximumOpacity = (fogDensity * 14).coerceIn(
+ * 0.04, 0.45); density = (fogDensity * 0.25).coerceIn(
+ * 0.0005, 0.012). The enable gate is fogDensity > 0.0005
+ * (LP_RENDER_POLICY_VIEW_FOG_DENSITY_GATE). */
+#define LP_RENDER_POLICY_VIEW_FOG_DISTANCE_M 36.0f
+#define LP_RENDER_POLICY_VIEW_FOG_DENSITY_GATE 0.0005f
+#define LP_RENDER_POLICY_VIEW_FOG_CUTOFF_FACTOR 1.10f
+#define LP_RENDER_POLICY_VIEW_FOG_CUTOFF_MIN_M 64.0f
+#define LP_RENDER_POLICY_VIEW_FOG_MAX_OPACITY_FACTOR 14.0f
+#define LP_RENDER_POLICY_VIEW_FOG_MAX_OPACITY_MIN 0.04f
+#define LP_RENDER_POLICY_VIEW_FOG_MAX_OPACITY_MAX 0.45f
+#define LP_RENDER_POLICY_VIEW_FOG_DENSITY_FACTOR 0.25f
+#define LP_RENDER_POLICY_VIEW_FOG_DENSITY_MIN 0.0005f
+#define LP_RENDER_POLICY_VIEW_FOG_DENSITY_MAX 0.012f
+
+/* Sky-dome geometry (853f4c00): the dome follows the camera
+ * at 1050 m, strictly inside CAMERA_FAR = 1100 m and above
+ * the 512 m max draw distance. LP_SUN_CAMERA_FAR (1100.0f)
+ * is reused for the far plane — do not re-pin it here. */
+#define LP_SKY_DOME_RADIUS_M 1050.0f
+#define LP_SKY_DOME_CAMERA_FAR_M LP_SUN_CAMERA_FAR
+
+/* Discard thresholds (853f4c00 fragment shaders): aurora
+ * discards at elev <= 0.05 or uAuroraStrength <= 0.005;
+ * clouds discard at uCloudScale < 0.001 and at alpha1 <=
+ * 0.001; stars discard at col.a <= 0.001; god rays discard
+ * at uRayStrength <= 0.005 and at intensity <= 0.002. */
+#define LP_SKY_AURORA_ELEV_DISCARD 0.05f
+#define LP_SKY_AURORA_STRENGTH_DISCARD 0.005f
+#define LP_CLOUD_SCALE_DISCARD 0.001f
+#define LP_CLOUD_ALPHA_DISCARD 0.001f
+#define LP_STAR_ALPHA_DISCARD 0.001f
+#define LP_GOD_RAYS_STRENGTH_DISCARD 0.005f
+#define LP_GOD_RAYS_INTENSITY_DISCARD 0.002f
+
+/* God-rays retune (god_rays.mat, 853f4c00 — old values in
+ * parens): radialDecay = exp(-dist * 2.45) * (0.35 + 0.90 *
+ * rayPattern) [was 2.15, 0.45 + 0.95]; coreGlow =
+ * exp(-dist * 9.0) * 0.24 [was 7.5, 0.42]; intensity =
+ * clamp((radialDecay + coreGlow) * verticalMask *
+ * uRayStrength * 0.42, 0.0, 0.45) [was factor 0.52, clamp
+ * 0.85]. */
+#define LP_GOD_RAYS_RADIAL_DECAY 2.45f
+#define LP_GOD_RAYS_PATTERN_BASE 0.35f
+#define LP_GOD_RAYS_PATTERN_SCALE 0.90f
+#define LP_GOD_RAYS_CORE_DECAY 9.0f
+#define LP_GOD_RAYS_CORE_GAIN 0.24f
+#define LP_GOD_RAYS_INTENSITY_FACTOR 0.42f
+#define LP_GOD_RAYS_INTENSITY_MAX 0.45f
+
+/* LpRenderDebugFilter — the six toggles 853f4c00 adds to
+ * RenderDebugFilter (SceneDiagnostics.kt), with the trunk
+ * defaults. showFilamentViewFog defaults OFF: Filament's
+ * built-in View.FogOptions assumes Y-up and applies across
+ * unlit / device-domain layers, so it is diagnostics-only
+ * (D-C369-8: the pre-existing toggles are NOT re-declared
+ * here). */
+typedef struct LpRenderDebugFilter {
+    int32_t show_clouds_and_stars;     /* default 1 */
+    int32_t show_sky_aurora;           /* default 1 */
+    int32_t show_god_rays;             /* default 1 */
+    int32_t show_filament_bloom;       /* default 1 */
+    int32_t show_filament_view_fog;    /* default 0 */
+    int32_t enable_dynamic_resolution; /* default 1 */
+} LpRenderDebugFilter;
+
+/* LpFilamentPostProcessPlan — FilamentRenderPolicy.
+ * FilamentPostProcessPlan (11 fields): the resolved
+ * Filament 1.81 post-processing + bloom configuration for
+ * one sync. tone_mapping_label is "LINEAR" when bloom is
+ * active, "OFF" otherwise (the trunk's toneMappingLabel). */
+typedef struct LpFilamentPostProcessPlan {
+    int32_t post_processing_enabled;
+    int32_t bloom_enabled;
+    float bloom_strength;
+    int32_t bloom_resolution;    /* px, capped at 384 */
+    int32_t bloom_levels;        /* always 3 (SAFE level) */
+    int32_t bloom_threshold;     /* always 1 */
+    float bloom_highlight_clamp; /* always 4.0 */
+    float bloom_anamorphism;     /* always 1.0 */
+    int32_t bloom_lens_flare;    /* always 0 */
+    int32_t bloom_additive;      /* always 1 */
+    char tone_mapping_label[16]; /* "LINEAR" or "OFF" */
+} LpFilamentPostProcessPlan;
+
+/* LpFilamentViewFogPlan — FilamentRenderPolicy.
+ * FilamentViewFogPlan (13 fields): the resolved Filament
+ * 1.81 View.FogOptions configuration. When enabled is 0
+ * the remaining fields are the trunk's disabled plan
+ * (distance 0, cutOff +infinity, maximumOpacity 0, density
+ * 0, height 0, heightFalloff 0, inScatteringStart 0,
+ * inScatteringSize -1, fogColorFromIbl 0, colour 0).
+ * When enabled, height is ALWAYS 0 and heightFalloff
+ * ALWAYS 0 (Z-up safe: Filament treats `height` as world
+ * Y), fogColorFromIbl is ALWAYS 0 (never inject HDR IBL
+ * radiance into fog colour), inScatteringStart is 0 and
+ * inScatteringSize is -1. */
+typedef struct LpFilamentViewFogPlan {
+    int32_t enabled;
+    float distance;
+    float cut_off_distance;
+    float maximum_opacity;
+    float density;
+    float height;
+    float height_falloff;
+    float in_scattering_start;
+    float in_scattering_size;
+    int32_t fog_color_from_ibl;
+    float color_r;
+    float color_g;
+    float color_b;
+} LpFilamentViewFogPlan;
+
+/* LpRenderPipelineTelemetry — RenderPipelineTelemetry
+ * (SceneDiagnostics.kt, 15 fields), carried on the scene
+ * diagnostics snapshot. backend_label is the renderer
+ * label ("Filament 1.81.0" on the Filament path, "OpenGL
+ * ES 3.0" / "OpenGL ES 2.0" on the GLES path);
+ * tone_mapping is the plan label ("LINEAR" / "OFF" on
+ * Filament, "ACES" / "DIRECT" on GLES). The Filament half
+ * is assembled by the shell from the two resolved plans +
+ * the environment renderer flags (D-C369-1); the GLES half
+ * is the pure lp_render_pipeline_telemetry_gles below. */
+typedef struct LpRenderPipelineTelemetry {
+    char backend_label[64];
+    int32_t post_processing_enabled;
+    char tone_mapping[16];
+    int32_t bloom_enabled;
+    float bloom_strength;
+    int32_t bloom_levels;
+    float bloom_highlight_clamp;
+    int32_t view_fog_enabled;
+    int32_t view_fog_ibl_color;
+    int32_t dynamic_resolution_enabled;
+    int32_t max_render_scale_percent;
+    int32_t aurora_sky_active;
+    int32_t god_rays_active;
+    float god_rays_strength;
+    int32_t refraction_pass_active;
+} LpRenderPipelineTelemetry;
+
+/* LpSkyDome — the 1050 m sky dome contract (853f4c00):
+ * dome radius, camera far, reversed-Z far-plane NDC,
+ * depthCulling, the fragment discard thresholds, the
+ * premultiplied-alpha cloud rule, and the god-rays retune
+ * numbers. Filled by lp_sky_dome_defaults; the renderer
+ * consumes it when it builds the sky-dome draw (one draw,
+ * depth-tested, device domain — see
+ * docs/C369-MATERIALS-PARAMETERS.md). */
+typedef struct LpSkyDome {
+    float dome_radius_m;               /* 1050 */
+    float camera_far_m;                /* 1100 */
+    float reversed_z_far_plane_ndc;    /* 0.0 */
+    int32_t depth_culling;             /* 1 */
+    float aurora_elev_discard;         /* 0.05 */
+    float aurora_strength_discard;     /* 0.005 */
+    float cloud_scale_discard;         /* 0.001 */
+    float cloud_alpha_discard;         /* 0.001 */
+    float star_alpha_discard;          /* 0.001 */
+    float god_rays_strength_discard;   /* 0.005 */
+    float god_rays_intensity_discard;  /* 0.002 */
+    int32_t clouds_premultiplied_alpha; /* 1: RGB *= alpha */
+    float god_rays_radial_decay;       /* 2.45 */
+    float god_rays_pattern_base;       /* 0.35 */
+    float god_rays_pattern_scale;      /* 0.90 */
+    float god_rays_core_decay;         /* 9.0 */
+    float god_rays_core_gain;          /* 0.24 */
+    float god_rays_intensity_factor;   /* 0.42 */
+    float god_rays_intensity_max;      /* 0.45 */
+} LpSkyDome;
+
+/* LpEnvironmentLayerVisibility — the layer-visibility
+ * inputs EnvironmentRenderer.setLayerVisibility takes
+ * (853f4c00): showSky / showWater (pre-existing) plus the
+ * new showCloudsAndStars (default true) and the showGodRays
+ * gate the GLES renderer adds to its god-rays draw. The
+ * removal rules: clouds + stars leave when !showSky OR
+ * !showCloudsAndStars; aurora sky + god rays leave ONLY
+ * when !showSky (setLayerVisibility); the GLES god-rays
+ * draw additionally requires showGodRays. */
+typedef struct LpEnvironmentLayerVisibility {
+    int32_t show_sky;
+    int32_t show_water;
+    int32_t show_clouds_and_stars;
+    int32_t show_god_rays;
+} LpEnvironmentLayerVisibility;
+
+/*
+ * lp_render_debug_filter_defaults — fill `out` with the
+ * trunk RenderDebugFilter defaults for the six toggles
+ * this cycle adds (1, 1, 1, 1, 0, 1). Pure helper:
+ * computed for real by the stub. Returns LP_OK on
+ * success, LP_INVALID_ARGUMENT for a NULL out.
+ */
+LpStatus lp_render_debug_filter_defaults(LpRenderDebugFilter* out);
+
+/*
+ * lp_render_policy_resolve_post_process — FilamentRenderPolicy
+ * .resolvePostProcess (FilamentRenderPolicy.kt): viewer glow
+ * settings + Aurora frame + live 3D diagnostic filter ->
+ * the Filament post-processing / bloom plan for one sync.
+ * `settings_bloom_strength` is auroraSettings.bloomStrength;
+ * `frame_present` is 0 when there is no Aurora frame (the
+ * trunk's `auroraFrame?.bloomStrength ?: settings` falls
+ * back to the settings value) and 1 with
+ * `frame_bloom_strength` = auroraFrame.bloomStrength
+ * otherwise. bloomActive = glowOn && filter.showFilamentBloom
+ * && settings_bloom_strength > 0.01 && requestedStrength >
+ * 0.01. OFF plan: postProcessingEnabled 0, bloomEnabled 0,
+ * bloomStrength 0, bloomResolution =
+ * lp_glow_buffer_resolution(LP_GLOW_RESOLUTION_POW_DEFAULT)
+ * (= 512), bloomLevels 3, bloomThreshold 1, highlight 4.0,
+ * anamorphism 1.0, lensFlare 0, additive 1, toneMapping
+ * "OFF". ON plan: safeStrength = (requested * 0.35)
+ * .coerceIn(0.02, 0.28); bloomStrength = the
+ * lp_glow_resolve_bloom result for GlowSettings(strength =
+ * safeStrength) clamped to 0.28; bloomResolution = that
+ * result's resolution capped at 384; bloomLevels 3;
+ * bloomThreshold 1; highlight 4.0; anamorphism 1.0;
+ * lensFlare 0; additive = the resolve result's
+ * blend_additive; toneMapping "LINEAR". Pure helper:
+ * computed for real by the stub. Returns LP_OK on success,
+ * LP_INVALID_ARGUMENT for a NULL filter or NULL out.
+ */
+LpStatus lp_render_policy_resolve_post_process(
+    int32_t glow_on,
+    float settings_bloom_strength,
+    int32_t frame_present,
+    float frame_bloom_strength,
+    const LpRenderDebugFilter* filter,
+    LpFilamentPostProcessPlan* out);
+
+/*
+ * lp_render_policy_resolve_view_fog — FilamentRenderPolicy
+ * .resolveViewFog (FilamentRenderPolicy.kt): Aurora frame +
+ * draw distance + camera far + filter -> the Filament
+ * View.FogOptions plan. enabled = filter.showFilamentViewFog
+ * && !underwater && fogDensity > 0.0005. OFF plan: the
+ * disabled values documented on LpFilamentViewFogPlan
+ * (cutOff +infinity). ON plan: distance 36; cutOff =
+ * (drawDistance * 1.10).coerceIn(64, max(cameraFar - 40,
+ * 64)); maximumOpacity = (fogDensity * 14).coerceIn(0.04,
+ * 0.45); density = (fogDensity * 0.25).coerceIn(0.0005,
+ * 0.012); height 0; heightFalloff 0; inScatteringStart 0;
+ * inScatteringSize -1; fogColorFromIbl 0; colour =
+ * fogHorizonColor clamped to [0, 1] (NULL colour reads as
+ * the trunk defaults 0.6 / 0.7 / 0.85, D-C369-5).
+ * fogHeightFalloff is NOT a parameter: the policy never
+ * reads it (D-C369-9). Pure helper: computed for real by
+ * the stub. Returns LP_OK on success, LP_INVALID_ARGUMENT
+ * for a NULL filter or NULL out.
+ */
+LpStatus lp_render_policy_resolve_view_fog(
+    float fog_density,
+    const float fog_horizon_color[3],
+    int32_t underwater,
+    float draw_distance_meters,
+    float camera_far,
+    const LpRenderDebugFilter* filter,
+    LpFilamentViewFogPlan* out);
+
+/*
+ * lp_render_policy_dynamic_resolution_enabled — FilamentRenderPolicy
+ * .resolveDynamicResolutionEnabled: userEnabled &&
+ * filter.enableDynamicResolution (the WorldRenderer
+ * resolveRenderResolutionProfile input; setting it also
+ * marks dynamicResDirty). Pure helper: computed for real
+ * by the stub. Returns 1 / 0, or -1 for a NULL filter.
+ */
+int32_t lp_render_policy_dynamic_resolution_enabled(
+    int32_t user_enabled,
+    const LpRenderDebugFilter* filter);
+
+/*
+ * lp_render_policy_god_rays_strength — FilamentRenderPolicy
+ * .resolveGodRaysStrength: bounded Filament god-ray
+ * strength. 0 when !show_sky (the folded layer visibility,
+ * D-C369-2) or !filter.showGodRays; 0 when the raw strength
+ * is non-finite or <= 0.005; otherwise (raw * 0.65)
+ * .coerceIn(0, 0.45). Pure helper: computed for real by
+ * the stub. Returns the strength, or -1.0f for a NULL
+ * filter.
+ */
+float lp_render_policy_god_rays_strength(
+    float raw_strength,
+    int32_t show_sky,
+    const LpRenderDebugFilter* filter);
+
+/*
+ * lp_render_policy_sky_aurora_strength — FilamentRenderPolicy
+ * .resolveSkyAuroraStrength: bounded Filament sky-aurora
+ * strength. 0 when !show_sky (folded, D-C369-2) or
+ * !filter.showSkyAurora; 0 when the raw strength is
+ * non-finite or <= 0.005; otherwise raw.coerceIn(0, 1).
+ * Pure helper: computed for real by the stub. Returns the
+ * strength, or -1.0f for a NULL filter.
+ */
+float lp_render_policy_sky_aurora_strength(
+    float raw_strength,
+    int32_t show_sky,
+    const LpRenderDebugFilter* filter);
+
+/*
+ * lp_sky_dome_defaults — fill `out` with the 1050 m dome
+ * contract (LpSkyDome): radius 1050, camera far
+ * LP_SUN_CAMERA_FAR (1100), reversed-Z far plane 0.0,
+ * depthCulling 1, the discard thresholds, premultiplied
+ * alpha 1, and the god-rays retune numbers. Pure helper:
+ * computed for real by the stub. Returns LP_OK on success,
+ * LP_INVALID_ARGUMENT for a NULL out.
+ */
+LpStatus lp_sky_dome_defaults(LpSkyDome* out);
+
+/*
+ * lp_env_layer_clouds_stars_visible — the cloud/star
+ * removal rule (EnvironmentRenderer.setLayerVisibility):
+ * 1 iff v->show_sky && v->show_clouds_and_stars, else 0.
+ * Pure helper: computed for real by the stub. Returns 1 /
+ * 0, or -1 for a NULL v.
+ */
+int32_t lp_env_layer_clouds_stars_visible(
+    const LpEnvironmentLayerVisibility* v);
+
+/*
+ * lp_env_layer_aurora_visible — the aurora-sky removal
+ * rule: 1 iff v->show_sky, else 0 (aurora leaves ONLY when
+ * the sky layer leaves). Pure helper: computed for real by
+ * the stub. Returns 1 / 0, or -1 for a NULL v.
+ */
+int32_t lp_env_layer_aurora_visible(
+    const LpEnvironmentLayerVisibility* v);
+
+/*
+ * lp_env_layer_god_rays_visible — the god-rays visibility
+ * rule: 1 iff v->show_sky && v->show_god_rays (the
+ * setLayerVisibility removal PLUS the GLES draw gate
+ * GlesWorldRenderer adds). Pure helper: computed for real
+ * by the stub. Returns 1 / 0, or -1 for a NULL v.
+ */
+int32_t lp_env_layer_god_rays_visible(
+    const LpEnvironmentLayerVisibility* v);
+
+/*
+ * lp_render_pipeline_telemetry_gles — the GLES half of
+ * RenderPipelineTelemetry (GlesWorldRenderer.kt), assembled
+ * purely from its inputs: backendLabel "OpenGL ES 3.0" when
+ * is_es3 is 1, "OpenGL ES 2.0" otherwise;
+ * postProcessingEnabled = glow_on; toneMapping "ACES" when
+ * glow_on, "DIRECT" otherwise; bloomEnabled = glow_on &&
+ * show_filament_bloom; bloomStrength = glow_on ?
+ * aurora_bloom_strength : 0; bloomLevels = glow_on ? 2 : 0;
+ * bloomHighlightClamp 1; viewFogEnabled 0; viewFogIblColor
+ * 0; dynamicResolutionEnabled 0; maxRenderScalePercent 100;
+ * auroraSkyActive = show_sky && show_sky_aurora &&
+ * sky_aurora_enabled; godRaysActive = show_sky &&
+ * show_god_rays && god_rays_enabled; godRaysStrength =
+ * show_god_rays ? god_rays_intensity : 0;
+ * refractionPassActive 0. The Filament half is NOT a
+ * function: it is assembled by the shell from the two
+ * resolved plans + the environment renderer flags
+ * (D-C369-1). Pure helper: computed for real by the stub.
+ * Returns LP_OK on success, LP_INVALID_ARGUMENT for a
+ * NULL out.
+ */
+LpStatus lp_render_pipeline_telemetry_gles(
+    int32_t is_es3,
+    int32_t glow_on,
+    int32_t show_filament_bloom,
+    float aurora_bloom_strength,
+    int32_t show_sky,
+    int32_t show_sky_aurora,
+    int32_t sky_aurora_enabled,
+    int32_t show_god_rays,
+    int32_t god_rays_enabled,
+    float god_rays_intensity,
+    LpRenderPipelineTelemetry* out);
 
 }
 #endif

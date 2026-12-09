@@ -2746,3 +2746,19 @@ add_executable(loginheader_harness
     tools/loginheader_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(loginheader_harness PRIVATE include)
+
+# materials_harness — mirror cycle 369 (Dec 9, 2026):
+# Android 853f4c00 materials/renderer half — depth culling +
+# sky-dome clipping (FilamentRenderPolicy resolvers, sky dome
+# 1050 m, layer visibility, GLES pipeline telemetry).
+# The five resolvers + defaults + layer predicates + GLES
+# telemetry are PURE and are computed FOR REAL by the stub;
+# there is NO counted session verb in this section — the
+# applied plans + renderer flags are shell-side Filament
+# state (D-C369-1). Same standing as the other harnesses:
+# a CONTRACT CHECK ONLY. No Qt 6 build, no Filament on
+# this VM, no live leg (see docs/C369-MATERIALS-PARAMETERS.md).
+add_executable(materials_harness
+    tools/materials_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(materials_harness PRIVATE include)
