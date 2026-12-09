@@ -2546,3 +2546,19 @@ add_executable(presence_logs_harness
     tools/presence_logs_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(presence_logs_harness PRIVATE include)
+
+# quickprefs_harness — mirror cycle 344 (Dec 9, 2026):
+# Android a60b1d1c QuickPrefsDrawer (presence quick bar + movement
+# & controls + camera presets + sky presets + graphics sliders).
+# The pure companions (drawer open/close, chip labels, hover clamp
+# / snap / reset / sync rules, hover key + format, complexity step
+# + label, draw UI range, camera rig defaults / reset / preset
+# apply, sky preset params) are computed FOR REAL by the stub
+# (229 checks); every counted session verb fails honestly as
+# LP_NOT_LINKED. Same standing as the other harnesses: a CONTRACT
+# CHECK ONLY. No Qt 6 build, no Filament on this VM, no live leg
+# (see docs/C344-QUICKPREFS-PARAMETERS.md).
+add_executable(quickprefs_harness
+    tools/quickprefs_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(quickprefs_harness PRIVATE include)

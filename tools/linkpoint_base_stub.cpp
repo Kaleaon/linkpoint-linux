@@ -36680,4 +36680,417 @@ LpStatus lp_presence_remove_account(
     return LP_NOT_LINKED; /* no .so yet: profile kept */
 }
 
+/* ------------------------------------------------------------------ */
+/* Mirror cycle 344 (Dec 9, 2026): QuickPrefsDrawer                   */
+/* (Android a60b1d1c, QuickPrefsDrawer.kt blob ace465e8). Pure         */
+/* helpers computed FOR REAL. Session verbs fail honestly as          */
+/* LP_NOT_LINKED — the base exports no C ABI yet.                     */
+/* ------------------------------------------------------------------ */
+
+/* Copy `text` into `out` (NUL-terminated); 0 when the buffer is
+ * NULL/empty or too small. */
+static int quickprefs_copy_fit(char* out, size_t out_len,
+                               const char* text) {
+    if (out == nullptr || out_len == 0 || text == nullptr) return 0;
+    const size_t n = std::strlen(text);
+    if (n >= out_len) return 0;
+    std::memcpy(out, text, n + 1);
+    return 1;
+}
+
+/* Kotlin Float.roundToInt(): half UP toward +inf — (int)floor(v+0.5).
+ * The cycle-90 rule pinned in this stub (a11y_kotlin_round_to_int):
+ * NOT C roundf (half away from zero). 22,500/5,000 = 4.5 -> 5. */
+static int quickprefs_kotlin_round_to_int(float v) {
+    return static_cast<int>(std::floor(v + 0.5f));
+}
+
+static float quickprefs_clampf(float v, float lo, float hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+LpStatus lp_quickprefs_defaults(LpQuickPrefsDrawerState* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    out->open = 0;
+    out->is_flying = 0;
+    out->always_run = 0;
+    out->presence_status = LP_PRESENCE_ONLINE;
+    out->movement_style = LP_MOVEMENT_CONTROL_STYLE_DPAD;
+    out->joystick_axis_mode = LP_JOYSTICK_HORIZONTAL_MODE_TURN;
+    out->hover_height = 0.0f;
+    out->draw_distance_meters = LP_RENDER_DRAW_DISTANCE_DEFAULT;
+    out->max_avatar_complexity = LP_RENDER_MAX_ARC_DEFAULT;
+    out->glow_on = LP_RENDER_GLOW_DEFAULT;
+    out->battery_saver_enabled = LP_RENDER_BATTERY_SAVER_DEFAULT;
+    out->active_sky_preset = LP_QUICKPREFS_SKY_REGION;
+    out->active_cam_preset = LP_QUICKPREFS_CAM_REAR;
+    return LP_OK;
+}
+
+LpStatus lp_quickprefs_open(LpQuickPrefsDrawerState* state) {
+    if (state == nullptr) return LP_INVALID_ARGUMENT;
+    state->open = 1;
+    /* remember-state resets on every open (D-C344-2). */
+    state->active_sky_preset = LP_QUICKPREFS_SKY_REGION;
+    state->active_cam_preset = LP_QUICKPREFS_CAM_REAR;
+    return LP_OK;
+}
+
+LpStatus lp_quickprefs_close(LpQuickPrefsDrawerState* state) {
+    if (state == nullptr) return LP_INVALID_ARGUMENT;
+    state->open = 0;
+    return LP_OK;
+}
+
+int lp_quickprefs_is_open(const LpQuickPrefsDrawerState* state) {
+    if (state == nullptr) return 0;
+    return state->open != 0 ? 1 : 0;
+}
+
+LpStatus lp_quickprefs_set_flying(LpQuickPrefsDrawerState* state,
+                                  int flying) {
+    if (state == nullptr || (flying != 0 && flying != 1))
+        return LP_INVALID_ARGUMENT;
+    state->is_flying = flying;
+    return LP_OK;
+}
+
+LpStatus lp_quickprefs_movement_style_label(
+    LpMovementControlStyle style, char* out, size_t out_len) {
+    const char* label = nullptr;
+    switch (style) {
+        case LP_MOVEMENT_CONTROL_STYLE_DPAD:
+            label = "D-Pad"; break;
+        case LP_MOVEMENT_CONTROL_STYLE_JOYSTICK:
+            label = "Touch Joystick"; break;
+        default: return LP_INVALID_ARGUMENT;
+    }
+    if (!quickprefs_copy_fit(out, out_len, label))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_quickprefs_joystick_mode_label(
+    LpJoystickHorizontalMode mode, char* out, size_t out_len) {
+    const char* label = nullptr;
+    switch (mode) {
+        case LP_JOYSTICK_HORIZONTAL_MODE_TURN:
+            label = "Turn Left / Right"; break;
+        case LP_JOYSTICK_HORIZONTAL_MODE_STRAFE:
+            label = "Strafe Left / Right"; break;
+        default: return LP_INVALID_ARGUMENT;
+    }
+    if (!quickprefs_copy_fit(out, out_len, label))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+int lp_quickprefs_show_axis_row(LpMovementControlStyle style) {
+    return style == LP_MOVEMENT_CONTROL_STYLE_JOYSTICK ? 1 : 0;
+}
+
+float lp_quickprefs_hover_clamp(float z_meters) {
+    float v = quickprefs_clampf(z_meters, LP_QUICKPREFS_HOVER_MIN,
+                                LP_QUICKPREFS_HOVER_MAX);
+    if (std::fabs(v) < LP_QUICKPREFS_HOVER_RESET_ENABLE) v = 0.0f;
+    return v;
+}
+
+float lp_quickprefs_hover_snap(float value) {
+    if (std::fabs(value) < LP_QUICKPREFS_HOVER_SNAP) return 0.0f;
+    return value;
+}
+
+int lp_quickprefs_hover_reset_enabled(float hover_height) {
+    return std::fabs(hover_height) >
+           LP_QUICKPREFS_HOVER_RESET_ENABLE ? 1 : 0;
+}
+
+int lp_quickprefs_hover_needs_sync(float saved_height) {
+    return std::fabs(saved_height) >
+           LP_QUICKPREFS_HOVER_RESTORE_SYNC ? 1 : 0;
+}
+
+LpStatus lp_quickprefs_hover_key(const char* avatar_uuid,
+                                 char* out, size_t out_len) {
+    if (avatar_uuid == nullptr || avatar_uuid[0] == '\0' ||
+        out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    const int n = std::snprintf(out, out_len, "%s%s",
+                                LP_QUICKPREFS_HOVER_KEY_PREFIX,
+                                avatar_uuid);
+    if (n < 0 || static_cast<size_t>(n) >= out_len) {
+        out[0] = '\0';
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_quickprefs_hover_format(float hover_height,
+                                    char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    const int n = std::snprintf(out, out_len, "%+.2f m", hover_height);
+    if (n < 0 || static_cast<size_t>(n) >= out_len) {
+        out[0] = '\0';
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+int32_t lp_quickprefs_complexity_step(float slider_value) {
+    const float clamped = quickprefs_clampf(
+        slider_value,
+        static_cast<float>(LP_QUICKPREFS_COMPLEXITY_MIN),
+        static_cast<float>(LP_QUICKPREFS_COMPLEXITY_MAX));
+    const int32_t stepped =
+        quickprefs_kotlin_round_to_int(
+            clamped / static_cast<float>(LP_QUICKPREFS_COMPLEXITY_STEP)) *
+        LP_QUICKPREFS_COMPLEXITY_STEP;
+    if (stepped < LP_QUICKPREFS_COMPLEXITY_MIN)
+        return LP_QUICKPREFS_COMPLEXITY_MIN;
+    if (stepped > LP_QUICKPREFS_COMPLEXITY_MAX)
+        return LP_QUICKPREFS_COMPLEXITY_MAX;
+    return stepped;
+}
+
+LpStatus lp_quickprefs_complexity_label(int32_t arc,
+                                        char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) return LP_INVALID_ARGUMENT;
+    const int k = quickprefs_kotlin_round_to_int(
+        static_cast<float>(arc) / 1000.0f);
+    const int n = std::snprintf(out, out_len, "%dk ARC", k);
+    if (n < 0 || static_cast<size_t>(n) >= out_len) {
+        out[0] = '\0';
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+int lp_quickprefs_draw_in_ui_range(float meters) {
+    return meters >= LP_QUICKPREFS_DRAW_UI_MIN &&
+           meters <= LP_QUICKPREFS_DRAW_UI_MAX ? 1 : 0;
+}
+
+LpStatus lp_quickprefs_camera_rig_defaults(
+    LpQuickPrefsCameraRig* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    out->mode = LP_CAMERA_ORBIT;
+    out->yaw = 0.0f;
+    out->pitch = LP_QUICKPREFS_CAM_DEFAULT_PITCH;
+    out->distance = LP_QUICKPREFS_CAM_DEFAULT_DISTANCE;
+    return LP_OK;
+}
+
+LpStatus lp_quickprefs_camera_reset(
+    const LpQuickPrefsCameraRig* current,
+    LpQuickPrefsCameraRig* out) {
+    if (current == nullptr || out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    *out = *current;
+    out->mode = LP_CAMERA_ORBIT;
+    /* yaw UNCHANGED: resetToDefault() with no avatarYaw arg. */
+    out->pitch = LP_QUICKPREFS_CAM_DEFAULT_PITCH;
+    out->distance = LP_QUICKPREFS_CAM_DEFAULT_DISTANCE;
+    return LP_OK;
+}
+
+LpStatus lp_quickprefs_camera_preset_apply(
+    const LpQuickPrefsCameraRig* current,
+    LpQuickPrefsCameraPreset preset,
+    LpQuickPrefsCameraRig* out) {
+    if (current == nullptr || out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    *out = *current;
+    switch (preset) {
+        case LP_QUICKPREFS_CAM_REAR:
+            out->mode = LP_CAMERA_ORBIT;
+            out->pitch = LP_QUICKPREFS_CAM_REAR_PITCH;
+            out->distance = LP_QUICKPREFS_CAM_REAR_DISTANCE;
+            break;
+        case LP_QUICKPREFS_CAM_FRONT:
+            out->mode = LP_CAMERA_ORBIT;
+            out->yaw = current->yaw + LP_QUICKPREFS_PI;
+            out->pitch = LP_QUICKPREFS_CAM_FRONT_PITCH;
+            out->distance = LP_QUICKPREFS_CAM_FRONT_DISTANCE;
+            break;
+        case LP_QUICKPREFS_CAM_SIDE:
+            out->mode = LP_CAMERA_ORBIT;
+            out->yaw = current->yaw + LP_QUICKPREFS_PI / 2.0f;
+            out->pitch = LP_QUICKPREFS_CAM_SIDE_PITCH;
+            out->distance = LP_QUICKPREFS_CAM_SIDE_DISTANCE;
+            break;
+        case LP_QUICKPREFS_CAM_OVERHEAD:
+            out->mode = LP_CAMERA_ORBIT;
+            out->pitch = LP_QUICKPREFS_CAM_OVERHEAD_PITCH;
+            out->distance = LP_QUICKPREFS_CAM_OVERHEAD_DISTANCE;
+            break;
+        case LP_QUICKPREFS_CAM_MOUSELOOK:
+            /* CameraRig.toggleMouselook(), verbatim. */
+            if (current->mode != LP_CAMERA_MOUSELOOK) {
+                out->mode = LP_CAMERA_MOUSELOOK;
+                out->pitch = quickprefs_clampf(current->pitch,
+                                               -1.2f, 1.2f);
+            } else {
+                out->mode = LP_CAMERA_ORBIT;
+                out->distance = current->distance < 4.5f
+                                    ? 4.5f : current->distance;
+                out->pitch = quickprefs_clampf(current->pitch,
+                                               -0.45f, 1.42f);
+            }
+            break;
+        default:
+            return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_quickprefs_camera_preset_label(
+    LpQuickPrefsCameraPreset preset, char* out, size_t out_len) {
+    const char* label = nullptr;
+    switch (preset) {
+        case LP_QUICKPREFS_CAM_REAR: label = "Rear"; break;
+        case LP_QUICKPREFS_CAM_FRONT: label = "Front"; break;
+        case LP_QUICKPREFS_CAM_SIDE: label = "Side"; break;
+        case LP_QUICKPREFS_CAM_OVERHEAD: label = "Overhead"; break;
+        case LP_QUICKPREFS_CAM_MOUSELOOK: label = "Mouselook"; break;
+        default: return LP_INVALID_ARGUMENT;
+    }
+    if (!quickprefs_copy_fit(out, out_len, label))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+int lp_quickprefs_sky_preset_is_fixed(LpQuickPrefsSkyPreset preset) {
+    switch (preset) {
+        case LP_QUICKPREFS_SKY_MIDDAY:
+        case LP_QUICKPREFS_SKY_PORTRAIT:
+        case LP_QUICKPREFS_SKY_SUNSET:
+        case LP_QUICKPREFS_SKY_MIDNIGHT:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+LpStatus lp_quickprefs_sky_preset_params(
+    LpQuickPrefsSkyPreset preset, LpQuickPrefsSkyParams* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    switch (preset) {
+        case LP_QUICKPREFS_SKY_MIDDAY:
+            out->azimuth_deg = 20.0;
+            out->elevation_deg = 76.0;
+            out->sunlight[0] = 0.95; out->sunlight[1] = 0.96;
+            out->sunlight[2] = 1.0;
+            out->ambient[0] = 0.32; out->ambient[1] = 0.34;
+            out->ambient[2] = 0.38;
+            out->blue_horizon[0] = 0.45; out->blue_horizon[1] = 0.56;
+            out->blue_horizon[2] = 0.78;
+            out->blue_density[0] = 0.22; out->blue_density[1] = 0.48;
+            out->blue_density[2] = 0.84;
+            out->haze_horizon = 0.14;
+            out->star_brightness = 0.0;
+            break;
+        case LP_QUICKPREFS_SKY_PORTRAIT:
+            out->azimuth_deg = 42.0;
+            out->elevation_deg = 52.0;
+            out->sunlight[0] = 0.92; out->sunlight[1] = 0.91;
+            out->sunlight[2] = 0.90;
+            out->ambient[0] = 0.56; out->ambient[1] = 0.56;
+            out->ambient[2] = 0.58;
+            out->blue_horizon[0] = 0.62; out->blue_horizon[1] = 0.72;
+            out->blue_horizon[2] = 0.86;
+            out->blue_density[0] = 0.28; out->blue_density[1] = 0.46;
+            out->blue_density[2] = 0.72;
+            out->haze_horizon = 0.12;
+            out->star_brightness = 0.0;
+            break;
+        case LP_QUICKPREFS_SKY_SUNSET:
+            out->azimuth_deg = 265.0;
+            out->elevation_deg = 6.0;
+            out->sunlight[0] = 0.98; out->sunlight[1] = 0.44;
+            out->sunlight[2] = 0.24;
+            out->ambient[0] = 0.22; out->ambient[1] = 0.16;
+            out->ambient[2] = 0.22;
+            out->blue_horizon[0] = 0.84; out->blue_horizon[1] = 0.34;
+            out->blue_horizon[2] = 0.28;
+            out->blue_density[0] = 0.22; out->blue_density[1] = 0.24;
+            out->blue_density[2] = 0.48;
+            out->haze_horizon = 0.46;
+            out->star_brightness = 120.0;
+            break;
+        case LP_QUICKPREFS_SKY_MIDNIGHT:
+            out->azimuth_deg = 180.0;
+            out->elevation_deg = -28.0;
+            out->sunlight[0] = 0.08; out->sunlight[1] = 0.10;
+            out->sunlight[2] = 0.16;
+            out->ambient[0] = 0.08; out->ambient[1] = 0.10;
+            out->ambient[2] = 0.16;
+            out->blue_horizon[0] = 0.06; out->blue_horizon[1] = 0.09;
+            out->blue_horizon[2] = 0.18;
+            out->blue_density[0] = 0.04; out->blue_density[1] = 0.07;
+            out->blue_density[2] = 0.16;
+            out->haze_horizon = 0.20;
+            out->star_brightness = 500.0;
+            break;
+        default:
+            /* Region clears the fixed environment — it has no
+             * parameters (D-C344-6). */
+            return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_quickprefs_sky_preset_label(
+    LpQuickPrefsSkyPreset preset, char* out, size_t out_len) {
+    const char* label = nullptr;
+    switch (preset) {
+        case LP_QUICKPREFS_SKY_REGION: label = "Region"; break;
+        case LP_QUICKPREFS_SKY_MIDDAY: label = "Midday"; break;
+        case LP_QUICKPREFS_SKY_PORTRAIT: label = "Portrait"; break;
+        case LP_QUICKPREFS_SKY_SUNSET: label = "Sunset"; break;
+        case LP_QUICKPREFS_SKY_MIDNIGHT: label = "Midnight"; break;
+        default: return LP_INVALID_ARGUMENT;
+    }
+    if (!quickprefs_copy_fit(out, out_len, label))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_quickprefs_get_state(LpQuickPrefsDrawerState* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* Shape pinned; the live snapshot waits on the export. */
+    lp_quickprefs_defaults(out);
+    return LP_NOT_LINKED; /* no .so yet: no live host flows */
+}
+
+LpStatus lp_quickprefs_set_always_run(int enabled) {
+    if (enabled != 0 && enabled != 1) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: no SetAlwaysRun sent */
+}
+
+LpStatus lp_quickprefs_set_hover_height(float z_meters,
+                                        int sync_immediately) {
+    (void)z_meters;
+    if (sync_immediately != 0 && sync_immediately != 1)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: no hover applied */
+}
+
+LpStatus lp_quickprefs_apply_sky_preset(
+    LpQuickPrefsSkyPreset preset) {
+    if (preset != LP_QUICKPREFS_SKY_REGION &&
+        preset != LP_QUICKPREFS_SKY_MIDDAY &&
+        preset != LP_QUICKPREFS_SKY_PORTRAIT &&
+        preset != LP_QUICKPREFS_SKY_SUNSET &&
+        preset != LP_QUICKPREFS_SKY_MIDNIGHT)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: no fixed env installed */
+}
+
+LpStatus lp_quickprefs_clear_fixed_environment(void) {
+    return LP_NOT_LINKED; /* no .so yet: no fixed env to clear */
+}
+
 } // extern "C"

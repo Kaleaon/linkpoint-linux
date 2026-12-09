@@ -16171,3 +16171,31 @@ real IM, Busy TP auto-decline, log sheet save/share/clear
 round-trip, alt switch landing pre-filled) wait on the .so +
 Qt 6. QuickPrefsDrawer, login changes, WorldScreen rework, and
 core ViewerSession changes remain queued for cycles 344+.
+
+Verified: quickprefs_harness compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) + runs, 229/229 [ok]; full suite
+TOTAL 12965 [ok] across 128 harnesses (12736 cycle-343 baseline
++ 229 quickprefs — exact; per-harness [ok] counts diffed vs
+scratch-c343-linux shows zero drift, only the new
+quickprefs_harness line; pr15 count unchanged at 201), 0
+"[FAIL]" lines anywhere, zero compile warnings, all exits 0. Run
+log at Linux goal hidden_files/scratch-c344-linux/run_all.log
+(binaries removed after the run, logs kept; stub compiled once
+to stub.o and reused). Local OpenSim answers on 127.0.0.1:9000
+(HTTP 404 = grid listening; grid was UP at cycle start and at
+cycle close, no restore needed); nothing downloaded; /tmp
+harness binaries removed; disk 55 GB at close — AT the 55 GB
+floor.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base
+.so link (no C ABI export yet — NONE of the QuickPrefsDrawer
+session verbs exist in linkpoint-base; see the base follow-up
+in docs/C344-QUICKPREFS-PARAMETERS.md); live QuickPrefs legs
+(presence status -> AgentControl.AWAY + built-in anims, Always
+Run -> SetAlwaysRun on the wire, hover slider -> IDX_HOVER
+sync + per-avatar restore on relog, camera preset -> Filament
+rig move, sky preset -> fixed environment sticking across a
+teleport, draw/complexity/glow/battery switches -> live
+renderer change) wait on the .so + Qt 6. Login changes,
+WorldScreen rework, and core ViewerSession changes remain queued
+for cycles 345+.

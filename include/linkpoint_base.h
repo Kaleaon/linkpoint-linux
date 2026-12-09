@@ -48348,6 +48348,574 @@ LpStatus lp_presence_switch_account(
 LpStatus lp_presence_remove_account(
     const LpSavedAccountProfile* profile);
 
+/* ---- Mirror cycle 344 (Dec 9, 2026): QuickPrefsDrawer --------------
+ *
+ * QuickPrefsDrawer.kt, NEW in Android commit a60b1d1c ("feat(viewer):
+ * add new UI layout packs and movement preferences", v2.0.0.106),
+ * blob ace465e8c94a054bada1262de3102aaa1a1e738a (16,047 B / 396
+ * lines), fetched fresh via the GitHub API and SHA-verified this
+ * cycle (git hash-object matches the recorded blob). Seventh bounded
+ * piece of the rest of a60b1d1c (after theme data c337, movement
+ * prefs / joystick c338, D261 AO c339, ChatLogStore c340,
+ * SavedAccountProfiles c341, InventoryShoppingToolsUi c342,
+ * PresenceAndLogsUi c343). The Android parity spec
+ * (mirror-quickprefs-parity-spec.md) does NOT exist — this contract
+ * is pinned from the blobs, not from a spec.
+ *
+ * Source of truth (read-only — fetched this cycle via the GitHub
+ * API, saved in scratch-c344-linux/, all SHA-verified):
+ *  - QuickPrefsDrawer.kt ace465e8 (16,047 B / 396 lines)
+ *  - Prefs.kt 10a46f9e (31,367 B / 622 lines — the cycle-341 fetch)
+ *  - ViewerHost.kt a545103611e0f825089b4340a1482bfd01ddaf7e
+ *    (85,979 B — the cycle-342 fetch)
+ *  - WorldScreen.kt 005e11213901af53a959f0ea54829bea25f1cc4b
+ *    (112,775 B — the cycle-343 fetch)
+ *  - core/scene/CameraRig.kt 31f529d42f2216c4e47ae8b30db077cb69d5a7ec
+ *    (8,646 B)
+ *  - core/ViewerSession.kt f43ea556c8de61372c75d2bcd7fb547f9c09f111
+ *    (287,671 B — the ANDROID TRUNK core, not base-seed; see the
+ *    base follow-up below)
+ *  - viewer/world/WorldRenderOptimization.kt
+ *    4b2f03d21ea675273ce29983c30d0591addfbd35 (23,767 B)
+ *  - core/scene/AvatarComplexity.kt
+ *    05bdf731c4611d7df037d141208caab36297a094 (4,040 B)
+ *  - core/tools/PresenceAndAo.kt
+ *    983ef37b09264cc763f6e77f8c6354d93495f57d (17,013 B; presence
+ *    half lines 1..96 — the cycle-339/343 fetch)
+ *  - viewer/ui/PhototoolsDrawer.kt
+ *    0532724db42932639f7997c71f56a2bca94b3f82 (23,331 B;
+ *    buildPhototoolsSky :441)
+ *
+ * What Android landed: a compact, theme-adapted in-world
+ * Quick-Prefs drawer (Firestorm Quick Preferences inspiration),
+ * reachable from the World HUD cockpit bar without leaving the 3D
+ * scene. Mount (WorldScreen.kt): the "Quick" chip (Tune icon,
+ * testTag "world_quick_prefs_chip", :1155) toggles
+ * ActiveWorldTool.QUICK_PREFS; the drawer mounts at :1802 with
+ * testTag "world_quick_prefs_drawer", TopStart, padding top 112 dp
+ * / start 10 dp / end 10 dp, widthIn max 420 dp. The panel caps at
+ * 440 dp tall and scrolls vertically. Title "Quick-Prefs",
+ * subtitle "Movement · Camera · Lighting · Graphics". Sections,
+ * in order: Presence, Movement & Controls, Camera Presets,
+ * Sky & Lighting, Graphics & Performance, with a divider between
+ * each pair.
+ *
+ * Presence quick bar: one FilterChip per PresenceStatus entry
+ * (ONLINE / AWAY / BUSY), selected on presenceCfg.status, label
+ * status.shortLabel ("Online" / "Away" / "Busy"), testTag
+ * "quick_prefs_presence_<lowercase name>", onClick ->
+ * host.setPresenceStatus(status) -> session.setPresence (trunk
+ * ViewerSession.kt :3618; no-op when unchanged, ONLINE clears the
+ * auto-reply history, CONNECTED swaps the built-in anims and calls
+ * sendAgentUpdate). Already mirrored as lp_presence_set_status
+ * (cycle 343) — NO new symbol here.
+ *
+ * Movement & Controls: one FilterChip per MovementControlStyle
+ * entry, label style.label, testTag
+ * "quick_prefs_move_<lowercase name>"; the joystick-axis row (one
+ * chip per JoystickHorizontalMode entry, label axis.label, testTag
+ * "quick_prefs_stick_<lowercase name>") shows ONLY when the style
+ * is JOYSTICK. Labels (verbatim from SavedAccountProfiles.kt, as
+ * recorded in cycle 338): DPAD "D-Pad" / JOYSTICK "Touch
+ * Joystick"; TURN "Turn Left / Right" / STRAFE "Strafe Left /
+ * Right". Style/axis get/set are lp_movement_get/set_style and
+ * lp_movement_get/set_mode (cycle 338) — NO new session verbs.
+ * "Always Run" switch (quick_prefs_always_run) ->
+ * host.session.setAlwaysRun; "Flight Mode" switch
+ * (quick_prefs_fly) toggles WorldScreen-local `fly`
+ * (WorldScreen.kt :545; TOGGLE_FLY action :646 flips it and cancels
+ * the up-step job when turning off; :825 feeds fly into
+ * session.setMovement(fly=fly) every frame). Fly has NO session
+ * verb of its own — it is drawer-local state riding the existing
+ * movement channel.
+ * Hover Height: label "%+.2f m" (Locale.US), slider -0.50..+0.50,
+ * snap |next| < 0.015 -> 0 on value change; Reset button
+ * (quick_prefs_hover_reset, "Reset 0.00m") enabled iff
+ * |hoverHeight| > 0.004, calls setLocalHoverHeight(0f,
+ * syncImmediately = true). ViewerHost.setLocalHoverHeight
+ * (:1070): clamp to +/-0.50, |raw| < 0.004 -> 0, persist
+ * per-avatar via Prefs.setAvatarHoverHeight (key
+ * "avatar_hover_z_<uuid>", coerceIn +/-0.50), session.
+ * setLocalHoverHeight(clamped, syncToGrid = syncImmediately),
+ * else a 220 ms debounce job syncs to the grid. On CONNECTED the
+ * saved hover is restored and synced to the grid iff |saved| >
+ * 0.005; on DISCONNECTED the flow resets to 0.
+ * ViewerSession.setLocalHoverHeight (trunk :3435) clamps to
+ * +/-0.50 and writes VisualParams.IDX_HOVER when syncing.
+ *
+ * Camera Presets: "Reset" chip (quick_prefs_cam_reset,
+ * RestartAlt icon) -> cameraRig.resetToDefault() (no avatarYaw
+ * arg: mode ORBIT, pitch 0.32, distance 7.5, yaw UNCHANGED) +
+ * activeCamPreset = "Rear". Five preset chips
+ * (quick_prefs_cam_<rear|front|side|overhead|mouselook>),
+ * applyQuickCameraPreset (verbatim):
+ *  Rear: mode ORBIT, pitch 0.28, distance 6.5 (yaw unchanged)
+ *  Front: mode ORBIT, yaw += PI, pitch 0.14, distance 3.8
+ *  Side: mode ORBIT, yaw += PI/2, pitch 0.18, distance 4.6
+ *  Overhead: mode ORBIT, pitch 1.15, distance 12.0 (yaw unchanged)
+ *  Mouselook: toggleMouselook() iff not already MOUSELOOK.
+ * CameraRig defaults (CameraRig.kt): mode ORBIT, yaw 0, pitch
+ * 0.32, distance 7.5, fovDegrees 60, MIN_DISTANCE 1.2,
+ * MAX_DISTANCE 64. toggleMouselook(): entering MOUSELOOK clamps
+ * pitch to [-1.2, 1.2]; leaving it -> ORBIT, distance
+ * coerceAtLeast(4.5), pitch coerceIn(-0.45, 1.42). Yaw is never
+ * normalised — Front/Side accumulate PI on repeat taps.
+ *
+ * Sky & Lighting: five preset chips
+ * (quick_prefs_sky_<region|midday|portrait|sunset|midnight>),
+ * applyQuickSkyPreset (verbatim — the 8 override parameters per
+ * preset; everything else comes from the base sky):
+ *  Region: host.session.clearFixedEnvironment()
+ *  Midday: az 20, el 76, sun (0.95,0.96,1.0), amb (0.32,0.34,0.38),
+ *    blueHorizon (0.45,0.56,0.78), blueDensity (0.22,0.48,0.84),
+ *    haze 0.14, stars 0.0
+ *  Portrait (CalWL-inspired): az 42, el 52, sun (0.92,0.91,0.90),
+ *    amb (0.56,0.56,0.58), blueHorizon (0.62,0.72,0.86),
+ *    blueDensity (0.28,0.46,0.72), haze 0.12, stars 0.0
+ *  Sunset: az 265, el 6, sun (0.98,0.44,0.24), amb (0.22,0.16,0.22),
+ *    blueHorizon (0.84,0.34,0.28), blueDensity (0.22,0.24,0.48),
+ *    haze 0.46, stars 120.0
+ *  Midnight: az 180, el -28, sun (0.08,0.10,0.16), amb
+ *    (0.08,0.10,0.16), blueHorizon (0.06,0.09,0.18), blueDensity
+ *    (0.04,0.07,0.16), haze 0.20, stars 500.0
+ * buildPhototoolsSky (PhototoolsDrawer.kt :441) builds from
+ * Env.DEFAULT_SKY; the moon quaternion is azimuth+180 /
+ * -elevation (derived, not a parameter). setFixedEnvironment
+ * (trunk ViewerSession.kt :342) installs RegionEnvironment.fixed
+ * and sticks across region changes and teleports until
+ * clearFixedEnvironment (:351); sourceAssetId is null for quick
+ * presets. The fixed environment is session-local — NOT persisted.
+ *
+ * Graphics & Performance: Draw Distance slider 64..256 m
+ * (quick_prefs_draw_distance, formatter "<round>m") ->
+ * host.setDrawDistanceMeters; Max Avatar Complexity slider
+ * 20,000..350,000 (quick_prefs_max_complexity, step 5,000:
+ * (it / 5_000f).roundToInt() * 5_000, formatter
+ * "<(it/1000).roundToInt()>k ARC") -> host.setMaxAvatarComplexity;
+ * Glow / Bloom switch (quick_prefs_glow) -> host.setGlowOn;
+ * Battery Saver (30 FPS) switch (quick_prefs_battery_saver) ->
+ * host.setBatterySaverEnabled.
+ *
+ * Prefs keys (Prefs.kt — byte-exact, do NOT invent others):
+ *  glow_on (bool, default GLOW_DEFAULT = on),
+ *  max_avatar_complexity (int, default 120,000, coerceIn
+ *  20,000..350,000), draw_distance_meters (float; see the trap
+ *  below), battery_saver_enabled (bool, default false),
+ *  movement_control_style / joystick_horizontal_mode (enum name
+ *  strings — cycle 338), avatar_hover_z_<uuid> (float per-avatar
+ *  hover, coerceIn +/-0.50). Prefs TRAP (code governs, the
+ *  comment lies): the drawDistanceMeters comment says "(64..256
+ *  m, default 160 m)" but the code reads
+ *  WorldRenderOptimization.DEFAULT_DRAW_DISTANCE_METERS = 128
+ *  with coerceIn(MIN 32, MAX 512) — the header's LP_RENDER_*
+ *  values (32..512 / 128, cycle-116 correction) are the correct
+ *  ones; 64..256 is only the drawer's slider range.
+ *  Battery saver (WorldRenderOptimization.kt :324-328):
+ *  TARGET_FPS 30, FRAME_INTERVAL_NS 1e9/30, TOLERANCE 2,000,000 ns,
+ *  MIN_RES_SCALE 0.50, MAX_RES_SCALE 0.72 — already
+ *  LP_RENDER_BATTERY_SAVER_* in this header.
+ *  Always Run (trunk ViewerSession.kt :241-242, :3932):
+ *  _alwaysRun StateFlow(false); setAlwaysRun sends
+ *  Messages.setAlwaysRun (SetAlwaysRun, Low 88) when CONNECTED.
+ *  NOT persisted — every login starts with Always Run off.
+ *  runActive = (fast || alwaysRun) && (forward != 0 || strafe
+ *  != 0) (trunk :5936).
+ *
+ * Persistence verdict: NOTHING in the drawer itself persists.
+ * Everything it shows is either a Prefs key above (movement /
+ * joystick / glow / complexity / draw distance / battery saver /
+ * per-avatar hover) or session-local (alwaysRun, fly, fixed
+ * environment) or remember-state (the active sky / camera preset
+ * chips: `remember { mutableStateOf("Region") }` /
+ * `remember { mutableStateOf("Rear") }` — they reset to
+ * Region / Rear EVERY time the drawer opens, even when the rig
+ * or the fixed environment still holds the last preset. The chip
+ * selection is NOT the state of record; the rig / environment
+ * is. A shell that restores the chip from the rig would be
+ * inventing behaviour — do not.
+ *
+ * Reuse map (no symbol redeclared here): movement style / axis
+ * enums + from_key + get/set (cycle 338); presence status set +
+ * short labels (cycle 343); draw distance / battery saver /
+ * glow / max-complexity prefs, bounds and defaults
+ * (LP_RENDER_PREF_*, LP_RENDER_DRAW_DISTANCE_*, LP_RENDER_
+ * BATTERY_SAVER_*, LP_RENDER_GLOW_DEFAULT, LP_RENDER_MAX_ARC_
+ * DEFAULT, LpGraphicsQualitySnapshot, lp_render_get/set_prefs);
+ * LpCameraMode (ORBIT / MOUSELOOK values used by the rig struct).
+ *
+ * Decisions (named):
+ *  D-C344-1 no new pref keys beyond the three Android keys the
+ *     drawer itself introduces to this contract: "glow_on",
+ *     "max_avatar_complexity", "avatar_hover_z_<uuid>".
+ *     Draw distance / battery saver / movement / joystick keys
+ *     are reused from their existing defines.
+ *  D-C344-2 drawer state is shell-side: open/close and the
+ *     active preset chips live in LpQuickPrefsDrawerState;
+ *     lp_quickprefs_open resets the active presets to Region /
+ *     Rear (the remember-state rule) and never touches the
+ *     live values, which come from the host flows.
+ *  D-C344-3 "%+.2f m" is formatted with snprintf under the C
+ *     locale (decimal point '.', same as Locale.US); the stub
+ *     never consults the process locale.
+ *  D-C344-4 rounding follows the cycle-90 Kotlin rule pinned
+ *     in the stub: roundToInt() is (int)floor(v + 0.5) — half
+ *     UP toward +inf, NOT C roundf (half away from zero) and
+ *     NOT round-half-to-even. 22,500 -> 25,000; 2,500 -> "3k ARC".
+ *  D-C344-5 the rig struct uses LpCameraMode: only ORBIT and
+ *     MOUSELOOK are ever produced by the drawer. The trunk
+ *     CameraMode also has FOCUS / FREE_PAN (no LpCameraMode
+ *     counterpart) and has no THIRD_PERSON / FLYCAM — the
+ *     header's LpCameraMode values are Linux-side, never trunk
+ *     ordinals; do not map them 1:1.
+ *  D-C344-6 sky presets resolve to override parameters only;
+ *     the base sky/water come from lp_env_* (E-1). Region is
+ *     "clear fixed", never a parameter set — params for Region
+ *     is LP_INVALID_ARGUMENT.
+ *  D-C344-7 fly is drawer-local state: no fly session verb.
+ *     The value feeds the existing movement channel each frame
+ *     (session.setMovement(fly=...)); turning fly off cancels
+ *     the up-step job — a Qt-side side effect, documented in
+ *     docs/C344-QUICKPREFS-PARAMETERS.md, not a contract call.
+ *  D-C344-8 always_run is session-local, never persisted;
+ *     hover persists per-avatar under avatar_hover_z_<uuid>;
+ *     the fixed environment is session-local, never persisted.
+ *  D-C344-9 fixed buffers are the ABI bound (D261 convention):
+ *     over-long input truncates on copy, never grows a buffer.
+ *  D-C344-10 no new wire protocol and no ViewerNotice / SAF /
+ *     share-intent symbol: SetAlwaysRun (Low 88) is the only
+ *     wire message the drawer causes, sent by the export.
+ *
+ * BASE FOLLOW-UP (specified, not faked): NONE of the drawer's
+ * session verbs exist in linkpoint-base (read-only check this
+ * cycle: base-seed src/commonMain/kotlin/app/linkpoint/core/
+ * ViewerSession.kt has no alwaysRun / setAlwaysRun, no
+ * setFixedEnvironment / clearFixedEnvironment, no
+ * setLocalHoverHeight, no setPresence — those live in the Android
+ * TRUNK core, which has diverged from base-seed). The export
+ * must add: setAlwaysRun (Messages.setAlwaysRun, Low 88),
+ * setLocalHoverHeight (VisualParams.IDX_HOVER sync),
+ * setFixedEnvironment / clearFixedEnvironment
+ * (RegionEnvironment.fixed, LOCAL selection), setPresence
+ * (already the cycle-343 follow-up), plus the Prefs-backed
+ * flows setDrawDistanceMeters / setMaxAvatarComplexity /
+ * setGlowOn / setBatterySaverEnabled / setMovementControlStyle /
+ * setJoystickHorizontalMode. Whether the trunk core merges into
+ * base or the export re-implements them is the base sessions'
+ * decision, not this contract's.
+ *
+ * STATUS (Dec 9, 2026): same as every cycle before it — the base
+ * does NOT yet export these symbols. These declarations are the
+ * TARGET CONTRACT the base-side export must satisfy. The pure
+ * helpers are computed FOR REAL by the stub (the harness pins
+ * them); the session verbs return LP_NOT_LINKED until the export
+ * lands.
+ */
+
+/* Drawer geometry (WorldScreen.kt :1802 mount; QuickPrefsDrawer.kt
+ * ThemedToolPanel heightIn). dp on Android; Qt consumption maps
+ * dp 1:1 to logical pixels at 96 dpi (see the parameters doc). */
+#define LP_QUICKPREFS_DRAWER_MAX_WIDTH_DP  420
+#define LP_QUICKPREFS_DRAWER_MAX_HEIGHT_DP 440
+
+/* Hover height (ViewerHost.kt :1070, :374; Prefs.kt :553-558). */
+#define LP_QUICKPREFS_HOVER_MIN           (-0.50f)
+#define LP_QUICKPREFS_HOVER_MAX           0.50f
+#define LP_QUICKPREFS_HOVER_SNAP          0.015f
+#define LP_QUICKPREFS_HOVER_RESET_ENABLE  0.004f
+#define LP_QUICKPREFS_HOVER_RESTORE_SYNC  0.005f
+#define LP_QUICKPREFS_HOVER_DEBOUNCE_MS   220
+#define LP_QUICKPREFS_HOVER_KEY_PREFIX    "avatar_hover_z_"
+
+/* Pref keys the drawer itself introduces to this contract
+ * (Prefs.kt:119 glow_on, :224-227 max_avatar_complexity). */
+#define LP_QUICKPREFS_GLOW_KEY            "glow_on"
+#define LP_QUICKPREFS_MAX_COMPLEXITY_KEY  "max_avatar_complexity"
+
+/* Drawer slider ranges (QuickPrefsDrawer.kt) — UI ranges only.
+ * The pref bounds they write through to are wider: draw distance
+ * 32..512 m (LP_RENDER_DRAW_DISTANCE_*), complexity
+ * 20,000..350,000 (LP_QUICKPREFS_COMPLEXITY_*). */
+#define LP_QUICKPREFS_DRAW_UI_MIN         64.0f
+#define LP_QUICKPREFS_DRAW_UI_MAX         256.0f
+#define LP_QUICKPREFS_COMPLEXITY_MIN      20000
+#define LP_QUICKPREFS_COMPLEXITY_MAX      350000
+#define LP_QUICKPREFS_COMPLEXITY_STEP     5000
+
+/* Camera rig defaults and preset values (CameraRig.kt;
+ * QuickPrefsDrawer.kt applyQuickCameraPreset). */
+#define LP_QUICKPREFS_CAM_DEFAULT_PITCH   0.32f
+#define LP_QUICKPREFS_CAM_DEFAULT_DISTANCE 7.5f
+#define LP_QUICKPREFS_CAM_MIN_DISTANCE    1.2f
+#define LP_QUICKPREFS_CAM_MAX_DISTANCE    64.0f
+#define LP_QUICKPREFS_CAM_REAR_PITCH      0.28f
+#define LP_QUICKPREFS_CAM_REAR_DISTANCE   6.5f
+#define LP_QUICKPREFS_CAM_FRONT_PITCH     0.14f
+#define LP_QUICKPREFS_CAM_FRONT_DISTANCE  3.8f
+#define LP_QUICKPREFS_CAM_SIDE_PITCH      0.18f
+#define LP_QUICKPREFS_CAM_SIDE_DISTANCE   4.6f
+#define LP_QUICKPREFS_CAM_OVERHEAD_PITCH   1.15f
+#define LP_QUICKPREFS_CAM_OVERHEAD_DISTANCE 12.0f
+#define LP_QUICKPREFS_PI                  3.141592653589793f
+
+/* Sky presets (QuickPrefsDrawer.kt applyQuickSkyPreset). */
+typedef enum LpQuickPrefsSkyPreset {
+    LP_QUICKPREFS_SKY_REGION = 0,
+    LP_QUICKPREFS_SKY_MIDDAY = 1,
+    LP_QUICKPREFS_SKY_PORTRAIT = 2,
+    LP_QUICKPREFS_SKY_SUNSET = 3,
+    LP_QUICKPREFS_SKY_MIDNIGHT = 4
+} LpQuickPrefsSkyPreset;
+
+/* Camera presets (QuickPrefsDrawer.kt applyQuickCameraPreset). */
+typedef enum LpQuickPrefsCameraPreset {
+    LP_QUICKPREFS_CAM_REAR = 0,
+    LP_QUICKPREFS_CAM_FRONT = 1,
+    LP_QUICKPREFS_CAM_SIDE = 2,
+    LP_QUICKPREFS_CAM_OVERHEAD = 3,
+    LP_QUICKPREFS_CAM_MOUSELOOK = 4
+} LpQuickPrefsCameraPreset;
+
+/* The drawer state model: open/close + the live values the drawer
+ * displays, all read from the host flows (ViewerHost.kt). The
+ * active presets are remember-state (D-C344-2): they reset to
+ * Region / Rear on every open and are NOT the state of record —
+ * the camera rig / fixed environment is. */
+typedef struct LpQuickPrefsDrawerState {
+    int32_t open;                    /* 0 closed, 1 open */
+    int32_t is_flying;               /* WorldScreen-local fly */
+    int32_t always_run;              /* session.alwaysRun */
+    LpPresenceStatus presence_status;
+    LpMovementControlStyle movement_style;
+    LpJoystickHorizontalMode joystick_axis_mode;
+    float hover_height;              /* -0.50..+0.50 m */
+    float draw_distance_meters;      /* pref 32..512 m */
+    int32_t max_avatar_complexity;   /* pref 20,000..350,000 */
+    int32_t glow_on;
+    int32_t battery_saver_enabled;
+    LpQuickPrefsSkyPreset active_sky_preset;
+    LpQuickPrefsCameraPreset active_cam_preset;
+} LpQuickPrefsDrawerState;
+
+/* One camera rig pose (CameraRig.kt): mode / yaw / pitch /
+ * distance. fovDegrees (60) is not touched by the drawer and is
+ * not carried here. mode is an LpCameraMode value; only ORBIT and
+ * MOUSELOOK ever occur (D-C344-5). */
+typedef struct LpQuickPrefsCameraRig {
+    int32_t mode;                    /* LpCameraMode */
+    float yaw;                       /* radians, unbounded */
+    float pitch;                     /* radians */
+    float distance;                  /* metres, 1.2..64 */
+} LpQuickPrefsCameraRig;
+
+/* One sky preset's override parameters (QuickPrefsDrawer.kt
+ * applyQuickSkyPreset -> buildPhototoolsSky). Everything the
+ * preset does NOT list comes from the base sky (Env.DEFAULT_SKY)
+ * via lp_env_*; the moon quaternion (azimuth+180 / -elevation)
+ * is derived by buildPhototoolsSky, not a parameter. */
+typedef struct LpQuickPrefsSkyParams {
+    double azimuth_deg;
+    double elevation_deg;
+    double sunlight[3];
+    double ambient[3];
+    double blue_horizon[3];
+    double blue_density[3];
+    double haze_horizon;
+    double star_brightness;
+} LpQuickPrefsSkyParams;
+
+/* lp_quickprefs_defaults — the drawer as it opens on a fresh
+ * login: closed, not flying, Always Run off, presence ONLINE,
+ * DPAD / TURN, hover 0, draw distance 128 m, max complexity
+ * 120,000, glow on, battery saver off, Region / Rear chips.
+ * Returns LP_OK, LP_INVALID_ARGUMENT for a NULL out. */
+LpStatus lp_quickprefs_defaults(LpQuickPrefsDrawerState* out);
+
+/* lp_quickprefs_open — open the drawer: open = 1 AND the active
+ * preset chips reset to Region / Rear (the remember-state rule,
+ * D-C344-2). Live values are untouched. Returns LP_OK,
+ * LP_INVALID_ARGUMENT for a NULL state. */
+LpStatus lp_quickprefs_open(LpQuickPrefsDrawerState* state);
+
+/* lp_quickprefs_close — close the drawer: open = 0. The active
+ * presets are left as-is; they reset on the next open. Returns
+ * LP_OK, LP_INVALID_ARGUMENT for a NULL state. */
+LpStatus lp_quickprefs_close(LpQuickPrefsDrawerState* state);
+
+/* lp_quickprefs_is_open — 1 when the drawer is open, 0 otherwise
+ * (NULL state -> 0). */
+int lp_quickprefs_is_open(const LpQuickPrefsDrawerState* state);
+
+/* lp_quickprefs_set_flying — set the drawer-local fly flag
+ * (WorldScreen.kt :545). Pure state change only: turning fly off
+ * cancels the up-step job — a Qt-side side effect (D-C344-7).
+ * Returns LP_OK, LP_INVALID_ARGUMENT for a NULL state or a
+ * flying value other than 0/1. */
+LpStatus lp_quickprefs_set_flying(LpQuickPrefsDrawerState* state,
+                                  int flying);
+
+/* lp_quickprefs_movement_style_label — the chip label for a
+ * movement style: DPAD "D-Pad", JOYSTICK "Touch Joystick"
+ * (SavedAccountProfiles.kt, verbatim). Returns LP_OK,
+ * LP_INVALID_ARGUMENT for an unknown style or a NULL / too-small
+ * out (D-C344-9). */
+LpStatus lp_quickprefs_movement_style_label(
+    LpMovementControlStyle style, char* out, size_t out_len);
+
+/* lp_quickprefs_joystick_mode_label — the chip label for a
+ * joystick axis mode: TURN "Turn Left / Right", STRAFE "Strafe
+ * Left / Right" (verbatim). Returns LP_OK, LP_INVALID_ARGUMENT
+ * for an unknown mode or a NULL / too-small out. */
+LpStatus lp_quickprefs_joystick_mode_label(
+    LpJoystickHorizontalMode mode, char* out, size_t out_len);
+
+/* lp_quickprefs_show_axis_row — 1 iff the joystick-axis chip row
+ * is shown: only when the movement style is JOYSTICK
+ * (QuickPrefsDrawer.kt). */
+int lp_quickprefs_show_axis_row(LpMovementControlStyle style);
+
+/* lp_quickprefs_hover_clamp — ViewerHost.setLocalHoverHeight's
+ * clamp: coerceIn(-0.50, +0.50), then |raw| < 0.004 -> 0. */
+float lp_quickprefs_hover_clamp(float z_meters);
+
+/* lp_quickprefs_hover_snap — the slider's onValueChange snap:
+ * |value| < 0.015 -> 0, else the value unchanged. */
+float lp_quickprefs_hover_snap(float value);
+
+/* lp_quickprefs_hover_reset_enabled — the Reset button is enabled
+ * iff |hoverHeight| > 0.004. */
+int lp_quickprefs_hover_reset_enabled(float hover_height);
+
+/* lp_quickprefs_hover_needs_sync — on CONNECTED the restored
+ * hover is synced to the grid iff |saved| > 0.005. */
+int lp_quickprefs_hover_needs_sync(float saved_height);
+
+/* lp_quickprefs_hover_key — the per-avatar hover pref key:
+ * "avatar_hover_z_<uuid>" (Prefs.kt :553-558). Returns LP_OK,
+ * LP_INVALID_ARGUMENT for a NULL / empty uuid or a NULL /
+ * too-small out (D-C344-9). */
+LpStatus lp_quickprefs_hover_key(const char* avatar_uuid,
+                                 char* out, size_t out_len);
+
+/* lp_quickprefs_hover_format — the hover label, Locale.US
+ * "%+.2f m" ("+0.25 m", "-0.50 m", "+0.00 m"). Returns LP_OK,
+ * LP_INVALID_ARGUMENT for a NULL / too-small out. */
+LpStatus lp_quickprefs_hover_format(float hover_height,
+                                    char* out, size_t out_len);
+
+/* lp_quickprefs_complexity_step — the Max Avatar Complexity
+ * slider step: (value / 5000).roundToInt() * 5000, clamped to
+ * 20,000..350,000 (roundToInt is the cycle-90 Kotlin rule,
+ * D-C344-4: half up toward +inf). */
+int32_t lp_quickprefs_complexity_step(float slider_value);
+
+/* lp_quickprefs_complexity_label — the complexity formatter:
+ * "<(arc / 1000).roundToInt()>k ARC" ("120k ARC"). Returns
+ * LP_OK, LP_INVALID_ARGUMENT for a NULL / too-small out. */
+LpStatus lp_quickprefs_complexity_label(int32_t arc,
+                                        char* out, size_t out_len);
+
+/* lp_quickprefs_draw_in_ui_range — 1 iff the draw distance lies
+ * inside the drawer's slider range 64..256 m (the pref itself
+ * spans 32..512 m; the slider is the narrower UI range). */
+int lp_quickprefs_draw_in_ui_range(float meters);
+
+/* lp_quickprefs_camera_rig_defaults — a fresh CameraRig: mode
+ * ORBIT, yaw 0, pitch 0.32, distance 7.5. Returns LP_OK,
+ * LP_INVALID_ARGUMENT for a NULL out. */
+LpStatus lp_quickprefs_camera_rig_defaults(
+    LpQuickPrefsCameraRig* out);
+
+/* lp_quickprefs_camera_reset — cameraRig.resetToDefault() with
+ * no avatarYaw arg: mode ORBIT, pitch 0.32, distance 7.5, yaw
+ * UNCHANGED. Returns LP_OK, LP_INVALID_ARGUMENT for a NULL
+ * current / out. */
+LpStatus lp_quickprefs_camera_reset(
+    const LpQuickPrefsCameraRig* current,
+    LpQuickPrefsCameraRig* out);
+
+/* lp_quickprefs_camera_preset_apply — applyQuickCameraPreset,
+ * verbatim, as a pure function of the current rig:
+ *  Rear: ORBIT, pitch 0.28, distance 6.5, yaw unchanged.
+ *  Front: ORBIT, yaw += PI, pitch 0.14, distance 3.8.
+ *  Side: ORBIT, yaw += PI/2, pitch 0.18, distance 4.6.
+ *  Overhead: ORBIT, pitch 1.15, distance 12.0, yaw unchanged.
+ *  Mouselook: toggleMouselook() — entering MOUSELOOK clamps
+ *    pitch to [-1.2, 1.2]; leaving it -> ORBIT, distance
+ *    coerceAtLeast(4.5), pitch coerceIn(-0.45, 1.42).
+ * Returns LP_OK, LP_INVALID_ARGUMENT for a NULL current / out
+ * or an unknown preset. */
+LpStatus lp_quickprefs_camera_preset_apply(
+    const LpQuickPrefsCameraRig* current,
+    LpQuickPrefsCameraPreset preset,
+    LpQuickPrefsCameraRig* out);
+
+/* lp_quickprefs_camera_preset_label — the preset chip label:
+ * "Rear" / "Front" / "Side" / "Overhead" / "Mouselook".
+ * Returns LP_OK, LP_INVALID_ARGUMENT for an unknown preset or
+ * a NULL / too-small out. */
+LpStatus lp_quickprefs_camera_preset_label(
+    LpQuickPrefsCameraPreset preset, char* out, size_t out_len);
+
+/* lp_quickprefs_sky_preset_is_fixed — 1 for the four presets
+ * that install a fixed environment, 0 for Region (which clears
+ * it). Unknown presets -> 0. */
+int lp_quickprefs_sky_preset_is_fixed(LpQuickPrefsSkyPreset preset);
+
+/* lp_quickprefs_sky_preset_params — applyQuickSkyPreset's eight
+ * override parameters for a fixed-environment preset (verbatim
+ * numbers, see the section comment). Returns LP_OK,
+ * LP_INVALID_ARGUMENT for Region (clear, not a parameter set —
+ * D-C344-6), an unknown preset, or a NULL out. */
+LpStatus lp_quickprefs_sky_preset_params(
+    LpQuickPrefsSkyPreset preset, LpQuickPrefsSkyParams* out);
+
+/* lp_quickprefs_sky_preset_label — the preset chip label:
+ * "Region" / "Midday" / "Portrait" / "Sunset" / "Midnight".
+ * Returns LP_OK, LP_INVALID_ARGUMENT for an unknown preset or
+ * a NULL / too-small out. */
+LpStatus lp_quickprefs_sky_preset_label(
+    LpQuickPrefsSkyPreset preset, char* out, size_t out_len);
+
+/* lp_quickprefs_get_state — read the live drawer snapshot from
+ * the host flows. Returns LP_NOT_LINKED until the export lands;
+ * the stub fills the defaults (lp_quickprefs_defaults) so the
+ * shape is pinned, exactly as lp_presence_get_config does.
+ * LP_INVALID_ARGUMENT for a NULL out. */
+LpStatus lp_quickprefs_get_state(LpQuickPrefsDrawerState* out);
+
+/* lp_quickprefs_set_always_run — ViewerSession.setAlwaysRun
+ * (trunk :3932): set the Always Run flag and, when CONNECTED,
+ * send Messages.setAlwaysRun (SetAlwaysRun, Low 88). Session-
+ * local, never persisted (D-C344-8). Returns LP_NOT_LINKED
+ * until the export lands, LP_INVALID_ARGUMENT for an enabled
+ * value other than 0/1. */
+LpStatus lp_quickprefs_set_always_run(int enabled);
+
+/* lp_quickprefs_set_hover_height — ViewerHost.setLocalHoverHeight
+ * (ViewerHost.kt :1070): clamp + snap (lp_quickprefs_hover_
+ * clamp), persist per-avatar, session.setLocalHoverHeight with
+ * syncToGrid = sync_immediately, else a 220 ms debounce sync.
+ * Returns LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a sync_immediately value other than
+ * 0/1. z_meters is never rejected — the export clamps it. */
+LpStatus lp_quickprefs_set_hover_height(float z_meters,
+                                        int sync_immediately);
+
+/* lp_quickprefs_apply_sky_preset — applyQuickSkyPreset as a
+ * session verb: Region -> clearFixedEnvironment, the four fixed
+ * presets -> setFixedEnvironment(resolved params, base
+ * Env.DEFAULT_SKY / Env.DEFAULT_WATER). Returns LP_NOT_LINKED
+ * until the export lands, LP_INVALID_ARGUMENT for an unknown
+ * preset. */
+LpStatus lp_quickprefs_apply_sky_preset(
+    LpQuickPrefsSkyPreset preset);
+
+/* lp_quickprefs_clear_fixed_environment — ViewerSession.
+ * clearFixedEnvironment (trunk :351): drop the viewer-local
+ * fixed environment and return to the region/parcel one.
+ * Returns LP_NOT_LINKED until the export lands. */
+LpStatus lp_quickprefs_clear_fixed_environment(void);
+
 }
 #endif
 
