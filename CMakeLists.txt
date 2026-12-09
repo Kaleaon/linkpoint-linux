@@ -2490,6 +2490,19 @@ add_executable(d261_ao_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(d261_ao_harness PRIVATE include)
 
+# savedaccounts_harness — mirror cycle 341 (Dec 8, 2026):
+# Android a60b1d1c SavedAccountProfiles (saved accounts on login).
+# The pure companions (normalizedIdentity, codec encode/decode,
+# is_selected, is_custom_start) are computed FOR REAL by the stub
+# (120 checks); every session/file verb fails honestly as
+# LP_NOT_LINKED. Same standing as the other harnesses: a CONTRACT
+# CHECK ONLY. No Qt 6 build, no Filament on this VM, no live leg
+# (see docs/C341-SAVEDACCOUNTS-PARAMETERS.md).
+add_executable(savedaccounts_harness
+    tools/savedaccounts_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(savedaccounts_harness PRIVATE include)
+
 # chatlog_harness — mirror cycle 340 (Dec 8, 2026):
 # Android a60b1d1c ChatLogStore (chat-log filter + plain-text
 # export). The pure companions (sanitizeKey, encode/decodeRecord,

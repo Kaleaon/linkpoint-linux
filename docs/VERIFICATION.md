@@ -15901,3 +15901,79 @@ auto-reply) and NotecardEncoder are NOT in this contract
 (queued follow-ups). The rest of a60b1d1c (SavedAccountProfiles,
 shopping tools, QuickPrefsDrawer, login changes, WorldScreen
 rework, core ViewerSession changes) is queued for cycles 341+.
+
+## Mirror cycle 341 — SavedAccountProfiles (saved accounts on login)
+Dec 8, 2026, 23:5x CST. Android a60b1d1c "feat(viewer): add new UI
+layout packs and movement preferences" (v2.0.0.106, remote Android
+main d7557524). Sources fetched fresh via the GitHub API from the
+a60b1d1c tree ac97d8af and SHA-verified: SavedAccountProfiles.kt blob
+9863ad16 (3,381 B / 96 lines), LoginScreen.kt blob 1c75ea8f (56,521 B),
+Prefs.kt blob 10a46f9e (store verbs :603-622), ViewerHost.kt blob
+a5451036 (host flow :253, :658-668, :1738-1785). The Android parity
+spec (mirror-savedaccounts-parity-spec.md) does NOT exist — pinned
+from the blobs directly. Movement enums in the same file were already
+mirrored in cycle 338 and are NOT redone here.
+
+Landed: C341 saved-accounts C ABI contract in
+include/linkpoint_base.h (+323 lines: LpSavedAccountProfile mirroring
+the Android model field-for-field, LP_SAVEDACCOUNT_MAX_PROFILES 16,
+5 pure helpers, 3 counted file verbs lp_savedaccount_load / upsert /
+remove); tools/savedaccounts_harness.cpp (120 checks) + stub
+extension (pure companions computed FOR REAL — identity, codec
+encode/decode, is_selected, is_custom_start; file verbs fail honestly
+as LP_NOT_LINKED); docs/C341-SAVEDACCOUNTS-PARAMETERS.md (Qt 6
+consumption: SavedAccountsRow above the grid selector, XDG
+~/.config/linkpoint/saved_accounts, add/remove/select/remember
+behaviour, keyboard-first, V1–V9 vectors); CMakeLists.txt
+(savedaccounts_harness target); README.md (125 harnesses / 12426
+checks).
+
+Pinned from the blobs, NOT from the brief alone: codec esc/unesc
+rules incl. "\n" removal and the trailing-lone-backslash edge; decode
+drops (<5 fields, blank gridKey/name), tolerance (extras ignored,
+parts[4] NOT trimmed, "+42" -> 42, overflow -> 0, blank label ->
+gridKey, blank start -> "last"), dedupe FIRST wins then stable sort
+desc by lastLoginMs; upsert cap 16 with oldest falling off; login
+success + remember + non-blank name is the only upsert gate; chip
+label resolves live via Grid.byKey (the stored gridLabel is written
+and never read in a60b1d1c); chip-selected rule trims the form name
+only, never the gridKey; no remove affordance on the login screen
+itself; switch logs out first and auto-logs in only with a saved
+password + accepted ToS.
+
+Linux decisions (named in the header): D-C341-1 ASCII-only fold (same
+class as D-C340-1); D-C341-2 password NEVER stored — no save-password
+checkbox, switch always lands pre-filled, never auto-logs in;
+D-C341-3 codec text verbatim in ~/.config/linkpoint/saved_accounts
+(one file, one value, like ao.conf); D-C341-4 fixed field buffers are
+the ABI bound (over-long fields truncate, D261 convention). NOT the
+O3 surface: LpLoginProfile lives in linkpoint.conf with no lastLoginMs
+/ codec / cap / sort — different prefix, different file, never merged.
+
+Verified: savedaccounts_harness compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) + runs, 120/120 [ok]; full suite TOTAL
+12426 [ok] across 125 harnesses (12306 cycle-340 baseline + 120
+savedaccounts — exact; sorted diff vs
+scratch-c340-linux/run_all.log shows zero drift, only the TOTAL line
+and the new savedaccounts_harness line), 0 "[FAIL]" lines anywhere,
+zero compile warnings, all exits 0. Run log at goal
+hidden_files/scratch-c341-linux/run_all.log (binaries removed after
+the run, logs kept; the stub was compiled once to stub.o and reused).
+Local OpenSim was DOWN at cycle start (curl 000) and restored once
+via opensim-instance/ensure-running.sh — it answers on 127.0.0.1:9000
+(HTTP 404 = grid listening) at cycle close. Nothing downloaded, /tmp
+harness binaries removed. Disk 55 GB free at cycle close — AT the 55
+GB floor (55 GB at cycle start; this cycle's own footprint is ~60 KB
+of sources).
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so
+link (no C ABI export yet — the stub proves the contract only; the
+real .so must reproduce the codec/identity/selection vectors and the
+16-cap upsert); live saved-accounts legs (V9: remember-on login ->
+profile on the next login screen, remember-off -> none, 17th account
+drops the oldest, remove drops exactly that identity, switch logs
+out first and lands pre-filled) wait on the .so + Qt 6. Presence
+(Away/Busy auto-reply) and NotecardEncoder contract follow-ups still
+queued; the rest of a60b1d1c (shopping tools, QuickPrefsDrawer,
+login changes, WorldScreen rework, core ViewerSession changes) is
+queued for cycles 342+.

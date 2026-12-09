@@ -35456,4 +35456,369 @@ LpStatus lp_chatlog_clear(const char* root_dir,
 
 
 
+
+/* ---- C341 SavedAccountProfiles (saved accounts on login) ---------- */
+/* Mirror cycle 341 (Dec 8, 2026): Android a60b1d1c, SavedAccountProfiles.kt
+ * blob 9863ad16512274e03961f18595b362a083b2f5ca (3,381 B / 96 lines),
+ * Prefs.kt blob 10a46f9e (store verbs :603-622), LoginScreen.kt blob
+ * 1c75ea8f (chip rule :443-498), ViewerHost.kt blob a5451036 (host flow
+ * :253, :658-668, :1738-1785). The pure companions (normalizedIdentity,
+ * codec encode/decode, is_selected, is_custom_start) are computed FOR
+ * REAL here — they are pure string functions with no session and no
+ * I/O, exactly like the chatlog companions above. The session/file
+ * verbs (load / upsert / remove) fail honestly as LP_NOT_LINKED until
+ * the base exports them: <root_dir>/saved_accounts does not exist yet
+ * and this stub never touches the filesystem for a session. */
+
+static bool savedaccount_is_trim_byte(unsigned char c) {
+    /* Kotlin String.trim(): chars <= U+0020. Byte-wise: a multi-byte
+     * UTF-8 lead/continuation byte is >= 0x80, so no multi-byte char
+     * is ever trimmed or split (D-C341-1). */
+    return c <= ' ';
+}
+
+static std::string savedaccount_trim(const char* s) {
+    size_t n = std::strlen(s);
+    size_t b = 0;
+    while (b < n && savedaccount_is_trim_byte((unsigned char)s[b])) b++;
+    size_t e = n;
+    while (e > b && savedaccount_is_trim_byte((unsigned char)s[e - 1]))
+        e--;
+    return std::string(s + b, e - b);
+}
+
+static char savedaccount_ascii_lower(char c) {
+    if (c >= 'A' && c <= 'Z') return (char)(c - 'A' + 'a');
+    return c;
+}
+
+static std::string savedaccount_lower_trimmed(const char* s) {
+    std::string t = savedaccount_trim(s);
+    for (size_t i = 0; i < t.size(); i++)
+        t[i] = savedaccount_ascii_lower(t[i]);
+    return t;
+}
+
+/* Kotlin equals(ignoreCase = true), ASCII-only fold (D-C341-1).
+ * Compares a against b with NO trimming on either side — the caller
+ * trims first when the Kotlin rule trims (the form name in
+ * is_selected; the stored side is never trimmed). */
+static bool savedaccount_equal_folded(const char* a, const char* b) {
+    size_t na = std::strlen(a), nb = std::strlen(b);
+    if (na != nb) return false;
+    for (size_t i = 0; i < na; i++) {
+        if (savedaccount_ascii_lower(a[i]) !=
+            savedaccount_ascii_lower(b[i]))
+            return false;
+    }
+    return true;
+}
+
+static void savedaccount_escape_into(const std::string& in,
+                                     std::string& out) {
+    /* esc(): "\" -> "\\", "|" -> "\p", "\n" removed. One left-to-right
+     * pass — exactly the Kotlin chained replaces (the backslash
+     * replace runs first, so the "\p" the pipe replace introduces is
+     * never re-escaped). "\r" passes through untouched (see the
+     * header: a "\r" inside a field splits the record on decode). */
+    out.clear();
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size(); i++) {
+        char c = in[i];
+        if (c == '\\') out += "\\\\";
+        else if (c == '|') out += "\\p";
+        else if (c == '\n') { /* removed */ }
+        else out.push_back(c);
+    }
+}
+
+static std::string savedaccount_unescape(const std::string& in) {
+    /* unesc(): "\X" -> X for any X other than "\" or "p" (the
+     * backslash is dropped), "\\" -> "\", "\p" -> "|", and a trailing
+     * lone backslash is kept as-is. */
+    std::string out;
+    out.reserve(in.size());
+    size_t i = 0;
+    while (i < in.size()) {
+        char c = in[i];
+        if (c == '\\' && i + 1 < in.size()) {
+            char nx = in[i + 1];
+            if (nx == '\\') out.push_back('\\');
+            else if (nx == 'p') out.push_back('|');
+            else out.push_back(nx);
+            i += 2;
+        } else {
+            out.push_back(c);
+            i++;
+        }
+    }
+    return out;
+}
+
+/* Kotlin String.toLongOrNull(): optional "+" / "-" then digits only,
+ * no surrounding whitespace, no empty string, int64 range. Anything
+ * else (including overflow) parses as null — the caller maps null to
+ * 0L. Returns false when the field is not a valid long. */
+static bool savedaccount_parse_long(const std::string& s, int64_t* out) {
+    if (s.empty()) return false;
+    size_t i = 0;
+    if (s[0] == '+' || s[0] == '-') i = 1;
+    if (i >= s.size()) return false;
+    for (size_t j = i; j < s.size(); j++) {
+        if (s[j] < '0' || s[j] > '9') return false;
+    }
+    errno = 0;
+    char* end = nullptr;
+    long long v = std::strtoll(s.c_str(), &end, 10);
+    if (errno == ERANGE || end == nullptr || *end != '\0') return false;
+    *out = (int64_t)v;
+    return true;
+}
+
+static void savedaccount_copy_trunc(char* dst, size_t dst_len,
+                                    const std::string& src) {
+    /* Field buffers ARE the ABI bound (D-C341-4): truncate to fit,
+     * always NUL-terminated. */
+    size_t n = src.size();
+    if (n > dst_len - 1) n = dst_len - 1;
+    std::memcpy(dst, src.data(), n);
+    dst[n] = '\0';
+}
+
+LpStatus lp_savedaccount_normalized_identity(const char* grid_key,
+                                             const char* resident_name,
+                                             char* out, size_t out_len) {
+    if (grid_key == nullptr || resident_name == nullptr ||
+        out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    std::string id = savedaccount_lower_trimmed(grid_key);
+    id.push_back('|');
+    id += savedaccount_lower_trimmed(resident_name);
+    if (id.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, id.data(), id.size());
+    out[id.size()] = '\0';
+    return LP_OK;
+}
+
+LpStatus lp_savedaccount_codec_encode(
+    const LpSavedAccountProfile* profiles, int32_t count,
+    char* out, size_t out_len) {
+    if ((profiles == nullptr && count > 0) || count < 0 ||
+        out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    std::string text;
+    for (int32_t i = 0; i < count; i++) {
+        if (i > 0) text.push_back('\n');
+        std::string field;
+        savedaccount_escape_into(profiles[i].grid_key, field);
+        text += field;
+        text.push_back('|');
+        savedaccount_escape_into(profiles[i].grid_label, field);
+        text += field;
+        text.push_back('|');
+        savedaccount_escape_into(profiles[i].resident_name, field);
+        text += field;
+        text.push_back('|');
+        savedaccount_escape_into(profiles[i].start_location, field);
+        text += field;
+        text.push_back('|');
+        text += std::to_string(profiles[i].last_login_ms);
+    }
+    if (text.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, text.data(), text.size());
+    out[text.size()] = '\0';
+    return LP_OK;
+}
+
+int lp_savedaccount_codec_decode(const char* text,
+                                 LpSavedAccountProfile* out,
+                                 int32_t out_capacity) {
+    if (text == nullptr) return 0; /* decode(null) == emptyList() */
+    if ((out == nullptr && out_capacity != 0) || out_capacity < 0)
+        return -1;
+    /* First pass: split into lines (lineSequence splits on "\r\n",
+     * "\n", "\r" — consecutive terminators make empty lines, which
+     * decode skips), then decode each line into a scratch list so a
+     * too-small capacity fails with NO partial write. */
+    std::vector<LpSavedAccountProfile> decoded;
+    std::vector<std::string> seen_ids;
+    const std::string raw(text);
+    size_t pos = 0;
+    while (pos <= raw.size()) {
+        size_t end = pos;
+        while (end < raw.size() && raw[end] != '\n' && raw[end] != '\r')
+            end++;
+        std::string line = raw.substr(pos, end - pos);
+        /* Skip the line terminator(s): "\r\n" counts as ONE break,
+         * and a lone "\r" or "\n" is a break on its own. */
+        if (end < raw.size()) {
+            if (raw[end] == '\r' && end + 1 < raw.size() &&
+                raw[end + 1] == '\n')
+                end += 2;
+            else
+                end += 1;
+        }
+        pos = end;
+        if (pos > raw.size() && line.empty()) break;
+        bool blank = true;
+        for (size_t i = 0; i < line.size(); i++) {
+            if (!savedaccount_is_trim_byte((unsigned char)line[i])) {
+                blank = false;
+                break;
+            }
+        }
+        if (blank) {
+            if (pos >= raw.size()) break;
+            continue;
+        }
+        /* split('|') keeping all parts, including trailing empties. */
+        std::vector<std::string> parts;
+        size_t start = 0;
+        while (true) {
+            size_t bar = line.find('|', start);
+            if (bar == std::string::npos) {
+                parts.push_back(line.substr(start));
+                break;
+            }
+            parts.push_back(line.substr(start, bar - start));
+            start = bar + 1;
+        }
+        if (parts.size() < 5) {
+            if (pos >= raw.size()) break;
+            continue;
+        }
+        std::string grid_key = savedaccount_trim(
+            savedaccount_unescape(parts[0]).c_str());
+        std::string grid_label = savedaccount_trim(
+            savedaccount_unescape(parts[1]).c_str());
+        std::string name = savedaccount_trim(
+            savedaccount_unescape(parts[2]).c_str());
+        std::string start_loc = savedaccount_trim(
+            savedaccount_unescape(parts[3]).c_str());
+        if (start_loc.empty()) start_loc = "last";
+        int64_t last_ms = 0;
+        /* parts[4] is NOT trimmed (Kotlin toLongOrNull on the raw
+         * field) — "123 " parses as null -> 0. */
+        (void)savedaccount_parse_long(parts[4], &last_ms);
+        if (grid_key.empty() || name.empty()) {
+            if (pos >= raw.size()) break;
+            continue;
+        }
+        if (grid_label.empty()) grid_label = grid_key;
+        /* Dedupe by normalized identity, FIRST wins — computed from
+         * the stored (possibly truncated) values, per D-C341-4. */
+        LpSavedAccountProfile rec;
+        std::memset(&rec, 0, sizeof(rec));
+        savedaccount_copy_trunc(rec.grid_key, sizeof(rec.grid_key),
+                                grid_key);
+        savedaccount_copy_trunc(rec.grid_label, sizeof(rec.grid_label),
+                                grid_label);
+        savedaccount_copy_trunc(rec.resident_name,
+                                sizeof(rec.resident_name), name);
+        savedaccount_copy_trunc(rec.start_location,
+                                sizeof(rec.start_location), start_loc);
+        rec.last_login_ms = last_ms;
+        char id_buf[LP_SAVEDACCOUNT_IDENTITY_MAX];
+        if (lp_savedaccount_normalized_identity(rec.grid_key,
+                                                rec.resident_name,
+                                                id_buf,
+                                                sizeof(id_buf)) != LP_OK) {
+            if (pos >= raw.size()) break;
+            continue;
+        }
+        bool seen = false;
+        for (size_t i = 0; i < seen_ids.size(); i++) {
+            if (seen_ids[i] == id_buf) { seen = true; break; }
+        }
+        if (seen) {
+            if (pos >= raw.size()) break;
+            continue;
+        }
+        seen_ids.push_back(id_buf);
+        decoded.push_back(rec);
+        if (pos >= raw.size()) break;
+    }
+    /* sortedByDescending { lastLoginMs } — stable: std::stable_sort. */
+    std::stable_sort(decoded.begin(), decoded.end(),
+                     [](const LpSavedAccountProfile& a,
+                        const LpSavedAccountProfile& b) {
+                         return a.last_login_ms > b.last_login_ms;
+                     });
+    if (out == nullptr) return (int)decoded.size(); /* count query */
+    if ((int32_t)decoded.size() > out_capacity) return -1;
+    for (size_t i = 0; i < decoded.size(); i++) out[i] = decoded[i];
+    return (int)decoded.size();
+}
+
+int lp_savedaccount_is_selected(const LpSavedAccountProfile* profile,
+                                const char* grid_key, const char* name) {
+    if (profile == nullptr || grid_key == nullptr || name == nullptr)
+        return -1;
+    /* gridKey: NO trim on either side (Kotlin compares the stored
+     * gridKey and the form gridKey as-is, ignoreCase). name: the FORM
+     * name is trimmed, the stored side is not. */
+    if (!savedaccount_equal_folded(profile->grid_key, grid_key))
+        return 0;
+    std::string form_name = savedaccount_trim(name);
+    return savedaccount_equal_folded(profile->resident_name,
+                                     form_name.c_str()) ? 1 : 0;
+}
+
+int lp_savedaccount_is_custom_start(const char* start_location) {
+    if (start_location == nullptr) return -1;
+    /* startsWith("uri:", ignoreCase = true), ASCII fold. */
+    const char* prefix = "uri:";
+    size_t n = std::strlen(start_location);
+    if (n < 4) return 0;
+    for (size_t i = 0; i < 4; i++) {
+        if (savedaccount_ascii_lower(start_location[i]) != prefix[i])
+            return 0;
+    }
+    return 1;
+}
+
+LpStatus lp_savedaccount_load(const char* root_dir,
+                              LpSavedAccountProfile* out,
+                              int32_t out_capacity, int32_t* out_count) {
+    if (root_dir == nullptr || out == nullptr || out_count == nullptr ||
+        out_capacity < 0)
+        return LP_INVALID_ARGUMENT;
+    (void)root_dir;
+    (void)out;
+    (void)out_capacity;
+    return LP_NOT_LINKED; /* no .so yet: loads as empty */
+}
+
+LpStatus lp_savedaccount_upsert(const char* root_dir,
+                                const LpSavedAccountProfile* profile,
+                                LpSavedAccountProfile* out,
+                                int32_t out_capacity, int32_t* out_count) {
+    if (root_dir == nullptr || profile == nullptr || out == nullptr ||
+        out_count == nullptr || out_capacity < 0)
+        return LP_INVALID_ARGUMENT;
+    (void)root_dir;
+    (void)profile;
+    (void)out;
+    (void)out_capacity;
+    return LP_NOT_LINKED; /* no .so yet: nothing persisted */
+}
+
+LpStatus lp_savedaccount_remove(const char* root_dir,
+                                const char* grid_key,
+                                const char* resident_name,
+                                LpSavedAccountProfile* out,
+                                int32_t out_capacity, int32_t* out_count) {
+    if (root_dir == nullptr || grid_key == nullptr ||
+        resident_name == nullptr || out == nullptr ||
+        out_count == nullptr || out_capacity < 0)
+        return LP_INVALID_ARGUMENT;
+    (void)root_dir;
+    (void)grid_key;
+    (void)resident_name;
+    (void)out;
+    (void)out_capacity;
+    return LP_NOT_LINKED; /* no .so yet: nothing persisted */
+}
+
+
 } // extern "C"

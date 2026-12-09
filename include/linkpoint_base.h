@@ -47217,6 +47217,329 @@ LpStatus lp_chatlog_clear(const char* root_dir,
  * already landed the D261 AO surface). */
 
 
+
+/* ---- C341 SavedAccountProfiles (saved accounts on login) ---------- */
+/* Mirror cycle 341 (Dec 8, 2026): Android a60b1d1c "feat(viewer): add new
+ * UI layout packs and movement preferences" (v2.0.0.106, remote Android
+ * main d7557524), files app/src/main/kotlin/app/linkpoint/viewer/data/
+ * SavedAccountProfiles.kt — ADDED in a60b1d1c, +95 lines, blob
+ * 9863ad16512274e03961f18595b362a083b2f5ca (3,381 B) — and
+ * app/src/main/kotlin/app/linkpoint/viewer/ui/LoginScreen.kt —
+ * MODIFIED in a60b1d1c, +205 lines, blob
+ * 1c75ea8fae77a5dd0171a593657753d2eeff7c86 (56,521 B) — plus the
+ * store verbs in data/Prefs.kt blob 10a46f9e9f8f4fd48556c54624927d67a1461fd9
+ * (31,367 B, :603-622) and the host flow in ViewerHost.kt blob
+ * a545103611e0f825089b4340a1482bfd01ddaf7e (85,979 B, :253, :658-668,
+ * :1738-1785). All four blobs fetched fresh via the GitHub API from the
+ * a60b1d1c tree ac97d8af and SHA-verified this cycle (NOT from any local
+ * checkout). The Android parity spec (mirror-savedaccounts-parity-spec.md)
+ * does NOT exist yet — this contract is pinned from the blobs, not from
+ * a spec. The movement enums in the same file (MovementControlStyle /
+ * JoystickHorizontalMode, SavedAccountProfiles.kt:5-28) were already
+ * mirrored in cycle 338 (D-L-JOYSTICK-1) and are NOT repeated here.
+ *
+ * Model (verbatim from SavedAccountProfiles.kt:30-41):
+ *   SavedAccountProfile(gridKey, gridLabel, residentName,
+ *   startLocation = "last", lastLoginMs = 0L).
+ *   normalizedIdentity() = gridKey.trim().lowercase(US) + "|" +
+ *   residentName.trim().lowercase(US). Passwords and MFA hashes are
+ *   NEVER stored here — they stay strictly inside Keystore-backed
+ *   SecretStore (Prefs.kt saveMfaHash / savedPassword / savePassword /
+ *   clearSavedPassword, :141/:160-177).
+ *
+ * Codec (verbatim from SavedAccountCodec, SavedAccountProfiles.kt:44-95):
+ *   esc(s): "\" -> "\\", "|" -> "\p", "\n" REMOVED (replaced with
+ *   nothing). "\r" is NOT touched by esc — a carriage return inside a
+ *   field survives encoding and then splits the record on decode
+ *   (lineSequence splits on "\r" too); the shell must never put "\r"
+ *   in a field. unesc(s): "\X" -> X for any X other than "\" or "p"
+ *   (the backslash is dropped), "\\" -> "\", "\p" -> "|", and a
+ *   trailing lone backslash is kept as-is.
+ *   encode(profiles): one line per profile, joined with "\n" (no
+ *   trailing newline) — "esc(gridKey)|esc(gridLabel)|esc(residentName)
+ *   |esc(startLocation)|lastLoginMs". An empty list encodes as "".
+ *   decode(raw): null or blank -> empty. Per line (lineSequence splits
+ *   on "\r\n", "\n", "\r"): skip blank lines; split('|') keeping all
+ *   parts; fewer than 5 parts -> skip; gridKey = unesc(parts[0]).trim(),
+ *   gridLabel = unesc(parts[1]).trim(), name = unesc(parts[2]).trim(),
+ *   start = unesc(parts[3]).trim().ifBlank { "last" }, lastMs =
+ *   parts[4].toLongOrNull() ?: 0L (parts[4] is NOT trimmed — "123 "
+ *   parses as null -> 0; "+42" parses as 42; overflow -> 0); skip when
+ *   gridKey or name is blank after trim; gridLabel blank -> gridKey;
+ *   dedupe by normalizedIdentity, FIRST wins; result sorted by
+ *   lastLoginMs DESCENDING, stable (equal timestamps keep insertion
+ *   order). More than 5 parts is NOT dropped — parts[4] is still the
+ *   timestamp and the extras are ignored.
+ *
+ * Store (verbatim from Prefs.kt:603-622, key "saved_account_profiles"):
+ *   loadSavedAccounts() = decode(sp.getString(key, null)).
+ *   upsertSavedAccount(profile): filterNot the same identity, append
+ *   the profile, sort by lastLoginMs descending (stable), take(16) —
+ *   the cap is 16, the OLDEST profiles fall off — persist encode,
+ *   return the updated list. The caller stamps lastLoginMs (see the
+ *   host flow below); the verb never stamps time itself.
+ *   removeSavedAccount(gridKey, residentName): the target identity is
+ *   built from SavedAccountProfile(gridKey, gridKey, residentName) —
+ *   the gridLabel argument is irrelevant, identity uses gridKey +
+ *   residentName only — filterNot that identity, persist, return the
+ *   updated list.
+ *
+ * Host flow (verbatim from ViewerHost.kt):
+ *   savedAccounts = MutableStateFlow(prefs.loadSavedAccounts()) (:253).
+ *   On a SUCCESSFUL login (:658-668), when remember && name.trim()
+ *   is not empty, upsert SavedAccountProfile(grid.key, grid.label,
+ *   name.trim(), start.ifBlank { "last" }, System.currentTimeMillis()).
+ *   A failed login upserts nothing. remember defaults true
+ *   (Prefs.kt:41-42); unchecking "Remember my name" clears
+ *   savePassword; checking "Save password" forces rememberMe true
+ *   (LoginScreen.kt:705-724) — the two checkboxes are coupled, the
+ *   profile upsert is gated on remember alone.
+ *   removeSavedAccount(profile, alsoClearPassword = true) (:1738-1745):
+ *   clears the saved password for (gridKey, residentName) first, then
+ *   prefs.removeSavedAccount. switchToSavedAccount(profile) (:1751-1785):
+ *   if connected, log out first (beacon / payment / profile / teleport
+ *   targets cleared, ViewerService stopped, up to 4 s wait for
+ *   DISCONNECTED); then prefs.gridKey / rememberedName / startLocation /
+ *   remember = profile values; if a saved password exists AND the grid
+ *   ToS is already accepted, log in automatically (remember = true,
+ *   savePassword = true, mfaToken = ""); otherwise land on LoginScreen
+ *   pre-filled for that alt.
+ *
+ * Login screen (verbatim from LoginScreen.kt):
+ *   savedAccounts is collected at :101. The "Saved Accounts" section
+ *   (:443-498) renders ONLY when the list is non-empty: a labelMedium
+ *   heading, then a horizontally scrollable row (6dp spacing) of chips
+ *   "residentName · gridLabel" — the grid label is resolved LIVE via
+ *   Grid.byKey(account.gridKey, customGrids).label, NOT from the stored
+ *   gridLabel. A chip is selected when account.gridKey equals the
+ *   form gridKey (ignoreCase) AND account.residentName equals the form
+ *   name.trim() (ignoreCase) — the stored side is never trimmed in
+ *   the comparison (decode already trimmed it). A chip click (while
+ *   not working) sets gridKey + prefs.gridKey, name =
+ *   account.residentName, passwordEditedManually = false, start =
+ *   account.startLocation, customStartMode = startLocation starts
+ *   with "uri:" (ignoreCase) — and re-derives the custom-start input
+ *   from SlurlParser when it does. testTag:
+ *   "login_saved_account_<gridKey>_<residentName>". There is NO
+ *   remove affordance on the login screen itself in a60b1d1c — remove
+ *   lives on the host (Alt Switcher), not on this screen.
+ *   The stored gridLabel is written at upsert and never read anywhere
+ *   in the a60b1d1c trunk — it is persisted model data for the Alt
+ *   Switcher, not a rendered value. The contract stores it verbatim.
+ *
+ * C deviations, named:
+ *   D-C341-1 (same class as D-C340-1): Kotlin lowercase(Locale.US) /
+ *   equals(ignoreCase = true) fold non-ASCII letters; the C
+ *   implementation folds ASCII A-Z only and treats each non-ASCII
+ *   code point as one character for trim purposes (a multi-byte UTF-8
+ *   sequence is one char to Kotlin, and the byte-wise C trim only
+ *   strips bytes <= U+0020, so no multi-byte char is ever trimmed or
+ *   split). The identity / selection result is therefore IDENTICAL
+ *   for every input except exotic characters whose full Unicode
+ *   lowercase yields an ASCII letter (e.g. U+212A KELVIN SIGN -> "k");
+ *   no avatar-name character in practice is affected.
+ *   D-C341-2 (Linux rule, from the brief — password NEVER stored):
+ *   Linux has no SecretStore equivalent and no save-password checkbox,
+ *   so the saved-account profile records the account (grid / name /
+ *   start) and never a credential; switchToSavedAccount on Linux
+ *   ALWAYS lands pre-filled on the login dialog and never auto-logs
+ *   in; removeSavedAccount on Linux has no password-clear step.
+ *   D-C341-3 (Linux storage): Android persists one SharedPreferences
+ *   string under "saved_account_profiles". Linux persists the codec
+ *   text verbatim in ONE file, <root_dir>/saved_accounts (root_dir is
+ *   ~/.config/linkpoint — the same XDG dir that holds ao.conf and the
+ *   camera presets file), one line per profile, no trailing newline —
+ *   the same "codec text verbatim in a file" convention as ao.conf
+ *   (D-D261-L6). A missing file loads as empty; any read error loads
+ *   as empty (the Kotlin runCatching getOrDefault rule, applied to
+ *   the file read).
+ *   D-C341-4 (field buffers ARE the ABI bound): the Kotlin fields are
+ *   unbounded strings, but a C ABI needs fixed buffers. A decoded
+ *   field longer than its buffer is truncated to fit (the D261
+ *   take(40) convention); the record is still returned, and dedupe
+ *   uses the truncated stored values. SL resident names are <= 63
+ *   chars per part and grid keys are short tokens, so the caps have
+ *   wide headroom; startLocation carries a "uri:..." SLurl and gets
+ *   the largest cap.
+ *
+ * NOT the O3 surface: lp_login_profile_* (above, cycle 137) is the
+ * PC-derived saved-profile surface (dropdown + SAVE/REMOVE, avatar
+ * name + grid + custom URL + start, NO lastLoginMs, NO gridLabel, NO
+ * codec, NO 16-cap, NO sort-by-recency, persisted in
+ * ~/.config/linkpoint/linkpoint.conf). SavedAccountProfiles is the
+ * Android a60b1d1c Alt Switcher surface (codec text, recency sort,
+ * 16-cap, lastLoginMs, gridLabel). Different surfaces, different
+ * prefixes (lp_savedaccount_ vs lp_login_profile_), no overlap and
+ * no shared file.
+ *
+ * Linux root_dir: the shell passes ~/.config/linkpoint as root_dir,
+ * so the on-disk layout is ~/.config/linkpoint/saved_accounts — the
+ * same <root>/saved_accounts shape as the codec text Android keeps
+ * under its one SharedPreferences value.
+ */
+
+/* Cap (verbatim from Prefs.kt upsertSavedAccount — .take(16)). */
+#define LP_SAVEDACCOUNT_MAX_PROFILES 16
+
+/* ABI buffer bounds (see D-C341-4). */
+#define LP_SAVEDACCOUNT_GRID_KEY_MAX       64
+#define LP_SAVEDACCOUNT_GRID_LABEL_MAX     128
+#define LP_SAVEDACCOUNT_RESIDENT_NAME_MAX  128
+#define LP_SAVEDACCOUNT_START_LOCATION_MAX 512
+/* Longest possible identity: 63-char grid key + "|" + 127-char name
+ * fits in 256 with room; the caller sizes for its own inputs. */
+#define LP_SAVEDACCOUNT_IDENTITY_MAX       256
+
+/* One saved account profile (SavedAccountProfile). last_login_ms is
+ * milliseconds since the Unix epoch, as on Android; 0 means "never
+ * recorded" (the Kotlin default). start_location is "last", "home",
+ * or a "uri:..." SLurl. */
+typedef struct LpSavedAccountProfile {
+    char grid_key[LP_SAVEDACCOUNT_GRID_KEY_MAX];
+    char grid_label[LP_SAVEDACCOUNT_GRID_LABEL_MAX];
+    char resident_name[LP_SAVEDACCOUNT_RESIDENT_NAME_MAX];
+    char start_location[LP_SAVEDACCOUNT_START_LOCATION_MAX];
+    int64_t last_login_ms;
+} LpSavedAccountProfile;
+
+/* lp_savedaccount_normalized_identity — SavedAccountProfile.
+ * normalizedIdentity(), pure, computed FOR REAL by the stub: writes
+ * "gridKey|residentName", each side trimmed (chars <= U+0020) and
+ * lowercased (ASCII A-Z only — D-C341-1), into out, NUL-terminated.
+ * Returns LP_OK, LP_INVALID_ARGUMENT for a NULL grid_key /
+ * resident_name / out, a zero out_len, or an identity that does not
+ * fit (no truncation — size the buffer for the trimmed inputs, at
+ * least LP_SAVEDACCOUNT_IDENTITY_MAX). */
+LpStatus lp_savedaccount_normalized_identity(const char* grid_key,
+                                             const char* resident_name,
+                                             char* out, size_t out_len);
+
+/* lp_savedaccount_codec_encode — SavedAccountCodec.encode, pure,
+ * computed FOR REAL by the stub: the "\n"-joined per-profile lines
+ * (no trailing newline), each field escaped (see the section head).
+ * Returns LP_OK, LP_INVALID_ARGUMENT for a NULL profiles with
+ * count > 0, a negative count, a NULL out, a zero out_len, or text
+ * that does not fit (no truncation). count == 0 with profiles ==
+ * NULL writes "" and returns LP_OK. */
+LpStatus lp_savedaccount_codec_encode(
+    const LpSavedAccountProfile* profiles, int32_t count,
+    char* out, size_t out_len);
+
+/* lp_savedaccount_codec_decode — SavedAccountCodec.decode, pure,
+ * computed FOR REAL by the stub: decodes the codec text into out
+ * (dedupe first-wins, sorted by lastLoginMs descending, stable) and
+ * returns how many profiles were written. Call with out == NULL and
+ * out_capacity == 0 to query the count without writing. Returns -1
+ * for invalid arguments (NULL out with capacity != 0, a negative
+ * capacity, or a capacity too small to hold all profiles — no
+ * partial write). A NULL text decodes as empty (0), matching
+ * decode(null) == emptyList(). */
+int lp_savedaccount_codec_decode(const char* text,
+                                 LpSavedAccountProfile* out,
+                                 int32_t out_capacity);
+
+/* lp_savedaccount_is_selected — the LoginScreen chip-selected rule,
+ * pure, computed FOR REAL by the stub: 1 when profile.grid_key equals
+ * grid_key (case-insensitive, ASCII — D-C341-1) AND
+ * profile.resident_name equals name after trimming name (the stored
+ * side is never trimmed — decode already trimmed it). Returns 0 when
+ * not selected, -1 for invalid arguments (NULL profile / grid_key /
+ * name). */
+int lp_savedaccount_is_selected(const LpSavedAccountProfile* profile,
+                                const char* grid_key, const char* name);
+
+/* lp_savedaccount_is_custom_start — the LoginScreen customStartMode
+ * rule, pure, computed FOR REAL by the stub: 1 when start_location
+ * starts with "uri:" (case-insensitive, ASCII), 0 otherwise, -1 for
+ * a NULL start_location. */
+int lp_savedaccount_is_custom_start(const char* start_location);
+
+/* ---- Session/file verbs (COUNTED NAMES — 3 of 3, PROPOSED-ONLY).
+ * Every one of these needs the real .so (the file store); the stub
+ * returns LP_NOT_LINKED for each and never touches the filesystem.
+ * The real .so reads/writes <root_dir>/saved_accounts (D-C341-3). ---- */
+
+/*
+ * lp_savedaccount_load — Prefs.loadSavedAccounts: decode the codec
+ * text in <root_dir>/saved_accounts into out (up to out_capacity),
+ * sorted by lastLoginMs descending, as decode does. Writes the
+ * number of profiles loaded into *out_count. A missing
+ * file or any read error loads as empty (LP_OK, *out_count = 0).
+ * Returns LP_OK on success, LP_NOT_LINKED until the export lands
+ * (out_count is left untouched then), LP_INVALID_ARGUMENT for a NULL
+ * root_dir / out / out_count, a negative out_capacity, or a file
+ * with more profiles than out_capacity (no partial load).
+ * (counted name 1 of 3, PROPOSED-ONLY until the C-ABI claim freezes
+ * it.)
+ */
+LpStatus lp_savedaccount_load(const char* root_dir,
+                              LpSavedAccountProfile* out,
+                              int32_t out_capacity, int32_t* out_count);
+
+/*
+ * lp_savedaccount_upsert — Prefs.upsertSavedAccount: replace any
+ * stored profile with the same normalized identity, append the new
+ * one, sort by lastLoginMs descending (stable), keep the newest 16,
+ * persist the codec text, and write the updated list into out (up
+ * to out_capacity) with its count in *out_count. The caller stamps
+ * profile.last_login_ms (ViewerHost passes the login time); the verb
+ * never stamps time itself. Returns LP_OK on success, LP_NOT_LINKED
+ * until the export lands (out_count is left untouched then),
+ * LP_INVALID_ARGUMENT for a NULL root_dir / profile / out /
+ * out_count, a negative out_capacity, or an updated list larger
+ * than out_capacity (no partial write).
+ * (counted name 2 of 3, PROPOSED-ONLY until the C-ABI claim freezes
+ * it.)
+ */
+LpStatus lp_savedaccount_upsert(const char* root_dir,
+                                const LpSavedAccountProfile* profile,
+                                LpSavedAccountProfile* out,
+                                int32_t out_capacity, int32_t* out_count);
+
+/*
+ * lp_savedaccount_remove — Prefs.removeSavedAccount: drop every
+ * stored profile whose normalized identity equals
+ * identity(grid_key, resident_name), persist the codec text, and
+ * write the updated list into out (up to out_capacity) with its
+ * count in *out_count. (On Linux there is no password-clear step —
+ * D-C341-2.) Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands (out_count is left untouched then),
+ * LP_INVALID_ARGUMENT for a NULL root_dir / grid_key /
+ * resident_name / out / out_count, a negative out_capacity, or an
+ * updated list larger than out_capacity (no partial write).
+ * (counted name 3 of 3, PROPOSED-ONLY until the C-ABI claim freezes
+ * it.)
+ */
+LpStatus lp_savedaccount_remove(const char* root_dir,
+                                const char* grid_key,
+                                const char* resident_name,
+                                LpSavedAccountProfile* out,
+                                int32_t out_capacity, int32_t* out_count);
+
+/* Freeze delta (recorded, NOT decided — the C-ABI claim owns the
+ * freeze): +3 counted names (the session/file verbs above) — pure
+ * helpers are NOT counted, per the header's standing convention
+ * (cf. the joystick / LOD / camera / chatlog sections). The O3
+ * lp_login_profile_* names are untouched by this section. */
+
+/* Deliberately NOT declared here (do not add without a trunk-or-base
+ * source): no password / MFA-hash / SecretStore symbol (passwords
+ * are NEVER stored — D-C341-2; the Linux shell has no secret store
+ * in this contract); no ViewerHost login / switchToSavedAccount
+ * symbol (host flow — the shell composes lp_logout + the pure
+ * profile values + lp_login; auto-login never happens on Linux);
+ * no remember-me / save-password prefs symbol (Prefs booleans are
+ * shell prefs, not base verbs); no SLurl-parse symbol
+ * (lp_slurl_parse already exists); no Grid.byKey label symbol (the
+ * shell resolves the chip label from its own grid table); no
+ * remove affordance on the login screen (none exists in a60b1d1c);
+ * no QuickPrefsDrawer / Alt Switcher UI symbol (Qt 6 shell UI —
+ * see docs/C341-SAVEDACCOUNTS-PARAMETERS.md); no per-account
+ * settings-file symbol (the profile IS the per-account record);
+ * no D243 symbol (D243 is NOT landed anywhere). */
+
+
+
 }
 #endif
 
