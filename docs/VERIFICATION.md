@@ -16065,3 +16065,109 @@ notecard create/edit round-trip, wear-folder from Received
 Items) wait on the .so + Qt 6. QuickPrefsDrawer, login changes,
 WorldScreen rework, core ViewerSession changes, and
 PresenceAndLogsUi remain queued for cycles 343+.
+
+## Cycle 343 — Presence & Logs UI (PresenceAndLogsUi) (Dec 9, 2026)
+
+Mirror target: PresenceAndLogsUi from Android a60b1d1c ("feat(viewer):
+add new UI layout packs and movement preferences", v2.0.0.106) —
+the UI half of cycle 340's ChatLogStore core: PresenceStatusChip +
+PresenceSettingsDialog + ChatLogHistorySheet +
+AltAccountSwitcherDialog. Sixth bounded piece of the rest of
+a60b1d1c (after theme data c337, movement prefs c338, D261 AO
+c339, ChatLogStore c340, SavedAccountProfiles c341, shopping
+tools c342). STATE.md session lock: CLEAR — cycle 342 completed
+Dec 9 00:2x CST, no session in flight. Disk 55 GB free — AT the
+55 GB floor; NO downloads, source-only. Base-seed NOT to be
+touched (U-67 in flight there). NO WORK-QUEUE claim —
+PresenceAndLogsUi lives in Android's own app/ module + trunk
+core, not linkpoint-base. Android parity spec
+(mirror-presenceandlogs-parity-spec.md) does NOT exist — worked
+from the Android blobs fetched fresh this cycle via the GitHub
+API and SHA-verified.
+
+Landed: C343 presence-and-logs C ABI contract in
+include/linkpoint_base.h (+424 lines: LpPresenceStatus,
+LpPresenceConfig, LpPresenceAnimUpdate, opaque
+LpPresenceAutoReplyPolicy, 11 pure helpers, lp_chatlog_reverse,
+7 counted session verbs; LP_IM_DIALOG_BUSY_AUTO_RESPONSE 20 +
+LP_IM_DIALOG_DENY_LURE 24 added to the existing PR #5 ImDialog
+block); tools/presence_logs_harness.cpp (174 checks) + stub
+extension (pure companions computed FOR REAL, session verbs
+fail honestly as LP_NOT_LINKED); docs/C343-PRESENCE-LOGS-
+PARAMETERS.md (Qt 6 consumption: status pill, settings dialog,
+log sheet, alt switcher, More-screen dot; V1–V14 vectors;
+traps); CMakeLists.txt (presence_logs_harness target); README.md
+(127 harnesses / 12736 checks).
+
+Pinned from the fetched blobs, NOT from the brief alone:
+PresenceAndLogsUi.kt blob 71e93412 (32,749 B / 767 lines);
+PresenceAndAo.kt blob 983ef37b (presence half, lines 1..96);
+ViewerHost.kt blob a5451036 (the cycle-342 fetch; presence /
+logs verbs :1587-1628, switch :1750); trunk Messages.kt blob
+d32489fc (100,567 B / 2,377 lines; ImDialog 20/24/22/0);
+Root.kt 18fa1635 / ChatScreen.kt f69abc41 / MoreScreens.kt
+4af3a131 / WorldScreen.kt 005e1121 / PeopleScreens.kt 4f540701
+(call sites); Prefs.kt 10a46f9e (chat_logs_enabled default true,
+presence_*_message take(500), busy_auto_decline_tp default
+true). The Android parity spec does NOT exist — worked from the
+blobs directly.
+
+Decisions (named in the header): D-C343-1 512-byte message
+buffers (take(500) + NUL + margin, truncate-on-copy);
+D-C343-2 ASCII-only case fold / trim (D-C340-1 class);
+D-C343-3 policy is shell-side state, 256 pairs insertion-order,
+oldest evicted, UUIDs as 37-char strings; D-C343-4 no
+ViewerNotice / SAF / share-intent / Qt widget symbol; D-C343-5
+update_settings takes the three host fields, not a full config;
+D-C343-6 switch NEVER auto-logs in on Linux (D-C341-2: no
+password stored — lands pre-filled); D-C343-7 sheet/dialog
+geometry is Android layout, Qt consumption only (48 dp tap
+target already the D276/B1 rule); D-C343-8 More-screen dot +
+label reuse the status-label helpers; D-C343-9
+lp_chatlog_reverse declared here (sheet displays newest-first,
+exports chronological). BASE FOLLOW-UP (specified, not faked):
+NONE of the presence verbs exist in linkpoint-base (read-only
+check: base-seed ViewerSession.kt has no setPresence /
+updatePresenceConfig / presenceConfig; base Messages.kt ImDialog
+defines only MESSAGE_FROM_AGENT = 0) — the export must add
+presenceConfig state + setPresence / updatePresenceConfig (anim
+swap + sendAgentUpdate) + PresenceAutoReplyPolicy.evaluateReply
++ the BUSY_AUTO_RESPONSE / DENY_LURE send paths.
+
+One real catch owned in-cycle: the first harness compile carried
+one -Wformat-zero-length warning (snprintf with an empty format
+string for the BUSY blank-message case); replaced with a direct
+NUL assignment — zero warnings now. A second catch, caught
+before compiling: the "tiny out -> -1" active-reply check ran
+while the config was ONLINE (returns 0 by design, not -1);
+the harness now sets AWAY first. A third, caught by review:
+the 256-cap fill used test_uuid(2), which collides with self_id
+— the fill UUIDs are offset by 1000.
+
+Verified: presence_logs_harness compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) + runs, 174/174 [ok]; full suite
+TOTAL 12736 [ok] across 127 harnesses (12562 cycle-342 baseline
++ 174 presence_logs — exact; per-harness [ok] counts diffed vs
+scratch-c342-linux shows zero drift, only the new
+presence_logs_harness line; pr15 count unchanged at 201), 0
+"[FAIL]" lines anywhere (the macro harness's "FAILED" strings
+are the expected MacroOutcome.FAILED enum values on [ok] lines,
+not failed checks), zero compile warnings, all exits 0. Run log
+at Linux goal hidden_files/scratch-c343-linux/run_all.log
+(binaries removed after the run, logs kept; stub compiled once
+to stub.o and reused). Local OpenSim answers on 127.0.0.1:9000
+(HTTP 404 = grid listening; grid was UP at cycle start and at
+cycle close, no restore needed); nothing downloaded; /tmp
+harness binaries removed (the /tmp/c343-* files that remain
+belong to sibling platform legs, not this one); disk 55 GB at
+close — AT the 55 GB floor.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base
+.so link (no C ABI export yet — NONE of the presence verbs
+exist in linkpoint-base; see the base follow-up above); live
+presence legs (status change -> AgentControl.AWAY + built-in
+anims on a live session, 10-minute auto-reply throttle vs a
+real IM, Busy TP auto-decline, log sheet save/share/clear
+round-trip, alt switch landing pre-filled) wait on the .so +
+Qt 6. QuickPrefsDrawer, login changes, WorldScreen rework, and
+core ViewerSession changes remain queued for cycles 344+.

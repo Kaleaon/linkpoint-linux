@@ -26853,7 +26853,9 @@ LpStatus lp_world_scene_activate_virtual_prim(
 #define LP_IM_DIALOG_SESSION_SEND                  17
 #define LP_IM_DIALOG_SESSION_LEAVE                 18
 #define LP_IM_DIALOG_MESSAGE_FROM_OBJECT           19
+#define LP_IM_DIALOG_BUSY_AUTO_RESPONSE            20
 #define LP_IM_DIALOG_LURE_USER                     22
+#define LP_IM_DIALOG_DENY_LURE                     24
 #define LP_IM_DIALOG_GROUP_NOTICE                  32
 #define LP_IM_DIALOG_GROUP_NOTICE_INVENTORY_ACCEPTED 33
 #define LP_IM_DIALOG_GROUP_NOTICE_INVENTORY_DECLINED 34
@@ -47923,6 +47925,428 @@ LpStatus lp_task_inventory_copy_to_folder(int64_t local_id,
                                          const char* folder_id,
                                          const char* item_id);
 LpStatus lp_object_delete(int64_t local_id);
+
+/* ---- Mirror cycle 343 (Dec 9, 2026): Presence & Logs UI ------------
+ *
+ * PresenceAndLogsUi.kt, NEW in Android commit a60b1d1c ("feat(viewer):
+ * add new UI layout packs and movement preferences", v2.0.0.106),
+ * blob 71e9341289f48547fdc7451ec39af423a06b73b0 (32,749 B / 767
+ * lines), fetched fresh via the GitHub API and SHA-verified this
+ * cycle. Four composables, all pinned here as a C ABI contract:
+ *
+ *  1. PresenceStatusChip — the Online/Away/Busy pill in the Chat
+ *     header (ChatScreen.kt :112) and the Top Bar. 48 dp min height,
+ *     per-status container/content/border colours, testTag
+ *     "presence_status_chip", onClickLabel "Presence status
+ *     <label>. Tap to change."
+ *  2. PresenceSettingsDialog — status chips (testTag
+ *     presence_select_<lowercase name>), Away/Busy auto-reply
+ *     fields (maxLines 3), "Auto-decline teleports when Busy"
+ *     switch, Save (presence_settings_save) -> host.
+ *     updatePresenceSettings + dismiss, Close. testTag
+ *     "presence_settings_dialog". The dialog's note text pins the
+ *     throttle: "Away and Busy trigger simulator presence
+ *     animations and auto-reply at most once every 10 minutes per
+ *     resident."
+ *  3. ChatLogHistorySheet — the searchable per-account chat & IM
+ *     log sheet (ChatScreen.kt :146, "Logs" chip
+ *     chat_open_logs_chip). Height 320..620 dp. Header "Chat & IM
+ *     Logs" + "<label> · N stored lines". Save (CreateDocument
+ *     text/plain, filename linkpoint_chat_<safeName>.txt), Share
+ *     (ACTION_SEND text/plain, subject "Linkpoint Chat Log —
+ *     <label>"), Clear with confirm dialog, enable switch
+ *     ("Record Local Chat, IMs & Group Chat"), search field,
+ *     channel chips ONLY when channels.size > 1 ("All (N)"), list
+ *     newest-first, export in chronological order. Built on the
+ *     cycle-340 ChatLogStore contract (lp_chatlog_*): load_all /
+ *     clear are NOT redeclared here.
+ *  4. AltAccountSwitcherDialog — Top Bar Account Hub (Root.kt
+ *     :894, "Manage saved accounts & instant switching",
+ *     testTag topbar_alt_switcher_button) + presence picker:
+ *     presence chips (alt_dialog_presence_<name>), "Auto-Reply"
+ *     edit button (alt_dialog_edit_autoreply -> dismiss +
+ *     PresenceSettingsDialog), "Saved Accounts" list (max height
+ *     460 dp, key "<gridKey>|<lowercase name>"), Switch (non-active
+ *     only, alt_switch_<grid>_<name>) -> dismiss +
+ *     host.switchToSavedAccount, Remove
+ *     (alt_remove_<grid>_<name>) -> host.removeSavedAccount.
+ *     Empty text: "Sign in with Remember checked to add accounts
+ *     here for quick switching."
+ *
+ * Presence core (core/tools/PresenceAndAo.kt, blob
+ * 983ef37b09264cc763f6e77f8c6354d93495f57d, 17,013 B — the same
+ * blob cycle 339 pinned for the AO half; the presence half is
+ * lines 1..96):
+ *  - PresenceStatus: ONLINE("Online","Online"),
+ *    AWAY("Away","Away"), BUSY("Busy (Do Not Disturb)","Busy").
+ *    fromKey matches the enum NAME case-insensitively, default
+ *    ONLINE. AWAY_ANIM_ID fd037134-85d4-f241-72c6-4f42164fedee
+ *    (ANIM_AGENT_AWAY), BUSY_ANIM_ID
+ *    efcf670c-2d18-8128-973a-034ebc806b67 (ANIM_AGENT_BUSY).
+ *  - PresenceConfig: status ONLINE, awayMessage /
+ *    busyMessage = the DEFAULT_* texts below, busyAutoDeclineTp
+ *    true. activeAutoReplyText: ONLINE -> null; AWAY/BUSY ->
+ *    trimmed message, blank -> the default.
+ *  - PresenceAutoReplyPolicy: DEFAULT_COOLDOWN_MS 600_000 (10
+ *    min), MAX_TRACKED_SENDERS 256 (oldest evicted).
+ *    evaluateReply returns null when there is no reply text,
+ *    the IM is not a standard agent IM, it came from a group,
+ *    the sender is the zero UUID or self, or the sender replied
+ *    within [0, cooldown) ms; otherwise it records nowMs and
+ *    returns the reply. A negative (nowMs - prev) — clock skew —
+ *    is NOT inside [0, cooldown) and DOES reply.
+ *  - ViewerSession.setPresence (s743-blob-ViewerSession.kt
+ *    :3618): no-op when unchanged; ONLINE clears the auto-reply
+ *    history; when CONNECTED it stops the previous status anim,
+ *    starts the new one (one batched AgentAnimation via
+ *    sendAnimations), and calls sendAgentUpdate (AgentControl.AWAY
+ *    sync); then system("Presence set to <label>").
+ *    updatePresenceConfig replaces the config and, on a status
+ *    change while CONNECTED, performs the same anim swap +
+ *    sendAgentUpdate.
+ *  - IM auto-reply (ViewerSession.kt :1777): MESSAGE_FROM_AGENT,
+ *    non-group only -> evaluateReply; the reply is sent as
+ *    ImDialog.BUSY_AUTO_RESPONSE (20) with sessionIdForIm, and
+ *    echoed into chat as "[Auto-Reply · <shortLabel>] <text>"
+ *    (outgoing). LURE_USER (:1904): BUSY + busyAutoDeclineTp +
+ *    CONNECTED -> DENY_LURE (24) with activeAutoReplyText (or
+ *    "").
+ *  - ViewerHost.kt (blob a5451036, 85,979 B — the cycle-342
+ *    fetch): setPresenceStatus -> session.setPresence;
+ *    updatePresenceSettings(away, busy, decline) -> prefs +
+ *    session.updatePresenceConfig(copy with the three fields);
+ *    activeAccountKey = "<grid>_<name>" (blank grid -> "agni",
+ *    blank name -> "resident"); activeAccountLabel = selfName or
+ *    rememberedName or "Resident"; setChatLogsEnabled;
+ *    loadChatLogs -> chatLogStore.loadAll(activeAccountKey());
+ *    clearChatLogs -> chatLogStore.clear(activeAccountKey());
+ *    switchToSavedAccount: logs out first when connected
+ *    (clears beacons, stops the service, waits up to 40 x 100 ms
+ *    for DISCONNECTED), sets prefs grid / rememberedName /
+ *    startLocation / remember=true, and auto-logs in ONLY with a
+ *    saved password AND accepted grid ToS; removeSavedAccount
+ *    (alsoClearPassword=true) -> prefs.removeSavedAccount.
+ *  - Prefs.kt (blob 10a46f9e, 31,367 B): chat_logs_enabled
+ *    default true; presence_away_message /
+ *    presence_busy_message default the DEFAULT_* texts, setters
+ *    take(500); presence_busy_auto_decline_tp default true.
+ *
+ * Call sites (all from the a60b1d1c tree, blobs fetched this
+ * cycle): Root.kt 18fa1635 (TopBar Account Hub :608, :861,
+ * :893-905), ChatScreen.kt f69abc41 (:112 chip, :140 dialog,
+ * :146 sheet), MoreScreens.kt 4af3a131 (:234, :298-359 — the
+ * profile card presence dot: ONLINE primary / AWAY tertiary /
+ * BUSY error, 8 dp, + status label, uppercased when
+ * layout.uppercaseHeaders; testTag more_item_my_profile).
+ * WorldScreen.kt 005e1121 and PeopleScreens.kt 4f540701 have NO
+ * direct call site for these four composables.
+ *
+ * Decisions (named):
+ *  D-C343-1 message buffers are 512 bytes: Prefs take(500) on
+ *     save, + NUL + margin. Over-long input truncates on copy
+ *     (the D261 fixed-buffer convention); the stub never grows
+ *     a buffer.
+ *  D-C343-2 ASCII-only case fold / trim (the D-C340-1 class):
+ *     Kotlin equals(ignoreCase=true) and trim() are full
+ *     Unicode; the C contract folds ASCII A-Z and trims ASCII
+ *     whitespace (space, TAB, LF, CR). Non-ASCII names still
+ *     match exact-case; non-ASCII whitespace is not trimmed.
+ *  D-C343-3 the auto-reply policy is shell-side state: the
+ *     opaque LpPresenceAutoReplyPolicy holds at most 256
+ *     (sender, lastMs) pairs in insertion order and evicts the
+ *     oldest on overflow, exactly like the Kotlin LinkedHashMap.
+ *     UUIDs cross the ABI as 37-char strings; the zero UUID is
+ *     "00000000-0000-0000-0000-000000000000".
+ *  D-C343-4 NO ViewerNotice symbol, NO SAF/CreateDocument
+ *     symbol, NO share-intent symbol, NO Qt widget symbol.
+ *     Export / share / dialogs are Qt consumption of the pure
+ *     helpers (filename, subject, confirm text, status text);
+ *     the file write and the share sheet live in the Qt shell.
+ *  D-C343-5 lp_presence_update_settings takes the three host
+ *     fields (away, busy, decline), NOT a full config — it
+ *     mirrors host.updatePresenceSettings exactly. Status
+ *     changes go through lp_presence_set_status only.
+ *  D-C343-6 lp_presence_switch_account NEVER auto-logs in on
+ *     Linux (D-C341-2: no password is ever stored, no
+ *     save-password checkbox) — a switch lands pre-filled on
+ *     the login screen. The Android auto-login branch (saved
+ *     password + accepted ToS) is documented, not implemented.
+ *  D-C343-7 the sheet/dialog geometry (sheet 320..620 dp,
+ *     switcher max 460 dp, chip 48 dp min height) is Android
+ *     layout, recorded in docs/C343-PRESENCE-LOGS-PARAMETERS.md
+ *     as Qt consumption — NOT ABI constants. The one shared
+ *     tap-target rule (48 dp) is already the D276/B1 rule.
+ *  D-C343-8 the More-screen presence dot + label reuse
+ *     lp_presence_status_label / _short_label and the Qt theme
+ *     palette; no separate symbol. The chip's per-status
+ *     container/content/border colours are theme values, not
+ *     ABI values.
+ *  D-C343-9 lp_chatlog_reverse is declared here, not in the
+ *     cycle-340 section: the sheet displays filtered records
+ *     newest-first (asReversed) and exports them chronological
+ *     (asReversed again). The reversal is a pure array op.
+ *
+ * Deliberately NOT declared: no ChatScreen / WorldChatBar UI
+ * symbol, no Prefs wiring symbol, no ViewerNotice symbol, no
+ * per-message delete/edit symbol, no retention-policy setter,
+ * no timestamp-format symbol, no D243 symbol, no AO-half symbol
+ * (cycle 339), no sendAnimations symbol (the D261 follow-up:
+ * base ViewerSession.sendOwnAnimations is the batch surface —
+ * see C339), no AgentControl.AWAY symbol (sendAgentUpdate is
+ * session-internal), no group-IM auto-reply symbol (groups are
+ * suppressed by the policy, never replied to).
+ *
+ * BASE FOLLOW-UP (specified, not faked): none of the presence
+ * verbs exist in linkpoint-base (read-only check this cycle:
+ * base-seed ViewerSession.kt has no setPresence /
+ * updatePresenceConfig / presenceConfig; base Messages.kt
+ * ImDialog defines only MESSAGE_FROM_AGENT = 0 — BUSY_AUTO_
+ * RESPONSE 20 / DENY_LURE 24 are pinned here from the trunk
+ * Messages.kt blob d32489fc, 100,567 B / 2,377 lines). The
+ * export must add presenceConfig state + setPresence /
+ * updatePresenceConfig (anim swap + sendAgentUpdate) +
+ * PresenceAutoReplyPolicy.evaluateReply + the BUSY_AUTO_RESPONSE
+ * / DENY_LURE send paths, or the shell keeps returning
+ * LP_NOT_LINKED for every counted verb below.
+ */
+
+#define LP_PRESENCE_AWAY_ANIM_ID "fd037134-85d4-f241-72c6-4f42164fedee"
+#define LP_PRESENCE_BUSY_ANIM_ID "efcf670c-2d18-8128-973a-034ebc806b67"
+#define LP_PRESENCE_AUTO_REPLY_COOLDOWN_MS 600000L
+#define LP_PRESENCE_MAX_TRACKED_SENDERS 256
+#define LP_PRESENCE_MESSAGE_MAX 512
+#define LP_PRESENCE_ACCOUNT_KEY_MAX 256
+#define LP_PRESENCE_ACCOUNT_LABEL_MAX 128
+#define LP_PRESENCE_EXPORT_FILENAME_MAX 256
+#define LP_PRESENCE_UUID_MAX 37
+
+#define LP_PRESENCE_DEFAULT_AWAY_MESSAGE \
+    "I am currently away from my device and will reply when I return."
+#define LP_PRESENCE_DEFAULT_BUSY_MESSAGE \
+    "I am in Busy mode right now and cannot respond to messages."
+
+typedef enum LpPresenceStatus {
+    LP_PRESENCE_ONLINE = 0,
+    LP_PRESENCE_AWAY = 1,
+    LP_PRESENCE_BUSY = 2
+} LpPresenceStatus;
+
+typedef struct LpPresenceConfig {
+    LpPresenceStatus status;
+    char away_message[LP_PRESENCE_MESSAGE_MAX];
+    char busy_message[LP_PRESENCE_MESSAGE_MAX];
+    int busy_auto_decline_tp; /* 1 = decline teleports while Busy */
+} LpPresenceConfig;
+
+/* One half of the setPresence anim swap: start (1) or stop (0) one
+ * built-in animation. lp_presence_anim_updates fills at most two:
+ * stop the previous status anim first, then start the new one. */
+typedef struct LpPresenceAnimUpdate {
+    char anim_id[LP_PRESENCE_UUID_MAX];
+    int start; /* 1 = start, 0 = stop */
+} LpPresenceAnimUpdate;
+
+/* Opaque PresenceAutoReplyPolicy handle (shell-side state, at most
+ * LP_PRESENCE_MAX_TRACKED_SENDERS (sender, lastMs) pairs). */
+typedef struct LpPresenceAutoReplyPolicy LpPresenceAutoReplyPolicy;
+
+/* lp_presence_status_label — PresenceStatus.label, pure: "Online" /
+ * "Away" / "Busy (Do Not Disturb)". Returns LP_OK, or
+ * LP_INVALID_ARGUMENT for a NULL out / zero out_len / an unknown
+ * status value. */
+LpStatus lp_presence_status_label(LpPresenceStatus status,
+                                  char* out, size_t out_len);
+
+/* lp_presence_status_short_label — PresenceStatus.shortLabel, pure:
+ * "Online" / "Away" / "Busy". Same return contract as
+ * lp_presence_status_label. */
+LpStatus lp_presence_status_short_label(LpPresenceStatus status,
+                                        char* out, size_t out_len);
+
+/* lp_presence_status_from_key — PresenceStatus.fromKey, pure:
+ * matches the enum NAME case-insensitively (ASCII fold,
+ * D-C343-2); NULL, blank, or unknown input returns
+ * LP_PRESENCE_ONLINE. */
+LpPresenceStatus lp_presence_status_from_key(const char* raw);
+
+/* lp_presence_config_defaults — PresenceConfig() defaults, pure:
+ * status ONLINE, the two DEFAULT_* messages, busyAutoDeclineTp 1.
+ * Returns LP_OK, or LP_INVALID_ARGUMENT for a NULL out. */
+LpStatus lp_presence_config_defaults(LpPresenceConfig* out);
+
+/* lp_presence_active_auto_reply_text — PresenceConfig.
+ * activeAutoReplyText, pure: ONLINE writes nothing and returns 0;
+ * AWAY/BUSY writes the trimmed message (blank -> the default) and
+ * returns 1. Returns -1 for a NULL config / out / zero out_len, or
+ * when the text does not fit out (the caller passes at least
+ * LP_PRESENCE_MESSAGE_MAX). */
+int lp_presence_active_auto_reply_text(const LpPresenceConfig* config,
+                                       char* out, size_t out_len);
+
+/* lp_presence_auto_reply_echo_text — the chat echo for a sent
+ * auto-reply, pure: "[Auto-Reply · <shortLabel>] <text>".
+ * Returns LP_OK, or LP_INVALID_ARGUMENT for NULL args / zero
+ * out_len / a text that does not fit. */
+LpStatus lp_presence_auto_reply_echo_text(LpPresenceStatus status,
+                                          const char* reply_text,
+                                          char* out, size_t out_len);
+
+/* lp_presence_anim_updates — the setPresence / updatePresenceConfig
+ * anim swap, pure: no-op (0) when prev == next; otherwise stop the
+ * previous status anim (AWAY/BUSY only) then start the new one
+ * (AWAY/BUSY only). Fills at most `capacity` updates and returns
+ * the count written (0..2); returns -1 for a NULL out with
+ * capacity > 0, or capacity < 0. */
+int lp_presence_anim_updates(LpPresenceStatus prev,
+                             LpPresenceStatus next,
+                             LpPresenceAnimUpdate* out,
+                             int32_t capacity);
+
+/* lp_presence_export_filename — the ChatLogHistorySheet save name,
+ * pure: "linkpoint_chat_<safe>.txt" where safe is the account
+ * label with every character outside [A-Za-z0-9._-] replaced by
+ * "_" (one "_" per UTF-8 code point, one per stray byte — the
+ * cycle-340 sanitize rule), blank label -> "linkpoint".
+ * Returns LP_OK, or LP_INVALID_ARGUMENT for NULL args / zero
+ * out_len / a name that does not fit. */
+LpStatus lp_presence_export_filename(const char* account_label,
+                                     char* out, size_t out_len);
+
+/* lp_presence_share_subject — the share-sheet subject, pure:
+ * "Linkpoint Chat Log — <label>". Same return contract as
+ * lp_presence_export_filename. */
+LpStatus lp_presence_share_subject(const char* account_label,
+                                   char* out, size_t out_len);
+
+/* lp_presence_account_key — ViewerHost.activeAccountKey, pure:
+ * "<grid>_<name>"; blank/NULL grid -> "agni", blank/NULL name ->
+ * "resident". Returns LP_OK, or LP_INVALID_ARGUMENT for a NULL
+ * out / zero out_len / a key that does not fit. */
+LpStatus lp_presence_account_key(const char* grid_key,
+                                 const char* name,
+                                 char* out, size_t out_len);
+
+/* lp_presence_account_label — ViewerHost.activeAccountLabel, pure:
+ * selfName when non-blank, else rememberedName when non-blank,
+ * else "Resident". Returns LP_OK, or LP_INVALID_ARGUMENT for a
+ * NULL out / zero out_len / a label that does not fit. */
+LpStatus lp_presence_account_label(const char* self_name,
+                                   const char* remembered_name,
+                                   char* out, size_t out_len);
+
+/* lp_presence_clear_confirm_text — the clear-confirm dialog body,
+ * pure: "Delete all stored local chat, IM, and group transcripts
+ * for <label>? This cannot be undone." Same return contract as
+ * lp_presence_export_filename. */
+LpStatus lp_presence_clear_confirm_text(const char* account_label,
+                                        char* out, size_t out_len);
+
+/* lp_presence_saved_status_text — the post-save status line, pure:
+ * "Saved N log lines." (N is the filtered count). Returns LP_OK,
+ * or LP_INVALID_ARGUMENT for NULL out / zero out_len / a negative
+ * count / a line that does not fit. */
+LpStatus lp_presence_saved_status_text(int32_t count,
+                                       char* out, size_t out_len);
+
+/* lp_presence_sheet_empty_text — the sheet empty state, pure:
+ * has_records == 0 -> "No saved chat transcripts yet for this
+ * account."; otherwise -> "No log entries match your current
+ * filter." Returns LP_OK, or LP_INVALID_ARGUMENT for NULL out /
+ * zero out_len. */
+LpStatus lp_presence_sheet_empty_text(int has_records,
+                                      char* out, size_t out_len);
+
+/* lp_presence_auto_reply_policy_create / destroy / clear —
+ * PresenceAutoReplyPolicy lifecycle. create returns NULL on
+ * allocation failure; destroy accepts NULL; clear empties the
+ * sender history (the ONLINE transition in setPresence). */
+LpPresenceAutoReplyPolicy* lp_presence_auto_reply_policy_create(void);
+void lp_presence_auto_reply_policy_destroy(
+    LpPresenceAutoReplyPolicy* policy);
+void lp_presence_auto_reply_policy_clear(
+    LpPresenceAutoReplyPolicy* policy);
+
+/* lp_presence_auto_reply_evaluate — PresenceAutoReplyPolicy.
+ * evaluateReply, pure stateful: returns 1 and writes the reply
+ * text when a reply should be sent (records senderId -> nowMs);
+ * returns 0 when suppressed (no reply text for the status, not a
+ * standard agent IM, from a group, zero-UUID or self sender, or a
+ * reply inside [0, cooldown) ms of the last one — a negative
+ * (nowMs - prev) is NOT inside the window and DOES reply).
+ * Returns -1 for a NULL policy / config / sender_id / out, zero
+ * out_len, or a reply that does not fit. self_id may be NULL
+ * (unknown self: no self-suppression). UUIDs are 37-char strings;
+ * a malformed sender id is treated as the zero UUID (suppressed).
+ * The 256-sender cap evicts the oldest entry on overflow. */
+int lp_presence_auto_reply_evaluate(
+    LpPresenceAutoReplyPolicy* policy,
+    const LpPresenceConfig* config,
+    const char* sender_id,
+    const char* self_id,
+    int from_group,
+    int is_standard_agent_im,
+    int64_t now_ms,
+    char* out, size_t out_len);
+
+/* lp_chatlog_reverse — reverse a record array in place, pure:
+ * the ChatLogHistorySheet displays filtered records newest-first
+ * and exports them chronological (filtered.asReversed() twice).
+ * Returns LP_OK, or LP_INVALID_ARGUMENT for a NULL records with
+ * count > 0, or a negative count. */
+LpStatus lp_chatlog_reverse(LpChatLogRecord* records, int32_t count);
+
+/* lp_presence_get_config — ViewerHost.session.presenceConfig,
+ * session verb: fills `out` with the live config. The stub has no
+ * session and echoes the defaults. Returns LP_NOT_LINKED until
+ * the export lands, LP_INVALID_ARGUMENT for a NULL out. */
+LpStatus lp_presence_get_config(LpPresenceConfig* out);
+
+/* lp_presence_set_status — ViewerHost.setPresenceStatus /
+ * ViewerSession.setPresence, session verb: no-op when unchanged,
+ * ONLINE clears the auto-reply history, CONNECTED swaps the Away /
+ * Busy built-in anims (lp_presence_anim_updates) and sends
+ * AgentUpdate. Returns LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for an unknown status value. */
+LpStatus lp_presence_set_status(LpPresenceStatus status);
+
+/* lp_presence_update_settings — ViewerHost.updatePresenceSettings,
+ * session verb: persists the three fields and pushes them into
+ * the live config (status unchanged — use lp_presence_set_status
+ * for that). Returns LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for NULL messages. */
+LpStatus lp_presence_update_settings(const char* away_message,
+                                     const char* busy_message,
+                                     int busy_auto_decline_tp);
+
+/* lp_presence_get_logs_enabled — ViewerHost.chatLogsEnabled /
+ * Prefs.chat_logs_enabled (default true), session verb: the stub
+ * echoes 1. Returns LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NULL out. */
+LpStatus lp_presence_get_logs_enabled(int* out);
+
+/* lp_presence_set_logs_enabled — ViewerHost.setChatLogsEnabled,
+ * session verb: persists the flag and updates the flow.
+ * Returns LP_NOT_LINKED until the export lands. */
+LpStatus lp_presence_set_logs_enabled(int enabled);
+
+/* lp_presence_switch_account — ViewerHost.switchToSavedAccount,
+ * session verb: logs out first when connected (up to 40 x 100 ms
+ * for DISCONNECTED), sets grid / rememberedName / startLocation /
+ * remember, and auto-logs in ONLY with a saved password AND an
+ * accepted grid ToS. On Linux the auto-login branch never fires
+ * (D-C343-6 / D-C341-2: no password is stored) — the switch lands
+ * pre-filled on the login screen. Returns LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for a NULL profile. */
+LpStatus lp_presence_switch_account(
+    const LpSavedAccountProfile* profile);
+
+/* lp_presence_remove_account — ViewerHost.removeSavedAccount,
+ * session verb: removes the profile (lp_savedaccount_remove) AND
+ * clears its saved password (alsoClearPassword = true). Returns
+ * LP_NOT_LINKED until the export lands, LP_INVALID_ARGUMENT for
+ * a NULL profile. */
+LpStatus lp_presence_remove_account(
+    const LpSavedAccountProfile* profile);
 
 }
 #endif

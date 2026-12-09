@@ -36221,4 +36221,463 @@ LpStatus lp_object_delete(int64_t local_id) {
     return LP_NOT_LINKED; /* no .so yet: nothing deleted */
 }
 
+/* ---- Mirror cycle 343 (Dec 9, 2026): Presence & Logs UI ----------
+ * Pure companions are computed FOR REAL; every counted session
+ * verb fails honestly as LP_NOT_LINKED (no .so yet). */
+
+static int presence_is_ascii_ws(unsigned char c) {
+    return c <= 0x20;
+}
+
+static void presence_trim_span(const char* s, size_t* begin,
+                               size_t* end) {
+    size_t len = std::strlen(s);
+    size_t b = 0, e = len;
+    while (b < e && presence_is_ascii_ws((unsigned char)s[b])) b++;
+    while (e > b && presence_is_ascii_ws((unsigned char)s[e - 1])) e--;
+    *begin = b;
+    *end = e;
+}
+
+static std::string presence_trimmed(const char* s) {
+    if (s == nullptr) return std::string();
+    size_t b = 0, e = 0;
+    presence_trim_span(s, &b, &e);
+    return std::string(s + b, e - b);
+}
+
+static int presence_is_blank(const char* s) {
+    return presence_trimmed(s).empty();
+}
+
+static char presence_ascii_lower(char c) {
+    if (c >= 'A' && c <= 'Z') return (char)(c - 'A' + 'a');
+    return c;
+}
+
+static int presence_name_ieq(const char* s, const char* name) {
+    std::string t = presence_trimmed(s);
+    size_t n = std::strlen(name);
+    if (t.size() != n) return 0;
+    for (size_t i = 0; i < n; i++) {
+        if (presence_ascii_lower(t[i]) != presence_ascii_lower(name[i]))
+            return 0;
+    }
+    return 1;
+}
+
+static int presence_copy_fit(char* out, size_t out_len,
+                             const std::string& s) {
+    if (out == nullptr || out_len == 0) return 0;
+    if (s.size() + 1 > out_len) return 0;
+    std::memcpy(out, s.data(), s.size());
+    out[s.size()] = '\0';
+    return 1;
+}
+
+/* One "_" per UTF-8 code point outside [A-Za-z0-9._-], one per
+ * stray byte — the cycle-340 sanitize rule, case-preserving
+ * (the sheet's safeName does NOT lowercase). */
+static void presence_safe_filename_into(const char* raw,
+                                        std::string& out) {
+    out.clear();
+    if (raw == nullptr) return;
+    size_t len = std::strlen(raw);
+    size_t i = 0;
+    while (i < len) {
+        unsigned char c = (unsigned char)raw[i];
+        if (c < 0x80) {
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+                c == '-') {
+                out.push_back((char)c);
+            } else {
+                out.push_back('_');
+            }
+            i++;
+        } else {
+            size_t clen = 1;
+            if ((c & 0xE0) == 0xC0) clen = 2;
+            else if ((c & 0xF0) == 0xE0) clen = 3;
+            else if ((c & 0xF8) == 0xF0) clen = 4;
+            bool valid = i + clen <= len;
+            for (size_t j = 1; valid && j < clen; j++) {
+                if (((unsigned char)raw[i + j] & 0xC0) != 0x80)
+                    valid = false;
+            }
+            out.push_back('_');
+            i += valid ? clen : 1;
+        }
+    }
+}
+
+static const char* presence_status_anim_id(LpPresenceStatus status) {
+    if (status == LP_PRESENCE_AWAY) return LP_PRESENCE_AWAY_ANIM_ID;
+    if (status == LP_PRESENCE_BUSY) return LP_PRESENCE_BUSY_ANIM_ID;
+    return nullptr;
+}
+
+struct LpPresenceAutoReplyPolicy {
+    struct Entry {
+        char sender[LP_PRESENCE_UUID_MAX];
+        int64_t last_ms;
+    };
+    Entry entries[LP_PRESENCE_MAX_TRACKED_SENDERS];
+    int count;
+};
+
+static int presence_uuid_is_zero(const char* id) {
+    return std::strcmp(id,
+                       "00000000-0000-0000-0000-000000000000") == 0;
+}
+
+static int presence_uuid_is_valid(const char* id) {
+    if (id == nullptr) return 0;
+    if (std::strlen(id) != 36) return 0;
+    for (int i = 0; i < 36; i++) {
+        char c = id[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return 0;
+        } else if (!((c >= '0' && c <= '9') ||
+                     (c >= 'a' && c <= 'f') ||
+                     (c >= 'A' && c <= 'F'))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+LpStatus lp_presence_status_label(LpPresenceStatus status,
+                                  char* out, size_t out_len) {
+    const char* label = nullptr;
+    switch (status) {
+        case LP_PRESENCE_ONLINE: label = "Online"; break;
+        case LP_PRESENCE_AWAY: label = "Away"; break;
+        case LP_PRESENCE_BUSY: label = "Busy (Do Not Disturb)"; break;
+        default: return LP_INVALID_ARGUMENT;
+    }
+    if (!presence_copy_fit(out, out_len, label))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_presence_status_short_label(LpPresenceStatus status,
+                                        char* out, size_t out_len) {
+    const char* label = nullptr;
+    switch (status) {
+        case LP_PRESENCE_ONLINE: label = "Online"; break;
+        case LP_PRESENCE_AWAY: label = "Away"; break;
+        case LP_PRESENCE_BUSY: label = "Busy"; break;
+        default: return LP_INVALID_ARGUMENT;
+    }
+    if (!presence_copy_fit(out, out_len, label))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpPresenceStatus lp_presence_status_from_key(const char* raw) {
+    if (raw == nullptr) return LP_PRESENCE_ONLINE;
+    if (presence_name_ieq(raw, "ONLINE")) return LP_PRESENCE_ONLINE;
+    if (presence_name_ieq(raw, "AWAY")) return LP_PRESENCE_AWAY;
+    if (presence_name_ieq(raw, "BUSY")) return LP_PRESENCE_BUSY;
+    return LP_PRESENCE_ONLINE;
+}
+
+LpStatus lp_presence_config_defaults(LpPresenceConfig* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    out->status = LP_PRESENCE_ONLINE;
+    std::snprintf(out->away_message, sizeof(out->away_message), "%s",
+                  LP_PRESENCE_DEFAULT_AWAY_MESSAGE);
+    std::snprintf(out->busy_message, sizeof(out->busy_message), "%s",
+                  LP_PRESENCE_DEFAULT_BUSY_MESSAGE);
+    out->busy_auto_decline_tp = 1;
+    return LP_OK;
+}
+
+int lp_presence_active_auto_reply_text(const LpPresenceConfig* config,
+                                       char* out, size_t out_len) {
+    if (config == nullptr || out == nullptr || out_len == 0)
+        return -1;
+    if (config->status == LP_PRESENCE_ONLINE) return 0;
+    std::string msg;
+    if (config->status == LP_PRESENCE_AWAY) {
+        msg = presence_trimmed(config->away_message);
+        if (msg.empty()) msg = LP_PRESENCE_DEFAULT_AWAY_MESSAGE;
+    } else if (config->status == LP_PRESENCE_BUSY) {
+        msg = presence_trimmed(config->busy_message);
+        if (msg.empty()) msg = LP_PRESENCE_DEFAULT_BUSY_MESSAGE;
+    } else {
+        return -1;
+    }
+    if (!presence_copy_fit(out, out_len, msg)) return -1;
+    return 1;
+}
+
+LpStatus lp_presence_auto_reply_echo_text(LpPresenceStatus status,
+                                          const char* reply_text,
+                                          char* out, size_t out_len) {
+    if (reply_text == nullptr || out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    char short_label[32];
+    if (lp_presence_status_short_label(status, short_label,
+                                       sizeof(short_label)) != LP_OK)
+        return LP_INVALID_ARGUMENT;
+    /* "[Auto-Reply · <shortLabel>] <text>" — the middle dot is
+     * U+00B7, the same byte sequence the trunk formats. */
+    std::string line = "[Auto-Reply \xC2\xB7 ";
+    line += short_label;
+    line += "] ";
+    line += reply_text;
+    if (!presence_copy_fit(out, out_len, line))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+int lp_presence_anim_updates(LpPresenceStatus prev,
+                             LpPresenceStatus next,
+                             LpPresenceAnimUpdate* out,
+                             int32_t capacity) {
+    if (capacity < 0) return -1;
+    if (capacity > 0 && out == nullptr) return -1;
+    if (prev == next) return 0;
+    int written = 0;
+    const char* stop_id = presence_status_anim_id(prev);
+    const char* start_id = presence_status_anim_id(next);
+    if (stop_id != nullptr && written < capacity) {
+        std::snprintf(out[written].anim_id,
+                      sizeof(out[written].anim_id), "%s", stop_id);
+        out[written].start = 0;
+        written++;
+    }
+    if (start_id != nullptr && written < capacity) {
+        std::snprintf(out[written].anim_id,
+                      sizeof(out[written].anim_id), "%s", start_id);
+        out[written].start = 1;
+        written++;
+    }
+    return written;
+}
+
+LpStatus lp_presence_export_filename(const char* account_label,
+                                     char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    std::string safe;
+    presence_safe_filename_into(account_label, safe);
+    if (safe.empty()) safe = "linkpoint";
+    std::string name = "linkpoint_chat_" + safe + ".txt";
+    if (!presence_copy_fit(out, out_len, name))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_presence_share_subject(const char* account_label,
+                                   char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    std::string label = account_label ? account_label : "";
+    /* "Linkpoint Chat Log — <label>" — the dash is U+2014. */
+    std::string subject = "Linkpoint Chat Log \xE2\x80\x94 " + label;
+    if (!presence_copy_fit(out, out_len, subject))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_presence_account_key(const char* grid_key,
+                                 const char* name,
+                                 char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    std::string grid = presence_is_blank(grid_key) ?
+        "agni" : std::string(grid_key);
+    std::string nm = presence_is_blank(name) ?
+        "resident" : std::string(name);
+    std::string key = grid + "_" + nm;
+    if (!presence_copy_fit(out, out_len, key))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_presence_account_label(const char* self_name,
+                                   const char* remembered_name,
+                                   char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    std::string label;
+    if (!presence_is_blank(self_name)) {
+        label = self_name;
+    } else if (!presence_is_blank(remembered_name)) {
+        label = remembered_name;
+    } else {
+        label = "Resident";
+    }
+    if (!presence_copy_fit(out, out_len, label))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_presence_clear_confirm_text(const char* account_label,
+                                        char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    std::string label = account_label ? account_label : "";
+    std::string text =
+        "Delete all stored local chat, IM, and group transcripts for " +
+        label + "? This cannot be undone.";
+    if (!presence_copy_fit(out, out_len, text))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_presence_saved_status_text(int32_t count,
+                                       char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0 || count < 0)
+        return LP_INVALID_ARGUMENT;
+    std::string text = "Saved " + std::to_string(count) +
+                       " log lines.";
+    if (!presence_copy_fit(out, out_len, text))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpStatus lp_presence_sheet_empty_text(int has_records,
+                                      char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    const char* text = has_records ?
+        "No log entries match your current filter." :
+        "No saved chat transcripts yet for this account.";
+    if (!presence_copy_fit(out, out_len, text))
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+
+LpPresenceAutoReplyPolicy* lp_presence_auto_reply_policy_create(void) {
+    LpPresenceAutoReplyPolicy* policy =
+        new (std::nothrow) LpPresenceAutoReplyPolicy();
+    if (policy == nullptr) return nullptr;
+    policy->count = 0;
+    return policy;
+}
+
+void lp_presence_auto_reply_policy_destroy(
+    LpPresenceAutoReplyPolicy* policy) {
+    delete policy;
+}
+
+void lp_presence_auto_reply_policy_clear(
+    LpPresenceAutoReplyPolicy* policy) {
+    if (policy == nullptr) return;
+    policy->count = 0;
+}
+
+int lp_presence_auto_reply_evaluate(
+    LpPresenceAutoReplyPolicy* policy,
+    const LpPresenceConfig* config,
+    const char* sender_id,
+    const char* self_id,
+    int from_group,
+    int is_standard_agent_im,
+    int64_t now_ms,
+    char* out, size_t out_len) {
+    if (policy == nullptr || config == nullptr ||
+        sender_id == nullptr || out == nullptr || out_len == 0)
+        return -1;
+    /* No reply text (ONLINE) -> suppressed, nothing recorded. */
+    char reply[LP_PRESENCE_MESSAGE_MAX];
+    int has_reply = lp_presence_active_auto_reply_text(config, reply,
+                                                       sizeof(reply));
+    if (has_reply < 0) return -1;
+    if (has_reply == 0) return 0;
+    if (!is_standard_agent_im || from_group) return 0;
+    /* Malformed sender id counts as the zero UUID (suppressed). */
+    if (!presence_uuid_is_valid(sender_id)) return 0;
+    if (presence_uuid_is_zero(sender_id)) return 0;
+    if (self_id != nullptr && presence_uuid_is_valid(self_id) &&
+        std::strcmp(sender_id, self_id) == 0)
+        return 0;
+    /* Sender replied inside [0, cooldown) ms -> suppressed. A
+     * negative delta (clock skew) is NOT inside the window. */
+    for (int i = 0; i < policy->count; i++) {
+        if (std::strcmp(policy->entries[i].sender, sender_id) == 0) {
+            int64_t delta = now_ms - policy->entries[i].last_ms;
+            if (delta >= 0 &&
+                delta < LP_PRESENCE_AUTO_REPLY_COOLDOWN_MS)
+                return 0;
+            if (!presence_copy_fit(out, out_len, reply)) return -1;
+            policy->entries[i].last_ms = now_ms;
+            return 1;
+        }
+    }
+    /* New sender: record, evicting the oldest on overflow. */
+    if (!presence_copy_fit(out, out_len, reply)) return -1;
+    if (policy->count >= LP_PRESENCE_MAX_TRACKED_SENDERS) {
+        for (int i = 1; i < policy->count; i++)
+            policy->entries[i - 1] = policy->entries[i];
+        policy->count--;
+    }
+    std::snprintf(policy->entries[policy->count].sender,
+                  sizeof(policy->entries[policy->count].sender),
+                  "%s", sender_id);
+    policy->entries[policy->count].last_ms = now_ms;
+    policy->count++;
+    return 1;
+}
+
+LpStatus lp_chatlog_reverse(LpChatLogRecord* records, int32_t count) {
+    if (count < 0) return LP_INVALID_ARGUMENT;
+    if (count > 0 && records == nullptr) return LP_INVALID_ARGUMENT;
+    for (int32_t i = 0, j = count - 1; i < j; i++, j--) {
+        LpChatLogRecord tmp = records[i];
+        records[i] = records[j];
+        records[j] = tmp;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_presence_get_config(LpPresenceConfig* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    lp_presence_config_defaults(out);
+    return LP_NOT_LINKED; /* no .so yet: defaults echoed, no session */
+}
+
+LpStatus lp_presence_set_status(LpPresenceStatus status) {
+    if (status != LP_PRESENCE_ONLINE && status != LP_PRESENCE_AWAY &&
+        status != LP_PRESENCE_BUSY)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: no status sent */
+}
+
+LpStatus lp_presence_update_settings(const char* away_message,
+                                     const char* busy_message,
+                                     int busy_auto_decline_tp) {
+    if (away_message == nullptr || busy_message == nullptr)
+        return LP_INVALID_ARGUMENT;
+    (void)busy_auto_decline_tp;
+    return LP_NOT_LINKED; /* no .so yet: nothing persisted */
+}
+
+LpStatus lp_presence_get_logs_enabled(int* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    *out = 1; /* Prefs.chat_logs_enabled defaults true */
+    return LP_NOT_LINKED; /* no .so yet: default echoed */
+}
+
+LpStatus lp_presence_set_logs_enabled(int enabled) {
+    (void)enabled;
+    return LP_NOT_LINKED; /* no .so yet: flag not persisted */
+}
+
+LpStatus lp_presence_switch_account(
+    const LpSavedAccountProfile* profile) {
+    if (profile == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: no logout / switch */
+}
+
+LpStatus lp_presence_remove_account(
+    const LpSavedAccountProfile* profile) {
+    if (profile == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: profile kept */
+}
+
 } // extern "C"

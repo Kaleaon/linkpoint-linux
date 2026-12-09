@@ -2530,3 +2530,19 @@ add_executable(chatlog_harness
     tools/chatlog_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(chatlog_harness PRIVATE include)
+
+# presence_logs_harness — mirror cycle 343 (Dec 9, 2026):
+# Android a60b1d1c PresenceAndLogsUi (presence chip + settings
+# dialog + chat-log history sheet + alt-account switcher). The
+# pure companions (status labels, fromKey, config defaults, active
+# auto-reply text, anim swap, export filename, share subject,
+# account key/label, sheet texts, auto-reply policy, record
+# reversal) are computed FOR REAL by the stub (174 checks); every
+# counted session verb fails honestly as LP_NOT_LINKED. Same
+# standing as the other harnesses: a CONTRACT CHECK ONLY. No Qt 6
+# build, no Filament on this VM, no live leg (see
+# docs/C343-PRESENCE-LOGS-PARAMETERS.md).
+add_executable(presence_logs_harness
+    tools/presence_logs_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(presence_logs_harness PRIVATE include)
