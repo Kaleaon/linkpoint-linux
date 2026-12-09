@@ -37561,4 +37561,726 @@ LpStatus lp_world_chrome_message_sent(void) {
     return LP_NOT_LINKED; /* no .so yet: no viewport focus */
 }
 
+/* ---- Mirror cycle 348: 4-new-packs NavChrome (pure) ---------- */
+/* All pure: computed FOR REAL from the a60b1d1c tables. No
+ * session, no .so, no palette — colours are roles (D-C348-2).
+ * LP_NAV_CHROME_NONE (0) and any value outside 1..12 is
+ * LP_INVALID_ARGUMENT for the LpStatus helpers; the
+ * int-returning helpers return the Android `else`/zero
+ * value for an unknown chrome. */
+
+static int lp_nav_chrome_valid_c348(LpLayoutNavChrome chrome) {
+    return chrome >= LP_NAV_CHROME_BOTTOM_DOCK &&
+           chrome <= LP_NAV_CHROME_COMPACT_DOCK;
+}
+
+static int lp_nav_chrome_pack_corners_valid_c348(float medium,
+                                                 float large) {
+    return medium >= 0.0f && large >= 0.0f;
+}
+
+static void lp_nav_chrome_corners_uniform_c348(LpNavChromeCorners* out,
+                                               float radius) {
+    out->is_rectangle = 0;
+    out->top_start_dp = radius;
+    out->top_end_dp = radius;
+    out->bottom_start_dp = radius;
+    out->bottom_end_dp = radius;
+}
+
+LpStatus lp_nav_chrome_panel_shape(LpLayoutNavChrome chrome,
+                                   float corner_medium_dp,
+                                   float corner_large_dp,
+                                   LpNavChromeCorners* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_nav_chrome_valid_c348(chrome) ||
+        !lp_nav_chrome_pack_corners_valid_c348(corner_medium_dp,
+                                              corner_large_dp))
+        return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_TOP_PIVOT:
+        out->is_rectangle = 1;
+        out->top_start_dp = 0.0f;
+        out->top_end_dp = 0.0f;
+        out->bottom_start_dp = 0.0f;
+        out->bottom_end_dp = 0.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        out->is_rectangle = 0;
+        out->top_start_dp = 24.0f;
+        out->top_end_dp = 10.0f;
+        out->bottom_start_dp = 24.0f;
+        out->bottom_end_dp = 10.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_PIP_BOY:
+    case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+        lp_nav_chrome_corners_uniform_c348(out, 2.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_LEFT_RAIL:
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        lp_nav_chrome_corners_uniform_c348(out, 6.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_ORBITAL_HUD:
+    case LP_NAV_CHROME_LIQUID_GLASS:
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+    case LP_NAV_CHROME_BOTTOM_DOCK:
+        lp_nav_chrome_corners_uniform_c348(out, corner_large_dp);
+        return LP_OK;
+    case LP_NAV_CHROME_COMPACT_DOCK:
+        lp_nav_chrome_corners_uniform_c348(out, corner_medium_dp);
+        return LP_OK;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+LpStatus lp_nav_chrome_panel_container(LpLayoutNavChrome chrome,
+                                       LpNavChromeContainer* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_nav_chrome_valid_c348(chrome)) return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        out->role = LP_NAV_COLOR_BLACK;
+        out->alpha = 0.94f;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_PIP_BOY:
+        out->role = LP_NAV_COLOR_BACKGROUND;
+        out->alpha = 0.95f;
+        return LP_OK;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER_LOW;
+        out->alpha = 0.95f;
+        return LP_OK;
+    case LP_NAV_CHROME_TOP_PIVOT:
+        out->role = LP_NAV_COLOR_SURFACE;
+        out->alpha = 0.97f;
+        return LP_OK;
+    case LP_NAV_CHROME_ORBITAL_HUD:
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER_HIGH;
+        out->alpha = 0.89f;
+        return LP_OK;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER_HIGH;
+        out->alpha = 0.85f;
+        return LP_OK;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER_HIGH;
+        out->alpha = 0.96f;
+        return LP_OK;
+    case LP_NAV_CHROME_COMPACT_DOCK:
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER;
+        out->alpha = 0.94f;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_DOCK:
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER_HIGH;
+        out->alpha = 0.92f;
+        return LP_OK;
+    default:
+        /* LEFT_RAIL, BOTTOM_EDITORIAL: the Kotlin `else` —
+         * surfaceContainer 0.96. (Validity was checked
+         * above, so default is only these two.) */
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER;
+        out->alpha = 0.96f;
+        return LP_OK;
+    }
+}
+
+LpStatus lp_nav_chrome_panel_border(LpLayoutNavChrome chrome,
+                                    LpNavChromeBorder* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_nav_chrome_valid_c348(chrome)) return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+    case LP_NAV_CHROME_TOP_PIVOT:
+        out->present = 0;
+        out->width_dp = 0.0f;
+        out->color_role = LP_NAV_COLOR_BLACK;
+        out->color_alpha = 0.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+        out->present = 1;
+        out->width_dp = 1.0f;
+        out->color_role = LP_NAV_COLOR_ACCENT;
+        out->color_alpha = 0.7f;
+        return LP_OK;
+    case LP_NAV_CHROME_PIP_BOY:
+        out->present = 1;
+        out->width_dp = 1.5f;
+        out->color_role = LP_NAV_COLOR_ACCENT;
+        out->color_alpha = 0.85f;
+        return LP_OK;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->present = 1;
+        out->width_dp = 1.25f;
+        out->color_role = LP_NAV_COLOR_ACCENT;
+        out->color_alpha = 0.65f;
+        return LP_OK;
+    case LP_NAV_CHROME_ORBITAL_HUD:
+        out->present = 1;
+        out->width_dp = 1.0f;
+        out->color_role = LP_NAV_COLOR_ACCENT;
+        out->color_alpha = 0.48f;
+        return LP_OK;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->present = 1;
+        out->width_dp = 1.0f;
+        out->color_role = LP_NAV_COLOR_ON_SURFACE;
+        out->color_alpha = 0.24f;
+        return LP_OK;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        out->present = 1;
+        out->width_dp = 1.0f;
+        out->color_role = LP_NAV_COLOR_OUTLINE_VARIANT;
+        out->color_alpha = 0.5f;
+        return LP_OK;
+    case LP_NAV_CHROME_COMPACT_DOCK:
+        out->present = 1;
+        out->width_dp = 0.75f;
+        out->color_role = LP_NAV_COLOR_OUTLINE_VARIANT;
+        out->color_alpha = 0.65f;
+        return LP_OK;
+    case LP_NAV_CHROME_LEFT_RAIL:
+    case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+        out->present = 1;
+        out->width_dp = 1.0f;
+        out->color_role = LP_NAV_COLOR_OUTLINE_VARIANT;
+        out->color_alpha = 1.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_DOCK:
+        out->present = 1;
+        out->width_dp = 1.0f;
+        out->color_role = LP_NAV_COLOR_OUTLINE_VARIANT;
+        out->color_alpha = 0.55f;
+        return LP_OK;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+int32_t lp_nav_chrome_panel_elevated(LpLayoutNavChrome chrome) {
+    return chrome == LP_NAV_CHROME_BOTTOM_DOCK ||
+           chrome == LP_NAV_CHROME_ORBITAL_HUD ||
+           chrome == LP_NAV_CHROME_LIQUID_GLASS ||
+           chrome == LP_NAV_CHROME_M3_EXPRESSIVE
+               ? 1
+               : 0;
+}
+
+LpStatus lp_nav_chrome_panel_layout(LpLayoutNavChrome chrome,
+                                    LpToolPanelLayout* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_nav_chrome_valid_c348(chrome)) return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        *out = LP_TOOL_PANEL_LAYOUT_LCARS_ELBOW;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_PIP_BOY:
+        *out = LP_TOOL_PANEL_LAYOUT_TERMINAL_COLUMN;
+        return LP_OK;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        *out = LP_TOOL_PANEL_LAYOUT_STARGATE_BAND;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_DOCK:
+    case LP_NAV_CHROME_LIQUID_GLASS:
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        *out = LP_TOOL_PANEL_LAYOUT_DOCK_CARD;
+        return LP_OK;
+    case LP_NAV_CHROME_TOP_PIVOT:
+        *out = LP_TOOL_PANEL_LAYOUT_TOP_PIVOT;
+        return LP_OK;
+    case LP_NAV_CHROME_LEFT_RAIL:
+        *out = LP_TOOL_PANEL_LAYOUT_LEFT_RAIL;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+        *out = LP_TOOL_PANEL_LAYOUT_BOTTOM_EDITORIAL;
+        return LP_OK;
+    case LP_NAV_CHROME_ORBITAL_HUD:
+        *out = LP_TOOL_PANEL_LAYOUT_ORBITAL_HUD;
+        return LP_OK;
+    case LP_NAV_CHROME_COMPACT_DOCK:
+        *out = LP_TOOL_PANEL_LAYOUT_COMPACT_DOCK;
+        return LP_OK;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+int32_t lp_nav_chrome_panel_accent_strip(LpLayoutNavChrome chrome) {
+    return chrome == LP_NAV_CHROME_PIP_BOY ? 1 : 0;
+}
+
+int32_t lp_nav_chrome_panel_accent_bar(LpLayoutNavChrome chrome) {
+    return chrome == LP_NAV_CHROME_M3_EXPRESSIVE ? 1 : 0;
+}
+
+int32_t lp_nav_chrome_panel_title_bold(LpLayoutNavChrome chrome) {
+    return chrome == LP_NAV_CHROME_M3_EXPRESSIVE ? 1 : 0;
+}
+
+LpStatus lp_nav_chrome_panel_header(LpLayoutNavChrome chrome,
+                                    LpNavChromeHeader* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_nav_chrome_valid_c348(chrome)) return LP_INVALID_ARGUMENT;
+    out->bg_is_accent_opaque = 0;
+    switch (chrome) {
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        /* bg IS the accent, opaque; fg is
+         * activeAccentForeground(bg) — the shell must not run
+         * the ensure step against the accent here. */
+        out->bg_role = LP_NAV_COLOR_ACCENT;
+        out->blend_fraction = 0.0f;
+        out->fg_role = LP_NAV_COLOR_ACCENT;
+        out->bg_is_accent_opaque = 1;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_PIP_BOY:
+        out->bg_role = LP_NAV_COLOR_BACKGROUND;
+        out->blend_fraction = 0.14f;
+        out->fg_role = LP_NAV_COLOR_ACCENT;
+        return LP_OK;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->bg_role = LP_NAV_COLOR_SURFACE_CONTAINER_LOW;
+        out->blend_fraction = 0.14f;
+        out->fg_role = LP_NAV_COLOR_ACCENT;
+        return LP_OK;
+    case LP_NAV_CHROME_ORBITAL_HUD:
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->bg_role = LP_NAV_COLOR_SURFACE_CONTAINER_HIGH;
+        out->blend_fraction = 0.10f;
+        out->fg_role = LP_NAV_COLOR_ON_SURFACE;
+        return LP_OK;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        out->bg_role = LP_NAV_COLOR_SURFACE_CONTAINER_HIGH;
+        out->blend_fraction = 0.0f;
+        out->fg_role = LP_NAV_COLOR_ON_SURFACE;
+        return LP_OK;
+    case LP_NAV_CHROME_TOP_PIVOT:
+        out->bg_role = LP_NAV_COLOR_SURFACE;
+        out->blend_fraction = 0.0f;
+        out->fg_role = LP_NAV_COLOR_ON_SURFACE;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_DOCK:
+        out->bg_role = LP_NAV_COLOR_SURFACE_CONTAINER_HIGH;
+        out->blend_fraction = 0.0f;
+        out->fg_role = LP_NAV_COLOR_ON_SURFACE;
+        return LP_OK;
+    case LP_NAV_CHROME_LEFT_RAIL:
+    case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+    case LP_NAV_CHROME_COMPACT_DOCK:
+        out->bg_role = LP_NAV_COLOR_SURFACE_CONTAINER;
+        out->blend_fraction = 0.0f;
+        out->fg_role = LP_NAV_COLOR_ON_SURFACE;
+        return LP_OK;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+LpStatus lp_nav_chrome_hud_chip_shape(LpLayoutNavChrome chrome,
+                                      LpNavChromeCorners* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_nav_chrome_valid_c348(chrome)) return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_TOP_PIVOT:
+        out->is_rectangle = 1;
+        out->top_start_dp = 0.0f;
+        out->top_end_dp = 0.0f;
+        out->bottom_start_dp = 0.0f;
+        out->bottom_end_dp = 0.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+    case LP_NAV_CHROME_ORBITAL_HUD:
+    case LP_NAV_CHROME_BOTTOM_DOCK:
+    case LP_NAV_CHROME_LIQUID_GLASS:
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        lp_nav_chrome_corners_uniform_c348(
+            out, LP_NAV_CHROME_PILL_RADIUS_DP);
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_PIP_BOY:
+        lp_nav_chrome_corners_uniform_c348(out, 2.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_LEFT_RAIL:
+    case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        lp_nav_chrome_corners_uniform_c348(out, 4.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_COMPACT_DOCK:
+        lp_nav_chrome_corners_uniform_c348(out, 8.0f);
+        return LP_OK;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+LpStatus lp_nav_chrome_hud_chip_colors(LpLayoutNavChrome chrome,
+                                       int32_t active,
+                                       LpNavChromeChipColors* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_nav_chrome_valid_c348(chrome)) return LP_INVALID_ARGUMENT;
+    if (active != 0) {
+        /* bg IS the accent, opaque; fg is
+         * activeAccentForeground(bg). */
+        out->fg_role = LP_NAV_COLOR_ACCENT;
+        out->bg_role = LP_NAV_COLOR_ACCENT;
+        out->bg_is_accent_opaque = 1;
+        return LP_OK;
+    }
+    out->bg_is_accent_opaque = 0;
+    switch (chrome) {
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        out->fg_role = LP_NAV_COLOR_ACCENT;
+        out->bg_role = LP_NAV_COLOR_BLACK;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_PIP_BOY:
+        out->fg_role = LP_NAV_COLOR_ACCENT;
+        out->bg_role = LP_NAV_COLOR_BACKGROUND;
+        return LP_OK;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->fg_role = LP_NAV_COLOR_ON_SURFACE;
+        out->bg_role = LP_NAV_COLOR_SURFACE_CONTAINER_LOW;
+        return LP_OK;
+    default:
+        out->fg_role = LP_NAV_COLOR_ON_SURFACE;
+        out->bg_role = LP_NAV_COLOR_SURFACE_CONTAINER_HIGH;
+        return LP_OK;
+    }
+}
+
+LpStatus lp_nav_chrome_hud_chip_bg(LpLayoutNavChrome chrome,
+                                   int32_t active,
+                                   LpNavChromeContainer* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_nav_chrome_valid_c348(chrome)) return LP_INVALID_ARGUMENT;
+    if (active != 0) {
+        out->role = LP_NAV_COLOR_ACCENT;
+        out->alpha = 1.0f;
+        return LP_OK;
+    }
+    switch (chrome) {
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        out->role = LP_NAV_COLOR_BLACK;
+        out->alpha = 0.85f;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_PIP_BOY:
+        out->role = LP_NAV_COLOR_BACKGROUND;
+        out->alpha = 0.88f;
+        return LP_OK;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER_LOW;
+        out->alpha = 0.88f;
+        return LP_OK;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER_HIGH;
+        out->alpha = 0.78f;
+        return LP_OK;
+    case LP_NAV_CHROME_ORBITAL_HUD:
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER_HIGH;
+        out->alpha = 0.82f;
+        return LP_OK;
+    default:
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER_HIGH;
+        out->alpha = 0.86f;
+        return LP_OK;
+    }
+}
+
+LpStatus lp_nav_chrome_hud_chip_border(LpLayoutNavChrome chrome,
+                                       int32_t active,
+                                       LpNavChromeBorder* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_nav_chrome_valid_c348(chrome)) return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_TOP_PIVOT:
+        out->present = 0;
+        out->width_dp = 0.0f;
+        out->color_role = LP_NAV_COLOR_BLACK;
+        out->color_alpha = 0.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        out->present = 1;
+        out->width_dp = 1.5f;
+        out->color_role = LP_NAV_COLOR_ACCENT;
+        out->color_alpha = 1.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_LEFT_RAIL:
+    case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+        out->present = 1;
+        out->width_dp = 1.0f;
+        out->color_role = LP_NAV_COLOR_OUTLINE_VARIANT;
+        out->color_alpha = 1.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+        out->present = 1;
+        out->width_dp = 1.0f;
+        out->color_role = active != 0 ? LP_NAV_COLOR_ACCENT
+                                      : LP_NAV_COLOR_OUTLINE_VARIANT;
+        out->color_alpha = 1.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_PIP_BOY:
+        out->present = 1;
+        out->width_dp = 1.5f;
+        out->color_role = LP_NAV_COLOR_ACCENT;
+        out->color_alpha = active != 0 ? 1.0f : 0.55f;
+        return LP_OK;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->present = 1;
+        out->width_dp = 1.25f;
+        out->color_role = active != 0 ? LP_NAV_COLOR_ACCENT
+                                      : LP_NAV_COLOR_OUTLINE_VARIANT;
+        out->color_alpha = 1.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_ORBITAL_HUD:
+        out->present = 1;
+        out->width_dp = 1.0f;
+        out->color_role = active != 0 ? LP_NAV_COLOR_ACCENT
+                                      : LP_NAV_COLOR_OUTLINE_VARIANT;
+        out->color_alpha = 1.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->present = 1;
+        out->width_dp = 1.0f;
+        out->color_role = active != 0 ? LP_NAV_COLOR_ACCENT
+                                      : LP_NAV_COLOR_ON_SURFACE;
+        out->color_alpha = active != 0 ? 1.0f : 0.22f;
+        return LP_OK;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        out->present = 1;
+        out->width_dp = 1.0f;
+        out->color_role = active != 0 ? LP_NAV_COLOR_ACCENT
+                                      : LP_NAV_COLOR_OUTLINE_VARIANT;
+        out->color_alpha = 1.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_COMPACT_DOCK:
+        out->present = 1;
+        out->width_dp = 0.75f;
+        out->color_role = active != 0 ? LP_NAV_COLOR_ACCENT
+                                      : LP_NAV_COLOR_OUTLINE_VARIANT;
+        out->color_alpha = 1.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_DOCK:
+        out->present = 1;
+        out->width_dp = 1.0f;
+        out->color_role = active != 0 ? LP_NAV_COLOR_ACCENT
+                                      : LP_NAV_COLOR_OUTLINE_VARIANT;
+        out->color_alpha = 1.0f;
+        return LP_OK;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+LpStatus lp_nav_chrome_chat_bar_shape(LpLayoutNavChrome chrome,
+                                      float corner_medium_dp,
+                                      float corner_large_dp,
+                                      LpNavChromeCorners* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_nav_chrome_valid_c348(chrome) ||
+        !lp_nav_chrome_pack_corners_valid_c348(corner_medium_dp,
+                                              corner_large_dp))
+        return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_TOP_PIVOT:
+        out->is_rectangle = 1;
+        out->top_start_dp = 0.0f;
+        out->top_end_dp = 0.0f;
+        out->bottom_start_dp = 0.0f;
+        out->bottom_end_dp = 0.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        out->is_rectangle = 0;
+        out->top_start_dp = 20.0f;
+        out->top_end_dp = 10.0f;
+        out->bottom_start_dp = 20.0f;
+        out->bottom_end_dp = 10.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+    case LP_NAV_CHROME_PIP_BOY:
+        lp_nav_chrome_corners_uniform_c348(out, 2.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        lp_nav_chrome_corners_uniform_c348(out, 4.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_LEFT_RAIL:
+        lp_nav_chrome_corners_uniform_c348(out, 6.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_ORBITAL_HUD:
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        lp_nav_chrome_corners_uniform_c348(
+            out, LP_NAV_CHROME_PILL_RADIUS_DP);
+        return LP_OK;
+    case LP_NAV_CHROME_COMPACT_DOCK:
+        lp_nav_chrome_corners_uniform_c348(out, corner_medium_dp);
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_DOCK:
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        lp_nav_chrome_corners_uniform_c348(out, corner_large_dp);
+        return LP_OK;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+LpStatus lp_nav_chrome_chat_feed_shape(LpLayoutNavChrome chrome,
+                                      float corner_medium_dp,
+                                      float corner_large_dp,
+                                      LpNavChromeCorners* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_nav_chrome_valid_c348(chrome) ||
+        !lp_nav_chrome_pack_corners_valid_c348(corner_medium_dp,
+                                              corner_large_dp))
+        return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_TOP_PIVOT:
+        out->is_rectangle = 1;
+        out->top_start_dp = 0.0f;
+        out->top_end_dp = 0.0f;
+        out->bottom_start_dp = 0.0f;
+        out->bottom_end_dp = 0.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+    case LP_NAV_CHROME_PIP_BOY:
+        lp_nav_chrome_corners_uniform_c348(out, 2.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        lp_nav_chrome_corners_uniform_c348(out, 4.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        out->is_rectangle = 0;
+        out->top_start_dp = 16.0f;
+        out->top_end_dp = 8.0f;
+        out->bottom_start_dp = 8.0f;
+        out->bottom_end_dp = 8.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        lp_nav_chrome_corners_uniform_c348(out, 24.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        lp_nav_chrome_corners_uniform_c348(out, 20.0f);
+        return LP_OK;
+    default:
+        /* LEFT_RAIL, ORBITAL_HUD, COMPACT_DOCK, BOTTOM_DOCK:
+         * the Kotlin `else` — pack.cornerMedium. */
+        lp_nav_chrome_corners_uniform_c348(out, corner_medium_dp);
+        return LP_OK;
+    }
+}
+
+LpStatus lp_nav_chrome_chat_container(LpLayoutNavChrome chrome,
+                                      LpNavChromeContainer* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_nav_chrome_valid_c348(chrome)) return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        out->role = LP_NAV_COLOR_BLACK;
+        out->alpha = 0.88f;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_PIP_BOY:
+        out->role = LP_NAV_COLOR_BACKGROUND;
+        out->alpha = 0.92f;
+        return LP_OK;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER_LOW;
+        out->alpha = 0.92f;
+        return LP_OK;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER_HIGH;
+        out->alpha = 0.80f;
+        return LP_OK;
+    case LP_NAV_CHROME_ORBITAL_HUD:
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER_HIGH;
+        out->alpha = 0.90f;
+        return LP_OK;
+    default:
+        out->role = LP_NAV_COLOR_SURFACE_CONTAINER;
+        out->alpha = 0.90f;
+        return LP_OK;
+    }
+}
+
+LpStatus lp_nav_chrome_chat_border(LpLayoutNavChrome chrome,
+                                   int32_t input_focused,
+                                   LpNavChromeBorder* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_nav_chrome_valid_c348(chrome)) return LP_INVALID_ARGUMENT;
+    const int focused = input_focused != 0;
+    out->present = 1;
+    switch (chrome) {
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_PIP_BOY:
+        out->width_dp = 1.25f;
+        out->color_role = LP_NAV_COLOR_PRIMARY;
+        out->color_alpha = focused ? 1.0f : 0.65f;
+        return LP_OK;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->width_dp = 1.25f;
+        out->color_role = LP_NAV_COLOR_PRIMARY;
+        out->color_alpha = focused ? 1.0f : 0.55f;
+        return LP_OK;
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        out->width_dp = 1.5f;
+        out->color_role = focused ? LP_NAV_COLOR_PRIMARY
+                                  : LP_NAV_COLOR_SECONDARY;
+        out->color_alpha = focused ? 1.0f : 0.7f;
+        return LP_OK;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        out->width_dp = 1.0f;
+        out->color_role = focused ? LP_NAV_COLOR_PRIMARY
+                                  : LP_NAV_COLOR_ON_SURFACE;
+        out->color_alpha = focused ? 1.0f : 0.24f;
+        return LP_OK;
+    case LP_NAV_CHROME_ORBITAL_HUD:
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        out->width_dp = 1.0f;
+        out->color_role = LP_NAV_COLOR_PRIMARY;
+        out->color_alpha = focused ? 1.0f : 0.45f;
+        return LP_OK;
+    default:
+        out->width_dp = 1.0f;
+        out->color_role = focused ? LP_NAV_COLOR_PRIMARY
+                                  : LP_NAV_COLOR_OUTLINE_VARIANT;
+        out->color_alpha = focused ? 1.0f : 0.75f;
+        return LP_OK;
+    }
+}
+
+int32_t lp_nav_chrome_chat_elevated(LpLayoutNavChrome chrome) {
+    return chrome == LP_NAV_CHROME_BOTTOM_DOCK ||
+           chrome == LP_NAV_CHROME_ORBITAL_HUD
+               ? 1
+               : 0;
+}
+
+LpNavChromeColorRole lp_nav_chrome_split_header_role(
+    LpLayoutNavChrome chrome) {
+    switch (chrome) {
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        return LP_NAV_COLOR_SURFACE;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_PIP_BOY:
+        return LP_NAV_COLOR_BACKGROUND;
+    case LP_NAV_CHROME_ORBITAL_HUD:
+    case LP_NAV_CHROME_LIQUID_GLASS:
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        return LP_NAV_COLOR_SURFACE_CONTAINER_HIGH;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        return LP_NAV_COLOR_SURFACE_CONTAINER_LOW;
+    default:
+        /* TOP_PIVOT, LEFT_RAIL, BOTTOM_EDITORIAL,
+         * COMPACT_DOCK, BOTTOM_DOCK, NONE, unknown: the
+         * Kotlin `else` — surfaceContainerLow. */
+        return LP_NAV_COLOR_SURFACE_CONTAINER_LOW;
+    }
+}
+
+
 } // extern "C"

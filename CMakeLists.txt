@@ -2597,3 +2597,19 @@ add_executable(worldscreen_chrome_harness
     tools/worldscreen_chrome_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(worldscreen_chrome_harness PRIVATE include)
+
+# navchrome_harness — mirror cycle 348 (Dec 9, 2026):
+# Android a60b1d1c 4-new-packs NavChrome branches
+# (ThemedToolChrome / WorldChatBar geometry /
+# AdaptiveSplitCockpit headerBg). The 19 pure resolvers
+# (panel/chip/chat/split tables, all 12 chromes, geometry
+# constants, invalid-input rules) are computed FOR REAL by
+# the stub (469 checks); there are NO counted session verbs
+# in this section — NavChrome is pure geometry. Same
+# standing as the other harnesses: a CONTRACT CHECK ONLY.
+# No Qt 6 build, no Filament on this VM, no live leg (see
+# docs/C348-NAVCHROME-PARAMETERS.md).
+add_executable(navchrome_harness
+    tools/navchrome_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(navchrome_harness PRIVATE include)

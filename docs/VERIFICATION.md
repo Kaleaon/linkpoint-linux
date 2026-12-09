@@ -16399,3 +16399,90 @@ style flip with a live stick, Cam/Hover collapse, drawer mounts at
 the W8 geometry, chat send -> viewport focus) wait on the .so + the
 future world viewport. The 4-new-packs NavChrome geometry remains
 queued as its own piece.
+
+## Mirror cycle 348 — 4-new-packs NavChrome (Dec 9, 2026)
+
+Target: the 4-new-packs NavChrome piece from Android remote
+commit a60b1d1c (v2.0.0.106), remote Android head d7557524 —
+ThemedToolChrome / WorldChatBar-geometry / AdaptiveSplitCockpit
+NavChrome branches. The LAST bounded piece of the rest of
+a60b1d1c; cycles 337–347 covered everything else (theme data,
+joystick, AO/presence, ChatLogStore, SavedAccountProfiles,
+shopping tools, QuickPrefsDrawer, login changes, WorldScreen
+W1–W9). The Android parity spec (mirror-navchrome-parity-
+spec.md) does NOT exist — pinned from the cea65f1a...a60b1d1c
+diff computed locally from six SHA-1-verified blobs fetched
+fresh via the GitHub API (ThemedToolChrome f86fefbb 43,596 B /
+890 lines; WorldChatBar dabd1dbf 31,681 B / 741 lines;
+AdaptiveSplitCockpit d4f62ae9 5,225 B; parents 73948cd1 /
+8550bd0d / 9235ad27; git blob sha recomputed locally, all
+MATCH; diffs in Linux goal hidden_files/scratch-c348-linux/).
+
+Landed: C348 NavChrome C ABI contract in
+include/linkpoint_base.h (+596 lines: LpLayoutNavChrome
+completed with ORBITAL_HUD = 11 + COMPACT_DOCK = 12, appended
+— D-C348-1, values 0..10 untouched; LpNavChromeColorRole (12
+roles); LpToolPanelLayout (9 bodies, exhaustive); corner /
+container / border / header / chip-colour structs; geometry
+#defines — panel tonal 6 / shadow 8 dp, chat tonal 4 dp,
+pill 999 dp, Stargate band 12/6/8/6 + chevron 14x6 r2 +
+1.4 sp title + 1.25 dp divider @ 0.55 + content 12/8 dp,
+Pip-Boy strip 2 dp, M3 bar 4x22 dp + 10 dp spacer, close
+48/18 dp, chat 6 dp column + 4/2 dp row + 2 dp spacing,
+split 8/6 dp header + 6 dp tabs; 19 pure helpers, 0 session
+verbs); tools/navchrome_harness.cpp (469 checks) + stub
+extension (pure companions computed FOR REAL); docs/C348-
+NAVCHROME-PARAMETERS.md (Qt 6 consumption, full tables,
+V1–V16-style vectors via the harness, traps); CMakeLists.txt
+(navchrome_harness target); README.md (131 harnesses /
+13699 checks).
+
+Pinned from the diffs, NOT from the brief alone: panel
+shape/container/border/elevation/header tables complete for
+all 12 chromes; chip shape/colours/bg/border complete for
+all 12 (active + inactive); chat bar/feed/container/border
+complete for all 12 (focused + unfocused); split headerBg
+role for all 12; the chat-bar elevation divergence
+(LIQUID/M3 elevated as panels but NOT as chat bars,
+D-C348-6); NO 680 dp max width — grep finds no "680" in
+either WorldChatBar blob, so no max-width symbol exists
+(D-C348-5, and the cycle-347 header note is corrected to
+point at the cycle-348 section); W9 onMessageSent/focus-
+clear NOT re-landed (cycle 347, D-C348-4); colours travel
+as roles, never ARGB (D-C348-2); pre-existing panel bodies
+named, not re-pinned (D-C348-9).
+
+One real catch owned in-cycle: the first full-suite run
+reported i18n_catalogue_harness 0/3 [FAIL] ("read
+i18n/linkpoint_*.ts") — the runner's fault, not a
+regression: that harness reads the .ts files by relative
+path and must run with cwd = linux-seed. Fixed the runner
+to cd into the repo before each harness; the clean re-run
+is the number below. The stub also shipped one real bug
+caught by the new harness: lp_nav_chrome_panel_container
+had no `else` branch, so LEFT_RAIL / BOTTOM_EDITORIAL
+returned LP_INVALID_ARGUMENT instead of surfaceContainer
+0.96 — fixed in the stub, 469/469 after.
+
+Verified: navchrome_harness compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) + runs, 469/469 [ok]; full
+suite TOTAL 13699 [ok] across 131 harnesses (13230 cycle-347
+baseline + 469 navchrome — exact; per-harness [ok] counts
+diffed vs scratch-c347-linux shows zero drift, only the new
+navchrome_harness line; pr15 count unchanged at 201), 0
+"[FAIL]" lines anywhere, zero compile warnings, all exits 0.
+Run log at Linux goal hidden_files/scratch-c348-linux/
+run_all.log. Local OpenSim answers on 127.0.0.1:9000 (HTTP
+404 = grid listening; grid was UP at cycle start and at
+cycle close, no restore needed); nothing downloaded, /tmp
+harness binaries removed; disk 55 GB at close — AT the 55 GB
+floor.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base
+.so link (no C ABI export yet — this section is pure
+geometry, so nothing here waits on the export except the
+eventual Qt widgets consuming it); live NavChrome legs
+(panel/chip/bar/split rendering against the real scheme +
+a live session) wait on Qt 6 + the future world viewport.
+The a60b1d1c rest is now fully mirrored on Linux (cycles
+337–348).

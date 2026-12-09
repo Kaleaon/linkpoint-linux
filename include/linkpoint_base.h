@@ -12214,7 +12214,15 @@ typedef enum LpLayoutNavChrome {
     LP_NAV_CHROME_PIP_BOY = 7,
     LP_NAV_CHROME_STARGATE_COMMAND = 8,
     LP_NAV_CHROME_LIQUID_GLASS = 9,
-    LP_NAV_CHROME_M3_EXPRESSIVE = 10
+    LP_NAV_CHROME_M3_EXPRESSIVE = 10,
+    /* Cycle 348 (D-C348-1): Android NavChrome has 12 values;
+     * cycle 337's enum omitted ORBITAL_HUD and COMPACT_DOCK
+     * because the trunk's `orbital` / `compact` PACKS stay
+     * out of the Linux pack catalogue (cycle-80 note). The
+     * CHROME enum is completed here; the pack catalogue is
+     * NOT changed. Appended, so 0..10 keep their numbers. */
+    LP_NAV_CHROME_ORBITAL_HUD = 11,
+    LP_NAV_CHROME_COMPACT_DOCK = 12
 } LpLayoutNavChrome;
 
 /* Font class of a pack's display/body font (Android's
@@ -49928,9 +49936,11 @@ LpStatus lp_world_chrome_message_sent(void);
  * hover-set symbol (the popover reuses
  * lp_quickprefs_set_hover_height, D-C347-8); no
  * QuickPrefs / AO drawer contract (cycles 344 / 339 —
- * D-C347-1); no ThemedToolChrome / NavChrome symbol (the
- * 4-new-packs piece); no WorldChatBar geometry symbol
- * (chat-bar max width / padding — the 4-new-packs piece);
+ * D-C347-1); the ThemedToolChrome / NavChrome symbols and
+ * the WorldChatBar geometry symbols are the cycle-348
+ * section below (the 4-new-packs piece); there is no
+ * chat-bar max-width value in either WorldChatBar blob
+ * (D-C348-5);
  * no VoiceCockpitPill / voice-mixer symbol (U32 voice
  * engine owns it); no AREA_SEARCH / PHOTOTOOLS /
  * BUILD_STUDIO / DIAGNOSTICS drawer geometry (pre-existing
@@ -49939,6 +49949,591 @@ LpStatus lp_world_chrome_message_sent(void);
  * cockpit row, the pad, the drawers, and the chat bar are
  * Qt 6 shell UI — see docs/C347-WORLDSCREEN-CHROME-
  * PARAMETERS.md); no live-scene symbol (the SceneStore
+ * handle stays base-side until the export). */
+
+/* ---- Mirror cycle 348 (Dec 9, 2026): 4-new-packs NavChrome ---------
+ * Mirror cycle 348 (Dec 9, 2026): the 4-new-packs NavChrome piece
+ * from Android remote commit a60b1d1c "feat(viewer): add new UI
+ * layout packs and movement preferences" (parent cea65f1a; remote
+ * Android main d7557524, v2.0.0.106 "Linkpoint 2.0.4", LIVE).
+ * This is the LAST bounded piece of the rest of a60b1d1c: the
+ * ThemedToolChrome / WorldChatBar-geometry / AdaptiveSplitCockpit
+ * NavChrome branches. NOT the WorldScreen rework (cycles 346-347
+ * covered W1-W9; only WorldChatBar's onMessageSent + focus-clear
+ * belonged to W9, and that is cycle 347's
+ * lp_world_chrome_message_sent, NOT re-landed here).
+ *
+ * Source of truth (read-only): the cea65f1a...a60b1d1c diff
+ * computed LOCALLY from the six SHA-1-verified blobs fetched
+ * fresh this cycle via the GitHub API (git blob sha recomputed
+ * locally, all MATCH):
+ *  ThemedToolChrome.kt head f86fefbb7ee86699b50aa080eaae02a036cfdd96
+ *    (43,596 B, 890 lines) vs parent 73948cd19dacbc0b536a7049e2acf3d176a6cce0
+ *    (37,241 B) — diff 249 lines, saved in goal
+ *    hidden_files/scratch-c348-linux/diff-ThemedToolChrome.txt
+ *  WorldChatBar.kt head dabd1dbf0232af6ea1257951e0f556826eb9c3a0
+ *    (31,681 B, 741 lines) vs parent 8550bd0dafee36535ca5cce32c791ca077d29d2e
+ *    (30,748 B) — diff 67 lines, saved in
+ *    scratch-c348-linux/diff-WorldChatBar.txt
+ *  AdaptiveSplitCockpit.kt head d4f62ae97b5deae72e54ecd61844ef66b0b26285
+ *    (5,225 B) vs parent 9235ad275479b634a6d732138cda89aa1ac837b4
+ *    (5,096 B) — diff 14 lines, saved in
+ *    scratch-c348-linux/diff-AdaptiveSplitCockpit.txt
+ *  LayoutPacks.kt head 3d6acd3799498e0a8359a0214f93708bdc496a80
+ *    (14,455 B) — NavChrome enum order read from the decoded
+ *    blob (base64 in the API reply; the blob fetch itself was
+ *    NOT sha-verified this cycle — the enum order is
+ *    corroborated by every `when` in the three verified blobs).
+ * The Android parity spec (mirror-navchrome-parity-spec.md)
+ * does NOT exist — this section is pinned from the diffs +
+ * the head blobs directly, as cycle 347 did for W5-W9.
+ *
+ * What Android landed in these three files (the delta only):
+ *  ThemedToolChrome.kt (+127 -17):
+ *   - panelHeaderColors: PIP_BOY joins BOTTOM_TERMINAL
+ *     (blend background + accent 0.14, fg accent); STARGATE
+ *     is new (blend surfaceContainerLow + accent 0.14, fg
+ *     accent); LIQUID_GLASS joins ORBITAL_HUD (blend
+ *     surfaceContainerHigh + accent 0.10, fg onSurface);
+ *     M3_EXPRESSIVE is new (surfaceContainerHigh, NO blend,
+ *     fg onSurface).
+ *   - ThemedToolPanel shape: PIP_BOY joins BOTTOM_TERMINAL
+ *     (2 dp); STARGATE joins LEFT_RAIL (6 dp); ORBITAL /
+ *     LIQUID / M3 join BOTTOM_DOCK at pack.cornerLarge.
+ *   - containerColor: PIP_BOY joins BOTTOM_TERMINAL
+ *     (background 0.95); STARGATE surfaceContainerLow 0.95;
+ *     LIQUID surfaceContainerHigh 0.85; M3
+ *     surfaceContainerHigh 0.96.
+ *   - border: PIP_BOY 1.5 dp accent 0.85; STARGATE 1.25 dp
+ *     accent 0.65; LIQUID 1 dp onSurface 0.24; M3 1 dp
+ *     outlineVariant 0.5.
+ *   - elevatedChrome is now a named val: BOTTOM_DOCK /
+ *     ORBITAL_HUD / LIQUID_GLASS / M3_EXPRESSIVE -> tonal
+ *     6 dp, shadow 8 dp; everything else 0.
+ *   - Panel bodies: BOTTOM_TERMINAL / PIP_BOY gains a 2 dp
+ *     accent strip at the top iff PIP_BOY; STARGATE_COMMAND
+ *     gains its own chevron header band (see the geometry
+ *     constants below); BOTTOM_DOCK's sculpted card widens
+ *     to LIQUID_GLASS / M3_EXPRESSIVE, with a 4x22 dp
+ *     accent bar + 10 dp spacer and a Bold title iff
+ *     M3_EXPRESSIVE.
+ *   - hudChipColors: PIP_BOY joins BOTTOM_TERMINAL (fg
+ *     accent on background); STARGATE is new (fg onSurface
+ *     on surfaceContainerLow).
+ *   - ThemedHudChip shape: LIQUID / M3 join the 999 dp
+ *     pill group; PIP_BOY joins BOTTOM_TERMINAL (2 dp);
+ *     STARGATE joins LEFT_RAIL / BOTTOM_EDITORIAL (4 dp).
+ *   - chip bg (inactive): PIP_BOY joins BOTTOM_TERMINAL
+ *     (background 0.88); STARGATE surfaceContainerLow 0.88;
+ *     LIQUID surfaceContainerHigh 0.78.
+ *   - chip border: PIP_BOY 1.5 dp (active accent, inactive
+ *     accent 0.55); STARGATE 1.25 dp (active accent,
+ *     inactive outlineVariant); LIQUID 1 dp (active accent,
+ *     inactive onSurface 0.22); M3 1 dp (active accent,
+ *     inactive outlineVariant).
+ *  WorldChatBar.kt (+19 -8):
+ *   - bar shape: PIP_BOY joins BOTTOM_TERMINAL /
+ *     BOTTOM_EDITORIAL (2 dp); STARGATE 4 dp; LIQUID
+ *     joins ORBITAL_HUD (999 dp); M3 joins BOTTOM_DOCK
+ *     (pack.cornerLarge).
+ *   - feedShape: PIP_BOY joins BOTTOM_TERMINAL /
+ *     BOTTOM_EDITORIAL (2 dp); STARGATE 4 dp; LIQUID
+ *     24 dp; M3 20 dp.
+ *   - containerColor: PIP_BOY joins BOTTOM_TERMINAL
+ *     (background, alpha 0.90 -> 0.92); STARGATE
+ *     surfaceContainerLow 0.92; LIQUID
+ *     surfaceContainerHigh 0.80; ORBITAL / M3
+ *     surfaceContainerHigh 0.90.
+ *   - border: BOTTOM_TERMINAL / PIP_BOY 1.25 dp (was
+ *     1 dp; unfocused primary alpha 0.55 -> 0.65);
+ *     STARGATE 1.25 dp (unfocused primary 0.55); LIQUID
+ *     1 dp (unfocused onSurface 0.24); ORBITAL / M3 1 dp
+ *     (unfocused primary 0.45).
+ *   - onMessageSent param + focusManager.clearFocus() +
+ *     onMessageSent() on send — W9, cycle 347, NOT this
+ *     cycle (D-C348-4).
+ *  AdaptiveSplitCockpit.kt (+3 -2):
+ *   - headerBg: PIP_BOY joins BOTTOM_TERMINAL
+ *     (background); LIQUID / M3 join ORBITAL_HUD
+ *     (surfaceContainerHigh); STARGATE surfaceContainerLow.
+ *
+ * FORWARD/BACK — this contract does NOT change forward/back
+ * movement behaviour on Linux: NavChrome is chrome and
+ * geometry. No dispatch symbol is declared or touched; fwd
+ * and turn stay SEPARATE parameters in lp_movement_dispatch
+ * (cycle 346), and the style-toggle NEUTRAL reset
+ * (D-C347-3) is a contract rule on every style-change path
+ * — a NavChrome change carries no joystick state, so there
+ * is no stale stick for it to leave behind. There is no
+ * Linux forward/back path to change.
+ *
+ * LINUX DECISIONS (named, D-C348-*):
+ *  D-C348-1 Enum completion. Cycle 337's LpLayoutNavChrome
+ *     omitted two of Android's twelve NavChrome values —
+ *     ORBITAL_HUD and COMPACT_DOCK — because the trunk's
+ *     `orbital` / `compact` PACKS stay out of the Linux pack
+ *     catalogue (cycle-80 note, no design counterpart).
+ *     The CHROME enum is a different list from the pack
+ *     catalogue, and the ThemedToolChrome / WorldChatBar /
+ *     AdaptiveSplitCockpit tables branch on all twelve
+ *     chromes. This cycle appends LP_NAV_CHROME_ORBITAL_HUD
+ *     = 11 and LP_NAV_CHROME_COMPACT_DOCK = 12; every
+ *     existing value keeps its number, and the pack
+ *     catalogue is NOT changed (orbital / compact packs
+ *     stay out of it).
+ *  D-C348-2 Colours travel as ROLES, not ARGB. The stub
+ *     has no palette and no Material colorScheme; every
+ *     resolver returns a LpNavChromeColorRole (+ an alpha)
+ *     and the Qt shell resolves the role against the
+ *     active colorScheme + accent. The blend and
+ *     ensure-min-contrast steps ride the cycle-337
+ *     lp_theme_blend / lp_theme_ensure_min_contrast
+ *     helpers — no colour math is duplicated here.
+ *  D-C348-3 dp geometry is Android layout; Qt converts by
+ *     device-pixel-ratio (D-C347-4 convention). sp values
+ *     (Stargate title letter-spacing 1.4 sp) convert the
+ *     same way; the harness pins the dp/sp numbers as
+ *     given, never a converted pixel count.
+ *  D-C348-4 W9 NOT re-landed. WorldChatBar's onMessageSent
+ *     param, the focusManager.clearFocus() on send, and
+ *     the onMessageSent() call are cycle 347's
+ *     lp_world_chrome_message_sent. This section declares
+ *     no focus symbol and no message-sent symbol.
+ *  D-C348-5 NO 680 dp max width. The cycle-347 note's
+ *     parenthetical ("chat-bar max width / padding") does
+ *     not exist in the source: grep for "680" finds
+ *     NOTHING in either the parent or the head
+ *     WorldChatBar.kt blob. The chat-bar geometry in
+ *     a60b1d1c is the four `when` tables + the 4 dp tonal
+ *     elevation + the pre-existing Column/Row spacing
+ *     (6 dp column, 4/2 dp row padding, 2 dp row
+ *     spacing). No max-width symbol is declared, and
+ *     none may be invented.
+ *  D-C348-6 Chat-bar elevation divergence, pinned
+ *     as-is, NOT "fixed": LIQUID_GLASS and M3_EXPRESSIVE
+ *     are elevated as PANELS (tonal 6 dp, shadow 8 dp)
+ *     but NOT as chat bars — the WorldChatBar Surface
+ *     elevates only BOTTOM_DOCK / ORBITAL_HUD (tonal
+ *     4 dp). The two resolvers disagree on purpose; the
+ *     harness pins both.
+ *  D-C348-7 The style-toggle NEUTRAL reset (D-C347-3) is
+ *     restated, not re-landed: no symbol here carries
+ *     joystick state, so no reset symbol is declared.
+ *     Any future style-change path that routes through
+ *     these chrome resolvers must still reset the stick
+ *     to NEUTRAL on EVERY path, per D-C347-3.
+ *  D-C348-8 Fixed buffers are the ABI bound (D261
+ *     convention): no string crosses this section, so no
+ *     truncation rule is needed.
+ *  D-C348-9 Pre-existing bodies are named, not re-pinned.
+ *     The panel layout enum has one value per distinct
+ *     body (9 bodies, exhaustive over the 12 chromes).
+ *     The six pre-existing bodies (LCARS elbow, TOP_PIVOT,
+ *     LEFT_RAIL, BOTTOM_EDITORIAL, ORBITAL_HUD,
+ *     COMPACT_DOCK) are named as variants only — their
+ *     interior geometry is pre-existing (parent blob,
+ *     unchanged by a60b1d1c) and is NOT re-pinned
+ *     number-by-number. The resolver tables (shape /
+ *     container / border / elevation / header / chip) ARE
+ *     complete for all 12 chromes, because the tables are
+ *     this cycle's subject and their values are small.
+ *     The three new/changed bodies (PIP_BOY strip,
+ *     STARGATE band, M3 bar) carry their geometry as
+ *     #defines below.
+ *
+ * PURE HELPERS (19 of 19 — stub computes FOR REAL; there
+ * are NO counted session verbs in this section: NavChrome
+ * is pure geometry, no base session call exists for it).
+ * A resolver returns LP_INVALID_ARGUMENT for a NULL out
+ * pointer, for LP_NAV_CHROME_NONE, or for a chrome value
+ * outside 0..12. The int-returning helpers return the
+ * Android `else`/zero value for an unknown chrome
+ * (documented per helper) and never fail. */
+
+/* NavChrome count on Android (LayoutPacks.kt NavChrome —
+ * 12 values; the Linux enum adds NONE = 0 in front). */
+#define LP_NAV_CHROME_ANDROID_COUNT 12
+
+/* Panel elevation (ThemedToolPanel Surface): tonal 6 dp,
+ * shadow 8 dp, only for the elevatedChrome set
+ * (BOTTOM_DOCK / ORBITAL_HUD / LIQUID_GLASS /
+ * M3_EXPRESSIVE). */
+#define LP_NAV_CHROME_PANEL_TONAL_ELEVATION_DP 6.0f
+#define LP_NAV_CHROME_PANEL_SHADOW_ELEVATION_DP 8.0f
+
+/* Chat-bar elevation (WorldChatBar Surface): tonal 4 dp,
+ * only for BOTTOM_DOCK / ORBITAL_HUD (D-C348-6). */
+#define LP_NAV_CHROME_CHAT_TONAL_ELEVATION_DP 4.0f
+
+/* Pill radius (ThemedHudChip / WorldChatBar bar shape for
+ * ORBITAL_HUD / LIQUID_GLASS): RoundedCornerShape(999.dp). */
+#define LP_NAV_CHROME_PILL_RADIUS_DP 999.0f
+
+/* Stargate Command chevron header band
+ * (ThemedToolPanel STARGATE_COMMAND body): band padding
+ * start 12 / end 6 / top 8 / bottom 6 dp, 8 dp between
+ * items; chevron 14x6 dp, corner 2 dp; title labelLarge,
+ * letter-spacing 1.4 sp, Bold, uppercase; subtitle
+ * labelSmall, uppercase; divider 1.25 dp at accent
+ * alpha 0.55; band background accent alpha 0.14; content
+ * padding 12 dp, spacing 8 dp; close button 48 dp min,
+ * icon 18 dp. */
+#define LP_NAV_CHROME_STARGATE_BAND_PAD_START_DP 12.0f
+#define LP_NAV_CHROME_STARGATE_BAND_PAD_END_DP 6.0f
+#define LP_NAV_CHROME_STARGATE_BAND_PAD_TOP_DP 8.0f
+#define LP_NAV_CHROME_STARGATE_BAND_PAD_BOTTOM_DP 6.0f
+#define LP_NAV_CHROME_STARGATE_BAND_ITEM_SPACING_DP 8.0f
+#define LP_NAV_CHROME_STARGATE_CHEVRON_WIDTH_DP 14.0f
+#define LP_NAV_CHROME_STARGATE_CHEVRON_HEIGHT_DP 6.0f
+#define LP_NAV_CHROME_STARGATE_CHEVRON_CORNER_DP 2.0f
+#define LP_NAV_CHROME_STARGATE_TITLE_LETTER_SPACING_SP 1.4f
+#define LP_NAV_CHROME_STARGATE_DIVIDER_THICKNESS_DP 1.25f
+#define LP_NAV_CHROME_STARGATE_DIVIDER_ALPHA 0.55f
+#define LP_NAV_CHROME_STARGATE_BAND_BG_ALPHA 0.14f
+#define LP_NAV_CHROME_STARGATE_CONTENT_PAD_DP 12.0f
+#define LP_NAV_CHROME_STARGATE_CONTENT_SPACING_DP 8.0f
+
+/* Pip-Boy accent strip (ThemedToolPanel BOTTOM_TERMINAL /
+ * PIP_BOY body, iff PIP_BOY): full-width 2 dp accent bar
+ * above the header row. */
+#define LP_NAV_CHROME_PIP_BOY_STRIP_HEIGHT_DP 2.0f
+
+/* M3 Expressive accent bar (ThemedToolPanel BOTTOM_DOCK /
+ * LIQUID_GLASS / M3_EXPRESSIVE body, iff M3_EXPRESSIVE):
+ * 4x22 dp accent bar, corner 999 dp, + 10 dp spacer
+ * before the title column; title is Bold. */
+#define LP_NAV_CHROME_M3_ACCENT_BAR_WIDTH_DP 4.0f
+#define LP_NAV_CHROME_M3_ACCENT_BAR_HEIGHT_DP 22.0f
+#define LP_NAV_CHROME_M3_ACCENT_BAR_SPACER_DP 10.0f
+
+/* Panel close button (every panel body that has one):
+ * 48 dp minimum touch target, 18 dp close icon. */
+#define LP_NAV_CHROME_PANEL_CLOSE_MIN_DP 48.0f
+#define LP_NAV_CHROME_PANEL_CLOSE_ICON_DP 18.0f
+
+/* WorldChatBar outer geometry (pre-existing, unchanged
+ * by a60b1d1c — recorded here because the bar's shape /
+ * container / border tables are this cycle's subject):
+ * Column spacing 6 dp; input Row padding horizontal 4 /
+ * vertical 2 dp, items spaced 2 dp. */
+#define LP_NAV_CHROME_CHAT_COLUMN_SPACING_DP 6.0f
+#define LP_NAV_CHROME_CHAT_ROW_PAD_H_DP 4.0f
+#define LP_NAV_CHROME_CHAT_ROW_PAD_V_DP 2.0f
+#define LP_NAV_CHROME_CHAT_ROW_SPACING_DP 2.0f
+
+/* AdaptiveSplitCockpitPane header row (pre-existing,
+ * unchanged by a60b1d1c): padding horizontal 8 /
+ * vertical 6 dp; pane tabs spaced 6 dp. */
+#define LP_NAV_CHROME_SPLIT_HEADER_PAD_H_DP 8.0f
+#define LP_NAV_CHROME_SPLIT_HEADER_PAD_V_DP 6.0f
+#define LP_NAV_CHROME_SPLIT_TAB_SPACING_DP 6.0f
+
+/* ---- NavChrome colour roles (D-C348-2) --------------------- */
+/* A Material colorScheme slot (or the panel accent) that a
+ * resolver names. The Qt shell resolves the role against
+ * the active scheme; the alpha beside it is the
+ * copy(alpha = ...) from the Kotlin source. BLACK is a
+ * literal black (LCARS void), ACCENT is the panel
+ * accentColor (== cs.primary by default). */
+typedef enum LpNavChromeColorRole {
+    LP_NAV_COLOR_BLACK = 0,
+    LP_NAV_COLOR_BACKGROUND = 1,
+    LP_NAV_COLOR_SURFACE = 2,
+    LP_NAV_COLOR_SURFACE_CONTAINER = 3,
+    LP_NAV_COLOR_SURFACE_CONTAINER_LOW = 4,
+    LP_NAV_COLOR_SURFACE_CONTAINER_HIGH = 5,
+    LP_NAV_COLOR_ACCENT = 6,
+    LP_NAV_COLOR_PRIMARY = 7,
+    LP_NAV_COLOR_SECONDARY = 8,
+    LP_NAV_COLOR_ON_SURFACE = 9,
+    LP_NAV_COLOR_ON_SURFACE_VARIANT = 10,
+    LP_NAV_COLOR_OUTLINE_VARIANT = 11
+} LpNavChromeColorRole;
+
+/* ---- NavChrome panel layout variants ----------------------- */
+/* One value per distinct ThemedToolPanel body (the `when`
+ * in ThemedToolPanel, exhaustive over the 12 chromes):
+ *  LCARS_ELBOW — LCARS_SPLIT_FRAME (elbow spine + sweep
+ *    bar; pre-existing, D-C348-9).
+ *  TERMINAL_COLUMN — BOTTOM_TERMINAL / PIP_BOY (column;
+ *    + the 2 dp accent strip iff PIP_BOY).
+ *  STARGATE_BAND — STARGATE_COMMAND (chevron header band).
+ *  DOCK_CARD — BOTTOM_DOCK / LIQUID_GLASS / M3_EXPRESSIVE
+ *    (sculpted rounded card; + the 4x22 dp accent bar and
+ *    Bold title iff M3_EXPRESSIVE).
+ *  TOP_PIVOT / LEFT_RAIL / BOTTOM_EDITORIAL / ORBITAL_HUD /
+ *  COMPACT_DOCK — one body each, pre-existing (D-C348-9). */
+typedef enum LpToolPanelLayout {
+    LP_TOOL_PANEL_LAYOUT_LCARS_ELBOW = 0,
+    LP_TOOL_PANEL_LAYOUT_TERMINAL_COLUMN = 1,
+    LP_TOOL_PANEL_LAYOUT_STARGATE_BAND = 2,
+    LP_TOOL_PANEL_LAYOUT_DOCK_CARD = 3,
+    LP_TOOL_PANEL_LAYOUT_TOP_PIVOT = 4,
+    LP_TOOL_PANEL_LAYOUT_LEFT_RAIL = 5,
+    LP_TOOL_PANEL_LAYOUT_BOTTOM_EDITORIAL = 6,
+    LP_TOOL_PANEL_LAYOUT_ORBITAL_HUD = 7,
+    LP_TOOL_PANEL_LAYOUT_COMPACT_DOCK = 8
+} LpToolPanelLayout;
+
+/* Corner radii in dp for one NavChrome shape table entry.
+ * `is_rectangle` = 1 means RectangleShape (TOP_PIVOT) and
+ * the four radii are ignored (all 0). A pill is all four
+ * radii = 999 dp. LCARS panel corners are asymmetric
+ * (24/10/24/10); LCARS chat-bar corners are (20/10/20/10);
+ * LCARS feed corners are (16/8/8/8). */
+typedef struct LpNavChromeCorners {
+    int32_t is_rectangle;
+    float top_start_dp;
+    float top_end_dp;
+    float bottom_start_dp;
+    float bottom_end_dp;
+} LpNavChromeCorners;
+
+/* One container colour: a role + the copy(alpha = ...)
+ * from the Kotlin source (1.0 never occurs in these
+ * tables; the most opaque is 0.97). */
+typedef struct LpNavChromeContainer {
+    LpNavChromeColorRole role;
+    float alpha;
+} LpNavChromeContainer;
+
+/* One border: `present` = 0 means a null border (panel:
+ * LCARS_SPLIT_FRAME / TOP_PIVOT; chip: TOP_PIVOT).
+ * `color_alpha` is the alpha of the border colour; the
+ * focused chat border is alpha 1.0 (no copy applied). */
+typedef struct LpNavChromeBorder {
+    int32_t present;
+    float width_dp;
+    LpNavChromeColorRole color_role;
+    float color_alpha;
+} LpNavChromeBorder;
+
+/* Panel header colours (panelHeaderColors): which surface
+ * the background blends from (or ACCENT, opaque, for
+ * LCARS), the blend fraction toward the accent (0.0 =
+ * no blend — the bg IS the role), and which colour the
+ * foreground is ensured against the bg (ACCENT or
+ * ON_SURFACE, via lp_theme_ensure_min_contrast at
+ * WCAG_AA_TEXT). LCARS is the only opaque-accent bg. */
+typedef struct LpNavChromeHeader {
+    LpNavChromeColorRole bg_role;
+    float blend_fraction;
+    LpNavChromeColorRole fg_role;
+    int32_t bg_is_accent_opaque;
+} LpNavChromeHeader;
+
+/* HUD chip colours (hudChipColors): the foreground role
+ * and background role of the chip. When `active` the bg
+ * is the accent, opaque (bg_is_accent_opaque = 1); the
+ * foreground then comes from activeAccentForeground, which
+ * the shell computes with lp_theme_best_on_color — the fg
+ * role recorded here is the INACTIVE foreground rule. */
+typedef struct LpNavChromeChipColors {
+    LpNavChromeColorRole fg_role;
+    LpNavChromeColorRole bg_role;
+    int32_t bg_is_accent_opaque;
+} LpNavChromeChipColors;
+
+/*
+ * lp_nav_chrome_panel_shape — ThemedToolPanel `shape`
+ * (ThemedToolChrome.kt:157-171). corner_medium_dp /
+ * corner_large_dp are the pack's own corner values (e.g.
+ * Polished 16/22, Terminal 2/4, Metro 0/0); they must be
+ * finite and >= 0. Returns LP_INVALID_ARGUMENT for a NULL
+ * out, LP_NAV_CHROME_NONE, an out-of-range chrome, or a
+ * bad corner value.
+ */
+LpStatus lp_nav_chrome_panel_shape(LpLayoutNavChrome chrome,
+                                   float corner_medium_dp,
+                                   float corner_large_dp,
+                                   LpNavChromeCorners* out);
+
+/*
+ * lp_nav_chrome_panel_container — ThemedToolPanel
+ * `containerColor` (ThemedToolChrome.kt:173-184).
+ */
+LpStatus lp_nav_chrome_panel_container(LpLayoutNavChrome chrome,
+                                       LpNavChromeContainer* out);
+
+/*
+ * lp_nav_chrome_panel_border — ThemedToolPanel `border`
+ * (ThemedToolChrome.kt:186-197). present = 0 for
+ * LCARS_SPLIT_FRAME / TOP_PIVOT.
+ */
+LpStatus lp_nav_chrome_panel_border(LpLayoutNavChrome chrome,
+                                    LpNavChromeBorder* out);
+
+/*
+ * lp_nav_chrome_panel_elevated — the elevatedChrome val
+ * (ThemedToolChrome.kt:199-202): 1 for BOTTOM_DOCK /
+ * ORBITAL_HUD / LIQUID_GLASS / M3_EXPRESSIVE (tonal
+ * LP_NAV_CHROME_PANEL_TONAL_ELEVATION_DP, shadow
+ * LP_NAV_CHROME_PANEL_SHADOW_ELEVATION_DP), else 0.
+ * Unknown chrome returns 0.
+ */
+int32_t lp_nav_chrome_panel_elevated(LpLayoutNavChrome chrome);
+
+/*
+ * lp_nav_chrome_panel_layout — which ThemedToolPanel body
+ * the chrome renders (ThemedToolChrome.kt:213-640).
+ */
+LpStatus lp_nav_chrome_panel_layout(LpLayoutNavChrome chrome,
+                                    LpToolPanelLayout* out);
+
+/*
+ * lp_nav_chrome_panel_accent_strip — 1 iff PIP_BOY: the
+ * 2 dp accent strip at the top of the BOTTOM_TERMINAL /
+ * PIP_BOY body (ThemedToolChrome.kt:291-293). Else 0.
+ */
+int32_t lp_nav_chrome_panel_accent_strip(LpLayoutNavChrome chrome);
+
+/*
+ * lp_nav_chrome_panel_accent_bar — 1 iff M3_EXPRESSIVE:
+ * the 4x22 dp accent bar + 10 dp spacer in the
+ * BOTTOM_DOCK / LIQUID_GLASS / M3_EXPRESSIVE body
+ * (ThemedToolChrome.kt:375-388). Else 0.
+ */
+int32_t lp_nav_chrome_panel_accent_bar(LpLayoutNavChrome chrome);
+
+/*
+ * lp_nav_chrome_panel_title_bold — 1 iff M3_EXPRESSIVE:
+ * the DOCK_CARD title is titleMedium Bold; every other
+ * body uses the regular titleMedium (STARGATE's title is
+ * labelLarge Bold by its own layout, not this flag).
+ * Else 0.
+ */
+int32_t lp_nav_chrome_panel_title_bold(LpLayoutNavChrome chrome);
+
+/*
+ * lp_nav_chrome_panel_header — panelHeaderColors
+ * (ThemedToolChrome.kt:94-131). The shell turns the
+ * result into colours with lp_theme_blend(bg_role,
+ * accent, blend_fraction) + lp_theme_ensure_min_contrast
+ * (fg_role, bg, WCAG_AA_TEXT); for LCARS the bg IS the
+ * accent at alpha 1 and the fg is activeAccentForeground.
+ */
+LpStatus lp_nav_chrome_panel_header(LpLayoutNavChrome chrome,
+                                    LpNavChromeHeader* out);
+
+/*
+ * lp_nav_chrome_hud_chip_shape — ThemedHudChip `shape`
+ * (ThemedToolChrome.kt:738-749).
+ */
+LpStatus lp_nav_chrome_hud_chip_shape(LpLayoutNavChrome chrome,
+                                      LpNavChromeCorners* out);
+
+/*
+ * lp_nav_chrome_hud_chip_colors — hudChipColors
+ * (ThemedToolChrome.kt:691-722). `active` = isActive
+ * (selected ?: active). Active: bg accent opaque.
+ */
+LpStatus lp_nav_chrome_hud_chip_colors(LpLayoutNavChrome chrome,
+                                       int32_t active,
+                                       LpNavChromeChipColors* out);
+
+/*
+ * lp_nav_chrome_hud_chip_bg — ThemedHudChip `bg`
+ * (ThemedToolChrome.kt:752-766). Active returns the
+ * baseBg role from lp_nav_chrome_hud_chip_colors at
+ * alpha 1.0; inactive returns the per-chrome role +
+ * alpha table.
+ */
+LpStatus lp_nav_chrome_hud_chip_bg(LpLayoutNavChrome chrome,
+                                   int32_t active,
+                                   LpNavChromeContainer* out);
+
+/*
+ * lp_nav_chrome_hud_chip_border — ThemedHudChip `border`
+ * (ThemedToolChrome.kt:767-778). present = 0 for
+ * TOP_PIVOT. LCARS is 1.5 dp accent regardless of
+ * `active`; LEFT_RAIL / BOTTOM_EDITORIAL are 1 dp
+ * outlineVariant regardless of `active`.
+ */
+LpStatus lp_nav_chrome_hud_chip_border(LpLayoutNavChrome chrome,
+                                       int32_t active,
+                                       LpNavChromeBorder* out);
+
+/*
+ * lp_nav_chrome_chat_bar_shape — WorldChatBar `shape`
+ * (WorldChatBar.kt:425-441). corner_medium_dp /
+ * corner_large_dp are the pack's own corner values.
+ */
+LpStatus lp_nav_chrome_chat_bar_shape(LpLayoutNavChrome chrome,
+                                      float corner_medium_dp,
+                                      float corner_large_dp,
+                                      LpNavChromeCorners* out);
+
+/*
+ * lp_nav_chrome_chat_feed_shape — WorldChatBar
+ * `feedShape` for the mini feed above the bar
+ * (WorldChatBar.kt:443-451).
+ */
+LpStatus lp_nav_chrome_chat_feed_shape(LpLayoutNavChrome chrome,
+                                       float corner_medium_dp,
+                                       float corner_large_dp,
+                                       LpNavChromeCorners* out);
+
+/*
+ * lp_nav_chrome_chat_container — WorldChatBar
+ * `containerColor` (WorldChatBar.kt:453-460). Shared by
+ * the bar Surface and the mini feed.
+ */
+LpStatus lp_nav_chrome_chat_container(LpLayoutNavChrome chrome,
+                                      LpNavChromeContainer* out);
+
+/*
+ * lp_nav_chrome_chat_border — WorldChatBar `border`
+ * (WorldChatBar.kt:462-468). `input_focused` = 1 while
+ * the compose input has focus: the focused border is the
+ * full colour (alpha 1.0) except LCARS, whose focused
+ * colour is SECONDARY; the unfocused border carries the
+ * table alpha.
+ */
+LpStatus lp_nav_chrome_chat_border(LpLayoutNavChrome chrome,
+                                   int32_t input_focused,
+                                   LpNavChromeBorder* out);
+
+/*
+ * lp_nav_chrome_chat_elevated — WorldChatBar Surface
+ * tonalElevation (WorldChatBar.kt:512): 1 for BOTTOM_DOCK
+ * / ORBITAL_HUD (tonal
+ * LP_NAV_CHROME_CHAT_TONAL_ELEVATION_DP), else 0.
+ * LIQUID_GLASS / M3_EXPRESSIVE are NOT elevated here
+ * (D-C348-6). Unknown chrome returns 0.
+ */
+int32_t lp_nav_chrome_chat_elevated(LpLayoutNavChrome chrome);
+
+/*
+ * lp_nav_chrome_split_header_role — AdaptiveSplitCockpitPane
+ * `headerBg` role (AdaptiveSplitCockpit.kt:62-67):
+ * LCARS_SPLIT_FRAME -> SURFACE; BOTTOM_TERMINAL /
+ * PIP_BOY -> BACKGROUND; ORBITAL_HUD / LIQUID_GLASS /
+ * M3_EXPRESSIVE -> SURFACE_CONTAINER_HIGH;
+ * STARGATE_COMMAND -> SURFACE_CONTAINER_LOW; everything
+ * else (TOP_PIVOT, LEFT_RAIL, BOTTOM_EDITORIAL,
+ * COMPACT_DOCK, BOTTOM_DOCK, NONE, unknown) ->
+ * SURFACE_CONTAINER_LOW, matching the Kotlin `else`.
+ */
+LpNavChromeColorRole lp_nav_chrome_split_header_role(
+    LpLayoutNavChrome chrome);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Qt widget symbol (the panel,
+ * the chips, the chat bar, and the split pane are Qt 6
+ * shell UI — see docs/C348-NAVCHROME-PARAMETERS.md); no
+ * colour-computation symbol (roles only, D-C348-2 — the
+ * blend / ensure steps ride lp_theme_*); no haptic symbol
+ * (the send haptic is the W9 path, cycle 347); no focus
+ * symbol and no message-sent symbol (W9, cycle 347,
+ * D-C348-4); no max-width symbol (no such value exists
+ * in either WorldChatBar blob, D-C348-5); no
+ * VoiceCockpitPill / voice-mixer symbol (U32 voice engine
+ * owns it); no drawer-mount symbol (W8, cycle 347); no
+ * Filament / renderer symbol; no LCARS-interior /
+ * TOP_PIVOT-interior / LEFT_RAIL-interior /
+ * BOTTOM_EDITORIAL-interior / ORBITAL-interior /
+ * COMPACT_DOCK-interior geometry symbol (pre-existing
+ * bodies, D-C348-9); no live-scene symbol (the SceneStore
  * handle stays base-side until the export). */
 
 }
