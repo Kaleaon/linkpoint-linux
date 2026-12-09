@@ -2762,3 +2762,16 @@ add_executable(materials_harness
     tools/materials_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(materials_harness PRIVATE include)
+
+# c370_theme_harness — mirror cycle 370 (Dec 9, 2026):
+# Android 853f4c00 theme-data half — 5 new palettes (56),
+# 4 new layout packs + frutiger_aero merge (17), 12
+# FEATURED_COMBOS, glass-effects predicate + toggle
+# (pure data + default only, no session verb — D-C370-5).
+# Same standing as the other harnesses: a CONTRACT CHECK
+# ONLY. No Qt 6 build, no Filament on this VM, no live
+# leg (see docs/C370-THEME-PARAMETERS.md).
+add_executable(c370_theme_harness
+    tools/c370_theme_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(c370_theme_harness PRIVATE include)

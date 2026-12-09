@@ -18,20 +18,25 @@
  * Palettes.kt at a60b1d1c (mechanically transcribed,
  * never hand-typed), the 4 new layout packs with their
  * full geometry verbatim from LayoutPacks.kt at a60b1d1c,
- * the group counts 16/12/12/11, daylight ⟺ light over
+ * the group counts 16/12/12/11 at c337 (17/13/13/13
+ * at cycle 370), daylight ⟺ light over
  * all 51, the catalogue shape (51 palettes, 13 packs,
- * 663 combinations), the 6 FEATURED_COMBOS resolving
+ * 663 combinations at c337 — maintained forward by later
+ * cycles: 56 / 17 / 952 at cycle 370), the 6
+ * FEATURED_COMBOS resolving
  * against the catalogue, and the WCAG AA pri bars on the
  * 10 new raw pri values.
  *
  * Families follow the trunk's full 51-key FAMILIES table
  * in LayoutPacks.kt at a60b1d1c (TERMINAL 16 / CONSOLE
- * 12 / METAL 12 / DAYLIGHT 11): pipboy_green /
+ * 12 / METAL 12 / DAYLIGHT 11 at c337; 17 / 13 / 13 / 13
+ * at cycle 370): pipboy_green /
  * pipboy_blue / pipboy_white / synthwave / cyber_ice ->
  * TERMINAL_NEON; pipboy_amber / lcars_picard /
  * stargate_destiny -> CONSOLE_AMBER; liquid_sky /
  * pipboy_manual -> DAYLIGHT (both light, so the
- * daylight ⟺ light rule holds over all 51);
+ * daylight ⟺ light rule holds over all 51 at c337
+ * (over all 56 at cycle 370);
  * METAL_JEWEL gains nothing, stays 12.
  *
  * Packs: only pipboy has a design entry
@@ -64,7 +69,8 @@
  * the old 41 palettes are UNCHANGED by a60b1d1c (zero
  * removed lines in the Palettes.kt diff); Android counts
  * 12 packs x 51 palettes = 612 combinations, Linux
- * counts 13 x 51 = 663 — the trunk's orbital / compact
+ * counts 13 x 51 = 663 at c337 (17 x 56 = 952 at cycle
+ * 370) — the trunk's orbital / compact
  * packs stay out of this contract (cycle-80 note, no
  * design counterpart); lcars_picard bg is pure black
  * (0xFF000000) like lcars_tng; liquid_sky is the weakest
@@ -213,12 +219,12 @@ int main() {
     /* ---- Catalogue shape ------------------------------------- */
     {
         int count = -1;
-        check("C337 palette count is 51 (41 + 10)",
-              lp_theme_palette_count(&count) == 0 && count == 51);
-        check("C337 layout count is 13 (9 + 4)",
-              lp_theme_layout_count(&count) == 0 && count == 13);
-        check("C337 combinations are 663 (13 x 51)",
-              LP_THEME_COMBINATION_COUNT == 663 &&
+        check("C337 palette count is 56 (41 + 10 + 5 cycle 370)",
+              lp_theme_palette_count(&count) == 0 && count == 56);
+        check("C337 layout count is 17 (9 + 4 + 4 appended; frutiger_aero merged)",
+              lp_theme_layout_count(&count) == 0 && count == 17);
+        check("C337 combinations are 952 (17 x 56)",
+              LP_THEME_COMBINATION_COUNT == 952 &&
                   LP_THEME_COMBINATION_COUNT ==
                       LP_THEME_LAYOUT_PACK_COUNT * LP_THEME_PALETTE_COUNT);
     }
@@ -304,8 +310,8 @@ int main() {
         check("C337 index 8 is still press (old packs untouched)",
               lp_theme_layout_by_index(8, &p) == 0 &&
                   std::strcmp(p.key, "press") == 0);
-        check("C337 by_index 13 rejected",
-              lp_theme_layout_by_index(13, &p) != 0);
+        check("C337 by_index 17 rejected",
+              lp_theme_layout_by_index(17, &p) != 0);
     }
 
     /* ---- FEATURED_COMBOS resolve ----------------------------- */
@@ -336,7 +342,7 @@ int main() {
     check_pri_bar("pipboy_manual", 5.85);
     check_pri_bar("liquid_sky", 5.04);
 
-    /* ---- Group counts: 16 / 12 / 12 / 11 -------------------- */
+    /* ---- Group counts: 17 / 13 / 13 / 13 (cycle 370) ---------- */
     {
         int term = 0, cons = 0, metal = 0, day = 0;
         for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
@@ -350,15 +356,15 @@ int main() {
                 default: failures++; break;
             }
         }
-        check("C337 group TERMINAL_NEON is 16", term == 16);
-        check("C337 group CONSOLE_AMBER is 12", cons == 12);
-        check("C337 group METAL_JEWEL is 12", metal == 12);
-        check("C337 group DAYLIGHT is 11", day == 11);
-        check("C337 groups sum to 51",
-              term + cons + metal + day == 51);
+        check("C337 group TERMINAL_NEON is 17", term == 17);
+        check("C337 group CONSOLE_AMBER is 13", cons == 13);
+        check("C337 group METAL_JEWEL is 13", metal == 13);
+        check("C337 group DAYLIGHT is 13", day == 13);
+        check("C337 groups sum to 56",
+              term + cons + metal + day == 56);
     }
 
-    /* ---- daylight ⟺ light, both ways, over all 51 ------------ */
+    /* ---- daylight ⟺ light, both ways, over all 56 ------------ */
     {
         int bad = 0;
         for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
@@ -366,7 +372,7 @@ int main() {
             if (lp_theme_palette_by_index(i, &p) != 0) { bad++; continue; }
             if ((p.family == LP_PALETTE_FAMILY_DAYLIGHT) != (p.light != 0)) bad++;
         }
-        check("C337 daylight ⟺ light over all 51 palettes", bad == 0);
+        check("C337 daylight ⟺ light over all 56 palettes", bad == 0);
     }
 
     /* ---- Old 41 palettes unchanged --------------------------- */
@@ -393,17 +399,18 @@ int main() {
         check("C337 unknown token key rejected",
               token("pipboy_green", "nope", &v) != 0);
         LpPaletteDef oob{};
-        check("C337 by_index 51 rejected",
-              lp_theme_palette_by_index(51, &oob) != 0);
+        check("C337 by_index 56 rejected",
+              lp_theme_palette_by_index(56, &oob) != 0);
     }
 
     std::printf("c337_theme_harness: %s (%d checks, %d failures)\n",
                 failures == 0 ? "all stub checks passed (230 cycle-337 "
                                 "token values from Palettes.kt at "
                                 "a60b1d1c, 4 new layout packs from "
-                                "LayoutPacks.kt, groups 16/12/12/11, "
-                                "daylight-light rule over 51, 6 featured "
-                                "combos resolve, no live leg claimed)"
+                                "LayoutPacks.kt, groups 17/13/13/13, "
+                                "daylight-light rule over 56, 6 featured "
+                                "combos resolve (12 in the catalogue at "
+                                "cycle 370), no live leg claimed)"
                               : "FAILED",
                 checks, failures);
     if (failures != 0) {

@@ -21,7 +21,9 @@
  *    palettes (41 -> 51) ARE pinned here since cycle 355
  *    (D-C350-8 CLOSED) — see the D-C350-8 section in
  *    main(): picker count 51, 6 featured-combo palettes
- *    resolve, full 51-key family cross-check.
+ *    resolve, full 51-key family cross-check. Cycle 370
+ *    (Android 853f4c00) moves the catalogue to 56
+ *    palettes / 17 packs and the combos to 12 entries.
  * The Android parity spec does NOT exist — this harness pins
  * the diff directly, as cycles 347/348/349 did.
  *
@@ -51,13 +53,16 @@
  *    pre-formatTitle — D-C350-3); second badge CRT ON/OFF
  *    (Pip-Boy) vs Daylight/Dark (others, role INFO); CRT
  *    overlay iff Pip-Boy AND CRT enabled.
- *  - Featured combos: the 6-entry catalogue in source
+ *  - Featured combos: the 12-entry catalogue in source
  *    order (id / label / layout key / palette key) and the
- *    exact key-pair selection rule (D-C350-5).
+ *    exact key-pair selection rule (D-C350-5). Cycle 370
+ *    (Android 853f4c00, D-C370-7): liquid_glass_light
+ *    moved first, metro_zune_hd + the 5 classic skins
+ *    appended.
  *  - Layout-pack section title "Layout Pack (N)" and the
  *    verbatim subtitle with the palette count as a
- *    parameter (Android 51 at a60b1d1c; Linux pins 51
- *    since cycle 355 — LP_APPEARANCE_PALETTE_COUNT,
+ *    parameter (Android 56 at 853f4c00; Linux pins 56
+ *    since cycle 370 — LP_APPEARANCE_PALETTE_COUNT,
  *    D-C350-8 CLOSED).
  *  - CRT switch row: visible iff Pip-Boy AND a toggle
  *    handler exists; title / summary / test tag verbatim;
@@ -316,24 +321,26 @@ static void check_argb(const char* name, uint32_t got, uint32_t want) {
  * keys below; anything else dark -> METAL_JEWEL. The
  * harness re-derives the family from (light, key) and
  * compares it with the catalogue's family column for all
- * 51 palettes — a hand-maintained family column cannot
+ * 56 palettes (cycle 370) — a hand-maintained family column
+ * cannot
  * drift from the trunk rule without failing here. The
  * light flags themselves are pinned independently: the
  * 10 new palettes in kPickerNew below, the old 41 in
  * the d220/d206 harnesses. */
-static const char* kTerminalKeys[16] = {
+static const char* kTerminalKeys[17] = {
     "ink", "metro", "noir", "aurora", "slatec", "cyberv",
     "phosphor", "metro_cyan", "metro_zune",
     "material_design_dark", "liquid_glass_dark",
     "pipboy_green", "pipboy_blue", "pipboy_white",
-    "synthwave", "cyber_ice",
+    "synthwave", "cyber_ice", "winamp_classic",
 };
 
-static const char* kConsoleKeys[12] = {
+static const char* kConsoleKeys[13] = {
     "lcars", "amber", "crimson", "obsidian_copper",
     "lcars_tng", "stargate_atlantis", "stargate_sg1",
     "forest", "royalb",
     "pipboy_amber", "lcars_picard", "stargate_destiny",
+    "aero_aurora",
 };
 
 static int key_in_set(const char* key, const char* const* set, int n) {
@@ -345,9 +352,9 @@ static int key_in_set(const char* key, const char* const* set, int n) {
 
 static LpPaletteFamily picker_family_for(const char* key, int32_t light) {
     if (light != 0) return LP_PALETTE_FAMILY_DAYLIGHT;
-    if (key_in_set(key, kTerminalKeys, 16))
+    if (key_in_set(key, kTerminalKeys, 17))
         return LP_PALETTE_FAMILY_TERMINAL_NEON;
-    if (key_in_set(key, kConsoleKeys, 12))
+    if (key_in_set(key, kConsoleKeys, 13))
         return LP_PALETTE_FAMILY_CONSOLE_AMBER;
     return LP_PALETTE_FAMILY_METAL_JEWEL;
 }
@@ -389,24 +396,34 @@ static const PickerNewPalette kPickerNew[10] = {
       LP_PALETTE_FAMILY_DAYLIGHT },
 };
 
-/* The 6 featured-combo palettes' families (LayoutPacks.kt
+/* The 12 featured-combo palettes' families (LayoutPacks.kt
  * family() rule) + the trunk PaletteFamily.label strings
  * the picker shows as the first badge. Combo order is
- * the catalogue order (pipboy_3000, mojave_amber,
- * stargate_atlantis, liquid_glass_light,
+ * the catalogue order at cycle 370 (liquid_glass_light,
+ * pipboy_3000, mojave_amber, metro_zune_hd,
+ * winamp_classic_combo, win95_desktop, frutiger_aero_glass,
+ * psp_xmb_wave, mac_aqua_gel, stargate_atlantis,
  * m3_expressive_dark, lcars_tng). */
-static const LpPaletteFamily kComboFamily[6] = {
+static const LpPaletteFamily kComboFamily[12] = {
+    LP_PALETTE_FAMILY_DAYLIGHT,
     LP_PALETTE_FAMILY_TERMINAL_NEON,
     LP_PALETTE_FAMILY_CONSOLE_AMBER,
-    LP_PALETTE_FAMILY_CONSOLE_AMBER,
+    LP_PALETTE_FAMILY_TERMINAL_NEON,
+    LP_PALETTE_FAMILY_TERMINAL_NEON,
     LP_PALETTE_FAMILY_DAYLIGHT,
+    LP_PALETTE_FAMILY_CONSOLE_AMBER,
+    LP_PALETTE_FAMILY_METAL_JEWEL,
+    LP_PALETTE_FAMILY_DAYLIGHT,
+    LP_PALETTE_FAMILY_CONSOLE_AMBER,
     LP_PALETTE_FAMILY_TERMINAL_NEON,
     LP_PALETTE_FAMILY_CONSOLE_AMBER,
 };
 
-static const char* kComboFamilyLabel[6] = {
-    "Terminal & Neon", "Console & Amber", "Console & Amber",
+static const char* kComboFamilyLabel[12] = {
     "Daylight", "Terminal & Neon", "Console & Amber",
+    "Terminal & Neon", "Terminal & Neon", "Daylight",
+    "Console & Amber", "Metal & Jewel", "Daylight",
+    "Console & Amber", "Terminal & Neon", "Console & Amber",
 };
 
 /* Swatch tokens (bg/pri/sec) for the two NEW palettes that
@@ -1023,27 +1040,37 @@ int main() {
               0);
 
     /* ---- featured combos: catalogue ---------------------- */
-    check_int("featuredComboCount is 6",
-              lp_appearance_featured_combo_count(), 6);
+    check_int("featuredComboCount is 12",
+              lp_appearance_featured_combo_count(), 12);
     {
-        static const char* kIds[6] = {
-            "pipboy_3000", "mojave_amber", "stargate_atlantis",
-            "liquid_glass_light", "m3_expressive_dark", "lcars_tng",
+        /* Cycle 370 (Android 853f4c00, D-C370-7): 12 combos
+         * in LayoutPacks.kt head source order. */
+        static const char* kIds[12] = {
+            "liquid_glass_light", "pipboy_3000", "mojave_amber",
+            "metro_zune_hd", "winamp_classic_combo", "win95_desktop",
+            "frutiger_aero_glass", "psp_xmb_wave", "mac_aqua_gel",
+            "stargate_atlantis", "m3_expressive_dark", "lcars_tng",
         };
-        static const char* kLabels[6] = {
-            "Pip-Boy 3000", "Mojave Amber", "Stargate Atlantis",
-            "Liquid Glass", "M3 Expressive", "LCARS TNG",
+        static const char* kLabels[12] = {
+            "Liquid Glass", "Pip-Boy 3000", "Mojave Amber",
+            "Zune Metro", "Winamp 2.x", "Windows 95",
+            "Frutiger Aero", "PSP XMB", "Mac OS Aqua",
+            "Stargate Atlantis", "M3 Expressive", "LCARS TNG",
         };
-        static const char* kLayouts[6] = {
-            "pipboy", "pipboy", "stargate",
-            "liquid_glass", "m3_expressive", "lcars",
+        static const char* kLayouts[12] = {
+            "liquid_glass", "pipboy", "pipboy",
+            "metro", "winamp", "win95",
+            "frutiger_aero", "psp_xmb", "mac_aqua",
+            "stargate", "m3_expressive", "lcars",
         };
-        static const char* kPalettes[6] = {
-            "pipboy_green", "pipboy_amber", "stargate_atlantis",
-            "liquid_glass", "material_design_dark", "lcars_tng",
+        static const char* kPalettes[12] = {
+            "liquid_glass", "pipboy_green", "pipboy_amber",
+            "metro_zune", "winamp_classic", "win95_classic",
+            "aero_aurora", "xmb_wave", "aqua_pinstripe",
+            "stargate_atlantis", "material_design_dark", "lcars_tng",
         };
         LpAppearanceFeaturedCombo combo{};
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 12; i++) {
             std::snprintf(name, sizeof(name),
                           "featuredCombo[%d] rc", i);
             check_status(name, lp_appearance_featured_combo_at(i, &combo),
@@ -1064,8 +1091,8 @@ int main() {
         check_status("featuredCombo index -1",
                      lp_appearance_featured_combo_at(-1, &combo),
                      LP_INVALID_ARGUMENT);
-        check_status("featuredCombo index 6",
-                     lp_appearance_featured_combo_at(6, &combo),
+        check_status("featuredCombo index 12",
+                     lp_appearance_featured_combo_at(12, &combo),
                      LP_INVALID_ARGUMENT);
         check_status("featuredCombo NULL out",
                      lp_appearance_featured_combo_at(0, nullptr),
@@ -1077,17 +1104,17 @@ int main() {
         int32_t sel = -1;
         check_status("comboSelected match rc",
                      lp_appearance_featured_combo_is_selected(
-                         0, "pipboy", "pipboy_green", &sel),
+                         1, "pipboy", "pipboy_green", &sel),
                      LP_OK);
         check_int("comboSelected match is 1", sel, 1);
         check_status("comboSelected layout mismatch rc",
                      lp_appearance_featured_combo_is_selected(
-                         0, "stargate", "pipboy_green", &sel),
+                         1, "stargate", "pipboy_green", &sel),
                      LP_OK);
         check_int("comboSelected layout mismatch is 0", sel, 0);
         check_status("comboSelected palette mismatch rc",
                      lp_appearance_featured_combo_is_selected(
-                         0, "pipboy", "pipboy_amber", &sel),
+                         1, "pipboy", "pipboy_amber", &sel),
                      LP_OK);
         check_int("comboSelected palette mismatch is 0", sel, 0);
         check_status("comboSelected both mismatch rc",
@@ -1095,13 +1122,13 @@ int main() {
                          5, "pipboy", "pipboy_green", &sel),
                      LP_OK);
         check_int("comboSelected both mismatch is 0", sel, 0);
-        check_status("comboSelected index 6",
+        check_status("comboSelected index 12",
                      lp_appearance_featured_combo_is_selected(
-                         6, "pipboy", "pipboy_green", &sel),
+                         12, "pipboy", "pipboy_green", &sel),
                      LP_INVALID_ARGUMENT);
         check_status("comboSelected NULL layout",
                      lp_appearance_featured_combo_is_selected(
-                         0, nullptr, "pipboy_green", &sel),
+                         1, nullptr, "pipboy_green", &sel),
                      LP_INVALID_ARGUMENT);
     }
 
@@ -1143,6 +1170,14 @@ int main() {
               "Structural geometry, framing, typography and navigation "
               "chrome \xe2\x80\x94 pairs independently with any of the "
               "51 colour presets.");
+    check_status("sectionSubtitle (56) rc",
+                 lp_appearance_layout_pack_section_subtitle(
+                     56, buf, sizeof(buf)),
+                 LP_OK);
+    check_str("sectionSubtitle (56)", buf,
+              "Structural geometry, framing, typography and navigation "
+              "chrome \xe2\x80\x94 pairs independently with any of the "
+              "56 colour presets.");
     check_status("sectionSubtitle count 0",
                  lp_appearance_layout_pack_section_subtitle(
                      0, buf, sizeof(buf)),
@@ -1197,35 +1232,35 @@ int main() {
      * catalogue: colour values live in lp_theme_* (the
      * c337 harness pins all 230 token values) and are
      * NOT duplicated in this file. What this section
-     * pins is the picker's side: its count is 51, the 6
+     * pins is the picker's side: its count is 56, the 12
      * featured-combo palettes resolve in the picker
      * catalogue with their families + labels + swatch
      * tokens, the 10 new palettes' identity is present,
-     * and the full 51-key family partition matches the
+     * and the full 56-key family partition matches the
      * trunk family() rule with zero drift. by_key falls
      * back to a default on an unknown key and still
      * returns 0, so every "resolves" check below pairs
      * the rc with a key round-trip — the round-trip is
      * the proof, not the rc. */
-    check_int("pickerPaletteCount LP_APPEARANCE_PALETTE_COUNT is 51",
-              LP_APPEARANCE_PALETTE_COUNT, 51);
+    check_int("pickerPaletteCount LP_APPEARANCE_PALETTE_COUNT is 56",
+              LP_APPEARANCE_PALETTE_COUNT, 56);
     check_int("pickerPaletteCount equals LP_THEME_PALETTE_COUNT",
               LP_APPEARANCE_PALETTE_COUNT, LP_THEME_PALETTE_COUNT);
     {
         int count = -1;
         check_int("pickerPaletteCount lp_theme_palette_count rc",
                   lp_theme_palette_count(&count), 0);
-        check_int("pickerPaletteCount lp_theme_palette_count is 51",
-                  count, 51);
+        check_int("pickerPaletteCount lp_theme_palette_count is 56",
+                  count, 56);
     }
     check_status("sectionSubtitle (LP_APPEARANCE_PALETTE_COUNT) rc",
                  lp_appearance_layout_pack_section_subtitle(
                      LP_APPEARANCE_PALETTE_COUNT, buf, sizeof(buf)),
                  LP_OK);
-    check_str("sectionSubtitle Linux count is 51 colour presets.", buf,
+    check_str("sectionSubtitle Linux count is 56 colour presets.", buf,
               "Structural geometry, framing, typography and navigation "
               "chrome \xe2\x80\x94 pairs independently with any of the "
-              "51 colour presets.");
+              "56 colour presets.");
 
     /* ---- D-C350-8: the 10 new palettes' identity ------------ */
     for (int i = 0; i < 10; i++) {
@@ -1247,15 +1282,19 @@ int main() {
 
     /* ---- D-C350-8: featured-combo palettes resolve ---------- */
     {
-        static const char* kComboPalettes[6] = {
-            "pipboy_green", "pipboy_amber", "stargate_atlantis",
-            "liquid_glass", "material_design_dark", "lcars_tng",
+        static const char* kComboPalettes[12] = {
+            "liquid_glass", "pipboy_green", "pipboy_amber",
+            "metro_zune", "winamp_classic", "win95_classic",
+            "aero_aurora", "xmb_wave", "aqua_pinstripe",
+            "stargate_atlantis", "material_design_dark", "lcars_tng",
         };
-        static const char* kComboLayouts[6] = {
-            "pipboy", "pipboy", "stargate",
-            "liquid_glass", "m3_expressive", "lcars",
+        static const char* kComboLayouts[12] = {
+            "liquid_glass", "pipboy", "pipboy",
+            "metro", "winamp", "win95",
+            "frutiger_aero", "psp_xmb", "mac_aqua",
+            "stargate", "m3_expressive", "lcars",
         };
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 12; i++) {
             LpLayoutPack layout{};
             LpPaletteDef pal{};
             std::snprintf(name, sizeof(name),
@@ -1354,20 +1393,20 @@ int main() {
                 default: failures++; break;
             }
         }
-        check_int("pickerFamily TERMINAL_NEON count is 16", term, 16);
+        check_int("pickerFamily TERMINAL_NEON count is 17", term, 17);
         check_int("pickerFamily TERMINAL_NEON is LP_PRESET_GROUP_COUNT_TERMINAL_NEON",
                   term, LP_PRESET_GROUP_COUNT_TERMINAL_NEON);
-        check_int("pickerFamily CONSOLE_AMBER count is 12", cons, 12);
+        check_int("pickerFamily CONSOLE_AMBER count is 13", cons, 13);
         check_int("pickerFamily CONSOLE_AMBER is LP_PRESET_GROUP_COUNT_CONSOLE_AMBER",
                   cons, LP_PRESET_GROUP_COUNT_CONSOLE_AMBER);
-        check_int("pickerFamily METAL_JEWEL count is 12", metal, 12);
+        check_int("pickerFamily METAL_JEWEL count is 13", metal, 13);
         check_int("pickerFamily METAL_JEWEL is LP_PRESET_GROUP_COUNT_METAL_JEWEL",
                   metal, LP_PRESET_GROUP_COUNT_METAL_JEWEL);
-        check_int("pickerFamily DAYLIGHT count is 11", day, 11);
+        check_int("pickerFamily DAYLIGHT count is 13", day, 13);
         check_int("pickerFamily DAYLIGHT is LP_PRESET_GROUP_COUNT_DAYLIGHT",
                   day, LP_PRESET_GROUP_COUNT_DAYLIGHT);
-        check_int("pickerFamily groups sum to 51",
-                  term + cons + metal + day, 51);
+        check_int("pickerFamily groups sum to 56",
+                  term + cons + metal + day, 56);
         {
             static const LpPaletteFamily kFams[5] = {
                 LP_PALETTE_FAMILY_ALL,
@@ -1376,7 +1415,7 @@ int main() {
                 LP_PALETTE_FAMILY_METAL_JEWEL,
                 LP_PALETTE_FAMILY_DAYLIGHT,
             };
-            static const int kFamCounts[5] = { 51, 16, 12, 12, 11 };
+            static const int kFamCounts[5] = { 56, 17, 13, 13, 13 };
             for (int i = 0; i < 5; i++) {
                 int c = -1;
                 std::snprintf(name, sizeof(name),

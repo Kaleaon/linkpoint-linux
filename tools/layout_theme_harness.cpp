@@ -7,10 +7,11 @@
  * the GitHub API route this cycle; catalogue authority is
  * linkpoint-design design §7 + docs/layout-variations.json
  * (9 design packs + 4 cycle-337 trunk packs) + Palettes.kt
- * (51 palettes at a60b1d1c —
+ * (56 palettes at 853f4c00 —
  * 24 at 4c7ea6f7, +6 in the cycle-80 extension below,
  * +11 design D220 in mirror cycle 234, +10 in mirror
- * cycle 337, ported from src/theme/palettes.js)).
+ * cycle 337, +5 in mirror cycle 370, ported from
+ * src/theme/palettes.js)).
  *
  * SPDX-License-Identifier: MIT
  *
@@ -32,7 +33,7 @@
  * The scheme-builder MODEL (Theme.kt
  * buildLinkpointColorScheme / buildLinkpointExtraColors,
  * transcribed here as a labelled local model) replays the
- * Android builder over all 13 layouts x 51 palettes = 663
+ * Android builder over all 17 layouts x 56 palettes = 952
  * combinations and asserts the Android test's matrix
  * (ThemeAndLayoutTest: 19 text pairs >= 4.45, 8 chrome
  * pairs >= 2.95, LCARS void rule, no M3 default-purple
@@ -58,9 +59,9 @@
  * LP_THEME_VALUE_UNPINNED and geometry_pinned == 0;
  * Android's renamed keys (polished, rule_rail) map to
  * design ids (modern_glass, art_deco) and never appear
- * in the contract; the shipped palette count is 51, not
- * the registry's 37 — the trunk now ships all 51 keys in
- * its FAMILIES table (cycle 337); unknown keys fall back at READ
+ * in the contract; the shipped palette count is 56, not
+ * the registry's 37 — the trunk now ships all 56 keys in
+ * its FAMILIES table (cycle 370); unknown keys fall back at READ
  * time (modern_glass / ink), exactly as Android's byKey;
  * test thresholds 4.45 / 2.95 are float tolerance, not a
  * weaker rule — enforcement stays 4.5 / 3.0; colour
@@ -165,12 +166,24 @@ static const ExpectedPack kExpectedPacks[LP_THEME_LAYOUT_PACK_COUNT] = {
       LP_FONT_SANS, LP_FONT_SANS, "Antonio", "Nunito Sans",
       12.0f, 20.0f, 28.0f, 0.0f, 1, 1, 8.0f, 1.5f,
       LP_HEADLINE_BOLD, 1 },
+    /* Cycle-370 merge (Android 853f4c00, mirror cycle
+     * 370, D-C370-2): the trunk LANDED frutiger_aero, so
+     * this design placeholder is now the trunk pack —
+     * geometry verbatim from LayoutPacks.kt (10/14/18 dp
+     * corners, 1 dp border, 10 dp spacing, 0.2 tracking),
+     * nav_chrome FRUTIGER_AERO, geometry_pinned 0 -> 1.
+     * Design classification stays design-pinned (TABS /
+     * ROUNDED / COMFORTABLE, "Nunito Sans"). DIVERGENCE
+     * RECORDED: the design pins corner endpoints 12/18
+     * ("12-18px curved corners") while the trunk ships
+     * cornerSmall 10 (large matches at 18); the row
+     * carries trunk geometry. */
     { "frutiger_aero", "Frutiger Aero", LP_NAV_MODEL_TABS,
-      LP_CORNER_ROUNDED, LP_DENSITY_COMFORTABLE, LP_NAV_CHROME_NONE,
+      LP_CORNER_ROUNDED, LP_DENSITY_COMFORTABLE, LP_NAV_CHROME_FRUTIGER_AERO,
       LP_FONT_SANS, LP_FONT_SANS, "Nunito Sans", "Nunito Sans",
-      12.0f, LP_THEME_VALUE_UNPINNED, 18.0f, LP_THEME_VALUE_UNPINNED,
-      0, 0, LP_THEME_VALUE_UNPINNED, LP_THEME_VALUE_UNPINNED,
-      LP_HEADLINE_SEMIBOLD, 0 },
+      10.0f, 14.0f, 18.0f, 1.0f,
+      0, 0, 10.0f, 0.2f,
+      LP_HEADLINE_SEMIBOLD, 1 },
     { "art_deco", "Art Deco", LP_NAV_MODEL_RAIL, LP_CORNER_SHARP,
       LP_DENSITY_COMPACT, LP_NAV_CHROME_LEFT_RAIL,
       LP_FONT_SANS, LP_FONT_SANS, "Jost", "Jost",
@@ -231,6 +244,32 @@ static const ExpectedPack kExpectedPacks[LP_THEME_LAYOUT_PACK_COUNT] = {
       LP_FONT_SANS, LP_FONT_SANS, "Roboto", "Roboto",
       12.0f, 20.0f, 28.0f, 1.0f, 0, 0, 12.0f, 0.1f,
       LP_HEADLINE_BOLD, 1 },
+    /* Cycle-370 extension (Android 853f4c00, mirror cycle
+     * 370): 4 new trunk packs, appended in trunk order
+     * (frutiger_aero is the design row above, landed by
+     * the trunk — D-C370-2, NOT appended). Geometry
+     * verbatim from LayoutPacks.kt; nav / corner /
+     * density / fonts are trunk-mapped (D-C370-2). */
+    { "winamp", "Winamp Classic", LP_NAV_MODEL_TABS, LP_CORNER_SHARP,
+      LP_DENSITY_COMPACT, LP_NAV_CHROME_WINAMP_CLASSIC,
+      LP_FONT_MONO, LP_FONT_MONO, "Monospace", "Monospace",
+      0.0f, 1.0f, 2.0f, 1.5f, 0, 1, 8.0f, 1.1f,
+      LP_HEADLINE_BOLD, 1 },
+    { "win95", "Windows 95", LP_NAV_MODEL_TABS, LP_CORNER_SHARP,
+      LP_DENSITY_COMPACT, LP_NAV_CHROME_WIN95_CLASSIC,
+      LP_FONT_SANS, LP_FONT_SANS, "Sans Serif", "Sans Serif",
+      0.0f, 0.0f, 0.0f, 1.5f, 0, 0, 8.0f, 0.0f,
+      LP_HEADLINE_BOLD, 1 },
+    { "psp_xmb", "PSP XMB", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED,
+      LP_DENSITY_COMPACT, LP_NAV_CHROME_PSP_XMB,
+      LP_FONT_SANS, LP_FONT_SANS, "Sans Serif", "Sans Serif",
+      8.0f, 12.0f, 16.0f, 0.75f, 0, 0, 10.0f, 0.45f,
+      LP_HEADLINE_LIGHT, 1 },
+    { "mac_aqua", "Mac OS Aqua", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED,
+      LP_DENSITY_COMPACT, LP_NAV_CHROME_MAC_AQUA,
+      LP_FONT_SANS, LP_FONT_SANS, "Sans Serif", "Sans Serif",
+      8.0f, 12.0f, 16.0f, 1.0f, 0, 0, 10.0f, 0.15f,
+      LP_HEADLINE_SEMIBOLD, 1 },
 };
 
 /* Expected palette catalogue — trunk order (Palettes.kt),
@@ -305,6 +344,15 @@ static const ExpectedPalette kExpectedPalettes[LP_THEME_PALETTE_COUNT] = {
     { "stargate_destiny", "Stargate Destiny", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER },
     { "pipboy_manual", "Pip-Boy Field Manual", 1, LP_PALETTE_FAMILY_DAYLIGHT },
     { "liquid_sky", "Liquid Sky Daylight", 1, LP_PALETTE_FAMILY_DAYLIGHT },
+    /* Cycle-370 extension (Android 853f4c00, mirror cycle
+     * 370): 5 new trunk palettes, trunk order. Families
+     * per the trunk's full 56-key FAMILIES table
+     * (D-C370-3). */
+    { "winamp_classic", "Winamp Classic LED", 0, LP_PALETTE_FAMILY_TERMINAL_NEON },
+    { "aero_aurora", "Aero Aurora Glass", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER },
+    { "xmb_wave", "XMB Midnight Wave", 0, LP_PALETTE_FAMILY_METAL_JEWEL },
+    { "win95_classic", "Windows 95 Classic", 1, LP_PALETTE_FAMILY_DAYLIGHT },
+    { "aqua_pinstripe", "Mac OS Aqua Pinstripe", 1, LP_PALETTE_FAMILY_DAYLIGHT },
 };
 
 static int token(const char* palette_key, const char* token_key, uint32_t* out) {
@@ -315,10 +363,10 @@ int main() {
     std::printf("lp_base_version: %s\n", lp_base_version());
 
     /* ---- Constants ------------------------------------------- */
-    check("constants: 13 layout packs", LP_THEME_LAYOUT_PACK_COUNT == 13);
-    check("constants: 51 palettes", LP_THEME_PALETTE_COUNT == 51);
-    check("constants: 663 combinations (13 x 51, not 612)",
-          LP_THEME_COMBINATION_COUNT == 663 &&
+    check("constants: 17 layout packs", LP_THEME_LAYOUT_PACK_COUNT == 17);
+    check("constants: 56 palettes", LP_THEME_PALETTE_COUNT == 56);
+    check("constants: 952 combinations (17 x 56 — exactly Android's)",
+          LP_THEME_COMBINATION_COUNT == 952 &&
               LP_THEME_COMBINATION_COUNT ==
                   LP_THEME_LAYOUT_PACK_COUNT * LP_THEME_PALETTE_COUNT);
     check("constants: 23 tokens", LP_THEME_TOKEN_COUNT == 23);
@@ -363,11 +411,11 @@ int main() {
     /* ---- Layout catalogue ------------------------------------ */
     {
         int n = -1;
-        check("layout count is 13",
-              lp_theme_layout_count(&n) == 0 && n == 13);
+        check("layout count is 17",
+              lp_theme_layout_count(&n) == 0 && n == 17);
         check("layout count rejects NULL",
               lp_theme_layout_count(nullptr) != 0);
-        int seen_chrome[11] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        int seen_chrome[18] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
         for (int i = 0; i < LP_THEME_LAYOUT_PACK_COUNT; i++) {
             LpLayoutPack got;
             char tag[96];
@@ -416,7 +464,7 @@ int main() {
             check(tag, lp_theme_layout_by_key(e.key, &by_key) == 0 &&
                           std::strcmp(by_key.key, e.key) == 0);
         }
-        check("layout: 10 distinct landed chrome values, 3 NONE (unlanded)",
+        check("layout: 15 distinct landed chrome values, 2 NONE (unlanded)",
               seen_chrome[LP_NAV_CHROME_BOTTOM_DOCK] == 1 &&
                   seen_chrome[LP_NAV_CHROME_BOTTOM_TERMINAL] == 1 &&
                   seen_chrome[LP_NAV_CHROME_LCARS_SPLIT_FRAME] == 1 &&
@@ -426,7 +474,12 @@ int main() {
                   seen_chrome[LP_NAV_CHROME_PIP_BOY] == 1 &&
                   seen_chrome[LP_NAV_CHROME_STARGATE_COMMAND] == 1 &&
                   seen_chrome[LP_NAV_CHROME_LIQUID_GLASS] == 1 &&
-                  seen_chrome[LP_NAV_CHROME_M3_EXPRESSIVE] == 1);
+                  seen_chrome[LP_NAV_CHROME_M3_EXPRESSIVE] == 1 &&
+                  seen_chrome[LP_NAV_CHROME_WINAMP_CLASSIC] == 1 &&
+                  seen_chrome[LP_NAV_CHROME_WIN95_CLASSIC] == 1 &&
+                  seen_chrome[LP_NAV_CHROME_FRUTIGER_AERO] == 1 &&
+                  seen_chrome[LP_NAV_CHROME_PSP_XMB] == 1 &&
+                  seen_chrome[LP_NAV_CHROME_MAC_AQUA] == 1);
         check("layout: exactly one void pack (lcars)",
               [&] {
                   int voids = 0;
@@ -437,7 +490,7 @@ int main() {
                   }
                   return voids == 1;
               }());
-        check("layout: exactly three unpinned packs (frutiger_aero, material3, cyberpunk)",
+        check("layout: exactly two unpinned packs (material3, cyberpunk)",
               [&] {
                   int unpinned = 0;
                   for (int i = 0; i < LP_THEME_LAYOUT_PACK_COUNT; i++) {
@@ -445,7 +498,7 @@ int main() {
                       if (lp_theme_layout_by_index(i, &p) == 0 && !p.geometry_pinned)
                           unpinned++;
                   }
-                  return unpinned == 3;
+                  return unpinned == 2;
               }());
         LpLayoutPack dflt;
         check("layout: unknown key falls back to modern_glass (Android byKey)",
@@ -460,9 +513,9 @@ int main() {
               lp_theme_layout_by_key("rule_rail", &dflt) == 0 &&
                   std::strcmp(dflt.key, "modern_glass") == 0);
         LpLayoutPack oob;
-        check("layout: by_index -1 / 13 rejected",
+        check("layout: by_index -1 / 17 rejected",
               lp_theme_layout_by_index(-1, &oob) != 0 &&
-                  lp_theme_layout_by_index(13, &oob) != 0);
+                  lp_theme_layout_by_index(17, &oob) != 0);
         check("layout: by_index NULL out rejected",
               lp_theme_layout_by_index(0, nullptr) != 0);
         check("layout: by_key NULL out rejected",
@@ -471,8 +524,8 @@ int main() {
     /* ---- Palette catalogue ----------------------------------- */
     {
         int n = -1;
-        check("palette count is 51",
-              lp_theme_palette_count(&n) == 0 && n == 51);
+        check("palette count is 56",
+              lp_theme_palette_count(&n) == 0 && n == 56);
         check("palette count rejects NULL",
               lp_theme_palette_count(nullptr) != 0);
         for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
@@ -500,7 +553,7 @@ int main() {
             std::snprintf(tag, sizeof(tag), "palette %s family() rule", e.key);
             check(tag, lp_theme_palette_family(e.key, &fam) == 0 && fam == e.family);
         }
-        check("palette: 11 daylight palettes, all light (family partition)",
+        check("palette: 13 daylight palettes, all light (family partition)",
               [&] {
                   int day = 0, day_light = 0;
                   for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
@@ -513,9 +566,9 @@ int main() {
                           return false;
                       }
                   }
-                  return day == 11 && day_light == 11;
+                  return day == 13 && day_light == 13;
               }());
-        check("palette: families partition 16 / 12 / 12 / 11 (cycle 337, FAMILIES table)",
+        check("palette: families partition 17 / 13 / 13 / 13 (cycle 370, FAMILIES table)",
               [&] {
                   int counts[5] = {0, 0, 0, 0, 0};
                   for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
@@ -523,10 +576,10 @@ int main() {
                       if (lp_theme_palette_by_index(i, &p) != 0) return false;
                       counts[p.family]++;
                   }
-                  return counts[LP_PALETTE_FAMILY_TERMINAL_NEON] == 16 &&
-                         counts[LP_PALETTE_FAMILY_CONSOLE_AMBER] == 12 &&
-                         counts[LP_PALETTE_FAMILY_METAL_JEWEL] == 12 &&
-                         counts[LP_PALETTE_FAMILY_DAYLIGHT] == 11;
+                  return counts[LP_PALETTE_FAMILY_TERMINAL_NEON] == 17 &&
+                         counts[LP_PALETTE_FAMILY_CONSOLE_AMBER] == 13 &&
+                         counts[LP_PALETTE_FAMILY_METAL_JEWEL] == 13 &&
+                         counts[LP_PALETTE_FAMILY_DAYLIGHT] == 13;
               }());
         LpPaletteDef dflt;
         check("palette: unknown key falls back to ink (Android byKey)",
@@ -535,9 +588,9 @@ int main() {
         check("palette: NULL key rejected",
               lp_theme_palette_by_key(nullptr, &dflt) != 0);
         LpPaletteDef oob;
-        check("palette: by_index -1 / 51 rejected",
+        check("palette: by_index -1 / 56 rejected",
               lp_theme_palette_by_index(-1, &oob) != 0 &&
-                  lp_theme_palette_by_index(51, &oob) != 0);
+                  lp_theme_palette_by_index(56, &oob) != 0);
         check("palette: by_index NULL out rejected",
               lp_theme_palette_by_index(0, nullptr) != 0);
         check("palette: family NULL out rejected",
@@ -612,7 +665,9 @@ int main() {
          * D220 (Android 9e8e10e9, mirror cycle 234) moves
          * it to 0xBC0721A7588D15D7 (943 values). Cycle 337
          * (Android a60b1d1c, mirror cycle 337) moves it
-         * to 0x63492BFF2B08B4F0 (1173 values). */
+         * to 0x63492BFF2B08B4F0 (1173 values). Cycle 370
+         * (Android 853f4c00, mirror cycle 370) moves it
+         * to 0x9E31326531A9496B (1288 values). */
         uint64_t h = 0xcbf29ce484222325ULL;
         int hash_ok = 1;
         for (int pi = 0; pi < LP_THEME_PALETTE_COUNT; pi++) {
@@ -631,8 +686,8 @@ int main() {
             }
             if (!hash_ok) break;
         }
-        check("token table: FNV-1a 64 over all 1173 values matches Palettes.kt",
-              hash_ok && h == 0x63492BFF2B08B4F0ULL);
+        check("token table: FNV-1a 64 over all 1288 values matches Palettes.kt",
+              hash_ok && h == 0x9E31326531A9496BULL);
         uint32_t v = 0;
         check("token: unknown palette falls back to ink's token",
               token("nope", "bg", &v) == 0 && v == 0xFF0A1112u);
@@ -1016,7 +1071,7 @@ int main() {
          * status tokens vs surf2, chip pairings at 90% alpha,
          * translucent-surface text, void accents vs black —
          * plus the PR #7 logo lockup (title/subtitle vs bg and
-         * surf, >= 4.45) over all 663 combinations. Failures
+         * surf, >= 4.45) over all 952 combinations. Failures
          * print per-combination; the count below is the headline. */
         int matrix_checks = 0;
         int matrix_failures = 0;
@@ -1053,7 +1108,7 @@ int main() {
                  * Android 9e8e10e9): material_design /
                  * material_design_dark ARE the M3 baseline by
                  * design, so an exact match is intended, not a
-                 * leak. The check still guards the other 49
+                 * leak. The check still guards the other 54
                  * palettes. */
                 matrix_checks++;
                 const int is_m3_baseline =
@@ -1236,7 +1291,7 @@ int main() {
                 }
             }
         }
-        std::printf("  matrix: %d pair checks over 663 combinations, %d failures\n",
+        std::printf("  matrix: %d pair checks over 952 combinations, %d failures\n",
                     matrix_checks, matrix_failures);
         std::printf("  matrix: worst text ratio %.3f (floor 4.45), worst chrome ratio %.3f (floor 2.95)\n",
                     worst_text, worst_chrome);
@@ -1250,7 +1305,7 @@ int main() {
                 failures == 0 ? "all stub checks passed (contrast goldens "
                                 "from ColorContrast.kt, catalogue + token "
                                 "table from LayoutPacks.kt / Palettes.kt, "
-                                "663-combination matrix per ThemeAndLayoutTest, "
+                                "952-combination matrix per ThemeAndLayoutTest, "
                                 "session verbs honest vs the stub, no live "
                                 "leg claimed)"
                               : "FAILED",

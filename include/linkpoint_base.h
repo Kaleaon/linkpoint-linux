@@ -12068,6 +12068,104 @@ int lp_diagnostics_flush_site_is_automatic(
  *     The trunk now ships all 51 keys in its FAMILIES
  *     table; no further palette keys are queued from
  *     the trunk side.
+ *   D-C370 (Android 853f4c00, mirror cycle 370 — the
+ *     UI-shell half's BOUNDED theme-data piece; the
+ *     materials/renderer half is cycle 369): the trunk's
+ *     5 new palettes land as trunk palettes 52..56, token
+ *     values verbatim from Palettes.kt at 853f4c00
+ *     (mechanically transcribed, never hand-typed):
+ *     winamp_classic, aero_aurora, xmb_wave,
+ *     win95_classic, aqua_pinstripe (D-C370-3). Families
+ *     follow the trunk's own FAMILIES table as it now
+ *     stands in LayoutPacks.kt (full 56-palette parity:
+ *     TERMINAL 17 / CONSOLE 13 / METAL 13 / DAYLIGHT
+ *     13): winamp_classic -> TERMINAL_NEON (explicit);
+ *     aero_aurora -> CONSOLE_AMBER (explicit); xmb_wave
+ *     -> METAL_JEWEL (the else branch — not light, not
+ *     listed); win95_classic / aqua_pinstripe ->
+ *     DAYLIGHT (both light, so the daylight ⟺ light
+ *     rule holds over all 56); METAL_JEWEL gains one
+ *     (xmb_wave) and stands at 13. Groups after this
+ *     landing: TERMINAL 17 / CONSOLE 13 / METAL 13 /
+ *     DAYLIGHT 13. The 5 new layout packs land as
+ *     follows (D-C370-2): frutiger_aero FILLS the
+ *     design placeholder at catalogue index 2 — its key
+ *     already is the design pack, so no duplicate row is
+ *     created (a second "frutiger_aero" row would break
+ *     the unique-keys invariant Android asserts: 17
+ *     keys, 17 packs). The merged row keeps its design
+ *     classification (TABS / ROUNDED / COMFORTABLE,
+ *     "Nunito Sans") and takes trunk geometry verbatim
+ *     (10/14/18 dp corners, 1 dp border, 10 dp spacing,
+ *     0.2 tracking, SansSerif, uppercase false),
+ *     geometry_pinned 0 -> 1, nav_chrome NONE ->
+ *     FRUTIGER_AERO, headline SEMIBOLD. The merge
+ *     records a real trunk-vs-design divergence: the
+ *     design pins corner endpoints 12/18 dp ("12-18px
+ *     curved corners") while the trunk ships 10/14/18
+ *     (cornerSmall 10 vs the design's 12; large matches
+ *     at 18). The merged row carries trunk geometry;
+ *     the design repo should pin or correct the 12.
+ *     The other four packs append as catalogue entries
+ *     14..17 in trunk order: winamp, win95, psp_xmb,
+ *     mac_aqua (LayoutPacks.kt at 853f4c00, geometry
+ *     verbatim: corners / border / spacing / tracking /
+ *     fonts / uppercase / nav chrome / headline
+ *     weight). None has a design entry
+ *     (layout-variations.json), so their nav-model /
+ *     corner / density / font-name fields are
+ *     TRUNK-MAPPED (D-C370-2), marked as such here and
+ *     in the params doc — the design repo should pin or
+ *     correct them, and no value here is presented as
+ *     design-canonical. Their geometry_pinned is 1: the
+ *     geometry IS pinned (from the trunk), only the
+ *     design classification is mapped. Catalogue after
+ *     this landing: 17 packs x 56 palettes = 952
+ *     combinations — exactly Android's 17 x 56. The
+ *     stub table carries the 5 rows verbatim (FNV-1a 64
+ *     over the 1288 values: 0x9E31326531A9496B) and the
+ *     c370 harness pins all 115 values + the 5 packs +
+ *     the group counts.
+ *     The LIQUID_GLASS subtitle change ("Frosted
+ *     floating capsule dock, specular rims & airy
+ *     depth" -> "Frosted refractive AGSL glass
+ *     capsules, specular rims & HUD lenses") is
+ *     recorded in the params doc; no C symbol carries
+ *     subtitles (D-C370-6). The 12 FEATURED_COMBOS
+ *     (6 old + metro_zune_hd + 5 classic skins, with
+ *     liquid_glass_light moved first) land in the
+ *     appearancepicker combo table in head source order
+ *     (D-C370-7); the c370 harness pins that all 12
+ *     resolve against the catalogue. The glass-effects
+ *     toggle (Prefs.kt glassEffectsEnabled, key
+ *     "glass_effects_enabled", default true; Theme.kt
+ *     LocalGlassEffectsEnabled default true +
+ *     LinkpointTheme glassEffectsEnabled param default
+ *     true) lands as pure data + default only
+ *     (D-C370-5): LP_THEME_PREFS_GLASS_EFFECTS_KEY,
+ *     LP_THEME_GLASS_EFFECTS_DEFAULT, and the
+ *     lp_nav_chrome_supports_glass_effects predicate —
+ *     NO session verb, the shell owns the persisted
+ *     bit in theme.json. Headline weights move per
+ *     typographyFor (D-C370-9): PSP_XMB -> Light,
+ *     WINAMP_CLASSIC / WIN95_CLASSIC -> Bold,
+ *     FRUTIGER_AERO / MAC_AQUA -> SemiBold.
+ *     DELIBERATELY NOT LANDED HERE (design-gated, no
+ *     design contract — design lands first per Joe's
+ *     rule): ClassicAppShells.kt, LiquidGlassShaders.kt,
+ *     SkinNativeControls.kt and the screen deltas
+ *     (DesignPackShells, LoginScreen, MoreScreens,
+ *     PeopleScreens, Root, SettingsThemeStyle,
+ *     WorldChatBar, WorldDiagnosticsPanel,
+ *     AccessibleControls, ThemedToolChrome,
+ *     AdaptiveSplitCockpit, ViewerHost). The
+ *     navchrome resolvers do not yet accept the 5 new
+ *     chromes (D-C370-8) — that extension belongs to
+ *     the ThemedToolChrome port. The trunk now ships
+ *     all 56 keys in its FAMILIES table; no further
+ *     palette keys are queued from the trunk side.
+ *     Zero counted verbs are added by this cycle (the
+ *     freeze delta above is unchanged).
  *
  * DELIBERATELY NOT DECLARED: no M3 ColorScheme builder
  * (D-L-THEME-4); no Shapes/Typography builder (Qt
@@ -12105,18 +12203,19 @@ int lp_diagnostics_flush_site_is_automatic(
 
 /* ---- Layout packs + theme support: constants -------------------- */
 
-/* Catalogue sizes: 13 packs x 51 trunk palettes = 663
- * verified combinations (D-L-THEME-5, D-L-THEME-11).
- * Android counts 12 packs x 51 palettes = 612: the
- * Android trunk ships 12 packs (its 8 + the 4 new),
- * while this contract carries 13 — the 9 design packs
- * plus the 4 new trunk packs (pipboy, stargate,
- * liquid_glass, m3_expressive); the trunk's orbital /
- * compact packs stay out (cycle-80 note, no design
- * counterpart). */
-#define LP_THEME_LAYOUT_PACK_COUNT 13
-#define LP_THEME_PALETTE_COUNT     51
-#define LP_THEME_COMBINATION_COUNT 663
+/* Catalogue sizes: 17 packs x 56 trunk palettes = 952
+ * verified combinations (D-L-THEME-5, D-L-THEME-11,
+ * D-C370-3).
+ * Android counts 17 packs x 56 palettes = 952 — the
+ * Linux catalogue now matches Android exactly: the 9
+ * design packs (frutiger_aero now landed by the trunk,
+ * D-C370-2) plus the 8 trunk packs (pipboy, stargate,
+ * liquid_glass, m3_expressive, winamp, win95, psp_xmb,
+ * mac_aqua); the trunk's orbital / compact packs stay
+ * out (cycle-80 note, no design counterpart). */
+#define LP_THEME_LAYOUT_PACK_COUNT 17
+#define LP_THEME_PALETTE_COUNT     56
+#define LP_THEME_COMBINATION_COUNT 952
 #define LP_THEME_TOKEN_COUNT       23
 
 /* WCAG 2.1 enforcement (design §7) and the Android test's
@@ -12142,6 +12241,19 @@ int lp_diagnostics_flush_site_is_automatic(
 #define LP_THEME_PREFS_PALETTE_KEY "palette"
 #define LP_THEME_CONFIG_FILENAME   "theme.json"
 #define LP_THEME_CONFIG_VERSION    1
+
+/* Glass-effects toggle (Android 853f4c00, mirror cycle 370,
+ * D-C370-5): Prefs.kt glassEffectsEnabled, key
+ * "glass_effects_enabled", default true (Theme.kt
+ * LocalGlassEffectsEnabled default true; LinkpointTheme
+ * glassEffectsEnabled param default true). The toggle is
+ * PURE DATA + a default: NO session verb carries it
+ * (D-C370-5) — the shell persists the bit in theme.json
+ * under this key and gates its glass rendering on it;
+ * the base only supplies the key, the default, and the
+ * lp_nav_chrome_supports_glass_effects predicate. */
+#define LP_THEME_PREFS_GLASS_EFFECTS_KEY "glass_effects_enabled"
+#define LP_THEME_GLASS_EFFECTS_DEFAULT   1
 
 /* LCARS void colours (Theme.kt forceVoid overrides,
  * D-L-THEME-6). */
@@ -12202,7 +12314,19 @@ typedef enum LpLayoutDensity {
  * pinned chrome for this pack yet (the 3 unlanded packs).
  * Cycle 337 (Android a60b1d1c) adds the 4 new-pack
  * chromes: PIP_BOY, STARGATE_COMMAND, LIQUID_GLASS,
- * M3_EXPRESSIVE. */
+ * M3_EXPRESSIVE. Cycle 370 (Android 853f4c00) adds 5
+ * more: WINAMP_CLASSIC, WIN95_CLASSIC, FRUTIGER_AERO,
+ * PSP_XMB, MAC_AQUA (D-C370-2). Appended, so 0..12 keep
+ * their numbers. NOTE (D-C370-8): the navchrome resolvers
+ * (lp_nav_chrome_*_c348 family) do NOT accept the 5 new
+ * chromes yet — their validity bound is still
+ * COMPACT_DOCK (12) and they return LP_INVALID_ARGUMENT
+ * for 13..17. The per-chrome panel/border/header/chip
+ * values live in ThemedToolChrome.kt, whose port is
+ * DESIGN-GATED (no design contract yet); inventing them
+ * here would fake the port. The pack table below carries
+ * the chrome values as data; the resolvers extend when
+ * the ThemedToolChrome port lands. */
 typedef enum LpLayoutNavChrome {
     LP_NAV_CHROME_NONE = 0,
     LP_NAV_CHROME_BOTTOM_DOCK = 1,
@@ -12222,7 +12346,14 @@ typedef enum LpLayoutNavChrome {
      * CHROME enum is completed here; the pack catalogue is
      * NOT changed. Appended, so 0..10 keep their numbers. */
     LP_NAV_CHROME_ORBITAL_HUD = 11,
-    LP_NAV_CHROME_COMPACT_DOCK = 12
+    LP_NAV_CHROME_COMPACT_DOCK = 12,
+    /* Cycle 370 (Android 853f4c00, D-C370-2): the 5 classic
+     * app-skin chromes. Appended, so 0..12 keep theirs. */
+    LP_NAV_CHROME_WINAMP_CLASSIC = 13,
+    LP_NAV_CHROME_WIN95_CLASSIC = 14,
+    LP_NAV_CHROME_FRUTIGER_AERO = 15,
+    LP_NAV_CHROME_PSP_XMB = 16,
+    LP_NAV_CHROME_MAC_AQUA = 17
 } LpLayoutNavChrome;
 
 /* Font class of a pack's display/body font (Android's
@@ -12234,11 +12365,15 @@ typedef enum LpThemeFontClass {
 } LpThemeFontClass;
 
 /* Headline weight rule (LayoutPacks.typographyFor):
- * TOP_PIVOT -> LIGHT; LCARS_SPLIT_FRAME,
+ * TOP_PIVOT, PSP_XMB -> LIGHT; LCARS_SPLIT_FRAME,
  * BOTTOM_TERMINAL, ORBITAL_HUD, PIP_BOY,
- * STARGATE_COMMAND and M3_EXPRESSIVE -> BOLD;
- * BOTTOM_EDITORIAL and LIQUID_GLASS -> SEMIBOLD;
- * everything else -> SEMIBOLD. */
+ * STARGATE_COMMAND, M3_EXPRESSIVE, WINAMP_CLASSIC and
+ * WIN95_CLASSIC -> BOLD; BOTTOM_EDITORIAL,
+ * LIQUID_GLASS, FRUTIGER_AERO and MAC_AQUA -> SEMIBOLD;
+ * everything else -> SEMIBOLD. Cycle 370
+ * (Android 853f4c00, D-C370-9): PSP_XMB joins the Light
+ * arm; WINAMP_CLASSIC / WIN95_CLASSIC join Bold;
+ * FRUTIGER_AERO / MAC_AQUA join SemiBold. */
 typedef enum LpThemeHeadlineWeight {
     LP_HEADLINE_LIGHT = 0,
     LP_HEADLINE_SEMIBOLD = 1,
@@ -12275,7 +12410,30 @@ typedef enum LpPaletteFamily {
  * m3_expressive) carry their Android geometry verbatim
  * with geometry_pinned == 1; their nav-model / corner /
  * density / font-name fields are trunk-mapped, not
- * design-pinned (D-L-THEME-11). */
+ * design-pinned (D-L-THEME-11). The 5 cycle-370 trunk
+ * packs (winamp, win95, frutiger_aero, psp_xmb,
+ * mac_aqua) follow the same rule (D-C370-2) with one
+ * structural difference: frutiger_aero does NOT append
+ * — its key already IS the design pack at catalogue
+ * index 2, so the trunk landing FILLS that design
+ * placeholder (geometry verbatim from LayoutPacks.kt at
+ * 853f4c00, geometry_pinned 0 -> 1, nav_chrome NONE ->
+ * FRUTIGER_AERO). Its design classification stays
+ * design-pinned (TABS / ROUNDED / COMFORTABLE, "Nunito
+ * Sans"); the other four append as entries 14..17 with
+ * trunk-mapped classification (nav TABS for all; corner
+ * SHARP iff max corner <= 4 dp else ROUNDED; density
+ * COMPACT iff spacing <= 10 dp else STANDARD; fonts
+ * "Monospace" / "Sans Serif" from the FontFamily class).
+ * The frutiger_aero merge records a real trunk-vs-design
+ * divergence: the design pins corner endpoints 12/18 dp
+ * ("12-18px curved corners") while the trunk ships
+ * 10/14/18 — cornerSmall 10 vs the design's 12 (large
+ * matches at 18). The merged row carries trunk geometry;
+ * the design repo should pin or correct the 12. The
+ * five packs' nav_chrome values (13..17) are NOT yet
+ * accepted by the navchrome resolvers (D-C370-8) — the
+ * pack table carries them as data only. */
 typedef struct LpLayoutPack {
     char key[32];
     char name[64];
@@ -12383,7 +12541,7 @@ int lp_theme_best_on_color(uint32_t container, uint32_t preferred,
 
 /*
  * lp_theme_layout_count — number of layout packs
- * (LP_THEME_LAYOUT_PACK_COUNT, 13).
+ * (LP_THEME_LAYOUT_PACK_COUNT, 17).
  */
 int lp_theme_layout_count(int* count_out);
 
@@ -12393,7 +12551,11 @@ int lp_theme_layout_count(int* count_out);
  * metro, lcars, frutiger_aero, art_deco, terminal,
  * modern_glass, material3, cyberpunk, press, then the
  * 4 cycle-337 trunk packs in trunk order: pipboy,
- * stargate, liquid_glass, m3_expressive).
+ * stargate, liquid_glass, m3_expressive, then the 4
+ * cycle-370 trunk packs in trunk order: winamp, win95,
+ * psp_xmb, mac_aqua. The 5th cycle-370 pack,
+ * frutiger_aero, is the design row at index 2, landed
+ * by the trunk (D-C370-2), not an appended row).
  * Out of range returns 1.
  */
 int lp_theme_layout_by_index(int index, LpLayoutPack* out);
@@ -12406,7 +12568,7 @@ int lp_theme_layout_by_key(const char* key, LpLayoutPack* out);
 
 /*
  * lp_theme_palette_count — number of palettes
- * (LP_THEME_PALETTE_COUNT, 51).
+ * (LP_THEME_PALETTE_COUNT, 56).
  */
 int lp_theme_palette_count(int* count_out);
 
@@ -12423,7 +12585,8 @@ int lp_theme_palette_count(int* count_out);
  * liquid_glass_dark, pipboy_green, pipboy_amber,
  * pipboy_blue, pipboy_white, synthwave, cyber_ice,
  * lcars_picard, stargate_destiny, pipboy_manual,
- * liquid_sky). Out of range returns 1.
+ * liquid_sky, winamp_classic, aero_aurora, xmb_wave,
+ * win95_classic, aqua_pinstripe). Out of range returns 1.
  */
 int lp_theme_palette_by_index(int index, LpPaletteDef* out);
 
@@ -12465,6 +12628,22 @@ int lp_theme_token_key(int index, char* out, size_t out_len);
  */
 int lp_theme_palette_family(const char* palette_key,
                             LpPaletteFamily* family_out);
+
+/*
+ * lp_nav_chrome_supports_glass_effects — PURE predicate
+ * (NavChrome.supportsGlassEffects(), LayoutPacks.kt at
+ * Android 853f4c00, D-C370-5): 1 when this layout pack
+ * utilizes frosted backdrop blur, refractive AGSL shaders,
+ * or animated glass atmosphere — LIQUID_GLASS,
+ * FRUTIGER_AERO, MAC_AQUA, ORBITAL_HUD, BOTTOM_DOCK,
+ * PSP_XMB — and 0 for every other chrome, for NONE, and
+ * for any out-of-range value. The Qt shell gates its
+ * glass rendering on this AND the persisted
+ * LP_THEME_PREFS_GLASS_EFFECTS_KEY bit (default on);
+ * a chrome this returns 0 for never renders glass
+ * whatever the toggle says. No session, no freeze count.
+ */
+int lp_nav_chrome_supports_glass_effects(LpLayoutNavChrome chrome);
 
 /* ---- Layout packs + theme support: session selection ----------- */
 /* COUNTED verbs (freeze +6, PROPOSED-ONLY). The getters echo
@@ -12653,23 +12832,26 @@ LpStatus lp_theme_reset_defaults(void);
  * design FAMILIES table, s500 correction; cycle 337,
  * mirror cycle 337, Android a60b1d1c — families per the
  * trunk's full 51-key FAMILIES table in LayoutPacks.kt):
- * TERMINAL_NEON 16 (ink, metro, noir, aurora, slatec,
+ * TERMINAL_NEON 17 (ink, metro, noir, aurora, slatec,
  * cyberv, phosphor, metro_cyan, metro_zune,
  * material_design_dark, liquid_glass_dark, pipboy_green,
- * pipboy_blue, pipboy_white, synthwave, cyber_ice),
- * CONSOLE_AMBER 12 (lcars, amber, crimson,
- * obsidian_copper, forest, royalb, lcars_tng,
- * stargate_atlantis, stargate_sg1, pipboy_amber,
- * lcars_picard, stargate_destiny), METAL_JEWEL 12
+ * pipboy_blue, pipboy_white, synthwave, cyber_ice,
+ * winamp_classic — cycle 370), CONSOLE_AMBER 13
+ * (lcars, amber, crimson, obsidian_copper, forest,
+ * royalb, lcars_tng, stargate_atlantis, stargate_sg1,
+ * pipboy_amber, lcars_picard, stargate_destiny,
+ * aero_aurora — cycle 370), METAL_JEWEL 13
  * (navy, deco, emerald, burgundy, charcoal, deep,
- * rose, royals, celestial, cobalt, gold, slateg),
- * DAYLIGHT 11 (aero, paper, nouveau, calm, solarpunk,
- * frost, parchment, material_design, liquid_glass,
- * liquid_sky, pipboy_manual). */
-#define LP_PRESET_GROUP_COUNT_TERMINAL_NEON 16
-#define LP_PRESET_GROUP_COUNT_CONSOLE_AMBER 12
-#define LP_PRESET_GROUP_COUNT_METAL_JEWEL   12
-#define LP_PRESET_GROUP_COUNT_DAYLIGHT      11
+ * rose, royals, celestial, cobalt, gold, slateg,
+ * xmb_wave — cycle 370), DAYLIGHT 13 (aero, paper,
+ * nouveau, calm, solarpunk, frost, parchment,
+ * material_design, liquid_glass, liquid_sky,
+ * pipboy_manual, win95_classic, aqua_pinstripe —
+ * cycle 370). */
+#define LP_PRESET_GROUP_COUNT_TERMINAL_NEON 17
+#define LP_PRESET_GROUP_COUNT_CONSOLE_AMBER 13
+#define LP_PRESET_GROUP_COUNT_METAL_JEWEL   13
+#define LP_PRESET_GROUP_COUNT_DAYLIGHT      13
 
 /* Preview rules (AppearancePicker.kt :~410-418, :~345-360):
  * an active group previews its active palette's five
@@ -51048,7 +51230,11 @@ LpStatus lp_settings_group_marker(LpLayoutNavChrome chrome,
 #define LP_APPEARANCE_COMBO_TITLE_SPACING_DP    6.0f
 #define LP_APPEARANCE_COMBO_BORDER_SELECTED_DP  1.5f
 #define LP_APPEARANCE_COMBO_BORDER_UNSELECTED_DP 1.0f
-#define LP_APPEARANCE_FEATURED_COMBO_COUNT       6
+#define LP_APPEARANCE_FEATURED_COMBO_COUNT       12
+/* Cycle 370 (Android 853f4c00, D-C370-7): 12 combos —
+ * the 6 from a60b1d1c plus metro_zune_hd + the 5 classic
+ * skins, in LayoutPacks.kt head source order
+ * (liquid_glass_light moved first). */
 
 /* The picker's palette count (cycle 355, D-C350-8
  * CLOSED): 51 palettes, an alias of

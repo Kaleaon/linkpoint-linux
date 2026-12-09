@@ -6430,7 +6430,10 @@ int lp_diagnostics_flush_site_is_automatic(
  * LP_THEME_VALUE_UNPINNED geometry (D-L-THEME-1), plus
  * the 4 cycle-337 trunk packs (pipboy, stargate,
  * liquid_glass, m3_expressive) with their Android
- * geometry verbatim (D-L-THEME-11). */
+ * geometry verbatim (D-L-THEME-11), plus the cycle-370
+ * trunk packs (winamp, win95, psp_xmb, mac_aqua
+ * appended; frutiger_aero landed into the design row,
+ * D-C370-2). */
 
 /* Token keys, in the test's required-token order. */
 static const char* kThemeTokenKeys[LP_THEME_TOKEN_COUNT] = {
@@ -6463,7 +6466,19 @@ static const char* kThemeTokenKeys[LP_THEME_TOKEN_COUNT] = {
 static const LpLayoutPack kThemeLayouts[LP_THEME_LAYOUT_PACK_COUNT] = {
     { "metro", "Metro", LP_NAV_MODEL_TILES, LP_CORNER_SHARP, LP_DENSITY_COMFORTABLE, LP_NAV_CHROME_TOP_PIVOT, LP_FONT_SANS, LP_FONT_SANS, "Segoe UI", "Segoe UI", 0.0f, 0.0f, 0.0f, 0.0f, 0, 0, 12.0f, -0.25f, LP_HEADLINE_LIGHT, 1 },
     { "lcars", "LCARS", LP_NAV_MODEL_SWEEP, LP_CORNER_PILLED, LP_DENSITY_COMPACT, LP_NAV_CHROME_LCARS_SPLIT_FRAME, LP_FONT_SANS, LP_FONT_SANS, "Antonio", "Nunito Sans", 12.0f, 20.0f, 28.0f, 0.0f, 1, 1, 8.0f, 1.50f, LP_HEADLINE_BOLD, 1 },
-    { "frutiger_aero", "Frutiger Aero", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_COMFORTABLE, LP_NAV_CHROME_NONE, LP_FONT_SANS, LP_FONT_SANS, "Nunito Sans", "Nunito Sans", 12.0f, -1.0f, 18.0f, -1.0f, 0, 0, -1.0f, -1.00f, LP_HEADLINE_SEMIBOLD, 0 },
+    /* Cycle-370 merge (Android 853f4c00, mirror cycle
+     * 370, D-C370-2): the trunk LANDED frutiger_aero, so
+     * this design placeholder is now the trunk pack —
+     * geometry verbatim from LayoutPacks.kt (10/14/18 dp
+     * corners, 1 dp border, 10 dp spacing, 0.2 tracking),
+     * nav_chrome FRUTIGER_AERO, geometry_pinned 0 -> 1.
+     * Design classification stays design-pinned (TABS /
+     * ROUNDED / COMFORTABLE, "Nunito Sans"). DIVERGENCE
+     * RECORDED: the design pins corner endpoints 12/18
+     * ("12-18px curved corners") while the trunk ships
+     * cornerSmall 10 (large matches at 18); the row
+     * carries trunk geometry. */
+    { "frutiger_aero", "Frutiger Aero", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_COMFORTABLE, LP_NAV_CHROME_FRUTIGER_AERO, LP_FONT_SANS, LP_FONT_SANS, "Nunito Sans", "Nunito Sans", 10.0f, 14.0f, 18.0f, 1.0f, 0, 0, 10.0f, 0.20f, LP_HEADLINE_SEMIBOLD, 1 },
     { "art_deco", "Art Deco", LP_NAV_MODEL_RAIL, LP_CORNER_SHARP, LP_DENSITY_COMPACT, LP_NAV_CHROME_LEFT_RAIL, LP_FONT_SANS, LP_FONT_SANS, "Jost", "Jost", 4.0f, 6.0f, 8.0f, 1.0f, 0, 1, 10.0f, 1.40f, LP_HEADLINE_SEMIBOLD, 1 },
     { "terminal", "Terminal", LP_NAV_MODEL_TABS, LP_CORNER_SHARP, LP_DENSITY_COMPACT, LP_NAV_CHROME_BOTTOM_TERMINAL, LP_FONT_MONO, LP_FONT_MONO, "JetBrains Mono", "JetBrains Mono", 2.0f, 2.0f, 4.0f, 1.0f, 0, 1, 8.0f, 1.20f, LP_HEADLINE_BOLD, 1 },
     { "modern_glass", "Modern Glass", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_STANDARD, LP_NAV_CHROME_BOTTOM_DOCK, LP_FONT_SANS, LP_FONT_SANS, "SF Pro", "SF Pro", 10.0f, 16.0f, 22.0f, 1.0f, 0, 0, 12.0f, 0.25f, LP_HEADLINE_SEMIBOLD, 1 },
@@ -6480,6 +6495,20 @@ static const LpLayoutPack kThemeLayouts[LP_THEME_LAYOUT_PACK_COUNT] = {
     { "stargate", "Stargate Command", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_COMPACT, LP_NAV_CHROME_STARGATE_COMMAND, LP_FONT_SANS, LP_FONT_SANS, "Sans Serif", "Sans Serif", 4.0f, 6.0f, 10.0f, 1.25f, 0, 1, 10.0f, 1.40f, LP_HEADLINE_BOLD, 1 },
     { "liquid_glass", "Liquid Glass", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_STANDARD, LP_NAV_CHROME_LIQUID_GLASS, LP_FONT_SANS, LP_FONT_SANS, "SF Pro", "SF Pro", 16.0f, 22.0f, 28.0f, 1.0f, 0, 0, 12.0f, 0.15f, LP_HEADLINE_SEMIBOLD, 1 },
     { "m3_expressive", "Material 3 Expressive", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_STANDARD, LP_NAV_CHROME_M3_EXPRESSIVE, LP_FONT_SANS, LP_FONT_SANS, "Roboto", "Roboto", 12.0f, 20.0f, 28.0f, 1.0f, 0, 0, 12.0f, 0.10f, LP_HEADLINE_BOLD, 1 },
+    /* Cycle-370 extension (Android 853f4c00, mirror
+     * cycle 370): 4 new trunk packs, appended in trunk
+     * order (frutiger_aero is the design row above,
+     * landed by the trunk — D-C370-2, NOT appended).
+     * Geometry verbatim from LayoutPacks.kt; nav /
+     * corner / density / fonts are trunk-mapped
+     * (D-C370-2): nav TABS; corner SHARP iff max corner
+     * <= 4 dp else ROUNDED; density COMPACT iff spacing
+     * <= 10 dp else STANDARD; fonts "Monospace" /
+     * "Sans Serif" from the FontFamily class. */
+    { "winamp", "Winamp Classic", LP_NAV_MODEL_TABS, LP_CORNER_SHARP, LP_DENSITY_COMPACT, LP_NAV_CHROME_WINAMP_CLASSIC, LP_FONT_MONO, LP_FONT_MONO, "Monospace", "Monospace", 0.0f, 1.0f, 2.0f, 1.5f, 0, 1, 8.0f, 1.10f, LP_HEADLINE_BOLD, 1 },
+    { "win95", "Windows 95", LP_NAV_MODEL_TABS, LP_CORNER_SHARP, LP_DENSITY_COMPACT, LP_NAV_CHROME_WIN95_CLASSIC, LP_FONT_SANS, LP_FONT_SANS, "Sans Serif", "Sans Serif", 0.0f, 0.0f, 0.0f, 1.5f, 0, 0, 8.0f, 0.00f, LP_HEADLINE_BOLD, 1 },
+    { "psp_xmb", "PSP XMB", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_COMPACT, LP_NAV_CHROME_PSP_XMB, LP_FONT_SANS, LP_FONT_SANS, "Sans Serif", "Sans Serif", 8.0f, 12.0f, 16.0f, 0.75f, 0, 0, 10.0f, 0.45f, LP_HEADLINE_LIGHT, 1 },
+    { "mac_aqua", "Mac OS Aqua", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_COMPACT, LP_NAV_CHROME_MAC_AQUA, LP_FONT_SANS, LP_FONT_SANS, "Sans Serif", "Sans Serif", 8.0f, 12.0f, 16.0f, 1.0f, 0, 0, 10.0f, 0.15f, LP_HEADLINE_SEMIBOLD, 1 },
 };
 
 /* Palette catalogue: trunk order (Palettes.kt at 4c7ea6f7). */
@@ -6548,6 +6577,20 @@ static const LpPaletteDef kThemePalettes[LP_THEME_PALETTE_COUNT] = {
     { "stargate_destiny", "Stargate Destiny", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "stargate-destiny, weathered Ancient hull bronze and starlight cyan" },
     { "pipboy_manual", "Pip-Boy Field Manual", 1, LP_PALETTE_FAMILY_DAYLIGHT, "pipboy-manual, vintage technical blueprint cream with forest phosphor ink" },
     { "liquid_sky", "Liquid Sky Daylight", 1, LP_PALETTE_FAMILY_DAYLIGHT, "liquid-sky, luminous translucent daylight azure on crisp alabaster" },
+    /* Cycle-370 extension (Android 853f4c00, mirror
+     * cycle 370): 5 new trunk palettes, appended in
+     * trunk order. Families per the trunk's full
+     * 56-key FAMILIES table in LayoutPacks.kt
+     * (D-C370-3): winamp_classic -> TERMINAL_NEON
+     * (explicit); aero_aurora -> CONSOLE_AMBER
+     * (explicit); xmb_wave -> METAL_JEWEL (else branch);
+     * win95_classic / aqua_pinstripe -> DAYLIGHT (both
+     * light). */
+    { "winamp_classic", "Winamp Classic LED", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "winamp-classic, brushed gunmetal bevels with iconic neon green LED readout and EQ peaks" },
+    { "aero_aurora", "Aero Aurora Glass", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "aero-aurora, luminous Vista/7 aurora cyan and spring-leaf highlights over midnight glass" },
+    { "xmb_wave", "XMB Midnight Wave", 0, LP_PALETTE_FAMILY_METAL_JEWEL, "xmb-wave, serene PlayStation obsidian-indigo silk waves with ice-cyan and violet luminance" },
+    { "win95_classic", "Windows 95 Classic", 1, LP_PALETTE_FAMILY_DAYLIGHT, "win95-classic, authentic 3D beveled desktop silver, royal navy titlebar, and classic teal" },
+    { "aqua_pinstripe", "Mac OS Aqua Pinstripe", 1, LP_PALETTE_FAMILY_DAYLIGHT, "aqua-pinstripe, OS X brushed porcelain pinstripe chrome with sapphire liquid-gel buttons" },
 };
 
 /* Token values, same order as kThemePalettes x kThemeTokenKeys:
@@ -6570,7 +6613,13 @@ static const LpPaletteDef kThemePalettes[LP_THEME_PALETTE_COUNT] = {
  * stargate_destiny / pipboy_manual / liquid_sky), token
  * values verbatim from Palettes.kt at a60b1d1c.
  * FNV-1a 64 over "key|token|%08X\n" rows:
- * 0x63492BFF2B08B4F0 (1173 values). */
+ * 0x63492BFF2B08B4F0 (1173 values). Cycle 370
+ * (Android 853f4c00, mirror cycle 370): 5 new rows
+ * appended (winamp_classic / aero_aurora / xmb_wave /
+ * win95_classic / aqua_pinstripe), token values
+ * verbatim from Palettes.kt at 853f4c00.
+ * FNV-1a 64 over "key|token|%08X\n" rows:
+ * 0x9E31326531A9496B (1288 values). */
 static const uint32_t kThemePaletteTokens[LP_THEME_PALETTE_COUNT][LP_THEME_TOKEN_COUNT] = {
     { 0xFF0A1112u, 0xFF101A1Cu, 0xFF1B2A2Du, 0xFFD7F5E6u, 0xFFA7C8BCu, 0xFF6CFF9Au, 0xFF0A1112u, 0xFF1F6640u, 0xFFD7F5E6u, 0xFF3E4E5Eu, 0xFFD7F5E6u, 0xFF8AD0B0u, 0xFF8AD0B0u, 0xFF0A1112u, 0xFF8AD0B0u, 0xFF365047u, 0xFF6CFF9Au, 0xFFCF6679u, 0xFFFFC98Au, 0xFF1C4A5Cu, 0xFF12333Au, 0xFF10241Du, 0xFF0A1112u }, /* ink */
     { 0xFF120C1Cu, 0xFF1C132Au, 0xFF3D1F5Cu, 0xFFF3E9FFu, 0xFFD0B3E6u, 0xFFF2A65Au, 0xFF120C1Cu, 0xFFCC7A2Bu, 0xFF120C1Cu, 0xFFA485F7u, 0xFF120C1Cu, 0xFFC5678Du, 0xFFA485F7u, 0xFF120C1Cu, 0xFFC5678Du, 0xFF4D2F5Cu, 0xFFF2A65Au, 0xFFCF6679u, 0xFFFFC46Bu, 0xFF3D1F5Cu, 0xFF241338u, 0xFF1C132Au, 0xFF120C1Cu }, /* lcars */
@@ -6630,6 +6679,15 @@ static const uint32_t kThemePaletteTokens[LP_THEME_PALETTE_COUNT][LP_THEME_TOKEN
     { 0xFF0A0E14u, 0xFF131A24u, 0xFF222E3Du, 0xFFEDF3FAu, 0xFFB3C2D4u, 0xFFE0B46Cu, 0xFF0A0E14u, 0xFF6B4F24u, 0xFFFFF5E6u, 0xFF74D4F0u, 0xFF0A0E14u, 0xFFD99A6Cu, 0xFF74D4F0u, 0xFF0A0E14u, 0xFF74D4F0u, 0xFF42556Bu, 0xFF7BD9A8u, 0xFFFF7575u, 0xFFF2BE63u, 0xFF1F2D40u, 0xFF101824u, 0xFF141D29u, 0xFF0A0E14u }, /* stargate_destiny */
     { 0xFFF5F2E6u, 0xFFFCFBF5u, 0xFFE6E2CEu, 0xFF1B2B20u, 0xFF44594Bu, 0xFF166B3Bu, 0xFFFFFFFFu, 0xFFC5E8D2u, 0xFF102B1Bu, 0xFF1F688Au, 0xFFFFFFFFu, 0xFF8A5A12u, 0xFF1F688Au, 0xFFFFFFFFu, 0xFF1F688Au, 0xFFB8B39Cu, 0xFF166B3Bu, 0xFFB81D24u, 0xFF8A5600u, 0xFFD9D5C0u, 0xFFEDEAD9u, 0xFFE2DEC9u, 0xFFD1CCB4u }, /* pipboy_manual */
     { 0xFFF2F7FCu, 0xFFFFFFFFu, 0xFFE2ECF7u, 0xFF10243Bu, 0xFF3E5570u, 0xFF0E66D4u, 0xFFFFFFFFu, 0xFFD4E7FFu, 0xFF0B2547u, 0xFF147A74u, 0xFFFFFFFFu, 0xFF8F4A9Eu, 0xFF0E66D4u, 0xFFFFFFFFu, 0xFF147A74u, 0xFFB4C6D9u, 0xFF147A58u, 0xFFC41E3Au, 0xFF8C5300u, 0xFFC7DEF5u, 0xFFE8F2FCu, 0xFFDEEBF7u, 0xFFC7DBEDu }, /* liquid_sky */
+    /* Cycle-370 extension (Android 853f4c00, mirror
+     * cycle 370): token values verbatim from Palettes.kt
+     * at 853f4c00 (mechanically transcribed). FNV-1a 64
+     * over the 1288 values: 0x9E31326531A9496B. */
+    { 0xFF0B0E12u, 0xFF1A1F29u, 0xFF28303Eu, 0xFFE8FFF0u, 0xFFA9C7B6u, 0xFF42FF68u, 0xFF07140Au, 0xFF1A572Au, 0xFFE8FFF0u, 0xFF6EC6FFu, 0xFF07121Cu, 0xFFFFC857u, 0xFF6EC6FFu, 0xFF07121Cu, 0xFF6EC6FFu, 0xFF53637Du, 0xFF42FF68u, 0xFFFF6B72u, 0xFFFFC857u, 0xFF1E2B3Du, 0xFF111822u, 0xFF151C26u, 0xFF0B0E12u }, /* winamp_classic */
+    { 0xFF071522u, 0xFF0F2438u, 0xFF193752u, 0xFFEAF8FFu, 0xFFA7CFE6u, 0xFF56DCFFu, 0xFF041420u, 0xFF135578u, 0xFFEAF8FFu, 0xFF6CEB9Bu, 0xFF051A0Fu, 0xFFFFD166u, 0xFF56DCFFu, 0xFF041420u, 0xFF56DCFFu, 0xFF3F6E91u, 0xFF6CEB9Bu, 0xFFFF7582u, 0xFFFFD166u, 0xFF134E6Fu, 0xFF09253Bu, 0xFF0C2A40u, 0xFF071522u }, /* aero_aurora */
+    { 0xFF0B1121u, 0xFF131D36u, 0xFF1F2E52u, 0xFFF0F5FFu, 0xFFB3C3E6u, 0xFF7FD4FFu, 0xFF081426u, 0xFF1D4D7Au, 0xFFF0F5FFu, 0xFFC0B0FFu, 0xFF110D26u, 0xFF6CE6B8u, 0xFF7FD4FFu, 0xFF081426u, 0xFF7FD4FFu, 0xFF49608Fu, 0xFF6CE6B8u, 0xFFFF7A8Cu, 0xFFFFD275u, 0xFF1F386Eu, 0xFF101C3Bu, 0xFF142140u, 0xFF0B1121u }, /* xmb_wave */
+    { 0xFFDCE0E4u, 0xFFEAECEFu, 0xFFC9CFD6u, 0xFF0B0E12u, 0xFF333942u, 0xFF0B2C8Au, 0xFFFFFFFFu, 0xFFC8D6F5u, 0xFF071A52u, 0xFF005C61u, 0xFFFFFFFFu, 0xFF7A4400u, 0xFF0B2C8Au, 0xFFFFFFFFu, 0xFF005C61u, 0xFF68707Au, 0xFF0F6636u, 0xFFAD1622u, 0xFF7A4400u, 0xFF287D7Du, 0xFF195E5Eu, 0xFFD2D7DCu, 0xFFB8BFC7u }, /* win95_classic */
+    { 0xFFEDF1F7u, 0xFFF8FAFDu, 0xFFDEE5F0u, 0xFF141B26u, 0xFF3E4B5Eu, 0xFF095CC2u, 0xFFFFFFFFu, 0xFFD1E5FFu, 0xFF092347u, 0xFF3E5673u, 0xFFFFFFFFu, 0xFF13706Bu, 0xFF095CC2u, 0xFFFFFFFFu, 0xFF13706Bu, 0xFF7D8C9Fu, 0xFF126E44u, 0xFFB81D2Bu, 0xFF8C4E00u, 0xFFC4DCF7u, 0xFFE3EEF9u, 0xFFE2E8F0u, 0xFFCED7E3u }, /* aqua_pinstripe */
 };
 
 /* ---- Pure contrast math (ColorContrast.kt, ported) ------------- */
@@ -6917,6 +6975,25 @@ int lp_theme_palette_family(const char* palette_key, LpPaletteFamily* family_out
     /* Unknown key falls back to ink's family (D-L-THEME-2). */
     *family_out = kThemePalettes[(i >= 0) ? i : 0].family;
     return 0;
+}
+
+/* lp_nav_chrome_supports_glass_effects — PURE predicate
+ * (NavChrome.supportsGlassEffects(), LayoutPacks.kt at
+ * Android 853f4c00, mirror cycle 370, D-C370-5). */
+int lp_nav_chrome_supports_glass_effects(LpLayoutNavChrome chrome) {
+    switch (chrome) {
+    case LP_NAV_CHROME_LIQUID_GLASS:
+    case LP_NAV_CHROME_FRUTIGER_AERO:
+    case LP_NAV_CHROME_MAC_AQUA:
+    case LP_NAV_CHROME_ORBITAL_HUD:
+    case LP_NAV_CHROME_BOTTOM_DOCK:
+    case LP_NAV_CHROME_PSP_XMB:
+        return 1;
+    default:
+        /* NONE, the other chromes, and any out-of-range
+         * value: no glass effects. */
+        return 0;
+    }
 }
 
 /* ---- Session selection (fail honestly) ------------------------ */
@@ -38894,14 +38971,25 @@ int32_t lp_appearance_live_preview_crt_overlay(LpLayoutNavChrome chrome,
 }
 
 /* Curated combos (LayoutPacks.FEATURED_COMBOS, source
- * order). Keys only (D-C350-8). */
+ * order). Keys only (D-C350-8). Cycle 370 (Android
+ * 853f4c00, D-C370-7): 12 combos — liquid_glass_light
+ * moved first, metro_zune_hd + the 5 classic skins
+ * appended, in LayoutPacks.kt head source order. */
 static const LpAppearanceFeaturedCombo kFeaturedCombos[] = {
-    {"pipboy_3000", "Pip-Boy 3000", "pipboy", "pipboy_green"},
-    {"mojave_amber", "Mojave Amber", "pipboy", "pipboy_amber"},
-    {"stargate_atlantis", "Stargate Atlantis", "stargate",
-     "stargate_atlantis"},
     {"liquid_glass_light", "Liquid Glass", "liquid_glass",
      "liquid_glass"},
+    {"pipboy_3000", "Pip-Boy 3000", "pipboy", "pipboy_green"},
+    {"mojave_amber", "Mojave Amber", "pipboy", "pipboy_amber"},
+    {"metro_zune_hd", "Zune Metro", "metro", "metro_zune"},
+    {"winamp_classic_combo", "Winamp 2.x", "winamp",
+     "winamp_classic"},
+    {"win95_desktop", "Windows 95", "win95", "win95_classic"},
+    {"frutiger_aero_glass", "Frutiger Aero", "frutiger_aero",
+     "aero_aurora"},
+    {"psp_xmb_wave", "PSP XMB", "psp_xmb", "xmb_wave"},
+    {"mac_aqua_gel", "Mac OS Aqua", "mac_aqua", "aqua_pinstripe"},
+    {"stargate_atlantis", "Stargate Atlantis", "stargate",
+     "stargate_atlantis"},
     {"m3_expressive_dark", "M3 Expressive", "m3_expressive",
      "material_design_dark"},
     {"lcars_tng", "LCARS TNG", "lcars", "lcars_tng"},
