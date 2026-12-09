@@ -16486,3 +16486,63 @@ eventual Qt widgets consuming it); live NavChrome legs
 a live session) wait on Qt 6 + the future world viewport.
 The a60b1d1c rest is now fully mirrored on Linux (cycles
 337–348).
+
+## Mirror cycle 349 (Dec 9, 2026) — R1 SettingsThemeStyle 4-new-pack branches
+
+Target: R1 = the SettingsThemeStyle.kt 4-new-pack branches from Android
+a60b1d1c (v2.0.0.106), remote Android head d7557524, parent cea65f1a —
+the FIRST bounded piece of the §1c remainder (D348-18). Pinned from the
+diff computed locally from SHA-1-verified blobs fetched fresh via the
+GitHub API (git blob sha recomputed locally, all MATCH):
+SettingsThemeStyle.kt head 28b87d21bab361ff6e01efa1bed129aa6962ecb1
+(17,688 B, 418 lines) vs parent ba8b27eed3387456b4a1d2c0fee2e44a5e20a867
+(16,943 B, 399 lines); SettingsThemeStyleTest.kt UNCHANGED in a60b1d1c
+(blob e2a1a10a00883fa0959ff12e0da9e76ae27a2c18 at both ends). The Android
+parity spec does not exist — worked from the diff directly, as cycles
+347/348 did. Blobs + diff in goal
+hidden_files/scratch-c349-linux/.
+
+Landed: C349 contract in include/linkpoint_base.h (+263 lines:
+LpSettingsShape / lp_settings_list_spacing / lp_settings_button_shape
+/ lp_settings_badge_shape / LpSettingsGroupMarkerKind /
+LpSettingsGroupMarker / lp_settings_group_marker, 8 geometry #defines,
+decisions D-C349-1–D-C349-8); stub extension (+178 lines, pure
+companions computed FOR REAL); tools/settingsthemestyle_harness.cpp
+(114 checks); docs/C349-SETTINGSTHEMESTYLE-PARAMETERS.md; CMakeLists.txt
+(settingsthemestyle_harness target); README.md (132 harnesses / 13813
+checks). Decisions: helpers take LpLayoutNavChrome (D-C349-1);
+colours are roles, no colour symbol here (D-C349-2); dp converts via
+device-pixel-ratio (D-C349-3); V-910.1 stands, not touched — LCARS
+chat-bar input 20/10/20/10 + feed 16/8/8/8 re-pinned as non-regression
+in the harness (D-C349-4); the `else` box clips to badgeShape, radius
+carried in the marker struct (D-C349-5); D-C347-3 NEUTRAL reset
+restated, not re-landed (D-C349-6); listSpacing returns
+LP_THEME_VALUE_UNPINNED (-1.0f) for NONE/unknown (D-C349-7); fixed
+buffers are the ABI bound (D-C349-8). Deliberately NOT landed:
+DesignPackShells / MoreScreens / PeopleScreens / AppearancePicker /
+Root dispatch (queued); taglines / accents (cycles 115/337); any Qt
+widget / colour / dispatch symbol. FORWARD/BACK: untouched — pure
+style tables, no dispatch symbol; fwd and turn stay SEPARATE in
+lp_movement_dispatch.
+
+Verified: settingsthemestyle_harness compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) + runs, 114/114 [ok]; full suite TOTAL
+13813 [ok] across 132 harnesses (13699 cycle-348 baseline + 114
+settingsthemestyle — exact; per-harness [ok] counts diffed vs
+scratch-c348-linux shows zero drift, only the new
+settingsthemestyle_harness line), 0 "[FAIL]" lines anywhere, zero
+compile warnings, all exits 0. Run log at Linux goal
+hidden_files/scratch-c349-linux/run_all.log. Local OpenSim was DOWN
+at cycle start, restored once via opensim-instance/ensure-running.sh
+(HTTP 404 = grid listening; grid UP at cycle close); nothing
+downloaded, /tmp harness binaries removed; disk 55 GB at close — AT
+the 55 GB floor.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link
+(no C ABI export yet — this section is pure style tables, so nothing
+here waits on the export except the eventual Qt widgets consuming
+it); live settings legs (page rendering against the real scheme + a
+live session) wait on Qt 6 + the future settings UI. The §1c
+remainder after R1: DesignPackShells.kt, MoreScreens.kt,
+PeopleScreens.kt, AppearancePicker.kt, Root 4-shell dispatch — queued
+for later cycles.

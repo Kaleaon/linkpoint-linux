@@ -2613,3 +2613,17 @@ add_executable(navchrome_harness
     tools/navchrome_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(navchrome_harness PRIVATE include)
+
+# settingsthemestyle_harness — mirror cycle 349 (Dec 9, 2026):
+# Android a60b1d1c R1 SettingsThemeStyle 4-new-pack branches
+# (listSpacing / buttonShape / badgeShape / PresetGroupHeaderStrip
+# marker, all 12 chromes). The 4 pure helpers are computed FOR
+# REAL by the stub (114 checks); there are NO counted session
+# verbs in this section — SettingsThemeStyle is pure style
+# tables. Same standing as the other harnesses: a CONTRACT CHECK
+# ONLY. No Qt 6 build, no Filament on this VM, no live leg (see
+# docs/C349-SETTINGSTHEMESTYLE-PARAMETERS.md).
+add_executable(settingsthemestyle_harness
+    tools/settingsthemestyle_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(settingsthemestyle_harness PRIVATE include)

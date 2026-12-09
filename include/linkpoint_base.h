@@ -50536,6 +50536,269 @@ LpNavChromeColorRole lp_nav_chrome_split_header_role(
  * bodies, D-C348-9); no live-scene symbol (the SceneStore
  * handle stays base-side until the export). */
 
+/* =====================================================================
+ * MIRROR CYCLE 349 — R1: SettingsThemeStyle 4-new-pack
+ * branches (Dec 9, 2026)
+ * =====================================================================
+ * Mirror target: R1 = the SettingsThemeStyle.kt 4-new-pack
+ * branches from Android commit a60b1d1c ("feat(viewer): add
+ * new UI layout packs and movement preferences",
+ * v2.0.0.106 "Linkpoint 2.0.4", LIVE; remote Android main
+ * d7557524, parent cea65f1a. The FIRST bounded piece of
+ * the §1c remainder named in D348-18 — NOT DesignPackShells
+ * (991 lines), NOT MoreScreens / PeopleScreens /
+ * AppearancePicker, NOT the Root 4-shell dispatch; those
+ * stay queued for later cycles.
+ *
+ * Pinned from the cea65f1a...a60b1d1c diff computed LOCALLY
+ * from the two SHA-1-verified blobs fetched fresh this
+ * cycle via the GitHub API (git blob sha recomputed
+ * locally, all MATCH):
+ *  SettingsThemeStyle.kt head 28b87d21bab361ff6e01efa1bed129
+ *    aa6962ecb1 (17,688 B, 418 lines) vs parent
+ *    ba8b27eed3387456b4a1d2c0fee2e44a5e20a867
+ *    (16,943 B, 399 lines) — the file is +19/-11 in the
+ *    diff (+41/-22 counting the reformatted trailing-comma
+ *    arms; the brief's "+41 lines" counts the added arms).
+ *  SettingsThemeStyleTest.kt is UNCHANGED in a60b1d1c
+ *    (blob e2a1a10a00883fa0959ff12e0da9e76ae27a2c18 at
+ *    both ends, 3,608 B) — the Android test pins only the
+ *    pre-existing behaviour (listSpacing >= 8 dp for every
+ *    pack; section-accent WCAG AA per palette x layout x
+ *    role; preset-group non-emptiness; groups default
+ *    minimized). The 4-pack values below are pinned here
+ *    from the diff text, not from a changed test.
+ * The Android parity spec (mirror-settingsthemestyle-
+ * parity-spec.md) does NOT exist — this section pins the
+ * diff directly, as cycles 347/348 did. Blobs + diff saved
+ * in goal hidden_files/scratch-c349-linux/.
+ *
+ * THE DIFF, in full (the ONLY 4-pack branches in the
+ * file — grep finds PIP_BOY / STARGATE_COMMAND /
+ * LIQUID_GLASS / M3_EXPRESSIVE nowhere else in the head
+ * file, and zero times in the parent file):
+ *  listSpacing (SettingsThemeStyle.kt:86-94): the three
+ *    spacing arms gain the 4 new chromes —
+ *    PIP_BOY joins COMPACT_DOCK / BOTTOM_TERMINAL at
+ *    10 dp; STARGATE_COMMAND joins LCARS_SPLIT_FRAME at
+ *    12 dp; LIQUID_GLASS + M3_EXPRESSIVE join
+ *    BOTTOM_DOCK / BOTTOM_EDITORIAL / TOP_PIVOT at 14 dp;
+ *    LEFT_RAIL / ORBITAL_HUD stay 12 dp.
+ *  buttonShape (:96-110): PIP_BOY joins BOTTOM_TERMINAL
+ *    at RoundedCornerShape(2.dp); STARGATE_COMMAND joins
+ *    LEFT_RAIL at 4.dp; LIQUID_GLASS + M3_EXPRESSIVE join
+ *    LCARS_SPLIT_FRAME / ORBITAL_HUD at 999.dp (pill);
+ *    BOTTOM_EDITORIAL stays 2.dp, COMPACT_DOCK stays
+ *    8.dp, TOP_PIVOT stays RectangleShape, BOTTOM_DOCK
+ *    stays layout.cornerSmall (the pack's own value).
+ *  badgeShape (:112-124): PIP_BOY joins
+ *    BOTTOM_TERMINAL / BOTTOM_EDITORIAL at 2.dp;
+ *    STARGATE_COMMAND joins LEFT_RAIL at 4.dp;
+ *    LIQUID_GLASS + M3_EXPRESSIVE join
+ *    LCARS_SPLIT_FRAME / ORBITAL_HUD / BOTTOM_DOCK at
+ *    999.dp (pill); COMPACT_DOCK stays 6.dp, TOP_PIVOT
+ *    stays RectangleShape.
+ *  PresetGroupHeaderStrip (:331-352): the marker `when`
+ *    gains the 4 new chromes — BOTTOM_TERMINAL /
+ *    PIP_BOY share one arm whose text is "[::]" for
+ *    PIP_BOY and "::" for BOTTOM_TERMINAL; STARGATE_COMMAND
+ *    gets its own arm, a 14x6 dp Box clipped to
+ *    RoundedCornerShape(2.dp); LCARS_SPLIT_FRAME keeps its
+ *    22x10 dp pill (999.dp); LEFT_RAIL / BOTTOM_EDITORIAL
+ *    keep the 3x16 dp bar; everything else (TOP_PIVOT,
+ *    COMPACT_DOCK, BOTTOM_DOCK, ORBITAL_HUD, LIQUID_GLASS,
+ *    M3_EXPRESSIVE) keeps the `else` 10 dp box clipped to
+ *    badgeShape(layout).
+ *
+ * The rest of the file is UNCHANGED in a60b1d1c and is NOT
+ * re-landed here: presetGroupTagline / formatTitle /
+ * presetGroupAccent / sectionAccent (cycle 115 pinned the
+ * taglines; cycle 337 pinned the palette/group catalogue),
+ * SettingsAccentBadge (consumes badgeShape — its 2/4/6/999
+ * geometry now rides the helper below), SettingsHeroBanner
+ * (consumes badgeShape for the swatch strip), and the
+ * PresetGroupHeaderStrip body around the marker (label,
+ * tagline, count badge, expand/collapse icon — cycle 115).
+ *
+ * LINUX DECISIONS (named, D-C349-*):
+ *  D-C349-1 The helpers take LpLayoutNavChrome, not a pack
+ *    key: the Kotlin functions take LayoutPack but branch
+ *    ONLY on layout.navChrome — except BOTTOM_DOCK's
+ *    buttonShape, which takes layout.cornerSmall as a float
+ *    parameter (the cycle-348 pack-corners pattern).
+ *  D-C349-2 Colours are roles, never ARGB (D-C348-2
+ *    stands): NO colour symbol is declared here at all —
+ *    the marker's groupAccent is a role the Qt shell
+ *    resolves through lp_theme_*; the blend / ensure steps
+ *    ride the cycle-337 helpers.
+ *  D-C349-3 dp is Android layout; the Qt 6 shell converts
+ *    through its own device-pixel-ratio mapping
+ *    (D-C347-4 stands). No px conversion is invented.
+ *  D-C349-4 V-910.1 STANDS and is NOT touched by this
+ *    piece: SettingsThemeStyle has NO inputShape / feed
+ *    shape — the LCARS chat-bar input 20/10/20/10 and feed
+ *    16/8/8/8 already live in lp_nav_chrome_chat_bar_shape
+ *    / lp_nav_chrome_chat_feed_shape (cycle 348, stub
+ *    re-verified this cycle). A shell porting this piece
+ *    must not copy a chat-bar radius into a settings
+ *    shape, or vice versa.
+ *  D-C349-5 The PresetGroupHeaderStrip `else` box clips to
+ *    badgeShape: the marker struct therefore carries the
+ *    badge-shape radius for the BOX kind (TOP_PIVOT ->
+ *    rectangle; COMPACT_DOCK -> 6 dp; BOTTOM_DOCK /
+ *    ORBITAL_HUD / LIQUID_GLASS / M3_EXPRESSIVE -> 999 dp),
+ *    computed by the badge-shape helper, not duplicated.
+ *  D-C349-6 The style-toggle NEUTRAL reset (D-C347-3) is a
+ *    CONTRACT RULE on every style-change path and is
+ *    RESTATED, not re-landed: this piece adds no
+ *    style-change call site, no dispatch symbol, and no
+ *    joystick state — a settings screen that lets the user
+ *    pick a layout pack must still reset the joystick to
+ *    NEUTRAL through lp_world_chrome_joystick_reset_for_
+ *    style_change before applying the new pack.
+ *  D-C349-7 listSpacing has no Android `else`: the Kotlin
+ *    `when` is exhaustive over the 12 chromes, so for
+ *    LP_NAV_CHROME_NONE / unknown this helper returns
+ *    LP_THEME_VALUE_UNPINNED (-1.0f) — the cycle-337
+ *    unpinned sentinel — instead of inventing a spacing.
+ *    The LpStatus helpers return LP_INVALID_ARGUMENT for
+ *    NONE / unknown, per the cycle-348 convention.
+ *  D-C349-8 Fixed buffers are the ABI bound (D261
+ *    convention): the marker text is char[8] — "::" and
+ *    "[::]" fit with room; no longer marker text exists
+ *    in the source.
+ *
+ * FORWARD/BACK ANSWER: this contract does NOT change
+ * forward/back movement behaviour on Linux — the four
+ * functions are pure style tables; no dispatch symbol is
+ * declared or touched; fwd and turn stay SEPARATE
+ * parameters in lp_movement_dispatch, and the style-toggle
+ * NEUTRAL reset (D-C347-3, restated as D-C349-6) is the
+ * one movement-adjacent rule here.
+ *
+ * BASE FOLLOW-UP (specified, not faked): NONE of these
+ * four functions exists in linkpoint-base — they live in
+ * the Android trunk app/ module. The base export must add
+ * the cycle-346 follow-ups first (B346-1–B346-4); this
+ * section's pure helpers ride the same export when the Qt
+ * settings screen consumes them.
+ *
+ * Source pins: SettingsThemeStyle.kt head blob
+ * 28b87d21bab361ff6e01efa1bed129aa6962ecb1 (a60b1d1c tree
+ * ac97d8af361a77e8f8e3b222b1cf7d1e53a1d682; Android main
+ * d7557524, tree aad26abd2cc0468936623276dd3d77e5ae1c49e4)
+ * vs parent blob ba8b27eed3387456b4a1d2c0fee2e44a5e20a867
+ * (cea65f1af32c09f2a428309244150adcc2b96224, tree
+ * cb34cc1ddef06b68edcb055c8484dcb2a59c0767); diff saved as
+ * goal hidden_files/scratch-c349-linux/settings-theme-
+ * style.diff. Android test file SettingsThemeStyleTest.kt
+ * blob e2a1a10a00883fa0959ff12e0da9e76ae27a2c18, unchanged
+ * across the commit.
+ * ===================================================================== */
+
+/* Settings list spacing (SettingsThemeStyle.kt:86-94),
+ * in dp: COMPACT_DOCK / BOTTOM_TERMINAL / PIP_BOY 10,
+ * LCARS_SPLIT_FRAME / STARGATE_COMMAND / LEFT_RAIL /
+ * ORBITAL_HUD 12, BOTTOM_DOCK / BOTTOM_EDITORIAL /
+ * TOP_PIVOT / LIQUID_GLASS / M3_EXPRESSIVE 14. */
+#define LP_SETTINGS_LIST_SPACING_SMALL_DP  10.0f
+#define LP_SETTINGS_LIST_SPACING_MEDIUM_DP 12.0f
+#define LP_SETTINGS_LIST_SPACING_LARGE_DP  14.0f
+
+/* PresetGroupHeaderStrip marker geometry
+ * (SettingsThemeStyle.kt:331-352), in dp. */
+#define LP_SETTINGS_MARKER_LCARS_PILL_WIDTH_DP  22.0f
+#define LP_SETTINGS_MARKER_LCARS_PILL_HEIGHT_DP 10.0f
+#define LP_SETTINGS_MARKER_CHEVRON_WIDTH_DP     14.0f
+#define LP_SETTINGS_MARKER_CHEVRON_HEIGHT_DP      6.0f
+#define LP_SETTINGS_MARKER_CHEVRON_RADIUS_DP      2.0f
+#define LP_SETTINGS_MARKER_BAR_WIDTH_DP            3.0f
+#define LP_SETTINGS_MARKER_BAR_HEIGHT_DP          16.0f
+#define LP_SETTINGS_MARKER_BOX_SIZE_DP            10.0f
+
+/*
+ * lp_settings_list_spacing — SettingsThemeStyle.listSpacing
+ * (SettingsThemeStyle.kt:86-94). Pure. Returns the dp
+ * spacing for `chrome`, or LP_THEME_VALUE_UNPINNED (-1.0f)
+ * for LP_NAV_CHROME_NONE / unknown (D-C349-7 — the Kotlin
+ * `when` has no `else`).
+ */
+float lp_settings_list_spacing(LpLayoutNavChrome chrome);
+
+/* LpSettingsShape — a uniform-corner shape (the Kotlin
+ * RoundedCornerShape(radius) / RectangleShape). A pill is
+ * radius 999 dp (LP_NAV_CHROME_PILL_RADIUS_DP). */
+typedef struct LpSettingsShape {
+    int32_t is_rectangle; /* 1 = RectangleShape */
+    float radius_dp;      /* uniform corner radius when not rectangle */
+} LpSettingsShape;
+
+/*
+ * lp_settings_button_shape — SettingsThemeStyle.buttonShape
+ * (SettingsThemeStyle.kt:96-110). Pure. `corner_small_dp`
+ * is the pack's cornerSmall, used ONLY for BOTTOM_DOCK
+ * (D-C349-1). Returns LP_INVALID_ARGUMENT for NULL out,
+ * NONE / unknown chrome, or a negative corner_small_dp.
+ */
+LpStatus lp_settings_button_shape(LpLayoutNavChrome chrome,
+                                  float corner_small_dp,
+                                  LpSettingsShape* out);
+
+/*
+ * lp_settings_badge_shape — SettingsThemeStyle.badgeShape
+ * (SettingsThemeStyle.kt:112-124). Pure. Returns
+ * LP_INVALID_ARGUMENT for NULL out or NONE / unknown
+ * chrome.
+ */
+LpStatus lp_settings_badge_shape(LpLayoutNavChrome chrome,
+                                 LpSettingsShape* out);
+
+/* LpSettingsGroupMarkerKind — the PresetGroupHeaderStrip
+ * marker branch (SettingsThemeStyle.kt:331-352). */
+typedef enum LpSettingsGroupMarkerKind {
+    LP_SETTINGS_MARKER_PILL = 0,    /* LCARS 22x10 pill */
+    LP_SETTINGS_MARKER_TEXT = 1,    /* "::" / "[::]" */
+    LP_SETTINGS_MARKER_CHEVRON = 2, /* STARGATE 14x6 chevron */
+    LP_SETTINGS_MARKER_BAR = 3,     /* LEFT_RAIL / EDITORIAL 3x16 bar */
+    LP_SETTINGS_MARKER_BOX = 4      /* else: 10x10 box clipped to badgeShape */
+} LpSettingsGroupMarkerKind;
+
+/* LpSettingsGroupMarker — the marker model for one chrome.
+ * `text` is set only for TEXT ("::" or "[::]");
+ * `corner_radius_dp` is 999 for PILL, 2 for CHEVRON, the
+ * badge-shape radius for BOX (D-C349-5), 0 for BAR/TEXT;
+ * `is_rectangle` is 1 only for BOX under TOP_PIVOT. */
+typedef struct LpSettingsGroupMarker {
+    LpSettingsGroupMarkerKind kind;
+    float width_dp;
+    float height_dp;
+    float corner_radius_dp;
+    int32_t is_rectangle;
+    char text[8];
+} LpSettingsGroupMarker;
+
+/*
+ * lp_settings_group_marker — the PresetGroupHeaderStrip
+ * marker (SettingsThemeStyle.kt:331-352). Pure. Returns
+ * LP_INVALID_ARGUMENT for NULL out or NONE / unknown
+ * chrome.
+ */
+LpStatus lp_settings_group_marker(LpLayoutNavChrome chrome,
+                                  LpSettingsGroupMarker* out);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Qt widget symbol (the settings
+ * screen, the hero banner, and the preset-group header
+ * strip are Qt 6 shell UI — see
+ * docs/C349-SETTINGSTHEMESTYLE-PARAMETERS.md); no colour
+ * symbol (roles only, D-C349-2 — presetGroupAccent /
+ * sectionAccent ride lp_theme_*); no formatTitle symbol
+ * (uppercaseHeaders is a pack flag the shell reads from
+ * LpLayoutPack); no presetGroupTagline symbol (cycle 115,
+ * lp_preset_group_tagline); no section-accent symbol (the
+ * WCAG-AA per-role table is the cycle-337 theme contract);
+ * no Filament / renderer symbol; no live-scene symbol. */
+
 }
 #endif
 

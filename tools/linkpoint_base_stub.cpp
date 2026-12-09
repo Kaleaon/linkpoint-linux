@@ -38283,4 +38283,182 @@ LpNavChromeColorRole lp_nav_chrome_split_header_role(
 }
 
 
+/* ---- Mirror cycle 349: R1 SettingsThemeStyle 4-new-pack
+ * branches (pure) -----------------------------------------
+ * All pure: computed FOR REAL from the a60b1d1c tables.
+ * No session, no .so, no palette — colours are roles
+ * (D-C349-2), so nothing here waits on the export except
+ * the eventual Qt widgets consuming it. LP_NAV_CHROME_NONE
+ * (0) and any value outside 1..12 is LP_INVALID_ARGUMENT
+ * for the LpStatus helpers; lp_settings_list_spacing
+ * returns LP_THEME_VALUE_UNPINNED (-1.0f) for those
+ * (D-C349-7 — the Kotlin `when` has no `else`). */
+
+static int lp_settings_valid_c349(LpLayoutNavChrome chrome) {
+    return chrome >= LP_NAV_CHROME_BOTTOM_DOCK &&
+           chrome <= LP_NAV_CHROME_COMPACT_DOCK;
+}
+
+float lp_settings_list_spacing(LpLayoutNavChrome chrome) {
+    switch (chrome) {
+    case LP_NAV_CHROME_COMPACT_DOCK:
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_PIP_BOY:
+        return LP_SETTINGS_LIST_SPACING_SMALL_DP;
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+    case LP_NAV_CHROME_LEFT_RAIL:
+    case LP_NAV_CHROME_ORBITAL_HUD:
+        return LP_SETTINGS_LIST_SPACING_MEDIUM_DP;
+    case LP_NAV_CHROME_BOTTOM_DOCK:
+    case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+    case LP_NAV_CHROME_TOP_PIVOT:
+    case LP_NAV_CHROME_LIQUID_GLASS:
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        return LP_SETTINGS_LIST_SPACING_LARGE_DP;
+    default:
+        /* NONE / unknown: no Android `else` exists. */
+        return LP_THEME_VALUE_UNPINNED;
+    }
+}
+
+static void lp_settings_shape_uniform_c349(LpSettingsShape* out,
+                                           float radius) {
+    out->is_rectangle = 0;
+    out->radius_dp = radius;
+}
+
+LpStatus lp_settings_button_shape(LpLayoutNavChrome chrome,
+                                  float corner_small_dp,
+                                  LpSettingsShape* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_settings_valid_c349(chrome) || corner_small_dp < 0.0f)
+        return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_TOP_PIVOT:
+        out->is_rectangle = 1;
+        out->radius_dp = 0.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_PIP_BOY:
+    case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+        lp_settings_shape_uniform_c349(out, 2.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_LEFT_RAIL:
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        lp_settings_shape_uniform_c349(out, 4.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_COMPACT_DOCK:
+        lp_settings_shape_uniform_c349(out, 8.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+    case LP_NAV_CHROME_ORBITAL_HUD:
+    case LP_NAV_CHROME_LIQUID_GLASS:
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        lp_settings_shape_uniform_c349(
+            out, LP_NAV_CHROME_PILL_RADIUS_DP);
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_DOCK:
+        lp_settings_shape_uniform_c349(out, corner_small_dp);
+        return LP_OK;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+LpStatus lp_settings_badge_shape(LpLayoutNavChrome chrome,
+                                 LpSettingsShape* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_settings_valid_c349(chrome)) return LP_INVALID_ARGUMENT;
+    switch (chrome) {
+    case LP_NAV_CHROME_TOP_PIVOT:
+        out->is_rectangle = 1;
+        out->radius_dp = 0.0f;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+    case LP_NAV_CHROME_PIP_BOY:
+        lp_settings_shape_uniform_c349(out, 2.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_LEFT_RAIL:
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        lp_settings_shape_uniform_c349(out, 4.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_COMPACT_DOCK:
+        lp_settings_shape_uniform_c349(out, 6.0f);
+        return LP_OK;
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+    case LP_NAV_CHROME_ORBITAL_HUD:
+    case LP_NAV_CHROME_BOTTOM_DOCK:
+    case LP_NAV_CHROME_LIQUID_GLASS:
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        lp_settings_shape_uniform_c349(
+            out, LP_NAV_CHROME_PILL_RADIUS_DP);
+        return LP_OK;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+LpStatus lp_settings_group_marker(LpLayoutNavChrome chrome,
+                                  LpSettingsGroupMarker* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_settings_valid_c349(chrome)) return LP_INVALID_ARGUMENT;
+    out->text[0] = '\0';
+    out->is_rectangle = 0;
+    switch (chrome) {
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        out->kind = LP_SETTINGS_MARKER_PILL;
+        out->width_dp = LP_SETTINGS_MARKER_LCARS_PILL_WIDTH_DP;
+        out->height_dp = LP_SETTINGS_MARKER_LCARS_PILL_HEIGHT_DP;
+        out->corner_radius_dp = LP_NAV_CHROME_PILL_RADIUS_DP;
+        return LP_OK;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+        out->kind = LP_SETTINGS_MARKER_TEXT;
+        out->width_dp = 0.0f;
+        out->height_dp = 0.0f;
+        out->corner_radius_dp = 0.0f;
+        std::strncpy(out->text, "::", sizeof(out->text) - 1);
+        out->text[sizeof(out->text) - 1] = '\0';
+        return LP_OK;
+    case LP_NAV_CHROME_PIP_BOY:
+        out->kind = LP_SETTINGS_MARKER_TEXT;
+        out->width_dp = 0.0f;
+        out->height_dp = 0.0f;
+        out->corner_radius_dp = 0.0f;
+        std::strncpy(out->text, "[::]", sizeof(out->text) - 1);
+        out->text[sizeof(out->text) - 1] = '\0';
+        return LP_OK;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        out->kind = LP_SETTINGS_MARKER_CHEVRON;
+        out->width_dp = LP_SETTINGS_MARKER_CHEVRON_WIDTH_DP;
+        out->height_dp = LP_SETTINGS_MARKER_CHEVRON_HEIGHT_DP;
+        out->corner_radius_dp = LP_SETTINGS_MARKER_CHEVRON_RADIUS_DP;
+        return LP_OK;
+    case LP_NAV_CHROME_LEFT_RAIL:
+    case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+        out->kind = LP_SETTINGS_MARKER_BAR;
+        out->width_dp = LP_SETTINGS_MARKER_BAR_WIDTH_DP;
+        out->height_dp = LP_SETTINGS_MARKER_BAR_HEIGHT_DP;
+        out->corner_radius_dp = 0.0f;
+        return LP_OK;
+    default: {
+        /* TOP_PIVOT, COMPACT_DOCK, BOTTOM_DOCK, ORBITAL_HUD,
+         * LIQUID_GLASS, M3_EXPRESSIVE: the Kotlin `else` —
+         * a 10 dp box clipped to badgeShape(layout)
+         * (D-C349-5). */
+        LpSettingsShape badge{};
+        if (lp_settings_badge_shape(chrome, &badge) != LP_OK)
+            return LP_INVALID_ARGUMENT;
+        out->kind = LP_SETTINGS_MARKER_BOX;
+        out->width_dp = LP_SETTINGS_MARKER_BOX_SIZE_DP;
+        out->height_dp = LP_SETTINGS_MARKER_BOX_SIZE_DP;
+        out->is_rectangle = badge.is_rectangle;
+        out->corner_radius_dp = badge.radius_dp;
+        return LP_OK;
+    }
+    }
+}
+
+
 } // extern "C"
