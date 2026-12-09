@@ -11840,27 +11840,32 @@ int lp_diagnostics_flush_site_is_automatic(
  * PALETTE COUNT, corrected this cycle: the brief's "37
  * colour packs" is the Ktheme REGISTRY count (37 JSON
  * files under Ktheme/themes/examples/), but the Android
- * trunk ships 41 palettes (Palettes.kt, ported from
- * src/theme/palettes.js; ThemeAndLayoutTest asserts 41
+ * trunk ships 51 palettes (Palettes.kt, ported from
+ * src/theme/palettes.js; ThemeAndLayoutTest asserts 51
  * with unique keys and 23 tokens each — 24 at 4c7ea6f7,
  * +6 in the cycle-80 extension below, +11 design D220
- * in mirror cycle 234, Android 9e8e10e9). This contract
- * pins the 41 trunk-shipped palettes and their token
+ * in mirror cycle 234, Android 9e8e10e9, +10 in mirror
+ * cycle 337, Android a60b1d1c). This contract
+ * pins the 51 trunk-shipped palettes and their token
  * values verbatim (mechanically transcribed from
  * Palettes.kt at 4c7ea6f7 for the first 24, at 9caf359c
  * for cyberv / phosphor / obsidian_copper / celestial
  * / frost / parchment, and from design palettes.js
- * mkPal via s469-d220-tokens.json for the 11 D220 keys
- * — never hand-typed). The 13 registry packs the trunk
+ * mkPal via s469-d220-tokens.json for the 11 D220 keys,
+ * and from Palettes.kt at a60b1d1c for the 10 cycle-337
+ * keys — never hand-typed). The 13 registry packs the trunk
  * has not ported arrive via the Ktheme sync pipeline
  * (design §7), never invented here. Verified
- * combinations are therefore 9 x 41 = 369; 333
+ * combinations are therefore 13 x 51 = 663; 333
  * (= 9 x 37) is the registry-wide figure, not the
- * shipped figure. Design main holds 45 mkPal keys
- * (s556 clarification 1); the 10 keys still missing
- * after D220 are the next palette queue (pipboy,
- * pipboy_amber, vaporwave, retro_os, cassette, bauhaus,
- * midcentury, vaulttec, lcars_blue, metro_magenta).
+ * shipped figure. The cycle-234 "next palette queue"
+ * guess (pipboy, pipboy_amber, vaporwave, retro_os,
+ * cassette, bauhaus, midcentury, vaulttec, lcars_blue,
+ * metro_magenta) was WRONG — only pipboy_amber matches
+ * the actual cycle-337 landing keys; the trunk now
+ * ships all 51 keys in its FAMILIES table and no
+ * further palette keys are queued from the trunk side
+ * (see D-L-THEME-11).
  *
  * Android key mapping (for cross-platform readers):
  * polished -> modern_glass, rule_rail -> art_deco.
@@ -11960,7 +11965,7 @@ int lp_diagnostics_flush_site_is_automatic(
  *     PaletteDef carries no onwarn token (LP_THEME_TOKEN_
  *     COUNT stays 23) — the gap is recorded in
  *     docs/D206-PALETTES-PARAMETERS.md, no token invented.
- *   D-L-THEME-10 (design D220, Android 9e8e10e9, mirror
+ *     D220 (design W11, Android 9e8e10e9, mirror
  *     cycle 234): the 11 D220 presets land as trunk
  *     palettes 31..41, token values verbatim from design
  *     palettes.js mkPal (s469-d220-tokens.json, re-verified
@@ -12002,6 +12007,67 @@ int lp_diagnostics_flush_site_is_automatic(
  *     seeds + the group counts. D243 frost/parchment
  *     sec2 values are already in the table and are
  *     untouched by this landing.
+ *   D-L-THEME-11 (Android a60b1d1c, mirror cycle 337):
+ *     the trunk's 10 new palettes land as trunk palettes
+ *     42..51, token values verbatim from Palettes.kt at
+ *     a60b1d1c (mechanically transcribed, never
+ *     hand-typed): pipboy_green, pipboy_amber,
+ *     pipboy_blue, pipboy_white, synthwave, cyber_ice,
+ *     lcars_picard, stargate_destiny, pipboy_manual,
+ *     liquid_sky. Families follow the trunk's own
+ *     FAMILIES table as it now stands in LayoutPacks.kt
+ *     (full 51-palette parity: TERMINAL 16 / CONSOLE 12
+ *     / METAL 12 / DAYLIGHT 11): pipboy_green /
+ *     pipboy_blue / pipboy_white / synthwave / cyber_ice
+ *     -> TERMINAL_NEON; pipboy_amber / lcars_picard /
+ *     stargate_destiny -> CONSOLE_AMBER; liquid_sky /
+ *     pipboy_manual -> DAYLIGHT (both light, so the
+ *     daylight ⟺ light rule holds over all 51);
+ *     METAL_JEWEL gains nothing and stays 12. Groups
+ *     after this landing: TERMINAL 16 / CONSOLE 12 /
+ *     METAL 12 / DAYLIGHT 11. The 4 new layout packs
+ *     land as catalogue entries 10..13 in trunk order:
+ *     pipboy, stargate, liquid_glass, m3_expressive
+ *     (LayoutPacks.kt at a60b1d1c, geometry verbatim:
+ *     corners / border / spacing / tracking / fonts /
+ *     uppercase / nav chrome / headline weight). Only
+ *     pipboy has a design entry
+ *     (layout-variations.json: TABS / SHARP /
+ *     COMFORTABLE, "Share Tech Mono"); stargate /
+ *     liquid_glass / m3_expressive have NO design entry
+ *     yet, so their nav-model / corner / density /
+ *     font-name fields are TRUNK-MAPPED from the pack's
+ *     own geometry and its closest sibling pack
+ *     (stargate: TABS / ROUNDED / COMPACT, "Sans Serif";
+ *     liquid_glass: TABS / ROUNDED / STANDARD, "SF Pro"
+ *     — modern_glass's sibling; m3_expressive: TABS /
+ *     ROUNDED / STANDARD, "Roboto" — material3's
+ *     sibling), marked as such here and in the params
+ *     doc — the design repo should pin or correct them,
+ *     and no value here is presented as design-canonical.
+ *     Their geometry_pinned is 1: the geometry IS pinned
+ *     (from the trunk), only the design classification
+ *     is mapped. The 6 FEATURED_COMBOS from the same
+ *     file (pipboy_3000, mojave_amber,
+ *     stargate_atlantis, liquid_glass_light,
+ *     m3_expressive_dark, lcars_tng) are recorded in the
+ *     params doc; no C symbol carries them (picker data,
+ *     like the picker UI itself). D243 values are still
+ *     absent from the new Palettes.kt (D243 NOT landed).
+ *     The stub table carries the 10 rows verbatim
+ *     (FNV-1a 64 over the 1173 values:
+ *     0x63492BFF2B08B4F0) and the c337 harness pins all
+ *     230 values + the 4 packs + the group counts.
+ *     CORRECTION: the cycle-234 "remaining palette
+ *     queue" guess (pipboy, pipboy_amber, vaporwave,
+ *     retro_os, cassette, bauhaus, midcentury, vaulttec,
+ *     lcars_blue, metro_magenta) was WRONG — only
+ *     pipboy_amber matches the actual landing keys; the
+ *     other nine guessed keys are NOT trunk palettes
+ *     ("pipboy" is a layout-pack key, not a palette).
+ *     The trunk now ships all 51 keys in its FAMILIES
+ *     table; no further palette keys are queued from
+ *     the trunk side.
  *
  * DELIBERATELY NOT DECLARED: no M3 ColorScheme builder
  * (D-L-THEME-4); no Shapes/Typography builder (Qt
@@ -12039,11 +12105,18 @@ int lp_diagnostics_flush_site_is_automatic(
 
 /* ---- Layout packs + theme support: constants -------------------- */
 
-/* Catalogue sizes: 9 design packs x 41 trunk palettes = 369
- * verified combinations (D-L-THEME-5). */
-#define LP_THEME_LAYOUT_PACK_COUNT 9
-#define LP_THEME_PALETTE_COUNT     41
-#define LP_THEME_COMBINATION_COUNT 369
+/* Catalogue sizes: 13 packs x 51 trunk palettes = 663
+ * verified combinations (D-L-THEME-5, D-L-THEME-11).
+ * Android counts 12 packs x 51 palettes = 612: the
+ * Android trunk ships 12 packs (its 8 + the 4 new),
+ * while this contract carries 13 — the 9 design packs
+ * plus the 4 new trunk packs (pipboy, stargate,
+ * liquid_glass, m3_expressive); the trunk's orbital /
+ * compact packs stay out (cycle-80 note, no design
+ * counterpart). */
+#define LP_THEME_LAYOUT_PACK_COUNT 13
+#define LP_THEME_PALETTE_COUNT     51
+#define LP_THEME_COMBINATION_COUNT 663
 #define LP_THEME_TOKEN_COUNT       23
 
 /* WCAG 2.1 enforcement (design §7) and the Android test's
@@ -12126,7 +12199,10 @@ typedef enum LpLayoutDensity {
 
 /* Android NavChrome (LayoutPacks.kt) — the navigation chrome
  * a landed pack expresses; NONE means no landed shell has
- * pinned chrome for this pack yet (the 3 unlanded packs). */
+ * pinned chrome for this pack yet (the 3 unlanded packs).
+ * Cycle 337 (Android a60b1d1c) adds the 4 new-pack
+ * chromes: PIP_BOY, STARGATE_COMMAND, LIQUID_GLASS,
+ * M3_EXPRESSIVE. */
 typedef enum LpLayoutNavChrome {
     LP_NAV_CHROME_NONE = 0,
     LP_NAV_CHROME_BOTTOM_DOCK = 1,
@@ -12134,7 +12210,11 @@ typedef enum LpLayoutNavChrome {
     LP_NAV_CHROME_LCARS_SPLIT_FRAME = 3,
     LP_NAV_CHROME_TOP_PIVOT = 4,
     LP_NAV_CHROME_LEFT_RAIL = 5,
-    LP_NAV_CHROME_BOTTOM_EDITORIAL = 6
+    LP_NAV_CHROME_BOTTOM_EDITORIAL = 6,
+    LP_NAV_CHROME_PIP_BOY = 7,
+    LP_NAV_CHROME_STARGATE_COMMAND = 8,
+    LP_NAV_CHROME_LIQUID_GLASS = 9,
+    LP_NAV_CHROME_M3_EXPRESSIVE = 10
 } LpLayoutNavChrome;
 
 /* Font class of a pack's display/body font (Android's
@@ -12146,8 +12226,11 @@ typedef enum LpThemeFontClass {
 } LpThemeFontClass;
 
 /* Headline weight rule (LayoutPacks.typographyFor):
- * TOP_PIVOT -> LIGHT; LCARS_SPLIT_FRAME and
- * BOTTOM_TERMINAL -> BOLD; everything else -> SEMIBOLD. */
+ * TOP_PIVOT -> LIGHT; LCARS_SPLIT_FRAME,
+ * BOTTOM_TERMINAL, ORBITAL_HUD, PIP_BOY,
+ * STARGATE_COMMAND and M3_EXPRESSIVE -> BOLD;
+ * BOTTOM_EDITORIAL and LIQUID_GLASS -> SEMIBOLD;
+ * everything else -> SEMIBOLD. */
 typedef enum LpThemeHeadlineWeight {
     LP_HEADLINE_LIGHT = 0,
     LP_HEADLINE_SEMIBOLD = 1,
@@ -12178,8 +12261,13 @@ typedef enum LpPaletteFamily {
  * packs; for the 3 unlanded packs they are
  * LP_THEME_VALUE_UNPINNED and geometry_pinned == 0
  * (D-L-THEME-1). `uppercase_headers` and
- * `use_void_background` are structural, pinned for all 9
- * (void is LCARS-only, design §7). */
+ * `use_void_background` are structural, pinned for all 13
+ * (void is LCARS-only, design §7). The 4 cycle-337
+ * trunk packs (pipboy, stargate, liquid_glass,
+ * m3_expressive) carry their Android geometry verbatim
+ * with geometry_pinned == 1; their nav-model / corner /
+ * density / font-name fields are trunk-mapped, not
+ * design-pinned (D-L-THEME-11). */
 typedef struct LpLayoutPack {
     char key[32];
     char name[64];
@@ -12287,7 +12375,7 @@ int lp_theme_best_on_color(uint32_t container, uint32_t preferred,
 
 /*
  * lp_theme_layout_count — number of layout packs
- * (LP_THEME_LAYOUT_PACK_COUNT, 9).
+ * (LP_THEME_LAYOUT_PACK_COUNT, 13).
  */
 int lp_theme_layout_count(int* count_out);
 
@@ -12295,8 +12383,10 @@ int lp_theme_layout_count(int* count_out);
  * lp_theme_layout_by_index — the pack at `index`
  * (0 .. LP_THEME_LAYOUT_PACK_COUNT - 1, design order:
  * metro, lcars, frutiger_aero, art_deco, terminal,
- * modern_glass, material3, cyberpunk, press). Out of
- * range returns 1.
+ * modern_glass, material3, cyberpunk, press, then the
+ * 4 cycle-337 trunk packs in trunk order: pipboy,
+ * stargate, liquid_glass, m3_expressive).
+ * Out of range returns 1.
  */
 int lp_theme_layout_by_index(int index, LpLayoutPack* out);
 
@@ -12308,7 +12398,7 @@ int lp_theme_layout_by_key(const char* key, LpLayoutPack* out);
 
 /*
  * lp_theme_palette_count — number of palettes
- * (LP_THEME_PALETTE_COUNT, 41).
+ * (LP_THEME_PALETTE_COUNT, 51).
  */
 int lp_theme_palette_count(int* count_out);
 
@@ -12322,7 +12412,10 @@ int lp_theme_palette_count(int* count_out);
  * celestial, frost, parchment, cobalt, gold, lcars_tng,
  * metro_cyan, metro_zune, stargate_atlantis, stargate_sg1,
  * material_design, material_design_dark, liquid_glass,
- * liquid_glass_dark). Out of range returns 1.
+ * liquid_glass_dark, pipboy_green, pipboy_amber,
+ * pipboy_blue, pipboy_white, synthwave, cyber_ice,
+ * lcars_picard, stargate_destiny, pipboy_manual,
+ * liquid_sky). Out of range returns 1.
  */
 int lp_theme_palette_by_index(int index, LpPaletteDef* out);
 
@@ -12549,21 +12642,26 @@ LpStatus lp_theme_reset_defaults(void);
 /* Palette counts per family (cycle-35 catalogue, verified
  * against the trunk family() mapping at c3c5a6e0; D220,
  * mirror cycle 234, Android 9e8e10e9 — families per the
- * design FAMILIES table, s500 correction):
- * TERMINAL_NEON 11 (ink, metro, noir, aurora, slatec,
+ * design FAMILIES table, s500 correction; cycle 337,
+ * mirror cycle 337, Android a60b1d1c — families per the
+ * trunk's full 51-key FAMILIES table in LayoutPacks.kt):
+ * TERMINAL_NEON 16 (ink, metro, noir, aurora, slatec,
  * cyberv, phosphor, metro_cyan, metro_zune,
- * material_design_dark, liquid_glass_dark),
- * CONSOLE_AMBER 9 (lcars, amber, crimson,
+ * material_design_dark, liquid_glass_dark, pipboy_green,
+ * pipboy_blue, pipboy_white, synthwave, cyber_ice),
+ * CONSOLE_AMBER 12 (lcars, amber, crimson,
  * obsidian_copper, forest, royalb, lcars_tng,
- * stargate_atlantis, stargate_sg1), METAL_JEWEL 12
+ * stargate_atlantis, stargate_sg1, pipboy_amber,
+ * lcars_picard, stargate_destiny), METAL_JEWEL 12
  * (navy, deco, emerald, burgundy, charcoal, deep,
  * rose, royals, celestial, cobalt, gold, slateg),
- * DAYLIGHT 9 (aero, paper, nouveau, calm, solarpunk,
- * frost, parchment, material_design, liquid_glass). */
-#define LP_PRESET_GROUP_COUNT_TERMINAL_NEON 11
-#define LP_PRESET_GROUP_COUNT_CONSOLE_AMBER 9
+ * DAYLIGHT 11 (aero, paper, nouveau, calm, solarpunk,
+ * frost, parchment, material_design, liquid_glass,
+ * liquid_sky, pipboy_manual). */
+#define LP_PRESET_GROUP_COUNT_TERMINAL_NEON 16
+#define LP_PRESET_GROUP_COUNT_CONSOLE_AMBER 12
 #define LP_PRESET_GROUP_COUNT_METAL_JEWEL   12
-#define LP_PRESET_GROUP_COUNT_DAYLIGHT      9
+#define LP_PRESET_GROUP_COUNT_DAYLIGHT      11
 
 /* Preview rules (AppearancePicker.kt :~410-418, :~345-360):
  * an active group previews its active palette's five
@@ -12642,8 +12740,8 @@ int lp_preset_group_order(int index, LpPaletteFamily* family_out);
 
 /*
  * lp_preset_group_count — number of palettes in
- * `family` (11 / 9 / 12 / 9, D220; ALL returns
- * LP_THEME_PALETTE_COUNT, 41).
+ * `family` (16 / 12 / 12 / 11, cycle 337; ALL returns
+ * LP_THEME_PALETTE_COUNT, 51).
  */
 int lp_preset_group_count(LpPaletteFamily family, int* count_out);
 

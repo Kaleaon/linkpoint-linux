@@ -114,6 +114,16 @@ per combination, 18,245 pair checks) passes with 0 failures
 in `tools/layout_theme_harness.cpp` (worst text 4.475 >=
 4.45, worst chrome 2.981 >= 2.95).
 
+**Cycle-337 amendment (Dec 8, 2026, Android `a60b1d1c`):**
+10 more palettes + 4 more layout packs land after D220 —
+the matrix is now 663 combinations (32,691 pair checks,
+0 failures; worst text 4.475, worst chrome 2.981, the same
+floors). Group counts move 11/9/12/9 -> 16/12/12/11 and
+the FNV-1a 64 over the 1173 values is `0x63492BFF2B08B4F0`.
+Full record: `docs/C337-THEME-PARAMETERS.md`. The
+cycle-234 "remaining palette queue" guess was WRONG (only
+`pipboy_amber` matched); D243 is still not landed.
+
 ## Contract surface
 
 - `include/linkpoint_base.h`: D-L-THEME-10 documents D220

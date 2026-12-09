@@ -53,6 +53,18 @@
  * #000000. retro_os / cassette (light but non-DAYLIGHT by
  * the table) are NOT in this landing — they would break
  * the daylight ⟺ light assertion when they land (s500).
+ *
+ * CYCLE-337 AMENDMENT (Android a60b1d1c, mirror cycle
+ * 337): 10 more palettes land after D220 (pipboy_green,
+ * pipboy_amber, pipboy_blue, pipboy_white, synthwave,
+ * cyber_ice, lcars_picard, stargate_destiny,
+ * pipboy_manual, liquid_sky — pinned in full by
+ * c337_theme_harness.cpp). The group counts this file
+ * asserts therefore move 11/9/12/9 -> 16/12/12/11, the
+ * palette count 41 -> 51, and daylight ⟺ light now runs
+ * over all 51; the D220 rows themselves are unchanged.
+ * The cycle-234 "remaining palette queue" guess was
+ * WRONG (only pipboy_amber matched); see D-L-THEME-11.
  */
 #include <cstdio>
 #include <cstring>
@@ -137,8 +149,8 @@ int main() {
     /* ---- Catalogue shape ------------------------------------- */
     {
         int count = -1;
-        check("D220 palette count is 41 (30 + 11)",
-              lp_theme_palette_count(&count) == 0 && count == 41);
+        check("D220 palette count is 51 (41 + 10 cycle-337)",
+              lp_theme_palette_count(&count) == 0 && count == 51);
     }
 
     /* ---- Identity + all 253 token values --------------------- */
@@ -180,7 +192,7 @@ int main() {
     check_pri_bar("lcars_tng");             /* 9.81:1, pure-black bg */
     check_pri_bar("metro_cyan");            /* 8.30:1 */
 
-    /* ---- Group counts: 11 / 9 / 12 / 9 ---------------------- */
+    /* ---- Group counts: 16 / 12 / 12 / 11 ----------------- */
     {
         int term = 0, cons = 0, metal = 0, day = 0;
         for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
@@ -194,13 +206,13 @@ int main() {
                 default: failures++; break;
             }
         }
-        check("D220 group TERMINAL_NEON is 11", term == 11);
-        check("D220 group CONSOLE_AMBER is 9", cons == 9);
+        check("D220 group TERMINAL_NEON is 16", term == 16);
+        check("D220 group CONSOLE_AMBER is 12", cons == 12);
         check("D220 group METAL_JEWEL is 12", metal == 12);
-        check("D220 group DAYLIGHT is 9", day == 9);
+        check("D220 group DAYLIGHT is 11", day == 11);
     }
 
-    /* ---- daylight ⟺ light, both ways, over all 41 ------------ */
+    /* ---- daylight ⟺ light, both ways, over all 51 ------------ */
     {
         int bad = 0;
         for (int i = 0; i < LP_THEME_PALETTE_COUNT; i++) {
@@ -208,7 +220,7 @@ int main() {
             if (lp_theme_palette_by_index(i, &p) != 0) { bad++; continue; }
             if ((p.family == LP_PALETTE_FAMILY_DAYLIGHT) != (p.light != 0)) bad++;
         }
-        check("D220 daylight ⟺ light over all 41 palettes", bad == 0);
+        check("D220 daylight ⟺ light over all 51 palettes", bad == 0);
     }
 
     /* ---- Metro rename: one "Metro Cyan" only ----------------- */
@@ -253,8 +265,8 @@ int main() {
         check("D220 unknown token key rejected",
               token("cobalt", "nope", &v) != 0);
         LpPaletteDef oob{};
-        check("D220 by_index 41 rejected",
-              lp_theme_palette_by_index(41, &oob) != 0);
+        check("D220 by_index 51 rejected",
+              lp_theme_palette_by_index(51, &oob) != 0);
     }
 
     std::printf("d220_palette_harness: %s (%d checks, %d failures)\n",
@@ -262,7 +274,7 @@ int main() {
                                 "values from design palettes.js mkPal, "
                                 "families per the FAMILIES table, M3 seeds "
                                 "pinned as deliberate baselines, groups "
-                                "11/9/12/9, Metro rename + slate "
+                                "16/12/12/11, Metro rename + slate "
                                 "corrections, no live leg claimed)"
                               : "FAILED",
                 checks, failures);

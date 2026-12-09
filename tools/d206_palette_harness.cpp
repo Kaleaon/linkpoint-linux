@@ -181,8 +181,8 @@ int main() {
     /* ---- Catalogue intact ------------------------------------ */
     {
         int count = -1;
-        check("D206 palette count is 41 (30 at D206 + 11 D220, mirror cycle 234)",
-              lp_theme_palette_count(&count) == 0 && count == 41);
+        check("D206 palette count is 51 (30 at D206 + 11 D220 + 10 cycle 337)",
+              lp_theme_palette_count(&count) == 0 && count == 51);
     }
 
     std::printf("d206_palette_harness: %s (%d checks, %d failures)\n",

@@ -18,21 +18,34 @@ both `bg` and `surf`). Canonical pack ids + profiles:
 palettes: Android `Palettes.kt` at `4c7ea6f7` (ported from
 React `src/theme/palettes.js`).
 
+**Cycle-337 amendment (Dec 8, 2026, Android `a60b1d1c`):**
+the catalogue is now **13 layout packs × 51 palettes =
+663 combinations** — 10 new palettes + 4 new layout packs
+(pipboy, stargate, liquid_glass, m3_expressive). Full
+record: `docs/C337-THEME-PARAMETERS.md`. Only pipboy of
+the four new packs has a design entry; the other three
+are trunk-mapped (D-L-THEME-11), not design-canonical.
+
 ## 1. What the core gives the shell (pinned, read-only)
 
-- **9 layout packs** (`lp_theme_layout_by_index`,
+- **13 layout packs** (`lp_theme_layout_by_index`,
   design order): metro (TILES/SHARP/COMFORTABLE), lcars
   (SWEEP/PILLED/COMPACT), frutiger_aero (TABS/ROUNDED/
   COMFORTABLE), art_deco (RAIL/SHARP/COMPACT), terminal
   (TABS/SHARP/COMPACT), modern_glass (TABS/ROUNDED/
   STANDARD), material3 (TABS/ROUNDED/STANDARD), cyberpunk
-  (RAIL/SHARP/COMPACT), press (TABS/SHARP/COMFORTABLE).
+  (RAIL/SHARP/COMPACT), press (TABS/SHARP/COMFORTABLE),
+  then the 4 cycle-337 trunk packs in trunk order:
+  pipboy (TABS/SHARP/COMFORTABLE, design-pinned),
+  stargate (TABS/ROUNDED/COMPACT, trunk-mapped),
+  liquid_glass (TABS/ROUNDED/STANDARD, trunk-mapped),
+  m3_expressive (TABS/ROUNDED/STANDARD, trunk-mapped).
   Each pack carries: nav model, corner profile, density,
   nav chrome, font classes + font names, corner radii
   (dp), border width (dp), void flag, uppercase-headers
   flag, spacing unit (dp), header letter-spacing,
   headline weight, geometry_pinned flag.
-- **41 palettes** (`lp_theme_palette_by_index`, trunk
+- **51 palettes** (`lp_theme_palette_by_index`, trunk
   order): ink, lcars, metro, aero, navy, paper, deco,
   noir, emerald, amber, crimson, nouveau, aurora,
   burgundy, calm, charcoal, deep, forest, rose, royalb,
@@ -42,9 +55,14 @@ React `src/theme/palettes.js`).
   stargate_atlantis, stargate_sg1, material_design,
   material_design_dark, liquid_glass, liquid_glass_dark
   (the last 11 are design D220, mirror cycle 234 —
-  docs/D220-PALETTES-PARAMETERS.md). Each
+  docs/D220-PALETTES-PARAMETERS.md), pipboy_green,
+  pipboy_amber, pipboy_blue, pipboy_white, synthwave,
+  cyber_ice, lcars_picard, stargate_destiny,
+  pipboy_manual, liquid_sky (the last 10 are cycle 337,
+  Android `a60b1d1c` — docs/C337-THEME-PARAMETERS.md).
+  Each
   carries: key, name, light flag, family, provenance
-  note. Token values (23 tokens × 41 palettes) travel
+  note. Token values (23 tokens × 51 palettes) travel
   through `lp_theme_palette_token`.
 - **23 tokens** (`lp_theme_token_key`, in order): bg,
   surf, surf2, ink, ink2, pri, onpri, priC, onpriC, sec,
@@ -64,15 +82,18 @@ React `src/theme/palettes.js`).
   white/black, prefer-light threshold 0.35 on background
   luminance, fallback to the maximum-contrast extreme.
 - **Palette families** (`lp_theme_palette_family`):
-  light → DAYLIGHT (9: aero, paper, nouveau, calm,
+  light → DAYLIGHT (11: aero, paper, nouveau, calm,
   solarpunk, frost, parchment, material_design,
-  liquid_glass); ink/metro/noir/aurora/slatec/cyberv/
+  liquid_glass, liquid_sky, pipboy_manual); ink/metro/noir/aurora/slatec/cyberv/
   phosphor/metro_cyan/metro_zune/material_design_dark/
-  liquid_glass_dark → TERMINAL_NEON (11); lcars/amber/
+  liquid_glass_dark/pipboy_green/pipboy_blue/
+  pipboy_white/synthwave/cyber_ice → TERMINAL_NEON (16); lcars/amber/
   crimson/obsidian_copper/forest/royalb/lcars_tng/
-  stargate_atlantis/stargate_sg1 → CONSOLE_AMBER (9);
+  stargate_atlantis/stargate_sg1/pipboy_amber/
+  lcars_picard/stargate_destiny → CONSOLE_AMBER (12);
   the other 12 → METAL_JEWEL. Families follow the design
-  FAMILIES table (D-L-THEME-10), not the computed rule —
+  FAMILIES table (D-L-THEME-10) as extended by the trunk's
+  full 51-key table (D-L-THEME-11), not the computed rule —
   the old rule mis-familied 5 of the 11 D220 keys and 3
   pre-existing keys (forest, royalb, slateg; s500).
 - **Selection verbs** (`lp_theme_layout_get/set`,
@@ -148,24 +169,29 @@ consumption: `docs/PR7-A11Y-PARAMETERS.md` §4.
 The brief's "37 colour packs" is the **Ktheme registry**
 count (37 JSON files under
 `Ktheme/themes/examples/`), but the Android trunk ships
-**41 palettes** (24 at 4c7ea6f7, +6 in the cycle-80
+**51 palettes** (24 at 4c7ea6f7, +6 in the cycle-80
 extension: cyberv, phosphor, obsidian_copper,
 celestial, frost, parchment — Android 9caf359c; +11
 design D220 in mirror cycle 234: cobalt, gold, lcars_tng,
 metro_cyan, metro_zune, stargate_atlantis, stargate_sg1,
 material_design, material_design_dark, liquid_glass,
-liquid_glass_dark — Android 9e8e10e9).
-This contract pins the 41 trunk-shipped palettes and
+liquid_glass_dark — Android 9e8e10e9; +10 in mirror
+cycle 337: pipboy_green, pipboy_amber, pipboy_blue,
+pipboy_white, synthwave, cyber_ice, lcars_picard,
+stargate_destiny, pipboy_manual, liquid_sky — Android
+a60b1d1c).
+This contract pins the 51 trunk-shipped palettes and
 their token values verbatim. Registry packs the trunk
 has not ported arrive via the Ktheme sync pipeline
 (design §7), never invented here. Verified
-combinations are **9 × 41 = 369**; 333 (= 9 × 37)
+combinations are **13 × 51 = 663**; 333 (= 9 × 37)
 is the registry-wide figure, not the shipped figure.
-Design main holds 45 mkPal keys (s556 clarification 1);
-the 10 keys still missing after D220 are the next palette
-queue (pipboy, pipboy_amber, vaporwave, retro_os,
+CORRECTION (cycle 337): the cycle-234 "next palette
+queue" guess (pipboy, pipboy_amber, vaporwave, retro_os,
 cassette, bauhaus, midcentury, vaulttec, lcars_blue,
-metro_magenta).
+metro_magenta) was WRONG — only pipboy_amber matches
+the actual landing keys; the trunk now ships all 51
+keys in its FAMILIES table (see D-L-THEME-11).
 (The cycle-35 text named 13 unported registry packs;
 that list is not re-asserted here — the count of
 unported registry packs was not re-inventoried this
@@ -177,9 +203,9 @@ cycle, and the 6 new palettes are not among those
 - **Where**: Settings → Appearance (new section; the
   login screen is themed from launch, before any
   Settings visit — the selection applies at startup).
-- **Picker UI**: two lists — layout packs (9 rows: name
+- **Picker UI**: two lists — layout packs (13 rows: name
   + subtitle + nav-chrome glyph; the 3 unlanded packs
-  marked "coming soon", §2) and palettes (24 rows,
+  marked "coming soon", §2) and palettes (51 rows,
   grouped by family: Terminal & Neon, Console & Amber,
   Metal & Jewel, Daylight; each row shows its `pri` as a
   swatch). Both lists are keyboard-first: Tab moves
@@ -286,7 +312,7 @@ the shell only reads the results):
   light AND NOT void.
 
 The harness replays this builder as a labelled local
-model over all 369 combinations and asserts the
+model over all 663 combinations and asserts the
 Android test's matrix (19 text pairs ≥ 4.45, 8 chrome
 pairs ≥ 2.95, void rule, no M3 default-purple bleed
 except the two deliberate M3 baselines).
@@ -324,17 +350,19 @@ constants (`LP_THEME_VOID_*`).
 
 ## 8. Test vectors (from the Android trunk)
 
-- `ThemeAndLayoutTest`: 41 palettes have
-  unique keys + all 23 tokens; 8 layout packs have unique
-  keys + distinct chrome; every palette × layout
+- `ThemeAndLayoutTest`: 51 palettes have
+  unique keys + all 23 tokens; 12 layout packs have unique
+  keys + distinct chrome (Android counts 12; Linux carries
+  13 — the 9 design packs + the 4 cycle-337 trunk packs);
+  every palette × layout
   combination meets WCAG contrast and completes all M3
   slots (no default-purple bleed, carving out the two
   deliberate M3 baselines; LCARS void rule);
   palette families partition all palettes (daylight ⟺
   light). The Linux harness replays all four tests: the
-  catalogue checks (9 packs / 41 palettes), the token
-  table (FNV-1a 64 over all 943 values), and the matrix
-  (369 combinations, 19 text + 8 chrome pairs each).
+  catalogue checks (13 packs / 51 palettes), the token
+  table (FNV-1a 64 over all 1173 values), and the matrix
+  (663 combinations, 19 text + 8 chrome pairs each).
 - `ColorContrast.kt` vectors, replayed in the harness
   against Python float64 goldens: luminance of black /
   white / ink pri / ink bg / lcars pri / metro pri /

@@ -797,6 +797,27 @@ add_executable(d220_palette_harness
     tools/linkpoint_base_stub.cpp)
 target_include_directories(d220_palette_harness PRIVATE include)
 
+# c337_theme_harness — mirror cycle 337 (Dec 8, 2026):
+# theme data from Linkpoint-Android remote commit a60b1d1c
+# "feat(viewer): add new UI layout packs and movement
+# preferences" (v2.0.0.106 "Linkpoint 2.0.4" live): 10 new
+# palettes (pipboy_green, pipboy_amber, pipboy_blue,
+# pipboy_white, synthwave, cyber_ice, lcars_picard,
+# stargate_destiny, pipboy_manual, liquid_sky) + 4 new
+# layout packs (pipboy, stargate, liquid_glass,
+# m3_expressive) — token values + pack geometry verbatim
+# from Palettes.kt / LayoutPacks.kt at a60b1d1c, families
+# per the trunk's full 51-key FAMILIES table, groups
+# 16/12/12/11, 6 FEATURED_COMBOS resolve. 230 token values
+# pinned + catalogue shape + WCAG AA bars + group counts.
+# THEME DATA ONLY — the rest of a60b1d1c is queued for
+# cycles 338+. Same standing as the other harnesses: a
+# LINK CHECK ONLY. No live leg is claimed (no .so, no Qt 6).
+add_executable(c337_theme_harness
+    tools/c337_theme_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(c337_theme_harness PRIVATE include)
+
 # HUD attachments harness (no Qt) -----------------------------------
 # HUD expansion cycle (Dec 1, 2026): the HUD surface in
 # include/linkpoint_base.h (the "HUD attachments" section),

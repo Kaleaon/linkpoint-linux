@@ -79,6 +79,11 @@ asserts the bar, not a golden ratio.
   to 41 palettes (docs/D220-PALETTES-PARAMETERS.md). The 25
   D206 values are unchanged; only the catalogue-count check
   in `tools/d206_palette_harness.cpp` moved 30 -> 41.
+
+  **Cycle-337 amendment (mirror cycle 337, Dec 8, 2026):**
+  the count is now 51 palettes (docs/C337-THEME-PARAMETERS.md).
+  The 25 D206 values are unchanged; only the
+  catalogue-count check moved 41 -> 51.
 - `tools/linkpoint_base_stub.cpp`: `kThemePaletteTokens`
   carries the 25 new values verbatim. FNV-1a 64 over the
   690 `"key|token|%08X\n"` rows moves

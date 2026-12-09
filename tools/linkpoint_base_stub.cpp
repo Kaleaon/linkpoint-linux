@@ -6426,7 +6426,10 @@ int lp_diagnostics_flush_site_is_automatic(
  * from Palettes.kt (never hand-typed); the layout table
  * pins the 6 Android-landed packs exactly and the 3
  * design-only packs from layout-variations.json with
- * LP_THEME_VALUE_UNPINNED geometry (D-L-THEME-1). */
+ * LP_THEME_VALUE_UNPINNED geometry (D-L-THEME-1), plus
+ * the 4 cycle-337 trunk packs (pipboy, stargate,
+ * liquid_glass, m3_expressive) with their Android
+ * geometry verbatim (D-L-THEME-11). */
 
 /* Token keys, in the test's required-token order. */
 static const char* kThemeTokenKeys[LP_THEME_TOKEN_COUNT] = {
@@ -6466,6 +6469,16 @@ static const LpLayoutPack kThemeLayouts[LP_THEME_LAYOUT_PACK_COUNT] = {
     { "material3", "Material3", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_STANDARD, LP_NAV_CHROME_NONE, LP_FONT_SANS, LP_FONT_SANS, "Roboto", "Roboto", -1.0f, -1.0f, -1.0f, -1.0f, 0, 0, -1.0f, -1.00f, LP_HEADLINE_SEMIBOLD, 0 },
     { "cyberpunk", "Cyberpunk", LP_NAV_MODEL_RAIL, LP_CORNER_SHARP, LP_DENSITY_COMPACT, LP_NAV_CHROME_NONE, LP_FONT_MONO, LP_FONT_MONO, "JetBrains Mono", "JetBrains Mono", -1.0f, -1.0f, -1.0f, -1.0f, 0, 0, -1.0f, -1.00f, LP_HEADLINE_SEMIBOLD, 0 },
     { "press", "Press", LP_NAV_MODEL_TABS, LP_CORNER_SHARP, LP_DENSITY_COMFORTABLE, LP_NAV_CHROME_BOTTOM_EDITORIAL, LP_FONT_SERIF, LP_FONT_SANS, "Source Serif 4", "Jost", 0.0f, 2.0f, 4.0f, 1.0f, 0, 0, 12.0f, 0.40f, LP_HEADLINE_SEMIBOLD, 1 },
+    /* Cycle-337 extension (Android a60b1d1c, mirror
+     * cycle 337): 4 new trunk packs, appended in trunk
+     * order. Geometry verbatim from LayoutPacks.kt;
+     * pipboy's nav/corner/density/fonts are design-pinned
+     * (layout-variations.json); stargate / liquid_glass /
+     * m3_expressive are trunk-mapped (D-L-THEME-11). */
+    { "pipboy", "Pip-Boy", LP_NAV_MODEL_TABS, LP_CORNER_SHARP, LP_DENSITY_COMFORTABLE, LP_NAV_CHROME_PIP_BOY, LP_FONT_MONO, LP_FONT_MONO, "Share Tech Mono", "Share Tech Mono", 2.0f, 3.0f, 4.0f, 1.5f, 0, 1, 8.0f, 1.30f, LP_HEADLINE_BOLD, 1 },
+    { "stargate", "Stargate Command", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_COMPACT, LP_NAV_CHROME_STARGATE_COMMAND, LP_FONT_SANS, LP_FONT_SANS, "Sans Serif", "Sans Serif", 4.0f, 6.0f, 10.0f, 1.25f, 0, 1, 10.0f, 1.40f, LP_HEADLINE_BOLD, 1 },
+    { "liquid_glass", "Liquid Glass", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_STANDARD, LP_NAV_CHROME_LIQUID_GLASS, LP_FONT_SANS, LP_FONT_SANS, "SF Pro", "SF Pro", 16.0f, 22.0f, 28.0f, 1.0f, 0, 0, 12.0f, 0.15f, LP_HEADLINE_SEMIBOLD, 1 },
+    { "m3_expressive", "Material 3 Expressive", LP_NAV_MODEL_TABS, LP_CORNER_ROUNDED, LP_DENSITY_STANDARD, LP_NAV_CHROME_M3_EXPRESSIVE, LP_FONT_SANS, LP_FONT_SANS, "Roboto", "Roboto", 12.0f, 20.0f, 28.0f, 1.0f, 0, 0, 12.0f, 0.10f, LP_HEADLINE_BOLD, 1 },
 };
 
 /* Palette catalogue: trunk order (Palettes.kt at 4c7ea6f7). */
@@ -6519,6 +6532,21 @@ static const LpPaletteDef kThemePalettes[LP_THEME_PALETTE_COUNT] = {
     { "material_design_dark", "Material Design 3 Dark", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "material-design-dark, M3 baseline dark scheme, seed #6750A4" },
     { "liquid_glass", "Liquid Glass", 1, LP_PALETTE_FAMILY_DAYLIGHT, "liquid-glass, Apple Liquid Glass light, HIG system colours" },
     { "liquid_glass_dark", "Liquid Glass Dark", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "liquid-glass-dark, Apple Liquid Glass dark, HIG system colours" },
+    /* Cycle-337 extension (Android a60b1d1c, mirror
+     * cycle 337): 10 new trunk palettes, appended in
+     * trunk order. Families per the trunk's full
+     * 51-key FAMILIES table in LayoutPacks.kt
+     * (D-L-THEME-11). */
+    { "pipboy_green", "Pip-Boy 3000 Green", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "pipboy-green, classic P1 green CRT phosphor on dark console screen" },
+    { "pipboy_amber", "Pip-Boy Mojave Amber", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "pipboy-amber, warm P3 Mojave CRT amber phosphor on deep umber" },
+    { "pipboy_blue", "Pip-Boy Vault Blue", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "pipboy-blue, cool Vault cyan-blue CRT phosphor on dark slate" },
+    { "pipboy_white", "Pip-Boy Monochrome", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "pipboy-white, crisp P4 white-silver CRT phosphor on pure black" },
+    { "synthwave", "Synthwave Arcade", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "synthwave, electric magenta and laser cyan on midnight outrun" },
+    { "cyber_ice", "Cyber Ice", 0, LP_PALETTE_FAMILY_TERMINAL_NEON, "cyber-ice, glacial neon cyan and frost mint on arctic obsidian" },
+    { "lcars_picard", "LCARS — Picard", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "lcars-picard, warm Starfleet coral-gold and periwinkle on pure black" },
+    { "stargate_destiny", "Stargate Destiny", 0, LP_PALETTE_FAMILY_CONSOLE_AMBER, "stargate-destiny, weathered Ancient hull bronze and starlight cyan" },
+    { "pipboy_manual", "Pip-Boy Field Manual", 1, LP_PALETTE_FAMILY_DAYLIGHT, "pipboy-manual, vintage technical blueprint cream with forest phosphor ink" },
+    { "liquid_sky", "Liquid Sky Daylight", 1, LP_PALETTE_FAMILY_DAYLIGHT, "liquid-sky, luminous translucent daylight azure on crisp alabaster" },
 };
 
 /* Token values, same order as kThemePalettes x kThemeTokenKeys:
@@ -6534,8 +6562,14 @@ static const LpPaletteDef kThemePalettes[LP_THEME_PALETTE_COUNT] = {
  * metro_zune / stargate_atlantis / stargate_sg1 /
  * material_design / material_design_dark / liquid_glass /
  * liquid_glass_dark), token values verbatim from design
- * palettes.js mkPal via s469-d220-tokens.json. FNV-1a 64 over
- * "key|token|%08X\n" rows: 0xBC0721A7588D15D7. */
+ * palettes.js mkPal via s469-d220-tokens.json. Cycle 337
+ * (Android a60b1d1c, mirror cycle 337): 10 new rows
+ * appended (pipboy_green / pipboy_amber / pipboy_blue /
+ * pipboy_white / synthwave / cyber_ice / lcars_picard /
+ * stargate_destiny / pipboy_manual / liquid_sky), token
+ * values verbatim from Palettes.kt at a60b1d1c.
+ * FNV-1a 64 over "key|token|%08X\n" rows:
+ * 0x63492BFF2B08B4F0 (1173 values). */
 static const uint32_t kThemePaletteTokens[LP_THEME_PALETTE_COUNT][LP_THEME_TOKEN_COUNT] = {
     { 0xFF0A1112u, 0xFF101A1Cu, 0xFF1B2A2Du, 0xFFD7F5E6u, 0xFFA7C8BCu, 0xFF6CFF9Au, 0xFF0A1112u, 0xFF1F6640u, 0xFFD7F5E6u, 0xFF3E4E5Eu, 0xFFD7F5E6u, 0xFF8AD0B0u, 0xFF8AD0B0u, 0xFF0A1112u, 0xFF8AD0B0u, 0xFF365047u, 0xFF6CFF9Au, 0xFFCF6679u, 0xFFFFC98Au, 0xFF1C4A5Cu, 0xFF12333Au, 0xFF10241Du, 0xFF0A1112u }, /* ink */
     { 0xFF120C1Cu, 0xFF1C132Au, 0xFF3D1F5Cu, 0xFFF3E9FFu, 0xFFD0B3E6u, 0xFFF2A65Au, 0xFF120C1Cu, 0xFFCC7A2Bu, 0xFF120C1Cu, 0xFFA485F7u, 0xFF120C1Cu, 0xFFC5678Du, 0xFFA485F7u, 0xFF120C1Cu, 0xFFC5678Du, 0xFF4D2F5Cu, 0xFFF2A65Au, 0xFFCF6679u, 0xFFFFC46Bu, 0xFF3D1F5Cu, 0xFF241338u, 0xFF1C132Au, 0xFF120C1Cu }, /* lcars */
@@ -6582,6 +6616,19 @@ static const uint32_t kThemePaletteTokens[LP_THEME_PALETTE_COUNT][LP_THEME_TOKEN
     { 0xFF141218u, 0xFF141218u, 0xFF49454Fu, 0xFFE6E0E9u, 0xFFCAC4D0u, 0xFFD0BCFFu, 0xFF381E72u, 0xFF4F378Bu, 0xFFEADDFFu, 0xFFCCC2DCu, 0xFF332D41u, 0xFFEFB8C8u, 0xFFCCC2DCu, 0xFF332D41u, 0xFFEFB8C8u, 0xFF676270u, 0xFFD0BCFFu, 0xFFF2B8B5u, 0xFFF6A41Au, 0xFF4F378Bu, 0xFF381E72u, 0xFF211F26u, 0xFF141218u }, /* material_design_dark — deliberate M3 baseline: pri IS the M3 dark seed #D0BCFF (see D-L-THEME-10) */
     { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFF2F2F7u, 0xFF000000u, 0xFF3C3C43u, 0xFF0E64F3u, 0xFFFFFFFFu, 0xFFE4EEFEu, 0xFF092149u, 0xFF564ADEu, 0xFFFFFFFFu, 0xFF008198u, 0xFF564ADEu, 0xFFFFFFFFu, 0xFF008198u, 0xFFC7C7CCu, 0xFF1E6EF4u, 0xFFD9142Au, 0xFF92400Eu, 0xFFE4EEFEu, 0xFFC7DBFCu, 0xFFF2F2F7u, 0xFFE5E5EAu }, /* liquid_glass */
     { 0xFF000000u, 0xFF000000u, 0xFF1C1C1Eu, 0xFFFFFFFFu, 0xFFEBEBF5u, 0xFF0091FFu, 0xFF000000u, 0xFF002C4Cu, 0xFF5CB8FFu, 0xFF6D7CFFu, 0xFF000000u, 0xFF00D2E0u, 0xFF6D7CFFu, 0xFF000000u, 0xFF00D2E0u, 0xFF2C2C2Eu, 0xFF0091FFu, 0xFFFF4245u, 0xFFF59E0Bu, 0xFF002C4Cu, 0xFF000000u, 0xFF2C2C2Eu, 0xFF000000u }, /* liquid_glass_dark */
+    /* Cycle-337 extension (Android a60b1d1c, mirror
+     * cycle 337): token values verbatim from Palettes.kt
+     * at a60b1d1c (mechanically transcribed). */
+    { 0xFF040D06u, 0xFF08180Cu, 0xFF112B18u, 0xFFC8FFD9u, 0xFF8CD9A5u, 0xFF20FF6Bu, 0xFF040D06u, 0xFF125429u, 0xFFD8FFE4u, 0xFF38E89Au, 0xFF040D06u, 0xFF80FF5Cu, 0xFF38E89Au, 0xFF040D06u, 0xFF56F0B5u, 0xFF29663Cu, 0xFF20FF6Bu, 0xFFFF6B6Bu, 0xFFFFD166u, 0xFF0D2E18u, 0xFF071A0Du, 0xFF0A2112u, 0xFF040D06u }, /* pipboy_green */
+    { 0xFF100A03u, 0xFF1B1206u, 0xFF2E1F0Bu, 0xFFFFECD1u, 0xFFD9B684u, 0xFFFFB642u, 0xFF100A03u, 0xFF70480Eu, 0xFFFFF2DBu, 0xFFFF9642u, 0xFF100A03u, 0xFFFFE07Du, 0xFFFFB642u, 0xFF100A03u, 0xFFFFD07Au, 0xFF6B4E23u, 0xFFFFD066u, 0xFFFF7070u, 0xFFFFB642u, 0xFF36230Bu, 0xFF1F1406u, 0xFF241708u, 0xFF100A03u }, /* pipboy_amber */
+    { 0xFF040C14u, 0xFF081726u, 0xFF112A40u, 0xFFD8F5FFu, 0xFF95C9E0u, 0xFF4CE0FFu, 0xFF040C14u, 0xFF10526Bu, 0xFFE3F8FFu, 0xFF6DA8FFu, 0xFF040C14u, 0xFF5CFFE0u, 0xFF4CE0FFu, 0xFF040C14u, 0xFF5CFFE0u, 0xFF275878u, 0xFF5CFFE0u, 0xFFFF7085u, 0xFFFFD166u, 0xFF0F324Du, 0xFF071A2Bu, 0xFF0A2033u, 0xFF040C14u }, /* pipboy_blue */
+    { 0xFF060807u, 0xFF0F1412u, 0xFF1D2622u, 0xFFF2FAF5u, 0xFFB4C7BEu, 0xFFE6F2EBu, 0xFF060807u, 0xFF3D4F47u, 0xFFF2FAF5u, 0xFF9AD9C2u, 0xFF060807u, 0xFFC2D6CCu, 0xFF9AD9C2u, 0xFF060807u, 0xFF9AD9C2u, 0xFF495E55u, 0xFF8BE8B5u, 0xFFFF7585u, 0xFFFFD97Du, 0xFF1E2925u, 0xFF111714u, 0xFF151C19u, 0xFF060807u }, /* pipboy_white */
+    { 0xFF0B0618u, 0xFF150D2Bu, 0xFF251847u, 0xFFF7EBFFu, 0xFFC8B2E6u, 0xFFFF4FD8u, 0xFF0B0618u, 0xFF751D62u, 0xFFFFEBFAu, 0xFF38F2FFu, 0xFF0B0618u, 0xFFFFB84Du, 0xFF38F2FFu, 0xFF0B0618u, 0xFF38F2FFu, 0xFF4B387Au, 0xFF4DF2C2u, 0xFFFF6B7Au, 0xFFFFD166u, 0xFF36175Eu, 0xFF190C33u, 0xFF1D1038u, 0xFF0B0618u }, /* synthwave */
+    { 0xFF050D12u, 0xFF0B1A24u, 0xFF152E3Du, 0xFFE8FAFFu, 0xFFA3CFE0u, 0xFF5CEEFFu, 0xFF050D12u, 0xFF125466u, 0xFFE8FAFFu, 0xFF66FFCCu, 0xFF050D12u, 0xFF8AB8FFu, 0xFF66FFCCu, 0xFF050D12u, 0xFF8AB8FFu, 0xFF2C556Bu, 0xFF66FFCCu, 0xFFFF7088u, 0xFFFFD478u, 0xFF133A4Fu, 0xFF091E2Bu, 0xFF0C2230u, 0xFF050D12u }, /* cyber_ice */
+    { 0xFF000000u, 0xFF0D0A14u, 0xFF221933u, 0xFFFFECE0u, 0xFFD8B8C8u, 0xFFFF9C59u, 0xFF000000u, 0xFF8C481Bu, 0xFFFFF2E8u, 0xFF8EA4FFu, 0xFF000000u, 0xFFE86A8Au, 0xFF8EA4FFu, 0xFF000000u, 0xFF8EA4FFu, 0xFF594270u, 0xFFFFB86Cu, 0xFFFF6675u, 0xFFFFC966u, 0xFF2B1C42u, 0xFF140D21u, 0xFF171024u, 0xFF000000u }, /* lcars_picard */
+    { 0xFF0A0E14u, 0xFF131A24u, 0xFF222E3Du, 0xFFEDF3FAu, 0xFFB3C2D4u, 0xFFE0B46Cu, 0xFF0A0E14u, 0xFF6B4F24u, 0xFFFFF5E6u, 0xFF74D4F0u, 0xFF0A0E14u, 0xFFD99A6Cu, 0xFF74D4F0u, 0xFF0A0E14u, 0xFF74D4F0u, 0xFF42556Bu, 0xFF7BD9A8u, 0xFFFF7575u, 0xFFF2BE63u, 0xFF1F2D40u, 0xFF101824u, 0xFF141D29u, 0xFF0A0E14u }, /* stargate_destiny */
+    { 0xFFF5F2E6u, 0xFFFCFBF5u, 0xFFE6E2CEu, 0xFF1B2B20u, 0xFF44594Bu, 0xFF166B3Bu, 0xFFFFFFFFu, 0xFFC5E8D2u, 0xFF102B1Bu, 0xFF1F688Au, 0xFFFFFFFFu, 0xFF8A5A12u, 0xFF1F688Au, 0xFFFFFFFFu, 0xFF1F688Au, 0xFFB8B39Cu, 0xFF166B3Bu, 0xFFB81D24u, 0xFF8A5600u, 0xFFD9D5C0u, 0xFFEDEAD9u, 0xFFE2DEC9u, 0xFFD1CCB4u }, /* pipboy_manual */
+    { 0xFFF2F7FCu, 0xFFFFFFFFu, 0xFFE2ECF7u, 0xFF10243Bu, 0xFF3E5570u, 0xFF0E66D4u, 0xFFFFFFFFu, 0xFFD4E7FFu, 0xFF0B2547u, 0xFF147A74u, 0xFFFFFFFFu, 0xFF8F4A9Eu, 0xFF0E66D4u, 0xFFFFFFFFu, 0xFF147A74u, 0xFFB4C6D9u, 0xFF147A58u, 0xFFC41E3Au, 0xFF8C5300u, 0xFFC7DEF5u, 0xFFE8F2FCu, 0xFFDEEBF7u, 0xFFC7DBEDu }, /* liquid_sky */
 };
 
 /* ---- Pure contrast math (ColorContrast.kt, ported) ------------- */
