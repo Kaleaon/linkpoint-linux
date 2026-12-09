@@ -34159,4 +34159,195 @@ int lp_frame_prep_consume_if_fresh(LpFramePrepWorker* worker,
     return 1;
 }
 
+/* ---- Movement preferences + virtual touch joystick (D-L-JOYSTICK-1)
+ * Mirror cycle 338 (Dec 8, 2026). Pure helpers computed FOR REAL,
+ * verbatim from VirtualJoystickMath.resolve / the fromKey
+ * companions in the Android blobs; session verbs fail honestly
+ * as LP_NOT_LINKED. */
+
+namespace {
+
+float joystick_clamp(float v, float lo, float hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+/* Case-insensitive, whitespace-trimmed name match: "DPAD" /
+ * "JOYSTICK" / "TURN" / "STRAFE" only (the enum NAME, never
+ * the display label). Returns 1 on match. */
+int joystick_key_equals(const char* key, const char* name) {
+    if (key == nullptr || name == nullptr) return 0;
+    while (*key != '\0' &&
+           std::isspace(static_cast<unsigned char>(*key)))
+        key++;
+    size_t klen = std::strlen(key);
+    while (klen > 0 &&
+           std::isspace(static_cast<unsigned char>(key[klen - 1])))
+        klen--;
+    const size_t nlen = std::strlen(name);
+    if (klen != nlen) return 0;
+    for (size_t i = 0; i < nlen; i++) {
+        if (std::tolower(static_cast<unsigned char>(key[i])) !=
+            std::tolower(static_cast<unsigned char>(name[i])))
+            return 0;
+    }
+    return 1;
+}
+
+} // namespace
+
+LpTouchJoystickState lp_joystick_resolve(float dx_px, float dy_px,
+    float max_radius_px, int32_t horizontal_mode,
+    float deadzone, float run_threshold) {
+    const LpTouchJoystickState neutral = {0, 0, 0.0f, 0, 0, 0.0f, 0.0f};
+    /* Guard branch: maxRadius <= 0.001 or any NaN input ->
+     * NEUTRAL, active 0, norms (0, 0). */
+    if (!(max_radius_px > 0.001f) ||
+        std::isnan(dx_px) || std::isnan(dy_px) ||
+        std::isnan(max_radius_px) || std::isnan(deadzone) ||
+        std::isnan(run_threshold))
+        return neutral;
+    if (deadzone < 0.0f) deadzone = 0.0f;
+    if (deadzone > 1.0f) deadzone = 1.0f;
+    if (run_threshold < 0.0f) run_threshold = 0.0f;
+    if (run_threshold > 1.0f) run_threshold = 1.0f;
+    const int32_t mode = (horizontal_mode ==
+        LP_JOYSTICK_HORIZONTAL_MODE_STRAFE)
+        ? LP_JOYSTICK_HORIZONTAL_MODE_STRAFE
+        : LP_JOYSTICK_HORIZONTAL_MODE_TURN;
+    /* Kotlin: hypot on Doubles, then toFloat. */
+    const float dist = static_cast<float>(
+        std::hypot(static_cast<double>(dx_px),
+                   static_cast<double>(dy_px)));
+    const float clamped_dist =
+        dist > max_radius_px ? max_radius_px : dist;
+    const float scale = dist > 0.001f ? clamped_dist / dist : 0.0f;
+    const float cx = dx_px * scale;
+    const float cy = dy_px * scale;
+    const float norm_x =
+        joystick_clamp(cx / max_radius_px, -1.0f, 1.0f);
+    const float norm_y =
+        joystick_clamp(-cy / max_radius_px, -1.0f, 1.0f);
+    const float mag = joystick_clamp(
+        clamped_dist / max_radius_px, 0.0f, 1.0f);
+
+    LpTouchJoystickState out;
+    out.norm_x = norm_x;
+    out.norm_y = norm_y;
+    if (mag < deadzone) {
+        /* NEUTRAL with active 1. */
+        out.forward_dir = 0;
+        out.strafe_dir = 0;
+        out.turn_rate = 0.0f;
+        out.run_detent = 0;
+        out.active = 1;
+        return out;
+    }
+    out.forward_dir = norm_y >= deadzone ? 1
+        : (norm_y <= -deadzone ? -1 : 0);
+    float horiz_strength = 0.0f;
+    if (std::fabs(norm_x) >= deadzone) {
+        float denom = 1.0f - deadzone;
+        if (denom < 0.01f) denom = 0.01f;
+        const float shaped = joystick_clamp(
+            (std::fabs(norm_x) - deadzone) / denom, 0.0f, 1.0f);
+        horiz_strength = norm_x > 0.0f ? -shaped : shaped;
+    }
+    if (mode == LP_JOYSTICK_HORIZONTAL_MODE_STRAFE) {
+        out.strafe_dir = norm_x <= -deadzone ? 1
+            : (norm_x >= deadzone ? -1 : 0);
+        out.turn_rate = 0.0f;
+    } else {
+        out.strafe_dir = 0;
+        out.turn_rate = horiz_strength;
+    }
+    out.run_detent = (mag >= run_threshold &&
+        (out.forward_dir != 0 || out.strafe_dir != 0)) ? 1 : 0;
+    out.active = 1;
+    return out;
+}
+
+LpMovementControlStyle lp_movement_style_from_key(const char* key) {
+    if (joystick_key_equals(key, "JOYSTICK"))
+        return LP_MOVEMENT_CONTROL_STYLE_JOYSTICK;
+    return LP_MOVEMENT_CONTROL_STYLE_DPAD;
+}
+
+LpJoystickHorizontalMode lp_joystick_mode_from_key(const char* key) {
+    if (joystick_key_equals(key, "STRAFE"))
+        return LP_JOYSTICK_HORIZONTAL_MODE_STRAFE;
+    return LP_JOYSTICK_HORIZONTAL_MODE_TURN;
+}
+
+const char* lp_movement_style_key(int32_t style) {
+    if (style == LP_MOVEMENT_CONTROL_STYLE_DPAD) return "DPAD";
+    if (style == LP_MOVEMENT_CONTROL_STYLE_JOYSTICK) return "JOYSTICK";
+    return nullptr;
+}
+
+const char* lp_joystick_mode_key(int32_t mode) {
+    if (mode == LP_JOYSTICK_HORIZONTAL_MODE_TURN) return "TURN";
+    if (mode == LP_JOYSTICK_HORIZONTAL_MODE_STRAFE) return "STRAFE";
+    return nullptr;
+}
+
+uint64_t lp_joystick_action_flags(const LpTouchJoystickState* state) {
+    if (state == nullptr) return 0;
+    uint64_t flags = 0;
+    if (state->forward_dir == 1) flags |= LP_AGENT_CONTROL_AT_POS;
+    else if (state->forward_dir == -1) flags |= LP_AGENT_CONTROL_AT_NEG;
+    if (state->strafe_dir == 1) flags |= LP_AGENT_CONTROL_LEFT_POS;
+    else if (state->strafe_dir == -1) flags |= LP_AGENT_CONTROL_LEFT_NEG;
+    if (state->turn_rate > 0.0f) flags |= LP_AGENT_CONTROL_YAW_POS;
+    else if (state->turn_rate < 0.0f) flags |= LP_AGENT_CONTROL_YAW_NEG;
+    if (state->run_detent != 0) flags |= LP_AGENT_CONTROL_FAST_AT;
+    return flags;
+}
+
+LpStatus lp_joystick_feed_axes(const LpTouchJoystickState* state,
+    int32_t horizontal_mode, float* axes_out) {
+    if (state == nullptr || axes_out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    const int32_t mode = (horizontal_mode ==
+        LP_JOYSTICK_HORIZONTAL_MODE_STRAFE)
+        ? LP_JOYSTICK_HORIZONTAL_MODE_STRAFE
+        : LP_JOYSTICK_HORIZONTAL_MODE_TURN;
+    axes_out[LP_GAME_CONTROL_AXIS_LEFT_X] =
+        mode == LP_JOYSTICK_HORIZONTAL_MODE_STRAFE ? -state->norm_x : 0.0f;
+    axes_out[LP_GAME_CONTROL_AXIS_LEFT_Y] = -state->norm_y;
+    axes_out[LP_GAME_CONTROL_AXIS_RIGHT_X] =
+        mode == LP_JOYSTICK_HORIZONTAL_MODE_TURN ? -state->turn_rate : 0.0f;
+    axes_out[LP_GAME_CONTROL_AXIS_RIGHT_Y] = 0.0f;
+    axes_out[LP_GAME_CONTROL_AXIS_LEFT_TRIGGER] = 0.0f;
+    axes_out[LP_GAME_CONTROL_AXIS_RIGHT_TRIGGER] = 0.0f;
+    return LP_OK;
+}
+
+LpStatus lp_movement_get_style(int32_t* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    *out = LP_MOVEMENT_CONTROL_STYLE_DPAD; /* trunk default */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_movement_set_style(int32_t style) {
+    if (style != LP_MOVEMENT_CONTROL_STYLE_DPAD &&
+        style != LP_MOVEMENT_CONTROL_STYLE_JOYSTICK)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_movement_get_mode(int32_t* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    *out = LP_JOYSTICK_HORIZONTAL_MODE_TURN; /* trunk default */
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_movement_set_mode(int32_t mode) {
+    if (mode != LP_JOYSTICK_HORIZONTAL_MODE_TURN &&
+        mode != LP_JOYSTICK_HORIZONTAL_MODE_STRAFE)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
 } // extern "C"

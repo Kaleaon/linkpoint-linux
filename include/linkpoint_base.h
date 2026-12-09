@@ -45913,6 +45913,336 @@ int lp_frame_prep_consume_if_fresh(LpFramePrepWorker* worker,
  * fallback when no reference scale was found) post-multiply the
  * joint by diag(jointDef.scale). */
 
+/* ---- Movement preferences + virtual touch joystick (D-L-JOYSTICK-1)
+ * Mirror cycle 338 (Dec 8, 2026): Android remote commit a60b1d1c
+ * "feat(viewer): add new UI layout packs and movement preferences"
+ * (parent cea65f1a; remote Android main d7557524, v2.0.0.106
+ * "Linkpoint 2.0.4", LIVE). First bounded piece of the rest of
+ * a60b1d1c; cycle 337 already mirrored its theme data (remote
+ * linux 3d25e8fe record). Source of truth (read-only — fetched
+ * this cycle via the GitHub API, saved in
+ * scratch-c338-linux/): VirtualTouchJoystick.kt blob f45ae911
+ * (10,999 B, 266 lines — the scope doc's "267" is off by one),
+ * SavedAccountProfiles.kt blob 9863ad16 (3,381 B, enums at
+ * lines 5-28), Prefs.kt blob 10a46f9e (31,367 B, movement
+ * accessors at lines 561-568). The Android parity spec
+ * (mirror-joystick-parity-spec.md) did NOT exist when this
+ * cycle started — this contract is pinned from the blobs,
+ * not from a spec.
+ *
+ * What Android landed: a MovementControlStyle enum (DPAD /
+ * JOYSTICK, default DPAD, persisted under key
+ * "movement_control_style"), a JoystickHorizontalMode enum
+ * (TURN / STRAFE, default TURN, persisted under key
+ * "joystick_horizontal_mode"), and a VirtualTouchJoystick
+ * composable (136dp, testTag "world_touch_joystick") driven
+ * by the pure VirtualJoystickMath.resolve radial math.
+ * Neither enum nor the joystick exists anywhere else in the
+ * trunk yet (no other platform had mirrored it at cycle
+ * start); the iOS scope doc records the same greenfield
+ * state on Apple.
+ *
+ * Enums (verbatim from SavedAccountProfiles.kt:5-28):
+ * MovementControlStyle(label, shortLabel): DPAD("D-Pad",
+ * "D-Pad") / JOYSTICK("Touch Joystick", "Joystick");
+ * fromKey is case-insensitive, trims, and returns DPAD for
+ * null / unknown. JoystickHorizontalMode(label):
+ * TURN("Turn Left / Right") / STRAFE("Strafe Left / Right");
+ * fromKey is case-insensitive, trims, and returns TURN for
+ * null / unknown. The labels above are the trunk's exact
+ * strings — a shell that shows them must keep them verbatim.
+ *
+ * resolve() semantics (verbatim from VirtualJoystickMath,
+ * VirtualTouchJoystick.kt:52-115 — every branch below is a
+ * line of that function, in order):
+ *   - maxRadiusPx <= 0.001f: NEUTRAL (all zero, active
+ *     FALSE) and norms (0, 0). This guard is the first line
+ *     of resolve(); the brief's summary omitted it.
+ *   - dist = hypot(dx, dy); clampedDist = min(dist,
+ *     maxRadius); scale = clampedDist / dist (0 when dist
+ *     <= 0.001); cx = dx * scale, cy = dy * scale.
+ *   - normX = clamp(cx / maxRadius, -1, 1); normY =
+ *     clamp(-cy / maxRadius, -1, 1) — screen Y grows
+ *     downward, so UP is positive forward.
+ *   - mag = clamp(clampedDist / maxRadius, 0, 1).
+ *   - mag < deadzone (default 0.18): NEUTRAL with active
+ *     TRUE (the only branch that returns active without a
+ *     direction) and the norms as computed.
+ *   - forwardDir: normY >= deadzone -> +1; normY <=
+ *     -deadzone -> -1; else 0.
+ *   - TURN mode: horizStrength = 0 unless |normX| >=
+ *     deadzone, else shaped = clamp((|normX| - deadzone) /
+ *     max(1 - deadzone, 0.01), 0, 1), signed NEGATIVE when
+ *     normX > 0, POSITIVE otherwise — positive turn = left
+ *     (CCW), negative = right (CW). STRAFE mode: strafeDir
+ *     = +1 when normX <= -deadzone (strafe left), -1 when
+ *     normX >= deadzone (strafe right), else 0.
+ *   - turnRate = horizStrength in TURN mode, 0 in STRAFE
+ *     mode; strafeDir = 0 in TURN mode.
+ *   - runDetent = mag >= runThreshold (default 0.82) AND
+ *     (forwardDir != 0 OR strafeDir != 0) — a pure sideways
+ *     turn at full deflection does NOT detent.
+ *   - active is TRUE for every non-guard return.
+ * The composable emits NEUTRAL on dispose and on release;
+ * the shell must do the same (pointer release / widget
+ * teardown -> neutral state, never a stuck direction).
+ *
+ * Geometry (verbatim from the composable): diameter 136dp;
+ * maxRadiusPx = diameter * 0.34; outer ring radius =
+ * 0.46 * minDimension; run ring = 0.82 * outer radius;
+ * knob radius = 0.40 * outer radius; crosshair ticks from
+ * 0.72 to 0.88 * outer radius. Haptics (MOVEMENT_PRESS on
+ * down, SELECTION_TICK on run-detent entry) and the
+ * accessibility descriptions ("drag to walk, run, and
+ * turn" / "...and strafe") are Android-side only — Linux
+ * has no haptics symbol here; the Qt widget exposes the
+ * same two descriptions as accessible text (see
+ * docs/C338-JOYSTICK-PARAMETERS.md).
+ *
+ * Prefs (verbatim from Prefs.kt:561-568): the getters read
+ * SharedPreferences strings under "movement_control_style"
+ * / "joystick_horizontal_mode" through fromKey (so a
+ * stored unknown value reads back as the default); the
+ * setters store v.name. Linux persists the same two keys
+ * in XDG config (~/.config/linkpoint/, see the parameters
+ * doc) — same key strings, same default-on-unknown rule.
+ *
+ * Dispatch — NO new wire protocol, NO new session verb:
+ * the joystick state rides the EXISTING U-55 game-control
+ * channel (lp_game_control_feed_input /
+ * lp_game_control_feed_keyboard, AgentUpdate control flags
+ * via the engine — the core's setMovement is reached
+ * through the engine, never directly). The pure helpers
+ * below translate a resolved state onto that channel:
+ *   - Analog (preferred): lp_joystick_feed_axes writes the
+ *     6 canonical axes for lp_game_control_feed_input.
+ *     LEFT_Y = -normY (SDL: stick up is negative; the
+ *     engine's default Advance invert flips it to
+ *     forward). STRAFE mode: LEFT_X = -normX (drag left
+ *     -> stick right -> default Strafe invert -> strafe
+ *     left). TURN mode: RIGHT_X = -turnRate (drag left ->
+ *     turnRate positive -> stick left -> default Turn
+ *     invert -> turn left). All other axes 0. The axis
+ *     bindings are the trunk's default Avatar mapping
+ *     (Strafe axis 1, Advance axis 2, Turn axis 3, all
+ *     inverted — stub table, GameControlDefaultBinding).
+ *   - Discrete (fallback / keyboard parity):
+ *     lp_joystick_action_flags returns the AGENT_CONTROL_*
+ *     bits for lp_game_control_feed_keyboard: forwardDir
+ *     +1 -> AT_POS, -1 -> AT_NEG; strafeDir +1 ->
+ *     LEFT_POS, -1 -> LEFT_NEG; turnRate > 0 -> YAW_POS,
+ *     < 0 -> YAW_NEG; runDetent -> FAST_AT (feed_keyboard
+ *     takes is_running = runDetent alongside). NEUTRAL ->
+ *     0. Yaw positive is turn left (CCW) on the wire.
+ *   - The shell feeds on every pointer move while pressed
+ *     and feeds NEUTRAL (all axes 0 / flags 0) on release
+ *     — the engine merges with the keyboard flags, so a
+ *     released joystick must clear, never linger.
+ * STATUS (Dec 8, 2026): same as the login surface — the
+ * base does NOT yet export these symbols. These
+ * declarations are the TARGET CONTRACT the base-side
+ * export must satisfy. The pure helpers are computed FOR
+ * REAL by the stub (the harness pins them); the session
+ * verbs return LP_NOT_LINKED until the export lands.
+ */
+
+/* Prefs keys, byte-exact (Prefs.kt:562/:567). */
+#define LP_MOVEMENT_CONTROL_STYLE_KEY "movement_control_style"
+#define LP_JOYSTICK_HORIZONTAL_MODE_KEY "joystick_horizontal_mode"
+
+/* resolve() defaults (VirtualJoystickMath DEFAULT_DEADZONE /
+ * DEFAULT_RUN_THRESHOLD). */
+#define LP_JOYSTICK_DEFAULT_DEADZONE 0.18f
+#define LP_JOYSTICK_DEFAULT_RUN_THRESHOLD 0.82f
+
+/* Composable geometry (VirtualTouchJoystick.kt): diameter
+ * 136dp; max radius = 0.34 * diameter; outer ring =
+ * 0.46 * minDimension; run ring = 0.82 * outer; knob =
+ * 0.40 * outer. */
+#define LP_JOYSTICK_DIAMETER_DP 136
+#define LP_JOYSTICK_MAX_RADIUS_FRACTION 0.34f
+#define LP_JOYSTICK_OUTER_RADIUS_FRACTION 0.46f
+#define LP_JOYSTICK_RUN_RING_FRACTION 0.82f
+#define LP_JOYSTICK_KNOB_RADIUS_FRACTION 0.40f
+
+/* MovementControlStyle (SavedAccountProfiles.kt:5-16).
+ * DPAD is the default; unknown keys map to DPAD. */
+typedef enum LpMovementControlStyle {
+    LP_MOVEMENT_CONTROL_STYLE_DPAD = 0,
+    LP_MOVEMENT_CONTROL_STYLE_JOYSTICK = 1
+} LpMovementControlStyle;
+
+/* JoystickHorizontalMode (SavedAccountProfiles.kt:19-28).
+ * TURN is the default; unknown keys map to TURN. */
+typedef enum LpJoystickHorizontalMode {
+    LP_JOYSTICK_HORIZONTAL_MODE_TURN = 0,
+    LP_JOYSTICK_HORIZONTAL_MODE_STRAFE = 1
+} LpJoystickHorizontalMode;
+
+/* TouchJoystickState (VirtualTouchJoystick.kt:35-48) +
+ * the resolved norms resolve() returns alongside it
+ * (Pair<Float, Float>). NEUTRAL is all-zero with active
+ * 0; the deadzone branch returns NEUTRAL with active 1.
+ * forward_dir / strafe_dir are -1, 0, +1; turn_rate is
+ * -1..1 with + = left (CCW); norm_x / norm_y are -1..1
+ * with norm_y + = forward (up). */
+typedef struct LpTouchJoystickState {
+    int32_t forward_dir;
+    int32_t strafe_dir;
+    float turn_rate;
+    int32_t run_detent; /* 0/1 */
+    int32_t active;     /* 0/1 */
+    float norm_x;
+    float norm_y;
+} LpTouchJoystickState;
+
+/* ---- Pure helpers (NOT counted names — computed for real
+ * by the stub, exactly as the cycle-45/51/52/53/54/55 pure
+ * helpers). ---- */
+
+/*
+ * lp_joystick_resolve — VirtualJoystickMath.resolve, pure
+ * and verbatim: dx_px / dy_px are the pointer displacement
+ * from the joystick centre in px; max_radius_px is the
+ * travel radius (diameter * 0.34 on Android); horizontal_
+ * mode is an LpJoystickHorizontalMode value; deadzone /
+ * run_threshold default to LP_JOYSTICK_DEFAULT_DEADZONE /
+ * LP_JOYSTICK_DEFAULT_RUN_THRESHOLD. Returns the resolved
+ * state including the norms. An out-of-range horizontal_
+ * mode resolves as TURN (the fromKey default — an unknown
+ * mode is never a crash). A deadzone outside 0..1 or a
+ * run_threshold outside 0..1 is clamped into range; NaN
+ * inputs resolve to NEUTRAL with active 0 (the guard
+ * branch — a NaN displacement is no displacement).
+ * (pure helper 1 of 7, PROPOSED-ONLY.)
+ */
+LpTouchJoystickState lp_joystick_resolve(float dx_px, float dy_px,
+    float max_radius_px, int32_t horizontal_mode,
+    float deadzone, float run_threshold);
+
+/*
+ * lp_movement_style_from_key — MovementControlStyle.
+ * fromKey: case-insensitive, trims surrounding
+ * whitespace, matches the enum NAME ("DPAD" /
+ * "JOYSTICK") only — the display label ("D-Pad") is NOT
+ * a key. NULL / empty / unknown -> DPAD (the default).
+ * (pure helper 2 of 7, PROPOSED-ONLY.)
+ */
+LpMovementControlStyle lp_movement_style_from_key(const char* key);
+
+/*
+ * lp_joystick_mode_from_key — JoystickHorizontalMode.
+ * fromKey: case-insensitive, trims surrounding
+ * whitespace, matches the enum NAME ("TURN" / "STRAFE")
+ * only — the display label ("Turn Left / Right") is NOT
+ * a key. NULL / empty / unknown -> TURN (the default).
+ * (pure helper 3 of 7, PROPOSED-ONLY.)
+ */
+LpJoystickHorizontalMode lp_joystick_mode_from_key(const char* key);
+
+/*
+ * lp_movement_style_key — the persisted name for a style
+ * ("DPAD" / "JOYSTICK"), or NULL for an out-of-range
+ * value. The round-trip from_key(key(style)) == style
+ * holds for both values.
+ * (pure helper 4 of 7, PROPOSED-ONLY.)
+ */
+const char* lp_movement_style_key(int32_t style);
+
+/*
+ * lp_joystick_mode_key — the persisted name for a mode
+ * ("TURN" / "STRAFE"), or NULL for an out-of-range value.
+ * The round-trip from_key(key(mode)) == mode holds for
+ * both values.
+ * (pure helper 5 of 7, PROPOSED-ONLY.)
+ */
+const char* lp_joystick_mode_key(int32_t mode);
+
+/*
+ * lp_joystick_action_flags — the discrete mapping of a
+ * resolved state onto AGENT_CONTROL_* bits for
+ * lp_game_control_feed_keyboard: forward_dir +1 ->
+ * AT_POS, -1 -> AT_NEG; strafe_dir +1 -> LEFT_POS, -1
+ * -> LEFT_NEG; turn_rate > 0 -> YAW_POS, < 0 -> YAW_NEG;
+ * run_detent -> FAST_AT (feed_keyboard takes is_running
+ * = run_detent alongside). NEUTRAL -> 0. A NULL state
+ * returns 0. Out-of-range dirs (|dir| > 1) contribute
+ * nothing — a malformed state never invents a flag.
+ * (pure helper 6 of 7, PROPOSED-ONLY.)
+ */
+uint64_t lp_joystick_action_flags(const LpTouchJoystickState* state);
+
+/*
+ * lp_joystick_feed_axes — the analog mapping of a
+ * resolved state onto the 6 canonical axes for
+ * lp_game_control_feed_input (LEFTX/LEFTY/RIGHTX/RIGHTY/
+ * L_TRIG/R_TRIG order, SDL convention: stick up/left
+ * negative). LEFT_Y = -norm_y always; STRAFE mode:
+ * LEFT_X = -norm_x; TURN mode: RIGHT_X = -turn_rate
+ * (the engine's default Advance / Strafe / Turn inverts
+ * flip each back to the intended direction — see the
+ * section head). All other axes 0. Writes all 6 slots;
+ * returns LP_OK, or LP_INVALID_ARGUMENT for a NULL
+ * state or NULL axes_out. A NULL state never writes.
+ * (pure helper 7 of 7, PROPOSED-ONLY.)
+ */
+LpStatus lp_joystick_feed_axes(const LpTouchJoystickState* state,
+    int32_t horizontal_mode, float* axes_out);
+
+/* ---- Session verbs (COUNTED NAMES — 4 of 4, PROPOSED-ONLY).
+ * Every one of these needs a live session and the real .so;
+ * the stub returns LP_NOT_LINKED for each (getters echo the
+ * trunk defaults DPAD / TURN and never a caller value) and
+ * never performs input, movement, or a send. ---- */
+
+/*
+ * lp_movement_get_style — Prefs.movementControlStyle
+ * getter: reads the persisted "movement_control_style"
+ * key through fromKey, so a stored unknown value reads
+ * back as DPAD. Fills *out (an LpMovementControlStyle
+ * value); returns LP_OK on success, LP_NOT_LINKED until
+ * the export lands, LP_INVALID_ARGUMENT for a NULL out.
+ * The stub fills DPAD and returns LP_NOT_LINKED.
+ * (counted name 1 of 4, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_movement_get_style(int32_t* out);
+
+/*
+ * lp_movement_set_style — Prefs.movementControlStyle
+ * setter: persists v.name under "movement_control_style".
+ * Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for a style outside
+ * 0..1.
+ * (counted name 2 of 4, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_movement_set_style(int32_t style);
+
+/*
+ * lp_movement_get_mode — Prefs.joystickHorizontalMode
+ * getter: reads the persisted "joystick_horizontal_mode"
+ * key through fromKey, so a stored unknown value reads
+ * back as TURN. Fills *out (an LpJoystickHorizontalMode
+ * value); returns LP_OK on success, LP_NOT_LINKED until
+ * the export lands, LP_INVALID_ARGUMENT for a NULL out.
+ * The stub fills TURN and returns LP_NOT_LINKED.
+ * (counted name 3 of 4, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_movement_get_mode(int32_t* out);
+
+/*
+ * lp_movement_set_mode — Prefs.joystickHorizontalMode
+ * setter: persists v.name under "joystick_horizontal_mode".
+ * Returns LP_OK on success, LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for a mode outside
+ * 0..1.
+ * (counted name 4 of 4, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_movement_set_mode(int32_t mode);
+
 /* Deliberately NOT declared here (do not add without a
  * trunk-or-base source): no GLES draw-cache / shader-catalog /
  * VAO symbol (Linux is Filament only — see the section head);

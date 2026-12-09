@@ -2463,3 +2463,16 @@ add_executable(pipeline_harness
     tools/pipeline_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(pipeline_harness PRIVATE include)
+
+# joystick_harness — mirror cycle 338 (Dec 8, 2026):
+# Android a60b1d1c movement preferences + VirtualTouchJoystick.
+# The pure helpers (resolve, fromKey/key round-trips, discrete
+# + analog dispatch mappings) are computed FOR REAL by the
+# stub (71 checks); every session verb fails honestly as
+# LP_NOT_LINKED. Same standing as the other harnesses: a
+# CONTRACT CHECK ONLY. No Qt 6 build, no Filament on this VM,
+# no live leg (see docs/C338-JOYSTICK-PARAMETERS.md).
+add_executable(joystick_harness
+    tools/joystick_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(joystick_harness PRIVATE include)

@@ -80,8 +80,8 @@ quality, .anim joint constraints, diagnostics auto-upload
 context gate, 3D rendering backend selector, on-device local
 region simulator, aurora / god rays, and more). Each surface ships with a non-Qt harness in
 `tools/` that compiles with the system g++ and runs against the
-labelled stub. As of mirror cycle 337 (Dec 8, 2026): 121
-harnesses, 11946 checks, 0 failures — see `docs/VERIFICATION.md`.
+labelled stub. As of mirror cycle 338 (Dec 8, 2026): 122
+harnesses, 12017 checks, 0 failures — see `docs/VERIFICATION.md`.
 The login dialog's strings now come from the U-63 catalogue
 (`i18n/linkpoint_{en,fr,ja}.ts`, generated from the core
 inventory; `src/LoginDialog.cpp` translates `login.avatar_name`,
