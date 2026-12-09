@@ -46261,6 +46261,680 @@ LpStatus lp_movement_set_mode(int32_t mode);
  * docs/ADAPTIVE-PIPELINE-PARAMETERS.md); no live-scene symbol
  * (the SceneStore handle stays base-side until the export). */
 
+/* ---- D261 client-side Animation Overrider (landed AO surface) ------
+ * Mirror cycle 339 (Dec 8, 2026): Android remote commit a60b1d1c
+ * "feat(viewer): add new UI layout packs and movement preferences"
+ * (parent cea65f1a; remote Android main d7557524, v2.0.0.106
+ * "Linkpoint 2.0.4", LIVE). This mirrors the AO surface as LANDED
+ * on Android — NOT the s509 D261 port spec, which described a
+ * design-contract port that never shipped that way. The landing
+ * is documented delta-by-delta in
+ * hidden_files/s743-d261-recheck.md §4 (session 743); the design
+ * files themselves are byte-identical (constants.js / useAppState.js
+ * / World3D.jsx / DESIGN_LANGUAGE.md / index.html at design branch
+ * 6492ce65, D309 tip). Source of truth (read-only blobs in the
+ * new-version goal hidden_files, SHA-verified against the fresh
+ * Android tree at d7557524): s743-blob-PresenceAndAo.kt
+ * (PresenceAndAo.kt 983ef37b, 17,013 B / 455 lines),
+ * s743-blob-PresenceAndAoTest.kt (314f0950, 8,234 B / 178 lines,
+ * 5 @Tests), s743-blob-WorldAoDrawer.kt (23e1cdb2, 22,974 B /
+ * 507 lines), s743-blob-Prefs.kt (10a46f9e, load/saveAoProfile
+ * :593-601), s743-blob-ViewerHost.kt (a5451036, AO wiring
+ * :258-260/:438/:449/:472-483/:1634-1652/:1669/:1730-1731),
+ * s743-blob-ViewerSession.kt (f43ea556, sendAnimations
+ * :3611-3612), s743-blob-WorldScreen.kt (005e1121, AO tool
+ * :146/:1821, chip :1157-1169, BackHandler :482).
+ *
+ * NAMING (D-D261-L1 — read before adding an AO name): the
+ * `LpAo*` / `lp_ao_*` names are TAKEN by the U-52 Firestorm AO
+ * section below (26 states, inventory-folder sets, LpAoSet /
+ * LpAoToggle / lp_ao_enable ...). That engine and this one are
+ * DIFFERENT engines that coexist on Android (the U-52 engine is
+ * base-side AnimationOverride.kt; the D261 engine is trunk-side
+ * PresenceAndAo.kt). Every D261 name therefore carries the
+ * `D261` infix: LpD261AoSlot / LpD261AoSet / LpD261AoProfile /
+ * lp_d261_ao_*. Do NOT rename the U-52 names and do NOT drop
+ * the infix — a bare LpAoSet in this section would collide.
+ *
+ * What Android landed (the 11 deltas, s743 §4):
+ *  1. Shape — a DRAWER, not a registry panel. WorldAoDrawer.kt
+ *     rendered from `when (activeTool)` as ActiveWorldTool.AO
+ *     (WorldScreen :146, :1821), inside ThemedToolPanel,
+ *     anchored TopStart, widthIn(max = 420.dp), heightIn(max =
+ *     430.dp) in the drawer itself. No floatPanel / drag /
+ *     nudge / minimise for AO; the AO panel does NOT use the
+ *     layout registry (still 32 entries; extraDef :216
+ *     untouched). Entry point is a toolbar chip `world_ao_chip`
+ *     (WorldScreen :1157-1169, label "AO" / "AO · <slot>",
+ *     DirectionsRun icon), NOT the HUD-menu LAYOUT PANELS row.
+ *  2. Slots — 13, not the design's 9. AoSlot enum
+ *     (PresenceAndAo.kt): STAND/WALK/RUN/FLY/HOVER/FLY_UP/
+ *     FLY_DOWN/SIT/GROUND_SIT/JUMP/CROUCH/TURN_LEFT/TURN_RIGHT.
+ *     The design's FALL and TYPING slots are MISSING (no such
+ *     enumerators exist — a codec `anim` line naming FALL or
+ *     TYPING is skipped by decode, exactly as Android's
+ *     AoSlot.fromKey returns null for an unknown name); FLY_UP/
+ *     FLY_DOWN/JUMP/CROUCH/TURN_LEFT/TURN_RIGHT are extra.
+ *     7 of the design's 9 slots are covered.
+ *  3. Sets — named multi-sets, no ZHAO defaults. AoProfile
+ *     (multiple named AoSets, default "Default AO", empty
+ *     slots — the user assigns animations from their own
+ *     inventory via the picker / inventory "Add to AO"
+ *     dialog). Stand-cycle (5-180 s slider, shuffle toggle)
+ *     and override-sits switch are landed extras with no
+ *     design counterpart.
+ *  4. Enabled default — OFF, not on. AoProfile.enabled =
+ *     false default; the master toggle (`ao_master_toggle`)
+ *     turns it on.
+ *  5. Notify — NOT done. No ViewerNotice.Info variant exists
+ *     (Models.kt byte-identical, still exactly Teleport /
+ *     Disconnected / Error). Play feedback is inline
+ *     ("Playing now" in the drawer row, live subtitle
+ *     "Active · <slot> · <name>"), not a notice.
+ *  6. Live apply — DONE, exceeding the spec. ClientAoController.
+ *     evaluate() returns minimal AgentAnimation (assetId,
+ *     start) diffs; ViewerHost.evaluateAoNow() (:1634-1645)
+ *     calls session.sendAnimations(updates) when CONNECTED;
+ *     ViewerSession.sendAnimations (:3611-3612) is the send
+ *     surface. The §3.6 follow-up is ANSWERED — an AO send
+ *     surface exists and is used.
+ *  7. Attachment link — NOT done. HudRenderer.kt is
+ *     byte-identical; no ZHAO/AO HUD surface exists.
+ *  8. State ownership — ViewerHost-held + PERSISTED, not
+ *     session-scoped. aoProfile / aoRuntime MutableStateFlows
+ *     in ViewerHost (:258-260), loaded per account on login
+ *     (:438 prefs.loadAoProfile), saved on every mutation
+ *     (:1650 prefs.saveAoProfile, AoCodec line-record format).
+ *  9. Back — closes the drawer. The AO drawer IS an
+ *     ActiveWorldTool, and the BackHandler condition (:482)
+ *     includes `activeTool != ActiveWorldTool.NONE`, so
+ *     Android back closes it. (The design §3.9 "Escape does
+ *     not close the panel" does NOT hold for the landing.)
+ * 10. Tests — new file, model untouched. PresenceAndAoTest.kt,
+ *     5 @Tests (auto-reply policy, ClientAoController
+ *     transitions/stand-cycling/smart-sit/clean stop, AoCodec
+ *     round-trip, NotecardEncoder round-trip, protocol
+ *     builders). CI #96 green on the landed head.
+ * 11. Geometry — not the design's. No 200x156 at (181, 414);
+ *     the drawer is 420 dp max width, 430 dp max height,
+ *     TopStart anchored. The flip-scene (12, 180) zero-cover
+ *     note does not apply to the landed shape.
+ *
+ * The controller (verbatim from ClientAoController,
+ * PresenceAndAo.kt — every rule below is a line of evaluate()
+ * / selectAnimationForSlot() / resolveFallbackCandidates() /
+ * AoLocomotionState.detectSlot(), in order):
+ * detectSlot() — the when-chain, first match wins:
+ *   isSeated -> SIT; isGroundSitting -> GROUND_SIT;
+ *   isFlying: up > 0 -> FLY_UP, up < 0 -> FLY_DOWN,
+ *     forward != 0 || strafe != 0 -> FLY, else HOVER;
+ *   up > 0 -> JUMP; up < 0 -> CROUCH;
+ *   forward != 0 || strafe != 0 -> RUN if isRunning else WALK;
+ *   turn > 0 -> TURN_LEFT; turn < 0 -> TURN_RIGHT; else STAND.
+ *   (turn is the LAST check — a moving avatar never reports a
+ *   turn slot; flying beats jump/crouch; sitting beats all.)
+ * evaluate(profile, locomotion, nowMs, forceNextStand):
+ *   slot = detectSlot(); lastSlot = slot (always updated,
+ *     even when disabled — internal only, not observable).
+ *   if (!profile.enabled): stop current (one (asset,false)
+ *     update if anything is playing, else none) and return
+ *     runtime enabled=false, playing null.
+ *   if (slot == SIT && !activeSet.overrideSits): SMART SIT —
+ *     stop current and yield to the furniture pose; runtime
+ *     enabled=true, playing null. (Override-sits ON plays
+ *     the SIT animation instead.)
+ *   desired = selectAnimationForSlot(activeSet, slot, nowMs,
+ *     forceNextStand); if desired == null: stop current.
+ *   if (desired.assetId != playingAssetId): stop the previous
+ *     (if any), start desired; playingAssetId/playingName =
+ *     desired; if slot == STAND, lastStandSwitchMs = nowMs.
+ *   if desired == playing: NO updates, no clock change —
+ *     zero redundant packets.
+ * selectAnimationForSlot(set, slot, nowMs, forceNextStand):
+ *   candidates = resolveFallbackCandidates(set, slot);
+ *   if empty -> null. If slot != STAND or exactly one
+ *     candidate -> candidates.first() (no cycling, no
+ *     shuffle — the single stand never advances).
+ *   STAND with >1 candidate: cycleMs = clamp(standCycleSeconds,
+ *     5, 600) * 1000. curIdx = index of the playing asset
+ *     (-1 when nothing is playing). If curIdx >= 0 AND
+ *     !forceNextStand AND (nowMs - lastStandSwitchMs) <
+ *     cycleMs -> candidates[curIdx] (stay put).
+ *   Otherwise ADVANCE: if randomizeStands && size > 1:
+ *     pick = random.nextInt(size); if pick == curIdx, pick =
+ *     (pick + 1) % size (never repeats the current stand).
+ *     Else (sequential): standIndex = curIdx >= 0 ?
+ *     (curIdx + 1) % size : (standIndex % size); next =
+ *     candidates[standIndex]. lastStandSwitchMs = nowMs.
+ *   (standIndex persists across calls, initial 0; the first
+ *   STAND after any other slot starts at standIndex % size,
+ *   i.e. the first stand when nothing has played yet.)
+ * resolveFallbackCandidates(set, slot) — direct slot first;
+ *   RUN -> WALK; FLY_UP / FLY_DOWN -> FLY, else HOVER;
+ *   HOVER -> FLY; TURN_LEFT / TURN_RIGHT -> STAND; anything
+ *   else (incl. SIT / GROUND_SIT / JUMP / CROUCH / STAND)
+ *   -> none. Fallback NEVER chains (RUN falls back to WALK
+ *   only — a WALK-less set yields no RUN animation even if
+ *   STAND is assigned).
+ * reset(): stop current (clean stop on disconnect/logout).
+ *
+ * The codec (verbatim from AoCodec, PresenceAndAo.kt):
+ * line records, one per line, LF-terminated:
+ *   v=1
+ *   enabled=<true|false>
+ *   active=<escaped active set id>
+ *   set|<esc id>|<esc name>|<cycle>|<randomize>|<overrideSits>
+ *   anim|<esc set id>|<SLOT>|<itemId>|<assetId>|<esc name>
+ * esc(): backslash -> `\\`, `|` -> `\p`, newline -> `\n`,
+ *   carriage return REMOVED. unesc(): `\\` -> `\`, `\p` ->
+ *   `|`, `\n` -> newline, any other `\X` -> `X` (the
+ *   backslash is dropped, the char kept). Sets encode in
+ *   order; anims group under their set in slot-map order.
+ * decode() tolerance (verbatim — nothing here throws):
+ *   blank/null input -> the default profile (enabled=false,
+ *     active "default_ao", one "Default AO" set, empty).
+ *   `enabled=` parses strict-boolean, anything else -> false.
+ *   `active=` unescaped as-is; if it names no decoded set,
+ *     the FIRST set becomes active.
+ *   `set|` needs >= 6 fields or the line is skipped; blank
+ *     id -> a fresh id (Android: UUID.randomUUID); blank name
+ *     -> "AO Set"; cycle unparsable -> 30, then clamped
+ *     5..600; booleans unparsable -> false.
+ *   `anim|` needs >= 6 fields or the line is skipped;
+ *     unknown slot (incl. FALL / TYPING) -> skipped; bad
+ *     item/asset UUID -> skipped; unknown set id -> skipped;
+ *     blank name -> "Animation"; a duplicate assetId in the
+ *     same slot is NOT added twice (withAnimationAdded).
+ *   No sets decoded -> one default "Default AO" set.
+ *   The `v=1` line and unknown lines are ignored.
+ * UUIDs are the canonical 8-4-4-4-12 form; decode validates
+ * shape only (hyphens at 8/13/18/23, hex elsewhere) and
+ * preserves the input string's case.
+ *
+ * Prefs (verbatim from Prefs.kt:593-601): loadAoProfile /
+ * saveAoProfile persist the codec text under key
+ * "ao_profile_<safe>" where <safe> is the sanitized account
+ * key (ChatLogStore.sanitizeKey). Linux persists the same
+ * codec text verbatim in the per-account file
+ * ~/.config/linkpoint/<account>/ao.conf (see
+ * docs/C339-AO-PARAMETERS.md) — same format, same
+ * default-on-unknown rule (a missing/corrupt file decodes
+ * to the default profile).
+ *
+ * ViewerHost wiring (verbatim from ViewerHost.kt): the AO
+ * runs whenever locomotion, connection state, or profile
+ * changes while CONNECTED (:472-483 combine + collect),
+ * plus a 1 s ticker while CONNECTED and enabled (:484-490)
+ * — the ticker is what advances stand-cycling while the
+ * avatar stands still. On DISCONNECT the controller resets
+ * and the runtime is rebuilt from the profile (:448-453).
+ * updateAoProfile saves on EVERY mutation (:1648-1652) and
+ * re-evaluates when connected. cycleAoStandNow() forces the
+ * next stand, but ONLY when CONNECTED and enabled
+ * (:1730-1731). createAoSet: name trimmed, blank ->
+ * "AO Set <n>", take(40); renameAoSet: trim, take(40),
+ * empty -> no-op; selectAoSet: unknown id -> no-op.
+ *
+ * Send surface (BASE FOLLOW-UP — specified, not faked):
+ * Android's ViewerSession.sendAnimations (:3611-3612) sends
+ * ONE batched AgentAnimation message (Messages.agentAnimations
+ * — the same batched codec the base's Messages.agentAnimation
+ * provides) and no-ops when the list is empty or the session
+ * is not CONNECTED. The base-seed (read-only check this
+ * cycle, HEAD c7a163f) has NO sendAnimations verb — but it
+ * DOES have the equivalent public batch surface:
+ * ViewerSession.sendOwnAnimations(toggles: List<AoToggle>)
+ * (:2256, "Send AgentAnimation toggles for our own avatar
+ * as ONE batched message (the Slipstream 'one message'
+ * rule, via the proven Messages.agentAnimation codec).
+ * No-op when the list is empty or we are not connected.")
+ * plus startAnimation/stopAnimation single-toggle verbs
+ * (:2803/:2810, already declared here as
+ * lp_start_animation / lp_stop_animation, cycle 7). The
+ * difference to record: base sendOwnAnimations checks
+ * neither CONNECTED nor emptiness explicitly — it no-ops
+ * via `circuit?.send(...)` (null circuit when
+ * disconnected) and an empty-list early return. The base
+ * has NO exported C ABI yet (standing fact), so
+ * lp_d261_ao_send below is the TARGET CONTRACT the
+ * base-side export must satisfy: one batched AgentAnimation
+ * per call carrying exactly the evaluate() diffs, no-op on
+ * an empty list. Until the export lands the stub returns
+ * LP_NOT_LINKED and never sends. There is NO
+ * ClientAoController / AoProfile / AoCodec / AoSlot in
+ * base-seed — the D261 controller is trunk-side on Android
+ * and shell-side here; the stub implements it FOR REAL
+ * (D-D261-L2) because it is pure state + time (no session,
+ * no I/O, no send), exactly as the pure helpers are.
+ *
+ * NOT mirrored this cycle (queued, never faked):
+ * presence — PresenceStatus / PresenceConfig /
+ * PresenceAutoReplyPolicy (Away/Busy built-in animations
+ * fd037134-... / efcf670c-..., 10-minute per-sender
+ * cooldown, 256-sender cap) live in the same Kotlin file
+ * but are a SEPARATE surface (presence + IM auto-reply);
+ * no presence symbol is declared here.
+ * NotecardEncoder (Linden text version 2 envelope) — the
+ * notecard/inventory surface, not AO; no symbol here.
+ * ZHAO-II notecard import / ZHAO defaults — the landed AO
+ * has no ZHAO defaults at all (empty slots); no import
+ * symbol. ViewerNotice.Info — does not exist; no notify
+ * symbol. Attachment / ZHAO HUD tint — no surface exists.
+ * floatPanel / drag / nudge / minimise — the drawer has
+ * none. FALL / TYPING — no slots exist (see delta 2).
+ * STATUS (Dec 8, 2026): same as the login surface — the
+ * base does NOT yet export these symbols. These
+ * declarations are the TARGET CONTRACT the base-side
+ * export must satisfy. The pure helpers + the controller
+ * are computed FOR REAL by the stub (the harness pins the
+ * Android PresenceAndAoTest vectors); the session verbs
+ * return LP_NOT_LINKED until the export lands.
+ */
+/* Codec version line (AoCodec.encode first line). */
+#define LP_D261_AO_CODEC_VERSION_LINE "v=1"
+
+/* Prefs key prefix (Prefs.kt:595/:600): the persisted key is
+ * "ao_profile_<sanitized account key>". */
+#define LP_D261_AO_PROFILE_KEY_PREFIX "ao_profile_"
+
+/* Default set id / name (AoProfile.DEFAULT_SET_ID / the
+ * default AoSet name). A fresh profile is one set, empty. */
+#define LP_D261_AO_DEFAULT_SET_ID "default_ao"
+#define LP_D261_AO_DEFAULT_SET_NAME "Default AO"
+
+/* Stand-cycle bounds (AoSet.standCycleSeconds coerceIn(5,600)
+ * in selectAnimationForSlot AND in AoCodec.decode; the
+ * DRAWER slider is 5..180 — a UI range, not the model
+ * bound. A set decoded from a file may therefore cycle
+ * slower than the slider can express; the slider clamps
+ * its own input to 5..180.) */
+#define LP_D261_AO_STAND_CYCLE_MIN_S 5
+#define LP_D261_AO_STAND_CYCLE_MAX_S 600
+#define LP_D261_AO_STAND_CYCLE_SLIDER_MIN_S 5
+#define LP_D261_AO_STAND_CYCLE_SLIDER_MAX_S 180
+#define LP_D261_AO_STAND_CYCLE_DEFAULT_S 30
+
+/* Set-name cap (ViewerHost.createAoSet / renameAoSet take(40)). */
+#define LP_D261_AO_SET_NAME_MAX 40
+
+/* Linux C-ABI bounds (D-D261-L3 — Android has NO caps here;
+ * the claim may revise them): at most 8 sets per profile,
+ * at most 16 animations per slot. Decode drops entries past
+ * the cap, in order, and never fails for it. */
+#define LP_D261_AO_MAX_SETS 8
+#define LP_D261_AO_MAX_ANIMS_PER_SLOT 16
+
+/* evaluate() returns at most 2 updates (stop previous +
+ * start desired). */
+#define LP_D261_AO_MAX_UPDATES 2
+
+/* AoSlot count (PresenceAndAo.kt) — 13, FALL + TYPING
+ * deliberately absent (see the section head, delta 2). */
+#define LP_D261_AO_SLOT_COUNT 13
+
+/* LpD261AoSlot — AoSlot (PresenceAndAo.kt), in the trunk's
+ * enum order. There is NO FALL and NO TYPING enumerator:
+ * the design's FALL/TYPING slots do not exist in the
+ * landing, and from_key returns -1 for them. */
+typedef enum LpD261AoSlot {
+    LP_D261_AO_SLOT_STAND = 0,
+    LP_D261_AO_SLOT_WALK = 1,
+    LP_D261_AO_SLOT_RUN = 2,
+    LP_D261_AO_SLOT_FLY = 3,
+    LP_D261_AO_SLOT_HOVER = 4,
+    LP_D261_AO_SLOT_FLY_UP = 5,
+    LP_D261_AO_SLOT_FLY_DOWN = 6,
+    LP_D261_AO_SLOT_SIT = 7,
+    LP_D261_AO_SLOT_GROUND_SIT = 8,
+    LP_D261_AO_SLOT_JUMP = 9,
+    LP_D261_AO_SLOT_CROUCH = 10,
+    LP_D261_AO_SLOT_TURN_LEFT = 11,
+    LP_D261_AO_SLOT_TURN_RIGHT = 12
+} LpD261AoSlot;
+
+/* LpD261AoAnimEntry — one AoAnimEntry (itemId, assetId,
+ * name). UUID strings are the canonical 8-4-4-4-12 form
+ * (36 chars + NUL). Names are free text; the 255-char
+ * buffer is a Linux C-ABI bound (D-D261-L3) — longer names
+ * truncate on import, never fail the decode. */
+typedef struct LpD261AoAnimEntry {
+    char item_id[37];
+    char asset_id[37];
+    char name[256];
+} LpD261AoAnimEntry;
+
+/* LpD261AoSet — one AoSet (id, name, slots, standCycleSeconds,
+ * randomizeStands, overrideSits). `counts[s]` is the number of
+ * entries in slot s; `entries[s][i]` are in insertion order.
+ * A set with no entries anywhere is valid (the default
+ * "Default AO" set ships empty — the user assigns). */
+typedef struct LpD261AoSet {
+    char id[64];
+    char name[41]; /* 40 chars + NUL (take(40)) */
+    int32_t stand_cycle_seconds;
+    int32_t randomize_stands; /* 0/1 */
+    int32_t override_sits;    /* 0/1 */
+    int32_t counts[LP_D261_AO_SLOT_COUNT];
+    LpD261AoAnimEntry entries[LP_D261_AO_SLOT_COUNT]
+                             [LP_D261_AO_MAX_ANIMS_PER_SLOT];
+} LpD261AoSet;
+
+/* LpD261AoProfile — one AoProfile (enabled, activeSetId,
+ * sets). `set_count` entries of `sets` are live. The
+ * DEFAULT profile (lp_d261_ao_profile_default) is enabled=0,
+ * active "default_ao", one "Default AO" set, empty. */
+typedef struct LpD261AoProfile {
+    int32_t enabled; /* 0/1 */
+    char active_set_id[64];
+    int32_t set_count;
+    LpD261AoSet sets[LP_D261_AO_MAX_SETS];
+} LpD261AoProfile;
+
+/* LpD261AoLocomotion — one AoLocomotionState (forward /
+ * strafe / up / turn are -1/0/+1 ints; the flags are 0/1).
+ * This is the input detectSlot() reads — the shell feeds it
+ * from the live locomotion state (keyboard / joystick /
+ * flight / sit state), exactly as ViewerHost feeds
+ * session.locomotion into evaluateAoNow(). */
+typedef struct LpD261AoLocomotion {
+    int32_t forward;
+    int32_t strafe;
+    int32_t up;
+    int32_t turn;
+    int32_t is_flying;
+    int32_t is_running;
+    int32_t is_seated;
+    int32_t is_ground_sitting;
+} LpD261AoLocomotion;
+
+/* LpD261AoUpdate — one minimal AgentAnimation diff
+ * (assetId, start), exactly what evaluate() returns and
+ * lp_d261_ao_send carries. No item id travels — the wire
+ * only needs the asset. */
+typedef struct LpD261AoUpdate {
+    char asset_id[37];
+    int32_t start; /* 1 = start, 0 = stop */
+} LpD261AoUpdate;
+
+/* LpD261AoRuntime — one AoRuntimeState (the live UI
+ * telemetry for the AO badge / drawer subtitle). `has_playing`
+ * is 0 when nothing is playing (playing_asset_id empty,
+ * playing_name empty); `detected_slot` is an LpD261AoSlot
+ * value. */
+typedef struct LpD261AoRuntime {
+    int32_t enabled; /* 0/1 */
+    char active_set_id[64];
+    char active_set_name[41];
+    int32_t detected_slot;
+    int32_t has_playing; /* 0/1 */
+    char playing_asset_id[37];
+    char playing_name[256];
+} LpD261AoRuntime;
+
+/* LpD261AoController — the ClientAoController handle
+ * (playing asset, last slot, stand index, last stand-switch
+ * clock, shuffle PRNG state). Opaque: the shell never
+ * inspects it. One per session; destroy it on disconnect
+ * (ViewerHost resets the controller on DISCONNECT — the
+ * Linux shell destroys the handle there instead). */
+typedef struct LpD261AoController LpD261AoController;
+
+/* ---- Pure helpers (NOT counted names — computed for real
+ * by the stub, exactly as the cycle-45/51/52/53/54/55 pure
+ * helpers). ---- */
+
+/*
+ * lp_d261_ao_slot_from_key — AoSlot.fromKey: case-insensitive,
+ * trims surrounding whitespace, matches the enum NAME
+ * ("STAND" ... "TURN_RIGHT") only. Returns the LpD261AoSlot
+ * value, or -1 for NULL / empty / unknown — including FALL
+ * and TYPING, which are NOT slots in the landing.
+ * (pure helper 1 of 10, PROPOSED-ONLY.)
+ */
+int32_t lp_d261_ao_slot_from_key(const char* key);
+
+/*
+ * lp_d261_ao_slot_key — the enum NAME for a slot ("STAND" ...
+ * "TURN_RIGHT"), or NULL for an out-of-range value. The
+ * round-trip from_key(key(slot)) == slot holds for all 13.
+ * (pure helper 2 of 10, PROPOSED-ONLY.)
+ */
+const char* lp_d261_ao_slot_key(int32_t slot);
+
+/*
+ * lp_d261_ao_slot_label — the display label for a slot
+ * ("Standing", "Walking", "Running", "Flying", "Hovering",
+ * "Flying Up", "Flying Down", "Sitting", "Ground Sit",
+ * "Jumping", "Crouching", "Turning Left", "Turning Right"),
+ * verbatim from AoSlot.label; NULL out of range.
+ * (pure helper 3 of 10, PROPOSED-ONLY.)
+ */
+const char* lp_d261_ao_slot_label(int32_t slot);
+
+/*
+ * lp_d261_ao_slot_short_label — the short label for a slot
+ * ("Stand", "Walk", "Run", "Fly", "Hover", "Fly Up",
+ * "Fly Down", "Sit", "Ground Sit", "Jump", "Crouch",
+ * "Turn L", "Turn R"), verbatim from AoSlot.shortLabel;
+ * NULL out of range. The drawer chip reads "AO · <short>".
+ * (pure helper 4 of 10, PROPOSED-ONLY.)
+ */
+const char* lp_d261_ao_slot_short_label(int32_t slot);
+
+/*
+ * lp_d261_ao_detect_slot — AoLocomotionState.detectSlot(),
+ * pure and verbatim (the when-chain in the section head:
+ * seated, ground-sit, flying, jump/crouch, walk/run, turn,
+ * stand). Any non-zero flag counts as set; out-of-range
+ * direction ints (|v| > 1) are treated as their sign
+ * (forward != 0 means moving). Returns the LpD261AoSlot
+ * value, or -1 for a NULL locomotion.
+ * (pure helper 5 of 10, PROPOSED-ONLY.)
+ */
+int32_t lp_d261_ao_detect_slot(const LpD261AoLocomotion* locomotion);
+
+/*
+ * lp_d261_ao_profile_default — the default AoProfile():
+ * enabled=0, active "default_ao", one "Default AO" set
+ * (standCycleSeconds 30, randomize 0, overrideSits 0,
+ * all slots empty). Fills *out; returns LP_OK, or
+ * LP_INVALID_ARGUMENT for a NULL out.
+ * (pure helper 6 of 10, PROPOSED-ONLY.)
+ */
+LpStatus lp_d261_ao_profile_default(LpD261AoProfile* out);
+
+/*
+ * lp_d261_ao_active_set — AoProfile.activeSet(): the set
+ * whose id == profile.active_set_id; else the FIRST set;
+ * else (no sets at all) the default "Default AO" set.
+ * Fills *out; returns LP_OK, or LP_INVALID_ARGUMENT for
+ * a NULL profile or NULL out.
+ * (pure helper 7 of 10, PROPOSED-ONLY.)
+ */
+LpStatus lp_d261_ao_active_set(const LpD261AoProfile* profile,
+    LpD261AoSet* out);
+
+/*
+ * lp_d261_ao_total_animation_count — AoProfile via
+ * AoSet.totalAnimationCount(): the sum of entry counts
+ * over all slots of all sets. Returns the count, or -1
+ * for a NULL profile.
+ * (pure helper 8 of 10, PROPOSED-ONLY.)
+ */
+int32_t lp_d261_ao_total_animation_count(
+    const LpD261AoProfile* profile);
+
+/*
+ * lp_d261_ao_codec_encode — AoCodec.encode, pure and
+ * verbatim (the line-record format in the section head).
+ * Writes the NUL-terminated text into `out` (including
+ * the trailing newline after the last record, exactly as
+ * buildString + appendLine produces). Returns LP_OK, or
+ * LP_INVALID_ARGUMENT for a NULL profile / NULL out /
+ * zero out_len / a buffer the text does not fit into —
+ * nothing is written then (LpStatus has no buffer-too-small
+ * enumerator; the claim may add one).
+ * (pure helper 9 of 10, PROPOSED-ONLY.)
+ */
+LpStatus lp_d261_ao_codec_encode(const LpD261AoProfile* profile,
+    char* out, size_t out_len);
+
+/*
+ * lp_d261_ao_codec_decode — AoCodec.decode, pure and
+ * verbatim (the tolerance rules in the section head).
+ * Blank/NULL text decodes to the DEFAULT profile (never
+ * an error). Unknown slots (FALL / TYPING included), bad
+ * UUIDs, unknown set ids, and short lines are skipped,
+ * never fatal. Duplicate assetIds in one slot are not
+ * added twice. Entries past LP_D261_AO_MAX_SETS /
+ * LP_D261_AO_MAX_ANIMS_PER_SLOT are dropped in order
+ * (the Linux bound, D-D261-L3). Fills *out; returns
+ * LP_OK, or LP_INVALID_ARGUMENT for a NULL out.
+ * (pure helper 10 of 10, PROPOSED-ONLY.)
+ */
+LpStatus lp_d261_ao_codec_decode(const char* text,
+    LpD261AoProfile* out);
+
+/* ---- Controller (handle functions — NOT counted names;
+ * the controller is pure state + time, implemented FOR
+ * REAL by the stub, D-D261-L2). ---- */
+
+/*
+ * lp_d261_ao_controller_create — ClientAoController().
+ * `seed` seeds the shuffle PRNG (xorshift64 in the stub;
+ * Android uses kotlin.random.Random — same rule, different
+ * stream: uniform pick, never repeats the current stand
+ * when >1 candidate). A fixed seed makes shuffle
+ * deterministic and harness-pinnable. Returns the handle,
+ * or NULL on allocation failure.
+ */
+LpD261AoController* lp_d261_ao_controller_create(uint64_t seed);
+
+/*
+ * lp_d261_ao_controller_destroy — frees the handle. A NULL
+ * handle is a no-op. The shell destroys the handle on
+ * disconnect (the controller's playing state dies with
+ * the session — ViewerHost calls aoController.reset() on
+ * DISCONNECT, then rebuilds the runtime from the profile).
+ */
+void lp_d261_ao_controller_destroy(LpD261AoController* controller);
+
+/*
+ * lp_d261_ao_controller_reset — ClientAoController.reset():
+ * stops the currently playing override, if any. Writes at
+ * most 1 update into `updates_out` (a (asset,false) stop).
+ * *count_inout is capacity-in (at least 1) and count-out:
+ * it is set to the number written (0 when nothing was
+ * playing). Returns LP_OK, or LP_INVALID_ARGUMENT for a
+ * NULL controller / NULL updates_out / NULL count_inout /
+ * a capacity below 1.
+ */
+LpStatus lp_d261_ao_controller_reset(LpD261AoController* controller,
+    LpD261AoUpdate* updates_out, int32_t* count_inout);
+
+/*
+ * lp_d261_ao_evaluate — ClientAoController.evaluate(), pure
+ * state machine over the handle, verbatim (the rules in
+ * the section head). `now_ms` is epoch milliseconds
+ * (System.currentTimeMillis() on Android). `force_next_stand`
+ * is cycleAoStandNow() (the drawer's next-stand button) —
+ * the shell passes it ONLY when CONNECTED and enabled.
+ * Writes at most LP_D261_AO_MAX_UPDATES updates into
+ * `updates_out`. *count_inout is capacity-in (at least
+ * LP_D261_AO_MAX_UPDATES) and count-out: it is set to the
+ * number written (0 = no diff — zero redundant packets);
+ * fills *runtime_out with the AoRuntimeState. Returns
+ * LP_OK, or LP_INVALID_ARGUMENT for a NULL controller /
+ * profile / locomotion / updates_out / count_inout /
+ * runtime_out / a capacity below LP_D261_AO_MAX_UPDATES.
+ * The caller sends the returned updates via
+ * lp_d261_ao_send when CONNECTED — evaluate() itself
+ * never sends (ViewerHost.evaluateAoNow() owns the send).
+ */
+LpStatus lp_d261_ao_evaluate(LpD261AoController* controller,
+    const LpD261AoProfile* profile,
+    const LpD261AoLocomotion* locomotion, int64_t now_ms,
+    int32_t force_next_stand, LpD261AoUpdate* updates_out,
+    int32_t* count_inout, LpD261AoRuntime* runtime_out);
+
+/* ---- Session verbs (COUNTED NAMES — 3 of 3, PROPOSED-ONLY).
+ * Every one of these needs a live session and the real .so;
+ * the stub returns LP_NOT_LINKED for each (get_profile
+ * echoes the DEFAULT profile's codec text, never a caller
+ * value) and never performs a send. ---- */
+
+/*
+ * lp_d261_ao_get_profile — Prefs.loadAoProfile: reads the
+ * persisted AoCodec text for the active account (key
+ * "ao_profile_<safe>"). Writes the NUL-terminated codec
+ * text into `out`. Returns LP_OK on success, LP_NOT_LINKED
+ * until the export lands, LP_INVALID_ARGUMENT for a NULL
+ * out, a zero out_len, or a buffer the text does not fit
+ * (nothing is written then).
+ * The stub writes the DEFAULT profile's text and returns
+ * LP_NOT_LINKED.
+ * (counted name 1 of 3, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_d261_ao_get_profile(char* out, size_t out_len);
+
+/*
+ * lp_d261_ao_set_profile — Prefs.saveAoProfile: persists
+ * `text` (AoCodec line records) for the active account and
+ * re-evaluates the AO when connected (ViewerHost.
+ * updateAoProfile). Returns LP_OK on success,
+ * LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NULL text. Any text decodes
+ * (the codec never rejects) — there is no "bad profile"
+ * error; a blank text stores the default profile.
+ * (counted name 2 of 3, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_d261_ao_set_profile(const char* text);
+
+/*
+ * lp_d261_ao_send — ViewerSession.sendAnimations, via the
+ * base's public batch surface sendOwnAnimations (see the
+ * section head, BASE FOLLOW-UP): sends the evaluate()
+ * diffs as ONE batched AgentAnimation message. `count`
+ * is the number of updates (0..LP_D261_AO_MAX_UPDATES).
+ * count == 0 is a no-op returning LP_OK (the base no-ops
+ * on an empty list — nothing is sent, so nothing is
+ * faked). Returns LP_OK on success, LP_NOT_LINKED until
+ * the export lands, LP_INVALID_ARGUMENT for a NULL
+ * updates with count > 0, a negative count, or a count
+ * above LP_D261_AO_MAX_UPDATES.
+ * (counted name 3 of 3, PROPOSED-ONLY until the C-ABI
+ * claim freezes it.)
+ */
+LpStatus lp_d261_ao_send(const LpD261AoUpdate* updates,
+    int32_t count);
+
+/* Freeze delta (recorded, NOT decided — the C-ABI claim
+ * owns the freeze): +3 counted names (the session verbs
+ * above) — pure helpers and controller handle functions
+ * are NOT counted, per the header's standing convention
+ * (cf. the joystick / LOD / camera sections). The U-52 AO
+ * names are untouched by this section. */
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no PresenceStatus / PresenceConfig
+ * / PresenceAutoReplyPolicy symbol (presence + IM auto-reply
+ * is a separate surface in the same Kotlin file — queued,
+ * not this cycle); no NotecardEncoder / Linden-text-v2 symbol
+ * (notecard surface); no ViewerNotice.Info symbol (does not
+ * exist — play feedback is inline "Playing now"); no ZHAO
+ * notecard-import / ZHAO-defaults symbol (the landing has
+ * none); no attachment / ZHAO HUD tint symbol (no surface
+ * exists); no floatPanel / drag / nudge / minimise symbol
+ * (the drawer has none); no FALL / TYPING slot symbol (no
+ * such slots exist); no Qt widget symbol (the AO drawer,
+ * chip, picker, and "Add to AO" dialog are Qt 6 shell UI —
+ * see docs/C339-AO-PARAMETERS.md); no live-locomotion-feed
+ * symbol (the shell feeds LpD261AoLocomotion from its own
+ * movement state — see the parameters doc). */
+
+
 }
 #endif
 

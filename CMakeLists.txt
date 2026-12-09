@@ -2476,3 +2476,16 @@ add_executable(joystick_harness
     tools/joystick_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(joystick_harness PRIVATE include)
+
+# d261_ao_harness — mirror cycle 339 (Dec 8, 2026):
+# Android a60b1d1c D261 client-side Animation Overrider (landed
+# AO surface, 13 slots, AoCodec, ClientAoController.evaluate).
+# The pure helpers + the controller state machine are computed
+# FOR REAL by the stub (160 checks); every session verb fails
+# honestly as LP_NOT_LINKED. Same standing as the other
+# harnesses: a CONTRACT CHECK ONLY. No Qt 6 build, no Filament
+# on this VM, no live leg (see docs/C339-AO-PARAMETERS.md).
+add_executable(d261_ao_harness
+    tools/d261_ao_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(d261_ao_harness PRIVATE include)

@@ -34350,4 +34350,711 @@ LpStatus lp_movement_set_mode(int32_t mode) {
     return LP_NOT_LINKED;
 }
 
+/* ---- D261 client-side Animation Overrider (landed AO surface) -------
+ * Mirror cycle 339 (Dec 8, 2026). Pure helpers + the controller
+ * state machine computed FOR REAL, verbatim from
+ * PresenceAndAo.kt blob 983ef37b / PresenceAndAoTest.kt blob
+ * 314f0950 (Android a60b1d1c); session verbs fail honestly as
+ * LP_NOT_LINKED (get_profile echoes the DEFAULT profile's
+ * codec text, never a caller value). */
+
+namespace {
+
+/* Slot tables, in LpD261AoSlot order (AoSlot enum order). */
+const char* const d261_slot_names[LP_D261_AO_SLOT_COUNT] = {
+    "STAND", "WALK", "RUN", "FLY", "HOVER", "FLY_UP", "FLY_DOWN",
+    "SIT", "GROUND_SIT", "JUMP", "CROUCH", "TURN_LEFT", "TURN_RIGHT"
+};
+const char* const d261_slot_labels[LP_D261_AO_SLOT_COUNT] = {
+    "Standing", "Walking", "Running", "Flying", "Hovering",
+    "Flying Up", "Flying Down", "Sitting", "Ground Sit", "Jumping",
+    "Crouching", "Turning Left", "Turning Right"
+};
+const char* const d261_slot_short_labels[LP_D261_AO_SLOT_COUNT] = {
+    "Stand", "Walk", "Run", "Fly", "Hover", "Fly Up", "Fly Down",
+    "Sit", "Ground Sit", "Jump", "Crouch", "Turn L", "Turn R"
+};
+
+/* Canonical 8-4-4-4-12 UUID shape check (Kotlin UUID.fromString
+ * accepts any hex case; we preserve the input's case). */
+int d261_valid_uuid(const char* s) {
+    if (s == nullptr) return 0;
+    if (std::strlen(s) != 36) return 0;
+    for (int i = 0; i < 36; i++) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (s[i] != '-') return 0;
+        } else if (!std::isxdigit(static_cast<unsigned char>(s[i]))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* AoCodec.esc: backslash -> `\\`, `|` -> `\p`, newline -> `\n`,
+ * carriage return REMOVED. */
+void d261_codec_escape(const std::string& in, std::string& out) {
+    for (size_t i = 0; i < in.size(); i++) {
+        const char c = in[i];
+        if (c == '\\') out += "\\\\";
+        else if (c == '|') out += "\\p";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') { /* dropped */ }
+        else out += c;
+    }
+}
+
+/* AoCodec.unesc: `\\` -> `\`, `\p` -> `|`, `\n` -> newline,
+ * any other `\X` -> `X` (backslash dropped, char kept);
+ * a trailing lone backslash is kept as-is. */
+std::string d261_codec_unescape(const std::string& in) {
+    std::string out;
+    size_t i = 0;
+    while (i < in.size()) {
+        const char c = in[i];
+        if (c == '\\' && i + 1 < in.size()) {
+            const char n = in[i + 1];
+            if (n == '\\') out += '\\';
+            else if (n == 'p') out += '|';
+            else if (n == 'n') out += '\n';
+            else out += n;
+            i += 2;
+        } else {
+            out += c;
+            i++;
+        }
+    }
+    return out;
+}
+
+/* Split a raw codec line on '|' keeping empty fields (Kotlin
+ * String.split('|') semantics). */
+std::vector<std::string> d261_split_pipe(const std::string& line) {
+    std::vector<std::string> parts;
+    size_t start = 0;
+    while (true) {
+        const size_t pos = line.find('|', start);
+        if (pos == std::string::npos) {
+            parts.push_back(line.substr(start));
+            break;
+        }
+        parts.push_back(line.substr(start, pos - start));
+        start = pos + 1;
+    }
+    return parts;
+}
+
+/* Kotlin toBooleanStrictOrNull: only the exact strings
+ * "true" / "false" parse; anything else -> false here
+ * (the caller's `?: false` fallback). */
+int d261_parse_bool_strict(const std::string& s, int* out) {
+    if (s == "true") { *out = 1; return 1; }
+    if (s == "false") { *out = 0; return 1; }
+    *out = 0;
+    return 0;
+}
+
+/* Kotlin toIntOrNull: strict whole-string integer, no
+ * trailing junk, no surrounding space. Returns 1 on
+ * success. */
+int d261_parse_int_strict(const std::string& s, int* out) {
+    if (s.empty()) return 0;
+    size_t i = 0;
+    int neg = 0;
+    if (s[0] == '-' || s[0] == '+') {
+        neg = (s[0] == '-');
+        i = 1;
+        if (i >= s.size()) return 0;
+    }
+    long v = 0;
+    for (; i < s.size(); i++) {
+        if (!std::isdigit(static_cast<unsigned char>(s[i]))) return 0;
+        v = v * 10 + (s[i] - '0');
+        if (v > 1000000000L) return 0;
+    }
+    *out = neg ? static_cast<int>(-v) : static_cast<int>(v);
+    return 1;
+}
+
+int d261_clamp_int(int v, int lo, int hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+/* Generated id for a decoded `set|` line with a blank id
+ * (Android: UUID.randomUUID()). Linux choice: a
+ * deterministic per-process counter in UUID shape — unique
+ * within the process, never collides with "default_ao". */
+std::string d261_generated_set_id() {
+    static unsigned long counter = 0;
+    counter++;
+    char buf[64];
+    std::snprintf(buf, sizeof(buf),
+                  "00000000-0000-4000-8000-%012lx", counter);
+    return std::string(buf);
+}
+
+/* Fill a set with the AoSet() defaults (id/name supplied). */
+void d261_set_defaults(LpD261AoSet* set, const char* id,
+                       const char* name) {
+    std::memset(set, 0, sizeof(*set));
+    std::snprintf(set->id, sizeof(set->id), "%s", id);
+    std::snprintf(set->name, sizeof(set->name), "%s", name);
+    set->stand_cycle_seconds = LP_D261_AO_STAND_CYCLE_DEFAULT_S;
+    set->randomize_stands = 0;
+    set->override_sits = 0;
+}
+
+/* Find a set by id in a profile under construction; -1 when
+ * absent. */
+int d261_find_set(const LpD261AoProfile* profile, const char* id) {
+    for (int i = 0; i < profile->set_count; i++) {
+        if (std::strcmp(profile->sets[i].id, id) == 0) return i;
+    }
+    return -1;
+}
+
+} // namespace
+
+/* The controller state (opaque in the header). The shuffle
+ * PRNG is xorshift64 seeded at create; seed 0 maps to a
+ * fixed non-zero fallback so the stream is never degenerate. */
+struct LpD261AoController {
+    char playing_asset_id[37];
+    char playing_name[256];
+    int32_t has_playing;
+    int32_t last_slot;
+    int32_t stand_index;
+    int64_t last_stand_switch_ms;
+    uint64_t rng_state;
+};
+
+static uint64_t d261_rng_next(uint64_t* state) {
+    uint64_t x = *state;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *state = x;
+    return x;
+}
+
+int32_t lp_d261_ao_slot_from_key(const char* key) {
+    if (key == nullptr) return -1;
+    for (int i = 0; i < LP_D261_AO_SLOT_COUNT; i++) {
+        if (joystick_key_equals(key, d261_slot_names[i])) return i;
+    }
+    return -1;
+}
+
+const char* lp_d261_ao_slot_key(int32_t slot) {
+    if (slot < 0 || slot >= LP_D261_AO_SLOT_COUNT) return nullptr;
+    return d261_slot_names[slot];
+}
+
+const char* lp_d261_ao_slot_label(int32_t slot) {
+    if (slot < 0 || slot >= LP_D261_AO_SLOT_COUNT) return nullptr;
+    return d261_slot_labels[slot];
+}
+
+const char* lp_d261_ao_slot_short_label(int32_t slot) {
+    if (slot < 0 || slot >= LP_D261_AO_SLOT_COUNT) return nullptr;
+    return d261_slot_short_labels[slot];
+}
+
+int32_t lp_d261_ao_detect_slot(const LpD261AoLocomotion* locomotion) {
+    if (locomotion == nullptr) return -1;
+    /* The when-chain, first match wins (detectSlot()). */
+    if (locomotion->is_seated)
+        return LP_D261_AO_SLOT_SIT;
+    if (locomotion->is_ground_sitting)
+        return LP_D261_AO_SLOT_GROUND_SIT;
+    if (locomotion->is_flying) {
+        if (locomotion->up > 0) return LP_D261_AO_SLOT_FLY_UP;
+        if (locomotion->up < 0) return LP_D261_AO_SLOT_FLY_DOWN;
+        if (locomotion->forward != 0 || locomotion->strafe != 0)
+            return LP_D261_AO_SLOT_FLY;
+        return LP_D261_AO_SLOT_HOVER;
+    }
+    if (locomotion->up > 0) return LP_D261_AO_SLOT_JUMP;
+    if (locomotion->up < 0) return LP_D261_AO_SLOT_CROUCH;
+    if (locomotion->forward != 0 || locomotion->strafe != 0)
+        return locomotion->is_running ? LP_D261_AO_SLOT_RUN
+                                      : LP_D261_AO_SLOT_WALK;
+    if (locomotion->turn > 0) return LP_D261_AO_SLOT_TURN_LEFT;
+    if (locomotion->turn < 0) return LP_D261_AO_SLOT_TURN_RIGHT;
+    return LP_D261_AO_SLOT_STAND;
+}
+
+LpStatus lp_d261_ao_profile_default(LpD261AoProfile* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->enabled = 0;
+    std::snprintf(out->active_set_id, sizeof(out->active_set_id),
+                  "%s", LP_D261_AO_DEFAULT_SET_ID);
+    out->set_count = 1;
+    d261_set_defaults(&out->sets[0], LP_D261_AO_DEFAULT_SET_ID,
+                      LP_D261_AO_DEFAULT_SET_NAME);
+    return LP_OK;
+}
+
+LpStatus lp_d261_ao_active_set(const LpD261AoProfile* profile,
+                               LpD261AoSet* out) {
+    if (profile == nullptr || out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    /* activeSet(): matching id, else first set, else default. */
+    for (int i = 0; i < profile->set_count; i++) {
+        if (std::strcmp(profile->sets[i].id,
+                        profile->active_set_id) == 0) {
+            *out = profile->sets[i];
+            return LP_OK;
+        }
+    }
+    if (profile->set_count > 0) {
+        *out = profile->sets[0];
+        return LP_OK;
+    }
+    d261_set_defaults(out, LP_D261_AO_DEFAULT_SET_ID,
+                      LP_D261_AO_DEFAULT_SET_NAME);
+    return LP_OK;
+}
+
+int32_t lp_d261_ao_total_animation_count(
+    const LpD261AoProfile* profile) {
+    if (profile == nullptr) return -1;
+    int32_t total = 0;
+    for (int i = 0; i < profile->set_count; i++) {
+        for (int s = 0; s < LP_D261_AO_SLOT_COUNT; s++)
+            total += profile->sets[i].counts[s];
+    }
+    return total;
+}
+
+LpStatus lp_d261_ao_codec_encode(const LpD261AoProfile* profile,
+                                 char* out, size_t out_len) {
+    if (profile == nullptr || out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    std::string text;
+    text += "v=1\n";
+    text += profile->enabled ? "enabled=true\n" : "enabled=false\n";
+    std::string esc_active;
+    d261_codec_escape(profile->active_set_id, esc_active);
+    text += "active=" + esc_active + "\n";
+    for (int i = 0; i < profile->set_count; i++) {
+        const LpD261AoSet& set = profile->sets[i];
+        std::string esc_id, esc_name;
+        d261_codec_escape(set.id, esc_id);
+        d261_codec_escape(set.name, esc_name);
+        char line[512];
+        std::snprintf(line, sizeof(line),
+                      "set|%s|%s|%d|%s|%s\n", esc_id.c_str(),
+                      esc_name.c_str(), set.stand_cycle_seconds,
+                      set.randomize_stands ? "true" : "false",
+                      set.override_sits ? "true" : "false");
+        text += line;
+        /* Slots in enum order (the C struct's canonical order;
+         * see the decode note about reordering). */
+        for (int s = 0; s < LP_D261_AO_SLOT_COUNT; s++) {
+            for (int e = 0; e < set.counts[s]; e++) {
+                const LpD261AoAnimEntry& entry = set.entries[s][e];
+                std::string esc_entry_name;
+                d261_codec_escape(entry.name, esc_entry_name);
+                char anim_line[1024];
+                std::snprintf(anim_line, sizeof(anim_line),
+                              "anim|%s|%s|%s|%s|%s\n", esc_id.c_str(),
+                              d261_slot_names[s], entry.item_id,
+                              entry.asset_id, esc_entry_name.c_str());
+                text += anim_line;
+            }
+        }
+    }
+    if (text.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::memcpy(out, text.c_str(), text.size() + 1);
+    return LP_OK;
+}
+
+LpStatus lp_d261_ao_codec_decode(const char* text,
+                                 LpD261AoProfile* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    /* Blank / NULL input -> the default profile (decode()
+     * returns AoProfile() for null-or-blank). */
+    if (text == nullptr || text[0] == '\0')
+        return lp_d261_ao_profile_default(out);
+    int enabled = 0;
+    std::string active_id = LP_D261_AO_DEFAULT_SET_ID;
+    LpD261AoProfile built;
+    std::memset(&built, 0, sizeof(built));
+    built.enabled = 0;
+    std::snprintf(built.active_set_id, sizeof(built.active_set_id),
+                  "%s", LP_D261_AO_DEFAULT_SET_ID);
+    built.set_count = 0;
+
+    const std::string raw(text);
+    size_t pos = 0;
+    while (pos <= raw.size()) {
+        size_t eol = raw.find('\n', pos);
+        if (eol == std::string::npos) eol = raw.size();
+        std::string line = raw.substr(pos, eol - pos);
+        /* lineSequence() also splits on \r — strip one. */
+        if (!line.empty() && line[line.size() - 1] == '\r')
+            line.erase(line.size() - 1);
+        pos = eol + 1;
+        if (line.empty()) {
+            if (pos > raw.size()) break;
+            continue;
+        }
+        if (line.rfind("enabled=", 0) == 0) {
+            int v = 0;
+            d261_parse_bool_strict(line.substr(8), &v);
+            enabled = v;
+        } else if (line.rfind("active=", 0) == 0) {
+            active_id = d261_codec_unescape(line.substr(7));
+        } else if (line.rfind("set|", 0) == 0) {
+            const std::vector<std::string> parts =
+                d261_split_pipe(line);
+            if (parts.size() < 6) continue;
+            std::string id = d261_codec_unescape(parts[1]);
+            if (id.empty()) id = d261_generated_set_id();
+            std::string name = d261_codec_unescape(parts[2]);
+            if (name.empty()) name = "AO Set";
+            int cycle = LP_D261_AO_STAND_CYCLE_DEFAULT_S;
+            int parsed = 0;
+            if (d261_parse_int_strict(parts[3], &parsed))
+                cycle = parsed;
+            cycle = d261_clamp_int(cycle,
+                                   LP_D261_AO_STAND_CYCLE_MIN_S,
+                                   LP_D261_AO_STAND_CYCLE_MAX_S);
+            int randv = 0, sits = 0;
+            d261_parse_bool_strict(parts[4], &randv);
+            d261_parse_bool_strict(parts[5], &sits);
+            /* A repeated set id REPLACES the earlier set
+             * (Kotlin: setsById[id] = ... overwrites, and the
+             * id is appended to setOrder a second time — the
+             * list would then hold the set TWICE. The C struct
+             * cannot hold a duplicate, so this stub replaces
+             * in place and keeps a single entry; documented
+             * deviation, D-D261-L4.) */
+            const int existing = d261_find_set(&built, id.c_str());
+            LpD261AoSet* target = nullptr;
+            if (existing >= 0) {
+                target = &built.sets[existing];
+            } else if (built.set_count < LP_D261_AO_MAX_SETS) {
+                target = &built.sets[built.set_count++];
+            } else {
+                continue; /* past the Linux cap: dropped */
+            }
+            d261_set_defaults(target, id.c_str(), name.c_str());
+            target->stand_cycle_seconds = cycle;
+            target->randomize_stands = randv;
+            target->override_sits = sits;
+        } else if (line.rfind("anim|", 0) == 0) {
+            const std::vector<std::string> parts =
+                d261_split_pipe(line);
+            if (parts.size() < 6) continue;
+            const std::string set_id =
+                d261_codec_unescape(parts[1]);
+            const int32_t slot =
+                lp_d261_ao_slot_from_key(parts[2].c_str());
+            if (slot < 0) continue; /* unknown slot: FALL /
+                                     * TYPING included */
+            if (!d261_valid_uuid(parts[3].c_str())) continue;
+            if (!d261_valid_uuid(parts[4].c_str())) continue;
+            std::string name = d261_codec_unescape(parts[5]);
+            if (name.empty()) name = "Animation";
+            const int si = d261_find_set(&built, set_id.c_str());
+            if (si < 0) continue; /* set not (yet) decoded */
+            LpD261AoSet* set = &built.sets[si];
+            if (set->counts[slot] >= LP_D261_AO_MAX_ANIMS_PER_SLOT)
+                continue; /* past the Linux cap: dropped */
+            /* withAnimationAdded: no duplicate assetId in
+             * the same slot. */
+            int dup = 0;
+            for (int e = 0; e < set->counts[slot]; e++) {
+                if (std::strcmp(set->entries[slot][e].asset_id,
+                                parts[4].c_str()) == 0) {
+                    dup = 1;
+                    break;
+                }
+            }
+            if (dup) continue;
+            LpD261AoAnimEntry* entry =
+                &set->entries[slot][set->counts[slot]++];
+            std::snprintf(entry->item_id, sizeof(entry->item_id),
+                          "%s", parts[3].c_str());
+            std::snprintf(entry->asset_id, sizeof(entry->asset_id),
+                          "%s", parts[4].c_str());
+            std::snprintf(entry->name, sizeof(entry->name), "%s",
+                          name.c_str());
+        }
+        /* `v=1` and unknown lines are ignored. */
+        if (pos > raw.size()) break;
+    }
+
+    if (built.set_count == 0) {
+        d261_set_defaults(&built.sets[0],
+                          LP_D261_AO_DEFAULT_SET_ID,
+                          LP_D261_AO_DEFAULT_SET_NAME);
+        built.set_count = 1;
+    }
+    built.enabled = enabled;
+    if (d261_find_set(&built, active_id.c_str()) >= 0) {
+        std::snprintf(built.active_set_id,
+                      sizeof(built.active_set_id), "%s",
+                      active_id.c_str());
+    } else {
+        std::snprintf(built.active_set_id,
+                      sizeof(built.active_set_id), "%s",
+                      built.sets[0].id);
+    }
+    *out = built;
+    return LP_OK;
+}
+
+LpD261AoController* lp_d261_ao_controller_create(uint64_t seed) {
+    LpD261AoController* c =
+        new (std::nothrow) LpD261AoController();
+    if (c == nullptr) return nullptr;
+    std::memset(c, 0, sizeof(*c));
+    c->has_playing = 0;
+    c->last_slot = LP_D261_AO_SLOT_STAND;
+    c->stand_index = 0;
+    c->last_stand_switch_ms = 0;
+    c->rng_state = seed != 0
+        ? seed : 0x9E3779B97F4A7C15ULL;
+    return c;
+}
+
+void lp_d261_ao_controller_destroy(LpD261AoController* controller) {
+    delete controller;
+}
+
+namespace {
+
+/* stopCurrent(): one (asset,false) update when something is
+ * playing, else none. Returns the number written (0/1). */
+int d261_stop_current(LpD261AoController* c,
+                      LpD261AoUpdate* updates_out) {
+    if (!c->has_playing) return 0;
+    std::snprintf(updates_out[0].asset_id,
+                  sizeof(updates_out[0].asset_id), "%s",
+                  c->playing_asset_id);
+    updates_out[0].start = 0;
+    c->has_playing = 0;
+    c->playing_asset_id[0] = '\0';
+    c->playing_name[0] = '\0';
+    return 1;
+}
+
+/* resolveFallbackCandidates(): the direct slot's entries, or
+ * the fallback slot's (RUN->WALK; FLY_UP/FLY_DOWN->FLY else
+ * HOVER; HOVER->FLY; TURN_LEFT/RIGHT->STAND). Returns the
+ * slot whose entries apply, or -1 when none. Never chains. */
+int d261_fallback_slot(const LpD261AoSet* set, int32_t slot) {
+    if (set->counts[slot] > 0) return slot;
+    switch (slot) {
+        case LP_D261_AO_SLOT_RUN:
+            return set->counts[LP_D261_AO_SLOT_WALK] > 0
+                ? LP_D261_AO_SLOT_WALK : -1;
+        case LP_D261_AO_SLOT_FLY_UP:
+        case LP_D261_AO_SLOT_FLY_DOWN:
+            if (set->counts[LP_D261_AO_SLOT_FLY] > 0)
+                return LP_D261_AO_SLOT_FLY;
+            return set->counts[LP_D261_AO_SLOT_HOVER] > 0
+                ? LP_D261_AO_SLOT_HOVER : -1;
+        case LP_D261_AO_SLOT_HOVER:
+            return set->counts[LP_D261_AO_SLOT_FLY] > 0
+                ? LP_D261_AO_SLOT_FLY : -1;
+        case LP_D261_AO_SLOT_TURN_LEFT:
+        case LP_D261_AO_SLOT_TURN_RIGHT:
+            return set->counts[LP_D261_AO_SLOT_STAND] > 0
+                ? LP_D261_AO_SLOT_STAND : -1;
+        default:
+            return -1;
+    }
+}
+
+/* Fill an AoRuntimeState from the controller + profile. */
+void d261_fill_runtime(LpD261AoController* c,
+                       const LpD261AoSet* active_set,
+                       int32_t enabled, int32_t slot,
+                       LpD261AoRuntime* runtime_out) {
+    runtime_out->enabled = enabled;
+    std::snprintf(runtime_out->active_set_id,
+                  sizeof(runtime_out->active_set_id), "%s",
+                  active_set->id);
+    std::snprintf(runtime_out->active_set_name,
+                  sizeof(runtime_out->active_set_name), "%s",
+                  active_set->name);
+    runtime_out->detected_slot = slot;
+    runtime_out->has_playing = c->has_playing;
+    if (c->has_playing) {
+        std::snprintf(runtime_out->playing_asset_id,
+                      sizeof(runtime_out->playing_asset_id), "%s",
+                      c->playing_asset_id);
+        std::snprintf(runtime_out->playing_name,
+                      sizeof(runtime_out->playing_name), "%s",
+                      c->playing_name);
+    } else {
+        runtime_out->playing_asset_id[0] = '\0';
+        runtime_out->playing_name[0] = '\0';
+    }
+}
+
+} // namespace
+
+LpStatus lp_d261_ao_controller_reset(LpD261AoController* controller,
+                                     LpD261AoUpdate* updates_out,
+                                     int32_t* count_inout) {
+    if (controller == nullptr || updates_out == nullptr ||
+        count_inout == nullptr)
+        return LP_INVALID_ARGUMENT;
+    /* Capacity-in: reset writes at most 1 update. */
+    if (*count_inout < 1) return LP_INVALID_ARGUMENT;
+    *count_inout = d261_stop_current(controller, updates_out);
+    return LP_OK;
+}
+
+LpStatus lp_d261_ao_evaluate(LpD261AoController* controller,
+                             const LpD261AoProfile* profile,
+                             const LpD261AoLocomotion* locomotion,
+                             int64_t now_ms, int32_t force_next_stand,
+                             LpD261AoUpdate* updates_out,
+                             int32_t* count_inout,
+                             LpD261AoRuntime* runtime_out) {
+    if (controller == nullptr || profile == nullptr ||
+        locomotion == nullptr || updates_out == nullptr ||
+        count_inout == nullptr || runtime_out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    /* Capacity-in: evaluate writes at most 2 updates. */
+    if (*count_inout < LP_D261_AO_MAX_UPDATES)
+        return LP_INVALID_ARGUMENT;
+    const int32_t slot = lp_d261_ao_detect_slot(locomotion);
+    controller->last_slot = slot;
+    LpD261AoSet active_set;
+    lp_d261_ao_active_set(profile, &active_set);
+    int written = 0;
+
+    if (!profile->enabled) {
+        written = d261_stop_current(controller, updates_out);
+        d261_fill_runtime(controller, &active_set, 0, slot,
+                          runtime_out);
+        *count_inout = written;
+        return LP_OK;
+    }
+    /* Smart Sit Override: SIT with overrideSits off yields
+     * to the furniture pose. */
+    if (slot == LP_D261_AO_SLOT_SIT && !active_set.override_sits) {
+        written = d261_stop_current(controller, updates_out);
+        d261_fill_runtime(controller, &active_set, 1, slot,
+                          runtime_out);
+        *count_inout = written;
+        return LP_OK;
+    }
+
+    const int use_slot = d261_fallback_slot(&active_set, slot);
+    const LpD261AoAnimEntry* desired = nullptr;
+    if (use_slot >= 0) {
+        const int n = active_set.counts[use_slot];
+        if (slot != LP_D261_AO_SLOT_STAND || n == 1) {
+            desired = &active_set.entries[use_slot][0];
+        } else {
+            /* STAND with >1 candidate: cycle / shuffle. */
+            const int64_t cycle_ms =
+                static_cast<int64_t>(d261_clamp_int(
+                    active_set.stand_cycle_seconds,
+                    LP_D261_AO_STAND_CYCLE_MIN_S,
+                    LP_D261_AO_STAND_CYCLE_MAX_S)) * 1000LL;
+            int cur_idx = -1;
+            if (controller->has_playing) {
+                for (int i = 0; i < n; i++) {
+                    if (std::strcmp(
+                            active_set.entries[use_slot][i].asset_id,
+                            controller->playing_asset_id) == 0) {
+                        cur_idx = i;
+                        break;
+                    }
+                }
+            }
+            if (cur_idx >= 0 && !force_next_stand &&
+                (now_ms - controller->last_stand_switch_ms) <
+                    cycle_ms) {
+                desired = &active_set.entries[use_slot][cur_idx];
+            } else {
+                int next_idx = 0;
+                if (active_set.randomize_stands && n > 1) {
+                    int pick = static_cast<int>(
+                        d261_rng_next(&controller->rng_state) %
+                        static_cast<uint64_t>(n));
+                    if (pick == cur_idx)
+                        pick = (pick + 1) % n;
+                    next_idx = pick;
+                } else {
+                    if (cur_idx >= 0) {
+                        next_idx = (cur_idx + 1) % n;
+                        controller->stand_index = next_idx;
+                    } else {
+                        next_idx = controller->stand_index % n;
+                        controller->stand_index = next_idx;
+                    }
+                }
+                controller->last_stand_switch_ms = now_ms;
+                desired = &active_set.entries[use_slot][next_idx];
+            }
+        }
+    }
+
+    if (desired == nullptr) {
+        written = d261_stop_current(controller, updates_out);
+    } else if (!controller->has_playing ||
+               std::strcmp(controller->playing_asset_id,
+                           desired->asset_id) != 0) {
+        written = d261_stop_current(controller, updates_out);
+        std::snprintf(updates_out[written].asset_id,
+                      sizeof(updates_out[written].asset_id), "%s",
+                      desired->asset_id);
+        updates_out[written].start = 1;
+        written++;
+        std::snprintf(controller->playing_asset_id,
+                      sizeof(controller->playing_asset_id), "%s",
+                      desired->asset_id);
+        std::snprintf(controller->playing_name,
+                      sizeof(controller->playing_name), "%s",
+                      desired->name);
+        controller->has_playing = 1;
+        if (slot == LP_D261_AO_SLOT_STAND)
+            controller->last_stand_switch_ms = now_ms;
+    }
+    /* desired == playing: zero updates, clock untouched. */
+
+    d261_fill_runtime(controller, &active_set, 1, slot, runtime_out);
+    *count_inout = written;
+    return LP_OK;
+}
+
+LpStatus lp_d261_ao_get_profile(char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    /* Echo the DEFAULT profile's codec text (the trunk
+     * default), never a caller value. */
+    LpD261AoProfile def;
+    lp_d261_ao_profile_default(&def);
+    if (lp_d261_ao_codec_encode(&def, out, out_len) != LP_OK)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_d261_ao_set_profile(const char* text) {
+    if (text == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+LpStatus lp_d261_ao_send(const LpD261AoUpdate* updates,
+                         int32_t count) {
+    if (count < 0 || count > LP_D261_AO_MAX_UPDATES)
+        return LP_INVALID_ARGUMENT;
+    if (count == 0) return LP_OK; /* no-op, nothing to send */
+    if (updates == nullptr) return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED;
+}
+
+
 } // extern "C"
