@@ -49393,12 +49393,551 @@ LpStatus lp_movement_locomotion_snapshot(LpLocomotionState* out);
  * rad step rides the pulse struct as data); no joystick
  * resolve symbol (cycle 338, lp_joystick_resolve); no
  * movement-style / axis-mode symbol (cycle 338,
- * lp_movement_get/set_style and _mode); no W5–W9 symbol
- * (cockpit, pad toggle, Cam/Hover collapse, drawer mounts,
- * onMessageSent — next cycle); no layout-pack symbol (the
- * 4-new-packs piece); no Qt widget symbol (the viewport,
- * the DPad, and the focus request's widget half are Qt 6
- * shell UI — see docs/C346-WORLDSCREEN-DISPATCH-
+ * lp_movement_get/set_style and _mode); no layout-pack
+ * symbol (the 4-new-packs piece); no Qt widget symbol (the
+ * viewport, the DPad, and the focus request's widget half
+ * are Qt 6 shell UI — see docs/C346-WORLDSCREEN-
+ * DISPATCH-PARAMETERS.md); no live-scene symbol (the
+ * SceneStore handle stays base-side until the export). */
+
+/* =====================================================================
+ * C347 — WORLDSCREEN CHROME, W5–W9 (mirror cycle 347, Dec 9, 2026)
+ *
+ * The chrome half of the WorldScreen rework in Android
+ * a60b1d1c ("feat(viewer): add new UI layout packs and
+ * movement preferences", v2.0.0.106, remote Android main
+ * d7557524). W1–W4 (dispatch half) landed in cycle 346
+ * (remote b12120f4) — this section is W5–W9 ONLY.
+ *
+ * Source pins (fetched fresh this cycle via the GitHub API,
+ * SHA-verified — git blob sha recomputed locally):
+ *  - WorldScreen.kt blob 005e11213901af53a959f0ea54829bea25f1cc4b
+ *    (112,775 B, 2,179 lines, at d7557524).
+ *  - The Android parity spec (mirror-worldscreen-chrome-
+ *    parity-spec.md) does NOT exist — this contract pins the
+ *    blob text directly, as cycle 346 did for W1–W4.
+ *  - Cycle-346 scope survey (session 905) + dispatch parity
+ *    spec (mirror-worldscreen-dispatch-parity-spec.md) for
+ *    the W1–W9 decomposition and the §10.5 stale-stick edge.
+ *
+ * W5 Compact Essentials Cockpit (WorldScreen.kt:1122-1229):
+ * top row is 4 calm essentials — Voice (VoiceCockpitPill,
+ * opens VOICE_MIXER), Quick (world_quick_prefs_chip, mounts
+ * the cycle-344 QuickPrefsDrawer), AO (world_ao_chip, label
+ * "AO · <slot shortLabel>" when enabled, plain "AO" when
+ * not, mounts the cycle-339 WorldAoDrawer), Tools
+ * (world_tools_menu_chip, mounts the TOOLS_MENU drawer) —
+ * plus XR Recenter/Exit chips only while stereo is enabled
+ * and contextual Stand (seated only) / Beacon (active
+ * beacon only) pills. The Zen toggle stands alone TopEnd
+ * (world_zen_toggle, 8 dp padding). The Tools chip's active
+ * state is the secondaryToolActive rule: any of TOOLS_MENU /
+ * PHOTOTOOLS / AREA_SEARCH / GESTURES / RLVA_AUDIT /
+ * DIAGNOSTICS open, OR quick-touch on, OR RLVa restrictions
+ * present, OR the render filter has active overrides.
+ *
+ * W5 tools drawer (WorldScreen.kt:1959-2071): TOOLS_MENU
+ * mounts ThemedToolPanel "World Tools" (FlowRow, TopStart,
+ * top 112 dp, max 380 dp, testTag world_tools_drawer) with
+ * Photo / Gestures / Search / Camera: <mode> / Quick-Touch
+ * (label flips to "Sheet Tap" when off) always present,
+ * RLVa only when RLVa is enabled, Inspect 3D only when
+ * developerMode AND NOT diagnostic pick mode.
+ *
+ * W6 Movement pad (WorldScreen.kt:1287-1378): BottomStart
+ * Box, padding 12 dp on start/end/top (was 16 dp before
+ * the rework). JOYSTICK style mounts VirtualTouchJoystick
+ * (136 dp, cycle 338 lp_joystick_resolve); otherwise the
+ * DPad column (testTag world_dpad). The corner toggle
+ * (world_movement_style_toggle, 18 dp Gamepad/ControlCamera
+ * icons) swaps styles AND resets the joystick state to
+ * NEUTRAL — via host.setMovementControlStyle(next). The pad
+ * is hidden while the IME is visible, and dims to 0.45
+ * alpha while hardware input is active with keyboard or
+ * gamepad enabled.
+ *
+ * W7 Bottom-end cluster (WorldScreen.kt:1381-1705):
+ * Cam/Hover collapse behind a "Cam" toggle
+ * (world_cam_controls_toggle, AnimatedVisibility expand;
+ * closing Cam hides the hover popover); zoom ± / hover chip
+ * live inside the expanded area; Fly chip + Up/Down only
+ * while flying (turning Fly off cancels the up step);
+ * HUD scale only when a HUD is worn. Hover chip label is
+ * "<Hover> %+.2fm" when |hover| > 0.004 m, plain "<Hover>"
+ * otherwise; the hover popover is 240–300 dp wide and steps
+ * ±0.01 m per tap; zoom steps ±1.4 m (out +, in −); HUD
+ * scale steps ±0.15 (LP_WORLD_HUD_SCALE_STEP, already
+ * pinned in the world-HUD section — reused, not redefined).
+ *
+ * W8 Drawer mounts (WorldScreen.kt:1797-1968): QUICK_PREFS
+ * -> QuickPrefsDrawer and AO -> WorldAoDrawer, both
+ * TopStart, top 112 dp, max 420 dp; TOOLS_MENU -> the
+ * ThemedToolPanel above. The mounts specify against the
+ * cycle-344 (QuickPrefs) and cycle-339 (AO) contracts
+ * already landed on Linux — those contracts are NOT
+ * re-landed here (D-C347-1).
+ *
+ * W9 Chat-bar focus (WorldScreen.kt:2082): WorldChatBar
+ * gains onMessageSent — on send it calls
+ * requestViewportFocus(clearComposeFocus = false). Only
+ * the onMessageSent + focus-clear half belongs to this
+ * rework; the WorldChatBar geometry is the queued
+ * 4-new-packs piece and is NOT pinned here.
+ *
+ * FORWARD/BACK ANSWER: this contract does NOT change
+ * forward/back movement behaviour on Linux — there is no
+ * Linux forward/back path to change (cycle 346). W5–W9
+ * touch no dispatch symbol: fwd and turn stay SEPARATE
+ * parameters in lp_movement_dispatch, and the W6 style
+ * toggle's NEUTRAL reset (D-C347-3) is the one movement-
+ * adjacent rule here — it exists so a stale joystick state
+ * cannot keep driving fwd/turn after the style flips (the
+ * dispatch spec §10.5 edge: the QuickPrefs style-change
+ * path did NOT reset it on Android).
+ *
+ * LINUX DECISIONS (named, D-C347-*):
+ *  D-C347-1 Mounts specify against the cycle-344/339
+ *  contracts, not re-landed. The drawer-mount helper
+ *  returns geometry only; the drawer content lives in
+ *  its own contract.
+ *  D-C347-2 The AO chip label takes the cycle-339 slot
+ *  shortLabel as input; "AO" when disabled or the label
+ *  is empty. No AO slot knowledge is duplicated here.
+ *  D-C347-3 The style-toggle NEUTRAL reset is a CONTRACT
+ *  RULE on EVERY style-change path, not just the corner
+ *  toggle: lp_world_chrome_set_movement_style resets the
+ *  joystick state to NEUTRAL as part of the call, and the
+ *  shell calls lp_world_chrome_joystick_reset_for_style_
+ *  change before any style change it initiates itself.
+ *  This is the dispatch spec §10.5 fix, made mandatory.
+ *  D-C347-4 dp geometry is Android layout; the Qt 6 shell
+ *  converts it through its own device-pixel-ratio mapping.
+ *  No px conversion factor is invented in this contract.
+ *  D-C347-5 The hover chip label uses "%+.2fm" (NO space)
+ *  while the hover popover title reuses
+ *  lp_quickprefs_hover_format "%+.2f m" (WITH space).
+ *  Two formats, deliberately not merged.
+ *  D-C347-6 Zoom sign: +1.4 m = zoom OUT (camera moves
+ *  back), −1.4 m = zoom IN (cameraRig.zoom positive moves
+ *  the camera back).
+ *  D-C347-7 W9 focus: clear_compose = 0 — the chat bar's
+ *  onMessageSent does NOT clear Compose focus (unlike
+ *  touch-down / overlay-close, which pass true). The pure
+ *  helper pins (clear=0, request=1).
+ *  D-C347-8 No new stand-up or hover-set symbol: the
+ *  Stand chip reuses lp_game_control_stand_up and the
+ *  hover popover reuses lp_quickprefs_set_hover_height.
+ *  D-C347-9 Fixed buffers are the ABI bound (D261
+ *  convention): the AO short label truncates at 63 chars.
+ *  D-C347-10 The pad is hidden while the IME is visible;
+ *  hardware-active dimming is 0.45 alpha (a Qt opacity
+ *  mapping, pinned as a pure helper).
+ *
+ * BASE FOLLOW-UP (specified, not faked): NONE of the W5–W9
+ * verbs exist in linkpoint-base — the cockpit, pad, Cam/
+ * Hover, drawer mounts, and chat-bar focus all live in the
+ * Android trunk + app/ module. The base export must add the
+ * cycle-346 follow-ups first (B346-1–B346-4: setMovement
+ * shape, AutoPilotState, locomotion snapshot, run rule);
+ * this section's counted verbs (style set + NEUTRAL reset,
+ * beacon clear, XR recenter/exit, Zen toggle, camera zoom,
+ * HUD scale, message-sent focus) ride the same export.
+ * ===================================================================== */
+
+/* W5–W9 geometry (WorldScreen.kt, dp unless noted). The
+ * chat-bar max width (680 dp) is NOT pinned here — its
+ * geometry belongs to the queued 4-new-packs piece. */
+#define LP_WORLD_CHROME_DRAWER_TOP_DP            112
+#define LP_WORLD_CHROME_DRAWER_MAX_WIDTH_QUICKPREFS_DP 420
+#define LP_WORLD_CHROME_DRAWER_MAX_WIDTH_AO_DP   420
+#define LP_WORLD_CHROME_DRAWER_MAX_WIDTH_TOOLS_DP 380
+#define LP_WORLD_CHROME_PAD_PADDING_DP           12
+#define LP_WORLD_CHROME_HOVER_POPOVER_MIN_DP     240
+#define LP_WORLD_CHROME_HOVER_POPOVER_MAX_DP     300
+#define LP_WORLD_CHROME_CHIP_MIN_HEIGHT_DP       48
+/* W6/W7 step constants (WorldScreen.kt:2173-2179; the 350 /
+ * 0.28 / 160 / 0.08 / 220 constants live in the C346
+ * section). HUD scale step is LP_WORLD_HUD_SCALE_STEP
+ * (0.15f, world-HUD section) — reused, not redefined. */
+#define LP_WORLD_CHROME_CAMERA_ZOOM_STEP_METERS  1.4f
+#define LP_WORLD_CHROME_HOVER_STEP_M             0.01f
+#define LP_WORLD_CHROME_HOVER_CHIP_THRESHOLD_M   0.004f
+#define LP_WORLD_CHROME_PAD_DIM_ALPHA            0.45f
+
+/* LpWorldChromeEssential — the four calm essentials of
+ * the W5 cockpit top row (WorldScreen.kt:1132-1190), in
+ * row order. */
+typedef enum LpWorldChromeEssential {
+    LP_WORLD_CHROME_ESSENTIAL_VOICE = 0,
+    LP_WORLD_CHROME_ESSENTIAL_QUICK = 1,
+    LP_WORLD_CHROME_ESSENTIAL_AO = 2,
+    LP_WORLD_CHROME_ESSENTIAL_TOOLS = 3
+} LpWorldChromeEssential;
+
+/* LpWorldChromeActiveTool — the ActiveWorldTool enum
+ * (WorldScreen.kt:146), verbatim, for the Tools-chip
+ * active rule and the drawer-mount dispatch. */
+typedef enum LpWorldChromeActiveTool {
+    LP_WORLD_CHROME_TOOL_NONE = 0,
+    LP_WORLD_CHROME_TOOL_TOOLS_MENU = 1,
+    LP_WORLD_CHROME_TOOL_QUICK_PREFS = 2,
+    LP_WORLD_CHROME_TOOL_AO = 3,
+    LP_WORLD_CHROME_TOOL_AREA_SEARCH = 4,
+    LP_WORLD_CHROME_TOOL_PHOTOTOOLS = 5,
+    LP_WORLD_CHROME_TOOL_VOICE_MIXER = 6,
+    LP_WORLD_CHROME_TOOL_RLVA_AUDIT = 7,
+    LP_WORLD_CHROME_TOOL_BUILD_STUDIO = 8,
+    LP_WORLD_CHROME_TOOL_DIAGNOSTICS = 9,
+    LP_WORLD_CHROME_TOOL_GESTURES = 10
+} LpWorldChromeActiveTool;
+
+/* LpWorldChromeToolsItem — the items inside the W5 "World
+ * Tools" drawer (WorldScreen.kt:1973-2065), in row order. */
+typedef enum LpWorldChromeToolsItem {
+    LP_WORLD_CHROME_TOOLS_PHOTO = 0,
+    LP_WORLD_CHROME_TOOLS_GESTURES = 1,
+    LP_WORLD_CHROME_TOOLS_SEARCH = 2,
+    LP_WORLD_CHROME_TOOLS_CAMERA_MODE = 3,
+    LP_WORLD_CHROME_TOOLS_QUICK_TOUCH = 4,
+    LP_WORLD_CHROME_TOOLS_RLVA = 5,
+    LP_WORLD_CHROME_TOOLS_INSPECT_3D = 6
+} LpWorldChromeToolsItem;
+
+/* LpWorldChromeDrawerKind — the three W8 mounts only.
+ * The other drawers (VOICE_MIXER, RLVA_AUDIT, GESTURES at
+ * TopStart 112/400; AREA_SEARCH, PHOTOTOOLS, BUILD_STUDIO,
+ * DIAGNOSTICS at TopEnd 60/400-440) keep their existing
+ * mounts and are NOT re-specified here. */
+typedef enum LpWorldChromeDrawerKind {
+    LP_WORLD_CHROME_DRAWER_QUICK_PREFS = 0,
+    LP_WORLD_CHROME_DRAWER_AO = 1,
+    LP_WORLD_CHROME_DRAWER_TOOLS_MENU = 2
+} LpWorldChromeDrawerKind;
+
+/* LpWorldChromeDrawerAlign — every W8 mount is TopStart. */
+typedef enum LpWorldChromeDrawerAlign {
+    LP_WORLD_CHROME_ALIGN_TOP_START = 0
+} LpWorldChromeDrawerAlign;
+
+/* LpWorldChromeDrawerMount — one W8 mount: alignment +
+ * top offset + max width (all dp). */
+typedef struct LpWorldChromeDrawerMount {
+    LpWorldChromeDrawerAlign align;
+    int32_t top_dp;
+    int32_t max_width_dp;
+} LpWorldChromeDrawerMount;
+
+/* LpWorldChromeCockpitState — everything the W5 cockpit
+ * row's visibility + active rules read (WorldScreen.kt:
+ * 1122-1229). ao_slot_short_label is the cycle-339 slot
+ * shortLabel (D-C347-2); rlva_restriction_count is the
+ * size of the RLVa restriction list (0 when none). */
+typedef struct LpWorldChromeCockpitState {
+    int32_t ao_enabled;
+    char ao_slot_short_label[64];
+    int32_t stereo_enabled;
+    int32_t seated;
+    int32_t beacon_active;
+    int32_t quick_touch;
+    int32_t rlva_enabled;
+    int32_t rlva_restriction_count;
+    int32_t developer_mode;
+    int32_t diagnostic_pick_mode;
+    int32_t render_filter_overrides;
+    int32_t zen_mode;
+} LpWorldChromeCockpitState;
+
+/* LpWorldChromeCamHoverState — the W7 bottom-end cluster
+ * state (WorldScreen.kt:1381-1705). hover_height_m is the
+ * local hover height in metres; hud_worn is 1 when at
+ * least one HUD is worn. */
+typedef struct LpWorldChromeCamHoverState {
+    int32_t cam_expanded;
+    int32_t hover_popover;
+    float hover_height_m;
+    int32_t flying;
+    int32_t hud_worn;
+} LpWorldChromeCamHoverState;
+
+/*
+ * lp_world_chrome_ao_label — the W5 AO chip label
+ * (WorldScreen.kt:1168): "AO · <shortLabel>" when enabled
+ * and the label is non-empty, plain "AO" otherwise
+ * (D-C347-2). Returns LP_OK, LP_INVALID_ARGUMENT for a
+ * NULL short_label / out or a too-small out. Pure:
+ * computed for real by the stub.
+ */
+LpStatus lp_world_chrome_ao_label(int32_t ao_enabled,
+                                  const char* short_label,
+                                  char* out, size_t out_len);
+
+/*
+ * lp_world_chrome_tools_chip_active — the W5 Tools chip
+ * active rule (secondaryToolActive, WorldScreen.kt:
+ * 1122-1131): 1 when the open tool is one of TOOLS_MENU /
+ * PHOTOTOOLS / AREA_SEARCH / GESTURES / RLVA_AUDIT /
+ * DIAGNOSTICS, OR quick_touch is on, OR RLVa is enabled
+ * with restrictions present, OR the render filter has
+ * active overrides; 0 otherwise. Pure: computed for real
+ * by the stub.
+ */
+int32_t lp_world_chrome_tools_chip_active(
+    LpWorldChromeActiveTool active_tool, int32_t quick_touch,
+    int32_t rlva_enabled, int32_t rlva_restriction_count,
+    int32_t render_filter_overrides);
+
+/*
+ * lp_world_chrome_tools_item_visible — which W5 tools-drawer
+ * items are shown (WorldScreen.kt:1973-2065): RLVa only
+ * when rlva_enabled, Inspect 3D only when developer_mode
+ * AND NOT diagnostic_pick_mode; Photo / Gestures / Search /
+ * Camera / Quick-Touch are always shown. Unknown items ->
+ * 0. Pure: computed for real by the stub.
+ */
+int32_t lp_world_chrome_tools_item_visible(
+    LpWorldChromeToolsItem item, int32_t rlva_enabled,
+    int32_t developer_mode, int32_t diagnostic_pick_mode);
+
+/*
+ * lp_world_chrome_drawer_mount — the W8 mount geometry
+ * (WorldScreen.kt:1797-1968): QUICK_PREFS and AO are
+ * TopStart, top 112 dp, max 420 dp; TOOLS_MENU is
+ * TopStart, top 112 dp, max 380 dp. Returns LP_OK,
+ * LP_INVALID_ARGUMENT for an unknown kind or a NULL out.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_chrome_drawer_mount(
+    LpWorldChromeDrawerKind kind,
+    LpWorldChromeDrawerMount* out);
+
+/*
+ * lp_world_chrome_pad_visible — the W6 pad gate
+ * (WorldScreen.kt:1289): 1 exactly when the IME is NOT
+ * visible. Pure: computed for real by the stub.
+ */
+int32_t lp_world_chrome_pad_visible(int32_t ime_visible);
+
+/*
+ * lp_world_chrome_pad_alpha — the W6 pad dimming
+ * (WorldScreen.kt:1290): 0.45 when hardware input is
+ * active AND (keyboard OR gamepad enabled), else 1.0.
+ * Pure: computed for real by the stub.
+ */
+float lp_world_chrome_pad_alpha(int32_t hardware_active,
+                                int32_t keyboard_enabled,
+                                int32_t gamepad_enabled);
+
+/*
+ * lp_world_chrome_style_toggle_next — the W6 corner-toggle
+ * target (WorldScreen.kt:1351-1360): JOYSTICK -> DPAD,
+ * DPAD -> JOYSTICK; an unknown current style falls closed
+ * to DPAD. Pure: computed for real by the stub.
+ */
+LpMovementControlStyle lp_world_chrome_style_toggle_next(
+    LpMovementControlStyle current);
+
+/*
+ * lp_world_chrome_joystick_reset_for_style_change — the
+ * §10.5 fix as a pure rule (D-C347-3): EVERY style-change
+ * path resets the joystick state to NEUTRAL — the corner
+ * toggle does it (WorldScreen.kt:1352) and the QuickPrefs
+ * path MUST do it too (it did not on Android). Returns
+ * LP_OK with *out == NEUTRAL, LP_INVALID_ARGUMENT for a
+ * NULL state / out. Pure: computed for real by the stub.
+ */
+LpStatus lp_world_chrome_joystick_reset_for_style_change(
+    const LpTouchJoystickState* state,
+    LpTouchJoystickState* out);
+
+/*
+ * lp_world_chrome_cam_toggle_next — the W7 Cam toggle
+ * (WorldScreen.kt:1625-1635): flips cam_expanded, and
+ * closing Cam hides the hover popover (hover_popover = 0
+ * when the next state is collapsed); the other fields
+ * pass through unchanged. Returns LP_OK,
+ * LP_INVALID_ARGUMENT for a NULL state / out. Pure:
+ * computed for real by the stub.
+ */
+LpStatus lp_world_chrome_cam_toggle_next(
+    const LpWorldChromeCamHoverState* state,
+    LpWorldChromeCamHoverState* out);
+
+/*
+ * lp_world_chrome_hover_chip_label — the W7 hover chip
+ * label (WorldScreen.kt:1443-1450): "<base>" when
+ * |hover_m| <= 0.004, "<base> %+.2fm" otherwise
+ * (D-C347-5 — NO space, unlike the popover title, which
+ * reuses lp_quickprefs_hover_format "%+.2f m"). Returns
+ * LP_OK, LP_INVALID_ARGUMENT for a NULL base_label / out
+ * or a too-small out. Pure: computed for real by the
+ * stub.
+ */
+LpStatus lp_world_chrome_hover_chip_label(
+    const char* base_label, float hover_m,
+    char* out, size_t out_len);
+
+/*
+ * lp_world_chrome_hover_step — the W7 hover popover step
+ * (WorldScreen.kt:1584-1591): hover_m + direction * 0.01 m.
+ * direction is -1 / 0 / +1; any other value leaves the
+ * height unchanged. The export clamps the result via
+ * lp_quickprefs_hover_clamp. Pure: computed for real by
+ * the stub.
+ */
+float lp_world_chrome_hover_step(float hover_m,
+                                 int32_t direction);
+
+/*
+ * lp_world_chrome_zoom_step_meters — the W7 zoom step
+ * (WorldScreen.kt:1455-1484): +1.4 m for direction +1
+ * (zoom OUT), −1.4 m for direction −1 (zoom IN), 0.0 for
+ * direction 0 or any other value (D-C347-6). Pure:
+ * computed for real by the stub.
+ */
+float lp_world_chrome_zoom_step_meters(int32_t direction);
+
+/*
+ * lp_world_chrome_cam_chip_selected — the W7 Cam chip
+ * selected rule (WorldScreen.kt:1626): 1 when the Cam
+ * controls are expanded OR |hover_m| > 0.004, else 0.
+ * Pure: computed for real by the stub.
+ */
+int32_t lp_world_chrome_cam_chip_selected(
+    int32_t cam_expanded, float hover_m);
+
+/*
+ * lp_world_chrome_hover_popover_visible — the W7 popover
+ * gate: the hover popover lives inside the expanded Cam
+ * area, so it is visible only when cam_expanded AND
+ * hover_popover are both 1. Pure: computed for real by
+ * the stub.
+ */
+int32_t lp_world_chrome_hover_popover_visible(
+    int32_t cam_expanded, int32_t hover_popover);
+
+/*
+ * lp_world_chrome_fly_controls_visible — the W7 Fly rule:
+ * the Up/Down buttons (and the Fly chip's vertical steps)
+ * exist only while flying (WorldScreen.kt:1568-1604).
+ * Pure: computed for real by the stub.
+ */
+int32_t lp_world_chrome_fly_controls_visible(int32_t flying);
+
+/*
+ * lp_world_chrome_hud_scale_visible — the W7 HUD rule:
+ * the HUD scale − / + / reset row exists only when a HUD
+ * is worn (WorldScreen.kt:1391-1426). Pure: computed for
+ * real by the stub.
+ */
+int32_t lp_world_chrome_hud_scale_visible(int32_t hud_worn);
+
+/*
+ * lp_world_chrome_chat_after_send — the W9 focus rule
+ * (WorldScreen.kt:2082, D-C347-7): onMessageSent calls
+ * requestViewportFocus(clearComposeFocus = false), so
+ * *clear_compose_focus = 0 and *request_viewport = 1.
+ * Returns LP_OK, LP_INVALID_ARGUMENT for a NULL out.
+ * Pure: computed for real by the stub.
+ */
+LpStatus lp_world_chrome_chat_after_send(
+    int32_t* clear_compose_focus, int32_t* request_viewport);
+
+/*
+ * lp_world_chrome_set_movement_style — the W6 style set
+ * (WorldScreen.kt:1351-1360 + ViewerHost.kt:1575-1578):
+ * set the movement control style AND reset the joystick
+ * state to NEUTRAL as part of the same call (D-C347-3 —
+ * the §10.5 fix: the QuickPrefs path on Android changed
+ * the style without resetting, leaving a stale stick
+ * driving fwd/turn). Returns LP_NOT_LINKED until the
+ * export lands, LP_INVALID_ARGUMENT for an unknown style.
+ */
+LpStatus lp_world_chrome_set_movement_style(
+    LpMovementControlStyle style);
+
+/*
+ * lp_world_chrome_clear_beacon — the W5 Beacon pill
+ * (WorldScreen.kt:1214-1223): clear the active beacon
+ * (host.setActiveBeacon(null)). Returns LP_NOT_LINKED
+ * until the export lands.
+ */
+LpStatus lp_world_chrome_clear_beacon(void);
+
+/*
+ * lp_world_chrome_recenter_xr — the W5 Recenter XR chip
+ * (WorldScreen.kt:1191-1200): xrManager.recenter().
+ * Returns LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_world_chrome_recenter_xr(void);
+
+/*
+ * lp_world_chrome_exit_stereo — the W5 Exit Stereo chip
+ * (WorldScreen.kt:1201-1209):
+ * host.setStereoPreviewEnabled(false). Returns
+ * LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_world_chrome_exit_stereo(void);
+
+/*
+ * lp_world_chrome_toggle_zen — the W5 Zen toggle
+ * (WorldScreen.kt:1231-1250): onToggleZen(). This is the
+ * WorldScreen 3D-view Zen toggle, NOT the layout-pack zen
+ * (lp_layout_set_zen). Returns LP_NOT_LINKED until the
+ * export lands.
+ */
+LpStatus lp_world_chrome_toggle_zen(void);
+
+/*
+ * lp_world_chrome_camera_zoom — the W7 zoom buttons
+ * (WorldScreen.kt:1455-1484): cameraRig.zoom(±1.4 m),
+ * +1 = out, −1 = in (D-C347-6). Returns LP_NOT_LINKED
+ * until the export lands, LP_INVALID_ARGUMENT for a
+ * direction other than +1 / −1.
+ */
+LpStatus lp_world_chrome_camera_zoom(int32_t direction);
+
+/*
+ * lp_world_chrome_adjust_hud_scale — the W7 HUD scale
+ * buttons (WorldScreen.kt:1398-1425):
+ * renderer.adjustHudScale(±0.15). Returns LP_NOT_LINKED
+ * until the export lands, LP_INVALID_ARGUMENT for a
+ * direction other than +1 / −1.
+ */
+LpStatus lp_world_chrome_adjust_hud_scale(int32_t direction);
+
+/*
+ * lp_world_chrome_reset_hud_layout — the W7 HUD reset
+ * button (WorldScreen.kt:1415-1424):
+ * renderer.resetHudLayout(). Returns LP_NOT_LINKED until
+ * the export lands.
+ */
+LpStatus lp_world_chrome_reset_hud_layout(void);
+
+/*
+ * lp_world_chrome_message_sent — the W9 chat-bar
+ * onMessageSent (WorldScreen.kt:2082): on send, clear
+ * focus and call requestViewportFocus(clearComposeFocus =
+ * false) — i.e. lp_viewport_request_focus(0). Returns
+ * LP_NOT_LINKED until the export lands.
+ */
+LpStatus lp_world_chrome_message_sent(void);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no stand-up symbol (the Stand
+ * chip reuses lp_game_control_stand_up, D-C347-8); no
+ * hover-set symbol (the popover reuses
+ * lp_quickprefs_set_hover_height, D-C347-8); no
+ * QuickPrefs / AO drawer contract (cycles 344 / 339 —
+ * D-C347-1); no ThemedToolChrome / NavChrome symbol (the
+ * 4-new-packs piece); no WorldChatBar geometry symbol
+ * (chat-bar max width / padding — the 4-new-packs piece);
+ * no VoiceCockpitPill / voice-mixer symbol (U32 voice
+ * engine owns it); no AREA_SEARCH / PHOTOTOOLS /
+ * BUILD_STUDIO / DIAGNOSTICS drawer geometry (pre-existing
+ * mounts, not W8); no Filament camera-rig / orbit symbol
+ * (zoom rides the ±1.4 m data); no Qt widget symbol (the
+ * cockpit row, the pad, the drawers, and the chat bar are
+ * Qt 6 shell UI — see docs/C347-WORLDSCREEN-CHROME-
  * PARAMETERS.md); no live-scene symbol (the SceneStore
  * handle stays base-side until the export). */
 

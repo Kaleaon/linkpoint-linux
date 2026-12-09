@@ -2578,3 +2578,22 @@ add_executable(worldscreen_dispatch_harness
     tools/worldscreen_dispatch_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(worldscreen_dispatch_harness PRIVATE include)
+
+# worldscreen_chrome_harness — mirror cycle 347 (Dec 9, 2026):
+# Android a60b1d1c WorldScreen rework, chrome half W5–W9
+# (Compact Essentials Cockpit, movement pad + style toggle
+# with the §10.5 NEUTRAL reset, Cam/Hover collapse, drawer
+# mounts, chat-bar onMessageSent). The pure companions
+# (AO label, tools-chip active rule, tools-item visibility,
+# drawer mounts, pad gate/alpha, style-toggle + NEUTRAL
+# reset, Cam/Hover transitions, zoom/hover steps, focus
+# rule) are computed FOR REAL by the stub (140 checks);
+# every counted session verb fails honestly as
+# LP_NOT_LINKED. Same standing as the other harnesses: a
+# CONTRACT CHECK ONLY. No Qt 6 build, no Filament on this
+# VM, no live leg (see
+# docs/C347-WORLDSCREEN-CHROME-PARAMETERS.md).
+add_executable(worldscreen_chrome_harness
+    tools/worldscreen_chrome_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(worldscreen_chrome_harness PRIVATE include)

@@ -37304,4 +37304,261 @@ LpStatus lp_movement_locomotion_snapshot(LpLocomotionState* out) {
     return LP_NOT_LINKED; /* no .so yet: no locomotion snapshot */
 }
 
+/* ---- C347 — WorldScreen chrome, W5–W9 (mirror cycle 347) ----
+ * Pure companions computed FOR REAL; counted session verbs
+ * fail honestly as LP_NOT_LINKED (no .so yet). */
+
+LpStatus lp_world_chrome_ao_label(int32_t ao_enabled,
+                                  const char* short_label,
+                                  char* out, size_t out_len) {
+    if (short_label == nullptr || out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    if (ao_enabled != 0 && short_label[0] != '\0') {
+        const int n = std::snprintf(out, out_len, "AO \xc2\xb7 %s",
+                                    short_label);
+        if (n < 0 || static_cast<size_t>(n) >= out_len) {
+            out[0] = '\0';
+            return LP_INVALID_ARGUMENT;
+        }
+        return LP_OK;
+    }
+    if (out_len < 3) {
+        out[0] = '\0';
+        return LP_INVALID_ARGUMENT;
+    }
+    out[0] = 'A';
+    out[1] = 'O';
+    out[2] = '\0';
+    return LP_OK;
+}
+
+int32_t lp_world_chrome_tools_chip_active(
+    LpWorldChromeActiveTool active_tool, int32_t quick_touch,
+    int32_t rlva_enabled, int32_t rlva_restriction_count,
+    int32_t render_filter_overrides) {
+    switch (active_tool) {
+    case LP_WORLD_CHROME_TOOL_TOOLS_MENU:
+    case LP_WORLD_CHROME_TOOL_PHOTOTOOLS:
+    case LP_WORLD_CHROME_TOOL_AREA_SEARCH:
+    case LP_WORLD_CHROME_TOOL_GESTURES:
+    case LP_WORLD_CHROME_TOOL_RLVA_AUDIT:
+    case LP_WORLD_CHROME_TOOL_DIAGNOSTICS:
+        return 1;
+    default:
+        break;
+    }
+    if (quick_touch != 0) return 1;
+    if (rlva_enabled != 0 && rlva_restriction_count > 0) return 1;
+    if (render_filter_overrides != 0) return 1;
+    return 0;
+}
+
+int32_t lp_world_chrome_tools_item_visible(
+    LpWorldChromeToolsItem item, int32_t rlva_enabled,
+    int32_t developer_mode, int32_t diagnostic_pick_mode) {
+    switch (item) {
+    case LP_WORLD_CHROME_TOOLS_PHOTO:
+    case LP_WORLD_CHROME_TOOLS_GESTURES:
+    case LP_WORLD_CHROME_TOOLS_SEARCH:
+    case LP_WORLD_CHROME_TOOLS_CAMERA_MODE:
+    case LP_WORLD_CHROME_TOOLS_QUICK_TOUCH:
+        return 1;
+    case LP_WORLD_CHROME_TOOLS_RLVA:
+        return rlva_enabled != 0 ? 1 : 0;
+    case LP_WORLD_CHROME_TOOLS_INSPECT_3D:
+        return (developer_mode != 0 && diagnostic_pick_mode == 0)
+                   ? 1 : 0;
+    default:
+        return 0;
+    }
+}
+
+LpStatus lp_world_chrome_drawer_mount(
+    LpWorldChromeDrawerKind kind,
+    LpWorldChromeDrawerMount* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    out->align = LP_WORLD_CHROME_ALIGN_TOP_START;
+    out->top_dp = LP_WORLD_CHROME_DRAWER_TOP_DP;
+    switch (kind) {
+    case LP_WORLD_CHROME_DRAWER_QUICK_PREFS:
+        out->max_width_dp =
+            LP_WORLD_CHROME_DRAWER_MAX_WIDTH_QUICKPREFS_DP;
+        return LP_OK;
+    case LP_WORLD_CHROME_DRAWER_AO:
+        out->max_width_dp = LP_WORLD_CHROME_DRAWER_MAX_WIDTH_AO_DP;
+        return LP_OK;
+    case LP_WORLD_CHROME_DRAWER_TOOLS_MENU:
+        out->max_width_dp =
+            LP_WORLD_CHROME_DRAWER_MAX_WIDTH_TOOLS_DP;
+        return LP_OK;
+    default:
+        return LP_INVALID_ARGUMENT;
+    }
+}
+
+int32_t lp_world_chrome_pad_visible(int32_t ime_visible) {
+    return ime_visible == 0 ? 1 : 0;
+}
+
+float lp_world_chrome_pad_alpha(int32_t hardware_active,
+                                int32_t keyboard_enabled,
+                                int32_t gamepad_enabled) {
+    if (hardware_active != 0 &&
+        (keyboard_enabled != 0 || gamepad_enabled != 0))
+        return LP_WORLD_CHROME_PAD_DIM_ALPHA;
+    return 1.0f;
+}
+
+LpMovementControlStyle lp_world_chrome_style_toggle_next(
+    LpMovementControlStyle current) {
+    if (current == LP_MOVEMENT_CONTROL_STYLE_JOYSTICK)
+        return LP_MOVEMENT_CONTROL_STYLE_DPAD;
+    if (current == LP_MOVEMENT_CONTROL_STYLE_DPAD)
+        return LP_MOVEMENT_CONTROL_STYLE_JOYSTICK;
+    return LP_MOVEMENT_CONTROL_STYLE_DPAD;
+}
+
+LpStatus lp_world_chrome_joystick_reset_for_style_change(
+    const LpTouchJoystickState* state,
+    LpTouchJoystickState* out) {
+    if (state == nullptr || out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    /* NEUTRAL is all-zero with active 0 (cycle 338) — the
+     * input state is irrelevant: every style change resets. */
+    out->forward_dir = 0;
+    out->strafe_dir = 0;
+    out->turn_rate = 0.0f;
+    out->run_detent = 0;
+    out->active = 0;
+    out->norm_x = 0.0f;
+    out->norm_y = 0.0f;
+    return LP_OK;
+}
+
+LpStatus lp_world_chrome_cam_toggle_next(
+    const LpWorldChromeCamHoverState* state,
+    LpWorldChromeCamHoverState* out) {
+    if (state == nullptr || out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    *out = *state;
+    out->cam_expanded = state->cam_expanded != 0 ? 0 : 1;
+    if (out->cam_expanded == 0) out->hover_popover = 0;
+    return LP_OK;
+}
+
+LpStatus lp_world_chrome_hover_chip_label(
+    const char* base_label, float hover_m,
+    char* out, size_t out_len) {
+    if (base_label == nullptr || out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    float h = hover_m < 0.0f ? -hover_m : hover_m;
+    if (h <= LP_WORLD_CHROME_HOVER_CHIP_THRESHOLD_M) {
+        const int n = std::snprintf(out, out_len, "%s", base_label);
+        if (n < 0 || static_cast<size_t>(n) >= out_len) {
+            out[0] = '\0';
+            return LP_INVALID_ARGUMENT;
+        }
+        return LP_OK;
+    }
+    const int n = std::snprintf(out, out_len, "%s %+.2fm", base_label,
+                                hover_m);
+    if (n < 0 || static_cast<size_t>(n) >= out_len) {
+        out[0] = '\0';
+        return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+float lp_world_chrome_hover_step(float hover_m,
+                                 int32_t direction) {
+    if (direction == 1)
+        return hover_m + LP_WORLD_CHROME_HOVER_STEP_M;
+    if (direction == -1)
+        return hover_m - LP_WORLD_CHROME_HOVER_STEP_M;
+    return hover_m;
+}
+
+float lp_world_chrome_zoom_step_meters(int32_t direction) {
+    if (direction == 1)
+        return LP_WORLD_CHROME_CAMERA_ZOOM_STEP_METERS;
+    if (direction == -1)
+        return -LP_WORLD_CHROME_CAMERA_ZOOM_STEP_METERS;
+    return 0.0f;
+}
+
+int32_t lp_world_chrome_cam_chip_selected(
+    int32_t cam_expanded, float hover_m) {
+    float h = hover_m < 0.0f ? -hover_m : hover_m;
+    return (cam_expanded != 0 ||
+            h > LP_WORLD_CHROME_HOVER_CHIP_THRESHOLD_M) ? 1 : 0;
+}
+
+int32_t lp_world_chrome_hover_popover_visible(
+    int32_t cam_expanded, int32_t hover_popover) {
+    return (cam_expanded != 0 && hover_popover != 0) ? 1 : 0;
+}
+
+int32_t lp_world_chrome_fly_controls_visible(int32_t flying) {
+    return flying != 0 ? 1 : 0;
+}
+
+int32_t lp_world_chrome_hud_scale_visible(int32_t hud_worn) {
+    return hud_worn != 0 ? 1 : 0;
+}
+
+LpStatus lp_world_chrome_chat_after_send(
+    int32_t* clear_compose_focus, int32_t* request_viewport) {
+    if (clear_compose_focus == nullptr ||
+        request_viewport == nullptr)
+        return LP_INVALID_ARGUMENT;
+    *clear_compose_focus = 0;
+    *request_viewport = 1;
+    return LP_OK;
+}
+
+LpStatus lp_world_chrome_set_movement_style(
+    LpMovementControlStyle style) {
+    if (style != LP_MOVEMENT_CONTROL_STYLE_DPAD &&
+        style != LP_MOVEMENT_CONTROL_STYLE_JOYSTICK)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: no style set, no
+                             joystick reset */
+}
+
+LpStatus lp_world_chrome_clear_beacon(void) {
+    return LP_NOT_LINKED; /* no .so yet: no beacon to clear */
+}
+
+LpStatus lp_world_chrome_recenter_xr(void) {
+    return LP_NOT_LINKED; /* no .so yet: no XR manager */
+}
+
+LpStatus lp_world_chrome_exit_stereo(void) {
+    return LP_NOT_LINKED; /* no .so yet: no stereo preview */
+}
+
+LpStatus lp_world_chrome_toggle_zen(void) {
+    return LP_NOT_LINKED; /* no .so yet: no Zen toggle */
+}
+
+LpStatus lp_world_chrome_camera_zoom(int32_t direction) {
+    if (direction != 1 && direction != -1)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: no camera rig */
+}
+
+LpStatus lp_world_chrome_adjust_hud_scale(int32_t direction) {
+    if (direction != 1 && direction != -1)
+        return LP_INVALID_ARGUMENT;
+    return LP_NOT_LINKED; /* no .so yet: no HUD to scale */
+}
+
+LpStatus lp_world_chrome_reset_hud_layout(void) {
+    return LP_NOT_LINKED; /* no .so yet: no HUD layout */
+}
+
+LpStatus lp_world_chrome_message_sent(void) {
+    return LP_NOT_LINKED; /* no .so yet: no viewport focus */
+}
+
 } // extern "C"

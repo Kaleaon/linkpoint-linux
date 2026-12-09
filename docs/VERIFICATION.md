@@ -16306,3 +16306,96 @@ pulse steps / DPad hold / focus regain vs a live session) wait
 on the .so + the future world viewport. W5–W9 (cockpit, movement
 pad / joystick toggle, Cam/Hover collapse, drawer mounts,
 chat-bar onMessageSent) remain queued for cycle 347+.
+
+## Cycle 347 — WorldScreen chrome W5–W9 (Dec 9, 2026, ~03:0x CST)
+
+Mirror target: the chrome half (W5–W9) of the WorldScreen rework from
+Android a60b1d1c ("feat(viewer): add new UI layout packs and movement
+preferences", v2.0.0.106), remote Android head d7557524. W1–W4 landed
+in cycle 346 (remote b12120f4).
+
+Landed: C347 WorldScreen chrome C ABI contract in
+include/linkpoint_base.h (+551 lines: LpWorldChromeEssential /
+LpWorldChromeActiveTool (11 values, verbatim) /
+LpWorldChromeToolsItem / LpWorldChromeDrawerKind / Align / Mount /
+LpWorldChromeCockpitState / LpWorldChromeCamHoverState; geometry
+constants 112 / 420 / 420 / 380 / 12 / 240–300 / 48 dp, zoom 1.4 m,
+hover step 0.01 m, chip threshold 0.004 m, pad dim 0.45; 16 pure
+helpers, 9 counted session verbs); tools/worldscreen_chrome_harness.cpp
+(140 checks) + stub extension (pure companions computed FOR REAL,
+session verbs fail honestly as LP_NOT_LINKED); docs/C347-WORLDSCREEN-
+CHROME-PARAMETERS.md (Qt 6 consumption, V1–V16 vectors, traps,
+forward/back answer); CMakeLists.txt (worldscreen_chrome_harness
+target); README.md (130 harnesses / 13230 checks).
+
+Pinned from WorldScreen.kt blob 005e1121 fetched fresh this cycle via
+the GitHub API and SHA-verified (git blob sha recomputed locally and
+matched; 112,775 B / 2,179 lines): cockpit row (Voice / Quick / AO
+"AO · <slot shortLabel>" / Tools + XR Recenter/Exit + Stand/Beacon
+pills, Zen TopEnd), tools drawer ("World Tools", FlowRow, TopStart,
+112/380, Photo/Gestures/Search/Camera/Quick-Touch always, RLVa only
+when enabled, Inspect 3D only when developerMode AND NOT pick mode),
+pad (BottomStart, padding 12 dp, JOYSTICK 136 dp else DPad, corner
+toggle resets joystick to NEUTRAL, hidden while IME visible, 0.45
+alpha while hardware active), Cam/Hover (closing Cam hides the hover
+popover, zoom ±1.4 m out + / in −, hover chip "%+.2fm" no space at
+|hover| > 0.004, popover 240–300 dp stepping ±0.01 m, Fly + Up/Down
+only while flying, HUD scale ±0.15 only when a HUD is worn), drawer
+mounts (QUICK_PREFS / AO TopStart 112/420, TOOLS_MENU TopStart
+112/380), chat-bar onMessageSent (requestViewportFocus with
+clearComposeFocus = false). The Android parity spec for the chrome
+half does NOT exist — worked from the blob directly, as cycle 346
+did for W1–W4.
+
+Decisions (named in the header): D-C347-1 mounts specify against the
+cycle-344/339 contracts, not re-landed; D-C347-2 AO label takes the
+cycle-339 slot shortLabel; D-C347-3 the style-toggle NEUTRAL reset is
+a CONTRACT RULE on EVERY style-change path (§10.5 fix — the
+QuickPrefs path on Android did not reset it); D-C347-4 dp geometry is
+Android layout, Qt converts by device-pixel-ratio; D-C347-5 hover chip
+"%+.2fm" (no space) vs popover title "%+.2f m" (space), not merged;
+D-C347-6 zoom +1.4 m = OUT; D-C347-7 W9 focus clear_compose = 0;
+D-C347-8 Stand / hover-set reuse existing verbs; D-C347-9 fixed
+buffers are the ABI bound; D-C347-10 pad hidden while IME visible,
+0.45 dimming. Reused, not redefined: LP_WORLD_HUD_SCALE_STEP 0.15f
+(world-HUD section), lp_game_control_stand_up,
+lp_quickprefs_set_hover_height. Deliberately NOT landed: the
+4-new-packs NavChrome geometry (ThemedToolChrome / WorldChatBar
+geometry / AdaptiveSplitCockpit), the QuickPrefs/AO drawer contracts,
+chat-bar geometry (680 dp max width), VoiceCockpitPill / voice-mixer,
+the other drawers' mounts.
+
+FORWARD/BACK ANSWER: this contract does NOT change forward/back
+movement behaviour on Linux — there is no Linux forward/back path to
+change. W5–W9 touch no dispatch symbol; fwd and turn stay SEPARATE
+parameters in lp_movement_dispatch, and the W6 NEUTRAL reset exists
+so a stale joystick state cannot keep driving fwd/turn after a style
+flip.
+
+Verified: worldscreen_chrome_harness compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) + runs, 140/140 [ok]; full suite
+re-run, all 130 harnesses compile clean (zero warnings) + run, TOTAL
+13230 [ok] across 130 harnesses (13090 cycle-346 baseline + 140
+worldscreen_chrome — exact; per-harness [ok] counts diffed vs
+scratch-c346-linux shows zero drift, only the new
+worldscreen_chrome_harness line; pr15 count unchanged at 201), 0
+"[FAIL]" lines anywhere (the 26 "FAIL" substrings in run_all.log are
+expected strings on [ok] lines: macro MacroOutcome.FAILED enum
+values, "0 check(s) FAILED" summaries, the Pailistia card "FAILED"
+label, plus two false-positive status-line greps matched against
+harness output text — the anchored status-line grep confirms all 130
+harnesses compile=0 run=0), all exits 0. Run log at Linux goal
+hidden_files/scratch-c347-linux/run_all.log. Local OpenSim answers
+on 127.0.0.1:9000 (HTTP 404 = grid listening; grid was UP at cycle
+start and at cycle close, no restore needed); nothing downloaded;
+/tmp harness binaries removed; disk 55 GB at close — AT the 55 GB
+floor.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so
+link (no C ABI export yet — NONE of the W5–W9 verbs exist in
+linkpoint-base; B346-1–B346-4 plus this section's counted verbs are
+the export's work); live chrome legs (cockpit chips -> drawers, pad
+style flip with a live stick, Cam/Hover collapse, drawer mounts at
+the W8 geometry, chat send -> viewport focus) wait on the .so + the
+future world viewport. The 4-new-packs NavChrome geometry remains
+queued as its own piece.
