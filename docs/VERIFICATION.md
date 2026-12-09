@@ -15692,3 +15692,116 @@ The rest of a60b1d1c (AO/presence, ChatLogStore,
 SavedAccountProfiles, shopping tools, QuickPrefsDrawer, login
 changes, WorldScreen rework, core ViewerSession changes) is
 queued for cycles 339+.
+
+## Cycle 339 — D261 AO surface as landed on Android (Dec 8, 2026)
+
+Landed: D261 client-side Animation Overrider C ABI contract in
+include/linkpoint_base.h (13 slots STAND..TURN_RIGHT in trunk
+order, LpD261AoSet / LpD261AoProfile, LpD261AoLocomotion,
+LpD261AoUpdate, LpD261AoRuntime, LpD261AoController handle,
+10 pure helpers, controller create/destroy/reset/evaluate,
+3 counted session verbs lp_d261_ao_get/set_profile +
+lp_d261_ao_send); tools/d261_ao_harness.cpp (160 checks) +
+stub extension (pure helpers + controller computed for real,
+session verbs LP_NOT_LINKED) + CMake target;
+docs/C339-AO-PARAMETERS.md (Qt 6 consumption: resizable AO
+drawer child window, keyboard-first Tab/Enter/Esc, XDG
+per-account ao.conf, toolbar chip "AO · <slot>", master
+toggle, inline "Playing now" — NO ViewerNotice equivalent,
+NO attachment/ZHAO HUD tint, NO floatPanel/drag/minimise);
+README.md (123 harnesses / 12177 checks).
+
+Pinned from the s743 blobs, NOT from the brief alone:
+PresenceAndAo.kt 983ef37b (455 lines), PresenceAndAoTest.kt
+314f0950 (5 @Tests), WorldAoDrawer.kt 23e1cdb2 (507 lines),
+Prefs.kt 10a46f9e (load/saveAoProfile :593-601), ViewerHost.kt
+a5451036, ViewerSession.kt f43ea556 (sendAnimations :3611-3612),
+WorldScreen.kt 005e1121. The 11 s743 deltas are mirrored as
+landed: drawer (not registry panel, 420x430dp TopStart),
+13 slots (FALL + TYPING absent — no such enumerators; codec
+lines naming them are skipped), named multi-sets with empty
+"Default AO" default (no ZHAO defaults), enabled default OFF,
+notify NOT done (no ViewerNotice.Info — inline "Playing now"
+only), live apply DONE (evaluate() -> minimal AgentAnimation
+diffs -> sendAnimations when CONNECTED), attachment link NOT
+done, ViewerHost-held + persisted (AoCodec line records),
+Back closes the drawer, PresenceAndAoTest as the harness
+source, geometry not the design's.
+
+Decisions this chunk: D-D261-L1 — all D261 names carry the
+`D261` infix because `LpAoSet` / `lp_ao_*` are the U-52
+Firestorm AO names (26 states, inventory folders) and mean
+something else; D-D261-L2 — the controller is implemented
+FOR REAL by the stub (pure state + time, no session, no I/O,
+no send); D-D261-L3 — Linux C-ABI bounds (8 sets, 16
+anims/slot, 255-char names; Android has no caps); D-D261-L4 —
+a repeated `set|` id replaces in place, single entry
+(Kotlin would list it twice); D-D261-L5 — Esc closes the
+Linux drawer (landed Back behaviour, not design §3.9);
+D-D261-L6 — per-account `~/.config/linkpoint/<account>/ao.conf`
+holds the codec text verbatim; D-D261-L7 — shuffle uses a
+seeded xorshift64 (same rule as Android's Random, different
+stream; the harness pins the rule + determinism).
+
+BASE FOLLOW-UP (specified, not faked): base-seed (read-only,
+HEAD c7a163f) has NO `sendAnimations` verb — but it DOES have
+the equivalent public batch surface
+`ViewerSession.sendOwnAnimations(toggles)` (:2256, ONE batched
+AgentAnimation via Messages.agentAnimation, no-op on empty /
+null circuit) plus start/stopAnimation single toggles
+(:2803/:2810, already lp_start/stop_animation, cycle 7).
+The base export must expose the batch send; until it lands,
+lp_d261_ao_send returns LP_NOT_LINKED and never sends. There
+is NO ClientAoController / AoProfile / AoCodec / AoSlot in
+base-seed — the D261 controller is trunk-side on Android and
+shell-side here. Whether the export is named `sendAnimations`
+or reuses `sendOwnAnimations` is the base-side claim's call
+(O-D261-1).
+
+One real catch owned in-cycle: the first full-suite run used
+the anchored `"  [ok]"` grep and reported 11879 — 138 short
+of the cycle-338 baseline + 160. The Dec 5 AGENTS.md lesson
+applies (anchored grep undercounts harnesses printing `[ok]`
+at column 0); re-running with the cycle-338 unanchored `[ok]`
+method gives 12177 = 12017 + 160 exactly, with a sorted diff
+vs scratch-c338-linux/run_all.log showing zero drift (only
+the new d261_ao_harness line). Two harness failures on the
+first run were harness-expectation errors, not stub bugs:
+standIndex persists across the disable gap, so a re-enable
+starts stand2 (index 1), not stand1 — the stub faithfully
+implements the Kotlin state; expectations fixed and the
+persistence is now pinned as a named check.
+
+Verified: d261_ao_harness compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) + runs, 160/160 [ok] (13 slot
+keys/labels, detectSlot when-chain incl. order traps, default
+profile + active-set fallback, AoCodec byte-exact round-trip
++ decode tolerance, ClientAoController test-2 vectors
+verbatim, fallback/cycle-clamp/single-stand/shuffle rules,
+session verbs fail honestly as NOT_LINKED); full suite TOTAL
+12177 [ok] across 123 harnesses (12017 cycle-338 baseline +
+160 d261_ao — exact; sorted diff vs
+scratch-c338-linux/run_all.log shows zero drift, the only
+changed line is the new d261_ao_harness), 0 "[FAIL]" lines
+anywhere, zero compile warnings, all exits 0. Run log at goal
+hidden_files/scratch-c339-linux/run_all.log (binaries removed
+after the run, logs kept; the stub was compiled once to
+stub.o and reused). Local OpenSim answers on 127.0.0.1:9000
+(HTTP 404 = grid listening; grid was UP at cycle start and
+at cycle close, no restore needed). Nothing downloaded. Disk
+55 GB free at cycle close — AT the 55 GB floor (55 GB at
+cycle start; this cycle's own footprint is ~60 KB of sources).
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base
+.so link (no C ABI export yet — the stub proves the contract
+only; the real .so must reproduce the evaluate/codec
+vectors); live AO legs L1–L5 (ao.conf round-trip, stand cycle
+on the 1 s ticker, one batched AgentAnimation per diff with
+zero redundant packets, Qt 6 drawer, disconnect reset) wait
+on the .so + Qt 6. Presence (Away/Busy auto-reply) and
+NotecardEncoder are NOT in this contract (G-D261-5/6, queued
+follow-ups). FALL/TYPING slots, ZHAO defaults, and the
+attachment link remain open on the Android side. The rest of
+a60b1d1c (ChatLogStore, SavedAccountProfiles, shopping tools,
+QuickPrefsDrawer, login changes, WorldScreen rework, core
+ViewerSession changes) is queued for cycles 340+.
