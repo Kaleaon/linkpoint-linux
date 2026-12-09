@@ -50799,6 +50799,556 @@ LpStatus lp_settings_group_marker(LpLayoutNavChrome chrome,
  * WCAG-AA per-role table is the cycle-337 theme contract);
  * no Filament / renderer symbol; no live-scene symbol. */
 
+/* =====================================================================
+ * Mirror cycle 350 (Dec 9, 2026): R2 — AppearancePicker
+ * wireframe preview 4-pack branches + live preview card
+ * (Android a60b1d1c "feat(viewer): add new UI layout packs
+ * and movement preferences", v2.0.0.106 "Linkpoint 2.0.4",
+ * LIVE; remote Android main d7557524; parent cea65f1a).
+ * Depends on R1 (cycle 349, remote 92e37cb5): the
+ * PresetGroupHeaderStrip markers R1 landed are the
+ * contract this piece's picker consumes.
+ *
+ * SECOND bounded piece of the section-1c remainder named
+ * in D348-18 (R1..R5 order: R1 SettingsThemeStyle done;
+ * R2 this cycle; R3 PeopleScreens; R4 MoreScreens; R5
+ * DesignPackShells + Root dispatch + CRT riders queued).
+ *
+ * What changed in AppearancePicker.kt (head blob
+ * 5e08c1e3db9d14006bd766f0f0c3ff9b43d85c47, 954 lines,
+ * 42,958 B vs parent blob 6dcb1fe69617f975b56bb9c8bc2a5
+ * 59c890829ae, 680 lines, 29,427 B; diff +279/-5,
+ * computed LOCALLY this cycle from the two SHA-1-verified
+ * blobs fetched fresh via the GitHub API; diff saved as
+ * goal hidden_files/scratch-c350-linux/appearancepicker
+ * .diff):
+ *  LiveDesignPreviewCard (new): a live card showing the
+ *    selected Layout Pack x Palette — 72x48 dp wireframe
+ *    (LayoutWireframePreview, selected = true), title via
+ *    SettingsThemeStyle.formatTitle (Pip-Boy bracketed:
+ *    "[ name - palette ]"), subtitle = pack.subtitle,
+ *    family badge + CRT ON/OFF badge (Pip-Boy only) or
+ *    Daylight/Dark badge, border = pack.borderWidth
+ *    coerced to >= 1 dp, primary at alpha 0.65, surface
+ *    surfaceContainer; a CrtScanlineOverlay covers the
+ *    card iff Pip-Boy AND crtEffectsEnabled. testTag
+ *    "appearance_live_preview_card".
+ *  FeaturedDesignCombosStrip (new): "Featured Design
+ *    Combos" — a horizontally scrolling strip of one-tap
+ *    curated combos (LayoutPacks.FEATURED_COMBOS, 6
+ *    entries, pinned below from LayoutPacks.kt head blob
+ *    3d6acd3799498e0a8359a0214f93708bdc496a80 vs parent
+ *    e019d86a8a6c77ffc941de1f1ff74048c255f5d0; diff saved
+ *    as layoutpacks.diff). Each chip: 3 swatch dots
+ *    (palette tokens bg/pri/sec, 10 dp), label via
+ *    formatTitle, minHeight 48 dp; selected (layout AND
+ *    palette keys match) = primaryContainer at alpha
+ *    0.65 + 1.5 dp primary border, else
+ *    surfaceContainerLow + 1 dp outlineVariant; tap
+ *    selects layout + palette together (haptic CHIP_TAP
+ *    is a shell-side effect, no symbol). testTag
+ *    "appearance_featured_combos" / "featured_combo_<id>".
+ *  AppearanceLayoutPackSection: title is now
+ *    "Layout Pack (N)" (N = LayoutPacks.ALL.size = 12);
+ *    subtitle now names the palette count ("...any of
+ *    the N colour presets"); a CRT switch row appears
+ *    (AnimatedVisibility) ONLY when the pack is Pip-Boy
+ *    AND a toggle handler exists — "CRT scanlines &
+ *    phosphor vignette" / "Subtle retro CRT texture over
+ *    Pip-Boy chrome", testTag
+ *    "appearance_crt_scanlines_switch"; tile taps now
+ *    haptic-tap before selecting (shell-side, no symbol).
+ *  LayoutWireframePreview corner radius (`r` when): the
+ *    frame radius moves for the new packs AND for
+ *    ORBITAL_HUD (9 -> 10): ORBITAL_HUD + LIQUID_GLASS
+ *    10, M3_EXPRESSIVE 9 (its own arm), LCARS 8,
+ *    BOTTOM_DOCK 6, COMPACT_DOCK + STARGATE_COMMAND 3,
+ *    TOP_PIVOT + BOTTOM_EDITORIAL 0 (rectangle), else 2
+ *    (BOTTOM_TERMINAL, LEFT_RAIL, PIP_BOY).
+ *  LayoutWireframePreview branches (new): four `when`
+ *    arms, one per new chrome —
+ *    PIP_BOY: notched top CRT tab bar + phosphor
+ *      scanline screen + segmented bottom telemetry
+ *      footer (top accent line y=7; accent tab
+ *      (4,3) w*0.28 x 4; surface screen (2,9)
+ *      (w-4) x (h-16); two scanlines alpha 0.25 at
+ *      h*0.42 / h*0.58; 3 bottom segments, segW =
+ *      (w-8)/3, first accent, rest muted).
+ *    STARGATE_COMMAND: 7-chevron strip at top +
+ *      angular viewport + tactical bottom dock (7
+ *      chevrons, segW = (w-10)/7, chevron 2 accent,
+ *      rest muted; surface viewport (2,7) (w-4) x
+ *      (h-14); accent dock bar (2,h-5) (w-4) x 3).
+ *    LIQUID_GLASS: floating translucent capsule
+ *      canopy + floating capsule dock island (accent
+ *      alpha 0.45 canopy (5,2) (w-10) x 5 r=6;
+ *      surface viewport (3,9) (w-6) x (h-17) r=6;
+ *      accent dock pill (6,h-7) (w-12) x 5 r=8).
+ *    M3_EXPRESSIVE: sculpted rounded viewport + bold
+ *      oversized pill indicator in the bottom
+ *      NavigationBar (surface viewport (2,3) (w-4) x
+ *      (h-11) r=6; muted alpha 0.5 bar (2,h-7)
+ *      (w-4) x 5; accent pill (w*0.16,h-6)
+ *      (w*0.28) x 3.5 r=4).
+ *  Wiring only: host.crtEffectsEnabled flows into
+ *    appearanceSettingsItems (default
+ *    LocalCrtEffectsEnabled.current in the sheet,
+ *    `true` in the standalone items list — the HOST
+ *    default itself is NOT in this diff, D-C350-4);
+ *    onToggleCrtEffects = host::setCrtEffectsEnabled;
+ *    imports gain FontWeight + ThemedSwitchRow.
+ *
+ * The 8 PRE-EXISTING wireframe branches are transcribed
+ * here as non-regression anchors from the PARENT blob
+ * (D-C350-7) — BOTTOM_DOCK, ORBITAL_HUD, COMPACT_DOCK,
+ * BOTTOM_TERMINAL, LCARS_SPLIT_FRAME, TOP_PIVOT,
+ * LEFT_RAIL, BOTTOM_EDITORIAL — so the wireframe table
+ * is complete for all 12 chromes. Only the 4 new
+ * branches + the radius moves are the a60b1d1c delta.
+ *
+ * LINUX DECISIONS (named, D-C350-*):
+ *  D-C350-1 Wireframe geometry is AFFINE in the canvas
+ *    size: every x / y / w / h is coeff * base + offset
+ *    where base is a constant, the canvas width w, or
+ *    the canvas height h — that is exactly how the
+ *    Kotlin source writes it (absolute px, w*0.28,
+ *    h-5, (w-8)/3, 2 + i*(segW+2)). For LINE ops the
+ *    w/h fields are the END point, not a size. Values
+ *    are canvas units at the 72x48 dp preview; the Qt
+ *    shell scales by its own factor (D-C347-4 stands).
+ *  D-C350-2 Colours are roles, never ARGB (D-C349-2
+ *    stands): each op carries a colour ROLE (frame
+ *    background, accent, muted, surface, tertiary) —
+ *    the selected/unselected accent split (primary vs
+ *    secondary) is a shell-side role resolution, not a
+ *    second role. No ARGB value is pinned here.
+ *  D-C350-3 The live-preview title helper returns the
+ *    PRE-formatTitle string: "[ name · palette ]" for
+ *    PIP_BOY, "name · palette" otherwise (the middle
+ *    dot is U+00B7). Uppercasing rides formatTitle +
+ *    LpLayoutPack.uppercase_headers and is NOT
+ *    re-landed (no formatTitle symbol — C349 stands).
+ *  D-C350-4 The CRT default is NOT pinned: the diff
+ *    shows two different defaults (the sheet's
+ *    LocalCrtEffectsEnabled.current, the standalone
+ *    list's `true`) and the host default lives in
+ *    ViewerHost, not in this file. The state struct
+ *    therefore starts UNSET (-1) and the shell owns
+ *    the initial value until the base export pins it.
+ *  D-C350-5 Combo selection is an EXACT key-pair
+ *    match: layout key AND palette key, both, no
+ *    prefix / fuzzy / family fallback.
+ *  D-C350-6 The style-toggle NEUTRAL reset (D-C347-3,
+ *    restated as D-C349-6) is a CONTRACT RULE on every
+ *    style-change path and this piece ADDS two such
+ *    call sites — the featured-combo tap and the
+ *    layout-pack tile tap both apply a new pack. A
+ *    settings screen that lets the user pick a layout
+ *    pack or a featured combo MUST reset the joystick
+ *    to NEUTRAL through
+ *    lp_world_chrome_joystick_reset_for_style_change
+ *    BEFORE applying the new pack/combo, so a stale
+ *    joystick state cannot keep driving fwd/turn
+ *    after the style flips.
+ *  D-C350-7 Pre-existing branches are anchors: the 8
+ *    branches unchanged in a60b1d1c are transcribed
+ *    from the parent blob so the harness pins the
+ *    whole 12-chrome table; a future diff that moves
+ *    one must move its anchor here too.
+ *  D-C350-8 NOT landed here (queued, do not add
+ *    without a trunk-or-base source): the 10 new
+ *    Palettes.kt palettes (pipboy_green/amber/blue/
+ *    white, synthwave, cyber_ice, lcars_picard,
+ *    stargate_destiny, pipboy_manual, liquid_sky —
+ *    Android 41 -> 51 palettes in this commit) and
+ *    the LayoutPacks.family() set additions for them
+ *    are the PALETTE-PARITY piece, not R2 — the combo
+ *    catalogue pins their KEYS only (strings), never
+ *    their colour values; the section-subtitle helper
+ *    therefore takes palette_count as a parameter
+ *    (Android's is 51 at a60b1d1c; Linux still pins
+ *    41 from cycle 337). The LayoutPacks.typographyFor
+ *    headline-weight reshuffle is already in
+ *    LpThemeHeadlineWeight and is not re-landed.
+ *  D-C350-9 Fixed buffers are the ABI bound (D261
+ *    convention): combo id[32] / label[64] /
+ *    layout_key[32] / palette_key[32]; the live title
+ *    fits in 128 bytes (longest pack + palette names
+ *    in the catalogue); section title/subtitle callers
+ *    pass the buffer and get LP_INVALID_ARGUMENT when
+ *    it is too small.
+ *  D-C350-10 Shell-side effects are NOT modelled: the
+ *    CRT scanline overlay (CrtScanlineOverlay) is a
+ *    Qt/Filament render effect — only the enabled flag
+ *    + the overlay-visibility rule are pinned; the
+ *    CHIP_TAP haptic on tile/combo taps and the
+ *    AnimatedVisibility enter/exit are Qt-side.
+ *
+ * FORWARD/BACK ANSWER: this contract does NOT change
+ * forward/back movement behaviour on Linux — the
+ * wireframe branches, the live card, the combo strip,
+ * the CRT switch and the section titles are pure
+ * preview/style tables and state; no dispatch symbol is
+ * declared or touched; fwd and turn stay SEPARATE
+ * parameters in lp_movement_dispatch. The one
+ * movement-adjacent rule is the style-toggle NEUTRAL
+ * reset (D-C347-3, restated as D-C350-6): this piece's
+ * two new style-change call sites MUST reset the
+ * joystick to NEUTRAL before applying the new pack.
+ *
+ * BASE FOLLOW-UP (specified, not faked): NONE of these
+ * functions exists in linkpoint-base — they live in
+ * the Android trunk app/ module. The base export must
+ * add the cycle-346 follow-ups first (B346-1–B346-4);
+ * this section's pure helpers ride the same export
+ * when the Qt appearance picker consumes them. The CRT
+ * enabled flag's persistence (theme.json vs a settings
+ * file) is a Qt-shell decision; the base session verb
+ * for host.crtEffectsEnabled waits on the export.
+ *
+ * Source pins: AppearancePicker.kt head blob
+ * 5e08c1e3db9d14006bd766f0f0c3ff9b43d85c47 (a60b1d1c tree
+ * ac97d8af361a77e8f8e3b222b1cf7d1e53a1d682; Android main
+ * d7557524, tree aad26abd2cc0468936623276dd3d77e5ae1c49e4)
+ * vs parent blob 6dcb1fe69617f975b56bb9c8bc2a559c890829ae
+ * (cea65f1af32c09f2a428309244150adcc2b96224, tree
+ * cb34cc1ddef06b68edcb055c8484dcb2a59c0767); diff saved as
+ * goal hidden_files/scratch-c350-linux/appearancepicker
+ * .diff. LayoutPacks.kt head blob 3d6acd3799498e0a8359a0
+ * 214f93708bdc496a80 vs parent e019d86a8a6c77ffc941de1f
+ * 1ff74048c255f5d0 (diff: layoutpacks.diff).
+ * Palettes.kt head blob 7c14e8c395e95dce156e04ff30721f8f
+ * 3140a6f2 (51 p(" entries) vs parent c25633a4d8adaa2e
+ * aa192c3d9bdfc50e68cf0de9 (41 entries).
+ * ===================================================================== */
+
+/* Live preview card + combo strip geometry
+ * (AppearancePicker.kt, a60b1d1c), in dp. */
+#define LP_APPEARANCE_WIREFRAME_WIDTH_DP   72.0f
+#define LP_APPEARANCE_WIREFRAME_HEIGHT_DP  48.0f
+#define LP_APPEARANCE_PREVIEW_PADDING_DP   12.0f
+#define LP_APPEARANCE_PREVIEW_ROW_SPACING_DP   12.0f
+#define LP_APPEARANCE_PREVIEW_COLUMN_SPACING_DP  4.0f
+#define LP_APPEARANCE_PREVIEW_CHIP_SPACING_DP    6.0f
+#define LP_APPEARANCE_PREVIEW_BORDER_ALPHA     0.65f
+#define LP_APPEARANCE_COMBO_MIN_HEIGHT_DP      48.0f
+#define LP_APPEARANCE_COMBO_PAD_H_DP           10.0f
+#define LP_APPEARANCE_COMBO_PAD_V_DP            8.0f
+#define LP_APPEARANCE_COMBO_SWATCH_DP          10.0f
+#define LP_APPEARANCE_COMBO_SWATCH_SPACING_DP   2.0f
+#define LP_APPEARANCE_COMBO_STRIP_SPACING_DP    8.0f
+#define LP_APPEARANCE_COMBO_TITLE_SPACING_DP    6.0f
+#define LP_APPEARANCE_COMBO_BORDER_SELECTED_DP  1.5f
+#define LP_APPEARANCE_COMBO_BORDER_UNSELECTED_DP 1.0f
+#define LP_APPEARANCE_FEATURED_COMBO_COUNT       6
+
+/* CRT switch row strings (AppearanceLayoutPackSection,
+ * verbatim) + test tags (LiveDesignPreviewCard,
+ * FeaturedDesignCombosStrip). */
+#define LP_APPEARANCE_CRT_SWITCH_TITLE "CRT scanlines & phosphor vignette"
+#define LP_APPEARANCE_CRT_SWITCH_SUMMARY "Subtle retro CRT texture over Pip-Boy chrome"
+#define LP_APPEARANCE_CRT_SWITCH_TEST_TAG "appearance_crt_scanlines_switch"
+#define LP_APPEARANCE_LIVE_PREVIEW_TEST_TAG "appearance_live_preview_card"
+#define LP_APPEARANCE_FEATURED_COMBOS_TEST_TAG "appearance_featured_combos"
+
+/* LpAppearanceWireframeColorRole — the colour ROLE of a
+ * wireframe op (D-C350-2). ACCENT resolves to primary
+ * when selected, secondary when not; FRAME_BG is black
+ * for LCARS_SPLIT_FRAME, background otherwise. */
+typedef enum LpAppearanceWireframeColorRole {
+    LP_APPEARANCE_COLOR_FRAME_BG = 0,
+    LP_APPEARANCE_COLOR_ACCENT = 1,
+    LP_APPEARANCE_COLOR_MUTED = 2,
+    LP_APPEARANCE_COLOR_SURFACE = 3,
+    LP_APPEARANCE_COLOR_TERTIARY = 4
+} LpAppearanceWireframeColorRole;
+
+/* LpAppearanceWireframeOpKind — the Canvas primitive
+ * (LayoutWireframePreview). */
+typedef enum LpAppearanceWireframeOpKind {
+    LP_APPEARANCE_OP_LINE = 0,
+    LP_APPEARANCE_OP_RECT = 1,
+    LP_APPEARANCE_OP_ROUND_RECT = 2
+} LpAppearanceWireframeOpKind;
+
+/* LpAppearanceWireframeOpBase — what one affine geometry
+ * field is a multiple of (D-C350-1). */
+typedef enum LpAppearanceWireframeOpBase {
+    LP_APPEARANCE_BASE_CONST = 0, /* field = offset */
+    LP_APPEARANCE_BASE_W = 1,     /* field = coeff * w + offset */
+    LP_APPEARANCE_BASE_H = 2      /* field = coeff * h + offset */
+} LpAppearanceWireframeOpBase;
+
+/* LpAppearanceWireframeOp — one Canvas draw call in a
+ * chrome's wireframe branch. x/y/w/h are each
+ * (coeff * base + offset). For LINE ops, (x, y) is the
+ * start point and (w, h) is the END point; for RECT /
+ * ROUND_RECT, (x, y) is the top-left and (w, h) the
+ * size. stroke_width is set only for LINE; corner_radius
+ * only for ROUND_RECT; alpha is 1.0f unless the source
+ * copies an alpha (PIP_BOY scanlines 0.25, LIQUID_GLASS
+ * canopy 0.45, M3 bar 0.5). */
+typedef struct LpAppearanceWireframeOp {
+    LpAppearanceWireframeOpKind kind;
+    LpAppearanceWireframeColorRole color;
+    float x_coeff;
+    float x_offset;
+    LpAppearanceWireframeOpBase x_base;
+    float y_coeff;
+    float y_offset;
+    LpAppearanceWireframeOpBase y_base;
+    float w_coeff;
+    float w_offset;
+    LpAppearanceWireframeOpBase w_base;
+    float h_coeff;
+    float h_offset;
+    LpAppearanceWireframeOpBase h_base;
+    float stroke_width;
+    float corner_radius;
+    float alpha;
+} LpAppearanceWireframeOp;
+
+/* LpAppearanceFeaturedCombo — one curated layout x
+ * palette pairing (LayoutPacks.FEATURED_COMBOS). Keys
+ * only (D-C350-8): colour values ride the cycle-337
+ * palette token helpers, never this struct. */
+typedef struct LpAppearanceFeaturedCombo {
+    char id[32];
+    char label[64];
+    char layout_key[32];
+    char palette_key[32];
+} LpAppearanceFeaturedCombo;
+
+/* LpAppearancePreviewBadgeKind — the second badge on
+ * the live preview card: the CRT badge (Pip-Boy only)
+ * or the Daylight/Dark badge (every other pack). The
+ * first badge (palette family) rides the cycle-337
+ * family helper. */
+typedef enum LpAppearancePreviewBadgeKind {
+    LP_APPEARANCE_BADGE_CRT = 0,
+    LP_APPEARANCE_BADGE_DAYLIGHT_DARK = 1
+} LpAppearancePreviewBadgeKind;
+
+/* LpAppearanceBadgeRole — the badge accent role. */
+typedef enum LpAppearanceBadgeRole {
+    LP_APPEARANCE_BADGE_OK = 0,              /* lp.ok */
+    LP_APPEARANCE_BADGE_MUTED = 1,           /* onSurfaceVariant */
+    LP_APPEARANCE_BADGE_INFO = 2             /* lp.info */
+} LpAppearanceBadgeRole;
+
+/* LpAppearancePreviewBadge — the second badge's text +
+ * role. text is "CRT ON" / "CRT OFF" (CRT kind) or
+ * "Daylight" / "Dark" (DAYLIGHT_DARK kind). */
+typedef struct LpAppearancePreviewBadge {
+    LpAppearancePreviewBadgeKind kind;
+    LpAppearanceBadgeRole role;
+    char text[16];
+} LpAppearancePreviewBadge;
+
+/* LpAppearanceCrtState — the CRT-effects toggle state
+ * (ViewerHost.crtEffectsEnabled). enabled is 0 / 1;
+ * -1 means UNSET — the host default is NOT pinned by
+ * this diff (D-C350-4); the shell owns the initial
+ * value until the base export pins it. */
+typedef struct LpAppearanceCrtState {
+    int32_t enabled;
+} LpAppearanceCrtState;
+
+/*
+ * lp_appearance_wireframe_corner_radius — the frame
+ * corner radius `r` in LayoutWireframePreview
+ * (AppearancePicker.kt). Pure. ORBITAL_HUD +
+ * LIQUID_GLASS 10, M3_EXPRESSIVE 9, LCARS_SPLIT_FRAME
+ * 8, BOTTOM_DOCK 6, COMPACT_DOCK + STARGATE_COMMAND 3,
+ * TOP_PIVOT + BOTTOM_EDITORIAL 0 (rectangle), else 2.
+ * Returns LP_THEME_VALUE_UNPINNED (-1.0f) for
+ * LP_NAV_CHROME_NONE / unknown (D-C349-7 convention).
+ */
+float lp_appearance_wireframe_corner_radius(LpLayoutNavChrome chrome);
+
+/*
+ * lp_appearance_wireframe_frame_bg_black — 1 iff the
+ * wireframe frame background is black (LCARS_SPLIT_FRAME
+ * only, LayoutWireframePreview), 0 for every other real
+ * chrome, -1 for LP_NAV_CHROME_NONE / unknown. Pure.
+ */
+int32_t lp_appearance_wireframe_frame_bg_black(LpLayoutNavChrome chrome);
+
+/*
+ * lp_appearance_wireframe_op_count — the number of Canvas
+ * draw calls in `chrome`'s wireframe branch. Pure.
+ * Returns LP_INVALID_ARGUMENT for NULL out or NONE /
+ * unknown chrome. Counts (anchors D-C350-7): BOTTOM_DOCK
+ * 2, ORBITAL_HUD 3, COMPACT_DOCK 3, BOTTOM_TERMINAL 3,
+ * LCARS_SPLIT_FRAME 4, TOP_PIVOT 4, LEFT_RAIL 3,
+ * BOTTOM_EDITORIAL 3, PIP_BOY 8, STARGATE_COMMAND 9,
+ * LIQUID_GLASS 3, M3_EXPRESSIVE 3.
+ */
+LpStatus lp_appearance_wireframe_op_count(LpLayoutNavChrome chrome,
+                                          int32_t* out);
+
+/*
+ * lp_appearance_wireframe_op — the `index`-th draw call
+ * in `chrome`'s wireframe branch, in source order. Pure.
+ * Returns LP_INVALID_ARGUMENT for NULL out, NONE /
+ * unknown chrome, or an index outside
+ * [0, op_count). See LpAppearanceWireframeOp for the
+ * affine field encoding (D-C350-1).
+ */
+LpStatus lp_appearance_wireframe_op(LpLayoutNavChrome chrome,
+                                    int32_t index,
+                                    LpAppearanceWireframeOp* out);
+
+/*
+ * lp_appearance_live_preview_border_width — the live
+ * card's border width: pack.borderWidth coerced to at
+ * least 1 dp (BorderStroke(...coerceAtLeast(1.dp)...)).
+ * Pure. Negative / zero / sub-1 values all yield 1.0f.
+ */
+float lp_appearance_live_preview_border_width(float border_width_dp);
+
+/*
+ * lp_appearance_live_preview_title — the live card's
+ * title BEFORE formatTitle (D-C350-3): "[ <layout> ·
+ * <palette> ]" for PIP_BOY, "<layout> · <palette>"
+ * otherwise, where "·" is the U+00B7 middle dot. Pure.
+ * Returns LP_INVALID_ARGUMENT for NULL layout_name /
+ * palette_name / out, a too-small out (needs 128
+ * bytes), or NONE / unknown chrome.
+ */
+LpStatus lp_appearance_live_preview_title(LpLayoutNavChrome chrome,
+                                         const char* layout_name,
+                                         const char* palette_name,
+                                         char* out, size_t out_len);
+
+/*
+ * lp_appearance_live_preview_second_badge — the live
+ * card's second badge. Pure. PIP_BOY: kind CRT, text
+ * "CRT ON" (role OK) when crt_enabled is 1, "CRT OFF"
+ * (role MUTED) otherwise. Every other chrome: kind
+ * DAYLIGHT_DARK, text "Daylight" (palette_light 1) or
+ * "Dark" (0), role INFO. Returns LP_INVALID_ARGUMENT
+ * for NULL out or NONE / unknown chrome.
+ */
+LpStatus lp_appearance_live_preview_second_badge(
+    LpLayoutNavChrome chrome, int32_t crt_enabled,
+    int32_t palette_light, LpAppearancePreviewBadge* out);
+
+/*
+ * lp_appearance_live_preview_crt_overlay — 1 iff the
+ * CrtScanlineOverlay covers the live card: PIP_BOY AND
+ * crt_enabled. Pure. 0 for every other chrome, for
+ * crt_enabled 0, and for NONE / unknown chrome.
+ */
+int32_t lp_appearance_live_preview_crt_overlay(LpLayoutNavChrome chrome,
+                                               int32_t crt_enabled);
+
+/*
+ * lp_appearance_featured_combo_count — the number of
+ * curated combos (LayoutPacks.FEATURED_COMBOS). Pure.
+ * Always 6.
+ */
+int32_t lp_appearance_featured_combo_count(void);
+
+/*
+ * lp_appearance_featured_combo_at — the `index`-th
+ * curated combo, in source order (D-C350-5 order is
+ * the contract): 0 pipboy_3000 "Pip-Boy 3000"
+ * pipboy/pipboy_green; 1 mojave_amber "Mojave Amber"
+ * pipboy/pipboy_amber; 2 stargate_atlantis "Stargate
+ * Atlantis" stargate/stargate_atlantis; 3
+ * liquid_glass_light "Liquid Glass" liquid_glass/
+ * liquid_glass; 4 m3_expressive_dark "M3 Expressive"
+ * m3_expressive/material_design_dark; 5 lcars_tng
+ * "LCARS TNG" lcars/lcars_tng. Pure. Returns
+ * LP_INVALID_ARGUMENT for NULL out or an index outside
+ * [0, 6).
+ */
+LpStatus lp_appearance_featured_combo_at(int32_t index,
+                                        LpAppearanceFeaturedCombo* out);
+
+/*
+ * lp_appearance_featured_combo_is_selected — 1 iff the
+ * combo at `index` is the selected one: its layout key
+ * AND its palette key both equal the current keys
+ * (D-C350-5, exact match). Pure. Returns
+ * LP_INVALID_ARGUMENT for NULL keys / out or an index
+ * outside [0, 6); *out is 0 on a non-match.
+ */
+LpStatus lp_appearance_featured_combo_is_selected(
+    int32_t index, const char* layout_key,
+    const char* palette_key, int32_t* out);
+
+/*
+ * lp_appearance_layout_pack_section_title — the
+ * "Layout Pack (N)" section title
+ * (AppearanceLayoutPackSection). Pure. N is the layout
+ * count (Android: 12 at a60b1d1c). Returns
+ * LP_INVALID_ARGUMENT for NULL / too-small out or a
+ * layout_count < 1.
+ */
+LpStatus lp_appearance_layout_pack_section_title(int32_t layout_count,
+                                                char* out,
+                                                size_t out_len);
+
+/*
+ * lp_appearance_layout_pack_section_subtitle — the
+ * section subtitle, verbatim: "Structural geometry,
+ * framing, typography and navigation chrome — pairs
+ * independently with any of the N colour presets."
+ * Pure. N is the palette count (Android: 51 at
+ * a60b1d1c; Linux still pins 41 — D-C350-8).
+ * Returns LP_INVALID_ARGUMENT for NULL / too-small
+ * out or a palette_count < 1.
+ */
+LpStatus lp_appearance_layout_pack_section_subtitle(int32_t palette_count,
+                                                   char* out,
+                                                   size_t out_len);
+
+/*
+ * lp_appearance_crt_switch_visible — 1 iff the CRT
+ * switch row is shown: the pack is PIP_BOY AND a
+ * toggle handler exists (AnimatedVisibility condition
+ * in AppearanceLayoutPackSection). Pure. 0 otherwise.
+ */
+int32_t lp_appearance_crt_switch_visible(LpLayoutNavChrome chrome,
+                                         int32_t has_toggle_handler);
+
+/*
+ * lp_appearance_crt_set — set the CRT-effects toggle
+ * state (host.setCrtEffectsEnabled). Pure state change
+ * only; persistence rides the Qt shell (see the base
+ * follow-up note above). Returns LP_OK,
+ * LP_INVALID_ARGUMENT for a NULL state or an enabled
+ * value other than 0/1.
+ */
+LpStatus lp_appearance_crt_set(LpAppearanceCrtState* state,
+                               int32_t enabled);
+
+/*
+ * lp_appearance_crt_is_enabled — 1 when the CRT toggle
+ * is on, 0 when off or unset (-1), 0 for a NULL state.
+ * Pure.
+ */
+int32_t lp_appearance_crt_is_enabled(const LpAppearanceCrtState* state);
+
+/* Deliberately NOT declared here (do not add without a
+ * trunk-or-base source): no Qt widget symbol (the live
+ * card, the combo strip, the CRT switch row and the
+ * layout-pack tiles are Qt 6 shell UI — see
+ * docs/C350-APPEARANCEPICKER-PARAMETERS.md); no colour
+ * symbol (roles only, D-C350-2); no formatTitle symbol
+ * (D-C350-3); no haptic symbol (CHIP_TAP is shell-side,
+ * D-C350-10); no CrtScanlineOverlay symbol (the overlay
+ * itself is a Qt/Filament render effect, D-C350-10);
+ * no palette-value symbol (the 10 new palettes are the
+ * palette-parity piece, D-C350-8); no family() symbol
+ * (the set additions ride the palette-parity piece);
+ * no headline-weight symbol (already in
+ * LpThemeHeadlineWeight); no Filament / renderer
+ * symbol; no dispatch / movement / joystick symbol
+ * (forward/back untouched — see above). */
+
 }
 #endif
 

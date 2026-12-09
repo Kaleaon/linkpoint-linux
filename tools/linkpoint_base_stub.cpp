@@ -38461,4 +38461,531 @@ LpStatus lp_settings_group_marker(LpLayoutNavChrome chrome,
 }
 
 
+/* ---- Mirror cycle 350: R2 AppearancePicker wireframe
+ * preview 4-pack branches + live preview card (pure)
+ * -----------------------------------------------------
+ * All pure: computed FOR REAL from the a60b1d1c tables.
+ * No session, no .so, no palette — colours are roles
+ * (D-C350-2), so nothing here waits on the export except
+ * the eventual Qt widgets consuming it. The CRT toggle
+ * state is a plain struct (D-C350-4: no pinned default).
+ * LP_NAV_CHROME_NONE (0) and any value outside 1..12 is
+ * LP_INVALID_ARGUMENT for the LpStatus helpers;
+ * lp_appearance_wireframe_corner_radius returns
+ * LP_THEME_VALUE_UNPINNED (-1.0f) for those
+ * (D-C349-7 convention). */
+
+static int lp_appearance_valid_c350(LpLayoutNavChrome chrome) {
+    return chrome >= LP_NAV_CHROME_BOTTOM_DOCK &&
+           chrome <= LP_NAV_CHROME_COMPACT_DOCK;
+}
+
+/* One affine geometry field (D-C350-1): value = coeff *
+ * base + offset. */
+static LpAppearanceWireframeOp lp_appearance_op_c350(
+    LpAppearanceWireframeOpKind kind,
+    LpAppearanceWireframeColorRole color,
+    float xc, float xo, LpAppearanceWireframeOpBase xb,
+    float yc, float yo, LpAppearanceWireframeOpBase yb,
+    float wc, float wo, LpAppearanceWireframeOpBase wb,
+    float hc, float ho, LpAppearanceWireframeOpBase hb,
+    float stroke, float radius, float alpha) {
+    LpAppearanceWireframeOp op{};
+    op.kind = kind;
+    op.color = color;
+    op.x_coeff = xc; op.x_offset = xo; op.x_base = xb;
+    op.y_coeff = yc; op.y_offset = yo; op.y_base = yb;
+    op.w_coeff = wc; op.w_offset = wo; op.w_base = wb;
+    op.h_coeff = hc; op.h_offset = ho; op.h_base = hb;
+    op.stroke_width = stroke;
+    op.corner_radius = radius;
+    op.alpha = alpha;
+    return op;
+}
+
+/* Shorthand: absolute px (coeff 0), fraction of w, fraction
+ * of h. The macros expand to (coeff, offset, base) triples
+ * for lp_appearance_op_c350. */
+#define LP_AP_ABS(v) 0.0f, (v), LP_APPEARANCE_BASE_CONST
+#define LP_AP_FRW(f) (f), 0.0f, LP_APPEARANCE_BASE_W
+#define LP_AP_FRH(f) (f), 0.0f, LP_APPEARANCE_BASE_H
+#define LP_AP_W_MINUS(v) 1.0f, (-(v)), LP_APPEARANCE_BASE_W
+#define LP_AP_H_MINUS(v) 1.0f, (-(v)), LP_APPEARANCE_BASE_H
+
+/* Wireframe branch tables (source order). Pre-existing
+ * branches transcribed from the parent blob (D-C350-7);
+ * the 4 new branches are the a60b1d1c delta. LINE ops
+ * carry the end point in (w, h). */
+#define LP_AP_RR LP_APPEARANCE_OP_ROUND_RECT
+#define LP_AP_RT LP_APPEARANCE_OP_RECT
+#define LP_AP_LN LP_APPEARANCE_OP_LINE
+#define LP_AP_A LP_APPEARANCE_COLOR_ACCENT
+#define LP_AP_M LP_APPEARANCE_COLOR_MUTED
+#define LP_AP_S LP_APPEARANCE_COLOR_SURFACE
+#define LP_AP_T LP_APPEARANCE_COLOR_TERTIARY
+
+static const LpAppearanceWireframeOp kWireBottomDock[] = {
+    lp_appearance_op_c350(LP_AP_RR, LP_AP_S,
+        LP_AP_ABS(3.0f), LP_AP_ABS(3.0f), LP_AP_W_MINUS(6.0f),
+        LP_AP_H_MINUS(13.0f), 0.0f, 4.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RR, LP_AP_A,
+        LP_AP_ABS(6.0f), LP_AP_H_MINUS(8.0f), LP_AP_W_MINUS(12.0f),
+        LP_AP_ABS(5.0f), 0.0f, 4.0f, 1.0f),
+};
+
+static const LpAppearanceWireframeOp kWireOrbitalHud[] = {
+    lp_appearance_op_c350(LP_AP_RR, LP_AP_M,
+        LP_AP_ABS(8.0f), LP_AP_ABS(2.0f), LP_AP_W_MINUS(16.0f),
+        LP_AP_ABS(3.0f), 0.0f, 3.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RR, LP_AP_S,
+        LP_AP_ABS(3.0f), LP_AP_ABS(7.0f), LP_AP_W_MINUS(6.0f),
+        LP_AP_H_MINUS(15.0f), 0.0f, 6.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RR, LP_AP_A,
+        LP_AP_ABS(9.0f), LP_AP_H_MINUS(6.0f), LP_AP_W_MINUS(18.0f),
+        LP_AP_ABS(4.0f), 0.0f, 4.0f, 1.0f),
+};
+
+static const LpAppearanceWireframeOp kWireCompactDock[] = {
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_M,
+        LP_AP_ABS(2.0f), LP_AP_ABS(2.0f), LP_AP_W_MINUS(4.0f),
+        LP_AP_ABS(3.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_S,
+        LP_AP_ABS(2.0f), LP_AP_ABS(6.0f), LP_AP_W_MINUS(4.0f),
+        LP_AP_H_MINUS(12.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RR, LP_AP_A,
+        LP_AP_ABS(4.0f), LP_AP_H_MINUS(5.0f), LP_AP_W_MINUS(8.0f),
+        LP_AP_ABS(3.0f), 0.0f, 2.0f, 1.0f),
+};
+
+static const LpAppearanceWireframeOp kWireBottomTerminal[] = {
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_M,
+        LP_AP_ABS(2.0f), LP_AP_ABS(2.0f), LP_AP_W_MINUS(4.0f),
+        LP_AP_ABS(5.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_S,
+        LP_AP_ABS(2.0f), LP_AP_ABS(9.0f), LP_AP_W_MINUS(4.0f),
+        LP_AP_H_MINUS(18.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_A,
+        LP_AP_ABS(2.0f), LP_AP_H_MINUS(7.0f), LP_AP_W_MINUS(4.0f),
+        LP_AP_ABS(5.0f), 0.0f, 0.0f, 1.0f),
+};
+
+static const LpAppearanceWireframeOp kWireLcars[] = {
+    lp_appearance_op_c350(LP_AP_RR, LP_AP_A,
+        LP_AP_ABS(2.0f), LP_AP_ABS(2.0f), LP_AP_W_MINUS(4.0f),
+        LP_AP_ABS(6.0f), 0.0f, 4.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RR, LP_AP_A,
+        LP_AP_ABS(2.0f), LP_AP_ABS(2.0f), LP_AP_ABS(11.0f),
+        LP_AP_FRH(0.48f), 0.0f, 4.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RR, LP_AP_T,
+        LP_AP_ABS(2.0f), LP_AP_FRH(0.56f), LP_AP_ABS(11.0f),
+        LP_AP_FRH(0.40f), 0.0f, 4.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_S,
+        LP_AP_ABS(16.0f), LP_AP_ABS(11.0f), LP_AP_W_MINUS(18.0f),
+        LP_AP_H_MINUS(13.0f), 0.0f, 0.0f, 1.0f),
+};
+
+static const LpAppearanceWireframeOp kWireTopPivot[] = {
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_A,
+        LP_AP_ABS(2.0f), LP_AP_ABS(3.0f), LP_AP_FRW(0.45f),
+        LP_AP_ABS(4.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_M,
+        LP_AP_FRW(0.52f), LP_AP_ABS(3.0f), LP_AP_FRW(0.35f),
+        LP_AP_ABS(4.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_A,
+        LP_AP_ABS(2.0f), LP_AP_ABS(9.0f), LP_AP_FRW(0.35f),
+        LP_AP_ABS(2.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_S,
+        LP_AP_ABS(2.0f), LP_AP_ABS(13.0f), LP_AP_W_MINUS(4.0f),
+        LP_AP_H_MINUS(15.0f), 0.0f, 0.0f, 1.0f),
+};
+
+static const LpAppearanceWireframeOp kWireLeftRail[] = {
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_A,
+        LP_AP_ABS(2.0f), LP_AP_ABS(2.0f), LP_AP_ABS(10.0f),
+        LP_AP_H_MINUS(4.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_LN, LP_AP_M,
+        LP_AP_ABS(14.0f), LP_AP_ABS(2.0f), LP_AP_ABS(14.0f),
+        LP_AP_H_MINUS(2.0f), 1.5f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_S,
+        LP_AP_ABS(16.0f), LP_AP_ABS(2.0f), LP_AP_W_MINUS(18.0f),
+        LP_AP_H_MINUS(4.0f), 0.0f, 0.0f, 1.0f),
+};
+
+static const LpAppearanceWireframeOp kWireBottomEditorial[] = {
+    lp_appearance_op_c350(LP_AP_LN, LP_AP_A,
+        LP_AP_ABS(3.0f), LP_AP_ABS(7.0f), LP_AP_W_MINUS(3.0f),
+        LP_AP_ABS(7.0f), 1.5f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_S,
+        LP_AP_ABS(3.0f), LP_AP_ABS(10.0f), LP_AP_W_MINUS(6.0f),
+        LP_AP_H_MINUS(18.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_LN, LP_AP_A,
+        LP_AP_ABS(3.0f), LP_AP_H_MINUS(6.0f), LP_AP_W_MINUS(3.0f),
+        LP_AP_H_MINUS(6.0f), 2.0f, 0.0f, 1.0f),
+};
+
+/* PIP_BOY (new in a60b1d1c): segment width segW =
+ * (w-8)/3 — coeff 1/3, offset -8/3; segment i starts at
+ * 2 + i*(segW+2) = (i/3)*w + (2 - 2i/3). */
+static const LpAppearanceWireframeOp kWirePipBoy[] = {
+    lp_appearance_op_c350(LP_AP_LN, LP_AP_A,
+        LP_AP_ABS(2.0f), LP_AP_ABS(7.0f), LP_AP_W_MINUS(2.0f),
+        LP_AP_ABS(7.0f), 1.5f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_A,
+        LP_AP_ABS(4.0f), LP_AP_ABS(3.0f), LP_AP_FRW(0.28f),
+        LP_AP_ABS(4.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_S,
+        LP_AP_ABS(2.0f), LP_AP_ABS(9.0f), LP_AP_W_MINUS(4.0f),
+        LP_AP_H_MINUS(16.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_LN, LP_AP_A,
+        LP_AP_ABS(3.0f), LP_AP_FRH(0.42f), LP_AP_W_MINUS(3.0f),
+        LP_AP_FRH(0.42f), 1.0f, 0.0f, 0.25f),
+    lp_appearance_op_c350(LP_AP_LN, LP_AP_A,
+        LP_AP_ABS(3.0f), LP_AP_FRH(0.58f), LP_AP_W_MINUS(3.0f),
+        LP_AP_FRH(0.58f), 1.0f, 0.0f, 0.25f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_A,
+        LP_AP_ABS(2.0f), LP_AP_H_MINUS(5.0f),
+        1.0f / 3.0f, -8.0f / 3.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(3.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_M,
+        1.0f / 3.0f, 4.0f / 3.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_H_MINUS(5.0f),
+        1.0f / 3.0f, -8.0f / 3.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(3.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_M,
+        2.0f / 3.0f, 2.0f / 3.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_H_MINUS(5.0f),
+        1.0f / 3.0f, -8.0f / 3.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(3.0f), 0.0f, 0.0f, 1.0f),
+};
+
+/* STARGATE_COMMAND (new in a60b1d1c): chevron width segW
+ * = (w-10)/7 — coeff 1/7, offset -10/7; chevron i starts
+ * at 2 + i*(segW+1) = (i/7)*w + (2 - 3i/7); chevron 2 is
+ * the accent, the rest muted. */
+static const LpAppearanceWireframeOp kWireStargate[] = {
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_M,
+        0.0f, 2.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(2.0f),
+        1.0f / 7.0f, -10.0f / 7.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(3.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_M,
+        1.0f / 7.0f, 11.0f / 7.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(2.0f),
+        1.0f / 7.0f, -10.0f / 7.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(3.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_A,
+        2.0f / 7.0f, 8.0f / 7.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(2.0f),
+        1.0f / 7.0f, -10.0f / 7.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(3.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_M,
+        3.0f / 7.0f, 5.0f / 7.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(2.0f),
+        1.0f / 7.0f, -10.0f / 7.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(3.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_M,
+        4.0f / 7.0f, 2.0f / 7.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(2.0f),
+        1.0f / 7.0f, -10.0f / 7.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(3.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_M,
+        5.0f / 7.0f, -1.0f / 7.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(2.0f),
+        1.0f / 7.0f, -10.0f / 7.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(3.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_M,
+        6.0f / 7.0f, -4.0f / 7.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(2.0f),
+        1.0f / 7.0f, -10.0f / 7.0f, LP_APPEARANCE_BASE_W,
+        LP_AP_ABS(3.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_S,
+        LP_AP_ABS(2.0f), LP_AP_ABS(7.0f), LP_AP_W_MINUS(4.0f),
+        LP_AP_H_MINUS(14.0f), 0.0f, 0.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_A,
+        LP_AP_ABS(2.0f), LP_AP_H_MINUS(5.0f), LP_AP_W_MINUS(4.0f),
+        LP_AP_ABS(3.0f), 0.0f, 0.0f, 1.0f),
+};
+
+/* LIQUID_GLASS (new in a60b1d1c). */
+static const LpAppearanceWireframeOp kWireLiquidGlass[] = {
+    lp_appearance_op_c350(LP_AP_RR, LP_AP_A,
+        LP_AP_ABS(5.0f), LP_AP_ABS(2.0f), LP_AP_W_MINUS(10.0f),
+        LP_AP_ABS(5.0f), 0.0f, 6.0f, 0.45f),
+    lp_appearance_op_c350(LP_AP_RR, LP_AP_S,
+        LP_AP_ABS(3.0f), LP_AP_ABS(9.0f), LP_AP_W_MINUS(6.0f),
+        LP_AP_H_MINUS(17.0f), 0.0f, 6.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RR, LP_AP_A,
+        LP_AP_ABS(6.0f), LP_AP_H_MINUS(7.0f), LP_AP_W_MINUS(12.0f),
+        LP_AP_ABS(5.0f), 0.0f, 8.0f, 1.0f),
+};
+
+/* M3_EXPRESSIVE (new in a60b1d1c). */
+static const LpAppearanceWireframeOp kWireM3[] = {
+    lp_appearance_op_c350(LP_AP_RR, LP_AP_S,
+        LP_AP_ABS(2.0f), LP_AP_ABS(3.0f), LP_AP_W_MINUS(4.0f),
+        LP_AP_H_MINUS(11.0f), 0.0f, 6.0f, 1.0f),
+    lp_appearance_op_c350(LP_AP_RT, LP_AP_M,
+        LP_AP_ABS(2.0f), LP_AP_H_MINUS(7.0f), LP_AP_W_MINUS(4.0f),
+        LP_AP_ABS(5.0f), 0.0f, 0.0f, 0.5f),
+    lp_appearance_op_c350(LP_AP_RR, LP_AP_A,
+        LP_AP_FRW(0.16f), LP_AP_H_MINUS(6.0f), LP_AP_FRW(0.28f),
+        LP_AP_ABS(3.5f), 0.0f, 4.0f, 1.0f),
+};
+
+#undef LP_AP_RR
+#undef LP_AP_RT
+#undef LP_AP_LN
+#undef LP_AP_A
+#undef LP_AP_M
+#undef LP_AP_S
+#undef LP_AP_T
+#undef LP_AP_ABS
+#undef LP_AP_FRW
+#undef LP_AP_FRH
+#undef LP_AP_W_MINUS
+#undef LP_AP_H_MINUS
+
+float lp_appearance_wireframe_corner_radius(LpLayoutNavChrome chrome) {
+    switch (chrome) {
+    case LP_NAV_CHROME_BOTTOM_DOCK:
+        return 6.0f;
+    case LP_NAV_CHROME_ORBITAL_HUD:
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        return 10.0f;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        return 9.0f;
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        return 8.0f;
+    case LP_NAV_CHROME_COMPACT_DOCK:
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        return 3.0f;
+    case LP_NAV_CHROME_TOP_PIVOT:
+    case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+        return 0.0f;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+    case LP_NAV_CHROME_LEFT_RAIL:
+    case LP_NAV_CHROME_PIP_BOY:
+        return 2.0f;
+    default:
+        /* NONE / unknown: no Android `else` exists. */
+        return LP_THEME_VALUE_UNPINNED;
+    }
+}
+
+int32_t lp_appearance_wireframe_frame_bg_black(LpLayoutNavChrome chrome) {
+    if (!lp_appearance_valid_c350(chrome)) return -1;
+    return chrome == LP_NAV_CHROME_LCARS_SPLIT_FRAME ? 1 : 0;
+}
+
+static const LpAppearanceWireframeOp* lp_appearance_wire_c350(
+    LpLayoutNavChrome chrome, int32_t* count) {
+    switch (chrome) {
+    case LP_NAV_CHROME_BOTTOM_DOCK:
+        *count = 2; return kWireBottomDock;
+    case LP_NAV_CHROME_ORBITAL_HUD:
+        *count = 3; return kWireOrbitalHud;
+    case LP_NAV_CHROME_COMPACT_DOCK:
+        *count = 3; return kWireCompactDock;
+    case LP_NAV_CHROME_BOTTOM_TERMINAL:
+        *count = 3; return kWireBottomTerminal;
+    case LP_NAV_CHROME_LCARS_SPLIT_FRAME:
+        *count = 4; return kWireLcars;
+    case LP_NAV_CHROME_TOP_PIVOT:
+        *count = 4; return kWireTopPivot;
+    case LP_NAV_CHROME_LEFT_RAIL:
+        *count = 3; return kWireLeftRail;
+    case LP_NAV_CHROME_BOTTOM_EDITORIAL:
+        *count = 3; return kWireBottomEditorial;
+    case LP_NAV_CHROME_PIP_BOY:
+        *count = 8; return kWirePipBoy;
+    case LP_NAV_CHROME_STARGATE_COMMAND:
+        *count = 9; return kWireStargate;
+    case LP_NAV_CHROME_LIQUID_GLASS:
+        *count = 3; return kWireLiquidGlass;
+    case LP_NAV_CHROME_M3_EXPRESSIVE:
+        *count = 3; return kWireM3;
+    default:
+        *count = 0; return nullptr;
+    }
+}
+
+LpStatus lp_appearance_wireframe_op_count(LpLayoutNavChrome chrome,
+                                          int32_t* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_appearance_valid_c350(chrome)) return LP_INVALID_ARGUMENT;
+    int32_t count = 0;
+    lp_appearance_wire_c350(chrome, &count);
+    *out = count;
+    return LP_OK;
+}
+
+LpStatus lp_appearance_wireframe_op(LpLayoutNavChrome chrome,
+                                    int32_t index,
+                                    LpAppearanceWireframeOp* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_appearance_valid_c350(chrome)) return LP_INVALID_ARGUMENT;
+    int32_t count = 0;
+    const LpAppearanceWireframeOp* ops =
+        lp_appearance_wire_c350(chrome, &count);
+    if (ops == nullptr || index < 0 || index >= count)
+        return LP_INVALID_ARGUMENT;
+    *out = ops[index];
+    return LP_OK;
+}
+
+float lp_appearance_live_preview_border_width(float border_width_dp) {
+    /* BorderStroke(...coerceAtLeast(1.dp)...); NaN also
+     * coerces to 1 dp (the !(x >= 1) form). */
+    if (!(border_width_dp >= 1.0f)) return 1.0f;
+    return border_width_dp;
+}
+
+LpStatus lp_appearance_live_preview_title(LpLayoutNavChrome chrome,
+                                         const char* layout_name,
+                                         const char* palette_name,
+                                         char* out, size_t out_len) {
+    if (layout_name == nullptr || palette_name == nullptr ||
+        out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    if (!lp_appearance_valid_c350(chrome)) return LP_INVALID_ARGUMENT;
+    /* The middle dot is U+00B7 (0xC2 0xB7 in UTF-8). */
+    const size_t need =
+        std::strlen(layout_name) + std::strlen(palette_name) +
+        (chrome == LP_NAV_CHROME_PIP_BOY ? 9u : 6u) + 1u;
+    if (out_len < need) return LP_INVALID_ARGUMENT;
+    if (chrome == LP_NAV_CHROME_PIP_BOY)
+        std::snprintf(out, out_len, "[ %s \xc2\xb7 %s ]",
+                      layout_name, palette_name);
+    else
+        std::snprintf(out, out_len, "%s \xc2\xb7 %s",
+                      layout_name, palette_name);
+    return LP_OK;
+}
+
+LpStatus lp_appearance_live_preview_second_badge(
+    LpLayoutNavChrome chrome, int32_t crt_enabled,
+    int32_t palette_light, LpAppearancePreviewBadge* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (!lp_appearance_valid_c350(chrome)) return LP_INVALID_ARGUMENT;
+    if (chrome == LP_NAV_CHROME_PIP_BOY) {
+        out->kind = LP_APPEARANCE_BADGE_CRT;
+        if (crt_enabled != 0) {
+            out->role = LP_APPEARANCE_BADGE_OK;
+            std::strncpy(out->text, "CRT ON", sizeof(out->text) - 1);
+        } else {
+            out->role = LP_APPEARANCE_BADGE_MUTED;
+            std::strncpy(out->text, "CRT OFF", sizeof(out->text) - 1);
+        }
+    } else {
+        out->kind = LP_APPEARANCE_BADGE_DAYLIGHT_DARK;
+        out->role = LP_APPEARANCE_BADGE_INFO;
+        if (palette_light != 0)
+            std::strncpy(out->text, "Daylight", sizeof(out->text) - 1);
+        else
+            std::strncpy(out->text, "Dark", sizeof(out->text) - 1);
+    }
+    out->text[sizeof(out->text) - 1] = '\0';
+    return LP_OK;
+}
+
+int32_t lp_appearance_live_preview_crt_overlay(LpLayoutNavChrome chrome,
+                                               int32_t crt_enabled) {
+    return (chrome == LP_NAV_CHROME_PIP_BOY && crt_enabled != 0) ? 1 : 0;
+}
+
+/* Curated combos (LayoutPacks.FEATURED_COMBOS, source
+ * order). Keys only (D-C350-8). */
+static const LpAppearanceFeaturedCombo kFeaturedCombos[] = {
+    {"pipboy_3000", "Pip-Boy 3000", "pipboy", "pipboy_green"},
+    {"mojave_amber", "Mojave Amber", "pipboy", "pipboy_amber"},
+    {"stargate_atlantis", "Stargate Atlantis", "stargate",
+     "stargate_atlantis"},
+    {"liquid_glass_light", "Liquid Glass", "liquid_glass",
+     "liquid_glass"},
+    {"m3_expressive_dark", "M3 Expressive", "m3_expressive",
+     "material_design_dark"},
+    {"lcars_tng", "LCARS TNG", "lcars", "lcars_tng"},
+};
+
+int32_t lp_appearance_featured_combo_count(void) {
+    return LP_APPEARANCE_FEATURED_COMBO_COUNT;
+}
+
+LpStatus lp_appearance_featured_combo_at(int32_t index,
+                                        LpAppearanceFeaturedCombo* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    if (index < 0 || index >= LP_APPEARANCE_FEATURED_COMBO_COUNT)
+        return LP_INVALID_ARGUMENT;
+    *out = kFeaturedCombos[index];
+    return LP_OK;
+}
+
+LpStatus lp_appearance_featured_combo_is_selected(
+    int32_t index, const char* layout_key,
+    const char* palette_key, int32_t* out) {
+    if (layout_key == nullptr || palette_key == nullptr ||
+        out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    if (index < 0 || index >= LP_APPEARANCE_FEATURED_COMBO_COUNT)
+        return LP_INVALID_ARGUMENT;
+    const LpAppearanceFeaturedCombo& combo = kFeaturedCombos[index];
+    *out = (std::strcmp(combo.layout_key, layout_key) == 0 &&
+            std::strcmp(combo.palette_key, palette_key) == 0) ? 1 : 0;
+    return LP_OK;
+}
+
+LpStatus lp_appearance_layout_pack_section_title(int32_t layout_count,
+                                                char* out,
+                                                size_t out_len) {
+    if (out == nullptr || layout_count < 1) return LP_INVALID_ARGUMENT;
+    const int need = std::snprintf(nullptr, 0, "Layout Pack (%d)",
+                                   (int)layout_count);
+    if (need < 0 || out_len < (size_t)need + 1u)
+        return LP_INVALID_ARGUMENT;
+    std::snprintf(out, out_len, "Layout Pack (%d)", (int)layout_count);
+    return LP_OK;
+}
+
+LpStatus lp_appearance_layout_pack_section_subtitle(int32_t palette_count,
+                                                   char* out,
+                                                   size_t out_len) {
+    if (out == nullptr || palette_count < 1) return LP_INVALID_ARGUMENT;
+    /* The em-dash is U+2014 (0xE2 0x80 0x94 in UTF-8),
+     * verbatim from the Kotlin source. */
+    const int need = std::snprintf(
+        nullptr, 0,
+        "Structural geometry, framing, typography and navigation "
+        "chrome \xe2\x80\x94 pairs independently with any of the "
+        "%d colour presets.",
+        (int)palette_count);
+    if (need < 0 || out_len < (size_t)need + 1u)
+        return LP_INVALID_ARGUMENT;
+    std::snprintf(out, out_len,
+                  "Structural geometry, framing, typography and "
+                  "navigation chrome \xe2\x80\x94 pairs "
+                  "independently with any of the %d colour "
+                  "presets.",
+                  (int)palette_count);
+    return LP_OK;
+}
+
+int32_t lp_appearance_crt_switch_visible(LpLayoutNavChrome chrome,
+                                         int32_t has_toggle_handler) {
+    return (chrome == LP_NAV_CHROME_PIP_BOY &&
+            has_toggle_handler != 0) ? 1 : 0;
+}
+
+LpStatus lp_appearance_crt_set(LpAppearanceCrtState* state,
+                               int32_t enabled) {
+    if (state == nullptr) return LP_INVALID_ARGUMENT;
+    if (enabled != 0 && enabled != 1) return LP_INVALID_ARGUMENT;
+    state->enabled = enabled;
+    return LP_OK;
+}
+
+int32_t lp_appearance_crt_is_enabled(const LpAppearanceCrtState* state) {
+    if (state == nullptr) return 0;
+    return state->enabled == 1 ? 1 : 0;
+}
+
 } // extern "C"

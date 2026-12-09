@@ -2627,3 +2627,20 @@ add_executable(settingsthemestyle_harness
     tools/settingsthemestyle_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(settingsthemestyle_harness PRIVATE include)
+
+# appearancepicker_harness — mirror cycle 350 (Dec 9, 2026):
+# Android a60b1d1c R2 AppearancePicker wireframe preview
+# 4-pack branches + live preview card (corner radius moves,
+# 4 new wireframe branches, LiveDesignPreviewCard,
+# FeaturedDesignCombosStrip, CRT switch row, section title /
+# subtitle). The pure helpers are computed FOR REAL by the
+# stub (259 checks); there are NO counted session verbs in
+# this section — AppearancePicker is pure preview/style
+# geometry plus a plain toggle struct. Same standing as the
+# other harnesses: a CONTRACT CHECK ONLY. No Qt 6 build, no
+# Filament on this VM, no live leg (see
+# docs/C350-APPEARANCEPICKER-PARAMETERS.md).
+add_executable(appearancepicker_harness
+    tools/appearancepicker_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(appearancepicker_harness PRIVATE include)
