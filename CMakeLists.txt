@@ -2489,3 +2489,16 @@ add_executable(d261_ao_harness
     tools/d261_ao_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(d261_ao_harness PRIVATE include)
+
+# chatlog_harness — mirror cycle 340 (Dec 8, 2026):
+# Android a60b1d1c ChatLogStore (chat-log filter + plain-text
+# export). The pure companions (sanitizeKey, encode/decodeRecord,
+# channels, filter, formatPlainTextExport) are computed FOR REAL by
+# the stub (129 checks); every session/file verb fails honestly as
+# LP_NOT_LINKED. Same standing as the other harnesses: a CONTRACT
+# CHECK ONLY. No Qt 6 build, no Filament on this VM, no live leg
+# (see docs/C340-CHATLOG-PARAMETERS.md).
+add_executable(chatlog_harness
+    tools/chatlog_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(chatlog_harness PRIVATE include)

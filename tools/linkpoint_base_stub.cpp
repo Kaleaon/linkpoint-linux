@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <strings.h>
 #include <limits>
 
@@ -35055,6 +35056,404 @@ LpStatus lp_d261_ao_send(const LpD261AoUpdate* updates,
     if (updates == nullptr) return LP_INVALID_ARGUMENT;
     return LP_NOT_LINKED;
 }
+
+/* ---- C340 ChatLogStore (chat-log filter + plain-text export) ---------- */
+/* Mirror cycle 340 (Dec 8, 2026): Android a60b1d1c, ChatLogStore.kt blob
+ * 5e2ffc127fba47783de2d6144c3b14450d3e5b0a (6,392 B / 168 lines).
+ * The pure companions (sanitizeKey, encode/decodeRecord, channels,
+ * filter, formatPlainTextExport) are computed FOR REAL here — they
+ * are pure string/time functions with no session and no I/O, exactly
+ * like the D261 codec/controller above. The session/file verbs
+ * (append / load_all / clear) fail honestly as LP_NOT_LINKED until
+ * the base exports them: the transcript file does not exist yet and
+ * this stub never touches the filesystem for a session. */
+
+static bool chatlog_is_trim_char(unsigned char c) {
+    /* Kotlin String.trim(): chars <= U+0020. */
+    return c <= ' ';
+}
+
+static void chatlog_trim_span(const char* s, size_t* begin, size_t* end) {
+    size_t n = std::strlen(s);
+    size_t b = 0;
+    while (b < n && chatlog_is_trim_char((unsigned char)s[b])) b++;
+    size_t e = n;
+    while (e > b && chatlog_is_trim_char((unsigned char)s[e - 1])) e--;
+    *begin = b;
+    *end = e;
+}
+
+static char chatlog_ascii_lower(char c) {
+    if (c >= 'A' && c <= 'Z') return (char)(c - 'A' + 'a');
+    return c;
+}
+
+static void chatlog_sanitize_into(const char* raw, std::string& out) {
+    size_t b = 0, e = 0;
+    chatlog_trim_span(raw, &b, &e);
+    out.clear();
+    out.reserve(e - b);
+    size_t i = b;
+    while (i < e) {
+        unsigned char c = (unsigned char)raw[i];
+        if (c < 0x80) {
+            char lc = chatlog_ascii_lower((char)c);
+            if ((lc >= 'a' && lc <= 'z') || (lc >= '0' && lc <= '9') ||
+                lc == '.' || lc == '_' || lc == '-') {
+                out.push_back(lc);
+            } else {
+                out.push_back('_');
+            }
+            i++;
+        } else {
+            /* Multi-byte UTF-8 sequence: ONE Unicode char -> ONE
+             * "_" (the Kotlin regex replaces one char, not one
+             * byte — "Jürgen" is "j_rgen", not "j__rgen"; see
+             * D-C340-1 in the header). A truncated/invalid
+             * sequence consumes one byte (one "_" per stray byte). */
+            size_t len = 1;
+            if ((c & 0xE0) == 0xC0) len = 2;
+            else if ((c & 0xF0) == 0xE0) len = 3;
+            else if ((c & 0xF8) == 0xF0) len = 4;
+            bool valid = i + len <= e;
+            for (size_t j = 1; valid && j < len; j++) {
+                if (((unsigned char)raw[i + j] & 0xC0) != 0x80)
+                    valid = false;
+            }
+            out.push_back('_');
+            i += valid ? len : 1;
+        }
+    }
+    if (out.empty()) out = "default";
+}
+
+static void chatlog_escape_into(const std::string& in, std::string& out) {
+    out.clear();
+    for (size_t i = 0; i < in.size(); i++) {
+        char c = in[i];
+        if (c == '\\') out += "\\\\";
+        else if (c == '\t') out += "\\t";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') { /* stripped */ }
+        else out.push_back(c);
+    }
+}
+
+static void chatlog_unescape_into(const std::string& in, std::string& out) {
+    out.clear();
+    size_t i = 0;
+    while (i < in.size()) {
+        char c = in[i];
+        if (c == '\\' && i + 1 < in.size()) {
+            char n = in[i + 1];
+            if (n == '\\') out.push_back('\\');
+            else if (n == 't') out.push_back('\t');
+            else if (n == 'n') out.push_back('\n');
+            else out.push_back(n); /* backslash dropped */
+            i += 2;
+        } else {
+            out.push_back(c);
+            i++;
+        }
+    }
+}
+
+static void chatlog_split_tabs(const std::string& line,
+                               std::vector<std::string>& parts) {
+    parts.clear();
+    size_t start = 0;
+    for (size_t i = 0; i <= line.size(); i++) {
+        if (i == line.size() || line[i] == '\t') {
+            parts.push_back(line.substr(start, i - start));
+            start = i + 1;
+        }
+    }
+}
+
+static bool chatlog_parse_timestamp(const std::string& s, int64_t* out) {
+    if (s.empty()) return false;
+    size_t i = 0;
+    if (s[0] == '+' || s[0] == '-') {
+        if (s.size() == 1) return false;
+        i = 1;
+    }
+    for (; i < s.size(); i++) {
+        if (s[i] < '0' || s[i] > '9') return false;
+    }
+    errno = 0;
+    char* end = nullptr;
+    long long v = std::strtoll(s.c_str(), &end, 10);
+    if (errno == ERANGE || end == nullptr || *end != '\0') return false;
+    *out = (int64_t)v;
+    return true;
+}
+
+static void chatlog_copy_trunc(char* dst, size_t dst_len,
+                               const std::string& src) {
+    /* Fixed-buffer ABI bound (header note): truncate to fit, the
+     * D261 take(40) convention. dst_len includes the NUL. */
+    if (dst_len == 0) return;
+    size_t n = src.size();
+    if (n > dst_len - 1) n = dst_len - 1;
+    std::memcpy(dst, src.data(), n);
+    dst[n] = '\0';
+}
+
+static bool chatlog_ascii_equal_folded(const std::string& hay,
+                                       const std::string& needle) {
+    /* ASCII-only case-insensitive substring (D-C340-1). needle is
+     * already trimmed + lowercased by the caller. */
+    if (needle.empty()) return true;
+    if (needle.size() > hay.size()) return false;
+    for (size_t i = 0; i + needle.size() <= hay.size(); i++) {
+        bool match = true;
+        for (size_t j = 0; j < needle.size(); j++) {
+            if (chatlog_ascii_lower(hay[i + j]) != needle[j]) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return true;
+    }
+    return false;
+}
+
+static std::string chatlog_trim_lower_query(const char* query) {
+    size_t b = 0, e = 0;
+    chatlog_trim_span(query, &b, &e);
+    std::string q;
+    q.reserve(e - b);
+    for (size_t i = b; i < e; i++) q.push_back(chatlog_ascii_lower(query[i]));
+    return q;
+}
+
+static bool chatlog_format_ts(int64_t timestamp_ms, char* buf,
+                              size_t buf_len) {
+    /* Device default timezone (localtime), the C form of Android's
+     * SimpleDateFormat default. Floor-divide so negative timestamps
+     * round the same way Kotlin's Date does. */
+    int64_t secs = timestamp_ms >= 0
+        ? timestamp_ms / 1000
+        : -((-timestamp_ms + 999) / 1000);
+    std::time_t t = (std::time_t)secs;
+    /* std::localtime (ISO C++): the stub is single-threaded in the
+     * harness; the real .so may use localtime_r. */
+    std::tm* tmp = std::localtime(&t);
+    if (tmp == nullptr) return false;
+    return std::strftime(buf, buf_len, "%Y-%m-%d %H:%M:%S", tmp) != 0;
+}
+
+LpStatus lp_chatlog_sanitize_key(const char* raw, char* out,
+                                 size_t out_len) {
+    if (raw == nullptr || out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    std::string safe;
+    chatlog_sanitize_into(raw, safe);
+    if (safe.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::strcpy(out, safe.c_str());
+    return LP_OK;
+}
+
+LpStatus lp_chatlog_encode_record(const LpChatLogRecord* record,
+                                  char* out, size_t out_len) {
+    if (record == nullptr || out == nullptr || out_len == 0)
+        return LP_INVALID_ARGUMENT;
+    std::string line = std::to_string(record->timestamp_ms);
+    std::string esc;
+    line.push_back('\t');
+    chatlog_escape_into(record->channel_key, esc);
+    line += esc;
+    line.push_back('\t');
+    chatlog_escape_into(record->channel_label, esc);
+    line += esc;
+    line.push_back('\t');
+    chatlog_escape_into(record->sender_name, esc);
+    line += esc;
+    line.push_back('\t');
+    line += record->outgoing ? "1" : "0";
+    line.push_back('\t');
+    chatlog_escape_into(record->message, esc);
+    line += esc;
+    if (line.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::strcpy(out, line.c_str());
+    return LP_OK;
+}
+
+int lp_chatlog_decode_record(const char* line, LpChatLogRecord* out) {
+    if (line == nullptr || out == nullptr) return -1;
+    std::string s(line);
+    size_t b = 0, e = 0;
+    chatlog_trim_span(line, &b, &e);
+    if (b == e) return 0; /* blank line: dropped */
+    std::vector<std::string> parts;
+    chatlog_split_tabs(s, parts);
+    if (parts.size() < 6) return 0; /* fewer than 6 fields: dropped */
+    int64_t ts = 0;
+    if (!chatlog_parse_timestamp(parts[0], &ts)) return 0;
+    std::string un;
+    out->timestamp_ms = ts;
+    chatlog_unescape_into(parts[1], un);
+    chatlog_copy_trunc(out->channel_key, sizeof(out->channel_key), un);
+    chatlog_unescape_into(parts[2], un);
+    chatlog_copy_trunc(out->channel_label, sizeof(out->channel_label), un);
+    chatlog_unescape_into(parts[3], un);
+    chatlog_copy_trunc(out->sender_name, sizeof(out->sender_name), un);
+    out->outgoing = (parts[4] == "1") ? 1 : 0;
+    chatlog_unescape_into(parts[5], un);
+    chatlog_copy_trunc(out->message, sizeof(out->message), un);
+    return 1;
+}
+
+int lp_chatlog_channels(const LpChatLogRecord* records, int32_t count,
+                        LpChatLogChannel* out, int32_t out_capacity) {
+    if (count < 0) return -1;
+    if (count > 0 && records == nullptr) return -1;
+    if (out == nullptr && out_capacity != 0) return -1;
+    if (out != nullptr && out_capacity < 0) return -1;
+    /* Ordered distinct keys, first-seen order; ("all","All") first.
+     * A later record re-puts the label for an existing key (a
+     * channelKey of "all" renames the first entry — the faithful
+     * LinkedHashMap quirk). */
+    std::vector<LpChatLogChannel> list;
+    LpChatLogChannel all;
+    std::strcpy(all.key, LP_CHATLOG_CHANNEL_ALL);
+    std::strcpy(all.label, "All");
+    list.push_back(all);
+    for (int32_t i = 0; i < count; i++) {
+        const LpChatLogRecord& r = records[i];
+        if (r.channel_key[0] == '\0') continue;
+        std::string label = r.channel_label[0] != '\0'
+            ? std::string(r.channel_label) : std::string(r.channel_key);
+        bool found = false;
+        for (size_t j = 0; j < list.size(); j++) {
+            if (std::strcmp(list[j].key, r.channel_key) == 0) {
+                chatlog_copy_trunc(list[j].label, sizeof(list[j].label),
+                                   label);
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            LpChatLogChannel ch;
+            chatlog_copy_trunc(ch.key, sizeof(ch.key),
+                               std::string(r.channel_key));
+            chatlog_copy_trunc(ch.label, sizeof(ch.label), label);
+            list.push_back(ch);
+        }
+    }
+    if (out == nullptr) return (int)list.size(); /* query mode */
+    if (out_capacity < (int32_t)list.size()) return -1; /* no partial */
+    for (size_t j = 0; j < list.size(); j++) out[j] = list[j];
+    return (int)list.size();
+}
+
+int lp_chatlog_filter(const LpChatLogRecord* records, int32_t count,
+                      const char* query, const char* channel_key,
+                      LpChatLogRecord* out, int32_t out_capacity) {
+    if (count < 0) return -1;
+    if (count > 0 && records == nullptr) return -1;
+    if (query == nullptr || channel_key == nullptr) return -1;
+    if (out == nullptr && out_capacity != 0) return -1;
+    if (out != nullptr && out_capacity < 0) return -1;
+    std::string q = chatlog_trim_lower_query(query);
+    bool all_channels = std::strcmp(channel_key,
+                                    LP_CHATLOG_CHANNEL_ALL) == 0;
+    std::vector<LpChatLogRecord> kept;
+    for (int32_t i = 0; i < count; i++) {
+        const LpChatLogRecord& r = records[i];
+        if (!all_channels &&
+            std::strcmp(r.channel_key, channel_key) != 0) {
+            continue;
+        }
+        bool query_ok = q.empty() ||
+            chatlog_ascii_equal_folded(r.message, q) ||
+            chatlog_ascii_equal_folded(r.sender_name, q) ||
+            chatlog_ascii_equal_folded(r.channel_label, q);
+        if (query_ok) kept.push_back(r);
+    }
+    if (out == nullptr) return (int)kept.size(); /* query mode */
+    if (out_capacity < (int32_t)kept.size()) return -1; /* no partial */
+    for (size_t j = 0; j < kept.size(); j++) out[j] = kept[j];
+    return (int)kept.size();
+}
+
+LpStatus lp_chatlog_format_plain_text_export(
+    const LpChatLogRecord* records, int32_t count,
+    const char* account_label, const char* channel_label,
+    char* out, size_t out_len) {
+    if (account_label == nullptr || channel_label == nullptr ||
+        out == nullptr || out_len == 0 || count < 0)
+        return LP_INVALID_ARGUMENT;
+    if (count > 0 && records == nullptr) return LP_INVALID_ARGUMENT;
+    std::string text;
+    text += "# Linkpoint Chat Log \xE2\x80\x94 ";
+    text += account_label;
+    text += " (";
+    text += channel_label;
+    text += ")\n# Entries: ";
+    text += std::to_string(count);
+    text += "\n\n";
+    for (int32_t i = 0; i < count; i++) {
+        const LpChatLogRecord& r = records[i];
+        char tsbuf[32];
+        if (!chatlog_format_ts(r.timestamp_ms, tsbuf, sizeof(tsbuf)))
+            return LP_INVALID_ARGUMENT;
+        text += "[";
+        text += tsbuf;
+        text += "] [";
+        text += r.channel_label;
+        text += "] ";
+        if (r.outgoing) {
+            text += "You";
+        } else if (r.sender_name[0] != '\0') {
+            text += r.sender_name;
+        } else {
+            text += "Unknown";
+        }
+        text += ": ";
+        text += r.message;
+        text += "\n";
+    }
+    if (text.size() + 1 > out_len) return LP_INVALID_ARGUMENT;
+    std::strcpy(out, text.c_str());
+    return LP_OK;
+}
+
+LpStatus lp_chatlog_append(const char* root_dir,
+                           const char* account_key,
+                           const LpChatLogRecord* record) {
+    if (root_dir == nullptr || account_key == nullptr ||
+        record == nullptr)
+        return LP_INVALID_ARGUMENT;
+    (void)root_dir;
+    (void)account_key;
+    (void)record;
+    return LP_NOT_LINKED; /* no .so yet: no transcript file exists */
+}
+
+LpStatus lp_chatlog_load_all(const char* root_dir,
+                             const char* account_key,
+                             LpChatLogRecord* out, int32_t out_capacity,
+                             int32_t* out_count) {
+    if (root_dir == nullptr || account_key == nullptr ||
+        out == nullptr || out_count == nullptr || out_capacity < 0)
+        return LP_INVALID_ARGUMENT;
+    (void)root_dir;
+    (void)account_key;
+    (void)out;
+    (void)out_capacity;
+    return LP_NOT_LINKED; /* no .so yet: loads as empty */
+}
+
+LpStatus lp_chatlog_clear(const char* root_dir,
+                          const char* account_key) {
+    if (root_dir == nullptr || account_key == nullptr)
+        return LP_INVALID_ARGUMENT;
+    (void)root_dir;
+    (void)account_key;
+    return LP_NOT_LINKED; /* no .so yet: nothing to delete */
+}
+
 
 
 } // extern "C"

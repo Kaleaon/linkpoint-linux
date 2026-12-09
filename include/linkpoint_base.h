@@ -46935,6 +46935,288 @@ LpStatus lp_d261_ao_send(const LpD261AoUpdate* updates,
  * movement state — see the parameters doc). */
 
 
+/* ---- C340 ChatLogStore (chat-log filter + plain-text export) ---------- */
+/* Mirror cycle 340 (Dec 8, 2026): Android a60b1d1c "feat(viewer): add new
+ * UI layout packs and movement preferences" (v2.0.0.106, remote Android
+ * main d7557524), file app/src/main/kotlin/app/linkpoint/viewer/data/
+ * ChatLogStore.kt — ADDED in a60b1d1c, +168 lines, blob
+ * 5e2ffc127fba47783de2d6144c3b14450d3e5b0a (6,392 B), fetched fresh via
+ * the GitHub API and SHA-verified this cycle (NOT from any local
+ * checkout). The store is the Android trunk's own app-private
+ * per-account transcript store — zero-permission, UTF-8 tab-delimited
+ * lines under filesDir/chat_logs/<sanitized account key>/transcript.log
+ * — with a pure filter + plain-text export companion. This section is
+ * the Linux C ABI target contract for that surface; the Qt 6 shell
+ * consumption (file layout, channel picker + search UI, Save-dialog
+ * export) is docs/C340-CHATLOG-PARAMETERS.md, the check is
+ * tools/chatlog_harness.cpp.
+ *
+ * Model (verbatim from ChatLogStore.kt):
+ *   ChatLogRecord(timestampMs, channelKey, channelLabel, senderName,
+ *   message, outgoing). ChatLogStore(rootDir) with append / loadAll /
+ *   clear; companion CHANNEL_ALL = "all", CHANNEL_LOCAL = "local",
+ *   encodeRecord / decodeRecord, channels(), filter(), and
+ *   formatPlainTextExport(). sanitizeKey is shared by the D261 AO
+ *   profile store (Prefs.kt:593-601 persists the codec text under
+ *   "ao_profile_<safe>" — see the D261 section above); the same
+ *   function is declared here as lp_chatlog_sanitize_key so the
+ *   chat-log file layout and the AO profile key use ONE rule.
+ *
+ * Append (session verb, base-side): skip the record when the message
+ * is blank AFTER trimming (no file is created, no trim runs); store
+ * the TRIMMED message; UTF-8-append one line + "\n" to
+ * <root_dir>/<sanitized account key>/transcript.log, creating parent
+ * directories; after every append run trimIfOversized: when the file
+ * exceeds MAX_LOG_BYTES (4 MiB) re-read all lines, keep the last
+ * MAX_RETAINED_LINES (8,000), and rewrite them joined with "\n" plus
+ * a trailing "\n" (an oversized file that re-reads to zero lines is
+ * rewritten as a single "\n" — the Kotlin joinToString postfix on an
+ * empty list; a faithful edge, pinned in the harness comments).
+ * loadAll: a missing file loads as empty; ANY read error loads as
+ * empty (Kotlin runCatching getOrDefault). clear: delete the file
+ * when it exists, no-op otherwise.
+ *
+ * encodeRecord: tab-delimited 6 fields — timestampMs, channelKey,
+ * channelLabel, senderName, "1" when outgoing else "0", message —
+ * each string field escaped by esc(): "\" -> "\\", TAB -> "\t"
+ * (escaped), LF -> "\n" (escaped), CR stripped. The C implementation
+ * is one left-to-right pass, which is exactly the Kotlin chained
+ * replaces (the backslash replace runs first, so the "\t"/"\n" the
+ * later replaces introduce are never re-escaped). encodeRecord does
+ * NOT trim — append trims before encoding.
+ * decodeRecord: a blank line is dropped; fewer than 6 tab-separated
+ * fields is dropped; a bad timestamp (not a decimal integer, or
+ * overflowing int64) is dropped; outgoing is (field 5 == "1") —
+ * anything else, including "0", "2", or garbage, decodes false;
+ * MORE than 6 fields is NOT dropped — the message is field 6 and
+ * the extra fields are ignored (a hand-edited line with a raw tab
+ * in the message truncates the message at that tab); unesc():
+ * "\X" -> X for any X other than "\", "t", "n" (the backslash is
+ * dropped), "\" -> "\", "t" -> TAB, "n" -> LF, and a trailing lone
+ * backslash is kept as-is. A raw CR in a stored line passes through
+ * unesc unchanged (esc never writes one).
+ * channels(): ("all", "All") first, then the distinct non-blank
+ * channelKeys in first-seen order, label = channelLabel when
+ * non-blank else the channelKey itself. A record whose channelKey
+ * IS "all" renames the first entry's label (LinkedHashMap put —
+ * a faithful quirk, pinned in the harness, not a bug to fix).
+ * filter(): the query is trimmed then lowercased (Locale.US); a
+ * record passes when (channelKey == "all" OR its channelKey
+ * equals the requested key) AND (the query is empty OR it occurs
+ * as a case-insensitive substring of the message, the senderName,
+ * or the channelLabel). The channel comparison is exact — the
+ * channelKey argument is NOT trimmed or lowercased.
+ * formatPlainTextExport(): "# Linkpoint Chat Log — <account>
+ * (<channel>)\n# Entries: N\n\n" then one line per record:
+ * "[yyyy-MM-dd HH:mm:ss] [<channelLabel>] <You|sender>: <msg>\n".
+ * The timestamp is formatted in the device default timezone (C:
+ * localtime, the same rule as Android's SimpleDateFormat default);
+ * outgoing records render "You", incoming render the senderName,
+ * a blank senderName renders "Unknown". The em-dash in the header
+ * is U+2014. The default channel label is "All Channels".
+ *
+ * C deviations, named (D-C340-1): Kotlin lowercase(Locale.US)
+ * folds non-ASCII letters before the regex / the substring
+ * test; the C implementation folds ASCII A-Z only and treats
+ * each non-ASCII code point as ONE "_" in sanitizeKey (a
+ * multi-byte UTF-8 sequence is one char to the Kotlin regex,
+ * so "Jürgen" -> "j_rgen", not "j__rgen" — pinned in the
+ * harness). The sanitized-key result is therefore IDENTICAL
+ * for every input except a handful of exotic characters whose
+ * full Unicode lowercase yields an ASCII letter (e.g. U+212A
+ * KELVIN SIGN -> "k", which survives [a-z] on Android and
+ * becomes "_" here); no avatar-name character in practice is
+ * affected. The filter query, by contrast, matches non-ASCII
+ * exact-case only in C (Kotlin folds E -> e before contains).
+ * The deviation affects non-ASCII queries only; every Android
+ * test vector is ASCII and is reproduced verbatim.
+ *
+ * Field buffers ARE the ABI bound: the Kotlin fields are
+ * unbounded strings, but a C ABI needs fixed buffers. A shell
+ * that needs a longer message splits it before building the
+ * record — the Android store never splits. SL chat lines are
+ * <= 1023 chars, so LP_CHATLOG_MESSAGE_MAX (4096) has 4x
+ * headroom; channel keys/labels and sender names are far
+ * shorter than their caps in practice. A decoded line whose
+ * field exceeds its buffer is truncated to fit (the D261
+ * take(40) convention); the record is still returned.
+ *
+ * NOT the U-54 surface: lp_chat_history_* (above) is the
+ * SERVER-side cross-device history via caps
+ * (PersistentChatConversationsRequest /
+ * PersistentChatHistoryRequest); ChatLogStore is the LOCAL
+ * per-account transcript file. Different surfaces, different
+ * prefixes (lp_chatlog_ vs lp_chat_history_), no overlap and
+ * no shared file: U-54 archives live under
+ * ~/.config/linkpoint/chat_service_<resident>.csv, the chat log
+ * lives under ~/.config/linkpoint/chat_logs/<account>/
+ * transcript.log (see docs/C340-CHATLOG-PARAMETERS.md).
+ *
+ * Linux root_dir: the shell passes ~/.config/linkpoint/chat_logs
+ * (the XDG config dir the shell already uses for ao.conf and the
+ * camera presets file) as root_dir, so the on-disk layout is
+ * ~/.config/linkpoint/chat_logs/<sanitized account key>/
+ * transcript.log — the same <root>/<safe>/transcript.log shape
+ * as Android's filesDir/chat_logs/<safe>/transcript.log.
+ */
+
+#define LP_CHATLOG_CHANNEL_ALL   "all"
+#define LP_CHATLOG_CHANNEL_LOCAL "local"
+
+/* Retention constants (verbatim from the companion object). */
+#define LP_CHATLOG_MAX_LOG_BYTES     (4L * 1024L * 1024L) /* 4 MiB */
+#define LP_CHATLOG_MAX_RETAINED_LINES 8000
+
+/* ABI buffer bounds (see the "Field buffers ARE the ABI bound" note). */
+#define LP_CHATLOG_CHANNEL_KEY_MAX   64
+#define LP_CHATLOG_CHANNEL_LABEL_MAX 128
+#define LP_CHATLOG_SENDER_NAME_MAX   128
+#define LP_CHATLOG_MESSAGE_MAX       4096
+/* Recommended minimum out buffer for lp_chatlog_sanitize_key: the
+ * sanitized key is exactly as long as the trimmed input (1:1 char
+ * mapping), so the caller must size for its own input; 256 covers
+ * every account key the shell builds (grid key + avatar name). */
+#define LP_CHATLOG_SANITIZED_KEY_MAX 256
+
+/* One persisted transcript line (ChatLogRecord). timestamp_ms is
+ * milliseconds since the Unix epoch, as on Android. outgoing is 1
+ * for the user's own message ("You" in the export), 0 otherwise. */
+typedef struct LpChatLogRecord {
+    int64_t timestamp_ms;
+    char channel_key[LP_CHATLOG_CHANNEL_KEY_MAX];
+    char channel_label[LP_CHATLOG_CHANNEL_LABEL_MAX];
+    char sender_name[LP_CHATLOG_SENDER_NAME_MAX];
+    int32_t outgoing;
+    char message[LP_CHATLOG_MESSAGE_MAX];
+} LpChatLogRecord;
+
+/* One channels() entry: a distinct channelKey with its display label. */
+typedef struct LpChatLogChannel {
+    char key[LP_CHATLOG_CHANNEL_KEY_MAX];
+    char label[LP_CHATLOG_CHANNEL_LABEL_MAX];
+} LpChatLogChannel;
+
+/* lp_chatlog_sanitize_key — ChatLogStore.sanitizeKey, pure, computed
+ * FOR REAL by the stub: trim (chars <= U+0020, the Kotlin trim()
+ * rule), lowercase (ASCII A-Z; see D-C340-1), replace every char
+ * outside [a-z0-9._-] with "_", blank result -> "default". Returns
+ * LP_OK, LP_INVALID_ARGUMENT for a NULL raw/out, a zero out_len,
+ * or a result that does not fit (no truncation — size the buffer
+ * for the trimmed input, at least LP_CHATLOG_SANITIZED_KEY_MAX). */
+LpStatus lp_chatlog_sanitize_key(const char* raw, char* out,
+                                 size_t out_len);
+
+/* lp_chatlog_encode_record — ChatLogStore.encodeRecord, pure,
+ * computed FOR REAL by the stub: the tab-delimited 6-field line
+ * (no trailing newline — append adds it). Returns LP_OK,
+ * LP_INVALID_ARGUMENT for a NULL record/out, a zero out_len, or a
+ * line that does not fit (no truncation). */
+LpStatus lp_chatlog_encode_record(const LpChatLogRecord* record,
+                                  char* out, size_t out_len);
+
+/* lp_chatlog_decode_record — ChatLogStore.decodeRecord, pure,
+ * computed FOR REAL by the stub: 1 = decoded into out, 0 = the
+ * line is dropped (blank, fewer than 6 fields, bad timestamp),
+ * -1 = invalid arguments (NULL line/out). A line with more than
+ * 6 fields decodes with the message = field 6, extras ignored. */
+int lp_chatlog_decode_record(const char* line, LpChatLogRecord* out);
+
+/* lp_chatlog_channels — ChatLogStore.channels(), pure, computed FOR
+ * REAL by the stub: writes the ordered distinct channels into out
+ * ("All" first) and returns how many were written. Call with
+ * out == NULL and out_capacity == 0 to query the count without
+ * writing. Returns -1 for invalid arguments (NULL records with
+ * count > 0, a negative count, NULL out with capacity != 0, or a
+ * capacity too small to hold all channels — no partial write).
+ * count == 0 with records == NULL returns 1 (the "All" entry). */
+int lp_chatlog_channels(const LpChatLogRecord* records, int32_t count,
+                        LpChatLogChannel* out, int32_t out_capacity);
+
+/* lp_chatlog_filter — ChatLogStore.filter(), pure, computed FOR
+ * REAL by the stub: writes the matching records (in input order)
+ * into out and returns how many were written. Query is trimmed
+ * and case-folded (ASCII only — D-C340-1); channel_key "all"
+ * passes every channel, any other key must match exactly.
+ * Call with out == NULL and out_capacity == 0 to query the match
+ * count without writing. Returns -1 for invalid arguments (NULL
+ * records with count > 0, a negative count, NULL query or
+ * channel_key, NULL out with capacity != 0, or a capacity too
+ * small to hold all matches — no partial write). */
+int lp_chatlog_filter(const LpChatLogRecord* records, int32_t count,
+                      const char* query, const char* channel_key,
+                      LpChatLogRecord* out, int32_t out_capacity);
+
+/* lp_chatlog_format_plain_text_export — ChatLogStore.
+ * formatPlainTextExport(), pure, computed FOR REAL by the stub:
+ * writes the "# Linkpoint Chat Log — <account> (<channel>)\n#
+ * Entries: N\n\n[yyyy-MM-dd HH:mm:ss] [<channelLabel>]
+ * <You|sender>: <msg>\n..." text (local timezone, U+2014 em-dash)
+ * into out, NUL-terminated. Returns LP_OK, LP_INVALID_ARGUMENT
+ * for a NULL account_label/channel_label/out, a zero out_len, a
+ * NULL records with count > 0, a negative count, or text that does
+ * not fit (no truncation). count == 0 with records == NULL is
+ * allowed and exports the header only. */
+LpStatus lp_chatlog_format_plain_text_export(
+    const LpChatLogRecord* records, int32_t count,
+    const char* account_label, const char* channel_label,
+    char* out, size_t out_len);
+
+/* lp_chatlog_append — ChatLogStore.append(), session/file verb:
+ * skip blank (post-trim) messages, store the trimmed message, UTF-8
+ * append one encoded line + "\n" to <root_dir>/<sanitized account
+ * key>/transcript.log (creating parent directories), then trim the
+ * file to the last 8,000 lines when it exceeds 4 MiB. Returns LP_OK
+ * on success, LP_NOT_LINKED until the export lands,
+ * LP_INVALID_ARGUMENT for a NULL root_dir/account_key/record. */
+LpStatus lp_chatlog_append(const char* root_dir,
+                           const char* account_key,
+                           const LpChatLogRecord* record);
+
+/* lp_chatlog_load_all — ChatLogStore.loadAll(), session/file verb:
+ * decode every line of <root_dir>/<sanitized account key>/
+ * transcript.log, oldest first, into out (up to out_capacity);
+ * a missing file or any read error loads as empty. Writes the
+ * number of records loaded into *out_count. Returns LP_OK on
+ * success, LP_NOT_LINKED until the export lands (out_count is
+ * left untouched then), LP_INVALID_ARGUMENT for a NULL root_dir/
+ * account_key/out/out_count, a negative out_capacity, or a file
+ * with more records than out_capacity (no partial load). */
+LpStatus lp_chatlog_load_all(const char* root_dir,
+                             const char* account_key,
+                             LpChatLogRecord* out, int32_t out_capacity,
+                             int32_t* out_count);
+
+/* lp_chatlog_clear — ChatLogStore.clear(), session/file verb:
+ * delete <root_dir>/<sanitized account key>/transcript.log when it
+ * exists, no-op otherwise. Returns LP_OK on success, LP_NOT_LINKED
+ * until the export lands, LP_INVALID_ARGUMENT for a NULL root_dir
+ * or account_key. */
+LpStatus lp_chatlog_clear(const char* root_dir,
+                          const char* account_key);
+
+/* Freeze delta (recorded, NOT decided — the C-ABI claim owns the
+ * freeze): +3 counted names (the session verbs above) — pure
+ * helpers are NOT counted, per the header's standing convention
+ * (cf. the joystick / LOD / camera / D261 sections). The U-54
+ * chat-history names are untouched by this section. */
+
+/* Deliberately NOT declared here (do not add without a trunk-or-base
+ * source): no ChatScreen / WorldChatBar UI symbol (the channel
+ * picker, search field, and transcript list are Qt 6 shell UI —
+ * see docs/C340-CHATLOG-PARAMETERS.md); no Prefs wiring symbol
+ * (the a60b1d1c Prefs.kt +66/-1 delta is the Android preference
+ * surface, not a base verb); no share / SAF / CreateDocument
+ * symbol (Android-only export path — Linux exports through a
+ * Save dialog); no ViewerNotice symbol (does not exist — the
+ * export is a file, not a notice); no per-message delete/edit
+ * symbol (the store has append / loadAll / clear only); no
+ * retention-policy setter (4 MiB / 8,000 lines are constants,
+ * not prefs); no timestamp-format symbol (fixed
+ * "yyyy-MM-dd HH:mm:ss", local timezone); no D243 symbol
+ * (D243 is NOT landed anywhere); no AO-half symbol (cycle 339
+ * already landed the D261 AO surface). */
+
+
 }
 #endif
 

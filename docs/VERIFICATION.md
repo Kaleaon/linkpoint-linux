@@ -15805,3 +15805,99 @@ attachment link remain open on the Android side. The rest of
 a60b1d1c (ChatLogStore, SavedAccountProfiles, shopping tools,
 QuickPrefsDrawer, login changes, WorldScreen rework, core
 ViewerSession changes) is queued for cycles 340+.
+
+## Cycle 340 — ChatLogStore (chat-log filter + plain-text export) (Dec 8, 2026)
+
+Landed: ChatLogStore C ABI contract in include/linkpoint_base.h
+(LpChatLogRecord, LpChatLogChannel, CHANNEL_ALL "all" /
+CHANNEL_LOCAL "local", retention constants 4 MiB / 8,000 lines,
+7 pure helpers + 3 counted session verbs lp_chatlog_append /
+lp_chatlog_load_all / lp_chatlog_clear); tools/chatlog_harness.cpp
+(129 checks) + stub extension (pure companions computed FOR
+REAL, session/file verbs LP_NOT_LINKED) + CMake target;
+docs/C340-CHATLOG-PARAMETERS.md (Qt 6 consumption: transcript
+window with channel picker + search, XDG per-account
+~/.config/linkpoint/chat_logs/<account>/transcript.log, export
+via Save dialog — NO ViewerNotice equivalent, NO share/SAF
+path, NO per-message delete/edit); README.md (124 harnesses /
+12306 checks).
+
+Pinned from the Android blob, NOT from the brief alone:
+ChatLogStore.kt 5e2ffc127fba47783de2d6144c3b14450d3e5b0a
+(6,392 B / 168 lines), fetched fresh via the GitHub API from
+the a60b1d1c tree ac97d8af and SHA-verified this cycle. The
+model is mirrored as landed: append skips blank (post-trim)
+messages, stores the trimmed message, UTF-8-appends one line
++ "\n", then trims the file to the last 8,000 lines when it
+exceeds 4 MiB; loadAll loads a missing file (or any read
+error) as empty; clear deletes the file when present;
+sanitizeKey is trim + lowercase + [^a-z0-9._-] -> "_" with
+blank -> "default" (the SAME function the D261 AO profile
+store uses for "ao_profile_<safe>"); encode is the
+tab-delimited 6-field line (esc: \ -> \\, TAB -> \t, LF ->
+\n, CR stripped; encode does NOT trim); decode drops blank
+lines, <6 fields, and bad timestamps, takes the message =
+field 6 when there are extras, and treats outgoing as
+(field 5 == "1"); channels() lists ("all","All") first then
+distinct non-blank keys in first-seen order with the label
+falling back to the key; filter() trims + case-folds the
+query and substring-matches message / sender / channelLabel
+with an exact channel-key match ("all" passes all);
+formatPlainTextExport() writes the "# Linkpoint Chat Log —
+<account> (<channel>)" header + "[yyyy-MM-dd HH:mm:ss]
+[<channel>] <You|sender>: <msg>" lines in local time, blank
+sender -> "Unknown", message written RAW.
+
+Decisions this chunk: D-C340-1 — the C filter folds ASCII
+case only (a non-ASCII query matches exact-case in C where
+Kotlin would fold É -> é), and sanitizeKey treats each
+non-ASCII code point as ONE "_" (a multi-byte UTF-8 sequence
+is one char to the Kotlin regex), with the residual exotic
+exception of characters whose full Unicode lowercase yields
+an ASCII letter (U+212A KELVIN SIGN -> "k"); no avatar-name
+character in practice is affected. The fixed struct buffers
+ARE the ABI bound (message 4096, keys 64, labels/names 128);
+a decoded line whose field exceeds its buffer truncates to
+fit (the D261 take(40) convention) and the record is still
+returned. The chat-log file is NOT the U-54 archive
+(server-side history via caps, chat_service_<resident>.csv)
+— different surfaces, different files, never merged.
+
+One real catch owned in-cycle: the first harness run failed
+1/127 — "Jürgen" sanitized to "j__rgen" in the byte-wise C
+loop but "j_rgen" in Kotlin (ü is one char, two UTF-8
+bytes). The stub is now UTF-8 code-point aware (one "_" per
+character, one "_" per stray byte on invalid sequences) and
+the harness pins the 2-byte, 3-byte (€), and 4-byte (emoji)
+cases; the failure was a stub bug, not a harness error.
+Two checks were added with the fix (127 -> 129).
+
+Verified: chatlog_harness compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) + runs, 129/129 [ok]
+(sanitize 22, encode 11, decode round-trip 8, decode drops
+9, decode tolerance 16, over-long truncation 2, channels
+21, filter 16, export 11, session verbs 13); full suite TOTAL
+12306 [ok] across 124 harnesses (12177 cycle-339 baseline +
+129 chatlog — exact; sorted diff vs
+scratch-c338-linux/run_all.log shows zero drift, the only
+changed lines are the TOTAL line and the new
+chatlog_harness line), 0 "[FAIL]" lines anywhere, zero
+compile warnings, all exits 0. Run log at goal
+hidden_files/scratch-c340-linux/run_all.log (binaries removed
+after the run, logs kept; the stub was compiled once to
+stub.o and reused). Local OpenSim answers on 127.0.0.1:9000
+(HTTP 404 = grid listening; grid was UP at cycle start and
+at cycle close, no restore needed). Nothing downloaded. Disk
+55 GB free at cycle close — AT the 55 GB floor (55 GB at
+cycle start; this cycle's own footprint is ~70 KB of sources).
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base
+.so link (no C ABI export yet — the stub proves the contract
+only; the real .so must reproduce the encode/decode/filter/
+export vectors); live chat-log legs (append-then-load
+round-trip, 4 MiB trim at 8,000 lines, export of a filtered
+live log, clear) wait on the .so + Qt 6. Presence (Away/Busy
+auto-reply) and NotecardEncoder are NOT in this contract
+(queued follow-ups). The rest of a60b1d1c (SavedAccountProfiles,
+shopping tools, QuickPrefsDrawer, login changes, WorldScreen
+rework, core ViewerSession changes) is queued for cycles 341+.
