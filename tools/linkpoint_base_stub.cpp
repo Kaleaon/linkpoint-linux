@@ -40788,4 +40788,185 @@ int32_t lp_active_content_more_settings_redirect(
     return open_settings_requested != 0 ? 1 : 0;
 }
 
+/* ---- Mirror cycle 358: LoginScreen NavChrome headers +
+ * form containers + CRT overlay mount (pure) ---- */
+
+LpLoginPackKind lp_login_pack_kind_for_chrome(
+    LpLayoutNavChrome chrome) {
+    switch (chrome) {
+        case LP_NAV_CHROME_PIP_BOY:
+            return LP_LOGIN_PACK_PIP_BOY;
+        case LP_NAV_CHROME_STARGATE_COMMAND:
+            return LP_LOGIN_PACK_STARGATE_COMMAND;
+        case LP_NAV_CHROME_LIQUID_GLASS:
+            return LP_LOGIN_PACK_LIQUID_GLASS;
+        case LP_NAV_CHROME_M3_EXPRESSIVE:
+            return LP_LOGIN_PACK_M3_EXPRESSIVE;
+        default:
+            return LP_LOGIN_PACK_NONE;
+    }
+}
+
+static int login_chrome_known(LpLayoutNavChrome chrome) {
+    return chrome >= LP_NAV_CHROME_NONE &&
+           chrome <= LP_NAV_CHROME_COMPACT_DOCK;
+}
+
+LpStatus lp_login_header_for_pack(LpLayoutNavChrome chrome,
+                                  int32_t crt_enabled,
+                                  LpLoginHeader* out) {
+    if (out == nullptr || !login_chrome_known(chrome))
+        return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->kind = lp_login_pack_kind_for_chrome(chrome);
+    switch (out->kind) {
+        case LP_LOGIN_PACK_PIP_BOY:
+            std::snprintf(out->title, sizeof(out->title), "%s",
+                          LP_LOGIN_HEADER_TITLE_PIP_BOY);
+            out->title_role = LP_LOGIN_COLOR_PRIMARY;
+            std::snprintf(out->badge, sizeof(out->badge), "%s",
+                          crt_enabled == 1
+                              ? LP_LOGIN_HEADER_CRT_BADGE_ON
+                              : LP_LOGIN_HEADER_CRT_BADGE_OFF);
+            out->badge_role = LP_LOGIN_COLOR_SECONDARY;
+            out->divider_thickness_dp =
+                LP_LOGIN_HEADER_DIVIDER_THICKNESS_DP;
+            out->divider_alpha = LP_LOGIN_HEADER_DIVIDER_ALPHA;
+            out->divider_role = LP_LOGIN_COLOR_PRIMARY;
+            out->header_spacing_dp = LP_LOGIN_HEADER_SPACING_DP;
+            std::snprintf(out->test_tag, sizeof(out->test_tag),
+                          "%s", LP_LOGIN_HEADER_TAG_PIP_BOY);
+            break;
+        case LP_LOGIN_PACK_STARGATE_COMMAND:
+            std::snprintf(out->title, sizeof(out->title), "%s",
+                          LP_LOGIN_HEADER_TITLE_STARGATE);
+            out->title_role = LP_LOGIN_COLOR_PRIMARY;
+            out->chevron_count = LP_LOGIN_HEADER_CHEVRON_COUNT;
+            out->chevron_center_height_dp =
+                LP_LOGIN_HEADER_CHEVRON_CENTER_HEIGHT_DP;
+            out->chevron_height_dp =
+                LP_LOGIN_HEADER_CHEVRON_HEIGHT_DP;
+            out->chevron_primary_mask =
+                LP_LOGIN_HEADER_CHEVRON_PRIMARY_MASK;
+            out->chevron_secondary_alpha =
+                LP_LOGIN_HEADER_CHEVRON_SECONDARY_ALPHA;
+            out->header_spacing_dp = LP_LOGIN_HEADER_SPACING_DP;
+            std::snprintf(out->test_tag, sizeof(out->test_tag),
+                          "%s", LP_LOGIN_HEADER_TAG_STARGATE);
+            break;
+        case LP_LOGIN_PACK_LIQUID_GLASS:
+            std::snprintf(out->title, sizeof(out->title), "%s",
+                          LP_LOGIN_HEADER_TITLE_LIQUID_GLASS);
+            out->title_role =
+                LP_LOGIN_COLOR_ON_PRIMARY_CONTAINER;
+            out->pill_radius_dp = LP_LOGIN_HEADER_PILL_RADIUS_DP;
+            out->pill_fill_alpha =
+                LP_LOGIN_HEADER_PILL_FILL_ALPHA_LIQUID_GLASS;
+            out->pill_fill_role =
+                LP_LOGIN_COLOR_PRIMARY_CONTAINER;
+            out->pill_border_thickness_dp =
+                LP_LOGIN_HEADER_PILL_BORDER_THICKNESS_DP;
+            out->pill_border_alpha =
+                LP_LOGIN_HEADER_PILL_BORDER_ALPHA_LIQUID_GLASS;
+            out->pill_border_role = LP_LOGIN_COLOR_ON_SURFACE;
+            out->text_pad_h_dp = LP_LOGIN_HEADER_TEXT_PAD_H_DP;
+            out->text_pad_v_dp = LP_LOGIN_HEADER_TEXT_PAD_V_DP;
+            std::snprintf(out->test_tag, sizeof(out->test_tag),
+                          "%s", LP_LOGIN_HEADER_TAG_LIQUID_GLASS);
+            break;
+        case LP_LOGIN_PACK_M3_EXPRESSIVE:
+            std::snprintf(out->title, sizeof(out->title), "%s",
+                          LP_LOGIN_HEADER_TITLE_M3_EXPRESSIVE);
+            out->title_role =
+                LP_LOGIN_COLOR_ON_PRIMARY_CONTAINER;
+            out->pill_radius_dp = LP_LOGIN_HEADER_PILL_RADIUS_DP;
+            out->pill_fill_alpha =
+                LP_LOGIN_HEADER_PILL_FILL_ALPHA_M3;
+            out->pill_fill_role =
+                LP_LOGIN_COLOR_PRIMARY_CONTAINER;
+            out->text_pad_h_dp = LP_LOGIN_HEADER_TEXT_PAD_H_DP;
+            out->text_pad_v_dp = LP_LOGIN_HEADER_TEXT_PAD_V_DP;
+            std::snprintf(out->test_tag, sizeof(out->test_tag),
+                          "%s", LP_LOGIN_HEADER_TAG_M3_EXPRESSIVE);
+            break;
+        default:
+            break;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_login_container_for_pack(LpLayoutNavChrome chrome,
+                                     LpLoginContainer* out) {
+    if (out == nullptr || !login_chrome_known(chrome))
+        return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->kind = lp_login_pack_kind_for_chrome(chrome);
+    out->inner_spacing_dp = 0.0f;
+    switch (out->kind) {
+        case LP_LOGIN_PACK_PIP_BOY:
+            out->corner_radius_dp = 3.0f;
+            out->border_thickness_dp = 1.5f;
+            out->border_alpha = 0.78f;
+            out->border_role = LP_LOGIN_COLOR_PRIMARY;
+            out->surface_role = LP_LOGIN_COLOR_BACKGROUND;
+            out->surface_alpha = 1.0f;
+            out->content_role = LP_LOGIN_COLOR_ON_BACKGROUND;
+            out->padding_dp = 20.0f;
+            out->inner_spacing_dp =
+                LP_LOGIN_CONTAINER_INNER_SPACING_DP;
+            break;
+        case LP_LOGIN_PACK_STARGATE_COMMAND:
+            out->corner_radius_dp = 4.0f;
+            out->border_thickness_dp = 1.5f;
+            out->border_alpha = 0.60f;
+            out->border_role = LP_LOGIN_COLOR_PRIMARY;
+            out->surface_role =
+                LP_LOGIN_COLOR_SURFACE_CONTAINER_LOW;
+            out->surface_alpha = 1.0f;
+            out->content_role = LP_LOGIN_COLOR_ON_SURFACE;
+            out->padding_dp = 20.0f;
+            out->inner_spacing_dp =
+                LP_LOGIN_CONTAINER_INNER_SPACING_DP;
+            break;
+        case LP_LOGIN_PACK_LIQUID_GLASS:
+            out->corner_radius_dp = 28.0f;
+            out->border_thickness_dp = 1.0f;
+            out->border_alpha = 0.22f;
+            out->border_role = LP_LOGIN_COLOR_ON_SURFACE;
+            out->surface_role = LP_LOGIN_COLOR_SURFACE;
+            out->surface_alpha = 0.86f;
+            out->content_role = LP_LOGIN_COLOR_ON_SURFACE;
+            out->padding_dp = 22.0f;
+            out->inner_spacing_dp =
+                LP_LOGIN_CONTAINER_INNER_SPACING_DP;
+            break;
+        case LP_LOGIN_PACK_M3_EXPRESSIVE:
+            out->corner_radius_dp = 24.0f;
+            out->border_thickness_dp = 1.0f;
+            out->border_alpha = 0.75f;
+            out->border_role = LP_LOGIN_COLOR_OUTLINE_VARIANT;
+            out->surface_role =
+                LP_LOGIN_COLOR_SURFACE_CONTAINER_LOW;
+            out->surface_alpha = 1.0f;
+            out->content_role = LP_LOGIN_COLOR_ON_SURFACE;
+            out->padding_dp = 22.0f;
+            out->inner_spacing_dp =
+                LP_LOGIN_CONTAINER_INNER_SPACING_DP;
+            break;
+        default:
+            break;
+    }
+    return LP_OK;
+}
+
+int32_t lp_login_crt_overlay_enabled(LpLayoutNavChrome chrome,
+                                     int32_t crt_enabled) {
+    /* Same one-rule predicate as
+     * lp_designpackshells_crt_overlay_active (R5):
+     * PIP_BOY only, and only when the effective state
+     * is ON. UNSET (-1) reads as OFF. */
+    return (chrome == LP_NAV_CHROME_PIP_BOY &&
+            crt_enabled == 1) ? 1 : 0;
+}
+
 } // extern "C"

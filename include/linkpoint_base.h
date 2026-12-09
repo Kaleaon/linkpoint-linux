@@ -53964,6 +53964,391 @@ LpStatus lp_active_content_radar_defaults(
 int32_t lp_active_content_more_settings_redirect(
     int32_t open_settings_requested);
 
+/* =====================================================================
+ * Mirror cycle 358 (Dec 9, 2026): LoginScreen NavChrome
+ * login headers + form containers + CRT overlay mount
+ * (Android a60b1d1c "feat(viewer): add new UI layout
+ * packs and movement preferences", v2.0.0.106
+ * "Linkpoint 2.0.4", LIVE; remote Android main
+ * d7557524; parent
+ * cea65f1af32c09f2a428309244150adcc2b96224).
+ * Depends on R1 (cycle 349), R2 (cycle 350), R3
+ * (cycle 351), R4 (cycle 352) and R5 (cycle 353):
+ * the NavChrome enum (cycle 337, completed cycle
+ * 348), the chrome -> shell dispatch (cycle 353,
+ * lp_designpackshells_shell_for_chrome), the CRT
+ * reconciliation (cycle 353, D-C353-4) and the
+ * movement dispatch (cycle 346, LpMovementInput /
+ * lp_movement_dispatch) are consumed here, not
+ * re-landed.
+ *
+ * THE GAP THIS CLOSES: cycles 337-357 landed the
+ * chrome enum, the shell dispatch, the radar scope,
+ * the More hub and the activeContent dispatcher —
+ * but no login header or login form-container symbol
+ * existed anywhere. Grep over the header before this
+ * cycle found no LpLoginHeader / LpLoginContainer /
+ * lp_login_header / lp_login_container /
+ * lp_login_crt symbol: the per-pack login header
+ * (title / CRT badge / chevron strip / pill), the
+ * per-pack form container (corner / border /
+ * padding) and the Pip-Boy-only CRT mount had no
+ * contract symbol. This section lands exactly those
+ * 150 lines — headers + containers + CRT mount —
+ * nothing else on the login screen.
+ *
+ * What changed (all line numbers are head-blob lines;
+ * LoginScreen.kt head blob
+ * 1c75ea8fae77a5dd0171a593657753d2eeff7c86,
+ * 56,521 B, 1,219 lines, vs parent blob
+ * 68699d1aee00c4f686b38b6fef40ae5dcfc69e51,
+ * 46,412 B, 1,014 lines; both blobs re-fetched
+ * FRESH via gh_fetch.py this cycle and SHA-1
+ * verified locally, both MATCH; the file diff is
+ * +205 / -0, of which this cycle lands +150):
+ *  - HEADERS (LoginScreen.kt :275-:417, the `when
+ *    (layout.navChrome)` at :275; the four new arms
+ *    are +87 lines): PIP_BOY :330 (Column, spacedBy
+ *    6 dp, testTag "login_header_pipboy": a
+ *    SpaceBetween Row with "[ LINKPOINT OS //
+ *    SIGN IN ]" (labelSmall, primary) + "CRT:ON" /
+ *    "CRT:OFF" (labelSmall, secondary, from
+ *    crtEnabled, :96) over a 1.5 dp HorizontalDivider
+ *    in primary at alpha 0.72); STARGATE_COMMAND
+ *    :356 (Column, spacedBy 6 dp, testTag
+ *    "login_header_stargate": a 7-chevron Row,
+ *    spacedBy 4 dp — each box weight 1f, height 6 dp
+ *    at idx 3 (centre) else 4 dp, 1 dp corner,
+ *    primary at idx 0/3/6, secondary alpha 0.55
+ *    elsewhere — over "SGC DIALING CONSOLE // GRID
+ *    LINK", labelSmall, primary); LIQUID_GLASS :388
+ *    (Surface, 999 dp pill, primaryContainer alpha
+ *    0.52, 1 dp border onSurface alpha 0.18, testTag
+ *    "login_header_liquid_glass": "Liquid Glass ·
+ *    Grid Access", labelSmall, onPrimaryContainer,
+ *    padding 12 dp horizontal / 4 dp vertical);
+ *    M3_EXPRESSIVE :403 (Surface, 999 dp pill,
+ *    primaryContainer full, testTag
+ *    "login_header_m3_expressive": "EXPRESSIVE
+ *    VIEWER", labelSmall, onPrimaryContainer,
+ *    padding 12 dp horizontal / 4 dp vertical).
+ *    The else arm (:417) is `else -> Unit` — the 8
+ *    legacy chromes keep their existing header; this
+ *    section does NOT restyle legacy (D-C358-1).
+ *  - CONTAINERS (LoginScreen.kt :819-:916, the
+ *    `when (layout.navChrome)` at :819 wrapping
+ *    formContent in a per-pack Surface; the four new
+ *    arms are +60 lines): PIP_BOY :843 (3 dp
+ *    radius, background, onBackground, 1.5 dp border
+ *    primary alpha 0.78, padding 20 dp);
+ *    STARGATE_COMMAND :858 (4 dp radius,
+ *    surfaceContainerLow, onSurface, 1.5 dp border
+ *    primary alpha 0.60, padding 20 dp);
+ *    LIQUID_GLASS :873 (28 dp radius, surface alpha
+ *    0.86, onSurface, 1 dp border onSurface alpha
+ *    0.22, padding 22 dp); M3_EXPRESSIVE :888
+ *    (24 dp radius, surfaceContainerLow, onSurface,
+ *    1 dp border outlineVariant alpha 0.75, padding
+ *    22 dp). Every arm's inner Column is padding
+ *    as above with verticalArrangement spacedBy
+ *    12 dp and content = formContent. The else arm
+ *    (:903) is the pre-existing legacy Surface —
+ *    its geometry is NOT pinned by this diff and is
+ *    NOT re-landed (D-C358-1).
+ *  - CRT MOUNT (LoginScreen.kt :1085-:1087, +3
+ *    lines): `if (layout.navChrome ==
+ *    NavChrome.PIP_BOY) CrtScanlineOverlay(enabled =
+ *    crtEnabled)` — Pip-Boy ONLY, per the cycle-353
+ *    CRT reconciliation (one rule, default TRUE at
+ *    every layer, Pip-Boy only, D-C353-4). The
+ *    crtEnabled val is :96 (`val crtEnabled =
+ *    LocalCrtEffectsEnabled.current`, + the
+ *    LocalCrtEffectsEnabled import) — the badge and
+ *    the mount both read it.
+ *  - NOT in this cycle (the rest of the +205 diff):
+ *    the saved-accounts chip row (+50, :439-:489 —
+ *    cycle 341 owns it; the `savedAccounts` val and
+ *    the SwitchAccount / horizontalScroll imports
+ *    are NOT re-landed, D-C358-4) and the 5 import /
+ *    blank lines around it.
+ *
+ * Decisions (named in the header):
+ *  D-C358-1 Headers + containers are pure chrome ->
+ *    geometry tables for the 4 new chromes ONLY.
+ *    The 8 legacy chromes return kind NONE with an
+ *    empty title / badge / testTag and zeroed
+ *    geometry — "keep the existing header /
+ *    container", not a restyle. The legacy else-arm
+ *    Surface geometry is unpinned (it predates this
+ *    diff) and is NOT re-landed.
+ *  D-C358-2 Colours are roles, never ARGB
+ *    (LpLoginColorRole, a per-section role enum on
+ *    the LpMoreColorRole precedent — it carries
+ *    PRIMARY_CONTAINER / ON_PRIMARY_CONTAINER,
+ *    which LpNavChromeColorRole lacks). Alphas are
+ *    floats taken verbatim from the diff.
+ *  D-C358-3 CRT badge + mount ride crtEnabled with
+ *    the D-C353-4 convention: UNSET (-1) reads as
+ *    OFF ("CRT:OFF"); the mount predicate
+ *    lp_login_crt_overlay_enabled is the SAME
+ *    one-rule predicate as
+ *    lp_designpackshells_crt_overlay_active
+ *    (Pip-Boy-only + crt == 1) applied at the
+ *    LoginScreen mount point (:1085-:1087); the
+ *    harness cross-checks the two agree for every
+ *    chrome x crt state in {-1, 0, 1}. The host
+ *    default stays 1 (lp_designpackshells_crt_
+ *    host_default); the pure helpers read UNSET as
+ *    OFF until the host verb runs.
+ *  D-C358-4 The saved-accounts chip row is NOT
+ *    landed (cycle 341): no saved-account symbol,
+ *    no chip symbol, no SwitchAccount import in
+ *    this section. The `crtEnabled` val (:96) +
+ *    LocalCrtEffectsEnabled import ARE this
+ *    cycle's CRT prerequisites (badge + mount).
+ *  D-C358-5 Forward/back untouched — grep over
+ *    LoginScreen-head.kt for setMovement /
+ *    lp_movement / joystick returns zero hits; no
+ *    dispatch symbol is declared or touched;
+ *    LpMovementInput keeps fwd and turn as
+ *    SEPARATE int32 fields and lp_movement_dispatch
+ *    is unchanged. This piece adds NO style-change
+ *    call site (headers / containers / CRT mount
+ *    only — no setLayout / setPalette), so the
+ *    D-C350-6 NEUTRAL-reset rule is restated, not
+ *    re-landed: no reset is owed by this piece.
+ *  D-C358-6 V-910.1 stands, not touched — LCARS
+ *    chat-bar input 20/10/20/10 + feed 16/8/8/8
+ *    re-pinned in the harness as non-regression;
+ *    the login header / container does not touch
+ *    WorldChatBar.
+ *  D-C358-7 OUT OF SCOPE, no symbol: the login
+ *    button, the MFA flow, checkboxes, the footer,
+ *    error handling, the start-location control.
+ *    The login screen + start-location control are
+ *    otherwise untouched.
+ *  D-C358-8 Fixed buffers are the ABI bound (title
+ *    64, badge 16, testTag 48; string helpers are
+ *    the struct fields themselves, so no separate
+ *    string function — the struct fill returns
+ *    LP_INVALID_ARGUMENT on a NULL out).
+ *  D-C358-9 Spacing: the header Column spacing is
+ *    6 dp on the two Column headers (Pip-Boy /
+ *    Stargate); the container inner spacing is
+ *    12 dp on all four packs; pill text padding is
+ *    12 dp horizontal / 4 dp vertical on both
+ *    pills.
+ *  D-C358-10 The Stargate header chevron row is 7
+ *    boxes, weight 1f each, heights 6 dp centre /
+ *    4 dp others, primary at idx 0/3/6 (mask
+ *    0b1001001 = 73), secondary alpha 0.55
+ *    elsewhere. This is the LOGIN-HEADER strip —
+ *    NOT the R5 shell chevron strip
+ *    (lp_designpackshells_chevron_strip: count 7,
+ *    height 10 dp, gap 6 dp, tip 4 dp): different
+ *    geometry, different surface; do not confuse
+ *    them.
+ *
+ * FORWARD/BACK on Linux is UNTOUCHED by this
+ * contract: no movement symbol is declared or
+ * touched. This section adds NO session verb —
+ * the header / container / CRT mount are pure
+ * geometry read from the chrome + the crt state
+ * the shell already holds. The pure companions are
+ * computed FOR REAL by the stub.
+ *
+ * Deliberately NOT declared here (do not add
+ * without a trunk-or-base source): no login-button
+ * symbol, no MFA symbol, no checkbox symbol, no
+ * footer symbol, no error-handling symbol, no
+ * start-location symbol, no saved-accounts chip
+ * symbol, no legacy-header / legacy-container
+ * geometry symbol (the else arms predate this
+ * diff), no Qt widget / Filament / renderer symbol,
+ * no setMovement dispatch symbol. */
+
+/* One login pack kind: the LoginScreen `when
+ * (layout.navChrome)` arm (LoginScreen.kt :330 /
+ * :356 / :388 / :403 for headers, :843 / :858 /
+ * :873 / :888 for containers). NONE means a legacy
+ * chrome — keep the existing header / container. */
+typedef enum LpLoginPackKind {
+    LP_LOGIN_PACK_NONE = 0,
+    LP_LOGIN_PACK_PIP_BOY = 1,
+    LP_LOGIN_PACK_STARGATE_COMMAND = 2,
+    LP_LOGIN_PACK_LIQUID_GLASS = 3,
+    LP_LOGIN_PACK_M3_EXPRESSIVE = 4
+} LpLoginPackKind;
+
+/* Login colour roles (D-C358-2): the roles this
+ * section's header / container arms read. PRIMARY_
+ * CONTAINER / ON_PRIMARY_CONTAINER are the pill
+ * fill / pill text roles (LoginScreen.kt :388 /
+ * :403); LpNavChromeColorRole has no members for
+ * them, so this section carries its own enum on
+ * the LpMoreColorRole precedent. */
+typedef enum LpLoginColorRole {
+    LP_LOGIN_COLOR_PRIMARY = 0,
+    LP_LOGIN_COLOR_SECONDARY = 1,
+    LP_LOGIN_COLOR_PRIMARY_CONTAINER = 2,
+    LP_LOGIN_COLOR_ON_PRIMARY_CONTAINER = 3,
+    LP_LOGIN_COLOR_ON_SURFACE = 4,
+    LP_LOGIN_COLOR_SURFACE = 5,
+    LP_LOGIN_COLOR_SURFACE_CONTAINER_LOW = 6,
+    LP_LOGIN_COLOR_BACKGROUND = 7,
+    LP_LOGIN_COLOR_ON_BACKGROUND = 8,
+    LP_LOGIN_COLOR_OUTLINE_VARIANT = 9
+} LpLoginColorRole;
+
+/* Login header titles (LoginScreen.kt :343 / :382 /
+ * :396 / :410). */
+#define LP_LOGIN_HEADER_TITLE_PIP_BOY "[ LINKPOINT OS // SIGN IN ]"
+#define LP_LOGIN_HEADER_TITLE_STARGATE "SGC DIALING CONSOLE // GRID LINK"
+#define LP_LOGIN_HEADER_TITLE_LIQUID_GLASS "Liquid Glass · Grid Access"
+#define LP_LOGIN_HEADER_TITLE_M3_EXPRESSIVE "EXPRESSIVE VIEWER"
+
+/* CRT badge strings (LoginScreen.kt :348):
+ * "CRT:ON" iff crtEnabled, else "CRT:OFF". */
+#define LP_LOGIN_HEADER_CRT_BADGE_ON "CRT:ON"
+#define LP_LOGIN_HEADER_CRT_BADGE_OFF "CRT:OFF"
+
+/* Login header testTags (LoginScreen.kt :334 / :360 /
+ * :393 / :407). */
+#define LP_LOGIN_HEADER_TAG_PIP_BOY "login_header_pipboy"
+#define LP_LOGIN_HEADER_TAG_STARGATE "login_header_stargate"
+#define LP_LOGIN_HEADER_TAG_LIQUID_GLASS "login_header_liquid_glass"
+#define LP_LOGIN_HEADER_TAG_M3_EXPRESSIVE "login_header_m3_expressive"
+
+/* Header geometry (LoginScreen.kt :330-:414):
+ * divider 1.5 dp / alpha 0.72 (Pip-Boy); chevron
+ * row 7 boxes, centre 6 dp, others 4 dp, primary
+ * mask 0b1001001 (idx 0/3/6), secondary alpha 0.55
+ * (Stargate); pill radius 999 dp; pill text padding
+ * 12 dp horizontal / 4 dp vertical; header Column
+ * spacing 6 dp. */
+#define LP_LOGIN_HEADER_DIVIDER_THICKNESS_DP 1.5f
+#define LP_LOGIN_HEADER_DIVIDER_ALPHA 0.72f
+#define LP_LOGIN_HEADER_CHEVRON_COUNT 7
+#define LP_LOGIN_HEADER_CHEVRON_CENTER_HEIGHT_DP 6.0f
+#define LP_LOGIN_HEADER_CHEVRON_HEIGHT_DP 4.0f
+#define LP_LOGIN_HEADER_CHEVRON_PRIMARY_MASK 73
+#define LP_LOGIN_HEADER_CHEVRON_SECONDARY_ALPHA 0.55f
+#define LP_LOGIN_HEADER_PILL_RADIUS_DP 999.0f
+#define LP_LOGIN_HEADER_PILL_FILL_ALPHA_LIQUID_GLASS 0.52f
+#define LP_LOGIN_HEADER_PILL_FILL_ALPHA_M3 1.0f
+#define LP_LOGIN_HEADER_PILL_BORDER_THICKNESS_DP 1.0f
+#define LP_LOGIN_HEADER_PILL_BORDER_ALPHA_LIQUID_GLASS 0.18f
+#define LP_LOGIN_HEADER_SPACING_DP 6.0f
+#define LP_LOGIN_HEADER_TEXT_PAD_H_DP 12.0f
+#define LP_LOGIN_HEADER_TEXT_PAD_V_DP 4.0f
+
+/* Container geometry (LoginScreen.kt :843-:902):
+ * inner Column spacing 12 dp on all four packs. */
+#define LP_LOGIN_CONTAINER_INNER_SPACING_DP 12.0f
+
+/* One login header: the per-pack header geometry
+ * (LoginScreen.kt :330-:414). For kind NONE (a
+ * legacy chrome) every field is empty / zero —
+ * keep the existing header (D-C358-1). */
+typedef struct LpLoginHeader {
+    LpLoginPackKind kind;
+    char title[64];
+    LpLoginColorRole title_role;
+    char badge[16];
+    LpLoginColorRole badge_role;
+    float divider_thickness_dp;
+    float divider_alpha;
+    LpLoginColorRole divider_role;
+    int32_t chevron_count;
+    float chevron_center_height_dp;
+    float chevron_height_dp;
+    int32_t chevron_primary_mask;
+    float chevron_secondary_alpha;
+    float pill_radius_dp;
+    float pill_fill_alpha;
+    LpLoginColorRole pill_fill_role;
+    float pill_border_thickness_dp;
+    float pill_border_alpha;
+    LpLoginColorRole pill_border_role;
+    float header_spacing_dp;
+    float text_pad_h_dp;
+    float text_pad_v_dp;
+    char test_tag[48];
+} LpLoginHeader;
+
+/* One login form container: the per-pack Surface
+ * wrapping formContent (LoginScreen.kt :843-:902).
+ * For kind NONE (a legacy chrome) every field is
+ * empty / zero — the legacy else-arm Surface
+ * geometry is unpinned (D-C358-1). */
+typedef struct LpLoginContainer {
+    LpLoginPackKind kind;
+    float corner_radius_dp;
+    float border_thickness_dp;
+    float border_alpha;
+    LpLoginColorRole border_role;
+    LpLoginColorRole surface_role;
+    float surface_alpha;
+    LpLoginColorRole content_role;
+    float padding_dp;
+    float inner_spacing_dp;
+} LpLoginContainer;
+
+/*
+ * lp_login_pack_kind_for_chrome — the LoginScreen
+ * `when (layout.navChrome)` arm as a pure table:
+ * PIP_BOY / STARGATE_COMMAND / LIQUID_GLASS /
+ * M3_EXPRESSIVE for the four new chromes, NONE for
+ * every other chrome (the 8 legacy chromes + NONE
+ * itself + any out-of-range value — the Kotlin
+ * else arm covers them all). Pure.
+ */
+LpLoginPackKind lp_login_pack_kind_for_chrome(
+    LpLayoutNavChrome chrome);
+
+/*
+ * lp_login_header_for_pack — the per-pack login
+ * header (LoginScreen.kt :330-:414): title / badge
+ * / divider / chevron strip / pill geometry for the
+ * chrome, with the CRT badge from crt_enabled
+ * ("CRT:ON" iff crt_enabled == 1, else "CRT:OFF";
+ * UNSET -1 reads as OFF, D-C353-4 / D-C358-3).
+ * For a legacy chrome the struct is kind NONE with
+ * empty / zeroed fields (keep the existing header,
+ * D-C358-1). Pure. Returns LP_INVALID_ARGUMENT
+ * for a NULL out or an out-of-range chrome.
+ */
+LpStatus lp_login_header_for_pack(LpLayoutNavChrome chrome,
+                                  int32_t crt_enabled,
+                                  LpLoginHeader* out);
+
+/*
+ * lp_login_container_for_pack — the per-pack login
+ * form container (LoginScreen.kt :843-:902): corner
+ * / border / surface / content / padding for the
+ * chrome, inner spacing 12 dp on all four packs.
+ * For a legacy chrome the struct is kind NONE with
+ * zeroed fields (the legacy else-arm Surface
+ * geometry is unpinned, D-C358-1). Pure. Returns
+ * LP_INVALID_ARGUMENT for a NULL out or an
+ * out-of-range chrome.
+ */
+LpStatus lp_login_container_for_pack(LpLayoutNavChrome chrome,
+                                     LpLoginContainer* out);
+
+/*
+ * lp_login_crt_overlay_enabled — 1 iff the
+ * LoginScreen mounts CrtScanlineOverlay
+ * (LoginScreen.kt :1085-:1087): chrome ==
+ * PIP_BOY AND crt_enabled == 1. Pip-Boy ONLY
+ * (D-C353-4 / D-C358-3); UNSET (-1) and 0 both
+ * read as 0. This is the same one-rule predicate
+ * as lp_designpackshells_crt_overlay_active
+ * applied at the LoginScreen mount point. Pure.
+ */
+int32_t lp_login_crt_overlay_enabled(LpLayoutNavChrome chrome,
+                                     int32_t crt_enabled);
+
 }
 #endif
 

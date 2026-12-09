@@ -2726,3 +2726,23 @@ add_executable(activecontent_harness
     tools/activecontent_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(activecontent_harness PRIVATE include)
+
+# loginheader_harness — mirror cycle 358 (Dec 9, 2026):
+# Android a60b1d1c LoginScreen NavChrome login headers
+# (+87: PIP_BOY / STARGATE_COMMAND / LIQUID_GLASS /
+# M3_EXPRESSIVE title + CRT badge + chevron strip + pill)
+# + form containers (+60: per-pack Surface corner /
+# border / surface / padding, inner spacing 12 dp) +
+# CRT overlay mount (+3: Pip-Boy-only, crtEnabled).
+# The pure helpers are computed FOR REAL by the stub
+# (180 checks); there are ZERO counted session verbs
+# in this section — the header / container / CRT mount
+# are pure geometry read from the chrome + the crt
+# state the shell already holds. Same standing as the
+# other harnesses: a CONTRACT CHECK ONLY. No Qt 6
+# build, no Filament on this VM, no live leg (see
+# docs/C358-LOGINHEADER-PARAMETERS.md).
+add_executable(loginheader_harness
+    tools/loginheader_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(loginheader_harness PRIVATE include)
