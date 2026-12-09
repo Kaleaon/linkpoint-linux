@@ -15631,3 +15631,64 @@ rendering) waits on the .so + Qt 6. The rest of a60b1d1c
 ChatLogStore, SavedAccountProfiles, shopping tools,
 QuickPrefsDrawer, login changes, WorldScreen rework, core
 ViewerSession changes) is queued for cycles 338+.
+
+## Cycle 338 — movement preferences + VirtualTouchJoystick (Dec 8, 2026)
+
+Mirror target: movement preferences + VirtualTouchJoystick from
+Android remote commit a60b1d1c "feat(viewer): add new UI layout
+packs and movement preferences" (parent cea65f1a; remote Android
+main d7557524, v2.0.0.106 "Linkpoint 2.0.4", LIVE). First bounded
+piece of the rest of a60b1d1c; cycle 337 already mirrored its
+theme data (remote linux 3d25e8fe record). Source pinned from
+blobs fetched via the GitHub API this cycle (saved in
+scratch-c338-linux/): VirtualTouchJoystick.kt f45ae911 (10,999 B,
+266 lines — the scope doc's "267" is off by one),
+SavedAccountProfiles.kt 9863ad16 (enums lines 5-28), Prefs.kt
+10a46f9e (accessors lines 561-568). The Android parity spec
+(mirror-joystick-parity-spec.md) did NOT exist at cycle start.
+
+Landed: D-L-JOYSTICK-1 C ABI contract in
+include/linkpoint_base.h (enums DPAD/JOYSTICK default DPAD,
+TURN/STRAFE default TURN, LpTouchJoystickState + norms,
+lp_joystick_resolve verbatim, fromKey/key helpers,
+lp_joystick_action_flags + lp_joystick_feed_axes onto the
+existing U-55 game-control channel, lp_movement_get/set_style
+and lp_movement_get/set_mode); tools/joystick_harness.cpp (71
+checks) + stub extension (pure helpers computed for real,
+session verbs LP_NOT_LINKED) + CMake target;
+docs/C338-JOYSTICK-PARAMETERS.md (Qt 6 consumption: 136dp
+pointer-drag widget, keyboard-first Tab/Enter/Esc, resizable
+window, XDG-persisted prefs, dispatch mapping, no new wire
+protocol); README.md (122 harnesses / 12017 checks).
+
+Verified: joystick_harness compiles clean (g++ -std=c++17
+-Wall -Wextra, zero warnings) + runs, 71/71 [ok] (resolve()
+vectors R1-R18 verbatim, fromKey/key round-trips, discrete +
+analog dispatch mappings, session verbs fail honestly as
+NOT_LINKED); full suite TOTAL 12017 [ok] across 122 harnesses
+(11946 cycle-337 baseline + 71 joystick — exact; sorted diff
+vs scratch-c337-linux/run_all.log shows zero drift, the only
+changed line is the new joystick_harness), 0 "[FAIL]" lines
+anywhere, zero compile warnings, all exits 0. Run log at goal
+hidden_files/scratch-c338-linux/run_all.log (binaries removed
+after the run, logs kept; the stub was compiled once to stub.o
+and reused). Local OpenSim answers on 127.0.0.1:9000 (HTTP 404
+= grid listening; grid was UP at cycle start and at cycle
+close, no restore needed). Nothing downloaded. Disk 55 GB free
+at cycle close — AT the 55 GB floor (56 GB at cycle start;
+~1 GB consumed during the cycle by other concurrent work —
+this cycle's own footprint is ~40 KB of sources).
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base
+.so link (no C ABI export yet — the stub proves the contract
+only; the real .so must reproduce the resolve() vectors);
+live joystick leg (pointer-drag widget on a resizable desktop
+window, prefs round-trip in ~/.config/linkpoint/, feed_input
+/ feed_keyboard dispatch vs a live session) waits on the .so
++ Qt 6. No D307 claim — whether this closes the
+"no touch-joystick" gap is the plan job's pass-9
+re-verification, NOT this cycle. D243 NOT landed — untouched.
+The rest of a60b1d1c (AO/presence, ChatLogStore,
+SavedAccountProfiles, shopping tools, QuickPrefsDrawer, login
+changes, WorldScreen rework, core ViewerSession changes) is
+queued for cycles 339+.
