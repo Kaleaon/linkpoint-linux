@@ -56769,6 +56769,168 @@ LpStatus lp_wearable_cof_snapshot_scan(
     LpCofScanEntry* out, int32_t cap,
     int32_t* out_count, int32_t* out_stale_count);
 
+/* ---- Mirror cycle 422 (Dec 10, 2026): AgentWearables
+ * Update / COF-sync delta. Source: Android
+ * 16c129fbc5417c03ff814d7e8562abf64309d16b (PR #69
+ * merge, parents 9038f39c + e9a431ae; ViewerSession.kt
+ * +110/-50, AisClient +38, InventoryRepository +13,
+ * UdpInventoryDataSource +30, Models +11/-1, Messages
+ * +3/-2), read exact via PAT route. PR #59 (same title,
+ * merged earlier as 46ea14d6) is the base feature --
+ * AgentWearablesUpdate Low 382 wire, wornWearables,
+ * COF sync, mandatory/RLVa guards -- already mirrored
+ * in substance by cycles 420/421; PR #69 is a DELTA on
+ * it, not a re-land (D-C422-1). Decisions: D-C422-2 pure
+ * resolvers only, no session/circuit/AIS verb, Qt
+ * outfit wiring catch-up (no outfit surface in src/);
+ * D-C422-3 ids stay opaque int32 handles, -1 = null /
+ * NULL_UUID; D-C422-4 the save-outfit worn loop PR #69
+ * adds is a DEAD duplicate (the pre-existing worn loop
+ * already added every worn itemId to linkedTargetIds,
+ * and the new loop does not increment sentCount) -- the
+ * contract pins dedupe, so a second worn pass emits
+ * zero; D-C422-5 ThemedToolChrome disabled-chip fg
+ * (onSurface alpha 0.38, was fg alpha 0.42) is Android
+ * UI-shell, design-gated, not mirrored; D-C422-6
+ * forward/back untouched. Base candidate: this whole
+ * contract (base untouched, U-67). ---- */
+/* WearableType.isMandatoryBodyPart: SHAPE/SKIN/HAIR/
+ * EYES only (codes 0..3); WornWearable.isMandatory
+ * BodyPart now reads this, not isBodyPart (same set
+ * today, distinct predicate). type alias = wearable
+ * Type. rlvaName = enum name lowercase, for
+ * @addoutfit:<slot> / @remoutfit:<slot>. */
+int32_t lp_wearable_is_mandatory_body_part(
+    int32_t wearable_type);
+const char* lp_wearable_rlva_name(int32_t wearable_type);
+/* wearableSerial starts at 1 and resets to 1 on
+ * connect-reset and on logout/teardown (PR #69 adds
+ * both resets; worn map + synced flag clear with it). */
+enum { LP_WEARABLE_SERIAL_INITIAL = 1 };
+int32_t lp_wearable_serial_after_reset(int32_t event);
+/* event: 0 = connect reset, 1 = logout, else -1. */
+/* Messages.parse AgentWearablesUpdate guard: missing
+ * count byte reads count 0; each entry is 33 bytes
+ * (item UUID + asset UUID + type u8) and a short tail
+ * breaks the loop, keeping entries already decoded.
+ * Header before count: agent+session UUIDs + serial
+ * u32 = 36 bytes. */
+enum { LP_AGENT_WEARABLES_ENTRY_BYTES = 33,
+       LP_AGENT_WEARABLES_HEADER_BYTES = 36 };
+LpStatus lp_agent_wearables_decode_count(
+    int32_t has_count_byte, int32_t count,
+    int32_t remaining_after_count,
+    int32_t* out_decoded, int32_t* out_truncated);
+/* resolveLinkedItem (single-hop, distinct from the
+ * multi-hop resolveItem): non-link or null assetId
+ * returns the item; loaded target returns the target;
+ * unloaded target synthesizes a copy with id = target,
+ * assetType inferred (invType 18 -> 13 when
+ * fromCode(flags&0xFF) is a body part INCLUDING SHAPE
+ * code 0, else 5; invType 6 -> 6; else the link's
+ * assetType), assetId = worn assetId for that target
+ * else -1 (null); name/description/flags/invType are
+ * the link's own. */
+LpStatus lp_wearable_resolve_linked_item(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, LpWearableItem* out);
+/* Link creation routing (createInventoryLink ->
+ * InventoryRepository.createLink -> withFallback):
+ * no AIS client -> UDP; AIS ok -> AIS id (extractId
+ * falls back to targetId); capability-unavailable or
+ * HTTP 405/501 -> UDP; any other AIS HTTP error or
+ * exception propagates and createInventoryLink's
+ * runCatching turns it into a random UUID. Defaults
+ * assetType 24 / invType 18; name/description are NOT
+ * truncated (the old take(254) is gone). AIS form:
+ * POST category/<folderId> {"links":[{"linked_id",
+ * "type","inv_type","name","desc"}]}. UDP form:
+ * LinkInventoryItem packet when a sender exists, and
+ * the returned id is targetId either way. */
+typedef enum LpLinkCreateRoute {
+    LP_LINK_CREATE_AIS = 0, LP_LINK_CREATE_UDP = 1,
+    LP_LINK_CREATE_FAILED_RANDOM = 2
+} LpLinkCreateRoute;
+typedef enum LpAisOutcome {
+    LP_AIS_OK = 0, LP_AIS_CAPABILITY_UNAVAILABLE = 1,
+    LP_AIS_HTTP_405 = 2, LP_AIS_HTTP_501 = 3,
+    LP_AIS_HTTP_OTHER = 4, LP_AIS_EXCEPTION = 5
+} LpAisOutcome;
+typedef struct LpLinkCreatePlan {
+    LpLinkCreateRoute route;
+    int32_t returned_is_target; /* UDP / AIS extract
+                                   fallback */
+    int32_t returned_is_random;
+    int32_t sends_udp_packet;   /* sender present */
+    int32_t name_truncated;     /* always 0 (C422) */
+} LpLinkCreatePlan;
+LpStatus lp_link_create_resolve(
+    int32_t ais_present, LpAisOutcome ais_outcome,
+    int32_t udp_sender_present, LpLinkCreatePlan* out);
+/* COF sync mutex (cofSyncMutex): removeCofLinkItems
+ * with an empty list returns WITHOUT locking;
+ * otherwise locks and runs the locked variant.
+ * syncCofLinks holds the lock for its whole body and
+ * calls the locked variant inside (never re-acquires:
+ * the mutex is not reentrant). takeOffWearable scans
+ * stale COF links INSIDE the lock (fresh read);
+ * detachInventoryItem scans outside and lets
+ * removeCofLinkItems lock. */
+typedef enum LpCofSyncOp {
+    LP_COF_OP_REMOVE_LINKS = 0, LP_COF_OP_SYNC_LINKS = 1,
+    LP_COF_OP_TAKEOFF_STALE = 2, LP_COF_OP_DETACH_STALE = 3
+} LpCofSyncOp;
+typedef struct LpCofSyncPlan {
+    int32_t acquires_lock;
+    int32_t uses_locked_variant;
+    int32_t scan_inside_lock;
+    int32_t early_return_no_lock;
+} LpCofSyncPlan;
+LpStatus lp_cof_sync_plan_resolve(
+    LpCofSyncOp op, int32_t link_count,
+    LpCofSyncPlan* out);
+/* detachInventoryItem routing: a worn match -- direct
+ * itemId, or via the COF entry with that id whose
+ * assetId is a worn itemId -- routes to
+ * takeOffWearable(slot) BEFORE the RLVa detach check
+ * (removeWearable is a plain alias of takeOff
+ * Wearable). Otherwise RLVa canDetach false refuses;
+ * else detach the COF AT_LINK target (or the item
+ * itself) and remove stale COF links (entry id ==
+ * item or target, or AT_LINK assetId == target). */
+typedef enum LpDetachItemAction {
+    LP_DETACH_ITEM_DETACH = 0,
+    LP_DETACH_ITEM_TAKEOFF = 1,
+    LP_DETACH_ITEM_REFUSE_RLVA = 2
+} LpDetachItemAction;
+typedef struct LpDetachItem {
+    LpDetachItemAction action;
+    int32_t slot;       /* takeoff slot, else -1 */
+    int32_t target_id;  /* detach target, else item */
+    int32_t stale_count;
+} LpDetachItem;
+LpStatus lp_detach_inventory_item_resolve(
+    int32_t item_id, const LpWearableItem* cof,
+    int32_t cof_count, const LpWornWearable* worn,
+    int32_t worn_count, int32_t rlva_can_detach,
+    int32_t* stale_ids, int32_t stale_cap,
+    LpDetachItem* out);
+/* Save-outfit worn pass (saveCurrentOutfitAs): worn
+ * entries not already in linkedTargetIds and not
+ * NULL_UUID link at assetType 24 / invType 18, name =
+ * worn name blank -> resolved item name if found
+ * (even blank) else slot label, description =
+ * resolved description else "". A SECOND identical
+ * worn pass (the loop PR #69 adds) emits zero: every
+ * worn id is already linked (D-C422-4). */
+LpStatus lp_wearable_save_outfit_worn_pass(
+    const LpWearableItem* items, int32_t count,
+    const int32_t* already_linked, int32_t linked_count,
+    const LpWornWearable* worn, int32_t worn_count,
+    LpOutfitLink* out, int32_t cap, int32_t* out_count);
+
+
 }
 #endif
 

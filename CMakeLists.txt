@@ -2879,3 +2879,17 @@ add_executable(wearable_reconciliation_harness
     tools/wearable_reconciliation_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(wearable_reconciliation_harness PRIVATE include)
+
+# agent_wearables_cof_sync_harness — mirror cycle 422
+# (Dec 10, 2026): Android 16c129fb PR #69 delta on
+# PR #59 (mandatory body parts, RLVa names, serial
+# resets, decode truncation guard, resolveLinkedItem
+# synthesis, link-create AIS/UDP routing, COF mutex
+# plan, detach routing, save-outfit worn pass). Pure
+# resolvers computed FOR REAL by the stub; NO
+# session/circuit/AIS verb (D-C422-2). CONTRACT CHECK
+# ONLY (see docs/C422-AGENT-WEARABLES-COF-SYNC-PARAMETERS.md).
+add_executable(agent_wearables_cof_sync_harness
+    tools/agent_wearables_cof_sync_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(agent_wearables_cof_sync_harness PRIVATE include)
