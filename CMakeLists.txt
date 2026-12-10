@@ -2775,3 +2775,15 @@ add_executable(c370_theme_harness
     tools/c370_theme_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(c370_theme_harness PRIVATE include)
+
+# sky_world_domain_harness — mirror cycle 414 (Dec 10, 2026):
+# Android 96331384 sky elements device -> world vertex domain
+# (nested camera-centred domes 1060/1050/1040/1030, priorities,
+# refraction/cascade/scene-sync/particle policy resolvers).
+# Pure helpers computed FOR REAL by the stub; NO session verb
+# (D-C414-1). CONTRACT CHECK ONLY (see
+# docs/C414-SKY-WORLD-DOMAIN-PARAMETERS.md).
+add_executable(sky_world_domain_harness
+    tools/sky_world_domain_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(sky_world_domain_harness PRIVATE include)

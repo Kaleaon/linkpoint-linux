@@ -55077,6 +55077,210 @@ LpStatus lp_render_pipeline_telemetry_gles(
     float god_rays_intensity,
     LpRenderPipelineTelemetry* out);
 
+/* ==================================================================
+ * CYCLE 414 — SKY ELEMENTS TO WORLD VERTEX DOMAIN (Android
+ * 96331384cc0617617a6f7446fd00bb86f71b55bb, Dec 10, 2026:
+ * "refactor(materials): switch sky elements to world vertex
+ * domain", parent fe51689d, 34 files). Source read this cycle
+ * via the GitHub connector at that exact ref:
+ * core/.../scene/FilamentRenderPolicy.kt (blob 13b2ddd3) and
+ * app/src/test/.../FilamentAtmosphereMaterialsTest.kt (blob
+ * 98087758), plus code search over the .mat assets at the same
+ * ref. This section mirrors the contract half: the nested
+ * camera-centred world-space domes, the render-priority
+ * hierarchy, and the pure FilamentRenderPolicy resolvers the
+ * commit adds. The .mat sources themselves are NOT copied
+ * (D-C369-6 stands; Linux Filament materials are a later
+ * chunk, specified in docs/C414-SKY-WORLD-DOMAIN-PARAMETERS.md).
+ *
+ * What 96331384 changed, in trunk terms:
+ *  - aurora_sky / clouds / god_rays / stars .mat (app assets)
+ *    move vertexDomain device -> world; new sky.mat joins
+ *    them (world, depthCulling true, depthWrite false, opaque,
+ *    unlit, atmosphere scattering inlined, no //!include);
+ *    underwater.mat / water.mat premultiply alpha, water
+ *    clamps refraction UVs to [0.002, 0.998].
+ *  - Every dome vertex shader centres on
+ *    getWorldCameraPosition() + p * RADIUS; never clip.xyww,
+ *    never a manual getClipFromWorldMatrix multiply. Radii are
+ *    strictly nested inside CAMERA_FAR = 1100 m: sky 1060 >
+ *    stars/aurora 1050 > clouds 1040 > god rays 1030. This
+ *    SUPERSEDES the cycle-369 single 1050 m dome reading:
+ *    LP_SKY_DOME_RADIUS_M (1050) is now the stars/aurora
+ *    shell; the sky shell is 1060.
+ *  - clouds.mat: true Z-up projection dir.xy / (dir.z + 0.35),
+ *    below-horizon discard dir.z <= 0.02, premultiplied
+ *    vec4(mapped * alpha1, alpha1). stars/aurora likewise
+ *    premultiply (col.rgb * col.a / auroraCol * alpha).
+ *  - FilamentRenderPolicy gains: render priorities 0..7,
+ *    dome radii, refraction-pass gating, tiered CSM cascade
+ *    count / shadow-map size / cascade split selection,
+ *    scene-sync burst throttling, particle readiness / scale
+ *    clamp / near-camera soft fade.
+ *  - Materials.kt loads sky / water / underwater / clouds /
+ *    stars with preferSourceOverAsset = true.
+ *
+ * Decisions (named D-C414-*):
+ *  D-C414-1: pure resolvers + layer table only; no session
+ *    verb, no Filament material/entity/compile symbol, no
+ *    MobileMaterialCompiler symbol (Android-only path).
+ *  D-C414-2: LpVertexDomain values are contract-local; they
+ *    are NOT Filament's enum ordinals — the shell maps them.
+ *  D-C414-3: the layer table carries only what the trunk
+ *    test pins (name, domain, depth flags, radius, priority);
+ *    blending is asserted in the doc for sky/clouds/water/
+ *    underwater/stars but not carried per-layer, because the
+ *    aurora blending mode was not read this cycle.
+ *  D-C414-4: a NULL cascade-splits array reads as the trunk
+ *    getOrNull defaults 0.08 / 0.25 / 0.55; a non-finite
+ *    element likewise falls back per-element.
+ *  D-C414-5: CameraRig / renderer / environment / terrain
+ *    file deltas in the same commit are NOT mirrored here —
+ *    their diffs were not read this cycle; they stay on the
+ *    catch-up list rather than being guessed.
+ * ================================================================== */
+
+/* Vertex domains (contract-local, D-C414-2). Sky/overlay
+ * domes are WORLD since 96331384; DEVICE is the pre-commit
+ * behaviour and must never return for them (clip.xyww breaks
+ * under reversed-Z). OBJECT is ordinary prim geometry. */
+typedef enum LpVertexDomain {
+    LP_VERTEX_DOMAIN_OBJECT = 0,
+    LP_VERTEX_DOMAIN_WORLD = 1,
+    LP_VERTEX_DOMAIN_DEVICE = 2
+} LpVertexDomain;
+
+/* Nested dome radii (FilamentRenderPolicy, metres), all
+ * strictly inside CAMERA_FAR 1100 and beyond max draw 512.
+ * LP_SKY_DOME_RADIUS_M (1050, cycle 369) is the stars/aurora
+ * shell under the new reading. */
+#define LP_SKY_SHELL_RADIUS_M 1060.0f
+#define LP_STARS_AURORA_DOME_RADIUS_M 1050.0f
+#define LP_CLOUDS_DOME_RADIUS_M 1040.0f
+#define LP_GOD_RAYS_DOME_RADIUS_M 1030.0f
+
+/* Render priorities (Filament priority 0..7). */
+#define LP_RENDER_PRIORITY_SKY 0
+#define LP_RENDER_PRIORITY_STARS_AND_AURORA 1
+#define LP_RENDER_PRIORITY_CLOUDS 2
+#define LP_RENDER_PRIORITY_OPAQUE_WORLD 4
+#define LP_RENDER_PRIORITY_WATER 5
+#define LP_RENDER_PRIORITY_TRANSPARENT_AND_PARTICLES 6
+#define LP_RENDER_PRIORITY_GOD_RAYS 7
+
+/* clouds.mat Z-up literals: projection dir.xy/(dir.z+0.35),
+ * below-horizon discard dir.z <= 0.02. water.mat refraction
+ * UV clamp [0.002, 0.998]. */
+#define LP_CLOUD_DOME_PLANE_OFFSET 0.35f
+#define LP_CLOUD_HORIZON_DISCARD_Z 0.02f
+#define LP_WATER_REFRACTION_UV_MIN 0.002f
+#define LP_WATER_REFRACTION_UV_MAX 0.998f
+
+/* Refraction-pass gating literals. */
+#define LP_REFRACTION_LOOK_UP_ALTITUDE_M 64.0f
+#define LP_REFRACTION_MAX_ALTITUDE_M 180.0f
+#define LP_REFRACTION_LOOK_UP_FORWARD_Z 0.15f
+
+/* Cascade split array is always 3 floats (Filament setter
+ * indexes 0..2 unconditionally). */
+#define LP_FILAMENT_CASCADE_SPLIT_ARRAY_LENGTH 3
+
+/* Scene-sync burst throttling (ms). */
+#define LP_MIN_SCENE_SYNC_INTERVAL_MS 80
+#define LP_OVERLOADED_SCENE_SYNC_INTERVAL_MS 180
+#define LP_PERIODIC_SCENE_SYNC_INTERVAL_MS 250
+
+/* Particle scale clamp + near-camera fade (metres). */
+#define LP_MIN_PARTICLE_SIZE_M 0.01f
+#define LP_MAX_PARTICLE_SIZE_M 4.0f
+#define LP_PARTICLE_NEAR_FADE_START_M 0.35f
+#define LP_PARTICLE_NEAR_FADE_END_M 1.15f
+
+/* One sky/overlay dome layer (96331384). Filled by
+ * lp_sky_dome_layer; index order is draw order. */
+typedef struct LpSkyDomeLayer {
+    char name[16];          /* sky/stars/aurora_sky/clouds/god_rays */
+    int32_t vertex_domain;  /* LP_VERTEX_DOMAIN_WORLD for all five */
+    int32_t depth_culling;  /* 1 for all five */
+    int32_t depth_write;    /* 0 for all five */
+    float radius_m;         /* nested: 1060/1050/1050/1040/1030 */
+    int32_t priority;       /* 0/1/1/2/7 */
+} LpSkyDomeLayer;
+
+/* Number of dome layers (5). Pure. */
+int32_t lp_sky_dome_layer_count(void);
+
+/* Fill `out` with layer `index` (0..4, draw order).
+ * LP_INVALID_ARGUMENT for NULL out or index out of range. */
+LpStatus lp_sky_dome_layer(int32_t index, LpSkyDomeLayer* out);
+
+/* Camera-centred dome vertex: out = camera + dir * radius_m
+ * (the trunk's getWorldCameraPosition() + p * RADIUS; `dir`
+ * is the unit dome direction, not renormalised here).
+ * LP_INVALID_ARGUMENT for any NULL array. */
+LpStatus lp_sky_dome_vertex(const float camera[3],
+                            const float dir[3],
+                            float radius_m,
+                            float out[3]);
+
+/* FilamentRenderPolicy.shouldRunRefractionPass: 0 when
+ * !show_water, isolated, underwater, battery saver or GPU
+ * overloaded; 0 on the low preset (shadow_detail <= 0)
+ * without water prims; without water prims also 0 above
+ * 180 m over region water, and above 64 m while looking up
+ * (camera_forward_z > 0.15); else 1. Pure. */
+int32_t lp_render_policy_should_run_refraction_pass(
+    int32_t show_water, int32_t isolated_object,
+    int32_t is_underwater, int32_t has_water_prims,
+    float camera_z, float region_water_height,
+    float camera_forward_z, int32_t shadow_detail,
+    int32_t battery_saver, int32_t gpu_overloaded);
+
+/* resolveSunCascadeCount: detail <=0 -> 0; 1->2, 2->3,
+ * else 4; GPU overloaded sheds one (floor 1), else battery
+ * saver caps at 2. Pure. */
+int32_t lp_render_policy_resolve_sun_cascade_count(
+    int32_t shadow_detail, int32_t gpu_overloaded,
+    int32_t battery_saver);
+
+/* resolveShadowMapMaxSize: overloaded/battery or
+ * detail <=1 -> 1024; detail 2 -> 1536; else 2048. Pure. */
+int32_t lp_render_policy_resolve_shadow_map_max_size(
+    int32_t shadow_detail, int32_t gpu_overloaded,
+    int32_t battery_saver);
+
+/* selectCascadeSplitPositions: always writes 3 strictly
+ * increasing fractions in (0,1). cascades clamps to [1,4];
+ * splits NULL or non-finite elements fall back to
+ * 0.08/0.25/0.55 (D-C414-4); s0 in [0.01,0.90], s1 in
+ * [s0+0.01,0.94], s2 in [s1+0.01,0.97]; cascades 2 returns
+ * (s1, pad, pad), 3 returns (s0, s2, pad), 1 and 4 return
+ * (s0, s1, s2) — the trunk's when(c) exactly. Pure.
+ * LP_INVALID_ARGUMENT for NULL out. */
+LpStatus lp_render_policy_select_cascade_split_positions(
+    const float splits[3], int32_t cascades, float out[3]);
+
+/* shouldRunSceneSync: force or last_sync_ms <= 0 -> 1;
+ * changed scene waits 80 ms (180 overloaded/battery);
+ * unchanged waits 250 ms (500 overloaded/battery). Pure. */
+int32_t lp_render_policy_should_run_scene_sync(
+    int64_t now_ms, int64_t last_sync_ms,
+    int32_t scene_version_changed, int32_t force_sync,
+    int32_t gpu_overloaded, int32_t battery_saver);
+
+/* shouldRenderParticleBatch: !has_requested || resident. */
+int32_t lp_render_policy_should_render_particle_batch(
+    int32_t has_requested_texture, int32_t texture_resident);
+
+/* sanitizeParticleScale: non-finite or <= 0 -> 0.01, else
+ * clamped to [0.01, 4.0]. Pure. */
+float lp_render_policy_sanitize_particle_scale(float raw_size);
+
+/* particleNearCameraAlphaFactor: 0 at/inside 0.35 m (and
+ * non-finite), 1 at/beyond 1.15 m, smoothstep between. */
+float lp_render_policy_particle_near_camera_alpha_factor(
+    float distance_m);
+
 }
 #endif
 

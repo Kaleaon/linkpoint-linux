@@ -41358,4 +41358,155 @@ LpStatus lp_render_pipeline_telemetry_gles(
     return LP_OK;
 }
 
+/* --- Cycle 414: sky world vertex domain (pure, computed
+ * FOR REAL; see header section + docs/C414-*.md). --- */
+
+int32_t lp_sky_dome_layer_count(void) { return 5; }
+
+LpStatus lp_sky_dome_layer(int32_t index, LpSkyDomeLayer* out) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    static const LpSkyDomeLayer kLayers[5] = {
+        {"sky", LP_VERTEX_DOMAIN_WORLD, 1, 0,
+         LP_SKY_SHELL_RADIUS_M, LP_RENDER_PRIORITY_SKY},
+        {"stars", LP_VERTEX_DOMAIN_WORLD, 1, 0,
+         LP_STARS_AURORA_DOME_RADIUS_M,
+         LP_RENDER_PRIORITY_STARS_AND_AURORA},
+        {"aurora_sky", LP_VERTEX_DOMAIN_WORLD, 1, 0,
+         LP_STARS_AURORA_DOME_RADIUS_M,
+         LP_RENDER_PRIORITY_STARS_AND_AURORA},
+        {"clouds", LP_VERTEX_DOMAIN_WORLD, 1, 0,
+         LP_CLOUDS_DOME_RADIUS_M, LP_RENDER_PRIORITY_CLOUDS},
+        {"god_rays", LP_VERTEX_DOMAIN_WORLD, 1, 0,
+         LP_GOD_RAYS_DOME_RADIUS_M, LP_RENDER_PRIORITY_GOD_RAYS},
+    };
+    if (index < 0 || index >= 5) return LP_INVALID_ARGUMENT;
+    *out = kLayers[index];
+    return LP_OK;
+}
+
+LpStatus lp_sky_dome_vertex(const float camera[3],
+                            const float dir[3],
+                            float radius_m, float out[3]) {
+    if (camera == nullptr || dir == nullptr || out == nullptr)
+        return LP_INVALID_ARGUMENT;
+    for (int i = 0; i < 3; i++)
+        out[i] = camera[i] + dir[i] * radius_m;
+    return LP_OK;
+}
+
+int32_t lp_render_policy_should_run_refraction_pass(
+    int32_t show_water, int32_t isolated_object,
+    int32_t is_underwater, int32_t has_water_prims,
+    float camera_z, float region_water_height,
+    float camera_forward_z, int32_t shadow_detail,
+    int32_t battery_saver, int32_t gpu_overloaded) {
+    if (!show_water || isolated_object || is_underwater) return 0;
+    if (battery_saver || gpu_overloaded) return 0;
+    if (shadow_detail <= 0 && !has_water_prims) return 0;
+    if (!has_water_prims) {
+        const float altitude = camera_z - region_water_height;
+        if (altitude > LP_REFRACTION_MAX_ALTITUDE_M) return 0;
+        if (altitude > LP_REFRACTION_LOOK_UP_ALTITUDE_M &&
+            camera_forward_z > LP_REFRACTION_LOOK_UP_FORWARD_Z)
+            return 0;
+    }
+    return 1;
+}
+
+int32_t lp_render_policy_resolve_sun_cascade_count(
+    int32_t shadow_detail, int32_t gpu_overloaded,
+    int32_t battery_saver) {
+    if (shadow_detail <= 0) return 0;
+    const int32_t base =
+        shadow_detail == 1 ? 2 : shadow_detail == 2 ? 3 : 4;
+    if (gpu_overloaded) return base - 1 < 1 ? 1 : base - 1;
+    if (battery_saver) return base > 2 ? 2 : base;
+    return base;
+}
+
+int32_t lp_render_policy_resolve_shadow_map_max_size(
+    int32_t shadow_detail, int32_t gpu_overloaded,
+    int32_t battery_saver) {
+    if (gpu_overloaded || battery_saver) return 1024;
+    if (shadow_detail <= 1) return 1024;
+    if (shadow_detail == 2) return 1536;
+    return 2048;
+}
+
+LpStatus lp_render_policy_select_cascade_split_positions(
+    const float splits[3], int32_t cascades, float out[3]) {
+    if (out == nullptr) return LP_INVALID_ARGUMENT;
+    auto clampf = [](float v, float lo, float hi) {
+        return v < lo ? lo : v > hi ? hi : v;
+    };
+    const int32_t c = cascades < 1 ? 1 : cascades > 4 ? 4 : cascades;
+    const float raw0 = splits && std::isfinite(splits[0])
+                           ? splits[0] : 0.08f;
+    const float raw1 = splits && std::isfinite(splits[1])
+                           ? splits[1] : 0.25f;
+    const float raw2 = splits && std::isfinite(splits[2])
+                           ? splits[2] : 0.55f;
+    const float s0 = clampf(raw0, 0.01f, 0.90f);
+    const float s1 = clampf(raw1, s0 + 0.01f, 0.94f);
+    const float s2 = clampf(raw2, s1 + 0.01f, 0.97f);
+    if (c == 2) {
+        const float pad1 = clampf(s2, s1 + 0.01f, 0.98f);
+        const float pad2 =
+            clampf((pad1 + 1.0f) * 0.5f, pad1 + 0.005f, 0.995f);
+        out[0] = s1; out[1] = pad1; out[2] = pad2;
+    } else if (c == 3) {
+        const float pad2 =
+            clampf((s2 + 1.0f) * 0.5f, s2 + 0.005f, 0.995f);
+        out[0] = s0; out[1] = s2; out[2] = pad2;
+    } else {
+        out[0] = s0; out[1] = s1; out[2] = s2;
+    }
+    return LP_OK;
+}
+
+int32_t lp_render_policy_should_run_scene_sync(
+    int64_t now_ms, int64_t last_sync_ms,
+    int32_t scene_version_changed, int32_t force_sync,
+    int32_t gpu_overloaded, int32_t battery_saver) {
+    if (force_sync || last_sync_ms <= 0) return 1;
+    const int64_t elapsed =
+        now_ms - last_sync_ms < 0 ? 0 : now_ms - last_sync_ms;
+    const int32_t loaded = gpu_overloaded || battery_saver;
+    if (scene_version_changed) {
+        return elapsed >= (loaded
+            ? LP_OVERLOADED_SCENE_SYNC_INTERVAL_MS
+            : LP_MIN_SCENE_SYNC_INTERVAL_MS) ? 1 : 0;
+    }
+    return elapsed >= (loaded
+        ? LP_PERIODIC_SCENE_SYNC_INTERVAL_MS * 2
+        : LP_PERIODIC_SCENE_SYNC_INTERVAL_MS) ? 1 : 0;
+}
+
+int32_t lp_render_policy_should_render_particle_batch(
+    int32_t has_requested_texture, int32_t texture_resident) {
+    return (!has_requested_texture || texture_resident) ? 1 : 0;
+}
+
+float lp_render_policy_sanitize_particle_scale(float raw_size) {
+    if (!std::isfinite(raw_size) || raw_size <= 0.0f)
+        return LP_MIN_PARTICLE_SIZE_M;
+    if (raw_size < LP_MIN_PARTICLE_SIZE_M)
+        return LP_MIN_PARTICLE_SIZE_M;
+    if (raw_size > LP_MAX_PARTICLE_SIZE_M)
+        return LP_MAX_PARTICLE_SIZE_M;
+    return raw_size;
+}
+
+float lp_render_policy_particle_near_camera_alpha_factor(
+    float distance_m) {
+    if (!std::isfinite(distance_m) ||
+        distance_m <= LP_PARTICLE_NEAR_FADE_START_M)
+        return 0.0f;
+    if (distance_m >= LP_PARTICLE_NEAR_FADE_END_M) return 1.0f;
+    const float t = (distance_m - LP_PARTICLE_NEAR_FADE_START_M) /
+        (LP_PARTICLE_NEAR_FADE_END_M -
+         LP_PARTICLE_NEAR_FADE_START_M);
+    return t * t * (3.0f - 2.0f * t);
+}
+
 } // extern "C"
