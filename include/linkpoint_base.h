@@ -56068,6 +56068,389 @@ LpStatus lp_mfa_account_change_resolve(
  * "Log in". */
 const char* lp_mfa_submit_label(int32_t mfa_field_visible);
 
+
+/* ---- Cycle 419: WebRTC voice parity contract (Android
+ * PR62 facb66d0 'WebRTC voice parity: TURN config, 10 Hz
+ * spatial poses, auto-rejoin, and reactive mute', 13 files
+ * +696/-93, in Android main 5959400e). Pure policy
+ * resolvers computed FOR REAL by the stub; NO session,
+ * peer-connection, audio-device or persistence verb is
+ * declared here (D-C419-1) — the existing voice-signaling
+ * verbs above (lp_voice_join_local, lp_voice_update_spatial
+ * at the 100 ms ticker, lp_voice_set_microphone_muted,
+ * lp_voice_refresh_parcel_voice, lp_voice_on_region_entered)
+ * keep their signatures; this section pins the PR62 policy
+ * those verbs and the Qt shell must follow. Decisions:
+ * D-C419-1 contract only (no Qt voice surface exists in
+ * src/ — LoginDialog/SessionController/main only — so Qt
+ * wiring is labelled pending, not faked);
+ * D-C419-2 centimetre/heading rounding is Kotlin
+ * roundToInt (half toward +infinity), computed in double
+ * for x/y exactly as SlData does;
+ * D-C419-3 parcel_local_id 0 joins as -1 (takeIf { it != 0 }
+ * null, the existing region-wide sentinel);
+ * D-C419-4 enum/string names for RTC policy are the
+ * WebRTC values (unified-plan/max-bundle/require/
+ * gather-continually), never invented protocol behaviour;
+ * D-C419-5 no keyboard shortcut (none in PR62);
+ * D-C419-6 moderator unmute never unmutes locally. ---- */
+
+/* Spatial pose cadence: SoundController tick + the SLData
+ * ticker are both 100 ms = 10 Hz; renderer pose callbacks
+ * may offer faster, latest wins, unchanged frames are not
+ * re-sent. */
+#define LP_VOICE_SPATIAL_TICK_MS 100L
+#define LP_VOICE_SPATIAL_HZ 10
+#define LP_VOICE_GLOBAL_POS_CM_PER_M 100
+#define LP_VOICE_HEADING_SCALE 100
+/* updateCameraPose keeps the previous forward unless
+ * |lookAt-eye| > 1e-4; Heading.fromForward falls back to
+ * identity at length <= 1e-5. */
+#define LP_VOICE_CAMERA_FORWARD_MIN_LEN 0.0001f
+#define LP_VOICE_HEADING_DEGENERATE_LEN 0.00001f
+#define LP_VOICE_TRACK_ID "ARDAMSa0"
+#define LP_VOICE_STREAM_ID "ARDAMS"
+#define LP_VOICE_CONSTRAINT_ECHO "googEchoCancellation"
+#define LP_VOICE_CONSTRAINT_AGC "googAutoGainControl"
+#define LP_VOICE_CONSTRAINT_NS "googNoiseSuppression"
+#define LP_VOICE_CONSTRAINT_HIGHPASS "googHighpassFilter"
+
+typedef struct LpVoiceGlobalPos { /* global centimetres */
+    int32_t x; int32_t y; int32_t z;
+} LpVoiceGlobalPos;
+typedef struct LpVoiceHeading { /* unit quaternion x100 */
+    int32_t x; int32_t y; int32_t z; int32_t w;
+} LpVoiceHeading;
+
+/* SlData.GlobalPos.fromRegionHandle: origin metres are the
+ * handle halves (x = handle ushr 32, y = handle & 0xFFFFFFFF);
+ * ((origin+local)*100).roundToInt() for x/y (double),
+ * (localZ*100f).roundToInt() for z. */
+LpStatus lp_voice_global_pos_from_region_handle(
+    int64_t region_handle, float local_x, float local_y,
+    float local_z, LpVoiceGlobalPos* out);
+/* Heading.IDENTITY = (0,0,0,100). */
+LpStatus lp_voice_heading_identity(LpVoiceHeading* out);
+/* Heading.fromYaw: Z-up, 0 = +X east, +PI/2 = +Y north;
+ * (0,0,sin(yaw/2),cos(yaw/2)) x100. */
+LpStatus lp_voice_heading_from_yaw(float yaw_radians,
+                                   LpVoiceHeading* out);
+/* Heading.fromForward: yaw about +Z then pitch about local
+ * +Y, halfPitch = -asin(clamp(nz,-1,1))/2; identity when
+ * |forward| <= 1e-5. */
+LpStatus lp_voice_heading_from_forward(float fx, float fy,
+                                       float fz,
+                                       LpVoiceHeading* out);
+
+/* Camera forward maintenance (SoundController): normalize
+ * lookAt-eye only when its length > 1e-4, else keep the
+ * previous forward (has_previous=0 then means none yet). */
+typedef struct LpVoiceCameraForward {
+    int32_t has_forward; int32_t updated;
+    float forward[3];
+} LpVoiceCameraForward;
+LpStatus lp_voice_camera_forward_resolve(
+    const float eye[3], const float look_at[3],
+    int32_t has_previous, const float previous[3],
+    LpVoiceCameraForward* out);
+
+/* pushVoiceSpatial + updateCameraPose/tick speaker choice:
+ * speaker = avatarPosition ?: cached avatarPos ?:
+ * region.position ?: no push; no region = no push. Speaker
+ * heading from body yaw; listener = camera eye/forward
+ * only when earsAtCamera AND both are known, else the
+ * speaker pose itself. */
+typedef struct LpVoiceSpatialPoseInput {
+    int64_t region_handle;
+    int32_t has_region;
+    int32_t has_avatar_pos; float avatar_pos[3];
+    int32_t has_cached_avatar_pos; float cached_avatar_pos[3];
+    int32_t has_region_pos; float region_pos[3];
+    float body_yaw_radians;
+    int32_t ears_at_camera;
+    int32_t has_camera_eye; float camera_eye[3];
+    int32_t has_camera_forward; float camera_forward[3];
+} LpVoiceSpatialPoseInput;
+typedef struct LpVoiceSpatialPose {
+    int32_t push;              /* call updateSpatial */
+    int32_t listener_is_camera;
+    float speaker_local[3];
+    LpVoiceGlobalPos speaker_pos;
+    LpVoiceHeading speaker_heading;
+    LpVoiceGlobalPos listener_pos;
+    LpVoiceHeading listener_heading;
+} LpVoiceSpatialPose;
+LpStatus lp_voice_spatial_pose_resolve(
+    const LpVoiceSpatialPoseInput* in, LpVoiceSpatialPose* out);
+/* Identical sp/sh/lp/lh re-offers send no duplicate
+ * {"sp":...} frame; any field change sends. */
+int32_t lp_voice_spatial_frame_should_send(
+    const LpVoiceGlobalPos* prev_sp, const LpVoiceHeading* prev_sh,
+    const LpVoiceGlobalPos* prev_lp, const LpVoiceHeading* prev_lh,
+    const LpVoiceGlobalPos* sp, const LpVoiceHeading* sh,
+    const LpVoiceGlobalPos* lp, const LpVoiceHeading* lh);
+
+/* TURN/ICE. Initial peer config: cached provisioned
+ * servers when non-empty, else grid STUN defaults
+ * (agni 3 hosts, any other non-blank grid 2, blank/null
+ * grid 0; stun:stun<i>.<grid>.secondlife.io:3478, grid
+ * trimmed + lowercased). */
+typedef enum LpVoiceIceSource {
+    LP_VOICE_ICE_NONE = 0,
+    LP_VOICE_ICE_CACHED = 1,
+    LP_VOICE_ICE_DEFAULT_STUN = 2
+} LpVoiceIceSource;
+/* Grid STUN count/URLs: existing
+ * lp_voice_default_stun_count / _server above. */
+typedef struct LpVoiceIcePlan {
+    LpVoiceIceSource source; int32_t server_count;
+} LpVoiceIcePlan;
+LpStatus lp_voice_ice_initial_plan(int32_t cached_count,
+                                   const char* grid_key,
+                                   LpVoiceIcePlan* out);
+/* Provision answer: a non-empty ice_servers list is cached
+ * AND applied via updateIceServers BEFORE the remote
+ * answer SDP; empty does neither. */
+typedef struct LpVoiceIceProvision {
+    int32_t cache_servers;
+    int32_t update_before_remote_sdp;
+} LpVoiceIceProvision;
+LpStatus lp_voice_ice_provision_resolve(
+    int32_t provisioned_count, LpVoiceIceProvision* out);
+/* updateIceServers is a no-op when closed or empty. */
+int32_t lp_voice_update_ice_servers_applies(int32_t closed,
+                                            int32_t server_count);
+/* RTCConfiguration: Unified Plan, MAXBUNDLE, RTCP mux
+ * REQUIRE, GATHER_CONTINUALLY (PR62; was GATHER_ONCE).
+ * IceServer username/password are set only when non-empty. */
+typedef struct LpVoiceRtcConfig {
+    char sdp_semantics[16];     /* "unified-plan" */
+    char bundle_policy[16];     /* "max-bundle" */
+    char rtcp_mux_policy[16];    /* "require" */
+    char gathering_policy[24];   /* "gather-continually" */
+} LpVoiceRtcConfig;
+LpStatus lp_voice_rtc_config(LpVoiceRtcConfig* out);
+typedef struct LpVoiceIceServerAuth {
+    int32_t set_username; int32_t set_credential;
+} LpVoiceIceServerAuth;
+LpStatus lp_voice_ice_server_auth_resolve(
+    const char* username, const char* credential,
+    LpVoiceIceServerAuth* out);
+/* Join call order (VoiceSessionTest): data channel and mic
+ * track before the offer; provisioned ICE applied between
+ * local and remote descriptions. Index 0..5, else NULL. */
+#define LP_VOICE_JOIN_CALL_COUNT 6
+const char* lp_voice_join_call_order(int32_t index);
+/* One automatic ICE retry: only on IceConnectionFailed,
+ * not itself a retry, the failed attempt started WITHOUT
+ * cached servers, cache now non-empty, the failing session
+ * is still current, and the once-guard has not fired. A
+ * second failure ends FAILED — no loop. */
+int32_t lp_voice_ice_retry_resolve(
+    int32_t event_is_ice_failed, int32_t is_ice_retry,
+    int32_t started_with_cached, int32_t cached_count,
+    int32_t session_is_current, int32_t already_triggered);
+
+typedef enum LpVoiceSpecKind {
+    LP_VOICE_SPEC_NONE = 0,
+    LP_VOICE_SPEC_LOCAL = 1,       /* spatial */
+    LP_VOICE_SPEC_MULTIAGENT = 2
+} LpVoiceSpecKind;
+/* join(): spatialJoinDesired = (spec is Local); any
+ * pending parcel is cleared. joinMultiagent therefore
+ * clears spatial rejoin intent. */
+typedef struct LpVoiceJoinIntent {
+    int32_t spatial_join_desired; int32_t pending_cleared;
+} LpVoiceJoinIntent;
+LpStatus lp_voice_join_intent_resolve(LpVoiceSpecKind spec,
+                                      LpVoiceJoinIntent* out);
+/* leave() clears rejoin intent; internal leaves (region
+ * entry, parcel switch, join replacement) preserve it.
+ * Either way the ICE-retry job is cancelled, active
+ * spec/channel clear, and a present session goes IDLE with
+ * participants emptied. */
+typedef struct LpVoiceLeave {
+    int32_t spatial_join_desired; int32_t pending_cleared;
+    int32_t cancel_ice_retry; int32_t state_idle;
+    int32_t participants_cleared;
+} LpVoiceLeave;
+LpStatus lp_voice_leave_resolve(int32_t clear_spatial_intent,
+                                int32_t spatial_join_desired,
+                                int32_t has_session,
+                                LpVoiceLeave* out);
+/* onRegionEntered, phase 1: generation bumps, pending
+ * clears; a Multiagent call is preserved untouched, a
+ * spatial session leaves with intent kept; availability
+ * resets Unknown and parcel voice clears; a blank seed
+ * skips the features fetch. */
+typedef struct LpVoiceRegionEntered {
+    int32_t leave_previous; int32_t preserve_spatial_intent;
+    int32_t availability_unknown; int32_t parcel_cleared;
+    int32_t pending_cleared; int32_t fetch_features;
+} LpVoiceRegionEntered;
+LpStatus lp_voice_region_entered_resolve(
+    LpVoiceSpecKind active_spec, const char* seed_url,
+    LpVoiceRegionEntered* out);
+/* Phase 2, features answered: a stale generation is
+ * discarded whole; otherwise availability applies and a
+ * pending parcel rejoins only when spatial is desired, no
+ * Multiagent is active, and availability is WebRtc. */
+typedef struct LpVoiceFeaturesAnswered {
+    int32_t discarded_stale; int32_t availability_applied;
+    int32_t apply_pending_parcel; int32_t pending_cleared;
+} LpVoiceFeaturesAnswered;
+LpStatus lp_voice_features_answered_resolve(
+    int32_t generation_matches, int32_t has_pending_parcel,
+    int32_t spatial_join_desired, LpVoiceSpecKind active_spec,
+    LpVoiceAvailability availability,
+    LpVoiceFeaturesAnswered* out);
+
+typedef enum LpVoiceParcelAction {
+    LP_VOICE_PARCEL_NO_CAP = 0,       /* return null */
+    LP_VOICE_PARCEL_INFO_ONLY = 1,    /* store + return */
+    LP_VOICE_PARCEL_STORE_PENDING = 2,/* availability Unknown */
+    LP_VOICE_PARCEL_APPLY = 3,        /* WebRtc: apply below */
+    LP_VOICE_PARCEL_LEAVE_PRESERVE = 4 /* Unavailable + Local */
+} LpVoiceParcelAction;
+/* refreshParcelVoice: no cap or no answer returns null and
+ * stores nothing; a stale generation returns the info
+ * without storing/applying; Multiagent active or spatial
+ * not desired is info-only. */
+typedef struct LpVoiceParcelRefresh {
+    LpVoiceParcelAction action;
+    int32_t parcel_stored; int32_t returns_info;
+} LpVoiceParcelRefresh;
+LpStatus lp_voice_parcel_refresh_resolve(
+    int32_t has_cap, int32_t has_info,
+    int32_t generation_matches, LpVoiceSpecKind active_spec,
+    int32_t spatial_join_desired,
+    LpVoiceAvailability availability,
+    LpVoiceParcelRefresh* out);
+
+typedef enum LpVoiceApplyAction {
+    LP_VOICE_APPLY_NOOP = 0,
+    LP_VOICE_APPLY_DISABLED_LEAVE = 1,
+    LP_VOICE_APPLY_ALREADY_ON_CHANNEL = 2,
+    LP_VOICE_APPLY_JOIN_LOCAL = 3
+} LpVoiceApplyAction;
+/* applyParcelVoiceForSpatial: voice is disabled when
+ * channel_uri is empty or voice_server_type is non-empty
+ * and not "webrtc" — then a Local session leaves with
+ * intent kept. Same channelUri while CONNECTED is a
+ * no-op; a different channelUri reconnects. A failed join
+ * keeps spatialJoinDesired for the next crossing. */
+typedef struct LpVoiceParcelApply {
+    LpVoiceApplyAction action;
+    int32_t join_parcel_local_id; /* 0 -> -1 (D-C419-3) */
+    int32_t preserve_intent_on_failure;
+} LpVoiceParcelApply;
+LpStatus lp_voice_parcel_apply_resolve(
+    int32_t generation_matches, int32_t spatial_join_desired,
+    LpVoiceSpecKind active_spec, const char* channel_uri,
+    const char* voice_server_type, int32_t parcel_local_id,
+    int32_t session_connected, const char* active_channel_uri,
+    LpVoiceParcelApply* out);
+/* onDisconnected: generation bumps, spatial intent and
+ * pending clear, cached ICE servers clear, leave with
+ * intent cleared, availability Unknown. */
+typedef struct LpVoiceDisconnected {
+    int32_t spatial_join_desired; int32_t pending_cleared;
+    int32_t cached_ice_cleared; int32_t availability_unknown;
+} LpVoiceDisconnected;
+LpStatus lp_voice_disconnected_resolve(
+    LpVoiceDisconnected* out);
+/* ParcelProperties (ViewerSession): local_id >= 0 requests
+ * the environment AND refreshes parcel voice; the refresh
+ * is best-effort — failures are swallowed, cancellation
+ * is rethrown. */
+typedef struct LpVoiceParcelProperties {
+    int32_t request_environment; int32_t refresh_parcel_voice;
+} LpVoiceParcelProperties;
+LpStatus lp_voice_parcel_properties_resolve(
+    int32_t parcel_local_id, LpVoiceParcelProperties* out);
+int32_t lp_voice_refresh_error_rethrows(int32_t is_cancellation);
+
+/* Reactive mute: microphoneMuted is a StateFlow starting
+ * false; the UI reads it and keeps NO local copy.
+ * setMicrophoneMuted writes the flow and applies
+ * session.setMicrophoneEnabled(!muted). Listen-only join
+ * and a denied mic permission both set muted=true first.
+ * An inbound SelfModeratorMuted(true) sets it true; a
+ * moderator unmute never unmutes locally (D-C419-6). */
+typedef enum LpVoiceMuteEvent {
+    LP_VOICE_MUTE_USER_SET = 0,
+    LP_VOICE_MUTE_SELF_MODERATOR = 1,
+    LP_VOICE_MUTE_LISTEN_ONLY = 2,
+    LP_VOICE_MUTE_PERMISSION_DENIED = 3
+} LpVoiceMuteEvent;
+typedef struct LpVoiceMute {
+    int32_t microphone_muted; int32_t microphone_enabled;
+} LpVoiceMute;
+LpStatus lp_voice_mute_resolve(int32_t current_muted,
+                               LpVoiceMuteEvent event,
+                               int32_t value, LpVoiceMute* out);
+/* Toggle reads the flow value: setMicrophoneMuted(!value). */
+int32_t lp_voice_mute_toggle(int32_t current_muted);
+
+/* Live voice-processing swap (Android engine, policy for
+ * any engine): applyVoiceProcessing updates EVERY active
+ * peer and no longer force-unmutes the audio device
+ * module. Constraints are the goog* mandatory pairs;
+ * noise suppression is on iff level > NS_NONE; highpass
+ * is always "true". */
+typedef struct LpVoiceAudioConstraints {
+    char echo_cancellation[8];    /* "true"/"false" */
+    char automatic_gain_control[8];
+    char noise_suppression[8];
+    char highpass_filter[8];      /* always "true" */
+} LpVoiceAudioConstraints;
+LpStatus lp_voice_audio_constraints_resolve(
+    const LpVoiceProcessingSettings* settings,
+    LpVoiceAudioConstraints* out);
+typedef struct LpVoiceProcessingApply {
+    int32_t peers_updated; int32_t adm_force_unmute; /* 0 */
+} LpVoiceProcessingApply;
+LpStatus lp_voice_processing_apply_resolve(
+    int32_t active_peer_count, LpVoiceProcessingApply* out);
+
+typedef enum LpVoiceTrackAction {
+    LP_VOICE_TRACK_NOOP = 0,       /* closed / listen-only */
+    LP_VOICE_TRACK_ATTACH = 1,
+    LP_VOICE_TRACK_SWAPPED = 2,
+    LP_VOICE_TRACK_KEPT_OLD = 3
+} LpVoiceTrackAction;
+/* Mic attach: listen-only (or closed) attaches nothing;
+ * otherwise track LP_VOICE_TRACK_ID on stream
+ * LP_VOICE_STREAM_ID, enabled = the stored
+ * microphoneEnabled (mute state survives attach/swap). */
+typedef struct LpVoiceTrackAttach {
+    LpVoiceTrackAction action; int32_t track_enabled;
+} LpVoiceTrackAttach;
+LpStatus lp_voice_track_attach_resolve(
+    int32_t closed, int32_t listen_only,
+    int32_t microphone_enabled, LpVoiceTrackAttach* out);
+/* Processing swap on one peer: no sender (listen-only /
+ * not yet attached) or closed is a no-op; a successful
+ * sender.setTrack(new, takeOwnership=false) disposes the
+ * old track/source, a failed/throwing swap disposes the
+ * new ones and keeps the old. */
+typedef struct LpVoiceTrackSwap {
+    LpVoiceTrackAction action; int32_t new_track_enabled;
+    int32_t dispose_old; int32_t dispose_new;
+} LpVoiceTrackSwap;
+LpStatus lp_voice_track_swap_resolve(
+    int32_t closed, int32_t has_sender,
+    int32_t swap_succeeded, int32_t microphone_enabled,
+    LpVoiceTrackSwap* out);
+/* setMicrophoneEnabled stores the flag first, then applies
+ * it to the track when one exists. */
+typedef struct LpVoiceMicEnabled {
+    int32_t stored_enabled; int32_t track_set;
+    int32_t track_enabled;
+} LpVoiceMicEnabled;
+LpStatus lp_voice_mic_enabled_resolve(
+    int32_t enabled, int32_t has_track, LpVoiceMicEnabled* out);
+
 }
 #endif
 

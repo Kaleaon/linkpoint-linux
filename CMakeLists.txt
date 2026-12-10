@@ -2839,3 +2839,17 @@ add_executable(mfa_hardening_harness
     tools/mfa_hardening_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(mfa_hardening_harness PRIVATE include)
+
+# voice_parity_harness — mirror cycle 419 (Dec 10, 2026):
+# Android PR62 facb66d0 WebRTC voice parity (TURN cache +
+# updateIceServers before remote SDP, gather-continually,
+# one ICE retry, 10 Hz spatial poses with GlobalPos/Heading
+# exact math, spatial auto-rejoin across crossings/parcels,
+# reactive + moderator mute, live processing track swap).
+# Pure policy resolvers computed FOR REAL by the stub; NO
+# session/peer/audio verb (D-C419-1). CONTRACT CHECK ONLY
+# (see docs/C419-VOICE-PARITY-PARAMETERS.md).
+add_executable(voice_parity_harness
+    tools/voice_parity_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(voice_parity_harness PRIVATE include)

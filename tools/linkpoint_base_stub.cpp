@@ -42604,4 +42604,431 @@ const char* lp_mfa_submit_label(int32_t mfa_field_visible) {
                              : LP_MFA_LOGIN_LABEL;
 }
 
+
+/* ---- Cycle 419: WebRTC voice parity contract (Android
+ * PR62 facb66d0). Pure policy resolvers computed FOR REAL;
+ * no session/peer/audio verb (D-C419-1). ---- */
+
+namespace {
+/* Kotlin roundToInt: nearest, ties toward +infinity. */
+int32_t c419_round(double v) {
+    return (int32_t)std::floor(v + 0.5);
+}
+bool c419_blank(const char* s) {
+    if (!s) return true;
+    for (; *s; ++s)
+        if (!std::isspace((unsigned char)*s)) return false;
+    return true;
+}
+std::string c419_grid(const char* grid_key) {
+    if (!grid_key) return std::string();
+    std::string g(grid_key);
+    size_t b = g.find_first_not_of(" \t\r\n");
+    if (b == std::string::npos) return std::string();
+    size_t e = g.find_last_not_of(" \t\r\n");
+    g = g.substr(b, e - b + 1);
+    for (char& c : g) c = (char)std::tolower((unsigned char)c);
+    return g;
+}
+} // namespace
+
+LpStatus lp_voice_global_pos_from_region_handle(
+    int64_t region_handle, float local_x, float local_y,
+    float local_z, LpVoiceGlobalPos* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    const double origin_x = (double)(uint32_t)((uint64_t)region_handle >> 32);
+    const double origin_y = (double)(uint32_t)((uint64_t)region_handle & 0xFFFFFFFFu);
+    out->x = c419_round((origin_x + (double)local_x) * 100.0);
+    out->y = c419_round((origin_y + (double)local_y) * 100.0);
+    out->z = c419_round((double)(local_z * 100.0f));
+    return LP_OK;
+}
+LpStatus lp_voice_heading_identity(LpVoiceHeading* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->x = 0; out->y = 0; out->z = 0; out->w = 100;
+    return LP_OK;
+}
+LpStatus lp_voice_heading_from_yaw(float yaw_radians,
+                                   LpVoiceHeading* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    const float half = yaw_radians * 0.5f;
+    out->x = 0; out->y = 0;
+    out->z = c419_round((double)(std::sin(half) * 100.0f));
+    out->w = c419_round((double)(std::cos(half) * 100.0f));
+    return LP_OK;
+}
+LpStatus lp_voice_heading_from_forward(float fx, float fy,
+                                       float fz,
+                                       LpVoiceHeading* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    const float len = std::sqrt(fx * fx + fy * fy + fz * fz);
+    if (len <= LP_VOICE_HEADING_DEGENERATE_LEN)
+        return lp_voice_heading_identity(out);
+    const float nx = fx / len, ny = fy / len;
+    float nz = fz / len;
+    if (nz < -1.0f) nz = -1.0f;
+    if (nz > 1.0f) nz = 1.0f;
+    const float half_yaw = std::atan2(ny, nx) * 0.5f;
+    const float half_pitch = -std::asin(nz) * 0.5f;
+    const float sz = std::sin(half_yaw), cz = std::cos(half_yaw);
+    const float sy = std::sin(half_pitch), cy = std::cos(half_pitch);
+    out->x = c419_round((double)(-sz * sy * 100.0f));
+    out->y = c419_round((double)(cz * sy * 100.0f));
+    out->z = c419_round((double)(sz * cy * 100.0f));
+    out->w = c419_round((double)(cz * cy * 100.0f));
+    return LP_OK;
+}
+LpStatus lp_voice_camera_forward_resolve(
+    const float eye[3], const float look_at[3],
+    int32_t has_previous, const float previous[3],
+    LpVoiceCameraForward* out) {
+    if (!eye || !look_at || !out) return LP_INVALID_ARGUMENT;
+    if (has_previous && !previous) return LP_INVALID_ARGUMENT;
+    float dir[3];
+    for (int i = 0; i < 3; ++i) dir[i] = look_at[i] - eye[i];
+    const float len = std::sqrt(dir[0]*dir[0] + dir[1]*dir[1] +
+                                dir[2]*dir[2]);
+    out->updated = 0;
+    if (len > LP_VOICE_CAMERA_FORWARD_MIN_LEN) {
+        for (int i = 0; i < 3; ++i) out->forward[i] = dir[i] / len;
+        out->has_forward = 1; out->updated = 1;
+    } else if (has_previous) {
+        for (int i = 0; i < 3; ++i) out->forward[i] = previous[i];
+        out->has_forward = 1;
+    } else {
+        out->forward[0] = out->forward[1] = out->forward[2] = 0.0f;
+        out->has_forward = 0;
+    }
+    return LP_OK;
+}
+LpStatus lp_voice_spatial_pose_resolve(
+    const LpVoiceSpatialPoseInput* in, LpVoiceSpatialPose* out) {
+    if (!in || !out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    const float* speaker = nullptr;
+    if (in->has_avatar_pos) speaker = in->avatar_pos;
+    else if (in->has_cached_avatar_pos) speaker = in->cached_avatar_pos;
+    else if (in->has_region_pos) speaker = in->region_pos;
+    if (!in->has_region || !speaker) return LP_OK; /* push=0 */
+    for (int i = 0; i < 3; ++i) out->speaker_local[i] = speaker[i];
+    lp_voice_global_pos_from_region_handle(
+        in->region_handle, speaker[0], speaker[1], speaker[2],
+        &out->speaker_pos);
+    lp_voice_heading_from_yaw(in->body_yaw_radians,
+                              &out->speaker_heading);
+    if (in->ears_at_camera && in->has_camera_eye &&
+        in->has_camera_forward) {
+        out->listener_is_camera = 1;
+        lp_voice_global_pos_from_region_handle(
+            in->region_handle, in->camera_eye[0],
+            in->camera_eye[1], in->camera_eye[2],
+            &out->listener_pos);
+        lp_voice_heading_from_forward(
+            in->camera_forward[0], in->camera_forward[1],
+            in->camera_forward[2], &out->listener_heading);
+    } else {
+        out->listener_pos = out->speaker_pos;
+        out->listener_heading = out->speaker_heading;
+    }
+    out->push = 1;
+    return LP_OK;
+}
+int32_t lp_voice_spatial_frame_should_send(
+    const LpVoiceGlobalPos* prev_sp, const LpVoiceHeading* prev_sh,
+    const LpVoiceGlobalPos* prev_lp, const LpVoiceHeading* prev_lh,
+    const LpVoiceGlobalPos* sp, const LpVoiceHeading* sh,
+    const LpVoiceGlobalPos* lp, const LpVoiceHeading* lh) {
+    if (!prev_sp || !prev_sh || !prev_lp || !prev_lh ||
+        !sp || !sh || !lp || !lh) return 1;
+    const bool same =
+        std::memcmp(prev_sp, sp, sizeof *sp) == 0 &&
+        std::memcmp(prev_sh, sh, sizeof *sh) == 0 &&
+        std::memcmp(prev_lp, lp, sizeof *lp) == 0 &&
+        std::memcmp(prev_lh, lh, sizeof *lh) == 0;
+    return same ? 0 : 1;
+}
+LpStatus lp_voice_ice_initial_plan(int32_t cached_count,
+                                   const char* grid_key,
+                                   LpVoiceIcePlan* out) {
+    if (!out || cached_count < 0) return LP_INVALID_ARGUMENT;
+    if (cached_count > 0) {
+        out->source = LP_VOICE_ICE_CACHED;
+        out->server_count = cached_count;
+    } else {
+        out->server_count = lp_voice_default_stun_count(grid_key);
+        out->source = out->server_count > 0
+            ? LP_VOICE_ICE_DEFAULT_STUN : LP_VOICE_ICE_NONE;
+    }
+    return LP_OK;
+}
+LpStatus lp_voice_ice_provision_resolve(
+    int32_t provisioned_count, LpVoiceIceProvision* out) {
+    if (!out || provisioned_count < 0) return LP_INVALID_ARGUMENT;
+    out->cache_servers = provisioned_count > 0 ? 1 : 0;
+    out->update_before_remote_sdp = out->cache_servers;
+    return LP_OK;
+}
+int32_t lp_voice_update_ice_servers_applies(int32_t closed,
+                                            int32_t server_count) {
+    return (!closed && server_count > 0) ? 1 : 0;
+}
+LpStatus lp_voice_rtc_config(LpVoiceRtcConfig* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::snprintf(out->sdp_semantics, sizeof out->sdp_semantics,
+                  "unified-plan");
+    std::snprintf(out->bundle_policy, sizeof out->bundle_policy,
+                  "max-bundle");
+    std::snprintf(out->rtcp_mux_policy, sizeof out->rtcp_mux_policy,
+                  "require");
+    std::snprintf(out->gathering_policy,
+                  sizeof out->gathering_policy,
+                  "gather-continually");
+    return LP_OK;
+}
+LpStatus lp_voice_ice_server_auth_resolve(
+    const char* username, const char* credential,
+    LpVoiceIceServerAuth* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->set_username = (username && username[0]) ? 1 : 0;
+    out->set_credential = (credential && credential[0]) ? 1 : 0;
+    return LP_OK;
+}
+const char* lp_voice_join_call_order(int32_t index) {
+    static const char* kOrder[LP_VOICE_JOIN_CALL_COUNT] = {
+        "createDataChannel:SLData", "addMicrophoneTrack",
+        "createOffer", "setLocalDescription",
+        "updateIceServers", "setRemoteDescription",
+    };
+    if (index < 0 || index >= LP_VOICE_JOIN_CALL_COUNT)
+        return nullptr;
+    return kOrder[index];
+}
+int32_t lp_voice_ice_retry_resolve(
+    int32_t event_is_ice_failed, int32_t is_ice_retry,
+    int32_t started_with_cached, int32_t cached_count,
+    int32_t session_is_current, int32_t already_triggered) {
+    return (event_is_ice_failed && !is_ice_retry &&
+            !started_with_cached && cached_count > 0 &&
+            session_is_current && !already_triggered) ? 1 : 0;
+}
+LpStatus lp_voice_join_intent_resolve(LpVoiceSpecKind spec,
+                                      LpVoiceJoinIntent* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->spatial_join_desired =
+        spec == LP_VOICE_SPEC_LOCAL ? 1 : 0;
+    out->pending_cleared = 1;
+    return LP_OK;
+}
+LpStatus lp_voice_leave_resolve(int32_t clear_spatial_intent,
+                                int32_t spatial_join_desired,
+                                int32_t has_session,
+                                LpVoiceLeave* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->spatial_join_desired =
+        clear_spatial_intent ? 0 : (spatial_join_desired ? 1 : 0);
+    out->pending_cleared = clear_spatial_intent ? 1 : 0;
+    out->cancel_ice_retry = 1;
+    out->state_idle = has_session ? 1 : 0;
+    out->participants_cleared = has_session ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_voice_region_entered_resolve(
+    LpVoiceSpecKind active_spec, const char* seed_url,
+    LpVoiceRegionEntered* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    const int multi = active_spec == LP_VOICE_SPEC_MULTIAGENT;
+    out->leave_previous = multi ? 0 : 1;
+    out->preserve_spatial_intent = multi ? 0 : 1;
+    out->availability_unknown = 1;
+    out->parcel_cleared = 1;
+    out->pending_cleared = 1;
+    out->fetch_features = c419_blank(seed_url) ? 0 : 1;
+    return LP_OK;
+}
+LpStatus lp_voice_features_answered_resolve(
+    int32_t generation_matches, int32_t has_pending_parcel,
+    int32_t spatial_join_desired, LpVoiceSpecKind active_spec,
+    LpVoiceAvailability availability,
+    LpVoiceFeaturesAnswered* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    if (!generation_matches) {
+        out->discarded_stale = 1;
+        return LP_OK;
+    }
+    out->availability_applied = 1;
+    out->pending_cleared = 1;
+    out->apply_pending_parcel =
+        (has_pending_parcel && spatial_join_desired &&
+         active_spec != LP_VOICE_SPEC_MULTIAGENT &&
+         availability == LP_VOICE_WEBRTC) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_voice_parcel_refresh_resolve(
+    int32_t has_cap, int32_t has_info,
+    int32_t generation_matches, LpVoiceSpecKind active_spec,
+    int32_t spatial_join_desired,
+    LpVoiceAvailability availability,
+    LpVoiceParcelRefresh* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->parcel_stored = 0; out->returns_info = 0;
+    if (!has_cap || !has_info) {
+        out->action = LP_VOICE_PARCEL_NO_CAP;
+        return LP_OK;
+    }
+    out->returns_info = 1;
+    if (!generation_matches) {
+        out->action = LP_VOICE_PARCEL_INFO_ONLY;
+        return LP_OK;
+    }
+    out->parcel_stored = 1;
+    if (active_spec == LP_VOICE_SPEC_MULTIAGENT ||
+        !spatial_join_desired) {
+        out->action = LP_VOICE_PARCEL_INFO_ONLY;
+    } else if (availability == LP_VOICE_UNKNOWN) {
+        out->action = LP_VOICE_PARCEL_STORE_PENDING;
+    } else if (availability == LP_VOICE_WEBRTC) {
+        out->action = LP_VOICE_PARCEL_APPLY;
+    } else {
+        out->action = active_spec == LP_VOICE_SPEC_LOCAL
+            ? LP_VOICE_PARCEL_LEAVE_PRESERVE
+            : LP_VOICE_PARCEL_INFO_ONLY;
+    }
+    return LP_OK;
+}
+LpStatus lp_voice_parcel_apply_resolve(
+    int32_t generation_matches, int32_t spatial_join_desired,
+    LpVoiceSpecKind active_spec, const char* channel_uri,
+    const char* voice_server_type, int32_t parcel_local_id,
+    int32_t session_connected, const char* active_channel_uri,
+    LpVoiceParcelApply* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->join_parcel_local_id =
+        parcel_local_id != 0 ? parcel_local_id : -1;
+    out->preserve_intent_on_failure = 1;
+    if (!generation_matches || !spatial_join_desired ||
+        active_spec == LP_VOICE_SPEC_MULTIAGENT) {
+        out->action = LP_VOICE_APPLY_NOOP;
+        return LP_OK;
+    }
+    const bool disabled =
+        !channel_uri || !channel_uri[0] ||
+        (voice_server_type && voice_server_type[0] &&
+         std::strcmp(voice_server_type,
+                     LP_VOICE_SERVER_TYPE_WEBRTC) != 0);
+    if (disabled) {
+        out->action = active_spec == LP_VOICE_SPEC_LOCAL
+            ? LP_VOICE_APPLY_DISABLED_LEAVE : LP_VOICE_APPLY_NOOP;
+        return LP_OK;
+    }
+    if (active_spec == LP_VOICE_SPEC_LOCAL && session_connected &&
+        active_channel_uri &&
+        std::strcmp(active_channel_uri, channel_uri) == 0) {
+        out->action = LP_VOICE_APPLY_ALREADY_ON_CHANNEL;
+        return LP_OK;
+    }
+    out->action = LP_VOICE_APPLY_JOIN_LOCAL;
+    return LP_OK;
+}
+LpStatus lp_voice_disconnected_resolve(
+    LpVoiceDisconnected* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->spatial_join_desired = 0;
+    out->pending_cleared = 1;
+    out->cached_ice_cleared = 1;
+    out->availability_unknown = 1;
+    return LP_OK;
+}
+LpStatus lp_voice_parcel_properties_resolve(
+    int32_t parcel_local_id, LpVoiceParcelProperties* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->request_environment = parcel_local_id >= 0 ? 1 : 0;
+    out->refresh_parcel_voice = out->request_environment;
+    return LP_OK;
+}
+int32_t lp_voice_refresh_error_rethrows(int32_t is_cancellation) {
+    return is_cancellation ? 1 : 0;
+}
+LpStatus lp_voice_mute_resolve(int32_t current_muted,
+                               LpVoiceMuteEvent event,
+                               int32_t value, LpVoiceMute* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    int muted = current_muted ? 1 : 0;
+    switch (event) {
+        case LP_VOICE_MUTE_USER_SET: muted = value ? 1 : 0; break;
+        case LP_VOICE_MUTE_SELF_MODERATOR:
+            if (value) muted = 1; /* unmute never unmutes */
+            break;
+        case LP_VOICE_MUTE_LISTEN_ONLY:
+        case LP_VOICE_MUTE_PERMISSION_DENIED: muted = 1; break;
+        default: return LP_INVALID_ARGUMENT;
+    }
+    out->microphone_muted = muted;
+    out->microphone_enabled = muted ? 0 : 1;
+    return LP_OK;
+}
+int32_t lp_voice_mute_toggle(int32_t current_muted) {
+    return current_muted ? 0 : 1;
+}
+LpStatus lp_voice_audio_constraints_resolve(
+    const LpVoiceProcessingSettings* settings,
+    LpVoiceAudioConstraints* out) {
+    if (!settings || !out) return LP_INVALID_ARGUMENT;
+    std::snprintf(out->echo_cancellation,
+                  sizeof out->echo_cancellation, "%s",
+                  settings->echo_cancellation ? "true" : "false");
+    std::snprintf(out->automatic_gain_control,
+                  sizeof out->automatic_gain_control, "%s",
+                  settings->automatic_gain_control ? "true" : "false");
+    std::snprintf(out->noise_suppression,
+                  sizeof out->noise_suppression, "%s",
+                  settings->noise_suppression_level > LP_VOICE_NS_NONE
+                      ? "true" : "false");
+    std::snprintf(out->highpass_filter,
+                  sizeof out->highpass_filter, "true");
+    return LP_OK;
+}
+LpStatus lp_voice_processing_apply_resolve(
+    int32_t active_peer_count, LpVoiceProcessingApply* out) {
+    if (!out || active_peer_count < 0) return LP_INVALID_ARGUMENT;
+    out->peers_updated = active_peer_count;
+    out->adm_force_unmute = 0;
+    return LP_OK;
+}
+LpStatus lp_voice_track_attach_resolve(
+    int32_t closed, int32_t listen_only,
+    int32_t microphone_enabled, LpVoiceTrackAttach* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->action = (closed || listen_only)
+        ? LP_VOICE_TRACK_NOOP : LP_VOICE_TRACK_ATTACH;
+    out->track_enabled = microphone_enabled ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_voice_track_swap_resolve(
+    int32_t closed, int32_t has_sender,
+    int32_t swap_succeeded, int32_t microphone_enabled,
+    LpVoiceTrackSwap* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->new_track_enabled = microphone_enabled ? 1 : 0;
+    out->dispose_old = 0; out->dispose_new = 0;
+    if (closed || !has_sender) {
+        out->action = LP_VOICE_TRACK_NOOP;
+    } else if (swap_succeeded) {
+        out->action = LP_VOICE_TRACK_SWAPPED;
+        out->dispose_old = 1;
+    } else {
+        out->action = LP_VOICE_TRACK_KEPT_OLD;
+        out->dispose_new = 1;
+    }
+    return LP_OK;
+}
+LpStatus lp_voice_mic_enabled_resolve(
+    int32_t enabled, int32_t has_track, LpVoiceMicEnabled* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->stored_enabled = enabled ? 1 : 0;
+    out->track_set = has_track ? 1 : 0;
+    out->track_enabled = out->stored_enabled;
+    return LP_OK;
+}
+
 } // extern "C"
