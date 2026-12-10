@@ -2799,3 +2799,16 @@ add_executable(camera_rig_coupling_harness
     tools/camera_rig_coupling_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(camera_rig_coupling_harness PRIVATE include)
+
+# render_stats_hud_harness — mirror cycle 416 (Dec 10, 2026):
+# Android b3e3f113 compact render-stats HUD toggle (Prefs
+# show_render_stats default off, else-if(showRenderStats)
+# strip gate, World Tools Stats chip clearing both toggles,
+# DeveloperSettings copy). Pure resolvers computed FOR REAL
+# by the stub; NO persistence/session verb (D-C416-1).
+# CONTRACT CHECK ONLY (see
+# docs/C416-RENDER-STATS-HUD-PARAMETERS.md).
+add_executable(render_stats_hud_harness
+    tools/render_stats_hud_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(render_stats_hud_harness PRIVATE include)

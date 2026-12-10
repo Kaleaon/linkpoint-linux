@@ -55542,6 +55542,169 @@ LpStatus lp_camera_rig_resolve_mono(
     const LpCameraRigState* state, const float avatar_pos[3],
     float avatar_eye_height, LpCameraMonoPose* out);
 
+/* ==================================================================
+ * CYCLE 416 — COMPACT RENDER-STATS HUD TOGGLE (Android
+ * b3e3f113104f62e5b53bcc1937bfb9afa1f5defe, parent
+ * 087c87c7828c103804ec9d6898d4cdfacf542079, 'feat(viewer):
+ * add compact render stats HUD toggle to World Tools';
+ * commit diff read via gh.py this cycle, 6 files:
+ * ViewerHost.kt +8, Prefs.kt +5, DeveloperSettingsScreen.kt
+ * +2/-2, WorldScreen.kt +32/-4, DeclutterUiContractTest.kt
+ * +2, DeveloperSettingsTest.kt +6/-1). The compact
+ * Filament/GLES telemetry strip on the World view was
+ * previously the unconditional else-arm under the
+ * Performance Monitor overlay; b3e3f113 gates it behind a
+ * persisted showRenderStats preference (default OFF),
+ * adds a Stats chip to World Tools, and updates the
+ * Developer Settings copy. This section mirrors that
+ * contract only: preference key/default, host state,
+ * HUD precedence, chip toggle semantics, ids, copy.
+ *
+ * Decisions (named D-C416-*):
+ *  D-C416-1: pure resolvers + pinned constants only; NO
+ *    session verb and no persistence verb. The Qt shell
+ *    owns the persisted bit (XDG config, key
+ *    "show_render_stats"), the host-state flow, and the
+ *    breadcrumb sink; this section decides values.
+ *  D-C416-2: HUD precedence is the trunk's if/else-if:
+ *    Performance Monitor overlay wins; the compact strip
+ *    shows only else-if(showRenderStats); otherwise no
+ *    stats HUD at all (the pre-b3e3f113 always-on strip
+ *    is gone).
+ *  D-C416-3: the Stats chip reflects statsVisible =
+ *    showRenderStats || performanceMonitorEnabled. One
+ *    click while visible clears BOTH (setShowRenderStats
+ *    (false) always, setPerformanceMonitorEnabled(false)
+ *    only if it was on); one click while hidden sets
+ *    showRenderStats(true) only — it never enables the
+ *    Performance Monitor.
+ *  D-C416-4: user-visible strings are pinned verbatim
+ *    from the trunk, including "OpenGL ES" in the chip
+ *    content descriptions, even though the Linux
+ *    renderer is Filament on Vulkan. Any Linux wording
+ *    change is a design/i18n decision, not made here.
+ *  D-C416-5: Linux translation, not copy: the chip is a
+ *    checkable Qt control in the World Tools panel
+ *    (mouse + keyboard focusable, objectName =
+ *    LP_RENDER_STATS_TOGGLE_CHIP_ID); the strip is a Qt
+ *    overlay widget (objectName =
+ *    LP_RENDER_STATS_OVERLAY_ID). No keyboard shortcut
+ *    is pinned — the trunk has none; shell chrome is
+ *    design-gated. Android dp values carry as logical
+ *    pixels (chip min height 48, strip padding 8x5).
+ * ================================================================== */
+
+/* Prefs.showRenderStats: SharedPreferences key + default.
+ * DeveloperSettingsTest pins default OFF and round-trip. */
+#define LP_RENDER_STATS_PREFS_KEY "show_render_stats"
+#define LP_RENDER_STATS_DEFAULT 0
+/* Pre-existing sibling toggle the chip also clears
+ * (Prefs.performanceMonitorEnabled, same default OFF). */
+#define LP_PERF_MONITOR_PREFS_KEY "performance_monitor_enabled"
+#define LP_PERF_MONITOR_DEFAULT 0
+
+/* WorldScreen testTags (DeclutterUiContractTest pins both
+ * strings plus "else if (showRenderStats)"). */
+#define LP_RENDER_STATS_OVERLAY_ID "world_render_stats_overlay"
+#define LP_RENDER_STATS_TOGGLE_CHIP_ID "world_stats_toggle_chip"
+
+/* Compact strip geometry (WorldScreen Surface): surface
+ * alpha 0.78, Column padding 8 dp horizontal / 5 dp
+ * vertical; chip defaultMinSize minHeight 48 dp. */
+#define LP_RENDER_STATS_STRIP_ALPHA 0.78f
+#define LP_RENDER_STATS_STRIP_PADDING_H 8
+#define LP_RENDER_STATS_STRIP_PADDING_V 5
+#define LP_RENDER_STATS_CHIP_MIN_HEIGHT 48
+
+/* Chip icon: Icons.Filled.Speed; accent = secondary. */
+#define LP_RENDER_STATS_CHIP_ICON "Speed"
+
+/* World Tools panel subtitle after b3e3f113. */
+#define LP_WORLD_TOOLS_SUBTITLE \
+    "Photo, Stats, Gestures, Search, Camera & Tap Mode"
+
+/* ViewerHost.setShowRenderStats breadcrumb. */
+#define LP_RENDER_STATS_BREADCRUMB_CATEGORY "settings"
+
+/* Which stats HUD the World view shows (D-C416-2). */
+typedef enum LpRenderStatsHudMode {
+    LP_RENDER_STATS_HUD_NONE = 0,
+    LP_RENDER_STATS_HUD_COMPACT = 1,
+    LP_RENDER_STATS_HUD_PERF_MONITOR = 2
+} LpRenderStatsHudMode;
+
+/* Host state: ViewerHost seeds showRenderStats /
+ * performanceMonitorEnabled flows from Prefs at startup;
+ * setters write Prefs first, then the flow, then the
+ * breadcrumb (order pinned in the doc). */
+typedef struct LpRenderStatsState {
+    int32_t show_render_stats;
+    int32_t performance_monitor_enabled;
+} LpRenderStatsState;
+
+/* One Stats-chip click, resolved (D-C416-3): next values
+ * plus which setters the shell must call. write_* = 0
+ * means that setter is NOT called (no pref write, no
+ * breadcrumb for it). */
+typedef struct LpRenderStatsToggleAction {
+    int32_t next_show_render_stats;
+    int32_t next_performance_monitor_enabled;
+    int32_t write_show_render_stats;
+    int32_t write_performance_monitor_enabled;
+} LpRenderStatsToggleAction;
+
+/* Defaults: both OFF (fresh install shows no stats HUD). */
+LpStatus lp_render_stats_default_state(LpRenderStatsState* out);
+
+/* Seed host state from persisted prefs values (any
+ * nonzero reads as 1). */
+LpStatus lp_render_stats_state_from_prefs(
+    int32_t prefs_show_render_stats,
+    int32_t prefs_performance_monitor_enabled,
+    LpRenderStatsState* out);
+
+/* HUD precedence: perf monitor > compact > none. */
+int32_t lp_render_stats_hud_mode(
+    int32_t show_render_stats,
+    int32_t performance_monitor_enabled);
+
+/* statsVisible = showRenderStats || perfMonitorEnabled:
+ * chip active state, and the term b3e3f113 added to the
+ * World Tools active-indicator expression. */
+int32_t lp_render_stats_visible(
+    int32_t show_render_stats,
+    int32_t performance_monitor_enabled);
+
+/* Chip label: "Stats" hidden, "Stats · ON" visible. */
+const char* lp_render_stats_chip_label(int32_t stats_visible);
+
+/* Chip content description (D-C416-4, verbatim). */
+const char* lp_render_stats_chip_content_description(
+    int32_t stats_visible);
+
+/* Resolve one chip click (D-C416-3). */
+LpStatus lp_render_stats_toggle_action(
+    int32_t show_render_stats,
+    int32_t performance_monitor_enabled,
+    LpRenderStatsToggleAction* out);
+
+/* Breadcrumb message for setShowRenderStats(enabled):
+ * "Render stats HUD shown" / "Render stats HUD hidden"
+ * under LP_RENDER_STATS_BREADCRUMB_CATEGORY. */
+const char* lp_render_stats_breadcrumb_message(int32_t enabled);
+
+/* DeveloperSettings Performance Monitor panel copy after
+ * b3e3f113, by perfMonitorEnabled. */
+const char* lp_dev_settings_perf_subtitle(
+    int32_t performance_monitor_enabled);
+const char* lp_dev_settings_perf_summary(
+    int32_t performance_monitor_enabled);
+
+/* Compact strip cull suffix: " (N culled)" when culled
+ * > 0, else "". Writes into buf (NUL-terminated);
+ * LP_INVALID_ARGUMENT on NULL buf / buf_len < 1. */
+LpStatus lp_render_stats_cull_suffix(
+    int32_t culled, char* buf, size_t buf_len);
 
 }
 #endif

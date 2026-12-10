@@ -41973,5 +41973,114 @@ LpStatus lp_camera_rig_resolve_mono(
     return LP_OK;
 }
 
+/* ---- Cycle 416: compact render-stats HUD toggle ----
+ * Pure resolvers computed FOR REAL (D-C416-1); no
+ * persistence, no session verb. */
+
+LpStatus lp_render_stats_default_state(
+    LpRenderStatsState* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->show_render_stats = LP_RENDER_STATS_DEFAULT;
+    out->performance_monitor_enabled = LP_PERF_MONITOR_DEFAULT;
+    return LP_OK;
+}
+
+LpStatus lp_render_stats_state_from_prefs(
+    int32_t prefs_show_render_stats,
+    int32_t prefs_performance_monitor_enabled,
+    LpRenderStatsState* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->show_render_stats = prefs_show_render_stats ? 1 : 0;
+    out->performance_monitor_enabled =
+        prefs_performance_monitor_enabled ? 1 : 0;
+    return LP_OK;
+}
+
+int32_t lp_render_stats_hud_mode(
+    int32_t show_render_stats,
+    int32_t performance_monitor_enabled) {
+    if (performance_monitor_enabled)
+        return LP_RENDER_STATS_HUD_PERF_MONITOR;
+    if (show_render_stats)
+        return LP_RENDER_STATS_HUD_COMPACT;
+    return LP_RENDER_STATS_HUD_NONE;
+}
+
+int32_t lp_render_stats_visible(
+    int32_t show_render_stats,
+    int32_t performance_monitor_enabled) {
+    return (show_render_stats ||
+            performance_monitor_enabled) ? 1 : 0;
+}
+
+const char* lp_render_stats_chip_label(int32_t stats_visible) {
+    return stats_visible ? "Stats \xC2\xB7 ON" : "Stats";
+}
+
+const char* lp_render_stats_chip_content_description(
+    int32_t stats_visible) {
+    return stats_visible
+        ? "Hide Filament and OpenGL ES render stats"
+        : "Show Filament and OpenGL ES render stats";
+}
+
+LpStatus lp_render_stats_toggle_action(
+    int32_t show_render_stats,
+    int32_t performance_monitor_enabled,
+    LpRenderStatsToggleAction* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    if (lp_render_stats_visible(show_render_stats,
+                                 performance_monitor_enabled)) {
+        /* Visible -> hide: always clear showRenderStats;
+         * clear the perf monitor only if it was on. */
+        out->next_show_render_stats = 0;
+        out->write_show_render_stats = 1;
+        out->next_performance_monitor_enabled = 0;
+        out->write_performance_monitor_enabled =
+            performance_monitor_enabled ? 1 : 0;
+    } else {
+        /* Hidden -> show compact strip only; the perf
+         * monitor is never enabled by this chip. */
+        out->next_show_render_stats = 1;
+        out->write_show_render_stats = 1;
+        out->next_performance_monitor_enabled = 0;
+        out->write_performance_monitor_enabled = 0;
+    }
+    return LP_OK;
+}
+
+const char* lp_render_stats_breadcrumb_message(int32_t enabled) {
+    return enabled ? "Render stats HUD shown"
+                   : "Render stats HUD hidden";
+}
+
+const char* lp_dev_settings_perf_subtitle(
+    int32_t performance_monitor_enabled) {
+    return performance_monitor_enabled
+        ? "Live renderer & memory HUD enabled on World view"
+        : "Uses World Tools Stats toggle (hidden by default)";
+}
+
+const char* lp_dev_settings_perf_summary(
+    int32_t performance_monitor_enabled) {
+    return performance_monitor_enabled
+        ? "Enabled \xE2\x80\x94 overlays real-time FPS, "
+          "frame time (ms), drawn/culled object counts, "
+          "VRAM budget usage, GPU skinning, and mipmap "
+          "preloading on World view."
+        : "Disabled \xE2\x80\x94 compact stats remain hidden "
+          "unless turned on via World Tools \xE2\x86\x92 Stats.";
+}
+
+LpStatus lp_render_stats_cull_suffix(
+    int32_t culled, char* buf, size_t buf_len) {
+    if (!buf || buf_len < 1) return LP_INVALID_ARGUMENT;
+    if (culled > 0)
+        std::snprintf(buf, buf_len, " (%d culled)",
+                      (int)culled);
+    else
+        std::snprintf(buf, buf_len, "%s", "");
+    return LP_OK;
+}
 
 } // extern "C"
