@@ -2787,3 +2787,15 @@ add_executable(sky_world_domain_harness
     tools/sky_world_domain_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(sky_world_domain_harness PRIVATE include)
+
+# camera_rig_coupling_harness — mirror cycle 415 (Dec 10, 2026):
+# Android 96331384 CameraRig coupling (coupled Follow/Mouselook
+# vs camera-only Free Orbit/Camera Pan, snap presets/custom
+# angle, resolveMovementStep, resolveMono). Pure resolvers
+# computed FOR REAL by the stub; NO session verb (D-C415-2).
+# CONTRACT CHECK ONLY (see
+# docs/C415-CAMERA-RIG-COUPLING-PARAMETERS.md).
+add_executable(camera_rig_coupling_harness
+    tools/camera_rig_coupling_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(camera_rig_coupling_harness PRIVATE include)

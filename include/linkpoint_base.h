@@ -55281,6 +55281,268 @@ float lp_render_policy_sanitize_particle_scale(float raw_size);
 float lp_render_policy_particle_near_camera_alpha_factor(
     float distance_m);
 
+/* ==================================================================
+ * CYCLE 415 — CAMERA RIG COUPLING (Android
+ * 96331384cc0617617a6f7446fd00bb86f71b55bb, parent
+ * fe51689dd323ee87f06e94646550a84c58adc67b: core
+ * scene/CameraRig.kt +313/-25, blob
+ * da8e7a237b66d9926728f17baab2adbe127241b5, + new
+ * core CameraRigCouplingTest.kt +233, blob
+ * c0ed596d31b80edffe975249a2ea60a27cf6347f; both read at
+ * that exact ref via gh.py this cycle). This is the
+ * CameraRig catch-up D-C414-5 deferred. It mirrors the
+ * coupling contract only: coupled Follow/Mouselook vs
+ * camera-only Free Orbit/Camera Pan, deterministic snap
+ * presets, custom snap angle capture/serialize/parse,
+ * drag/orbit/zoom/pan/cycle/toggle/reset transitions,
+ * avatar heading, the pure resolveMovementStep dispatch
+ * decision, and resolveMono. No session verb: the shell
+ * owns dispatching movement; this section only decides.
+ *
+ * Decisions (named D-C415-*):
+ *  D-C415-1: LpCameraRigMode is contract-local and is NOT
+ *    LpCameraMode (cycle-344/Firestorm values): Kotlin
+ *    declaration order ORBIT/MOUSELOOK/FOCUS/FREE_PAN =
+ *    0/1/2/3, labels Follow/Mouselook/Free Orbit/Camera
+ *    Pan (96331384 renamed Orbit/Focus/Free Pan).
+ *  D-C415-2: transitions are pure in/out resolvers on
+ *    LpCameraRigState (in may alias out); no hidden rig
+ *    state in the stub, no session/movement verb.
+ *  D-C415-3: wrapAngle pins the CODE, not its comment:
+ *    ((a+PI) mod 2PI) - PI lands in [-PI, PI); non-finite
+ *    -> 0. Kotlin Float % is fmodf here.
+ *  D-C415-4: serialize uses %.9g (round-trips a float);
+ *    parse is the trunk's exactly: blank/!=4 parts/
+ *    non-finite/bad boolean -> LP_INVALID_ARGUMENT, yaw
+ *    wrapped, pitch clamped [-0.45,1.42], distance
+ *    clamped [1.2,64].
+ *  D-C415-5: stereo/cubemap/bookmark surfaces are not
+ *    re-mirrored (unchanged by 96331384 except bookmark
+ *    clearing focus/free/locked + wrapping yaw, pinned in
+ *    the doc); head_offset is carried for resolveMono
+ *    mouselook only, default zero.
+ * ================================================================== */
+
+typedef enum LpCameraRigMode {
+    LP_CAMERA_RIG_ORBIT = 0,     /* "Follow" (coupled) */
+    LP_CAMERA_RIG_MOUSELOOK = 1, /* "Mouselook" (coupled) */
+    LP_CAMERA_RIG_FOCUS = 2,     /* "Free Orbit" (camera-only) */
+    LP_CAMERA_RIG_FREE_PAN = 3   /* "Camera Pan" (camera-only) */
+} LpCameraRigMode;
+
+typedef enum LpCameraSnapPreset {
+    LP_CAMERA_SNAP_BEHIND = 0,
+    LP_CAMERA_SNAP_SHOULDER = 1,
+    LP_CAMERA_SNAP_FRONT = 2,
+    LP_CAMERA_SNAP_LEFT = 3,
+    LP_CAMERA_SNAP_RIGHT = 4,
+    LP_CAMERA_SNAP_OVERHEAD = 5
+} LpCameraSnapPreset;
+
+#define LP_CAMERA_RIG_MIN_DISTANCE_M 1.2f
+#define LP_CAMERA_RIG_MAX_DISTANCE_M 64.0f
+#define LP_CAMERA_RIG_DEFAULT_DISTANCE_M 7.5f
+#define LP_CAMERA_RIG_DEFAULT_PITCH_RAD 0.32f
+#define LP_CAMERA_RIG_DEFAULT_FOV_DEGREES 60.0f
+#define LP_CAMERA_RIG_DEFAULT_EYE_HEIGHT_M 1.62f
+#define LP_CAMERA_RIG_PITCH_MIN_RAD (-0.45f)
+#define LP_CAMERA_RIG_PITCH_MAX_RAD 1.42f
+#define LP_CAMERA_RIG_MOUSELOOK_PITCH_MIN_RAD (-1.42f)
+#define LP_CAMERA_RIG_TOGGLE_PITCH_LIMIT_RAD 1.2f
+#define LP_CAMERA_RIG_DRAG_YAW_PER_PX 0.006f
+#define LP_CAMERA_RIG_DRAG_PITCH_PER_PX 0.004f
+#define LP_CAMERA_RIG_PAN_SCALE_PER_M 0.0022f
+#define LP_CAMERA_RIG_PAN_SCALE_MIN 0.006f
+#define LP_CAMERA_RIG_PAN_SCALE_MAX 0.09f
+#define LP_CAMERA_RIG_YAW_THRESHOLD_MOVING_RAD 0.02f
+#define LP_CAMERA_RIG_YAW_THRESHOLD_IDLE_RAD 0.03f
+
+typedef struct LpCameraRigState {
+    int32_t mode;              /* LpCameraRigMode */
+    float yaw;
+    float pitch;
+    float distance;
+    float fov_degrees;
+    float locked_yaw_offset;   /* 0 = directly behind head */
+    float free_offset[3];
+    float focus_target[3];
+    int32_t has_focus_target;
+    float head_offset[3];      /* stereo.headOffset (D-C415-5) */
+} LpCameraRigState;
+
+typedef struct LpCameraSnapAngle {
+    float yaw_offset_rad;
+    float pitch_rad;
+    float distance_m;
+    int32_t decouples_avatar;
+} LpCameraSnapAngle;
+
+typedef struct LpCameraSnapPresetInfo {
+    char label[16];
+    float yaw_offset_rad;
+    float pitch_rad;
+    float distance_m;
+    int32_t decouples_avatar;
+} LpCameraSnapPresetInfo;
+
+typedef struct LpCameraMovementStep {
+    int32_t should_dispatch;
+    float avatar_yaw;
+    int32_t effective_turn;    /* -1 / 0 / +1 (or explicit) */
+} LpCameraMovementStep;
+
+typedef struct LpCameraMonoPose {
+    float eye[3];
+    float center[3];
+    float fov_y_degrees;
+} LpCameraMonoPose;
+
+/* "Follow"/"Mouselook"/"Free Orbit"/"Camera Pan"; NULL if
+ * mode out of range. Pure. */
+const char* lp_camera_rig_mode_label(int32_t mode);
+
+/* couplesAvatarHeading: 1 for ORBIT/MOUSELOOK, else 0
+ * (also 0 for out-of-range). Pure. */
+int32_t lp_camera_rig_couples_avatar_heading(int32_t mode);
+
+/* wrapAngle (D-C415-3). Pure. */
+float lp_camera_rig_wrap_angle(float radians);
+
+/* Fresh CameraRig: ORBIT, yaw 0, pitch 0.32, distance
+ * 7.5, fov 60, locked 0, offsets zero, no focus. */
+LpStatus lp_camera_rig_default_state(LpCameraRigState* out);
+
+/* Preset table (BEHIND 0/0.32/7.5 coupled; SHOULDER
+ * 0.24/0.18/3.2 coupled; FRONT PI/0.14/3.8 decoupled;
+ * LEFT PI/2/0.18/4.6 decoupled; RIGHT -PI/2/0.18/4.6
+ * decoupled; OVERHEAD 0/1.15/12 coupled). */
+LpStatus lp_camera_rig_snap_preset(int32_t preset,
+                                   LpCameraSnapPresetInfo* out);
+
+/* orbit(): yaw wraps; pitch clamps [-1.42,1.42] in
+ * MOUSELOOK else [-0.45,1.42]. */
+LpStatus lp_camera_rig_orbit(const LpCameraRigState* in,
+                             float delta_yaw, float delta_pitch,
+                             LpCameraRigState* out);
+
+/* handleTouchDrag(): FREE_PAN pans (scale =
+ * clamp(distance*0.0022,0.006,0.09); right=-dx*scale,
+ * up=dy*scale via pan()); else orbit(-dx*0.006,
+ * dy*0.004). Zero drag is a no-op copy. */
+LpStatus lp_camera_rig_handle_drag(const LpCameraRigState* in,
+                                   float delta_x_px,
+                                   float delta_y_px,
+                                   LpCameraRigState* out);
+
+/* pan(): forces FREE_PAN (resetting free_offset on entry);
+ * free_offset += (sin(yaw),-cos(yaw),0)*delta_right +
+ * (0,0,delta_up). */
+LpStatus lp_camera_rig_pan(const LpCameraRigState* in,
+                           float delta_right, float delta_up,
+                           LpCameraRigState* out);
+
+/* zoom(): MOUSELOOK exits to ORBIT at distance 2.5 only
+ * when delta > 0.2; else distance clamps [1.2,64] and
+ * zooming in to <=1.25 from ORBIT enters MOUSELOOK
+ * (FOCUS/FREE_PAN never do — the 96331384 guard). */
+LpStatus lp_camera_rig_zoom(const LpCameraRigState* in,
+                            float delta_m,
+                            LpCameraRigState* out);
+
+/* enterMovementFollow / enterCameraOnlyOrbit /
+ * enterCameraOnlyPan (pan entry is a no-op if already
+ * FREE_PAN, preserving free_offset). */
+LpStatus lp_camera_rig_enter_movement_follow(
+    const LpCameraRigState* in, float avatar_yaw,
+    LpCameraRigState* out);
+LpStatus lp_camera_rig_enter_camera_only_orbit(
+    const LpCameraRigState* in, LpCameraRigState* out);
+LpStatus lp_camera_rig_enter_camera_only_pan(
+    const LpCameraRigState* in, LpCameraRigState* out);
+
+/* toggleMouselook(): exit -> ORBIT, distance >= 4.5,
+ * pitch [-0.45,1.42]; enter -> pitch [-1.2,1.2]; both
+ * clear focus/free/locked. */
+LpStatus lp_camera_rig_toggle_mouselook(
+    const LpCameraRigState* in, LpCameraRigState* out);
+
+/* cycleMode(): ORBIT->FOCUS->FREE_PAN->MOUSELOOK->ORBIT;
+ * every arm clears focus/free; coupled arms clear locked
+ * and, when has_avatar_yaw, snap yaw to it (wrapped);
+ * MOUSELOOK arm also clamps pitch [-1.2,1.2]. */
+LpStatus lp_camera_rig_cycle_mode(const LpCameraRigState* in,
+                                  int32_t has_avatar_yaw,
+                                  float avatar_yaw,
+                                  LpCameraRigState* out);
+
+/* snapToPreset / snapToCustomAngle: deterministic from
+ * avatar_yaw (no drift on repeat); decoupled -> FOCUS +
+ * locked 0, coupled -> ORBIT + locked = yaw offset
+ * (preset verbatim, custom wrapped); pitch/distance
+ * clamped. */
+LpStatus lp_camera_rig_snap_to_preset(
+    const LpCameraRigState* in, int32_t preset,
+    float avatar_yaw, LpCameraRigState* out);
+LpStatus lp_camera_rig_snap_to_custom_angle(
+    const LpCameraRigState* in,
+    const LpCameraSnapAngle* angle, float avatar_yaw,
+    LpCameraRigState* out);
+
+/* captureCustomAngle(): offset = wrap(yaw-avatar_yaw),
+ * pitch/distance clamped, decouples = !coupled. */
+LpStatus lp_camera_rig_capture_custom_angle(
+    const LpCameraRigState* in, float avatar_yaw,
+    LpCameraSnapAngle* out);
+
+/* CameraSnapAngle.serialize/parse (D-C415-4):
+ * "yaw|pitch|distance|1|0". */
+LpStatus lp_camera_snap_angle_serialize(
+    const LpCameraSnapAngle* angle, char* buf,
+    size_t buf_len);
+LpStatus lp_camera_snap_angle_parse(const char* raw,
+                                    LpCameraSnapAngle* out);
+
+/* avatarHeadingForMovement(): coupled ->
+ * wrap(yaw-locked); camera-only -> wrap(current). */
+float lp_camera_rig_avatar_heading_for_movement(
+    const LpCameraRigState* state, float current_avatar_yaw);
+
+/* resetToDefault(): ORBIT, locked 0, pitch 0.32,
+ * distance 7.5, focus/free cleared; yaw snapped only
+ * when has_avatar_yaw. */
+LpStatus lp_camera_rig_reset_to_default(
+    const LpCameraRigState* in, int32_t has_avatar_yaw,
+    float avatar_yaw, LpCameraRigState* out);
+
+/* resolveMovementStep(): pure dispatch decision.
+ * Coupled target = wrap(camera_yaw-locked), camera-only
+ * target = wrap(current_avatar_yaw) (never turns avatar);
+ * yaw_changed = coupled && |wrap(target-last)| >
+ * (has_movement_input ? 0.02 : 0.03); effective_turn =
+ * explicit, else +/-1 when yaw_changed && autopilot
+ * idle; dispatch on state_changed, movement input with
+ * refresh/yaw change, coupled yaw change while idle, or
+ * one turn-settle tick (pulse active, no yaw change, no
+ * movement input). */
+LpStatus lp_camera_rig_resolve_movement_step(
+    int32_t mode, float camera_yaw, float locked_yaw_offset,
+    float current_avatar_yaw, float last_dispatched_avatar_yaw,
+    int32_t has_movement_input, int32_t explicit_turn,
+    int32_t state_changed, int32_t move_refresh_due,
+    int32_t autopilot_idle, int32_t camera_turn_pulse_active,
+    LpCameraMovementStep* out);
+
+/* resolveMono(): head = avatar + (0,0,eye_height);
+ * MOUSELOOK eye=head+head_offset, center=eye+look_dir;
+ * FOCUS orbits focus_target (or head), FREE_PAN orbits
+ * head+free_offset, ORBIT orbits head; orbit eye =
+ * anchor - (cos yaw,sin yaw,0)*distance*cos(pitch) +
+ * (0,0,distance*sin(pitch)), center = anchor. */
+LpStatus lp_camera_rig_resolve_mono(
+    const LpCameraRigState* state, const float avatar_pos[3],
+    float avatar_eye_height, LpCameraMonoPose* out);
+
+
 }
 #endif
 

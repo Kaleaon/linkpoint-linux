@@ -41509,4 +41509,469 @@ float lp_render_policy_particle_near_camera_alpha_factor(
     return t * t * (3.0f - 2.0f * t);
 }
 
+
+/* Cycle 415 — CameraRig coupling (96331384). Pure in/out
+ * resolvers computed FOR REAL; no session verb (D-C415-2). */
+
+static float c415_clamp(float v, float lo, float hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+static const float kC415Pi = 3.14159265358979323846f;
+struct C415Preset { const char* label; float yaw; float pitch;
+                    float dist; int32_t decouples; };
+static const C415Preset kC415Presets[6] = {
+    {"Behind", 0.0f, LP_CAMERA_RIG_DEFAULT_PITCH_RAD,
+     LP_CAMERA_RIG_DEFAULT_DISTANCE_M, 0},
+    {"Shoulder", 0.24f, 0.18f, 3.2f, 0},
+    {"Front", kC415Pi, 0.14f, 3.8f, 1},
+    {"Left", kC415Pi / 2.0f, 0.18f, 4.6f, 1},
+    {"Right", -kC415Pi / 2.0f, 0.18f, 4.6f, 1},
+    {"Overhead", 0.0f, 1.15f, 12.0f, 0},
+};
+static void c415_clear(LpCameraRigState* s) {
+    s->has_focus_target = 0;
+    s->focus_target[0] = s->focus_target[1] =
+        s->focus_target[2] = 0.0f;
+    s->free_offset[0] = s->free_offset[1] =
+        s->free_offset[2] = 0.0f;
+}
+
+
+const char* lp_camera_rig_mode_label(int32_t mode) {
+    switch (mode) {
+        case LP_CAMERA_RIG_ORBIT: return "Follow";
+        case LP_CAMERA_RIG_MOUSELOOK: return "Mouselook";
+        case LP_CAMERA_RIG_FOCUS: return "Free Orbit";
+        case LP_CAMERA_RIG_FREE_PAN: return "Camera Pan";
+        default: return nullptr;
+    }
+}
+
+int32_t lp_camera_rig_couples_avatar_heading(int32_t mode) {
+    return (mode == LP_CAMERA_RIG_ORBIT ||
+            mode == LP_CAMERA_RIG_MOUSELOOK) ? 1 : 0;
+}
+
+float lp_camera_rig_wrap_angle(float radians) {
+    if (!std::isfinite(radians)) return 0.0f;
+    const float two_pi = 2.0f * kC415Pi;
+    float a = std::fmod(radians + kC415Pi, two_pi);
+    if (a < 0.0f) a += two_pi;
+    return a - kC415Pi;
+}
+
+LpStatus lp_camera_rig_default_state(LpCameraRigState* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->mode = LP_CAMERA_RIG_ORBIT;
+    out->pitch = LP_CAMERA_RIG_DEFAULT_PITCH_RAD;
+    out->distance = LP_CAMERA_RIG_DEFAULT_DISTANCE_M;
+    out->fov_degrees = LP_CAMERA_RIG_DEFAULT_FOV_DEGREES;
+    return LP_OK;
+}
+
+LpStatus lp_camera_rig_snap_preset(int32_t preset,
+                                   LpCameraSnapPresetInfo* out) {
+    if (!out || preset < 0 || preset > 5)
+        return LP_INVALID_ARGUMENT;
+    const C415Preset& p = kC415Presets[preset];
+    std::memset(out, 0, sizeof(*out));
+    std::strncpy(out->label, p.label, sizeof(out->label) - 1);
+    out->yaw_offset_rad = p.yaw;
+    out->pitch_rad = p.pitch;
+    out->distance_m = p.dist;
+    out->decouples_avatar = p.decouples;
+    return LP_OK;
+}
+
+LpStatus lp_camera_rig_orbit(const LpCameraRigState* in,
+                             float delta_yaw, float delta_pitch,
+                             LpCameraRigState* out) {
+    if (!in || !out) return LP_INVALID_ARGUMENT;
+    *out = *in;
+    out->yaw = lp_camera_rig_wrap_angle(in->yaw + delta_yaw);
+    const float lo = in->mode == LP_CAMERA_RIG_MOUSELOOK
+        ? LP_CAMERA_RIG_MOUSELOOK_PITCH_MIN_RAD
+        : LP_CAMERA_RIG_PITCH_MIN_RAD;
+    out->pitch = c415_clamp(in->pitch + delta_pitch, lo,
+                            LP_CAMERA_RIG_PITCH_MAX_RAD);
+    return LP_OK;
+}
+
+LpStatus lp_camera_rig_pan(const LpCameraRigState* in,
+                           float delta_right, float delta_up,
+                           LpCameraRigState* out) {
+    if (!in || !out) return LP_INVALID_ARGUMENT;
+    *out = *in;
+    if (out->mode != LP_CAMERA_RIG_FREE_PAN) {
+        out->mode = LP_CAMERA_RIG_FREE_PAN;
+        out->free_offset[0] = out->free_offset[1] =
+            out->free_offset[2] = 0.0f;
+    }
+    out->free_offset[0] += std::sin(out->yaw) * delta_right;
+    out->free_offset[1] += -std::cos(out->yaw) * delta_right;
+    out->free_offset[2] += delta_up;
+    return LP_OK;
+}
+
+LpStatus lp_camera_rig_handle_drag(const LpCameraRigState* in,
+                                   float delta_x_px,
+                                   float delta_y_px,
+                                   LpCameraRigState* out) {
+    if (!in || !out) return LP_INVALID_ARGUMENT;
+    if (delta_x_px == 0.0f && delta_y_px == 0.0f) {
+        *out = *in;
+        return LP_OK;
+    }
+    if (in->mode == LP_CAMERA_RIG_FREE_PAN) {
+        const float scale = c415_clamp(
+            in->distance * LP_CAMERA_RIG_PAN_SCALE_PER_M,
+            LP_CAMERA_RIG_PAN_SCALE_MIN,
+            LP_CAMERA_RIG_PAN_SCALE_MAX);
+        return lp_camera_rig_pan(in, -delta_x_px * scale,
+                                 delta_y_px * scale, out);
+    }
+    return lp_camera_rig_orbit(
+        in, -delta_x_px * LP_CAMERA_RIG_DRAG_YAW_PER_PX,
+        delta_y_px * LP_CAMERA_RIG_DRAG_PITCH_PER_PX, out);
+}
+
+LpStatus lp_camera_rig_zoom(const LpCameraRigState* in,
+                            float delta_m,
+                            LpCameraRigState* out) {
+    if (!in || !out) return LP_INVALID_ARGUMENT;
+    *out = *in;
+    if (in->mode == LP_CAMERA_RIG_MOUSELOOK) {
+        if (delta_m > 0.2f) {
+            out->mode = LP_CAMERA_RIG_ORBIT;
+            out->locked_yaw_offset = 0.0f;
+            out->distance = 2.5f;
+        }
+        return LP_OK;
+    }
+    out->distance = c415_clamp(in->distance + delta_m,
+        LP_CAMERA_RIG_MIN_DISTANCE_M,
+        LP_CAMERA_RIG_MAX_DISTANCE_M);
+    if (out->distance <= LP_CAMERA_RIG_MIN_DISTANCE_M + 0.05f &&
+        delta_m < 0.0f && in->mode == LP_CAMERA_RIG_ORBIT) {
+        out->mode = LP_CAMERA_RIG_MOUSELOOK;
+        out->locked_yaw_offset = 0.0f;
+    }
+    return LP_OK;
+}
+
+LpStatus lp_camera_rig_enter_movement_follow(
+    const LpCameraRigState* in, float avatar_yaw,
+    LpCameraRigState* out) {
+    if (!in || !out) return LP_INVALID_ARGUMENT;
+    *out = *in;
+    out->mode = LP_CAMERA_RIG_ORBIT;
+    c415_clear(out);
+    out->locked_yaw_offset = 0.0f;
+    out->yaw = lp_camera_rig_wrap_angle(avatar_yaw);
+    return LP_OK;
+}
+
+LpStatus lp_camera_rig_enter_camera_only_orbit(
+    const LpCameraRigState* in, LpCameraRigState* out) {
+    if (!in || !out) return LP_INVALID_ARGUMENT;
+    *out = *in;
+    out->mode = LP_CAMERA_RIG_FOCUS;
+    c415_clear(out);
+    return LP_OK;
+}
+
+LpStatus lp_camera_rig_enter_camera_only_pan(
+    const LpCameraRigState* in, LpCameraRigState* out) {
+    if (!in || !out) return LP_INVALID_ARGUMENT;
+    *out = *in;
+    if (out->mode != LP_CAMERA_RIG_FREE_PAN) {
+        out->mode = LP_CAMERA_RIG_FREE_PAN;
+        c415_clear(out);
+    }
+    return LP_OK;
+}
+
+LpStatus lp_camera_rig_toggle_mouselook(
+    const LpCameraRigState* in, LpCameraRigState* out) {
+    if (!in || !out) return LP_INVALID_ARGUMENT;
+    *out = *in;
+    c415_clear(out);
+    out->locked_yaw_offset = 0.0f;
+    if (in->mode == LP_CAMERA_RIG_MOUSELOOK) {
+        out->mode = LP_CAMERA_RIG_ORBIT;
+        if (out->distance < 4.5f) out->distance = 4.5f;
+        out->pitch = c415_clamp(in->pitch,
+            LP_CAMERA_RIG_PITCH_MIN_RAD,
+            LP_CAMERA_RIG_PITCH_MAX_RAD);
+    } else {
+        out->mode = LP_CAMERA_RIG_MOUSELOOK;
+        out->pitch = c415_clamp(in->pitch,
+            -LP_CAMERA_RIG_TOGGLE_PITCH_LIMIT_RAD,
+            LP_CAMERA_RIG_TOGGLE_PITCH_LIMIT_RAD);
+    }
+    return LP_OK;
+}
+
+LpStatus lp_camera_rig_cycle_mode(const LpCameraRigState* in,
+                                  int32_t has_avatar_yaw,
+                                  float avatar_yaw,
+                                  LpCameraRigState* out) {
+    if (!in || !out) return LP_INVALID_ARGUMENT;
+    *out = *in;
+    switch (in->mode) {
+        case LP_CAMERA_RIG_ORBIT:
+            out->mode = LP_CAMERA_RIG_FOCUS; break;
+        case LP_CAMERA_RIG_FOCUS:
+            out->mode = LP_CAMERA_RIG_FREE_PAN; break;
+        case LP_CAMERA_RIG_FREE_PAN:
+            out->mode = LP_CAMERA_RIG_MOUSELOOK; break;
+        case LP_CAMERA_RIG_MOUSELOOK:
+            out->mode = LP_CAMERA_RIG_ORBIT; break;
+        default: return LP_INVALID_ARGUMENT;
+    }
+    c415_clear(out);
+    if (lp_camera_rig_couples_avatar_heading(out->mode)) {
+        out->locked_yaw_offset = 0.0f;
+        if (has_avatar_yaw)
+            out->yaw = lp_camera_rig_wrap_angle(avatar_yaw);
+        if (out->mode == LP_CAMERA_RIG_MOUSELOOK)
+            out->pitch = c415_clamp(in->pitch,
+                -LP_CAMERA_RIG_TOGGLE_PITCH_LIMIT_RAD,
+                LP_CAMERA_RIG_TOGGLE_PITCH_LIMIT_RAD);
+    }
+    return LP_OK;
+}
+
+LpStatus lp_camera_rig_snap_to_preset(
+    const LpCameraRigState* in, int32_t preset,
+    float avatar_yaw, LpCameraRigState* out) {
+    if (!in || !out || preset < 0 || preset > 5)
+        return LP_INVALID_ARGUMENT;
+    const C415Preset& p = kC415Presets[preset];
+    *out = *in;
+    c415_clear(out);
+    if (p.decouples) {
+        out->mode = LP_CAMERA_RIG_FOCUS;
+        out->locked_yaw_offset = 0.0f;
+    } else {
+        out->mode = LP_CAMERA_RIG_ORBIT;
+        out->locked_yaw_offset = p.yaw;
+    }
+    out->yaw = lp_camera_rig_wrap_angle(avatar_yaw + p.yaw);
+    out->pitch = c415_clamp(p.pitch,
+        LP_CAMERA_RIG_PITCH_MIN_RAD,
+        LP_CAMERA_RIG_PITCH_MAX_RAD);
+    out->distance = c415_clamp(p.dist,
+        LP_CAMERA_RIG_MIN_DISTANCE_M,
+        LP_CAMERA_RIG_MAX_DISTANCE_M);
+    return LP_OK;
+}
+
+LpStatus lp_camera_rig_snap_to_custom_angle(
+    const LpCameraRigState* in,
+    const LpCameraSnapAngle* angle, float avatar_yaw,
+    LpCameraRigState* out) {
+    if (!in || !angle || !out) return LP_INVALID_ARGUMENT;
+    *out = *in;
+    c415_clear(out);
+    if (angle->decouples_avatar) {
+        out->mode = LP_CAMERA_RIG_FOCUS;
+        out->locked_yaw_offset = 0.0f;
+    } else {
+        out->mode = LP_CAMERA_RIG_ORBIT;
+        out->locked_yaw_offset =
+            lp_camera_rig_wrap_angle(angle->yaw_offset_rad);
+    }
+    out->yaw = lp_camera_rig_wrap_angle(
+        avatar_yaw + angle->yaw_offset_rad);
+    out->pitch = c415_clamp(angle->pitch_rad,
+        LP_CAMERA_RIG_PITCH_MIN_RAD,
+        LP_CAMERA_RIG_PITCH_MAX_RAD);
+    out->distance = c415_clamp(angle->distance_m,
+        LP_CAMERA_RIG_MIN_DISTANCE_M,
+        LP_CAMERA_RIG_MAX_DISTANCE_M);
+    return LP_OK;
+}
+
+LpStatus lp_camera_rig_capture_custom_angle(
+    const LpCameraRigState* in, float avatar_yaw,
+    LpCameraSnapAngle* out) {
+    if (!in || !out) return LP_INVALID_ARGUMENT;
+    out->yaw_offset_rad =
+        lp_camera_rig_wrap_angle(in->yaw - avatar_yaw);
+    out->pitch_rad = c415_clamp(in->pitch,
+        LP_CAMERA_RIG_PITCH_MIN_RAD,
+        LP_CAMERA_RIG_PITCH_MAX_RAD);
+    out->distance_m = c415_clamp(in->distance,
+        LP_CAMERA_RIG_MIN_DISTANCE_M,
+        LP_CAMERA_RIG_MAX_DISTANCE_M);
+    out->decouples_avatar =
+        lp_camera_rig_couples_avatar_heading(in->mode) ? 0 : 1;
+    return LP_OK;
+}
+
+LpStatus lp_camera_snap_angle_serialize(
+    const LpCameraSnapAngle* angle, char* buf,
+    size_t buf_len) {
+    if (!angle || !buf || buf_len == 0)
+        return LP_INVALID_ARGUMENT;
+    const int n = std::snprintf(buf, buf_len,
+        "%.9g|%.9g|%.9g|%d", (double)angle->yaw_offset_rad,
+        (double)angle->pitch_rad, (double)angle->distance_m,
+        angle->decouples_avatar ? 1 : 0);
+    return (n < 0 || (size_t)n >= buf_len)
+        ? LP_INVALID_ARGUMENT : LP_OK;
+}
+
+LpStatus lp_camera_snap_angle_parse(const char* raw,
+                                    LpCameraSnapAngle* out) {
+    if (!raw || !out) return LP_INVALID_ARGUMENT;
+    std::string s(raw);
+    const size_t b = s.find_first_not_of(" \t\r\n");
+    if (b == std::string::npos) return LP_INVALID_ARGUMENT;
+    const size_t e = s.find_last_not_of(" \t\r\n");
+    s = s.substr(b, e - b + 1);
+    std::string parts[4];
+    size_t start = 0;
+    for (int i = 0; i < 4; i++) {
+        const size_t bar = s.find('|', start);
+        if (i < 3) {
+            if (bar == std::string::npos)
+                return LP_INVALID_ARGUMENT;
+            parts[i] = s.substr(start, bar - start);
+            start = bar + 1;
+        } else {
+            if (bar != std::string::npos)
+                return LP_INVALID_ARGUMENT;
+            parts[i] = s.substr(start);
+        }
+    }
+    float vals[3];
+    for (int i = 0; i < 3; i++) {
+        if (parts[i].empty()) return LP_INVALID_ARGUMENT;
+        char* end = nullptr;
+        vals[i] = std::strtof(parts[i].c_str(), &end);
+        if (!end || *end != '\0' || !std::isfinite(vals[i]))
+            return LP_INVALID_ARGUMENT;
+    }
+    int32_t decouples;
+    if (parts[3] == "1" || parts[3] == "true") decouples = 1;
+    else if (parts[3] == "0" || parts[3] == "false")
+        decouples = 0;
+    else return LP_INVALID_ARGUMENT;
+    out->yaw_offset_rad = lp_camera_rig_wrap_angle(vals[0]);
+    out->pitch_rad = c415_clamp(vals[1],
+        LP_CAMERA_RIG_PITCH_MIN_RAD,
+        LP_CAMERA_RIG_PITCH_MAX_RAD);
+    out->distance_m = c415_clamp(vals[2],
+        LP_CAMERA_RIG_MIN_DISTANCE_M,
+        LP_CAMERA_RIG_MAX_DISTANCE_M);
+    out->decouples_avatar = decouples;
+    return LP_OK;
+}
+
+float lp_camera_rig_avatar_heading_for_movement(
+    const LpCameraRigState* state, float current_avatar_yaw) {
+    if (!state) return lp_camera_rig_wrap_angle(current_avatar_yaw);
+    return lp_camera_rig_couples_avatar_heading(state->mode)
+        ? lp_camera_rig_wrap_angle(
+              state->yaw - state->locked_yaw_offset)
+        : lp_camera_rig_wrap_angle(current_avatar_yaw);
+}
+
+LpStatus lp_camera_rig_reset_to_default(
+    const LpCameraRigState* in, int32_t has_avatar_yaw,
+    float avatar_yaw, LpCameraRigState* out) {
+    if (!in || !out) return LP_INVALID_ARGUMENT;
+    *out = *in;
+    out->mode = LP_CAMERA_RIG_ORBIT;
+    c415_clear(out);
+    out->locked_yaw_offset = 0.0f;
+    out->distance = LP_CAMERA_RIG_DEFAULT_DISTANCE_M;
+    out->pitch = LP_CAMERA_RIG_DEFAULT_PITCH_RAD;
+    if (has_avatar_yaw)
+        out->yaw = lp_camera_rig_wrap_angle(avatar_yaw);
+    return LP_OK;
+}
+
+LpStatus lp_camera_rig_resolve_movement_step(
+    int32_t mode, float camera_yaw, float locked_yaw_offset,
+    float current_avatar_yaw, float last_dispatched_avatar_yaw,
+    int32_t has_movement_input, int32_t explicit_turn,
+    int32_t state_changed, int32_t move_refresh_due,
+    int32_t autopilot_idle, int32_t camera_turn_pulse_active,
+    LpCameraMovementStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    const int32_t coupled =
+        lp_camera_rig_couples_avatar_heading(mode);
+    const float target = coupled
+        ? lp_camera_rig_wrap_angle(camera_yaw - locked_yaw_offset)
+        : lp_camera_rig_wrap_angle(current_avatar_yaw);
+    const float yaw_delta = lp_camera_rig_wrap_angle(
+        target - last_dispatched_avatar_yaw);
+    const float threshold = has_movement_input
+        ? LP_CAMERA_RIG_YAW_THRESHOLD_MOVING_RAD
+        : LP_CAMERA_RIG_YAW_THRESHOLD_IDLE_RAD;
+    const int32_t yaw_changed =
+        (coupled && std::fabs(yaw_delta) > threshold) ? 1 : 0;
+    int32_t turn = 0;
+    if (explicit_turn != 0) turn = explicit_turn;
+    else if (yaw_changed && autopilot_idle)
+        turn = yaw_delta > 0.0f ? 1 : -1;
+    const int32_t settled =
+        (!yaw_changed && !has_movement_input &&
+         camera_turn_pulse_active) ? 1 : 0;
+    out->should_dispatch =
+        (state_changed ||
+         (has_movement_input &&
+          (move_refresh_due || yaw_changed)) ||
+         (yaw_changed && autopilot_idle) || settled) ? 1 : 0;
+    out->avatar_yaw = target;
+    out->effective_turn = turn;
+    return LP_OK;
+}
+
+LpStatus lp_camera_rig_resolve_mono(
+    const LpCameraRigState* state, const float avatar_pos[3],
+    float avatar_eye_height, LpCameraMonoPose* out) {
+    if (!state || !avatar_pos || !out)
+        return LP_INVALID_ARGUMENT;
+    const float head[3] = {avatar_pos[0], avatar_pos[1],
+                           avatar_pos[2] + avatar_eye_height};
+    out->fov_y_degrees = state->fov_degrees;
+    if (state->mode == LP_CAMERA_RIG_MOUSELOOK) {
+        const float cp = std::cos(state->pitch);
+        for (int i = 0; i < 3; i++)
+            out->eye[i] = head[i] + state->head_offset[i];
+        out->center[0] = out->eye[0] +
+            std::cos(state->yaw) * cp;
+        out->center[1] = out->eye[1] +
+            std::sin(state->yaw) * cp;
+        out->center[2] = out->eye[2] - std::sin(state->pitch);
+        return LP_OK;
+    }
+    float anchor[3] = {head[0], head[1], head[2]};
+    if (state->mode == LP_CAMERA_RIG_FOCUS &&
+        state->has_focus_target) {
+        anchor[0] = state->focus_target[0];
+        anchor[1] = state->focus_target[1];
+        anchor[2] = state->focus_target[2];
+    } else if (state->mode == LP_CAMERA_RIG_FREE_PAN) {
+        for (int i = 0; i < 3; i++)
+            anchor[i] = head[i] + state->free_offset[i];
+    }
+    const float horiz =
+        state->distance * std::cos(state->pitch);
+    out->eye[0] = anchor[0] - std::cos(state->yaw) * horiz;
+    out->eye[1] = anchor[1] - std::sin(state->yaw) * horiz;
+    out->eye[2] = anchor[2] +
+        state->distance * std::sin(state->pitch);
+    out->center[0] = anchor[0];
+    out->center[1] = anchor[1];
+    out->center[2] = anchor[2];
+    return LP_OK;
+}
+
+
 } // extern "C"
