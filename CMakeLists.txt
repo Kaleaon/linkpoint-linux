@@ -2812,3 +2812,16 @@ add_executable(render_stats_hud_harness
     tools/render_stats_hud_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(render_stats_hud_harness PRIVATE include)
+
+# cinematic_look_harness — mirror cycle 417 (Dec 10, 2026):
+# Android 087c87c7 CinematicLook core contract
+# (PhotoLookFilter presets, ToneMapperCurve,
+# StudioBackdropMode, grade/DOF resolve with clamps, CoC
+# scale, strict 0.02 active thresholds). Pure resolvers
+# computed FOR REAL by the stub; NO persistence/session
+# verb (D-C417-1). CONTRACT CHECK ONLY (see
+# docs/C417-CINEMATIC-LOOK-PARAMETERS.md).
+add_executable(cinematic_look_harness
+    tools/cinematic_look_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(cinematic_look_harness PRIVATE include)

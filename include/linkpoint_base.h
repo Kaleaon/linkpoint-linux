@@ -55706,6 +55706,205 @@ const char* lp_dev_settings_perf_summary(
 LpStatus lp_render_stats_cull_suffix(
     int32_t culled, char* buf, size_t buf_len);
 
+/* ==================================================================
+ * CYCLE 417 — CINEMATIC LOOK CORE CONTRACT (Android
+ * 087c87c7828c103804ec9d6898d4cdfacf542079, the parent of
+ * cycle 416's b3e3f113; contract values as briefed by the
+ * mirror coordinator this cycle). Photo-studio cinematic
+ * grade: a PhotoLookFilter preset (exposure / contrast /
+ * saturation / temperature), a ToneMapperCurve, manual
+ * grade sliders, depth of field (focus distance + f-stop
+ * -> circle-of-confusion scale), subject isolation, and
+ * a StudioBackdropMode. This section mirrors that core
+ * contract only: preset tables, defaults, and the pure
+ * resolve that folds preset + manual values into the
+ * effective grade the renderer consumes.
+ *
+ * Decisions (named D-C417-*):
+ *  D-C417-1: pure resolvers + pinned tables only; NO
+ *    session verb, no persistence verb, no Filament
+ *    symbol. The Qt shell owns the persisted look (XDG
+ *    config), the photo-studio panel, and feeding the
+ *    resolved values to Filament post-processing on
+ *    Vulkan; this section decides values.
+ *  D-C417-2: preset composition: exposure and
+ *    temperature are OFFSETS (effective = manual +
+ *    preset, then clamped); contrast and saturation are
+ *    MULTIPLIERS (effective = manual * preset, then
+ *    clamped). NEUTRAL (0, 1, 1, 0) is therefore the
+ *    identity preset, matching the manual defaults.
+ *  D-C417-3: the backdrop only takes effect when the
+ *    subject is isolated: backdrop_active =
+ *    isolate_subject && backdrop.enabled. WORLD is the
+ *    only disabled backdrop, so isolating onto WORLD
+ *    resolves inactive with colour (0,0,0). The resolved
+ *    colour is always reported so the panel can preview
+ *    it before isolation is switched on.
+ *  D-C417-4: active thresholds are strict > 0.02 on the
+ *    effective grade deltas (|exposure|, |contrast-1|,
+ *    |saturation-1|, |temperature|); a delta of exactly
+ *    0.02 is NOT active. look_active additionally counts
+ *    a non-NEUTRAL curve, depth of field, and an active
+ *    backdrop. The CoC scale is always resolved from
+ *    the clamped f-stop; the shell applies it only when
+ *    dof_active.
+ *  D-C417-5: out-of-range enum values and NULL pointers
+ *    are LP_INVALID_ARGUMENT; label/name resolvers
+ *    return NULL for out-of-range. NaN manual values
+ *    resolve as that field's default (a NaN slider must
+ *    not poison the grade). Filter labels are pinned
+ *    verbatim; curve/backdrop name resolvers return the
+ *    trunk enum names (no display strings were part of
+ *    this contract).
+ *  D-C417-6: Linux translation, not copy: the panel is
+ *    Qt widgets (combo boxes for filter/curve/backdrop,
+ *    sliders/spin boxes for the manual grade, focus and
+ *    f-stop; check boxes for depth of field and isolate)
+ *    in a resizable desktop window, mouse + keyboard
+ *    operable; rendering is Filament on Vulkan. No
+ *    keyboard shortcut is pinned — none is in the
+ *    contract; shell chrome is design-gated.
+ * ================================================================== */
+
+/* PhotoLookFilter presets, trunk ordinal order. Fields:
+ * exposure offset, contrast multiplier, saturation
+ * multiplier, temperature offset (D-C417-2). */
+typedef enum LpPhotoLookFilter {
+    LP_PHOTO_LOOK_NEUTRAL = 0,
+    LP_PHOTO_LOOK_GOLDEN_FILM = 1,
+    LP_PHOTO_LOOK_NOIR = 2,
+    LP_PHOTO_LOOK_CYBER_NEON = 3,
+    LP_PHOTO_LOOK_PASTEL_DREAM = 4,
+    LP_PHOTO_LOOK_ARCTIC_FROST = 5
+} LpPhotoLookFilter;
+#define LP_PHOTO_LOOK_FILTER_COUNT 6
+
+typedef struct LpPhotoLookPreset {
+    float exposure;
+    float contrast;
+    float saturation;
+    float temperature;
+} LpPhotoLookPreset;
+
+/* ToneMapperCurve, trunk ordinal order. */
+typedef enum LpToneMapperCurve {
+    LP_TONE_MAPPER_NEUTRAL = 0,
+    LP_TONE_MAPPER_ACES = 1,
+    LP_TONE_MAPPER_FILMIC = 2,
+    LP_TONE_MAPPER_LINEAR = 3
+} LpToneMapperCurve;
+#define LP_TONE_MAPPER_CURVE_COUNT 4
+
+/* StudioBackdropMode, trunk ordinal order. enabled = 0
+ * only for WORLD (the live world stays the backdrop). */
+typedef enum LpStudioBackdropMode {
+    LP_STUDIO_BACKDROP_WORLD = 0,
+    LP_STUDIO_BACKDROP_STUDIO_BLACK = 1,
+    LP_STUDIO_BACKDROP_STUDIO_WHITE = 2,
+    LP_STUDIO_BACKDROP_CHROMA_GREEN = 3,
+    LP_STUDIO_BACKDROP_SOFT_SLATE = 4
+} LpStudioBackdropMode;
+#define LP_STUDIO_BACKDROP_MODE_COUNT 5
+
+typedef struct LpStudioBackdrop {
+    int32_t enabled;
+    float red;
+    float green;
+    float blue;
+} LpStudioBackdrop;
+
+/* Manual grade / depth-of-field clamp ranges. */
+#define LP_CINEMATIC_EXPOSURE_MIN (-2.5f)
+#define LP_CINEMATIC_EXPOSURE_MAX 2.5f
+#define LP_CINEMATIC_CONTRAST_MIN 0.4f
+#define LP_CINEMATIC_CONTRAST_MAX 2.0f
+#define LP_CINEMATIC_SATURATION_MIN 0.0f
+#define LP_CINEMATIC_SATURATION_MAX 2.0f
+#define LP_CINEMATIC_TEMPERATURE_MIN (-1.0f)
+#define LP_CINEMATIC_TEMPERATURE_MAX 1.0f
+#define LP_CINEMATIC_FOCUS_MIN_M 0.5f
+#define LP_CINEMATIC_FOCUS_MAX_M 120.0f
+#define LP_CINEMATIC_FSTOP_MIN 1.4f
+#define LP_CINEMATIC_FSTOP_MAX 16.0f
+/* CoC scale = clamp(2.8 / f_stop, 0.18, 2.2); 1.0 at
+ * the default f/2.8. */
+#define LP_CINEMATIC_COC_REFERENCE_FSTOP 2.8f
+#define LP_CINEMATIC_COC_MIN 0.18f
+#define LP_CINEMATIC_COC_MAX 2.2f
+/* Strict active threshold on grade deltas (D-C417-4). */
+#define LP_CINEMATIC_ACTIVE_THRESHOLD 0.02f
+
+/* The look as the panel holds it (manual values are
+ * pre-preset; resolve folds the preset in). Defaults:
+ * NEUTRAL filter, NEUTRAL curve, exposure 0, contrast 1,
+ * saturation 1, temperature 0, depth of field OFF,
+ * focus 4.0 m, f/2.8, isolate OFF, WORLD backdrop. */
+typedef struct LpCinematicLook {
+    int32_t filter;
+    int32_t tone_mapper_curve;
+    float exposure;
+    float contrast;
+    float saturation;
+    float temperature;
+    int32_t depth_of_field_enabled;
+    float focus_distance_m;
+    float f_stop;
+    int32_t isolate_subject;
+    int32_t backdrop;
+} LpCinematicLook;
+
+/* The look as the renderer consumes it: preset folded
+ * in, everything clamped, activity resolved. */
+typedef struct LpCinematicLookResolved {
+    int32_t filter;
+    int32_t tone_mapper_curve;
+    float exposure;
+    float contrast;
+    float saturation;
+    float temperature;
+    int32_t dof_active;
+    float focus_distance_m;
+    float f_stop;
+    float coc_scale;
+    int32_t isolate_subject;
+    int32_t backdrop;
+    int32_t backdrop_active;
+    float backdrop_red;
+    float backdrop_green;
+    float backdrop_blue;
+    int32_t grade_active;
+    int32_t look_active;
+} LpCinematicLookResolved;
+
+/* Default look (above). LP_INVALID_ARGUMENT on NULL. */
+LpStatus lp_cinematic_look_default(LpCinematicLook* out);
+
+/* Preset table row / verbatim label ("Neutral",
+ * "Golden Film", "Noir B&W", "Cyber Neon",
+ * "Pastel Dream", "Arctic Frost"). */
+LpStatus lp_photo_look_preset(int32_t filter,
+                              LpPhotoLookPreset* out);
+const char* lp_photo_look_filter_label(int32_t filter);
+
+/* Trunk enum names (D-C417-5), NULL out of range. */
+const char* lp_tone_mapper_curve_name(int32_t curve);
+const char* lp_studio_backdrop_name(int32_t backdrop);
+
+/* Backdrop table row (enabled + RGB). */
+LpStatus lp_studio_backdrop(int32_t backdrop,
+                            LpStudioBackdrop* out);
+
+/* clamp(2.8 / clamped_f_stop, 0.18, 2.2); NaN f-stop
+ * resolves as the default f/2.8 (scale 1.0). */
+float lp_cinematic_look_coc_scale(float f_stop);
+
+/* Fold preset + manual values, clamp, resolve activity
+ * (D-C417-2..5). LP_INVALID_ARGUMENT on NULL or an
+ * out-of-range filter/curve/backdrop. */
+LpStatus lp_cinematic_look_resolve(
+    const LpCinematicLook* look,
+    LpCinematicLookResolved* out);
+
 }
 #endif
 

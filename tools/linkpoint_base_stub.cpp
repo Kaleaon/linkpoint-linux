@@ -42083,4 +42083,192 @@ LpStatus lp_render_stats_cull_suffix(
     return LP_OK;
 }
 
+/* ---- Cycle 417: CinematicLook core contract (Android
+ * 087c87c7). Pure tables + resolvers computed FOR REAL;
+ * no session/persistence verb (D-C417-1). ---- */
+
+namespace {
+
+const LpPhotoLookPreset kPhotoLookPresets[
+    LP_PHOTO_LOOK_FILTER_COUNT] = {
+    {0.0f, 1.0f, 1.0f, 0.0f},      /* NEUTRAL */
+    {0.12f, 1.08f, 1.14f, 0.26f},  /* GOLDEN_FILM */
+    {0.05f, 1.32f, 0.04f, -0.05f}, /* NOIR */
+    {0.08f, 1.20f, 1.38f, -0.18f}, /* CYBER_NEON */
+    {0.22f, 0.90f, 0.86f, 0.10f},  /* PASTEL_DREAM */
+    {0.06f, 1.06f, 0.88f, -0.34f}, /* ARCTIC_FROST */
+};
+
+const char* const kPhotoLookLabels[
+    LP_PHOTO_LOOK_FILTER_COUNT] = {
+    "Neutral", "Golden Film", "Noir B&W",
+    "Cyber Neon", "Pastel Dream", "Arctic Frost",
+};
+
+const char* const kToneMapperNames[
+    LP_TONE_MAPPER_CURVE_COUNT] = {
+    "NEUTRAL", "ACES", "FILMIC", "LINEAR",
+};
+
+const LpStudioBackdrop kStudioBackdrops[
+    LP_STUDIO_BACKDROP_MODE_COUNT] = {
+    {0, 0.0f, 0.0f, 0.0f},    /* WORLD */
+    {1, 0.02f, 0.02f, 0.03f}, /* STUDIO_BLACK */
+    {1, 0.96f, 0.96f, 0.98f}, /* STUDIO_WHITE */
+    {1, 0.02f, 0.78f, 0.14f}, /* CHROMA_GREEN */
+    {1, 0.14f, 0.17f, 0.22f}, /* SOFT_SLATE */
+};
+
+const char* const kStudioBackdropNames[
+    LP_STUDIO_BACKDROP_MODE_COUNT] = {
+    "WORLD", "STUDIO_BLACK", "STUDIO_WHITE",
+    "CHROMA_GREEN", "SOFT_SLATE",
+};
+
+float cinematic_clamp(float value, float fallback,
+                      float lo, float hi) {
+    if (std::isnan(value)) value = fallback;
+    if (value < lo) return lo;
+    if (value > hi) return hi;
+    return value;
+}
+
+} // namespace
+
+LpStatus lp_cinematic_look_default(LpCinematicLook* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->filter = LP_PHOTO_LOOK_NEUTRAL;
+    out->tone_mapper_curve = LP_TONE_MAPPER_NEUTRAL;
+    out->exposure = 0.0f;
+    out->contrast = 1.0f;
+    out->saturation = 1.0f;
+    out->temperature = 0.0f;
+    out->depth_of_field_enabled = 0;
+    out->focus_distance_m = 4.0f;
+    out->f_stop = 2.8f;
+    out->isolate_subject = 0;
+    out->backdrop = LP_STUDIO_BACKDROP_WORLD;
+    return LP_OK;
+}
+
+LpStatus lp_photo_look_preset(int32_t filter,
+                              LpPhotoLookPreset* out) {
+    if (!out || filter < 0 ||
+        filter >= LP_PHOTO_LOOK_FILTER_COUNT)
+        return LP_INVALID_ARGUMENT;
+    *out = kPhotoLookPresets[filter];
+    return LP_OK;
+}
+
+const char* lp_photo_look_filter_label(int32_t filter) {
+    if (filter < 0 || filter >= LP_PHOTO_LOOK_FILTER_COUNT)
+        return nullptr;
+    return kPhotoLookLabels[filter];
+}
+
+const char* lp_tone_mapper_curve_name(int32_t curve) {
+    if (curve < 0 || curve >= LP_TONE_MAPPER_CURVE_COUNT)
+        return nullptr;
+    return kToneMapperNames[curve];
+}
+
+const char* lp_studio_backdrop_name(int32_t backdrop) {
+    if (backdrop < 0 ||
+        backdrop >= LP_STUDIO_BACKDROP_MODE_COUNT)
+        return nullptr;
+    return kStudioBackdropNames[backdrop];
+}
+
+LpStatus lp_studio_backdrop(int32_t backdrop,
+                            LpStudioBackdrop* out) {
+    if (!out || backdrop < 0 ||
+        backdrop >= LP_STUDIO_BACKDROP_MODE_COUNT)
+        return LP_INVALID_ARGUMENT;
+    *out = kStudioBackdrops[backdrop];
+    return LP_OK;
+}
+
+float lp_cinematic_look_coc_scale(float f_stop) {
+    const float clamped = cinematic_clamp(
+        f_stop, LP_CINEMATIC_COC_REFERENCE_FSTOP,
+        LP_CINEMATIC_FSTOP_MIN, LP_CINEMATIC_FSTOP_MAX);
+    return cinematic_clamp(
+        LP_CINEMATIC_COC_REFERENCE_FSTOP / clamped,
+        1.0f, LP_CINEMATIC_COC_MIN, LP_CINEMATIC_COC_MAX);
+}
+
+LpStatus lp_cinematic_look_resolve(
+    const LpCinematicLook* look,
+    LpCinematicLookResolved* out) {
+    if (!look || !out) return LP_INVALID_ARGUMENT;
+    LpPhotoLookPreset preset;
+    LpStudioBackdrop backdrop;
+    if (lp_photo_look_preset(look->filter, &preset) != LP_OK)
+        return LP_INVALID_ARGUMENT;
+    if (look->tone_mapper_curve < 0 ||
+        look->tone_mapper_curve >= LP_TONE_MAPPER_CURVE_COUNT)
+        return LP_INVALID_ARGUMENT;
+    if (lp_studio_backdrop(look->backdrop, &backdrop) != LP_OK)
+        return LP_INVALID_ARGUMENT;
+
+    out->filter = look->filter;
+    out->tone_mapper_curve = look->tone_mapper_curve;
+    /* Offsets add, multipliers multiply, then clamp
+     * (D-C417-2). NaN manual values fall back to the
+     * field default before composition (D-C417-5). */
+    const float exposure = std::isnan(look->exposure)
+        ? 0.0f : look->exposure;
+    const float contrast = std::isnan(look->contrast)
+        ? 1.0f : look->contrast;
+    const float saturation = std::isnan(look->saturation)
+        ? 1.0f : look->saturation;
+    const float temperature = std::isnan(look->temperature)
+        ? 0.0f : look->temperature;
+    out->exposure = cinematic_clamp(
+        exposure + preset.exposure, 0.0f,
+        LP_CINEMATIC_EXPOSURE_MIN, LP_CINEMATIC_EXPOSURE_MAX);
+    out->contrast = cinematic_clamp(
+        contrast * preset.contrast, 1.0f,
+        LP_CINEMATIC_CONTRAST_MIN, LP_CINEMATIC_CONTRAST_MAX);
+    out->saturation = cinematic_clamp(
+        saturation * preset.saturation, 1.0f,
+        LP_CINEMATIC_SATURATION_MIN,
+        LP_CINEMATIC_SATURATION_MAX);
+    out->temperature = cinematic_clamp(
+        temperature + preset.temperature, 0.0f,
+        LP_CINEMATIC_TEMPERATURE_MIN,
+        LP_CINEMATIC_TEMPERATURE_MAX);
+
+    out->dof_active = look->depth_of_field_enabled ? 1 : 0;
+    out->focus_distance_m = cinematic_clamp(
+        look->focus_distance_m, 4.0f,
+        LP_CINEMATIC_FOCUS_MIN_M, LP_CINEMATIC_FOCUS_MAX_M);
+    out->f_stop = cinematic_clamp(
+        look->f_stop, LP_CINEMATIC_COC_REFERENCE_FSTOP,
+        LP_CINEMATIC_FSTOP_MIN, LP_CINEMATIC_FSTOP_MAX);
+    out->coc_scale = lp_cinematic_look_coc_scale(out->f_stop);
+
+    out->isolate_subject = look->isolate_subject ? 1 : 0;
+    out->backdrop = look->backdrop;
+    out->backdrop_active =
+        (out->isolate_subject && backdrop.enabled) ? 1 : 0;
+    out->backdrop_red = backdrop.red;
+    out->backdrop_green = backdrop.green;
+    out->backdrop_blue = backdrop.blue;
+
+    const float t = LP_CINEMATIC_ACTIVE_THRESHOLD;
+    out->grade_active =
+        (std::fabs(out->exposure) > t ||
+         std::fabs(out->contrast - 1.0f) > t ||
+         std::fabs(out->saturation - 1.0f) > t ||
+         std::fabs(out->temperature) > t)
+            ? 1 : 0;
+    out->look_active =
+        (out->grade_active ||
+         out->tone_mapper_curve != LP_TONE_MAPPER_NEUTRAL ||
+         out->dof_active || out->backdrop_active)
+            ? 1 : 0;
+    return LP_OK;
+}
+
 } // extern "C"
