@@ -2893,3 +2893,17 @@ add_executable(agent_wearables_cof_sync_harness
     tools/agent_wearables_cof_sync_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(agent_wearables_cof_sync_harness PRIVATE include)
+
+# agent_wearables_foundation_harness — mirror cycle 423
+# (Dec 10, 2026): Android 46ea14d6 PR #59 foundation
+# audit (Low 381/382/383 wire+encode, inbound worn-map
+# replacement, request/transmit/appearance ordering,
+# wearItem + slot takeOff gates, RLVa layer predicates,
+# worn-display derivation). Pure resolvers computed
+# FOR REAL by the stub; NO session/circuit verb
+# (D-C423-2). CONTRACT CHECK ONLY (see
+# docs/C423-AGENT-WEARABLES-FOUNDATION-PARAMETERS.md).
+add_executable(agent_wearables_foundation_harness
+    tools/agent_wearables_foundation_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(agent_wearables_foundation_harness PRIVATE include)

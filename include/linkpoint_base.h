@@ -56930,6 +56930,190 @@ LpStatus lp_wearable_save_outfit_worn_pass(
     const LpWornWearable* worn, int32_t worn_count,
     LpOutfitLink* out, int32_t cap, int32_t* out_count);
 
+/* ---- Mirror cycle 423 (Dec 10, 2026): PR #59 foundation
+ * audit. Source: Android 46ea14d6dba81f3f0d77d3616222c
+ * 9c693d20d64 (PR #59 merge, parents e66ea600 + ed023207;
+ * +1346/-100, 10 files), read exact via PAT route.
+ * Cycles 420-422 mirrored its resolution/reconciliation/
+ * PR #69-delta substance; this cycle pins the foundation
+ * pieces they did NOT: Low 381/382/383 wire + encode,
+ * inbound worn-map replacement, request/transmit/
+ * appearance ordering, wearItem + slot takeOffWearable
+ * gates, RLVa layer predicates, worn-display derivation.
+ * PR #59's createInventoryLink (take(254), random UUID,
+ * AIS-error fall-through) and single-hop resolveLinked
+ * Item are SUPERSEDED by PR #69/C422 + C421 and are NOT
+ * re-landed (D-C423-1). Decisions: D-C423-2 pure
+ * resolvers only, no session/circuit verb, Qt outfit
+ * wiring catch-up (no outfit surface in src/);
+ * D-C423-3 ids opaque int32, -1 = NULL_UUID / null;
+ * D-C423-4 serials are int64 (AtomicLong); D-C423-5
+ * ThemedToolChrome fg 0.42 in PR #59 superseded by
+ * 0.38 (C422 D-C422-5), design-gated, not mirrored;
+ * D-C423-6 forward/back untouched. ---- */
+enum {
+    LP_MSG_AGENT_SET_APPEARANCE = 84,
+    LP_MSG_AGENT_WEARABLES_REQUEST = 381,
+    LP_MSG_AGENT_WEARABLES_UPDATE = 382,
+    LP_MSG_AGENT_IS_NOW_WEARING = 383,
+    LP_FT_CURRENT_OUTFIT = 46, LP_FT_MY_OUTFITS = 48,
+    /* encode header: agent+session 32 + serial u32 +
+     * count u8 = 37, then 33/entry (C422 constants). */
+    LP_AGENT_WEARABLES_ENCODE_HEADER_BYTES = 37,
+    LP_AGENT_WEARABLES_ENCODE_MAX = 255
+};
+/* Outbound encode plan: list = wearables.take(255);
+ * zerocoded; entry = itemId, assetId, type code & 0xFF. */
+typedef struct LpAgentWearablesEncode {
+    int32_t msg_low; int32_t zerocoded;
+    int32_t encoded_count; int32_t total_bytes;
+} LpAgentWearablesEncode;
+LpStatus lp_agent_wearables_encode_plan(
+    int32_t wearable_count, LpAgentWearablesEncode* out);
+int32_t lp_agent_wearables_entry_type_byte(int32_t code);
+/* Inbound parse: repeat(count); unknown type code is
+ * consumed but skipped (fromCode null), known kept. */
+int32_t lp_agent_wearables_parse_type(int32_t type_code);
+/* Inbound AgentWearablesUpdate handling: ignored unless
+ * agentId == self or NULL_UUID (agent_match 1/2; 0 =
+ * other). On accept: wearableSerial = max(cur,
+ * serialNum+1); worn map REPLACED wholesale (not
+ * merged); NULL_UUID itemId skipped; duplicate slot
+ * last wins; name = entry name, else inventory item
+ * name, else existing same-slot+same-item name, else
+ * slot label (blank = empty/whitespace, ifBlank). */
+typedef struct LpAgentWearablesEntry {
+    int32_t wearable_type; int32_t item_id;
+    int32_t asset_id; const char* name;
+    const char* inv_name; /* NULL = not in inventory */
+} LpAgentWearablesEntry;
+typedef struct LpWornUpdate {
+    int32_t accepted; int64_t wearable_serial;
+    int32_t out_count; int32_t skipped_null;
+} LpWornUpdate;
+LpStatus lp_worn_update_resolve(
+    int32_t agent_match, int64_t serial_num,
+    int64_t cur_serial,
+    const LpAgentWearablesEntry* entries,
+    int32_t entry_count, const LpWornWearable* existing,
+    int32_t existing_count, LpWornWearable* out,
+    int32_t cap, LpWornUpdate* plan);
+/* Request plan: auto (on connect) sends Low 381 only
+ * when CONNECTED and not yet synced, and sets synced
+ * BEFORE the send (circuit may be null, still synced);
+ * explicit requestAgentWearables requireConnected()
+ * (not connected = illegal state) then circuit!! send.
+ * Reset clears worn map + synced (serial reset: C422). */
+typedef struct LpWearablesRequest {
+    int32_t send_request; int32_t synced_after;
+    int32_t illegal_state;
+} LpWearablesRequest;
+LpStatus lp_wearables_request_resolve(
+    int32_t explicit_request, int32_t connected,
+    int32_t synced, int32_t has_circuit,
+    LpWearablesRequest* out);
+/* transmitWornWearables: no circuit = no-op, serial
+ * untouched; else sorted by slot code, serial =
+ * getAndIncrement, send Update (382) THEN
+ * AgentIsNowWearing (383, itemId+code pairs, same
+ * sorted list). Writes sorted copy to out. */
+typedef struct LpTransmitWorn {
+    int32_t sends; int64_t serial_used;
+    int64_t serial_after; int32_t first_msg_low;
+    int32_t second_msg_low; int32_t out_count;
+} LpTransmitWorn;
+LpStatus lp_transmit_worn_resolve(
+    int32_t has_circuit, const LpWornWearable* worn,
+    int32_t worn_count, int64_t cur_serial,
+    LpWornWearable* out, int32_t cap,
+    LpTransmitWorn* plan);
+/* syncAppearanceToGrid: no-op unless CONNECTED and
+ * circuit present; params = existing visualParams when
+ * non-empty else defaults; serial getAndIncrement. */
+typedef struct LpSyncAppearance {
+    int32_t sends; int32_t msg_low;
+    int32_t uses_existing_params; int64_t serial_used;
+    int64_t serial_after;
+} LpSyncAppearance;
+LpStatus lp_sync_appearance_resolve(
+    int32_t connected, int32_t has_circuit,
+    int32_t has_existing_params, int64_t cur_serial,
+    LpSyncAppearance* out);
+/* RLVa layer predicates (PR #59): canAddOutfit(layer) =
+ * !restricted(addoutfit) && (layer empty ||
+ * !restricted(addoutfit, layer)); canRemove likewise
+ * remoutfit; canModifyOutfit = canAdd() && canRemove()
+ * (global only, layer restrictions do not block it). */
+typedef struct LpRlvaOutfit {
+    int32_t can_add; int32_t can_remove;
+    int32_t can_modify;
+} LpRlvaOutfit;
+LpStatus lp_rlva_outfit_resolve(
+    int32_t add_global, int32_t add_layer,
+    int32_t rem_global, int32_t rem_layer,
+    int32_t has_layer, LpRlvaOutfit* out);
+/* wearItem (slot already resolved, C421): slot none +
+ * asset 6/49 -> attach at point 0; slot none else ->
+ * refuse; RLVa !canAdd(layer) or (existing in slot &&
+ * !canRemove(layer)) -> refuse + notice; else wear:
+ * map update, transmit, COF sync (replacedIds =
+ * existing item when different), syncAppearance,
+ * system notice, in that order (step bits). */
+typedef enum LpWearItemAction {
+    LP_WEAR_ITEM_WEAR = 0, LP_WEAR_ITEM_ATTACH = 1,
+    LP_WEAR_ITEM_REFUSE = 2, LP_WEAR_ITEM_REFUSE_RLVA = 3
+} LpWearItemAction;
+enum { LP_WEAR_STEP_MAP = 1, LP_WEAR_STEP_TRANSMIT = 2,
+       LP_WEAR_STEP_COF = 4, LP_WEAR_STEP_APPEARANCE = 8,
+       LP_WEAR_STEP_NOTICE = 16 };
+typedef struct LpWearItem {
+    LpWearItemAction action; int32_t steps;
+    int32_t replaced_id; /* -1 = none */
+    int32_t attach_point;
+} LpWearItem;
+LpStatus lp_wear_item_resolve(
+    int32_t resolved_asset_type, int32_t slot,
+    int32_t resolved_id, int32_t has_existing,
+    int32_t existing_item_id, int32_t rlva_can_add,
+    int32_t rlva_can_remove, LpWearItem* out);
+/* takeOffWearable(slot) order: body part -> refuse
+ * (before RLVa/existing); !canRemove(layer) -> refuse
+ * (before existing check); no existing -> not found;
+ * else remove, transmit, COF stale removal only when
+ * COF present and stale links exist, syncAppearance,
+ * system notice. Distinct from item-based C420. */
+typedef enum LpTakeOffSlotAction {
+    LP_TAKEOFF_SLOT_DONE = 0,
+    LP_TAKEOFF_SLOT_REFUSE_BODY = 1,
+    LP_TAKEOFF_SLOT_REFUSE_RLVA = 2,
+    LP_TAKEOFF_SLOT_NOT_FOUND = 3
+} LpTakeOffSlotAction;
+typedef struct LpTakeOffSlot {
+    LpTakeOffSlotAction action; int32_t steps;
+    const char* label;
+} LpTakeOffSlot;
+LpStatus lp_takeoff_slot_resolve(
+    int32_t slot, int32_t rlva_can_remove,
+    int32_t has_existing, int32_t has_cof,
+    int32_t stale_count, LpTakeOffSlot* out);
+/* Worn-display derivation (OutfitsAppearanceScreen +
+ * OutfitBomDialogs): wearables sorted by code;
+ * attachments = COF items with asset != 25/5/13, id
+ * not a worn itemId, assetId null or not a worn
+ * itemId; total = wearables + attachments. BoM card:
+ * worn map non-empty -> its sorted entries (BoM =
+ * isBomLayer), else COF 5/13 fallback (slot label or
+ * "Body Part"/"Clothing"); bom_count counts BoM. */
+typedef struct LpWornDisplay {
+    int32_t wearable_count; int32_t attachment_count;
+    int32_t total; int32_t bom_count;
+    int32_t bom_entry_count; int32_t bom_from_worn_map;
+} LpWornDisplay;
+LpStatus lp_worn_display_resolve(
+    const LpWornWearable* worn, int32_t worn_count,
+    const LpWearableItem* cof, int32_t cof_count,
+    int32_t* attachment_ids, int32_t cap,
+    LpWornDisplay* out);
 
 }
 #endif
