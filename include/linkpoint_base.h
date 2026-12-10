@@ -56553,8 +56553,9 @@ LpStatus lp_wearable_is_wearable_item(
     const LpWearableItem* items, int32_t count,
     int32_t index, const LpWornWearable* worn,
     int32_t worn_count, int32_t* out);
-/* isBodyPartItem: effective type 13, else worn match
- * whose slot isBodyPart. */
+/* isBodyPartItem: effective type 13 OR state
+ * resolveWearableType is a body part (C421 clause,
+ * d5c1e82b), else worn match whose slot isBodyPart. */
 LpStatus lp_wearable_is_body_part_item(
     const LpWearableItem* items, int32_t count,
     int32_t index, const LpWornWearable* worn,
@@ -56598,7 +56599,9 @@ LpStatus lp_wearable_cof_stale_resolve(
     int32_t worn_count, int32_t target_incoming,
     LpCofStaleAction* out_action, int32_t* out_target_id);
 /* Applied wearable record: itemId = linkTargetId;
- * assetId = resolved assetId or null (-1 = NULL_UUID);
+ * assetId = NULL_UUID (-1) when the resolved item is
+ * still AT_LINK (unresolved link, C421 d5c1e82b), else
+ * resolved assetId or null (-1 = NULL_UUID);
  * name = resolved name, blank -> slot label; a previous
  * different itemId joins removed set, re-wearing the
  * same target removes it from that set. */
@@ -56635,12 +56638,18 @@ LpStatus lp_wearable_takeoff_resolve(
     int32_t cof_count, const LpWornWearable* worn,
     int32_t worn_count, int32_t rlva_can_remove,
     LpTakeOff* out);
-/* takeOffOrDetachItem: wearable -> takeOffWearableItem
- * (targetId) first, falling back to (item.id) only when
- * the first returns false; else detach targetId. */
+/* takeOffOrDetachItem (C421 d5c1e82b order): mandatory
+ * body part -> LP_TOD_REFUSE_BODY_PART pre-refusal
+ * (before any take-off/detach; v2 carries slot/label);
+ * wearable -> takeOffWearableItem(targetId) first,
+ * falling back to (item.id) only when the first returns
+ * false AND item.id != targetId (no double take-off:
+ * equal ids + false = LP_TOD_TAKEOFF_FAILED); else
+ * detach targetId. */
 typedef enum LpTakeOffOrDetachAction {
     LP_TOD_DETACH = 0, LP_TOD_TAKEOFF_TARGET = 1,
-    LP_TOD_TAKEOFF_ITEM = 2
+    LP_TOD_TAKEOFF_ITEM = 2, LP_TOD_REFUSE_BODY_PART = 3,
+    LP_TOD_TAKEOFF_FAILED = 4
 } LpTakeOffOrDetachAction;
 LpStatus lp_wearable_takeoff_or_detach_resolve(
     const LpWearableItem* items, int32_t count,
@@ -56676,6 +56685,89 @@ LpStatus lp_wearable_save_outfit_links(
     const LpWearableItem* cof, int32_t cof_count,
     const LpWornWearable* worn, int32_t worn_count,
     LpOutfitLink* out, int32_t cap, int32_t* out_count);
+
+/* ---- Mirror cycle 421 (Dec 10, 2026): wearable
+ * reconciliation delta. Source: Android
+ * d5c1e82bdc7207393cae339f0ab0c719db3843a9 (PR #78
+ * merge, shipped v2.0.0.129; parents f237e52531d2c77e
+ * d987afc7b640742d21a748db + 18b1c6994d7692ac55ab19
+ * fdf422714b1e08bb23) core ViewerSession.kt +19/-7
+ * (blob cefeb0570e5f2439a4d1f693edb030409cac112c) +
+ * Models.kt blank-line only, read exact via PAT route.
+ * Convention: C420 symbols amended in place where the
+ * signature can express d5c1e82b (isBodyPartItem clause,
+ * applied assetId, TOD enum values 3/4 appended, old
+ * values unchanged); new C421 symbols below for the
+ * session resolver, the labelled TOD result, and the
+ * COF snapshot scan. Decisions: D-C421-1 pure resolvers
+ * only, no session/circuit verb, Qt outfit wiring is
+ * catch-up (no outfit surface in src/); D-C421-2 ids
+ * stay opaque int32 handles, -1 = NULL_UUID; D-C421-3
+ * session resolveWearableType is DISTINCT from the
+ * state lp_wearable_resolve_type and from
+ * lp_wearable_resolve_slot (worn match is targetId
+ * only, no item.id match, no SHAPE/SHIRT fallback on
+ * the AT_LINK branch); D-C421-4 TOD pre-refusal runs
+ * before wearable/detach classification and its label
+ * is slot label else "Body part", matching the Android
+ * notice "Cannot remove required body part (<label>)
+ * without a replacement"; D-C421-5 COF scan reads ONE
+ * caller snapshot (the inv captured at wearOutfit
+ * Folder entry) for both the COF entries and every
+ * per-entry resolution -- never a re-read live state;
+ * D-C421-6 forward/back untouched, no movement symbol.
+ * ---- */
+/* ViewerSession.resolveWearableType: resolved =
+ * inv.resolveItem(item) (multi-hop, cycle-safe --
+ * supersedes the old single-hop resolveLinkedItem);
+ * resolved 13 -> fromCode if body part else SHAPE;
+ * resolved 5 -> fromCode if not body part else SHIRT
+ * (flags 0 clothing reads SHIRT, never SHAPE);
+ * resolved AT_LINK (unresolved) -> state
+ * resolveWearableType(item), else first worn entry
+ * with itemId == linkTargetId(item), else none;
+ * any other resolved asset -> none (worn ignored). */
+LpStatus lp_wearable_session_resolve_type(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, int32_t* out_type);
+/* takeOffOrDetachItem labelled result: action/id as
+ * lp_wearable_takeoff_or_detach_resolve; on
+ * LP_TOD_REFUSE_BODY_PART slot = resolveWearableSlot
+ * and label = slot label else "Body part" (id =
+ * targetId, nothing attempted); slot/label are
+ * none/NULL on every other action. */
+typedef struct LpTakeOffOrDetach {
+    LpTakeOffOrDetachAction action; int32_t id;
+    int32_t slot; const char* label;
+} LpTakeOffOrDetach;
+LpStatus lp_wearable_takeoff_or_detach_resolve_v2(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, int32_t takeoff_target_result,
+    LpTakeOffOrDetach* out);
+/* COF snapshot scan (wearOutfitFolder replace path):
+ * existingCof = snapshot COF entries (indices into
+ * the SAME items snapshot), scanned in order; each
+ * entry gets lp_wearable_cof_stale_resolve with
+ * target_incoming = its linkTargetId in incoming_ids
+ * (the incoming wearable+attachment target set).
+ * Writes one entry per COF index (cap-bounded, count
+ * still totals all); stale_count counts action !=
+ * LP_COF_KEEP (the staleLinkIds list, entry order);
+ * LP_COF_DETACH_AND_STALE entries detach target_id
+ * before joining that list. */
+typedef struct LpCofScanEntry {
+    LpCofStaleAction action; int32_t entry_id;
+    int32_t target_id;
+} LpCofScanEntry;
+LpStatus lp_wearable_cof_snapshot_scan(
+    const LpWearableItem* items, int32_t count,
+    const int32_t* cof_indices, int32_t cof_count,
+    const LpWornWearable* worn, int32_t worn_count,
+    const int32_t* incoming_ids, int32_t incoming_count,
+    LpCofScanEntry* out, int32_t cap,
+    int32_t* out_count, int32_t* out_stale_count);
 
 }
 #endif

@@ -2866,3 +2866,16 @@ add_executable(wearable_resolution_harness
     tools/wearable_resolution_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(wearable_resolution_harness PRIVATE include)
+
+# wearable_reconciliation_harness — mirror cycle 421 (Dec 10,
+# 2026): Android d5c1e82b wearable reconciliation delta onto
+# cycle 420 (session resolveWearableType AT_LINK branch,
+# isBodyPartItem clause, takeOffOrDetach pre-refusal + no
+# double take-off, unresolved-link NULL_UUID, COF snapshot
+# scan). Pure resolvers computed FOR REAL by the stub; NO
+# session/circuit verb (D-C421-1). CONTRACT CHECK ONLY
+# (see docs/C421-WEARABLE-RECONCILIATION-PARAMETERS.md).
+add_executable(wearable_reconciliation_harness
+    tools/wearable_reconciliation_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(wearable_reconciliation_harness PRIVATE include)

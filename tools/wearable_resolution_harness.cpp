@@ -288,8 +288,9 @@ int main() {
       check_int("isWearable worn object yes", is_w(8, w, 1), 1);
       check_int("isBody worn jacket no", is_b(8, w, 1), 0); }
     check_int("isBody bodypart", is_b(1, nullptr, 0), 1);
-    check_int("isBody clothing skin-code no",
-              is_b(11, nullptr, 0), 0);
+    /* C421 d5c1e82b clause supersedes cycle-420 "no" */
+    check_int("isBody clothing skin-code yes (C421)",
+              is_b(11, nullptr, 0), 1);
     check_int("isBody unloaded hair link", is_b(16, nullptr, 0), 1);
     check_int("isBody unloaded shape link eff5 no",
               is_b(15, nullptr, 0), 0);
