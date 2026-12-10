@@ -16767,3 +16767,5 @@ Deliberately NOT declared: any session/login-attempt or credential-storage symbo
 Verified: mfa_hardening_harness 126/126 [ok]; full suite TOTAL 17863 [ok] across 146 harnesses (17737 cycle-417 baseline + 126 new — exact), 0 [FAIL], zero compile warnings (stub compiled once, shared object), all exits 0, unanchored [ok] grep, per-harness counts diffed vs cycle 417 — no drift. Counts at Linux goal hidden_files/scratch-c418-linux/counts-c418.txt. Nothing downloaded; disk 68 GB at start.
 
 PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link; live leg (MFA field in the Qt login dialog against agni/aditi) waits on the Qt view + a live account.
+
+Push record (cycle 418): local commit 0baf37c8421ce7255a58642ac99f9b1d602d7e27 (tree e8dfe186be7eda0c7773eadc2146d91409fe8c01), pushed to Kaleaon/linkpoint-linux main as f4249f37edf1fba13551dbf8ec7449f4edddf2d3 (remote tree == local tree, verified by api_push_linkpoint_linux.py; remote head read fresh before pushing was e91ea908a3d41c4b70cc282f36a7b10c7b08b18b, its tree fb549abe == local parent tree — no push race; ref PATCHed after the expected create-ref 422; remote head re-read after = f4249f37).
