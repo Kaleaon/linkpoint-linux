@@ -2825,3 +2825,17 @@ add_executable(cinematic_look_harness
     tools/cinematic_look_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(cinematic_look_harness PRIVATE include)
+
+# mfa_hardening_harness — mirror cycle 418 (Dec 10, 2026):
+# Android PR64 e46dd861 MFA hardening (sanitizeMfaToken
+# whitespace/NBSP/dash stripping cap 32, reason->error_code
+# fallback, rejectedCode, remember=false hash clear, field
+# visibility + input filter + canSubmit gate, account-change
+# clearing, "Verify & Log in"). Pure resolvers over Unicode
+# codepoints computed FOR REAL by the stub; NO
+# session/persistence verb (D-C418-1). CONTRACT CHECK ONLY
+# (see docs/C418-MFA-HARDENING-PARAMETERS.md).
+add_executable(mfa_hardening_harness
+    tools/mfa_hardening_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(mfa_hardening_harness PRIVATE include)

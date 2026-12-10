@@ -55905,6 +55905,169 @@ LpStatus lp_cinematic_look_resolve(
     const LpCinematicLook* look,
     LpCinematicLookResolved* out);
 
+
+/* ==================================================================
+ * CYCLE 418 — MFA HARDENING CONTRACT (Android PR64 e46dd861;
+ * contract as briefed by the mirror coordinator). Login MFA
+ * token sanitisation, failure-reason fallback, rejected-code
+ * detection, remember-me hash clearing, MFA field visibility
+ * and input filtering, the submit gate, and account-change
+ * clearing.
+ *
+ * Decisions (named D-C418-*):
+ *  D-C418-1: pure resolvers only; NO session/persistence verb.
+ *    The Qt shell owns the login dialog, the stored MFA hash
+ *    (XDG config / Secret Service), and the login attempt;
+ *    this section decides values. remember=false resolves to
+ *    clear_stored_hash=1 for the shell to act on.
+ *  D-C418-2: all string rules operate on Unicode codepoints.
+ *    Inputs/outputs are UTF-8; the stub decodes UTF-8 for
+ *    real (invalid sequences are dropped, never passed
+ *    through bytewise) and re-encodes. Caps are in kept
+ *    codepoints, not bytes. Output buffers are never split
+ *    mid-codepoint.
+ *  D-C418-3: the whitespace class is the Unicode whitespace
+ *    set (U+0009-U+000D, U+0020, U+0085, U+00A0, U+1680,
+ *    U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000)
+ *    plus U+2007 FIGURE SPACE, which the contract names
+ *    explicitly alongside U+00A0 and U+202F. The dash class
+ *    is '-' plus U+2010-U+2015 and U+2212 MINUS SIGN.
+ *  D-C418-4: lp_mfa_rejected_code's token term is the RAW
+ *    token being non-empty (a token of only dashes/spaces
+ *    was still a submitted code), while the error term in
+ *    lp_mfa_account_change_resolve tests the SANITIZED
+ *    token — that pairing is what surfaces "code rejected"
+ *    when the field sanitizes to nothing.
+ *  D-C418-5: account change clears the MFA input, the
+ *    NeedsMfa prompt, and the rejected-code error state
+ *    (the rejection belonged to the previous account).
+ *    Without a change, error = rejected && sanitized empty.
+ *  D-C418-6: Linux translation, not copy: the MFA field is
+ *    a Qt line edit in the desktop login dialog (mouse +
+ *    keyboard, paste of grouped codes with spaces/dashes
+ *    accepted and sanitized on submit); grid keys compare
+ *    trimmed and ASCII case-insensitively ("agni"/"aditi").
+ *    No keyboard shortcut is pinned — none is in the
+ *    contract.
+ * ================================================================== */
+
+/* Sanitized token and filtered input both cap at 32 kept
+ * codepoints. */
+#define LP_MFA_TOKEN_MAX 32
+
+/* Submit button labels: the verify label exactly when the
+ * MFA field is shown, else the plain login label. */
+#define LP_MFA_VERIFY_LABEL "Verify & Log in"
+#define LP_MFA_LOGIN_LABEL "Log in"
+
+/* sanitizeMfaToken: strip every whitespace-class and
+ * dash-class codepoint (D-C418-3), keep everything else,
+ * cap at LP_MFA_TOKEN_MAX kept codepoints. NULL input is
+ * treated as empty. LP_INVALID_ARGUMENT on NULL buf or
+ * buf_len < 1. */
+LpStatus lp_mfa_sanitize_token(const char* input,
+                               char* buf, size_t buf_len);
+
+/* MFA field input filter: keep only alphanumeric
+ * codepoints, the space class (U+0020, U+00A0, U+2007,
+ * U+202F) and the dash class, cap at LP_MFA_TOKEN_MAX kept
+ * codepoints — grouped codes paste cleanly and sanitize
+ * on submit. Same NULL/buffer rules as above. */
+LpStatus lp_mfa_filter_input(const char* input,
+                             char* buf, size_t buf_len);
+
+/* Login-failure reason with error_code fallback: the
+ * trimmed reason when non-empty, else the trimmed
+ * error_code when non-empty, else none (*has_reason = 0,
+ * buf = ""). Either input may be NULL. */
+LpStatus lp_mfa_failure_reason(const char* reason,
+                               const char* error_code,
+                               char* buf, size_t buf_len,
+                               int32_t* has_reason);
+
+/* mfa_hash normalization: trimmed value, or none
+ * (*has_hash = 0, buf = "") when NULL / empty / all
+ * whitespace. */
+LpStatus lp_mfa_normalize_hash(const char* mfa_hash,
+                               char* buf, size_t buf_len,
+                               int32_t* has_hash);
+
+/* rejectedCode: code == "mfa_failed" OR reason ==
+ * "mfa_failure" OR the raw token is non-empty (D-C418-4).
+ * Any argument may be NULL (treated as empty). */
+int32_t lp_mfa_rejected_code(const char* code,
+                             const char* reason,
+                             const char* token);
+
+/* Remember-me resolution for the stored MFA hash:
+ * remember == 0 clears it (*clear_stored_hash = 1,
+ * *has_hash = 0, buf = ""); remember != 0 keeps the
+ * normalized stored hash (D-C418-1). */
+LpStatus lp_mfa_remember_resolve(int32_t remember,
+                                 const char* stored_hash,
+                                 char* buf, size_t buf_len,
+                                 int32_t* has_hash,
+                                 int32_t* clear_stored_hash);
+
+/* Show the MFA field iff NeedsMfa, or the grid is
+ * agni/aditi (trimmed, ASCII case-insensitive), or the
+ * raw MFA input is non-empty. */
+int32_t lp_mfa_field_visible(int32_t needs_mfa,
+                             const char* grid_key,
+                             const char* mfa_input);
+
+/* Submit-gate blockers (bitmask; 0 = can submit). */
+#define LP_MFA_BLOCK_WORKING 1
+#define LP_MFA_BLOCK_BLANK_NAME 2
+#define LP_MFA_BLOCK_EMPTY_PASSWORD 4
+#define LP_MFA_BLOCK_NO_TOS 8
+#define LP_MFA_BLOCK_CUSTOM_START_NO_DEST 16
+#define LP_MFA_BLOCK_NEEDS_MFA_EMPTY_TOKEN 32
+
+typedef struct LpMfaLoginGate {
+    int32_t working;            /* login attempt in flight */
+    const char* name;           /* blank = trimmed empty */
+    const char* password;       /* empty = raw empty */
+    int32_t tos_accepted;
+    int32_t start_is_custom;
+    const char* start_destination; /* trimmed empty = none */
+    int32_t needs_mfa;
+    const char* mfa_input;      /* sanitized-empty blocks */
+} LpMfaLoginGate;
+
+/* canSubmit gate: blocked by Working, blank name, empty
+ * password, ToS not accepted, custom start with no
+ * destination, or NeedsMfa with a sanitized-empty token.
+ * Writes the blocker bitmask and *can_submit (1 iff no
+ * blockers). LP_INVALID_ARGUMENT on any NULL pointer. */
+LpStatus lp_mfa_can_submit(const LpMfaLoginGate* gate,
+                           int32_t* blockers,
+                           int32_t* can_submit);
+
+typedef struct LpMfaAccountChange {
+    int32_t account_changed;
+    int32_t clear_mfa_input;
+    int32_t clear_mfa_prompt;   /* NeedsMfa prompt cleared */
+    int32_t error_shown;        /* rejected && sanitized empty */
+    char mfa_input[LP_MFA_TOKEN_MAX * 4 + 1];
+} LpMfaAccountChange;
+
+/* Account-change resolution (D-C418-5): a changed account
+ * (exact compare after trimming both) clears the MFA
+ * input, the prompt, and the error state; an unchanged
+ * account keeps the input and shows the error exactly
+ * when rejected_code && sanitized token is empty. */
+LpStatus lp_mfa_account_change_resolve(
+    const char* previous_account,
+    const char* new_account,
+    int32_t rejected_code,
+    const char* mfa_input,
+    LpMfaAccountChange* out);
+
+/* "Verify & Log in" when the MFA field is shown, else
+ * "Log in". */
+const char* lp_mfa_submit_label(int32_t mfa_field_visible);
+
 }
 #endif
 

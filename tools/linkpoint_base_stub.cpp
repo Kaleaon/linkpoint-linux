@@ -42271,4 +42271,337 @@ LpStatus lp_cinematic_look_resolve(
     return LP_OK;
 }
 
+
+/* ---- Cycle 418: MFA hardening contract (Android PR64
+ * e46dd861). Pure resolvers computed FOR REAL over Unicode
+ * codepoints (UTF-8 decode/encode, D-C418-2); no
+ * session/persistence verb (D-C418-1). ---- */
+
+namespace {
+
+/* Decode one UTF-8 codepoint; returns bytes consumed, or
+ * 0 for an invalid sequence (caller drops one byte).
+ * Overlong forms, surrogates and > U+10FFFF are invalid. */
+size_t mfa_decode(const unsigned char* s, size_t avail,
+                  uint32_t* cp) {
+    if (avail == 0) return 0;
+    const unsigned char b0 = s[0];
+    if (b0 < 0x80) { *cp = b0; return 1; }
+    int extra; uint32_t value, floor_v;
+    if ((b0 & 0xE0) == 0xC0) { extra = 1; value = b0 & 0x1F; floor_v = 0x80; }
+    else if ((b0 & 0xF0) == 0xE0) { extra = 2; value = b0 & 0x0F; floor_v = 0x800; }
+    else if ((b0 & 0xF8) == 0xF0) { extra = 3; value = b0 & 0x07; floor_v = 0x10000; }
+    else return 0;
+    if (avail < (size_t)extra + 1) return 0;
+    for (int i = 1; i <= extra; i++) {
+        if ((s[i] & 0xC0) != 0x80) return 0;
+        value = (value << 6) | (s[i] & 0x3F);
+    }
+    if (value < floor_v || value > 0x10FFFF ||
+        (value >= 0xD800 && value <= 0xDFFF))
+        return 0;
+    *cp = value;
+    return (size_t)extra + 1;
+}
+
+size_t mfa_encode(uint32_t cp, char* out) {
+    unsigned char* o = (unsigned char*)out;
+    if (cp < 0x80) { o[0] = (unsigned char)cp; return 1; }
+    if (cp < 0x800) {
+        o[0] = (unsigned char)(0xC0 | (cp >> 6));
+        o[1] = (unsigned char)(0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        o[0] = (unsigned char)(0xE0 | (cp >> 12));
+        o[1] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+        o[2] = (unsigned char)(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    o[0] = (unsigned char)(0xF0 | (cp >> 18));
+    o[1] = (unsigned char)(0x80 | ((cp >> 12) & 0x3F));
+    o[2] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+    o[3] = (unsigned char)(0x80 | (cp & 0x3F));
+    return 4;
+}
+
+bool mfa_is_space(uint32_t cp) {
+    return (cp >= 0x09 && cp <= 0x0D) || cp == 0x20 ||
+           cp == 0x85 || cp == 0xA0 || cp == 0x1680 ||
+           cp == 0x2007 ||
+           (cp >= 0x2000 && cp <= 0x200A) ||
+           cp == 0x2028 || cp == 0x2029 || cp == 0x202F ||
+           cp == 0x205F || cp == 0x3000;
+}
+
+bool mfa_is_dash(uint32_t cp) {
+    return cp == 0x2D || (cp >= 0x2010 && cp <= 0x2015) ||
+           cp == 0x2212;
+}
+
+/* Space class the input filter keeps (the contract's
+ * named spaces; other whitespace is filtered out). */
+bool mfa_is_filter_space(uint32_t cp) {
+    return cp == 0x20 || cp == 0xA0 || cp == 0x2007 ||
+           cp == 0x202F;
+}
+
+bool mfa_is_alnum(uint32_t cp) {
+    if ((cp >= '0' && cp <= '9') ||
+        (cp >= 'A' && cp <= 'Z') ||
+        (cp >= 'a' && cp <= 'z'))
+        return true;
+    if (cp < 0xAA) return false;
+    if (cp == 0xD7 || cp == 0xF7) return false;
+    /* Major letter/digit blocks; punctuation and symbol
+     * blocks (general punctuation, currency, math, emoji)
+     * stay out. */
+    return (cp >= 0xAA && cp <= 0x24F) ||      /* Latin */
+           (cp >= 0x370 && cp <= 0x3FF) ||     /* Greek */
+           (cp >= 0x400 && cp <= 0x52F) ||     /* Cyrillic */
+           (cp >= 0x531 && cp <= 0x58F) ||     /* Armenian */
+           (cp >= 0x5D0 && cp <= 0x5EA) ||     /* Hebrew */
+           (cp >= 0x621 && cp <= 0x64A) ||     /* Arabic */
+           (cp >= 0x660 && cp <= 0x669) ||     /* Arabic digits */
+           (cp >= 0x900 && cp <= 0x97F) ||     /* Devanagari */
+           (cp >= 0x3040 && cp <= 0x30FF) ||   /* kana */
+           (cp >= 0x3400 && cp <= 0x9FFF) ||   /* CJK */
+           (cp >= 0xAC00 && cp <= 0xD7A3) ||   /* Hangul */
+           (cp >= 0xFF10 && cp <= 0xFF19) ||   /* fullwidth digits */
+           (cp >= 0xFF21 && cp <= 0xFF3A) ||
+           (cp >= 0xFF41 && cp <= 0xFF5A);
+}
+
+/* Shared transform: keep codepoints passing `keep`, cap
+ * at LP_MFA_TOKEN_MAX kept, write UTF-8 without splitting
+ * a codepoint across the buffer end. */
+LpStatus mfa_transform(const char* input, char* buf,
+                       size_t buf_len,
+                       bool (*keep)(uint32_t)) {
+    if (!buf || buf_len < 1) return LP_INVALID_ARGUMENT;
+    buf[0] = '\0';
+    if (!input) return LP_OK;
+    const unsigned char* s = (const unsigned char*)input;
+    size_t avail = std::strlen(input);
+    size_t written = 0;
+    int kept = 0;
+    while (avail > 0 && kept < LP_MFA_TOKEN_MAX) {
+        uint32_t cp = 0;
+        size_t used = mfa_decode(s, avail, &cp);
+        if (used == 0) { s++; avail--; continue; }
+        s += used; avail -= used;
+        if (!keep(cp)) continue;
+        char enc[4];
+        size_t enc_len = mfa_encode(cp, enc);
+        if (written + enc_len >= buf_len) break;
+        std::memcpy(buf + written, enc, enc_len);
+        written += enc_len;
+        buf[written] = '\0';
+        kept++;
+    }
+    return LP_OK;
+}
+
+bool mfa_keep_sanitized(uint32_t cp) {
+    return !mfa_is_space(cp) && !mfa_is_dash(cp);
+}
+bool mfa_keep_filtered(uint32_t cp) {
+    return mfa_is_alnum(cp) || mfa_is_filter_space(cp) ||
+           mfa_is_dash(cp);
+}
+
+/* Trimmed copy (whitespace class both ends); returns the
+ * trimmed codepoint count. NULL input -> empty. */
+int mfa_trim_copy(const char* input, char* buf,
+                  size_t buf_len) {
+    buf[0] = '\0';
+    if (!input) return 0;
+    const unsigned char* s = (const unsigned char*)input;
+    size_t avail = std::strlen(input);
+    /* Collect codepoints with byte offsets so trailing
+     * whitespace can be dropped exactly. */
+    std::vector<uint32_t> cps;
+    while (avail > 0) {
+        uint32_t cp = 0;
+        size_t used = mfa_decode(s, avail, &cp);
+        if (used == 0) { s++; avail--; continue; }
+        s += used; avail -= used;
+        cps.push_back(cp);
+    }
+    size_t lo = 0, hi = cps.size();
+    while (lo < hi && mfa_is_space(cps[lo])) lo++;
+    while (hi > lo && mfa_is_space(cps[hi - 1])) hi--;
+    size_t written = 0;
+    for (size_t i = lo; i < hi; i++) {
+        char enc[4];
+        size_t enc_len = mfa_encode(cps[i], enc);
+        if (written + enc_len >= buf_len) break;
+        std::memcpy(buf + written, enc, enc_len);
+        written += enc_len;
+        buf[written] = '\0';
+    }
+    return (int)(hi - lo);
+}
+
+bool mfa_trimmed_equals(const char* input,
+                        const char* want) {
+    char buf[128];
+    mfa_trim_copy(input, buf, sizeof buf);
+    return std::strcmp(buf, want) == 0;
+}
+
+bool mfa_grid_is_mfa(const char* grid_key) {
+    char buf[64];
+    mfa_trim_copy(grid_key, buf, sizeof buf);
+    for (char* c = buf; *c; c++)
+        if (*c >= 'A' && *c <= 'Z') *c = (char)(*c - 'A' + 'a');
+    return std::strcmp(buf, "agni") == 0 ||
+           std::strcmp(buf, "aditi") == 0;
+}
+
+} // namespace
+
+LpStatus lp_mfa_sanitize_token(const char* input,
+                               char* buf, size_t buf_len) {
+    return mfa_transform(input, buf, buf_len,
+                         mfa_keep_sanitized);
+}
+
+LpStatus lp_mfa_filter_input(const char* input,
+                             char* buf, size_t buf_len) {
+    return mfa_transform(input, buf, buf_len,
+                         mfa_keep_filtered);
+}
+
+LpStatus lp_mfa_failure_reason(const char* reason,
+                               const char* error_code,
+                               char* buf, size_t buf_len,
+                               int32_t* has_reason) {
+    if (!buf || buf_len < 1 || !has_reason)
+        return LP_INVALID_ARGUMENT;
+    if (mfa_trim_copy(reason, buf, buf_len) > 0) {
+        *has_reason = 1;
+        return LP_OK;
+    }
+    if (mfa_trim_copy(error_code, buf, buf_len) > 0) {
+        *has_reason = 1;
+        return LP_OK;
+    }
+    buf[0] = '\0';
+    *has_reason = 0;
+    return LP_OK;
+}
+
+LpStatus lp_mfa_normalize_hash(const char* mfa_hash,
+                               char* buf, size_t buf_len,
+                               int32_t* has_hash) {
+    if (!buf || buf_len < 1 || !has_hash)
+        return LP_INVALID_ARGUMENT;
+    *has_hash = mfa_trim_copy(mfa_hash, buf, buf_len) > 0
+                    ? 1 : 0;
+    if (!*has_hash) buf[0] = '\0';
+    return LP_OK;
+}
+
+int32_t lp_mfa_rejected_code(const char* code,
+                             const char* reason,
+                             const char* token) {
+    if (mfa_trimmed_equals(code, "mfa_failed")) return 1;
+    if (mfa_trimmed_equals(reason, "mfa_failure")) return 1;
+    if (token && token[0] != '\0') return 1;
+    return 0;
+}
+
+LpStatus lp_mfa_remember_resolve(int32_t remember,
+                                 const char* stored_hash,
+                                 char* buf, size_t buf_len,
+                                 int32_t* has_hash,
+                                 int32_t* clear_stored_hash) {
+    if (!buf || buf_len < 1 || !has_hash ||
+        !clear_stored_hash)
+        return LP_INVALID_ARGUMENT;
+    if (!remember) {
+        buf[0] = '\0';
+        *has_hash = 0;
+        *clear_stored_hash = 1;
+        return LP_OK;
+    }
+    *clear_stored_hash = 0;
+    return lp_mfa_normalize_hash(stored_hash, buf, buf_len,
+                                 has_hash);
+}
+
+int32_t lp_mfa_field_visible(int32_t needs_mfa,
+                             const char* grid_key,
+                             const char* mfa_input) {
+    if (needs_mfa) return 1;
+    if (mfa_grid_is_mfa(grid_key)) return 1;
+    if (mfa_input && mfa_input[0] != '\0') return 1;
+    return 0;
+}
+
+LpStatus lp_mfa_can_submit(const LpMfaLoginGate* gate,
+                           int32_t* blockers,
+                           int32_t* can_submit) {
+    if (!gate || !blockers || !can_submit)
+        return LP_INVALID_ARGUMENT;
+    int32_t blocked = 0;
+    if (gate->working) blocked |= LP_MFA_BLOCK_WORKING;
+    char scratch[256];
+    if (mfa_trim_copy(gate->name, scratch,
+                      sizeof scratch) == 0)
+        blocked |= LP_MFA_BLOCK_BLANK_NAME;
+    if (!gate->password || gate->password[0] == '\0')
+        blocked |= LP_MFA_BLOCK_EMPTY_PASSWORD;
+    if (!gate->tos_accepted) blocked |= LP_MFA_BLOCK_NO_TOS;
+    if (gate->start_is_custom &&
+        mfa_trim_copy(gate->start_destination, scratch,
+                      sizeof scratch) == 0)
+        blocked |= LP_MFA_BLOCK_CUSTOM_START_NO_DEST;
+    if (gate->needs_mfa) {
+        char token[LP_MFA_TOKEN_MAX * 4 + 1];
+        lp_mfa_sanitize_token(gate->mfa_input, token,
+                              sizeof token);
+        if (token[0] == '\0')
+            blocked |= LP_MFA_BLOCK_NEEDS_MFA_EMPTY_TOKEN;
+    }
+    *blockers = blocked;
+    *can_submit = blocked == 0 ? 1 : 0;
+    return LP_OK;
+}
+
+LpStatus lp_mfa_account_change_resolve(
+    const char* previous_account,
+    const char* new_account,
+    int32_t rejected_code,
+    const char* mfa_input,
+    LpMfaAccountChange* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    char prev[256], next[256];
+    mfa_trim_copy(previous_account, prev, sizeof prev);
+    mfa_trim_copy(new_account, next, sizeof next);
+    const int32_t changed =
+        std::strcmp(prev, next) != 0 ? 1 : 0;
+    out->account_changed = changed;
+    out->clear_mfa_input = changed;
+    out->clear_mfa_prompt = changed;
+    if (changed) {
+        out->mfa_input[0] = '\0';
+        out->error_shown = 0;
+        return LP_OK;
+    }
+    lp_mfa_filter_input(mfa_input, out->mfa_input,
+                        sizeof out->mfa_input);
+    char token[LP_MFA_TOKEN_MAX * 4 + 1];
+    lp_mfa_sanitize_token(mfa_input, token, sizeof token);
+    out->error_shown =
+        (rejected_code && token[0] == '\0') ? 1 : 0;
+    return LP_OK;
+}
+
+const char* lp_mfa_submit_label(int32_t mfa_field_visible) {
+    return mfa_field_visible ? LP_MFA_VERIFY_LABEL
+                             : LP_MFA_LOGIN_LABEL;
+}
+
 } // extern "C"
