@@ -56451,6 +56451,232 @@ typedef struct LpVoiceMicEnabled {
 LpStatus lp_voice_mic_enabled_resolve(
     int32_t enabled, int32_t has_track, LpVoiceMicEnabled* out);
 
+
+/* ---- Mirror cycle 420 (Dec 10, 2026): wearable type/slot
+ * resolution contract. Source: Android d963979582da3db4f4eee
+ * 7eecc40802a5ce8138e (parent 5959400e1f409846bf418f3b11eb
+ * 1c38b9743f84) core ViewerSession.kt +174/-46, with its
+ * Models.kt dependencies (WearableType, InventoryState
+ * resolveItem/linkTargetId/effectiveAssetType/
+ * resolveWearableType) read exact at the same commit. The
+ * commit's texture-upload hunks are NOT this cycle.
+ * Pure policy resolvers only: NO session/circuit/inventory
+ * verb is declared (D-C420-1); the Qt shell has no outfit/
+ * appearance surface in src/ yet, so this is contract-only
+ * and labelled pending. Item/worn ids are opaque int32
+ * handles compared for equality only (D-C420-2; -1 = null
+ * assetId); name/description are borrowed C strings, NULL
+ * reads as "" (D-C420-3). ---- */
+enum {
+    LP_ASSET_CLOTHING = 5, LP_ASSET_OBJECT = 6,
+    LP_ASSET_BODYPART = 13, LP_ASSET_LINK = 24,
+    LP_ASSET_LINK_FOLDER = 25, LP_ASSET_MESH = 49,
+    LP_INV_WEARABLE = 18,
+    /* wearFolder attachments rez at 0x80 (was 0). */
+    LP_WEAR_FOLDER_ATTACH_PT = 0x80
+};
+/* WearableType codes 0..16; -1 = none. Body parts are
+ * SHAPE 0 / SKIN 1 / HAIR 2 / EYES 3 (mandatory base);
+ * BoM layers are ALPHA 13 / TATTOO 14 / UNIVERSAL 16. */
+enum {
+    LP_WEARABLE_NONE = -1, LP_WEARABLE_SHAPE = 0,
+    LP_WEARABLE_SKIN = 1, LP_WEARABLE_HAIR = 2,
+    LP_WEARABLE_EYES = 3, LP_WEARABLE_SHIRT = 4,
+    LP_WEARABLE_PANTS = 5, LP_WEARABLE_SHOES = 6,
+    LP_WEARABLE_SOCKS = 7, LP_WEARABLE_JACKET = 8,
+    LP_WEARABLE_GLOVES = 9, LP_WEARABLE_UNDERSHIRT = 10,
+    LP_WEARABLE_UNDERPANTS = 11, LP_WEARABLE_SKIRT = 12,
+    LP_WEARABLE_ALPHA = 13, LP_WEARABLE_TATTOO = 14,
+    LP_WEARABLE_PHYSICS = 15, LP_WEARABLE_UNIVERSAL = 16
+};
+/* fromCode: exact 0..16 match, else LP_WEARABLE_NONE. */
+int32_t lp_wearable_from_code(int32_t code);
+/* Label ("Shape".."Universal BoM"); NULL when none. */
+const char* lp_wearable_label(int32_t wearable_type);
+int32_t lp_wearable_is_body_part(int32_t wearable_type);
+int32_t lp_wearable_is_bom_layer(int32_t wearable_type);
+/* InventoryItem.wearableType: clothing/bodypart only,
+ * fromCode(flags & 0xFF), else none. */
+int32_t lp_wearable_item_type(int32_t asset_type,
+                              int32_t flags);
+
+typedef struct LpWearableItem {
+    int32_t id; int32_t asset_type; int32_t inv_type;
+    int32_t flags; int32_t asset_id; /* -1 = null */
+    const char* name; const char* description;
+} LpWearableItem;
+typedef struct LpWornWearable {
+    int32_t wearable_type; int32_t item_id;
+    int32_t asset_id; const char* name;
+} LpWornWearable;
+
+/* resolveItem: follow AT_LINK (24) while target loaded;
+ * cycle-safe (visited ids); null assetId or unloaded
+ * target stops at the link itself. Returns item index. */
+LpStatus lp_wearable_resolve_item(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, int32_t* out_index);
+/* linkTargetId: same walk, but an unloaded target still
+ * yields its id; null assetId yields the link's own id;
+ * a direct item yields its own id. */
+LpStatus lp_wearable_link_target_id(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, int32_t* out_id);
+/* effectiveAssetType: resolved type when not a link; for
+ * an unresolved link, invType maps 0,15->0 1->1 2->2 3->3
+ * 6,17->6 7->7 10->10 19->20 20->21 22->49 25->56 26->57,
+ * 18->13 only when fromCode(flags&0xFF) is a body part
+ * with code != 0 (SHAPE code 0 falls to clothing 5),
+ * else 5; unmapped invType stays 24. */
+LpStatus lp_wearable_effective_asset_type(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, int32_t* out_type);
+/* InventoryState.resolveWearableType: resolved item's
+ * wearableType first; else unresolved AT_LINK with
+ * invType 18 and code in 1..16 (0 excluded); else none. */
+LpStatus lp_wearable_resolve_type(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, int32_t* out_type);
+/* ViewerSession.resolveWearableSlot, in order: (1) first
+ * worn entry whose itemId == item.id or linkTargetId;
+ * (2) resolveWearableType; (3) resolved asset 13 ->
+ * fromCode if body part else SHAPE, asset 5 -> fromCode
+ * if not body part else SHIRT, AT_LINK + invType 18 ->
+ * fromCode (any code, incl. 0), else none. */
+LpStatus lp_wearable_resolve_slot(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, int32_t* out_type);
+/* isWearableItem: effective type 5/13, else worn match
+ * on item.id or linkTargetId. */
+LpStatus lp_wearable_is_wearable_item(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, int32_t* out);
+/* isBodyPartItem: effective type 13, else worn match
+ * whose slot isBodyPart. */
+LpStatus lp_wearable_is_body_part_item(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, int32_t* out);
+/* COF/outfit link invType: 18 when effective type is
+ * 5/13, else the resolved item's invType. */
+LpStatus lp_wearable_link_inv_type(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, int32_t* out_inv_type);
+/* Already-linked check against COF entries: entry.id ==
+ * targetId or entry is AT_LINK with assetId == targetId. */
+LpStatus lp_wearable_already_linked(
+    const LpWearableItem* cof, int32_t cof_count,
+    int32_t target_id, int32_t* out);
+
+/* wearFolder classification: slot != none -> wearable;
+ * else effective 6/49 -> attachment (rez at 0x80);
+ * else ignored. */
+typedef enum LpWearFolderClass {
+    LP_WEAR_FOLDER_IGNORE = 0, LP_WEAR_FOLDER_WEARABLE = 1,
+    LP_WEAR_FOLDER_ATTACHMENT = 2
+} LpWearFolderClass;
+LpStatus lp_wearable_folder_classify(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, LpWearFolderClass* out_class,
+    int32_t* out_slot);
+/* COF stale-link decision on replace, in order:
+ * AT_LINK_FOLDER -> stale; body part -> keep (never
+ * removed without replacement); target incoming -> keep
+ * (link id intact); slot != none or effective 5 ->
+ * stale; effective 6/49 -> detach target + stale;
+ * else keep. */
+typedef enum LpCofStaleAction {
+    LP_COF_KEEP = 0, LP_COF_STALE = 1,
+    LP_COF_DETACH_AND_STALE = 2
+} LpCofStaleAction;
+LpStatus lp_wearable_cof_stale_resolve(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, int32_t target_incoming,
+    LpCofStaleAction* out_action, int32_t* out_target_id);
+/* Applied wearable record: itemId = linkTargetId;
+ * assetId = resolved assetId or null (-1 = NULL_UUID);
+ * name = resolved name, blank -> slot label; a previous
+ * different itemId joins removed set, re-wearing the
+ * same target removes it from that set. */
+typedef struct LpWearApplied {
+    int32_t item_id; int32_t asset_id; const char* name;
+    int32_t removed_prev_id; /* -1 = none */
+    int32_t unremove_target;
+} LpWearApplied;
+LpStatus lp_wearable_applied_resolve(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, int32_t slot, int32_t has_prev,
+    int32_t prev_item_id, LpWearApplied* out);
+
+/* takeOffWearableItem decision, in order: direct worn
+ * match -> take off that slot; unwrapped (linkTargetId
+ * of the found item) worn match -> take off; COF entry
+ * (id match, or AT_LINK assetId == itemId/unwrapped)
+ * that is a body part -> refuse with slot label or
+ * "Body part"; COF slot + RLVa canRemoveOutfit(slot
+ * name lowercase) false -> refuse; COF slot -> take
+ * off; otherwise not found (false). */
+typedef enum LpTakeOffAction {
+    LP_TAKEOFF_NOT_FOUND = 0, LP_TAKEOFF_SLOT = 1,
+    LP_TAKEOFF_REFUSE_BODY_PART = 2,
+    LP_TAKEOFF_REFUSE_RLVA = 3
+} LpTakeOffAction;
+typedef struct LpTakeOff {
+    LpTakeOffAction action; int32_t slot;
+    const char* label; /* body-part refusal label */
+} LpTakeOff;
+LpStatus lp_wearable_takeoff_resolve(
+    const LpWearableItem* items, int32_t count,
+    int32_t item_id, const LpWearableItem* cof,
+    int32_t cof_count, const LpWornWearable* worn,
+    int32_t worn_count, int32_t rlva_can_remove,
+    LpTakeOff* out);
+/* takeOffOrDetachItem: wearable -> takeOffWearableItem
+ * (targetId) first, falling back to (item.id) only when
+ * the first returns false; else detach targetId. */
+typedef enum LpTakeOffOrDetachAction {
+    LP_TOD_DETACH = 0, LP_TOD_TAKEOFF_TARGET = 1,
+    LP_TOD_TAKEOFF_ITEM = 2
+} LpTakeOffOrDetachAction;
+LpStatus lp_wearable_takeoff_or_detach_resolve(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, int32_t takeoff_target_result,
+    LpTakeOffOrDetachAction* out_action, int32_t* out_id);
+/* attachInventoryItem gate: effective 5/13 -> wearItem
+ * (resolved); RLVa canAddOutfit false -> refuse; else
+ * rez linkTargetId at the caller's attachment point. */
+typedef enum LpAttachAction {
+    LP_ATTACH_REZ = 0, LP_ATTACH_WEAR = 1,
+    LP_ATTACH_REFUSE_RLVA = 2
+} LpAttachAction;
+LpStatus lp_wearable_attach_resolve(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, int32_t rlva_can_add,
+    LpAttachAction* out_action, int32_t* out_target_id);
+
+/* Save-outfit link planning over COF entries then worn
+ * slots: AT_LINK_FOLDER skipped; targetIds deduped
+ * (first wins); link invType per lp_wearable_link_inv_
+ * type; name = resolved name blank -> entry name.
+ * Worn pass: NULL_UUID (-1) and already-linked skipped,
+ * invType 18, name = worn name blank -> (resolved item
+ * name if found, even blank, else slot label).
+ * Returns entries written to out (cap-bounded). */
+typedef struct LpOutfitLink {
+    int32_t target_id; int32_t inv_type;
+    const char* name; const char* description;
+} LpOutfitLink;
+LpStatus lp_wearable_save_outfit_links(
+    const LpWearableItem* items, int32_t count,
+    const LpWearableItem* cof, int32_t cof_count,
+    const LpWornWearable* worn, int32_t worn_count,
+    LpOutfitLink* out, int32_t cap, int32_t* out_count);
+
 }
 #endif
 

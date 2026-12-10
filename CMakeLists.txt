@@ -2853,3 +2853,16 @@ add_executable(voice_parity_harness
     tools/voice_parity_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(voice_parity_harness PRIVATE include)
+
+# wearable_resolution_harness — mirror cycle 420 (Dec 10, 2026):
+# Android d9639795 wearable type/slot resolution (WearableType
+# 0..16, link unwrapping, effective asset type, resolveWearable
+# Slot order/fallbacks, COF stale/take-off/save decisions,
+# wearFolder classify + 0x80 attach point). Pure resolvers
+# computed FOR REAL by the stub; NO session/circuit verb
+# (D-C420-1). CONTRACT CHECK ONLY
+# (see docs/C420-WEARABLE-RESOLUTION-PARAMETERS.md).
+add_executable(wearable_resolution_harness
+    tools/wearable_resolution_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(wearable_resolution_harness PRIVATE include)

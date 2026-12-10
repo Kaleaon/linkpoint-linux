@@ -43031,4 +43031,598 @@ LpStatus lp_voice_mic_enabled_resolve(
     return LP_OK;
 }
 
+
+/* ---- Mirror cycle 420: wearable resolution (pure) ---- */
+namespace {
+const char* const kWearableLabels[17] = {
+    "Shape", "Skin", "Hair", "Eyes", "Shirt", "Pants",
+    "Shoes", "Socks", "Jacket", "Gloves", "Undershirt",
+    "Underpants", "Skirt", "Alpha Mask", "Tattoo",
+    "Physics", "Universal BoM"};
+bool wear_blank(const char* s) {
+    if (!s) return true;
+    for (; *s; ++s)
+        if (*s != ' ' && *s != '\t' && *s != '\n' &&
+            *s != '\r' && *s != '\f' && *s != '\v')
+            return false;
+    return true;
+}
+int32_t wear_find(const LpWearableItem* items, int32_t count,
+                  int32_t id) {
+    for (int32_t i = 0; i < count; ++i)
+        if (items[i].id == id) return i;
+    return -1;
+}
+bool wear_valid(const LpWearableItem* items, int32_t count,
+                int32_t index) {
+    return items && count > 0 && index >= 0 && index < count;
+}
+} // namespace
+int32_t lp_wearable_from_code(int32_t code) {
+    return (code >= 0 && code <= 16) ? code : LP_WEARABLE_NONE;
+}
+const char* lp_wearable_label(int32_t wearable_type) {
+    return (wearable_type >= 0 && wearable_type <= 16)
+        ? kWearableLabels[wearable_type] : nullptr;
+}
+int32_t lp_wearable_is_body_part(int32_t wearable_type) {
+    return (wearable_type >= 0 && wearable_type <= 3) ? 1 : 0;
+}
+int32_t lp_wearable_is_bom_layer(int32_t wearable_type) {
+    return (wearable_type == 13 || wearable_type == 14 ||
+            wearable_type == 16) ? 1 : 0;
+}
+int32_t lp_wearable_item_type(int32_t asset_type,
+                              int32_t flags) {
+    if (asset_type != 5 && asset_type != 13)
+        return LP_WEARABLE_NONE;
+    return lp_wearable_from_code(flags & 0xFF);
+}
+LpStatus lp_wearable_resolve_item(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, int32_t* out_index) {
+    if (!out_index || !wear_valid(items, count, index))
+        return LP_INVALID_ARGUMENT;
+    int32_t cur = index;
+    /* visited ids: bounded by count */
+    for (int32_t steps = 0; steps <= count; ++steps) {
+        if (items[cur].asset_type != LP_ASSET_LINK) break;
+        bool seen = false;
+        for (int32_t j = 0; j < steps; ++j) (void)j;
+        /* cycle check: id already visited in this walk */
+        int32_t walk = index;
+        for (int32_t k = 0; k < steps; ++k) {
+            if (items[walk].id == items[cur].id) seen = true;
+            if (items[walk].asset_type != LP_ASSET_LINK ||
+                items[walk].asset_id < 0) break;
+            int32_t nxt = wear_find(items, count,
+                                    items[walk].asset_id);
+            if (nxt < 0) break;
+            walk = nxt;
+        }
+        if (seen) break;
+        if (items[cur].asset_id < 0) break;
+        int32_t nxt = wear_find(items, count,
+                                items[cur].asset_id);
+        if (nxt < 0) break;
+        cur = nxt;
+    }
+    *out_index = cur;
+    return LP_OK;
+}
+LpStatus lp_wearable_link_target_id(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, int32_t* out_id) {
+    if (!out_id || !wear_valid(items, count, index))
+        return LP_INVALID_ARGUMENT;
+    int32_t cur = index;
+    for (int32_t steps = 0; steps <= count; ++steps) {
+        if (items[cur].asset_type != LP_ASSET_LINK) break;
+        /* visited check against earlier walk nodes */
+        bool seen = false;
+        int32_t walk = index;
+        for (int32_t k = 0; k < steps; ++k) {
+            if (items[walk].id == items[cur].id) seen = true;
+            if (items[walk].asset_type != LP_ASSET_LINK ||
+                items[walk].asset_id < 0) break;
+            int32_t nxt = wear_find(items, count,
+                                    items[walk].asset_id);
+            if (nxt < 0) break;
+            walk = nxt;
+        }
+        if (seen) break;
+        if (items[cur].asset_id < 0) break;
+        int32_t nxt = wear_find(items, count,
+                                items[cur].asset_id);
+        if (nxt < 0) { *out_id = items[cur].asset_id;
+                       return LP_OK; }
+        cur = nxt;
+    }
+    *out_id = items[cur].id;
+    return LP_OK;
+}
+LpStatus lp_wearable_effective_asset_type(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, int32_t* out_type) {
+    if (!out_type) return LP_INVALID_ARGUMENT;
+    int32_t r = -1;
+    LpStatus st = lp_wearable_resolve_item(items, count,
+                                           index, &r);
+    if (st != LP_OK) return st;
+    const LpWearableItem& it = items[r];
+    if (it.asset_type != LP_ASSET_LINK) {
+        *out_type = it.asset_type; return LP_OK;
+    }
+    switch (it.inv_type) {
+        case 0: case 15: *out_type = 0; break;
+        case 1: *out_type = 1; break;
+        case 2: *out_type = 2; break;
+        case 3: *out_type = 3; break;
+        case 6: case 17: *out_type = 6; break;
+        case 7: *out_type = 7; break;
+        case 10: *out_type = 10; break;
+        case 18: {
+            int32_t code = it.flags & 0xFF;
+            int32_t wt = lp_wearable_from_code(code);
+            *out_type = (lp_wearable_is_body_part(wt) &&
+                         code != 0) ? 13 : 5;
+            break;
+        }
+        case 19: *out_type = 20; break;
+        case 20: *out_type = 21; break;
+        case 22: *out_type = 49; break;
+        case 25: *out_type = 56; break;
+        case 26: *out_type = 57; break;
+        default: *out_type = it.asset_type; break;
+    }
+    return LP_OK;
+}
+LpStatus lp_wearable_resolve_type(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, int32_t* out_type) {
+    if (!out_type) return LP_INVALID_ARGUMENT;
+    int32_t r = -1;
+    LpStatus st = lp_wearable_resolve_item(items, count,
+                                           index, &r);
+    if (st != LP_OK) return st;
+    int32_t wt = lp_wearable_item_type(items[r].asset_type,
+                                       items[r].flags);
+    if (wt != LP_WEARABLE_NONE) { *out_type = wt; return LP_OK; }
+    if (items[r].asset_type == LP_ASSET_LINK &&
+        items[r].inv_type == LP_INV_WEARABLE) {
+        int32_t code = items[r].flags & 0xFF;
+        if (code >= 1 && code <= 16) {
+            *out_type = lp_wearable_from_code(code);
+            return LP_OK;
+        }
+    }
+    *out_type = LP_WEARABLE_NONE;
+    return LP_OK;
+}
+LpStatus lp_wearable_resolve_slot(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, int32_t* out_type) {
+    if (!out_type || (worn_count > 0 && !worn))
+        return LP_INVALID_ARGUMENT;
+    int32_t target = -1;
+    LpStatus st = lp_wearable_link_target_id(items, count,
+                                             index, &target);
+    if (st != LP_OK) return st;
+    for (int32_t i = 0; i < worn_count; ++i) {
+        if (worn[i].item_id == items[index].id ||
+            worn[i].item_id == target) {
+            *out_type = worn[i].wearable_type; return LP_OK;
+        }
+    }
+    int32_t wt = LP_WEARABLE_NONE;
+    st = lp_wearable_resolve_type(items, count, index, &wt);
+    if (st != LP_OK) return st;
+    if (wt != LP_WEARABLE_NONE) { *out_type = wt; return LP_OK; }
+    int32_t r = -1;
+    st = lp_wearable_resolve_item(items, count, index, &r);
+    if (st != LP_OK) return st;
+    int32_t code = items[r].flags & 0xFF;
+    int32_t from = lp_wearable_from_code(code);
+    if (items[r].asset_type == LP_ASSET_BODYPART) {
+        *out_type = lp_wearable_is_body_part(from)
+            ? from : LP_WEARABLE_SHAPE;
+    } else if (items[r].asset_type == LP_ASSET_CLOTHING) {
+        *out_type = (from != LP_WEARABLE_NONE &&
+                     !lp_wearable_is_body_part(from))
+            ? from : LP_WEARABLE_SHIRT;
+    } else if (items[r].asset_type == LP_ASSET_LINK &&
+               items[r].inv_type == LP_INV_WEARABLE) {
+        *out_type = from;
+    } else {
+        *out_type = LP_WEARABLE_NONE;
+    }
+    return LP_OK;
+}
+LpStatus lp_wearable_is_wearable_item(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, int32_t* out) {
+    if (!out || (worn_count > 0 && !worn))
+        return LP_INVALID_ARGUMENT;
+    int32_t eff = -1;
+    LpStatus st = lp_wearable_effective_asset_type(
+        items, count, index, &eff);
+    if (st != LP_OK) return st;
+    if (eff == 5 || eff == 13) { *out = 1; return LP_OK; }
+    int32_t target = -1;
+    st = lp_wearable_link_target_id(items, count, index,
+                                    &target);
+    if (st != LP_OK) return st;
+    *out = 0;
+    for (int32_t i = 0; i < worn_count; ++i)
+        if (worn[i].item_id == items[index].id ||
+            worn[i].item_id == target) *out = 1;
+    return LP_OK;
+}
+LpStatus lp_wearable_is_body_part_item(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, int32_t* out) {
+    if (!out || (worn_count > 0 && !worn))
+        return LP_INVALID_ARGUMENT;
+    int32_t eff = -1;
+    LpStatus st = lp_wearable_effective_asset_type(
+        items, count, index, &eff);
+    if (st != LP_OK) return st;
+    if (eff == 13) { *out = 1; return LP_OK; }
+    int32_t target = -1;
+    st = lp_wearable_link_target_id(items, count, index,
+                                    &target);
+    if (st != LP_OK) return st;
+    *out = 0;
+    for (int32_t i = 0; i < worn_count; ++i)
+        if ((worn[i].item_id == items[index].id ||
+             worn[i].item_id == target) &&
+            lp_wearable_is_body_part(worn[i].wearable_type))
+            *out = 1;
+    return LP_OK;
+}
+LpStatus lp_wearable_link_inv_type(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, int32_t* out_inv_type) {
+    if (!out_inv_type) return LP_INVALID_ARGUMENT;
+    int32_t eff = -1, r = -1;
+    LpStatus st = lp_wearable_effective_asset_type(
+        items, count, index, &eff);
+    if (st != LP_OK) return st;
+    st = lp_wearable_resolve_item(items, count, index, &r);
+    if (st != LP_OK) return st;
+    *out_inv_type = (eff == 5 || eff == 13)
+        ? LP_INV_WEARABLE : items[r].inv_type;
+    return LP_OK;
+}
+LpStatus lp_wearable_already_linked(
+    const LpWearableItem* cof, int32_t cof_count,
+    int32_t target_id, int32_t* out) {
+    if (!out || (cof_count > 0 && !cof))
+        return LP_INVALID_ARGUMENT;
+    *out = 0;
+    for (int32_t i = 0; i < cof_count; ++i)
+        if (cof[i].id == target_id ||
+            (cof[i].asset_type == LP_ASSET_LINK &&
+             cof[i].asset_id == target_id)) *out = 1;
+    return LP_OK;
+}
+LpStatus lp_wearable_folder_classify(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, LpWearFolderClass* out_class,
+    int32_t* out_slot) {
+    if (!out_class || !out_slot) return LP_INVALID_ARGUMENT;
+    int32_t slot = LP_WEARABLE_NONE, eff = -1;
+    LpStatus st = lp_wearable_resolve_slot(
+        items, count, index, worn, worn_count, &slot);
+    if (st != LP_OK) return st;
+    st = lp_wearable_effective_asset_type(items, count,
+                                          index, &eff);
+    if (st != LP_OK) return st;
+    *out_slot = slot;
+    if (slot != LP_WEARABLE_NONE)
+        *out_class = LP_WEAR_FOLDER_WEARABLE;
+    else if (eff == 6 || eff == 49)
+        *out_class = LP_WEAR_FOLDER_ATTACHMENT;
+    else
+        *out_class = LP_WEAR_FOLDER_IGNORE;
+    return LP_OK;
+}
+LpStatus lp_wearable_cof_stale_resolve(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, int32_t target_incoming,
+    LpCofStaleAction* out_action, int32_t* out_target_id) {
+    if (!out_action || !out_target_id)
+        return LP_INVALID_ARGUMENT;
+    if (!wear_valid(items, count, index))
+        return LP_INVALID_ARGUMENT;
+    int32_t target = -1, eff = -1, body = 0;
+    int32_t slot = LP_WEARABLE_NONE;
+    LpStatus st = lp_wearable_link_target_id(items, count,
+                                             index, &target);
+    if (st != LP_OK) return st;
+    *out_target_id = target;
+    if (items[index].asset_type == LP_ASSET_LINK_FOLDER) {
+        *out_action = LP_COF_STALE; return LP_OK;
+    }
+    st = lp_wearable_is_body_part_item(items, count, index,
+                                       worn, worn_count,
+                                       &body);
+    if (st != LP_OK) return st;
+    if (body) { *out_action = LP_COF_KEEP; return LP_OK; }
+    if (target_incoming) {
+        *out_action = LP_COF_KEEP; return LP_OK;
+    }
+    st = lp_wearable_resolve_slot(items, count, index, worn,
+                                  worn_count, &slot);
+    if (st != LP_OK) return st;
+    st = lp_wearable_effective_asset_type(items, count,
+                                          index, &eff);
+    if (st != LP_OK) return st;
+    if (slot != LP_WEARABLE_NONE || eff == 5)
+        *out_action = LP_COF_STALE;
+    else if (eff == 6 || eff == 49)
+        *out_action = LP_COF_DETACH_AND_STALE;
+    else
+        *out_action = LP_COF_KEEP;
+    return LP_OK;
+}
+LpStatus lp_wearable_applied_resolve(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, int32_t slot, int32_t has_prev,
+    int32_t prev_item_id, LpWearApplied* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    int32_t target = -1, r = -1;
+    LpStatus st = lp_wearable_link_target_id(items, count,
+                                             index, &target);
+    if (st != LP_OK) return st;
+    st = lp_wearable_resolve_item(items, count, index, &r);
+    if (st != LP_OK) return st;
+    out->item_id = target;
+    out->asset_id = items[r].asset_id;
+    out->name = wear_blank(items[r].name)
+        ? lp_wearable_label(slot) : items[r].name;
+    out->removed_prev_id = -1;
+    out->unremove_target = 0;
+    if (has_prev && prev_item_id != target)
+        out->removed_prev_id = prev_item_id;
+    else if (has_prev && prev_item_id == target)
+        out->unremove_target = 1;
+    return LP_OK;
+}
+LpStatus lp_wearable_takeoff_resolve(
+    const LpWearableItem* items, int32_t count,
+    int32_t item_id, const LpWearableItem* cof,
+    int32_t cof_count, const LpWornWearable* worn,
+    int32_t worn_count, int32_t rlva_can_remove,
+    LpTakeOff* out) {
+    if (!out || (cof_count > 0 && !cof) ||
+        (worn_count > 0 && !worn) || (count > 0 && !items))
+        return LP_INVALID_ARGUMENT;
+    out->action = LP_TAKEOFF_NOT_FOUND;
+    out->slot = LP_WEARABLE_NONE; out->label = nullptr;
+    for (int32_t i = 0; i < worn_count; ++i) {
+        if (worn[i].item_id == item_id) {
+            out->action = LP_TAKEOFF_SLOT;
+            out->slot = worn[i].wearable_type;
+            return LP_OK;
+        }
+    }
+    int32_t unwrapped = -1; bool has_unwrapped = false;
+    int32_t found = wear_find(items, count, item_id);
+    const LpWearableItem* found_arr = items;
+    int32_t found_count = count;
+    if (found < 0) { /* findItem also sees COF entries */
+        found = wear_find(cof, cof_count, item_id);
+        found_arr = cof; found_count = cof_count;
+    }
+    if (found >= 0) {
+        LpStatus st = lp_wearable_link_target_id(
+            found_arr, found_count, found, &unwrapped);
+        if (st != LP_OK) return st;
+        has_unwrapped = true;
+        for (int32_t i = 0; i < worn_count; ++i) {
+            if (worn[i].item_id == unwrapped) {
+                out->action = LP_TAKEOFF_SLOT;
+                out->slot = worn[i].wearable_type;
+                return LP_OK;
+            }
+        }
+    }
+    int32_t cof_index = -1;
+    for (int32_t i = 0; i < cof_count; ++i) {
+        if (cof[i].id == item_id ||
+            (cof[i].asset_type == LP_ASSET_LINK &&
+             (cof[i].asset_id == item_id ||
+              (has_unwrapped &&
+               cof[i].asset_id == unwrapped)))) {
+            cof_index = i; break;
+        }
+    }
+    if (cof_index < 0) return LP_OK;
+    /* COF entry resolves against the full inventory:
+     * when its target is loaded in items, effective type
+     * / slot come from the target (worn match still
+     * checks the COF entry id and target id). */
+    int32_t body = 0, slot = LP_WEARABLE_NONE;
+    int32_t cof_target = -1;
+    LpStatus st = lp_wearable_link_target_id(
+        cof, cof_count, cof_index, &cof_target);
+    if (st != LP_OK) return st;
+    int32_t ti = wear_find(items, count, cof_target);
+    if (ti >= 0) {
+        int32_t eff = -1;
+        st = lp_wearable_effective_asset_type(items, count,
+                                              ti, &eff);
+        if (st != LP_OK) return st;
+        body = (eff == 13) ? 1 : 0;
+        for (int32_t i = 0; i < worn_count; ++i)
+            if ((worn[i].item_id == cof[cof_index].id ||
+                 worn[i].item_id == cof_target) &&
+                lp_wearable_is_body_part(
+                    worn[i].wearable_type)) body = 1;
+        slot = LP_WEARABLE_NONE;
+        for (int32_t i = 0; i < worn_count; ++i)
+            if (worn[i].item_id == cof[cof_index].id ||
+                worn[i].item_id == cof_target) {
+                slot = worn[i].wearable_type; break;
+            }
+        if (slot == LP_WEARABLE_NONE) {
+            st = lp_wearable_resolve_slot(
+                items, count, ti, worn, worn_count, &slot);
+            if (st != LP_OK) return st;
+        }
+    } else {
+        st = lp_wearable_is_body_part_item(
+            cof, cof_count, cof_index, worn, worn_count,
+            &body);
+        if (st != LP_OK) return st;
+        st = lp_wearable_resolve_slot(
+            cof, cof_count, cof_index, worn, worn_count,
+            &slot);
+        if (st != LP_OK) return st;
+    }
+    out->slot = slot;
+    if (body) {
+        out->action = LP_TAKEOFF_REFUSE_BODY_PART;
+        const char* lbl = lp_wearable_label(slot);
+        out->label = lbl ? lbl : "Body part";
+        return LP_OK;
+    }
+    if (slot != LP_WEARABLE_NONE) {
+        if (!rlva_can_remove) {
+            out->action = LP_TAKEOFF_REFUSE_RLVA;
+            out->label = lp_wearable_label(slot);
+            return LP_OK;
+        }
+        out->action = LP_TAKEOFF_SLOT;
+    }
+    return LP_OK;
+}
+LpStatus lp_wearable_takeoff_or_detach_resolve(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, const LpWornWearable* worn,
+    int32_t worn_count, int32_t takeoff_target_result,
+    LpTakeOffOrDetachAction* out_action, int32_t* out_id) {
+    if (!out_action || !out_id) return LP_INVALID_ARGUMENT;
+    int32_t is_w = 0, target = -1;
+    LpStatus st = lp_wearable_is_wearable_item(
+        items, count, index, worn, worn_count, &is_w);
+    if (st != LP_OK) return st;
+    st = lp_wearable_link_target_id(items, count, index,
+                                    &target);
+    if (st != LP_OK) return st;
+    if (!is_w) {
+        *out_action = LP_TOD_DETACH; *out_id = target;
+    } else if (takeoff_target_result) {
+        *out_action = LP_TOD_TAKEOFF_TARGET; *out_id = target;
+    } else {
+        *out_action = LP_TOD_TAKEOFF_ITEM;
+        *out_id = items[index].id;
+    }
+    return LP_OK;
+}
+LpStatus lp_wearable_attach_resolve(
+    const LpWearableItem* items, int32_t count,
+    int32_t index, int32_t rlva_can_add,
+    LpAttachAction* out_action, int32_t* out_target_id) {
+    if (!out_action || !out_target_id)
+        return LP_INVALID_ARGUMENT;
+    int32_t r = -1, eff = -1, target = -1;
+    LpStatus st = lp_wearable_resolve_item(items, count,
+                                           index, &r);
+    if (st != LP_OK) return st;
+    st = lp_wearable_effective_asset_type(items, count, r,
+                                          &eff);
+    if (st != LP_OK) return st;
+    st = lp_wearable_link_target_id(items, count, r, &target);
+    if (st != LP_OK) return st;
+    *out_target_id = target;
+    if (eff == 5 || eff == 13)
+        *out_action = LP_ATTACH_WEAR;
+    else if (!rlva_can_add)
+        *out_action = LP_ATTACH_REFUSE_RLVA;
+    else
+        *out_action = LP_ATTACH_REZ;
+    return LP_OK;
+}
+LpStatus lp_wearable_save_outfit_links(
+    const LpWearableItem* items, int32_t count,
+    const LpWearableItem* cof, int32_t cof_count,
+    const LpWornWearable* worn, int32_t worn_count,
+    LpOutfitLink* out, int32_t cap, int32_t* out_count) {
+    if (!out_count || cap < 0 || (cap > 0 && !out) ||
+        (cof_count > 0 && !cof) || (worn_count > 0 && !worn))
+        return LP_INVALID_ARGUMENT;
+    *out_count = 0;
+    /* dedupe set lives in out[] target_ids (cap-bounded;
+     * entries past cap still dedupe via a second pass
+     * over cof/worn is unnecessary: callers size cap). */
+    for (int32_t i = 0; i < cof_count; ++i) {
+        if (cof[i].asset_type == LP_ASSET_LINK_FOLDER)
+            continue;
+        /* resolve within cof universe first, else items */
+        int32_t target = -1, r = -1, inv = 0;
+        LpStatus st = lp_wearable_link_target_id(
+            cof, cof_count, i, &target);
+        if (st != LP_OK) return st;
+        bool dup = false;
+        for (int32_t j = 0; j < *out_count; ++j)
+            if (out[j].target_id == target) dup = true;
+        if (dup) continue;
+        st = lp_wearable_resolve_item(cof, cof_count, i, &r);
+        if (st != LP_OK) return st;
+        const LpWearableItem* resolved = &cof[r];
+        if (resolved->asset_type == LP_ASSET_LINK) {
+            int32_t ti = wear_find(items, count, target);
+            if (ti >= 0) resolved = &items[ti];
+        }
+        st = lp_wearable_link_inv_type(cof, cof_count, i,
+                                       &inv);
+        if (st != LP_OK) return st;
+        if (*out_count < cap) {
+            LpOutfitLink& o = out[*out_count];
+            o.target_id = target; o.inv_type = inv;
+            o.name = wear_blank(resolved->name)
+                ? cof[i].name : resolved->name;
+            o.description = resolved->description
+                ? resolved->description : "";
+        }
+        (*out_count)++;
+    }
+    for (int32_t i = 0; i < worn_count; ++i) {
+        if (worn[i].item_id < 0) continue; /* NULL_UUID */
+        bool dup = false;
+        for (int32_t j = 0; j < *out_count && j < cap; ++j)
+            if (out[j].target_id == worn[i].item_id) dup = true;
+        if (dup) continue;
+        int32_t ti = wear_find(items, count, worn[i].item_id);
+        const char* name;
+        const char* desc = "";
+        if (!wear_blank(worn[i].name)) {
+            name = worn[i].name;
+        } else if (ti >= 0) {
+            name = items[ti].name ? items[ti].name : "";
+            desc = items[ti].description
+                ? items[ti].description : "";
+        } else {
+            name = lp_wearable_label(worn[i].wearable_type);
+        }
+        if (ti >= 0 && items[ti].description)
+            desc = items[ti].description;
+        if (*out_count < cap) {
+            LpOutfitLink& o = out[*out_count];
+            o.target_id = worn[i].item_id;
+            o.inv_type = LP_INV_WEARABLE;
+            o.name = name; o.description = desc;
+        }
+        (*out_count)++;
+    }
+    return LP_OK;
+}
+
 } // extern "C"
