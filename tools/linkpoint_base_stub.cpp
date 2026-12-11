@@ -48258,4 +48258,391 @@ LpStatus lp_mcp_bridge_string(int32_t index,
     *out_text = kStrings[index]; return LP_OK;
 }
 
+/* Mirror cycle 437 (Android PR81 97376346): bounded
+ * SwapChain teardown + beginFrame gating. Stateful
+ * coordinator model computed FOR REAL (exact Kotlin
+ * algorithm incl. D-C437-2/3/5 quirks); no Qt/
+ * Filament/Vulkan/thread/timer verb (D-C437-1). */
+struct LpSwapCoord {
+    int32_t used;
+    int64_t destroy_timeout_ns, probe_timeout_ns;
+    int64_t retry_delay_ms;
+    int64_t window_id, headless_id;
+    int64_t pending[64]; int32_t pending_count;
+    int32_t drain_scheduled;
+    int64_t schedule_calls, cancel_calls;
+    int64_t last_schedule_delay_ms;
+    int64_t flush_calls_total, last_flush_timeout_ns;
+    int64_t flush_timeouts[256]; int32_t flush_log_count;
+    int64_t destroyed_log[256]; int32_t destroyed_count;
+    /* per-call script */
+    const int32_t* script; int32_t script_count;
+    int32_t script_pos, script_exhausted;
+    int32_t flush_calls_this_call;
+    int32_t destroyed_this_call;
+};
+static LpSwapCoord g_swap_coords[16];
+static int lp_swap_flush(LpSwapCoord* c, int64_t timeout_ns) {
+    c->flush_calls_this_call++;
+    c->flush_calls_total++;
+    c->last_flush_timeout_ns = timeout_ns;
+    if (c->flush_log_count < 256)
+        c->flush_timeouts[c->flush_log_count++] = timeout_ns;
+    if (c->script_pos < c->script_count)
+        return c->script[c->script_pos++] ? 1 : 0;
+    c->script_exhausted++;
+    return 0;
+}
+static void lp_swap_destroy(LpSwapCoord* c, int64_t id) {
+    if (c->destroyed_count < 256)
+        c->destroyed_log[c->destroyed_count++] = id;
+    c->destroyed_this_call++;
+}
+static void lp_swap_schedule(LpSwapCoord* c) {
+    if (!c->drain_scheduled && c->pending_count > 0) {
+        c->drain_scheduled = 1;
+        c->schedule_calls++;
+        c->last_schedule_delay_ms = c->retry_delay_ms;
+    }
+}
+static int lp_swap_retire(LpSwapCoord* c, int64_t id,
+    int64_t timeout_ns) {
+    if (c->pending_count == 0 &&
+        lp_swap_flush(c, timeout_ns)) {
+        lp_swap_destroy(c, id);
+        return 1;
+    }
+    if (c->pending_count < 64)
+        c->pending[c->pending_count++] = id;
+    lp_swap_schedule(c);
+    return 0;
+}
+static int lp_swap_drain(LpSwapCoord* c, int64_t timeout_ns) {
+    c->drain_scheduled = 0;
+    if (c->pending_count == 0) return 0;
+    if (!lp_swap_flush(c, timeout_ns)) {
+        lp_swap_schedule(c);
+        return 0;
+    }
+    int destroyed = 0;
+    while (c->pending_count > 0) {
+        int64_t stale = c->pending[0];
+        for (int i = 1; i < c->pending_count; i++)
+            c->pending[i - 1] = c->pending[i];
+        c->pending_count--;
+        lp_swap_destroy(c, stale);
+        destroyed++;
+    }
+    c->cancel_calls++;
+    return destroyed;
+}
+static int lp_swap_retire_headless(LpSwapCoord* c) {
+    if (c->headless_id == 0) return 1;
+    int64_t current = c->headless_id;
+    c->headless_id = 0;
+    return lp_swap_retire(c, current, c->probe_timeout_ns);
+}
+LpStatus lp_swapchain_coordinator_new(
+    int64_t surface_destroy_timeout_ns,
+    int64_t probe_timeout_ns, int64_t retry_delay_ms,
+    int32_t* out_handle) {
+    if (!out_handle) return LP_INVALID_ARGUMENT;
+    for (int i = 0; i < 16; i++) {
+        if (!g_swap_coords[i].used) {
+            g_swap_coords[i] = LpSwapCoord{};
+            g_swap_coords[i].used = 1;
+            g_swap_coords[i].destroy_timeout_ns =
+                surface_destroy_timeout_ns;
+            g_swap_coords[i].probe_timeout_ns =
+                probe_timeout_ns;
+            g_swap_coords[i].retry_delay_ms = retry_delay_ms;
+            *out_handle = i + 1;
+            return LP_OK;
+        }
+    }
+    return LP_INVALID_ARGUMENT;
+}
+LpStatus lp_swapchain_coordinator_free(int32_t handle) {
+    if (handle < 1 || handle > 16 ||
+        !g_swap_coords[handle - 1].used)
+        return LP_INVALID_ARGUMENT;
+    g_swap_coords[handle - 1] = LpSwapCoord{};
+    return LP_OK;
+}
+LpStatus lp_swapchain_coordinator_step(int32_t handle,
+    int32_t event, int64_t new_id, int32_t create_throws,
+    int64_t drain_timeout_ns,
+    const int32_t* flush_results, int32_t flush_count,
+    LpSwapChainStep* out) {
+    if (!out || handle < 1 || handle > 16 ||
+        !g_swap_coords[handle - 1].used ||
+        event < 0 || event > 6 || flush_count < 0 ||
+        (flush_count > 0 && !flush_results))
+        return LP_INVALID_ARGUMENT;
+    LpSwapCoord* c = &g_swap_coords[handle - 1];
+    c->script = flush_results;
+    c->script_count = flush_count;
+    c->script_pos = 0;
+    c->script_exhausted = 0;
+    c->flush_calls_this_call = 0;
+    c->destroyed_this_call = 0;
+    *out = LpSwapChainStep{};
+    out->result = -1;
+    switch (event) {
+    case 0: { /* onSurfaceCreated */
+        lp_swap_retire_headless(c);
+        if (c->window_id != 0) {
+            int64_t previous = c->window_id;
+            c->window_id = 0;
+            lp_swap_retire(c, previous,
+                c->destroy_timeout_ns);
+        }
+        if (c->pending_count > 0)
+            lp_swap_drain(c, c->probe_timeout_ns);
+        out->creator_invoked = 1;
+        if (create_throws) {
+            out->create_threw = 1;
+        } else {
+            c->window_id = new_id;
+            out->returned_id = new_id;
+        }
+        break;
+    }
+    case 1: /* onSurfaceDestroyed */
+        if (c->window_id == 0) {
+            out->result = 1;
+        } else {
+            int64_t current = c->window_id;
+            c->window_id = 0;
+            out->result = lp_swap_retire(c, current,
+                c->destroy_timeout_ns);
+        }
+        break;
+    case 2: /* ensureHeadlessSwapChain */
+        if (c->window_id != 0) {
+            out->returned_id = 0;
+        } else if (c->headless_id != 0) {
+            out->returned_id = c->headless_id;
+        } else {
+            out->creator_invoked = 1;
+            c->headless_id = new_id;
+            out->returned_id = new_id;
+        }
+        break;
+    case 3: /* retireHeadlessSwapChain */
+        out->result = lp_swap_retire_headless(c);
+        break;
+    case 4: /* drainPending */
+        out->result = lp_swap_drain(c,
+            drain_timeout_ns < 0 ? c->probe_timeout_ns
+                                 : drain_timeout_ns);
+        break;
+    case 5: /* destroyAll: no flush (D-C437-5) */
+        c->cancel_calls++;
+        c->drain_scheduled = 0;
+        if (c->headless_id != 0)
+            lp_swap_destroy(c, c->headless_id);
+        c->headless_id = 0;
+        if (c->window_id != 0)
+            lp_swap_destroy(c, c->window_id);
+        c->window_id = 0;
+        while (c->pending_count > 0) {
+            int64_t stale = c->pending[0];
+            for (int i = 1; i < c->pending_count; i++)
+                c->pending[i - 1] = c->pending[i];
+            c->pending_count--;
+            lp_swap_destroy(c, stale);
+        }
+        break;
+    case 6: /* query */
+        break;
+    }
+    out->window_id = c->window_id;
+    out->headless_id = c->headless_id;
+    out->pending_count = c->pending_count;
+    out->has_pending = c->pending_count > 0 ? 1 : 0;
+    out->drain_scheduled = c->drain_scheduled;
+    out->destroyed_this_call = c->destroyed_this_call;
+    out->flush_calls_this_call = c->flush_calls_this_call;
+    out->last_flush_timeout_ns = c->last_flush_timeout_ns;
+    out->flush_calls_total = c->flush_calls_total;
+    out->schedule_calls = c->schedule_calls;
+    out->cancel_calls = c->cancel_calls;
+    out->last_schedule_delay_ms = c->last_schedule_delay_ms;
+    out->destroy_calls_total = c->destroyed_count;
+    out->flush_script_exhausted = c->script_exhausted;
+    return LP_OK;
+}
+LpStatus lp_swapchain_pending_at(int32_t handle,
+    int32_t index, int64_t* out_id) {
+    if (!out_id || handle < 1 || handle > 16 ||
+        !g_swap_coords[handle - 1].used || index < 0 ||
+        index >= g_swap_coords[handle - 1].pending_count)
+        return LP_INVALID_ARGUMENT;
+    *out_id = g_swap_coords[handle - 1].pending[index];
+    return LP_OK;
+}
+LpStatus lp_swapchain_destroyed_at(int32_t handle,
+    int32_t index, int64_t* out_id) {
+    if (!out_id || handle < 1 || handle > 16 ||
+        !g_swap_coords[handle - 1].used || index < 0 ||
+        index >= g_swap_coords[handle - 1].destroyed_count)
+        return LP_INVALID_ARGUMENT;
+    *out_id = g_swap_coords[handle - 1].destroyed_log[index];
+    return LP_OK;
+}
+LpStatus lp_swapchain_flush_timeout_at(int32_t handle,
+    int32_t index, int64_t* out_timeout_ns) {
+    if (!out_timeout_ns || handle < 1 || handle > 16 ||
+        !g_swap_coords[handle - 1].used || index < 0 ||
+        index >= g_swap_coords[handle - 1].flush_log_count)
+        return LP_INVALID_ARGUMENT;
+    *out_timeout_ns =
+        g_swap_coords[handle - 1].flush_timeouts[index];
+    return LP_OK;
+}
+LpStatus lp_swapchain_shell_step(int32_t event,
+    int32_t a, int32_t b, int32_t c, int32_t d,
+    int32_t e, int32_t f, int32_t g,
+    LpSwapChainShellStep* out) {
+    if (!out || event < 0 || event > 9)
+        return LP_INVALID_ARGUMENT;
+    *out = LpSwapChainShellStep{};
+    switch (event) {
+    case 0: /* attach */
+        out->remove_prev_callback = (a && !b) ? 1 : 0;
+        out->assign_surface = 1;
+        out->update_display = 1;
+        out->vsync_dirty = 1;
+        break;
+    case 1: /* surfaceCreated callback */
+        out->proceed = (!a && b) ? 1 : 0;
+        out->early_return = out->proceed ? 0 : 1;
+        if (out->proceed) {
+            out->reset_warmup_clock = 1;
+            out->create_via_coordinator = 1;
+            out->applied_frame_rate_reset = 1;
+            out->vsync_dirty = 1;
+        }
+        break;
+    case 2: /* surfaceDestroyed callback */
+        out->early_return = a ? 1 : 0;
+        if (!a) {
+            out->applied_frame_rate_reset = 1;
+            out->coordinator_destroy = 1;
+            out->reset_warmup_clock = 1;
+        }
+        out->eager_headless_create = 0;
+        out->direct_destroy_swapchain = 0;
+        break;
+    case 3: /* doFrame gate */
+        if (!a || b) {
+            out->early_return = 1;
+            out->path = 0;
+            break;
+        }
+        out->post_frame_callback = 1;
+        out->drain_pending_first = c ? 1 : 0;
+        if (d) {
+            out->path = 4;
+        } else if (e && !f) {
+            out->path = 1;
+            out->ensure_headless = 1;
+        } else if (g) {
+            out->path = 2;
+            out->retire_headless = 1;
+        } else {
+            out->path = 3;
+        }
+        break;
+    case 4: /* headless warmup frame */
+        if (!a) break; /* interval not due: nothing */
+        out->begin_frame_called = 1;
+        if (b) {
+            out->timestamps_consumed = 1;
+            out->update_inside_begin = 1;
+            out->end_frame_in_finally = 1;
+        }
+        break;
+    case 5: /* window frame */
+        out->begin_frame_called = 1;
+        out->work_start_before_begin = 1;
+        out->fps_window_runs = 1;
+        if (a) {
+            out->timestamps_consumed = 1;
+            out->update_inside_begin = 1;
+            out->render_called = 1;
+            out->end_frame_in_finally = 1;
+            out->frames_increment = 1;
+            out->governor_record = 1;
+        } else if (b && !c && !d) {
+            out->record_health_true = 1;
+            out->vsync_dirty = e ? 1 : 0;
+        }
+        break;
+    case 6: /* destroy */
+        out->early_return = a ? 1 : 0;
+        if (!a) {
+            out->set_destroyed = 1;
+            out->detach_callback = 1;
+            out->null_attached_surface = 1;
+            out->destroy_all_via_coordinator = 1;
+            out->destroy_all_before_engine_destroy = 1;
+        }
+        out->direct_destroy_swapchain = 0;
+        break;
+    case 7: /* deferred drain runnable */
+        out->drain_called = a ? 0 : 1;
+        break;
+    case 8: /* scheduleDeferredDrain callback */
+        out->remove_callbacks_first = 1;
+        out->post_delayed = 1;
+        break;
+    case 9: /* cancelDeferredDrain callback */
+        out->remove_callbacks = 1;
+        break;
+    }
+    return LP_OK;
+}
+LpStatus lp_swapchain_dt(int32_t headless,
+    int64_t last_ns, int64_t frame_ns, double* out_dt) {
+    if (!out_dt) return LP_INVALID_ARGUMENT;
+    if (last_ns == 0) {
+        *out_dt = headless ? 0.05 : 0.016;
+        return LP_OK;
+    }
+    double dt = (double)(frame_ns - last_ns) / 1e9;
+    double cap = headless ? 0.25 : 0.1;
+    if (dt < 0.0) dt = 0.0;
+    if (dt > cap) dt = cap;
+    *out_dt = dt;
+    return LP_OK;
+}
+LpStatus lp_swapchain_constant(int32_t index, int64_t* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    static const int64_t kC[7] = {
+        1200000000LL, 2000000LL, 50, 5000, 1, 1, 0};
+    if (index < 0 || index > 6)
+        return LP_INVALID_ARGUMENT;
+    *out = kC[index]; return LP_OK;
+}
+LpStatus lp_swapchain_string(int32_t index,
+    const char** out_text) {
+    if (!out_text) return LP_INVALID_ARGUMENT;
+    static const char* kStrings[] = {
+        "SwapChainLifecycleCoordinator",
+        "windowSwapChain", "headlessSwapChain",
+        "pendingDestroy", "drainPending",
+        "onSurfaceCreated", "onSurfaceDestroyed",
+        "ensureHeadlessSwapChain",
+        "retireHeadlessSwapChain", "destroyAll",
+        "surfaceDestroyed", "beginFrame", "endFrame",
+        "recordFrameHealth",
+    };
+    if (index < 0 ||
+        index >= (int32_t)(sizeof(kStrings)/sizeof(kStrings[0])))
+        return LP_INVALID_ARGUMENT;
+    *out_text = kStrings[index]; return LP_OK;
+}
+
 } // extern "C"

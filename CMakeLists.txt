@@ -3069,3 +3069,16 @@ add_executable(mcp_bridge_lifecycle_harness
     tools/mcp_bridge_lifecycle_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(mcp_bridge_lifecycle_harness PRIVATE include)
+
+# swapchain_lifecycle_harness — mirror cycle 437
+# (Dec 10, 2026): Android PR81 97376346 bounded
+# SwapChain teardown + beginFrame gating (issue
+# 36). Stateful coordinator model computed FOR
+# REAL by the stub; NO Qt/Filament/Vulkan/thread/
+# timer verb (D-C437-1).
+# CONTRACT CHECK ONLY (see
+# docs/C437-SWAPCHAIN-LIFECYCLE-PARAMETERS.md).
+add_executable(swapchain_lifecycle_harness
+    tools/swapchain_lifecycle_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(swapchain_lifecycle_harness PRIVATE include)

@@ -60071,6 +60071,171 @@ LpStatus lp_mcp_bridge_constant(int32_t index,
 LpStatus lp_mcp_bridge_string(int32_t index,
     const char** out_text);
 
+/* ---- Mirror cycle 437: bounded SwapChain teardown
+ * + beginFrame gating (Android PR81 merge
+ * 9737634631e44c7aa0b0292ea4123ee982c18e0c,
+ * parents ea44e024+f60f3415, 3 files +638/-179;
+ * issue 36 surfaceDestroyed ANR). Shell-only on
+ * Android, zero core/base. Linux translation: the
+ * future Qt 6 shell owns a QWindow-backed Filament
+ * Vulkan SwapChain; expose/hide, platform-surface
+ * about-to-be-destroyed and resize-recreate are
+ * the surfaceCreated/surfaceDestroyed analogues,
+ * a QTimer on the GUI (engine) thread is the
+ * deferred-drain retry, and the native window must
+ * stay alive until a deferred destroy runs. NO Qt,
+ * Filament, Vulkan, thread or timer verb is
+ * declared here (D-C437-1) — a stateful pure
+ * coordinator model + shell-step resolvers,
+ * contract-only until the Qt renderer exists.
+ * Exact Android contract: Engine.destroySwapChain
+ * internally flushAndWait()s unbounded, so the
+ * coordinator probes flushAndWait(timeout) first:
+ * surface-destroy budget 1200000000 ns (well under
+ * the 5 s input-ANR threshold), probe budget
+ * 2000000 ns, retry delay 50 ms. windowSwapChain
+ * is cleared BEFORE any retire attempt, so no
+ * later frame can target it; on stall the chain
+ * queues FIFO in pendingDestroy and a single-flight
+ * main-thread retry drains it once a probe flush
+ * succeeds. All calls are engine/main-thread only,
+ * no synchronisation. D-C437-2: retireSwapChain
+ * only flushes when pendingDestroy is EMPTY — with
+ * anything already pending it queues behind with
+ * NO flush attempt, even if the backend drained.
+ * D-C437-3: drainPending clears drainScheduled
+ * first; on empty it returns 0 with no flush and
+ * NO cancelDeferredDrain call. D-C437-4: no
+ * try/catch in the coordinator — a create throw
+ * after retirements leaves windowSwapChain null,
+ * a destroy throw aborts a drain mid-FIFO.
+ * D-C437-5: destroyAll does no flush itself (the
+ * caller flushAndWait()s first, per its doc) and
+ * cancels the drain even when nothing is pending.
+ * D-C437-6: beginFrame=false skips update/render/
+ * governor/frames++ but the fps window and the
+ * adaptive-vsync health report still run; headless
+ * warmup timestamps are only consumed on a
+ * successful beginFrame, so it retries next frame.
+ * D-C437-7: surfaceDestroyed creates NO eager
+ * headless chain (lazy in doFrame); surfaceCreated
+ * with an invalid surface is ignored entirely.
+ * D-C437-8: attach removes the callback from a
+ * different previous surface; destroy() detaches
+ * the callback and nulls attachedSurface first.
+ * SwapChain identity is modelled by caller-chosen
+ * nonzero int64 ids (0 = none); flush outcomes
+ * are supplied per call as a FIFO script consumed
+ * in order (exhausted script = flush false, counted
+ * in flush_script_exhausted). */
+typedef struct LpSwapChainStep {
+    int64_t window_id; int64_t headless_id;
+    int64_t returned_id;
+    int32_t pending_count; int32_t has_pending;
+    int32_t drain_scheduled;
+    int32_t result; /* sync-destroyed/retire bool,
+        drain count, or -1 where n/a */
+    int32_t creator_invoked; int32_t create_threw;
+    int32_t destroyed_this_call;
+    int32_t flush_calls_this_call;
+    int64_t last_flush_timeout_ns;
+    int64_t flush_calls_total;
+    int64_t schedule_calls; int64_t cancel_calls;
+    int64_t last_schedule_delay_ms;
+    int64_t destroy_calls_total;
+    int32_t flush_script_exhausted;
+} LpSwapChainStep;
+/* new coordinator with injectable budgets (Android
+ * ctor params); handle > 0. free releases the
+ * model slot only (not a product verb). */
+LpStatus lp_swapchain_coordinator_new(
+    int64_t surface_destroy_timeout_ns,
+    int64_t probe_timeout_ns, int64_t retry_delay_ms,
+    int32_t* out_handle);
+LpStatus lp_swapchain_coordinator_free(int32_t handle);
+/* event: 0 surface-created (new_id, create_throws)
+ * 1 surface-destroyed 2 ensure-headless (new_id,
+ * 0 = creation failed) 3 retire-headless
+ * 4 drain-pending (drain_timeout_ns < 0 = probe
+ * budget) 5 destroy-all 6 query-state.
+ * flush_results/flush_count: scripted flushAndWait
+ * outcomes for this call (may be NULL/0). */
+LpStatus lp_swapchain_coordinator_step(int32_t handle,
+    int32_t event, int64_t new_id, int32_t create_throws,
+    int64_t drain_timeout_ns,
+    const int32_t* flush_results, int32_t flush_count,
+    LpSwapChainStep* out);
+/* pending FIFO + destroyed-order logs by index */
+LpStatus lp_swapchain_pending_at(int32_t handle,
+    int32_t index, int64_t* out_id);
+LpStatus lp_swapchain_destroyed_at(int32_t handle,
+    int32_t index, int64_t* out_id);
+LpStatus lp_swapchain_flush_timeout_at(int32_t handle,
+    int32_t index, int64_t* out_timeout_ns);
+/* WorldRenderer shell steps. event:
+ * 0 attach (a=previous_exists b=same_surface)
+ * 1 surfaceCreated cb (a=destroyed b=surface_valid)
+ * 2 surfaceDestroyed cb (a=destroyed)
+ * 3 doFrame gate (a=started b=destroyed
+ *   c=has_pending d=has_window e=warmup_enabled
+ *   f=battery_saver g=headless_exists)
+ * 4 headless frame (a=warmup_due b=begin_ok)
+ * 5 window frame (a=begin_ok b=vsync_adaptive
+ *   c=battery_saver d=cubemap_override
+ *   e=record_health_result)
+ * 6 destroy (a=already_destroyed)
+ * 7 drain runnable (a=destroyed)
+ * 8 schedule callback 9 cancel callback */
+typedef struct LpSwapChainShellStep {
+    int32_t early_return; int32_t remove_prev_callback;
+    int32_t assign_surface; int32_t update_display;
+    int32_t vsync_dirty; int32_t proceed;
+    int32_t reset_warmup_clock;
+    int32_t create_via_coordinator;
+    int32_t applied_frame_rate_reset;
+    int32_t coordinator_destroy;
+    int32_t eager_headless_create;
+    int32_t direct_destroy_swapchain;
+    int32_t post_frame_callback;
+    int32_t drain_pending_first;
+    int32_t path; /* 3: 0 no-frame 1 headless
+        2 retire-headless 3 idle-return 4 window */
+    int32_t ensure_headless; int32_t retire_headless;
+    int32_t begin_frame_called;
+    int32_t update_inside_begin;
+    int32_t end_frame_in_finally;
+    int32_t timestamps_consumed;
+    int32_t render_called; int32_t frames_increment;
+    int32_t governor_record;
+    int32_t record_health_true;
+    int32_t fps_window_runs;
+    int32_t work_start_before_begin;
+    int32_t set_destroyed; int32_t detach_callback;
+    int32_t null_attached_surface;
+    int32_t destroy_all_via_coordinator;
+    int32_t destroy_all_before_engine_destroy;
+    int32_t drain_called;
+    int32_t remove_callbacks_first;
+    int32_t post_delayed; int32_t remove_callbacks;
+} LpSwapChainShellStep;
+LpStatus lp_swapchain_shell_step(int32_t event,
+    int32_t a, int32_t b, int32_t c, int32_t d,
+    int32_t e, int32_t f, int32_t g,
+    LpSwapChainShellStep* out);
+/* dt rules: headless first 0.05 else clamp(diff
+ * sec,0,0.25); window first 0.016 else clamp
+ * (diff sec,0,0.1); last_ns==0 means first. */
+LpStatus lp_swapchain_dt(int32_t headless,
+    int64_t last_ns, int64_t frame_ns, double* out_dt);
+LpStatus lp_swapchain_constant(int32_t index,
+    int64_t* out);
+/* 0 destroy-timeout-ns 1200000000 1 probe-ns
+ * 2000000 2 retry-ms 50 3 anr-threshold-ms 5000
+ * 4 headless-width 1 5 headless-height 1
+ * 6 headless-flags 0 */
+LpStatus lp_swapchain_string(int32_t index,
+    const char** out_text);
+
 }
 #endif
 
