@@ -47880,4 +47880,225 @@ LpStatus lp_notif_string(int32_t index,
     *out_text = kStrings[index]; return LP_OK;
 }
 
+/* ---- C435 predictive preload offload/index ---- */
+LpStatus lp_preload_schedule_step(int32_t closed,
+    int32_t busy, int32_t submit_fails,
+    LpPreloadScheduleStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    if (closed || busy) {
+        out->accepted = 0; out->busy_after = busy ? 1 : 0;
+        out->dropped_overlap = (!closed && busy) ? 1 : 0;
+        return LP_OK;
+    }
+    if (submit_fails) {
+        out->accepted = 0; out->busy_after = 0;
+        out->dropped_overlap = 0; return LP_OK;
+    }
+    out->accepted = 1; out->busy_after = 1;
+    out->dropped_overlap = 0; return LP_OK;
+}
+LpStatus lp_preload_enqueue_step(int32_t queue_size,
+    int32_t enabled, int32_t closed,
+    LpPreloadQueueStep* out) {
+    if (!out || queue_size < 0) return LP_INVALID_ARGUMENT;
+    if (!enabled || closed) {
+        out->added = 0; out->evicted_first = 0;
+        out->new_size = queue_size; return LP_OK;
+    }
+    out->added = 1;
+    out->evicted_first = queue_size >= 128 ? 1 : 0;
+    out->new_size = queue_size >= 128 ? 128 : queue_size + 1;
+    return LP_OK;
+}
+LpStatus lp_preload_drain_step(int32_t queue_size,
+    int32_t max_count, LpPreloadDrainStep* out) {
+    if (!out || queue_size < 0) return LP_INVALID_ARGUMENT;
+    int32_t d = 0;
+    if (max_count > 0)
+        d = max_count < queue_size ? max_count : queue_size;
+    out->drained = d; out->remaining = queue_size - d;
+    return LP_OK;
+}
+LpStatus lp_preload_clear_step(int32_t reason,
+    LpPreloadClearStep* out) {
+    if (!out || reason < 0 || reason > 3)
+        return LP_INVALID_ARGUMENT;
+    out->clears_ids = 1;
+    out->clears_latest = (reason == 1 || reason == 2) ? 1 : 0;
+    out->sets_closed = reason == 2 ? 1 : 0;
+    out->stops_executor = reason == 2 ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_preload_renderer_step(int32_t backend,
+    int32_t budget_allowed, int32_t enabled,
+    int32_t structural, int64_t elapsed_ms,
+    int32_t streamer_warmed, LpPreloadRendererStep* out) {
+    if (!out || backend < 0 || backend > 1 ||
+        streamer_warmed < 0) return LP_INVALID_ARGUMENT;
+    out->warm_cap = backend == 0 ? 48 : 128;
+    out->prepare_top_down_slab = backend == 0 ? 1 : 0;
+    out->peek_material = backend == 0 ? 1 : 0;
+    out->clear_queues = enabled ? 0 : 1;
+    out->drain_ids = enabled ? 1 : 0;
+    int32_t gate = (budget_allowed && enabled) ? 1 : 0;
+    out->schedule_attempt = gate &&
+        (structural || elapsed_ms >= 100) ? 1 : 0;
+    out->stamp_schedule = out->schedule_attempt;
+    int32_t mw = 2 - streamer_warmed;
+    out->max_warm = (enabled && mw > 0) ? mw : 0;
+    return LP_OK;
+}
+LpStatus lp_preload_resident_step(int32_t event,
+    int32_t is_preview, int32_t media_present,
+    int32_t texture_full, LpPreloadResidentStep* out) {
+    if (!out || event < 0 || event > 5)
+        return LP_INVALID_ARGUMENT;
+    switch (event) {
+    case 0: case 5:
+        out->resident_after = is_preview ? 0 : 1; break;
+    case 1: out->resident_after = 1; break;
+    case 2: out->resident_after = texture_full ? 1 : 0; break;
+    case 3: out->resident_after = media_present ? 1 : 0; break;
+    default: out->resident_after = 0; break;
+    }
+    return LP_OK;
+}
+LpStatus lp_preload_query_step(int32_t query,
+    LpPreloadQueryStep* out) {
+    if (!out || query < 0 || query > 2)
+        return LP_INVALID_ARGUMENT;
+    static const LpPreloadQueryStep kQ[3] = {
+        {0,1,0,64},{1,1,1,256},{1,1,1,128}};
+    *out = kQ[query]; return LP_OK;
+}
+LpStatus lp_octree_emit_step(int32_t dist,
+    int32_t culler_rejects, int32_t exclude_intersects,
+    LpOctreeEmitStep* out) {
+    if (!out || dist < 0 || dist > 2)
+        return LP_INVALID_ARGUMENT;
+    out->emit = 0; out->culled_counted = 0;
+    if (dist == 2) return LP_OK;
+    if (culler_rejects) { out->culled_counted = 1; return LP_OK; }
+    if (exclude_intersects) return LP_OK;
+    out->emit = 1; return LP_OK;
+}
+LpStatus lp_frustum_plane_order(int32_t index,
+    int32_t* out_kind) {
+    if (!out_kind || index < 0 || index > 5)
+        return LP_INVALID_ARGUMENT;
+    *out_kind = index; return LP_OK;
+}
+LpStatus lp_frustum_sphere_step(float min_signed_dist,
+    float radius, int32_t* out_intersects) {
+    if (!out_intersects) return LP_INVALID_ARGUMENT;
+    float r = radius > 0.0f ? radius : 0.0f;
+    *out_intersects = min_signed_dist < -r ? 0 : 1;
+    return LP_OK;
+}
+LpStatus lp_preload_topk_step(int32_t topk_filled,
+    int32_t is_new_texture, int64_t score_milli,
+    int64_t cutoff_milli, int32_t target_dim,
+    LpPreloadTopkStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    int32_t over = (topk_filled &&
+        score_milli > cutoff_milli) ? 1 : 0;
+    out->admit = (is_new_texture && over) ? 0 : 1;
+    out->early_skip_world =
+        (over && target_dim == 32) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_preload_merge_step(int32_t old_dim,
+    int64_t old_score_milli, int32_t old_avatar,
+    int32_t old_outer, int32_t new_dim,
+    int64_t new_score_milli, int32_t new_avatar,
+    int32_t new_outer, LpPreloadMergeStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->dim = old_dim > new_dim ? old_dim : new_dim;
+    out->score_milli = old_score_milli < new_score_milli
+        ? old_score_milli : new_score_milli;
+    out->is_avatar = (old_avatar || new_avatar) ? 1 : 0;
+    out->in_outer = (old_outer || new_outer) ? 1 : 0;
+    out->changed = (out->dim != old_dim ||
+        out->score_milli != old_score_milli ||
+        out->is_avatar != (old_avatar ? 1 : 0) ||
+        out->in_outer != (old_outer ? 1 : 0)) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_preload_tick_step(int32_t enabled,
+    int32_t last_pass_zero, int64_t elapsed_ms,
+    int64_t min_interval_ms, int32_t significant_move,
+    LpPreloadTickStep* out) {
+    if (!out || min_interval_ms < 0)
+        return LP_INVALID_ARGUMENT;
+    int64_t eff = significant_move
+        ? min_interval_ms / 2 : min_interval_ms;
+    out->effective_interval_ms = (int32_t)eff;
+    if (!enabled) {
+        out->run = 0; out->throttled = 0;
+        out->stamp_last_pass = 0;
+        out->telemetry_enabled = 0;
+        out->queued_this_pass_zeroed = 1;
+        return LP_OK;
+    }
+    out->telemetry_enabled = 1;
+    out->queued_this_pass_zeroed = 0;
+    if (!last_pass_zero && elapsed_ms < eff) {
+        out->run = 0; out->throttled = 1;
+        out->stamp_last_pass = 0; return LP_OK;
+    }
+    out->run = 1; out->throttled = 0;
+    out->stamp_last_pass = 1; return LP_OK;
+}
+LpStatus lp_preload_approach_step(float speed_mps,
+    float turn_dot, float vel_dot, float turn_dir_dot,
+    LpPreloadApproachStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->has_vel = speed_mps >= 0.4f ? 1 : 0;
+    out->has_turn = turn_dot < 0.997f ? 1 : 0;
+    float b = 0.0f;
+    if (out->has_vel)
+        b += (vel_dot > 0.0f ? vel_dot : 0.0f) * 18.0f;
+    if (out->has_turn) b += turn_dir_dot * 22.0f;
+    out->bonus = b; return LP_OK;
+}
+LpStatus lp_scene_descendant_step(int32_t generation,
+    int32_t has_direct_children, int32_t already_visited,
+    int32_t child_missing, int32_t* out_included) {
+    if (!out_included || generation < 0)
+        return LP_INVALID_ARGUMENT;
+    *out_included = (has_direct_children &&
+        !already_visited && !child_missing &&
+        generation >= 1 && generation <= 9) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_preload_constant(int32_t index, int64_t* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    static const int64_t kC[15] = {
+        100000000LL,128,48,128,2,6,24,100,1000,
+        5292,15000,4,80,200,32};
+    if (index < 0 || index > 14) return LP_INVALID_ARGUMENT;
+    *out = kC[index]; return LP_OK;
+}
+LpStatus lp_preload_string(int32_t index,
+    const char** out_text) {
+    if (!out_text) return LP_INVALID_ARGUMENT;
+    static const char* kStrings[] = {
+        "linkpoint-frame-prep",
+        "linkpoint-gles-frame-prep",
+        "test-preload-worker",
+        "test-dispatch-bench",
+        "near-halo",
+        "outer",
+        "look-ahead",
+        "viewport-exclude",
+        "resident-full",
+        "preview-mip",
+        "predictive_texture_preloading",
+    };
+    if (index < 0 ||
+        index >= (int32_t)(sizeof(kStrings)/sizeof(kStrings[0])))
+        return LP_INVALID_ARGUMENT;
+    *out_text = kStrings[index]; return LP_OK;
+}
+
 } // extern "C"

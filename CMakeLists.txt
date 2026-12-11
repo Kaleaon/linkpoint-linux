@@ -3045,3 +3045,15 @@ add_executable(notification_center_harness
     tools/notification_center_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(notification_center_harness PRIVATE include)
+
+# predictive_preload_offload_harness — mirror cycle 435
+# (Dec 10, 2026): Android PR77 74c8420e offload +
+# spatially index PredictiveTexturePreloader off UI
+# thread. Pure resolvers computed FOR REAL by the stub;
+# NO Qt/thread/session/HTTP/socket/GPU verb (D-C435-1).
+# CONTRACT CHECK ONLY (see
+# docs/C435-PREDICTIVE-PRELOAD-OFFLOAD-PARAMETERS.md).
+add_executable(predictive_preload_offload_harness
+    tools/predictive_preload_offload_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(predictive_preload_offload_harness PRIVATE include)

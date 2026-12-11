@@ -16963,3 +16963,14 @@ Verified: notification_center_harness 487/487 [ok]; full suite TOTAL 21206 [ok] 
 
 PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt drawer/modal/bell wiring; live alert/LoadURL/debit leg against a region.
 Push record (cycle 434): local commit e9e83f27abf0411beaefaade50edd9c041ea7c2b (tree 81ffd1138bbc73e233d43db4c32c0dcff06093d5), pushed to Kaleaon/linkpoint-linux main as 5a6ece1641adb5a701827ea936e87ca253b8b9b1 (remote tree == local tree, verified by api_push_linkpoint_linux.py; remote head read fresh before pushing was e50729cc87f7e853f60fe97e0f6f4f565092d211, its tree 61b197ae == local parent tree — no push race; ref PATCHed after the expected create-ref 422; remote commit + 7-file list re-read after = 5a6ece16).
+
+## Mirror cycle 435 (Dec 10, 2026) — offload + spatially index predictive texture preloader off UI thread (PR #77), LANDED
+Target: Android PR #77 merge 74c8420eb8b5c0303100fd5f3fb90d590f748a28 (parents c3eb5403 + ff4bd2cf, 11 files +930/-163), read exact via PAT route (gh.py GET, GH_LIMIT=1000000, uppercase). Linux translation: no Qt world renderer in src/ — pure contract for a future Qt 6 + Filament/Vulkan shell (named worker thread, render-thread warming; never touch gestures), contract-only labelled.
+
+Landed: C435 contract (preloader stateLock thread-safety + disabled/throttle tick semantics; indexed planning with no snapshot — avatars/bodyAttachmentsOf + near-halo/outer/look-ahead octree queries all viewport-excluded, dedupe, guaranteed flags, parentId fast path; top-K cutoff + merge rules; approach bonus weights; flat 24-float FrustumCuller; octree excludeCuller emit order; descendant BFS 1..9; worker preloadBusy CAS overlap-drop, 128-id ring, drain/clear/shutdown; renderer 100 ms non-structural throttle, Filament 48/GLES 128 warm caps, slab/peek split, 2/frame warming; thread-safe resident-full set; D-C435-1-D-C435-6); tools/predictive_preload_offload_harness.cpp (3659 checks) + stub (pure, NO Qt/thread/session/HTTP/socket/GPU verb); docs/C435-PREDICTIVE-PRELOAD-OFFLOAD-PARAMETERS.md; CMakeLists.txt target; README.md (163 harnesses / 24865 checks).
+
+Deliberately NOT declared: Qt/thread/session/HTTP/socket/GPU verb (D-C435-1 — contract labelled, Qt wiring catch-up). Base untouched (U-67); preloader/culler/octree are base candidates.
+
+Verified: predictive_preload_offload_harness 3659/3659 [ok]; full suite TOTAL 24865 [ok] across 163 harnesses (21206 cycle-434 baseline + 3659 new — exact), 0 [FAIL], zero compile warnings (stub compiled once), all exits 0, unanchored [ok] grep. Nothing downloaded; disk 67 GB at start.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt worker/render wiring; live preload leg + dispatch/plan timing proof on Linux hardware.

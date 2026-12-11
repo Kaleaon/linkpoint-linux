@@ -59747,6 +59747,237 @@ LpStatus lp_notif_constant(int32_t index, int64_t* out);
  * 8 permission labels 19 */
 LpStatus lp_notif_string(int32_t index, const char** out_text);
 
+
+/* ---- C435: offload + spatially index predictive
+ * texture preloader off UI thread (Android PR77 merge
+ * 74c8420eb8b5c0303100fd5f3fb90d590f748a28, parents
+ * c3eb5403 + ff4bd2cf, 11 files +930/-163). Linux: no
+ * Qt world renderer in src/ (LoginDialog/
+ * SessionController/main only) — pure contract for a
+ * future Qt 6 + Filament/Vulkan shell in desktop
+ * parameters (dedicated worker thread, render-thread
+ * GPU warming only, resizable window; never touch
+ * gestures), contract-only labelled (D-C435-1). No
+ * Qt/thread/session/HTTP/socket/GPU verb declared.
+ * Core (base candidate, base untouched U-67):
+ * PredictiveTexturePreloader thread-safety: one
+ * stateLock guards enabled-setter telemetry, camera
+ * motion + throttle + lastPassMs, resetMotion, and
+ * final telemetry (totalMipsQueued += queued.size
+ * under lock); planPreloads + requestMip run OUTSIDE
+ * the lock; decoded/upgraded counts read outside,
+ * then published under lock; final telemetry enabled
+ * re-reads the live flag (mid-pass toggle mirrored
+ * as-is). Disabled tick: telemetry enabled=false,
+ * queuedThisPass=0, decoded/upgraded refreshed,
+ * lastPassMs untouched, returns empty. Throttle:
+ * significant move speed>=1.5 m/s or turnDot<0.992
+ * halves minInterval; lastPassMs=now only on a run.
+ * Indexed planning, NO scene.snapshot(): scene.size
+ * gate; avatars() + bodyAttachmentsOf(localId);
+ * three queryVisibleWorldObjects passes, all with
+ * excludeCuller=viewportFrustum — near halo (radius
+ * nearHaloRadius, culler=null, so octants behind the
+ * camera are never pruned), outer (outerFar,
+ * outerFrustum), look-ahead (outerFar,
+ * lookAheadFrustum, only when active); dedupe by
+ * localId across passes (seen set presized near +
+ * outer only when look-ahead active); outer/look-
+ * ahead hits are guaranteedInOuterOrLookAhead (no
+ * re-test), near-halo hits re-tested (halo distance
+ * or outer/look-ahead sphere). parentId==0 uses
+ * position directly, else worldTransform (skip when
+ * null). In-viewport world prims never preload.
+ * Top-K cutoff: once maxRequests distinct textures
+ * seen, cutoff = max of their scores; a NEW texture
+ * with score > cutoff is skipped (score == cutoff
+ * admitted); a better score replaces one cutoff slot
+ * and recomputes; existing textures always merge
+ * (dim=max, score=min, avatar/outer OR) and copy
+ * only when a field changed; world-object early skip
+ * only when topK filled AND score > cutoff AND
+ * targetDim == MIN_PRELOAD_MIP_DIM (32).
+ * bestByTexture presized maxRequests*4. Approach
+ * bonus precomputed: velocity term only speed>=0.4
+ * (weight 18, dot clamped >=0), turn term only
+ * turnDot<0.997 (weight 22); neither => 0.
+ * FrustumCuller: flat FloatArray(24), 6 planes x
+ * (nx,ny,nz,d), inside iff n.p+d >= 0; order near,
+ * far, left, right, top, bottom; allocation-free
+ * intersectsSphere(cx,cy,cz,radius), radius clamped
+ * >=0, reject iff signed distance < -radius; AABB
+ * p-vertex test per plane.
+ * SceneStore.queryVisibleWorldObjects gains
+ * excludeCuller (default null) passed to
+ * SpatialOctree.queryVisibleIds. Octree emit order:
+ * distance (centre beyond maxDist admitted iff
+ * within maxDist+radius, no sqrt), then culler
+ * (skipped inside near-guard d2<=nearGuardDistSq;
+ * rejection counted via onCulled(1)), then
+ * excludeCuller (NO near-guard exemption; rejection
+ * NOT counted as culled). bodyAttachmentsOf BFS:
+ * direct children first, visited dedupe, missing
+ * children skipped, generations 1..9 included.
+ * Shell: BackgroundFramePrepWorker gains a separate
+ * preloadBusy CAS (independent of culling busy) on
+ * the same single daemon executor;
+ * schedulePredictivePreload returns false when
+ * closed or a pass is already running (overlap
+ * dropped, never queued), false + busy cleared on
+ * submit failure; task re-checks closed before tick,
+ * before pumpAsyncStreams (only pool+fetcher both
+ * present), and before enqueue; queued ids buffered
+ * only if preloader still enabled at completion
+ * (mid-pass disable discards ids, mips already
+ * requested — as-is), ring cap MAX_QUEUED_PRELOAD_IDS
+ * 128 evict-first; drainQueuedPreloadIds(max<=0 =
+ * empty, FIFO); clearQueuedPreloadIds on toggle-off,
+ * invalidate (also drops latest culling snapshot),
+ * shutdown (closed=true, executor shutdownNow).
+ * Renderers (Filament WorldRenderer + GLES): never
+ * call predictivePreloader.tick on the UI/render
+ * thread; schedulePredictiveTexturePreloadAsync
+ * snapshots pose/aspect (clamped >=0.2)/fov/draw
+ * distance/batterySaver/selfId, gated on budget
+ * predictivePreloadsAllowed + enabled; non-structural
+ * frames additionally throttle to
+ * PREDICTIVE_PRELOAD_SCHEDULE_INTERVAL_NS 100 ms,
+ * structural-sync path schedules every sync (overlap
+ * drop is the limiter); lastScheduleNs stamped on
+ * every accepted-gate call. Filament: warm queue cap
+ * 48, prepareTopDownSlab=true, real material peek;
+ * GLES: cap 128, slab=false, peek=null. Drain +
+ * GPU preview-mip warming strictly on render thread,
+ * warm budget 2/frame minus streamer-warmed, floor
+ * 0; disabling clears warm queue + buffered ids.
+ * GpuTextures/GlesTextureCache: residentFullIds
+ * concurrent set is the thread-safe isResidentFull
+ * source (media or full-res upload adds; preview mip
+ * does not; media removal removes only when no
+ * full-res texture remains; eviction removes only
+ * when no media remains; destroy clears).
+ * Tests mirrored as vectors: source assertions (no
+ * tick in renderers, no snapshot in preloader,
+ * schedule+drain present); worker offload/drop/
+ * drain/terminate; UI dispatch p95 < 0.1 ms at
+ * 15,000 objects; concurrent tick+resetMotion 4
+ * threads x 80; planPreloads median < 1 ms at 5,292
+ * (6 avatars x 183 attachments) and 15,000
+ * (12 x 100) objects. Linux: worker = one named
+ * QThread/std::thread, resident set guarded by
+ * shared_mutex, warming on the Qt render thread. */
+typedef struct LpPreloadScheduleStep { int32_t accepted;
+    int32_t busy_after; int32_t dropped_overlap; }
+    LpPreloadScheduleStep;
+LpStatus lp_preload_schedule_step(int32_t closed,
+    int32_t busy, int32_t submit_fails,
+    LpPreloadScheduleStep* out);
+typedef struct LpPreloadQueueStep { int32_t added;
+    int32_t evicted_first; int32_t new_size; }
+    LpPreloadQueueStep;
+/* cap 128; added only when enabled && !closed */
+LpStatus lp_preload_enqueue_step(int32_t queue_size,
+    int32_t enabled, int32_t closed,
+    LpPreloadQueueStep* out);
+typedef struct LpPreloadDrainStep { int32_t drained;
+    int32_t remaining; } LpPreloadDrainStep;
+LpStatus lp_preload_drain_step(int32_t queue_size,
+    int32_t max_count, LpPreloadDrainStep* out);
+typedef struct LpPreloadClearStep { int32_t clears_ids;
+    int32_t clears_latest; int32_t sets_closed;
+    int32_t stops_executor; } LpPreloadClearStep;
+/* reason 0 toggle-off 1 invalidate 2 shutdown
+ * 3 disabled-run */
+LpStatus lp_preload_clear_step(int32_t reason,
+    LpPreloadClearStep* out);
+typedef struct LpPreloadRendererStep {
+    int32_t schedule_attempt; int32_t drain_ids;
+    int32_t warm_cap; int32_t max_warm;
+    int32_t prepare_top_down_slab; int32_t peek_material;
+    int32_t clear_queues; int32_t stamp_schedule; }
+    LpPreloadRendererStep;
+/* backend 0 filament 1 gles; structural = sync path;
+ * elapsed_ms since last schedule (non-structural
+ * throttle 100 ms); streamer_warmed 0..2+ */
+LpStatus lp_preload_renderer_step(int32_t backend,
+    int32_t budget_allowed, int32_t enabled,
+    int32_t structural, int64_t elapsed_ms,
+    int32_t streamer_warmed, LpPreloadRendererStep* out);
+typedef struct LpPreloadResidentStep {
+    int32_t resident_after; } LpPreloadResidentStep;
+/* event 0 upload 1 media-replace 2 media-remove
+ * 3 evict 4 destroy 5 warm-preview; flags:
+ * is_preview, media_present, texture_full */
+LpStatus lp_preload_resident_step(int32_t event,
+    int32_t is_preview, int32_t media_present,
+    int32_t texture_full, LpPreloadResidentStep* out);
+typedef struct LpPreloadQueryStep { int32_t has_culler;
+    int32_t exclude_viewport; int32_t guaranteed;
+    int32_t presize_hint; } LpPreloadQueryStep;
+/* query 0 near-halo 1 outer 2 look-ahead;
+ * presize_hint: near 64 outer 256 look-ahead 128 */
+LpStatus lp_preload_query_step(int32_t query,
+    LpPreloadQueryStep* out);
+typedef struct LpOctreeEmitStep { int32_t emit;
+    int32_t culled_counted; } LpOctreeEmitStep;
+/* dist 0 within maxDist 1 beyond centre within
+ * maxDist+radius 2 beyond reach; culler_rejects
+ * already includes near-guard exemption */
+LpStatus lp_octree_emit_step(int32_t dist,
+    int32_t culler_rejects, int32_t exclude_intersects,
+    LpOctreeEmitStep* out);
+LpStatus lp_frustum_plane_order(int32_t index,
+    int32_t* out_kind);
+/* kind 0 near 1 far 2 left 3 right 4 top 5 bottom */
+LpStatus lp_frustum_sphere_step(float min_signed_dist,
+    float radius, int32_t* out_intersects);
+typedef struct LpPreloadTopkStep { int32_t admit;
+    int32_t early_skip_world; } LpPreloadTopkStep;
+/* score/cutoff in milli-units; target_dim vs min 32 */
+LpStatus lp_preload_topk_step(int32_t topk_filled,
+    int32_t is_new_texture, int64_t score_milli,
+    int64_t cutoff_milli, int32_t target_dim,
+    LpPreloadTopkStep* out);
+typedef struct LpPreloadMergeStep { int32_t dim;
+    int64_t score_milli; int32_t is_avatar;
+    int32_t in_outer; int32_t changed; }
+    LpPreloadMergeStep;
+LpStatus lp_preload_merge_step(int32_t old_dim,
+    int64_t old_score_milli, int32_t old_avatar,
+    int32_t old_outer, int32_t new_dim,
+    int64_t new_score_milli, int32_t new_avatar,
+    int32_t new_outer, LpPreloadMergeStep* out);
+typedef struct LpPreloadTickStep { int32_t run;
+    int32_t throttled; int32_t effective_interval_ms;
+    int32_t stamp_last_pass; int32_t telemetry_enabled;
+    int32_t queued_this_pass_zeroed; }
+    LpPreloadTickStep;
+LpStatus lp_preload_tick_step(int32_t enabled,
+    int32_t last_pass_zero, int64_t elapsed_ms,
+    int64_t min_interval_ms, int32_t significant_move,
+    LpPreloadTickStep* out);
+typedef struct LpPreloadApproachStep { int32_t has_vel;
+    int32_t has_turn; float bonus; }
+    LpPreloadApproachStep;
+/* speed m/s, turn_dot, vel_dot/turn_dir_dot raw */
+LpStatus lp_preload_approach_step(float speed_mps,
+    float turn_dot, float vel_dot, float turn_dir_dot,
+    LpPreloadApproachStep* out);
+LpStatus lp_scene_descendant_step(int32_t generation,
+    int32_t has_direct_children, int32_t already_visited,
+    int32_t child_missing, int32_t* out_included);
+LpStatus lp_preload_constant(int32_t index, int64_t* out);
+/* 0 schedule interval ns 100000000 1 max queued ids
+ * 128 2 filament warm cap 48 3 gles warm cap 128
+ * 4 warm per frame 2 5 frustum planes 6
+ * 6 plane floats 24 7 dispatch p95 budget us 100
+ * 8 plan median budget us 1000 9 bench small 5292
+ * 10 bench large 15000 11 concurrent threads 4
+ * 12 concurrent iters 80 13 aspect floor milli 200
+ * 14 min preload mip dim 32 */
+LpStatus lp_preload_string(int32_t index,
+    const char** out_text);
+
 }
 #endif
 
