@@ -46324,4 +46324,426 @@ LpStatus lp_cap_gone_teardown(LpCapGoneTeardown* out) {
     return LP_OK;
 }
 
+/* Mirror cycle 431 — PR87 seed-reuse / permanent-4xx /
+ * handover-escalation resolvers, computed for real. */
+LpStatus lp_seed_reuse_http_permanent(int32_t http_status,
+    int32_t* out_permanent) {
+    if (!out_permanent) return LP_INVALID_ARGUMENT;
+    *out_permanent = (http_status >= 400 &&
+        http_status <= 499 &&
+        http_status != LP_SEED_REUSE_HTTP_REQUEST_TIMEOUT &&
+        http_status != LP_SEED_REUSE_HTTP_TOO_MANY_REQUESTS)
+        ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_non_retryable(
+    int32_t has_permanent_failure, int32_t http_status,
+    int32_t* out_non_retryable) {
+    if (!out_non_retryable) return LP_INVALID_ARGUMENT;
+    int32_t perm = 0;
+    if (http_status != 0)
+        lp_seed_reuse_http_permanent(http_status, &perm);
+    *out_non_retryable =
+        (has_permanent_failure || perm) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_retry_outcome(int32_t failure_kind,
+    int32_t http_status, int32_t max_retries,
+    int32_t report_error_on_failure,
+    LpSeedReuseRetryOutcome* out) {
+    if (!out || max_retries < 0) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    if (failure_kind == LP_CAP_FAILURE_CANCELLATION) {
+        out->attempts = 1;
+        out->remove_from_queue = 1;
+        out->recompute_is_retrying = 1;
+        out->rethrow = 1;
+        return LP_OK;
+    }
+    int32_t non_retryable = 0;
+    lp_seed_reuse_non_retryable(
+        failure_kind == LP_CAP_FAILURE_PERMANENT ||
+        failure_kind == LP_CAP_FAILURE_CAPABILITY_GONE,
+        http_status, &non_retryable);
+    out->remove_from_queue = 1;
+    out->recompute_is_retrying = 1;
+    if (non_retryable) {
+        out->attempts = 1;
+        out->telemetry_gone = 1;
+        return LP_OK;
+    }
+    const int32_t capped = max_retries >
+        LP_SEED_REUSE_MAX_RETRIES_CAP
+        ? LP_SEED_REUSE_MAX_RETRIES_CAP : max_retries;
+    out->attempts = capped;
+    out->telemetry_exhausted = 1;
+    out->active_error = report_error_on_failure ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_exhausted_message(
+    int32_t max_retries, char* buf, size_t buf_len) {
+    if (!buf || max_retries < 0) return LP_INVALID_ARGUMENT;
+    const int32_t capped = max_retries >
+        LP_SEED_REUSE_MAX_RETRIES_CAP
+        ? LP_SEED_REUSE_MAX_RETRIES_CAP : max_retries;
+    const int n = std::snprintf(buf, buf_len,
+        "Operation failed after %d retries", capped);
+    if (n < 0 || (size_t)n >= buf_len)
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_rebind_caps(int32_t caps_nonempty,
+    int32_t caps_job_active, int32_t has_event_queue_get,
+    int32_t seed_blank, int32_t seed_consumed,
+    int32_t* out_action) {
+    if (!out_action) return LP_INVALID_ARGUMENT;
+    if (caps_nonempty) {
+        *out_action = (!caps_job_active &&
+            has_event_queue_get)
+            ? LP_SEED_REUSE_RESTART_EQ_REUSE
+            : LP_SEED_REUSE_KEEP_CAPS;
+    } else if (!seed_blank && !seed_consumed &&
+               !caps_job_active) {
+        *out_action = LP_SEED_REUSE_POST_SEED;
+    } else {
+        *out_action = LP_SEED_REUSE_NO_CAPS_ACTION;
+    }
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_start_caps(int32_t preserve_env,
+    int32_t reuse_existing, int32_t caps_nonempty,
+    int32_t seed_blank, int32_t has_object_media,
+    int32_t has_ext_environment, int32_t env_is_fallback,
+    LpSeedReuseStartCaps* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    if (!preserve_env && !reuse_existing) {
+        out->reset_seed_consumed = 1;
+        out->reset_environment = 1;
+    }
+    out->has_initial_caps =
+        (reuse_existing && caps_nonempty) ? 1 : 0;
+    out->early_return =
+        (seed_blank && !out->has_initial_caps) ? 1 : 0;
+    if (out->early_return) return LP_OK;
+    const int32_t fresh = out->has_initial_caps ? 0 : 1;
+    out->publish_caps = fresh;
+    out->mark_media_dirty =
+        (fresh && has_object_media) ? 1 : 0;
+    out->fetch_gestures = fresh;
+    out->voice_region_entry = fresh;
+    out->install_env_base =
+        (fresh && has_ext_environment) ? 1 : 0;
+    out->request_environment =
+        (out->install_env_base &&
+         (!preserve_env || env_is_fallback)) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_seed_fetch(int32_t http_status,
+    int32_t body_is_map, int32_t has_inline_features,
+    LpSeedReuseSeedResult* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->wanted_simulator_features = "SimulatorFeatures";
+    if (http_status == 404 || http_status == 410) {
+        out->outcome = LP_SEED_REUSE_SEED_GONE;
+        return LP_OK;
+    }
+    if (http_status < 200 || http_status > 299) {
+        out->outcome = LP_SEED_REUSE_SEED_HTTP_ERROR;
+        return LP_OK;
+    }
+    /* .also runs: consumed + probes reset even when the
+     * body yields no map. */
+    out->mark_seed_consumed = 1;
+    out->reset_gone_probes = 1;
+    if (!body_is_map) {
+        out->outcome = LP_SEED_REUSE_SEED_EMPTY;
+        return LP_OK;
+    }
+    out->outcome = LP_SEED_REUSE_SEED_OK;
+    out->has_inline_features = has_inline_features ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_features_source(int32_t seed_blank,
+    int32_t has_prefetched, int32_t cap_url_blank,
+    int32_t seed_already_fetched, int32_t* out_source) {
+    if (!out_source) return LP_INVALID_ARGUMENT;
+    if (seed_blank && !has_prefetched && cap_url_blank) {
+        *out_source = LP_SEED_REUSE_FEATURES_NONE;
+    } else if (has_prefetched) {
+        *out_source = LP_SEED_REUSE_FEATURES_PREFETCHED;
+    } else if (!cap_url_blank) {
+        *out_source = LP_SEED_REUSE_FEATURES_CAP_GET;
+    } else if (seed_already_fetched) {
+        *out_source = LP_SEED_REUSE_FEATURES_NONE;
+    } else {
+        *out_source = LP_SEED_REUSE_FEATURES_SEED_POST;
+    }
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_features_cap_get(int32_t http_ok,
+    int32_t parse_ok, int32_t has_submap,
+    int32_t* out_has_features, int32_t* out_use_submap) {
+    if (!out_has_features || !out_use_submap)
+        return LP_INVALID_ARGUMENT;
+    *out_has_features = (http_ok && parse_ok) ? 1 : 0;
+    *out_use_submap =
+        (*out_has_features && has_submap) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_env_step(int32_t http_status,
+    int32_t base_matches, LpSeedReuseEnvStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    if (http_status == 404 || http_status == 410) {
+        out->action = LP_SEED_REUSE_ENV_GONE;
+        out->forget_environment_base = base_matches ? 1 : 0;
+        out->telemetry = 1;
+        return LP_OK;
+    }
+    int32_t perm = 0;
+    lp_seed_reuse_http_permanent(http_status, &perm);
+    if (perm) {
+        out->action = LP_SEED_REUSE_ENV_PERMANENT;
+        out->forget_environment_base = base_matches ? 1 : 0;
+        out->telemetry = 1;
+        return LP_OK;
+    }
+    out->action = LP_SEED_REUSE_ENV_RETRY_SILENT;
+    out->enqueue_retry = 1;
+    out->report_error_on_failure = 0;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_env_message(int32_t http_status,
+    char* buf, size_t buf_len) {
+    if (!buf) return LP_INVALID_ARGUMENT;
+    const int n = std::snprintf(buf, buf_len,
+        "ExtEnvironment unavailable (HTTP %d); keeping "
+        "the current environment", http_status);
+    if (n < 0 || (size_t)n >= buf_len)
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_eq_recovery(int32_t gone_refreshes,
+    int32_t max_cap_refreshes, int32_t seed_blank,
+    int32_t seed_consumed, int32_t has_event_queue_get,
+    int32_t seed_fetch_gone, int32_t* out_action,
+    int32_t* out_report_error_on_failure) {
+    if (!out_action || !out_report_error_on_failure)
+        return LP_INVALID_ARGUMENT;
+    *out_report_error_on_failure = 0;
+    if (gone_refreshes >= max_cap_refreshes || seed_blank) {
+        *out_action = LP_SEED_REUSE_EQ_ERROR_STOP;
+    } else if (seed_consumed && has_event_queue_get) {
+        *out_action = LP_SEED_REUSE_EQ_REUSE_CAPS;
+    } else if (seed_fetch_gone) {
+        *out_action = LP_SEED_REUSE_EQ_SUPERVISOR_PROBE;
+    } else {
+        *out_action = LP_SEED_REUSE_EQ_POST_THEN_REUSE;
+    }
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_supervisor_gone(int32_t seed_matches,
+    int32_t conn_state, int32_t gone_refreshes,
+    int32_t seed_consumed, int32_t has_recovery_manager,
+    LpSeedReuseSupervisorStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    if (!seed_matches ||
+        conn_state == LP_CAP_GONE_DISCONNECTED ||
+        conn_state == LP_CAP_GONE_LOGGING_OUT) {
+        out->action = LP_SEED_REUSE_SUP_IGNORE;
+        return LP_OK;
+    }
+    out->clear_capabilities = 1;
+    out->clear_environment_base = 1;
+    if (gone_refreshes > 0 && seed_consumed) {
+        out->telemetry = 1;
+        if (has_recovery_manager) {
+            out->action =
+                LP_SEED_REUSE_SUP_ESCALATE_DISCONNECT;
+            out->notice_disconnected = 1;
+            out->notice_text =
+                "The region's capabilities expired and "
+                "could not be restored";
+            out->teardown = 1;
+        } else {
+            out->action = LP_SEED_REUSE_SUP_ESCALATE_ERROR;
+            out->notice_error = 1;
+            out->notice_text =
+                "The event queue is gone (HTTP 404)";
+        }
+        return LP_OK;
+    }
+    out->action = LP_SEED_REUSE_SUP_REPROBE;
+    out->telemetry = 1;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_supervisor_generic(
+    int32_t non_retryable, int32_t has_recovery_manager,
+    int32_t seed_consumed, int32_t conn_state,
+    LpSeedReuseSupervisorStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    if (non_retryable) {
+        out->action = LP_SEED_REUSE_SUP_NONRETRYABLE_STOP;
+        out->telemetry = 1;
+        out->notice_error = has_recovery_manager ? 0 : 1;
+        return LP_OK;
+    }
+    if (has_recovery_manager && !seed_consumed &&
+        conn_state != LP_CAP_GONE_DISCONNECTED &&
+        conn_state != LP_CAP_GONE_LOGGING_OUT) {
+        out->action = LP_SEED_REUSE_SUP_ENQUEUE_CAPS_FETCH;
+        out->enqueue_retry = 1;
+        return LP_OK;
+    }
+    out->action = LP_SEED_REUSE_SUP_NO_RETRY;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_handover(int32_t already_in_progress,
+    int32_t conn_state, int32_t has_circuit,
+    int32_t first_rebind_ok, int32_t answered_first,
+    int32_t second_rebind_ok, int32_t answered_second,
+    int32_t final_state, LpSeedReuseHandoverStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->clear_in_progress = 1;
+    if (already_in_progress) {
+        out->action = LP_SEED_REUSE_HANDOVER_BUSY;
+        return LP_OK;
+    }
+    if (conn_state != LP_CAP_GONE_CONNECTED) {
+        out->action = LP_SEED_REUSE_HANDOVER_NOT_CONNECTED;
+        return LP_OK;
+    }
+    if (!has_circuit) {
+        out->action = LP_SEED_REUSE_HANDOVER_NO_CIRCUIT;
+        return LP_OK;
+    }
+    if (!first_rebind_ok) {
+        out->action = LP_SEED_REUSE_HANDOVER_REBIND_FAILED;
+        return LP_OK;
+    }
+    out->rebind_count = 1;
+    if (answered_first) {
+        out->action = LP_SEED_REUSE_HANDOVER_ANSWERED;
+        return LP_OK;
+    }
+    out->entered_reconnecting = 1;
+    if (second_rebind_ok) out->rebind_count = 2;
+    if (answered_second ||
+        final_state == LP_CAP_GONE_CONNECTED) {
+        out->action = LP_SEED_REUSE_HANDOVER_RECOVERED;
+        out->restored_connected = 1;
+        out->clear_active_error = 1;
+        return LP_OK;
+    }
+    if (final_state == LP_CAP_GONE_DISCONNECTED ||
+        final_state == LP_CAP_GONE_LOGGING_OUT) {
+        out->action = LP_SEED_REUSE_HANDOVER_ALREADY_DOWN;
+        return LP_OK;
+    }
+    out->action = LP_SEED_REUSE_HANDOVER_ESCALATE;
+    out->telemetry = 1;
+    out->notice_disconnected = 1;
+    out->notice_text = "The simulator stopped responding";
+    out->teardown = 1;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_circuit_lost_notice(
+    int32_t is_use_circuit_code,
+    int32_t teleport_retry_pending,
+    int32_t conn_state, int64_t last_rebind_started_at,
+    int32_t* out_emit_error) {
+    if (!out_emit_error) return LP_INVALID_ARGUMENT;
+    *out_emit_error = (is_use_circuit_code &&
+        !teleport_retry_pending &&
+        conn_state != LP_SEED_REUSE_RECONNECTING &&
+        last_rebind_started_at == 0) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_host_handover(int32_t gen_advanced,
+    int32_t online, int32_t conn_state,
+    LpSeedReuseHostStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->launch_probe = (gen_advanced && online &&
+        conn_state == LP_CAP_GONE_CONNECTED) ? 1 : 0;
+    out->breadcrumb_only = out->launch_probe;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_host_notice(int32_t conn_state,
+    const char* notice_text, LpSeedReuseHostStep* out) {
+    if (!out || !notice_text) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    const int32_t noise =
+        conn_state == LP_SEED_REUSE_RECONNECTING &&
+        std::strcmp(notice_text,
+            "The simulator did not answer the circuit "
+            "request") == 0;
+    out->breadcrumb_only = noise ? 1 : 0;
+    out->alert_sound = noise ? 0 : 1;
+    out->capture_event = noise ? 0 : 1;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_host_active_error(int32_t online,
+    const char* code, LpSeedReuseHostStep* out) {
+    if (!out || !code) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    const int32_t expected = !online ||
+        std::strcmp(code, "CIRCUIT_TIMEOUT") == 0 ||
+        std::strcmp(code, "TRANSPORT_REBIND") == 0;
+    out->breadcrumb_only = expected ? 1 : 0;
+    out->capture_event = expected ? 0 : 1;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_host_auto_reconnect(int32_t online,
+    int32_t wants_connected, int32_t auto_reconnect_pref,
+    int32_t conn_state, LpSeedReuseHostStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->wait_for_online = (!online && wants_connected &&
+        auto_reconnect_pref &&
+        conn_state != LP_CAP_GONE_CONNECTED) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_seed_reuse_string(int32_t index,
+    const char** out_text) {
+    if (!out_text) return LP_INVALID_ARGUMENT;
+    static const char* const kStrings[] = {
+        "Network handover (gen=%d); probing active transport",
+        "Suppressed transient rebind error: %s",
+        "Transient recovery notice [%s]: %s (attempts=%d)",
+        "Auto-reconnect waiting for network connectivity",
+        "The simulator did not answer the circuit request",
+        "The simulator stopped responding",
+        "HANDOVER_RECONNECT_ESCALATED",
+        "Simulator did not answer after network handover; "
+            "escalating to full reconnect",
+        "Region capabilities expired (%s); disconnecting "
+            "for re-login",
+        "Seed capability unavailable: %s",
+        "Could not reach the region's capabilities: %s",
+        "The region's capabilities expired and could not "
+            "be restored",
+        "The event queue is gone (HTTP 404)",
+        "ENV_FETCH_GONE",
+        "EVENT_QUEUE_RECOVERY",
+        "CAPS_FETCH",
+        "CAPS_FETCH_GONE",
+        "CIRCUIT_TIMEOUT",
+        "SimulatorFeatures",
+        "Seed capability answered HTTP %d",
+        "ExtEnvironment answered HTTP %d",
+    };
+    if (index < 0 ||
+        index >= (int32_t)(sizeof(kStrings) /
+                           sizeof(kStrings[0])))
+        return LP_INVALID_ARGUMENT;
+    *out_text = kStrings[index];
+    return LP_OK;
+}
+
 } // extern "C"

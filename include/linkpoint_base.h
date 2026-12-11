@@ -58598,6 +58598,345 @@ typedef struct LpCapGoneTeardown {
 } LpCapGoneTeardown;
 LpStatus lp_cap_gone_teardown(LpCapGoneTeardown* out);
 
+/* ==================================================================
+ * Mirror cycle 431 (Dec 10, 2026) — PR #87: never re-POST a
+ * consumed seed capability, fail fast on permanent 4xx,
+ * escalate a failed UDP rebind cleanly (Android merge
+ * d51a1c1951203e99bb7db9a1a4cc79b89e9739df, 9 files
+ * +737/-101: ViewerHost, ViewerSession, Caps,
+ * ErrorRecoveryManager, Http, VoiceController,
+ * VoiceSignaling + ErrorRecovery/MobileNetworkRecovery
+ * tests). Builds on C424 (handover) + C430 (404/410 gone):
+ * the seed_capability URL is SINGLE-USE on Second Life —
+ * a second POST answers 404 — so resolved caps are reused,
+ * SimulatorFeatures rides the one seed POST (or a GET on
+ * its resolved cap URL), permanent 4xx never retries, and
+ * a handover whose rebound circuit stays silent escalates
+ * to disconnect for a fresh login instead of error noise.
+ * Pure resolvers computed FOR REAL by the stub; NO
+ * Qt/session/HTTP/socket verb (D-C431-1 — no caps/voice/
+ * network surface in src/; contract labelled, wiring is
+ * catch-up). Linux parameters: desktop window, keyboard-
+ * first, XDG config; interface change arrives via
+ * NetworkManager/route watch, not Android connectivity
+ * callbacks (D-C431-2). Base untouched (U-67); base
+ * candidate (D-C431-6).
+ * ================================================================== */
+#define LP_SEED_REUSE_HTTP_REQUEST_TIMEOUT 408
+#define LP_SEED_REUSE_HTTP_TOO_MANY_REQUESTS 429
+/* Handover probe poll step, both probe rounds. The probe
+ * window itself is the session's reconnectProbeMs
+ * parameter (tests pin 120/200; no default in the diff),
+ * so it is an input, never a guessed constant. */
+#define LP_SEED_REUSE_PROBE_POLL_MS 50
+/* CIRCUIT_TIMEOUT retry budget after PR87 (was 3). */
+#define LP_SEED_REUSE_CIRCUIT_TIMEOUT_MAX_RETRIES 2
+/* RetryTask defaults: maxRetries 3 (enqueue caps at 3),
+ * reportErrorOnFailure TRUE unless a caller opts out. */
+#define LP_SEED_REUSE_DEFAULT_MAX_RETRIES 3
+#define LP_SEED_REUSE_MAX_RETRIES_CAP 3
+/* Seed POST / ExtEnvironment GET / SimulatorFeatures cap
+ * GET timeout, all 30 s in the diff. */
+#define LP_SEED_REUSE_FETCH_TIMEOUT_MS 30000
+/* conn_state inputs reuse LpCapGoneConnState (0 CONNECTED,
+ * 1 DISCONNECTED, 2 LOGGING_OUT, 3 other) plus: */
+#define LP_SEED_REUSE_RECONNECTING 4
+
+/* HttpStatusException.isPermanentClientError: 400..499
+ * except 408 and 429 (blind retry cannot succeed). */
+LpStatus lp_seed_reuse_http_permanent(int32_t http_status,
+    int32_t* out_permanent);
+/* ErrorRecoveryManager.isNonRetryable: ANY cause in the
+ * chain is PermanentFailureException (incl. capability-
+ * gone) or a permanent-4xx HttpStatusException. Inputs
+ * summarise the chain: has_permanent_failure,
+ * has_http_status + its status (0 = none). */
+LpStatus lp_seed_reuse_non_retryable(
+    int32_t has_permanent_failure, int32_t http_status,
+    int32_t* out_non_retryable);
+
+/* One retry task's terminal outcome. failure_kind reuses
+ * LpCapFailureKind; a generic failure may carry an HTTP
+ * status (permanent 4xx fails fast like a permanent
+ * failure: 1 attempt, "<code>_GONE" telemetry, queue
+ * removal, NO active error). Transient exhaustion runs
+ * min(max_retries,3) attempts, "<code>_EXHAUSTED"
+ * telemetry always, active error only when
+ * report_error_on_failure. Cancellation rethrows. */
+typedef struct LpSeedReuseRetryOutcome {
+    int32_t attempts;
+    int32_t remove_from_queue;
+    int32_t recompute_is_retrying;
+    int32_t active_error;
+    int32_t telemetry_gone;      /* "<code>_GONE" */
+    int32_t telemetry_exhausted; /* "<code>_EXHAUSTED" */
+    int32_t rethrow;
+} LpSeedReuseRetryOutcome;
+LpStatus lp_seed_reuse_retry_outcome(int32_t failure_kind,
+    int32_t http_status, int32_t max_retries,
+    int32_t report_error_on_failure,
+    LpSeedReuseRetryOutcome* out);
+/* Exact exhaustion message: "Operation failed after
+ * <maxRetries> retries" (the capped budget). */
+LpStatus lp_seed_reuse_exhausted_message(
+    int32_t max_retries, char* buf, size_t buf_len);
+
+/* rebindActiveTransport caps decision, Android order:
+ * resolved caps exist -> keep them (restart the EQ
+ * supervisor reusing them only if it stopped AND
+ * EventQueueGet is present); else POST the seed only
+ * when non-blank, NOT consumed, supervisor stopped. */
+typedef enum LpSeedReuseRebindCaps {
+    LP_SEED_REUSE_KEEP_CAPS = 0,
+    LP_SEED_REUSE_RESTART_EQ_REUSE = 1,
+    LP_SEED_REUSE_POST_SEED = 2,
+    LP_SEED_REUSE_NO_CAPS_ACTION = 3
+} LpSeedReuseRebindCaps;
+LpStatus lp_seed_reuse_rebind_caps(int32_t caps_nonempty,
+    int32_t caps_job_active, int32_t has_event_queue_get,
+    int32_t seed_blank, int32_t seed_consumed,
+    int32_t* out_action);
+
+/* startCaps(seed, preserveEnvironment, reuseExistingCaps)
+ * plan. New-region form (!preserve && !reuse) resets
+ * seedCapabilityConsumed and the environment; reuse form
+ * seeds the loop with the resolved caps and skips
+ * republishing caps / ObjectMedia dirty / gesture fetch /
+ * voice region-entry / ExtEnvironment install on the
+ * reused pass. Early return only when seed blank AND no
+ * reusable caps. A fresh seed fetch marks consumed ONLY
+ * on success (Kotlin .also) and resets gone probes. */
+typedef struct LpSeedReuseStartCaps {
+    int32_t reset_seed_consumed;
+    int32_t reset_environment;
+    int32_t has_initial_caps;
+    int32_t early_return;
+    int32_t publish_caps;      /* fresh pass only */
+    int32_t mark_media_dirty;  /* fresh + ObjectMedia */
+    int32_t fetch_gestures;    /* fresh pass only */
+    int32_t voice_region_entry;/* fresh pass only */
+    int32_t install_env_base;  /* fresh + ExtEnvironment */
+    int32_t request_environment; /* fresh, !preserve or
+                                    fallback env */
+} LpSeedReuseStartCaps;
+LpStatus lp_seed_reuse_start_caps(int32_t preserve_env,
+    int32_t reuse_existing, int32_t caps_nonempty,
+    int32_t seed_blank, int32_t has_object_media,
+    int32_t has_ext_environment, int32_t env_is_fallback,
+    LpSeedReuseStartCaps* out);
+
+/* Caps.fetchWithFeatures outcome: WANTED gains
+ * "SimulatorFeatures"; 404/410 -> CapabilityGone, other
+ * non-OK -> HttpStatusException, unparseable/non-map
+ * body -> empty caps + null features, caps keep string
+ * values only, inline SimulatorFeatures map is carried
+ * out (never a cap URL string). fetch() = .caps. */
+typedef enum LpSeedReuseSeedFetch {
+    LP_SEED_REUSE_SEED_OK = 0,
+    LP_SEED_REUSE_SEED_GONE = 1,
+    LP_SEED_REUSE_SEED_HTTP_ERROR = 2,
+    LP_SEED_REUSE_SEED_EMPTY = 3
+} LpSeedReuseSeedFetch;
+typedef struct LpSeedReuseSeedResult {
+    int32_t outcome;
+    int32_t mark_seed_consumed; /* success only (.also) */
+    int32_t reset_gone_probes;
+    int32_t has_inline_features;
+    const char* wanted_simulator_features; /* exact name */
+} LpSeedReuseSeedResult;
+LpStatus lp_seed_reuse_seed_fetch(int32_t http_status,
+    int32_t body_is_map, int32_t has_inline_features,
+    LpSeedReuseSeedResult* out);
+
+/* VoiceController.onRegionEntered features source, in
+ * priority order: prefetched inline features, GET on the
+ * resolved SimulatorFeatures cap URL, null when the seed
+ * was already fetched (never re-POST), else the legacy
+ * seed POST. Early return when seed blank AND no
+ * prefetched features AND no cap URL. Cap GET: non-OK or
+ * unparseable -> null; "SimulatorFeatures" sub-map wins
+ * over the root map. Cancellation always rethrows. */
+typedef enum LpSeedReuseFeaturesSource {
+    LP_SEED_REUSE_FEATURES_NONE = 0,
+    LP_SEED_REUSE_FEATURES_PREFETCHED = 1,
+    LP_SEED_REUSE_FEATURES_CAP_GET = 2,
+    LP_SEED_REUSE_FEATURES_SEED_POST = 3
+} LpSeedReuseFeaturesSource;
+LpStatus lp_seed_reuse_features_source(int32_t seed_blank,
+    int32_t has_prefetched, int32_t cap_url_blank,
+    int32_t seed_already_fetched, int32_t* out_source);
+LpStatus lp_seed_reuse_features_cap_get(int32_t http_ok,
+    int32_t parse_ok, int32_t has_submap,
+    int32_t* out_has_features, int32_t* out_use_submap);
+
+/* ExtEnvironment fetch failure step. 404/410 keeps the
+ * C430 gone path; other permanent 4xx forgets the base
+ * (if still current), telemeters ENV_FETCH_GONE with the
+ * "unavailable (HTTP <s>)" message, never retries;
+ * transient failures enqueue ENV_FETCH with
+ * reportErrorOnFailure=FALSE. Inside that retry, gone /
+ * permanent-4xx forgets the base and RETHROWS (the
+ * recovery manager then fails fast, no active error). */
+typedef enum LpSeedReuseEnvAction {
+    LP_SEED_REUSE_ENV_GONE = 0,
+    LP_SEED_REUSE_ENV_PERMANENT = 1,
+    LP_SEED_REUSE_ENV_RETRY_SILENT = 2
+} LpSeedReuseEnvAction;
+typedef struct LpSeedReuseEnvStep {
+    int32_t action;
+    int32_t forget_environment_base;
+    int32_t telemetry;        /* ENV_FETCH_GONE */
+    int32_t enqueue_retry;
+    int32_t report_error_on_failure; /* retry: 0 */
+    int32_t disconnect;       /* always 0 */
+} LpSeedReuseEnvStep;
+LpStatus lp_seed_reuse_env_step(int32_t http_status,
+    int32_t base_matches, LpSeedReuseEnvStep* out);
+LpStatus lp_seed_reuse_env_message(int32_t http_status,
+    char* buf, size_t buf_len);
+
+/* EventQueueGet 404 recovery: error notice + stop when
+ * gone refreshes hit the cap OR the seed is blank; else
+ * silent EVENT_QUEUE_RECOVERY task which reuses resolved
+ * caps when the seed is consumed and EventQueueGet is
+ * still present, else POSTs once (marking consumed) and
+ * reuses, and on CapabilityGone hands back to the plain
+ * supervisor (seed re-probe path, C430). */
+typedef enum LpSeedReuseEqAction {
+    LP_SEED_REUSE_EQ_ERROR_STOP = 0,
+    LP_SEED_REUSE_EQ_REUSE_CAPS = 1,
+    LP_SEED_REUSE_EQ_POST_THEN_REUSE = 2,
+    LP_SEED_REUSE_EQ_SUPERVISOR_PROBE = 3
+} LpSeedReuseEqAction;
+LpStatus lp_seed_reuse_eq_recovery(int32_t gone_refreshes,
+    int32_t max_cap_refreshes, int32_t seed_blank,
+    int32_t seed_consumed, int32_t has_event_queue_get,
+    int32_t seed_fetch_gone, int32_t* out_action,
+    int32_t* out_report_error_on_failure);
+
+/* Caps-supervisor CapabilityGone step, PR87 delta on
+ * C430: stale-seed / teardown guards first, caps + env
+ * base dropped, then when the EQ already went 404
+ * (gone_refreshes > 0) AND the seed was consumed, the
+ * session's caps were evicted: CAPS_FETCH_GONE telemetry
+ * and clean disconnect+teardown for re-login (Error
+ * notice instead when no recovery manager); otherwise
+ * the C430 seed re-probe path. Generic (non-gone)
+ * failures: non-retryable telemeters CAPS_FETCH_GONE
+ * "Seed capability unavailable: <msg>" and stops (Error
+ * notice only without a recovery manager); retryable
+ * ones enqueue CAPS_FETCH only while the seed is
+ * unconsumed, and the task re-checks consumed before
+ * POSTing, then republishes + restarts reusing caps. */
+typedef enum LpSeedReuseSupervisorAction {
+    LP_SEED_REUSE_SUP_IGNORE = 0,
+    LP_SEED_REUSE_SUP_ESCALATE_DISCONNECT = 1,
+    LP_SEED_REUSE_SUP_ESCALATE_ERROR = 2,
+    LP_SEED_REUSE_SUP_REPROBE = 3,
+    LP_SEED_REUSE_SUP_NONRETRYABLE_STOP = 4,
+    LP_SEED_REUSE_SUP_ENQUEUE_CAPS_FETCH = 5,
+    LP_SEED_REUSE_SUP_NO_RETRY = 6
+} LpSeedReuseSupervisorAction;
+typedef struct LpSeedReuseSupervisorStep {
+    int32_t action;
+    int32_t clear_capabilities;
+    int32_t clear_environment_base;
+    int32_t telemetry;        /* CAPS_FETCH_GONE */
+    int32_t notice_disconnected;
+    int32_t notice_error;
+    int32_t teardown;
+    int32_t enqueue_retry;
+    const char* notice_text;
+} LpSeedReuseSupervisorStep;
+LpStatus lp_seed_reuse_supervisor_gone(int32_t seed_matches,
+    int32_t conn_state, int32_t gone_refreshes,
+    int32_t seed_consumed, int32_t has_recovery_manager,
+    LpSeedReuseSupervisorStep* out);
+LpStatus lp_seed_reuse_supervisor_generic(
+    int32_t non_retryable, int32_t has_recovery_manager,
+    int32_t seed_consumed, int32_t conn_state,
+    LpSeedReuseSupervisorStep* out);
+
+/* probeOrReconnectAfterHandover: single-flight CAS, only
+ * from CONNECTED with a circuit; rebind, poll every
+ * 50 ms for reconnectProbeMs for any packet newer than
+ * the pre-rebind stamp; silence enters RECONNECTING and
+ * probes once more after a second rebind; an answer
+ * restores CONNECTED + clears the active error; continued
+ * silence (unless already DISCONNECTED/LOGGING_OUT)
+ * telemeters HANDOVER_RECONNECT_ESCALATED, emits
+ * Disconnected("The simulator stopped responding") and
+ * tears down for full-login auto-reconnect. The
+ * single-flight flag always clears (finally). */
+typedef enum LpSeedReuseHandoverAction {
+    LP_SEED_REUSE_HANDOVER_BUSY = 0,
+    LP_SEED_REUSE_HANDOVER_NOT_CONNECTED = 1,
+    LP_SEED_REUSE_HANDOVER_NO_CIRCUIT = 2,
+    LP_SEED_REUSE_HANDOVER_REBIND_FAILED = 3,
+    LP_SEED_REUSE_HANDOVER_ANSWERED = 4,
+    LP_SEED_REUSE_HANDOVER_RECOVERED = 5,
+    LP_SEED_REUSE_HANDOVER_ESCALATE = 6,
+    LP_SEED_REUSE_HANDOVER_ALREADY_DOWN = 7
+} LpSeedReuseHandoverAction;
+typedef struct LpSeedReuseHandoverStep {
+    int32_t action;
+    int32_t rebind_count;     /* 0, 1 or 2 */
+    int32_t entered_reconnecting;
+    int32_t restored_connected;
+    int32_t clear_active_error;
+    int32_t telemetry;        /* HANDOVER_RECONNECT_ESCALATED */
+    int32_t notice_disconnected;
+    int32_t teardown;
+    int32_t clear_in_progress; /* finally: always 1 */
+    const char* notice_text;
+} LpSeedReuseHandoverStep;
+LpStatus lp_seed_reuse_handover(int32_t already_in_progress,
+    int32_t conn_state, int32_t has_circuit,
+    int32_t first_rebind_ok, int32_t answered_first,
+    int32_t second_rebind_ok, int32_t answered_second,
+    int32_t final_state, LpSeedReuseHandoverStep* out);
+/* UseCircuitCode lost-packet Error notice: suppressed
+ * while a teleport retry is pending, while RECONNECTING,
+ * or after any rebind has started (lastRebindStartedAt
+ * != 0; reset on new circuit and on teardown, as is
+ * seedCapabilityConsumed). */
+LpStatus lp_seed_reuse_circuit_lost_notice(
+    int32_t is_use_circuit_code, int32_t teleport_retry_pending,
+    int32_t conn_state, int64_t last_rebind_started_at,
+    int32_t* out_emit_error);
+
+/* ViewerHost shell rules. Handover: generation advance +
+ * online + CONNECTED only (RECONNECTING no longer
+ * rebinds) launches the probe; breadcrumb exact below.
+ * Session Error notice: the exact circuit-request text
+ * while RECONNECTING is breadcrumb-only (no alert sound,
+ * no bug capture). Active recovery error: offline, or
+ * code CIRCUIT_TIMEOUT / TRANSPORT_REBIND, is expected
+ * handover recovery (breadcrumb only); anything else
+ * captures. Auto-reconnect waits for connectivity
+ * (first online) before an attempt, then re-checks
+ * wants-connected / preference / already-connected. */
+typedef struct LpSeedReuseHostStep {
+    int32_t launch_probe;
+    int32_t breadcrumb_only;
+    int32_t alert_sound;
+    int32_t capture_event;
+    int32_t wait_for_online;
+} LpSeedReuseHostStep;
+LpStatus lp_seed_reuse_host_handover(int32_t gen_advanced,
+    int32_t online, int32_t conn_state,
+    LpSeedReuseHostStep* out);
+LpStatus lp_seed_reuse_host_notice(int32_t conn_state,
+    const char* notice_text, LpSeedReuseHostStep* out);
+LpStatus lp_seed_reuse_host_active_error(int32_t online,
+    const char* code, LpSeedReuseHostStep* out);
+LpStatus lp_seed_reuse_host_auto_reconnect(int32_t online,
+    int32_t wants_connected, int32_t auto_reconnect_pref,
+    int32_t conn_state, LpSeedReuseHostStep* out);
+/* Exact PR87 strings by index (see docs). */
+LpStatus lp_seed_reuse_string(int32_t index,
+    const char** out_text);
+
 }
 #endif
 

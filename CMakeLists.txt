@@ -2997,3 +2997,15 @@ add_executable(capability_gone_harness
     tools/capability_gone_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(capability_gone_harness PRIVATE include)
+
+# seed_reuse_handover_harness — mirror cycle 431
+# (Dec 10, 2026): Android PR87 d51a1c19 never re-POST a
+# consumed seed capability, fail fast on permanent 4xx,
+# escalate failed UDP rebind cleanly. Pure resolvers
+# computed FOR REAL by the stub; NO Qt/session/HTTP/socket
+# verb (D-C431-1). CONTRACT CHECK ONLY (see
+# docs/C431-SEED-REUSE-HANDOVER-PARAMETERS.md).
+add_executable(seed_reuse_handover_harness
+    tools/seed_reuse_handover_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(seed_reuse_handover_harness PRIVATE include)
