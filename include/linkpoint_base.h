@@ -60525,6 +60525,247 @@ LpStatus lp_filament_upload_constant(int32_t index,
 LpStatus lp_filament_upload_string(int32_t index,
     const char** out_text);
 
+/* ---- Mirror cycle 440: shared WaterMaterialDriver
+ * (Android PR61 cd40b9cb, parents 46ea14d6+2c319446,
+ * 9 files +521/-553). New WaterMaterialDriver.kt
+ * (+319) dedupes EnvironmentRenderer (-268) and
+ * WaterPrimRenderer (-220): ONE driver per water
+ * plane owns water.mat + underwater.mat instances,
+ * all sampler bindings and every shared uniform;
+ * WorldRenderer +14/-6 fans env/refraction binds to
+ * both waters through helpers; 5 guard tests move
+ * their assertions to the driver. Linux has no
+ * Qt/Filament water surface in src/ yet, so this is
+ * a pure state/plan contract for the future Qt 6 +
+ * Filament/Vulkan shell, contract-only labelled.
+ * D-C440-1: texture/UUID identity is an int64 token
+ * (-1 = null/absent); the shell passes identities it
+ * already owns, never dereferenced here.
+ * D-C440-2: core-computed values (WaterGlint,
+ * WaterPrimRefraction.resolve, WaterFog, displacer
+ * cuts, setAtmosphereUniforms) enter as inputs —
+ * already contracted in earlier cycles; this cycle
+ * pins WHERE they are written, not their math.
+ * D-C440-3: no Qt/Filament/Vulkan/GPU verb declared.
+ * D-C440-4: prim water now also gets uSunUp=1 at
+ * init (region-only before PR61; driver init is
+ * shared) — mirrored as-is, flagged.
+ * D-C440-5: underwaterApplied flips even when the
+ * renderable instance is 0 (no setMaterialInstanceAt
+ * call) — mirrored as-is.
+ * D-C440-6: bindRefractionMap reuses
+ * resolveEnvironmentMapBind (identity gate) and
+ * always clampLinearSampler, never materials.sampler.
+ * Base untouched (U-67); driver is a base candidate.
+ * See docs/C440-WATER-MATERIAL-DRIVER-PARAMETERS.md. */
+#define LP_WATER_DISPLACER_REGION 0
+#define LP_WATER_DISPLACER_PRIMS  1
+#define LP_WATER_SAMPLER_REPEAT_MIP 0 /* materials.sampler */
+#define LP_WATER_SAMPLER_CLAMP_LINEAR 1
+/* WaterSurfaceParams: required fields caller-filled;
+ * defaults: next=current, blend 0, mode/depth/
+ * dispersion absent, turbulence 0, dynamicWaves
+ * true, caustics 0, volumetric false, displacers
+ * empty. displacer_target has NO default. */
+typedef struct LpWaterSurfaceParams {
+    float fog_r, fog_g, fog_b, fog_density;
+    double fog_modifier;
+    float fresnel_scale, fresnel_offset;
+    float time_seconds, pixel_angle, water_height;
+    float wave_dir1_x, wave_dir1_y;
+    float wave_dir2_x, wave_dir2_y;
+    float normal_scale_map_x, normal_scale_map_y;
+    float normal_scale_map_z;
+    int64_t normal_map_current, normal_map_next;
+    float water_blend;
+    double blur_multiplier;
+    float refraction_above, refraction_below;
+    int32_t refraction_mode_present;
+    int32_t refraction_mode; /* opaque RefractionMode */
+    int32_t refraction_depth_present;
+    float refraction_depth;
+    int32_t dispersion_present;
+    float dispersion;
+    float turbulence;
+    int32_t dynamic_waves;
+    float caustics;
+    int32_t volumetric_lighting;
+    int32_t displacer_count;
+    int32_t displacer_target; /* LP_WATER_DISPLACER_* */
+} LpWaterSurfaceParams;
+LpStatus lp_water_surface_params_defaults(
+    int64_t normal_map_current, int32_t displacer_target,
+    LpWaterSurfaceParams* out);
+/* Region population (EnvironmentRenderer): EEP water
+ * w + next-normal cross-fade + waterBlend, REGION
+ * cuts; turbulence/dynamic/caustics/volumetric and
+ * refraction mode/depth/dispersion stay default. */
+LpStatus lp_water_params_region(
+    const LpWaterSurfaceParams* in,
+    LpWaterSurfaceParams* out);
+/* Prim population (WaterPrimRenderer): description p,
+ * wind dirs, scaled time (caller), next=current,
+ * blend 0, PRIMS cuts; absent optionals:
+ * turbulence/caustics 0, dynamicWaves true unless
+ * explicitly false, volumetric true only if true.
+ * has_* flags model Kotlin nullability. */
+typedef struct LpWaterPrimOptionals {
+    int32_t has_turbulence; float turbulence;
+    int32_t has_dynamic_waves; int32_t dynamic_waves;
+    int32_t has_caustics; float caustics;
+    int32_t has_volumetric; int32_t volumetric;
+} LpWaterPrimOptionals;
+LpStatus lp_water_params_prim(
+    const LpWaterSurfaceParams* in,
+    const LpWaterPrimOptionals* opt,
+    LpWaterSurfaceParams* out);
+/* Driver state (one per water plane). */
+typedef struct LpWaterDriverState {
+    int32_t underwater_applied;
+    int64_t applied_normal_id, applied_normal_tex;
+    int64_t applied_normal2_id, applied_normal2_tex;
+    int32_t normal_enabled;
+    int64_t applied_env_tex;   /* -1 null */
+    int64_t applied_refr_tex;  /* -1 null */
+} LpWaterDriverState;
+typedef struct LpWaterDriverInit {
+    float frequency[4], phase[4], amplitude[4];
+    float direction01[4], direction23[4];
+    float normal_scale, sun_up;
+    int64_t normal_map_tex, normal_map2_tex; /* -1 white */
+    float use_normal_map, water_blend;
+    int64_t env_tex; float use_env; /* -1 white cubemap */
+    int64_t refr_tex; float use_refraction;
+    float refr_offset, refr_eta, refr_dispersion;
+    float refr_depth;
+    float dynamic_waves, turbulence, caustics;
+    float displacer_count;
+    float uw_light_dir[3], uw_volumetric;
+    int32_t env_sampler, refr_sampler;
+    /* init seeding binds (mid-session creation) */
+    int32_t seed_env_changed, seed_refr_changed;
+} LpWaterDriverInit;
+/* init: wave tables + explicit matc defaults (never
+ * rely on unconfirmed matc reflection defaults),
+ * white placeholders, then seed env/refraction. */
+LpStatus lp_water_driver_init(int64_t initial_env_tex,
+    int64_t initial_refr_tex, LpWaterDriverState* state,
+    LpWaterDriverInit* out);
+typedef struct LpWaterBindPlan {
+    int32_t changed;     /* 0 = write nothing */
+    int64_t bind_tex;    /* -1 = white placeholder */
+    float use_flag;
+    int32_t sampler;     /* LP_WATER_SAMPLER_* */
+} LpWaterBindPlan;
+/* Identity-gated binds; null restores white +
+ * flag 0. Env: repeat-mip sampler, white cubemap.
+ * Refraction: clamp-linear always (D-C440-6). */
+LpStatus lp_water_driver_bind_env(
+    LpWaterDriverState* state, int64_t tex,
+    LpWaterBindPlan* out);
+LpStatus lp_water_driver_bind_refraction(
+    LpWaterDriverState* state, int64_t tex,
+    LpWaterBindPlan* out);
+/* Per-sync inputs computed by core/earlier contracts
+ * (D-C440-2). normal tex tokens: -1 = not uploaded. */
+typedef struct LpWaterUpdateInputs {
+    float light_dir[3], light_diffuse[3];
+    float sun_ambient[3], moon_ambient[3];
+    int32_t sun_up;
+    float camera[3];
+    int64_t normal_cur_tex, normal_next_tex;
+    int32_t displacer_cut_count; /* cutsForLevel size */
+    float roughness, reflection_lod, specular[3];
+    float refr_offset, refr_eta; int32_t refr_eta_present;
+    float refr_dispersion, refr_depth;
+    float uw_fog_density; /* modifiedWaterFogDensity */
+    float uw_fog_ks;      /* waterFogKS(lightDirZ) */
+    int32_t entity_instance_present; /* inst != 0 */
+    int32_t want_underwater;
+} LpWaterUpdateInputs;
+typedef struct LpWaterUpdatePlan {
+    /* water.mat writes, in driver order groups */
+    float fog_color[3], fog_density;
+    float fresnel_scale, fresnel_offset;
+    float light_dir[3], light_color[3];
+    float surface_ambient[3]; /* sun or moon by sun_up */
+    float camera_pos[3], time_seconds, pixel_angle;
+    float water_height;
+    int32_t displacer_cut_count, displacer_target;
+    float wave_dir1[2], wave_dir2[2];
+    float normal_scale_map[3], water_blend;
+    float turbulence, dynamic_waves, caustics;
+    /* normal bind actions */
+    int32_t bind_normal; int64_t normal_tex;
+    int32_t bind_normal2; int64_t normal2_tex;
+    int32_t write_use_normal; float use_normal;
+    float roughness, reflection_lod, specular[3];
+    int32_t camera_below_water; /* resolve() arg */
+    float refr_offset, refr_eta; /* eta absent -> 0 */
+    float refr_dispersion, refr_depth;
+    /* underwater.mat: all 9 uniforms every sync */
+    float uw_fog_color[3], uw_fog_density, uw_fog_ks;
+    float uw_water_height, uw_camera_pos[3];
+    float uw_surface_ambient[3], uw_light_color[3];
+    float uw_light_dir[3], uw_volumetric;
+    /* material swap */
+    int32_t swap;        /* want != applied */
+    int32_t swap_call;   /* swap && instance present */
+    int32_t swap_to_underwater;
+    int32_t is_underwater; /* after update */
+} LpWaterUpdatePlan;
+LpStatus lp_water_driver_update(
+    LpWaterDriverState* state,
+    const LpWaterSurfaceParams* params,
+    const LpWaterUpdateInputs* in,
+    LpWaterUpdatePlan* out);
+typedef struct LpWaterDestroyTexPlan {
+    int32_t rebind_normal; int64_t normal_tex;
+    int32_t rebind_normal2; int64_t normal2_tex;
+    int32_t write_use_normal; float use_normal;
+} LpWaterDestroyTexPlan;
+/* onBeforeDestroyTexture: rebind samplers referencing
+ * old to replacement (or white, clearing id+enabled
+ * when replacement null). No match = no writes. */
+LpStatus lp_water_driver_on_before_destroy_texture(
+    LpWaterDriverState* state, int64_t old_tex,
+    int64_t replacement_tex, LpWaterDestroyTexPlan* out);
+/* destroy(): water instance then underwater. */
+LpStatus lp_water_driver_destroy_plan(int32_t steps[2]);
+/* WorldRenderer fan-out: kind 0 env, 1 refraction.
+ * Forwards region then prim; same tex both;
+ * identity gates make repeats no-ops; null env
+ * unbind must precede reflections.uninstall. */
+typedef struct LpWaterWorldBindPlan {
+    int32_t forward_region, forward_prim;
+    int64_t tex;
+    int32_t unbind_before_uninstall; /* env && null */
+} LpWaterWorldBindPlan;
+LpStatus lp_water_world_bind_plan(int32_t kind,
+    int64_t tex, LpWaterWorldBindPlan* out);
+#define LP_WDG_DRIVER_CAUSTICS   (1<<0)
+#define LP_WDG_DRIVER_DYNAMIC    (1<<1)
+#define LP_WDG_DRIVER_VOLUMETRIC (1<<2)
+#define LP_WDG_DRIVER_REFR_BIND  (1<<3)
+#define LP_WDG_DRIVER_REFR_CLAMP (1<<4)
+#define LP_WDG_DELEGATES         (1<<5)
+#define LP_WDG_NO_DIRECT_REFR    (1<<6)
+#define LP_WDG_WORLD_FANOUT      (1<<7)
+#define LP_WDG_ALL               ((1<<8)-1)
+/* Static guard, 5 Android guard tests translated.
+ * file_kind 0 driver, 1 region, 2 prim, 3 world.
+ * Flags are evaluated on any source; harness checks
+ * the per-kind expected set + mutated sources. */
+LpStatus lp_water_driver_guard_audit(const char* source,
+    int32_t file_kind, int32_t* out_flags);
+LpStatus lp_water_driver_constant(int32_t index,
+    int64_t* out);
+/* 0 files 9, 1 additions 521, 2 deletions 553,
+ * 3 driver lines 319, 4 guard tests 5,
+ * 5 underwater uniforms 9, 6 params fields 32 */
+LpStatus lp_water_driver_string(int32_t index,
+    const char** out_text);
+
 }
 #endif
 

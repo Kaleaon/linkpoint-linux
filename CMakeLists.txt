@@ -3108,3 +3108,15 @@ add_executable(filament_upload_seam_harness
     tools/filament_upload_seam_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(filament_upload_seam_harness PRIVATE include)
+
+# water_material_driver_harness — mirror cycle 440
+# (Dec 11, 2026): Android PR61 cd40b9cb shared
+# WaterMaterialDriver deduping region/prim water.
+# Pure state/plans computed FOR REAL by the stub;
+# NO Qt/Filament/Vulkan/GPU verb (D-C440-3).
+# CONTRACT CHECK ONLY (see
+# docs/C440-WATER-MATERIAL-DRIVER-PARAMETERS.md).
+add_executable(water_material_driver_harness
+    tools/water_material_driver_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(water_material_driver_harness PRIVATE include)

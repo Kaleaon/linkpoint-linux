@@ -17023,3 +17023,14 @@ Verified: filament_upload_seam_harness 417/417 [ok]; full suite TOTAL 28676 [ok]
 
 PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); FilamentTextureUploads.cpp seam + Qt/Filament renderer wiring; live texture-upload/glow-grading leg.
 Push record (cycle 439): local commit 1df9a0221945883911cfb9790977e337c7c7d5dc (tree 97a38e6ea6450b77c9472cb6465bc9024be965b8), pushed to Kaleaon/linkpoint-linux main as 2d858da0a2a14be67a329dad3b98080eb3ea9a18 (remote tree == local tree, verified by api_push_linkpoint_linux.py; remote head read fresh before pushing was 46ed176551d54747df7bd70bb29f50904f9b9d80, its tree df03cb53 == local parent tree — no push race; ref PATCHed after the expected create-ref 422; remote commit + 7-file list re-read after = 2d858da0).
+
+## Mirror cycle 440 (Dec 11, 2026) — shared WaterMaterialDriver (PR #61), LANDED
+Target: Android PR #61 merge cd40b9cb1656423855ad607c738889000666d9db (parents 46ea14d6 + 2c319446, 9 files +521/-553), read exact via PAT route (gh.py GET, GH_LIMIT=1000000, uppercase) plus WaterNormalBind.kt at that commit. Linux translation: no Qt/Filament water surface in src/ — pure contract for the future Qt 6 + Filament/Vulkan shell, contract-only labelled.
+
+Landed: C440 contract (WaterSurfaceParams 32 fields + defaults, region/prim population incl. absent-optional rules, driver init wave tables + explicit matc defaults + white placeholders + mid-session seeding, identity-gated env/refraction binds with clamp-linear refraction D-C440-6, per-sync update plan incl. sun/moon ambient, normal-bind lifecycle both-slots/cross-fade/unbind, glint/refraction inputs D-C440-2, all 9 underwater uniforms, swap gating incl. instance-0 flag flip D-C440-5, onBeforeDestroyTexture rebind, destroy order, WorldRenderer fan-out + unbind-before-uninstall, guard audit translating the 5 moved Android guard tests; D-C440-1-D-C440-6, prim uSunUp=1 init delta flagged D-C440-4); tools/water_material_driver_harness.cpp (233 checks) + stub; docs/C440-WATER-MATERIAL-DRIVER-PARAMETERS.md; CMakeLists.txt target; README.md (168 harnesses / 28909 checks).
+
+Deliberately NOT declared: Qt/Filament/Vulkan/GPU verb (D-C440-3 — contract labelled, Qt wiring catch-up). Base untouched (U-67); driver/params are base candidates.
+
+Verified: water_material_driver_harness 233/233 [ok]; full suite TOTAL 28909 [ok] across 168 harnesses (28676 cycle-439 baseline + 233 new — exact), 0 [FAIL], zero compile warnings, all exits 0, unanchored [ok] grep. Nothing downloaded; disk 67 GB at start.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt/Filament WaterMaterialDriver.cpp + region/prim renderer wiring; live region+prim water leg.

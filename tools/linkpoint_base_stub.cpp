@@ -49066,4 +49066,347 @@ LpStatus lp_filament_upload_string(int32_t index,
     *out_text = kS[index]; return LP_OK;
 }
 
+/* ---- Mirror cycle 440: shared WaterMaterialDriver
+ * pure model (Android PR61 cd40b9cb). Computes the
+ * driver state/plans FOR REAL; no Qt/Filament verb
+ * (D-C440-3). Tokens: -1 = null (D-C440-1). */
+LpStatus lp_water_surface_params_defaults(
+    int64_t normal_map_current, int32_t displacer_target,
+    LpWaterSurfaceParams* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    if (displacer_target != LP_WATER_DISPLACER_REGION &&
+        displacer_target != LP_WATER_DISPLACER_PRIMS)
+        return LP_INVALID_ARGUMENT;
+    *out = LpWaterSurfaceParams{};
+    out->normal_map_current = normal_map_current;
+    out->normal_map_next = normal_map_current;
+    out->dynamic_waves = 1;
+    out->displacer_target = displacer_target;
+    return LP_OK;
+}
+LpStatus lp_water_params_region(
+    const LpWaterSurfaceParams* in,
+    LpWaterSurfaceParams* out) {
+    if (!in || !out) return LP_INVALID_ARGUMENT;
+    *out = *in;
+    out->displacer_target = LP_WATER_DISPLACER_REGION;
+    out->refraction_mode_present = 0;
+    out->refraction_depth_present = 0;
+    out->dispersion_present = 0;
+    out->turbulence = 0; out->dynamic_waves = 1;
+    out->caustics = 0; out->volumetric_lighting = 0;
+    return LP_OK;
+}
+LpStatus lp_water_params_prim(
+    const LpWaterSurfaceParams* in,
+    const LpWaterPrimOptionals* opt,
+    LpWaterSurfaceParams* out) {
+    if (!in || !opt || !out) return LP_INVALID_ARGUMENT;
+    *out = *in;
+    out->normal_map_next = in->normal_map_current;
+    out->water_blend = 0;
+    out->displacer_target = LP_WATER_DISPLACER_PRIMS;
+    out->turbulence = opt->has_turbulence ? opt->turbulence : 0;
+    out->dynamic_waves = !opt->has_dynamic_waves ||
+        opt->dynamic_waves;
+    out->caustics = opt->has_caustics ? opt->caustics : 0;
+    out->volumetric_lighting =
+        opt->has_volumetric && opt->volumetric;
+    return LP_OK;
+}
+static LpStatus wmd_bind(int64_t* applied, int64_t tex,
+    int32_t sampler, LpWaterBindPlan* out) {
+    if (!applied || !out) return LP_INVALID_ARGUMENT;
+    *out = LpWaterBindPlan{};
+    out->sampler = sampler;
+    out->bind_tex = -1;
+    if (tex == *applied) return LP_OK; /* identity gate */
+    out->changed = 1;
+    out->bind_tex = tex;
+    out->use_flag = tex != -1 ? 1.0f : 0.0f;
+    *applied = tex;
+    return LP_OK;
+}
+LpStatus lp_water_driver_init(int64_t initial_env_tex,
+    int64_t initial_refr_tex, LpWaterDriverState* state,
+    LpWaterDriverInit* out) {
+    if (!state || !out) return LP_INVALID_ARGUMENT;
+    *state = LpWaterDriverState{};
+    state->applied_normal_id = -1;
+    state->applied_normal_tex = -1;
+    state->applied_normal2_id = -1;
+    state->applied_normal2_tex = -1;
+    state->applied_env_tex = -1;
+    state->applied_refr_tex = -1;
+    *out = LpWaterDriverInit{};
+    const float freq[4] = {17.951958f, 12.566371f,
+        8.975979f, 15.707963f};
+    const float phase[4] = {1.73f, 0.64f, 1.27f, 0.9f};
+    const float amp[4] = {0.5f, 0.5f, 0.3f, 0.4f};
+    const float d01[4] = {1.f, 0.3f, 0.4f, 0.75f};
+    const float d23[4] = {-0.5f, 0.7f, 0.63f, -0.3f};
+    for (int i = 0; i < 4; i++) {
+        out->frequency[i] = freq[i]; out->phase[i] = phase[i];
+        out->amplitude[i] = amp[i];
+        out->direction01[i] = d01[i];
+        out->direction23[i] = d23[i];
+    }
+    out->normal_scale = 0.06f; out->sun_up = 1;
+    out->normal_map_tex = -1; out->normal_map2_tex = -1;
+    out->env_tex = -1; out->refr_tex = -1;
+    out->refr_depth = 1; out->dynamic_waves = 1;
+    out->uw_light_dir[2] = 1;
+    out->env_sampler = LP_WATER_SAMPLER_REPEAT_MIP;
+    out->refr_sampler = LP_WATER_SAMPLER_CLAMP_LINEAR;
+    LpWaterBindPlan p;
+    lp_water_driver_bind_env(state, initial_env_tex, &p);
+    out->seed_env_changed = p.changed;
+    if (p.changed) {
+        out->env_tex = p.bind_tex; out->use_env = p.use_flag;
+    }
+    lp_water_driver_bind_refraction(state,
+        initial_refr_tex, &p);
+    out->seed_refr_changed = p.changed;
+    if (p.changed) {
+        out->refr_tex = p.bind_tex;
+        out->use_refraction = p.use_flag;
+    }
+    return LP_OK;
+}
+LpStatus lp_water_driver_bind_env(
+    LpWaterDriverState* state, int64_t tex,
+    LpWaterBindPlan* out) {
+    if (!state) return LP_INVALID_ARGUMENT;
+    return wmd_bind(&state->applied_env_tex, tex,
+        LP_WATER_SAMPLER_REPEAT_MIP, out);
+}
+LpStatus lp_water_driver_bind_refraction(
+    LpWaterDriverState* state, int64_t tex,
+    LpWaterBindPlan* out) {
+    if (!state) return LP_INVALID_ARGUMENT;
+    return wmd_bind(&state->applied_refr_tex, tex,
+        LP_WATER_SAMPLER_CLAMP_LINEAR, out);
+}
+LpStatus lp_water_driver_update(
+    LpWaterDriverState* state,
+    const LpWaterSurfaceParams* params,
+    const LpWaterUpdateInputs* in,
+    LpWaterUpdatePlan* out) {
+    if (!state || !params || !in || !out)
+        return LP_INVALID_ARGUMENT;
+    *out = LpWaterUpdatePlan{};
+    out->fog_color[0] = params->fog_r;
+    out->fog_color[1] = params->fog_g;
+    out->fog_color[2] = params->fog_b;
+    out->fog_density = params->fog_density;
+    out->fresnel_scale = params->fresnel_scale;
+    out->fresnel_offset = params->fresnel_offset;
+    const float* amb = in->sun_up ? in->sun_ambient
+                                  : in->moon_ambient;
+    for (int i = 0; i < 3; i++) {
+        out->light_dir[i] = in->light_dir[i];
+        out->light_color[i] = in->light_diffuse[i];
+        out->surface_ambient[i] = amb[i];
+        out->camera_pos[i] = in->camera[i];
+        out->specular[i] = in->specular[i];
+        out->uw_fog_color[i] = out->fog_color[i];
+        out->uw_camera_pos[i] = in->camera[i];
+        out->uw_surface_ambient[i] = amb[i];
+        out->uw_light_color[i] = in->light_diffuse[i];
+        out->uw_light_dir[i] = in->light_dir[i];
+    }
+    out->time_seconds = params->time_seconds;
+    out->pixel_angle = params->pixel_angle;
+    out->water_height = params->water_height;
+    out->displacer_cut_count = in->displacer_cut_count;
+    out->displacer_target = params->displacer_target;
+    out->wave_dir1[0] = params->wave_dir1_x;
+    out->wave_dir1[1] = params->wave_dir1_y;
+    out->wave_dir2[0] = params->wave_dir2_x;
+    out->wave_dir2[1] = params->wave_dir2_y;
+    out->normal_scale_map[0] = params->normal_scale_map_x;
+    out->normal_scale_map[1] = params->normal_scale_map_y;
+    out->normal_scale_map[2] = params->normal_scale_map_z;
+    out->water_blend = params->water_blend;
+    out->turbulence = params->turbulence;
+    out->dynamic_waves = params->dynamic_waves ? 1 : 0;
+    out->caustics = params->caustics;
+    /* bindNormalMaps via resolveWaterNormalBind
+     * (exact, WaterNormalBind.kt at cd40b9cb):
+     * current not ready -> use=false; current ready,
+     * next not -> current id/tex bound to BOTH slots;
+     * both ready -> current + next. */
+    const int64_t cur_id = params->normal_map_current;
+    const int64_t nxt_id_in = params->normal_map_next;
+    const int64_t cur_tex = in->normal_cur_tex;
+    const int64_t nxt_tex = nxt_id_in != cur_id
+        ? in->normal_next_tex : cur_tex;
+    const int use = cur_tex != -1;
+    const int64_t nxt_id = nxt_tex != -1 ? nxt_id_in : cur_id;
+    out->normal_tex = -1; out->normal2_tex = -1;
+    if (use) {
+        const int64_t bind_next_tex =
+            nxt_tex != -1 ? nxt_tex : cur_tex;
+        if (state->applied_normal_id != cur_id ||
+            state->applied_normal_tex != cur_tex) {
+            out->bind_normal = 1; out->normal_tex = cur_tex;
+            state->applied_normal_id = cur_id;
+            state->applied_normal_tex = cur_tex;
+        }
+        if (state->applied_normal2_id != nxt_id ||
+            state->applied_normal2_tex != bind_next_tex) {
+            out->bind_normal2 = 1;
+            out->normal2_tex = bind_next_tex;
+            state->applied_normal2_id = nxt_id;
+            state->applied_normal2_tex = bind_next_tex;
+        }
+        if (!state->normal_enabled) {
+            out->write_use_normal = 1; out->use_normal = 1;
+            state->normal_enabled = 1;
+        }
+    } else if (state->normal_enabled) {
+        out->bind_normal = 1; out->bind_normal2 = 1;
+        out->write_use_normal = 1; out->use_normal = 0;
+        state->normal_enabled = 0;
+        state->applied_normal_id = -1;
+        state->applied_normal_tex = -1;
+        state->applied_normal2_id = -1;
+        state->applied_normal2_tex = -1;
+    }
+    out->roughness = in->roughness;
+    out->reflection_lod = in->reflection_lod;
+    out->camera_below_water =
+        in->camera[2] < params->water_height;
+    out->refr_offset = in->refr_offset;
+    out->refr_eta = in->refr_eta_present ? in->refr_eta : 0;
+    out->refr_dispersion = in->refr_dispersion;
+    out->refr_depth = in->refr_depth;
+    out->uw_fog_density = in->uw_fog_density;
+    out->uw_fog_ks = in->uw_fog_ks;
+    out->uw_water_height = params->water_height;
+    out->uw_volumetric = params->volumetric_lighting ? 1 : 0;
+    if (in->want_underwater != state->underwater_applied) {
+        out->swap = 1;
+        out->swap_call = in->entity_instance_present;
+        out->swap_to_underwater = in->want_underwater;
+        state->underwater_applied = in->want_underwater;
+    }
+    out->is_underwater = state->underwater_applied;
+    return LP_OK;
+}
+LpStatus lp_water_driver_on_before_destroy_texture(
+    LpWaterDriverState* state, int64_t old_tex,
+    int64_t replacement_tex, LpWaterDestroyTexPlan* out) {
+    if (!state || !out) return LP_INVALID_ARGUMENT;
+    *out = LpWaterDestroyTexPlan{};
+    out->normal_tex = -1; out->normal2_tex = -1;
+    if (state->applied_normal_tex != old_tex &&
+        state->applied_normal2_tex != old_tex)
+        return LP_OK;
+    if (state->applied_normal_tex == old_tex) {
+        out->rebind_normal = 1;
+        out->normal_tex = replacement_tex;
+        state->applied_normal_tex = replacement_tex;
+        if (replacement_tex == -1)
+            state->applied_normal_id = -1;
+    }
+    if (state->applied_normal2_tex == old_tex) {
+        out->rebind_normal2 = 1;
+        out->normal2_tex = replacement_tex;
+        state->applied_normal2_tex = replacement_tex;
+        if (replacement_tex == -1)
+            state->applied_normal2_id = -1;
+    }
+    if (replacement_tex == -1 && state->normal_enabled) {
+        out->write_use_normal = 1; out->use_normal = 0;
+        state->normal_enabled = 0;
+    }
+    return LP_OK;
+}
+LpStatus lp_water_driver_destroy_plan(int32_t steps[2]) {
+    if (!steps) return LP_INVALID_ARGUMENT;
+    steps[0] = 1; /* destroy waterMi */
+    steps[1] = 2; /* destroy underwaterMi */
+    return LP_OK;
+}
+LpStatus lp_water_world_bind_plan(int32_t kind,
+    int64_t tex, LpWaterWorldBindPlan* out) {
+    if (!out || (kind != 0 && kind != 1))
+        return LP_INVALID_ARGUMENT;
+    *out = LpWaterWorldBindPlan{};
+    out->forward_region = 1; out->forward_prim = 1;
+    out->tex = tex;
+    out->unbind_before_uninstall = kind == 0 && tex == -1;
+    return LP_OK;
+}
+LpStatus lp_water_driver_guard_audit(const char* source,
+    int32_t file_kind, int32_t* out_flags) {
+    if (!source || !out_flags || file_kind < 0 ||
+        file_kind > 3) return LP_INVALID_ARGUMENT;
+    const std::string s(source);
+    auto has = [&](const char* n) {
+        return s.find(n) != std::string::npos; };
+    int32_t f = 0;
+    if (has("waterMi.setParameter(\"uCaustics\", params.caustics)"))
+        f |= LP_WDG_DRIVER_CAUSTICS;
+    if (has("waterMi.setParameter(\"uDynamicWaves\", 1f)") &&
+        has("waterMi.setParameter(\"uDynamicWaves\", if (params.dynamicWaves) 1f else 0f)"))
+        f |= LP_WDG_DRIVER_DYNAMIC;
+    if (has("underwaterMi.setParameter(\"uVolumetric\", if (params.volumetricLighting) 1f else 0f)") &&
+        has("underwaterMi.setParameter(\"uLightDir\""))
+        f |= LP_WDG_DRIVER_VOLUMETRIC;
+    if (has("fun bindRefractionMap(texture: Texture?)") &&
+        has("resolveEnvironmentMapBind(texture, appliedRefractionMap)") &&
+        has("WaterPrimRefraction.resolve(") &&
+        has("waterMi.setParameter(\"uRefractionOffset\", refraction.offsetScale)") &&
+        has("waterMi.setParameter(\"uRefractionEta\", refraction.eta ?: 0f)") &&
+        has("waterMi.setParameter(\"uRefractionDispersion\", refraction.dispersion)") &&
+        has("waterMi.setParameter(\"uRefractionDepth\", refraction.depthMeters)"))
+        f |= LP_WDG_DRIVER_REFR_BIND;
+    if (has("waterMi.setParameter(\"uRefractionMap\", bind.texture, materials.clampLinearSampler)") &&
+        has("waterMi.setParameter(\"uRefractionMap\", materials.white, materials.clampLinearSampler)") &&
+        !has("setParameter(\"uRefractionMap\", bind.texture, materials.sampler)") &&
+        !has("setParameter(\"uRefractionMap\", materials.white, materials.sampler)"))
+        f |= LP_WDG_DRIVER_REFR_CLAMP;
+    if (has("caustics = p.caustics ?: 0f") ||
+        has("volumetricLighting = p.volumetricLighting == true") ||
+        has("pw.water.bindRefractionMap(texture)") ||
+        has("waterDriver.bindRefractionMap(texture)") ||
+        has("WaterMaterialDriver(engine, materials, gpuTextures)"))
+        f |= LP_WDG_DELEGATES;
+    if (!has("setParameter(\"uRefractionMap\""))
+        f |= LP_WDG_NO_DIRECT_REFR;
+    if (has("environmentRenderer.bindEnvironmentMap(texture)") &&
+        has("waterPrimRenderer.bindEnvironmentMap(texture)") &&
+        has("bindWaterEnvironmentMap(null)") &&
+        has("bindWaterRefractionMap(activeMonoRefraction)") &&
+        has("environmentRenderer.bindRefractionMap(texture)") &&
+        has("waterPrimRenderer.bindRefractionMap(texture)"))
+        f |= LP_WDG_WORLD_FANOUT;
+    *out_flags = f;
+    return LP_OK;
+}
+LpStatus lp_water_driver_constant(int32_t index,
+    int64_t* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    static const int64_t kC[7] = {9,521,553,319,5,9,32};
+    if (index < 0 || index > 6) return LP_INVALID_ARGUMENT;
+    *out = kC[index]; return LP_OK;
+}
+LpStatus lp_water_driver_string(int32_t index,
+    const char** out_text) {
+    if (!out_text) return LP_INVALID_ARGUMENT;
+    static const char* kS[] = {
+        "WaterMaterialDriver.kt", "WaterSurfaceParams",
+        "water.mat", "underwater.mat", "uNormalMap",
+        "uNormalMap2", "uEnvironmentMap", "uRefractionMap",
+        "clampLinearSampler", "bindWaterEnvironmentMap",
+        "bindWaterRefractionMap", "isUnderwater",
+        "onBeforeDestroyTexture", "WaterMaterialDriver.cpp",
+    };
+    if (index < 0 || index >= (int32_t)(sizeof(kS)/sizeof(kS[0])))
+        return LP_INVALID_ARGUMENT;
+    *out_text = kS[index]; return LP_OK;
+}
+
 } // extern "C"
