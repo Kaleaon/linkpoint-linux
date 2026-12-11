@@ -16891,3 +16891,14 @@ Verified: safe_list_item_harness 149/149 [ok]; full suite TOTAL 19446 [ok] acros
 
 PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt delegate wiring for inventory/outfits/AO/account rows; live narrow-window/large-font leg.
 Push record (cycle 428): local commit 6f3161b54d8e1e68ea07242f0e59c73ec486d726 (tree 68177e4fc3d2a817817ef2a622f07a6089c64071), pushed to Kaleaon/linkpoint-linux main as 0835f6dfb5f24562e9640643c16c407647623029 (remote tree == local tree, verified by api_push_linkpoint_linux.py; remote head read fresh before pushing was 68b9ca7ec97f3483372188332c62549844bd3cc7, its tree 911576f4 == local parent tree — no push race; ref PATCHed after the expected create-ref 422; remote commit + 7-file list re-read after = 0835f6df).
+
+## Mirror cycle 429 (Dec 10, 2026) — GPU skinning alpha/BoM/fullbright/Bento + VB churn, LANDED
+Target: Android PR #73 merge bc125f746fff99584c5265a09986681705402681 (19 files +1591/-162), read exact via PAT route (commit JSON GH_LIMIT=1000000 + WorldRenderOptimization.kt at that commit). Linux translation: Filament/Vulkan .mat variants verbatim under materials/, pure C++ policy resolvers; GLES leg Android-only, intent (per-face compaction, pooled staging) mirrored, caps 56/24 named.
+
+Landed: C429 contract (hidden/BoM/fullbright/PBR eligibility order, CPU fallback only when needed skinned variant unavailable; bone cap 255, canUse gate, system-avatar gate lit+mask; dispatch variant/cutoff/transparent-priority; compactFaceJoints first-seen/eps/out-of-range/zero-active + flattenCompactedPalette scratch reuse; tangent-quat SNORM16 packing, dynamic stride-28 packing + bounds, double-buffer VB plan grow-only/alternating; LitSkinned masked+cutoff key, UnlitSkinned key, RiggedMesh maxBonesLimit key, baseColorFactor alpha product; .mat facts; decisions D-C429-1-D-C429-6); materials/prim_lit_skinned_mask.mat + materials/prim_unlit_skinned.mat; tools/gpu_skinning_harness.cpp (209 checks) + stub (pure, NO Qt/Filament/session/socket verb); docs/C429-GPU-SKINNING-PARAMETERS.md; CMakeLists.txt target; README.md (157 harnesses / 19655 checks).
+
+Deliberately NOT declared: Qt/Filament/session/socket verb (D-C429-1 — no avatar/renderer surface in src/, catch-up); GLES shader symbols (Android-only). FORWARD/BACK untouched. Base untouched (U-67); AvatarRig compaction half is a base candidate.
+
+Verified: gpu_skinning_harness 209/209 [ok]; full suite TOTAL 19655 [ok] across 157 harnesses (19446 cycle-428 baseline + 209 new — exact), 0 [FAIL], zero compile warnings (stub compiled once), all exits 0, unanchored [ok] grep, per-harness counts vs cycle 428 — only the new harness, no drift. Nothing downloaded; disk 67 GB at start.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt/Filament material-compile + bone-upload wiring; live alpha/BoM/fullbright/Bento avatar leg.

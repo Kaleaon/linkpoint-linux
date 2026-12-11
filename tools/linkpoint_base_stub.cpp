@@ -45650,4 +45650,495 @@ LpStatus lp_safe_list_migration_plan(int32_t surface,
     return LP_OK;
 }
 
+
+/* ---- Mirror cycle 429: GPU skinning (PR73) ---- */
+LpStatus lp_gpu_skin_should_hide(int32_t hud,
+    int32_t is_invisible, float alpha, int32_t is_bom,
+    int32_t alpha_mode, int32_t texture_fully_transparent,
+    int32_t* out_hidden) {
+    if (!out_hidden) return LP_INVALID_ARGUMENT;
+    if (hud) { *out_hidden = 0; return LP_OK; }
+    if (is_invisible) { *out_hidden = 1; return LP_OK; }
+    if (alpha_mode == LP_GPU_SKIN_ALPHA_OPAQUE) {
+        *out_hidden = 0; return LP_OK;
+    }
+    if (alpha <= 0.01f) { *out_hidden = 1; return LP_OK; }
+    *out_hidden = (!is_bom && texture_fully_transparent) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_face_requires_cpu(
+    const LpGpuSkinFaceInput* in, int32_t* out_requires_cpu,
+    int32_t* out_needed_variant) {
+    if (!in || !out_requires_cpu || !out_needed_variant)
+        return LP_INVALID_ARGUMENT;
+    int32_t hidden = 0;
+    lp_gpu_skin_should_hide(0, in->is_invisible, in->alpha,
+        in->is_bom, in->alpha_mode,
+        in->texture_fully_transparent, &hidden);
+    int32_t needed;
+    if (hidden) {
+        needed = LP_GPU_SKIN_LIT_MASK;
+        *out_requires_cpu = in->has_masked_skinned_shader ? 0 : 1;
+    } else if (in->is_bom) {
+        const int pbr_opaque =
+            in->alpha_mode == LP_GPU_SKIN_ALPHA_OPAQUE;
+        if (!pbr_opaque && in->alpha < 0.99f) {
+            needed = LP_GPU_SKIN_UNLIT;
+            *out_requires_cpu =
+                in->has_unlit_skinned_shader ? 0 : 1;
+        } else if (in->texture_has_alpha &&
+                   !in->texture_fully_transparent) {
+            needed = LP_GPU_SKIN_LIT_MASK;
+            *out_requires_cpu =
+                in->has_masked_skinned_shader ? 0 : 1;
+        } else {
+            needed = LP_GPU_SKIN_LIT;
+            *out_requires_cpu = 0;
+        }
+    } else if (in->fullbright) {
+        needed = LP_GPU_SKIN_UNLIT;
+        *out_requires_cpu = in->has_unlit_skinned_shader ? 0 : 1;
+    } else {
+        const int mode = in->alpha_mode == LP_GPU_SKIN_ALPHA_NONE
+            ? LP_GPU_SKIN_ALPHA_OPAQUE : in->alpha_mode;
+        if (mode == LP_GPU_SKIN_ALPHA_MASK) {
+            if (in->glow > 0.0f) {
+                needed = LP_GPU_SKIN_UNLIT;
+                *out_requires_cpu =
+                    in->has_unlit_skinned_shader ? 0 : 1;
+            } else {
+                needed = LP_GPU_SKIN_LIT_MASK;
+                *out_requires_cpu =
+                    in->has_masked_skinned_shader ? 0 : 1;
+            }
+        } else if (mode == LP_GPU_SKIN_ALPHA_BLEND) {
+            needed = LP_GPU_SKIN_UNLIT;
+            *out_requires_cpu =
+                in->has_unlit_skinned_shader ? 0 : 1;
+        } else if (in->alpha < 0.99f || in->texture_has_alpha) {
+            needed = LP_GPU_SKIN_UNLIT;
+            *out_requires_cpu =
+                in->has_unlit_skinned_shader ? 0 : 1;
+        } else {
+            needed = LP_GPU_SKIN_LIT;
+            *out_requires_cpu = 0;
+        }
+    }
+    *out_needed_variant = needed;
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_can_use(int32_t enabled,
+    int32_t material_ready, int32_t cpu_skin_required,
+    int32_t bone_count, int32_t all_faces_rigged,
+    int32_t any_face_requires_cpu, int32_t* out_can_use) {
+    if (!out_can_use) return LP_INVALID_ARGUMENT;
+    *out_can_use = (enabled && material_ready &&
+        !cpu_skin_required && bone_count >= 1 &&
+        bone_count <= LP_GPU_SKIN_MAX_BONES &&
+        all_faces_rigged && !any_face_requires_cpu) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_avatar_gate(int32_t enabled,
+    int32_t lit_ready, int32_t mask_ready,
+    int32_t joint_count, int32_t* out_use_gpu,
+    int32_t* out_max_bone_index, int32_t* out_bone_count) {
+    if (!out_use_gpu || !out_max_bone_index || !out_bone_count)
+        return LP_INVALID_ARGUMENT;
+    const int use = (enabled && lit_ready && mask_ready) ? 1 : 0;
+    int32_t max_idx = joint_count - 1;
+    if (max_idx < 0) max_idx = 0;
+    if (max_idx > 255) max_idx = 255;
+    *out_use_gpu = use;
+    *out_max_bone_index = max_idx;
+    *out_bone_count = use ? joint_count : 0;
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_dispatch(const LpGpuSkinFaceInput* in,
+    LpGpuSkinDispatch* out) {
+    if (!in || !out) return LP_INVALID_ARGUMENT;
+    int32_t req_cpu = 0, needed = LP_GPU_SKIN_LIT;
+    lp_gpu_skin_face_requires_cpu(in, &req_cpu, &needed);
+    int32_t hidden = 0;
+    lp_gpu_skin_should_hide(0, in->is_invisible, in->alpha,
+        in->is_bom, in->alpha_mode,
+        in->texture_fully_transparent, &hidden);
+    out->cutoff = 0.0f;
+    if (hidden) out->cutoff = 1.0f;
+    else if (needed == LP_GPU_SKIN_LIT_MASK)
+        out->cutoff = in->has_resolved_cutoff
+            ? in->resolved_alpha_cutoff : 0.5f;
+    out->variant = req_cpu ? LP_GPU_SKIN_CPU_FALLBACK : needed;
+    out->transparent_priority =
+        out->variant == LP_GPU_SKIN_UNLIT ? 1 : 0;
+    out->shader_path =
+        out->variant == LP_GPU_SKIN_LIT ? "prim_lit_skinned" :
+        out->variant == LP_GPU_SKIN_LIT_MASK
+            ? "prim_lit_skinned_mask" :
+        out->variant == LP_GPU_SKIN_UNLIT
+            ? "prim_unlit_skinned" : "cpu_skinning";
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_compact_face(const int32_t* joints,
+    const float* weights, int32_t vertex_count,
+    int32_t skin_joint_count, int32_t max_bones,
+    int32_t* out_remapped, int32_t* out_active,
+    int32_t* out_active_count) {
+    if (!joints || !weights || !out_remapped || !out_active ||
+        !out_active_count)
+        return LP_INVALID_ARGUMENT;
+    *out_active_count = -1;
+    if (skin_joint_count <= 0 || max_bones <= 0 ||
+        vertex_count <= 0)
+        return LP_INVALID_ARGUMENT;
+    /* oldToNew on stack via static cap: skin joints can be
+     * large; use a bounded heap-free two-pass: first collect
+     * active in first-seen order (<=max_bones), checking
+     * membership in out_active (small by construction). */
+    int32_t active_count = 0;
+    for (int32_t v = 0; v < vertex_count; v++) {
+        for (int32_t k = 0; k < 4; k++) {
+            const float w = weights[v * 4 + k];
+            if (w <= 1e-6f) continue;
+            const int32_t orig = joints[v * 4 + k];
+            if (orig < 0 || orig >= skin_joint_count) continue;
+            int32_t found = 0;
+            for (int32_t i = 0; i < active_count; i++)
+                if (out_active[i] == orig) { found = 1; break; }
+            if (!found) {
+                if (active_count >= max_bones)
+                    return LP_INVALID_ARGUMENT;
+                out_active[active_count++] = orig;
+            }
+        }
+    }
+    if (active_count == 0) {
+        out_active[0] = 0;
+        active_count = 1;
+    }
+    for (int32_t v = 0; v < vertex_count; v++) {
+        for (int32_t k = 0; k < 4; k++) {
+            const float w = weights[v * 4 + k];
+            int32_t mapped = 0;
+            if (w > 1e-6f) {
+                const int32_t orig = joints[v * 4 + k];
+                if (orig >= 0 && orig < skin_joint_count) {
+                    for (int32_t i = 0; i < active_count; i++)
+                        if (out_active[i] == orig) {
+                            mapped = i; break;
+                        }
+                }
+            }
+            out_remapped[v * 4 + k] = mapped;
+        }
+    }
+    *out_active_count = active_count;
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_flatten_compacted(
+    const float* full_palette, int32_t full_count,
+    const int32_t* active, int32_t active_count,
+    float* out, int32_t out_capacity, int32_t* out_needed,
+    int32_t* out_reused) {
+    if (!full_palette || !active || !out_needed || !out_reused ||
+        active_count < 0)
+        return LP_INVALID_ARGUMENT;
+    const int32_t needed = active_count * 16;
+    *out_needed = needed;
+    *out_reused = (out && out_capacity >= needed) ? 1 : 0;
+    if (!*out_reused) return LP_OK;
+    for (int32_t i = 0; i < active_count; i++) {
+        const int32_t src = active[i];
+        if (src >= 0 && src < full_count)
+            std::memcpy(out + i * 16, full_palette + src * 16,
+                16 * sizeof(float));
+    }
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_pack_normal_quat(float nx_in, float ny_in,
+    float nz_in, int16_t out_quat[4]) {
+    if (!out_quat) return LP_INVALID_ARGUMENT;
+    float nx, ny, nz;
+    const float len_sq = nx_in * nx_in + ny_in * ny_in +
+        nz_in * nz_in;
+    if (len_sq > 1e-12f) {
+        const float inv = 1.0f / std::sqrt(len_sq);
+        nx = nx_in * inv; ny = ny_in * inv; nz = nz_in * inv;
+    } else { nx = 0.0f; ny = 0.0f; nz = 1.0f; }
+    float tx, ty, tz;
+    if (std::fabs(nz) < 0.999f) { tx = -ny; ty = nx; tz = 0.0f; }
+    else { tx = 0.0f; ty = -nz; tz = ny; }
+    const float t_len = std::sqrt(tx * tx + ty * ty + tz * tz);
+    if (t_len > 1e-6f) {
+        const float inv_t = 1.0f / t_len;
+        tx *= inv_t; ty *= inv_t; tz *= inv_t;
+    } else { tx = 1.0f; ty = 0.0f; tz = 0.0f; }
+    const float bx = ny * tz - nz * ty;
+    const float by = nz * tx - nx * tz;
+    const float bz = nx * ty - ny * tx;
+    const float m00 = tx, m01 = bx, m02 = nx;
+    const float m10 = ty, m11 = by, m12 = ny;
+    const float m20 = tz, m21 = bz, m22 = nz;
+    const float trace = m00 + m11 + m22;
+    float qx, qy, qz, qw;
+    if (trace > 0.0f) {
+        const float s = std::sqrt(trace + 1.0f) * 2.0f;
+        qw = 0.25f * s; qx = (m21 - m12) / s;
+        qy = (m02 - m20) / s; qz = (m10 - m01) / s;
+    } else if (m00 > m11 && m00 > m22) {
+        const float s = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
+        qw = (m21 - m12) / s; qx = 0.25f * s;
+        qy = (m01 + m10) / s; qz = (m02 + m20) / s;
+    } else if (m11 > m22) {
+        const float s = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
+        qw = (m02 - m20) / s; qx = (m01 + m10) / s;
+        qy = 0.25f * s; qz = (m12 + m21) / s;
+    } else {
+        const float s = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
+        qw = (m10 - m01) / s; qx = (m02 + m20) / s;
+        qy = (m12 + m21) / s; qz = 0.25f * s;
+    }
+    const float q_len = std::sqrt(qx * qx + qy * qy + qz * qz +
+        qw * qw);
+    if (q_len > 1e-6f) {
+        const float inv_q = 1.0f / q_len;
+        qx *= inv_q; qy *= inv_q; qz *= inv_q; qw *= inv_q;
+    } else { qx = 0.0f; qy = 0.0f; qz = 0.0f; qw = 1.0f; }
+    if (qw < 0.0f) { qx = -qx; qy = -qy; qz = -qz; qw = -qw; }
+    const float scale = 32767.0f;
+    const float min_bias = 1.0f / scale;
+    if (qw < min_bias) {
+        qw = min_bias;
+        const float s2 = std::sqrt(
+            std::max(0.0f, 1.0f - min_bias * min_bias));
+        const float xyz_len = std::sqrt(qx * qx + qy * qy +
+            qz * qz);
+        if (xyz_len > 1e-6f) {
+            const float k = s2 / xyz_len;
+            qx *= k; qy *= k; qz *= k;
+        }
+    }
+    auto clamp16 = [](float v, int32_t lo) -> int16_t {
+        int32_t r = (int32_t)std::lround(v);
+        if (r < lo) r = lo;
+        if (r > 32767) r = 32767;
+        return (int16_t)r;
+    };
+    out_quat[0] = clamp16(qx * scale, -32767);
+    out_quat[1] = clamp16(qy * scale, -32767);
+    out_quat[2] = clamp16(qz * scale, -32767);
+    out_quat[3] = clamp16(qw * scale, 1);
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_pack_dynamic(const float* positions,
+    const float* normals, int32_t normals_len,
+    const float* uvs, int32_t uvs_len,
+    int32_t vertex_count, int32_t expected_vertex_count,
+    uint8_t* out, int32_t out_capacity,
+    float out_center[3], float out_half[3],
+    int32_t* out_bytes) {
+    if (!positions || !out || !out_center || !out_half ||
+        !out_bytes)
+        return LP_INVALID_ARGUMENT;
+    if (vertex_count <= 0 ||
+        vertex_count != expected_vertex_count ||
+        out_capacity < vertex_count * LP_GPU_SKIN_STRIDE)
+        return LP_INVALID_ARGUMENT;
+    float min_x = 3.4028235e38f, min_y = min_x, min_z = min_x;
+    float max_x = -min_x, max_y = -min_x, max_z = -min_x;
+    for (int32_t i = 0; i < vertex_count; i++) {
+        uint8_t* dst = out + i * LP_GPU_SKIN_STRIDE;
+        const float x = positions[i * 3];
+        const float y = positions[i * 3 + 1];
+        const float z = positions[i * 3 + 2];
+        std::memcpy(dst, &x, 4);
+        std::memcpy(dst + 4, &y, 4);
+        std::memcpy(dst + 8, &z, 4);
+        const int has_n = normals && i * 3 + 2 < normals_len;
+        int16_t quat[4];
+        lp_gpu_skin_pack_normal_quat(
+            has_n ? normals[i * 3] : 0.0f,
+            has_n ? normals[i * 3 + 1] : 0.0f,
+            has_n ? normals[i * 3 + 2] : 1.0f, quat);
+        std::memcpy(dst + 12, quat, 8);
+        const int has_uv = uvs && i * 2 + 1 < uvs_len;
+        const float u = has_uv ? uvs[i * 2] : 0.0f;
+        const float v = has_uv ? uvs[i * 2 + 1] : 0.0f;
+        std::memcpy(dst + 20, &u, 4);
+        std::memcpy(dst + 24, &v, 4);
+        if (x < min_x) min_x = x;
+        if (y < min_y) min_y = y;
+        if (z < min_z) min_z = z;
+        if (x > max_x) max_x = x;
+        if (y > max_y) max_y = y;
+        if (z > max_z) max_z = z;
+    }
+    out_center[0] = (min_x + max_x) / 2.0f;
+    out_center[1] = (min_y + max_y) / 2.0f;
+    out_center[2] = (min_z + max_z) / 2.0f;
+    out_half[0] = std::max((max_x - min_x) / 2.0f, 1e-4f);
+    out_half[1] = std::max((max_y - min_y) / 2.0f, 1e-4f);
+    out_half[2] = std::max((max_z - min_z) / 2.0f, 1e-4f);
+    *out_bytes = vertex_count * LP_GPU_SKIN_STRIDE;
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_dynamic_buffer_plan(
+    int32_t current_capacity, int32_t byte_count,
+    int32_t next_index, LpGpuSkinDynamicBufferPlan* out) {
+    if (!out || byte_count <= 0) return LP_INVALID_ARGUMENT;
+    const int alloc = current_capacity < byte_count;
+    int32_t idx = alloc ? 0 : (next_index & 1);
+    out->allocate_pair = alloc ? 1 : 0;
+    out->use_index = idx;
+    out->next_index = idx ^ 1;
+    out->capacity = alloc ? byte_count : current_capacity;
+    return LP_OK;
+}
+static float c429_get_or(const float* a, int32_t len,
+    int32_t i, float dflt) {
+    return (a && i < len) ? a[i] : dflt;
+}
+LpStatus lp_gpu_skin_lit_key_build(int32_t masked,
+    float cutoff, float glow, const float* color,
+    int32_t color_len, int64_t texture_native,
+    float repeat_u, float repeat_v, float offset_u,
+    float offset_v, float rotation, float roughness,
+    float metallic, const float* base_color,
+    int32_t base_color_len, const float* emissive,
+    int32_t emissive_len, int64_t normal_native,
+    int64_t mr_native, int64_t emissive_native,
+    int32_t double_sided, LpGpuSkinLitKey* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->masked = masked; out->cutoff = cutoff;
+    out->glow = glow;
+    for (int i = 0; i < 4; i++) {
+        out->color[i] = c429_get_or(color, color_len, i, 1.0f);
+        out->base_color[i] =
+            c429_get_or(base_color, base_color_len, i, 1.0f);
+    }
+    for (int i = 0; i < 3; i++)
+        out->emissive[i] =
+            c429_get_or(emissive, emissive_len, i, 0.0f);
+    out->texture_native = texture_native;
+    out->repeat_u = repeat_u; out->repeat_v = repeat_v;
+    out->offset_u = offset_u; out->offset_v = offset_v;
+    out->rotation = rotation; out->roughness = roughness;
+    out->metallic = metallic;
+    out->normal_native = normal_native;
+    out->mr_native = mr_native;
+    out->emissive_native = emissive_native;
+    out->double_sided = double_sided;
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_unlit_key_build(const float* color,
+    int32_t color_len, float glow, int32_t fullbright,
+    int64_t texture_native, float repeat_u, float repeat_v,
+    float offset_u, float offset_v, float rotation,
+    int32_t double_sided, LpGpuSkinUnlitKey* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    for (int i = 0; i < 4; i++)
+        out->color[i] = c429_get_or(color, color_len, i, 1.0f);
+    out->glow = glow; out->fullbright = fullbright;
+    out->texture_native = texture_native;
+    out->repeat_u = repeat_u; out->repeat_v = repeat_v;
+    out->offset_u = offset_u; out->offset_v = offset_v;
+    out->rotation = rotation;
+    out->double_sided = double_sided;
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_lit_key_equal(const LpGpuSkinLitKey* a,
+    const LpGpuSkinLitKey* b, int32_t* out_equal) {
+    if (!a || !b || !out_equal) return LP_INVALID_ARGUMENT;
+    int eq = a->masked == b->masked && a->cutoff == b->cutoff &&
+        a->glow == b->glow &&
+        a->texture_native == b->texture_native &&
+        a->repeat_u == b->repeat_u &&
+        a->repeat_v == b->repeat_v &&
+        a->offset_u == b->offset_u &&
+        a->offset_v == b->offset_v &&
+        a->rotation == b->rotation &&
+        a->roughness == b->roughness &&
+        a->metallic == b->metallic &&
+        a->normal_native == b->normal_native &&
+        a->mr_native == b->mr_native &&
+        a->emissive_native == b->emissive_native &&
+        a->double_sided == b->double_sided;
+    for (int i = 0; i < 4 && eq; i++)
+        eq = a->color[i] == b->color[i] &&
+            a->base_color[i] == b->base_color[i];
+    for (int i = 0; i < 3 && eq; i++)
+        eq = a->emissive[i] == b->emissive[i];
+    *out_equal = eq ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_unlit_key_equal(
+    const LpGpuSkinUnlitKey* a, const LpGpuSkinUnlitKey* b,
+    int32_t* out_equal) {
+    if (!a || !b || !out_equal) return LP_INVALID_ARGUMENT;
+    int eq = a->glow == b->glow &&
+        a->fullbright == b->fullbright &&
+        a->texture_native == b->texture_native &&
+        a->repeat_u == b->repeat_u &&
+        a->repeat_v == b->repeat_v &&
+        a->offset_u == b->offset_u &&
+        a->offset_v == b->offset_v &&
+        a->rotation == b->rotation &&
+        a->double_sided == b->double_sided;
+    for (int i = 0; i < 4 && eq; i++)
+        eq = a->color[i] == b->color[i];
+    *out_equal = eq ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_rigged_key_equal(
+    const LpGpuSkinRiggedKey* a,
+    const LpGpuSkinRiggedKey* b, int32_t* out_equal) {
+    if (!a || !b || !out_equal) return LP_INVALID_ARGUMENT;
+    *out_equal = (a->asset_hi == b->asset_hi &&
+        a->asset_lo == b->asset_lo && a->lod_id == b->lod_id &&
+        a->max_bone_index == b->max_bone_index &&
+        a->max_bones_limit == b->max_bones_limit) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_base_color_factor(const float app[4],
+    const float resolved[4], float out[4]) {
+    if (!app || !resolved || !out) return LP_INVALID_ARGUMENT;
+    for (int i = 0; i < 4; i++) out[i] = app[i] * resolved[i];
+    return LP_OK;
+}
+LpStatus lp_gpu_skin_mat_info(int32_t variant,
+    LpGpuSkinMatInfo* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->requires_bone_indices = 1;
+    out->requires_bone_weights = 1;
+    out->double_sided = 0;
+    out->depth_write = 1;
+    switch (variant) {
+        case LP_GPU_SKIN_LIT:
+            out->name = "prim_lit_skinned";
+            out->shading_model = "lit";
+            out->blending = "opaque";
+            out->parameter_count = -1; /* pre-existing, not in PR73 */
+            break;
+        case LP_GPU_SKIN_LIT_MASK:
+            out->name = "prim_lit_skinned_mask";
+            out->shading_model = "lit";
+            out->blending = "masked";
+            out->mask_threshold = 0.5f;
+            out->parameter_count = 15;
+            break;
+        case LP_GPU_SKIN_UNLIT:
+            out->name = "prim_unlit_skinned";
+            out->shading_model = "unlit";
+            out->blending = "transparent";
+            out->depth_write = 0;
+            out->parameter_count = 10;
+            break;
+        default: return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
+
 } // extern "C"

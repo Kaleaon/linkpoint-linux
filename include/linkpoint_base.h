@@ -58181,6 +58181,237 @@ typedef struct LpSafeListMigrationPlan {
 LpStatus lp_safe_list_migration_plan(int32_t surface,
     LpSafeListMigrationPlan* out);
 
+/* ---- Mirror cycle 429: GPU skinning for alpha/BoM/
+ * fullbright/Bento + dynamic VB churn elimination
+ * (Android PR #73 bc125f746fff99584c5265a09986681705402681,
+ * 19 files +1591/-162). New prim_lit_skinned_mask.mat
+ * (lit/masked/0.5) + prim_unlit_skinned.mat (unlit/
+ * transparent/depthWrite=false, uFullbright/uGlow), both
+ * vertexDomain object, requires uv0/tangents/boneIndices/
+ * boneWeights; faceRequiresCpuSkinning rewritten so a
+ * face falls back ONLY when its needed skinned variant is
+ * unavailable; system avatar body GPU-skinned (gate =
+ * enabled && primLitSkinned && primLitSkinnedMask, bone
+ * palette upload on pose-revision change, no VB re-upload);
+ * AvatarRig compactFaceJoints/flattenCompactedPalette
+ * (+109 core, base candidate — base untouched, U-67);
+ * Geometry double-buffered dynamic VB + pure tangent-quat
+ * packing (no JNI SurfaceOrientation, zero steady-state
+ * allocateDirect); LitSkinned key gains masked+cutoff,
+ * new UnlitSkinned key, RiggedMesh key gains
+ * maxBonesLimit=255; baseColorFactor alpha now
+ * app*resolved. GLES leg is Android-only: its intent
+ * (per-face joint compaction under a bone cap, pooled
+ * staging) is translated, caps 56/24 kept as named
+ * constants; Linux Filament/Vulkan cap is 255.
+ * Linux translation (D-C429-1): no avatar/renderer surface
+ * in src/ yet, so pure C++ policy resolvers + the two
+ * .mat files under materials/ (same Filament material
+ * language on Vulkan); Qt/Filament wiring is catch-up.
+ * D-C429-2: bone cap 255 (ubyte indices), 1..255 eligible.
+ * D-C429-3: BoM dispatch before fullbright (Android order).
+ * D-C429-4: hidden faces use masked cutoff 1.0, never a
+ * non-skinned material on a GPU-skinned entity; missing
+ * masked shader => CPU-skin-required + force sync.
+ * D-C429-5: dynamic VB pair grows only when capacity <
+ * byteCount, alternates xor 1, freed on destroy.
+ * D-C429-6: prim_unlit_skinned counts as blend for
+ * transparent priority (with prim_blend). */
+#define LP_GPU_SKIN_MAX_BONES 255
+#define LP_GPU_SKIN_GLES_ES3_MAX_BONES 56
+#define LP_GPU_SKIN_GLES_ES2_MAX_BONES 24
+#define LP_GPU_SKIN_STRIDE 28
+#define LP_GPU_SKIN_SKIN_STRIDE 20
+#define LP_GPU_SKIN_WEIGHT_EPSILON_X1000000 1
+enum LpGpuSkinAlphaMode {
+    LP_GPU_SKIN_ALPHA_NONE = -1,
+    LP_GPU_SKIN_ALPHA_OPAQUE = 0,
+    LP_GPU_SKIN_ALPHA_MASK = 1,
+    LP_GPU_SKIN_ALPHA_BLEND = 2
+};
+enum LpGpuSkinVariant {
+    LP_GPU_SKIN_LIT = 0,
+    LP_GPU_SKIN_LIT_MASK = 1,
+    LP_GPU_SKIN_UNLIT = 2,
+    LP_GPU_SKIN_CPU_FALLBACK = 3
+};
+typedef struct LpGpuSkinFaceInput {
+    int32_t fullbright; float alpha; int32_t is_invisible;
+    int32_t is_bom; int32_t texture_has_alpha;
+    int32_t texture_fully_transparent;
+    int32_t alpha_mode; /* LpGpuSkinAlphaMode */
+    float glow;
+    int32_t has_masked_skinned_shader;
+    int32_t has_unlit_skinned_shader;
+    float resolved_alpha_cutoff; int32_t has_resolved_cutoff;
+} LpGpuSkinFaceInput;
+/* shouldHideTransparentFace exact: hud never; invisible
+ * always; PBR OPAQUE never; alpha<=0.01; else
+ * !isBom && textureFullyTransparent. */
+LpStatus lp_gpu_skin_should_hide(int32_t hud,
+    int32_t is_invisible, float alpha, int32_t is_bom,
+    int32_t alpha_mode, int32_t texture_fully_transparent,
+    int32_t* out_hidden);
+/* faceRequiresCpuSkinning exact order: hidden->masked;
+ * BoM (!pbrOpaque && alpha<0.99 -> unlit; texAlpha &&
+ * !fullyTransparent -> masked; else GPU); fullbright->
+ * unlit; MASK glow>0->unlit else masked; BLEND->unlit;
+ * OPAQUE/none alpha<0.99||texAlpha->unlit else GPU.
+ * out_needed_variant is the variant that would serve it. */
+LpStatus lp_gpu_skin_face_requires_cpu(
+    const LpGpuSkinFaceInput* in, int32_t* out_requires_cpu,
+    int32_t* out_needed_variant);
+/* canUseOpaqueGpuSkinning exact: enabled && materialReady
+ * && !cpuRequired && boneCount in 1..255 && allFacesRigged
+ * && !anyFaceRequiresCpu. */
+LpStatus lp_gpu_skin_can_use(int32_t enabled,
+    int32_t material_ready, int32_t cpu_skin_required,
+    int32_t bone_count, int32_t all_faces_rigged,
+    int32_t any_face_requires_cpu, int32_t* out_can_use);
+/* System-avatar gate: enabled && lit && mask (unlit NOT
+ * required); maxIdx = clamp(jointCount-1, 0, 255);
+ * boneCount reported = jointCount when GPU else 0. */
+LpStatus lp_gpu_skin_avatar_gate(int32_t enabled,
+    int32_t lit_ready, int32_t mask_ready,
+    int32_t joint_count, int32_t* out_use_gpu,
+    int32_t* out_max_bone_index, int32_t* out_bone_count);
+/* Dispatch (WorldRenderer order) -> variant + cutoff +
+ * transparent-priority flag (unlit counts as blend).
+ * Hidden cutoff 1.0; masked cutoff = resolved ?: 0.5.
+ * Needed shader unavailable => CPU_FALLBACK. */
+typedef struct LpGpuSkinDispatch {
+    int32_t variant; float cutoff;
+    int32_t transparent_priority;
+    const char* shader_path;
+} LpGpuSkinDispatch;
+LpStatus lp_gpu_skin_dispatch(const LpGpuSkinFaceInput* in,
+    LpGpuSkinDispatch* out);
+/* compactFaceJoints exact: weighted (w>1e-6) in-range
+ * joints only, first-seen order; >maxBones distinct =>
+ * LP_INVALID_ARGUMENT with out_active_count = -1 (CPU
+ * fallback); zero active => joint 0 alone; unweighted /
+ * out-of-range slots remap to 0; weights untouched.
+ * Buffers: joints/weights/remapped vertex_count*4,
+ * active max_bones. */
+LpStatus lp_gpu_skin_compact_face(const int32_t* joints,
+    const float* weights, int32_t vertex_count,
+    int32_t skin_joint_count, int32_t max_bones,
+    int32_t* out_remapped, int32_t* out_active,
+    int32_t* out_active_count);
+/* flattenCompactedPalette: needed = active*16 floats,
+ * column-major copy per active index; out-of-range index
+ * leaves its slot untouched; scratch reused iff capacity
+ * >= needed (out_reused), else nothing written and
+ * needed still reported (caller allocates). */
+LpStatus lp_gpu_skin_flatten_compacted(
+    const float* full_palette, int32_t full_count,
+    const int32_t* active, int32_t active_count,
+    float* out, int32_t out_capacity, int32_t* out_needed,
+    int32_t* out_reused);
+/* packNormalToTangentQuatShort4 exact: zero normal =>
+ * (0,0,1); |nz|<0.999 tangent branch else x branch;
+ * qw forced positive, min bias 1/32767, xyz rescaled;
+ * SNORM16 round, xyz clamp +-32767, qw clamp 1..32767. */
+LpStatus lp_gpu_skin_pack_normal_quat(float nx, float ny,
+    float nz, int16_t out_quat[4]);
+/* packDynamicVerticesInto: stride 28 (pos f32x3, quat
+ * i16x4, uv f32x2), missing normal/uv defaults
+ * (0,0,1)/(0,0); bounds centre + half extents floored
+ * 1e-4. vertex_count<=0 or short buffer invalid
+ * (updateVertices guard; count mismatch also invalid
+ * at the caller, modelled by expected_vertex_count). */
+LpStatus lp_gpu_skin_pack_dynamic(const float* positions,
+    const float* normals, int32_t normals_len,
+    const float* uvs, int32_t uvs_len,
+    int32_t vertex_count, int32_t expected_vertex_count,
+    uint8_t* out, int32_t out_capacity,
+    float out_center[3], float out_half[3],
+    int32_t* out_bytes);
+/* nextDynamicVertexBuffer plan: alloc pair iff no pair
+ * (capacity 0) or capacity < byte_count; on alloc index
+ * resets 0 then alternates xor 1; steady state zero
+ * allocations. */
+typedef struct LpGpuSkinDynamicBufferPlan {
+    int32_t allocate_pair; int32_t use_index;
+    int32_t next_index; int32_t capacity;
+} LpGpuSkinDynamicBufferPlan;
+LpStatus lp_gpu_skin_dynamic_buffer_plan(
+    int32_t current_capacity, int32_t byte_count,
+    int32_t next_index, LpGpuSkinDynamicBufferPlan* out);
+/* Cache keys. LitSkinned: masked+cutoff FIRST (new),
+ * then glow, color RGBA, textureNative, repeat/offset/
+ * rotation, roughness, metallic, baseColor RGBA,
+ * emissive RGB, normal/mr/emissive natives, doubleSided.
+ * UnlitSkinned: color RGBA, glow, fullbright,
+ * textureNative, repeat/offset/rotation, doubleSided.
+ * Appearance arrays use getOrElse defaults (color/base
+ * 1, emissive 0) via the builders. Equality is exact
+ * (float bits via ==, as Kotlin data class). */
+typedef struct LpGpuSkinLitKey {
+    int32_t masked; float cutoff; float glow;
+    float color[4]; int64_t texture_native;
+    float repeat_u; float repeat_v;
+    float offset_u; float offset_v; float rotation;
+    float roughness; float metallic; float base_color[4];
+    float emissive[3]; int64_t normal_native;
+    int64_t mr_native; int64_t emissive_native;
+    int32_t double_sided;
+} LpGpuSkinLitKey;
+typedef struct LpGpuSkinUnlitKey {
+    float color[4]; float glow; int32_t fullbright;
+    int64_t texture_native; float repeat_u; float repeat_v;
+    float offset_u; float offset_v; float rotation;
+    int32_t double_sided;
+} LpGpuSkinUnlitKey;
+LpStatus lp_gpu_skin_lit_key_build(int32_t masked,
+    float cutoff, float glow, const float* color,
+    int32_t color_len, int64_t texture_native,
+    float repeat_u, float repeat_v, float offset_u,
+    float offset_v, float rotation, float roughness,
+    float metallic, const float* base_color,
+    int32_t base_color_len, const float* emissive,
+    int32_t emissive_len, int64_t normal_native,
+    int64_t mr_native, int64_t emissive_native,
+    int32_t double_sided, LpGpuSkinLitKey* out);
+LpStatus lp_gpu_skin_unlit_key_build(const float* color,
+    int32_t color_len, float glow, int32_t fullbright,
+    int64_t texture_native, float repeat_u, float repeat_v,
+    float offset_u, float offset_v, float rotation,
+    int32_t double_sided, LpGpuSkinUnlitKey* out);
+LpStatus lp_gpu_skin_lit_key_equal(const LpGpuSkinLitKey* a,
+    const LpGpuSkinLitKey* b, int32_t* out_equal);
+LpStatus lp_gpu_skin_unlit_key_equal(
+    const LpGpuSkinUnlitKey* a, const LpGpuSkinUnlitKey* b,
+    int32_t* out_equal);
+/* RiggedMesh geometry key: asset + lod + maxBoneIndex +
+ * maxBonesLimit (default 255, new field). Avatar body
+ * asset UUID 00000000-0000-4000-8000-0000a0a7a700,
+ * lod "body". lod compared as caller-interned id. */
+#define LP_GPU_SKIN_AVATAR_BODY_ASSET_HI 0x0000000000004000LL
+#define LP_GPU_SKIN_AVATAR_BODY_ASSET_LO \
+    (int64_t)0x80000000a0a7a700ULL
+typedef struct LpGpuSkinRiggedKey {
+    int64_t asset_hi; int64_t asset_lo; int32_t lod_id;
+    int32_t max_bone_index; int32_t max_bones_limit;
+} LpGpuSkinRiggedKey;
+LpStatus lp_gpu_skin_rigged_key_equal(
+    const LpGpuSkinRiggedKey* a,
+    const LpGpuSkinRiggedKey* b, int32_t* out_equal);
+/* baseColorFactor = app.color * resolved.baseColor, all
+ * four channels (alpha product is the PR73 fix). */
+LpStatus lp_gpu_skin_base_color_factor(const float app[4],
+    const float resolved[4], float out[4]);
+/* .mat variant facts (materials/prim_*.mat parity). */
+typedef struct LpGpuSkinMatInfo {
+    const char* name; const char* shading_model;
+    const char* blending; int32_t depth_write;
+    float mask_threshold; int32_t requires_bone_indices;
+    int32_t requires_bone_weights; int32_t double_sided;
+    int32_t parameter_count;
+} LpGpuSkinMatInfo;
+LpStatus lp_gpu_skin_mat_info(int32_t variant,
+    LpGpuSkinMatInfo* out);
+
 }
 #endif
 

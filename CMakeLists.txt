@@ -2974,3 +2974,15 @@ add_executable(safe_list_item_harness
     tools/safe_list_item_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(safe_list_item_harness PRIVATE include)
+
+# gpu_skinning_harness — mirror cycle 429
+# (Dec 10, 2026): Android PR73 bc125f74 GPU skinning
+# alpha/BoM/fullbright/Bento + dynamic VB churn.
+# Pure resolvers computed FOR REAL by the stub; NO
+# Qt/Filament/session/socket verb (D-C429-1). CONTRACT
+# CHECK ONLY (see
+# docs/C429-GPU-SKINNING-PARAMETERS.md).
+add_executable(gpu_skinning_harness
+    tools/gpu_skinning_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(gpu_skinning_harness PRIVATE include)
