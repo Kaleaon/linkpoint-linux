@@ -16999,3 +16999,14 @@ Verified: swapchain_lifecycle_harness 1815/1815 [ok]; full suite TOTAL 28046 [ok
 
 PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt QWindow/QTimer/Filament coordinator wiring; live hide/expose/resize + stalled-backend leg on Linux hardware.
 Push record (cycle 437): local commit 6d9745ea5c4b3adb504b131df935bc04c7fc9a61 (tree 28a7fa8656be29269f080ae25c6415b2a89d4eac), pushed to Kaleaon/linkpoint-linux main as 7ec5a94600ab91f0bb7800406f50a80b56f8c73a (remote tree == local tree, verified by api_push_linkpoint_linux.py; remote head read fresh before pushing was d18def107ccfd050b8c6ca68713b8068fa7ecff8, its tree e6fb321c == local parent tree — no push race; ref PATCHed after the expected create-ref 422; remote commit + 7-file list re-read after = 7ec5a946).
+
+## Mirror cycle 438 (Dec 11, 2026) — weather_precip.mat GLSL ES 3.00 fix (PR #63), LANDED
+Target: Android PR #63 merge e3118eced080e630a28cb6dcabab593f97370035 (parents facb66d0 + e922b6d7, 2 files +116/-6; issue 47), read exact via PAT route (gh.py GET, GH_LIMIT=1000000, uppercase; full fixed .mat fetched at that commit). Linux had no weather material/renderer surface — material + pure contract, contract-only labelled.
+
+Landed: materials/weather_precip.mat verbatim fixed source (flipUV:false preserving signed UV0 corners/UV1 seeds D-C438-1; vertex material.uv0/material.uv1, getUV* fragment-only D-C438-2; active->dropActive both stages, GLSL ES 3.00 reserved word D-C438-3); C438 C ABI contract (lp_weather_precip_audit 16 flags + counts, 11 WeatherRenderer uniforms exact name/type, lp_weather_precip_eval shader math step/size/near-keep/fades/kind alphas/final clamp/discard/premultiply, constants/strings; D-C438-1-D-C438-6); tools/weather_precip_harness.cpp (213 checks, Android WeatherPrecipMaterialTest vectors + mutated-source regressions) + stub; docs/C438-WEATHER-PRECIP-PARAMETERS.md; CMakeLists.txt target; README.md (166 harnesses / 28259 checks).
+
+Deliberately NOT declared: Qt/Filament/Vulkan/GPU verb (D-C438-4 — contract labelled, Qt wiring catch-up). Base untouched (U-67).
+
+Verified: weather_precip_harness 213/213 [ok]; full suite TOTAL 28259 [ok] across 166 harnesses (28046 cycle-437 baseline + 213 new — exact), 0 [FAIL], zero compile warnings, all exits 0, unanchored [ok] grep. Nothing downloaded; disk 67 GB at start.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); desktop filamat compile of the .mat; Qt WeatherRenderer wiring; live rain/snow/sleet leg.

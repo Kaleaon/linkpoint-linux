@@ -48645,4 +48645,169 @@ LpStatus lp_swapchain_string(int32_t index,
     *out_text = kStrings[index]; return LP_OK;
 }
 
+
+/* ---- Mirror cycle 438: weather_precip audit/eval ---- */
+namespace {
+bool wprecip_contains(const std::string& s, const char* needle) {
+    return s.find(needle) != std::string::npos;
+}
+int wprecip_count_word(const std::string& s, const char* word) {
+    int n = 0; size_t pos = 0; size_t wl = std::strlen(word);
+    while ((pos = s.find(word, pos)) != std::string::npos) {
+        bool left = pos == 0 || !(std::isalnum((unsigned char)s[pos-1]) || s[pos-1]=='_');
+        size_t e = pos + wl;
+        bool right = e >= s.size() || !(std::isalnum((unsigned char)s[e]) || s[e]=='_');
+        if (left && right) n++;
+        pos = e;
+    }
+    return n;
+}
+int wprecip_count_sub(const std::string& s, const char* needle) {
+    int n = 0; size_t pos = 0; size_t wl = std::strlen(needle);
+    while ((pos = s.find(needle, pos)) != std::string::npos) { n++; pos += wl; }
+    return n;
+}
+double wprecip_clamp(double v, double lo, double hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+double wprecip_smoothstep(double lo, double hi, double x) {
+    double t = wprecip_clamp((x - lo) / (hi - lo), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+const char* kWprecipNames[11] = {"uCameraPos","uVolumeSize","uTime",
+    "uDensity","uKind","uFallSpeed","uWindDrift","uDropSize",
+    "uSwayAmp","uTint","uLightningBoost"};
+const char* kWprecipTypes[11] = {"float3","float3","float","float",
+    "float","float","float2","float2","float","float3","float"};
+} // namespace
+LpStatus lp_weather_precip_audit(const char* source,
+    LpWeatherPrecipAudit* out) {
+    if (!source || !out) return LP_INVALID_ARGUMENT;
+    std::string raw(source), s;
+    for (size_t i = 0; i < raw.size();) {
+        if (raw.compare(i, 2, "//") == 0) {
+            size_t e = raw.find('\n', i);
+            if (e == std::string::npos) break;
+            i = e;
+        } else s += raw[i++];
+    }
+    std::memset(out, 0, sizeof(*out));
+    size_t vpos = s.find("vertex {");
+    size_t fpos = s.find("fragment {");
+    std::string header = (vpos == std::string::npos) ? s : s.substr(0, vpos);
+    std::string vertex, fragment;
+    if (vpos != std::string::npos && fpos != std::string::npos && fpos > vpos) {
+        vertex = s.substr(vpos, fpos - vpos);
+        fragment = s.substr(fpos);
+    } else if (vpos != std::string::npos) {
+        vertex = s.substr(vpos);
+    }
+    int32_t f = 0;
+    if (wprecip_contains(header, "name : weather_precip")) f |= LP_WPRECIP_F_NAME;
+    if (wprecip_contains(header, "shadingModel : unlit")) f |= LP_WPRECIP_F_SHADING;
+    if (wprecip_contains(header, "blending : transparent")) f |= LP_WPRECIP_F_BLENDING;
+    if (wprecip_contains(header, "vertexDomain : world")) f |= LP_WPRECIP_F_DOMAIN;
+    if (wprecip_contains(header, "depthCulling : true")) f |= LP_WPRECIP_F_DEPTH_CULL;
+    if (wprecip_contains(header, "depthWrite : false")) f |= LP_WPRECIP_F_NO_DEPTH_WRITE;
+    if (wprecip_contains(header, "doubleSided : true")) f |= LP_WPRECIP_F_DOUBLE_SIDED;
+    if (wprecip_contains(header, "flipUV : false")) f |= LP_WPRECIP_F_FLIP_UV_FALSE;
+    if (wprecip_contains(header, "requires : [ uv0, uv1 ]")) f |= LP_WPRECIP_F_REQUIRES;
+    /* parameters: count declarations, match expected name+type */
+    out->param_count = wprecip_count_sub(header, "name : u");
+    std::string compact;
+    for (char c : header) if (!std::isspace((unsigned char)c)) compact += c;
+    int matching = 0;
+    for (int i = 0; i < 11; i++) {
+        std::string decl = std::string("type:") + kWprecipTypes[i] +
+            ",name:" + kWprecipNames[i] + "}";
+        if (wprecip_contains(compact, decl.c_str())) matching++;
+    }
+    out->params_matching = matching;
+    if (out->param_count == 11 && matching == 11) f |= LP_WPRECIP_F_PARAMS;
+    if (wprecip_contains(vertex, "material.uv0") &&
+        wprecip_contains(vertex, "material.uv1")) f |= LP_WPRECIP_F_VERTEX_UV;
+    out->vertex_getuv_count = wprecip_count_sub(vertex, "getUV0(") +
+        wprecip_count_sub(vertex, "getUV1(");
+    if (!vertex.empty() && out->vertex_getuv_count == 0)
+        f |= LP_WPRECIP_F_NO_VERTEX_GETUV;
+    out->reserved_active_count = wprecip_count_word(vertex, "active") +
+        wprecip_count_word(fragment, "active");
+    if (out->reserved_active_count == 0)
+        f |= LP_WPRECIP_F_NO_RESERVED_ACTIVE;
+    out->dropactive_count = wprecip_count_word(vertex, "dropActive") +
+        wprecip_count_word(fragment, "dropActive");
+    if (wprecip_contains(vertex, "dropActive") &&
+        wprecip_contains(fragment, "dropActive")) f |= LP_WPRECIP_F_DROPACTIVE;
+    if (wprecip_contains(fragment, "getUV0()") &&
+        wprecip_contains(fragment, "getUV1()")) f |= LP_WPRECIP_F_FRAGMENT_GETUV;
+    if (wprecip_contains(fragment,
+        "material.baseColor = vec4(litTint * finalAlpha, finalAlpha);"))
+        f |= LP_WPRECIP_F_PREMULTIPLY;
+    out->flags = f;
+    return LP_OK;
+}
+LpStatus lp_weather_precip_param(int32_t index,
+    const char** out_name, const char** out_type) {
+    if (!out_name || !out_type || index < 0 || index > 10)
+        return LP_INVALID_ARGUMENT;
+    *out_name = kWprecipNames[index]; *out_type = kWprecipTypes[index];
+    return LP_OK;
+}
+LpStatus lp_weather_precip_eval(double seed_x, double seed_y,
+    double density, double kind, double corner_x, double corner_y,
+    double dist, double tint_r, double tint_g, double tint_b,
+    double lightning_boost, LpWeatherPrecipEval* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    double d = wprecip_clamp(density, 0.0, 1.0);
+    out->drop_active = (d >= seed_x) ? 1.0 : 0.0; /* step(edge,x) inverted in shader: step(seed.x, clamp) */
+    /* GLSL step(edge, x) = x < edge ? 0 : 1, so
+     * step(seed.x, clamp(density)) is 1 iff clamp >= seed.x */
+    out->size_scale = (0.75 + 0.55 * seed_y) * out->drop_active;
+    out->near_keep = wprecip_smoothstep(0.65, 1.45, dist);
+    double alpha;
+    if (kind < 1.5) {
+        double core = 1.0 - wprecip_smoothstep(0.15, 0.95, std::fabs(corner_x));
+        double tail = 1.0 - wprecip_smoothstep(0.25, 1.0, std::fabs(corner_y));
+        alpha = core * tail * 0.42;
+    } else if (kind < 2.5) {
+        double r = std::sqrt(corner_x*corner_x + corner_y*corner_y);
+        alpha = (1.0 - wprecip_smoothstep(0.15, 0.95, r)) * 0.76;
+    } else {
+        double ax = corner_x * 1.25, ay = corner_y * 0.85;
+        double r = std::sqrt(ax*ax + ay*ay);
+        alpha = (1.0 - wprecip_smoothstep(0.15, 0.95, r)) * 0.52;
+    }
+    out->alpha = alpha;
+    out->near_fade = wprecip_smoothstep(0.85, 2.1, dist);
+    out->far_fade = 1.0 - wprecip_smoothstep(10.0, 16.5, dist);
+    out->final_alpha = wprecip_clamp(alpha * out->drop_active *
+        out->near_fade * out->far_fade * (0.45 + 0.55 * density),
+        0.0, 0.85);
+    out->discard = out->final_alpha < 0.004 ? 1 : 0;
+    double lit = 1.0 + lightning_boost * 0.65;
+    out->base_r = tint_r * lit * out->final_alpha;
+    out->base_g = tint_g * lit * out->final_alpha;
+    out->base_b = tint_b * lit * out->final_alpha;
+    return LP_OK;
+}
+LpStatus lp_weather_precip_constant(int32_t index, double* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    static const double kC[20] = {4,0.80,0.40,0.75,0.55,0.65,1.45,
+        0.85,2.1,10,16.5,0.85,0.004,0.45,0.55,0.65,0.42,0.76,0.52,11};
+    if (index < 0 || index > 19) return LP_INVALID_ARGUMENT;
+    *out = kC[index]; return LP_OK;
+}
+LpStatus lp_weather_precip_string(int32_t index,
+    const char** out_text) {
+    if (!out_text) return LP_INVALID_ARGUMENT;
+    static const char* kS[] = {"weather_precip","unlit",
+        "transparent","world","flipUV","material.uv0",
+        "material.uv1","dropActive","getUV0","getUV1",
+        "active","filamat","GLSL ES 3.00"};
+    if (index < 0 || index >= (int32_t)(sizeof(kS)/sizeof(kS[0])))
+        return LP_INVALID_ARGUMENT;
+    *out_text = kS[index]; return LP_OK;
+}
+
 } // extern "C"

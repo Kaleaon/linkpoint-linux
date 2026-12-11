@@ -3082,3 +3082,16 @@ add_executable(swapchain_lifecycle_harness
     tools/swapchain_lifecycle_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(swapchain_lifecycle_harness PRIVATE include)
+
+# weather_precip_harness — mirror cycle 438
+# (Dec 11, 2026): Android PR63 e3118ece
+# weather_precip.mat GLSL ES 3.00 fix (issue 47):
+# flipUV false, vertex material.uv0/uv1,
+# active->dropActive. Pure audit/eval computed FOR
+# REAL by the stub; NO Qt/Filament/Vulkan/GPU verb
+# (D-C438-4). CONTRACT CHECK ONLY (see
+# docs/C438-WEATHER-PRECIP-PARAMETERS.md).
+add_executable(weather_precip_harness
+    tools/weather_precip_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(weather_precip_harness PRIVATE include)

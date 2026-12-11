@@ -60236,6 +60236,101 @@ LpStatus lp_swapchain_constant(int32_t index,
 LpStatus lp_swapchain_string(int32_t index,
     const char** out_text);
 
+/* ---- Mirror cycle 438: weather_precip.mat GLSL
+ * ES 3.00 fix (Android PR63 e3118ece, issue 47).
+ * Linux has no Qt/Filament weather surface in
+ * src/ yet, so this is the material file itself
+ * (materials/weather_precip.mat, verbatim fixed
+ * Android source) plus a pure audit/eval contract
+ * for the future Qt 6 + Filament/Vulkan shell.
+ * On Linux Filament compiles .mat via filamat
+ * for Vulkan (SPIR-V) and OpenGL (GLSL), not
+ * filamat-android, but the three fixes are
+ * backend-independent Filament material rules:
+ * D-C438-1 flipUV:false preserves signed UV0
+ * quad corners [-0.5,+0.5]^2 and UV1 seeds (the
+ * default flip would mirror corners/seeds);
+ * D-C438-2 vertex stage reads material.uv0 /
+ * material.uv1 on MaterialVertexInputs --
+ * getUV0()/getUV1() exist only in fragment;
+ * D-C438-3 'active' is a GLSL ES 3.00 reserved
+ * keyword, renamed dropActive in BOTH stages
+ * (fragment keeps getUV0()/getUV1()).
+ * D-C438-4: no Qt/Filament/Vulkan/GPU verb is
+ * declared; audit + numeric eval are pure.
+ * D-C438-5: header/parameter contract is exact:
+ * name weather_precip, unlit, transparent, world
+ * vertexDomain, depthCulling true, depthWrite
+ * false, doubleSided true, requires [uv0,uv1],
+ * 11 WeatherRenderer uniforms (see param fn).
+ * D-C438-6: fragment premultiplies RGB by
+ * finalAlpha for transparent blending; discard
+ * below 0.004. Audit flags are independent bits
+ * so a regression names exactly what broke. */
+#define LP_WPRECIP_F_NAME          (1<<0)
+#define LP_WPRECIP_F_SHADING       (1<<1)
+#define LP_WPRECIP_F_BLENDING      (1<<2)
+#define LP_WPRECIP_F_DOMAIN        (1<<3)
+#define LP_WPRECIP_F_DEPTH_CULL    (1<<4)
+#define LP_WPRECIP_F_NO_DEPTH_WRITE (1<<5)
+#define LP_WPRECIP_F_DOUBLE_SIDED  (1<<6)
+#define LP_WPRECIP_F_FLIP_UV_FALSE (1<<7)
+#define LP_WPRECIP_F_REQUIRES      (1<<8)
+#define LP_WPRECIP_F_PARAMS        (1<<9)
+#define LP_WPRECIP_F_VERTEX_UV     (1<<10)
+#define LP_WPRECIP_F_NO_VERTEX_GETUV (1<<11)
+#define LP_WPRECIP_F_NO_RESERVED_ACTIVE (1<<12)
+#define LP_WPRECIP_F_DROPACTIVE    (1<<13)
+#define LP_WPRECIP_F_FRAGMENT_GETUV (1<<14)
+#define LP_WPRECIP_F_PREMULTIPLY   (1<<15)
+#define LP_WPRECIP_F_ALL           ((1<<16)-1)
+typedef struct LpWeatherPrecipAudit {
+    int32_t flags;          /* LP_WPRECIP_F_* */
+    int32_t param_count;    /* declared params */
+    int32_t params_matching;/* of the 11 expected */
+    int32_t reserved_active_count; /* word hits */
+    int32_t vertex_getuv_count;
+    int32_t dropactive_count;
+} LpWeatherPrecipAudit;
+/* Audit .mat source text (NUL-terminated). */
+LpStatus lp_weather_precip_audit(const char* source,
+    LpWeatherPrecipAudit* out);
+/* Expected uniform by index 0..10 (name+type). */
+LpStatus lp_weather_precip_param(int32_t index,
+    const char** out_name, const char** out_type);
+typedef struct LpWeatherPrecipEval {
+    double drop_active;   /* step(seed.x,clamp(density)) */
+    double size_scale;    /* (0.75+0.55*seed.y)*dropActive */
+    double near_keep;     /* smoothstep(0.65,1.45,dist) */
+    double alpha;         /* kind shape alpha */
+    double near_fade;     /* smoothstep(0.85,2.1,dist) */
+    double far_fade;      /* 1-smoothstep(10,16.5,dist) */
+    double final_alpha;   /* clamp(...,0,0.85) */
+    int32_t discard;      /* final_alpha < 0.004 */
+    double base_r, base_g, base_b; /* premultiplied */
+} LpWeatherPrecipEval;
+/* Pure numeric mirror of the shader math.
+ * corner is c=getUV0()*2 in [-1,1]^2. kind:
+ * <1.5 rain, <2.5 snow, else sleet/mist. */
+LpStatus lp_weather_precip_eval(double seed_x,
+    double seed_y, double density, double kind,
+    double corner_x, double corner_y, double dist,
+    double tint_r, double tint_g, double tint_b,
+    double lightning_boost, LpWeatherPrecipEval* out);
+LpStatus lp_weather_precip_constant(int32_t index,
+    double* out);
+/* 0 volume-min 4 1 speed-base 0.80 2 speed-var 0.40
+ * 3 size-base 0.75 4 size-var 0.55 5 near-keep-lo
+ * 0.65 6 near-keep-hi 1.45 7 near-fade-lo 0.85
+ * 8 near-fade-hi 2.1 9 far-fade-lo 10 10 far-fade-hi
+ * 16.5 11 alpha-cap 0.85 12 discard 0.004
+ * 13 density-base 0.45 14 density-var 0.55
+ * 15 lightning-var 0.65 16 rain-alpha 0.42
+ * 17 snow-alpha 0.76 18 sleet-alpha 0.52
+ * 19 param-count 11 */
+LpStatus lp_weather_precip_string(int32_t index,
+    const char** out_text);
+
 }
 #endif
 
