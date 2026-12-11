@@ -16939,3 +16939,14 @@ Verified: inventory_skip_harness 156/156 [ok]; full suite TOTAL 20402 [ok] acros
 
 PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt inventory model wiring; live malformed-record leg against a real region.
 Push record (cycle 432): local commit 736501be124b7af62abe34b027e3c011ea45a860 (tree 68996e712a6ff7e96ac50f396fda3b9e1c20dcea), pushed to Kaleaon/linkpoint-linux main as c04c1bc99b6e69b93ee55a49efaa5ad4664fa86c (remote tree == local tree, verified by api_push_linkpoint_linux.py; remote head read fresh before pushing was 59655f3cd878c3eb2bb7f2c47142e0f733c28caa, its tree 7b894b2a == local parent tree — no push race; ref PATCHed after the expected create-ref 422; remote commit + 7-file list re-read after = c04c1bc9).
+
+## Mirror cycle 433 (Dec 10, 2026) — interactive grid-aware world map, search inspector teleports, safe slash teleports (PR #74), LANDED
+Target: Android PR #74 merge d7d605503b313930b84bd6210ff3d46512be83dc (parents bc125f74 + 841262a3, 13 files +2656/-273), read exact via PAT route (gh.py GET, GH_LIMIT=1000000, uppercase; Login.kt sanitizer read at the commit). Linux translation: no Qt map/search/radar surface in src/ — pure contract for future Qt dialogs in desktop parameters (mouse/keyboard, never touch gestures).
+
+Landed: C433 contract (Low 54/55/179/180/343/344/407 wire + field orders; Parcel/Event directory derivation trunc-grid/local 1..254/handle/maturity, MapTiles floor distinction; rating 254 Offline/255 Water, block-online; grid-aware tile URL never SL fallback, login map-server-url extraction; procedural terrain tile + PNG encode; mapServerUrl/mapBlocks/terrainVersion session state, seed-current-block, MapBlocks merge/waiter completion, requestMapBlocks gating; awaited parcel/event/join/group-profile 8 s + join reply effects; viewport pan/zoom/bounds/render/tap + LRU; tile/radar/layout decisions; search inspector teleport routes + group join fee state machine; safe slash teleport notices; LocalGridServer map tile/block replies; D-C433-1-D-C433-6); tools/map_search_teleport_harness.cpp (317 checks) + stub (pure, NO Qt/session/HTTP/socket verb); docs/C433-MAP-SEARCH-TELEPORT-PARAMETERS.md; CMakeLists.txt target; README.md (161 harnesses / 20719 checks).
+
+Deliberately NOT declared: Qt/session/HTTP/socket verb (D-C433-1 — contract labelled, Qt wiring catch-up); tap-to-teleport (D-C433-6, Android removed it). Base untouched (U-67); codecs/models are base candidates.
+
+Verified: map_search_teleport_harness 317/317 [ok]; full suite TOTAL 20719 [ok] across 161 harnesses (20402 cycle-432 baseline + 317 new — exact), 0 [FAIL], zero compile warnings (stub compiled once), all exits 0, unanchored [ok] grep. Nothing downloaded; disk 67 GB at start.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt map/search/radar wiring; live map-block/search-inspector/slash-teleport leg.

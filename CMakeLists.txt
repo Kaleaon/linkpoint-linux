@@ -3021,3 +3021,15 @@ add_executable(inventory_skip_harness
     tools/inventory_skip_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(inventory_skip_harness PRIVATE include)
+
+# map_search_teleport_harness — mirror cycle 433
+# (Dec 10, 2026): Android PR74 d7d60550 interactive
+# grid-aware world map, search inspector teleports,
+# safe slash teleports. Pure resolvers computed FOR
+# REAL by the stub; NO Qt/session/HTTP/socket verb
+# (D-C433-1). CONTRACT CHECK ONLY (see
+# docs/C433-MAP-SEARCH-TELEPORT-PARAMETERS.md).
+add_executable(map_search_teleport_harness
+    tools/map_search_teleport_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(map_search_teleport_harness PRIVATE include)

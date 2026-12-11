@@ -59083,6 +59083,456 @@ LpStatus lp_inv_skip_bug_title(const char* code,
 LpStatus lp_inv_skip_string(int32_t index,
     const char** out_text);
 
+/* ---- C433 interactive grid-aware world map, search
+ * inspector teleports, safe slash teleports (cycle 433) --
+ * Android PR #74 merge d7d605503b313930b84bd6210ff3d46512
+ * be83dc (parents bc125f74 + 841262a3, 13 files
+ * +2656/-273: GridSearchScreen, MapScreen, PeopleScreens,
+ * WorldChatBar, ViewerSession, Login, Models, Messages,
+ * Wire, LocalGridServer, MapTiles + 2 test files).
+ * Linux: NO Qt map/search/radar surface exists in src/
+ * (LoginDialog/SessionController/main only), so this is a
+ * pure contract for the future Qt map (QGraphicsView /
+ * QWidget paint, mouse wheel + drag + keyboard pan in
+ * desktop parameters, never touch gestures) and search
+ * dialogs; no Qt/session/HTTP/socket verb is declared
+ * (D-C433-1). Base candidate: wire codecs, directory
+ * models, tile-URL/terrain policy belong in linkpoint-
+ * base (base untouched, U-67).
+ *
+ * Wire (Low ids, all requests reliable): ParcelInfo
+ * Request 54 / Reply 55, EventInfoRequest 179 / Reply
+ * 180, JoinGroupRequest 343 / Reply 344, MapBlockRequest
+ * 407 (MapNameRequest 408, MapBlockReply 409 pre-exist).
+ * Request bodies: agentData (agentId, sessionId) then
+ * parcelId UUID / eventId U32 / groupId UUID; MapBlock
+ * then flags U32, estateId U32, godlike BOOL, minX maxX
+ * minY maxY U16 each clamped 0..65535 (defaults 0/0/
+ * false). Reply bodies after agentId: ParcelInfoReply
+ * parcelId, ownerId, name V1, desc V1, actualArea S32,
+ * billableArea S32, flags U8, global XYZ F32, simName
+ * V1, snapshotId, dwell F32, salePrice S32, auctionId
+ * S32; EventInfoReply eventId U32, creator V1, name V1,
+ * category V1, desc V2, date V1, dateUtc U32, duration
+ * U32, cover U32, amount U32, simName V1, globalPos
+ * Vec3d, eventFlags U32; JoinGroupReply groupId, success
+ * BOOL. */
+typedef enum LpMapSearchMsg {
+    LP_MAP_SEARCH_PARCEL_REQ = 0,
+    LP_MAP_SEARCH_PARCEL_REPLY = 1,
+    LP_MAP_SEARCH_EVENT_REQ = 2,
+    LP_MAP_SEARCH_EVENT_REPLY = 3,
+    LP_MAP_SEARCH_JOIN_REQ = 4,
+    LP_MAP_SEARCH_JOIN_REPLY = 5,
+    LP_MAP_SEARCH_BLOCK_REQ = 6
+} LpMapSearchMsg;
+typedef struct LpMapSearchWireStep {
+    int32_t low_id;
+    int32_t reliable;      /* requests 1; replies 0 (inbound) */
+    int32_t field_count;   /* body fields incl. agentData */
+} LpMapSearchWireStep;
+LpStatus lp_map_search_wire(int32_t kind,
+    LpMapSearchWireStep* out);
+/* MapBlockRequest bounds: each clamped 0..65535 as-is
+ * (no min/max normalisation at codec level). */
+typedef struct LpMapSearchBounds {
+    int32_t min_x, max_x, min_y, max_y;
+} LpMapSearchBounds;
+LpStatus lp_map_search_block_request_bounds(int32_t min_x,
+    int32_t max_x, int32_t min_y, int32_t max_y,
+    LpMapSearchBounds* out);
+
+/* Directory models. Parcel (F32 globals) and Event (F64
+ * globals) derive identically: grid = trunc(global/256)
+ * coerced >= 0 (truncation, NOT floor — D-C433-2);
+ * local = ((global mod 256)+256) mod 256 coerced 1..254;
+ * localZ coerced 0..4096; regionHandle = 0 when both
+ * globals <= 0, else ((gridX*256)<<32)|(gridY*256);
+ * maturity flags bit1 Adult, else bit0 Moderate, else
+ * General (Adult wins when both set). MapTiles helpers
+ * differ: globalToRegionHandle FLOORS; regionHandle
+ * (grid) has no zero guard; globalToLocal as above. */
+typedef struct LpMapSearchDerived {
+    int32_t grid_x, grid_y;
+    float local_x, local_y, local_z;
+    uint64_t region_handle;
+    int32_t maturity;      /* 0 General 1 Moderate 2 Adult */
+} LpMapSearchDerived;
+LpStatus lp_map_search_parcel_derived(float gx, float gy,
+    float gz, int32_t flags, LpMapSearchDerived* out);
+LpStatus lp_map_search_event_derived(double gx, double gy,
+    double gz, int64_t flags, LpMapSearchDerived* out);
+LpStatus lp_map_search_region_handle(int32_t grid_x,
+    int32_t grid_y, uint64_t* out);
+LpStatus lp_map_search_global_handle(double gx, double gy,
+    uint64_t* out);
+LpStatus lp_map_search_global_local(double global_coord,
+    float* out);
+/* SimAccess rating: 13 General, 21 Moderate, 42 Adult,
+ * 254 Offline, 255 Water, else (incl. absent -1) Unknown.
+ * Block online: present, name non-blank, access not
+ * 254/255 (blank name = offline even at 13). */
+LpStatus lp_map_search_rating(int32_t access,
+    const char** out_text);
+LpStatus lp_map_search_block_online(int32_t present,
+    int32_t name_blank, int32_t access, int32_t* out);
+
+/* Grid-aware tile URL. NEVER falls back to Second Life
+ * imagery: null/blank/invalid base, negative x/y, non-
+ * http(s) scheme, blank host, or userInfo all yield
+ * has_url 0 (D-C433-3, fake-data policy). Base trimmed,
+ * trailing '/' stripped; zoom clamped 1..8, step
+ * 2^(z-1), x/y aligned DOWN to step; form
+ * "<base>/map-<z>-<ax>-<ay>-objects.jpg". Login
+ * map-server-url: string as-is, list = first element
+ * stringified (empty list = ""), other = toString,
+ * missing = ""; then pre-existing sanitizeOptionalHttp
+ * Url (trim; http/https + host + no userInfo else ""),
+ * trimEnd '/', empty = null. */
+LpStatus lp_map_search_tile_url(int32_t x, int32_t y,
+    const char* base, int32_t zoom, char* buf, size_t cap,
+    int32_t* out_has_url);
+typedef enum LpMapSearchLoginKind {
+    LP_MAP_SEARCH_LOGIN_MISSING = 0,
+    LP_MAP_SEARCH_LOGIN_STRING = 1,
+    LP_MAP_SEARCH_LOGIN_LIST_FIRST = 2,
+    LP_MAP_SEARCH_LOGIN_OTHER = 3
+} LpMapSearchLoginKind;
+LpStatus lp_map_search_login_url(int32_t kind,
+    const char* raw, char* buf, size_t cap,
+    int32_t* out_has_url);
+
+/* Procedural terrain tile (pure): size 16..512 else
+ * invalid; heights < 256*256 = flat water+4; row 0 =
+ * north (ry 255), rx/ry sampled round(px*255/(size-1));
+ * slope from east/north neighbours *0.6 clamped -4..4,
+ * shade 1+slope*0.08 clamped 0.75..1.25; colour bands
+ * by h vs water: <-2 deep, <0 shallow, <+1.5 sand,
+ * <+10 green, <+25 pale green, else grey; contour
+ * (h>=water, (h-water) mod 4 < 0.25) *0.92; 32 m grid
+ * hairline (rx%32==0 or ry%32==0) *0.94; channels
+ * rounded, clamped 0..255, alpha FF. Footprints paint
+ * solid 0xFF80E8B8 squares: centre (ox/256*size,
+ * (1-oy/256)*size) rounded, half-extent
+ * max(2, round(radius/256*size)), clipped to tile.
+ * PNG encode: 24-bit RGB, filter 0 rows, IHDR/IDAT/
+ * IEND with CRC32 (Android deflates BEST_SPEED; stored
+ * blocks here are a valid zlib stream — compression
+ * level is not wire-visible, D-C433-4). */
+LpStatus lp_map_search_terrain_pixel(const float* heights,
+    int32_t heights_len, float water_height, int32_t size,
+    int32_t px, int32_t py, uint32_t* out_argb);
+LpStatus lp_map_search_footprint(int32_t size, float ox,
+    float oy, float radius, int32_t* out_cx, int32_t* out_cy,
+    int32_t* out_half);
+LpStatus lp_map_search_png_encode(int32_t width,
+    int32_t height, const uint32_t* argb, uint8_t* out,
+    size_t cap, size_t* out_len);
+
+/* Session state. mapServerUrl/mapBlocks/terrainVersion
+ * flows; connect seeds url from login, clears blocks,
+ * pending target, block-active window, cancels+clears
+ * parcel/event/join/group-profile waits, terrainVersion
+ * = heightmap.version after clear; teardown nulls url,
+ * clears blocks, terrainVersion 0, same wait clearing.
+ * Region handover: terrainVersion = cleared heightmap
+ * version. LayerData: non-empty decoded patches apply
+ * then version republishes; empty/damaged = no change.
+ * seedCurrentRegionMapBlock (on handshake + movement-
+ * complete): no region / handle 0 / blank name = no-op;
+ * existing same-name block kept; else insert access
+ * (default 13), flags 0, water (default 20) trunc
+ * clamped 0..255, agents min(nearby+1, 255), null image. */
+typedef struct LpMapSearchSeedStep {
+    int32_t insert;
+    int32_t access, water_height, agents;
+    int64_t region_flags;
+    int32_t map_image_null;
+} LpMapSearchSeedStep;
+LpStatus lp_map_search_seed_block(int32_t has_region,
+    int32_t handle_zero, int32_t name_blank,
+    int32_t existing_same_name, int32_t has_access,
+    int32_t access, int32_t has_water, float water,
+    int32_t nearby_count, LpMapSearchSeedStep* out);
+LpStatus lp_map_search_terrain_step(int32_t event_kind,
+    int32_t patch_count, int32_t heightmap_version,
+    int32_t* out_publish, int32_t* out_version);
+/* event_kind: 0 connect-clear 1 handover-clear 2 layer
+ * 3 damaged-layer 4 teardown. */
+
+/* MapBlocks inbound: non-empty merges blocks with
+ * x>0 OR y>0 (0,0 sentinel and both-nonpositive dropped
+ * from the map; 0,5 kept — D-C433-5). Name-lookup waiter
+ * completes iff: no pending target, OR a block name
+ * equals target ignoring case, OR canonical sentinel
+ * (0,0,blank) present, OR empty reply at/after the
+ * block-request active window. requestMapBlocks: no-op
+ * unless CONNECTED or a name lookup is pending; else
+ * activeUntil = now+3000, bounds normalised min/max
+ * then clamped 0..65535, one MapBlockRequest sent.
+ * Teleport-by-name: pending target = trimmed name,
+ * 15 s wait, finally clears waiter+target only if the
+ * waiter is still this attempt's; exact-name block
+ * (ignore case) required. */
+typedef struct LpMapSearchBlocksStep {
+    int32_t merge;         /* map updated */
+    int32_t complete_waiter;
+} LpMapSearchBlocksStep;
+LpStatus lp_map_search_blocks_inbound(int32_t block_count,
+    int32_t has_waiter, int32_t has_target, int32_t matched,
+    int32_t sentinel, int64_t now_ms, int64_t active_until_ms,
+    LpMapSearchBlocksStep* out);
+LpStatus lp_map_search_block_kept(int32_t x, int32_t y,
+    int32_t* out_kept);
+typedef struct LpMapSearchRequestBlocksStep {
+    int32_t send;
+    int64_t active_until_ms;
+    LpMapSearchBounds bounds;
+} LpMapSearchRequestBlocksStep;
+LpStatus lp_map_search_request_blocks(int32_t connected,
+    int32_t name_lookup_pending, int64_t now_ms,
+    int32_t min_x, int32_t max_x, int32_t min_y,
+    int32_t max_y, LpMapSearchRequestBlocksStep* out);
+
+/* Awaited requests (parcel/event/join/group-profile):
+ * requireConnected (throws otherwise); group profile
+ * cache hit returns with NO send; else prior waiter for
+ * the key is cancelled+replaced, request sent, 8 s
+ * timeout (null; join = false), finally remove only
+ * own waiter. Replies complete by key (parcelId /
+ * eventId / groupId); group profile also applies name
+ * when id non-zero + name non-blank. Join success:
+ * AgentDataUpdateRequest iff CONNECTED, system
+ * "Joined <label>" (known name > profile name >
+ * "group"); failure: Error notice "Could not join
+ * group". appendSystemMessage trims, empty = no-op. */
+typedef struct LpMapSearchAwaitStep {
+    int32_t throws_not_connected;
+    int32_t send;
+    int32_t cancel_prior;
+    int32_t timeout_ms;
+    int32_t timeout_is_false; /* join only */
+} LpMapSearchAwaitStep;
+LpStatus lp_map_search_await(int32_t kind, int32_t connected,
+    int32_t cache_hit, LpMapSearchAwaitStep* out);
+/* kind: 0 parcel 1 event 2 join 3 group-profile. */
+typedef struct LpMapSearchJoinReplyStep {
+    int32_t complete_waiter;
+    int32_t send_agent_data_update;
+    int32_t system_joined;
+    int32_t error_notice;
+} LpMapSearchJoinReplyStep;
+LpStatus lp_map_search_join_reply(int32_t success,
+    int32_t connected, LpMapSearchJoinReplyStep* out);
+LpStatus lp_map_search_system_message(const char* text,
+    char* buf, size_t cap, int32_t* out_emit);
+
+/* World-map viewport (pure): centre grid coords, tile
+ * 48..280 px (default 112), debounce 200 ms, render
+ * half-span 12. screenToGrid/gridToScreen are inverses
+ * (Y north up); panByPixels centre -= pan/tile (Y
+ * sign flipped), panByRegions adds; both clamp centre
+ * 0..65535; zoomBy multiplies, clamps tile. Visible
+ * bounds: floor/ceil centre+-half, padding, clamp.
+ * Render bounds intersect visible with centre-anchored
+ * +-12 square (never drops centre). resolveTap: floor
+ * to grid; negative or not (current or online block) =
+ * OfflineWater; else OnlineRegion local 1..254, name
+ * block > current > "Region gx, gy", access block >
+ * current > none, handle from grid. Tile LRU: access-
+ * ordered, evict eldest while size > max (default 64). */
+typedef struct LpMapSearchViewport {
+    float center_x, center_y, tile_px;
+} LpMapSearchViewport;
+LpStatus lp_map_search_viewport_screen_to_grid(
+    LpMapSearchViewport v, float tap_x, float tap_y,
+    float width, float height, float* out_x, float* out_y);
+LpStatus lp_map_search_viewport_grid_to_screen(
+    LpMapSearchViewport v, float world_x, float world_y,
+    float width, float height, float* out_x, float* out_y);
+LpStatus lp_map_search_viewport_pan_pixels(
+    LpMapSearchViewport v, float pan_x, float pan_y,
+    LpMapSearchViewport* out);
+LpStatus lp_map_search_viewport_pan_regions(
+    LpMapSearchViewport v, float dx, float dy,
+    LpMapSearchViewport* out);
+LpStatus lp_map_search_viewport_zoom(LpMapSearchViewport v,
+    float factor, LpMapSearchViewport* out);
+LpStatus lp_map_search_viewport_visible(LpMapSearchViewport v,
+    float width, float height, int32_t padding,
+    LpMapSearchBounds* out);
+LpStatus lp_map_search_viewport_render(LpMapSearchViewport v,
+    LpMapSearchBounds visible, int32_t max_half_span,
+    LpMapSearchBounds* out);
+typedef struct LpMapSearchTapStep {
+    int32_t online;        /* 0 OfflineWater 1 OnlineRegion */
+    int32_t grid_x, grid_y;
+    float local_x, local_y;
+    int32_t name_source;   /* 0 block 1 current 2 generated */
+    int32_t access_source; /* 0 block 1 current 2 none */
+    uint64_t region_handle;
+} LpMapSearchTapStep;
+LpStatus lp_map_search_resolve_tap(LpMapSearchViewport v,
+    float tap_x, float tap_y, float width, float height,
+    int32_t block_present, int32_t block_name_blank,
+    int32_t block_access, int32_t current_x, int32_t current_y,
+    int32_t current_name_blank, int32_t has_current_access,
+    LpMapSearchTapStep* out);
+LpStatus lp_map_search_lru_step(int32_t max_entries,
+    int32_t size_before, int32_t is_new_key,
+    int32_t* out_size, int32_t* out_evict);
+
+/* Map screen decisions: viewport/selection reset per
+ * region handle, centre = grid+0.5, canvas default
+ * 400x400; debounced (200 ms) MapBlockRequest on
+ * visible-bounds change; tap online selects + fills
+ * destination "Name/lx/ly/curZ" (curZ = own Z trunc,
+ * default 30), NO immediate teleport (D-C433-6: old
+ * tap-to-teleport removed); tap offline clears +
+ * snackbar exact. Tile: online+url = image, online+
+ * current+terrain = terrain, online else surface,
+ * offline = water + "Offline / Water" label iff
+ * tile>=96 and (gx+gy) even; region label iff tile>=64.
+ * Local terrain tile only when no map server + patches
+ * > 0, 128 px, cache key "gx,gy:v<version>". Zoom
+ * buttons x1.25 / x0.8, recenter resets viewport +
+ * clears selection, pan steps 1 region. Inspector:
+ * selected header vs current; copy SLurl = destination
+ * trimmed else "Region/sx/sy/sz" defaults 128/128/30;
+ * selected teleport by handle, label "Name (lx, ly,
+ * tz)", z = own Z else 30. Layout: width>=600 side-by-
+ * side (map 1.15 / inspector 0.85), else stacked map
+ * height max(52% height, 240). Radar backdrop: tile
+ * URL if any, else terrain if patches, else water. */
+typedef enum LpMapSearchTileKind {
+    LP_MAP_SEARCH_TILE_WATER = 0,
+    LP_MAP_SEARCH_TILE_IMAGE = 1,
+    LP_MAP_SEARCH_TILE_TERRAIN = 2,
+    LP_MAP_SEARCH_TILE_SURFACE = 3
+} LpMapSearchTileKind;
+typedef struct LpMapSearchTileStep {
+    int32_t kind;
+    int32_t region_label;
+    int32_t offline_label;
+} LpMapSearchTileStep;
+LpStatus lp_map_search_tile_step(int32_t online,
+    int32_t has_url, int32_t is_current, int32_t has_terrain,
+    float tile_px, int32_t gx, int32_t gy,
+    int32_t label_blank, LpMapSearchTileStep* out);
+LpStatus lp_map_search_radar_backdrop(int32_t show,
+    int32_t has_region, int32_t handle_zero, int32_t has_url,
+    int32_t patch_count, int32_t* out_kind);
+/* kind as LpMapSearchTileKind; show off / no region /
+ * handle 0 = -1 (nothing). */
+typedef struct LpMapSearchLayoutStep {
+    int32_t side_by_side;
+    float map_weight, inspector_weight, map_height;
+} LpMapSearchLayoutStep;
+LpStatus lp_map_search_layout(float width_dp, float height_dp,
+    LpMapSearchLayoutStep* out);
+
+/* Search inspectors: places Inspect / events Details /
+ * groups Details (card clickable iff action label);
+ * loading labels exact; null reply = "… unavailable
+ * for <name>", throw = message or "Failed to load …";
+ * status error colour unless success. Place/event
+ * teleport: handle != 0 by-handle, else simName by-name,
+ * else unavailable status; button enabled iff either.
+ * Owner/host profile only when id non-zero, fallback
+ * names Resident/Host (event creator first). Meta:
+ * place area/sale/auction only when > 0; event cover
+ * shown when cover > 0 with AMOUNT value (Android
+ * quirk, D-C433-5). Group: member = Activate Tag /
+ * Group Chat; open+free = Join Group immediate; open+
+ * fee = Join (L$fee) -> confirm sheet (Cancel /
+ * Confirm Join (L$fee)), joining disables buttons;
+ * invite-only = disabled Invite Only; join result
+ * status exact, success closes. */
+typedef enum LpMapSearchTeleportRoute {
+    LP_MAP_SEARCH_TP_UNAVAILABLE = 0,
+    LP_MAP_SEARCH_TP_BY_HANDLE = 1,
+    LP_MAP_SEARCH_TP_BY_NAME = 2
+} LpMapSearchTeleportRoute;
+LpStatus lp_map_search_inspector_teleport(int32_t handle_zero,
+    int32_t sim_name_blank, int32_t* out_route,
+    int32_t* out_enabled);
+typedef enum LpMapSearchGroupAction {
+    LP_MAP_SEARCH_GROUP_MEMBER = 0,
+    LP_MAP_SEARCH_GROUP_JOIN_FREE = 1,
+    LP_MAP_SEARCH_GROUP_JOIN_FEE = 2,
+    LP_MAP_SEARCH_GROUP_CONFIRM_FEE = 3,
+    LP_MAP_SEARCH_GROUP_INVITE_ONLY = 4
+} LpMapSearchGroupAction;
+typedef struct LpMapSearchGroupStep {
+    int32_t action;
+    int32_t needs_fee_confirmation;
+    int32_t join_enabled;
+} LpMapSearchGroupStep;
+LpStatus lp_map_search_group_step(int32_t is_member,
+    int32_t open_enrollment, int32_t fee, int32_t confirm_armed,
+    int32_t joining, LpMapSearchGroupStep* out);
+
+/* Safe slash teleport: destination action with scope
+ * launches; failure (non-cancellation) appends system
+ * 'Teleport to "<name>" failed: <reason>' (reason =
+ * message non-blank else "Region lookup failed"),
+ * cancellation rethrown, never uncaught. Without scope:
+ * same-region (ignore case) teleports local, else
+ * system 'Teleport to "<name>" could not be started'.
+ * Not connected / unparseable = not handled (false). */
+typedef enum LpMapSearchSlashStepKind {
+    LP_MAP_SEARCH_SLASH_NOT_HANDLED = 0,
+    LP_MAP_SEARCH_SLASH_LAUNCH = 1,
+    LP_MAP_SEARCH_SLASH_LOCAL = 2,
+    LP_MAP_SEARCH_SLASH_COULD_NOT_START = 3,
+    LP_MAP_SEARCH_SLASH_FAILED_NOTICE = 4,
+    LP_MAP_SEARCH_SLASH_RETHROW_CANCEL = 5
+} LpMapSearchSlashStepKind;
+LpStatus lp_map_search_slash_step(int32_t parsed,
+    int32_t connected, int32_t has_scope, int32_t same_region,
+    int32_t outcome, int32_t* out_kind);
+/* outcome: 0 pending/ok 1 failed 2 cancelled (scope). */
+
+/* LocalGridServer (on-device simulator): login
+ * advertises map-server-url "http://<host>:<port>/map";
+ * GET /map/map-<z>-<x>-<y>-objects.jpg (regex, z clamp
+ * 1..8) serves terrain PNG 200 iff tile span covers
+ * local region, else 404; non-matching 404. MapBlock
+ * Request in range / MapNameRequest substring match
+ * (trim, ignore case, non-empty) replies one block
+ * (local grid, name, access 13, flags echoed, water,
+ * agents min(peers,255), null image); name miss =
+ * sentinel (0,0,"",255); block out-of-range = empty.
+ * Terrain tile 128, flat height, footprints radius
+ * max(sx,sy)*1.5. */
+typedef struct LpMapSearchLocalTileStep {
+    int32_t status;        /* 200 / 404 */
+    int32_t zoom, span, covers_local;
+} LpMapSearchLocalTileStep;
+LpStatus lp_map_search_local_tile(int32_t filename_matches,
+    int32_t zoom, int32_t tile_x, int32_t tile_y,
+    int32_t region_x, int32_t region_y,
+    LpMapSearchLocalTileStep* out);
+typedef enum LpMapSearchLocalReply {
+    LP_MAP_SEARCH_LOCAL_EMPTY = 0,
+    LP_MAP_SEARCH_LOCAL_BLOCK = 1,
+    LP_MAP_SEARCH_LOCAL_SENTINEL = 2
+} LpMapSearchLocalReply;
+LpStatus lp_map_search_local_reply(int32_t is_name_request,
+    int32_t in_range_or_match, int32_t* out_kind);
+
+/* Constants by index: 0 min tile 48, 1 max tile 280,
+ * 2 default tile 112, 3 debounce ms 200, 4 render half
+ * span 12, 5 LRU max 64, 6 await timeout ms 8000,
+ * 7 name-lookup timeout ms 15000, 8 block active ms
+ * 3000, 9 terrain tile size 128, 10 water colour
+ * 0xFF1B3A5C (as signed), 11 footprint colour
+ * 0xFF80E8B8 (as signed). */
+LpStatus lp_map_search_constant(int32_t index, int64_t* out);
+/* Exact C433 strings by index (see docs). */
+LpStatus lp_map_search_string(int32_t index,
+    const char** out_text);
+
 }
 #endif
 

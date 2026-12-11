@@ -46878,4 +46878,706 @@ LpStatus lp_inv_skip_string(int32_t index,
     return LP_OK;
 }
 
+/* ---- C433 map/search/slash-teleport stub resolvers ---- */
+static int32_t ms_clamp_i(int32_t v, int32_t lo, int32_t hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+static float ms_clamp_f(float v, float lo, float hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+static int ms_blank(const char* s) {
+    if (!s) return 1;
+    for (; *s; s++) if (!std::isspace((unsigned char)*s)) return 0;
+    return 1;
+}
+/* Trim + strip trailing '/'; validate http/https, host,
+ * no userInfo, no whitespace. Returns 1 + writes base. */
+static int ms_sanitize_base(const char* raw, char* buf, size_t cap) {
+    if (!raw || !buf || cap == 0) return 0;
+    const char* b = raw;
+    while (*b && std::isspace((unsigned char)*b)) b++;
+    const char* e = b + std::strlen(b);
+    while (e > b && std::isspace((unsigned char)e[-1])) e--;
+    while (e > b && e[-1] == '/') e--;
+    if (e == b) return 0;
+    for (const char* p = b; p < e; p++)
+        if (std::isspace((unsigned char)*p)) return 0;
+    const char* sep = nullptr;
+    for (const char* p = b; p + 2 < e; p++)
+        if (p[0] == ':' && p[1] == '/' && p[2] == '/') { sep = p; break; }
+    if (!sep) return 0;
+    size_t slen = (size_t)(sep - b);
+    int scheme_ok = (slen == 4 && strncasecmp(b, "http", 4) == 0) ||
+                    (slen == 5 && strncasecmp(b, "https", 5) == 0);
+    if (!scheme_ok) return 0;
+    const char* host = sep + 3;
+    const char* hend = host;
+    while (hend < e && *hend != '/' && *hend != '?' && *hend != '#') hend++;
+    if (hend == host) return 0;
+    for (const char* p = host; p < hend; p++)
+        if (*p == '@') return 0; /* userInfo */
+    const char* hname_end = host;
+    while (hname_end < hend && *hname_end != ':') hname_end++;
+    if (hname_end == host) return 0;
+    size_t n = (size_t)(e - b);
+    if (n + 1 > cap) return 0;
+    std::memcpy(buf, b, n); buf[n] = 0;
+    return 1;
+}
+LpStatus lp_map_search_wire(int32_t kind, LpMapSearchWireStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    static const LpMapSearchWireStep kWire[] = {
+        {54, 1, 3}, {55, 0, 16}, {179, 1, 3}, {180, 0, 15},
+        {343, 1, 3}, {344, 0, 3}, {407, 1, 9},
+    };
+    if (kind < 0 || kind > 6) return LP_INVALID_ARGUMENT;
+    *out = kWire[kind];
+    return LP_OK;
+}
+LpStatus lp_map_search_block_request_bounds(int32_t min_x,
+    int32_t max_x, int32_t min_y, int32_t max_y,
+    LpMapSearchBounds* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->min_x = ms_clamp_i(min_x, 0, 65535);
+    out->max_x = ms_clamp_i(max_x, 0, 65535);
+    out->min_y = ms_clamp_i(min_y, 0, 65535);
+    out->max_y = ms_clamp_i(max_y, 0, 65535);
+    return LP_OK;
+}
+static LpStatus ms_derived(double gx, double gy, double gz,
+    int64_t flags, LpMapSearchDerived* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    int32_t grid_x = (int32_t)(gx / 256.0);
+    int32_t grid_y = (int32_t)(gy / 256.0);
+    if (grid_x < 0) grid_x = 0;
+    if (grid_y < 0) grid_y = 0;
+    out->grid_x = grid_x; out->grid_y = grid_y;
+    double lx = std::fmod(gx, 256.0); if (lx < 0) lx += 256.0;
+    double ly = std::fmod(gy, 256.0); if (ly < 0) ly += 256.0;
+    out->local_x = ms_clamp_f((float)lx, 1.f, 254.f);
+    out->local_y = ms_clamp_f((float)ly, 1.f, 254.f);
+    out->local_z = ms_clamp_f((float)gz, 0.f, 4096.f);
+    out->region_handle = (gx > 0 || gy > 0)
+        ? (((uint64_t)(uint32_t)(grid_x * 256) << 32) |
+           (uint64_t)(uint32_t)(grid_y * 256))
+        : 0;
+    out->maturity = (flags & 0x02) ? 2 : ((flags & 0x01) ? 1 : 0);
+    return LP_OK;
+}
+LpStatus lp_map_search_parcel_derived(float gx, float gy,
+    float gz, int32_t flags, LpMapSearchDerived* out) {
+    return ms_derived(gx, gy, gz, flags, out);
+}
+LpStatus lp_map_search_event_derived(double gx, double gy,
+    double gz, int64_t flags, LpMapSearchDerived* out) {
+    return ms_derived(gx, gy, gz, flags, out);
+}
+LpStatus lp_map_search_region_handle(int32_t grid_x,
+    int32_t grid_y, uint64_t* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    *out = ((uint64_t)(uint32_t)(grid_x * 256) << 32) |
+           (uint64_t)(uint32_t)(grid_y * 256);
+    return LP_OK;
+}
+LpStatus lp_map_search_global_handle(double gx, double gy,
+    uint64_t* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    int32_t grid_x = (int32_t)std::floor(gx / 256.0);
+    int32_t grid_y = (int32_t)std::floor(gy / 256.0);
+    if (grid_x < 0) grid_x = 0;
+    if (grid_y < 0) grid_y = 0;
+    return lp_map_search_region_handle(grid_x, grid_y, out);
+}
+LpStatus lp_map_search_global_local(double global_coord,
+    float* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    double l = std::fmod(global_coord, 256.0);
+    if (l < 0) l += 256.0;
+    *out = ms_clamp_f((float)l, 1.f, 254.f);
+    return LP_OK;
+}
+LpStatus lp_map_search_rating(int32_t access,
+    const char** out_text) {
+    if (!out_text) return LP_INVALID_ARGUMENT;
+    *out_text = access == 13 ? "General" :
+                access == 21 ? "Moderate" :
+                access == 42 ? "Adult" :
+                access == 254 ? "Offline" :
+                access == 255 ? "Water" : "Unknown";
+    return LP_OK;
+}
+LpStatus lp_map_search_block_online(int32_t present,
+    int32_t name_blank, int32_t access, int32_t* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    *out = (present && !name_blank && access != 254 &&
+            access != 255) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_map_search_tile_url(int32_t x, int32_t y,
+    const char* base, int32_t zoom, char* buf, size_t cap,
+    int32_t* out_has_url) {
+    if (!buf || cap == 0 || !out_has_url)
+        return LP_INVALID_ARGUMENT;
+    *out_has_url = 0; buf[0] = 0;
+    if (x < 0 || y < 0 || !base) return LP_OK;
+    char clean[1024];
+    if (!ms_sanitize_base(base, clean, sizeof clean)) return LP_OK;
+    int32_t z = ms_clamp_i(zoom, 1, 8);
+    int32_t step = 1 << (z - 1);
+    int32_t ax = (x / step) * step;
+    int32_t ay = (y / step) * step;
+    int n = std::snprintf(buf, cap, "%s/map-%d-%d-%d-objects.jpg",
+                          clean, (int)z, (int)ax, (int)ay);
+    if (n < 0 || (size_t)n >= cap) return LP_INVALID_ARGUMENT;
+    *out_has_url = 1;
+    return LP_OK;
+}
+LpStatus lp_map_search_login_url(int32_t kind, const char* raw,
+    char* buf, size_t cap, int32_t* out_has_url) {
+    if (!buf || cap == 0 || !out_has_url)
+        return LP_INVALID_ARGUMENT;
+    if (kind < 0 || kind > 3) return LP_INVALID_ARGUMENT;
+    *out_has_url = 0; buf[0] = 0;
+    if (kind == LP_MAP_SEARCH_LOGIN_MISSING || !raw) return LP_OK;
+    if (!ms_sanitize_base(raw, buf, cap)) { buf[0] = 0; return LP_OK; }
+    *out_has_url = 1;
+    return LP_OK;
+}
+LpStatus lp_map_search_terrain_pixel(const float* heights,
+    int32_t heights_len, float water_height, int32_t size,
+    int32_t px, int32_t py, uint32_t* out_argb) {
+    if (!out_argb || size < 16 || size > 512 ||
+        px < 0 || px >= size || py < 0 || py >= size ||
+        heights_len < 0 || (heights_len > 0 && !heights))
+        return LP_INVALID_ARGUMENT;
+    int has = heights_len >= 256 * 256;
+    int32_t denom = size - 1 > 1 ? size - 1 : 1;
+    int32_t ry = ms_clamp_i((int32_t)std::lround(
+        (float)(size - 1 - py) * 255.f / (float)denom), 0, 255);
+    int32_t rx = ms_clamp_i((int32_t)std::lround(
+        (float)px * 255.f / (float)denom), 0, 255);
+    float h = has ? heights[ry * 256 + rx] : water_height + 4.f;
+    float h_east = has ? heights[ry * 256 +
+        (rx + 1 > 255 ? 255 : rx + 1)] : h;
+    float h_north = has ? heights[(ry + 1 > 255 ? 255 : ry + 1)
+        * 256 + rx] : h;
+    float slope = ms_clamp_f((h_east - h) * 0.6f +
+                             (h_north - h) * 0.6f, -4.f, 4.f);
+    float shade = ms_clamp_f(1.f + slope * 0.08f, 0.75f, 1.25f);
+    uint32_t base = h < water_height - 2.f ? 0xFF19354Fu :
+                    h < water_height ? 0xFF214A6Bu :
+                    h < water_height + 1.5f ? 0xFF8C8668u :
+                    h < water_height + 10.f ? 0xFF3A5A46u :
+                    h < water_height + 25.f ? 0xFF4B6451u :
+                    0xFF6B7375u;
+    float contour = (h >= water_height &&
+        std::fmod(h - water_height, 4.f) < 0.25f) ? 0.92f : 1.f;
+    float grid = (rx % 32 == 0 || ry % 32 == 0) ? 0.94f : 1.f;
+    float factor = shade * contour * grid;
+    int32_t r = ms_clamp_i((int32_t)std::lround(
+        (float)((base >> 16) & 0xFF) * factor), 0, 255);
+    int32_t g = ms_clamp_i((int32_t)std::lround(
+        (float)((base >> 8) & 0xFF) * factor), 0, 255);
+    int32_t b = ms_clamp_i((int32_t)std::lround(
+        (float)(base & 0xFF) * factor), 0, 255);
+    *out_argb = 0xFF000000u | ((uint32_t)r << 16) |
+                ((uint32_t)g << 8) | (uint32_t)b;
+    return LP_OK;
+}
+LpStatus lp_map_search_footprint(int32_t size, float ox,
+    float oy, float radius, int32_t* out_cx, int32_t* out_cy,
+    int32_t* out_half) {
+    if (!out_cx || !out_cy || !out_half || size <= 0)
+        return LP_INVALID_ARGUMENT;
+    *out_cx = (int32_t)std::lround(ox / 256.f * (float)size);
+    *out_cy = (int32_t)std::lround((1.f - oy / 256.f) * (float)size);
+    int32_t half = (int32_t)std::lround(radius / 256.f * (float)size);
+    *out_half = half < 2 ? 2 : half;
+    return LP_OK;
+}
+static uint32_t ms_crc32(const uint8_t* data, size_t len) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (int k = 0; k < 8; k++)
+            crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)-(int32_t)(crc & 1));
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+LpStatus lp_map_search_png_encode(int32_t width, int32_t height,
+    const uint32_t* argb, uint8_t* out, size_t cap,
+    size_t* out_len) {
+    if (!argb || !out || !out_len || width <= 0 || height <= 0)
+        return LP_INVALID_ARGUMENT;
+    size_t raw_len = (size_t)height * (1 + (size_t)width * 3);
+    std::vector<uint8_t> raw(raw_len);
+    for (int32_t y = 0; y < height; y++) {
+        size_t row = (size_t)y * (1 + (size_t)width * 3);
+        raw[row] = 0;
+        for (int32_t x = 0; x < width; x++) {
+            uint32_t c = argb[(size_t)y * width + x];
+            raw[row + 1 + (size_t)x * 3] = (uint8_t)(c >> 16);
+            raw[row + 2 + (size_t)x * 3] = (uint8_t)(c >> 8);
+            raw[row + 3 + (size_t)x * 3] = (uint8_t)c;
+        }
+    }
+    /* zlib stored blocks + Adler32. */
+    std::vector<uint8_t> idat;
+    idat.push_back(0x78); idat.push_back(0x01);
+    size_t off = 0;
+    do {
+        size_t chunk = raw_len - off;
+        if (chunk > 65535) chunk = 65535;
+        int last = (off + chunk >= raw_len) ? 1 : 0;
+        idat.push_back((uint8_t)last);
+        idat.push_back((uint8_t)(chunk & 0xFF));
+        idat.push_back((uint8_t)((chunk >> 8) & 0xFF));
+        uint16_t nlen = (uint16_t)~(uint16_t)chunk;
+        idat.push_back((uint8_t)(nlen & 0xFF));
+        idat.push_back((uint8_t)((nlen >> 8) & 0xFF));
+        idat.insert(idat.end(), raw.begin() + off,
+                    raw.begin() + off + chunk);
+        off += chunk;
+    } while (off < raw_len);
+    uint32_t a = 1, b = 0;
+    for (size_t i = 0; i < raw_len; i++) {
+        a = (a + raw[i]) % 65521; b = (b + a) % 65521;
+    }
+    uint32_t adler = (b << 16) | a;
+    for (int i = 3; i >= 0; i--)
+        idat.push_back((uint8_t)(adler >> (8 * i)));
+    size_t total = 8 + (12 + 13) + (12 + idat.size()) + 12;
+    if (cap < total) return LP_INVALID_ARGUMENT;
+    size_t p = 0;
+    static const uint8_t kSig[8] =
+        {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+    std::memcpy(out + p, kSig, 8); p += 8;
+    auto put32 = [&](uint32_t v) {
+        for (int i = 3; i >= 0; i--) out[p++] = (uint8_t)(v >> (8 * i));
+    };
+    auto chunk = [&](const char* type, const uint8_t* data,
+                     size_t len) {
+        put32((uint32_t)len);
+        size_t crc_start = p;
+        std::memcpy(out + p, type, 4); p += 4;
+        if (len) { std::memcpy(out + p, data, len); p += len; }
+        put32(ms_crc32(out + crc_start, 4 + len));
+    };
+    uint8_t ihdr[13];
+    ihdr[0] = (uint8_t)(width >> 24); ihdr[1] = (uint8_t)(width >> 16);
+    ihdr[2] = (uint8_t)(width >> 8); ihdr[3] = (uint8_t)width;
+    ihdr[4] = (uint8_t)(height >> 24); ihdr[5] = (uint8_t)(height >> 16);
+    ihdr[6] = (uint8_t)(height >> 8); ihdr[7] = (uint8_t)height;
+    ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+    chunk("IHDR", ihdr, 13);
+    chunk("IDAT", idat.data(), idat.size());
+    chunk("IEND", nullptr, 0);
+    *out_len = p;
+    return LP_OK;
+}
+LpStatus lp_map_search_seed_block(int32_t has_region,
+    int32_t handle_zero, int32_t name_blank,
+    int32_t existing_same_name, int32_t has_access,
+    int32_t access, int32_t has_water, float water,
+    int32_t nearby_count, LpMapSearchSeedStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    if (!has_region || handle_zero || name_blank ||
+        existing_same_name)
+        return LP_OK;
+    out->insert = 1;
+    out->access = has_access ? access : 13;
+    out->water_height = ms_clamp_i(
+        (int32_t)(has_water ? water : 20.f), 0, 255);
+    out->agents = nearby_count + 1 > 255 ? 255 : nearby_count + 1;
+    out->region_flags = 0;
+    out->map_image_null = 1;
+    return LP_OK;
+}
+LpStatus lp_map_search_terrain_step(int32_t event_kind,
+    int32_t patch_count, int32_t heightmap_version,
+    int32_t* out_publish, int32_t* out_version) {
+    if (!out_publish || !out_version || event_kind < 0 ||
+        event_kind > 4)
+        return LP_INVALID_ARGUMENT;
+    *out_publish = 0; *out_version = heightmap_version;
+    if (event_kind == 0 || event_kind == 1) {
+        *out_publish = 1; /* cleared heightmap version */
+    } else if (event_kind == 2) {
+        *out_publish = patch_count > 0 ? 1 : 0;
+    } else if (event_kind == 4) {
+        *out_publish = 1; *out_version = 0;
+    }
+    return LP_OK;
+}
+LpStatus lp_map_search_blocks_inbound(int32_t block_count,
+    int32_t has_waiter, int32_t has_target, int32_t matched,
+    int32_t sentinel, int64_t now_ms, int64_t active_until_ms,
+    LpMapSearchBlocksStep* out) {
+    if (!out || block_count < 0) return LP_INVALID_ARGUMENT;
+    out->merge = block_count > 0 ? 1 : 0;
+    out->complete_waiter = 0;
+    if (has_waiter && (!has_target || matched || sentinel ||
+        (block_count == 0 && now_ms >= active_until_ms)))
+        out->complete_waiter = 1;
+    return LP_OK;
+}
+LpStatus lp_map_search_block_kept(int32_t x, int32_t y,
+    int32_t* out_kept) {
+    if (!out_kept) return LP_INVALID_ARGUMENT;
+    *out_kept = (x > 0 || y > 0) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_map_search_request_blocks(int32_t connected,
+    int32_t name_lookup_pending, int64_t now_ms, int32_t min_x,
+    int32_t max_x, int32_t min_y, int32_t max_y,
+    LpMapSearchRequestBlocksStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    if (!connected || name_lookup_pending) return LP_OK;
+    out->send = 1;
+    out->active_until_ms = now_ms + 3000;
+    int32_t lo_x = min_x < max_x ? min_x : max_x;
+    int32_t hi_x = min_x > max_x ? min_x : max_x;
+    int32_t lo_y = min_y < max_y ? min_y : max_y;
+    int32_t hi_y = min_y > max_y ? min_y : max_y;
+    out->bounds.min_x = ms_clamp_i(lo_x, 0, 65535);
+    out->bounds.max_x = ms_clamp_i(hi_x, 0, 65535);
+    out->bounds.min_y = ms_clamp_i(lo_y, 0, 65535);
+    out->bounds.max_y = ms_clamp_i(hi_y, 0, 65535);
+    return LP_OK;
+}
+LpStatus lp_map_search_await(int32_t kind, int32_t connected,
+    int32_t cache_hit, LpMapSearchAwaitStep* out) {
+    if (!out || kind < 0 || kind > 3) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    out->timeout_ms = 8000;
+    out->timeout_is_false = kind == 2 ? 1 : 0;
+    if (!connected) { out->throws_not_connected = 1; return LP_OK; }
+    if (kind == 3 && cache_hit) return LP_OK; /* no send */
+    out->send = 1;
+    out->cancel_prior = 1;
+    return LP_OK;
+}
+LpStatus lp_map_search_join_reply(int32_t success,
+    int32_t connected, LpMapSearchJoinReplyStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    out->complete_waiter = 1;
+    if (success) {
+        out->send_agent_data_update = connected ? 1 : 0;
+        out->system_joined = 1;
+    } else {
+        out->error_notice = 1;
+    }
+    return LP_OK;
+}
+LpStatus lp_map_search_system_message(const char* text,
+    char* buf, size_t cap, int32_t* out_emit) {
+    if (!buf || cap == 0 || !out_emit) return LP_INVALID_ARGUMENT;
+    *out_emit = 0; buf[0] = 0;
+    if (ms_blank(text)) return LP_OK;
+    const char* b = text;
+    while (*b && std::isspace((unsigned char)*b)) b++;
+    const char* e = b + std::strlen(b);
+    while (e > b && std::isspace((unsigned char)e[-1])) e--;
+    size_t n = (size_t)(e - b);
+    if (n + 1 > cap) return LP_INVALID_ARGUMENT;
+    std::memcpy(buf, b, n); buf[n] = 0;
+    *out_emit = 1;
+    return LP_OK;
+}
+static float ms_safe_tile(LpMapSearchViewport v) {
+    return v.tile_px < 1.f ? 1.f : v.tile_px;
+}
+LpStatus lp_map_search_viewport_screen_to_grid(
+    LpMapSearchViewport v, float tap_x, float tap_y, float width,
+    float height, float* out_x, float* out_y) {
+    if (!out_x || !out_y) return LP_INVALID_ARGUMENT;
+    float t = ms_safe_tile(v);
+    *out_x = v.center_x + (tap_x - width / 2.f) / t;
+    *out_y = v.center_y - (tap_y - height / 2.f) / t;
+    return LP_OK;
+}
+LpStatus lp_map_search_viewport_grid_to_screen(
+    LpMapSearchViewport v, float world_x, float world_y,
+    float width, float height, float* out_x, float* out_y) {
+    if (!out_x || !out_y) return LP_INVALID_ARGUMENT;
+    *out_x = width / 2.f + (world_x - v.center_x) * v.tile_px;
+    *out_y = height / 2.f - (world_y - v.center_y) * v.tile_px;
+    return LP_OK;
+}
+LpStatus lp_map_search_viewport_pan_pixels(LpMapSearchViewport v,
+    float pan_x, float pan_y, LpMapSearchViewport* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    float t = ms_safe_tile(v);
+    *out = v;
+    out->center_x = ms_clamp_f(v.center_x - pan_x / t, 0.f, 65535.f);
+    out->center_y = ms_clamp_f(v.center_y + pan_y / t, 0.f, 65535.f);
+    return LP_OK;
+}
+LpStatus lp_map_search_viewport_pan_regions(LpMapSearchViewport v,
+    float dx, float dy, LpMapSearchViewport* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    *out = v;
+    out->center_x = ms_clamp_f(v.center_x + dx, 0.f, 65535.f);
+    out->center_y = ms_clamp_f(v.center_y + dy, 0.f, 65535.f);
+    return LP_OK;
+}
+LpStatus lp_map_search_viewport_zoom(LpMapSearchViewport v,
+    float factor, LpMapSearchViewport* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    *out = v;
+    out->tile_px = ms_clamp_f(v.tile_px * factor, 48.f, 280.f);
+    return LP_OK;
+}
+LpStatus lp_map_search_viewport_visible(LpMapSearchViewport v,
+    float width, float height, int32_t padding,
+    LpMapSearchBounds* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    float t = ms_safe_tile(v);
+    float half_w = (width / 2.f) / t;
+    float half_h = (height / 2.f) / t;
+    out->min_x = (int32_t)std::floor(v.center_x - half_w) - padding;
+    if (out->min_x < 0) out->min_x = 0;
+    out->max_x = ms_clamp_i(
+        (int32_t)std::ceil(v.center_x + half_w) + padding,
+        out->min_x, 65535);
+    out->min_y = (int32_t)std::floor(v.center_y - half_h) - padding;
+    if (out->min_y < 0) out->min_y = 0;
+    out->max_y = ms_clamp_i(
+        (int32_t)std::ceil(v.center_y + half_h) + padding,
+        out->min_y, 65535);
+    return LP_OK;
+}
+LpStatus lp_map_search_viewport_render(LpMapSearchViewport v,
+    LpMapSearchBounds visible, int32_t max_half_span,
+    LpMapSearchBounds* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    int32_t cx = (int32_t)std::floor(v.center_x);
+    int32_t cy = (int32_t)std::floor(v.center_y);
+    int32_t sx = visible.min_x > cx - max_half_span
+        ? visible.min_x : (cx - max_half_span < 0 ? 0 : cx - max_half_span);
+    int32_t ex = visible.max_x < cx + max_half_span
+        ? visible.max_x : (cx + max_half_span > 65535 ? 65535 : cx + max_half_span);
+    int32_t sy = visible.min_y > cy - max_half_span
+        ? visible.min_y : (cy - max_half_span < 0 ? 0 : cy - max_half_span);
+    int32_t ey = visible.max_y < cy + max_half_span
+        ? visible.max_y : (cy + max_half_span > 65535 ? 65535 : cy + max_half_span);
+    out->min_x = sx; out->max_x = ex > sx ? ex : sx;
+    out->min_y = sy; out->max_y = ey > sy ? ey : sy;
+    return LP_OK;
+}
+LpStatus lp_map_search_resolve_tap(LpMapSearchViewport v,
+    float tap_x, float tap_y, float width, float height,
+    int32_t block_present, int32_t block_name_blank,
+    int32_t block_access, int32_t current_x, int32_t current_y,
+    int32_t current_name_blank, int32_t has_current_access,
+    LpMapSearchTapStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    float wx, wy;
+    lp_map_search_viewport_screen_to_grid(v, tap_x, tap_y,
+                                          width, height, &wx, &wy);
+    int32_t gx = (int32_t)std::floor(wx);
+    int32_t gy = (int32_t)std::floor(wy);
+    out->grid_x = gx; out->grid_y = gy;
+    if (gx < 0 || gy < 0) return LP_OK;
+    int is_current = gx == current_x && gy == current_y;
+    int32_t block_online = 0;
+    lp_map_search_block_online(block_present, block_name_blank,
+                               block_access, &block_online);
+    if (!is_current && !block_online) return LP_OK;
+    out->online = 1;
+    out->local_x = ms_clamp_f((wx - (float)gx) * 256.f, 1.f, 254.f);
+    out->local_y = ms_clamp_f((wy - (float)gy) * 256.f, 1.f, 254.f);
+    out->name_source = (block_present && !block_name_blank) ? 0
+        : (is_current && !current_name_blank) ? 1 : 2;
+    out->access_source = block_present ? 0
+        : (is_current && has_current_access) ? 1 : 2;
+    lp_map_search_region_handle(gx, gy, &out->region_handle);
+    return LP_OK;
+}
+LpStatus lp_map_search_lru_step(int32_t max_entries,
+    int32_t size_before, int32_t is_new_key, int32_t* out_size,
+    int32_t* out_evict) {
+    if (!out_size || !out_evict || max_entries < 0 || size_before < 0)
+        return LP_INVALID_ARGUMENT;
+    int32_t size = size_before + (is_new_key ? 1 : 0);
+    int32_t evict = size > max_entries ? size - max_entries : 0;
+    *out_evict = evict;
+    *out_size = size - evict;
+    return LP_OK;
+}
+LpStatus lp_map_search_tile_step(int32_t online, int32_t has_url,
+    int32_t is_current, int32_t has_terrain, float tile_px,
+    int32_t gx, int32_t gy, int32_t label_blank,
+    LpMapSearchTileStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    if (online) {
+        out->kind = has_url ? LP_MAP_SEARCH_TILE_IMAGE
+            : (is_current && has_terrain) ? LP_MAP_SEARCH_TILE_TERRAIN
+            : LP_MAP_SEARCH_TILE_SURFACE;
+        out->region_label = (tile_px >= 64.f && !label_blank) ? 1 : 0;
+    } else {
+        out->kind = LP_MAP_SEARCH_TILE_WATER;
+        out->offline_label = (tile_px >= 96.f &&
+            ((gx + gy) % 2 == 0)) ? 1 : 0;
+    }
+    return LP_OK;
+}
+LpStatus lp_map_search_radar_backdrop(int32_t show,
+    int32_t has_region, int32_t handle_zero, int32_t has_url,
+    int32_t patch_count, int32_t* out_kind) {
+    if (!out_kind) return LP_INVALID_ARGUMENT;
+    if (!show || !has_region || handle_zero) { *out_kind = -1; return LP_OK; }
+    *out_kind = has_url ? LP_MAP_SEARCH_TILE_IMAGE
+        : patch_count > 0 ? LP_MAP_SEARCH_TILE_TERRAIN
+        : LP_MAP_SEARCH_TILE_WATER;
+    return LP_OK;
+}
+LpStatus lp_map_search_layout(float width_dp, float height_dp,
+    LpMapSearchLayoutStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    if (width_dp >= 600.f) {
+        out->side_by_side = 1;
+        out->map_weight = 1.15f;
+        out->inspector_weight = 0.85f;
+    } else {
+        float h = height_dp * 0.52f;
+        out->map_height = h < 240.f ? 240.f : h;
+    }
+    return LP_OK;
+}
+LpStatus lp_map_search_inspector_teleport(int32_t handle_zero,
+    int32_t sim_name_blank, int32_t* out_route,
+    int32_t* out_enabled) {
+    if (!out_route || !out_enabled) return LP_INVALID_ARGUMENT;
+    *out_route = !handle_zero ? LP_MAP_SEARCH_TP_BY_HANDLE
+        : !sim_name_blank ? LP_MAP_SEARCH_TP_BY_NAME
+        : LP_MAP_SEARCH_TP_UNAVAILABLE;
+    *out_enabled = *out_route != LP_MAP_SEARCH_TP_UNAVAILABLE ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_map_search_group_step(int32_t is_member,
+    int32_t open_enrollment, int32_t fee, int32_t confirm_armed,
+    int32_t joining, LpMapSearchGroupStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    out->needs_fee_confirmation = (!is_member && open_enrollment &&
+        fee > 0 && confirm_armed) ? 1 : 0;
+    out->action = is_member ? LP_MAP_SEARCH_GROUP_MEMBER
+        : !open_enrollment ? LP_MAP_SEARCH_GROUP_INVITE_ONLY
+        : out->needs_fee_confirmation ? LP_MAP_SEARCH_GROUP_CONFIRM_FEE
+        : fee > 0 ? LP_MAP_SEARCH_GROUP_JOIN_FEE
+        : LP_MAP_SEARCH_GROUP_JOIN_FREE;
+    out->join_enabled = (!is_member && open_enrollment &&
+        !joining) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_map_search_slash_step(int32_t parsed,
+    int32_t connected, int32_t has_scope, int32_t same_region,
+    int32_t outcome, int32_t* out_kind) {
+    if (!out_kind || outcome < 0 || outcome > 2)
+        return LP_INVALID_ARGUMENT;
+    if (!parsed || !connected) {
+        *out_kind = LP_MAP_SEARCH_SLASH_NOT_HANDLED;
+    } else if (has_scope) {
+        *out_kind = outcome == 0 ? LP_MAP_SEARCH_SLASH_LAUNCH
+            : outcome == 1 ? LP_MAP_SEARCH_SLASH_FAILED_NOTICE
+            : LP_MAP_SEARCH_SLASH_RETHROW_CANCEL;
+    } else {
+        *out_kind = same_region ? LP_MAP_SEARCH_SLASH_LOCAL
+            : LP_MAP_SEARCH_SLASH_COULD_NOT_START;
+    }
+    return LP_OK;
+}
+LpStatus lp_map_search_local_tile(int32_t filename_matches,
+    int32_t zoom, int32_t tile_x, int32_t tile_y, int32_t region_x,
+    int32_t region_y, LpMapSearchLocalTileStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    out->status = 404;
+    if (!filename_matches) return LP_OK;
+    out->zoom = ms_clamp_i(zoom, 1, 8);
+    out->span = 1 << (out->zoom - 1);
+    out->covers_local = (region_x >= tile_x &&
+        region_x < tile_x + out->span && region_y >= tile_y &&
+        region_y < tile_y + out->span) ? 1 : 0;
+    out->status = out->covers_local ? 200 : 404;
+    return LP_OK;
+}
+LpStatus lp_map_search_local_reply(int32_t is_name_request,
+    int32_t in_range_or_match, int32_t* out_kind) {
+    if (!out_kind) return LP_INVALID_ARGUMENT;
+    *out_kind = in_range_or_match ? LP_MAP_SEARCH_LOCAL_BLOCK
+        : is_name_request ? LP_MAP_SEARCH_LOCAL_SENTINEL
+        : LP_MAP_SEARCH_LOCAL_EMPTY;
+    return LP_OK;
+}
+LpStatus lp_map_search_constant(int32_t index, int64_t* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    static const int64_t kConstants[] = {
+        48, 280, 112, 200, 12, 64, 8000, 15000, 3000, 128,
+        (int64_t)(int32_t)0xFF1B3A5Cu, (int64_t)(int32_t)0xFF80E8B8u,
+    };
+    if (index < 0 || index >= 12) return LP_INVALID_ARGUMENT;
+    *out = kConstants[index];
+    return LP_OK;
+}
+LpStatus lp_map_search_string(int32_t index,
+    const char** out_text) {
+    if (!out_text) return LP_INVALID_ARGUMENT;
+    static const char* const kStrings[] = {
+        "Offline / Water (%d, %d) \xE2\x80\x94 teleport unavailable",
+        "Teleporting to %s",
+        "Teleport to region or SLurl",
+        "Region/128/128/30 or secondlife://\xE2\x80\xA6",
+        "Copied SLurl: %s",
+        "Destination: %s",
+        "Enter a valid region name, Region/x/y/z, or SLurl",
+        "Teleport to %s",
+        "Zoom in", "Zoom out", "Recenter map",
+        "Pan west", "Pan north", "Pan south", "Pan east",
+        "Offline / Water",
+        "Loading parcel details\xE2\x80\xA6",
+        "Loading event details\xE2\x80\xA6",
+        "Loading group profile\xE2\x80\xA6",
+        "Loading classified details\xE2\x80\xA6",
+        "Joining group\xE2\x80\xA6",
+        "Parcel details unavailable for %s",
+        "Event details unavailable for %s",
+        "Group profile unavailable for %s",
+        "Failed to load details for %s",
+        "Failed to load profile for %s",
+        "Inspect", "Details", "Teleport",
+        "Owner Profile", "Host Profile",
+        "Destination coordinates unavailable for %s",
+        "Could not teleport to %s",
+        "Joined %s", "Could not join %s", "Could not join group",
+        "Join Group", "Join (L$%d)", "Confirm Join (L$%d)",
+        "Invite Only", "Activate Tag", "Group Chat", "Cancel",
+        "Joining %s has a membership fee of L$%d. "
+            "Tap Confirm Join to proceed.",
+        "Activated tag for %s", "Group chat started for %s",
+        "Teleport to \"%s\" failed: %s",
+        "Teleport to \"%s\" could not be started",
+        "Region lookup failed",
+        "The grid did not answer the region lookup",
+        "map-server-url",
+        "/map/map-%d-%d-%d-objects.jpg",
+        "No description.", "No group charter provided.",
+        "Area: %d m\xC2\xB2", "For Sale: L$%d", "Auction #%d",
+        "Cover: L$%d", "Host: %s", "Traffic: %.0f",
+        "Region %d, %d",
+    };
+    if (index < 0 ||
+        index >= (int32_t)(sizeof(kStrings) / sizeof(kStrings[0])))
+        return LP_INVALID_ARGUMENT;
+    *out_text = kStrings[index];
+    return LP_OK;
+}
+
 } // extern "C"
