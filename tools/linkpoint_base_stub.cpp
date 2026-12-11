@@ -49409,4 +49409,403 @@ LpStatus lp_water_driver_string(int32_t index,
     *out_text = kS[index]; return LP_OK;
 }
 
+
+/* Mirror cycle 441: Filament renderer safety
+ * (Android PR70 3e699e62). Pure plans computed FOR
+ * REAL; no Qt/Filament/Vulkan/GPU verb (D-C441-2).
+ * Handles are int64 tokens, 0 = dead (D-C441-1). */
+LpStatus lp_filament_safety_safe_handle(int32_t kind,
+    int32_t present, int32_t destroyed_throws,
+    int64_t handle, int64_t* out_handle) {
+    if (!out_handle) return LP_INVALID_ARGUMENT;
+    if (kind != LP_FSAFETY_MATERIAL &&
+        kind != LP_FSAFETY_TEXTURE)
+        return LP_INVALID_ARGUMENT;
+    *out_handle = (present && !destroyed_throws)
+        ? handle : 0;
+    return LP_OK;
+}
+LpStatus lp_filament_safety_collect_active(
+    const int32_t* instance_present,
+    const int32_t* prim_counts, const int64_t* handles,
+    int32_t renderable_count, int64_t* out_handles,
+    int32_t out_capacity, int32_t* out_count,
+    int32_t* out_scanned) {
+    if (renderable_count < 0 || out_capacity < 0 ||
+        !out_count || !out_scanned)
+        return LP_INVALID_ARGUMENT;
+    if (renderable_count > 0 &&
+        (!instance_present || !prim_counts))
+        return LP_INVALID_ARGUMENT;
+    *out_count = 0; *out_scanned = 0;
+    int64_t off = 0;
+    for (int32_t r = 0; r < renderable_count; r++) {
+        if (prim_counts[r] < 0)
+            return LP_INVALID_ARGUMENT;
+        if (!instance_present[r]) {
+            off += prim_counts[r]; continue;
+        }
+        for (int32_t i = 0; i < prim_counts[r]; i++) {
+            if (!handles) return LP_INVALID_ARGUMENT;
+            int64_t h = handles[off + i];
+            (*out_scanned)++;
+            if (h == 0) continue;
+            int dup = 0;
+            for (int32_t j = 0; j < *out_count; j++)
+                if (out_handles[j] == h) dup = 1;
+            if (dup) continue;
+            if (*out_count >= out_capacity || !out_handles)
+                return LP_INVALID_ARGUMENT;
+            out_handles[(*out_count)++] = h;
+        }
+        off += prim_counts[r];
+    }
+    return LP_OK;
+}
+LpStatus lp_filament_safety_collect_plan(
+    int32_t drawn_count, int32_t hud_destroyed,
+    int32_t beacon_entity_present,
+    int32_t beacon_instance_present,
+    int32_t beacon_uses_custom_filamat,
+    int64_t beacon_material_handle,
+    LpFilamentSafetyCollectPlan* out) {
+    if (!out || drawn_count < 0)
+        return LP_INVALID_ARGUMENT;
+    *out = LpFilamentSafetyCollectPlan{};
+    out->include_world = 1;
+    out->include_hud = hud_destroyed ? 0 : 1;
+    out->include_beacon_renderable =
+        (beacon_entity_present &&
+         beacon_instance_present) ? 1 : 0;
+    out->include_beacon_material =
+        beacon_uses_custom_filamat ? 0 : 1;
+    out->beacon_material_handle =
+        out->include_beacon_material
+            ? beacon_material_handle : 0;
+    out->capacity_hint = drawn_count * 2;
+    return LP_OK;
+}
+LpStatus lp_filament_safety_reclaim(
+    const int64_t* retired, const int64_t* destroy_recheck,
+    int32_t retired_count, const int64_t* active,
+    int32_t active_count, int32_t* out_actions,
+    int32_t* out_destroy_calls,
+    LpFilamentSafetyReclaimSummary* out) {
+    if (!out || retired_count < 0 || active_count < 0)
+        return LP_INVALID_ARGUMENT;
+    if (retired_count > 0 &&
+        (!retired || !destroy_recheck ||
+         !out_actions || !out_destroy_calls))
+        return LP_INVALID_ARGUMENT;
+    if (active_count > 0 && !active)
+        return LP_INVALID_ARGUMENT;
+    *out = LpFilamentSafetyReclaimSummary{};
+    for (int32_t i = 0; i < retired_count; i++) {
+        int64_t h = retired[i];
+        out_destroy_calls[i] = 0;
+        if (h == 0) {
+            out_actions[i] = LP_FSAFETY_PURGE_ZERO;
+            out->purged_zero++;
+            continue;
+        }
+        int bound = 0;
+        for (int32_t j = 0; j < active_count; j++)
+            if (active[j] == h) bound = 1;
+        if (bound) {
+            out_actions[i] = LP_FSAFETY_KEEP;
+            out->kept++;
+        } else {
+            out_actions[i] = LP_FSAFETY_DESTROY;
+            out->reclaimed++;
+            if (destroy_recheck[i] != 0) {
+                out_destroy_calls[i] = 1;
+                out->engine_destroy_calls++;
+            }
+        }
+    }
+    out->binding_purge_count =
+        out->reclaimed + out->purged_zero;
+    out->batch_called =
+        (out->reclaimed > 0 || out->purged_zero > 0)
+            ? 1 : 0;
+    return LP_OK;
+}
+static int fsafety_valid_repl(
+    const LpFilamentSafetyReplacement* r) {
+    return r && r->present && r->handle != 0;
+}
+LpStatus lp_filament_safety_rebind_slots(
+    const LpFilamentSafetySlot* slots, int32_t slot_count,
+    const LpFilamentSafetyReplacement* replacement,
+    LpFilamentSafetySlotPlan* out_plans,
+    LpFilamentSafetyRebindSummary* out) {
+    if (!out || !replacement || slot_count < 0)
+        return LP_INVALID_ARGUMENT;
+    if (slot_count > 0 && (!slots || !out_plans))
+        return LP_INVALID_ARGUMENT;
+    *out = LpFilamentSafetyRebindSummary{};
+    int valid = fsafety_valid_repl(replacement);
+    out->valid_replacement_present = valid;
+    out->target_handle = valid ? replacement->handle
+                               : replacement->white_handle;
+    out->trackable_replacement = (valid &&
+        !replacement->is_white &&
+        !replacement->is_white_cubemap) ? 1 : 0;
+    for (int32_t i = 0; i < slot_count; i++) {
+        if (slots[i].cache_kind < 0 ||
+            slots[i].cache_kind > 3)
+            return LP_INVALID_ARGUMENT;
+        LpFilamentSafetySlotPlan p{};
+        if (slots[i].instance_handle != 0) {
+            p.rebound = 1;
+            p.target_handle = out->target_handle;
+            p.clear_use_flag = (!valid &&
+                slots[i].use_flag_present) ? 1 : 0;
+            p.track_replacement =
+                out->trackable_replacement;
+            p.retire_slot = 1;
+            out->rebound++;
+        }
+        out_plans[i] = p;
+    }
+    return LP_OK;
+}
+LpStatus lp_filament_safety_projector_rebind(
+    int32_t current_is_old, int64_t current_handle,
+    const LpFilamentSafetyReplacement* replacement,
+    const int64_t* instance_handles, int32_t count,
+    int32_t* out_written,
+    LpFilamentSafetyProjectorSummary* out) {
+    if (!out || !replacement || count < 0)
+        return LP_INVALID_ARGUMENT;
+    if (count > 0 && (!instance_handles || !out_written))
+        return LP_INVALID_ARGUMENT;
+    *out = LpFilamentSafetyProjectorSummary{};
+    int valid = fsafety_valid_repl(replacement);
+    out->target_handle = valid ? replacement->handle
+                               : replacement->white_handle;
+    out->new_current_present = current_handle != 0;
+    out->new_current_handle = current_handle;
+    for (int32_t i = 0; i < count; i++)
+        out_written[i] = 0;
+    if (!current_is_old) return LP_OK;
+    out->matched = 1;
+    out->clear_use_projector = valid ? 0 : 1;
+    out->new_current_present = valid;
+    out->new_current_handle =
+        valid ? replacement->handle : 0;
+    out->clear_last_applied = valid ? 0 : 1;
+    for (int32_t i = 0; i < count; i++) {
+        if (instance_handles[i] != 0) {
+            out_written[i] = 1;
+            out->written++;
+        }
+    }
+    return LP_OK;
+}
+LpStatus lp_filament_safety_validated_textures(
+    int32_t kind, int32_t projector_present,
+    const int32_t present[4], const int64_t handles[4],
+    int64_t white_handle, LpFilamentSafetyValidated* out) {
+    if (!out || !present || !handles)
+        return LP_INVALID_ARGUMENT;
+    if (kind < 0 || kind > 4)
+        return LP_INVALID_ARGUMENT;
+    *out = LpFilamentSafetyValidated{};
+    int slots = (kind == LP_FSAFETY_FACE_UNLIT ||
+                 kind == LP_FSAFETY_REPROJECT) ? 1 : 4;
+    for (int i = 0; i < slots; i++) {
+        int valid = present[i] && handles[i] != 0;
+        out->valid_present[i] = valid;
+        out->valid_handle[i] = valid ? handles[i] : 0;
+        out->cache_native[i] = out->valid_handle[i];
+        out->use_flag[i] = valid ? 1 : 0;
+        out->bind_handle[i] = valid ? handles[i]
+            : (kind == LP_FSAFETY_REPROJECT
+                   ? 0 : white_handle);
+    }
+    if (kind == LP_FSAFETY_REPROJECT) {
+        out->active = (projector_present &&
+                       out->valid_present[0]) ? 1 : 0;
+        if (!out->active) {
+            out->bind_handle[0] = 0;
+            out->use_flag[0] = 0;
+        }
+    }
+    return LP_OK;
+}
+LpStatus lp_filament_safety_resident_resolve(
+    const int32_t id_present[4],
+    const int32_t resident_present[4],
+    const int64_t resident_handles[4],
+    const int32_t fetched_present[4],
+    const int64_t fetched_handles[4],
+    LpFilamentSafetyResident* out) {
+    if (!out || !id_present || !resident_present ||
+        !resident_handles || !fetched_present ||
+        !fetched_handles)
+        return LP_INVALID_ARGUMENT;
+    *out = LpFilamentSafetyResident{};
+    for (int i = 0; i < 4; i++) {
+        if (id_present[i] && resident_present[i]) {
+            out->live_present[i] = 1;
+            out->live_handle[i] = resident_handles[i];
+            out->from_resident[i] = 1;
+        } else {
+            out->live_present[i] = fetched_present[i];
+            out->live_handle[i] = fetched_present[i]
+                ? fetched_handles[i] : 0;
+        }
+    }
+    return LP_OK;
+}
+LpStatus lp_filament_safety_shadow_plan(
+    int32_t cascades, int32_t map_size,
+    int32_t max_map_size, const float split_fractions[3],
+    float shadow_far, int32_t contact_shadows,
+    LpFilamentSafetyShadowPlan* out) {
+    if (!out || !split_fractions)
+        return LP_INVALID_ARGUMENT;
+    *out = LpFilamentSafetyShadowPlan{};
+    int c = cascades < 1 ? 1 : (cascades > 4 ? 4 : cascades);
+    out->clamped_cascades = c;
+    out->applied_cascades = cascades;
+    int m = map_size < 512 ? 512 : map_size;
+    if (m > max_map_size) m = max_map_size;
+    out->map_size = m;
+    out->write_splits = c > 1 ? 1 : 0;
+    /* cycle-414 selectCascadeSplitPositions formula */
+    auto raw = [&](int i, float dflt) {
+        float v = split_fractions[i];
+        return std::isfinite(v) ? v : dflt;
+    };
+    auto clampf = [](float v, float lo, float hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
+    };
+    float s0 = clampf(raw(0, 0.08f), 0.01f, 0.90f);
+    float s1 = clampf(raw(1, 0.25f), s0 + 0.01f, 0.94f);
+    float s2 = clampf(raw(2, 0.55f), s1 + 0.01f, 0.97f);
+    if (c == 2) {
+        float pad1 = clampf(s2, s1 + 0.01f, 0.98f);
+        float pad2 = clampf((pad1 + 1.f) * 0.5f,
+                            pad1 + 0.005f, 0.995f);
+        out->splits[0] = s1; out->splits[1] = pad1;
+        out->splits[2] = pad2;
+    } else if (c == 3) {
+        float pad2 = clampf((s2 + 1.f) * 0.5f,
+                            s2 + 0.005f, 0.995f);
+        out->splits[0] = s0; out->splits[1] = s2;
+        out->splits[2] = pad2;
+    } else {
+        out->splits[0] = s0; out->splits[1] = s1;
+        out->splits[2] = s2;
+    }
+    out->stable = 1;
+    out->shadow_far = shadow_far;
+    out->constant_bias = 0.001f;
+    out->normal_bias = 1.0f;
+    out->contact_shadows = contact_shadows ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_filament_safety_destroy_all(
+    const int64_t* identity_ids, const int64_t* handles,
+    int32_t count, int32_t* out_destroy,
+    LpFilamentSafetyDestroySummary* out) {
+    if (!out || count < 0) return LP_INVALID_ARGUMENT;
+    if (count > 0 &&
+        (!identity_ids || !handles || !out_destroy))
+        return LP_INVALID_ARGUMENT;
+    *out = LpFilamentSafetyDestroySummary{};
+    for (int32_t i = 0; i < count; i++) {
+        out_destroy[i] = 0;
+        int dup = 0;
+        for (int32_t j = 0; j < i; j++)
+            if (identity_ids[j] == identity_ids[i])
+                dup = 1;
+        if (dup) { out->duplicate_identity++; continue; }
+        out->considered++;
+        if (handles[i] != 0) {
+            out_destroy[i] = 1;
+            out->destroyed++;
+        } else {
+            out->skipped_zero++;
+        }
+    }
+    return LP_OK;
+}
+LpStatus lp_filament_safety_guard_audit(
+    const char* source, int32_t file_kind,
+    int32_t* out_flags) {
+    if (!source || !out_flags) return LP_INVALID_ARGUMENT;
+    if (file_kind < 0 || file_kind > 2)
+        return LP_INVALID_ARGUMENT;
+    std::string s(source);
+    auto has = [&](const char* n) {
+        return s.find(n) != std::string::npos;
+    };
+    int32_t f = 0;
+    if (has("safeMaterialNativeObject"))
+        f |= LP_FSAFETY_G_SAFE_MATERIAL;
+    if (has("safeTextureNativeObject"))
+        f |= LP_FSAFETY_G_SAFE_TEXTURE;
+    if (has("MaterialRetirementLogic.reclaimUnused") &&
+        has("activeNativeObjects"))
+        f |= LP_FSAFETY_G_RETIRE_LOGIC;
+    if (has("TextureRebindLogic.rebindSlots"))
+        f |= LP_FSAFETY_G_REBIND_LOGIC;
+    if (has("reclaimUnusedRetired(activeNativeObjects") ||
+        has("fun reclaimUnusedRetired(activeNativeObjects: Set<Long>)") ||
+        has("HashSet<Long>"))
+        f |= LP_FSAFETY_G_RECLAIM_LONG;
+    if (has("rm.getPrimitiveCount(ri)") &&
+        !has("d.faces.indices"))
+        f |= LP_FSAFETY_G_PRIM_COUNT;
+    if (has("gpuTextures.peekResident") &&
+        has("instanceForWithLabel(o, f, liveTex"))
+        f |= LP_FSAFETY_G_PEEK_RESIDENT;
+    if (has("cascades.coerceIn(1, 4)") &&
+        has("selectCascadeSplitPositions(options.splitFractions, clampedCascades)"))
+        f |= LP_FSAFETY_G_CASCADE_CLAMP;
+    if (has("validTex") && has("validNormal") &&
+        has("validMr") && has("validEmissive"))
+        f |= LP_FSAFETY_G_VALIDATED_TEX;
+    if (has("safeMaterialNativeObject(mi) != 0L") &&
+        has("engine.destroyMaterialInstance(mi)"))
+        f |= LP_FSAFETY_G_DESTROY_GUARD;
+    *out_flags = f;
+    return LP_OK;
+}
+LpStatus lp_filament_safety_constant(int32_t index,
+    int64_t* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    static const int64_t kC[12] =
+        {4,555,88,318,3,1,4,512,4,4,4,14};
+    if (index < 0 || index > 11)
+        return LP_INVALID_ARGUMENT;
+    *out = kC[index]; return LP_OK;
+}
+LpStatus lp_filament_safety_string(int32_t index,
+    const char** out_text) {
+    if (!out_text) return LP_INVALID_ARGUMENT;
+    static const char* kS[] = {
+        "Materials.kt", "WorldRenderer.kt",
+        "HudRenderer.kt", "FilamentRendererSafetyTest.kt",
+        "safeMaterialNativeObject",
+        "safeTextureNativeObject",
+        "MaterialRetirementLogic", "TextureRebindLogic",
+        "uTexture", "uUseTexture", "uNormalMap",
+        "uUseNormalMap", "uMetallicRoughnessMap", "uEmissiveMap",
+        "baseColorMap", "useBaseColorMap", "normalMap",
+        "mrMap", "emissiveMap", "uProjMap",
+        "uUseProjector", "textureBindings.clear()",
+        "engine.destroyTexture(white)",
+        "engine.destroyTexture(whiteCubemap)",
+        "FilamentRendererSafety.cpp",
+    };
+    if (index < 0 ||
+        index >= (int32_t)(sizeof(kS)/sizeof(kS[0])))
+        return LP_INVALID_ARGUMENT;
+    *out_text = kS[index]; return LP_OK;
+}
+
 } // extern "C"

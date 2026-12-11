@@ -60766,6 +60766,284 @@ LpStatus lp_water_driver_constant(int32_t index,
 LpStatus lp_water_driver_string(int32_t index,
     const char** out_text);
 
+/* ---- Mirror cycle 441: Filament MaterialInstance /
+ * texture / shadow-cascade crash prevention
+ * (Android PR70 3e699e62, parents 3409846b+9fc84b79,
+ * 4 files +555/-88: Materials.kt +201/-74,
+ * WorldRenderer.kt +30/-10, HudRenderer.kt +6/-4,
+ * new FilamentRendererSafetyTest.kt +318).
+ * Three crash paths (Filament 1.81.0): (1) premature
+ * MaterialInstance destroy while still bound
+ * (#53/#48 — Java getMaterialInstanceAt allocates a
+ * fresh wrapper per call, so active-set matching by
+ * wrapper identity always missed); (2) destroyed
+ * Texture still bound at commit() (#38); (3)
+ * cascade split array indexing (#49 — Java
+ * setCascadeSplitPositions reads slots 0..2).
+ * Linux has no Qt/Filament renderer surface in src/
+ * yet: pure plan contract, contract-only labelled.
+ * D-C441-1: native identity is an int64 token,
+ * 0 = null/already-destroyed. C++ dialect verified
+ * vs local Filament 1.81.0 linux headers:
+ * RenderableManager::getMaterialInstanceAt returns
+ * MaterialInstance* (nullable), getPrimitiveCount
+ * size_t, ShadowOptions.cascadeSplitPositions is
+ * float[3] — pointer identity IS native identity,
+ * no wrapper. But a dangling C++ pointer cannot be
+ * probed like Java nativeObject throwing
+ * IllegalStateException: the Qt shell must clear /
+ * generation-stamp its pointers on destroy and
+ * pass 0 for dead; never dereference to test.
+ * D-C441-2: no Qt/Filament/Vulkan/GPU verb declared.
+ * D-C441-3: selectCascadeSplitPositions itself was
+ * already contracted in cycle 414
+ * (lp_render_policy_select_cascade_split_positions);
+ * PR70's delta is the 1..4 clamp + >1 gate in
+ * syncSunShadows. appliedSunCascades still stores
+ * the UNclamped count — mirrored, flagged.
+ * D-C441-4: resident re-resolve is Elvis-shaped:
+ * id?.let{peekResident} ?: fetched — peek null
+ * falls BACK to the fetched texture, even if that
+ * was the destroyed one; the validated-texture
+ * layer in Materials then nulls dead handles.
+ * Two layers, neither alone is the fix.
+ * D-C441-5: replacement == white/whiteCubemap is a
+ * VALID replacement (target = it, use-flag NOT
+ * cleared) but is never tracked as a binding.
+ * D-C441-6: reclaim return counts destroy
+ * candidates even when the batch-time recheck
+ * finds 0 and skips the engine call; zero-handle
+ * purges are removed + binding-purged but NOT
+ * counted and never double-destroyed. This is
+ * distinct from cycle 427's #71 refused-destroy
+ * re-queue (e258-B) — not re-mirrored here.
+ * Base untouched (U-67); safety policy is a base
+ * candidate. See
+ * docs/C441-FILAMENT-RENDERER-SAFETY-PARAMETERS.md. */
+#define LP_FSAFETY_MATERIAL 0
+#define LP_FSAFETY_TEXTURE  1
+/* safeMaterialNativeObject / safeTextureNativeObject:
+ * null -> 0; nativeObject throwing
+ * IllegalStateException (already destroyed) -> 0;
+ * else the native handle. */
+LpStatus lp_filament_safety_safe_handle(int32_t kind,
+    int32_t present, int32_t destroyed_throws,
+    int64_t handle, int64_t* out_handle);
+/* Collect active handles over renderables: skip
+ * instance==0, scan ALL getPrimitiveCount slots
+ * (not faces.indices), drop 0 handles, dedupe.
+ * handles[] is flattened in prim_counts order. */
+LpStatus lp_filament_safety_collect_active(
+    const int32_t* instance_present,
+    const int32_t* prim_counts, const int64_t* handles,
+    int32_t renderable_count, int64_t* out_handles,
+    int32_t out_capacity, int32_t* out_count,
+    int32_t* out_scanned);
+typedef struct LpFilamentSafetyCollectPlan {
+    int32_t include_world;          /* always 1 */
+    int32_t include_hud;            /* !hud.destroyed */
+    int32_t include_beacon_renderable;
+    int32_t include_beacon_material;
+    int64_t beacon_material_handle; /* 0 = skip */
+    int32_t capacity_hint;          /* drawn.size * 2 */
+} LpFilamentSafetyCollectPlan;
+/* reclaimUnusedRetiredMaterials collection shape:
+ * world drawn + HUD members + beacon renderable
+ * primitives (new in PR70) + beaconMaterial only
+ * when NOT custom-filamat. */
+LpStatus lp_filament_safety_collect_plan(
+    int32_t drawn_count, int32_t hud_destroyed,
+    int32_t beacon_entity_present,
+    int32_t beacon_instance_present,
+    int32_t beacon_uses_custom_filamat,
+    int64_t beacon_material_handle,
+    LpFilamentSafetyCollectPlan* out);
+#define LP_FSAFETY_KEEP       0 /* still bound */
+#define LP_FSAFETY_DESTROY    1 /* unbound candidate */
+#define LP_FSAFETY_PURGE_ZERO 2 /* already destroyed */
+typedef struct LpFilamentSafetyReclaimSummary {
+    int32_t reclaimed;        /* destroy candidates */
+    int32_t purged_zero;      /* not counted above */
+    int32_t kept;
+    int32_t batch_called;     /* toDestroy||stale */
+    int32_t binding_purge_count; /* all removed */
+    int32_t engine_destroy_calls; /* recheck != 0 */
+} LpFilamentSafetyReclaimSummary;
+/* MaterialRetirementLogic.reclaimUnused +
+ * Materials.reclaimUnusedRetired: match by native
+ * handle; removed items leave all 4 retired sets
+ * (lit/litMasked/unlit/unlitBlend) and have their
+ * textureBindings slots purged (empty binding lists
+ * dropped) BEFORE any engine destroy; destroy only
+ * if batch-time recheck handle != 0.
+ * destroy_recheck[] parallels retired[]. */
+LpStatus lp_filament_safety_reclaim(
+    const int64_t* retired, const int64_t* destroy_recheck,
+    int32_t retired_count, const int64_t* active,
+    int32_t active_count, int32_t* out_actions,
+    int32_t* out_destroy_calls,
+    LpFilamentSafetyReclaimSummary* out);
+typedef struct LpFilamentSafetySlot {
+    int64_t instance_handle;  /* 0 = dead, skip */
+    int32_t cache_kind;       /* 0 unlit 1 lit
+                                 2 litMasked 3 litSkinned */
+    int32_t use_flag_present;
+} LpFilamentSafetySlot;
+typedef struct LpFilamentSafetyReplacement {
+    int32_t present;
+    int64_t handle;           /* 0 = destroyed */
+    int32_t is_white;
+    int32_t is_white_cubemap;
+    int64_t white_handle;
+} LpFilamentSafetyReplacement;
+typedef struct LpFilamentSafetySlotPlan {
+    int32_t rebound;          /* 0 = dead, skipped */
+    int64_t target_handle;    /* valid repl or white */
+    int32_t clear_use_flag;   /* no valid repl only */
+    int32_t track_replacement;/* D-C441-5 */
+    int32_t retire_slot;      /* ABA cache evict */
+} LpFilamentSafetySlotPlan;
+typedef struct LpFilamentSafetyRebindSummary {
+    int32_t rebound;
+    int32_t valid_replacement_present;
+    int64_t target_handle;
+    int32_t trackable_replacement;
+} LpFilamentSafetyRebindSummary;
+/* TextureRebindLogic.rebindSlots +
+ * onBeforeDestroyTexture slot half: bindings entry
+ * removed first; dead instances skipped untouched
+ * (no rebind/track/retire); live slots rebind to
+ * target, clear use-flag only with no valid
+ * replacement, track trackable replacement, then
+ * retire stale cache key (old native in key = ABA
+ * hazard). Null/empty slots -> rebound 0. */
+LpStatus lp_filament_safety_rebind_slots(
+    const LpFilamentSafetySlot* slots, int32_t slot_count,
+    const LpFilamentSafetyReplacement* replacement,
+    LpFilamentSafetySlotPlan* out_plans,
+    LpFilamentSafetyRebindSummary* out);
+typedef struct LpFilamentSafetyProjectorSummary {
+    int32_t matched;          /* current === old */
+    int64_t target_handle;
+    int32_t clear_use_projector;
+    int32_t new_current_present;
+    int64_t new_current_handle;
+    int32_t clear_last_applied;
+    int32_t written;
+} LpFilamentSafetyProjectorSummary;
+/* onBeforeDestroyTexture projector half: only when
+ * currentProjectorTexture === oldTexture; write
+ * uProjMap=target (+uUseProjector=0 if no valid
+ * replacement) on live lit+masked+retired instances
+ * only; current = valid replacement; lastApplied
+ * cleared only when replacement invalid/absent. */
+LpStatus lp_filament_safety_projector_rebind(
+    int32_t current_is_old, int64_t current_handle,
+    const LpFilamentSafetyReplacement* replacement,
+    const int64_t* instance_handles, int32_t count,
+    int32_t* out_written,
+    LpFilamentSafetyProjectorSummary* out);
+#define LP_FSAFETY_FACE_UNLIT 0
+#define LP_FSAFETY_FACE_LIT   1
+#define LP_FSAFETY_FACE_MASKED 2
+#define LP_FSAFETY_FACE_SKINNED 3
+#define LP_FSAFETY_REPROJECT  4
+typedef struct LpFilamentSafetyValidated {
+    int32_t valid_present[4];
+    int64_t valid_handle[4];  /* 0 if null/dead */
+    int64_t bind_handle[4];   /* valid or white */
+    int32_t use_flag[4];
+    int64_t cache_native[4];  /* == valid_handle */
+    int32_t active;           /* reproject only */
+} LpFilamentSafetyValidated;
+/* Validated-texture layer at every Materials entry:
+ * face (slot0), faceLit/faceLitMasked/litSkinned
+ * (base/normal/MR/emissive), reproject (slot0 +
+ * projector_present). Dead texture reads as absent
+ * for key, use-flag, bind (white) and tracking. */
+LpStatus lp_filament_safety_validated_textures(
+    int32_t kind, int32_t projector_present,
+    const int32_t present[4], const int64_t handles[4],
+    int64_t white_handle, LpFilamentSafetyValidated* out);
+typedef struct LpFilamentSafetyResident {
+    int32_t live_present[4];
+    int64_t live_handle[4];
+    int32_t from_resident[4];
+} LpFilamentSafetyResident;
+/* refreshTextures re-resolve after all 4 PBR slots
+ * fetched (base/normal/MR/emissive), before
+ * instanceForWithLabel + setMaterialInstanceAt.
+ * Elvis semantics D-C441-4. */
+LpStatus lp_filament_safety_resident_resolve(
+    const int32_t id_present[4],
+    const int32_t resident_present[4],
+    const int64_t resident_handles[4],
+    const int32_t fetched_present[4],
+    const int64_t fetched_handles[4],
+    LpFilamentSafetyResident* out);
+typedef struct LpFilamentSafetyShadowPlan {
+    int32_t clamped_cascades; /* coerceIn(1,4) */
+    int32_t map_size;         /* coerceIn(512,max) */
+    int32_t write_splits;     /* clamped > 1 */
+    float splits[3];          /* cycle-414 formula */
+    int32_t stable;           /* always 1 */
+    float shadow_far;
+    float constant_bias;      /* 0.001 */
+    float normal_bias;        /* 1.0 */
+    int32_t contact_shadows;
+    int32_t applied_cascades; /* UNclamped D-C441-3 */
+} LpFilamentSafetyShadowPlan;
+LpStatus lp_filament_safety_shadow_plan(
+    int32_t cascades, int32_t map_size,
+    int32_t max_map_size, const float split_fractions[3],
+    float shadow_far, int32_t contact_shadows,
+    LpFilamentSafetyShadowPlan* out);
+typedef struct LpFilamentSafetyDestroySummary {
+    int32_t considered;       /* identity-deduped */
+    int32_t destroyed;
+    int32_t skipped_zero;
+    int32_t duplicate_identity;
+} LpFilamentSafetyDestroySummary;
+/* Materials.destroy instance half: identity set over
+ * instances+lit+litMasked+litSkinned+retired;
+ * destroy only safe handle != 0. Surrounding order
+ * (strings 20..): clear textureBindings, current
+ * projector null, destroy instances, clear 4 caches
+ * + 4 retired sets, destroy white + whiteCubemap,
+ * destroy 14 materials + optional beacon/skinned/
+ * aurora/godRays/weatherPrecip. */
+LpStatus lp_filament_safety_destroy_all(
+    const int64_t* identity_ids, const int64_t* handles,
+    int32_t count, int32_t* out_destroy,
+    LpFilamentSafetyDestroySummary* out);
+#define LP_FSAFETY_G_SAFE_MATERIAL  (1<<0)
+#define LP_FSAFETY_G_SAFE_TEXTURE   (1<<1)
+#define LP_FSAFETY_G_RETIRE_LOGIC   (1<<2)
+#define LP_FSAFETY_G_REBIND_LOGIC   (1<<3)
+#define LP_FSAFETY_G_RECLAIM_LONG   (1<<4)
+#define LP_FSAFETY_G_PRIM_COUNT     (1<<5)
+#define LP_FSAFETY_G_PEEK_RESIDENT  (1<<6)
+#define LP_FSAFETY_G_CASCADE_CLAMP  (1<<7)
+#define LP_FSAFETY_G_VALIDATED_TEX  (1<<8)
+#define LP_FSAFETY_G_DESTROY_GUARD  (1<<9)
+#define LP_FSAFETY_G_ALL            ((1<<10)-1)
+/* Static guard translating FilamentRendererSafetyTest
+ * source assertions. file_kind 0 Materials,
+ * 1 WorldRenderer, 2 HudRenderer. Flags evaluated
+ * on any source; harness checks per-kind sets. */
+LpStatus lp_filament_safety_guard_audit(
+    const char* source, int32_t file_kind,
+    int32_t* out_flags);
+LpStatus lp_filament_safety_constant(int32_t index,
+    int64_t* out);
+/* 0 files 4, 1 additions 555, 2 deletions 88,
+ * 3 test lines 318, 4 cascade split length 3,
+ * 5 cascade min 1, 6 cascade max 4,
+ * 7 map min 512, 8 retired sets 4, 9 cache kinds 4,
+ * 10 PBR slots 4, 11 materials destroyed 14 */
+LpStatus lp_filament_safety_string(int32_t index,
+    const char** out_text);
+
 }
 #endif
 

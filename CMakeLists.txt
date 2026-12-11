@@ -3120,3 +3120,15 @@ add_executable(water_material_driver_harness
     tools/water_material_driver_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(water_material_driver_harness PRIVATE include)
+
+# filament_renderer_safety_harness — mirror cycle 441
+# (Dec 11, 2026): Android PR70 3e699e62 Filament
+# MaterialInstance/texture/shadow-cascade crash
+# prevention. Pure plans computed FOR REAL by the
+# stub; NO Qt/Filament/Vulkan/GPU verb (D-C441-2).
+# CONTRACT CHECK ONLY (see
+# docs/C441-FILAMENT-RENDERER-SAFETY-PARAMETERS.md).
+add_executable(filament_renderer_safety_harness
+    tools/filament_renderer_safety_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(filament_renderer_safety_harness PRIVATE include)
