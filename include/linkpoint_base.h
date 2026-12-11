@@ -57115,6 +57115,391 @@ LpStatus lp_worn_display_resolve(
     int32_t* attachment_ids, int32_t cap,
     LpWornDisplay* out);
 
+/* ---- Mirror cycle 424 (Dec 10, 2026): PR #72 mobile
+ * network handover recovery / cancellable login+
+ * teleport. Source: Android cd1ee0163fa9bc6feb4cdfca
+ * ac0071a13b852eda (PR #72 merge, parents 16c129fb +
+ * b41ab0ed; 19 files +1678/-233), read exact via PAT
+ * route. Desktop translation: interface change is
+ * NetworkManager/QNetworkInformation-shaped (handle =
+ * interface id), no Wi-Fi/cellular assumption, no
+ * foreground service. Decisions: D-C424-1 pure policy
+ * resolvers only, no socket/HTTP/session/Qt verb (no
+ * network surface in src/, wiring catch-up); D-C424-2
+ * handles/generations int64, -1 = null handle;
+ * D-C424-3 Android 48dp targets -> Qt desktop min
+ * height in parameters doc, not ABI; D-C424-4 shell
+ * strings verbatim where PR #72 pins them; D-C424-5
+ * DesignPackShells banner in all shells = banner in
+ * every Linux layout pack (design-gated placement);
+ * D-C424-6 forward/back untouched. ---- */
+typedef enum LpConnectionState424 {
+    LP_CONN_DISCONNECTED = 0, LP_CONN_CONNECTING = 1,
+    LP_CONN_CONNECTED = 2, LP_CONN_RECONNECTING = 3,
+    LP_CONN_LOGGING_OUT = 4
+} LpConnectionState424;
+enum {
+    LP_CIRCUIT_SO_TIMEOUT_MS = 500,
+    LP_EVENT_QUEUE_POLL_TIMEOUT_MS = 100000,
+    LP_EVENT_QUEUE_MAX_TRANSIENT_FAILURES = 15,
+    LP_EVENT_QUEUE_BASE_BACKOFF_MS = 1000,
+    LP_CAPS_MAX_REFRESHES = 4,
+    LP_TELEPORT_TIMEOUT_MS = 45000,
+    LP_RECONNECT_PROBE_MS = 3000,
+    LP_RECONNECT_PROBE_POLL_MS = 50,
+    LP_WATCHDOG_MAX_RETRIES = 3,
+    LP_LOGIN_STEP_TIMEOUT_MS = 20000,
+    LP_LOGIN_OVERALL_TIMEOUT_MS = 45000,
+    LP_ENV_FETCH_TIMEOUT_MS = 30000,
+    LP_LOGOUT_WAIT_MS = 5000
+};
+int32_t lp_connection_main_mounted(int32_t state);
+const char* lp_connection_region_title(
+    int32_t state, int32_t has_region_name);
+int32_t lp_recovery_banner_visible(
+    int32_t online, int32_t retrying, int32_t state);
+/* NetworkMonitor: generation starts 0; offline->online
+ * increments; notifyNetworkHandover forces online and
+ * always increments (seamless switch, was online). */
+typedef struct LpNetworkGeneration {
+    int32_t online; int64_t generation;
+    int32_t incremented;
+} LpNetworkGeneration;
+LpStatus lp_network_set_online(
+    int32_t was_online, int32_t online,
+    int64_t generation, LpNetworkGeneration* out);
+LpStatus lp_network_notify_handover(
+    int64_t generation, LpNetworkGeneration* out);
+/* Connectivity snapshot (AndroidConnectivityObserver.
+ * onNetworkSnapshot, desktop interface-id analogue):
+ * offline for a non-active handle is ignored; offline
+ * for active/null clears the handle + marks offline;
+ * online with a different non-null handle = handover;
+ * online same/first/null handle = setOnline(true). */
+typedef struct LpNetworkSnapshot {
+    int32_t online; int64_t generation;
+    int64_t active_handle; int32_t has_active_handle;
+    int32_t mark_offline; int32_t switched_interface;
+    int32_t log_ready;
+} LpNetworkSnapshot;
+LpStatus lp_network_snapshot(
+    int64_t prev_handle, int32_t has_prev_handle,
+    int64_t handle, int32_t has_handle, int32_t online,
+    int32_t was_online, int64_t generation,
+    LpNetworkSnapshot* out);
+/* Host generation collector: rebind only on gen advance
+ * while online and CONNECTED/RECONNECTING; lastGen is
+ * always updated to gen. Retry category/code pinned. */
+typedef struct LpHandoverCollector {
+    int32_t enqueue_rebind; int64_t last_generation;
+    const char* category; const char* code;
+    const char* description;
+} LpHandoverCollector;
+LpStatus lp_handover_collector_resolve(
+    int64_t generation, int64_t last_generation,
+    int32_t online, int32_t state,
+    LpHandoverCollector* out);
+/* Circuit.rebind: closed = false; else fresh socket
+ * (soTimeout 500) swapped under lock, old closed after
+ * swap, sequence/pending/toAck/seen preserved, every
+ * pending reliable packet retransmitted immediately
+ * (sentAt = now). Send failure retries once on the new
+ * socket only when not closed and socket changed. */
+typedef struct LpCircuitRebind {
+    int32_t rebinds; int32_t so_timeout_ms;
+    int32_t preserves_sequence; int32_t preserves_pending;
+    int32_t preserves_to_ack; int32_t preserves_seen;
+    int32_t retransmit_count; int32_t close_old_after_swap;
+} LpCircuitRebind;
+LpStatus lp_circuit_rebind_plan(
+    int32_t closed, int32_t pending_count,
+    LpCircuitRebind* out);
+int32_t lp_circuit_send_retry_on_new_socket(
+    int32_t closed, int32_t socket_changed);
+/* Messages.startPingCheck(pingId, oldestUnacked=0):
+ * u8 pingId&0xFF + u32 oldest&0xFFFFFFFF, unreliable. */
+typedef struct LpStartPingCheck {
+    int32_t ping_id_byte; int64_t oldest_unacked_u32;
+    int32_t reliable;
+} LpStartPingCheck;
+LpStatus lp_start_ping_check_plan(
+    int32_t ping_id, int64_t oldest_unacked,
+    LpStartPingCheck* out);
+/* EventQueue supervision. Exit enum order pinned.
+ * Offline gate pauses (first{it}); cancelled scope
+ * after the wait = CANCELLED. Held-poll 499/502/503/
+ * 504 resets failures, keeps ack, continues. 404 =
+ * GONE_404. Other non-ok throws into failure path:
+ * offline there pauses without counting; else
+ * failures++, >= max (15) = MAX_FAILURES, else delay
+ * min(base*failures, base*15). */
+typedef enum LpEventQueueExit {
+    LP_EQ_CANCELLED = 0, LP_EQ_GONE_404 = 1,
+    LP_EQ_MAX_FAILURES = 2
+} LpEventQueueExit;
+typedef enum LpEventQueueAction {
+    LP_EQ_ACT_PROCEED = 0, LP_EQ_ACT_PAUSE_OFFLINE = 1,
+    LP_EQ_ACT_CANCELLED = 2, LP_EQ_ACT_GONE_404 = 3,
+    LP_EQ_ACT_HELD_POLL_CONTINUE = 4,
+    LP_EQ_ACT_OK_CONTINUE = 5, LP_EQ_ACT_THROW = 6,
+    LP_EQ_ACT_BACKOFF_CONTINUE = 7,
+    LP_EQ_ACT_MAX_FAILURES = 8
+} LpEventQueueAction;
+typedef struct LpEventQueueStep {
+    LpEventQueueAction action; int32_t failures_after;
+    int32_t ack_preserved; int64_t backoff_ms;
+    const char* error;
+} LpEventQueueStep;
+LpStatus lp_event_queue_offline_gate(
+    int32_t has_online_flow, int32_t online,
+    int32_t scope_active, int32_t failures,
+    LpEventQueueStep* out);
+LpStatus lp_event_queue_status_resolve(
+    int32_t http_status, int32_t failures,
+    LpEventQueueStep* out);
+LpStatus lp_event_queue_failure_resolve(
+    int32_t failures_before, int32_t max_failures,
+    int64_t base_backoff_ms, int32_t has_online_flow,
+    int32_t online, LpEventQueueStep* out);
+/* Caps supervision loop (startCaps): GONE_404 counts
+ * refreshes, >=4 stops with the 404 notice, else delay
+ * base*gone and refetch seed; MAX_FAILURES enqueues
+ * caps/EVENT_QUEUE_RECOVERY (retry runs only if seed
+ * still current and not DISCONNECTED/LOGGING_OUT);
+ * CANCELLED returns. Fetch exception enqueues
+ * caps/CAPS_FETCH when a recovery manager exists and
+ * state allows, else the capabilities notice. Env
+ * refetch on preserveEnvironment only when region env
+ * is still FALLBACK. */
+typedef enum LpCapsAction {
+    LP_CAPS_REFETCH = 0, LP_CAPS_STOP_404 = 1,
+    LP_CAPS_ENQUEUE_RECOVERY = 2, LP_CAPS_RETURN = 3,
+    LP_CAPS_NOTICE = 4
+} LpCapsAction;
+typedef struct LpCapsSupervision {
+    LpCapsAction action; int32_t gone_refreshes_after;
+    int64_t delay_ms; int32_t retry_runs;
+    const char* category; const char* code;
+    const char* description; const char* notice;
+} LpCapsSupervision;
+LpStatus lp_caps_eventqueue_exit_resolve(
+    int32_t exit_kind, int32_t gone_before,
+    int64_t base_backoff_ms, int32_t seed_current,
+    int32_t state, LpCapsSupervision* out);
+LpStatus lp_caps_fetch_failure_resolve(
+    int32_t has_recovery, int32_t seed_current,
+    int32_t state, LpCapsSupervision* out);
+int32_t lp_caps_env_request_on_preserve(
+    int32_t preserve_environment,
+    int32_t region_env_is_fallback);
+/* ExtEnvironment fetch: 30 s, non-ok throws; apply
+ * only on generation match; failure enqueues
+ * environment/ENV_FETCH, retry only on generation
+ * match and state != DISCONNECTED. Fixed local env
+ * still wins over the region slot (pre-existing). */
+typedef struct LpEnvFetch {
+    int32_t applies; int32_t enqueue_retry;
+    int32_t retry_runs; const char* category;
+    const char* code; const char* description;
+} LpEnvFetch;
+LpStatus lp_env_fetch_resolve(
+    int32_t http_ok, int32_t generation_matches,
+    int32_t state, LpEnvFetch* out);
+/* rebindActiveTransport: CONNECTED/RECONNECTING only,
+ * root circuit required, root rebind must succeed;
+ * code = currentCircuitCode if !=0 else login code
+ * else 0; position defaults 128/128/30; root
+ * UseCircuitCode -> AgentUpdate -> StartPingCheck,
+ * then each successfully rebound child the same trio
+ * (own circuitCode, pingSeq increments per ping);
+ * non-blank seed restarts caps preserveEnvironment.
+ * Scene/heightmap/chat are NOT wiped. */
+enum { LP_REBIND_STEP_ROOT_USE = 1,
+       LP_REBIND_STEP_ROOT_AGENT = 2,
+       LP_REBIND_STEP_ROOT_PING = 4,
+       LP_REBIND_STEP_CHILD_USE = 8,
+       LP_REBIND_STEP_CHILD_AGENT = 16,
+       LP_REBIND_STEP_CHILD_PING = 32,
+       LP_REBIND_STEP_CAPS = 64 };
+typedef struct LpRebindTransport {
+    int32_t rebinds; int32_t circuit_code;
+    float x; float y; float z; int32_t steps;
+    int32_t child_rebind_count; int32_t ping_count;
+    int32_t preserve_environment; int32_t wipes_scene;
+} LpRebindTransport;
+LpStatus lp_rebind_transport_plan(
+    int32_t state, int32_t has_root,
+    int32_t root_rebind_ok, int32_t current_code,
+    int32_t login_code, int32_t has_position,
+    float x, float y, float z, int32_t seed_blank,
+    int32_t child_ok_count, LpRebindTransport* out);
+/* Watchdog silence: CONNECTED + silence only. No
+ * recovery manager = Disconnected notice + teardown.
+ * With one: RECONNECTING, wait online up to
+ * silenceTimeout, enqueue session/CIRCUIT_TIMEOUT
+ * maxRetries 3; probe = rebind then poll 50 ms up to
+ * reconnectProbeMs (3000) for lastReceivedAt advance
+ * or CONNECTED, else throw; exhausted + not
+ * DISCONNECTED = notice + teardown. Any incoming
+ * circuit message while RECONNECTING flips CONNECTED
+ * and clears the active error. */
+typedef enum LpWatchdogAction {
+    LP_WD_NONE = 0, LP_WD_TEARDOWN = 1,
+    LP_WD_RECONNECTING_WAIT = 2,
+    LP_WD_RECONNECTING_ENQUEUE = 3,
+    LP_WD_CONTINUE_CONNECTED = 4, LP_WD_RETURN = 5,
+    LP_WD_PROBE_WAIT = 6, LP_WD_PROBE_SUCCESS = 7,
+    LP_WD_PROBE_THROW = 8
+} LpWatchdogAction;
+typedef struct LpWatchdog {
+    LpWatchdogAction action; int32_t state_after;
+    int32_t max_retries; int64_t probe_ms;
+    int64_t poll_ms; const char* category;
+    const char* code; const char* description;
+    const char* notice;
+} LpWatchdog;
+LpStatus lp_watchdog_silence_resolve(
+    int32_t state, int32_t silence_exceeded,
+    int32_t has_recovery, int32_t online,
+    LpWatchdog* out);
+LpStatus lp_watchdog_probe_resolve(
+    int64_t last_before, int64_t last_now,
+    int32_t state, int32_t deadline_reached,
+    LpWatchdog* out);
+LpStatus lp_reconnecting_incoming_resolve(
+    int32_t state, int32_t* state_after,
+    int32_t* clear_active_error);
+/* Teleport deadline/cancel guards. Deadline arms only
+ * timeout>0 with an attempt; fires only still-waiting
+ * (not cancelled, askedAt!=0, same attempt, phase not
+ * COMPLETED/FAILED): askedAt=0, request cleared,
+ * awaitingRetryStart=false, fail + "Teleport timed
+ * out". Cancel sets teleportCancelled; start/complete/
+ * local clear it and cancel the deadline; send is
+ * blocked only cancelled with no session, else clears
+ * cancelled. requireActive updates drop when no
+ * session or cancelled. Late Start/Progress accepted
+ * only !cancelled or session present; late Failed
+ * fails/notices only !cancelled (active attempt for
+ * fail); stale-failure retry window keeps CONTACTING. */
+typedef struct LpTeleportDeadline {
+    int32_t arms; int32_t fires; int32_t clear_asked_at;
+    int32_t clear_request; int32_t clear_awaiting_retry;
+    const char* fail_reason; const char* notice;
+} LpTeleportDeadline;
+LpStatus lp_teleport_deadline_resolve(
+    int64_t timeout_ms, int32_t has_attempt,
+    int32_t cancelled, int32_t asked_at_nonzero,
+    int32_t attempt_matches, int32_t phase_terminal,
+    LpTeleportDeadline* out);
+int32_t lp_teleport_send_allowed(
+    int32_t cancelled, int32_t has_session);
+int32_t lp_teleport_update_allowed(
+    int32_t require_active, int32_t has_session,
+    int32_t cancelled);
+typedef enum LpTeleportPacket {
+    LP_TP_START = 0, LP_TP_PROGRESS = 1,
+    LP_TP_FAILED = 2, LP_TP_FINISH = 3, LP_TP_LOCAL = 4
+} LpTeleportPacket;
+typedef struct LpTeleportLate {
+    int32_t accept; int32_t emit_notice;
+    int32_t fail_session; int32_t cancel_deadline;
+    int32_t clear_cancelled; int32_t step_percent;
+    const char* status_text;
+} LpTeleportLate;
+LpStatus lp_teleport_late_packet_resolve(
+    int32_t packet, int32_t cancelled,
+    int32_t has_session, int32_t awaiting_retry_start,
+    int32_t within_stale_window,
+    int32_t current_percent, int32_t message_blank,
+    LpTeleportLate* out);
+/* cancelConnection: DISCONNECTED no-op; else cancels
+ * logout wait + teardown immediately. Logout teardown
+ * only if same deferred and still LOGGING_OUT.
+ * Teardown clears seed/circuitCode/teleport deadline+
+ * cancelled. Login: step 20 s, overall 45 s, timeout
+ * message seconds = overall/1000. HTTP cancellation:
+ * UrlConnection disconnect / OkHttp call.cancel on
+ * coroutine cancel; CancellationException propagates
+ * (also ErrorRecovery retry: task removed, isRetrying
+ * recomputed, rethrown). */
+typedef struct LpCancelConnection {
+    int32_t acts; int32_t cancel_logout_wait;
+    int32_t teardown; int32_t clear_seed_and_code;
+} LpCancelConnection;
+LpStatus lp_cancel_connection_plan(
+    int32_t state, LpCancelConnection* out);
+int32_t lp_logout_teardown_allowed(
+    int32_t state, int32_t same_deferred);
+int64_t lp_login_timeout_seconds(int64_t overall_ms);
+typedef struct LpHttpCancel {
+    int32_t abort_in_flight; int32_t propagate_cancellation;
+    const char* mechanism;
+} LpHttpCancel;
+LpStatus lp_http_cancel_plan(
+    int32_t okhttp_style, LpHttpCancel* out);
+typedef struct LpRecoveryCancel {
+    int32_t remove_task; int32_t is_retrying;
+    int32_t rethrow_cancellation;
+} LpRecoveryCancel;
+LpStatus lp_recovery_cancel_plan(
+    int32_t queue_size_after_remove,
+    LpRecoveryCancel* out);
+/* sanitizeMap sensitive keys: exact set + substring
+ * pass/token/secret/session/capability/cap_url/
+ * capurl/seedcap (lowercased key). Value "[REDACTED]". */
+int32_t lp_sanitize_key_sensitive(const char* key);
+const char* lp_sanitize_redacted_value(void);
+/* DisconnectNotice: reason trimmed, blank ->
+ * "The simulator stopped responding", trailing '.'
+ * stripped (all), region trimmed non-blank appended
+ * " in <region>" unless already contained (case-
+ * insensitive), final '.'. Captured only when not
+ * user-initiated; region = session region else last
+ * known; cleared on CONNECTED, login start, logout,
+ * dismiss. canReconnect = !working && name non-blank
+ * && password non-empty && ToS. Strings verbatim. */
+LpStatus lp_disconnect_notice_format(
+    const char* reason, const char* region_name,
+    char* buf, int32_t cap, int32_t* out_len);
+typedef struct LpDisconnectCapture {
+    int32_t capture; int32_t region_source;
+    /* 0 none, 1 session region, 2 last known */
+} LpDisconnectCapture;
+LpStatus lp_disconnect_capture_resolve(
+    int32_t user_initiated_logout,
+    int32_t has_session_region, int32_t has_last_known,
+    LpDisconnectCapture* out);
+int32_t lp_reconnect_gate(
+    int32_t working, int32_t name_blank,
+    int32_t password_empty, int32_t tos_accepted);
+const char* lp_reconnect_label(int32_t has_region);
+const char* lp_disconnect_title(void);
+const char* lp_disconnect_dismiss_label(void);
+const char* lp_cancel_label(void);
+/* cancelLogin: cancel job, LoginUi Idle; CONNECTING/
+ * LOGGING_OUT also userInitiated + cancelConnection +
+ * service stop (desktop: no service, D-C424-1).
+ * retryActiveRecovery: clear error, process queue,
+ * enqueue network/TRANSPORT_REBIND only CONNECTED/
+ * RECONNECTING. Modal Safe Home teleports home only
+ * CONNECTED, else View Chat fallback. */
+typedef struct LpCancelLogin {
+    int32_t cancel_job; int32_t login_ui_idle;
+    int32_t cancel_connection; int32_t user_initiated;
+} LpCancelLogin;
+LpStatus lp_cancel_login_plan(
+    int32_t state, LpCancelLogin* out);
+typedef struct LpRetryRecovery {
+    int32_t clear_error; int32_t process_queue;
+    int32_t enqueue_rebind; const char* category;
+    const char* code; const char* description;
+} LpRetryRecovery;
+LpStatus lp_retry_recovery_plan(
+    int32_t state, LpRetryRecovery* out);
+int32_t lp_safe_home_teleports(int32_t state);
+
+
 }
 #endif
 

@@ -2907,3 +2907,18 @@ add_executable(agent_wearables_foundation_harness
     tools/agent_wearables_foundation_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(agent_wearables_foundation_harness PRIVATE include)
+
+# network_handover_harness — mirror cycle 424
+# (Dec 10, 2026): Android cd1ee016 PR #72 network
+# handover recovery / cancellable login+teleport
+# (RECONNECTING state, generation/snapshot, circuit
+# rebind, EventQueue/caps supervision, watchdog probe,
+# teleport deadline/late-packet guards, cancel plans,
+# redaction, disconnect notice). Pure resolvers
+# computed FOR REAL by the stub; NO socket/HTTP/
+# session verb (D-C424-1). CONTRACT CHECK ONLY (see
+# docs/C424-NETWORK-HANDOVER-PARAMETERS.md).
+add_executable(network_handover_harness
+    tools/network_handover_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(network_handover_harness PRIVATE include)

@@ -44265,4 +44265,612 @@ LpStatus lp_worn_display_resolve(
     return LP_OK;
 }
 
+
+/* Mirror cycle 424 stub: pure resolvers FOR REAL. */
+int32_t lp_connection_main_mounted(int32_t state) {
+    return state == LP_CONN_CONNECTED ||
+           state == LP_CONN_RECONNECTING;
+}
+const char* lp_connection_region_title(
+    int32_t state, int32_t has_region_name) {
+    if (has_region_name) return nullptr;
+    if (state == LP_CONN_CONNECTED) return "\xe2\x80\x94";
+    if (state == LP_CONN_RECONNECTING)
+        return "Reconnecting\xe2\x80\xa6";
+    return "Connecting\xe2\x80\xa6";
+}
+int32_t lp_recovery_banner_visible(
+    int32_t online, int32_t retrying, int32_t state) {
+    return !online || retrying ||
+           state == LP_CONN_RECONNECTING;
+}
+LpStatus lp_network_set_online(
+    int32_t was_online, int32_t online,
+    int64_t generation, LpNetworkGeneration* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->online = online ? 1 : 0;
+    out->incremented = (!was_online && online) ? 1 : 0;
+    out->generation = generation + out->incremented;
+    return LP_OK;
+}
+LpStatus lp_network_notify_handover(
+    int64_t generation, LpNetworkGeneration* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->online = 1; out->incremented = 1;
+    out->generation = generation + 1;
+    return LP_OK;
+}
+LpStatus lp_network_snapshot(
+    int64_t prev_handle, int32_t has_prev_handle,
+    int64_t handle, int32_t has_handle, int32_t online,
+    int32_t was_online, int64_t generation,
+    LpNetworkSnapshot* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->online = was_online ? 1 : 0;
+    out->generation = generation;
+    out->active_handle = prev_handle;
+    out->has_active_handle = has_prev_handle ? 1 : 0;
+    out->mark_offline = 0; out->switched_interface = 0;
+    out->log_ready = 0;
+    if (!online) {
+        int32_t matches = !has_handle ||
+            !has_prev_handle || prev_handle == handle;
+        if (matches) {
+            out->has_active_handle = 0;
+            out->active_handle = -1;
+            out->mark_offline = 1; out->online = 0;
+        }
+        return LP_OK;
+    }
+    int32_t switched = has_prev_handle && has_handle &&
+                       prev_handle != handle;
+    out->switched_interface = switched;
+    if (has_handle) {
+        out->active_handle = handle;
+        out->has_active_handle = 1;
+    }
+    out->online = 1;
+    if (switched || !was_online) {
+        out->generation = generation + 1;
+        out->log_ready = 1;
+    }
+    return LP_OK;
+}
+LpStatus lp_handover_collector_resolve(
+    int64_t generation, int64_t last_generation,
+    int32_t online, int32_t state,
+    LpHandoverCollector* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->enqueue_rebind =
+        generation > last_generation && online &&
+        (state == LP_CONN_CONNECTED ||
+         state == LP_CONN_RECONNECTING);
+    out->last_generation = generation;
+    out->category = "network";
+    out->code = "TRANSPORT_REBIND";
+    out->description =
+        "Reconnecting to region after network switch";
+    return LP_OK;
+}
+LpStatus lp_circuit_rebind_plan(
+    int32_t closed, int32_t pending_count,
+    LpCircuitRebind* out) {
+    if (!out || pending_count < 0)
+        return LP_INVALID_ARGUMENT;
+    out->rebinds = closed ? 0 : 1;
+    out->so_timeout_ms = LP_CIRCUIT_SO_TIMEOUT_MS;
+    out->preserves_sequence = out->rebinds;
+    out->preserves_pending = out->rebinds;
+    out->preserves_to_ack = out->rebinds;
+    out->preserves_seen = out->rebinds;
+    out->retransmit_count =
+        out->rebinds ? pending_count : 0;
+    out->close_old_after_swap = out->rebinds;
+    return LP_OK;
+}
+int32_t lp_circuit_send_retry_on_new_socket(
+    int32_t closed, int32_t socket_changed) {
+    return !closed && socket_changed;
+}
+LpStatus lp_start_ping_check_plan(
+    int32_t ping_id, int64_t oldest_unacked,
+    LpStartPingCheck* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->ping_id_byte = ping_id & 0xFF;
+    out->oldest_unacked_u32 =
+        oldest_unacked & 0xFFFFFFFFLL;
+    out->reliable = 0;
+    return LP_OK;
+}
+static void lp_eq_init(LpEventQueueStep* out,
+                       int32_t failures) {
+    out->action = LP_EQ_ACT_PROCEED;
+    out->failures_after = failures;
+    out->ack_preserved = 1; out->backoff_ms = 0;
+    out->error = nullptr;
+}
+LpStatus lp_event_queue_offline_gate(
+    int32_t has_online_flow, int32_t online,
+    int32_t scope_active, int32_t failures,
+    LpEventQueueStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    lp_eq_init(out, failures);
+    if (has_online_flow && !online)
+        out->action = scope_active
+            ? LP_EQ_ACT_PAUSE_OFFLINE
+            : LP_EQ_ACT_CANCELLED;
+    return LP_OK;
+}
+LpStatus lp_event_queue_status_resolve(
+    int32_t http_status, int32_t failures,
+    LpEventQueueStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    lp_eq_init(out, failures);
+    if (http_status == 404) {
+        out->action = LP_EQ_ACT_GONE_404;
+        out->error = "The event queue is gone (HTTP 404)";
+    } else if (http_status == 499 || http_status == 502 ||
+               http_status == 503 || http_status == 504) {
+        out->action = LP_EQ_ACT_HELD_POLL_CONTINUE;
+        out->failures_after = 0;
+    } else if (http_status >= 200 && http_status < 300) {
+        out->action = LP_EQ_ACT_OK_CONTINUE;
+        out->failures_after = 0;
+    } else {
+        out->action = LP_EQ_ACT_THROW;
+    }
+    return LP_OK;
+}
+LpStatus lp_event_queue_failure_resolve(
+    int32_t failures_before, int32_t max_failures,
+    int64_t base_backoff_ms, int32_t has_online_flow,
+    int32_t online, LpEventQueueStep* out) {
+    if (!out || failures_before < 0 || max_failures < 1 ||
+        base_backoff_ms < 0) return LP_INVALID_ARGUMENT;
+    lp_eq_init(out, failures_before);
+    if (has_online_flow && !online) {
+        out->action = LP_EQ_ACT_PAUSE_OFFLINE;
+        return LP_OK;
+    }
+    out->failures_after = failures_before + 1;
+    if (out->failures_after >= max_failures) {
+        out->action = LP_EQ_ACT_MAX_FAILURES;
+        out->error = "The event queue keeps failing";
+        return LP_OK;
+    }
+    int64_t b = base_backoff_ms * out->failures_after;
+    int64_t cap = base_backoff_ms * 15;
+    out->backoff_ms = b < cap ? b : cap;
+    out->action = LP_EQ_ACT_BACKOFF_CONTINUE;
+    return LP_OK;
+}
+static void lp_caps_init(LpCapsSupervision* out) {
+    out->action = LP_CAPS_RETURN;
+    out->gone_refreshes_after = 0; out->delay_ms = 0;
+    out->retry_runs = 0; out->category = nullptr;
+    out->code = nullptr; out->description = nullptr;
+    out->notice = nullptr;
+}
+LpStatus lp_caps_eventqueue_exit_resolve(
+    int32_t exit_kind, int32_t gone_before,
+    int64_t base_backoff_ms, int32_t seed_current,
+    int32_t state, LpCapsSupervision* out) {
+    if (!out || gone_before < 0 || base_backoff_ms < 0)
+        return LP_INVALID_ARGUMENT;
+    lp_caps_init(out);
+    out->gone_refreshes_after = gone_before;
+    if (exit_kind == LP_EQ_GONE_404) {
+        out->gone_refreshes_after = gone_before + 1;
+        if (out->gone_refreshes_after >=
+            LP_CAPS_MAX_REFRESHES) {
+            out->action = LP_CAPS_STOP_404;
+            out->notice =
+                "The event queue is gone (HTTP 404)";
+        } else {
+            out->action = LP_CAPS_REFETCH;
+            out->delay_ms = base_backoff_ms *
+                out->gone_refreshes_after;
+        }
+    } else if (exit_kind == LP_EQ_MAX_FAILURES) {
+        out->action = LP_CAPS_ENQUEUE_RECOVERY;
+        out->category = "caps";
+        out->code = "EVENT_QUEUE_RECOVERY";
+        out->description = "Restart region event queue";
+        out->retry_runs = seed_current &&
+            state != LP_CONN_DISCONNECTED &&
+            state != LP_CONN_LOGGING_OUT;
+    } else if (exit_kind == LP_EQ_CANCELLED) {
+        out->action = LP_CAPS_RETURN;
+    } else return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+LpStatus lp_caps_fetch_failure_resolve(
+    int32_t has_recovery, int32_t seed_current,
+    int32_t state, LpCapsSupervision* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    lp_caps_init(out);
+    if (has_recovery &&
+        state != LP_CONN_DISCONNECTED &&
+        state != LP_CONN_LOGGING_OUT) {
+        out->action = LP_CAPS_ENQUEUE_RECOVERY;
+        out->category = "caps"; out->code = "CAPS_FETCH";
+        out->description = "Refresh region capabilities";
+        out->retry_runs = seed_current &&
+            state != LP_CONN_DISCONNECTED &&
+            state != LP_CONN_LOGGING_OUT;
+    } else {
+        out->action = LP_CAPS_NOTICE;
+        out->notice =
+            "Could not reach the region's capabilities";
+    }
+    return LP_OK;
+}
+int32_t lp_caps_env_request_on_preserve(
+    int32_t preserve_environment,
+    int32_t region_env_is_fallback) {
+    return !preserve_environment ||
+           region_env_is_fallback;
+}
+LpStatus lp_env_fetch_resolve(
+    int32_t http_ok, int32_t generation_matches,
+    int32_t state, LpEnvFetch* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->applies = http_ok && generation_matches;
+    out->enqueue_retry = http_ok ? 0 : 1;
+    out->retry_runs = generation_matches &&
+        state != LP_CONN_DISCONNECTED;
+    out->category = "environment";
+    out->code = "ENV_FETCH";
+    out->description = "Refresh region environment";
+    return LP_OK;
+}
+LpStatus lp_rebind_transport_plan(
+    int32_t state, int32_t has_root,
+    int32_t root_rebind_ok, int32_t current_code,
+    int32_t login_code, int32_t has_position,
+    float x, float y, float z, int32_t seed_blank,
+    int32_t child_ok_count, LpRebindTransport* out) {
+    if (!out || child_ok_count < 0)
+        return LP_INVALID_ARGUMENT;
+    out->rebinds = 0; out->steps = 0;
+    out->circuit_code = current_code != 0
+        ? current_code : login_code;
+    out->x = has_position ? x : 128.0f;
+    out->y = has_position ? y : 128.0f;
+    out->z = has_position ? z : 30.0f;
+    out->child_rebind_count = 0; out->ping_count = 0;
+    out->preserve_environment = 0; out->wipes_scene = 0;
+    if ((state != LP_CONN_CONNECTED &&
+         state != LP_CONN_RECONNECTING) ||
+        !has_root || !root_rebind_ok) return LP_OK;
+    out->rebinds = 1;
+    out->steps = LP_REBIND_STEP_ROOT_USE |
+        LP_REBIND_STEP_ROOT_AGENT |
+        LP_REBIND_STEP_ROOT_PING;
+    out->ping_count = 1;
+    if (child_ok_count > 0) {
+        out->steps |= LP_REBIND_STEP_CHILD_USE |
+            LP_REBIND_STEP_CHILD_AGENT |
+            LP_REBIND_STEP_CHILD_PING;
+        out->child_rebind_count = child_ok_count;
+        out->ping_count += child_ok_count;
+    }
+    if (!seed_blank) {
+        out->steps |= LP_REBIND_STEP_CAPS;
+        out->preserve_environment = 1;
+    }
+    return LP_OK;
+}
+static void lp_wd_init(LpWatchdog* out, int32_t state) {
+    out->action = LP_WD_NONE; out->state_after = state;
+    out->max_retries = LP_WATCHDOG_MAX_RETRIES;
+    out->probe_ms = LP_RECONNECT_PROBE_MS;
+    out->poll_ms = LP_RECONNECT_PROBE_POLL_MS;
+    out->category = nullptr; out->code = nullptr;
+    out->description = nullptr; out->notice = nullptr;
+}
+LpStatus lp_watchdog_silence_resolve(
+    int32_t state, int32_t silence_exceeded,
+    int32_t has_recovery, int32_t online,
+    LpWatchdog* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    lp_wd_init(out, state);
+    if (state != LP_CONN_CONNECTED || !silence_exceeded)
+        return LP_OK;
+    if (!has_recovery) {
+        out->action = LP_WD_TEARDOWN;
+        out->notice = "The simulator stopped responding";
+        return LP_OK;
+    }
+    out->state_after = LP_CONN_RECONNECTING;
+    out->category = "session";
+    out->code = "CIRCUIT_TIMEOUT";
+    out->description = "Reconnecting to region simulator";
+    out->action = online ? LP_WD_RECONNECTING_ENQUEUE
+                         : LP_WD_RECONNECTING_WAIT;
+    return LP_OK;
+}
+LpStatus lp_watchdog_probe_resolve(
+    int64_t last_before, int64_t last_now,
+    int32_t state, int32_t deadline_reached,
+    LpWatchdog* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    lp_wd_init(out, state);
+    if (last_now > last_before ||
+        state == LP_CONN_CONNECTED) {
+        out->action = LP_WD_PROBE_SUCCESS;
+        out->state_after = LP_CONN_CONNECTED;
+    } else if (deadline_reached ||
+               state != LP_CONN_RECONNECTING) {
+        out->action = LP_WD_PROBE_THROW;
+        out->notice =
+            "Simulator did not respond after rebind";
+    } else out->action = LP_WD_PROBE_WAIT;
+    return LP_OK;
+}
+LpStatus lp_reconnecting_incoming_resolve(
+    int32_t state, int32_t* state_after,
+    int32_t* clear_active_error) {
+    if (!state_after || !clear_active_error)
+        return LP_INVALID_ARGUMENT;
+    *state_after = state == LP_CONN_RECONNECTING
+        ? LP_CONN_CONNECTED : state;
+    *clear_active_error =
+        state == LP_CONN_RECONNECTING;
+    return LP_OK;
+}
+LpStatus lp_teleport_deadline_resolve(
+    int64_t timeout_ms, int32_t has_attempt,
+    int32_t cancelled, int32_t asked_at_nonzero,
+    int32_t attempt_matches, int32_t phase_terminal,
+    LpTeleportDeadline* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->arms = timeout_ms > 0 && has_attempt;
+    out->fires = out->arms && !cancelled &&
+        asked_at_nonzero && attempt_matches &&
+        !phase_terminal;
+    out->clear_asked_at = out->fires;
+    out->clear_request = out->fires;
+    out->clear_awaiting_retry = out->fires;
+    out->fail_reason = out->fires
+        ? "The teleport timed out before the simulator responded"
+        : nullptr;
+    out->notice = out->fires ? "Teleport timed out"
+                             : nullptr;
+    return LP_OK;
+}
+int32_t lp_teleport_send_allowed(
+    int32_t cancelled, int32_t has_session) {
+    return !(cancelled && !has_session);
+}
+int32_t lp_teleport_update_allowed(
+    int32_t require_active, int32_t has_session,
+    int32_t cancelled) {
+    return !require_active ||
+           (has_session && !cancelled);
+}
+LpStatus lp_teleport_late_packet_resolve(
+    int32_t packet, int32_t cancelled,
+    int32_t has_session, int32_t awaiting_retry_start,
+    int32_t within_stale_window,
+    int32_t current_percent, int32_t message_blank,
+    LpTeleportLate* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->accept = 0; out->emit_notice = 0;
+    out->fail_session = 0; out->cancel_deadline = 0;
+    out->clear_cancelled = 0;
+    out->step_percent = current_percent;
+    out->status_text = nullptr;
+    if (packet == LP_TP_START) {
+        out->accept = !cancelled || has_session;
+        out->emit_notice = out->accept;
+        out->step_percent = 40;
+        out->status_text =
+            "Contacting destination region...";
+    } else if (packet == LP_TP_PROGRESS) {
+        out->accept = !cancelled || has_session;
+        out->emit_notice = out->accept;
+        out->step_percent =
+            current_percent < 65 ? 65 : current_percent;
+        out->status_text = message_blank
+            ? "Preparing avatar transfer..." : nullptr;
+    } else if (packet == LP_TP_FAILED) {
+        out->cancel_deadline = 1;
+        if (awaiting_retry_start && within_stale_window) {
+            out->accept = 1; out->emit_notice = 1;
+            out->step_percent = 40;
+            out->status_text =
+                "Continuing with the new teleport request";
+        } else {
+            out->fail_session =
+                !cancelled && has_session;
+            out->emit_notice = !cancelled;
+        }
+    } else if (packet == LP_TP_FINISH) {
+        out->cancel_deadline = 1; out->accept = 1;
+        out->step_percent = 90;
+        out->status_text = "Arriving at destination...";
+    } else if (packet == LP_TP_LOCAL) {
+        out->cancel_deadline = 1;
+        out->clear_cancelled = 1; out->accept = 1;
+    } else return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+LpStatus lp_cancel_connection_plan(
+    int32_t state, LpCancelConnection* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->acts = state != LP_CONN_DISCONNECTED;
+    out->cancel_logout_wait = out->acts;
+    out->teardown = out->acts;
+    out->clear_seed_and_code = out->acts;
+    return LP_OK;
+}
+int32_t lp_logout_teardown_allowed(
+    int32_t state, int32_t same_deferred) {
+    return same_deferred &&
+           state == LP_CONN_LOGGING_OUT;
+}
+int64_t lp_login_timeout_seconds(int64_t overall_ms) {
+    return overall_ms / 1000;
+}
+LpStatus lp_http_cancel_plan(
+    int32_t okhttp_style, LpHttpCancel* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->abort_in_flight = 1;
+    out->propagate_cancellation = 1;
+    out->mechanism = okhttp_style
+        ? "call.cancel()" : "disconnect()";
+    return LP_OK;
+}
+LpStatus lp_recovery_cancel_plan(
+    int32_t queue_size_after_remove,
+    LpRecoveryCancel* out) {
+    if (!out || queue_size_after_remove < 0)
+        return LP_INVALID_ARGUMENT;
+    out->remove_task = 1;
+    out->is_retrying = queue_size_after_remove > 0;
+    out->rethrow_cancellation = 1;
+    return LP_OK;
+}
+int32_t lp_sanitize_key_sensitive(const char* key) {
+    if (!key) return 0;
+    char lower[128]; size_t n = 0;
+    for (; key[n] && n < sizeof(lower) - 1; ++n) {
+        char c = key[n];
+        lower[n] = (c >= 'A' && c <= 'Z')
+            ? (char)(c - 'A' + 'a') : c;
+    }
+    lower[n] = 0;
+    static const char* exact[] = {
+        "password","pass","token","mfatoken","mfahash",
+        "auth","authorization","cookie","secret",
+        "credential","credentials","email","ssn",
+        "seedcapability","seed_capability","capability",
+        "capurl","cap_url","sessionid","session_id",
+        "circuitcode","circuit_code", nullptr};
+    for (int i = 0; exact[i]; ++i)
+        if (!std::strcmp(lower, exact[i])) return 1;
+    static const char* sub[] = {
+        "pass","token","secret","session","capability",
+        "cap_url","capurl","seedcap", nullptr};
+    for (int i = 0; sub[i]; ++i)
+        if (std::strstr(lower, sub[i])) return 1;
+    return 0;
+}
+const char* lp_sanitize_redacted_value(void) {
+    return "[REDACTED]";
+}
+static int32_t lp_is_space424(char c) {
+    return c == ' ' || c == '\t' || c == '\n' ||
+           c == '\r' || c == '\f' || c == '\v';
+}
+LpStatus lp_disconnect_notice_format(
+    const char* reason, const char* region_name,
+    char* buf, int32_t cap, int32_t* out_len) {
+    if (!buf || cap < 1 || !out_len)
+        return LP_INVALID_ARGUMENT;
+    const char* r = reason ? reason : "";
+    while (*r && lp_is_space424(*r)) ++r;
+    size_t rl = std::strlen(r);
+    while (rl > 0 && lp_is_space424(r[rl - 1])) --rl;
+    char clean[512];
+    if (rl == 0) {
+        std::strncpy(clean,
+            "The simulator stopped responding",
+            sizeof(clean) - 1);
+        clean[sizeof(clean) - 1] = 0;
+    } else {
+        size_t c = rl < sizeof(clean) - 1
+            ? rl : sizeof(clean) - 1;
+        std::memcpy(clean, r, c); clean[c] = 0;
+    }
+    size_t cl = std::strlen(clean);
+    while (cl > 0 && clean[cl - 1] == '.')
+        clean[--cl] = 0;
+    const char* g = region_name ? region_name : "";
+    while (*g && lp_is_space424(*g)) ++g;
+    size_t gl = std::strlen(g);
+    while (gl > 0 && lp_is_space424(g[gl - 1])) --gl;
+    char region[256]; size_t gc =
+        gl < sizeof(region) - 1 ? gl : sizeof(region) - 1;
+    std::memcpy(region, g, gc); region[gc] = 0;
+    int32_t contains = 0;
+    if (gc > 0 && gc <= cl) {
+        for (size_t i = 0; i + gc <= cl && !contains; ++i) {
+            size_t j = 0;
+            while (j < gc) {
+                char a = clean[i + j], b = region[j];
+                if (a >= 'A' && a <= 'Z') a += 32;
+                if (b >= 'A' && b <= 'Z') b += 32;
+                if (a != b) break;
+                ++j;
+            }
+            if (j == gc) contains = 1;
+        }
+    }
+    int32_t written;
+    if (gc > 0 && !contains)
+        written = std::snprintf(buf, (size_t)cap,
+            "%s in %s.", clean, region);
+    else
+        written = std::snprintf(buf, (size_t)cap,
+            "%s.", clean);
+    *out_len = written;
+    return LP_OK;
+}
+LpStatus lp_disconnect_capture_resolve(
+    int32_t user_initiated_logout,
+    int32_t has_session_region, int32_t has_last_known,
+    LpDisconnectCapture* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->capture = !user_initiated_logout;
+    out->region_source = has_session_region ? 1
+        : (has_last_known ? 2 : 0);
+    return LP_OK;
+}
+int32_t lp_reconnect_gate(
+    int32_t working, int32_t name_blank,
+    int32_t password_empty, int32_t tos_accepted) {
+    return !working && !name_blank &&
+           !password_empty && tos_accepted;
+}
+const char* lp_reconnect_label(int32_t has_region) {
+    return has_region ? "Reconnect to %1$s"
+                      : "Reconnect";
+}
+const char* lp_disconnect_title(void) {
+    return "Session disconnected";
+}
+const char* lp_disconnect_dismiss_label(void) {
+    return "Dismiss alert";
+}
+const char* lp_cancel_label(void) { return "Cancel"; }
+LpStatus lp_cancel_login_plan(
+    int32_t state, LpCancelLogin* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->cancel_job = 1; out->login_ui_idle = 1;
+    out->cancel_connection =
+        state == LP_CONN_CONNECTING ||
+        state == LP_CONN_LOGGING_OUT;
+    out->user_initiated = out->cancel_connection;
+    return LP_OK;
+}
+LpStatus lp_retry_recovery_plan(
+    int32_t state, LpRetryRecovery* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->clear_error = 1; out->process_queue = 1;
+    out->enqueue_rebind =
+        state == LP_CONN_RECONNECTING ||
+        state == LP_CONN_CONNECTED;
+    out->category = "network";
+    out->code = "TRANSPORT_REBIND";
+    out->description =
+        "Reconnecting to region simulator";
+    return LP_OK;
+}
+int32_t lp_safe_home_teleports(int32_t state) {
+    return state == LP_CONN_CONNECTED;
+}
+
+
 } // extern "C"
