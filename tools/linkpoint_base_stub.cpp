@@ -51008,4 +51008,576 @@ LpStatus lp_mcp_audit_plan(int32_t client_len,
  out->kept_entries=std::min(existing_entries+1,100);
  return LP_OK;}
 
+/* ---- Cycle 446 MCP app-shell (contract only) ---- */
+namespace{
+std::string c446_upper(std::string s){
+ for(char&c:s)c=(char)std::toupper((unsigned char)c);
+ return s;}
+std::string c446_norm(const char*s){
+ return s?c446_upper(c445_trim(s)):"";}
+int c446_find(const char*const*t,int n,const std::string&v){
+ for(int i=0;i<n;i++)if(v==t[i])return i;
+ return -1;}
+const char*const kC446Tabs[]={"CHAT","PEOPLE","RADAR",
+ "MAP","WORLD","MORE"};
+const char*const kC446Overlays[]={"NONE","SETTINGS",
+ "CONTROLS","DEVELOPER_SETTINGS","DIAGNOSTICS",
+ "MCP_AGENT"};
+} // namespace
+LpStatus lp_mcp_app_constant(int32_t index,int64_t*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ static const int64_t k[]={4,15,25,0,1000,5,2,30,22,40,
+  16000,32,512,50,3000,1024,48,40,15,25,20,30,25,50,
+  64,256,1024,65535,100,15,6,12,13,30,10,3,3,7,20,25};
+ if(index<0||index>=(int32_t)(sizeof(k)/sizeof(k[0])))
+  return LP_INVALID_ARGUMENT;
+ *out=k[index];return LP_OK;}
+LpStatus lp_mcp_app_string(int32_t index,
+ const char**out_text){
+ if(!out_text)return LP_INVALID_ARGUMENT;
+ static const char*k[]={"Off",
+  "Connecting to internet relay\xe2\x80\xa6",
+  "Connected via encrypted WSS relay","Disconnected",
+  "linkpoint-mcp-relay-worker","linkpoint-mcp-relay-retry",
+  "McpOkHttpRelay","Authorization","Bearer ",
+  "X-Linkpoint-Mcp-Protocol","linkpoint_ready",
+  "protocolVersion","Internet WSS Relay","Service stopped",
+  "Stopped","MCP Agent Server","mcp_bridge",
+  "app.linkpoint.viewer.action.MCP_KILL_SWITCH",
+  "Starting MCP server (","Device only \xc2\xb7 ",
+  "Wi-Fi / LAN \xc2\xb7 ","Internet Tunnel \xc2\xb7 ",
+  "Internet WSS Relay \xc2\xb7 ","Internet Relay \xc2\xb7 ",
+  "No private Wi-Fi/LAN address found. Connect to Wi-Fi or use Device Only / WSS Relay mode.",
+  "Could not start MCP server","Not connected to a region.",
+  "Unhandled MCP tool: ","Unknown resource URI: ",
+  "Stopped by MCP agent","Halted by MCP Kill Switch",
+  "Movement stopped.","Already disconnected.",
+  "Logout initiated.","Local region server stopped.",
+  "No recognized setting fields were supplied.",
+  "McpOkHttpRelayClient.kt","McpAppTestRunner.kt",
+  "McpSessionBridgeImpl.kt","McpBridgeService.kt",
+  "ViewerHost.kt","McpAppShell.cpp"};
+ if(index<0||index>=(int32_t)(sizeof(k)/sizeof(k[0])))
+  return LP_INVALID_ARGUMENT;
+ *out_text=k[index];return LP_OK;}
+LpStatus lp_mcp_relay_plan(int32_t event,int32_t closed,
+ int32_t outcome,int32_t has_error_text,
+ int32_t attempt_in,LpMcpRelayPlan*out){
+ if(!out||event<0||event>7||attempt_in<0)
+  return LP_INVALID_ARGUMENT;
+ *out=LpMcpRelayPlan{};
+ out->attempt_out=attempt_in;
+ switch(event){
+ case 0:out->action=1;out->use_raw_url=1;break;
+ case 1:if(closed){out->action=0;break;}
+  out->active=1;out->action=2;out->use_validated_url=1;
+  break;
+ case 2:if(closed){out->action=7;out->close_code=1000;
+   break;}
+  out->active=1;out->connected=1;out->action=3;
+  out->reset_attempt=1;out->attempt_out=0;
+  out->use_validated_url=1;break;
+ case 3:if(closed){out->action=0;break;}
+  out->active=1;out->connected=1;
+  out->action=outcome==0?4:(outcome==1?
+   (has_error_text?5:6):6);break;
+ case 4:out->action=7;out->close_code=1000;
+  out->active=closed?0:1;break;
+ case 5:if(closed){out->action=0;break;}
+  out->active=1;out->action=8;break;
+ case 6:out->action=9;out->close_code=1000;
+  out->use_validated_url=1;break;
+ case 7:if(closed){out->action=0;break;}
+  out->active=1;out->action=8;
+  out->attempt_out=std::min(attempt_in+1,5);
+  {int d=1<<(out->attempt_out-1);
+   out->delay_sec=std::max(2,std::min(30,d));}
+  out->use_validated_url=1;break;}
+ return LP_OK;}
+LpStatus lp_mcp_relay_status(int32_t kind,int32_t code,
+ const char*class_name,int32_t delay_sec,
+ const char*prefix,char*buf,int32_t cap){
+ std::string s;
+ switch(kind){
+ case 0:s="Off";break;
+ case 1:s="Connecting to internet relay\xe2\x80\xa6";break;
+ case 2:s="Connected via encrypted WSS relay";break;
+ case 3:s="Disconnected";break;
+ case 4:s="Relay closed ("+std::to_string(code)+")";
+  break;
+ case 5:s="Reconnecting ("+(code>0?
+   "HTTP "+std::to_string(code):
+   std::string(class_name&&class_name[0]?class_name:
+    "Network error"))+")\xe2\x80\xa6";break;
+ case 6:if(!prefix)return LP_INVALID_ARGUMENT;
+  s=std::string(prefix)+" \xc2\xb7 retry in "+
+   std::to_string(delay_sec)+"s";break;
+ default:return LP_INVALID_ARGUMENT;}
+ return c445_copy(s,buf,cap);}
+LpStatus lp_mcp_test_suite_plan(const char*suite,
+ int32_t include_network_probe,LpMcpTestSuitePlan*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ std::string k=suite?c445_lower(c445_trim(suite)):"";
+ if(k.empty())k="all";
+ *out=LpMcpTestSuitePlan{};
+ struct E{const char*n;int bit;int cases;};
+ static const E e[]={{"security",1,3},{"storage",2,2},
+  {"teleport_history",4,1},{"renderer",8,3},
+  {"shaders",8,3},{"navigation",16,1},{"session",32,1},
+  {"networking",64,1}};
+ if(k=="all"){out->is_all=1;out->mask=127;
+  out->case_count=12+(include_network_probe?1:0);
+  return LP_OK;}
+ for(const E&x:e)if(k==x.n){out->mask=x.bit;
+  out->case_count=x.cases+
+   ((x.bit==64&&include_network_probe)?1:0);
+  return LP_OK;}
+ out->mask=0;out->case_count=0;return LP_OK;}
+LpStatus lp_mcp_test_case_info(int32_t i,
+ const char**suite,const char**name){
+ if(!suite||!name)return LP_INVALID_ARGUMENT;
+ static const char*const t[][2]={
+  {"security","bearer_token_entropy"},
+  {"security","world_build_confirmation_floor"},
+  {"security","internet_url_ssrf_and_tls_guards"},
+  {"storage","cache_manager_and_disk_quotas"},
+  {"storage","graphics_preset_and_slurl_codecs"},
+  {"teleport_history","history_merge_filter_and_codec"},
+  {"renderer","render_backend_preflight"},
+  {"renderer","mobile_filamat_shader_compilation"},
+  {"renderer","live_world_render_stats"},
+  {"navigation","ui_route_walkthrough"},
+  {"session","live_session_and_mesh_scan"},
+  {"networking","connectivity_recovery_and_mcp_transport"},
+  {"networking","grid_info_live_probe"}};
+ if(i<0||i>=LP_MCP_TEST_CASE_COUNT)
+  return LP_INVALID_ARGUMENT;
+ *suite=t[i][0];*name=t[i][1];return LP_OK;}
+LpStatus lp_mcp_test_report_plan(int32_t passed,
+ int32_t failed,int32_t skipped,int64_t duration_ms,
+ LpMcpTestReportPlan*out){
+ if(!out||passed<0||failed<0||skipped<0)
+  return LP_INVALID_ARGUMENT;
+ out->all_passed=failed==0?1:0;
+ out->duration_ms=std::max<int64_t>(0,duration_ms);
+ return LP_OK;}
+LpStatus lp_mcp_test_predicate(int32_t kind,int64_t a,
+ int64_t b,int64_t c,int64_t d,int32_t*out_status){
+ if(!out_status)return LP_INVALID_ARGUMENT;
+ int st=1;
+ switch(kind){
+ case 0:st=a>=22?0:1;break;
+ case 1:st=a==1?0:1;break;
+ case 2:st=(a>0&&b>=0)?0:1;break;
+ case 3:st=!a?2:((b<=c||c==0)?0:1);break;
+ case 4:st=!a?2:((b&&c>=0&&c<=25600&&d>=0&&
+   d<=25600)?0:1);break;
+ case 5:st=a?1:0;break;
+ case 6:st=a==0?0:1;break;
+ case 7:st=(a==2&&b==1&&c==2)?0:1;break;
+ case 8:st=(a==1&&b)?0:1;break;
+ case 9:st=(a&&b&&c&&d)?0:1;break;
+ default:return LP_INVALID_ARGUMENT;}
+ *out_status=st;return LP_OK;}
+LpStatus lp_mcp_service_plan(int32_t scope_extra_valid,
+ int32_t scope_extra,int32_t lan_extra_present,
+ int32_t lan_extra,int32_t prefs_scope,
+ int32_t public_nonblank,int32_t public_extra_present,
+ int32_t relay_extra_present,LpMcpServicePlan*out){
+ if(!out||prefs_scope<0||prefs_scope>3||
+  (scope_extra_valid&&(scope_extra<0||scope_extra>3)))
+  return LP_INVALID_ARGUMENT;
+ *out=LpMcpServicePlan{};
+ int scope=scope_extra_valid?scope_extra:
+  (lan_extra_present?(lan_extra?1:0):prefs_scope);
+ out->scope=scope;
+ out->bind_kind=(scope==1||scope==2)?1:0;
+ out->advertised_kind=scope==1?1:(scope==2?2:0);
+ out->validate_public=(scope==2&&public_nonblank)?1:0;
+ out->start_relay=scope==3?1:0;
+ out->lan_flag=(scope==1||scope==2)?1:0;
+ out->relay_state_off_label=scope==3?0:1;
+ out->persist_scope_port=1;
+ out->persist_public=public_extra_present?1:0;
+ out->persist_relay=relay_extra_present?1:0;
+ return LP_OK;}
+LpStatus lp_mcp_host_plan(int32_t change,int32_t running,
+ int32_t scope,int32_t lan_value,LpMcpHostPlan*out){
+ if(!out||change<0||change>5||scope<0||scope>3)
+  return LP_INVALID_ARGUMENT;
+ *out=LpMcpHostPlan{};
+ out->scope_out=scope;
+ out->lan_flag_out=(scope==1||scope==2)?1:0;
+ switch(change){
+ case 0:out->persist=1;out->restart=running?1:0;break;
+ case 1:out->persist=1;
+  out->restart=(running&&scope==2)?1:0;break;
+ case 2:out->persist=1;
+  out->restart=(running&&scope==3)?1:0;break;
+ case 3:out->persist=1;out->restart=running?1:0;
+  out->scope_out=lan_value?1:0;
+  out->lan_flag_out=lan_value?1:0;break;
+ case 4:out->persist=1;out->start_service=1;break;
+ case 5:out->persist=1;out->stop_service=1;
+  out->reset_status=1;out->reset_relay_state=1;break;}
+ return LP_OK;}
+LpStatus lp_mcp_nav_plan(const char*tab,const char*more,
+ const char*tool,int32_t zen_present,
+ const char*overlay,LpMcpNavPlan*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out=LpMcpNavPlan{};
+ out->valid=1;out->tab_out=-1;out->overlay_out=-1;
+ out->shared_stamp=1;
+ std::string t=c446_norm(tab),m=c446_norm(more),
+  tl=c446_norm(tool),ov=c446_norm(overlay);
+ if(!t.empty()){
+  int i=c446_find(kC446Tabs,6,t);
+  if(i<0){out->valid=0;out->error_kind=1;return LP_OK;}
+  out->tab_out=i;out->apply_tab=1;}
+ if(!ov.empty()){
+  int i=c446_find(kC446Overlays,6,ov);
+  if(i<0){out->valid=0;out->error_kind=2;return LP_OK;}
+  out->overlay_out=i;out->apply_overlay=1;}
+ if(m=="NONE"){out->clear_more=1;out->apply_more=1;}
+ else if(!m.empty())out->apply_more=1;
+ if(!m.empty()&&t.empty()){
+  out->implied_more_tab=1;out->apply_tab=1;
+  out->tab_out=5;}
+ if(!tl.empty())out->apply_tool=1;
+ if(zen_present)out->apply_zen=1;
+ return LP_OK;}
+LpStatus lp_mcp_nav_consume(int32_t has_pending,
+ int64_t pending_id,int64_t request_id,int32_t*out_clear){
+ if(!out_clear)return LP_INVALID_ARGUMENT;
+ *out_clear=(has_pending&&pending_id==request_id)?1:0;
+ return LP_OK;}
+namespace{
+struct C446Tool{const char*name;int is_new;int conn;
+ int gate;};
+const C446Tool kC446Tools[]={
+ {"get_avatar_status",0,0,0},{"get_nearby_avatars",0,0,0},
+ {"search_scene_objects",0,0,0},{"get_recent_chat",0,0,0},
+ {"get_inventory_summary",0,0,0},
+ {"get_camera_and_weather",0,0,0},
+ {"get_app_state",1,0,0},{"get_app_diagnostics",1,0,0},
+ {"list_saved_accounts",1,0,0},{"navigate_app",1,0,0},
+ {"manage_session",1,0,0},
+ {"configure_viewer_settings",1,0,0},
+ {"capture_viewport_and_scene",1,0,0},
+ {"run_app_test_suite",1,0,0},{"assert_app_state",1,0,0},
+ {"walk_to_position",0,1,0},{"control_movement",1,1,3},
+ {"stop_movement",0,0,0},{"teleport_to_slurl",0,1,1},
+ {"teleport_history_action",1,0,1},{"sit_or_stand",0,1,5},
+ {"set_camera_preset",0,0,0},{"send_local_chat",0,1,2},
+ {"send_social_message",1,0,4},
+ {"wear_or_detach_inventory",1,1,0},
+ {"apply_avatar_pose",0,0,0},{"set_weather",0,0,0},
+ {"set_cinematic_look",0,0,0},{"rez_prim",0,1,0},
+ {"rename_object",0,1,0}};
+const char*const kC446Resources[]={
+ "linkpoint://app/state","linkpoint://app/diagnostics",
+ "linkpoint://app/render-stats",
+ "linkpoint://session/status","linkpoint://region/current",
+ "linkpoint://scene/nearby-avatars",
+ "linkpoint://scene/nearby-objects",
+ "linkpoint://chat/recent","linkpoint://rlva/restrictions",
+ "linkpoint://weather/current"};
+} // namespace
+LpStatus lp_mcp_bridge_tool_info(int32_t i,
+ LpMcpBridgeTool*out){
+ if(!out||i<0||i>=LP_MCP_BRIDGE_TOOL_COUNT)
+  return LP_INVALID_ARGUMENT;
+ out->name=kC446Tools[i].name;
+ out->is_new=kC446Tools[i].is_new;
+ out->requires_connected=kC446Tools[i].conn;
+ out->rlva_gate=kC446Tools[i].gate;return LP_OK;}
+int32_t lp_mcp_bridge_tool_index(const char*name){
+ if(!name)return -1;
+ for(int i=0;i<LP_MCP_BRIDGE_TOOL_COUNT;i++)
+  if(std::strcmp(name,kC446Tools[i].name)==0)return i;
+ return -1;}
+LpStatus lp_mcp_bridge_resource_info(int32_t i,
+ const char**uri,int32_t*is_new){
+ if(!uri||!is_new||i<0||i>=LP_MCP_BRIDGE_RESOURCE_COUNT)
+  return LP_INVALID_ARGUMENT;
+ *uri=kC446Resources[i];*is_new=i<3?1:0;return LP_OK;}
+LpStatus lp_mcp_subaction_info(int32_t group,
+ int32_t index,const char**name,int32_t*out_count){
+ static const char*const g0[]={"start_local_grid",
+  "stop_local_grid","logout","switch_alt","login_saved",
+  "login_credentials"};
+ static const char*const g1[]={"forward","back",
+  "backward","left","strafe_left","right","strafe_right",
+  "up","ascend","down","descend","turn_left",
+  "turn_right","fly_on","fly_off","stop"};
+ static const char*const g2[]={"list","back","forward",
+  "home","teleport_recent"};
+ static const char*const g3[]={"presence","im",
+  "group_chat"};
+ static const char*const g4[]={"wear_item","detach_item",
+  "wear_outfit"};
+ static const char*const g5[]={"renderBackend",
+  "graphicsPreset","showRenderStats","developerMode",
+  "performanceMonitor","drawDistanceMeters","palette",
+  "layout","rlvaEnabled","miniMapVisible","aoEnabled",
+  "localHoverHeight"};
+ static const char*const g8[]={"expectedConnectionState",
+  "expectedTab","expectedMoreScreen",
+  "expectedRegionContains","expectedRenderBackend",
+  "requireZeroShaderErrors","requireNoActiveRecoveryError"};
+ static const char*const g9[]={"connectionState",
+  "regionName","avatarName","activeTab","activeMoreScreen",
+  "activeWorldTool","zenMode","startupOverlay",
+  "renderBackend","renderBackendRequested",
+  "showRenderStats","liveFps","drawnObjects",
+  "objectsInRegion","vramUsedMb","recentTeleportCount",
+  "mcpAccessScope","mcpRelayConnected","mcpRelayStatus",
+  "localGridStatus"};
+ static const char*const g10[]={"engineLabel",
+  "activeBackend","detectedGles","fps","targetFps",
+  "frameTimeMs","objectsInRegion","drawn","culled",
+  "avatars","jellyDolls","attachments","particles",
+  "gpuSkinned","waterPrims","meshesPending",
+  "meshesFailed","texturesPending","vramUsedMb",
+  "sunShadowsActive","dynamicSkyIbl","iblRebuilds",
+  "reflectionsRebuilds","vsyncStatus",
+  "maxRenderScalePercent"};
+ static const char*const g11[]={"networkOnline",
+  "renderBackend","shaderCount","shaderFailedCount",
+  "shaders","activeRecoveryError","telemetryCount",
+  "telemetryRecent","bugReportCount","cacheBytes",
+  "cacheLimitMb","breadcrumbs","meshScan"};
+ static const char*const g12[]={"gridKey","gridLabel",
+  "residentName","startLocation","lastLoginMs",
+  "hasSavedPassword"};
+ static const char*const g13[]={"key","label","loginUrl",
+  "tosAccepted"};
+ static const char*const g14[]={"navigated",
+  "connectionState","activeTab","activeMoreScreen",
+  "activeWorldTool","zenMode","startupOverlay"};
+ static const char*const g15[]={"sceneObjectCount",
+  "sceneDrawnCount","hasViewportImage","imageWidthPx",
+  "imageHeightPx","activeBackend","sceneMarkdown"};
+ static const char*const g16[]={"suite","allPassed",
+  "passedCount","failedCount","skippedCount",
+  "durationMs","results"};
+ static const char*const g17[]={"suite","name","status",
+  "durationMs","details"};
+ static const char*const g18[]={"active","connected",
+  "relayUrl","statusText"};
+ static const char*const g19[]={"mcp_enabled",
+  "mcp_lan_enabled","mcp_scope","mcp_public_url",
+  "mcp_relay_url","mcp_port"};
+ struct G{const char*const*t;int n;};
+ static const G gs[]={{g0,6},{g1,16},{g2,5},{g3,3},
+  {g4,3},{g5,12},{kC446Tabs,6},{kC446Overlays,6},
+  {g8,7},{g9,20},{g10,25},{g11,13},{g12,6},{g13,4},
+  {g14,7},{g15,7},{g16,7},{g17,5},{g18,4},{g19,6}};
+ if(group<0||group>=20||!out_count)
+  return LP_INVALID_ARGUMENT;
+ *out_count=gs[group].n;
+ if(index==-1)return LP_OK;
+ if(!name||index<0||index>=gs[group].n)
+  return LP_INVALID_ARGUMENT;
+ *name=gs[group].t[index];return LP_OK;}
+LpStatus lp_mcp_clamp_plan(int32_t kind,int32_t has_value,
+ int64_t value,int64_t*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ int64_t lo=0,hi=0,dflt=0;int use_dflt=0;
+ switch(kind){
+ case 0:lo=32;hi=512;break;
+ case 1:lo=50;hi=3000;break;
+ case 2:lo=1;hi=50;dflt=20;use_dflt=1;break;
+ case 3:lo=1;hi=50;dflt=25;use_dflt=1;break;
+ case 4:lo=1;hi=256;dflt=64;use_dflt=1;break;
+ case 5:lo=1;hi=30;dflt=20;use_dflt=1;break;
+ case 6:lo=1024;hi=65535;break;
+ case 7:lo=0;hi=16000;break;
+ case 8:lo=0;hi=1024;break;
+ case 9:case 10:lo=0;hi=48;break;
+ case 11:lo=0;hi=250;break;
+ case 12:lo=0;hi=63;break;
+ case 13:lo=0;hi=127;break;
+ default:return LP_INVALID_ARGUMENT;}
+ int64_t v=(use_dflt&&!has_value)?dflt:value;
+ *out=std::max(lo,std::min(hi,v));return LP_OK;}
+LpStatus lp_mcp_manage_plan(int32_t action,int32_t state,
+ int32_t match_found,int32_t tos_accepted,
+ int32_t has_saved_password,int32_t has_name,
+ int32_t has_password,LpMcpManagePlan*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out=LpMcpManagePlan{};
+ if(action<0||action>5){out->outcome=1;
+  out->error_kind=7;return LP_OK;}
+ switch(action){
+ case 0:out->outcome=3;out->poll_repeats=15;
+  out->poll_delay_ms=100;break;
+ case 1:out->outcome=0;break;
+ case 2:out->outcome=state==0?2:0;break;
+ case 3:if(!match_found){out->outcome=1;
+   out->error_kind=1;}
+  else if(!tos_accepted){out->outcome=1;
+   out->error_kind=2;}
+  else out->outcome=0;
+  break;
+ case 4:out->remember=1;out->save_password=1;
+  if(state!=0){out->outcome=1;out->error_kind=4;}
+  else if(!match_found){out->outcome=1;
+   out->error_kind=1;}
+  else if(!has_saved_password){out->outcome=1;
+   out->error_kind=3;}
+  else if(!tos_accepted){out->outcome=1;
+   out->error_kind=2;}
+  else out->outcome=0;
+  break;
+ case 5:out->remember=1;out->save_password=0;
+  if(state!=0){out->outcome=1;out->error_kind=4;}
+  else if(!has_name){out->outcome=1;out->error_kind=5;}
+  else if(!has_password){out->outcome=1;
+   out->error_kind=6;}
+  else if(!tos_accepted){out->outcome=1;
+   out->error_kind=2;}
+  else out->outcome=0;
+  break;}
+ return LP_OK;}
+LpStatus lp_mcp_movement_plan(int32_t action,
+ int32_t connected,int32_t fly_requested,
+ int32_t can_fly,int32_t has_duration,
+ int64_t duration_ms,int32_t has_hover,
+ LpMcpMovementPlan*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out=LpMcpMovementPlan{};
+ out->fly=fly_requested?1:0;
+ out->hover_applied_first=has_hover?1:0;
+ if(!connected){out->error_kind=1;return LP_OK;}
+ switch(action){
+ case 0:out->forward=1;break;
+ case 1:case 2:out->forward=-1;break;
+ case 3:case 4:out->strafe=1;break;
+ case 5:case 6:out->strafe=-1;break;
+ case 7:case 8:out->up=1;out->fly=1;break;
+ case 9:case 10:out->up=-1;break;
+ case 11:out->turn=1;break;
+ case 12:out->turn=-1;break;
+ case 13:out->fly=1;break;
+ case 14:out->fly=0;break;
+ case 15:out->stop=1;out->fly=0;return LP_OK;
+ default:out->error_kind=2;return LP_OK;}
+ if(out->fly&&!can_fly){out->error_kind=3;
+  return LP_OK;}
+ if(has_duration){
+  out->duration_ms=std::max<int64_t>(50,
+   std::min<int64_t>(3000,duration_ms));
+  if(out->forward||out->strafe||out->up||out->turn)
+   out->timed_reset=1;}
+ return LP_OK;}
+LpStatus lp_mcp_settings_plan(int32_t present_mask,
+ int32_t backend_valid,int32_t preset_valid,
+ LpMcpSettingsPlan*out){
+ if(!out||present_mask<0||present_mask>0xFFF)
+  return LP_INVALID_ARGUMENT;
+ *out=LpMcpSettingsPlan{};
+ if(present_mask==0){out->error_kind=3;return LP_OK;}
+ for(int i=0;i<12;i++){
+  if(!(present_mask&(1<<i)))continue;
+  if(i==0&&!backend_valid){out->error_kind=1;
+   return LP_OK;}
+  if(i==1&&!preset_valid){out->error_kind=2;
+   return LP_OK;}
+  out->applied_mask|=(1<<i);out->applied_count++;}
+ return LP_OK;}
+LpStatus lp_mcp_capture_plan(int32_t include_scene,
+ int32_t include_snapshot,int32_t snapshot_present,
+ int32_t jpeg_nonempty,int64_t scene_len,
+ int32_t mime_present,int32_t width,int32_t height,
+ LpMcpCapturePlan*out){
+ if(!out||scene_len<0)return LP_INVALID_ARGUMENT;
+ *out=LpMcpCapturePlan{};
+ out->has_image=(include_snapshot&&snapshot_present&&
+  jpeg_nonempty)?1:0;
+ out->scene_included=include_scene?1:0;
+ out->scene_len=include_scene?
+  std::min<int64_t>(scene_len,16000):0;
+ out->mime_present=out->has_image?1:0;
+ out->mime_is_default=(out->has_image&&!mime_present)?1:0;
+ out->width=snapshot_present?width:0;
+ out->height=snapshot_present?height:0;
+ return LP_OK;}
+LpStatus lp_mcp_assert_plan(int32_t mismatch_mask,
+ LpMcpAssertPlan*out){
+ if(!out||mismatch_mask<0||mismatch_mask>0x7F)
+  return LP_INVALID_ARGUMENT;
+ int n=0;for(int i=0;i<7;i++)
+  if(mismatch_mask&(1<<i))n++;
+ out->failure_count=n;out->passed=n==0?1:0;
+ out->is_error=n==0?0:1;return LP_OK;}
+LpStatus lp_mcp_teleport_history_plan(int32_t action,
+ int32_t connected,int32_t can_location,
+ int32_t can_landmark,int32_t target_found,
+ int32_t history_ok,LpMcpGatePlan*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out=LpMcpGatePlan{};
+ if(action==0){out->outcome=0;return LP_OK;}
+ if(action<0||action>4){out->outcome=1;
+  out->error_kind=4;return LP_OK;}
+ if(!connected){out->outcome=1;out->error_kind=1;
+  return LP_OK;}
+ if(action==3){
+  if(!can_landmark&&!can_location){out->outcome=1;
+   out->error_kind=2;return LP_OK;}
+  out->outcome=0;return LP_OK;}
+ if(!can_location){out->outcome=1;out->error_kind=2;
+  return LP_OK;}
+ if(action==4&&!target_found){out->outcome=1;
+  out->error_kind=3;return LP_OK;}
+ if((action==1||action==2)&&!history_ok){
+  out->outcome=1;out->error_kind=3;return LP_OK;}
+ out->outcome=0;return LP_OK;}
+LpStatus lp_mcp_social_plan(int32_t mode,
+ int32_t connected,int32_t presence_valid,
+ int64_t message_len,int32_t target_resolved,
+ int32_t can_im,LpMcpGatePlan*out){
+ if(!out||message_len<0)return LP_INVALID_ARGUMENT;
+ *out=LpMcpGatePlan{};
+ if(mode==0){
+  if(!presence_valid){out->outcome=1;
+   out->error_kind=5;}
+  return LP_OK;}
+ if(mode!=1&&mode!=2){out->outcome=1;
+  out->error_kind=4;return LP_OK;}
+ if(!connected){out->outcome=1;out->error_kind=1;
+  return LP_OK;}
+ if(message_len==0){out->outcome=1;out->error_kind=2;
+  return LP_OK;}
+ if(!target_resolved){out->outcome=1;
+  out->error_kind=3;return LP_OK;}
+ if(!can_im){out->outcome=1;out->error_kind=6;
+  return LP_OK;}
+ return LP_OK;}
+LpStatus lp_mcp_wear_plan(int32_t action,
+ int32_t connected,int32_t item_found,
+ int32_t folder_found,int32_t has_item_uuid,
+ int32_t op_ok,LpMcpGatePlan*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out=LpMcpGatePlan{};
+ if(!connected){out->outcome=1;out->error_kind=1;
+  return LP_OK;}
+ if(action<0||action>2){out->outcome=1;
+  out->error_kind=4;return LP_OK;}
+ if(action==0&&!item_found){out->outcome=1;
+  out->error_kind=2;return LP_OK;}
+ if(action==1&&!item_found&&!has_item_uuid){
+  out->outcome=1;out->error_kind=2;return LP_OK;}
+ if(action==2&&!folder_found){out->outcome=1;
+  out->error_kind=3;return LP_OK;}
+ if(!op_ok){out->outcome=1;out->error_kind=5;
+  return LP_OK;}
+ return LP_OK;}
+LpStatus lp_mcp_kill_plan(int32_t connected,
+ int32_t*out_stop_walk,int32_t*out_zero_movement){
+ if(!out_stop_walk||!out_zero_movement)
+  return LP_INVALID_ARGUMENT;
+ *out_stop_walk=1;*out_zero_movement=connected?1:0;
+ return LP_OK;}
+
 } // extern "C"

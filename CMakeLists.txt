@@ -3177,3 +3177,14 @@ add_executable(mcp_core_harness
     tools/mcp_core_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(mcp_core_harness PRIVATE include)
+
+# mcp_app_shell_harness — mirror cycle 446 (Dec 11, 2026):
+# Android 5959400e sub-chunk B MCP app-shell (relay
+# client, test runner, session bridge, service residual,
+# ViewerHost MCP surface). Pure plans computed FOR REAL
+# by the stub; NO Qt/socket verb (D-C446-1). CONTRACT
+# CHECK ONLY (see docs/C446-MCP-APP-SHELL-PARAMETERS.md).
+add_executable(mcp_app_shell_harness
+    tools/mcp_app_shell_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(mcp_app_shell_harness PRIVATE include)

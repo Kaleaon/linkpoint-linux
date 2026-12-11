@@ -61578,6 +61578,269 @@ LpStatus lp_mcp_audit_plan(int32_t client_len,
  int32_t summary_len,int32_t note_len,
  int32_t existing_entries,LpMcpAuditPlan*out);
 
+/* ---- Mirror cycle 446: MCP app-shell, sub-chunk B
+ * (Android 5959400e: McpOkHttpRelayClient +194,
+ * McpAppTestRunner +308, McpSessionBridgeImpl
+ * +801/-4, McpBridgeService +119/-20 PR80/cycle-436
+ * residual ONLY, ViewerHost +193/-6 MCP part).
+ * Linux translation (D-C446-1): no Qt MCP surface in
+ * src/ -- pure C ABI contract for the future Qt 6
+ * shell (QWebSocket/QTcpServer + QJsonDocument,
+ * desktop mouse+keyboard, XDG config). No socket,
+ * thread, session or UI verb is declared/exercised;
+ * CONTRACT ONLY. Non-MCP ViewerHost teleport-history
+ * persistence + local-grid start/stop bodies are
+ * other sub-chunks (D-C446-2); only their MCP
+ * manage_session surface is contracted here. */
+LpStatus lp_mcp_app_constant(int32_t index,int64_t*out);
+LpStatus lp_mcp_app_string(int32_t index,const char**out_text);
+/* Relay client event plan. event 0 start-invalid,
+ * 1 start-valid/dial, 2 onOpen, 3 onMessage,
+ * 4 onClosing, 5 onFailure, 6 close,
+ * 7 scheduleReconnect. outcome (event 3) 0 ReplyText,
+ * 1 Rejected, 2 NoReply. action 0 none, 1 throw
+ * IllegalArgument, 2 dial, 3 send-hello, 4 dispatch
+ * worker+send-reply, 5 dispatch+send-error,
+ * 6 dispatch-no-reply, 7 close-1000+schedule,
+ * 8 schedule, 9 close-all. Reconnect: attempt=
+ * min(prev+1,5), delay=clamp(1<<(attempt-1),2,30)s
+ * (so 2,2,4,8,16; 30 unreachable, D-C446-3). */
+typedef struct LpMcpRelayPlan{int32_t active;
+ int32_t connected;int32_t action;int32_t attempt_out;
+ int32_t delay_sec;int32_t close_code;
+ int32_t reset_attempt;int32_t use_raw_url;
+ int32_t use_validated_url;}LpMcpRelayPlan;
+LpStatus lp_mcp_relay_plan(int32_t event,int32_t closed,
+ int32_t outcome,int32_t has_error_text,
+ int32_t attempt_in,LpMcpRelayPlan*out);
+/* Relay status text. kind 0 Off, 1 Connecting,
+ * 2 Connected, 3 Disconnected, 4 closing
+ * ("Relay closed (<code>)"), 5 failure
+ * ("Reconnecting (HTTP <code>)..." / class name),
+ * 6 retry suffix appended to a caller status.
+ * Ellipsis is U+2026 as in Android. */
+LpStatus lp_mcp_relay_status(int32_t kind,int32_t code,
+ const char*class_name,int32_t delay_sec,
+ const char*prefix,char*buf,int32_t cap);
+/* Test runner. Suite key trim+lowercase, blank->all.
+ * mask bits: security1 storage2 teleport_history4
+ * renderer8 navigation16 session32 networking64.
+ * shaders aliases renderer only. Unknown suite:
+ * 0 cases (report still allPassed, D-C446-4).
+ * all=12 cases, +1 grid probe iff include probe. */
+typedef struct LpMcpTestSuitePlan{int32_t mask;
+ int32_t case_count;int32_t is_all;}LpMcpTestSuitePlan;
+LpStatus lp_mcp_test_suite_plan(const char*suite,
+ int32_t include_network_probe,LpMcpTestSuitePlan*out);
+/* Canonical case table (all-order, probe last):
+ * suite/name/status-when-disconnected-defaults. */
+#define LP_MCP_TEST_CASE_COUNT 13
+LpStatus lp_mcp_test_case_info(int32_t i,
+ const char**suite,const char**name);
+/* Report: allPassed = failed==0 (skips pass);
+ * duration clamped >=0 per case and total. */
+typedef struct LpMcpTestReportPlan{int32_t all_passed;
+ int64_t duration_ms;}LpMcpTestReportPlan;
+LpStatus lp_mcp_test_report_plan(int32_t passed,
+ int32_t failed,int32_t skipped,int64_t duration_ms,
+ LpMcpTestReportPlan*out);
+/* Case predicates, status 0 PASS 1 FAIL 2 SKIP.
+ * kind 0 token len>=22; 1 floor clamped==ASK(1);
+ * 2 cache quota>0 && used>=0; 3 render stats
+ * (a connected,b drawn,c objects: disconnected
+ * SKIP, drawn<=objects||objects==0 PASS);
+ * 4 session (a connected,b region,c x100,d y100:
+ * disconnected SKIP, region&&0<=x,y<=256 PASS);
+ * 5 networking (a recovery error present -> FAIL);
+ * 6 shaders (a failed count); 7 teleport merge
+ * (a merged,b filtered,c redecoded ==2,1,2);
+ * 8 codec (a decoded==1,b slurl ok);
+ * 9 url guards (a cleartext invalid,b metadata
+ * invalid,c wss valid,d https valid+ /mcp). */
+LpStatus lp_mcp_test_predicate(int32_t kind,int64_t a,
+ int64_t b,int64_t c,int64_t d,int32_t*out_status);
+/* Bridge service residual plan. Scope precedence:
+ * valid EXTRA_SCOPE > EXTRA_LAN_ENABLED present >
+ * prefs scope. bind/advertised kind 0 loopback,
+ * 1 0.0.0.0 / LAN address, 2 LAN-or-loopback
+ * fallback (REMOTE_PUBLIC advertised). Public URL
+ * validated only REMOTE_PUBLIC+non-blank; relay
+ * started only INTERNET_RELAY; lan_flag =
+ * LAN||REMOTE_PUBLIC. mode_label kind = scope. */
+typedef struct LpMcpServicePlan{int32_t scope;
+ int32_t bind_kind;int32_t advertised_kind;
+ int32_t validate_public;int32_t start_relay;
+ int32_t lan_flag;int32_t relay_state_off_label;
+ int32_t persist_scope_port;int32_t persist_public;
+ int32_t persist_relay;}LpMcpServicePlan;
+LpStatus lp_mcp_service_plan(int32_t scope_extra_valid,
+ int32_t scope_extra,int32_t lan_extra_present,
+ int32_t lan_extra,int32_t prefs_scope,
+ int32_t public_nonblank,int32_t public_extra_present,
+ int32_t relay_extra_present,LpMcpServicePlan*out);
+/* ViewerHost change plan. change 0 scope, 1 public
+ * URL, 2 relay URL, 3 lan toggle, 4 enable,
+ * 5 disable. Restart (re-enable) iff running and
+ * (scope/lan always; public only REMOTE_PUBLIC;
+ * relay only INTERNET_RELAY). Disable: stop
+ * service, status Stopped, relay state reset. */
+typedef struct LpMcpHostPlan{int32_t persist;
+ int32_t restart;int32_t reset_relay_state;
+ int32_t reset_status;int32_t start_service;
+ int32_t stop_service;int32_t scope_out;
+ int32_t lan_flag_out;}LpMcpHostPlan;
+LpStatus lp_mcp_host_plan(int32_t change,int32_t running,
+ int32_t scope,int32_t lan_value,LpMcpHostPlan*out);
+/* Navigation request plan (ViewerHost +
+ * navigate_app). Inputs trimmed+uppercased; blank
+ * tab/more/tool/overlay ignored (apply=0) except
+ * more="NONE" clears. navigate_app validation:
+ * tab in 6, overlay in 6 (error_kind 1 tab,
+ * 2 overlay; tab checked first, D-C446-5);
+ * moreScreen without tab implies tab MORE.
+ * tab_out/overlay_out are table indices or -1. */
+typedef struct LpMcpNavPlan{int32_t valid;
+ int32_t error_kind;int32_t tab_out;
+ int32_t overlay_out;int32_t apply_tab;
+ int32_t apply_more;int32_t clear_more;
+ int32_t apply_tool;int32_t apply_zen;
+ int32_t apply_overlay;int32_t implied_more_tab;
+ int32_t shared_stamp;}LpMcpNavPlan;
+LpStatus lp_mcp_nav_plan(const char*tab,const char*more,
+ const char*tool,int32_t zen_present,
+ const char*overlay,LpMcpNavPlan*out);
+/* Consume pending navigation: clears only on exact
+ * requestId match. */
+LpStatus lp_mcp_nav_consume(int32_t has_pending,
+ int64_t pending_id,int64_t request_id,int32_t*out_clear);
+/* Session bridge dispatch tables. 30 tools in
+ * executeTool order, 13 added this sub-chunk;
+ * 10 resources, 3 added. requires_connected and
+ * rlva_gate (0 none,1 teleport,2 chat,3 fly,
+ * 4 im,5 sit/unsit) per Android body. */
+#define LP_MCP_BRIDGE_TOOL_COUNT 30
+#define LP_MCP_BRIDGE_RESOURCE_COUNT 10
+typedef struct LpMcpBridgeTool{const char*name;
+ int32_t is_new;int32_t requires_connected;
+ int32_t rlva_gate;}LpMcpBridgeTool;
+LpStatus lp_mcp_bridge_tool_info(int32_t i,
+ LpMcpBridgeTool*out);
+int32_t lp_mcp_bridge_tool_index(const char*name);
+LpStatus lp_mcp_bridge_resource_info(int32_t i,
+ const char**uri,int32_t*is_new);
+/* Sub-action / field tables. group 0 manage_session
+ * (6), 1 movement (16 spellings), 2 teleport
+ * history (5), 3 social modes (3), 4 wear (3),
+ * 5 settings fields (12), 6 tabs (6), 7 overlays
+ * (6), 8 assert fields (7), 9 app-state keys (20),
+ * 10 render-stats keys (25), 11 diagnostics keys
+ * (13 top-level), 12 saved-account keys (6),
+ * 13 grid keys (4), 14 navigate result keys (7),
+ * 15 capture keys (7), 16 test-report keys (7),
+ * 17 test-case keys (5), 18 relay-state fields (4),
+ * 19 service extras (6), Returns count via info count call:
+ * index -1 yields count in *out_count. */
+LpStatus lp_mcp_subaction_info(int32_t group,
+ int32_t index,const char**name,int32_t*out_count);
+/* Numeric clamps/caps. kind 0 draw 32..512,
+ * 1 movement duration 50..3000, 2 recent chat
+ * 1..50 dflt20, 3 search limit 1..50 dflt25,
+ * 4 search dist 1..256 dflt64, 5 inventory limit
+ * 1..30 dflt20, 6 port 1024..65535, 7 scene
+ * markdown take16000, 8 IM/group take1024,
+ * 9 search name take48, 10 walk label take48,
+ * 11 local chat take250, 12 rename name take63,
+ * 13 rename desc take127. has_value=0 -> default
+ * (kinds 2-5) else value. */
+LpStatus lp_mcp_clamp_plan(int32_t kind,int32_t has_value,
+ int64_t value,int64_t*out);
+/* manage_session plan. action index into group 0
+ * (-1 unknown). state 0 disconnected,1 other.
+ * outcome 0 ok/initiate, 1 error, 2 already-
+ * disconnected no-op, 3 poll-local-grid.
+ * error_kind 0 none,1 no-match,2 tos,3 no-saved-
+ * password,4 already-connected,5 missing-name,
+ * 6 missing-password,7 unsupported,8 local-grid-
+ * failed. save_password: login_saved 1,
+ * login_credentials 0 (D-C446-6); remember=1 both;
+ * mfa token empty both. */
+typedef struct LpMcpManagePlan{int32_t outcome;
+ int32_t error_kind;int32_t save_password;
+ int32_t remember;int32_t poll_repeats;
+ int32_t poll_delay_ms;}LpMcpManagePlan;
+LpStatus lp_mcp_manage_plan(int32_t action,int32_t state,
+ int32_t match_found,int32_t tos_accepted,
+ int32_t has_saved_password,int32_t has_name,
+ int32_t has_password,LpMcpManagePlan*out);
+/* Movement plan. action spelling index into
+ * group 1. Axes/fly as Android (up forces fly;
+ * strafe left=+1). error 1 not-connected,
+ * 2 unsupported, 3 rlva fly. Timed reset only
+ * when duration present and an axis/turn non-zero
+ * (fly_on/off alone never auto-resets). */
+typedef struct LpMcpMovementPlan{int32_t forward;
+ int32_t strafe;int32_t up;int32_t turn;
+ int32_t fly;int32_t stop;int32_t error_kind;
+ int32_t timed_reset;int64_t duration_ms;
+ int32_t hover_applied_first;}LpMcpMovementPlan;
+LpStatus lp_mcp_movement_plan(int32_t action,
+ int32_t connected,int32_t fly_requested,
+ int32_t can_fly,int32_t has_duration,
+ int64_t duration_ms,int32_t has_hover,
+ LpMcpMovementPlan*out);
+/* Settings plan: field presence mask bits in
+ * group-5 order. backend_valid/preset_valid only
+ * consulted when present; unknown returns error
+ * AFTER earlier fields applied (partial apply,
+ * applied_mask shows what landed). Empty mask ->
+ * error 3 no-recognized-fields. */
+typedef struct LpMcpSettingsPlan{int32_t applied_mask;
+ int32_t applied_count;int32_t error_kind;}LpMcpSettingsPlan;
+LpStatus lp_mcp_settings_plan(int32_t present_mask,
+ int32_t backend_valid,int32_t preset_valid,
+ LpMcpSettingsPlan*out);
+/* Capture plan: image iff includeSnapshot &&
+ * snapshot present && jpeg non-empty; mime
+ * defaults image/jpeg, null when no image;
+ * scene markdown only iff includeScene. */
+typedef struct LpMcpCapturePlan{int32_t has_image;
+ int32_t scene_included;int64_t scene_len;
+ int32_t mime_is_default;int32_t mime_present;
+ int32_t width;int32_t height;}LpMcpCapturePlan;
+LpStatus lp_mcp_capture_plan(int32_t include_scene,
+ int32_t include_snapshot,int32_t snapshot_present,
+ int32_t jpeg_nonempty,int64_t scene_len,
+ int32_t mime_present,int32_t width,int32_t height,
+ LpMcpCapturePlan*out);
+/* Assert plan: mismatch mask bits in group-8
+ * order (only supplied expectations can fail);
+ * passed = no failures; is_error = !passed. */
+typedef struct LpMcpAssertPlan{int32_t passed;
+ int32_t failure_count;int32_t is_error;}LpMcpAssertPlan;
+LpStatus lp_mcp_assert_plan(int32_t mismatch_mask,
+ LpMcpAssertPlan*out);
+/* Teleport-history / social / wear gate plans.
+ * error kinds are per-function, documented in
+ * docs/C446-MCP-APP-SHELL-PARAMETERS.md. */
+typedef struct LpMcpGatePlan{int32_t outcome;
+ int32_t error_kind;}LpMcpGatePlan;
+LpStatus lp_mcp_teleport_history_plan(int32_t action,
+ int32_t connected,int32_t can_location,
+ int32_t can_landmark,int32_t target_found,
+ int32_t history_ok,LpMcpGatePlan*out);
+LpStatus lp_mcp_social_plan(int32_t mode,
+ int32_t connected,int32_t presence_valid,
+ int64_t message_len,int32_t target_resolved,
+ int32_t can_im,LpMcpGatePlan*out);
+LpStatus lp_mcp_wear_plan(int32_t action,
+ int32_t connected,int32_t item_found,
+ int32_t folder_found,int32_t has_item_uuid,
+ int32_t op_ok,LpMcpGatePlan*out);
+/* Kill switch: always stop autopilot; zero
+ * movement only when connected. */
+LpStatus lp_mcp_kill_plan(int32_t connected,
+ int32_t*out_stop_walk,int32_t*out_zero_movement);
+
 }
 #endif
 

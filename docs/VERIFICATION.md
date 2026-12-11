@@ -17095,3 +17095,14 @@ Verified: mcp_core_harness 814/814 [ok]; full suite TOTAL 32098 [ok] across 173 
 
 PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt TCP/WebSocket MCP server + relay client wiring; live MCP client leg.
 Push record (cycle 445): local commit 1caab5b65d898ad99c9ccad41a031d66d313923d (tree 377456a754ec01370952c979ef87cff9ef85c2ab), pushed to Kaleaon/linkpoint-linux main as 0e19fb7f3a43e4ae5691be6f774ffecad682c77a (remote tree == local tree, verified by api_push_linkpoint_linux.py; remote head read fresh before pushing was a510d7d3c1d55304cd19ea111d2a598e00318f35, its tree 210fca8d == local parent tree — no push race; ref PATCHed after the expected create-ref 422; remote commit + 7-file list re-read after = 0e19fb7f).
+
+## Mirror cycle 446 (Dec 11, 2026) — MCP app-shell, sub-chunk B (5959400e), LANDED
+Target: Android 5959400e1f409846bf418f3b11eb1c38b9743f84 sub-chunk B ONLY (McpOkHttpRelayClient +194, McpAppTestRunner +308, McpSessionBridgeImpl +801/-4, McpBridgeService +119/-20 PR80/cycle-436 residual only, ViewerHost +193/-6 MCP part), read exact via PAT route (gh.py GET, GH_LIMIT=1000000, uppercase; commit + full blobs + patches). Linux translation: no Qt MCP surface in src/ — pure contract, contract-only labelled.
+
+Landed: C446 contract (relay client state/event/reconnect plans 2/2/4/8/16s + status texts + hello/headers/timeouts; test runner suite/case tables, report + case predicates; bridge-service scope precedence/bind/advertise/validate/relay/lan-flag/persist plans; ViewerHost change/restart + navigation request/consume plans; session-bridge 30-tool/10-resource tables (13/3 new), sub-action/field tables, clamps, manage/movement/settings/capture/assert/teleport-history/social/wear gate plans, kill-switch plan; D-C446-1..6), docs/C446-MCP-APP-SHELL-PARAMETERS.md, tools/mcp_app_shell_harness.cpp (1804 checks) + stub, CMakeLists.txt target, README.md (174 harnesses / 33902 checks).
+
+Deliberately NOT declared: Qt/socket/thread/session/UI verb (D-C446-1 — contract labelled, Qt wiring catch-up); non-MCP ViewerHost teleport-history/local-grid bodies (D-C446-2, other sub-chunks). Base untouched (U-67); relay/test-runner/bridge plans are base candidates.
+
+Verified: mcp_app_shell_harness 1804/1804 [ok]; full suite TOTAL 33902 [ok] across 174 harnesses (32098 cycle-445 baseline + 1804 new — exact), 0 [FAIL], zero compile warnings, all exits 0, unanchored [ok] grep. Nothing downloaded; disk 67 GB at start.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt QWebSocket relay client + TCP MCP server + navigation/telemetry/approval/audit UI wiring; live MCP client and relay legs.
