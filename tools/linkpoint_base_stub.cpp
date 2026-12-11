@@ -48101,4 +48101,161 @@ LpStatus lp_preload_string(int32_t index,
     *out_text = kStrings[index]; return LP_OK;
 }
 
+
+/* Mirror cycle 436 (Android PR80 ea44e024): MCP
+ * bridge FGS timeout + lifecycle. Pure resolvers
+ * computed FOR REAL; no Qt/thread/HTTP/socket verb
+ * (D-C436-1). */
+LpStatus lp_mcp_bridge_step(int32_t event,
+    int32_t start_throws, int32_t status_failed,
+    LpMcpBridgeStep* out) {
+    if (!out || event < 0 || event > 10)
+        return LP_INVALID_ARGUMENT;
+    *out = LpMcpBridgeStep{};
+    out->return_not_sticky = 1;
+    out->status = 3;
+    switch (event) {
+    case 0: /* null intent: pref NOT cleared */
+        out->cancel_watchdog = 1;
+        out->stop_server_relay = 1;
+        out->stop_foreground = 1;
+        out->status = 0; out->stop_self_mode = 1; break;
+    case 1: /* kill switch: nothing stops */
+        out->trigger_kill_switch = 1;
+        out->update_notification = 1; break;
+    case 2: /* disabled */
+        out->cancel_watchdog = 1;
+        out->stop_server_relay = 1;
+        out->clear_enabled_pref = 1;
+        out->stop_foreground = 1;
+        out->status = 0; out->stop_self_mode = 1; break;
+    case 3: /* missing policy/bridge D-C436-2 */
+        out->status = 2;
+        out->stop_foreground = 1;
+        out->stop_self_mode = 1; break;
+    case 4: /* enabled start (idempotent restart) */
+        out->write_prefs_first = 1;
+        out->set_enabled_pref = 1;
+        out->cancel_watchdog = 1;
+        out->stop_server_relay = 1;
+        if (start_throws) {
+            out->status = 2;
+            out->clear_enabled_pref = 1;
+            out->stop_foreground = 1;
+            out->stop_self_mode = 1;
+        } else {
+            out->status = 1;
+            out->update_notification = 1;
+            out->start_watchdog = 1;
+        }
+        break;
+    case 5: case 6: case 7: /* timeout / task removed */
+        out->cancel_watchdog = 1;
+        out->stop_server_relay = 1;
+        out->clear_enabled_pref = 1;
+        out->stop_foreground = 1;
+        out->status = 0; out->stop_self_mode = 2; break;
+    case 8: /* destroy: Failed status preserved */
+        out->cancel_watchdog = 1;
+        out->stop_server_relay = 1;
+        out->stop_foreground = 1;
+        out->status = status_failed ? 3 : 0; break;
+    case 9: /* host startForegroundService throws */
+        out->clear_enabled_pref = 1;
+        out->status = 2; break;
+    case 10: /* host disable */
+        out->stop_service_call = 1;
+        out->status = 0; break;
+    }
+    return LP_OK;
+}
+LpStatus lp_mcp_idle_step(int32_t has_server,
+    int64_t now_ms, int64_t last_activity_ms,
+    int32_t session_connected, int32_t probe_throws,
+    LpMcpIdleStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    *out = LpMcpIdleStep{};
+    const int connected =
+        (!probe_throws && session_connected) ? 1 : 0;
+    out->threshold_ms = connected ? 3600000LL : 900000LL;
+    int64_t idle = now_ms - last_activity_ms;
+    if (idle < 0) idle = 0;
+    out->idle_ms = idle;
+    out->stop = (has_server && idle >= out->threshold_ms)
+        ? 1 : 0;
+    out->clear_enabled_pref = out->stop;
+    out->status_stopped = out->stop;
+    out->unconditional_stop = out->stop;
+    return LP_OK;
+}
+LpStatus lp_mcp_activity_step(int32_t event,
+    int32_t* out_refresh) {
+    if (!out_refresh || event < 0 || event > 5)
+        return LP_INVALID_ARGUMENT;
+    *out_refresh = event <= 2 ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_mcp_watchdog_step(int32_t event,
+    LpMcpWatchdogStep* out) {
+    if (!out || event < 0 || event > 2)
+        return LP_INVALID_ARGUMENT;
+    *out = LpMcpWatchdogStep{};
+    if (event == 0) {
+        out->daemon = 1; out->single_thread = 1;
+        out->initial_delay_ms = 60000;
+        out->period_ms = 60000;
+        out->fixed_delay = 1;
+        out->swallow_exception = 1;
+    } else if (event == 1) {
+        out->cancel_may_interrupt = 0;
+        out->shutdown_now = 0;
+        out->swallow_exception = 1;
+    } else {
+        out->swallow_exception = 1;
+    }
+    return LP_OK;
+}
+LpStatus lp_mcp_connected_step(int32_t wired,
+    int32_t state_connected, int32_t* out_connected) {
+    if (!out_connected) return LP_INVALID_ARGUMENT;
+    *out_connected = (wired && state_connected) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_mcp_logout_reply_step(int32_t suppress,
+    int32_t* out_reply_sent) {
+    if (!out_reply_sent) return LP_INVALID_ARGUMENT;
+    *out_reply_sent = suppress ? 0 : 1;
+    return LP_OK;
+}
+LpStatus lp_mcp_bridge_constant(int32_t index,
+    int64_t* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    static const int64_t kC[7] = {
+        900000LL,3600000LL,60000LL,3,1,0,2};
+    if (index < 0 || index > 6)
+        return LP_INVALID_ARGUMENT;
+    *out = kC[index]; return LP_OK;
+}
+LpStatus lp_mcp_bridge_string(int32_t index,
+    const char** out_text) {
+    if (!out_text) return LP_INVALID_ARGUMENT;
+    static const char* kStrings[] = {
+        "McpBridgeService",
+        "mcp_enabled", "mcp_lan_enabled", "mcp_scope",
+        "mcp_public_url", "mcp_relay_url", "mcp_port",
+        "app.linkpoint.viewer.action.MCP_KILL_SWITCH",
+        "mcp_bridge", "dataSync",
+        "linkpoint-mcp-idle-watchdog",
+        "Viewer session is not initialized yet.",
+        "Could not start MCP server",
+        "Could not start MCP foreground service",
+        "Kill Switch engaged \xe2\x80\x94 agent actions halted",
+        "Notification",
+    };
+    if (index < 0 ||
+        index >= (int32_t)(sizeof(kStrings)/sizeof(kStrings[0])))
+        return LP_INVALID_ARGUMENT;
+    *out_text = kStrings[index]; return LP_OK;
+}
+
 } // extern "C"

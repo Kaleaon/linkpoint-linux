@@ -3057,3 +3057,15 @@ add_executable(predictive_preload_offload_harness
     tools/predictive_preload_offload_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(predictive_preload_offload_harness PRIVATE include)
+
+# mcp_bridge_lifecycle_harness — mirror cycle 436
+# (Dec 10, 2026): Android PR80 ea44e024 FGS timeout
+# + McpBridgeService lifecycle. Pure resolvers
+# computed FOR REAL by the stub; NO Qt/thread/
+# session/HTTP/socket verb (D-C436-1).
+# CONTRACT CHECK ONLY (see
+# docs/C436-MCP-BRIDGE-LIFECYCLE-PARAMETERS.md).
+add_executable(mcp_bridge_lifecycle_harness
+    tools/mcp_bridge_lifecycle_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(mcp_bridge_lifecycle_harness PRIVATE include)

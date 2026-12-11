@@ -59978,6 +59978,99 @@ LpStatus lp_preload_constant(int32_t index, int64_t* out);
 LpStatus lp_preload_string(int32_t index,
     const char** out_text);
 
+/* ---- Mirror cycle 436: MCP bridge FGS timeout +
+ * lifecycle (Android PR80 ea44e024, 7 files
+ * +476/-28). Linux translation: Qt 6 shell owns a
+ * bounded MCP bridge worker (QThread/QTimer or
+ * systemd user unit analogue); NO Android FGS,
+ * notification, Qt, thread, HTTP or socket verb is
+ * declared here (D-C436-1) — pure lifecycle
+ * resolvers for the future shell + base candidate.
+ * Exact Android contract: START_NOT_STICKY on every
+ * onStartCommand path (never START_STICKY),
+ * stopWithTask=true, exported=false, dataSync type;
+ * null-intent restart shuts down WITHOUT clearing
+ * the enabled pref; kill-switch only triggers the
+ * policy kill + notification, service/server/
+ * watchdog keep running; disabled / timeout
+ * (API35 two-arg and API34 one-arg) / task-removed
+ * clear pref + Stopped + unconditional-or-startId
+ * stopSelf as pinned below; idle watchdog daemon
+ * single thread, fixed-delay 60s/60s, stops at
+ * >=15min idle disconnected, >=60min connected;
+ * McpLocalServer.lastActivityAtMs set at construct,
+ * reset on start(), refreshed at processJsonRpc
+ * entry (before parse). D-C436-2: missing
+ * policy/bridge path does NOT cancel watchdog, stop
+ * server/relay or clear pref (mirrored as-is).
+ * D-C436-3: startForegroundNow moved inside try;
+ * any start exception -> Failed + clear pref,
+ * status stays Failed. D-C436-4: connected probe
+ * exception counts as disconnected. D-C436-5:
+ * activity refresh only on processJsonRpc entry —
+ * transport/auth failures before it do not refresh
+ * (as landed). D-C436-6: suppressLogoutReply is a
+ * test-fixture flag only, no product behaviour. */
+typedef struct LpMcpBridgeStep {
+    int32_t return_not_sticky; int32_t clear_enabled_pref;
+    int32_t set_enabled_pref; int32_t status;
+    /* status 0 stopped 1 starting-then-running
+     * 2 failed 3 unchanged */
+    int32_t cancel_watchdog; int32_t stop_server_relay;
+    int32_t stop_foreground; int32_t stop_self_mode;
+    /* 0 none 1 with-startId 2 unconditional */
+    int32_t start_watchdog; int32_t trigger_kill_switch;
+    int32_t update_notification; int32_t write_prefs_first;
+    int32_t stop_service_call; } LpMcpBridgeStep;
+/* event: 0 null-intent 1 kill-switch 2 disabled
+ * 3 missing-policy-or-bridge 4 enabled-start
+ * 5 timeout-api35 6 timeout-api34 7 task-removed
+ * 8 destroy 9 host-start-throws 10 host-disable;
+ * start_throws only for event 4; status_failed
+ * only for event 8 */
+LpStatus lp_mcp_bridge_step(int32_t event,
+    int32_t start_throws, int32_t status_failed,
+    LpMcpBridgeStep* out);
+typedef struct LpMcpIdleStep {
+    int64_t idle_ms; int64_t threshold_ms;
+    int32_t stop; int32_t clear_enabled_pref;
+    int32_t status_stopped; int32_t unconditional_stop;
+} LpMcpIdleStep;
+LpStatus lp_mcp_idle_step(int32_t has_server,
+    int64_t now_ms, int64_t last_activity_ms,
+    int32_t session_connected, int32_t probe_throws,
+    LpMcpIdleStep* out);
+/* event 0 construct 1 server-start 2 processJsonRpc
+ * 3 transport-before-jsonrpc 4 relay-traffic
+ * 5 watchdog-tick; out_refresh 1 for 0/1/2 only */
+LpStatus lp_mcp_activity_step(int32_t event,
+    int32_t* out_refresh);
+/* event 0 start-watchdog 1 cancel-watchdog
+ * 2 evaluate-throws; fields pinned per event */
+typedef struct LpMcpWatchdogStep {
+    int32_t daemon; int32_t single_thread;
+    int64_t initial_delay_ms; int64_t period_ms;
+    int32_t fixed_delay; int32_t cancel_may_interrupt;
+    int32_t shutdown_now; int32_t swallow_exception;
+} LpMcpWatchdogStep;
+LpStatus lp_mcp_watchdog_step(int32_t event,
+    LpMcpWatchdogStep* out);
+/* connected probe: state 0 other 1 CONNECTED;
+ * wired 0 = default {false} */
+LpStatus lp_mcp_connected_step(int32_t wired,
+    int32_t state_connected, int32_t* out_connected);
+/* test fixture: suppress 0/1 -> reply sent 1/0 */
+LpStatus lp_mcp_logout_reply_step(int32_t suppress,
+    int32_t* out_reply_sent);
+LpStatus lp_mcp_bridge_constant(int32_t index,
+    int64_t* out);
+/* 0 idle-disconnected-ms 900000 1 idle-connected-ms
+ * 3600000 2 watchdog-interval-ms 60000
+ * 3 notification-id 3 4 stop-with-task 1
+ * 5 exported 0 6 start-not-sticky-value 2 */
+LpStatus lp_mcp_bridge_string(int32_t index,
+    const char** out_text);
+
 }
 #endif
 
