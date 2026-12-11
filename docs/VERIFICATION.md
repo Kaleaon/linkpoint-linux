@@ -17071,3 +17071,14 @@ Verified: scene_dirty_motion_harness 427/427 [ok]; full suite TOTAL 31011 [ok] a
 
 PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); SceneDirty.cpp + Qt/Filament renderer wiring; live motion/media/water leg.
 Push record (cycle 443): local commit 8e4a066b10dfc72e2929eb19937848d966baf161 (tree 985cee8dbafe4fc29bd380c9b6af4d8e57a16c34), pushed to Kaleaon/linkpoint-linux main as 97a1862e141a40edc69383deef8f21c30d0092f7 (remote tree == local tree, verified by api_push_linkpoint_linux.py; remote head read fresh before pushing was eda6ca44ef3d946b357cc8232d3c4932746126e2, its tree 39e42c84 == local parent tree — no push race; ref PATCHed after the expected create-ref 422; remote commit + 7-file list re-read after = 97a1862e).
+
+## Mirror cycle 444 (Dec 11, 2026) — PR68 first narrow-row migrations residual (#46), LANDED
+Target: Android PR #68 merge dfa9fe26c89cfcc237f3cf00268e6c686547a6d5 (parents 0cb89702 + 59773f46, 6 files +710/-58), read exact via PAT route (gh.py GET, GH_LIMIT=1000000, uppercase). Linux translation: no Qt list/delegate surface in src/ — pure contract for the future Qt 6 QListView/delegate shell, contract-only labelled. Cycle 428 SafeListItem budgets/ban/e258-C credited, NOT re-mirrored.
+
+Landed: C444 contract (7 first-migration row specs Chat Messages/Groups, Info Objects, More Contacts/Blocked, People Friends/Radar with elision/maxLines/weight/leading/trailing/bottom pads+spacing/chip 6/6/2/6/action-min 48/radar alpha 450; headline/contacts-supporting/notice/object-label text builders; conditional trailing plans incl. group chips null when no notice+inactive; Qt elide + lines + bottom-strip scroll plans; ORIGINAL Row-in-trailingContent scan + tag-preservation audit incl. Info asymmetry; D-C444-1..6), docs/C444-NARROW-ROW-MIGRATION-PARAMETERS.md, tools/narrow_row_migration_harness.cpp (273 checks) + stub, CMakeLists.txt target, README.md (172 harnesses / 31284 checks).
+
+Deliberately NOT declared: Qt/session/socket verb (D-C444-1 — contract labelled, Qt delegate wiring catch-up). Base untouched (U-67); row catalogue is a base candidate.
+
+Verified: narrow_row_migration_harness 273/273 [ok]; full suite TOTAL 31284 [ok] across 172 harnesses (31011 cycle-443 baseline + 273 new — exact), 0 [FAIL], zero compile warnings, all exits 0, unanchored [ok] grep. Nothing downloaded; disk 67 GB at start.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt delegate wiring for the seven rows; live narrow-window/large-font leg.

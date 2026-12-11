@@ -61290,6 +61290,126 @@ LpStatus lp_scene_dirty_guard_audit(const char*source,int32_t file_kind,int32_t*
 LpStatus lp_scene_dirty_constant(int32_t index,int64_t*out);
 LpStatus lp_scene_dirty_string(int32_t index,const char**out_text);
 
+/* ---- Mirror cycle 444: PR68 first narrow-row migrations
+ * RESIDUAL (Android dfa9fe26, parents 0cb89702+59773f46,
+ * 6 files +710/-58, issue #46). Cycle 428 already landed
+ * the SafeListItem measure budgets, the widened raw-
+ * ListItem ban and the e2584fd5 sweep (C428) -- credited,
+ * NOT re-mirrored here. This contract pins only what 428
+ * did not: the seven first-migration rows (Chat Messages
+ * + Groups, Info Objects, More Contacts + Blocked,
+ * People Friends + Radar), their elision / bottom-action
+ * / conditional-trailing specs, and the ORIGINAL layout
+ * test cases (vulnerableScreensUseSafeListItemAndPreserve
+ * TestTags + noMaterial3ListItemInAppUsesRowInside
+ * TrailingContent) that the widened ban superseded.
+ * Linux translation (D-C444-1): no Qt list/delegate
+ * surface in src/ yet (LoginDialog/SessionController/
+ * main only) -- pure C ABI contract for the future Qt 6
+ * QListView/QStyledItemDelegate rows (mouse+keyboard,
+ * resizable window, logical px, QFontMetrics eliding,
+ * horizontal QScrollBar action strip). CONTRACT ONLY. */
+enum LpNarrowRow {
+    LP_NARROW_ROW_CHAT_MESSAGES=0, LP_NARROW_ROW_CHAT_GROUPS=1,
+    LP_NARROW_ROW_INFO_OBJECTS=2, LP_NARROW_ROW_MORE_CONTACTS=3,
+    LP_NARROW_ROW_MORE_BLOCKED=4, LP_NARROW_ROW_PEOPLE_FRIENDS=5,
+    LP_NARROW_ROW_PEOPLE_RADAR=6
+};
+#define LP_NARROW_ROW_COUNT 7
+/* trailing_kind: 0 none (actions in bottomContent),
+ * 1 conditional TextButton, 2 conditional chips,
+ * 3 unchanged Row, 4 OutlinedButton unmute.
+ * bottom_kind: 0 none, 1 fill-width h-scroll action row.
+ * container_kind: 0 transparent default,
+ * 1 selected secondary alpha 0.45 else transparent.
+ * headline_weight: -1 not pinned by PR68, 1 SemiBold,
+ * 2 Bold iff selected else Normal. max_lines -1 = PR68
+ * patch does not pin it (Info Objects headline/support). */
+typedef struct LpNarrowRowSpec{
+ int32_t headline_max_lines;int32_t headline_ellipsis;
+ int32_t headline_weight;int32_t supporting_max_lines;
+ int32_t supporting_ellipsis;int32_t has_leading;
+ int32_t trailing_kind;int32_t bottom_kind;
+ int32_t bottom_pad_left;int32_t bottom_pad_right;
+ int32_t bottom_pad_top;int32_t bottom_pad_bottom;
+ int32_t bottom_spacing;int32_t bottom_hscroll;
+ int32_t bottom_fill_width;int32_t container_kind;
+ int32_t container_alpha_milli;int32_t action_min_width;
+ int32_t action_min_height;int32_t chip_radius;
+ int32_t chip_pad_h;int32_t chip_pad_v;int32_t chip_spacing;
+}LpNarrowRowSpec;
+LpStatus lp_narrow_row_spec(int32_t row,LpNarrowRowSpec*out);
+const char* lp_narrow_row_name(int32_t row);
+/* Headline text: Chat Messages flag=blocked appends
+ * " \xC2\xB7 Blocked"; Chat Groups blank name -> em dash;
+ * Friends/Radar null name -> em dash; others verbatim
+ * (null invalid). Writes NUL-terminated, truncates to cap. */
+LpStatus lp_narrow_headline_text(int32_t row,const char*name,
+ int32_t flag,char*buf,int32_t cap);
+/* Contacts supporting: non-blank note + non-blank joined
+ * link labels joined " \xC2\xB7 ", else "No note or links". */
+LpStatus lp_narrow_contacts_supporting(const char*note,
+ const char*links_joined,char*buf,int32_t cap);
+/* Group notice chip: count>0 -> "1 notice"/"N notices". */
+LpStatus lp_narrow_notice_text(int32_t count,char*buf,int32_t cap);
+/* Objects action label kind 0 Touch / 1 Sit: null/blank
+ * name falls back to the default verb. */
+LpStatus lp_narrow_object_action_label(int32_t kind,
+ const char*name,char*buf,int32_t cap);
+/* Conditional trailing presence. Chat: other!=null &&
+ * other!=self. Groups: present iff notice>0 || active
+ * (PR68 made it null otherwise, freeing content width). */
+LpStatus lp_narrow_chat_trailing(int32_t other_present,
+ int32_t is_self,int32_t*out_present);
+typedef struct LpNarrowGroupTrailing{int32_t present;
+ int32_t show_notice;int32_t show_live;}LpNarrowGroupTrailing;
+LpStatus lp_narrow_group_trailing(int32_t notice_count,
+ int32_t is_active,LpNarrowGroupTrailing*out);
+/* Qt elision plan (QFontMetrics::elidedText analogue):
+ * budget clamps >=0 (never negative, #46); elided iff
+ * text_width > budget; visible = min(text,budget);
+ * ellipsis_fits iff budget >= ellipsis_width. */
+typedef struct LpNarrowElidePlan{int32_t budget;
+ int32_t visible_width;int32_t elided;
+ int32_t ellipsis_fits;}LpNarrowElidePlan;
+LpStatus lp_narrow_elide_plan(int32_t text_width,
+ int32_t budget,int32_t ellipsis_width,LpNarrowElidePlan*out);
+/* maxLines clamp: shown = min(desired,max_lines), both
+ * coerced >=0; truncated iff desired > max_lines. */
+LpStatus lp_narrow_lines_plan(int32_t desired,int32_t max_lines,
+ int32_t*out_shown,int32_t*out_truncated);
+/* Bottom action-strip plan for bottom_kind=1 rows:
+ * scrollable iff content > viewport (both >=0); offset
+ * clamped to [0, content-viewport]. */
+typedef struct LpNarrowBottomPlan{int32_t present;
+ int32_t scrollable;int32_t max_offset;int32_t offset;
+ int32_t pad_left;int32_t pad_right;int32_t pad_top;
+ int32_t pad_bottom;int32_t spacing;}LpNarrowBottomPlan;
+LpStatus lp_narrow_bottom_plan(int32_t row,int32_t viewport,
+ int32_t content,int32_t requested_offset,LpNarrowBottomPlan*out);
+/* ORIGINAL PR68 scan (superseded by C428 widened ban,
+ * pinned as-is): raw ListItem\s*\( not preceded by
+ * [A-Za-z0-9_]; violation iff its balanced-paren block
+ * contains "trailingContent" AND Row\s*[({] anywhere in
+ * the block (naive: strings/comments not skipped, MyRow(
+ * matches, unbalanced block collapses to "(" = clean). */
+typedef struct LpNarrowOriginalScan{int32_t raw_calls;
+ int32_t safe_calls;int32_t violations;
+ int32_t first_violation_line;}LpNarrowOriginalScan;
+LpStatus lp_narrow_original_scan(const char*source,
+ LpNarrowOriginalScan*out);
+/* Original tag-preservation audit. file_kind 0 People,
+ * 1 Chat, 2 More, 3 Info. Flags: bit0 SafeListItem(
+ * present, bit1 no raw ListItem(, bits2.. required tags
+ * in pinned order. required_mask = what the original
+ * test asserted (Info: raw absence NOT required). */
+#define LP_NARROW_TAG_SAFE (1<<0)
+#define LP_NARROW_TAG_NO_RAW (1<<1)
+LpStatus lp_narrow_tag_audit(int32_t file_kind,
+ const char*source,int32_t*out_flags,int32_t*out_required);
+LpStatus lp_narrow_constant(int32_t index,int64_t*out);
+LpStatus lp_narrow_string(int32_t index,const char**out_text);
+
 }
 #endif
 

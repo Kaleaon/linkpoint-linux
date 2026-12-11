@@ -3156,3 +3156,14 @@ add_executable(scene_dirty_motion_harness
     tools/scene_dirty_motion_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(scene_dirty_motion_harness PRIVATE include)
+
+# narrow_row_migration_harness — mirror cycle 444
+# (Dec 11, 2026): Android PR68 dfa9fe26 first narrow-row
+# migrations residual (C428 budgets/ban credited).
+# Pure row specs/plans computed FOR REAL by the stub;
+# NO Qt/session/socket verb (D-C444-1). CONTRACT CHECK
+# ONLY (see docs/C444-NARROW-ROW-MIGRATION-PARAMETERS.md).
+add_executable(narrow_row_migration_harness
+    tools/narrow_row_migration_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(narrow_row_migration_harness PRIVATE include)

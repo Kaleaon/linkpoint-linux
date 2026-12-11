@@ -50326,4 +50326,177 @@ LpStatus lp_scene_dirty_string(int32_t index,const char**out_text){
 
  *out_text=kS[index];return LP_OK;}
 
+/* ---- cycle 444 narrow-row residual (see header) ---- */
+static int c444_blank(const char*t){
+ if(!t)return 1;
+ for(;*t;t++)if(!std::isspace((unsigned char)*t))return 0;
+ return 1;}
+static LpStatus c444_copy(const char*src,char*buf,int32_t cap){
+ if(!src||!buf||cap<=0)return LP_INVALID_ARGUMENT;
+ int32_t i=0;while(src[i]&&i<cap-1){buf[i]=src[i];i++;}buf[i]=0;return LP_OK;}
+static LpStatus c444_join2(const char*a,const char*mid,const char*b,
+ char*buf,int32_t cap){
+ if(!a||!mid||!b||!buf||cap<=0)return LP_INVALID_ARGUMENT;
+ std::string r=std::string(a)+mid+b;return c444_copy(r.c_str(),buf,cap);}
+LpStatus lp_narrow_row_spec(int32_t row,LpNarrowRowSpec*out){
+ if(!out||row<0||row>=LP_NARROW_ROW_COUNT)return LP_INVALID_ARGUMENT;
+ /* head lines/ellip/weight, supp lines/ellip, leading,
+  * trailing, bottom, pad l/r/t/b, spacing, hscroll, fill,
+  * container, alpha, action min w/h, chip r/ph/pv/spacing */
+ static const LpNarrowRowSpec k[LP_NARROW_ROW_COUNT]={
+  {1,1,1, 1,1,0, 1,0, 0,0,0,0,-1,0,0, 0,0,-1,-1,-1,-1,-1,-1},
+  {1,1,1, 1,1,1, 2,0, 0,0,0,0,-1,0,0, 0,0,-1,-1,6,6,2,6},
+  {-1,-1,-1, -1,-1,0, 0,1, 16,16,0,8,8,1,1, 0,0,48,48,-1,-1,-1,-1},
+  {1,1,-1, 2,1,0, 3,0, 0,0,0,0,-1,0,0, 0,0,-1,-1,-1,-1,-1,-1},
+  {1,1,-1, 1,1,0, 4,0, 0,0,0,0,-1,0,0, 0,0,-1,-1,-1,-1,-1,-1},
+  {1,1,-1, 1,1,1, 0,1, 32,12,0,0,-1,1,1, 0,0,-1,-1,-1,-1,-1,-1},
+  {1,1,2, 2,1,0, 0,1, 8,8,2,2,-1,1,1, 1,450,-1,-1,-1,-1,-1,-1}};
+ *out=k[row];return LP_OK;}
+const char* lp_narrow_row_name(int32_t row){
+ static const char*k[]={"chat_messages","chat_groups","info_objects",
+  "more_contacts","more_blocked","people_friends","people_radar"};
+ return (row>=0&&row<LP_NARROW_ROW_COUNT)?k[row]:nullptr;}
+LpStatus lp_narrow_headline_text(int32_t row,const char*name,
+ int32_t flag,char*buf,int32_t cap){
+ if(row<0||row>=LP_NARROW_ROW_COUNT||!buf||cap<=0)
+  return LP_INVALID_ARGUMENT;
+ const char*dash="\xE2\x80\x94";
+ if(row==LP_NARROW_ROW_CHAT_GROUPS&&c444_blank(name))
+  return c444_copy(dash,buf,cap);
+ if((row==LP_NARROW_ROW_PEOPLE_FRIENDS||
+     row==LP_NARROW_ROW_PEOPLE_RADAR)&&!name)
+  return c444_copy(dash,buf,cap);
+ if(!name)return LP_INVALID_ARGUMENT;
+ if(row==LP_NARROW_ROW_CHAT_MESSAGES&&flag)
+  return c444_join2(name," \xC2\xB7 Blocked","",buf,cap);
+ return c444_copy(name,buf,cap);}
+LpStatus lp_narrow_contacts_supporting(const char*note,
+ const char*links_joined,char*buf,int32_t cap){
+ if(!buf||cap<=0)return LP_INVALID_ARGUMENT;
+ int hn=!c444_blank(note),hl=!c444_blank(links_joined);
+ if(hn&&hl)return c444_join2(note," \xC2\xB7 ",links_joined,buf,cap);
+ if(hn)return c444_copy(note,buf,cap);
+ if(hl)return c444_copy(links_joined,buf,cap);
+ return c444_copy("No note or links",buf,cap);}
+LpStatus lp_narrow_notice_text(int32_t count,char*buf,int32_t cap){
+ if(count<=0||!buf||cap<=0)return LP_INVALID_ARGUMENT;
+ char tmp[40];std::snprintf(tmp,sizeof tmp,"%d notice%s",
+  count,count==1?"":"s");return c444_copy(tmp,buf,cap);}
+LpStatus lp_narrow_object_action_label(int32_t kind,
+ const char*name,char*buf,int32_t cap){
+ if(kind<0||kind>1||!buf||cap<=0)return LP_INVALID_ARGUMENT;
+ if(c444_blank(name))return c444_copy(kind?"Sit":"Touch",buf,cap);
+ return c444_copy(name,buf,cap);}
+LpStatus lp_narrow_chat_trailing(int32_t other_present,
+ int32_t is_self,int32_t*out_present){
+ if(!out_present)return LP_INVALID_ARGUMENT;
+ *out_present=(other_present&&!is_self)?1:0;return LP_OK;}
+LpStatus lp_narrow_group_trailing(int32_t notice_count,
+ int32_t is_active,LpNarrowGroupTrailing*out){
+ if(!out||notice_count<0)return LP_INVALID_ARGUMENT;
+ out->show_notice=notice_count>0?1:0;
+ out->show_live=is_active?1:0;
+ out->present=(out->show_notice||out->show_live)?1:0;return LP_OK;}
+LpStatus lp_narrow_elide_plan(int32_t text_width,
+ int32_t budget,int32_t ellipsis_width,LpNarrowElidePlan*out){
+ if(!out||text_width<0||ellipsis_width<0)return LP_INVALID_ARGUMENT;
+ out->budget=budget<0?0:budget;
+ out->visible_width=text_width<out->budget?text_width:out->budget;
+ out->elided=text_width>out->budget?1:0;
+ out->ellipsis_fits=out->budget>=ellipsis_width?1:0;return LP_OK;}
+LpStatus lp_narrow_lines_plan(int32_t desired,int32_t max_lines,
+ int32_t*out_shown,int32_t*out_truncated){
+ if(!out_shown||!out_truncated)return LP_INVALID_ARGUMENT;
+ int32_t d=desired<0?0:desired,m=max_lines<0?0:max_lines;
+ *out_shown=d<m?d:m;*out_truncated=d>m?1:0;return LP_OK;}
+LpStatus lp_narrow_bottom_plan(int32_t row,int32_t viewport,
+ int32_t content,int32_t requested_offset,LpNarrowBottomPlan*out){
+ if(!out||viewport<0||content<0)return LP_INVALID_ARGUMENT;
+ LpNarrowRowSpec sp;if(lp_narrow_row_spec(row,&sp)!=LP_OK)
+  return LP_INVALID_ARGUMENT;
+ out->present=sp.bottom_kind==1?1:0;
+ out->pad_left=sp.bottom_pad_left;out->pad_right=sp.bottom_pad_right;
+ out->pad_top=sp.bottom_pad_top;out->pad_bottom=sp.bottom_pad_bottom;
+ out->spacing=sp.bottom_spacing;
+ out->max_offset=content>viewport?content-viewport:0;
+ out->scrollable=(out->present&&out->max_offset>0)?1:0;
+ int32_t o=requested_offset<0?0:requested_offset;
+ out->offset=o>out->max_offset?out->max_offset:o;
+ if(!out->present){out->scrollable=0;out->max_offset=0;out->offset=0;}
+ return LP_OK;}
+static int c444_word_char(char c){
+ return std::isalnum((unsigned char)c)||c=='_';}
+LpStatus lp_narrow_original_scan(const char*source,
+ LpNarrowOriginalScan*out){
+ if(!source||!out)return LP_INVALID_ARGUMENT;
+ out->raw_calls=0;out->safe_calls=0;out->violations=0;
+ out->first_violation_line=0;
+ std::string s(source);
+ for(size_t i=0;i+12<=s.size();i++)
+  if(s.compare(i,12,"SafeListItem")==0){
+   size_t j=i+12;while(j<s.size()&&std::isspace((unsigned char)s[j]))j++;
+   if(j<s.size()&&s[j]=='(')out->safe_calls++;}
+ for(size_t i=0;i+8<=s.size();i++){
+  if(s.compare(i,8,"ListItem")!=0)continue;
+  if(i>0&&c444_word_char(s[i-1]))continue;
+  size_t j=i+8;while(j<s.size()&&std::isspace((unsigned char)s[j]))j++;
+  if(j>=s.size()||s[j]!='(')continue;
+  out->raw_calls++;
+  int depth=0;size_t end=j;int closed=0;
+  for(size_t k=j;k<s.size();k++){
+   if(s[k]=='(')depth++;
+   else if(s[k]==')'){depth--;if(depth==0){end=k;closed=1;break;}}}
+  std::string block=closed?s.substr(j,end-j+1):std::string("(");
+  int has_row=0;
+  for(size_t k=0;k+3<=block.size()&&!has_row;k++)
+   if(block.compare(k,3,"Row")==0){
+    size_t m=k+3;while(m<block.size()&&
+     std::isspace((unsigned char)block[m]))m++;
+    if(m<block.size()&&(block[m]=='('||block[m]=='{'))has_row=1;}
+  if(block.find("trailingContent")!=std::string::npos&&has_row){
+   out->violations++;
+   if(!out->first_violation_line){
+    int line=1;for(size_t k=0;k<i;k++)if(s[k]=='\n')line++;
+    out->first_violation_line=line;}}}
+ return LP_OK;}
+LpStatus lp_narrow_tag_audit(int32_t file_kind,
+ const char*source,int32_t*out_flags,int32_t*out_required){
+ if(!source||!out_flags||!out_required||file_kind<0||file_kind>3)
+  return LP_INVALID_ARGUMENT;
+ static const char*tags[4][7]={
+  {"friend_offer_tp_","friend_request_tp_","friend_remove_",
+   "friend_block_","radar_row_","radar_row_tp_","radar_block_"},
+  {"group_chat_item_",nullptr,nullptr,nullptr,nullptr,nullptr,nullptr},
+  {"contact_open_profile_","blocked_unblock_",
+   nullptr,nullptr,nullptr,nullptr,nullptr},
+  {"objects_row_","objects_touch_","objects_stand_","objects_sit_",
+   nullptr,nullptr,nullptr}};
+ static const int32_t ntags[4]={7,1,2,4};
+ std::string s(source);int32_t f=0;
+ if(s.find("SafeListItem(")!=std::string::npos)f|=LP_NARROW_TAG_SAFE;
+ LpNarrowOriginalScan sc;lp_narrow_original_scan(source,&sc);
+ if(sc.raw_calls==0)f|=LP_NARROW_TAG_NO_RAW;
+ int32_t req=LP_NARROW_TAG_SAFE;
+ if(file_kind!=3)req|=LP_NARROW_TAG_NO_RAW;
+ for(int32_t i=0;i<ntags[file_kind];i++){
+  req|=1<<(2+i);
+  if(s.find(tags[file_kind][i])!=std::string::npos)f|=1<<(2+i);}
+ *out_flags=f;*out_required=req;return LP_OK;}
+LpStatus lp_narrow_constant(int32_t index,int64_t*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ static const int64_t k[]={6,710,58,7,4,450,48,32,16,8,2,1,46,428};
+ if(index<0||index>=(int32_t)(sizeof(k)/sizeof(k[0])))
+  return LP_INVALID_ARGUMENT;
+ *out=k[index];return LP_OK;}
+LpStatus lp_narrow_string(int32_t index,const char**out_text){
+ if(!out_text)return LP_INVALID_ARGUMENT;
+ static const char*k[]={"ChatScreen.kt","InfoScreens.kt",
+  "MoreScreens.kt","PeopleScreens.kt","SafeListItem.kt",
+  "SafeListItemLayoutTest.kt","bottomContent","trailingContent",
+  "No note or links","Live","Touch","Sit","group_chat_item_",
+  "NarrowRowDelegate.cpp"};
+ if(index<0||index>=(int32_t)(sizeof(k)/sizeof(k[0])))
+  return LP_INVALID_ARGUMENT;
+ *out_text=k[index];return LP_OK;}
+
 } // extern "C"
