@@ -62364,6 +62364,216 @@ LpStatus lp_skin_joint_index(float joint,int32_t max_bones,
  int32_t*out_index);
 
 
+/* ---- Mirror cycle 449 (Dec 11, 2026): Android
+ * 5959400e sub-chunk E, TESTS ONLY (11 files
+ * +1076/-0). Exact test vectors from
+ * OutfitWearablesAndAttachmentTest +606,
+ * McpServerAndPolicyTest +155 (residual; core
+ * credited c445), McpInternetAndBridgeTest +117,
+ * FilamentAtmosphereMaterialsTest +52,
+ * InventoryActionLogicTest +49,
+ * TeleportCrystalHeroTest +47,
+ * TeleportSessionLifecycleTest +25,
+ * MobileDailyDriverTest +17, Declutter +1.
+ * SessionTest +2 / SocialTest +5 are real-socket
+ * (FakeSim DatagramSocket) — EXCLUDED, pending
+ * only (D-C449-1). c445-448 deltas not
+ * re-mirrored; where c445/447/448 already landed
+ * the function, this cycle pins the exact E
+ * fixture against it. Linux: no Qt surface in
+ * src/ for these — pure C ABI contract computed
+ * FOR REAL by the stub; NO Qt/socket/session/
+ * HTTP/browser verb (D-C449-2). See
+ * docs/C449-E-TEST-VECTORS-PARAMETERS.md. */
+/* Constants: 0 files=11 1 additions=1076
+ * 2 outfit=606 3 mcp_server=155 4 mcp_internet=117
+ * 5 filament_mat=52 6 inventory=49 7 crystal=47
+ * 8 lifecycle=25 9 mobile=17 10 declutter=1
+ * 11 session_excluded=2 12 social_excluded=5
+ * 13 auth_fail_limit=5 14 auth_lockout_ms=60000
+ * 15 rez_add_bit=128 (0x80) 16 tattoo_code=14
+ * 17 undershirt_code=10 18 shape_code=0
+ * 19 skin_code=1 */
+LpStatus lp_c449_constant(int32_t index,int64_t*out);
+LpStatus lp_c449_string(int32_t index,const char**out);
+/* AgentWearablesUpdate wire plan: agent+session
+ * UUIDs, u32 serial, u8 count, per entry item+
+ * asset UUID + u8 wearable code. Valid iff count
+ * matches entries and every code 0..16. Session
+ * worn map size = distinct codes. */
+LpStatus lp_c449_wearables_update_plan(int64_t serial,
+ const int32_t*codes,int32_t count,int32_t*out_valid,
+ int32_t*out_distinct);
+/* wearOutfitFolder(replace): COF attachment links
+ * detach via UNWRAPPED target id only, never the
+ * link id, and NO detach for COF wearables.
+ * Outfit object links rez via unwrapped target
+ * with attach point 0x80 (addToPoint). Wearing
+ * (AgentIsNowWearing): mandatory body parts
+ * (codes 0..3) preserved, replaced non-bodypart
+ * clothing dropped on replace, outfit wearables
+ * added/override by code. kind 0 wearable
+ * 1 object. Ids are caller tokens (UUID suffixes
+ * in the fixture). */
+typedef struct LpC449Item{int64_t id;int64_t target_id;
+ int32_t kind;int32_t code;}LpC449Item;
+LpStatus lp_c449_wear_outfit_plan(
+ const LpC449Item*worn,int32_t worn_count,
+ const LpC449Item*cof_attachments,int32_t cof_count,
+ const LpC449Item*outfit,int32_t outfit_count,
+ int32_t replace,
+ int64_t*detach,int32_t detach_cap,int32_t*detach_count,
+ int64_t*rez,int32_t*rez_points,int32_t rez_cap,
+ int32_t*rez_count,
+ LpC449Item*wearing,int32_t wearing_cap,
+ int32_t*wearing_count);
+/* takeOffOrDetachItem: linked body part blocked
+ * (allowed=0, wearing unchanged); linked
+ * non-bodypart wearable routes via
+ * AgentIsNowWearing without that code. */
+LpStatus lp_c449_takeoff_plan(int32_t code,
+ const LpC449Item*wearing,int32_t count,
+ int32_t*out_allowed,LpC449Item*out,int32_t out_cap,
+ int32_t*out_count);
+/* saveCurrentOutfitAs: LinkInventoryItem OldItemID
+ * is the unwrapped target, never a COF link id
+ * (no link-to-link chains). */
+LpStatus lp_c449_save_link_targets(
+ const LpC449Item*cof,int32_t count,int64_t*out,
+ int32_t out_cap,int32_t*out_count);
+/* LlMesh: corrupt triangle (any index >= vertex
+ * count or <0) dropped whole, intact triangles
+ * keep indices unshifted. U16 normals decoded
+ * /65535*2-1 then unit-normalized (zero stays
+ * zero). Malformed alt_inverse_bind_matrix
+ * (entry not 16 floats, or count != joints)
+ * drops ONLY the alt array; core MeshSkin
+ * retained, altInverseBind null. */
+LpStatus lp_c449_mesh_triangles(const int32_t*indices,
+ int32_t index_count,int32_t vertex_count,
+ int32_t*out,int32_t out_cap,int32_t*out_count);
+LpStatus lp_c449_normalize_normal(float x,float y,
+ float z,float out[3]);
+LpStatus lp_c449_alt_bind_plan(int32_t joint_count,
+ const int32_t*alt_entry_floats,int32_t alt_count,
+ int32_t*out_skin_retained,int32_t*out_alt_present);
+/* HudLayout.pick fixture: zero-scale prim never
+ * hits; malformed face (corrupt first triangle,
+ * UV array shorter than vertex count) still hits
+ * on its intact triangle — corrupt triangles
+ * skipped, short UVs guarded, no crash. Prims at
+ * origin, identity rotation, unit local face
+ * scaled per-axis. */
+typedef struct LpC449HudPrim{int64_t local_id;
+ float scale[3];const float*positions;
+ int32_t position_floats;const float*uvs;
+ int32_t uv_floats;const int32_t*indices;
+ int32_t index_count;}LpC449HudPrim;
+LpStatus lp_c449_hud_pick(const float origin[3],
+ const float dir[3],const LpC449HudPrim*prims,
+ int32_t prim_count,int64_t*out_local_id,
+ int32_t*out_hit);
+/* SceneStore KillObject: multi-hop descendants
+ * (root->child->grandchild) all cleaned from
+ * spatial index + animesh set when root dies. */
+LpStatus lp_c449_kill_cleanup(int64_t root,
+ const int64_t*parents,const int64_t*children,
+ int32_t edge_count,const int64_t*animesh,
+ int32_t animesh_count,const int64_t*spatial,
+ int32_t spatial_count,int64_t*removed,
+ int32_t removed_cap,int32_t*removed_count,
+ int32_t*out_animesh_remaining,
+ int32_t*out_spatial_remaining);
+/* WorldPicker: posed bone-anchored attachment
+ * pickable via transformProvider even above the
+ * avatar OBB; mouselook ignoreLocalId==avatar
+ * skips own attachments; rigged mesh picks on
+ * posed rigged geometry regardless of tiny prim
+ * scale. */
+LpStatus lp_c449_picker_plan(int64_t ignore_id,
+ int64_t avatar_id,int64_t parent_id,
+ int32_t has_provider_transform,int32_t is_rigged,
+ float min_scale,int32_t has_geometry,
+ int32_t*out_pickable,int32_t*out_use_rigged_geom,
+ int32_t*out_use_provider);
+/* McpServer residual vectors: REMOTE_PUBLIC
+ * allowlisted tunnel Host -> 200 + public mcpUrl;
+ * unlisted Host -> 403; 5 bad Bearer -> 401 each,
+ * then 429 even for valid token until 60s
+ * lockout expires (+65s in fixture -> 200). */
+LpStatus lp_c449_mcp_auth_status(int32_t remote_public,
+ int32_t host_allowlisted,int32_t token_valid,
+ int32_t recent_failures,int64_t ms_since_lockout,
+ int32_t*out_status);
+/* URL vectors: ws:// public relay Invalid;
+ * https://169.254.169.254 metadata Invalid;
+ * wss userinfo Invalid; public endpoint without
+ * path normalized by appending /mcp. kind
+ * 0 relay 1 public. out_valid + normalized. */
+LpStatus lp_c449_mcp_url_plan(int32_t kind,
+ const char*url,int32_t*out_valid,char*buf,
+ int32_t cap);
+/* Relay frames: ping -> ReplyText pong; bad
+ * envelope bearer -> Rejected, bridge untouched
+ * (exec delta 0); good envelope -> ReplyText
+ * mcp_response + correlationId, bridge exec 1.
+ * kind 0 ping 1 bad 2 good. */
+LpStatus lp_c449_relay_frame_plan(int32_t kind,
+ int32_t*out_reply,int32_t*out_rejected,
+ int32_t*out_bridge_exec,const char**out_type);
+/* FULL_APP_TEST profile: navigate_app /
+ * manage_session / run_app_test_suite ALLOW;
+ * rez_prim / rename_object floor clamped ASK.
+ * perm 0 ALLOW 1 ASK. Audit summary redacts
+ * password=<redacted>, never the secret. Image
+ * result serializes text + image content blocks
+ * (data + mimeType preserved by caller). */
+LpStatus lp_c449_profile_permission(const char*tool,
+ int32_t*out_perm);
+LpStatus lp_c449_audit_redact(const char*summary,
+ char*buf,int32_t cap);
+LpStatus lp_c449_image_content_plan(int32_t has_image,
+ int32_t*out_blocks,int32_t*out_second_is_image);
+/* McpCatalog surface: 13 named tools + 3
+ * resources from the E fixture. kind 0 tool
+ * 1 resource. */
+LpStatus lp_c449_catalog_has(int32_t kind,
+ const char*name,int32_t*out_has);
+/* .mat scans: vertex stage must not call
+ * fragment-only helpers (getUV0/1, getColor,
+ * getWorldPosition, getWorldTangentFrame,
+ * getWorldViewVector, getWorldNormalVector,
+ * getNormalizedViewportCoord); neither stage may
+ * use GLSL ES reserved keywords (active, input,
+ * output, filter, common, partition, resource,
+ * superp, sample, subroutine, patch, fixed, half,
+ * sizeof, cast, namespace, using, asm, class,
+ * union, enum, typedef, template, this, packed,
+ * inline, noinline, public, static, extern,
+ * external, interface, long, short, double,
+ * unsigned, goto, volatile, hvec/dvec/fvec 2-4).
+ * Comments stripped before scanning; word
+ * boundaries honoured (dropActive passes).
+ * mode 0 fragment-only 1 reserved. */
+LpStatus lp_c449_mat_scan(const char*code,int32_t mode,
+ int32_t*out_match,char*match_buf,int32_t cap);
+/* weather_precip E assertions: flipUV false,
+ * vertex reads material.uv0 + material.uv1,
+ * dropActive in both stages. */
+LpStatus lp_c449_weather_mat_plan(int32_t flip_uv,
+ const char*vertex_code,const char*fragment_code,
+ int32_t*out_ok);
+/* Teleport banner E vectors (c447 plan pinned):
+ * null state hidden; SILENT_LOCAL INITIATING
+ * hidden, FAILED shown; BANNER_REMOTE shown;
+ * reduced-motion enter/exit None, else animated.
+ * Source markers pinned in string table. */
+LpStatus lp_c449_banner_plan(int32_t has_state,
+ int32_t silent_local,int32_t failed,
+ int32_t reduced_motion,int32_t*out_show,
+ int32_t*out_enter_none,int32_t*out_exit_none);
+
+
 }
 #endif
 

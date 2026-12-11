@@ -52500,5 +52500,392 @@ LpStatus lp_skin_joint_index(float joint,int32_t max_bones,
   std::max(0.f,joint+0.5f));
  *out_index=(int32_t)v;return LP_OK;}
 
+/* ---- cycle 449 E test vectors ---- */
+LpStatus lp_c449_constant(int32_t index,int64_t*out){
+ static const int64_t v[]={11,1076,606,155,117,52,49,
+  47,25,17,1,2,5,5,60000,128,14,10,0,1};
+ if(!out||index<0||index>=20)return LP_INVALID_ARGUMENT;
+ *out=v[index];return LP_OK;}
+LpStatus lp_c449_string(int32_t index,const char**out){
+ static const char*s[]={
+  "OutfitWearablesAndAttachmentTest",
+  "McpServerAndPolicyTest","McpInternetAndBridgeTest",
+  "FilamentAtmosphereMaterialsTest",
+  "InventoryActionLogicTest","TeleportCrystalHeroTest",
+  "TeleportSessionLifecycleTest","MobileDailyDriverTest",
+  "DeclutterUiContractTest","SessionTest",
+  "SocialTest","world_tools_teleport_history_trigger",
+  "world_tools_teleport_history_search",
+  "AnimatedVisibility","slideInVertically","fadeOut",
+  "LinkpointLogo","teleport_banner_pyramid_logo",
+  "SearchableTeleportHistoryDropdown",
+  "teleport_banner_history_toggle",
+  "teleport_banner_history_search","mcp_lan_enabled",
+  "https://mcp.linkpoint.example/mcp","dropActive",
+  "material.uv0","material.uv1","password=<redacted>",
+  "mcp_response","pong","linkpoint://app/state",
+  "linkpoint://app/diagnostics",
+  "linkpoint://app/render-stats"};
+ if(!out||index<0||index>=32)return LP_INVALID_ARGUMENT;
+ *out=s[index];return LP_OK;}
+LpStatus lp_c449_wearables_update_plan(int64_t serial,
+ const int32_t*codes,int32_t count,int32_t*out_valid,
+ int32_t*out_distinct){
+ if(!out_valid||!out_distinct||count<0||
+  (count>0&&!codes))return LP_INVALID_ARGUMENT;
+ (void)serial;int valid=1,distinct=0;
+ for(int i=0;i<count;i++){
+  if(codes[i]<0||codes[i]>16)valid=0;
+  int seen=0;for(int j=0;j<i;j++)if(codes[j]==codes[i])seen=1;
+  if(!seen)distinct++;}
+ *out_valid=valid;*out_distinct=distinct;return LP_OK;}
+LpStatus lp_c449_wear_outfit_plan(
+ const LpC449Item*worn,int32_t worn_count,
+ const LpC449Item*cof,int32_t cof_count,
+ const LpC449Item*outfit,int32_t outfit_count,
+ int32_t replace,int64_t*detach,int32_t detach_cap,
+ int32_t*detach_count,int64_t*rez,int32_t*rez_points,
+ int32_t rez_cap,int32_t*rez_count,LpC449Item*wearing,
+ int32_t wearing_cap,int32_t*wearing_count){
+ if(!detach_count||!rez_count||!wearing_count||
+  worn_count<0||cof_count<0||outfit_count<0||
+  (worn_count&&!worn)||(cof_count&&!cof)||
+  (outfit_count&&!outfit))return LP_INVALID_ARGUMENT;
+ int dc=0,rc=0,wc=0;
+ if(replace)for(int i=0;i<cof_count;i++){
+  if(dc<detach_cap&&detach)detach[dc]=cof[i].target_id;
+  dc++;}
+ for(int i=0;i<outfit_count;i++)if(outfit[i].kind==1){
+  if(rc<rez_cap&&rez){rez[rc]=outfit[i].target_id;
+   if(rez_points)rez_points[rc]=0x80;}rc++;}
+ for(int i=0;i<worn_count;i++){
+  if(replace&&!(worn[i].code>=0&&worn[i].code<=3))continue;
+  if(wc<wearing_cap&&wearing)wearing[wc]=worn[i];
+  wc++;}
+ for(int i=0;i<outfit_count;i++)if(outfit[i].kind==0){
+  int found=-1;
+  int lim=wc<wearing_cap?wc:wearing_cap;
+  for(int j=0;j<lim&&wearing;j++)
+   if(wearing[j].code==outfit[i].code)found=j;
+  if(found>=0)wearing[found]=outfit[i];
+  else{if(wc<wearing_cap&&wearing)wearing[wc]=outfit[i];
+   wc++;}}
+ *detach_count=dc;*rez_count=rc;*wearing_count=wc;
+ return LP_OK;}
+LpStatus lp_c449_takeoff_plan(int32_t code,
+ const LpC449Item*wearing,int32_t count,
+ int32_t*out_allowed,LpC449Item*out,int32_t out_cap,
+ int32_t*out_count){
+ if(!out_allowed||!out_count||count<0||
+  (count&&!wearing))return LP_INVALID_ARGUMENT;
+ if(code>=0&&code<=3){*out_allowed=0;
+  int n=count<out_cap?count:out_cap;
+  for(int i=0;i<n&&out;i++)out[i]=wearing[i];
+  *out_count=count;return LP_OK;}
+ *out_allowed=1;int wc=0;
+ for(int i=0;i<count;i++)if(wearing[i].code!=code){
+  if(wc<out_cap&&out)out[wc]=wearing[i];
+  wc++;}
+ *out_count=wc;return LP_OK;}
+LpStatus lp_c449_save_link_targets(
+ const LpC449Item*cof,int32_t count,int64_t*out,
+ int32_t out_cap,int32_t*out_count){
+ if(!out_count||count<0||(count&&!cof))
+  return LP_INVALID_ARGUMENT;
+ for(int i=0;i<count;i++)
+  if(i<out_cap&&out)out[i]=cof[i].target_id;
+ *out_count=count;return LP_OK;}
+LpStatus lp_c449_mesh_triangles(const int32_t*indices,
+ int32_t index_count,int32_t vertex_count,
+ int32_t*out,int32_t out_cap,int32_t*out_count){
+ if(!out_count||index_count<0||vertex_count<0||
+  (index_count&&!indices))return LP_INVALID_ARGUMENT;
+ int oc=0;
+ for(int t=0;t+2<index_count;t+=3){
+  int ok=1;
+  for(int k=0;k<3;k++){int v=indices[t+k];
+   if(v<0||v>=vertex_count)ok=0;}
+  if(!ok)continue;
+  for(int k=0;k<3;k++){
+   if(oc<out_cap&&out)out[oc]=indices[t+k];
+   oc++;}}
+ *out_count=oc;return LP_OK;}
+LpStatus lp_c449_normalize_normal(float x,float y,
+ float z,float out[3]){
+ if(!out)return LP_INVALID_ARGUMENT;
+ float len=std::sqrt(x*x+y*y+z*z);
+ if(len>0){out[0]=x/len;out[1]=y/len;out[2]=z/len;}
+ else{out[0]=out[1]=out[2]=0.f;}
+ return LP_OK;}
+LpStatus lp_c449_alt_bind_plan(int32_t joint_count,
+ const int32_t*alt,int32_t alt_count,
+ int32_t*out_skin,int32_t*out_alt){
+ if(!out_skin||!out_alt||joint_count<0||alt_count<0||
+  (alt_count&&!alt))return LP_INVALID_ARGUMENT;
+ *out_skin=joint_count>0?1:0;
+ int ok=alt_count==joint_count&&alt_count>0;
+ for(int i=0;i<alt_count;i++)if(alt[i]!=16)ok=0;
+ *out_alt=ok?1:0;return LP_OK;}
+static int c449_ray_tri(const float o[3],const float d[3],
+ const float*a,const float*b,const float*c,float*t){
+ float e1[3]={b[0]-a[0],b[1]-a[1],b[2]-a[2]};
+ float e2[3]={c[0]-a[0],c[1]-a[1],c[2]-a[2]};
+ float p[3]={d[1]*e2[2]-d[2]*e2[1],
+  d[2]*e2[0]-d[0]*e2[2],d[0]*e2[1]-d[1]*e2[0]};
+ float det=e1[0]*p[0]+e1[1]*p[1]+e1[2]*p[2];
+ if(std::fabs(det)<1e-9f)return 0;
+ float inv=1.f/det;
+ float tv[3]={o[0]-a[0],o[1]-a[1],o[2]-a[2]};
+ float u=(tv[0]*p[0]+tv[1]*p[1]+tv[2]*p[2])*inv;
+ if(u<-1e-6f||u>1.f+1e-6f)return 0;
+ float q[3]={tv[1]*e1[2]-tv[2]*e1[1],
+  tv[2]*e1[0]-tv[0]*e1[2],tv[0]*e1[1]-tv[1]*e1[0]};
+ float v=(d[0]*q[0]+d[1]*q[1]+d[2]*q[2])*inv;
+ if(v<-1e-6f||u+v>1.f+1e-6f)return 0;
+ *t=(e2[0]*q[0]+e2[1]*q[1]+e2[2]*q[2])*inv;
+ return *t>1e-6f;}
+LpStatus lp_c449_hud_pick(const float origin[3],
+ const float dir[3],const LpC449HudPrim*prims,
+ int32_t prim_count,int64_t*out_id,int32_t*out_hit){
+ if(!origin||!dir||!out_id||!out_hit||prim_count<0||
+  (prim_count&&!prims))return LP_INVALID_ARGUMENT;
+ *out_hit=0;*out_id=0;float best=1e30f;
+ for(int pi=0;pi<prim_count;pi++){
+  const LpC449HudPrim&pr=prims[pi];
+  if(pr.scale[0]==0&&pr.scale[1]==0&&pr.scale[2]==0)
+   continue;
+  int verts=pr.position_floats/3;
+  for(int t=0;t+2<pr.index_count;t+=3){
+   int idx[3]={pr.indices[t],pr.indices[t+1],
+    pr.indices[t+2]};int ok=1;
+   for(int k=0;k<3;k++)
+    if(idx[k]<0||idx[k]>=verts)ok=0;
+   if(!ok)continue;
+   /* short UV array guarded: UV not needed to hit */
+   float v[3][3];
+   for(int k=0;k<3;k++)for(int a=0;a<3;a++)
+    v[k][a]=pr.positions[idx[k]*3+a]*pr.scale[a];
+   float tt;
+   if(c449_ray_tri(origin,dir,v[0],v[1],v[2],&tt)&&
+    tt<best){best=tt;*out_hit=1;*out_id=pr.local_id;}}}
+ return LP_OK;}
+LpStatus lp_c449_kill_cleanup(int64_t root,
+ const int64_t*parents,const int64_t*children,
+ int32_t edge_count,const int64_t*animesh,
+ int32_t animesh_count,const int64_t*spatial,
+ int32_t spatial_count,int64_t*removed,
+ int32_t removed_cap,int32_t*removed_count,
+ int32_t*out_animesh,int32_t*out_spatial){
+ if(!removed_count||!out_animesh||!out_spatial||
+  edge_count<0||animesh_count<0||spatial_count<0)
+  return LP_INVALID_ARGUMENT;
+ int64_t queue[256];int qn=0,rc=0;
+ queue[qn++]=root;
+ while(qn>0){int64_t cur=queue[--qn];
+  int seen=0;
+  int lim=rc<removed_cap?rc:removed_cap;
+  for(int i=0;i<lim&&removed;i++)
+   if(removed[i]==cur)seen=1;
+  if(seen)continue;
+  if(rc<removed_cap&&removed)removed[rc]=cur;
+  rc++;
+  for(int e=0;e<edge_count;e++)
+   if(parents[e]==cur&&qn<256)queue[qn++]=children[e];}
+ auto remaining=[&](const int64_t*ids,int32_t n){
+  int left=0;
+  for(int i=0;i<n;i++){int gone=0;
+   int lim=rc<removed_cap?rc:removed_cap;
+   for(int j=0;j<lim&&removed;j++)
+    if(removed[j]==ids[i])gone=1;
+   if(!gone)left++;}
+  return left;};
+ *removed_count=rc;
+ *out_animesh=remaining(animesh,animesh_count);
+ *out_spatial=remaining(spatial,spatial_count);
+ return LP_OK;}
+LpStatus lp_c449_picker_plan(int64_t ignore_id,
+ int64_t avatar_id,int64_t parent_id,
+ int32_t has_provider,int32_t is_rigged,
+ float min_scale,int32_t has_geometry,
+ int32_t*out_pick,int32_t*out_rigged,
+ int32_t*out_provider){
+ if(!out_pick||!out_rigged||!out_provider)
+  return LP_INVALID_ARGUMENT;
+ int own=ignore_id!=0&&ignore_id==avatar_id&&
+  parent_id==avatar_id;
+ *out_rigged=is_rigged&&has_geometry?1:0;
+ *out_provider=has_provider?1:0;
+ *out_pick=!own&&(has_provider||*out_rigged||
+  min_scale>0.02f)?1:0;
+ if(own){*out_pick=0;}
+ return LP_OK;}
+LpStatus lp_c449_mcp_auth_status(int32_t remote,
+ int32_t host_ok,int32_t token_valid,
+ int32_t failures,int64_t ms_since,int32_t*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ if(failures>=5&&ms_since<60000)*out=429;
+ else if(remote&&!host_ok)*out=403;
+ else if(!token_valid)*out=401;
+ else *out=200;
+ return LP_OK;}
+LpStatus lp_c449_mcp_url_plan(int32_t kind,
+ const char*url,int32_t*out_valid,char*buf,
+ int32_t cap){
+ if(!url||!out_valid)return LP_INVALID_ARGUMENT;
+ std::string u(url);int valid=1;
+ auto has=[&](const char*p){return u.rfind(p,0)==0;};
+ if(kind==0){if(!has("wss://")&&!has("ws://"))valid=0;
+  if(has("ws://")){
+   std::string rest=u.substr(5);
+   if(rest.rfind("127.0.0.1",0)!=0&&
+    rest.rfind("localhost",0)!=0&&
+    rest.rfind("192.168.",0)!=0&&
+    rest.rfind("10.",0)!=0)valid=0;}}
+ else if(!has("https://")&&!has("http://"))valid=0;
+ std::string after=u.substr(u.find("://")+3);
+ std::string hostpath=after;
+ size_t slash=after.find('/');
+ std::string host=slash==std::string::npos?after:
+  after.substr(0,slash);
+ if(host.find('@')!=std::string::npos)valid=0;
+ if(host.rfind("169.254.",0)==0)valid=0;
+ if(host.empty())valid=0;
+ std::string norm=u;
+ if(kind==1&&valid&&slash==std::string::npos)
+  norm=u+"/mcp";
+ *out_valid=valid;
+ if(buf&&cap>0)std::snprintf(buf,cap,"%s",
+  valid?norm.c_str():"");
+ return LP_OK;}
+LpStatus lp_c449_relay_frame_plan(int32_t kind,
+ int32_t*out_reply,int32_t*out_rejected,
+ int32_t*out_exec,const char**out_type){
+ if(!out_reply||!out_rejected||!out_exec||!out_type||
+  kind<0||kind>2)return LP_INVALID_ARGUMENT;
+ if(kind==0){*out_reply=1;*out_rejected=0;*out_exec=0;
+  *out_type="pong";}
+ else if(kind==1){*out_reply=0;*out_rejected=1;
+  *out_exec=0;*out_type="";}
+ else{*out_reply=1;*out_rejected=0;*out_exec=1;
+  *out_type="mcp_response";}
+ return LP_OK;}
+LpStatus lp_c449_profile_permission(const char*tool,
+ int32_t*out_perm){
+ if(!tool||!out_perm)return LP_INVALID_ARGUMENT;
+ *out_perm=(std::strcmp(tool,"rez_prim")==0||
+  std::strcmp(tool,"rename_object")==0)?1:0;
+ return LP_OK;}
+LpStatus lp_c449_audit_redact(const char*summary,
+ char*buf,int32_t cap){
+ if(!summary||!buf||cap<=0)return LP_INVALID_ARGUMENT;
+ std::string s(summary);
+ size_t p=s.find("password=");
+ if(p!=std::string::npos){
+  size_t e=s.find_first_of(" \t,;}",p+9);
+  s=s.substr(0,p+9)+"<redacted>"+
+   (e==std::string::npos?"":s.substr(e));}
+ std::snprintf(buf,cap,"%s",s.c_str());return LP_OK;}
+LpStatus lp_c449_image_content_plan(int32_t has_image,
+ int32_t*out_blocks,int32_t*out_second){
+ if(!out_blocks||!out_second)return LP_INVALID_ARGUMENT;
+ *out_blocks=has_image?2:1;*out_second=has_image?1:0;
+ return LP_OK;}
+LpStatus lp_c449_catalog_has(int32_t kind,
+ const char*name,int32_t*out_has){
+ static const char*tools[]={"get_app_state",
+  "get_app_diagnostics","list_saved_accounts",
+  "navigate_app","manage_session",
+  "configure_viewer_settings",
+  "capture_viewport_and_scene","run_app_test_suite",
+  "assert_app_state","control_movement",
+  "teleport_history_action","send_social_message",
+  "wear_or_detach_inventory"};
+ static const char*res[]={"linkpoint://app/state",
+  "linkpoint://app/diagnostics",
+  "linkpoint://app/render-stats"};
+ if(!name||!out_has||kind<0||kind>1)
+  return LP_INVALID_ARGUMENT;
+ *out_has=0;
+ if(kind==0){for(auto t:tools)
+  if(std::strcmp(t,name)==0)*out_has=1;}
+ else{for(auto r:res)
+  if(std::strcmp(r,name)==0)*out_has=1;}
+ return LP_OK;}
+static std::string c449_strip_comments(
+ const std::string&in){
+ std::string out;size_t i=0;
+ while(i<in.size()){
+  if(in.compare(i,2,"//")==0){
+   while(i<in.size()&&in[i]!='\n')i++;}
+  else if(in.compare(i,2,"/*")==0){
+   size_t e=in.find("*/",i+2);
+   i=e==std::string::npos?in.size():e+2;
+   out+=' ';}
+  else out+=in[i++];}
+ return out;}
+static int c449_word_char(char c){
+ return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||
+  (c>='0'&&c<='9')||c=='_';}
+LpStatus lp_c449_mat_scan(const char*code,int32_t mode,
+ int32_t*out_match,char*match_buf,int32_t cap){
+ static const char*frag[]={"getUV0","getUV1","getColor",
+  "getWorldPosition","getWorldTangentFrame",
+  "getWorldViewVector","getWorldNormalVector",
+  "getNormalizedViewportCoord"};
+ static const char*res[]={"active","input","output",
+  "filter","common","partition","resource","superp",
+  "sample","subroutine","patch","fixed","half",
+  "sizeof","cast","namespace","using","asm","class",
+  "union","enum","typedef","template","this","packed",
+  "inline","noinline","public","static","extern",
+  "external","interface","long","short","double",
+  "unsigned","goto","volatile","hvec2","hvec3","hvec4",
+  "dvec2","dvec3","dvec4","fvec2","fvec3","fvec4"};
+ if(!code||!out_match||mode<0||mode>1)
+  return LP_INVALID_ARGUMENT;
+ std::string s=c449_strip_comments(code);
+ *out_match=0;
+ if(match_buf&&cap>0)match_buf[0]=0;
+ const char*const*words=mode==0?frag:res;
+ int n=mode==0?8:47;
+ for(int w=0;w<n;w++){
+  std::string word(words[w]);size_t pos=0;
+  while((pos=s.find(word,pos))!=std::string::npos){
+   int left_ok=pos==0||!c449_word_char(s[pos-1]);
+   size_t after=pos+word.size();
+   int right_ok=after>=s.size()||
+    !c449_word_char(s[after]);
+   int call_ok=1;
+   if(mode==0){size_t k=after;
+    while(k<s.size()&&(s[k]==' '||s[k]=='\t'))k++;
+    call_ok=k<s.size()&&s[k]=='(';}
+   if(left_ok&&right_ok&&call_ok){
+    *out_match=1;
+    if(match_buf&&cap>0)
+     std::snprintf(match_buf,cap,"%s",words[w]);
+    return LP_OK;}
+   pos=after;}}
+ return LP_OK;}
+LpStatus lp_c449_weather_mat_plan(int32_t flip_uv,
+ const char*vertex,const char*fragment,
+ int32_t*out_ok){
+ if(!vertex||!fragment||!out_ok)
+  return LP_INVALID_ARGUMENT;
+ std::string v(vertex),f(fragment);
+ *out_ok=!flip_uv&&
+  v.find("material.uv0")!=std::string::npos&&
+  v.find("material.uv1")!=std::string::npos&&
+  v.find("dropActive")!=std::string::npos&&
+  f.find("dropActive")!=std::string::npos?1:0;
+ return LP_OK;}
+LpStatus lp_c449_banner_plan(int32_t has_state,
+ int32_t silent,int32_t failed,int32_t reduced,
+ int32_t*out_show,int32_t*out_enter,int32_t*out_exit){
+ if(!out_show||!out_enter||!out_exit)
+  return LP_INVALID_ARGUMENT;
+ *out_show=has_state&&(!silent||failed)?1:0;
+ *out_enter=reduced?1:0;*out_exit=reduced?1:0;
+ return LP_OK;}
+
 
 } // extern "C"

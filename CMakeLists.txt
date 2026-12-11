@@ -3211,3 +3211,15 @@ add_executable(d_residual_harness
     tools/d_residual_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(d_residual_harness PRIVATE include)
+
+# e_test_vectors_harness — mirror cycle 449 (Dec 11, 2026):
+# Android 5959400e sub-chunk E tests-only exact vectors
+# (outfit/mesh/HUD/picker, MCP residual, prefs/catalog,
+# .mat scans, inventory links, banner, codec/filter).
+# Pure plans computed FOR REAL by the stub; NO
+# Qt/socket/session verb (D-C449-2). CONTRACT CHECK
+# ONLY (see docs/C449-E-TEST-VECTORS-PARAMETERS.md).
+add_executable(e_test_vectors_harness
+    tools/e_test_vectors_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(e_test_vectors_harness PRIVATE include)
