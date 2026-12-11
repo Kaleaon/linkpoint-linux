@@ -18,6 +18,7 @@
 #include "linkpoint_linux/HttpResponseCap.h"
 #include "linkpoint_linux/RlvaEngine.h"
 #include "linkpoint_linux/LocalizationCatalog.h"
+#include "linkpoint_linux/LocalizationCallSites.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53399,6 +53400,37 @@ LpStatus lp_c457_l10n_plan(int32_t a,int32_t b,int32_t c,
  int32_t*out_ok){
  if(!out_ok)return LP_INVALID_ARGUMENT;
  *out_ok=linkpoint::l10n::planOk(a,b,c,d,e,f,g,h2,i)?1:0;
+ return LP_OK;}
+LpStatus lp_c458_callsite_constant(int32_t index,int64_t*out){
+ static const int64_t v[]={10,5,738,8,95,3,16,8};
+ if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;
+ *out=v[index];return LP_OK;}
+LpStatus lp_c458_callsite_string(int32_t index,const char**out){
+ static const char*s[]={"i18n/IMPORT-MANIFEST.md","ui/locale",
+  "include/linkpoint_linux/LocalizationCallSites.h",
+  "localization_call_sites_harness","shell","world","settings",
+  "social","commerce"};
+ if(!out||index<0||index>=9)return LP_INVALID_ARGUMENT;
+ *out=s[index];return LP_OK;}
+LpStatus lp_c458_scan_line(const char*line,int32_t*out_localized,
+ int32_t*out_hardcoded){
+ if(!line||!out_localized||!out_hardcoded)
+  return LP_INVALID_ARGUMENT;
+ auto s=linkpoint::l10n::scanLine(line);
+ *out_localized=s.localized;*out_hardcoded=s.hardcoded;
+ return LP_OK;}
+LpStatus lp_c458_mnemonic(const char*label,int32_t*out){
+ if(!label||!out)return LP_INVALID_ARGUMENT;
+ *out=(int32_t)(unsigned char)linkpoint::l10n::mnemonicOf(label);
+ return LP_OK;}
+LpStatus lp_c458_manifest_valid(int32_t*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out=linkpoint::l10n::tsManifestValid()?1:0;return LP_OK;}
+LpStatus lp_c458_callsite_plan(int32_t a,int32_t b,int32_t c,
+ int32_t d,int32_t e,int32_t f,int32_t g,int32_t h2,
+ int32_t*out_ok){
+ if(!out_ok)return LP_INVALID_ARGUMENT;
+ *out_ok=linkpoint::l10n::callSitePlanOk(a,b,c,d,e,f,g,h2)?1:0;
  return LP_OK;}
 
 } // extern "C"

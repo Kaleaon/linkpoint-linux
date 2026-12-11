@@ -19,12 +19,14 @@
  * key so the key <-> source mapping survives; Qt looks strings up
  * by (context, source), never by key.
  *
- * Only strings with an exact core key are translated. Strings with
- * no core key (grid display names, "Grid:", "Start at:",
- * "Last location"/"Home", the avatar-name tooltip, "Logging in…",
- * the window title) stay literal C++ and are listed as shell-owned
- * in docs/WINUI-BOOTSTRAP-PARAMETERS.md §3 — they are not catalogue
- * strings, and inventing keys for them would be a second catalogue.
+ * U-63 strings translate by dotted-key prefix. Shell-owned strings
+ * with no core key ("Grid:", "Start at:", "Last location"/"Home",
+ * the avatar-name tooltip, "Logging in…", window titles) migrated
+ * in cycle 458 to lpTr(Strings::kShell, ...) — the PR #115 shell
+ * domain context — so the domain .ts import carries them; English
+ * source renders until a translation exists. Grid display names
+ * stay literal (proper names). See LocalizationCallSites.h and
+ * i18n/IMPORT-MANIFEST.md.
  */
 #ifndef LINKPOINT_LINUX_STRINGS_H
 #define LINKPOINT_LINUX_STRINGS_H
@@ -38,6 +40,14 @@ namespace Strings {
 // Catalogue contexts in use by the shell today (dotted-key prefixes).
 inline constexpr const char* kLogin = "login";
 inline constexpr const char* kScreen = "screen";
+// PR #115 domain contexts (cycle 458): context is the domain,
+// never the widget class name (bare QObject::tr() is not used
+// for domain strings — see LocalizationCallSites.h).
+inline constexpr const char* kShell = "shell";
+inline constexpr const char* kWorld = "world";
+inline constexpr const char* kSettings = "settings";
+inline constexpr const char* kSocial = "social";
+inline constexpr const char* kCommerce = "commerce";
 
 } // namespace Strings
 
@@ -46,6 +56,15 @@ inline constexpr const char* kScreen = "screen";
 // translated text when a .qm is installed, the source itself otherwise.
 inline QString lpTr(const char* context, const char* source) {
     return QCoreApplication::translate(context, source);
+}
+
+// Numerus form (cycle 458): source carries %n; Qt selects the
+// locale's plural form from the .ts <numerusform> entries and
+// substitutes n. Missing translation renders the source.
+inline QString lpTr(const char* context, const char* source,
+                    const char* disambiguation, int n) {
+    return QCoreApplication::translate(context, source,
+                                       disambiguation, n);
 }
 
 } // namespace linkpoint

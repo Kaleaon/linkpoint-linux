@@ -21,6 +21,7 @@
 #include "linkpoint_base.h"
 #include "linkpoint_linux/LoginDialog.h"
 #include "linkpoint_linux/SessionController.h"
+#include "linkpoint_linux/Strings.h"
 #include "linkpoint_linux/Version.h"
 
 int main(int argc, char* argv[]) {
@@ -49,7 +50,7 @@ int main(int argc, char* argv[]) {
     linkpoint::SessionController session;
 
     QMainWindow window;
-    window.setWindowTitle("Linkpoint Viewer");
+    window.setWindowTitle(lpTr(Strings::kShell, "Linkpoint Viewer"));
     window.resize(1280, 800); // desktop default; user-resizable, remembered by Qt
 
     linkpoint::LoginDialog dialog(&window);
@@ -66,7 +67,9 @@ int main(int argc, char* argv[]) {
                      &dialog, [&](const linkpoint::SessionInfo& info) {
                          dialog.accept();
                          window.setWindowTitle(
-                             "Linkpoint Viewer — " + info.displayName());
+                             lpTr(Strings::kShell,
+                                  "Linkpoint Viewer — %1")
+                                 .arg(info.displayName()));
                          window.show();
                      });
     QObject::connect(&session, &linkpoint::SessionController::loggedOut,

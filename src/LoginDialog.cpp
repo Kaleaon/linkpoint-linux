@@ -33,7 +33,7 @@ constexpr GridEntry kGrids[] = {
 } // namespace
 
 LoginDialog::LoginDialog(QWidget* parent) : QDialog(parent) {
-    setWindowTitle("Linkpoint — Log in");
+    setWindowTitle(lpTr(Strings::kShell, "Linkpoint — Log in"));
     // Desktop window: resizable, keyboard-first. No fixed phone size.
     setMinimumSize(420, 320);
     resize(480, 360);
@@ -49,16 +49,16 @@ void LoginDialog::buildUi() {
     for (const auto& g : kGrids)
         m_gridBox->addItem(QString::fromUtf8(g.label), QString::fromUtf8(g.key));
     // Catalogue strings (U-63): login.avatar_name, login.password,
-    // screen.login. "Grid:", the grid display names, "Start at:",
-    // "Last location"/"Home", the avatar-name tooltip and the
-    // "First Last" placeholder have NO core key — they stay literal
-    // C++ (shell-owned; see docs/WINUI-BOOTSTRAP-PARAMETERS.md §3).
-    form->addRow("Grid:", m_gridBox);
+    // screen.login. Shell-owned strings with no core key migrated
+    // cycle 458 to the PR #115 shell domain context (lpTr kShell);
+    // grid display names stay literal proper names.
+    form->addRow(lpTr(Strings::kShell, "Grid:"), m_gridBox);
 
     m_nameEdit = new QLineEdit(this);
-    m_nameEdit->setPlaceholderText("First Last");
-    m_nameEdit->setToolTip("Your avatar name — \"First Last\", or one name "
-                           "(the last name becomes \"Resident\")");
+    m_nameEdit->setPlaceholderText(lpTr(Strings::kShell, "First Last"));
+    m_nameEdit->setToolTip(lpTr(Strings::kShell,
+        "Your avatar name — \"First Last\", or one name "
+        "(the last name becomes \"Resident\")"));
     form->addRow(lpTr(Strings::kLogin, "Avatar Name") + ":", m_nameEdit);
 
     m_passwordEdit = new QLineEdit(this);
@@ -67,9 +67,9 @@ void LoginDialog::buildUi() {
     form->addRow(lpTr(Strings::kLogin, "Password") + ":", m_passwordEdit);
 
     m_startBox = new QComboBox(this);
-    m_startBox->addItem("Last location", "last");
-    m_startBox->addItem("Home", "home");
-    form->addRow("Start at:", m_startBox);
+    m_startBox->addItem(lpTr(Strings::kShell, "Last location"), "last");
+    m_startBox->addItem(lpTr(Strings::kShell, "Home"), "home");
+    form->addRow(lpTr(Strings::kShell, "Start at:"), m_startBox);
 
     layout->addLayout(form);
 
@@ -81,7 +81,7 @@ void LoginDialog::buildUi() {
 
     // screen.login is the catalogue value for the login action
     // ("Login" en / "Connexion" fr / "ログイン" ja); the busy
-    // "Logging in…" has NO core key and stays literal.
+    // "Logging in…" rides the shell domain context (cycle 458).
     m_loginButton = new QPushButton(lpTr(Strings::kScreen, "Login"), this);
     m_loginButton->setDefault(true);
     layout->addWidget(m_loginButton);
@@ -122,7 +122,8 @@ void LoginDialog::setBusy(bool busy) {
     m_nameEdit->setEnabled(!busy);
     m_passwordEdit->setEnabled(!busy);
     m_startBox->setEnabled(!busy);
-    m_loginButton->setText(busy ? "Logging in…" : lpTr(Strings::kScreen, "Login"));
+    m_loginButton->setText(busy ? lpTr(Strings::kShell, "Logging in…")
+                                : lpTr(Strings::kScreen, "Login"));
 }
 
 void LoginDialog::showError(const QString& message) {

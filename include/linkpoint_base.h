@@ -63033,6 +63033,30 @@ LpStatus lp_c457_l10n_plan(int32_t domains_pinned,
     int32_t u63_credited, int32_t call_sites_deferred,
     int32_t* out_ok);
 
+/* ---- cycle 458 localization call sites (PR #115B) ----
+ * Coverage-scan analogue (lpTr/tr/translate vs hardcoded Qt
+ * sink literals, 457A exempt tables + 95% floor), .ts import
+ * manifest (5 domains, 738 strings + 8 plurals, tag:name
+ * comment, unfinished non-English), domain-context tr()
+ * contract, XDG .qm search order, mnemonic uniqueness,
+ * shortcuts untranslated, 10 migrated shell-owned sites.
+ * Exact logic Qt-free in
+ * include/linkpoint_linux/LocalizationCallSites.h
+ * (D-C458-1..5); credits 457A 8d3af766/record 772bb748.
+ * Qt QTranslator wiring + importer/lrelease pending, not
+ * claimed. Base untouched (U-67). */
+LpStatus lp_c458_callsite_constant(int32_t index, int64_t* out);
+LpStatus lp_c458_callsite_string(int32_t index, const char** out);
+LpStatus lp_c458_scan_line(const char* line, int32_t* out_localized,
+    int32_t* out_hardcoded);
+LpStatus lp_c458_mnemonic(const char* label, int32_t* out);
+LpStatus lp_c458_manifest_valid(int32_t* out);
+LpStatus lp_c458_callsite_plan(int32_t scan_analogue,
+    int32_t manifest_valid, int32_t domain_context,
+    int32_t xdg_order, int32_t mnemonics_checked,
+    int32_t shortcuts_untranslated, int32_t migrated_enumerated,
+    int32_t qt_wiring_pending, int32_t* out_ok);
+
 }
 #endif
 
