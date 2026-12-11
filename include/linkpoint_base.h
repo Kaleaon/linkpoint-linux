@@ -62912,6 +62912,102 @@ LpStatus lp_c455_http_plan(int32_t per_request_param,
     int32_t no_unbounded_read, int32_t* out_ok);
 
 
+
+/* ---- Mirror cycle 456: RLVa #RLV shared folders,
+ * UI/session gates, camera clamp, vision sphere
+ * (Android PR #114, merge ed89d920, feature ec4793eb
+ * 17 files +1417/-74, HEAD form 5cec0993) ----
+ * RlvaEngine: findfolder/attach/attachover/attachall/
+ * attachallover/detach/detachall force effects (non-
+ * force maps attach*->attach, detachall->detach
+ * restrictions), setsphere + distmin/distmax/valuemin/
+ * valuemax/tint/mode params, normalizeOption (trim,
+ * strip '/', lowercase) for restriction keys,
+ * hasException per-option =add (tplure/sendim/recvim
+ * now require an explicit exception, not merely the
+ * absence of a per-sender key), canSetEnvironment
+ * (@setenv), canAttach/DetachSharedFolder ancestor-
+ * prefix locks (sharedwear/sharedunwear + attach/
+ * detach), minCameraDistanceMeters (@camdistmin/
+ * @camzoommin, max of floors; camdistmax floor
+ * relaxed 0.25 -> 0), visionSphereState aggregation
+ * (min dists, max values, last tint/mode), #RLV tree
+ * resolve/query/find/collect with dot-folder
+ * exclusion and @getinvworn 2-digit worn masks
+ * (direct/descendant, wearable types 5/13/6/49).
+ * ViewerSession: rlvaVisionSphere flow, worn snapshot
+ * (wearables+attached+COF links), setenv gate on
+ * set/clearFixedEnvironment, shared attach (wearable
+ * slot gates, object rez attachmentPt 0 replace /
+ * 0x80 over, types 6/49) + detach (body-part guard),
+ * tplure gate in acceptOffer, touchObject returns
+ * bool with @fartouch distance gate (HUD 31..38 /
+ * self-attached exempt, +1e-3 tolerance),
+ * teleportHome tploc+tplm gate, attachedItemIds
+ * tracking, clear on logout/disable. CameraRig:
+ * min/maxDistanceLimit, effectiveMin/Max (MIN 1.2 /
+ * MAX 64), applyDistanceLimits/clampDistance on
+ * zoom/preset/snap/reset/resolveMono, mouselook
+ * entry blocked when min > MIN, exit needs hi > 0.05
+ * and distance 2.5 clamped. UI gates: showinv/
+ * showworldmap locked placeholders (emergency clear
+ * + disable always reachable), shownames -> "A
+ * resident", showloc hiding, tplure offer lock,
+ * fartouch touch feedback, setenv phototools lock,
+ * setsphere radial vignette under HUD. Linux: no
+ * Qt/session/inventory/renderer surface in src/, so
+ * exact logic lands Qt-free in
+ * include/linkpoint_linux/RlvaEngine.h (D-C456-1..6);
+ * Qt wiring pending, not claimed. Base untouched
+ * (U-67); engine is a base candidate. */
+LpStatus lp_c456_rlva_constant(int32_t index,
+    int64_t* out);
+LpStatus lp_c456_rlva_string(int32_t index,
+    const char** out);
+/* Vision-sphere overlay alpha [0,0.94]; inactive 0. */
+LpStatus lp_c456_sphere_alpha(int32_t active,
+    double dist_min, double dist_max, double value_min,
+    double value_max, double camera_distance,
+    double* out_alpha);
+/* Camera clamp into [effectiveMin, effectiveMax];
+ * has_min/has_max gate the RLVa limits. */
+LpStatus lp_c456_camera_clamp(int32_t has_min,
+    double min_limit, int32_t has_max, double max_limit,
+    double distance, double* out_distance,
+    double* out_lo, double* out_hi);
+/* Camera zoom: mode 0 orbit, 1 mouselook. */
+LpStatus lp_c456_camera_zoom(int32_t has_min,
+    double min_limit, int32_t has_max, double max_limit,
+    double distance, int32_t mode, double delta,
+    double* out_distance, int32_t* out_mode);
+/* Touch gate: ok unless limit set, not HUD/self,
+ * and distance > limit + 1e-3. */
+LpStatus lp_c456_touch_allowed(int32_t has_limit,
+    double limit, double distance,
+    int32_t hud_or_self, int32_t* out_ok);
+/* @getinvworn digit: 0 none, 1 none worn,
+ * 2 some worn, 3 all worn. */
+LpStatus lp_c456_worn_digit(int32_t total,
+    int32_t worn, int32_t* out_digit);
+/* AttachmentPoints.isHud: 31..38. */
+LpStatus lp_c456_is_hud(int32_t point, int32_t* out);
+/* Shared attach attachmentPt: replace 0, over 0x80. */
+LpStatus lp_c456_attach_point(int32_t replace_existing,
+    int32_t* out);
+/* RLVa plan: ok iff opt-in disabled-noop, #RLV
+ * dot-excluded tree + worn masks, folder ancestor
+ * locks, explicit per-sender exceptions, UI gates
+ * with emergency release reachable, session gates
+ * (tplure/touch/tploc+tplm/setenv), camera min+max
+ * clamp in both renderers, vision sphere under HUD,
+ * and clear/disable/logout restore everything. */
+LpStatus lp_c456_rlva_plan(int32_t opt_in_noop,
+    int32_t shared_tree_masks, int32_t folder_locks,
+    int32_t explicit_exceptions, int32_t ui_gates_emergency,
+    int32_t session_gates, int32_t camera_clamp,
+    int32_t vision_sphere, int32_t clear_restores,
+    int32_t* out_ok);
+
 }
 #endif
 

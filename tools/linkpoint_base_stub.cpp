@@ -16,6 +16,7 @@
 #include "linkpoint_linux/XmlGuard.h"
 #include "linkpoint_linux/PoseCoordination.h"
 #include "linkpoint_linux/HttpResponseCap.h"
+#include "linkpoint_linux/RlvaEngine.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53244,6 +53245,119 @@ LpStatus lp_c455_http_plan(int32_t per_request_param,
   bounded_streaming&&caching_forwards_guards&&
   domain_caps&&raw_socket_hardened&&
   fakes_forward_cap&&no_unbounded_read?1:0;
+ return LP_OK;}
+
+
+
+/* ---- cycle 456 RLVa (PR #114) ---- */
+LpStatus lp_c456_rlva_constant(int32_t index,
+ int64_t*out){
+ /* PR114: 17 files +1417/-74; engine +470, session
+  * +185, camera +44, tests +331/+97; sphere distmax
+  * default 10, alpha cap 94 (x100), fartouch default
+  * 150 (x100), cam MIN 120/MAX 6400 (x100), HUD
+  * 31..38, attach over 0x80; Linux RLVa surfaces 0 */
+ static const int64_t v[]={17,1417,74,470,185,44,331,
+  97,10,94,150,120,6400,31,38,128,0};
+ if(!out||index<0||index>=17)
+  return LP_INVALID_ARGUMENT;
+ *out=v[index];return LP_OK;}
+LpStatus lp_c456_rlva_string(int32_t index,
+ const char**out){
+ static const char*s[]={
+  "#RLV","showinv","showworldmap","tplure","fartouch",
+  "shownames","showloc","setenv","camdistmin",
+  "camdistmax","setsphere","findfolder","attachallover",
+  "detachall","sharedwear","sharedunwear",
+  "Inventory Locked by RLVa",
+  "World Map Locked by RLVa","A resident",
+  "Location hidden (RLVa)","Locked by RLVa",
+  "Blocked by RLVa (@tplure=n)",
+  "Too far to touch (RLVa limit: %.1f m)",
+  "Touch blocked by RLVa",
+  "Sky & environment edits locked by RLVa (@setenv=n)",
+  "Emergency Clear All Restrictions","Disable RLVa",
+  "Environment changes are restricted by RLVa",
+  "Teleport lures are restricted by RLVa",
+  "Teleporting home is restricted by RLVa",
+  "rlva_vision_sphere_overlay","rlva_locked_emergency_clear",
+  "include/linkpoint_linux/RlvaEngine.h",
+  "rlva_engine_harness"};
+ if(!out||index<0||index>=34)
+  return LP_INVALID_ARGUMENT;
+ *out=s[index];return LP_OK;}
+LpStatus lp_c456_sphere_alpha(int32_t active,
+ double dist_min,double dist_max,double value_min,
+ double value_max,double camera_distance,
+ double*out_alpha){
+ if(!out_alpha)return LP_INVALID_ARGUMENT;
+ linkpoint::rlva::VisionSphereState st;
+ st.active=active!=0;
+ st.distMinMeters=(float)dist_min;
+ st.distMaxMeters=(float)dist_max;
+ st.valueMin=(float)value_min;
+ st.valueMax=(float)value_max;
+ *out_alpha=st.computeOverlayAlpha(
+  (float)camera_distance);return LP_OK;}
+static linkpoint::rlva::CameraLimits c456_limits(
+ int32_t has_min,double min_limit,int32_t has_max,
+ double max_limit){
+ linkpoint::rlva::CameraLimits c;
+ c.hasMin=has_min!=0;c.minLimit=(float)min_limit;
+ c.hasMax=has_max!=0;c.maxLimit=(float)max_limit;
+ return c;}
+LpStatus lp_c456_camera_clamp(int32_t has_min,
+ double min_limit,int32_t has_max,double max_limit,
+ double distance,double*out_distance,double*out_lo,
+ double*out_hi){
+ if(!out_distance||!out_lo||!out_hi)
+  return LP_INVALID_ARGUMENT;
+ auto c=c456_limits(has_min,min_limit,has_max,max_limit);
+ *out_lo=c.effectiveMin();*out_hi=c.effectiveMax();
+ *out_distance=c.clampDistance((float)distance);
+ return LP_OK;}
+LpStatus lp_c456_camera_zoom(int32_t has_min,
+ double min_limit,int32_t has_max,double max_limit,
+ double distance,int32_t mode,double delta,
+ double*out_distance,int32_t*out_mode){
+ if(!out_distance||!out_mode||mode<0||mode>1)
+  return LP_INVALID_ARGUMENT;
+ auto c=c456_limits(has_min,min_limit,has_max,max_limit);
+ auto r=c.zoom((float)distance,mode,(float)delta);
+ *out_distance=r.first;*out_mode=r.second;return LP_OK;}
+LpStatus lp_c456_touch_allowed(int32_t has_limit,
+ double limit,double distance,int32_t hud_or_self,
+ int32_t*out_ok){
+ if(!out_ok)return LP_INVALID_ARGUMENT;
+ *out_ok=linkpoint::rlva::touchAllowed(has_limit!=0,
+  (float)limit,(float)distance,hud_or_self!=0)?1:0;
+ return LP_OK;}
+LpStatus lp_c456_worn_digit(int32_t total,int32_t worn,
+ int32_t*out_digit){
+ if(!out_digit||total<0||worn<0||worn>total)
+  return LP_INVALID_ARGUMENT;
+ *out_digit=total==0?0:worn==0?1:worn==total?3:2;
+ return LP_OK;}
+LpStatus lp_c456_is_hud(int32_t point,int32_t*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out=linkpoint::rlva::isHudPoint(point)?1:0;
+ return LP_OK;}
+LpStatus lp_c456_attach_point(int32_t replace_existing,
+ int32_t*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out=linkpoint::rlva::sharedAttachPoint(
+  replace_existing!=0);return LP_OK;}
+LpStatus lp_c456_rlva_plan(int32_t opt_in_noop,
+ int32_t shared_tree_masks,int32_t folder_locks,
+ int32_t explicit_exceptions,
+ int32_t ui_gates_emergency,int32_t session_gates,
+ int32_t camera_clamp,int32_t vision_sphere,
+ int32_t clear_restores,int32_t*out_ok){
+ if(!out_ok)return LP_INVALID_ARGUMENT;
+ *out_ok=opt_in_noop&&shared_tree_masks&&folder_locks&&
+  explicit_exceptions&&ui_gates_emergency&&
+  session_gates&&camera_clamp&&vision_sphere&&
+  clear_restores?1:0;
  return LP_OK;}
 
 } // extern "C"

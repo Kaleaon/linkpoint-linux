@@ -42,7 +42,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/Version.h
         include/linkpoint_linux/XmlGuard.h
         include/linkpoint_linux/PoseCoordination.h
-        include/linkpoint_linux/HttpResponseCap.h)
+        include/linkpoint_linux/HttpResponseCap.h
+        include/linkpoint_linux/RlvaEngine.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -3307,3 +3308,16 @@ add_executable(http_response_cap_harness
     tools/http_response_cap_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(http_response_cap_harness PRIVATE include)
+
+# rlva_engine_harness — mirror cycle 456
+# (Dec 11, 2026): Android PR #114 RLVa #RLV shared
+# folders/gates/camera clamp/vision sphere. No Qt/
+# session/inventory/renderer surface in src/ yet;
+# RlvaEngine.h pins the exact logic Qt-free. Reads
+# real files from the repo root; NO Qt build
+# claimed. CONTRACT CHECK ONLY (see
+# docs/C456-RLVA-PARAMETERS.md).
+add_executable(rlva_engine_harness
+    tools/rlva_engine_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(rlva_engine_harness PRIVATE include)
