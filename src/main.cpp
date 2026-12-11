@@ -21,12 +21,18 @@
 #include "linkpoint_base.h"
 #include "linkpoint_linux/LoginDialog.h"
 #include "linkpoint_linux/SessionController.h"
+#include "linkpoint_linux/Version.h"
 
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     QApplication::setApplicationName("Linkpoint Viewer");
     QApplication::setOrganizationName("Linkpoint");
-    QApplication::setApplicationVersion("0.1.0");
+    // Canonical shell version: CMake project VERSION, stamped
+    // as LINKPOINT_VERSION (cycle 452) — never a literal here.
+    QApplication::setApplicationVersion(LINKPOINT_VERSION);
+    // Matches packaging/linkpoint.desktop so the running app
+    // and its desktop entry are one identity to the shell.
+    QApplication::setDesktopFileName("linkpoint");
 
     // Strings catalogue (U-63 §8.1, D-U63-L6): compiled .qm files ship
     // beside the binary; load the one for the system locale, fall

@@ -62609,6 +62609,55 @@ LpStatus lp_c451_manifest_plan(int32_t targets,
  int32_t*out_refs,int32_t*out_ok);
 LpStatus lp_c451_redaction_canonical(const char**out);
 
+/* ---- Mirror cycle 452: version / release-metadata
+ * integrity audit (Linux shell, contract only) ----
+ * Canonical shell version source: the CMake project
+ * VERSION in the root CMakeLists.txt ("0.1.0" at audit
+ * time, pre-release — README correctly says no release
+ * published yet). CMake stamps it into the app target
+ * as LINKPOINT_VERSION="${PROJECT_VERSION}"; consumers
+ * read include/linkpoint_linux/Version.h. Findings
+ * fixed this cycle: src/main.cpp carried a duplicate
+ * hardcoded application-version literal (drift risk),
+ * and SessionController never set
+ * LpLoginRequest.viewer_version, so Linux logins fell
+ * back to the base's 2.0.0 fallback the contract says
+ * a shell must not ship. Also fixed: no install()
+ * rules existed for the binary or desktop entry.
+ * NOT inconsistencies, pinned so nobody "fixes" them:
+ * packaging/linkpoint.desktop Version=1.0 is the
+ * Desktop Entry specification version, not the app
+ * version; LINKPOINT_BASE_ABI_VERSION "0.1.0" is the
+ * base C ABI contract version (numerically equal to
+ * the shell version by coincidence, separately owned);
+ * LP_VIEWER_IDENTITY_FALLBACK_VERSION "2.0.0" is the
+ * base login fallback. Absent and honestly so: no
+ * AppStream metainfo (no published release history to
+ * declare), no CHANGELOG, no CPack packaging claim.
+ * No Qt build is claimed (Qt 6 absent on this VM); the
+ * wiring is pinned by tools/version_metadata_harness.cpp
+ * reading the real files from the repo root. */
+LpStatus lp_c452_version_constant(int32_t index,
+    int64_t* out);
+LpStatus lp_c452_version_string(int32_t index,
+    const char** out);
+/* Integrity plan: ok iff the CMake project version is
+ * the canonical string, main reads the stamped macro,
+ * login sends viewer_version, the desktop entry keeps
+ * its spec version, the README release claim matches
+ * reality, and zero hardcoded copies of the canonical
+ * literal remain in shell sources. */
+LpStatus lp_c452_version_plan(int32_t cmake_canonical,
+    int32_t main_uses_macro, int32_t login_sends_version,
+    int32_t desktop_spec_version,
+    int32_t readme_release_honest,
+    int32_t hardcoded_copies, int32_t* out_ok);
+/* Dotted-numeric version compare (major.minor.patch,
+ * missing components = 0): *out_cmp = -1/0/1. Invalid
+ * (NULL/empty/non-numeric/negative) -> LP_INVALID_ARGUMENT. */
+LpStatus lp_c452_version_compare(const char* a,
+    const char* b, int32_t* out_cmp);
+
 
 }
 #endif

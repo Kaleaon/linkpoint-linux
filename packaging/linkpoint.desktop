@@ -1,3 +1,11 @@
+# Linkpoint Viewer desktop entry.
+# Version= below is the Desktop Entry SPECIFICATION version
+# (1.0), not the application version — do not bump it with
+# releases. The canonical shell version is the CMake project
+# VERSION in ../CMakeLists.txt (cycle 452 audit; see
+# ../docs/C452-VERSION-METADATA-PARAMETERS.md). There is no
+# AppStream metainfo yet: no release has been published, so
+# there is no release history to declare.
 [Desktop Entry]
 Type=Application
 Version=1.0

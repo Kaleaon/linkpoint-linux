@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "linkpoint_base.h"
+#include "linkpoint_linux/Version.h"
 
 namespace linkpoint {
 
@@ -75,6 +76,16 @@ void SessionController::login(const LoginForm& form) {
         req.device_id = deviceId.constData();
         req.platform = "Linux";
         req.platform_version = platformVersion.constData();
+        // The shell's real stamped build version (CMake project
+        // VERSION via LINKPOINT_VERSION, cycle 452): login sends
+        // it as `version` and folds it into viewer_digest. Until
+        // this was set the field was NULL and every Linux login
+        // silently used the base's 2.0.0 fallback, which the
+        // LpLoginRequest contract says a shell must not ship.
+        // tos_accepted / critical_read stay 0 (value-initialised):
+        // no ToS/critical UI is wired in this shell yet, and the
+        // contract forbids hardcoding either assertion.
+        req.viewer_version = LINKPOINT_VERSION;
 
         LpLoginResult out{};
         char errorBuf[512] = {};

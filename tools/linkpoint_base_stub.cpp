@@ -52924,5 +52924,60 @@ LpStatus lp_c451_redaction_canonical(const char**out){
  if(!out)return LP_INVALID_ARGUMENT;
  *out="[REDACTED]";return LP_OK;}
 
+/* ---- cycle 452 version/release-metadata audit ---- */
+LpStatus lp_c452_version_constant(int32_t index,
+ int64_t*out){
+ /* shell 0.1.0, abi 0.1.0, fallback major 2,
+  * desktop spec 1.0, published releases 0,
+  * hardcoded copies after fix 0, install rules 2 */
+ static const int64_t v[]={0,1,0,0,1,0,2,1,0,0,0,2};
+ if(!out||index<0||index>=12)
+  return LP_INVALID_ARGUMENT;
+ *out=v[index];return LP_OK;}
+LpStatus lp_c452_version_string(int32_t index,
+ const char**out){
+ static const char*s[]={"0.1.0","CMakeLists.txt",
+  "project(linkpoint-linux VERSION",
+  "LINKPOINT_VERSION=\"${PROJECT_VERSION}\"",
+  "include/linkpoint_linux/Version.h",
+  "packaging/linkpoint.desktop","Version=1.0",
+  "none published yet","2.0.0","0.0.0-dev",
+  "version_metadata_harness"};
+ if(!out||index<0||index>=11)
+  return LP_INVALID_ARGUMENT;
+ *out=s[index];return LP_OK;}
+LpStatus lp_c452_version_plan(int32_t cmake_canonical,
+ int32_t main_uses_macro,int32_t login_sends_version,
+ int32_t desktop_spec_version,
+ int32_t readme_release_honest,
+ int32_t hardcoded_copies,int32_t*out_ok){
+ if(!out_ok||hardcoded_copies<0)
+  return LP_INVALID_ARGUMENT;
+ *out_ok=cmake_canonical&&main_uses_macro&&
+  login_sends_version&&desktop_spec_version&&
+  readme_release_honest&&hardcoded_copies==0?1:0;
+ return LP_OK;}
+LpStatus lp_c452_version_compare(const char*a,
+ const char*b,int32_t*out_cmp){
+ if(!a||!b||!out_cmp||!a[0]||!b[0])
+  return LP_INVALID_ARGUMENT;
+ long long pa[3]={0,0,0},pb[3]={0,0,0};
+ const char*src[2]={a,b};long long*dst[2]={pa,pb};
+ for(int s=0;s<2;s++){
+  const char*p=src[s];int comp=0;
+  while(1){
+   if(comp>=3||*p<'0'||*p>'9')
+    return LP_INVALID_ARGUMENT;
+   long long n=0;
+   while(*p>='0'&&*p<='9'){n=n*10+(*p-'0');p++;}
+   dst[s][comp++]=n;
+   if(*p=='\0')break;
+   if(*p!='.')return LP_INVALID_ARGUMENT;
+   p++;if(*p=='\0')return LP_INVALID_ARGUMENT;}}
+ for(int i=0;i<3;i++)
+  if(pa[i]!=pb[i]){
+   *out_cmp=pa[i]<pb[i]?-1:1;return LP_OK;}
+ *out_cmp=0;return LP_OK;}
+
 
 } // extern "C"

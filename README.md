@@ -8,6 +8,13 @@
 **Current release:** none published yet · [Releases](https://github.com/Kaleaon/linkpoint-linux/releases)
 <!-- LATEST-RELEASE:END -->
 
+The canonical shell version is the CMake project
+version (`project(linkpoint-linux VERSION ...)` in
+`CMakeLists.txt`, currently pre-release); it is
+stamped into the binary as `LINKPOINT_VERSION` and
+no source file carries a copy — see
+`docs/C452-VERSION-METADATA-PARAMETERS.md`.
+
 A native Linux shell over
 [linkpoint-base](https://github.com/Kaleaon/linkpoint-base), the shared
 Kotlin Multiplatform core. The base compiles to a native shared library
@@ -80,8 +87,8 @@ quality, .anim joint constraints, diagnostics auto-upload
 context gate, 3D rendering backend selector, on-device local
 region simulator, aurora / god rays, and more). Each surface ships with a non-Qt harness in
 `tools/` that compiles with the system g++ and runs against the
-labelled stub. As of mirror cycle 451 (Dec 11, 2026): 178
-harnesses, 38870 checks, 0 failures — see `docs/VERIFICATION.md`.
+labelled stub. As of mirror cycle 452 (Dec 11, 2026): 179
+harnesses, 39000 checks, 0 failures — see `docs/VERIFICATION.md`.
 The login dialog's strings now come from the U-63 catalogue
 (`i18n/linkpoint_{en,fr,ja}.ts`, generated from the core
 inventory; `src/LoginDialog.cpp` translates `login.avatar_name`,

@@ -38,9 +38,25 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         src/LoginDialog.cpp
         src/SessionController.cpp
         include/linkpoint_linux/LoginDialog.h
-        include/linkpoint_linux/SessionController.h)
+        include/linkpoint_linux/SessionController.h
+        include/linkpoint_linux/Version.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
+    # Canonical shell version (cycle 452): the project VERSION
+    # above is the ONE place it is written; stamp it into the
+    # binary as LINKPOINT_VERSION for the Qt application
+    # version and the login viewer_version. No source file
+    # carries a copy of the literal.
+    target_compile_definitions(linkpoint PRIVATE
+        LINKPOINT_VERSION="${PROJECT_VERSION}")
+    # Install rules (cycle 452): previously none existed, so
+    # there was no defined install layout for the binary or
+    # its desktop entry. Inside the Qt+base guard because the
+    # target only exists there; no packaging (CPack/AppStream)
+    # is claimed — see docs/C452-VERSION-METADATA-PARAMETERS.md.
+    install(TARGETS linkpoint RUNTIME DESTINATION bin)
+    install(FILES packaging/linkpoint.desktop
+        DESTINATION share/applications)
     target_link_libraries(linkpoint PRIVATE
         Qt6::Widgets Qt6::Concurrent
         ${LINKPOINT_BASE_DIR}/liblinkpoint_base.so)
@@ -3238,3 +3254,17 @@ add_executable(build_manifest_harness
     tools/build_manifest_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(build_manifest_harness PRIVATE include)
+
+# version_metadata_harness — mirror cycle 452
+# (Dec 11, 2026): version/release-metadata integrity
+# audit. Canonical shell version = CMake project
+# VERSION, stamped as LINKPOINT_VERSION; no hardcoded
+# copies in shell sources; login sends viewer_version;
+# .desktop Version= is the spec version. Reads the
+# real files from the repo root; NO Qt build claimed.
+# CONTRACT CHECK ONLY (see
+# docs/C452-VERSION-METADATA-PARAMETERS.md).
+add_executable(version_metadata_harness
+    tools/version_metadata_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(version_metadata_harness PRIVATE include)
