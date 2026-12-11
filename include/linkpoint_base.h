@@ -61044,6 +61044,126 @@ LpStatus lp_filament_safety_constant(int32_t index,
 LpStatus lp_filament_safety_string(int32_t index,
     const char** out_text);
 
+/* ---- Mirror cycle 442: evict uploaded CPU copies +
+ * stage top-down flips via textureStagingPool
+ * (Android PR60 0cb897023a3392d11f330dcbca6a900cab
+ * d64475, parents cd40b9cb+f3e0a05f, 12 files
+ * +807/-156). Linux has no Qt/Filament renderer
+ * surface in src/ yet: pure contract, labelled.
+ * D-C442-1: no Qt/Filament/Vulkan/GLES verb; the
+ * GLES half is translated as intent (scratch-slab
+ * geometry staging + consume), never copied as GL.
+ * D-C442-2 DEFECT FLAGGED, NOT COPIED: PR60's
+ * GpuTextures.upload() calls t.setImage(descriptor)
+ * and then t.uploadImage(engine,0,buf,...) where
+ * buf no longer exists (unresolved reference at
+ * 0cb89702) — Linux contract is SINGLE upload via
+ * descriptor; no second uploadImage.
+ * D-C442-3: preview mips are NOT consumed on upload
+ * (callers gate !isPreviewMip); full-res are.
+ * D-C442-4: ready-queue cap eviction excludes the
+ * just-enqueued id, so one oversize entry can leave
+ * readyForGpuBytes > cap; dispatch gate is >= cap.
+ * D-C442-5: consumeGeometry keepCpuFaces still
+ * returns true when entry survives AND when it is
+ * removed for exceeding rigged cap; pinned/absent
+ * return false. Rigged cap = min(geom, rigged).
+ * D-C442-6: prepareTopDownSlab/wantTopDown params
+ * are now no-ops (suppressed unused); no permanent
+ * filamentTopDownLevel0 slab is retained anywhere.
+ * Not re-mirrored: c427 e258-B, c435 PR77, c439
+ * PR58. Base untouched (U-67). See
+ * docs/C442-CPU-EVICT-STAGING-PARAMETERS.md. */
+typedef struct LpCpuEvictPinPlan{int32_t depth;int32_t pinned;}LpCpuEvictPinPlan;
+/* op 0 begin (+1), 1 end (max(0,-1)), 2 query. */
+LpStatus lp_cpu_evict_pin_plan(int32_t depth,int32_t op,LpCpuEvictPinPlan*out);
+typedef struct LpCpuEvictTexturePlan{int32_t return_bool;int32_t removed;int64_t pool_bytes_after;int32_t notify_streamer;int32_t caller_calls_consume;}LpCpuEvictTexturePlan;
+/* kind 0 consumeAfterGpuUpload, 1 evictUnpinned.
+ * caller_calls_consume: kind0 gated !preview. */
+LpStatus lp_cpu_evict_texture_plan(int32_t kind,int32_t pinned,int32_t present,int64_t entry_bytes,int64_t pool_bytes,int32_t is_preview,LpCpuEvictTexturePlan*out);
+/* putTexture: 0 store,1 keep existing full vs
+ * preview,2 oversize candidate returned unstored. */
+LpStatus lp_cpu_evict_put_texture_plan(int32_t existing_present,int32_t existing_preview,int32_t incoming_preview,int64_t entry_bytes,int64_t max_bytes,int32_t*out_action);
+/* estimateTextureBytes: 128 + sum(level sizes). */
+LpStatus lp_cpu_evict_estimate_texture(const int64_t*level_sizes,int32_t count,int64_t*out);
+/* estimateGeometryBytes per face: 64 + 4*(pos+
+ * normals+uvs+indices+joints+weights); +64 total.
+ * Arrays are element counts, joints/weights may
+ * be -1 for null. */
+LpStatus lp_cpu_evict_estimate_geometry(const int64_t*counts6,int32_t faces,int64_t*out);
+typedef struct LpCpuEvictGeometryPlan{int32_t return_bool;int32_t removed_self;int32_t packed_released;int64_t pool_bytes_after;int64_t rigged_cap;int32_t evicted_others;}LpCpuEvictGeometryPlan;
+/* other_bytes = other LRU entries oldest-first;
+ * evicted flags written when keepCpu budget trims. */
+LpStatus lp_cpu_evict_geometry_plan(int32_t pinned,int32_t present,int32_t keep_cpu,int64_t cpu_bytes,int64_t gles_packed,int64_t filament_packed,int64_t pool_bytes,int64_t max_geom,int64_t max_rigged,const int64_t*other_bytes,int32_t other_count,int32_t*out_evicted,LpCpuEvictGeometryPlan*out);
+typedef struct LpCpuEvictReadyReq{int64_t id;int32_t tier;float distance_sq;int64_t generation;int64_t bytes;int32_t active;}LpCpuEvictReadyReq;
+typedef struct LpCpuEvictReadyPlan{int64_t ready_bytes_after;int32_t evicted_count;int32_t over_cap;}LpCpuEvictReadyPlan;
+/* enqueueReadyForGpuBounded over existing queue
+ * (excluding any prior entry for new id, whose
+ * bytes are replaced): cap=max(cap,1024); while
+ * bytes>cap evict lowest priority (max tier, then
+ * max distance, then max generation) excluding
+ * new id. out_evicted ids + out_pool_evict
+ * (!pinned) + out_track_remove (!active). */
+LpStatus lp_cpu_evict_ready_enqueue(const LpCpuEvictReadyReq*existing,int32_t count,const LpCpuEvictReadyReq*new_req,int64_t ready_bytes_before,int64_t cap,int32_t pinned,int64_t*out_evicted,int32_t*out_pool_evict,int32_t*out_track_remove,int32_t out_capacity,LpCpuEvictReadyPlan*out);
+/* pollNextReadyForGpu / onTextureConsumed /
+ * clear byte accounting. op0 poll (untrack if
+ * found),1 consumed (remove+untrack, track
+ * removed iff !active),2 clear (all zero). */
+typedef struct LpCpuEvictReadyRemovePlan{int64_t ready_bytes_after;int32_t found;int32_t track_removed;}LpCpuEvictReadyRemovePlan;
+LpStatus lp_cpu_evict_ready_remove(int32_t op,int64_t ready_bytes,int64_t entry_bytes,int32_t found,int32_t active,LpCpuEvictReadyRemovePlan*out);
+/* pump gate: maxDispatches<=0 ->0; ready>=cap
+ * (raw cap, NOT floored) ->0, rechecked per iter. */
+LpStatus lp_cpu_evict_dispatch_gate(int32_t max_dispatches,int64_t ready_bytes,int64_t cap,int32_t*out_allowed);
+/* Priority queue: remove + pollLowestPriority
+ * index (-1 none), exclude_id 0=none. */
+LpStatus lp_cpu_evict_poll_lowest(const LpCpuEvictReadyReq*reqs,int32_t count,int64_t exclude_id,int32_t*out_index);
+/* Top-down flip into borrowed staging slab:
+ * acquire(base_size); if h>1 && size==w*4*h flip
+ * rows, else copy as-is. out size==in size. */
+LpStatus lp_cpu_evict_topdown_flip(const uint8_t*in,int32_t size,int32_t width,int32_t height,uint8_t*out,int32_t*out_flipped);
+typedef struct LpCpuEvictDescriptorPlan{int32_t acquire_from_staging;int32_t direct;int32_t format_rgba;int32_t type_ubyte;int32_t direct_executor;int32_t release_in_callback;int32_t release_synchronously;int32_t release_on_setimage_throw;int32_t upload_calls;int32_t generate_mipmaps;int32_t consume_after;int32_t clear_staging_on_destroy;}LpCpuEvictDescriptorPlan;
+/* GpuTextures upload/destroy. upload_calls=1
+ * (D-C442-2). clear staging only if no sharedPool. */
+LpStatus lp_cpu_evict_descriptor_plan(int32_t levels,int32_t is_preview,int32_t has_shared_pool,LpCpuEvictDescriptorPlan*out);
+typedef struct LpCpuEvictGeomStagePlan{int32_t proceed;int32_t use_uint;int64_t vert_bytes;int64_t idx_bytes;int32_t dynamic_usage;int32_t index_usage_static;int32_t vao;int32_t delete_vbo_on_ibo_fail;int32_t release_order_idx_then_vert;int32_t stride;}LpCpuEvictGeomStagePlan;
+/* kind 0 static(32) 1 rigged(64) 2 updateStatic.
+ * scratch=0 -> legacy pack path (proceed as
+ * before, no scratch bytes). update: proceed iff
+ * !rigged && counts equal && >0. */
+LpStatus lp_cpu_evict_geom_stage_plan(int32_t kind,int32_t scratch,int32_t vertex_count,int32_t index_count,int32_t dynamic_usage,int32_t is_es3,int32_t buffer_rigged,int32_t buffer_vertex_count,LpCpuEvictGeomStagePlan*out);
+/* Rigged vertex fill: joints clamp 0..max(0,max),
+ * weights max(0,w), normalize if sum>1e-5 else
+ * (1,0,0,0). joints/weights may be null. */
+LpStatus lp_cpu_evict_rigged_weights(const int32_t*joints,const float*weights,int32_t max_bone,float out_joints[4],float out_weights[4]);
+/* Bounds: kind0 static half=max(1e-4,span/2);
+ * kind1 rigged half x/y max(1,span/2+0.5),
+ * z max(1.2,span/2+1.2). */
+LpStatus lp_cpu_evict_bounds(int32_t kind,const float mn[3],const float mx[3],float center[3],float half[3]);
+/* Index fill value: uint as-is, ushort clamp
+ * 0..65535. */
+LpStatus lp_cpu_evict_index_value(int32_t index,int32_t use_uint,int64_t*out);
+typedef struct LpCpuEvictCallsitePlan{int32_t put_or_attach;int32_t consume_after;int32_t scratch_upload;int32_t packed_upload;int32_t record_packed_hit;}LpCpuEvictCallsitePlan;
+/* 23 call sites, see docs. pinned gates every
+ * put/attach; consume sites listed in docs. */
+LpStatus lp_cpu_evict_callsite_plan(int32_t site,int32_t pinned,LpCpuEvictCallsitePlan*out);
+/* trimMemory/clear plan. */
+typedef struct LpCpuEvictTrimPlan{int32_t clear_staging;int32_t clear_scratch;int32_t clear_streamer;int64_t tex_target;int64_t geom_target;}LpCpuEvictTrimPlan;
+LpStatus lp_cpu_evict_trim_plan(int32_t aggressive,int64_t max_tex,int64_t max_geom,LpCpuEvictTrimPlan*out);
+#define LP_CPUEVICT_G_PIN (1<<0)
+#define LP_CPUEVICT_G_CONSUME_TEX (1<<1)
+#define LP_CPUEVICT_G_CONSUME_GEOM (1<<2)
+#define LP_CPUEVICT_G_STAGING_CALLBACK (1<<3)
+#define LP_CPUEVICT_G_NO_TOPDOWN_SLAB (1<<4)
+#define LP_CPUEVICT_G_READY_CAP (1<<5)
+#define LP_CPUEVICT_G_RIGGED_CAP (1<<6)
+#define LP_CPUEVICT_G_SCRATCH_GEOM (1<<7)
+#define LP_CPUEVICT_G_NO_ALLOC_DIRECT_STREAMER (1<<8)
+#define LP_CPUEVICT_G_SINGLE_UPLOAD (1<<9)
+#define LP_CPUEVICT_G_ALL ((1<<10)-1)
+LpStatus lp_cpu_evict_guard_audit(const char*source,int32_t file_kind,int32_t*out_flags);
+LpStatus lp_cpu_evict_constant(int32_t index,int64_t*out);
+LpStatus lp_cpu_evict_string(int32_t index,const char**out_text);
+
 }
 #endif
 

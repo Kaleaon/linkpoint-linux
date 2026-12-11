@@ -49808,4 +49808,236 @@ LpStatus lp_filament_safety_string(int32_t index,
     *out_text = kS[index]; return LP_OK;
 }
 
+/* ---- Mirror cycle 442 stub ---- */
+static int64_t c442max0(int64_t v){return v<0?0:v;}
+LpStatus lp_cpu_evict_pin_plan(int32_t depth,int32_t op,LpCpuEvictPinPlan*out){
+ if(!out||op<0||op>2)return LP_INVALID_ARGUMENT;
+ int32_t d=depth<0?0:depth;
+ if(op==0)d++; else if(op==1)d=d>0?d-1:0;
+ out->depth=d; out->pinned=d>0; return LP_OK;}
+LpStatus lp_cpu_evict_texture_plan(int32_t kind,int32_t pinned,int32_t present,int64_t entry_bytes,int64_t pool_bytes,int32_t is_preview,LpCpuEvictTexturePlan*out){
+ if(!out||kind<0||kind>1)return LP_INVALID_ARGUMENT;
+ *out={}; out->pool_bytes_after=c442max0(pool_bytes);
+ out->caller_calls_consume=(kind==0&&!is_preview)?1:0;
+ if(pinned)return LP_OK;
+ out->removed=present?1:0; out->return_bool=out->removed;
+ if(present)out->pool_bytes_after=c442max0(pool_bytes-c442max0(entry_bytes));
+ out->notify_streamer=(kind==0)?1:0; return LP_OK;}
+LpStatus lp_cpu_evict_put_texture_plan(int32_t ep,int32_t eprev,int32_t iprev,int64_t entry,int64_t mx,int32_t*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ if(ep&&!eprev&&iprev)*out=1;
+ else if(entry>mx)*out=2; else *out=0;
+ return LP_OK;}
+LpStatus lp_cpu_evict_estimate_texture(const int64_t*s,int32_t n,int64_t*out){
+ if(!out||n<0||(n&&!s))return LP_INVALID_ARGUMENT;
+ int64_t sum=128; for(int32_t i=0;i<n;i++)sum+=s[i];
+ *out=sum; return LP_OK;}
+LpStatus lp_cpu_evict_estimate_geometry(const int64_t*c,int32_t faces,int64_t*out){
+ if(!out||faces<0||(faces&&!c))return LP_INVALID_ARGUMENT;
+ int64_t sum=64;
+ for(int32_t f=0;f<faces;f++){sum+=64;for(int k=0;k<6;k++){int64_t v=c[f*6+k];if(v>0)sum+=v*4;}}
+ *out=sum; return LP_OK;}
+LpStatus lp_cpu_evict_geometry_plan(int32_t pinned,int32_t present,int32_t keep,int64_t cpu,int64_t gp,int64_t fp,int64_t pool,int64_t maxg,int64_t maxr,const int64_t*other,int32_t oc,int32_t*ev,LpCpuEvictGeometryPlan*out){
+ if(!out||oc<0||(oc&&(!other||!ev)))return LP_INVALID_ARGUMENT;
+ *out={}; out->pool_bytes_after=c442max0(pool);
+ int64_t mg=maxg<1024?1024:maxg, mr=maxr<1024?1024:maxr;
+ out->rigged_cap=mg<mr?mg:mr;
+ for(int32_t i=0;i<oc;i++)ev[i]=0;
+ if(pinned||!present)return LP_OK;
+ out->return_bool=1;
+ int64_t total=c442max0(cpu)+c442max0(gp)+c442max0(fp);
+ if(!keep){out->removed_self=1;out->packed_released=(gp+fp>0);
+  out->pool_bytes_after=c442max0(pool-total);return LP_OK;}
+ int64_t packed=c442max0(gp)+c442max0(fp);
+ out->packed_released=packed>0;
+ int64_t after=c442max0(pool-packed);
+ int64_t self=c442max0(cpu);
+ if(self>out->rigged_cap){out->removed_self=1;after=c442max0(after-self);}
+ else{for(int32_t i=0;i<oc&&after>out->rigged_cap;i++){ev[i]=1;out->evicted_others++;after=c442max0(after-c442max0(other[i]));}}
+ out->pool_bytes_after=after; return LP_OK;}
+static int c442lower(const LpCpuEvictReadyReq&a,const LpCpuEvictReadyReq&b){
+ if(a.tier!=b.tier)return a.tier>b.tier;
+ if(a.distance_sq!=b.distance_sq)return a.distance_sq>b.distance_sq;
+ return a.generation>b.generation;}
+LpStatus lp_cpu_evict_poll_lowest(const LpCpuEvictReadyReq*r,int32_t n,int64_t excl,int32_t*out){
+ if(!out||n<0||(n&&!r))return LP_INVALID_ARGUMENT;
+ int32_t best=-1;
+ for(int32_t i=0;i<n;i++){if(excl&&r[i].id==excl)continue;
+  if(best<0||c442lower(r[i],r[best]))best=i;}
+ *out=best; return LP_OK;}
+LpStatus lp_cpu_evict_ready_enqueue(const LpCpuEvictReadyReq*ex,int32_t n,const LpCpuEvictReadyReq*nw,int64_t before,int64_t cap,int32_t pinned,int64_t*ev,int32_t*pe,int32_t*tr,int32_t oc,LpCpuEvictReadyPlan*out){
+ if(!out||!nw||n<0||(n&&!ex)||oc<n)return LP_INVALID_ARGUMENT;
+ if(n&&(!ev||!pe||!tr))return LP_INVALID_ARGUMENT;
+ int64_t bytes=c442max0(before);
+ /* replace prior entry for same id */
+ int32_t alive[1024]; if(n>1024)return LP_INVALID_ARGUMENT;
+ for(int32_t i=0;i<n;i++){alive[i]=1;
+  if(ex[i].id==nw->id){bytes=c442max0(bytes-c442max0(ex[i].bytes));alive[i]=0;}}
+ bytes=c442max0(bytes+c442max0(nw->bytes));
+ int64_t effcap=cap<1024?1024:cap;
+ int32_t evicted=0;
+ while(bytes>effcap){
+  int32_t best=-1;
+  for(int32_t i=0;i<n;i++){if(!alive[i]||ex[i].id==nw->id)continue;
+   if(best<0||c442lower(ex[i],ex[best]))best=i;}
+  if(best<0)break;
+  alive[best]=0; bytes=c442max0(bytes-c442max0(ex[best].bytes));
+  ev[evicted]=ex[best].id; pe[evicted]=pinned?0:1;
+  tr[evicted]=ex[best].active?0:1; evicted++;}
+ out->ready_bytes_after=bytes; out->evicted_count=evicted;
+ out->over_cap=bytes>effcap; return LP_OK;}
+LpStatus lp_cpu_evict_ready_remove(int32_t op,int64_t ready,int64_t entry,int32_t found,int32_t active,LpCpuEvictReadyRemovePlan*out){
+ if(!out||op<0||op>2)return LP_INVALID_ARGUMENT;
+ *out={}; out->found=found?1:0;
+ if(op==2){out->ready_bytes_after=0;return LP_OK;}
+ out->ready_bytes_after=found?c442max0(ready-c442max0(entry)):c442max0(ready);
+ if(op==1)out->track_removed=active?0:1;
+ return LP_OK;}
+LpStatus lp_cpu_evict_dispatch_gate(int32_t md,int64_t ready,int64_t cap,int32_t*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out=(md>0&&ready<cap)?1:0; return LP_OK;}
+LpStatus lp_cpu_evict_topdown_flip(const uint8_t*in,int32_t size,int32_t w,int32_t h,uint8_t*out,int32_t*flipped){
+ if(!flipped||size<0||(size&&(!in||!out)))return LP_INVALID_ARGUMENT;
+ int64_t row=(int64_t)w*4;
+ int32_t flip=(h>1&&row>0&&(int64_t)size==row*h)?1:0;
+ *flipped=flip;
+ if(!flip){for(int32_t i=0;i<size;i++)out[i]=in[i];return LP_OK;}
+ for(int32_t y=0;y<h;y++){const uint8_t*src=in+(int64_t)(h-1-y)*row;
+  uint8_t*dst=out+(int64_t)y*row;
+  for(int64_t i=0;i<row;i++)dst[i]=src[i];}
+ return LP_OK;}
+LpStatus lp_cpu_evict_descriptor_plan(int32_t levels,int32_t preview,int32_t shared,LpCpuEvictDescriptorPlan*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out={};
+ out->acquire_from_staging=1;out->direct=1;out->format_rgba=1;
+ out->type_ubyte=1;out->direct_executor=1;
+ out->release_in_callback=1;out->release_synchronously=0;
+ out->release_on_setimage_throw=1;out->upload_calls=1;
+ out->generate_mipmaps=levels>1;out->consume_after=preview?0:1;
+ out->clear_staging_on_destroy=shared?0:1;return LP_OK;}
+LpStatus lp_cpu_evict_geom_stage_plan(int32_t kind,int32_t scratch,int32_t vc,int32_t ic,int32_t dyn,int32_t es3,int32_t brig,int32_t bvc,LpCpuEvictGeomStagePlan*out){
+ if(!out||kind<0||kind>2)return LP_INVALID_ARGUMENT;
+ *out={};
+ out->stride=kind==1?64:32;
+ if(kind==2){out->proceed=(!brig&&vc==bvc&&vc>0)?1:0;
+  out->vert_bytes=scratch?(int64_t)vc*32:0;
+  out->release_order_idx_then_vert=scratch?1:0;return LP_OK;}
+ if(!scratch){out->proceed=1;return LP_OK;}
+ out->proceed=(vc>0&&ic>0)?1:0;
+ out->use_uint=(es3&&vc>65535)?1:0;
+ out->vert_bytes=(int64_t)vc*out->stride;
+ out->idx_bytes=(int64_t)ic*(out->use_uint?4:2);
+ out->dynamic_usage=(kind==0&&dyn)?1:0;
+ out->index_usage_static=1;out->vao=es3?1:0;
+ out->delete_vbo_on_ibo_fail=1;
+ out->release_order_idx_then_vert=1;return LP_OK;}
+LpStatus lp_cpu_evict_rigged_weights(const int32_t*j,const float*w,int32_t maxb,float oj[4],float ow[4]){
+ if(!oj||!ow)return LP_INVALID_ARGUMENT;
+ int32_t cm=maxb<0?0:maxb; float sum=0;
+ for(int k=0;k<4;k++){int32_t v=j?j[k]:0;
+  v=v<0?0:(v>cm?cm:v); oj[k]=(float)v;
+  float x=w?w[k]:0.f; ow[k]=x<0?0:x; sum+=ow[k];}
+ if(sum>1e-5f){for(int k=0;k<4;k++)ow[k]/=sum;}
+ else{ow[0]=1;ow[1]=ow[2]=ow[3]=0;}
+ return LP_OK;}
+LpStatus lp_cpu_evict_bounds(int32_t kind,const float mn[3],const float mx[3],float c[3],float half[3]){
+ if(!mn||!mx||!c||!half||kind<0||kind>1)return LP_INVALID_ARGUMENT;
+ for(int i=0;i<3;i++){c[i]=(mn[i]+mx[i])*0.5f;
+  float h=(mx[i]-mn[i])*0.5f;
+  if(kind==0)half[i]=h<1e-4f?1e-4f:h;
+  else if(i<2){h+=0.5f;half[i]=h<1.f?1.f:h;}
+  else{h+=1.2f;half[i]=h<1.2f?1.2f:h;}}
+ return LP_OK;}
+LpStatus lp_cpu_evict_index_value(int32_t idx,int32_t use_uint,int64_t*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out=use_uint?idx:(idx<0?0:(idx>65535?65535:idx));
+ return LP_OK;}
+LpStatus lp_cpu_evict_callsite_plan(int32_t site,int32_t pinned,LpCpuEvictCallsitePlan*out){
+ if(!out||site<0||site>22)return LP_INVALID_ARGUMENT;
+ *out={};
+ /* sites: 0-3 GpuTextures put-gated, 4-7 GLES tex
+  * put-gated, 8 Avatar packed hit, 9 Avatar fresh,
+  * 10 World prim, 11 World packed hit, 12 World
+  * entry fresh, 13 World provider, 14 GLES flex,
+  * 15 GLES packed hit, 16 GLES entry, 17 GLES
+  * provider, 18 GLES mesh hit, 19 GLES mesh fresh,
+  * 20 HUD hit, 21 HUD entry, 22 HUD provider */
+ int32_t p=pinned?1:0;
+ switch(site){
+  case 0:case 1:case 2:case 3:case 4:case 5:case 6:case 7:
+   out->put_or_attach=p; out->consume_after=1; break;
+  case 8:case 11:case 15:case 18:case 20:
+   out->record_packed_hit=1;out->packed_upload=1;out->consume_after=1;break;
+  case 9: /* attach if pinned else consume (pre-upload) */
+   out->put_or_attach=p;out->consume_after=p?0:1;out->packed_upload=1;break;
+  case 10:case 14:
+   out->consume_after=1;out->scratch_upload=1;break;
+  case 12: /* attach if pinned, consume always after */
+   out->put_or_attach=p;out->consume_after=1;out->packed_upload=1;break;
+  case 13:
+   out->put_or_attach=p;out->packed_upload=1;break;
+  case 16:case 19:case 21:
+   if(p){out->put_or_attach=1;out->packed_upload=1;}
+   else{out->scratch_upload=1;out->consume_after=1;}break;
+  case 17:case 22:
+   if(p){out->put_or_attach=1;out->packed_upload=1;}
+   else{out->scratch_upload=1;}break;
+ }
+ return LP_OK;}
+LpStatus lp_cpu_evict_trim_plan(int32_t agg,int64_t mt,int64_t mg,LpCpuEvictTrimPlan*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out={};
+ out->clear_staging=1;out->clear_scratch=1;
+ if(agg){out->clear_streamer=1;out->tex_target=0;out->geom_target=0;}
+ else{out->tex_target=mt/2;out->geom_target=mg/2;}
+ return LP_OK;}
+static int c442has(const char*s,const char*n){
+ if(!s||!n)return 0;
+ const char*p=s;
+ while(*p){const char*a=p,*b=n;
+  while(*a&&*b&&*a==*b){a++;b++;}
+  if(!*b)return 1;
+  p++;}
+ return 0;}
+LpStatus lp_cpu_evict_guard_audit(const char*src,int32_t kind,int32_t*out){
+ if(!src||!out||kind<0||kind>5)return LP_INVALID_ARGUMENT;
+ int32_t f=0;
+ if(c442has(src,"beginBackendSwapPin")||c442has(src,"isBackendSwapPinned"))f|=LP_CPUEVICT_G_PIN;
+ if(c442has(src,"consumeAfterGpuUpload"))f|=LP_CPUEVICT_G_CONSUME_TEX;
+ if(c442has(src,"consumeGeometryAfterGpuUpload"))f|=LP_CPUEVICT_G_CONSUME_GEOM;
+ if(c442has(src,"stagingPool.release(buf)")&&c442has(src,"PixelBufferDescriptor"))f|=LP_CPUEVICT_G_STAGING_CALLBACK;
+ if(!c442has(src,"attachFilamentTopDownLevel0")&&!c442has(src,"duplicateFilamentTopDownLevel0"))f|=LP_CPUEVICT_G_NO_TOPDOWN_SLAB;
+ if(c442has(src,"DEFAULT_MAX_READY_FOR_GPU_BYTES")||c442has(src,"enqueueReadyForGpuBounded"))f|=LP_CPUEVICT_G_READY_CAP;
+ if(c442has(src,"DEFAULT_MAX_RIGGED_GEOMETRY_POOL_BYTES"))f|=LP_CPUEVICT_G_RIGGED_CAP;
+ if(c442has(src,"geometryScratchPool"))f|=LP_CPUEVICT_G_SCRATCH_GEOM;
+ if(!c442has(src,"ByteBuffer.allocateDirect"))f|=LP_CPUEVICT_G_NO_ALLOC_DIRECT_STREAMER;
+ if(c442has(src,"setImage")&&!c442has(src,"uploadImage(engine, 0, buf"))f|=LP_CPUEVICT_G_SINGLE_UPLOAD;
+ *out=f; return LP_OK;}
+LpStatus lp_cpu_evict_constant(int32_t index,int64_t*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ static const int64_t kC[]={12,807,156,1024,
+  128LL*1024*1024,96LL*1024*1024,24LL*1024*1024,
+  32LL*1024*1024,4096,4LL*1024*1024,12LL*1024*1024,
+  2LL*1024*1024,8LL*1024*1024,128,32,64,65535,
+  16,6,8,4,4LL*1024*1024,23,200,250,8000};
+ if(index<0||index>=(int32_t)(sizeof(kC)/sizeof(kC[0])))return LP_INVALID_ARGUMENT;
+ *out=kC[index]; return LP_OK;}
+LpStatus lp_cpu_evict_string(int32_t index,const char**out_text){
+ if(!out_text)return LP_INVALID_ARGUMENT;
+ static const char*kS[]={
+  "SharedTextureStreamer.kt","SharedRenderResourcePool.kt",
+  "GlesGeometryCache.kt","GpuTextures.kt",
+  "GlesTextureCache.kt","GlesWorldRenderer.kt",
+  "GlesEnvironmentPasses.kt","AvatarRenderer.kt",
+  "WorldRenderer.kt","PriorityTextureLoadQueue.kt",
+  "FilamentSharedCoreTest.kt","SharedRenderResourcePoolTest.kt",
+  "beginBackendSwapPin","endBackendSwapPin",
+  "consumeAfterGpuUpload","consumeGeometryAfterGpuUpload",
+  "evictUnpinnedTexture","enqueueReadyForGpuBounded",
+  "pollLowestPriority","textureStagingPool",
+  "geometryScratchPool","createTopDownPixelBufferDescriptor",
+  "stagingPool.release(buf)","CpuEvictStaging.cpp"};
+ if(index<0||index>=(int32_t)(sizeof(kS)/sizeof(kS[0])))return LP_INVALID_ARGUMENT;
+ *out_text=kS[index]; return LP_OK;}
+
 } // extern "C"

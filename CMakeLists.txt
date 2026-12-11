@@ -3132,3 +3132,15 @@ add_executable(filament_renderer_safety_harness
     tools/filament_renderer_safety_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(filament_renderer_safety_harness PRIVATE include)
+
+# cpu_evict_staging_harness — mirror cycle 442
+# (Dec 11, 2026): Android PR60 0cb89702 evict
+# uploaded CPU copies + stage flips via
+# textureStagingPool. Pure plans computed FOR
+# REAL by the stub; NO Qt/Filament/Vulkan/GLES
+# verb (D-C442-1). CONTRACT CHECK ONLY (see
+# docs/C442-CPU-EVICT-STAGING-PARAMETERS.md).
+add_executable(cpu_evict_staging_harness
+    tools/cpu_evict_staging_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(cpu_evict_staging_harness PRIVATE include)

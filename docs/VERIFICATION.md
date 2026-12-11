@@ -17047,3 +17047,14 @@ Verified: filament_renderer_safety_harness 925/925 [ok]; full suite TOTAL 29834 
 
 PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); FilamentRendererSafety.cpp + Qt/Filament renderer wiring; live bound-primitive/texture-eviction/cascade leg.
 Push record (cycle 441): local commit 79e85441042d9662fbe4fc281b948f64d8ba504a (tree 651f4f84948a9661225da949f99755bbde964a9d), pushed to Kaleaon/linkpoint-linux main as 28466cf7102206401454511a32fbab82e4a2c5b1 (remote tree == local tree, verified by api_push_linkpoint_linux.py; remote head read fresh before pushing was 7b9e7bbd1119c177bcbdb90402b33f1555e157de, its tree d8e091c9 == local parent tree — no push race; ref PATCHed after the expected create-ref 422; remote commit + 7-file list re-read after = 28466cf7).
+
+## Mirror cycle 442 (Dec 11, 2026) — evict uploaded CPU copies + stage flips (PR #60), LANDED
+Target: Android PR #60 merge 0cb897023a3392d11f330dcbca6a900cabd64475 (parents cd40b9cb + f3e0a05f, 12 files +807/-156), read exact via PAT route (gh.py GET, GH_LIMIT=1000000, uppercase) plus GpuTextures/SharedRenderResourcePool/PriorityTextureLoadQueue/GlesGeometryCache at that commit. Linux translation: no Qt/Filament renderer surface in src/ — pure contract, contract-only labelled. Not re-mirrored: c427/c435/c439.
+
+Landed: C442 contract (backend-swap pin depth, consume/evictUnpinned, putTexture gate, byte estimates, geometry consume + rigged 24 MiB cap, ready-for-GPU 32 MiB byte cap + lowest-priority eviction, dispatch gate, top-down flip into borrowed staging slab, descriptor callback release, geometry scratch staging, rigged weights/bounds/index clamp, 23 call sites, trim plan, guard audit; D-C442-1..6 incl. D-C442-2 flagged Android defect — undefined `buf` uploadImage after setImage at 0cb89702, Linux single-upload only); tools/cpu_evict_staging_harness.cpp (750 checks) + stub; docs/C442-CPU-EVICT-STAGING-PARAMETERS.md; CMakeLists.txt target; README.md (170 harnesses / 30584 checks).
+
+Deliberately NOT declared: Qt/Filament/Vulkan/GLES verb (D-C442-1 — contract labelled, Qt wiring catch-up). Base untouched (U-67).
+
+Verified: cpu_evict_staging_harness 750/750 [ok]; full suite TOTAL 30584 [ok] across 170 harnesses (29834 cycle-441 baseline + 750 new — exact), 0 [FAIL], zero compile warnings, all exits 0, unanchored [ok] grep. Nothing downloaded; disk 67 GB at start.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); CpuEvictStaging.cpp + Qt/Filament renderer wiring; live upload/eviction/memory leg; Android D-C442-2 fix is Android loop's.
