@@ -17,6 +17,7 @@
 #include "linkpoint_linux/PoseCoordination.h"
 #include "linkpoint_linux/HttpResponseCap.h"
 #include "linkpoint_linux/RlvaEngine.h"
+#include "linkpoint_linux/LocalizationCatalog.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53358,6 +53359,46 @@ LpStatus lp_c456_rlva_plan(int32_t opt_in_noop,
   explicit_exceptions&&ui_gates_emergency&&
   session_gates&&camera_clamp&&vision_sphere&&
   clear_restores?1:0;
+ return LP_OK;}
+
+/* ---- cycle 457A localization catalog (PR #115A) ---- */
+LpStatus lp_c457_l10n_constant(int32_t index,int64_t*out){
+ static const int64_t v[]={738,8,754,8,400,5,55,95,79,16,346,3,5,0};
+ if(!out||index<0||index>=14)return LP_INVALID_ARGUMENT;
+ *out=v[index];return LP_OK;}
+LpStatus lp_c457_l10n_string(int32_t index,const char**out){
+ static const char*s[]={"strings_shell.xml","strings_world.xml",
+  "strings_settings.xml","strings_social.xml",
+  "strings_commerce.xml","en-XA","render_engine_filament_name",
+  "render_engine_gles_name","render_fallback_gles_too_low",
+  "render_fallback_filament_init_failed",
+  "render_fallback_running_gles",
+  "include/linkpoint_linux/LocalizationCatalog.h",
+  "localization_catalog_harness"};
+ if(!out||index<0||index>=13)return LP_INVALID_ARGUMENT;
+ *out=s[index];return LP_OK;}
+LpStatus lp_c457_coverage(int32_t localized,int32_t hardcoded,
+ double*out_ratio,int32_t*out_pass){
+ if(!out_ratio||!out_pass||localized<0||hardcoded<0)
+  return LP_INVALID_ARGUMENT;
+ auto c=linkpoint::l10n::coverage(localized,hardcoded);
+ *out_ratio=c.ratio;*out_pass=c.pass?1:0;return LP_OK;}
+LpStatus lp_c457_is_non_exempt(const char*raw,int32_t*out){
+ if(!raw||!out)return LP_INVALID_ARGUMENT;
+ *out=linkpoint::l10n::isNonExemptEnglishLiteral(raw)?1:0;
+ return LP_OK;}
+LpStatus lp_c457_has_unnumbered(const char*text,int32_t*out){
+ if(!text||!out)return LP_INVALID_ARGUMENT;
+ *out=linkpoint::l10n::hasUnnumberedFormat(text)?1:0;
+ return LP_OK;}
+LpStatus lp_c457_quantity_form(int64_t n,const char**out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out=linkpoint::l10n::quantityForm(n);return LP_OK;}
+LpStatus lp_c457_l10n_plan(int32_t a,int32_t b,int32_t c,
+ int32_t d,int32_t e,int32_t f,int32_t g,int32_t h2,int32_t i,
+ int32_t*out_ok){
+ if(!out_ok)return LP_INVALID_ARGUMENT;
+ *out_ok=linkpoint::l10n::planOk(a,b,c,d,e,f,g,h2,i)?1:0;
  return LP_OK;}
 
 } // extern "C"

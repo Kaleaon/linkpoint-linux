@@ -43,7 +43,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/XmlGuard.h
         include/linkpoint_linux/PoseCoordination.h
         include/linkpoint_linux/HttpResponseCap.h
-        include/linkpoint_linux/RlvaEngine.h)
+        include/linkpoint_linux/RlvaEngine.h
+        include/linkpoint_linux/LocalizationCatalog.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -3321,3 +3322,16 @@ add_executable(rlva_engine_harness
     tools/rlva_engine_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(rlva_engine_harness PRIVATE include)
+
+# localization_catalog_harness — mirror cycle 457A
+# (Dec 11, 2026): Android PR #115 localization sub-chunk A
+# (catalog + coverage guardrail + plurals/format/fallback;
+# call sites 457B). LocalizationCatalog.h pins the exact
+# policy Qt-free; U-63 346-key catalog credited separate.
+# Reads real files from repo root; NO Qt build claimed.
+# CONTRACT CHECK ONLY (see
+# docs/C457-LOCALIZATION-CATALOG-PARAMETERS.md).
+add_executable(localization_catalog_harness
+    tools/localization_catalog_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(localization_catalog_harness PRIVATE include)

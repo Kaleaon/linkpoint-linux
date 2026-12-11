@@ -63008,6 +63008,31 @@ LpStatus lp_c456_rlva_plan(int32_t opt_in_noop,
     int32_t vision_sphere, int32_t clear_restores,
     int32_t* out_ok);
 
+/* ---- cycle 457A localization catalog (PR #115A) ----
+ * Catalog domains shell/world/settings/social/commerce
+ * (HEAD 738 strings + 8 plurals; feature 754+8), coverage
+ * guardrail >=95% with 79 exempt tokens / 16 exempt units,
+ * positional %1$s format policy, one/other plurals,
+ * source-English fallback, model labels by key, pseudo
+ * en-XA debug-only. Exact logic Qt-free in
+ * include/linkpoint_linux/LocalizationCatalog.h
+ * (D-C457-1..6); U-63 346-key en/fr/ja catalog credited
+ * separate; call sites are 457B, not claimed. Qt wiring
+ * pending, not claimed. Base untouched (U-67). */
+LpStatus lp_c457_l10n_constant(int32_t index, int64_t* out);
+LpStatus lp_c457_l10n_string(int32_t index, const char** out);
+LpStatus lp_c457_coverage(int32_t localized, int32_t hardcoded,
+    double* out_ratio, int32_t* out_pass);
+LpStatus lp_c457_is_non_exempt(const char* raw, int32_t* out);
+LpStatus lp_c457_has_unnumbered(const char* text, int32_t* out);
+LpStatus lp_c457_quantity_form(int64_t n, const char** out);
+LpStatus lp_c457_l10n_plan(int32_t domains_pinned,
+    int32_t guardrail_exact, int32_t plurals_complete,
+    int32_t format_positional, int32_t fallback_source,
+    int32_t model_by_key, int32_t pseudo_debug_only,
+    int32_t u63_credited, int32_t call_sites_deferred,
+    int32_t* out_ok);
+
 }
 #endif
 
