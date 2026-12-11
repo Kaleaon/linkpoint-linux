@@ -60331,6 +60331,200 @@ LpStatus lp_weather_precip_constant(int32_t index,
 LpStatus lp_weather_precip_string(int32_t index,
     const char** out_text);
 
+/* ---- Mirror cycle 439: Filament texture-upload
+ * seam + non-deprecated ToneMapper glow grading
+ * (Android PR58 e66ea600, 7 files +176/-21).
+ * Linux has no Qt/Filament renderer surface in
+ * src/ yet, so this is a pure contract for the
+ * future Qt 6 + Filament/Vulkan shell, honestly
+ * labelled contract-only.
+ * Android: FilamentTextureUploads.kt is the SOLE
+ * world-package file referencing the deprecated
+ * (Java binding, Filament 1.81.0) Texture.
+ * PixelBufferDescriptor, holding the single
+ * @Suppress("DEPRECATION"); three internal
+ * Texture.uploadImage overloads (full 2D level,
+ * 2D sub-rectangle, 3D slice/cubemap face)
+ * forward to the three Texture.setImage
+ * overloads. Seven call sites moved: GpuTextures
+ * x3, Materials x2, ReflectionsManager,
+ * Terrain. WorldRenderer.syncGlow drops its
+ * @Suppress, maps ToneMapperCurve LINEAR/ACES/
+ * FILMIC/NEUTRAL to ToneMapper.Linear/ACES/
+ * Filmic/Linear (NEUTRAL->Linear preserved,
+ * D-C439-2: never PBRNeutral), builds via
+ * ColorGrading.Builder.toneMapper(...) +
+ * exposure/contrast/saturation/
+ * whiteBalance(temperature, 0), assigns
+ * view.colorGrading (new or null) BEFORE
+ * destroying the old grading; destroy() clears
+ * view.colorGrading before destroyColorGrading
+ * before destroyView.
+ * Linux translation (D-C439-1): C++ Filament
+ * 1.81.0 Texture::PixelBufferDescriptor is a
+ * non-deprecated alias (backend::
+ * PixelBufferDescriptor); the deprecated C++
+ * forms are the const setImage overloads and
+ * ColorGrading::Builder::toneMapping(
+ * ToneMapping). The seam still owns the sole
+ * descriptor construction + sole setImage calls
+ * (non-const Texture&), in one future file
+ * (FilamentTextureUploads.cpp), so a Filament
+ * upgrade touches one file; no suppress
+ * annotation exists or is needed in C++.
+ * C++ names: LinearToneMapper / ACESToneMapper
+ * / FilmicToneMapper, Builder::toneMapper(
+ * ToneMapper const*), View::setColorGrading(
+ * ColorGrading*), Engine::destroy(
+ * ColorGrading const*).
+ * D-C439-3: no Qt/Filament/Vulkan/GPU verb is
+ * declared; plans + static guard audit are pure.
+ * D-C439-4: negative level/offset or non-positive
+ * sub-rect/slice dims are rejected here (C++
+ * setImage takes uint32_t; a negative Kotlin Int
+ * would wrap) -- a shell guard, Android itself
+ * forwards unchecked. Buffer size is reported,
+ * never enforced (Android forwards unchecked).
+ * D-C439-5: full-2D width/height are -1 (taken
+ * from the texture by Filament's inline helper:
+ * getWidth(level)/getHeight(level), depth 1);
+ * sub-rect forces z=0/depth=1 (Filament inline
+ * helper), slice passes all fields verbatim.
+ * D-C439-6: byte size is exact only for the
+ * three call-site format/type pairs (R/UBYTE 1,
+ * RGBA/UBYTE 4, RGB/UINT_10F_11F_11F_REV 4
+ * bytes/pixel); other pairs report -1 unknown
+ * rather than guessing a Filament layout. */
+#define LP_FUP_KIND_FULL_2D   0
+#define LP_FUP_KIND_SUBRECT_2D 1
+#define LP_FUP_KIND_SLICE_3D  2
+#define LP_FUP_FORMAT_R    0
+#define LP_FUP_FORMAT_RGB  1
+#define LP_FUP_FORMAT_RGBA 2
+#define LP_FUP_TYPE_UBYTE 0
+#define LP_FUP_TYPE_UINT_10F_11F_11F_REV 1
+#define LP_FUP_CURVE_LINEAR  0
+#define LP_FUP_CURVE_ACES    1
+#define LP_FUP_CURVE_FILMIC  2
+#define LP_FUP_CURVE_NEUTRAL 3
+#define LP_FUP_MAPPER_LINEAR 0
+#define LP_FUP_MAPPER_ACES   1
+#define LP_FUP_MAPPER_FILMIC 2
+typedef struct LpFilamentUploadPlan {
+    int32_t kind, level;
+    int32_t x_offset, y_offset, z_offset;
+    int32_t width, height, depth; /* -1 = texture */
+    int32_t format, type;
+    int32_t bytes_per_pixel; /* -1 unknown pair */
+    int64_t byte_size;       /* -1 unknown/overflow */
+    int32_t buffer_sufficient; /* 1/0, -1 unknown */
+    int32_t descriptor_constructions; /* always 1 */
+    int32_t via_seam;                 /* always 1 */
+} LpFilamentUploadPlan;
+/* buffer_bytes < 0 means caller did not state it. */
+LpStatus lp_filament_upload_plan(int32_t kind,
+    int32_t level, int32_t x_offset, int32_t y_offset,
+    int32_t z_offset, int32_t width, int32_t height,
+    int32_t depth, int32_t format, int32_t type,
+    int64_t buffer_bytes, LpFilamentUploadPlan* out);
+typedef struct LpFilamentUploadCallSite {
+    int32_t kind, format, type;
+    int32_t level;      /* -1 = loop over levels */
+    int32_t face_count; /* 1, or 6 cubemap faces */
+    int32_t level_loop; /* 1 = every mip level */
+    int32_t width, height, depth; /* -1 = variable */
+    int32_t generate_mipmaps_after; /* levels > 1 */
+} LpFilamentUploadCallSite;
+/* The 7 Android call sites, index 0..6:
+ * 0 GpuTextures media dirty-rect subrect RGBA/
+ *   UBYTE level 0; 1 GpuTextures placeholder full
+ *   RGBA/UBYTE 0; 2 GpuTextures decoded full RGBA/
+ *   UBYTE 0 + mipmaps if levels>1; 3 Materials
+ *   white full RGBA/UBYTE 0, 1x1; 4 Materials
+ *   white cubemap slice RGBA/UBYTE 0, faces 0..5,
+ *   1x1x1; 5 ReflectionsManager slice RGB/
+ *   UINT_10F_11F_11F_REV, level+face loops, size=
+ *   levelSize(level); 6 Terrain composition full
+ *   R/UBYTE 0. */
+LpStatus lp_filament_upload_callsite(int32_t index,
+    LpFilamentUploadCallSite* out,
+    const char** out_name);
+typedef struct LpFilamentGlowGradingPlan {
+    int32_t build_grading;   /* needs_post */
+    int32_t mapper;          /* LP_FUP_MAPPER_*, -1 */
+    double exposure_ev, contrast, saturation;
+    double temperature, tint; /* tint always 0 */
+    int32_t view_set;  /* 1 new, 0 null */
+    int32_t destroy_old;     /* old != null */
+    int32_t post_processing_enabled; /* 1, -1 same */
+    /* Ordered steps, -1 padding: 1 build grading,
+     * 2 view=new, 3 view=null, 4 applied=new,
+     * 5 applied=null, 6 destroy old,
+     * 7 post-processing on. View assignment always
+     * precedes destroy-old (both branches). */
+    int32_t steps[6];
+} LpFilamentGlowGradingPlan;
+/* curve is read only when needs_post (Android
+ * evaluates the when inside that branch). */
+LpStatus lp_filament_glow_grading_plan(
+    int32_t needs_post, int32_t curve,
+    double exposure_ev, double contrast,
+    double saturation, double temperature,
+    int32_t has_old, LpFilamentGlowGradingPlan* out);
+typedef struct LpFilamentGradingDestroyPlan {
+    /* Steps: 1 view.colorGrading=null /
+     * setColorGrading(nullptr), 2 destroy grading
+     * (only if applied), 3 applied=null,
+     * 4 destroyView. Clear precedes destroy
+     * precedes destroyView (guard order). */
+    int32_t steps[4];
+    int32_t step_count;
+} LpFilamentGradingDestroyPlan;
+LpStatus lp_filament_grading_destroy_plan(
+    int32_t has_applied,
+    LpFilamentGradingDestroyPlan* out);
+#define LP_FUP_GUARD_DESCRIPTOR_ISOLATED (1<<0)
+#define LP_FUP_GUARD_SUPPRESS_OK         (1<<1)
+#define LP_FUP_GUARD_SETIMAGE_ISOLATED   (1<<2)
+#define LP_FUP_GUARD_LINEAR_MAPPER       (1<<3)
+#define LP_FUP_GUARD_TONEMAPPER_BUILDER  (1<<4)
+#define LP_FUP_GUARD_NO_SET_TONE_MAPPING (1<<5)
+#define LP_FUP_GUARD_NO_TONE_MAPPING     (1<<6)
+#define LP_FUP_GUARD_DESTROY_ORDER       (1<<7)
+#define LP_FUP_GUARD_ALL                 ((1<<8)-1)
+typedef struct LpFilamentGuardAudit {
+    int32_t flags; /* LP_FUP_GUARD_* */
+    int32_t descriptor_refs;
+    int32_t suppress_deprecation; /* line-anchored */
+    int32_t set_image_calls;
+    int32_t upload_image_calls;
+    int32_t linear_mapper_refs;
+    int32_t aces_mapper_refs;
+    int32_t filmic_mapper_refs;
+    int32_t clear_grading_pos;   /* -1 absent */
+    int32_t destroy_grading_pos; /* -1 absent */
+    int32_t destroy_view_pos;    /* -1 absent */
+} LpFilamentGuardAudit;
+/* Static guard, Android FilamentDeprecationGuard
+ * Test translated. dialect 0 = Kotlin (seam:
+ * descriptor refs allowed, exactly one line-
+ * anchored @Suppress("DEPRECATION"); non-seam:
+ * zero descriptor refs), 1 = C++ Linux (seam:
+ * descriptor + setImage allowed, zero suppress;
+ * non-seam: zero of both). Renderer flags are
+ * evaluated on any source. */
+LpStatus lp_filament_guard_audit(const char* source,
+    int32_t is_seam_file, int32_t dialect,
+    LpFilamentGuardAudit* out);
+LpStatus lp_filament_upload_constant(int32_t index,
+    int64_t* out);
+/* 0 overloads 3, 1 call sites 7, 2 cubemap faces
+ * 6, 3 white size 1, 4 white bytes 4, 5 tint 0,
+ * 6 Filament major 1, 7 minor 81, 8 patch 0,
+ * 9 descriptor suppressions (Kotlin seam) 1 */
+LpStatus lp_filament_upload_string(int32_t index,
+    const char** out_text);
+
 }
 #endif
 

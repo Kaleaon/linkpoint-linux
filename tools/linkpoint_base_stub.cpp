@@ -48810,4 +48810,260 @@ LpStatus lp_weather_precip_string(int32_t index,
     *out_text = kS[index]; return LP_OK;
 }
 
+/* ---- Mirror cycle 439: Filament upload seam +
+ * ToneMapper glow grading (see header). Pure. */
+static int32_t fup_count(const std::string& s,
+    const char* needle) {
+    int32_t n = 0; size_t p = 0, len = std::strlen(needle);
+    while ((p = s.find(needle, p)) != std::string::npos) {
+        n++; p += len;
+    }
+    return n;
+}
+static int32_t fup_first(const std::string& s,
+    const char* a, const char* b) {
+    size_t pa = s.find(a), pb = b ? s.find(b)
+        : std::string::npos;
+    size_t p = pa < pb ? pa : pb;
+    return p == std::string::npos ? -1 : (int32_t)p;
+}
+LpStatus lp_filament_upload_plan(int32_t kind,
+    int32_t level, int32_t x_offset, int32_t y_offset,
+    int32_t z_offset, int32_t width, int32_t height,
+    int32_t depth, int32_t format, int32_t type,
+    int64_t buffer_bytes, LpFilamentUploadPlan* out) {
+    if (!out || kind < 0 || kind > 2 || level < 0 ||
+        format < 0 || format > 2 || type < 0 || type > 1)
+        return LP_INVALID_ARGUMENT;
+    if (kind == LP_FUP_KIND_SUBRECT_2D &&
+        (x_offset < 0 || y_offset < 0 ||
+         width <= 0 || height <= 0))
+        return LP_INVALID_ARGUMENT;
+    if (kind == LP_FUP_KIND_SLICE_3D &&
+        (x_offset < 0 || y_offset < 0 || z_offset < 0 ||
+         width <= 0 || height <= 0 || depth <= 0))
+        return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->kind = kind; out->level = level;
+    out->format = format; out->type = type;
+    if (kind == LP_FUP_KIND_FULL_2D) {
+        out->x_offset = out->y_offset = out->z_offset = 0;
+        out->width = out->height = -1; out->depth = 1;
+    } else if (kind == LP_FUP_KIND_SUBRECT_2D) {
+        out->x_offset = x_offset; out->y_offset = y_offset;
+        out->z_offset = 0;
+        out->width = width; out->height = height;
+        out->depth = 1;
+    } else {
+        out->x_offset = x_offset; out->y_offset = y_offset;
+        out->z_offset = z_offset;
+        out->width = width; out->height = height;
+        out->depth = depth;
+    }
+    int32_t bpp = -1;
+    if (format == LP_FUP_FORMAT_R &&
+        type == LP_FUP_TYPE_UBYTE) bpp = 1;
+    else if (format == LP_FUP_FORMAT_RGBA &&
+        type == LP_FUP_TYPE_UBYTE) bpp = 4;
+    else if (format == LP_FUP_FORMAT_RGB &&
+        type == LP_FUP_TYPE_UINT_10F_11F_11F_REV) bpp = 4;
+    out->bytes_per_pixel = bpp;
+    out->byte_size = -1;
+    if (bpp > 0 && out->width > 0 && out->height > 0) {
+        __int128 bytes = (__int128)out->width *
+            out->height * out->depth * bpp;
+        if (bytes <= INT64_MAX) out->byte_size = (int64_t)bytes;
+    }
+    out->buffer_sufficient =
+        (buffer_bytes < 0 || out->byte_size < 0) ? -1
+        : (buffer_bytes >= out->byte_size ? 1 : 0);
+    out->descriptor_constructions = 1;
+    out->via_seam = 1;
+    return LP_OK;
+}
+LpStatus lp_filament_upload_callsite(int32_t index,
+    LpFilamentUploadCallSite* out,
+    const char** out_name) {
+    if (!out || !out_name || index < 0 || index > 6)
+        return LP_INVALID_ARGUMENT;
+    static const LpFilamentUploadCallSite kSites[7] = {
+        /*kind,format,type,level,faces,lvloop,w,h,d,mip*/
+        {1,2,0,0,1,0,-1,-1,1,0},
+        {0,2,0,0,1,0,-1,-1,1,0},
+        {0,2,0,0,1,0,-1,-1,1,1},
+        {0,2,0,0,1,0,1,1,1,0},
+        {2,2,0,0,6,0,1,1,1,0},
+        {2,1,1,-1,6,1,-1,-1,1,0},
+        {0,0,0,0,1,0,-1,-1,1,0},
+    };
+    static const char* kNames[7] = {
+        "GpuTextures.mediaDirtyRect",
+        "GpuTextures.placeholder",
+        "GpuTextures.decoded",
+        "Materials.white",
+        "Materials.whiteCubemap",
+        "ReflectionsManager.cubemap",
+        "Terrain.composition",
+    };
+    *out = kSites[index]; *out_name = kNames[index];
+    return LP_OK;
+}
+LpStatus lp_filament_glow_grading_plan(
+    int32_t needs_post, int32_t curve,
+    double exposure_ev, double contrast,
+    double saturation, double temperature,
+    int32_t has_old, LpFilamentGlowGradingPlan* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    if (needs_post && (curve < 0 || curve > 3))
+        return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    for (int i = 0; i < 6; i++) out->steps[i] = -1;
+    out->exposure_ev = exposure_ev;
+    out->contrast = contrast;
+    out->saturation = saturation;
+    out->temperature = temperature;
+    out->tint = 0.0;
+    out->destroy_old = has_old ? 1 : 0;
+    if (needs_post) {
+        static const int32_t kMapper[4] = {0,1,2,0};
+        out->build_grading = 1;
+        out->mapper = kMapper[curve];
+        out->view_set = 1;
+        out->post_processing_enabled = 1;
+        int n = 0;
+        out->steps[n++] = 1; /* build */
+        out->steps[n++] = 2; /* view = new */
+        out->steps[n++] = 4; /* applied = new */
+        if (has_old) out->steps[n++] = 6;
+        out->steps[n++] = 7; /* post on */
+    } else {
+        out->build_grading = 0;
+        out->mapper = -1;
+        out->view_set = 0;
+        out->post_processing_enabled = -1;
+        int n = 0;
+        out->steps[n++] = 3; /* view = null */
+        out->steps[n++] = 5; /* applied = null */
+        if (has_old) out->steps[n++] = 6;
+    }
+    return LP_OK;
+}
+LpStatus lp_filament_grading_destroy_plan(
+    int32_t has_applied,
+    LpFilamentGradingDestroyPlan* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    int n = 0;
+    out->steps[n++] = 1; /* clear view first */
+    if (has_applied) out->steps[n++] = 2;
+    out->steps[n++] = 3; /* applied = null */
+    out->steps[n++] = 4; /* destroyView last */
+    out->step_count = n;
+    return LP_OK;
+}
+LpStatus lp_filament_guard_audit(const char* source,
+    int32_t is_seam_file, int32_t dialect,
+    LpFilamentGuardAudit* out) {
+    if (!source || !out || dialect < 0 || dialect > 1)
+        return LP_INVALID_ARGUMENT;
+    std::string s(source);
+    std::memset(out, 0, sizeof(*out));
+    out->descriptor_refs = fup_count(s, "PixelBufferDescriptor");
+    out->set_image_calls = fup_count(s, "setImage(");
+    out->upload_image_calls = fup_count(s, "uploadImage(") +
+        fup_count(s, "upload_image(");
+    out->linear_mapper_refs = fup_count(s, "ToneMapper.Linear") +
+        fup_count(s, "LinearToneMapper");
+    out->aces_mapper_refs = fup_count(s, "ToneMapper.ACES") +
+        fup_count(s, "ACESToneMapper");
+    out->filmic_mapper_refs = fup_count(s, "ToneMapper.Filmic") +
+        fup_count(s, "FilmicToneMapper");
+    /* Line-anchored @Suppress("DEPRECATION"), the
+     * exact Android guard regex ^\s*@Suppress... */
+    int32_t suppress = 0;
+    size_t pos = 0;
+    while (pos <= s.size()) {
+        size_t eol = s.find('\n', pos);
+        std::string line = s.substr(pos,
+            eol == std::string::npos ? std::string::npos
+                                     : eol - pos);
+        size_t i = 0;
+        while (i < line.size() &&
+               (line[i] == ' ' || line[i] == '\t')) i++;
+        if (line.compare(i, 24,
+                "@Suppress(\"DEPRECATION\")") == 0)
+            suppress++;
+        if (eol == std::string::npos) break;
+        pos = eol + 1;
+    }
+    out->suppress_deprecation = suppress;
+    out->clear_grading_pos = fup_first(s,
+        "view.colorGrading = null", "setColorGrading(nullptr)");
+    if (out->clear_grading_pos < 0)
+        out->clear_grading_pos =
+            fup_first(s, "setColorGrading(NULL)", nullptr);
+    out->destroy_grading_pos = fup_first(s,
+        "destroyColorGrading(", "destroy(appliedColorGrading");
+    out->destroy_view_pos = fup_first(s,
+        "destroyView(view)", "destroy(view)");
+    int32_t f = 0;
+    if (is_seam_file) {
+        if (out->descriptor_refs > 0)
+            f |= LP_FUP_GUARD_DESCRIPTOR_ISOLATED;
+        if (dialect == 0 ? suppress == 1 : suppress == 0)
+            f |= LP_FUP_GUARD_SUPPRESS_OK;
+        f |= LP_FUP_GUARD_SETIMAGE_ISOLATED;
+    } else {
+        if (out->descriptor_refs == 0)
+            f |= LP_FUP_GUARD_DESCRIPTOR_ISOLATED;
+        if (suppress == 0) f |= LP_FUP_GUARD_SUPPRESS_OK;
+        if (dialect == 1 ? out->set_image_calls == 0 : true)
+            f |= LP_FUP_GUARD_SETIMAGE_ISOLATED;
+    }
+    if (out->linear_mapper_refs > 0)
+        f |= LP_FUP_GUARD_LINEAR_MAPPER;
+    if (fup_count(s, ".toneMapper(") +
+        fup_count(s, "->toneMapper(") > 0)
+        f |= LP_FUP_GUARD_TONEMAPPER_BUILDER;
+    if (fup_count(s, "setToneMapping(") == 0)
+        f |= LP_FUP_GUARD_NO_SET_TONE_MAPPING;
+    if (fup_count(s, ".toneMapping(") +
+        fup_count(s, "->toneMapping(") == 0)
+        f |= LP_FUP_GUARD_NO_TONE_MAPPING;
+    if (out->clear_grading_pos >= 0 &&
+        out->clear_grading_pos < out->destroy_grading_pos &&
+        out->destroy_grading_pos < out->destroy_view_pos)
+        f |= LP_FUP_GUARD_DESTROY_ORDER;
+    out->flags = f;
+    return LP_OK;
+}
+LpStatus lp_filament_upload_constant(int32_t index,
+    int64_t* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    static const int64_t kC[10] = {3,7,6,1,4,0,1,81,0,1};
+    if (index < 0 || index > 9) return LP_INVALID_ARGUMENT;
+    *out = kC[index]; return LP_OK;
+}
+LpStatus lp_filament_upload_string(int32_t index,
+    const char** out_text) {
+    if (!out_text) return LP_INVALID_ARGUMENT;
+    static const char* kS[] = {
+        "FilamentTextureUploads.kt",
+        "FilamentTextureUploads.cpp",
+        "Texture.PixelBufferDescriptor",
+        "filament::Texture::PixelBufferDescriptor",
+        "uploadImage", "setImage",
+        "ToneMapper.Linear", "LinearToneMapper",
+        "ToneMapper.ACES", "ACESToneMapper",
+        "ToneMapper.Filmic", "FilmicToneMapper",
+        "toneMapper", "view.colorGrading = null",
+        "setColorGrading(nullptr)",
+        "destroyColorGrading", "1.81.0",
+        "RGBA", "UBYTE", "UINT_10F_11F_11F_REV",
+    };
+    if (index < 0 || index >= (int32_t)(sizeof(kS)/sizeof(kS[0])))
+        return LP_INVALID_ARGUMENT;
+    *out_text = kS[index]; return LP_OK;
+}
+
 } // extern "C"

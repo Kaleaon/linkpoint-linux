@@ -3095,3 +3095,16 @@ add_executable(weather_precip_harness
     tools/weather_precip_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(weather_precip_harness PRIVATE include)
+
+# filament_upload_seam_harness — mirror cycle 439
+# (Dec 11, 2026): Android PR58 e66ea600
+# FilamentTextureUploads sole PixelBufferDescriptor
+# seam + ToneMapper glow grading. Pure plans/guard
+# audit computed FOR REAL by the stub; NO Qt/
+# Filament/Vulkan/GPU verb (D-C439-3). CONTRACT
+# CHECK ONLY (see
+# docs/C439-FILAMENT-UPLOAD-SEAM-PARAMETERS.md).
+add_executable(filament_upload_seam_harness
+    tools/filament_upload_seam_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(filament_upload_seam_harness PRIVATE include)
