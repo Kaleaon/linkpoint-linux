@@ -8,27 +8,33 @@ stays guarded on `Qt6_FOUND AND LINKPOINT_BASE_DIR`).
 
 ## 1. Canonical password redaction (C449 alignment)
 
-Exact strings extracted via the PAT route at Android
-`5959400e1f409846bf418f3b11eb1c38b9743f84`:
+Supersession, exact via the PAT route: at Android
+`5959400e1f409846bf418f3b11eb1c38b9743f84` both
+shipped `McpPolicyController.summarizeArguments`
+(any key containing `password`/`token`,
+case-insensitive; other values `repr.take(48)`,
+summary `take(160)`) and the E-test
+`McpServerAndPolicyTest` used a star-mask — the
+angle-bracket form cycle-449 Linux followed was a
+display-redaction artifact, not a real divergence.
 
-- Shipped code, `core/.../mcp/McpPolicyController.kt`
-  `summarizeArguments`: any key containing `password`
-  or `token` (case-insensitive) is summarised as
-  `***`; other values are `repr.take(48)`; the joined
-  summary is `take(160)`. This is what shipped audit
-  logs contain.
-- E-test, `core/src/test/.../McpServerAndPolicyTest.kt`:
-  asserts the audit summary does NOT contain the
-  secret and DOES contain `password=***`.
+Android `ffc5db73fb9de2f0436be61c6483b0cb0ddedc07`
+("fix(mcp): canonical [REDACTED] audit redaction",
+mirror cycle 451) then harmonized BOTH MCP sides to
+the house form `[REDACTED]` used by the
+BugReportModels sanitizer and ErrorRecoveryManager
+(`key=[REDACTED]`): code emits `[REDACTED]`, test
+asserts the summary contains `password=[REDACTED]`
+and never the secret.
 
-Code and test agree: the canonical form is `***`.
-Cycle 449 Linux had followed a misread form in
+Linux aligns to that canonical form, superseding
+the star-mask this cycle first landed:
 `lp_c449_audit_redact`, its string table, harness,
-header comment, and parameters doc. All five now
-emit/expect `password=***`, consistent with shipped
-logs and with cycle 445's `lp_mcp_summarize_entry`.
-`lp_c451_redaction_canonical` pins the form and the
-new harness cross-checks all three surfaces.
+header comment, parameters doc, cycle 445's
+`lp_mcp_summarize_entry` mirror, and
+`lp_c451_redaction_canonical` all emit/expect
+`password=[REDACTED]`. The harness cross-checks all
+surfaces. The C450 build-manifest part is unchanged.
 
 ## 2. Build-manifest harness (C450 audit, landed)
 
@@ -64,9 +70,10 @@ against the real manifest read from the repo root:
 
 ## Decisions
 
-- D-C451-1: canonical redaction is `***` everywhere;
-  no second form is kept for compatibility, because
-  shipped logs never contained the other form.
+- D-C451-1: canonical redaction is `[REDACTED]`
+  everywhere (Android ffc5db73 harmonization to the
+  house form); no star-mask or angle-bracket form is
+  kept for compatibility.
 - D-C451-2: Q_OBJECT headers are listed as app
   sources (standard AUTOMOC practice); this is a
   manifest correctness fix, not a Qt build claim.

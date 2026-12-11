@@ -61563,7 +61563,7 @@ LpStatus lp_mcp_set_permission_plan(int32_t tool,
  int32_t requested,int32_t*out_effective,
  int32_t*out_clear_session_approval);
 /* Audit argument summary entry: key containing
- * "password"/"token" (case-insensitive) -> "***",
+ * "password"/"token" (case-insensitive) -> "[REDACTED]",
  * else value repr take(48); "key=value" (D-C445-6).
  * Empty args -> "(no arguments)" via string table. */
 LpStatus lp_mcp_summarize_entry(const char*key,
@@ -62525,7 +62525,7 @@ LpStatus lp_c449_relay_frame_plan(int32_t kind,
  * manage_session / run_app_test_suite ALLOW;
  * rez_prim / rename_object floor clamped ASK.
  * perm 0 ALLOW 1 ASK. Audit summary redacts
- * password=***, never the secret. Image
+ * password=[REDACTED], never the secret. Image
  * result serializes text + image content blocks
  * (data + mimeType preserved by caller). */
 LpStatus lp_c449_profile_permission(const char*tool,
@@ -62575,16 +62575,17 @@ LpStatus lp_c449_banner_plan(int32_t has_state,
 
 /* ---- Mirror cycle 451: C449 redaction alignment +
  * C450 build-manifest harness (contract only) ----
- * Canonical audit redaction, exact via PAT route at
- * Android 5959400e: shipped McpPolicyController
- * summarizeArguments maps any key containing
- * password/token (case-insensitive) to "***", and
- * the E-test McpServerAndPolicyTest asserts the
- * summary contains password=*** and never the
- * secret. Cycle 449 Linux followed a misread form;
- * lp_c449_audit_redact now emits the canonical
- * "***", consistent with shipped audit logs and
- * with lp_mcp_summarize_entry (cycle 445).
+ * Canonical audit redaction, superseded in cycle
+ * 451: at Android 5959400e both shipped
+ * McpPolicyController.summarizeArguments and the
+ * E-test used a star-mask (the angle-bracket form
+ * cycle-449 Linux followed was a display-redaction
+ * artifact). Android ffc5db73 harmonized BOTH MCP
+ * sides to the house form "[REDACTED]"
+ * (BugReportModels sanitizer / ErrorRecoveryManager,
+ * key=[REDACTED]). lp_c449_audit_redact and
+ * lp_mcp_summarize_entry (cycle 445) now emit
+ * password=[REDACTED], never the secret.
  * Build manifest (cycle-450 audit, landed here):
  * sole CMakeLists.txt; before this cycle 178
  * add_executable targets, all unique, 357 target

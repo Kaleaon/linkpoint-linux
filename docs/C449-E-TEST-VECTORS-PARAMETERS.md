@@ -57,7 +57,7 @@ this cycle pins the exact E fixture against it.
   good envelope → `mcp_response` + correlationId, one
   bridge execution; FULL_APP_TEST ALLOWs
   navigate/manage/run-suite, rez_prim/rename_object
-  floor-clamped ASK; audit `password=***`;
+  floor-clamped ASK; audit `password=[REDACTED]`;
   image result = text + image content blocks.
 - **McpInternetAndBridgeTest +117**: legacy
   `mcp_lan_enabled=true` migrates to LAN;
@@ -113,10 +113,12 @@ this cycle pins the exact E fixture against it.
   stub (comment strip + word boundary + call check);
   scanning the repo's materials/ tree is Qt/build
   wiring catch-up.
-- Alignment (cycle 451): the audit-redaction form
-  above is the canonical `password=***` — shipped
-  `McpPolicyController.summarizeArguments` and the
-  E-test assertion agree exact via PAT; see
+- Alignment (cycle 451, superseded): the
+  audit-redaction form above is the canonical
+  `password=[REDACTED]` — Android ffc5db73 harmonized
+  both MCP sides to the house form (the earlier
+  star-mask/angle-bracket split was a
+  display-redaction artifact); see
   docs/C451-BUILD-MANIFEST-PARAMETERS.md.
 
 ## Pending / catch-up

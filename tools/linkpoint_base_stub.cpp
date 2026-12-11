@@ -50994,7 +50994,7 @@ LpStatus lp_mcp_summarize_entry(const char*key,
  std::string k=c445_lower(key);
  std::string v;
  if(k.find("password")!=std::string::npos||
-  k.find("token")!=std::string::npos)v="***";
+  k.find("token")!=std::string::npos)v="[REDACTED]";
  else v=std::string(value_repr).substr(0,48);
  return c445_copy(std::string(key)+"="+v,buf,cap);}
 LpStatus lp_mcp_audit_plan(int32_t client_len,
@@ -52522,7 +52522,7 @@ LpStatus lp_c449_string(int32_t index,const char**out){
   "teleport_banner_history_toggle",
   "teleport_banner_history_search","mcp_lan_enabled",
   "https://mcp.linkpoint.example/mcp","dropActive",
-  "material.uv0","material.uv1","password=***",
+  "material.uv0","material.uv1","password=[REDACTED]",
   "mcp_response","pong","linkpoint://app/state",
   "linkpoint://app/diagnostics",
   "linkpoint://app/render-stats"};
@@ -52782,7 +52782,7 @@ LpStatus lp_c449_audit_redact(const char*summary,
  size_t p=s.find("password=");
  if(p!=std::string::npos){
   size_t e=s.find_first_of(" \t,;}",p+9);
-  s=s.substr(0,p+9)+"***"+
+  s=s.substr(0,p+9)+"[REDACTED]"+
    (e==std::string::npos?"":s.substr(e));}
  std::snprintf(buf,cap,"%s",s.c_str());return LP_OK;}
 LpStatus lp_c449_image_content_plan(int32_t has_image,
@@ -52901,7 +52901,7 @@ LpStatus lp_c451_manifest_string(int32_t index,
   "CMAKE_AUTOMOC",
   "include/linkpoint_linux/LoginDialog.h",
   "include/linkpoint_linux/SessionController.h",
-  "tools/linkpoint_base_stub.cpp","password=***",
+  "tools/linkpoint_base_stub.cpp","password=[REDACTED]",
   "build_manifest_harness"};
  if(!out||index<0||index>=8)
   return LP_INVALID_ARGUMENT;
@@ -52922,7 +52922,7 @@ LpStatus lp_c451_manifest_plan(int32_t targets,
  return LP_OK;}
 LpStatus lp_c451_redaction_canonical(const char**out){
  if(!out)return LP_INVALID_ARGUMENT;
- *out="***";return LP_OK;}
+ *out="[REDACTED]";return LP_OK;}
 
 
 } // extern "C"

@@ -7,8 +7,9 @@
  * Q_OBJECT headers in the app target's sources, and
  * the Qt app target honestly guarded (no Qt build is
  * claimed — Qt 6 is absent on this VM). Also pins the
- * C449 canonical audit-redaction form "***" (Android
- * shipped summarizeArguments + E-test, exact via PAT).
+ * C449 canonical audit-redaction form "[REDACTED]"
+ * (Android ffc5db73 harmonized both MCP sides to the
+ * house form; supersedes the star-mask).
  * Run from the repo root, like the other file-reading
  * harnesses. Pure manifest/contract check; no Qt,
  * socket, or session verb. */
@@ -75,7 +76,7 @@ int main() {
     lp_c451_manifest_string(0, &s);
     cks("sole manifest", s, "CMakeLists.txt");
     lp_c451_manifest_string(6, &s);
-    cks("canonical pin", s, "password=***");
+    cks("canonical pin", s, "password=[REDACTED]");
     int32_t refs = -1, ok = -1;
     ck("plan rc", lp_c451_manifest_plan(179,179,179,1,178,0,0,
       &refs, &ok), LP_OK);
@@ -91,10 +92,10 @@ int main() {
     ck("plan include-gap not ok", ok, 0);
     ck("plan null", lp_c451_manifest_plan(179,179,179,1,178,0,0,
       nullptr, &ok), LP_INVALID_ARGUMENT); }
-  /* C449 canonical redaction: shipped code + E-test agree */
+  /* C449 canonical redaction: ffc5db73 house form */
   { const char* canon = nullptr;
     ck("canon rc", lp_c451_redaction_canonical(&canon), LP_OK);
-    cks("canon is three stars", canon, "***");
+    cks("canon is house form", canon, "[REDACTED]");
     ck("canon null", lp_c451_redaction_canonical(nullptr),
       LP_INVALID_ARGUMENT);
     char red[256];
@@ -104,13 +105,13 @@ int main() {
     ck("c449 secret absent",
       std::strstr(red, "SuperSecretPassword123") ? 0 : 1, 1);
     ck("c449 canonical present",
-      std::strstr(red, "password=***") ? 1 : 0, 1);
+      std::strstr(red, "password=[REDACTED]") ? 1 : 0, 1);
     char buf[256];
     lp_mcp_summarize_entry("password", "\"hunter2\"",
       buf, sizeof buf);
-    cks("c445 summarize agrees", buf, "password=***");
+    cks("c445 summarize agrees", buf, "password=[REDACTED]");
     const char* s = nullptr; lp_c449_string(26, &s);
-    cks("c449 string table canonical", s, "password=***"); }
+    cks("c449 string table canonical", s, "password=[REDACTED]"); }
   /* The manifest itself, read from the repo root */
   std::string cm = slurp("CMakeLists.txt");
   ck("manifest readable from repo root", cm.empty() ? 0 : 1, 1);

@@ -90,7 +90,7 @@ for real by the labelled stub, checked by
   100 newest-first, client take(40), summary take(160), note
   take(120), ids take(12)/take(10); argument summary redacts
   any key containing `password`/`token` (case-insensitive) to
-  `***`, other values repr take(48), empty args
+  `[REDACTED]`, other values repr take(48), empty args
   `(no arguments)`.
 
 ## Linux parameters (translation, not copy)
@@ -127,6 +127,10 @@ for real by the labelled stub, checked by
   nested secrets or differently-named credential fields are
   not — flagged, not silently "improved", so parity stays
   honest. Same for Origin public-host handling above.
+  Form superseded cycle 451: Android ffc5db73 harmonized
+  both MCP sides to the house form `[REDACTED]`
+  (BugReportModels/ErrorRecoveryManager), replacing the
+  star-mask mirrored here originally.
 
 ## Not mirrored (catch-up)
 

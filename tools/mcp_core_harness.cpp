@@ -459,11 +459,11 @@ int main(){
  /* audit redaction + caps */
  {char buf[256];
   lp_mcp_summarize_entry("password","\"hunter2\"",buf,sizeof buf);
-  cks("password redacted",buf,"password=***");
+  cks("password redacted",buf,"password=[REDACTED]");
   lp_mcp_summarize_entry("bearerToken","\"abc\"",buf,sizeof buf);
-  cks("token redacted",buf,"bearerToken=***");
+  cks("token redacted",buf,"bearerToken=[REDACTED]");
   lp_mcp_summarize_entry("PASSWORD","\"x\"",buf,sizeof buf);
-  cks("password ci",buf,"PASSWORD=***");
+  cks("password ci",buf,"PASSWORD=[REDACTED]");
   lp_mcp_summarize_entry("query","\"club\"",buf,sizeof buf);
   cks("plain entry",buf,"query=\"club\"");
   std::string big(80,'y');
