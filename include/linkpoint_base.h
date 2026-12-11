@@ -59533,6 +59533,220 @@ LpStatus lp_map_search_constant(int32_t index, int64_t* out);
 LpStatus lp_map_search_string(int32_t index,
     const char** out_text);
 
+
+/* ---- C434: persistent notification center drawer,
+ * LoadURL, script debit caution modal (Android PR76
+ * f8a07de4, 15 files +2645/-58). Linux: no Qt
+ * notification surface in src/ — pure contract for a
+ * future Qt dockable drawer + modal dialogs in desktop
+ * parameters (mouse/keyboard, Esc closes, focus trap;
+ * never touch gestures), contract-only labelled
+ * (D-C434-1). No Qt/session/HTTP/socket/browser verb
+ * declared; opening a link is the shell's
+ * QDesktopServices::openUrl after explicit confirm.
+ * Wire: AlertMessage Low 134 Trusted Unencoded
+ * (Message str1, AlertInfo count u8 + key/value str1
+ * pairs, truncated pairs tolerated); AgentAlertMessage
+ * Low 135 (AgentID uuid, Modal bool, Message str1);
+ * LoadURL Low 194 Trusted Zerocoded (ObjectName str1,
+ * ObjectID, OwnerID, OwnerIsGroup bool, Message str1,
+ * URL str1). EventQueueGet AlertMessage/
+ * AgentAlertMessage (AlertData[0].Message/Modal, Modal
+ * bool|number|string) and LoadURL (Data[0] same fields)
+ * feed the same record path. IM dialogs: MESSAGE_BOX 1
+ * (modal alert), GOTO_URL 28, FROM_TASK_AS_ALERT 31
+ * (object alert, non-modal); blank text dropped.
+ * Typing start/stop maintain typingPeers (null sender
+ * ignored, cleared on logout) and NEVER create a
+ * friendship offer (PR76 fixes that misroute); IM pane
+ * shows "<name> is typing...".
+ * Model: categories ACTIONABLE/LINKS/ALERTS; kinds
+ * SCRIPT_PERMISSION/WEB_LINK/OFFER/SCRIPT_DIALOG/
+ * SIMULATOR_ALERT; statuses UNREAD/READ/RESOLVED/
+ * DISMISSED/EXPIRED; active = UNREAD|READ, history =
+ * the rest. Record fields id/category/kind/title/
+ * subtitle/body/timestampMs/status/resolutionSummary/
+ * requiresCaution/modal/url/host/senderId/senderName/
+ * senderIsObject/referenceId/sessionBound. Newest
+ * first, dedupe by id (new replaces), cap 200
+ * (MAX_HISTORY) on add/mutate/encode/decode/restore.
+ * Persistence per agent: key "notifications_<agentId>",
+ * JSON {items, doNotDisturb}, ignoreUnknownKeys +
+ * encodeDefaults; blank/corrupt decode = null (empty
+ * feed, DND off); accounts isolated. Restore: active
+ * sessionBound -> EXPIRED "Expired (previous session)"
+ * (persist iff changed), DND restored, unread recount.
+ * Logout: active sessionBound -> EXPIRED "Expired
+ * (logged out)", persist, then feed/unread/DND cleared
+ * in memory. Mutations: markRead UNREAD->READ only;
+ * markAllRead; dismiss active->DISMISSED (summary
+ * "Dismissed" unless set); markWebLinkOpened ->
+ * RESOLVED "Opened" unconditionally; clearRead keeps
+ * only UNREAD; resolve-by-reference only active
+ * matches. Every mutation recounts unread + persists.
+ * Sources: alerts (title Simulator/Object Alert,
+ * system "[title . subtitle] body" or "[title] body",
+ * sessionBound=false); LoadURL/GOTO_URL (muted object,
+ * or muted non-group non-null owner, suppresses
+ * entirely; title Web Link Request, sender object,
+ * host only when valid, system "[Web Link] ...");
+ * script permission/dialog (ACTIONABLE, sessionBound,
+ * ref perm:<task>:<item>:<questions> /
+ * dlg:<object>:<channel>:<receivedAt>); offers
+ * (ACTIONABLE, ref = offer id, sessionBound only
+ * Lure/TeleportRequest; titles per offer kind).
+ * Script permissions (llscriptruntimeperms.h): 19
+ * labels in bit order 0x2..0x80000 (see string table
+ * 8..26; NOTE Android remapped Change Links 0x80,
+ * Override Animations 0x8000, Return Objects 0x10000
+ * vs the old table); unknown/zero -> fallback
+ * "Script Permission (0x<hex>)". Caution mask =
+ * PERM_DEBIT 0x2 | PERM_PRIVILEGED_DEBIT 0x80000;
+ * debit = 0x2 only. Answer: grant sends questions,
+ * deny sends 0; audit "[Script Security Audit] " if
+ * caution else "[Script Permissions] ", "<Granted|
+ * Denied> <perms> for <object|Scripted Object>
+ * (Owner: <owner|Unknown>)"; notification RESOLVED
+ * with summary Granted/Denied. Offer accept RESOLVED
+ * "Accepted", decline DISMISSED "Declined"; dialog
+ * reply RESOLVED "Selected: <label>"/"Replied",
+ * dismiss DISMISSED "Dismissed".
+ * LoadUrlValidator: trim; empty -> "Empty URL"; any
+ * whitespace/ISO control -> invalid-characters reason;
+ * unparseable -> "Malformed URL"; no scheme ->
+ * "Missing URL scheme"; scheme (lowercased) not
+ * http/https -> unsupported-scheme reason (javascript/
+ * file/data/intent/secondlife all rejected); blank
+ * host -> host reason. Valid keeps trimmed URL +
+ * scheme + host. GOTO_URL payload: binaryBucket UTF-8
+ * NUL-trimmed URL wins (prompt = trimmed message);
+ * else first https?://\S+ in message, trailing .,;) 
+ * stripped, prompt = message minus match trimmed;
+ * else prompt only, empty URL.
+ * UI contract: bell in every shell header + compact
+ * badge in Zen; badge hidden at 0, count, "99+" over
+ * 99; DND swaps bell to notifications-off, a11y
+ * "Notifications[, N unread][, caution][, Do Not
+ * Disturb enabled]"; caution present = error tint.
+ * Drawer: title Notifications, Clear Read, DND switch,
+ * filter tabs All/Actionable/Links/Alerts (category
+ * match), cards newest-first with live-queue actions
+ * by referenceId, Dismiss row. DND suppresses
+ * non-caution popup banners (offers/dialogs/script
+ * banner) but still queues; caution script modal
+ * ALWAYS shows (first caution prompt; dismiss = Deny;
+ * Deny emphasised/bold, Grant outlined; max width
+ * 440, targets >= 48). LoadURL modal: "Open External
+ * Web Link?", From/body, destination host + full URL,
+ * outside-browser warning, Cancel / Open Link (open
+ * only when valid, marks opened, then external
+ * browser); invalid shows "Blocked unsafe link:
+ * <reason>" and no open action. D-C434-2: Android
+ * dialog metrics are dp; Linux Qt uses px at 1x.
+ * D-C434-3: validator host extraction is java.net.URI
+ * semantics; Qt QUrl must reject the same vectors.
+ * D-C434-4: no auto-open ever — confirm modal is
+ * mandatory even for https. D-C434-5: typing dialog
+ * codes are pre-existing base constants, not in PR76.
+ * D-C434-6: markWebLinkOpened resolves even a
+ * dismissed card (mirrored as-is). */
+typedef enum LpNotifCategory { LP_NOTIF_ACTIONABLE=0,
+    LP_NOTIF_LINKS=1, LP_NOTIF_ALERTS=2 } LpNotifCategory;
+typedef enum LpNotifKind { LP_NOTIF_SCRIPT_PERMISSION=0,
+    LP_NOTIF_WEB_LINK=1, LP_NOTIF_OFFER=2,
+    LP_NOTIF_SCRIPT_DIALOG=3,
+    LP_NOTIF_SIMULATOR_ALERT=4 } LpNotifKind;
+typedef enum LpNotifStatus { LP_NOTIF_UNREAD=0,
+    LP_NOTIF_READ=1, LP_NOTIF_RESOLVED=2,
+    LP_NOTIF_DISMISSED=3, LP_NOTIF_EXPIRED=4 } LpNotifStatus;
+typedef struct LpNotifWireStep { int32_t low_id;
+    int32_t zerocoded; int32_t field_count; } LpNotifWireStep;
+LpStatus lp_notif_wire(int32_t kind, LpNotifWireStep* out);
+/* kind 0 AlertMessage 1 AgentAlertMessage 2 LoadURL */
+LpStatus lp_notif_im_dialog(int32_t kind, int32_t* out_code);
+/* kind 0 MESSAGE_BOX 1 GOTO_URL 2 FROM_TASK_AS_ALERT */
+LpStatus lp_notif_category_of_kind(int32_t kind,
+    int32_t* out_category);
+typedef struct LpNotifStatusStep { int32_t status;
+    int32_t is_active; int32_t kept_by_clear_read;
+    int32_t summary_kind; } LpNotifStatusStep;
+/* action 0 mark-read 1 mark-all 2 dismiss 3 web-opened
+ * 4 expire-restore 5 expire-logout 6 resolve-ref;
+ * summary_kind 0 keep 1 Dismissed 2 Opened 3 Expired
+ * (previous session) 4 Expired (logged out) */
+LpStatus lp_notif_status_step(int32_t status, int32_t action,
+    int32_t session_bound, int32_t has_summary,
+    LpNotifStatusStep* out);
+LpStatus lp_notif_filter_match(int32_t tab, int32_t category,
+    int32_t* out_match); /* tab 0 All 1..3 categories */
+typedef struct LpNotifBadgeStep { int32_t label_kind;
+    /* 0 hidden 1 count 2 99+ */ int32_t dnd_icon;
+    int32_t caution_tint; } LpNotifBadgeStep;
+LpStatus lp_notif_badge(int32_t unread, int32_t dnd,
+    int32_t has_caution, LpNotifBadgeStep* out);
+typedef struct LpNotifPermissionStep { int32_t caution;
+    int32_t debit; int32_t label_count; int32_t fallback;
+} LpNotifPermissionStep;
+LpStatus lp_notif_permission_step(int32_t questions,
+    LpNotifPermissionStep* out);
+LpStatus lp_notif_permission_label(int32_t index,
+    int32_t* out_bit, int32_t* out_string_index);
+typedef struct LpNotifUrlStep { int32_t valid;
+    int32_t reason_string_index; } LpNotifUrlStep;
+/* scheme 0 none 1 https 2 http 3 other */
+LpStatus lp_notif_loadurl_validate(int32_t empty,
+    int32_t ws_or_control, int32_t malformed,
+    int32_t scheme, int32_t host_blank,
+    LpNotifUrlStep* out);
+LpStatus lp_notif_goto_url_step(int32_t bucket_nonempty,
+    int32_t message_match, int32_t* out_source);
+/* source 0 bucket 1 message-regex 2 none */
+typedef struct LpNotifRecordStep { int32_t category;
+    int32_t session_bound; int32_t sender_is_object;
+    int32_t suppressed; } LpNotifRecordStep;
+/* offer_kind 0 Lure 1 TeleportRequest 2 Friend
+ * 3 Inventory 4 GroupInvitation (kind==OFFER only);
+ * muted flags apply to WEB_LINK only */
+LpStatus lp_notif_record_step(int32_t kind,
+    int32_t offer_kind, int32_t offer_is_task,
+    int32_t muted_object, int32_t muted_owner,
+    int32_t owner_is_group, int32_t owner_null,
+    LpNotifRecordStep* out);
+typedef struct LpNotifMutateStep { int32_t new_count;
+    int32_t recount_unread; int32_t persist;
+} LpNotifMutateStep;
+LpStatus lp_notif_add_step(int32_t count, int32_t duplicate_id,
+    LpNotifMutateStep* out);
+typedef struct LpNotifRestoreStep { int32_t expired;
+    int32_t persist; int32_t feed_cleared;
+    int32_t dnd_restored; } LpNotifRestoreStep;
+/* phase 0 restore 1 logout; stored_null (restore) /
+ * agent_null (logout) in flag */
+LpStatus lp_notif_restore_step(int32_t phase,
+    int32_t session_bound, int32_t active, int32_t flag,
+    LpNotifRestoreStep* out);
+typedef struct LpNotifBannerStep { int32_t show_caution_modal;
+    int32_t show_banner; int32_t queued; } LpNotifBannerStep;
+LpStatus lp_notif_banner_step(int32_t dnd, int32_t caution,
+    LpNotifBannerStep* out);
+typedef struct LpNotifAnswerStep { int32_t answer_is_questions;
+    int32_t audit_caution_prefix; int32_t summary_granted;
+} LpNotifAnswerStep;
+LpStatus lp_notif_answer_step(int32_t grant, int32_t caution,
+    LpNotifAnswerStep* out);
+typedef struct LpNotifTypingStep { int32_t add_peer;
+    int32_t remove_peer; int32_t creates_friend_offer;
+} LpNotifTypingStep;
+/* dialog 0 start 1 stop 2 other */
+LpStatus lp_notif_typing_step(int32_t dialog,
+    int32_t from_null, LpNotifTypingStep* out);
+LpStatus lp_notif_constant(int32_t index, int64_t* out);
+/* 0 MAX_HISTORY 200 1 badge cap 99 2 modal max 440
+ * 3 min target 48 4 caution mask 0x80002 5 debit 0x2
+ * 6 privileged debit 0x80000 7 filter tabs 4
+ * 8 permission labels 19 */
+LpStatus lp_notif_string(int32_t index, const char** out_text);
+
 }
 #endif
 

@@ -47580,4 +47580,304 @@ LpStatus lp_map_search_string(int32_t index,
     return LP_OK;
 }
 
+
+/* ---- C434 notification center / LoadURL / debit ---- */
+LpStatus lp_notif_wire(int32_t kind, LpNotifWireStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    static const LpNotifWireStep kW[3] = {
+        {134,0,2},{135,0,3},{194,1,6}};
+    if (kind < 0 || kind > 2) return LP_INVALID_ARGUMENT;
+    *out = kW[kind]; return LP_OK;
+}
+LpStatus lp_notif_im_dialog(int32_t kind, int32_t* out_code) {
+    if (!out_code) return LP_INVALID_ARGUMENT;
+    static const int32_t kC[3] = {1,28,31};
+    if (kind < 0 || kind > 2) return LP_INVALID_ARGUMENT;
+    *out_code = kC[kind]; return LP_OK;
+}
+LpStatus lp_notif_category_of_kind(int32_t kind,
+    int32_t* out_category) {
+    if (!out_category) return LP_INVALID_ARGUMENT;
+    static const int32_t kC[5] = {0,1,0,0,2};
+    if (kind < 0 || kind > 4) return LP_INVALID_ARGUMENT;
+    *out_category = kC[kind]; return LP_OK;
+}
+LpStatus lp_notif_status_step(int32_t status, int32_t action,
+    int32_t session_bound, int32_t has_summary,
+    LpNotifStatusStep* out) {
+    if (!out || status < 0 || status > 4 ||
+        action < 0 || action > 6) return LP_INVALID_ARGUMENT;
+    const int32_t active =
+        (status == LP_NOTIF_UNREAD || status == LP_NOTIF_READ);
+    out->status = status; out->summary_kind = 0;
+    switch (action) {
+    case 0: case 1:
+        if (status == LP_NOTIF_UNREAD) out->status = LP_NOTIF_READ;
+        break;
+    case 2:
+        if (active) { out->status = LP_NOTIF_DISMISSED;
+            if (!has_summary) out->summary_kind = 1; }
+        break;
+    case 3:
+        out->status = LP_NOTIF_RESOLVED; out->summary_kind = 2;
+        break;
+    case 4: case 5:
+        if (session_bound && active) {
+            out->status = LP_NOTIF_EXPIRED;
+            if (!has_summary)
+                out->summary_kind = (action == 4) ? 3 : 4;
+        }
+        break;
+    case 6:
+        if (active) out->status = LP_NOTIF_RESOLVED;
+        break;
+    }
+    out->is_active = (out->status == LP_NOTIF_UNREAD ||
+        out->status == LP_NOTIF_READ) ? 1 : 0;
+    out->kept_by_clear_read =
+        (out->status == LP_NOTIF_UNREAD) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_notif_filter_match(int32_t tab, int32_t category,
+    int32_t* out_match) {
+    if (!out_match || tab < 0 || tab > 3 ||
+        category < 0 || category > 2)
+        return LP_INVALID_ARGUMENT;
+    *out_match = (tab == 0 || tab - 1 == category) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_notif_badge(int32_t unread, int32_t dnd,
+    int32_t has_caution, LpNotifBadgeStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->label_kind = unread <= 0 ? 0 : unread > 99 ? 2 : 1;
+    out->dnd_icon = dnd ? 1 : 0;
+    out->caution_tint = has_caution ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_notif_permission_step(int32_t questions,
+    LpNotifPermissionStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    int32_t n = 0;
+    for (int32_t i = 1; i <= 19; i++)
+        if (questions & (1 << i)) n++;
+    out->caution = (questions & 0x80002) ? 1 : 0;
+    out->debit = (questions & 0x2) ? 1 : 0;
+    out->label_count = n;
+    out->fallback = n == 0 ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_notif_permission_label(int32_t index,
+    int32_t* out_bit, int32_t* out_string_index) {
+    if (!out_bit || !out_string_index || index < 0 || index > 18)
+        return LP_INVALID_ARGUMENT;
+    *out_bit = 1 << (index + 1);
+    *out_string_index = 8 + index;
+    return LP_OK;
+}
+LpStatus lp_notif_loadurl_validate(int32_t empty,
+    int32_t ws_or_control, int32_t malformed,
+    int32_t scheme, int32_t host_blank,
+    LpNotifUrlStep* out) {
+    if (!out || scheme < 0 || scheme > 3)
+        return LP_INVALID_ARGUMENT;
+    out->valid = 0;
+    if (empty) out->reason_string_index = 28;
+    else if (ws_or_control) out->reason_string_index = 29;
+    else if (malformed) out->reason_string_index = 30;
+    else if (scheme == 0) out->reason_string_index = 31;
+    else if (scheme == 3) out->reason_string_index = 32;
+    else if (host_blank) out->reason_string_index = 33;
+    else { out->valid = 1; out->reason_string_index = -1; }
+    return LP_OK;
+}
+LpStatus lp_notif_goto_url_step(int32_t bucket_nonempty,
+    int32_t message_match, int32_t* out_source) {
+    if (!out_source) return LP_INVALID_ARGUMENT;
+    *out_source = bucket_nonempty ? 0 : message_match ? 1 : 2;
+    return LP_OK;
+}
+LpStatus lp_notif_record_step(int32_t kind,
+    int32_t offer_kind, int32_t offer_is_task,
+    int32_t muted_object, int32_t muted_owner,
+    int32_t owner_is_group, int32_t owner_null,
+    LpNotifRecordStep* out) {
+    if (!out || kind < 0 || kind > 4 ||
+        offer_kind < 0 || offer_kind > 4)
+        return LP_INVALID_ARGUMENT;
+    static const int32_t kC[5] = {0,1,0,0,2};
+    out->category = kC[kind];
+    out->suppressed = 0; out->sender_is_object = 0;
+    out->session_bound =
+        (kind == LP_NOTIF_SCRIPT_PERMISSION ||
+         kind == LP_NOTIF_SCRIPT_DIALOG) ? 1 : 0;
+    if (kind == LP_NOTIF_WEB_LINK) {
+        out->sender_is_object = 1;
+        if (muted_object || (!owner_is_group && !owner_null &&
+            muted_owner)) out->suppressed = 1;
+    }
+    if (kind == LP_NOTIF_OFFER) {
+        out->session_bound =
+            (offer_kind == 0 || offer_kind == 1) ? 1 : 0;
+        out->sender_is_object =
+            (offer_kind == 3 && offer_is_task) ? 1 : 0;
+    }
+    if (kind == LP_NOTIF_SCRIPT_PERMISSION ||
+        kind == LP_NOTIF_SCRIPT_DIALOG)
+        out->sender_is_object = 1;
+    return LP_OK;
+}
+LpStatus lp_notif_add_step(int32_t count, int32_t duplicate_id,
+    LpNotifMutateStep* out) {
+    if (!out || count < 0) return LP_INVALID_ARGUMENT;
+    int32_t n = count + (duplicate_id ? 0 : 1);
+    if (n > 200) n = 200;
+    out->new_count = n;
+    out->recount_unread = 1; out->persist = 1;
+    return LP_OK;
+}
+LpStatus lp_notif_restore_step(int32_t phase,
+    int32_t session_bound, int32_t active, int32_t flag,
+    LpNotifRestoreStep* out) {
+    if (!out || phase < 0 || phase > 1)
+        return LP_INVALID_ARGUMENT;
+    out->expired = (session_bound && active && !flag) ? 1 : 0;
+    if (phase == 0) {
+        out->persist = out->expired;
+        out->feed_cleared = flag ? 1 : 0;
+        out->dnd_restored = flag ? 0 : 1;
+        if (flag) out->expired = 0;
+    } else {
+        out->persist = flag ? 0 : 1;
+        out->feed_cleared = flag ? 0 : 1;
+        out->dnd_restored = 0;
+        if (flag) out->expired = 0;
+    }
+    return LP_OK;
+}
+LpStatus lp_notif_banner_step(int32_t dnd, int32_t caution,
+    LpNotifBannerStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->show_caution_modal = caution ? 1 : 0;
+    out->show_banner = (!caution && !dnd) ? 1 : 0;
+    out->queued = 1;
+    return LP_OK;
+}
+LpStatus lp_notif_answer_step(int32_t grant, int32_t caution,
+    LpNotifAnswerStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->answer_is_questions = grant ? 1 : 0;
+    out->audit_caution_prefix = caution ? 1 : 0;
+    out->summary_granted = grant ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_notif_typing_step(int32_t dialog,
+    int32_t from_null, LpNotifTypingStep* out) {
+    if (!out || dialog < 0 || dialog > 2)
+        return LP_INVALID_ARGUMENT;
+    out->add_peer = (dialog == 0 && !from_null) ? 1 : 0;
+    out->remove_peer = (dialog == 1 && !from_null) ? 1 : 0;
+    out->creates_friend_offer = 0;
+    return LP_OK;
+}
+LpStatus lp_notif_constant(int32_t index, int64_t* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    static const int64_t kC[] = {200,99,440,48,0x80002,0x2,
+        0x80000,4,19};
+    if (index < 0 || index >= 9) return LP_INVALID_ARGUMENT;
+    *out = kC[index]; return LP_OK;
+}
+LpStatus lp_notif_string(int32_t index,
+    const char** out_text) {
+    if (!out_text) return LP_INVALID_ARGUMENT;
+    static const char* const kStrings[] = {
+        "All",
+        "Actionable",
+        "Links",
+        "Alerts",
+        "Notifications",
+        "Clear Read",
+        "Do Not Disturb",
+        "notifications_%s",
+        "Debit L$",
+        "Take Controls",
+        "Remap Controls",
+        "Animate Avatar",
+        "Attach to Avatar",
+        "Release Ownership",
+        "Change Links",
+        "Change Joints",
+        "Change Permissions",
+        "Track Camera",
+        "Control Camera",
+        "Teleport",
+        "Experience",
+        "Manage Estate",
+        "Override Animations",
+        "Return Objects",
+        "Force Sit Avatar",
+        "Change Environment",
+        "Transfer L$ (Elevated)",
+        "Script Permission (0x%x)",
+        "Empty URL",
+        "URL contains invalid whitespace or control characters",
+        "Malformed URL",
+        "Missing URL scheme",
+        "Unsupported scheme '%s' (only https and http are allowed)",
+        "URL must include a destination host",
+        "Open External Web Link?",
+        "Destination host: %s",
+        "This link will open in your device browser outside Linkpoint. Verify the host before continuing.",
+        "Blocked unsafe link: %s",
+        "Cancel",
+        "Open Link",
+        "L$ Debit Permission Warning",
+        "Elevated Script Permission Warning",
+        "Script Permission Request",
+        "Granting Debit L$ lets this script take L$ from your account. Deny unless you trust the owner.",
+        "This script requests elevated permissions (%s). Deny unless you trust the owner.",
+        "Requests: %s",
+        "Grant",
+        "Deny",
+        "Scripted Object",
+        "Unknown",
+        "Web Link Request",
+        "[Web Link] %s sent a link (%s): %s",
+        "[Web Link] %s sent a link: %s",
+        "Simulator Alert",
+        "Object Alert",
+        "Script Dialog",
+        "Script menu awaiting response",
+        "Teleport Offer",
+        "Teleport Request",
+        "Friendship Offer",
+        "Inventory Offer",
+        "Object Inventory Offer",
+        "Group Invitation",
+        "Dismissed",
+        "Opened",
+        "Expired (previous session)",
+        "Expired (logged out)",
+        "Granted",
+        "Denied",
+        "Accepted",
+        "Declined",
+        "Selected: %s",
+        "Replied",
+        "[Script Security Audit] %s %s for %s (Owner: %s)",
+        "[Script Permissions] %s %s for %s (Owner: %s)",
+        "%s is typing\xE2\x80\xA6",
+        "99+",
+        ", Do Not Disturb enabled",
+        "perm:%s:%s:%d",
+        "dlg:%s:%d:%lld",
+        "notif_offer:%s",
+        "alert:%lld:%lld",
+        "url:%lld:%lld",
+    };
+    if (index < 0 ||
+        index >= (int32_t)(sizeof(kStrings)/sizeof(kStrings[0])))
+        return LP_INVALID_ARGUMENT;
+    *out_text = kStrings[index]; return LP_OK;
+}
+
 } // extern "C"

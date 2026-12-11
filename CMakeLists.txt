@@ -3033,3 +3033,15 @@ add_executable(map_search_teleport_harness
     tools/map_search_teleport_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(map_search_teleport_harness PRIVATE include)
+
+# notification_center_harness — mirror cycle 434
+# (Dec 10, 2026): Android PR76 f8a07de4 persistent
+# notification center drawer, LoadURL, script debit
+# caution modal. Pure resolvers computed FOR REAL by
+# the stub; NO Qt/session/HTTP/socket/browser verb
+# (D-C434-1). CONTRACT CHECK ONLY (see
+# docs/C434-NOTIFICATION-CENTER-PARAMETERS.md).
+add_executable(notification_center_harness
+    tools/notification_center_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(notification_center_harness PRIVATE include)
