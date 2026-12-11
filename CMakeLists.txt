@@ -46,7 +46,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/RlvaEngine.h
         include/linkpoint_linux/LocalizationCatalog.h
         include/linkpoint_linux/LocalizationCallSites.h
-        include/linkpoint_linux/Math.h)
+        include/linkpoint_linux/Math.h
+        include/linkpoint_linux/InventoryStreaming.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -3362,3 +3363,11 @@ add_executable(math_harness
     tools/math_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(math_harness PRIVATE include)
+
+# inventory_streaming_harness — mirror cycle 461:
+# Android PR #117A core streaming/CRC/buy. Qt-free
+# contract; NO Qt build claimed (docs/C461-*).
+add_executable(inventory_streaming_harness
+    tools/inventory_streaming_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(inventory_streaming_harness PRIVATE include)

@@ -20,6 +20,7 @@
 #include "linkpoint_linux/LocalizationCatalog.h"
 #include "linkpoint_linux/LocalizationCallSites.h"
 #include "linkpoint_linux/Math.h"
+#include "linkpoint_linux/InventoryStreaming.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53463,5 +53464,20 @@ LpStatus lp_c459_compute_smooth_normals(const float*pos,int32_t pc,const int32_t
 LpStatus lp_c459_math_constant(int32_t index,int64_t*out){static const int64_t v[]={22,217,171,20};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
 LpStatus lp_c459_math_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/Math.h","math_harness","core/src/main/kotlin/app/linkpoint/core/scene/Math.kt"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c459_math_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+
+
+LpStatus lp_c461_invstream_constant(int32_t index,int64_t*out){static const int64_t v[]={267,281,102,64,50,6};if(!out||index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c461_invstream_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/InventoryStreaming.h","inventory_streaming_harness","core/src/test/kotlin/app/linkpoint/core/InventoryStreamingAndShoppingTest.kt"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c461_invstream_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::invstream::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c461_buy_validate(int32_t connected,int32_t sale_type,int32_t sale_price,int32_t has_balance,int32_t balance,int32_t*out_kind){
+ if(!out_kind)return LP_INVALID_ARGUMENT;
+ linkpoint::invstream::InventoryState st;
+ auto d=linkpoint::invstream::decideBuy(connected!=0,st,sale_type,sale_price,
+   has_balance?std::optional<int32_t>(balance):std::nullopt,true);
+ *out_kind = d.kind==linkpoint::invstream::BuyKind::Sent?0:
+   d.kind==linkpoint::invstream::BuyKind::InsufficientBalance?1:
+   d.kind==linkpoint::invstream::BuyKind::InvalidSale?2:3;
+ return LP_OK;}
+LpStatus lp_c461_parse_sale_type(const char*raw,int32_t*out){if(!raw||!out)return LP_INVALID_ARGUMENT;*out=linkpoint::invstream::parseSaleTypeString(raw);return LP_OK;}
 
 } // extern "C"

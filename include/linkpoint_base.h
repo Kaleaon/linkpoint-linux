@@ -63085,6 +63085,15 @@ LpStatus lp_c459_math_constant(int32_t index,int64_t*out);
 LpStatus lp_c459_math_string(int32_t index,const char**out);
 LpStatus lp_c459_math_plan(int32_t vec_quat_exact,int32_t eps_defaults_distinct,int32_t smoothstep_guard,int32_t trs_column_major,int32_t array_in_place,int32_t normals_fallbacks,int32_t aurora_deduped,int32_t qt_wiring_pending,int32_t*out_ok);
 
+/* ---- cycle 461 inventory streaming/CRC/buy (PR #117A core) ----
+ * Exact Qt-free in include/linkpoint_linux/InventoryStreaming.h
+ * (D-C461-1..6); 117B UI excluded. Qt/session wiring pending. */
+LpStatus lp_c461_invstream_constant(int32_t index,int64_t*out);
+LpStatus lp_c461_invstream_string(int32_t index,const char**out);
+LpStatus lp_c461_invstream_plan(int32_t streaming,int32_t crc,int32_t rez,int32_t buy,int32_t fetch_meta,int32_t sale_reset,int32_t ui_excluded,int32_t qt_pending,int32_t*out_ok);
+LpStatus lp_c461_buy_validate(int32_t connected,int32_t sale_type,int32_t sale_price,int32_t has_balance,int32_t balance,int32_t*out_kind);
+LpStatus lp_c461_parse_sale_type(const char*raw,int32_t*out);
+
 }
 #endif
 
