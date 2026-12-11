@@ -13,6 +13,7 @@
  * not the login.
  */
 #include "linkpoint_base.h"
+#include "linkpoint_linux/XmlGuard.h"
 
 #include <algorithm>
 #include <cctype>
@@ -52978,6 +52979,63 @@ LpStatus lp_c452_version_compare(const char*a,
   if(pa[i]!=pb[i]){
    *out_cmp=pa[i]<pb[i]?-1:1;return LP_OK;}
  *out_cmp=0;return LP_OK;}
+
+/* ---- cycle 453 XmlSupport XXE (PR #90) ---- */
+LpStatus lp_c453_xml_constant(int32_t index,
+ int64_t*out){
+ /* PR90: 7 files +341/-172, test +221, 5 parse sites,
+  * 3 XXE features, expandEntityReferences off,
+  * escapeQuotes callers 0; Linux shell XML parsers 0,
+  * guard verdicts 4, predefined entities 5 */
+ static const int64_t v[]={7,341,172,221,5,3,0,0,0,4,5};
+ if(!out||index<0||index>=11)
+  return LP_INVALID_ARGUMENT;
+ *out=v[index];return LP_OK;}
+LpStatus lp_c453_xml_string(int32_t index,
+ const char**out){
+ static const char*s[]={
+  "http://apache.org/xml/features/disallow-doctype-decl",
+  "http://xml.org/sax/features/external-general-entities",
+  "http://xml.org/sax/features/external-parameter-entities",
+  "isExpandEntityReferences = false",
+  "Llsd.parseXml","LoginClient.parseGridInfoXml",
+  "XmlRpc.parseResponse","ColladaToGltfConverter.convert",
+  "MeshUploadEncoder.parseCollada",
+  "The server's response was not valid XML",
+  "Invalid Collada (.dae) XML: ",
+  "No <value> in <param>","No <param> in <params>",
+  "No <name> in <member>","No <data> in <array>",
+  "include/linkpoint_linux/XmlGuard.h",
+  "xml_support_harness"};
+ if(!out||index<0||index>=17)
+  return LP_INVALID_ARGUMENT;
+ *out=s[index];return LP_OK;}
+LpStatus lp_c453_xml_guard(const char*xml,
+ int32_t*out_verdict){
+ if(!xml||!out_verdict)return LP_INVALID_ARGUMENT;
+ *out_verdict=(int32_t)linkpoint::xml::guard(xml);
+ return LP_OK;}
+LpStatus lp_c453_xml_escape(const char*text,
+ int32_t escape_quotes,char*out,int32_t cap,
+ int32_t*out_len){
+ if(!text||!out_len||cap<0)return LP_INVALID_ARGUMENT;
+ std::string e=linkpoint::xml::escapeXml(text,
+  escape_quotes!=0);
+ *out_len=(int32_t)e.size();
+ if(!out||cap<(int32_t)e.size()+1)
+  return LP_INVALID_ARGUMENT;
+ std::memcpy(out,e.c_str(),e.size()+1);
+ return LP_OK;}
+LpStatus lp_c453_xml_plan(int32_t sites_guarded,
+ int32_t sites_total,int32_t entity_resolver,
+ int32_t external_entities,int32_t shared_escape,
+ int32_t direct_children_only,int32_t*out_ok){
+ if(!out_ok||sites_guarded<0||sites_total<0)
+  return LP_INVALID_ARGUMENT;
+ *out_ok=sites_total>0&&sites_guarded==sites_total&&
+  !entity_resolver&&!external_entities&&shared_escape&&
+  direct_children_only?1:0;
+ return LP_OK;}
 
 
 } // extern "C"

@@ -39,7 +39,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         src/SessionController.cpp
         include/linkpoint_linux/LoginDialog.h
         include/linkpoint_linux/SessionController.h
-        include/linkpoint_linux/Version.h)
+        include/linkpoint_linux/Version.h
+        include/linkpoint_linux/XmlGuard.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -3268,3 +3269,15 @@ add_executable(version_metadata_harness
     tools/version_metadata_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(version_metadata_harness PRIVATE include)
+
+# xml_support_harness — mirror cycle 453
+# (Dec 11, 2026): Android PR #90 XmlSupport XXE
+# consolidation. Shell has no XML parser; XmlGuard.h
+# pins the guard-first rule for future Qt XML wiring.
+# Reads real files from the repo root; NO Qt build
+# claimed. CONTRACT CHECK ONLY (see
+# docs/C453-XML-SUPPORT-PARAMETERS.md).
+add_executable(xml_support_harness
+    tools/xml_support_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(xml_support_harness PRIVATE include)

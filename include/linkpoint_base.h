@@ -62658,6 +62658,78 @@ LpStatus lp_c452_version_plan(int32_t cmake_canonical,
 LpStatus lp_c452_version_compare(const char* a,
     const char* b, int32_t* out_cmp);
 
+/* ---- Mirror cycle 453: XmlSupport XXE consolidation
+ * (Android PR #90, merge f089254e, commit 90d3ee76) ----
+ * PR #90 replaced five hand-rolled XXE-hardened DOM
+ * parsers with one internal XmlSupport: features
+ * disallow-doctype-decl=true, external-general-entities
+ * =false, external-parameter-entities=false (each
+ * runCatching — unsupported features are skipped, the
+ * DOCTYPE ban is the load-bearing one),
+ * isExpandEntityReferences=false; childElements /
+ * firstChildByTag / childElementsByTag (direct children
+ * only, document order, exact tag, null parent empty);
+ * escapeXml (& < > always, " ' only with the new
+ * escapeQuotes opt-in no PR #90 caller enables).
+ * Sites: Llsd.parseXml, LoginClient.parseGridInfoXml
+ * (failure -> null), XmlRpc parse (failure ->
+ * IllegalArgumentException "The server's response was
+ * not valid XML"; missing value/param/name/data now
+ * NoSuchElementException with named messages),
+ * ColladaToGltfConverter.convert (failure ->
+ * IllegalArgumentException "Invalid Collada (.dae)
+ * XML: ..."), MeshUploadEncoder.parseCollada (raw
+ * SAXParseException propagates). Escape call sites:
+ * LLSD string/date/key, XML-RPC methodName/string/
+ * member name.
+ * Linux audit: NO XML parser exists in this shell
+ * (no QXmlStreamReader/QDomDocument/tinyxml/pugixml/
+ * libxml/expat in src/, include/, CMakeLists.txt) —
+ * LLSD/XML-RPC/grid-info/Collada parsing is base-side
+ * behind this ABI; QSettings is INI/native, not XML;
+ * i18n .ts <!DOCTYPE TS> is build-time generated
+ * Linguist input, never shell-parsed (D-C453-4).
+ * Credited, verified not assumed: QXmlStreamReader is
+ * non-validating and does not process external parsed
+ * entities or DTD validation (Qt 6 docs), so classic
+ * XXE disclosure would not apply — but it DOES expand
+ * internal DTD entities, so expansion DoS would remain
+ * (only entityExpansionLimit bounds it). Gap fixed:
+ * include/linkpoint_linux/XmlGuard.h (Qt-free,
+ * header-only) implements the PR #90 rule for the
+ * shell — guard() rejects DOCTYPE / undefined named
+ * entities / malformed references (comments, CDATA
+ * and PIs skipped), escapeXml exact, direct-children
+ * traversal modelled. Future Qt XML wiring MUST guard
+ * first, never install an entity resolver, and keep a
+ * finite expansion limit (D-C453-2/3). Qt build/wiring
+ * pending (no Qt 6 on this VM), not claimed. */
+LpStatus lp_c453_xml_constant(int32_t index,
+    int64_t* out);
+LpStatus lp_c453_xml_string(int32_t index,
+    const char** out);
+/* Guard verdict: 0 ok, 1 DOCTYPE, 2 undefined named
+ * entity, 3 malformed entity reference. NULL xml or
+ * out -> LP_INVALID_ARGUMENT. */
+LpStatus lp_c453_xml_guard(const char* xml,
+    int32_t* out_verdict);
+/* XmlSupport.escapeXml exact. Writes NUL-terminated
+ * escaped text; *out_len is the escaped length
+ * excluding NUL. Too-small cap -> LP_INVALID_ARGUMENT
+ * with *out_len still set to the needed length. */
+LpStatus lp_c453_xml_escape(const char* text,
+    int32_t escape_quotes, char* out, int32_t cap,
+    int32_t* out_len);
+/* Site plan: ok iff every untrusted-XML site is
+ * guarded (DOCTYPE banned), no entity resolver /
+ * external-entity processing is enabled, escape uses
+ * the shared helper, and traversal is direct-children
+ * only. */
+LpStatus lp_c453_xml_plan(int32_t sites_guarded,
+    int32_t sites_total, int32_t entity_resolver,
+    int32_t external_entities, int32_t shared_escape,
+    int32_t direct_children_only, int32_t* out_ok);
+
 
 }
 #endif
