@@ -44873,4 +44873,202 @@ int32_t lp_safe_home_teleports(int32_t state) {
 }
 
 
+/* ---- C425 BC-1 canonical notecard codec (base ecf69357) --- */
+/* Pure, computed FOR REAL. Encode: no CR normalization.
+ * Extract: Kotlin trim().toIntOrNull() + decodeToString()
+ * replacement semantics (D-C425-3). */
+static std::string c425_header(size_t body_len) {
+    return std::string("Linden text version 2\n{\n"
+                       "LLEmbeddedItems version 1\n{\n"
+                       "count 0\n}\n") +
+           LP_NOTECARD_TEXT_LENGTH_MARKER +
+           std::to_string(body_len) + "\n";
+}
+LpStatus lp_notecard_bc1_encoded_size(
+    size_t body_len, size_t* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    *out = c425_header(body_len).size() + body_len + 3;
+    return LP_OK;
+}
+LpStatus lp_notecard_bc1_encode(
+    const char* body, size_t body_len,
+    char* out, size_t out_len, size_t* written_out) {
+    if (!written_out || !out || out_len == 0 ||
+        (!body && body_len > 0))
+        return LP_INVALID_ARGUMENT;
+    const std::string header = c425_header(body_len);
+    const size_t total = header.size() + body_len + 3;
+    if (out_len < total + 1) {
+        *written_out = total;
+        return LP_INVALID_ARGUMENT;
+    }
+    std::memcpy(out, header.data(), header.size());
+    if (body_len)
+        std::memcpy(out + header.size(), body, body_len);
+    std::memcpy(out + header.size() + body_len, "\n}\n", 3);
+    out[total] = '\0';
+    *written_out = total;
+    return LP_OK;
+}
+/* Kotlin decodeToString(): malformed sequences become
+ * U+FFFD. Valid sequences (incl. overlong/surrogate
+ * code points rejected) follow the standard maximal-
+ * subpart replacement for the cases BC-1 can meet. */
+static void c425_push_replacement(std::string& out) {
+    out += "\xef\xbf\xbd";
+}
+static std::string c425_decode_clean(
+    const char* bytes, size_t offset, size_t length) {
+    size_t actual = length;
+    while (actual > 0 && bytes[offset + actual - 1] == '\0')
+        actual--;
+    std::string raw(bytes + offset, actual), out;
+    for (size_t i = 0; i < raw.size();) {
+        const unsigned char c =
+            static_cast<unsigned char>(raw[i]);
+        if (c == '\r' && i + 1 < raw.size() &&
+            raw[i + 1] == '\n') { i++; continue; }
+        if (c < 0x80) { out += raw[i++]; continue; }
+        int need = 0; uint32_t cp = 0, min_cp = 0;
+        if ((c & 0xE0) == 0xC0) { need = 1; cp = c & 0x1F; min_cp = 0x80; }
+        else if ((c & 0xF0) == 0xE0) { need = 2; cp = c & 0x0F; min_cp = 0x800; }
+        else if ((c & 0xF8) == 0xF0) { need = 3; cp = c & 0x07; min_cp = 0x10000; }
+        else { c425_push_replacement(out); i++; continue; }
+        size_t got = 0;
+        while (got < static_cast<size_t>(need) &&
+               i + 1 + got < raw.size() &&
+               (static_cast<unsigned char>(
+                    raw[i + 1 + got]) & 0xC0) == 0x80) {
+            cp = (cp << 6) | (static_cast<unsigned char>(
+                raw[i + 1 + got]) & 0x3F);
+            got++;
+        }
+        if (got < static_cast<size_t>(need) || cp < min_cp ||
+            cp > 0x10FFFF ||
+            (cp >= 0xD800 && cp <= 0xDFFF)) {
+            c425_push_replacement(out);
+            i += 1 + got;
+            continue;
+        }
+        out.append(raw, i, 1 + need);
+        i += 1 + need;
+    }
+    return out;
+}
+static bool c425_starts_with(
+    const char* b, size_t off, const char* p, size_t limit) {
+    const size_t n = std::strlen(p);
+    return off + n <= limit &&
+           std::memcmp(b + off, p, n) == 0;
+}
+static size_t c425_skip_hws(
+    const char* b, size_t from, size_t to) {
+    size_t i = from;
+    while (i < to && (b[i] == ' ' || b[i] == '\t')) i++;
+    return i;
+}
+/* Kotlin trim().toIntOrNull(): ASCII-whitespace trim
+ * (the byte-level subset reachable here), optional
+ * sign, digits only, Int range or null. */
+static bool c425_parse_kotlin_int(
+    const char* b, size_t from, size_t to, long* out) {
+    while (from < to && (b[from] == ' ' || b[from] == '\t' ||
+           b[from] == '\r' || b[from] == '\x0b' ||
+           b[from] == '\x0c')) from++;
+    while (to > from && (b[to-1] == ' ' || b[to-1] == '\t' ||
+           b[to-1] == '\r' || b[to-1] == '\x0b' ||
+           b[to-1] == '\x0c')) to--;
+    if (from >= to) return false;
+    bool neg = false;
+    if (b[from] == '+' || b[from] == '-') {
+        neg = b[from] == '-'; from++;
+    }
+    if (from >= to) return false;
+    long long v = 0;
+    for (size_t i = from; i < to; i++) {
+        if (b[i] < '0' || b[i] > '9') return false;
+        v = v * 10 + (b[i] - '0');
+        if (v > 2147483648LL) return false;
+    }
+    if (!neg && v > 2147483647LL) return false;
+    *out = static_cast<long>(neg ? -v : v);
+    return true;
+}
+LpStatus lp_notecard_bc1_extract(
+    const char* asset, size_t asset_len,
+    char* out, size_t out_len, size_t* written_out) {
+    if (!written_out || !out || out_len == 0 ||
+        (!asset && asset_len > 0))
+        return LP_INVALID_ARGUMENT;
+    std::string body;
+    if (asset_len > 0) {
+        size_t start = 0;
+        if (asset_len >= 3 &&
+            static_cast<unsigned char>(asset[0]) == 0xEF &&
+            static_cast<unsigned char>(asset[1]) == 0xBB &&
+            static_cast<unsigned char>(asset[2]) == 0xBF)
+            start = 3;
+        const size_t hs = c425_skip_hws(asset, start, asset_len);
+        bool found = false;
+        if (c425_starts_with(asset, hs,
+                LP_NOTECARD_BC1_HEADER_PREFIX, asset_len)) {
+            size_t cursor = start;
+            int depth = 0;
+            while (cursor < asset_len && !found) {
+                size_t line_end = asset_len; bool has_nl = false;
+                for (size_t i = cursor; i < asset_len; i++)
+                    if (asset[i] == '\n') {
+                        line_end = i; has_nl = true; break;
+                    }
+                size_t content_end = line_end;
+                if (has_nl && line_end > cursor &&
+                    asset[line_end - 1] == '\r')
+                    content_end = line_end - 1;
+                const size_t trimmed =
+                    c425_skip_hws(asset, cursor, content_end);
+                if (depth <= 1 && c425_starts_with(asset, trimmed,
+                        LP_NOTECARD_TEXT_LENGTH_MARKER,
+                        content_end)) {
+                    long value = 0;
+                    if (has_nl && c425_parse_kotlin_int(asset,
+                            trimmed + std::strlen(
+                                LP_NOTECARD_TEXT_LENGTH_MARKER),
+                            content_end, &value)) {
+                        const size_t body_start = line_end + 1;
+                        const size_t avail =
+                            asset_len - body_start;
+                        size_t safe = value <= 0 ? 0 :
+                            static_cast<size_t>(value);
+                        if (safe > avail) safe = avail;
+                        body = c425_decode_clean(
+                            asset, body_start, safe);
+                        found = true;
+                        break;
+                    }
+                }
+                for (size_t i = trimmed; i < content_end; i++) {
+                    if (asset[i] == '{') depth++;
+                    else if (asset[i] == '}' && depth > 0)
+                        depth--;
+                }
+                if (!has_nl) break;
+                cursor = line_end + 1;
+            }
+        }
+        if (!found)
+            body = c425_decode_clean(
+                asset, start, asset_len - start);
+    }
+    if (out_len < body.size() + 1) {
+        *written_out = body.size();
+        return LP_INVALID_ARGUMENT;
+    }
+    std::memcpy(out, body.data(), body.size());
+    out[body.size()] = '\0';
+    *written_out = body.size();
+    return LP_OK;
+}
+
+
+
 } // extern "C"

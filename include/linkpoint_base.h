@@ -57500,6 +57500,109 @@ LpStatus lp_retry_recovery_plan(
 int32_t lp_safe_home_teleports(int32_t state);
 
 
+/* ---- C425 BC-1 canonical notecard codec (base ecf69357) ------- */
+/* Mirror cycle 425 (Dec 10, 2026): linkpoint-base remote
+ * ecf69357d190d94d24cbc16c231bab4e18df9759 "BC-1: canonical
+ * notecard codec in commonMain" (parent f251ca87; 3 files:
+ * src/commonMain/kotlin/app/linkpoint/core/inventory/
+ * NotecardParser.kt +137 blob 6be646dc, commonTest
+ * NotecardParserTest.kt +80 blob 3833f38a, docs/WORK-QUEUE.md
+ * BC-1..BC-9 queue), read exact via PAT route.
+ *
+ * CANONICAL RULE (the whole point of BC-1): ONE codec for
+ * every shell, in base commonMain; shells must not
+ * re-implement either direction. It is the LIVE Android
+ * upload encoder moved verbatim (Charsets -> common
+ * encode/decode): encodeLindenNotecard does NOT normalize
+ * CR/CRLF -- Text length is the UTF-8 byte count as given,
+ * CR bytes survive into the asset. extractBodyText DOES
+ * normalize CRLF -> LF on decode; a lone CR survives.
+ * The dead Android NotecardEncoder twin (CR-normalizing on
+ * encode, zero call sites; Linux cycle 354
+ * lp_notecard_encode_linden_v2) is SUPERSEDED: new code
+ * must call the bc1 symbols below, never the v2 twin.
+ * The v2 symbol stays declared only so the c354 harness
+ * keeps pinning the historical divergence (D-C425-1);
+ * deleting it is a later cleanup, not this chunk.
+ * Differential corpus in base is byte-identical to the
+ * Android original; on Linux the bc1 encode is likewise
+ * byte-identical to the cycle-83 lp_notecard_encode_linden
+ * (same live encoder) -- pinned by harness differential,
+ * not asserted (D-C425-2). Extract differs from the c83/
+ * c354 stubs in exactly two faithful-Kotlin corners
+ * (D-C425-3): Text-length parsing is Kotlin
+ * trim().toIntOrNull() (optional sign, digits only,
+ * Int overflow -> null -> keep scanning, never clamp),
+ * and decodeCleanUtf8 is Kotlin decodeToString()
+ * (malformed UTF-8 -> U+FFFD replacement, never raw byte
+ * passthrough). Valid-UTF-8 inputs decode identically
+ * under all three symbols.
+ *
+ * ENCODE byte shape, verbatim:
+ *   "Linden text version 2\n{\nLLEmbeddedItems version 1\n
+ *    {\ncount 0\n}\nText length <utf8ByteCount>\n"
+ *   + body bytes as given + "\n}\n"
+ * Count 0 always (no embedded items are ever written).
+ * Body may contain NUL / CR / braces: length-delimited,
+ * never NUL-scanned (Kotlin String may hold all three).
+ *
+ * EXTRACT rules, verbatim: empty -> ""; UTF-8 BOM skipped;
+ * leading space/tab before "Linden text version " allowed
+ * (but kept in the no-header fallback body); no header ->
+ * whole input (from after BOM) decodeClean; else scan
+ * lines in raw bytes, brace depth tracked from each
+ * line's first non-space/tab char, outer "Text length "
+ * accepted only at depth <= 1 (embedded items at depth
+ * >= 2 never match), value trim().toIntOrNull(), needs a
+ * terminating LF on that line, body = clamp(value, 0,
+ * remaining) bytes after the LF, decodeClean (strip ALL
+ * trailing NULs, CRLF -> LF, lone CR kept, malformed
+ * UTF-8 -> U+FFFD); unparseable/overflow length or no
+ * Text length line at all -> whole input decodeClean
+ * (header included), never an error. Version number in
+ * the header is not checked ("version 1" decodes; the
+ * prefix incl. trailing space is the whole gate).
+ *
+ * Pure byte functions: computed FOR REAL by the stub, no
+ * session/capability verb (D-C425-4). Fetch/save
+ * (ViewerAsset / UpdateNotecardAgentInventory) stay the
+ * standing c83/c354 session verbs, unchanged. Qt editor
+ * wiring is catch-up: src/ has no notecard surface yet.
+ * CONTRACT ONLY until base exports the .so (D-C425-5):
+ * the real export is NotecardParser itself via the base
+ * linuxX64/linuxArm64 C ABI; this header is its shape.
+ * D-C425-6: no keyboard shortcut / editor behaviour is
+ * in BC-1 (codec only) -- none declared. */
+#define LP_NOTECARD_BC1_ASSET_TYPE 7
+#define LP_NOTECARD_BC1_VERSION 2
+#define LP_NOTECARD_BC1_HEADER_PREFIX "Linden text version "
+#define LP_NOTECARD_BC1_EMBEDDED_HEADER \
+    "LLEmbeddedItems version 1"
+#define LP_NOTECARD_BC1_ENCODE_NORMALIZES_CR 0
+#define LP_NOTECARD_BC1_DECODE_NORMALIZES_CRLF 1
+#define LP_NOTECARD_BC1_DEAD_TWIN_SUPERSEDED 1
+/* Exact encoded size for a body of body_len bytes
+ * (header incl. decimal digits + body + "\n}\n").
+ * LP_INVALID_ARGUMENT on NULL out. */
+LpStatus lp_notecard_bc1_encoded_size(
+    size_t body_len, size_t* out);
+/* encodeLindenNotecard: body bytes as given, NO CR
+ * normalization. out needs encoded_size+1 (NUL added,
+ * not counted in *written_out); too small ->
+ * LP_INVALID_ARGUMENT with *written_out = required.
+ * NULL body with body_len>0 / NULL out / NULL
+ * written_out / out_len==0 -> LP_INVALID_ARGUMENT. */
+LpStatus lp_notecard_bc1_encode(
+    const char* body, size_t body_len,
+    char* out, size_t out_len, size_t* written_out);
+/* extractBodyText: never fails on envelope shape.
+ * Same buffer contract as encode. Empty asset (NULL
+ * allowed iff asset_len==0) -> empty body, LP_OK. */
+LpStatus lp_notecard_bc1_extract(
+    const char* asset, size_t asset_len,
+    char* out, size_t out_len, size_t* written_out);
+
+
 }
 #endif
 

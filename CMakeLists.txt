@@ -2922,3 +2922,17 @@ add_executable(network_handover_harness
     tools/network_handover_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(network_handover_harness PRIVATE include)
+
+# notecard_bc1_harness — mirror cycle 425 (Dec 10,
+# 2026): linkpoint-base ecf69357 BC-1 canonical
+# notecard codec (encode NO CR normalization, decode
+# CRLF->LF lone CR kept, dead CR-normalizing twin
+# superseded, Kotlin toIntOrNull/decodeToString
+# corners). Pure byte functions computed FOR REAL by
+# the stub; NO session/capability verb (D-C425-4).
+# CONTRACT CHECK ONLY (see
+# docs/C425-NOTECARD-BC1-PARAMETERS.md).
+add_executable(notecard_bc1_harness
+    tools/notecard_bc1_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(notecard_bc1_harness PRIVATE include)
