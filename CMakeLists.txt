@@ -48,7 +48,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/LocalizationCallSites.h
         include/linkpoint_linux/Math.h
         include/linkpoint_linux/InventoryStreaming.h
-        include/linkpoint_linux/ShoppingSheets.h)
+        include/linkpoint_linux/ShoppingSheets.h
+        include/linkpoint_linux/SearchActions.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -3381,3 +3382,12 @@ add_executable(shopping_sheets_harness
     tools/shopping_sheets_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(shopping_sheets_harness PRIVATE include)
+
+# search_actions_harness — mirror cycle 464:
+# Android PR #118 parcel/event/group search actions
+# + group modal over c433. Qt-free contract; NO Qt
+# build claimed (docs/C464-*).
+add_executable(search_actions_harness
+    tools/search_actions_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(search_actions_harness PRIVATE include)

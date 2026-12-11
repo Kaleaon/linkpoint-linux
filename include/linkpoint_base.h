@@ -63103,6 +63103,15 @@ LpStatus lp_c463_shop_plan(int32_t buy_logic,int32_t buy_dialog,int32_t entry_ga
 LpStatus lp_c463_unaffordable(int32_t has_balance,int32_t balance,int32_t price,int32_t*out);
 LpStatus lp_c463_unpack_outcome(int32_t confirmed,int32_t copied,int32_t*out_keep_box);
 
+/* ---- cycle 464 search actions / group modal (PR #118) ----
+ * Exact Qt-free in include/linkpoint_linux/SearchActions.h
+ * (D-C464-1..6) over c433 search. Qt wiring pending. */
+LpStatus lp_c464_search_constant(int32_t index,int64_t*out);
+LpStatus lp_c464_search_string(int32_t index,const char**out);
+LpStatus lp_c464_search_plan(int32_t host_scope,int32_t parcel_teleport,int32_t dispatch,int32_t group_modal,int32_t fee_banner,int32_t founder,int32_t min_target,int32_t qt_pending,int32_t*out_ok);
+LpStatus lp_c464_parcel_outcome(int32_t rlva_can,int32_t has_info,int64_t region_handle,int32_t sim_named,int32_t*out);
+LpStatus lp_c464_fee_banner(int32_t is_member,int32_t open_enrollment,int32_t fee,int32_t*out);
+
 }
 #endif
 
