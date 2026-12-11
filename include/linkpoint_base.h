@@ -62731,6 +62731,86 @@ LpStatus lp_c453_xml_plan(int32_t sites_guarded,
     int32_t direct_children_only, int32_t* out_ok);
 
 
+/* ---- Mirror cycle 454: pose/rigged-skinning unify
+ * (Android PR #112, merge ea17f1bc, 5 files
+ * +412/-630) ----
+ * PR #112 made SharedAvatarPoseCoordinator the ONE
+ * owner of avatar/Animesh pose state for both the
+ * Filament and GLES renderers: AvatarRenderer
+ * delegates (pose state, updateJointOverrides,
+ * updatePoses, refreshHiddenClassicSlots,
+ * attachmentWorldTransform, flattenBonePalette,
+ * clear) and its duplicated AvatarState/AnimeshState
+ * + pose stepping were deleted (-506 lines there);
+ * buildRiggedAttachmentFaces/buildAnimeshFaces merged
+ * into buildRiggedFaces, reskin*IfNeeded into
+ * reskinRiggedIfNeeded; WorldRenderer merged the
+ * rigged setup branches into
+ * buildRiggedOrStaticMeshDrawn and per-frame reskin
+ * into reskinRiggedIfWithinDistance. Two GLES parity
+ * gaps closed: avatarPoseState forwards
+ * AvatarPoser.toQuaternionMap into
+ * selfPoserOverrides (change-detecting setter), and
+ * rigged attachments skip reskin when JellyDolled.
+ * Coordinator rules: selfPoserOverrides setter marks
+ * every tracked state overridesDirty only on actual
+ * change; poser overrides reach computePose for the
+ * LOCAL avatar only (frame-0 and stepping paths);
+ * indexed updatePoses tracks only SculptKind.MESH
+ * Animesh. Reskin order: skin -> state -> JellyDoll
+ * (attachments only) -> applied revision -> reskin.
+ * Linux: no avatar/renderer surface in src/ yet and
+ * no GLES renderer, so exact decision logic lands
+ * Qt-free in include/linkpoint_linux/
+ * PoseCoordination.h (D-C454-1..5); GPU-skinning
+ * eligibility is cycle 429's lp_gpu_skin_* contract,
+ * credited. Qt/Filament wiring pending, not claimed. */
+LpStatus lp_c454_pose_constant(int32_t index,
+    int64_t* out);
+LpStatus lp_c454_pose_string(int32_t index,
+    const char** out);
+/* Poser setter verdict: changed iff the new override
+ * map differs; dirty_count = tracked states marked
+ * overridesDirty (all of them on change, 0 on an
+ * equal re-assign). Negative counts invalid. */
+LpStatus lp_c454_poser_set(int32_t map_changed,
+    int32_t tracked_states, int32_t* out_changed,
+    int32_t* out_dirty_count);
+/* Poser application: 1 iff is_self (local avatar). */
+LpStatus lp_c454_poser_applies(int32_t is_self,
+    int32_t* out_applies);
+/* Animesh tracking: 1 iff sculpt kind is MESH. */
+LpStatus lp_c454_animesh_tracked(int32_t sculpt_mesh,
+    int32_t* out_tracked);
+/* Reskin decision: 0 no skin, 1 no state, 2
+ * JellyDoll attachment, 3 same revision, 4 reskin. */
+LpStatus lp_c454_reskin_decision(int32_t has_skin,
+    int32_t is_animesh, int32_t has_state,
+    int32_t jelly_dolled, int64_t applied_revision,
+    int64_t pose_revision, int32_t* out_decision);
+/* Distance gate: limit is GPU or CPU max d2 by
+ * gpu_skinned; within iff dist2 <= limit. */
+LpStatus lp_c454_within_distance(int32_t gpu_skinned,
+    double dist2, double max_skin_d2,
+    double max_gpu_skin_d2, int32_t* out_within);
+/* Build kind: 0 missing asset, 1 rigged GPU, 2
+ * rigged CPU, 3 static. Rigged = skin + any rigged
+ * face. */
+LpStatus lp_c454_build_kind(int32_t has_decoded,
+    int32_t has_skin, int32_t any_face_rigged,
+    int32_t gpu_eligible, int32_t* out_kind);
+/* Unification plan: ok iff one coordinator owns pose
+ * state, no duplicated avatar/animesh state, unified
+ * build+reskin helpers, poser forwarded self-only
+ * with dirty marking, JellyDoll guard on attachment
+ * reskin, and MESH-only Animesh tracking. */
+LpStatus lp_c454_pose_plan(int32_t single_coordinator,
+    int32_t duplicated_state, int32_t unified_helpers,
+    int32_t poser_self_only_dirty,
+    int32_t jellydoll_guard, int32_t mesh_only_animesh,
+    int32_t* out_ok);
+
+
 }
 #endif
 

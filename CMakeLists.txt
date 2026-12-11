@@ -40,7 +40,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/LoginDialog.h
         include/linkpoint_linux/SessionController.h
         include/linkpoint_linux/Version.h
-        include/linkpoint_linux/XmlGuard.h)
+        include/linkpoint_linux/XmlGuard.h
+        include/linkpoint_linux/PoseCoordination.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -3281,3 +3282,15 @@ add_executable(xml_support_harness
     tools/xml_support_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(xml_support_harness PRIVATE include)
+
+# pose_coordination_harness — mirror cycle 454
+# (Dec 11, 2026): Android PR #112 pose/rigged-skinning
+# unification. No avatar/renderer surface in src/ yet;
+# PoseCoordination.h pins the one-coordinator rules
+# Qt-free. Reads real files from the repo root; NO Qt
+# build claimed. CONTRACT CHECK ONLY (see
+# docs/C454-POSE-RIGGED-UNIFY-PARAMETERS.md).
+add_executable(pose_coordination_harness
+    tools/pose_coordination_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(pose_coordination_harness PRIVATE include)

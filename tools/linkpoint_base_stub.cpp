@@ -14,6 +14,7 @@
  */
 #include "linkpoint_base.h"
 #include "linkpoint_linux/XmlGuard.h"
+#include "linkpoint_linux/PoseCoordination.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53037,5 +53038,86 @@ LpStatus lp_c453_xml_plan(int32_t sites_guarded,
   direct_children_only?1:0;
  return LP_OK;}
 
+
+
+/* ---- cycle 454 pose/rigged unify (PR #112) ---- */
+LpStatus lp_c454_pose_constant(int32_t index,
+ int64_t*out){
+ /* PR112: 5 files +412/-630, AvatarRenderer -506
+  * duplicated lines, test +157, 3 new tests; Linux
+  * renderer surfaces 0, GLES renderers 0, reskin
+  * decisions 5, build kinds 4 */
+ static const int64_t v[]={5,412,630,506,157,3,0,0,5,4};
+ if(!out||index<0||index>=10)
+  return LP_INVALID_ARGUMENT;
+ *out=v[index];return LP_OK;}
+LpStatus lp_c454_pose_string(int32_t index,
+ const char**out){
+ static const char*s[]={
+  "SharedAvatarPoseCoordinator",
+  "selfPoserOverrides",
+  "AvatarPoser.toQuaternionMap(value)",
+  "if (st.jellyDolled) return",
+  "SculptKind.MESH",
+  "buildRiggedFaces","reskinRiggedIfNeeded",
+  "buildRiggedOrStaticMeshDrawn",
+  "reskinRiggedIfWithinDistance",
+  "coordinator.flattenBonePalette(",
+  "include/linkpoint_linux/PoseCoordination.h",
+  "pose_coordination_harness"};
+ if(!out||index<0||index>=12)
+  return LP_INVALID_ARGUMENT;
+ *out=s[index];return LP_OK;}
+LpStatus lp_c454_poser_set(int32_t map_changed,
+ int32_t tracked_states,int32_t*out_changed,
+ int32_t*out_dirty_count){
+ if(!out_changed||!out_dirty_count||tracked_states<0)
+  return LP_INVALID_ARGUMENT;
+ *out_changed=map_changed?1:0;
+ *out_dirty_count=map_changed?tracked_states:0;
+ return LP_OK;}
+LpStatus lp_c454_poser_applies(int32_t is_self,
+ int32_t*out_applies){
+ if(!out_applies)return LP_INVALID_ARGUMENT;
+ *out_applies=is_self?1:0;return LP_OK;}
+LpStatus lp_c454_animesh_tracked(int32_t sculpt_mesh,
+ int32_t*out_tracked){
+ if(!out_tracked)return LP_INVALID_ARGUMENT;
+ *out_tracked=linkpoint::pose::animeshTracked(
+  sculpt_mesh!=0)?1:0;return LP_OK;}
+LpStatus lp_c454_reskin_decision(int32_t has_skin,
+ int32_t is_animesh,int32_t has_state,
+ int32_t jelly_dolled,int64_t applied_revision,
+ int64_t pose_revision,int32_t*out_decision){
+ if(!out_decision)return LP_INVALID_ARGUMENT;
+ *out_decision=(int32_t)linkpoint::pose::reskinDecision(
+  has_skin!=0,is_animesh!=0,has_state!=0,
+  jelly_dolled!=0,applied_revision,pose_revision);
+ return LP_OK;}
+LpStatus lp_c454_within_distance(int32_t gpu_skinned,
+ double dist2,double max_skin_d2,
+ double max_gpu_skin_d2,int32_t*out_within){
+ if(!out_within||dist2<0||max_skin_d2<0||
+    max_gpu_skin_d2<0)return LP_INVALID_ARGUMENT;
+ *out_within=linkpoint::pose::withinReskinDistance(
+  gpu_skinned!=0,dist2,max_skin_d2,max_gpu_skin_d2)?1:0;
+ return LP_OK;}
+LpStatus lp_c454_build_kind(int32_t has_decoded,
+ int32_t has_skin,int32_t any_face_rigged,
+ int32_t gpu_eligible,int32_t*out_kind){
+ if(!out_kind)return LP_INVALID_ARGUMENT;
+ *out_kind=(int32_t)linkpoint::pose::riggedBuildKind(
+  has_decoded!=0,has_skin!=0,any_face_rigged!=0,
+  gpu_eligible!=0);return LP_OK;}
+LpStatus lp_c454_pose_plan(int32_t single_coordinator,
+ int32_t duplicated_state,int32_t unified_helpers,
+ int32_t poser_self_only_dirty,
+ int32_t jellydoll_guard,int32_t mesh_only_animesh,
+ int32_t*out_ok){
+ if(!out_ok)return LP_INVALID_ARGUMENT;
+ *out_ok=single_coordinator&&!duplicated_state&&
+  unified_helpers&&poser_self_only_dirty&&
+  jellydoll_guard&&mesh_only_animesh?1:0;
+ return LP_OK;}
 
 } // extern "C"
