@@ -15,6 +15,7 @@
 #include "linkpoint_base.h"
 #include "linkpoint_linux/XmlGuard.h"
 #include "linkpoint_linux/PoseCoordination.h"
+#include "linkpoint_linux/HttpResponseCap.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53118,6 +53119,131 @@ LpStatus lp_c454_pose_plan(int32_t single_coordinator,
  *out_ok=single_coordinator&&!duplicated_state&&
   unified_helpers&&poser_self_only_dirty&&
   jellydoll_guard&&mesh_only_animesh?1:0;
+ return LP_OK;}
+
+
+
+/* ---- cycle 455 HTTP byte caps (PR #113) ---- */
+LpStatus lp_c455_http_constant(int32_t index,
+ int64_t*out){
+ /* PR113: 31 files +883/-114; caps 16MiB default,
+  * 64KiB error, 64KiB header, 1MiB capability,
+  * 32MiB asset, 4MiB sound default; chunk 8192,
+  * initial-cap 65536, timeout 30000; Linux HTTP
+  * surfaces 0 */
+ static const int64_t v[]={31,883,114,16777216,65536,
+  65536,1048576,33554432,4194304,8192,65536,30000,0};
+ if(!out||index<0||index>=13)
+  return LP_INVALID_ARGUMENT;
+ *out=v[index];return LP_OK;}
+LpStatus lp_c455_http_string(int32_t index,
+ const char**out){
+ static const char*s[]={
+  "maxResponseBytes",
+  "DEFAULT_MAX_RESPONSE_BYTES",
+  "MAX_ERROR_RESPONSE_BYTES",
+  "MAX_HEADER_BYTES",
+  "MAX_CAPABILITY_RESPONSE_BYTES",
+  "effectiveResponseCap","readBoundedBytes",
+  "maxResponseBytes must be non-negative: ",
+  "HTTP response body length ",
+  "HTTP response body exceeded limit of ",
+  "HTTP response header exceeded limit of ",
+  "Chunked HTTP response exceeded limit of ",
+  "Invalid HTTP chunk size: '",
+  "Invalid or overflowed HTTP chunk size: '",
+  "Malformed Content-Length header: ",
+  "Negative Content-Length header: ",
+  "Cached HTTP response body (",
+  "Unexpected EOF while reading HTTP chunk",
+  "include/linkpoint_linux/HttpResponseCap.h",
+  "http_response_cap_harness"};
+ if(!out||index<0||index>=20)
+  return LP_INVALID_ARGUMENT;
+ *out=s[index];return LP_OK;}
+LpStatus lp_c455_effective_cap(int32_t status,
+ int32_t max_response_bytes,int32_t*out_cap){
+ if(!out_cap||max_response_bytes<0)
+  return LP_INVALID_ARGUMENT;
+ *out_cap=linkpoint::httpcap::effectiveResponseCap(
+  status,max_response_bytes);return LP_OK;}
+LpStatus lp_c455_domain_cap(int32_t domain,
+ int32_t sound_max_bytes,int32_t*out_cap){
+ if(!out_cap||domain<0||domain>12)
+  return LP_INVALID_ARGUMENT;
+ *out_cap=linkpoint::httpcap::domainCap(
+  (linkpoint::httpcap::Domain)domain,sound_max_bytes);
+ return LP_OK;}
+LpStatus lp_c455_initial_capacity(int64_t declared,
+ int32_t max_bytes,int32_t*out_capacity){
+ if(!out_capacity||max_bytes<0)
+  return LP_INVALID_ARGUMENT;
+ *out_capacity=linkpoint::httpcap::initialCapacity(
+  declared,max_bytes);return LP_OK;}
+LpStatus lp_c455_read_verdict(int64_t declared,
+ int64_t actual_bytes,int32_t max_bytes,
+ int32_t*out_verdict,int64_t*out_bytes_read){
+ if(!out_verdict||!out_bytes_read||max_bytes<0||
+    actual_bytes<0)return LP_INVALID_ARGUMENT;
+ if(declared>(int64_t)max_bytes){
+  *out_verdict=1;*out_bytes_read=0;return LP_OK;}
+ if(actual_bytes>(int64_t)max_bytes){
+  int64_t crossing=((int64_t)max_bytes/8192+1)*8192;
+  *out_verdict=2;
+  *out_bytes_read=actual_bytes<crossing?actual_bytes
+   :crossing;return LP_OK;}
+ *out_verdict=0;*out_bytes_read=actual_bytes;
+ return LP_OK;}
+LpStatus lp_c455_chunk_size(const char*line,
+ int64_t*out_size,int32_t*out_error){
+ if(!line||!out_size||!out_error)
+  return LP_INVALID_ARGUMENT;
+ *out_size=0;
+ *out_error=(int32_t)linkpoint::httpcap::
+  parseChunkSize(line,out_size);return LP_OK;}
+LpStatus lp_c455_content_length(const char*header,
+ int64_t*out_length,int32_t*out_error){
+ if(!header||!out_length||!out_error)
+  return LP_INVALID_ARGUMENT;
+ *out_length=0;
+ *out_error=(int32_t)linkpoint::httpcap::
+  parseContentLength(header,out_length);return LP_OK;}
+LpStatus lp_c455_body_kind(int32_t method_is_head,
+ int32_t status,int32_t transfer_chunked,
+ int32_t has_content_length,int32_t*out_kind){
+ if(!out_kind)return LP_INVALID_ARGUMENT;
+ *out_kind=(int32_t)linkpoint::httpcap::bodyKind(
+  method_is_head!=0,status,transfer_chunked!=0,
+  has_content_length!=0);return LP_OK;}
+LpStatus lp_c455_cached_ok(int64_t cached_size,
+ int32_t max_response_bytes,int32_t*out_ok){
+ if(!out_ok||cached_size<0||max_response_bytes<0)
+  return LP_INVALID_ARGUMENT;
+ *out_ok=cached_size<=(int64_t)max_response_bytes?1:0;
+ return LP_OK;}
+LpStatus lp_c455_header_line_ok(int32_t line_bytes,
+ int32_t remaining,int32_t*out_ok){
+ if(!out_ok||line_bytes<0||remaining<0)
+  return LP_INVALID_ARGUMENT;
+ *out_ok=line_bytes<=remaining?1:0;return LP_OK;}
+LpStatus lp_c455_dispatch(const char*method,
+ int32_t caching_wrapper,int32_t*out_dispatch){
+ if(!method||!out_dispatch)
+  return LP_INVALID_ARGUMENT;
+ *out_dispatch=(int32_t)linkpoint::httpcap::
+  dispatchMethod(method,caching_wrapper!=0);
+ return LP_OK;}
+LpStatus lp_c455_http_plan(int32_t per_request_param,
+ int32_t error_cap_64k,int32_t bounded_streaming,
+ int32_t caching_forwards_guards,
+ int32_t domain_caps,int32_t raw_socket_hardened,
+ int32_t fakes_forward_cap,
+ int32_t no_unbounded_read,int32_t*out_ok){
+ if(!out_ok)return LP_INVALID_ARGUMENT;
+ *out_ok=per_request_param&&error_cap_64k&&
+  bounded_streaming&&caching_forwards_guards&&
+  domain_caps&&raw_socket_hardened&&
+  fakes_forward_cap&&no_unbounded_read?1:0;
  return LP_OK;}
 
 } // extern "C"

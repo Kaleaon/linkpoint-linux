@@ -62811,6 +62811,107 @@ LpStatus lp_c454_pose_plan(int32_t single_coordinator,
     int32_t* out_ok);
 
 
+/* ---- Mirror cycle 455: per-request HTTP response
+ * byte caps (Android PR #113, merge 39c53bfd, HEAD
+ * form at 052ce1a2, 31 files +883/-114) ----
+ * Http.get/post/put/delete/request gained
+ * maxResponseBytes (default DEFAULT_MAX_RESPONSE_BYTES
+ * 16 MiB, source-compatible); effectiveResponseCap
+ * caps status >= 400 bodies at min(cap, 64 KiB);
+ * readBoundedBytes rejects declaredLength > cap
+ * before reading, sizes its buffer
+ * min(declared, 65536) / min(cap, 8192) (no spoofed
+ * Content-Length pre-allocation) and streams 8 KiB
+ * chunks throwing IOException on overflow.
+ * UrlConnectionHttp enforces it (upfront declared
+ * check, HEAD exempt) and rawSocketRequest too:
+ * 64 KiB total header budget, HEAD/204/304 empty,
+ * chunked with signed/overflowed hex sizes rejected
+ * and 64 KiB trailer budget, Content-Length
+ * malformed/negative rejected, close-delimited
+ * bounded. OkHttpViewerHttp replaces unbounded
+ * body.bytes() with effectiveCap + readBoundedBytes
+ * over byteStream/contentLength. CachingHttp
+ * forwards the cap and throws on a cache hit larger
+ * than the caller's cap. Domain caps: capability /
+ * event-queue / grid-metadata / login XML-RPC +
+ * grid-info / voice-signaling / material-writer
+ * 1 MiB; texture / mesh / sculpt 32 MiB; sound
+ * maxBytesPerSound (default 4 MiB);
+ * CapabilityAssetCache default 16 MiB. Negative caps
+ * are IllegalArgumentException everywhere. Linux:
+ * no HTTP surface in src/ yet, so exact logic lands
+ * Qt-free in include/linkpoint_linux/
+ * HttpResponseCap.h (D-C455-1..5); Qt
+ * QNetworkAccessManager wiring pending, not claimed.
+ * Base untouched (U-67); policy is a base candidate. */
+LpStatus lp_c455_http_constant(int32_t index,
+    int64_t* out);
+LpStatus lp_c455_http_string(int32_t index,
+    const char** out);
+/* effectiveResponseCap: status >= 400 ->
+ * min(max, 65536), else max. Negative max invalid. */
+LpStatus lp_c455_effective_cap(int32_t status,
+    int32_t max_response_bytes, int32_t* out_cap);
+/* Domain cap by Domain ordinal (see HttpResponseCap.h
+ * 0..12); sound forwards sound_max_bytes. */
+LpStatus lp_c455_domain_cap(int32_t domain,
+    int32_t sound_max_bytes, int32_t* out_cap);
+/* readBoundedBytes initial capacity: declared > 0 ->
+ * min(declared, 65536), else min(max, 8192). */
+LpStatus lp_c455_initial_capacity(int64_t declared,
+    int32_t max_bytes, int32_t* out_capacity);
+/* Bounded-read verdict for a stream of actual_bytes:
+ * 0 ok (*out_bytes_read = actual), 1 declared > cap
+ * (0 read), 2 streamed overflow (bytes read = the
+ * 8 KiB chunk that crossed the cap, capped at
+ * actual). Negative cap/actual invalid. */
+LpStatus lp_c455_read_verdict(int64_t declared,
+    int64_t actual_bytes, int32_t max_bytes,
+    int32_t* out_verdict, int64_t* out_bytes_read);
+/* Chunk-size parse: error 0 ok, 1 invalid (empty /
+ * signed), 2 invalid-or-overflowed (non-hex /
+ * > int64). Extensions after ';' dropped. */
+LpStatus lp_c455_chunk_size(const char* line,
+    int64_t* out_size, int32_t* out_error);
+/* Content-Length parse: error 0 ok, 1 malformed
+ * (incl. overflow), 2 negative. */
+LpStatus lp_c455_content_length(const char* header,
+    int64_t* out_length, int32_t* out_error);
+/* Raw-socket body kind: 0 empty (HEAD/204/304),
+ * 1 chunked, 2 fixed-length, 3 close-delimited. */
+LpStatus lp_c455_body_kind(int32_t method_is_head,
+    int32_t status, int32_t transfer_chunked,
+    int32_t has_content_length, int32_t* out_kind);
+/* Cache-hit guard: ok iff cached_size <= cap.
+ * Negative cap/size invalid. */
+LpStatus lp_c455_cached_ok(int64_t cached_size,
+    int32_t max_response_bytes, int32_t* out_ok);
+/* Header line within remaining budget (bytes incl.
+ * newline): ok iff line_bytes <= remaining. */
+LpStatus lp_c455_header_line_ok(int32_t line_bytes,
+    int32_t remaining, int32_t* out_ok);
+/* Dispatch: 0 GET, 1 POST, 2 PUT, 3 DELETE,
+ * 4 delegate-request (caching unknown method),
+ * 5 unsupported (interface-default unknown). */
+LpStatus lp_c455_dispatch(const char* method,
+    int32_t caching_wrapper, int32_t* out_dispatch);
+/* Cap plan: ok iff every Http method takes/forwards
+ * maxResponseBytes, error bodies cap at 64 KiB,
+ * reads are bounded-streaming with no untrusted
+ * pre-allocation, caching forwards + guards hits,
+ * domain caps are passed at call sites, the raw
+ * socket path is hardened (headers/chunked/CL),
+ * test fakes forward the cap (never drop it), and
+ * no unbounded body read remains. */
+LpStatus lp_c455_http_plan(int32_t per_request_param,
+    int32_t error_cap_64k, int32_t bounded_streaming,
+    int32_t caching_forwards_guards,
+    int32_t domain_caps, int32_t raw_socket_hardened,
+    int32_t fakes_forward_cap,
+    int32_t no_unbounded_read, int32_t* out_ok);
+
+
 }
 #endif
 
