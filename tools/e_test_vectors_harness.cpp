@@ -194,7 +194,7 @@ int main(){
    "manage_session action=login_credentials password=SuperSecretPassword123",
    red,256);
   ck("secret absent",std::strstr(red,"SuperSecretPassword123")?0:1,1);
-  ck("redacted present",std::strstr(red,"password=<redacted>")?1:0,1);
+  ck("redacted present",std::strstr(red,"password=***")?1:0,1);
   int32_t blocks,second;
   lp_c449_image_content_plan(1,&blocks,&second);
   ck("image blocks 2",blocks,2);ck("second image",second,1);}

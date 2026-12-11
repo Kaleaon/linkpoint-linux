@@ -52522,7 +52522,7 @@ LpStatus lp_c449_string(int32_t index,const char**out){
   "teleport_banner_history_toggle",
   "teleport_banner_history_search","mcp_lan_enabled",
   "https://mcp.linkpoint.example/mcp","dropActive",
-  "material.uv0","material.uv1","password=<redacted>",
+  "material.uv0","material.uv1","password=***",
   "mcp_response","pong","linkpoint://app/state",
   "linkpoint://app/diagnostics",
   "linkpoint://app/render-stats"};
@@ -52782,7 +52782,7 @@ LpStatus lp_c449_audit_redact(const char*summary,
  size_t p=s.find("password=");
  if(p!=std::string::npos){
   size_t e=s.find_first_of(" \t,;}",p+9);
-  s=s.substr(0,p+9)+"<redacted>"+
+  s=s.substr(0,p+9)+"***"+
    (e==std::string::npos?"":s.substr(e));}
  std::snprintf(buf,cap,"%s",s.c_str());return LP_OK;}
 LpStatus lp_c449_image_content_plan(int32_t has_image,
@@ -52886,6 +52886,43 @@ LpStatus lp_c449_banner_plan(int32_t has_state,
  *out_show=has_state&&(!silent||failed)?1:0;
  *out_enter=reduced?1:0;*out_exit=reduced?1:0;
  return LP_OK;}
+
+/* ---- cycle 451 build manifest + redaction ---- */
+LpStatus lp_c451_manifest_constant(int32_t index,
+ int64_t*out){
+ static const int64_t v[]={178,357,179,359,178,1,2,1,
+  17,3,21};
+ if(!out||index<0||index>=11)
+  return LP_INVALID_ARGUMENT;
+ *out=v[index];return LP_OK;}
+LpStatus lp_c451_manifest_string(int32_t index,
+ const char**out){
+ static const char*s[]={"CMakeLists.txt","linkpoint",
+  "CMAKE_AUTOMOC",
+  "include/linkpoint_linux/LoginDialog.h",
+  "include/linkpoint_linux/SessionController.h",
+  "tools/linkpoint_base_stub.cpp","password=***",
+  "build_manifest_harness"};
+ if(!out||index<0||index>=8)
+  return LP_INVALID_ARGUMENT;
+ *out=s[index];return LP_OK;}
+LpStatus lp_c451_manifest_plan(int32_t targets,
+ int32_t unique,int32_t include_refs,
+ int32_t link_refs,int32_t harness_targets,
+ int32_t missing,int32_t duplicates,
+ int32_t*out_refs,int32_t*out_ok){
+ if(!out_refs||!out_ok||targets<0||unique<0||
+  include_refs<0||link_refs<0||harness_targets<0||
+  missing<0||duplicates<0)
+  return LP_INVALID_ARGUMENT;
+ *out_refs=targets+include_refs+link_refs;
+ *out_ok=unique==targets&&include_refs==targets&&
+  link_refs==1&&harness_targets==targets-1&&
+  missing==0&&duplicates==0?1:0;
+ return LP_OK;}
+LpStatus lp_c451_redaction_canonical(const char**out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out="***";return LP_OK;}
 
 
 } // extern "C"

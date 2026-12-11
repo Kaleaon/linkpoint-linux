@@ -62525,7 +62525,7 @@ LpStatus lp_c449_relay_frame_plan(int32_t kind,
  * manage_session / run_app_test_suite ALLOW;
  * rez_prim / rename_object floor clamped ASK.
  * perm 0 ALLOW 1 ASK. Audit summary redacts
- * password=<redacted>, never the secret. Image
+ * password=***, never the secret. Image
  * result serializes text + image content blocks
  * (data + mimeType preserved by caller). */
 LpStatus lp_c449_profile_permission(const char*tool,
@@ -62572,6 +62572,41 @@ LpStatus lp_c449_banner_plan(int32_t has_state,
  int32_t silent_local,int32_t failed,
  int32_t reduced_motion,int32_t*out_show,
  int32_t*out_enter_none,int32_t*out_exit_none);
+
+/* ---- Mirror cycle 451: C449 redaction alignment +
+ * C450 build-manifest harness (contract only) ----
+ * Canonical audit redaction, exact via PAT route at
+ * Android 5959400e: shipped McpPolicyController
+ * summarizeArguments maps any key containing
+ * password/token (case-insensitive) to "***", and
+ * the E-test McpServerAndPolicyTest asserts the
+ * summary contains password=*** and never the
+ * secret. Cycle 449 Linux followed a misread form;
+ * lp_c449_audit_redact now emits the canonical
+ * "***", consistent with shipped audit logs and
+ * with lp_mcp_summarize_entry (cycle 445).
+ * Build manifest (cycle-450 audit, landed here):
+ * sole CMakeLists.txt; before this cycle 178
+ * add_executable targets, all unique, 357 target
+ * refs (178 add + 178 include + 1 link); with the
+ * build_manifest_harness target added, 179
+ * targets / 359 refs / 178 harness targets + the
+ * one Qt app target. CMAKE_AUTOMOC is ON and the
+ * two Q_OBJECT headers are listed in the app
+ * target's sources so AUTOMOC sees them. No Qt
+ * build is claimed: Qt 6 is absent on this VM and
+ * the app target stays guarded on Qt6_FOUND and
+ * LINKPOINT_BASE_DIR. */
+LpStatus lp_c451_manifest_constant(int32_t index,
+ int64_t*out);
+LpStatus lp_c451_manifest_string(int32_t index,
+ const char**out);
+LpStatus lp_c451_manifest_plan(int32_t targets,
+ int32_t unique_targets,int32_t include_refs,
+ int32_t link_refs,int32_t harness_targets,
+ int32_t missing_sources,int32_t duplicate_targets,
+ int32_t*out_refs,int32_t*out_ok);
+LpStatus lp_c451_redaction_canonical(const char**out);
 
 
 }

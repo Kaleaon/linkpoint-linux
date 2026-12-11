@@ -36,7 +36,9 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
     add_executable(linkpoint
         src/main.cpp
         src/LoginDialog.cpp
-        src/SessionController.cpp)
+        src/SessionController.cpp
+        include/linkpoint_linux/LoginDialog.h
+        include/linkpoint_linux/SessionController.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     target_link_libraries(linkpoint PRIVATE
@@ -3223,3 +3225,16 @@ add_executable(e_test_vectors_harness
     tools/e_test_vectors_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(e_test_vectors_harness PRIVATE include)
+
+# build_manifest_harness — mirror cycle 451 (Dec 11, 2026):
+# lands the cycle-450 build-manifest audit (sole
+# CMakeLists.txt, unique targets, target refs, AUTOMOC
+# Q_OBJECT headers) as checks, plus the C449 canonical
+# audit-redaction form. Reads the manifest from the repo
+# root; NO Qt build is claimed (Qt 6 absent on this VM).
+# CONTRACT CHECK ONLY (see
+# docs/C451-BUILD-MANIFEST-PARAMETERS.md).
+add_executable(build_manifest_harness
+    tools/build_manifest_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(build_manifest_harness PRIVATE include)
