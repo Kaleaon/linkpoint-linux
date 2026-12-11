@@ -21,6 +21,7 @@
 #include "linkpoint_linux/LocalizationCallSites.h"
 #include "linkpoint_linux/Math.h"
 #include "linkpoint_linux/InventoryStreaming.h"
+#include "linkpoint_linux/ShoppingSheets.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53479,5 +53480,10 @@ LpStatus lp_c461_buy_validate(int32_t connected,int32_t sale_type,int32_t sale_p
    d.kind==linkpoint::invstream::BuyKind::InvalidSale?2:3;
  return LP_OK;}
 LpStatus lp_c461_parse_sale_type(const char*raw,int32_t*out){if(!raw||!out)return LP_INVALID_ARGUMENT;*out=linkpoint::invstream::parseSaleTypeString(raw);return LP_OK;}
+LpStatus lp_c463_shop_constant(int32_t index,int64_t*out){static const int64_t v[]={8000,250,3,60,50,3000};if(!out||index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c463_shop_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ShoppingSheets.h","shopping_sheets_harness","app/src/test/kotlin/app/linkpoint/viewer/ui/ShoppingSheetsAndUnpackTest.kt"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c463_shop_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::shopping::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c463_unaffordable(int32_t has_balance,int32_t balance,int32_t price,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::shopping::isUnaffordable(has_balance?std::optional<int64_t>(balance):std::nullopt,price)?1:0;return LP_OK;}
+LpStatus lp_c463_unpack_outcome(int32_t confirmed,int32_t copied,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::shopping::unpackOutcome(confirmed,copied,"",0).keepBoxInWorld?1:0;return LP_OK;}
 
 } // extern "C"

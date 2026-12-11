@@ -47,7 +47,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/LocalizationCatalog.h
         include/linkpoint_linux/LocalizationCallSites.h
         include/linkpoint_linux/Math.h
-        include/linkpoint_linux/InventoryStreaming.h)
+        include/linkpoint_linux/InventoryStreaming.h
+        include/linkpoint_linux/ShoppingSheets.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -3371,3 +3372,12 @@ add_executable(inventory_streaming_harness
     tools/inventory_streaming_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(inventory_streaming_harness PRIVATE include)
+
+# shopping_sheets_harness — mirror cycle 463:
+# Android PR #117B shopping sheets / safe unpack UI
+# over c461 core. Qt-free contract; NO Qt build
+# claimed (docs/C463-*).
+add_executable(shopping_sheets_harness
+    tools/shopping_sheets_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(shopping_sheets_harness PRIVATE include)
