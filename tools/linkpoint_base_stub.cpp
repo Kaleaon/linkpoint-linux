@@ -51580,4 +51580,581 @@ LpStatus lp_mcp_kill_plan(int32_t connected,
  *out_stop_walk=1;*out_zero_movement=connected?1:0;
  return LP_OK;}
 
+/* ---- cycle 447 MCP UI/data + D teleport/inventory ---- */
+static void c447_copy(char*buf,int32_t cap,const std::string&s){
+ if(!buf||cap<=0)return;
+ size_t n=std::min<size_t>(s.size(),(size_t)cap-1);
+ std::memcpy(buf,s.data(),n);buf[n]=0;}
+static std::string c447_trim(const std::string&s){
+ size_t a=0,b=s.size();while(a<b&&std::isspace((unsigned char)s[a]))a++;
+ while(b>a&&std::isspace((unsigned char)s[b-1]))b--;
+ return s.substr(a,b-a);}
+static std::string c447_lower(std::string s){
+ for(char&c:s)c=(char)std::tolower((unsigned char)c);
+ return s;}
+static bool c447_blank(const char*s){return !s||c447_trim(s).empty();}
+LpStatus lp_mcp_ui_constant(int32_t index,int64_t*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ static const int64_t v[]={4,3,48,16,6,8,512,32,2,200,260,220,
+  180,150,216,460,16,12,840,64,36,48,420,10,96,30,60,24,25,
+  49,56,57,38,20,10,6,18,12,1,0};
+ if(index<0||index>=40)return LP_INVALID_ARGUMENT;
+ *out=v[index];return LP_OK;}
+LpStatus lp_mcp_ui_string(int32_t index,const char**out_text){
+ if(!out_text)return LP_INVALID_ARGUMENT;
+ static const char*s[]={
+  "MCP Server & Internet Bridge","Enable MCP Server",
+  "Runs in a foreground service so agents can control & test the entire app (including before login).",
+  "Network Access Scope",
+  "Internet security active: TLS (https:// or wss://), Keystore Bearer token, Host allowlist, and per-IP brute-force rate limiting (HTTP 429) are enforced.",
+  "Public HTTPS URL (Tunnel / Reverse Proxy)",
+  "https://linkpoint-mcp.example.com/mcp","Apply Public URL",
+  "Public HTTPS endpoint updated",
+  "Encrypted Relay WebSocket URL (wss://)",
+  "wss://relay.example.com/mcp-relay","Apply Relay URL",
+  "WSS Relay URL updated","MCP Endpoint URL","Relay Endpoint URL",
+  "wss://your-relay.example.com/mcp-relay",
+  "https://your-tunnel.example.com/mcp",
+  "Connects outbound via TLS WebSocket to bypass carrier CGNAT/NAT.",
+  "Quick Permission Profiles",
+  "Switch quickly between locked-down read-only governance and unattended Full App Control & E2E Testing (World Building always stays Ask).",
+  "No agent tool calls recorded yet. Once an external MCP client connects locally or via the internet, every read, prompt, and tool call appears here.",
+  "Recent Teleports","No locations visited yet",
+  "Search region or coords\xe2\x80\xa6",
+  "No recent teleport locations yet",
+  "Regions you teleport from or arrive in appear here.",
+  "teleport_history_dropdown_trigger",
+  "teleport_history_dropdown_panel",
+  "teleport_history_search_input","teleport_history_item",
+  "teleport_history_clear_all","teleport_history_close",
+  "Clear recent teleport history","Close recent teleport history",
+  "Clear teleport search","Collapse recent teleport locations dropdown",
+  "MCP Agent Server","login_mcp_button","MCP","MCP Agent",
+  "Photo, Stats, Teleports, Gestures, Search & Camera",
+  "world_tools_drawer","world_tools_teleport_history_trigger",
+  "world_tools_teleport_history_dropdown",
+  "world_tools_teleport_history_search",
+  "world_tools_teleport_history_item","split_cockpit_expand",
+  "Open split-screen cockpit","Global App Overlay",
+  "teleport_banner_visibility","teleport_banner_pyramid_logo",
+  "teleport_banner_history_toggle",
+  "Hide recent teleport locations",
+  "Search recent teleport locations",
+  "mcp_public_url_input","mcp_apply_public_url_button",
+  "mcp_relay_url_input","mcp_apply_relay_url_button",
+  "Wearables & Bakes on Mesh","Rebake",
+  "Starting MCP server...",
+  "Stopped \xc2\xb7 Toggle on to control & test Linkpoint via MCP"};
+ if(index<0||index>=62)return LP_INVALID_ARGUMENT;
+ *out_text=s[index];return LP_OK;}
+LpStatus lp_mcp_ui_scope_row(int32_t scope,LpMcpUiRow*out,
+ char*tag,int32_t tag_cap){
+ if(!out||scope<0||scope>3)return LP_INVALID_ARGUMENT;
+ static const char*n[]={"loopback","lan","remote_public",
+  "internet_relay"};
+ *out=LpMcpUiRow{scope,48,16,6};
+ c447_copy(tag,tag_cap,std::string("mcp_scope_")+n[scope]);
+ return LP_OK;}
+LpStatus lp_mcp_ui_profile_row(int32_t profile,
+ LpMcpUiRow*out,char*tag,int32_t tag_cap){
+ if(!out||profile<0||profile>2)return LP_INVALID_ARGUMENT;
+ static const char*n[]={"safe_default","interactive_ask",
+  "full_app_test"};
+ *out=LpMcpUiRow{-1,48,0,8};
+ c447_copy(tag,tag_cap,std::string("mcp_profile_")+n[profile]);
+ return LP_OK;}
+LpStatus lp_mcp_ui_display_url(int32_t scope,int32_t running,
+ const char*endpoint_url,const char*running_public_url,
+ const char*public_stored,const char*relay_stored,
+ int32_t port,char*buf,int32_t cap){
+ if(!buf||cap<=0||scope<0||scope>3)return LP_INVALID_ARGUMENT;
+ std::string r;
+ if(scope==3)r=c447_blank(relay_stored)?
+  "wss://your-relay.example.com/mcp-relay":relay_stored;
+ else if(scope==2){
+  if(running&&!c447_blank(running_public_url))r=running_public_url;
+  else r=c447_blank(public_stored)?
+   "https://your-tunnel.example.com/mcp":public_stored;}
+ else if(running&&endpoint_url)r=endpoint_url;
+ else r=std::string("http://")+(scope==1?"0.0.0.0":"127.0.0.1")+
+  ":"+std::to_string(port)+"/mcp";
+ c447_copy(buf,cap,r);return LP_OK;}
+LpStatus lp_mcp_ui_show_loopback(int32_t running,
+ const char*local_loopback_url,const char*primary_url,
+ int32_t*out_show){
+ if(!out_show)return LP_INVALID_ARGUMENT;
+ *out_show=(running&&local_loopback_url&&primary_url&&
+  std::strcmp(local_loopback_url,primary_url)!=0)?1:0;
+ return LP_OK;}
+LpStatus lp_mcp_ui_status_summary(int32_t status,
+ int32_t scope,const char*relay_status,
+ const char*fail_message,char*buf,int32_t cap){
+ if(!buf||cap<=0||status<0||status>3||scope<0||scope>3)
+  return LP_INVALID_ARGUMENT;
+ static const char*labels[]={"Device Only (127.0.0.1)",
+  "Private Wi-Fi / LAN","Public / Tunnel Direct",
+  "Internet WSS Relay"};
+ std::string r;
+ if(status==2){r=std::string("Running \xc2\xb7 ")+labels[scope];
+  if(scope==3)r+=" ("+std::string(relay_status?relay_status:"")+")";}
+ else if(status==1)r="Starting MCP server...";
+ else if(status==3)r=std::string("Failed: ")+
+  (fail_message?fail_message:"");
+ else r="Stopped \xc2\xb7 Toggle on to control & test Linkpoint via MCP";
+ c447_copy(buf,cap,r);return LP_OK;}
+LpStatus lp_mcp_ui_url_field(int32_t scope,
+ int32_t input_blank,int32_t validation_valid,
+ LpMcpUiUrlField*out){
+ if(!out||scope<0||scope>3)return LP_INVALID_ARGUMENT;
+ *out=LpMcpUiUrlField{};
+ out->show_public=scope==2;out->show_relay=scope==3;
+ out->security_banner=scope==2||scope==3;
+ out->is_error=(!input_blank&&!validation_valid)?1:0;
+ out->apply_enabled=validation_valid?1:0;
+ out->support_kind=input_blank?0:(validation_valid?2:1);
+ out->endpoint_label_kind=scope==3?1:0;
+ out->snippet_kind=scope==3?1:0;
+ out->validate_kind=scope==3?0:1;return LP_OK;}
+LpStatus lp_teleport_entry_labels(const LpTeleportEntry*e,
+ char*coords,int32_t coords_cap,char*display,
+ int32_t display_cap){
+ if(!e)return LP_INVALID_ARGUMENT;
+ std::string c="("+std::to_string((int)e->x)+", "+
+  std::to_string((int)e->y)+", "+std::to_string((int)e->z)+")";
+ c447_copy(coords,coords_cap,c);
+ c447_copy(display,display_cap,std::string(e->region_name)+" "+c);
+ return LP_OK;}
+LpStatus lp_teleport_matches_query(const LpTeleportEntry*e,
+ const char*query,int32_t*out_match){
+ if(!e||!out_match)return LP_INVALID_ARGUMENT;
+ std::string needle=c447_lower(c447_trim(query?query:""));
+ if(needle.empty()){*out_match=1;return LP_OK;}
+ std::string region=c447_lower(e->region_name);
+ std::string slash=std::to_string((int)e->x)+"/"+
+  std::to_string((int)e->y)+"/"+std::to_string((int)e->z);
+ std::string comma=std::to_string((int)e->x)+", "+
+  std::to_string((int)e->y)+", "+std::to_string((int)e->z);
+ std::string slurl=region+"/"+slash;
+ *out_match=(region.find(needle)!=std::string::npos||
+  comma.find(needle)!=std::string::npos||
+  slash.find(needle)!=std::string::npos||
+  slurl.find(needle)!=std::string::npos)?1:0;return LP_OK;}
+LpStatus lp_teleport_same_spot(const LpTeleportEntry*a,
+ const LpTeleportEntry*b,int32_t*out_same){
+ if(!a||!b||!out_same)return LP_INVALID_ARGUMENT;
+ bool same_region=(a->region_handle!=0&&b->region_handle!=0)?
+  a->region_handle==b->region_handle:
+  c447_lower(a->region_name)==c447_lower(b->region_name);
+ float dx=a->x-b->x,dy=a->y-b->y,dz=a->z-b->z;
+ *out_same=(same_region&&(dx*dx+dy*dy+dz*dz)<=4.0f)?1:0;
+ return LP_OK;}
+LpStatus lp_teleport_merge_recent(const LpTeleportEntry*in,
+ int32_t in_count,const LpTeleportEntry*existing,
+ int32_t existing_count,int32_t max_entries,
+ LpTeleportEntry*out,int32_t out_cap,int32_t*out_count){
+ if(!out_count||in_count<0||existing_count<0||
+  (in_count>0&&!in)||(existing_count>0&&!existing)||
+  (out_cap>0&&!out))return LP_INVALID_ARGUMENT;
+ std::vector<LpTeleportEntry> all;
+ for(int32_t i=0;i<in_count;i++)
+  if(!c447_trim(in[i].region_name).empty())all.push_back(in[i]);
+ for(int32_t i=0;i<existing_count;i++)
+  if(!c447_trim(existing[i].region_name).empty())
+   all.push_back(existing[i]);
+ std::stable_sort(all.begin(),all.end(),
+  [](const LpTeleportEntry&a,const LpTeleportEntry&b){
+   return a.timestamp_ms>b.timestamp_ms;});
+ std::vector<LpTeleportEntry> res;
+ int32_t cap=max_entries<0?0:max_entries;
+ for(auto&cand:all){if((int32_t)res.size()>=cap)break;
+  bool dup=false;for(auto&kept:res){int32_t s=0;
+   lp_teleport_same_spot(&kept,&cand,&s);if(s){dup=true;break;}}
+  if(!dup)res.push_back(cand);}
+ int32_t n=std::min<int32_t>((int32_t)res.size(),out_cap<0?0:out_cap);
+ for(int32_t i=0;i<n;i++)out[i]=res[i];
+ *out_count=n;return LP_OK;}
+LpStatus lp_teleport_filter(const LpTeleportEntry*entries,
+ int32_t count,const char*query,int32_t*out_indices,
+ int32_t out_cap,int32_t*out_count){
+ if(!out_count||count<0||(count>0&&!entries)||
+  (out_cap>0&&!out_indices))return LP_INVALID_ARGUMENT;
+ std::string q=c447_trim(query?query:"");
+ std::vector<std::string> tokens;std::string cur;
+ for(char c:q){if(std::isspace((unsigned char)c)){
+   if(!cur.empty()){tokens.push_back(cur);cur.clear();}}
+  else cur+=c;}
+ if(!cur.empty())tokens.push_back(cur);
+ int32_t n=0;
+ for(int32_t i=0;i<count;i++){bool ok=true;
+  for(auto&t:tokens){int32_t m=0;
+   lp_teleport_matches_query(&entries[i],t.c_str(),&m);
+   if(!m){ok=false;break;}}
+  if(ok){if(n<out_cap)out_indices[n]=i;n++;}}
+ *out_count=std::min(n,out_cap<0?0:out_cap);return LP_OK;}
+LpStatus lp_recent_teleport_age(int64_t timestamp_ms,
+ int64_t now_ms,char*buf,int32_t cap){
+ if(!buf||cap<=0)return LP_INVALID_ARGUMENT;
+ if(timestamp_ms<=0){c447_copy(buf,cap,"");return LP_OK;}
+ int64_t delta=now_ms-timestamp_ms;if(delta<0)delta=0;
+ int64_t mins=delta/60000,hours=mins/60,days=hours/24;
+ std::string r=mins<1?"Just now":mins<60?
+  std::to_string(mins)+"m ago":hours<24?
+  std::to_string(hours)+"h ago":std::to_string(days)+"d ago";
+ c447_copy(buf,cap,r);return LP_OK;}
+static std::string c447_esc(const std::string&s){
+ std::string r;for(char c:s){if(c=='\\')r+="\\\\";
+  else if(c=='|')r+="\\p";else if(c=='\n'){}else r+=c;}return r;}
+static std::string c447_unesc(const std::string&s){
+ std::string r;for(size_t i=0;i<s.size();i++){
+  if(s[i]=='\\'&&i+1<s.size()){char n=s[i+1];
+   r+=(n=='\\'?'\\':n=='p'?'|':n);i++;}
+  else r+=s[i];}return r;}
+static std::string c447_float(float f){
+ if(std::isnan(f))return "NaN";
+ if(std::isinf(f))return f>0?"Infinity":"-Infinity";
+ char b[64];std::snprintf(b,sizeof b,"%.9g",(double)f);
+ std::string r=b;
+ /* %.9g round-trips float; trim to shortest that parses back */
+ for(int prec=1;prec<=9;prec++){char t[64];
+  std::snprintf(t,sizeof t,"%.*g",prec,(double)f);
+  if(std::strtof(t,nullptr)==f){r=t;break;}}
+ if(r.find_first_of(".eE")==std::string::npos)r+=".0";
+ return r;}
+LpStatus lp_recent_teleport_encode(const LpTeleportEntry*e,
+ int32_t count,char*buf,int32_t cap,int32_t*out_len){
+ if(!buf||cap<=0||count<0||(count>0&&!e))
+  return LP_INVALID_ARGUMENT;
+ std::string r;int32_t n=std::min(count,32);
+ for(int32_t i=0;i<n;i++){if(i)r+="\n";
+  r+=c447_esc(e[i].region_name)+"|"+
+   std::to_string(e[i].region_handle)+"|"+c447_float(e[i].x)+
+   "|"+c447_float(e[i].y)+"|"+c447_float(e[i].z)+"|"+
+   std::to_string(e[i].timestamp_ms);}
+ c447_copy(buf,cap,r);
+ if(out_len)*out_len=(int32_t)std::min<size_t>(r.size(),
+  (size_t)cap-1);
+ return LP_OK;}
+static bool c447_parse_long(const std::string&s,int64_t*out){
+ if(s.empty())return false;
+ char*end=nullptr;
+ long long v=std::strtoll(s.c_str(),&end,10);
+ if(!end||*end)return false;
+ *out=v;return true;}
+static bool c447_parse_float(const std::string&s,float*out){
+ if(s.empty())return false;
+ if(s=="NaN"){*out=NAN;return true;}
+ if(s=="Infinity"){*out=INFINITY;return true;}
+ if(s=="-Infinity"){*out=-INFINITY;return true;}
+ char*end=nullptr;float v=std::strtof(s.c_str(),&end);
+ if(!end||*end)return false;
+ *out=v;return true;}
+LpStatus lp_recent_teleport_decode(const char*raw,
+ LpTeleportEntry*out,int32_t out_cap,int32_t*out_count){
+ if(!out_count||(out_cap>0&&!out))return LP_INVALID_ARGUMENT;
+ *out_count=0;
+ if(c447_blank(raw))return LP_OK;
+ std::vector<LpTeleportEntry> parsed;
+ std::string all=raw;size_t pos=0;
+ while(pos<=all.size()){size_t nl=all.find('\n',pos);
+  std::string line=all.substr(pos,
+   nl==std::string::npos?std::string::npos:nl-pos);
+  if(!line.empty()&&line.back()=='\r')line.pop_back();
+  pos=nl==std::string::npos?all.size()+1:nl+1;
+  if(c447_trim(line).empty())continue;
+  std::vector<std::string> parts;size_t p=0;
+  while(true){size_t bar=line.find('|',p);
+   parts.push_back(line.substr(p,
+    bar==std::string::npos?std::string::npos:bar-p));
+   if(bar==std::string::npos)break;
+   p=bar+1;}
+  if(parts.size()<6)continue;
+  std::string region=c447_trim(c447_unesc(parts[0]));
+  int64_t handle=0,ts=0;float x=0,y=0,z=0;
+  if(!c447_parse_long(parts[1],&handle))continue;
+  if(!c447_parse_float(parts[2],&x))continue;
+  if(!c447_parse_float(parts[3],&y))continue;
+  if(!c447_parse_float(parts[4],&z))continue;
+  if(!c447_parse_long(parts[5],&ts))ts=0;
+  if(region.empty())continue;
+  LpTeleportEntry e{};c447_copy(e.region_name,128,region);
+  e.region_handle=handle;e.x=x;e.y=y;e.z=z;e.timestamp_ms=ts;
+  parsed.push_back(e);}
+ return lp_teleport_merge_recent(parsed.data(),
+  (int32_t)parsed.size(),nullptr,0,32,out,out_cap,out_count);}
+LpStatus lp_teleport_dropdown_plan(int32_t expanded_opt,
+ int32_t internal_expanded,int32_t show_trigger,
+ int32_t entry_count,int32_t filtered_count,
+ int32_t query_nonempty,int32_t clear_present,
+ LpTeleportDropdownPlan*out){
+ if(!out||expanded_opt<-1||expanded_opt>1||entry_count<0||
+  filtered_count<0)return LP_INVALID_ARGUMENT;
+ *out=LpTeleportDropdownPlan{};
+ out->is_expanded=expanded_opt>=0?expanded_opt:
+  (internal_expanded?1:0);
+ out->chevron_deg=out->is_expanded?180:0;
+ out->state=entry_count==0?1:(filtered_count==0?2:0);
+ out->show_trigger=show_trigger?1:0;
+ out->show_clear_all=(clear_present&&entry_count>0)?1:0;
+ out->show_close=show_trigger?0:1;
+ out->show_search_clear=query_nonempty?1:0;
+ out->trigger_subtitle_kind=entry_count==0?0:1;
+ out->select_clears_query=1;out->select_collapses=1;
+ out->show_all_count=entry_count;return LP_OK;}
+LpStatus lp_teleport_banner_plan(int32_t has_state,
+ int32_t silent_local,int32_t failed,
+ int32_t reduced_motion,LpTeleportBannerPlan*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out=LpTeleportBannerPlan{};
+ out->show=(has_state&&(!silent_local||failed))?1:0;
+ out->enter_kind=reduced_motion?0:1;
+ out->exit_kind=reduced_motion?0:1;
+ out->enter_fade_ms=200;out->exit_fade_ms=260;
+ out->progress_ms=reduced_motion?0:220;
+ out->progress_snap=reduced_motion?1:0;
+ out->logo_animated=failed?0:1;
+ out->logo_error_tint=failed?1:0;
+ out->history_toggle_min=48;out->spacing=10;return LP_OK;}
+LpStatus lp_root_mcp_overlay_plan(int32_t pending_count,
+ int32_t disconnected,const char*active_tab,
+ const char*active_more,const char*active_overlay,
+ LpRootOverlayPlan*out){
+ if(!out||pending_count<0)return LP_INVALID_ARGUMENT;
+ auto eq=[](const char*s,const char*w){
+  return s&&std::strcmp(s,w)==0;};
+ bool own=(disconnected&&eq(active_overlay,"MCP_AGENT"))||
+  (!disconnected&&eq(active_tab,"WORLD"))||
+  (!disconnected&&eq(active_tab,"MORE")&&
+   eq(active_more,"MCP_AGENT"));
+ *out=LpRootOverlayPlan{(pending_count>0&&!own)?1:0,
+  pending_count,460,16,12};return LP_OK;}
+LpStatus lp_root_nav_plan(int32_t kind,int32_t matched_index,
+ int32_t target_null,int32_t zen_value,LpRootNavPlan*out){
+ if(!out||kind<0||kind>4)return LP_INVALID_ARGUMENT;
+ *out=LpRootNavPlan{};out->zen_out=-1;out->consume=1;
+ out->report=1;
+ if(kind==0){out->apply=matched_index>=0;
+  if(out->apply&&matched_index!=4)out->zen_out=0;}
+ else if(kind==1){out->apply=1;out->zen_out=zen_value?1:0;
+  out->force_world=(zen_value)?1:0;}
+ else if(kind==2){out->clear_more=target_null?1:0;
+  out->apply=(!target_null&&matched_index>=0)?1:0;}
+ else if(kind==3){out->apply=matched_index>=0;}
+ else{out->apply=matched_index>=0;
+  out->diagnostics_direct=(matched_index==4)?1:0;}
+ return LP_OK;}
+LpStatus lp_root_split_plan(int32_t tab_world,int32_t tab_radar,
+ int32_t zen,int32_t width_dp,int32_t split_enabled,
+ int32_t keep_background,int32_t world_visited,
+ LpRootSplitPlan*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ *out=LpRootSplitPlan{};
+ bool wide=width_dp>=840;
+ out->use_split=(tab_world&&!zen&&wide&&split_enabled)?1:0;
+ out->world_weight_pct=64;out->pane_weight_pct=36;
+ out->show_expand=(tab_world&&!zen&&wide&&!split_enabled)?1:0;
+ out->keep_world_ready=(keep_background&&world_visited)?1:0;
+ out->banners_shown=zen?0:1;
+ out->autopilot_shown=(!zen&&!tab_radar)?1:0;return LP_OK;}
+LpStatus lp_prefs_mcp_scope_get(const char*saved_name,
+ int32_t lan_enabled,int32_t*out_scope){
+ if(!out_scope)return LP_INVALID_ARGUMENT;
+ static const char*n[]={"LOOPBACK","LAN","REMOTE_PUBLIC",
+  "INTERNET_RELAY"};
+ if(saved_name)for(int i=0;i<4;i++)
+  if(std::strcmp(saved_name,n[i])==0){*out_scope=i;return LP_OK;}
+ *out_scope=lan_enabled?1:0;return LP_OK;}
+LpStatus lp_prefs_mcp_scope_set(int32_t scope,
+ int32_t*out_lan_flag){
+ if(!out_lan_flag||scope<0||scope>3)return LP_INVALID_ARGUMENT;
+ *out_lan_flag=(scope==1||scope==2)?1:0;return LP_OK;}
+LpStatus lp_prefs_mcp_url_store(const char*raw,
+ char*buf,int32_t cap){
+ if(!buf||cap<=0)return LP_INVALID_ARGUMENT;
+ std::string r=c447_trim(raw?raw:"");
+ if(r.size()>512)r=r.substr(0,512);
+ c447_copy(buf,cap,r);return LP_OK;}
+LpStatus lp_prefs_recent_teleport_key(const char*grid_key,
+ char*buf,int32_t cap){
+ if(!buf||cap<=0)return LP_INVALID_ARGUMENT;
+ std::string raw=c447_blank(grid_key)?"default":grid_key;
+ std::string s=c447_lower(c447_trim(raw));
+ for(char&c:s){bool ok=(c>='a'&&c<='z')||(c>='0'&&c<='9')||
+   c=='.'||c=='_'||c=='-';if(!ok)c='_';}
+ if(c447_trim(s).empty())s="default";
+ c447_copy(buf,cap,"recent_teleports_"+s);return LP_OK;}
+LpStatus lp_inv_asset_label(int32_t asset_type,
+ char*buf,int32_t cap){
+ if(!buf||cap<=0)return LP_INVALID_ARGUMENT;
+ const char*r=nullptr;
+ switch(asset_type){case 0:r="Texture";break;case 1:r="Sound";break;
+  case 2:r="Calling card";break;case 3:r="Landmark";break;
+  case 5:r="Clothing";break;case 6:r="Object";break;
+  case 7:r="Notecard";break;case 10:r="Script";break;
+  case 13:r="Body part";break;case 20:r="Animation";break;
+  case 21:r="Gesture";break;case 24:r="Link";break;
+  case 25:r="Folder link";break;case 49:r="Mesh";break;
+  case 56:r="Settings";break;case 57:r="Material";break;
+  default:break;}
+ c447_copy(buf,cap,r?r:"Item ("+std::to_string(asset_type)+")");
+ return LP_OK;}
+LpStatus lp_inv_link_label(int32_t item_type,
+ int32_t effective_type,int32_t resolved_type,
+ char*buf,int32_t cap){
+ if(!buf||cap<=0)return LP_INVALID_ARGUMENT;
+ char tmp[64];
+ if(item_type==24){
+  if(effective_type==24){c447_copy(buf,cap,"Link");return LP_OK;}
+  lp_inv_asset_label(effective_type,tmp,sizeof tmp);
+  c447_copy(buf,cap,std::string(tmp)+" link");return LP_OK;}
+ return lp_inv_asset_label(resolved_type,buf,cap);}
+LpStatus lp_inv_wearable_or_attachable(int32_t effective_type,
+ int32_t*out_yes){
+ if(!out_yes)return LP_INVALID_ARGUMENT;
+ *out_yes=(effective_type==5||effective_type==13||
+  effective_type==6)?1:0;return LP_OK;}
+LpStatus lp_inv_primary_tap(int32_t resolved_type,
+ int32_t*out_decision){
+ if(!out_decision)return LP_INVALID_ARGUMENT;
+ *out_decision=resolved_type==3?0:resolved_type==7?1:
+  resolved_type==0?2:3;return LP_OK;}
+LpStatus lp_inv_find_item(const LpInvItem*items,int32_t count,
+ const char*item_id,int32_t*out_index){
+ if(!out_index||count<0||(count>0&&!items)||!item_id)
+  return LP_INVALID_ARGUMENT;
+ *out_index=-1;
+ for(int32_t i=0;i<count;i++)
+  if(std::strcmp(items[i].id,item_id)==0){*out_index=i;break;}
+ return LP_OK;}
+LpStatus lp_inv_resolve_item(const LpInvItem*items,
+ int32_t count,int32_t index,int32_t*out_index){
+ if(!out_index||!items||index<0||index>=count)
+  return LP_INVALID_ARGUMENT;
+ int32_t cur=index;std::unordered_set<std::string> visited;
+ while(items[cur].asset_type==24&&
+  visited.insert(items[cur].id).second){
+  if(!items[cur].has_asset_id)break;
+  int32_t next=-1;
+  lp_inv_find_item(items,count,items[cur].asset_id,&next);
+  if(next<0)break;
+  cur=next;}
+ *out_index=cur;return LP_OK;}
+LpStatus lp_inv_link_target_id(const LpInvItem*items,
+ int32_t count,int32_t index,char*buf,int32_t cap){
+ if(!buf||cap<=0||!items||index<0||index>=count)
+  return LP_INVALID_ARGUMENT;
+ int32_t cur=index;std::unordered_set<std::string> visited;
+ while(items[cur].asset_type==24&&
+  visited.insert(items[cur].id).second){
+  if(!items[cur].has_asset_id)break;
+  int32_t next=-1;
+  lp_inv_find_item(items,count,items[cur].asset_id,&next);
+  if(next<0){c447_copy(buf,cap,items[cur].asset_id);
+   return LP_OK;}
+  cur=next;}
+ c447_copy(buf,cap,items[cur].id);return LP_OK;}
+LpStatus lp_inv_effective_asset_type(const LpInvItem*items,
+ int32_t count,int32_t index,int32_t*out_type){
+ if(!out_type||!items||index<0||index>=count)
+  return LP_INVALID_ARGUMENT;
+ int32_t r=-1;lp_inv_resolve_item(items,count,index,&r);
+ if(items[r].asset_type!=24){*out_type=items[r].asset_type;
+  return LP_OK;}
+ int32_t code=items[r].flags&0xFF;
+ switch(items[r].inv_type){
+  case 0:case 15:*out_type=0;break;case 1:*out_type=1;break;
+  case 2:*out_type=2;break;case 3:*out_type=3;break;
+  case 6:case 17:*out_type=6;break;case 7:*out_type=7;break;
+  case 10:*out_type=10;break;
+  case 18:*out_type=(code>=0&&code<=3&&code!=0)?13:5;break;
+  case 19:*out_type=20;break;case 20:*out_type=21;break;
+  case 22:*out_type=49;break;case 25:*out_type=56;break;
+  case 26:*out_type=57;break;default:*out_type=24;break;}
+ return LP_OK;}
+LpStatus lp_inv_resolve_wearable(const LpInvItem*items,
+ int32_t count,int32_t index,int32_t*out_code){
+ if(!out_code||!items||index<0||index>=count)
+  return LP_INVALID_ARGUMENT;
+ int32_t r=-1;lp_inv_resolve_item(items,count,index,&r);
+ int32_t code=items[r].flags&0xFF;*out_code=-1;
+ if((items[r].asset_type==5||items[r].asset_type==13)&&
+  code>=0&&code<=16)*out_code=code;
+ else if(items[r].asset_type==24&&items[r].inv_type==18&&
+  code>=1&&code<=16)*out_code=code;
+ return LP_OK;}
+LpStatus lp_inv_wearable_info(int32_t code,const char**label,
+ int32_t*is_body_part,int32_t*is_bom_layer){
+ if(!label||!is_body_part||!is_bom_layer||code<0||code>16)
+  return LP_INVALID_ARGUMENT;
+ static const char*l[]={"Shape","Skin","Hair","Eyes","Shirt",
+  "Pants","Shoes","Socks","Jacket","Gloves","Undershirt",
+  "Underpants","Skirt","Alpha Mask","Tattoo","Physics",
+  "Universal BoM"};
+ *label=l[code];*is_body_part=code<=3?1:0;
+ *is_bom_layer=(code==13||code==14||code==16)?1:0;return LP_OK;}
+LpStatus lp_login_overlay_plan(int32_t overlay,
+ const char**title,int32_t*back_target,
+ int32_t*content_kind){
+ if(!title||!back_target||!content_kind||overlay<0||overlay>5)
+  return LP_INVALID_ARGUMENT;
+ static const char*t[]={"","Settings","Controls & Keybindings",
+  "Developer Settings","Diagnostics & Bug Reports",
+  "MCP Agent Server"};
+ static const int32_t back[]={0,0,1,1,4,0};
+ *title=t[overlay];*back_target=back[overlay];
+ *content_kind=overlay;return LP_OK;}
+LpStatus lp_world_tools_plan(int32_t stats_accum_ms,
+ int32_t*out_update_stats,int32_t*out_max_height,
+ int32_t*out_spacing){
+ if(!out_update_stats||!out_max_height||!out_spacing)
+  return LP_INVALID_ARGUMENT;
+ *out_update_stats=stats_accum_ms>=96?1:0;
+ *out_max_height=420;*out_spacing=10;return LP_OK;}
+LpStatus lp_bom_entries_plan(const LpBomWorn*worn,
+ int32_t worn_count,const LpBomLive*live,
+ int32_t live_count,LpBomEntry*out,int32_t out_cap,
+ int32_t*out_count,int32_t*out_bom_count){
+ if(!out_count||!out_bom_count||worn_count<0||live_count<0||
+  (worn_count>0&&!worn)||(live_count>0&&!live)||
+  (out_cap>0&&!out))return LP_INVALID_ARGUMENT;
+ std::vector<LpBomEntry> res;
+ std::unordered_set<std::string> seen;
+ for(int32_t i=0;i<worn_count;i++){
+  if(!worn[i].is_wearable)continue;
+  seen.insert(worn[i].id);seen.insert(worn[i].target_id);
+  LpBomEntry e{};e.slot_code=worn[i].slot_code;
+  e.label_kind=worn[i].slot_code>=0?0:
+   (worn[i].effective_type==13?1:2);
+  e.name_source=worn[i].resolved_name_blank?1:0;
+  e.source_index=i;res.push_back(e);}
+ for(int32_t i=0;i<live_count;i++){
+  if(seen.count(live[i].item_id))continue;
+  LpBomEntry e{};e.slot_code=live[i].slot_code;
+  e.label_kind=0;
+  e.name_source=(live[i].loaded_found&&
+   !live[i].loaded_name_blank)?2:3;
+  e.source_index=i;res.push_back(e);}
+ int32_t bom=0;for(auto&e:res)
+  if(e.slot_code==13||e.slot_code==14||e.slot_code==16)bom++;
+ int32_t n=std::min<int32_t>((int32_t)res.size(),
+  out_cap<0?0:out_cap);
+ for(int32_t i=0;i<n;i++)out[i]=res[i];
+ *out_count=n;*out_bom_count=bom;return LP_OK;}
+LpStatus lp_bom_summary(int32_t entries,int32_t bom,
+ int32_t hidden_classic,char*buf,int32_t cap){
+ if(!buf||cap<=0)return LP_INVALID_ARGUMENT;
+ c447_copy(buf,cap,std::to_string(entries)+" wearables ("+
+  std::to_string(bom)+" BoM layers) \xc2\xb7 "+
+  std::to_string(hidden_classic)+
+  " classic slot(s) BoM-active");return LP_OK;}
+LpStatus lp_bug_breadcrumbs_plan(int32_t limit_present,
+ int32_t limit,int32_t total,int32_t*out_kept,
+ int32_t*out_start_index){
+ if(!out_kept||!out_start_index||total<0)
+  return LP_INVALID_ARGUMENT;
+ int32_t lim=limit_present?limit:30;
+ if(lim<1)lim=1;
+ if(lim>60)lim=60;
+ *out_kept=std::min(total,lim);
+ *out_start_index=total-*out_kept;return LP_OK;}
+
 } // extern "C"

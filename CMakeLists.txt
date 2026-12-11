@@ -3188,3 +3188,14 @@ add_executable(mcp_app_shell_harness
     tools/mcp_app_shell_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(mcp_app_shell_harness PRIVATE include)
+
+# mcp_ui_data_harness — mirror cycle 447 (Dec 11, 2026):
+# Android 5959400e sub-chunk C MCP UI/data + D teleport
+# history/inventory link contract. Pure plans computed
+# FOR REAL by the stub; NO Qt/socket verb (D-C447-1).
+# CONTRACT CHECK ONLY (see
+# docs/C447-MCP-UI-DATA-PARAMETERS.md).
+add_executable(mcp_ui_data_harness
+    tools/mcp_ui_data_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(mcp_ui_data_harness PRIVATE include)

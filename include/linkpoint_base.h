@@ -61841,6 +61841,322 @@ LpStatus lp_mcp_wear_plan(int32_t action,
 LpStatus lp_mcp_kill_plan(int32_t connected,
  int32_t*out_stop_walk,int32_t*out_zero_movement);
 
+/* ---- Mirror cycle 447: MCP UI/data, sub-chunk C
+ * (Android 5959400e: McpControlCenterScreen +270/-36,
+ * TeleportHistoryDropdown +408 new, TeleportModalSheet
+ * +209/-27, Root +107/-52, Prefs +46, SavedAccount-
+ * Profiles RecentTeleportCodec +58, InventoryAction-
+ * Logic +35/-3, LoginScreen +32/-3, WorldScreen
+ * +38/-1, OutfitBomDialogs +28/-19, MoreScreens +18,
+ * AutoBugReporter +4) PLUS pulled-forward D contract
+ * credited here: core Models TeleportHistoryEntry/
+ * Filter + InventoryState link resolution (the rest
+ * of D remains its own sub-chunk). Cycle-445
+ * McpRelayProtocol URL validation + scope/profile
+ * tables are REUSED, not re-mirrored.
+ * Linux translation (D-C447-1): no Qt MCP/teleport-
+ * history/inventory surface in src/ -- pure C ABI
+ * contract for the future Qt 6 shell (QWidget/QML
+ * desktop, mouse+keyboard, resizable multi-window,
+ * XDG config, 48px targets kept as desktop floor).
+ * No Qt/socket/session/UI verb declared/exercised;
+ * CONTRACT ONLY. String buffers: NUL-terminated,
+ * truncated to cap-1 (D-C447-2); region/item names
+ * in fixed structs truncate at 127/63 chars. */
+LpStatus lp_mcp_ui_constant(int32_t index,int64_t*out);
+LpStatus lp_mcp_ui_string(int32_t index,const char**out_text);
+/* Scope picker row: icon 0 shield 1 wifi 2 public
+ * 3 cloud; tag mcp_scope_<lowercase name>; chip
+ * min-height 48, icon 16, row spacing 6, horizontal
+ * scroll + selectable group. Profile row likewise
+ * mcp_profile_<lowercase>, spacing 8. */
+typedef struct LpMcpUiRow{int32_t icon;int32_t min_height;
+ int32_t icon_size;int32_t spacing;}LpMcpUiRow;
+LpStatus lp_mcp_ui_scope_row(int32_t scope,LpMcpUiRow*out,
+ char*tag,int32_t tag_cap);
+LpStatus lp_mcp_ui_profile_row(int32_t profile,
+ LpMcpUiRow*out,char*tag,int32_t tag_cap);
+/* Primary display URL per scope. RELAY: stored relay
+ * or placeholder; REMOTE: running public (non-blank)
+ * else stored public or placeholder; LAN: running
+ * endpoint else http://0.0.0.0:port/mcp; LOOPBACK:
+ * running endpoint else http://127.0.0.1:port/mcp.
+ * Null strings = blank. show_loopback: running and
+ * local_loopback != primary (exact string). */
+LpStatus lp_mcp_ui_display_url(int32_t scope,int32_t running,
+ const char*endpoint_url,const char*running_public_url,
+ const char*public_stored,const char*relay_stored,
+ int32_t port,char*buf,int32_t cap);
+LpStatus lp_mcp_ui_show_loopback(int32_t running,
+ const char*local_loopback_url,const char*primary_url,
+ int32_t*out_show);
+/* Status summary. status 0 stopped 1 starting
+ * 2 running 3 failed. Running+RELAY appends
+ * " (<relay status>)"; scope label from cycle 445. */
+LpStatus lp_mcp_ui_status_summary(int32_t status,
+ int32_t scope,const char*relay_status,
+ const char*fail_message,char*buf,int32_t cap);
+/* URL field plan for the selected scope. Validation
+ * itself is cycle-445 lp_mcp_validate_url (kind 1
+ * public, 0 relay); caller passes its verdict.
+ * support_kind: public 0 proxy-hint 1 reason
+ * 2 allowlisted-host; relay 0 cgnat-hint 1 reason
+ * 2 relay-status. is_error = non-blank && invalid;
+ * apply enabled iff Valid (blank never applies).
+ * security_banner iff REMOTE_PUBLIC/INTERNET_RELAY.
+ * endpoint_label_kind 0 MCP 1 Relay. snippet_kind
+ * 0 url 1 websocket-relay. copied notice per apply. */
+typedef struct LpMcpUiUrlField{int32_t show_public;
+ int32_t show_relay;int32_t security_banner;
+ int32_t is_error;int32_t apply_enabled;
+ int32_t support_kind;int32_t endpoint_label_kind;
+ int32_t snippet_kind;int32_t validate_kind;}LpMcpUiUrlField;
+LpStatus lp_mcp_ui_url_field(int32_t scope,
+ int32_t input_blank,int32_t validation_valid,
+ LpMcpUiUrlField*out);
+/* Teleport history entry (D, credited). Labels:
+ * coords "(x, y, z)" ints truncated toward zero;
+ * display "<region> <coords>". matchesQuery: needle
+ * trim+lowercase, empty matches; substring of region
+ * lower, "x, y, z", "x/y/z", "<region>/x/y/z". */
+typedef struct LpTeleportEntry{char region_name[128];
+ int64_t region_handle;float x;float y;float z;
+ int64_t timestamp_ms;}LpTeleportEntry;
+LpStatus lp_teleport_entry_labels(const LpTeleportEntry*e,
+ char*coords,int32_t coords_cap,char*display,
+ int32_t display_cap);
+LpStatus lp_teleport_matches_query(const LpTeleportEntry*e,
+ const char*query,int32_t*out_match);
+/* Same spot: region by handle iff both non-zero else
+ * name case-insensitive; dist-sq <= 4 (2m). Merge:
+ * incoming+existing, blank region dropped, stable
+ * sort timestamp desc, dedupe same-spot (first/newest
+ * wins), cap max_entries (default 32; <=0 = none,
+ * D-C447-3: Android minOf would throw on negative
+ * capacity -- contract clamps instead). Filter:
+ * whitespace tokens, ALL must match; blank = all. */
+#define LP_TELEPORT_MAX_RECENT 32
+LpStatus lp_teleport_same_spot(const LpTeleportEntry*a,
+ const LpTeleportEntry*b,int32_t*out_same);
+LpStatus lp_teleport_merge_recent(const LpTeleportEntry*in,
+ int32_t in_count,const LpTeleportEntry*existing,
+ int32_t existing_count,int32_t max_entries,
+ LpTeleportEntry*out,int32_t out_cap,int32_t*out_count);
+LpStatus lp_teleport_filter(const LpTeleportEntry*entries,
+ int32_t count,const char*query,int32_t*out_indices,
+ int32_t out_cap,int32_t*out_count);
+/* Age label: ts<=0 ""; delta clamped >=0; <1m
+ * "Just now", <60m "Nm ago", <24h "Nh ago", else
+ * "Nd ago" (integer division throughout). */
+LpStatus lp_recent_teleport_age(int64_t timestamp_ms,
+ int64_t now_ms,char*buf,int32_t cap);
+/* RecentTeleportCodec pipe codec. Encode: take(32),
+ * lines "esc(region)|handle|x|y|z|ts", esc: backslash
+ * doubled, '|' -> "\p", newline REMOVED (CR kept,
+ * D-C447-4). Floats Kotlin-style ("128.0"). Decode:
+ * blank -> empty; blank lines skipped; <6 parts
+ * skipped (extra parts ignored); region unesc+trim,
+ * blank skipped; handle/x/y/z unparseable skipped;
+ * ts unparseable -> 0; result mergeRecent(parsed,[]).
+ * unesc: "\\"->'\', "\p"->'|', "\<c>"->c, trailing
+ * backslash kept. */
+LpStatus lp_recent_teleport_encode(const LpTeleportEntry*e,
+ int32_t count,char*buf,int32_t cap,int32_t*out_len);
+LpStatus lp_recent_teleport_decode(const char*raw,
+ LpTeleportEntry*out,int32_t out_cap,int32_t*out_count);
+/* Dropdown plan. expanded_opt -1 uncontrolled
+ * (internal), 0/1 controlled. state 0 list 1 empty
+ * 2 no-match. Animations: chevron 180ms 0/180deg,
+ * enter fade180+expand200, exit fade150+shrink180,
+ * list max-height 216, trigger/rows min 48.
+ * Select: clear query, collapse, then onSelect. */
+typedef struct LpTeleportDropdownPlan{int32_t is_expanded;
+ int32_t chevron_deg;int32_t state;int32_t show_trigger;
+ int32_t show_clear_all;int32_t show_close;
+ int32_t show_search_clear;int32_t trigger_subtitle_kind;
+ int32_t select_clears_query;int32_t select_collapses;
+ int32_t show_all_count;}LpTeleportDropdownPlan;
+LpStatus lp_teleport_dropdown_plan(int32_t expanded_opt,
+ int32_t internal_expanded,int32_t show_trigger,
+ int32_t entry_count,int32_t filtered_count,
+ int32_t query_nonempty,int32_t clear_present,
+ LpTeleportDropdownPlan*out);
+/* Teleport banner. show iff state present and
+ * (!silent_local || failed). Enter slide-from-top
+ * spring NoBouncy/MediumLow + fade 200 FastOutSlowIn;
+ * exit fade 260; reduced motion = no enter/exit,
+ * progress snap (else tween 220). Logo 38dp box,
+ * animated iff !failed, failed colours error-tinted;
+ * history toggle 48, icon 20, expanded keyed by
+ * attemptId (shell state). */
+typedef struct LpTeleportBannerPlan{int32_t show;
+ int32_t enter_kind;int32_t exit_kind;
+ int32_t enter_fade_ms;int32_t exit_fade_ms;
+ int32_t progress_ms;int32_t progress_snap;
+ int32_t logo_animated;int32_t logo_error_tint;
+ int32_t history_toggle_min;int32_t spacing;}LpTeleportBannerPlan;
+LpStatus lp_teleport_banner_plan(int32_t has_state,
+ int32_t silent_local,int32_t failed,
+ int32_t reduced_motion,LpTeleportBannerPlan*out);
+/* Root MCP approval overlay: shown iff pending
+ * non-empty and NOT in own MCP card (disconnected+
+ * overlay MCP_AGENT, or connected+tab WORLD, or
+ * connected+tab MORE+more MCP_AGENT -- Android as-is,
+ * D-C447-5: WORLD suppresses even though the card
+ * lives in More/Login). First pending only, queue
+ * count = size, max-width 460, pad 16x12, top-center,
+ * kill label "Global App Overlay". Tab/overlay/more
+ * are exact uppercase names (host-reported). */
+typedef struct LpRootOverlayPlan{int32_t show;
+ int32_t queue_count;int32_t max_width;
+ int32_t pad_h;int32_t pad_v;}LpRootOverlayPlan;
+LpStatus lp_root_mcp_overlay_plan(int32_t pending_count,
+ int32_t disconnected,const char*active_tab,
+ const char*active_more,const char*active_overlay,
+ LpRootOverlayPlan*out);
+/* Root/leaf MCP navigation consume plans. kind
+ * 0 tab 1 zen 2 more 3 world-tool 4 startup-overlay.
+ * Target match case-insensitive against the leaf
+ * enum (caller passes matched index or -1; more
+ * null target clears to hub). consume ALWAYS (even
+ * unmatched). Tab: zen cleared iff target != WORLD
+ * (index 4 in cycle-446 tab table). Zen: enabling
+ * forces tab WORLD first. Overlay DIAGNOSTICS sets
+ * opened-directly. Report-back on every change. */
+typedef struct LpRootNavPlan{int32_t apply;
+ int32_t clear_more;int32_t zen_out;int32_t force_world;
+ int32_t diagnostics_direct;int32_t consume;
+ int32_t report;}LpRootNavPlan;
+LpStatus lp_root_nav_plan(int32_t kind,int32_t matched_index,
+ int32_t target_null,int32_t zen_value,LpRootNavPlan*out);
+/* Split cockpit: WORLD && !zen && width>=840dp &&
+ * enabled -> row 0.64/0.36 + divider; expand button
+ * iff WORLD && !zen && width>=840 && !enabled
+ * (48x48, pad 8). keep_world_ready = keep-bg &&
+ * visited. Zen hides banners; autopilot banner also
+ * hidden on RADAR tab. Width in dp (desktop: logical
+ * px at 1.0 scale, D-C447-6). */
+typedef struct LpRootSplitPlan{int32_t use_split;
+ int32_t world_weight_pct;int32_t pane_weight_pct;
+ int32_t show_expand;int32_t keep_world_ready;
+ int32_t banners_shown;int32_t autopilot_shown;}LpRootSplitPlan;
+LpStatus lp_root_split_plan(int32_t tab_world,int32_t tab_radar,
+ int32_t zen,int32_t width_dp,int32_t split_enabled,
+ int32_t keep_background,int32_t world_visited,
+ LpRootSplitPlan*out);
+/* Prefs. Scope get: saved name parsed (exact enum
+ * name), else LAN iff legacy mcp_lan_enabled else
+ * LOOPBACK. Scope set: persist name + lan flag =
+ * LAN||REMOTE_PUBLIC (RELAY clears it, as-is).
+ * URL store: trim + take(512); get: trim, default "".
+ * Recent key: "recent_teleports_"+sanitize(grid or
+ * "default" if blank); sanitize = trim, lowercase,
+ * [^a-z0-9._-] -> '_', blank -> "default". Save
+ * normalizes via mergeRecent(entries,[]); clear
+ * removes the key. */
+LpStatus lp_prefs_mcp_scope_get(const char*saved_name,
+ int32_t lan_enabled,int32_t*out_scope);
+LpStatus lp_prefs_mcp_scope_set(int32_t scope,
+ int32_t*out_lan_flag);
+LpStatus lp_prefs_mcp_url_store(const char*raw,
+ char*buf,int32_t cap);
+LpStatus lp_prefs_recent_teleport_key(const char*grid_key,
+ char*buf,int32_t cap);
+/* Inventory asset types + labels. is_link = 24/25.
+ * Label(state,item): link -> eff==24 ? "Link" :
+ * "<label(eff)> link"; else label(resolved type).
+ * Wearable/attachable: eff in {5,13,6}. Primary tap
+ * on RESOLVED type: 3 landmark-confirm, 7 notecard,
+ * 0 texture, else action sheet (unresolved link ->
+ * sheet). */
+#define LP_ASSET_LINK 24
+#define LP_ASSET_LINK_FOLDER 25
+#define LP_ASSET_MESH 49
+#define LP_ASSET_SETTINGS 56
+#define LP_ASSET_MATERIAL 57
+LpStatus lp_inv_asset_label(int32_t asset_type,
+ char*buf,int32_t cap);
+LpStatus lp_inv_link_label(int32_t item_type,
+ int32_t effective_type,int32_t resolved_type,
+ char*buf,int32_t cap);
+LpStatus lp_inv_wearable_or_attachable(int32_t effective_type,
+ int32_t*out_yes);
+LpStatus lp_inv_primary_tap(int32_t resolved_type,
+ int32_t*out_decision);
+/* InventoryState link resolution (D, credited) over
+ * a flat loaded-item array. resolve: follow AT_LINK
+ * asset_id targets while loaded, visited-set cycle
+ * guard (returns repeated node). link_target_id:
+ * unresolved target id returned even unloaded; null
+ * asset_id / cycle returns current id. effective:
+ * resolved non-link type, else invType map
+ * {0,15->0;1->1;2->2;3->3;6,17->6;7->7;10->10;
+ * 18->wearable flags (body-part && code!=0 ?13:5);
+ * 19->20;20->21;22->49;25->56;26->57;else 24}.
+ * Wearable resolve: resolved type 5/13 code 0..16,
+ * else link+inv18 code 1..16 (0 excluded), else -1.
+ * Wearable codes 0..16, body-part 0..3, BoM 13/14/16. */
+typedef struct LpInvItem{char id[64];char asset_id[64];
+ int32_t has_asset_id;int32_t asset_type;
+ int32_t inv_type;int32_t flags;char name[64];}LpInvItem;
+LpStatus lp_inv_find_item(const LpInvItem*items,int32_t count,
+ const char*item_id,int32_t*out_index);
+LpStatus lp_inv_resolve_item(const LpInvItem*items,
+ int32_t count,int32_t index,int32_t*out_index);
+LpStatus lp_inv_link_target_id(const LpInvItem*items,
+ int32_t count,int32_t index,char*buf,int32_t cap);
+LpStatus lp_inv_effective_asset_type(const LpInvItem*items,
+ int32_t count,int32_t index,int32_t*out_type);
+LpStatus lp_inv_resolve_wearable(const LpInvItem*items,
+ int32_t count,int32_t index,int32_t*out_code);
+LpStatus lp_inv_wearable_info(int32_t code,const char**label,
+ int32_t*is_body_part,int32_t*is_bom_layer);
+/* Login startup overlays 0 NONE 1 SETTINGS 2 CONTROLS
+ * 3 DEVELOPER_SETTINGS 4 DIAGNOSTICS 5 MCP_AGENT.
+ * Back: CONTROLS/DEV->SETTINGS, SETTINGS/MCP->NONE,
+ * NONE->NONE (DIAGNOSTICS unchanged by this table).
+ * MCP button: min-height 48, pad 12x8, icon 18,
+ * spacer 6, tag login_mcp_button. */
+LpStatus lp_login_overlay_plan(int32_t overlay,
+ const char**title,int32_t*back_target,
+ int32_t*content_kind);
+/* World tools drawer: subtitle, scroll column
+ * max-height 420 spacing 10, divider alpha 0.5,
+ * history dropdown tags world_tools_teleport_*;
+ * stats host-update inside the 96ms stats throttle. */
+LpStatus lp_world_tools_plan(int32_t stats_accum_ms,
+ int32_t*out_update_stats,int32_t*out_max_height,
+ int32_t*out_spacing);
+/* Outfit/BoM card entries. Worn items first (only
+ * wearable per session check; slot label = slot or
+ * Body Part iff eff 13 else Clothing; name =
+ * resolved non-blank else item name; seen = item id
+ * + link target id), then live wearables whose item
+ * id unseen (name = loaded non-blank else slot
+ * label). bom = entries with BoM slot. Summary
+ * "<n> wearables (<b> BoM layers) - <h> classic
+ * slot(s) BoM-active" (middle dot U+00B7). */
+typedef struct LpBomWorn{char id[64];char target_id[64];
+ int32_t is_wearable;int32_t slot_code;
+ int32_t effective_type;int32_t resolved_name_blank;
+ int32_t item_name_blank;}LpBomWorn;
+typedef struct LpBomLive{char item_id[64];int32_t slot_code;
+ int32_t loaded_name_blank;int32_t loaded_found;}LpBomLive;
+typedef struct LpBomEntry{int32_t slot_code;
+ int32_t label_kind;int32_t name_source;
+ int32_t source_index;}LpBomEntry;
+LpStatus lp_bom_entries_plan(const LpBomWorn*worn,
+ int32_t worn_count,const LpBomLive*live,
+ int32_t live_count,LpBomEntry*out,int32_t out_cap,
+ int32_t*out_count,int32_t*out_bom_count);
+LpStatus lp_bom_summary(int32_t entries,int32_t bom,
+ int32_t hidden_classic,char*buf,int32_t cap);
+/* AutoBugReporter recent breadcrumbs: default limit
+ * 30, clamped 1..60 (MAX_BREADCRUMBS), takeLast. */
+LpStatus lp_bug_breadcrumbs_plan(int32_t limit_present,
+ int32_t limit,int32_t total,int32_t*out_kept,
+ int32_t*out_start_index);
+
 }
 #endif
 
