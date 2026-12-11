@@ -17059,3 +17059,14 @@ Verified: cpu_evict_staging_harness 750/750 [ok]; full suite TOTAL 30584 [ok] ac
 
 PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); CpuEvictStaging.cpp + Qt/Filament renderer wiring; live upload/eviction/memory leg; Android D-C442-2 fix is Android loop's.
 Push record (cycle 442): local commit e9fb92db15e32e94cb45e97851d002bab9fb6417 (tree b24792e59a505b89eaf5ccf1a58ed6c6d54a4888), pushed to Kaleaon/linkpoint-linux main as 566477b31491b73af0d70038437d84216721e2dd (remote tree == local tree, verified by api_push_linkpoint_linux.py; remote head read fresh before pushing was 5d749d89f9ce20fc2244def6eff267088daed80a, its tree 5f3e8eef == local parent tree — no push race; ref PATCHed after the expected create-ref 422; remote commit + 7-file list re-read after = 566477b3).
+
+## Mirror cycle 443 (Dec 11, 2026) — SceneStore dirty scans + structural/motion split (PR #66), LANDED
+Target: Android PR #66 merge 43b637ee46a85ad5c50da21acb7c89cdeb6f6890 (parents e46dd861 + 0f909b94, 15 files +835/-57), read exact via PAT route (gh.py GET, GH_LIMIT=1000000, uppercase) plus SceneStore/ViewerSession/WorldRenderer/GlesWorldRenderer at that commit. Linux translation: no Qt scene/renderer surface in src/ — pure contract, contract-only labelled. PR77 delta (cycle 435) not re-mirrored.
+
+Landed: C443 contract (structuralVersion split, batch once-only bumps, bounded per-consumer motion queues 2048 + overflow, dirty media/water/killed sets + record rules + depth-8 descendants, media/water check plans caps 8/8 + requeue-vs-drop + prune order, caps-arrival markAll, 255-chunk dispatch, Filament/GLES frame + patch plans, LOD inputs, transparent-face derivation, guard audit; D-C443-1..6), docs/C443-SCENE-DIRTY-MOTION-PARAMETERS.md, tools/scene_dirty_motion_harness.cpp (427 checks) + stub, CMakeLists.txt target, README.md (171 harnesses / 31011 checks).
+
+Deliberately NOT declared: Qt/Filament/Vulkan/GLES verb (D-C443-2 — contract labelled, Qt wiring catch-up). Base untouched (U-67); SceneStore logic is a base candidate.
+
+Verified: scene_dirty_motion_harness 427/427 [ok]; full suite TOTAL 31011 [ok] across 171 harnesses (30584 cycle-442 baseline + 427 new — exact), 0 [FAIL], zero compile warnings, all exits 0, unanchored [ok] grep. Nothing downloaded; disk 67 GB at start.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); SceneDirty.cpp + Qt/Filament renderer wiring; live motion/media/water leg.

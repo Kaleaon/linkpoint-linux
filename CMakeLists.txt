@@ -3144,3 +3144,15 @@ add_executable(cpu_evict_staging_harness
     tools/cpu_evict_staging_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(cpu_evict_staging_harness PRIVATE include)
+
+# scene_dirty_motion_harness — mirror cycle 443
+# (Dec 11, 2026): Android PR66 43b637ee SceneStore
+# dirty scans + structural/motion version split.
+# Pure store/plans computed FOR REAL by the stub;
+# NO Qt/Filament/Vulkan/GLES verb (D-C443-2).
+# CONTRACT CHECK ONLY (see
+# docs/C443-SCENE-DIRTY-MOTION-PARAMETERS.md).
+add_executable(scene_dirty_motion_harness
+    tools/scene_dirty_motion_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(scene_dirty_motion_harness PRIVATE include)

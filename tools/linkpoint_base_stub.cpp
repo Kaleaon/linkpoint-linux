@@ -50040,4 +50040,290 @@ LpStatus lp_cpu_evict_string(int32_t index,const char**out_text){
  if(index<0||index>=(int32_t)(sizeof(kS)/sizeof(kS[0])))return LP_INVALID_ARGUMENT;
  *out_text=kS[index]; return LP_OK;}
 
+
+/* ===== C443 SceneStore dirty/motion split (PR66) ===== */
+namespace {
+struct C443Obj{int64_t local=0;bool has_full=false;std::string full;int64_t parent=0;int32_t attach=0;int32_t avatar=0;bool has_text=false;std::string text;bool has_media=false;std::string media;std::string owner;bool has_owner=false;};
+struct C443Queue{std::unordered_set<int64_t> ids;bool overflowed=false;
+ void add_all(const std::vector<int64_t>&v){if(v.empty()||overflowed)return;for(int64_t id:v){ids.insert(id);if((int32_t)ids.size()>LP_SCENE_DIRTY_MAX_MOTION_IDS){ids.clear();overflowed=true;return;}}}};
+} // namespace
+struct LpSceneDirtyStore{
+ std::map<int64_t,C443Obj> objects;
+ std::unordered_set<int64_t> dirty_media,dirty_water;
+ std::unordered_set<std::string> killed;
+ C443Queue queues[2];
+ int64_t version=0,structural=0;
+ bool in_batch=false,batch_structural=false;
+ void bump_structural(){if(in_batch)batch_structural=true;else structural++;}
+ void bump_both(){structural++;version++;}
+ std::vector<int64_t> children_of(int64_t id)const{std::vector<int64_t>o;for(auto&kv:objects)if(kv.second.parent==id&&kv.first!=id)o.push_back(kv.first);return o;}
+ void record_dirty(const C443Obj*prev,const C443Obj&next){
+  if(prev&&prev->has_full&&(!next.has_full||prev->full!=next.full))killed.insert(prev->full);
+  bool full_changed=prev&&((prev->has_full!=next.has_full)||(prev->has_full&&next.has_full&&prev->full!=next.full));
+  bool media_changed=!prev?next.has_media:((prev->has_media!=next.has_media)||(prev->has_media&&next.has_media&&prev->media!=next.media)||(full_changed&&next.has_media));
+  if(media_changed)dirty_media.insert(next.local);
+  bool link_changed=prev&&(prev->parent!=next.parent||prev->attach!=next.attach||prev->avatar!=next.avatar);
+  bool water_changed=!prev?next.has_text:((prev->has_text!=next.has_text)||(prev->has_text&&next.has_text&&prev->text!=next.text)||link_changed||full_changed);
+  if(water_changed)dirty_water.insert(next.local);
+  if(link_changed){std::vector<int64_t>frontier=children_of(next.local);int depth=0;
+   while(!frontier.empty()&&depth++<8){std::vector<int64_t>nf;
+    for(int64_t cid:frontier){auto it=objects.find(cid);if(it==objects.end())continue;
+     if(it->second.has_text)dirty_water.insert(cid);
+     auto ch=children_of(cid);nf.insert(nf.end(),ch.begin(),ch.end());}
+    frontier=nf;}}
+ }
+};
+namespace {
+C443Obj c443_from(const LpSceneDirtyObject*o){C443Obj r;r.local=o->local_id;r.has_full=o->full_id!=nullptr;if(r.has_full)r.full=o->full_id;r.parent=o->parent_id;r.attach=o->attachment_point;r.avatar=o->is_avatar;r.has_text=o->text!=nullptr;if(r.has_text)r.text=o->text;r.has_media=o->media_version!=nullptr;if(r.has_media)r.media=o->media_version;return r;}
+bool c443_has(const char*s,const char*n){return s&&std::strstr(s,n)!=nullptr;}
+} // namespace
+LpStatus lp_scene_dirty_create(LpSceneDirtyStore**out){if(!out)return LP_INVALID_ARGUMENT;
+*out=new(std::nothrow)LpSceneDirtyStore();return *out?LP_OK:LP_INVALID_ARGUMENT;}
+LpStatus lp_scene_dirty_destroy(LpSceneDirtyStore*store){if(!store)return LP_INVALID_ARGUMENT;
+delete store;return LP_OK;}
+LpStatus lp_scene_dirty_versions(const LpSceneDirtyStore*store,int64_t*out_version,int64_t*out_structural){if(!store||!out_version||!out_structural)return LP_INVALID_ARGUMENT;
+*out_version=store->version;*out_structural=store->structural;return LP_OK;}
+LpStatus lp_scene_dirty_put(LpSceneDirtyStore*store,const LpSceneDirtyObject*obj){
+ if(!store||!obj)return LP_INVALID_ARGUMENT;
+C443Obj next=c443_from(obj);
+ auto it=store->objects.find(next.local);const C443Obj*prev=it==store->objects.end()?nullptr:&it->second;
+ C443Obj prev_copy;bool had=prev!=nullptr;if(had)prev_copy=*prev;
+ store->objects[next.local]=next;
+ store->record_dirty(had?&prev_copy:nullptr,next);
+ if(store->in_batch)store->batch_structural=true;else store->bump_both();
+ return LP_OK;}
+LpStatus lp_scene_dirty_process_begin(LpSceneDirtyStore*store){if(!store||store->in_batch)return LP_INVALID_ARGUMENT;
+store->in_batch=true;store->batch_structural=false;return LP_OK;}
+LpStatus lp_scene_dirty_process_end(LpSceneDirtyStore*store){if(!store||!store->in_batch)return LP_INVALID_ARGUMENT;
+if(store->batch_structural)store->structural++;
+store->version++;store->in_batch=false;store->batch_structural=false;return LP_OK;}
+LpStatus lp_scene_dirty_motion(LpSceneDirtyStore*store,int64_t local_id,int32_t textures_present,int32_t*out_need_full){
+ if(!store||!out_need_full)return LP_INVALID_ARGUMENT;
+*out_need_full=0;
+ if(textures_present)store->bump_structural();
+ auto it=store->objects.find(local_id);
+ if(it==store->objects.end()){*out_need_full=1;}
+ else{std::vector<int64_t>moved;moved.push_back(local_id);
+  std::vector<int64_t>frontier=store->children_of(local_id);int depth=0;
+  while(!frontier.empty()&&depth++<8){std::vector<int64_t>nf;
+   for(int64_t cid:frontier){if(!store->objects.count(cid))continue;moved.push_back(cid);
+    auto ch=store->children_of(cid);nf.insert(nf.end(),ch.begin(),ch.end());}
+   frontier=nf;}
+  for(auto&q:store->queues)q.add_all(moved);}
+ if(!store->in_batch)store->version++;
+ return LP_OK;}
+LpStatus lp_scene_dirty_kill(LpSceneDirtyStore*store,int64_t local_id,int32_t*out_removed){
+ if(!store||!out_removed)return LP_INVALID_ARGUMENT;
+*out_removed=0;
+ auto it=store->objects.find(local_id);
+ if(it!=store->objects.end()){*out_removed=1;store->bump_structural();
+  store->dirty_media.erase(local_id);store->dirty_water.erase(local_id);
+  if(it->second.has_full)store->killed.insert(it->second.full);
+  store->objects.erase(it);}
+ if(!store->in_batch)store->version++;
+ return LP_OK;}
+LpStatus lp_scene_dirty_needs_full(LpSceneDirtyStore*store){if(!store)return LP_INVALID_ARGUMENT;
+if(!store->in_batch)store->version++;
+return LP_OK;}
+LpStatus lp_scene_dirty_owner(LpSceneDirtyStore*store,const char*full_id,const char*owner_id,int32_t*out_changed){
+ if(!store||!full_id||!owner_id||!out_changed)return LP_INVALID_ARGUMENT;
+*out_changed=0;
+ for(auto&kv:store->objects)if(kv.second.has_full&&kv.second.full==full_id){
+  if(kv.second.has_owner&&kv.second.owner==owner_id)return LP_OK;
+  kv.second.owner=owner_id;kv.second.has_owner=true;*out_changed=1;store->bump_both();return LP_OK;}
+ return LP_OK;}
+LpStatus lp_scene_dirty_update_local(LpSceneDirtyStore*store,const LpSceneDirtyObject*obj,int32_t*out_applied){
+ if(!store||!obj||!out_applied)return LP_INVALID_ARGUMENT;
+*out_applied=0;
+ auto it=store->objects.find(obj->local_id);if(it==store->objects.end())return LP_OK;
+ C443Obj prev=it->second;std::string owner=prev.owner;bool has_owner=prev.has_owner;
+ C443Obj next=c443_from(obj);next.owner=owner;next.has_owner=has_owner;
+ store->objects[next.local]=next;store->record_dirty(&prev,next);
+ *out_applied=1;store->bump_both();return LP_OK;}
+LpStatus lp_scene_dirty_clear(LpSceneDirtyStore*store){if(!store)return LP_INVALID_ARGUMENT;
+
+ store->objects.clear();store->dirty_media.clear();store->dirty_water.clear();store->killed.clear();
+ for(auto&q:store->queues){q.ids.clear();q.overflowed=false;}
+ store->bump_both();return LP_OK;}
+LpStatus lp_scene_dirty_mutator(LpSceneDirtyStore*store,int32_t kind,int32_t present_or_changed,int32_t*out_bumped){
+ if(!store||!out_bumped||kind<0||kind>4)return LP_INVALID_ARGUMENT;
+
+ int32_t bump=(kind==0||kind==1||kind==4)?1:(present_or_changed?1:0);
+ *out_bumped=bump;if(bump)store->bump_both();return LP_OK;}
+namespace {
+LpStatus c443_drain_ids(std::unordered_set<int64_t>&set,LpSceneDirtyStore*store,int64_t*out_ids,int32_t capacity,int32_t*out_count){
+ if(!store||!out_count||capacity<0||(capacity>0&&!out_ids))return LP_INVALID_ARGUMENT;
+
+ std::vector<int64_t>ids(set.begin(),set.end());std::sort(ids.begin(),ids.end());
+ *out_count=(int32_t)ids.size();
+ for(int32_t i=0;i<capacity&&i<(int32_t)ids.size();i++)out_ids[i]=ids[i];
+ set.clear();return LP_OK;}
+} // namespace
+LpStatus lp_scene_dirty_drain_media(LpSceneDirtyStore*store,int64_t*out_ids,int32_t capacity,int32_t*out_count){if(!store)return LP_INVALID_ARGUMENT;
+return c443_drain_ids(store->dirty_media,store,out_ids,capacity,out_count);}
+LpStatus lp_scene_dirty_drain_water(LpSceneDirtyStore*store,int64_t*out_ids,int32_t capacity,int32_t*out_count){if(!store)return LP_INVALID_ARGUMENT;
+return c443_drain_ids(store->dirty_water,store,out_ids,capacity,out_count);}
+LpStatus lp_scene_dirty_requeue_media(LpSceneDirtyStore*store,int64_t local_id,int32_t*out_queued){if(!store||!out_queued)return LP_INVALID_ARGUMENT;
+*out_queued=store->objects.count(local_id)?1:0;if(*out_queued)store->dirty_media.insert(local_id);return LP_OK;}
+LpStatus lp_scene_dirty_requeue_water(LpSceneDirtyStore*store,int64_t local_id,int32_t*out_queued){if(!store||!out_queued)return LP_INVALID_ARGUMENT;
+*out_queued=store->objects.count(local_id)?1:0;if(*out_queued)store->dirty_water.insert(local_id);return LP_OK;}
+LpStatus lp_scene_dirty_mark_all_media(LpSceneDirtyStore*store,int32_t*out_marked){if(!store||!out_marked)return LP_INVALID_ARGUMENT;
+int32_t n=0;for(auto&kv:store->objects)if(kv.second.has_media){store->dirty_media.insert(kv.first);n++;}*out_marked=n;return LP_OK;}
+LpStatus lp_scene_dirty_drain_killed(LpSceneDirtyStore*store,char (*out_ids)[64],int32_t capacity,int32_t*out_count){
+ if(!store||!out_count||capacity<0||(capacity>0&&!out_ids))return LP_INVALID_ARGUMENT;
+
+ std::vector<std::string>ids(store->killed.begin(),store->killed.end());std::sort(ids.begin(),ids.end());
+ *out_count=(int32_t)ids.size();
+ for(int32_t i=0;i<capacity&&i<(int32_t)ids.size();i++){std::strncpy(out_ids[i],ids[i].c_str(),63);out_ids[i][63]='\0';}
+ store->killed.clear();return LP_OK;}
+LpStatus lp_scene_dirty_drain_motion(LpSceneDirtyStore*store,int32_t consumer,int64_t*out_ids,int32_t capacity,int32_t*out_count,int32_t*out_overflowed){
+ if(!store||consumer<0||consumer>1||!out_count||!out_overflowed||capacity<0||(capacity>0&&!out_ids))return LP_INVALID_ARGUMENT;
+
+ auto&q=store->queues[consumer];
+ if(q.overflowed){q.overflowed=false;q.ids.clear();*out_count=0;*out_overflowed=1;return LP_OK;}
+ std::vector<int64_t>ids(q.ids.begin(),q.ids.end());std::sort(ids.begin(),ids.end());
+ *out_count=(int32_t)ids.size();*out_overflowed=0;
+ for(int32_t i=0;i<capacity&&i<(int32_t)ids.size();i++)out_ids[i]=ids[i];
+ q.ids.clear();return LP_OK;}
+LpStatus lp_scene_dirty_clear_motion(LpSceneDirtyStore*store,int32_t consumer){if(!store||consumer<0||consumer>1)return LP_INVALID_ARGUMENT;
+store->queues[consumer].ids.clear();store->queues[consumer].overflowed=false;return LP_OK;}
+LpStatus lp_scene_dirty_counts(const LpSceneDirtyStore*store,int32_t*out_media,int32_t*out_water,int32_t*out_killed,int32_t*out_motion0,int32_t*out_motion1){
+ if(!store||!out_media||!out_water||!out_killed||!out_motion0||!out_motion1)return LP_INVALID_ARGUMENT;
+
+ *out_media=(int32_t)store->dirty_media.size();*out_water=(int32_t)store->dirty_water.size();*out_killed=(int32_t)store->killed.size();
+ *out_motion0=(int32_t)store->queues[0].ids.size();*out_motion1=(int32_t)store->queues[1].ids.size();return LP_OK;}
+LpStatus lp_scene_dirty_media_check(int32_t killed_count,int32_t has_cap,const LpSceneDirtyMediaItem*items,int32_t count,int32_t*out_actions,LpSceneDirtyCheckPlan*out){
+ if(!out||count<0||(count>0&&(!items||!out_actions)))return LP_INVALID_ARGUMENT;
+
+ *out=LpSceneDirtyCheckPlan{};out->prune_killed=killed_count>0?1:0;
+ if(!has_cap){for(int32_t i=0;i<count;i++)out_actions[i]=0;return LP_OK;}
+ out->drained=1;
+ for(int32_t i=0;i<count;i++){const auto&it=items[i];int32_t a;
+  if(out->launched>=LP_SCENE_DIRTY_MAX_MEDIA_FETCHES)a=2;
+  else if(!it.full_present||!it.version_parseable||!it.is_newer)a=0;
+  else if(it.job_active||it.cooldown_active)a=2;
+  else{a=1;out->launched++;}
+  out_actions[i]=a;if(a==2)out->requeued++;else if(a==0)out->skipped++;}
+ return LP_OK;}
+LpStatus lp_scene_dirty_water_check(int32_t killed_count,int32_t water_prims_nonempty,int32_t any_killed_in_prims,int32_t has_circuit,const LpSceneDirtyWaterItem*items,int32_t count,int32_t*out_actions,LpSceneDirtyCheckPlan*out){
+ if(!out||count<0||(count>0&&(!items||!out_actions)))return LP_INVALID_ARGUMENT;
+
+ *out=LpSceneDirtyCheckPlan{};
+ out->prune_killed=(killed_count>0&&water_prims_nonempty&&any_killed_in_prims)?1:0;
+ out->tracker_remove_all=killed_count>0?1:0;
+ out->drained=1;
+ for(int32_t i=0;i<count;i++){const auto&it=items[i];int32_t a=0;
+  if(it.full_present&&(it.is_marker||it.is_marked)){
+   if(it.event==1){if(!has_circuit||out->launched>=LP_SCENE_DIRTY_MAX_WATER_FETCHES)a=2;else{a=1;out->launched++;}}
+   else if(it.event==2){a=3;out->cleared++;}
+   else if(it.event!=0)return LP_INVALID_ARGUMENT;
+}
+  out_actions[i]=a;if(a==2)out->requeued++;else if(a==0)out->skipped++;}
+ return LP_OK;}
+LpStatus lp_scene_dirty_caps_arrival(int32_t has_object_media,int32_t*out_mark_all,int32_t*out_check){
+ if(!out_mark_all||!out_check)return LP_INVALID_ARGUMENT;
+
+ *out_mark_all=has_object_media?1:0;*out_check=has_object_media?1:0;return LP_OK;}
+LpStatus lp_scene_dirty_object_dispatch(int64_t need_count,int64_t*out_chunks,int32_t*out_drain_killed,int32_t*out_check_media,int32_t*out_check_water){
+ if(need_count<0||!out_chunks||!out_drain_killed||!out_check_media||!out_check_water)return LP_INVALID_ARGUMENT;
+
+ *out_chunks=(need_count+LP_SCENE_DIRTY_CHUNK-1)/LP_SCENE_DIRTY_CHUNK;
+ *out_drain_killed=1;*out_check_media=1;*out_check_water=1;return LP_OK;}
+LpStatus lp_scene_dirty_prune_plan(int32_t collection_empty,int32_t killed_empty,int32_t*out_prune){
+ if(!out_prune)return LP_INVALID_ARGUMENT;
+*out_prune=(!collection_empty&&!killed_empty)?1:0;return LP_OK;}
+LpStatus lp_scene_dirty_filament_frame(int64_t structural,int64_t last_structural,int32_t motion_overflowed,int32_t motion_count,int32_t force_in,int32_t has_pending_streams,int64_t now_ns,int64_t last_sync_ns,int32_t gpu_overloaded,int32_t battery_saver,LpSceneDirtyFramePlan*out){
+ if(!out||motion_count<0)return LP_INVALID_ARGUMENT;
+*out=LpSceneDirtyFramePlan{};
+ int32_t force=(force_in||motion_overflowed)?1:0;
+ out->force_after_overflow=force;
+ int64_t interval=lp_scene_sync_interval_ns(has_pending_streams);
+ int32_t force_sync=(force||(has_pending_streams&&now_ns-last_sync_ns>interval))?1:0;
+ out->should_sync=lp_render_policy_should_run_scene_sync(now_ns/1000000LL,last_sync_ns/1000000LL,structural!=last_structural?1:0,force_sync,gpu_overloaded,battery_saver);
+ out->patch_motion=(!out->should_sync&&motion_count>0)?1:0;
+ out->poses_already_updated=out->should_sync;
+ out->every_frame_update_poses=out->should_sync?0:1;
+ out->last_structural_after=out->should_sync?structural:last_structural;
+ out->last_sync_after=out->should_sync?now_ns:last_sync_ns;
+ out->force_after=out->should_sync?0:force;
+ return LP_OK;}
+LpStatus lp_scene_dirty_gles_frame(int64_t structural,int64_t last_structural,int32_t motion_overflowed,int32_t motion_count,int32_t force_in,int64_t now_ns,int64_t last_sync_ns,LpSceneDirtyGlesFramePlan*out){
+ if(!out||motion_count<0)return LP_INVALID_ARGUMENT;
+*out=LpSceneDirtyGlesFramePlan{};
+ int32_t force=(force_in||motion_overflowed)?1:0;
+ out->should_sync=(force||structural!=last_structural||now_ns-last_sync_ns>LP_SCENE_DIRTY_GLES_SYNC_NS)?1:0;
+ out->patch_motion=(!out->should_sync&&motion_count>0)?1:0;
+ out->sync_side_effects=out->should_sync;
+ out->last_structural_after=out->should_sync?structural:last_structural;
+ out->last_sync_after=out->should_sync?now_ns:last_sync_ns;
+ out->force_after=out->should_sync?0:force;
+ return LP_OK;}
+LpStatus lp_scene_dirty_filament_patch_item(const LpSceneDirtyPatchItem*item,LpSceneDirtyPatchPlan*out){
+ if(!item||!out)return LP_INVALID_ARGUMENT;
+*out=LpSceneDirtyPatchPlan{};
+ if(!item->drawn_present||!item->object_present)return LP_OK;
+ if(item->is_avatar||(item->is_animesh&&item->rigged_decoded)){
+  if(item->world_transform_present)out->action=1;
+  return LP_OK;}
+ if(item->owner_present){
+  if(!item->in_animated&&item->owner_is_avatar&&item->attach_root_present&&item->world_transform_present&&item->attachment_transform_present)out->action=2;
+  return LP_OK;}
+ if(!item->world_transform_present)return LP_OK;
+ out->action=3;
+ if(item->sculpt_mesh&&item->mesh_lod_present&&item->desired_lod_differs)out->force_sync=1;
+ return LP_OK;}
+LpStatus lp_scene_dirty_gles_patch_item(int32_t drawn_present,int32_t object_present,int32_t world_transform_present,int32_t has_transparent_face,int32_t sculpt_mesh,int32_t mesh_lod_present,int32_t desired_lod_differs,LpSceneDirtyPatchPlan*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+*out=LpSceneDirtyPatchPlan{};
+ if(!drawn_present||!object_present||!world_transform_present)return LP_OK;
+ out->action=1;
+ if(has_transparent_face)out->invalidate_cache=1;
+ if(sculpt_mesh&&mesh_lod_present&&desired_lod_differs){out->force_sync=1;out->invalidate_cache=1;}
+ return LP_OK;}
+LpStatus lp_scene_dirty_lod_inputs(float lod_factor,float lod_scale_multiplier,const float scale[3],int32_t owner_present,float*out_effective,float*out_filament_radius,float*out_gles_radius){
+ if(!scale||!out_effective||!out_filament_radius||!out_gles_radius)return LP_INVALID_ARGUMENT;
+
+ float eff=lod_factor*lod_scale_multiplier;*out_effective=eff<0.25f?0.25f:eff;
+ float len=std::sqrt(scale[0]*scale[0]+scale[1]*scale[1]+scale[2]*scale[2]);
+ *out_filament_radius=0.5f*len;
+ float raw=std::fmax(std::fmax(std::fabs(scale[0]),std::fabs(scale[1])),std::fmax(std::fabs(scale[2]),0.5f));
+ *out_gles_radius=owner_present?std::fmax(raw,0.85f):raw;
+ return LP_OK;}
+LpStatus lp_scene_dirty_transparent_face(int32_t object_present,float alpha,int32_t is_bom,int32_t tex_present,int32_t tex_fully_transparent,int32_t tex_has_alpha,int32_t*out_reset,int32_t*out_is_transparent,float*out_alpha_cutoff){
+ if(!out_reset||!out_is_transparent||!out_alpha_cutoff)return LP_INVALID_ARGUMENT;
+
+ *out_reset=object_present?1:0;
+ int32_t bom_clear=(is_bom&&tex_present&&tex_fully_transparent)?1:0;
+ int32_t use_mask=(is_bom&&tex_present&&tex_has_alpha&&!tex_fully_transparent&&alpha>=0.98f)?1:0;
+ *out_is_transparent=(!use_mask&&(alpha<0.98f||(!bom_clear&&tex_present&&tex_has_alpha)))?1:0;
+ *out_alpha_cutoff=use_mask?0.5f:0.0f;
+ return LP_OK;}
+LpStatus lp_scene_dirty_guard_audit(const char*source,int32_t file_kind,int32_t*out_flags){
+ if(!source||!out_flags||file_kind<0||file_kind>4)return LP_INVALID_ARGUMENT;
+int32_t f=0;
+ if(c443_has(source,"structuralVersion"))f|=LP_SCENE_DIRTY_G_STRUCTURAL;
+ if(c443_has(source,"drainMotionDirty(SceneStore.MotionConsumer.FILAMENT)"))f|=LP_SCENE_DIRTY_G_DRAIN_FILAMENT;
+ if(c443_has(source,"drainMotionDirty(SceneStore.MotionConsumer.GLES)"))f|=LP_SCENE_DIRTY_G_DRAIN_GLES;
+ if(c443_has(source,"patchMovedDrawnTransforms("))f|=LP_SCENE_DIRTY_G_PATCH;
+ if(c443_has(source,"posesAlreadyUpdated"))f|=LP_SCENE_DIRTY_G_POSES;
+ if(!c443_has(source,"scene.version"))f|=LP_SCENE_DIRTY_G_NO_SCENE_VERSION;
+ if(c443_has(source,"drainDirtyMediaObjects")||c443_has(source,"markAllMediaDirty"))f|=LP_SCENE_DIRTY_G_DIRTY_MEDIA;
+ if(c443_has(source,"drainDirtyWaterObjects"))f|=LP_SCENE_DIRTY_G_DIRTY_WATER;
+ if(c443_has(source,"drainKilledFullIds"))f|=LP_SCENE_DIRTY_G_KILLED;
+ *out_flags=f;return LP_OK;}
+LpStatus lp_scene_dirty_constant(int32_t index,int64_t*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+
+ static const int64_t kC[]={15,835,57,2048,8,8,30000,200000000LL,8,255,200,10000,1,120000000LL,500000000LL};
+ if(index<0||index>=(int32_t)(sizeof(kC)/sizeof(kC[0])))return LP_INVALID_ARGUMENT;
+
+ *out=kC[index];return LP_OK;}
+LpStatus lp_scene_dirty_string(int32_t index,const char**out_text){
+ if(!out_text)return LP_INVALID_ARGUMENT;
+
+ static const char*kS[]={"SceneStore.kt","ViewerSession.kt","WaterPrim.kt","WorldRenderer.kt","GlesWorldRenderer.kt","GlesSceneDiagnostics.kt","BackgroundFramePrepWorker.kt","OutfitBomDialogs.kt","BackgroundAssetCache.kt","structuralVersion","drainMotionDirty","patchMovedDrawnTransforms","posesAlreadyUpdated","MAX_DIRTY_MOTION_IDS","SceneDirty.cpp"};
+ if(index<0||index>=(int32_t)(sizeof(kS)/sizeof(kS[0])))return LP_INVALID_ARGUMENT;
+
+ *out_text=kS[index];return LP_OK;}
+
 } // extern "C"

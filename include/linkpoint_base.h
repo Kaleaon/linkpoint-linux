@@ -61164,6 +61164,132 @@ LpStatus lp_cpu_evict_guard_audit(const char*source,int32_t file_kind,int32_t*ou
 LpStatus lp_cpu_evict_constant(int32_t index,int64_t*out);
 LpStatus lp_cpu_evict_string(int32_t index,const char**out_text);
 
+
+/* ===== Mirror cycle 443: SceneStore dirty scans + structural/
+ * motion version split (Android PR66 43b637ee, 15 files
+ * +835/-57). Contract-only on Linux: src/ has no Qt scene/
+ * renderer surface (LoginDialog/SessionController/main only)
+ * and base exports no .so (D-C443-2). The stub computes the
+ * store/plans FOR REAL; no Qt/Filament/Vulkan/GLES verb.
+ * D-C443-1: Linux drains consumer 0 (Filament/Vulkan) only;
+ * consumer 1 (Android GLES) is retained for exact parity.
+ * D-C443-3: text/media NULL = absent; "" is PRESENT at the
+ * SceneStore layer (the decoder nulls empty strings). */
+#define LP_SCENE_DIRTY_MAX_MOTION_IDS 2048
+#define LP_SCENE_DIRTY_MAX_MEDIA_FETCHES 8
+#define LP_SCENE_DIRTY_MAX_WATER_FETCHES 8
+#define LP_SCENE_DIRTY_MEDIA_COOLDOWN_MS 30000LL
+#define LP_SCENE_DIRTY_GLES_SYNC_NS 200000000LL
+#define LP_SCENE_DIRTY_DEPTH_CAP 8
+#define LP_SCENE_DIRTY_CHUNK 255
+typedef struct LpSceneDirtyStore LpSceneDirtyStore;
+typedef struct LpSceneDirtyObject{int64_t local_id;const char*full_id;int64_t parent_id;int32_t attachment_point;int32_t is_avatar;const char*text;const char*media_version;}LpSceneDirtyObject;
+LpStatus lp_scene_dirty_create(LpSceneDirtyStore**out);
+LpStatus lp_scene_dirty_destroy(LpSceneDirtyStore*store);
+LpStatus lp_scene_dirty_versions(const LpSceneDirtyStore*store,int64_t*out_version,int64_t*out_structural);
+/* Full update / putForTest: record media+water dirty vs prev,
+ * structural+version each +1 (inside a batch: structural
+ * flag only, version at batch end). */
+LpStatus lp_scene_dirty_put(LpSceneDirtyStore*store,const LpSceneDirtyObject*obj);
+/* process() batching: version +1 once per batch, structural
+ * +1 at most once iff any structural event. Events outside a
+ * batch are single-event process() calls. */
+LpStatus lp_scene_dirty_process_begin(LpSceneDirtyStore*store);
+LpStatus lp_scene_dirty_process_end(LpSceneDirtyStore*store);
+/* Motion: texture-bearing => structural even if unknown
+ * (D-C443-6); unknown => *out_need_full=1, nothing queued;
+ * known => root+descendants (depth cap 8) queued to BOTH
+ * consumers. Texture-free known motion: no structural bump. */
+LpStatus lp_scene_dirty_motion(LpSceneDirtyStore*store,int64_t local_id,int32_t textures_present,int32_t*out_need_full);
+LpStatus lp_scene_dirty_kill(LpSceneDirtyStore*store,int64_t local_id,int32_t*out_removed);
+LpStatus lp_scene_dirty_needs_full(LpSceneDirtyStore*store);
+/* applyObjectOwner: absent/same owner => no bump. */
+LpStatus lp_scene_dirty_owner(LpSceneDirtyStore*store,const char*full_id,const char*owner_id,int32_t*out_changed);
+/* updateObjectLocal: present => replace + dirty record +
+ * both bumps; absent => no-op. */
+LpStatus lp_scene_dirty_update_local(LpSceneDirtyStore*store,const LpSceneDirtyObject*obj,int32_t*out_applied);
+LpStatus lp_scene_dirty_clear(LpSceneDirtyStore*store);
+/* Mutators: kind 0 avatarAppearance,1 hoverHeight (bumps
+ * even when unchanged, D-C443-6),2 avatarAnimation (iff
+ * changed),3 applyObjectMedia (iff object present; unknown
+ * is pending, no bump),4 applyOverride (always, even
+ * unknown). present_or_changed feeds kinds 2/3. */
+LpStatus lp_scene_dirty_mutator(LpSceneDirtyStore*store,int32_t kind,int32_t present_or_changed,int32_t*out_bumped);
+LpStatus lp_scene_dirty_drain_media(LpSceneDirtyStore*store,int64_t*out_ids,int32_t capacity,int32_t*out_count);
+LpStatus lp_scene_dirty_drain_water(LpSceneDirtyStore*store,int64_t*out_ids,int32_t capacity,int32_t*out_count);
+LpStatus lp_scene_dirty_requeue_media(LpSceneDirtyStore*store,int64_t local_id,int32_t*out_queued);
+LpStatus lp_scene_dirty_requeue_water(LpSceneDirtyStore*store,int64_t local_id,int32_t*out_queued);
+LpStatus lp_scene_dirty_mark_all_media(LpSceneDirtyStore*store,int32_t*out_marked);
+LpStatus lp_scene_dirty_drain_killed(LpSceneDirtyStore*store,char (*out_ids)[64],int32_t capacity,int32_t*out_count);
+/* Bounded motion queue: dedupe; size>2048 clears + overflow;
+ * adds while overflowed ignored until drained (D-C443-4);
+ * drain of overflowed = empty + overflow=1, then reset. */
+LpStatus lp_scene_dirty_drain_motion(LpSceneDirtyStore*store,int32_t consumer,int64_t*out_ids,int32_t capacity,int32_t*out_count,int32_t*out_overflowed);
+LpStatus lp_scene_dirty_clear_motion(LpSceneDirtyStore*store,int32_t consumer);
+LpStatus lp_scene_dirty_counts(const LpSceneDirtyStore*store,int32_t*out_media,int32_t*out_water,int32_t*out_killed,int32_t*out_motion0,int32_t*out_motion1);
+/* ViewerSession checkObjectMedia plan. Order: prune killed
+ * FIRST (even with no cap); no ObjectMedia cap => dirty NOT
+ * drained (stays queued, D-C443-6); else drain + per item:
+ * action 0 skip-drop,1 launch,2 requeue (cap/job/cooldown). */
+typedef struct LpSceneDirtyMediaItem{int32_t full_present;int32_t version_parseable;int32_t is_newer;int32_t job_active;int32_t cooldown_active;}LpSceneDirtyMediaItem;
+typedef struct LpSceneDirtyCheckPlan{int32_t prune_killed;int32_t drained;int32_t launched;int32_t requeued;int32_t skipped;int32_t cleared;int32_t tracker_remove_all;}LpSceneDirtyCheckPlan;
+LpStatus lp_scene_dirty_media_check(int32_t killed_count,int32_t has_cap,const LpSceneDirtyMediaItem*items,int32_t count,int32_t*out_actions,LpSceneDirtyCheckPlan*out);
+/* checkWaterPrimMarkers plan: killed prune (waterPrims only
+ * if nonempty+any killed; tracker removeAll always), drain
+ * always (no cap gate). event 0 None,1 Fetch,2 Clear.
+ * action 0 skip,1 launch+markFetched,2 requeue,3 clear. */
+typedef struct LpSceneDirtyWaterItem{int32_t full_present;int32_t is_marker;int32_t is_marked;int32_t attachment_point;int32_t has_attachment_root;int32_t is_avatar;int32_t event;}LpSceneDirtyWaterItem;
+LpStatus lp_scene_dirty_water_check(int32_t killed_count,int32_t water_prims_nonempty,int32_t any_killed_in_prims,int32_t has_circuit,const LpSceneDirtyWaterItem*items,int32_t count,int32_t*out_actions,LpSceneDirtyCheckPlan*out);
+/* Caps arrival: ObjectMedia present => markAllMediaDirty +
+ * checkObjectMedia. Object-message dispatch: need ids
+ * chunked 255, drain killed, media check, water check. */
+LpStatus lp_scene_dirty_caps_arrival(int32_t has_object_media,int32_t*out_mark_all,int32_t*out_check);
+LpStatus lp_scene_dirty_object_dispatch(int64_t need_count,int64_t*out_chunks,int32_t*out_drain_killed,int32_t*out_check_media,int32_t*out_check_water);
+/* pruneKilledMediaImpls / WaterPrimTracker.removeAll guards. */
+LpStatus lp_scene_dirty_prune_plan(int32_t collection_empty,int32_t killed_empty,int32_t*out_prune);
+/* Filament/Vulkan frame plan: motion drained every frame
+ * before the decision; overflow forces sync; sync discards
+ * the motion batch and updates poses with dt (no double
+ * updatePoses, D-C443-5); no sync + motion => O(k) patch. */
+typedef struct LpSceneDirtyFramePlan{int32_t force_after_overflow;int32_t should_sync;int32_t patch_motion;int32_t poses_already_updated;int32_t every_frame_update_poses;int64_t last_structural_after;int64_t last_sync_after;int32_t force_after;}LpSceneDirtyFramePlan;
+LpStatus lp_scene_dirty_filament_frame(int64_t structural,int64_t last_structural,int32_t motion_overflowed,int32_t motion_count,int32_t force_in,int32_t has_pending_streams,int64_t now_ns,int64_t last_sync_ns,int32_t gpu_overloaded,int32_t battery_saver,LpSceneDirtyFramePlan*out);
+/* GLES frame plan: sync iff force/structural changed/
+ * >200ms; sync side-effects only on sync; else patch. */
+typedef struct LpSceneDirtyGlesFramePlan{int32_t should_sync;int32_t patch_motion;int32_t sync_side_effects;int64_t last_structural_after;int64_t last_sync_after;int32_t force_after;}LpSceneDirtyGlesFramePlan;
+LpStatus lp_scene_dirty_gles_frame(int64_t structural,int64_t last_structural,int32_t motion_overflowed,int32_t motion_count,int32_t force_in,int64_t now_ns,int64_t last_sync_ns,LpSceneDirtyGlesFramePlan*out);
+/* Filament patch item: action 0 skip,1 avatar/animesh
+ * (scale 1,1,1),2 attachment (not animated),3 plain
+ * (abs scale). LOD check only plain mesh with meshLod. */
+typedef struct LpSceneDirtyPatchItem{int32_t drawn_present;int32_t object_present;int32_t is_avatar;int32_t is_animesh;int32_t rigged_decoded;int32_t owner_present;int32_t in_animated;int32_t owner_is_avatar;int32_t attach_root_present;int32_t world_transform_present;int32_t attachment_transform_present;int32_t sculpt_mesh;int32_t mesh_lod_present;int32_t desired_lod_differs;}LpSceneDirtyPatchItem;
+typedef struct LpSceneDirtyPatchPlan{int32_t action;int32_t force_sync;int32_t invalidate_cache;}LpSceneDirtyPatchPlan;
+LpStatus lp_scene_dirty_filament_patch_item(const LpSceneDirtyPatchItem*item,LpSceneDirtyPatchPlan*out);
+/* GLES patch item: update in place; invalidate retained
+ * cache iff transparent face or LOD change (+force sync). */
+LpStatus lp_scene_dirty_gles_patch_item(int32_t drawn_present,int32_t object_present,int32_t world_transform_present,int32_t has_transparent_face,int32_t sculpt_mesh,int32_t mesh_lod_present,int32_t desired_lod_differs,LpSceneDirtyPatchPlan*out);
+/* effectiveLodFactor=max(lod*mult,0.25); filament mesh
+ * radius 0.5*|scale|; gles radius max(|sx|,|sy|,|sz|,0.5),
+ * owner => max(rad,0.85). */
+LpStatus lp_scene_dirty_lod_inputs(float lod_factor,float lod_scale_multiplier,const float scale[3],int32_t owner_present,float*out_effective,float*out_filament_radius,float*out_gles_radius);
+/* GLES transparent-face derivation; reset per drawn entry
+ * only when object present (stale flag otherwise). */
+LpStatus lp_scene_dirty_transparent_face(int32_t object_present,float alpha,int32_t is_bom,int32_t tex_present,int32_t tex_fully_transparent,int32_t tex_has_alpha,int32_t*out_reset,int32_t*out_is_transparent,float*out_alpha_cutoff);
+#define LP_SCENE_DIRTY_G_STRUCTURAL (1<<0)
+#define LP_SCENE_DIRTY_G_DRAIN_FILAMENT (1<<1)
+#define LP_SCENE_DIRTY_G_DRAIN_GLES (1<<2)
+#define LP_SCENE_DIRTY_G_PATCH (1<<3)
+#define LP_SCENE_DIRTY_G_POSES (1<<4)
+#define LP_SCENE_DIRTY_G_NO_SCENE_VERSION (1<<5)
+#define LP_SCENE_DIRTY_G_DIRTY_MEDIA (1<<6)
+#define LP_SCENE_DIRTY_G_DIRTY_WATER (1<<7)
+#define LP_SCENE_DIRTY_G_KILLED (1<<8)
+#define LP_SCENE_DIRTY_G_ALL ((1<<9)-1)
+/* file_kind 0 WorldRenderer,1 GlesWorldRenderer,
+ * 2 ViewerSession,3 SceneStore,4 other structural consumer
+ * (OutfitBomDialogs/BackgroundAssetCache/BackgroundFramePrep). */
+LpStatus lp_scene_dirty_guard_audit(const char*source,int32_t file_kind,int32_t*out_flags);
+LpStatus lp_scene_dirty_constant(int32_t index,int64_t*out);
+LpStatus lp_scene_dirty_string(int32_t index,const char**out_text);
+
 }
 #endif
 
