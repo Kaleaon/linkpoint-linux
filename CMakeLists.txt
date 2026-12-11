@@ -2949,3 +2949,17 @@ add_executable(background_session_harness
     tools/background_session_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(background_session_harness PRIVATE include)
+
+# renderer_crash_safety_harness — mirror cycle 427
+# (Dec 10, 2026): Android e2584fd5 sub-chunk B renderer
+# crash-safety (#71 refused material-destroy re-queue,
+# #51 camera-inside-alpha glass hide, effective VRAM
+# budget 64..1024 MB + 40% heap cap, #50 breadcrumb
+# dedupe). Pure resolvers computed FOR REAL by the stub;
+# NO renderer/session/socket verb (D-C427-1). CONTRACT
+# CHECK ONLY (see
+# docs/C427-RENDERER-CRASH-SAFETY-PARAMETERS.md).
+add_executable(renderer_crash_safety_harness
+    tools/renderer_crash_safety_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(renderer_crash_safety_harness PRIVATE include)

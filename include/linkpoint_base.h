@@ -57842,6 +57842,218 @@ typedef enum LpBgCloseAction {
 int32_t lp_bg_window_close_plan(int32_t user_wants,
                                 int32_t connected);
 
+/* ---- C427 renderer crash-safety (sub-chunk B) ------------ */
+/* Mirror cycle 427 (Dec 10, 2026), sub-chunk B ONLY of Android
+ * e2584fd5bd8072965afb53e2838e0ac2734b96fa (parent
+ * 7b35f59ee3dd881ab19b18f7879ecd5896a5373d; A landed c426,
+ * C / #55 SafeListItem is a separate target, NOT here).
+ * B hunks read exact via PAT (gh.py GET, GH_LIMIT=1000000):
+ * Materials.kt +45/-23 (#71), WorldRenderer.kt +48 (#51),
+ * SharedRenderResourcePool.kt +14/-1 (#37/#44/#50 VRAM),
+ * AutoBugReporter.kt +5 + ViewerHost.kt region distinct
+ * hunk (#50 breadcrumbs), FilamentRendererSafetyTest.kt
+ * +55/-2, SharedRenderResourcePoolTest.kt +10.
+ *
+ * PINS (verbatim from B):
+ * #71 MaterialRetirementLogic.reclaimUnused is now per-item:
+ * handle==0 purges tracking WITHOUT destroy and WITHOUT
+ * counting as reclaimed; handle in the active set stays
+ * retired; otherwise onDestroy(item) runs and ONLY on true
+ * is the item removed, its tracking purged (retired lit /
+ * lit-masked / unlit / unlit-blend sets + textureBindings
+ * entries whose instance is identical, empty entries
+ * dropped) and the reclaimed count incremented. A refused
+ * destroy (Filament destroyMaterialInstance throwing
+ * IllegalArgumentException because the instance is still
+ * bound to a renderable the active-set scan missed) keeps
+ * the item retired with tracking intact for a later pass —
+ * never a frame crash. The refusal warning is logged ONCE
+ * per Materials instance (loggedRetiredDestroyRefusal).
+ * Inside onDestroy, a handle that has become 0 skips the
+ * native call and still reports success.
+ * #51 CameraInsideAlphaPolicy.shouldHide: avatar/attachment
+ * never hides; empty shader-path list never hides; every
+ * face path must be "prim_blend" or "hidden" AND at least
+ * one must be "prim_blend"; then the eye, transformed by
+ * the inverse world rotation Quat(-x,-y,-z,w).rotate(
+ * eye-center), must lie within halfExtents + nearMargin
+ * (default 0.05) on every axis (<=, oriented bounds).
+ * WorldRenderer applies it per drawn object with
+ * isAvatarOrAttachment = ownerAvatarLocalId!=null ||
+ * isSelfAvatar || isBodyAttachment || isSelfAttachment,
+ * and only on a hide-state CHANGE removes/adds the entity
+ * to its scene owner (restore on exit).
+ * VRAM effectiveVramBudgetMb(requested, maxHeapBytes):
+ * heapCapMb = (maxHeapBytes / MiB * 2 / 5) in truncating
+ * integer arithmetic (40%); result =
+ * clamp(requested, 64, 1024) capped at max(heapCapMb, 64).
+ * updateVramBudgetMb feeds that effective value into the
+ * standing split: texture cap clamp(mb/2, 32, 256) MiB,
+ * geometry cap clamp(mb/3, 32, 192) MiB.
+ * #50 breadcrumbs: recordBreadcrumb sanitizes, caps the
+ * message at 240, then suppresses a CONSECUTIVE duplicate
+ * (same category AND same sanitized/capped message as the
+ * ring's last entry; timestamp ignored) before the
+ * 60-entry ring eviction. Non-consecutive repeats record.
+ * The region breadcrumb keys distinctUntilChanged on
+ * (handle, name) only — position is NOT in the key, so the
+ * ~1 s position sync no longer re-fires it; a changed pair
+ * with a non-blank name updates lastKnownRegionName and
+ * records category "region", "Entered region <name>"; a
+ * null region or null/blank name records nothing.
+ *
+ * LINUX PARAMETERS (translation, never Android copy):
+ * Filament on Vulkan, desktop Qt process. src/ has only
+ * LoginDialog/SessionController/main — no renderer,
+ * material, resource-pool or breadcrumb surface yet — so
+ * this is C ABI contract + harness vectors, honestly
+ * labelled; Qt/Filament wiring is catch-up (D-C427-1).
+ * D-C427-2: a refused native destroy is a re-queue, never
+ * a crash, and tracking purge runs only for items actually
+ * leaving retirement. D-C427-3: glass hide is oriented-
+ * bounds + all-blend only; opaque rooms and avatars stay.
+ * D-C427-4: the 40% cap basis on Linux is the process
+ * memory budget the caller supplies (the pools are
+ * process-RAM resident, as Android's are heap-resident) —
+ * NEVER Vulkan device-local heap size, which would inflate
+ * the budget past RAM. The standing
+ * lp_render_pool_update_vram_budget has no heap input, so
+ * wiring must feed it the EFFECTIVE mb from here, not the
+ * raw setting. D-C427-5: dedupe is consecutive-only, after
+ * sanitize+240; region key is (handle, name), no position.
+ * D-C427-6: forward/back untouched; no protocol behaviour
+ * invented; no session/socket/renderer verb declared. */
+#define LP_RCS_DESTROY_REFUSAL_LOG_TAG "LinkpointMaterials"
+#define LP_RCS_DESTROY_REFUSAL_LOG_MESSAGE \
+    "Retired MaterialInstance still in use; keeping it " \
+    "retired for a later pass"
+#define LP_RCS_DESTROY_REFUSAL_LOG_ONCE 1
+#define LP_RCS_CAMERA_INSIDE_NEAR_MARGIN 0.05f
+#define LP_RCS_SHADER_PRIM_BLEND "prim_blend"
+#define LP_RCS_SHADER_HIDDEN "hidden"
+#define LP_RCS_VRAM_MIN_MB 64
+#define LP_RCS_VRAM_MAX_MB 1024
+#define LP_RCS_VRAM_HEAP_CAP_NUMERATOR 2
+#define LP_RCS_VRAM_HEAP_CAP_DENOMINATOR 5
+#define LP_RCS_VRAM_HEAP_CAP_FLOOR_MB 64
+#define LP_RCS_VRAM_TEXTURE_DIVISOR 2
+#define LP_RCS_VRAM_TEXTURE_MIN_MB 32
+#define LP_RCS_VRAM_TEXTURE_MAX_MB 256
+#define LP_RCS_VRAM_GEOMETRY_DIVISOR 3
+#define LP_RCS_VRAM_GEOMETRY_MIN_MB 32
+#define LP_RCS_VRAM_GEOMETRY_MAX_MB 192
+#define LP_RCS_VRAM_CAP_BASIS_IS_VULKAN_DEVICE_LOCAL 0
+#define LP_RCS_BREADCRUMB_MESSAGE_MAX 240
+#define LP_RCS_BREADCRUMB_DEDUPE_CONSECUTIVE_ONLY 1
+#define LP_RCS_REGION_BREADCRUMB_CATEGORY "region"
+#define LP_RCS_REGION_BREADCRUMB_PREFIX "Entered region "
+#define LP_RCS_REGION_KEY_INCLUDES_HANDLE 1
+#define LP_RCS_REGION_KEY_INCLUDES_NAME 1
+#define LP_RCS_REGION_KEY_INCLUDES_POSITION 0
+typedef enum LpRcsRetireAction {
+    LP_RCS_RETIRE_KEEP_ACTIVE = 0,
+    LP_RCS_RETIRE_PURGE_STALE = 1,
+    LP_RCS_RETIRE_DESTROYED = 2,
+    LP_RCS_RETIRE_KEEP_REFUSED = 3
+} LpRcsRetireAction;
+typedef struct LpRcsRetirePlan {
+    int32_t action; int32_t destroy_attempted;
+    int32_t remove_retired; int32_t purge_tracking;
+    int32_t count_reclaimed; int32_t retry_next_pass;
+    int32_t crash; /* always 0 in B (#71) */
+} LpRcsRetirePlan;
+/* One retired item. destroy_succeeded is consulted only
+ * when a destroy is actually attempted (handle != 0 and
+ * not active). Stale purge does NOT count as reclaimed. */
+LpStatus lp_rcs_retire_decision(int64_t native_handle,
+    int32_t is_active, int32_t destroy_succeeded,
+    LpRcsRetirePlan* out);
+typedef struct LpRcsDestroyAttemptPlan {
+    int32_t call_native_destroy;
+    int32_t report_success_without_call;
+} LpRcsDestroyAttemptPlan;
+/* Inside onDestroy: handle 0 skips the native call and
+ * reports success; otherwise destroyMaterialInstance runs
+ * and IllegalArgumentException means refused (false). */
+LpStatus lp_rcs_destroy_attempt_plan(int64_t native_handle,
+    LpRcsDestroyAttemptPlan* out);
+/* Refusal warning fires only when not already logged. */
+int32_t lp_rcs_should_log_destroy_refusal(
+    int32_t already_logged);
+/* ownerAvatarLocalId!=null || isSelfAvatar ||
+ * isBodyAttachment || isSelfAttachment. */
+int32_t lp_rcs_is_avatar_or_attachment(
+    int32_t owner_avatar_present, int32_t is_self_avatar,
+    int32_t is_body_attachment, int32_t is_self_attachment);
+/* CameraInsideAlphaPolicy.shouldHide, exact. Returns 1/0;
+ * a negative count, or NULL paths with count > 0, is 0
+ * (Android's array is never null; defensive, D-C427-3).
+ * A NULL path entry is an unknown path: never hides. */
+int32_t lp_rcs_camera_inside_alpha_should_hide(
+    const char* const* shader_paths, int32_t path_count,
+    int32_t is_avatar_or_attachment,
+    LpVec3 eye, LpVec3 center, LpVec3 half_extents,
+    LpQuat world_rot, float near_margin);
+/* Same with B's default nearMargin 0.05. */
+int32_t lp_rcs_camera_inside_alpha_should_hide_default(
+    const char* const* shader_paths, int32_t path_count,
+    int32_t is_avatar_or_attachment,
+    LpVec3 eye, LpVec3 center, LpVec3 half_extents,
+    LpQuat world_rot);
+typedef struct LpRcsVisibilityPlan {
+    int32_t hidden; int32_t changed;
+    int32_t remove_from_scene; int32_t add_to_scene;
+} LpRcsVisibilityPlan;
+/* Scene owner remove/addEntity runs only on change. */
+LpStatus lp_rcs_camera_inside_visibility_plan(
+    int32_t currently_hidden, int32_t should_hide,
+    LpRcsVisibilityPlan* out);
+/* effectiveVramBudgetMb, exact truncating arithmetic.
+ * max_heap_bytes is the caller-supplied process-memory
+ * budget basis on Linux (D-C427-4), Runtime.maxMemory()
+ * on Android. */
+int32_t lp_rcs_effective_vram_budget_mb(
+    int32_t requested_mb, int64_t max_heap_bytes);
+typedef struct LpRcsVramBudgetPlan {
+    int32_t effective_mb;
+    int64_t texture_cap_bytes;
+    int64_t geometry_cap_bytes;
+} LpRcsVramBudgetPlan;
+/* Effective mb + standing texture/geometry split. */
+LpStatus lp_rcs_vram_budget_plan(int32_t requested_mb,
+    int64_t max_heap_bytes, LpRcsVramBudgetPlan* out);
+/* Consecutive-duplicate suppression, compared AFTER
+ * sanitize + take(240); category compared exact.
+ * Returns 1 record / 0 suppress / -1 invalid (NULL
+ * category or message; NULL last fields when has_last). */
+int32_t lp_rcs_breadcrumb_should_record(int32_t has_last,
+    const char* last_category, const char* last_message,
+    const char* category, const char* message);
+typedef struct LpRcsBreadcrumbRingPlan {
+    int32_t evict_oldest; int32_t append;
+    int32_t new_size;
+} LpRcsBreadcrumbRingPlan;
+/* 60-entry ring (LP_DIAGNOSTICS_MAX_BREADCRUMBS): a
+ * suppressed duplicate neither evicts nor appends; a
+ * recorded entry evicts the oldest first iff size >= 60. */
+LpStatus lp_rcs_breadcrumb_ring_plan(int32_t current_size,
+    int32_t should_record, LpRcsBreadcrumbRingPlan* out);
+typedef struct LpRcsRegionBreadcrumbPlan {
+    int32_t pair_changed; int32_t emit_breadcrumb;
+    int32_t update_last_known_region;
+} LpRcsRegionBreadcrumbPlan;
+/* distinctUntilChanged on (handle, name): has_prev_pair=0
+ * is the first emission (always changed). A null region
+ * is has_region=0 (name ignored, pair is the null pair);
+ * name NULL is the null-name pair. Emit/update only on a
+ * changed pair whose name is non-blank. Position is not
+ * an input at all (D-C427-5). */
+LpStatus lp_rcs_region_breadcrumb_plan(
+    int32_t has_prev_pair, int32_t prev_has_region,
+    uint64_t prev_handle, const char* prev_name,
+    int32_t has_region, uint64_t handle, const char* name,
+    LpRcsRegionBreadcrumbPlan* out);
+
 }
 #endif
 

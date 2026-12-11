@@ -45251,4 +45251,218 @@ int32_t lp_bg_window_close_plan(int32_t user_wants,
 }
 
 
+
+/* ---- C427 renderer crash-safety (Android e2584fd5 B) ---- */
+LpStatus lp_rcs_retire_decision(int64_t native_handle,
+    int32_t is_active, int32_t destroy_succeeded,
+    LpRcsRetirePlan* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->destroy_attempted = 0; out->remove_retired = 0;
+    out->purge_tracking = 0; out->count_reclaimed = 0;
+    out->retry_next_pass = 0; out->crash = 0;
+    if (native_handle == 0) {
+        out->action = LP_RCS_RETIRE_PURGE_STALE;
+        out->remove_retired = 1; out->purge_tracking = 1;
+    } else if (is_active) {
+        out->action = LP_RCS_RETIRE_KEEP_ACTIVE;
+        out->retry_next_pass = 1;
+    } else {
+        out->destroy_attempted = 1;
+        if (destroy_succeeded) {
+            out->action = LP_RCS_RETIRE_DESTROYED;
+            out->remove_retired = 1; out->purge_tracking = 1;
+            out->count_reclaimed = 1;
+        } else {
+            out->action = LP_RCS_RETIRE_KEEP_REFUSED;
+            out->retry_next_pass = 1;
+        }
+    }
+    return LP_OK;
+}
+LpStatus lp_rcs_destroy_attempt_plan(int64_t native_handle,
+    LpRcsDestroyAttemptPlan* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->call_native_destroy = native_handle != 0 ? 1 : 0;
+    out->report_success_without_call =
+        native_handle == 0 ? 1 : 0;
+    return LP_OK;
+}
+int32_t lp_rcs_should_log_destroy_refusal(
+    int32_t already_logged) {
+    return already_logged ? 0 : 1;
+}
+int32_t lp_rcs_is_avatar_or_attachment(
+    int32_t owner_avatar_present, int32_t is_self_avatar,
+    int32_t is_body_attachment, int32_t is_self_attachment) {
+    return (owner_avatar_present || is_self_avatar ||
+            is_body_attachment || is_self_attachment) ? 1 : 0;
+}
+static int c427_streq(const char* a, const char* b) {
+    if (!a || !b) return 0;
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+int32_t lp_rcs_camera_inside_alpha_should_hide(
+    const char* const* shader_paths, int32_t path_count,
+    int32_t is_avatar_or_attachment,
+    LpVec3 eye, LpVec3 center, LpVec3 half_extents,
+    LpQuat world_rot, float near_margin) {
+    if (is_avatar_or_attachment) return 0;
+    if (path_count <= 0 || !shader_paths) return 0;
+    int has_blend = 0;
+    for (int32_t i = 0; i < path_count; i++) {
+        if (c427_streq(shader_paths[i],
+                       LP_RCS_SHADER_PRIM_BLEND)) {
+            has_blend = 1;
+        } else if (!c427_streq(shader_paths[i],
+                               LP_RCS_SHADER_HIDDEN)) {
+            return 0;
+        }
+    }
+    if (!has_blend) return 0;
+    /* local = Quat(-x,-y,-z,w).rotate(eye - center), with
+     * Quat.rotate: t = (u x v) * 2; v + t*w + u x t. */
+    const float vx = eye.x - center.x;
+    const float vy = eye.y - center.y;
+    const float vz = eye.z - center.z;
+    const float ux = -world_rot.x, uy = -world_rot.y;
+    const float uz = -world_rot.z, w = world_rot.w;
+    const float tx = (uy * vz - uz * vy) * 2.0f;
+    const float ty = (uz * vx - ux * vz) * 2.0f;
+    const float tz = (ux * vy - uy * vx) * 2.0f;
+    const float lx = vx + tx * w + (uy * tz - uz * ty);
+    const float ly = vy + ty * w + (uz * tx - ux * tz);
+    const float lz = vz + tz * w + (ux * ty - uy * tx);
+    const float ax = lx < 0 ? -lx : lx;
+    const float ay = ly < 0 ? -ly : ly;
+    const float az = lz < 0 ? -lz : lz;
+    return (ax <= half_extents.x + near_margin &&
+            ay <= half_extents.y + near_margin &&
+            az <= half_extents.z + near_margin) ? 1 : 0;
+}
+int32_t lp_rcs_camera_inside_alpha_should_hide_default(
+    const char* const* shader_paths, int32_t path_count,
+    int32_t is_avatar_or_attachment,
+    LpVec3 eye, LpVec3 center, LpVec3 half_extents,
+    LpQuat world_rot) {
+    return lp_rcs_camera_inside_alpha_should_hide(
+        shader_paths, path_count, is_avatar_or_attachment,
+        eye, center, half_extents, world_rot,
+        LP_RCS_CAMERA_INSIDE_NEAR_MARGIN);
+}
+LpStatus lp_rcs_camera_inside_visibility_plan(
+    int32_t currently_hidden, int32_t should_hide,
+    LpRcsVisibilityPlan* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    const int32_t cur = currently_hidden ? 1 : 0;
+    const int32_t want = should_hide ? 1 : 0;
+    out->hidden = want;
+    out->changed = cur != want ? 1 : 0;
+    out->remove_from_scene = (out->changed && want) ? 1 : 0;
+    out->add_to_scene = (out->changed && !want) ? 1 : 0;
+    return LP_OK;
+}
+int32_t lp_rcs_effective_vram_budget_mb(
+    int32_t requested_mb, int64_t max_heap_bytes) {
+    /* heapCapMb = (maxHeapBytes / MiB * 2 / 5), truncating.
+     * Saturate the MiB count first: any cap above the
+     * 1024 ceiling is equivalent after the final clamp,
+     * and this keeps absurd inputs out of overflow. */
+    int64_t heap_mb = max_heap_bytes / (1024LL * 1024LL);
+    if (heap_mb > 100000) heap_mb = 100000;
+    int64_t heap_cap_mb = heap_mb *
+        LP_RCS_VRAM_HEAP_CAP_NUMERATOR /
+        LP_RCS_VRAM_HEAP_CAP_DENOMINATOR;
+    if (heap_cap_mb < LP_RCS_VRAM_HEAP_CAP_FLOOR_MB)
+        heap_cap_mb = LP_RCS_VRAM_HEAP_CAP_FLOOR_MB;
+    int64_t effective = requested_mb;
+    if (effective < LP_RCS_VRAM_MIN_MB)
+        effective = LP_RCS_VRAM_MIN_MB;
+    if (effective > LP_RCS_VRAM_MAX_MB)
+        effective = LP_RCS_VRAM_MAX_MB;
+    if (effective > heap_cap_mb) effective = heap_cap_mb;
+    return (int32_t)effective;
+}
+LpStatus lp_rcs_vram_budget_plan(int32_t requested_mb,
+    int64_t max_heap_bytes, LpRcsVramBudgetPlan* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    const int64_t mb = lp_rcs_effective_vram_budget_mb(
+        requested_mb, max_heap_bytes);
+    out->effective_mb = (int32_t)mb;
+    int64_t tex = mb / LP_RCS_VRAM_TEXTURE_DIVISOR;
+    if (tex < LP_RCS_VRAM_TEXTURE_MIN_MB)
+        tex = LP_RCS_VRAM_TEXTURE_MIN_MB;
+    if (tex > LP_RCS_VRAM_TEXTURE_MAX_MB)
+        tex = LP_RCS_VRAM_TEXTURE_MAX_MB;
+    int64_t geom = mb / LP_RCS_VRAM_GEOMETRY_DIVISOR;
+    if (geom < LP_RCS_VRAM_GEOMETRY_MIN_MB)
+        geom = LP_RCS_VRAM_GEOMETRY_MIN_MB;
+    if (geom > LP_RCS_VRAM_GEOMETRY_MAX_MB)
+        geom = LP_RCS_VRAM_GEOMETRY_MAX_MB;
+    out->texture_cap_bytes = tex * 1024LL * 1024LL;
+    out->geometry_cap_bytes = geom * 1024LL * 1024LL;
+    return LP_OK;
+}
+int32_t lp_rcs_breadcrumb_should_record(int32_t has_last,
+    const char* last_category, const char* last_message,
+    const char* category, const char* message) {
+    if (!category || !message) return -1;
+    if (!has_last) return 1;
+    if (!last_category || !last_message) return -1;
+    if (c427_streq(last_category, category) &&
+        c427_streq(last_message, message)) return 0;
+    return 1;
+}
+LpStatus lp_rcs_breadcrumb_ring_plan(int32_t current_size,
+    int32_t should_record, LpRcsBreadcrumbRingPlan* out) {
+    if (!out || current_size < 0)
+        return LP_INVALID_ARGUMENT;
+    out->evict_oldest = 0; out->append = 0;
+    out->new_size = current_size;
+    if (should_record) {
+        out->append = 1;
+        if (current_size >= LP_DIAGNOSTICS_MAX_BREADCRUMBS)
+            out->evict_oldest = 1;
+        out->new_size = current_size - out->evict_oldest + 1;
+    }
+    return LP_OK;
+}
+static int c427_nonblank(const char* s) {
+    if (!s) return 0;
+    for (; *s; s++) {
+        if (*s != ' ' && *s != '\t' && *s != '\n' &&
+            *s != '\r' && *s != '\f' && *s != '\v')
+            return 1;
+    }
+    return 0;
+}
+LpStatus lp_rcs_region_breadcrumb_plan(
+    int32_t has_prev_pair, int32_t prev_has_region,
+    uint64_t prev_handle, const char* prev_name,
+    int32_t has_region, uint64_t handle, const char* name,
+    LpRcsRegionBreadcrumbPlan* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    int32_t changed;
+    if (!has_prev_pair) {
+        changed = 1;
+    } else if (!prev_has_region || !has_region) {
+        changed = (prev_has_region ? 1 : 0) !=
+                  (has_region ? 1 : 0) ? 1 : 0;
+    } else if (prev_handle != handle) {
+        changed = 1;
+    } else if (!prev_name || !name) {
+        changed = (prev_name == nullptr) !=
+                  (name == nullptr) ? 1 : 0;
+    } else {
+        changed = c427_streq(prev_name, name) ? 0 : 1;
+    }
+    out->pair_changed = changed;
+    const int32_t emit = (changed && has_region &&
+        c427_nonblank(name)) ? 1 : 0;
+    out->emit_breadcrumb = emit;
+    out->update_last_known_region = emit;
+    return LP_OK;
+}
+
+
 } // extern "C"
