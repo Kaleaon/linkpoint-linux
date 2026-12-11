@@ -3009,3 +3009,15 @@ add_executable(seed_reuse_handover_harness
     tools/seed_reuse_handover_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(seed_reuse_handover_harness PRIVATE include)
+
+# inventory_skip_harness — mirror cycle 432
+# (Dec 10, 2026): Android 4c662201 skip ID-less inventory
+# records instead of failing the fetch; bug title
+# code+category only. Pure resolvers computed FOR REAL by
+# the stub; NO Qt/session/HTTP/socket verb (D-C432-1).
+# CONTRACT CHECK ONLY (see
+# docs/C432-INVENTORY-SKIP-PARAMETERS.md).
+add_executable(inventory_skip_harness
+    tools/inventory_skip_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(inventory_skip_harness PRIVATE include)

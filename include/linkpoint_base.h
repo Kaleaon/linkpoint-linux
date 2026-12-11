@@ -58937,6 +58937,152 @@ LpStatus lp_seed_reuse_host_auto_reconnect(int32_t online,
 LpStatus lp_seed_reuse_string(int32_t index,
     const char** out_text);
 
+/* ---- C432 ID-less inventory records skipped, not fatal +
+ * active-error bug title normalised (mirror cycle 432) --
+ * Android 4c662201f22ef8ec7eb7eeae84860309bdd7b9d6
+ * fix(inventory) (parent d51a1c1951203e99bb7db9a1a4cc79b
+ * 89e9739df, 3 files +101/-17: ViewerSession.kt +34/-16,
+ * ViewerHost.kt +4/-1, SessionRobustnessTest.kt +63).
+ * One malformed FetchInventoryDescendents2 record threw
+ * IOException out of the whole folder load (2.0.36 fatal,
+ * fingerprint 5f65089e). Now bad records are skipped and
+ * counted; good folders/items still land. Only a response
+ * with no folder list, or missing the requested folder,
+ * stays an error. Linux: NO Qt inventory surface exists
+ * in src/ (LoginDialog/SessionController/main only), so
+ * this is a pure contract for the future Qt inventory
+ * model + diagnostics log; no Qt/session/HTTP/socket
+ * verb is declared (D-C432-1). Base candidate: the skip
+ * policy belongs in linkpoint-base inventory parsing
+ * (base untouched, U-67).
+ *
+ * Record rule (all three kinds): a record that is not an
+ * LLSD map, or whose ID field (folder_id / category_id /
+ * item_id) is absent or not a UUID, is skipped (+1 to
+ * skippedRecords) and processing continues. A skipped
+ * folder record's categories/items are NOT examined and
+ * add no further skips. Child folders and items whose
+ * parent_id is a UUID != the containing folder's id are
+ * skipped (+1); a missing/non-UUID parent_id defaults to
+ * the containing folder (kept) — pre-existing rule.
+ * A zero UUID IS a UUID: accepted as an ID (D-C432-3,
+ * Android gap mirrored as-is, flagged). */
+typedef enum LpInvSkipKind {
+    LP_INV_SKIP_FOLDER = 0,  /* folders[] record */
+    LP_INV_SKIP_CHILD = 1,   /* categories[] record */
+    LP_INV_SKIP_ITEM = 2     /* items[] record */
+} LpInvSkipKind;
+typedef enum LpInvSkipParent {
+    LP_INV_SKIP_PARENT_DEFAULT = 0, /* absent/non-UUID: = folder */
+    LP_INV_SKIP_PARENT_MATCH = 1,   /* UUID == containing folder */
+    LP_INV_SKIP_PARENT_WRONG = 2    /* UUID != containing folder */
+} LpInvSkipParent;
+typedef struct LpInvSkipRecordStep {
+    int32_t keep;            /* record lands */
+    int32_t skipped;         /* record dropped */
+    int32_t count_increment; /* skippedRecords += this (0/1) */
+    int32_t process_children;/* kept folder: read categories/items */
+    int32_t throws;          /* always 0: never fatal per-record */
+} LpInvSkipRecordStep;
+LpStatus lp_inv_skip_record(int32_t kind, int32_t is_map,
+    int32_t has_uuid_id, int32_t parent_state,
+    LpInvSkipRecordStep* out);
+/* ID acceptance: has_uuid_id decides; is_zero_uuid is
+ * deliberately ignored (zero UUID kept, D-C432-3). */
+LpStatus lp_inv_skip_id_accepted(int32_t has_uuid_id,
+    int32_t is_zero_uuid, int32_t* out_accepted);
+/* categories/items lists: absent or non-list now reads as
+ * empty (orEmpty), never "incomplete folder listing"
+ * (that throw is removed). out_count = list_len when a
+ * list is present, else 0; error always 0. Negative
+ * list_len is LP_INVALID_ARGUMENT. */
+LpStatus lp_inv_skip_list_count(int32_t has_list,
+    int32_t list_len, int32_t* out_count, int32_t* out_error);
+/* Duplicate folder records (same folder_id twice): the
+ * later record's item list OVERWRITES the earlier in
+ * newItems, while child-folder updates APPEND to
+ * folderUpdates (D-C432-4, Android gap mirrored as-is).
+ * No dedupe anywhere: duplicate category_id is last-wins
+ * in the folder map; duplicate item_id keeps BOTH items
+ * in the folder's list. A zero-UUID parent_id is a valid
+ * UUID != enclosing folder, so it is a wrong-parent skip
+ * (unlike zero record IDs, which are kept). An item whose
+ * asset_id is missing/zero is KEPT with a null asset id;
+ * other partial-field defaults are unchanged. */
+typedef struct LpInvSkipDuplicateStep {
+    int32_t items_overwritten;     /* dup folder: 1 */
+    int32_t folder_updates_append; /* dup folder: 1 */
+    int32_t category_last_wins;    /* dup category: 1 */
+    int32_t item_both_kept;        /* dup item: 1 */
+    int32_t skipped_increment;     /* 0: not a skip */
+} LpInvSkipDuplicateStep;
+LpStatus lp_inv_skip_duplicate_folder(
+    LpInvSkipDuplicateStep* out);
+LpStatus lp_inv_skip_asset_id(int32_t has_asset_uuid,
+    int32_t is_zero_asset_uuid, int32_t* out_item_kept,
+    int32_t* out_asset_null);
+
+/* Fetch outcome. Still fatal upstream (unchanged): no
+ * FetchInventoryDescendents2 cap, HTTP error, non-map
+ * response, folders absent/non-list — error 1 here,
+ * thrown before the loop, no telemetry. Otherwise records
+ * process; after the loop, ONE aggregate telemetry fires
+ * iff skipped > 0 AND a recovery manager exists (null
+ * manager = silent, D-C432-5), BEFORE the requested-
+ * folder check — so a missing requested folder (including
+ * when its own record was skipped) still telemeters, then
+ * throws error 2 BEFORE any store update: sibling records
+ * parsed in the same response do NOT land. Requested
+ * folder present (even with every item skipped, empty
+ * list): success; merge replaces the folder's item list,
+ * marks it loaded, applies child-folder updates, and
+ * PRUNES known children not returned (a skipped known
+ * child is therefore removed); no UI notice either way. */
+typedef enum LpInvSkipFetchError {
+    LP_INV_SKIP_FETCH_OK = 0,
+    LP_INV_SKIP_FETCH_NO_FOLDER_LIST = 1,
+    LP_INV_SKIP_FETCH_REQUESTED_MISSING = 2
+} LpInvSkipFetchError;
+typedef struct LpInvSkipFetchStep {
+    int32_t error;              /* LpInvSkipFetchError */
+    int32_t telemetry;          /* aggregate log fires */
+    int32_t telemetry_before_error; /* ordering pin */
+    int32_t good_records_land;  /* kept folders/items applied */
+    int32_t requested_loaded;   /* requested folder in loaded set */
+    int32_t items_replace_list; /* merge replaces, never appends */
+    int32_t prune_unreturned_children; /* known, not returned: gone */
+    int32_t ui_notice;          /* always 0 */
+} LpInvSkipFetchStep;
+LpStatus lp_inv_skip_fetch_outcome(int32_t has_folder_list,
+    int32_t requested_present, int32_t skipped_records,
+    int32_t has_recovery_manager, LpInvSkipFetchStep* out);
+/* Aggregate telemetry: category "inventory", code
+ * INVENTORY_RECORD_SKIPPED, message below with the count.
+ * Fires once per fetch, never per record. */
+LpStatus lp_inv_skip_telemetry(int32_t skipped_records,
+    int32_t has_recovery_manager, int32_t* out_emit);
+LpStatus lp_inv_skip_telemetry_message(int32_t skipped_records,
+    char* buf, size_t cap);
+
+/* ViewerHost active-error bug report: title is now
+ * "[<code>] <category>" ONLY (matching
+ * ErrorRecoveryComponents); the old ": <message.take(72)>"
+ * suffix split one failure into two fingerprints
+ * ("[CAPS_FETCH] caps" vs "[CAPS_FETCH] caps: Operation
+ * failed..."). Severity NETWORK_ERROR, message and
+ * details ("attempts=..; details=..") unchanged. The
+ * message is not an input here by construction
+ * (D-C432-6). NULL code/category/buf or too-small cap is
+ * LP_INVALID_ARGUMENT; empty strings interpolate as-is. */
+LpStatus lp_inv_skip_bug_title(const char* code,
+    const char* category, char* buf, size_t cap);
+/* Exact C432 strings by index (see docs): 0 inventory,
+ * 1 INVENTORY_RECORD_SKIPPED, 2 telemetry template,
+ * 3 no-folder-list error, 4 requested-missing error,
+ * 5 title template, 6 NETWORK_ERROR, 7 details template. */
+LpStatus lp_inv_skip_string(int32_t index,
+    const char** out_text);
+
 }
 #endif
 

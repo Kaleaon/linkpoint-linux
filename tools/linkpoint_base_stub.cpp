@@ -46746,4 +46746,136 @@ LpStatus lp_seed_reuse_string(int32_t index,
     return LP_OK;
 }
 
+/* C432 ID-less inventory skip + bug title (pure). */
+LpStatus lp_inv_skip_record(int32_t kind, int32_t is_map,
+    int32_t has_uuid_id, int32_t parent_state,
+    LpInvSkipRecordStep* out) {
+    if (!out || kind < LP_INV_SKIP_FOLDER ||
+        kind > LP_INV_SKIP_ITEM ||
+        parent_state < LP_INV_SKIP_PARENT_DEFAULT ||
+        parent_state > LP_INV_SKIP_PARENT_WRONG)
+        return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    const int32_t bad = !is_map || !has_uuid_id ||
+        (kind != LP_INV_SKIP_FOLDER &&
+         parent_state == LP_INV_SKIP_PARENT_WRONG);
+    out->keep = bad ? 0 : 1;
+    out->skipped = bad ? 1 : 0;
+    out->count_increment = bad ? 1 : 0;
+    out->process_children =
+        (kind == LP_INV_SKIP_FOLDER && !bad) ? 1 : 0;
+    out->throws = 0;
+    return LP_OK;
+}
+LpStatus lp_inv_skip_id_accepted(int32_t has_uuid_id,
+    int32_t is_zero_uuid, int32_t* out_accepted) {
+    (void)is_zero_uuid; /* zero UUID kept: D-C432-3 gap */
+    if (!out_accepted) return LP_INVALID_ARGUMENT;
+    *out_accepted = has_uuid_id ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_inv_skip_list_count(int32_t has_list,
+    int32_t list_len, int32_t* out_count, int32_t* out_error) {
+    if (!out_count || !out_error || list_len < 0)
+        return LP_INVALID_ARGUMENT;
+    *out_count = has_list ? list_len : 0; /* orEmpty */
+    *out_error = 0;
+    return LP_OK;
+}
+LpStatus lp_inv_skip_duplicate_folder(
+    LpInvSkipDuplicateStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->items_overwritten = 1;
+    out->folder_updates_append = 1;
+    out->category_last_wins = 1;
+    out->item_both_kept = 1;
+    out->skipped_increment = 0;
+    return LP_OK;
+}
+LpStatus lp_inv_skip_asset_id(int32_t has_asset_uuid,
+    int32_t is_zero_asset_uuid, int32_t* out_item_kept,
+    int32_t* out_asset_null) {
+    if (!out_item_kept || !out_asset_null)
+        return LP_INVALID_ARGUMENT;
+    *out_item_kept = 1;
+    *out_asset_null =
+        (!has_asset_uuid || is_zero_asset_uuid) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_inv_skip_fetch_outcome(int32_t has_folder_list,
+    int32_t requested_present, int32_t skipped_records,
+    int32_t has_recovery_manager, LpInvSkipFetchStep* out) {
+    if (!out || skipped_records < 0)
+        return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    if (!has_folder_list) {
+        out->error = LP_INV_SKIP_FETCH_NO_FOLDER_LIST;
+        return LP_OK;
+    }
+    out->telemetry =
+        (skipped_records > 0 && has_recovery_manager) ? 1 : 0;
+    out->telemetry_before_error = out->telemetry;
+    if (!requested_present) {
+        out->error = LP_INV_SKIP_FETCH_REQUESTED_MISSING;
+        return LP_OK; /* throw before store: siblings lost */
+    }
+    out->error = LP_INV_SKIP_FETCH_OK;
+    out->good_records_land = 1;
+    out->requested_loaded = 1;
+    out->items_replace_list = 1;
+    out->prune_unreturned_children = 1;
+    out->ui_notice = 0;
+    return LP_OK;
+}
+LpStatus lp_inv_skip_telemetry(int32_t skipped_records,
+    int32_t has_recovery_manager, int32_t* out_emit) {
+    if (!out_emit || skipped_records < 0)
+        return LP_INVALID_ARGUMENT;
+    *out_emit =
+        (skipped_records > 0 && has_recovery_manager) ? 1 : 0;
+    return LP_OK;
+}
+LpStatus lp_inv_skip_telemetry_message(int32_t skipped_records,
+    char* buf, size_t cap) {
+    if (!buf || cap == 0 || skipped_records < 0)
+        return LP_INVALID_ARGUMENT;
+    const int n = std::snprintf(buf, cap,
+        "Skipped %d malformed inventory record(s) without "
+        "a usable ID/parent", (int)skipped_records);
+    if (n < 0 || (size_t)n >= cap) return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+LpStatus lp_inv_skip_bug_title(const char* code,
+    const char* category, char* buf, size_t cap) {
+    if (!code || !category || !buf || cap == 0)
+        return LP_INVALID_ARGUMENT;
+    const int n = std::snprintf(buf, cap, "[%s] %s",
+        code, category);
+    if (n < 0 || (size_t)n >= cap) return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+LpStatus lp_inv_skip_string(int32_t index,
+    const char** out_text) {
+    if (!out_text) return LP_INVALID_ARGUMENT;
+    static const char* const kStrings[] = {
+        "inventory",
+        "INVENTORY_RECORD_SKIPPED",
+        "Skipped %d malformed inventory record(s) without "
+            "a usable ID/parent",
+        "Inventory service returned no folder list.",
+        "Inventory service did not return the requested "
+            "folder.",
+        "[%s] %s",
+        "NETWORK_ERROR",
+        "attempts=%d; details=%s",
+    };
+    if (index < 0 ||
+        index >= (int32_t)(sizeof(kStrings) /
+                           sizeof(kStrings[0])))
+        return LP_INVALID_ARGUMENT;
+    *out_text = kStrings[index];
+    return LP_OK;
+}
+
 } // extern "C"
