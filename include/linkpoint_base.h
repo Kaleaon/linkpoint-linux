@@ -62157,6 +62157,213 @@ LpStatus lp_bug_breadcrumbs_plan(int32_t limit_present,
  int32_t limit,int32_t total,int32_t*out_kept,
  int32_t*out_start_index);
 
+/* ---- Mirror cycle 448 (Dec 11, 2026): Android
+ * 5959400e sub-chunk D RESIDUAL only. Models
+ * WornWearable + TeleportHistoryState.recentLocations
+ * ONLY (TeleportHistoryEntry/Filter + InventoryState
+ * link resolution credited cycle 447, not re-credited);
+ * Hud, LlMesh, SceneStore, WorldPicker,
+ * WorldRenderer/GlesWorldRenderer twins ONCE,
+ * HudRenderer, GlesShaderLibrary skinning.
+ * Linux: C++ Qt6/Filament Vulkan shell has no HUD/
+ * mesh/picker/renderer surface in src/ yet, so this
+ * is a pure C ABI contract computed FOR REAL by the
+ * labelled stub; NO Qt/Filament/GL verb declared
+ * (D-C448-1). See docs/C448-D-RESIDUAL-PARAMETERS.md. */
+/* Constants (milli-units where noted):
+ * 0 hud scale eps x100000=10 (1e-4) 1 rigged half x10=15
+ * 2 rigged half z10=18 3 avatar half x100=32
+ * 4 avatar half y100=38 5 avatar h min10=6
+ * 6 avatar h max10=40 7 pad shear100=65 8 pad100=50
+ * 9 half min1000=25 10 shear eps x100000=10
+ * 11 skin wsum eps x100000=1 (1e-5) 12 normal len eps
+ * x1000000=1 (1e-6) 13 removal depth cap=8
+ * 14 animesh h min10=5 15 animesh h max=3
+ * 16 filament pick sites=3 17 gles pick sites=2
+ * 18 wearable codes=17 (0..16) 19 matrix floats=16 */
+LpStatus lp_c448_constant(int32_t index,int64_t*out);
+LpStatus lp_c448_string(int32_t index,const char**out);
+/* Models residual: WornWearable(itemId,assetId,
+ * wearableType) — one classic/BoM wearable reported
+ * worn. Valid iff both ids non-empty and code 0..16.
+ * is_body_part codes 0..3, is_bom 13/14/16 (c447
+ * wearable table). recentLocations is a third list
+ * beside back/forward stacks; canGoBack/Forward read
+ * ONLY their stacks, recent count preserved as-is. */
+typedef struct LpC448WornWearable{char item_id[64];
+ char asset_id[64];int32_t wearable_code;}LpC448WornWearable;
+LpStatus lp_worn_wearable_plan(const LpC448WornWearable*w,
+ int32_t*out_valid,int32_t*out_is_body_part,
+ int32_t*out_is_bom);
+LpStatus lp_teleport_state_plan(int32_t back_count,
+ int32_t forward_count,int32_t recent_count,
+ int32_t*out_can_back,int32_t*out_can_forward,
+ int32_t*out_recent_count);
+/* Hud: signed scale clamp — |s|<1e-4 becomes -1e-4
+ * if s<0 else +1e-4 (zero -> +1e-4), per axis. */
+LpStatus lp_hud_clamp_scale3(const float scale[3],
+ float out[3]);
+/* Hud mesh pick, real ray-triangle (Moeller-Trumbore)
+ * over one face's triangles in unit local space:
+ * rel=origin-prim_pos; lo=rot^T rel, ld=rot^T dir
+ * (rot row-major orthonormal, caller-supplied);
+ * o=lo/s, d=ld/s with signed-clamped s. Triangle
+ * skipped unless all position indices in bounds
+ * (a+2<pos_floats etc); UV barycentric w0=1-bu-bv
+ * when all uv indices in bounds, else fallback
+ * u=clamp(bu,0,1), v=clamp(bv,0,1). hudPos =
+ * prim_pos + rot*(local*s_clamped), local=o+d*t;
+ * depth=hudPos.x-origin.x (ray along +x HUD space);
+ * best = smallest depth. out_hit=0 when none. */
+typedef struct LpHudMeshPick{int32_t hit;int32_t tri_index;
+ float t;float bu;float bv;float u;float v;
+ float hud_pos[3];float depth;}LpHudMeshPick;
+LpStatus lp_hud_mesh_pick(const float origin[3],
+ const float dir[3],const float prim_pos[3],
+ const float rot[9],const float scale[3],
+ const float*positions,int32_t pos_floats,
+ const float*uvs,int32_t uv_floats,
+ const int32_t*indices,int32_t index_count,
+ LpHudMeshPick*out);
+/* LlMesh skin: inverse_bind_matrix must have exactly
+ * names.size 16-float matrices or whole skin null.
+ * alt_inverse_bind_matrix: invalid entries DROPPED
+ * (mapNotNull), kept only if surviving valid count
+ * == names.size, else alt=null (skin still valid).
+ * out_skin_valid / out_alt_kept. */
+LpStatus lp_llmesh_skin_plan(int32_t name_count,
+ int32_t inverse_valid_count,int32_t alt_present,
+ int32_t alt_valid_count,int32_t*out_skin_valid,
+ int32_t*out_alt_kept);
+/* LlMesh submesh: n=posBytes/6 vertices; n<=0 skips
+ * face. Triangle validation is whole-triangle: a
+ * u16 triple is kept only if ALL three indices < n
+ * (no per-index filtering / re-triangulation); a
+ * trailing partial triple is dropped. */
+LpStatus lp_llmesh_face_plan(int32_t pos_bytes,
+ int32_t*out_vertices,int32_t*out_skip);
+LpStatus lp_llmesh_filter_triangles(
+ const uint16_t*indices,int32_t index_count,
+ int32_t vertex_count,uint16_t*out,int32_t out_cap,
+ int32_t*out_count);
+/* LlMesh u16 normal: c/65535*2-1 per component, then
+ * normalized when len>1e-6, else (0,0,1). Position
+ * decode: min + u16/65535*(max-min). */
+LpStatus lp_llmesh_decode_normal(const uint16_t in[3],
+ float out[3]);
+LpStatus lp_llmesh_decode_position(const uint16_t in[3],
+ const float mn[3],const float mx[3],float out[3]);
+/* SceneStore visited-set traversal over parent->child
+ * edges (existing nodes only, D-C448-3). Collect:
+ * root first (visited-guarded), BFS frontier, each
+ * child once even in cycles/diamond linksets.
+ * Removal orphans: BFS from removed node's children,
+ * visited-guarded, frontier iterations depth 0..8
+ * (while depth++ <= 8), clearing spatial-index +
+ * animesh membership per visited id (caller applies);
+ * empty children = no-op. */
+LpStatus lp_scene_collect_subtree(int64_t root,
+ const int64_t*parents,const int64_t*children,
+ int32_t edge_count,int64_t*out,int32_t out_cap,
+ int32_t*out_count);
+LpStatus lp_scene_removal_orphans(int64_t removed,
+ const int64_t*parents,const int64_t*children,
+ int32_t edge_count,int64_t*out,int32_t out_cap,
+ int32_t*out_count);
+/* WorldPicker: transformProvider wins over scene
+ * worldTransform; null provider result falls back.
+ * isRigged (picker) = !avatar && provider==true.
+ * Half extents: avatar (0.32,0.38,h/2), h=scale.z
+ * clamped 0.6..4.0; rigged (1.5,1.5,1.8); else
+ * |scale|*pad floored 0.025, pad 0.65 when any of
+ * |shearX|,|shearY|,|radiusOffset| > 1e-4 else 0.5.
+ * triScale = (1,1,1) when rigged provider true
+ * (raw provider, as patched) else object scale. */
+LpStatus lp_picker_transform_plan(int32_t has_provider,
+ int32_t provider_hit,int32_t*out_source);
+LpStatus lp_picker_half_extents(int32_t is_avatar,
+ int32_t rigged_provider,const float scale[3],
+ float shear_x,float shear_y,float radius_offset,
+ float out_half[3],float*out_pad,float out_tri_scale[3]);
+/* Renderer twins ONCE (Filament WorldRenderer +
+ * GLES GlesWorldRenderer share these plans; Linux
+ * Filament Vulkan is the primary, GLES is the
+ * fallback twin — D-C448-2). isRiggedMeshObject:
+ * !avatar && pcode PRIM && sculpt MESH &&
+ * (non-HUD body attachment || animesh) && decoded
+ * skin present && any rigged face. */
+LpStatus lp_renderer_is_rigged(int32_t is_avatar,
+ int32_t pcode_prim,int32_t sculpt_mesh,
+ int32_t has_attach_root,int32_t attach_is_hud,
+ int32_t is_animesh,int32_t decoded_present,
+ int32_t skin_present,int32_t any_rigged_face,
+ int32_t*out_rigged);
+/* pickTransform kind: 0 scene worldTransform (no
+ * attach root, or owner not avatar), 1 null (HUD
+ * attachment), 2 avatar transform (rigged),
+ * 3 bone-anchored (bone + rel composition),
+ * 4 null (owner avatar transform missing, or
+ * relative transform missing for non-root child). */
+LpStatus lp_renderer_pick_transform_plan(
+ int32_t has_attach_root,int32_t attach_is_hud,
+ int32_t owner_is_avatar,int32_t owner_transform_ok,
+ int32_t is_rigged,int32_t is_attach_root,
+ int32_t relative_ok,int32_t*out_kind);
+/* cpuFacesForPick skinning: decoded skin + any
+ * rigged face + (non-HUD owner avatar || animesh)
+ * -> skinned faces via palette; pose height =
+ * owner scale.z, else animesh scale.z clamped
+ * 0.5..3. Otherwise raw faces; avatar/non-PRIM/
+ * undecoded -> no faces (kind 0 none 1 raw 2 skinned). */
+LpStatus lp_renderer_cpu_faces_plan(int32_t is_avatar,
+ int32_t pcode_prim,int32_t decoded_present,
+ int32_t skin_present,int32_t any_rigged_face,
+ int32_t has_owner_avatar,int32_t is_animesh,
+ float owner_scale_z,float object_scale_z,
+ int32_t*out_kind,float*out_pose_height);
+/* Per-face lookups index by f.faceIndex, NOT loop i:
+ * mediaTextureIds[faceIndex], null-id filtered;
+ * FACE_TO_BAKED_SLOT[faceIndex] else UPPER_BAKED. */
+LpStatus lp_renderer_media_id(const int32_t*media_ids,
+ int32_t media_count,int32_t face_index,
+ int32_t null_id,int32_t*out_present,int32_t*out_id);
+LpStatus lp_renderer_baked_slot(const int32_t*table,
+ int32_t table_count,int32_t face_index,
+ int32_t upper_baked,int32_t*out_slot);
+/* Filament priority after applying faces: HUD never
+ * sets; else any applied shader path prim_blend ->
+ * PRIORITY_TRANSPARENT_AND_PARTICLES (1) else
+ * PRIORITY_OPAQUE_WORLD (0) — re-evaluated over ALL
+ * faces, so removing blend restores opaque. */
+LpStatus lp_renderer_priority_plan(int32_t is_hud,
+ const int32_t*shader_is_prim_blend,int32_t face_count,
+ int32_t*out_set,int32_t*out_priority);
+/* GLES signature hash term: h = h*31 + (gpuSkinning
+ * ? 1 : 0), so toggling GPU skinning rebuilds. */
+LpStatus lp_gles_signature_skinning(int32_t hash,
+ int32_t gpu_skinning_enabled,int32_t*out_hash);
+/* HudRenderer: faces null -> incomplete (retry next
+ * sync) UNLESS the mesh/sculpt asset has a recorded
+ * failure (kind MESH checks mesh failures, else
+ * sculpt failures), then skipped silently.
+ * appearances array sized max(maxFaceIndex,0)+1,
+ * entries only for faceIndex inside array bounds. */
+LpStatus lp_hud_renderer_faces_plan(int32_t faces_present,
+ int32_t has_sculpt,int32_t sculpt_is_mesh,
+ int32_t mesh_failed,int32_t sculpt_failed,
+ int32_t*out_incomplete,int32_t*out_skip);
+LpStatus lp_hud_appearances_plan(const int32_t*face_indices,
+ int32_t face_count,int32_t*out_size,int32_t*out_placed);
+/* GlesShaderLibrary skinning (ES3 + ES2 identical):
+ * wSum = sum weights; wSum > 1e-5 -> weighted bone
+ * sum / wSum, else identity mat4(1.0). Joint index:
+ * int(clamp(joint + 0.5, 0, MAX_BONES-1)). */
+LpStatus lp_skin_weights_plan(const float weights[4],
+ float out_normalized[4],int32_t*out_identity);
+LpStatus lp_skin_joint_index(float joint,int32_t max_bones,
+ int32_t*out_index);
+
+
 }
 #endif
 

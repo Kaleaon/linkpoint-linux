@@ -52157,4 +52157,348 @@ LpStatus lp_bug_breadcrumbs_plan(int32_t limit_present,
  *out_kept=std::min(total,lim);
  *out_start_index=total-*out_kept;return LP_OK;}
 
+/* ---- cycle 448 D residual (see header) ---- */
+LpStatus lp_c448_constant(int32_t index,int64_t*out){
+ static const int64_t v[]={10,15,18,32,38,6,40,65,50,
+  25,10,1,1,8,5,3,3,2,17,16};
+ if(!out||index<0||index>=20)return LP_INVALID_ARGUMENT;
+ *out=v[index];return LP_OK;}
+LpStatus lp_c448_string(int32_t index,const char**out){
+ static const char*s[]={
+  "WornWearable","recentLocations","HudLayout",
+  "rayTriangle","depth=hudPos.x-origin.x","LlMesh",
+  "alt_inverse_bind_matrix","inverse_bind_matrix",
+  "SceneStore","collectLinksetSubtree","WorldPicker",
+  "transformProvider","isRiggedProvider",
+  "isRiggedMeshObject","pickTransformForObject",
+  "cpuFacesForPick","mediaTextureIds","prim_blend",
+  "FACE_TO_BAKED_SLOT","UPPER_BAKED","HudRenderer",
+  "appearancesFor","GlesShaderLibrary","wSum",
+  "PRIORITY_TRANSPARENT_AND_PARTICLES",
+  "PRIORITY_OPAQUE_WORLD","gpuSkinningEnabled",
+  "MeshSkinner.palette","skinFace"};
+ if(!out||index<0||index>=29)return LP_INVALID_ARGUMENT;
+ *out=s[index];return LP_OK;}
+LpStatus lp_worn_wearable_plan(const LpC448WornWearable*w,
+ int32_t*out_valid,int32_t*out_is_body_part,
+ int32_t*out_is_bom){
+ if(!w||!out_valid||!out_is_body_part||!out_is_bom)
+  return LP_INVALID_ARGUMENT;
+ *out_valid=(w->item_id[0]&&w->asset_id[0]&&
+  w->wearable_code>=0&&w->wearable_code<=16)?1:0;
+ *out_is_body_part=(w->wearable_code>=0&&
+  w->wearable_code<=3)?1:0;
+ *out_is_bom=(w->wearable_code==13||
+  w->wearable_code==14||w->wearable_code==16)?1:0;
+ return LP_OK;}
+LpStatus lp_teleport_state_plan(int32_t back_count,
+ int32_t forward_count,int32_t recent_count,
+ int32_t*out_can_back,int32_t*out_can_forward,
+ int32_t*out_recent_count){
+ if(!out_can_back||!out_can_forward||!out_recent_count||
+  back_count<0||forward_count<0||recent_count<0)
+  return LP_INVALID_ARGUMENT;
+ *out_can_back=back_count>0?1:0;
+ *out_can_forward=forward_count>0?1:0;
+ *out_recent_count=recent_count;return LP_OK;}
+static float c448_clamp_axis(float s){
+ return std::fabs(s)<1e-4f?(s<0.f?-1e-4f:1e-4f):s;}
+LpStatus lp_hud_clamp_scale3(const float scale[3],
+ float out[3]){
+ if(!scale||!out)return LP_INVALID_ARGUMENT;
+ for(int i=0;i<3;i++)out[i]=c448_clamp_axis(scale[i]);
+ return LP_OK;}
+LpStatus lp_hud_mesh_pick(const float origin[3],
+ const float dir[3],const float prim_pos[3],
+ const float rot[9],const float scale[3],
+ const float*positions,int32_t pos_floats,
+ const float*uvs,int32_t uv_floats,
+ const int32_t*indices,int32_t index_count,
+ LpHudMeshPick*out){
+ if(!origin||!dir||!prim_pos||!rot||!scale||!out||
+  pos_floats<0||uv_floats<0||index_count<0||
+  (pos_floats>0&&!positions)||(uv_floats>0&&!uvs)||
+  (index_count>0&&!indices))return LP_INVALID_ARGUMENT;
+ *out=LpHudMeshPick{};out->tri_index=-1;
+ float s[3];lp_hud_clamp_scale3(scale,s);
+ float rel[3],lo[3],ld[3],o[3],d[3];
+ for(int i=0;i<3;i++)rel[i]=origin[i]-prim_pos[i];
+ for(int i=0;i<3;i++){lo[i]=rot[i]*rel[0]+rot[3+i]*rel[1]+
+   rot[6+i]*rel[2];
+  ld[i]=rot[i]*dir[0]+rot[3+i]*dir[1]+rot[6+i]*dir[2];
+  o[i]=lo[i]/s[i];d[i]=ld[i]/s[i];}
+ for(int32_t ti=0;ti+2<index_count;ti+=3){
+  int32_t ii[3]={indices[ti],indices[ti+1],indices[ti+2]};
+  int32_t a=ii[0]*3,b=ii[1]*3,c=ii[2]*3;
+  if(a<0||b<0||c<0||a+2>=pos_floats||b+2>=pos_floats||
+   c+2>=pos_floats)continue;
+  float v0[3]={positions[a],positions[a+1],positions[a+2]};
+  float v1[3]={positions[b],positions[b+1],positions[b+2]};
+  float v2[3]={positions[c],positions[c+1],positions[c+2]};
+  float e1[3],e2[3],p[3],tv[3],q[3];
+  for(int i=0;i<3;i++){e1[i]=v1[i]-v0[i];e2[i]=v2[i]-v0[i];
+   tv[i]=o[i]-v0[i];}
+  p[0]=d[1]*e2[2]-d[2]*e2[1];p[1]=d[2]*e2[0]-d[0]*e2[2];
+  p[2]=d[0]*e2[1]-d[1]*e2[0];
+  float det=e1[0]*p[0]+e1[1]*p[1]+e1[2]*p[2];
+  if(std::fabs(det)<1e-12f)continue;
+  float inv=1.f/det;
+  float bu=(tv[0]*p[0]+tv[1]*p[1]+tv[2]*p[2])*inv;
+  if(bu<0.f||bu>1.f)continue;
+  q[0]=tv[1]*e1[2]-tv[2]*e1[1];q[1]=tv[2]*e1[0]-tv[0]*e1[2];
+  q[2]=tv[0]*e1[1]-tv[1]*e1[0];
+  float bv=(d[0]*q[0]+d[1]*q[1]+d[2]*q[2])*inv;
+  if(bv<0.f||bu+bv>1.f)continue;
+  float t=(e2[0]*q[0]+e2[1]*q[1]+e2[2]*q[2])*inv;
+  if(t<0.f)continue;
+  float w0=1.f-bu-bv,u,v;
+  int32_t uv0=ii[0]*2,uv1=ii[1]*2,uv2=ii[2]*2;
+  if(uvs&&uv0>=0&&uv1>=0&&uv2>=0&&uv0+1<uv_floats&&
+   uv1+1<uv_floats&&uv2+1<uv_floats){
+   u=w0*uvs[uv0]+bu*uvs[uv1]+bv*uvs[uv2];
+   v=w0*uvs[uv0+1]+bu*uvs[uv1+1]+bv*uvs[uv2+1];
+  }else{u=std::min(1.f,std::max(0.f,bu));
+   v=std::min(1.f,std::max(0.f,bv));}
+  float local[3],scaled[3],hud[3];
+  for(int i=0;i<3;i++){local[i]=o[i]+d[i]*t;
+   scaled[i]=local[i]*s[i];}
+  for(int i=0;i<3;i++)hud[i]=prim_pos[i]+
+   rot[i*3]*scaled[0]+rot[i*3+1]*scaled[1]+
+   rot[i*3+2]*scaled[2];
+  float depth=hud[0]-origin[0];
+  if(!out->hit||depth<out->depth){
+   out->hit=1;out->tri_index=ti/3;out->t=t;out->bu=bu;
+   out->bv=bv;out->u=u;out->v=v;out->depth=depth;
+   for(int i=0;i<3;i++)out->hud_pos[i]=hud[i];}}
+ return LP_OK;}
+LpStatus lp_llmesh_skin_plan(int32_t name_count,
+ int32_t inverse_valid_count,int32_t alt_present,
+ int32_t alt_valid_count,int32_t*out_skin_valid,
+ int32_t*out_alt_kept){
+ if(!out_skin_valid||!out_alt_kept||name_count<0||
+  inverse_valid_count<0||alt_valid_count<0)
+  return LP_INVALID_ARGUMENT;
+ *out_skin_valid=inverse_valid_count==name_count?1:0;
+ *out_alt_kept=(*out_skin_valid&&alt_present&&
+  alt_valid_count==name_count)?1:0;return LP_OK;}
+LpStatus lp_llmesh_face_plan(int32_t pos_bytes,
+ int32_t*out_vertices,int32_t*out_skip){
+ if(!out_vertices||!out_skip||pos_bytes<0)
+  return LP_INVALID_ARGUMENT;
+ *out_vertices=pos_bytes/6;
+ *out_skip=*out_vertices<=0?1:0;return LP_OK;}
+LpStatus lp_llmesh_filter_triangles(
+ const uint16_t*indices,int32_t index_count,
+ int32_t vertex_count,uint16_t*out,int32_t out_cap,
+ int32_t*out_count){
+ if(!out_count||index_count<0||vertex_count<0||
+  (index_count>0&&!indices)||(out_cap>0&&!out))
+  return LP_INVALID_ARGUMENT;
+ int32_t n=0;
+ for(int32_t t=0;t+2<index_count;t+=3){
+  if(indices[t]<vertex_count&&indices[t+1]<vertex_count&&
+   indices[t+2]<vertex_count){
+   for(int k=0;k<3;k++){
+    {if(n<out_cap)out[n]=indices[t+k];n++;}}}}
+ *out_count=n;return LP_OK;}
+LpStatus lp_llmesh_decode_normal(const uint16_t in[3],
+ float out[3]){
+ if(!in||!out)return LP_INVALID_ARGUMENT;
+ float v[3];
+ for(int i=0;i<3;i++)v[i]=in[i]/65535.f*2.f-1.f;
+ float len=std::sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
+ if(len>1e-6f){for(int i=0;i<3;i++)out[i]=v[i]/len;}
+ else{out[0]=0.f;out[1]=0.f;out[2]=1.f;}
+ return LP_OK;}
+LpStatus lp_llmesh_decode_position(const uint16_t in[3],
+ const float mn[3],const float mx[3],float out[3]){
+ if(!in||!mn||!mx||!out)return LP_INVALID_ARGUMENT;
+ for(int i=0;i<3;i++)
+  out[i]=mn[i]+in[i]/65535.f*(mx[i]-mn[i]);
+ return LP_OK;}
+static LpStatus c448_bfs(int64_t start,int32_t include_start,
+ int32_t max_frontier_iters,const int64_t*parents,
+ const int64_t*children,int32_t edge_count,
+ int64_t*out,int32_t out_cap,int32_t*out_count){
+ if(!out_count||edge_count<0||(edge_count>0&&
+  (!parents||!children))||(out_cap>0&&!out))
+  return LP_INVALID_ARGUMENT;
+ std::unordered_set<int64_t>visited;
+ std::vector<int64_t>result,frontier;
+ if(include_start){
+  if(!visited.insert(start).second){*out_count=0;
+   return LP_OK;}
+  result.push_back(start);
+  for(int32_t i=0;i<edge_count;i++)
+   if(parents[i]==start)frontier.push_back(children[i]);
+ }else{
+  for(int32_t i=0;i<edge_count;i++)
+   if(parents[i]==start)frontier.push_back(children[i]);
+  if(frontier.empty()){*out_count=0;return LP_OK;}}
+ int32_t depth=0;
+ while(!frontier.empty()&&
+  (max_frontier_iters<0||depth++<=max_frontier_iters)){
+  std::vector<int64_t>next;
+  for(int64_t cid:frontier){
+   if(!visited.insert(cid).second)continue;
+   result.push_back(cid);
+   for(int32_t i=0;i<edge_count;i++)
+    if(parents[i]==cid)next.push_back(children[i]);}
+  frontier=next;}
+ int32_t n=std::min<int32_t>((int32_t)result.size(),
+  out_cap<0?0:out_cap);
+ for(int32_t i=0;i<n;i++)out[i]=result[i];
+ *out_count=(int32_t)result.size();return LP_OK;}
+LpStatus lp_scene_collect_subtree(int64_t root,
+ const int64_t*parents,const int64_t*children,
+ int32_t edge_count,int64_t*out,int32_t out_cap,
+ int32_t*out_count){
+ return c448_bfs(root,1,-1,parents,children,edge_count,
+  out,out_cap,out_count);}
+LpStatus lp_scene_removal_orphans(int64_t removed,
+ const int64_t*parents,const int64_t*children,
+ int32_t edge_count,int64_t*out,int32_t out_cap,
+ int32_t*out_count){
+ return c448_bfs(removed,0,8,parents,children,edge_count,
+  out,out_cap,out_count);}
+LpStatus lp_picker_transform_plan(int32_t has_provider,
+ int32_t provider_hit,int32_t*out_source){
+ if(!out_source)return LP_INVALID_ARGUMENT;
+ *out_source=(has_provider&&provider_hit)?1:0;
+ return LP_OK;}
+LpStatus lp_picker_half_extents(int32_t is_avatar,
+ int32_t rigged_provider,const float scale[3],
+ float shear_x,float shear_y,float radius_offset,
+ float out_half[3],float*out_pad,float out_tri_scale[3]){
+ if(!scale||!out_half||!out_pad||!out_tri_scale)
+  return LP_INVALID_ARGUMENT;
+ int32_t is_rigged=(!is_avatar&&rigged_provider)?1:0;
+ *out_pad=(std::fabs(shear_x)>1e-4f||
+  std::fabs(shear_y)>1e-4f||
+  std::fabs(radius_offset)>1e-4f)?0.65f:0.5f;
+ if(is_avatar){
+  float h=std::min(4.0f,std::max(0.6f,scale[2]));
+  out_half[0]=0.32f;out_half[1]=0.38f;out_half[2]=h*0.5f;
+ }else if(is_rigged){
+  out_half[0]=1.5f;out_half[1]=1.5f;out_half[2]=1.8f;
+ }else for(int i=0;i<3;i++)
+  out_half[i]=std::max(std::fabs(scale[i])**out_pad,0.025f);
+ for(int i=0;i<3;i++)
+  out_tri_scale[i]=rigged_provider?1.f:scale[i];
+ return LP_OK;}
+LpStatus lp_renderer_is_rigged(int32_t is_avatar,
+ int32_t pcode_prim,int32_t sculpt_mesh,
+ int32_t has_attach_root,int32_t attach_is_hud,
+ int32_t is_animesh,int32_t decoded_present,
+ int32_t skin_present,int32_t any_rigged_face,
+ int32_t*out_rigged){
+ if(!out_rigged)return LP_INVALID_ARGUMENT;
+ int32_t body=has_attach_root&&!attach_is_hud;
+ *out_rigged=(!is_avatar&&pcode_prim&&sculpt_mesh&&
+  (body||is_animesh)&&decoded_present&&skin_present&&
+  any_rigged_face)?1:0;return LP_OK;}
+LpStatus lp_renderer_pick_transform_plan(
+ int32_t has_attach_root,int32_t attach_is_hud,
+ int32_t owner_is_avatar,int32_t owner_transform_ok,
+ int32_t is_rigged,int32_t is_attach_root,
+ int32_t relative_ok,int32_t*out_kind){
+ if(!out_kind)return LP_INVALID_ARGUMENT;
+ if(!has_attach_root)*out_kind=0;
+ else if(attach_is_hud)*out_kind=1;
+ else if(!owner_is_avatar)*out_kind=0;
+ else if(!owner_transform_ok)*out_kind=4;
+ else if(is_rigged)*out_kind=2;
+ else if(!is_attach_root&&!relative_ok)*out_kind=4;
+ else *out_kind=3;
+ return LP_OK;}
+LpStatus lp_renderer_cpu_faces_plan(int32_t is_avatar,
+ int32_t pcode_prim,int32_t decoded_present,
+ int32_t skin_present,int32_t any_rigged_face,
+ int32_t has_owner_avatar,int32_t is_animesh,
+ float owner_scale_z,float object_scale_z,
+ int32_t*out_kind,float*out_pose_height){
+ if(!out_kind||!out_pose_height)return LP_INVALID_ARGUMENT;
+ *out_pose_height=0.f;
+ if(is_avatar||!pcode_prim||!decoded_present){
+  *out_kind=0;return LP_OK;}
+ if(skin_present&&any_rigged_face&&
+  (has_owner_avatar||is_animesh)){
+  *out_kind=2;
+  *out_pose_height=has_owner_avatar?owner_scale_z:
+   std::min(3.f,std::max(0.5f,object_scale_z));
+ }else *out_kind=1;
+ return LP_OK;}
+LpStatus lp_renderer_media_id(const int32_t*media_ids,
+ int32_t media_count,int32_t face_index,
+ int32_t null_id,int32_t*out_present,int32_t*out_id){
+ if(!out_present||!out_id||media_count<0||
+  (media_count>0&&!media_ids))return LP_INVALID_ARGUMENT;
+ *out_present=0;*out_id=null_id;
+ if(face_index>=0&&face_index<media_count&&
+  media_ids[face_index]!=null_id){
+  *out_present=1;*out_id=media_ids[face_index];}
+ return LP_OK;}
+LpStatus lp_renderer_baked_slot(const int32_t*table,
+ int32_t table_count,int32_t face_index,
+ int32_t upper_baked,int32_t*out_slot){
+ if(!out_slot||table_count<0||(table_count>0&&!table))
+  return LP_INVALID_ARGUMENT;
+ *out_slot=(face_index>=0&&face_index<table_count)?
+  table[face_index]:upper_baked;return LP_OK;}
+LpStatus lp_renderer_priority_plan(int32_t is_hud,
+ const int32_t*shader_is_prim_blend,int32_t face_count,
+ int32_t*out_set,int32_t*out_priority){
+ if(!out_set||!out_priority||face_count<0||
+  (face_count>0&&!shader_is_prim_blend))
+  return LP_INVALID_ARGUMENT;
+ *out_set=is_hud?0:1;*out_priority=0;
+ for(int32_t i=0;i<face_count;i++)
+  if(shader_is_prim_blend[i])*out_priority=1;
+ return LP_OK;}
+LpStatus lp_gles_signature_skinning(int32_t hash,
+ int32_t gpu_skinning_enabled,int32_t*out_hash){
+ if(!out_hash)return LP_INVALID_ARGUMENT;
+ *out_hash=hash*31+(gpu_skinning_enabled?1:0);
+ return LP_OK;}
+LpStatus lp_hud_renderer_faces_plan(int32_t faces_present,
+ int32_t has_sculpt,int32_t sculpt_is_mesh,
+ int32_t mesh_failed,int32_t sculpt_failed,
+ int32_t*out_incomplete,int32_t*out_skip){
+ if(!out_incomplete||!out_skip)return LP_INVALID_ARGUMENT;
+ *out_incomplete=0;*out_skip=0;
+ if(faces_present)return LP_OK;
+ int32_t failed=has_sculpt&&(sculpt_is_mesh?
+  mesh_failed:sculpt_failed);
+ *out_skip=1;*out_incomplete=failed?0:1;return LP_OK;}
+LpStatus lp_hud_appearances_plan(const int32_t*face_indices,
+ int32_t face_count,int32_t*out_size,int32_t*out_placed){
+ if(!out_size||!out_placed||face_count<0||
+  (face_count>0&&!face_indices))return LP_INVALID_ARGUMENT;
+ if(face_count==0){*out_size=0;*out_placed=0;return LP_OK;}
+ int32_t mx=face_indices[0];
+ for(int32_t i=1;i<face_count;i++)
+  mx=std::max(mx,face_indices[i]);
+ *out_size=std::max(mx,0)+1;*out_placed=0;
+ for(int32_t i=0;i<face_count;i++)
+  if(face_indices[i]>=0&&face_indices[i]<*out_size)
+   (*out_placed)++;
+ return LP_OK;}
+LpStatus lp_skin_weights_plan(const float weights[4],
+ float out_normalized[4],int32_t*out_identity){
+ if(!weights||!out_normalized||!out_identity)
+  return LP_INVALID_ARGUMENT;
+ float sum=weights[0]+weights[1]+weights[2]+weights[3];
+ if(sum>1e-5f){*out_identity=0;
+  for(int i=0;i<4;i++)out_normalized[i]=weights[i]/sum;
+ }else{*out_identity=1;
+  for(int i=0;i<4;i++)out_normalized[i]=0.f;}
+ return LP_OK;}
+LpStatus lp_skin_joint_index(float joint,int32_t max_bones,
+ int32_t*out_index){
+ if(!out_index||max_bones<=0)return LP_INVALID_ARGUMENT;
+ float v=std::min((float)(max_bones-1),
+  std::max(0.f,joint+0.5f));
+ *out_index=(int32_t)v;return LP_OK;}
+
+
 } // extern "C"

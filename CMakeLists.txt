@@ -3199,3 +3199,15 @@ add_executable(mcp_ui_data_harness
     tools/mcp_ui_data_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(mcp_ui_data_harness PRIVATE include)
+
+# d_residual_harness — mirror cycle 448 (Dec 11, 2026):
+# Android 5959400e sub-chunk D residual (Models
+# WornWearable/recentLocations, Hud, LlMesh, SceneStore,
+# WorldPicker, renderer twins, HudRenderer, GLES
+# skinning). Pure plans computed FOR REAL by the stub;
+# NO Qt/Filament/GL verb (D-C448-1). CONTRACT CHECK
+# ONLY (see docs/C448-D-RESIDUAL-PARAMETERS.md).
+add_executable(d_residual_harness
+    tools/d_residual_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(d_residual_harness PRIVATE include)
