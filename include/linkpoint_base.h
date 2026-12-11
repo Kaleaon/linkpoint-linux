@@ -58054,6 +58054,133 @@ LpStatus lp_rcs_region_breadcrumb_plan(
     int32_t has_region, uint64_t handle, const char* name,
     LpRcsRegionBreadcrumbPlan* out);
 
+/* ---- Mirror cycle 428: SafeListItem sweep + raw-ListItem
+ * source-scan ban (Android e2584fd5 sub-chunk C, #55/#46).
+ * Android migrated the remaining raw Material3 ListItem
+ * rows to the pre-existing SafeListItem: InfoScreens 22
+ * rows, OutfitsAppearanceScreen 2, Root 1, WorldAoDrawer
+ * 1 (26 total), and widened SafeListItemLayoutTest from
+ * "no ListItem with Row in trailingContent" to
+ * noRawMaterial3ListItemAnywhereInUi: ANY raw
+ * (?<![A-Za-z0-9_])ListItem\s*\( in ui .kt files, plus any
+ * "import androidx.compose.material3.ListItem", fails.
+ * Root's ListItemDefaults transparent container colour
+ * was dropped because SafeListItem's containerColor
+ * defaults to Transparent. Outfits/WorldAo imports were
+ * replaced, Root gained the SafeListItem import (its
+ * material3.* wildcard stays), InfoScreens already had it.
+ * SafeListItemMeasurePolicy (defaults 16/10/12/56 dp)
+ * clamps every slot budget >= 0: available =
+ * max(0, maxW - 2*hPad); leading budget = available;
+ * trailing budget = max(0, available - leadingOcc);
+ * content budget = max(0, available - leadingOcc -
+ * trailingOcc), occupied = measured + spacing, absent
+ * slot occupies 0. Order is leading, trailing, content.
+ * Child max height = max(0, maxH - 2*vPad). Bounded
+ * layout width = maxW; unbounded = intrinsic
+ * (2*hPad + leadingOcc + contentW + trailingOcc),
+ * at least minW. Layout height =
+ * max(minHeight, tallest + 2*vPad) coerced into
+ * [minH, max(maxH, minH)]. Placement: leading x=hPad,
+ * content after leading, trailing right-aligned at
+ * max(0, layoutW - hPad - trailingW), y centred >= 0.
+ * bottomContent sits below the measured row at full
+ * width (scrollable action row), outside this policy.
+ * Linux translation (D-C428-1): no Qt list-row surface
+ * exists in src/ yet, so this is a pure C ABI contract
+ * for the future Qt 6 delegate (mouse+keyboard desktop
+ * parameters, logical px); the scan resolver is the
+ * ban analogue for any future row code. CONTRACT ONLY. */
+#define LP_SAFE_LIST_DEFAULT_H_PAD_PX 16
+#define LP_SAFE_LIST_DEFAULT_V_PAD_PX 10
+#define LP_SAFE_LIST_DEFAULT_SPACING_PX 12
+#define LP_SAFE_LIST_DEFAULT_MIN_HEIGHT_PX 56
+#define LP_SAFE_LIST_INFINITY 2147483647
+#define LP_SAFE_LIST_MIGRATED_ROWS_TOTAL 26
+enum LpSafeListSlot {
+    LP_SAFE_LIST_SLOT_LEADING = 0,
+    LP_SAFE_LIST_SLOT_CONTENT = 1,
+    LP_SAFE_LIST_SLOT_TRAILING = 2
+};
+/* "safe_list_leading"/"safe_list_content"/
+ * "safe_list_trailing"; NULL otherwise. */
+const char* lp_safe_list_slot_name(int32_t slot);
+typedef struct LpSafeListParams {
+    int32_t h_pad_px; int32_t v_pad_px;
+    int32_t spacing_px; int32_t min_height_px;
+} LpSafeListParams;
+LpStatus lp_safe_list_default_params(LpSafeListParams* out);
+typedef struct LpSafeListInput {
+    int32_t min_width; int32_t max_width;
+    int32_t min_height; int32_t max_height;
+    int32_t has_leading; int32_t leading_w; int32_t leading_h;
+    int32_t has_content; int32_t content_w; int32_t content_h;
+    int32_t has_trailing; int32_t trailing_w; int32_t trailing_h;
+} LpSafeListInput;
+typedef struct LpSafeListResult {
+    int32_t available_width; int32_t child_max_height;
+    int32_t leading_budget; int32_t trailing_budget;
+    int32_t content_budget;
+    int32_t leading_measured_w; int32_t leading_measured_h;
+    int32_t content_measured_w; int32_t content_measured_h;
+    int32_t trailing_measured_w; int32_t trailing_measured_h;
+    int32_t intrinsic_width;
+    int32_t layout_width; int32_t layout_height;
+    int32_t leading_x; int32_t leading_y;
+    int32_t content_x; int32_t content_y;
+    int32_t trailing_x; int32_t trailing_y;
+} LpSafeListResult;
+/* Exact measure policy. max_width/max_height ==
+ * LP_SAFE_LIST_INFINITY means unbounded. Negative params
+ * coerce to 0 (Android coerceAtLeast(0) after roundToPx).
+ * Desired sizes clamp into [0, budget] / [0, child max
+ * height]. Absent slot: budget still reported per the
+ * subtraction chain, measured 0, x/y = -1. Invalid:
+ * NULL, negative constraint/desired, min > max (bounded).
+ * Never a negative budget (the #46/#55 crash class). */
+LpStatus lp_safe_list_measure(const LpSafeListParams* params,
+    const LpSafeListInput* in, LpSafeListResult* out);
+typedef struct LpSafeListBottomPlan {
+    int32_t present; int32_t width;
+    int32_t headline_full_width;
+    int32_t scrollable_action_row;
+} LpSafeListBottomPlan;
+/* bottomContent: below the row, full layout width;
+ * multi-action rows go here scrollable so headline/
+ * supporting text keeps the full row width. */
+LpStatus lp_safe_list_bottom_plan(int32_t has_bottom,
+    int32_t layout_width, LpSafeListBottomPlan* out);
+typedef struct LpSafeListScan {
+    int32_t raw_list_item_calls;
+    int32_t safe_list_item_calls;
+    int32_t material3_list_item_import;
+    int32_t violations;
+    int32_t first_raw_line;
+} LpSafeListScan;
+/* noRawMaterial3ListItemAnywhereInUi classifier, exact:
+ * raw = (?<![A-Za-z0-9_])ListItem\s*\( occurrences (so
+ * SafeListItem( never counts), import = substring
+ * "import androidx.compose.material3.ListItem",
+ * violations = raw + (import ? 1 : 0), first_raw_line
+ * 1-based or 0. NULL source is invalid. */
+LpStatus lp_safe_list_scan_source(const char* source,
+    LpSafeListScan* out);
+enum LpSafeListSurface {
+    LP_SAFE_LIST_SURFACE_INFO = 0,
+    LP_SAFE_LIST_SURFACE_OUTFITS = 1,
+    LP_SAFE_LIST_SURFACE_ROOT = 2,
+    LP_SAFE_LIST_SURFACE_WORLD_AO = 3
+};
+typedef struct LpSafeListMigrationPlan {
+    int32_t rows_migrated;
+    int32_t import_action; /* 0 none/already, 1 replaced,
+                              2 added */
+    int32_t dropped_transparent_colors_arg;
+    int32_t safe_default_container_transparent;
+} LpSafeListMigrationPlan;
+LpStatus lp_safe_list_migration_plan(int32_t surface,
+    LpSafeListMigrationPlan* out);
+
 }
 #endif
 

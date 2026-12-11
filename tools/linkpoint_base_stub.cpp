@@ -45465,4 +45465,189 @@ LpStatus lp_rcs_region_breadcrumb_plan(
 }
 
 
+/* ---- Mirror cycle 428: SafeListItem (pure) ---- */
+const char* lp_safe_list_slot_name(int32_t slot) {
+    switch (slot) {
+        case LP_SAFE_LIST_SLOT_LEADING: return "safe_list_leading";
+        case LP_SAFE_LIST_SLOT_CONTENT: return "safe_list_content";
+        case LP_SAFE_LIST_SLOT_TRAILING: return "safe_list_trailing";
+        default: return nullptr;
+    }
+}
+LpStatus lp_safe_list_default_params(LpSafeListParams* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->h_pad_px = LP_SAFE_LIST_DEFAULT_H_PAD_PX;
+    out->v_pad_px = LP_SAFE_LIST_DEFAULT_V_PAD_PX;
+    out->spacing_px = LP_SAFE_LIST_DEFAULT_SPACING_PX;
+    out->min_height_px = LP_SAFE_LIST_DEFAULT_MIN_HEIGHT_PX;
+    return LP_OK;
+}
+static int64_t c428_clamp64(int64_t v, int64_t lo, int64_t hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+static int32_t c428_i32(int64_t v) {
+    return (int32_t)c428_clamp64(v, 0, LP_SAFE_LIST_INFINITY);
+}
+LpStatus lp_safe_list_measure(const LpSafeListParams* params,
+    const LpSafeListInput* in, LpSafeListResult* out) {
+    if (!params || !in || !out) return LP_INVALID_ARGUMENT;
+    if (in->min_width < 0 || in->max_width < 0 ||
+        in->min_height < 0 || in->max_height < 0 ||
+        in->leading_w < 0 || in->leading_h < 0 ||
+        in->content_w < 0 || in->content_h < 0 ||
+        in->trailing_w < 0 || in->trailing_h < 0)
+        return LP_INVALID_ARGUMENT;
+    const int bounded_w = in->max_width != LP_SAFE_LIST_INFINITY;
+    const int bounded_h = in->max_height != LP_SAFE_LIST_INFINITY;
+    if ((bounded_w && in->min_width > in->max_width) ||
+        (bounded_h && in->min_height > in->max_height))
+        return LP_INVALID_ARGUMENT;
+    const int64_t h_pad = params->h_pad_px < 0 ? 0 : params->h_pad_px;
+    const int64_t v_pad = params->v_pad_px < 0 ? 0 : params->v_pad_px;
+    const int64_t spacing = params->spacing_px < 0 ? 0 : params->spacing_px;
+    const int64_t min_h = params->min_height_px < 0 ? 0 : params->min_height_px;
+    const int64_t inf = LP_SAFE_LIST_INFINITY;
+    const int64_t child_max_h = bounded_h
+        ? (in->max_height - v_pad * 2 > 0 ? in->max_height - v_pad * 2 : 0)
+        : inf;
+    const int64_t avail = bounded_w
+        ? (in->max_width - h_pad * 2 > 0 ? in->max_width - h_pad * 2 : 0)
+        : inf;
+    const int64_t lead_budget = avail;
+    const int64_t lead_mw = in->has_leading
+        ? c428_clamp64(in->leading_w, 0, lead_budget) : 0;
+    const int64_t lead_mh = in->has_leading
+        ? c428_clamp64(in->leading_h, 0, child_max_h) : 0;
+    const int64_t lead_occ = in->has_leading ? lead_mw + spacing : 0;
+    const int64_t trail_budget = bounded_w
+        ? (avail - lead_occ > 0 ? avail - lead_occ : 0) : inf;
+    const int64_t trail_mw = in->has_trailing
+        ? c428_clamp64(in->trailing_w, 0, trail_budget) : 0;
+    const int64_t trail_mh = in->has_trailing
+        ? c428_clamp64(in->trailing_h, 0, child_max_h) : 0;
+    const int64_t trail_occ = in->has_trailing ? trail_mw + spacing : 0;
+    const int64_t content_budget = bounded_w
+        ? (avail - lead_occ - trail_occ > 0
+               ? avail - lead_occ - trail_occ : 0) : inf;
+    const int64_t content_mw = in->has_content
+        ? c428_clamp64(in->content_w, 0, content_budget) : 0;
+    const int64_t content_mh = in->has_content
+        ? c428_clamp64(in->content_h, 0, child_max_h) : 0;
+    const int64_t intrinsic = h_pad * 2 + lead_occ + content_mw + trail_occ;
+    const int64_t layout_w = bounded_w ? in->max_width
+        : (intrinsic > in->min_width ? intrinsic : in->min_width);
+    int64_t tallest = lead_mh;
+    if (content_mh > tallest) tallest = content_mh;
+    if (trail_mh > tallest) tallest = trail_mh;
+    int64_t desired_h = tallest + v_pad * 2;
+    if (desired_h < min_h) desired_h = min_h;
+    const int64_t hi_h = bounded_h
+        ? (in->max_height > in->min_height ? in->max_height : in->min_height)
+        : inf;
+    const int64_t layout_h = c428_clamp64(desired_h, in->min_height, hi_h);
+    out->available_width = c428_i32(avail);
+    out->child_max_height = c428_i32(child_max_h);
+    out->leading_budget = c428_i32(lead_budget);
+    out->trailing_budget = c428_i32(trail_budget);
+    out->content_budget = c428_i32(content_budget);
+    out->leading_measured_w = c428_i32(lead_mw);
+    out->leading_measured_h = c428_i32(lead_mh);
+    out->content_measured_w = c428_i32(content_mw);
+    out->content_measured_h = c428_i32(content_mh);
+    out->trailing_measured_w = c428_i32(trail_mw);
+    out->trailing_measured_h = c428_i32(trail_mh);
+    out->intrinsic_width = c428_i32(intrinsic);
+    out->layout_width = c428_i32(layout_w);
+    out->layout_height = c428_i32(layout_h);
+    int64_t x = h_pad;
+    out->leading_x = in->has_leading ? c428_i32(x) : -1;
+    out->leading_y = in->has_leading
+        ? c428_i32((layout_h - lead_mh) / 2 > 0
+                       ? (layout_h - lead_mh) / 2 : 0) : -1;
+    if (in->has_leading) x += lead_mw + spacing;
+    out->content_x = in->has_content ? c428_i32(x) : -1;
+    out->content_y = in->has_content
+        ? c428_i32((layout_h - content_mh) / 2 > 0
+                       ? (layout_h - content_mh) / 2 : 0) : -1;
+    const int64_t tx = layout_w - h_pad - trail_mw;
+    out->trailing_x = in->has_trailing
+        ? c428_i32(tx > 0 ? tx : 0) : -1;
+    out->trailing_y = in->has_trailing
+        ? c428_i32((layout_h - trail_mh) / 2 > 0
+                       ? (layout_h - trail_mh) / 2 : 0) : -1;
+    return LP_OK;
+}
+LpStatus lp_safe_list_bottom_plan(int32_t has_bottom,
+    int32_t layout_width, LpSafeListBottomPlan* out) {
+    if (!out || layout_width < 0) return LP_INVALID_ARGUMENT;
+    out->present = has_bottom ? 1 : 0;
+    out->width = has_bottom ? layout_width : 0;
+    out->headline_full_width = has_bottom ? 1 : 0;
+    out->scrollable_action_row = has_bottom ? 1 : 0;
+    return LP_OK;
+}
+static int c428_alnum_us(char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+           (c >= '0' && c <= '9') || c == '_';
+}
+LpStatus lp_safe_list_scan_source(const char* source,
+    LpSafeListScan* out) {
+    if (!source || !out) return LP_INVALID_ARGUMENT;
+    out->raw_list_item_calls = 0;
+    out->safe_list_item_calls = 0;
+    out->material3_list_item_import = 0;
+    out->violations = 0;
+    out->first_raw_line = 0;
+    const char* imp = "import androidx.compose.material3.ListItem";
+    for (const char* p = source; *p; p++) {
+        int match = 1;
+        for (int i = 0; imp[i]; i++)
+            if (p[i] != imp[i]) { match = 0; break; }
+        if (match) { out->material3_list_item_import = 1; break; }
+    }
+    const char* needle = "ListItem";
+    int line = 1;
+    for (const char* p = source; *p; p++) {
+        if (*p == '\n') { line++; continue; }
+        int match = 1;
+        for (int i = 0; needle[i]; i++)
+            if (p[i] != needle[i]) { match = 0; break; }
+        if (!match) continue;
+        const char* q = p + 8;
+        while (*q == ' ' || *q == '\t' || *q == '\n' ||
+               *q == '\r' || *q == '\f' || *q == '\v') q++;
+        if (*q != '(') continue;
+        const int safe = p - source >= 4 &&
+            p[-4] == 'S' && p[-3] == 'a' && p[-2] == 'f' &&
+            p[-1] == 'e' &&
+            (p - source == 4 || !c428_alnum_us(p[-5]));
+        if (safe) { out->safe_list_item_calls++; continue; }
+        if (p > source && c428_alnum_us(p[-1])) continue;
+        out->raw_list_item_calls++;
+        if (!out->first_raw_line) out->first_raw_line = line;
+    }
+    out->violations = out->raw_list_item_calls +
+        (out->material3_list_item_import ? 1 : 0);
+    return LP_OK;
+}
+LpStatus lp_safe_list_migration_plan(int32_t surface,
+    LpSafeListMigrationPlan* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->dropped_transparent_colors_arg = 0;
+    out->safe_default_container_transparent = 1;
+    switch (surface) {
+        case LP_SAFE_LIST_SURFACE_INFO:
+            out->rows_migrated = 22; out->import_action = 0; break;
+        case LP_SAFE_LIST_SURFACE_OUTFITS:
+            out->rows_migrated = 2; out->import_action = 1; break;
+        case LP_SAFE_LIST_SURFACE_ROOT:
+            out->rows_migrated = 1; out->import_action = 2;
+            out->dropped_transparent_colors_arg = 1; break;
+        case LP_SAFE_LIST_SURFACE_WORLD_AO:
+            out->rows_migrated = 1; out->import_action = 1; break;
+        default: return LP_INVALID_ARGUMENT;
+    }
+    return LP_OK;
+}
+
 } // extern "C"

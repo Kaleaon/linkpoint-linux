@@ -2963,3 +2963,14 @@ add_executable(renderer_crash_safety_harness
     tools/renderer_crash_safety_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(renderer_crash_safety_harness PRIVATE include)
+
+# safe_list_item_harness — mirror cycle 428
+# (Dec 10, 2026): Android e2584fd5 sub-chunk C #55
+# SafeListItem sweep + raw-ListItem source-scan ban.
+# Pure resolvers computed FOR REAL by the stub; NO
+# Qt/session/socket verb (D-C428-1). CONTRACT CHECK
+# ONLY (see docs/C428-SAFE-LIST-ITEM-PARAMETERS.md).
+add_executable(safe_list_item_harness
+    tools/safe_list_item_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(safe_list_item_harness PRIVATE include)
