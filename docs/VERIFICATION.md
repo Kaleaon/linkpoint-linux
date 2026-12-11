@@ -17083,3 +17083,14 @@ Verified: narrow_row_migration_harness 273/273 [ok]; full suite TOTAL 31284 [ok]
 
 PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt delegate wiring for the seven rows; live narrow-window/large-font leg.
 Push record (cycle 444): local commit 224397c85848fe348bb23209a52424bd7b5a6dd7 (tree 818932ba43048857d8a217546eacac5bb615c1ed), pushed to Kaleaon/linkpoint-linux main as 86ff24b076113f777c9cd82c54b9a5a45d2debdd (remote tree == local tree, verified by api_push_linkpoint_linux.py; remote head read fresh before pushing was bae5ccc87db44342b9313fa7e29e70307f19a5c4, its tree 97df0e25 == local parent tree — no push race; ref PATCHed after the expected create-ref 422; remote commit + 7-file list re-read after = 86ff24b0).
+
+## Mirror cycle 445 (Dec 11, 2026) — MCP relay/protocol/policy core, sub-chunk A (5959400e), LANDED
+Target: Android 5959400e1f409846bf418f3b11eb1c38b9743f84 sub-chunk A ONLY (core McpRelayProtocol + McpProtocol + McpLocalServer policy + McpPolicyController), read exact via PAT route (gh.py GET, GH_LIMIT=1000000, uppercase) plus full core files at that commit. Sub-chunks B-E not in this cycle; PR80 lifecycle (cycle 436) credited, not re-mirrored. Linux translation: no Qt MCP surface in src/ — pure contract, contract-only labelled.
+
+Landed: C445 contract (catalogue SERVER_VERSION 1.1.0, 4 scopes, 3 profiles, 7 categories, 30 tools/84 props/16 required, floor rez_prim+rename_object, 10 resources, 4 prompts, schema helpers, imageBase64/imageMimeType content plan; URL validation wss/https + loopback/private-LAN plain-scheme rules, userinfo + metadata-host + 169.254/16 block, /mcp normalisation; relay frame envelope/ping/correlation plans; server policy accessScope/allowedPublicHosts/publicEndpointUrl, auth rate limit 5/60s, verifyRawToken/Bearer, host/origin allowlists, HTTP check order, processJsonRpc routing; policy applyPermissionProfile, floor clamp, audit redaction/caps; D-C445-1..6), docs/C445-MCP-CORE-PARAMETERS.md, tools/mcp_core_harness.cpp (814 checks) + stub, CMakeLists.txt target, README.md (173 harnesses / 32098 checks).
+
+Deliberately NOT declared: Qt/socket verb (D-C445-1 — contract labelled, Qt wiring catch-up). Base untouched (U-67); catalogue/policy/URL rules are base candidates.
+
+Verified: mcp_core_harness 814/814 [ok]; full suite TOTAL 32098 [ok] across 173 harnesses (31284 cycle-444 baseline + 814 new — exact), 0 [FAIL], zero compile warnings, all exits 0, unanchored [ok] grep. Nothing downloaded; disk 67 GB at start.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt TCP/WebSocket MCP server + relay client wiring; live MCP client leg.

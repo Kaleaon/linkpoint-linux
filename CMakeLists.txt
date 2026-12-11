@@ -3167,3 +3167,13 @@ add_executable(narrow_row_migration_harness
     tools/narrow_row_migration_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(narrow_row_migration_harness PRIVATE include)
+
+# mcp_core_harness — mirror cycle 445 (Dec 11, 2026):
+# Android 5959400e sub-chunk A core MCP relay/protocol/
+# policy. Pure plans computed FOR REAL by the stub;
+# NO Qt/socket verb (D-C445-1). CONTRACT CHECK ONLY
+# (see docs/C445-MCP-CORE-PARAMETERS.md).
+add_executable(mcp_core_harness
+    tools/mcp_core_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(mcp_core_harness PRIVATE include)

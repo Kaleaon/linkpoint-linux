@@ -61410,6 +61410,174 @@ LpStatus lp_narrow_tag_audit(int32_t file_kind,
 LpStatus lp_narrow_constant(int32_t index,int64_t*out);
 LpStatus lp_narrow_string(int32_t index,const char**out_text);
 
+/* ---- Mirror cycle 445: MCP relay/protocol/policy core
+ * (Android 5959400e sub-chunk A ONLY: core
+ * McpRelayProtocol + McpProtocol + McpLocalServer policy
+ * + McpPolicyController). NOT sub-chunks B-E (relay
+ * client/test runner/session bridge/UI); PR80 lifecycle
+ * already landed cycle 436, not re-mirrored.
+ * Linux translation (D-C445-1): no Qt MCP surface in
+ * src/ (LoginDialog/SessionController/main only) --
+ * pure C ABI contract for the future Qt 6 shell
+ * (QTcpServer/QWebSocket + QJsonDocument, mouse+
+ * keyboard desktop, XDG config). No socket verb is
+ * declared or exercised; CONTRACT ONLY. */
+enum LpMcpScope{LP_MCP_SCOPE_LOOPBACK=0,LP_MCP_SCOPE_LAN=1,
+ LP_MCP_SCOPE_REMOTE_PUBLIC=2,LP_MCP_SCOPE_INTERNET_RELAY=3};
+enum LpMcpProfile{LP_MCP_PROFILE_SAFE_DEFAULT=0,
+ LP_MCP_PROFILE_INTERACTIVE_ASK=1,LP_MCP_PROFILE_FULL_APP_TEST=2};
+enum LpMcpCategory{LP_MCP_CAT_READ_ONLY=0,LP_MCP_CAT_APP_CONTROL=1,
+ LP_MCP_CAT_TESTING=2,LP_MCP_CAT_NAVIGATION=3,LP_MCP_CAT_SOCIAL=4,
+ LP_MCP_CAT_CREATIVE=5,LP_MCP_CAT_WORLD_BUILD=6};
+enum LpMcpPermission{LP_MCP_PERM_OFF=0,LP_MCP_PERM_ASK=1,
+ LP_MCP_PERM_ALLOW=2};
+#define LP_MCP_TOOL_COUNT 30
+#define LP_MCP_RESOURCE_COUNT 10
+#define LP_MCP_PROMPT_COUNT 4
+LpStatus lp_mcp_core_constant(int32_t index,int64_t*out);
+LpStatus lp_mcp_core_string(int32_t index,const char**out_text);
+LpStatus lp_mcp_scope_info(int32_t scope,const char**label,
+ const char**summary);
+LpStatus lp_mcp_profile_info(int32_t profile,const char**label,
+ const char**description);
+const char* lp_mcp_category_label(int32_t category);
+const char* lp_mcp_permission_label(int32_t permission);
+typedef struct LpMcpToolInfo{const char*name;const char*title;
+ int32_t category;int32_t default_permission;
+ int32_t require_confirmation_floor;int32_t prop_count;
+ int32_t required_count;}LpMcpToolInfo;
+LpStatus lp_mcp_tool_info(int32_t tool,LpMcpToolInfo*out);
+LpStatus lp_mcp_tool_prop(int32_t tool,int32_t prop,
+ const char**name,const char**type,int32_t*required);
+int32_t lp_mcp_tool_index(const char*name); /* -1 unknown */
+LpStatus lp_mcp_resource_info(int32_t i,const char**uri,
+ const char**name,const char**mime_type);
+LpStatus lp_mcp_prompt_info(int32_t i,const char**name,
+ const char**description,const char**template_text);
+/* Schema helpers: objectSchema always {type:object,
+ * properties:{...}}; "required" key present iff non-empty.
+ * emptyObjectSchema = 0 props, no required key. */
+typedef struct LpMcpSchemaPlan{int32_t has_properties;
+ int32_t has_required;int32_t prop_count;
+ int32_t required_count;}LpMcpSchemaPlan;
+LpStatus lp_mcp_schema_plan(int32_t prop_count,
+ int32_t required_count,LpMcpSchemaPlan*out);
+/* URL validation. kind 0 relay (wss; ws loopback only),
+ * 1 public endpoint (https; http loopback/private-LAN
+ * only, empty or "/" path normalised to +"/mcp").
+ * Embedded userinfo, metadata hosts and 169.254/16
+ * link-local always blocked. reason is the exact
+ * Android message ("" when valid). */
+typedef struct LpMcpUrlResult{int32_t valid;int32_t port;
+ int32_t is_tls;}LpMcpUrlResult;
+LpStatus lp_mcp_validate_url(int32_t kind,const char*raw,
+ LpMcpUrlResult*out,char*normalized,int32_t norm_cap,
+ char*host,int32_t host_cap,char*reason,int32_t reason_cap);
+LpStatus lp_mcp_host_class(const char*host,int32_t*is_private_lan,
+ int32_t*is_link_local,int32_t*is_metadata,int32_t*is_loopback);
+/* Relay frame plan. frame_type 0 none/other,1 ping,
+ * 2 pong,3 relay_ack. outcome 0 reply,1 no-reply,
+ * 2 rejected. wrap_correlation: reply/error wrapped
+ * {type:mcp_response,correlationId,payload}. */
+typedef struct LpMcpFramePlan{int32_t outcome;
+ int32_t error_code;int32_t wrap_correlation;
+ int32_t strip_auth_fields;int32_t dispatch_rpc;
+ int32_t reply_is_pong;}LpMcpFramePlan;
+LpStatus lp_mcp_frame_plan(int32_t parse_ok,int32_t frame_type,
+ int32_t has_payload,int32_t token_present,int32_t token_valid,
+ int32_t allow_unenveloped,int32_t has_correlation,
+ int32_t rpc_response_present,LpMcpFramePlan*out);
+/* clientName: trim, take(48), blank -> fallback. */
+LpStatus lp_mcp_client_name(const char*raw,const char*fallback,
+ char*buf,int32_t cap);
+/* Token verify: blank false; provided trimmed; length
+ * must equal; constant-time compare (D-C445-4).
+ * Bearer: exact case-sensitive "Bearer " prefix. */
+LpStatus lp_mcp_verify_raw_token(const char*expected,
+ const char*provided,int32_t*out_ok);
+LpStatus lp_mcp_verify_bearer(const char*expected,
+ const char*auth_header,int32_t*out_ok);
+/* Auth rate limit: MAX 5 failures -> blocked 60s.
+ * State is caller-owned (per source IP in the shell). */
+typedef struct LpMcpAuthBucket{int32_t failures;
+ int64_t blocked_until_ms;}LpMcpAuthBucket;
+LpStatus lp_mcp_auth_record_failure(LpMcpAuthBucket*bucket,
+ int64_t now_ms);
+LpStatus lp_mcp_auth_is_rate_limited(LpMcpAuthBucket*bucket,
+ int64_t now_ms,int32_t*out_limited);
+/* Host/Origin allowlists. allowed_public_csv is a
+ * comma-separated host list ("" / null = none); public
+ * hosts honoured for Host only in REMOTE_PUBLIC scope,
+ * for Origin whenever listed (Android as-is). Private
+ * LAN Host allowed only LAN/REMOTE_PUBLIC + bind
+ * 0.0.0.0. */
+LpStatus lp_mcp_host_allowed(const char*host_header,
+ const char*advertised,const char*bind,int32_t scope,
+ const char*allowed_public_csv,int32_t*out_allowed);
+LpStatus lp_mcp_origin_allowed(const char*origin,
+ const char*advertised,const char*allowed_public_csv,
+ int32_t*out_allowed);
+/* Endpoint mcpUrl: REMOTE_PUBLIC + non-blank public URL
+ * verbatim, else http://advertised:port/mcp. */
+LpStatus lp_mcp_endpoint_url(int32_t scope,
+ const char*advertised,int32_t port,const char*public_url,
+ char*buf,int32_t cap);
+/* HTTP route plan, Android check order: Host 403 ->
+ * Origin 403 -> rate-limit 429 (Retry-After 60) ->
+ * auth 401 -> GET /health 200 -> path!=/mcp 404 ->
+ * method!=POST 405 -> body-too-large 413 -> dispatch.
+ * action 0 reject,1 health,2 dispatch-rpc. */
+typedef struct LpMcpHttpPlan{int32_t status;int32_t action;
+ int32_t retry_after_sec;int32_t clear_auth_failures;
+ int32_t record_auth_failure;}LpMcpHttpPlan;
+LpStatus lp_mcp_http_plan(const char*method,const char*path,
+ int32_t host_ok,int32_t origin_present,int32_t origin_ok,
+ int32_t rate_limited,int32_t auth_ok,int32_t body_too_large,
+ LpMcpHttpPlan*out);
+/* processJsonRpc plan. kind 0 result,1 notification
+ * (no response),2 error. handler: 0 none,1 initialize,
+ * 2 ping,3 tools/list,4 tools/call,5 resources/list,
+ * 6 resources/read,7 prompts/list,8 prompts/get.
+ * Missing/blank method errors BEFORE the notification
+ * check; notifications/ or absent id -> no response. */
+typedef struct LpMcpRpcPlan{int32_t kind;int32_t handler;
+ int32_t error_code;}LpMcpRpcPlan;
+LpStatus lp_mcp_rpc_plan(int32_t parse_ok,int32_t has_id,
+ const char*method,LpMcpRpcPlan*out);
+/* tools/call content: text block always; image block
+ * iff imageBase64 non-blank, mimeType defaults
+ * image/jpeg. resources/read mime: error text/plain
+ * else application/json. */
+typedef struct LpMcpContentPlan{int32_t text_blocks;
+ int32_t image_blocks;const char*image_mime_type;
+ const char*resource_mime_type;}LpMcpContentPlan;
+LpStatus lp_mcp_content_plan(int32_t is_error,
+ const char*image_base64,const char*image_mime_type,
+ LpMcpContentPlan*out);
+/* Policy: profile permission per tool; set-permission
+ * floor clamp (floor tool ALLOW->ASK, session approval
+ * cleared unless effective ALLOW); unknown tool OFF. */
+LpStatus lp_mcp_profile_permission(int32_t profile,
+ int32_t tool,int32_t*out_permission);
+LpStatus lp_mcp_set_permission_plan(int32_t tool,
+ int32_t requested,int32_t*out_effective,
+ int32_t*out_clear_session_approval);
+/* Audit argument summary entry: key containing
+ * "password"/"token" (case-insensitive) -> "***",
+ * else value repr take(48); "key=value" (D-C445-6).
+ * Empty args -> "(no arguments)" via string table. */
+LpStatus lp_mcp_summarize_entry(const char*key,
+ const char*value_repr,char*buf,int32_t cap);
+/* Audit entry truncation: client take(40), summary
+ * take(160), note take(120), ring take(100) newest
+ * first. Returns kept lengths + kept entry count. */
+typedef struct LpMcpAuditPlan{int32_t client_len;
+ int32_t summary_len;int32_t note_len;
+ int32_t kept_entries;}LpMcpAuditPlan;
+LpStatus lp_mcp_audit_plan(int32_t client_len,
+ int32_t summary_len,int32_t note_len,
+ int32_t existing_entries,LpMcpAuditPlan*out);
+
 }
 #endif
 

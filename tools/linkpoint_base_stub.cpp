@@ -50499,4 +50499,513 @@ LpStatus lp_narrow_string(int32_t index,const char**out_text){
   return LP_INVALID_ARGUMENT;
  *out_text=k[index];return LP_OK;}
 
+/* ---- cycle 445 MCP core contract (see header) ---- */
+namespace{
+struct C445Prop{const char*name;const char*type;int32_t req;};
+struct C445Tool{const char*name;const char*title;int32_t cat;
+ int32_t perm;int32_t floor;int32_t nprops;C445Prop props[12];};
+const C445Tool kC445Tools[LP_MCP_TOOL_COUNT]={
+ {"get_avatar_status","Avatar & Session Status",0,2,0,0,{{"", "",0}}},
+ {"get_nearby_avatars","Nearby Avatars Radar",0,2,0,0,{{"", "",0}}},
+ {"search_scene_objects","Search Scene Objects",0,2,0,3,{{"query","string",0},{"maxDistanceMeters","number",0},{"limit","integer",0}}},
+ {"get_recent_chat","Recent Local & IM Chat",0,2,0,1,{{"limit","integer",0}}},
+ {"get_inventory_summary","Inventory Summary",0,2,0,2,{{"query","string",0},{"limit","integer",0}}},
+ {"get_camera_and_weather","Weather, Look & Poser State",0,2,0,0,{{"", "",0}}},
+ {"get_app_state","Full App & UI State",0,2,0,0,{{"", "",0}}},
+ {"get_app_diagnostics","App Diagnostics & Shader Health",0,2,0,2,{{"includeBreadcrumbs","boolean",0},{"includeMeshScan","boolean",0}}},
+ {"list_saved_accounts","Saved Accounts & Grids",0,2,0,0,{{"", "",0}}},
+ {"navigate_app","Navigate App Screens & Tabs",1,1,0,5,{{"tab","string",0},{"moreScreen","string",0},{"worldTool","string",0},{"zenMode","boolean",0},{"startupOverlay","string",0}}},
+ {"manage_session","Session Login, Logout & Local Grid",1,1,0,6,{{"action","string",1},{"gridKey","string",0},{"residentName","string",0},{"password","string",0},{"startLocation","string",0},{"shareable","boolean",0}}},
+ {"configure_viewer_settings","Configure Viewer & Render Settings",1,1,0,12,{{"renderBackend","string",0},{"graphicsPreset","string",0},{"showRenderStats","boolean",0},{"developerMode","boolean",0},{"performanceMonitor","boolean",0},{"drawDistanceMeters","number",0},{"palette","string",0},{"layout","string",0},{"rlvaEnabled","boolean",0},{"miniMapVisible","boolean",0},{"aoEnabled","boolean",0},{"localHoverHeight","number",0}}},
+ {"capture_viewport_and_scene","Capture Viewport & 3D Scene Report",2,2,0,3,{{"includeScene","boolean",0},{"includeSnapshot","boolean",0},{"resolveMissingNames","boolean",0}}},
+ {"run_app_test_suite","Run In-App End-to-End Test Suite",2,1,0,3,{{"suite","string",0},{"includeNetworkProbe","boolean",0},{"restoreOriginalRoute","boolean",0}}},
+ {"assert_app_state","Assert App State Invariants",2,2,0,7,{{"expectedConnectionState","string",0},{"expectedTab","string",0},{"expectedMoreScreen","string",0},{"expectedRegionContains","string",0},{"expectedRenderBackend","string",0},{"requireZeroShaderErrors","boolean",0},{"requireNoActiveRecoveryError","boolean",0}}},
+ {"walk_to_position","Walk / Autopilot To Position",3,1,0,4,{{"x","number",1},{"y","number",1},{"z","number",0},{"label","string",0}}},
+ {"control_movement","Manual Avatar Locomotion",3,1,0,4,{{"action","string",1},{"durationMs","integer",0},{"fly","boolean",0},{"hoverHeightMeters","number",0}}},
+ {"stop_movement","Stop Movement",3,2,0,0,{{"", "",0}}},
+ {"teleport_to_slurl","Teleport To SLURL / Region",3,1,0,1,{{"destination","string",1}}},
+ {"teleport_history_action","Teleport History Navigation",3,1,0,4,{{"action","string",1},{"query","string",0},{"regionName","string",0},{"index","integer",0}}},
+ {"sit_or_stand","Sit Or Stand",3,1,0,2,{{"action","string",1},{"targetUuid","string",0}}},
+ {"set_camera_preset","Snap Camera Preset",3,1,0,1,{{"preset","string",1}}},
+ {"send_local_chat","Send Local Chat",4,1,0,3,{{"message","string",1},{"channel","integer",0},{"range","string",0}}},
+ {"send_social_message","Send IM, Group Chat, or Presence",4,1,0,5,{{"mode","string",1},{"targetUuid","string",0},{"recipientName","string",0},{"message","string",0},{"presence","string",0}}},
+ {"wear_or_detach_inventory","Wear or Detach Inventory / Outfits",4,1,0,5,{{"action","string",1},{"itemUuid","string",0},{"folderUuid","string",0},{"query","string",0},{"replaceOutfit","boolean",0}}},
+ {"apply_avatar_pose","Apply Avatar Pose Preset",4,1,0,1,{{"preset","string",1}}},
+ {"set_weather","Set Dynamic Weather",5,1,0,2,{{"preset","string",1},{"intensity","number",0}}},
+ {"set_cinematic_look","Set Cinematic Look & Studio",5,1,0,4,{{"filter","string",0},{"backdrop","string",0},{"dofEnabled","boolean",0},{"focusDistanceMeters","number",0}}},
+ {"rez_prim","Rez Basic Prim",6,0,1,1,{{"shape","string",1}}},
+ {"rename_object","Rename Scene Object",6,0,1,3,{{"localId","integer",1},{"name","string",1},{"description","string",0}}}};
+const char* kC445Res[LP_MCP_RESOURCE_COUNT][2]={
+ {"linkpoint://session/status","Session Status"},
+ {"linkpoint://region/current","Current Region & Parcel"},
+ {"linkpoint://scene/nearby-avatars","Nearby Avatars"},
+ {"linkpoint://scene/nearby-objects","Nearby Scene Objects"},
+ {"linkpoint://chat/recent","Recent Chat"},
+ {"linkpoint://rlva/restrictions","Active RLVa Restrictions"},
+ {"linkpoint://weather/current","Weather & Cinematic Studio"},
+ {"linkpoint://app/state","Full App & Navigation State"},
+ {"linkpoint://app/diagnostics","Diagnostics & Shader Status"},
+ {"linkpoint://app/render-stats","Live Render Stats"}};
+const char* kC445Prompts[LP_MCP_PROMPT_COUNT][3]={
+ {"tour_guide","Inspect the current region, nearby avatars, and landmarks to summarize where the user is.","Read linkpoint://session/status, linkpoint://region/current, and linkpoint://scene/nearby-objects, then give a concise spatial overview and suggest interesting nearby spots."},
+ {"photo_director","Stage a portrait shot by coordinating camera preset, weather, cinematic look filter, and avatar pose.","Check linkpoint://weather/current and linkpoint://session/status, then propose and apply a cohesive camera preset, weather mood, cinematic look filter, and avatar pose."},
+ {"safety_check","Audit active RLVa locks and nearby avatars.","Read linkpoint://rlva/restrictions and linkpoint://scene/nearby-avatars and report any active locks or nearby residents."},
+ {"run_full_app_qa","Drive the full Linkpoint app end-to-end and run automated health, navigation, shader, and render tests.","Read linkpoint://app/state, linkpoint://app/diagnostics, and linkpoint://app/render-stats. Run run_app_test_suite with suite='all', navigate across tabs via navigate_app, capture_viewport_and_scene on WORLD, and report any shader errors, mesh anomalies, or failing assertions."}};
+std::string c445_lower(std::string s){
+ for(char&c:s)c=(char)std::tolower((unsigned char)c);
+ return s;}
+std::string c445_trim(const std::string&s){size_t a=0,b=s.size();
+ while(a<b&&std::isspace((unsigned char)s[a]))a++;
+ while(b>a&&std::isspace((unsigned char)s[b-1]))b--;
+ return s.substr(a,b-a);}
+bool c445_blank(const char*s){return !s||c445_trim(s).empty();}
+LpStatus c445_copy(const std::string&s,char*buf,int32_t cap){
+ if(!buf||cap<=0)return LP_INVALID_ARGUMENT;
+ size_t n=std::min(s.size(),(size_t)cap-1);
+ std::memcpy(buf,s.data(),n);buf[n]=0;return LP_OK;}
+bool c445_octets(const std::string&h,int o[4]){
+ size_t p=0;for(int i=0;i<4;i++){size_t d=h.find('.',p);
+  std::string part=h.substr(p,d==std::string::npos?d:d-p);
+  if(part.empty()||part.size()>3)return false;
+  for(char c:part)if(!std::isdigit((unsigned char)c))return false;
+  o[i]=std::stoi(part);if(o[i]>255)return false;
+  if(i<3){if(d==std::string::npos)return false;p=d+1;}
+  else if(d!=std::string::npos)return false;}
+ return true;}
+bool c445_private(const std::string&h){int o[4];
+ if(!c445_octets(h,o))return false;
+ return o[0]==10||(o[0]==172&&o[1]>=16&&o[1]<=31)||
+  (o[0]==192&&o[1]==168);}
+bool c445_linklocal(const std::string&h){int o[4];
+ return c445_octets(h,o)&&o[0]==169&&o[1]==254;}
+bool c445_metadata(const std::string&h){
+ static const char*k[]={"169.254.169.254",
+  "metadata.google.internal","metadata.goog",
+  "100.100.100.200","fd00:ec2::254"};
+ for(const char*x:k)if(h==x)return true;
+ return false;}
+bool c445_loopback(const std::string&h){
+ return h=="127.0.0.1"||h=="localhost"||h=="::1";}
+std::string c445_strip_port(std::string a){
+ if(!a.empty()&&a[0]=='['){size_t e=a.find(']');
+  return e==std::string::npos?a.substr(1):a.substr(1,e-1);}
+ return a.substr(0,a.find(':'));}
+bool c445_csv_has(const char*csv,const std::string&host){
+ if(!csv)return false;
+ std::string s=csv;size_t p=0;
+ while(p<=s.size()){size_t d=s.find(',',p);
+  std::string part=c445_trim(s.substr(p,
+   d==std::string::npos?d:d-p));
+  if(c445_lower(part)==host)return true;
+  if(d==std::string::npos)break;
+  p=d+1;}
+ return false;}
+} // namespace
+LpStatus lp_mcp_core_constant(int32_t index,int64_t*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ static const int64_t k[]={8765,65536,5,60000,8,55000,32,
+  45000,100,48,40,160,120,10,12,16,32,4,3,7,3,30,10,4,
+  443,80,64,4096,128,20250326};
+ if(index<0||index>=(int32_t)(sizeof(k)/sizeof(k[0])))
+  return LP_INVALID_ARGUMENT;
+ *out=k[index];return LP_OK;}
+LpStatus lp_mcp_core_string(int32_t index,const char**out_text){
+ if(!out_text)return LP_INVALID_ARGUMENT;
+ static const char*k[]={"2025-03-26","linkpoint-android",
+  "1.1.0","127.0.0.1","{\"type\":\"pong\"}","mcp_response",
+  "Internet Relay Client","External MCP Client",
+  "image/jpeg","application/json","text/plain",
+  "(no arguments)","Unknown prompt","Bearer ",
+  "linkpoint-mcp-worker","linkpoint-mcp-accept",
+  "McpRelayProtocol.kt","McpProtocol.kt",
+  "McpLocalServer.kt","McpPolicyController.kt",
+  "McpCore.cpp"};
+ if(index<0||index>=(int32_t)(sizeof(k)/sizeof(k[0])))
+  return LP_INVALID_ARGUMENT;
+ *out_text=k[index];return LP_OK;}
+LpStatus lp_mcp_scope_info(int32_t scope,const char**label,
+ const char**summary){
+ if(!label||!summary)return LP_INVALID_ARGUMENT;
+ static const char*l[]={"Device Only (127.0.0.1)",
+  "Private Wi-Fi / LAN","Public / Tunnel Direct",
+  "Internet WSS Relay"};
+ static const char*s[]={
+  "Reachable only on this Android device or over ADB USB port forwarding.",
+  "Reachable by laptops & MCP clients on your local Wi-Fi using Bearer auth.",
+  "Accepts internet requests forwarded via an HTTPS tunnel, VPN, or reverse proxy to your configured public URL.",
+  "Connects outbound over encrypted TLS WebSocket (wss://) so remote MCP clients work behind cellular CGNAT or firewalls."};
+ if(scope<0||scope>3)return LP_INVALID_ARGUMENT;
+ *label=l[scope];*summary=s[scope];return LP_OK;}
+LpStatus lp_mcp_profile_info(int32_t profile,const char**label,
+ const char**description){
+ if(!label||!description)return LP_INVALID_ARGUMENT;
+ static const char*l[]={"Safe Default","Guided (Ask)",
+  "Full App & Test Mode"};
+ static const char*d[]={
+  "Read-only inspection allowed; movement, social, app control, and tests ask first; world-building off.",
+  "Read-only & diagnostics allowed; all mutating and navigation tools require live tap confirmation.",
+  "Allows MCP to drive UI navigation, graphics/settings, avatar controls, and full in-app test suites; world-building still asks."};
+ if(profile<0||profile>2)return LP_INVALID_ARGUMENT;
+ *label=l[profile];*description=d[profile];return LP_OK;}
+const char* lp_mcp_category_label(int32_t category){
+ static const char*k[]={"Read-Only Inspection",
+  "App Control & Navigation","App Testing & QA",
+  "Navigation & Camera","Social & Avatar",
+  "Weather & Photography","World Building"};
+ if(category<0||category>6)return nullptr;
+ return k[category];}
+const char* lp_mcp_permission_label(int32_t permission){
+ static const char*k[]={"Off","Ask","Allow"};
+ if(permission<0||permission>2)return nullptr;
+ return k[permission];}
+LpStatus lp_mcp_tool_info(int32_t tool,LpMcpToolInfo*out){
+ if(!out||tool<0||tool>=LP_MCP_TOOL_COUNT)
+  return LP_INVALID_ARGUMENT;
+ const C445Tool&t=kC445Tools[tool];int req=0;
+ for(int i=0;i<t.nprops;i++)req+=t.props[i].req;
+ out->name=t.name;out->title=t.title;out->category=t.cat;
+ out->default_permission=t.perm;
+ out->require_confirmation_floor=t.floor;
+ out->prop_count=t.nprops;out->required_count=req;
+ return LP_OK;}
+LpStatus lp_mcp_tool_prop(int32_t tool,int32_t prop,
+ const char**name,const char**type,int32_t*required){
+ if(!name||!type||!required||tool<0||
+  tool>=LP_MCP_TOOL_COUNT)return LP_INVALID_ARGUMENT;
+ const C445Tool&t=kC445Tools[tool];
+ if(prop<0||prop>=t.nprops)return LP_INVALID_ARGUMENT;
+ *name=t.props[prop].name;*type=t.props[prop].type;
+ *required=t.props[prop].req;return LP_OK;}
+int32_t lp_mcp_tool_index(const char*name){
+ if(!name)return -1;
+ for(int i=0;i<LP_MCP_TOOL_COUNT;i++)
+  if(std::strcmp(name,kC445Tools[i].name)==0)return i;
+ return -1;}
+LpStatus lp_mcp_resource_info(int32_t i,const char**uri,
+ const char**name,const char**mime_type){
+ if(!uri||!name||!mime_type||i<0||i>=LP_MCP_RESOURCE_COUNT)
+  return LP_INVALID_ARGUMENT;
+ *uri=kC445Res[i][0];*name=kC445Res[i][1];
+ *mime_type="application/json";return LP_OK;}
+LpStatus lp_mcp_prompt_info(int32_t i,const char**name,
+ const char**description,const char**template_text){
+ if(!name||!description||!template_text||i<0||
+  i>=LP_MCP_PROMPT_COUNT)return LP_INVALID_ARGUMENT;
+ *name=kC445Prompts[i][0];*description=kC445Prompts[i][1];
+ *template_text=kC445Prompts[i][2];return LP_OK;}
+LpStatus lp_mcp_schema_plan(int32_t prop_count,
+ int32_t required_count,LpMcpSchemaPlan*out){
+ if(!out||prop_count<0||required_count<0||
+  required_count>prop_count)return LP_INVALID_ARGUMENT;
+ out->has_properties=1;
+ out->has_required=required_count>0?1:0;
+ out->prop_count=prop_count;
+ out->required_count=required_count;return LP_OK;}
+LpStatus lp_mcp_host_class(const char*host,int32_t*is_private_lan,
+ int32_t*is_link_local,int32_t*is_metadata,int32_t*is_loopback){
+ if(!host||!is_private_lan||!is_link_local||!is_metadata||
+  !is_loopback)return LP_INVALID_ARGUMENT;
+ std::string h=c445_lower(c445_trim(host));
+ if(!h.empty()&&h.front()=='['&&h.back()==']')
+  h=h.substr(1,h.size()-2);
+ *is_private_lan=c445_private(h)?1:0;
+ *is_link_local=c445_linklocal(h)?1:0;
+ *is_metadata=c445_metadata(h)?1:0;
+ *is_loopback=c445_loopback(h)?1:0;return LP_OK;}
+LpStatus lp_mcp_validate_url(int32_t kind,const char*raw,
+ LpMcpUrlResult*out,char*normalized,int32_t norm_cap,
+ char*host,int32_t host_cap,char*reason,int32_t reason_cap){
+ if(!raw||!out||(kind!=0&&kind!=1))
+  return LP_INVALID_ARGUMENT;
+ out->valid=0;out->port=0;out->is_tls=0;
+ auto fail=[&](const char*r)->LpStatus{
+  c445_copy("",normalized,norm_cap);
+  c445_copy("",host,host_cap);
+  return c445_copy(r,reason,reason_cap);};
+ std::string trimmed=c445_trim(raw);
+ if(trimmed.empty())return fail(kind==0?
+  "Enter a wss:// WebSocket relay URL.":
+  "Enter your public https:// tunnel or reverse-proxy URL (ending with /mcp or domain).");
+ size_t sp=trimmed.find("://");
+ if(sp==std::string::npos||sp==0)
+  return fail(kind==0?"Malformed relay URL.":
+   "Malformed public endpoint URL.");
+ std::string scheme=c445_lower(trimmed.substr(0,sp));
+ bool scheme_ok=kind==0?(scheme=="wss"||scheme=="ws"):
+  (scheme=="https"||scheme=="http");
+ if(!scheme_ok)return fail(kind==0?
+  "Relay URL must start with wss:// (or ws:// on localhost for testing).":
+  "Public URL must start with https:// (or http:// on local LAN).");
+ std::string rest=trimmed.substr(sp+3);
+ size_t slash=rest.find_first_of("/?#");
+ std::string authority=rest.substr(0,slash);
+ std::string path=slash==std::string::npos?"":rest.substr(slash);
+ if(authority.find('@')!=std::string::npos)
+  return fail(kind==0?
+   "Relay URL must not embed credentials.":
+   "Public URL must not embed credentials.");
+ std::string h;int port=0;
+ if(!authority.empty()&&authority[0]=='['){
+  size_t e=authority.find(']');
+  if(e==std::string::npos)return fail(kind==0?
+   "Relay URL is missing a valid hostname.":
+   "Public URL is missing a hostname.");
+  h=authority.substr(1,e-1);
+  if(e+1<authority.size()&&authority[e+1]==':')
+   port=std::atoi(authority.c_str()+e+2);
+ }else{
+  size_t colon=authority.rfind(':');
+  if(colon!=std::string::npos){
+   std::string ps=authority.substr(colon+1);
+   bool digits=!ps.empty();
+   for(char c:ps)if(!std::isdigit((unsigned char)c))
+    digits=false;
+   if(digits){h=authority.substr(0,colon);
+    port=std::atoi(ps.c_str());}
+   else h=authority;
+  }else h=authority;}
+ h=c445_lower(h);
+ if(h.empty()||h.find_first_of(" \t")!=std::string::npos)
+  return fail(kind==0?
+   "Relay URL is missing a valid hostname.":
+   "Public URL is missing a hostname.");
+ if(c445_metadata(h)||c445_linklocal(h))
+  return fail("Blocked link-local or cloud metadata host.");
+ if(kind==0&&scheme=="ws"&&!c445_loopback(h))
+  return fail("Plain ws:// is allowed only on loopback; use encrypted wss:// for internet relays.");
+ if(kind==1&&scheme=="http"&&!c445_loopback(h)&&
+  !c445_private(h))
+  return fail("Use https:// for public internet access to protect Bearer tokens in transit.");
+ std::string norm=trimmed;
+ if(kind==1&&(path.empty()||path=="/")){
+  while(!norm.empty()&&norm.back()=='/')norm.pop_back();
+  norm+="/mcp";}
+ out->valid=1;
+ out->is_tls=(scheme=="wss"||scheme=="https")?1:0;
+ out->port=port>0?port:(out->is_tls?443:80);
+ c445_copy(norm,normalized,norm_cap);
+ c445_copy(h,host,host_cap);
+ return c445_copy("",reason,reason_cap);}
+LpStatus lp_mcp_frame_plan(int32_t parse_ok,int32_t frame_type,
+ int32_t has_payload,int32_t token_present,int32_t token_valid,
+ int32_t allow_unenveloped,int32_t has_correlation,
+ int32_t rpc_response_present,LpMcpFramePlan*out){
+ if(!out||frame_type<0||frame_type>3)
+  return LP_INVALID_ARGUMENT;
+ out->outcome=1;out->error_code=0;out->wrap_correlation=0;
+ out->strip_auth_fields=0;out->dispatch_rpc=0;
+ out->reply_is_pong=0;
+ if(!parse_ok){out->outcome=2;out->error_code=-32700;
+  return LP_OK;}
+ if(frame_type==1){out->outcome=0;out->reply_is_pong=1;
+  return LP_OK;}
+ if(frame_type==2||frame_type==3){out->outcome=1;
+  return LP_OK;}
+ if(has_payload){
+  if(!token_valid){out->outcome=2;out->error_code=-32001;
+   out->wrap_correlation=has_correlation?1:0;return LP_OK;}
+  out->dispatch_rpc=1;
+  if(!rpc_response_present){out->outcome=1;return LP_OK;}
+  out->outcome=0;
+  out->wrap_correlation=has_correlation?1:0;return LP_OK;}
+ if(!allow_unenveloped){
+  if(!token_valid){out->outcome=2;out->error_code=-32001;
+   return LP_OK;}
+ }else if(token_present&&!token_valid){
+  out->outcome=2;out->error_code=-32001;return LP_OK;}
+ out->strip_auth_fields=1;out->dispatch_rpc=1;
+ out->outcome=rpc_response_present?0:1;return LP_OK;}
+LpStatus lp_mcp_client_name(const char*raw,const char*fallback,
+ char*buf,int32_t cap){
+ if(!fallback)return LP_INVALID_ARGUMENT;
+ std::string n=raw?c445_trim(raw):"";
+ if(n.size()>48)n=n.substr(0,48);
+ if(n.empty())n=fallback;
+ return c445_copy(n,buf,cap);}
+LpStatus lp_mcp_verify_raw_token(const char*expected,
+ const char*provided,int32_t*out_ok){
+ if(!expected||!out_ok)return LP_INVALID_ARGUMENT;
+ *out_ok=0;
+ if(c445_blank(provided))return LP_OK;
+ std::string p=c445_trim(provided);
+ size_t n=std::strlen(expected);
+ if(p.size()!=n)return LP_OK;
+ unsigned diff=0;
+ for(size_t i=0;i<n;i++)
+  diff|=(unsigned)((unsigned char)expected[i]^
+   (unsigned char)p[i]);
+ *out_ok=diff==0?1:0;return LP_OK;}
+LpStatus lp_mcp_verify_bearer(const char*expected,
+ const char*auth_header,int32_t*out_ok){
+ if(!expected||!out_ok)return LP_INVALID_ARGUMENT;
+ *out_ok=0;
+ if(c445_blank(auth_header))return LP_OK;
+ std::string h=auth_header;
+ if(h.rfind("Bearer ",0)!=0)return LP_OK;
+ return lp_mcp_verify_raw_token(expected,
+  h.substr(7).c_str(),out_ok);}
+LpStatus lp_mcp_auth_record_failure(LpMcpAuthBucket*bucket,
+ int64_t now_ms){
+ if(!bucket)return LP_INVALID_ARGUMENT;
+ bucket->failures+=1;
+ bucket->blocked_until_ms=bucket->failures>=5?
+  now_ms+60000:0;
+ return LP_OK;}
+LpStatus lp_mcp_auth_is_rate_limited(LpMcpAuthBucket*bucket,
+ int64_t now_ms,int32_t*out_limited){
+ if(!bucket||!out_limited)return LP_INVALID_ARGUMENT;
+ if(bucket->blocked_until_ms>now_ms){*out_limited=1;
+  return LP_OK;}
+ if(bucket->blocked_until_ms>=1&&
+  bucket->blocked_until_ms<=now_ms){
+  bucket->failures=0;bucket->blocked_until_ms=0;}
+ *out_limited=0;return LP_OK;}
+LpStatus lp_mcp_host_allowed(const char*host_header,
+ const char*advertised,const char*bind,int32_t scope,
+ const char*allowed_public_csv,int32_t*out_allowed){
+ if(!advertised||!bind||!out_allowed||scope<0||scope>3)
+  return LP_INVALID_ARGUMENT;
+ *out_allowed=0;
+ if(c445_blank(host_header))return LP_OK;
+ std::string h=c445_strip_port(
+  c445_lower(c445_trim(host_header)));
+ if(h=="127.0.0.1"||h=="localhost"||h=="::1"||
+  h==c445_lower(advertised)) {*out_allowed=1;return LP_OK;}
+ if(std::string(bind)!="0.0.0.0"&&
+  h==c445_lower(bind)){*out_allowed=1;return LP_OK;}
+ if(scope==LP_MCP_SCOPE_REMOTE_PUBLIC&&
+  c445_csv_has(allowed_public_csv,h)){
+  *out_allowed=1;return LP_OK;}
+ if((scope==LP_MCP_SCOPE_LAN||
+  scope==LP_MCP_SCOPE_REMOTE_PUBLIC)&&
+  std::string(bind)=="0.0.0.0"&&c445_private(h))
+  *out_allowed=1;
+ return LP_OK;}
+LpStatus lp_mcp_origin_allowed(const char*origin,
+ const char*advertised,const char*allowed_public_csv,
+ int32_t*out_allowed){
+ if(!origin||!advertised||!out_allowed)
+  return LP_INVALID_ARGUMENT;
+ *out_allowed=0;
+ std::string c=c445_lower(c445_trim(origin));
+ if(c=="null")return LP_OK;
+ std::string rest;
+ if(c.rfind("http://",0)==0)rest=c.substr(7);
+ else if(c.rfind("https://",0)==0)rest=c.substr(8);
+ else return LP_OK;
+ std::string h=c445_strip_port(rest.substr(0,rest.find('/')));
+ if(h=="127.0.0.1"||h=="localhost"||h=="::1"||
+  h==c445_lower(advertised)||
+  c445_csv_has(allowed_public_csv,h))*out_allowed=1;
+ return LP_OK;}
+LpStatus lp_mcp_endpoint_url(int32_t scope,
+ const char*advertised,int32_t port,const char*public_url,
+ char*buf,int32_t cap){
+ if(!advertised||scope<0||scope>3)
+  return LP_INVALID_ARGUMENT;
+ if(scope==LP_MCP_SCOPE_REMOTE_PUBLIC&&
+  !c445_blank(public_url))
+  return c445_copy(public_url,buf,cap);
+ return c445_copy("http://"+std::string(advertised)+":"+
+  std::to_string(port)+"/mcp",buf,cap);}
+LpStatus lp_mcp_http_plan(const char*method,const char*path,
+ int32_t host_ok,int32_t origin_present,int32_t origin_ok,
+ int32_t rate_limited,int32_t auth_ok,int32_t body_too_large,
+ LpMcpHttpPlan*out){
+ if(!method||!path||!out)return LP_INVALID_ARGUMENT;
+ out->status=200;out->action=0;out->retry_after_sec=0;
+ out->clear_auth_failures=0;out->record_auth_failure=0;
+ if(!host_ok){out->status=403;return LP_OK;}
+ if(origin_present&&!origin_ok){out->status=403;
+  return LP_OK;}
+ if(rate_limited){out->status=429;
+  out->retry_after_sec=60;return LP_OK;}
+ if(!auth_ok){out->status=401;
+  out->record_auth_failure=1;return LP_OK;}
+ out->clear_auth_failures=1;
+ std::string p=path;p=p.substr(0,p.find('?'));
+ std::string m=method;
+ for(char&c:m)c=(char)std::toupper((unsigned char)c);
+ if(p=="/health"&&m=="GET"){out->status=200;
+  out->action=1;return LP_OK;}
+ if(p!="/mcp"){out->status=404;return LP_OK;}
+ if(m!="POST"){out->status=405;return LP_OK;}
+ if(body_too_large){out->status=413;return LP_OK;}
+ out->status=200;out->action=2;return LP_OK;}
+LpStatus lp_mcp_rpc_plan(int32_t parse_ok,int32_t has_id,
+ const char*method,LpMcpRpcPlan*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ out->kind=2;out->handler=0;out->error_code=0;
+ if(!parse_ok){out->error_code=-32700;return LP_OK;}
+ if(c445_blank(method)){out->error_code=-32600;
+  return LP_OK;}
+ std::string m=method;
+ if(!has_id||m.rfind("notifications/",0)==0){
+  out->kind=1;return LP_OK;}
+ static const char*k[]={"initialize","ping","tools/list",
+  "tools/call","resources/list","resources/read",
+  "prompts/list","prompts/get"};
+ for(int i=0;i<8;i++)if(m==k[i]){out->kind=0;
+  out->handler=i+1;return LP_OK;}
+ out->error_code=-32601;return LP_OK;}
+LpStatus lp_mcp_content_plan(int32_t is_error,
+ const char*image_base64,const char*image_mime_type,
+ LpMcpContentPlan*out){
+ if(!out)return LP_INVALID_ARGUMENT;
+ out->text_blocks=1;
+ out->image_blocks=c445_blank(image_base64)?0:1;
+ out->image_mime_type=image_mime_type?image_mime_type:
+  "image/jpeg";
+ out->resource_mime_type=is_error?"text/plain":
+  "application/json";
+ return LP_OK;}
+LpStatus lp_mcp_profile_permission(int32_t profile,
+ int32_t tool,int32_t*out_permission){
+ if(!out_permission||profile<0||profile>2||tool<0||
+  tool>=LP_MCP_TOOL_COUNT)return LP_INVALID_ARGUMENT;
+ const C445Tool&t=kC445Tools[tool];
+ if(profile==0)*out_permission=t.perm;
+ else if(profile==1){
+  if(t.cat==LP_MCP_CAT_READ_ONLY||
+   std::strcmp(t.name,"stop_movement")==0)
+   *out_permission=LP_MCP_PERM_ALLOW;
+  else if(t.floor)*out_permission=LP_MCP_PERM_OFF;
+  else *out_permission=LP_MCP_PERM_ASK;
+ }else *out_permission=t.floor?LP_MCP_PERM_ASK:
+  LP_MCP_PERM_ALLOW;
+ return LP_OK;}
+LpStatus lp_mcp_set_permission_plan(int32_t tool,
+ int32_t requested,int32_t*out_effective,
+ int32_t*out_clear_session_approval){
+ if(!out_effective||!out_clear_session_approval||
+  requested<0||requested>2)return LP_INVALID_ARGUMENT;
+ if(tool<0||tool>=LP_MCP_TOOL_COUNT){
+  *out_effective=LP_MCP_PERM_OFF;
+  *out_clear_session_approval=0;return LP_OK;}
+ int eff=requested;
+ if(kC445Tools[tool].floor&&requested==LP_MCP_PERM_ALLOW)
+  eff=LP_MCP_PERM_ASK;
+ *out_effective=eff;
+ *out_clear_session_approval=eff!=LP_MCP_PERM_ALLOW?1:0;
+ return LP_OK;}
+LpStatus lp_mcp_summarize_entry(const char*key,
+ const char*value_repr,char*buf,int32_t cap){
+ if(!key||!value_repr)return LP_INVALID_ARGUMENT;
+ std::string k=c445_lower(key);
+ std::string v;
+ if(k.find("password")!=std::string::npos||
+  k.find("token")!=std::string::npos)v="***";
+ else v=std::string(value_repr).substr(0,48);
+ return c445_copy(std::string(key)+"="+v,buf,cap);}
+LpStatus lp_mcp_audit_plan(int32_t client_len,
+ int32_t summary_len,int32_t note_len,
+ int32_t existing_entries,LpMcpAuditPlan*out){
+ if(!out||client_len<0||summary_len<0||note_len<0||
+  existing_entries<0)return LP_INVALID_ARGUMENT;
+ out->client_len=std::min(client_len,40);
+ out->summary_len=std::min(summary_len,160);
+ out->note_len=std::min(note_len,120);
+ out->kept_entries=std::min(existing_entries+1,100);
+ return LP_OK;}
+
 } // extern "C"
