@@ -2936,3 +2936,16 @@ add_executable(notecard_bc1_harness
     tools/notecard_bc1_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(notecard_bc1_harness PRIVATE include)
+
+# background_session_harness — mirror cycle 426
+# (Dec 10, 2026): Android e2584fd5 sub-chunk A background
+# session / notifications / auto-relogin (defaults
+# ON/ON/OFF/ON, <=10 tries 3s at "last", memory-only
+# retained secret, tray/freedesktop translation). Pure
+# resolvers computed FOR REAL by the stub; NO tray/
+# session/socket verb (D-C426-1). CONTRACT CHECK ONLY
+# (see docs/C426-BACKGROUND-SESSION-PARAMETERS.md).
+add_executable(background_session_harness
+    tools/background_session_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(background_session_harness PRIVATE include)

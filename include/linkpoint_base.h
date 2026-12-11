@@ -57603,6 +57603,245 @@ LpStatus lp_notecard_bc1_extract(
     char* out, size_t out_len, size_t* written_out);
 
 
+
+/* ---- C426 background session / notifications / auto-relogin -- */
+/* Mirror cycle 426 (Dec 10, 2026), sub-chunk A ONLY of Android
+ * e2584fd5bd8072965afb53e2838e0ac2734b96fa (18 files; the
+ * crash-fix sub-chunks #71/#55/#50/#37/#44/#51 are separate
+ * targets, NOT mirrored here). A hunks read exact via PAT:
+ * Prefs.kt +20, ViewerService.kt +48/-2, ViewerHost.kt
+ * (auto-relogin + notifications + retained secret),
+ * GraphicsSettingsSection.kt +36 (three toggles),
+ * MainActivity.kt +11 (foreground flag), LocalGridService.kt
+ * +6 + AndroidManifest.xml +2 (Android-only, see D-C426-2).
+ *
+ * PINS (verbatim from A): auto_reconnect default ON,
+ * notify_im_group default ON, notify_local_chat default OFF,
+ * keep_wifi_on default ON. Auto-relogin is the FINAL fallback
+ * behind cycle-424 PR72 handover recovery: only after an
+ * unexpected disconnect (wasConnected && userWantsConnected
+ * && pref on), at start "last", <=10 attempts, 3 s delay
+ * before each login, 500 ms poll up to 45 s per attempt,
+ * stops on success / NeedsMfa / explicit logout / alt-switch
+ * / pref turned off; secret retained MEMORY-ONLY (retained
+ * grid+name+secret set on login submit, secret cleared +
+ * job cancelled on logout AND alt-switch; grid/name are NOT
+ * cleared by A), falling back to the existing opt-in saved
+ * password only when the retained secret is empty; login
+ * remember=true, mfaToken="", tosAccepted=true,
+ * savePassword=prefs.savePasswordEnabled passthrough.
+ * Notifications: only while NOT foreground; IM + OBJECT_IM
+ * and group chat gated by notify_im_group, LOCAL by
+ * notify_local_chat, SYSTEM never, outgoing never; first
+ * chat emission is history (never notified, seeds last id);
+ * group first-seen seeds count (history never notified).
+ * Settings toggles exist for exactly three prefs
+ * (auto-reconnect / IM-group / local-chat); keep_wifi_on
+ * has NO toggle in A (D-C426-3).
+ *
+ * LINUX PARAMETERS (translation, never Android copy):
+ * no foreground service, no START_STICKY, no WifiLock, no
+ * Android-15 dataSync onTimeout, no manifest permissions.
+ * The desktop equivalents are: session lives in the Qt
+ * process; closing/minimising the main window to the
+ * QSystemTrayIcon does NOT log out (explicit Quit/logout
+ * does, clearing the retained secret); keep-connection ON
+ * maps to a logind idle/sleep inhibitor + tray presence
+ * while connected (never a Wi-Fi lock); notifications go
+ * through QSystemTrayIcon::showMessage / freedesktop
+ * org.freedesktop.Notifications, gated by window
+ * active/minimised-to-tray state instead of Activity
+ * onStart/onStop; prefs in XDG ~/.config/linkpoint/
+ * (QSettings) under the same keys. src/ has only
+ * LoginDialog/SessionController/main (no tray, chat or
+ * settings surface yet), so this is contract + vectors,
+ * honestly labelled; Qt wiring is catch-up (D-C426-1).
+ * D-C426-2 Android service/timeout/permissions: no Linux
+ * counterpart, constants pin that. D-C426-4: notification
+ * id/title/text shaping pinned as pure functions (Kotlin
+ * take(n) counts UTF-16 units; QString likewise).
+ * D-C426-5 strings verbatim incl. "Reconnecting…" ellipsis.
+ * D-C426-6 forward/back untouched; no protocol behaviour
+ * invented (relogin reuses the standing login verb). */
+#define LP_BG_PREF_AUTO_RECONNECT_KEY "auto_reconnect"
+#define LP_BG_PREF_NOTIFY_IM_GROUP_KEY "notify_im_group"
+#define LP_BG_PREF_NOTIFY_LOCAL_CHAT_KEY "notify_local_chat"
+#define LP_BG_PREF_KEEP_CONNECTION_KEY "keep_wifi_on"
+#define LP_BG_AUTO_RECONNECT_DEFAULT 1
+#define LP_BG_NOTIFY_IM_GROUP_DEFAULT 1
+#define LP_BG_NOTIFY_LOCAL_CHAT_DEFAULT 0
+#define LP_BG_KEEP_CONNECTION_DEFAULT 1
+#define LP_BG_KEEP_CONNECTION_HAS_TOGGLE 0
+#define LP_BG_TOGGLE_COUNT 3
+#define LP_BG_MAX_ATTEMPTS 10
+#define LP_BG_ATTEMPT_DELAY_MS 3000
+#define LP_BG_ATTEMPT_POLL_MS 500
+#define LP_BG_ATTEMPT_WAIT_CAP_MS 45000
+#define LP_BG_START_LOCATION "last"
+#define LP_BG_STATUS_CONNECTED "Connected"
+#define LP_BG_STATUS_RECONNECTING "Reconnecting…"
+#define LP_BG_STATUS_VOICE_ACTIVE "Voice active"
+#define LP_BG_STATUS_MUSIC_PLAYING "Music playing"
+#define LP_BG_NOTIFY_CHANNEL_ID "messages"
+#define LP_BG_NOTIFY_CHANNEL_NAME "Messages"
+#define LP_BG_NOTIFY_ID_BASE 2000
+#define LP_BG_NOTIFY_ID_MASK 0x3FF
+#define LP_BG_NOTIFY_FALLBACK_ID_HASH 100
+#define LP_BG_NOTIFY_CONTENT_MAX 240
+#define LP_BG_NOTIFY_BIG_TEXT_MAX 1000
+#define LP_BG_NOTIFY_FALLBACK_TITLE "Linkpoint"
+#define LP_BG_NOTIFY_GROUP_FALLBACK "Group"
+#define LP_BG_NOTIFY_GROUP_SEPARATOR " · "
+#define LP_BG_GAVE_UP_BREADCRUMB \
+    "Auto-reconnect gave up after 10 attempts"
+#define LP_BG_ANDROID_FGS_HAS_LINUX_COUNTERPART 0
+#define LP_BG_TOGGLE_AUTO_TITLE \
+    "Auto-Reconnect After Network Change"
+#define LP_BG_TOGGLE_AUTO_ON \
+    "Active — if the connection drops or you switch " \
+    "networks, Linkpoint logs back in at your last " \
+    "location automatically"
+#define LP_BG_TOGGLE_AUTO_OFF \
+    "Off — a dropped connection stays logged out until " \
+    "you sign in again"
+#define LP_BG_TOGGLE_IM_TITLE \
+    "IM & Group Notifications in Background"
+#define LP_BG_TOGGLE_IM_ON \
+    "Active — incoming IMs and group chat notify while " \
+    "Linkpoint runs in the background"
+#define LP_BG_TOGGLE_IM_OFF \
+    "Off — no message notifications while backgrounded"
+#define LP_BG_TOGGLE_LOCAL_TITLE \
+    "Local Chat Notifications in Background"
+#define LP_BG_TOGGLE_LOCAL_ON \
+    "Active — nearby local chat also notifies while " \
+    "backgrounded"
+#define LP_BG_TOGGLE_LOCAL_OFF \
+    "Off — nearby chat stays quiet in the background"
+#define LP_BG_TOGGLE_AUTO_TAG "settings_auto_reconnect_toggle"
+#define LP_BG_TOGGLE_IM_TAG "settings_notify_im_group_toggle"
+#define LP_BG_TOGGLE_LOCAL_TAG \
+    "settings_notify_local_chat_toggle"
+typedef struct LpBgPrefs {
+    int32_t auto_reconnect; int32_t notify_im_group;
+    int32_t notify_local_chat; int32_t keep_connection;
+} LpBgPrefs;
+LpStatus lp_bg_prefs_default(LpBgPrefs* out);
+typedef enum LpBgToggle {
+    LP_BG_TOGGLE_AUTO_RECONNECT = 0,
+    LP_BG_TOGGLE_NOTIFY_IM_GROUP = 1,
+    LP_BG_TOGGLE_NOTIFY_LOCAL_CHAT = 2
+} LpBgToggle;
+typedef struct LpBgTogglePlan {
+    const char* pref_key; const char* title;
+    const char* summary; const char* test_tag;
+    int32_t persist; int32_t update_state;
+} LpBgTogglePlan;
+/* Setter order in A: prefs.X = on; state.value = on.
+ * Unknown toggle -> LP_INVALID_ARGUMENT. */
+LpStatus lp_bg_toggle_plan(int32_t toggle, int32_t on,
+                           LpBgTogglePlan* out);
+/* Schedule gate: was && wants && pref && !job_active &&
+ * has_grid && name non-blank && resolved secret non-empty
+ * (retained, else saved-password fallback). */
+int32_t lp_bg_should_schedule(
+    int32_t was_connected, int32_t user_wants,
+    int32_t auto_on, int32_t job_active, int32_t has_grid,
+    int32_t name_blank, int32_t retained_secret_empty,
+    int32_t saved_secret_empty);
+typedef enum LpBgAttemptAction {
+    LP_BG_ATTEMPT_STOP = 0, LP_BG_ATTEMPT_PROCEED = 1
+} LpBgAttemptAction;
+typedef struct LpBgAttemptPlan {
+    int32_t action; int32_t attempt_number; /* 1-based */
+    int32_t delay_ms; const char* status_text;
+    const char* start_location; int32_t remember;
+    const char* mfa_token; int32_t tos_accepted;
+    int32_t save_password; /* passthrough */
+} LpBgAttemptPlan;
+/* Pre-delay gate per repeat(10) iteration: stop when
+ * !wants || !pref || already CONNECTED; attempt index
+ * outside 0..9 stops. Post-delay gate is separate. */
+LpStatus lp_bg_attempt_plan(
+    int32_t attempt_index, int32_t user_wants,
+    int32_t auto_on, int32_t state /* LpConnectionState424 */,
+    int32_t save_password_pref, LpBgAttemptPlan* out);
+/* After the 3 s delay login fires only if still wanted
+ * and state == DISCONNECTED. */
+int32_t lp_bg_attempt_fire(int32_t user_wants, int32_t state);
+typedef enum LpBgLoginUi {
+    LP_BG_UI_OTHER = 0, LP_BG_UI_WORKING = 1,
+    LP_BG_UI_NEEDS_MFA = 2, LP_BG_UI_FAILED = 3
+} LpBgLoginUi;
+typedef enum LpBgWaitAction {
+    LP_BG_WAIT_CONTINUE = 0, LP_BG_WAIT_SUCCESS = 1,
+    LP_BG_WAIT_STOP_MFA = 2, LP_BG_WAIT_BREAK_FAILED = 3,
+    LP_BG_WAIT_NEXT_ATTEMPT = 4
+} LpBgWaitAction;
+/* Poll loop: while waited<45000 && wants: CONNECTED ->
+ * success, NeedsMfa -> stop whole job, Failed+DISCONNECTED
+ * -> break to next attempt; else poll 500 ms. Cap reached
+ * or wants cleared -> next attempt (whose pre-delay gate
+ * then stops if unwanted). */
+int32_t lp_bg_attempt_wait(int32_t state, int32_t login_ui,
+                           int32_t waited_ms,
+                           int32_t user_wants);
+typedef enum LpBgRetainedEvent {
+    LP_BG_EVENT_LOGIN_SUBMIT = 0, LP_BG_EVENT_LOGOUT = 1,
+    LP_BG_EVENT_ALT_SWITCH = 2, LP_BG_EVENT_DISCONNECT = 3
+} LpBgRetainedEvent;
+typedef struct LpBgRetainedPlan {
+    int32_t user_wants_connected; int32_t retain_secret;
+    int32_t clear_secret; int32_t cancel_job;
+    int32_t clear_grid_name; /* always 0 in A */
+    int32_t persisted; /* always 0: memory-only */
+} LpBgRetainedPlan;
+LpStatus lp_bg_retained_plan(int32_t event,
+                             LpBgRetainedPlan* out);
+/* kind is LpA11yChatKind. SYSTEM/outgoing/foreground
+ * never notify. */
+int32_t lp_bg_notify_decision(
+    int32_t kind, int32_t outgoing, int32_t foreground,
+    int32_t notify_im_group, int32_t notify_local_chat);
+/* Group: only indices >= previously seen count are fresh;
+ * first-seen group seeds prev=size (nothing fresh). */
+int32_t lp_bg_group_notify_decision(
+    int32_t outgoing, int32_t foreground,
+    int32_t notify_im_group, int32_t is_fresh_index);
+/* Chat stream: first emission = history, never fresh;
+ * later entries fresh iff id > last_id. */
+int32_t lp_bg_chat_is_fresh(int32_t first_emission,
+                            int64_t entry_id, int64_t last_id);
+int64_t lp_bg_chat_last_id(int32_t first_emission,
+                           int64_t last_id, int64_t max_id,
+                           int32_t has_entries);
+int32_t lp_bg_notification_id(int32_t hash);
+int32_t lp_bg_notify_content_len(int32_t text_len);
+int32_t lp_bg_notify_big_len(int32_t text_len);
+/* Status line: non-blank status wins, else "Connected";
+ * voice/media parts appended in that order (media uses
+ * non-blank now-playing, else "Music playing"). Returns
+ * part count; primary written to *primary_out. */
+LpStatus lp_bg_status_parts(
+    const char* status_text, int32_t voice_active,
+    int32_t media_active, const char* now_playing,
+    const char** primary_out, const char** media_out);
+typedef enum LpBgKeepAction {
+    LP_BG_KEEP_NONE = 0, LP_BG_KEEP_ACQUIRE = 1,
+    LP_BG_KEEP_RELEASE = 2
+} LpBgKeepAction;
+/* syncWifiLock translated: want && !held -> acquire
+ * inhibitor/tray keep-alive; !want && held -> release. */
+int32_t lp_bg_keep_connection_plan(int32_t keep_on,
+                                   int32_t held);
+typedef enum LpBgCloseAction {
+    LP_BG_CLOSE_QUIT = 0, LP_BG_CLOSE_TO_TRAY = 1
+} LpBgCloseAction;
+/* Task-removed/window-close while wanted+connected keeps
+ * the session (tray); explicit quit/logout is separate. */
+int32_t lp_bg_window_close_plan(int32_t user_wants,
+                                int32_t connected);
+
 }
 #endif
 

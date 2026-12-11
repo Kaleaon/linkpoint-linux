@@ -45071,4 +45071,184 @@ LpStatus lp_notecard_bc1_extract(
 
 
 
+
+/* ---- C426 background session (Android e2584fd5 A) ---- */
+LpStatus lp_bg_prefs_default(LpBgPrefs* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->auto_reconnect = LP_BG_AUTO_RECONNECT_DEFAULT;
+    out->notify_im_group = LP_BG_NOTIFY_IM_GROUP_DEFAULT;
+    out->notify_local_chat = LP_BG_NOTIFY_LOCAL_CHAT_DEFAULT;
+    out->keep_connection = LP_BG_KEEP_CONNECTION_DEFAULT;
+    return LP_OK;
+}
+LpStatus lp_bg_toggle_plan(int32_t toggle, int32_t on,
+                           LpBgTogglePlan* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->persist = 1; out->update_state = 1;
+    switch (toggle) {
+    case LP_BG_TOGGLE_AUTO_RECONNECT:
+        out->pref_key = LP_BG_PREF_AUTO_RECONNECT_KEY;
+        out->title = LP_BG_TOGGLE_AUTO_TITLE;
+        out->summary = on ? LP_BG_TOGGLE_AUTO_ON
+                          : LP_BG_TOGGLE_AUTO_OFF;
+        out->test_tag = LP_BG_TOGGLE_AUTO_TAG; return LP_OK;
+    case LP_BG_TOGGLE_NOTIFY_IM_GROUP:
+        out->pref_key = LP_BG_PREF_NOTIFY_IM_GROUP_KEY;
+        out->title = LP_BG_TOGGLE_IM_TITLE;
+        out->summary = on ? LP_BG_TOGGLE_IM_ON
+                          : LP_BG_TOGGLE_IM_OFF;
+        out->test_tag = LP_BG_TOGGLE_IM_TAG; return LP_OK;
+    case LP_BG_TOGGLE_NOTIFY_LOCAL_CHAT:
+        out->pref_key = LP_BG_PREF_NOTIFY_LOCAL_CHAT_KEY;
+        out->title = LP_BG_TOGGLE_LOCAL_TITLE;
+        out->summary = on ? LP_BG_TOGGLE_LOCAL_ON
+                          : LP_BG_TOGGLE_LOCAL_OFF;
+        out->test_tag = LP_BG_TOGGLE_LOCAL_TAG; return LP_OK;
+    default: return LP_INVALID_ARGUMENT;
+    }
+}
+int32_t lp_bg_should_schedule(
+    int32_t was_connected, int32_t user_wants,
+    int32_t auto_on, int32_t job_active, int32_t has_grid,
+    int32_t name_blank, int32_t retained_secret_empty,
+    int32_t saved_secret_empty) {
+    if (!was_connected || !user_wants || !auto_on ||
+        job_active || !has_grid || name_blank) return 0;
+    return !(retained_secret_empty && saved_secret_empty);
+}
+LpStatus lp_bg_attempt_plan(
+    int32_t attempt_index, int32_t user_wants,
+    int32_t auto_on, int32_t state,
+    int32_t save_password_pref, LpBgAttemptPlan* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->attempt_number = attempt_index + 1;
+    out->delay_ms = LP_BG_ATTEMPT_DELAY_MS;
+    out->status_text = LP_BG_STATUS_RECONNECTING;
+    out->start_location = LP_BG_START_LOCATION;
+    out->remember = 1; out->mfa_token = "";
+    out->tos_accepted = 1;
+    out->save_password = save_password_pref ? 1 : 0;
+    out->action = (attempt_index >= 0 &&
+        attempt_index < LP_BG_MAX_ATTEMPTS && user_wants &&
+        auto_on && state != LP_CONN_CONNECTED)
+        ? LP_BG_ATTEMPT_PROCEED : LP_BG_ATTEMPT_STOP;
+    return LP_OK;
+}
+int32_t lp_bg_attempt_fire(int32_t user_wants, int32_t state) {
+    return (user_wants && state == LP_CONN_DISCONNECTED)
+        ? 1 : 0;
+}
+int32_t lp_bg_attempt_wait(int32_t state, int32_t login_ui,
+                           int32_t waited_ms,
+                           int32_t user_wants) {
+    if (waited_ms >= LP_BG_ATTEMPT_WAIT_CAP_MS || !user_wants)
+        return state == LP_CONN_CONNECTED
+            ? LP_BG_WAIT_SUCCESS : LP_BG_WAIT_NEXT_ATTEMPT;
+    if (state == LP_CONN_CONNECTED) return LP_BG_WAIT_SUCCESS;
+    if (login_ui == LP_BG_UI_NEEDS_MFA)
+        return LP_BG_WAIT_STOP_MFA;
+    if (login_ui == LP_BG_UI_FAILED &&
+        state == LP_CONN_DISCONNECTED)
+        return LP_BG_WAIT_BREAK_FAILED;
+    return LP_BG_WAIT_CONTINUE;
+}
+LpStatus lp_bg_retained_plan(int32_t event,
+                             LpBgRetainedPlan* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    out->clear_grid_name = 0; out->persisted = 0;
+    switch (event) {
+    case LP_BG_EVENT_LOGIN_SUBMIT:
+        out->user_wants_connected = 1; out->retain_secret = 1;
+        out->clear_secret = 0; out->cancel_job = 0;
+        return LP_OK;
+    case LP_BG_EVENT_LOGOUT:
+    case LP_BG_EVENT_ALT_SWITCH:
+        out->user_wants_connected = 0; out->retain_secret = 0;
+        out->clear_secret = 1; out->cancel_job = 1;
+        return LP_OK;
+    case LP_BG_EVENT_DISCONNECT:
+        out->user_wants_connected = 1; out->retain_secret = 1;
+        out->clear_secret = 0; out->cancel_job = 0;
+        return LP_OK;
+    default: return LP_INVALID_ARGUMENT;
+    }
+}
+int32_t lp_bg_notify_decision(
+    int32_t kind, int32_t outgoing, int32_t foreground,
+    int32_t notify_im_group, int32_t notify_local_chat) {
+    if (outgoing || foreground) return 0;
+    switch (kind) {
+    case LP_A11Y_CHAT_IM:
+    case LP_A11Y_CHAT_OBJECT_IM:
+        return notify_im_group ? 1 : 0;
+    case LP_A11Y_CHAT_LOCAL:
+        return notify_local_chat ? 1 : 0;
+    default: return 0; /* SYSTEM + unknown */
+    }
+}
+int32_t lp_bg_group_notify_decision(
+    int32_t outgoing, int32_t foreground,
+    int32_t notify_im_group, int32_t is_fresh_index) {
+    return (!outgoing && !foreground && notify_im_group &&
+            is_fresh_index) ? 1 : 0;
+}
+int32_t lp_bg_chat_is_fresh(int32_t first_emission,
+                            int64_t entry_id, int64_t last_id) {
+    return (!first_emission && entry_id > last_id) ? 1 : 0;
+}
+int64_t lp_bg_chat_last_id(int32_t first_emission,
+                           int64_t last_id, int64_t max_id,
+                           int32_t has_entries) {
+    if (!has_entries) return last_id;
+    if (first_emission) return max_id;
+    return max_id > last_id ? max_id : last_id;
+}
+int32_t lp_bg_notification_id(int32_t hash) {
+    return LP_BG_NOTIFY_ID_BASE +
+        (hash & LP_BG_NOTIFY_ID_MASK);
+}
+int32_t lp_bg_notify_content_len(int32_t text_len) {
+    if (text_len < 0) return 0;
+    return text_len < LP_BG_NOTIFY_CONTENT_MAX
+        ? text_len : LP_BG_NOTIFY_CONTENT_MAX;
+}
+int32_t lp_bg_notify_big_len(int32_t text_len) {
+    if (text_len < 0) return 0;
+    return text_len < LP_BG_NOTIFY_BIG_TEXT_MAX
+        ? text_len : LP_BG_NOTIFY_BIG_TEXT_MAX;
+}
+static int c426_nonblank(const char* s) {
+    if (!s) return 0;
+    for (; *s; s++) if (*s != ' ' && *s != '\t' &&
+        *s != '\n' && *s != '\r') return 1;
+    return 0;
+}
+LpStatus lp_bg_status_parts(
+    const char* status_text, int32_t voice_active,
+    int32_t media_active, const char* now_playing,
+    const char** primary_out, const char** media_out) {
+    if (!primary_out || !media_out)
+        return LP_INVALID_ARGUMENT;
+    *primary_out = c426_nonblank(status_text)
+        ? status_text : LP_BG_STATUS_CONNECTED;
+    *media_out = media_active
+        ? (c426_nonblank(now_playing) ? now_playing
+                                      : LP_BG_STATUS_MUSIC_PLAYING)
+        : nullptr;
+    (void)voice_active; /* part counted by caller order */
+    return LP_OK;
+}
+int32_t lp_bg_keep_connection_plan(int32_t keep_on,
+                                   int32_t held) {
+    if (keep_on && !held) return LP_BG_KEEP_ACQUIRE;
+    if (!keep_on && held) return LP_BG_KEEP_RELEASE;
+    return LP_BG_KEEP_NONE;
+}
+int32_t lp_bg_window_close_plan(int32_t user_wants,
+                                int32_t connected) {
+    return (user_wants && connected)
+        ? LP_BG_CLOSE_TO_TRAY : LP_BG_CLOSE_QUIT;
+}
+
+
 } // extern "C"
