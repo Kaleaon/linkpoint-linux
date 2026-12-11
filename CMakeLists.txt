@@ -2986,3 +2986,14 @@ add_executable(gpu_skinning_harness
     tools/gpu_skinning_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(gpu_skinning_harness PRIVATE include)
+
+# capability_gone_harness — mirror cycle 430
+# (Dec 10, 2026): Android 4fb59a32 seed/ExtEnvironment
+# 404/410 = capability-gone, not retryable. Pure resolvers
+# computed FOR REAL by the stub; NO Qt/session/HTTP/socket
+# verb (D-C430-1). CONTRACT CHECK ONLY (see
+# docs/C430-CAPABILITY-GONE-PARAMETERS.md).
+add_executable(capability_gone_harness
+    tools/capability_gone_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(capability_gone_harness PRIVATE include)

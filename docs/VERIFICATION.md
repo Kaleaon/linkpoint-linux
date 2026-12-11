@@ -16903,3 +16903,14 @@ Verified: gpu_skinning_harness 209/209 [ok]; full suite TOTAL 19655 [ok] across 
 
 PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt/Filament material-compile + bone-upload wiring; live alpha/BoM/fullbright/Bento avatar leg.
 Push record (cycle 429): local commit 07eb1ee6e099216b6f88ef604cdb524bf598dbc8 (tree d6ee1072511e0cbeffc81e58ae13467b8afeec58), pushed to Kaleaon/linkpoint-linux main as 6d03eb60ec0db6b85b8476f431b6b1d40924495a (remote tree == local tree, verified by api_push_linkpoint_linux.py; remote head read fresh before pushing was 1b4bda3e726b18cb8d54091a9f24725504e995e6, its tree 3acfc84a == local parent tree; ref PATCHed after the expected create-ref 422; remote commit + 9-file list re-read after = 6d03eb60).
+
+## Mirror cycle 430 (Dec 10, 2026) — seed/ExtEnvironment 404/410 capability-gone, LANDED
+Target: Android 4fb59a32d6fb8802cef253ec697e024f4da0313d `fix(caps): seed/ExtEnvironment 404 is capability-gone, not a retryable crash` (5 files +187/-4), read exact via PAT route. Linux translation: pure C++ policy resolvers; Qt banner/disconnect-card wiring is catch-up (no caps-supervisor surface in src/).
+
+Landed: C430 contract (typed CapabilityGoneException/PermanentFailure taxonomy, 404/410-only classification + exact messages; ErrorRecovery one-attempt *_GONE telemetry, no active-error/bug-report, cancellation rethrown; supervisor stale-seed/teardown-state guards, drop stale caps + env base, MAX_SEED_GONE_PROBES=6, disconnect+teardown on probe 7 (7 total fetches), probe-1 Error notice, base*2^probes doubling delay, success resets probes; refresh-task swallow + preserveEnvironment handoff; gone ExtEnvironment once/forgotten/never disconnects, ENV_FETCH_GONE; teardown clears cap URLs before job cancel; D-C430-1-D-C430-6); tools/capability_gone_harness.cpp (298 checks) + stub (pure, NO Qt/session/HTTP/socket verb); docs/C430-CAPABILITY-GONE-PARAMETERS.md; CMakeLists.txt target; README.md (158 harnesses / 19953 checks).
+
+Deliberately NOT declared: Qt/session/HTTP/socket verb (D-C430-1 — contract labelled, wiring catch-up); no widening of "gone" beyond 404/410 (D-C430-2). Base untouched (U-67); policy is a base candidate.
+
+Verified: capability_gone_harness 298/298 [ok]; full suite TOTAL 19953 [ok] across 158 harnesses (19655 cycle-429 baseline + 298 new — exact), 0 [FAIL], zero compile warnings (stub compiled once), all exits 0, unanchored [ok] grep, per-harness counts vs cycle 429 — only the new harness, no drift. Nothing downloaded; disk 67 GB at start.
+
+PENDING (honest, not faked): Qt 6 build (no Qt 6 on VM); base .so link (no C ABI export yet — contract only); Qt banner/disconnect/auto-relogin wiring; live seed-gone/ExtEnvironment-gone leg.

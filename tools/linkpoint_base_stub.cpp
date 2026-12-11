@@ -46140,5 +46140,188 @@ LpStatus lp_gpu_skin_mat_info(int32_t variant,
     return LP_OK;
 }
 
+/* ---- Mirror cycle 430: capability-gone (pure) ------------- */
+static const char* cap_gone_what(int32_t what) {
+    if (what == LP_CAP_GONE_SEED) return "Seed capability";
+    if (what == LP_CAP_GONE_EXT_ENVIRONMENT)
+        return "ExtEnvironment";
+    return nullptr;
+}
+LpStatus lp_cap_gone_classify(int32_t http_status,
+    int32_t what, LpCapGoneClassification* out) {
+    const char* w = cap_gone_what(what);
+    if (!out || !w) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->what = w;
+    out->is_capability_gone =
+        (http_status == LP_CAP_GONE_HTTP_NOT_FOUND ||
+         http_status == LP_CAP_GONE_HTTP_GONE) ? 1 : 0;
+    out->is_permanent_failure = out->is_capability_gone;
+    out->retryable = out->is_capability_gone ? 0 : 1;
+    out->failure_kind = out->is_capability_gone
+        ? LP_CAP_FAILURE_CAPABILITY_GONE
+        : LP_CAP_FAILURE_GENERIC;
+    return LP_OK;
+}
+LpStatus lp_cap_gone_message(int32_t http_status,
+    int32_t what, char* buf, size_t buf_len) {
+    const char* w = cap_gone_what(what);
+    if (!buf || !w) return LP_INVALID_ARGUMENT;
+    const int gone = http_status == LP_CAP_GONE_HTTP_NOT_FOUND ||
+                     http_status == LP_CAP_GONE_HTTP_GONE;
+    const int n = gone
+        ? std::snprintf(buf, buf_len,
+              "%s answered HTTP %d (capability gone)",
+              w, http_status)
+        : std::snprintf(buf, buf_len, "%s answered HTTP %d",
+              w, http_status);
+    if (n < 0 || (size_t)n >= buf_len)
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+LpStatus lp_cap_gone_recovery(int32_t failure_kind,
+    int32_t max_retries, LpCapGoneRecovery* out) {
+    if (!out || max_retries < 0) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    switch (failure_kind) {
+        case LP_CAP_FAILURE_CANCELLATION:
+            out->attempts = 1;
+            out->remove_from_queue = 1;
+            out->recompute_is_retrying = 1;
+            out->rethrow = 1;
+            return LP_OK;
+        case LP_CAP_FAILURE_PERMANENT:
+        case LP_CAP_FAILURE_CAPABILITY_GONE:
+            /* One attempt, *_GONE telemetry, no active-error /
+             * bug-report path — however large maxRetries is. */
+            out->attempts = 1;
+            out->remove_from_queue = 1;
+            out->recompute_is_retrying = 1;
+            out->telemetry = 1;
+            return LP_OK;
+        case LP_CAP_FAILURE_GENERIC:
+            out->attempts = max_retries;
+            out->retry = max_retries > 1 ? 1 : 0;
+            out->active_error = 1;
+            out->bug_report = 1;
+            out->telemetry = 1;
+            return LP_OK;
+        default: return LP_INVALID_ARGUMENT;
+    }
+}
+LpStatus lp_cap_gone_telemetry_code(const char* code,
+    char* buf, size_t buf_len) {
+    if (!code || !buf) return LP_INVALID_ARGUMENT;
+    const int n = std::snprintf(buf, buf_len, "%s_GONE", code);
+    if (n < 0 || (size_t)n >= buf_len)
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+LpStatus lp_cap_gone_telemetry_message(
+    const char* description, const char* error,
+    char* buf, size_t buf_len) {
+    if (!description || !error || !buf)
+        return LP_INVALID_ARGUMENT;
+    const int n = std::snprintf(buf, buf_len,
+        "%s cannot succeed by retrying: %s",
+        description, error);
+    if (n < 0 || (size_t)n >= buf_len)
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+LpStatus lp_cap_gone_supervisor_step(int32_t seed_matches,
+    int32_t conn_state, int32_t probes_before,
+    int64_t base_backoff_ms, LpCapGoneSupervisorStep* out) {
+    if (!out || probes_before < 0 || base_backoff_ms < 0 ||
+        conn_state < LP_CAP_GONE_CONNECTED ||
+        conn_state > LP_CAP_GONE_OTHER)
+        return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->probes_after = probes_before;
+    if (!seed_matches) {
+        out->action = LP_CAP_GONE_IGNORE_STALE_SEED;
+        return LP_OK;
+    }
+    if (conn_state == LP_CAP_GONE_DISCONNECTED ||
+        conn_state == LP_CAP_GONE_LOGGING_OUT) {
+        out->action = LP_CAP_GONE_IGNORE_TEARDOWN_STATE;
+        return LP_OK;
+    }
+    out->clear_capabilities = 1;
+    out->clear_environment_base = 1;
+    out->probes_after = probes_before + 1;
+    out->telemetry = 1;
+    if (out->probes_after > LP_CAP_GONE_MAX_SEED_PROBES) {
+        out->action = LP_CAP_GONE_DISCONNECT_RELOGIN;
+        out->notice = LP_CAP_GONE_NOTICE_DISCONNECTED;
+        out->notice_text =
+            "The region's capabilities expired and could "
+            "not be restored";
+        out->teardown = 1;
+        return LP_OK;
+    }
+    out->action = LP_CAP_GONE_REPROBE;
+    out->continue_loop = 1;
+    if (out->probes_after == 1) {
+        out->notice = LP_CAP_GONE_NOTICE_ERROR;
+        out->notice_text =
+            "The region's capabilities expired; trying to "
+            "restore them\xe2\x80\xa6";
+    }
+    if (base_backoff_ms > 0) {
+        /* Android: delay(base * (1L shl probes)). */
+        out->delay_ms =
+            base_backoff_ms * (int64_t(1) << out->probes_after);
+    }
+    return LP_OK;
+}
+LpStatus lp_cap_gone_seed_success_probes(int32_t* out_probes) {
+    if (!out_probes) return LP_INVALID_ARGUMENT;
+    *out_probes = 0;
+    return LP_OK;
+}
+LpStatus lp_cap_gone_supervisor_telemetry(int32_t probe,
+    char* buf, size_t buf_len) {
+    if (!buf || probe < 1) return LP_INVALID_ARGUMENT;
+    const int n = std::snprintf(buf, buf_len,
+        "Seed capability is gone (probe %d/%d)",
+        probe, LP_CAP_GONE_MAX_SEED_PROBES);
+    if (n < 0 || (size_t)n >= buf_len)
+        return LP_INVALID_ARGUMENT;
+    return LP_OK;
+}
+LpStatus lp_cap_gone_refresh_handoff(
+    LpCapGoneRefreshHandoff* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->swallow = 1;
+    out->restart_caps = 1;
+    out->preserve_environment = 1;
+    return LP_OK;
+}
+LpStatus lp_cap_gone_environment_step(int32_t base_matches,
+    LpCapGoneEnvironmentStep* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->forget_environment_base = base_matches ? 1 : 0;
+    out->keep_current_environment = 1;
+    out->telemetry = 1;
+    out->telemetry_category = "environment";
+    out->telemetry_code = "ENV_FETCH_GONE";
+    out->telemetry_message =
+        "ExtEnvironment capability is gone; keeping the "
+        "current environment";
+    return LP_OK;
+}
+LpStatus lp_cap_gone_teardown(LpCapGoneTeardown* out) {
+    if (!out) return LP_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof(*out));
+    out->clear_capabilities = 1;
+    out->clear_environment_base = 1;
+    out->clear_seed_capability = 1;
+    out->clear_circuit_code = 1;
+    out->before_job_cancel = 1;
+    return LP_OK;
+}
 
 } // extern "C"

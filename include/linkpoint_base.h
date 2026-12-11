@@ -58412,6 +58412,192 @@ typedef struct LpGpuSkinMatInfo {
 LpStatus lp_gpu_skin_mat_info(int32_t variant,
     LpGpuSkinMatInfo* out);
 
+/* ==================================================================
+ * Mirror cycle 430 (Dec 10, 2026) — seed / ExtEnvironment
+ * 404/410 is capability-gone, not a retryable crash
+ * (Android 4fb59a32d6fb8802cef253ec697e024f4da0313d,
+ * 5 files +187/-4: ViewerSession.kt, net/Caps.kt,
+ * net/ErrorRecoveryManager.kt + ErrorRecoveryTest /
+ * SessionRobustnessTest vectors).
+ *
+ * A simulator answering 404/410 for the seed capability has
+ * deleted the whole cap set for that sim session (region
+ * restart, agent re-established elsewhere, duplicate login)
+ * while the UDP circuit stays up. Retrying the dead URL can
+ * never succeed; only a fresh seed (re-login / new region
+ * entry) or the sim re-creating the caps at the same seed
+ * restores them. Pure resolvers computed FOR REAL by the
+ * stub; NO Qt/session/HTTP/socket verb is declared
+ * (D-C430-1 — src/ has a seedCapability field on the login
+ * result but no caps supervisor / error-recovery surface;
+ * contract labelled, wiring is catch-up). Base untouched
+ * (U-67); this policy is a base candidate (D-C430-6).
+ * ================================================================== */
+#define LP_CAP_GONE_HTTP_NOT_FOUND 404
+#define LP_CAP_GONE_HTTP_GONE 410
+/* Seed-gone re-probes (backoff doubles each time) before
+ * disconnecting for re-login. Disconnect fires when the
+ * probe count EXCEEDS this, so a permanently-gone seed is
+ * fetched 1 + 6 = 7 times total (Android test vector). */
+#define LP_CAP_GONE_MAX_SEED_PROBES 6
+#define LP_CAP_GONE_TOTAL_SEED_FETCHES 7
+/* Seed POST and ExtEnvironment GET timeout, unchanged. */
+#define LP_CAP_GONE_FETCH_TIMEOUT_MS 30000
+
+/* Which capability answered. The `what` strings are the
+ * exact Android CapabilityGoneException subjects. */
+typedef enum LpCapGoneWhat {
+    LP_CAP_GONE_SEED = 0,          /* "Seed capability" */
+    LP_CAP_GONE_EXT_ENVIRONMENT = 1 /* "ExtEnvironment" */
+} LpCapGoneWhat;
+
+/* Typed failure taxonomy: CapabilityGoneException extends
+ * PermanentFailureException extends IOException. A generic
+ * non-OK HTTP status stays a plain (retryable) IOException;
+ * cancellation is rethrown before either catch. */
+typedef enum LpCapFailureKind {
+    LP_CAP_FAILURE_GENERIC = 0,
+    LP_CAP_FAILURE_PERMANENT = 1,
+    LP_CAP_FAILURE_CAPABILITY_GONE = 2,
+    LP_CAP_FAILURE_CANCELLATION = 3
+} LpCapFailureKind;
+
+typedef struct LpCapGoneClassification {
+    int32_t is_capability_gone; /* status 404 or 410 */
+    int32_t is_permanent_failure; /* gone => permanent */
+    int32_t retryable;          /* gone => 0, else 1 */
+    int32_t failure_kind;       /* LpCapFailureKind */
+    const char* what;           /* exact subject string */
+} LpCapGoneClassification;
+/* Classify one HTTP answer from a capability URL. Only
+ * 404/410 are capability-gone; every other non-OK status
+ * keeps the pre-existing generic-IOException path. */
+LpStatus lp_cap_gone_classify(int32_t http_status,
+    int32_t what, LpCapGoneClassification* out);
+/* Exact exception message: "<what> answered HTTP <status>
+ * (capability gone)" for 404/410; the generic form is
+ * "<what> answered HTTP <status>". Writes NUL-terminated
+ * into buf; LP_INVALID_ARGUMENT on NULL/short buf. */
+LpStatus lp_cap_gone_message(int32_t http_status,
+    int32_t what, char* buf, size_t buf_len);
+
+/* ErrorRecoveryManager handling of one failed retry task. */
+typedef struct LpCapGoneRecovery {
+    int32_t attempts;        /* permanent: exactly 1 */
+    int32_t retry;           /* permanent: 0 */
+    int32_t remove_from_queue;
+    int32_t recompute_is_retrying;
+    int32_t active_error;    /* permanent: 0 (no bug report) */
+    int32_t bug_report;      /* permanent: 0 */
+    int32_t telemetry;       /* permanent: 1, "<code>_GONE" */
+    int32_t rethrow;         /* cancellation: 1 */
+} LpCapGoneRecovery;
+LpStatus lp_cap_gone_recovery(int32_t failure_kind,
+    int32_t max_retries, LpCapGoneRecovery* out);
+/* Telemetry code "<code>_GONE" (e.g. CAPS_FETCH_GONE) and
+ * message "<description> cannot succeed by retrying:
+ * <error>" — exact Android formats. */
+LpStatus lp_cap_gone_telemetry_code(const char* code,
+    char* buf, size_t buf_len);
+LpStatus lp_cap_gone_telemetry_message(
+    const char* description, const char* error,
+    char* buf, size_t buf_len);
+
+/* Caps-supervisor step after one CapabilityGoneException
+ * from the seed fetch. State values mirror the Android
+ * ConnectionState names the supervisor checks. */
+typedef enum LpCapGoneConnState {
+    LP_CAP_GONE_CONNECTED = 0,
+    LP_CAP_GONE_DISCONNECTED = 1,
+    LP_CAP_GONE_LOGGING_OUT = 2,
+    LP_CAP_GONE_OTHER = 3
+} LpCapGoneConnState;
+typedef enum LpCapGoneSupervisorAction {
+    LP_CAP_GONE_IGNORE_STALE_SEED = 0,
+    LP_CAP_GONE_IGNORE_TEARDOWN_STATE = 1,
+    LP_CAP_GONE_REPROBE = 2,
+    LP_CAP_GONE_DISCONNECT_RELOGIN = 3
+} LpCapGoneSupervisorAction;
+typedef enum LpCapGoneNotice {
+    LP_CAP_GONE_NOTICE_NONE = 0,
+    LP_CAP_GONE_NOTICE_ERROR = 1,       /* probe 1 only */
+    LP_CAP_GONE_NOTICE_DISCONNECTED = 2 /* probes exceeded */
+} LpCapGoneNotice;
+typedef struct LpCapGoneSupervisorStep {
+    int32_t action;          /* LpCapGoneSupervisorAction */
+    int32_t probes_after;    /* incremented before checks */
+    int32_t clear_capabilities; /* stale caps dropped */
+    int32_t clear_environment_base;
+    int32_t telemetry;       /* caps / CAPS_FETCH_GONE */
+    int32_t notice;          /* LpCapGoneNotice */
+    const char* notice_text; /* exact string or NULL */
+    int64_t delay_ms;        /* base * 2^probes, 0 if base 0 */
+    int32_t teardown;        /* disconnect-for-relogin path */
+    int32_t continue_loop;   /* re-probe the same seed */
+} LpCapGoneSupervisorStep;
+/* Order is Android's: stale-seed check first, then
+ * DISCONNECTED/LOGGING_OUT, then drop caps + env base,
+ * count the probe, telemeter, disconnect+teardown when
+ * probes > LP_CAP_GONE_MAX_SEED_PROBES, Error notice on
+ * probe 1 only, else delay base*(1<<probes) when base > 0
+ * and continue. A successful seed fetch resets the probe
+ * count to 0 (lp_cap_gone_seed_success_probes). */
+LpStatus lp_cap_gone_supervisor_step(int32_t seed_matches,
+    int32_t conn_state, int32_t probes_before,
+    int64_t base_backoff_ms, LpCapGoneSupervisorStep* out);
+LpStatus lp_cap_gone_seed_success_probes(int32_t* out_probes);
+/* Exact supervisor telemetry: category "caps", code
+ * "CAPS_FETCH_GONE", message "Seed capability is gone
+ * (probe <n>/6)". */
+LpStatus lp_cap_gone_supervisor_telemetry(int32_t probe,
+    char* buf, size_t buf_len);
+/* A CapabilityGoneException inside a caps-refresh retry
+ * task (event-queue restart / refresh) is swallowed and
+ * handed back to the supervisor: restart caps with
+ * preserveEnvironment = true, no telemetry of its own. */
+typedef struct LpCapGoneRefreshHandoff {
+    int32_t swallow;
+    int32_t restart_caps;
+    int32_t preserve_environment;
+    int32_t telemetry;
+    int32_t disconnect;
+} LpCapGoneRefreshHandoff;
+LpStatus lp_cap_gone_refresh_handoff(
+    LpCapGoneRefreshHandoff* out);
+
+/* Gone ExtEnvironment: fetched once, forgotten, never
+ * disconnects; fallback/fixed environment stays. The env
+ * base is forgotten only when it is still the base that
+ * was fetched (a later caps refresh installs a fresh one).
+ * Telemetry: category "environment", code
+ * "ENV_FETCH_GONE", exact message below. */
+typedef struct LpCapGoneEnvironmentStep {
+    int32_t forget_environment_base;
+    int32_t retry;           /* 0 — dead URL never retried */
+    int32_t disconnect;      /* 0 — environment is optional */
+    int32_t keep_current_environment;
+    int32_t telemetry;
+    const char* telemetry_category; /* "environment" */
+    const char* telemetry_code;     /* "ENV_FETCH_GONE" */
+    const char* telemetry_message;
+} LpCapGoneEnvironmentStep;
+LpStatus lp_cap_gone_environment_step(int32_t base_matches,
+    LpCapGoneEnvironmentStep* out);
+
+/* Teardown clears capability URLs so a later login (or a
+ * still-running fetch) cannot reuse a dead session's caps:
+ * capabilities emptied + environment base forgotten,
+ * alongside the pre-existing seed/circuit clearing and
+ * BEFORE job cancellation. */
+typedef struct LpCapGoneTeardown {
+    int32_t clear_capabilities;
+    int32_t clear_environment_base;
+    int32_t clear_seed_capability;
+    int32_t clear_circuit_code;
+    int32_t before_job_cancel;
+} LpCapGoneTeardown;
+LpStatus lp_cap_gone_teardown(LpCapGoneTeardown* out);
+
 }
 #endif
 
