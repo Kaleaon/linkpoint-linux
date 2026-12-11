@@ -19,6 +19,7 @@
 #include "linkpoint_linux/RlvaEngine.h"
 #include "linkpoint_linux/LocalizationCatalog.h"
 #include "linkpoint_linux/LocalizationCallSites.h"
+#include "linkpoint_linux/Math.h"
 
 #include <algorithm>
 #include <cctype>
@@ -30652,9 +30653,8 @@ int lp_aurora_settings_normalize(const LpAuroraRenderSettings* in,
 }
 
 float lp_aurora_smoothstep(float edge0, float edge1, float x) {
-    if (edge0 == edge1) return x < edge0 ? 0.0f : 1.0f;
-    float t = aurora_clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
-    return t * t * (3.0f - 2.0f * t);
+    /* Cycle 459 dedupe: identical semantics to canonical. */
+    return linkpoint::math::smoothstep(edge0, edge1, x);
 }
 
 int lp_aurora_is_underwater(float eye_z, float water_height) {
@@ -53432,5 +53432,36 @@ LpStatus lp_c458_callsite_plan(int32_t a,int32_t b,int32_t c,
  if(!out_ok)return LP_INVALID_ARGUMENT;
  *out_ok=linkpoint::l10n::callSitePlanOk(a,b,c,d,e,f,g,h2)?1:0;
  return LP_OK;}
+
+
+namespace { using namespace linkpoint::math;
+Vec3 c459v(LpVec3 a){return {a.x,a.y,a.z};}
+LpVec3 c459o(Vec3 a){return {a.x,a.y,a.z};}
+Quat c459q(LpQuat a){return {a.x,a.y,a.z,a.w};}
+LpQuat c459qo(Quat a){return {a.x,a.y,a.z,a.w};} }
+LpStatus lp_c459_vec3_add(LpVec3 a,LpVec3 b,LpVec3*out){if(!out)return LP_INVALID_ARGUMENT;*out=c459o(c459v(a)+c459v(b));return LP_OK;}
+LpStatus lp_c459_vec3_sub(LpVec3 a,LpVec3 b,LpVec3*out){if(!out)return LP_INVALID_ARGUMENT;*out=c459o(c459v(a)-c459v(b));return LP_OK;}
+LpStatus lp_c459_vec3_scale(LpVec3 a,float s,LpVec3*out){if(!out)return LP_INVALID_ARGUMENT;*out=c459o(c459v(a)*s);return LP_OK;}
+LpStatus lp_c459_vec3_dot(LpVec3 a,LpVec3 b,float*out){if(!out)return LP_INVALID_ARGUMENT;*out=c459v(a).dot(c459v(b));return LP_OK;}
+LpStatus lp_c459_vec3_cross(LpVec3 a,LpVec3 b,LpVec3*out){if(!out)return LP_INVALID_ARGUMENT;*out=c459o(c459v(a).cross(c459v(b)));return LP_OK;}
+LpStatus lp_c459_vec3_length(LpVec3 a,float*out){if(!out)return LP_INVALID_ARGUMENT;*out=c459v(a).length();return LP_OK;}
+LpStatus lp_c459_vec3_normalized(const LpVec3*a,float eps,LpVec3 fb,LpVec3*out){if(!a||!out)return LP_INVALID_ARGUMENT;*out=c459o(c459v(*a).normalized(eps,c459v(fb)));return LP_OK;}
+LpStatus lp_c459_quat_mul(LpQuat a,LpQuat b,LpQuat*out){if(!out)return LP_INVALID_ARGUMENT;*out=c459qo(c459q(a)*c459q(b));return LP_OK;}
+LpStatus lp_c459_quat_rotate(LpQuat q,LpVec3 v,LpVec3*out){if(!out)return LP_INVALID_ARGUMENT;*out=c459o(c459q(q).rotate(c459v(v)));return LP_OK;}
+LpStatus lp_c459_quat_inverse(LpQuat q,LpQuat*out){if(!out)return LP_INVALID_ARGUMENT;*out=c459qo(c459q(q).inverse());return LP_OK;}
+LpStatus lp_c459_quat_normalized(const LpQuat*q,float eps,LpQuat fb,LpQuat*out){if(!q||!out)return LP_INVALID_ARGUMENT;*out=c459qo(c459q(*q).normalized(eps,c459q(fb)));return LP_OK;}
+LpStatus lp_c459_quat_from_packed(float x,float y,float z,LpQuat*out){if(!out)return LP_INVALID_ARGUMENT;*out=c459qo(Quat::fromPacked(x,y,z));return LP_OK;}
+LpStatus lp_c459_quat_around_z(float angle,LpQuat*out){if(!out)return LP_INVALID_ARGUMENT;*out=c459qo(Quat::aroundZ(angle));return LP_OK;}
+LpStatus lp_c459_smoothstep(float e0,float e1,float x,float*out){if(!out)return LP_INVALID_ARGUMENT;*out=smoothstep(e0,e1,x);return LP_OK;}
+LpStatus lp_c459_compose_trs(LpVec3 pos,LpQuat rot,float sx,float sy,float sz,float*out){if(!out)return LP_INVALID_ARGUMENT;composeTrsMatrix(c459v(pos),c459q(rot),sx,sy,sz,out);return LP_OK;}
+LpStatus lp_c459_normalize_vec3_array(float*v,int32_t n,float eps,LpVec3 fb){if(!v||n<0)return LP_INVALID_ARGUMENT;normalizeVec3Array(v,(std::size_t)n,eps,c459v(fb));return LP_OK;}
+LpStatus lp_c459_compute_smooth_normals(const float*pos,int32_t pc,const int32_t*idx,int32_t ic,float eps,LpVec3 fb,const float*fbn,int32_t fbc,float*out){
+ if(!pos||!idx||!out||pc<0||ic<0||fbc<0)return LP_INVALID_ARGUMENT;
+ auto n=computeSmoothNormals(pos,(std::size_t)pc,idx,(std::size_t)ic,eps,c459v(fb),fbn,(std::size_t)fbc);
+ for(int32_t i=0;i<pc;i++)out[i]=n[(std::size_t)i];
+ return LP_OK;}
+LpStatus lp_c459_math_constant(int32_t index,int64_t*out){static const int64_t v[]={22,217,171,20};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c459_math_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/Math.h","math_harness","core/src/main/kotlin/app/linkpoint/core/scene/Math.kt"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c459_math_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
 
 } // extern "C"

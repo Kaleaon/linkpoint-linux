@@ -45,7 +45,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/HttpResponseCap.h
         include/linkpoint_linux/RlvaEngine.h
         include/linkpoint_linux/LocalizationCatalog.h
-        include/linkpoint_linux/LocalizationCallSites.h)
+        include/linkpoint_linux/LocalizationCallSites.h
+        include/linkpoint_linux/Math.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -3349,3 +3350,15 @@ add_executable(localization_call_sites_harness
     tools/localization_call_sites_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(localization_call_sites_harness PRIVATE include)
+
+# math_harness — mirror cycle 459 (Dec 11, 2026):
+# Android PR #116 centralized 3D math (Math.kt +
+# MathTest). Math.h pins exact semantics Qt-free;
+# aurora smoothstep deduped onto it. Reads real
+# stub/CMake from repo root; NO Qt build claimed.
+# CONTRACT CHECK ONLY (see
+# docs/C459-MATH-PARAMETERS.md).
+add_executable(math_harness
+    tools/math_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(math_harness PRIVATE include)

@@ -63057,6 +63057,34 @@ LpStatus lp_c458_callsite_plan(int32_t scan_analogue,
     int32_t shortcuts_untranslated, int32_t migrated_enumerated,
     int32_t qt_wiring_pending, int32_t* out_ok);
 
+/* ---- cycle 459 centralized 3D math (PR #116) ----
+ * Canonical Math.kt (4ea36fc3) exact in Qt-free
+ * include/linkpoint_linux/Math.h (D-C459-1..5);
+ * pure C ABI reusing LpVec3/LpQuat, computed for
+ * real by delegation. Vec3 eps 1e-12/+Z, Quat eps
+ * 1e-6/IDENTITY distinct. Qt/Filament wiring
+ * pending, not claimed. Base untouched. */
+LpStatus lp_c459_vec3_add(LpVec3 a,LpVec3 b,LpVec3*out);
+LpStatus lp_c459_vec3_sub(LpVec3 a,LpVec3 b,LpVec3*out);
+LpStatus lp_c459_vec3_scale(LpVec3 a,float s,LpVec3*out);
+LpStatus lp_c459_vec3_dot(LpVec3 a,LpVec3 b,float*out);
+LpStatus lp_c459_vec3_cross(LpVec3 a,LpVec3 b,LpVec3*out);
+LpStatus lp_c459_vec3_length(LpVec3 a,float*out);
+LpStatus lp_c459_vec3_normalized(const LpVec3*a,float eps,LpVec3 fallback,LpVec3*out);
+LpStatus lp_c459_quat_mul(LpQuat a,LpQuat b,LpQuat*out);
+LpStatus lp_c459_quat_rotate(LpQuat q,LpVec3 v,LpVec3*out);
+LpStatus lp_c459_quat_inverse(LpQuat q,LpQuat*out);
+LpStatus lp_c459_quat_normalized(const LpQuat*q,float eps,LpQuat fallback,LpQuat*out);
+LpStatus lp_c459_quat_from_packed(float x,float y,float z,LpQuat*out);
+LpStatus lp_c459_quat_around_z(float angle,LpQuat*out);
+LpStatus lp_c459_smoothstep(float edge0,float edge1,float x,float*out);
+LpStatus lp_c459_compose_trs(LpVec3 pos,LpQuat rot,float sx,float sy,float sz,float*out16);
+LpStatus lp_c459_normalize_vec3_array(float*vectors,int32_t count,float eps,LpVec3 fallback);
+LpStatus lp_c459_compute_smooth_normals(const float*positions,int32_t pos_count,const int32_t*indices,int32_t idx_count,float eps,LpVec3 fallback,const float*fallback_normals,int32_t fallback_count,float*out_normals);
+LpStatus lp_c459_math_constant(int32_t index,int64_t*out);
+LpStatus lp_c459_math_string(int32_t index,const char**out);
+LpStatus lp_c459_math_plan(int32_t vec_quat_exact,int32_t eps_defaults_distinct,int32_t smoothstep_guard,int32_t trs_column_major,int32_t array_in_place,int32_t normals_fallbacks,int32_t aurora_deduped,int32_t qt_wiring_pending,int32_t*out_ok);
+
 }
 #endif
 
