@@ -49,7 +49,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/Math.h
         include/linkpoint_linux/InventoryStreaming.h
         include/linkpoint_linux/ShoppingSheets.h
-        include/linkpoint_linux/SearchActions.h)
+        include/linkpoint_linux/SearchActions.h
+        include/linkpoint_linux/AgentPosition.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -3391,3 +3392,11 @@ add_executable(search_actions_harness
     tools/search_actions_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(search_actions_harness PRIVATE include)
+
+# agent_position_harness — mirror cycle 465:
+# Android PR #119 agentPosition decouple. Qt-free
+# contract; NO Qt build claimed (docs/C465-*).
+add_executable(agent_position_harness
+    tools/agent_position_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(agent_position_harness PRIVATE include)

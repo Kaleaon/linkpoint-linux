@@ -23,6 +23,7 @@
 #include "linkpoint_linux/InventoryStreaming.h"
 #include "linkpoint_linux/ShoppingSheets.h"
 #include "linkpoint_linux/SearchActions.h"
+#include "linkpoint_linux/AgentPosition.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53491,5 +53492,10 @@ LpStatus lp_c464_search_string(int32_t index,const char**out){static const char*
 LpStatus lp_c464_search_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::searchact::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
 LpStatus lp_c464_parcel_outcome(int32_t rlva,int32_t info,int64_t handle,int32_t sim,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::searchact::teleportToParcelDecision(rlva,info,"Plaza",sim?"Sim":"",0,0,0,handle).outcome;return LP_OK;}
 LpStatus lp_c464_fee_banner(int32_t m,int32_t o,int32_t fee,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::searchact::feeBannerVisible(m,o,fee)?1:0;return LP_OK;}
+LpStatus lp_c465_agentpos_constant(int32_t index,int64_t*out){static const int64_t v[]={100,10,10,4};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c465_agentpos_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/AgentPosition.h","agent_position_harness","docs/C465-AGENT-POSITION-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c465_agentpos_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::agentpos::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c465_agentpos_should_emit(int32_t has,int32_t dist_mm,int64_t elapsed,int32_t source,int32_t*out){if(!out||source<0||source>=4)return LP_INVALID_ARGUMENT;*out=linkpoint::agentpos::shouldEmit(has!=0,dist_mm/1000.f,elapsed,(linkpoint::agentpos::Source)source)?1:0;return LP_OK;}
+LpStatus lp_c465_agentpos_reader_scoped(int32_t reader,int32_t*out){if(!out||reader<0||reader>=10)return LP_INVALID_ARGUMENT;*out=linkpoint::agentpos::readerUsesPositionChannel((linkpoint::agentpos::Reader)reader)?1:0;return LP_OK;}
 
 } // extern "C"

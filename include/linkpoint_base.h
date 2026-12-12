@@ -63112,6 +63112,17 @@ LpStatus lp_c464_search_plan(int32_t host_scope,int32_t parcel_teleport,int32_t 
 LpStatus lp_c464_parcel_outcome(int32_t rlva_can,int32_t has_info,int64_t region_handle,int32_t sim_named,int32_t*out);
 LpStatus lp_c464_fee_banner(int32_t is_member,int32_t open_enrollment,int32_t fee,int32_t*out);
 
+/* ---- cycle 465 agentPosition decouple (PR #119) ----
+ * Exact Qt-free in include/linkpoint_linux/AgentPosition.h
+ * (D-C465-1..6): separate position channel vs static region
+ * metadata, null reset, 100ms/0.01m, scoped readers.
+ * Qt wiring pending. */
+LpStatus lp_c465_agentpos_constant(int32_t index,int64_t*out);
+LpStatus lp_c465_agentpos_string(int32_t index,const char**out);
+LpStatus lp_c465_agentpos_plan(int32_t separate_channel,int32_t static_region,int32_t null_reset,int32_t immediate_sources,int32_t cadence_threshold,int32_t scoped_readers,int32_t walk_no_metadata,int32_t qt_pending,int32_t*out_ok);
+LpStatus lp_c465_agentpos_should_emit(int32_t has_current,int32_t dist_mm,int64_t elapsed_ms,int32_t source,int32_t*out);
+LpStatus lp_c465_agentpos_reader_scoped(int32_t reader,int32_t*out);
+
 }
 #endif
 
