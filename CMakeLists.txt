@@ -3489,3 +3489,11 @@ add_executable(entity_a11y_harness
     tools/entity_a11y_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(entity_a11y_harness PRIVATE include)
+
+# design_tokens_harness — mirror cycle 478:
+# Android PR #235 design-token codegen / 62x21 catalogue.
+# Qt-free contract; NO Qt build claimed (docs/C478-*).
+add_executable(design_tokens_harness
+    tools/design_tokens_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(design_tokens_harness PRIVATE include)

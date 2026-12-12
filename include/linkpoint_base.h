@@ -63245,6 +63245,18 @@ LpStatus lp_c477_entitya11y_kind(int32_t is_friend,int32_t is_muted,int32_t*out)
 LpStatus lp_c477_entitya11y_label(int32_t has_action,int32_t has_entity,int32_t has_fallback,int32_t*out);
 LpStatus lp_c477_entitya11y_badge(int32_t tone,int32_t*out);
 
+/* ---- cycle 478 design tokens (PR #235) ----
+ * Exact Qt-free in include/linkpoint_linux/DesignTokens.h
+ * (D-C478-1..6): 62x21 catalogue contract, explicit surface
+ * tokens, sRGB contrast search. PR #292/#304/#259 queued. */
+LpStatus lp_c478_designtokens_constant(int32_t index,int64_t*out);
+LpStatus lp_c478_designtokens_string(int32_t index,const char**out);
+LpStatus lp_c478_designtokens_plan(int32_t codegen,int32_t packs,int32_t palettes,int32_t surfaces,int32_t srgb,int32_t desktop,int32_t no_copy,int32_t credits,int32_t*out_ok);
+LpStatus lp_c478_designtokens_family(int32_t family,int32_t canonical_only,int32_t*out);
+LpStatus lp_c478_designtokens_resolve(int32_t which,int32_t*out);
+LpStatus lp_c478_designtokens_surface(int32_t force_void,int32_t*out);
+LpStatus lp_c478_designtokens_srgb(int32_t*out);
+
 }
 #endif
 
