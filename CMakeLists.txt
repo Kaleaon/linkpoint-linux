@@ -3658,3 +3658,10 @@ add_executable(inventory_batch_fetch_harness
     tools/inventory_batch_fetch_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(inventory_batch_fetch_harness PRIVATE include)
+
+# avatar_version_cache_harness — mirror cycle 501:
+# PR #292 avatar BoM/ARC/VisualParams version cache. Qt-free.
+add_executable(avatar_version_cache_harness
+    tools/avatar_version_cache_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(avatar_version_cache_harness PRIVATE include)

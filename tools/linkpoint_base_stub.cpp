@@ -57,6 +57,7 @@
 #include "linkpoint_linux/FlowReflow.h"
 #include "linkpoint_linux/RecentGive.h"
 #include "linkpoint_linux/InventoryBatchFetch.h"
+#include "linkpoint_linux/AvatarVersionCache.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53720,4 +53721,8 @@ LpStatus lp_c500_batch_constant(int32_t index,int64_t*out){if(!out)return LP_INV
 LpStatus lp_c500_batch_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/InventoryBatchFetch.h","inventory_batch_fetch_harness","docs/C500-INVENTORY-BATCH-FETCH-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c500_batch_decision(int32_t folders,int32_t,int32_t,int32_t,int32_t*out){if(!out||folders<0)return LP_INVALID_ARGUMENT;*out=linkpoint::invbatch::postCountFor(folders);return LP_OK;}
 LpStatus lp_c500_batch_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::invbatch::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c501_avcache_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={-1,-2,-3,8,10,868};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c501_avcache_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/AvatarVersionCache.h","avatar_version_cache_harness","docs/C501-AVATAR-VERSION-CACHE-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c501_avcache_decision(int32_t structural,int32_t cached_structural,int32_t,int32_t,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::avcache::FrameInputs f;f.structural=cached_structural;auto t=linkpoint::avcache::storeTokens(f);f.structural=structural;*out=linkpoint::avcache::bomDirty(t,f)?1:0;return LP_OK;}
+LpStatus lp_c501_avcache_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::avcache::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
 } // extern "C"
