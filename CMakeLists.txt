@@ -3672,3 +3672,10 @@ add_executable(login_seed_caps_harness
     tools/login_seed_caps_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(login_seed_caps_harness PRIVATE include)
+
+# mouselook_pitch_harness — mirror cycle 504:
+# Android PR #324 mouselook pitch normalization. Qt-free.
+add_executable(mouselook_pitch_harness
+    tools/mouselook_pitch_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(mouselook_pitch_harness PRIVATE include)

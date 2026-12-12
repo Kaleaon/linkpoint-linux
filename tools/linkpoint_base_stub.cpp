@@ -59,6 +59,7 @@
 #include "linkpoint_linux/InventoryBatchFetch.h"
 #include "linkpoint_linux/AvatarVersionCache.h"
 #include "linkpoint_linux/LoginSeedCaps.h"
+#include "linkpoint_linux/MouselookPitch.h"
 
 #include <algorithm>
 #include <cctype>
@@ -41580,6 +41581,15 @@ static void c415_clear(LpCameraRigState* s) {
     s->free_offset[0] = s->free_offset[1] =
         s->free_offset[2] = 0.0f;
 }
+/* Cycle 504 (PR #324): the one mode-set site; converts
+ * pitch across the MOUSELOOK boundary exactly once
+ * (D-C504-1). Raw restores assign mode+pitch directly. */
+static void c504_set_mode(LpCameraRigState* s, int32_t next) {
+    s->pitch = linkpoint::mlpitch::convertOnModeChange(
+        (linkpoint::mlpitch::Mode)s->mode,
+        (linkpoint::mlpitch::Mode)next, s->pitch);
+    s->mode = next;
+}
 
 
 const char* lp_camera_rig_mode_label(int32_t mode) {
@@ -41635,11 +41645,9 @@ LpStatus lp_camera_rig_orbit(const LpCameraRigState* in,
     if (!in || !out) return LP_INVALID_ARGUMENT;
     *out = *in;
     out->yaw = lp_camera_rig_wrap_angle(in->yaw + delta_yaw);
-    const float lo = in->mode == LP_CAMERA_RIG_MOUSELOOK
-        ? LP_CAMERA_RIG_MOUSELOOK_PITCH_MIN_RAD
-        : LP_CAMERA_RIG_PITCH_MIN_RAD;
-    out->pitch = c415_clamp(in->pitch + delta_pitch, lo,
-                            LP_CAMERA_RIG_PITCH_MAX_RAD);
+    out->pitch = linkpoint::mlpitch::orbitPitch(
+        (linkpoint::mlpitch::Mode)in->mode, in->pitch,
+        delta_pitch);
     return LP_OK;
 }
 
@@ -41649,7 +41657,7 @@ LpStatus lp_camera_rig_pan(const LpCameraRigState* in,
     if (!in || !out) return LP_INVALID_ARGUMENT;
     *out = *in;
     if (out->mode != LP_CAMERA_RIG_FREE_PAN) {
-        out->mode = LP_CAMERA_RIG_FREE_PAN;
+        c504_set_mode(out, LP_CAMERA_RIG_FREE_PAN);
         out->free_offset[0] = out->free_offset[1] =
             out->free_offset[2] = 0.0f;
     }
@@ -41678,7 +41686,7 @@ LpStatus lp_camera_rig_handle_drag(const LpCameraRigState* in,
     }
     return lp_camera_rig_orbit(
         in, -delta_x_px * LP_CAMERA_RIG_DRAG_YAW_PER_PX,
-        delta_y_px * LP_CAMERA_RIG_DRAG_PITCH_PER_PX, out);
+        -delta_y_px * LP_CAMERA_RIG_DRAG_PITCH_PER_PX, out);
 }
 
 LpStatus lp_camera_rig_zoom(const LpCameraRigState* in,
@@ -41688,7 +41696,7 @@ LpStatus lp_camera_rig_zoom(const LpCameraRigState* in,
     *out = *in;
     if (in->mode == LP_CAMERA_RIG_MOUSELOOK) {
         if (delta_m > 0.2f) {
-            out->mode = LP_CAMERA_RIG_ORBIT;
+            c504_set_mode(out, LP_CAMERA_RIG_ORBIT);
             out->locked_yaw_offset = 0.0f;
             out->distance = 2.5f;
         }
@@ -41699,7 +41707,7 @@ LpStatus lp_camera_rig_zoom(const LpCameraRigState* in,
         LP_CAMERA_RIG_MAX_DISTANCE_M);
     if (out->distance <= LP_CAMERA_RIG_MIN_DISTANCE_M + 0.05f &&
         delta_m < 0.0f && in->mode == LP_CAMERA_RIG_ORBIT) {
-        out->mode = LP_CAMERA_RIG_MOUSELOOK;
+        c504_set_mode(out, LP_CAMERA_RIG_MOUSELOOK);
         out->locked_yaw_offset = 0.0f;
     }
     return LP_OK;
@@ -41710,7 +41718,7 @@ LpStatus lp_camera_rig_enter_movement_follow(
     LpCameraRigState* out) {
     if (!in || !out) return LP_INVALID_ARGUMENT;
     *out = *in;
-    out->mode = LP_CAMERA_RIG_ORBIT;
+    c504_set_mode(out, LP_CAMERA_RIG_ORBIT);
     c415_clear(out);
     out->locked_yaw_offset = 0.0f;
     out->yaw = lp_camera_rig_wrap_angle(avatar_yaw);
@@ -41721,7 +41729,7 @@ LpStatus lp_camera_rig_enter_camera_only_orbit(
     const LpCameraRigState* in, LpCameraRigState* out) {
     if (!in || !out) return LP_INVALID_ARGUMENT;
     *out = *in;
-    out->mode = LP_CAMERA_RIG_FOCUS;
+    c504_set_mode(out, LP_CAMERA_RIG_FOCUS);
     c415_clear(out);
     return LP_OK;
 }
@@ -41731,7 +41739,7 @@ LpStatus lp_camera_rig_enter_camera_only_pan(
     if (!in || !out) return LP_INVALID_ARGUMENT;
     *out = *in;
     if (out->mode != LP_CAMERA_RIG_FREE_PAN) {
-        out->mode = LP_CAMERA_RIG_FREE_PAN;
+        c504_set_mode(out, LP_CAMERA_RIG_FREE_PAN);
         c415_clear(out);
     }
     return LP_OK;
@@ -41744,16 +41752,10 @@ LpStatus lp_camera_rig_toggle_mouselook(
     c415_clear(out);
     out->locked_yaw_offset = 0.0f;
     if (in->mode == LP_CAMERA_RIG_MOUSELOOK) {
-        out->mode = LP_CAMERA_RIG_ORBIT;
+        c504_set_mode(out, LP_CAMERA_RIG_ORBIT);
         if (out->distance < 4.5f) out->distance = 4.5f;
-        out->pitch = c415_clamp(in->pitch,
-            LP_CAMERA_RIG_PITCH_MIN_RAD,
-            LP_CAMERA_RIG_PITCH_MAX_RAD);
     } else {
-        out->mode = LP_CAMERA_RIG_MOUSELOOK;
-        out->pitch = c415_clamp(in->pitch,
-            -LP_CAMERA_RIG_TOGGLE_PITCH_LIMIT_RAD,
-            LP_CAMERA_RIG_TOGGLE_PITCH_LIMIT_RAD);
+        c504_set_mode(out, LP_CAMERA_RIG_MOUSELOOK);
     }
     return LP_OK;
 }
@@ -41766,13 +41768,13 @@ LpStatus lp_camera_rig_cycle_mode(const LpCameraRigState* in,
     *out = *in;
     switch (in->mode) {
         case LP_CAMERA_RIG_ORBIT:
-            out->mode = LP_CAMERA_RIG_FOCUS; break;
+            c504_set_mode(out, LP_CAMERA_RIG_FOCUS); break;
         case LP_CAMERA_RIG_FOCUS:
-            out->mode = LP_CAMERA_RIG_FREE_PAN; break;
+            c504_set_mode(out, LP_CAMERA_RIG_FREE_PAN); break;
         case LP_CAMERA_RIG_FREE_PAN:
-            out->mode = LP_CAMERA_RIG_MOUSELOOK; break;
+            c504_set_mode(out, LP_CAMERA_RIG_MOUSELOOK); break;
         case LP_CAMERA_RIG_MOUSELOOK:
-            out->mode = LP_CAMERA_RIG_ORBIT; break;
+            c504_set_mode(out, LP_CAMERA_RIG_ORBIT); break;
         default: return LP_INVALID_ARGUMENT;
     }
     c415_clear(out);
@@ -41780,10 +41782,6 @@ LpStatus lp_camera_rig_cycle_mode(const LpCameraRigState* in,
         out->locked_yaw_offset = 0.0f;
         if (has_avatar_yaw)
             out->yaw = lp_camera_rig_wrap_angle(avatar_yaw);
-        if (out->mode == LP_CAMERA_RIG_MOUSELOOK)
-            out->pitch = c415_clamp(in->pitch,
-                -LP_CAMERA_RIG_TOGGLE_PITCH_LIMIT_RAD,
-                LP_CAMERA_RIG_TOGGLE_PITCH_LIMIT_RAD);
     }
     return LP_OK;
 }
@@ -41797,10 +41795,10 @@ LpStatus lp_camera_rig_snap_to_preset(
     *out = *in;
     c415_clear(out);
     if (p.decouples) {
-        out->mode = LP_CAMERA_RIG_FOCUS;
+        c504_set_mode(out, LP_CAMERA_RIG_FOCUS);
         out->locked_yaw_offset = 0.0f;
     } else {
-        out->mode = LP_CAMERA_RIG_ORBIT;
+        c504_set_mode(out, LP_CAMERA_RIG_ORBIT);
         out->locked_yaw_offset = p.yaw;
     }
     out->yaw = lp_camera_rig_wrap_angle(avatar_yaw + p.yaw);
@@ -41821,10 +41819,10 @@ LpStatus lp_camera_rig_snap_to_custom_angle(
     *out = *in;
     c415_clear(out);
     if (angle->decouples_avatar) {
-        out->mode = LP_CAMERA_RIG_FOCUS;
+        c504_set_mode(out, LP_CAMERA_RIG_FOCUS);
         out->locked_yaw_offset = 0.0f;
     } else {
-        out->mode = LP_CAMERA_RIG_ORBIT;
+        c504_set_mode(out, LP_CAMERA_RIG_ORBIT);
         out->locked_yaw_offset =
             lp_camera_rig_wrap_angle(angle->yaw_offset_rad);
     }
@@ -41845,9 +41843,8 @@ LpStatus lp_camera_rig_capture_custom_angle(
     if (!in || !out) return LP_INVALID_ARGUMENT;
     out->yaw_offset_rad =
         lp_camera_rig_wrap_angle(in->yaw - avatar_yaw);
-    out->pitch_rad = c415_clamp(in->pitch,
-        LP_CAMERA_RIG_PITCH_MIN_RAD,
-        LP_CAMERA_RIG_PITCH_MAX_RAD);
+    out->pitch_rad = linkpoint::mlpitch::captureOrbitPitch(
+        (linkpoint::mlpitch::Mode)in->mode, in->pitch);
     out->distance_m = c415_clamp(in->distance,
         LP_CAMERA_RIG_MIN_DISTANCE_M,
         LP_CAMERA_RIG_MAX_DISTANCE_M);
@@ -41930,7 +41927,7 @@ LpStatus lp_camera_rig_reset_to_default(
     float avatar_yaw, LpCameraRigState* out) {
     if (!in || !out) return LP_INVALID_ARGUMENT;
     *out = *in;
-    out->mode = LP_CAMERA_RIG_ORBIT;
+    c504_set_mode(out, LP_CAMERA_RIG_ORBIT);
     c415_clear(out);
     out->locked_yaw_offset = 0.0f;
     out->distance = LP_CAMERA_RIG_DEFAULT_DISTANCE_M;
@@ -53730,4 +53727,8 @@ LpStatus lp_c503_caps_constant(int32_t index,int64_t*out){if(!out)return LP_INVA
 LpStatus lp_c503_caps_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LoginSeedCaps.h","login_seed_caps_harness","docs/C503-LOGIN-SEED-CAPS-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c503_caps_decision(int32_t kind,int32_t,int32_t,int32_t,int32_t*out){if(!out||kind<0||kind>4)return LP_INVALID_ARGUMENT;*out=linkpoint::logincaps::capFor((linkpoint::logincaps::ReplyKind)kind);return LP_OK;}
 LpStatus lp_c503_caps_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::logincaps::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c504_mlpitch_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={4,9,31,10};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c504_mlpitch_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/MouselookPitch.h","mouselook_pitch_harness","docs/C504-MOUSELOOK-PITCH-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c504_mlpitch_decision(int32_t prev,int32_t next,int32_t pitch_milli,int32_t,int32_t*out){if(!out||prev<0||prev>3||next<0||next>3)return LP_INVALID_ARGUMENT;float r=linkpoint::mlpitch::convertOnModeChange((linkpoint::mlpitch::Mode)prev,(linkpoint::mlpitch::Mode)next,pitch_milli/1000.0f);*out=(int32_t)std::lround(r*1000.0f);return LP_OK;}
+LpStatus lp_c504_mlpitch_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::mlpitch::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
 } // extern "C"

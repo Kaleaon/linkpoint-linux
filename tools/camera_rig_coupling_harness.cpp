@@ -380,7 +380,7 @@ int main() {
     rig.pitch = 1.4f;
     lp_camera_rig_toggle_mouselook(&rig, &out);
     check_int("toggle enter MOUSELOOK", out.mode, 1);
-    check_float("toggle enter pitch clamp 1.2", out.pitch, 1.2f);
+    check_float("toggle enter pitch -1.2 (c504)", out.pitch, -1.2f);
     lp_camera_rig_toggle_mouselook(&out, &out);
     check_int("toggle exit ORBIT", out.mode, 0);
     check_float("toggle exit distance floor 4.5", out.distance,
@@ -389,7 +389,7 @@ int main() {
     /* Orbit pitch clamps differ by mode; drag zero no-op;
      * pan entry preserves offset on re-enter. */
     lp_camera_rig_default_state(&rig);
-    lp_camera_rig_orbit(&rig, 0.0f, -2.0f, &out);
+    lp_camera_rig_orbit(&rig, 0.0f, 2.0f, &out);
     check_float("orbit pitch floor -0.45", out.pitch, -0.45f);
     rig.mode = LP_CAMERA_RIG_MOUSELOOK;
     lp_camera_rig_orbit(&rig, 0.0f, -2.0f, &out);
