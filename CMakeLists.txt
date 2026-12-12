@@ -50,7 +50,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/InventoryStreaming.h
         include/linkpoint_linux/ShoppingSheets.h
         include/linkpoint_linux/SearchActions.h
-        include/linkpoint_linux/AgentPosition.h)
+        include/linkpoint_linux/AgentPosition.h
+        include/linkpoint_linux/MaterialFreshness.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -3400,3 +3401,11 @@ add_executable(agent_position_harness
     tools/agent_position_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(agent_position_harness PRIVATE include)
+
+# material_freshness_harness — mirror cycle 466:
+# Android PR #120 pre-compile + freshness. Qt-free
+# contract; NO Qt build claimed (docs/C466-*).
+add_executable(material_freshness_harness
+    tools/material_freshness_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(material_freshness_harness PRIVATE include)

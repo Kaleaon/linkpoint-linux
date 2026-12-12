@@ -63123,6 +63123,16 @@ LpStatus lp_c465_agentpos_plan(int32_t separate_channel,int32_t static_region,in
 LpStatus lp_c465_agentpos_should_emit(int32_t has_current,int32_t dist_mm,int64_t elapsed_ms,int32_t source,int32_t*out);
 LpStatus lp_c465_agentpos_reader_scoped(int32_t reader,int32_t*out);
 
+/* ---- cycle 466 material pre-compile + freshness (PR #120) ----
+ * Exact Qt-free in include/linkpoint_linux/MaterialFreshness.h
+ * (D-C466-1..6): 20 canonical, 13 direct/7 fallback, no
+ * prefer-source, matc 81, desktop-Vulkan translation. */
+LpStatus lp_c466_matfresh_constant(int32_t index,int64_t*out);
+LpStatus lp_c466_matfresh_string(int32_t index,const char**out);
+LpStatus lp_c466_matfresh_plan(int32_t canonical,int32_t no_duplicates,int32_t precompiled,int32_t no_prefer_source,int32_t version_check,int32_t include_expansion,int32_t freshness_gate,int32_t desktop_translation,int32_t*out_ok);
+LpStatus lp_c466_matfresh_gate(int32_t script_exec,int32_t version_ok,int32_t sources,int32_t compile_ok,int32_t diff_clean,int32_t porcelain_clean,int32_t*out);
+LpStatus lp_c466_matfresh_mode(int32_t index,int32_t*out);
+
 }
 #endif
 

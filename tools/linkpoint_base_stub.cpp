@@ -24,6 +24,7 @@
 #include "linkpoint_linux/ShoppingSheets.h"
 #include "linkpoint_linux/SearchActions.h"
 #include "linkpoint_linux/AgentPosition.h"
+#include "linkpoint_linux/MaterialFreshness.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53498,4 +53499,9 @@ LpStatus lp_c465_agentpos_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e
 LpStatus lp_c465_agentpos_should_emit(int32_t has,int32_t dist_mm,int64_t elapsed,int32_t source,int32_t*out){if(!out||source<0||source>=4)return LP_INVALID_ARGUMENT;*out=linkpoint::agentpos::shouldEmit(has!=0,dist_mm/1000.f,elapsed,(linkpoint::agentpos::Source)source)?1:0;return LP_OK;}
 LpStatus lp_c465_agentpos_reader_scoped(int32_t reader,int32_t*out){if(!out||reader<0||reader>=10)return LP_INVALID_ARGUMENT;*out=linkpoint::agentpos::readerUsesPositionChannel((linkpoint::agentpos::Reader)reader)?1:0;return LP_OK;}
 
+LpStatus lp_c466_matfresh_constant(int32_t index,int64_t*out){static const int64_t v[]={20,13,7,81};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c466_matfresh_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/MaterialFreshness.h","tools/compile_materials.sh",linkpoint::matfresh::kTarballSha256};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c466_matfresh_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::matfresh::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c466_matfresh_gate(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::matfresh::gate(a,b,c,d,e,f);return LP_OK;}
+LpStatus lp_c466_matfresh_mode(int32_t index,int32_t*out){if(!out||index<0||index>=linkpoint::matfresh::kCanonicalCount)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::matfresh::kCanonical[index].mode;return LP_OK;}
 } // extern "C"
