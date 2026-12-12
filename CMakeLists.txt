@@ -3547,3 +3547,11 @@ add_executable(world_hud_slots_harness
     tools/world_hud_slots_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(world_hud_slots_harness PRIVATE include)
+
+# chat_links_harness — mirror cycle 485:
+# Android PR #276 inline chat links + read-cursor unread.
+# Qt-free contract; NO Qt build claimed (docs/C485-*).
+add_executable(chat_links_harness
+    tools/chat_links_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(chat_links_harness PRIVATE include)

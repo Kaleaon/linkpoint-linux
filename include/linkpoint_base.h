@@ -63328,6 +63328,16 @@ LpStatus lp_c484_hudslots_banner(int32_t hud,int32_t diag,int32_t mcp,int32_t lo
 LpStatus lp_c484_hudslots_slots(int32_t placement,int32_t*out);
 LpStatus lp_c484_hudslots_coverage(int32_t w,int32_t h,int32_t*out);
 
+/* ---- cycle 485 inline chat links + read cursors (PR #276) ----
+ * Exact Qt-free in include/linkpoint_linux/ChatLinks.h
+ * (D-C485-1..6): SLURL/web span detection, per-channel
+ * message-id read cursors, ChatUnreadState badges. */
+LpStatus lp_c485_chatlinks_constant(int32_t index,int64_t*out);
+LpStatus lp_c485_chatlinks_string(int32_t index,const char**out);
+LpStatus lp_c485_chatlinks_plan(int32_t windows,int32_t single_source,int32_t confirm_first,int32_t localised,int32_t coalesced,int32_t*out);
+LpStatus lp_c485_chatlinks_parse(int32_t which,int32_t*out);
+LpStatus lp_c485_chatlinks_unread(int32_t*out);
+
 }
 #endif
 

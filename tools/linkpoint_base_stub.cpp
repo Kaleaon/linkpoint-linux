@@ -42,6 +42,7 @@
 #include "linkpoint_linux/VoiceIncomingCall.h"
 #include "linkpoint_linux/InventoryParentIndex.h"
 #include "linkpoint_linux/WorldHudSlots.h"
+#include "linkpoint_linux/ChatLinks.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53635,4 +53636,10 @@ LpStatus lp_c484_hudslots_plan(int32_t w,int32_t slots,int32_t banner,int32_t in
 LpStatus lp_c484_hudslots_banner(int32_t hud,int32_t diag,int32_t mcp,int32_t lovense,int32_t rest,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::hudslots::BannerInputs in;in.hudAdjust=hud!=0;in.diagnosticPick=diag!=0;in.mcpApproval=mcp!=0;in.lovenseConsent=lovense!=0;in.renderFallback=rest!=0;*out=(int32_t)linkpoint::hudslots::selectBanner(in);return LP_OK;}
 LpStatus lp_c484_hudslots_slots(int32_t placement,int32_t*out){if(!out||placement<0||placement>2)return LP_INVALID_ARGUMENT;auto s=linkpoint::hudslots::resolveSlots((linkpoint::hudslots::ThumbstickPlacement)placement);*out=s.autoHideWhenIdle?1:0;return LP_OK;}
 LpStatus lp_c484_hudslots_coverage(int32_t w,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)llround(linkpoint::hudslots::chromeCoverage(w,h)*10000.0);return LP_OK;}
+
+LpStatus lp_c485_chatlinks_constant(int32_t index,int64_t*out){static const int64_t v[]={10,806,43,1000,128,128,30,99};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c485_chatlinks_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ChatLinks.h","chat_links_harness","docs/C485-CHAT-LINKS-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c485_chatlinks_plan(int32_t w,int32_t ss,int32_t cf,int32_t loc,int32_t co,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::chatlinks::planOk(w,ss!=0,cf!=0,loc!=0,co!=0)?1:0;return LP_OK;}
+LpStatus lp_c485_chatlinks_parse(int32_t which,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::chatlinks;if(which==0)*out=(int32_t)parseChatLinks("Meet at secondlife://Ahern/128/128/30 or sl://Sandbox%20Cordova/64/64/25 or hop://hg.osgrid.org:80/Wright%20Plaza/128/128/23").size();else if(which==1)*out=(int32_t)parseChatLinks("Docs at https://community.secondlife.com/forums/ and http://example.org/guide?page=2#top!").size();else return LP_INVALID_ARGUMENT;return LP_OK;}
+LpStatus lp_c485_chatlinks_unread(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::chatlinks;ChatUnreadTracker tr;tr.setSelf("self");tr.setMuted({"muted"});std::vector<ChatEntryLite> chat={{1,ChatChannelKind::Local,"elena",std::nullopt,false,true},{2,ChatChannelKind::Im,"alice","aliceS",false,true},{3,ChatChannelKind::Im,"alice","aliceS",false,true},{4,ChatChannelKind::Im,"bob","bobS",false,true}};std::map<std::string,std::vector<GroupEntryLite>> groups{{"g1",{{5,"alice",false},{6,"alice",false}}}};*out=tr.recompute(chat,groups).totalCount();return LP_OK;}
 } // extern "C"
