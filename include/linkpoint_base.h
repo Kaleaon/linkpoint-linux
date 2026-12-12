@@ -63154,6 +63154,17 @@ LpStatus lp_c468_shellchrome_plan(int32_t state,int32_t slots,int32_t skeleton,i
 LpStatus lp_c468_shellchrome_close_size(int32_t chrome,int32_t*out);
 LpStatus lp_c468_shellchrome_bottom_bar(int32_t present,int32_t hide_on_wide,int32_t is_wide,int32_t ime_visible,int32_t*out);
 
+/* ---- cycle 469 endpoint policy / SSRF (PR #296) ----
+ * Exact Qt-free in include/linkpoint_linux/EndpointPolicy.h
+ * (D-C469-1..6): PUBLIC_ONLY/ALLOW_LOCAL/dynamic, manual
+ * bounded redirects, login same-site redirect rule, caps
+ * filter, circuit validation, https-only splash. */
+LpStatus lp_c469_endpoint_constant(int32_t index,int64_t*out);
+LpStatus lp_c469_endpoint_string(int32_t index,const char**out);
+LpStatus lp_c469_endpoint_plan(int32_t policy,int32_t redirects,int32_t login,int32_t caps_circuit,int32_t https_splash,int32_t cleartext,int32_t desktop,int32_t no_android_copy,int32_t*out_ok);
+LpStatus lp_c469_endpoint_disallowed(const char*ip_literal,int32_t*out);
+LpStatus lp_c469_endpoint_login_redirect(const char*initial_url,const char*candidate_url,int32_t*out_ok);
+
 }
 #endif
 

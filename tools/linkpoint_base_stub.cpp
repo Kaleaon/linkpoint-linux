@@ -27,6 +27,7 @@
 #include "linkpoint_linux/MaterialFreshness.h"
 #include "linkpoint_linux/GltfPbrShadow.h"
 #include "linkpoint_linux/ShellChrome.h"
+#include "linkpoint_linux/EndpointPolicy.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53516,4 +53517,9 @@ LpStatus lp_c468_shellchrome_string(int32_t index,const char**out){static const 
 LpStatus lp_c468_shellchrome_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::shellchrome::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
 LpStatus lp_c468_shellchrome_close_size(int32_t chrome,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;auto*p=linkpoint::shellchrome::panelStyle((linkpoint::shellchrome::Chrome)chrome);if(!p)return LP_INVALID_ARGUMENT;*out=linkpoint::shellchrome::effectiveCloseIconDp(*p);return LP_OK;}
 LpStatus lp_c468_shellchrome_bottom_bar(int32_t a,int32_t b,int32_t c,int32_t d,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::shellchrome::bottomBarVisible(a,b,c,d)?1:0;return LP_OK;}
+LpStatus lp_c469_endpoint_constant(int32_t index,int64_t*out){static const int64_t v[]={71,1665,371,5,4};if(!out||index<0||index>=5)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c469_endpoint_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/EndpointPolicy.h","endpoint_policy_harness","docs/C469-ENDPOINT-POLICY-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c469_endpoint_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::endpoint::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c469_endpoint_disallowed(const char*ip,int32_t*out){if(!ip||!out)return LP_INVALID_ARGUMENT;auto a=linkpoint::endpoint::parseIpLiteral(ip);if(!a)return LP_INVALID_ARGUMENT;*out=linkpoint::endpoint::isDisallowedPublicAddress(*a)?1:0;return LP_OK;}
+LpStatus lp_c469_endpoint_login_redirect(const char*initial,const char*candidate,int32_t*out){if(!initial||!candidate||!out)return LP_INVALID_ARGUMENT;auto r=linkpoint::endpoint::validateLoginRedirectTarget(initial,candidate,nullptr);*out=r?1:0;return LP_OK;}
 } // extern "C"

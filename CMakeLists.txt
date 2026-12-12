@@ -3425,3 +3425,11 @@ add_executable(shell_chrome_harness
     tools/shell_chrome_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(shell_chrome_harness PRIVATE include)
+
+# endpoint_policy_harness — mirror cycle 469:
+# Android PR #296 SSRF/login-redirect/HTTPS. Qt-free
+# contract; NO Qt build claimed (docs/C469-*).
+add_executable(endpoint_policy_harness
+    tools/endpoint_policy_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(endpoint_policy_harness PRIVATE include)
