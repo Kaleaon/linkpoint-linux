@@ -47,6 +47,21 @@ inline constexpr const char* kNullUuid=
  * AUX2 43 AUX3 44 (TEX_NUM_INDICES=45). The divergent list
  * [8,9,10,11,12,19,20,21,22,23,24] is wrong: 12=lower_socks,
  * 21..24=alpha layers, and it drops skirt/hair offset. */
+/* Cycle 490 classic TE slot pin (ETextureIndex 0..7):
+ * HEAD_BODYPAINT0 SHIRT1 PANTS2 EYES3 HAIR4
+ * UPPER_BODYPAINT5 LOWER_BODYPAINT6 SKIRT7. Shirt/pants
+ * are 1/2 and bodypaint 5/6 — the swapped assignment
+ * (shirt/pants=5/6, bodypaint=1/2) seen in Apple shells
+ * (fixed s1126) must never land here. These constants
+ * were ABSENT on Linux (not swapped); pinned now. */
+inline constexpr int kTeHeadBodypaint=0,kTeShirt=1,
+  kTePants=2,kTeEyes=3,kTeHair=4,kTeUpperBodypaint=5,
+  kTeLowerBodypaint=6,kTeSkirt=7;
+inline constexpr std::array<int,4> kClassicTeSlots=
+  {kTeShirt,kTePants,kTeUpperBodypaint,kTeLowerBodypaint};
+inline bool isClassicTeSlot(int s){
+  return s==kTeShirt||s==kTePants||
+         s==kTeUpperBodypaint||s==kTeLowerBodypaint;}
 inline constexpr std::array<int,11> kBakedIndexToSlot=
   {8,9,10,11,19,20,40,41,42,43,44};
 inline std::optional<int> bakedIndexToSlot(int i){

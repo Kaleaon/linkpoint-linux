@@ -3581,3 +3581,10 @@ add_executable(appearance_wire_harness
     tools/appearance_wire_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(appearance_wire_harness PRIVATE include)
+
+# destructive_guard_harness — mirror cycle 490: PR #177a
+# confirm-destructive + 5s Undo. Qt-free; NO Qt claimed.
+add_executable(destructive_guard_harness
+    tools/destructive_guard_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(destructive_guard_harness PRIVATE include)

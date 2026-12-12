@@ -46,6 +46,7 @@
 #include "linkpoint_linux/ShapeEditor.h"
 #include "linkpoint_linux/LocalizationRestore.h"
 #include "linkpoint_linux/AppearanceWire.h"
+#include "linkpoint_linux/DestructiveGuard.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53661,4 +53662,9 @@ LpStatus lp_c488_appwire_constant(int32_t index,int64_t*out){static const int64_
 LpStatus lp_c488_appwire_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/AppearanceWire.h","appearance_wire_harness","docs/C488-APPEARANCE-WIRE-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c488_appwire_slot(int32_t baked,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;auto s=linkpoint::appwire::bakedIndexToSlot(baked);if(!s)return LP_INVALID_ARGUMENT;*out=*s;return LP_OK;}
 LpStatus lp_c488_appwire_plan(int32_t w,int32_t g,int32_t m,int32_t d,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::appwire::planOk(w!=0,g!=0,m!=0,d!=0)?1:0;return LP_OK;}
+LpStatus lp_c490_dguard_constant(int32_t index,int64_t*out){static const int64_t v[]={31,17402,9821,5000,48,17,6};if(!out||index<0||index>=7)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c490_dguard_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/DestructiveGuard.h","destructive_guard_harness","docs/C490-DESTRUCTIVE-GUARD-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c490_dguard_catalogue(int32_t which,int32_t*out){if(!out||which<0||which>1)return LP_INVALID_ARGUMENT;*out=which==0?linkpoint::dguard::kConfirmKindCount:linkpoint::dguard::kUndoKindCount;return LP_OK;}
+LpStatus lp_c490_dguard_plan(int32_t c,int32_t u,int32_t h,int32_t q,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::dguard::planOk(c!=0,u!=0,h!=0,q!=0)?1:0;return LP_OK;}
+LpStatus lp_c490_dguard_undo(int64_t offer,int64_t now,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::dguard::UndoWindow w;auto g=w.offer(linkpoint::dguard::UndoKind::ContactDelete,offer);*out=w.undo(g,now)?1:0;return LP_OK;}
 } // extern "C"

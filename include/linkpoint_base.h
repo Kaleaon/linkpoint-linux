@@ -63372,6 +63372,20 @@ LpStatus lp_c488_appwire_string(int32_t index,const char**out);
 LpStatus lp_c488_appwire_slot(int32_t baked,int32_t*out);
 LpStatus lp_c488_appwire_plan(int32_t wire,int32_t gate,int32_t merge,int32_t decode,int32_t*out);
 
+/* ---- cycle 490 destructive guard (PR #177a) ----
+ * Exact Qt-free in
+ * include/linkpoint_linux/DestructiveGuard.h
+ * (D-C490-1..6): 17 confirm kinds, dialog plan,
+ * confirm session, 6 undo kinds, 5s generation-
+ * tagged undo window, snapshot merge. Parcel
+ * gating (177b) excluded. Classic TE shirt/pants
+ * 1/2 bodypaint 5/6 pinned in AppearanceWire.h. */
+LpStatus lp_c490_dguard_constant(int32_t index,int64_t*out);
+LpStatus lp_c490_dguard_string(int32_t index,const char**out);
+LpStatus lp_c490_dguard_catalogue(int32_t which,int32_t*out);
+LpStatus lp_c490_dguard_plan(int32_t confirm,int32_t undo,int32_t host,int32_t qt,int32_t*out);
+LpStatus lp_c490_dguard_undo(int64_t offer_ms,int64_t now_ms,int32_t*out);
+
 }
 #endif
 

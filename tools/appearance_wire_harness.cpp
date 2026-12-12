@@ -146,6 +146,25 @@ int main(){
   ck("dec empty consumed",(long long)d6.consumed,0);
   ck("plan ok",planOk(true,true,true,true)?1:0,1);
   ck("plan not ok",planOk(true,false,true,true)?1:0,0);
+  /* cycle 490 classic TE anti-divergence (shirt/pants
+   * 1/2, bodypaint 5/6; swapped Apple assignment barred) */
+  ck("c490 te shirt 1",kTeShirt,1);
+  ck("c490 te pants 2",kTePants,2);
+  ck("c490 te upper bodypaint 5",kTeUpperBodypaint,5);
+  ck("c490 te lower bodypaint 6",kTeLowerBodypaint,6);
+  ck("c490 te shirt != bodypaint",
+     kTeShirt!=kTeUpperBodypaint?1:0,1);
+  ck("c490 te pants != bodypaint",
+     kTePants!=kTeLowerBodypaint?1:0,1);
+  ck("c490 classic slots count",
+     (long long)kClassicTeSlots.size(),4);
+  ck("c490 classic slot order",kClassicTeSlots[0]==1&&
+     kClassicTeSlots[1]==2&&kClassicTeSlots[2]==5&&
+     kClassicTeSlots[3]==6?1:0,1);
+  ck("c490 is classic 1/2/5/6",isClassicTeSlot(1)&&
+     isClassicTeSlot(2)&&isClassicTeSlot(5)&&
+     isClassicTeSlot(6)?1:0,1);
+  ck("c490 baked 8 not classic",isClassicTeSlot(8)?1:0,0);
   /* C ABI */
   int64_t v=0; const char* s=nullptr; int32_t o=0;
   ck("abi const0",lp_c488_appwire_constant(0,&v)==LP_OK&&v==8?1:0,1);
