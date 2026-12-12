@@ -55,6 +55,7 @@
 #include "linkpoint_linux/HoverHeightPreferences.h"
 #include "linkpoint_linux/LiveRegionsPanelFocus.h"
 #include "linkpoint_linux/FlowReflow.h"
+#include "linkpoint_linux/RecentGive.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53710,4 +53711,8 @@ LpStatus lp_c498_flow_constant(int32_t index,int64_t*out){if(!out)return LP_INVA
 LpStatus lp_c498_flow_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/FlowReflow.h","flow_reflow_harness","docs/C498-FLOW-REFLOW-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c498_flow_decision(int32_t width,int32_t scale_pct,int32_t,int32_t,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::flowreflow::shouldCollapse(width,scale_pct/100.0)?1:0;return LP_OK;}
 LpStatus lp_c498_flow_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::flowreflow::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c499_recent_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={86400,4,9,0x2000,0x8000,2592000};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c499_recent_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/RecentGive.h","recent_give_harness","docs/C499-RECENT-GIVE-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c499_recent_decision(int32_t window,int32_t now_sec,int32_t login_sec,int32_t has_login,int32_t*out){if(!out||window<0||window>3)return LP_INVALID_ARGUMENT;std::optional<int64_t> login;if(has_login)login=login_sec;*out=linkpoint::recentgive::cutoffEpochSec((linkpoint::recentgive::TimeWindow)window,now_sec,login);return LP_OK;}
+LpStatus lp_c499_recent_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::recentgive::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
 } // extern "C"

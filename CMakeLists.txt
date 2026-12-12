@@ -3644,3 +3644,10 @@ add_executable(flow_reflow_harness
     tools/flow_reflow_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(flow_reflow_harness PRIVATE include)
+
+# recent_give_harness — mirror cycle 499:
+# PR #280 Recent tab/chips/Give. Qt-free.
+add_executable(recent_give_harness
+    tools/recent_give_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(recent_give_harness PRIVATE include)

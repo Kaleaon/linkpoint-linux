@@ -63467,6 +63467,12 @@ LpStatus lp_c498_flow_string(int32_t index,const char**out);
 LpStatus lp_c498_flow_decision(int32_t width,int32_t scale_pct,int32_t a,int32_t b,int32_t*out);
 LpStatus lp_c498_flow_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 499 recent/give (PR #280) ---- */
+LpStatus lp_c499_recent_constant(int32_t index,int64_t*out);
+LpStatus lp_c499_recent_string(int32_t index,const char**out);
+LpStatus lp_c499_recent_decision(int32_t window,int32_t now_sec,int32_t login_sec,int32_t has_login,int32_t*out);
+LpStatus lp_c499_recent_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 
