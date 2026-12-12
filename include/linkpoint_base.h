@@ -63133,6 +63133,16 @@ LpStatus lp_c466_matfresh_plan(int32_t canonical,int32_t no_duplicates,int32_t p
 LpStatus lp_c466_matfresh_gate(int32_t script_exec,int32_t version_ok,int32_t sources,int32_t compile_ok,int32_t diff_clean,int32_t porcelain_clean,int32_t*out);
 LpStatus lp_c466_matfresh_mode(int32_t index,int32_t*out);
 
+/* ---- cycle 467 glTF PBR + Sun/Moon PCF shadows (PR #121) ----
+ * Exact Qt-free in include/linkpoint_linux/GltfPbrShadow.h
+ * (D-C467-1..6): Filament-Vulkan row (4-cascade + projectors),
+ * PBR params/alpha/ORM, single-map PCF fallback contract. */
+LpStatus lp_c467_pbrshadow_constant(int32_t index,int64_t*out);
+LpStatus lp_c467_pbrshadow_string(int32_t index,const char**out);
+LpStatus lp_c467_pbrshadow_plan(int32_t filament_row,int32_t pbr_params,int32_t alpha_cull,int32_t shading_params,int32_t shadow_map,int32_t pcf,int32_t capability_gate,int32_t no_gles_copy,int32_t*out_ok);
+LpStatus lp_c467_pbrshadow_shadow_size(int32_t viewport_w,int32_t viewport_h,int32_t scale_milli,int32_t*out);
+LpStatus lp_c467_pbrshadow_effective_detail(int32_t backend,int32_t raw_detail,int32_t*out);
+
 }
 #endif
 

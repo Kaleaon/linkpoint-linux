@@ -3409,3 +3409,11 @@ add_executable(material_freshness_harness
     tools/material_freshness_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(material_freshness_harness PRIVATE include)
+
+# gltf_pbr_shadow_harness — mirror cycle 467:
+# Android PR #121 glTF PBR + PCF shadows. Qt-free
+# contract; NO Qt build claimed (docs/C467-*).
+add_executable(gltf_pbr_shadow_harness
+    tools/gltf_pbr_shadow_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(gltf_pbr_shadow_harness PRIVATE include)
