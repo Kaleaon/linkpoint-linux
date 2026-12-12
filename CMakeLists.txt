@@ -3637,3 +3637,10 @@ add_executable(live_regions_panel_focus_harness
     tools/live_regions_panel_focus_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(live_regions_panel_focus_harness PRIVATE include)
+
+# flow_reflow_harness — mirror cycle 498:
+# PR #257 FlowRow reflow/overflow/scroll. Qt-free.
+add_executable(flow_reflow_harness
+    tools/flow_reflow_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(flow_reflow_harness PRIVATE include)
