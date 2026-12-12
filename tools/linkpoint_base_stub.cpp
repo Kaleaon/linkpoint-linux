@@ -36,6 +36,7 @@
 #include "linkpoint_linux/WearableLinkFetch.h"
 #include "linkpoint_linux/EntityA11y.h"
 #include "linkpoint_linux/DesignTokens.h"
+#include "linkpoint_linux/SsaShapeSave.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53585,4 +53586,11 @@ LpStatus lp_c478_designtokens_family(int32_t fam,int32_t canon,int32_t*out){if(!
 LpStatus lp_c478_designtokens_resolve(int32_t which,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(which==0?linkpoint::designtokens::resolveLayoutKey("art_deco")=="rule_rail":linkpoint::designtokens::resolvePaletteKey("pipboy")=="pipboy_green")?1:0;return LP_OK;}
 LpStatus lp_c478_designtokens_surface(int32_t force_void,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::designtokens::SurfaceInput in;in.forceVoid=force_void!=0;in.bg=0xFF1A0B2E;in.surf=0xFF241040;in.surf2=0xFF382065;in.ink=0xFFFFFFFF;in.hasExplicit.fill(true);in.explicitTok={0xFF1A0B2E,0xFF1F0E38,0xFF241040,0xFF2E1854,0xFF382065,0xFF422876,0xFF54388F};auto o=linkpoint::designtokens::resolveSurfaces(in);*out=force_void?(o[1].r==0&&o[1].g==0&&o[1].b==0):(o[6].r==0x54/255.0);return LP_OK;}
 LpStatus lp_c478_designtokens_srgb(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::designtokens::Rgb navy{0,0,128/255.0},o;bool ok=linkpoint::designtokens::searchToward(navy,{1,1,1},{0,0,0},4.5,&o);*out=(ok&&linkpoint::designtokens::contrastRatio(o,{0,0,0})>=4.5&&std::fabs(linkpoint::designtokens::hueDegrees(o)-240)<1e-6)?1:0;return LP_OK;}
+
+LpStatus lp_c479_ssashape_constant(int32_t index,int64_t*out){static const int64_t v[]={11,1831,81,22,0,13,18,63};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c479_ssashape_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SsaShapeSave.h","ssa_shape_save_harness","docs/C479-SSA-SHAPE-SAVE-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c479_ssashape_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::ssashape::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c479_ssashape_route(int32_t conn,int32_t ssa,int32_t nw,int32_t item,int32_t mod,int32_t upd,int32_t nf,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::ssashape::RouteInput in;in.connected=conn;in.hasSsaCap=ssa;in.saveAsNew=nw;in.hasShapeItem=item;in.canModify=mod;in.hasUpdateCap=upd;in.hasNewFileCap=nf;*out=(int32_t)linkpoint::ssashape::decideRoute(in).route;return LP_OK;}
+LpStatus lp_c479_ssashape_serialize(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;auto s=linkpoint::ssashape::serializeShape({{33,0.5f}});auto p=linkpoint::ssashape::parseWearable(s);*out=(p&&p->typeCode==0&&p->parameters.count(33))?1:0;return LP_OK;}
+LpStatus lp_c479_ssashape_state(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(linkpoint::ssashape::uploading().isActive()&&!linkpoint::ssashape::clearStatus(linkpoint::ssashape::failed("x")).isActive())?1:0;return LP_OK;}
 } // extern "C"

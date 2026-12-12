@@ -63257,6 +63257,17 @@ LpStatus lp_c478_designtokens_resolve(int32_t which,int32_t*out);
 LpStatus lp_c478_designtokens_surface(int32_t force_void,int32_t*out);
 LpStatus lp_c478_designtokens_srgb(int32_t*out);
 
+/* ---- cycle 479 SSA shape save/bake (PR #304) ----
+ * Exact Qt-free in include/linkpoint_linux/SsaShapeSave.h
+ * (D-C479-1..6): AppearanceSyncState, LLWearable serializer,
+ * no-modify gate, UpdateAgentInventory two-step. */
+LpStatus lp_c479_ssashape_constant(int32_t index,int64_t*out);
+LpStatus lp_c479_ssashape_string(int32_t index,const char**out);
+LpStatus lp_c479_ssashape_plan(int32_t caps,int32_t serializer,int32_t state,int32_t route,int32_t nomodify,int32_t ui,int32_t desktop,int32_t no_copy,int32_t*out_ok);
+LpStatus lp_c479_ssashape_route(int32_t connected,int32_t ssa,int32_t save_as_new,int32_t has_item,int32_t can_modify,int32_t update_cap,int32_t newfile_cap,int32_t*out);
+LpStatus lp_c479_ssashape_serialize(int32_t*out);
+LpStatus lp_c479_ssashape_state(int32_t*out);
+
 }
 #endif
 

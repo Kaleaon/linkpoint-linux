@@ -3497,3 +3497,11 @@ add_executable(design_tokens_harness
     tools/design_tokens_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(design_tokens_harness PRIVATE include)
+
+# ssa_shape_save_harness — mirror cycle 479:
+# Android PR #304 SSA shape save + live bake status.
+# Qt-free contract; NO Qt build claimed (docs/C479-*).
+add_executable(ssa_shape_save_harness
+    tools/ssa_shape_save_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(ssa_shape_save_harness PRIVATE include)
