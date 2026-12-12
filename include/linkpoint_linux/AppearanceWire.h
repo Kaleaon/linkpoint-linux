@@ -26,12 +26,27 @@ inline constexpr int kMsgAvatarAppearance=158;    /* Low */
 inline constexpr int kMsgAgentWearablesUpdate=382;/* Low, sim-only */
 inline constexpr int kMsgAgentIsNowWearing=383;   /* Low */
 inline constexpr int kMsgAgentCachedTextureResponse=385; /* Low */
+/* Cycle 489 reconciliation pin (verify-already, no ABI
+ * change): kIdxHeight is the WIRE byte index, not the
+ * avatar_lad param id. Official viewer avatar_lad.xml
+ * group="0" params ID-sorted: 249 unique ids, Height
+ * id=33 has exactly 25 group-0 ids below it -> index 25.
+ * 33 as an index conflates id with wire position. */
 inline constexpr int kIdxHeight=25;               /* id=33 */
+inline constexpr int kHeightParamId=33;
 inline constexpr const char* kImgDefaultAvatar=
   "c228d1cf-4b5d-4ba8-84f4-899a0796aa97";
 inline constexpr const char* kNullUuid=
   "00000000-0000-0000-0000-000000000000";
-/* D-C488-1 baked index (EBakedTextureIndex 0..10) -> TE slot */
+/* D-C488-1 baked index (EBakedTextureIndex 0..10) -> TE slot.
+ * Cycle 489 pin vs official viewer llavatarappearancedefines.h
+ * ETextureIndex count: HEAD/UPPER/LOWER/EYES_BAKED=8/9/10/11,
+ * then SOCKS12 JACKET13/14 GLOVES15 UNDERSHIRT16 UNDERPANTS17
+ * SKIRT18 SKIRT_BAKED19 HAIR_BAKED20, ALPHA21..25, TATTOO26..28,
+ * UNIVERSAL_TATTOO29..39, LEFT_ARM_BAKED40 LEFT_LEG41 AUX1 42
+ * AUX2 43 AUX3 44 (TEX_NUM_INDICES=45). The divergent list
+ * [8,9,10,11,12,19,20,21,22,23,24] is wrong: 12=lower_socks,
+ * 21..24=alpha layers, and it drops skirt/hair offset. */
 inline constexpr std::array<int,11> kBakedIndexToSlot=
   {8,9,10,11,19,20,40,41,42,43,44};
 inline std::optional<int> bakedIndexToSlot(int i){

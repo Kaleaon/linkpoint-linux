@@ -24,6 +24,19 @@ int main(){
   const int want[11]={8,9,10,11,19,20,40,41,42,43,44};
   for(int i=0;i<11;i++){auto s=bakedIndexToSlot(i);
     ck("baked slot",s?*s:-1,want[i]);}
+  /* cycle 489 anti-divergence pins (viewer ETextureIndex) */
+  ck("c489 skirt baked 19 not socks12",*bakedIndexToSlot(4),19);
+  ck("c489 hair baked 20",*bakedIndexToSlot(5),20);
+  ck("c489 leftarm baked 40 not alpha21",*bakedIndexToSlot(6),40);
+  ck("c489 aux3 baked 44",*bakedIndexToSlot(10),44);
+  ck("c489 height param id",kHeightParamId,33);
+  ck("c489 idx != param id",kIdxHeight!=kHeightParamId?1:0,1);
+  {std::vector<uint8_t>p(40,0);p[33]=255;
+   ckf("c489 est ignores byte33",estimateAvatarSize(p).z,1.10f);
+   p[25]=255;p[33]=0;
+   ckf("c489 est reads byte25",estimateAvatarSize(p).z,2.40f);}
+  {int32_t o489=0;
+   ck("c489 abi slot skirt19",lp_c488_appwire_slot(4,&o489)==LP_OK&&o489==19?1:0,1);}
   ck("baked -1",bakedIndexToSlot(-1)?1:0,0);
   ck("baked 11",bakedIndexToSlot(11)?1:0,0);
   ck("unset null",isUnsetTexture(kNullUuid)?1:0,1);
