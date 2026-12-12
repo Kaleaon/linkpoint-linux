@@ -30,6 +30,7 @@
 #include "linkpoint_linux/EndpointPolicy.h"
 #include "linkpoint_linux/SystemDialog.h"
 #include "linkpoint_linux/AsyncMaterialPreload.h"
+#include "linkpoint_linux/HudSlotCoordinator.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53536,4 +53537,10 @@ LpStatus lp_c471_preload_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,
 LpStatus lp_c471_preload_classify(const char*name,int32_t*out){if(!name||!out)return LP_INVALID_ARGUMENT;*out=linkpoint::preload::isCore(name)?1:(linkpoint::preload::isOptional(name)?2:0);return LP_OK;}
 LpStatus lp_c471_preload_can_attach(int32_t d,const char*name,int32_t already,int32_t has,int32_t*out){if(!name||!out)return LP_INVALID_ARGUMENT;*out=linkpoint::preload::canAttach(d!=0,name,already!=0,has!=0)?1:0;return LP_OK;}
 LpStatus lp_c471_preload_deferred_gpu(int32_t precip,int32_t mat,int32_t stereo,int32_t width,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(linkpoint::preload::weatherGpuReady(precip!=0,mat!=0)?1:0)+(linkpoint::preload::refractionReady(stereo!=0,width)?2:0);return LP_OK;}
+LpStatus lp_c472_hudslot_constant(int32_t index,int64_t*out){static const int64_t v[]={8,700,187,8,58,48,16,7};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c472_hudslot_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/HudSlotCoordinator.h","hud_slot_coordinator_harness","docs/C472-HUD-SLOT-COORDINATOR-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c472_hudslot_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::hudslot::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c472_hudslot_clearance(int32_t measured,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::hudslot::topClearance(measured);return LP_OK;}
+LpStatus lp_c472_hudslot_dismiss(int32_t diag,int32_t edit,int32_t hover,int32_t menu,int32_t cam,int32_t shared,int32_t pick,int32_t tool,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::hudslot::OverlayState s;s.diagnosticPickMode=diag;s.hudEditLayoutMode=edit;s.showHoverPopover=hover;s.hudMenuOpen=menu;s.camControlsExpanded=cam;s.hasSelectedPick=pick;if(tool)s.activeTool=linkpoint::hudslot::Tool::ToolsMenu;*out=linkpoint::hudslot::worldDismissStep(s,shared!=0);return LP_OK;}
+LpStatus lp_c472_hudslot_approval(int64_t remaining,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::hudslot::approvalUrgent(remaining)?1:0;return LP_OK;}
 } // extern "C"

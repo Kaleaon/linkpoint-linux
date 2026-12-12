@@ -63187,6 +63187,17 @@ LpStatus lp_c471_preload_classify(const char*name,int32_t*out);
 LpStatus lp_c471_preload_can_attach(int32_t destroyed,const char*name,int32_t already,int32_t has_bytes,int32_t*out);
 LpStatus lp_c471_preload_deferred_gpu(int32_t precip,int32_t mat,int32_t stereo,int32_t width,int32_t*out);
 
+/* ---- cycle 472 HUD slot coordinator (PR #238) ----
+ * Exact Qt-free in include/linkpoint_linux/HudSlotCoordinator.h
+ * (D-C472-1..6): measured clearance, overlay exclusivity,
+ * ThemedHudSurface + WCAG colours, persistent overlays. */
+LpStatus lp_c472_hudslot_constant(int32_t index,int64_t*out);
+LpStatus lp_c472_hudslot_string(int32_t index,const char**out);
+LpStatus lp_c472_hudslot_plan(int32_t clearance,int32_t exclusivity,int32_t surface,int32_t contrast,int32_t overlays,int32_t targets,int32_t desktop,int32_t no_copy,int32_t*out_ok);
+LpStatus lp_c472_hudslot_clearance(int32_t measured,int32_t*out);
+LpStatus lp_c472_hudslot_dismiss(int32_t diagnostic,int32_t edit,int32_t hover,int32_t menu,int32_t camera,int32_t shared,int32_t pick,int32_t tool,int32_t*out);
+LpStatus lp_c472_hudslot_approval(int64_t remaining_sec,int32_t*out);
+
 }
 #endif
 

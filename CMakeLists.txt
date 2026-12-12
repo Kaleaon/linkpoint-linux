@@ -3449,3 +3449,11 @@ add_executable(async_material_preload_harness
     tools/async_material_preload_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(async_material_preload_harness PRIVATE include)
+
+# hud_slot_coordinator_harness — mirror cycle 472:
+# Android PR #238 HUD slot coordinator / themed chrome.
+# Qt-free contract; NO Qt build claimed (docs/C472-*).
+add_executable(hud_slot_coordinator_harness
+    tools/hud_slot_coordinator_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(hud_slot_coordinator_harness PRIVATE include)
