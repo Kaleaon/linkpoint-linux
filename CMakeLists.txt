@@ -3595,3 +3595,10 @@ add_executable(parcel_admin_gate_harness
     tools/parcel_admin_gate_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(parcel_admin_gate_harness PRIVATE include)
+
+# snapshot_preview_harness — mirror cycle 492: PR #301
+# snapshot preview + J2K Photo Album. Qt-free; NO Qt claimed.
+add_executable(snapshot_preview_harness
+    tools/snapshot_preview_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(snapshot_preview_harness PRIVATE include)

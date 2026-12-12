@@ -63398,6 +63398,16 @@ LpStatus lp_c491_pgate_string(int32_t index,const char**out);
 LpStatus lp_c491_pgate_can_manage(int32_t has_parcel,int32_t owner_relation,int32_t self_present,int64_t group_powers,int32_t estate_is_self,int32_t godlike,int32_t*out);
 LpStatus lp_c491_pgate_plan(int32_t powers,int32_t gate,int32_t panel,int32_t sync,int32_t groups,int32_t qt,int32_t*out);
 
+/* ---- cycle 492 snapshot preview (PR #301) ----
+ * Exact Qt-free in
+ * include/linkpoint_linux/SnapshotPreview.h
+ * (D-C492-1..6): Crop/Fit geometry, J2K POT dims,
+ * Photo Album quote/confirm, gating, Qt plan. */
+LpStatus lp_c492_snap_constant(int32_t index,int64_t*out);
+LpStatus lp_c492_snap_string(int32_t index,const char**out);
+LpStatus lp_c492_snap_j2k(int32_t sw,int32_t sh,int32_t res,int32_t*out);
+LpStatus lp_c492_snap_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t*out);
+
 }
 #endif
 

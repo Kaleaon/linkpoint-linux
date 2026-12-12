@@ -48,6 +48,7 @@
 #include "linkpoint_linux/AppearanceWire.h"
 #include "linkpoint_linux/DestructiveGuard.h"
 #include "linkpoint_linux/ParcelAdminGate.h"
+#include "linkpoint_linux/SnapshotPreview.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53672,4 +53673,8 @@ LpStatus lp_c491_pgate_constant(int32_t index,int64_t*out){if(!out)return LP_INV
 LpStatus lp_c491_pgate_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ParcelAdminGate.h","parcel_admin_gate_harness","docs/C491-PARCEL-ADMIN-GATE-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c491_pgate_can_manage(int32_t has,int32_t rel,int32_t selfp,int64_t powers,int32_t estate,int32_t god,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::pgate;Uuid self{1,1,selfp!=0},owner{rel==1?1ULL:rel==3?3ULL:2ULL,rel==1?1ULL:rel==3?3ULL:2ULL,rel!=0};Parcel p{has!=0,has?1:-1,owner,Uuid{},rel==3};std::vector<Group> g;if(rel==3)g.push_back(Group{Uuid{3,3,true},"G",(uint64_t)powers,true,0});*out=canManage(p,self,g,estate?self:Uuid{},god!=0)?1:0;return LP_OK;}
 LpStatus lp_c491_pgate_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::pgate::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0)?1:0;return LP_OK;}
+LpStatus lp_c492_snap_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={11,1791,99,63,127,15,581632,1024};if(index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c492_snap_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SnapshotPreview.h","snapshot_preview_harness","docs/C492-SNAPSHOT-PREVIEW-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c492_snap_j2k(int32_t sw,int32_t sh,int32_t res,int32_t*out){if(!out||res<0||res>3)return LP_INVALID_ARGUMENT;auto d=linkpoint::snap::j2kDimensions(sw,sh,(linkpoint::snap::Resolution)res);*out=d.w*4096+d.h;return LP_OK;}
+LpStatus lp_c492_snap_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::snap::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0)?1:0;return LP_OK;}
 } // extern "C"
