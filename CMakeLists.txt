@@ -3555,3 +3555,12 @@ add_executable(chat_links_harness
     tools/chat_links_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(chat_links_harness PRIVATE include)
+
+# shape_editor_harness — mirror cycle 486:
+# Android PR #223 already-mirrored, fell through to
+# PR #192 shape editor + categorized visual params.
+# Qt-free contract; NO Qt build claimed (docs/C486-*).
+add_executable(shape_editor_harness
+    tools/shape_editor_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(shape_editor_harness PRIVATE include)

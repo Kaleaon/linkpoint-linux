@@ -43,6 +43,7 @@
 #include "linkpoint_linux/InventoryParentIndex.h"
 #include "linkpoint_linux/WorldHudSlots.h"
 #include "linkpoint_linux/ChatLinks.h"
+#include "linkpoint_linux/ShapeEditor.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53642,4 +53643,10 @@ LpStatus lp_c485_chatlinks_string(int32_t index,const char**out){static const ch
 LpStatus lp_c485_chatlinks_plan(int32_t w,int32_t ss,int32_t cf,int32_t loc,int32_t co,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::chatlinks::planOk(w,ss!=0,cf!=0,loc!=0,co!=0)?1:0;return LP_OK;}
 LpStatus lp_c485_chatlinks_parse(int32_t which,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::chatlinks;if(which==0)*out=(int32_t)parseChatLinks("Meet at secondlife://Ahern/128/128/30 or sl://Sandbox%20Cordova/64/64/25 or hop://hg.osgrid.org:80/Wright%20Plaza/128/128/23").size();else if(which==1)*out=(int32_t)parseChatLinks("Docs at https://community.secondlife.com/forums/ and http://example.org/guide?page=2#top!").size();else return LP_INVALID_ARGUMENT;return LP_OK;}
 LpStatus lp_c485_chatlinks_unread(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::chatlinks;ChatUnreadTracker tr;tr.setSelf("self");tr.setMuted({"muted"});std::vector<ChatEntryLite> chat={{1,ChatChannelKind::Local,"elena",std::nullopt,false,true},{2,ChatChannelKind::Im,"alice","aliceS",false,true},{3,ChatChannelKind::Im,"alice","aliceS",false,true},{4,ChatChannelKind::Im,"bob","bobS",false,true}};std::map<std::string,std::vector<GroupEntryLite>> groups{{"g1",{{5,"alice",false},{6,"alice",false}}}};*out=tr.recompute(chat,groups).totalCount();return LP_OK;}
+
+LpStatus lp_c486_shapeeditor_constant(int32_t index,int64_t*out){static const int64_t v[]={14,2301,13,9,83,102,646,63};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c486_shapeeditor_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ShapeEditor.h","shape_editor_harness","docs/C486-SHAPE-EDITOR-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c486_shapeeditor_plan(int32_t w,int32_t d,int32_t k,int32_t a,int32_t x,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::shapeeditor::planOk(w,d!=0,k!=0,a!=0,x!=0)?1:0;return LP_OK;}
+LpStatus lp_c486_shapeeditor_gate(int32_t r,int32_t h,int32_t m,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::shapeeditor::gateSave(r!=0,h!=0,m!=0).kind;return LP_OK;}
+LpStatus lp_c486_shapeeditor_route(int32_t c,int32_t conn,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::shapeeditor::uploadRoute(c!=0,conn!=0);return LP_OK;}
 } // extern "C"

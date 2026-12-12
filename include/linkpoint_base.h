@@ -63338,6 +63338,17 @@ LpStatus lp_c485_chatlinks_plan(int32_t windows,int32_t single_source,int32_t co
 LpStatus lp_c485_chatlinks_parse(int32_t which,int32_t*out);
 LpStatus lp_c485_chatlinks_unread(int32_t*out);
 
+/* ---- cycle 486 shape editor + categorized params
+ * (PR #223 already-mirrored -> PR #192) ----
+ * Exact Qt-free in include/linkpoint_linux/ShapeEditor.h
+ * (D-C486-1..6): 9 categories, editor logic, RLVa
+ * gating, UpdateAgentInventory/UDP upload routes. */
+LpStatus lp_c486_shapeeditor_constant(int32_t index,int64_t*out);
+LpStatus lp_c486_shapeeditor_string(int32_t index,const char**out);
+LpStatus lp_c486_shapeeditor_plan(int32_t windows,int32_t dock,int32_t keyboard,int32_t atspi,int32_t xdg,int32_t*out);
+LpStatus lp_c486_shapeeditor_gate(int32_t rlva,int32_t has_item,int32_t can_modify,int32_t*out);
+LpStatus lp_c486_shapeeditor_route(int32_t cap,int32_t connected,int32_t*out);
+
 }
 #endif
 
