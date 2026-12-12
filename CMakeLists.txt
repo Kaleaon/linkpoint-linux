@@ -3521,3 +3521,12 @@ add_executable(monotonic_ping_pause_harness
     tools/monotonic_ping_pause_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(monotonic_ping_pause_harness PRIVATE include)
+
+# voice_incoming_call_harness — mirror cycle 482:
+# Android PR #217 incoming voice calls + mic persistence
+# (PR #199 tooling-only, fell through).
+# Qt-free contract; NO Qt build claimed (docs/C482-*).
+add_executable(voice_incoming_call_harness
+    tools/voice_incoming_call_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(voice_incoming_call_harness PRIVATE include)

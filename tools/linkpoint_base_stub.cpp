@@ -39,6 +39,7 @@
 #include "linkpoint_linux/SsaShapeSave.h"
 #include "linkpoint_linux/AisBatchCof.h"
 #include "linkpoint_linux/MonotonicPingPause.h"
+#include "linkpoint_linux/VoiceIncomingCall.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53611,4 +53612,11 @@ LpStatus lp_c481_pingpause_ping(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;
 LpStatus lp_c481_pingpause_pause(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::pingpause;PauseState s;pauseSetForeground(s,false,true,0);auto p=pauseTimerFired(s,true,10000);auto r=pauseSetForeground(s,true,true,11000);*out=(p.action==PauseAction::SendPause&&p.serial==1&&r.action==PauseAction::SendResumeAndUpdate&&r.serial==2)?1:0;return LP_OK;}
 LpStatus lp_c481_pingpause_watchdog(int32_t conn,int32_t sig,int32_t to,int64_t now,int64_t last,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::pingpause::watchdogRecover(conn!=0,sig!=0,to!=0,now,last)?1:0;return LP_OK;}
 LpStatus lp_c481_pingpause_foreground(int32_t active,int32_t locked,int32_t susp,int32_t any_fg,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::pingpause::WindowVisibility w{any_fg!=0,false,false,any_fg!=0};*out=linkpoint::pingpause::appForeground(active!=0,locked!=0,susp!=0,&w,1)?1:0;return LP_OK;}
+
+LpStatus lp_c482_voicecall_constant(int32_t index,int64_t*out){static const int64_t v[]={14,1312,70,8,45000,16,4101,14};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c482_voicecall_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/VoiceIncomingCall.h","voice_incoming_call_harness","docs/C482-VOICE-INCOMING-CALL-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c482_voicecall_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::voicecall::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c482_voicecall_ring(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::voicecall;RingState st;IncomingCall c;c.callId="a";c.callerName="Ada";onInvite(st,c,0);auto step=beginAccept(st,"a");auto fail=commitAccept(st,"","");bool kept=st.current.has_value();beginAccept(st,"a");auto ok=commitAccept(st,"sip:x","cred");*out=(step==AcceptStep::ResolveFirst&&fail==RingEvent::AcceptFailed&&kept&&ok==RingEvent::Accepted)?1:0;return LP_OK;}
+LpStatus lp_c482_voicecall_capture(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::voicecall;CaptureInputs in;in.phase=VoicePhase::Connected;in.micGranted=true;in.anyWindowVisible=false;in.screenLocked=true;*out=(captureMode(in)==CaptureMode::Capture&&capturePersistsHidden(in)&&showMuteAction(in))?1:0;return LP_OK;}
+LpStatus lp_c482_voicecall_dispatch(int32_t action,int32_t id_matches,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::voicecall::dispatchAction(action==1?"accept":"reject",id_matches?"a":"old","a");return LP_OK;}
 } // extern "C"

@@ -63292,6 +63292,18 @@ LpStatus lp_c481_pingpause_pause(int32_t*out);
 LpStatus lp_c481_pingpause_watchdog(int32_t connected,int32_t signal_current,int32_t timed_out,int64_t now,int64_t last_received,int32_t*out);
 LpStatus lp_c481_pingpause_foreground(int32_t app_active,int32_t locked,int32_t suspend_imminent,int32_t any_window_fg,int32_t*out);
 
+/* ---- cycle 482 incoming voice calls (PR #217) ----
+ * Exact Qt-free in include/linkpoint_linux/VoiceIncomingCall.h
+ * (D-C482-1..6): 45s ring, two-phase accept, PipeWire
+ * capture persistence + freedesktop notification plan.
+ * PR #199 tooling-only, fell through. */
+LpStatus lp_c482_voicecall_constant(int32_t index,int64_t*out);
+LpStatus lp_c482_voicecall_string(int32_t index,const char**out);
+LpStatus lp_c482_voicecall_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out);
+LpStatus lp_c482_voicecall_ring(int32_t*out);
+LpStatus lp_c482_voicecall_capture(int32_t*out);
+LpStatus lp_c482_voicecall_dispatch(int32_t action,int32_t id_matches,int32_t*out);
+
 }
 #endif
 
