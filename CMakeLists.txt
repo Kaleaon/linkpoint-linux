@@ -3457,3 +3457,11 @@ add_executable(hud_slot_coordinator_harness
     tools/hud_slot_coordinator_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(hud_slot_coordinator_harness PRIVATE include)
+
+# inventory_tabs_harness — mirror cycle 473:
+# Android PR #190 inventory tabs/filters/sharing/properties/crawler.
+# Qt-free contract; NO Qt build claimed (docs/C473-*).
+add_executable(inventory_tabs_harness
+    tools/inventory_tabs_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(inventory_tabs_harness PRIVATE include)

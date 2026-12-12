@@ -31,6 +31,7 @@
 #include "linkpoint_linux/SystemDialog.h"
 #include "linkpoint_linux/AsyncMaterialPreload.h"
 #include "linkpoint_linux/HudSlotCoordinator.h"
+#include "linkpoint_linux/InventoryTabs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53543,4 +53544,11 @@ LpStatus lp_c472_hudslot_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,
 LpStatus lp_c472_hudslot_clearance(int32_t measured,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::hudslot::topClearance(measured);return LP_OK;}
 LpStatus lp_c472_hudslot_dismiss(int32_t diag,int32_t edit,int32_t hover,int32_t menu,int32_t cam,int32_t shared,int32_t pick,int32_t tool,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::hudslot::OverlayState s;s.diagnosticPickMode=diag;s.hudEditLayoutMode=edit;s.showHoverPopover=hover;s.hudMenuOpen=menu;s.camControlsExpanded=cam;s.hasSelectedPick=pick;if(tool)s.activeTool=linkpoint::hudslot::Tool::ToolsMenu;*out=linkpoint::hudslot::worldDismissStep(s,shared!=0);return LP_OK;}
 LpStatus lp_c472_hudslot_approval(int64_t remaining,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::hudslot::approvalUrgent(remaining)?1:0;return LP_OK;}
+LpStatus lp_c473_invtabs_constant(int32_t index,int64_t*out){static const int64_t v[]={13,3306,411,8,2,50,266,4};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c473_invtabs_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/InventoryTabs.h","inventory_tabs_harness","docs/C473-INVENTORY-TABS-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c473_invtabs_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::invtabs::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c473_invtabs_effective(int64_t owner,int64_t base,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::invtabs::Masks m;m.owner=owner;m.base=base;*out=linkpoint::invtabs::effectiveAllowedMask(m);return LP_OK;}
+LpStatus lp_c473_invtabs_clamp(int64_t req,int64_t cur,int64_t allowed,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::invtabs::clampMask(req,cur,allowed);return LP_OK;}
+LpStatus lp_c473_invtabs_share(int32_t transferable,int32_t folder_type,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::invtabs::Masks m;m.owner=transferable?linkpoint::invtabs::kPermTransfer:0;auto b=folder_type==-2?linkpoint::invtabs::shareItemBlock(true,false,true,false,m):linkpoint::invtabs::shareFolderBlock(true,false,true,false,folder_type);*out=(int32_t)b;return LP_OK;}
+LpStatus lp_c473_invtabs_crawl(int32_t batch,int32_t conc,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::invtabs::waveFolderCap(batch,conc);return LP_OK;}
 } // extern "C"

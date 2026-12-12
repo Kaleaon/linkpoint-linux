@@ -63198,6 +63198,18 @@ LpStatus lp_c472_hudslot_clearance(int32_t measured,int32_t*out);
 LpStatus lp_c472_hudslot_dismiss(int32_t diagnostic,int32_t edit,int32_t hover,int32_t menu,int32_t camera,int32_t shared,int32_t pick,int32_t tool,int32_t*out);
 LpStatus lp_c472_hudslot_approval(int64_t remaining_sec,int32_t*out);
 
+/* ---- cycle 473 inventory tabs/filters/sharing (PR #190) ----
+ * Exact Qt-free in include/linkpoint_linux/InventoryTabs.h
+ * (D-C473-1..6): All/Recent/Worn/Inbox, permission clamp,
+ * sharing guards, properties intent, crawler 2x8. */
+LpStatus lp_c473_invtabs_constant(int32_t index,int64_t*out);
+LpStatus lp_c473_invtabs_string(int32_t index,const char**out);
+LpStatus lp_c473_invtabs_plan(int32_t tabs,int32_t filters,int32_t perms,int32_t share,int32_t properties,int32_t crawler,int32_t desktop,int32_t no_copy,int32_t*out_ok);
+LpStatus lp_c473_invtabs_effective(int64_t owner_mask,int64_t base_mask,int64_t*out);
+LpStatus lp_c473_invtabs_clamp(int64_t requested,int64_t current,int64_t allowed,int64_t*out);
+LpStatus lp_c473_invtabs_share(int32_t transferable,int32_t folder_type_default,int32_t*out_block);
+LpStatus lp_c473_invtabs_crawl(int32_t batch,int32_t concurrency,int32_t*out_wave_cap);
+
 }
 #endif
 
