@@ -38,6 +38,7 @@
 #include "linkpoint_linux/DesignTokens.h"
 #include "linkpoint_linux/SsaShapeSave.h"
 #include "linkpoint_linux/AisBatchCof.h"
+#include "linkpoint_linux/MonotonicPingPause.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53602,4 +53603,12 @@ LpStatus lp_c480_aisbatch_chunks(int32_t total,int32_t*out){if(!out)return LP_IN
 LpStatus lp_c480_aisbatch_route(int32_t has,int32_t cap,int32_t status,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::aisbatch::route(has!=0,cap!=0,status);return LP_OK;}
 LpStatus lp_c480_aisbatch_match(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;auto m=linkpoint::aisbatch::matchLinkIds("cof",{"t1","t2"},{linkpoint::aisbatch::parsedFrom("l2","","t2",""),linkpoint::aisbatch::parsedFrom("l1","","t1","")});*out=(m[0]=="l1"&&m[1]=="l2")?1:0;return LP_OK;}
 LpStatus lp_c480_aisbatch_cof(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::aisbatch;std::vector<CofEntry> cof={{"l1",24,std::string("old"),true}};auto s=staleLinks(cof,{"old"},false);auto p=pendingLinks(cof,{{"new1",5,6,"n","",0}},std::nullopt);*out=(s.size()==1&&p.size()==1&&p[0].invType==18)?1:0;return LP_OK;}
+
+LpStatus lp_c481_pingpause_constant(int32_t index,int64_t*out){static const int64_t v[]={6,850,148,5000,10000,3,78,79};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c481_pingpause_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/MonotonicPingPause.h","monotonic_ping_pause_harness","docs/C481-MONOTONIC-PING-PAUSE-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c481_pingpause_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::pingpause::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c481_pingpause_ping(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::pingpause;PingConfig c;PingState s;pingStart(s,1000);auto p=pingCheck(s,c,11000);pingCheck(s,c,16000);pingCheck(s,c,21000);auto t=pingCheck(s,c,26000);*out=(p.action==PingAction::SendProbe&&p.pingId==1&&t.action==PingAction::TimedOut&&t.timedOutCount==3)?1:0;return LP_OK;}
+LpStatus lp_c481_pingpause_pause(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::pingpause;PauseState s;pauseSetForeground(s,false,true,0);auto p=pauseTimerFired(s,true,10000);auto r=pauseSetForeground(s,true,true,11000);*out=(p.action==PauseAction::SendPause&&p.serial==1&&r.action==PauseAction::SendResumeAndUpdate&&r.serial==2)?1:0;return LP_OK;}
+LpStatus lp_c481_pingpause_watchdog(int32_t conn,int32_t sig,int32_t to,int64_t now,int64_t last,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::pingpause::watchdogRecover(conn!=0,sig!=0,to!=0,now,last)?1:0;return LP_OK;}
+LpStatus lp_c481_pingpause_foreground(int32_t active,int32_t locked,int32_t susp,int32_t any_fg,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::pingpause::WindowVisibility w{any_fg!=0,false,false,any_fg!=0};*out=linkpoint::pingpause::appForeground(active!=0,locked!=0,susp!=0,&w,1)?1:0;return LP_OK;}
 } // extern "C"

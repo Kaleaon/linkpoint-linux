@@ -63280,6 +63280,18 @@ LpStatus lp_c480_aisbatch_route(int32_t has_ais,int32_t capability,int32_t statu
 LpStatus lp_c480_aisbatch_match(int32_t*out);
 LpStatus lp_c480_aisbatch_cof(int32_t*out);
 
+/* ---- cycle 481 monotonic pings + AgentPause (PR #233) ----
+ * Exact Qt-free in include/linkpoint_linux/MonotonicPingPause.h
+ * (D-C481-1..6): 10s silence probes, 3 unanswered timeout,
+ * 10s background AgentPause, CLOCK_BOOTTIME translation. */
+LpStatus lp_c481_pingpause_constant(int32_t index,int64_t*out);
+LpStatus lp_c481_pingpause_string(int32_t index,const char**out);
+LpStatus lp_c481_pingpause_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out);
+LpStatus lp_c481_pingpause_ping(int32_t*out);
+LpStatus lp_c481_pingpause_pause(int32_t*out);
+LpStatus lp_c481_pingpause_watchdog(int32_t connected,int32_t signal_current,int32_t timed_out,int64_t now,int64_t last_received,int32_t*out);
+LpStatus lp_c481_pingpause_foreground(int32_t app_active,int32_t locked,int32_t suspend_imminent,int32_t any_window_fg,int32_t*out);
+
 }
 #endif
 

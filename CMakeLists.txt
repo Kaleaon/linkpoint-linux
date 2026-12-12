@@ -3513,3 +3513,11 @@ add_executable(ais_batch_cof_harness
     tools/ais_batch_cof_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(ais_batch_cof_harness PRIVATE include)
+
+# monotonic_ping_pause_harness — mirror cycle 481:
+# Android PR #233 monotonic circuit pings + AgentPause.
+# Qt-free contract; NO Qt build claimed (docs/C481-*).
+add_executable(monotonic_ping_pause_harness
+    tools/monotonic_ping_pause_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(monotonic_ping_pause_harness PRIVATE include)
