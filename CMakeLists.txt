@@ -3505,3 +3505,11 @@ add_executable(ssa_shape_save_harness
     tools/ssa_shape_save_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(ssa_shape_save_harness PRIVATE include)
+
+# ais_batch_cof_harness — mirror cycle 480:
+# Android PR #259 AISv3 batch links + bounded COF sync.
+# Qt-free contract; NO Qt build claimed (docs/C480-*).
+add_executable(ais_batch_cof_harness
+    tools/ais_batch_cof_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(ais_batch_cof_harness PRIVATE include)

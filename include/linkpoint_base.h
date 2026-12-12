@@ -63268,6 +63268,18 @@ LpStatus lp_c479_ssashape_route(int32_t connected,int32_t ssa,int32_t save_as_ne
 LpStatus lp_c479_ssashape_serialize(int32_t*out);
 LpStatus lp_c479_ssashape_state(int32_t*out);
 
+/* ---- cycle 480 AISv3 batch + COF sync (PR #259) ----
+ * Exact Qt-free in include/linkpoint_linux/AisBatchCof.h
+ * (D-C480-1..6): 50-link chunks, target matching, bounded
+ * deletes, COF stale/pending plan. */
+LpStatus lp_c480_aisbatch_constant(int32_t index,int64_t*out);
+LpStatus lp_c480_aisbatch_string(int32_t index,const char**out);
+LpStatus lp_c480_aisbatch_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out);
+LpStatus lp_c480_aisbatch_chunks(int32_t total,int32_t*out);
+LpStatus lp_c480_aisbatch_route(int32_t has_ais,int32_t capability,int32_t status,int32_t*out);
+LpStatus lp_c480_aisbatch_match(int32_t*out);
+LpStatus lp_c480_aisbatch_cof(int32_t*out);
+
 }
 #endif
 

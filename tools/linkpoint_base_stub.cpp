@@ -37,6 +37,7 @@
 #include "linkpoint_linux/EntityA11y.h"
 #include "linkpoint_linux/DesignTokens.h"
 #include "linkpoint_linux/SsaShapeSave.h"
+#include "linkpoint_linux/AisBatchCof.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53593,4 +53594,12 @@ LpStatus lp_c479_ssashape_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e
 LpStatus lp_c479_ssashape_route(int32_t conn,int32_t ssa,int32_t nw,int32_t item,int32_t mod,int32_t upd,int32_t nf,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::ssashape::RouteInput in;in.connected=conn;in.hasSsaCap=ssa;in.saveAsNew=nw;in.hasShapeItem=item;in.canModify=mod;in.hasUpdateCap=upd;in.hasNewFileCap=nf;*out=(int32_t)linkpoint::ssashape::decideRoute(in).route;return LP_OK;}
 LpStatus lp_c479_ssashape_serialize(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;auto s=linkpoint::ssashape::serializeShape({{33,0.5f}});auto p=linkpoint::ssashape::parseWearable(s);*out=(p&&p->typeCode==0&&p->parameters.count(33))?1:0;return LP_OK;}
 LpStatus lp_c479_ssashape_state(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(linkpoint::ssashape::uploading().isActive()&&!linkpoint::ssashape::clearStatus(linkpoint::ssashape::failed("x")).isActive())?1:0;return LP_OK;}
+
+LpStatus lp_c480_aisbatch_constant(int32_t index,int64_t*out){static const int64_t v[]={9,1130,213,50,6,24,25,18};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c480_aisbatch_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/AisBatchCof.h","ais_batch_cof_harness","docs/C480-AIS-BATCH-COF-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c480_aisbatch_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::aisbatch::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c480_aisbatch_chunks(int32_t total,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::aisbatch::chunkCount(total);return LP_OK;}
+LpStatus lp_c480_aisbatch_route(int32_t has,int32_t cap,int32_t status,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::aisbatch::route(has!=0,cap!=0,status);return LP_OK;}
+LpStatus lp_c480_aisbatch_match(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;auto m=linkpoint::aisbatch::matchLinkIds("cof",{"t1","t2"},{linkpoint::aisbatch::parsedFrom("l2","","t2",""),linkpoint::aisbatch::parsedFrom("l1","","t1","")});*out=(m[0]=="l1"&&m[1]=="l2")?1:0;return LP_OK;}
+LpStatus lp_c480_aisbatch_cof(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::aisbatch;std::vector<CofEntry> cof={{"l1",24,std::string("old"),true}};auto s=staleLinks(cof,{"old"},false);auto p=pendingLinks(cof,{{"new1",5,6,"n","",0}},std::nullopt);*out=(s.size()==1&&p.size()==1&&p[0].invType==18)?1:0;return LP_OK;}
 } // extern "C"
