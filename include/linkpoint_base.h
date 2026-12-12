@@ -63455,6 +63455,12 @@ LpStatus lp_c496_hover_string(int32_t index,const char**out);
 LpStatus lp_c496_hover_decision(int32_t sync,int32_t has_self,int32_t connected,int32_t has_cap,int32_t*out);
 LpStatus lp_c496_hover_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 497 live regions (PR #268) ---- */
+LpStatus lp_c497_live_constant(int32_t index,int64_t*out);
+LpStatus lp_c497_live_string(int32_t index,const char**out);
+LpStatus lp_c497_live_decision(int32_t kind,int32_t a,int32_t b,int32_t c,int32_t*out);
+LpStatus lp_c497_live_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 

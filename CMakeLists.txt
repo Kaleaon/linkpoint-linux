@@ -3630,3 +3630,10 @@ add_executable(hover_height_preferences_harness
     tools/hover_height_preferences_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(hover_height_preferences_harness PRIVATE include)
+
+# live_regions_panel_focus_harness — mirror cycle 497:
+# PR #268 live regions + panel focus. Qt-free.
+add_executable(live_regions_panel_focus_harness
+    tools/live_regions_panel_focus_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(live_regions_panel_focus_harness PRIVATE include)
