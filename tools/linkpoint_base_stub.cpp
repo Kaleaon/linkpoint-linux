@@ -28,6 +28,7 @@
 #include "linkpoint_linux/GltfPbrShadow.h"
 #include "linkpoint_linux/ShellChrome.h"
 #include "linkpoint_linux/EndpointPolicy.h"
+#include "linkpoint_linux/SystemDialog.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53522,4 +53523,10 @@ LpStatus lp_c469_endpoint_string(int32_t index,const char**out){static const cha
 LpStatus lp_c469_endpoint_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::endpoint::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
 LpStatus lp_c469_endpoint_disallowed(const char*ip,int32_t*out){if(!ip||!out)return LP_INVALID_ARGUMENT;auto a=linkpoint::endpoint::parseIpLiteral(ip);if(!a)return LP_INVALID_ARGUMENT;*out=linkpoint::endpoint::isDisallowedPublicAddress(*a)?1:0;return LP_OK;}
 LpStatus lp_c469_endpoint_login_redirect(const char*initial,const char*candidate,int32_t*out){if(!initial||!candidate||!out)return LP_INVALID_ARGUMENT;auto r=linkpoint::endpoint::validateLoginRedirectTarget(initial,candidate,nullptr);*out=r?1:0;return LP_OK;}
+LpStatus lp_c470_sysdialog_constant(int32_t index,int64_t*out){static const int64_t v[]={13,1957,153,20,7};if(!out||index<0||index>=5)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c470_sysdialog_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SystemDialog.h","system_dialog_harness","docs/C470-SYSTEM-DIALOG-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c470_sysdialog_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::sysdialog::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c470_sysdialog_restart(const char*title,const char*body,int32_t*out){if(!title||!body||!out)return LP_INVALID_ARGUMENT;*out=linkpoint::sysdialog::isRegionRestartAlert(linkpoint::sysdialog::NotifKind::SimulatorAlert,title,body)?1:0;return LP_OK;}
+LpStatus lp_c470_sysdialog_csub_default(const char*screen,const char**out){if(!screen||!out)return LP_INVALID_ARGUMENT;for(const auto&s:linkpoint::sysdialog::csubTable())if(linkpoint::sysdialog::upperAscii(screen)==s.screen){*out=s.entries.front().id;return LP_OK;}return LP_INVALID_ARGUMENT;}
+LpStatus lp_c470_sysdialog_priority(int32_t moment,int32_t*out){if(!out||moment<0||moment>7)return LP_INVALID_ARGUMENT;*out=moment;return LP_OK;}
 } // extern "C"

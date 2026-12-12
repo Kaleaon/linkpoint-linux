@@ -3433,3 +3433,11 @@ add_executable(endpoint_policy_harness
     tools/endpoint_policy_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(endpoint_policy_harness PRIVATE include)
+
+# system_dialog_harness — mirror cycle 470:
+# Android PR #236 SystemDialog sheet / CSUB registry.
+# Qt-free contract; NO Qt build claimed (docs/C470-*).
+add_executable(system_dialog_harness
+    tools/system_dialog_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(system_dialog_harness PRIVATE include)

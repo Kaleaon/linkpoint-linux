@@ -63165,6 +63165,17 @@ LpStatus lp_c469_endpoint_plan(int32_t policy,int32_t redirects,int32_t login,in
 LpStatus lp_c469_endpoint_disallowed(const char*ip_literal,int32_t*out);
 LpStatus lp_c469_endpoint_login_redirect(const char*initial_url,const char*candidate_url,int32_t*out_ok);
 
+/* ---- cycle 470 system dialog / CSUB (PR #236) ----
+ * Exact Qt-free in include/linkpoint_linux/SystemDialog.h
+ * (D-C470-1..6): priority queue 0..7 + DND/zen bypass,
+ * restart detector, sheet plans, CSUB registry, bar. */
+LpStatus lp_c470_sysdialog_constant(int32_t index,int64_t*out);
+LpStatus lp_c470_sysdialog_string(int32_t index,const char**out);
+LpStatus lp_c470_sysdialog_plan(int32_t queue,int32_t detector,int32_t sheet,int32_t csub,int32_t bar,int32_t wiring,int32_t desktop,int32_t no_android_copy,int32_t*out_ok);
+LpStatus lp_c470_sysdialog_restart(const char*title,const char*body,int32_t*out);
+LpStatus lp_c470_sysdialog_csub_default(const char*screen,const char**out);
+LpStatus lp_c470_sysdialog_priority(int32_t moment,int32_t*out);
+
 }
 #endif
 
