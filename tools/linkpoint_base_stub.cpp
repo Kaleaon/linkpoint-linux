@@ -51,6 +51,7 @@
 #include "linkpoint_linux/SnapshotPreview.h"
 #include "linkpoint_linux/OutfitActions.h"
 #include "linkpoint_linux/MergeQueueGuardrails.h"
+#include "linkpoint_linux/InventoryFetchFallback.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53689,4 +53690,9 @@ LpStatus lp_c494_mergeq_string(int32_t index,const char**out){static const char*
 LpStatus lp_c494_mergeq_event(int32_t e,int32_t*out){if(!out||e<0||e>5)return LP_INVALID_ARGUMENT;*out=linkpoint::mergeq::reportsRequiredChecks((linkpoint::mergeq::Event)e)?1:0;return LP_OK;}
 LpStatus lp_c494_mergeq_gate(int32_t o,int32_t*out){if(!out||o<0||o>3)return LP_INVALID_ARGUMENT;*out=linkpoint::mergeq::gatePasses((linkpoint::mergeq::JobOutcome)o)?1:0;return LP_OK;}
 LpStatus lp_c494_mergeq_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::mergeq::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c495_invfb_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={3,60000,30000,30000,255,5};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c495_invfb_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/InventoryFetchFallback.h","inventory_fetch_fallback_harness","docs/C495-INVENTORY-FETCH-FALLBACK-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c495_invfb_fallback(int32_t o,int32_t*out){if(!out||o<0||o>5)return LP_INVALID_ARGUMENT;*out=linkpoint::invfallback::shouldFallback((linkpoint::invfallback::AisOutcome)o)?1:0;return LP_OK;}
+LpStatus lp_c495_invfb_batches(int32_t n,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::invfallback::batchCount(n);return LP_OK;}
+LpStatus lp_c495_invfb_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::invfallback::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
 } // extern "C"

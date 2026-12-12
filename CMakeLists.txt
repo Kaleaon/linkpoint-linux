@@ -3616,3 +3616,10 @@ add_executable(merge_queue_guardrails_harness
     tools/merge_queue_guardrails_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(merge_queue_guardrails_harness PRIVATE include)
+
+# inventory_fetch_fallback_harness — mirror cycle 495:
+# PR #159 AIS->UDP inventory fallback + breaker. Qt-free.
+add_executable(inventory_fetch_fallback_harness
+    tools/inventory_fetch_fallback_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(inventory_fetch_fallback_harness PRIVATE include)

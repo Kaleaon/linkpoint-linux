@@ -63431,6 +63431,19 @@ LpStatus lp_c494_mergeq_event(int32_t event,int32_t*out);
 LpStatus lp_c494_mergeq_gate(int32_t outcome,int32_t*out);
 LpStatus lp_c494_mergeq_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 495 inventory fetch fallback (PR #159) ----
+ * Exact Qt-free in
+ * include/linkpoint_linux/InventoryFetchFallback.h
+ * (D-C495-1..6): AIS failure -> UDP
+ * FetchInventoryDescendents, breaker threshold/
+ * cooldown/half-open, dedupe+TTL, idempotent
+ * replay, owner/sort pass-through, >255 batching. */
+LpStatus lp_c495_invfb_constant(int32_t index,int64_t*out);
+LpStatus lp_c495_invfb_string(int32_t index,const char**out);
+LpStatus lp_c495_invfb_fallback(int32_t outcome,int32_t*out);
+LpStatus lp_c495_invfb_batches(int32_t folders,int32_t*out);
+LpStatus lp_c495_invfb_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 
