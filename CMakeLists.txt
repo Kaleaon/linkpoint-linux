@@ -3465,3 +3465,11 @@ add_executable(inventory_tabs_harness
     tools/inventory_tabs_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(inventory_tabs_harness PRIVATE include)
+
+# build_studio_picker_harness — mirror cycle 475:
+# Android PR #306 Build Studio picker + batch PBR commits.
+# Qt-free contract; NO Qt build claimed (docs/C475-*).
+add_executable(build_studio_picker_harness
+    tools/build_studio_picker_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(build_studio_picker_harness PRIVATE include)

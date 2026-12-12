@@ -32,6 +32,7 @@
 #include "linkpoint_linux/AsyncMaterialPreload.h"
 #include "linkpoint_linux/HudSlotCoordinator.h"
 #include "linkpoint_linux/InventoryTabs.h"
+#include "linkpoint_linux/BuildStudioPicker.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53551,4 +53552,11 @@ LpStatus lp_c473_invtabs_effective(int64_t owner,int64_t base,int64_t*out){if(!o
 LpStatus lp_c473_invtabs_clamp(int64_t req,int64_t cur,int64_t allowed,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::invtabs::clampMask(req,cur,allowed);return LP_OK;}
 LpStatus lp_c473_invtabs_share(int32_t transferable,int32_t folder_type,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::invtabs::Masks m;m.owner=transferable?linkpoint::invtabs::kPermTransfer:0;auto b=folder_type==-2?linkpoint::invtabs::shareItemBlock(true,false,true,false,m):linkpoint::invtabs::shareFolderBlock(true,false,true,false,folder_type);*out=(int32_t)b;return LP_OK;}
 LpStatus lp_c473_invtabs_crawl(int32_t batch,int32_t conc,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::invtabs::waveFolderCap(batch,conc);return LP_OK;}
+LpStatus lp_c475_bspicker_constant(int32_t index,int64_t*out){static const int64_t v[]={8,1501,175,8,57,48,6,1};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c475_bspicker_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/BuildStudioPicker.h","build_studio_picker_harness","docs/C475-BUILD-STUDIO-PICKER-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c475_bspicker_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::bspicker::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c475_bspicker_face_count(int32_t mesh,int32_t kind,int32_t mats,int32_t prim,int32_t*out){if(!out||kind<0||kind>2)return LP_INVALID_ARGUMENT;*out=linkpoint::bspicker::resolvedFaceCount(mesh>0?std::optional<int>(mesh):std::nullopt,(linkpoint::bspicker::SculptKind)kind,mats,{},prim);return LP_OK;}
+LpStatus lp_c475_bspicker_target_count(int32_t idx,int32_t count,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::bspicker::resolveTargetFaces(idx,count).size();return LP_OK;}
+LpStatus lp_c475_bspicker_batch(int32_t sides,int32_t in_flight,int32_t queued,int32_t*out){if(!out||sides<0||queued<0)return LP_INVALID_ARGUMENT;std::vector<int> v;for(int32_t i=0;i<sides;i++)v.push_back(i);std::vector<bool> q;for(int32_t i=0;i<sides;i++)q.push_back(i<queued);*out=linkpoint::bspicker::planBatchCommit(v,in_flight!=0,q).flushCount;return LP_OK;}
+LpStatus lp_c475_bspicker_uuid(const char*input,int32_t*out){if(!input||!out)return LP_INVALID_ARGUMENT;*out=linkpoint::bspicker::parseRequiredUuid(input)?1:0;return LP_OK;}
 } // extern "C"

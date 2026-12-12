@@ -63210,6 +63210,18 @@ LpStatus lp_c473_invtabs_clamp(int64_t requested,int64_t current,int64_t allowed
 LpStatus lp_c473_invtabs_share(int32_t transferable,int32_t folder_type_default,int32_t*out_block);
 LpStatus lp_c473_invtabs_crawl(int32_t batch,int32_t concurrency,int32_t*out_wave_cap);
 
+/* ---- cycle 475 Build Studio picker / batch PBR (PR #306) ----
+ * Exact Qt-free in include/linkpoint_linux/BuildStudioPicker.h
+ * (D-C475-1..6): resolvedFaceCount, picker logic, one-flush
+ * batch commit, snapshot rollback, typed status. */
+LpStatus lp_c475_bspicker_constant(int32_t index,int64_t*out);
+LpStatus lp_c475_bspicker_string(int32_t index,const char**out);
+LpStatus lp_c475_bspicker_plan(int32_t faces,int32_t targeting,int32_t picker,int32_t batch,int32_t rollback,int32_t surfaces,int32_t desktop,int32_t no_copy,int32_t*out_ok);
+LpStatus lp_c475_bspicker_face_count(int32_t mesh_faces,int32_t sculpt_kind,int32_t material_ids,int32_t prim_faces,int32_t*out);
+LpStatus lp_c475_bspicker_target_count(int32_t face_idx,int32_t face_count,int32_t*out);
+LpStatus lp_c475_bspicker_batch(int32_t sides,int32_t in_flight,int32_t queued,int32_t*out_flush);
+LpStatus lp_c475_bspicker_uuid(const char*input,int32_t*out_ok);
+
 }
 #endif
 
