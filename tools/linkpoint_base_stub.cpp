@@ -40,6 +40,7 @@
 #include "linkpoint_linux/AisBatchCof.h"
 #include "linkpoint_linux/MonotonicPingPause.h"
 #include "linkpoint_linux/VoiceIncomingCall.h"
+#include "linkpoint_linux/InventoryParentIndex.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53619,4 +53620,11 @@ LpStatus lp_c482_voicecall_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t 
 LpStatus lp_c482_voicecall_ring(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::voicecall;RingState st;IncomingCall c;c.callId="a";c.callerName="Ada";onInvite(st,c,0);auto step=beginAccept(st,"a");auto fail=commitAccept(st,"","");bool kept=st.current.has_value();beginAccept(st,"a");auto ok=commitAccept(st,"sip:x","cred");*out=(step==AcceptStep::ResolveFirst&&fail==RingEvent::AcceptFailed&&kept&&ok==RingEvent::Accepted)?1:0;return LP_OK;}
 LpStatus lp_c482_voicecall_capture(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::voicecall;CaptureInputs in;in.phase=VoicePhase::Connected;in.micGranted=true;in.anyWindowVisible=false;in.screenLocked=true;*out=(captureMode(in)==CaptureMode::Capture&&capturePersistsHidden(in)&&showMuteAction(in))?1:0;return LP_OK;}
 LpStatus lp_c482_voicecall_dispatch(int32_t action,int32_t id_matches,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::voicecall::dispatchAction(action==1?"accept":"reject",id_matches?"a":"old","a");return LP_OK;}
+
+LpStatus lp_c483_invindex_constant(int32_t index,int64_t*out){static const int64_t v[]={4,462,73,200,100,20000,100,25};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c483_invindex_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/InventoryParentIndex.h","inventory_parent_index_harness","docs/C483-INVENTORY-PARENT-INDEX-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c483_invindex_plan(int32_t w,int32_t touched,int32_t sorts,int32_t mutex_held,int32_t coalesced,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::invindex::planOk(w,touched,sorts,mutex_held!=0,coalesced!=0)?1:0;return LP_OK;}
+LpStatus lp_c483_invindex_merge(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::invindex;State st;auto mk=[](int id,int parent,const char*name){InventoryItem it;it.id.b[0]=0x11;it.id.b[15]=(uint8_t)id;it.parentId.b[0]=0x11;it.parentId.b[15]=(uint8_t)parent;it.name=name;it.crc32=1;return it;};mergeBatch(st,{},{mk(10,1,"zeta"),mk(11,1,"Alpha")});mergeBatch(st,{},{mk(10,2,"mid")});*out=(st.items.size()==2&&st.itemParentIndex.size()==2&&validateIndex(st)==0)?1:0;return LP_OK;}
+LpStatus lp_c483_invindex_index(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::invindex;State st;Uuid item{};item.b[15]=7;Uuid folder{};folder.b[15]=1;Uuid other{};other.b[15]=2;indexSet(st,item,folder);bool kept=!indexRemoveIfIn(st,item,other);bool gone=indexRemoveIfIn(st,item,folder);*out=(kept&&gone&&st.itemParentIndex.empty())?1:0;return LP_OK;}
+LpStatus lp_c483_invindex_texture(int32_t stored,int32_t preview,int32_t prefetch,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::invindex::textureDedup(stored!=0,preview!=0,prefetch!=0).dropActive?1:0;return LP_OK;}
 } // extern "C"

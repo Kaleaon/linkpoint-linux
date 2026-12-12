@@ -3530,3 +3530,12 @@ add_executable(voice_incoming_call_harness
     tools/voice_incoming_call_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(voice_incoming_call_harness PRIVATE include)
+
+# inventory_parent_index_harness — mirror cycle 483:
+# Android PR #194 inventory parent index + batch sort
+# (PR #197 tooling-only, fell through).
+# Qt-free contract; NO Qt build claimed (docs/C483-*).
+add_executable(inventory_parent_index_harness
+    tools/inventory_parent_index_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(inventory_parent_index_harness PRIVATE include)

@@ -63304,6 +63304,18 @@ LpStatus lp_c482_voicecall_ring(int32_t*out);
 LpStatus lp_c482_voicecall_capture(int32_t*out);
 LpStatus lp_c482_voicecall_dispatch(int32_t action,int32_t id_matches,int32_t*out);
 
+/* ---- cycle 483 inventory parent index (PR #194) ----
+ * Exact Qt-free in
+ * include/linkpoint_linux/InventoryParentIndex.h
+ * (D-C483-1..6): itemParentIndex + sort touched
+ * folders once per batch. PR #197 tooling-only. */
+LpStatus lp_c483_invindex_constant(int32_t index,int64_t*out);
+LpStatus lp_c483_invindex_string(int32_t index,const char**out);
+LpStatus lp_c483_invindex_plan(int32_t windows,int32_t touched,int32_t sorts,int32_t mutex_held,int32_t coalesced,int32_t*out);
+LpStatus lp_c483_invindex_merge(int32_t*out);
+LpStatus lp_c483_invindex_index(int32_t*out);
+LpStatus lp_c483_invindex_texture(int32_t stored_is_decoded,int32_t is_preview_mip,int32_t is_prefetch,int32_t*out);
+
 }
 #endif
 
