@@ -63176,6 +63176,17 @@ LpStatus lp_c470_sysdialog_restart(const char*title,const char*body,int32_t*out)
 LpStatus lp_c470_sysdialog_csub_default(const char*screen,const char**out);
 LpStatus lp_c470_sysdialog_priority(int32_t moment,int32_t*out);
 
+/* ---- cycle 471 async material preload (PR #295) ----
+ * Exact Qt-free in include/linkpoint_linux/AsyncMaterialPreload.h
+ * (D-C471-1..6): core13/optional7, prepare/build/stage,
+ * deferred GPU gates, shader staging budget. */
+LpStatus lp_c471_preload_constant(int32_t index,int64_t*out);
+LpStatus lp_c471_preload_string(int32_t index,const char**out);
+LpStatus lp_c471_preload_plan(int32_t core,int32_t optional,int32_t prepare,int32_t staged,int32_t attach,int32_t deferred_gpu,int32_t shader,int32_t desktop,int32_t*out_ok);
+LpStatus lp_c471_preload_classify(const char*name,int32_t*out);
+LpStatus lp_c471_preload_can_attach(int32_t destroyed,const char*name,int32_t already,int32_t has_bytes,int32_t*out);
+LpStatus lp_c471_preload_deferred_gpu(int32_t precip,int32_t mat,int32_t stereo,int32_t width,int32_t*out);
+
 }
 #endif
 

@@ -3441,3 +3441,11 @@ add_executable(system_dialog_harness
     tools/system_dialog_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(system_dialog_harness PRIVATE include)
+
+# async_material_preload_harness — mirror cycle 471:
+# Android PR #295 async material preload / staged init.
+# Qt-free contract; NO Qt build claimed (docs/C471-*).
+add_executable(async_material_preload_harness
+    tools/async_material_preload_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(async_material_preload_harness PRIVATE include)

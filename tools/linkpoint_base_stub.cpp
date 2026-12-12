@@ -29,6 +29,7 @@
 #include "linkpoint_linux/ShellChrome.h"
 #include "linkpoint_linux/EndpointPolicy.h"
 #include "linkpoint_linux/SystemDialog.h"
+#include "linkpoint_linux/AsyncMaterialPreload.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53529,4 +53530,10 @@ LpStatus lp_c470_sysdialog_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t 
 LpStatus lp_c470_sysdialog_restart(const char*title,const char*body,int32_t*out){if(!title||!body||!out)return LP_INVALID_ARGUMENT;*out=linkpoint::sysdialog::isRegionRestartAlert(linkpoint::sysdialog::NotifKind::SimulatorAlert,title,body)?1:0;return LP_OK;}
 LpStatus lp_c470_sysdialog_csub_default(const char*screen,const char**out){if(!screen||!out)return LP_INVALID_ARGUMENT;for(const auto&s:linkpoint::sysdialog::csubTable())if(linkpoint::sysdialog::upperAscii(screen)==s.screen){*out=s.entries.front().id;return LP_OK;}return LP_INVALID_ARGUMENT;}
 LpStatus lp_c470_sysdialog_priority(int32_t moment,int32_t*out){if(!out||moment<0||moment>7)return LP_INVALID_ARGUMENT;*out=moment;return LP_OK;}
+LpStatus lp_c471_preload_constant(int32_t index,int64_t*out){static const int64_t v[]={11,1478,286,13,7,4,9,2,1};if(!out||index<0||index>=9)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c471_preload_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/AsyncMaterialPreload.h","async_material_preload_harness","docs/C471-ASYNC-MATERIAL-PRELOAD-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c471_preload_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::preload::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c471_preload_classify(const char*name,int32_t*out){if(!name||!out)return LP_INVALID_ARGUMENT;*out=linkpoint::preload::isCore(name)?1:(linkpoint::preload::isOptional(name)?2:0);return LP_OK;}
+LpStatus lp_c471_preload_can_attach(int32_t d,const char*name,int32_t already,int32_t has,int32_t*out){if(!name||!out)return LP_INVALID_ARGUMENT;*out=linkpoint::preload::canAttach(d!=0,name,already!=0,has!=0)?1:0;return LP_OK;}
+LpStatus lp_c471_preload_deferred_gpu(int32_t precip,int32_t mat,int32_t stereo,int32_t width,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(linkpoint::preload::weatherGpuReady(precip!=0,mat!=0)?1:0)+(linkpoint::preload::refractionReady(stereo!=0,width)?2:0);return LP_OK;}
 } // extern "C"
