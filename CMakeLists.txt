@@ -3564,3 +3564,12 @@ add_executable(shape_editor_harness
     tools/shape_editor_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(shape_editor_harness PRIVATE include)
+
+# localization_restore_harness — mirror cycle 487:
+# owed PR #223 delta (keys/plural/ratchet) after
+# #192 verify-already. Qt-free; NO Qt build claimed
+# (docs/C487-*).
+add_executable(localization_restore_harness
+    tools/localization_restore_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(localization_restore_harness PRIVATE include)

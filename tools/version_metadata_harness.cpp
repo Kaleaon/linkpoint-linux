@@ -186,7 +186,7 @@ int main() {
   ck("readme canonical version source",
     has(readme, "canonical shell version"), 1);
   ck("readme harness count current",
-    has(readme, "210\n"), 1);
+    has(readme, "211\n"), 1);
   /* Absent metadata stays absent (nothing invented) */
   { int metainfo = 0, changelog = 0;
     std::error_code ec;

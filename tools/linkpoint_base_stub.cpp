@@ -44,6 +44,7 @@
 #include "linkpoint_linux/WorldHudSlots.h"
 #include "linkpoint_linux/ChatLinks.h"
 #include "linkpoint_linux/ShapeEditor.h"
+#include "linkpoint_linux/LocalizationRestore.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53649,4 +53650,10 @@ LpStatus lp_c486_shapeeditor_string(int32_t index,const char**out){static const 
 LpStatus lp_c486_shapeeditor_plan(int32_t w,int32_t d,int32_t k,int32_t a,int32_t x,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::shapeeditor::planOk(w,d!=0,k!=0,a!=0,x!=0)?1:0;return LP_OK;}
 LpStatus lp_c486_shapeeditor_gate(int32_t r,int32_t h,int32_t m,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::shapeeditor::gateSave(r!=0,h!=0,m!=0).kind;return LP_OK;}
 LpStatus lp_c486_shapeeditor_route(int32_t c,int32_t conn,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::shapeeditor::uploadRoute(c!=0,conn!=0);return LP_OK;}
+
+LpStatus lp_c487_l10nrestore_constant(int32_t index,int64_t*out){static const int64_t v[]={6,286,57,17,20,488,4,37};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c487_l10nrestore_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LocalizationRestore.h","localization_restore_harness","docs/C487-LOCALIZATION-RESTORE-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c487_l10nrestore_plan(int32_t w,int32_t c,int32_t sh,int32_t t,int32_t g,int32_t q,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::l10nrestore::planOk(w,c!=0,sh!=0,t!=0,g!=0,q!=0)?1:0;return LP_OK;}
+LpStatus lp_c487_l10nrestore_keys(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::l10nrestore::newKeys().size();return LP_OK;}
+LpStatus lp_c487_l10nrestore_ratchet(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::l10nrestore::kRatchetCeiling;return LP_OK;}
 } // extern "C"

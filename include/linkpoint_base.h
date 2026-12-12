@@ -63349,6 +63349,18 @@ LpStatus lp_c486_shapeeditor_plan(int32_t windows,int32_t dock,int32_t keyboard,
 LpStatus lp_c486_shapeeditor_gate(int32_t rlva,int32_t has_item,int32_t can_modify,int32_t*out);
 LpStatus lp_c486_shapeeditor_route(int32_t cap,int32_t connected,int32_t*out);
 
+/* ---- cycle 487 localization restore delta
+ * (owed PR #223 check; #192 verify-already) ----
+ * Exact Qt-free in
+ * include/linkpoint_linux/LocalizationRestore.h
+ * (D-C487-1..6): 37 keys + contents plural,
+ * teleport domain, guardrail + ratchet <=488. */
+LpStatus lp_c487_l10nrestore_constant(int32_t index,int64_t*out);
+LpStatus lp_c487_l10nrestore_string(int32_t index,const char**out);
+LpStatus lp_c487_l10nrestore_plan(int32_t windows,int32_t commerce,int32_t shell,int32_t teleport,int32_t guardrail,int32_t qt,int32_t*out);
+LpStatus lp_c487_l10nrestore_keys(int32_t*out);
+LpStatus lp_c487_l10nrestore_ratchet(int32_t*out);
+
 }
 #endif
 
