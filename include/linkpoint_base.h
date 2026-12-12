@@ -63473,6 +63473,12 @@ LpStatus lp_c499_recent_string(int32_t index,const char**out);
 LpStatus lp_c499_recent_decision(int32_t window,int32_t now_sec,int32_t login_sec,int32_t has_login,int32_t*out);
 LpStatus lp_c499_recent_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 500 inventory batch fetch (PR #291) ---- */
+LpStatus lp_c500_batch_constant(int32_t index,int64_t*out);
+LpStatus lp_c500_batch_string(int32_t index,const char**out);
+LpStatus lp_c500_batch_decision(int32_t folders,int32_t a,int32_t b,int32_t c,int32_t*out);
+LpStatus lp_c500_batch_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 

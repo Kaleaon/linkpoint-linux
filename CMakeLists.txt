@@ -3651,3 +3651,10 @@ add_executable(recent_give_harness
     tools/recent_give_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(recent_give_harness PRIVATE include)
+
+# inventory_batch_fetch_harness — mirror cycle 500:
+# PR #291 batched FetchInventoryDescendents2 + BFS. Qt-free.
+add_executable(inventory_batch_fetch_harness
+    tools/inventory_batch_fetch_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(inventory_batch_fetch_harness PRIVATE include)
