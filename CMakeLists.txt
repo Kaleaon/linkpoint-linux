@@ -3588,3 +3588,10 @@ add_executable(destructive_guard_harness
     tools/destructive_guard_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(destructive_guard_harness PRIVATE include)
+
+# parcel_admin_gate_harness — mirror cycle 491: PR #177b
+# parcel-admin gating. Qt-free; NO Qt claimed.
+add_executable(parcel_admin_gate_harness
+    tools/parcel_admin_gate_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(parcel_admin_gate_harness PRIVATE include)

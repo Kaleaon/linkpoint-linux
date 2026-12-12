@@ -47,6 +47,7 @@
 #include "linkpoint_linux/LocalizationRestore.h"
 #include "linkpoint_linux/AppearanceWire.h"
 #include "linkpoint_linux/DestructiveGuard.h"
+#include "linkpoint_linux/ParcelAdminGate.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53667,4 +53668,8 @@ LpStatus lp_c490_dguard_string(int32_t index,const char**out){static const char*
 LpStatus lp_c490_dguard_catalogue(int32_t which,int32_t*out){if(!out||which<0||which>1)return LP_INVALID_ARGUMENT;*out=which==0?linkpoint::dguard::kConfirmKindCount:linkpoint::dguard::kUndoKindCount;return LP_OK;}
 LpStatus lp_c490_dguard_plan(int32_t c,int32_t u,int32_t h,int32_t q,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::dguard::planOk(c!=0,u!=0,h!=0,q!=0)?1:0;return LP_OK;}
 LpStatus lp_c490_dguard_undo(int64_t offer,int64_t now,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::dguard::UndoWindow w;auto g=w.offer(linkpoint::dguard::UndoKind::ContactDelete,offer);*out=w.undo(g,now)?1:0;return LP_OK;}
+LpStatus lp_c491_pgate_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={31,17402,9821,(int64_t)linkpoint::pgate::kManageParcelMask,5000,5,18,17};if(index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c491_pgate_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ParcelAdminGate.h","parcel_admin_gate_harness","docs/C491-PARCEL-ADMIN-GATE-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c491_pgate_can_manage(int32_t has,int32_t rel,int32_t selfp,int64_t powers,int32_t estate,int32_t god,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::pgate;Uuid self{1,1,selfp!=0},owner{rel==1?1ULL:rel==3?3ULL:2ULL,rel==1?1ULL:rel==3?3ULL:2ULL,rel!=0};Parcel p{has!=0,has?1:-1,owner,Uuid{},rel==3};std::vector<Group> g;if(rel==3)g.push_back(Group{Uuid{3,3,true},"G",(uint64_t)powers,true,0});*out=canManage(p,self,g,estate?self:Uuid{},god!=0)?1:0;return LP_OK;}
+LpStatus lp_c491_pgate_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::pgate::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0)?1:0;return LP_OK;}
 } // extern "C"

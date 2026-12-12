@@ -63386,6 +63386,18 @@ LpStatus lp_c490_dguard_catalogue(int32_t which,int32_t*out);
 LpStatus lp_c490_dguard_plan(int32_t confirm,int32_t undo,int32_t host,int32_t qt,int32_t*out);
 LpStatus lp_c490_dguard_undo(int64_t offer_ms,int64_t now_ms,int32_t*out);
 
+/* ---- cycle 491 parcel-admin gate (PR #177b) ----
+ * Exact Qt-free in
+ * include/linkpoint_linux/ParcelAdminGate.h
+ * (D-C491-1..6): 18 group powers / 17-bit manage
+ * mask, canManageParcel order + reason, mutation
+ * gate, read-only panel plan, revision sync,
+ * AgentGroupDataUpdate group apply. */
+LpStatus lp_c491_pgate_constant(int32_t index,int64_t*out);
+LpStatus lp_c491_pgate_string(int32_t index,const char**out);
+LpStatus lp_c491_pgate_can_manage(int32_t has_parcel,int32_t owner_relation,int32_t self_present,int64_t group_powers,int32_t estate_is_self,int32_t godlike,int32_t*out);
+LpStatus lp_c491_pgate_plan(int32_t powers,int32_t gate,int32_t panel,int32_t sync,int32_t groups,int32_t qt,int32_t*out);
+
 }
 #endif
 
