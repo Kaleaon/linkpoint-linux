@@ -3539,3 +3539,11 @@ add_executable(inventory_parent_index_harness
     tools/inventory_parent_index_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(inventory_parent_index_harness PRIVATE include)
+
+# world_hud_slots_harness — mirror cycle 484:
+# Android PR #278 slot-managed World HUD + tool hub.
+# Qt-free contract; NO Qt build claimed (docs/C484-*).
+add_executable(world_hud_slots_harness
+    tools/world_hud_slots_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(world_hud_slots_harness PRIVATE include)

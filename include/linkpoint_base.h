@@ -63316,6 +63316,18 @@ LpStatus lp_c483_invindex_merge(int32_t*out);
 LpStatus lp_c483_invindex_index(int32_t*out);
 LpStatus lp_c483_invindex_texture(int32_t stored_is_decoded,int32_t is_preview_mip,int32_t is_prefetch,int32_t*out);
 
+/* ---- cycle 484 world HUD slots (PR #278) ----
+ * Exact Qt-free in
+ * include/linkpoint_linux/WorldHudSlots.h
+ * (D-C484-1..6): 4-slot HUD, banner priority,
+ * thumbstick placement, categorized tool hub. */
+LpStatus lp_c484_hudslots_constant(int32_t index,int64_t*out);
+LpStatus lp_c484_hudslots_string(int32_t index,const char**out);
+LpStatus lp_c484_hudslots_plan(int32_t windows,int32_t slots,int32_t banner_single,int32_t insets_always,int32_t coalesced,int32_t*out);
+LpStatus lp_c484_hudslots_banner(int32_t hud,int32_t diag,int32_t mcp,int32_t lovense,int32_t rest,int32_t*out);
+LpStatus lp_c484_hudslots_slots(int32_t placement,int32_t*out);
+LpStatus lp_c484_hudslots_coverage(int32_t w,int32_t h,int32_t*out);
+
 }
 #endif
 

@@ -41,6 +41,7 @@
 #include "linkpoint_linux/MonotonicPingPause.h"
 #include "linkpoint_linux/VoiceIncomingCall.h"
 #include "linkpoint_linux/InventoryParentIndex.h"
+#include "linkpoint_linux/WorldHudSlots.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53627,4 +53628,11 @@ LpStatus lp_c483_invindex_plan(int32_t w,int32_t touched,int32_t sorts,int32_t m
 LpStatus lp_c483_invindex_merge(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::invindex;State st;auto mk=[](int id,int parent,const char*name){InventoryItem it;it.id.b[0]=0x11;it.id.b[15]=(uint8_t)id;it.parentId.b[0]=0x11;it.parentId.b[15]=(uint8_t)parent;it.name=name;it.crc32=1;return it;};mergeBatch(st,{},{mk(10,1,"zeta"),mk(11,1,"Alpha")});mergeBatch(st,{},{mk(10,2,"mid")});*out=(st.items.size()==2&&st.itemParentIndex.size()==2&&validateIndex(st)==0)?1:0;return LP_OK;}
 LpStatus lp_c483_invindex_index(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::invindex;State st;Uuid item{};item.b[15]=7;Uuid folder{};folder.b[15]=1;Uuid other{};other.b[15]=2;indexSet(st,item,folder);bool kept=!indexRemoveIfIn(st,item,other);bool gone=indexRemoveIfIn(st,item,folder);*out=(kept&&gone&&st.itemParentIndex.empty())?1:0;return LP_OK;}
 LpStatus lp_c483_invindex_texture(int32_t stored,int32_t preview,int32_t prefetch,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::invindex::textureDedup(stored!=0,preview!=0,prefetch!=0).dropActive?1:0;return LP_OK;}
+
+LpStatus lp_c484_hudslots_constant(int32_t index,int64_t*out){static const int64_t v[]={19,2243,1947,48,4,600,112,136};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c484_hudslots_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/WorldHudSlots.h","world_hud_slots_harness","docs/C484-WORLD-HUD-SLOTS-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c484_hudslots_plan(int32_t w,int32_t slots,int32_t banner,int32_t insets,int32_t coalesced,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::hudslots::planOk(w,slots,banner!=0,insets!=0,coalesced!=0)?1:0;return LP_OK;}
+LpStatus lp_c484_hudslots_banner(int32_t hud,int32_t diag,int32_t mcp,int32_t lovense,int32_t rest,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::hudslots::BannerInputs in;in.hudAdjust=hud!=0;in.diagnosticPick=diag!=0;in.mcpApproval=mcp!=0;in.lovenseConsent=lovense!=0;in.renderFallback=rest!=0;*out=(int32_t)linkpoint::hudslots::selectBanner(in);return LP_OK;}
+LpStatus lp_c484_hudslots_slots(int32_t placement,int32_t*out){if(!out||placement<0||placement>2)return LP_INVALID_ARGUMENT;auto s=linkpoint::hudslots::resolveSlots((linkpoint::hudslots::ThumbstickPlacement)placement);*out=s.autoHideWhenIdle?1:0;return LP_OK;}
+LpStatus lp_c484_hudslots_coverage(int32_t w,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)llround(linkpoint::hudslots::chromeCoverage(w,h)*10000.0);return LP_OK;}
 } // extern "C"
