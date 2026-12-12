@@ -3609,3 +3609,10 @@ add_executable(outfit_actions_harness
     tools/outfit_actions_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(outfit_actions_harness PRIVATE include)
+
+# merge_queue_guardrails_harness — mirror cycle 494:
+# PR #264 bounded Merge Queue guardrails. Qt-free.
+add_executable(merge_queue_guardrails_harness
+    tools/merge_queue_guardrails_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(merge_queue_guardrails_harness PRIVATE include)

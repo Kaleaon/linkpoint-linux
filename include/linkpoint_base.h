@@ -63419,6 +63419,18 @@ LpStatus lp_c493_outfit_encode(int32_t pt,int32_t add,int32_t*out);
 LpStatus lp_c493_outfit_classify(int32_t eff_type,int32_t*out);
 LpStatus lp_c493_outfit_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 494 merge queue guardrails (PR #264) ----
+ * Exact Qt-free in
+ * include/linkpoint_linux/MergeQueueGuardrails.h
+ * (D-C494-1..6): merge_group triggers, base_sha
+ * ratchet/diff selection, always-reporting gate,
+ * ruleset merge_queue ALLGREEN/SQUASH/60, pins. */
+LpStatus lp_c494_mergeq_constant(int32_t index,int64_t*out);
+LpStatus lp_c494_mergeq_string(int32_t index,const char**out);
+LpStatus lp_c494_mergeq_event(int32_t event,int32_t*out);
+LpStatus lp_c494_mergeq_gate(int32_t outcome,int32_t*out);
+LpStatus lp_c494_mergeq_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 
