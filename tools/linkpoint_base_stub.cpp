@@ -34,6 +34,7 @@
 #include "linkpoint_linux/InventoryTabs.h"
 #include "linkpoint_linux/BuildStudioPicker.h"
 #include "linkpoint_linux/WearableLinkFetch.h"
+#include "linkpoint_linux/EntityA11y.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53568,4 +53569,11 @@ LpStatus lp_c476_wearlink_resolve(int32_t at,int32_t inv,int32_t flags,int32_t l
 LpStatus lp_c476_wearlink_needs_fetch(int32_t at,int32_t inv,int32_t loaded,int32_t nil,int32_t worn_asset,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;std::vector<linkpoint::wearlink::Item> items;linkpoint::wearlink::Item i;i.id="l";i.assetType=at;i.invType=inv;i.assetId=nil?linkpoint::wearlink::kNil:std::string("t");items.push_back(i);if(loaded){linkpoint::wearlink::Item t;t.id="t";items.push_back(t);}std::vector<linkpoint::wearlink::Worn> w;if(worn_asset)w.push_back({0,"t","asset","S"});*out=linkpoint::wearlink::needsLinkTargetFetch(items,items[0],w)?1:0;return LP_OK;}
 LpStatus lp_c476_wearlink_wear_plan(int32_t needs,int32_t rlva,int32_t cap,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::wearlink::planWearItem(needs!=0,rlva!=0,cap!=0).action;return LP_OK;}
 LpStatus lp_c476_wearlink_chunk(int32_t count,int32_t*out){if(!out||count<0)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::wearlink::fetchChunks(count).size();return LP_OK;}
+
+LpStatus lp_c477_entitya11y_constant(int32_t index,int64_t*out){static const int64_t v[]={19,1342,376,48,23,13,8,23};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c477_entitya11y_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/EntityA11y.h","entity_a11y_harness","docs/C477-ENTITY-A11Y-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c477_entitya11y_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::entitya11y::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c477_entitya11y_kind(int32_t fr,int32_t mu,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;std::set<std::string> f,m;if(fr)f.insert("a");if(mu)m.insert("a");*out=(int32_t)linkpoint::entitya11y::resolveMarkerKind("a",f,m);return LP_OK;}
+LpStatus lp_c477_entitya11y_label(int32_t act,int32_t ent,int32_t fb,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;auto s=linkpoint::entitya11y::formatEntityActionLabel(act?"Teleport":"",ent?std::optional<std::string>("Maya"):std::nullopt,fb?"resident":"");*out=s.find(", ")!=std::string::npos?1:0;return LP_OK;}
+LpStatus lp_c477_entitya11y_badge(int32_t tone,int32_t*out){if(!out||tone<0||tone>4)return LP_INVALID_ARGUMENT;linkpoint::entitya11y::BadgePalette p{{255,255,255},{230,230,235},{20,20,25},{90,90,100},{40,90,200},{190,30,30},{20,140,60},{180,120,10},{180,180,190}};auto c=linkpoint::entitya11y::resolveStatusBadgeColors((linkpoint::entitya11y::StatusBadgeTone)tone,p);*out=linkpoint::entitya11y::contrastRatio(c.text,c.effectiveBackground)>=4.5&&linkpoint::entitya11y::contrastRatio(c.icon,c.effectiveBackground)>=3.0?1:0;return LP_OK;}
 } // extern "C"

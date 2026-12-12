@@ -63234,6 +63234,17 @@ LpStatus lp_c476_wearlink_needs_fetch(int32_t asset_type,int32_t inv_type,int32_
 LpStatus lp_c476_wearlink_wear_plan(int32_t needs_fetch,int32_t rlva_can_add,int32_t has_cap,int32_t*out);
 LpStatus lp_c476_wearlink_chunk(int32_t count,int32_t*out);
 
+/* ---- cycle 477 entity a11y (PR #182) ----
+ * Exact Qt-free in include/linkpoint_linux/EntityA11y.h
+ * (D-C477-1..6): entity labels, status badges, radar
+ * markers. PR #292/#235/#304/#259 queued. */
+LpStatus lp_c477_entitya11y_constant(int32_t index,int64_t*out);
+LpStatus lp_c477_entitya11y_string(int32_t index,const char**out);
+LpStatus lp_c477_entitya11y_plan(int32_t label,int32_t badge,int32_t controls,int32_t radar,int32_t desktop,int32_t no_copy,int32_t queued,int32_t credits,int32_t*out_ok);
+LpStatus lp_c477_entitya11y_kind(int32_t is_friend,int32_t is_muted,int32_t*out);
+LpStatus lp_c477_entitya11y_label(int32_t has_action,int32_t has_entity,int32_t has_fallback,int32_t*out);
+LpStatus lp_c477_entitya11y_badge(int32_t tone,int32_t*out);
+
 }
 #endif
 

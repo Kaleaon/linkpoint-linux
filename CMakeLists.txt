@@ -3481,3 +3481,11 @@ add_executable(wearable_link_fetch_harness
     tools/wearable_link_fetch_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(wearable_link_fetch_harness PRIVATE include)
+
+# entity_a11y_harness — mirror cycle 477:
+# Android PR #182 entity controls/badges/radar markers.
+# Qt-free contract; NO Qt build claimed (docs/C477-*).
+add_executable(entity_a11y_harness
+    tools/entity_a11y_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(entity_a11y_harness PRIVATE include)
