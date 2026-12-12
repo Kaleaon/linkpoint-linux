@@ -41,17 +41,21 @@ inline constexpr int32_t kReadChunkBytes = 8 * 1024;
 inline constexpr int32_t kInitialCapacityCap = 65536;
 inline constexpr int32_t kDefaultTimeoutMs = 30000;
 
-/* Domain caps, exact (PR #113 call sites). */
+/* Domain caps, exact (PR #113 call sites, updated cycle
+ * 503 for Android ce10de8b login/seed caps). */
 inline constexpr int32_t kCapabilityBytes = 1 * 1024 * 1024;
+inline constexpr int32_t kLoginXmlRpcBytes = 16 * 1024 * 1024;
+inline constexpr int32_t kSeedBytes = 8 * 1024 * 1024;
+inline constexpr int32_t kEventQueueBytes = 8 * 1024 * 1024;
 inline constexpr int32_t kAssetBytes = 32 * 1024 * 1024;
 inline constexpr int32_t kSoundDefaultBytes = 4 * 1024 * 1024;
 
 enum class Domain : int32_t {
   Default = 0,        /* Http.DEFAULT_MAX_RESPONSE_BYTES */
   Capability = 1,     /* Caps / ViewerSession cap RPCs */
-  EventQueue = 2,     /* Caps.MAX_CAPABILITY_RESPONSE_BYTES */
+  EventQueue = 2,     /* Caps.MAX_EVENT_QUEUE_RESPONSE_BYTES (c503) */
   GridMetadata = 3,   /* GridInfoClient 1 MiB */
-  LoginXmlRpc = 4,    /* LoginClient 1 MiB */
+  LoginXmlRpc = 4,    /* LoginClient 16 MiB (c503) */
   GridInfo = 5,       /* LoginClient probe 1 MiB */
   VoiceSignaling = 6, /* VoiceSignaling 1 MiB */
   MaterialWriter = 7, /* MaterialWriter 1 MiB literal */
@@ -60,6 +64,7 @@ enum class Domain : int32_t {
   Sculpt = 10,        /* SculptFetcher 32 MiB literal */
   Sound = 11,         /* SoundFetcher maxBytesPerSound */
   CapabilityAssetCacheDefault = 12, /* 16 MiB default */
+  Seed = 13,          /* Caps.MAX_SEED_RESPONSE_BYTES (c503) */
 };
 
 /* The cap a domain passes as maxResponseBytes.
@@ -70,10 +75,14 @@ inline int32_t domainCap(Domain domain,
                          int32_t soundMaxBytes =
                              kSoundDefaultBytes) {
   switch (domain) {
-    case Domain::Capability:
-    case Domain::EventQueue:
-    case Domain::GridMetadata:
     case Domain::LoginXmlRpc:
+      return kLoginXmlRpcBytes;
+    case Domain::Seed:
+      return kSeedBytes;
+    case Domain::EventQueue:
+      return kEventQueueBytes;
+    case Domain::Capability:
+    case Domain::GridMetadata:
     case Domain::GridInfo:
     case Domain::VoiceSignaling:
     case Domain::MaterialWriter:

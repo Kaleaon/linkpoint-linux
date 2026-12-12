@@ -58,6 +58,7 @@
 #include "linkpoint_linux/RecentGive.h"
 #include "linkpoint_linux/InventoryBatchFetch.h"
 #include "linkpoint_linux/AvatarVersionCache.h"
+#include "linkpoint_linux/LoginSeedCaps.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53210,7 +53211,7 @@ LpStatus lp_c455_effective_cap(int32_t status,
   status,max_response_bytes);return LP_OK;}
 LpStatus lp_c455_domain_cap(int32_t domain,
  int32_t sound_max_bytes,int32_t*out_cap){
- if(!out_cap||domain<0||domain>12)
+ if(!out_cap||domain<0||domain>13)
   return LP_INVALID_ARGUMENT;
  *out_cap=linkpoint::httpcap::domainCap(
   (linkpoint::httpcap::Domain)domain,sound_max_bytes);
@@ -53725,4 +53726,8 @@ LpStatus lp_c501_avcache_constant(int32_t index,int64_t*out){if(!out)return LP_I
 LpStatus lp_c501_avcache_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/AvatarVersionCache.h","avatar_version_cache_harness","docs/C501-AVATAR-VERSION-CACHE-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c501_avcache_decision(int32_t structural,int32_t cached_structural,int32_t,int32_t,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::avcache::FrameInputs f;f.structural=cached_structural;auto t=linkpoint::avcache::storeTokens(f);f.structural=structural;*out=linkpoint::avcache::bomDirty(t,f)?1:0;return LP_OK;}
 LpStatus lp_c501_avcache_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::avcache::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c503_caps_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={16777216,8388608,8388608,1048576,1048576,8};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c503_caps_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LoginSeedCaps.h","login_seed_caps_harness","docs/C503-LOGIN-SEED-CAPS-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c503_caps_decision(int32_t kind,int32_t,int32_t,int32_t,int32_t*out){if(!out||kind<0||kind>4)return LP_INVALID_ARGUMENT;*out=linkpoint::logincaps::capFor((linkpoint::logincaps::ReplyKind)kind);return LP_OK;}
+LpStatus lp_c503_caps_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::logincaps::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
 } // extern "C"

@@ -103,8 +103,8 @@ int main() {
     ck("abi cap null", lp_c455_effective_cap(200, 1, nullptr),
        LP_INVALID_ARGUMENT); }
   /* Domain caps at PR #113 call sites */
-  { const int32_t want[] = {16777216,1048576,1048576,1048576,
-      1048576,1048576,1048576,1048576,33554432,33554432,
+  { const int32_t want[] = {16777216,1048576,8388608,1048576,
+      16777216,1048576,1048576,1048576,33554432,33554432,
       33554432,4194304,16777216};
     for (int d = 0; d < 13; d++) {
       ck("domain cap hdr", domainCap((Domain)d), want[d]);
@@ -115,7 +115,7 @@ int main() {
     ck("sound custom forwards",
        domainCap(Domain::Sound, 32 * 1024), 32 * 1024);
     int32_t cap;
-    ck("domain bad", lp_c455_domain_cap(13, 1, &cap),
+    ck("domain bad", lp_c455_domain_cap(14, 1, &cap),
        LP_INVALID_ARGUMENT);
     ck("domain neg", lp_c455_domain_cap(-1, 1, &cap),
        LP_INVALID_ARGUMENT); }

@@ -3665,3 +3665,10 @@ add_executable(avatar_version_cache_harness
     tools/avatar_version_cache_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(avatar_version_cache_harness PRIVATE include)
+
+# login_seed_caps_harness — mirror cycle 503:
+# Android ce10de8b login/seed/EventQueue caps. Qt-free.
+add_executable(login_seed_caps_harness
+    tools/login_seed_caps_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(login_seed_caps_harness PRIVATE include)
