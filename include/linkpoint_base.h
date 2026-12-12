@@ -63222,6 +63222,18 @@ LpStatus lp_c475_bspicker_target_count(int32_t face_idx,int32_t face_count,int32
 LpStatus lp_c475_bspicker_batch(int32_t sides,int32_t in_flight,int32_t queued,int32_t*out_flush);
 LpStatus lp_c475_bspicker_uuid(const char*input,int32_t*out_ok);
 
+/* ---- cycle 476 wearable link fetch (PR #144) ----
+ * Exact Qt-free in include/linkpoint_linux/WearableLinkFetch.h
+ * (D-C476-1..6): shape code 0, FetchInventory2 ensure/fetch,
+ * never-NULL wear/outfit guards. PR #292 queued. */
+LpStatus lp_c476_wearlink_constant(int32_t index,int64_t*out);
+LpStatus lp_c476_wearlink_string(int32_t index,const char**out);
+LpStatus lp_c476_wearlink_plan(int32_t classify,int32_t fetch,int32_t wear,int32_t outfit,int32_t desktop,int32_t no_copy,int32_t queued,int32_t credits,int32_t*out_ok);
+LpStatus lp_c476_wearlink_resolve(int32_t asset_type,int32_t inv_type,int32_t flags,int32_t loaded_target_type,int32_t*out);
+LpStatus lp_c476_wearlink_needs_fetch(int32_t asset_type,int32_t inv_type,int32_t target_loaded,int32_t target_nil,int32_t worn_with_asset,int32_t*out);
+LpStatus lp_c476_wearlink_wear_plan(int32_t needs_fetch,int32_t rlva_can_add,int32_t has_cap,int32_t*out);
+LpStatus lp_c476_wearlink_chunk(int32_t count,int32_t*out);
+
 }
 #endif
 

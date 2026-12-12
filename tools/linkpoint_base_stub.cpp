@@ -33,6 +33,7 @@
 #include "linkpoint_linux/HudSlotCoordinator.h"
 #include "linkpoint_linux/InventoryTabs.h"
 #include "linkpoint_linux/BuildStudioPicker.h"
+#include "linkpoint_linux/WearableLinkFetch.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53559,4 +53560,12 @@ LpStatus lp_c475_bspicker_face_count(int32_t mesh,int32_t kind,int32_t mats,int3
 LpStatus lp_c475_bspicker_target_count(int32_t idx,int32_t count,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::bspicker::resolveTargetFaces(idx,count).size();return LP_OK;}
 LpStatus lp_c475_bspicker_batch(int32_t sides,int32_t in_flight,int32_t queued,int32_t*out){if(!out||sides<0||queued<0)return LP_INVALID_ARGUMENT;std::vector<int> v;for(int32_t i=0;i<sides;i++)v.push_back(i);std::vector<bool> q;for(int32_t i=0;i<sides;i++)q.push_back(i<queued);*out=linkpoint::bspicker::planBatchCommit(v,in_flight!=0,q).flushCount;return LP_OK;}
 LpStatus lp_c475_bspicker_uuid(const char*input,int32_t*out){if(!input||!out)return LP_INVALID_ARGUMENT;*out=linkpoint::bspicker::parseRequiredUuid(input)?1:0;return LP_OK;}
+
+LpStatus lp_c476_wearlink_constant(int32_t index,int64_t*out){static const int64_t v[]={3,696,72,50,3,24,18,60};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c476_wearlink_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/WearableLinkFetch.h","wearable_link_fetch_harness","docs/C476-WEARABLE-LINK-FETCH-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c476_wearlink_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::wearlink::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c476_wearlink_resolve(int32_t at,int32_t inv,int32_t flags,int32_t loaded,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;std::vector<linkpoint::wearlink::Item> items;linkpoint::wearlink::Item i;i.id="l";i.assetType=at;i.invType=inv;i.flags=flags;if(at==24)i.assetId="t";items.push_back(i);if(loaded>0){linkpoint::wearlink::Item t;t.id="t";t.assetType=loaded;t.invType=18;t.flags=flags;items.push_back(t);}auto r=linkpoint::wearlink::resolveWearableType(items,items[0]);*out=r?*r:-1;return LP_OK;}
+LpStatus lp_c476_wearlink_needs_fetch(int32_t at,int32_t inv,int32_t loaded,int32_t nil,int32_t worn_asset,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;std::vector<linkpoint::wearlink::Item> items;linkpoint::wearlink::Item i;i.id="l";i.assetType=at;i.invType=inv;i.assetId=nil?linkpoint::wearlink::kNil:std::string("t");items.push_back(i);if(loaded){linkpoint::wearlink::Item t;t.id="t";items.push_back(t);}std::vector<linkpoint::wearlink::Worn> w;if(worn_asset)w.push_back({0,"t","asset","S"});*out=linkpoint::wearlink::needsLinkTargetFetch(items,items[0],w)?1:0;return LP_OK;}
+LpStatus lp_c476_wearlink_wear_plan(int32_t needs,int32_t rlva,int32_t cap,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::wearlink::planWearItem(needs!=0,rlva!=0,cap!=0).action;return LP_OK;}
+LpStatus lp_c476_wearlink_chunk(int32_t count,int32_t*out){if(!out||count<0)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::wearlink::fetchChunks(count).size();return LP_OK;}
 } // extern "C"

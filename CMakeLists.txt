@@ -3473,3 +3473,11 @@ add_executable(build_studio_picker_harness
     tools/build_studio_picker_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(build_studio_picker_harness PRIVATE include)
+
+# wearable_link_fetch_harness — mirror cycle 476:
+# Android PR #144 shape code zero + FetchInventory2 links.
+# Qt-free contract; NO Qt build claimed (docs/C476-*).
+add_executable(wearable_link_fetch_harness
+    tools/wearable_link_fetch_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(wearable_link_fetch_harness PRIVATE include)
