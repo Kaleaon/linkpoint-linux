@@ -63408,6 +63408,17 @@ LpStatus lp_c492_snap_string(int32_t index,const char**out);
 LpStatus lp_c492_snap_j2k(int32_t sw,int32_t sh,int32_t res,int32_t*out);
 LpStatus lp_c492_snap_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t*out);
 
+/* ---- cycle 493 outfit actions (PR #149) ----
+ * Exact Qt-free in
+ * include/linkpoint_linux/OutfitActions.h
+ * (D-C493-1..6): typed OutfitActionResult,
+ * link-aware classify, encode 0x80, Qt plan. */
+LpStatus lp_c493_outfit_constant(int32_t index,int64_t*out);
+LpStatus lp_c493_outfit_string(int32_t index,const char**out);
+LpStatus lp_c493_outfit_encode(int32_t pt,int32_t add,int32_t*out);
+LpStatus lp_c493_outfit_classify(int32_t eff_type,int32_t*out);
+LpStatus lp_c493_outfit_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 

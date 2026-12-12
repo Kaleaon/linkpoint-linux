@@ -3602,3 +3602,10 @@ add_executable(snapshot_preview_harness
     tools/snapshot_preview_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(snapshot_preview_harness PRIVATE include)
+
+# outfit_actions_harness — mirror cycle 493: PR #149
+# link-aware outfit actions + typed results. Qt-free.
+add_executable(outfit_actions_harness
+    tools/outfit_actions_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(outfit_actions_harness PRIVATE include)
