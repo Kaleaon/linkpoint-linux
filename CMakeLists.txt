@@ -3623,3 +3623,10 @@ add_executable(inventory_fetch_fallback_harness
     tools/inventory_fetch_fallback_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(inventory_fetch_fallback_harness PRIVATE include)
+
+# hover_height_preferences_harness — mirror cycle 496:
+# PR #232 AgentPreferences hover height. Qt-free.
+add_executable(hover_height_preferences_harness
+    tools/hover_height_preferences_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(hover_height_preferences_harness PRIVATE include)
