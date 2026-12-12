@@ -17397,3 +17397,4 @@ Push record (cycle 487): local commit 8d215fb2852c7d01e6675dea9dcea27c916a2636 (
 
 ## Mirror cycle 488 (Dec 12, 2026) — PR #148 appearance wire, LANDED
 Target Android PR #148 merge f512f59a (8f +556/-69). Landed AppearanceWire.h (D-C488-1..7: baked-index->slot map, estimateAvatarSize, zero-coded AgentSetAppearance + never-send-382, wearables-request once gate, AgentCachedTextureResponse merge preserving NULL/unset, shared appearance TE/WearableData plan, AvatarAppearance decode guards + AttachmentBlock), C488 C ABI+stub, docs/C488, appearance_wire_harness 112/112 ASan+UBSan, CMake, manifest pins 213/427/212, README 212/44364. Qt6 circuit + base .so wiring pending, contract-only labelled.
+Push record c488: local 6cb5ee42 pushed Kaleaon/linkpoint-linux main 280f43835a5582fa6600007e680b88c449ca465a (parent a189c03d, tree 687f0981 verified, 10 files read back).
