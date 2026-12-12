@@ -26,6 +26,7 @@
 #include "linkpoint_linux/AgentPosition.h"
 #include "linkpoint_linux/MaterialFreshness.h"
 #include "linkpoint_linux/GltfPbrShadow.h"
+#include "linkpoint_linux/ShellChrome.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53510,4 +53511,9 @@ LpStatus lp_c467_pbrshadow_string(int32_t index,const char**out){static const ch
 LpStatus lp_c467_pbrshadow_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::pbrshadow::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
 LpStatus lp_c467_pbrshadow_shadow_size(int32_t w,int32_t h,int32_t scale_milli,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::pbrshadow::shadowMapSize(w,h,scale_milli/1000.0f);return LP_OK;}
 LpStatus lp_c467_pbrshadow_effective_detail(int32_t backend,int32_t raw,int32_t*out){if(!out||backend<0||backend>2)return LP_INVALID_ARGUMENT;*out=linkpoint::pbrshadow::effectiveDetail((linkpoint::pbrshadow::Backend)backend,raw);return LP_OK;}
+LpStatus lp_c468_shellchrome_constant(int32_t index,int64_t*out){static const int64_t v[]={17,952,6,5};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c468_shellchrome_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ShellChrome.h","shell_chrome_harness","docs/C468-SHELL-CHROME-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c468_shellchrome_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::shellchrome::planOk(a,b,c,d,e,f,g,h)?1:0;return LP_OK;}
+LpStatus lp_c468_shellchrome_close_size(int32_t chrome,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;auto*p=linkpoint::shellchrome::panelStyle((linkpoint::shellchrome::Chrome)chrome);if(!p)return LP_INVALID_ARGUMENT;*out=linkpoint::shellchrome::effectiveCloseIconDp(*p);return LP_OK;}
+LpStatus lp_c468_shellchrome_bottom_bar(int32_t a,int32_t b,int32_t c,int32_t d,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::shellchrome::bottomBarVisible(a,b,c,d)?1:0;return LP_OK;}
 } // extern "C"

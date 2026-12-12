@@ -63143,6 +63143,17 @@ LpStatus lp_c467_pbrshadow_plan(int32_t filament_row,int32_t pbr_params,int32_t 
 LpStatus lp_c467_pbrshadow_shadow_size(int32_t viewport_w,int32_t viewport_h,int32_t scale_milli,int32_t*out);
 LpStatus lp_c467_pbrshadow_effective_detail(int32_t backend,int32_t raw_detail,int32_t*out);
 
+/* ---- cycle 468 ShellChromeState/ThemedToolPanel (PR #122) ----
+ * Exact Qt-free in include/linkpoint_linux/ShellChrome.h
+ * (D-C468-1..6): immutable shell state + 5 callbacks, shared
+ * scaffold/header/nav-tab slots, single-skeleton panel token
+ * table for all 17 chromes (56x17=952 matrix). */
+LpStatus lp_c468_shellchrome_constant(int32_t index,int64_t*out);
+LpStatus lp_c468_shellchrome_string(int32_t index,const char**out);
+LpStatus lp_c468_shellchrome_plan(int32_t state,int32_t slots,int32_t skeleton,int32_t tokens,int32_t close_btn,int32_t decorations,int32_t desktop,int32_t no_compose_copy,int32_t*out_ok);
+LpStatus lp_c468_shellchrome_close_size(int32_t chrome,int32_t*out);
+LpStatus lp_c468_shellchrome_bottom_bar(int32_t present,int32_t hide_on_wide,int32_t is_wide,int32_t ime_visible,int32_t*out);
+
 }
 #endif
 

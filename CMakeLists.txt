@@ -3417,3 +3417,11 @@ add_executable(gltf_pbr_shadow_harness
     tools/gltf_pbr_shadow_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(gltf_pbr_shadow_harness PRIVATE include)
+
+# shell_chrome_harness — mirror cycle 468:
+# Android PR #122 ShellChromeState/ThemedToolPanel. Qt-free
+# contract; NO Qt build claimed (docs/C468-*).
+add_executable(shell_chrome_harness
+    tools/shell_chrome_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(shell_chrome_harness PRIVATE include)
