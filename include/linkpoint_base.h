@@ -63361,6 +63361,17 @@ LpStatus lp_c487_l10nrestore_plan(int32_t windows,int32_t commerce,int32_t shell
 LpStatus lp_c487_l10nrestore_keys(int32_t*out);
 LpStatus lp_c487_l10nrestore_ratchet(int32_t*out);
 
+/* ---- cycle 488 appearance wire (PR #148) ----
+ * Exact Qt-free in
+ * include/linkpoint_linux/AppearanceWire.h
+ * (D-C488-1..7): baked-index map, size estimate,
+ * zero-coded AgentSetAppearance, wearables gate,
+ * cached-bake merge, TE build, decode guards. */
+LpStatus lp_c488_appwire_constant(int32_t index,int64_t*out);
+LpStatus lp_c488_appwire_string(int32_t index,const char**out);
+LpStatus lp_c488_appwire_slot(int32_t baked,int32_t*out);
+LpStatus lp_c488_appwire_plan(int32_t wire,int32_t gate,int32_t merge,int32_t decode,int32_t*out);
+
 }
 #endif
 

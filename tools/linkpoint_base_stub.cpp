@@ -45,6 +45,7 @@
 #include "linkpoint_linux/ChatLinks.h"
 #include "linkpoint_linux/ShapeEditor.h"
 #include "linkpoint_linux/LocalizationRestore.h"
+#include "linkpoint_linux/AppearanceWire.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53656,4 +53657,8 @@ LpStatus lp_c487_l10nrestore_string(int32_t index,const char**out){static const 
 LpStatus lp_c487_l10nrestore_plan(int32_t w,int32_t c,int32_t sh,int32_t t,int32_t g,int32_t q,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::l10nrestore::planOk(w,c!=0,sh!=0,t!=0,g!=0,q!=0)?1:0;return LP_OK;}
 LpStatus lp_c487_l10nrestore_keys(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::l10nrestore::newKeys().size();return LP_OK;}
 LpStatus lp_c487_l10nrestore_ratchet(int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::l10nrestore::kRatchetCeiling;return LP_OK;}
+LpStatus lp_c488_appwire_constant(int32_t index,int64_t*out){static const int64_t v[]={8,556,69,84,158,382,383,385};if(!out||index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c488_appwire_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/AppearanceWire.h","appearance_wire_harness","docs/C488-APPEARANCE-WIRE-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c488_appwire_slot(int32_t baked,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;auto s=linkpoint::appwire::bakedIndexToSlot(baked);if(!s)return LP_INVALID_ARGUMENT;*out=*s;return LP_OK;}
+LpStatus lp_c488_appwire_plan(int32_t w,int32_t g,int32_t m,int32_t d,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::appwire::planOk(w!=0,g!=0,m!=0,d!=0)?1:0;return LP_OK;}
 } // extern "C"

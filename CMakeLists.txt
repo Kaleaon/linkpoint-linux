@@ -3573,3 +3573,11 @@ add_executable(localization_restore_harness
     tools/localization_restore_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(localization_restore_harness PRIVATE include)
+
+# appearance_wire_harness — mirror cycle 488: PR #148
+# appearance wire / legacy bake / decode guards.
+# Qt-free; NO Qt build claimed (docs/C488-*).
+add_executable(appearance_wire_harness
+    tools/appearance_wire_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(appearance_wire_harness PRIVATE include)
