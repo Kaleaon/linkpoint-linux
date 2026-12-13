@@ -3889,3 +3889,10 @@ add_executable(bake_wearables_cas_harness
     tools/bake_wearables_cas_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(bake_wearables_cas_harness PRIVATE include)
+
+# voice_detach_session_harness — mirror cycle 537:
+# Android PR #381 VoiceController detach slice. Qt-free.
+add_executable(voice_detach_session_harness
+    tools/voice_detach_session_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(voice_detach_session_harness PRIVATE include)

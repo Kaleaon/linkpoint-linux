@@ -63677,6 +63677,12 @@ LpStatus lp_c536_bakecas_string(int32_t index,const char**out);
 LpStatus lp_c536_bakecas_decision(int32_t immediate,int32_t*out);
 LpStatus lp_c536_bakecas_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 537 voice detach session (Android PR #381 slice) ---- */
+LpStatus lp_c537_voicedetach_constant(int32_t index,int64_t*out);
+LpStatus lp_c537_voicedetach_string(int32_t index,const char**out);
+LpStatus lp_c537_voicedetach_decision(int32_t preserve,int32_t*out);
+LpStatus lp_c537_voicedetach_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 
