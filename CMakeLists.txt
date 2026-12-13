@@ -3910,3 +3910,10 @@ add_executable(overlay_alert_live_regions_harness
     tools/overlay_alert_live_regions_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(overlay_alert_live_regions_harness PRIVATE include)
+
+# texture_slot_registry_harness — mirror cycle 540:
+# Android PR #329 texture slot registry / BoM baking. Qt-free.
+add_executable(texture_slot_registry_harness
+    tools/texture_slot_registry_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(texture_slot_registry_harness PRIVATE include)

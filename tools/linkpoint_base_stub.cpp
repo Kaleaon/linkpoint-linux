@@ -93,6 +93,7 @@
 #include "linkpoint_linux/VoiceDetachSession.h"
 #include "linkpoint_linux/BomRevisionTakeoff.h"
 #include "linkpoint_linux/OverlayAlertLiveRegions.h"
+#include "linkpoint_linux/TextureSlotRegistry.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53904,3 +53905,7 @@ LpStatus lp_c539_overlay_constant(int32_t index,int64_t*out){if(!out)return LP_I
 LpStatus lp_c539_overlay_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/OverlayAlertLiveRegions.h","overlay_alert_live_regions_harness","docs/C539-OVERLAY-ALERT-LIVE-REGIONS-PARAMETERS.md","accessibleOverlayPane"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c539_overlay_decision(int32_t kind,int32_t*out){if(!out||kind<0||kind>3)return LP_INVALID_ARGUMENT;linkpoint::overlayalert::AlertRecord r;r.id="abi";r.title="Simulator Alert";r.body="Welcome.";if(kind==1)r.requiresCaution=true;if(kind==2)r.body="This region will restart in 5 minutes.";if(kind==3)r.modal=true;*out=linkpoint::overlayalert::isCriticalOrErrorAlert(r)?1:0;return LP_OK;}
 LpStatus lp_c539_overlay_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::overlayalert::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c540_texslot_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={329,6,639,95,8,540};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c540_texslot_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/TextureSlotRegistry.h","texture_slot_registry_harness","docs/C540-TEXTURE-SLOT-REGISTRY-PARAMETERS.md","wearableSlotsFor"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c540_texslot_decision(int32_t bake_index,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;auto s=linkpoint::texslot::bakedIndexToSlot(bake_index);*out=s?*s:-1;return LP_OK;}
+LpStatus lp_c540_texslot_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::texslot::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
