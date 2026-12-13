@@ -3777,3 +3777,10 @@ add_executable(presence_snapshot_harness
     tools/presence_snapshot_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(presence_snapshot_harness PRIVATE include)
+
+# lit_transparent_blend_harness — mirror cycle 519:
+# Android PR #392 lit blend slice. Qt-free.
+add_executable(lit_transparent_blend_harness
+    tools/lit_transparent_blend_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(lit_transparent_blend_harness PRIVATE include)

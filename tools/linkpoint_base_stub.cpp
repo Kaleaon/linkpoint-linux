@@ -74,6 +74,7 @@
 #include "linkpoint_linux/SsrPolicy.h"
 #include "linkpoint_linux/EventQueueBackoff.h"
 #include "linkpoint_linux/PresenceSnapshot.h"
+#include "linkpoint_linux/LitTransparentBlend.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53809,3 +53810,7 @@ LpStatus lp_c518_presence_constant(int32_t index,int64_t*out){if(!out)return LP_
 LpStatus lp_c518_presence_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/PresenceSnapshot.h","presence_snapshot_harness","docs/C518-PRESENCE-SNAPSHOT-PARAMETERS.md","linkpoint_session_presence"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c518_presence_decision(int32_t connected,int32_t voice_active,int32_t voice_muted,int32_t presence_status,int32_t*out){if(!out||connected<0||connected>1||voice_active<0||voice_active>1||voice_muted<0||voice_muted>1||presence_status<0||presence_status>2)return LP_INVALID_ARGUMENT;linkpoint::presence::Snapshot s;s.connected=connected!=0;s.voiceActive=voice_active!=0;s.voiceMuted=voice_muted!=0;s.presenceStatus=(linkpoint::presence::Status)presence_status;*out=(int32_t)linkpoint::presence::voiceTile(s).state*10+(int32_t)linkpoint::presence::awayTile(s).state;return LP_OK;}
 LpStatus lp_c518_presence_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::presence::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c519_litblend_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={392,14,256,128,709,519};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c519_litblend_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LitTransparentBlend.h","lit_transparent_blend_harness","docs/C519-LIT-TRANSPARENT-BLEND-PARAMETERS.md","prim_lit_blend"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c519_litblend_decision(int32_t fullbright,int32_t alpha_mode,int32_t allow,int32_t hud,int32_t*out){if(!out||fullbright<0||fullbright>1||alpha_mode<0||alpha_mode>2||allow<0||allow>1||hud<0||hud>1)return LP_INVALID_ARGUMENT;using namespace linkpoint::litblend;auto v=litVariant(fullbright!=0,true,(AlphaMode)alpha_mode,allow!=0,0.0f,0.5f);auto k=alpha_mode==2?ResolvedKind::Blend:(alpha_mode==1?ResolvedKind::Mask:ResolvedKind::Opaque);auto s=selectShader(k,alpha_mode==2,fullbright!=0,0.0f,hud!=0,allow!=0);*out=(int32_t)v*10+(int32_t)s;return LP_OK;}
+LpStatus lp_c519_litblend_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::litblend::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
