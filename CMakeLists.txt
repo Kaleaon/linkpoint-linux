@@ -3952,3 +3952,10 @@ add_executable(settings_panels_harness
     tools/settings_panels_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(settings_panels_harness PRIVATE include)
+
+# ice_restart_harness — mirror cycle 546:
+# Android PR #371 ICE-restart + grid-aware reconnect. Qt-free.
+add_executable(ice_restart_harness
+    tools/ice_restart_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(ice_restart_harness PRIVATE include)
