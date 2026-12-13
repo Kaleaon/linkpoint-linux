@@ -3924,3 +3924,10 @@ add_executable(parent_frame_harness
     tools/parent_frame_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(parent_frame_harness PRIVATE include)
+
+# simulator_gate_harness — mirror cycle 542:
+# Android PR #374 simulator-controls gating. Qt-free.
+add_executable(simulator_gate_harness
+    tools/simulator_gate_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(simulator_gate_harness PRIVATE include)
