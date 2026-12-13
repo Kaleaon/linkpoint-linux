@@ -81,6 +81,7 @@
 #include "linkpoint_linux/TextFieldError.h"
 #include "linkpoint_linux/TextureUploadBudget.h"
 #include "linkpoint_linux/CameraBookmark.h"
+#include "linkpoint_linux/VoiceMirrorLifecycle.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53844,3 +53845,7 @@ LpStatus lp_c525_camerabookmark_constant(int32_t index,int64_t*out){if(!out)retu
 LpStatus lp_c525_camerabookmark_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/CameraBookmark.h","camera_bookmark_harness","docs/C525-CAMERA-BOOKMARK-PARAMETERS.md","camera_bookmarks_v1"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c525_camerabookmark_decision(int32_t count,int32_t has_blank,int32_t*out){if(!out||count<0||count>1000||has_blank<0||has_blank>1)return LP_INVALID_ARGUMENT;std::vector<linkpoint::camerabookmark::Bookmark> in;for(int32_t i=0;i<count;i++){linkpoint::camerabookmark::Bookmark b;b.id="id"+std::to_string(i);b.name=(has_blank&&i==0)?" ":"N"+std::to_string(i);b.distance=5;in.push_back(b);}*out=(int32_t)linkpoint::camerabookmark::sanitize(in).size();return LP_OK;}
 LpStatus lp_c525_camerabookmark_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::camerabookmark::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c526_voicemirror_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={346,8,250,39,9,526};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c526_voicemirror_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/VoiceMirrorLifecycle.h","voice_mirror_lifecycle_harness","docs/C526-VOICE-MIRROR-LIFECYCLE-PARAMETERS.md","session !== s"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c526_voicemirror_decision(int32_t same_session,int32_t same_generation,int32_t*out){if(!out||same_session<0||same_session>1||same_generation<0||same_generation>1)return LP_INVALID_ARGUMENT;using namespace linkpoint::voicemirror;MirrorController c;Snapshot snap;snap.state=SessionState::Connected;c.attach(42,snap);Event e;e.channel=Channel::State;e.state=SessionState::Failed;*out=(int32_t)c.deliver(same_session?42:99,same_generation?c.generation():c.generation()+1,e);return LP_OK;}
+LpStatus lp_c526_voicemirror_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::voicemirror::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}

@@ -3826,3 +3826,10 @@ add_executable(camera_bookmark_harness
     tools/camera_bookmark_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(camera_bookmark_harness PRIVATE include)
+
+# voice_mirror_lifecycle_harness — mirror cycle 526:
+# Android PR #346 VoiceController residual. Qt-free.
+add_executable(voice_mirror_lifecycle_harness
+    tools/voice_mirror_lifecycle_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(voice_mirror_lifecycle_harness PRIVATE include)
