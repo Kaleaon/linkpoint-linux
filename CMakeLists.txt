@@ -3819,3 +3819,10 @@ add_executable(texture_upload_budget_harness
     tools/texture_upload_budget_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(texture_upload_budget_harness PRIVATE include)
+
+# camera_bookmark_harness — mirror cycle 525:
+# camera-bookmark codec catch-up (PR #264/mac494). Qt-free.
+add_executable(camera_bookmark_harness
+    tools/camera_bookmark_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(camera_bookmark_harness PRIVATE include)
