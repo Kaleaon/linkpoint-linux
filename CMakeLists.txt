@@ -3896,3 +3896,10 @@ add_executable(voice_detach_session_harness
     tools/voice_detach_session_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(voice_detach_session_harness PRIVATE include)
+
+# bom_revision_takeoff_harness — mirror cycle 538:
+# Android PR #379 BoM/revision/per-item remainder. Qt-free.
+add_executable(bom_revision_takeoff_harness
+    tools/bom_revision_takeoff_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(bom_revision_takeoff_harness PRIVATE include)
