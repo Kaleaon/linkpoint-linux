@@ -63539,6 +63539,12 @@ LpStatus lp_c511_press_string(int32_t index,const char**out);
 LpStatus lp_c511_press_decision(int32_t dir_mask,int32_t mode,int32_t shift,int32_t a,int32_t*out);
 LpStatus lp_c511_press_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 512 background notifications (Android PR #382) ---- */
+LpStatus lp_c512_notify_constant(int32_t index,int64_t*out);
+LpStatus lp_c512_notify_string(int32_t index,const char**out);
+LpStatus lp_c512_notify_decision(int32_t kind,int32_t focused,int32_t dnd,int32_t outgoing,int32_t pref,int32_t*out);
+LpStatus lp_c512_notify_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 

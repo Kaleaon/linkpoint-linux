@@ -3728,3 +3728,10 @@ add_executable(press_hold_joystick_harness
     tools/press_hold_joystick_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(press_hold_joystick_harness PRIVATE include)
+
+# background_notifications_harness — mirror cycle 512:
+# Android PR #382 background notifications. Qt-free.
+add_executable(background_notifications_harness
+    tools/background_notifications_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(background_notifications_harness PRIVATE include)
