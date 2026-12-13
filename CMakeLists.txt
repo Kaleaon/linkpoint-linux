@@ -3917,3 +3917,10 @@ add_executable(texture_slot_registry_harness
     tools/texture_slot_registry_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(texture_slot_registry_harness PRIVATE include)
+
+# parent_frame_harness — mirror cycle 541:
+# Android PR #341 parent-frame handling. Qt-free.
+add_executable(parent_frame_harness
+    tools/parent_frame_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(parent_frame_harness PRIVATE include)
