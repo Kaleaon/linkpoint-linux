@@ -3756,3 +3756,10 @@ add_executable(anti_aliasing_policy_harness
     tools/anti_aliasing_policy_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(anti_aliasing_policy_harness PRIVATE include)
+
+# ssr_policy_harness — mirror cycle 516:
+# Android PR #386 SSR slice. Qt-free.
+add_executable(ssr_policy_harness
+    tools/ssr_policy_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(ssr_policy_harness PRIVATE include)

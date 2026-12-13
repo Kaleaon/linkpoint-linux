@@ -71,6 +71,7 @@
 #include "linkpoint_linux/PictureInPicture.h"
 #include "linkpoint_linux/SsaoPolicy.h"
 #include "linkpoint_linux/AntiAliasingPolicy.h"
+#include "linkpoint_linux/SsrPolicy.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53794,3 +53795,7 @@ LpStatus lp_c515_aa_constant(int32_t index,int64_t*out){if(!out)return LP_INVALI
 LpStatus lp_c515_aa_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/AntiAliasingPolicy.h","anti_aliasing_policy_harness","docs/C515-ANTI-ALIASING-POLICY-PARAMETERS.md","anti_aliasing_mode"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c515_aa_decision(int32_t mode,int32_t battery_saver,int32_t thermal,int32_t*out){if(!out||mode<0||mode>3)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::aa::resolve((linkpoint::aa::Mode)mode,battery_saver!=0,thermal!=0).effective;return LP_OK;}
 LpStatus lp_c515_aa_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::aa::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c516_ssr_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={386,0,7,802,14,516};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c516_ssr_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SsrPolicy.h","ssr_policy_harness","docs/C516-SSR-POLICY-PARAMETERS.md","ssr_enabled"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c516_ssr_decision(int32_t stored,int32_t dynamic_sky_ibl,int32_t battery_saver,int32_t thermal,int32_t*out){if(!out||stored<0||stored>1)return LP_INVALID_ARGUMENT;*out=linkpoint::ssr::resolve(stored!=0,dynamic_sky_ibl!=0,battery_saver!=0,thermal!=0).effective?1:0;return LP_OK;}
+LpStatus lp_c516_ssr_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::ssr::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
