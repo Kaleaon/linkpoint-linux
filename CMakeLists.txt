@@ -3791,3 +3791,10 @@ add_executable(audio_focus_harness
     tools/audio_focus_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(audio_focus_harness PRIVATE include)
+
+# rebind_dialog_input_harness — mirror cycle 521:
+# Android PR #346 rebind dialog input slice. Qt-free.
+add_executable(rebind_dialog_input_harness
+    tools/rebind_dialog_input_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(rebind_dialog_input_harness PRIVATE include)

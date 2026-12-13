@@ -76,6 +76,7 @@
 #include "linkpoint_linux/PresenceSnapshot.h"
 #include "linkpoint_linux/LitTransparentBlend.h"
 #include "linkpoint_linux/AudioFocus.h"
+#include "linkpoint_linux/RebindDialogInput.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53819,3 +53820,7 @@ LpStatus lp_c520_audiofocus_constant(int32_t index,int64_t*out){if(!out)return L
 LpStatus lp_c520_audiofocus_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/AudioFocus.h","audio_focus_harness","docs/C520-AUDIO-FOCUS-PARAMETERS.md","Communication"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c520_audiofocus_decision(int32_t voice_active,int32_t media_wanted,int32_t focus_muted,int32_t acquired,int32_t*out){if(!out||voice_active<0||voice_active>1||media_wanted<0||media_wanted>1||focus_muted<0||focus_muted>1||acquired<0||acquired>1)return LP_INVALID_ARGUMENT;using namespace linkpoint::audiofocus;Coordinator c;if(media_wanted){c.setMediaWanted(true);c.onMediaGrant(c.mediaGeneration,true);}if(voice_active)c.requestVoice(1,true);*out=(int32_t)c.state()*10+(int32_t)voiceAction(false,acquired!=0,focus_muted!=0,true);return LP_OK;}
 LpStatus lp_c520_audiofocus_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::audiofocus::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c521_rebindinput_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={346,500,4,124,11,521};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c521_rebindinput_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/RebindDialogInput.h","rebind_dialog_input_harness","docs/C521-REBIND-DIALOG-INPUT-PARAMETERS.md","dispatchGenericMotionEvent"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c521_rebindinput_decision(int32_t installed,int32_t kind,int32_t key,int32_t pressed,int32_t*out){if(!out||installed<0||installed>1||kind<0||kind>1||key<0||key>6||pressed<0||pressed>1)return LP_INVALID_ARGUMENT;using namespace linkpoint::rebindinput;DialogInputForwarder f;if(installed)f.install(1,true,[](const InputEvent&){return true;},false,nullptr);InputEvent e;e.kind=(EventKind)kind;e.key=(Key)key;e.pressed=pressed!=0;if(kind==1)e.buttonId=0;*out=(int32_t)f.dispatch(e);return LP_OK;}
+LpStatus lp_c521_rebindinput_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::rebindinput::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}

@@ -63593,6 +63593,12 @@ LpStatus lp_c520_audiofocus_string(int32_t index,const char**out);
 LpStatus lp_c520_audiofocus_decision(int32_t voice_active,int32_t media_wanted,int32_t focus_muted,int32_t acquired,int32_t*out);
 LpStatus lp_c520_audiofocus_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 521 rebind dialog input (Android PR #346) ---- */
+LpStatus lp_c521_rebindinput_constant(int32_t index,int64_t*out);
+LpStatus lp_c521_rebindinput_string(int32_t index,const char**out);
+LpStatus lp_c521_rebindinput_decision(int32_t installed,int32_t kind,int32_t key,int32_t pressed,int32_t*out);
+LpStatus lp_c521_rebindinput_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 
