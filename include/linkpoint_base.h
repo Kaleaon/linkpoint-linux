@@ -63527,6 +63527,12 @@ LpStatus lp_c509_thermal_string(int32_t index,const char**out);
 LpStatus lp_c509_thermal_decision(int32_t headroom_milli,int32_t os_throttling,int32_t a,int32_t b,int32_t*out);
 LpStatus lp_c509_thermal_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 510 focus ring tokens (Android PR #368) ---- */
+LpStatus lp_c510_focus_constant(int32_t index,int64_t*out);
+LpStatus lp_c510_focus_string(int32_t index,const char**out);
+LpStatus lp_c510_focus_decision(int32_t pr,int32_t pg,int32_t pb,int32_t cr,int32_t cg,int32_t cb,int32_t*out);
+LpStatus lp_c510_focus_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 

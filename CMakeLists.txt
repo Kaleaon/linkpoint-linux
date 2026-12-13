@@ -3714,3 +3714,10 @@ add_executable(thermal_headroom_harness
     tools/thermal_headroom_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(thermal_headroom_harness PRIVATE include)
+
+# focus_ring_harness — mirror cycle 510:
+# Android PR #368 focus-ring look tokens. Qt-free.
+add_executable(focus_ring_harness
+    tools/focus_ring_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(focus_ring_harness PRIVATE include)

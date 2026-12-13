@@ -65,6 +65,7 @@
 #include "linkpoint_linux/DisconnectOrdering.h"
 #include "linkpoint_linux/TextureCompression.h"
 #include "linkpoint_linux/ThermalHeadroom.h"
+#include "linkpoint_linux/FocusRing.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53759,3 +53760,8 @@ LpStatus lp_c509_thermal_constant(int32_t index,int64_t*out){if(!out)return LP_I
 LpStatus lp_c509_thermal_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ThermalHeadroom.h","thermal_headroom_harness","docs/C509-THERMAL-HEADROOM-PARAMETERS.md","thermal"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c509_thermal_decision(int32_t milli,int32_t os,int32_t,int32_t,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::thermal::tier(os!=0,milli/1000.0f);return LP_OK;}
 LpStatus lp_c509_thermal_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::thermal::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+LpStatus lp_c510_focus_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={368,17,1302,341,75,7};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c510_focus_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/FocusRing.h","focus_ring_harness","docs/C510-FOCUS-RING-PARAMETERS.md","focus"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c510_focus_decision(int32_t pr,int32_t pg,int32_t pb,int32_t cr,int32_t cg,int32_t cb,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::focusring;Rgb pref{pr/255.0,pg/255.0,pb/255.0},card{cr/255.0,cg/255.0,cb/255.0};auto p=resolveFocusRingPair(pref,card,card,card);*out=pairGuarantees(p,card,card,card)?1:0;return LP_OK;}
+LpStatus lp_c510_focus_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::focusring::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
