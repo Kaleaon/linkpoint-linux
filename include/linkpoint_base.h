@@ -63545,6 +63545,12 @@ LpStatus lp_c512_notify_string(int32_t index,const char**out);
 LpStatus lp_c512_notify_decision(int32_t kind,int32_t focused,int32_t dnd,int32_t outgoing,int32_t pref,int32_t*out);
 LpStatus lp_c512_notify_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 513 picture-in-picture (Android PR #390) ---- */
+LpStatus lp_c513_pip_constant(int32_t index,int64_t*out);
+LpStatus lp_c513_pip_string(int32_t index,const char**out);
+LpStatus lp_c513_pip_decision(int32_t conn,int32_t tab_world,int32_t setting,int32_t supported,int32_t visible,int32_t*out);
+LpStatus lp_c513_pip_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 

@@ -3735,3 +3735,10 @@ add_executable(background_notifications_harness
     tools/background_notifications_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(background_notifications_harness PRIVATE include)
+
+# picture_in_picture_harness — mirror cycle 513:
+# Android PR #390 picture-in-picture. Qt-free.
+add_executable(picture_in_picture_harness
+    tools/picture_in_picture_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(picture_in_picture_harness PRIVATE include)

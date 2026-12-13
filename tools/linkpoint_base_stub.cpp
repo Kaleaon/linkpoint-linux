@@ -68,6 +68,7 @@
 #include "linkpoint_linux/FocusRing.h"
 #include "linkpoint_linux/PressHoldJoystick.h"
 #include "linkpoint_linux/BackgroundNotifications.h"
+#include "linkpoint_linux/PictureInPicture.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53777,3 +53778,8 @@ LpStatus lp_c512_notify_constant(int32_t index,int64_t*out){if(!out)return LP_IN
 LpStatus lp_c512_notify_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/BackgroundNotifications.h","background_notifications_harness","docs/C512-BACKGROUND-NOTIFICATIONS-PARAMETERS.md","group_chat"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c512_notify_decision(int32_t kind,int32_t focused,int32_t dnd,int32_t outgoing,int32_t pref,int32_t*out){if(!out||kind<0||kind>=6)return LP_INVALID_ARGUMENT;linkpoint::bgnotify::GuardInput in;in.owningWindowFocused=focused!=0;in.doNotDisturb=dnd!=0;in.outgoing=outgoing!=0;in.prefEnabled=pref!=0;*out=(int32_t)linkpoint::bgnotify::guard((linkpoint::bgnotify::EventKind)kind,in).reason;return LP_OK;}
 LpStatus lp_c512_notify_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::bgnotify::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+LpStatus lp_c513_pip_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={390,30,650,16,9,770};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c513_pip_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/PictureInPicture.h","picture_in_picture_harness","docs/C513-PICTURE-IN-PICTURE-PARAMETERS.md","picture_in_picture_enabled"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c513_pip_decision(int32_t conn,int32_t tab_world,int32_t setting,int32_t supported,int32_t visible,int32_t*out){if(!out||conn<0||conn>=5)return LP_INVALID_ARGUMENT;linkpoint::pip::Eligibility e;e.conn=(linkpoint::pip::Conn)conn;e.activeTab=tab_world?"WORLD":"CHAT";e.settingEnabled=setting!=0;e.compositorSupported=supported!=0;e.viewportVisible=visible!=0;*out=(int32_t)linkpoint::pip::eligibility(e);return LP_OK;}
+LpStatus lp_c513_pip_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::pip::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
