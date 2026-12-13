@@ -78,6 +78,7 @@
 #include "linkpoint_linux/AudioFocus.h"
 #include "linkpoint_linux/RebindDialogInput.h"
 #include "linkpoint_linux/BuyLandCovenantError.h"
+#include "linkpoint_linux/TextFieldError.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53829,3 +53830,7 @@ LpStatus lp_c522_buyland_constant(int32_t index,int64_t*out){if(!out)return LP_I
 LpStatus lp_c522_buyland_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/BuyLandCovenantError.h","buy_land_covenant_error_harness","docs/C522-BUY-LAND-COVENANT-ERROR-PARAMETERS.md","buy_land_covenant_retry_btn"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c522_buyland_decision(int32_t present,int32_t tick_past,int32_t threw,int32_t reply,int32_t*out){if(!out||present<0||present>1||tick_past<0||tick_past>1||threw<0||threw>1||reply<0||reply>1)return LP_INVALID_ARGUMENT;using namespace linkpoint::buyland;BuyLandErrorPolicy p;int g=p.open(present!=0,0);if(threw)p.onRequestThrew(g,"x");if(reply)p.onCovenantReply(true);if(tick_past)p.onTick(8000);*out=(int32_t)p.state();return LP_OK;}
 LpStatus lp_c522_buyland_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::buyland::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c523_textfield_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={359,11,27,7,272,32};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c523_textfield_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/TextFieldError.h","text_field_error_harness","docs/C523-TEXT-FIELD-ERROR-PARAMETERS.md","settings_rlva_trusted_owner_input"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c523_textfield_decision(int32_t is_error,int32_t has_msg,int32_t custom,int32_t*out){if(!out||is_error<0||is_error>1||has_msg<0||has_msg>1||custom<0||custom>1)return LP_INVALID_ARGUMENT;auto r=linkpoint::textfielderror::resolve(is_error!=0,has_msg?"error":"",custom!=0);*out=(r.effectiveIsError?1:0)|(r.semanticsError?2:0)|(r.politeAnnounce?4:0)|(r.violation?8:0)|(r.supporting==linkpoint::textfielderror::Supporting::Custom?16:0);return LP_OK;}
+LpStatus lp_c523_textfield_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::textfielderror::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}

@@ -63605,6 +63605,12 @@ LpStatus lp_c522_buyland_string(int32_t index,const char**out);
 LpStatus lp_c522_buyland_decision(int32_t present,int32_t tick_past,int32_t threw,int32_t reply,int32_t*out);
 LpStatus lp_c522_buyland_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 523 text field error (Android PR #359) ---- */
+LpStatus lp_c523_textfield_constant(int32_t index,int64_t*out);
+LpStatus lp_c523_textfield_string(int32_t index,const char**out);
+LpStatus lp_c523_textfield_decision(int32_t is_error,int32_t has_msg,int32_t custom,int32_t*out);
+LpStatus lp_c523_textfield_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 

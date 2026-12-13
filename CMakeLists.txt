@@ -3805,3 +3805,10 @@ add_executable(buy_land_covenant_error_harness
     tools/buy_land_covenant_error_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(buy_land_covenant_error_harness PRIVATE include)
+
+# text_field_error_harness — mirror cycle 523:
+# Android PR #359 ThemedTextField errorMessage. Qt-free.
+add_executable(text_field_error_harness
+    tools/text_field_error_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(text_field_error_harness PRIVATE include)
