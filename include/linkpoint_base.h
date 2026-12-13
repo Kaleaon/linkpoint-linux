@@ -63641,6 +63641,12 @@ LpStatus lp_c529_blacklist_string(int32_t index,const char**out);
 LpStatus lp_c529_blacklist_decision(int32_t self_target,int32_t*out);
 LpStatus lp_c529_blacklist_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 530 canonical wearable codec (Android PR #332) ---- */
+LpStatus lp_c530_wearable_constant(int32_t index,int64_t*out);
+LpStatus lp_c530_wearable_string(int32_t index,const char**out);
+LpStatus lp_c530_wearable_decision(int32_t version,int32_t*out);
+LpStatus lp_c530_wearable_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 

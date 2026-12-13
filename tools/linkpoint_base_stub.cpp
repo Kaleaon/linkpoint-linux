@@ -84,6 +84,7 @@
 #include "linkpoint_linux/VoiceMirrorLifecycle.h"
 #include "linkpoint_linux/HudLayoutSlots.h"
 #include "linkpoint_linux/AssetBlacklist.h"
+#include "linkpoint_linux/WearableCodec.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53859,3 +53860,7 @@ LpStatus lp_c529_blacklist_constant(int32_t index,int64_t*out){if(!out)return LP
 LpStatus lp_c529_blacklist_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/AssetBlacklist.h","asset_blacklist_harness","docs/C529-ASSET-BLACKLIST-PARAMETERS.md","AssetBlacklistStore"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c529_blacklist_decision(int32_t self_target,int32_t*out){if(!out||self_target<0||self_target>1)return LP_INVALID_ARGUMENT;using namespace linkpoint::assetblacklist;Store s;Entry e;e.id=self_target?"99999999-9999-9999-9999-999999999999":"11111111-1111-1111-1111-111111111111";e.name="x";*out=s.addTemporary(e,"99999999-9999-9999-9999-999999999999")?1:0;return LP_OK;}
 LpStatus lp_c529_blacklist_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::assetblacklist::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c530_wearable_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={332,22,16,83,64,530};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c530_wearable_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/WearableCodec.h","wearable_codec_harness","docs/C530-WEARABLE-CODEC-PARAMETERS.md","LLWearable"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c530_wearable_decision(int32_t version,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(version>=linkpoint::wearablecodec::kMinVersion&&version<=linkpoint::wearablecodec::kFormatVersion)?1:0;return LP_OK;}
+LpStatus lp_c530_wearable_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::wearablecodec::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}

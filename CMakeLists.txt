@@ -3847,3 +3847,10 @@ add_executable(asset_blacklist_harness
     tools/asset_blacklist_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(asset_blacklist_harness PRIVATE include)
+
+# wearable_codec_harness — mirror cycle 530:
+# Android PR #332 canonical LLWearable codec. Qt-free.
+add_executable(wearable_codec_harness
+    tools/wearable_codec_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(wearable_codec_harness PRIVATE include)
