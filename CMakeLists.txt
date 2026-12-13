@@ -3959,3 +3959,10 @@ add_executable(ice_restart_harness
     tools/ice_restart_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(ice_restart_harness PRIVATE include)
+
+# inventory_multi_select_harness — mirror cycle 547:
+# Android PR #356 inventory multi-select + bulk actions. Qt-free.
+add_executable(inventory_multi_select_harness
+    tools/inventory_multi_select_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(inventory_multi_select_harness PRIVATE include)

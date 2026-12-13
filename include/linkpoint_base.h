@@ -63732,6 +63732,11 @@ LpStatus lp_c546_ice_constant(int32_t index,int64_t*out);
 LpStatus lp_c546_ice_string(int32_t index,const char**out);
 LpStatus lp_c546_ice_decision(int32_t kind,int32_t*out);
 LpStatus lp_c546_ice_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+/* ---- cycle 547 inventory multi-select + bulk actions (Android PR #356) ---- */
+LpStatus lp_c547_multiselect_constant(int32_t index,int64_t*out);
+LpStatus lp_c547_multiselect_string(int32_t index,const char**out);
+LpStatus lp_c547_multiselect_decision(int32_t kind,int32_t*out);
+LpStatus lp_c547_multiselect_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
 }
 #endif
