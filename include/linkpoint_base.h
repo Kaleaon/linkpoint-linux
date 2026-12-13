@@ -63629,6 +63629,12 @@ LpStatus lp_c526_voicemirror_string(int32_t index,const char**out);
 LpStatus lp_c526_voicemirror_decision(int32_t same_session,int32_t same_generation,int32_t*out);
 LpStatus lp_c526_voicemirror_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 528 measured HUD layout slots (Android PR #347) ---- */
+LpStatus lp_c528_hudslots_constant(int32_t index,int64_t*out);
+LpStatus lp_c528_hudslots_string(int32_t index,const char**out);
+LpStatus lp_c528_hudslots_decision(int32_t viewport_width,int32_t pill_width,int32_t*out);
+LpStatus lp_c528_hudslots_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 

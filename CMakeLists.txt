@@ -3833,3 +3833,10 @@ add_executable(voice_mirror_lifecycle_harness
     tools/voice_mirror_lifecycle_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(voice_mirror_lifecycle_harness PRIVATE include)
+
+# hud_layout_slots_harness — mirror cycle 528:
+# Android PR #347 measured HUD layout slots. Qt-free.
+add_executable(hud_layout_slots_harness
+    tools/hud_layout_slots_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(hud_layout_slots_harness PRIVATE include)
