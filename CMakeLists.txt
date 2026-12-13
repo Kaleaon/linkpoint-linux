@@ -3861,3 +3861,10 @@ add_executable(shape_editor_state_harness
     tools/shape_editor_state_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(shape_editor_state_harness PRIVATE include)
+
+# chat_direct_reply_harness — mirror cycle 532:
+# Android PR #381 chat notification inline direct reply. Qt-free.
+add_executable(chat_direct_reply_harness
+    tools/chat_direct_reply_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(chat_direct_reply_harness PRIVATE include)
