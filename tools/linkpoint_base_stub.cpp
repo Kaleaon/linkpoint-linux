@@ -96,6 +96,7 @@
 #include "linkpoint_linux/TextureSlotRegistry.h"
 #include "linkpoint_linux/ParentFrame.h"
 #include "linkpoint_linux/SimulatorGate.h"
+#include "linkpoint_linux/LocalSimAutoStart.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53919,3 +53920,7 @@ LpStatus lp_c542_simgate_constant(int32_t index,int64_t*out){if(!out)return LP_I
 LpStatus lp_c542_simgate_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SimulatorGate.h","simulator_gate_harness","docs/C542-SIMULATOR-GATE-PARAMETERS.md","runConnectedSessionAction"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c542_simgate_decision(int32_t state,int32_t*out){if(!out||state<0||state>3)return LP_INVALID_ARGUMENT;*out=linkpoint::simgate::isConnected(static_cast<linkpoint::simgate::ConnectionState>(state))?1:0;return LP_OK;}
 LpStatus lp_c542_simgate_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::simgate::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c543_localsim_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={363,4,148,10,8,543};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c543_localsim_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LocalSimAutoStart.h","local_sim_auto_start_harness","docs/C543-LOCAL-SIM-AUTO-START-PARAMETERS.md","resolveLocalLoginTarget"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c543_localsim_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;switch(kind){case 0:*out=linkpoint::localsim::isPasswordOptional("local")?1:0;return LP_OK;case 1:*out=linkpoint::localsim::isPasswordOptional("agni")?1:0;return LP_OK;case 2:*out=linkpoint::localsim::canReconnect(false,"Alex Resident","","local",false)?1:0;return LP_OK;case 3:*out=linkpoint::localsim::ensurePlan(linkpoint::localsim::SimState::Stopped).callStart?1:0;return LP_OK;default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c543_localsim_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::localsim::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}

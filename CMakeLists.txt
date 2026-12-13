@@ -3931,3 +3931,10 @@ add_executable(simulator_gate_harness
     tools/simulator_gate_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(simulator_gate_harness PRIVATE include)
+
+# local_sim_auto_start_harness — mirror cycle 543:
+# Android PR #363 passwordless local-simulator auto-start. Qt-free.
+add_executable(local_sim_auto_start_harness
+    tools/local_sim_auto_start_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(local_sim_auto_start_harness PRIVATE include)
