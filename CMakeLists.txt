@@ -3854,3 +3854,10 @@ add_executable(wearable_codec_harness
     tools/wearable_codec_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(wearable_codec_harness PRIVATE include)
+
+# shape_editor_state_harness — mirror cycle 531:
+# Android PR #379 unified shape editor state. Qt-free.
+add_executable(shape_editor_state_harness
+    tools/shape_editor_state_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(shape_editor_state_harness PRIVATE include)
