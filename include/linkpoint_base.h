@@ -63659,6 +63659,12 @@ LpStatus lp_c532_reply_string(int32_t index,const char**out);
 LpStatus lp_c532_reply_decision(int32_t target_kind,int32_t*out);
 LpStatus lp_c532_reply_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 533 sit latch / pause parity / handover (Android PR #373) ---- */
+LpStatus lp_c533_session_constant(int32_t index,int64_t*out);
+LpStatus lp_c533_session_string(int32_t index,const char**out);
+LpStatus lp_c533_session_decision(int32_t kind,int32_t*out);
+LpStatus lp_c533_session_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 

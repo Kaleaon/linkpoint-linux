@@ -3868,3 +3868,10 @@ add_executable(chat_direct_reply_harness
     tools/chat_direct_reply_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(chat_direct_reply_harness PRIVATE include)
+
+# sit_pause_handover_harness — mirror cycle 533:
+# Android PR #373 sit-latch clock, pause parity, handover coalescing. Qt-free.
+add_executable(sit_pause_handover_harness
+    tools/sit_pause_handover_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(sit_pause_handover_harness PRIVATE include)
