@@ -510,6 +510,12 @@ inline std::string resolveLocation(
 struct RedirectVerdict {
   Block block = Block::None;
   ParsedUrl next;
+  /* Cycle 505 (PR #369): the validated addresses for
+   * `next`, resolved exactly once inside
+   * validateRedirectHop. The transport connects only
+   * to these (DNS-rebinding pinning); it must never
+   * re-resolve next.host at connect time. */
+  std::vector<IpAddr> addresses;
 };
 
 /* One 3xx hop: http(s) only, no userinfo, no
@@ -557,8 +563,13 @@ inline RedirectVerdict validateRedirectHop(
     v.block = Block::CrossOriginPost;
     return v;
   }
-  v.block = policy.resolveAndValidate(next->host, resolve);
-  if (v.block == Block::None) v.next = *next;
+  v.block = policy.resolveAndValidate(next->host, resolve,
+                                      &v.addresses);
+  if (v.block == Block::None) {
+    v.next = *next;
+  } else {
+    v.addresses.clear();
+  }
   return v;
 }
 

@@ -60,6 +60,7 @@
 #include "linkpoint_linux/AvatarVersionCache.h"
 #include "linkpoint_linux/LoginSeedCaps.h"
 #include "linkpoint_linux/MouselookPitch.h"
+#include "linkpoint_linux/DnsPinning.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53731,4 +53732,8 @@ LpStatus lp_c504_mlpitch_constant(int32_t index,int64_t*out){if(!out)return LP_I
 LpStatus lp_c504_mlpitch_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/MouselookPitch.h","mouselook_pitch_harness","docs/C504-MOUSELOOK-PITCH-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c504_mlpitch_decision(int32_t prev,int32_t next,int32_t pitch_milli,int32_t,int32_t*out){if(!out||prev<0||prev>3||next<0||next>3)return LP_INVALID_ARGUMENT;float r=linkpoint::mlpitch::convertOnModeChange((linkpoint::mlpitch::Mode)prev,(linkpoint::mlpitch::Mode)next,pitch_milli/1000.0f);*out=(int32_t)std::lround(r*1000.0f);return LP_OK;}
 LpStatus lp_c504_mlpitch_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::mlpitch::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c505_dnspin_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={5,3,430,120,16,9};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c505_dnspin_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/DnsPinning.h","dns_pinning_harness","docs/C505-DNS-PINNING-PARAMETERS.md"};if(!out||index<0||index>=3)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c505_dnspin_decision(int32_t status,int32_t has_location,int32_t,int32_t,int32_t*out){if(!out||status<100||status>599)return LP_INVALID_ARGUMENT;*out=linkpoint::dnspin::isRedirectHop(status,has_location?"/next":"")?1:0;return LP_OK;}
+LpStatus lp_c505_dnspin_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::dnspin::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
 } // extern "C"

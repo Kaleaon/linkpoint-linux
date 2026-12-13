@@ -3679,3 +3679,10 @@ add_executable(mouselook_pitch_harness
     tools/mouselook_pitch_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(mouselook_pitch_harness PRIVATE include)
+
+# dns_pinning_harness — mirror cycle 505:
+# Android PR #369 DNS-rebinding pinning. Qt-free.
+add_executable(dns_pinning_harness
+    tools/dns_pinning_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(dns_pinning_harness PRIVATE include)
