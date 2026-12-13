@@ -3686,3 +3686,10 @@ add_executable(dns_pinning_harness
     tools/dns_pinning_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(dns_pinning_harness PRIVATE include)
+
+# login_reply_limit_harness — mirror cycle 506:
+# Android PR #376 login HTTP reply size limit. Qt-free.
+add_executable(login_reply_limit_harness
+    tools/login_reply_limit_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(login_reply_limit_harness PRIVATE include)

@@ -63503,6 +63503,12 @@ LpStatus lp_c505_dnspin_string(int32_t index,const char**out);
 LpStatus lp_c505_dnspin_decision(int32_t status,int32_t has_location,int32_t a,int32_t b,int32_t*out);
 LpStatus lp_c505_dnspin_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 506 login reply limit (Android PR #376) ---- */
+LpStatus lp_c506_loginreply_constant(int32_t index,int64_t*out);
+LpStatus lp_c506_loginreply_string(int32_t index,const char**out);
+LpStatus lp_c506_loginreply_decision(int32_t status,int32_t cap,int32_t declared,int32_t streamed,int32_t*out);
+LpStatus lp_c506_loginreply_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 

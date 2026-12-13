@@ -15,7 +15,9 @@
  * Android ones operate on InputStream: 8 KiB chunks,
  * no pre-allocation of an untrusted declared length,
  * IOException-equivalent std::runtime_error on
- * overflow with Android's exact messages. */
+ * overflow with Android's exact messages. Cycle 506
+ * (Android PR #376): oversize failures are the typed
+ * HttpResponseTooLarge below, in place. */
 #ifndef LINKPOINT_LINUX_HTTP_RESPONSE_CAP_H
 #define LINKPOINT_LINUX_HTTP_RESPONSE_CAP_H
 
@@ -100,6 +102,30 @@ inline int32_t domainCap(Domain domain,
   }
 }
 
+/* HttpResponseTooLargeException (PR #376, c506):
+ * IOException subclass carrying maxBytes +
+ * declaredLength (default -1 = unknown/streamed).
+ * Default message exact; caller message overrides. */
+class HttpResponseTooLarge : public std::runtime_error {
+ public:
+  int32_t maxBytes;
+  int64_t declaredLength;
+  HttpResponseTooLarge(int32_t max, int64_t declared = -1)
+      : std::runtime_error(
+            declared > (int64_t)max
+                ? "HTTP response body length " +
+                      std::to_string(declared) +
+                      " exceeds limit of " +
+                      std::to_string(max) + " bytes"
+                : "HTTP response body exceeded limit of " +
+                      std::to_string(max) + " bytes"),
+        maxBytes(max), declaredLength(declared) {}
+  HttpResponseTooLarge(int32_t max, int64_t declared,
+                       const std::string& message)
+      : std::runtime_error(message), maxBytes(max),
+        declaredLength(declared) {}
+};
+
 /* require(maxResponseBytes >= 0), exact message.
  * Android: IllegalArgumentException. */
 inline void requireNonNegativeCap(int32_t maxResponseBytes) {
@@ -147,11 +173,7 @@ inline std::vector<uint8_t> readBoundedBytes(
         "maxBytes must be non-negative: " +
         std::to_string(maxBytes));
   if (declaredLength > (int64_t)maxBytes)
-    throw std::runtime_error(
-        "HTTP response body length " +
-        std::to_string(declaredLength) +
-        " exceeds limit of " + std::to_string(maxBytes) +
-        " bytes");
+    throw HttpResponseTooLarge(maxBytes, declaredLength);
   std::vector<uint8_t> out;
   out.reserve((size_t)initialCapacity(declaredLength,
                                       maxBytes));
@@ -164,9 +186,7 @@ inline std::vector<uint8_t> readBoundedBytes(
     if (read <= 0) break;
     total += read;
     if (total > (int64_t)maxBytes)
-      throw std::runtime_error(
-          "HTTP response body exceeded limit of " +
-          std::to_string(maxBytes) + " bytes");
+      throw HttpResponseTooLarge(maxBytes);
     out.insert(out.end(), buf.begin(), buf.begin() + read);
   }
   return out;
@@ -180,11 +200,7 @@ inline std::vector<uint8_t> readBoundedFixedLength(
     std::istream& stream, int64_t declaredLength,
     int32_t maxBytes) {
   if (declaredLength > (int64_t)maxBytes)
-    throw std::runtime_error(
-        "HTTP response body length " +
-        std::to_string(declaredLength) +
-        " exceeds limit of " + std::to_string(maxBytes) +
-        " bytes");
+    throw HttpResponseTooLarge(maxBytes, declaredLength);
   if (declaredLength == 0) return {};
   std::vector<uint8_t> out;
   out.reserve((size_t)std::min<int64_t>(
@@ -321,9 +337,10 @@ inline std::vector<uint8_t> readChunkedBody(
       break;
     }
     if (chunkSize > (int64_t)maxBytes - totalRead)
-      throw std::runtime_error(
+      throw HttpResponseTooLarge(
+          maxBytes, -1,
           "Chunked HTTP response exceeded limit of " +
-          std::to_string(maxBytes) + " bytes");
+              std::to_string(maxBytes) + " bytes");
     int64_t remaining = chunkSize;
     while (remaining > 0) {
       int64_t toRead =
@@ -416,11 +433,12 @@ inline void checkCachedSize(int64_t cachedSize,
                             int32_t maxResponseBytes) {
   requireNonNegativeCap(maxResponseBytes);
   if (cachedSize > (int64_t)maxResponseBytes)
-    throw std::runtime_error(
+    throw HttpResponseTooLarge(
+        maxResponseBytes, cachedSize,
         "Cached HTTP response body (" +
-        std::to_string(cachedSize) +
-        " bytes) exceeds limit of " +
-        std::to_string(maxResponseBytes) + " bytes");
+            std::to_string(cachedSize) +
+            " bytes) exceeds limit of " +
+            std::to_string(maxResponseBytes) + " bytes");
 }
 
 /* UrlConnectionHttp upfront declared-length check,
@@ -434,11 +452,8 @@ inline void checkDeclaredLength(bool methodIsHead,
                                 int32_t effectiveCap) {
   if (!methodIsHead &&
       declaredLength > (int64_t)effectiveCap)
-    throw std::runtime_error(
-        "HTTP response body length " +
-        std::to_string(declaredLength) +
-        " exceeds limit of " +
-        std::to_string(effectiveCap) + " bytes");
+    throw HttpResponseTooLarge(effectiveCap,
+                               declaredLength);
 }
 
 /* Interface-default dispatch, exact: request()
