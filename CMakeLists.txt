@@ -3903,3 +3903,10 @@ add_executable(bom_revision_takeoff_harness
     tools/bom_revision_takeoff_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(bom_revision_takeoff_harness PRIVATE include)
+
+# overlay_alert_live_regions_harness — mirror cycle 539:
+# Android PR #358 overlay pane + alert-toast live regions. Qt-free.
+add_executable(overlay_alert_live_regions_harness
+    tools/overlay_alert_live_regions_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(overlay_alert_live_regions_harness PRIVATE include)
