@@ -3938,3 +3938,10 @@ add_executable(local_sim_auto_start_harness
     tools/local_sim_auto_start_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(local_sim_auto_start_harness PRIVATE include)
+
+# look_primitives_harness — mirror cycle 544:
+# Android PR #345 semantic look primitives. Qt-free.
+add_executable(look_primitives_harness
+    tools/look_primitives_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(look_primitives_harness PRIVATE include)
