@@ -3707,3 +3707,10 @@ add_executable(texture_compression_harness
     tools/texture_compression_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(texture_compression_harness PRIVATE include)
+
+# thermal_headroom_harness — mirror cycle 509:
+# Android PR #389 thermal headroom (fall-through from #316). Qt-free.
+add_executable(thermal_headroom_harness
+    tools/thermal_headroom_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(thermal_headroom_harness PRIVATE include)
