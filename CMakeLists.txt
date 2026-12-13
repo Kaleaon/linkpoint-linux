@@ -3749,3 +3749,10 @@ add_executable(ssao_policy_harness
     tools/ssao_policy_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(ssao_policy_harness PRIVATE include)
+
+# anti_aliasing_policy_harness — mirror cycle 515:
+# Android PR #386 AA slice. Qt-free.
+add_executable(anti_aliasing_policy_harness
+    tools/anti_aliasing_policy_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(anti_aliasing_policy_harness PRIVATE include)

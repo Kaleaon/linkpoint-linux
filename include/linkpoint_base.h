@@ -63557,6 +63557,12 @@ LpStatus lp_c514_ssao_string(int32_t index,const char**out);
 LpStatus lp_c514_ssao_decision(int32_t quality,int32_t battery_saver,int32_t thermal,int32_t*out);
 LpStatus lp_c514_ssao_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 515 AA policy (Android PR #386 slice) ---- */
+LpStatus lp_c515_aa_constant(int32_t index,int64_t*out);
+LpStatus lp_c515_aa_string(int32_t index,const char**out);
+LpStatus lp_c515_aa_decision(int32_t mode,int32_t battery_saver,int32_t thermal,int32_t*out);
+LpStatus lp_c515_aa_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 
