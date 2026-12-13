@@ -3875,3 +3875,10 @@ add_executable(sit_pause_handover_harness
     tools/sit_pause_handover_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(sit_pause_handover_harness PRIVATE include)
+
+# world_tool_host_harness — mirror cycle 534:
+# Android PR #370 docked viewport / flat modal tool hosts. Qt-free.
+add_executable(world_tool_host_harness
+    tools/world_tool_host_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(world_tool_host_harness PRIVATE include)
