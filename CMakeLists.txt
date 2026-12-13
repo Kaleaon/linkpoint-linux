@@ -3721,3 +3721,10 @@ add_executable(focus_ring_harness
     tools/focus_ring_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(focus_ring_harness PRIVATE include)
+
+# press_hold_joystick_harness — mirror cycle 511:
+# Android PR #372 press-hold/keyboard joystick. Qt-free.
+add_executable(press_hold_joystick_harness
+    tools/press_hold_joystick_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(press_hold_joystick_harness PRIVATE include)
