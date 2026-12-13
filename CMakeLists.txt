@@ -3763,3 +3763,10 @@ add_executable(ssr_policy_harness
     tools/ssr_policy_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(ssr_policy_harness PRIVATE include)
+
+# event_queue_backoff_harness — mirror cycle 517:
+# Android PR #378 EQ backoff slice. Qt-free.
+add_executable(event_queue_backoff_harness
+    tools/event_queue_backoff_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(event_queue_backoff_harness PRIVATE include)
