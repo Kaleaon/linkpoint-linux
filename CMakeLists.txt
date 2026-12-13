@@ -3812,3 +3812,10 @@ add_executable(text_field_error_harness
     tools/text_field_error_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(text_field_error_harness PRIVATE include)
+
+# texture_upload_budget_harness — mirror cycle 524:
+# Android PR #359 stray nanoClock slice. Qt-free.
+add_executable(texture_upload_budget_harness
+    tools/texture_upload_budget_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(texture_upload_budget_harness PRIVATE include)

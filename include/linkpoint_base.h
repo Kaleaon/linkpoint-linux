@@ -63611,6 +63611,12 @@ LpStatus lp_c523_textfield_string(int32_t index,const char**out);
 LpStatus lp_c523_textfield_decision(int32_t is_error,int32_t has_msg,int32_t custom,int32_t*out);
 LpStatus lp_c523_textfield_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 524 texture upload budget nanoClock (Android PR #359 stray) ---- */
+LpStatus lp_c524_texturebudget_constant(int32_t index,int64_t*out);
+LpStatus lp_c524_texturebudget_string(int32_t index,const char**out);
+LpStatus lp_c524_texturebudget_decision(int32_t uploads_done,int32_t time_exhausted,int32_t*out);
+LpStatus lp_c524_texturebudget_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 
