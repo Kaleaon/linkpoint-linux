@@ -3700,3 +3700,10 @@ add_executable(disconnect_ordering_harness
     tools/disconnect_ordering_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(disconnect_ordering_harness PRIVATE include)
+
+# texture_compression_harness — mirror cycle 508:
+# Android PR #391 ASTC/ETC2 texture compression. Qt-free.
+add_executable(texture_compression_harness
+    tools/texture_compression_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(texture_compression_harness PRIVATE include)

@@ -63,6 +63,7 @@
 #include "linkpoint_linux/DnsPinning.h"
 #include "linkpoint_linux/LoginReplyLimit.h"
 #include "linkpoint_linux/DisconnectOrdering.h"
+#include "linkpoint_linux/TextureCompression.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53747,3 +53748,8 @@ LpStatus lp_c507_disconnect_string(int32_t index,const char**out){static const c
 LpStatus lp_c507_disconnect_decision(int32_t kicked,int32_t,int32_t state,int32_t ui,int32_t*out){if(!out||state<0||state>3||ui<0||ui>3)return LP_INVALID_ARGUMENT;*out=kicked?(linkpoint::disconnect::onDisconnectNotice(true,true).stopService?1:0):(int32_t)linkpoint::disconnect::pollAttempt((linkpoint::disconnect::ConnState)state,(linkpoint::disconnect::LoginUi)ui);return LP_OK;}
 LpStatus lp_c507_disconnect_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::disconnect::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
 } // extern "C"
+
+LpStatus lp_c508_texcomp_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={391,15,2005,9,141,2};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c508_texcomp_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/TextureCompression.h","texture_compression_harness","docs/C508-TEXTURE-COMPRESSION-PARAMETERS.md",linkpoint::texcomp::kCacheVersionTag};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c508_texcomp_decision(int32_t bc,int32_t astc,int32_t etc2,int32_t opaque,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;linkpoint::texcomp::VulkanFeatures v;v.bc=bc!=0;v.astcLdr=astc!=0;v.etc2=etc2!=0;*out=linkpoint::texcomp::wireId(linkpoint::texcomp::selectProfile(v).formatFor(opaque==0));return LP_OK;}
+LpStatus lp_c508_texcomp_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::texcomp::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
