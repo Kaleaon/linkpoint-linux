@@ -3882,3 +3882,10 @@ add_executable(world_tool_host_harness
     tools/world_tool_host_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(world_tool_host_harness PRIVATE include)
+
+# bake_wearables_cas_harness — mirror cycle 536:
+# Android PR #382 appearance-bake/wearables CAS slice. Qt-free.
+add_executable(bake_wearables_cas_harness
+    tools/bake_wearables_cas_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(bake_wearables_cas_harness PRIVATE include)
