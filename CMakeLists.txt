@@ -3784,3 +3784,10 @@ add_executable(lit_transparent_blend_harness
     tools/lit_transparent_blend_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(lit_transparent_blend_harness PRIVATE include)
+
+# audio_focus_harness — mirror cycle 520:
+# Android PR #387 audio focus slice. Qt-free.
+add_executable(audio_focus_harness
+    tools/audio_focus_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(audio_focus_harness PRIVATE include)
