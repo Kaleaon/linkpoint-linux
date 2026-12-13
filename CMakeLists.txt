@@ -3840,3 +3840,10 @@ add_executable(hud_layout_slots_harness
     tools/hud_layout_slots_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(hud_layout_slots_harness PRIVATE include)
+
+# asset_blacklist_harness — mirror cycle 529:
+# Android PR #388 derender/blacklist. Qt-free.
+add_executable(asset_blacklist_harness
+    tools/asset_blacklist_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(asset_blacklist_harness PRIVATE include)
