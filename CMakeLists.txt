@@ -3945,3 +3945,10 @@ add_executable(look_primitives_harness
     tools/look_primitives_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(look_primitives_harness PRIVATE include)
+
+# settings_panels_harness — mirror cycle 545:
+# Android PR #383 split Notifications/Connection panels. Qt-free.
+add_executable(settings_panels_harness
+    tools/settings_panels_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(settings_panels_harness PRIVATE include)

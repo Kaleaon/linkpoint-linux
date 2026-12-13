@@ -98,6 +98,7 @@
 #include "linkpoint_linux/SimulatorGate.h"
 #include "linkpoint_linux/LocalSimAutoStart.h"
 #include "linkpoint_linux/LookPrimitives.h"
+#include "linkpoint_linux/SettingsPanels.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53929,3 +53930,7 @@ LpStatus lp_c544_look_constant(int32_t index,int64_t*out){if(!out)return LP_INVA
 LpStatus lp_c544_look_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LookPrimitives.h","look_primitives_harness","docs/C544-LOOK-PRIMITIVES-PARAMETERS.md","resolveCard"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c544_look_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;switch(kind){case 0:*out=linkpoint::lookprim::resolveLayoutKey("retro_os")=="win95"?1:0;return LP_OK;case 1:*out=linkpoint::lookprim::packLook("brutalist")->chips?1:0;return LP_OK;case 2:*out=linkpoint::lookprim::resolveSeg(linkpoint::lookprim::Look{},3,true,false).visible?1:0;return LP_OK;case 3:*out=linkpoint::lookprim::hubAdopts("people")?1:0;return LP_OK;default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c544_look_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::lookprim::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c545_panels_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={383,10,538,249,8,545};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c545_panels_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SettingsPanels.h","settings_panels_harness","docs/C545-SETTINGS-PANELS-PARAMETERS.md","consumeScrollTarget"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c545_panels_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;switch(kind){case 0:*out=linkpoint::settingspanels::ownerOf(linkpoint::settingspanels::Control::NotifyPrivateIm)==linkpoint::settingspanels::Panel::Notifications?1:0;return LP_OK;case 1:*out=linkpoint::settingspanels::ownerOf(linkpoint::settingspanels::Control::KeepWorldBackground)==linkpoint::settingspanels::Panel::Graphics?1:0;return LP_OK;case 2:*out=linkpoint::settingspanels::notificationsSubtitle({1,0,0,0})=="1 of 4 channel active"?1:0;return LP_OK;case 3:*out=linkpoint::settingspanels::shortcutPlan(true).gearVisible?1:0;return LP_OK;default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c545_panels_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::settingspanels::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
