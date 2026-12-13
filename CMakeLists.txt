@@ -3693,3 +3693,10 @@ add_executable(login_reply_limit_harness
     tools/login_reply_limit_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(login_reply_limit_harness PRIVATE include)
+
+# disconnect_ordering_harness — mirror cycle 507:
+# Android PR #380 disconnect ordering. Qt-free.
+add_executable(disconnect_ordering_harness
+    tools/disconnect_ordering_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(disconnect_ordering_harness PRIVATE include)

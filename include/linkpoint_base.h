@@ -63509,6 +63509,12 @@ LpStatus lp_c506_loginreply_string(int32_t index,const char**out);
 LpStatus lp_c506_loginreply_decision(int32_t status,int32_t cap,int32_t declared,int32_t streamed,int32_t*out);
 LpStatus lp_c506_loginreply_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 507 disconnect ordering (Android PR #380) ---- */
+LpStatus lp_c507_disconnect_constant(int32_t index,int64_t*out);
+LpStatus lp_c507_disconnect_string(int32_t index,const char**out);
+LpStatus lp_c507_disconnect_decision(int32_t kicked,int32_t user_wants,int32_t state,int32_t ui,int32_t*out);
+LpStatus lp_c507_disconnect_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 

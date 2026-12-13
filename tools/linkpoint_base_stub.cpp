@@ -62,6 +62,7 @@
 #include "linkpoint_linux/MouselookPitch.h"
 #include "linkpoint_linux/DnsPinning.h"
 #include "linkpoint_linux/LoginReplyLimit.h"
+#include "linkpoint_linux/DisconnectOrdering.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53741,4 +53742,8 @@ LpStatus lp_c506_loginreply_constant(int32_t index,int64_t*out){if(!out)return L
 LpStatus lp_c506_loginreply_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LoginReplyLimit.h","login_reply_limit_harness","docs/C506-LOGIN-REPLY-LIMIT-PARAMETERS.md","response_too_large"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c506_loginreply_decision(int32_t status,int32_t cap,int32_t declared,int32_t streamed,int32_t*out){if(!out||cap<0)return LP_INVALID_ARGUMENT;*out=(int32_t)linkpoint::loginreply::verdict(status,cap,declared,streamed);return LP_OK;}
 LpStatus lp_c506_loginreply_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::loginreply::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c507_disconnect_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={380,45000,500,10,8,678};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c507_disconnect_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/DisconnectOrdering.h","disconnect_ordering_harness","docs/C507-DISCONNECT-ORDERING-PARAMETERS.md",linkpoint::disconnect::kKickFallbackReason};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c507_disconnect_decision(int32_t kicked,int32_t,int32_t state,int32_t ui,int32_t*out){if(!out||state<0||state>3||ui<0||ui>3)return LP_INVALID_ARGUMENT;*out=kicked?(linkpoint::disconnect::onDisconnectNotice(true,true).stopService?1:0):(int32_t)linkpoint::disconnect::pollAttempt((linkpoint::disconnect::ConnState)state,(linkpoint::disconnect::LoginUi)ui);return LP_OK;}
+LpStatus lp_c507_disconnect_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::disconnect::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
 } // extern "C"
