@@ -3966,3 +3966,10 @@ add_executable(inventory_multi_select_harness
     tools/inventory_multi_select_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(inventory_multi_select_harness PRIVATE include)
+
+# cockpit_split_harness — mirror cycle 548:
+# Android PR #353 split cockpit routing/badges/voice/chrome. Qt-free.
+add_executable(cockpit_split_harness
+    tools/cockpit_split_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(cockpit_split_harness PRIVATE include)
