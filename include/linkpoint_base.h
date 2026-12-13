@@ -63575,6 +63575,12 @@ LpStatus lp_c517_eq_string(int32_t index,const char**out);
 LpStatus lp_c517_eq_decision(int32_t status,int32_t elapsed_ms,int32_t ok,int32_t*out);
 LpStatus lp_c517_eq_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 518 presence snapshot (Android PR #393 slice) ---- */
+LpStatus lp_c518_presence_constant(int32_t index,int64_t*out);
+LpStatus lp_c518_presence_string(int32_t index,const char**out);
+LpStatus lp_c518_presence_decision(int32_t connected,int32_t voice_active,int32_t voice_muted,int32_t presence_status,int32_t*out);
+LpStatus lp_c518_presence_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 

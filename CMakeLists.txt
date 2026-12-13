@@ -3770,3 +3770,10 @@ add_executable(event_queue_backoff_harness
     tools/event_queue_backoff_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(event_queue_backoff_harness PRIVATE include)
+
+# presence_snapshot_harness — mirror cycle 518:
+# Android PR #393 presence snapshot slice. Qt-free.
+add_executable(presence_snapshot_harness
+    tools/presence_snapshot_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(presence_snapshot_harness PRIVATE include)
