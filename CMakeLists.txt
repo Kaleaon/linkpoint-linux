@@ -3742,3 +3742,10 @@ add_executable(picture_in_picture_harness
     tools/picture_in_picture_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(picture_in_picture_harness PRIVATE include)
+
+# ssao_policy_harness — mirror cycle 514:
+# Android PR #386 SSAO slice. Qt-free.
+add_executable(ssao_policy_harness
+    tools/ssao_policy_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(ssao_policy_harness PRIVATE include)

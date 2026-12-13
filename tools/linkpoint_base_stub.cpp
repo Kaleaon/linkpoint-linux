@@ -69,6 +69,7 @@
 #include "linkpoint_linux/PressHoldJoystick.h"
 #include "linkpoint_linux/BackgroundNotifications.h"
 #include "linkpoint_linux/PictureInPicture.h"
+#include "linkpoint_linux/SsaoPolicy.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53783,3 +53784,8 @@ LpStatus lp_c513_pip_constant(int32_t index,int64_t*out){if(!out)return LP_INVAL
 LpStatus lp_c513_pip_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/PictureInPicture.h","picture_in_picture_harness","docs/C513-PICTURE-IN-PICTURE-PARAMETERS.md","picture_in_picture_enabled"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c513_pip_decision(int32_t conn,int32_t tab_world,int32_t setting,int32_t supported,int32_t visible,int32_t*out){if(!out||conn<0||conn>=5)return LP_INVALID_ARGUMENT;linkpoint::pip::Eligibility e;e.conn=(linkpoint::pip::Conn)conn;e.activeTab=tab_world?"WORLD":"CHAT";e.settingEnabled=setting!=0;e.compositorSupported=supported!=0;e.viewportVisible=visible!=0;*out=(int32_t)linkpoint::pip::eligibility(e);return LP_OK;}
 LpStatus lp_c513_pip_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::pip::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+LpStatus lp_c514_ssao_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={386,2,7,802,14,514};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c514_ssao_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SsaoPolicy.h","ssao_policy_harness","docs/C514-SSAO-POLICY-PARAMETERS.md","ssao_quality"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c514_ssao_decision(int32_t quality,int32_t battery_saver,int32_t thermal,int32_t*out){if(!out||quality<0||quality>3)return LP_INVALID_ARGUMENT;*out=linkpoint::ssao::resolve((linkpoint::ssao::Quality)quality,battery_saver!=0,thermal!=0).enabled?1:0;return LP_OK;}
+LpStatus lp_c514_ssao_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::ssao::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}

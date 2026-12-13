@@ -63551,6 +63551,12 @@ LpStatus lp_c513_pip_string(int32_t index,const char**out);
 LpStatus lp_c513_pip_decision(int32_t conn,int32_t tab_world,int32_t setting,int32_t supported,int32_t visible,int32_t*out);
 LpStatus lp_c513_pip_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
+/* ---- cycle 514 SSAO policy (Android PR #386 slice) ---- */
+LpStatus lp_c514_ssao_constant(int32_t index,int64_t*out);
+LpStatus lp_c514_ssao_string(int32_t index,const char**out);
+LpStatus lp_c514_ssao_decision(int32_t quality,int32_t battery_saver,int32_t thermal,int32_t*out);
+LpStatus lp_c514_ssao_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+
 }
 #endif
 
