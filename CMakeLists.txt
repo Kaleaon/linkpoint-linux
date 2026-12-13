@@ -3798,3 +3798,10 @@ add_executable(rebind_dialog_input_harness
     tools/rebind_dialog_input_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(rebind_dialog_input_harness PRIVATE include)
+
+# buy_land_covenant_error_harness — mirror cycle 522:
+# Android PR #366 BuyLand covenant error slice. Qt-free.
+add_executable(buy_land_covenant_error_harness
+    tools/buy_land_covenant_error_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(buy_land_covenant_error_harness PRIVATE include)

@@ -77,6 +77,7 @@
 #include "linkpoint_linux/LitTransparentBlend.h"
 #include "linkpoint_linux/AudioFocus.h"
 #include "linkpoint_linux/RebindDialogInput.h"
+#include "linkpoint_linux/BuyLandCovenantError.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53824,3 +53825,7 @@ LpStatus lp_c521_rebindinput_constant(int32_t index,int64_t*out){if(!out)return 
 LpStatus lp_c521_rebindinput_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/RebindDialogInput.h","rebind_dialog_input_harness","docs/C521-REBIND-DIALOG-INPUT-PARAMETERS.md","dispatchGenericMotionEvent"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c521_rebindinput_decision(int32_t installed,int32_t kind,int32_t key,int32_t pressed,int32_t*out){if(!out||installed<0||installed>1||kind<0||kind>1||key<0||key>6||pressed<0||pressed>1)return LP_INVALID_ARGUMENT;using namespace linkpoint::rebindinput;DialogInputForwarder f;if(installed)f.install(1,true,[](const InputEvent&){return true;},false,nullptr);InputEvent e;e.kind=(EventKind)kind;e.key=(Key)key;e.pressed=pressed!=0;if(kind==1)e.buttonId=0;*out=(int32_t)f.dispatch(e);return LP_OK;}
 LpStatus lp_c521_rebindinput_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::rebindinput::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c522_buyland_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={366,8000,48,3,128,29};if(index<0||index>=6)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c522_buyland_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/BuyLandCovenantError.h","buy_land_covenant_error_harness","docs/C522-BUY-LAND-COVENANT-ERROR-PARAMETERS.md","buy_land_covenant_retry_btn"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c522_buyland_decision(int32_t present,int32_t tick_past,int32_t threw,int32_t reply,int32_t*out){if(!out||present<0||present>1||tick_past<0||tick_past>1||threw<0||threw>1||reply<0||reply>1)return LP_INVALID_ARGUMENT;using namespace linkpoint::buyland;BuyLandErrorPolicy p;int g=p.open(present!=0,0);if(threw)p.onRequestThrew(g,"x");if(reply)p.onCovenantReply(true);if(tick_past)p.onTick(8000);*out=(int32_t)p.state();return LP_OK;}
+LpStatus lp_c522_buyland_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::buyland::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
