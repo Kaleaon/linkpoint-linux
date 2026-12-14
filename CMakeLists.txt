@@ -4029,3 +4029,10 @@ add_executable(render_pipeline_hygiene_harness
     tools/render_pipeline_hygiene_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(render_pipeline_hygiene_harness PRIVATE include)
+
+# binaural_hrtf_harness — mirror cycle 559:
+# Android PR #542 binaural HRTF mixer. Qt-free.
+add_executable(binaural_hrtf_harness
+    tools/binaural_hrtf_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(binaural_hrtf_harness PRIVATE include)
