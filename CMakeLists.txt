@@ -4064,3 +4064,10 @@ add_executable(eep_settings_harness
     tools/eep_settings_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(eep_settings_harness PRIVATE include)
+
+# layered_test_strategy_harness — mirror cycle 565:
+# Android PR #573 layered Robolectric/GMD tests. Qt-free.
+add_executable(layered_test_strategy_harness
+    tools/layered_test_strategy_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(layered_test_strategy_harness PRIVATE include)

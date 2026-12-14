@@ -113,6 +113,7 @@
 #include "linkpoint_linux/InventoryGiveConsolidation.h"
 #include "linkpoint_linux/MapReplyRouting.h"
 #include "linkpoint_linux/EepSettings.h"
+#include "linkpoint_linux/LayeredTestStrategy.h"
 
 #include <algorithm>
 #include <cctype>
@@ -54024,3 +54025,8 @@ LpStatus lp_c564_eep_constant(int32_t index,int64_t*out){if(!out)return LP_INVAL
 LpStatus lp_c564_eep_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/EepSettings.h","eep_settings_harness","docs/C564-EEP-SETTINGS-PARAMETERS.md","settings_id"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c564_eep_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::eepsettings;switch(kind){case 0:{*out=(fetcherConfigOk(4,kMaxCacheBytes)&&!assetIdOk("00000000-0000-0000-0000-000000000000")&&estimateBytes(Kind::DayCycle,4)==9216)?1:0;return LP_OK;}case 1:{*out=(kindFromType("day_cycle")==Kind::DayCycle&&!payloadAcceptable(Kind::Sky,{"type","name"},false,false)&&inferFromFlags(3)==Kind::Unknown)?1:0;return LP_OK;}case 2:{ApplyInput in;in.canSetEnvAtInstall=false;ApplyInput g;g.parcelLocalId=12;*out=(applyLocalDecision(in)==ApplyResult::RlvaBlocked&&applyGridDecision(g)==ApplyResult::Ok)?1:0;return LP_OK;}case 3:{*out=(isActive("aa","aa","")&&!presetChipSelected(true,true)&&!useSharedAllowed(true))?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c564_eep_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::eepsettings::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+LpStatus lp_c565_test_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={573,565,17,4040,295,35,34,60};if(index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c565_test_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LayeredTestStrategy.h","layered_test_strategy_harness","docs/C565-LAYERED-TEST-STRATEGY-PARAMETERS.md","offscreen"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c565_test_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::layeredtest;switch(kind){case 0:{*out=(layerFor(false,false,true)==Layer::LiveGate&&!countsAsPass(verdict(false,true,false,true)))?1:0;return LP_OK;}case 1:{*out=(seamOk({true,true,true,false})&&isPinnedVersion("4.14.1")&&!isPinnedVersion("latest"))?1:0;return LP_OK;}case 2:{*out=(routeLink("secondlife://Ahern/128/128/25").kind==LinkKind::Slurl&&routeLink("file:///etc/passwd").kind==LinkKind::Rejected)?1:0;return LP_OK;}case 3:{*out=(mipBytes(TexFormat::Astc4x4,4,4)==48&&nativeVerdict({0,0,0,0})==Verdict::Unavailable)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c565_test_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::layeredtest::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
