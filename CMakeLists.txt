@@ -4050,3 +4050,10 @@ add_executable(inventory_give_consolidation_harness
     tools/inventory_give_consolidation_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(inventory_give_consolidation_harness PRIVATE include)
+
+# map_reply_routing_harness — mirror cycle 563:
+# Android PR #579 map-reply routing + diagnostic locale. Qt-free.
+add_executable(map_reply_routing_harness
+    tools/map_reply_routing_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(map_reply_routing_harness PRIVATE include)
