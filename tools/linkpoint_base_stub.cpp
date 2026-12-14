@@ -109,6 +109,7 @@
 #include "linkpoint_linux/LitShaderContract.h"
 #include "linkpoint_linux/RenderPipelineHygiene.h"
 #include "linkpoint_linux/BinauralHrtf.h"
+#include "linkpoint_linux/GyroCamera.h"
 
 #include <algorithm>
 #include <cctype>
@@ -54000,3 +54001,8 @@ LpStatus lp_c559_binaural_constant(int32_t index,int64_t*out){if(!out)return LP_
 LpStatus lp_c559_binaural_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/BinauralHrtf.h","binaural_hrtf_harness","docs/C559-BINAURAL-HRTF-PARAMETERS.md","Woodworth-Schlosberg"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c559_binaural_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::binaural;switch(kind){case 0:{auto d=earDelays(1.5707963267948966,0,2,44100);*out=(d.left>28&&d.right==0)?1:0;return LP_OK;}case 1:{*out=(softLimit(0.5)==0.5&&softLimit(100)<=1.0&&toPcm16(0)==0)?1:0;return LP_OK;}case 2:{auto p=computePose({0,0,0},{1,0,0},{0,0,1},{1,0,0},1,0,96,1);*out=(p.audible&&p.gain==1)?1:0;return LP_OK;}case 3:{*out=(chooseSlot(false,false,true,false)==SlotChoice::StealQuietestNonLoop&&blockFramesOk(256,512))?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c559_binaural_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::binaural::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+LpStatus lp_c561_gyro_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={487,561,74,2238,181,15,35,8};if(index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c561_gyro_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/GyroCamera.h","gyro_camera_harness","docs/C561-GYRO-CAMERA-PARAMETERS.md","iio-sensor-proxy"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c561_gyro_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::gyrocamera;switch(kind){case 0:{*out=(!availability(Source::IioSensorProxyOnly).usable&&availability(Source::QtRotation).usable)?1:0;return LP_OK;}case 1:{GateInput g{true,true,false,true,false};*out=(shouldTrack(g)&&hudRecenterVisible(g))?1:0;return LP_OK;}case 2:{RigState r{0,0,5,2,5,false};auto o=applyGyroDelta(r,CamMode::Mouselook,0.5,9);*out=(o.yaw==0.5&&o.pitch==1.42)?1:0;return LP_OK;}case 3:{*out=(sanitizeSensitivity(99,1)==3&&wrapAngleRad(1e30)>=-kPi)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c561_gyro_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::gyrocamera::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}

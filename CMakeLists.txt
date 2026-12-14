@@ -4036,3 +4036,10 @@ add_executable(binaural_hrtf_harness
     tools/binaural_hrtf_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(binaural_hrtf_harness PRIVATE include)
+
+# gyro_camera_harness — mirror cycle 561:
+# Android PR #487 handheld gyro camera. Qt-free.
+add_executable(gyro_camera_harness
+    tools/gyro_camera_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(gyro_camera_harness PRIVATE include)
