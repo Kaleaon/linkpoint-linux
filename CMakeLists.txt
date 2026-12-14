@@ -4183,3 +4183,10 @@ add_executable(modal_overlay_gating_harness
     tools/modal_overlay_gating_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(modal_overlay_gating_harness PRIVATE include)
+
+# hud_overlay_layout_harness — mirror cycle 583:
+# Android 764e98e0 HUD overlay layout/padding. Qt-free.
+add_executable(hud_overlay_layout_harness
+    tools/hud_overlay_layout_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(hud_overlay_layout_harness PRIVATE include)
