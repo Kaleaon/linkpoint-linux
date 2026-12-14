@@ -4001,3 +4001,10 @@ add_executable(themed_guardrails_harness
     tools/themed_guardrails_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(themed_guardrails_harness PRIVATE include)
+
+# lit_shader_contract_harness — mirror cycle 554:
+# Android PR #546 lit-shader normal/emissive. Qt-free.
+add_executable(lit_shader_contract_harness
+    tools/lit_shader_contract_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(lit_shader_contract_harness PRIVATE include)

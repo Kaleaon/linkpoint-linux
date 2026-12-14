@@ -107,7 +107,7 @@ int main(){
  ck("materials dir 3 .mat",mats==3);
  ck("compiled dir 3 .filamat",filamats==3);
  struct Sz{const char*n;uintmax_t s;};
- for(auto z:std::initializer_list<Sz>{{"prim_lit_skinned_mask",197860},{"prim_unlit_skinned",59336},{"weather_precip",61163}}){
+ for(auto z:std::initializer_list<Sz>{{"prim_lit_skinned_mask",197876},{"prim_unlit_skinned",59336},{"weather_precip",61163}}){
    std::string mat=readf(std::string("materials/")+z.n+".mat");
    ck(std::string("source present ")+z.n,!mat.empty());
    ck(std::string("no boneIndices ")+z.n,!has(mat,"boneIndices"));

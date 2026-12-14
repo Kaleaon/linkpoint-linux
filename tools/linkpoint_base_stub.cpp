@@ -106,6 +106,7 @@
 #include "linkpoint_linux/SculptPrimGeometry.h"
 #include "linkpoint_linux/HeadTrackedSpatialAudio.h"
 #include "linkpoint_linux/ThemedGuardrails.h"
+#include "linkpoint_linux/LitShaderContract.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53972,3 +53973,8 @@ LpStatus lp_c553_themedguard_constant(int32_t index,int64_t*out){if(!out)return 
 LpStatus lp_c553_themedguard_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ThemedGuardrails.h","themed_guardrails_harness","docs/C553-THEMED-GUARDRAILS-PARAMETERS.md","ThemedHoldActionButton"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c553_themedguard_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::themedguard;switch(kind){case 0:{bool h[8]={true};auto m=resolveMove(h,false,false);*out=(m.yawDelta>0.029&&padByTag("planet_forward")!=nullptr)?1:0;return LP_OK;}case 1:{PadHold h;auto g=h.accessibleActivate();h.press(0);h.cancelPulse();*out=(h.held()&&!h.pulseExpired(g))?1:0;return LP_OK;}case 2:{*out=(enterWorld(" ")==EnterResult::RejectBlankFocus&&enterWorld("Kal")==EnterResult::Enter)?1:0;return LP_OK;}case 3:{*out=(dismissFor(GroupDialog::CreateGroup,true)==Dismiss::Blocked&&guardrailOk(WidgetKind::ThemedAlertDialog)&&!guardrailOk(WidgetKind::RawAlertDialog))?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c553_themedguard_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::themedguard::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+LpStatus lp_c554_litshader_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={546,554,6,1,14,167,45,3,0};if(index<0||index>=9)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c554_litshader_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LitShaderContract.h","lit_shader_contract_harness","docs/C554-LIT-SHADER-CONTRACT-PARAMETERS.md","prepareMaterial"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c554_litshader_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::litshader;switch(kind){case 0:{*out=(kSpecs[4].linuxPresent&&kEmissiveExposureWeight==0.0f)?1:0;return LP_OK;}case 1:{auto e=composeEmissive({0,0,0},false,{0,0,0},{0.5f,0.5f,0.5f},0.25f,2.0f,true);*out=(e.rgb.x>0.24f&&e.rgb.x<0.26f&&e.weight==0.0f)?1:0;return LP_OK;}case 2:{*out=(normalMapOn(1.0f)&&!normalMapOn(0.5f))?1:0;return LP_OK;}case 3:{auto d=decodeNormal({0.5f,0.5f,0.5f});*out=(!d.valid&&d.n.z==1.0f)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c554_litshader_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::litshader::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
