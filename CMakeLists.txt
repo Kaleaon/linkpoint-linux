@@ -4148,3 +4148,10 @@ add_executable(shared_state_remainder_harness
     tools/shared_state_remainder_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(shared_state_remainder_harness PRIVATE include)
+
+# simstats_freshness_harness — mirror cycle 578:
+# D645/C.17 SimStats freshness + stale state block. Qt-free.
+add_executable(simstats_freshness_harness
+    tools/simstats_freshness_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(simstats_freshness_harness PRIVATE include)
