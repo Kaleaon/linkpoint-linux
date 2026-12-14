@@ -4141,3 +4141,10 @@ add_executable(terrain_projector_uniforms_harness
     tools/terrain_projector_uniforms_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(terrain_projector_uniforms_harness PRIVATE include)
+
+# shared_state_remainder_harness — mirror cycle 577:
+# Android PR #540 remainder convergence. Qt-free.
+add_executable(shared_state_remainder_harness
+    tools/shared_state_remainder_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(shared_state_remainder_harness PRIVATE include)
