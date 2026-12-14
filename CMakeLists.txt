@@ -4197,3 +4197,10 @@ add_executable(multi_grid_cache_quota_harness
     tools/multi_grid_cache_quota_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(multi_grid_cache_quota_harness PRIVATE include)
+
+# bounded_session_caches_harness — mirror cycle 585:
+# Android PR #676 bounded animation/session/texture-hint caches. Qt-free.
+add_executable(bounded_session_caches_harness
+    tools/bounded_session_caches_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(bounded_session_caches_harness PRIVATE include)
