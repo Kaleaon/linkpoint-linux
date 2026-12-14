@@ -4225,3 +4225,10 @@ add_executable(test_transport_boundary_harness
     tools/test_transport_boundary_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(test_transport_boundary_harness PRIVATE include)
+
+# instanced_batch_bounds_harness — mirror cycle 589:
+# Android PR #694 instanced bounds/kinematics. Qt-free.
+add_executable(instanced_batch_bounds_harness
+    tools/instanced_batch_bounds_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(instanced_batch_bounds_harness PRIVATE include)
