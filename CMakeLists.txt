@@ -4162,3 +4162,10 @@ add_executable(cof_trash_guards_harness
     tools/cof_trash_guards_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(cof_trash_guards_harness PRIVATE include)
+
+# terrain_snap_harness — mirror cycle 580:
+# Android PR #588 grounded terrain snap. Qt-free.
+add_executable(terrain_snap_harness
+    tools/terrain_snap_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(terrain_snap_harness PRIVATE include)
