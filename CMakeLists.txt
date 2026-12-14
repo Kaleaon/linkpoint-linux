@@ -4008,3 +4008,10 @@ add_executable(lit_shader_contract_harness
     tools/lit_shader_contract_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(lit_shader_contract_harness PRIVATE include)
+
+# hold_pad_release_harness — mirror cycle 555:
+# design D625 planet hold-pad total release. Qt-free.
+add_executable(hold_pad_release_harness
+    tools/hold_pad_release_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(hold_pad_release_harness PRIVATE include)

@@ -289,4 +289,350 @@ inline bool planOk(bool pads, bool labels, bool pulse,
          dialogs && guardrail && i18n && dispose &&
          axisResolve;
 }
+
+/* ===== Mirror cycle 555 (Linux): D625 planet hold pads,
+ * design->app follow-up. Source: linkpoint-design commit
+ * 95bfa0a3, DESIGN_LANGUAGE Appendix C.7, ledger D625 entry
+ * (design-check state). The design panel improved over
+ * Android PR #574 (c553 above): release is TOTAL, a polite
+ * atomic live region announces Held/Released, every pad is
+ * named with a visible HELD sublabel, labels live in ONE
+ * table. Values unchanged: yaw +-0.03, pitch +-0.02,
+ * strafe/forward +-1, 180 ms assistive pulse, Leave/Fly
+ * outlined, Jump filled. This section EXTENDS the c553
+ * hold-pad part (kPads/PadHold/resolveMove/kActions) with
+ * the total-release state machine, the announcement
+ * policy and the single label table -- no duplication.
+ *
+ * Linux translation (Qt 6, mouse+keyboard desktop): pads
+ * are checkable QPushButton/QToolButton in the owner
+ * window, accessible name = table label (AT-SPI), checked
+ * state mirrors held (pressed semantics), HELD sublabel
+ * is a second text line shown iff held. The status region
+ * is a QLabel created WITH the panel (pre-existing, empty
+ * at birth, never created on first change) plus a polite
+ * Qt accessible announcement (QAccessibleAnnouncementEvent
+ * where available, else the label's accessible
+ * description update) -- routine state is never assertive.
+ * Release triggers wire to: mouseReleaseEvent (up),
+ * leaveEvent, grab loss / QEvent::UngrabMouse (cancel),
+ * keyReleaseEvent (repeat ignored on both edges),
+ * QApplication::applicationStateChanged + focusOutEvent
+ * (blur/focus loss), QEvent::WindowStateChange minimised,
+ * closeEvent / panel hide (close), and the LEAVE/FLY/JUMP
+ * action handlers. No new XDG keys. Qt 6 / base .so
+ * wiring pending U-66 -- contract only, labelled as such.
+ * Camera-bookmark still owed separately, not substituted.
+ *
+ * Defects not copied (from #574, per D625): finally-cancel
+ * race (generation token, stale expiry no-op -- c553);
+ * no dispose release (dispose/close release all, below);
+ * scattered hardcoded English (one table, keys + source
+ * strings only); blank pad name / focus-loss stick (names
+ * validated non-blank, blur releases everything). */
+
+/* D-C555-1: ONE label table -- every user-facing string
+ * on the panel resolves through this table by key; the
+ * English column is the i18n source string only. Pad rows
+ * must agree with kPads (checked, drift is a defect). */
+inline constexpr int kD625Cycle = 555;
+struct LabelRow { const char* key; const char* en; };
+inline constexpr LabelRow kLabels[] = {
+  {"planet.turn_left", "Turn left"},
+  {"planet.turn_right", "Turn right"},
+  {"planet.look_up", "Look up"},
+  {"planet.look_down", "Look down"},
+  {"planet.strafe_left", "Strafe left"},
+  {"planet.strafe_right", "Strafe right"},
+  {"planet.move_forward", "Move forward"},
+  {"planet.move_backward", "Move backward"},
+  {"planet.leave", "Leave"},
+  {"planet.jump", "Jump"},
+  {"planet.fly", "Fly"},
+  {"planet.pad_held", "Held"},
+  {"planet.pad_released", "Released"},
+  {"planet.pad_held_sublabel", "HELD"},
+  {"planet.announce_held", "Held: %1"},
+  {"planet.announce_released", "Released: %1"},
+  {"planet.panel_title", "Planet movement"},
+};
+inline constexpr int kLabelCount =
+    static_cast<int>(sizeof(kLabels) / sizeof(kLabels[0]));
+inline const LabelRow* labelByKey(const char* key) {
+  if (!key) return nullptr;
+  for (const auto& r : kLabels)
+    if (std::strcmp(r.key, key) == 0) return &r;
+  return nullptr;
+}
+/* Every row keyed + non-blank, keys unique, pad rows in
+ * agreement with kPads -- the blank-name defect gate. */
+inline bool labelTableOk() {
+  for (int i = 0; i < kLabelCount; i++) {
+    if (!kLabels[i].key || !kLabels[i].key[0] ||
+        !kLabels[i].en || !kLabels[i].en[0])
+      return false;
+    for (int j = i + 1; j < kLabelCount; j++)
+      if (std::strcmp(kLabels[i].key, kLabels[j].key) == 0)
+        return false;
+  }
+  for (const auto& p : kPads) {
+    const LabelRow* r = labelByKey(p.labelKey);
+    if (!r || std::strcmp(r->en, p.labelEn) != 0)
+      return false;
+  }
+  return true;
+}
+
+/* D-C555-2: total-release triggers. Per-pad triggers
+ * release that pad completely (all sources -- a pointer
+ * leave while a key is down must not leave a stuck axis;
+ * the safe side wins over c553 source independence on the
+ * release edge). Global triggers release every pad. */
+enum class ReleaseReason : int {
+  PointerUp = 0, PointerLeave, PointerCancel, KeyUp,
+  WindowBlur, FocusLoss, Minimise, PanelClose,
+  LeaveAction, FlyAction, JumpAction, Dispose,
+  PulseExpiry
+};
+inline constexpr int kReleaseReasonCount = 13;
+inline bool releaseIsGlobal(ReleaseReason r) {
+  switch (r) {
+    case ReleaseReason::WindowBlur:
+    case ReleaseReason::FocusLoss:
+    case ReleaseReason::Minimise:
+    case ReleaseReason::PanelClose:
+    case ReleaseReason::LeaveAction:
+    case ReleaseReason::FlyAction:
+    case ReleaseReason::JumpAction:
+    case ReleaseReason::Dispose:
+      return true;
+    default:
+      return false;
+  }
+}
+/* Announcements fire on real transitions while the panel
+ * (and its pre-existing region) is alive; close/dispose
+ * release silently because the region is being torn down
+ * -- state still released, never stuck. */
+inline bool releaseAnnounces(ReleaseReason r) {
+  return r != ReleaseReason::PanelClose &&
+         r != ReleaseReason::Dispose;
+}
+
+/* D-C555-3: announcement policy -- polite, atomic, region
+ * pre-exists. The region is created empty with the panel;
+ * each transition replaces the WHOLE status string
+ * (atomic) with "Held: <pad>" / "Released: <pad>" from
+ * the one table. Routine state is never assertive, and
+ * non-transitions (repeat key, redundant release) never
+ * announce. */
+enum class Politeness : int { Polite = 0, Assertive };
+struct Announcer {
+  bool regionPreExists = true;  /* created with panel */
+  Politeness politeness = Politeness::Polite;
+  bool atomic = true;
+  int announced = 0;
+  int lastPad = -1;
+  bool lastHeld = false;
+  /* Returns true iff an announcement was emitted. */
+  bool onTransition(int pad, bool held, bool transitioned,
+                    bool regionAlive) {
+    if (!transitioned || !regionAlive || !regionPreExists)
+      return false;
+    if (pad < 0 || pad > 7) return false;
+    announced++;
+    lastPad = pad;
+    lastHeld = held;
+    return true;
+  }
+  const char* templateKey() const {
+    return lastHeld ? "planet.announce_held"
+                    : "planet.announce_released";
+  }
+};
+/* Compose "Held: Turn left" from the table (English
+ * source form; the shell substitutes the localised pad
+ * label into the localised template). Bounded, no alloc. */
+inline bool composeAnnouncement(bool held, const char* padEn,
+                                char* out, int outCap) {
+  if (!padEn || !padEn[0] || !out || outCap < 2)
+    return false;
+  const LabelRow* t = labelByKey(
+      held ? "planet.announce_held"
+           : "planet.announce_released");
+  if (!t) return false;
+  int o = 0;
+  for (const char* s = t->en; *s; s++) {
+    if (s[0] == '%' && s[1] == '1') {
+      for (const char* p = padEn; *p; p++) {
+        if (o >= outCap - 1) return false;
+        out[o++] = *p;
+      }
+      s++;
+    } else {
+      if (o >= outCap - 1) return false;
+      out[o++] = *s;
+    }
+  }
+  out[o] = '\0';
+  return true;
+}
+
+/* D-C555-4: the panel state machine. Owns the eight
+ * PadHolds + the announcer; every press/release edge goes
+ * through here so no path can stick a pad or skip/double
+ * an announcement. */
+struct HoldPanel {
+  PadHold pads[8];
+  Announcer announcer;
+  bool alive = true;  /* false after close/dispose */
+  bool anyHeld() const {
+    for (const auto& p : pads)
+      if (p.held()) return true;
+    return false;
+  }
+  MoveInput move(bool jump, bool fly) const {
+    bool h[8];
+    for (int i = 0; i < 8; i++) h[i] = pads[i].held();
+    return resolveMove(h, jump, fly);
+  }
+  /* Press edges. Key repeat is ignored (no re-press, no
+   * re-announce). Returns true iff the pad transitioned. */
+  bool pointerDown(int pad) { return press(pad, 0); }
+  bool keyDown(int pad, bool repeat) {
+    if (repeat) return false;
+    return press(pad, 1);
+  }
+  std::uint32_t assistiveActivate(int pad) {
+    if (!alive || pad < 0 || pad > 7) return 0;
+    bool was = pads[pad].held();
+    std::uint32_t g = pads[pad].accessibleActivate();
+    announcer.onTransition(pad, true, !was && pads[pad].held(),
+                           alive);
+    return g;
+  }
+  /* Total release. Per-pad reasons release `pad` fully;
+   * global reasons release all eight. Returns the bitmask
+   * of pads that transitioned held->released. */
+  int release(ReleaseReason reason, int pad = -1,
+              std::uint32_t pulseGen = 0) {
+    int mask = 0;
+    if (reason == ReleaseReason::PulseExpiry) {
+      if (pad < 0 || pad > 7) return 0;
+      if (pads[pad].pulseExpired(pulseGen)) {
+        mask |= (1 << pad);
+        announcer.onTransition(pad, false, true, alive);
+      }
+      return mask;
+    }
+    if (releaseIsGlobal(reason)) {
+      bool announce = releaseAnnounces(reason) && alive;
+      for (int i = 0; i < 8; i++) {
+        if (releasePadFully(i)) {
+          mask |= (1 << i);
+          announcer.onTransition(i, false, true, announce);
+        }
+      }
+      if (reason == ReleaseReason::PanelClose ||
+          reason == ReleaseReason::Dispose)
+        alive = false;
+      return mask;
+    }
+    if (pad < 0 || pad > 7) return 0;
+    if (releasePadFully(pad)) {
+      mask |= (1 << pad);
+      announcer.onTransition(pad, false, true, alive);
+    }
+    return mask;
+  }
+  /* Key-up edge: repeat flag on release is meaningless
+   * and ignored; releases the pad totally. */
+  int keyUp(int pad) {
+    return release(ReleaseReason::KeyUp, pad);
+  }
+ private:
+  bool press(int pad, int sourceBit) {
+    if (!alive || pad < 0 || pad > 7) return false;
+    bool transitioned = pads[pad].press(sourceBit);
+    announcer.onTransition(pad, true, transitioned, alive);
+    return transitioned;
+  }
+  /* Clear every source + invalidate any pending pulse
+   * generation, so a later timer expiry is a no-op and
+   * can never resurrect or re-release (finally-cancel
+   * race). Exactly-once: already-released pads report
+   * no transition. */
+  bool releasePadFully(int pad) {
+    bool was = pads[pad].held();
+    pads[pad].sources = 0;
+    pads[pad].generation++;
+    return was;
+  }
+};
+
+/* D-C555-5: pad presentation -- named, pressed-state,
+ * visible HELD sublabel iff held; sublabel text from the
+ * one table, never colour/glyph alone. */
+struct PadPresentation {
+  const char* accessibleNameKey;
+  bool pressed;
+  bool heldSublabelVisible;
+  const char* heldSublabelKey;
+};
+inline PadPresentation presentPad(int pad, bool held) {
+  PadPresentation p{nullptr, held, held,
+                    "planet.pad_held_sublabel"};
+  if (pad >= 0 && pad <= 7)
+    p.accessibleNameKey = kPads[pad].labelKey;
+  return p;
+}
+
+/* D-C555-6: action row re-pin -- Leave/Fly outlined,
+ * Jump filled, labels in the one table, sizes >= target. */
+inline bool actionRowOk() {
+  const char* keys[3] = {"planet.leave", "planet.jump",
+                         "planet.fly"};
+  for (int i = 0; i < 3; i++) {
+    const LabelRow* r = labelByKey(keys[i]);
+    if (!r || std::strcmp(r->en, kActions[i].labelEn) != 0)
+      return false;
+  }
+  return kActions[0].variant == Variant::Outlined &&
+         kActions[1].variant == Variant::Filled &&
+         kActions[2].variant == Variant::Outlined &&
+         kPadW >= kMinTarget && kPadH >= kMinTarget &&
+         kActionW >= kMinTarget && kActionH >= kMinTarget;
+}
+
+/* D-C555-7: values re-pin -- the D625 numbers exactly,
+ * released axes exactly zero, opposites cancel. */
+inline bool valuesOk() {
+  if (kYawStep != 0.03 || kPitchStep != 0.02 ||
+      kStrafeStep != 1.0 || kForwardStep != 1.0 ||
+      kTapPulseMs != 180)
+    return false;
+  bool none[8] = {};
+  MoveInput m = resolveMove(none, false, false);
+  if (m.yawDelta != 0 || m.pitchDelta != 0 || m.strafe != 0 ||
+      m.forward != 0)
+    return false;
+  bool both[8] = {true, true, true, true,
+                  true, true, true, true};
+  m = resolveMove(both, false, false);
+  return m.yawDelta == 0 && m.pitchDelta == 0 &&
+         m.strafe == 0 && m.forward == 0;
+}
+
+/* D-C555-8: D625 plan gate -- total release, polite
+ * atomic pre-existing region, named pads + HELD
+ * sublabel, one label table, values, action variants. */
+inline bool d625PlanOk(bool totalRelease, bool politeAtomic,
+                       bool regionPreExists, bool namedPads,
+                       bool heldSublabel, bool oneTable,
+                       bool values, bool variants,
+                       bool repeatIgnored, bool dispose) {
+  return totalRelease && politeAtomic && regionPreExists &&
+         namedPads && heldSublabel && oneTable && values &&
+         variants && repeatIgnored && dispose;
+}
 }  // namespace linkpoint::themedguard

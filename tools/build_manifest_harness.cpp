@@ -144,12 +144,12 @@ int main() {
       harness_targets++; }
   for (auto& b : incs) inc_count[b.name]++;
   for (auto& kv : add_count) if (kv.second > 1) duplicates++;
-  ck("targets 274", (long long)adds.size(), 274);
-  ck("unique targets 274", (long long)add_count.size(), 274);
+  ck("targets 275", (long long)adds.size(), 275);
+  ck("unique targets 275", (long long)add_count.size(), 275);
   ck("duplicate targets 0", duplicates, 0);
-  ck("include refs 274", (long long)incs.size(), 274);
+  ck("include refs 275", (long long)incs.size(), 275);
   ck("link refs 1", (long long)links.size(), 1);
-  ck("harness targets 273", harness_targets, 273);
+  ck("harness targets 274", harness_targets, 274);
   ck("app target present", add_count.count("linkpoint"), 1);
   ck("this harness target present",
     add_count.count("build_manifest_harness"), 1);
@@ -158,7 +158,7 @@ int main() {
       (int32_t)add_count.size(), (int32_t)incs.size(),
       (int32_t)links.size(), harness_targets, 0, duplicates,
       &refs, &ok);
-    ck("manifest refs 549", refs, 549);
+    ck("manifest refs 551", refs, 551);
     ck("manifest plan ok (pre source scan)", ok, 1); }
   for (auto& b : adds) {
     ck("target unique", add_count[b.name], 1);
@@ -188,7 +188,7 @@ int main() {
         files++;
         ck("harness file has target",
           add_count.count(n.substr(0, n.size() - 4)), 1); } }
-    ck("harness files 273", files, 273); }
+    ck("harness files 274", files, 274); }
   /* AUTOMOC + Q_OBJECT headers (manifest only; no Qt claim) */
   ck("AUTOMOC on", cm.find("set(CMAKE_AUTOMOC ON)") !=
     std::string::npos ? 1 : 0, 1);
