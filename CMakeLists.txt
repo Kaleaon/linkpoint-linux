@@ -4015,3 +4015,10 @@ add_executable(hold_pad_release_harness
     tools/hold_pad_release_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(hold_pad_release_harness PRIVATE include)
+
+# spatial_audio_status_harness — mirror cycle 556:
+# design D627 C.8 spatial-audio status. Qt-free.
+add_executable(spatial_audio_status_harness
+    tools/spatial_audio_status_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(spatial_audio_status_harness PRIVATE include)

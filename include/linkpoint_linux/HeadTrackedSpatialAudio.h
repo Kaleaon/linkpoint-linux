@@ -280,26 +280,37 @@ inline Summary summaryFor(const SpatializerStatus& s,
     return Summary::SystemDisabled;
   return Summary::WaitingForTracker;
 }
+inline constexpr const char* kObjectOnlySuffix =
+    "Object sounds only \xe2\x80\x94 voice is not rerouted";
 inline const char* summaryText(Summary s) {
   switch (s) {
     case Summary::Unsupported:
-      return "Requires Android 13+ with Spatial Audio "
-             "support (stereo fallback active).";
+      return "Requires PipeWire spatial-audio support on "
+             "this system (stereo fallback active). "
+             "Object sounds only \xe2\x80\x94 voice is "
+             "not rerouted";
     case Summary::DisabledTrackerReady:
       return "Off \xc2\xb7 Head-tracking earbuds "
-             "detected; enable for 3D HRTF.";
+             "detected; enable for 3D HRTF. Object sounds "
+             "only \xe2\x80\x94 voice is not rerouted";
     case Summary::Disabled:
       return "Off \xc2\xb7 Using constant-power stereo "
-             "panning.";
+             "panning. Object sounds only \xe2\x80\x94 "
+             "voice is not rerouted";
     case Summary::Active:
       return "Active \xc2\xb7 Head-tracking earbuds "
-             "connected (5.1 OS Spatializer).";
+             "connected (5.1 OS Spatializer). Object "
+             "sounds only \xe2\x80\x94 voice is not "
+             "rerouted";
     case Summary::SystemDisabled:
-      return "Spatial Audio is off in Android system "
-             "settings (stereo fallback active).";
+      return "Spatial Audio is off in system sound "
+             "settings (stereo fallback active). Object "
+             "sounds only \xe2\x80\x94 voice is not "
+             "rerouted";
     case Summary::WaitingForTracker:
       return "Waiting for head-tracking earbuds (stereo "
-             "fallback active).";
+             "fallback active). Object sounds only "
+             "\xe2\x80\x94 voice is not rerouted";
   }
   return "";
 }
@@ -342,6 +353,165 @@ inline bool planOk(bool prefDefaultOn, bool sixGate,
          vbapRing && dispatchOutsideLock && stereoFallback &&
          engineBounds && finiteRejected && xdgPref &&
          atSpiOnce;
+}
+
+/* ---- Mirror cycle 556: design D627 Appendix C.8 status
+ * contract (design dccbfb197, improving over Android
+ * PR #568 / c552). Delta only: c552 already had the
+ * six-gate AND and exact precedence; C.8 adds the route
+ * chip, object-only scope copy on every summary (above),
+ * a polite atomic live region, and crossfade-not-restart
+ * hot-swap. Linux parameters: Qt6 owner-window Settings
+ * row, chip beside the switch, AT-SPI polite/atomic
+ * status region pre-existing in the accessibility tree,
+ * PipeWire route change crossfaded in the audio worker.
+ * Voice (WebRTC) is a separate path, never rerouted.
+ * Qt/PipeWire/.so wiring pending U-66 -- contract only. */
+inline constexpr int kDesignD627 = 627;
+inline constexpr int kStatusCycle = 556;
+inline constexpr const char* kRouteChipTag =
+    "sound_head_tracked_spatial_route_chip";
+inline constexpr const char* kStatusRegionTag =
+    "sound_head_tracked_spatial_status";
+inline constexpr int kCrossfadeFrames = kMixFrames;  // 20 ms
+inline constexpr bool kVoiceRerouted = false;
+
+enum class RouteChip { Spatializer51, StereoFallback };
+inline RouteChip routeChipFor(const SpatializerStatus& s) {
+  return s.isActive() ? RouteChip::Spatializer51
+                      : RouteChip::StereoFallback;
+}
+inline const char* routeChipText(RouteChip c) {
+  return c == RouteChip::Spatializer51
+             ? "5.1 SPATIALIZER"
+             : "STEREO FALLBACK";
+}
+
+/* D-C556-1: ONE derived status (design spatialAudioStatus
+ * equivalent) -- active, summary and chip can never
+ * disagree; preference read from the status itself. */
+struct DerivedStatus {
+  bool active = false;
+  Summary summary = Summary::Unsupported;
+  RouteChip chip = RouteChip::StereoFallback;
+  const char* summaryText = "";
+  const char* chipText = "";
+  bool voiceRerouted = kVoiceRerouted;
+};
+inline DerivedStatus spatialAudioStatus(
+    const SpatializerStatus& s) {
+  DerivedStatus d;
+  d.active = s.isActive();
+  d.summary = summaryFor(s, s.userPreferenceEnabled);
+  d.chip = routeChipFor(s);
+  d.summaryText = summaryText(d.summary);
+  d.chipText = routeChipText(d.chip);
+  return d;
+}
+
+/* D-C556-2: polite atomic live region equivalent. Region
+ * exists before any change (AT-SPI status role in the
+ * owner window); first observation is the baseline and is
+ * not announced; later summary/chip changes announce
+ * once, atomically (whole summary), never assertive,
+ * duplicates suppressed. */
+struct StatusAnnouncer {
+  bool regionPreExisting = true;
+  bool polite = true;
+  bool atomic = true;
+  bool assertive = false;
+  bool hasBaseline = false;
+  Summary lastSummary = Summary::Unsupported;
+  RouteChip lastChip = RouteChip::StereoFallback;
+  int announced = 0;
+  bool observe(const DerivedStatus& d) {
+    if (!hasBaseline) {
+      hasBaseline = true;
+      lastSummary = d.summary;
+      lastChip = d.chip;
+      return false;
+    }
+    if (d.summary == lastSummary && d.chip == lastChip)
+      return false;
+    lastSummary = d.summary;
+    lastChip = d.chip;
+    announced++;
+    return true;
+  }
+};
+
+/* D-C556-3: hot-swap crossfades, never restarts. Route
+ * change (earbuds connect/disconnect, preference or
+ * system toggle) blends gains over one 20 ms mix block;
+ * voices keep playing, positions/attenuation preserved,
+ * no Play re-dispatch. Same-route is a no-op. */
+struct HotSwap {
+  RouteChip from = RouteChip::StereoFallback;
+  RouteChip to = RouteChip::StereoFallback;
+  int framesTotal = 0;
+  int framesDone = 0;
+  bool voicesRestarted = false;
+  bool positionsPreserved = true;
+  bool complete() const { return framesDone >= framesTotal; }
+  float blend() const {
+    if (framesTotal <= 0) return 1.f;
+    return std::clamp(
+        static_cast<float>(framesDone) /
+            static_cast<float>(framesTotal),
+        0.f, 1.f);
+  }
+  bool advance(int frames) {
+    if (frames < 0) return false;
+    framesDone = std::min(framesTotal, framesDone + frames);
+    return true;
+  }
+};
+inline HotSwap beginHotSwap(RouteChip from, RouteChip to) {
+  HotSwap h;
+  h.from = from;
+  h.to = to;
+  h.framesTotal = (from == to) ? 0 : kCrossfadeFrames;
+  return h;
+}
+inline std::array<float, kChannelCount> crossfadeGains(
+    const std::array<float, kChannelCount>& from,
+    const std::array<float, kChannelCount>& to, float t) {
+  std::array<float, kChannelCount> out{};
+  out.fill(0.f);
+  if (!std::isfinite(t)) t = 0.f;
+  t = std::clamp(t, 0.f, 1.f);
+  for (int i = 0; i < kChannelCount; i++) {
+    float a = std::isfinite(from[i]) ? from[i] : 0.f;
+    float b = std::isfinite(to[i]) ? to[i] : 0.f;
+    out[i] = a * (1.f - t) + b * t;
+  }
+  return out;
+}
+/* Stereo fallback expressed in the 5.1 frame so a
+ * crossfade has matching endpoints (FL/FR only). */
+inline std::array<float, kChannelCount> stereoGains51(
+    float left, float right) {
+  std::array<float, kChannelCount> out{};
+  out.fill(0.f);
+  out[kChFL] = std::isfinite(left)
+                   ? std::clamp(left, 0.f, 1.f) : 0.f;
+  out[kChFR] = std::isfinite(right)
+                   ? std::clamp(right, 0.f, 1.f) : 0.f;
+  return out;
+}
+
+/* D-C556-4: C.8 plan gate. */
+inline bool d627PlanOk(bool sixGateDerived, bool precedence,
+                       bool routeChip, bool objectOnlyCopy,
+                       bool politeAtomicRegion,
+                       bool crossfadeNotRestart,
+                       bool voiceSeparate, bool xdgPref,
+                       bool chipBesideSwitch,
+                       bool finiteRejected) {
+  return sixGateDerived && precedence && routeChip &&
+         objectOnlyCopy && politeAtomicRegion &&
+         crossfadeNotRestart && voiceSeparate && xdgPref &&
+         chipBesideSwitch && finiteRejected;
 }
 
 }  // namespace linkpoint::headspatial
