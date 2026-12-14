@@ -4085,3 +4085,10 @@ add_executable(shared_state_parity_harness
     tools/shared_state_parity_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(shared_state_parity_harness PRIVATE include)
+
+# language_picker_harness — mirror cycle 568:
+# Android PR #569 language pill/picker. Qt-free.
+add_executable(language_picker_harness
+    tools/language_picker_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(language_picker_harness PRIVATE include)

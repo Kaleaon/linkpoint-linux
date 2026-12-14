@@ -116,6 +116,7 @@
 #include "linkpoint_linux/LayeredTestStrategy.h"
 #include "linkpoint_linux/WearableUdpPersistence.h"
 #include "linkpoint_linux/SharedStateParity.h"
+#include "linkpoint_linux/LanguagePicker.h"
 
 #include <algorithm>
 #include <cctype>
@@ -54043,3 +54044,9 @@ LpStatus lp_c567_shared_constant(int32_t index,int64_t*out){if(!out)return LP_IN
 LpStatus lp_c567_shared_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SharedStateParity.h","shared_state_parity_harness","docs/C567-SHARED-STATE-PARITY-PARAMETERS.md","SCREEN_CACHE"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c567_shared_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::sharedstate;switch(kind){case 0:{*out=(liveRegion(Kind::Error)==Live::Assertive&&showCta("Retry",true)&&!showCta("Retry",false))?1:0;return LP_OK;}case 1:{Notice n{2,Direction::Incoming,"Bob","Tip","","",400,PayStatus::Received,true,1250};*out=(noticeMatches(n,"receipts","tip")&&computeTotals({n}).inflow==400)?1:0;return LP_OK;}case 2:{*out=(isLive(5000,6000)&&!isLive(5000,9000)&&regionMatches(1,2,1,2)&&!regionMatches(1,2,3,4)&&packetLossRatio(200,3)>0.014)?1:0;return LP_OK;}case 3:{*out=(!hashExposedToUi()&&preserveMalformed()&&xmlUnescape(xmlEscape("A & B"))=="A & B"&&std::string(resolveRoute("PROFILE"))=="SCREEN_PROFILE")?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c567_shared_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::sharedstate::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+
+LpStatus lp_c568_language_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={569,568,9,640,36,48,4,5};if(index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c568_language_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LanguagePicker.h","language_picker_harness","docs/C568-LANGUAGE-PICKER-PARAMETERS.md","login_language_button"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c568_language_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::languagepicker;switch(kind){case 0:{*out=(normalizeTag("zh-CN")=="zh-Hans"&&normalizeFlagged("xx").unknown&&pillCode("","fr-FR")=="FR")?1:0;return LP_OK;}case 1:{auto f=filterLanguages("nihongo","System default","en-US");*out=(!f.showSystem&&f.languages.size()==1&&isRtlLanguage("ar","en"))?1:0;return LP_OK;}case 2:{*out=(selectedUsesNormalized("zh-CN","zh-Hans")&&queryResetsOnOpen()&&settingsNotificationsIndex()==4&&initialTag("","pt-BR")=="pt")?1:0;return LP_OK;}case 3:{auto b=loginBlocker(false,"Bob",true,false,true,false,"",true,false,"Agni");*out=(b.present&&b.arg=="Agni"&&liveRetranslateNoRestart())?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c568_language_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::languagepicker::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
