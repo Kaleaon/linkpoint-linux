@@ -3980,3 +3980,10 @@ add_executable(sit_camera_transitions_harness
     tools/sit_camera_transitions_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(sit_camera_transitions_harness PRIVATE include)
+
+# sculpt_prim_geometry_harness — mirror cycle 551:
+# Android PR #545 sculpt seam/invert + linear taper/shear. Qt-free.
+add_executable(sculpt_prim_geometry_harness
+    tools/sculpt_prim_geometry_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(sculpt_prim_geometry_harness PRIVATE include)
