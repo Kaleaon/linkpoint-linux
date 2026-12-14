@@ -4190,3 +4190,10 @@ add_executable(hud_overlay_layout_harness
     tools/hud_overlay_layout_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(hud_overlay_layout_harness PRIVATE include)
+
+# multi_grid_cache_quota_harness — mirror cycle 584:
+# Android PR #677 global multi-grid cache quota. Qt-free.
+add_executable(multi_grid_cache_quota_harness
+    tools/multi_grid_cache_quota_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(multi_grid_cache_quota_harness PRIVATE include)

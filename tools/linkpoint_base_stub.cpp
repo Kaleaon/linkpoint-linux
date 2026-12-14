@@ -131,6 +131,7 @@
 #include "linkpoint_linux/ProgressTrackTokens.h"
 #include "linkpoint_linux/ModalOverlayGating.h"
 #include "linkpoint_linux/HudOverlayLayout.h"
+#include "linkpoint_linux/MultiGridCacheQuota.h"
 
 #include <algorithm>
 #include <cctype>
@@ -54136,3 +54137,8 @@ LpStatus lp_c583_hudlayout_constant(int32_t index,int64_t*out){if(!out)return LP
 LpStatus lp_c583_hudlayout_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/HudOverlayLayout.h","hud_overlay_layout_harness","docs/C583-HUD-OVERLAY-LAYOUT-PARAMETERS.md","safe_inset"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c583_hudlayout_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::hudlayout;switch(kind){case 0:{Preset p;*out=(presetFromKey(" COMPACT ",p)&&p==Preset::Compact&&kPresets[3].bottom==0.22)?1:0;return LP_OK;}case 1:{auto n=normalized({9,0.9,0,0});*out=(n.globalScale==1.75&&n.horizontal==0.30&&!isDefault({1,-0.2,0,0}))?1:0;return LP_OK;}case 2:{Anchor a=anchorViewPosition(0,0,1.5,0.1,0.1,0.22);*out=(a.x==0&&std::abs(a.y-0.12)<1e-9)?1:0;return LP_OK;}case 3:{GlobalLayout g;g.set(1.5,0.1,0.1,0.1);*out=(g.effectiveScale(2.0)==2.5&&extraInsetPx(0.30)==24&&defectsNotCopied())?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c583_hudlayout_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::hudlayout::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+LpStatus lp_c584_multigridquota_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={584,8,7,802,44,6,1048576,8388608};if(index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c584_multigridquota_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/MultiGridCacheQuota.h","multi_grid_cache_quota_harness","docs/C584-MULTI-GRID-CACHE-QUOTA-PARAMETERS.md","downloads_http"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c584_multigridquota_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::multigridquota;switch(kind){case 0:{auto e=evalQuota(100000,120000,0.9,0.7,false);*out=(e.fires&&e.overflow==50000)?1:0;return LP_OK;}case 1:{auto p=planTiered(26666,{1,10000},{2,16666},{9,99999});*out=(p.tiersRun==2&&p.remaining==0)?1:0;return LP_OK;}case 2:{auto s=downloadsShares(90*kMinDownloadCacheBytes,true);*out=(s.managed==s.http&&s.http==s.coil&&s.managed+s.http+s.coil==90*kMinDownloadCacheBytes)?1:0;return LP_OK;}case 3:{SweepCounter c;bool a=c.recordPersisted(13*1024*1024);*out=(a&&c.sinceSweep==5*1024*1024&&defectsNotCopied())?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c584_multigridquota_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::multigridquota::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
