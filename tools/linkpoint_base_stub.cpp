@@ -102,6 +102,7 @@
 #include "linkpoint_linux/IceRestart.h"
 #include "linkpoint_linux/InventoryMultiSelect.h"
 #include "linkpoint_linux/CockpitSplit.h"
+#include "linkpoint_linux/SitCameraTransitions.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53949,3 +53950,7 @@ LpStatus lp_c548_cockpit_constant(int32_t index,int64_t*out){if(!out)return LP_I
 LpStatus lp_c548_cockpit_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/CockpitSplit.h","cockpit_split_harness","docs/C548-COCKPIT-SPLIT-PARAMETERS.md","badgeCount"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c548_cockpit_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;switch(kind){case 0:*out=linkpoint::cockpitsplit::routeFor(linkpoint::cockpitsplit::Pane::Search)==linkpoint::cockpitsplit::Surface::GridSearch?1:0;return LP_OK;case 1:*out=linkpoint::cockpitsplit::badgeCount(linkpoint::cockpitsplit::Pane::Chat,{{linkpoint::cockpitsplit::Tab::Chat,3}})==3?1:0;return LP_OK;case 2:*out=linkpoint::cockpitsplit::reopenShown(false,840,false)?1:0;return LP_OK;case 3:{linkpoint::cockpitsplit::VoiceFacts v;v.state=linkpoint::cockpitsplit::VoiceState::Connected;*out=linkpoint::cockpitsplit::voiceIsLive(v)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c548_cockpit_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::cockpitsplit::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+LpStatus lp_c549_sitcam_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={403,2,160,0,8,549,9,48,64};if(index<0||index>=9)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c549_sitcam_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SitCameraTransitions.h","sit_camera_transitions_harness","docs/C549-SIT-CAMERA-TRANSITIONS-PARAMETERS.md","clearSitCamera"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c549_sitcam_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::sitcamtrans;Rig r;r.applySitCamera({0,10,4},{0,2,1},false);switch(kind){case 0:r.focusOn({132,129,26},5.0);*out=r.sitCleared()?1:0;return LP_OK;case 1:r.cycleMode(0.3);*out=(r.sitCleared()&&r.mode==Mode::Focus)?1:0;return LP_OK;case 2:r.snapToPreset(Preset::Front,0.8);*out=(r.sitCleared()&&r.mode==Mode::Focus)?1:0;return LP_OK;case 3:{Bookmark b;b.yaw=0.9;b.pitch=0.4;b.distance=5.5;r.applyBookmark(b);*out=r.sitCleared()?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c549_sitcam_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::sitcamtrans::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}

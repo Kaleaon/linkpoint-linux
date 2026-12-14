@@ -3973,3 +3973,10 @@ add_executable(cockpit_split_harness
     tools/cockpit_split_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(cockpit_split_harness PRIVATE include)
+
+# sit_camera_transitions_harness — mirror cycle 549:
+# Android PR #403 sit-camera transition clearing. Qt-free.
+add_executable(sit_camera_transitions_harness
+    tools/sit_camera_transitions_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(sit_camera_transitions_harness PRIVATE include)
