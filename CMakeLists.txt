@@ -4120,3 +4120,10 @@ add_executable(localized_context_harness
     tools/localized_context_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(localized_context_harness PRIVATE include)
+
+# xr_spatial_localization_harness — mirror cycle 574:
+# Apple 1eaece17 XR spatial localisation. Qt-free.
+add_executable(xr_spatial_localization_harness
+    tools/xr_spatial_localization_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(xr_spatial_localization_harness PRIVATE include)
