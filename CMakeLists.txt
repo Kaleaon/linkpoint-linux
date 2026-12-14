@@ -4078,3 +4078,10 @@ add_executable(wearable_udp_persistence_harness
     tools/wearable_udp_persistence_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(wearable_udp_persistence_harness PRIVATE include)
+
+# shared_state_parity_harness — mirror cycle 567:
+# Android PR #540 shared state/SimStats/22-screen. Qt-free.
+add_executable(shared_state_parity_harness
+    tools/shared_state_parity_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(shared_state_parity_harness PRIVATE include)
