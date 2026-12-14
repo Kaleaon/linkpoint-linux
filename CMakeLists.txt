@@ -4155,3 +4155,10 @@ add_executable(simstats_freshness_harness
     tools/simstats_freshness_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(simstats_freshness_harness PRIVATE include)
+
+# cof_trash_guards_harness — mirror cycle 579:
+# Android PR #609 Current Outfit / Trash guards. Qt-free.
+add_executable(cof_trash_guards_harness
+    tools/cof_trash_guards_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(cof_trash_guards_harness PRIVATE include)
