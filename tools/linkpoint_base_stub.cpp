@@ -110,6 +110,7 @@
 #include "linkpoint_linux/RenderPipelineHygiene.h"
 #include "linkpoint_linux/BinauralHrtf.h"
 #include "linkpoint_linux/GyroCamera.h"
+#include "linkpoint_linux/InventoryGiveConsolidation.h"
 
 #include <algorithm>
 #include <cctype>
@@ -54006,3 +54007,8 @@ LpStatus lp_c561_gyro_constant(int32_t index,int64_t*out){if(!out)return LP_INVA
 LpStatus lp_c561_gyro_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/GyroCamera.h","gyro_camera_harness","docs/C561-GYRO-CAMERA-PARAMETERS.md","iio-sensor-proxy"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c561_gyro_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::gyrocamera;switch(kind){case 0:{*out=(!availability(Source::IioSensorProxyOnly).usable&&availability(Source::QtRotation).usable)?1:0;return LP_OK;}case 1:{GateInput g{true,true,false,true,false};*out=(shouldTrack(g)&&hudRecenterVisible(g))?1:0;return LP_OK;}case 2:{RigState r{0,0,5,2,5,false};auto o=applyGyroDelta(r,CamMode::Mouselook,0.5,9);*out=(o.yaw==0.5&&o.pitch==1.42)?1:0;return LP_OK;}case 3:{*out=(sanitizeSensitivity(99,1)==3&&wrapAngleRad(1e30)>=-kPi)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c561_gyro_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::gyrocamera::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+LpStatus lp_c562_give_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={508,562,21,163,122,11,4,9};if(index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c562_give_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/InventoryGiveConsolidation.h","inventory_give_consolidation_harness","docs/C562-INVENTORY-GIVE-CONSOLIDATION-PARAMETERS.md","inventory_properties_copied_uuid"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c562_give_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::giveconsolidation;switch(kind){case 0:{GiveInput in;in.isLink=true;in.ownerMask=0;*out=(check(in)==Guard::IsLink&&route(Entry::GiveDelegate)==Entry::ShareCanonical)?1:0;return LP_OK;}case 1:{*out=(txnUuidOk("t","i","r")&&!txnUuidOk("i","i","r")&&distinctTxns({"a","b"}))?1:0;return LP_OK;}case 2:{*out=(removeLocallyAfterSend(kPermTransfer,true)&&!removeLocallyAfterSend(kPermCopy|kPermTransfer,true))?1:0;return LP_OK;}case 3:{*out=(!tagAllowed(Surface::InventorySheet,"attach_picker_mode_add")&&tagAllowed(Surface::AttachPicker,"attach_picker_mode_add"))?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c562_give_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::giveconsolidation::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}

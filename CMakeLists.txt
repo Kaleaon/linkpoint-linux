@@ -4043,3 +4043,10 @@ add_executable(gyro_camera_harness
     tools/gyro_camera_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(gyro_camera_harness PRIVATE include)
+
+# inventory_give_consolidation_harness — mirror cycle 562:
+# Android PR #508 inventory sheet/give consolidation. Qt-free.
+add_executable(inventory_give_consolidation_harness
+    tools/inventory_give_consolidation_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(inventory_give_consolidation_harness PRIVATE include)
