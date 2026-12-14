@@ -4176,3 +4176,10 @@ add_executable(progress_track_tokens_harness
     tools/progress_track_tokens_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(progress_track_tokens_harness PRIVATE include)
+
+# modal_overlay_gating_harness — mirror cycle 582:
+# Android PR #645 modal-only overlay gating. Qt-free.
+add_executable(modal_overlay_gating_harness
+    tools/modal_overlay_gating_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(modal_overlay_gating_harness PRIVATE include)
