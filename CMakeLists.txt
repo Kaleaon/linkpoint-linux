@@ -4099,3 +4099,10 @@ add_executable(docked_viewport_harness
     tools/docked_viewport_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(docked_viewport_harness PRIVATE include)
+
+# pbr_unify_harness — mirror cycle 570:
+# Android PR #527 PBR unify. Qt-free.
+add_executable(pbr_unify_harness
+    tools/pbr_unify_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(pbr_unify_harness PRIVATE include)
