@@ -4211,3 +4211,10 @@ add_executable(locale_pack_parity_harness
     tools/locale_pack_parity_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(locale_pack_parity_harness PRIVATE include)
+
+# buy_linden_shortfall_harness — mirror cycle 587:
+# Android PR #697 Buy L$ shortfall actions. Qt-free.
+add_executable(buy_linden_shortfall_harness
+    tools/buy_linden_shortfall_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(buy_linden_shortfall_harness PRIVATE include)
