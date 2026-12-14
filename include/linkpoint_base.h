@@ -63752,6 +63752,11 @@ LpStatus lp_c551_sculptprim_constant(int32_t index,int64_t*out);
 LpStatus lp_c551_sculptprim_string(int32_t index,const char**out);
 LpStatus lp_c551_sculptprim_decision(int32_t kind,int32_t*out);
 LpStatus lp_c551_sculptprim_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+/* ---- cycle 552 head-tracked spatial audio (Android PR #568) ---- */
+LpStatus lp_c552_headspatial_constant(int32_t index,int64_t*out);
+LpStatus lp_c552_headspatial_string(int32_t index,const char**out);
+LpStatus lp_c552_headspatial_decision(int32_t kind,int32_t*out);
+LpStatus lp_c552_headspatial_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
 }
 #endif

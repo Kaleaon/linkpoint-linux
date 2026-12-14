@@ -104,6 +104,7 @@
 #include "linkpoint_linux/CockpitSplit.h"
 #include "linkpoint_linux/SitCameraTransitions.h"
 #include "linkpoint_linux/SculptPrimGeometry.h"
+#include "linkpoint_linux/HeadTrackedSpatialAudio.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53960,3 +53961,8 @@ LpStatus lp_c551_sculptprim_constant(int32_t index,int64_t*out){if(!out)return L
 LpStatus lp_c551_sculptprim_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SculptPrimGeometry.h","sculpt_prim_geometry_harness","docs/C551-SCULPT-PRIM-GEOMETRY-PARAMETERS.md","taperScale"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c551_sculptprim_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::sculptprim;switch(kind){case 0:{std::vector<std::uint8_t>d(16*16*3,128);auto m=buildSculpt(d.data(),d.size(),16,16,3,4);*out=(m.ok&&m.outCols==16)?1:0;return LP_OK;}case 1:{LinearParams p;p.pathScaleX=1.5f;*out=(linearStep(p,0).sx>0.49f&&linearStep(p,0).sx<0.51f&&linearStep(p,1).sx>0.99f)?1:0;return LP_OK;}case 2:{LinearParams p;p.shearX=0.5f;*out=(linearStep(p,0).ox<-0.24f&&linearStep(p,1).ox>0.24f)?1:0;return LP_OK;}case 3:{*out=buildSculpt(nullptr,0,16,16,3,4).ok?0:1;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c551_sculptprim_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::sculptprim::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+LpStatus lp_c552_headspatial_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={568,552,48000,6,8,960,25,16,14};if(index<0||index>=9)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c552_headspatial_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/HeadTrackedSpatialAudio.h","head_tracked_spatial_audio_harness","docs/C552-HEAD-TRACKED-SPATIAL-AUDIO-PARAMETERS.md","channelSpatialState"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c552_headspatial_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::headspatial;switch(kind){case 0:{SpatializerStatus s{true,true,true,true,true,true};*out=s.isActive()?1:0;return LP_OK;}case 1:{Listener l;auto g=computeGains51(channelSpatialState(l,{0,10,0},1.f));*out=(g[kChFC]>0.99f&&g[kChLFE]==0.f)?1:0;return LP_OK;}case 2:{Listener l;float nan=std::numeric_limits<float>::quiet_NaN();*out=channelSpatialState(l,{nan,1,0},1.f).valid?0:1;return LP_OK;}case 3:{SpatializerStatus s;s.supportedByOs=true;*out=summaryFor(s,true)==Summary::WaitingForTracker?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c552_headspatial_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::headspatial::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}

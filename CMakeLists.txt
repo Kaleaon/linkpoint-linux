@@ -3987,3 +3987,10 @@ add_executable(sculpt_prim_geometry_harness
     tools/sculpt_prim_geometry_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(sculpt_prim_geometry_harness PRIVATE include)
+
+# head_tracked_spatial_audio_harness — mirror cycle 552:
+# Android PR #568 head-tracked spatial audio. Qt-free.
+add_executable(head_tracked_spatial_audio_harness
+    tools/head_tracked_spatial_audio_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(head_tracked_spatial_audio_harness PRIVATE include)
