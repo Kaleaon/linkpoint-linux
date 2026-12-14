@@ -4246,3 +4246,10 @@ add_executable(rlva_run_sit_locks_harness
     tools/rlva_run_sit_locks_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(rlva_run_sit_locks_harness PRIVATE include)
+
+# surface_info_harness — mirror cycle 592:
+# Android PR #815 SurfaceInfo wire order/UV-ST/normals. Qt-free.
+add_executable(surface_info_harness
+    tools/surface_info_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(surface_info_harness PRIVATE include)
