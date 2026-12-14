@@ -4218,3 +4218,10 @@ add_executable(buy_linden_shortfall_harness
     tools/buy_linden_shortfall_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(buy_linden_shortfall_harness PRIVATE include)
+
+# test_transport_boundary_harness — mirror cycle 588:
+# Android PR #756 test-only transport relocation. Qt-free.
+add_executable(test_transport_boundary_harness
+    tools/test_transport_boundary_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(test_transport_boundary_harness PRIVATE include)
