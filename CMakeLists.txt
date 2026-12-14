@@ -4106,3 +4106,10 @@ add_executable(pbr_unify_harness
     tools/pbr_unify_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(pbr_unify_harness PRIVATE include)
+
+# async_state_harness — mirror cycle 571:
+# Android PR #523 shared async state. Qt-free.
+add_executable(async_state_harness
+    tools/async_state_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(async_state_harness PRIVATE include)
