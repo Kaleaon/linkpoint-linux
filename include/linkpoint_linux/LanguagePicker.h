@@ -8,8 +8,7 @@
  * +1549/-80, read exact via PAT gh.py pulls/569+files.
  * Qt6 wiring + base linux .so U-66 pending, contract-only.
  *
- * D-C568-1 catalog: exactly 9 entries in order en/es/fr/
- * de/pt/ja/ko/zh-Hans/ar, pill codes EN..AR, autonyms in
+ * D-C568-1 catalog: exactly 11 entries (c586 PR #649) en/es/fr/de/it/pt-BR/ru/ja/ko/zh-CN/ar, pill codes EN..AR, autonyms in
  * own script (English, Espanol-acute, Francais-cedilla,
  * Deutsch, Portugues-circumflex, Japanese, Korean,
  * Simplified-Chinese, Arabic), search keywords as pinned
@@ -77,7 +76,7 @@
  * app_locale_tags read as fallback when the new key is
  * blank, both written on change (Android dual-write kept
  * for downgrade safety). Apply = install QTranslator for
- * bundled linkpoint_<tag>.qm (all 9 shipped, no split /
+ * bundled linkpoint_<tag>.qm (all 11 shipped, no split /
  * on-demand download), QLocale::setDefault, layout
  * direction RTL iff D-C568-3, live retranslate of every
  * open window -- NO activity-recreate/restart (Android
@@ -90,7 +89,7 @@
  * location > MFA code > grid-ToS (arg = grid label) >
  * plain ToS; null when submittable. Login world block
  * uses themed field/button, no raw widgets. All new
- * strings exist in all 9 locales incl. plurals; a missing
+ * strings exist in all 11 locales incl. plurals; a missing
  * translation falls back to English, never to the key.
  * Defects not copied: silent unknown-tag swallow, stale
  * saved search query, un-normalized selected check,
@@ -119,15 +118,20 @@ inline const std::vector<AppLanguage>& catalog() {
     {"fr","FR","Fran\xc3\xa7" "ais",
      {"French","Francais","Fran\xc3\xa7" "ais","fr"},false},
     {"de","DE","Deutsch",{"German","Deutsch","de"},false},
-    {"pt","PT","Portugu\xc3\xaa" "s",
-     {"Portuguese","Portugues","Portugu\xc3\xaa" "s","pt"},false},
+    {"it","IT","Italiano",{"Italian","Italiano","it"},false},
+    {"pt-BR","PT","Portugu\xc3\xaa" "s",
+     {"Portuguese","Portugues","Portugu\xc3\xaa" "s",
+      "Brazilian Portuguese","pt","pt-BR"},false},
+    {"ru","RU","\xd0\xa0\xd1\x83\xd1\x81\xd1\x81\xd0\xba\xd0\xb8\xd0\xb9",
+     {"Russian","Russkiy",
+      "\xd0\xa0\xd1\x83\xd1\x81\xd1\x81\xd0\xba\xd0\xb8\xd0\xb9","ru"},false},
     {"ja","JA","\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e",
      {"Japanese","Nihongo",
       "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e","ja"},false},
     {"ko","KO","\xed\x95\x9c\xea\xb5\xad\xec\x96\xb4",
      {"Korean","Hangul",
       "\xed\x95\x9c\xea\xb5\xad\xec\x96\xb4","ko"},false},
-    {"zh-Hans","ZH",
+    {"zh-CN","ZH",
      "\xe7\xae\x80\xe4\xbd\x93\xe4\xb8\xad\xe6\x96\x87",
      {"Chinese","Simplified Chinese",
       "\xe7\xae\x80\xe4\xbd\x93\xe4\xb8\xad\xe6\x96\x87",
@@ -188,6 +192,16 @@ inline const AppLanguage* byTag(const std::string& raw) {
   for (char& c : t) if (c == '_') c = '-';
   for (const auto& l : catalog())
     if (lowerAscii(l.tag) == lowerAscii(t)) return &l;
+  std::string low = lowerAscii(t);
+  /* c586: zh-Hant/zh-TW/zh-HK/zh-Mo and pt-PT are not
+   * silently served Simplified/Brazilian pack. */
+  if (low.rfind("zh-hant",0)==0 || low=="zh-tw" ||
+      low=="zh-hk" || low=="zh-mo" || low=="pt-pt")
+    return nullptr;
+  if (low.rfind("zh-hans",0)==0 || low=="zh-sg") {
+    for (const auto& l : catalog())
+      if (std::string(l.tag)=="zh-CN") return &l;
+  }
   std::string primary = lowerAscii(t.substr(0, t.find('-')));
   for (const auto& l : catalog()) {
     std::string lp = lowerAscii(
@@ -310,8 +324,9 @@ inline bool allLocalesBundled() { return true; }
 inline bool liveRetranslateNoRestart() { return true; }
 inline std::string translatorFile(const std::string& tag) {
   std::string n = normalizeTag(tag);
-  return n.empty() ? std::string()
-                   : "linkpoint_" + n + ".qm"; }
+  if (n.empty()) return std::string();
+  for (char& c : n) if (c == '-') c = '_';
+  return "linkpoint_" + n + ".qm"; }
 
 /* Typed login submit blocker (D-C568-8). */
 struct LoginBlocker { const char* key; std::string arg;

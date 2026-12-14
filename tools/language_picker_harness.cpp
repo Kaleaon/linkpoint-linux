@@ -11,14 +11,14 @@ static void cks(const char*n,const std::string&got,const std::string&want){
 int main(){
   using namespace linkpoint::languagepicker;
   ck("pr",569,569); ck("cycle",568,568);
-  ck("catalog 9",(long long)catalog().size(),9);
-  const char* tags[]={"en","es","fr","de","pt","ja","ko","zh-Hans","ar"};
-  const char* codes[]={"EN","ES","FR","DE","PT","JA","KO","ZH","AR"};
-  for(int i=0;i<9;++i){cks("tag order",catalog()[i].tag,tags[i]);
+  ck("catalog 11",(long long)catalog().size(),11);
+  const char* tags[]={"en","es","fr","de","it","pt-BR","ru","ja","ko","zh-CN","ar"};
+  const char* codes[]={"EN","ES","FR","DE","IT","PT","RU","JA","KO","ZH","AR"};
+  for(int i=0;i<11;++i){cks("tag order",catalog()[i].tag,tags[i]);
     cks("pill code",catalog()[i].shortCode,codes[i]);
     ck("autonym nonempty",catalog()[i].nativeName[0]!=0,1);
     ck("keywords nonempty",!catalog()[i].keywords.empty(),1);}
-  ck("rtl only ar",catalog()[8].isRtl&&!catalog()[0].isRtl&&!catalog()[5].isRtl,1);
+  ck("rtl only ar",catalog()[10].isRtl&&!catalog()[0].isRtl&&!catalog()[5].isRtl,1);
   cks("system tag empty",systemDefaultTag(),"");
   cks("default en",defaultLanguage().tag,"en");
   /* normalize */
@@ -26,12 +26,12 @@ int main(){
   cks("norm blank",normalizeTag("   "),"");
   cks("norm en-US",normalizeTag("en-US"),"en");
   cks("norm es-MX",normalizeTag("es-MX"),"es");
-  cks("norm pt_BR",normalizeTag("pt_BR"),"pt");
-  cks("norm zh-CN",normalizeTag("zh-CN"),"zh-Hans");
-  cks("norm zh-Hans-CN",normalizeTag("zh-Hans-CN"),"zh-Hans");
+  cks("norm pt_BR",normalizeTag("pt_BR"),"pt-BR");
+  cks("norm zh-CN",normalizeTag("zh-CN"),"zh-CN");
+  cks("norm zh-Hans-CN",normalizeTag("zh-Hans-CN"),"zh-CN");
   cks("norm ar-SA",normalizeTag("ar-SA"),"ar");
   cks("norm unknown",normalizeTag("xx-UNKNOWN"),"");
-  cks("norm case",normalizeTag("ZH-hans"),"zh-Hans");
+  cks("norm case",normalizeTag("ZH-hans"),"zh-CN");
   cks("norm trim",normalizeTag(" ja "),"ja");
   ck("unknown flagged",normalizeFlagged("xx").unknown,1);
   ck("blank not unknown",normalizeFlagged("").unknown,0);
@@ -46,8 +46,8 @@ int main(){
   cks("pill AR selected",pillCode("ar","en-US"),"AR");
   cks("pill ZH",pillCode("zh-CN","en"),"ZH");
   cks("sysname es",systemDefaultNativeName("es-MX",""),catalog()[1].nativeName);
-  cks("sysname display fallback",systemDefaultNativeName("it-IT","Italiano"),"Italiano");
-  cks("sysname empty fallback",systemDefaultNativeName("it",""),"English");
+  cks("sysname it",systemDefaultNativeName("it-IT",""),"Italiano");
+  cks("sysname empty fallback",systemDefaultNativeName("xx",""),"English");
   ck("rtl ar",isRtlLanguage("ar","en-US"),1);
   ck("rtl en over ar sys",isRtlLanguage("en","ar"),0);
   ck("rtl ja no",isRtlLanguage("ja","en"),0);
@@ -58,9 +58,9 @@ int main(){
   /* filter */
   {auto r=filterLanguages("","System default","en-US");
    ck("filter empty system",r.showSystem,1);
-   ck("filter empty all",(long long)r.languages.size(),9);}
+   ck("filter empty all",(long long)r.languages.size(),11);}
   {auto r=filterLanguages("  ","System default","en");
-   ck("filter blank all",(long long)r.languages.size(),9);}
+   ck("filter blank all",(long long)r.languages.size(),11);}
   {auto r=filterLanguages("nihongo","System default","en-US");
    ck("filter nihongo no sys",r.showSystem,0);
    ck("filter nihongo 1",(long long)r.languages.size(),1);
@@ -91,32 +91,32 @@ int main(){
   cks("panel name",panelObjectName(),"settings_language_panel");
   cks("change name",changeObjectName(),"settings_language_picker_button");
   cks("row system",rowObjectName(""),"language_option_system");
-  cks("row zh",rowObjectName("zh-Hans"),"language_option_zh-Hans");
+  cks("row zh",rowObjectName("zh-CN"),"language_option_zh-CN");
   ck("picker maxw",pickerMaxWidth(),640);
   ck("desktop row",desktopRowMinHeight(),36);
   ck("android touch",androidTouchMinDp(),48);
   ck("query resets",queryResetsOnOpen(),1);
   ck("esc no change",escDismissesWithoutChange(),1);
-  ck("selected normalized",selectedUsesNormalized("zh-CN","zh-Hans"),1);
+  ck("selected normalized",selectedUsesNormalized("zh-Hans","zh-CN"),1);
   ck("selected mismatch",selectedUsesNormalized("ja","ko"),0);
   ck("notif index",settingsNotificationsIndex(),4);
   ck("conn index",settingsConnectionIndex(),5);
   cks("summary system",settingsSummary("","es-MX","System default (%1)"),
       std::string("System default (")+catalog()[1].nativeName+")");
   cks("summary selected",settingsSummary("ja","en","System default (%1)"),
-      catalog()[5].nativeName);
+      catalog()[7].nativeName);
   /* persistence/apply */
   cks("pref key",prefKey(),"app_language_tag");
   cks("legacy key",legacyPrefKey(),"app_locale_tags");
   cks("initial stored",initialTag("ja","fr"),"ja");
-  cks("initial legacy",initialTag("","pt-BR"),"pt");
+  cks("initial legacy",initialTag("","pt"),"pt-BR");
   cks("initial none",initialTag("",""),"");
   ck("writes both",writesBothKeys(),1);
   ck("bundled",allLocalesBundled(),1);
   ck("live retranslate",liveRetranslateNoRestart(),1);
   cks("qm ja",translatorFile("ja"),"linkpoint_ja.qm");
   cks("qm system",translatorFile(""),"");
-  cks("qm zh",translatorFile("zh-CN"),"linkpoint_zh-Hans.qm");
+  cks("qm zh",translatorFile("zh-Hans"),"linkpoint_zh_CN.qm");
   /* typed blocker precedence */
   ck("blocker working",loginBlocker(true,"",false,false,false,false,"",false,false,"").present,1);
   cks("blocker working key",loginBlocker(true,"Bob",true,false,true,false,"",false,false,"").key,"shell_login_blocker_signing_in");
@@ -132,7 +132,7 @@ int main(){
   cks("blocker plain tos",loginBlocker(false,"Bob",true,false,true,false,"",true,false,"").key,"shell_login_blocker_accept_tos");
   ck("blocker tos accepted",loginBlocker(false,"Bob",true,false,true,false,"",true,true,"Agni").present,0);
   ck("blocker none",loginBlocker(false,"Bob",true,false,true,false,"",false,false,"").present,0);
-  ck("locale count",localeCount(),9);
+  ck("locale count",localeCount(),11);
   ck("plan",planOk(true,true,true,true,true,true,true,true,true,true),1);
   ck("plan neg",planOk(true,true,true,true,true,true,true,true,true,false),0);
   /* ABI */

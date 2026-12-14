@@ -4204,3 +4204,10 @@ add_executable(bounded_session_caches_harness
     tools/bounded_session_caches_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(bounded_session_caches_harness PRIVATE include)
+
+# locale_pack_parity_harness — mirror cycle 586:
+# Android PR #649 locale packs/BCP-47/parity gate. Qt-free.
+add_executable(locale_pack_parity_harness
+    tools/locale_pack_parity_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(locale_pack_parity_harness PRIVATE include)
