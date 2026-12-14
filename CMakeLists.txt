@@ -4169,3 +4169,10 @@ add_executable(terrain_snap_harness
     tools/terrain_snap_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(terrain_snap_harness PRIVATE include)
+
+# progress_track_tokens_harness — mirror cycle 581:
+# Android PR #640 progress track tokens. Qt-free.
+add_executable(progress_track_tokens_harness
+    tools/progress_track_tokens_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(progress_track_tokens_harness PRIVATE include)
