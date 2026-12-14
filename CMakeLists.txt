@@ -4253,3 +4253,10 @@ add_executable(surface_info_harness
     tools/surface_info_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(surface_info_harness PRIVATE include)
+
+# notecard_embedded_items_harness — mirror cycle 593:
+# Android PR #806 LLEmbeddedItems preservation. Qt-free.
+add_executable(notecard_embedded_items_harness
+    tools/notecard_embedded_items_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(notecard_embedded_items_harness PRIVATE include)
