@@ -4239,3 +4239,10 @@ add_executable(script_wire_ids_harness
     tools/script_wire_ids_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(script_wire_ids_harness PRIVATE include)
+
+# rlva_run_sit_locks_harness — mirror cycle 591:
+# Android PR #796 RLVa @alwaysrun/@temprun/@sitground/@sittp. Qt-free.
+add_executable(rlva_run_sit_locks_harness
+    tools/rlva_run_sit_locks_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(rlva_run_sit_locks_harness PRIVATE include)

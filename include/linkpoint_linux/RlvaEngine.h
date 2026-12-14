@@ -329,6 +329,13 @@ class Engine {
     return false; }
 
   bool canSit() const { return !isRestricted("sit"); }
+  /* c591 (Android PR #796): run + ground-sit gates. */
+  bool canSitGround() const {
+    return !isRestricted("sitground"); }
+  bool canAlwaysRun() const {
+    return !isRestricted("alwaysrun"); }
+  bool canTempRun() const {
+    return !isRestricted("temprun"); }
   bool canUnsit() const { return !isRestricted("unsit"); }
   bool canTeleportLandmark() const {
     return !isRestricted("tplm"); }
@@ -414,6 +421,24 @@ class Engine {
       } else if (k.rfind("fartouch:", 0) == 0) {
         float d;
         if (parseFloat(k.substr(9), &d) && d >= 0.f) {
+          limit = has ? std::min(limit, d) : d; has = true; } } }
+    if (has) *out = limit;
+    return has; }
+  /* c591 @sittp / @sittp:<dist>: bare = 1.5 m, minimum
+   * finite non-negative value wins; negative, NaN, Inf
+   * and unparsable options are ignored (Android #796
+   * accepted Inf -- defect not copied). Disabled or
+   * unrestricted returns false, *out untouched. */
+  bool maxSitDistance(float* out) const {
+    if (!enabled || !out) return false;
+    bool has = false; float limit = 0;
+    for (auto& kv : byObject_) for (auto& k : kv.second) {
+      if (k == "sittp") {
+        limit = has ? std::min(limit, 1.5f) : 1.5f; has = true;
+      } else if (k.rfind("sittp:", 0) == 0) {
+        float d;
+        if (parseFloat(k.substr(6), &d) && d >= 0.f &&
+            std::isfinite(d)) {
           limit = has ? std::min(limit, d) : d; has = true; } } }
     if (has) *out = limit;
     return has; }
