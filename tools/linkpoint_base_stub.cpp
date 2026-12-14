@@ -112,6 +112,7 @@
 #include "linkpoint_linux/GyroCamera.h"
 #include "linkpoint_linux/InventoryGiveConsolidation.h"
 #include "linkpoint_linux/MapReplyRouting.h"
+#include "linkpoint_linux/EepSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -54018,3 +54019,8 @@ LpStatus lp_c563_map_constant(int32_t index,int64_t*out){if(!out)return LP_INVAL
 LpStatus lp_c563_map_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/MapReplyRouting.h","map_reply_routing_harness","docs/C563-MAP-REPLY-ROUTING-PARAMETERS.md","Locale.ROOT"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c563_map_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::mapreply;switch(kind){case 0:{RouteInput in;in.searchActive=true;in.target="TargetSim";in.monotonicMs=10000;*out=(!completeTeleportWaiter(in)&&legacyCompleteTeleportWaiter(in,false))?1:0;return LP_OK;}case 1:{*out=(!localeUsAllowedAnywhere()&&!lineRangeAllowlistAllowed())?1:0;return LP_OK;}case 2:{*out=(inCompiledTree("core/src/liveTest/kotlin/F.kt")&&!inCompiledTree("app/src/liveTest/kotlin/F.kt"))?1:0;return LP_OK;}case 3:{*out=(monotonicEndingAt({1,3,9},9)&&!monotonicEndingAt({1,9,3,9},9))?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c563_map_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::mapreply::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+LpStatus lp_c564_eep_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={538,564,56,26,1987,23,30000,4};if(index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c564_eep_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/EepSettings.h","eep_settings_harness","docs/C564-EEP-SETTINGS-PARAMETERS.md","settings_id"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c564_eep_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::eepsettings;switch(kind){case 0:{*out=(fetcherConfigOk(4,kMaxCacheBytes)&&!assetIdOk("00000000-0000-0000-0000-000000000000")&&estimateBytes(Kind::DayCycle,4)==9216)?1:0;return LP_OK;}case 1:{*out=(kindFromType("day_cycle")==Kind::DayCycle&&!payloadAcceptable(Kind::Sky,{"type","name"},false,false)&&inferFromFlags(3)==Kind::Unknown)?1:0;return LP_OK;}case 2:{ApplyInput in;in.canSetEnvAtInstall=false;ApplyInput g;g.parcelLocalId=12;*out=(applyLocalDecision(in)==ApplyResult::RlvaBlocked&&applyGridDecision(g)==ApplyResult::Ok)?1:0;return LP_OK;}case 3:{*out=(isActive("aa","aa","")&&!presetChipSelected(true,true)&&!useSharedAllowed(true))?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c564_eep_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::eepsettings::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}

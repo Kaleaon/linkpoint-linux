@@ -4057,3 +4057,10 @@ add_executable(map_reply_routing_harness
     tools/map_reply_routing_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(map_reply_routing_harness PRIVATE include)
+
+# eep_settings_harness — mirror cycle 564:
+# Android PR #538 EEP Settings fetcher/picker. Qt-free.
+add_executable(eep_settings_harness
+    tools/eep_settings_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(eep_settings_harness PRIVATE include)
