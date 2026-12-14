@@ -4134,3 +4134,10 @@ add_executable(runtime_layer_fixes_harness
     tools/runtime_layer_fixes_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(runtime_layer_fixes_harness PRIVATE include)
+
+# terrain_projector_uniforms_harness — mirror cycle 576:
+# Android PR #582 terrain projector uniforms. Qt-free.
+add_executable(terrain_projector_uniforms_harness
+    tools/terrain_projector_uniforms_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(terrain_projector_uniforms_harness PRIVATE include)
