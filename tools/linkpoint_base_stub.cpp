@@ -117,6 +117,7 @@
 #include "linkpoint_linux/WearableUdpPersistence.h"
 #include "linkpoint_linux/SharedStateParity.h"
 #include "linkpoint_linux/LanguagePicker.h"
+#include "linkpoint_linux/DockedViewport.h"
 
 #include <algorithm>
 #include <cctype>
@@ -54050,3 +54051,9 @@ LpStatus lp_c568_language_constant(int32_t index,int64_t*out){if(!out)return LP_
 LpStatus lp_c568_language_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LanguagePicker.h","language_picker_harness","docs/C568-LANGUAGE-PICKER-PARAMETERS.md","login_language_button"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c568_language_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::languagepicker;switch(kind){case 0:{*out=(normalizeTag("zh-CN")=="zh-Hans"&&normalizeFlagged("xx").unknown&&pillCode("","fr-FR")=="FR")?1:0;return LP_OK;}case 1:{auto f=filterLanguages("nihongo","System default","en-US");*out=(!f.showSystem&&f.languages.size()==1&&isRtlLanguage("ar","en"))?1:0;return LP_OK;}case 2:{*out=(selectedUsesNormalized("zh-CN","zh-Hans")&&queryResetsOnOpen()&&settingsNotificationsIndex()==4&&initialTag("","pt-BR")=="pt")?1:0;return LP_OK;}case 3:{auto b=loginBlocker(false,"Bob",true,false,true,false,"",true,false,"Agni");*out=(b.present&&b.arg=="Agni"&&liveRetranslateNoRestart())?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c568_language_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::languagepicker::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+
+LpStatus lp_c569_docked_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={531,569,7,5,112,36,56,600};if(index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c569_docked_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/DockedViewport.h","docked_viewport_harness","docs/C569-DOCKED-VIEWPORT-PARAMETERS.md","world_docked_drag_handle"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c569_docked_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::dockedviewport;switch(kind){case 0:{*out=(presentationMode(Tool::QuickPrefs)==Mode::DockedViewport&&presentationMode(Tool::Camera)==Mode::DockedViewport&&presentationMode(Tool::Ao)==Mode::ModalSheet)?1:0;return LP_OK;}case 1:{*out=(std::fabs(heightForDetent(Detent::Compact,800)-288)<1e-9&&heightForDetent(Detent::Expanded,200)==200&&heightForDetent(Detent::Peek,0)==0)?1:0;return LP_OK;}case 2:{PeekSync s;s.toggleHeader();bool a=s.collapsed();s.toggleHeader();*out=(a&&s.detent==Detent::Compact&&resolveSnapDetent(140,-900,800)==Detent::Compact)?1:0;return LP_OK;}case 3:{*out=(std::fabs(actionSheetMaxHeight(800)-448)<1e-9&&!aoPeekAdopted()&&escTarget(true,true,true)==EscTarget::Docked)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c569_docked_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::dockedviewport::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}

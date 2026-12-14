@@ -4092,3 +4092,10 @@ add_executable(language_picker_harness
     tools/language_picker_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(language_picker_harness PRIVATE include)
+
+# docked_viewport_harness — mirror cycle 569:
+# Android PR #531 docked viewport. Qt-free.
+add_executable(docked_viewport_harness
+    tools/docked_viewport_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(docked_viewport_harness PRIVATE include)
