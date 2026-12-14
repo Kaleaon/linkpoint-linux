@@ -3994,3 +3994,10 @@ add_executable(head_tracked_spatial_audio_harness
     tools/head_tracked_spatial_audio_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(head_tracked_spatial_audio_harness PRIVATE include)
+
+# themed_guardrails_harness — mirror cycle 553:
+# Android PR #574 themed/a11y guardrails. Qt-free.
+add_executable(themed_guardrails_harness
+    tools/themed_guardrails_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(themed_guardrails_harness PRIVATE include)
