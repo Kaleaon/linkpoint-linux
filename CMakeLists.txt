@@ -4022,3 +4022,10 @@ add_executable(spatial_audio_status_harness
     tools/spatial_audio_status_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(spatial_audio_status_harness PRIVATE include)
+
+# render_pipeline_hygiene_harness — mirror cycle 558:
+# Android PR #554 GLES pipeline hygiene. Qt-free.
+add_executable(render_pipeline_hygiene_harness
+    tools/render_pipeline_hygiene_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(render_pipeline_hygiene_harness PRIVATE include)
