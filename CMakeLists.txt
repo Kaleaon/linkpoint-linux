@@ -4127,3 +4127,10 @@ add_executable(xr_spatial_localization_harness
     tools/xr_spatial_localization_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(xr_spatial_localization_harness PRIVATE include)
+
+# runtime_layer_fixes_harness — mirror cycle 575:
+# Apple 8983e4a3 runtime layer. Qt-free.
+add_executable(runtime_layer_fixes_harness
+    tools/runtime_layer_fixes_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(runtime_layer_fixes_harness PRIVATE include)
