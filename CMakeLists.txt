@@ -4113,3 +4113,10 @@ add_executable(async_state_harness
     tools/async_state_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(async_state_harness PRIVATE include)
+
+# localized_context_harness — mirror cycle 572:
+# Android PR #572 localized context + AO docked. Qt-free.
+add_executable(localized_context_harness
+    tools/localized_context_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(localized_context_harness PRIVATE include)

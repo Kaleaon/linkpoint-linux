@@ -17,15 +17,16 @@ int main(){
   const double nan=std::numeric_limits<double>::quiet_NaN();
   const double inf=std::numeric_limits<double>::infinity();
   ck("pr",kPr,531); ck("cycle",kCycle,569);
-  ck("docked count",kDockedCount,7); ck("modal count",kModalCount,5);
+  ck("docked count",kDockedCount,8); ck("modal count",kModalCount,4);
   /* routing */
   const Tool docked[]={Tool::QuickPrefs,Tool::Camera,Tool::Phototools,
-    Tool::EepEditor,Tool::Poser,Tool::BodyShape,Tool::BuildStudio};
+    Tool::EepEditor,Tool::Poser,Tool::BodyShape,Tool::BuildStudio,
+    Tool::Ao};
   for(Tool t:docked){ck("docked routing",
     presentationMode(t)==Mode::DockedViewport,1);
     ck("live preview",isLivePreview(t),1);
     ck("themed chrome",themedEmbeddedChrome(t),1);}
-  const Tool modal[]={Tool::ToolsMenu,Tool::Ao,Tool::VoiceMixer,
+  const Tool modal[]={Tool::ToolsMenu,Tool::VoiceMixer,
     Tool::RlvaAudit,Tool::LovenseControl};
   for(Tool t:modal){ck("modal routing",
     presentationMode(t)==Mode::ModalSheet,1);
@@ -120,11 +121,11 @@ int main(){
   ckd("handle touch origin",kHandleMinHeightTouch,48);
   /* peek override panels */
   const Tool panels[]={Tool::QuickPrefs,Tool::Phototools,Tool::EepEditor,
-    Tool::Poser,Tool::BodyShape,Tool::BuildStudio};
+    Tool::Poser,Tool::BodyShape,Tool::BuildStudio,Tool::Ao};
   for(Tool t:panels){ck("override panel",panelTakesCollapsedOverride(t),1);
     ck("toggle tag nonempty",collapseToggleTag(t)[0]!=0,1);}
-  ck("ao no override",panelTakesCollapsedOverride(Tool::Ao),0);
-  ck("ao peek not adopted",aoPeekAdopted(),0);
+  ck("ao override c572",panelTakesCollapsedOverride(Tool::Ao),1);
+  ck("ao peek adopted c572",aoPeekAdopted(),1);
   cks("quickprefs tag",collapseToggleTag(Tool::QuickPrefs),
       "quick_prefs_collapse_toggle");
   cks("eep tag",collapseToggleTag(Tool::EepEditor),"eep_peek_toggle");
@@ -157,8 +158,8 @@ int main(){
    ck("docked viewport interactive",p.viewportInteractive,1);
    ck("docked chat hidden",p.chatBarVisible,0);}
   {auto p=hostPlan(Tool::Ao,false,false,false);
-   ck("ao modal plan",p.modal&&p.scrim&&!p.viewportInteractive,1);
-   ck("modal chat visible",p.chatBarVisible,1);}
+   ck("ao docked plan c572",p.docked&&!p.modal&&!p.scrim,1);
+   ck("ao docked chat hidden",p.chatBarVisible,0);}
   ck("zen gates",!hostPlan(Tool::Camera,true,false,false).docked,1);
   ck("pick gates",!hostPlan(Tool::Camera,false,true,false).docked,1);
   ck("snapshot gates",!hostPlan(Tool::Camera,false,false,true).docked,1);

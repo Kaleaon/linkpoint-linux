@@ -17,6 +17,10 @@
  * PHOTOTOOLS, EEP_EDITOR, POSER, BODY_SHAPE,
  * BUILD_STUDIO (7). Modal sheet/dialog = TOOLS_MENU,
  * AO, VOICE_MIXER, RLVA_AUDIT, LOVENSE_CONTROL (5).
+ * C572 AO alignment: Android head routes AO docked
+ * (#531 modal claim stale) -- AO moves to docked (8),
+ * modal is TOOLS_MENU/VOICE_MIXER/RLVA_AUDIT/
+ * LOVENSE_CONTROL (4); see LocalizedContext.h D-C572-8.
  * Unknown enum fails closed to None. Linux: bottom
  * QDockWidget/QSplitter pane in QMainWindow (tear-off
  * to own window allowed, detent state follows), modal
@@ -62,9 +66,8 @@
  * expanded -> ExpandMore; Visibility icons retired
  * (EEP). Tags quick_prefs/phototools/eep/poser/
  * body_shape/build collapse toggles preserved.
- * AO got a collapse toggle on Android while remaining
- * MODAL -- peek inside a modal is meaningless; Linux
- * does not copy it (ao_collapse_toggle not adopted).
+ * AO collapse toggle: meaningless while AO was modal
+ * (c569); adopted at c572 now AO is docked.
  * D-C569-7 chrome + action cap: Camera + Places +
  * QuickPrefs render ThemedToolPanel embedded (single
  * chrome, title/subtitle, focus order, close button
@@ -114,17 +117,17 @@ enum class Tool{None,ToolsMenu,QuickPrefs,Camera,Ao,Phototools,
   EepEditor,Poser,BodyShape,VoiceMixer,RlvaAudit,LovenseControl,
   BuildStudio,Places,ActionSheet};
 inline constexpr int kToolCount=15;
-inline constexpr int kDockedCount=7;
-inline constexpr int kModalCount=5;
+inline constexpr int kDockedCount=8;
+inline constexpr int kModalCount=4;
 
 /* D-C569-1 */
 inline Mode presentationMode(Tool t){
   switch(t){
     case Tool::QuickPrefs: case Tool::Camera:
     case Tool::Phototools: case Tool::EepEditor:
-    case Tool::Poser: case Tool::BodyShape:
+    case Tool::Poser: case Tool::BodyShape: case Tool::Ao:
     case Tool::BuildStudio: return Mode::DockedViewport;
-    case Tool::ToolsMenu: case Tool::Ao:
+    case Tool::ToolsMenu:
     case Tool::VoiceMixer: case Tool::RlvaAudit:
     case Tool::LovenseControl: return Mode::ModalSheet;
     case Tool::None: case Tool::Places:
@@ -243,10 +246,10 @@ inline bool handleKeyboardFirst(){return true;}
 /* D-C569-6 */
 inline bool panelTakesCollapsedOverride(Tool t){
   switch(t){case Tool::QuickPrefs:case Tool::Phototools:
-    case Tool::EepEditor:case Tool::Poser:
+    case Tool::EepEditor:case Tool::Poser:case Tool::Ao:
     case Tool::BodyShape:case Tool::BuildStudio:return true;
     default:return false;} }
-inline bool aoPeekAdopted(){return false;}
+inline bool aoPeekAdopted(){return true;}
 inline const char* chevronIcon(bool collapsed){
   return collapsed?"ExpandLess":"ExpandMore"; }
 inline const char* collapseToggleTag(Tool t){
@@ -257,6 +260,7 @@ inline const char* collapseToggleTag(Tool t){
     case Tool::Poser:return "poser_collapse_toggle";
     case Tool::BodyShape:return "body_shape_collapse_toggle";
     case Tool::BuildStudio:return "build_studio_collapse_toggle";
+    case Tool::Ao:return "ao_collapse_toggle";
     default:return "";} }
 inline bool resolveCollapsed(bool hasOverride,bool overrideValue,
                              bool localValue){
