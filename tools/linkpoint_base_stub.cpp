@@ -137,6 +137,7 @@
 #include "linkpoint_linux/BuyLindenShortfall.h"
 #include "linkpoint_linux/TestTransportBoundary.h"
 #include "linkpoint_linux/InstancedBatchBounds.h"
+#include "linkpoint_linux/ScriptWireIds.h"
 
 #include <algorithm>
 #include <cctype>
@@ -54172,3 +54173,8 @@ LpStatus lp_c589_instancedbatch_constant(int32_t index,int64_t*out){if(!out)retu
 LpStatus lp_c589_instancedbatch_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/InstancedBatchBounds.h","instanced_batch_bounds_harness","docs/C589-INSTANCED-BATCH-BOUNDS-PARAMETERS.md","setAxisAlignedBoundingBox"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c589_instancedbatch_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::instancedbatch;switch(kind){case 0:{Candidate c;Candidate k=c;k.velocity={1,0,0};*out=(eligibleForStaticInstancing(c)&&!eligibleForStaticInstancing(k))?1:0;return LP_OK;}case 1:{auto r=boundRadius({2,2,2},{0.5f,0.5f,0.5f});auto u=unionBounds({{10,20,30},{110,20,30}},{0.8660254f,*r});*out=(r&&u&&u->center.x+u->halfExtents.x>=110+*r-1e-4f)?1:0;return LP_OK;}case 2:{Batch b;b.create({{0,0,0},{4,0,0}},{{1,1,1},{1,1,1}},{0.5f,0.5f,0.5f});*out=(b.updateMember(1,{40,0,0},{1,1,1},false,false)==MemberUpdate::Deferred&&b.boundsDirty&&b.sync(false,true)==SyncResult::Refreshed&&!b.boundsDirty)?1:0;return LP_OK;}case 3:{Batch b;b.create({{0,0,0}},{{1,1,1}},{0.5f,0.5f,0.5f});*out=(b.updateMember(0,{0,0,0},{1,1,1},true,true)==MemberUpdate::EvictToSingleton&&defectsNotCopied())?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c589_instancedbatch_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::instancedbatch::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+LpStatus lp_c590_scriptwire_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={800,590,132,189,193,188,192,194};if(index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c590_scriptwire_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ScriptWireIds.h","script_wire_ids_harness","docs/C590-SCRIPT-WIRE-IDS-PARAMETERS.md","ScriptAnswerYes"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c590_scriptwire_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::scriptwire;switch(kind){case 0:{*out=(byName("ScriptAnswerYes")->lowNumber==132&&byName("ScriptAnswerYes")->wireId()==0xFFFF0084u)?1:0;return LP_OK;}case 1:{*out=(byName("ScriptControlChange")->lowNumber==189&&byName("ScriptControlChange")->wireId()==0xFFFF00BDu)?1:0;return LP_OK;}case 2:{*out=(byLowNumber(193)==byName("RevokePermissions")&&oldValuesRejected())?1:0;return LP_OK;}case 3:{*out=(allDistinct()&&sortedByNumber()&&defectsNotCopied())?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c590_scriptwire_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::scriptwire::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}

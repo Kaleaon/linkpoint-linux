@@ -4232,3 +4232,10 @@ add_executable(instanced_batch_bounds_harness
     tools/instanced_batch_bounds_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(instanced_batch_bounds_harness PRIVATE include)
+
+# script_wire_ids_harness — mirror cycle 590:
+# Android PR #800 ScriptAnswerYes 132 / ScriptControlChange 189. Qt-free.
+add_executable(script_wire_ids_harness
+    tools/script_wire_ids_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(script_wire_ids_harness PRIVATE include)
