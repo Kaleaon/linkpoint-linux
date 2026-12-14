@@ -4071,3 +4071,10 @@ add_executable(layered_test_strategy_harness
     tools/layered_test_strategy_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(layered_test_strategy_harness PRIVATE include)
+
+# wearable_udp_persistence_harness — mirror cycle 566:
+# Android PR #537 wearable UDP persistence. Qt-free.
+add_executable(wearable_udp_persistence_harness
+    tools/wearable_udp_persistence_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(wearable_udp_persistence_harness PRIVATE include)
