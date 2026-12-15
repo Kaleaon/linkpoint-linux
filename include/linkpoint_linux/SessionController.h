@@ -69,6 +69,12 @@ public slots:
     // bug reporter on Linux yet -- the flag rides the
     // signal, nothing is filed here (labelled, U-66:
     // base .so absent, wire feed pending).
+    // Cycle 613 (Apple PR #207): open the single
+    // canonical resident profile target. Nil UUID is
+    // refused; pending base verb is honest
+    // Unsupported, never fabricated bio (U-66).
+    void openResidentProfile(const QString& residentId,
+                             const QString& displayName);
     void reportTeleportFailure(const QString& rawReason,
                                const QString& localeTag,
                                bool reconnecting = false,
@@ -78,6 +84,9 @@ signals:
     void loginSucceeded(const SessionInfo& session);
     void loginFailed(const QString& message, const QString& code);
     void loggedOut();
+    void residentProfileNotice(const QString& message,
+                               const QString& residentId,
+                               int loadState);
     void teleportFailureNotice(const QString& message,
                                const QString& reasonCode,
                                bool expectedUserError,

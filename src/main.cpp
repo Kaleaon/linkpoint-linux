@@ -190,6 +190,18 @@ int main(int argc, char* argv[]) {
                                 "Teleport failed: %1")
                     .arg(message));
         });
+    // Cycle 613: profile target notices in status bar,
+    // plain text, focus never stolen (U-66 pending).
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::residentProfileNotice,
+        &window,
+        [&](const QString& message, const QString& residentId,
+            int loadState) {
+            Q_UNUSED(residentId);
+            Q_UNUSED(loadState);
+            window.statusBar()->showMessage(message);
+        });
     QObject::connect(&session, &linkpoint::SessionController::loggedOut,
                      &dialog, [&] {
                          window.hide();

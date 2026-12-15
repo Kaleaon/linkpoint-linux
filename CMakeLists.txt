@@ -58,7 +58,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/SearchActions.h
         include/linkpoint_linux/AgentPosition.h
         include/linkpoint_linux/MaterialFreshness.h
-        include/linkpoint_linux/TeleportFailurePolicy.h)
+        include/linkpoint_linux/TeleportFailurePolicy.h
+        include/linkpoint_linux/SocialProfileContacts.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -4372,3 +4373,10 @@ add_executable(teleport_failure_policy_harness
     tools/teleport_failure_policy_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(teleport_failure_policy_harness PRIVATE include)
+
+# social_profile_contacts_harness — mirror cycle 613:
+# Apple PR #207 social/profile/contacts. Qt-free.
+add_executable(social_profile_contacts_harness
+    tools/social_profile_contacts_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(social_profile_contacts_harness PRIVATE include)

@@ -13,6 +13,7 @@
 
 #include "linkpoint_base.h"
 #include "linkpoint_linux/TeleportFailurePolicy.h"
+#include "linkpoint_linux/SocialProfileContacts.h"
 #include "linkpoint_linux/Version.h"
 
 namespace linkpoint {
@@ -153,6 +154,27 @@ void SessionController::logout() {
     m_loggedIn = false;
     m_session = SessionInfo{};
     emit loggedOut();
+}
+
+void SessionController::openResidentProfile(
+        const QString& residentId,
+        const QString& displayName) {
+    namespace sp = linkpoint::socialprofile;
+    const std::string id = residentId.toStdString();
+    if (!sp::hasValidUuid(id)) {
+        emit residentProfileNotice(
+            QStringLiteral("Resident UUID is unresolved."),
+            residentId,
+            static_cast<int>(sp::LoadState::Unavailable));
+        return;
+    }
+    const sp::Outcome o = sp::pendingOutcome(
+        sp::Verb::FetchProfile, m_loggedIn, id);
+    const sp::LoadResolution r = sp::resolveLoad(o, true);
+    emit residentProfileNotice(
+        displayName + QStringLiteral(": ") +
+            QString::fromUtf8(o.reason),
+        residentId, static_cast<int>(r.state));
 }
 
 void SessionController::reportTeleportFailure(
