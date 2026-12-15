@@ -214,6 +214,63 @@ inline VerifyStep verifyStep(int arrived, int expected,
     }
     return VerifyStep::Continue;
 }
+/* Mirror cycle 624 (D-C624-1): the timing config is the SINGLE
+ * owner of the verify deadline. Apple 2883ba3e: the tracker
+ * hardcoded 8000 and ignored UnpackTimingConfig, so a configured
+ * deadline never took effect and unpack stayed Working past the
+ * wait. Here the tracker is built FROM the config and snapshots
+ * the deadline at construction: a mid-flight config change does
+ * not move an in-flight deadline (next unpack picks it up).
+ * A non-positive configured deadline is refused, never honoured
+ * as an immediate stop: it falls back to the 8000 default and
+ * says so (deadlineWasRefused), so the misconfiguration is
+ * visible instead of silently unconfirming every unpack. */
+struct UnpackTimingConfig {
+    int verifyDeadlineMs = kUnpackVerifyDeadlineMs;
+    int verifyPollMs = kUnpackVerifyPollMs;
+    int stableTicks = kUnpackStableTicks;
+    bool deadlineValid() const { return verifyDeadlineMs > 0; }
+    int effectiveDeadlineMs() const {
+        return deadlineValid() ? verifyDeadlineMs
+                               : kUnpackVerifyDeadlineMs;
+    }
+};
+struct UnpackVerificationTracker {
+    int expectedCount = 0;
+    int deadlineMs = kUnpackVerifyDeadlineMs; /* snapshot */
+    bool deadlineWasRefused = false;
+    VerifyState state;
+    UnpackVerificationTracker() = default;
+    UnpackVerificationTracker(int expected,
+                              const UnpackTimingConfig& cfg)
+        : expectedCount(expected),
+          deadlineMs(cfg.effectiveDeadlineMs()),
+          deadlineWasRefused(!cfg.deadlineValid()) {}
+    /* elapsedMs is time since verify start (Apple tick shape),
+     * NOT a wall clock: the deadline compare is elapsed>=deadline.
+     * Negative elapsed (clock skew) clamps to 0, never a deadline.
+     * Order stays the Linux/Android while-condition: deadline
+     * first, then completion, then stable-partial. */
+    VerifyStep tick(int64_t elapsedMs, int arrived) {
+        if (elapsedMs < 0) elapsedMs = 0;
+        return verifyStep(arrived, expectedCount, elapsedMs,
+                          deadlineMs, state);
+    }
+};
+inline bool unpackDeadlineOk() {
+    UnpackTimingConfig def;
+    UnpackVerificationTracker t0(3, def);
+    UnpackTimingConfig fast; fast.verifyDeadlineMs = 1000;
+    UnpackVerificationTracker t1(3, fast);
+    UnpackTimingConfig bad; bad.verifyDeadlineMs = 0;
+    UnpackVerificationTracker t2(3, bad);
+    return t0.deadlineMs == 8000 && !t0.deadlineWasRefused &&
+           t1.deadlineMs == 1000 &&
+           t1.tick(999, 0) == VerifyStep::Continue &&
+           t1.tick(1000, 0) == VerifyStep::Deadline &&
+           t2.deadlineMs == 8000 && t2.deadlineWasRefused &&
+           t2.tick(0, 0) == VerifyStep::Continue;
+}
 inline std::string verifyingLabel(int copied) {
     return "Verifying " + std::to_string(copied) + " copied item" +
            (copied == 1 ? "" : "s") + " from simulator\xE2\x80\xA6";

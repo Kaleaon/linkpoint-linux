@@ -216,6 +216,48 @@ int main(){
    1,1,1,1,1,1,1,1,1,0,&dd)==LP_OK&&dd==0,1);
  ck("planOk",planOk(1,1,1,1,1,1,1,1,1,1),1);
  ck("defects not copied",defectsNotCopied(),1);
+ /* c624 known registry + orphan reconcile, no pending gate */
+ {Manager m("agni");m.seedKnownGridKeys({"agni","osgrid"," AGNI "});
+  ck("c624 seed dedupes",(long long)m.knownGridKeys().size(),2);
+  ck("c624 seed sorted",m.knownGridKeys()[0]=="agni"&&
+     m.knownGridKeys()[1]=="osgrid",1);
+  ck("c624 attach osgrid",m.attach(1,"osgrid",m.generation()),1);
+  auto del=m.deleteGrid("osgrid");
+  ck("c624 live delete deferred",has(del.actions,Action::DeferDelete),1);
+  ck("c624 live known kept",m.isKnownGrid("osgrid"),1);
+  auto out=m.reconcileOrphans({"grid_agni","grid_osgrid","grid_foreign"});
+  ck("c624 reconcile one",(long long)out.size(),1);
+  cks("c624 reconcile agni",out.empty()?"":out[0].profile,"grid_agni");
+  ck("c624 reconcile delete action",
+     !out.empty()&&has(out[0].actions,Action::DeleteProfileDir),1);
+  ck("c624 agni no longer known",m.isKnownGrid("agni"),0);
+  ck("c624 live osgrid untouched",m.isKnownGrid("osgrid"),1);
+  ck("c624 reconcile idempotent",
+     (long long)m.reconcileOrphans({"grid_agni"}).size(),0);
+  auto d=m.detach(1,"osgrid");
+  ck("c624 detach completes delete",
+     has(d.actions,Action::DeleteProfileDir),1);
+  ck("c624 osgrid known removed",m.isKnownGrid("osgrid"),0);}
+ {Manager m("agni");m.seedKnownGridKeys({"kitely"});
+  auto out=m.reconcileOrphans({"grid_foreign"});
+  ck("c624 foreign untouched",(long long)out.size(),0);
+  ck("c624 undiscovered stays known",m.isKnownGrid("kitely"),1);
+  auto out2=m.reconcileOrphans({"grid_kitely"});
+  ck("c624 later sweep deletes",(long long)out2.size(),1);}
+ {Manager m("agni");
+  ck("c624 attach registers known",
+     m.attach(7,"aditi",m.generation())&&m.isKnownGrid("aditi"),1);
+  m.clearGrid("aditi");
+  ck("c624 clear keeps known",m.isKnownGrid("aditi"),1);
+  m.detach(7,"aditi");
+  auto out=m.reconcileOrphans({"grid_aditi"});
+  ck("c624 known non-live present deletes",
+     (long long)out.size(),1);}
+ ck("c624 orphanReconcileOk",orphanReconcileOk(),1);
+ {int64_t cv=0;ck("c624 abi constant",
+   lp_c624_deadlineorphan_constant(1,&cv)==LP_OK&&cv==624,1);}
+ {int32_t dv=0;ck("c624 abi decision2",
+   lp_c624_deadlineorphan_decision(2,&dv)==LP_OK&&dv==1,1);}
  std::printf("grid_webview_storage: %d ok, %d bad\n",ok,bad);
  return bad?1:0;
 }

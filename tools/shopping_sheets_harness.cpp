@@ -239,6 +239,29 @@ int main(){
  {int32_t pv=-1;ck("c619 abi plan",lp_c619_rezunpack_plan(1,1,1,1,1,1,1,1,0,0,&pv)==LP_OK&&pv==1);}
  {std::string doc=readf("docs/C619-REZ-DISTANCE-UNPACK-SUMMARY-PARAMETERS.md");
   ck("c619 doc D-C619-1",has(doc,"D-C619-1"));ck("c619 doc qt pending",has(doc,"Qt build pending"));}
+ /* c624 unpack deadline from timing config */
+ {UnpackTimingConfig c;ck("c624 config default deadline",c.verifyDeadlineMs==8000&&c.effectiveDeadlineMs()==8000);}
+ {UnpackTimingConfig c;UnpackVerificationTracker t(3,c);ck("c624 tracker default",t.deadlineMs==8000&&!t.deadlineWasRefused);}
+ {UnpackTimingConfig c;c.verifyDeadlineMs=1000;UnpackVerificationTracker t(3,c);ck("c624 tracker configured",t.deadlineMs==1000);}
+ {UnpackTimingConfig c;c.verifyDeadlineMs=1000;UnpackVerificationTracker t(3,c);ck("c624 before deadline continue",t.tick(999,0)==VerifyStep::Continue);}
+ {UnpackTimingConfig c;c.verifyDeadlineMs=1000;UnpackVerificationTracker t(3,c);ck("c624 at deadline stops",t.tick(1000,1)==VerifyStep::Deadline);}
+ {UnpackTimingConfig c;c.verifyDeadlineMs=1000;UnpackVerificationTracker t(3,c);c.verifyDeadlineMs=99999;ck("c624 snapshot ignores later config",t.deadlineMs==1000&&t.tick(1000,0)==VerifyStep::Deadline);}
+ {UnpackTimingConfig c;c.verifyDeadlineMs=0;UnpackVerificationTracker t(3,c);ck("c624 zero deadline refused",t.deadlineWasRefused&&t.deadlineMs==8000);}
+ {UnpackTimingConfig c;c.verifyDeadlineMs=-5;UnpackVerificationTracker t(3,c);ck("c624 negative deadline refused",t.deadlineWasRefused&&t.tick(0,0)==VerifyStep::Continue);}
+ {UnpackTimingConfig c;c.verifyDeadlineMs=1000;UnpackVerificationTracker t(3,c);ck("c624 negative elapsed clamps",t.tick(-500,0)==VerifyStep::Continue);}
+ {UnpackTimingConfig c;c.verifyDeadlineMs=1000;UnpackVerificationTracker t(3,c);ck("c624 complete before deadline",t.tick(500,3)==VerifyStep::Complete);}
+ {UnpackTimingConfig c;c.verifyDeadlineMs=100000;UnpackVerificationTracker t(3,c);t.tick(0,1);t.tick(250,1);t.tick(500,1);ck("c624 stable partial via tracker",t.tick(750,1)==VerifyStep::StablePartial);}
+ ck("c624 unpackDeadlineOk",unpackDeadlineOk());
+ {int64_t cv=-1;ck("c624 abi constant",lp_c624_deadlineorphan_constant(1,&cv)==LP_OK&&cv==624);}
+ {int64_t cv=-1;ck("c624 abi deadline const",lp_c624_deadlineorphan_constant(2,&cv)==LP_OK&&cv==8000);}
+ {const char*sv=nullptr;ck("c624 abi string",lp_c624_deadlineorphan_string(3,&sv)==LP_OK&&std::string(sv)=="reconcileOrphans");}
+ {int32_t dv=-1;ck("c624 abi decision0",lp_c624_deadlineorphan_decision(0,&dv)==LP_OK&&dv==1);}
+ {int32_t dv=-1;ck("c624 abi decision1",lp_c624_deadlineorphan_decision(1,&dv)==LP_OK&&dv==1);}
+ {int32_t dv=-1;ck("c624 abi decision2",lp_c624_deadlineorphan_decision(2,&dv)==LP_OK&&dv==1);}
+ {int32_t dv=-1;ck("c624 abi decision3",lp_c624_deadlineorphan_decision(3,&dv)==LP_OK&&dv==1);}
+ {int32_t pv=-1;ck("c624 abi plan",lp_c624_deadlineorphan_plan(1,1,1,1,1,1,1,1,1,1,&pv)==LP_OK&&pv==1);}
+ {std::string doc=readf("docs/C624-UNPACK-DEADLINE-GRID-ORPHAN-PARAMETERS.md");
+  ck("c624 doc D-C624-1",has(doc,"D-C624-1"));ck("c624 doc qt pending",has(doc,"Qt build pending"));}
  printf("shopping_sheets_harness: %d [ok], %d [FAIL]\n",ok,fail);
  return fail?1:0;
 }

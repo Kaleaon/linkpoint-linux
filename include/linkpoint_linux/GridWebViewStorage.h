@@ -103,6 +103,7 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -277,7 +278,17 @@ class Manager{
       ++errors_;return false;} /* D2: recreate required */
     pendingDelete_.erase(prof); /* D3 cancels delete */
     views_[prof].insert(view);viewProfile_[view]=prof;
+    knownKeys_.insert(sanitizeKey(key)); /* c624 D-C624-2 */
     return true;}
+  /* c624: seed the persisted known-grid registry (grids whose
+   * profile dir we own, loaded from XDG config at startup).
+   * Keys sanitized + deduped; seeding never deletes anything. */
+  void seedKnownGridKeys(const std::vector<std::string>& keys){
+    for(auto&k:keys)knownKeys_.insert(sanitizeKey(k));}
+  std::vector<std::string> knownGridKeys()const{
+    return {knownKeys_.begin(),knownKeys_.end()};} /* sorted */
+  bool isKnownGrid(const std::string& key)const{
+    return knownKeys_.count(sanitizeKey(key))!=0;}
   OpResult detach(int64_t view,const std::string& key){
     OpResult r;r.profile=profileNameForKey(key);
     auto it=viewProfile_.find(view);
@@ -287,8 +298,9 @@ class Manager{
     views_[r.profile].erase(view);viewProfile_.erase(it);
     if(views_[r.profile].empty()){
       views_.erase(r.profile);
-      if(pendingDelete_.erase(r.profile))
-        r.actions.push_back(Action::DeleteProfileDir);}
+      if(pendingDelete_.erase(r.profile)){
+        knownKeys_.erase(sanitizeKey(key));
+        r.actions.push_back(Action::DeleteProfileDir);}}
     return r;}
   int activeViews(const std::string& key)const{
     auto it=views_.find(profileNameForKey(key));
@@ -309,8 +321,39 @@ class Manager{
     if(activeViews(key)>0){
       pendingDelete_.insert(r.profile);
       r.actions.push_back(Action::DeferDelete);}
-    else r.actions.push_back(Action::DeleteProfileDir);
+    else{pendingDelete_.erase(r.profile);
+      knownKeys_.erase(sanitizeKey(key));
+      r.actions.push_back(Action::DeleteProfileDir);}
     return r;}
+  /* c624 D-C624-2/3: orphan reconcile (Apple 2883ba3e). Plan
+   * deletion ONLY for known grids with no live view whose
+   * profile dir is actually discovered on disk. NO pending-
+   * delete gate: Apple found that gate near-dead (pending is
+   * only set with live views, detach completes it, attach
+   * cancels it), so a known non-live present store reconciled
+   * to nothing and leaked forever. Foreign discovered dirs
+   * (not registry-known) and live grids are left alone; a
+   * known grid NOT discovered stays known for a later sweep.
+   * Explicit caller-invoked sweep only -- never automatic on
+   * grid switch or attach (switch preserves profiles, D4).
+   * Sorted by grid key; idempotent (second sweep is empty). */
+  std::vector<OpResult> reconcileOrphans(
+      const std::vector<std::string>& discoveredProfiles){
+    std::set<std::string> found(discoveredProfiles.begin(),
+                                discoveredProfiles.end());
+    std::vector<OpResult> out;
+    for(auto it=knownKeys_.begin();it!=knownKeys_.end();){
+      std::string prof=profileNameForKey(*it);
+      auto vit=views_.find(prof);
+      bool live=vit!=views_.end()&&!vit->second.empty();
+      if(!live&&found.count(prof)){
+        OpResult r;r.profile=prof;
+        r.actions={Action::DeleteProfileDir};
+        out.push_back(r);
+        pendingDelete_.erase(prof);
+        it=knownKeys_.erase(it);
+      }else ++it;}
+    return out;}
   /* D6 clear-all over strict enumerated + known. */
   std::vector<OpResult> clearAll(
       const std::vector<std::string>& enumerated){
@@ -319,6 +362,7 @@ class Manager{
       profiles.insert(n);
     for(auto&kv:views_)profiles.insert(kv.first);
     for(auto&n:pendingDelete_)profiles.insert(n);
+    for(auto&k:knownKeys_)profiles.insert(profileNameForKey(k));
     std::vector<OpResult> out;
     for(auto&prof:profiles){
       OpResult r;r.profile=prof;
@@ -329,6 +373,9 @@ class Manager{
         pendingDelete_.insert(prof);
         r.actions.push_back(Action::DeferDelete);}
       else{pendingDelete_.erase(prof);
+        for(auto kit=knownKeys_.begin();kit!=knownKeys_.end();)
+          kit=(profileNameForKey(*kit)==prof)
+              ?knownKeys_.erase(kit):std::next(kit);
         r.actions.push_back(Action::DeleteProfileDir);}
       out.push_back(r);}
     OpResult legacy;legacy.profile="Default";
@@ -342,7 +389,20 @@ class Manager{
   std::string activeKey_;uint64_t generation_=1;int errors_=0;
   std::map<std::string,std::set<int64_t>> views_;
   std::map<int64_t,std::string> viewProfile_;
-  std::set<std::string> pendingDelete_;};
+  std::set<std::string> pendingDelete_;
+  std::set<std::string> knownKeys_;}; /* c624 registry */
+
+inline bool orphanReconcileOk(){
+  Manager m("agni");
+  m.seedKnownGridKeys({"agni","osgrid"});
+  if(!m.attach(1,"osgrid",m.generation()))return false;
+  m.deleteGrid("osgrid"); /* live: deferred, known kept */
+  auto out=m.reconcileOrphans(
+      {"grid_agni","grid_osgrid","grid_foreign"});
+  return out.size()==1&&out[0].profile=="grid_agni"&&
+         !m.isKnownGrid("agni")&&m.isKnownGrid("osgrid")&&
+         m.reconcileOrphans({"grid_agni"}).empty();
+}
 
 inline bool planOk(bool identity,bool attach,bool registry,
     bool switchGen,bool clearVsDelete,bool clearAllScope,
