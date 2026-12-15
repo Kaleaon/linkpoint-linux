@@ -59,7 +59,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/AgentPosition.h
         include/linkpoint_linux/MaterialFreshness.h
         include/linkpoint_linux/TeleportFailurePolicy.h
-        include/linkpoint_linux/SocialProfileContacts.h)
+        include/linkpoint_linux/SocialProfileContacts.h
+        include/linkpoint_linux/ViewportStagedMigration.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -4380,3 +4381,10 @@ add_executable(social_profile_contacts_harness
     tools/social_profile_contacts_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(social_profile_contacts_harness PRIVATE include)
+
+# viewport_staged_migration_harness — mirror cycle 614:
+# Apple PR #216 staged viewport consolidation. Qt-free.
+add_executable(viewport_staged_migration_harness
+    tools/viewport_staged_migration_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(viewport_staged_migration_harness PRIVATE include)

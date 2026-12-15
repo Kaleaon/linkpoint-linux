@@ -104,7 +104,8 @@ int main() {
   { GraphicsSettings g{1, false, 1};
     ck("graphics valid", graphicsValid(g), 1);
     ck("graphics ssao oob", graphicsValid({4, false, 1}), 0);
-    ck("graphics aa oob", graphicsValid({1, false, 3}), 0);
+    ck("graphics aa3 msaa valid (c614)", graphicsValid({1, false, 3}), 1);
+    ck("graphics aa oob", graphicsValid({1, false, 4}), 0);
     ck("graphics unchanged noop", graphicsChanged(g, g), 0);
     ck("graphics ssr change", graphicsChanged(g, {1, true, 1}), 1);
     ck("graphics applies", applyGraphics(g, {3, true, 2}).ssaoQuality, 3);

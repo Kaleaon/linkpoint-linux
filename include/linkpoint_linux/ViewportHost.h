@@ -221,10 +221,10 @@ inline bool histogramConsistent(const int buckets[4],
 /* D-C604-7: live graphics settings. */
 struct GraphicsSettings { int ssaoQuality = 1; /* 0..3 */
                           bool ssr = false;
-                          int aaMode = 1;      /* 0..2 */ };
+                          int aaMode = 1;      /* 0..3 (c614: 3=MSAA4x) */ };
 inline bool graphicsValid(const GraphicsSettings& g) {
   return g.ssaoQuality >= 0 && g.ssaoQuality <= 3 &&
-         g.aaMode >= 0 && g.aaMode <= 2;
+         g.aaMode >= 0 && g.aaMode <= 3;
 }
 inline bool graphicsChanged(const GraphicsSettings& a,
                             const GraphicsSettings& b) {

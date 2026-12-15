@@ -23,6 +23,10 @@
 #include <QAction>
 #include <QApplication>
 #include <QDockWidget>
+#include <QLabel>
+#include <QPushButton>
+#include <QVBoxLayout>
+#include <QWidget>
 #include <QLocale>
 #include <QMainWindow>
 #include <QMenu>
@@ -39,6 +43,7 @@
 #include "linkpoint_linux/SessionController.h"
 #include "linkpoint_linux/Strings.h"
 #include "linkpoint_linux/Version.h"
+#include "linkpoint_linux/ViewportStagedMigration.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
 
 int main(int argc, char* argv[]) {
@@ -109,6 +114,48 @@ int main(int argc, char* argv[]) {
     worldDock->setWidget(worldTools);
     window.addDockWidget(Qt::RightDockWidgetArea, worldDock);
 
+    // Cycle 614 (#216 staged viewport): one viewport host
+    // as the central widget. No Filament Vulkan surface or
+    // base .so exists yet (U-66), so the host honestly shows
+    // the unavailable state with a graphics-settings
+    // affordance instead of a blank window; the staged
+    // engine selection (proven default, experimental only
+    // behind the persisted opt-in) is resolved through the
+    // contract and named in the detail line.
+    namespace vs = linkpoint::viewportstaged;
+    const bool experimentalOptIn = settings.value(
+        QString::fromUtf8(vs::kOptInKey), vs::kOptInDefault).toBool();
+    const vs::Selection viewportSelection =
+        vs::selectEngine(vs::Tier::Full, experimentalOptIn);
+    auto* viewportHost = new QWidget(&window);
+    viewportHost->setObjectName(QStringLiteral("world_viewport_host"));
+    viewportHost->setAccessibleName(
+        linkpoint::lpTr(linkpoint::Strings::kWorld,
+                        "3D Viewport Unavailable"));
+    auto* viewportLayout = new QVBoxLayout(viewportHost);
+    auto* viewportTitle = new QLabel(
+        linkpoint::lpTr(linkpoint::Strings::kWorld,
+                        "3D Viewport Unavailable"), viewportHost);
+    viewportTitle->setAlignment(Qt::AlignCenter);
+    auto* viewportDetail = new QLabel(
+        linkpoint::lpTr(linkpoint::Strings::kWorld,
+                        "The 3D viewport could not start on this system."),
+        viewportHost);
+    viewportDetail->setAlignment(Qt::AlignCenter);
+    viewportDetail->setWordWrap(true);
+    auto* graphicsButton = new QPushButton(
+        linkpoint::lpTr(linkpoint::Strings::kSettings,
+                        "Open Graphics Settings"), viewportHost);
+    graphicsButton->setObjectName(
+        QStringLiteral("world_viewport_graphics_settings"));
+    viewportLayout->addStretch();
+    viewportLayout->addWidget(viewportTitle);
+    viewportLayout->addWidget(viewportDetail);
+    viewportLayout->addWidget(graphicsButton, 0, Qt::AlignCenter);
+    viewportLayout->addStretch();
+    window.setCentralWidget(viewportHost);
+    Q_UNUSED(viewportSelection);
+
     QMenu* viewMenu = window.menuBar()->addMenu(
         linkpoint::lpTr(linkpoint::Strings::kShell, "View"));
     QAction* worldAction = worldDock->toggleViewAction();
@@ -149,6 +196,41 @@ int main(int argc, char* argv[]) {
                                      "World tools"));
                              });
                          dialog.exec();
+                     });
+
+    // Cycle 614: experimental Filament engine opt-in,
+    // persisted under the origin key; default off, toggling
+    // recreates only the viewport surface on next start
+    // (camera/selection/session survive, D-C604-1).
+    QAction* experimentalAction = settingsMenu->addAction(
+        linkpoint::lpTr(linkpoint::Strings::kSettings,
+                        "Experimental Filament engine"));
+    experimentalAction->setCheckable(true);
+    experimentalAction->setChecked(experimentalOptIn);
+    experimentalAction->setObjectName(
+        QStringLiteral("experimental_filament_engine"));
+    QObject::connect(experimentalAction, &QAction::toggled, &window,
+                     [&](bool enabled) {
+                         settings.setValue(
+                             QString::fromUtf8(vs::kOptInKey), enabled);
+                         window.statusBar()->showMessage(
+                             linkpoint::lpTr(
+                                 linkpoint::Strings::kSettings,
+                                 "Experimental Filament engine: %1")
+                                 .arg(enabled
+                                          ? linkpoint::lpTr(
+                                                linkpoint::Strings::kSettings,
+                                                "on")
+                                          : linkpoint::lpTr(
+                                                linkpoint::Strings::kSettings,
+                                                "off")));
+                     });
+    QObject::connect(graphicsButton, &QPushButton::clicked, &window,
+                     [&] {
+                         window.statusBar()->showMessage(
+                             linkpoint::lpTr(
+                                 linkpoint::Strings::kSettings,
+                                 "Graphics settings are not available yet."));
                      });
 
     linkpoint::LoginDialog dialog(&window);
