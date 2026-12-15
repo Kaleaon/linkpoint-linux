@@ -6,6 +6,52 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
+# CI test environment (cycle 635; Android 7cfb4851..8003e9d5:
+# unset testedAbi killed managed-device setup, cache-restored
+# system image kept breaking it). Linux translation: in CI the
+# tested arch is explicit (x86_64 = base linuxX64, arm64 =
+# base linuxArm64), the Qt/toolchain/base-.so environment is
+# installed fresh every run and never cache-restored (see
+# .github/workflows/ci.yml), and unset/unknown/mismatched arch
+# fails configure BY NAME before any test — never an
+# unset-provider crash mid-setup. Contract:
+# CiTestEnvironmentPolicy.h D-C635-1..4. Local non-CI
+# configure is unchanged.
+option(LINKPOINT_CI_TEST "CI test-environment policy" OFF)
+set(LINKPOINT_TESTED_ARCH "" CACHE STRING
+    "Explicit tested arch for CI: x86_64 (linuxX64) or arm64 (linuxArm64)")
+if(LINKPOINT_CI_TEST)
+    if(NOT LINKPOINT_TESTED_ARCH)
+        message(FATAL_ERROR
+            "linkpoint: LINKPOINT_TESTED_ARCH is unset in CI; "
+            "pass x86_64 (base linuxX64) or arm64 (base "
+            "linuxArm64) explicitly (cycle 635)")
+    endif()
+    if(NOT LINKPOINT_TESTED_ARCH MATCHES "^(x86_64|arm64)$")
+        message(FATAL_ERROR
+            "linkpoint: LINKPOINT_TESTED_ARCH="
+            "${LINKPOINT_TESTED_ARCH} is not a tested arch; "
+            "use x86_64 or arm64 exactly (cycle 635)")
+    endif()
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$" AND
+       NOT LINKPOINT_TESTED_ARCH STREQUAL "x86_64")
+        message(FATAL_ERROR
+            "linkpoint: tested arch ${LINKPOINT_TESTED_ARCH} "
+            "does not match host ${CMAKE_SYSTEM_PROCESSOR} "
+            "(cycle 635)")
+    endif()
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$" AND
+       NOT LINKPOINT_TESTED_ARCH STREQUAL "arm64")
+        message(FATAL_ERROR
+            "linkpoint: tested arch ${LINKPOINT_TESTED_ARCH} "
+            "does not match host ${CMAKE_SYSTEM_PROCESSOR} "
+            "(cycle 635)")
+    endif()
+    message(STATUS
+        "linkpoint (CI): tested arch ${LINKPOINT_TESTED_ARCH} "
+        "explicit, environment fresh (never cache-restored)")
+endif()
+
 # --- linkpoint-base ---------------------------------------------------
 # The shared core compiles to a native shared library (linuxX64 /
 # linuxArm64) with a C ABI; the shell calls it through
@@ -64,7 +110,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/SocialProfileContacts.h
         include/linkpoint_linux/ViewportStagedMigration.h
         include/linkpoint_linux/ObservableMigration.h
-        include/linkpoint_linux/ReleaseSymbolPolicy.h)
+        include/linkpoint_linux/ReleaseSymbolPolicy.h
+        include/linkpoint_linux/CiTestEnvironmentPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION

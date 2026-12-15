@@ -1,0 +1,71 @@
+# Linkpoint Linux CI — mirror cycle 635.
+#
+# Origin: Android 7cfb4851..8003e9d5 — AGP managed-device setup
+# died on the unset testedAbi provider (Publish #588-#590), and
+# a cache-restored system image kept breaking setup (#588-#591)
+# while a fresh sdkmanager install worked (#586). Linux had no
+# CI at all before this cycle. Contract:
+# include/linkpoint_linux/CiTestEnvironmentPolicy.h D-C635-1..4.
+#
+# Rules enforced here:
+#  - tested arch is explicit (LINKPOINT_TESTED_ARCH=x86_64,
+#    base linuxX64); unset/mismatched fails configure by name.
+#  - the test environment (Qt/toolchain) is installed fresh
+#    every run and is NEVER cache-restored.
+#  - the fresh install is verified (dir, not a symlink,
+#    Qt6 CMake package metadata) before any test runs.
+#  - no removal/install failure is swallowed.
+#
+# Honest scope: this builds/runs the Qt-free harness leg
+# (build_manifest_harness) against the labelled stub. The Qt
+# app target still needs the base linux .so (U-66 pending), so
+# no Qt app build is claimed here.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  harness:
+    name: harness (x86_64, fresh environment)
+    runs-on: ubuntu-24.04
+    env:
+      LINKPOINT_TESTED_ARCH: x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install test environment fresh (never cached)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake g++ qt6-base-dev
+
+      - name: Verify fresh environment before tests
+        run: |
+          set -euo pipefail
+          QT_CMAKE_DIR=/usr/lib/x86_64-linux-gnu/cmake/Qt6
+          test -d "$QT_CMAKE_DIR"
+          test ! -L "$QT_CMAKE_DIR"
+          test -f "$QT_CMAKE_DIR/Qt6Config.cmake"
+          test -f "$QT_CMAKE_DIR/Qt6ConfigVersion.cmake"
+          cmake --version
+          g++ --version
+
+      - name: Configure (explicit tested arch)
+        run: |
+          set -euo pipefail
+          cmake -S . -B build \
+            -DLINKPOINT_CI_TEST=ON \
+            -DLINKPOINT_TESTED_ARCH="$LINKPOINT_TESTED_ARCH"
+
+      - name: Build harness leg
+        run: cmake --build build --target build_manifest_harness -j2
+
+      - name: Run harness leg
+        run: ./build/build_manifest_harness

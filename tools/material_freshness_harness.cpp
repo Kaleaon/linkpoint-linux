@@ -122,7 +122,7 @@ int main(){
      if(e.path().extension()==".mat")++stray;
  ck("no duplicate .mat in src/include/tools",stray==0);
  ck("no android assets tree",!fs::exists("app/src/main/assets/materials"));
- ck("no github workflows claimed",!fs::exists(".github/workflows/ci.yml"));
+ ck("c635 github workflow exists",fs::exists(".github/workflows/ci.yml"));
  /* C ABI */
  int64_t c=0;const char*s=nullptr;int32_t o=0;
  ck("c466 const canonical",lp_c466_matfresh_constant(0,&c)==LP_OK&&c==20);

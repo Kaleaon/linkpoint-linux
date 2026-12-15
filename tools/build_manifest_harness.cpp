@@ -24,6 +24,7 @@
 #include <vector>
 #include "linkpoint_base.h"
 #include "linkpoint_linux/ReleaseSymbolPolicy.h"
+#include "linkpoint_linux/CiTestEnvironmentPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
 static void ck(const char* n, long long got, long long want) {
@@ -356,6 +357,157 @@ int main() {
     ck("c634 abi plan missing",
       lp_c634_releasesymbols_plan(1,1,1,1,1,1,1,1,1,0,&d), LP_OK);
     ck("c634 abi plan missing val", d, 0); }
+  /* Cycle 635: CI test environment (Android
+   * 7cfb4851..8003e9d5 — explicit testedAbi, no cached
+   * system image, fresh install verified). Linux: explicit
+   * tested arch, fresh never-cached Qt/toolchain/base
+   * environment, metadata verified before tests. */
+  { using namespace linkpoint::ci;
+    ck("c635 parse x86_64",
+      parseTestedArch("x86_64") == TestedArch::X86_64 ? 1 : 0, 1);
+    ck("c635 parse arm64",
+      parseTestedArch("arm64") == TestedArch::Arm64 ? 1 : 0, 1);
+    ck("c635 parse empty unset",
+      parseTestedArch("") == TestedArch::Unset ? 1 : 0, 1);
+    const char* unknown[] = {"amd64", "aarch64", "x64",
+      "X86_64", "linuxX64", " x86_64", "x86_64 "};
+    for (auto u : unknown)
+      ck("c635 parse unknown refused",
+        parseTestedArch(u) == TestedArch::Unknown ? 1 : 0, 1);
+    cks("c635 base x64", baseTargetFor(TestedArch::X86_64),
+      "linuxX64");
+    cks("c635 base arm64", baseTargetFor(TestedArch::Arm64),
+      "linuxArm64");
+    cks("c635 base unset empty", baseTargetFor(TestedArch::Unset),
+      "");
+    cks("c635 base unknown empty",
+      baseTargetFor(TestedArch::Unknown), "");
+    ck("c635 canonical ok",
+      validateCiEnvironment(kCanonicalCiEnvironment) ==
+        CiVerdict::Ok ? 1 : 0, 1);
+    CiEnvironment e = kCanonicalCiEnvironment;
+    e.testedArch = TestedArch::Unset;
+    ck("c635 unset named",
+      validateCiEnvironment(e) == CiVerdict::TestedArchUnset
+        ? 1 : 0, 1);
+    e = kCanonicalCiEnvironment;
+    e.testedArch = TestedArch::Unknown;
+    ck("c635 unknown named",
+      validateCiEnvironment(e) == CiVerdict::TestedArchUnknown
+        ? 1 : 0, 1);
+    e = kCanonicalCiEnvironment;
+    e.testedArch = TestedArch::Arm64;
+    ck("c635 mismatch named",
+      validateCiEnvironment(e) == CiVerdict::TestedArchMismatch
+        ? 1 : 0, 1);
+    e = kCanonicalCiEnvironment;
+    e.hostArch = TestedArch::Unset;
+    ck("c635 host unset not mismatch",
+      validateCiEnvironment(e) == CiVerdict::Ok ? 1 : 0, 1);
+    e = kCanonicalCiEnvironment;
+    e.environmentCacheRestored = true;
+    ck("c635 cache restored refused",
+      validateCiEnvironment(e) ==
+        CiVerdict::EnvironmentCacheRestored ? 1 : 0, 1);
+    e = kCanonicalCiEnvironment;
+    e.staleRemovalFailed = true;
+    ck("c635 stale removal not swallowed",
+      validateCiEnvironment(e) == CiVerdict::StaleRemovalFailed
+        ? 1 : 0, 1);
+    e = kCanonicalCiEnvironment;
+    e.installDirExists = false;
+    ck("c635 missing env named",
+      validateCiEnvironment(e) == CiVerdict::EnvironmentMissing
+        ? 1 : 0, 1);
+    e = kCanonicalCiEnvironment;
+    e.installDirIsSymlink = true;
+    ck("c635 symlink refused",
+      validateCiEnvironment(e) == CiVerdict::EnvironmentSymlink
+        ? 1 : 0, 1);
+    e = kCanonicalCiEnvironment;
+    e.metadataPresent = false;
+    ck("c635 metadata missing named",
+      validateCiEnvironment(e) ==
+        CiVerdict::EnvironmentMetadataMissing ? 1 : 0, 1);
+    e = kCanonicalCiEnvironment;
+    e.testedArch = TestedArch::Unset;
+    e.environmentCacheRestored = true;
+    ck("c635 arch verdict first",
+      validateCiEnvironment(e) == CiVerdict::TestedArchUnset
+        ? 1 : 0, 1);
+    e = kCanonicalCiEnvironment;
+    e.environmentCacheRestored = true;
+    e.installDirExists = false;
+    ck("c635 cache verdict before missing",
+      validateCiEnvironment(e) ==
+        CiVerdict::EnvironmentCacheRestored ? 1 : 0, 1);
+    ck("c635 self-check", ciEnvironmentOk635() ? 1 : 0, 1);
+    std::string wf = slurp(".github/workflows/ci.yml");
+    ck("c635 workflow exists", wf.empty() ? 0 : 1, 1);
+    auto whas = [&](const char* t) {
+      return wf.find(t) != std::string::npos ? 1 : 0; };
+    ck("c635 workflow explicit arch",
+      whas("LINKPOINT_TESTED_ARCH: x86_64"), 1);
+    ck("c635 workflow ci flag", whas("-DLINKPOINT_CI_TEST=ON"), 1);
+    ck("c635 workflow fresh qt install",
+      whas("apt-get install -y"), 1);
+    ck("c635 workflow qt6 dev", whas("qt6-base-dev"), 1);
+    ck("c635 workflow no actions cache",
+      whas("actions/cache"), 0);
+    ck("c635 workflow no cache step", whas("cache-hit"), 0);
+    ck("c635 workflow metadata verified",
+      whas("Qt6Config.cmake"), 1);
+    ck("c635 workflow version metadata",
+      whas("Qt6ConfigVersion.cmake"), 1);
+    ck("c635 workflow symlink refused", whas("test ! -L"), 1);
+    ck("c635 workflow no swallowed failure",
+      whas("|| true"), 0);
+    ck("c635 workflow strict shell",
+      whas("set -euo pipefail"), 1);
+    ck("c635 workflow runs harness",
+      whas("./build/build_manifest_harness"), 1);
+    ck("c635 workflow labels pending",
+      whas("U-66 pending"), 1);
+    ck("c635 cmake ci option", has("LINKPOINT_CI_TEST"), 1);
+    ck("c635 cmake arch cache var",
+      has("LINKPOINT_TESTED_ARCH"), 1);
+    ck("c635 cmake unset fatal",
+      has("LINKPOINT_TESTED_ARCH is unset in CI"), 1);
+    ck("c635 cmake unknown fatal",
+      has("is not a tested arch"), 1);
+    ck("c635 cmake mismatch fatal",
+      has("does not match host"), 1);
+    ck("c635 cmake fresh status",
+      has("environment fresh (never cache-restored)"), 1);
+    ck("c635 header in app sources",
+      has("include/linkpoint_linux/CiTestEnvironmentPolicy.h"), 1);
+    int64_t v = -1;
+    ck("c635 abi cycle rc",
+      lp_c635_cienv_constant(1, &v), LP_OK);
+    ck("c635 abi cycle", v, 635);
+    ck("c635 abi bad",
+      lp_c635_cienv_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c635 abi null",
+      lp_c635_cienv_constant(1, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c635 abi string rc", lp_c635_cienv_string(0, &str), LP_OK);
+    cks("c635 abi string header", str,
+      "include/linkpoint_linux/CiTestEnvironmentPolicy.h");
+    ck("c635 abi string bad",
+      lp_c635_cienv_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t d = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c635 abi decision rc",
+        lp_c635_cienv_decision(k, &d), LP_OK);
+      ck("c635 abi decision", d, 1); }
+    ck("c635 abi decision bad",
+      lp_c635_cienv_decision(9, &d), LP_INVALID_ARGUMENT);
+    ck("c635 abi plan all",
+      lp_c635_cienv_plan(1,1,1,1,1,1,1,1,1,1,&d), LP_OK);
+    ck("c635 abi plan all val", d, 1);
+    ck("c635 abi plan missing",
+      lp_c635_cienv_plan(1,1,1,1,1,1,1,1,1,0,&d), LP_OK);
+    ck("c635 abi plan missing val", d, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;
