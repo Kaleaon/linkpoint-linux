@@ -64,6 +64,18 @@ class SessionController : public QObject {
                NOTIFY loggedInChanged)
     Q_PROPERTY(QString displayName READ displayName
                NOTIFY displayNameChanged)
+    // Cycle 618: account identity + generation. A
+    // same-name account switch (or same-agent session
+    // renewal) changes neither loggedIn nor displayName,
+    // so without these every bound reader went stale
+    // while the raw SessionInfo was silently replaced.
+    // sessionEpoch is monotonic, never resets (logout
+    // and re-login are new generations); its NOTIFY is
+    // emitted last so readers re-derive from final state.
+    Q_PROPERTY(QString agentId READ agentId
+               NOTIFY agentIdChanged)
+    Q_PROPERTY(qint64 sessionEpoch READ sessionEpoch
+               NOTIFY sessionEpochChanged)
 
 public:
     explicit SessionController(QObject* parent = nullptr);
@@ -73,6 +85,10 @@ public:
         return m_loggedIn ? m_session.displayName()
                           : QString();
     }
+    QString agentId() const {
+        return m_loggedIn ? m_session.agentId : QString();
+    }
+    qint64 sessionEpoch() const { return m_sessionEpoch; }
     const SessionInfo& session() const { return m_session; }
 
     // Platform strings sent with every login (LoginRequest.platform /
@@ -104,6 +120,8 @@ public slots:
 signals:
     void loggedInChanged(bool loggedIn);
     void displayNameChanged(const QString& displayName);
+    void agentIdChanged(const QString& agentId);
+    void sessionEpochChanged(qint64 sessionEpoch);
     void loginSucceeded(const SessionInfo& session);
     void loginFailed(const QString& message, const QString& code);
     void loggedOut();
@@ -119,6 +137,7 @@ private:
     void setSession(const SessionInfo& session);
 
     bool m_loggedIn = false;
+    qint64 m_sessionEpoch = 0;
     SessionInfo m_session;
     QString m_platformVersion;
     QString m_deviceId; // random per-install id; hashed by the base, never sent raw

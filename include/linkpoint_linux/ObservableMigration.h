@@ -408,5 +408,114 @@ inline HostDetail hostDetail(bool sessionActive,
 inline bool graphicsAffordanceEnabled(bool sessionActive) {
   return sessionActive;
 }
+/* D-C618-1: account-switch refresh (cycle 618). Origin
+ * Apple 66a36b7e..5d7076b1 is a test-compile fix only
+ * (reconnectEnabled rename, idle announce false), so this
+ * probes the named defect classes. Real Linux defect:
+ * setSession while logged in emitted nothing when the
+ * display name was unchanged -- a same-name different
+ * agent, or the same agent with a new session/region/
+ * seed, silently replaced the raw SessionInfo and every
+ * bound reader (title, status, dock, viewport) stayed
+ * stale. Identity is agentId; generation is a monotonic
+ * sessionEpoch that never resets (no ABA: logout and
+ * re-login are new generations, an identical refresh is
+ * not). Epoch NOTIFY is emitted last, after the
+ * fine-grained properties, so its readers see final
+ * state and re-derive their projections even when
+ * loggedIn/displayName did not change. */
+enum class SessionTransition { FirstLogin, AccountSwitch,
+  SessionRenewal, IdenticalRefresh, Logout, NoSession };
+struct SessionIdentity {
+  bool loggedIn = false;
+  std::string agentId, sessionId, displayName;
+};
+inline SessionTransition classifyTransition(
+    const SessionIdentity& prev,
+    const SessionIdentity& next) {
+  if (!prev.loggedIn && !next.loggedIn)
+    return SessionTransition::NoSession;
+  if (!prev.loggedIn) return SessionTransition::FirstLogin;
+  if (!next.loggedIn) return SessionTransition::Logout;
+  if (prev.agentId != next.agentId)
+    return SessionTransition::AccountSwitch;
+  if (prev.sessionId != next.sessionId)
+    return SessionTransition::SessionRenewal;
+  return SessionTransition::IdenticalRefresh;
+}
+struct NotifyPlan { bool loggedIn, displayName, agentId,
+                    epoch, refreshDerived; };
+inline NotifyPlan notifyPlan(const SessionIdentity& prev,
+                             const SessionIdentity& next) {
+  const auto t = classifyTransition(prev, next);
+  const bool epoch = t != SessionTransition::IdenticalRefresh &&
+                     t != SessionTransition::NoSession;
+  return {prev.loggedIn != next.loggedIn,
+          prev.displayName != next.displayName,
+          prev.agentId != next.agentId, epoch, epoch};
+}
+inline long long nextEpoch(long long cur,
+                           SessionTransition t) {
+  if (t == SessionTransition::IdenticalRefresh ||
+      t == SessionTransition::NoSession) return cur;
+  return cur >= 9223372036854775807LL ? cur : cur + 1;
+}
+/* D-C618-2: voice reconnect derived projection (the
+ * origin's corrected expectations, Linux desktop form:
+ * menu item, not a 48pt touch target). reconnectEnabled
+ * is computed, never stored: connected && no restart in
+ * flight && owner window active. announceOnce only
+ * while a restart is in flight in the active owner
+ * window; idle announces nothing (origin fix). The
+ * c546 shellSurface already implements this; pinned. */
+inline bool voiceReconnectEnabled(bool connected,
+    bool restartInFlight, bool ownerActive) {
+  return connected && !restartInFlight && ownerActive;
+}
+inline bool voiceAnnounceOnce(bool connected,
+    bool restartInFlight, bool ownerActive) {
+  return connected && restartInFlight && ownerActive;
+}
+/* D-C618-3: inventory 12 + agentId + sessionEpoch = 14,
+ * claimed == actual, all bound. agentId/sessionEpoch
+ * are PrivateSet observed (UI-read via the main refresh
+ * binding); raw SessionInfo stays ignored/internal. */
+inline const std::vector<Property>& linuxProperties618() {
+  static const std::vector<Property> ps = [] {
+    std::vector<Property> v = linuxProperties617();
+    v.push_back({"agentId", PropKind::Observed,
+                 Access::PrivateSet, true, true, true});
+    v.push_back({"sessionEpoch", PropKind::Observed,
+                 Access::PrivateSet, true, true, true});
+    return v;
+  }();
+  return ps;
+}
+inline const std::vector<Binding>& linuxBindings618() {
+  static const std::vector<Binding> bs = [] {
+    std::vector<Binding> v = linuxBindings617();
+    v.push_back({"agentId",
+                 "main session refresh (identity)"});
+    v.push_back({"sessionEpoch",
+                 "main title/status/dock/viewport refresh"});
+    return v;
+  }();
+  return bs;
+}
+inline bool accountSwitchOk() {
+  const SessionIdentity a{true, "agent-a", "s1", "Sam Resident"};
+  const SessionIdentity b{true, "agent-b", "s2", "Sam Resident"};
+  const NotifyPlan p = notifyPlan(a, b);
+  return linuxProperties618().size() == 14 &&
+         linuxBindings618().size() == 14 &&
+         bindingAuditOk(linuxProperties618(),
+                        linuxBindings618()) &&
+         classifyTransition(a, b) ==
+           SessionTransition::AccountSwitch &&
+         !p.loggedIn && !p.displayName && p.agentId &&
+         p.epoch && p.refreshDerived &&
+         !voiceReconnectEnabled(false, false, true) &&
+         !voiceAnnounceOnce(false, false, true);
+}
 }  // namespace linkpoint::observable
 #endif

@@ -152,11 +152,16 @@ void SessionController::logout() {
     if (!m_loggedIn) return;
     lp_logout();
     const QString wasDisplayName = displayName();
+    const QString wasAgentId = agentId();
     m_loggedIn = false;
     m_session = SessionInfo{};
+    ++m_sessionEpoch;  // logout is a new generation (c618)
     emit loggedInChanged(false);
+    if (!wasAgentId.isEmpty())
+        emit agentIdChanged(QString());
     if (!wasDisplayName.isEmpty())
         emit displayNameChanged(QString());
+    emit sessionEpochChanged(m_sessionEpoch);
     emit loggedOut();
 }
 
@@ -204,11 +209,38 @@ void SessionController::setSession(const SessionInfo& session) {
     // nothing for unchanged properties.
     const bool wasLoggedIn = m_loggedIn;
     const QString wasDisplayName = displayName();
+    const QString wasAgentId = agentId();
+    // Identical refresh (same identity/session/region/
+    // seed): suppress every NOTIFY, epoch included --
+    // nothing a reader derives can have changed (c618).
+    const bool identical = wasLoggedIn &&
+        m_session.agentId == session.agentId &&
+        m_session.sessionId == session.sessionId &&
+        m_session.secureSessionId ==
+            session.secureSessionId &&
+        m_session.circuitCode == session.circuitCode &&
+        m_session.simIp == session.simIp &&
+        m_session.simPort == session.simPort &&
+        m_session.seedCapability ==
+            session.seedCapability &&
+        m_session.regionX == session.regionX &&
+        m_session.regionY == session.regionY &&
+        m_session.inventoryRootId ==
+            session.inventoryRootId &&
+        m_session.displayName() == session.displayName();
     m_session = session;
     m_loggedIn = true;
+    if (identical) return;
+    ++m_sessionEpoch;
     if (!wasLoggedIn) emit loggedInChanged(true);
+    if (agentId() != wasAgentId)
+        emit agentIdChanged(agentId());
     if (displayName() != wasDisplayName)
         emit displayNameChanged(displayName());
+    // Last: epoch readers re-derive title/status/dock/
+    // viewport even on a same-name account switch where
+    // loggedIn/displayName never fired (c618).
+    emit sessionEpochChanged(m_sessionEpoch);
 }
 
 } // namespace linkpoint

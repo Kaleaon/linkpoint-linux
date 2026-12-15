@@ -4,6 +4,7 @@
 #include <sstream>
 #include <string>
 #include "linkpoint_linux/ObservableMigration.h"
+#include "linkpoint_linux/IceRestart.h"
 #include "linkpoint_base.h"
 using namespace linkpoint::observable;
 static int ok = 0, fail = 0;
@@ -386,6 +387,97 @@ int main() {
   ck("c617 abi plan blocked",
      lp_c617_viewporthost_plan(0,1,1,1,1,1,1,1,0,0,&d) == LP_OK &&
      d == 0, 1);
+
+  /* D-C618 account-switch refresh + voice projection */
+  { SessionIdentity out{false,"","",""};
+    SessionIdentity a{true,"agent-a","s1","Sam Resident"};
+    SessionIdentity b{true,"agent-b","s2","Sam Resident"};
+    SessionIdentity a2{true,"agent-a","s9","Sam Resident"};
+    SessionIdentity c{true,"agent-c","s3","Jo Resident"};
+    ck("c618 first login", classifyTransition(out,a)==SessionTransition::FirstLogin,1);
+    ck("c618 same-name switch", classifyTransition(a,b)==SessionTransition::AccountSwitch,1);
+    ck("c618 renewal", classifyTransition(a,a2)==SessionTransition::SessionRenewal,1);
+    ck("c618 identical", classifyTransition(a,a)==SessionTransition::IdenticalRefresh,1);
+    ck("c618 logout", classifyTransition(a,out)==SessionTransition::Logout,1);
+    ck("c618 no session", classifyTransition(out,out)==SessionTransition::NoSession,1);
+    auto p=notifyPlan(a,b);
+    ck("c618 switch no loggedIn notify",p.loggedIn,0);
+    ck("c618 switch no name notify",p.displayName,0);
+    ck("c618 switch agent notify",p.agentId,1);
+    ck("c618 switch epoch notify",p.epoch,1);
+    ck("c618 switch refresh derived",p.refreshDerived,1);
+    auto pr=notifyPlan(a,a2);
+    ck("c618 renewal epoch only",!pr.loggedIn&&!pr.displayName&&!pr.agentId&&pr.epoch,1);
+    auto pi=notifyPlan(a,a);
+    ck("c618 identical silent",!pi.loggedIn&&!pi.displayName&&!pi.agentId&&!pi.epoch&&!pi.refreshDerived,1);
+    auto pf=notifyPlan(out,a);
+    ck("c618 first all notify",pf.loggedIn&&pf.displayName&&pf.agentId&&pf.epoch,1);
+    auto po=notifyPlan(a,out);
+    ck("c618 logout all notify",po.loggedIn&&po.displayName&&po.agentId&&po.epoch,1);
+    auto pc=notifyPlan(a,c);
+    ck("c618 diff-name switch name notify",pc.displayName&&pc.agentId&&pc.epoch&&!pc.loggedIn,1);
+    ck("c618 epoch first",nextEpoch(0,SessionTransition::FirstLogin),1);
+    ck("c618 epoch switch",nextEpoch(1,SessionTransition::AccountSwitch),2);
+    ck("c618 epoch logout no reset",nextEpoch(2,SessionTransition::Logout),3);
+    ck("c618 epoch relogin no ABA",nextEpoch(3,SessionTransition::FirstLogin),4);
+    ck("c618 epoch identical holds",nextEpoch(4,SessionTransition::IdenticalRefresh),4);
+    ck("c618 epoch nosession holds",nextEpoch(4,SessionTransition::NoSession),4);
+    ck("c618 epoch saturates",nextEpoch(9223372036854775807LL,SessionTransition::AccountSwitch)==9223372036854775807LL,1);
+  }
+  ck("c618 voice idle disabled",voiceReconnectEnabled(false,false,true),0);
+  ck("c618 voice idle no announce",voiceAnnounceOnce(false,false,true),0);
+  ck("c618 voice connected enabled",voiceReconnectEnabled(true,false,true),1);
+  ck("c618 voice inflight disabled",voiceReconnectEnabled(true,true,true),0);
+  ck("c618 voice inflight announce",voiceAnnounceOnce(true,true,true),1);
+  ck("c618 voice non-owner disabled",voiceReconnectEnabled(true,false,false),0);
+  ck("c618 voice non-owner no announce",voiceAnnounceOnce(true,true,false),0);
+  { namespace ir=linkpoint::icerestart;
+    auto idle=ir::shellSurface(ir::SessionState::Idle,false,true);
+    ck("c618 shell idle disabled",idle.menuItemEnabled,0);
+    ck("c618 shell idle no announce",idle.announceOncePerEpisode,0);
+    auto conn=ir::shellSurface(ir::SessionState::Connected,false,true);
+    ck("c618 shell connected enabled",conn.menuItemEnabled,1);
+    auto fly=ir::shellSurface(ir::SessionState::Connected,true,true);
+    ck("c618 shell inflight disabled",fly.menuItemEnabled,0);
+    ck("c618 shell inflight announce",fly.announceOncePerEpisode,1);
+    auto bg=ir::shellSurface(ir::SessionState::Connected,true,false);
+    ck("c618 shell non-owner no announce",bg.announceOncePerEpisode,0);
+  }
+  ck("c618 inventory 14",linuxProperties618().size(),14);
+  ck("c618 bindings 14",linuxBindings618().size(),14);
+  ck("c618 binding audit",bindingAuditOk(linuxProperties618(),linuxBindings618()),1);
+  ck("c618 accountSwitchOk",accountSwitchOk(),1);
+  { auto bs=linuxBindings618(); bs.pop_back();
+    ck("c618 unbound epoch fails",bindingAuditOk(linuxProperties618(),bs),0); }
+  for(auto& pr: linuxProperties618()){
+    ck("c618 prop valid",propertyValid(pr),1);
+    ck("c618 prop ui-read notified guarded",pr.uiRead&&pr.hasNotify&&pr.equalityGuarded,1);
+  }
+  ck("c618 agentId privateset",linuxProperties618()[12].access==Access::PrivateSet,1);
+  ck("c618 epoch privateset",linuxProperties618()[13].access==Access::PrivateSet,1);
+  { std::string sc=slurp("include/linkpoint_linux/SessionController.h");
+    ck("c618 agentId property",sc.find("Q_PROPERTY(QString agentId")!=std::string::npos,1);
+    ck("c618 epoch property",sc.find("Q_PROPERTY(qint64 sessionEpoch")!=std::string::npos,1);
+    std::string scc=slurp("src/SessionController.cpp");
+    ck("c618 identical suppression",scc.find("if (identical) return;")!=std::string::npos,1);
+    ck("c618 epoch increment",scc.find("++m_sessionEpoch;")!=std::string::npos,1);
+    ck("c618 epoch emitted",scc.find("emit sessionEpochChanged(m_sessionEpoch);")!=std::string::npos,1);
+    ck("c618 agent emitted",scc.find("emit agentIdChanged(agentId());")!=std::string::npos,1);
+    ck("c618 main epoch binding",main.find("sessionEpochChanged")!=std::string::npos,1);
+    ck("c618 main agent binding",main.find("agentIdChanged")!=std::string::npos,1);
+    ck("c618 main refresh fn",main.find("refreshSessionUi")!=std::string::npos,1);
+  }
+  ck("c618 abi constant cycle",lp_c618_accountswitch_constant(1,&c)==LP_OK&&c==618,1);
+  ck("c618 abi constant inventory",lp_c618_accountswitch_constant(5,&c)==LP_OK&&c==14,1);
+  ck("c618 abi constant bad",lp_c618_accountswitch_constant(99,&c)!=LP_OK,1);
+  ck("c618 abi constant null",lp_c618_accountswitch_constant(0,nullptr)!=LP_OK,1);
+  ck("c618 abi string harness",lp_c618_accountswitch_string(1,&str)==LP_OK&&std::string(str)=="observable_migration_harness",1);
+  ck("c618 abi string bad",lp_c618_accountswitch_string(99,&str)!=LP_OK,1);
+  for(int k=0;k<4;k++)
+    ck("c618 abi decision",lp_c618_accountswitch_decision(k,&d)==LP_OK&&d==1,1);
+  ck("c618 abi decision bad",lp_c618_accountswitch_decision(99,&d)!=LP_OK,1);
+  ck("c618 abi plan ok",lp_c618_accountswitch_plan(1,1,1,1,1,1,1,1,0,0,&d)==LP_OK&&d==1,1);
+  ck("c618 abi plan blocked",lp_c618_accountswitch_plan(0,1,1,1,1,1,1,1,0,0,&d)==LP_OK&&d==0,1);
   std::printf("observable_migration: %d [ok], %d [FAIL]\n", ok, fail);
   return fail ? 1 : 0;
 }

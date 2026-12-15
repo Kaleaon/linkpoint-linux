@@ -258,22 +258,41 @@ int main(int argc, char* argv[]) {
         &window, [&](const QString&) { applyTitle(); });
     worldDock->setEnabled(session.isLoggedIn());
     viewportHost->setSessionActive(session.isLoggedIn());
+    // Cycle 618: one refresh deriving every session-bound
+    // projection from the controller's current state.
+    // loggedInChanged alone missed a same-name account
+    // switch / session renewal (neither loggedIn nor
+    // displayName changes); agentIdChanged +
+    // sessionEpochChanged (emitted last) close that hole.
+    // Idempotent: multiple NOTIFYs per transition simply
+    // re-derive the same projections.
+    auto refreshSessionUi = [&] {
+        const bool loggedIn = session.isLoggedIn();
+        applyTitle();
+        worldDock->setEnabled(loggedIn);
+        viewportHost->setSessionActive(loggedIn);
+        window.statusBar()->showMessage(
+            loggedIn
+                ? linkpoint::lpTr(
+                      linkpoint::Strings::kShell,
+                      "Logged in as %1")
+                      .arg(session.displayName())
+                : linkpoint::lpTr(
+                      linkpoint::Strings::kShell,
+                      "Logged out"));
+    };
     QObject::connect(
         &session,
         &linkpoint::SessionController::loggedInChanged,
-        &window, [&](bool loggedIn) {
-            worldDock->setEnabled(loggedIn);
-            viewportHost->setSessionActive(loggedIn);
-            window.statusBar()->showMessage(
-                loggedIn
-                    ? linkpoint::lpTr(
-                          linkpoint::Strings::kShell,
-                          "Logged in as %1")
-                          .arg(session.displayName())
-                    : linkpoint::lpTr(
-                          linkpoint::Strings::kShell,
-                          "Logged out"));
-        });
+        &window, [&](bool) { refreshSessionUi(); });
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::agentIdChanged,
+        &window, [&](const QString&) { refreshSessionUi(); });
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::sessionEpochChanged,
+        &window, [&](qint64) { refreshSessionUi(); });
 
     QObject::connect(&dialog, &linkpoint::LoginDialog::loginRequested,
                      &session, &linkpoint::SessionController::login);
