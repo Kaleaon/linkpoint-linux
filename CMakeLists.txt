@@ -4309,3 +4309,10 @@ add_executable(publish_verify_fixes_harness
     tools/publish_verify_fixes_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(publish_verify_fixes_harness PRIVATE include)
+
+# offline_presence_order_harness — mirror cycle 601:
+# Android bb0fb41b Busy-after-connect. Qt-free.
+add_executable(offline_presence_order_harness
+    tools/offline_presence_order_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(offline_presence_order_harness PRIVATE include)
