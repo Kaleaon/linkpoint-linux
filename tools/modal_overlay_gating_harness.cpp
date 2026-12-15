@@ -1,4 +1,5 @@
 #include "linkpoint_linux/ModalOverlayGating.h"
+#include "linkpoint_linux/SessionModalCoordinator.h"
 #include "linkpoint_base.h"
 #include <cmath>
 #include <cstdio>
@@ -166,6 +167,66 @@ int main(){
    ck("abi decision bad",lp_c582_modalgating_decision(99,&d)!=LP_OK,1);
    ck("abi plan",lp_c582_modalgating_plan(1,1,1,1,1,1,1,1,1,1,&d)==LP_OK&&d==1,1);
    ck("abi plan false",lp_c582_modalgating_plan(1,1,1,1,1,1,1,1,1,0,&d)==LP_OK&&d==0,1);}
+  /* c625 session modal coordinator (Apple 87da9e78) */
+  {using namespace linkpoint::sessionmodal;
+   ck("c625 cycle",linkpoint::sessionmodal::kCycle,625);ck("c625 decisions",linkpoint::sessionmodal::kDecisions,5);
+   cks("c625 origin",kOriginSha,"87da9e7840b4a97213c82f75454532ef7b61a1b6");
+   cks("c625 slurl key",kSlurlTitleKey,"shell.app_shell.teleport_to_slurl_title");
+   ResidentProfileTarget bare{"self","Resident Test"};
+   ck("c625 bare pending",bare.loadState==ProfileLoadState::PendingBaseVerb,1);
+   cks("c625 pending name",loadStateName(bare.loadState),"pending_base_verb");
+   Coordinator c;c.showAccountHub();
+   ck("c625 hub active",c.activeModal()==ActiveModal::AccountHub,1);
+   auto t=c.openMyProfile("self","Resident Test");
+   ck("c625 opened",t.has_value(),1);
+   ck("c625 opened loading",t&&t->loadState==ProfileLoadState::Loading,1);
+   cks("c625 loading name",loadStateName(ProfileLoadState::Loading),"loading");
+   ck("c625 bare ne opened",t&&bare!=*t,1);
+   ck("c625 stored target",c.profileTarget()&&t&&*c.profileTarget()==*t,1);
+   ck("c625 hub dismissed first",c.activeModal()==ActiveModal::None,1);
+   ck("c625 pending is profile",c.pendingTransition()&&t&&*c.pendingTransition()==*t,1);
+   ck("c625 complete dismissal",c.completeDismissal(),1);
+   ck("c625 profile active",c.activeModal()==ActiveModal::ResidentProfile,1);
+   ck("c625 pending cleared",c.pendingTransition().has_value(),0);
+   ck("c625 second dismissal noop",c.completeDismissal(),0);
+   Coordinator c2;auto t2=c2.openMyProfile("self","More Hub User");
+   ck("c625 direct loading",t2&&t2->loadState==ProfileLoadState::Loading,1);
+   ck("c625 direct active",c2.activeModal()==ActiveModal::ResidentProfile,1);
+   ck("c625 direct no pending",c2.pendingTransition().has_value(),0);
+   ck("c625 direct not hub",c2.activeModal()!=ActiveModal::HubAccountsAndLogs,1);
+   Coordinator c3;auto t3=c3.openMyProfile("self","Cached",true);
+   ck("c625 cached loaded",t3&&t3->loadState==ProfileLoadState::Loaded,1);
+   Coordinator c4;c4.showAccountHub();
+   ck("c625 empty id refused",c4.openMyProfile("","X").has_value(),0);
+   ck("c625 refused keeps hub",c4.activeModal()==ActiveModal::AccountHub,1);
+   ck("c625 refused no pending",c4.pendingTransition().has_value(),0);
+   Coordinator c5;c5.showAccountHub();c5.openMyProfile("a","A");
+   c5.openMyProfile("b","B");
+   ck("c625 latest pending wins",c5.pendingTransition()&&c5.pendingTransition()->id=="b",1);
+   c5.sessionEnded();
+   ck("c625 session end clears",c5.activeModal()==ActiveModal::None&&!c5.pendingTransition()&&!c5.profileTarget(),1);
+   ck("c625 no resurrection",c5.completeDismissal(),0);
+   Coordinator c6;c6.showHubAccountsAndLogs();
+   ck("c625 slurl request",c6.requestSlurlTeleport("Region/1/2/3"),1);
+   ck("c625 slurl shown",c6.slurlAlertShown(),1);
+   ck("c625 slurl keeps modal",c6.activeModal()==ActiveModal::HubAccountsAndLogs,1);
+   ck("c625 slurl not header sheet",c6.slurlAlertAttachesToHeader(),0);
+   ck("c625 slurl not replacing",c6.slurlAlertReplacesModal(),0);
+   cks("c625 slurl title key",c6.slurlAlertTitleKey(),kSlurlTitleKey);
+   c6.requestSlurlTeleport("Other/4/5/6");
+   auto d=c6.confirmSlurlTeleport();
+   ck("c625 slurl latest confirm",d&&*d=="Other/4/5/6",1);
+   ck("c625 slurl cleared",c6.slurlAlertShown(),0);
+   ck("c625 slurl reconfirm none",c6.confirmSlurlTeleport().has_value(),0);
+   Coordinator c7;c7.requestSlurlTeleport("R/1/2/3");c7.dismissSlurlTeleport();
+   ck("c625 slurl dismiss none",c7.confirmSlurlTeleport().has_value(),0);
+   ck("c625 slurl empty refused",c7.requestSlurlTeleport(""),0);
+   ck("c625 sessionModalOk",sessionModalOk(),1);
+   ck("c625 planOk",linkpoint::sessionmodal::planOk(1,1,1,1,1,1,1,1,1,1),1);
+   int64_t v=0;ck("c625 abi constant",lp_c625_sessionmodal_constant(1,&v)==LP_OK&&v==625,1);
+   const char*s=nullptr;ck("c625 abi string",lp_c625_sessionmodal_string(3,&s)==LP_OK&&std::string(s)==kSlurlTitleKey,1);
+   int32_t dv=0;for(int i=0;i<4;i++)ck("c625 abi decision",lp_c625_sessionmodal_decision(i,&dv)==LP_OK&&dv==1,1);
+   ck("c625 abi bad",lp_c625_sessionmodal_decision(99,&dv)!=LP_OK,1);}
   std::printf("%d checks, %d failures\n",ok+bad,bad);
   return bad?1:0;
 }
