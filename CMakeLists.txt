@@ -4260,3 +4260,10 @@ add_executable(notecard_embedded_items_harness
     tools/notecard_embedded_items_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(notecard_embedded_items_harness PRIVATE include)
+
+# scaled_scene_target_harness — mirror cycle 594:
+# Android PR #662 GLES scaled-scene FBO. Qt-free.
+add_executable(scaled_scene_target_harness
+    tools/scaled_scene_target_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(scaled_scene_target_harness PRIVATE include)
