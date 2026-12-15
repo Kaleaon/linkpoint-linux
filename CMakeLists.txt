@@ -4398,3 +4398,10 @@ add_executable(observable_migration_harness
     tools/observable_migration_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(observable_migration_harness PRIVATE include)
+
+# filament_handle_lifecycle_harness — mirror cycle 628:
+# Android PR #549 Filament handle lifecycles + FOV resize. Qt-free.
+add_executable(filament_handle_lifecycle_harness
+    tools/filament_handle_lifecycle_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(filament_handle_lifecycle_harness PRIVATE include)
