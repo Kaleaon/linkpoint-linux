@@ -107,6 +107,25 @@ int main(){
   ck("return others action", (long long)requiredAction(ParcelReturnKind::Others), 0);
   ck("return group action", (long long)requiredAction(ParcelReturnKind::Group), 1);
   ck("return owner action", (long long)requiredAction(ParcelReturnKind::Owner), 2);
+  /* C609 verification repairs. */
+  ck("mute self byname refused", muteEntryValid(false,"Me",MuteType::ByName,true), 0);
+  ck("mute self nouuid refused", muteEntryValid(false,"Me",MuteType::Resident,true), 0);
+  ck("state readonly", (long long)verbState(false,false,false,false), 0);
+  ck("state pending", (long long)verbState(false,true,true,true), 1);
+  ck("state needs confirm", (long long)verbState(true,false,true,false), 2);
+  ck("state enabled plain", (long long)verbState(true,false,false,false), 3);
+  ck("state enabled destructive", (long long)verbState(true,false,true,true), 3);
+  ck("state absent confirmed readonly", (long long)verbState(false,false,true,true), 0);
+  { Capabilities c; c.buyObject=true; c.returnParcelObjects=true;
+    ck("delete wrong cap refused", destructiveVerbAllowed(DestructiveVerb::DeleteObject,c,true), 0);
+    ck("return own cap", destructiveVerbAllowed(DestructiveVerb::ReturnParcelObjects,c,true), 1);
+    ck("return unconfirmed refused", destructiveVerbAllowed(DestructiveVerb::ReturnParcelObjects,c,false), 0);
+    ck("unpack gated no caps kept", (long long)unpackOutcome(c,true,1), 0); }
+  { Capabilities c; c.taskInventory=true; c.deleteObject=true;
+    ck("delete own cap", destructiveVerbAllowed(DestructiveVerb::DeleteObject,c,true), 1);
+    ck("unpack gated deleted", (long long)unpackOutcome(c,true,1), 1);
+    ck("unpack gated unconfirmed kept", (long long)unpackOutcome(c,false,1), 0);
+    ck("unpack gated copy0 kept", (long long)unpackOutcome(c,true,0), 0); }
   ck("defects not copied", defectsNotCopied(), 1);
   { int64_t v=0; ck("abi constant cycle", lp_c607_worldtools_constant(1,&v)==LP_OK && v==607, 1);
     ck("abi constant files", lp_c607_worldtools_constant(2,&v)==LP_OK && v==19, 1);

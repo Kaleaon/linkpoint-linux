@@ -29,3 +29,9 @@ reverse-substring kind matching, mute dedup ignoring
 flags. Contract: include/linkpoint_linux/WorldTools.h
 (D-C607-1..7), harness tools/world_tools_harness.cpp.
 Qt6/AT-SPI/base .so proof pending U-66 — contract-only.
+C609 verification repair: VerbState encodes ReadOnly /
+Pending / NeedsConfirmation / Enabled; destructive verbs
+name their own cap (delete/return/unpack, unpack needs
+slice1 both); gated unpackOutcome requires caps +
+confirmation + copy confirmation; self-mute refused
+by-name and without UUID too. Harness 105 -> 121.

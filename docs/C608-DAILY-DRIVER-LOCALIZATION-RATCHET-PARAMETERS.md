@@ -37,3 +37,9 @@ include/linkpoint_linux/DailyDriverLocalizationRatchet.h
 tools/daily_driver_localization_ratchet_harness.cpp.
 Qt6/QTranslator/lupdate + base linux .so proof pending
 U-66 — contract-only labelled.
+C609 verification repair: a literal is exempt only
+inside a localized call's span (mixed tr()+hardcoded
+concat/ternary previously escaped); sinks must be whole
+identifiers (resetText is not setText); catalog parity
+checks %1/%n placeholder sets per locale and %% is an
+escaped percent, not a numerus. Harness 117 -> 130.

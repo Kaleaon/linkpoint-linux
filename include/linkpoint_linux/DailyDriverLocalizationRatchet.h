@@ -288,6 +288,38 @@ inline int countLocalized(const std::string& masked) {
   }
   return n;
 }
+// C609 repair: spans [start,end) of real localized calls.
+// A literal is exempt only inside one of these spans --
+// previously ANY localized call in a sink argument exempted
+// every literal there, so tr("Ready") + " Working" and
+// ok ? tr("Ready") : "Working" escaped the ratchet.
+inline std::vector<std::pair<size_t, size_t>>
+localizedSpans(const std::string& masked) {
+  std::vector<std::pair<size_t, size_t>> out;
+  for (auto& mk : localizedCalls()) {
+    size_t pos = 0;
+    while ((pos = masked.find(mk, pos)) !=
+           std::string::npos) {
+      bool ok = (mk == "::tr(") ||
+                (wordAt(masked, pos, mk) &&
+                 (mk != "tr(" || pos == 0 ||
+                  masked[pos - 1] != ':'));
+      if (ok) {
+        size_t open = pos + mk.size() - 1;
+        int depth = 0; size_t close = masked.size();
+        for (size_t k = open; k < masked.size(); ++k) {
+          if (masked[k] == '(') ++depth;
+          else if (masked[k] == ')' && --depth == 0) {
+            close = k + 1; break;
+          }
+        }
+        out.push_back({pos, close});
+      }
+      pos += mk.size();
+    }
+  }
+  return out;
+}
 
 // ---- D-C608-4: per-surface coverage + offenders ----
 struct Offender { std::string surface; int line;
@@ -313,10 +345,16 @@ inline SurfaceReport scanSurface(const std::string& id,
   Masked m = maskSource(src);
   SurfaceReport r;
   r.localized = countLocalized(m.text);
+  auto spans = localizedSpans(m.text);
   for (auto& sink : l10n::uiSinks()) {
     size_t pos = 0;
     while ((pos = m.text.find(sink, pos)) !=
            std::string::npos) {
+      // C609: sink must be a whole identifier -- resetText(
+      // / mysetText( are not setText(.
+      if (!wordAt(m.text, pos, sink)) {
+        pos += sink.size(); continue;
+      }
       size_t open = pos + sink.size() - 1;  // '(' index
       // Matching close paren in masked text.
       int depth = 0; size_t close = m.text.size();
@@ -333,16 +371,17 @@ inline SurfaceReport scanSurface(const std::string& id,
       }
       size_t argEnd = (firstComma == std::string::npos)
                           ? close : firstComma;
-      std::string arg = m.text.substr(open, argEnd - open);
-      bool wrapped = countLocalized(arg) > 0;
-      if (!wrapped) {
-        for (auto& lit : m.lits) {
-          if (lit.start > open && lit.start < argEnd &&
-              l10n::isNonExemptEnglishLiteral(lit.content)) {
-            r.offenders.push_back(
-                {id, lit.line, sink, lit.content});
-          }
-        }
+      for (auto& lit : m.lits) {
+        if (lit.start <= open || lit.start >= argEnd ||
+            !l10n::isNonExemptEnglishLiteral(lit.content))
+          continue;
+        bool wrapped = false;
+        for (auto& sp : spans)
+          if (lit.start >= sp.first && lit.start < sp.second)
+            wrapped = true;
+        if (!wrapped)
+          r.offenders.push_back(
+              {id, lit.line, sink, lit.content});
       }
       pos += sink.size();
     }
@@ -362,9 +401,31 @@ struct CatalogEntry { std::string key; std::string en;
                       bool plural; };
 struct ParityReport { int referenced = 0; int missing = 0;
                       int empty = 0; int pluralBad = 0;
+                      int placeholderBad = 0;
   bool ok() const {
-    return missing == 0 && empty == 0 && pluralBad == 0;
+    return missing == 0 && empty == 0 && pluralBad == 0 &&
+           placeholderBad == 0;
   } };
+// C609: Qt placeholders %1..%9 and numerus %n, with %%
+// an escaped literal percent (%%n is NOT a numerus).
+inline std::vector<std::string> placeholders(
+    const std::string& s) {
+  std::vector<std::string> out;
+  for (size_t i = 0; i + 1 < s.size(); ++i) {
+    if (s[i] != '%') continue;
+    char n = s[i + 1];
+    if (n == '%') { ++i; continue; }
+    if (n == 'n' || (n >= '1' && n <= '9'))
+      out.push_back(s.substr(i, 2));
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+inline bool hasNumerus(const std::string& s) {
+  for (auto& p : placeholders(s))
+    if (p == "%n") return true;
+  return false;
+}
 inline bool blankText(const std::string& s) {
   for (char c : s)
     if (!std::isspace((unsigned char)c)) return false;
@@ -392,10 +453,15 @@ inline ParityReport parity(
     // is a defect, never silently accepted.
     if (e->plural != isPluralKey(k)) ++r.pluralBad;
     if (e->plural &&
-        (e->en.find("%n") == std::string::npos ||
-         e->fr.find("%n") == std::string::npos ||
-         e->ja.find("%n") == std::string::npos))
+        (!hasNumerus(e->en) || !hasNumerus(e->fr) ||
+         !hasNumerus(e->ja)))
       ++r.pluralBad;
+    // C609: %1/%n placeholder sets must match en exactly;
+    // a dropped %1 in fr/ja renders a broken string.
+    if (placeholders(e->fr) != placeholders(e->en))
+      ++r.placeholderBad;
+    if (placeholders(e->ja) != placeholders(e->en))
+      ++r.placeholderBad;
   }
   return r;
 }

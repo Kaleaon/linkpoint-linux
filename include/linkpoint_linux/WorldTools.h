@@ -125,12 +125,49 @@ inline bool probeAccepted(int64_t probeGen,
   return probeGen==sessionGen && sessionGen>0; }
 inline bool destructiveAllowed(bool cap, bool confirmed){
   return cap && confirmed; }
+/* C609 repair: absent-cap UI state is encoded, not just
+ * commented -- pending probe vs unsupported read-only vs
+ * live-but-unconfirmed destructive are distinct states,
+ * and each destructive verb names its own cap (a caller
+ * cannot pass buyObject to authorise a delete). */
+enum class VerbState : int32_t {
+  ReadOnly=0, Pending=1, NeedsConfirmation=2, Enabled=3 };
+inline VerbState verbState(bool capLive, bool probePending,
+                           bool destructive, bool confirmed){
+  if(capLive)
+    return (destructive && !confirmed)
+        ? VerbState::NeedsConfirmation : VerbState::Enabled;
+  return probePending ? VerbState::Pending
+                      : VerbState::ReadOnly;
+}
+enum class DestructiveVerb : int32_t {
+  DeleteObject=0, ReturnParcelObjects=1, UnpackTempBox=2 };
+inline bool destructiveVerbAllowed(DestructiveVerb v,
+    const Capabilities& c, bool confirmed){
+  if(!confirmed) return false;
+  switch(v){
+    case DestructiveVerb::DeleteObject:
+      return c.deleteObject;
+    case DestructiveVerb::ReturnParcelObjects:
+      return c.returnParcelObjects;
+    default: return supportsSlice1Unpack(c);
+  }
+}
 /* D-C607-3 */
 enum class UnpackOutcome : int32_t {
   Unconfirmed=0, DeletedTempBox=1 };
 inline UnpackOutcome unpackOutcome(int64_t copyConfirm){
   return copyConfirm!=0 ? UnpackOutcome::DeletedTempBox
                         : UnpackOutcome::Unconfirmed; }
+/* C609: gated form -- temp box deleted only with slice1
+ * caps + explicit confirmation + copy confirmation != 0. */
+inline UnpackOutcome unpackOutcome(const Capabilities& c,
+    bool confirmed, int64_t copyConfirm){
+  return destructiveVerbAllowed(
+             DestructiveVerb::UnpackTempBox, c, confirmed)
+      ? unpackOutcome(copyConfirm)
+      : UnpackOutcome::Unconfirmed;
+}
 /* D-C607-4 */
 inline bool isForSale(int saleType){
   return saleType>=1 && saleType<=3; }
@@ -196,7 +233,7 @@ inline std::string normalizedMuteName(std::string raw){
 inline bool muteEntryValid(bool idNonZero,
     const std::string& name, MuteType type,
     bool isSelf){
-  if(isSelf && idNonZero) return false;
+  if(isSelf) return false;  // C609: by-name self too
   bool named=!normalizedMuteName(name).empty();
   if(type==MuteType::ByName) return named;
   return idNonZero || named;

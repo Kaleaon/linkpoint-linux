@@ -139,6 +139,46 @@ int main(){
     auto p = parity(cat, {"search.group.members_count",
                           "common.cancel"});
     ck("plural missing %n + misregistered", p.pluralBad, 2); }
+  /* C609 verification repairs: mixed localized+hardcoded
+   * literals, sink identifier boundary, placeholder parity. */
+  { auto r = scanSurface("messages",
+      "b->setText(tr(\"Hello\") + \" hardcoded\");\n");
+    ck("mixed concat offender", r.hardcoded, 1);
+    ck("mixed concat literal",
+       r.offenders[0].literal==" hardcoded", 1);
+    ck("mixed concat localized", r.localized, 1); }
+  { auto r = scanSurface("messages",
+      "b->setText(ok ? tr(\"Ready\") : \"Working\");\n");
+    ck("mixed ternary offender", r.hardcoded, 1);
+    ck("mixed ternary literal",
+       r.offenders[0].literal=="Working", 1); }
+  { auto r = scanSurface("messages",
+      "b->setText(lpTr(\"social\", \"Hello\") + \" tail\");\n");
+    ck("mixed lpTr offender", r.hardcoded, 1); }
+  { auto r = scanSurface("messages",
+      "x->resetText(\"Visible\"); y->mysetText(\"Also\");\n"
+      "z->setText(\"Real\");\n");
+    ck("sink substring not sink", r.hardcoded, 1);
+    ck("sink substring real literal",
+       r.offenders[0].literal=="Real", 1); }
+  { auto r = scanSurface("messages",
+      "b->setText(tr(\"Hello %1\").arg(\"World\"));\n");
+    ck("arg literal offender", r.hardcoded, 1); }
+  { std::vector<CatalogEntry> cat = {
+      {"common.cancel", "Cancel %1", "Annuler", "x %1", false}};
+    auto p = parity(cat, {"common.cancel"});
+    ck("placeholder dropped fr", p.placeholderBad, 1);
+    ck("placeholder parity not ok", p.ok(), 0); }
+  { std::vector<CatalogEntry> cat = {
+      {"inventory.bulk.selected_count", "%%n selected",
+       "%%n x", "%%n y", true}};
+    auto p = parity(cat, {"inventory.bulk.selected_count"});
+    ck("escaped percent not numerus", p.pluralBad, 1); }
+  { std::vector<CatalogEntry> cat = {
+      {"inventory.bulk.selected_count", "%%%n selected",
+       "%%%n x", "%%%n y", true}};
+    auto p = parity(cat, {"inventory.bulk.selected_count"});
+    ck("escaped plus numerus ok", p.ok(), 1); }
   ck("defects not copied", defectsNotCopied(), 1);
   ck("plan ok", planOk(1,1,1,1,1,1,1,1,1,1), 1);
   ck("plan gap fails", planOk(1,0,1,1,1,1,1,1,1,1), 0);
