@@ -1,4 +1,4 @@
-# Linkpoint Linux CI — mirror cycles 635-636.
+# Linkpoint Linux CI — mirror cycles 635-637.
 #
 # Origin: Android 7cfb4851..8003e9d5 — AGP managed-device setup
 # died on the unset testedAbi provider (Publish #588-#590), and
@@ -7,7 +7,7 @@
 # CI at all before cycle 635; cycle 636 adds the arm64 leg
 # owed from 635. Contract:
 # include/linkpoint_linux/CiTestEnvironmentPolicy.h
-# D-C635-1..4 + D-C636-1..4.
+# D-C635-1..4 + D-C636-1..4 + D-C637-1..4.
 #
 # Rules enforced here:
 #  - both tested arches are explicit matrix legs (x86_64 =
@@ -24,11 +24,16 @@
 #    Qt6 CMake package metadata) before any test runs.
 #  - no removal/install failure is swallowed.
 #
-# Honest scope: this builds/runs the Qt-free harness leg
-# (build_manifest_harness) against the labelled stub on both
-# arches. The Qt app target still needs the base linux .so
-# (U-66 pending), so no Qt app build is claimed here, and
-# arm64 is not claimed proven until CI itself runs it.
+# Cycle 637: full suite -- every *_harness target is built
+# (stub compiled once as an OBJECT library, D-C637-3) and
+# run via ctest from the source root on BOTH legs; no
+# exclusion filter, no swallowed failure (D-C637-4).
+#
+# Honest scope: this builds/runs the Qt-free harness suite
+# against the labelled stub on both arches. The Qt app
+# target still needs the base linux .so (U-66 pending), so
+# no Qt app build is claimed here, and arm64 is not
+# claimed proven until CI itself runs it.
 name: CI
 
 on:
@@ -90,8 +95,8 @@ jobs:
             -DLINKPOINT_CI_TEST=ON \
             -DLINKPOINT_TESTED_ARCH="$LINKPOINT_TESTED_ARCH"
 
-      - name: Build harness leg
-        run: cmake --build build --target build_manifest_harness -j2
+      - name: Build full harness suite
+        run: cmake --build build -j2
 
-      - name: Run harness leg
-        run: ./build/build_manifest_harness
+      - name: Run full harness suite
+        run: ctest --test-dir build --output-on-failure

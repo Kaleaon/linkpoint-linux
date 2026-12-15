@@ -80,19 +80,19 @@ int main() {
     lp_c451_manifest_string(6, &s);
     cks("canonical pin", s, "password=[REDACTED]");
     int32_t refs = -1, ok = -1;
-    ck("plan rc", lp_c451_manifest_plan(179,179,179,1,178,0,0,
+    ck("plan rc", lp_c451_manifest_plan(179,179,180,179,178,0,0,
       &refs, &ok), LP_OK);
-    ck("plan refs 359", refs, 359); ck("plan ok", ok, 1);
-    lp_c451_manifest_plan(178,178,178,1,177,0,0, &refs, &ok);
-    ck("plan c450 refs 357", refs, 357);
+    ck("plan refs 538", refs, 538); ck("plan ok", ok, 1);
+    lp_c451_manifest_plan(178,178,179,178,177,0,0, &refs, &ok);
+    ck("plan c450 refs 535", refs, 535);
     ck("plan c450 ok", ok, 1);
-    lp_c451_manifest_plan(179,178,179,1,178,0,1, &refs, &ok);
+    lp_c451_manifest_plan(179,178,180,179,178,0,1, &refs, &ok);
     ck("plan dup not ok", ok, 0);
-    lp_c451_manifest_plan(179,179,179,1,178,1,0, &refs, &ok);
+    lp_c451_manifest_plan(179,179,180,179,178,1,0, &refs, &ok);
     ck("plan missing not ok", ok, 0);
-    lp_c451_manifest_plan(179,179,178,1,178,0,0, &refs, &ok);
+    lp_c451_manifest_plan(179,179,179,179,178,0,0, &refs, &ok);
     ck("plan include-gap not ok", ok, 0);
-    ck("plan null", lp_c451_manifest_plan(179,179,179,1,178,0,0,
+    ck("plan null", lp_c451_manifest_plan(179,179,180,179,178,0,0,
       nullptr, &ok), LP_INVALID_ARGUMENT); }
   /* C449 canonical redaction: ffc5db73 house form */
   { const char* canon = nullptr;
@@ -145,12 +145,16 @@ int main() {
         b.name.compare(b.name.size() - 8, 8, "_harness") == 0)
       harness_targets++; }
   for (auto& b : incs) inc_count[b.name]++;
+  std::map<std::string, std::set<std::string>> link_toks;
+  for (auto& b : links)
+    link_toks[b.name].insert(b.tokens.begin(),
+                             b.tokens.end());
   for (auto& kv : add_count) if (kv.second > 1) duplicates++;
   ck("targets 329", (long long)adds.size(), 329);
   ck("unique targets 329", (long long)add_count.size(), 329);
   ck("duplicate targets 0", duplicates, 0);
-  ck("include refs 329", (long long)incs.size(), 329);
-  ck("link refs 1", (long long)links.size(), 1);
+  ck("include refs 330", (long long)incs.size(), 330);
+  ck("link refs 329", (long long)links.size(), 329);
   ck("harness targets 328", harness_targets, 328);
   ck("app target present", add_count.count("linkpoint"), 1);
   ck("this harness target present",
@@ -160,7 +164,7 @@ int main() {
       (int32_t)add_count.size(), (int32_t)incs.size(),
       (int32_t)links.size(), harness_targets, 0, duplicates,
       &refs, &ok);
-    ck("manifest refs 659", refs, 659);
+    ck("manifest refs 988", refs, 988);
     ck("manifest plan ok (pre source scan)", ok, 1); }
   for (auto& b : adds) {
     ck("target unique", add_count[b.name], 1);
@@ -176,8 +180,11 @@ int main() {
         if (!e) missing++;
         ck("listed source exists", e, 1); } }
     if (is_harness) {
-      ck("harness links labelled stub",
-        toks.count("tools/linkpoint_base_stub.cpp"), 1);
+      ck("harness links stub obj, not stub cpp (c637)",
+        link_toks[b.name].count(
+            "linkpoint_base_stub_obj") == 1 &&
+        toks.count("tools/linkpoint_base_stub.cpp") == 0
+          ? 1 : 0, 1);
       ck("harness lists own source",
         toks.count("tools/" + b.name + ".cpp"), 1); } }
   ck("missing sources 0", missing, 0);
@@ -464,8 +471,8 @@ int main() {
       whas("|| true"), 0);
     ck("c635 workflow strict shell",
       whas("set -euo pipefail"), 1);
-    ck("c635 workflow runs harness",
-      whas("./build/build_manifest_harness"), 1);
+    ck("c635 workflow runs harness (c637 full suite)",
+      whas("ctest --test-dir build"), 1);
     ck("c635 workflow labels pending",
       whas("U-66 pending"), 1);
     ck("c635 cmake ci option", has("LINKPOINT_CI_TEST"), 1);
@@ -645,6 +652,141 @@ int main() {
     ck("c636 abi plan missing",
       lp_c636_ciarm64_plan(1,1,1,1,1,1,1,1,1,0,&d), LP_OK);
     ck("c636 abi plan missing val", d, 0); }
+
+  /* Cycle 637: CI full-suite step (every harness
+   * ctest-registered from source root, stub OBJECT
+   * library compiled once, both legs, no exclusion). */
+  { using namespace linkpoint::ci;
+    ck("c637 canonical plan ok",
+      validateCiFullSuitePlan(kCanonicalFullSuitePlan) ==
+        CiFullSuiteVerdict::Ok ? 1 : 0, 1);
+    ck("c637 canonical harness count",
+      kCanonicalFullSuitePlan.harnessTargets, 328);
+    ck("c637 canonical registered count",
+      kCanonicalFullSuitePlan.registeredTests, 328);
+    CiFullSuitePlan plan = kCanonicalFullSuitePlan;
+    plan.registeredTests = 1;
+    ck("c637 single harness is subset",
+      validateCiFullSuitePlan(plan) ==
+        CiFullSuiteVerdict::SubsetRegistered ? 1 : 0, 1);
+    plan = kCanonicalFullSuitePlan;
+    plan.registeredTests = 329;
+    ck("c637 extra registered refused",
+      validateCiFullSuitePlan(plan) ==
+        CiFullSuiteVerdict::ExtraRegistered ? 1 : 0, 1);
+    plan = kCanonicalFullSuitePlan;
+    plan.harnessTargets = 0; plan.registeredTests = 0;
+    ck("c637 zero targets refused",
+      validateCiFullSuitePlan(plan) ==
+        CiFullSuiteVerdict::NoHarnessTargets ? 1 : 0, 1);
+    plan = kCanonicalFullSuitePlan;
+    plan.workingDirectoryIsSourceRoot = false;
+    ck("c637 build-dir workdir refused",
+      validateCiFullSuitePlan(plan) ==
+        CiFullSuiteVerdict::WrongWorkingDirectory
+          ? 1 : 0, 1);
+    plan = kCanonicalFullSuitePlan;
+    plan.stubCompiledOnce = false;
+    ck("c637 per-target stub refused",
+      validateCiFullSuitePlan(plan) ==
+        CiFullSuiteVerdict::StubRecompiledPerTarget
+          ? 1 : 0, 1);
+    plan = kCanonicalFullSuitePlan;
+    plan.exclusionFilter = true;
+    ck("c637 exclusion refused",
+      validateCiFullSuitePlan(plan) ==
+        CiFullSuiteVerdict::ExclusionFilter ? 1 : 0, 1);
+    plan = kCanonicalFullSuitePlan;
+    plan.failureSwallowed = true;
+    ck("c637 swallowed failure refused",
+      validateCiFullSuitePlan(plan) ==
+        CiFullSuiteVerdict::FailureSwallowed ? 1 : 0, 1);
+    plan = kCanonicalFullSuitePlan;
+    plan.registeredTests = 1;
+    plan.workingDirectoryIsSourceRoot = false;
+    ck("c637 subset verdict first",
+      validateCiFullSuitePlan(plan) ==
+        CiFullSuiteVerdict::SubsetRegistered ? 1 : 0, 1);
+    ck("c637 self-check", ciFullSuiteOk637() ? 1 : 0, 1);
+    ck("c637 cmake stub object library",
+      has("add_library(linkpoint_base_stub_obj OBJECT"), 1);
+    ck("c637 cmake enable testing",
+      has("enable_testing()"), 1);
+    ck("c637 cmake buildsystem targets",
+      has("BUILDSYSTEM_TARGETS"), 1);
+    ck("c637 cmake add_test", has("add_test(NAME"), 1);
+    ck("c637 cmake source-root workdir",
+      has("WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}"), 1);
+    ck("c637 cmake harness suffix filter",
+      has("\"_harness$\""), 1);
+    { int n = 0; size_t pos = 0;
+      const std::string needle =
+        "PRIVATE linkpoint_base_stub_obj)";
+      while ((pos = cm.find(needle, pos)) !=
+             std::string::npos) { n++; pos += needle.size(); }
+      ck("c637 stub obj link lines 328", n, 328); }
+    { int n = 0; size_t pos = 0;
+      const std::string needle =
+        "    tools/linkpoint_base_stub.cpp)";
+      while ((pos = cm.find(needle, pos)) !=
+             std::string::npos) { n++; pos += needle.size(); }
+      ck("c637 stub cpp listed once", n, 1); }
+    std::string wf = slurp(".github/workflows/ci.yml");
+    auto whas = [&](const char* t) {
+      return wf.find(t) != std::string::npos ? 1 : 0; };
+    ck("c637 workflow builds all",
+      whas("cmake --build build -j2"), 1);
+    ck("c637 workflow ctest full suite",
+      whas("ctest --test-dir build --output-on-failure"),
+      1);
+    ck("c637 workflow no single harness run",
+      whas("./build/build_manifest_harness"), 0);
+    ck("c637 workflow no exclude regex",
+      whas("exclude-regex"), 0);
+    ck("c637 workflow no continue on error",
+      whas("continue-on-error"), 0);
+    ck("c637 workflow no swallowed failure",
+      whas("|| true"), 0);
+    ck("c637 workflow both legs kept",
+      whas("tested_arch: arm64") &&
+      whas("fail-fast: false") ? 1 : 0, 1);
+    int64_t v = -1;
+    ck("c637 abi cycle rc",
+      lp_c637_cifullsuite_constant(1, &v), LP_OK);
+    ck("c637 abi cycle", v, 637);
+    ck("c637 abi harness count rc",
+      lp_c637_cifullsuite_constant(3, &v), LP_OK);
+    ck("c637 abi harness count", v, 328);
+    ck("c637 abi bad",
+      lp_c637_cifullsuite_constant(99, &v),
+      LP_INVALID_ARGUMENT);
+    ck("c637 abi null",
+      lp_c637_cifullsuite_constant(0, nullptr),
+      LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c637 abi string rc",
+      lp_c637_cifullsuite_string(2, &str), LP_OK);
+    cks("c637 abi string doc", str,
+      "docs/C637-CI-FULL-SUITE-PARAMETERS.md");
+    ck("c637 abi string bad",
+      lp_c637_cifullsuite_string(9, &str),
+      LP_INVALID_ARGUMENT);
+    int32_t d = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c637 abi decision rc",
+        lp_c637_cifullsuite_decision(k, &d), LP_OK);
+      ck("c637 abi decision", d, 1); }
+    ck("c637 abi decision bad",
+      lp_c637_cifullsuite_decision(9, &d),
+      LP_INVALID_ARGUMENT);
+    ck("c637 abi plan all",
+      lp_c637_cifullsuite_plan(1,1,1,1,1,1,1,1,1,1,&d),
+      LP_OK);
+    ck("c637 abi plan all val", d, 1);
+    ck("c637 abi plan missing",
+      lp_c637_cifullsuite_plan(1,1,1,1,1,1,1,1,1,0,&d),
+      LP_OK);
+    ck("c637 abi plan missing val", d, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;

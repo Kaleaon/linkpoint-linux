@@ -53063,8 +53063,11 @@ LpStatus lp_c451_manifest_plan(int32_t targets,
   missing<0||duplicates<0)
   return LP_INVALID_ARGUMENT;
  *out_refs=targets+include_refs+link_refs;
- *out_ok=unique==targets&&include_refs==targets&&
-  link_refs==1&&harness_targets==targets-1&&
+ /* c637 shape: stub OBJECT library adds one include
+  * ref; every harness + app adds one link ref. */
+ *out_ok=unique==targets&&include_refs==targets+1&&
+  link_refs==harness_targets+1&&
+  harness_targets==targets-1&&
   missing==0&&duplicates==0?1:0;
  return LP_OK;}
 LpStatus lp_c451_redaction_canonical(const char**out){
@@ -54397,3 +54400,7 @@ LpStatus lp_c636_ciarm64_constant(int32_t index,int64_t*out){if(!out)return LP_I
 LpStatus lp_c636_ciarm64_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/CiTestEnvironmentPolicy.h","build_manifest_harness","docs/C636-CI-ARM64-PARITY-PARAMETERS.md",".github/workflows/ci.yml"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c636_ciarm64_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::ci;switch(kind){case 0:{*out=ciArm64ParityOk636()?1:0;return LP_OK;}case 1:{*out=ciMatrixParity636(kCanonicalX64Leg,kCanonicalArm64Leg)?1:0;return LP_OK;}case 2:{CiMatrixLeg l=kCanonicalArm64Leg;l.qtCMakeDir=qtCMakeDirFor(TestedArch::X86_64);*out=(validateCiMatrixLeg(l)==CiMatrixVerdict::QtTripletMismatch)?1:0;return LP_OK;}case 3:{CiMatrixLeg l=kCanonicalArm64Leg;l.failFast=true;*out=(validateCiMatrixLeg(l)==CiMatrixVerdict::FailFastCancelsEvidence&&!ciMatrixParity636(kCanonicalX64Leg,kCanonicalX64Leg))?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c636_ciarm64_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+LpStatus lp_c637_cifullsuite_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,637,4,328,0};if(index<0||index>=5)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c637_cifullsuite_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/CiTestEnvironmentPolicy.h","build_manifest_harness","docs/C637-CI-FULL-SUITE-PARAMETERS.md",".github/workflows/ci.yml"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c637_cifullsuite_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::ci;switch(kind){case 0:{*out=ciFullSuiteOk637()?1:0;return LP_OK;}case 1:{CiFullSuitePlan p=kCanonicalFullSuitePlan;p.registeredTests=1;*out=(validateCiFullSuitePlan(p)==CiFullSuiteVerdict::SubsetRegistered)?1:0;return LP_OK;}case 2:{CiFullSuitePlan p=kCanonicalFullSuitePlan;p.workingDirectoryIsSourceRoot=false;*out=(validateCiFullSuitePlan(p)==CiFullSuiteVerdict::WrongWorkingDirectory)?1:0;return LP_OK;}case 3:{CiFullSuitePlan p=kCanonicalFullSuitePlan;p.stubCompiledOnce=false;*out=(validateCiFullSuitePlan(p)==CiFullSuiteVerdict::StubRecompiledPerTarget&&!kCanonicalFullSuitePlan.exclusionFilter&&!kCanonicalFullSuitePlan.failureSwallowed)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c637_cifullsuite_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}

@@ -304,4 +304,101 @@ inline bool ciArm64ParityOk636() {
                             kCanonicalX64Leg);
 }
 
+/* ---- Cycle 637: CI full-suite step ----
+ * c635/c636 CI built and ran ONE harness
+ * (build_manifest_harness); the other 327 harness
+ * targets had no CI evidence on either arch, and the
+ * full-suite step was recorded owed both cycles.
+ * Naively building all targets recompiles the labelled
+ * stub TU (54k lines, ~47 s measured) once per harness
+ * -- hours per leg -- so the stub compiles ONCE as a
+ * shared OBJECT library every harness links.
+ *  D-C637-1  Every *_harness target is registered as a
+ *            ctest test (enable_testing + add_test over
+ *            the buildsystem targets); registered count
+ *            must equal harness target count -- a subset
+ *            or an excluded harness is not full suite.
+ *  D-C637-2  Tests run with WORKING_DIRECTORY = source
+ *            root: file-reading harnesses resolve repo
+ *            paths relative to it; ctest's default build
+ *            dir would fail them for the wrong reason.
+ *  D-C637-3  The stub compiles once (OBJECT library
+ *            linkpoint_base_stub_obj) and harnesses link
+ *            it; no harness lists the stub .cpp in its
+ *            own sources (per-target recompile refused).
+ *  D-C637-4  CI builds all harness targets and runs
+ *            ctest --output-on-failure on BOTH matrix
+ *            legs; no --exclude-regex, no || true, no
+ *            continue-on-error -- a red harness fails
+ *            its leg (fail-fast stays off across legs).
+ *            Qt6/moc app + base linux .so U-66 pending;
+ *            full suite is Qt-free harness evidence. */
+enum class CiFullSuiteVerdict {
+  Ok,
+  NoHarnessTargets,
+  SubsetRegistered,
+  ExtraRegistered,
+  WrongWorkingDirectory,
+  StubRecompiledPerTarget,
+  ExclusionFilter,
+  FailureSwallowed,
+};
+
+struct CiFullSuitePlan {
+  int harnessTargets = 0;
+  int registeredTests = 0;
+  bool workingDirectoryIsSourceRoot = false;
+  bool stubCompiledOnce = false;
+  bool exclusionFilter = false;
+  bool failureSwallowed = false;
+};
+
+/* Ordered verdict (D-C637-1..4). */
+inline CiFullSuiteVerdict validateCiFullSuitePlan(
+    const CiFullSuitePlan& plan) {
+  if (plan.harnessTargets <= 0)
+    return CiFullSuiteVerdict::NoHarnessTargets;
+  if (plan.registeredTests < plan.harnessTargets)
+    return CiFullSuiteVerdict::SubsetRegistered;
+  if (plan.registeredTests > plan.harnessTargets)
+    return CiFullSuiteVerdict::ExtraRegistered;
+  if (!plan.workingDirectoryIsSourceRoot)
+    return CiFullSuiteVerdict::WrongWorkingDirectory;
+  if (!plan.stubCompiledOnce)
+    return CiFullSuiteVerdict::StubRecompiledPerTarget;
+  if (plan.exclusionFilter)
+    return CiFullSuiteVerdict::ExclusionFilter;
+  if (plan.failureSwallowed)
+    return CiFullSuiteVerdict::FailureSwallowed;
+  return CiFullSuiteVerdict::Ok;
+}
+
+inline constexpr CiFullSuitePlan kCanonicalFullSuitePlan{
+    328, 328, true, true, false, false};
+
+inline bool ciFullSuiteOk637() {
+  if (validateCiFullSuitePlan(kCanonicalFullSuitePlan) !=
+      CiFullSuiteVerdict::Ok)
+    return false;
+  CiFullSuitePlan plan = kCanonicalFullSuitePlan;
+  plan.registeredTests = 1;  // c635/c636 single harness
+  if (validateCiFullSuitePlan(plan) !=
+      CiFullSuiteVerdict::SubsetRegistered)
+    return false;
+  plan = kCanonicalFullSuitePlan;
+  plan.workingDirectoryIsSourceRoot = false;
+  if (validateCiFullSuitePlan(plan) !=
+      CiFullSuiteVerdict::WrongWorkingDirectory)
+    return false;
+  plan = kCanonicalFullSuitePlan;
+  plan.stubCompiledOnce = false;
+  if (validateCiFullSuitePlan(plan) !=
+      CiFullSuiteVerdict::StubRecompiledPerTarget)
+    return false;
+  plan = kCanonicalFullSuitePlan;
+  plan.failureSwallowed = true;
+  return validateCiFullSuitePlan(plan) ==
+      CiFullSuiteVerdict::FailureSwallowed;
+}
+
 }  // namespace linkpoint::ci

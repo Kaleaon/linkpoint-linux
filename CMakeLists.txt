@@ -186,32 +186,42 @@ else()
     endif()
 endif()
 
+# Labelled stub, compiled ONCE (cycle 637, D-C637-3):
+# the stub TU is 54k lines (~47 s); listing it in every
+# harness target recompiled it 328x per CI leg. Every
+# harness links this OBJECT library instead; no harness
+# lists tools/linkpoint_base_stub.cpp in its sources.
+add_library(linkpoint_base_stub_obj OBJECT
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(linkpoint_base_stub_obj
+    PRIVATE include)
+
 # --- Login harness (no Qt) --------------------------------------------
 # Proves the C ABI header + the shell's login call shape compile, link
 # and run against the stub. This is a LINK CHECK ONLY: the stub never
 # performs a login. The real check — harness against the real .so and
 # a live login to the local OpenSim — waits on the base export.
 add_executable(login_harness
-    tools/login_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/login_harness.cpp)
 target_include_directories(login_harness PRIVATE include)
+target_link_libraries(login_harness PRIVATE linkpoint_base_stub_obj)
 
 # --- Animesh harness (no Qt) -----------------------------------------
 # Proves the C ABI Animesh surface (U-58) compiles, links and runs
 # against the stub. Same standing as login_harness: a LINK CHECK ONLY.
 add_executable(animesh_harness
-    tools/animesh_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/animesh_harness.cpp)
 target_include_directories(animesh_harness PRIVATE include)
+target_link_libraries(animesh_harness PRIVATE linkpoint_base_stub_obj)
 
 # --- E-1 sun/moon light harness (no Qt) -----------------------------
 # Proves the C ABI E-1 light surface (design §6) compiles, links and
 # runs against the stub. Same standing as login_harness: a LINK CHECK
 # ONLY.
 add_executable(e1_light_harness
-    tools/e1_light_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/e1_light_harness.cpp)
 target_include_directories(e1_light_harness PRIVATE include)
+target_link_libraries(e1_light_harness PRIVATE linkpoint_base_stub_obj)
 
 # --- U-59 Lua scripting / automation harness (no Qt) ----------------
 # Proves the C ABI macro surface (design §14) compiles, links and
@@ -219,9 +229,9 @@ target_include_directories(e1_light_harness PRIVATE include)
 # ONLY. No Lua interpreter, no D-Bus transport, no variables /
 # conditionals / loops exist in v1 and none are probed.
 add_executable(macro_harness
-    tools/macro_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/macro_harness.cpp)
 target_include_directories(macro_harness PRIVATE include)
+target_link_libraries(macro_harness PRIVATE linkpoint_base_stub_obj)
 
 # --- Voice gate harness (no Qt) --------------------------------------
 # Proves the C ABI voice-gate surface (base 5569886f) compiles, links
@@ -229,9 +239,9 @@ target_include_directories(macro_harness PRIVATE include)
 # CHECK ONLY. The gate is a policy rule, not a call — no voice
 # engine / audio device is opened, no channel is joined.
 add_executable(voice_gate_harness
-    tools/voice_gate_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/voice_gate_harness.cpp)
 target_include_directories(voice_gate_harness PRIVATE include)
+target_link_libraries(voice_gate_harness PRIVATE linkpoint_base_stub_obj)
 
 # --- E-3 punctual (local) lights harness (no Qt) -------------------
 # Proves the C ABI E-3 light surface (design §6) compiles, links and
@@ -239,9 +249,9 @@ target_include_directories(voice_gate_harness PRIVATE include)
 # ONLY. Decode + nearby selection only — no Filament light entities,
 # no fade hysteresis, no spot shadow maps are probed.
 add_executable(e3_light_harness
-    tools/e3_light_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/e3_light_harness.cpp)
 target_include_directories(e3_light_harness PRIVATE include)
+target_link_libraries(e3_light_harness PRIVATE linkpoint_base_stub_obj)
 
 # --- U-60 text-only client mode harness (no Qt) ---------------------
 # Proves the C ABI U-60 text-mode surface (design §14) compiles,
@@ -251,9 +261,9 @@ target_include_directories(e3_light_harness PRIVATE include)
 # no TTS/STT, no gesture parse are probed (none exist in this
 # contract: the parse is base-internal, speech is shell-side).
 add_executable(u60_text_mode_harness
-    tools/u60_text_mode_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/u60_text_mode_harness.cpp)
 target_include_directories(u60_text_mode_harness PRIVATE include)
+target_link_libraries(u60_text_mode_harness PRIVATE linkpoint_base_stub_obj)
 
 # --- GPU texture memory eviction harness (no Qt) -------------------
 # Proves the C ABI eviction surface (design §6, Android
@@ -263,9 +273,9 @@ target_include_directories(u60_text_mode_harness PRIVATE include)
 # LOD resolver, no lazy flush are probed (none exist in this
 # contract, deliberately).
 add_executable(eviction_harness
-    tools/eviction_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/eviction_harness.cpp)
 target_include_directories(eviction_harness PRIVATE include)
+target_link_libraries(eviction_harness PRIVATE linkpoint_base_stub_obj)
 
 # --- U-61 camera presets + LEAP-style camera API harness (no Qt) ----
 # Proves the C ABI camera surface (design §14, base fe95aaba)
@@ -278,9 +288,9 @@ target_include_directories(eviction_harness PRIVATE include)
 # no follow-cam symbols are probed (none exist in this contract,
 # deliberately).
 add_executable(camera_harness
-    tools/camera_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/camera_harness.cpp)
 target_include_directories(camera_harness PRIVATE include)
+target_link_libraries(camera_harness PRIVATE linkpoint_base_stub_obj)
 
 # --- U-61 camera floater + FoV slider harness (no Qt) --------------
 # Proves the C ABI camera-floater surface (design §14 U-61 shell
@@ -296,9 +306,9 @@ target_include_directories(camera_harness PRIVATE include)
 # orbit controller, no follow-cam symbols are probed (none exist
 # in this contract, deliberately).
 add_executable(camera_floater_harness
-    tools/camera_floater_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/camera_floater_harness.cpp)
 target_include_directories(camera_floater_harness PRIVATE include)
+target_link_libraries(camera_floater_harness PRIVATE linkpoint_base_stub_obj)
 
 # --- E-3 punctual-light fade hysteresis harness (no Qt) -------------
 # Proves the C ABI fade surface (design §6, LIGHT_FADE_TIME =
@@ -312,9 +322,9 @@ target_include_directories(camera_floater_harness PRIVATE include)
 # No Filament light entities, no live-feed symbol are probed
 # (none exist in this contract, deliberately).
 add_executable(light_fade_harness
-    tools/light_fade_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/light_fade_harness.cpp)
 target_include_directories(light_fade_harness PRIVATE include)
+target_link_libraries(light_fade_harness PRIVATE linkpoint_base_stub_obj)
 
 # --- Mesh LOD policy harness (no Qt) ------------------------------
 # Proves the C ABI mesh LOD surface (design §6, Android
@@ -329,9 +339,9 @@ target_include_directories(light_fade_harness PRIVATE include)
 # the S1 signature-rebuild leg are follow-up, specified in
 # docs/MESH-LOD-PARAMETERS.md, not probed here.
 add_executable(mesh_lod_harness
-    tools/mesh_lod_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/mesh_lod_harness.cpp)
 target_include_directories(mesh_lod_harness PRIVATE include)
+target_link_libraries(mesh_lod_harness PRIVATE linkpoint_base_stub_obj)
 
 # LOD UI C ABI surface (mirror cycle 14, lod-ui-spec §6/§11):
 # lp_lod_json / lp_lod_capabilities_json snapshot getters +
@@ -346,9 +356,9 @@ target_include_directories(mesh_lod_harness PRIVATE include)
 # snapshot leg are follow-up, specified in
 # docs/LOD-UI-PARAMETERS.md, not probed here.
 add_executable(lod_ui_harness
-    tools/lod_ui_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/lod_ui_harness.cpp)
 target_include_directories(lod_ui_harness PRIVATE include)
+target_link_libraries(lod_ui_harness PRIVATE linkpoint_base_stub_obj)
 
 # Teleport-attempt epoch guard C ABI surface (mirror cycle 15,
 # Android s236/237): LpTeleportSessionState + attemptId,
@@ -364,9 +374,9 @@ target_include_directories(lod_ui_harness PRIVATE include)
 # follow-up, specified in docs/RETRY-TELEPORT-PARAMETERS.md,
 # not probed here.
 add_executable(teleport_harness
-    tools/teleport_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/teleport_harness.cpp)
 target_include_directories(teleport_harness PRIVATE include)
+target_link_libraries(teleport_harness PRIVATE linkpoint_base_stub_obj)
 
 # Teleport overlay C ABI surface (mirror cycle 17, the shell UI
 # layer on the cycle-15 epoch-guard pieces): LpTeleportOverlayState
@@ -383,9 +393,9 @@ target_include_directories(teleport_harness PRIVATE include)
 # follow-up, specified in docs/TELEPORT-UI-PARAMETERS.md, not
 # probed here.
 add_executable(teleport_ui_harness
-    tools/teleport_ui_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/teleport_ui_harness.cpp)
 target_include_directories(teleport_ui_harness PRIVATE include)
+target_link_libraries(teleport_ui_harness PRIVATE linkpoint_base_stub_obj)
 
 # U-62 voice moderation + AI noise suppression harness (no Qt) --------
 # Proves the C ABI U-62 surface (design §14, base remote main
@@ -405,9 +415,9 @@ target_include_directories(teleport_ui_harness PRIVATE include)
 # and the live session legs are follow-up, specified in
 # docs/U62-VOICE-MODERATION-PARAMETERS.md, not probed here.
 add_executable(u62_voice_moderation_harness
-    tools/u62_voice_moderation_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/u62_voice_moderation_harness.cpp)
 target_include_directories(u62_voice_moderation_harness PRIVATE include)
+target_link_libraries(u62_voice_moderation_harness PRIVATE linkpoint_base_stub_obj)
 
 # E-3 renderer remainder harness (no Qt) ------------------------------
 # Proves the C ABI E-3 remainder surface (design §6, Android
@@ -424,9 +434,9 @@ target_include_directories(u62_voice_moderation_harness PRIVATE include)
 # entities + the live session legs (L1-L3) are follow-up,
 # specified in docs/E3-RENDERER-REMAINDER-PARAMETERS.md.
 add_executable(e3_remainder_harness
-    tools/e3_remainder_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/e3_remainder_harness.cpp)
 target_include_directories(e3_remainder_harness PRIVATE include)
+target_link_libraries(e3_remainder_harness PRIVATE linkpoint_base_stub_obj)
 
 # U-64 in-viewer account creation harness (no Qt) ---------------------
 # Proves the C ABI U-64 surface (design §14 U-64, Windows
@@ -445,9 +455,9 @@ target_include_directories(e3_remainder_harness PRIVATE include)
 # sheets and the live legs (L1-L4) are follow-up, specified in
 # docs/U64-ACCOUNT-CREATION-PARAMETERS.md, not probed here.
 add_executable(account_creation_harness
-    tools/account_creation_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/account_creation_harness.cpp)
 target_include_directories(account_creation_harness PRIVATE include)
+target_link_libraries(account_creation_harness PRIVATE linkpoint_base_stub_obj)
 
 # U-67 recording-consent privacy flag (design §14 U-67;
 # Windows session 178 shell spec). The action + getter +
@@ -466,9 +476,9 @@ target_include_directories(account_creation_harness PRIVATE include)
 # docs/U67-RECORDING-CONSENT-PARAMETERS.md, not probed
 # here.
 add_executable(u67_recording_consent_harness
-    tools/u67_recording_consent_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/u67_recording_consent_harness.cpp)
 target_include_directories(u67_recording_consent_harness PRIVATE include)
+target_link_libraries(u67_recording_consent_harness PRIVATE linkpoint_base_stub_obj)
 
 # U-68 movement prediction + remote interpolation
 # (design §14 U-68; Windows session 179 shell spec).
@@ -496,9 +506,9 @@ target_include_directories(u67_recording_consent_harness PRIVATE include)
 # docs/U68-MOTION-INTERPOLATION-PARAMETERS.md, not
 # probed here.
 add_executable(motion_interpolation_harness
-    tools/motion_interpolation_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/motion_interpolation_harness.cpp)
 target_include_directories(motion_interpolation_harness PRIVATE include)
+target_link_libraries(motion_interpolation_harness PRIVATE linkpoint_base_stub_obj)
 
 # U-63 i18n — English / French / Japanese UI (design §14
 # U-63; core LANDED in linkpoint-base remote main
@@ -523,9 +533,9 @@ target_include_directories(motion_interpolation_harness PRIVATE include)
 # picker + XDG per-account file are specified in
 # docs/U63-I18N-PARAMETERS.md, not probed here.
 add_executable(i18n_harness
-    tools/i18n_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/i18n_harness.cpp)
 target_include_directories(i18n_harness PRIVATE include)
+target_link_libraries(i18n_harness PRIVATE linkpoint_base_stub_obj)
 
 # Spot shadows — the viewer's 2 spot shadow maps, gated by
 # RenderShadowDetail > 1 (design §6, E-3 remainder; Android
@@ -542,9 +552,9 @@ target_include_directories(i18n_harness PRIVATE include)
 # flips (prim Drawn, terrain, dome, sun) are specified in
 # docs/SPOT-SHADOWS-PARAMETERS.md, not probed here.
 add_executable(spot_shadow_harness
-    tools/spot_shadow_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/spot_shadow_harness.cpp)
 target_include_directories(spot_shadow_harness PRIVATE include)
+target_link_libraries(spot_shadow_harness PRIVATE linkpoint_base_stub_obj)
 
 # U-63 LANGUAGE-section harness (no Qt) ------------------------------
 # Mirror cycle 27: the WinUI 3 LANGUAGE section spec (Windows
@@ -563,9 +573,9 @@ target_include_directories(spot_shadow_harness PRIVATE include)
 # specified in docs/LANGUAGE-SECTION-PARAMETERS.md, not
 # probed here.
 add_executable(language_section_harness
-    tools/language_section_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/language_section_harness.cpp)
 target_include_directories(language_section_harness PRIVATE include)
+target_link_libraries(language_section_harness PRIVATE linkpoint_base_stub_obj)
 
 # U-69 streaming + priority harness (no Qt) ---------------------------
 # Mirror cycle 28: the Windows session-180 streaming spec
@@ -589,9 +599,9 @@ target_include_directories(language_section_harness PRIVATE include)
 # specified in docs/U69-ASSET-STREAMING-PARAMETERS.md,
 # not probed here.
 add_executable(streaming_harness
-    tools/streaming_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/streaming_harness.cpp)
 target_include_directories(streaming_harness PRIVATE include)
+target_link_libraries(streaming_harness PRIVATE linkpoint_base_stub_obj)
 
 # Spot projector pass harness (no Qt) -----------------------------------
 # Mirror cycle 29: the Android sessions 244/245 projector pass
@@ -611,9 +621,9 @@ target_include_directories(streaming_harness PRIVATE include)
 # is specified in docs/SPOT-PROJECTOR-PARAMETERS.md, not probed
 # here.
 add_executable(spot_projector_harness
-    tools/spot_projector_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/spot_projector_harness.cpp)
 target_include_directories(spot_projector_harness PRIVATE include)
+target_link_libraries(spot_projector_harness PRIVATE linkpoint_base_stub_obj)
 
 # U-65 Omnifilter + CmdLine harness (no Qt) ---------------------------
 # Mirror cycle 30: the landed U-65 core (linkpoint-base remote main
@@ -642,9 +652,9 @@ target_include_directories(spot_projector_harness PRIVATE include)
 # UI + notecard inventory write are specified in
 # docs/U65-OMNIFILTER-PARAMETERS.md, not probed here.
 add_executable(omnifilter_harness
-    tools/omnifilter_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/omnifilter_harness.cpp)
 target_include_directories(omnifilter_harness PRIVATE include)
+target_link_libraries(omnifilter_harness PRIVATE linkpoint_base_stub_obj)
 
 # Material pass (mirror cycle 31, E-3 remainder): the postLighting
 # term + spot-entity suppression in include/linkpoint_base.h (the
@@ -664,9 +674,9 @@ target_include_directories(omnifilter_harness PRIVATE include)
 # the light sync) is specified in docs/MATERIAL-PARAMETERS.md,
 # not probed here.
 add_executable(material_harness
-    tools/material_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/material_harness.cpp)
 target_include_directories(material_harness PRIVATE include)
+target_link_libraries(material_harness PRIVATE linkpoint_base_stub_obj)
 
 # Water fog (mirror cycle 32, E-4): camera-under-water detection +
 # the water-fog pass on objects in include/linkpoint_base.h (the
@@ -682,9 +692,9 @@ target_include_directories(material_harness PRIVATE include)
 # per-frame refog equivalent) is specified in
 # docs/E4-WATER-FOG-PARAMETERS.md, not probed here.
 add_executable(e4_water_fog_harness
-    tools/e4_water_fog_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/e4_water_fog_harness.cpp)
 target_include_directories(e4_water_fog_harness PRIVATE include)
+target_link_libraries(e4_water_fog_harness PRIVATE linkpoint_base_stub_obj)
 
 # Director (mirror cycle 33, U-66): the keyframed machinima camera in
 # include/linkpoint_base.h (the "Director" section). The pure functions
@@ -706,9 +716,9 @@ target_include_directories(e4_water_fog_harness PRIVATE include)
 # seam, format bars + rule-of-thirds overlay, undo/redo 100 steps) is
 # specified in docs/U66-DIRECTOR-PARAMETERS.md, not probed here.
 add_executable(director_harness
-    tools/director_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/director_harness.cpp)
 target_include_directories(director_harness PRIVATE include)
+target_link_libraries(director_harness PRIVATE linkpoint_base_stub_obj)
 
 # Automated bug / log reporting harness (no Qt) ---------------------
 # Mirror cycle 34 (Joe's order, Dec 1, 2026): the diagnostics
@@ -731,9 +741,9 @@ target_include_directories(director_harness PRIVATE include)
 # bug-reports/ folder under ~/.local/share/linkpoint) is
 # specified in docs/DIAGNOSTICS-PARAMETERS.md, not probed here.
 add_executable(diagnostics_harness
-    tools/diagnostics_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/diagnostics_harness.cpp)
 target_include_directories(diagnostics_harness PRIVATE include)
+target_link_libraries(diagnostics_harness PRIVATE linkpoint_base_stub_obj)
 
 # Diagnostics auto-upload context-gate harness (no Qt) --------------
 # Mirror cycle 176 (Dec 5, 2026): Android 98b61e9e "fix(diagnostics):
@@ -746,9 +756,9 @@ target_include_directories(diagnostics_harness PRIVATE include)
 # automatic) are computed by the stub for real; the session verbs
 # still fail honestly LP_NOT_LINKED (no .so, no Qt 6, no live leg).
 add_executable(diagnostics_autoupload_harness
-    tools/diagnostics_autoupload_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/diagnostics_autoupload_harness.cpp)
 target_include_directories(diagnostics_autoupload_harness PRIVATE include)
+target_link_libraries(diagnostics_autoupload_harness PRIVATE linkpoint_base_stub_obj)
 
 # 3D rendering backend selector harness (no Qt) --------------------
 # Mirror cycle 177 (Dec 5, 2026): the backend selector + probe +
@@ -770,9 +780,9 @@ target_include_directories(diagnostics_autoupload_harness PRIVATE include)
 # banner, keyed viewport re-init) is specified in
 # docs/RENDER-BACKEND-PARAMETERS.md, not probed here.
 add_executable(render_backend_harness
-    tools/render_backend_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/render_backend_harness.cpp)
 target_include_directories(render_backend_harness PRIVATE include)
+target_link_libraries(render_backend_harness PRIVATE linkpoint_base_stub_obj)
 
 # Aurora geometry / rendering parity harness (no Qt) --------------
 # Mirror cycle 178 (Dec 5, 2026): the PR #21 geometry rules in
@@ -800,9 +810,9 @@ target_include_directories(render_backend_harness PRIVATE include)
 # specified in docs/PR21-GEOMETRY-PARAMETERS.md, not
 # probed here.
 add_executable(pr21_geometry_harness
-    tools/pr21_geometry_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/pr21_geometry_harness.cpp)
 target_include_directories(pr21_geometry_harness PRIVATE include)
+target_link_libraries(pr21_geometry_harness PRIVATE linkpoint_base_stub_obj)
 
 # pr22_inventory_harness — mirror cycle 179 (Dec 5, 2026): PR #22
 # inventory consistency/mutations in include/linkpoint_base.h
@@ -825,9 +835,9 @@ target_include_directories(pr21_geometry_harness PRIVATE include)
 # Tab/Enter/Esc, resizable window, XDG config) is specified
 # in docs/PR22-INVENTORY-PARAMETERS.md, not probed here.
 add_executable(pr22_inventory_harness
-    tools/pr22_inventory_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/pr22_inventory_harness.cpp)
 target_include_directories(pr22_inventory_harness PRIVATE include)
+target_link_libraries(pr22_inventory_harness PRIVATE linkpoint_base_stub_obj)
 
 # pr23_local_region_harness — mirror cycle 180 (Dec 5, 2026): PR #23
 # on-device local region simulator in include/linkpoint_base.h
@@ -849,9 +859,9 @@ target_include_directories(pr22_inventory_harness PRIVATE include)
 # is specified in docs/PR23-LOCAL-REGION-PARAMETERS.md,
 # not probed here.
 add_executable(pr23_local_region_harness
-    tools/pr23_local_region_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/pr23_local_region_harness.cpp)
 target_include_directories(pr23_local_region_harness PRIVATE include)
+target_link_libraries(pr23_local_region_harness PRIVATE linkpoint_base_stub_obj)
 
 # Layout packs + theme support harness (no Qt) ---------------------
 # Mirror cycle 35 (Dec 1, 2026): the layout-packs + theme surface
@@ -874,9 +884,9 @@ target_include_directories(pr23_local_region_harness PRIVATE include)
 # corner/font application, LCARS void handling) is specified
 # in docs/LAYOUT-THEME-PARAMETERS.md, not probed here.
 add_executable(layout_theme_harness
-    tools/layout_theme_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/layout_theme_harness.cpp)
 target_include_directories(layout_theme_harness PRIVATE include)
+target_link_libraries(layout_theme_harness PRIVATE linkpoint_base_stub_obj)
 
 # d206_palette_harness — mirror cycle 157 (Dec 5, 2026):
 # design D206 port (W1) from Linkpoint-Android remote main
@@ -889,9 +899,9 @@ target_include_directories(layout_theme_harness PRIVATE include)
 # invented). Same standing as the other harnesses: a LINK
 # CHECK ONLY. No live leg is claimed (no .so, no Qt 6).
 add_executable(d206_palette_harness
-    tools/d206_palette_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/d206_palette_harness.cpp)
 target_include_directories(d206_palette_harness PRIVATE include)
+target_link_libraries(d206_palette_harness PRIVATE linkpoint_base_stub_obj)
 
 # d220_palette_harness — mirror cycle 234 (Dec 6, 2026):
 # design D220 port (W11) from Linkpoint-Android remote main
@@ -909,9 +919,9 @@ target_include_directories(d206_palette_harness PRIVATE include)
 # standing as the other harnesses: a LINK CHECK ONLY. No
 # live leg is claimed (no .so, no Qt 6).
 add_executable(d220_palette_harness
-    tools/d220_palette_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/d220_palette_harness.cpp)
 target_include_directories(d220_palette_harness PRIVATE include)
+target_link_libraries(d220_palette_harness PRIVATE linkpoint_base_stub_obj)
 
 # c337_theme_harness — mirror cycle 337 (Dec 8, 2026):
 # theme data from Linkpoint-Android remote commit a60b1d1c
@@ -930,9 +940,9 @@ target_include_directories(d220_palette_harness PRIVATE include)
 # cycles 338+. Same standing as the other harnesses: a
 # LINK CHECK ONLY. No live leg is claimed (no .so, no Qt 6).
 add_executable(c337_theme_harness
-    tools/c337_theme_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/c337_theme_harness.cpp)
 target_include_directories(c337_theme_harness PRIVATE include)
+target_link_libraries(c337_theme_harness PRIVATE linkpoint_base_stub_obj)
 
 # HUD attachments harness (no Qt) -----------------------------------
 # HUD expansion cycle (Dec 1, 2026): the HUD surface in
@@ -956,9 +966,9 @@ target_include_directories(c337_theme_harness PRIVATE include)
 # keyboard-first chooser / pan / zoom) is specified in
 # docs/HUD-PARAMETERS.md, not probed here.
 add_executable(hud_harness
-    tools/hud_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/hud_harness.cpp)
 target_include_directories(hud_harness PRIVATE include)
+target_link_libraries(hud_harness PRIVATE linkpoint_base_stub_obj)
 
 # Filament 1.81 upgrade harness (no Qt) -----------------------------
 # Mirror cycle 36 (Dec 1, 2026): the Filament 1.81 surface in
@@ -976,9 +986,9 @@ target_include_directories(hud_harness PRIVATE include)
 # load) is specified in docs/FILAMENT-PARAMETERS.md, not
 # probed here.
 add_executable(filament_harness
-    tools/filament_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/filament_harness.cpp)
 target_include_directories(filament_harness PRIVATE include)
+target_link_libraries(filament_harness PRIVATE linkpoint_base_stub_obj)
 
 # Script dialogs harness (no Qt) ------------------------------------
 # Mirror cycle 37 (Dec 1, 2026): the script-dialog surface in
@@ -992,9 +1002,9 @@ target_include_directories(filament_harness PRIVATE include)
 # field + Submit) is specified in
 # docs/SCRIPT-DIALOGS-PARAMETERS.md, not probed here.
 add_executable(script_dialogs_harness
-    tools/script_dialogs_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/script_dialogs_harness.cpp)
 target_include_directories(script_dialogs_harness PRIVATE include)
+target_link_libraries(script_dialogs_harness PRIVATE linkpoint_base_stub_obj)
 
 # PBR water glint + underwater-variant harness (no Qt) --------------
 # Mirror cycle 37 (Dec 1, 2026): the glint / underwater surface
@@ -1009,9 +1019,9 @@ target_include_directories(script_dialogs_harness PRIVATE include)
 # material swap) is specified in
 # docs/E4-GLINT-UNDERWATER-PARAMETERS.md, not probed here.
 add_executable(water_glint_harness
-    tools/water_glint_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/water_glint_harness.cpp)
 target_include_directories(water_glint_harness PRIVATE include)
+target_link_libraries(water_glint_harness PRIVATE linkpoint_base_stub_obj)
 
 # Sun shadows harness (no Qt) ---------------------------------------
 # Mirror cycle 39 (Dec 1, 2026): the sun-shadow surface in
@@ -1027,9 +1037,9 @@ target_include_directories(water_glint_harness PRIVATE include)
 # caster/receiver rules) is specified in
 # docs/E7-SUN-SHADOWS-PARAMETERS.md, not probed here.
 add_executable(sun_shadow_harness
-    tools/sun_shadow_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/sun_shadow_harness.cpp)
 target_include_directories(sun_shadow_harness PRIVATE include)
+target_link_libraries(sun_shadow_harness PRIVATE linkpoint_base_stub_obj)
 
 # Session-scope harness (no Qt) --------------------------------------
 # Mirror cycle 42 (Dec 1, 2026): the session-scope contract in
@@ -1046,9 +1056,9 @@ target_include_directories(sun_shadow_harness PRIVATE include)
 # session not window) is specified in
 # docs/SESSION-SCOPE-PARAMETERS.md, not probed here.
 add_executable(scope_harness
-    tools/scope_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/scope_harness.cpp)
 target_include_directories(scope_harness PRIVATE include)
+target_link_libraries(scope_harness PRIVATE linkpoint_base_stub_obj)
 
 # Accessibility pack (U-74, design §14; mirror cycle 43): the
 # five-field `# linkpoint-accessibility-settings v1` format, the
@@ -1064,9 +1074,9 @@ target_include_directories(scope_harness PRIVATE include)
 # specified in docs/U74-ACCESSIBILITY-PARAMETERS.md, not probed
 # here.
 add_executable(accessibility_harness
-    tools/accessibility_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/accessibility_harness.cpp)
 target_include_directories(accessibility_harness PRIVATE include)
+target_link_libraries(accessibility_harness PRIVATE linkpoint_base_stub_obj)
 
 # Live minimap + waypoints (U-79, design §14; mirror cycle 44):
 # the zoom spans, north-up projection, bearing + distance,
@@ -1086,9 +1096,9 @@ target_include_directories(accessibility_harness PRIVATE include)
 # text-mode MARKERS section) is specified in
 # docs/U79-MINIMAP-WAYPOINTS-PARAMETERS.md, not probed here.
 add_executable(u79_minimap_harness
-    tools/u79_minimap_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/u79_minimap_harness.cpp)
 target_include_directories(u79_minimap_harness PRIVATE include)
+target_link_libraries(u79_minimap_harness PRIVATE linkpoint_base_stub_obj)
 
 # Glow / bloom (E-5, design §6; mirror cycle 45): the twelve
 # `RenderGlow*` viewer defaults, the pure viewer formulas
@@ -1108,9 +1118,9 @@ target_include_directories(u79_minimap_harness PRIVATE include)
 # is specified in docs/E5-GLOW-BLOOM-PARAMETERS.md, not
 # probed here.
 add_executable(glow_harness
-    tools/glow_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/glow_harness.cpp)
 target_include_directories(glow_harness PRIVATE include)
+target_link_libraries(glow_harness PRIVATE linkpoint_base_stub_obj)
 
 # Area Search + permanent derender (U-51, design §14; mirror
 # cycle 50): ObjectProperties (the ObjectPropertiesFamily reply,
@@ -1139,9 +1149,9 @@ target_include_directories(glow_harness PRIVATE include)
 # XDG per-account blacklist file) is specified in
 # docs/U51-AREA-SEARCH-PARAMETERS.md, not probed here.
 add_executable(u51_area_search_harness
-    tools/u51_area_search_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/u51_area_search_harness.cpp)
 target_include_directories(u51_area_search_harness PRIVATE include)
+target_link_libraries(u51_area_search_harness PRIVATE linkpoint_base_stub_obj)
 
 # Animation Override (U-52, design §14; mirror cycle 52):
 # the 26-state AoSet model (steps + tracks + groups, the
@@ -1168,9 +1178,9 @@ target_include_directories(u51_area_search_harness PRIVATE include)
 # display) is specified in
 # docs/U52-ANIMATION-OVERRIDE-PARAMETERS.md, not probed here.
 add_executable(ao_harness
-    tools/ao_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/ao_harness.cpp)
 target_include_directories(ao_harness PRIVATE include)
+target_link_libraries(ao_harness PRIVATE linkpoint_base_stub_obj)
 
 # photo_studio_harness — U-53 Photo studio / poser (mirror cycle 53):
 # the poser override map (bone-by-bone deltas, interpolation,
@@ -1190,9 +1200,9 @@ target_include_directories(ao_harness PRIVATE include)
 # note) is specified in docs/U53-PHOTO-STUDIO-PARAMETERS.md, not
 # probed here.
 add_executable(photo_studio_harness
-    tools/photo_studio_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/photo_studio_harness.cpp)
 target_include_directories(photo_studio_harness PRIVATE include)
+target_link_libraries(photo_studio_harness PRIVATE linkpoint_base_stub_obj)
 
 # e6_ambient_harness — E-6 SH ambient / cloud shadow on objects
 # (mirror cycle 54): the split — EnvSample.ambientColor is the RAW
@@ -1216,9 +1226,9 @@ target_include_directories(photo_studio_harness PRIVATE include)
 # SH colours carry no ambient term) is specified in
 # docs/E6-SH-AMBIENT-PARAMETERS.md, not probed here.
 add_executable(e6_ambient_harness
-    tools/e6_ambient_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/e6_ambient_harness.cpp)
 target_include_directories(e6_ambient_harness PRIVATE include)
+target_link_libraries(e6_ambient_harness PRIVATE linkpoint_base_stub_obj)
 
 # amblit_harness — analytic amblit term, E-6 remainder (mirror
 # cycle 57): the pure resolver (tmpAmbient / amblitRaw /
@@ -1240,9 +1250,9 @@ target_include_directories(e6_ambient_harness PRIVATE include)
 # parameters) is specified in docs/AMBLIT-PARAMETERS.md, not
 # probed here.
 add_executable(amblit_harness
-    tools/amblit_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/amblit_harness.cpp)
 target_include_directories(amblit_harness PRIVATE include)
+target_link_libraries(amblit_harness PRIVATE linkpoint_base_stub_obj)
 
 # amblit_wiring_harness — amblit material wiring, E-6 remainder
 # (mirror cycle 59): the three pure wiring helpers computed for
@@ -1262,9 +1272,9 @@ target_include_directories(amblit_harness PRIVATE include)
 # rebuilds, Linux parameters) is specified in
 # docs/AMBLIT-PARAMETERS.md, not probed here.
 add_executable(amblit_wiring_harness
-    tools/amblit_wiring_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/amblit_wiring_harness.cpp)
 target_include_directories(amblit_wiring_harness PRIVATE include)
+target_link_libraries(amblit_wiring_harness PRIVATE linkpoint_base_stub_obj)
 
 # u54_chat_history_harness — U-54 Cross-device chat history (mirror
 # cycle 55): the C ABI conversation-id rule, row shape + validation,
@@ -1277,9 +1287,9 @@ target_include_directories(amblit_wiring_harness PRIVATE include)
 # muted/consent gating) is specified in
 # docs/U54-CHAT-HISTORY-PARAMETERS.md, not probed here.
 add_executable(u54_chat_history_harness
-    tools/u54_chat_history_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/u54_chat_history_harness.cpp)
 target_include_directories(u54_chat_history_harness PRIVATE include)
+target_link_libraries(u54_chat_history_harness PRIVATE linkpoint_base_stub_obj)
 
 # u55_game_control_harness — U-55 Game controller / joystick support
 # (mirror cycle 56): the constants + 32-bit AgentControl table
@@ -1295,9 +1305,9 @@ target_include_directories(u54_chat_history_harness PRIVATE include)
 # caps-absent/region-disabled behaviour) is specified in
 # docs/U55-GAME-CONTROL-PARAMETERS.md, not probed here.
 add_executable(u55_game_control_harness
-    tools/u55_game_control_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/u55_game_control_harness.cpp)
 target_include_directories(u55_game_control_harness PRIVATE include)
+target_link_libraries(u55_game_control_harness PRIVATE linkpoint_base_stub_obj)
 
 # material_editor_harness — live material editor state model, Phase 4
 # (mirror cycle 60): the sDefault fill, the blank-sentinel / nil-UUID
@@ -1316,9 +1326,9 @@ target_include_directories(u55_game_control_harness PRIVATE include)
 # resizable desktop window, XDG geometry) is specified in
 # docs/MATERIAL-EDITOR-PARAMETERS.md, not probed here.
 add_executable(material_editor_harness
-    tools/material_editor_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/material_editor_harness.cpp)
 target_include_directories(material_editor_harness PRIVATE include)
+target_link_libraries(material_editor_harness PRIVATE linkpoint_base_stub_obj)
 
 # u56_viewer_mode_harness — simplified / onboarding mode (U-56,
 # mirror cycle 61): the ViewerMode parse (fail-open to Extended),
@@ -1335,9 +1345,9 @@ target_include_directories(material_editor_harness PRIVATE include)
 # resizable desktop window, XDG per-account file) is specified
 # in docs/U56-SIMPLIFIED-MODE-PARAMETERS.md, not probed here.
 add_executable(u56_viewer_mode_harness
-    tools/u56_viewer_mode_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/u56_viewer_mode_harness.cpp)
 target_include_directories(u56_viewer_mode_harness PRIVATE include)
+target_link_libraries(u56_viewer_mode_harness PRIVATE linkpoint_base_stub_obj)
 
 # u57_render_harness — render-others-as / avatar complexity (U-57,
 # mirror cycle 62): the five Catznip Render-Others-As modes
@@ -1361,9 +1371,9 @@ target_include_directories(u56_viewer_mode_harness PRIVATE include)
 # imposter / silhouette draw decisions) is specified in
 # docs/U57-RENDER-OTHERS-PARAMETERS.md, not probed here.
 add_executable(u57_render_harness
-    tools/u57_render_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/u57_render_harness.cpp)
 target_include_directories(u57_render_harness PRIVATE include)
+target_link_libraries(u57_render_harness PRIVATE linkpoint_base_stub_obj)
 
 # object_media_harness — per-face media / ObjectMedia (Phase 5,
 # mirror cycle 63): the `x-mv:` version-string parse, the
@@ -1381,9 +1391,9 @@ target_include_directories(u57_render_harness PRIVATE include)
 # state is session-only) is specified in
 # docs/OBJECT-MEDIA-PARAMETERS.md, not probed here.
 add_executable(object_media_harness
-    tools/object_media_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/object_media_harness.cpp)
 target_include_directories(object_media_harness PRIVATE include)
+target_link_libraries(object_media_harness PRIVATE linkpoint_base_stub_obj)
 
 # media_playback_harness — ObjectMedia playback (Phase 5,
 # mirror cycle 67): the pure resolver (nextPowerOfTwo /
@@ -1402,9 +1412,9 @@ target_include_directories(object_media_harness PRIVATE include)
 # XDG config) is specified in
 # docs/MEDIA-PLAYBACK-PARAMETERS.md, not probed here.
 add_executable(media_playback_harness
-    tools/media_playback_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/media_playback_harness.cpp)
 target_include_directories(media_playback_harness PRIVATE include)
+target_link_libraries(media_playback_harness PRIVATE linkpoint_base_stub_obj)
 
 # voice_signaling_harness — Phase 5 voice signaling (U-10) +
 # moderation/processing session half (U-62), mirror cycle 69:
@@ -1424,9 +1434,9 @@ target_include_directories(media_playback_harness PRIVATE include)
 # window, XDG config) are specified in
 # docs/VOICE-SIGNALING-PARAMETERS.md, not probed here.
 add_executable(voice_signaling_harness
-    tools/voice_signaling_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/voice_signaling_harness.cpp)
 target_include_directories(voice_signaling_harness PRIVATE include)
+target_link_libraries(voice_signaling_harness PRIVATE linkpoint_base_stub_obj)
 
 # u32_voice_engine_harness — U-32 voice media engine (design §6/§14),
 # mirror cycle 70: the pure APM resolver (LpVoiceApmConfig +
@@ -1443,9 +1453,9 @@ target_include_directories(voice_signaling_harness PRIVATE include)
 # keyboard-first, no voice UI yet) is specified in
 # docs/U32-VOICE-ENGINE-PARAMETERS.md, not probed here.
 add_executable(u32_voice_engine_harness
-    tools/u32_voice_engine_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/u32_voice_engine_harness.cpp)
 target_include_directories(u32_voice_engine_harness PRIVATE include)
+target_link_libraries(u32_voice_engine_harness PRIVATE linkpoint_base_stub_obj)
 
 # xr_seam_harness — Phase 6 XR spike step 1, the XR seam (design §9 /
 # §14 U-33), mirror cycle 71: the pure XrCameraRig resolvers
@@ -1462,9 +1472,9 @@ target_include_directories(u32_voice_engine_harness PRIVATE include)
 # live legs are specified in docs/XR-SEAM-PARAMETERS.md, not probed
 # here.
 add_executable(xr_seam_harness
-    tools/xr_seam_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/xr_seam_harness.cpp)
 target_include_directories(xr_seam_harness PRIVATE include)
+target_link_libraries(xr_seam_harness PRIVATE linkpoint_base_stub_obj)
 
 # cycle73_harness — mirror cycle 73 (Dec 2, 2026): the U-32 voice
 # media engine ADAPTER contract (AndroidWebRtcVoiceEngine.kt,
@@ -1478,9 +1488,9 @@ target_include_directories(xr_seam_harness PRIVATE include)
 # docs/U32-VOICE-ENGINE-PARAMETERS.md,
 # docs/DIAGNOSTICS-PARAMETERS.md and docs/XR-SEAM-PARAMETERS.md.
 add_executable(cycle73_harness
-    tools/cycle73_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/cycle73_harness.cpp)
 target_include_directories(cycle73_harness PRIVATE include)
+target_link_libraries(cycle73_harness PRIVATE linkpoint_base_stub_obj)
 
 # cycle74_harness — mirror cycle 74 (Dec 2, 2026): SLurl link +
 # coordinate parsing in the login and teleport flows (Android
@@ -1498,9 +1508,9 @@ target_include_directories(cycle73_harness PRIVATE include)
 # labels) and the live legs are specified in
 # docs/SLURL-PARAMETERS.md, not probed here.
 add_executable(cycle74_harness
-    tools/cycle74_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/cycle74_harness.cpp)
 target_include_directories(cycle74_harness PRIVATE include)
+target_link_libraries(cycle74_harness PRIVATE linkpoint_base_stub_obj)
 
 # cycle75_harness — mirror cycle 75 (Dec 2, 2026): streaming
 # cache infrastructure (Android remote main 5de41303). The pure
@@ -1515,9 +1525,9 @@ target_include_directories(cycle74_harness PRIVATE include)
 # page, XDG cache root) and the live legs are specified in
 # docs/CACHE-PARAMETERS.md, not probed here.
 add_executable(cycle75_harness
-    tools/cycle75_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/cycle75_harness.cpp)
 target_include_directories(cycle75_harness PRIVATE include)
+target_link_libraries(cycle75_harness PRIVATE linkpoint_base_stub_obj)
 
 # cycle76_harness — mirror cycle 76 (Dec 2, 2026): self-update
 # (Android remote main 93fcd098). The pure update helpers
@@ -1534,9 +1544,9 @@ target_include_directories(cycle75_harness PRIVATE include)
 # download dir) and the live legs are specified in
 # docs/U76-SELF-UPDATE-PARAMETERS.md, not probed here.
 add_executable(cycle76_harness
-    tools/cycle76_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/cycle76_harness.cpp)
 target_include_directories(cycle76_harness PRIVATE include)
+target_link_libraries(cycle76_harness PRIVATE linkpoint_base_stub_obj)
 
 # payment_harness — mirror cycle 77 (Dec 2, 2026): confirmed L$
 # payment modal, PayPriceReply support, and tappable balance
@@ -1557,9 +1567,9 @@ target_include_directories(cycle76_harness PRIVATE include)
 # probed here. NO real L$ transfer leg — sending real money
 # is Joe-gated.
 add_executable(payment_harness
-    tools/payment_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/payment_harness.cpp)
 target_include_directories(payment_harness PRIVATE include)
+target_link_libraries(payment_harness PRIVATE linkpoint_base_stub_obj)
 
 # world_hud_harness — mirror cycle 78 (Dec 2, 2026): World HUD
 # accessibility + input focus (Android remote main 8c719052f,
@@ -1578,9 +1588,9 @@ target_include_directories(payment_harness PRIVATE include)
 # live legs are specified in
 # docs/WORLD-HUD-A11Y-PARAMETERS.md, not probed here.
 add_executable(world_hud_harness
-    tools/world_hud_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/world_hud_harness.cpp)
 target_include_directories(world_hud_harness PRIVATE include)
+target_link_libraries(world_hud_harness PRIVATE linkpoint_base_stub_obj)
 
 # pr7_a11y_harness — mirror cycle 81 (Dec 2, 2026): PR #7 map tile
 # grid / radar spatial summary / logo & crystal accessibility +
@@ -1596,9 +1606,9 @@ target_include_directories(world_hud_harness PRIVATE include)
 # keyboard-first, XDG config) and the live legs are specified in
 # docs/PR7-A11Y-PARAMETERS.md, not probed here.
 add_executable(pr7_a11y_harness
-    tools/pr7_a11y_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/pr7_a11y_harness.cpp)
 target_include_directories(pr7_a11y_harness PRIVATE include)
+target_link_libraries(pr7_a11y_harness PRIVATE linkpoint_base_stub_obj)
 
 # pr5_group_harness — mirror cycle 82 (Dec 2, 2026): PR #5 group
 # chat sessions / group notices / interactive pending offer cards
@@ -1613,9 +1623,9 @@ target_include_directories(pr7_a11y_harness PRIVATE include)
 # sheet, keyboard-first, XDG config) and the live legs are specified
 # in docs/PR5-GROUP-CHAT-PARAMETERS.md, not probed here.
 add_executable(pr5_group_harness
-    tools/pr5_group_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/pr5_group_harness.cpp)
 target_include_directories(pr5_group_harness PRIVATE include)
+target_link_libraries(pr5_group_harness PRIVATE linkpoint_base_stub_obj)
 
 # pr15_inventory_harness — mirror cycle 83 (Dec 2, 2026): PR #15
 # AISv3 inventory mutations + item actions in InventoryScreen
@@ -1634,9 +1644,9 @@ target_include_directories(pr5_group_harness PRIVATE include)
 # keyboard-first, XDG config) and the live legs are specified
 # in docs/PR15-INVENTORY-PARAMETERS.md, not probed here.
 add_executable(pr15_inventory_harness
-    tools/pr15_inventory_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/pr15_inventory_harness.cpp)
 target_include_directories(pr15_inventory_harness PRIVATE include)
+target_link_libraries(pr15_inventory_harness PRIVATE linkpoint_base_stub_obj)
 
 # diagnostics_popup_harness — mirror cycle 84 (Dec 2, 2026): PR #20
 # post-crash GitHub "Send bug report" popup on LoginScreen
@@ -1655,9 +1665,9 @@ target_include_directories(pr15_inventory_harness PRIVATE include)
 # specified in docs/DIAGNOSTICS-POPUP-PARAMETERS.md, not probed
 # here.
 add_executable(diagnostics_popup_harness
-    tools/diagnostics_popup_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/diagnostics_popup_harness.cpp)
 target_include_directories(diagnostics_popup_harness PRIVATE include)
+target_link_libraries(diagnostics_popup_harness PRIVATE linkpoint_base_stub_obj)
 
 # water_prim_harness — mirror cycle 85 (Dec 2, 2026): Killer Frost
 # water prims, render-decision half (Android remote main 0fb524a8;
@@ -1675,9 +1685,9 @@ target_include_directories(diagnostics_popup_harness PRIVATE include)
 # live legs are specified in docs/WATER-PRIMS-PARAMETERS.md, not
 # probed here.
 add_executable(water_prim_harness
-    tools/water_prim_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/water_prim_harness.cpp)
 target_include_directories(water_prim_harness PRIVATE include)
+target_link_libraries(water_prim_harness PRIVATE linkpoint_base_stub_obj)
 
 # water_draw_harness — mirror cycle 87 (Dec 2, 2026): Killer Frost
 # water prims, draw half (Android remote main 7e523fd1; decision
@@ -1695,9 +1705,9 @@ target_include_directories(water_prim_harness PRIVATE include)
 # waterLevel) and the live legs are specified in
 # docs/WATER-PRIMS-DRAW-PARAMETERS.md, not probed here.
 add_executable(water_draw_harness
-    tools/water_draw_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/water_draw_harness.cpp)
 target_include_directories(water_draw_harness PRIVATE include)
+target_link_libraries(water_draw_harness PRIVATE linkpoint_base_stub_obj)
 
 # water_wall_harness — mirror cycle 88 (Dec 2, 2026): Killer Frost
 # water prims, finite-box side walls (Android remote main
@@ -1715,9 +1725,9 @@ target_include_directories(water_draw_harness PRIVATE include)
 # fog by the prim's own water) and the live leg L-WPD-7 are
 # specified in docs/WATER-WALL-PARAMETERS.md, not probed here.
 add_executable(water_wall_harness
-    tools/water_wall_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/water_wall_harness.cpp)
 target_include_directories(water_wall_harness PRIVATE include)
+target_link_libraries(water_wall_harness PRIVATE linkpoint_base_stub_obj)
 
 # displacer_harness — mirror cycle 89 (Dec 2, 2026): Killer Frost
 # water prims, displacer cuts of region + prim water (Android
@@ -1738,9 +1748,9 @@ target_include_directories(water_wall_harness PRIVATE include)
 # specified in docs/WATER-PRIMS-DISPLACER-PARAMETERS.md,
 # not probed here.
 add_executable(displacer_harness
-    tools/displacer_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/displacer_harness.cpp)
 target_include_directories(displacer_harness PRIVATE include)
+target_link_libraries(displacer_harness PRIVATE linkpoint_base_stub_obj)
 
 # pr18_payment_group_harness — mirror cycle 86 (Dec 2, 2026): PR #18
 # payment post-merge regressions (Android remote main 15ea10ce;
@@ -1759,9 +1769,9 @@ target_include_directories(displacer_harness PRIVATE include)
 # specified in docs/PR18-PAYMENT-GROUP-PARAMETERS.md, not
 # probed here.
 add_executable(pr18_payment_group_harness
-    tools/pr18_payment_group_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/pr18_payment_group_harness.cpp)
 target_include_directories(pr18_payment_group_harness PRIVATE include)
+target_link_libraries(pr18_payment_group_harness PRIVATE linkpoint_base_stub_obj)
 
 # pr12_a11y_harness — mirror cycle 90 (Dec 3, 2026): PR #12
 # accessible form controls + live-region semantics (Android
@@ -1780,9 +1790,9 @@ target_include_directories(pr18_payment_group_harness PRIVATE include)
 # specified in docs/PR12-A11Y-FORM-CONTROLS-PARAMETERS.md,
 # not probed here.
 add_executable(pr12_a11y_harness
-    tools/pr12_a11y_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/pr12_a11y_harness.cpp)
 target_include_directories(pr12_a11y_harness PRIVATE include)
+target_link_libraries(pr12_a11y_harness PRIVATE linkpoint_base_stub_obj)
 
 # water_envmap_harness — mirror cycle 91 (Dec 3, 2026): Killer
 # Frost water prims, reflections cubemap bind for prim water
@@ -1803,9 +1813,9 @@ target_include_directories(pr12_a11y_harness PRIVATE include)
 # probed here. The underwater variant is explicitly NOT in
 # this commit and is not mirrored here.
 add_executable(water_envmap_harness
-    tools/water_envmap_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/water_envmap_harness.cpp)
 target_include_directories(water_envmap_harness PRIVATE include)
+target_link_libraries(water_envmap_harness PRIVATE linkpoint_base_stub_obj)
 
 # water_underwater_harness — mirror cycle 92 (Dec 3, 2026): Killer
 # Frost water prims, underwater variant when the eye drops below a
@@ -1825,9 +1835,9 @@ target_include_directories(water_envmap_harness PRIVATE include)
 # legs L-WPD-16–L-WPD-20 are specified in
 # docs/WATER-PRIMS-UNDERWATER-PARAMETERS.md, not probed here.
 add_executable(water_underwater_harness
-    tools/water_underwater_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/water_underwater_harness.cpp)
 target_include_directories(water_underwater_harness PRIVATE include)
+target_link_libraries(water_underwater_harness PRIVATE linkpoint_base_stub_obj)
 
 # cubemap_source_harness — mirror cycle 93 (Dec 3, 2026):
 # reflections cubemap source, the live texture feed for the
@@ -1846,9 +1856,9 @@ target_include_directories(water_underwater_harness PRIVATE include)
 # L-WPD-21–L-WPD-25 are specified in
 # docs/REFLECTIONS-CUBEMAP-SOURCE-PARAMETERS.md, not probed here.
 add_executable(cubemap_source_harness
-    tools/cubemap_source_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/cubemap_source_harness.cpp)
 target_include_directories(cubemap_source_harness PRIVATE include)
+target_link_libraries(cubemap_source_harness PRIVATE linkpoint_base_stub_obj)
 
 # swo_keys_harness — mirror cycle 94 (Dec 3, 2026):
 # S/W/O renderer keys on prim water (Android remote main
@@ -1861,9 +1871,9 @@ target_include_directories(cubemap_source_harness PRIVATE include)
 # until the base exports the ABI. Same standing as the
 # other harnesses: a LINK CHECK ONLY. No .mat change.
 add_executable(swo_keys_harness
-    tools/swo_keys_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/swo_keys_harness.cpp)
 target_include_directories(swo_keys_harness PRIVATE include)
+target_link_libraries(swo_keys_harness PRIVATE linkpoint_base_stub_obj)
 
 # uwavedir_consumer_harness — mirror cycle 95 (Dec 3, 2026):
 # C94-1 lit-program uWaveDir uniforms + normal-map scroll —
@@ -1878,9 +1888,9 @@ target_include_directories(swo_keys_harness PRIVATE include)
 # standing as the other harnesses: a LINK CHECK ONLY.
 # No .mat change, no Qt 6 build.
 add_executable(uwavedir_consumer_harness
-    tools/uwavedir_consumer_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/uwavedir_consumer_harness.cpp)
 target_include_directories(uwavedir_consumer_harness PRIVATE include)
+target_link_libraries(uwavedir_consumer_harness PRIVATE linkpoint_base_stub_obj)
 
 # turbulence_harness — mirror cycle 96 (Dec 3, 2026):
 # T turbulence on prim water (Android remote main
@@ -1900,9 +1910,9 @@ target_include_directories(uwavedir_consumer_harness PRIVATE include)
 # build. CI NOTE (session 314): CI #42 + Publish #65
 # FAILED on 20ed5243 — recorded, not diagnosed here.
 add_executable(turbulence_harness
-    tools/turbulence_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/turbulence_harness.cpp)
 target_include_directories(turbulence_harness PRIVATE include)
+target_link_libraries(turbulence_harness PRIVATE linkpoint_base_stub_obj)
 
 # analytic_fallback_harness — mirror cycle 97 (Dec 3, 2026):
 # analytic four-wave fallback on prim water (Android remote
@@ -1922,9 +1932,9 @@ target_include_directories(turbulence_harness PRIVATE include)
 # water.mat did NOT change on the trunk this cycle (the
 # analytic branch is already in 20ed5243); no Qt 6 build.
 add_executable(analytic_fallback_harness
-    tools/analytic_fallback_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/analytic_fallback_harness.cpp)
 target_include_directories(analytic_fallback_harness PRIVATE include)
+target_link_libraries(analytic_fallback_harness PRIVATE linkpoint_base_stub_obj)
 
 # mesh_sculpt_supply_harness — mirror cycle 104 (Dec 3, 2026):
 # Killer Frost water prims, mesh/sculpt prim supply
@@ -1943,9 +1953,9 @@ target_include_directories(analytic_fallback_harness PRIVATE include)
 # until the base exports the ABI. Same standing as the other
 # harnesses: a LINK CHECK ONLY. No Qt 6 build.
 add_executable(mesh_sculpt_supply_harness
-    tools/mesh_sculpt_supply_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/mesh_sculpt_supply_harness.cpp)
 target_include_directories(mesh_sculpt_supply_harness PRIVATE include)
+target_link_libraries(mesh_sculpt_supply_harness PRIVATE linkpoint_base_stub_obj)
 
 # dynamic_waves_harness — mirror cycle 105 (Dec 3, 2026):
 # Killer Frost water prims, Y dynamic waves (Android remote
@@ -1964,9 +1974,9 @@ target_include_directories(mesh_sculpt_supply_harness PRIVATE include)
 # trunk this cycle (the uDynamicWaves declaration + both gate
 # lines); no Qt 6 build.
 add_executable(dynamic_waves_harness
-    tools/dynamic_waves_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/dynamic_waves_harness.cpp)
 target_include_directories(dynamic_waves_harness PRIVATE include)
+target_link_libraries(dynamic_waves_harness PRIVATE linkpoint_base_stub_obj)
 
 # caustics_harness — mirror cycle 109 (Dec 3, 2026):
 # Killer Frost water prims, C caustics shimmer on the
@@ -1986,9 +1996,9 @@ target_include_directories(dynamic_waves_harness PRIVATE include)
 # uCaustics declaration + the two fragment lines); no Qt 6
 # build.
 add_executable(caustics_harness
-    tools/caustics_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/caustics_harness.cpp)
 target_include_directories(caustics_harness PRIVATE include)
+target_link_libraries(caustics_harness PRIVATE linkpoint_base_stub_obj)
 
 # tpv_harness — mirror cycle 110 (Dec 3, 2026):
 # TPV 3-gap fix (Android remote main 41e8d244 + follow-up
@@ -2005,9 +2015,9 @@ target_include_directories(caustics_harness PRIVATE include)
 # Same standing as the other harnesses: a LINK CHECK ONLY.
 # No Qt 6 build.
 add_executable(tpv_harness
-    tools/tpv_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/tpv_harness.cpp)
 target_include_directories(tpv_harness PRIVATE include)
+target_link_libraries(tpv_harness PRIVATE linkpoint_base_stub_obj)
 
 # v_volumetric_harness — mirror cycle 111 (Dec 3, 2026):
 # Killer Frost water prims, V volumetric lighting —
@@ -2030,9 +2040,9 @@ target_include_directories(tpv_harness PRIVATE include)
 # (the uLightDir + uVolumetric declarations and the
 # gate/term/modulation lines); no Qt 6 build.
 add_executable(v_volumetric_harness
-    tools/v_volumetric_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/v_volumetric_harness.cpp)
 target_include_directories(v_volumetric_harness PRIVATE include)
+target_link_libraries(v_volumetric_harness PRIVATE linkpoint_base_stub_obj)
 
 # r_d_p_refraction_harness — mirror cycle 112 (Dec 3, 2026):
 # Killer Frost water prims, R/D/P refraction resolution —
@@ -2052,9 +2062,9 @@ target_include_directories(v_volumetric_harness PRIVATE include)
 # as the other harnesses: a LINK CHECK ONLY. No .mat
 # change, no filamat recompile; no Qt 6 build.
 add_executable(r_d_p_refraction_harness
-    tools/r_d_p_refraction_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/r_d_p_refraction_harness.cpp)
 target_include_directories(r_d_p_refraction_harness PRIVATE include)
+target_link_libraries(r_d_p_refraction_harness PRIVATE linkpoint_base_stub_obj)
 
 # preset_groups_harness — mirror cycle 115 (Dec 3, 2026):
 # Collapsible preset groups in the appearance picker —
@@ -2071,9 +2081,9 @@ target_include_directories(r_d_p_refraction_harness PRIVATE include)
 # No Qt 6 build; the expanded mask is session-only
 # (rememberSaveable), never persisted to theme.json.
 add_executable(preset_groups_harness
-    tools/preset_groups_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/preset_groups_harness.cpp)
 target_include_directories(preset_groups_harness PRIVATE include)
+target_link_libraries(preset_groups_harness PRIVATE linkpoint_base_stub_obj)
 
 # render_settings_harness — mirror cycle 116 (Dec 3, 2026):
 # Render settings from Android remote main 6bb511b5 (render-settings
@@ -2089,9 +2099,9 @@ target_include_directories(preset_groups_harness PRIVATE include)
 # is deliberately NOT declared — the live gate is
 # lp_vsync_should_render_frame.
 add_executable(render_settings_harness
-    tools/render_settings_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/render_settings_harness.cpp)
 target_include_directories(render_settings_harness PRIVATE include)
+target_link_libraries(render_settings_harness PRIVATE linkpoint_base_stub_obj)
 
 # water_target_harness — mirror cycle 117 (Dec 3, 2026):
 # Water render-target pass scaffold from Android remote main
@@ -2110,9 +2120,9 @@ target_include_directories(render_settings_harness PRIVATE include)
 # samples it (11b5e5d2); the consumption contract + harness
 # live in the water_refraction_harness target below.
 add_executable(water_target_harness
-    tools/water_target_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/water_target_harness.cpp)
 target_include_directories(water_target_harness PRIVATE include)
+target_link_libraries(water_target_harness PRIVATE linkpoint_base_stub_obj)
 
 # water_refraction_harness — mirror cycle 118 (Dec 3, 2026):
 # Screen-space refraction consumption from Android remote
@@ -2132,9 +2142,9 @@ target_include_directories(water_target_harness PRIVATE include)
 # standing as the other harnesses: a LINK CHECK ONLY.
 # No Qt 6 build.
 add_executable(water_refraction_harness
-    tools/water_refraction_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/water_refraction_harness.cpp)
 target_include_directories(water_refraction_harness PRIVATE include)
+target_link_libraries(water_refraction_harness PRIVATE linkpoint_base_stub_obj)
 
 # per_eye_refraction_harness — mirror cycle 119 (Dec 3, 2026):
 # Per-eye refraction pass for the stereoscopic preview from
@@ -2153,9 +2163,9 @@ target_include_directories(water_refraction_harness PRIVATE include)
 # open items, not checks. Same standing as the other
 # harnesses: a LINK CHECK ONLY. No Qt 6 build.
 add_executable(per_eye_refraction_harness
-    tools/per_eye_refraction_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/per_eye_refraction_harness.cpp)
 target_include_directories(per_eye_refraction_harness PRIVATE include)
+target_link_libraries(per_eye_refraction_harness PRIVATE linkpoint_base_stub_obj)
 
 # asset_upload_harness — mirror cycle 120 (Dec 3, 2026):
 # Asset upload workflow (Local Asset Upload Studio) from
@@ -2177,9 +2187,9 @@ target_include_directories(per_eye_refraction_harness PRIVATE include)
 # computed). Same standing as the other harnesses: a LINK
 # CHECK ONLY. No Qt 6 build.
 add_executable(asset_upload_harness
-    tools/asset_upload_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/asset_upload_harness.cpp)
 target_include_directories(asset_upload_harness PRIVATE include)
+target_link_libraries(asset_upload_harness PRIVATE linkpoint_base_stub_obj)
 
 # o1_layout_harness — mirror cycle 122 (Dec 3, 2026):
 # O1 layout-model core (dock / panel-registry / per-pack
@@ -2191,9 +2201,9 @@ target_include_directories(asset_upload_harness PRIVATE include)
 # the real .so must reproduce number-for-number. Same standing
 # as the other harnesses: a LINK CHECK ONLY. No Qt 6 build.
 add_executable(o1_layout_harness
-    tools/o1_layout_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/o1_layout_harness.cpp)
 target_include_directories(o1_layout_harness PRIVATE include)
+target_link_libraries(o1_layout_harness PRIVATE linkpoint_base_stub_obj)
 
 # gamepad_harness — mirror cycle 123 (Dec 3, 2026):
 # gamepad controller mapping visualizer from
@@ -2208,9 +2218,9 @@ target_include_directories(o1_layout_harness PRIVATE include)
 # Same standing as the other harnesses: a LINK CHECK ONLY.
 # No Qt 6 build.
 add_executable(gamepad_harness
-    tools/gamepad_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/gamepad_harness.cpp)
 target_include_directories(gamepad_harness PRIVATE include)
+target_link_libraries(gamepad_harness PRIVATE linkpoint_base_stub_obj)
 
 # o2_docked_harness — mirror cycle 125 (Dec 4, 2026):
 # O2 docked session window (the Swing adapter over the O1
@@ -2227,9 +2237,9 @@ target_include_directories(gamepad_harness PRIVATE include)
 # number-for-number. Same standing as the other harnesses:
 # a LINK CHECK ONLY. No Qt 6 build.
 add_executable(o2_docked_harness
-    tools/o2_docked_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/o2_docked_harness.cpp)
 target_include_directories(o2_docked_harness PRIVATE include)
+target_link_libraries(o2_docked_harness PRIVATE linkpoint_base_stub_obj)
 
 # o5_layout_harness — mirror cycle 131 (Dec 4, 2026):
 # O5 layout-pack switcher (the in-app pack switch, live, no
@@ -2246,9 +2256,9 @@ target_include_directories(o2_docked_harness PRIVATE include)
 # reproduce number-for-number. Same standing as the other
 # harnesses: a LINK CHECK ONLY. No Qt 6 build.
 add_executable(o5_layout_harness
-    tools/o5_layout_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/o5_layout_harness.cpp)
 target_include_directories(o5_layout_harness PRIVATE include)
+target_link_libraries(o5_layout_harness PRIVATE linkpoint_base_stub_obj)
 
 # tone_mapping_harness — mirror cycle 132 (Dec 4, 2026):
 # Refraction-pass tone-mapping / post-processing fix from
@@ -2270,9 +2280,9 @@ target_include_directories(o5_layout_harness PRIVATE include)
 # standing as the other harnesses: a LINK CHECK ONLY.
 # No Qt 6 build.
 add_executable(tone_mapping_harness
-    tools/tone_mapping_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/tone_mapping_harness.cpp)
 target_include_directories(tone_mapping_harness PRIVATE include)
+target_link_libraries(tone_mapping_harness PRIVATE linkpoint_base_stub_obj)
 
 # anim_slerp_harness — mirror cycle 133 (Dec 4, 2026):
 # .anim rotation interpolation (slerp) from Linkpoint-Android
@@ -2288,9 +2298,9 @@ target_include_directories(tone_mapping_harness PRIVATE include)
 # directly). Same standing as the other harnesses: a LINK
 # CHECK ONLY. No Qt 6 build.
 add_executable(anim_slerp_harness
-    tools/anim_slerp_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/anim_slerp_harness.cpp)
 target_include_directories(anim_slerp_harness PRIVATE include)
+target_link_libraries(anim_slerp_harness PRIVATE linkpoint_base_stub_obj)
 
 # perf_harness — mirror cycle 136 (Dec 4, 2026):
 # "perf: optimize memory management and texture sampling"
@@ -2306,9 +2316,9 @@ target_include_directories(anim_slerp_harness PRIVATE include)
 # the base export lands. Same standing as the other
 # harnesses: a LINK CHECK ONLY. No Qt 6 build.
 add_executable(perf_harness
-    tools/perf_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/perf_harness.cpp)
 target_include_directories(perf_harness PRIVATE include)
+target_link_libraries(perf_harness PRIVATE linkpoint_base_stub_obj)
 
 # modernization_137_harness — mirror cycle 137 (Dec 4, 2026):
 # linkpoint-pc remote main e044a841 ("Modernization
@@ -2324,9 +2334,9 @@ target_include_directories(perf_harness PRIVATE include)
 # no new session verbs in this cycle. Same standing as the
 # other harnesses: a LINK CHECK ONLY. No Qt 6 build.
 add_executable(modernization_137_harness
-    tools/modernization_137_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/modernization_137_harness.cpp)
 target_include_directories(modernization_137_harness PRIVATE include)
+target_link_libraries(modernization_137_harness PRIVATE linkpoint_base_stub_obj)
 
 # o7a_slice1_harness — mirror cycle 138 (Dec 4, 2026):
 # linkpoint-pc remote main be19cf5b ("Modernization pass 2:
@@ -2341,9 +2351,9 @@ target_include_directories(modernization_137_harness PRIVATE include)
 # filesystem operation and runs for real too. Same standing
 # as the other harnesses: a LINK CHECK ONLY. No Qt 6 build.
 add_executable(o7a_slice1_harness
-    tools/o7a_slice1_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/o7a_slice1_harness.cpp)
 target_include_directories(o7a_slice1_harness PRIVATE include)
+target_link_libraries(o7a_slice1_harness PRIVATE linkpoint_base_stub_obj)
 
 # chat_modernisation_harness — mirror cycle 139 (Dec 4, 2026):
 # linkpoint-pc remote main be19cf5b ("Modernization pass 2:
@@ -2358,9 +2368,9 @@ target_include_directories(o7a_slice1_harness PRIVATE include)
 # standing as the other harnesses: a LINK CHECK ONLY.
 # No Qt 6 build.
 add_executable(chat_modernisation_harness
-    tools/chat_modernisation_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/chat_modernisation_harness.cpp)
 target_include_directories(chat_modernisation_harness PRIVATE include)
+target_link_libraries(chat_modernisation_harness PRIVATE linkpoint_base_stub_obj)
 
 # inventory_favourites_harness — mirror cycle 140 (Dec 4, 2026):
 # linkpoint-pc remote main be19cf5b ("Modernization pass 2:
@@ -2375,9 +2385,9 @@ target_include_directories(chat_modernisation_harness PRIVATE include)
 # for real too. Same standing as the other harnesses: a
 # LINK CHECK ONLY. No Qt 6 build.
 add_executable(inventory_favourites_harness
-    tools/inventory_favourites_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/inventory_favourites_harness.cpp)
 target_include_directories(inventory_favourites_harness PRIVATE include)
+target_link_libraries(inventory_favourites_harness PRIVATE linkpoint_base_stub_obj)
 
 # minimap_rings_harness — mirror cycle 141 (Dec 4, 2026):
 # linkpoint-pc remote main be19cf5b ("Modernization pass 2:
@@ -2392,9 +2402,9 @@ target_include_directories(inventory_favourites_harness PRIVATE include)
 # session verb in this section. Same standing as the other
 # harnesses: a LINK CHECK ONLY. No Qt 6 build.
 add_executable(minimap_rings_harness
-    tools/minimap_rings_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/minimap_rings_harness.cpp)
 target_include_directories(minimap_rings_harness PRIVATE include)
+target_link_libraries(minimap_rings_harness PRIVATE linkpoint_base_stub_obj)
 
 # adaptive_quality_harness — mirror cycle 142 (Dec 4, 2026):
 # linkpoint-pc remote main be19cf5b ("Modernization pass 2:
@@ -2414,9 +2424,9 @@ target_include_directories(minimap_rings_harness PRIVATE include)
 # standing as the other harnesses: a LINK CHECK ONLY.
 # No Qt 6 build.
 add_executable(adaptive_quality_harness
-    tools/adaptive_quality_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/adaptive_quality_harness.cpp)
 target_include_directories(adaptive_quality_harness PRIVATE include)
+target_link_libraries(adaptive_quality_harness PRIVATE linkpoint_base_stub_obj)
 
 # i18n_catalogue_harness — mirror cycle 143 (Dec 4, 2026):
 # WinUI 3 shell bootstrap (linkpoint-pc remote main 9c58556e):
@@ -2430,9 +2440,9 @@ target_include_directories(adaptive_quality_harness PRIVATE include)
 # src/main.cpp really installs the translator. Same standing as the
 # other harnesses: a CATALOGUE CHECK ONLY. No Qt 6 build.
 add_executable(i18n_catalogue_harness
-    tools/i18n_catalogue_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/i18n_catalogue_harness.cpp)
 target_include_directories(i18n_catalogue_harness PRIVATE include)
+target_link_libraries(i18n_catalogue_harness PRIVATE linkpoint_base_stub_obj)
 
 # font_scale_harness — mirror cycle 144 (Dec 4, 2026):
 # be19cf5b slice 6 whole-UI font scaling (PcUiFontScale):
@@ -2446,9 +2456,9 @@ target_include_directories(i18n_catalogue_harness PRIVATE include)
 # built — no Qt 6 on this VM. Same standing as the other
 # harnesses: a CONTRACT CHECK ONLY. No Qt 6 build.
 add_executable(font_scale_harness
-    tools/font_scale_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/font_scale_harness.cpp)
 target_include_directories(font_scale_harness PRIVATE include)
+target_link_libraries(font_scale_harness PRIVATE linkpoint_base_stub_obj)
 
 # o4_panels_harness — mirror cycle 145 (Dec 4, 2026):
 # be19cf5b slice 7 (LAST slice) O4 panel migrations +
@@ -2469,9 +2479,9 @@ target_include_directories(font_scale_harness PRIVATE include)
 # standing as the other harnesses: a CONTRACT CHECK ONLY.
 # No Qt 6 build.
 add_executable(o4_panels_harness
-    tools/o4_panels_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/o4_panels_harness.cpp)
 target_include_directories(o4_panels_harness PRIVATE include)
+target_link_libraries(o4_panels_harness PRIVATE linkpoint_base_stub_obj)
 
 # ci65_fix_harness — mirror cycle 151 (Dec 4, 2026):
 # Android CI #65 fix (b5d51ec9): Gestures chip wiring (tool
@@ -2486,9 +2496,9 @@ target_include_directories(o4_panels_harness PRIVATE include)
 # not built — no Qt 6 on this VM. Same standing as the other
 # harnesses: a CONTRACT CHECK ONLY. No Qt 6 build.
 add_executable(ci65_fix_harness
-    tools/ci65_fix_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/ci65_fix_harness.cpp)
 target_include_directories(ci65_fix_harness PRIVATE include)
+target_link_libraries(ci65_fix_harness PRIVATE linkpoint_base_stub_obj)
 
 # anim_constraints_harness — mirror cycle 175 (Dec 5, 2026):
 # Android e62cc9fb ".anim joint constraints — POINT/PLANE solver,
@@ -2504,9 +2514,9 @@ target_include_directories(ci65_fix_harness PRIVATE include)
 # and the base has NO exported C ABI yet. Same standing as the
 # other harnesses: a CONTRACT CHECK ONLY. No Qt 6 build.
 add_executable(anim_constraints_harness
-    tools/anim_constraints_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/anim_constraints_harness.cpp)
 target_include_directories(anim_constraints_harness PRIVATE include)
+target_link_libraries(anim_constraints_harness PRIVATE linkpoint_base_stub_obj)
 
 # aurora_god_rays_harness — mirror cycle 181 (Dec 5, 2026):
 # Android c6c98df0 "feat(graphics): add atmospheric aurora and
@@ -2521,9 +2531,9 @@ target_include_directories(anim_constraints_harness PRIVATE include)
 # standing as the other harnesses: a CONTRACT CHECK ONLY.
 # No Qt 6 build, no Filament on this VM.
 add_executable(aurora_god_rays_harness
-    tools/aurora_god_rays_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/aurora_god_rays_harness.cpp)
 target_include_directories(aurora_god_rays_harness PRIVATE include)
+target_link_libraries(aurora_god_rays_harness PRIVATE linkpoint_base_stub_obj)
 
 # signer_gate_harness — mirror cycle 183 (Dec 5, 2026):
 # Android 76a562ab "feat(update): signer-match gate before install
@@ -2539,9 +2549,9 @@ target_include_directories(aurora_god_rays_harness PRIVATE include)
 # No Qt 6 build, no Filament on this VM, no package-signature
 # verifier invented (see docs/SIGNER-GATE-PARAMETERS.md).
 add_executable(signer_gate_harness
-    tools/signer_gate_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/signer_gate_harness.cpp)
 target_include_directories(signer_gate_harness PRIVATE include)
+target_link_libraries(signer_gate_harness PRIVATE linkpoint_base_stub_obj)
 
 # radar_parity_harness — mirror cycle 184 (Dec 5, 2026):
 # Android c1c850b5 "feat(chat): add slash command support to
@@ -2556,9 +2566,9 @@ target_include_directories(signer_gate_harness PRIVATE include)
 # CONTRACT CHECK ONLY. No Qt 6 build, no Filament on this VM,
 # no live leg (see docs/RADAR-PARITY-PARAMETERS.md).
 add_executable(radar_parity_harness
-    tools/radar_parity_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/radar_parity_harness.cpp)
 target_include_directories(radar_parity_harness PRIVATE include)
+target_link_libraries(radar_parity_harness PRIVATE linkpoint_base_stub_obj)
 
 # pipeline_harness — mirror cycle 185 (Dec 5, 2026):
 # Android c6c98df0 "feat(graphics): add atmospheric aurora and
@@ -2576,9 +2586,9 @@ target_include_directories(radar_parity_harness PRIVATE include)
 # No Qt 6 build, no Filament on this VM, no live leg (see
 # docs/ADAPTIVE-PIPELINE-PARAMETERS.md).
 add_executable(pipeline_harness
-    tools/pipeline_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/pipeline_harness.cpp)
 target_include_directories(pipeline_harness PRIVATE include)
+target_link_libraries(pipeline_harness PRIVATE linkpoint_base_stub_obj)
 
 # joystick_harness — mirror cycle 338 (Dec 8, 2026):
 # Android a60b1d1c movement preferences + VirtualTouchJoystick.
@@ -2589,9 +2599,9 @@ target_include_directories(pipeline_harness PRIVATE include)
 # CONTRACT CHECK ONLY. No Qt 6 build, no Filament on this VM,
 # no live leg (see docs/C338-JOYSTICK-PARAMETERS.md).
 add_executable(joystick_harness
-    tools/joystick_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/joystick_harness.cpp)
 target_include_directories(joystick_harness PRIVATE include)
+target_link_libraries(joystick_harness PRIVATE linkpoint_base_stub_obj)
 
 # d261_ao_harness — mirror cycle 339 (Dec 8, 2026):
 # Android a60b1d1c D261 client-side Animation Overrider (landed
@@ -2602,9 +2612,9 @@ target_include_directories(joystick_harness PRIVATE include)
 # harnesses: a CONTRACT CHECK ONLY. No Qt 6 build, no Filament
 # on this VM, no live leg (see docs/C339-AO-PARAMETERS.md).
 add_executable(d261_ao_harness
-    tools/d261_ao_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/d261_ao_harness.cpp)
 target_include_directories(d261_ao_harness PRIVATE include)
+target_link_libraries(d261_ao_harness PRIVATE linkpoint_base_stub_obj)
 
 # savedaccounts_harness — mirror cycle 341 (Dec 8, 2026):
 # Android a60b1d1c SavedAccountProfiles (saved accounts on login).
@@ -2615,9 +2625,9 @@ target_include_directories(d261_ao_harness PRIVATE include)
 # CHECK ONLY. No Qt 6 build, no Filament on this VM, no live leg
 # (see docs/C341-SAVEDACCOUNTS-PARAMETERS.md).
 add_executable(savedaccounts_harness
-    tools/savedaccounts_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/savedaccounts_harness.cpp)
 target_include_directories(savedaccounts_harness PRIVATE include)
+target_link_libraries(savedaccounts_harness PRIVATE linkpoint_base_stub_obj)
 
 # shopping_tools_harness — mirror cycle 342 (Dec 9, 2026):
 # Android a60b1d1c InventoryShoppingToolsUi (Quick Unpacker +
@@ -2630,9 +2640,9 @@ target_include_directories(savedaccounts_harness PRIVATE include)
 # Filament on this VM, no live leg (see
 # docs/C342-SHOPPING-TOOLS-PARAMETERS.md).
 add_executable(shopping_tools_harness
-    tools/shopping_tools_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/shopping_tools_harness.cpp)
 target_include_directories(shopping_tools_harness PRIVATE include)
+target_link_libraries(shopping_tools_harness PRIVATE linkpoint_base_stub_obj)
 
 # chatlog_harness — mirror cycle 340 (Dec 8, 2026):
 # Android a60b1d1c ChatLogStore (chat-log filter + plain-text
@@ -2643,9 +2653,9 @@ target_include_directories(shopping_tools_harness PRIVATE include)
 # CHECK ONLY. No Qt 6 build, no Filament on this VM, no live leg
 # (see docs/C340-CHATLOG-PARAMETERS.md).
 add_executable(chatlog_harness
-    tools/chatlog_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/chatlog_harness.cpp)
 target_include_directories(chatlog_harness PRIVATE include)
+target_link_libraries(chatlog_harness PRIVATE linkpoint_base_stub_obj)
 
 # presence_logs_harness — mirror cycle 343 (Dec 9, 2026):
 # Android a60b1d1c PresenceAndLogsUi (presence chip + settings
@@ -2659,9 +2669,9 @@ target_include_directories(chatlog_harness PRIVATE include)
 # build, no Filament on this VM, no live leg (see
 # docs/C343-PRESENCE-LOGS-PARAMETERS.md).
 add_executable(presence_logs_harness
-    tools/presence_logs_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/presence_logs_harness.cpp)
 target_include_directories(presence_logs_harness PRIVATE include)
+target_link_libraries(presence_logs_harness PRIVATE linkpoint_base_stub_obj)
 
 # quickprefs_harness — mirror cycle 344 (Dec 9, 2026):
 # Android a60b1d1c QuickPrefsDrawer (presence quick bar + movement
@@ -2675,9 +2685,9 @@ target_include_directories(presence_logs_harness PRIVATE include)
 # CHECK ONLY. No Qt 6 build, no Filament on this VM, no live leg
 # (see docs/C344-QUICKPREFS-PARAMETERS.md).
 add_executable(quickprefs_harness
-    tools/quickprefs_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/quickprefs_harness.cpp)
 target_include_directories(quickprefs_harness PRIVATE include)
+target_link_libraries(quickprefs_harness PRIVATE linkpoint_base_stub_obj)
 
 # worldscreen_dispatch_harness — mirror cycle 346 (Dec 9, 2026):
 # Android a60b1d1c WorldScreen rework, movement-dispatch half
@@ -2691,9 +2701,9 @@ target_include_directories(quickprefs_harness PRIVATE include)
 # on this VM, no live leg (see
 # docs/C346-WORLDSCREEN-DISPATCH-PARAMETERS.md).
 add_executable(worldscreen_dispatch_harness
-    tools/worldscreen_dispatch_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/worldscreen_dispatch_harness.cpp)
 target_include_directories(worldscreen_dispatch_harness PRIVATE include)
+target_link_libraries(worldscreen_dispatch_harness PRIVATE linkpoint_base_stub_obj)
 
 # worldscreen_chrome_harness — mirror cycle 347 (Dec 9, 2026):
 # Android a60b1d1c WorldScreen rework, chrome half W5–W9
@@ -2710,9 +2720,9 @@ target_include_directories(worldscreen_dispatch_harness PRIVATE include)
 # VM, no live leg (see
 # docs/C347-WORLDSCREEN-CHROME-PARAMETERS.md).
 add_executable(worldscreen_chrome_harness
-    tools/worldscreen_chrome_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/worldscreen_chrome_harness.cpp)
 target_include_directories(worldscreen_chrome_harness PRIVATE include)
+target_link_libraries(worldscreen_chrome_harness PRIVATE linkpoint_base_stub_obj)
 
 # navchrome_harness — mirror cycle 348 (Dec 9, 2026):
 # Android a60b1d1c 4-new-packs NavChrome branches
@@ -2726,9 +2736,9 @@ target_include_directories(worldscreen_chrome_harness PRIVATE include)
 # No Qt 6 build, no Filament on this VM, no live leg (see
 # docs/C348-NAVCHROME-PARAMETERS.md).
 add_executable(navchrome_harness
-    tools/navchrome_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/navchrome_harness.cpp)
 target_include_directories(navchrome_harness PRIVATE include)
+target_link_libraries(navchrome_harness PRIVATE linkpoint_base_stub_obj)
 
 # settingsthemestyle_harness — mirror cycle 349 (Dec 9, 2026):
 # Android a60b1d1c R1 SettingsThemeStyle 4-new-pack branches
@@ -2740,9 +2750,9 @@ target_include_directories(navchrome_harness PRIVATE include)
 # ONLY. No Qt 6 build, no Filament on this VM, no live leg (see
 # docs/C349-SETTINGSTHEMESTYLE-PARAMETERS.md).
 add_executable(settingsthemestyle_harness
-    tools/settingsthemestyle_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/settingsthemestyle_harness.cpp)
 target_include_directories(settingsthemestyle_harness PRIVATE include)
+target_link_libraries(settingsthemestyle_harness PRIVATE linkpoint_base_stub_obj)
 
 # peoplescreens_harness — mirror cycle 351 (Dec 9, 2026):
 # Android a60b1d1c R3 PeopleScreens RadarScreen 4-pack style
@@ -2755,9 +2765,9 @@ target_include_directories(settingsthemestyle_harness PRIVATE include)
 # CONTRACT CHECK ONLY. No Qt 6 build, no Filament on this
 # VM, no live leg (see docs/C351-PEOPLESCREENS-PARAMETERS.md).
 add_executable(peoplescreens_harness
-    tools/peoplescreens_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/peoplescreens_harness.cpp)
 target_include_directories(peoplescreens_harness PRIVATE include)
+target_link_libraries(peoplescreens_harness PRIVATE linkpoint_base_stub_obj)
 
 # morescreens_harness — mirror cycle 352 (Dec 9, 2026):
 # Android a60b1d1c R4 MoreScreens More-hub rework 4-pack style
@@ -2771,9 +2781,9 @@ target_include_directories(peoplescreens_harness PRIVATE include)
 # Qt 6 build, no Filament on this VM, no live leg (see
 # docs/C352-MORESCREENS-PARAMETERS.md).
 add_executable(morescreens_harness
-    tools/morescreens_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/morescreens_harness.cpp)
 target_include_directories(morescreens_harness PRIVATE include)
+target_link_libraries(morescreens_harness PRIVATE linkpoint_base_stub_obj)
 
 # designpackshells_harness — mirror cycle 353 (Dec 9, 2026):
 # Android a60b1d1c R5 DesignPackShells (NEW file, +991/-0) +
@@ -2789,9 +2799,9 @@ target_include_directories(morescreens_harness PRIVATE include)
 # ONLY. No Qt 6 build, no Filament on this VM, no live leg
 # (see docs/C353-DESIGNPACKSHELLS-PARAMETERS.md).
 add_executable(designpackshells_harness
-    tools/designpackshells_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/designpackshells_harness.cpp)
 target_include_directories(designpackshells_harness PRIVATE include)
+target_link_libraries(designpackshells_harness PRIVATE linkpoint_base_stub_obj)
 
 # c354_notecard_locomotion_harness — mirror cycle 354 (Dec 9, 2026):
 # Android a60b1d1c D261 follow-ups: NotecardEncoder (Linden text
@@ -2805,9 +2815,9 @@ target_include_directories(designpackshells_harness PRIVATE include)
 # CHECK ONLY. No Qt 6 build, no Filament on this VM, no live leg
 # (see docs/C354-NOTECARD-LOCOMOTION-PARAMETERS.md).
 add_executable(c354_notecard_locomotion_harness
-    tools/c354_notecard_locomotion_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/c354_notecard_locomotion_harness.cpp)
 target_include_directories(c354_notecard_locomotion_harness PRIVATE include)
+target_link_libraries(c354_notecard_locomotion_harness PRIVATE linkpoint_base_stub_obj)
 
 # appearancepicker_harness — mirror cycle 350 (Dec 9, 2026):
 # Android a60b1d1c R2 AppearancePicker wireframe preview
@@ -2822,9 +2832,9 @@ target_include_directories(c354_notecard_locomotion_harness PRIVATE include)
 # Filament on this VM, no live leg (see
 # docs/C350-APPEARANCEPICKER-PARAMETERS.md).
 add_executable(appearancepicker_harness
-    tools/appearancepicker_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/appearancepicker_harness.cpp)
 target_include_directories(appearancepicker_harness PRIVATE include)
+target_link_libraries(appearancepicker_harness PRIVATE linkpoint_base_stub_obj)
 
 # activecontent_harness — mirror cycle 357 (Dec 9, 2026):
 # Android a60b1d1c activeContent dispatcher (Tab enum +
@@ -2839,9 +2849,9 @@ target_include_directories(appearancepicker_harness PRIVATE include)
 # build, no Filament on this VM, no live leg (see
 # docs/C357-ACTIVECONTENT-PARAMETERS.md).
 add_executable(activecontent_harness
-    tools/activecontent_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/activecontent_harness.cpp)
 target_include_directories(activecontent_harness PRIVATE include)
+target_link_libraries(activecontent_harness PRIVATE linkpoint_base_stub_obj)
 
 # loginheader_harness — mirror cycle 358 (Dec 9, 2026):
 # Android a60b1d1c LoginScreen NavChrome login headers
@@ -2859,9 +2869,9 @@ target_include_directories(activecontent_harness PRIVATE include)
 # build, no Filament on this VM, no live leg (see
 # docs/C358-LOGINHEADER-PARAMETERS.md).
 add_executable(loginheader_harness
-    tools/loginheader_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/loginheader_harness.cpp)
 target_include_directories(loginheader_harness PRIVATE include)
+target_link_libraries(loginheader_harness PRIVATE linkpoint_base_stub_obj)
 
 # materials_harness — mirror cycle 369 (Dec 9, 2026):
 # Android 853f4c00 materials/renderer half — depth culling +
@@ -2875,9 +2885,9 @@ target_include_directories(loginheader_harness PRIVATE include)
 # a CONTRACT CHECK ONLY. No Qt 6 build, no Filament on
 # this VM, no live leg (see docs/C369-MATERIALS-PARAMETERS.md).
 add_executable(materials_harness
-    tools/materials_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/materials_harness.cpp)
 target_include_directories(materials_harness PRIVATE include)
+target_link_libraries(materials_harness PRIVATE linkpoint_base_stub_obj)
 
 # c370_theme_harness — mirror cycle 370 (Dec 9, 2026):
 # Android 853f4c00 theme-data half — 5 new palettes (56),
@@ -2888,9 +2898,9 @@ target_include_directories(materials_harness PRIVATE include)
 # ONLY. No Qt 6 build, no Filament on this VM, no live
 # leg (see docs/C370-THEME-PARAMETERS.md).
 add_executable(c370_theme_harness
-    tools/c370_theme_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/c370_theme_harness.cpp)
 target_include_directories(c370_theme_harness PRIVATE include)
+target_link_libraries(c370_theme_harness PRIVATE linkpoint_base_stub_obj)
 
 # sky_world_domain_harness — mirror cycle 414 (Dec 10, 2026):
 # Android 96331384 sky elements device -> world vertex domain
@@ -2900,9 +2910,9 @@ target_include_directories(c370_theme_harness PRIVATE include)
 # (D-C414-1). CONTRACT CHECK ONLY (see
 # docs/C414-SKY-WORLD-DOMAIN-PARAMETERS.md).
 add_executable(sky_world_domain_harness
-    tools/sky_world_domain_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/sky_world_domain_harness.cpp)
 target_include_directories(sky_world_domain_harness PRIVATE include)
+target_link_libraries(sky_world_domain_harness PRIVATE linkpoint_base_stub_obj)
 
 # camera_rig_coupling_harness — mirror cycle 415 (Dec 10, 2026):
 # Android 96331384 CameraRig coupling (coupled Follow/Mouselook
@@ -2912,9 +2922,9 @@ target_include_directories(sky_world_domain_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C415-CAMERA-RIG-COUPLING-PARAMETERS.md).
 add_executable(camera_rig_coupling_harness
-    tools/camera_rig_coupling_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/camera_rig_coupling_harness.cpp)
 target_include_directories(camera_rig_coupling_harness PRIVATE include)
+target_link_libraries(camera_rig_coupling_harness PRIVATE linkpoint_base_stub_obj)
 
 # render_stats_hud_harness — mirror cycle 416 (Dec 10, 2026):
 # Android b3e3f113 compact render-stats HUD toggle (Prefs
@@ -2925,9 +2935,9 @@ target_include_directories(camera_rig_coupling_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C416-RENDER-STATS-HUD-PARAMETERS.md).
 add_executable(render_stats_hud_harness
-    tools/render_stats_hud_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/render_stats_hud_harness.cpp)
 target_include_directories(render_stats_hud_harness PRIVATE include)
+target_link_libraries(render_stats_hud_harness PRIVATE linkpoint_base_stub_obj)
 
 # cinematic_look_harness — mirror cycle 417 (Dec 10, 2026):
 # Android 087c87c7 CinematicLook core contract
@@ -2938,9 +2948,9 @@ target_include_directories(render_stats_hud_harness PRIVATE include)
 # verb (D-C417-1). CONTRACT CHECK ONLY (see
 # docs/C417-CINEMATIC-LOOK-PARAMETERS.md).
 add_executable(cinematic_look_harness
-    tools/cinematic_look_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/cinematic_look_harness.cpp)
 target_include_directories(cinematic_look_harness PRIVATE include)
+target_link_libraries(cinematic_look_harness PRIVATE linkpoint_base_stub_obj)
 
 # mfa_hardening_harness — mirror cycle 418 (Dec 10, 2026):
 # Android PR64 e46dd861 MFA hardening (sanitizeMfaToken
@@ -2952,9 +2962,9 @@ target_include_directories(cinematic_look_harness PRIVATE include)
 # session/persistence verb (D-C418-1). CONTRACT CHECK ONLY
 # (see docs/C418-MFA-HARDENING-PARAMETERS.md).
 add_executable(mfa_hardening_harness
-    tools/mfa_hardening_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/mfa_hardening_harness.cpp)
 target_include_directories(mfa_hardening_harness PRIVATE include)
+target_link_libraries(mfa_hardening_harness PRIVATE linkpoint_base_stub_obj)
 
 # voice_parity_harness — mirror cycle 419 (Dec 10, 2026):
 # Android PR62 facb66d0 WebRTC voice parity (TURN cache +
@@ -2966,9 +2976,9 @@ target_include_directories(mfa_hardening_harness PRIVATE include)
 # session/peer/audio verb (D-C419-1). CONTRACT CHECK ONLY
 # (see docs/C419-VOICE-PARITY-PARAMETERS.md).
 add_executable(voice_parity_harness
-    tools/voice_parity_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/voice_parity_harness.cpp)
 target_include_directories(voice_parity_harness PRIVATE include)
+target_link_libraries(voice_parity_harness PRIVATE linkpoint_base_stub_obj)
 
 # wearable_resolution_harness — mirror cycle 420 (Dec 10, 2026):
 # Android d9639795 wearable type/slot resolution (WearableType
@@ -2979,9 +2989,9 @@ target_include_directories(voice_parity_harness PRIVATE include)
 # (D-C420-1). CONTRACT CHECK ONLY
 # (see docs/C420-WEARABLE-RESOLUTION-PARAMETERS.md).
 add_executable(wearable_resolution_harness
-    tools/wearable_resolution_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/wearable_resolution_harness.cpp)
 target_include_directories(wearable_resolution_harness PRIVATE include)
+target_link_libraries(wearable_resolution_harness PRIVATE linkpoint_base_stub_obj)
 
 # wearable_reconciliation_harness — mirror cycle 421 (Dec 10,
 # 2026): Android d5c1e82b wearable reconciliation delta onto
@@ -2992,9 +3002,9 @@ target_include_directories(wearable_resolution_harness PRIVATE include)
 # session/circuit verb (D-C421-1). CONTRACT CHECK ONLY
 # (see docs/C421-WEARABLE-RECONCILIATION-PARAMETERS.md).
 add_executable(wearable_reconciliation_harness
-    tools/wearable_reconciliation_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/wearable_reconciliation_harness.cpp)
 target_include_directories(wearable_reconciliation_harness PRIVATE include)
+target_link_libraries(wearable_reconciliation_harness PRIVATE linkpoint_base_stub_obj)
 
 # agent_wearables_cof_sync_harness — mirror cycle 422
 # (Dec 10, 2026): Android 16c129fb PR #69 delta on
@@ -3006,9 +3016,9 @@ target_include_directories(wearable_reconciliation_harness PRIVATE include)
 # session/circuit/AIS verb (D-C422-2). CONTRACT CHECK
 # ONLY (see docs/C422-AGENT-WEARABLES-COF-SYNC-PARAMETERS.md).
 add_executable(agent_wearables_cof_sync_harness
-    tools/agent_wearables_cof_sync_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/agent_wearables_cof_sync_harness.cpp)
 target_include_directories(agent_wearables_cof_sync_harness PRIVATE include)
+target_link_libraries(agent_wearables_cof_sync_harness PRIVATE linkpoint_base_stub_obj)
 
 # agent_wearables_foundation_harness — mirror cycle 423
 # (Dec 10, 2026): Android 46ea14d6 PR #59 foundation
@@ -3020,9 +3030,9 @@ target_include_directories(agent_wearables_cof_sync_harness PRIVATE include)
 # (D-C423-2). CONTRACT CHECK ONLY (see
 # docs/C423-AGENT-WEARABLES-FOUNDATION-PARAMETERS.md).
 add_executable(agent_wearables_foundation_harness
-    tools/agent_wearables_foundation_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/agent_wearables_foundation_harness.cpp)
 target_include_directories(agent_wearables_foundation_harness PRIVATE include)
+target_link_libraries(agent_wearables_foundation_harness PRIVATE linkpoint_base_stub_obj)
 
 # network_handover_harness — mirror cycle 424
 # (Dec 10, 2026): Android cd1ee016 PR #72 network
@@ -3035,9 +3045,9 @@ target_include_directories(agent_wearables_foundation_harness PRIVATE include)
 # session verb (D-C424-1). CONTRACT CHECK ONLY (see
 # docs/C424-NETWORK-HANDOVER-PARAMETERS.md).
 add_executable(network_handover_harness
-    tools/network_handover_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/network_handover_harness.cpp)
 target_include_directories(network_handover_harness PRIVATE include)
+target_link_libraries(network_handover_harness PRIVATE linkpoint_base_stub_obj)
 
 # notecard_bc1_harness — mirror cycle 425 (Dec 10,
 # 2026): linkpoint-base ecf69357 BC-1 canonical
@@ -3049,9 +3059,9 @@ target_include_directories(network_handover_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C425-NOTECARD-BC1-PARAMETERS.md).
 add_executable(notecard_bc1_harness
-    tools/notecard_bc1_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/notecard_bc1_harness.cpp)
 target_include_directories(notecard_bc1_harness PRIVATE include)
+target_link_libraries(notecard_bc1_harness PRIVATE linkpoint_base_stub_obj)
 
 # background_session_harness — mirror cycle 426
 # (Dec 10, 2026): Android e2584fd5 sub-chunk A background
@@ -3062,9 +3072,9 @@ target_include_directories(notecard_bc1_harness PRIVATE include)
 # session/socket verb (D-C426-1). CONTRACT CHECK ONLY
 # (see docs/C426-BACKGROUND-SESSION-PARAMETERS.md).
 add_executable(background_session_harness
-    tools/background_session_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/background_session_harness.cpp)
 target_include_directories(background_session_harness PRIVATE include)
+target_link_libraries(background_session_harness PRIVATE linkpoint_base_stub_obj)
 
 # renderer_crash_safety_harness — mirror cycle 427
 # (Dec 10, 2026): Android e2584fd5 sub-chunk B renderer
@@ -3076,9 +3086,9 @@ target_include_directories(background_session_harness PRIVATE include)
 # CHECK ONLY (see
 # docs/C427-RENDERER-CRASH-SAFETY-PARAMETERS.md).
 add_executable(renderer_crash_safety_harness
-    tools/renderer_crash_safety_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/renderer_crash_safety_harness.cpp)
 target_include_directories(renderer_crash_safety_harness PRIVATE include)
+target_link_libraries(renderer_crash_safety_harness PRIVATE linkpoint_base_stub_obj)
 
 # safe_list_item_harness — mirror cycle 428
 # (Dec 10, 2026): Android e2584fd5 sub-chunk C #55
@@ -3087,9 +3097,9 @@ target_include_directories(renderer_crash_safety_harness PRIVATE include)
 # Qt/session/socket verb (D-C428-1). CONTRACT CHECK
 # ONLY (see docs/C428-SAFE-LIST-ITEM-PARAMETERS.md).
 add_executable(safe_list_item_harness
-    tools/safe_list_item_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/safe_list_item_harness.cpp)
 target_include_directories(safe_list_item_harness PRIVATE include)
+target_link_libraries(safe_list_item_harness PRIVATE linkpoint_base_stub_obj)
 
 # gpu_skinning_harness — mirror cycle 429
 # (Dec 10, 2026): Android PR73 bc125f74 GPU skinning
@@ -3099,9 +3109,9 @@ target_include_directories(safe_list_item_harness PRIVATE include)
 # CHECK ONLY (see
 # docs/C429-GPU-SKINNING-PARAMETERS.md).
 add_executable(gpu_skinning_harness
-    tools/gpu_skinning_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/gpu_skinning_harness.cpp)
 target_include_directories(gpu_skinning_harness PRIVATE include)
+target_link_libraries(gpu_skinning_harness PRIVATE linkpoint_base_stub_obj)
 
 # capability_gone_harness — mirror cycle 430
 # (Dec 10, 2026): Android 4fb59a32 seed/ExtEnvironment
@@ -3110,9 +3120,9 @@ target_include_directories(gpu_skinning_harness PRIVATE include)
 # verb (D-C430-1). CONTRACT CHECK ONLY (see
 # docs/C430-CAPABILITY-GONE-PARAMETERS.md).
 add_executable(capability_gone_harness
-    tools/capability_gone_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/capability_gone_harness.cpp)
 target_include_directories(capability_gone_harness PRIVATE include)
+target_link_libraries(capability_gone_harness PRIVATE linkpoint_base_stub_obj)
 
 # seed_reuse_handover_harness — mirror cycle 431
 # (Dec 10, 2026): Android PR87 d51a1c19 never re-POST a
@@ -3122,9 +3132,9 @@ target_include_directories(capability_gone_harness PRIVATE include)
 # verb (D-C431-1). CONTRACT CHECK ONLY (see
 # docs/C431-SEED-REUSE-HANDOVER-PARAMETERS.md).
 add_executable(seed_reuse_handover_harness
-    tools/seed_reuse_handover_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/seed_reuse_handover_harness.cpp)
 target_include_directories(seed_reuse_handover_harness PRIVATE include)
+target_link_libraries(seed_reuse_handover_harness PRIVATE linkpoint_base_stub_obj)
 
 # inventory_skip_harness — mirror cycle 432
 # (Dec 10, 2026): Android 4c662201 skip ID-less inventory
@@ -3134,9 +3144,9 @@ target_include_directories(seed_reuse_handover_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C432-INVENTORY-SKIP-PARAMETERS.md).
 add_executable(inventory_skip_harness
-    tools/inventory_skip_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/inventory_skip_harness.cpp)
 target_include_directories(inventory_skip_harness PRIVATE include)
+target_link_libraries(inventory_skip_harness PRIVATE linkpoint_base_stub_obj)
 
 # map_search_teleport_harness — mirror cycle 433
 # (Dec 10, 2026): Android PR74 d7d60550 interactive
@@ -3146,9 +3156,9 @@ target_include_directories(inventory_skip_harness PRIVATE include)
 # (D-C433-1). CONTRACT CHECK ONLY (see
 # docs/C433-MAP-SEARCH-TELEPORT-PARAMETERS.md).
 add_executable(map_search_teleport_harness
-    tools/map_search_teleport_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/map_search_teleport_harness.cpp)
 target_include_directories(map_search_teleport_harness PRIVATE include)
+target_link_libraries(map_search_teleport_harness PRIVATE linkpoint_base_stub_obj)
 
 # notification_center_harness — mirror cycle 434
 # (Dec 10, 2026): Android PR76 f8a07de4 persistent
@@ -3158,9 +3168,9 @@ target_include_directories(map_search_teleport_harness PRIVATE include)
 # (D-C434-1). CONTRACT CHECK ONLY (see
 # docs/C434-NOTIFICATION-CENTER-PARAMETERS.md).
 add_executable(notification_center_harness
-    tools/notification_center_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/notification_center_harness.cpp)
 target_include_directories(notification_center_harness PRIVATE include)
+target_link_libraries(notification_center_harness PRIVATE linkpoint_base_stub_obj)
 
 # predictive_preload_offload_harness — mirror cycle 435
 # (Dec 10, 2026): Android PR77 74c8420e offload +
@@ -3170,9 +3180,9 @@ target_include_directories(notification_center_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C435-PREDICTIVE-PRELOAD-OFFLOAD-PARAMETERS.md).
 add_executable(predictive_preload_offload_harness
-    tools/predictive_preload_offload_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/predictive_preload_offload_harness.cpp)
 target_include_directories(predictive_preload_offload_harness PRIVATE include)
+target_link_libraries(predictive_preload_offload_harness PRIVATE linkpoint_base_stub_obj)
 
 # mcp_bridge_lifecycle_harness — mirror cycle 436
 # (Dec 10, 2026): Android PR80 ea44e024 FGS timeout
@@ -3182,9 +3192,9 @@ target_include_directories(predictive_preload_offload_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C436-MCP-BRIDGE-LIFECYCLE-PARAMETERS.md).
 add_executable(mcp_bridge_lifecycle_harness
-    tools/mcp_bridge_lifecycle_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/mcp_bridge_lifecycle_harness.cpp)
 target_include_directories(mcp_bridge_lifecycle_harness PRIVATE include)
+target_link_libraries(mcp_bridge_lifecycle_harness PRIVATE linkpoint_base_stub_obj)
 
 # swapchain_lifecycle_harness — mirror cycle 437
 # (Dec 10, 2026): Android PR81 97376346 bounded
@@ -3195,9 +3205,9 @@ target_include_directories(mcp_bridge_lifecycle_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C437-SWAPCHAIN-LIFECYCLE-PARAMETERS.md).
 add_executable(swapchain_lifecycle_harness
-    tools/swapchain_lifecycle_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/swapchain_lifecycle_harness.cpp)
 target_include_directories(swapchain_lifecycle_harness PRIVATE include)
+target_link_libraries(swapchain_lifecycle_harness PRIVATE linkpoint_base_stub_obj)
 
 # weather_precip_harness — mirror cycle 438
 # (Dec 11, 2026): Android PR63 e3118ece
@@ -3208,9 +3218,9 @@ target_include_directories(swapchain_lifecycle_harness PRIVATE include)
 # (D-C438-4). CONTRACT CHECK ONLY (see
 # docs/C438-WEATHER-PRECIP-PARAMETERS.md).
 add_executable(weather_precip_harness
-    tools/weather_precip_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/weather_precip_harness.cpp)
 target_include_directories(weather_precip_harness PRIVATE include)
+target_link_libraries(weather_precip_harness PRIVATE linkpoint_base_stub_obj)
 
 # filament_upload_seam_harness — mirror cycle 439
 # (Dec 11, 2026): Android PR58 e66ea600
@@ -3221,9 +3231,9 @@ target_include_directories(weather_precip_harness PRIVATE include)
 # CHECK ONLY (see
 # docs/C439-FILAMENT-UPLOAD-SEAM-PARAMETERS.md).
 add_executable(filament_upload_seam_harness
-    tools/filament_upload_seam_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/filament_upload_seam_harness.cpp)
 target_include_directories(filament_upload_seam_harness PRIVATE include)
+target_link_libraries(filament_upload_seam_harness PRIVATE linkpoint_base_stub_obj)
 
 # water_material_driver_harness — mirror cycle 440
 # (Dec 11, 2026): Android PR61 cd40b9cb shared
@@ -3233,9 +3243,9 @@ target_include_directories(filament_upload_seam_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C440-WATER-MATERIAL-DRIVER-PARAMETERS.md).
 add_executable(water_material_driver_harness
-    tools/water_material_driver_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/water_material_driver_harness.cpp)
 target_include_directories(water_material_driver_harness PRIVATE include)
+target_link_libraries(water_material_driver_harness PRIVATE linkpoint_base_stub_obj)
 
 # filament_renderer_safety_harness — mirror cycle 441
 # (Dec 11, 2026): Android PR70 3e699e62 Filament
@@ -3245,9 +3255,9 @@ target_include_directories(water_material_driver_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C441-FILAMENT-RENDERER-SAFETY-PARAMETERS.md).
 add_executable(filament_renderer_safety_harness
-    tools/filament_renderer_safety_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/filament_renderer_safety_harness.cpp)
 target_include_directories(filament_renderer_safety_harness PRIVATE include)
+target_link_libraries(filament_renderer_safety_harness PRIVATE linkpoint_base_stub_obj)
 
 # cpu_evict_staging_harness — mirror cycle 442
 # (Dec 11, 2026): Android PR60 0cb89702 evict
@@ -3257,9 +3267,9 @@ target_include_directories(filament_renderer_safety_harness PRIVATE include)
 # verb (D-C442-1). CONTRACT CHECK ONLY (see
 # docs/C442-CPU-EVICT-STAGING-PARAMETERS.md).
 add_executable(cpu_evict_staging_harness
-    tools/cpu_evict_staging_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/cpu_evict_staging_harness.cpp)
 target_include_directories(cpu_evict_staging_harness PRIVATE include)
+target_link_libraries(cpu_evict_staging_harness PRIVATE linkpoint_base_stub_obj)
 
 # scene_dirty_motion_harness — mirror cycle 443
 # (Dec 11, 2026): Android PR66 43b637ee SceneStore
@@ -3269,9 +3279,9 @@ target_include_directories(cpu_evict_staging_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C443-SCENE-DIRTY-MOTION-PARAMETERS.md).
 add_executable(scene_dirty_motion_harness
-    tools/scene_dirty_motion_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/scene_dirty_motion_harness.cpp)
 target_include_directories(scene_dirty_motion_harness PRIVATE include)
+target_link_libraries(scene_dirty_motion_harness PRIVATE linkpoint_base_stub_obj)
 
 # narrow_row_migration_harness — mirror cycle 444
 # (Dec 11, 2026): Android PR68 dfa9fe26 first narrow-row
@@ -3280,9 +3290,9 @@ target_include_directories(scene_dirty_motion_harness PRIVATE include)
 # NO Qt/session/socket verb (D-C444-1). CONTRACT CHECK
 # ONLY (see docs/C444-NARROW-ROW-MIGRATION-PARAMETERS.md).
 add_executable(narrow_row_migration_harness
-    tools/narrow_row_migration_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/narrow_row_migration_harness.cpp)
 target_include_directories(narrow_row_migration_harness PRIVATE include)
+target_link_libraries(narrow_row_migration_harness PRIVATE linkpoint_base_stub_obj)
 
 # mcp_core_harness — mirror cycle 445 (Dec 11, 2026):
 # Android 5959400e sub-chunk A core MCP relay/protocol/
@@ -3290,9 +3300,9 @@ target_include_directories(narrow_row_migration_harness PRIVATE include)
 # NO Qt/socket verb (D-C445-1). CONTRACT CHECK ONLY
 # (see docs/C445-MCP-CORE-PARAMETERS.md).
 add_executable(mcp_core_harness
-    tools/mcp_core_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/mcp_core_harness.cpp)
 target_include_directories(mcp_core_harness PRIVATE include)
+target_link_libraries(mcp_core_harness PRIVATE linkpoint_base_stub_obj)
 
 # mcp_app_shell_harness — mirror cycle 446 (Dec 11, 2026):
 # Android 5959400e sub-chunk B MCP app-shell (relay
@@ -3301,9 +3311,9 @@ target_include_directories(mcp_core_harness PRIVATE include)
 # by the stub; NO Qt/socket verb (D-C446-1). CONTRACT
 # CHECK ONLY (see docs/C446-MCP-APP-SHELL-PARAMETERS.md).
 add_executable(mcp_app_shell_harness
-    tools/mcp_app_shell_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/mcp_app_shell_harness.cpp)
 target_include_directories(mcp_app_shell_harness PRIVATE include)
+target_link_libraries(mcp_app_shell_harness PRIVATE linkpoint_base_stub_obj)
 
 # mcp_ui_data_harness — mirror cycle 447 (Dec 11, 2026):
 # Android 5959400e sub-chunk C MCP UI/data + D teleport
@@ -3312,9 +3322,9 @@ target_include_directories(mcp_app_shell_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C447-MCP-UI-DATA-PARAMETERS.md).
 add_executable(mcp_ui_data_harness
-    tools/mcp_ui_data_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/mcp_ui_data_harness.cpp)
 target_include_directories(mcp_ui_data_harness PRIVATE include)
+target_link_libraries(mcp_ui_data_harness PRIVATE linkpoint_base_stub_obj)
 
 # d_residual_harness — mirror cycle 448 (Dec 11, 2026):
 # Android 5959400e sub-chunk D residual (Models
@@ -3324,9 +3334,9 @@ target_include_directories(mcp_ui_data_harness PRIVATE include)
 # NO Qt/Filament/GL verb (D-C448-1). CONTRACT CHECK
 # ONLY (see docs/C448-D-RESIDUAL-PARAMETERS.md).
 add_executable(d_residual_harness
-    tools/d_residual_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/d_residual_harness.cpp)
 target_include_directories(d_residual_harness PRIVATE include)
+target_link_libraries(d_residual_harness PRIVATE linkpoint_base_stub_obj)
 
 # e_test_vectors_harness — mirror cycle 449 (Dec 11, 2026):
 # Android 5959400e sub-chunk E tests-only exact vectors
@@ -3336,9 +3346,9 @@ target_include_directories(d_residual_harness PRIVATE include)
 # Qt/socket/session verb (D-C449-2). CONTRACT CHECK
 # ONLY (see docs/C449-E-TEST-VECTORS-PARAMETERS.md).
 add_executable(e_test_vectors_harness
-    tools/e_test_vectors_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/e_test_vectors_harness.cpp)
 target_include_directories(e_test_vectors_harness PRIVATE include)
+target_link_libraries(e_test_vectors_harness PRIVATE linkpoint_base_stub_obj)
 
 # build_manifest_harness — mirror cycle 451 (Dec 11, 2026):
 # lands the cycle-450 build-manifest audit (sole
@@ -3349,9 +3359,9 @@ target_include_directories(e_test_vectors_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C451-BUILD-MANIFEST-PARAMETERS.md).
 add_executable(build_manifest_harness
-    tools/build_manifest_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/build_manifest_harness.cpp)
 target_include_directories(build_manifest_harness PRIVATE include)
+target_link_libraries(build_manifest_harness PRIVATE linkpoint_base_stub_obj)
 
 # version_metadata_harness — mirror cycle 452
 # (Dec 11, 2026): version/release-metadata integrity
@@ -3363,9 +3373,9 @@ target_include_directories(build_manifest_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C452-VERSION-METADATA-PARAMETERS.md).
 add_executable(version_metadata_harness
-    tools/version_metadata_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/version_metadata_harness.cpp)
 target_include_directories(version_metadata_harness PRIVATE include)
+target_link_libraries(version_metadata_harness PRIVATE linkpoint_base_stub_obj)
 
 # xml_support_harness — mirror cycle 453
 # (Dec 11, 2026): Android PR #90 XmlSupport XXE
@@ -3375,9 +3385,9 @@ target_include_directories(version_metadata_harness PRIVATE include)
 # claimed. CONTRACT CHECK ONLY (see
 # docs/C453-XML-SUPPORT-PARAMETERS.md).
 add_executable(xml_support_harness
-    tools/xml_support_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/xml_support_harness.cpp)
 target_include_directories(xml_support_harness PRIVATE include)
+target_link_libraries(xml_support_harness PRIVATE linkpoint_base_stub_obj)
 
 # pose_coordination_harness — mirror cycle 454
 # (Dec 11, 2026): Android PR #112 pose/rigged-skinning
@@ -3387,9 +3397,9 @@ target_include_directories(xml_support_harness PRIVATE include)
 # build claimed. CONTRACT CHECK ONLY (see
 # docs/C454-POSE-RIGGED-UNIFY-PARAMETERS.md).
 add_executable(pose_coordination_harness
-    tools/pose_coordination_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/pose_coordination_harness.cpp)
 target_include_directories(pose_coordination_harness PRIVATE include)
+target_link_libraries(pose_coordination_harness PRIVATE linkpoint_base_stub_obj)
 
 # http_response_cap_harness — mirror cycle 455
 # (Dec 11, 2026): Android PR #113 per-request HTTP
@@ -3399,9 +3409,9 @@ target_include_directories(pose_coordination_harness PRIVATE include)
 # claimed. CONTRACT CHECK ONLY (see
 # docs/C455-HTTP-RESPONSE-CAP-PARAMETERS.md).
 add_executable(http_response_cap_harness
-    tools/http_response_cap_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/http_response_cap_harness.cpp)
 target_include_directories(http_response_cap_harness PRIVATE include)
+target_link_libraries(http_response_cap_harness PRIVATE linkpoint_base_stub_obj)
 
 # rlva_engine_harness — mirror cycle 456
 # (Dec 11, 2026): Android PR #114 RLVa #RLV shared
@@ -3412,9 +3422,9 @@ target_include_directories(http_response_cap_harness PRIVATE include)
 # claimed. CONTRACT CHECK ONLY (see
 # docs/C456-RLVA-PARAMETERS.md).
 add_executable(rlva_engine_harness
-    tools/rlva_engine_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/rlva_engine_harness.cpp)
 target_include_directories(rlva_engine_harness PRIVATE include)
+target_link_libraries(rlva_engine_harness PRIVATE linkpoint_base_stub_obj)
 
 # localization_catalog_harness — mirror cycle 457A
 # (Dec 11, 2026): Android PR #115 localization sub-chunk A
@@ -3425,9 +3435,9 @@ target_include_directories(rlva_engine_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C457-LOCALIZATION-CATALOG-PARAMETERS.md).
 add_executable(localization_catalog_harness
-    tools/localization_catalog_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/localization_catalog_harness.cpp)
 target_include_directories(localization_catalog_harness PRIVATE include)
+target_link_libraries(localization_catalog_harness PRIVATE linkpoint_base_stub_obj)
 
 # localization_call_sites_harness — mirror cycle 458
 # (Dec 11, 2026): Android PR #115 localization sub-chunk B
@@ -3438,9 +3448,9 @@ target_include_directories(localization_catalog_harness PRIVATE include)
 # NO Qt build claimed. CONTRACT CHECK ONLY (see
 # docs/C458-LOCALIZATION-CALL-SITES-PARAMETERS.md).
 add_executable(localization_call_sites_harness
-    tools/localization_call_sites_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/localization_call_sites_harness.cpp)
 target_include_directories(localization_call_sites_harness PRIVATE include)
+target_link_libraries(localization_call_sites_harness PRIVATE linkpoint_base_stub_obj)
 
 # math_harness — mirror cycle 459 (Dec 11, 2026):
 # Android PR #116 centralized 3D math (Math.kt +
@@ -3450,1032 +3460,1048 @@ target_include_directories(localization_call_sites_harness PRIVATE include)
 # CONTRACT CHECK ONLY (see
 # docs/C459-MATH-PARAMETERS.md).
 add_executable(math_harness
-    tools/math_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/math_harness.cpp)
 target_include_directories(math_harness PRIVATE include)
+target_link_libraries(math_harness PRIVATE linkpoint_base_stub_obj)
 
 # inventory_streaming_harness — mirror cycle 461:
 # Android PR #117A core streaming/CRC/buy. Qt-free
 # contract; NO Qt build claimed (docs/C461-*).
 add_executable(inventory_streaming_harness
-    tools/inventory_streaming_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/inventory_streaming_harness.cpp)
 target_include_directories(inventory_streaming_harness PRIVATE include)
+target_link_libraries(inventory_streaming_harness PRIVATE linkpoint_base_stub_obj)
 
 # shopping_sheets_harness — mirror cycle 463:
 # Android PR #117B shopping sheets / safe unpack UI
 # over c461 core. Qt-free contract; NO Qt build
 # claimed (docs/C463-*).
 add_executable(shopping_sheets_harness
-    tools/shopping_sheets_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/shopping_sheets_harness.cpp)
 target_include_directories(shopping_sheets_harness PRIVATE include)
+target_link_libraries(shopping_sheets_harness PRIVATE linkpoint_base_stub_obj)
 
 # search_actions_harness — mirror cycle 464:
 # Android PR #118 parcel/event/group search actions
 # + group modal over c433. Qt-free contract; NO Qt
 # build claimed (docs/C464-*).
 add_executable(search_actions_harness
-    tools/search_actions_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/search_actions_harness.cpp)
 target_include_directories(search_actions_harness PRIVATE include)
+target_link_libraries(search_actions_harness PRIVATE linkpoint_base_stub_obj)
 
 # agent_position_harness — mirror cycle 465:
 # Android PR #119 agentPosition decouple. Qt-free
 # contract; NO Qt build claimed (docs/C465-*).
 add_executable(agent_position_harness
-    tools/agent_position_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/agent_position_harness.cpp)
 target_include_directories(agent_position_harness PRIVATE include)
+target_link_libraries(agent_position_harness PRIVATE linkpoint_base_stub_obj)
 
 # material_freshness_harness — mirror cycle 466:
 # Android PR #120 pre-compile + freshness. Qt-free
 # contract; NO Qt build claimed (docs/C466-*).
 add_executable(material_freshness_harness
-    tools/material_freshness_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/material_freshness_harness.cpp)
 target_include_directories(material_freshness_harness PRIVATE include)
+target_link_libraries(material_freshness_harness PRIVATE linkpoint_base_stub_obj)
 
 # gltf_pbr_shadow_harness — mirror cycle 467:
 # Android PR #121 glTF PBR + PCF shadows. Qt-free
 # contract; NO Qt build claimed (docs/C467-*).
 add_executable(gltf_pbr_shadow_harness
-    tools/gltf_pbr_shadow_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/gltf_pbr_shadow_harness.cpp)
 target_include_directories(gltf_pbr_shadow_harness PRIVATE include)
+target_link_libraries(gltf_pbr_shadow_harness PRIVATE linkpoint_base_stub_obj)
 
 # shell_chrome_harness — mirror cycle 468:
 # Android PR #122 ShellChromeState/ThemedToolPanel. Qt-free
 # contract; NO Qt build claimed (docs/C468-*).
 add_executable(shell_chrome_harness
-    tools/shell_chrome_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/shell_chrome_harness.cpp)
 target_include_directories(shell_chrome_harness PRIVATE include)
+target_link_libraries(shell_chrome_harness PRIVATE linkpoint_base_stub_obj)
 
 # endpoint_policy_harness — mirror cycle 469:
 # Android PR #296 SSRF/login-redirect/HTTPS. Qt-free
 # contract; NO Qt build claimed (docs/C469-*).
 add_executable(endpoint_policy_harness
-    tools/endpoint_policy_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/endpoint_policy_harness.cpp)
 target_include_directories(endpoint_policy_harness PRIVATE include)
+target_link_libraries(endpoint_policy_harness PRIVATE linkpoint_base_stub_obj)
 
 # system_dialog_harness — mirror cycle 470:
 # Android PR #236 SystemDialog sheet / CSUB registry.
 # Qt-free contract; NO Qt build claimed (docs/C470-*).
 add_executable(system_dialog_harness
-    tools/system_dialog_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/system_dialog_harness.cpp)
 target_include_directories(system_dialog_harness PRIVATE include)
+target_link_libraries(system_dialog_harness PRIVATE linkpoint_base_stub_obj)
 
 # async_material_preload_harness — mirror cycle 471:
 # Android PR #295 async material preload / staged init.
 # Qt-free contract; NO Qt build claimed (docs/C471-*).
 add_executable(async_material_preload_harness
-    tools/async_material_preload_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/async_material_preload_harness.cpp)
 target_include_directories(async_material_preload_harness PRIVATE include)
+target_link_libraries(async_material_preload_harness PRIVATE linkpoint_base_stub_obj)
 
 # hud_slot_coordinator_harness — mirror cycle 472:
 # Android PR #238 HUD slot coordinator / themed chrome.
 # Qt-free contract; NO Qt build claimed (docs/C472-*).
 add_executable(hud_slot_coordinator_harness
-    tools/hud_slot_coordinator_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/hud_slot_coordinator_harness.cpp)
 target_include_directories(hud_slot_coordinator_harness PRIVATE include)
+target_link_libraries(hud_slot_coordinator_harness PRIVATE linkpoint_base_stub_obj)
 
 # inventory_tabs_harness — mirror cycle 473:
 # Android PR #190 inventory tabs/filters/sharing/properties/crawler.
 # Qt-free contract; NO Qt build claimed (docs/C473-*).
 add_executable(inventory_tabs_harness
-    tools/inventory_tabs_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/inventory_tabs_harness.cpp)
 target_include_directories(inventory_tabs_harness PRIVATE include)
+target_link_libraries(inventory_tabs_harness PRIVATE linkpoint_base_stub_obj)
 
 # build_studio_picker_harness — mirror cycle 475:
 # Android PR #306 Build Studio picker + batch PBR commits.
 # Qt-free contract; NO Qt build claimed (docs/C475-*).
 add_executable(build_studio_picker_harness
-    tools/build_studio_picker_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/build_studio_picker_harness.cpp)
 target_include_directories(build_studio_picker_harness PRIVATE include)
+target_link_libraries(build_studio_picker_harness PRIVATE linkpoint_base_stub_obj)
 
 # wearable_link_fetch_harness — mirror cycle 476:
 # Android PR #144 shape code zero + FetchInventory2 links.
 # Qt-free contract; NO Qt build claimed (docs/C476-*).
 add_executable(wearable_link_fetch_harness
-    tools/wearable_link_fetch_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/wearable_link_fetch_harness.cpp)
 target_include_directories(wearable_link_fetch_harness PRIVATE include)
+target_link_libraries(wearable_link_fetch_harness PRIVATE linkpoint_base_stub_obj)
 
 # entity_a11y_harness — mirror cycle 477:
 # Android PR #182 entity controls/badges/radar markers.
 # Qt-free contract; NO Qt build claimed (docs/C477-*).
 add_executable(entity_a11y_harness
-    tools/entity_a11y_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/entity_a11y_harness.cpp)
 target_include_directories(entity_a11y_harness PRIVATE include)
+target_link_libraries(entity_a11y_harness PRIVATE linkpoint_base_stub_obj)
 
 # design_tokens_harness — mirror cycle 478:
 # Android PR #235 design-token codegen / 62x21 catalogue.
 # Qt-free contract; NO Qt build claimed (docs/C478-*).
 add_executable(design_tokens_harness
-    tools/design_tokens_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/design_tokens_harness.cpp)
 target_include_directories(design_tokens_harness PRIVATE include)
+target_link_libraries(design_tokens_harness PRIVATE linkpoint_base_stub_obj)
 
 # ssa_shape_save_harness — mirror cycle 479:
 # Android PR #304 SSA shape save + live bake status.
 # Qt-free contract; NO Qt build claimed (docs/C479-*).
 add_executable(ssa_shape_save_harness
-    tools/ssa_shape_save_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/ssa_shape_save_harness.cpp)
 target_include_directories(ssa_shape_save_harness PRIVATE include)
+target_link_libraries(ssa_shape_save_harness PRIVATE linkpoint_base_stub_obj)
 
 # ais_batch_cof_harness — mirror cycle 480:
 # Android PR #259 AISv3 batch links + bounded COF sync.
 # Qt-free contract; NO Qt build claimed (docs/C480-*).
 add_executable(ais_batch_cof_harness
-    tools/ais_batch_cof_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/ais_batch_cof_harness.cpp)
 target_include_directories(ais_batch_cof_harness PRIVATE include)
+target_link_libraries(ais_batch_cof_harness PRIVATE linkpoint_base_stub_obj)
 
 # monotonic_ping_pause_harness — mirror cycle 481:
 # Android PR #233 monotonic circuit pings + AgentPause.
 # Qt-free contract; NO Qt build claimed (docs/C481-*).
 add_executable(monotonic_ping_pause_harness
-    tools/monotonic_ping_pause_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/monotonic_ping_pause_harness.cpp)
 target_include_directories(monotonic_ping_pause_harness PRIVATE include)
+target_link_libraries(monotonic_ping_pause_harness PRIVATE linkpoint_base_stub_obj)
 
 # voice_incoming_call_harness — mirror cycle 482:
 # Android PR #217 incoming voice calls + mic persistence
 # (PR #199 tooling-only, fell through).
 # Qt-free contract; NO Qt build claimed (docs/C482-*).
 add_executable(voice_incoming_call_harness
-    tools/voice_incoming_call_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/voice_incoming_call_harness.cpp)
 target_include_directories(voice_incoming_call_harness PRIVATE include)
+target_link_libraries(voice_incoming_call_harness PRIVATE linkpoint_base_stub_obj)
 
 # inventory_parent_index_harness — mirror cycle 483:
 # Android PR #194 inventory parent index + batch sort
 # (PR #197 tooling-only, fell through).
 # Qt-free contract; NO Qt build claimed (docs/C483-*).
 add_executable(inventory_parent_index_harness
-    tools/inventory_parent_index_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/inventory_parent_index_harness.cpp)
 target_include_directories(inventory_parent_index_harness PRIVATE include)
+target_link_libraries(inventory_parent_index_harness PRIVATE linkpoint_base_stub_obj)
 
 # world_hud_slots_harness — mirror cycle 484:
 # Android PR #278 slot-managed World HUD + tool hub.
 # Qt-free contract; NO Qt build claimed (docs/C484-*).
 add_executable(world_hud_slots_harness
-    tools/world_hud_slots_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/world_hud_slots_harness.cpp)
 target_include_directories(world_hud_slots_harness PRIVATE include)
+target_link_libraries(world_hud_slots_harness PRIVATE linkpoint_base_stub_obj)
 
 # chat_links_harness — mirror cycle 485:
 # Android PR #276 inline chat links + read-cursor unread.
 # Qt-free contract; NO Qt build claimed (docs/C485-*).
 add_executable(chat_links_harness
-    tools/chat_links_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/chat_links_harness.cpp)
 target_include_directories(chat_links_harness PRIVATE include)
+target_link_libraries(chat_links_harness PRIVATE linkpoint_base_stub_obj)
 
 # shape_editor_harness — mirror cycle 486:
 # Android PR #223 already-mirrored, fell through to
 # PR #192 shape editor + categorized visual params.
 # Qt-free contract; NO Qt build claimed (docs/C486-*).
 add_executable(shape_editor_harness
-    tools/shape_editor_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/shape_editor_harness.cpp)
 target_include_directories(shape_editor_harness PRIVATE include)
+target_link_libraries(shape_editor_harness PRIVATE linkpoint_base_stub_obj)
 
 # localization_restore_harness — mirror cycle 487:
 # owed PR #223 delta (keys/plural/ratchet) after
 # #192 verify-already. Qt-free; NO Qt build claimed
 # (docs/C487-*).
 add_executable(localization_restore_harness
-    tools/localization_restore_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/localization_restore_harness.cpp)
 target_include_directories(localization_restore_harness PRIVATE include)
+target_link_libraries(localization_restore_harness PRIVATE linkpoint_base_stub_obj)
 
 # appearance_wire_harness — mirror cycle 488: PR #148
 # appearance wire / legacy bake / decode guards.
 # Qt-free; NO Qt build claimed (docs/C488-*).
 add_executable(appearance_wire_harness
-    tools/appearance_wire_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/appearance_wire_harness.cpp)
 target_include_directories(appearance_wire_harness PRIVATE include)
+target_link_libraries(appearance_wire_harness PRIVATE linkpoint_base_stub_obj)
 
 # destructive_guard_harness — mirror cycle 490: PR #177a
 # confirm-destructive + 5s Undo. Qt-free; NO Qt claimed.
 add_executable(destructive_guard_harness
-    tools/destructive_guard_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/destructive_guard_harness.cpp)
 target_include_directories(destructive_guard_harness PRIVATE include)
+target_link_libraries(destructive_guard_harness PRIVATE linkpoint_base_stub_obj)
 
 # parcel_admin_gate_harness — mirror cycle 491: PR #177b
 # parcel-admin gating. Qt-free; NO Qt claimed.
 add_executable(parcel_admin_gate_harness
-    tools/parcel_admin_gate_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/parcel_admin_gate_harness.cpp)
 target_include_directories(parcel_admin_gate_harness PRIVATE include)
+target_link_libraries(parcel_admin_gate_harness PRIVATE linkpoint_base_stub_obj)
 
 # snapshot_preview_harness — mirror cycle 492: PR #301
 # snapshot preview + J2K Photo Album. Qt-free; NO Qt claimed.
 add_executable(snapshot_preview_harness
-    tools/snapshot_preview_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/snapshot_preview_harness.cpp)
 target_include_directories(snapshot_preview_harness PRIVATE include)
+target_link_libraries(snapshot_preview_harness PRIVATE linkpoint_base_stub_obj)
 
 # outfit_actions_harness — mirror cycle 493: PR #149
 # link-aware outfit actions + typed results. Qt-free.
 add_executable(outfit_actions_harness
-    tools/outfit_actions_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/outfit_actions_harness.cpp)
 target_include_directories(outfit_actions_harness PRIVATE include)
+target_link_libraries(outfit_actions_harness PRIVATE linkpoint_base_stub_obj)
 
 # merge_queue_guardrails_harness — mirror cycle 494:
 # PR #264 bounded Merge Queue guardrails. Qt-free.
 add_executable(merge_queue_guardrails_harness
-    tools/merge_queue_guardrails_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/merge_queue_guardrails_harness.cpp)
 target_include_directories(merge_queue_guardrails_harness PRIVATE include)
+target_link_libraries(merge_queue_guardrails_harness PRIVATE linkpoint_base_stub_obj)
 
 # inventory_fetch_fallback_harness — mirror cycle 495:
 # PR #159 AIS->UDP inventory fallback + breaker. Qt-free.
 add_executable(inventory_fetch_fallback_harness
-    tools/inventory_fetch_fallback_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/inventory_fetch_fallback_harness.cpp)
 target_include_directories(inventory_fetch_fallback_harness PRIVATE include)
+target_link_libraries(inventory_fetch_fallback_harness PRIVATE linkpoint_base_stub_obj)
 
 # hover_height_preferences_harness — mirror cycle 496:
 # PR #232 AgentPreferences hover height. Qt-free.
 add_executable(hover_height_preferences_harness
-    tools/hover_height_preferences_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/hover_height_preferences_harness.cpp)
 target_include_directories(hover_height_preferences_harness PRIVATE include)
+target_link_libraries(hover_height_preferences_harness PRIVATE linkpoint_base_stub_obj)
 
 # live_regions_panel_focus_harness — mirror cycle 497:
 # PR #268 live regions + panel focus. Qt-free.
 add_executable(live_regions_panel_focus_harness
-    tools/live_regions_panel_focus_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/live_regions_panel_focus_harness.cpp)
 target_include_directories(live_regions_panel_focus_harness PRIVATE include)
+target_link_libraries(live_regions_panel_focus_harness PRIVATE linkpoint_base_stub_obj)
 
 # flow_reflow_harness — mirror cycle 498:
 # PR #257 FlowRow reflow/overflow/scroll. Qt-free.
 add_executable(flow_reflow_harness
-    tools/flow_reflow_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/flow_reflow_harness.cpp)
 target_include_directories(flow_reflow_harness PRIVATE include)
+target_link_libraries(flow_reflow_harness PRIVATE linkpoint_base_stub_obj)
 
 # recent_give_harness — mirror cycle 499:
 # PR #280 Recent tab/chips/Give. Qt-free.
 add_executable(recent_give_harness
-    tools/recent_give_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/recent_give_harness.cpp)
 target_include_directories(recent_give_harness PRIVATE include)
+target_link_libraries(recent_give_harness PRIVATE linkpoint_base_stub_obj)
 
 # inventory_batch_fetch_harness — mirror cycle 500:
 # PR #291 batched FetchInventoryDescendents2 + BFS. Qt-free.
 add_executable(inventory_batch_fetch_harness
-    tools/inventory_batch_fetch_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/inventory_batch_fetch_harness.cpp)
 target_include_directories(inventory_batch_fetch_harness PRIVATE include)
+target_link_libraries(inventory_batch_fetch_harness PRIVATE linkpoint_base_stub_obj)
 
 # avatar_version_cache_harness — mirror cycle 501:
 # PR #292 avatar BoM/ARC/VisualParams version cache. Qt-free.
 add_executable(avatar_version_cache_harness
-    tools/avatar_version_cache_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/avatar_version_cache_harness.cpp)
 target_include_directories(avatar_version_cache_harness PRIVATE include)
+target_link_libraries(avatar_version_cache_harness PRIVATE linkpoint_base_stub_obj)
 
 # login_seed_caps_harness — mirror cycle 503:
 # Android ce10de8b login/seed/EventQueue caps. Qt-free.
 add_executable(login_seed_caps_harness
-    tools/login_seed_caps_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/login_seed_caps_harness.cpp)
 target_include_directories(login_seed_caps_harness PRIVATE include)
+target_link_libraries(login_seed_caps_harness PRIVATE linkpoint_base_stub_obj)
 
 # mouselook_pitch_harness — mirror cycle 504:
 # Android PR #324 mouselook pitch normalization. Qt-free.
 add_executable(mouselook_pitch_harness
-    tools/mouselook_pitch_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/mouselook_pitch_harness.cpp)
 target_include_directories(mouselook_pitch_harness PRIVATE include)
+target_link_libraries(mouselook_pitch_harness PRIVATE linkpoint_base_stub_obj)
 
 # dns_pinning_harness — mirror cycle 505:
 # Android PR #369 DNS-rebinding pinning. Qt-free.
 add_executable(dns_pinning_harness
-    tools/dns_pinning_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/dns_pinning_harness.cpp)
 target_include_directories(dns_pinning_harness PRIVATE include)
+target_link_libraries(dns_pinning_harness PRIVATE linkpoint_base_stub_obj)
 
 # login_reply_limit_harness — mirror cycle 506:
 # Android PR #376 login HTTP reply size limit. Qt-free.
 add_executable(login_reply_limit_harness
-    tools/login_reply_limit_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/login_reply_limit_harness.cpp)
 target_include_directories(login_reply_limit_harness PRIVATE include)
+target_link_libraries(login_reply_limit_harness PRIVATE linkpoint_base_stub_obj)
 
 # disconnect_ordering_harness — mirror cycle 507:
 # Android PR #380 disconnect ordering. Qt-free.
 add_executable(disconnect_ordering_harness
-    tools/disconnect_ordering_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/disconnect_ordering_harness.cpp)
 target_include_directories(disconnect_ordering_harness PRIVATE include)
+target_link_libraries(disconnect_ordering_harness PRIVATE linkpoint_base_stub_obj)
 
 # texture_compression_harness — mirror cycle 508:
 # Android PR #391 ASTC/ETC2 texture compression. Qt-free.
 add_executable(texture_compression_harness
-    tools/texture_compression_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/texture_compression_harness.cpp)
 target_include_directories(texture_compression_harness PRIVATE include)
+target_link_libraries(texture_compression_harness PRIVATE linkpoint_base_stub_obj)
 
 # thermal_headroom_harness — mirror cycle 509:
 # Android PR #389 thermal headroom (fall-through from #316). Qt-free.
 add_executable(thermal_headroom_harness
-    tools/thermal_headroom_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/thermal_headroom_harness.cpp)
 target_include_directories(thermal_headroom_harness PRIVATE include)
+target_link_libraries(thermal_headroom_harness PRIVATE linkpoint_base_stub_obj)
 
 # focus_ring_harness — mirror cycle 510:
 # Android PR #368 focus-ring look tokens. Qt-free.
 add_executable(focus_ring_harness
-    tools/focus_ring_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/focus_ring_harness.cpp)
 target_include_directories(focus_ring_harness PRIVATE include)
+target_link_libraries(focus_ring_harness PRIVATE linkpoint_base_stub_obj)
 
 # press_hold_joystick_harness — mirror cycle 511:
 # Android PR #372 press-hold/keyboard joystick. Qt-free.
 add_executable(press_hold_joystick_harness
-    tools/press_hold_joystick_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/press_hold_joystick_harness.cpp)
 target_include_directories(press_hold_joystick_harness PRIVATE include)
+target_link_libraries(press_hold_joystick_harness PRIVATE linkpoint_base_stub_obj)
 
 # background_notifications_harness — mirror cycle 512:
 # Android PR #382 background notifications. Qt-free.
 add_executable(background_notifications_harness
-    tools/background_notifications_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/background_notifications_harness.cpp)
 target_include_directories(background_notifications_harness PRIVATE include)
+target_link_libraries(background_notifications_harness PRIVATE linkpoint_base_stub_obj)
 
 # picture_in_picture_harness — mirror cycle 513:
 # Android PR #390 picture-in-picture. Qt-free.
 add_executable(picture_in_picture_harness
-    tools/picture_in_picture_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/picture_in_picture_harness.cpp)
 target_include_directories(picture_in_picture_harness PRIVATE include)
+target_link_libraries(picture_in_picture_harness PRIVATE linkpoint_base_stub_obj)
 
 # ssao_policy_harness — mirror cycle 514:
 # Android PR #386 SSAO slice. Qt-free.
 add_executable(ssao_policy_harness
-    tools/ssao_policy_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/ssao_policy_harness.cpp)
 target_include_directories(ssao_policy_harness PRIVATE include)
+target_link_libraries(ssao_policy_harness PRIVATE linkpoint_base_stub_obj)
 
 # anti_aliasing_policy_harness — mirror cycle 515:
 # Android PR #386 AA slice. Qt-free.
 add_executable(anti_aliasing_policy_harness
-    tools/anti_aliasing_policy_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/anti_aliasing_policy_harness.cpp)
 target_include_directories(anti_aliasing_policy_harness PRIVATE include)
+target_link_libraries(anti_aliasing_policy_harness PRIVATE linkpoint_base_stub_obj)
 
 # ssr_policy_harness — mirror cycle 516:
 # Android PR #386 SSR slice. Qt-free.
 add_executable(ssr_policy_harness
-    tools/ssr_policy_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/ssr_policy_harness.cpp)
 target_include_directories(ssr_policy_harness PRIVATE include)
+target_link_libraries(ssr_policy_harness PRIVATE linkpoint_base_stub_obj)
 
 # event_queue_backoff_harness — mirror cycle 517:
 # Android PR #378 EQ backoff slice. Qt-free.
 add_executable(event_queue_backoff_harness
-    tools/event_queue_backoff_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/event_queue_backoff_harness.cpp)
 target_include_directories(event_queue_backoff_harness PRIVATE include)
+target_link_libraries(event_queue_backoff_harness PRIVATE linkpoint_base_stub_obj)
 
 # presence_snapshot_harness — mirror cycle 518:
 # Android PR #393 presence snapshot slice. Qt-free.
 add_executable(presence_snapshot_harness
-    tools/presence_snapshot_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/presence_snapshot_harness.cpp)
 target_include_directories(presence_snapshot_harness PRIVATE include)
+target_link_libraries(presence_snapshot_harness PRIVATE linkpoint_base_stub_obj)
 
 # lit_transparent_blend_harness — mirror cycle 519:
 # Android PR #392 lit blend slice. Qt-free.
 add_executable(lit_transparent_blend_harness
-    tools/lit_transparent_blend_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/lit_transparent_blend_harness.cpp)
 target_include_directories(lit_transparent_blend_harness PRIVATE include)
+target_link_libraries(lit_transparent_blend_harness PRIVATE linkpoint_base_stub_obj)
 
 # audio_focus_harness — mirror cycle 520:
 # Android PR #387 audio focus slice. Qt-free.
 add_executable(audio_focus_harness
-    tools/audio_focus_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/audio_focus_harness.cpp)
 target_include_directories(audio_focus_harness PRIVATE include)
+target_link_libraries(audio_focus_harness PRIVATE linkpoint_base_stub_obj)
 
 # rebind_dialog_input_harness — mirror cycle 521:
 # Android PR #346 rebind dialog input slice. Qt-free.
 add_executable(rebind_dialog_input_harness
-    tools/rebind_dialog_input_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/rebind_dialog_input_harness.cpp)
 target_include_directories(rebind_dialog_input_harness PRIVATE include)
+target_link_libraries(rebind_dialog_input_harness PRIVATE linkpoint_base_stub_obj)
 
 # buy_land_covenant_error_harness — mirror cycle 522:
 # Android PR #366 BuyLand covenant error slice. Qt-free.
 add_executable(buy_land_covenant_error_harness
-    tools/buy_land_covenant_error_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/buy_land_covenant_error_harness.cpp)
 target_include_directories(buy_land_covenant_error_harness PRIVATE include)
+target_link_libraries(buy_land_covenant_error_harness PRIVATE linkpoint_base_stub_obj)
 
 # text_field_error_harness — mirror cycle 523:
 # Android PR #359 ThemedTextField errorMessage. Qt-free.
 add_executable(text_field_error_harness
-    tools/text_field_error_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/text_field_error_harness.cpp)
 target_include_directories(text_field_error_harness PRIVATE include)
+target_link_libraries(text_field_error_harness PRIVATE linkpoint_base_stub_obj)
 
 # texture_upload_budget_harness — mirror cycle 524:
 # Android PR #359 stray nanoClock slice. Qt-free.
 add_executable(texture_upload_budget_harness
-    tools/texture_upload_budget_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/texture_upload_budget_harness.cpp)
 target_include_directories(texture_upload_budget_harness PRIVATE include)
+target_link_libraries(texture_upload_budget_harness PRIVATE linkpoint_base_stub_obj)
 
 # camera_bookmark_harness — mirror cycle 525:
 # camera-bookmark codec catch-up (PR #264/mac494). Qt-free.
 add_executable(camera_bookmark_harness
-    tools/camera_bookmark_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/camera_bookmark_harness.cpp)
 target_include_directories(camera_bookmark_harness PRIVATE include)
+target_link_libraries(camera_bookmark_harness PRIVATE linkpoint_base_stub_obj)
 
 # voice_mirror_lifecycle_harness — mirror cycle 526:
 # Android PR #346 VoiceController residual. Qt-free.
 add_executable(voice_mirror_lifecycle_harness
-    tools/voice_mirror_lifecycle_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/voice_mirror_lifecycle_harness.cpp)
 target_include_directories(voice_mirror_lifecycle_harness PRIVATE include)
+target_link_libraries(voice_mirror_lifecycle_harness PRIVATE linkpoint_base_stub_obj)
 
 # hud_layout_slots_harness — mirror cycle 528:
 # Android PR #347 measured HUD layout slots. Qt-free.
 add_executable(hud_layout_slots_harness
-    tools/hud_layout_slots_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/hud_layout_slots_harness.cpp)
 target_include_directories(hud_layout_slots_harness PRIVATE include)
+target_link_libraries(hud_layout_slots_harness PRIVATE linkpoint_base_stub_obj)
 
 # asset_blacklist_harness — mirror cycle 529:
 # Android PR #388 derender/blacklist. Qt-free.
 add_executable(asset_blacklist_harness
-    tools/asset_blacklist_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/asset_blacklist_harness.cpp)
 target_include_directories(asset_blacklist_harness PRIVATE include)
+target_link_libraries(asset_blacklist_harness PRIVATE linkpoint_base_stub_obj)
 
 # wearable_codec_harness — mirror cycle 530:
 # Android PR #332 canonical LLWearable codec. Qt-free.
 add_executable(wearable_codec_harness
-    tools/wearable_codec_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/wearable_codec_harness.cpp)
 target_include_directories(wearable_codec_harness PRIVATE include)
+target_link_libraries(wearable_codec_harness PRIVATE linkpoint_base_stub_obj)
 
 # shape_editor_state_harness — mirror cycle 531:
 # Android PR #379 unified shape editor state. Qt-free.
 add_executable(shape_editor_state_harness
-    tools/shape_editor_state_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/shape_editor_state_harness.cpp)
 target_include_directories(shape_editor_state_harness PRIVATE include)
+target_link_libraries(shape_editor_state_harness PRIVATE linkpoint_base_stub_obj)
 
 # chat_direct_reply_harness — mirror cycle 532:
 # Android PR #381 chat notification inline direct reply. Qt-free.
 add_executable(chat_direct_reply_harness
-    tools/chat_direct_reply_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/chat_direct_reply_harness.cpp)
 target_include_directories(chat_direct_reply_harness PRIVATE include)
+target_link_libraries(chat_direct_reply_harness PRIVATE linkpoint_base_stub_obj)
 
 # sit_pause_handover_harness — mirror cycle 533:
 # Android PR #373 sit-latch clock, pause parity, handover coalescing. Qt-free.
 add_executable(sit_pause_handover_harness
-    tools/sit_pause_handover_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/sit_pause_handover_harness.cpp)
 target_include_directories(sit_pause_handover_harness PRIVATE include)
+target_link_libraries(sit_pause_handover_harness PRIVATE linkpoint_base_stub_obj)
 
 # world_tool_host_harness — mirror cycle 534:
 # Android PR #370 docked viewport / flat modal tool hosts. Qt-free.
 add_executable(world_tool_host_harness
-    tools/world_tool_host_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/world_tool_host_harness.cpp)
 target_include_directories(world_tool_host_harness PRIVATE include)
+target_link_libraries(world_tool_host_harness PRIVATE linkpoint_base_stub_obj)
 
 # bake_wearables_cas_harness — mirror cycle 536:
 # Android PR #382 appearance-bake/wearables CAS slice. Qt-free.
 add_executable(bake_wearables_cas_harness
-    tools/bake_wearables_cas_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/bake_wearables_cas_harness.cpp)
 target_include_directories(bake_wearables_cas_harness PRIVATE include)
+target_link_libraries(bake_wearables_cas_harness PRIVATE linkpoint_base_stub_obj)
 
 # voice_detach_session_harness — mirror cycle 537:
 # Android PR #381 VoiceController detach slice. Qt-free.
 add_executable(voice_detach_session_harness
-    tools/voice_detach_session_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/voice_detach_session_harness.cpp)
 target_include_directories(voice_detach_session_harness PRIVATE include)
+target_link_libraries(voice_detach_session_harness PRIVATE linkpoint_base_stub_obj)
 
 # bom_revision_takeoff_harness — mirror cycle 538:
 # Android PR #379 BoM/revision/per-item remainder. Qt-free.
 add_executable(bom_revision_takeoff_harness
-    tools/bom_revision_takeoff_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/bom_revision_takeoff_harness.cpp)
 target_include_directories(bom_revision_takeoff_harness PRIVATE include)
+target_link_libraries(bom_revision_takeoff_harness PRIVATE linkpoint_base_stub_obj)
 
 # overlay_alert_live_regions_harness — mirror cycle 539:
 # Android PR #358 overlay pane + alert-toast live regions. Qt-free.
 add_executable(overlay_alert_live_regions_harness
-    tools/overlay_alert_live_regions_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/overlay_alert_live_regions_harness.cpp)
 target_include_directories(overlay_alert_live_regions_harness PRIVATE include)
+target_link_libraries(overlay_alert_live_regions_harness PRIVATE linkpoint_base_stub_obj)
 
 # texture_slot_registry_harness — mirror cycle 540:
 # Android PR #329 texture slot registry / BoM baking. Qt-free.
 add_executable(texture_slot_registry_harness
-    tools/texture_slot_registry_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/texture_slot_registry_harness.cpp)
 target_include_directories(texture_slot_registry_harness PRIVATE include)
+target_link_libraries(texture_slot_registry_harness PRIVATE linkpoint_base_stub_obj)
 
 # parent_frame_harness — mirror cycle 541:
 # Android PR #341 parent-frame handling. Qt-free.
 add_executable(parent_frame_harness
-    tools/parent_frame_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/parent_frame_harness.cpp)
 target_include_directories(parent_frame_harness PRIVATE include)
+target_link_libraries(parent_frame_harness PRIVATE linkpoint_base_stub_obj)
 
 # simulator_gate_harness — mirror cycle 542:
 # Android PR #374 simulator-controls gating. Qt-free.
 add_executable(simulator_gate_harness
-    tools/simulator_gate_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/simulator_gate_harness.cpp)
 target_include_directories(simulator_gate_harness PRIVATE include)
+target_link_libraries(simulator_gate_harness PRIVATE linkpoint_base_stub_obj)
 
 # local_sim_auto_start_harness — mirror cycle 543:
 # Android PR #363 passwordless local-simulator auto-start. Qt-free.
 add_executable(local_sim_auto_start_harness
-    tools/local_sim_auto_start_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/local_sim_auto_start_harness.cpp)
 target_include_directories(local_sim_auto_start_harness PRIVATE include)
+target_link_libraries(local_sim_auto_start_harness PRIVATE linkpoint_base_stub_obj)
 
 # look_primitives_harness — mirror cycle 544:
 # Android PR #345 semantic look primitives. Qt-free.
 add_executable(look_primitives_harness
-    tools/look_primitives_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/look_primitives_harness.cpp)
 target_include_directories(look_primitives_harness PRIVATE include)
+target_link_libraries(look_primitives_harness PRIVATE linkpoint_base_stub_obj)
 
 # settings_panels_harness — mirror cycle 545:
 # Android PR #383 split Notifications/Connection panels. Qt-free.
 add_executable(settings_panels_harness
-    tools/settings_panels_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/settings_panels_harness.cpp)
 target_include_directories(settings_panels_harness PRIVATE include)
+target_link_libraries(settings_panels_harness PRIVATE linkpoint_base_stub_obj)
 
 # ice_restart_harness — mirror cycle 546:
 # Android PR #371 ICE-restart + grid-aware reconnect. Qt-free.
 add_executable(ice_restart_harness
-    tools/ice_restart_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/ice_restart_harness.cpp)
 target_include_directories(ice_restart_harness PRIVATE include)
+target_link_libraries(ice_restart_harness PRIVATE linkpoint_base_stub_obj)
 
 # inventory_multi_select_harness — mirror cycle 547:
 # Android PR #356 inventory multi-select + bulk actions. Qt-free.
 add_executable(inventory_multi_select_harness
-    tools/inventory_multi_select_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/inventory_multi_select_harness.cpp)
 target_include_directories(inventory_multi_select_harness PRIVATE include)
+target_link_libraries(inventory_multi_select_harness PRIVATE linkpoint_base_stub_obj)
 
 # cockpit_split_harness — mirror cycle 548:
 # Android PR #353 split cockpit routing/badges/voice/chrome. Qt-free.
 add_executable(cockpit_split_harness
-    tools/cockpit_split_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/cockpit_split_harness.cpp)
 target_include_directories(cockpit_split_harness PRIVATE include)
+target_link_libraries(cockpit_split_harness PRIVATE linkpoint_base_stub_obj)
 
 # sit_camera_transitions_harness — mirror cycle 549:
 # Android PR #403 sit-camera transition clearing. Qt-free.
 add_executable(sit_camera_transitions_harness
-    tools/sit_camera_transitions_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/sit_camera_transitions_harness.cpp)
 target_include_directories(sit_camera_transitions_harness PRIVATE include)
+target_link_libraries(sit_camera_transitions_harness PRIVATE linkpoint_base_stub_obj)
 
 # sculpt_prim_geometry_harness — mirror cycle 551:
 # Android PR #545 sculpt seam/invert + linear taper/shear. Qt-free.
 add_executable(sculpt_prim_geometry_harness
-    tools/sculpt_prim_geometry_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/sculpt_prim_geometry_harness.cpp)
 target_include_directories(sculpt_prim_geometry_harness PRIVATE include)
+target_link_libraries(sculpt_prim_geometry_harness PRIVATE linkpoint_base_stub_obj)
 
 # head_tracked_spatial_audio_harness — mirror cycle 552:
 # Android PR #568 head-tracked spatial audio. Qt-free.
 add_executable(head_tracked_spatial_audio_harness
-    tools/head_tracked_spatial_audio_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/head_tracked_spatial_audio_harness.cpp)
 target_include_directories(head_tracked_spatial_audio_harness PRIVATE include)
+target_link_libraries(head_tracked_spatial_audio_harness PRIVATE linkpoint_base_stub_obj)
 
 # themed_guardrails_harness — mirror cycle 553:
 # Android PR #574 themed/a11y guardrails. Qt-free.
 add_executable(themed_guardrails_harness
-    tools/themed_guardrails_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/themed_guardrails_harness.cpp)
 target_include_directories(themed_guardrails_harness PRIVATE include)
+target_link_libraries(themed_guardrails_harness PRIVATE linkpoint_base_stub_obj)
 
 # lit_shader_contract_harness — mirror cycle 554:
 # Android PR #546 lit-shader normal/emissive. Qt-free.
 add_executable(lit_shader_contract_harness
-    tools/lit_shader_contract_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/lit_shader_contract_harness.cpp)
 target_include_directories(lit_shader_contract_harness PRIVATE include)
+target_link_libraries(lit_shader_contract_harness PRIVATE linkpoint_base_stub_obj)
 
 # hold_pad_release_harness — mirror cycle 555:
 # design D625 planet hold-pad total release. Qt-free.
 add_executable(hold_pad_release_harness
-    tools/hold_pad_release_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/hold_pad_release_harness.cpp)
 target_include_directories(hold_pad_release_harness PRIVATE include)
+target_link_libraries(hold_pad_release_harness PRIVATE linkpoint_base_stub_obj)
 
 # spatial_audio_status_harness — mirror cycle 556:
 # design D627 C.8 spatial-audio status. Qt-free.
 add_executable(spatial_audio_status_harness
-    tools/spatial_audio_status_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/spatial_audio_status_harness.cpp)
 target_include_directories(spatial_audio_status_harness PRIVATE include)
+target_link_libraries(spatial_audio_status_harness PRIVATE linkpoint_base_stub_obj)
 
 # render_pipeline_hygiene_harness — mirror cycle 558:
 # Android PR #554 GLES pipeline hygiene. Qt-free.
 add_executable(render_pipeline_hygiene_harness
-    tools/render_pipeline_hygiene_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/render_pipeline_hygiene_harness.cpp)
 target_include_directories(render_pipeline_hygiene_harness PRIVATE include)
+target_link_libraries(render_pipeline_hygiene_harness PRIVATE linkpoint_base_stub_obj)
 
 # binaural_hrtf_harness — mirror cycle 559:
 # Android PR #542 binaural HRTF mixer. Qt-free.
 add_executable(binaural_hrtf_harness
-    tools/binaural_hrtf_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/binaural_hrtf_harness.cpp)
 target_include_directories(binaural_hrtf_harness PRIVATE include)
+target_link_libraries(binaural_hrtf_harness PRIVATE linkpoint_base_stub_obj)
 
 # gyro_camera_harness — mirror cycle 561:
 # Android PR #487 handheld gyro camera. Qt-free.
 add_executable(gyro_camera_harness
-    tools/gyro_camera_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/gyro_camera_harness.cpp)
 target_include_directories(gyro_camera_harness PRIVATE include)
+target_link_libraries(gyro_camera_harness PRIVATE linkpoint_base_stub_obj)
 
 # inventory_give_consolidation_harness — mirror cycle 562:
 # Android PR #508 inventory sheet/give consolidation. Qt-free.
 add_executable(inventory_give_consolidation_harness
-    tools/inventory_give_consolidation_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/inventory_give_consolidation_harness.cpp)
 target_include_directories(inventory_give_consolidation_harness PRIVATE include)
+target_link_libraries(inventory_give_consolidation_harness PRIVATE linkpoint_base_stub_obj)
 
 # map_reply_routing_harness — mirror cycle 563:
 # Android PR #579 map-reply routing + diagnostic locale. Qt-free.
 add_executable(map_reply_routing_harness
-    tools/map_reply_routing_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/map_reply_routing_harness.cpp)
 target_include_directories(map_reply_routing_harness PRIVATE include)
+target_link_libraries(map_reply_routing_harness PRIVATE linkpoint_base_stub_obj)
 
 # eep_settings_harness — mirror cycle 564:
 # Android PR #538 EEP Settings fetcher/picker. Qt-free.
 add_executable(eep_settings_harness
-    tools/eep_settings_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/eep_settings_harness.cpp)
 target_include_directories(eep_settings_harness PRIVATE include)
+target_link_libraries(eep_settings_harness PRIVATE linkpoint_base_stub_obj)
 
 # layered_test_strategy_harness — mirror cycle 565:
 # Android PR #573 layered Robolectric/GMD tests. Qt-free.
 add_executable(layered_test_strategy_harness
-    tools/layered_test_strategy_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/layered_test_strategy_harness.cpp)
 target_include_directories(layered_test_strategy_harness PRIVATE include)
+target_link_libraries(layered_test_strategy_harness PRIVATE linkpoint_base_stub_obj)
 
 # wearable_udp_persistence_harness — mirror cycle 566:
 # Android PR #537 wearable UDP persistence. Qt-free.
 add_executable(wearable_udp_persistence_harness
-    tools/wearable_udp_persistence_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/wearable_udp_persistence_harness.cpp)
 target_include_directories(wearable_udp_persistence_harness PRIVATE include)
+target_link_libraries(wearable_udp_persistence_harness PRIVATE linkpoint_base_stub_obj)
 
 # shared_state_parity_harness — mirror cycle 567:
 # Android PR #540 shared state/SimStats/22-screen. Qt-free.
 add_executable(shared_state_parity_harness
-    tools/shared_state_parity_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/shared_state_parity_harness.cpp)
 target_include_directories(shared_state_parity_harness PRIVATE include)
+target_link_libraries(shared_state_parity_harness PRIVATE linkpoint_base_stub_obj)
 
 # language_picker_harness — mirror cycle 568:
 # Android PR #569 language pill/picker. Qt-free.
 add_executable(language_picker_harness
-    tools/language_picker_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/language_picker_harness.cpp)
 target_include_directories(language_picker_harness PRIVATE include)
+target_link_libraries(language_picker_harness PRIVATE linkpoint_base_stub_obj)
 
 # docked_viewport_harness — mirror cycle 569:
 # Android PR #531 docked viewport. Qt-free.
 add_executable(docked_viewport_harness
-    tools/docked_viewport_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/docked_viewport_harness.cpp)
 target_include_directories(docked_viewport_harness PRIVATE include)
+target_link_libraries(docked_viewport_harness PRIVATE linkpoint_base_stub_obj)
 
 # pbr_unify_harness — mirror cycle 570:
 # Android PR #527 PBR unify. Qt-free.
 add_executable(pbr_unify_harness
-    tools/pbr_unify_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/pbr_unify_harness.cpp)
 target_include_directories(pbr_unify_harness PRIVATE include)
+target_link_libraries(pbr_unify_harness PRIVATE linkpoint_base_stub_obj)
 
 # async_state_harness — mirror cycle 571:
 # Android PR #523 shared async state. Qt-free.
 add_executable(async_state_harness
-    tools/async_state_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/async_state_harness.cpp)
 target_include_directories(async_state_harness PRIVATE include)
+target_link_libraries(async_state_harness PRIVATE linkpoint_base_stub_obj)
 
 # localized_context_harness — mirror cycle 572:
 # Android PR #572 localized context + AO docked. Qt-free.
 add_executable(localized_context_harness
-    tools/localized_context_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/localized_context_harness.cpp)
 target_include_directories(localized_context_harness PRIVATE include)
+target_link_libraries(localized_context_harness PRIVATE linkpoint_base_stub_obj)
 
 # xr_spatial_localization_harness — mirror cycle 574:
 # Apple 1eaece17 XR spatial localisation. Qt-free.
 add_executable(xr_spatial_localization_harness
-    tools/xr_spatial_localization_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/xr_spatial_localization_harness.cpp)
 target_include_directories(xr_spatial_localization_harness PRIVATE include)
+target_link_libraries(xr_spatial_localization_harness PRIVATE linkpoint_base_stub_obj)
 
 # runtime_layer_fixes_harness — mirror cycle 575:
 # Apple 8983e4a3 runtime layer. Qt-free.
 add_executable(runtime_layer_fixes_harness
-    tools/runtime_layer_fixes_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/runtime_layer_fixes_harness.cpp)
 target_include_directories(runtime_layer_fixes_harness PRIVATE include)
+target_link_libraries(runtime_layer_fixes_harness PRIVATE linkpoint_base_stub_obj)
 
 # terrain_projector_uniforms_harness — mirror cycle 576:
 # Android PR #582 terrain projector uniforms. Qt-free.
 add_executable(terrain_projector_uniforms_harness
-    tools/terrain_projector_uniforms_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/terrain_projector_uniforms_harness.cpp)
 target_include_directories(terrain_projector_uniforms_harness PRIVATE include)
+target_link_libraries(terrain_projector_uniforms_harness PRIVATE linkpoint_base_stub_obj)
 
 # shared_state_remainder_harness — mirror cycle 577:
 # Android PR #540 remainder convergence. Qt-free.
 add_executable(shared_state_remainder_harness
-    tools/shared_state_remainder_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/shared_state_remainder_harness.cpp)
 target_include_directories(shared_state_remainder_harness PRIVATE include)
+target_link_libraries(shared_state_remainder_harness PRIVATE linkpoint_base_stub_obj)
 
 # simstats_freshness_harness — mirror cycle 578:
 # D645/C.17 SimStats freshness + stale state block. Qt-free.
 add_executable(simstats_freshness_harness
-    tools/simstats_freshness_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/simstats_freshness_harness.cpp)
 target_include_directories(simstats_freshness_harness PRIVATE include)
+target_link_libraries(simstats_freshness_harness PRIVATE linkpoint_base_stub_obj)
 
 # cof_trash_guards_harness — mirror cycle 579:
 # Android PR #609 Current Outfit / Trash guards. Qt-free.
 add_executable(cof_trash_guards_harness
-    tools/cof_trash_guards_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/cof_trash_guards_harness.cpp)
 target_include_directories(cof_trash_guards_harness PRIVATE include)
+target_link_libraries(cof_trash_guards_harness PRIVATE linkpoint_base_stub_obj)
 
 # terrain_snap_harness — mirror cycle 580:
 # Android PR #588 grounded terrain snap. Qt-free.
 add_executable(terrain_snap_harness
-    tools/terrain_snap_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/terrain_snap_harness.cpp)
 target_include_directories(terrain_snap_harness PRIVATE include)
+target_link_libraries(terrain_snap_harness PRIVATE linkpoint_base_stub_obj)
 
 # progress_track_tokens_harness — mirror cycle 581:
 # Android PR #640 progress track tokens. Qt-free.
 add_executable(progress_track_tokens_harness
-    tools/progress_track_tokens_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/progress_track_tokens_harness.cpp)
 target_include_directories(progress_track_tokens_harness PRIVATE include)
+target_link_libraries(progress_track_tokens_harness PRIVATE linkpoint_base_stub_obj)
 
 # modal_overlay_gating_harness — mirror cycle 582:
 # Android PR #645 modal-only overlay gating. Qt-free.
 add_executable(modal_overlay_gating_harness
-    tools/modal_overlay_gating_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/modal_overlay_gating_harness.cpp)
 target_include_directories(modal_overlay_gating_harness PRIVATE include)
+target_link_libraries(modal_overlay_gating_harness PRIVATE linkpoint_base_stub_obj)
 
 # hud_overlay_layout_harness — mirror cycle 583:
 # Android 764e98e0 HUD overlay layout/padding. Qt-free.
 add_executable(hud_overlay_layout_harness
-    tools/hud_overlay_layout_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/hud_overlay_layout_harness.cpp)
 target_include_directories(hud_overlay_layout_harness PRIVATE include)
+target_link_libraries(hud_overlay_layout_harness PRIVATE linkpoint_base_stub_obj)
 
 # multi_grid_cache_quota_harness — mirror cycle 584:
 # Android PR #677 global multi-grid cache quota. Qt-free.
 add_executable(multi_grid_cache_quota_harness
-    tools/multi_grid_cache_quota_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/multi_grid_cache_quota_harness.cpp)
 target_include_directories(multi_grid_cache_quota_harness PRIVATE include)
+target_link_libraries(multi_grid_cache_quota_harness PRIVATE linkpoint_base_stub_obj)
 
 # bounded_session_caches_harness — mirror cycle 585:
 # Android PR #676 bounded animation/session/texture-hint caches. Qt-free.
 add_executable(bounded_session_caches_harness
-    tools/bounded_session_caches_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/bounded_session_caches_harness.cpp)
 target_include_directories(bounded_session_caches_harness PRIVATE include)
+target_link_libraries(bounded_session_caches_harness PRIVATE linkpoint_base_stub_obj)
 
 # locale_pack_parity_harness — mirror cycle 586:
 # Android PR #649 locale packs/BCP-47/parity gate. Qt-free.
 add_executable(locale_pack_parity_harness
-    tools/locale_pack_parity_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/locale_pack_parity_harness.cpp)
 target_include_directories(locale_pack_parity_harness PRIVATE include)
+target_link_libraries(locale_pack_parity_harness PRIVATE linkpoint_base_stub_obj)
 
 # buy_linden_shortfall_harness — mirror cycle 587:
 # Android PR #697 Buy L$ shortfall actions. Qt-free.
 add_executable(buy_linden_shortfall_harness
-    tools/buy_linden_shortfall_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/buy_linden_shortfall_harness.cpp)
 target_include_directories(buy_linden_shortfall_harness PRIVATE include)
+target_link_libraries(buy_linden_shortfall_harness PRIVATE linkpoint_base_stub_obj)
 
 # test_transport_boundary_harness — mirror cycle 588:
 # Android PR #756 test-only transport relocation. Qt-free.
 add_executable(test_transport_boundary_harness
-    tools/test_transport_boundary_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/test_transport_boundary_harness.cpp)
 target_include_directories(test_transport_boundary_harness PRIVATE include)
+target_link_libraries(test_transport_boundary_harness PRIVATE linkpoint_base_stub_obj)
 
 # instanced_batch_bounds_harness — mirror cycle 589:
 # Android PR #694 instanced bounds/kinematics. Qt-free.
 add_executable(instanced_batch_bounds_harness
-    tools/instanced_batch_bounds_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/instanced_batch_bounds_harness.cpp)
 target_include_directories(instanced_batch_bounds_harness PRIVATE include)
+target_link_libraries(instanced_batch_bounds_harness PRIVATE linkpoint_base_stub_obj)
 
 # script_wire_ids_harness — mirror cycle 590:
 # Android PR #800 ScriptAnswerYes 132 / ScriptControlChange 189. Qt-free.
 add_executable(script_wire_ids_harness
-    tools/script_wire_ids_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/script_wire_ids_harness.cpp)
 target_include_directories(script_wire_ids_harness PRIVATE include)
+target_link_libraries(script_wire_ids_harness PRIVATE linkpoint_base_stub_obj)
 
 # rlva_run_sit_locks_harness — mirror cycle 591:
 # Android PR #796 RLVa @alwaysrun/@temprun/@sitground/@sittp. Qt-free.
 add_executable(rlva_run_sit_locks_harness
-    tools/rlva_run_sit_locks_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/rlva_run_sit_locks_harness.cpp)
 target_include_directories(rlva_run_sit_locks_harness PRIVATE include)
+target_link_libraries(rlva_run_sit_locks_harness PRIVATE linkpoint_base_stub_obj)
 
 # surface_info_harness — mirror cycle 592:
 # Android PR #815 SurfaceInfo wire order/UV-ST/normals. Qt-free.
 add_executable(surface_info_harness
-    tools/surface_info_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/surface_info_harness.cpp)
 target_include_directories(surface_info_harness PRIVATE include)
+target_link_libraries(surface_info_harness PRIVATE linkpoint_base_stub_obj)
 
 # notecard_embedded_items_harness — mirror cycle 593:
 # Android PR #806 LLEmbeddedItems preservation. Qt-free.
 add_executable(notecard_embedded_items_harness
-    tools/notecard_embedded_items_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/notecard_embedded_items_harness.cpp)
 target_include_directories(notecard_embedded_items_harness PRIVATE include)
+target_link_libraries(notecard_embedded_items_harness PRIVATE linkpoint_base_stub_obj)
 
 # scaled_scene_target_harness — mirror cycle 594:
 # Android PR #662 GLES scaled-scene FBO. Qt-free.
 add_executable(scaled_scene_target_harness
-    tools/scaled_scene_target_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/scaled_scene_target_harness.cpp)
 target_include_directories(scaled_scene_target_harness PRIVATE include)
+target_link_libraries(scaled_scene_target_harness PRIVATE linkpoint_base_stub_obj)
 
 # unified_hud_harness — mirror cycle 595:
 # Android PR #842 unified HUD. Qt-free.
 add_executable(unified_hud_harness
-    tools/unified_hud_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/unified_hud_harness.cpp)
 target_include_directories(unified_hud_harness PRIVATE include)
+target_link_libraries(unified_hud_harness PRIVATE linkpoint_base_stub_obj)
 
 # grid_webview_storage_harness — mirror cycle 596:
 # Android PR #848 per-grid WebView storage. Qt-free.
 add_executable(grid_webview_storage_harness
-    tools/grid_webview_storage_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/grid_webview_storage_harness.cpp)
 target_include_directories(grid_webview_storage_harness PRIVATE include)
+target_link_libraries(grid_webview_storage_harness PRIVATE linkpoint_base_stub_obj)
 
 # planet_render_budgets_harness — mirror cycle 597:
 # Android PR #798 PlanetRenderer budgets. Qt-free.
 add_executable(planet_render_budgets_harness
-    tools/planet_render_budgets_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/planet_render_budgets_harness.cpp)
 target_include_directories(planet_render_budgets_harness PRIVATE include)
+target_link_libraries(planet_render_budgets_harness PRIVATE linkpoint_base_stub_obj)
 
 # effects_budgets_harness — mirror cycle 598:
 # Android PR #765 unified light/particle/weather budgets. Qt-free.
 add_executable(effects_budgets_harness
-    tools/effects_budgets_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/effects_budgets_harness.cpp)
 target_include_directories(effects_budgets_harness PRIVATE include)
+target_link_libraries(effects_budgets_harness PRIVATE linkpoint_base_stub_obj)
 
 # canonical_string_catalogs_harness — mirror cycle 599:
 # Android PR #773 canonical string-catalog ordering. Qt-free.
 add_executable(canonical_string_catalogs_harness
-    tools/canonical_string_catalogs_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/canonical_string_catalogs_harness.cpp)
 target_include_directories(canonical_string_catalogs_harness PRIVATE include)
+target_link_libraries(canonical_string_catalogs_harness PRIVATE linkpoint_base_stub_obj)
 
 # publish_verify_fixes_harness — mirror cycle 600:
 # Android eddd26e6 Publish-verify fixes. Qt-free.
 add_executable(publish_verify_fixes_harness
-    tools/publish_verify_fixes_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/publish_verify_fixes_harness.cpp)
 target_include_directories(publish_verify_fixes_harness PRIVATE include)
+target_link_libraries(publish_verify_fixes_harness PRIVATE linkpoint_base_stub_obj)
 
 # offline_presence_order_harness — mirror cycle 601:
 # Android bb0fb41b Busy-after-connect. Qt-free.
 add_executable(offline_presence_order_harness
-    tools/offline_presence_order_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/offline_presence_order_harness.cpp)
 target_include_directories(offline_presence_order_harness PRIVATE include)
+target_link_libraries(offline_presence_order_harness PRIVATE linkpoint_base_stub_obj)
 
 # platform_floor_harness — mirror cycle 602:
 # Android minSdk 29 floor. Qt-free.
 add_executable(platform_floor_harness
-    tools/platform_floor_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/platform_floor_harness.cpp)
 target_include_directories(platform_floor_harness PRIVATE include)
+target_link_libraries(platform_floor_harness PRIVATE linkpoint_base_stub_obj)
 
 # viewport_host_harness — mirror cycle 604:
 # Apple PR #208 viewport host. Qt-free.
 add_executable(viewport_host_harness
-    tools/viewport_host_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/viewport_host_harness.cpp)
 target_include_directories(viewport_host_harness PRIVATE include)
+target_link_libraries(viewport_host_harness PRIVATE linkpoint_base_stub_obj)
 
 # multiplatform_build_config_harness — mirror cycle 605:
 # Apple PR #211 multiplatform build config. Qt-free.
 add_executable(multiplatform_build_config_harness
-    tools/multiplatform_build_config_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/multiplatform_build_config_harness.cpp)
 target_include_directories(multiplatform_build_config_harness PRIVATE include)
+target_link_libraries(multiplatform_build_config_harness PRIVATE linkpoint_base_stub_obj)
 
 # focus_wrappers_harness — mirror cycle 606:
 # Apple PR #195 shared focus wrappers. Qt-free.
 add_executable(focus_wrappers_harness
-    tools/focus_wrappers_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/focus_wrappers_harness.cpp)
 target_include_directories(focus_wrappers_harness PRIVATE include)
+target_link_libraries(focus_wrappers_harness PRIVATE linkpoint_base_stub_obj)
 
 # world_tools_harness — mirror cycle 607:
 # Apple PR #167 capability-gated world tools. Qt-free.
 add_executable(world_tools_harness
-    tools/world_tools_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/world_tools_harness.cpp)
 target_include_directories(world_tools_harness PRIVATE include)
+target_link_libraries(world_tools_harness PRIVATE linkpoint_base_stub_obj)
 
 # daily_driver_localization_ratchet_harness — mirror cycle 608:
 # Apple PR #187 daily-driver localization ratchet. Qt-free.
 add_executable(daily_driver_localization_ratchet_harness
-    tools/daily_driver_localization_ratchet_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/daily_driver_localization_ratchet_harness.cpp)
 target_include_directories(daily_driver_localization_ratchet_harness PRIVATE include)
+target_link_libraries(daily_driver_localization_ratchet_harness PRIVATE linkpoint_base_stub_obj)
 
 # teleport_failure_policy_harness — mirror cycle 612:
 # Android PR #851 teleport invalid_tport policy. Qt-free.
 add_executable(teleport_failure_policy_harness
-    tools/teleport_failure_policy_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/teleport_failure_policy_harness.cpp)
 target_include_directories(teleport_failure_policy_harness PRIVATE include)
+target_link_libraries(teleport_failure_policy_harness PRIVATE linkpoint_base_stub_obj)
 
 # social_profile_contacts_harness — mirror cycle 613:
 # Apple PR #207 social/profile/contacts. Qt-free.
 add_executable(social_profile_contacts_harness
-    tools/social_profile_contacts_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/social_profile_contacts_harness.cpp)
 target_include_directories(social_profile_contacts_harness PRIVATE include)
+target_link_libraries(social_profile_contacts_harness PRIVATE linkpoint_base_stub_obj)
 
 # viewport_staged_migration_harness — mirror cycle 614:
 # Apple PR #216 staged viewport consolidation. Qt-free.
 add_executable(viewport_staged_migration_harness
-    tools/viewport_staged_migration_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/viewport_staged_migration_harness.cpp)
 target_include_directories(viewport_staged_migration_harness PRIVATE include)
+target_link_libraries(viewport_staged_migration_harness PRIVATE linkpoint_base_stub_obj)
 
 # observable_migration_harness — mirror cycle 615:
 # Apple PR #192 @Observable migration. Qt-free.
 add_executable(observable_migration_harness
-    tools/observable_migration_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/observable_migration_harness.cpp)
 target_include_directories(observable_migration_harness PRIVATE include)
+target_link_libraries(observable_migration_harness PRIVATE linkpoint_base_stub_obj)
 
 # filament_handle_lifecycle_harness — mirror cycle 628:
 # Android PR #549 Filament handle lifecycles + FOV resize. Qt-free.
 add_executable(filament_handle_lifecycle_harness
-    tools/filament_handle_lifecycle_harness.cpp
-    tools/linkpoint_base_stub.cpp)
+    tools/filament_handle_lifecycle_harness.cpp)
 target_include_directories(filament_handle_lifecycle_harness PRIVATE include)
+target_link_libraries(filament_handle_lifecycle_harness PRIVATE linkpoint_base_stub_obj)
+
+# Full-suite ctest registration (cycle 637, D-C637-1/2):
+# every *_harness target is a test, run from the source
+# root (file-reading harnesses resolve repo paths
+# relative to it). CI runs ctest --output-on-failure on
+# both matrix legs; no exclusion, no swallowed failure.
+enable_testing()
+get_property(_lp_targets DIRECTORY
+    PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_lp_target IN LISTS _lp_targets)
+    if(_lp_target MATCHES "_harness$")
+        add_test(NAME ${_lp_target}
+            COMMAND ${_lp_target}
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    endif()
+endforeach()
