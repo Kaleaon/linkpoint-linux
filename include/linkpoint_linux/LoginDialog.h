@@ -59,6 +59,14 @@ public:
     QString errorMessage() const { return m_error; }
     void setBusy(bool busy);
     void showError(const QString& message);
+    // Cycle 633: typed login error projection --
+    // source retranslates via lpTr(login) on every
+    // LanguageChange when translateSource (known
+    // code canonical text); suffix/unknown prose is
+    // verbatim grid text, never translated.
+    void showLoginError(const QString& source,
+                        const QString& suffix,
+                        bool translateSource);
     void clearError();
     // Password lives only for the attempt: cleared on
     // success and failure, never retained in the field.
@@ -93,6 +101,10 @@ private:
     QPushButton* m_loginButton = nullptr;
     bool m_busy = false;
     QString m_error;
+    QString m_errorSource;   // c633 typed parts
+    QString m_errorSuffix;
+    bool m_errorTranslate = false;
+    void renderError();
 };
 
 } // namespace linkpoint

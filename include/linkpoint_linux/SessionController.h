@@ -86,6 +86,13 @@ class SessionController : public QObject {
     Q_PROPERTY(bool busy READ isBusy NOTIFY busyChanged)
     Q_PROPERTY(QString loginError READ loginError
                NOTIFY loginErrorChanged)
+    // Cycle 633: the LoginFailure code is typed owner
+    // state beside the message -- identity for
+    // equality/retranslation, never rendered raw for
+    // a known code (observable::loginErrorDisplay).
+    Q_PROPERTY(QString loginErrorCode
+               READ loginErrorCode
+               NOTIFY loginErrorCodeChanged)
 
 public:
     explicit SessionController(QObject* parent = nullptr);
@@ -101,6 +108,9 @@ public:
     qint64 sessionEpoch() const { return m_sessionEpoch; }
     bool isBusy() const { return m_busy; }
     QString loginError() const { return m_loginError; }
+    QString loginErrorCode() const {
+        return m_loginErrorCode;
+    }
     const SessionInfo& session() const { return m_session; }
 
     // Platform strings sent with every login (LoginRequest.platform /
@@ -139,6 +149,7 @@ signals:
     void sessionEpochChanged(qint64 sessionEpoch);
     void busyChanged(bool busy);
     void loginErrorChanged(const QString& error);
+    void loginErrorCodeChanged(const QString& code);
     void loginSucceeded(const SessionInfo& session);
     void loginFailed(const QString& message, const QString& code);
     void loggedOut();
@@ -161,11 +172,13 @@ signals:
 private:
     void setSession(const SessionInfo& session);
     void setBusy(bool busy);
-    void setLoginError(const QString& error);
+    void setLoginError(const QString& error,
+                       const QString& code = QString());
 
     bool m_loggedIn = false;
     bool m_busy = false;
     QString m_loginError;
+    QString m_loginErrorCode;  // c633 typed identity
     // Attempt generation (c620): advanced on every
     // start and on logout/cancel; a completion for a
     // superseded generation is dropped, never applied.

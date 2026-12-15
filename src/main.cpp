@@ -458,10 +458,23 @@ int main(int argc, char* argv[]) {
     // owner resets on success/logout itself.
     auto projectAttempt = [&] {
         dialog.setBusy(session.isBusy());
-        if (session.loginError().isEmpty())
+        // c633: typed (code, message) projection --
+        // known codes render canonical source (never
+        // the raw token, re-localized by the dialog
+        // on LanguageChange), unknown prose verbatim,
+        // critical grid suffix preserved.
+        const ob::LoginErrorState state{
+            session.loginErrorCode().toStdString(),
+            session.loginError().toStdString()};
+        if (state.empty()) {
             dialog.clearError();
-        else
-            dialog.showError(session.loginError());
+        } else {
+            const auto d = ob::loginErrorDisplay(state);
+            dialog.showLoginError(
+                QString::fromStdString(d.source),
+                QString::fromStdString(d.suffix),
+                d.translateSource);
+        }
     };
     QObject::connect(&session,
                      &linkpoint::SessionController::busyChanged,
@@ -476,11 +489,15 @@ int main(int argc, char* argv[]) {
                      &linkpoint::SessionController::loginErrorChanged,
                      &dialog,
                      [&](const QString&) { projectAttempt(); });
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::loginErrorCodeChanged,
+        &dialog, [&](const QString&) { projectAttempt(); });
     projectAttempt();  // seed from owner's latest
     QObject::connect(&session, &linkpoint::SessionController::loginFailed,
                      &dialog, [&](const QString& message, const QString& code) {
-                         Q_UNUSED(message);  // error via property
-                         Q_UNUSED(code);
+                         Q_UNUSED(message);  // c633: typed
+                         Q_UNUSED(code);  // error via owner
                          dialog.clearPassword();
                      });
     QObject::connect(&session, &linkpoint::SessionController::loginSucceeded,

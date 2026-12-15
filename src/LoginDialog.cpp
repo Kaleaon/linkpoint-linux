@@ -134,12 +134,18 @@ void LoginDialog::setBusy(bool busy) {
 }
 
 void LoginDialog::showError(const QString& message) {
-    if (m_error != message) {
-        m_error = message;
-        m_errorLabel->setText(message);
-        emit errorMessageChanged(message);
-    }
-    m_errorLabel->setVisible(!message.isEmpty());
+    showLoginError(message, QString(), false);
+}
+
+void LoginDialog::showLoginError(
+        const QString& source, const QString& suffix,
+        bool translateSource) {
+    m_errorSource = source;
+    m_errorSuffix = suffix;
+    m_errorTranslate = translateSource;
+    renderError();
+    m_errorLabel->setVisible(
+        !source.isEmpty() || !suffix.isEmpty());
     // No busy reset here (c620): busy is the
     // controller's, projected in -- error presentation
     // must not mask or mutate attempt state.
@@ -148,11 +154,31 @@ void LoginDialog::showError(const QString& message) {
 void LoginDialog::clearError() {
     // Clear the text too: hiding alone left a stale
     // message readable via the property/label.
-    if (m_error.isEmpty()) return;
+    if (m_error.isEmpty() && m_errorSource.isEmpty())
+        return;
     m_error.clear();
+    m_errorSource.clear();  // c633 typed parts too
+    m_errorSuffix.clear();
+    m_errorTranslate = false;
     m_errorLabel->clear();
     m_errorLabel->hide();
     emit errorMessageChanged(QString());
+}
+
+void LoginDialog::renderError() {
+    // c633: known-code source retranslates at render
+    // time; unknown prose / grid suffix verbatim.
+    const QString text =
+        (m_errorTranslate
+             ? lpTr(Strings::kLogin,
+                    m_errorSource.toUtf8().constData())
+             : m_errorSource) +
+        m_errorSuffix;
+    if (m_error != text) {
+        m_error = text;
+        m_errorLabel->setText(text);
+        emit errorMessageChanged(text);
+    }
 }
 
 void LoginDialog::clearPassword() { m_passwordEdit->clear(); }
@@ -161,9 +187,9 @@ void LoginDialog::retranslate() {
     // Cycle 621: re-derive every shell string in the
     // current language, preserving selections, entered
     // text, busy and error state exactly. Grid display
-    // names are proper names and stay literal; the
-    // error text itself is the owner's (base) message
-    // and is not rewritten here.
+    // names are proper names and stay literal. c633:
+    // a known-code error source re-derives here in
+    // the new language; unknown grid prose verbatim.
     setWindowTitle(lpTr(Strings::kShell, "Linkpoint — Log in"));
     m_gridLabel->setText(lpTr(Strings::kShell, "Grid:"));
     m_nameLabel->setText(
@@ -187,6 +213,7 @@ void LoginDialog::retranslate() {
     m_loginButton->setText(
         m_busy ? lpTr(Strings::kShell, "Logging in…")
                : lpTr(Strings::kScreen, "Login"));
+    renderError();  // c633 re-localize known source
 }
 
 void LoginDialog::changeEvent(QEvent* event) {

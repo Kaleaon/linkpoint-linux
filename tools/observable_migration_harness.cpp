@@ -548,7 +548,7 @@ int main() {
     ck("c620 attempt capture",scc.find("const qint64 attempt = ++m_attempt;")!=std::string::npos,1);
     ck("c620 stale completion drop",scc.find("if (attempt != m_attempt || !m_busy) return;")!=std::string::npos,1);
     ck("c620 logout cancels attempt",scc.find("++m_attempt;")!=std::string::npos,1);
-    ck("c620 error observed set",scc.find("setLoginError(message);")!=std::string::npos,1);
+    ck("c620 error observed set c633",scc.find("setLoginError(message, code);")!=std::string::npos,1);
     ck("c620 busy equality guard",scc.find("if (m_busy == busy) return;")!=std::string::npos,1);
     ck("c620 main busy binding",main.find("SessionController::busyChanged")!=std::string::npos,1);
     ck("c620 main error binding",main.find("SessionController::loginErrorChanged")!=std::string::npos,1);
@@ -836,6 +836,61 @@ int main() {
   ck("c632 abi decision bad",lp_c632_teleportnotice_decision(99,&d)!=LP_OK,1);
   ck("c632 abi plan ok",lp_c632_teleportnotice_plan(1,1,1,1,1,1,1,1,1,1,&d)==LP_OK&&d==1,1);
   ck("c632 abi plan blocked",lp_c632_teleportnotice_plan(0,1,1,1,1,1,1,1,1,1,&d)==LP_OK&&d==0,1);
+
+  /* c633 typed loginError notice */
+  { ck("c633 cycle",kCycle633,633);
+    ck("c633 decisions",kDecisions633,4);
+    ck("c633 codes",kLoginErrorCodes633,9);
+    const char* codes[]={"mfa_required","bad_credentials","already_logged_in","terms","update_required","critical_message","account_disabled","mfa_failed","login_failed"};
+    for(const char* code:codes){
+      auto d=loginErrorDisplay({code,""});
+      ck("c633 known canonical",d.known&&d.translateSource&&!d.source.empty(),1);
+      ck("c633 raw token never shown",d.source.find(code)==std::string::npos,1);
+    }
+    cks("c633 bad creds text",loginErrorDisplay({"bad_credentials","anything"}).source.c_str(),"The name or password is incorrect.");
+    ck("c633 code identity equality",!(LoginErrorState{"terms","x"}==LoginErrorState{"update_required","x"}),1);
+    ck("c633 same state equal",LoginErrorState{"terms","x"}==LoginErrorState{"terms","x"},1);
+    ck("c633 empty state",LoginErrorState{}.empty(),1);
+    ck("c633 code-only not empty",!LoginErrorState{"terms",""}.empty(),1);
+    auto crit=loginErrorDisplay({"critical_message",std::string(loginErrorCanonical("critical_message"))+" Grid words."});
+    ck("c633 critical label translates",crit.translateSource&&crit.known,1);
+    cks("c633 critical suffix verbatim",crit.suffix.c_str()," Grid words.");
+    auto critBare=loginErrorDisplay({"critical_message",""});
+    ck("c633 critical bare label",critBare.suffix.empty()&&critBare.source==loginErrorCanonical("critical_message"),1);
+    auto critOdd=loginErrorDisplay({"critical_message","Grid only words."});
+    ck("c633 critical nonlabel verbatim",!critOdd.translateSource&&critOdd.source=="Grid only words.",1);
+    auto prose=loginErrorDisplay({"weird_code","Sim said no."});
+    ck("c633 unknown prose verbatim",!prose.known&&!prose.translateSource&&prose.source=="Sim said no.",1);
+    auto nocode=loginErrorDisplay({"","Grid prose."});
+    ck("c633 empty code prose verbatim",!nocode.translateSource&&nocode.source=="Grid prose.",1);
+    cks("c633 empty fallback",loginErrorDisplay({"weird",""}).source.c_str(),"Login failed");
+    ck("c633 loginErrorOk633",loginErrorOk633(),1);
+    std::string mn=slurp("src/main.cpp");
+    ck("c633 main typed display",mn.find("ob::loginErrorDisplay(state)")!=std::string::npos,1);
+    ck("c633 main code projected",mn.find("session.loginErrorCode()")!=std::string::npos,1);
+    ck("c633 main code notify wired",mn.find("loginErrorCodeChanged")!=std::string::npos,1);
+    std::string sc=slurp("src/SessionController.cpp");
+    ck("c633 controller code owner",sc.find("setLoginError(message, code)")!=std::string::npos,1);
+    ck("c633 controller pair equality",sc.find("m_loginErrorCode == code")!=std::string::npos,1);
+    std::string sh=slurp("include/linkpoint_linux/SessionController.h");
+    ck("c633 code property",sh.find("Q_PROPERTY(QString loginErrorCode")!=std::string::npos,1);
+    std::string ld=slurp("src/LoginDialog.cpp");
+    ck("c633 dialog relocalizes",ld.find("renderError();  // c633")!=std::string::npos,1);
+    ck("c633 dialog lpTr login",ld.find("lpTr(Strings::kLogin,")!=std::string::npos,1);
+  }
+  ck("c633 abi constant cycle",lp_c633_loginerror_constant(1,&c)==LP_OK&&c==633,1);
+  ck("c633 abi constant decisions",lp_c633_loginerror_constant(2,&c)==LP_OK&&c==4,1);
+  ck("c633 abi constant codes",lp_c633_loginerror_constant(3,&c)==LP_OK&&c==9,1);
+  ck("c633 abi constant bad",lp_c633_loginerror_constant(99,&c)!=LP_OK,1);
+  ck("c633 abi constant null",lp_c633_loginerror_constant(0,nullptr)!=LP_OK,1);
+  ck("c633 abi string harness",lp_c633_loginerror_string(1,&str)==LP_OK&&std::string(str)=="observable_migration_harness",1);
+  ck("c633 abi string type",lp_c633_loginerror_string(3,&str)==LP_OK&&std::string(str)=="LoginErrorState",1);
+  ck("c633 abi string bad",lp_c633_loginerror_string(99,&str)!=LP_OK,1);
+  for(int k=0;k<4;k++)
+    ck("c633 abi decision",lp_c633_loginerror_decision(k,&d)==LP_OK&&d==1,1);
+  ck("c633 abi decision bad",lp_c633_loginerror_decision(99,&d)!=LP_OK,1);
+  ck("c633 abi plan ok",lp_c633_loginerror_plan(1,1,1,1,1,1,1,1,1,1,&d)==LP_OK&&d==1,1);
+  ck("c633 abi plan blocked",lp_c633_loginerror_plan(0,1,1,1,1,1,1,1,1,1,&d)==LP_OK&&d==0,1);
   std::printf("observable_migration: %d [ok], %d [FAIL]\n", ok, fail);
   return fail ? 1 : 0;
 }

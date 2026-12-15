@@ -1130,5 +1130,136 @@ inline bool teleportNoticeOk632() {
          statusNoticeRetranslatable(
              StatusNoticeKind::TeleportFailed);
 }
+
+/* D-C633-1..4: typed loginError notice (c630-c632
+ * follow-on; queued parity, no new origin). Defect:
+ * loginError was a bare QString message -- the
+ * LoginFailure code was discarded from the owner
+ * property (only the loginFailed signal carried it,
+ * Q_UNUSED in main), same-message/different-code
+ * failures suppressed each other, the canonical
+ * English froze across a language change (dialog
+ * retranslate explicitly never rewrote the error),
+ * and an empty message for a known code showed blank.
+ * D-C633-1 typed state: (code, message) on the
+ * controller owner; code identity participates in
+ * equality, so a code change re-notifies even when
+ * the message text is identical.
+ * D-C633-2 one retranslating projection: known codes
+ * render their canonical English source (table
+ * below, verbatim from LpLoginFailure/Login.kt
+ * describeFailure) through lpTr(login) at render
+ * time -- never the raw token, never report-time
+ * frozen text. Catalogue entries for these sources
+ * are pending (generated .ts, never hand-edited);
+ * until they land the English source renders.
+ * D-C633-3 unknown prose verbatim: an unknown/empty
+ * code shows the grid/base message word-for-word,
+ * untranslated, in every language; empty message
+ * falls back to the documented "Login failed".
+ * critical_message keeps its grid suffix verbatim
+ * after the retranslated label (the grid text IS
+ * the message the user must read). A critical
+ * message not carrying the canonical label is
+ * shown verbatim whole -- never truncated.
+ * D-C633-4 resets clear code+message together
+ * (start/success/logout, c620 owner unchanged);
+ * loginFailed still carries (message, code). */
+inline constexpr int kCycle633 = 633;
+inline constexpr int kDecisions633 = 4;
+inline constexpr int kLoginErrorCodes633 = 9;
+struct LoginErrorState {
+  std::string code;    /* LoginFailure code, identity */
+  std::string message; /* canonical or grid prose */
+  bool empty() const {
+    return code.empty() && message.empty();
+  }
+  bool operator==(const LoginErrorState& o) const {
+    return code == o.code && message == o.message;
+  }
+};
+inline const char* loginErrorCanonical(
+    const std::string& code) {
+  struct Row { const char* code; const char* text; };
+  static constexpr Row rows[] = {
+      {"mfa_required",
+       "This account uses multi-factor "
+       "authentication. Enter the code from your "
+       "authenticator app."},
+      {"bad_credentials",
+       "The name or password is incorrect."},
+      {"already_logged_in",
+       "This account is already logged in. Wait a "
+       "minute and try again, or log out of the "
+       "other session."},
+      {"terms",
+       "The grid requires you to accept its Terms "
+       "of Service before logging in."},
+      {"update_required",
+       "The grid requires a newer viewer version."},
+      {"critical_message",
+       "The grid has a critical message that must "
+       "be read before logging in:"},
+      {"account_disabled",
+       "This account has been disabled."},
+      {"mfa_failed",
+       "The multi-factor code was not accepted. "
+       "Try the next code."},
+      {"login_failed", "Login failed"},
+  };
+  for (const auto& r : rows)
+    if (code == r.code) return r.text;
+  return nullptr;
+}
+struct LoginErrorDisplay {
+  std::string source; /* lpTr source or verbatim */
+  std::string suffix; /* verbatim grid suffix */
+  bool translateSource = false;
+  bool known = false;
+};
+inline LoginErrorDisplay loginErrorDisplay(
+    const LoginErrorState& s) {
+  const char* canon = loginErrorCanonical(s.code);
+  if (canon && s.code == "critical_message" &&
+      !s.message.empty() &&
+      s.message.rfind(canon, 0) != 0)
+    return {s.message, "", false, true};
+  if (canon) {
+    std::string suffix;
+    if (s.code == "critical_message" &&
+        s.message.size() > std::string(canon).size())
+      suffix = s.message.substr(
+          std::string(canon).size());
+    return {canon, suffix, true, true};
+  }
+  if (!s.message.empty())
+    return {s.message, "", false, false};
+  return {"Login failed", "", true, false};
+}
+inline bool loginErrorOk633() {
+  const LoginErrorState a{"bad_credentials", "x"};
+  const LoginErrorState b{"account_disabled", "x"};
+  const auto crit = loginErrorDisplay(
+      {"critical_message",
+       std::string(loginErrorCanonical(
+           "critical_message")) + " Grid words."});
+  const auto prose =
+      loginErrorDisplay({"weird_code", "Sim said no."});
+  return kCycle633 == 633 && kDecisions633 == 4 &&
+         kLoginErrorCodes633 == 9 && !(a == b) &&
+         a == LoginErrorState{"bad_credentials", "x"} &&
+         LoginErrorState{}.empty() &&
+         loginErrorDisplay(a).translateSource &&
+         loginErrorDisplay(a).source.find(
+             "bad_credentials") == std::string::npos &&
+         loginErrorDisplay({"terms", ""}).source ==
+             loginErrorCanonical("terms") &&
+         crit.translateSource &&
+         crit.suffix == " Grid words." &&
+         !prose.translateSource && !prose.known &&
+         prose.source == "Sim said no." &&
+         loginErrorDisplay({"", ""}).source ==
+             "Login failed";
+}
 }  // namespace linkpoint::observable
 #endif

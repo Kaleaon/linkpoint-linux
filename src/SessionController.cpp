@@ -61,9 +61,18 @@ void SessionController::setBusy(bool busy) {
     emit busyChanged(busy);
 }
 
-void SessionController::setLoginError(const QString& error) {
-    if (m_loginError == error) return;
+void SessionController::setLoginError(
+        const QString& error, const QString& code) {
+    // c633: (message, code) equality -- a code change
+    // re-notifies even when the text is identical;
+    // resets clear both together.
+    if (m_loginError == error &&
+        m_loginErrorCode == code)
+        return;
+    const bool codeChanged = m_loginErrorCode != code;
     m_loginError = error;
+    m_loginErrorCode = code;
+    if (codeChanged) emit loginErrorCodeChanged(code);
     emit loginErrorChanged(error);
 }
 
@@ -147,10 +156,14 @@ void SessionController::login(const LoginForm& form) {
             const int sep = packed.indexOf('|');
             const QString message =
                 sep >= 0 ? packed.mid(sep + 1) : packed;
+            const QString code =
+                sep >= 0 ? packed.left(sep)
+                         : QString("login_failed");
             setBusy(false);
-            setLoginError(message);  // observed on owner
-            emit loginFailed(message,
-                             sep >= 0 ? packed.left(sep) : QString("login_failed"));
+            // c633: code rides the owner property, not
+            // only this signal (main discarded it).
+            setLoginError(message, code);
+            emit loginFailed(message, code);
             return;
         }
         // Reset busy/error on success, before the
