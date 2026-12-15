@@ -63,7 +63,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/TeleportFailurePolicy.h
         include/linkpoint_linux/SocialProfileContacts.h
         include/linkpoint_linux/ViewportStagedMigration.h
-        include/linkpoint_linux/ObservableMigration.h)
+        include/linkpoint_linux/ObservableMigration.h
+        include/linkpoint_linux/ReleaseSymbolPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -81,6 +82,32 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
     install(TARGETS linkpoint RUNTIME DESTINATION bin)
     install(FILES packaging/linkpoint.desktop
         DESTINATION share/applications)
+    # Release symbol policy (cycle 634, Joe's directive Dec 15,
+    # 2026: do NOT minify the shipped app; keep rules are not
+    # the fix — Android 7cfb4851). Linux translation: the
+    # shipped binary keeps its symbols and debug info (-g,
+    # optimisation untouched), resources ship unshrunk, and a
+    # strip / section-discard flag in any release flag set is
+    # a configure-time error, not a silent packaging step.
+    # No mapping file exists by design; SYMBOLS-NOTE.txt ships
+    # in its place. Contract: ReleaseSymbolPolicy.h D-C634-1..4.
+    foreach(_lp_flag_var CMAKE_CXX_FLAGS CMAKE_EXE_LINKER_FLAGS
+            CMAKE_SHARED_LINKER_FLAGS CMAKE_CXX_FLAGS_RELEASE
+            CMAKE_EXE_LINKER_FLAGS_RELEASE
+            CMAKE_SHARED_LINKER_FLAGS_RELEASE)
+        if(DEFINED ${_lp_flag_var} AND
+           "${${_lp_flag_var}}" MATCHES
+           "(^| )-Wl,-s(,| |$)|(^| )-Wl,-x(,| |$)|(^| )-s( |$)|--strip|--gc-sections")
+            message(FATAL_ERROR
+                "linkpoint: ${_lp_flag_var} carries a strip/"
+                "section-discard flag, forbidden in release "
+                "builds (cycle 634, Joe's Dec 15 2026 directive: "
+                "do not minify or strip the shipped app)")
+        endif()
+    endforeach()
+    target_compile_options(linkpoint PRIVATE -g)
+    install(FILES packaging/SYMBOLS-NOTE.txt
+        DESTINATION share/doc/linkpoint)
     target_link_libraries(linkpoint PRIVATE
         Qt6::Widgets Qt6::Concurrent
         ${LINKPOINT_BASE_DIR}/liblinkpoint_base.so)

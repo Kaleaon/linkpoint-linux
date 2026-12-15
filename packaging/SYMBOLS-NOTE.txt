@@ -1,0 +1,10 @@
+No symbol mapping: this release build is not minified or stripped, so class, function and method names in stack traces are unobfuscated.
+
+Linkpoint for Linux ships its release binary with symbols and
+debug info retained (mirror cycle 634, Joe's directive of
+Dec 15, 2026: do not minify the shipped app — keep rules are
+not the fix). There is no mapping file, no deobfuscation step,
+and no separate debug-symbol package to match against a crash
+report: the names in a stack trace are the names in the source.
+Resources (translation catalogues, desktop entry) are likewise
+shipped unshrunk. See docs/C634-RELEASE-SYMBOL-POLICY-PARAMETERS.md.

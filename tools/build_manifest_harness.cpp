@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 #include "linkpoint_base.h"
+#include "linkpoint_linux/ReleaseSymbolPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
 static void ck(const char* n, long long got, long long want) {
@@ -226,6 +227,135 @@ int main() {
   ck("app links Qt6::Concurrent", has("Qt6::Concurrent"), 1);
   ck("app links base .so", has("liblinkpoint_base.so"), 1);
   ck("qt proof labelled pending", has("Qt proof pending"), 1);
+  /* Cycle 634: release symbol policy (Android 7cfb4851,
+   * Joe's Dec 15 2026 directive — do not minify the shipped
+   * app). Linux: no strip/gc-sections/shrink, -g retained,
+   * note shipped instead of a mapping. */
+  { using namespace linkpoint::release;
+    ck("c634 canonical policy ok",
+      validateReleasePolicy(kReleaseSymbolPolicy) ==
+        ReleaseVerdict::Ok ? 1 : 0, 1);
+    ck("c634 minify off", kReleaseSymbolPolicy.minify ? 1 : 0, 0);
+    ck("c634 obfuscate off",
+      kReleaseSymbolPolicy.obfuscateNames ? 1 : 0, 0);
+    ck("c634 shrink off",
+      kReleaseSymbolPolicy.shrinkResources ? 1 : 0, 0);
+    ck("c634 strip off",
+      kReleaseSymbolPolicy.stripSymbols ? 1 : 0, 0);
+    ck("c634 split-debug off",
+      kReleaseSymbolPolicy.splitDebugSymbols ? 1 : 0, 0);
+    ck("c634 discard-sections off",
+      kReleaseSymbolPolicy.discardUnreferencedSections ? 1 : 0, 0);
+    ReleaseSymbolPolicy p;
+    p.minify = true;
+    ck("c634 minify forbidden",
+      validateReleasePolicy(p) ==
+        ReleaseVerdict::MinifyForbidden ? 1 : 0, 1);
+    p = {}; p.obfuscateNames = true;
+    ck("c634 obfuscate forbidden",
+      validateReleasePolicy(p) ==
+        ReleaseVerdict::ObfuscateForbidden ? 1 : 0, 1);
+    p = {}; p.shrinkResources = true;
+    ck("c634 shrink forbidden",
+      validateReleasePolicy(p) ==
+        ReleaseVerdict::ShrinkResourcesForbidden ? 1 : 0, 1);
+    p = {}; p.stripSymbols = true;
+    ck("c634 strip forbidden",
+      validateReleasePolicy(p) ==
+        ReleaseVerdict::StripSymbolsForbidden ? 1 : 0, 1);
+    p = {}; p.splitDebugSymbols = true;
+    ck("c634 split-debug forbidden",
+      validateReleasePolicy(p) ==
+        ReleaseVerdict::SplitDebugForbidden ? 1 : 0, 1);
+    p = {}; p.discardUnreferencedSections = true;
+    ck("c634 discard forbidden",
+      validateReleasePolicy(p) ==
+        ReleaseVerdict::DiscardSectionsForbidden ? 1 : 0, 1);
+    p.minify = true; p.stripSymbols = true;
+    ck("c634 first violation is minify",
+      validateReleasePolicy(p) ==
+        ReleaseVerdict::MinifyForbidden ? 1 : 0, 1);
+    const char* bad[] = {"-s", "-x", "--strip-all",
+      "--strip-debug", "--strip-unneeded", "--gc-sections",
+      "-Wl,-s", "-Wl,-x", "-Wl,--strip-all",
+      "-Wl,--gc-sections", "-Wl,--as-needed,-s",
+      "-Wl,-s,--as-needed"};
+    for (auto f : bad)
+      ck("c634 flag forbidden", releaseFlagForbidden(f) ? 1 : 0, 1);
+    const char* good[] = {"-O2", "-O3", "-g", "-std=c++17",
+      "-shared", "-Wl,--as-needed",
+      "-Wl,-soname,liblinkpoint_base.so", "-fPIC", "-Wall",
+      "-Wl,-z,relro", "-pthread"};
+    for (auto f : good)
+      ck("c634 flag allowed", releaseFlagForbidden(f) ? 1 : 0, 0);
+    ck("c634 scan clean",
+      firstForbiddenReleaseFlag({"-O2", "-g", "-pthread"}), -1);
+    ck("c634 scan empty", firstForbiddenReleaseFlag({}), -1);
+    ck("c634 scan finds strip",
+      firstForbiddenReleaseFlag({"-O2", "-g", "-Wl,-s"}), 2);
+    ck("c634 scan first wins",
+      firstForbiddenReleaseFlag({"-s", "--strip-all"}), 0);
+    ck("c634 absent mapping ships note",
+      mappingArchiveDecision(false, false) ==
+        MappingArchive::ShipNoteInstead ? 1 : 0, 1);
+    ck("c634 present mapping archived",
+      mappingArchiveDecision(false, true) ==
+        MappingArchive::ArchiveMapping ? 1 : 0, 1);
+    ck("c634 minified absent mapping fails",
+      mappingArchiveDecision(true, false) ==
+        MappingArchive::FailInconsistent ? 1 : 0, 1);
+    ck("c634 minified present mapping archived",
+      mappingArchiveDecision(true, true) ==
+        MappingArchive::ArchiveMapping ? 1 : 0, 1);
+    ck("c634 self-check", releaseSymbolsOk634() ? 1 : 0, 1);
+    std::string note = slurp("packaging/SYMBOLS-NOTE.txt");
+    ck("c634 note file exists", note.empty() ? 0 : 1, 1);
+    ck("c634 note first line is the constant",
+      note.rfind(std::string(kNoMappingNote) + "\n", 0) == 0
+        ? 1 : 0, 1);
+    ck("c634 cmake strip guard fatal",
+      has("section-discard flag, forbidden in release"), 1);
+    ck("c634 cmake scans release flags",
+      has("CMAKE_EXE_LINKER_FLAGS_RELEASE"), 1);
+    ck("c634 cmake keeps -g",
+      has("target_compile_options(linkpoint PRIVATE -g)"), 1);
+    ck("c634 cmake installs note",
+      has("packaging/SYMBOLS-NOTE.txt"), 1);
+    ck("c634 cmake note destination",
+      has("DESTINATION share/doc/linkpoint"), 1);
+    ck("c634 header in app sources",
+      has("include/linkpoint_linux/ReleaseSymbolPolicy.h"), 1);
+    int64_t v = -1;
+    ck("c634 abi cycle rc",
+      lp_c634_releasesymbols_constant(1, &v), LP_OK);
+    ck("c634 abi cycle", v, 634);
+    ck("c634 abi bad",
+      lp_c634_releasesymbols_constant(99, &v),
+      LP_INVALID_ARGUMENT);
+    ck("c634 abi null",
+      lp_c634_releasesymbols_constant(1, nullptr),
+      LP_INVALID_ARGUMENT);
+    const char* s = nullptr;
+    ck("c634 abi string rc",
+      lp_c634_releasesymbols_string(0, &s), LP_OK);
+    cks("c634 abi string header", s,
+      "include/linkpoint_linux/ReleaseSymbolPolicy.h");
+    ck("c634 abi string bad",
+      lp_c634_releasesymbols_string(9, &s), LP_INVALID_ARGUMENT);
+    int32_t d = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c634 abi decision rc",
+        lp_c634_releasesymbols_decision(k, &d), LP_OK);
+      ck("c634 abi decision", d, 1); }
+    ck("c634 abi decision bad",
+      lp_c634_releasesymbols_decision(9, &d),
+      LP_INVALID_ARGUMENT);
+    ck("c634 abi plan all",
+      lp_c634_releasesymbols_plan(1,1,1,1,1,1,1,1,1,1,&d), LP_OK);
+    ck("c634 abi plan all val", d, 1);
+    ck("c634 abi plan missing",
+      lp_c634_releasesymbols_plan(1,1,1,1,1,1,1,1,1,0,&d), LP_OK);
+    ck("c634 abi plan missing val", d, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;
