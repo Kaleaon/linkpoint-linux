@@ -4267,3 +4267,10 @@ add_executable(scaled_scene_target_harness
     tools/scaled_scene_target_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(scaled_scene_target_harness PRIVATE include)
+
+# unified_hud_harness — mirror cycle 595:
+# Android PR #842 unified HUD. Qt-free.
+add_executable(unified_hud_harness
+    tools/unified_hud_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(unified_hud_harness PRIVATE include)
