@@ -4330,3 +4330,10 @@ add_executable(viewport_host_harness
     tools/viewport_host_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(viewport_host_harness PRIVATE include)
+
+# multiplatform_build_config_harness — mirror cycle 605:
+# Apple PR #211 multiplatform build config. Qt-free.
+add_executable(multiplatform_build_config_harness
+    tools/multiplatform_build_config_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(multiplatform_build_config_harness PRIVATE include)
