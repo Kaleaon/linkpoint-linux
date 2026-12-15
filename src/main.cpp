@@ -188,9 +188,22 @@ int main(int argc, char* argv[]) {
                                          legacyPrefKey(),
                                      tag);
                                  applyLanguage(tag);
-                                 window.setWindowTitle(linkpoint::lpTr(
-                                     linkpoint::Strings::kShell,
-                                     "Linkpoint Viewer"));
+                                 // Retitle in the new language
+                                 // WITHOUT dropping the bound
+                                 // displayName (c616 stale fix).
+                                 const QString name =
+                                     session.displayName();
+                                 window.setWindowTitle(
+                                     name.isEmpty()
+                                         ? linkpoint::lpTr(
+                                               linkpoint::Strings::
+                                                   kShell,
+                                               "Linkpoint Viewer")
+                                         : linkpoint::lpTr(
+                                               linkpoint::Strings::
+                                                   kShell,
+                                               "Linkpoint Viewer — %1")
+                                               .arg(name));
                                  worldDock->setWindowTitle(linkpoint::lpTr(
                                      linkpoint::Strings::kWorld,
                                      "World tools"));
@@ -236,20 +249,63 @@ int main(int argc, char* argv[]) {
     linkpoint::LoginDialog dialog(&window);
     dialog.setModal(false);
 
+    // Cycle 616 (@Observable follow-through): the c615
+    // Q_PROPERTYs are live-wired here. Title binds to
+    // displayNameChanged and status/dock to
+    // loggedInChanged -- previously nothing connected to
+    // either NOTIFY and the title was a loginSucceeded
+    // snapshot that went stale on logout, name change
+    // and language swap.
+    auto applyTitle = [&] {
+        const QString name = session.displayName();
+        window.setWindowTitle(
+            name.isEmpty()
+                ? linkpoint::lpTr(linkpoint::Strings::kShell,
+                                  "Linkpoint Viewer")
+                : linkpoint::lpTr(linkpoint::Strings::kShell,
+                                  "Linkpoint Viewer — %1")
+                      .arg(name));
+    };
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::displayNameChanged,
+        &window, [&](const QString&) { applyTitle(); });
+    worldDock->setEnabled(session.isLoggedIn());
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::loggedInChanged,
+        &window, [&](bool loggedIn) {
+            worldDock->setEnabled(loggedIn);
+            window.statusBar()->showMessage(
+                loggedIn
+                    ? linkpoint::lpTr(
+                          linkpoint::Strings::kShell,
+                          "Logged in as %1")
+                          .arg(session.displayName())
+                    : linkpoint::lpTr(
+                          linkpoint::Strings::kShell,
+                          "Logged out"));
+        });
+
     QObject::connect(&dialog, &linkpoint::LoginDialog::loginRequested,
                      &session, &linkpoint::SessionController::login);
     QObject::connect(&session, &linkpoint::SessionController::loginFailed,
                      &dialog, [&](const QString& message, const QString& code) {
                          Q_UNUSED(code);
+                         dialog.clearPassword();
                          dialog.showError(message);
                      });
     QObject::connect(&session, &linkpoint::SessionController::loginSucceeded,
                      &dialog, [&](const linkpoint::SessionInfo& info) {
+                         Q_UNUSED(info);  // title via property
+                         // Reset busy/error/password: busy
+                         // previously stayed true after
+                         // success, so the dialog shown on
+                         // logout could never log in again.
+                         dialog.setBusy(false);
+                         dialog.clearError();
+                         dialog.clearPassword();
                          dialog.accept();
-                         window.setWindowTitle(
-                             linkpoint::lpTr(linkpoint::Strings::kShell,
-                                  "Linkpoint Viewer — %1")
-                                 .arg(info.displayName()));
                          window.show();
                      });
     // Cycle 612: teleport failures surface in the status
@@ -286,6 +342,9 @@ int main(int argc, char* argv[]) {
         });
     QObject::connect(&session, &linkpoint::SessionController::loggedOut,
                      &dialog, [&] {
+                         // Title/status already reset via
+                         // displayNameChanged/loggedInChanged.
+                         dialog.setBusy(false);
                          window.hide();
                          dialog.show();
                      });

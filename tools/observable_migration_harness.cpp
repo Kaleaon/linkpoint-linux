@@ -176,6 +176,94 @@ int main() {
   ck("abi decision bad", lp_c615_observable_decision(99, &d) != LP_OK, 1);
   ck("abi plan ok", lp_c615_observable_plan(1,1,1,1,1,1,1,1,0,0,&d) == LP_OK && d == 1, 1);
   ck("abi plan blocked", lp_c615_observable_plan(0,1,1,1,1,1,1,1,0,0,&d) == LP_OK && d == 0, 1);
+  /* D-C616 follow-through: inventory + bindings audit */
+  ck("c616 inventory 8", (long long)linuxProperties().size(), 8);
+  ck("c616 bindings 8", (long long)linuxBindings().size(), 8);
+  ck("c616 follow-through ok", followThroughOk(), 1);
+  ck("c616 binding audit ok",
+     bindingAuditOk(linuxProperties(), linuxBindings()), 1);
+  { auto bs = linuxBindings(); bs.pop_back();
+    ck("c616 unbound property fails",
+       bindingAuditOk(linuxProperties(), bs), 0); }
+  { auto bs = linuxBindings(); bs[0].reader = "";
+    ck("c616 empty reader fails",
+       bindingAuditOk(linuxProperties(), bs), 0); }
+  { auto ps = linuxProperties(); ps[2].hasNotify = false;
+    ck("c616 notify-less ui prop fails",
+       bindingAuditOk(ps, linuxBindings()), 0); }
+  { auto ps = linuxProperties(); ps[2].equalityGuarded = false;
+    ck("c616 unguarded ui prop fails",
+       bindingAuditOk(ps, linuxBindings()), 0); }
+  for (auto& p : linuxProperties()) {
+    ck("c616 prop valid", propertyValid(p), 1);
+    ck("c616 prop ui-read notified guarded",
+       p.uiRead && p.hasNotify && p.equalityGuarded, 1);
+  }
+  ck("c616 selectedTag bindable readwrite",
+     linuxProperties()[7].access == Access::ReadWrite, 1);
+  ck("c616 displayName computed readonly",
+     linuxProperties()[1].kind == PropKind::Computed &&
+     linuxProperties()[1].access == Access::ReadOnly, 1);
+  ck("c616 equal suppressed",
+     setOutcome(true) == SetOutcome::Suppressed, 1);
+  ck("c616 changed applied",
+     setOutcome(false) == SetOutcome::Applied, 1);
+  /* D-C616 real Qt entry source pins */
+  std::string main = slurp("src/main.cpp");
+  ck("c616 main connects loggedInChanged",
+     main.find("SessionController::loggedInChanged") !=
+       std::string::npos, 1);
+  ck("c616 main connects displayNameChanged",
+     main.find("SessionController::displayNameChanged") !=
+       std::string::npos, 1);
+  ck("c616 main resets busy on success",
+     main.find("dialog.setBusy(false)") !=
+       std::string::npos, 1);
+  ck("c616 main clears password",
+     main.find("dialog.clearPassword()") !=
+       std::string::npos, 1);
+  std::string ld = slurp("include/linkpoint_linux/LoginDialog.h");
+  ck("c616 login busy property",
+     ld.find("Q_PROPERTY(bool busy") != std::string::npos, 1);
+  ck("c616 login error property",
+     ld.find("Q_PROPERTY(QString errorMessage") !=
+       std::string::npos, 1);
+  std::string ldc = slurp("src/LoginDialog.cpp");
+  ck("c616 busy equality guard",
+     ldc.find("if (m_busy == busy) return;") !=
+       std::string::npos, 1);
+  ck("c616 clearError clears text",
+     ldc.find("m_errorLabel->clear()") !=
+       std::string::npos, 1);
+  std::string wp = slurp("include/linkpoint_linux/WorldToolsPanel.h");
+  ck("c616 panel probePending property",
+     wp.find("Q_PROPERTY(bool probePending") !=
+       std::string::npos, 1);
+  ck("c616 panel capabilityCount property",
+     wp.find("Q_PROPERTY(int capabilityCount") !=
+       std::string::npos, 1);
+  ck("c616 panel resultCount property",
+     wp.find("Q_PROPERTY(int resultCount") !=
+       std::string::npos, 1);
+  std::string wpc = slurp("src/WorldToolsPanel.cpp");
+  ck("c616 caps equality suppression",
+     wpc.find("capsEqual(m_caps, caps)") !=
+       std::string::npos, 1);
+  ck("c616 entries equality suppression",
+     wpc.find("entryEqual(entries[i], m_entries[i])") !=
+       std::string::npos, 1);
+  std::string lg =
+    slurp("include/linkpoint_linux/LanguageSettingsDialog.h");
+  ck("c616 selectedTag property write",
+     lg.find("WRITE setSelectedTag") != std::string::npos, 1);
+  std::string lgc = slurp("src/LanguageSettingsDialog.cpp");
+  ck("c616 activation updates selectedTag",
+     lgc.find("setSelectedTag(tag);") != std::string::npos, 1);
+  ck("c616 selectedTag equality guard",
+     lgc.find("if (m_selectedTag == tag) return;") !=
+       std::string::npos, 1);
+  ck("c616 displayName empty-parts guard",
+     sc.find("firstName.isEmpty()") != std::string::npos, 1);
   std::printf("observable_migration: %d [ok], %d [FAIL]\n", ok, fail);
   return fail ? 1 : 0;
 }

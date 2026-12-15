@@ -43,17 +43,31 @@ struct LoginForm {
 
 class LoginDialog : public QDialog {
     Q_OBJECT
+    // Cycle 616 (@Observable follow-through): busy/error
+    // are UI-read state, so they are observed properties
+    // with equality-guarded NOTIFY -- not plain members
+    // a reader snapshots (the ignored-UI-read defect).
+    Q_PROPERTY(bool busy READ isBusy NOTIFY busyChanged)
+    Q_PROPERTY(QString errorMessage READ errorMessage
+               NOTIFY errorMessageChanged)
 
 public:
     explicit LoginDialog(QWidget* parent = nullptr);
 
     LoginForm form() const;
+    bool isBusy() const { return m_busy; }
+    QString errorMessage() const { return m_error; }
     void setBusy(bool busy);
     void showError(const QString& message);
     void clearError();
+    // Password lives only for the attempt: cleared on
+    // success and failure, never retained in the field.
+    void clearPassword();
 
 signals:
     void loginRequested(const LoginForm& form);
+    void busyChanged(bool busy);
+    void errorMessageChanged(const QString& message);
 
 private:
     void buildUi();
@@ -66,6 +80,8 @@ private:
     QComboBox* m_startBox = nullptr;
     QLabel* m_errorLabel = nullptr;
     QPushButton* m_loginButton = nullptr;
+    bool m_busy = false;
+    QString m_error;
 };
 
 } // namespace linkpoint

@@ -117,6 +117,10 @@ LoginForm LoginDialog::form() const {
 }
 
 void LoginDialog::setBusy(bool busy) {
+    // Equality suppression (c616): same-value set is a
+    // no-op -- no widget churn, no NOTIFY.
+    if (m_busy == busy) return;
+    m_busy = busy;
     m_loginButton->setEnabled(!busy);
     m_gridBox->setEnabled(!busy);
     m_nameEdit->setEnabled(!busy);
@@ -124,15 +128,30 @@ void LoginDialog::setBusy(bool busy) {
     m_startBox->setEnabled(!busy);
     m_loginButton->setText(busy ? lpTr(Strings::kShell, "Logging in…")
                                 : lpTr(Strings::kScreen, "Login"));
+    emit busyChanged(busy);
 }
 
 void LoginDialog::showError(const QString& message) {
-    m_errorLabel->setText(message);
-    m_errorLabel->show();
+    if (m_error != message) {
+        m_error = message;
+        m_errorLabel->setText(message);
+        emit errorMessageChanged(message);
+    }
+    m_errorLabel->setVisible(!message.isEmpty());
     setBusy(false);
 }
 
-void LoginDialog::clearError() { m_errorLabel->hide(); }
+void LoginDialog::clearError() {
+    // Clear the text too: hiding alone left a stale
+    // message readable via the property/label.
+    if (m_error.isEmpty()) return;
+    m_error.clear();
+    m_errorLabel->clear();
+    m_errorLabel->hide();
+    emit errorMessageChanged(QString());
+}
+
+void LoginDialog::clearPassword() { m_passwordEdit->clear(); }
 
 // Remembered state lives under XDG config (~/.config/linkpoint/…)
 // via QSettings — never beside the binary, never in the repo. The

@@ -40,9 +40,25 @@ namespace linkpoint {
 
 class WorldToolsPanel : public QWidget {
     Q_OBJECT
+    // Cycle 616: UI-read panel state as observed
+    // properties; caps/entries payloads stay internal
+    // (ignored), their derived counts are computed
+    // properties. Setters suppress equal values.
+    Q_PROPERTY(bool probePending READ probePending
+               NOTIFY probePendingChanged)
+    Q_PROPERTY(int capabilityCount READ capabilityCount
+               NOTIFY capabilityCountChanged)
+    Q_PROPERTY(int resultCount READ resultCount
+               NOTIFY resultCountChanged)
 
 public:
     explicit WorldToolsPanel(QWidget* parent = nullptr);
+
+    bool probePending() const { return m_probePending; }
+    int capabilityCount() const {
+        return worldtools::capabilityCount(m_caps);
+    }
+    int resultCount() const { return m_resultCount; }
 
     // Session layer feeds probed caps; probePending=true until
     // the base .so probe answers (absent cap != unsupported).
@@ -52,6 +68,9 @@ public:
     void refresh();
 
 signals:
+    void probePendingChanged(bool pending);
+    void capabilityCountChanged(int count);
+    void resultCountChanged(int count);
     void deleteObjectRequested();
     void returnParcelObjectsRequested();
     void unpackRequested();
@@ -67,6 +86,7 @@ private:
 
     worldtools::Capabilities m_caps;  // none until probed live
     bool m_probePending = true;
+    int m_resultCount = 0;
     std::vector<worldtools::AreaEntry> m_entries;
 
     QLabel* m_statusLabel = nullptr;

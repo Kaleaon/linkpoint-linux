@@ -98,7 +98,7 @@ int main(){
  ck("real coverage pass",coverage(sm.localized+sl.localized,sm.hardcoded+sl.hardcoded).pass);
  ck("main uses kShell",has(main_cpp,"Strings::kShell"));
  ck("login uses kShell",has(login,"Strings::kShell"));
- ck("main arg form",has(main_cpp,"Linkpoint Viewer")&&has(main_cpp,".arg(info.displayName())"));
+ ck("main arg form",has(main_cpp,"Linkpoint Viewer")&&has(main_cpp,"session.displayName()")&&has(main_cpp,".arg(name)"));
  std::string strings=readf("include/linkpoint_linux/Strings.h");
  for(const char*c:{"kShell","kWorld","kSettings","kSocial","kCommerce"})
   ck(std::string("context const ")+c,has(strings,c));

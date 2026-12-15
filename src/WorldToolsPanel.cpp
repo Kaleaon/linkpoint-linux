@@ -103,15 +103,67 @@ void WorldToolsPanel::retranslate() {
     m_unpackButton->setText(lpTr(Strings::kWorld, "Unpack box"));
 }
 
+namespace {
+// Full-field equality for suppression (c616): a
+// same-value feed must not rebuild the panel or
+// re-notify. Capabilities/AreaEntry carry no operator==
+// in the Qt-free contract, so compare every field here.
+bool capsEqual(const worldtools::Capabilities& a,
+               const worldtools::Capabilities& b) {
+    return a.objectProperties == b.objectProperties &&
+           a.taskInventory == b.taskInventory &&
+           a.buyObject == b.buyObject &&
+           a.deleteObject == b.deleteObject &&
+           a.notecardWrite == b.notecardWrite &&
+           a.groupPowers == b.groupPowers &&
+           a.parcelAdminMeta == b.parcelAdminMeta &&
+           a.updateParcelProperties ==
+               b.updateParcelProperties &&
+           a.updateParcelAccessList ==
+               b.updateParcelAccessList &&
+           a.returnParcelObjects == b.returnParcelObjects &&
+           a.muteListSync == b.muteListSync &&
+           a.localAssetDerender == b.localAssetDerender;
+}
+bool entryEqual(const worldtools::AreaEntry& a,
+                const worldtools::AreaEntry& b) {
+    return a.localId == b.localId && a.fullId == b.fullId &&
+           a.name == b.name &&
+           a.creatorName == b.creatorName &&
+           a.creatorId == b.creatorId &&
+           a.ownerName == b.ownerName &&
+           a.ownerId == b.ownerId &&
+           a.isAvatar == b.isAvatar &&
+           a.isAnimeshRoot == b.isAnimeshRoot &&
+           a.saleType == b.saleType;
+}
+}  // namespace
+
 void WorldToolsPanel::setCapabilities(
     const worldtools::Capabilities& caps, bool probePending) {
+    if (capsEqual(m_caps, caps) &&
+        m_probePending == probePending)
+        return;  // suppressed: no refresh, no NOTIFY
+    const int wasCount = capabilityCount();
+    const bool wasPending = m_probePending;
     m_caps = caps;
     m_probePending = probePending;
     refresh();
+    if (m_probePending != wasPending)
+        emit probePendingChanged(m_probePending);
+    if (capabilityCount() != wasCount)
+        emit capabilityCountChanged(capabilityCount());
 }
 
 void WorldToolsPanel::setAreaEntries(
     std::vector<worldtools::AreaEntry> entries) {
+    if (entries.size() == m_entries.size()) {
+        bool same = true;
+        for (size_t i = 0; i < entries.size(); ++i)
+            if (!entryEqual(entries[i], m_entries[i]))
+                same = false;
+        if (same) return;  // suppressed: no list rebuild
+    }
     m_entries = std::move(entries);
     refreshResults();
 }
@@ -163,6 +215,10 @@ void WorldToolsPanel::refreshResults() {
                           worldtools::saleTypeLabel(e.saleType));
         }
         m_results->addItem(label);
+    }
+    if (m_resultCount != m_results->count()) {
+        m_resultCount = m_results->count();
+        emit resultCountChanged(m_resultCount);
     }
 }
 

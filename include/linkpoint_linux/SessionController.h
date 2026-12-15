@@ -42,7 +42,14 @@ struct SessionInfo {
     bool firstLoginKnown = false;
     QString inventoryRootId;
 
-    QString displayName() const { return firstName + " " + lastName; }
+    QString displayName() const {
+        // Empty parts must not yield " " / trailing space
+        // (c616): an empty displayName is empty, so the
+        // equality guard and title binding stay honest.
+        if (firstName.isEmpty()) return lastName;
+        if (lastName.isEmpty()) return firstName;
+        return firstName + " " + lastName;
+    }
 };
 
 class SessionController : public QObject {

@@ -42,10 +42,24 @@ void LanguageSettingsDialog::buildUi() {
             [this] { refreshRows(); });
     connect(m_list, &QListWidget::itemActivated, this,
             [this](QListWidgetItem* item) {
-                emit languageSelected(
-                    item->data(Qt::UserRole).toString());
+                // Update the observed property first:
+                // previously m_selectedTag never moved,
+                // so a reopened dialog checked the stale
+                // row (c616).
+                const QString tag =
+                    item->data(Qt::UserRole).toString();
+                setSelectedTag(tag);
+                emit languageSelected(tag);
                 accept();
             });
+}
+
+void LanguageSettingsDialog::setSelectedTag(
+    const QString& tag) {
+    if (m_selectedTag == tag) return;  // suppressed
+    m_selectedTag = tag;
+    emit selectedTagChanged(tag);
+    if (m_list) refreshRows();
 }
 
 void LanguageSettingsDialog::retranslate() {

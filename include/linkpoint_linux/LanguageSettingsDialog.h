@@ -29,6 +29,13 @@ namespace linkpoint {
 
 class LanguageSettingsDialog : public QDialog {
     Q_OBJECT
+    // Cycle 616: selectedTag is UI-read (checked row),
+    // so it is a ReadWrite observed property -- the
+    // Bindable case -- equality-guarded. systemTag is
+    // construction-fixed internal (ignored).
+    Q_PROPERTY(QString selectedTag READ selectedTag
+               WRITE setSelectedTag
+               NOTIFY selectedTagChanged)
 
 public:
     // selectedTag: stored pref ("" = system); systemTag: the
@@ -37,8 +44,12 @@ public:
                            const QString& systemTag,
                            QWidget* parent = nullptr);
 
+    QString selectedTag() const { return m_selectedTag; }
+    void setSelectedTag(const QString& tag);
+
 signals:
     void languageSelected(const QString& tag);
+    void selectedTagChanged(const QString& tag);
 
 protected:
     void showEvent(QShowEvent* event) override;

@@ -238,5 +238,84 @@ inline bool planOk(bool fineGrained, bool guarded,
          identity && guiThread && audit && qtEntry &&
          defects;
 }
+
+/* D-C616-1: follow-through audit (cycle 616). A declared
+ * Q_PROPERTY nobody connects to is the Qt spelling of
+ * @ObservationIgnored UI-read state: readers snapshot the
+ * coarse event instead and go stale. Every observed
+ * property needs >=1 live reader binding (connect in an
+ * entry point) or an explicit external-consumer note;
+ * every UI-read member is either an observed property
+ * or derived in refresh() from one. */
+struct Binding { std::string prop; std::string reader; };
+inline bool bindingAuditOk(
+    const std::vector<Property>& ps,
+    const std::vector<Binding>& bs) {
+  for (auto& p : ps) {
+    if (!propertyValid(p)) return false;
+    if (p.kind == PropKind::Ignored) continue;
+    bool bound = false;
+    for (auto& b : bs)
+      if (b.prop == p.name && !b.reader.empty())
+        bound = true;
+    if (!bound) return false;
+  }
+  return true;
+}
+/* D-C616-2: actual Linux property inventory after the
+ * follow-through (claimed == actual, D-C615-6): 2
+ * SessionController + 2 LoginDialog + 3 WorldToolsPanel
+ * + 1 LanguageSettingsDialog = 8, all NOTIFY + equality-
+ * guarded, all UI-read. Internal members stay ignored:
+ * deviceId/platformVersion/raw SessionInfo, widget
+ * pointers, caps/entries payloads (counts observed). */
+inline const std::vector<Property>& linuxProperties() {
+  static const std::vector<Property> ps = {
+    {"loggedIn", PropKind::Observed,
+     Access::PrivateSet, true, true, true},
+    {"displayName", PropKind::Computed,
+     Access::ReadOnly, true, true, true},
+    {"busy", PropKind::Observed,
+     Access::PrivateSet, true, true, true},
+    {"errorMessage", PropKind::Observed,
+     Access::PrivateSet, true, true, true},
+    {"probePending", PropKind::Observed,
+     Access::PrivateSet, true, true, true},
+    {"capabilityCount", PropKind::Computed,
+     Access::ReadOnly, true, true, true},
+    {"resultCount", PropKind::Computed,
+     Access::ReadOnly, true, true, true},
+    {"selectedTag", PropKind::Observed,
+     Access::ReadWrite, true, true, true}};
+  return ps;
+}
+inline const std::vector<Binding>& linuxBindings() {
+  static const std::vector<Binding> bs = {
+    {"loggedIn", "main status bar + world dock"},
+    {"displayName", "main window title"},
+    {"busy", "LoginDialog controls"},
+    {"errorMessage", "LoginDialog error label"},
+    {"probePending", "WorldToolsPanel status"},
+    {"capabilityCount", "WorldToolsPanel status"},
+    {"resultCount", "WorldToolsPanel results"},
+    {"selectedTag", "LanguageSettingsDialog rows"}};
+  return bs;
+}
+inline bool followThroughOk() {
+  return linuxProperties().size() == 8 &&
+         bindingAuditOk(linuxProperties(),
+                        linuxBindings()) &&
+         ignoredAuditOk(linuxProperties());
+}
+/* D-C616-3: setter suppression decision. Equal value:
+ * no state write, no NOTIFY, no refresh/rebuild (the
+ * panel results list and dialog rows are not rebuilt
+ * for a same-value set). Changed: write, one NOTIFY,
+ * readers refresh. */
+enum class SetOutcome { Suppressed, Applied };
+inline SetOutcome setOutcome(bool equal) {
+  return equal ? SetOutcome::Suppressed
+               : SetOutcome::Applied;
+}
 }  // namespace linkpoint::observable
 #endif
