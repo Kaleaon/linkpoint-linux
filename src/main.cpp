@@ -29,6 +29,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QSettings>
+#include <QStatusBar>
 #include <QTranslator>
 
 #include "linkpoint_base.h"
@@ -169,6 +170,26 @@ int main(int argc, char* argv[]) {
                                  .arg(info.displayName()));
                          window.show();
                      });
+    // Cycle 612: teleport failures surface in the status
+    // bar as plain text -- no modal, keyboard focus is
+    // never stolen; expected rejections (invalid_tport)
+    // arrive already localized, raw token never shown.
+    // autoReport rides the signal for the future Linux
+    // bug reporter; nothing is filed yet (U-66).
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::teleportFailureNotice,
+        &window,
+        [&](const QString& message, const QString& reasonCode,
+            bool expectedUserError, bool autoReport) {
+            Q_UNUSED(reasonCode);
+            Q_UNUSED(expectedUserError);
+            Q_UNUSED(autoReport);
+            window.statusBar()->showMessage(
+                linkpoint::lpTr(linkpoint::Strings::kWorld,
+                                "Teleport failed: %1")
+                    .arg(message));
+        });
     QObject::connect(&session, &linkpoint::SessionController::loggedOut,
                      &dialog, [&] {
                          window.hide();

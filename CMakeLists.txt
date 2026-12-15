@@ -57,7 +57,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/ShoppingSheets.h
         include/linkpoint_linux/SearchActions.h
         include/linkpoint_linux/AgentPosition.h
-        include/linkpoint_linux/MaterialFreshness.h)
+        include/linkpoint_linux/MaterialFreshness.h
+        include/linkpoint_linux/TeleportFailurePolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -4364,3 +4365,10 @@ add_executable(daily_driver_localization_ratchet_harness
     tools/daily_driver_localization_ratchet_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(daily_driver_localization_ratchet_harness PRIVATE include)
+
+# teleport_failure_policy_harness — mirror cycle 612:
+# Android PR #851 teleport invalid_tport policy. Qt-free.
+add_executable(teleport_failure_policy_harness
+    tools/teleport_failure_policy_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(teleport_failure_policy_harness PRIVATE include)

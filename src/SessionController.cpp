@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "linkpoint_base.h"
+#include "linkpoint_linux/TeleportFailurePolicy.h"
 #include "linkpoint_linux/Version.h"
 
 namespace linkpoint {
@@ -152,6 +153,23 @@ void SessionController::logout() {
     m_loggedIn = false;
     m_session = SessionInfo{};
     emit loggedOut();
+}
+
+void SessionController::reportTeleportFailure(
+        const QString& rawReason, const QString& localeTag,
+        bool reconnecting, bool transientRecovery) {
+    namespace tf = linkpoint::teleportfailure;
+    const tf::Classified c =
+        tf::classifyFailure(rawReason.toStdString());
+    const std::string text =
+        tf::localizedMessage(c, localeTag.toStdString());
+    emit teleportFailureNotice(
+        QString::fromUtf8(text),
+        c.reasonCode ? QString::fromUtf8(*c.reasonCode)
+                     : QString(),
+        c.expectedUserError,
+        tf::shouldAutoReport(c, transientRecovery,
+                             reconnecting));
 }
 
 void SessionController::setSession(const SessionInfo& session) {

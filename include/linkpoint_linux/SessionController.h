@@ -62,11 +62,26 @@ public:
 public slots:
     void login(const LoginForm& form);
     void logout();
+    // Cycle 612 (Android PR #851): classify + localize a
+    // raw TeleportFailed reason and emit
+    // teleportFailureNotice. Expected server rejections
+    // (invalid_tport etc.) carry autoReport=false. No
+    // bug reporter on Linux yet -- the flag rides the
+    // signal, nothing is filed here (labelled, U-66:
+    // base .so absent, wire feed pending).
+    void reportTeleportFailure(const QString& rawReason,
+                               const QString& localeTag,
+                               bool reconnecting = false,
+                               bool transientRecovery = false);
 
 signals:
     void loginSucceeded(const SessionInfo& session);
     void loginFailed(const QString& message, const QString& code);
     void loggedOut();
+    void teleportFailureNotice(const QString& message,
+                               const QString& reasonCode,
+                               bool expectedUserError,
+                               bool autoReport);
 
 private:
     void setSession(const SessionInfo& session);
