@@ -4337,3 +4337,10 @@ add_executable(multiplatform_build_config_harness
     tools/multiplatform_build_config_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(multiplatform_build_config_harness PRIVATE include)
+
+# focus_wrappers_harness — mirror cycle 606:
+# Apple PR #195 shared focus wrappers. Qt-free.
+add_executable(focus_wrappers_harness
+    tools/focus_wrappers_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(focus_wrappers_harness PRIVATE include)
