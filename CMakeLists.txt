@@ -4281,3 +4281,10 @@ add_executable(grid_webview_storage_harness
     tools/grid_webview_storage_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(grid_webview_storage_harness PRIVATE include)
+
+# planet_render_budgets_harness — mirror cycle 597:
+# Android PR #798 PlanetRenderer budgets. Qt-free.
+add_executable(planet_render_budgets_harness
+    tools/planet_render_budgets_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(planet_render_budgets_harness PRIVATE include)
