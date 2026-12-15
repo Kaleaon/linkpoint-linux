@@ -4274,3 +4274,10 @@ add_executable(unified_hud_harness
     tools/unified_hud_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(unified_hud_harness PRIVATE include)
+
+# grid_webview_storage_harness — mirror cycle 596:
+# Android PR #848 per-grid WebView storage. Qt-free.
+add_executable(grid_webview_storage_harness
+    tools/grid_webview_storage_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(grid_webview_storage_harness PRIVATE include)
