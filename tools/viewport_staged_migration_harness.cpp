@@ -202,12 +202,19 @@ int main() {
     ck("abi plan", lp_c614_viewportstaged_plan(1,1,1,1,1,1,1,1,1,1,&d) == LP_OK && d == 1, 1); }
   /* Qt entry wiring present (behaviour, not origin scrape) */
   { std::string main = slurp("src/main.cpp");
+    /* c617: host + selection moved into the widget. */
+    std::string widget =
+        slurp("src/ViewportHostWidget.cpp") +
+        slurp("include/linkpoint_linux/ViewportHostWidget.h");
     ck("main central viewport host",
-       main.find("world_viewport_host") != std::string::npos, 1);
+       main.find("setCentralWidget(viewportHost)") !=
+           std::string::npos &&
+       widget.find("world_viewport_host") !=
+           std::string::npos, 1);
     ck("main opt-in persisted",
        main.find("kOptInKey") != std::string::npos, 1);
     ck("main staged selection",
-       main.find("selectEngine") != std::string::npos, 1); }
+       widget.find("selectEngine") != std::string::npos, 1); }
   std::printf("viewport_staged_migration: %d ok, %d fail\n", ok, fail);
   return fail ? 1 : 0;
 }

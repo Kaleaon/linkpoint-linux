@@ -264,6 +264,128 @@ int main() {
        std::string::npos, 1);
   ck("c616 displayName empty-parts guard",
      sc.find("firstName.isEmpty()") != std::string::npos, 1);
+  /* D-C617 viewport host observable + derived rule */
+  ck("c617 inventory 12", (long long)linuxProperties617().size(), 12);
+  ck("c617 bindings 12", (long long)linuxBindings617().size(), 12);
+  ck("c617 viewport host ok", viewportHostOk(), 1);
+  ck("c617 binding audit ok",
+     bindingAuditOk(linuxProperties617(), linuxBindings617()), 1);
+  { auto bs = linuxBindings617(); bs.pop_back();
+    ck("c617 unbound engineKind fails",
+       bindingAuditOk(linuxProperties617(), bs), 0); }
+  for (auto& pr : linuxProperties617()) {
+    ck("c617 prop valid", propertyValid(pr), 1);
+    ck("c617 prop ui-read notified guarded",
+       pr.uiRead && pr.hasNotify && pr.equalityGuarded, 1);
+  }
+  ck("c617 optIn bindable readwrite",
+     linuxProperties617()[8].access == Access::ReadWrite, 1);
+  ck("c617 engineKind computed readonly",
+     linuxProperties617()[11].kind == PropKind::Computed &&
+     linuxProperties617()[11].access == Access::ReadOnly, 1);
+  ck("c617 derived ok", derivedOk({true, false, true}), 1);
+  ck("c617 stored duplicate fails",
+     derivedOk({true, true, true}), 0);
+  ck("c617 uncomputed fails", derivedOk({false, false, true}), 0);
+  ck("c617 unordered fails", derivedOk({true, false, false}), 0);
+  ck("c617 single owner", singleOwnerOk(1), 1);
+  ck("c617 three copies fail", singleOwnerOk(3), 0);
+  ck("c617 zero copies fail", singleOwnerOk(0), 0);
+  ck("c617 detail login first",
+     hostDetail(false, false) == HostDetail::LoginFirst, 1);
+  ck("c617 detail login first even if surface",
+     hostDetail(false, true) == HostDetail::LoginFirst, 1);
+  ck("c617 detail unavailable named",
+     hostDetail(true, false) == HostDetail::UnavailableNamed, 1);
+  ck("c617 detail surface live",
+     hostDetail(true, true) == HostDetail::SurfaceLive, 1);
+  ck("c617 graphics enabled in session",
+     graphicsAffordanceEnabled(true), 1);
+  ck("c617 graphics disabled pre-login",
+     graphicsAffordanceEnabled(false), 0);
+  /* D-C617 real Qt entry source pins */
+  std::string vh =
+    slurp("include/linkpoint_linux/ViewportHostWidget.h");
+  ck("c617 optIn property",
+     vh.find("Q_PROPERTY(bool experimentalOptIn") !=
+       std::string::npos, 1);
+  ck("c617 sessionActive property",
+     vh.find("Q_PROPERTY(bool sessionActive") !=
+       std::string::npos, 1);
+  ck("c617 surfaceAvailable property",
+     vh.find("Q_PROPERTY(bool surfaceAvailable") !=
+       std::string::npos, 1);
+  ck("c617 engineKind property",
+     vh.find("Q_PROPERTY(int engineKind") !=
+       std::string::npos, 1);
+  ck("c617 engineKind computed not stored",
+     vh.find("selectEngine(") != std::string::npos &&
+     vh.find("m_engineKind") == std::string::npos, 1);
+  std::string vhc = slurp("src/ViewportHostWidget.cpp");
+  ck("c617 optIn equality guard",
+     vhc.find("if (m_experimentalOptIn == enabled) return;") !=
+       std::string::npos, 1);
+  ck("c617 session equality guard",
+     vhc.find("if (m_sessionActive == active) return;") !=
+       std::string::npos, 1);
+  ck("c617 surface equality guard",
+     vhc.find("if (m_surfaceAvailable == available) return;") !=
+       std::string::npos, 1);
+  ck("c617 retranslate on language change",
+     vhc.find("QEvent::LanguageChange") !=
+       std::string::npos, 1);
+  ck("c617 engine named in detail",
+     vhc.find("Experimental Filament engine") !=
+       std::string::npos, 1);
+  ck("c617 login-first detail",
+     vhc.find("Log in to enter the world.") !=
+       std::string::npos, 1);
+  ck("c617 main uses widget",
+     main.find("ViewportHostWidget") != std::string::npos, 1);
+  ck("c617 main no discarded selection",
+     main.find("Q_UNUSED(viewportSelection)") ==
+       std::string::npos, 1);
+  ck("c617 main action writes property",
+     main.find("ViewportHostWidget::setExperimentalOptIn") !=
+       std::string::npos, 1);
+  ck("c617 main persist reads notify",
+     main.find("experimentalOptInChanged") !=
+       std::string::npos, 1);
+  ck("c617 main binds session",
+     main.find("setSessionActive(loggedIn)") !=
+       std::string::npos, 1);
+  std::string cm = slurp("CMakeLists.txt");
+  ck("c617 cmake widget cpp",
+     cm.find("src/ViewportHostWidget.cpp") !=
+       std::string::npos, 1);
+  ck("c617 cmake widget hdr",
+     cm.find("include/linkpoint_linux/ViewportHostWidget.h") !=
+       std::string::npos, 1);
+  /* D-C617 ABI */
+  ck("c617 abi constant cycle",
+     lp_c617_viewporthost_constant(1, &c) == LP_OK && c == 617, 1);
+  ck("c617 abi constant inventory",
+     lp_c617_viewporthost_constant(5, &c) == LP_OK && c == 12, 1);
+  ck("c617 abi constant bad",
+     lp_c617_viewporthost_constant(99, &c) != LP_OK, 1);
+  ck("c617 abi constant null",
+     lp_c617_viewporthost_constant(0, nullptr) != LP_OK, 1);
+  ck("c617 abi string harness",
+     lp_c617_viewporthost_string(1, &str) == LP_OK &&
+     std::string(str) == "observable_migration_harness", 1);
+  ck("c617 abi string bad",
+     lp_c617_viewporthost_string(99, &str) != LP_OK, 1);
+  for (int k = 0; k < 4; k++)
+    ck("c617 abi decision",
+       lp_c617_viewporthost_decision(k, &d) == LP_OK && d == 1, 1);
+  ck("c617 abi decision bad",
+     lp_c617_viewporthost_decision(99, &d) != LP_OK, 1);
+  ck("c617 abi plan ok",
+     lp_c617_viewporthost_plan(1,1,1,1,1,1,1,1,0,0,&d) == LP_OK &&
+     d == 1, 1);
+  ck("c617 abi plan blocked",
+     lp_c617_viewporthost_plan(0,1,1,1,1,1,1,1,0,0,&d) == LP_OK &&
+     d == 0, 1);
   std::printf("observable_migration: %d [ok], %d [FAIL]\n", ok, fail);
   return fail ? 1 : 0;
 }

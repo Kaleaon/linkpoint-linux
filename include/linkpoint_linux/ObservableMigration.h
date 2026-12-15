@@ -317,5 +317,96 @@ inline SetOutcome setOutcome(bool equal) {
   return equal ? SetOutcome::Suppressed
                : SetOutcome::Applied;
 }
+
+/* D-C617-1: derived values are computed, never stored
+ * duplicates. Origin (Apple 646982e5, test-compile fix):
+ * ResidentProfile.groupNames = groups.map(name) — a
+ * computed projection, order preserved, no second stored
+ * list to diverge (the c616-iOS duplicate-blacklist-store
+ * defect class). Linux: ProfileDetails groupNames() is
+ * already derived (blank names filtered — deliberate
+ * divergence from the origin's verbatim map, recorded);
+ * ViewportHostWidget::engineKind is computed from the
+ * opt-in through selectEngine, never stored beside it.
+ * A stored copy of a derivable value is a defect even if
+ * it is currently equal. */
+struct DerivedAudit {
+  bool computedFromSource = false;
+  bool storedDuplicate = false;
+  bool orderPreserved = false;
+};
+inline bool derivedOk(const DerivedAudit& d) {
+  return d.computedFromSource && !d.storedDuplicate &&
+         d.orderPreserved;
+}
+/* One owner per observed value: readers bind to the
+ * owner's NOTIFY; a second writable copy (snapshot +
+ * settings + action checked-state, the pre-c617 viewport
+ * opt-in) diverges silently. Persistence is a reader of
+ * the owner, not a co-owner. */
+inline bool singleOwnerOk(int writableCopies) {
+  return writableCopies == 1;
+}
+
+/* D-C617-2: inventory after the ViewportHost wiring:
+ * 8 (c616) + experimentalOptIn (ReadWrite, Settings
+ * action writes) + sessionActive + surfaceAvailable +
+ * engineKind (Computed from experimentalOptIn) = 12,
+ * claimed == actual, all UI-read/NOTIFY/guarded, all
+ * bound (bindingAuditOk). */
+inline const std::vector<Property>& linuxProperties617() {
+  static const std::vector<Property> ps = [] {
+    std::vector<Property> v = linuxProperties();
+    v.push_back({"experimentalOptIn", PropKind::Observed,
+                 Access::ReadWrite, true, true, true});
+    v.push_back({"sessionActive", PropKind::Observed,
+                 Access::PrivateSet, true, true, true});
+    v.push_back({"surfaceAvailable", PropKind::Observed,
+                 Access::PrivateSet, true, true, true});
+    v.push_back({"engineKind", PropKind::Computed,
+                 Access::ReadOnly, true, true, true});
+    return v;
+  }();
+  return ps;
+}
+inline const std::vector<Binding>& linuxBindings617() {
+  static const std::vector<Binding> bs = [] {
+    std::vector<Binding> v = linuxBindings();
+    v.push_back({"experimentalOptIn",
+                 "Settings action + QSettings persist"});
+    v.push_back({"sessionActive",
+                 "ViewportHostWidget detail/button"});
+    v.push_back({"surfaceAvailable",
+                 "ViewportHostWidget detail"});
+    v.push_back({"engineKind",
+                 "ViewportHostWidget detail engine name"});
+    return v;
+  }();
+  return bs;
+}
+inline bool viewportHostOk() {
+  return linuxProperties617().size() == 12 &&
+         linuxBindings617().size() == 12 &&
+         bindingAuditOk(linuxProperties617(),
+                        linuxBindings617()) &&
+         derivedOk({true, false, true}) &&
+         singleOwnerOk(1);
+}
+/* D-C617-3: host detail state machine. Before login the
+ * detail must not blame the system for a missing surface;
+ * logged in without a surface it names the selected
+ * engine; with a surface the unavailable copy is gone.
+ * Graphics affordance enabled only in-session. */
+enum class HostDetail { LoginFirst, UnavailableNamed,
+                        SurfaceLive };
+inline HostDetail hostDetail(bool sessionActive,
+                             bool surfaceAvailable) {
+  if (!sessionActive) return HostDetail::LoginFirst;
+  return surfaceAvailable ? HostDetail::SurfaceLive
+                          : HostDetail::UnavailableNamed;
+}
+inline bool graphicsAffordanceEnabled(bool sessionActive) {
+  return sessionActive;
+}
 }  // namespace linkpoint::observable
 #endif

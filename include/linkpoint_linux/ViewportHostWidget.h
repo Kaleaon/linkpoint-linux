@@ -1,0 +1,98 @@
+/*
+ * Linkpoint Viewer for Linux — viewport host widget
+ * (mirror cycle 617).
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Real Qt 6 entry point for the c614 staged-viewport host
+ * (ViewportStagedMigration.h) under the c615/c616 observable
+ * contract (ObservableMigration.h D-C617-1..3). Previously
+ * main.cpp built a plain QWidget inline: the selectEngine()
+ * result was Q_UNUSED (the comment claimed the engine was
+ * named in the detail line — it was not), the experimental
+ * opt-in lived in three copies (a const snapshot, QSettings,
+ * the menu action) and toggling it never recomputed the
+ * selection or the detail text, and title/detail/accessible
+ * name never retranslated. This widget is the ONE owner of
+ * that state: Q_PROPERTYs with NOTIFY + equality guards,
+ * engineKind computed from the opt-in (derived, never a
+ * stored duplicate — the c617 origin's groupNames rule),
+ * retranslation on LanguageChange, session binding from
+ * main. No Filament Vulkan surface or base .so exists yet
+ * (U-66), so surfaceAvailable stays false and the host
+ * honestly shows the unavailable state, naming the selected
+ * engine; it never fakes a live 3D view.
+ */
+#ifndef LINKPOINT_LINUX_VIEWPORTHOSTWIDGET_H
+#define LINKPOINT_LINUX_VIEWPORTHOSTWIDGET_H
+
+#include <QWidget>
+
+#include "linkpoint_linux/ViewportStagedMigration.h"
+
+class QLabel;
+class QPushButton;
+
+namespace linkpoint {
+
+class ViewportHostWidget : public QWidget {
+    Q_OBJECT
+    // Cycle 617: UI-read host state as observed properties.
+    // experimentalOptIn is the Bindable case (the Settings
+    // action writes it); engineKind is computed from it.
+    Q_PROPERTY(bool experimentalOptIn READ experimentalOptIn
+               WRITE setExperimentalOptIn
+               NOTIFY experimentalOptInChanged)
+    Q_PROPERTY(bool sessionActive READ sessionActive
+               WRITE setSessionActive
+               NOTIFY sessionActiveChanged)
+    Q_PROPERTY(bool surfaceAvailable READ surfaceAvailable
+               WRITE setSurfaceAvailable
+               NOTIFY surfaceAvailableChanged)
+    Q_PROPERTY(int engineKind READ engineKind
+               NOTIFY engineKindChanged)
+
+public:
+    explicit ViewportHostWidget(QWidget* parent = nullptr);
+
+    bool experimentalOptIn() const { return m_experimentalOptIn; }
+    bool sessionActive() const { return m_sessionActive; }
+    bool surfaceAvailable() const { return m_surfaceAvailable; }
+    // Computed (D-C617-1): derived from the opt-in through
+    // the c614 selection, never stored beside it.
+    int engineKind() const {
+        return static_cast<int>(viewportstaged::selectEngine(
+                                    viewportstaged::Tier::Full,
+                                    m_experimentalOptIn)
+                                    .engine);
+    }
+
+    void setExperimentalOptIn(bool enabled);
+    void setSessionActive(bool active);
+    void setSurfaceAvailable(bool available);
+
+signals:
+    void experimentalOptInChanged(bool enabled);
+    void sessionActiveChanged(bool active);
+    void surfaceAvailableChanged(bool available);
+    void engineKindChanged(int kind);
+    void graphicsSettingsRequested();
+
+protected:
+    void changeEvent(QEvent* event) override;
+
+private:
+    void refresh();
+
+    bool m_experimentalOptIn = viewportstaged::kOptInDefault;
+    bool m_sessionActive = false;
+    bool m_surfaceAvailable = false;  // U-66: no surface yet
+
+    QLabel* m_titleLabel = nullptr;
+    QLabel* m_detailLabel = nullptr;
+    QPushButton* m_graphicsButton = nullptr;
+};
+
+} // namespace linkpoint
+
+#endif // LINKPOINT_LINUX_VIEWPORTHOSTWIDGET_H
