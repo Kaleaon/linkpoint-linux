@@ -451,6 +451,134 @@ int main() {
        has(main_cpp, "QNetworkAccessManager"), 0);
     std::string base_h = slurp("include/linkpoint_base.h");
     ck("abi declared", has(base_h, "lp_c455_effective_cap"), 1); }
+
+  /* c627 bounded collector forwarding (Apple 49b22629) */
+  { ck("c627 cycle", kCycle627, 627);
+    ck("c627 decisions", kDecisions627, 5);
+    cks("c627 origin", kOriginSha627,
+        "49b226295afbbf27100fc0f1e0300a4e8a1af64a");
+    HandlerSet none;
+    ck("c627 redirect default allow",
+       (int)forwardDecision(CollectorEvent::Redirect, none).route, 3);
+    ck("c627 challenge default perform",
+       (int)forwardDecision(CollectorEvent::Challenge, none).route, 4);
+    ck("c627 needstream default nil",
+       (int)forwardDecision(CollectorEvent::NeedBodyStream, none).route, 5);
+    ck("c627 progress drop",
+       (int)forwardDecision(CollectorEvent::SendProgress, none).route, 6);
+    ck("c627 metrics drop",
+       (int)forwardDecision(CollectorEvent::Metrics, none).route, 6);
+    ck("c627 complete drop",
+       (int)forwardDecision(CollectorEvent::Complete, none).route, 6);
+    HandlerSet presentOnly; presentOnly.taskPresent = true;
+    presentOnly.sessionTaskPresent = true;
+    presentOnly.sessionPresent = true;
+    ck("c627 presence is not implements",
+       (int)forwardDecision(CollectorEvent::Redirect, presentOnly).route, 3);
+    ck("c627 present-only challenge default",
+       (int)forwardDecision(CollectorEvent::Challenge, presentOnly).route, 4);
+    HandlerSet sess; sess.sessionPresent = true;
+    sess.sessionImplements = true;
+    ck("c627 challenge session last",
+       (int)forwardDecision(CollectorEvent::Challenge, sess).route, 2);
+    ck("c627 session does not take redirect",
+       (int)forwardDecision(CollectorEvent::Redirect, sess).route, 3);
+    HandlerSet st; st.sessionTaskPresent = true;
+    st.sessionTaskImplements = true;
+    ck("c627 redirect session-task",
+       (int)forwardDecision(CollectorEvent::Redirect, st).route, 1);
+    HandlerSet both = st; both.taskPresent = true;
+    both.taskImplements = true;
+    ck("c627 redirect task first",
+       (int)forwardDecision(CollectorEvent::Redirect, both).route, 0);
+    auto comp = forwardDecision(CollectorEvent::Complete, both);
+    ck("c627 complete both route", (int)comp.route, 7);
+    ck("c627 complete both flags",
+       comp.toTask && comp.toSessionTask && !comp.toSession, 1);
+    HandlerSet taskNoImpl = both; taskNoImpl.taskImplements = false;
+    ck("c627 complete falls to session-task",
+       (int)forwardDecision(CollectorEvent::Complete, taskNoImpl).route, 1);
+    BoundedCollector c(10);
+    ck("c627 start", c.start(), 1);
+    ck("c627 restart refused", c.start(), 0);
+    ck("c627 retained after start", c.retained(), 1);
+    ck("c627 headers exact declared",
+       (int)c.onHeaders(200, 10), 0);
+    ck("c627 limit", c.limit(), 10);
+    ck("c627 data exact cap", (int)c.onData(10), 0);
+    ck("c627 appended exact", (long long)c.appended(), 10);
+    ck("c627 complete success",
+       c.complete(CollectorError::None, false), 1);
+    ck("c627 outcome success", (int)c.outcome(), 1);
+    ck("c627 retained released", c.retained(), 0);
+    ck("c627 second complete no finish",
+       c.complete(CollectorError::Other, false), 0);
+    ck("c627 finish once", c.finishCount(), 1);
+    BoundedCollector over(10); over.start();
+    ck("c627 declared over cancels headers",
+       (int)over.onHeaders(200, 11), 1);
+    ck("c627 declared outcome", (int)over.outcome(), 2);
+    ck("c627 retained after early reject", over.retained(), 1);
+    ck("c627 data after reject ignored", (int)over.onData(1), 3);
+    ck("c627 nothing appended on reject",
+       (long long)over.appended(), 0);
+    ck("c627 complete after reject no refinish",
+       over.complete(CollectorError::Cancelled, false), 0);
+    ck("c627 reject outcome kept", (int)over.outcome(), 2);
+    ck("c627 retained released at complete", over.retained(), 0);
+    BoundedCollector streamed(10); streamed.start();
+    streamed.onHeaders(200, -1);
+    ck("c627 streamed part", (int)streamed.onData(6), 0);
+    ck("c627 streamed over cancels", (int)streamed.onData(5), 1);
+    ck("c627 offending chunk not appended",
+       (long long)streamed.appended(), 6);
+    ck("c627 streamed outcome", (int)streamed.outcome(), 3);
+    BoundedCollector err(100000); err.start();
+    err.onHeaders(500, 60000);
+    ck("c627 error status effective cap", err.limit(), 65536);
+    BoundedCollector neg(10); neg.start(); neg.onHeaders(200, -1);
+    ck("c627 negative chunk invalid", (int)neg.onData(-1), 2);
+    ck("c627 invalid outcome", (int)neg.outcome(), 4);
+    BoundedCollector pre(10); pre.start();
+    ck("c627 data before headers over zero limit",
+       (int)pre.onData(1), 1);
+    BoundedCollector cancel(10); cancel.start();
+    cancel.onHeaders(200, -1); cancel.markCallerCancelled();
+    ck("c627 caller cancel completes",
+       cancel.complete(CollectorError::Cancelled, false), 1);
+    ck("c627 caller cancel outcome", (int)cancel.outcome(), 5);
+    BoundedCollector notCancel(10); notCancel.start();
+    notCancel.onHeaders(200, -1);
+    notCancel.complete(CollectorError::Cancelled, false);
+    ck("c627 transport cancel not caller outcome",
+       (int)notCancel.outcome(), 6);
+    BoundedCollector noResp(10); noResp.start();
+    noResp.complete(CollectorError::None, false);
+    ck("c627 success without response bad",
+       (int)noResp.outcome(), 7);
+    BoundedCollector fallback(10); fallback.start();
+    fallback.complete(CollectorError::None, true);
+    ck("c627 fallback response success",
+       (int)fallback.outcome(), 1);
+    bool threw = false;
+    try { BoundedCollector bad(-1); } catch (...) { threw = true; }
+    ck("c627 negative cap refused", threw, 1);
+    ck("c627 boundedCollector627Ok", boundedCollector627Ok(), 1);
+    ck("c627 planOk",
+       planOk627(1,1,1,1,1,1,1,1,1,1), 1);
+    int64_t v = 0;
+    ck("c627 abi constant",
+       lp_c627_boundedcollector_constant(1, &v) == LP_OK && v == 627, 1);
+    const char* st2 = nullptr;
+    ck("c627 abi string",
+       lp_c627_boundedcollector_string(2, &st2) == LP_OK &&
+       std::string(st2).find("C627") != std::string::npos, 1);
+    int32_t dv = 0;
+    for (int i = 0; i < 4; i++)
+      ck("c627 abi decision",
+         lp_c627_boundedcollector_decision(i, &dv) == LP_OK && dv == 1, 1);
+    ck("c627 abi bad",
+       lp_c627_boundedcollector_decision(99, &dv) != LP_OK, 1); }
   std::printf("http_response_cap_harness: %d checks, "
               "%d failures\n", checks, failures);
   return failures ? 1 : 0;

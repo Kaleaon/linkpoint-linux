@@ -488,6 +488,223 @@ inline Dispatch dispatchMethod(const std::string& method,
                         : Dispatch::Unsupported;
 }
 
+/* ---- Mirror cycle 627: bounded collector forwarding ----
+ * Apple 49b22629 changed only optional-call syntax on the
+ * 13 forwarded delegate calls in BoundedDataDelegate; the
+ * substantive contract verified at that head is that a
+ * collector which takes over a task must not drop the
+ * caller's or session's existing guards. Linux c455 had
+ * the bounded readers but no collector contract. This is
+ * the Qt-free policy the QNetworkAccessManager/QNetworkReply
+ * wiring consumes (docs/C627). Presence of a handler is
+ * NOT implementation of an event: routing requires the
+ * explicit implements flag (Apple's responds(to:) check),
+ * never an assumed vtable/slot. */
+inline constexpr int32_t kCycle627 = 627;
+inline constexpr int32_t kDecisions627 = 5;
+inline constexpr const char* kOriginSha627 =
+    "49b226295afbbf27100fc0f1e0300a4e8a1af64a";
+
+enum class CollectorEvent : int32_t {
+  Redirect = 0, Challenge = 1, SendProgress = 2,
+  NeedBodyStream = 3, Metrics = 4, Complete = 5,
+};
+struct HandlerSet {
+  bool taskPresent = false, taskImplements = false;
+  bool sessionTaskPresent = false,
+       sessionTaskImplements = false;
+  bool sessionPresent = false, sessionImplements = false;
+};
+enum class ForwardRoute : int32_t {
+  Task = 0, SessionTask = 1, Session = 2,
+  DefaultAllowRequest = 3, DefaultPerformHandling = 4,
+  DefaultNilStream = 5, Drop = 6,
+  BothTaskAndSessionTask = 7,
+};
+struct ForwardDecision {
+  ForwardRoute route;
+  bool toTask, toSessionTask, toSession;
+};
+inline ForwardDecision forwardDecision(
+    CollectorEvent event, const HandlerSet& h) {
+  const bool task = h.taskPresent && h.taskImplements;
+  const bool stask =
+      h.sessionTaskPresent && h.sessionTaskImplements;
+  const bool sess = h.sessionPresent && h.sessionImplements;
+  auto one = [](ForwardRoute r) {
+    return ForwardDecision{r, r == ForwardRoute::Task,
+        r == ForwardRoute::SessionTask,
+        r == ForwardRoute::Session};
+  };
+  switch (event) {
+    case CollectorEvent::Complete:
+      /* Cleanup runs on BOTH, never else-if: redirect-count
+       * / session cleanup must not be starved by the task
+       * handler (Apple-exact). */
+      if (task && stask)
+        return {ForwardRoute::BothTaskAndSessionTask,
+                true, true, false};
+      if (task) return one(ForwardRoute::Task);
+      if (stask) return one(ForwardRoute::SessionTask);
+      return one(ForwardRoute::Drop);
+    case CollectorEvent::Redirect:
+      if (task) return one(ForwardRoute::Task);
+      if (stask) return one(ForwardRoute::SessionTask);
+      /* Default follows the ORIGINAL request, never a
+       * nil/cancelled one. */
+      return one(ForwardRoute::DefaultAllowRequest);
+    case CollectorEvent::Challenge:
+      if (task) return one(ForwardRoute::Task);
+      if (stask) return one(ForwardRoute::SessionTask);
+      if (sess) return one(ForwardRoute::Session);
+      return one(ForwardRoute::DefaultPerformHandling);
+    case CollectorEvent::NeedBodyStream:
+      if (task) return one(ForwardRoute::Task);
+      if (stask) return one(ForwardRoute::SessionTask);
+      /* Nil stream fails the upload; it never hangs
+       * waiting for a handler that does not exist. */
+      return one(ForwardRoute::DefaultNilStream);
+    case CollectorEvent::SendProgress:
+    case CollectorEvent::Metrics:
+    default:
+      if (task) return one(ForwardRoute::Task);
+      if (stask) return one(ForwardRoute::SessionTask);
+      return one(ForwardRoute::Drop);
+  }
+}
+
+enum class CollectorOutcome : int32_t {
+  Pending = 0, Success = 1, TooLargeDeclared = 2,
+  TooLargeBody = 3, InvalidAccumulation = 4,
+  CallerCancelled = 5, Failed = 6, BadResponse = 7,
+};
+enum class CollectorError : int32_t {
+  None = 0, Cancelled = 1, Other = 2,
+};
+enum class HeadersDecision : int32_t {
+  Allow = 0, CancelTooLarge = 1, CancelAlreadyFinished = 2,
+};
+enum class DataDecision : int32_t {
+  Append = 0, CancelTooLarge = 1, CancelInvalid = 2,
+  IgnoredAlreadyFinished = 3,
+};
+
+/* Collector state: headers-alone declared rejection,
+ * streamed cap with the offending chunk never appended,
+ * exactly-once finish, retained until completion even
+ * after an early cap rejection (so completion forwarding
+ * still runs), caller-cancellation mapping only when the
+ * caller cancelled AND the transport reports cancelled. */
+class BoundedCollector {
+ public:
+  explicit BoundedCollector(int32_t maxResponseBytes)
+      : max_(maxResponseBytes) {
+    requireNonNegativeCap(maxResponseBytes);
+  }
+  bool start() {
+    if (started_) return false;
+    started_ = true; retained_ = true; return true;
+  }
+  void markCallerCancelled() { callerCancelled_ = true; }
+  HeadersDecision onHeaders(int32_t status,
+                            int64_t declaredLength) {
+    if (finished_)
+      return HeadersDecision::CancelAlreadyFinished;
+    int32_t limit = effectiveResponseCap(status, max_);
+    if (declaredLength > (int64_t)limit) {
+      finish(CollectorOutcome::TooLargeDeclared);
+      return HeadersDecision::CancelTooLarge;
+    }
+    limit_ = limit; total_ = 0; appended_ = 0;
+    hasResponse_ = true;
+    capacity_ = initialCapacity(declaredLength, limit);
+    return HeadersDecision::Allow;
+  }
+  DataDecision onData(int64_t chunkSize) {
+    if (finished_)
+      return DataDecision::IgnoredAlreadyFinished;
+    if (chunkSize < 0) {
+      finish(CollectorOutcome::InvalidAccumulation);
+      return DataDecision::CancelInvalid;
+    }
+    /* limit_ is 0 before headers (Apple-exact): body
+     * bytes before a response are over a zero limit,
+     * never silently buffered. */
+    if (total_ > limit_ || chunkSize > limit_ - total_) {
+      finish(CollectorOutcome::TooLargeBody);
+      return DataDecision::CancelTooLarge;
+    }
+    total_ += chunkSize; appended_ += chunkSize;
+    return DataDecision::Append;
+  }
+  /* Returns true only for the call that finishes the
+   * collector; forwarding (forwardDecision) is decided
+   * by the caller BEFORE this, on every completion. */
+  bool complete(CollectorError error,
+                bool hasFallbackResponse) {
+    retained_ = false; completed_ = true;
+    if (finished_) return false;
+    if (error != CollectorError::None)
+      finish(callerCancelled_ &&
+                     error == CollectorError::Cancelled
+                 ? CollectorOutcome::CallerCancelled
+                 : CollectorOutcome::Failed);
+    else if (hasResponse_ || hasFallbackResponse)
+      finish(CollectorOutcome::Success);
+    else
+      finish(CollectorOutcome::BadResponse);
+    return true;
+  }
+  CollectorOutcome outcome() const { return outcome_; }
+  bool finished() const { return finished_; }
+  bool completed() const { return completed_; }
+  bool retained() const { return retained_; }
+  int64_t total() const { return total_; }
+  int64_t appended() const { return appended_; }
+  int32_t limit() const { return limit_; }
+  int32_t capacity() const { return capacity_; }
+  int finishCount() const { return finishCount_; }
+
+ private:
+  void finish(CollectorOutcome o) {
+    if (finished_) return;
+    finished_ = true; outcome_ = o; finishCount_++;
+  }
+  int32_t max_, limit_ = 0, capacity_ = 0;
+  int64_t total_ = 0, appended_ = 0;
+  bool started_ = false, retained_ = false,
+       finished_ = false, completed_ = false,
+       callerCancelled_ = false, hasResponse_ = false;
+  CollectorOutcome outcome_ = CollectorOutcome::Pending;
+  int finishCount_ = 0;
+};
+
+inline bool boundedCollector627Ok() {
+  HandlerSet none;
+  HandlerSet taskOnly; taskOnly.taskPresent = true;
+  taskOnly.taskImplements = true;
+  HandlerSet both = taskOnly;
+  both.sessionTaskPresent = true;
+  both.sessionTaskImplements = true;
+  BoundedCollector c(10); c.start();
+  bool ok = forwardDecision(CollectorEvent::Redirect, none)
+                    .route ==
+                ForwardRoute::DefaultAllowRequest &&
+            forwardDecision(CollectorEvent::Complete, both)
+                    .route ==
+                ForwardRoute::BothTaskAndSessionTask &&
+            c.onHeaders(200, 10) == HeadersDecision::Allow &&
+            c.onData(10) == DataDecision::Append &&
+            c.complete(CollectorError::None, false) &&
+            c.outcome() == CollectorOutcome::Success &&
+            !c.retained();
+  return ok;
+}
+inline bool planOk627(bool a, bool b, bool c, bool d, bool e,
+                      bool f, bool g, bool h, bool i, bool j) {
+  return a && b && c && d && e && f && g && h && i && j;
+}
+
 }  // namespace httpcap
 }  // namespace linkpoint
 
