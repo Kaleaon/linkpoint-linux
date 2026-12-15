@@ -47,11 +47,25 @@ struct SessionInfo {
 
 class SessionController : public QObject {
     Q_OBJECT
+    // Cycle 615 (Apple PR #192 @Observable): fine-grained
+    // observable state. Per-property NOTIFY, equality-
+    // guarded in setSession/logout -- never a coarse
+    // object-wide changed(). Internal members (device id,
+    // platform version, raw SessionInfo) stay unexposed
+    // (@ObservationIgnored equivalent: no property).
+    Q_PROPERTY(bool loggedIn READ isLoggedIn
+               NOTIFY loggedInChanged)
+    Q_PROPERTY(QString displayName READ displayName
+               NOTIFY displayNameChanged)
 
 public:
     explicit SessionController(QObject* parent = nullptr);
 
     bool isLoggedIn() const { return m_loggedIn; }
+    QString displayName() const {
+        return m_loggedIn ? m_session.displayName()
+                          : QString();
+    }
     const SessionInfo& session() const { return m_session; }
 
     // Platform strings sent with every login (LoginRequest.platform /
@@ -81,6 +95,8 @@ public slots:
                                bool transientRecovery = false);
 
 signals:
+    void loggedInChanged(bool loggedIn);
+    void displayNameChanged(const QString& displayName);
     void loginSucceeded(const SessionInfo& session);
     void loginFailed(const QString& message, const QString& code);
     void loggedOut();

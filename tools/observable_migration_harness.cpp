@@ -1,0 +1,181 @@
+/* Mirror cycle 615 harness: ObservableMigration. */
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include "linkpoint_linux/ObservableMigration.h"
+#include "linkpoint_base.h"
+using namespace linkpoint::observable;
+static int ok = 0, fail = 0;
+static void ck(const char* n, long long got, long long want) {
+  if (got == want) { ok++; std::printf("  [ok] %s\n", n); }
+  else { fail++; std::printf("  [FAIL] %s got=%lld want=%lld\n", n, got, want); }
+}
+static std::string slurp(const char* p) {
+  std::ifstream in(p); std::stringstream ss; ss << in.rdbuf(); return ss.str();
+}
+int main() {
+  ck("cycle", kCycle, 615); ck("pr", kOriginPr, 192);
+  ck("files", kOriginFiles, 31);
+  ck("additions", kOriginAdditions, 189);
+  ck("deletions", kOriginDeletions, 173);
+  ck("claimed stores", kClaimedStores, 17);
+  ck("patched observable", kPatchedObservable, 15);
+  ck("patched ignored", kPatchedIgnored, 55);
+  ck("claimed != patched flags", kClaimedStores != kPatchedObservable, 1);
+  /* D1 property validity matrix */
+  Property obs{"state", PropKind::Observed, Access::PrivateSet, true, true, true};
+  ck("observed valid", propertyValid(obs), 1);
+  Property noNotify = obs; noNotify.hasNotify = false;
+  ck("observed no notify invalid", propertyValid(noNotify), 0);
+  Property noGuard = obs; noGuard.equalityGuarded = false;
+  ck("observed unguarded invalid", propertyValid(noGuard), 0);
+  Property ign{"timer", PropKind::Ignored, Access::PrivateSet, false, false, false};
+  ck("ignored internal valid", propertyValid(ign), 1);
+  Property ignUi = ign; ignUi.uiRead = true;
+  ck("ignored ui-read invalid", propertyValid(ignUi), 0);
+  Property ignNotify = ign; ignNotify.hasNotify = true;
+  ck("ignored with notify invalid", propertyValid(ignNotify), 0);
+  Property empty = obs; empty.name = "";
+  ck("empty name invalid", propertyValid(empty), 0);
+  Property comp{"displayName", PropKind::Computed, Access::ReadOnly, true, true, true};
+  ck("computed valid", computedValid(comp, 2), 1);
+  ck("computed no inputs invalid", computedValid(comp, 0), 0);
+  Property compW = comp; compW.access = Access::ReadWrite;
+  ck("computed writable invalid", computedValid(compW, 1), 0);
+  ck("observed not computed", computedValid(obs, 1), 0);
+  /* D2 fine-grained invalidation */
+  std::vector<Reader> rs = {{"radar", {"showBackdrop"}},
+    {"chat", {"chatMode"}}, {"hud", {"chatMode", "showBackdrop"}},
+    {"idle", {}}};
+  ck("one prop invalidates readers only",
+     (long long)invalidated(rs, {"chatMode"}).size(), 2);
+  ck("other prop disjoint-ish",
+     (long long)invalidated(rs, {"showBackdrop"}).size(), 2);
+  ck("both props union no dup",
+     (long long)invalidated(rs, {"chatMode", "showBackdrop"}).size(), 3);
+  ck("unknown prop invalidates none",
+     (long long)invalidated(rs, {"nope"}).size(), 0);
+  ck("no change invalidates none",
+     (long long)invalidated(rs, {}).size(), 0);
+  ck("reader order preserved",
+     invalidated(rs, {"chatMode"})[0] == "chat", 1);
+  /* equality guard */
+  int v = 3; ck("same set no notify", setGuarded(v, 3), 0);
+  ck("same set value kept", v, 3);
+  ck("diff set notifies", setGuarded(v, 4), 1);
+  ck("diff set value", v, 4);
+  std::string s = "a"; ck("string same no notify", setGuarded(s, std::string("a")), 0);
+  ck("string diff notifies", setGuarded(s, std::string("b")), 1);
+  bool b = false; ck("bool same no notify", setGuarded(b, false), 0);
+  ck("bool diff notifies", setGuarded(b, true), 1);
+  /* coalesce */
+  ck("coalesce dup prop once",
+     (long long)coalesce({{"a",0,1},{"a",1,2},{"b",0,1}}).size(), 2);
+  ck("coalesce order first-change",
+     coalesce({{"b",0,1},{"a",0,1},{"b",1,2}})[0] == "b", 1);
+  ck("coalesce net noop dropped",
+     (long long)coalesce({{"a",0,1},{"a",1,0}}).size(), 0);
+  ck("coalesce empty", (long long)coalesce({}).size(), 0);
+  ck("coalesce single", (long long)coalesce({{"a",0,1}}).size(), 1);
+  ck("coalesce noop+real",
+     (long long)coalesce({{"a",0,1},{"a",1,0},{"b",0,5}}).size(), 1);
+  /* D3 classification */
+  ck("ui state observed", (int)classify(MemberRole::UiState, false), (int)PropKind::Observed);
+  ck("task ignored", (int)classify(MemberRole::Task, false), (int)PropKind::Ignored);
+  ck("timer ignored", (int)classify(MemberRole::Timer, false), (int)PropKind::Ignored);
+  ck("defaults ignored", (int)classify(MemberRole::Defaults, false), (int)PropKind::Ignored);
+  ck("callback ignored", (int)classify(MemberRole::Callback, false), (int)PropKind::Ignored);
+  ck("cache ignored", (int)classify(MemberRole::Cache, false), (int)PropKind::Ignored);
+  ck("engine ignored", (int)classify(MemberRole::Engine, false), (int)PropKind::Ignored);
+  ck("transport ignored", (int)classify(MemberRole::Transport, false), (int)PropKind::Ignored);
+  ck("weakref ignored", (int)classify(MemberRole::WeakRef, false), (int)PropKind::Ignored);
+  ck("filestore ignored", (int)classify(MemberRole::FileStore, false), (int)PropKind::Ignored);
+  ck("ui-read task observed", (int)classify(MemberRole::Task, true), (int)PropKind::Observed);
+  ck("ui-read cache observed", (int)classify(MemberRole::Cache, true), (int)PropKind::Observed);
+  ck("ignored audit ok", ignoredAuditOk({obs, ign, comp}), 1);
+  ck("ignored audit catches ui", ignoredAuditOk({obs, ignUi}), 0);
+  ck("ignored audit empty ok", ignoredAuditOk({}), 1);
+  /* D4 identity/lifetime */
+  ck("state owned valid", storeRefValid({Ownership::StateOwned,true,false,false,Access::PrivateSet}), 1);
+  ck("state recreated invalid", storeRefValid({Ownership::StateOwned,true,true,false,Access::PrivateSet}), 0);
+  ck("env with provider valid", storeRefValid({Ownership::Environment,true,false,false,Access::PrivateSet}), 1);
+  ck("env no provider invalid", storeRefValid({Ownership::Environment,false,false,false,Access::PrivateSet}), 0);
+  ck("bindable readwrite valid", storeRefValid({Ownership::Bindable,true,false,false,Access::ReadWrite}), 1);
+  ck("bindable privateset invalid", storeRefValid({Ownership::Bindable,true,false,false,Access::PrivateSet}), 0);
+  ck("bindable readonly invalid", storeRefValid({Ownership::Bindable,true,false,false,Access::ReadOnly}), 0);
+  ck("borrowed valid", storeRefValid({Ownership::Borrowed,true,false,false,Access::PrivateSet}), 1);
+  ck("borrowed outlives invalid", storeRefValid({Ownership::Borrowed,true,false,true,Access::PrivateSet}), 0);
+  ck("shared valid", storeRefValid({Ownership::Shared,true,false,false,Access::PrivateSet}), 1);
+  ck("shared recreated invalid", storeRefValid({Ownership::Shared,true,true,false,Access::PrivateSet}), 0);
+  ck("identity state stable", identityStable(Ownership::StateOwned, false), 1);
+  ck("identity env stable", identityStable(Ownership::Environment, false), 1);
+  ck("identity shared stable", identityStable(Ownership::Shared, false), 1);
+  ck("identity borrowed not owned", identityStable(Ownership::Borrowed, false), 0);
+  ck("identity recreated unstable", identityStable(Ownership::StateOwned, true), 0);
+  /* D5 threading */
+  ck("gui emit now", (int)emitDecision(Thread::Gui,false,false), (int)Emit::Now);
+  ck("worker queued", (int)emitDecision(Thread::Worker,false,false), (int)Emit::QueueToGui);
+  ck("reentrant deferred", (int)emitDecision(Thread::Gui,false,true), (int)Emit::DeferReentrant);
+  ck("destroyed dropped", (int)emitDecision(Thread::Gui,true,false), (int)Emit::DropDestroyed);
+  ck("destroyed worker dropped", (int)emitDecision(Thread::Worker,true,true), (int)Emit::DropDestroyed);
+  /* D6 audit + token scan */
+  Audit good{0,3,3,5,1,15,15};
+  ck("audit ok", auditOk(good), 1);
+  Audit legacy = good; legacy.legacyTokensInCode = 1;
+  ck("audit legacy fails", auditOk(legacy), 0);
+  Audit unbound = good; unbound.bindableBacked = 2;
+  ck("audit unbacked binding fails", auditOk(unbound), 0);
+  Audit claimed = good; claimed.claimed = 17;
+  ck("audit claimed!=actual fails", auditOk(claimed), 0);
+  ck("env matched", envMatched(good), 1);
+  Audit noProv = good; noProv.envProviders = 0;
+  ck("env unmatched", envMatched(noProv), 0);
+  ck("token code counted", legacyTokenCount("class X: ObservableObject {}"), 1);
+  ck("token comment ignored", legacyTokenCount("// ObservableObject\nint x;"), 0);
+  ck("token string ignored", legacyTokenCount("s=\"@Published\";"), 0);
+  ck("token published counted", legacyTokenCount("@Published var x"), 1);
+  ck("token envobject counted", legacyTokenCount("@EnvironmentObject var x"), 1);
+  ck("token stateobject counted", legacyTokenCount("@StateObject var x"), 1);
+  ck("token observedobject counted", legacyTokenCount("@ObservedObject var x"), 1);
+  ck("token combine counted", legacyTokenCount("import Combine"), 1);
+  ck("token clean zero", legacyTokenCount("@Observable final class X {}"), 0);
+  ck("token multi counted", legacyTokenCount("@Published @Published"), 2);
+  /* D7 registry + real Qt entry source pins */
+  ck("linux stores count", (long long)linuxStores().size(), 5);
+  ck("session controller first", linuxStores()[0] == "SessionController", 1);
+  std::string sc = slurp("include/linkpoint_linux/SessionController.h");
+  ck("qt loggedIn property", sc.find("Q_PROPERTY(bool loggedIn") != std::string::npos, 1);
+  ck("qt displayName property", sc.find("Q_PROPERTY(QString displayName") != std::string::npos, 1);
+  ck("qt loggedIn notify", sc.find("NOTIFY loggedInChanged") != std::string::npos, 1);
+  ck("qt displayName notify", sc.find("NOTIFY displayNameChanged") != std::string::npos, 1);
+  std::string cpp = slurp("src/SessionController.cpp");
+  ck("qt emit loggedInChanged", cpp.find("emit loggedInChanged") != std::string::npos, 1);
+  ck("qt emit displayNameChanged", cpp.find("emit displayNameChanged") != std::string::npos, 1);
+  ck("qt equality guard present", cpp.find("wasLoggedIn") != std::string::npos, 1);
+  /* D8 defects + plan + ABI */
+  ck("defects not copied", defectsNotCopied(), 1);
+  ck("plan ok", planOk(1,1,1,1,1,1,1,1), 1);
+  ck("plan needs fine-grained", planOk(0,1,1,1,1,1,1,1), 0);
+  ck("plan needs guard", planOk(1,0,1,1,1,1,1,1), 0);
+  ck("plan needs identity", planOk(1,1,1,0,1,1,1,1), 0);
+  ck("plan needs gui thread", planOk(1,1,1,1,0,1,1,1), 0);
+  ck("plan needs audit", planOk(1,1,1,1,1,0,1,1), 0);
+  ck("plan needs qt entry", planOk(1,1,1,1,1,1,0,1), 0);
+  int64_t c = 0; ck("abi constant cycle", lp_c615_observable_constant(1, &c) == LP_OK && c == 615, 1);
+  ck("abi constant pr", lp_c615_observable_constant(2, &c) == LP_OK && c == 192, 1);
+  ck("abi constant bad", lp_c615_observable_constant(99, &c) != LP_OK, 1);
+  ck("abi constant null", lp_c615_observable_constant(0, nullptr) != LP_OK, 1);
+  const char* str = nullptr;
+  ck("abi string harness", lp_c615_observable_string(1, &str) == LP_OK &&
+     std::string(str) == "observable_migration_harness", 1);
+  ck("abi string bad", lp_c615_observable_string(99, &str) != LP_OK, 1);
+  int32_t d = 0;
+  for (int k = 0; k < 4; k++)
+    ck("abi decision", lp_c615_observable_decision(k, &d) == LP_OK && d == 1, 1);
+  ck("abi decision bad", lp_c615_observable_decision(99, &d) != LP_OK, 1);
+  ck("abi plan ok", lp_c615_observable_plan(1,1,1,1,1,1,1,1,0,0,&d) == LP_OK && d == 1, 1);
+  ck("abi plan blocked", lp_c615_observable_plan(0,1,1,1,1,1,1,1,0,0,&d) == LP_OK && d == 0, 1);
+  std::printf("observable_migration: %d [ok], %d [FAIL]\n", ok, fail);
+  return fail ? 1 : 0;
+}

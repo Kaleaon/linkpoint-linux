@@ -151,8 +151,12 @@ void SessionController::login(const LoginForm& form) {
 void SessionController::logout() {
     if (!m_loggedIn) return;
     lp_logout();
+    const QString wasDisplayName = displayName();
     m_loggedIn = false;
     m_session = SessionInfo{};
+    emit loggedInChanged(false);
+    if (!wasDisplayName.isEmpty())
+        emit displayNameChanged(QString());
     emit loggedOut();
 }
 
@@ -195,8 +199,16 @@ void SessionController::reportTeleportFailure(
 }
 
 void SessionController::setSession(const SessionInfo& session) {
+    // GUI thread only (watcher continuation); equality-
+    // guarded NOTIFY (c615): same-value re-login emits
+    // nothing for unchanged properties.
+    const bool wasLoggedIn = m_loggedIn;
+    const QString wasDisplayName = displayName();
     m_session = session;
     m_loggedIn = true;
+    if (!wasLoggedIn) emit loggedInChanged(true);
+    if (displayName() != wasDisplayName)
+        emit displayNameChanged(displayName());
 }
 
 } // namespace linkpoint

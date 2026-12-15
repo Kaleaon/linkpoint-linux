@@ -1,0 +1,242 @@
+/* Mirror cycle 615: Apple PR #192 @Observable migration,
+ * translated to Linux Qt6 parameters. Qt-free contract;
+ * Qt6 moc/Q_PROPERTY compile + base linux .so U-66 pending.
+ * Origin: merge 82939aea, head c1d36f9c, base a0cf949e,
+ * 31 files +189/-173. Contract, not Swift copy: observable
+ * state = QObject Q_PROPERTY(READ ... NOTIFY ...), fine-
+ * grained invalidation = per-property NOTIFY (never a
+ * coarse object-wide changed()), @ObservationIgnored =
+ * plain member with no property, @State ownership =
+ * QObject parent ownership, @Environment = explicit
+ * single-instance injection, @Bindable = two-way property
+ * binding only where a control writes back. */
+#ifndef LINKPOINT_LINUX_OBSERVABLEMIGRATION_H
+#define LINKPOINT_LINUX_OBSERVABLEMIGRATION_H
+#include <cstdint>
+#include <set>
+#include <string>
+#include <vector>
+namespace linkpoint::observable {
+inline constexpr int kCycle = 615;
+inline constexpr int kOriginPr = 192;
+inline constexpr int kOriginFiles = 31;
+inline constexpr int kOriginAdditions = 189;
+inline constexpr int kOriginDeletions = 173;
+inline constexpr int kClaimedStores = 17;
+inline constexpr int kPatchedObservable = 15;
+inline constexpr int kPatchedIgnored = 55;
+
+/* D-C615-1: property classification. Observed = Q_PROPERTY
+ * with NOTIFY; Ignored = internal, no property/signal;
+ * Computed = derived READ with NOTIFY of its inputs. */
+enum class PropKind { Observed, Ignored, Computed };
+enum class Access { ReadOnly, PrivateSet, ReadWrite };
+struct Property {
+  std::string name;
+  PropKind kind = PropKind::Observed;
+  Access access = Access::PrivateSet;
+  bool uiRead = false;       /* a widget/binding reads it */
+  bool hasNotify = false;    /* NOTIFY signal declared */
+  bool equalityGuarded = false;
+};
+inline bool propertyValid(const Property& p) {
+  if (p.name.empty()) return false;
+  if (p.kind == PropKind::Ignored)
+    return !p.uiRead && !p.hasNotify; /* D-3 below */
+  /* Observed/Computed UI state must notify, guarded. */
+  return p.hasNotify && p.equalityGuarded;
+}
+/* Computed must name at least one observed input, and
+ * never be writable (no setter, no Bindable). */
+inline bool computedValid(const Property& p, int inputs) {
+  return p.kind == PropKind::Computed && inputs >= 1 &&
+         p.access == Access::ReadOnly && propertyValid(p);
+}
+
+/* D-C615-2: fine-grained invalidation. A change to one
+ * property invalidates only its readers; readers of other
+ * properties (the old ObservableObject whole-object
+ * invalidation) are untouched. Same-value set is a no-op:
+ * @Observable fires on assignment regardless -- defect not
+ * copied; Qt setters guard with == before emit. */
+struct Reader { std::string id; std::set<std::string> reads; };
+inline std::vector<std::string> invalidated(
+    const std::vector<Reader>& rs,
+    const std::set<std::string>& changed) {
+  std::vector<std::string> out;
+  for (auto& r : rs)
+    for (auto& c : changed)
+      if (r.reads.count(c)) { out.push_back(r.id); break; }
+  return out;
+}
+template <typename T>
+inline bool setGuarded(T& slot, const T& v) {
+  if (slot == v) return false; /* no NOTIFY */
+  slot = v; return true;       /* caller emits NOTIFY */
+}
+/* Batch/transaction: coalesce to one NOTIFY per property,
+ * first-change order preserved; net no-op (set then set
+ * back) emits nothing. */
+struct Change { std::string prop; long long from, to; };
+inline std::vector<std::string> coalesce(
+    const std::vector<Change>& cs) {
+  std::vector<std::string> order;
+  std::set<std::string> seen;
+  for (auto& c : cs) if (!seen.count(c.prop)) {
+    seen.insert(c.prop); order.push_back(c.prop); }
+  std::vector<std::string> out;
+  for (auto& p : order) {
+    long long first = 0, last = 0; bool f = true;
+    for (auto& c : cs) if (c.prop == p) {
+      if (f) { first = c.from; f = false; } last = c.to; }
+    if (first != last) out.push_back(p);
+  }
+  return out;
+}
+
+/* D-C615-3: @ObservationIgnored classification. Internal
+ * machinery is ignored; UI-read state never is. Origin
+ * ignored isSnapshotPreviewPresented / floatingStack /
+ * account / touchJoystickState -- if a view reads those,
+ * it silently stops updating; not copied. */
+enum class MemberRole { UiState, Task, Timer, Defaults,
+  Callback, Cache, Engine, Transport, WeakRef, FileStore };
+inline PropKind classify(MemberRole r, bool uiRead) {
+  if (uiRead) return PropKind::Observed;
+  return r == MemberRole::UiState ? PropKind::Observed
+                                  : PropKind::Ignored;
+}
+inline bool ignoredAuditOk(const std::vector<Property>& ps) {
+  for (auto& p : ps) if (!propertyValid(p)) return false;
+  return true;
+}
+
+/* D-C615-4: identity / lifetime / injection.
+ * StateOwned: created once, identity stable across view
+ *   recreation, destroyed with owner (QObject parent).
+ * Environment: exactly one provider instance; consumer
+ *   without provider is a hard error, never a fresh copy.
+ * Bindable: two-way only for ReadWrite properties a
+ *   control writes; ReadOnly/PrivateSet never bindable.
+ * Borrowed: plain pointer/reference, no ownership, must
+ *   not outlive owner (QPointer guard in Qt shell).
+ * Shared: singleton identity stable; storage form must
+ *   not recreate it per view (origin plain-var shared). */
+enum class Ownership { StateOwned, Environment, Bindable,
+                       Borrowed, Shared };
+struct StoreRef {
+  Ownership own = Ownership::StateOwned;
+  bool providerPresent = true;
+  bool recreatedPerView = false;
+  bool outlivesOwner = false;
+  Access access = Access::PrivateSet;
+};
+inline bool storeRefValid(const StoreRef& s) {
+  if (s.recreatedPerView || s.outlivesOwner) return false;
+  if (s.own == Ownership::Environment)
+    return s.providerPresent;
+  if (s.own == Ownership::Bindable)
+    return s.access == Access::ReadWrite;
+  return true;
+}
+inline bool identityStable(Ownership o, bool recreated) {
+  return !recreated &&
+    (o == Ownership::StateOwned ||
+     o == Ownership::Environment ||
+     o == Ownership::Shared);
+}
+
+/* D-C615-5: threading / lifecycle. Mutation + NOTIFY on
+ * GUI thread only (@MainActor stores); worker results
+ * marshal via queued connection. NOTIFY handler mutating
+ * the same property is deferred/coalesced, never recursed.
+ * Destruction disconnects: no emit after destroy, no
+ * dangling borrowed ref (QPointer nulls). */
+enum class Thread { Gui, Worker };
+enum class Emit { Now, QueueToGui, DeferReentrant, DropDestroyed };
+inline Emit emitDecision(Thread t, bool destroyed,
+                         bool inNotifyOfSameProp) {
+  if (destroyed) return Emit::DropDestroyed;
+  if (t == Thread::Worker) return Emit::QueueToGui;
+  if (inNotifyOfSameProp) return Emit::DeferReentrant;
+  return Emit::Now;
+}
+
+/* D-C615-6: migration completeness audit. Zero legacy
+ * tokens in CODE (comments/strings stripped -- origin
+ * test asserted a source substring; not copied), every
+ * two-way binding backed by Bindable, every environment
+ * consumer matched by a provider, claimed counts equal
+ * actual (origin body claimed 17 stores / Navigation-
+ * Coordinator; patch adds 15 @Observable, that file
+ * absent -- claimed!=actual must flag, not pass). */
+struct Audit {
+  int legacyTokensInCode = 0;
+  int bindings = 0, bindableBacked = 0;
+  int envConsumers = 0, envProviders = 0;
+  int claimed = 0, actual = 0;
+};
+inline bool auditOk(const Audit& a) {
+  return a.legacyTokensInCode == 0 &&
+         a.bindableBacked >= a.bindings &&
+         a.envProviders >= 1 &&
+         a.envConsumers >= 0 &&
+         a.claimed == a.actual;
+}
+inline bool envMatched(const Audit& a) {
+  return a.envConsumers == 0 || a.envProviders >= 1;
+}
+/* Legacy token scan over code only: strip // comments
+ * and "..." strings first, whole-token match. */
+inline int legacyTokenCount(std::string src) {
+  std::string code;
+  for (size_t i = 0; i < src.size();) {
+    if (src.compare(i, 2, "//") == 0) {
+      while (i < src.size() && src[i] != '\n') i++;
+    } else if (src[i] == '"') {
+      i++; while (i < src.size() && src[i] != '"') i++;
+      if (i < src.size()) i++;
+    } else code += src[i++];
+  }
+  static const char* toks[] = {"ObservableObject",
+    "@Published", "@EnvironmentObject", "@ObservedObject",
+    "@StateObject", "environmentObject", "import Combine"};
+  int n = 0;
+  for (auto* t : toks) {
+    size_t p = 0;
+    while ((p = code.find(t, p)) != std::string::npos) {
+      n++; p += std::string(t).size(); }
+  }
+  return n;
+}
+
+/* D-C615-7: Linux store registry (the migrated set in Qt
+ * parameters). SessionController is first real entry:
+ * loggedIn/displayName Q_PROPERTYs, equality-guarded. */
+inline const std::vector<std::string>& linuxStores() {
+  static const std::vector<std::string> s = {
+    "SessionController", "LoginDialog", "WorldToolsPanel",
+    "LanguageSettingsDialog", "ViewportHost"};
+  return s;
+}
+inline bool defectsNotCopied() {
+  Property uiIgnored{"isSnapshotPreviewPresented",
+    PropKind::Ignored, Access::PrivateSet, true, false, false};
+  Audit claimed{0, 0, 0, 0, 1, kClaimedStores,
+                kPatchedObservable};
+  return !propertyValid(uiIgnored) && !auditOk(claimed) &&
+         legacyTokenCount("// ObservableObject\n"
+                          "\"@Published\"") == 0 &&
+         legacyTokenCount("class X: ObservableObject {}")
+           == 1;
+}
+/* D-C615-8: plan gate. */
+inline bool planOk(bool fineGrained, bool guarded,
+    bool ignoredAudit, bool identity, bool guiThread,
+    bool audit, bool qtEntry, bool defects) {
+  return fineGrained && guarded && ignoredAudit &&
+         identity && guiThread && audit && qtEntry &&
+         defects;
+}
+}  // namespace linkpoint::observable
+#endif

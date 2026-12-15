@@ -60,7 +60,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/MaterialFreshness.h
         include/linkpoint_linux/TeleportFailurePolicy.h
         include/linkpoint_linux/SocialProfileContacts.h
-        include/linkpoint_linux/ViewportStagedMigration.h)
+        include/linkpoint_linux/ViewportStagedMigration.h
+        include/linkpoint_linux/ObservableMigration.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -4388,3 +4389,10 @@ add_executable(viewport_staged_migration_harness
     tools/viewport_staged_migration_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(viewport_staged_migration_harness PRIVATE include)
+
+# observable_migration_harness — mirror cycle 615:
+# Apple PR #192 @Observable migration. Qt-free.
+add_executable(observable_migration_harness
+    tools/observable_migration_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(observable_migration_harness PRIVATE include)
