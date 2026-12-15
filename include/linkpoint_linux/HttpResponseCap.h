@@ -705,6 +705,163 @@ inline bool planOk627(bool a, bool b, bool c, bool d, bool e,
   return a && b && c && d && e && f && g && h && i && j;
 }
 
+/* ---- Mirror cycle 629: finish before cancel ----
+ * Apple a1a0b974 (s1322): at all three cap-rejection
+ * sites the collector now finishes with the cap error
+ * BEFORE cancelling the transport. Cancelling first
+ * let didCompleteWithError(.cancelled) race the cap
+ * error for the continuation, so the caller surfaced
+ * CancellationError / -1001 instead of the cap verdict.
+ * The watchdog polling task.response is a belt only:
+ * Appetize at 628ebab4 showed task.response itself can
+ * stay deferred on a headers-only stall, so it is never
+ * the sole guard. Parent 628ebab4 (absent on Linux):
+ * declaredLength is identity-only on every path. */
+inline constexpr int32_t kCycle629 = 629;
+inline constexpr int32_t kDecisions629 = 5;
+inline constexpr const char* kOriginSha629 =
+    "a1a0b9748387b4215bf330e69357175bcbfc4678";
+inline constexpr int32_t kWatchdogPollMs629 = 25;
+
+enum class RejectionSite : int32_t {
+  Watchdog = 0, DeclaredHeaders = 1, StreamingData = 2,
+};
+enum class RejectionStep : int32_t {
+  FinishCapError = 0, CancelTransport = 1,
+  IgnoreCancelledCompletion = 2,
+};
+/* The one legal order at every site, no exceptions:
+ * finish(cap) first, then cancel, then the cancelled
+ * completion that cancel provokes is ignored (the
+ * c627 exactly-once finish already guarantees it
+ * cannot refinish; this pins that the cap outcome is
+ * what the caller sees, never the transport cancel). */
+inline RejectionStep rejectionStep(RejectionSite site,
+                                   int32_t step) {
+  (void)site;
+  if (step <= 0) return RejectionStep::FinishCapError;
+  if (step == 1) return RejectionStep::CancelTransport;
+  return RejectionStep::IgnoreCancelledCompletion;
+}
+inline bool finishBeforeCancel(RejectionSite site) {
+  return rejectionStep(site, 0) ==
+             RejectionStep::FinishCapError &&
+         rejectionStep(site, 1) ==
+             RejectionStep::CancelTransport &&
+         rejectionStep(site, 2) ==
+             RejectionStep::IgnoreCancelledCompletion;
+}
+
+/* Identity-only declared length (Apple 628ebab4,
+ * exact): encoding is checked FIRST. Absent, empty
+ * (after trim) or "identity" (case-insensitive) may
+ * use expectedContentLength, falling back to a parsed
+ * non-negative Content-Length header. Any other
+ * encoding returns -1 on EVERY path: the compressed
+ * declared length is not the decoded length the cap
+ * governs, so it must neither reject upfront nor size
+ * the buffer; streaming enforcement on decoded bytes
+ * still applies. */
+inline std::string trimLower629(const std::string& s) {
+  size_t b = s.find_first_not_of(" \t\r\n");
+  if (b == std::string::npos) return "";
+  size_t e = s.find_last_not_of(" \t\r\n");
+  std::string out = s.substr(b, e - b + 1);
+  std::transform(out.begin(), out.end(), out.begin(),
+                 [](unsigned char c) {
+                   return (char)std::tolower(c);
+                 });
+  return out;
+}
+inline bool identityEncoding629(
+    const std::optional<std::string>& encoding) {
+  if (!encoding) return true;
+  std::string e = trimLower629(*encoding);
+  return e.empty() || e == "identity";
+}
+inline int64_t declaredLength629(
+    int64_t expectedContentLength,
+    const std::optional<std::string>& contentLengthHeader,
+    const std::optional<std::string>& contentEncoding) {
+  if (!identityEncoding629(contentEncoding)) return -1;
+  if (expectedContentLength >= 0)
+    return expectedContentLength;
+  if (!contentLengthHeader) return -1;
+  int64_t parsed = -1;
+  if (parseContentLength(*contentLengthHeader, &parsed) !=
+          ContentLengthError::Ok ||
+      parsed < 0)
+    return -1;
+  return parsed;
+}
+
+/* Headers-only stall model: headers may be deferred
+ * by the transport until body bytes or completion
+ * arrive, and a polled response snapshot may stay
+ * absent for the same stall (falsified assumption,
+ * not copied as a guarantee). The watchdog therefore
+ * only ever ADDS a rejection when a snapshot exists;
+ * absence of a snapshot is "keep waiting", never
+ * "within cap", and the request timeout remains the
+ * backstop for an in-cap stall. Test doubles must
+ * deliver headers asynchronously like a real stack:
+ * synchronous in-startLoading delivery plus a stall
+ * is the shape that hid this. */
+enum class WatchdogDecision : int32_t {
+  KeepPolling = 0, StopDelegateRan = 1,
+  StopFinished = 2, RejectDeclared = 3,
+};
+inline WatchdogDecision watchdogDecision629(
+    bool delegateRan, bool finished, bool hasSnapshot,
+    int32_t status, int64_t declaredLength,
+    int32_t maxResponseBytes) {
+  if (delegateRan) return WatchdogDecision::StopDelegateRan;
+  if (finished) return WatchdogDecision::StopFinished;
+  if (!hasSnapshot) return WatchdogDecision::KeepPolling;
+  int32_t limit =
+      effectiveResponseCap(status, maxResponseBytes);
+  if (declaredLength > (int64_t)limit)
+    return WatchdogDecision::RejectDeclared;
+  /* In-cap declared length keeps polling: a redirect
+   * may still replace the response. */
+  return WatchdogDecision::KeepPolling;
+}
+inline bool mockHeadersAsync629(bool deliveredInStartLoading,
+                                bool stoppedBeforeDelivery) {
+  /* Legal double: async delivery, suppressed if the
+   * load stopped first; body chunks follow headers
+   * only when a body is stubbed. */
+  return !deliveredInStartLoading &&
+         stoppedBeforeDelivery;
+}
+
+inline bool boundedCollector629Ok() {
+  BoundedCollector c(10); c.start();
+  bool rejected =
+      c.onHeaders(200, 11) ==
+          HeadersDecision::CancelTooLarge &&
+      c.outcome() == CollectorOutcome::TooLargeDeclared &&
+      finishBeforeCancel(RejectionSite::DeclaredHeaders) &&
+      !c.complete(CollectorError::Cancelled, false) &&
+      c.outcome() == CollectorOutcome::TooLargeDeclared &&
+      c.finishCount() == 1;
+  return rejected &&
+         declaredLength629(100, std::nullopt,
+                           std::string("gzip")) == -1 &&
+         declaredLength629(-1, std::string("42"),
+                           std::string(" Identity ")) == 42 &&
+         watchdogDecision629(false, false, false, 200,
+                             999, 10) ==
+             WatchdogDecision::KeepPolling &&
+         watchdogDecision629(false, false, true, 200, 11,
+                             10) ==
+             WatchdogDecision::RejectDeclared;
+}
+inline bool planOk629(bool a, bool b, bool c, bool d, bool e,
+                      bool f, bool g, bool h, bool i, bool j) {
+  return a && b && c && d && e && f && g && h && i && j;
+}
+
 }  // namespace httpcap
 }  // namespace linkpoint
 

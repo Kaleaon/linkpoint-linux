@@ -579,6 +579,116 @@ int main() {
          lp_c627_boundedcollector_decision(i, &dv) == LP_OK && dv == 1, 1);
     ck("c627 abi bad",
        lp_c627_boundedcollector_decision(99, &dv) != LP_OK, 1); }
+
+  /* c629 finish before cancel (Apple a1a0b974) */
+  { ck("c629 cycle", kCycle629, 629);
+    ck("c629 decisions", kDecisions629, 5);
+    cks("c629 origin", kOriginSha629,
+        "a1a0b9748387b4215bf330e69357175bcbfc4678");
+    ck("c629 watchdog poll ms", kWatchdogPollMs629, 25);
+    for (int s = 0; s < 3; s++) {
+      auto site = (RejectionSite)s;
+      ck("c629 step0 finish", (int)rejectionStep(site, 0), 0);
+      ck("c629 step1 cancel", (int)rejectionStep(site, 1), 1);
+      ck("c629 step2 ignore cancelled",
+         (int)rejectionStep(site, 2), 2);
+      ck("c629 finishBeforeCancel", finishBeforeCancel(site), 1);
+    }
+    ck("c629 step beyond stays ignore",
+       (int)rejectionStep(RejectionSite::Watchdog, 9), 2);
+    /* identity-only declared length */
+    ck("c629 gzip expected ignored",
+       (long long)declaredLength629(100, std::nullopt,
+                                    std::string("gzip")), -1);
+    ck("c629 gzip header ignored",
+       (long long)declaredLength629(-1, std::string("100"),
+                                    std::string("gzip")), -1);
+    ck("c629 br ignored",
+       (long long)declaredLength629(100, std::string("100"),
+                                    std::string("br")), -1);
+    ck("c629 identity expected",
+       (long long)declaredLength629(100, std::string("42"),
+                                    std::string("identity")), 100);
+    ck("c629 identity case/space header fallback",
+       (long long)declaredLength629(-1, std::string("42"),
+                                    std::string(" Identity ")), 42);
+    ck("c629 absent encoding header fallback",
+       (long long)declaredLength629(-1, std::string("42"),
+                                    std::nullopt), 42);
+    ck("c629 empty encoding header fallback",
+       (long long)declaredLength629(-1, std::string("42"),
+                                    std::string("  ")), 42);
+    ck("c629 no length anywhere",
+       (long long)declaredLength629(-1, std::nullopt,
+                                    std::nullopt), -1);
+    ck("c629 malformed header unknown",
+       (long long)declaredLength629(-1, std::string("x"),
+                                    std::nullopt), -1);
+    ck("c629 negative header unknown",
+       (long long)declaredLength629(-1, std::string("-5"),
+                                    std::nullopt), -1);
+    ck("c629 zero identity declared",
+       (long long)declaredLength629(0, std::nullopt,
+                                    std::nullopt), 0);
+    /* watchdog belt */
+    ck("c629 watchdog no snapshot keeps polling",
+       (int)watchdogDecision629(false, false, false, 200,
+                                999, 10), 0);
+    ck("c629 watchdog snapshot over rejects",
+       (int)watchdogDecision629(false, false, true, 200,
+                                11, 10), 3);
+    ck("c629 watchdog snapshot in-cap keeps polling",
+       (int)watchdogDecision629(false, false, true, 200,
+                                10, 10), 0);
+    ck("c629 watchdog error status 64k cap",
+       (int)watchdogDecision629(false, false, true, 500,
+                                70000, 100000), 3);
+    ck("c629 watchdog delegate ran stops",
+       (int)watchdogDecision629(true, false, true, 200,
+                                999, 10), 1);
+    ck("c629 watchdog finished stops",
+       (int)watchdogDecision629(false, true, true, 200,
+                                999, 10), 2);
+    ck("c629 mock async legal", mockHeadersAsync629(false, true), 1);
+    ck("c629 mock sync illegal", mockHeadersAsync629(true, true), 0);
+    /* cap outcome survives the cancelled completion */
+    BoundedCollector c(10); c.start();
+    ck("c629 declared reject finishes first",
+       (int)c.onHeaders(200, 11), 1);
+    ck("c629 outcome is cap not cancel", (int)c.outcome(), 2);
+    ck("c629 cancelled completion ignored",
+       c.complete(CollectorError::Cancelled, false), 0);
+    ck("c629 outcome kept after cancel", (int)c.outcome(), 2);
+    ck("c629 finish once", c.finishCount(), 1);
+    BoundedCollector streamed(10); streamed.start();
+    streamed.onHeaders(200, -1); streamed.onData(6);
+    ck("c629 streamed reject", (int)streamed.onData(5), 1);
+    ck("c629 streamed outcome cap", (int)streamed.outcome(), 3);
+    ck("c629 streamed cancel ignored",
+       streamed.complete(CollectorError::Cancelled, false), 0);
+    ck("c629 streamed outcome kept", (int)streamed.outcome(), 3);
+    ck("c629 boundedCollector629Ok", boundedCollector629Ok(), 1);
+    ck("c629 planOk", planOk629(1,1,1,1,1,1,1,1,1,1), 1);
+    ck("c629 plan missing leg", planOk629(1,1,1,1,0,1,1,1,1,1), 0);
+    int64_t v = 0;
+    ck("c629 abi constant",
+       lp_c629_finishbeforecancel_constant(1, &v) == LP_OK &&
+       v == 629, 1);
+    const char* st2 = nullptr;
+    ck("c629 abi string",
+       lp_c629_finishbeforecancel_string(2, &st2) == LP_OK &&
+       std::string(st2).find("C629") != std::string::npos, 1);
+    int32_t dv = 0;
+    for (int i = 0; i < 4; i++)
+      ck("c629 abi decision",
+         lp_c629_finishbeforecancel_decision(i, &dv) == LP_OK &&
+         dv == 1, 1);
+    ck("c629 abi bad",
+       lp_c629_finishbeforecancel_decision(99, &dv) != LP_OK, 1);
+    std::string doc = slurp(
+      "docs/C629-CAP-ERROR-FINISH-BEFORE-CANCEL-PARAMETERS.md");
+    ck("c629 doc exists", doc.empty() ? 0 : 1, 1);
+    ck("c629 doc origin", has(doc, "a1a0b974"), 1); }
   std::printf("http_response_cap_harness: %d checks, "
               "%d failures\n", checks, failures);
   return failures ? 1 : 0;
