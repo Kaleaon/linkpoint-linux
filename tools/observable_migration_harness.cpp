@@ -12,6 +12,9 @@ static void ck(const char* n, long long got, long long want) {
   if (got == want) { ok++; std::printf("  [ok] %s\n", n); }
   else { fail++; std::printf("  [FAIL] %s got=%lld want=%lld\n", n, got, want); }
 }
+static void cks(const char* n, const char* got, const char* want) {
+  ck(n, std::string(got ? got : "") == want, 1);
+}
 static std::string slurp(const char* p) {
   std::ifstream in(p); std::stringstream ss; ss << in.rdbuf(); return ss.str();
 }
@@ -645,6 +648,70 @@ int main() {
   ck("c621 abi decision bad",lp_c621_sessionreset_decision(99,&d)!=LP_OK,1);
   ck("c621 abi plan ok",lp_c621_sessionreset_plan(1,1,1,1,1,1,1,1,0,0,&d)==LP_OK&&d==1,1);
   ck("c621 abi plan blocked",lp_c621_sessionreset_plan(0,1,1,1,1,1,1,1,0,0,&d)==LP_OK&&d==0,1);
+
+  /* c630 typed status notice single owner */
+  { ck("c630 cycle",kCycle630,630);
+    ck("c630 decisions",kDecisions630,4);
+    ck("c630 session in",statusNoticeIsSession(StatusNoticeKind::SessionLoggedIn),1);
+    ck("c630 session out",statusNoticeIsSession(StatusNoticeKind::SessionLoggedOut),1);
+    ck("c630 exp not session",statusNoticeIsSession(StatusNoticeKind::Experimental),0);
+    ck("c630 gfx not session",statusNoticeIsSession(StatusNoticeKind::GraphicsUnavailable),0);
+    ck("c630 tp not session",statusNoticeIsSession(StatusNoticeKind::TeleportFailed),0);
+    ck("c630 profile not session",statusNoticeIsSession(StatusNoticeKind::ProfileNotice),0);
+    cks("c630 domain in",statusNoticeDomain(StatusNoticeKind::SessionLoggedIn),"shell");
+    cks("c630 domain out",statusNoticeDomain(StatusNoticeKind::SessionLoggedOut),"shell");
+    cks("c630 domain exp",statusNoticeDomain(StatusNoticeKind::Experimental),"settings");
+    cks("c630 domain gfx",statusNoticeDomain(StatusNoticeKind::GraphicsUnavailable),"settings");
+    cks("c630 domain tp",statusNoticeDomain(StatusNoticeKind::TeleportFailed),"world");
+    cks("c630 domain profile verbatim",statusNoticeDomain(StatusNoticeKind::ProfileNotice),"");
+    cks("c630 key in",statusNoticeSourceKey(StatusNoticeKind::SessionLoggedIn),"Logged in as %1");
+    cks("c630 key out",statusNoticeSourceKey(StatusNoticeKind::SessionLoggedOut),"Logged out");
+    cks("c630 key exp",statusNoticeSourceKey(StatusNoticeKind::Experimental),"Experimental Filament engine: %1");
+    cks("c630 key gfx",statusNoticeSourceKey(StatusNoticeKind::GraphicsUnavailable),"Graphics settings are not available yet.");
+    cks("c630 key tp",statusNoticeSourceKey(StatusNoticeKind::TeleportFailed),"Teleport failed: %1");
+    cks("c630 key profile",statusNoticeSourceKey(StatusNoticeKind::ProfileNotice),"%1");
+    ck("c630 retranslate in",statusNoticeRetranslatable(StatusNoticeKind::SessionLoggedIn),1);
+    ck("c630 retranslate exp",statusNoticeRetranslatable(StatusNoticeKind::Experimental),1);
+    ck("c630 retranslate tp",statusNoticeRetranslatable(StatusNoticeKind::TeleportFailed),1);
+    ck("c630 profile verbatim named",statusNoticeRetranslatable(StatusNoticeKind::ProfileNotice),0);
+    auto in=sessionStatusNotice(true,"Ada");
+    ck("c630 session notice kind",in.kind==StatusNoticeKind::SessionLoggedIn,1);
+    cks("c630 session notice arg",in.arg.c_str(),"Ada");
+    auto out=sessionStatusNotice(false,"Ada");
+    ck("c630 logout notice kind",out.kind==StatusNoticeKind::SessionLoggedOut,1);
+    ck("c630 logout arg cleared",out.arg.empty(),1);
+    StatusNotice tp{StatusNoticeKind::TeleportFailed,"nope",false};
+    ck("c630 transient survives notify",statusNoticeAfterSessionRefresh(tp,false,true,"Ada")==tp,1);
+    ck("c630 transient epoch replaced",statusNoticeAfterSessionRefresh(tp,true,false,"").kind==StatusNoticeKind::SessionLoggedOut,1);
+    ck("c630 session notice refreshed",statusNoticeAfterSessionRefresh(in,false,true,"Bob").arg=="Bob",1);
+    ck("c630 refresh replaces session",sessionRefreshReplacesNotice(in,false),1);
+    ck("c630 refresh keeps transient",sessionRefreshReplacesNotice(tp,false),0);
+    ck("c630 refresh epoch always",sessionRefreshReplacesNotice(tp,true),1);
+    StatusNotice exp{StatusNoticeKind::Experimental,"",true};
+    ck("c630 exp flag in equality",!(exp==StatusNotice{StatusNoticeKind::Experimental,"",false}),1);
+    ck("c630 equality same",exp==exp,1);
+    ck("c630 statusNoticeOk",statusNoticeOk(),1);
+    std::string mn=slurp("src/main.cpp");
+    ck("c630 one showMessage",mn.find("showMessage")==mn.rfind("showMessage"),1);
+    ck("c630 one applyTitle",mn.find("auto applyTitle")==mn.rfind("auto applyTitle"),1);
+    ck("c630 owner typed",mn.find("ob::StatusNotice statusNotice")!=std::string::npos,1);
+    ck("c630 language rederives status",mn.find("applyTitle();\n                                 applyStatus();")!=std::string::npos,1);
+    ck("c630 teleport typed",mn.find("StatusNoticeKind::TeleportFailed")!=std::string::npos,1);
+    ck("c630 profile typed",mn.find("StatusNoticeKind::ProfileNotice")!=std::string::npos,1);
+    ck("c630 refresh rule wired",mn.find("statusNoticeAfterSessionRefresh(")!=std::string::npos,1);
+  }
+  ck("c630 abi constant cycle",lp_c630_statusnotice_constant(1,&c)==LP_OK&&c==630,1);
+  ck("c630 abi constant kinds",lp_c630_statusnotice_constant(3,&c)==LP_OK&&c==6,1);
+  ck("c630 abi constant bad",lp_c630_statusnotice_constant(99,&c)!=LP_OK,1);
+  ck("c630 abi constant null",lp_c630_statusnotice_constant(0,nullptr)!=LP_OK,1);
+  ck("c630 abi string harness",lp_c630_statusnotice_string(1,&str)==LP_OK&&std::string(str)=="observable_migration_harness",1);
+  ck("c630 abi string type",lp_c630_statusnotice_string(3,&str)==LP_OK&&std::string(str)=="StatusNotice",1);
+  ck("c630 abi string bad",lp_c630_statusnotice_string(99,&str)!=LP_OK,1);
+  for(int k=0;k<4;k++)
+    ck("c630 abi decision",lp_c630_statusnotice_decision(k,&d)==LP_OK&&d==1,1);
+  ck("c630 abi decision bad",lp_c630_statusnotice_decision(99,&d)!=LP_OK,1);
+  ck("c630 abi plan ok",lp_c630_statusnotice_plan(1,1,1,1,1,1,1,1,1,1,&d)==LP_OK&&d==1,1);
+  ck("c630 abi plan blocked",lp_c630_statusnotice_plan(0,1,1,1,1,1,1,1,1,1,&d)==LP_OK&&d==0,1);
   std::printf("observable_migration: %d [ok], %d [FAIL]\n", ok, fail);
   return fail ? 1 : 0;
 }

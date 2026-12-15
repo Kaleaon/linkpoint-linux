@@ -799,5 +799,127 @@ inline bool sessionResetOk() {
          !retranslatePreservesState(false, true, true,
                                     true);
 }
+
+/* D-C630-1..4: typed status-bar notice, single owner
+ * (mac @Observable/Text parity, Linux parameters).
+ * Audit defect: QStatusBar text was a 5-writer untyped
+ * string (session refresh, experimental toggle,
+ * graphics, teleport, profile) with no owner, so a
+ * language change retranslated menus/dialogs (c621)
+ * but left the status bar in the old language, and
+ * every redundant session NOTIFY (agentId/epoch,
+ * c618) clobbered a transient teleport/profile
+ * notice. Rule: writers set a typed StatusNotice on
+ * the ONE owner in main; one applyStatus() projection
+ * derives the string from (kind, arg, flag) through
+ * lpTr at render time, so LanguageChange re-derives
+ * it in the new language. Source strings are the
+ * existing catalogue keys verbatim -- no new keys.
+ * ProfileNotice arg arrives already localized from
+ * its owner and is verbatim (named, not retranslated:
+ * re-deriving it would need the typed profile state,
+ * queued). Session refresh replaces the notice only
+ * on an epoch change or when the current notice is
+ * itself the session notice; a transient notice
+ * survives redundant NOTIFYs within its epoch. */
+inline constexpr int kCycle630 = 630;
+inline constexpr int kDecisions630 = 4;
+enum class StatusNoticeKind { SessionLoggedIn,
+  SessionLoggedOut, Experimental, GraphicsUnavailable,
+  TeleportFailed, ProfileNotice };
+struct StatusNotice {
+  StatusNoticeKind kind =
+      StatusNoticeKind::SessionLoggedOut;
+  std::string arg;   /* name / message, never a format */
+  bool flag = false; /* experimental on/off */
+  bool operator==(const StatusNotice& o) const {
+    return kind == o.kind && arg == o.arg &&
+           flag == o.flag;
+  }
+};
+inline bool statusNoticeIsSession(StatusNoticeKind k) {
+  return k == StatusNoticeKind::SessionLoggedIn ||
+         k == StatusNoticeKind::SessionLoggedOut;
+}
+inline const char* statusNoticeDomain(
+    StatusNoticeKind k) {
+  switch (k) {
+    case StatusNoticeKind::SessionLoggedIn:
+    case StatusNoticeKind::SessionLoggedOut:
+      return "shell";
+    case StatusNoticeKind::Experimental:
+    case StatusNoticeKind::GraphicsUnavailable:
+      return "settings";
+    case StatusNoticeKind::TeleportFailed:
+      return "world";
+    case StatusNoticeKind::ProfileNotice:
+      return "";  /* verbatim, owner-localized */
+  }
+  return "";
+}
+inline const char* statusNoticeSourceKey(
+    StatusNoticeKind k) {
+  switch (k) {
+    case StatusNoticeKind::SessionLoggedIn:
+      return "Logged in as %1";
+    case StatusNoticeKind::SessionLoggedOut:
+      return "Logged out";
+    case StatusNoticeKind::Experimental:
+      return "Experimental Filament engine: %1";
+    case StatusNoticeKind::GraphicsUnavailable:
+      return "Graphics settings are not available yet.";
+    case StatusNoticeKind::TeleportFailed:
+      return "Teleport failed: %1";
+    case StatusNoticeKind::ProfileNotice:
+      return "%1";
+  }
+  return "%1";
+}
+inline bool statusNoticeRetranslatable(
+    StatusNoticeKind k) {
+  return k != StatusNoticeKind::ProfileNotice;
+}
+inline StatusNotice sessionStatusNotice(
+    bool loggedIn, const std::string& displayName) {
+  return loggedIn
+      ? StatusNotice{StatusNoticeKind::SessionLoggedIn,
+                     displayName, false}
+      : StatusNotice{
+            StatusNoticeKind::SessionLoggedOut, "",
+            false};
+}
+inline bool sessionRefreshReplacesNotice(
+    const StatusNotice& current, bool epochChanged) {
+  return epochChanged ||
+         statusNoticeIsSession(current.kind);
+}
+inline StatusNotice statusNoticeAfterSessionRefresh(
+    const StatusNotice& current, bool epochChanged,
+    bool loggedIn, const std::string& displayName) {
+  return sessionRefreshReplacesNotice(current,
+                                      epochChanged)
+      ? sessionStatusNotice(loggedIn, displayName)
+      : current;
+}
+inline bool statusNoticeOk() {
+  const StatusNotice tp{
+      StatusNoticeKind::TeleportFailed, "x", false};
+  return kCycle630 == 630 && kDecisions630 == 4 &&
+         statusNoticeIsSession(
+             StatusNoticeKind::SessionLoggedIn) &&
+         !statusNoticeIsSession(tp.kind) &&
+         std::string(statusNoticeDomain(tp.kind)) ==
+             "world" &&
+         statusNoticeRetranslatable(tp.kind) &&
+         !statusNoticeRetranslatable(
+             StatusNoticeKind::ProfileNotice) &&
+         statusNoticeAfterSessionRefresh(
+             tp, false, true, "A") == tp &&
+         statusNoticeAfterSessionRefresh(
+             tp, true, false, "")
+                 .kind ==
+             StatusNoticeKind::SessionLoggedOut &&
+         sessionStatusNotice(true, "A").arg == "A";
+}
 }  // namespace linkpoint::observable
 #endif

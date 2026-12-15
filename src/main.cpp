@@ -36,6 +36,7 @@
 #include "linkpoint_linux/LanguagePicker.h"
 #include "linkpoint_linux/LanguageSettingsDialog.h"
 #include "linkpoint_linux/LoginDialog.h"
+#include "linkpoint_linux/ObservableMigration.h"
 #include "linkpoint_linux/SessionController.h"
 #include "linkpoint_linux/Strings.h"
 #include "linkpoint_linux/Version.h"
@@ -99,6 +100,80 @@ int main(int argc, char* argv[]) {
     window.setWindowTitle(linkpoint::lpTr(linkpoint::Strings::kShell,
                                "Linkpoint Viewer"));
     window.resize(1280, 800); // desktop default; user-resizable, remembered by Qt
+
+    // Cycle 630 (typed-text single owner): title and
+    // status bar are derived projections, defined ONCE
+    // here. Status writers set a typed StatusNotice on
+    // this owner; applyStatus() renders it through
+    // lpTr at projection time, so a language change
+    // re-derives it (previously the status string was
+    // 5-writer untyped text and stayed in the old
+    // language; the title derivation was duplicated in
+    // the language handler).
+    namespace ob = linkpoint::observable;
+    auto applyTitle = [&] {
+        const QString name = session.displayName();
+        window.setWindowTitle(
+            name.isEmpty()
+                ? linkpoint::lpTr(linkpoint::Strings::kShell,
+                                  "Linkpoint Viewer")
+                : linkpoint::lpTr(linkpoint::Strings::kShell,
+                                  "Linkpoint Viewer — %1")
+                      .arg(name));
+    };
+    ob::StatusNotice statusNotice =
+        ob::sessionStatusNotice(session.isLoggedIn(),
+                                session.displayName()
+                                    .toStdString());
+    auto applyStatus = [&] {
+        using K = ob::StatusNoticeKind;
+        const QString arg =
+            QString::fromStdString(statusNotice.arg);
+        QString text;
+        switch (statusNotice.kind) {
+            case K::SessionLoggedIn:
+                text = linkpoint::lpTr(
+                           linkpoint::Strings::kShell,
+                           "Logged in as %1").arg(arg);
+                break;
+            case K::SessionLoggedOut:
+                text = linkpoint::lpTr(
+                    linkpoint::Strings::kShell, "Logged out");
+                break;
+            case K::Experimental:
+                text = linkpoint::lpTr(
+                           linkpoint::Strings::kSettings,
+                           "Experimental Filament engine: %1")
+                           .arg(statusNotice.flag
+                                    ? linkpoint::lpTr(
+                                          linkpoint::Strings::
+                                              kSettings, "on")
+                                    : linkpoint::lpTr(
+                                          linkpoint::Strings::
+                                              kSettings, "off"));
+                break;
+            case K::GraphicsUnavailable:
+                text = linkpoint::lpTr(
+                    linkpoint::Strings::kSettings,
+                    "Graphics settings are not available yet.");
+                break;
+            case K::TeleportFailed:
+                text = linkpoint::lpTr(
+                           linkpoint::Strings::kWorld,
+                           "Teleport failed: %1").arg(arg);
+                break;
+            case K::ProfileNotice:
+                text = arg;  // owner-localized, verbatim
+                break;
+        }
+        window.statusBar()->showMessage(text);
+    };
+    auto setStatusNotice = [&](ob::StatusNotice notice) {
+        if (statusNotice == notice) return;
+        statusNotice = notice;
+        applyStatus();
+    };
+    applyStatus();
 
     // #167 world tools dock: no caps, probe pending (U-66 —
     // base .so absent), so every destructive verb renders
@@ -182,22 +257,13 @@ int main(int argc, char* argv[]) {
                                          legacyPrefKey(),
                                      tag);
                                  applyLanguage(tag);
-                                 // Retitle in the new language
-                                 // WITHOUT dropping the bound
-                                 // displayName (c616 stale fix).
-                                 const QString name =
-                                     session.displayName();
-                                 window.setWindowTitle(
-                                     name.isEmpty()
-                                         ? linkpoint::lpTr(
-                                               linkpoint::Strings::
-                                                   kShell,
-                                               "Linkpoint Viewer")
-                                         : linkpoint::lpTr(
-                                               linkpoint::Strings::
-                                                   kShell,
-                                               "Linkpoint Viewer — %1")
-                                               .arg(name));
+                                 // Retitle + re-derive the
+                                 // typed status notice in
+                                 // the new language (c630;
+                                 // c616 name preserved via
+                                 // the one applyTitle).
+                                 applyTitle();
+                                 applyStatus();
                                  worldDock->setWindowTitle(linkpoint::lpTr(
                                      linkpoint::Strings::kWorld,
                                      "World tools"));
@@ -257,27 +323,18 @@ int main(int argc, char* argv[]) {
                 QString::fromUtf8(vs::kOptInKey), enabled);
             if (experimentalAction->isChecked() != enabled)
                 experimentalAction->setChecked(enabled);
-            window.statusBar()->showMessage(
-                linkpoint::lpTr(
-                    linkpoint::Strings::kSettings,
-                    "Experimental Filament engine: %1")
-                    .arg(enabled
-                             ? linkpoint::lpTr(
-                                   linkpoint::Strings::kSettings,
-                                   "on")
-                             : linkpoint::lpTr(
-                                   linkpoint::Strings::kSettings,
-                                   "off")));
+            setStatusNotice(
+                {ob::StatusNoticeKind::Experimental, "",
+                 enabled});
         });
     QObject::connect(
         viewportHost,
         &linkpoint::ViewportHostWidget::
             graphicsSettingsRequested,
         &window, [&] {
-            window.statusBar()->showMessage(
-                linkpoint::lpTr(
-                    linkpoint::Strings::kSettings,
-                    "Graphics settings are not available yet."));
+            setStatusNotice(
+                {ob::StatusNoticeKind::
+                     GraphicsUnavailable, "", false});
         });
 
     linkpoint::LoginDialog dialog(&window);
@@ -290,16 +347,6 @@ int main(int argc, char* argv[]) {
     // either NOTIFY and the title was a loginSucceeded
     // snapshot that went stale on logout, name change
     // and language swap.
-    auto applyTitle = [&] {
-        const QString name = session.displayName();
-        window.setWindowTitle(
-            name.isEmpty()
-                ? linkpoint::lpTr(linkpoint::Strings::kShell,
-                                  "Linkpoint Viewer")
-                : linkpoint::lpTr(linkpoint::Strings::kShell,
-                                  "Linkpoint Viewer — %1")
-                      .arg(name));
-    };
     QObject::connect(
         &session,
         &linkpoint::SessionController::displayNameChanged,
@@ -322,7 +369,9 @@ int main(int argc, char* argv[]) {
         // renewal) before any new feed -- never carried
         // across accounts. Idempotent within an epoch:
         // the several NOTIFYs per transition reset once.
-        if (session.sessionEpoch() != seenEpoch) {
+        const bool epochChanged =
+            session.sessionEpoch() != seenEpoch;
+        if (epochChanged) {
             seenEpoch = session.sessionEpoch();
             worldTools->resetSessionState();
         }
@@ -331,15 +380,13 @@ int main(int argc, char* argv[]) {
         applyTitle();
         worldDock->setEnabled(loggedIn);
         viewportHost->setSessionActive(loggedIn);
-        window.statusBar()->showMessage(
-            loggedIn
-                ? linkpoint::lpTr(
-                      linkpoint::Strings::kShell,
-                      "Logged in as %1")
-                      .arg(session.displayName())
-                : linkpoint::lpTr(
-                      linkpoint::Strings::kShell,
-                      "Logged out"));
+        // c630: transient notices survive redundant
+        // NOTIFYs; epoch change / session notice
+        // re-derives from the controller owner.
+        setStatusNotice(
+            ob::statusNoticeAfterSessionRefresh(
+                statusNotice, epochChanged, loggedIn,
+                session.displayName().toStdString()));
     };
     QObject::connect(
         &session,
@@ -411,10 +458,9 @@ int main(int argc, char* argv[]) {
             Q_UNUSED(reasonCode);
             Q_UNUSED(expectedUserError);
             Q_UNUSED(autoReport);
-            window.statusBar()->showMessage(
-                linkpoint::lpTr(linkpoint::Strings::kWorld,
-                                "Teleport failed: %1")
-                    .arg(message));
+            setStatusNotice(
+                {ob::StatusNoticeKind::TeleportFailed,
+                 message.toStdString(), false});
         });
     // Cycle 613: profile target notices in status bar,
     // plain text, focus never stolen (U-66 pending).
@@ -426,7 +472,9 @@ int main(int argc, char* argv[]) {
             int loadState) {
             Q_UNUSED(residentId);
             Q_UNUSED(loadState);
-            window.statusBar()->showMessage(message);
+            setStatusNotice(
+                {ob::StatusNoticeKind::ProfileNotice,
+                 message.toStdString(), false});
         });
     QObject::connect(&session, &linkpoint::SessionController::loggedOut,
                      &dialog, [&] {
