@@ -363,7 +363,13 @@ inline std::vector<uint8_t> packRezObject(const Uuid& agent, const Uuid& session
 }
 
 /* ---- fetch metadata mapping helpers ---- */
-inline int parseSaleTypeNumber(long long v) { return int(v); }
+/* C610 adversarial repair (iOS saleType>0 class):
+ * only 0..3 are sale types; invalid wire/metadata
+ * values normalise to 0 (not for sale), never pass
+ * through to be counted for-sale downstream. */
+inline int parseSaleTypeNumber(long long v) {
+    return (v >= 0 && v <= 3) ? int(v) : 0;
+}
 inline int parseSaleTypeString(std::string raw) {
     std::string s = lower(raw);
     std::size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
@@ -372,7 +378,9 @@ inline int parseSaleTypeString(std::string raw) {
     if (s == "orig" || s == "original" || s == "1") return 1;
     if (s == "copy" || s == "2") return 2;
     if (s == "cntn" || s == "contents" || s == "3") return 3;
-    try { return std::stoi(s); } catch (...) { return 0; }
+    try { std::size_t used = 0; int v = std::stoi(s, &used);
+          return (used == s.size() && v >= 0 && v <= 3) ? v : 0;
+    } catch (...) { return 0; }
 }
 inline int32_t parseCreationDateNumber(long long v) { return int32_t(v); }
 inline int32_t parseCreationDateString(const std::string& raw) {
@@ -394,7 +402,10 @@ inline int32_t parseCreationDateString(const std::string& raw) {
 }
 /* ObjectProperties sale fields overwrite unconditionally
  * (no latch): a later 0/0 reset clears isForSale. */
-struct SaleFields { int saleType = 0; int32_t salePrice = 0; bool isForSale() const { return saleType != 0; } };
+struct SaleFields { int saleType = 0; int32_t salePrice = 0;
+    /* C610: only 1 Original / 2 Copy / 3 Contents sell;
+     * invalid 4+ / negative is NOT for sale (was != 0). */
+    bool isForSale() const { return saleType >= 1 && saleType <= 3; } };
 inline SaleFields applyObjectPropertiesSale(SaleFields, int saleType, int32_t salePrice) {
     return SaleFields{saleType, salePrice};
 }

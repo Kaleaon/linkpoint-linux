@@ -126,6 +126,22 @@ int main(){
     ck("unpack gated deleted", (long long)unpackOutcome(c,true,1), 1);
     ck("unpack gated unconfirmed kept", (long long)unpackOutcome(c,false,1), 0);
     ck("unpack gated copy0 kept", (long long)unpackOutcome(c,true,0), 0); }
+  /* C610 adversarial probes (#167 halves re-verified):
+   * derender default is false (only allLive/store turns
+   * it on); kind words are whole tokens only, so
+   * prefixes/plurals never reverse-substring match. */
+  ck("derender default false", Capabilities{}.localAssetDerender, 0);
+  ck("derender allLive true", allLive().localAssetDerender, 1);
+  ck("area q ava prefix no", areaMatches("ava",AreaKind::All,false,av), 0);
+  ck("area q avatars plural no", areaMatches("avatars",AreaKind::All,false,av), 0);
+  ck("area q obj prefix no", areaMatches("obj",AreaKind::All,false,obj), 0);
+  ck("area q ani prefix no", areaMatches("ani",AreaKind::All,false,an), 0);
+  ck("area q avatar kind objects refused", areaMatches("avatar",AreaKind::Objects,false,av), 0);
+  ck("area q object kind avatars refused", areaMatches("object",AreaKind::Avatars,false,obj), 0);
+  { AreaEntry bad=obj; bad.saleType=4;
+    ck("area forsale invalid4 refused", areaMatches("",AreaKind::All,true,bad), 0);
+    bad.saleType=3;
+    ck("area forsale contents ok", areaMatches("",AreaKind::All,true,bad), 1); }
   ck("defects not copied", defectsNotCopied(), 1);
   { int64_t v=0; ck("abi constant cycle", lp_c607_worldtools_constant(1,&v)==LP_OK && v==607, 1);
     ck("abi constant files", lp_c607_worldtools_constant(2,&v)==LP_OK && v==19, 1);

@@ -35,3 +35,11 @@ name their own cap (delete/return/unpack, unpack needs
 slice1 both); gated unpackOutcome requires caps +
 confirmation + copy confirmation; self-mute refused
 by-name and without UUID too. Harness 105 -> 121.
+C610 adversarial re-probe: #167 halves hold — sale
+1..3 only (invalid 4 refused by forSaleOnly), kind
+words whole-token only (ava/avatars/obj/ani prefixes
+and plurals do not match; kind filter still wins over
+kind token), localAssetDerender defaults false and
+turns on only via allLive/store-present. Same
+saleType class was found and fixed outside WorldTools
+in InventoryStreaming (SaleFields/parsers, C461 doc).

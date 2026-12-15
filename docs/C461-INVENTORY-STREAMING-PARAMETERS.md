@@ -89,3 +89,12 @@ Qt build pending (Qt6 absent), base .so link pending,
 live session/Qt inventory wiring pending, 117B UI
 pending its own cycle. Contract-only proof:
 `tools/inventory_streaming_harness.cpp`.
+
+C610 adversarial repair: SaleFields::isForSale was
+`saleType != 0`, so invalid 4+/negative ObjectProperties
+sale types counted for-sale (iOS saleType>0 class,
+already repaired in WorldTools c607); now only
+1 Original / 2 Copy / 3 Contents sell. parseSaleType
+number/string likewise normalise invalid or partial
+numeric values ("4", "-1", "2junk") to 0 instead of
+passing them through. decideBuy already gated 1..3.

@@ -184,6 +184,10 @@ int main(){
  ck("saletype not/none",parseSaleTypeString("not")==0&&parseSaleTypeString("none")==0);
  ck("saletype numeric str",parseSaleTypeString(" 2 ")==2&&parseSaleTypeString("junk")==0);
  ck("saletype number",parseSaleTypeNumber(3)==3);
+ /* C610 adversarial: invalid saleType never for-sale. */
+ ck("saletype number invalid",parseSaleTypeNumber(4)==0&&parseSaleTypeNumber(-1)==0&&parseSaleTypeNumber(255)==0);
+ ck("saletype string invalid",parseSaleTypeString("4")==0&&parseSaleTypeString("-1")==0);
+ ck("saletype string partial",parseSaleTypeString("2junk")==0);
  ck("creation number",parseCreationDateNumber(1712345678)==1712345678);
  ck("creation numeric str",parseCreationDateString("1712345678")==1712345678);
  ck("creation iso",parseCreationDateString("2024-04-05T19:34:38Z")==1712345678);
@@ -192,6 +196,12 @@ int main(){
   ck("props sale set",s.saleType==1&&s.salePrice==50&&s.isForSale());
   s=applyObjectPropertiesSale(s,0,0);
   ck("props sale reset no latch",s.saleType==0&&s.salePrice==0&&!s.isForSale());}
+ {auto s=applyObjectPropertiesSale({},4,50);
+  ck("props sale invalid 4 not forsale",!s.isForSale());
+  s=applyObjectPropertiesSale(s,-1,50);
+  ck("props sale invalid -1 not forsale",!s.isForSale());
+  s=applyObjectPropertiesSale(s,3,50);
+  ck("props sale contents forsale",s.isForSale());}
  /* C ABI */
  {int64_t c=0;ck("cabi const 267",lp_c461_invstream_constant(0,&c)==LP_OK&&c==267);
   ck("cabi const 281",lp_c461_invstream_constant(1,&c)==LP_OK&&c==281);
