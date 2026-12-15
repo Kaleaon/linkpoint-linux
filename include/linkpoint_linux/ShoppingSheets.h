@@ -12,6 +12,7 @@
  * translation: resizable QDialog/QDockWidget, mouse +
  * keyboard, Esc/Enter defaults -- never a touch sheet. */
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -221,13 +222,29 @@ struct UnpackOutcome {
     UnpackState state;
     bool deleteBox = false, fetchDestFolder = false, keepBoxInWorld = false;
 };
-/* THE safety rule: zero confirmed arrivals -> Unconfirmed, box
- * kept in-world, NO delete/fetch. Any confirmation -> cleanup
- * (delete + fetch) then Done with the verified count. */
+/* Mirror cycle 619: canonical Done carries exactly two strings
+ * (itemName, summary); the counts live ONLY in this summary
+ * builder (SafeUnpackPolicy.verifiedSummary equivalent), never
+ * as a third Done field a caller can destructure stale. */
+inline std::string verifiedSummary(int confirmed, int copied,
+                                   const std::string& boxName) {
+    return "Verified " + std::to_string(confirmed) + " of " +
+        std::to_string(copied) + " item" + (copied == 1 ? "" : "s") +
+        " in \"" + boxName + "\".";
+}
+/* Counts are consistent only as 0 < confirmed <= copied.
+ * Anything else (zero/negative confirmed, non-positive copied,
+ * confirmed exceeding copied) is unproven delivery. */
+inline bool unpackCountsConsistent(int confirmed, int copied) {
+    return confirmed > 0 && copied > 0 && confirmed <= copied;
+}
+/* THE safety rule: unproven/inconsistent counts -> Unconfirmed,
+ * box kept in-world, NO delete/fetch. Proven confirmation ->
+ * cleanup (delete + fetch) then Done(itemName, summary). */
 inline UnpackOutcome unpackOutcome(int confirmed, int copied,
         const std::string& boxName, int64_t boxLocalId) {
     UnpackOutcome o;
-    if (confirmed == 0) {
+    if (!unpackCountsConsistent(confirmed, copied)) {
         o.state = {UnpackKind::Unconfirmed, boxName,
             "Simulator did not confirm delivery into \"" + boxName +
             "\" yet. Kept the box in-world so no-copy items are safe.",
@@ -237,10 +254,39 @@ inline UnpackOutcome unpackOutcome(int confirmed, int copied,
     }
     o.deleteBox = true; o.fetchDestFolder = true;
     o.state = {UnpackKind::Done, boxName,
-        "Verified " + std::to_string(confirmed) + " of " +
-        std::to_string(copied) + " item" + (copied == 1 ? "" : "s") +
-        " in \"" + boxName + "\".", 0};
+        verifiedSummary(confirmed, copied, boxName), 0};
     return o;
+}
+/* Mirror cycle 619: rez distance is an explicit required
+ * parameter (canonical onRezInventoryItem UUID, Float distance,
+ * completion) — never omitted, never bound to the completion.
+ * Linux default placement is kRezInWorldFrontMetres in front;
+ * a caller-supplied distance must be finite and positive, and
+ * invalid values are rejected, not silently defaulted. No
+ * upper cap is invented here (none pinned upstream). */
+inline bool rezDistanceValid(float distanceMetres) {
+    return std::isfinite(distanceMetres) && distanceMetres > 0.0f;
+}
+struct RezRequest {
+    std::string itemId;
+    float distanceMetres = float(kRezInWorldFrontMetres);
+};
+inline bool rezRequestValid(const RezRequest& r) {
+    return !r.itemId.empty() && rezDistanceValid(r.distanceMetres);
+}
+inline bool rezUnpackOk() {
+    auto bad = unpackOutcome(-1, 1, "Box", 9);
+    auto over = unpackOutcome(2, 1, "Box", 9);
+    auto good = unpackOutcome(1, 1, "Verified Outfit Box", 9);
+    return bad.state.kind == UnpackKind::Unconfirmed &&
+        bad.keepBoxInWorld && !bad.deleteBox &&
+        over.state.kind == UnpackKind::Unconfirmed && !over.deleteBox &&
+        good.state.kind == UnpackKind::Done && good.deleteBox &&
+        good.state.detail == verifiedSummary(1, 1, "Verified Outfit Box") &&
+        rezDistanceValid(2.0f) && !rezDistanceValid(0.0f) &&
+        !rezDistanceValid(-1.0f) &&
+        rezRequestValid(RezRequest{"item", 2.0f}) &&
+        !rezRequestValid(RezRequest{"", 2.0f});
 }
 struct DeleteBoxPlan { bool deleteObject; UnpackKind next; };
 inline DeleteBoxPlan deleteUnpackedBoxPlan(bool connected) {

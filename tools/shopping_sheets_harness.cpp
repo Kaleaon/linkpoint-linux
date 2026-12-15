@@ -2,6 +2,7 @@
  * Vectors from ShoppingSheetsAndUnpackTest.kt + patch edges.
  * Qt-free; credits c461 core, does not duplicate it. */
 #include <cstdio>
+#include <limits>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -207,6 +208,37 @@ int main(){
   std::string doc=readf("docs/C463-SHOPPING-SHEETS-PARAMETERS.md");
   ck("doc D-C463-1",has(doc,"D-C463-1"));ck("doc qt pending",has(doc,"Qt build pending"));
   ck("doc 117B",has(doc,"117B"));}
+ /* c619 rez distance + unpack summary */
+ ck("c619 verified summary 1/1",verifiedSummary(1,1,"Verified Outfit Box")=="Verified 1 of 1 item in \"Verified Outfit Box\".");
+ ck("c619 verified summary 2/3",verifiedSummary(2,3,"Box")=="Verified 2 of 3 items in \"Box\".");
+ ck("c619 counts consistent",unpackCountsConsistent(1,1)&&unpackCountsConsistent(2,3));
+ ck("c619 counts zero no",!unpackCountsConsistent(0,3));
+ ck("c619 counts negative no",!unpackCountsConsistent(-1,1)&&!unpackCountsConsistent(1,-1));
+ ck("c619 counts over no",!unpackCountsConsistent(2,1));
+ {auto o=unpackOutcome(-1,1,"Box",9);ck("c619 negative keeps box",o.state.kind==UnpackKind::Unconfirmed&&o.keepBoxInWorld&&!o.deleteBox&&!o.fetchDestFolder);}
+ {auto o=unpackOutcome(2,1,"Box",9);ck("c619 over keeps box",o.state.kind==UnpackKind::Unconfirmed&&o.keepBoxInWorld&&!o.deleteBox);}
+ {auto o=unpackOutcome(1,0,"Box",9);ck("c619 zero copied keeps box",o.state.kind==UnpackKind::Unconfirmed&&!o.deleteBox);}
+ {auto o=unpackOutcome(1,1,"Verified Outfit Box",9002);ck("c619 done two strings",o.state.kind==UnpackKind::Done&&o.state.itemName=="Verified Outfit Box"&&o.state.detail==verifiedSummary(1,1,"Verified Outfit Box"));}
+ ck("c619 rez distance ok",rezDistanceValid(2.0f)&&rezDistanceValid(0.5f));
+ ck("c619 rez distance zero no",!rezDistanceValid(0.0f));
+ ck("c619 rez distance negative no",!rezDistanceValid(-2.0f));
+ ck("c619 rez distance nan no",!rezDistanceValid(std::numeric_limits<float>::quiet_NaN()));
+ ck("c619 rez distance inf no",!rezDistanceValid(std::numeric_limits<float>::infinity()));
+ ck("c619 rez request default distance",RezRequest{"item"}.distanceMetres==float(kRezInWorldFrontMetres)&&rezRequestValid(RezRequest{"item"}));
+ ck("c619 rez request empty id no",!rezRequestValid(RezRequest{"",2.0f}));
+ ck("c619 rezUnpackOk",rezUnpackOk());
+ ck("c619 abi rez at not linked",lp_inventory_rez_item_at("item",2.0f)==LP_NOT_LINKED);
+ ck("c619 abi rez at bad distance",lp_inventory_rez_item_at("item",0.0f)==LP_INVALID_ARGUMENT&&lp_inventory_rez_item_at("item",-1.0f)==LP_INVALID_ARGUMENT);
+ ck("c619 abi rez at bad id",lp_inventory_rez_item_at(nullptr,2.0f)==LP_INVALID_ARGUMENT&&lp_inventory_rez_item_at("",2.0f)==LP_INVALID_ARGUMENT);
+ {int64_t cv=-1;ck("c619 abi constant",lp_c619_rezunpack_constant(1,&cv)==LP_OK&&cv==619);}
+ {const char*sv=nullptr;ck("c619 abi string",lp_c619_rezunpack_string(3,&sv)==LP_OK&&std::string(sv)=="lp_inventory_rez_item_at");}
+ {int32_t dv=-1;ck("c619 abi decision0",lp_c619_rezunpack_decision(0,&dv)==LP_OK&&dv==1);}
+ {int32_t dv=-1;ck("c619 abi decision1",lp_c619_rezunpack_decision(1,&dv)==LP_OK&&dv==1);}
+ {int32_t dv=-1;ck("c619 abi decision2",lp_c619_rezunpack_decision(2,&dv)==LP_OK&&dv==1);}
+ {int32_t dv=-1;ck("c619 abi decision3",lp_c619_rezunpack_decision(3,&dv)==LP_OK&&dv==1);}
+ {int32_t pv=-1;ck("c619 abi plan",lp_c619_rezunpack_plan(1,1,1,1,1,1,1,1,0,0,&pv)==LP_OK&&pv==1);}
+ {std::string doc=readf("docs/C619-REZ-DISTANCE-UNPACK-SUMMARY-PARAMETERS.md");
+  ck("c619 doc D-C619-1",has(doc,"D-C619-1"));ck("c619 doc qt pending",has(doc,"Qt build pending"));}
  printf("shopping_sheets_harness: %d [ok], %d [FAIL]\n",ok,fail);
  return fail?1:0;
 }
