@@ -668,5 +668,136 @@ inline bool stateOwnershipOk() {
          bindingAuditOk(linuxProperties620(),
                         linuxBindings620());
 }
+/* D-C621-1: session-scoped reset (cycle 621). Origin
+ * Apple c60fabbf..24b48f11 is a test-only agentId type
+ * fix, so this probes the same stale-state class.
+ * Real Linux defects: no logout trigger existed at all
+ * (SessionController::logout was dead code while main
+ * promised a return path); WorldTools caps/entries/
+ * search/filters survived logout and account switch
+ * (the dock was merely disabled, then re-enabled
+ * showing the prior session's data with its caps
+ * still live); ViewportHost surfaceAvailable survived
+ * session end and could be set with no session, so
+ * the next login inherited a phantom live surface;
+ * LoginDialog and the main menus/actions never
+ * retranslated, going stale after a language change.
+ * Rule: state is scoped -- install state (language,
+ * experimental opt-in, remembered grid/name/start,
+ * device id) survives; session state (caps, area
+ * entries, filters, surface) resets on every epoch
+ * change (login, logout, switch, renewal), before
+ * any new feed; attempt state is c620. Reset is
+ * idempotent: a second reset notifies nothing. */
+enum class StateScope { Install, Session, Attempt,
+                        Presentation };
+inline bool scopeSurvivesEpochChange(StateScope s) {
+  return s == StateScope::Install;
+}
+struct SessionScopedState {
+  bool capsLive = false;
+  bool probePending = true;
+  bool hasEntries = false;
+  bool searchActive = false;
+  bool kindFilter = false;
+  bool forSaleOnly = false;
+  bool surfaceAvailable = false;
+  int resultCount = 0;
+  int capabilityCount = 0;
+};
+inline bool sessionStateIsReset(
+    const SessionScopedState& s) {
+  return !s.capsLive && s.probePending &&
+         !s.hasEntries && !s.searchActive &&
+         !s.kindFilter && !s.forSaleOnly &&
+         !s.surfaceAvailable && s.resultCount == 0 &&
+         s.capabilityCount == 0;
+}
+inline SessionScopedState resetSessionState(
+    SessionScopedState /*s*/) {
+  return SessionScopedState{};
+}
+inline bool epochChangeRequiresReset(long long prev,
+                                     long long next) {
+  return prev != next;
+}
+struct ResetPlan { bool clearCaps, clearEntries,
+  clearFilters, clearSurface, preserveInstall,
+  notify; };
+inline ResetPlan resetPlan(
+    const SessionScopedState& s, long long prevEpoch,
+    long long nextEpoch) {
+  if (!epochChangeRequiresReset(prevEpoch, nextEpoch))
+    return {false, false, false, false, true, false};
+  const bool dirty = !sessionStateIsReset(s);
+  return {s.capsLive || !s.probePending, s.hasEntries,
+          s.searchActive || s.kindFilter ||
+              s.forSaleOnly,
+          s.surfaceAvailable, true, dirty};
+}
+/* D-C621-2: a surface belongs to a session. It can
+ * only be available while a session is active; ending
+ * the session clears it, and a feed arriving with no
+ * session is refused, never stored for the next
+ * login to inherit. */
+inline bool surfaceCanBeAvailable(bool sessionActive,
+                                  bool available) {
+  return sessionActive && available;
+}
+inline bool normalizedSurface(bool sessionActive,
+                              bool available) {
+  return surfaceCanBeAvailable(sessionActive,
+                               available);
+}
+/* D-C621-3: logout is reachable whenever there is
+ * something to end -- a live session or an in-flight
+ * attempt (c620: logout cancels the attempt). Idle
+ * with neither, it is disabled, not a dead click. */
+inline bool logoutActionEnabled(bool loggedIn,
+                                bool busy) {
+  return loggedIn || busy;
+}
+/* D-C621-4: retranslation is a projection refresh,
+ * not a state change: every shell-owned string
+ * (dialog labels/title/placeholders/button, menu and
+ * action titles) re-derives on LanguageChange while
+ * selections, entered text, busy and error state are
+ * preserved exactly. */
+inline bool retranslatePreservesState(
+    bool selectionKept, bool textKept, bool busyKept,
+    bool errorKept) {
+  return selectionKept && textKept && busyKept &&
+         errorKept;
+}
+inline bool sessionResetOk() {
+  SessionScopedState dirty;
+  dirty.capsLive = true; dirty.probePending = false;
+  dirty.hasEntries = true; dirty.searchActive = true;
+  dirty.kindFilter = true; dirty.forSaleOnly = true;
+  dirty.surfaceAvailable = true;
+  dirty.resultCount = 3; dirty.capabilityCount = 5;
+  const auto plan = resetPlan(dirty, 4, 5);
+  const auto reset = resetSessionState(dirty);
+  const auto again = resetPlan(reset, 5, 6);
+  return plan.clearCaps && plan.clearEntries &&
+         plan.clearFilters && plan.clearSurface &&
+         plan.preserveInstall && plan.notify &&
+         sessionStateIsReset(reset) &&
+         !again.notify && !again.clearCaps &&
+         !resetPlan(dirty, 5, 5).notify &&
+         scopeSurvivesEpochChange(StateScope::Install) &&
+         !scopeSurvivesEpochChange(StateScope::Session) &&
+         !scopeSurvivesEpochChange(StateScope::Attempt) &&
+         normalizedSurface(true, true) &&
+         !normalizedSurface(false, true) &&
+         !normalizedSurface(true, false) &&
+         logoutActionEnabled(true, false) &&
+         logoutActionEnabled(false, true) &&
+         !logoutActionEnabled(false, false) &&
+         retranslatePreservesState(true, true, true,
+                                   true) &&
+         !retranslatePreservesState(false, true, true,
+                                    true);
+}
 }  // namespace linkpoint::observable
 #endif

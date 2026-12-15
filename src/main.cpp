@@ -129,6 +129,26 @@ int main(int argc, char* argv[]) {
                                            .toBool());
     window.setCentralWidget(viewportHost);
 
+    // Cycle 621: logout was dead code -- no trigger
+    // anywhere called SessionController::logout(), so
+    // the promised return-to-login path was unreachable.
+    // Session menu (desktop mouse+keyboard parameters):
+    // enabled whenever there is a session to end or an
+    // attempt to cancel (c620), bound in refresh below.
+    QMenu* sessionMenu = window.menuBar()->addMenu(
+        linkpoint::lpTr(linkpoint::Strings::kShell,
+                        "Session"));
+    QAction* logoutAction = sessionMenu->addAction(
+        linkpoint::lpTr(linkpoint::Strings::kShell,
+                        "Log out"));
+    logoutAction->setObjectName(
+        QStringLiteral("session_logout"));
+    logoutAction->setEnabled(session.isLoggedIn() ||
+                             session.isBusy());
+    QObject::connect(logoutAction, &QAction::triggered,
+                     &session,
+                     &linkpoint::SessionController::logout);
+
     QMenu* viewMenu = window.menuBar()->addMenu(
         linkpoint::lpTr(linkpoint::Strings::kShell, "View"));
     QAction* worldAction = worldDock->toggleViewAction();
@@ -142,6 +162,7 @@ int main(int argc, char* argv[]) {
         linkpoint::lpTr(linkpoint::Strings::kSettings, "Language"));
     languageAction->setObjectName(QString::fromUtf8(
         linkpoint::languagepicker::changeObjectName()));
+    QAction* experimentalAction = nullptr;
     QObject::connect(languageAction, &QAction::triggered, &window,
                      [&] {
                          linkpoint::LanguageSettingsDialog dialog(
@@ -180,6 +201,33 @@ int main(int argc, char* argv[]) {
                                  worldDock->setWindowTitle(linkpoint::lpTr(
                                      linkpoint::Strings::kWorld,
                                      "World tools"));
+                                 // Cycle 621: menus/actions
+                                 // receive no LanguageChange;
+                                 // retitle them here or they
+                                 // stay in the old language.
+                                 sessionMenu->setTitle(linkpoint::lpTr(
+                                     linkpoint::Strings::kShell,
+                                     "Session"));
+                                 logoutAction->setText(linkpoint::lpTr(
+                                     linkpoint::Strings::kShell,
+                                     "Log out"));
+                                 viewMenu->setTitle(linkpoint::lpTr(
+                                     linkpoint::Strings::kShell,
+                                     "View"));
+                                 worldAction->setText(linkpoint::lpTr(
+                                     linkpoint::Strings::kWorld,
+                                     "World tools"));
+                                 settingsMenu->setTitle(linkpoint::lpTr(
+                                     linkpoint::Strings::kSettings,
+                                     "Settings"));
+                                 languageAction->setText(linkpoint::lpTr(
+                                     linkpoint::Strings::kSettings,
+                                     "Language"));
+                                 if (experimentalAction)
+                                     experimentalAction->setText(
+                                         linkpoint::lpTr(
+                                             linkpoint::Strings::kSettings,
+                                             "Experimental Filament engine"));
                              });
                          dialog.exec();
                      });
@@ -189,7 +237,7 @@ int main(int argc, char* argv[]) {
     // not a co-owner: toggled -> setExperimentalOptIn;
     // NOTIFY -> persist + status + action sync (guarded,
     // so the sync cannot loop).
-    QAction* experimentalAction = settingsMenu->addAction(
+    experimentalAction = settingsMenu->addAction(
         linkpoint::lpTr(linkpoint::Strings::kSettings,
                         "Experimental Filament engine"));
     experimentalAction->setCheckable(true);
@@ -266,8 +314,20 @@ int main(int argc, char* argv[]) {
     // sessionEpochChanged (emitted last) close that hole.
     // Idempotent: multiple NOTIFYs per transition simply
     // re-derive the same projections.
+    qint64 seenEpoch = session.sessionEpoch();
     auto refreshSessionUi = [&] {
         const bool loggedIn = session.isLoggedIn();
+        // Cycle 621: session-scoped panel state resets
+        // on every epoch change (login/logout/switch/
+        // renewal) before any new feed -- never carried
+        // across accounts. Idempotent within an epoch:
+        // the several NOTIFYs per transition reset once.
+        if (session.sessionEpoch() != seenEpoch) {
+            seenEpoch = session.sessionEpoch();
+            worldTools->resetSessionState();
+        }
+        logoutAction->setEnabled(loggedIn ||
+                                 session.isBusy());
         applyTitle();
         worldDock->setEnabled(loggedIn);
         viewportHost->setSessionActive(loggedIn);
@@ -312,6 +372,12 @@ int main(int argc, char* argv[]) {
     QObject::connect(&session,
                      &linkpoint::SessionController::busyChanged,
                      &dialog, [&](bool) { projectAttempt(); });
+    QObject::connect(
+        &session, &linkpoint::SessionController::busyChanged,
+        &window, [&](bool) {
+            logoutAction->setEnabled(session.isLoggedIn() ||
+                                     session.isBusy());
+        });
     QObject::connect(&session,
                      &linkpoint::SessionController::loginErrorChanged,
                      &dialog,

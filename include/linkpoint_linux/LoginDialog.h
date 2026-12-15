@@ -64,6 +64,12 @@ public:
     // success and failure, never retained in the field.
     void clearPassword();
 
+protected:
+    // Cycle 621: retranslate on LanguageChange -- the
+    // dialog is re-shown after logout, and a language
+    // changed while logged in must not leave it stale.
+    void changeEvent(QEvent* event) override;
+
 signals:
     void loginRequested(const LoginForm& form);
     void busyChanged(bool busy);
@@ -71,9 +77,14 @@ signals:
 
 private:
     void buildUi();
+    void retranslate();
     void loadRemembered();
     void saveRemembered() const;
 
+    QLabel* m_gridLabel = nullptr;
+    QLabel* m_nameLabel = nullptr;
+    QLabel* m_passwordLabel = nullptr;
+    QLabel* m_startLabel = nullptr;
     QComboBox* m_gridBox = nullptr;
     QLineEdit* m_nameEdit = nullptr;
     QLineEdit* m_passwordEdit = nullptr;

@@ -6,6 +6,7 @@
 #include "linkpoint_linux/LoginDialog.h"
 
 #include <QComboBox>
+#include <QEvent>
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -52,24 +53,23 @@ void LoginDialog::buildUi() {
     // screen.login. Shell-owned strings with no core key migrated
     // cycle 458 to the PR #115 shell domain context (lpTr kShell);
     // grid display names stay literal proper names.
-    form->addRow(lpTr(Strings::kShell, "Grid:"), m_gridBox);
+    m_gridLabel = new QLabel(this);
+    form->addRow(m_gridLabel, m_gridBox);
 
     m_nameEdit = new QLineEdit(this);
-    m_nameEdit->setPlaceholderText(lpTr(Strings::kShell, "First Last"));
-    m_nameEdit->setToolTip(lpTr(Strings::kShell,
-        "Your avatar name — \"First Last\", or one name "
-        "(the last name becomes \"Resident\")"));
-    form->addRow(lpTr(Strings::kLogin, "Avatar Name") + ":", m_nameEdit);
+    m_nameLabel = new QLabel(this);
+    form->addRow(m_nameLabel, m_nameEdit);
 
     m_passwordEdit = new QLineEdit(this);
     m_passwordEdit->setEchoMode(QLineEdit::Password);
-    m_passwordEdit->setPlaceholderText(lpTr(Strings::kLogin, "Password"));
-    form->addRow(lpTr(Strings::kLogin, "Password") + ":", m_passwordEdit);
+    m_passwordLabel = new QLabel(this);
+    form->addRow(m_passwordLabel, m_passwordEdit);
 
     m_startBox = new QComboBox(this);
-    m_startBox->addItem(lpTr(Strings::kShell, "Last location"), "last");
-    m_startBox->addItem(lpTr(Strings::kShell, "Home"), "home");
-    form->addRow(lpTr(Strings::kShell, "Start at:"), m_startBox);
+    m_startBox->addItem(QString(), "last");
+    m_startBox->addItem(QString(), "home");
+    m_startLabel = new QLabel(this);
+    form->addRow(m_startLabel, m_startBox);
 
     layout->addLayout(form);
 
@@ -82,10 +82,11 @@ void LoginDialog::buildUi() {
     // screen.login is the catalogue value for the login action
     // ("Login" en / "Connexion" fr / "ログイン" ja); the busy
     // "Logging in…" rides the shell domain context (cycle 458).
-    m_loginButton = new QPushButton(lpTr(Strings::kScreen, "Login"), this);
+    m_loginButton = new QPushButton(this);
     m_loginButton->setDefault(true);
     layout->addWidget(m_loginButton);
 
+    retranslate();
     // Tab order follows the form; Enter submits, Esc closes (QDialog
     // defaults). No touch-only affordances: this is a desktop window.
     setTabOrder(m_gridBox, m_nameEdit);
@@ -155,6 +156,44 @@ void LoginDialog::clearError() {
 }
 
 void LoginDialog::clearPassword() { m_passwordEdit->clear(); }
+
+void LoginDialog::retranslate() {
+    // Cycle 621: re-derive every shell string in the
+    // current language, preserving selections, entered
+    // text, busy and error state exactly. Grid display
+    // names are proper names and stay literal; the
+    // error text itself is the owner's (base) message
+    // and is not rewritten here.
+    setWindowTitle(lpTr(Strings::kShell, "Linkpoint — Log in"));
+    m_gridLabel->setText(lpTr(Strings::kShell, "Grid:"));
+    m_nameLabel->setText(
+        lpTr(Strings::kLogin, "Avatar Name") + ":");
+    m_nameEdit->setPlaceholderText(
+        lpTr(Strings::kShell, "First Last"));
+    m_nameEdit->setToolTip(lpTr(Strings::kShell,
+        "Your avatar name — \"First Last\", or one name "
+        "(the last name becomes \"Resident\")"));
+    m_passwordLabel->setText(
+        lpTr(Strings::kLogin, "Password") + ":");
+    m_passwordEdit->setPlaceholderText(
+        lpTr(Strings::kLogin, "Password"));
+    m_startLabel->setText(lpTr(Strings::kShell, "Start at:"));
+    if (m_startBox->count() >= 2) {
+        m_startBox->setItemText(
+            0, lpTr(Strings::kShell, "Last location"));
+        m_startBox->setItemText(
+            1, lpTr(Strings::kShell, "Home"));
+    }
+    m_loginButton->setText(
+        m_busy ? lpTr(Strings::kShell, "Logging in…")
+               : lpTr(Strings::kScreen, "Login"));
+}
+
+void LoginDialog::changeEvent(QEvent* event) {
+    if (event->type() == QEvent::LanguageChange)
+        retranslate();
+    QDialog::changeEvent(event);
+}
 
 // Remembered state lives under XDG config (~/.config/linkpoint/…)
 // via QSettings — never beside the binary, never in the repo. The

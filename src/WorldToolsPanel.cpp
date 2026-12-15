@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QSignalBlocker>
 #include <QPushButton>
 #include <QVBoxLayout>
 
@@ -166,6 +167,39 @@ void WorldToolsPanel::setAreaEntries(
     }
     m_entries = std::move(entries);
     refreshResults();
+}
+
+void WorldToolsPanel::resetSessionState() {
+    // Cycle 621: session-scoped reset (see header).
+    // Widget resets are signal-blocked so clearing the
+    // search/filter does not rebuild results per widget;
+    // one refresh at the end re-derives everything and
+    // NOTIFYs fire only for values that actually moved.
+    const bool wasPending = m_probePending;
+    const int wasCapCount = capabilityCount();
+    const bool alreadyReset =
+        wasPending && wasCapCount == 0 &&
+        m_entries.empty() && m_searchEdit->text().isEmpty() &&
+        m_kindBox->currentIndex() <= 0 &&
+        !m_forSaleBox->isChecked() && m_resultCount == 0;
+    if (alreadyReset) return;
+    {
+        const QSignalBlocker blockSearch(m_searchEdit);
+        const QSignalBlocker blockKind(m_kindBox);
+        const QSignalBlocker blockSale(m_forSaleBox);
+        m_searchEdit->clear();
+        if (m_kindBox->count() > 0)
+            m_kindBox->setCurrentIndex(0);
+        m_forSaleBox->setChecked(false);
+    }
+    m_caps = worldtools::Capabilities{};
+    m_probePending = true;
+    m_entries.clear();
+    refresh();  // status/buttons/results re-derived
+    if (m_probePending != wasPending)
+        emit probePendingChanged(m_probePending);
+    if (capabilityCount() != wasCapCount)
+        emit capabilityCountChanged(capabilityCount());
 }
 
 void WorldToolsPanel::refresh() {

@@ -327,10 +327,10 @@ int main() {
      vhc.find("if (m_experimentalOptIn == enabled) return;") !=
        std::string::npos, 1);
   ck("c617 session equality guard",
-     vhc.find("if (m_sessionActive == active) return;") !=
+     vhc.find("if (m_sessionActive == active) {") !=
        std::string::npos, 1);
   ck("c617 surface equality guard",
-     vhc.find("if (m_surfaceAvailable == available) return;") !=
+     vhc.find("if (m_surfaceAvailable == normalized) return;") !=
        std::string::npos, 1);
   ck("c617 retranslate on language change",
      vhc.find("QEvent::LanguageChange") !=
@@ -565,6 +565,86 @@ int main() {
   ck("c620 abi decision bad",lp_c620_stateownership_decision(99,&d)!=LP_OK,1);
   ck("c620 abi plan ok",lp_c620_stateownership_plan(1,1,1,1,1,1,1,1,0,0,&d)==LP_OK&&d==1,1);
   ck("c620 abi plan blocked",lp_c620_stateownership_plan(0,1,1,1,1,1,1,1,0,0,&d)==LP_OK&&d==0,1);
+  /* D-C621 session-scoped reset + logout + retranslate */
+  { SessionScopedState d;
+    ck("c621 default is reset",sessionStateIsReset(d),1);
+    d.capsLive=true; d.probePending=false; d.hasEntries=true;
+    d.searchActive=true; d.kindFilter=true; d.forSaleOnly=true;
+    d.surfaceAvailable=true; d.resultCount=3; d.capabilityCount=5;
+    ck("c621 dirty not reset",sessionStateIsReset(d),0);
+    auto plan=resetPlan(d,4,5);
+    ck("c621 plan clears caps",plan.clearCaps,1);
+    ck("c621 plan clears entries",plan.clearEntries,1);
+    ck("c621 plan clears filters",plan.clearFilters,1);
+    ck("c621 plan clears surface",plan.clearSurface,1);
+    ck("c621 plan preserves install",plan.preserveInstall,1);
+    ck("c621 plan notifies",plan.notify,1);
+    auto r=resetSessionState(d);
+    ck("c621 reset clean",sessionStateIsReset(r),1);
+    ck("c621 reset probe pending",r.probePending,1);
+    ck("c621 reset counts zero",r.resultCount+r.capabilityCount,0);
+    auto again=resetPlan(r,5,6);
+    ck("c621 second reset silent",again.notify,0);
+    ck("c621 second reset no clears",
+       again.clearCaps||again.clearEntries||again.clearFilters||again.clearSurface,0);
+    ck("c621 same epoch no reset",resetPlan(d,5,5).notify,0);
+    ck("c621 epoch change requires",epochChangeRequiresReset(5,6),1);
+    ck("c621 epoch same no",epochChangeRequiresReset(5,5),0);
+    SessionScopedState partial; partial.hasEntries=true;
+    auto pp=resetPlan(partial,1,2);
+    ck("c621 partial clears entries only",pp.clearEntries&&!pp.clearCaps&&!pp.clearSurface,1);
+  }
+  ck("c621 install survives",scopeSurvivesEpochChange(StateScope::Install),1);
+  ck("c621 session resets",scopeSurvivesEpochChange(StateScope::Session),0);
+  ck("c621 attempt resets",scopeSurvivesEpochChange(StateScope::Attempt),0);
+  ck("c621 presentation resets",scopeSurvivesEpochChange(StateScope::Presentation),0);
+  ck("c621 surface live in session",normalizedSurface(true,true),1);
+  ck("c621 surface refused logged out",normalizedSurface(false,true),0);
+  ck("c621 surface off in session",normalizedSurface(true,false),0);
+  ck("c621 surface off logged out",normalizedSurface(false,false),0);
+  ck("c621 surfaceCanBeAvailable gate",surfaceCanBeAvailable(false,true),0);
+  ck("c621 logout enabled logged in",logoutActionEnabled(true,false),1);
+  ck("c621 logout enabled busy",logoutActionEnabled(false,true),1);
+  ck("c621 logout enabled both",logoutActionEnabled(true,true),1);
+  ck("c621 logout disabled idle",logoutActionEnabled(false,false),0);
+  ck("c621 retranslate preserves",retranslatePreservesState(true,true,true,true),1);
+  ck("c621 retranslate selection loss fails",retranslatePreservesState(false,true,true,true),0);
+  ck("c621 retranslate text loss fails",retranslatePreservesState(true,false,true,true),0);
+  ck("c621 retranslate busy loss fails",retranslatePreservesState(true,true,false,true),0);
+  ck("c621 retranslate error loss fails",retranslatePreservesState(true,true,true,false),0);
+  ck("c621 sessionResetOk",sessionResetOk(),1);
+  { std::string wt=slurp("src/WorldToolsPanel.cpp");
+    ck("c621 panel reset exists",wt.find("WorldToolsPanel::resetSessionState()")!=std::string::npos,1);
+    ck("c621 panel reset idempotent",wt.find("if (alreadyReset) return;")!=std::string::npos,1);
+    ck("c621 panel reset caps",wt.find("m_caps = worldtools::Capabilities{};")!=std::string::npos,1);
+    ck("c621 panel reset probe",wt.find("m_probePending = true;")!=std::string::npos,1);
+    ck("c621 panel reset entries",wt.find("m_entries.clear();")!=std::string::npos,1);
+    ck("c621 panel reset signal-blocked",wt.find("QSignalBlocker blockSearch")!=std::string::npos,1);
+    std::string vh=slurp("src/ViewportHostWidget.cpp");
+    ck("c621 viewport surface cleared on end",vh.find("if (!active && m_surfaceAvailable)")!=std::string::npos,1);
+    ck("c621 viewport surface refused logged out",vh.find("available && m_sessionActive")!=std::string::npos,1);
+    std::string ld=slurp("src/LoginDialog.cpp");
+    ck("c621 dialog language change",ld.find("QEvent::LanguageChange")!=std::string::npos,1);
+    ck("c621 dialog retranslate",ld.find("LoginDialog::retranslate()")!=std::string::npos,1);
+    ck("c621 dialog busy-aware button",ld.find("m_busy ? lpTr")!=std::string::npos,1);
+    ck("c621 main logout action",main.find("session_logout")!=std::string::npos,1);
+    ck("c621 main logout wired",main.find("&linkpoint::SessionController::logout")!=std::string::npos,1);
+    ck("c621 main epoch reset",main.find("worldTools->resetSessionState();")!=std::string::npos,1);
+    ck("c621 main epoch tracked",main.find("seenEpoch = session.sessionEpoch();")!=std::string::npos,1);
+    ck("c621 main menus retitled",main.find("sessionMenu->setTitle")!=std::string::npos&&main.find("settingsMenu->setTitle")!=std::string::npos,1);
+  }
+  ck("c621 abi constant cycle",lp_c621_sessionreset_constant(1,&c)==LP_OK&&c==621,1);
+  ck("c621 abi constant scopes",lp_c621_sessionreset_constant(2,&c)==LP_OK&&c==4,1);
+  ck("c621 abi constant bad",lp_c621_sessionreset_constant(99,&c)!=LP_OK,1);
+  ck("c621 abi constant null",lp_c621_sessionreset_constant(0,nullptr)!=LP_OK,1);
+  ck("c621 abi string harness",lp_c621_sessionreset_string(1,&str)==LP_OK&&std::string(str)=="observable_migration_harness",1);
+  ck("c621 abi string reset",lp_c621_sessionreset_string(3,&str)==LP_OK&&std::string(str)=="resetSessionState",1);
+  ck("c621 abi string bad",lp_c621_sessionreset_string(99,&str)!=LP_OK,1);
+  for(int k=0;k<4;k++)
+    ck("c621 abi decision",lp_c621_sessionreset_decision(k,&d)==LP_OK&&d==1,1);
+  ck("c621 abi decision bad",lp_c621_sessionreset_decision(99,&d)!=LP_OK,1);
+  ck("c621 abi plan ok",lp_c621_sessionreset_plan(1,1,1,1,1,1,1,1,0,0,&d)==LP_OK&&d==1,1);
+  ck("c621 abi plan blocked",lp_c621_sessionreset_plan(0,1,1,1,1,1,1,1,0,0,&d)==LP_OK&&d==0,1);
   std::printf("observable_migration: %d [ok], %d [FAIL]\n", ok, fail);
   return fail ? 1 : 0;
 }

@@ -65,6 +65,12 @@ public:
     void setCapabilities(const worldtools::Capabilities& caps,
                          bool probePending);
     void setAreaEntries(std::vector<worldtools::AreaEntry> entries);
+    // Cycle 621: caps/entries/search/filters are
+    // session-scoped. Reset on every session epoch
+    // change so a logout/account switch never shows
+    // (or acts on) the prior session's data. Idempotent:
+    // resetting an already-reset panel notifies nothing.
+    void resetSessionState();
     void refresh();
 
 signals:

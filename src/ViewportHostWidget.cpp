@@ -51,17 +51,37 @@ void ViewportHostWidget::setExperimentalOptIn(bool enabled) {
 }
 
 void ViewportHostWidget::setSessionActive(bool active) {
-    if (m_sessionActive == active) return;
+    // Cycle 621: the surface belongs to the session.
+    // Ending it clears surfaceAvailable even if
+    // sessionActive was already false (stale feed), so
+    // the next login cannot inherit a phantom surface.
+    bool surfaceCleared = false;
+    if (!active && m_surfaceAvailable) {
+        m_surfaceAvailable = false;
+        surfaceCleared = true;
+    }
+    if (m_sessionActive == active) {
+        if (surfaceCleared) {
+            refresh();
+            emit surfaceAvailableChanged(false);
+        }
+        return;
+    }
     m_sessionActive = active;
     refresh();
     emit sessionActiveChanged(active);
+    if (surfaceCleared)
+        emit surfaceAvailableChanged(false);
 }
 
 void ViewportHostWidget::setSurfaceAvailable(bool available) {
-    if (m_surfaceAvailable == available) return;
-    m_surfaceAvailable = available;
+    // Cycle 621: no session, no surface -- a feed
+    // arriving logged-out is refused, never stored.
+    const bool normalized = available && m_sessionActive;
+    if (m_surfaceAvailable == normalized) return;
+    m_surfaceAvailable = normalized;
     refresh();
-    emit surfaceAvailableChanged(available);
+    emit surfaceAvailableChanged(normalized);
 }
 
 void ViewportHostWidget::changeEvent(QEvent* event) {
