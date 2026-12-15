@@ -64024,6 +64024,11 @@ LpStatus lp_c622_notifycat_constant(int32_t index,int64_t*out);
 LpStatus lp_c622_notifycat_string(int32_t index,const char**out);
 LpStatus lp_c622_notifycat_decision(int32_t kind,int32_t*out);
 LpStatus lp_c622_notifycat_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+/* Mirror cycle 623: chat-log export data+string representations, lazy once. */
+LpStatus lp_c623_chatexport_constant(int32_t index,int64_t*out);
+LpStatus lp_c623_chatexport_string(int32_t index,const char**out);
+LpStatus lp_c623_chatexport_decision(int32_t kind,int32_t*out);
+LpStatus lp_c623_chatexport_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 }
 #endif
 

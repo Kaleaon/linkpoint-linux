@@ -160,6 +160,7 @@
 #include "linkpoint_linux/ViewportStagedMigration.h"
 #include "linkpoint_linux/ObservableMigration.h"
 #include "linkpoint_linux/NotificationCategorySettings.h"
+#include "linkpoint_linux/ChatLogExportTransfer.h"
 
 #include <algorithm>
 #include <cctype>
@@ -54332,3 +54333,8 @@ LpStatus lp_c622_notifycat_constant(int32_t index,int64_t*out){if(!out)return LP
 LpStatus lp_c622_notifycat_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/NotificationCategorySettings.h","background_notifications_harness","docs/C622-NOTIFICATION-CATEGORY-SETTINGS-PARAMETERS.md","notify_private_im"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c622_notifycat_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::notifycat;switch(kind){case 0:{*out=categorySettingsOk()?1:0;return LP_OK;}case 1:{Stored s;s.legacyImGroup=false;auto r=resolve(s);*out=(!r.privateIm&&!r.groupChat&&r.worldAlerts&&r.privateProv==Provenance::Legacy)?1:0;return LP_OK;}case 2:{auto d=resolve(Stored{});auto n=setCategory(d,Category::PrivateIm,true);auto o=setCategory(d,Category::PrivateIm,false);*out=(!n.changed&&o.changed&&!o.writeLegacy)?1:0;return LP_OK;}case 3:{auto d=resolve(Stored{});*out=(prefEnabledFor(linkpoint::bgnotify::EventKind::ObjectIm,d)&&!prefEnabledFor(linkpoint::bgnotify::EventKind::LocalChat,d)&&d.activeCount()==3)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c622_notifycat_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c623_chatexport_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,623,2,3,1,0,0};if(index<0||index>=7)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c623_chatexport_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ChatLogExportTransfer.h","chatlog_harness","docs/C623-CHATLOG-EXPORT-TRANSFER-PARAMETERS.md","text/plain;charset=utf-8"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c623_chatexport_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::chatlogexport;switch(kind){case 0:{*out=exportTransferOk()?1:0;return LP_OK;}case 1:{LazyExport e(Snapshot{2,"Alice","All Channels"});int c=0;auto f=[&](const Snapshot&){++c;return std::string("x\n");};e.bytes(f);e.bytes(f);*out=(!offersImport()&&c==1&&e.formatCount()==1)?1:0;return LP_OK;}case 2:{*out=(carriesBoth(Destination::Clipboard)&&carriesBoth(Destination::DragOut)&&!carriesBoth(Destination::SaveDialog)&&!dragUsesUriList())?1:0;return LP_OK;}case 3:{*out=(suggestedFileName("Alice Resident")=="linkpoint-chat-log-alice_resident.txt"&&Snapshot{0,"A","All Channels"}.empty())?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c623_chatexport_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}

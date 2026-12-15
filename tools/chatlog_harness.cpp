@@ -51,6 +51,8 @@
 #include <ctime>
 
 #include "linkpoint_base.h"
+#include "linkpoint_linux/ChatLogExportTransfer.h"
+#include <string>
 
 static int failures = 0;
 static int checks = 0;
@@ -519,6 +521,85 @@ int main() {
     check_status("clear null key",
                  lp_chatlog_clear("/tmp/c340-root", nullptr),
                  LP_INVALID_ARGUMENT);
+
+
+    /* ---- C623 export representations (Apple 9984e75e) ---- */
+    {
+        using namespace linkpoint::chatlogexport;
+        auto reps = representations();
+        check("c623 two representations", reps.size() == 2);
+        check("c623 data first", reps[0] == Representation::PlainTextData);
+        check("c623 string second", reps[1] == Representation::PlainTextString);
+        check("c623 representation count const", kRepresentationCount == 2);
+        check("c623 cycle const", kCycle == 623);
+        check_str("c623 mime data", mimeFor(reps[0]), "text/plain;charset=utf-8");
+        check_str("c623 mime string", mimeFor(reps[1]), "text/plain;charset=utf-8");
+        check("c623 exported only no import", !offersImport());
+        check("c623 save prefers data", preferredFor(Destination::SaveDialog) == Representation::PlainTextData);
+        check("c623 clipboard prefers string", preferredFor(Destination::Clipboard) == Representation::PlainTextString);
+        check("c623 drag prefers data", preferredFor(Destination::DragOut) == Representation::PlainTextData);
+        check("c623 save single rep", !carriesBoth(Destination::SaveDialog));
+        check("c623 clipboard carries both", carriesBoth(Destination::Clipboard));
+        check("c623 drag carries both", carriesBoth(Destination::DragOut));
+        check("c623 drag no uri-list", !dragUsesUriList());
+        check("c623 drag no temp file", !dragWritesTempFile());
+        check("c623 filename basic", suggestedFileName("Alice Resident") == "linkpoint-chat-log-alice_resident.txt");
+        check("c623 filename trim+case", suggestedFileName("  Bob.SMITH-2 ") == "linkpoint-chat-log-bob.smith-2.txt");
+        check("c623 filename blank default", suggestedFileName("   ") == "linkpoint-chat-log-default.txt");
+        check("c623 filename empty default", suggestedFileName("") == "linkpoint-chat-log-default.txt");
+        check("c623 sanitize slash", sanitizeAccount("a/b\\c:d") == "a_b_c_d");
+        check("c623 extension", std::string(kFileExtension) == ".txt");
+        Snapshot snap{3, "Alice", "Local Chat"};
+        check("c623 snapshot not empty", !snap.empty());
+        check("c623 snapshot count", snap.recordCount == 3);
+        Snapshot emptySnap{0, "Alice", "All Channels"};
+        check("c623 empty snapshot flagged", emptySnap.empty());
+        LazyExport lazy(snap);
+        check("c623 lazy not formatted at build", !lazy.formatted());
+        check("c623 lazy format count zero", lazy.formatCount() == 0);
+        int calls = 0;
+        auto fmt = [&](const Snapshot& sn) {
+            ++calls;
+            return std::string("# Linkpoint Chat Log \xE2\x80\x94 ") +
+                   sn.accountLabel + " (" + sn.channelLabel +
+                   ")\n# Entries: 3\n\n[2026-12-15 08:00:00] [Local] You: hi\n";
+        };
+        const std::string& dataBytes = lazy.bytes(fmt);
+        check("c623 first request formats", lazy.formatted() && calls == 1);
+        const std::string& stringBytes = lazy.bytes(fmt);
+        check("c623 second rep shares bytes", &dataBytes == &stringBytes);
+        check("c623 formatted once only", lazy.formatCount() == 1 && calls == 1);
+        check("c623 byte length is utf8", lazy.byteLength() == dataBytes.size() && dataBytes.size() > 60);
+        check("c623 no BOM", !lazy.hasBom());
+        check("c623 LF only", !lazy.hasCrLf());
+        check("c623 header present", dataBytes.rfind("# Linkpoint Chat Log", 0) == 0);
+        LazyExport emptyLazy(emptySnap);
+        const std::string& eb = emptyLazy.bytes([](const Snapshot&) {
+            return std::string("# Linkpoint Chat Log\n# Entries: 0\n\n");
+        });
+        check("c623 empty exports header only", eb.find("# Entries: 0") != std::string::npos);
+        check("c623 empty still flagged", emptyLazy.snapshot().empty());
+        check("c623 self-check ok", exportTransferOk());
+        /* ABI surface */
+        int64_t v = 0; const char* str = nullptr; int32_t d = 0;
+        check_status("c623 abi constant cycle", lp_c623_chatexport_constant(1, &v), LP_OK);
+        check("c623 abi constant value", v == 623);
+        check_status("c623 abi constant reps", lp_c623_chatexport_constant(2, &v), LP_OK);
+        check("c623 abi reps value", v == 2);
+        check_status("c623 abi constant bad index", lp_c623_chatexport_constant(99, &v), LP_INVALID_ARGUMENT);
+        check_status("c623 abi constant null out", lp_c623_chatexport_constant(0, nullptr), LP_INVALID_ARGUMENT);
+        check_status("c623 abi string header", lp_c623_chatexport_string(0, &str), LP_OK);
+        check_str("c623 abi string value", str, "include/linkpoint_linux/ChatLogExportTransfer.h");
+        check_status("c623 abi string bad", lp_c623_chatexport_string(9, &str), LP_INVALID_ARGUMENT);
+        check_status("c623 abi decision ok", lp_c623_chatexport_decision(0, &d), LP_OK);
+        check("c623 abi decision value", d == 1);
+        check_status("c623 abi decision lazy", lp_c623_chatexport_decision(1, &d), LP_OK);
+        check("c623 abi lazy value", d == 1);
+        check_status("c623 abi decision bad", lp_c623_chatexport_decision(9, &d), LP_INVALID_ARGUMENT);
+        check_status("c623 abi plan all", lp_c623_chatexport_plan(1,1,1,1,1,1,1,1,1,1,&d), LP_OK);
+        check("c623 abi plan value", d == 1);
+        check_status("c623 abi plan null", lp_c623_chatexport_plan(1,1,1,1,1,1,1,1,1,1,nullptr), LP_INVALID_ARGUMENT);
+    }
 
     std::printf("chatlog_harness: %d checks, %d failures\n", checks,
                 failures);
