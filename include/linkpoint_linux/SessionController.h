@@ -139,9 +139,14 @@ signals:
     void loginSucceeded(const SessionInfo& session);
     void loginFailed(const QString& message, const QString& code);
     void loggedOut();
-    void residentProfileNotice(const QString& message,
+    // c631: typed profile notice -- displayName and
+    // residentId are data, loadState/reasonKind are
+    // observable::ProfileNoticeState/Reason casts;
+    // no preformatted/localized text crosses here.
+    void residentProfileNotice(const QString& displayName,
                                const QString& residentId,
-                               int loadState);
+                               int loadState,
+                               int reasonKind);
     void teleportFailureNotice(const QString& message,
                                const QString& reasonCode,
                                bool expectedUserError,

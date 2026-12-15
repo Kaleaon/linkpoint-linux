@@ -162,9 +162,31 @@ int main(int argc, char* argv[]) {
                            linkpoint::Strings::kWorld,
                            "Teleport failed: %1").arg(arg);
                 break;
-            case K::ProfileNotice:
-                text = arg;  // owner-localized, verbatim
+            case K::ProfileNotice: {
+                // c631: typed profile state re-derived
+                // here in the social domain; empty name
+                // -> localized Resident (c626), reason
+                // via its existing source string.
+                const QString name = QString::fromStdString(
+                    ob::profileNoticeDisplayName(
+                        statusNotice.arg,
+                        linkpoint::lpTr(
+                            linkpoint::Strings::kSocial,
+                            "Resident")
+                            .toStdString()));
+                const char* reasonKey =
+                    ob::profileNoticeReasonSourceKey(
+                        statusNotice.profileReason);
+                text = reasonKey[0] == '\0'
+                    ? name
+                    : linkpoint::lpTr(
+                          linkpoint::Strings::kSocial,
+                          "%1: %2")
+                          .arg(name, linkpoint::lpTr(
+                              linkpoint::Strings::kSocial,
+                              reasonKey));
                 break;
+            }
         }
         window.statusBar()->showMessage(text);
     };
@@ -464,17 +486,22 @@ int main(int argc, char* argv[]) {
         });
     // Cycle 613: profile target notices in status bar,
     // plain text, focus never stolen (U-66 pending).
+    // Cycle 631: typed (name, id, state, reason) --
+    // nothing discarded, nothing preformatted.
     QObject::connect(
         &session,
         &linkpoint::SessionController::residentProfileNotice,
         &window,
-        [&](const QString& message, const QString& residentId,
-            int loadState) {
-            Q_UNUSED(residentId);
-            Q_UNUSED(loadState);
-            setStatusNotice(
-                {ob::StatusNoticeKind::ProfileNotice,
-                 message.toStdString(), false});
+        [&](const QString& displayName,
+            const QString& residentId, int loadState,
+            int reasonKind) {
+            setStatusNotice(ob::profileStatusNotice(
+                displayName.toStdString(),
+                residentId.toStdString(),
+                static_cast<ob::ProfileNoticeState>(
+                    loadState),
+                static_cast<ob::ProfileNoticeReason>(
+                    reasonKind)));
         });
     QObject::connect(&session, &linkpoint::SessionController::loggedOut,
                      &dialog, [&] {

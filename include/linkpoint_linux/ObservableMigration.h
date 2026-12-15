@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 namespace linkpoint::observable {
 inline constexpr int kCycle = 615;
@@ -815,10 +816,9 @@ inline bool sessionResetOk() {
  * lpTr at render time, so LanguageChange re-derives
  * it in the new language. Source strings are the
  * existing catalogue keys verbatim -- no new keys.
- * ProfileNotice arg arrives already localized from
- * its owner and is verbatim (named, not retranslated:
- * re-deriving it would need the typed profile state,
- * queued). Session refresh replaces the notice only
+ * ProfileNotice was verbatim in c630; c631 types it
+ * (below) so it retranslates like every other kind.
+ * Session refresh replaces the notice only
  * on an epoch change or when the current notice is
  * itself the session notice; a transient notice
  * survives redundant NOTIFYs within its epoch. */
@@ -827,14 +827,33 @@ inline constexpr int kDecisions630 = 4;
 enum class StatusNoticeKind { SessionLoggedIn,
   SessionLoggedOut, Experimental, GraphicsUnavailable,
   TeleportFailed, ProfileNotice };
+/* c631 typed profile state (order mirrors
+ * socialprofile::LoadState; reason is data, never a
+ * preformatted/localized string). */
+enum class ProfileNoticeState { Loading,
+  PendingBaseVerb, Loaded, Unavailable };
+enum class ProfileNoticeReason { None,
+  UnresolvedUuid, NotConnected,
+  GridServiceNotConnected };
 struct StatusNotice {
   StatusNoticeKind kind =
       StatusNoticeKind::SessionLoggedOut;
   std::string arg;   /* name / message, never a format */
   bool flag = false; /* experimental on/off */
+  std::string arg2;  /* c631: resident id (identity) */
+  ProfileNoticeState profileState =
+      ProfileNoticeState::Unavailable;
+  ProfileNoticeReason profileReason =
+      ProfileNoticeReason::None;
+  StatusNotice() = default;
+  StatusNotice(StatusNoticeKind k, std::string a,
+               bool f)
+      : kind(k), arg(std::move(a)), flag(f) {}
   bool operator==(const StatusNotice& o) const {
     return kind == o.kind && arg == o.arg &&
-           flag == o.flag;
+           flag == o.flag && arg2 == o.arg2 &&
+           profileState == o.profileState &&
+           profileReason == o.profileReason;
   }
 };
 inline bool statusNoticeIsSession(StatusNoticeKind k) {
@@ -853,7 +872,7 @@ inline const char* statusNoticeDomain(
     case StatusNoticeKind::TeleportFailed:
       return "world";
     case StatusNoticeKind::ProfileNotice:
-      return "";  /* verbatim, owner-localized */
+      return "social";  /* c631: typed, retranslatable */
   }
   return "";
 }
@@ -871,13 +890,13 @@ inline const char* statusNoticeSourceKey(
     case StatusNoticeKind::TeleportFailed:
       return "Teleport failed: %1";
     case StatusNoticeKind::ProfileNotice:
-      return "%1";
+      return "%1: %2";
   }
   return "%1";
 }
 inline bool statusNoticeRetranslatable(
-    StatusNoticeKind k) {
-  return k != StatusNoticeKind::ProfileNotice;
+    StatusNoticeKind /*k*/) {
+  return true;  /* c631: profile typed too */
 }
 inline StatusNotice sessionStatusNotice(
     bool loggedIn, const std::string& displayName) {
@@ -911,7 +930,7 @@ inline bool statusNoticeOk() {
          std::string(statusNoticeDomain(tp.kind)) ==
              "world" &&
          statusNoticeRetranslatable(tp.kind) &&
-         !statusNoticeRetranslatable(
+         statusNoticeRetranslatable(
              StatusNoticeKind::ProfileNotice) &&
          statusNoticeAfterSessionRefresh(
              tp, false, true, "A") == tp &&
@@ -920,6 +939,118 @@ inline bool statusNoticeOk() {
                  .kind ==
              StatusNoticeKind::SessionLoggedOut &&
          sessionStatusNotice(true, "A").arg == "A";
+}
+/* D-C631-1..4: typed profile notice (c630 follow-on).
+ * Origin this cycle is test-only (Apple 63b47380
+ * declared-length stub finishLoading); no contract
+ * there. Linux defect: SessionController emitted a
+ * preformatted English string (hardcoded unresolved
+ * text, or name + ": " + reason), main discarded
+ * residentId/loadState, and ProfileNotice rendered
+ * verbatim -- a language change left it stale, an
+ * empty name rendered ": reason", and two residents
+ * sharing a name/state suppressed each other.
+ * D-C631-1 typed state: (displayName, residentId,
+ * state, reason) travel as data; no localized text
+ * crosses the signal. D-C631-2 one projection:
+ * applyStatus renders "%1: %2" in the social domain,
+ * reason via its existing source string, empty/
+ * whitespace name -> localized "Resident" (c626).
+ * D-C631-3 identity in equality: residentId+state+
+ * reason participate, so a different resident or a
+ * state change is never suppressed as a duplicate.
+ * D-C631-4 reason mapping is exhaustive for the
+ * pending gateway: invalid UUID -> Unavailable/
+ * UnresolvedUuid, logged out -> Unavailable/
+ * NotConnected (beats any cached name, c626),
+ * otherwise PendingBaseVerb/GridServiceNotConnected
+ * (honest Unsupported, never fabricated Loaded).
+ * Qt parameters: QStatusBar plain text, focus never
+ * stolen, no persistence; catalogue entries for the
+ * source strings ride the i18n pass (lpTr fallback
+ * is the English source until then). */
+inline constexpr int kCycle631 = 631;
+inline constexpr int kDecisions631 = 4;
+inline const char* profileNoticeReasonSourceKey(
+    ProfileNoticeReason r) {
+  switch (r) {
+    case ProfileNoticeReason::UnresolvedUuid:
+      return "Resident UUID is unresolved.";
+    case ProfileNoticeReason::NotConnected:
+      return "Not connected to Second Life.";
+    case ProfileNoticeReason::GridServiceNotConnected:
+      return "Grid profile service is not connected.";
+    case ProfileNoticeReason::None:
+      return "";
+  }
+  return "";
+}
+inline std::string profileNoticeDisplayName(
+    const std::string& name,
+    const std::string& localizedResident) {
+  const auto b = name.find_first_not_of(" \t\r\n");
+  if (b == std::string::npos) return localizedResident;
+  const auto e = name.find_last_not_of(" \t\r\n");
+  return name.substr(b, e - b + 1);
+}
+inline StatusNotice profileStatusNotice(
+    const std::string& displayName,
+    const std::string& residentId,
+    ProfileNoticeState state,
+    ProfileNoticeReason reason) {
+  StatusNotice n;
+  n.kind = StatusNoticeKind::ProfileNotice;
+  n.arg = displayName;
+  n.arg2 = residentId;
+  n.profileState = state;
+  n.profileReason = reason;
+  return n;
+}
+inline StatusNotice profileNoticeForOpen(
+    const std::string& displayName,
+    const std::string& residentId, bool validUuid,
+    bool loggedIn) {
+  if (!validUuid)
+    return profileStatusNotice(
+        displayName, residentId,
+        ProfileNoticeState::Unavailable,
+        ProfileNoticeReason::UnresolvedUuid);
+  if (!loggedIn)
+    return profileStatusNotice(
+        displayName, residentId,
+        ProfileNoticeState::Unavailable,
+        ProfileNoticeReason::NotConnected);
+  return profileStatusNotice(
+      displayName, residentId,
+      ProfileNoticeState::PendingBaseVerb,
+      ProfileNoticeReason::GridServiceNotConnected);
+}
+inline bool profileNoticeOk631() {
+  const auto a = profileNoticeForOpen("Ada", "id-1",
+                                      true, true);
+  const auto b = profileNoticeForOpen("Ada", "id-2",
+                                      true, true);
+  return kCycle631 == 631 && kDecisions631 == 4 &&
+         a.profileState ==
+             ProfileNoticeState::PendingBaseVerb &&
+         a.profileReason == ProfileNoticeReason::
+             GridServiceNotConnected &&
+         !(a == b) &&
+         profileNoticeForOpen("Ada", "id-1", false, true)
+                 .profileReason ==
+             ProfileNoticeReason::UnresolvedUuid &&
+         profileNoticeForOpen("Ada", "id-1", true, false)
+                 .profileReason ==
+             ProfileNoticeReason::NotConnected &&
+         profileNoticeDisplayName("  ", "Resident") ==
+             "Resident" &&
+         profileNoticeDisplayName(" Ada ", "Resident") ==
+             "Ada" &&
+         statusNoticeRetranslatable(
+             StatusNoticeKind::ProfileNotice) &&
+         std::string(statusNoticeDomain(
+             StatusNoticeKind::ProfileNotice)) ==
+             "social";
 }
 }  // namespace linkpoint::observable
 #endif

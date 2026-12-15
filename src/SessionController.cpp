@@ -13,6 +13,7 @@
 
 #include "linkpoint_base.h"
 #include "linkpoint_linux/TeleportFailurePolicy.h"
+#include "linkpoint_linux/ObservableMigration.h"
 #include "linkpoint_linux/SocialProfileContacts.h"
 #include "linkpoint_linux/Version.h"
 
@@ -208,21 +209,25 @@ void SessionController::openResidentProfile(
         const QString& residentId,
         const QString& displayName) {
     namespace sp = linkpoint::socialprofile;
+    namespace ob = linkpoint::observable;
     const std::string id = residentId.toStdString();
-    if (!sp::hasValidUuid(id)) {
-        emit residentProfileNotice(
-            QStringLiteral("Resident UUID is unresolved."),
-            residentId,
-            static_cast<int>(sp::LoadState::Unavailable));
-        return;
-    }
+    // c631: typed notice only. pendingOutcome/
+    // resolveLoad still decide honesty (Unsupported
+    // pending base verb, never fabricated Loaded);
+    // the reason travels as an enum, not English text,
+    // so applyStatus can retranslate it (c630 owner).
     const sp::Outcome o = sp::pendingOutcome(
         sp::Verb::FetchProfile, m_loggedIn, id);
     const sp::LoadResolution r = sp::resolveLoad(o, true);
+    const ob::StatusNotice n = ob::profileNoticeForOpen(
+        displayName.toStdString(), id,
+        sp::hasValidUuid(id), m_loggedIn);
+    Q_ASSERT(static_cast<int>(n.profileState) ==
+             static_cast<int>(r.state));
     emit residentProfileNotice(
-        displayName + QStringLiteral(": ") +
-            QString::fromUtf8(o.reason),
-        residentId, static_cast<int>(r.state));
+        displayName, residentId,
+        static_cast<int>(n.profileState),
+        static_cast<int>(n.profileReason));
 }
 
 void SessionController::reportTeleportFailure(
