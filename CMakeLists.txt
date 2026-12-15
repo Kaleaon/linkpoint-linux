@@ -4344,3 +4344,10 @@ add_executable(focus_wrappers_harness
     tools/focus_wrappers_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(focus_wrappers_harness PRIVATE include)
+
+# world_tools_harness — mirror cycle 607:
+# Apple PR #167 capability-gated world tools. Qt-free.
+add_executable(world_tools_harness
+    tools/world_tools_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(world_tools_harness PRIVATE include)

@@ -1,0 +1,123 @@
+/* Mirror cycle 607 harness: WorldTools. */
+#include <cstdio>
+#include <string>
+#include "linkpoint_linux/WorldTools.h"
+#include "linkpoint_base.h"
+using namespace linkpoint::worldtools;
+static int ok=0, fail=0;
+static void ck(const char* n,long long got,long long want){ if(got==want){ok++;std::printf("  [ok] %s\n",n);} else {fail++;std::printf("  [FAIL] %s got=%lld want=%lld\n",n,got,want);} }
+int main(){
+  ck("cycle", kCycle, 607);
+  ck("origin files", kOriginFiles, 19);
+  ck("origin +3107", kOriginAdditions, 3107);
+  ck("origin -124", kOriginDeletions, 124);
+  ck("origin sha len", (long long)std::string(kOriginSha).size(), 40);
+  ck("head sha len", (long long)std::string(kHeadSha).size(), 40);
+  ck("base sha len", (long long)std::string(kBaseSha).size(), 40);
+  ck("cap count const", kCapabilityCount, 12);
+  ck("mute max name", kMuteMaxNameLength, 160);
+  Capabilities none; ck("none caps", capabilityCount(none), 0);
+  ck("all caps", capabilityCount(allLive()), 12);
+  ck("unpack none", supportsSlice1Unpack(none), 0);
+  ck("unpack all", supportsSlice1Unpack(allLive()), 1);
+  { Capabilities c; c.taskInventory=true;
+    ck("unpack task only", supportsSlice1Unpack(c), 0);
+    c.deleteObject=true;
+    ck("unpack both", supportsSlice1Unpack(c), 1); }
+  ck("slice2 none", supportsSlice2AnyParcelMutation(none), 0);
+  { Capabilities c; c.returnParcelObjects=true;
+    ck("slice2 return", supportsSlice2AnyParcelMutation(c), 1); }
+  { Capabilities c; c.updateParcelAccessList=true;
+    ck("slice2 access", supportsSlice2AnyParcelMutation(c), 1); }
+  { Capabilities c; c.updateParcelProperties=true;
+    ck("slice2 props", supportsSlice2AnyParcelMutation(c), 1); }
+  { Capabilities c; c.muteListSync=true;
+    ck("slice2 mute no", supportsSlice2AnyParcelMutation(c), 0); }
+  ck("probe absent", verbEnabled(ProbeHit::Absent), 0);
+  ck("probe property only refused", verbEnabled(ProbeHit::PropertyOnly), 0);
+  ck("probe exact verb", verbEnabled(ProbeHit::ExactVerb), 1);
+  ck("derender no store", derenderEnabled(false), 0);
+  ck("derender store", derenderEnabled(true), 1);
+  ck("probe gen match", probeAccepted(3,3), 1);
+  ck("probe gen stale", probeAccepted(2,3), 0);
+  ck("probe gen zero", probeAccepted(0,0), 0);
+  ck("destructive cap+confirm", destructiveAllowed(true,true), 1);
+  ck("destructive no confirm", destructiveAllowed(true,false), 0);
+  ck("destructive no cap", destructiveAllowed(false,true), 0);
+  ck("unpack confirm 0 kept", (long long)unpackOutcome(0), 0);
+  ck("unpack confirm 1 deleted", (long long)unpackOutcome(1), 1);
+  ck("unpack confirm 42 deleted", (long long)unpackOutcome(42), 1);
+  for(int t=-1;t<=5;t++)
+    ck("isForSale range", isForSale(t), (t>=1&&t<=3)?1:0);
+  ck("label original", std::string(saleTypeLabel(1))=="Original", 1);
+  ck("label copy", std::string(saleTypeLabel(2))=="Copy", 1);
+  ck("label contents", std::string(saleTypeLabel(3))=="Contents", 1);
+  ck("label invalid", std::string(saleTypeLabel(4))=="Not for Sale", 1);
+  AreaEntry obj; obj.localId=12345; obj.fullId="AAAA-BBBB";
+  obj.name="Wooden Chair"; obj.creatorName="Ada Maker";
+  obj.ownerName="Bob Owner"; obj.saleType=2;
+  AreaEntry av; av.localId=99; av.name="Zoe"; av.isAvatar=true;
+  AreaEntry an; an.localId=7; an.name="Dragon";
+  an.isAnimeshRoot=true;
+  ck("area all empty q", areaMatches("",AreaKind::All,false,obj), 1);
+  ck("area objects obj", areaMatches("",AreaKind::Objects,false,obj), 1);
+  ck("area objects av no", areaMatches("",AreaKind::Objects,false,av), 0);
+  ck("area avatars av", areaMatches("",AreaKind::Avatars,false,av), 1);
+  ck("area avatars obj no", areaMatches("",AreaKind::Avatars,false,obj), 0);
+  ck("area animesh an", areaMatches("",AreaKind::Animesh,false,an), 1);
+  ck("area animesh obj no", areaMatches("",AreaKind::Animesh,false,obj), 0);
+  ck("area forsale obj", areaMatches("",AreaKind::All,true,obj), 1);
+  ck("area forsale av no", areaMatches("",AreaKind::All,true,av), 0);
+  ck("area q name", areaMatches("chair",AreaKind::All,false,obj), 1);
+  ck("area q name case", areaMatches("CHAIR",AreaKind::All,false,obj), 1);
+  ck("area q creator", areaMatches("ada",AreaKind::All,false,obj), 1);
+  ck("area q owner", areaMatches("bob",AreaKind::All,false,obj), 1);
+  ck("area q localid", areaMatches("234",AreaKind::All,false,obj), 1);
+  ck("area q uuid", areaMatches("bbbb",AreaKind::All,false,obj), 1);
+  ck("area q miss", areaMatches("zzz",AreaKind::All,false,obj), 0);
+  ck("area q avatar token", areaMatches("avatar",AreaKind::All,false,av), 1);
+  ck("area q avatar on obj", areaMatches("avatar",AreaKind::All,false,obj), 0);
+  ck("area q single a no kind", areaMatches("a",AreaKind::All,false,av), 0);
+  ck("area q object token", areaMatches("object",AreaKind::All,false,obj), 1);
+  ck("area q animesh token", areaMatches("animesh",AreaKind::All,false,an), 1);
+  for(int v=-1;v<=6;v++)
+    ck("mute wire", (long long)muteTypeFromWire(v),
+       (v>=0&&v<=4)?v:0);
+  ck("mute name trim", normalizedMuteName("  Ada  ")=="Ada", 1);
+  ck("mute name empty", normalizedMuteName("   ").empty(), 1);
+  ck("mute name cap", (long long)normalizedMuteName(
+       std::string(200,'x')).size(), 160);
+  ck("mute byname named", muteEntryValid(false,"Ada",MuteType::ByName,false), 1);
+  ck("mute byname unnamed", muteEntryValid(true,"",MuteType::ByName,false), 0);
+  ck("mute resident uuid", muteEntryValid(true,"",MuteType::Resident,false), 1);
+  ck("mute resident name", muteEntryValid(false,"Ada",MuteType::Resident,false), 1);
+  ck("mute resident neither", muteEntryValid(false,"",MuteType::Resident,false), 0);
+  ck("mute self refused", muteEntryValid(true,"Me",MuteType::Resident,true), 0);
+  ck("mute group uuid", muteEntryValid(true,"",MuteType::Group,false), 1);
+  ck("mute external neither", muteEntryValid(false," ",MuteType::External,false), 0);
+  { auto v=muteDeduplicatedSorted({
+      {"id2","bob",MuteType::Resident,0},
+      {"id1","Ada",MuteType::Resident,0},
+      {"id1","ada",MuteType::Resident,0},
+      {"id1","Ada",MuteType::Resident,1},
+      {"id1","Ada",MuteType::Object,0}});
+    ck("mute dedup flags kept", (long long)v.size(), 4);
+    ck("mute sort first", v[0].name=="Ada", 1);
+    ck("mute sort last", v[3].name=="bob", 1); }
+  ck("return others action", (long long)requiredAction(ParcelReturnKind::Others), 0);
+  ck("return group action", (long long)requiredAction(ParcelReturnKind::Group), 1);
+  ck("return owner action", (long long)requiredAction(ParcelReturnKind::Owner), 2);
+  ck("defects not copied", defectsNotCopied(), 1);
+  { int64_t v=0; ck("abi constant cycle", lp_c607_worldtools_constant(1,&v)==LP_OK && v==607, 1);
+    ck("abi constant files", lp_c607_worldtools_constant(2,&v)==LP_OK && v==19, 1);
+    ck("abi constant bad", lp_c607_worldtools_constant(99,&v)==LP_INVALID_ARGUMENT, 1);
+    ck("abi constant null", lp_c607_worldtools_constant(1,nullptr)==LP_INVALID_ARGUMENT, 1);
+    const char* s=nullptr; ck("abi string header", lp_c607_worldtools_string(0,&s)==LP_OK && std::string(s).find("WorldTools")!=std::string::npos, 1);
+    ck("abi string bad", lp_c607_worldtools_string(9,&s)==LP_INVALID_ARGUMENT, 1);
+    int32_t d=0; for(int k=0;k<4;k++){ ck("abi decision", lp_c607_worldtools_decision(k,&d)==LP_OK && d==1, 1); }
+    ck("abi decision bad", lp_c607_worldtools_decision(9,&d)==LP_INVALID_ARGUMENT, 1);
+    ck("abi plan all", lp_c607_worldtools_plan(1,1,1,1,1,1,1,1,1,1,&d)==LP_OK && d==1, 1);
+    ck("abi plan missing", lp_c607_worldtools_plan(1,1,1,1,1,1,1,1,1,0,&d)==LP_OK && d==0, 1);
+  }
+  std::printf("world_tools: %d ok, %d fail\n", ok, fail);
+  return fail?1:0; }
