@@ -25,6 +25,7 @@
 #include "linkpoint_base.h"
 #include "linkpoint_linux/ReleaseSymbolPolicy.h"
 #include "linkpoint_linux/CiTestEnvironmentPolicy.h"
+#include "linkpoint_linux/FriendsNarrowPanelPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
 static void ck(const char* n, long long got, long long want) {
@@ -787,6 +788,180 @@ int main() {
       lp_c637_cifullsuite_plan(1,1,1,1,1,1,1,1,1,0,&d),
       LP_OK);
     ck("c637 abi plan missing val", d, 0); }
+  /* C638 friends narrow panel (Android #853): behavioural
+   * policy checks only — no source-scraping assertions
+   * (22137145 dropped exactly that class on Android). */
+  { using namespace linkpoint::friendsnarrow;
+    ck("c638 narrow width constant", kNarrowPanelWidth, 360);
+    ck("c638 359 scrolls",
+      segmentedShouldScroll(false, SegStyle::Fill, false,
+        359) ? 1 : 0, 1);
+    ck("c638 360 no width scroll",
+      segmentedShouldScroll(false, SegStyle::Fill, false,
+        360) ? 1 : 0, 0);
+    ck("c638 300 beside rail scrolls",
+      segmentedShouldScroll(false, SegStyle::Fill, false,
+        300) ? 1 : 0, 1);
+    ck("c638 wide panel no scroll",
+      segmentedShouldScroll(false, SegStyle::Fill, false,
+        800) ? 1 : 0, 0);
+    ck("c638 explicit scrollable wide",
+      segmentedShouldScroll(true, SegStyle::Fill, false,
+        1200) ? 1 : 0, 1);
+    ck("c638 pivot always scrolls",
+      segmentedShouldScroll(false, SegStyle::Pivot, false,
+        1200) ? 1 : 0, 1);
+    ck("c638 text style wide no scroll",
+      segmentedShouldScroll(false, SegStyle::Text, false,
+        800) ? 1 : 0, 0);
+    ck("c638 adaptive compact scrolls",
+      segmentedShouldScroll(false, SegStyle::Fill, true,
+        800) ? 1 : 0, 1);
+    ck("c638 unknown width fails safe scroll",
+      segmentedShouldScroll(false, SegStyle::Fill, false,
+        0) ? 1 : 0, 1);
+    ck("c638 negative width fails safe scroll",
+      segmentedShouldScroll(false, SegStyle::Fill, false,
+        -5) ? 1 : 0, 1);
+    SegmentedPlan narrow =
+      planSegmented(false, SegStyle::Fill, false, 300);
+    ck("c638 narrow scroll", narrow.scroll ? 1 : 0, 1);
+    ck("c638 narrow unweighted",
+      narrow.itemsWeighted ? 1 : 0, 0);
+    ck("c638 narrow min width", narrow.itemMinW, 64);
+    ck("c638 narrow min height", narrow.itemMinH, 48);
+    ck("c638 narrow labels whole",
+      narrow.labelsWhole ? 1 : 0, 1);
+    ck("c638 narrow bring selected",
+      narrow.bringSelectedIntoView ? 1 : 0, 1);
+    ck("c638 narrow bring focused",
+      narrow.bringFocusedIntoView ? 1 : 0, 1);
+    SegmentedPlan wide =
+      planSegmented(false, SegStyle::Fill, false, 800);
+    ck("c638 wide no scroll", wide.scroll ? 1 : 0, 0);
+    ck("c638 wide equal weight",
+      wide.itemsWeighted ? 1 : 0, 1);
+    ck("c638 wide no min width", wide.itemMinW, 0);
+    ck("c638 wide min height", wide.itemMinH, 48);
+    ck("c638 header stacked",
+      kFriendsHeaderPlan.stacked ? 1 : 0, 1);
+    ck("c638 header name full width",
+      kFriendsHeaderPlan.nameFullPanelWidth ? 1 : 0, 1);
+    ck("c638 header name not weighted sibling",
+      kFriendsHeaderPlan.nameWeightedSibling ? 1 : 0, 0);
+    ck("c638 header name one line",
+      kFriendsHeaderPlan.nameMaxLines, 1);
+    ck("c638 header name elides right",
+      kFriendsHeaderPlan.nameElideRight ? 1 : 0, 1);
+    ck("c638 header actions flow underneath",
+      kFriendsHeaderPlan.actionsFlowUnderneath ? 1 : 0, 1);
+    ck("c638 header pad h", kFriendsHeaderPlan.padH, 12);
+    ck("c638 header pad v", kFriendsHeaderPlan.padV, 8);
+    ck("c638 header row spacing",
+      kFriendsHeaderPlan.rowSpacing, 8);
+    ck("c638 header flow h spacing",
+      kFriendsHeaderPlan.flowHSpacing, 8);
+    ck("c638 header flow v spacing",
+      kFriendsHeaderPlan.flowVSpacing, 8);
+    cks("c638 header object name",
+      kFriendsHeaderPlan.objectName,
+      "friends_self_name_header");
+    cks("c638 blank name title key",
+      friendsHeaderNameKey("  ").c_str(),
+      "people.friends.title");
+    cks("c638 empty name title key",
+      friendsHeaderNameKey("").c_str(),
+      "people.friends.title");
+    cks("c638 real name kept",
+      friendsHeaderNameKey("Ada Resident").c_str(),
+      "Ada Resident");
+    NarrowPanelPlan plan = canonicalNarrowPanelPlan(300);
+    ck("c638 canonical plan ok",
+      validateNarrowPanelPlan(plan) == NarrowVerdict::Ok
+        ? 1 : 0, 1);
+    plan = canonicalNarrowPanelPlan(300);
+    plan.header.nameWeightedSibling = true;
+    ck("c638 weighted sibling refused",
+      validateNarrowPanelPlan(plan) ==
+        NarrowVerdict::NameWeightedSibling ? 1 : 0, 1);
+    plan = canonicalNarrowPanelPlan(300);
+    plan.header.stacked = false;
+    ck("c638 side-by-side refused",
+      validateNarrowPanelPlan(plan) ==
+        NarrowVerdict::NameWeightedSibling ? 1 : 0, 1);
+    plan = canonicalNarrowPanelPlan(300);
+    plan.header.nameMaxLines = 0;
+    ck("c638 multiline name refused",
+      validateNarrowPanelPlan(plan) ==
+        NarrowVerdict::NameMultiLineWrap ? 1 : 0, 1);
+    plan = canonicalNarrowPanelPlan(300);
+    plan.header.actionsFlowUnderneath = false;
+    ck("c638 inline actions refused",
+      validateNarrowPanelPlan(plan) ==
+        NarrowVerdict::ActionsInlineStarvingName ? 1 : 0,
+      1);
+    plan = canonicalNarrowPanelPlan(300);
+    plan.scrollDecidedByWindowWidth = true;
+    ck("c638 window-width decision refused",
+      validateNarrowPanelPlan(plan) ==
+        NarrowVerdict::WindowWidthDecision ? 1 : 0, 1);
+    plan = canonicalNarrowPanelPlan(300);
+    plan.segmented.labelsWhole = false;
+    ck("c638 ellipsized scroll labels refused",
+      validateNarrowPanelPlan(plan) ==
+        NarrowVerdict::LabelsEllipsizedInScroll ? 1 : 0, 1);
+    plan = canonicalNarrowPanelPlan(300);
+    plan.segmented.itemsWeighted = true;
+    ck("c638 weighted scroll items refused",
+      validateNarrowPanelPlan(plan) ==
+        NarrowVerdict::ItemsWeightedInScroll ? 1 : 0, 1);
+    plan = canonicalNarrowPanelPlan(300);
+    plan.header.nameWeightedSibling = true;
+    plan.scrollDecidedByWindowWidth = true;
+    ck("c638 header verdict first",
+      validateNarrowPanelPlan(plan) ==
+        NarrowVerdict::NameWeightedSibling ? 1 : 0, 1);
+    ck("c638 self-check", friendsNarrowOk638() ? 1 : 0, 1);
+    int64_t v = -1;
+    ck("c638 abi cycle rc",
+      lp_c638_friendsnarrow_constant(1, &v), LP_OK);
+    ck("c638 abi cycle", v, 638);
+    ck("c638 abi width rc",
+      lp_c638_friendsnarrow_constant(3, &v), LP_OK);
+    ck("c638 abi width", v, 360);
+    ck("c638 abi min width rc",
+      lp_c638_friendsnarrow_constant(4, &v), LP_OK);
+    ck("c638 abi min width", v, 64);
+    ck("c638 abi bad",
+      lp_c638_friendsnarrow_constant(99, &v),
+      LP_INVALID_ARGUMENT);
+    ck("c638 abi null",
+      lp_c638_friendsnarrow_constant(0, nullptr),
+      LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c638 abi string rc",
+      lp_c638_friendsnarrow_string(2, &str), LP_OK);
+    cks("c638 abi string doc", str,
+      "docs/C638-FRIENDS-NARROW-PANEL-PARAMETERS.md");
+    ck("c638 abi string bad",
+      lp_c638_friendsnarrow_string(9, &str),
+      LP_INVALID_ARGUMENT);
+    int32_t d = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c638 abi decision rc",
+        lp_c638_friendsnarrow_decision(k, &d), LP_OK);
+      ck("c638 abi decision", d, 1); }
+    ck("c638 abi decision bad",
+      lp_c638_friendsnarrow_decision(9, &d),
+      LP_INVALID_ARGUMENT);
+    ck("c638 abi plan all",
+      lp_c638_friendsnarrow_plan(1,1,1,1,1,1,1,1,1,1,&d),
+      LP_OK);
+    ck("c638 abi plan all val", d, 1);
+    ck("c638 abi plan missing",
+      lp_c638_friendsnarrow_plan(1,1,1,1,1,1,1,1,1,0,&d),
+      LP_OK);
+    ck("c638 abi plan missing val", d, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;
