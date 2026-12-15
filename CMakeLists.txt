@@ -4295,3 +4295,10 @@ add_executable(effects_budgets_harness
     tools/effects_budgets_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(effects_budgets_harness PRIVATE include)
+
+# canonical_string_catalogs_harness — mirror cycle 599:
+# Android PR #773 canonical string-catalog ordering. Qt-free.
+add_executable(canonical_string_catalogs_harness
+    tools/canonical_string_catalogs_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(canonical_string_catalogs_harness PRIVATE include)
