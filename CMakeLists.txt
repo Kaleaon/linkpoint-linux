@@ -4351,3 +4351,10 @@ add_executable(world_tools_harness
     tools/world_tools_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(world_tools_harness PRIVATE include)
+
+# daily_driver_localization_ratchet_harness — mirror cycle 608:
+# Apple PR #187 daily-driver localization ratchet. Qt-free.
+add_executable(daily_driver_localization_ratchet_harness
+    tools/daily_driver_localization_ratchet_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(daily_driver_localization_ratchet_harness PRIVATE include)
