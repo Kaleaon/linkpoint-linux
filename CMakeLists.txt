@@ -4302,3 +4302,10 @@ add_executable(canonical_string_catalogs_harness
     tools/canonical_string_catalogs_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(canonical_string_catalogs_harness PRIVATE include)
+
+# publish_verify_fixes_harness — mirror cycle 600:
+# Android eddd26e6 Publish-verify fixes. Qt-free.
+add_executable(publish_verify_fixes_harness
+    tools/publish_verify_fixes_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(publish_verify_fixes_harness PRIVATE include)

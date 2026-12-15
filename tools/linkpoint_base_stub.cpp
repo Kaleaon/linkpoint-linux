@@ -147,6 +147,7 @@
 #include "linkpoint_linux/PlanetRenderBudgets.h"
 #include "linkpoint_linux/EffectsBudgets.h"
 #include "linkpoint_linux/CanonicalStringCatalogs.h"
+#include "linkpoint_linux/PublishVerifyFixes.h"
 
 #include <algorithm>
 #include <cctype>
@@ -54232,3 +54233,8 @@ LpStatus lp_c599_canonicalcatalogs_constant(int32_t index,int64_t*out){if(!out)r
 LpStatus lp_c599_canonicalcatalogs_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/CanonicalStringCatalogs.h","canonical_string_catalogs_harness","docs/C599-CANONICAL-STRING-CATALOGS-PARAMETERS.md","catalog_sort_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c599_canonicalcatalogs_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::canonicalcatalogs;switch(kind){case 0:{std::vector<Entry> v={{"","z_last"},{"","a_brand"}};auto s=canonicalOrder(v);*out=(s[0].key=="a_brand"&&fixIdempotent(v))?1:0;return LP_OK;}case 1:{*out=(discover({"linkpoint_ja.ts","linkpoint_en.ts","linkpoint_night.ts"}).size()==2&&isCatalogFilename("linkpoint_pt_BR.ts"))?1:0;return LP_OK;}case 2:{CatalogState f;f.canonicalFormat=false;*out=(!checkPasses(f)&&needsFix(f)&&planRun({},false).exitCode==1)?1:0;return LP_OK;}case 3:{*out=defectsNotCopied()?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c599_canonicalcatalogs_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::canonicalcatalogs::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+LpStatus lp_c600_publishverify_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={24,600,75,60,11,6,4,66};if(index<0||index>=8)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c600_publishverify_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/PublishVerifyFixes.h","publish_verify_fixes_harness","docs/C600-PUBLISH-VERIFY-FIXES-PARAMETERS.md","publish_verify_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c600_publishverify_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::publishverify;switch(kind){case 0:{CensusHeader h;h.titleWidthPx=200;h.chipsWidthPx=300;h.availableWidthPx=320;auto p=censusPlan(h);*out=(p.stacked&&!p.horizontalScroll&&p.wraps)?1:0;return LP_OK;}case 1:{ToggleChip c;c.active=true;c.actionLabel="Beacon";*out=(chipChecked(c)&&chipConsistent(c)&&!chipToggled(c).active)?1:0;return LP_OK;}case 2:{auto s=textBox("0123456789x",10,"too long");*out=(s.overLimit&&textBoxConsistent(s)&&s.errorLineCount==1)?1:0;return LP_OK;}case 3:{*out=(defectsNotCopied()&&awaitConsistent(awaitPlan()))?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c600_publishverify_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::publishverify::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
