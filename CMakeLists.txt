@@ -4323,3 +4323,10 @@ add_executable(platform_floor_harness
     tools/platform_floor_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(platform_floor_harness PRIVATE include)
+
+# viewport_host_harness — mirror cycle 604:
+# Apple PR #208 viewport host. Qt-free.
+add_executable(viewport_host_harness
+    tools/viewport_host_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(viewport_host_harness PRIVATE include)

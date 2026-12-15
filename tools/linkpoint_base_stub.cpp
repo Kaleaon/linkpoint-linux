@@ -150,6 +150,7 @@
 #include "linkpoint_linux/PublishVerifyFixes.h"
 #include "linkpoint_linux/OfflinePresenceOrder.h"
 #include "linkpoint_linux/PlatformFloor.h"
+#include "linkpoint_linux/ViewportHost.h"
 
 #include <algorithm>
 #include <cctype>
@@ -54250,3 +54251,8 @@ LpStatus lp_c602_platformfloor_constant(int32_t index,int64_t*out){if(!out)retur
 LpStatus lp_c602_platformfloor_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/PlatformFloor.h","platform_floor_harness","docs/C602-PLATFORM-FLOOR-PARAMETERS.md","platform_floor_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c602_platformfloor_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::platformfloor;Host h;h.qt={6,5};h.cxx=17;h.arch=Arch::X64;switch(kind){case 0:{Gate g=evaluate(h);*out=(g.admitted&&gateConsistent(g)&&guaranteed(Guaranteed::QtWidgets,g))?1:0;return LP_OK;}case 1:{h.qt={5,15};Gate g=evaluate(h);*out=(!g.admitted&&g.refusal==Refusal::QtTooOld&&g.missing=="Qt 6")?1:0;return LP_OK;}case 2:{h.qt={-1,-1};*out=(evaluate(h).refusal==Refusal::QtUnknown&&!optionalUsable(true,evaluate(h)))?1:0;return LP_OK;}case 3:{RaisePlan p;p.tableUpdated=p.readmeUpdated=p.packagingUpdated=p.shimAuditDone=p.userNotice=p.belowFloorVector=true;*out=(raiseOk(p)&&defectsNotCopied())?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c602_platformfloor_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::platformfloor::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
+
+LpStatus lp_c604_viewporthost_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,604,20,1249,3700,64,256,4,192};if(index<0||index>=9)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c604_viewporthost_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ViewportHost.h","viewport_host_harness","docs/C604-VIEWPORT-HOST-PARAMETERS.md","viewport_host_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c604_viewporthost_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::viewporthost;switch(kind){case 0:{*out=(stackAllowed(Stack::UnifiedHost)&&!stackAllowed(Stack::LegacyWorldViewport)&&shouldRecreate({Backend::FilamentVulkan,1},{Backend::GlFallback,1}))?1:0;return LP_OK;}case 1:{*out=(terrainRebuild({1,10},{1,11})&&clampCells(999)==64&&applyWaterHeight(20.0,21.0)==21.0)?1:0;return LP_OK;}case 2:{*out=(primAdmit(false,256,256)==Admit::RefusedPinned&&uploadsThisFrame(99)==4&&textureEvictSafe(false,true)&&!textureEvictSafe(true,true))?1:0;return LP_OK;}case 3:{SceneSync s=regionChanged({1,50});*out=(s.objects==0&&!acceptUpdate(s,1)&&graphicsValid({2,true,2})&&defectsNotCopied())?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c604_viewporthost_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=linkpoint::viewporthost::planOk(a!=0,b!=0,c!=0,d!=0,e!=0,f!=0,g!=0,h!=0,i!=0,j!=0)?1:0;return LP_OK;}
