@@ -296,21 +296,36 @@ int main(int argc, char* argv[]) {
 
     QObject::connect(&dialog, &linkpoint::LoginDialog::loginRequested,
                      &session, &linkpoint::SessionController::login);
+    // Cycle 620 (C.42 single owner): busy/loginError are
+    // controller-owned observed state; the dialog is a
+    // bound projection, re-derived from the owner's
+    // latest value (restart replays latest only). The
+    // three scattered reset handlers are gone -- the
+    // owner resets on success/logout itself.
+    auto projectAttempt = [&] {
+        dialog.setBusy(session.isBusy());
+        if (session.loginError().isEmpty())
+            dialog.clearError();
+        else
+            dialog.showError(session.loginError());
+    };
+    QObject::connect(&session,
+                     &linkpoint::SessionController::busyChanged,
+                     &dialog, [&](bool) { projectAttempt(); });
+    QObject::connect(&session,
+                     &linkpoint::SessionController::loginErrorChanged,
+                     &dialog,
+                     [&](const QString&) { projectAttempt(); });
+    projectAttempt();  // seed from owner's latest
     QObject::connect(&session, &linkpoint::SessionController::loginFailed,
                      &dialog, [&](const QString& message, const QString& code) {
+                         Q_UNUSED(message);  // error via property
                          Q_UNUSED(code);
                          dialog.clearPassword();
-                         dialog.showError(message);
                      });
     QObject::connect(&session, &linkpoint::SessionController::loginSucceeded,
                      &dialog, [&](const linkpoint::SessionInfo& info) {
                          Q_UNUSED(info);  // title via property
-                         // Reset busy/error/password: busy
-                         // previously stayed true after
-                         // success, so the dialog shown on
-                         // logout could never log in again.
-                         dialog.setBusy(false);
-                         dialog.clearError();
                          dialog.clearPassword();
                          dialog.accept();
                          window.show();
@@ -349,9 +364,9 @@ int main(int argc, char* argv[]) {
         });
     QObject::connect(&session, &linkpoint::SessionController::loggedOut,
                      &dialog, [&] {
-                         // Title/status already reset via
-                         // displayNameChanged/loggedInChanged.
-                         dialog.setBusy(false);
+                         // Title/status/busy/error already
+                         // reset via the owner's NOTIFYs
+                         // (c620: no stale error survives).
                          window.hide();
                          dialog.show();
                      });

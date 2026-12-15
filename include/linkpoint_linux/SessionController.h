@@ -76,6 +76,16 @@ class SessionController : public QObject {
                NOTIFY agentIdChanged)
     Q_PROPERTY(qint64 sessionEpoch READ sessionEpoch
                NOTIFY sessionEpochChanged)
+    // Cycle 620 (design D693 App. C.42): single owner.
+    // busy/loginError belong to the attempt owner
+    // (this controller), observed -- not dialog-owned
+    // copies reset by scattered handlers, and not a
+    // one-shot signal a stopped listener would miss.
+    // Reset on success and on logout; the dialog is a
+    // bound projection of these.
+    Q_PROPERTY(bool busy READ isBusy NOTIFY busyChanged)
+    Q_PROPERTY(QString loginError READ loginError
+               NOTIFY loginErrorChanged)
 
 public:
     explicit SessionController(QObject* parent = nullptr);
@@ -89,6 +99,8 @@ public:
         return m_loggedIn ? m_session.agentId : QString();
     }
     qint64 sessionEpoch() const { return m_sessionEpoch; }
+    bool isBusy() const { return m_busy; }
+    QString loginError() const { return m_loginError; }
     const SessionInfo& session() const { return m_session; }
 
     // Platform strings sent with every login (LoginRequest.platform /
@@ -122,6 +134,8 @@ signals:
     void displayNameChanged(const QString& displayName);
     void agentIdChanged(const QString& agentId);
     void sessionEpochChanged(qint64 sessionEpoch);
+    void busyChanged(bool busy);
+    void loginErrorChanged(const QString& error);
     void loginSucceeded(const SessionInfo& session);
     void loginFailed(const QString& message, const QString& code);
     void loggedOut();
@@ -135,8 +149,16 @@ signals:
 
 private:
     void setSession(const SessionInfo& session);
+    void setBusy(bool busy);
+    void setLoginError(const QString& error);
 
     bool m_loggedIn = false;
+    bool m_busy = false;
+    QString m_loginError;
+    // Attempt generation (c620): advanced on every
+    // start and on logout/cancel; a completion for a
+    // superseded generation is dropped, never applied.
+    qint64 m_attempt = 0;
     qint64 m_sessionEpoch = 0;
     SessionInfo m_session;
     QString m_platformVersion;

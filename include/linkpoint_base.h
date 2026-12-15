@@ -64009,6 +64009,11 @@ LpStatus lp_c619_rezunpack_constant(int32_t index,int64_t*out);
 LpStatus lp_c619_rezunpack_string(int32_t index,const char**out);
 LpStatus lp_c619_rezunpack_decision(int32_t kind,int32_t*out);
 LpStatus lp_c619_rezunpack_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+/* Mirror cycle 620: state ownership (D693 App. C.42) -- controller-owned busy/loginError, attempt generation. */
+LpStatus lp_c620_stateownership_constant(int32_t index,int64_t*out);
+LpStatus lp_c620_stateownership_string(int32_t index,const char**out);
+LpStatus lp_c620_stateownership_decision(int32_t kind,int32_t*out);
+LpStatus lp_c620_stateownership_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 }
 #endif
 

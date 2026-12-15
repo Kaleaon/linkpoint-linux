@@ -218,8 +218,8 @@ int main() {
      main.find("SessionController::displayNameChanged") !=
        std::string::npos, 1);
   ck("c616 main resets busy on success",
-     main.find("dialog.setBusy(false)") !=
-       std::string::npos, 1);
+     main.find("dialog.setBusy(session.isBusy())") !=
+       std::string::npos, 1);  // c620: owner projection
   ck("c616 main clears password",
      main.find("dialog.clearPassword()") !=
        std::string::npos, 1);
@@ -478,6 +478,93 @@ int main() {
   ck("c618 abi decision bad",lp_c618_accountswitch_decision(99,&d)!=LP_OK,1);
   ck("c618 abi plan ok",lp_c618_accountswitch_plan(1,1,1,1,1,1,1,1,0,0,&d)==LP_OK&&d==1,1);
   ck("c618 abi plan blocked",lp_c618_accountswitch_plan(0,1,1,1,1,1,1,1,0,0,&d)==LP_OK&&d==0,1);
+  /* D-C620 state ownership (App. C.42) */
+  { AttemptState s;
+    ck("c620 idle can start",attemptCanStart(s),1);
+    ck("c620 idle not busy",s.busy,0);
+    auto run=attemptStarted(s);
+    ck("c620 started busy",run.busy,1);
+    ck("c620 started error clear",run.error.empty(),1);
+    ck("c620 generation advanced",run.generation,s.generation+1);
+    ck("c620 busy cannot start",attemptCanStart(run),0);
+    auto refused=attemptStarted(run);
+    ck("c620 refused start no-op gen",refused.generation,run.generation);
+    ck("c620 refused start still busy",refused.busy,1);
+    ck("c620 current completion accepted",attemptCompletionAccepted(run,run.generation),1);
+    ck("c620 stale completion rejected",attemptCompletionAccepted(run,run.generation-1),0);
+    ck("c620 future completion rejected",attemptCompletionAccepted(run,run.generation+1),0);
+    auto okS=attemptSucceeded(run,run.generation);
+    ck("c620 success busy reset",okS.busy,0);
+    ck("c620 success error reset",okS.error.empty(),1);
+    auto bad=attemptFailed(run,run.generation,"grid down");
+    ck("c620 failure busy reset",bad.busy,0);
+    ck("c620 failure error observed",bad.error=="grid down",1);
+    auto retry=attemptStarted(bad);
+    ck("c620 retry clears error",retry.error.empty(),1);
+    ck("c620 retry busy",retry.busy,1);
+    auto cancelled=attemptCancelled(run);
+    ck("c620 logout busy reset",cancelled.busy,0);
+    ck("c620 logout error reset",cancelled.error.empty(),1);
+    ck("c620 logout advances gen",cancelled.generation,run.generation+1);
+    ck("c620 late completion dropped",attemptCompletionAccepted(cancelled,run.generation),0);
+    ck("c620 late success no resurrect",attemptSucceeded(cancelled,run.generation).busy,0);
+    ck("c620 late failure no error",attemptFailed(cancelled,run.generation,"x").error.empty(),1);
+    AttemptState err; err.error="stale";
+    ck("c620 cancel clears stale error",attemptCancelled(err).error.empty(),1);
+    AttemptState sat; sat.generation=9223372036854775807LL;
+    ck("c620 gen saturates",attemptCancelled(sat).generation==9223372036854775807LL,1);
+  }
+  ck("c620 stopped silent",collectionDelivery(false,false)==Delivery::Silent,1);
+  ck("c620 stopped oneshot lost named",collectionDelivery(false,true)==Delivery::OneShotLost,1);
+  ck("c620 collecting latest",collectionDelivery(true,false)==Delivery::LatestOnly,1);
+  ck("c620 collecting oneshot delivered",collectionDelivery(true,true)==Delivery::LatestOnly,1);
+  ck("c620 restart no backlog",restartReplaysBacklog(),0);
+  ck("c620 presentation no focus delivered",presentationDelivered(true,false),1);
+  ck("c620 presentation with focus delivered",presentationDelivered(true,true),1);
+  ck("c620 focus alone presents nothing",presentationDelivered(false,true),0);
+  ck("c620 no change no presentation",presentationDelivered(false,false),0);
+  ck("c620 focusAlonePresents false",focusAlonePresents(),0);
+  ck("c620 inventory 16",linuxProperties620().size(),16);
+  ck("c620 bindings 16",linuxBindings620().size(),16);
+  ck("c620 binding audit",bindingAuditOk(linuxProperties620(),linuxBindings620()),1);
+  ck("c620 stateOwnershipOk",stateOwnershipOk(),1);
+  { auto bs=linuxBindings620(); bs.pop_back();
+    ck("c620 unbound loginError fails",bindingAuditOk(linuxProperties620(),bs),0); }
+  for(auto& pr: linuxProperties620()){
+    ck("c620 prop valid",propertyValid(pr),1);
+    ck("c620 prop ui-read notified guarded",pr.uiRead&&pr.hasNotify&&pr.equalityGuarded,1);
+  }
+  ck("c620 busy privateset",linuxProperties620()[14].access==Access::PrivateSet,1);
+  ck("c620 loginError privateset",linuxProperties620()[15].access==Access::PrivateSet,1);
+  { std::string sc=slurp("include/linkpoint_linux/SessionController.h");
+    ck("c620 busy property",sc.find("Q_PROPERTY(bool busy READ isBusy")!=std::string::npos,1);
+    ck("c620 loginError property",sc.find("Q_PROPERTY(QString loginError")!=std::string::npos,1);
+    std::string scc=slurp("src/SessionController.cpp");
+    ck("c620 busy guard",scc.find("if (m_busy) return;")!=std::string::npos,1);
+    ck("c620 attempt capture",scc.find("const qint64 attempt = ++m_attempt;")!=std::string::npos,1);
+    ck("c620 stale completion drop",scc.find("if (attempt != m_attempt || !m_busy) return;")!=std::string::npos,1);
+    ck("c620 logout cancels attempt",scc.find("++m_attempt;")!=std::string::npos,1);
+    ck("c620 error observed set",scc.find("setLoginError(message);")!=std::string::npos,1);
+    ck("c620 busy equality guard",scc.find("if (m_busy == busy) return;")!=std::string::npos,1);
+    ck("c620 main busy binding",main.find("SessionController::busyChanged")!=std::string::npos,1);
+    ck("c620 main error binding",main.find("SessionController::loginErrorChanged")!=std::string::npos,1);
+    ck("c620 main projection seed",main.find("projectAttempt();  // seed")!=std::string::npos,1);
+    ck("c620 main no scattered reset",main.find("dialog.setBusy(false)")==std::string::npos,1);
+    std::string ldc=slurp("src/LoginDialog.cpp");
+    ck("c620 dialog no busy write on click",ldc.find("setBusy(true)")==std::string::npos,1);
+    ck("c620 dialog error no busy mask",ldc.find("setBusy(false)")==std::string::npos,1);
+  }
+  ck("c620 abi constant cycle",lp_c620_stateownership_constant(1,&c)==LP_OK&&c==620,1);
+  ck("c620 abi constant inventory",lp_c620_stateownership_constant(5,&c)==LP_OK&&c==16,1);
+  ck("c620 abi constant bad",lp_c620_stateownership_constant(99,&c)!=LP_OK,1);
+  ck("c620 abi constant null",lp_c620_stateownership_constant(0,nullptr)!=LP_OK,1);
+  ck("c620 abi string harness",lp_c620_stateownership_string(1,&str)==LP_OK&&std::string(str)=="observable_migration_harness",1);
+  ck("c620 abi string bad",lp_c620_stateownership_string(99,&str)!=LP_OK,1);
+  for(int k=0;k<4;k++)
+    ck("c620 abi decision",lp_c620_stateownership_decision(k,&d)==LP_OK&&d==1,1);
+  ck("c620 abi decision bad",lp_c620_stateownership_decision(99,&d)!=LP_OK,1);
+  ck("c620 abi plan ok",lp_c620_stateownership_plan(1,1,1,1,1,1,1,1,0,0,&d)==LP_OK&&d==1,1);
+  ck("c620 abi plan blocked",lp_c620_stateownership_plan(0,1,1,1,1,1,1,1,0,0,&d)==LP_OK&&d==0,1);
   std::printf("observable_migration: %d [ok], %d [FAIL]\n", ok, fail);
   return fail ? 1 : 0;
 }

@@ -517,5 +517,156 @@ inline bool accountSwitchOk() {
          !voiceReconnectEnabled(false, false, true) &&
          !voiceAnnounceOnce(false, false, true);
 }
+/* D-C620-1: state ownership (design D693 App. C.42).
+ * One owner per state: the login attempt's busy/error
+ * belong to SessionController (the attempt owner), not
+ * the dialog (a projection). Before c620 busy/error
+ * lived in LoginDialog, reset by three separate main
+ * handlers; the controller had no busy guard, so a
+ * second login() raced the first, an in-flight
+ * completion after logout resurrected the session, and
+ * error was never cleared on logout. Rules: start only
+ * when not busy (a refused start changes nothing);
+ * every start/logout advances the attempt generation;
+ * a completion is accepted only for the current
+ * generation (a superseded/cancelled completion is
+ * dropped, never applied -- the named one-shot loss);
+ * busy/error reset on success AND on logout; error is
+ * observed state on the owner, not only a one-shot
+ * signal a stopped listener would miss. Derived
+ * values stay recomputed (c617/c618) and equal values
+ * suppress NOTIFY/rebuild (c615/c618) -- pinned, not
+ * re-stored here. */
+struct AttemptState {
+  bool busy = false;
+  std::string error;
+  long long generation = 0;
+};
+inline bool attemptCanStart(const AttemptState& s) {
+  return !s.busy;
+}
+inline AttemptState attemptStarted(AttemptState s) {
+  if (!attemptCanStart(s)) return s;  // refused: no-op
+  s.busy = true;
+  s.error.clear();
+  if (s.generation < 9223372036854775807LL)
+    ++s.generation;
+  return s;
+}
+inline bool attemptCompletionAccepted(
+    const AttemptState& s, long long attempt) {
+  return s.busy && attempt == s.generation;
+}
+inline AttemptState attemptSucceeded(
+    AttemptState s, long long attempt) {
+  if (!attemptCompletionAccepted(s, attempt)) return s;
+  s.busy = false;
+  s.error.clear();  // reset on success
+  return s;
+}
+inline AttemptState attemptFailed(
+    AttemptState s, long long attempt,
+    const std::string& error) {
+  if (!attemptCompletionAccepted(s, attempt)) return s;
+  s.busy = false;
+  s.error = error;  // observed until next start/logout
+  return s;
+}
+inline AttemptState attemptCancelled(AttemptState s) {
+  // Logout (even with no session, while busy): cancel
+  // the attempt so its late completion is dropped, and
+  // reset busy/error -- no stale snapshot past logout.
+  s.busy = false;
+  s.error.clear();
+  if (s.generation < 9223372036854775807LL)
+    ++s.generation;
+  return s;
+}
+/* D-C620-2: lifecycle-gated collection. A stopped
+ * collector is silent (no delivery, no queue); on
+ * restart it replays the LATEST value only, re-derived
+ * from the owner's current state -- never a backlog.
+ * One-shot events emitted while stopped are lost, and
+ * that loss is named here, not papered over: anything
+ * the UI must not miss therefore lives in observed
+ * state (busy/error/loggedIn), with one-shots only as
+ * wake-ups. Qt form: disconnect on hide, reconnect +
+ * re-derive from properties on show. */
+enum class Delivery { Silent, LatestOnly, OneShotLost };
+inline Delivery collectionDelivery(bool collecting,
+                                   bool oneShot) {
+  if (collecting) return Delivery::LatestOnly;
+  return oneShot ? Delivery::OneShotLost
+                 : Delivery::Silent;
+}
+inline bool restartReplaysBacklog() { return false; }
+/* D-C620-3: presentation is observed, never masked by
+ * imperative focus. An observed presentation change
+ * (error shown, dialog presented) is delivered whether
+ * or not a focus request accompanies it; focus may
+ * follow presentation, it never suppresses it, and a
+ * focus request alone presents nothing. */
+inline bool presentationDelivered(bool observedChange,
+                                  bool /*focusRequest*/) {
+  return observedChange;
+}
+inline bool focusAlonePresents() { return false; }
+/* D-C620-4: inventory 14 + busy + loginError = 16,
+ * claimed == actual, all bound. Dialog busy/error stay
+ * as the bound projection of the controller owner. */
+inline const std::vector<Property>& linuxProperties620() {
+  static const std::vector<Property> ps = [] {
+    std::vector<Property> v = linuxProperties618();
+    v.push_back({"busy", PropKind::Observed,
+                 Access::PrivateSet, true, true, true});
+    v.push_back({"loginError", PropKind::Observed,
+                 Access::PrivateSet, true, true, true});
+    return v;
+  }();
+  return ps;
+}
+inline const std::vector<Binding>& linuxBindings620() {
+  static const std::vector<Binding> bs = [] {
+    std::vector<Binding> v = linuxBindings618();
+    v.push_back({"busy",
+                 "main dialog busy projection"});
+    v.push_back({"loginError",
+                 "main dialog error projection"});
+    return v;
+  }();
+  return bs;
+}
+inline bool stateOwnershipOk() {
+  AttemptState s;
+  const AttemptState run = attemptStarted(s);
+  const AttemptState refused = attemptStarted(run);
+  const AttemptState cancelled = attemptCancelled(run);
+  return run.busy && run.error.empty() &&
+         refused.generation == run.generation &&
+         attemptCompletionAccepted(run, run.generation) &&
+         !attemptCompletionAccepted(
+             cancelled, run.generation) &&
+         attemptSucceeded(run, run.generation)
+             .error.empty() &&
+         !attemptSucceeded(run, run.generation).busy &&
+         attemptFailed(run, run.generation, "no")
+                 .error == "no" &&
+         cancelled.error.empty() && !cancelled.busy &&
+         collectionDelivery(false, false) ==
+             Delivery::Silent &&
+         collectionDelivery(false, true) ==
+             Delivery::OneShotLost &&
+         collectionDelivery(true, true) ==
+             Delivery::LatestOnly &&
+         !restartReplaysBacklog() &&
+         presentationDelivered(true, false) &&
+         presentationDelivered(true, true) &&
+         !presentationDelivered(false, true) &&
+         !focusAlonePresents() &&
+         linuxProperties620().size() == 16 &&
+         linuxBindings620().size() == 16 &&
+         bindingAuditOk(linuxProperties620(),
+                        linuxBindings620());
+}
 }  // namespace linkpoint::observable
 #endif

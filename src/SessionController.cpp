@@ -54,7 +54,26 @@ SessionController::SessionController(QObject* parent)
     , m_platformVersion(readPlatformVersion())
     , m_deviceId(loadOrCreateDeviceId()) {}
 
+void SessionController::setBusy(bool busy) {
+    if (m_busy == busy) return;  // equal: no rebuild
+    m_busy = busy;
+    emit busyChanged(busy);
+}
+
+void SessionController::setLoginError(const QString& error) {
+    if (m_loginError == error) return;
+    m_loginError = error;
+    emit loginErrorChanged(error);
+}
+
 void SessionController::login(const LoginForm& form) {
+    // Single owner (c620): a second start while busy is
+    // refused outright -- concurrent attempts racing to
+    // overwrite the session is the defect this closes.
+    if (m_busy) return;
+    const qint64 attempt = ++m_attempt;
+    setLoginError(QString());
+    setBusy(true);
     // lp_login blocks on the grid: run it off the UI thread. The
     // password is copied into the request here and the form's copy is
     // the caller's to clear; nothing is retained after the attempt.
@@ -118,13 +137,25 @@ void SessionController::login(const LoginForm& form) {
     connect(watcher, &QFutureWatcher<LpLoginResult>::finished, this, [=] {
         const LpLoginResult r = watcher->result();
         watcher->deleteLater();
+        // Superseded/cancelled attempt (logout during
+        // flight): drop the completion, never apply it
+        // -- no session resurrection past logout (c620).
+        if (attempt != m_attempt || !m_busy) return;
         if (r.circuit_code == -1) {
             const QString packed = QString::fromUtf8(r.message);
             const int sep = packed.indexOf('|');
-            emit loginFailed(sep >= 0 ? packed.mid(sep + 1) : packed,
+            const QString message =
+                sep >= 0 ? packed.mid(sep + 1) : packed;
+            setBusy(false);
+            setLoginError(message);  // observed on owner
+            emit loginFailed(message,
                              sep >= 0 ? packed.left(sep) : QString("login_failed"));
             return;
         }
+        // Reset busy/error on success, before the
+        // session projections re-derive (c620).
+        setBusy(false);
+        setLoginError(QString());
         SessionInfo s;
         s.agentId = QString::fromUtf8(r.agent_id);
         s.sessionId = QString::fromUtf8(r.session_id);
@@ -149,6 +180,14 @@ void SessionController::login(const LoginForm& form) {
 }
 
 void SessionController::logout() {
+    // Cancel any in-flight attempt even with no session
+    // yet, and reset busy/error (c620): before this, an
+    // attempt completing after logout resurrected the
+    // session and a stale error survived onto the
+    // re-shown dialog.
+    ++m_attempt;
+    setBusy(false);
+    setLoginError(QString());
     if (!m_loggedIn) return;
     lp_logout();
     const QString wasDisplayName = displayName();

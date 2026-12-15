@@ -94,8 +94,9 @@ void LoginDialog::buildUi() {
     setTabOrder(m_startBox, m_loginButton);
 
     connect(m_loginButton, &QPushButton::clicked, this, [this] {
-        clearError();
-        setBusy(true);
+        // busy/error are controller-owned (c620); this
+        // dialog only projects them via main's binding.
+        // Writing them here was the second owner.
         saveRemembered();
         emit loginRequested(form());
     });
@@ -138,7 +139,9 @@ void LoginDialog::showError(const QString& message) {
         emit errorMessageChanged(message);
     }
     m_errorLabel->setVisible(!message.isEmpty());
-    setBusy(false);
+    // No busy reset here (c620): busy is the
+    // controller's, projected in -- error presentation
+    // must not mask or mutate attempt state.
 }
 
 void LoginDialog::clearError() {
