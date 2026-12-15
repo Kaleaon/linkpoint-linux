@@ -1,5 +1,6 @@
 /* Mirror cycle 512 harness: PR #382 background notifications. */
 #include "linkpoint_linux/BackgroundNotifications.h"
+#include "linkpoint_linux/NotificationCategorySettings.h"
 #include "linkpoint_base.h"
 #include <cstdio>
 #include <cstring>
@@ -197,6 +198,100 @@ int main() {
   { int32_t out = 0;
     ck("abi plan", lp_c512_notify_plan(1,0,1,1,1,1,1,1,1,1,&out) == LP_OK &&
        out == 1); }
+
+  /* C622 notification-category settings */
+  { using namespace linkpoint::notifycat;
+    ck("c622 cycle", kCycle == 622);
+    ck("c622 four categories", kCategoryCount == 4);
+    ck("c622 origin base len", std::strlen(kOriginBase) == 40);
+    ck("c622 origin head len", std::strlen(kOriginHead) == 40);
+    auto keys = categoryKeys();
+    ck("c622 keys order", keys.size() == 4 && keys[0] == "notify_private_im" &&
+       keys[1] == "notify_group_chat" && keys[2] == "notify_local_chat" &&
+       keys[3] == "notify_world_alerts");
+    ck("c622 legacy key", std::strcmp(kLegacyKey, "notify_im_group") == 0);
+    ck("c622 keyFor world", std::strcmp(keyFor(Category::WorldAlerts),
+       "notify_world_alerts") == 0);
+    ck("c622 defaults", defaultFor(Category::PrivateIm) &&
+       defaultFor(Category::GroupChat) && !defaultFor(Category::LocalChat) &&
+       defaultFor(Category::WorldAlerts));
+    Stored empty; auto d = resolve(empty);
+    ck("c622 empty defaults", d.privateIm && d.groupChat && !d.localChat &&
+       d.worldAlerts);
+    ck("c622 empty provenance", d.privateProv == Provenance::Default &&
+       d.worldProv == Provenance::Default);
+    ck("c622 empty active 3", d.activeCount() == 3);
+    ck("c622 empty legacy derived", d.legacyDerived());
+    Stored legacyOff; legacyOff.legacyImGroup = false;
+    auto l = resolve(legacyOff);
+    ck("c622 legacy off inherits", !l.privateIm && !l.groupChat);
+    ck("c622 legacy provenance", l.privateProv == Provenance::Legacy &&
+       l.groupProv == Provenance::Legacy);
+    ck("c622 legacy does not leak local/world", !l.localChat && l.worldAlerts &&
+       l.localProv == Provenance::Default);
+    ck("c622 legacy off active 1", l.activeCount() == 1);
+    Stored mixed; mixed.legacyImGroup = false; mixed.privateIm = true;
+    mixed.worldAlerts = false; mixed.localChat = true;
+    auto m = resolve(mixed);
+    ck("c622 explicit wins over legacy", m.privateIm && !m.groupChat);
+    ck("c622 explicit provenance", m.privateProv == Provenance::Explicit &&
+       m.groupProv == Provenance::Legacy);
+    ck("c622 explicit local/world", m.localChat && !m.worldAlerts);
+    ck("c622 mixed active 2", m.activeCount() == 2);
+    auto noop = setCategory(d, Category::PrivateIm, true);
+    ck("c622 noop equality guard", !noop.changed && !noop.persistOwnKey &&
+       !noop.writeLegacy && !noop.notify);
+    auto off1 = setCategory(d, Category::PrivateIm, false);
+    ck("c622 toggle persists own key", off1.changed && off1.persistOwnKey &&
+       off1.notify && !off1.next.privateIm);
+    ck("c622 toggle provenance explicit",
+       off1.next.privateProv == Provenance::Explicit);
+    ck("c622 OR unchanged no legacy write", !off1.writeLegacy &&
+       off1.legacyValue);
+    auto off2 = setCategory(off1.next, Category::GroupChat, false);
+    ck("c622 OR falls writes legacy", off2.writeLegacy && !off2.legacyValue);
+    auto on1 = setCategory(off2.next, Category::GroupChat, true);
+    ck("c622 OR rises writes legacy", on1.writeLegacy && on1.legacyValue);
+    auto local = setCategory(d, Category::LocalChat, true);
+    ck("c622 local toggle no legacy write", local.changed &&
+       !local.writeLegacy && local.next.activeCount() == 4);
+    auto world = setCategory(d, Category::WorldAlerts, false);
+    ck("c622 world toggle no legacy write", world.changed &&
+       !world.writeLegacy && world.next.activeCount() == 2);
+    ck("c622 pref object im private",
+       prefEnabledFor(EventKind::ObjectIm, d) &&
+       !prefEnabledFor(EventKind::ObjectIm, l));
+    ck("c622 pref notice group",
+       prefEnabledFor(EventKind::GroupNotice, m) == m.groupChat);
+    ck("c622 pref local/world", !prefEnabledFor(EventKind::LocalChat, d) &&
+       prefEnabledFor(EventKind::WorldAlert, d));
+    ck("c622 ok aggregate", categorySettingsOk());
+    ck("c622 string keys 7", linkpoint::notifycat::stringKeys().size() == 7);
+    ck("c622 plan ok", linkpoint::notifycat::planOk(1,1,1,1,1,1,1,1,1,1));
+    ck("c622 plan rejects", !linkpoint::notifycat::planOk(1,1,1,1,1,1,1,1,1,0));
+  }
+  { int64_t v = 0;
+    ck("c622 abi constant cycle",
+       lp_c622_notifycat_constant(1, &v) == LP_OK && v == 622);
+    ck("c622 abi constant categories",
+       lp_c622_notifycat_constant(2, &v) == LP_OK && v == 4);
+    ck("c622 abi constant oob", lp_c622_notifycat_constant(99, &v) != LP_OK);
+    ck("c622 abi constant null",
+       lp_c622_notifycat_constant(0, nullptr) != LP_OK); }
+  { const char* s = nullptr;
+    ck("c622 abi string header", lp_c622_notifycat_string(0, &s) == LP_OK &&
+       std::strstr(s, "NotificationCategorySettings.h") != nullptr);
+    ck("c622 abi string key", lp_c622_notifycat_string(3, &s) == LP_OK &&
+       std::strcmp(s, "notify_private_im") == 0); }
+  { int32_t out = -1;
+    ck("c622 abi decision ok", lp_c622_notifycat_decision(0, &out) == LP_OK &&
+       out == 1);
+    ck("c622 abi decision legacy", lp_c622_notifycat_decision(1, &out) == LP_OK &&
+       out == 1);
+    ck("c622 abi decision oob", lp_c622_notifycat_decision(99, &out) != LP_OK); }
+  { int32_t out = 0;
+    ck("c622 abi plan", lp_c622_notifycat_plan(1,1,1,1,1,1,1,1,1,1,&out) ==
+       LP_OK && out == 1); }
   printf("%s background_notifications\n", fails ? "FAIL" : "PASS");
   return fails ? 1 : 0;
 }
