@@ -4288,3 +4288,10 @@ add_executable(planet_render_budgets_harness
     tools/planet_render_budgets_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(planet_render_budgets_harness PRIVATE include)
+
+# effects_budgets_harness — mirror cycle 598:
+# Android PR #765 unified light/particle/weather budgets. Qt-free.
+add_executable(effects_budgets_harness
+    tools/effects_budgets_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(effects_budgets_harness PRIVATE include)
