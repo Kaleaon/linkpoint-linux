@@ -4316,3 +4316,10 @@ add_executable(offline_presence_order_harness
     tools/offline_presence_order_harness.cpp
     tools/linkpoint_base_stub.cpp)
 target_include_directories(offline_presence_order_harness PRIVATE include)
+
+# platform_floor_harness — mirror cycle 602:
+# Android minSdk 29 floor. Qt-free.
+add_executable(platform_floor_harness
+    tools/platform_floor_harness.cpp
+    tools/linkpoint_base_stub.cpp)
+target_include_directories(platform_floor_harness PRIVATE include)
