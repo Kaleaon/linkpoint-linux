@@ -124,8 +124,11 @@ public slots:
     // Unsupported, never fabricated bio (U-66).
     void openResidentProfile(const QString& residentId,
                              const QString& displayName);
+    // Cycle 632: no locale tag -- the signal carries
+    // the canonical classified message + reason code
+    // as data; main localizes at projection time for
+    // the active language (c630 owner).
     void reportTeleportFailure(const QString& rawReason,
-                               const QString& localeTag,
                                bool reconnecting = false,
                                bool transientRecovery = false);
 
@@ -147,6 +150,9 @@ signals:
                                const QString& residentId,
                                int loadState,
                                int reasonKind);
+    // c632: message is the canonical classified text
+    // (never localized here, never the raw token for
+    // a known code); reasonCode/flags are data.
     void teleportFailureNotice(const QString& message,
                                const QString& reasonCode,
                                bool expectedUserError,

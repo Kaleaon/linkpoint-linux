@@ -231,15 +231,18 @@ void SessionController::openResidentProfile(
 }
 
 void SessionController::reportTeleportFailure(
-        const QString& rawReason, const QString& localeTag,
-        bool reconnecting, bool transientRecovery) {
+        const QString& rawReason, bool reconnecting,
+        bool transientRecovery) {
     namespace tf = linkpoint::teleportfailure;
     const tf::Classified c =
         tf::classifyFailure(rawReason.toStdString());
-    const std::string text =
-        tf::localizedMessage(c, localeTag.toStdString());
+    // c632: canonical message only -- localization is
+    // the status owner's projection (main applyStatus
+    // via localizedMessage for the active language),
+    // so a language change re-derives the inner text
+    // instead of leaving report-time locale frozen.
     emit teleportFailureNotice(
-        QString::fromUtf8(text),
+        QString::fromUtf8(c.message),
         c.reasonCode ? QString::fromUtf8(*c.reasonCode)
                      : QString(),
         c.expectedUserError,

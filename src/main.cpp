@@ -39,6 +39,7 @@
 #include "linkpoint_linux/ObservableMigration.h"
 #include "linkpoint_linux/SessionController.h"
 #include "linkpoint_linux/Strings.h"
+#include "linkpoint_linux/TeleportFailurePolicy.h"
 #include "linkpoint_linux/Version.h"
 #include "linkpoint_linux/ViewportHostWidget.h"
 #include "linkpoint_linux/ViewportStagedMigration.h"
@@ -157,11 +158,35 @@ int main(int argc, char* argv[]) {
                     linkpoint::Strings::kSettings,
                     "Graphics settings are not available yet.");
                 break;
-            case K::TeleportFailed:
+            case K::TeleportFailed: {
+                // c632: inner text re-derived for the
+                // ACTIVE language from the typed reason
+                // code; unknown prose stays verbatim.
+                namespace tf =
+                    linkpoint::teleportfailure;
+                tf::Classified c;
+                c.message = statusNotice.arg;
+                if (!statusNotice.teleportReasonCode
+                         .empty())
+                    c.reasonCode =
+                        statusNotice
+                            .teleportReasonCode;
+                c.expectedUserError =
+                    statusNotice.teleportExpected;
+                const std::string activeTag =
+                    linkpoint::languagepicker::
+                        resolveActive(
+                            selectedTag.toStdString(),
+                            systemTag.toStdString())
+                            .tag;
                 text = linkpoint::lpTr(
                            linkpoint::Strings::kWorld,
-                           "Teleport failed: %1").arg(arg);
+                           "Teleport failed: %1")
+                           .arg(QString::fromStdString(
+                               tf::localizedMessage(
+                                   c, activeTag)));
                 break;
+            }
             case K::ProfileNotice: {
                 // c631: typed profile state re-derived
                 // here in the social domain; empty name
@@ -477,12 +502,13 @@ int main(int argc, char* argv[]) {
         &window,
         [&](const QString& message, const QString& reasonCode,
             bool expectedUserError, bool autoReport) {
-            Q_UNUSED(reasonCode);
-            Q_UNUSED(expectedUserError);
-            Q_UNUSED(autoReport);
-            setStatusNotice(
-                {ob::StatusNoticeKind::TeleportFailed,
-                 message.toStdString(), false});
+            // c632: nothing discarded -- reason/flags
+            // are typed state in the owner (autoReport
+            // still unfiled, U-66).
+            setStatusNotice(ob::teleportStatusNotice(
+                message.toStdString(),
+                reasonCode.toStdString(),
+                expectedUserError, autoReport));
         });
     // Cycle 613: profile target notices in status bar,
     // plain text, focus never stolen (U-66 pending).

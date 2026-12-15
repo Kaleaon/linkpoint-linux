@@ -82,10 +82,12 @@
  * stays CONNECTED, region unchanged -- a failed
  * second teleport never tears down the crossing.
  * D-C612-7: Linux translation. SessionController::
- * reportTeleportFailure(raw, locale, reconnecting,
- * transient) is the real Qt entry: classifies,
- * localizes, emits teleportFailureNotice(message,
- * reasonCode, expected, autoReport); main window
+ * reportTeleportFailure(raw, reconnecting,
+ * transient) is the real Qt entry: classifies and
+ * emits teleportFailureNotice(canonicalMessage,
+ * reasonCode, expected, autoReport) -- c632 moved
+ * localization to main's applyStatus projection for
+ * the active language; main window
  * shows it in the status bar (plain text, no modal,
  * keyboard focus never stolen, AT-SPI readable via
  * status bar). No bug reporter exists on Linux yet:

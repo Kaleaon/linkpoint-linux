@@ -4,6 +4,7 @@
 #include <sstream>
 #include <string>
 #include "linkpoint_linux/ObservableMigration.h"
+#include "linkpoint_linux/TeleportFailurePolicy.h"
 #include "linkpoint_linux/IceRestart.h"
 #include "linkpoint_base.h"
 using namespace linkpoint::observable;
@@ -696,7 +697,7 @@ int main() {
     ck("c630 one applyTitle",mn.find("auto applyTitle")==mn.rfind("auto applyTitle"),1);
     ck("c630 owner typed",mn.find("ob::StatusNotice statusNotice")!=std::string::npos,1);
     ck("c630 language rederives status",mn.find("applyTitle();\n                                 applyStatus();")!=std::string::npos,1);
-    ck("c630 teleport typed",mn.find("StatusNoticeKind::TeleportFailed")!=std::string::npos,1);
+    ck("c630 teleport typed c632",mn.find("ob::teleportStatusNotice(")!=std::string::npos,1);
     ck("c630 profile typed",mn.find("K::ProfileNotice")!=std::string::npos,1);
     ck("c630 refresh rule wired",mn.find("statusNoticeAfterSessionRefresh(")!=std::string::npos,1);
   }
@@ -778,6 +779,63 @@ int main() {
   ck("c631 abi decision bad",lp_c631_profilenotice_decision(99,&d)!=LP_OK,1);
   ck("c631 abi plan ok",lp_c631_profilenotice_plan(1,1,1,1,1,1,1,1,1,1,&d)==LP_OK&&d==1,1);
   ck("c631 abi plan blocked",lp_c631_profilenotice_plan(0,1,1,1,1,1,1,1,1,1,&d)==LP_OK&&d==0,1);
+
+  /* c632 typed teleport notice */
+  { namespace tf=linkpoint::teleportfailure;
+    ck("c632 cycle",kCycle632,632);
+    ck("c632 decisions",kDecisions632,4);
+    auto cls=tf::classifyFailure("invalid_tport");
+    auto n=teleportStatusNotice(cls.message,cls.reasonCode?*cls.reasonCode:"",cls.expectedUserError,tf::shouldAutoReport(cls));
+    ck("c632 kind",n.kind==StatusNoticeKind::TeleportFailed,1);
+    cks("c632 canonical arg",n.arg.c_str(),cls.message.c_str());
+    cks("c632 reason code",n.teleportReasonCode.c_str(),"invalid_tport");
+    ck("c632 expected",n.teleportExpected,1);
+    ck("c632 no autoreport expected",n.teleportAutoReport,0);
+    ck("c632 raw token not in arg",n.arg.find("invalid_tport")==std::string::npos,1);
+    auto relocalize=[&](const StatusNotice& s,const char* tag){
+      tf::Classified c; c.message=s.arg;
+      if(!s.teleportReasonCode.empty()) c.reasonCode=s.teleportReasonCode;
+      c.expectedUserError=s.teleportExpected;
+      return tf::localizedMessage(c,tag); };
+    cks("c632 relocalize en canonical",relocalize(n,"en").c_str(),cls.message.c_str());
+    ck("c632 relocalize fr differs",relocalize(n,"fr")!=cls.message,1);
+    ck("c632 relocalize fr stable",relocalize(n,"fr")==relocalize(n,"fr_CA"),1);
+    ck("c632 relocalize unknown locale en",relocalize(n,"xx")==cls.message,1);
+    auto prose=teleportStatusNotice("Sim said no.","",false,true);
+    cks("c632 prose verbatim fr",relocalize(prose,"fr").c_str(),"Sim said no.");
+    ck("c632 prose autoreport kept",prose.teleportAutoReport,1);
+    ck("c632 reason change not suppressed",!(n==teleportStatusNotice(n.arg,"no_home",true,false)),1);
+    ck("c632 expected change not suppressed",!(n==teleportStatusNotice(n.arg,"invalid_tport",false,false)),1);
+    ck("c632 autoreport change not suppressed",!(n==teleportStatusNotice(n.arg,"invalid_tport",true,true)),1);
+    ck("c632 same notice equal",n==teleportStatusNotice(n.arg,"invalid_tport",true,false),1);
+    ck("c632 transient survives notify",statusNoticeAfterSessionRefresh(n,false,true,"Ada")==n,1);
+    ck("c632 transient epoch replaced",statusNoticeAfterSessionRefresh(n,true,false,"").kind==StatusNoticeKind::SessionLoggedOut,1);
+    ck("c632 teleportNoticeOk632",teleportNoticeOk632(),1);
+    std::string mn=slurp("src/main.cpp");
+    ck("c632 main typed construct",mn.find("ob::teleportStatusNotice(")!=std::string::npos,1);
+    ck("c632 main relocalizes",mn.find("tf::localizedMessage(")!=std::string::npos,1);
+    ck("c632 main active tag",mn.find("resolveActive(")!=std::string::npos,1);
+    ck("c632 main nothing discarded",mn.find("Q_UNUSED(reasonCode)")==std::string::npos,1);
+    std::string sc=slurp("src/SessionController.cpp");
+    ck("c632 controller canonical",sc.find("QString::fromUtf8(c.message)")!=std::string::npos,1);
+    ck("c632 controller no localize",sc.find("tf::localizedMessage")==std::string::npos,1);
+    ck("c632 controller no locale tag",sc.find("localeTag")==std::string::npos,1);
+    std::string sh=slurp("include/linkpoint_linux/SessionController.h");
+    ck("c632 slot no locale tag",sh.find("const QString& localeTag")==std::string::npos,1);
+  }
+  ck("c632 abi constant cycle",lp_c632_teleportnotice_constant(1,&c)==LP_OK&&c==632,1);
+  ck("c632 abi constant decisions",lp_c632_teleportnotice_constant(2,&c)==LP_OK&&c==4,1);
+  ck("c632 abi constant codes",lp_c632_teleportnotice_constant(3,&c)==LP_OK&&c==13,1);
+  ck("c632 abi constant bad",lp_c632_teleportnotice_constant(99,&c)!=LP_OK,1);
+  ck("c632 abi constant null",lp_c632_teleportnotice_constant(0,nullptr)!=LP_OK,1);
+  ck("c632 abi string harness",lp_c632_teleportnotice_string(1,&str)==LP_OK&&std::string(str)=="observable_migration_harness",1);
+  ck("c632 abi string type",lp_c632_teleportnotice_string(3,&str)==LP_OK&&std::string(str)=="teleportStatusNotice",1);
+  ck("c632 abi string bad",lp_c632_teleportnotice_string(99,&str)!=LP_OK,1);
+  for(int k=0;k<4;k++)
+    ck("c632 abi decision",lp_c632_teleportnotice_decision(k,&d)==LP_OK&&d==1,1);
+  ck("c632 abi decision bad",lp_c632_teleportnotice_decision(99,&d)!=LP_OK,1);
+  ck("c632 abi plan ok",lp_c632_teleportnotice_plan(1,1,1,1,1,1,1,1,1,1,&d)==LP_OK&&d==1,1);
+  ck("c632 abi plan blocked",lp_c632_teleportnotice_plan(0,1,1,1,1,1,1,1,1,1,&d)==LP_OK&&d==0,1);
   std::printf("observable_migration: %d [ok], %d [FAIL]\n", ok, fail);
   return fail ? 1 : 0;
 }

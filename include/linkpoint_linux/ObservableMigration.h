@@ -845,6 +845,14 @@ struct StatusNotice {
       ProfileNoticeState::Unavailable;
   ProfileNoticeReason profileReason =
       ProfileNoticeReason::None;
+  /* c632: typed teleport state. arg holds the
+   * canonical classified message (English table text
+   * or unknown prose verbatim), never a localized
+   * rendering; reason code + flags travel as data so
+   * applyStatus re-localizes at projection time. */
+  std::string teleportReasonCode;
+  bool teleportExpected = false;
+  bool teleportAutoReport = false;
   StatusNotice() = default;
   StatusNotice(StatusNoticeKind k, std::string a,
                bool f)
@@ -853,7 +861,12 @@ struct StatusNotice {
     return kind == o.kind && arg == o.arg &&
            flag == o.flag && arg2 == o.arg2 &&
            profileState == o.profileState &&
-           profileReason == o.profileReason;
+           profileReason == o.profileReason &&
+           teleportReasonCode ==
+               o.teleportReasonCode &&
+           teleportExpected == o.teleportExpected &&
+           teleportAutoReport ==
+               o.teleportAutoReport;
   }
 };
 inline bool statusNoticeIsSession(StatusNoticeKind k) {
@@ -1051,6 +1064,71 @@ inline bool profileNoticeOk631() {
          std::string(statusNoticeDomain(
              StatusNoticeKind::ProfileNotice)) ==
              "social";
+}
+/* D-C632-1..4: typed teleport notice (c630/c631
+ * follow-on; no new landing this cycle). Defect:
+ * reportTeleportFailure localized at report time
+ * with a caller-supplied locale tag, main discarded
+ * reasonCode/expected/autoReport, and StatusNotice
+ * arg held the frozen localized inner text -- a
+ * language change retranslated only the "Teleport
+ * failed: %1" wrapper, and same-text failures with
+ * different reasons suppressed each other.
+ * D-C632-1 canonical data crosses the signal:
+ * (canonicalMessage, reasonCode, expected,
+ * autoReport); no localized text, no locale tag.
+ * D-C632-2 one retranslating projection: applyStatus
+ * re-derives the inner text via
+ * teleportfailure::localizedMessage for the ACTIVE
+ * language (selectedTag resolved against system);
+ * unknown prose (empty reason code) stays verbatim,
+ * known codes never render the raw token.
+ * D-C632-3 identity in equality: reason code +
+ * expected + autoReport participate, so a reason or
+ * reporting change is never suppressed.
+ * D-C632-4 classification/auto-report policy is
+ * unchanged (c612 D-1..D-3); autoReport still rides
+ * for the future reporter, unfiled (U-66). */
+inline constexpr int kCycle632 = 632;
+inline constexpr int kDecisions632 = 4;
+inline StatusNotice teleportStatusNotice(
+    const std::string& canonicalMessage,
+    const std::string& reasonCode, bool expected,
+    bool autoReport) {
+  StatusNotice n;
+  n.kind = StatusNoticeKind::TeleportFailed;
+  n.arg = canonicalMessage;
+  n.teleportReasonCode = reasonCode;
+  n.teleportExpected = expected;
+  n.teleportAutoReport = autoReport;
+  return n;
+}
+inline bool teleportNoticeOk632() {
+  const auto a = teleportStatusNotice(
+      "msg", "invalid_tport", true, false);
+  const auto b = teleportStatusNotice(
+      "msg", "no_home", true, false);
+  const auto c = teleportStatusNotice(
+      "msg", "invalid_tport", true, true);
+  const auto prose =
+      teleportStatusNotice("sim said no", "", false,
+                           true);
+  return kCycle632 == 632 && kDecisions632 == 4 &&
+         a.kind == StatusNoticeKind::TeleportFailed &&
+         !(a == b) && !(a == c) &&
+         a == teleportStatusNotice(
+                  "msg", "invalid_tport", true,
+                  false) &&
+         prose.teleportReasonCode.empty() &&
+         prose.teleportAutoReport &&
+         statusNoticeAfterSessionRefresh(
+             a, false, true, "Ada") == a &&
+         statusNoticeAfterSessionRefresh(
+             a, true, false, "")
+                 .kind ==
+             StatusNoticeKind::SessionLoggedOut &&
+         statusNoticeRetranslatable(
+             StatusNoticeKind::TeleportFailed);
 }
 }  // namespace linkpoint::observable
 #endif

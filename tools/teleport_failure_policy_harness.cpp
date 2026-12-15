@@ -157,7 +157,7 @@ int main() {
     ck("slot declared", sch.find("reportTeleportFailure") != std::string::npos, 1);
     ck("signal declared", sch.find("teleportFailureNotice") != std::string::npos, 1);
     ck("slot classifies", sc.find("classifyFailure") != std::string::npos, 1);
-    ck("slot localizes", sc.find("localizedMessage") != std::string::npos, 1);
+    ck("slot canonical c632", sc.find("tf::localizedMessage") == std::string::npos, 1);
     ck("slot auto-report", sc.find("shouldAutoReport") != std::string::npos, 1);
     ck("main status bar", main_cpp.find("statusBar()->showMessage") != std::string::npos, 1);
     ck("main connects notice", main_cpp.find("teleportFailureNotice") != std::string::npos, 1); }
