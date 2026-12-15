@@ -43,6 +43,7 @@
 #include "linkpoint_linux/Version.h"
 #include "linkpoint_linux/ViewportHostWidget.h"
 #include "linkpoint_linux/ViewportStagedMigration.h"
+#include "linkpoint_linux/FriendsPanel.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
 
 int main(int argc, char* argv[]) {
@@ -233,6 +234,19 @@ int main(int argc, char* argv[]) {
     worldDock->setWidget(worldTools);
     window.addDockWidget(Qt::RightDockWidgetArea, worldDock);
 
+    // Cycle 639 friends dock: consumes the c638 stacked-
+    // header / panel-width-scroll plan. Probe-pending with
+    // no entries until the base .so session feed exists
+    // (U-66) — actions disabled, never fake-live.
+    auto* friends = new linkpoint::FriendsPanel(&window);
+    auto* friendsDock = new QDockWidget(&window);
+    friendsDock->setObjectName(QStringLiteral("friends_dock"));
+    friendsDock->setWindowTitle(
+        linkpoint::lpTr(linkpoint::Strings::kSocial, "Friends"));
+    friendsDock->setWidget(friends);
+    window.addDockWidget(Qt::RightDockWidgetArea, friendsDock);
+    window.tabifyDockWidget(worldDock, friendsDock);
+
     // Cycle 614 (#216 staged viewport) + cycle 617
     // (observable host): one ViewportHostWidget as the
     // central widget, the ONE owner of the experimental
@@ -277,6 +291,10 @@ int main(int argc, char* argv[]) {
     worldAction->setText(
         linkpoint::lpTr(linkpoint::Strings::kWorld, "World tools"));
     viewMenu->addAction(worldAction);
+    QAction* friendsAction = friendsDock->toggleViewAction();
+    friendsAction->setText(
+        linkpoint::lpTr(linkpoint::Strings::kSocial, "Friends"));
+    viewMenu->addAction(friendsAction);
 
     QMenu* settingsMenu = window.menuBar()->addMenu(
         linkpoint::lpTr(linkpoint::Strings::kSettings, "Settings"));
@@ -330,6 +348,13 @@ int main(int argc, char* argv[]) {
                                  worldAction->setText(linkpoint::lpTr(
                                      linkpoint::Strings::kWorld,
                                      "World tools"));
+                                 friendsDock->setWindowTitle(
+                                     linkpoint::lpTr(
+                                         linkpoint::Strings::kSocial,
+                                         "Friends"));
+                                 friendsAction->setText(linkpoint::lpTr(
+                                     linkpoint::Strings::kSocial,
+                                     "Friends"));
                                  settingsMenu->setTitle(linkpoint::lpTr(
                                      linkpoint::Strings::kSettings,
                                      "Settings"));

@@ -64103,6 +64103,11 @@ LpStatus lp_c638_friendsnarrow_constant(int32_t index,int64_t*out);
 LpStatus lp_c638_friendsnarrow_string(int32_t index,const char**out);
 LpStatus lp_c638_friendsnarrow_decision(int32_t kind,int32_t*out);
 LpStatus lp_c638_friendsnarrow_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+/* Mirror cycle 639: friends panel wiring (Qt dock consuming c638 plan, single-owner state, filter, session reset). */
+LpStatus lp_c639_friendspanel_constant(int32_t index,int64_t*out);
+LpStatus lp_c639_friendspanel_string(int32_t index,const char**out);
+LpStatus lp_c639_friendspanel_decision(int32_t kind,int32_t*out);
+LpStatus lp_c639_friendspanel_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 }
 #endif
 

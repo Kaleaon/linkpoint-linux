@@ -26,6 +26,7 @@
 #include "linkpoint_linux/ReleaseSymbolPolicy.h"
 #include "linkpoint_linux/CiTestEnvironmentPolicy.h"
 #include "linkpoint_linux/FriendsNarrowPanelPolicy.h"
+#include "linkpoint_linux/FriendsPanelPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
 static void ck(const char* n, long long got, long long want) {
@@ -962,6 +963,89 @@ int main() {
       lp_c638_friendsnarrow_plan(1,1,1,1,1,1,1,1,1,0,&d),
       LP_OK);
     ck("c638 abi plan missing val", d, 0); }
+  /* C639 friends panel wiring: behavioural state checks
+   * (single owner, filter, width flips, session reset). */
+  { using namespace linkpoint::friendspanel;
+    FriendsPanelState st;
+    ck("c639 starts probe pending", st.probePending()?1:0, 1);
+    ck("c639 starts actions off", st.actionsEnabled()?1:0, 0);
+    ck("c639 unknown width scrolls",
+      st.segmentedPlan().scroll?1:0, 1);
+    ck("c639 blank name title key",
+      st.headerNameKey()==
+        linkpoint::friendsnarrow::kFriendsTitleKey?1:0, 1);
+    ck("c639 set name", st.setSelfName("Ada Resident")?1:0, 1);
+    ck("c639 equal name suppressed",
+      st.setSelfName("Ada Resident")?1:0, 0);
+    ck("c639 set entries", st.setEntries(
+      {{"a","Bo",true},{"b","Cy",false},{"c","Di",true}})?1:0, 1);
+    ck("c639 equal entries suppressed", st.setEntries(
+      {{"a","Bo",true},{"b","Cy",false},{"c","Di",true}})?1:0, 0);
+    ck("c639 total", st.totalCount(), 3);
+    ck("c639 online count", st.onlineCount(), 2);
+    ck("c639 all visible", st.visibleCount(), 3);
+    ck("c639 filter online",
+      st.setFilter(FriendsFilter::Online)?1:0, 1);
+    ck("c639 online visible", st.visibleCount(), 2);
+    ck("c639 order preserved",
+      st.visibleEntries()[1].id=="c"?1:0, 1);
+    ck("c639 equal filter suppressed",
+      st.setFilter(FriendsFilter::Online)?1:0, 0);
+    ck("c639 filter offline",
+      st.setFilter(FriendsFilter::Offline)?1:0, 1);
+    ck("c639 offline visible", st.visibleCount(), 1);
+    ck("c639 probe answered", st.setProbePending(false)?1:0, 1);
+    ck("c639 actions on", st.actionsEnabled()?1:0, 1);
+    ck("c639 narrow no flip", st.setPanelWidth(300)?1:0, 0);
+    ck("c639 wide flip", st.setPanelWidth(800)?1:0, 1);
+    ck("c639 fill mode", st.segmentedPlan().scroll?1:0, 0);
+    ck("c639 churn suppressed", st.setPanelWidth(900)?1:0, 0);
+    ck("c639 360 no flip", st.setPanelWidth(360)?1:0, 0);
+    ck("c639 359 flip", st.setPanelWidth(359)?1:0, 1);
+    ck("c639 reset", st.resetSessionState()?1:0, 1);
+    ck("c639 reset idempotent", st.resetSessionState()?1:0, 0);
+    ck("c639 reset clears", st.totalCount(), 0);
+    ck("c639 reset filter",
+      st.filter()==FriendsFilter::All?1:0, 1);
+    ck("c639 reset pending", st.probePending()?1:0, 1);
+    ck("c639 self-check", friendsPanelOk639()?1:0, 1);
+    int64_t v = -1;
+    ck("c639 abi cycle rc",
+      lp_c639_friendspanel_constant(1, &v), LP_OK);
+    ck("c639 abi cycle", v, 639);
+    ck("c639 abi filters rc",
+      lp_c639_friendspanel_constant(3, &v), LP_OK);
+    ck("c639 abi filters", v, 3);
+    ck("c639 abi bad",
+      lp_c639_friendspanel_constant(99, &v),
+      LP_INVALID_ARGUMENT);
+    ck("c639 abi null",
+      lp_c639_friendspanel_constant(0, nullptr),
+      LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c639 abi string rc",
+      lp_c639_friendspanel_string(2, &str), LP_OK);
+    cks("c639 abi string doc", str,
+      "docs/C639-FRIENDS-PANEL-WIRING-PARAMETERS.md");
+    ck("c639 abi string bad",
+      lp_c639_friendspanel_string(9, &str),
+      LP_INVALID_ARGUMENT);
+    int32_t d = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c639 abi decision rc",
+        lp_c639_friendspanel_decision(k, &d), LP_OK);
+      ck("c639 abi decision", d, 1); }
+    ck("c639 abi decision bad",
+      lp_c639_friendspanel_decision(9, &d),
+      LP_INVALID_ARGUMENT);
+    ck("c639 abi plan all",
+      lp_c639_friendspanel_plan(1,1,1,1,1,1,1,1,1,1,&d),
+      LP_OK);
+    ck("c639 abi plan all val", d, 1);
+    ck("c639 abi plan missing",
+      lp_c639_friendspanel_plan(1,1,1,1,1,1,1,1,1,0,&d),
+      LP_OK);
+    ck("c639 abi plan missing val", d, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;
