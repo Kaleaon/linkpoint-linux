@@ -1,5 +1,7 @@
 /* Mirror cycle 608 harness: DailyDriverLocalizationRatchet. */
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include "linkpoint_linux/DailyDriverLocalizationRatchet.h"
 #include "linkpoint_base.h"
@@ -198,6 +200,42 @@ int main(){
     ck("abi decision bad", lp_c608_dailyratchet_decision(9,&d)==LP_INVALID_ARGUMENT, 1);
     ck("abi plan", lp_c608_dailyratchet_plan(1,1,1,1,1,1,1,1,1,1,&d)==LP_OK && d==1, 1);
     ck("abi plan gap", lp_c608_dailyratchet_plan(1,1,1,1,1,1,1,1,1,0,&d)==LP_OK && d==0, 1);
+  }
+
+  /* C611 live wiring: picker dialog + preference-resolved
+   * translator in main; new surfaces ratchet-clean. */
+  { auto slurp=[](const char* path){ std::ifstream in(path);
+      std::stringstream ss; ss<<in.rdbuf(); return ss.str(); };
+    auto has=[](const std::string& t,const char* n){
+      return t.find(n)!=std::string::npos?1:0; };
+    std::string dlg=slurp("src/LanguageSettingsDialog.cpp");
+    std::string panel=slurp("src/WorldToolsPanel.cpp");
+    std::string main_cpp=slurp("src/main.cpp");
+    std::string cm=slurp("CMakeLists.txt");
+    ck("c611 dialog readable", dlg.empty()?0:1, 1);
+    for(const char* m:{"sheetObjectName()","filterLanguages(",
+        "selectedUsesNormalized(","rowObjectName(",
+        "desktopRowMinHeight()","QEvent::LanguageChange",
+        "searchObjectName()","pickerMaxWidth()"})
+      ck(m, has(dlg,m), 1);
+    for(const char* m:{"prefKey()","legacyPrefKey()",
+        "initialTag(","resolveActive(","translatorFile(",
+        "isRtlLanguage(","setLayoutDirection",
+        "removeTranslator","installTranslator",
+        "LanguageSettingsDialog","changeObjectName()",
+        "linkpoint::lpTr("})
+      ck(m, has(main_cpp,m), 1);
+    ck("c611 main writes both keys",
+       has(main_cpp,"settings.setValue("), 1);
+    ck("c611 cmake dialog cpp",
+       has(cm,"src/LanguageSettingsDialog.cpp"), 1);
+    ck("c611 cmake dialog hdr",
+       has(cm,"include/linkpoint_linux/LanguageSettingsDialog.h"), 1);
+    for(const auto& src:{dlg,panel,main_cpp}){
+      auto r=scanSurface("c611",src);
+      ck("c611 surface hardcoded 0", r.hardcoded, 0);
+      ck("c611 surface localized >0", r.localized>0?1:0, 1);
+    }
   }
   std::printf("daily_driver_localization_ratchet: %d ok, %d fail\n", ok, fail);
   return fail ? 1 : 0;

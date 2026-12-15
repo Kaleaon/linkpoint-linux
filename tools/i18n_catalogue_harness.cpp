@@ -332,8 +332,9 @@ int main(int argc, char* argv[]) {
     if (ok) {
         check(contains(mainCpp, "QTranslator"), "main.cpp: QTranslator present");
         check(contains(mainCpp, "installTranslator"), "main.cpp: installTranslator called");
-        check(contains(mainCpp, "translator.load(QLocale::system(), \"linkpoint\""),
-              "main.cpp: loads linkpoint_<locale>.qm from the binary dir");
+        check(contains(mainCpp, "translatorFile(") &&
+              contains(mainCpp, "initialTag("),
+              "main.cpp: loads preference-resolved linkpoint_<tag>.qm (c611)");
     }
 
     std::cout << g_checks << " checks, " << g_failures << " failures\n";

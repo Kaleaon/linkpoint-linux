@@ -1,5 +1,7 @@
 /* Mirror cycle 607 harness: WorldTools. */
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include "linkpoint_linux/WorldTools.h"
 #include "linkpoint_base.h"
@@ -153,6 +155,31 @@ int main(){
     ck("abi decision bad", lp_c607_worldtools_decision(9,&d)==LP_INVALID_ARGUMENT, 1);
     ck("abi plan all", lp_c607_worldtools_plan(1,1,1,1,1,1,1,1,1,1,&d)==LP_OK && d==1, 1);
     ck("abi plan missing", lp_c607_worldtools_plan(1,1,1,1,1,1,1,1,1,0,&d)==LP_OK && d==0, 1);
+  }
+
+  /* C611 live wiring: real Qt entry point, honest caps. */
+  { auto slurp=[](const char* path){ std::ifstream in(path);
+      std::stringstream ss; ss<<in.rdbuf(); return ss.str(); };
+    auto has=[](const std::string& t,const char* n){
+      return t.find(n)!=std::string::npos?1:0; };
+    std::string panel=slurp("src/WorldToolsPanel.cpp");
+    std::string main_cpp=slurp("src/main.cpp");
+    std::string cm=slurp("CMakeLists.txt");
+    ck("c611 panel readable", panel.empty()?0:1, 1);
+    for(const char* m:{"world_tools_panel","verbState(",
+        "destructiveVerbAllowed(","areaMatches(",
+        "QMessageBox::question","QEvent::LanguageChange",
+        "isForSale(","saleTypeLabel(","NeedsConfirmation",
+        "probePending"})
+      ck(m, has(panel,m), 1);
+    ck("c611 panel never allLive", has(panel,"allLive"), 0);
+    ck("c611 main never allLive", has(main_cpp,"allLive"), 0);
+    ck("c611 main docks panel", has(main_cpp,"WorldToolsPanel"), 1);
+    ck("c611 main addDockWidget", has(main_cpp,"addDockWidget"), 1);
+    ck("c611 main dock name", has(main_cpp,"world_tools_dock"), 1);
+    ck("c611 cmake panel cpp", has(cm,"src/WorldToolsPanel.cpp"), 1);
+    ck("c611 cmake panel hdr",
+       has(cm,"include/linkpoint_linux/WorldToolsPanel.h"), 1);
   }
   std::printf("world_tools: %d ok, %d fail\n", ok, fail);
   return fail?1:0; }

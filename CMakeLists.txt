@@ -37,8 +37,14 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         src/main.cpp
         src/LoginDialog.cpp
         src/SessionController.cpp
+        src/WorldToolsPanel.cpp
+        src/LanguageSettingsDialog.cpp
         include/linkpoint_linux/LoginDialog.h
         include/linkpoint_linux/SessionController.h
+        include/linkpoint_linux/WorldToolsPanel.h
+        include/linkpoint_linux/LanguageSettingsDialog.h
+        include/linkpoint_linux/WorldTools.h
+        include/linkpoint_linux/LanguagePicker.h
         include/linkpoint_linux/Version.h
         include/linkpoint_linux/XmlGuard.h
         include/linkpoint_linux/PoseCoordination.h
