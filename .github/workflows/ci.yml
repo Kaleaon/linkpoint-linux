@@ -1,25 +1,34 @@
-# Linkpoint Linux CI — mirror cycle 635.
+# Linkpoint Linux CI — mirror cycles 635-636.
 #
 # Origin: Android 7cfb4851..8003e9d5 — AGP managed-device setup
 # died on the unset testedAbi provider (Publish #588-#590), and
 # a cache-restored system image kept breaking setup (#588-#591)
 # while a fresh sdkmanager install worked (#586). Linux had no
-# CI at all before this cycle. Contract:
-# include/linkpoint_linux/CiTestEnvironmentPolicy.h D-C635-1..4.
+# CI at all before cycle 635; cycle 636 adds the arm64 leg
+# owed from 635. Contract:
+# include/linkpoint_linux/CiTestEnvironmentPolicy.h
+# D-C635-1..4 + D-C636-1..4.
 #
 # Rules enforced here:
-#  - tested arch is explicit (LINKPOINT_TESTED_ARCH=x86_64,
-#    base linuxX64); unset/mismatched fails configure by name.
+#  - both tested arches are explicit matrix legs (x86_64 =
+#    base linuxX64, arm64 = base linuxArm64); neither is
+#    inferred, unset/mismatched fails configure by name.
+#  - each leg's runner, Qt multiarch triplet, and host uname
+#    spelling match its own arch; wrong-arch metadata is a
+#    named mismatch, never silently accepted.
+#  - fail-fast is off: one arch failing does not cancel the
+#    other leg's evidence.
 #  - the test environment (Qt/toolchain) is installed fresh
-#    every run and is NEVER cache-restored.
+#    every run on every leg and is NEVER cache-restored.
 #  - the fresh install is verified (dir, not a symlink,
 #    Qt6 CMake package metadata) before any test runs.
 #  - no removal/install failure is swallowed.
 #
 # Honest scope: this builds/runs the Qt-free harness leg
-# (build_manifest_harness) against the labelled stub. The Qt
-# app target still needs the base linux .so (U-66 pending), so
-# no Qt app build is claimed here.
+# (build_manifest_harness) against the labelled stub on both
+# arches. The Qt app target still needs the base linux .so
+# (U-66 pending), so no Qt app build is claimed here, and
+# arm64 is not claimed proven until CI itself runs it.
 name: CI
 
 on:
@@ -32,12 +41,29 @@ permissions:
 
 jobs:
   harness:
-    name: harness (x86_64, fresh environment)
-    runs-on: ubuntu-24.04
+    name: harness (${{ matrix.tested_arch }}, fresh environment)
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tested_arch: x86_64
+            runner: ubuntu-24.04
+            qt_cmake_dir: /usr/lib/x86_64-linux-gnu/cmake/Qt6
+            host_uname: x86_64
+          - tested_arch: arm64
+            runner: ubuntu-24.04-arm
+            qt_cmake_dir: /usr/lib/aarch64-linux-gnu/cmake/Qt6
+            host_uname: aarch64
     env:
-      LINKPOINT_TESTED_ARCH: x86_64
+      LINKPOINT_TESTED_ARCH: ${{ matrix.tested_arch }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Verify host arch matches tested arch
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.host_uname }}"
 
       - name: Install test environment fresh (never cached)
         run: |
@@ -49,7 +75,7 @@ jobs:
       - name: Verify fresh environment before tests
         run: |
           set -euo pipefail
-          QT_CMAKE_DIR=/usr/lib/x86_64-linux-gnu/cmake/Qt6
+          QT_CMAKE_DIR="${{ matrix.qt_cmake_dir }}"
           test -d "$QT_CMAKE_DIR"
           test ! -L "$QT_CMAKE_DIR"
           test -f "$QT_CMAKE_DIR/Qt6Config.cmake"

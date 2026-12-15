@@ -167,4 +167,141 @@ inline bool ciEnvironmentOk635() {
          parseTestedArch("amd64") == TestedArch::Unknown;
 }
 
+/* ---- Cycle 636: CI arm64 parity (matrix legs) ----
+ * c635 landed the x86_64 leg only; arm64/linuxArm64 was
+ * named in the policy and the CMake guard but never
+ * exercised, and the workflow hardcoded the x86_64 Qt
+ * multiarch triplet — an arm runner added naively would
+ * verify wrong-arch (or absent) Qt metadata and fail, or
+ * worse pass against a stray x86_64 tree.
+ *  D-C636-1  Both legs are explicit matrix entries, each
+ *            naming its tested arch (x86_64/linuxX64 and
+ *            arm64/linuxArm64); neither leg is inferred
+ *            from the other, and a single-leg run is not
+ *            full-arch parity.
+ *  D-C636-2  Each leg installs its environment fresh and
+ *            never cache-restored (D-C635-2 per leg), and
+ *            fail-fast is OFF: one arch failing must not
+ *            cancel the other leg's evidence.
+ *  D-C636-3  Per-arch verification paths: the Qt CMake
+ *            dir carries the leg's own multiarch triplet
+ *            (x86_64-linux-gnu / aarch64-linux-gnu) and
+ *            the host uname spelling (x86_64 / aarch64)
+ *            is checked before tests; a triplet or host
+ *            from the other arch is a named mismatch,
+ *            never silently accepted.
+ *  D-C636-4  Runner must match the tested arch exactly
+ *            (ubuntu-24.04 / ubuntu-24.04-arm); unknown
+ *            or swapped runners are refused. Qt 6 / moc
+ *            app compile and the base linux .so (U-66)
+ *            remain pending on BOTH legs — the matrix
+ *            builds the Qt-free harness leg only, and
+ *            arm64 is not claimed proven until CI itself
+ *            runs it; this policy is the contract. */
+enum class CiMatrixVerdict {
+  Ok,
+  LegArchUnset,
+  LegArchUnknown,
+  RunnerMismatch,
+  QtTripletMismatch,
+  HostUnameMismatch,
+  FailFastCancelsEvidence,
+  EnvironmentCacheRestored,
+};
+
+struct CiMatrixLeg {
+  TestedArch testedArch = TestedArch::Unset;
+  std::string_view runner;
+  std::string_view qtCMakeDir;
+  std::string_view hostUname;
+  bool failFast = false;
+  bool environmentCacheRestored = false;
+};
+
+inline const char* runnerFor(TestedArch a) {
+  switch (a) {
+    case TestedArch::X86_64: return "ubuntu-24.04";
+    case TestedArch::Arm64: return "ubuntu-24.04-arm";
+    default: return "";
+  }
+}
+
+inline const char* qtCMakeDirFor(TestedArch a) {
+  switch (a) {
+    case TestedArch::X86_64:
+      return "/usr/lib/x86_64-linux-gnu/cmake/Qt6";
+    case TestedArch::Arm64:
+      return "/usr/lib/aarch64-linux-gnu/cmake/Qt6";
+    default: return "";
+  }
+}
+
+inline const char* hostUnameFor(TestedArch a) {
+  switch (a) {
+    case TestedArch::X86_64: return "x86_64";
+    case TestedArch::Arm64: return "aarch64";
+    default: return "";
+  }
+}
+
+/* Ordered verdict (D-C636-1..4): arch, runner, triplet,
+ * host, then matrix-wide evidence rules. */
+inline CiMatrixVerdict validateCiMatrixLeg(
+    const CiMatrixLeg& leg) {
+  if (leg.testedArch == TestedArch::Unset)
+    return CiMatrixVerdict::LegArchUnset;
+  if (leg.testedArch == TestedArch::Unknown)
+    return CiMatrixVerdict::LegArchUnknown;
+  if (leg.runner != runnerFor(leg.testedArch))
+    return CiMatrixVerdict::RunnerMismatch;
+  if (leg.qtCMakeDir != qtCMakeDirFor(leg.testedArch))
+    return CiMatrixVerdict::QtTripletMismatch;
+  if (leg.hostUname != hostUnameFor(leg.testedArch))
+    return CiMatrixVerdict::HostUnameMismatch;
+  if (leg.failFast)
+    return CiMatrixVerdict::FailFastCancelsEvidence;
+  if (leg.environmentCacheRestored)
+    return CiMatrixVerdict::EnvironmentCacheRestored;
+  return CiMatrixVerdict::Ok;
+}
+
+inline constexpr CiMatrixLeg kCanonicalX64Leg{
+    TestedArch::X86_64, "ubuntu-24.04",
+    "/usr/lib/x86_64-linux-gnu/cmake/Qt6", "x86_64",
+    false, false};
+inline constexpr CiMatrixLeg kCanonicalArm64Leg{
+    TestedArch::Arm64, "ubuntu-24.04-arm",
+    "/usr/lib/aarch64-linux-gnu/cmake/Qt6", "aarch64",
+    false, false};
+
+/* Full parity needs BOTH legs ok (D-C636-1). */
+inline bool ciMatrixParity636(const CiMatrixLeg& a,
+                              const CiMatrixLeg& b) {
+  return validateCiMatrixLeg(a) == CiMatrixVerdict::Ok &&
+         validateCiMatrixLeg(b) == CiMatrixVerdict::Ok &&
+         a.testedArch != b.testedArch;
+}
+
+inline bool ciArm64ParityOk636() {
+  if (!ciMatrixParity636(kCanonicalX64Leg, kCanonicalArm64Leg))
+    return false;
+  CiMatrixLeg leg = kCanonicalArm64Leg;
+  leg.qtCMakeDir = qtCMakeDirFor(TestedArch::X86_64);
+  if (validateCiMatrixLeg(leg) !=
+      CiMatrixVerdict::QtTripletMismatch)
+    return false;
+  leg = kCanonicalArm64Leg;
+  leg.runner = runnerFor(TestedArch::X86_64);
+  if (validateCiMatrixLeg(leg) !=
+      CiMatrixVerdict::RunnerMismatch)
+    return false;
+  leg = kCanonicalX64Leg;
+  leg.failFast = true;
+  if (validateCiMatrixLeg(leg) !=
+      CiMatrixVerdict::FailFastCancelsEvidence)
+    return false;
+  return !ciMatrixParity636(kCanonicalX64Leg,
+                            kCanonicalX64Leg);
+}
+
 }  // namespace linkpoint::ci

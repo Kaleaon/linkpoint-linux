@@ -64088,6 +64088,11 @@ LpStatus lp_c635_cienv_constant(int32_t index,int64_t*out);
 LpStatus lp_c635_cienv_string(int32_t index,const char**out);
 LpStatus lp_c635_cienv_decision(int32_t kind,int32_t*out);
 LpStatus lp_c635_cienv_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+/* Mirror cycle 636: CI arm64 parity (both matrix legs explicit, per-arch runner/triplet/host, fail-fast off). */
+LpStatus lp_c636_ciarm64_constant(int32_t index,int64_t*out);
+LpStatus lp_c636_ciarm64_string(int32_t index,const char**out);
+LpStatus lp_c636_ciarm64_decision(int32_t kind,int32_t*out);
+LpStatus lp_c636_ciarm64_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 }
 #endif
 

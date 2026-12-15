@@ -447,7 +447,7 @@ int main() {
     auto whas = [&](const char* t) {
       return wf.find(t) != std::string::npos ? 1 : 0; };
     ck("c635 workflow explicit arch",
-      whas("LINKPOINT_TESTED_ARCH: x86_64"), 1);
+      whas("LINKPOINT_TESTED_ARCH: ${{ matrix.tested_arch }}"), 1);
     ck("c635 workflow ci flag", whas("-DLINKPOINT_CI_TEST=ON"), 1);
     ck("c635 workflow fresh qt install",
       whas("apt-get install -y"), 1);
@@ -508,6 +508,143 @@ int main() {
     ck("c635 abi plan missing",
       lp_c635_cienv_plan(1,1,1,1,1,1,1,1,1,0,&d), LP_OK);
     ck("c635 abi plan missing val", d, 0); }
+  /* Cycle 636: CI arm64 parity (arm64 leg owed from c635;
+   * both matrix legs explicit, per-arch runner/triplet/host,
+   * fail-fast off, fresh env per leg). */
+  { using namespace linkpoint::ci;
+    cks("c636 runner x64", runnerFor(TestedArch::X86_64),
+      "ubuntu-24.04");
+    cks("c636 runner arm64", runnerFor(TestedArch::Arm64),
+      "ubuntu-24.04-arm");
+    cks("c636 runner unset empty", runnerFor(TestedArch::Unset), "");
+    cks("c636 runner unknown empty",
+      runnerFor(TestedArch::Unknown), "");
+    cks("c636 qt dir x64", qtCMakeDirFor(TestedArch::X86_64),
+      "/usr/lib/x86_64-linux-gnu/cmake/Qt6");
+    cks("c636 qt dir arm64", qtCMakeDirFor(TestedArch::Arm64),
+      "/usr/lib/aarch64-linux-gnu/cmake/Qt6");
+    cks("c636 qt dir unset empty",
+      qtCMakeDirFor(TestedArch::Unset), "");
+    cks("c636 host x64", hostUnameFor(TestedArch::X86_64),
+      "x86_64");
+    cks("c636 host arm64", hostUnameFor(TestedArch::Arm64),
+      "aarch64");
+    cks("c636 host unknown empty",
+      hostUnameFor(TestedArch::Unknown), "");
+    ck("c636 x64 leg ok",
+      validateCiMatrixLeg(kCanonicalX64Leg) ==
+        CiMatrixVerdict::Ok ? 1 : 0, 1);
+    ck("c636 arm64 leg ok",
+      validateCiMatrixLeg(kCanonicalArm64Leg) ==
+        CiMatrixVerdict::Ok ? 1 : 0, 1);
+    ck("c636 parity both legs",
+      ciMatrixParity636(kCanonicalX64Leg,
+        kCanonicalArm64Leg) ? 1 : 0, 1);
+    ck("c636 parity same arch not parity",
+      ciMatrixParity636(kCanonicalX64Leg,
+        kCanonicalX64Leg) ? 1 : 0, 0);
+    ck("c636 parity order-free",
+      ciMatrixParity636(kCanonicalArm64Leg,
+        kCanonicalX64Leg) ? 1 : 0, 1);
+    CiMatrixLeg leg = kCanonicalArm64Leg;
+    leg.testedArch = TestedArch::Unset;
+    ck("c636 leg unset named",
+      validateCiMatrixLeg(leg) ==
+        CiMatrixVerdict::LegArchUnset ? 1 : 0, 1);
+    leg = kCanonicalArm64Leg;
+    leg.testedArch = TestedArch::Unknown;
+    ck("c636 leg unknown named",
+      validateCiMatrixLeg(leg) ==
+        CiMatrixVerdict::LegArchUnknown ? 1 : 0, 1);
+    leg = kCanonicalArm64Leg;
+    leg.runner = runnerFor(TestedArch::X86_64);
+    ck("c636 swapped runner refused",
+      validateCiMatrixLeg(leg) ==
+        CiMatrixVerdict::RunnerMismatch ? 1 : 0, 1);
+    leg = kCanonicalArm64Leg;
+    leg.runner = "ubuntu-latest";
+    ck("c636 unknown runner refused",
+      validateCiMatrixLeg(leg) ==
+        CiMatrixVerdict::RunnerMismatch ? 1 : 0, 1);
+    leg = kCanonicalArm64Leg;
+    leg.qtCMakeDir = qtCMakeDirFor(TestedArch::X86_64);
+    ck("c636 wrong triplet refused",
+      validateCiMatrixLeg(leg) ==
+        CiMatrixVerdict::QtTripletMismatch ? 1 : 0, 1);
+    leg = kCanonicalArm64Leg;
+    leg.hostUname = "x86_64";
+    ck("c636 wrong host refused",
+      validateCiMatrixLeg(leg) ==
+        CiMatrixVerdict::HostUnameMismatch ? 1 : 0, 1);
+    leg = kCanonicalX64Leg;
+    leg.failFast = true;
+    ck("c636 fail-fast refused",
+      validateCiMatrixLeg(leg) ==
+        CiMatrixVerdict::FailFastCancelsEvidence ? 1 : 0, 1);
+    leg = kCanonicalArm64Leg;
+    leg.environmentCacheRestored = true;
+    ck("c636 cache restored refused",
+      validateCiMatrixLeg(leg) ==
+        CiMatrixVerdict::EnvironmentCacheRestored ? 1 : 0, 1);
+    leg = kCanonicalArm64Leg;
+    leg.testedArch = TestedArch::Unset;
+    leg.environmentCacheRestored = true;
+    ck("c636 arch verdict first",
+      validateCiMatrixLeg(leg) ==
+        CiMatrixVerdict::LegArchUnset ? 1 : 0, 1);
+    leg = kCanonicalArm64Leg;
+    leg.runner = "ubuntu-24.04";
+    leg.qtCMakeDir = qtCMakeDirFor(TestedArch::X86_64);
+    ck("c636 runner verdict before triplet",
+      validateCiMatrixLeg(leg) ==
+        CiMatrixVerdict::RunnerMismatch ? 1 : 0, 1);
+    ck("c636 self-check", ciArm64ParityOk636() ? 1 : 0, 1);
+    std::string wf = slurp(".github/workflows/ci.yml");
+    auto whas = [&](const char* s) {
+      return wf.find(s) != std::string::npos ? 1 : 0; };
+    ck("c636 workflow arm64 leg",
+      whas("tested_arch: arm64"), 1);
+    ck("c636 workflow arm runner",
+      whas("runner: ubuntu-24.04-arm"), 1);
+    ck("c636 workflow aarch64 triplet",
+      whas("/usr/lib/aarch64-linux-gnu/cmake/Qt6"), 1);
+    ck("c636 workflow fail-fast off",
+      whas("fail-fast: false"), 1);
+    ck("c636 workflow host check", whas("uname -m"), 1);
+    ck("c636 workflow matrix arch env",
+      whas("LINKPOINT_TESTED_ARCH: ${{ matrix.tested_arch }}"),
+      1);
+    ck("c636 workflow no actions cache",
+      whas("actions/cache"), 0);
+    int64_t v = -1;
+    ck("c636 abi cycle rc",
+      lp_c636_ciarm64_constant(1, &v), LP_OK);
+    ck("c636 abi cycle", v, 636);
+    ck("c636 abi bad",
+      lp_c636_ciarm64_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c636 abi null",
+      lp_c636_ciarm64_constant(1, nullptr),
+      LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c636 abi string rc", lp_c636_ciarm64_string(2, &str),
+      LP_OK);
+    cks("c636 abi string doc", str,
+      "docs/C636-CI-ARM64-PARITY-PARAMETERS.md");
+    ck("c636 abi string bad",
+      lp_c636_ciarm64_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t d = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c636 abi decision rc",
+        lp_c636_ciarm64_decision(k, &d), LP_OK);
+      ck("c636 abi decision", d, 1); }
+    ck("c636 abi decision bad",
+      lp_c636_ciarm64_decision(9, &d), LP_INVALID_ARGUMENT);
+    ck("c636 abi plan all",
+      lp_c636_ciarm64_plan(1,1,1,1,1,1,1,1,1,1,&d), LP_OK);
+    ck("c636 abi plan all val", d, 1);
+    ck("c636 abi plan missing",
+      lp_c636_ciarm64_plan(1,1,1,1,1,1,1,1,1,0,&d), LP_OK);
+    ck("c636 abi plan missing val", d, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;
