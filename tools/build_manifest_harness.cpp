@@ -46,6 +46,7 @@
 #include "linkpoint_linux/ReconnectRetryBudgetPolicy.h"
 #include "linkpoint_linux/LocaleDecimalParsePolicy.h"
 #include "linkpoint_linux/LocaleDecimalFormatPolicy.h"
+#include "linkpoint_linux/DockedPaneReopenPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -3600,6 +3601,143 @@ int main() {
     ck("c658 abi plan all val", dd, 1);
     ck("c658 abi plan missing", lp_c658_localedecimalformat_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c658 abi plan missing val", dd, 0); }
+
+  { using namespace linkpoint::dockedpanereopen;
+    ck("c659 cycle", kCycle, 659);
+    ck("c659 decisions", kDecisions, 4);
+    ck("c659 min target", kMinTargetPx, 48);
+    cks("c659 identifier", kIdentifier, "world_cockpit_reopen_button");
+    ck("c659 ok659", dockedPaneReopenOk659() ? 1 : 0, 1);
+    cks("c659 label chat", paneLabel(Pane::Chat), "Chat");
+    cks("c659 label people", paneLabel(Pane::People), "People");
+    cks("c659 label inventory", paneLabel(Pane::Inventory), "Inventory");
+    cks("c659 label map", paneLabel(Pane::Map), "Map");
+    cks("c659 label search", paneLabel(Pane::Search), "Search");
+    cks("c659 label outfits", paneLabel(Pane::Outfits), "Outfits");
+    cks("c659 label voice", paneLabel(Pane::Voice), "Voice");
+    cks("c659 label objects", paneLabel(Pane::Objects), "Objects");
+    cks("c659 label parcel", paneLabel(Pane::Parcel), "Parcel");
+    cks("c659 label sound", paneLabel(Pane::Sound), "Sound");
+    ck("c659 a11y chat", accessibilityLabel(Pane::Chat) == "Reopen Chat pane" ? 1 : 0, 1);
+    ck("c659 a11y inventory", accessibilityLabel(Pane::Inventory) == "Reopen Inventory pane" ? 1 : 0, 1);
+    ck("c659 a11y voice", accessibilityLabel(Pane::Voice) == "Reopen Voice pane" ? 1 : 0, 1);
+    ck("c659 a11y sound", accessibilityLabel(Pane::Sound) == "Reopen Sound pane" ? 1 : 0, 1);
+    cks("c659 format key", accessibilityFormatKey(), "cockpit.reopen.accessibility_format");
+    ck("c659 source text", sourceText(accessibilityFormatKey()) == "Reopen %1 pane" ? 1 : 0, 1);
+    ck("c659 source unknown", sourceText("nope").empty() ? 1 : 0, 1);
+    ck("c659 source empty key", sourceText("").empty() ? 1 : 0, 1);
+    Facts base{false, true, Pane::Chat, true};
+    ck("c659 shown verdict", (int)verdict(base), (int)Verdict::Shown);
+    ck("c659 shown bool", shown(base) ? 1 : 0, 1);
+    Facts f = base; f.zen = true;
+    ck("c659 zen", (int)verdict(f), (int)Verdict::HiddenZen);
+    f = base; f.cockpitDocked = false;
+    ck("c659 not docked", (int)verdict(f), (int)Verdict::HiddenNotDocked);
+    f = base; f.collapsedPane.reset();
+    ck("c659 no pane", (int)verdict(f), (int)Verdict::HiddenNoCollapsedPane);
+    f = base; f.hasHandler = false;
+    ck("c659 no handler", (int)verdict(f), (int)Verdict::HiddenNoHandler);
+    f = Facts{true, false, std::nullopt, false};
+    ck("c659 zen precedence", (int)verdict(f), (int)Verdict::HiddenZen);
+    f = Facts{false, false, std::nullopt, false};
+    ck("c659 docked precedence", (int)verdict(f), (int)Verdict::HiddenNotDocked);
+    f = Facts{false, true, std::nullopt, false};
+    ck("c659 pane precedence", (int)verdict(f), (int)Verdict::HiddenNoCollapsedPane);
+    ck("c659 default facts hidden", shown(Facts{}) ? 1 : 0, 0);
+    ck("c659 default verdict", (int)verdict(Facts{}), (int)Verdict::HiddenNotDocked);
+    for (Pane p : {Pane::Chat, Pane::People, Pane::Inventory, Pane::Map,
+                   Pane::Search, Pane::Outfits, Pane::Voice,
+                   Pane::Objects, Pane::Parcel, Pane::Sound}) {
+      Facts pf{false, true, p, true};
+      ck("c659 pane shown", shown(pf) ? 1 : 0, 1);
+      ck("c659 pane label nonempty", paneLabel(p)[0] != '\0' ? 1 : 0, 1);
+      ck("c659 pane a11y prefix", accessibilityLabel(p).rfind("Reopen ", 0) == 0 ? 1 : 0, 1);
+    }
+    ck("c659 mutex enabled", mutuallyExclusive(false, 1024, true, base) ? 1 : 0, 1);
+    ck("c659 mutex conflict", mutuallyExclusive(false, 1024, false, base) ? 1 : 0, 0);
+    ck("c659 mutex narrow", mutuallyExclusive(false, 800, false, base) ? 1 : 0, 1);
+    ck("c659 mutex zen", mutuallyExclusive(true, 1024, false, base) ? 1 : 0, 1);
+    State s; s.facts = base;
+    ck("c659 state current", (int)s.current(), (int)Verdict::Shown);
+    auto once = s.activate();
+    ck("c659 activate has", once.has_value() ? 1 : 0, 1);
+    ck("c659 activate pane", once.has_value() && *once == Pane::Chat ? 1 : 0, 1);
+    ck("c659 activate twice", s.activate().has_value() ? 1 : 0, 0);
+    ck("c659 after activate verdict", (int)s.current(), (int)Verdict::HiddenNoCollapsedPane);
+    State s2; s2.facts = Facts{false, true, std::nullopt, true};
+    ck("c659 no default chat", s2.activate().has_value() ? 1 : 0, 0);
+    s2.collapse(Pane::Map);
+    ck("c659 collapse shown", (int)s2.current(), (int)Verdict::Shown);
+    s2.setZen(true);
+    ck("c659 zen hides", (int)s2.current(), (int)Verdict::HiddenZen);
+    ck("c659 zen activate refused", s2.activate().has_value() ? 1 : 0, 0);
+    s2.setZen(false);
+    ck("c659 zen retains pane", (int)s2.current(), (int)Verdict::Shown);
+    s2.setDocked(false);
+    ck("c659 undock hides", (int)s2.current(), (int)Verdict::HiddenNotDocked);
+    s2.setDocked(true);
+    ck("c659 undock retains", (int)s2.current(), (int)Verdict::Shown);
+    s2.setHandler(false);
+    ck("c659 handler hides", (int)s2.current(), (int)Verdict::HiddenNoHandler);
+    ck("c659 handler activate refused", s2.activate().has_value() ? 1 : 0, 0);
+    s2.setHandler(true);
+    auto mp = s2.activate();
+    ck("c659 retained pane identity", mp.has_value() && *mp == Pane::Map ? 1 : 0, 1);
+    State s3; s3.facts = base; s3.collapse(Pane::Voice);
+    auto vp = s3.activate();
+    ck("c659 recollapse replaces", vp.has_value() && *vp == Pane::Voice ? 1 : 0, 1);
+    Presentation pr = present(base);
+    ck("c659 present visible", pr.visible ? 1 : 0, 1);
+    ck("c659 present label", pr.label == "Chat" ? 1 : 0, 1);
+    ck("c659 present a11y", pr.accessibility == "Reopen Chat pane" ? 1 : 0, 1);
+    ck("c659 present target", pr.minTargetPx, 48);
+    cks("c659 present identifier", pr.identifier, "world_cockpit_reopen_button");
+    Presentation hid = present(Facts{true, true, Pane::Chat, true});
+    ck("c659 hidden invisible", hid.visible ? 1 : 0, 0);
+    ck("c659 hidden label empty", hid.label.empty() ? 1 : 0, 1);
+    ck("c659 hidden a11y empty", hid.accessibility.empty() ? 1 : 0, 1);
+    ck("c659 hidden target zero", hid.minTargetPx, 0);
+    ck("c659 hidden identifier empty", hid.identifier[0] == '\0' ? 1 : 0, 1);
+    NotifyPlan np = notifyPlan(hid, pr);
+    ck("c659 notify visibility", np.visibility ? 1 : 0, 1);
+    ck("c659 notify label", np.label ? 1 : 0, 1);
+    ck("c659 notify a11y", np.accessibility ? 1 : 0, 1);
+    NotifyPlan same = notifyPlan(pr, pr);
+    ck("c659 notify same visibility", same.visibility ? 1 : 0, 0);
+    ck("c659 notify same label", same.label ? 1 : 0, 0);
+    ck("c659 notify same a11y", same.accessibility ? 1 : 0, 0);
+    Presentation pr2 = present(Facts{false, true, Pane::Map, true});
+    NotifyPlan swap = notifyPlan(pr, pr2);
+    ck("c659 notify swap visibility", swap.visibility ? 1 : 0, 0);
+    ck("c659 notify swap label", swap.label ? 1 : 0, 1);
+    ck("c659 notify swap a11y", swap.accessibility ? 1 : 0, 1);
+    auto countText18 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    ck("c659 cmake lists policy", countText18(slurp("CMakeLists.txt"), "DockedPaneReopenPolicy.h"), 1);
+    ck("c659 stub includes policy", countText18(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/DockedPaneReopenPolicy.h\""), 1);
+    ck("c659 doc exists", slurp("docs/C659-DOCKED-PANE-REOPEN-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c659 abi cycle rc", lp_c659_dockedpanereopen_constant(1, &v), LP_OK);
+    ck("c659 abi cycle", v, 659);
+    ck("c659 abi decisions rc", lp_c659_dockedpanereopen_constant(2, &v), LP_OK);
+    ck("c659 abi decisions", v, 4);
+    ck("c659 abi target rc", lp_c659_dockedpanereopen_constant(3, &v), LP_OK);
+    ck("c659 abi target", v, 48);
+    ck("c659 abi bad", lp_c659_dockedpanereopen_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c659 abi null", lp_c659_dockedpanereopen_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c659 abi string rc", lp_c659_dockedpanereopen_string(2, &str), LP_OK);
+    cks("c659 abi string val", str, "world_cockpit_reopen_button");
+    ck("c659 abi string bad", lp_c659_dockedpanereopen_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+      for (int k = 0; k < 4; k++) {
+    ck("c659 abi decision rc", lp_c659_dockedpanereopen_decision(k, &dd), LP_OK);
+      ck("c659 abi decision", dd, 1); }
+    ck("c659 abi decision bad", lp_c659_dockedpanereopen_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c659 abi plan all", lp_c659_dockedpanereopen_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c659 abi plan all val", dd, 1);
+    ck("c659 abi plan missing", lp_c659_dockedpanereopen_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c659 abi plan missing val", dd, 0); }
+
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
