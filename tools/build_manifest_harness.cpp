@@ -50,6 +50,7 @@
 #include "linkpoint_linux/DockedPaneReopenConsumerPolicy.h"
 #include "linkpoint_linux/DockedPaneReopenLifecyclePolicy.h"
 #include "linkpoint_linux/SnapshotRendererPolicy.h"
+#include "linkpoint_linux/SnapshotRendererConsumerPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -3967,7 +3968,7 @@ int main() {
     ck("c661 stub includes lifecycle", countText20(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/DockedPaneReopenLifecyclePolicy.h\""), 1);
     ck("c661 main includes lifecycle", countText20(mainCpp, "#include \"linkpoint_linux/DockedPaneReopenLifecyclePolicy.h\""), 1);
     ck("c661 main stack", countText20(mainCpp, "drl::Stack reopenStack"), 1);
-    ck("c661 main shortcut bind", countText20(mainCpp, "setShortcut("), 1);
+    ck("c661 main shortcut bind", countText20(mainCpp, "setShortcut("), 2); /* +c663 prepare-image */
     ck("c661 main chrome plan", countText20(mainCpp, "chromePlan("), 1);
     ck("c661 main encode persist", countText20(mainCpp, "encodeStack("), 1);
     ck("c661 main decode restore", countText20(mainCpp, "decodeStack("), 1);
@@ -4141,6 +4142,171 @@ int main() {
     ck("c662 abi plan all val", dd, 1);
     ck("c662 abi plan missing", lp_c662_snapshotrenderer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c662 abi plan missing val", dd, 0);
+  }
+
+
+  { /* c663 snapshot renderer consumer */
+    using namespace linkpoint::snapshotrendererconsumer;
+    namespace sr = linkpoint::snapshotrenderer;
+    namespace sn = linkpoint::snap;
+    ck("c663 ok663", snapshotRendererConsumerOk663() ? 1 : 0, 1);
+    ck("c663 cycle", kCycle, 663);
+    ck("c663 decisions", kDecisions, 4);
+    ck("c663 max input", (long long)kMaxInputBytes, 64LL*1024*1024);
+    cks("c663 action name", kActionObjectName, "inventory_prepare_image_upload");
+    cks("c663 shortcut", kShortcut, "Ctrl+Shift+U");
+    cks("c663 preparing key", kPreparingKey, "snapshot.renderer.consumer.preparing");
+    cks("c663 ready key", kReadyKey, "snapshot.renderer.consumer.ready");
+    cks("c663 cancelled key", kCancelledKey, "snapshot.renderer.consumer.cancelled");
+    cks("c663 too large key", kTooLargeKey, "snapshot.renderer.consumer.too_large");
+    cks("c663 busy key", kBusyKey, "snapshot.renderer.consumer.busy");
+    auto be32 = [](std::vector<uint8_t>& v, uint32_t x) {
+      v.push_back((x >> 24) & 0xff); v.push_back((x >> 16) & 0xff);
+      v.push_back((x >> 8) & 0xff); v.push_back(x & 0xff); };
+    auto makeCs = [&](uint32_t w, uint32_t h) {
+      std::vector<uint8_t> v = {0xff,0x4f,0xff,0x51,0,41,0,0};
+      be32(v,w); be32(v,h); be32(v,0); be32(v,0);
+      be32(v,256); be32(v,256); be32(v,0); be32(v,0);
+      v.push_back(0); v.push_back(3);
+      for (int i=0;i<9;i++) v.push_back(7);
+      return v; };
+    auto cs = makeCs(1024,512);
+    Consumer c;
+    ck("c663 idle stage", c.stage()==Stage::Idle ? 1:0, 1);
+    ck("c663 idle enabled", c.actionEnabled() ? 1:0, 1);
+    ck("c663 idle not busy", c.busy() ? 1:0, 0);
+    ck("c663 idle no token", (long long)c.activeToken(), 0);
+    cks("c663 idle status", c.statusKey().c_str(), "");
+    ck("c663 idle not ready", c.ready() ? 1:0, 0);
+    ck("c663 idle cancel", c.cancel(1) ? 1:0, 0);
+    ck("c663 begin platform", c.beginPlatform({2048,1024},sn::Resolution::Native,sn::Framing::Crop,true)==BeginVerdict::Started ? 1:0, 1);
+    uint64_t tok = c.activeToken();
+    ck("c663 token minted", tok!=0 ? 1:0, 1);
+    ck("c663 encoding stage", c.stage()==Stage::Encoding ? 1:0, 1);
+    ck("c663 busy", c.busy() ? 1:0, 1);
+    ck("c663 action disabled busy", c.actionEnabled() ? 1:0, 0);
+    cks("c663 preparing status", c.statusKey().c_str(), kPreparingKey);
+    ck("c663 active plan", c.activePlan() && c.activePlan()->upload.w==1024 && c.activePlan()->upload.h==512 ? 1:0, 1);
+    ck("c663 second begin busy", c.beginPlatform({512,512},sn::Resolution::Native,sn::Framing::Crop,true)==BeginVerdict::Busy ? 1:0, 1);
+    ck("c663 busy keeps token", c.activeToken()==tok ? 1:0, 1);
+    ck("c663 busy existing refused", c.beginExisting(cs)==BeginVerdict::Busy ? 1:0, 1);
+    ck("c663 busy invalid refused", c.beginInvalid({1})==BeginVerdict::Busy ? 1:0, 1);
+    ck("c663 busy oversize refused", c.beginOversize()==BeginVerdict::Busy ? 1:0, 1);
+    ck("c663 stale complete", c.completeEncode(tok+9,cs)==CompleteVerdict::Stale ? 1:0, 1);
+    ck("c663 zero token stale", c.completeEncode(0,cs)==CompleteVerdict::Stale ? 1:0, 1);
+    ck("c663 wrong stage existing", c.completeExisting(tok)==CompleteVerdict::WrongStage ? 1:0, 1);
+    ck("c663 stale cancel", c.cancel(tok+9) ? 1:0, 0);
+    c.reset();
+    ck("c663 reset keeps active", c.busy() && c.activeToken()==tok ? 1:0, 1);
+    ck("c663 complete accepted", c.completeEncode(tok,cs)==CompleteVerdict::Accepted ? 1:0, 1);
+    ck("c663 ready stage", c.stage()==Stage::Ready ? 1:0, 1);
+    ck("c663 ready flag", c.ready() ? 1:0, 1);
+    cks("c663 ready status", c.statusKey().c_str(), kReadyKey);
+    ck("c663 payload retained", c.terminal() && c.terminal()->payload==cs ? 1:0, 1);
+    ck("c663 ready dims", c.terminal() && c.terminal()->plan.upload.w==1024 ? 1:0, 1);
+    ck("c663 action re-enabled", c.actionEnabled() ? 1:0, 1);
+    ck("c663 late complete stale", c.completeEncode(tok,cs)==CompleteVerdict::Stale ? 1:0, 1);
+    c.reset();
+    ck("c663 reset clears terminal", c.stage()==Stage::Idle && !c.terminal() ? 1:0, 1);
+    c.reset();
+    ck("c663 reset idempotent", c.stage()==Stage::Idle ? 1:0, 1);
+    Consumer bad;
+    ck("c663 bad encode begin", bad.beginPlatform({2048,1024},sn::Resolution::Native,sn::Framing::Crop,true)==BeginVerdict::Started ? 1:0, 1);
+    ck("c663 bad encode rejected", bad.completeEncode(bad.activeToken(),{0xff,0xd8})==CompleteVerdict::RejectedInvalidJ2k ? 1:0, 1);
+    ck("c663 bad encode failed", bad.stage()==Stage::Failed ? 1:0, 1);
+    cks("c663 bad encode key", bad.statusKey().c_str(), sr::kInvalidJ2kKey);
+    ck("c663 bad encode no payload", bad.terminal() && bad.terminal()->payload.empty() ? 1:0, 1);
+    Consumer noEnc;
+    ck("c663 no encoder immediate", noEnc.beginPlatform({2048,1024},sn::Resolution::Native,sn::Framing::Crop,false)==BeginVerdict::FailedImmediately ? 1:0, 1);
+    cks("c663 no encoder key", noEnc.statusKey().c_str(), sr::kEncoderUnavailableKey);
+    ck("c663 no encoder not busy", noEnc.busy() ? 1:0, 0);
+    Consumer badSrc;
+    ck("c663 bad source immediate", badSrc.beginPlatform({0,512},sn::Resolution::Native,sn::Framing::Crop,true)==BeginVerdict::FailedImmediately ? 1:0, 1);
+    cks("c663 bad source key", badSrc.statusKey().c_str(), sr::kInvalidImageKey);
+    Consumer ex;
+    ck("c663 existing begin", ex.beginExisting(cs)==BeginVerdict::Started ? 1:0, 1);
+    ck("c663 existing validating", ex.stage()==Stage::Validating ? 1:0, 1);
+    ck("c663 existing flag", ex.activePlan() && ex.activePlan()->upload.w==1024 ? 1:0, 1);
+    ck("c663 existing wrong stage encode", ex.completeEncode(ex.activeToken(),cs)==CompleteVerdict::WrongStage ? 1:0, 1);
+    ck("c663 existing accepted", ex.completeExisting(ex.activeToken())==CompleteVerdict::Accepted ? 1:0, 1);
+    ck("c663 existing ready", ex.ready() && ex.terminal()->payload==cs ? 1:0, 1);
+    ck("c663 existing source dims", ex.terminal() && ex.terminal()->source.w==1024 && ex.terminal()->source.h==512 ? 1:0, 1);
+    std::vector<uint8_t> jp2;
+    be32(jp2,12); jp2.insert(jp2.end(),{'j','P',' ',' '}); be32(jp2,0x0d0a870a);
+    be32(jp2,8+(uint32_t)cs.size()); jp2.insert(jp2.end(),{'j','p','2','c'});
+    jp2.insert(jp2.end(),cs.begin(),cs.end());
+    Consumer jp2c;
+    ck("c663 jp2 begin", jp2c.beginExisting(jp2)==BeginVerdict::Started ? 1:0, 1);
+    ck("c663 jp2 accepted", jp2c.completeExisting(jp2c.activeToken())==CompleteVerdict::Accepted ? 1:0, 1);
+    ck("c663 jp2 payload codestream", jp2c.terminal() && jp2c.terminal()->payload==cs ? 1:0, 1);
+    auto csOdd = makeCs(1000,512);
+    Consumer odd;
+    ck("c663 non-pot existing begin", odd.beginExisting(csOdd)==BeginVerdict::Started ? 1:0, 1);
+    ck("c663 non-pot existing rejected", odd.completeExisting(odd.activeToken())==CompleteVerdict::RejectedInvalidJ2k ? 1:0, 1);
+    cks("c663 non-pot key", odd.statusKey().c_str(), sr::kInvalidJ2kKey);
+    Consumer notCs;
+    ck("c663 not codestream immediate", notCs.beginExisting({0xff,0xd8,0xff})==BeginVerdict::FailedImmediately ? 1:0, 1);
+    cks("c663 not codestream key", notCs.statusKey().c_str(), sr::kInvalidJ2kKey);
+    Consumer inv;
+    ck("c663 invalid immediate", inv.beginInvalid({1,2,3})==BeginVerdict::FailedImmediately ? 1:0, 1);
+    cks("c663 invalid key", inv.statusKey().c_str(), sr::kInvalidImageKey);
+    Consumer empty;
+    ck("c663 empty immediate", empty.beginInvalid({})==BeginVerdict::FailedImmediately ? 1:0, 1);
+    cks("c663 empty key", empty.statusKey().c_str(), sr::kInvalidImageKey);
+    Consumer over;
+    ck("c663 oversize immediate", over.beginOversize()==BeginVerdict::FailedImmediately ? 1:0, 1);
+    cks("c663 oversize key", over.statusKey().c_str(), kTooLargeKey);
+    Consumer cancel;
+    cancel.beginPlatform({512,512},sn::Resolution::Native,sn::Framing::Fit,true);
+    uint64_t ctok = cancel.activeToken();
+    ck("c663 cancel ok", cancel.cancel(ctok) ? 1:0, 1);
+    ck("c663 cancelled stage", cancel.stage()==Stage::Cancelled ? 1:0, 1);
+    cks("c663 cancelled status", cancel.statusKey().c_str(), kCancelledKey);
+    ck("c663 cancelled late stale", cancel.completeEncode(ctok,cs)==CompleteVerdict::Stale ? 1:0, 1);
+    ck("c663 cancelled action enabled", cancel.actionEnabled() ? 1:0, 1);
+    Consumer tokens;
+    tokens.beginPlatform({512,512},sn::Resolution::Native,sn::Framing::Crop,true);
+    uint64_t t1 = tokens.activeToken();
+    tokens.cancel(t1);
+    tokens.beginPlatform({512,512},sn::Resolution::Native,sn::Framing::Crop,true);
+    ck("c663 tokens monotonic", tokens.activeToken()>t1 ? 1:0, 1);
+    ck("c663 source text ready", std::string(sourceText(kReadyKey)).find("ready")!=std::string::npos ? 1:0, 1);
+    ck("c663 source text encoder", std::string(sourceText(sr::kEncoderUnavailableKey)).find("JPEG 2000")!=std::string::npos ? 1:0, 1);
+    ck("c663 source text too large", std::string(sourceText(kTooLargeKey)).empty() ? 0:1, 1);
+    cks("c663 source text unknown", sourceText("snapshot.renderer.consumer.nope"), "");
+    auto countText22 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    std::string mainCpp663 = slurp("src/main.cpp");
+    ck("c663 cmake lists consumer", countText22(slurp("CMakeLists.txt"), "SnapshotRendererConsumerPolicy.h"), 1);
+    ck("c663 stub includes consumer", countText22(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/SnapshotRendererConsumerPolicy.h\""), 1);
+    ck("c663 main includes consumer", countText22(mainCpp663, "#include \"linkpoint_linux/SnapshotRendererConsumerPolicy.h\""), 1);
+    ck("c663 main picker", countText22(mainCpp663, "QFileDialog::getOpenFileName"), 1);
+    ck("c663 main jp2 writer", countText22(mainCpp663, "QImageWriter writer(&out, \"jp2\")"), 1);
+    ck("c663 main codestream extract", countText22(mainCpp663, "extractJ2kCodestream"), 1);
+    ck("c663 doc exists", slurp("docs/C663-SNAPSHOT-RENDERER-CONSUMER-PARAMETERS.md").empty() ? 0:1, 1);
+    int64_t v = 0;
+    ck("c663 abi cycle rc", lp_c663_snapshotconsumer_constant(1, &v), LP_OK);
+    ck("c663 abi cycle", v, 663);
+    ck("c663 abi decisions rc", lp_c663_snapshotconsumer_constant(2, &v), LP_OK);
+    ck("c663 abi decisions", v, 4);
+    ck("c663 abi maxmb rc", lp_c663_snapshotconsumer_constant(3, &v), LP_OK);
+    ck("c663 abi maxmb", v, 64);
+    ck("c663 abi quality rc", lp_c663_snapshotconsumer_constant(4, &v), LP_OK);
+    ck("c663 abi quality", v, 88);
+    ck("c663 abi bad", lp_c663_snapshotconsumer_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c663 abi null", lp_c663_snapshotconsumer_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c663 abi string rc", lp_c663_snapshotconsumer_string(2, &str), LP_OK);
+    cks("c663 abi string val", str, "Ctrl+Shift+U");
+    ck("c663 abi string bad", lp_c663_snapshotconsumer_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c663 abi decision rc", lp_c663_snapshotconsumer_decision(k, &dd), LP_OK);
+      ck("c663 abi decision", dd, 1); }
+    ck("c663 abi decision bad", lp_c663_snapshotconsumer_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c663 abi plan all", lp_c663_snapshotconsumer_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c663 abi plan all val", dd, 1);
+    ck("c663 abi plan missing", lp_c663_snapshotconsumer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c663 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

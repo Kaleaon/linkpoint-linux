@@ -22,8 +22,16 @@
  */
 #include <QAction>
 #include <QApplication>
+#include <QBuffer>
 #include <QDockWidget>
+#include <QFile>
+#include <QFileDialog>
+#include <QImage>
+#include <QImageReader>
+#include <QImageWriter>
 #include <QKeySequence>
+#include <QPainter>
+#include <QStandardPaths>
 #include <QLocale>
 #include <QMainWindow>
 #include <QMenu>
@@ -54,6 +62,7 @@
 #include "linkpoint_linux/RenderAttemptRecoveryPolicy.h"
 #include "linkpoint_linux/DockedPaneReopenConsumerPolicy.h"
 #include "linkpoint_linux/DockedPaneReopenLifecyclePolicy.h"
+#include "linkpoint_linux/SnapshotRendererConsumerPolicy.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
 
 int main(int argc, char* argv[]) {
@@ -137,6 +146,9 @@ int main(int argc, char* argv[]) {
     // the ONE applyStatus owner below (c630: exactly
     // one status writer in this file).
     QString inventoryNoticeKey;
+    // c663: snapshot-renderer consumer notice key,
+    // projected by the ONE applyStatus owner below.
+    QString snapshotNoticeKey;
     // c653: connect-failure notice source key,
     // projected by the ONE applyStatus owner below.
     QString connectFailureKey;
@@ -215,6 +227,18 @@ int main(int argc, char* argv[]) {
                     sourceText(inventoryNoticeKey
                                    .toStdString())
                         .data());
+        } else if (!snapshotNoticeKey.isEmpty() &&
+                   linkpoint::snapshotrendererconsumer::
+                           sourceText(snapshotNoticeKey
+                                          .toStdString())[0] !=
+                       '\0') {
+            // c663 catalogue projection through the
+            // one status owner (c630).
+            text = linkpoint::lpTr(
+                linkpoint::Strings::kWorld,
+                linkpoint::snapshotrendererconsumer::
+                    sourceText(snapshotNoticeKey
+                                   .toStdString()));
         } else switch (statusNotice.kind) {
             case K::SessionLoggedIn:
                 text = linkpoint::lpTr(
@@ -776,6 +800,164 @@ int main(int argc, char* argv[]) {
             applyStatus();
         });
 
+    // Cycle 663 (c662 consumer): prepare an image for
+    // asset upload. Content decides the route, never
+    // the file name: an existing JP2/J2K codestream
+    // bypasses decode+encode unchanged, a platform
+    // image decodes via QImageReader, frames via
+    // QPainter (top-left, c662 plan), encodes via
+    // QImageWriter "jp2" at quality 88, and only a
+    // SIZ-validated payload is retained as ready.
+    // The base upload/quote verb is U-66 pending and
+    // is NOT faked: ready means retained locally.
+    namespace src663 =
+        linkpoint::snapshotrendererconsumer;
+    namespace sr663 = linkpoint::snapshotrenderer;
+    src663::Consumer snapshotConsumer;
+    QAction* prepareImageAction =
+        inventoryMenu->addAction(linkpoint::lpTr(
+            linkpoint::Strings::kWorld,
+            "Prepare image for upload..."));
+    prepareImageAction->setObjectName(QString::fromUtf8(
+        src663::kActionObjectName));
+    prepareImageAction->setShortcut(QKeySequence(
+        QString::fromUtf8(src663::kShortcut)));
+    auto projectSnapshotConsumer = [&] {
+        prepareImageAction->setEnabled(
+            snapshotConsumer.actionEnabled());
+        snapshotNoticeKey = QString::fromStdString(
+            snapshotConsumer.statusKey());
+        applyStatus();
+    };
+    QObject::connect(
+        prepareImageAction, &QAction::triggered, &window,
+        [&] {
+            const QString path =
+                QFileDialog::getOpenFileName(
+                    &window,
+                    linkpoint::lpTr(
+                        linkpoint::Strings::kWorld,
+                        "Prepare image for upload"),
+                    QStandardPaths::writableLocation(
+                        QStandardPaths::PicturesLocation),
+                    linkpoint::lpTr(
+                        linkpoint::Strings::kWorld,
+                        "Images (*.png *.jpg *.jpeg "
+                        "*.jp2 *.j2c *.bmp *.webp);;"
+                        "All files (*)"));
+            if (path.isEmpty()) return;
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly)) {
+                snapshotConsumer.beginInvalid({});
+                projectSnapshotConsumer();
+                return;
+            }
+            if (file.size() >
+                static_cast<qint64>(
+                    src663::kMaxInputBytes)) {
+                snapshotConsumer.beginOversize();
+                projectSnapshotConsumer();
+                return;
+            }
+            const QByteArray raw = file.readAll();
+            const std::vector<uint8_t> bytes(
+                raw.begin(), raw.end());
+            QBuffer probe;
+            probe.setData(raw);
+            probe.open(QIODevice::ReadOnly);
+            QImageReader reader(&probe);
+            const sr663::DecodeVerdict route =
+                sr663::decodePlan(bytes, reader.canRead());
+            if (route == sr663::DecodeVerdict::
+                             UseExistingCodestream) {
+                if (snapshotConsumer.beginExisting(
+                        bytes) ==
+                    src663::BeginVerdict::Started)
+                    snapshotConsumer.completeExisting(
+                        snapshotConsumer.activeToken());
+                projectSnapshotConsumer();
+                return;
+            }
+            if (route == sr663::DecodeVerdict::
+                             InvalidImagePayload) {
+                snapshotConsumer.beginInvalid(bytes);
+                projectSnapshotConsumer();
+                return;
+            }
+            QBuffer decodeBuffer;
+            decodeBuffer.setData(raw);
+            decodeBuffer.open(QIODevice::ReadOnly);
+            QImageReader decoder(&decodeBuffer);
+            const QImage image = decoder.read();
+            if (image.isNull()) {
+                snapshotConsumer.beginInvalid(bytes);
+                projectSnapshotConsumer();
+                return;
+            }
+            const double dpr = image.devicePixelRatio();
+            const auto dims = sr663::pixelDimensions(
+                {{image.width(), image.height(),
+                  dpr > 0 ? image.width() / dpr : 0.0,
+                  dpr > 0 ? image.height() / dpr : 0.0}});
+            if (!dims) {
+                snapshotConsumer.beginInvalid(bytes);
+                projectSnapshotConsumer();
+                return;
+            }
+            const bool encoderAvailable =
+                QImageWriter::supportedImageFormats()
+                    .contains("jp2");
+            if (snapshotConsumer.beginPlatform(
+                    *dims,
+                    linkpoint::snap::Resolution::Native,
+                    linkpoint::snap::Framing::Crop,
+                    encoderAvailable) !=
+                src663::BeginVerdict::Started) {
+                projectSnapshotConsumer();
+                return;
+            }
+            const uint64_t token =
+                snapshotConsumer.activeToken();
+            const auto plan =
+                snapshotConsumer.activePlan();
+            QImage target(plan->upload.w, plan->upload.h,
+                          QImage::Format_ARGB32);
+            target.fill(plan->blackFill ? Qt::black
+                                        : Qt::transparent);
+            QPainter painter(&target);
+            painter.drawImage(
+                QRect(plan->destRect.left,
+                      plan->destRect.top,
+                      plan->destRect.w,
+                      plan->destRect.h),
+                image,
+                QRect(plan->sourceRect.left,
+                      plan->sourceRect.top,
+                      plan->sourceRect.w,
+                      plan->sourceRect.h));
+            painter.end();
+            QBuffer out;
+            out.open(QIODevice::WriteOnly);
+            QImageWriter writer(&out, "jp2");
+            writer.setQuality(plan->qualityPercent);
+            std::vector<uint8_t> encoded;
+            if (writer.write(target)) {
+                const QByteArray written = out.data();
+                const std::vector<uint8_t> writtenBytes(
+                    written.begin(), written.end());
+                // Qt's jp2 writer emits a JP2
+                // container; the upload payload is
+                // its codestream (c662 extraction).
+                const auto codestream =
+                    sr663::extractJ2kCodestream(
+                        writtenBytes);
+                if (codestream) encoded = *codestream;
+            }
+            snapshotConsumer.completeEncode(token,
+                                            encoded);
+            projectSnapshotConsumer();
+        });
+
     QMenu* viewMenu = window.menuBar()->addMenu(
         linkpoint::lpTr(linkpoint::Strings::kShell, "View"));
     QAction* worldAction = worldDock->toggleViewAction();
@@ -846,6 +1028,10 @@ int main(int argc, char* argv[]) {
                                      linkpoint::lpTr(
                                          linkpoint::Strings::kWorld,
                                          "Discard held inventory action"));
+                                 prepareImageAction->setText(
+                                     linkpoint::lpTr(
+                                         linkpoint::Strings::kWorld,
+                                         "Prepare image for upload..."));
                                  viewMenu->setTitle(linkpoint::lpTr(
                                      linkpoint::Strings::kShell,
                                      "View"));
