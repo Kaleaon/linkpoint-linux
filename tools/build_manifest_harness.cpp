@@ -43,6 +43,7 @@
 #include "linkpoint_linux/ReconnectRetryTokenPolicy.h"
 #include "linkpoint_linux/ReconnectRetryResolutionPolicy.h"
 #include "linkpoint_linux/ReconnectRetryBudgetPolicy.h"
+#include "linkpoint_linux/LocaleDecimalParsePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -3314,6 +3315,126 @@ int main() {
     ck("c656 abi plan all val", dd, 1);
     ck("c656 abi plan missing", lp_c656_reconnectbudget_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c656 abi plan missing val", dd, 0); }
+
+  { using namespace linkpoint::localedecimalparse;
+    ck("c657 ok657", localeDecimalParseOk657()?1:0, 1);
+    ck("c657 cycle", kCycle, 657);
+    ck("c657 decisions", kDecisions, 4);
+    ck("c657 max bytes", (long long)kMaxInputBytes, 128);
+    ck("c657 verdict ok", (int)Verdict::Ok, 0);
+    ck("c657 verdict blank", (int)Verdict::Blank, 1);
+    ck("c657 verdict malformed", (int)Verdict::Malformed, 2);
+    ck("c657 verdict multiple", (int)Verdict::MultipleSeparators, 3);
+    ck("c657 verdict nonfinite", (int)Verdict::NonFinite, 4);
+    ck("c657 verdict utf8", (int)Verdict::InvalidUtf8, 5);
+    ck("c657 verdict toolong", (int)Verdict::TooLong, 6);
+    ck("c657 parse dot ok", parseDecimal("1.5").ok()?1:0, 1);
+    ck("c657 parse dot val", (long long)(parseDecimal("1.5").value*1000), 1500);
+    ck("c657 parse comma ok", parseDecimal("1,5").ok()?1:0, 1);
+    ck("c657 parse comma val", (long long)(parseDecimal("1,5").value*1000), 1500);
+    ck("c657 parse int ok", parseDecimal("42").ok()?1:0, 1);
+    ck("c657 parse int val", (long long)(parseDecimal("42").value*1000), 42000);
+    ck("c657 parse neg ok", parseDecimal("-2.25").ok()?1:0, 1);
+    ck("c657 parse neg val", (long long)(parseDecimal("-2.25").value*1000), -2250);
+    ck("c657 parse plus ok", parseDecimal("+3").ok()?1:0, 1);
+    ck("c657 parse plus val", (long long)(parseDecimal("+3").value*1000), 3000);
+    ck("c657 parse lead dot ok", parseDecimal(".5").ok()?1:0, 1);
+    ck("c657 parse lead dot val", (long long)(parseDecimal(".5").value*1000), 500);
+    ck("c657 parse trail dot ok", parseDecimal("5.").ok()?1:0, 1);
+    ck("c657 parse trail dot val", (long long)(parseDecimal("5.").value*1000), 5000);
+    ck("c657 parse exp ok", parseDecimal("1e3").ok()?1:0, 1);
+    ck("c657 parse exp val", (long long)(parseDecimal("1e3").value*1000), 1000000);
+    ck("c657 parse exp neg ok", parseDecimal("1.5e-1").ok()?1:0, 1);
+    ck("c657 parse exp neg val", (long long)(parseDecimal("1.5e-1").value*1000), 150);
+    ck("c657 parse trim ok", parseDecimal("  2,5  ").ok()?1:0, 1);
+    ck("c657 parse trim val", (long long)(parseDecimal("  2,5  ").value*1000), 2500);
+    ck("c657 parse grouping comma ok", parseDecimal("1,000").ok()?1:0, 1);
+    ck("c657 parse grouping comma val", (long long)(parseDecimal("1,000").value*1000), 1000);
+    ck("c657 parse zero ok", parseDecimal("0").ok()?1:0, 1);
+    ck("c657 parse zero val", (long long)(parseDecimal("0").value*1000), 0);
+    ck("c657 parse neg zero ok ok", parseDecimal("-0").ok()?1:0, 1);
+    ck("c657 parse neg zero ok val", (long long)(parseDecimal("-0").value*1000), 0);
+    ck("c657 parse arabic digits ok", parseDecimal("\xD9\xA1\xD9\xAB\xD9\xA5").ok()?1:0, 1);
+    ck("c657 parse arabic digits val", (long long)(parseDecimal("\xD9\xA1\xD9\xAB\xD9\xA5").value*1000), 1500);
+    ck("c657 parse arabic sep ascii ok", parseDecimal("1\xD9\xAB""5").ok()?1:0, 1);
+    ck("c657 parse arabic sep ascii val", (long long)(parseDecimal("1\xD9\xAB""5").value*1000), 1500);
+    ck("c657 parse unicode minus ok", parseDecimal("\xE2\x88\x92""2.25").ok()?1:0, 1);
+    ck("c657 parse unicode minus val", (long long)(parseDecimal("\xE2\x88\x92""2.25").value*1000), -2250);
+    ck("c657 parse lrm ok", parseDecimal("\xE2\x80\x8E""3,5").ok()?1:0, 1);
+    ck("c657 parse lrm val", (long long)(parseDecimal("\xE2\x80\x8E""3,5").value*1000), 3500);
+    ck("c657 parse rlm ok", parseDecimal("3,5\xE2\x80\x8F").ok()?1:0, 1);
+    ck("c657 parse rlm val", (long long)(parseDecimal("3,5\xE2\x80\x8F").value*1000), 3500);
+    ck("c657 parse devanagari ok", parseDecimal("\xE0\xA5\xA7.\xE0\xA5\xAB").ok()?1:0, 1);
+    ck("c657 parse devanagari val", (long long)(parseDecimal("\xE0\xA5\xA7.\xE0\xA5\xAB").value*1000), 1500);
+    ck("c657 parse nbsp trim ok", parseDecimal("\xC2\xA0""2,5\xC2\xA0").ok()?1:0, 1);
+    ck("c657 parse nbsp trim val", (long long)(parseDecimal("\xC2\xA0""2,5\xC2\xA0").value*1000), 2500);
+    ck("c657 parse locale sep ok", parseDecimal("1;5", 0x3B).ok()?1:0, 1);
+    ck("c657 parse locale sep val", (long long)(parseDecimal("1;5", 0x3B).value*1000), 1500);
+    ck("c657 parse locale minus ok", parseDecimal("~2", 0, 0x7E).ok()?1:0, 1);
+    ck("c657 parse locale minus val", (long long)(parseDecimal("~2", 0, 0x7E).value*1000), -2000);
+    ck("c657 reject empty", (int)parseDecimal("").verdict, (int)Verdict::Blank);
+    ck("c657 reject spaces", (int)parseDecimal("   ").verdict, (int)Verdict::Blank);
+    ck("c657 reject alpha", (int)parseDecimal("abc").verdict, (int)Verdict::Malformed);
+    ck("c657 reject two dots", (int)parseDecimal("1.2.3").verdict, (int)Verdict::MultipleSeparators);
+    ck("c657 reject dot comma", (int)parseDecimal("1.,5").verdict, (int)Verdict::MultipleSeparators);
+    ck("c657 reject two commas", (int)parseDecimal("1,2,3").verdict, (int)Verdict::MultipleSeparators);
+    ck("c657 reject lone minus", (int)parseDecimal("-").verdict, (int)Verdict::Malformed);
+    ck("c657 reject lone dot", (int)parseDecimal(".").verdict, (int)Verdict::Malformed);
+    ck("c657 reject interior space", (int)parseDecimal("1 5").verdict, (int)Verdict::Malformed);
+    ck("c657 reject trailing junk", (int)parseDecimal("1.5x").verdict, (int)Verdict::Malformed);
+    ck("c657 reject inf", (int)parseDecimal("inf").verdict, (int)Verdict::Malformed);
+    ck("c657 reject nan", (int)parseDecimal("nan").verdict, (int)Verdict::Malformed);
+    ck("c657 reject overflow", (int)parseDecimal("1e999").verdict, (int)Verdict::NonFinite);
+    ck("c657 reject neg overflow", (int)parseDecimal("-1e999").verdict, (int)Verdict::NonFinite);
+    ck("c657 reject bad utf8", (int)parseDecimal("\xFF""1").verdict, (int)Verdict::InvalidUtf8);
+    ck("c657 reject overlong", (int)parseDecimal("\xC0\xAF").verdict, (int)Verdict::InvalidUtf8);
+    ck("c657 reject surrogate", (int)parseDecimal("\xED\xA0\x80").verdict, (int)Verdict::InvalidUtf8);
+    ck("c657 reject fullwidth dot", (int)parseDecimal("\xEF\xBC\x91\xEF\xBC\x8E\xEF\xBC\x95").verdict, (int)Verdict::Malformed);
+    ck("c657 reject double sign", (int)parseDecimal("--1").verdict, (int)Verdict::Malformed);
+    ck("c657 reject exp junk", (int)parseDecimal("1e").verdict, (int)Verdict::Malformed);
+    ck("c657 reject hex", (int)parseDecimal("0x10").verdict, (int)Verdict::Malformed);
+    ck("c657 too long", (int)parseDecimal(std::string(129,'1')).verdict, (int)Verdict::TooLong);
+    ck("c657 max ok", parseDecimal(std::string(128,'1')).ok()?1:0, 1);
+    ck("c657 normalized", parseDecimal("1,5").normalized=="1.5"?1:0, 1);
+    ck("c657 normalized arabic", parseDecimal("\xD9\xA1\xD9\xAB\xD9\xA5").normalized=="1.5"?1:0, 1);
+    ck("c657 float ok", parseDecimalFloat("1,5").ok()?1:0, 1);
+    ck("c657 float val", (long long)(parseDecimalFloat("1,5").value*1000), 1500);
+    ck("c657 float overflow", (int)parseDecimalFloat("1e300").verdict, (int)Verdict::NonFinite);
+    ck("c657 double big ok", parseDecimal("1e300").ok()?1:0, 1);
+    ck("c657 key", std::string(invalidKey())=="numeric.invalid"?1:0, 1);
+    ck("c657 source text", sourceText(invalidKey()).empty()?0:1, 1);
+    ck("c657 source unknown", sourceText("nope").empty()?1:0, 1);
+    ck("c657 digit ascii", decimalDigit('7'), 7);
+    ck("c657 digit arabic", decimalDigit(0x0665), 5);
+    ck("c657 digit none", decimalDigit('x'), -1);
+    ck("c657 mark lrm", isDirectionalMark(0x200E)?1:0, 1);
+    ck("c657 mark digit", isDirectionalMark('1')?1:0, 0);
+    auto countText16 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    ck("c657 cmake lists policy", countText16(slurp("CMakeLists.txt"), "LocaleDecimalParsePolicy.h"), 1);
+    ck("c657 stub includes policy", countText16(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/LocaleDecimalParsePolicy.h\""), 1);
+    ck("c657 doc exists", slurp("docs/C657-LOCALE-DECIMAL-PARSE-PARAMETERS.md").empty()?0:1, 1);
+    int64_t v = 0;
+    ck("c657 abi cycle rc", lp_c657_localedecimal_constant(1, &v), LP_OK);
+    ck("c657 abi cycle", v, 657);
+    ck("c657 abi decisions rc", lp_c657_localedecimal_constant(2, &v), LP_OK);
+    ck("c657 abi decisions", v, 4);
+    ck("c657 abi max rc", lp_c657_localedecimal_constant(3, &v), LP_OK);
+    ck("c657 abi max", v, 128);
+    ck("c657 abi bad", lp_c657_localedecimal_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c657 abi null", lp_c657_localedecimal_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c657 abi string rc", lp_c657_localedecimal_string(2, &str), LP_OK);
+    cks("c657 abi string val", str, "multiple_separators");
+    ck("c657 abi string bad", lp_c657_localedecimal_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c657 abi decision rc", lp_c657_localedecimal_decision(k, &dd), LP_OK);
+      ck("c657 abi decision", dd, 1); }
+    ck("c657 abi decision bad", lp_c657_localedecimal_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c657 abi plan all", lp_c657_localedecimal_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c657 abi plan all val", dd, 1);
+    ck("c657 abi plan missing", lp_c657_localedecimal_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c657 abi plan missing val", dd, 0); }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);

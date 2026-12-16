@@ -238,7 +238,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/ConnectFailureNoticePolicy.h
         include/linkpoint_linux/ReconnectRetryTokenPolicy.h
         include/linkpoint_linux/ReconnectRetryResolutionPolicy.h
-        include/linkpoint_linux/ReconnectRetryBudgetPolicy.h)
+        include/linkpoint_linux/ReconnectRetryBudgetPolicy.h
+        include/linkpoint_linux/LocaleDecimalParsePolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
