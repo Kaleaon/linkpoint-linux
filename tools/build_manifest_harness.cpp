@@ -14,6 +14,7 @@
  * harnesses. Pure manifest/contract check; no Qt,
  * socket, or session verb. */
 #include <cstdio>
+#include <limits>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -44,6 +45,7 @@
 #include "linkpoint_linux/ReconnectRetryResolutionPolicy.h"
 #include "linkpoint_linux/ReconnectRetryBudgetPolicy.h"
 #include "linkpoint_linux/LocaleDecimalParsePolicy.h"
+#include "linkpoint_linux/LocaleDecimalFormatPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -3435,6 +3437,169 @@ int main() {
     ck("c657 abi plan all val", dd, 1);
     ck("c657 abi plan missing", lp_c657_localedecimal_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c657 abi plan missing val", dd, 0); }
+
+  { using namespace linkpoint::localedecimalformat;
+    ck("c658 ok658", localeDecimalFormatOk658()?1:0, 1);
+    ck("c658 cycle", kCycle, 658);
+    ck("c658 decisions", kDecisions, 4);
+    ck("c658 max frac", kMaxFractionDigits, 6);
+    ck("c658 verdict ok", (int)Verdict::Ok, 0);
+    ck("c658 verdict nonfinite", (int)Verdict::NonFinite, 1);
+    ck("c658 verdict toolarge", (int)Verdict::TooLarge, 2);
+    ck("c658 verdict frac", (int)Verdict::InvalidFractionDigits, 3);
+    ck("c658 verdict sep", (int)Verdict::InvalidSeparator, 4);
+    ck("c658 verdict minus", (int)Verdict::InvalidMinus, 5);
+    ck("c658 verdict zero", (int)Verdict::InvalidDigitZero, 6);
+    ck("c658 dot default ok", formatDecimal(1.5,2).ok()?1:0, 1);
+    cks("c658 dot default text", formatDecimal(1.5,2).text.c_str(), "1.50");
+    ck("c658 comma ok", formatDecimal(1.5,2,',').ok()?1:0, 1);
+    cks("c658 comma text", formatDecimal(1.5,2,',').text.c_str(), "1,50");
+    ck("c658 comma 1dp ok", formatDecimal(1.5,1,',').ok()?1:0, 1);
+    cks("c658 comma 1dp text", formatDecimal(1.5,1,',').text.c_str(), "1,5");
+    ck("c658 int 0dp ok", formatDecimal(42,0,',').ok()?1:0, 1);
+    cks("c658 int 0dp text", formatDecimal(42,0,',').text.c_str(), "42");
+    ck("c658 neg ok", formatDecimal(-2.25,2,',').ok()?1:0, 1);
+    cks("c658 neg text", formatDecimal(-2.25,2,',').text.c_str(), "-2,25");
+    ck("c658 unicode minus ok", formatDecimal(-2.25,2,',',0x2212).ok()?1:0, 1);
+    ck("c658 unicode minus text", formatDecimal(-2.25,2,',',0x2212).text=="\xE2\x88\x92" "2,25"?1:0, 1);
+    ck("c658 arabic ok", formatDecimal(1.5,1,0x066B,0,0x0660).ok()?1:0, 1);
+    ck("c658 arabic text", formatDecimal(1.5,1,0x066B,0,0x0660).text=="\xD9\xA1\xD9\xAB\xD9\xA5"?1:0, 1);
+    ck("c658 arabic neg ok", formatDecimal(-12.5,1,0x066B,0,0x0660).ok()?1:0, 1);
+    cks("c658 arabic neg text", formatDecimal(-12.5,1,0x066B,0,0x0660).text.c_str(), "-\xD9\xA1\xD9\xA2\xD9\xAB\xD9\xA5");
+    ck("c658 devanagari zero ok", formatDecimal(3.5,1,',',0,0x0966).ok()?1:0, 1);
+    ck("c658 devanagari zero text", formatDecimal(3.5,1,',',0,0x0966).text=="\xE0\xA5\xA9,\xE0\xA5\xAB"?1:0, 1);
+    ck("c658 no grouping ok", formatDecimal(1234567.5,1,',').ok()?1:0, 1);
+    cks("c658 no grouping text", formatDecimal(1234567.5,1,',').text.c_str(), "1234567,5");
+    ck("c658 no grouping dot ok", formatDecimal(1234567.5,1).ok()?1:0, 1);
+    cks("c658 no grouping dot text", formatDecimal(1234567.5,1).text.c_str(), "1234567.5");
+    ck("c658 zero ok", formatDecimal(0,2,',').ok()?1:0, 1);
+    cks("c658 zero text", formatDecimal(0,2,',').text.c_str(), "0,00");
+    ck("c658 neg zero ok", formatDecimal(-0.0,2,',').ok()?1:0, 1);
+    cks("c658 neg zero text", formatDecimal(-0.0,2,',').text.c_str(), "0,00");
+    ck("c658 rounds to zero ok", formatDecimal(-0.001,2,',').ok()?1:0, 1);
+    cks("c658 rounds to zero text", formatDecimal(-0.001,2,',').text.c_str(), "0,00");
+    ck("c658 rounds to zero pos ok", formatDecimal(0.001,2,',').ok()?1:0, 1);
+    cks("c658 rounds to zero pos text", formatDecimal(0.001,2,',').text.c_str(), "0,00");
+    ck("c658 half even down ok", formatDecimal(2.5,0).ok()?1:0, 1);
+    cks("c658 half even down text", formatDecimal(2.5,0).text.c_str(), "2");
+    ck("c658 half even up ok", formatDecimal(3.5,0).ok()?1:0, 1);
+    cks("c658 half even up text", formatDecimal(3.5,0).text.c_str(), "4");
+    ck("c658 half even neg ok", formatDecimal(-2.5,0).ok()?1:0, 1);
+    cks("c658 half even neg text", formatDecimal(-2.5,0).text.c_str(), "-2");
+    ck("c658 round up ok", formatDecimal(1.26,1,',').ok()?1:0, 1);
+    cks("c658 round up text", formatDecimal(1.26,1,',').text.c_str(), "1,3");
+    ck("c658 round down ok", formatDecimal(1.24,1,',').ok()?1:0, 1);
+    cks("c658 round down text", formatDecimal(1.24,1,',').text.c_str(), "1,2");
+    ck("c658 carry ok", formatDecimal(9.99,1,',').ok()?1:0, 1);
+    cks("c658 carry text", formatDecimal(9.99,1,',').text.c_str(), "10,0");
+    ck("c658 six dp ok", formatDecimal(0.123456,6,',').ok()?1:0, 1);
+    cks("c658 six dp text", formatDecimal(0.123456,6,',').text.c_str(), "0,123456");
+    ck("c658 pad zeros ok", formatDecimal(2,6,',').ok()?1:0, 1);
+    cks("c658 pad zeros text", formatDecimal(2,6,',').text.c_str(), "2,000000");
+    ck("c658 small ok", formatDecimal(0.000001,6,',').ok()?1:0, 1);
+    cks("c658 small text", formatDecimal(0.000001,6,',').text.c_str(), "0,000001");
+    ck("c658 max magnitude ok", formatDecimal(1e15,0).ok()?1:0, 1);
+    cks("c658 max magnitude text", formatDecimal(1e15,0).text.c_str(), "1000000000000000");
+    ck("c658 max neg ok", formatDecimal(-1e15,0).ok()?1:0, 1);
+    cks("c658 max neg text", formatDecimal(-1e15,0).text.c_str(), "-1000000000000000");
+    ck("c658 semicolon sep ok", formatDecimal(1.5,1,';').ok()?1:0, 1);
+    cks("c658 semicolon sep text", formatDecimal(1.5,1,';').text.c_str(), "1;5");
+    ck("c658 custom minus ok", formatDecimal(-2,0,',','~').ok()?1:0, 1);
+    cks("c658 custom minus text", formatDecimal(-2,0,',','~').text.c_str(), "~2");
+    ck("c658 fullwidth zero ok", formatDecimal(5,0,',',0,0xFF10).ok()?1:0, 1);
+    ck("c658 fullwidth zero text", formatDecimal(5,0,',',0,0xFF10).text=="\xEF\xBC\x95"?1:0, 1);
+    ck("c658 reject inf", (int)formatDecimal(std::numeric_limits<double>::infinity(),2).verdict, (int)Verdict::NonFinite);
+    ck("c658 reject inf empty", formatDecimal(std::numeric_limits<double>::infinity(),2).text.empty()?1:0, 1);
+    ck("c658 reject nan", (int)formatDecimal(std::numeric_limits<double>::quiet_NaN(),2).verdict, (int)Verdict::NonFinite);
+    ck("c658 reject nan empty", formatDecimal(std::numeric_limits<double>::quiet_NaN(),2).text.empty()?1:0, 1);
+    ck("c658 reject too large", (int)formatDecimal(1.1e15,2).verdict, (int)Verdict::TooLarge);
+    ck("c658 reject too large empty", formatDecimal(1.1e15,2).text.empty()?1:0, 1);
+    ck("c658 reject too large neg", (int)formatDecimal(-2e15,2).verdict, (int)Verdict::TooLarge);
+    ck("c658 reject too large neg empty", formatDecimal(-2e15,2).text.empty()?1:0, 1);
+    ck("c658 reject frac neg", (int)formatDecimal(1.5,-1).verdict, (int)Verdict::InvalidFractionDigits);
+    ck("c658 reject frac neg empty", formatDecimal(1.5,-1).text.empty()?1:0, 1);
+    ck("c658 reject frac seven", (int)formatDecimal(1.5,7).verdict, (int)Verdict::InvalidFractionDigits);
+    ck("c658 reject frac seven empty", formatDecimal(1.5,7).text.empty()?1:0, 1);
+    ck("c658 reject sep digit", (int)formatDecimal(1.5,2,'5').verdict, (int)Verdict::InvalidSeparator);
+    ck("c658 reject sep digit empty", formatDecimal(1.5,2,'5').text.empty()?1:0, 1);
+    ck("c658 reject sep minus sign", (int)formatDecimal(1.5,2,'-').verdict, (int)Verdict::InvalidSeparator);
+    ck("c658 reject sep minus sign empty", formatDecimal(1.5,2,'-').text.empty()?1:0, 1);
+    ck("c658 reject sep plus", (int)formatDecimal(1.5,2,'+').verdict, (int)Verdict::InvalidSeparator);
+    ck("c658 reject sep plus empty", formatDecimal(1.5,2,'+').text.empty()?1:0, 1);
+    ck("c658 reject sep e", (int)formatDecimal(1.5,2,'e').verdict, (int)Verdict::InvalidSeparator);
+    ck("c658 reject sep e empty", formatDecimal(1.5,2,'e').text.empty()?1:0, 1);
+    ck("c658 reject sep space", (int)formatDecimal(1.5,2,' ').verdict, (int)Verdict::InvalidSeparator);
+    ck("c658 reject sep space empty", formatDecimal(1.5,2,' ').text.empty()?1:0, 1);
+    ck("c658 reject sep surrogate", (int)formatDecimal(1.5,2,0xD800).verdict, (int)Verdict::InvalidSeparator);
+    ck("c658 reject sep surrogate empty", formatDecimal(1.5,2,0xD800).text.empty()?1:0, 1);
+    ck("c658 reject sep too big", (int)formatDecimal(1.5,2,0x110000).verdict, (int)Verdict::InvalidSeparator);
+    ck("c658 reject sep too big empty", formatDecimal(1.5,2,0x110000).text.empty()?1:0, 1);
+    ck("c658 reject sep arabic digit", (int)formatDecimal(1.5,2,0x0665).verdict, (int)Verdict::InvalidSeparator);
+    ck("c658 reject sep arabic digit empty", formatDecimal(1.5,2,0x0665).text.empty()?1:0, 1);
+    ck("c658 reject minus dot", (int)formatDecimal(-1.5,2,',','.').verdict, (int)Verdict::InvalidMinus);
+    ck("c658 reject minus dot empty", formatDecimal(-1.5,2,',','.').text.empty()?1:0, 1);
+    ck("c658 reject minus comma", (int)formatDecimal(-1.5,2,'.',',').verdict, (int)Verdict::InvalidMinus);
+    ck("c658 reject minus comma empty", formatDecimal(-1.5,2,'.',',').text.empty()?1:0, 1);
+    ck("c658 reject minus arabic sep", (int)formatDecimal(-1.5,2,',',0x066B).verdict, (int)Verdict::InvalidMinus);
+    ck("c658 reject minus arabic sep empty", formatDecimal(-1.5,2,',',0x066B).text.empty()?1:0, 1);
+    ck("c658 reject minus equals sep", (int)formatDecimal(-1.5,2,';',';').verdict, (int)Verdict::InvalidMinus);
+    ck("c658 reject minus equals sep empty", formatDecimal(-1.5,2,';',';').text.empty()?1:0, 1);
+    ck("c658 reject minus digit", (int)formatDecimal(-1.5,2,',','3').verdict, (int)Verdict::InvalidMinus);
+    ck("c658 reject minus digit empty", formatDecimal(-1.5,2,',','3').text.empty()?1:0, 1);
+    ck("c658 reject minus plus", (int)formatDecimal(-1.5,2,',','+').verdict, (int)Verdict::InvalidMinus);
+    ck("c658 reject minus plus empty", formatDecimal(-1.5,2,',','+').text.empty()?1:0, 1);
+    ck("c658 reject zero not zero", (int)formatDecimal(1.5,2,',',0,'1').verdict, (int)Verdict::InvalidDigitZero);
+    ck("c658 reject zero not zero empty", formatDecimal(1.5,2,',',0,'1').text.empty()?1:0, 1);
+    ck("c658 reject zero letter", (int)formatDecimal(1.5,2,',',0,'x').verdict, (int)Verdict::InvalidDigitZero);
+    ck("c658 reject zero letter empty", formatDecimal(1.5,2,',',0,'x').text.empty()?1:0, 1);
+    ck("c658 reject zero arabic five", (int)formatDecimal(1.5,2,',',0,0x0665).verdict, (int)Verdict::InvalidDigitZero);
+    ck("c658 reject zero arabic five empty", formatDecimal(1.5,2,',',0,0x0665).text.empty()?1:0, 1);
+    ck("c658 roundtrip comma", roundTrips(1.5,2,',')?1:0, 1);
+    ck("c658 roundtrip neg comma", roundTrips(-2.25,2,',')?1:0, 1);
+    ck("c658 roundtrip unicode minus", roundTrips(-2.25,2,',',0x2212)?1:0, 1);
+    ck("c658 roundtrip arabic", roundTrips(1.5,1,0x066B,0,0x0660)?1:0, 1);
+    ck("c658 roundtrip big", roundTrips(1234567.5,1,',')?1:0, 1);
+    ck("c658 roundtrip zero dp", roundTrips(42,0,',')?1:0, 1);
+    ck("c658 roundtrip semicolon", roundTrips(1.5,1,';')?1:0, 1);
+    ck("c658 roundtrip custom minus", roundTrips(-2,0,',','~')?1:0, 1);
+    ck("c658 roundtrip six dp", roundTrips(0.123456,6,',')?1:0, 1);
+    ck("c658 roundtrip rounded", roundTrips(1.26,1,',')?1:0, 1);
+    ck("c658 roundtrip max", roundTrips(1e15,0)?1:0, 1);
+    ck("c658 roundtrip reject inf", roundTrips(std::numeric_limits<double>::infinity(),2)?1:0, 0);
+    ck("c658 encode ascii", encodeUtf8(0x2C)==","?1:0, 1);
+    ck("c658 encode arabic sep", encodeUtf8(0x066B)=="\xD9\xAB"?1:0, 1);
+    ck("c658 encode minus", encodeUtf8(0x2212)=="\xE2\x88\x92"?1:0, 1);
+    ck("c658 valid cp zero", validCodePoint(0)?1:0, 0);
+    ck("c658 valid cp max", validCodePoint(0x10FFFF)?1:0, 1);
+    ck("c658 key", std::string(invalidKey())=="numeric.invalid"?1:0, 1);
+    ck("c658 source text", sourceText(invalidKey()).empty()?0:1, 1);
+    ck("c658 source unknown", sourceText("nope").empty()?1:0, 1);
+    auto countText17 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    ck("c658 cmake lists policy", countText17(slurp("CMakeLists.txt"), "LocaleDecimalFormatPolicy.h"), 1);
+    ck("c658 stub includes policy", countText17(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/LocaleDecimalFormatPolicy.h\""), 1);
+    ck("c658 doc exists", slurp("docs/C658-LOCALE-DECIMAL-FORMAT-PARAMETERS.md").empty()?0:1, 1);
+    int64_t v = 0;
+    ck("c658 abi cycle rc", lp_c658_localedecimalformat_constant(1, &v), LP_OK);
+    ck("c658 abi cycle", v, 658);
+    ck("c658 abi decisions rc", lp_c658_localedecimalformat_constant(2, &v), LP_OK);
+    ck("c658 abi decisions", v, 4);
+    ck("c658 abi max rc", lp_c658_localedecimalformat_constant(3, &v), LP_OK);
+    ck("c658 abi max", v, 6);
+    ck("c658 abi bad", lp_c658_localedecimalformat_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c658 abi null", lp_c658_localedecimalformat_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c658 abi string rc", lp_c658_localedecimalformat_string(2, &str), LP_OK);
+    cks("c658 abi string val", str, "round_trip");
+    ck("c658 abi string bad", lp_c658_localedecimalformat_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+      for (int k = 0; k < 4; k++) {
+    ck("c658 abi decision rc", lp_c658_localedecimalformat_decision(k, &dd), LP_OK);
+      ck("c658 abi decision", dd, 1); }
+    ck("c658 abi decision bad", lp_c658_localedecimalformat_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c658 abi plan all", lp_c658_localedecimalformat_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c658 abi plan all val", dd, 1);
+    ck("c658 abi plan missing", lp_c658_localedecimalformat_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c658 abi plan missing val", dd, 0); }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);

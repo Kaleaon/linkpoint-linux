@@ -184,6 +184,7 @@
 #include "linkpoint_linux/ReconnectRetryResolutionPolicy.h"
 #include "linkpoint_linux/ReconnectRetryBudgetPolicy.h"
 #include "linkpoint_linux/LocaleDecimalParsePolicy.h"
+#include "linkpoint_linux/LocaleDecimalFormatPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54514,3 +54515,8 @@ LpStatus lp_c657_localedecimal_constant(int32_t index,int64_t*out){if(!out)retur
 LpStatus lp_c657_localedecimal_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LocaleDecimalParsePolicy.h","docs/C657-LOCALE-DECIMAL-PARSE-PARAMETERS.md","multiple_separators","numeric.invalid"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c657_localedecimal_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::localedecimalparse;switch(kind){case 0:{*out=localeDecimalParseOk657()?1:0;return LP_OK;}case 1:{auto a=parseDecimal("1,5");auto b=parseDecimal("\xD9\xA1\xD9\xAB\xD9\xA5");*out=(a.ok()&&a.value==1.5&&b.ok()&&b.value==1.5&&a.normalized=="1.5")?1:0;return LP_OK;}case 2:{*out=(parseDecimal("1.2.3").verdict==Verdict::MultipleSeparators&&parseDecimal("").verdict==Verdict::Blank&&parseDecimal("abc").verdict==Verdict::Malformed&&parseDecimal("1e999").verdict==Verdict::NonFinite)?1:0;return LP_OK;}case 3:{auto f=parseDecimalFloat("1e300");*out=(f.verdict==Verdict::NonFinite&&parseDecimal("1e300").ok()&&!sourceText(invalidKey()).empty()&&sourceText("nope").empty())?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c657_localedecimal_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c658_localedecimalformat_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,658,4,6,7};if(index<0||index>=5)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c658_localedecimalformat_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LocaleDecimalFormatPolicy.h","docs/C658-LOCALE-DECIMAL-FORMAT-PARAMETERS.md","round_trip","numeric.invalid"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c658_localedecimalformat_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::localedecimalformat;switch(kind){case 0:{*out=localeDecimalFormatOk658()?1:0;return LP_OK;}case 1:{auto a=formatDecimal(1.5,2,',');auto b=formatDecimal(1234567.5,1,',');*out=(a.ok()&&a.text=="1,50"&&b.ok()&&b.text=="1234567,5")?1:0;return LP_OK;}case 2:{*out=(formatDecimal(-0.001,2,',').text=="0,00"&&formatDecimal(2.5,0).text=="2"&&formatDecimal(3.5,0).text=="4")?1:0;return LP_OK;}case 3:{*out=(roundTrips(1.5,2,',')&&roundTrips(-2.25,2,',',0x2212)&&roundTrips(1.5,1,0x066B,0,0x0660)&&!sourceText(invalidKey()).empty()&&sourceText("nope").empty())?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c658_localedecimalformat_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
