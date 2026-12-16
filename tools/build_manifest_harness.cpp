@@ -58,6 +58,7 @@
 #include "linkpoint_linux/UiAudioCueConsumerPolicy.h"
 #include "linkpoint_linux/GroupSnoozeConsumerPolicy.h"
 #include "linkpoint_linux/GroupSnoozeLifecyclePolicy.h"
+#include "linkpoint_linux/UiAudioCueVolumePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -5100,7 +5101,7 @@ int main() {
     ck("c668 cmake lists policy", countText668(slurp("CMakeLists.txt"), "UiAudioCueConsumerPolicy.h"), 1);
     ck("c668 stub includes policy", countText668(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/UiAudioCueConsumerPolicy.h\""), 1);
     ck("c668 main includes policy", countText668(mainCpp668, "#include \"linkpoint_linux/UiAudioCueConsumerPolicy.h\""), 1);
-    ck("c668 main constructs consumer", countText668(mainCpp668, "uac::Consumer uiCueConsumer"), 1);
+    ck("c668 main constructs consumer", countText668(mainCpp668, "uav::VolumeConsumer uiCueConsumer"), 1);
     ck("c668 main restores settings", countText668(mainCpp668, "uac::decodeSettings"), 1);
     ck("c668 main persists settings", countText668(mainCpp668, "uac::encodeSettings"), 1);
     ck("c668 main wires dock visibility", countText668(mainCpp668, "uiCueConsumer.routeVisibility"), 1);
@@ -5447,6 +5448,194 @@ int main() {
     ck("c670 abi plan all val", dd, 1);
     ck("c670 abi plan missing", lp_c670_groupsnoozelifecycle_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c670 abi plan missing val", dd, 0);
+  }
+
+
+  { /* c671 UI audio cue volume */
+    namespace uav = linkpoint::uiaudiocuevolume;
+    namespace uac2 = linkpoint::uiaudiocueconsumer;
+    namespace ua3 = linkpoint::uiaudiocue;
+    ck("c671 cycle", uav::kCycle, 671);
+    ck("c671 decisions", uav::kDecisions, 4);
+    ck("c671 default percent", uav::kDefaultPercent, 80);
+    ck("c671 step percent", uav::kStepPercent, 5);
+    ck("c671 gain max", uav::kGainPermilleMax, 1000);
+    ck("c671 ok671", uav::uiAudioCueVolumeOk671() ? 1 : 0, 1);
+    cks("c671 slider object", uav::kSliderObjectName, "audio_cue_volume_slider");
+    cks("c671 settings key", uav::kVolumeSettingsKey, "audio/ui_cue_volume");
+    /* D1 volume model */
+    ck("c671 clamp low", uav::clampPercent(-5), 0);
+    ck("c671 clamp high", uav::clampPercent(140), 100);
+    ck("c671 gain zero", uav::gainPermilleFor(0), 0);
+    ck("c671 gain default", uav::gainPermilleFor(80), 800);
+    ck("c671 gain full", uav::gainPermilleFor(100), 1000);
+    ck("c671 audible zero", uav::audiblePercent(0) ? 1 : 0, 0);
+    ck("c671 audible one", uav::audiblePercent(1) ? 1 : 0, 1);
+    ck("c671 fraction half", uav::percentFromFraction(0.5).value_or(-1), 50);
+    ck("c671 fraction rounds", uav::percentFromFraction(0.666).value_or(-1), 67);
+    ck("c671 fraction clamps", uav::percentFromFraction(1.4).value_or(-1), 100);
+    ck("c671 fraction nan refused", uav::percentFromFraction(std::numeric_limits<double>::quiet_NaN()).has_value() ? 1 : 0, 0);
+    ck("c671 fraction inf refused", uav::percentFromFraction(std::numeric_limits<double>::infinity()).has_value() ? 1 : 0, 0);
+    ck("c671 bucket zero", uav::bucketFor(0) == uav::VolumeBucket::Zero ? 1 : 0, 1);
+    ck("c671 bucket low edge", uav::bucketFor(33) == uav::VolumeBucket::Low ? 1 : 0, 1);
+    ck("c671 bucket medium edge", uav::bucketFor(66) == uav::VolumeBucket::Medium ? 1 : 0, 1);
+    ck("c671 bucket high", uav::bucketFor(67) == uav::VolumeBucket::High ? 1 : 0, 1);
+    cks("c671 bucket zero key", uav::bucketKey(uav::VolumeBucket::Zero), "audio.cue_volume.zero");
+    uav::Volume vol;
+    ck("c671 volume starts default", vol.percent(), 80);
+    auto setSame = vol.set(80);
+    ck("c671 set same unchanged", setSame.changed ? 1 : 0, 0);
+    auto setZero = vol.set(0);
+    ck("c671 set zero changed", setZero.changed ? 1 : 0, 1);
+    ck("c671 set zero inaudible", setZero.audible ? 1 : 0, 0);
+    ck("c671 step down clamped", vol.step(-1).percent, 0);
+    ck("c671 step up", vol.step(1).percent, 5);
+    ck("c671 step zero dir", vol.step(0).changed ? 1 : 0, 0);
+    vol.set(98);
+    ck("c671 step up clamped", vol.step(1).percent, 100);
+    /* D2 persistence */
+    cks("c671 encode default", uav::encodeVolume(80).c_str(), "v1:vol=80");
+    cks("c671 encode zero", uav::encodeVolume(0).c_str(), "v1:vol=0");
+    cks("c671 encode clamped", uav::encodeVolume(140).c_str(), "v1:vol=100");
+    ck("c671 decode roundtrip", uav::decodeVolume(uav::encodeVolume(42)).value_or(-1), 42);
+    ck("c671 decode zero", uav::decodeVolume("v1:vol=0").value_or(-1), 0);
+    ck("c671 decode over refused", uav::decodeVolume("v1:vol=101").has_value() ? 1 : 0, 0);
+    ck("c671 decode leading zero refused", uav::decodeVolume("v1:vol=042").has_value() ? 1 : 0, 0);
+    ck("c671 decode empty refused", uav::decodeVolume("v1:vol=").has_value() ? 1 : 0, 0);
+    ck("c671 decode junk refused", uav::decodeVolume("v1:vol=42x").has_value() ? 1 : 0, 0);
+    ck("c671 decode foreign refused", uav::decodeVolume("v1:m=0,u=1,i=1").has_value() ? 1 : 0, 0);
+    ck("c671 decode negative refused", uav::decodeVolume("v1:vol=-1").has_value() ? 1 : 0, 0);
+    /* D3 gate + preview + regain */
+    uav::VolumeConsumer vc;
+    ck("c671 aggregate default", vc.percent(), 80);
+    ck("c671 gate starts audible", vc.consumer.volumeAudible ? 1 : 0, 1);
+    vc.setVolume(0);
+    ck("c671 gate synced zero", vc.consumer.volumeAudible ? 1 : 0, 0);
+    auto zeroTap = vc.routePlainAction();
+    ck("c671 zero tap suppressed by volume", zeroTap.verdict == uac2::RouteVerdict::SuppressedByVolume ? 1 : 0, 1);
+    ck("c671 zero tap action delivered", zeroTap.deliverAction ? 1 : 0, 1);
+    ck("c671 volume suppressed counted", (long long)vc.consumer.volumeSuppressed, 1);
+    ck("c671 zero tap not performed", (long long)vc.consumer.performer.performed, 0);
+    ck("c671 zero tap not unavailable", (long long)vc.consumer.unavailable, 0);
+    ck("c671 zero is not mute", vc.consumer.performer.settings.masterMuted ? 1 : 0, 0);
+    auto zeroMute = vc.setMasterMuted(true);
+    ck("c671 mute travel at zero by volume", zeroMute.verdict == uac2::RouteVerdict::SuppressedByVolume ? 1 : 0, 1);
+    auto zeroUnmute = vc.setMasterMuted(false);
+    ck("c671 unmute does not resurrect zero", zeroUnmute.verdict == uac2::RouteVerdict::SuppressedByVolume ? 1 : 0, 1);
+    vc.seedSurface(uac2::Surface::WorldTools, true);
+    auto zeroClose = vc.routeVisibility(uac2::Surface::WorldTools, false, uac2::Origin::User, false);
+    ck("c671 drawer close at zero by volume", zeroClose.verdict == uac2::RouteVerdict::SuppressedByVolume ? 1 : 0, 1);
+    ck("c671 drawer gate still transitioned", vc.consumer.surfaceOpen(uac2::Surface::WorldTools) ? 1 : 0, 0);
+    vc.setVolume(80);
+    auto loudTap = vc.routePlainAction();
+    ck("c671 restored level unavailable not volume", loudTap.verdict == uac2::RouteVerdict::SinkUnavailable ? 1 : 0, 1);
+    /* settings suppression outranks volume */
+    vc.setVolume(0);
+    vc.consumer.performer.settings.masterMuted = true;
+    auto bothOff = vc.routePlainAction();
+    ck("c671 settings suppression first", bothOff.verdict == uac2::RouteVerdict::SuppressedBySettings ? 1 : 0, 1);
+    vc.consumer.performer.settings.masterMuted = false;
+    vc.setVolume(80);
+    /* drag/commit preview exactly once */
+    vc.dragVolume(40);
+    vc.dragVolume(60);
+    ck("c671 drag no preview", (long long)vc.previewsAttempted, 0);
+    ck("c671 drag uncommitted", vc.committedPercent(), 80);
+    auto commit = vc.commitVolume();
+    ck("c671 commit changed", commit.volume.changed ? 1 : 0, 1);
+    ck("c671 commit preview attempted", commit.previewAttempted ? 1 : 0, 1);
+    ck("c671 preview is selection tick", commit.preview.cue == ua3::Cue::SelectionTick ? 1 : 0, 1);
+    ck("c671 preview unavailable honest", commit.preview.verdict == uac2::RouteVerdict::SinkUnavailable ? 1 : 0, 1);
+    ck("c671 commit gain", commit.regain.gainPermille, 600);
+    auto recommit = vc.commitVolume();
+    ck("c671 recommit silent", recommit.previewAttempted ? 1 : 0, 0);
+    vc.dragVolume(90);
+    vc.dragVolume(60);
+    ck("c671 drag back to commit silent", vc.commitVolume().previewAttempted ? 1 : 0, 0);
+    auto step = vc.stepVolume(1);
+    ck("c671 step previews once", step.previewAttempted ? 1 : 0, 1);
+    ck("c671 step level", vc.percent(), 65);
+    vc.setVolume(100);
+    ck("c671 step at max silent", vc.stepVolume(1).previewAttempted ? 1 : 0, 0);
+    vc.setVolume(0);
+    auto zeroCommit = vc.stepVolume(1);
+    ck("c671 step from zero previews", zeroCommit.previewAttempted ? 1 : 0, 1);
+    /* preview suppressed by settings stays distinct */
+    vc.consumer.performer.settings.masterMuted = true;
+    auto mutedStep = vc.stepVolume(1);
+    ck("c671 muted preview by settings", mutedStep.preview.verdict == uac2::RouteVerdict::SuppressedBySettings ? 1 : 0, 1);
+    vc.consumer.performer.settings.masterMuted = false;
+    /* regain names playing cues only */
+    uav::VolumeConsumer playing;
+    auto gen = playing.consumer.sink.beginLoad();
+    ck("c671 sink ready", playing.consumer.sink.markReady(gen) ? 1 : 0, 1);
+    playing.routePlainAction();
+    playing.routeToggle(true, false);
+    auto regain = playing.regain();
+    ck("c671 regain playing count", (long long)regain.cues.size(), 2);
+    ck("c671 regain gain", regain.gainPermille, 800);
+    playing.consumer.sink.finish(ua3::Cue::ButtonTap);
+    ck("c671 regain drops finished", (long long)playing.regain().cues.size(), 1);
+    auto routedPreview = playing.stepVolume(-1);
+    ck("c671 preview routed when ready", routedPreview.preview.verdict == uac2::RouteVerdict::CueRouted ? 1 : 0, 1);
+    ck("c671 previews routed counted", (long long)playing.previewsRouted, 1);
+    /* D4 slider projection + teardown */
+    ua3::AudioCueSettings settings;
+    auto plan80 = uav::sliderPlan(settings, 80);
+    ck("c671 slider enabled", plan80.enabled ? 1 : 0, 1);
+    ck("c671 slider value", plan80.value, 80);
+    ck("c671 slider preview would sound", plan80.previewWouldSound ? 1 : 0, 1);
+    cks("c671 slider high key", plan80.statusKey, "audio.cue_volume.high");
+    settings.masterMuted = true;
+    auto planMuted = uav::sliderPlan(settings, 80);
+    ck("c671 slider enabled while muted", planMuted.enabled ? 1 : 0, 1);
+    ck("c671 muted preview would not sound", planMuted.previewWouldSound ? 1 : 0, 0);
+    settings.masterMuted = false;
+    settings.uiSoundsOn = false;
+    ck("c671 slider disabled ui off", uav::sliderPlan(settings, 80).enabled ? 1 : 0, 0);
+    settings.uiSoundsOn = true;
+    ck("c671 step down disabled at zero", uav::sliderPlan(settings, 0).stepDownEnabled ? 1 : 0, 0);
+    ck("c671 step up disabled at max", uav::sliderPlan(settings, 100).stepUpEnabled ? 1 : 0, 0);
+    ck("c671 zero preview would not sound", uav::sliderPlan(settings, 0).previewWouldSound ? 1 : 0, 0);
+    uav::VolumeConsumer td;
+    td.setVolume(55);
+    td.dragVolume(20);
+    td.teardown();
+    ck("c671 teardown abandons drag", td.percent(), 55);
+    ck("c671 teardown keeps committed", td.committedPercent(), 55);
+    ck("c671 teardown gate audible", td.consumer.volumeAudible ? 1 : 0, 1);
+    /* wiring pins */
+    auto countText671 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    std::string mainCpp671 = slurp("src/main.cpp");
+    ck("c671 cmake lists policy", countText671(slurp("CMakeLists.txt"), "UiAudioCueVolumePolicy.h"), 1);
+    ck("c671 stub includes policy", countText671(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/UiAudioCueVolumePolicy.h\""), 1);
+    ck("c671 main includes policy", countText671(mainCpp671, "#include \"linkpoint_linux/UiAudioCueVolumePolicy.h\""), 1);
+    ck("c671 main constructs volume consumer", countText671(mainCpp671, "uav::VolumeConsumer uiCueConsumer"), 1);
+    ck("c671 main slider object", countText671(mainCpp671, "kSliderObjectName"), 1);
+    ck("c671 main commits on release", countText671(mainCpp671, "sliderReleased"), 1);
+    ck("c671 doc exists", slurp("docs/C671-UI-AUDIO-CUE-VOLUME-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c671 abi cycle rc", lp_c671_uiaudiocuevolume_constant(1, &v), LP_OK);
+    ck("c671 abi cycle", v, 671);
+    ck("c671 abi decisions rc", lp_c671_uiaudiocuevolume_constant(2, &v), LP_OK);
+    ck("c671 abi decisions", v, 4);
+    ck("c671 abi default rc", lp_c671_uiaudiocuevolume_constant(3, &v), LP_OK);
+    ck("c671 abi default", v, 80);
+    ck("c671 abi bad", lp_c671_uiaudiocuevolume_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c671 abi null", lp_c671_uiaudiocuevolume_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c671 abi string rc", lp_c671_uiaudiocuevolume_string(2, &str), LP_OK);
+    cks("c671 abi string val", str, "audio_cue_volume_slider");
+    ck("c671 abi string bad", lp_c671_uiaudiocuevolume_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c671 abi decision rc", lp_c671_uiaudiocuevolume_decision(k, &dd), LP_OK);
+      ck("c671 abi decision", dd, 1); }
+    ck("c671 abi decision bad", lp_c671_uiaudiocuevolume_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c671 abi plan all", lp_c671_uiaudiocuevolume_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c671 abi plan all val", dd, 1);
+    ck("c671 abi plan missing", lp_c671_uiaudiocuevolume_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c671 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

@@ -37,11 +37,14 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QObject>
 #include <QSettings>
+#include <QSlider>
 #include <QStatusBar>
 #include <QToolBar>
 #include <QToolButton>
 #include <QTranslator>
+#include <QWidgetAction>
 #include <QtGlobal>
 
 #include "linkpoint_base.h"
@@ -70,6 +73,7 @@
 #include "linkpoint_linux/UiAudioCueConsumerPolicy.h"
 #include "linkpoint_linux/GroupSnoozeConsumerPolicy.h"
 #include "linkpoint_linux/GroupSnoozeLifecyclePolicy.h"
+#include "linkpoint_linux/UiAudioCueVolumePolicy.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
 
 int main(int argc, char* argv[]) {
@@ -129,18 +133,40 @@ int main(int argc, char* argv[]) {
     // feed are U-66 pending: sink starts
     // Unavailable, requests counted, never faked.
     namespace uac = linkpoint::uiaudiocueconsumer;
-    uac::Consumer uiCueConsumer;
+    // Cycle 671: cue volume wraps the c668
+    // consumer (zero level suppresses by volume,
+    // never by touching mute/settings). Level
+    // restored from its own strict v1 XDG key,
+    // corrupt keeps the default; Settings-menu
+    // slider below. QSoundEffect gain playback
+    // is U-66 pending: counted, never faked.
+    namespace uav = linkpoint::uiaudiocuevolume;
+    uav::VolumeConsumer uiCueConsumer;
     if (const auto restored = uac::decodeSettings(
             settings.value(QString::fromUtf8(
                                uac::kSettingsKey))
                 .toString()
                 .toStdString()))
-        uiCueConsumer.performer.settings = *restored;
+        uiCueConsumer.consumer.performer.settings =
+            *restored;
+    if (const auto restoredVolume = uav::decodeVolume(
+            settings.value(QString::fromUtf8(
+                               uav::kVolumeSettingsKey))
+                .toString()
+                .toStdString()))
+        uiCueConsumer.setVolume(*restoredVolume);
     auto persistUiCueSettings = [&] {
         settings.setValue(
             QString::fromUtf8(uac::kSettingsKey),
             QString::fromStdString(uac::encodeSettings(
-                uiCueConsumer.performer.settings)));
+                uiCueConsumer.consumer.performer
+                    .settings)));
+    };
+    auto persistUiCueVolume = [&] {
+        settings.setValue(
+            QString::fromUtf8(uav::kVolumeSettingsKey),
+            QString::fromStdString(uav::encodeVolume(
+                uiCueConsumer.committedPercent())));
     };
 
     // Cycle 669: group-snooze consumer (Apple
@@ -1307,9 +1333,25 @@ int main(int argc, char* argv[]) {
         QString::fromUtf8(
             uac::kInteractionActionObjectName));
     interactionSoundsAction->setCheckable(true);
+    // Cycle 671: cue-volume slider. Drag follows
+    // the thumb silently; release commits and
+    // previews once (c671 D3). Projection sets
+    // value/enabled without cueing.
+    auto* cueVolumeSlider = new QSlider(
+        Qt::Horizontal, settingsMenu);
+    cueVolumeSlider->setObjectName(
+        QString::fromUtf8(uav::kSliderObjectName));
+    cueVolumeSlider->setRange(uav::kMinPercent,
+                              uav::kMaxPercent);
+    cueVolumeSlider->setSingleStep(uav::kStepPercent);
+    cueVolumeSlider->setPageStep(uav::kStepPercent * 2);
+    auto* cueVolumeAction =
+        new QWidgetAction(settingsMenu);
+    cueVolumeAction->setDefaultWidget(cueVolumeSlider);
+    settingsMenu->addAction(cueVolumeAction);
     auto projectUiCueSettings = [&] {
         const auto& cueSettings =
-            uiCueConsumer.performer.settings;
+            uiCueConsumer.consumer.performer.settings;
         muteAction->setChecked(cueSettings.masterMuted);
         uiSoundsAction->setChecked(
             cueSettings.uiSoundsOn);
@@ -1317,6 +1359,10 @@ int main(int argc, char* argv[]) {
             cueSettings.uiInteractionSoundsOn);
         interactionSoundsAction->setEnabled(
             uiCueConsumer.interactionSwitchEnabled());
+        const auto sliderPlan = uiCueConsumer.slider();
+        const QSignalBlocker blocker(cueVolumeSlider);
+        cueVolumeSlider->setValue(sliderPlan.value);
+        cueVolumeSlider->setEnabled(sliderPlan.enabled);
     };
     QObject::connect(
         muteAction, &QAction::triggered, &window,
@@ -1337,6 +1383,18 @@ int main(int argc, char* argv[]) {
         &window, [&](bool checked) {
             uiCueConsumer.setInteractionSounds(checked);
             persistUiCueSettings();
+            projectUiCueSettings();
+        });
+    QObject::connect(
+        cueVolumeSlider, &QSlider::valueChanged,
+        &window, [&](int value) {
+            uiCueConsumer.dragVolume(value);
+        });
+    QObject::connect(
+        cueVolumeSlider, &QSlider::sliderReleased,
+        &window, [&] {
+            uiCueConsumer.commitVolume();
+            persistUiCueVolume();
             projectUiCueSettings();
         });
     projectUiCueSettings();

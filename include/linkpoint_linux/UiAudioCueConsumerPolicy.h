@@ -80,6 +80,7 @@ enum class RouteVerdict {
   SilentNoChange,   /* duplicate/reselect/churn */
   SilentProgrammatic,
   SuppressedBySettings,
+  SuppressedByVolume, /* c671 zero level, not mute */
   SinkUnavailable,
   UnknownSurface,
 };
@@ -230,6 +231,11 @@ class Consumer {
   uint64_t routed = 0;
   uint64_t unavailable = 0;
   uint64_t silent = 0;
+  /* c671 volume gate: false at zero percent.
+   * Distinct from settings suppression; the
+   * settings themselves are never touched. */
+  bool volumeAudible = true;
+  uint64_t volumeSuppressed = 0;
 
   bool interactionSwitchEnabled() const {
     return performer.settings
@@ -293,6 +299,17 @@ class Consumer {
 
   RoutePlan routePlainAction() {
     return dispatch(ua::buttonTapCue());
+  }
+  /* c671: route one named cue (volume preview
+   * SelectionTick) through the same gates. */
+  RoutePlan routeCue(ua::Cue cue) {
+    if (!ua::isAudible(cue)) {
+      ++silent;
+      return {ua::Cue::None,
+              RouteVerdict::SilentNoChange, true,
+              false};
+    }
+    return dispatch(cue);
   }
   RoutePlan routeToggle(bool next, bool invert) {
     return dispatch(ua::toggleCue(next, invert));
@@ -394,6 +411,12 @@ class Consumer {
               RouteVerdict::SuppressedBySettings,
               true, false};
     }
+    if (!volumeAudible) {
+      ++volumeSuppressed;
+      return {cue,
+              RouteVerdict::SuppressedByVolume,
+              true, false};
+    }
     if (sink.state() != SinkState::Ready) {
       ++unavailable;
       return {cue, RouteVerdict::SinkUnavailable,
@@ -430,6 +453,12 @@ class Consumer {
               true, false};
     }
     (void)apply;
+    if (!volumeAudible) {
+      ++volumeSuppressed;
+      return {cue,
+              RouteVerdict::SuppressedByVolume,
+              true, false};
+    }
     if (sink.state() != SinkState::Ready) {
       ++unavailable;
       return {cue, RouteVerdict::SinkUnavailable,
