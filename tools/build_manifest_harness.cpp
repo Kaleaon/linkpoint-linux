@@ -60,6 +60,7 @@
 #include "linkpoint_linux/GroupSnoozeLifecyclePolicy.h"
 #include "linkpoint_linux/UiAudioCueVolumePolicy.h"
 #include "linkpoint_linux/IkConstraintArbitrationPolicy.h"
+#include "linkpoint_linux/PlacesSwitchRowPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -5813,6 +5814,163 @@ int main() {
     ck("c672 abi plan all val", dd, 1);
     ck("c672 abi plan missing", lp_c672_ikconstraintarbitration_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c672 abi plan missing val", dd, 0);
+  }
+
+  { /* c673 Places switch rows */
+    namespace psr = linkpoint::placesswitchrow;
+    ck("c673 cycle", psr::kCycle, 673);
+    ck("c673 decisions", psr::kDecisions, 4);
+    ck("c673 min height", psr::kMinRowHeightPx, 48);
+    ck("c673 row count", psr::kRowCount, 2);
+    ck("c673 ok673", psr::placesSwitchRowOk673() ? 1 : 0, 1);
+    cks("c673 favorites object", psr::kFavoritesObjectName, "places_favorites_bar_switch");
+    cks("c673 pin object", psr::kPinObjectName, "places_create_landmark_pin_switch");
+    cks("c673 favorites label", psr::kFavoritesLabelKey, "world.places.favorites_bar_toggle");
+    cks("c673 pin label", psr::kPinLabelKey, "world.map.bookmark_pin_to_favorites");
+    cks("c673 status key", psr::kStatusTextKey, "world.places.switch_rows_status");
+    /* D1 descriptors + visibility */
+    auto favD673 = psr::descriptorFor(psr::RowKind::FavoritesBar);
+    ck("c673 fav descriptor valid", favD673.valid ? 1 : 0, 1);
+    ck("c673 fav host owned", favD673.ownership == psr::Ownership::HostOwned ? 1 : 0, 1);
+    ck("c673 fav height", favD673.minHeightPx, 48);
+    auto pinD673 = psr::descriptorFor(psr::RowKind::CreateLandmarkPin);
+    ck("c673 pin descriptor valid", pinD673.valid ? 1 : 0, 1);
+    ck("c673 pin draft local", pinD673.ownership == psr::Ownership::DraftLocal ? 1 : 0, 1);
+    ck("c673 pin height", pinD673.minHeightPx, 48);
+    auto unkD673 = psr::descriptorFor(psr::RowKind::Unknown);
+    ck("c673 unknown invalid", unkD673.valid ? 1 : 0, 0);
+    ck("c673 unknown height zero", unkD673.minHeightPx, 0);
+    cks("c673 unknown object empty", unkD673.objectName, "");
+    ck("c673 bar shown plain", psr::favoritesBarShown(false, true, false, false) ? 1 : 0, 1);
+    ck("c673 bar hidden zen", psr::favoritesBarShown(true, true, false, true) ? 1 : 0, 0);
+    ck("c673 bar hidden pref off", psr::favoritesBarShown(false, false, false, true) ? 1 : 0, 0);
+    ck("c673 bar hidden rlva no tp", psr::favoritesBarShown(false, true, true, false) ? 1 : 0, 0);
+    ck("c673 bar shown rlva tp ok", psr::favoritesBarShown(false, true, true, true) ? 1 : 0, 1);
+    /* D2 single activation owner */
+    psr::SwitchRow fav673(psr::RowKind::FavoritesBar);
+    ck("c673 fav starts off", fav673.checked() ? 1 : 0, 0);
+    auto sync673 = fav673.sync(true);
+    ck("c673 sync verdict", sync673.verdict == psr::Verdict::Synced ? 1 : 0, 1);
+    ck("c673 sync checked", sync673.checked ? 1 : 0, 1);
+    ck("c673 sync no cue", sync673.cue == psr::Cue::None ? 1 : 0, 1);
+    ck("c673 sync no intent", sync673.intentEmitted ? 1 : 0, 0);
+    ck("c673 sync counted", fav673.syncCount(), 1);
+    ck("c673 sync not toggle", fav673.toggleCount(), 0);
+    auto off673 = fav673.activate(psr::ActivationSource::SwitchClick, 11);
+    ck("c673 switch click toggles", off673.verdict == psr::Verdict::Toggled ? 1 : 0, 1);
+    ck("c673 toggled off", off673.checked ? 1 : 0, 0);
+    ck("c673 cue toggle off", off673.cue == psr::Cue::ToggleOff ? 1 : 0, 1);
+    ck("c673 host intent emitted", off673.intentEmitted ? 1 : 0, 1);
+    auto dup673 = fav673.activate(psr::ActivationSource::RowClick, 11);
+    ck("c673 same gesture suppressed", dup673.verdict == psr::Verdict::SuppressedDuplicateGesture ? 1 : 0, 1);
+    ck("c673 dup no cue", dup673.cue == psr::Cue::None ? 1 : 0, 1);
+    ck("c673 dup still off", fav673.checked() ? 1 : 0, 0);
+    ck("c673 suppressed counted", fav673.suppressedCount(), 1);
+    ck("c673 toggle count one", fav673.toggleCount(), 1);
+    auto on673 = fav673.activate(psr::ActivationSource::RowClick, 12);
+    ck("c673 row click toggles on", on673.checked ? 1 : 0, 1);
+    ck("c673 cue toggle on", on673.cue == psr::Cue::ToggleOn ? 1 : 0, 1);
+    auto space673 = fav673.activate(psr::ActivationSource::KeyboardSpace, 13);
+    ck("c673 space toggles off", space673.checked ? 1 : 0, 0);
+    auto enter673 = fav673.activate(psr::ActivationSource::KeyboardEnter, 14);
+    ck("c673 enter toggles on", enter673.checked ? 1 : 0, 1);
+    auto prog673 = fav673.activate(psr::ActivationSource::ProgrammaticSync, 15);
+    ck("c673 programmatic syncs", prog673.verdict == psr::Verdict::Synced ? 1 : 0, 1);
+    ck("c673 programmatic keeps state", prog673.checked ? 1 : 0, 1);
+    ck("c673 programmatic no cue", prog673.cue == psr::Cue::None ? 1 : 0, 1);
+    ck("c673 zero token toggles", fav673.activate(psr::ActivationSource::RowClick, 0).verdict == psr::Verdict::Toggled ? 1 : 0, 1);
+    ck("c673 zero token again toggles", fav673.activate(psr::ActivationSource::RowClick, 0).verdict == psr::Verdict::Toggled ? 1 : 0, 1);
+    fav673.setEnabled(false);
+    auto dis673 = fav673.activate(psr::ActivationSource::RowClick, 16);
+    ck("c673 disabled refused", dis673.verdict == psr::Verdict::RefusedDisabled ? 1 : 0, 1);
+    ck("c673 disabled no cue", dis673.cue == psr::Cue::None ? 1 : 0, 1);
+    ck("c673 refused counted", fav673.refusedCount(), 1);
+    ck("c673 disabled sync still works", fav673.sync(false).verdict == psr::Verdict::Synced ? 1 : 0, 1);
+    ck("c673 disabled sync applied", fav673.checked() ? 1 : 0, 0);
+    psr::SwitchRow unk673(psr::RowKind::Unknown);
+    ck("c673 unknown activate refused", unk673.activate(psr::ActivationSource::RowClick, 1).verdict == psr::Verdict::RefusedUnknownRow ? 1 : 0, 1);
+    ck("c673 unknown sync refused", unk673.sync(true).verdict == psr::Verdict::RefusedUnknownRow ? 1 : 0, 1);
+    ck("c673 unknown never checked", unk673.checked() ? 1 : 0, 0);
+    /* D3 pin draft lifecycle */
+    psr::PinDraft draft673;
+    ck("c673 draft starts closed", draft673.isOpen() ? 1 : 0, 0);
+    ck("c673 closed toggle refused", draft673.toggle(psr::ActivationSource::RowClick, 1).verdict == psr::Verdict::RefusedDisabled ? 1 : 0, 1);
+    draft673.openDialog(true);
+    ck("c673 draft open", draft673.isOpen() ? 1 : 0, 1);
+    ck("c673 draft reset to default on", draft673.pinToFavorites() ? 1 : 0, 1);
+    auto pinOff673 = draft673.toggle(psr::ActivationSource::SwitchClick, 21);
+    ck("c673 pin toggles off", pinOff673.checked ? 1 : 0, 0);
+    ck("c673 pin cue off", pinOff673.cue == psr::Cue::ToggleOff ? 1 : 0, 1);
+    ck("c673 pin no host intent", pinOff673.intentEmitted ? 1 : 0, 0);
+    ck("c673 pin dup suppressed", draft673.toggle(psr::ActivationSource::RowClick, 21).verdict == psr::Verdict::SuppressedDuplicateGesture ? 1 : 0, 1);
+    ck("c673 consume reads draft", draft673.consumeForCreate() ? 1 : 0, 0);
+    ck("c673 consume closes", draft673.isOpen() ? 1 : 0, 0);
+    draft673.openDialog(false);
+    ck("c673 reopen resets draft", draft673.pinToFavorites() ? 1 : 0, 0);
+    draft673.toggle(psr::ActivationSource::KeyboardSpace, 22);
+    ck("c673 draft edited on", draft673.pinToFavorites() ? 1 : 0, 1);
+    draft673.cancel();
+    ck("c673 cancel closes", draft673.isOpen() ? 1 : 0, 0);
+    draft673.openDialog(false);
+    ck("c673 cancelled draft not leaked", draft673.pinToFavorites() ? 1 : 0, 0);
+    ck("c673 consume on value", [&]{ draft673.toggle(psr::ActivationSource::RowClick, 23); return draft673.consumeForCreate(); }() ? 1 : 0, 1);
+    /* D4 consumer aggregate */
+    psr::PlacesSwitchRows rows673;
+    rows673.favorites().sync(true);
+    rows673.favorites().activate(psr::ActivationSource::RowClick, 31);
+    rows673.favorites().activate(psr::ActivationSource::SwitchClick, 31);
+    rows673.pinDraft().openDialog(false);
+    rows673.pinDraft().toggle(psr::ActivationSource::KeyboardEnter, 32);
+    ck("c673 total toggles", rows673.totalToggles(), 2);
+    ck("c673 total suppressed", rows673.totalSuppressed(), 1);
+    cks("c673 status line", rows673.statusLine().c_str(),
+        "world.places.switch_rows_status: toggles=2 suppressed=1 favorites=off pin=on");
+    auto pres673 = psr::presentationFor(rows673.favorites());
+    ck("c673 presentation shown", pres673.shown ? 1 : 0, 1);
+    cks("c673 presentation object", pres673.objectName, "places_favorites_bar_switch");
+    cks("c673 presentation label", pres673.labelKey, "world.places.favorites_bar_toggle");
+    ck("c673 presentation height", pres673.minHeightPx, 48);
+    ck("c673 presentation checked", pres673.checked ? 1 : 0, 0);
+    ck("c673 presentation enabled", pres673.enabled ? 1 : 0, 1);
+    auto presPin673 = psr::presentationFor(rows673.pinDraft().row());
+    cks("c673 pin presentation object", presPin673.objectName, "places_create_landmark_pin_switch");
+    ck("c673 pin presentation checked", presPin673.checked ? 1 : 0, 1);
+    auto presUnk673 = psr::presentationFor(unk673);
+    ck("c673 unknown presentation hidden", presUnk673.shown ? 1 : 0, 0);
+    cks("c673 unknown presentation empty", presUnk673.objectName, "");
+    rows673.teardown();
+    ck("c673 teardown toggles zero", rows673.totalToggles(), 0);
+    ck("c673 teardown favorites off", rows673.favorites().checked() ? 1 : 0, 0);
+    ck("c673 teardown draft closed", rows673.pinDraft().isOpen() ? 1 : 0, 0);
+    ck("c673 teardown pin off", rows673.pinDraft().pinToFavorites() ? 1 : 0, 0);
+    /* wiring pins */
+    auto countText673 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    ck("c673 cmake lists policy", countText673(slurp("CMakeLists.txt"), "PlacesSwitchRowPolicy.h"), 1);
+    ck("c673 stub includes policy", countText673(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/PlacesSwitchRowPolicy.h\""), 1);
+    ck("c673 harness includes policy", countText673(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/PlacesSwitchRowPolicy.h\""), 1);
+    ck("c673 doc exists", slurp("docs/C673-PLACES-SWITCH-ROW-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c673 abi cycle rc", lp_c673_placesswitchrow_constant(1, &v), LP_OK);
+    ck("c673 abi cycle", v, 673);
+    ck("c673 abi decisions rc", lp_c673_placesswitchrow_constant(2, &v), LP_OK);
+    ck("c673 abi decisions", v, 4);
+    ck("c673 abi height rc", lp_c673_placesswitchrow_constant(3, &v), LP_OK);
+    ck("c673 abi height", v, 48);
+    ck("c673 abi bad", lp_c673_placesswitchrow_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c673 abi null", lp_c673_placesswitchrow_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c673 abi string rc", lp_c673_placesswitchrow_string(2, &str), LP_OK);
+    cks("c673 abi string val", str, "places_favorites_bar_switch");
+    ck("c673 abi string bad", lp_c673_placesswitchrow_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c673 abi decision rc", lp_c673_placesswitchrow_decision(k, &dd), LP_OK);
+      ck("c673 abi decision", dd, 1); }
+    ck("c673 abi decision bad", lp_c673_placesswitchrow_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c673 abi plan all", lp_c673_placesswitchrow_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c673 abi plan all val", dd, 1);
+    ck("c673 abi plan missing", lp_c673_placesswitchrow_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c673 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

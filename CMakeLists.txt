@@ -254,7 +254,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/GroupSnoozeConsumerPolicy.h
         include/linkpoint_linux/GroupSnoozeLifecyclePolicy.h
         include/linkpoint_linux/UiAudioCueVolumePolicy.h
-        include/linkpoint_linux/IkConstraintArbitrationPolicy.h)
+        include/linkpoint_linux/IkConstraintArbitrationPolicy.h
+        include/linkpoint_linux/PlacesSwitchRowPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
