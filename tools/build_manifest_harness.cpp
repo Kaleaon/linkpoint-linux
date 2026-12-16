@@ -59,6 +59,7 @@
 #include "linkpoint_linux/GroupSnoozeConsumerPolicy.h"
 #include "linkpoint_linux/GroupSnoozeLifecyclePolicy.h"
 #include "linkpoint_linux/UiAudioCueVolumePolicy.h"
+#include "linkpoint_linux/IkConstraintArbitrationPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -5636,6 +5637,182 @@ int main() {
     ck("c671 abi plan all val", dd, 1);
     ck("c671 abi plan missing", lp_c671_uiaudiocuevolume_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c671 abi plan missing val", dd, 0);
+  }
+
+  { /* c672 IK constraint arbitration */
+    namespace ika = linkpoint::ikconstraintarbitration;
+    const float nan672 = std::numeric_limits<float>::quiet_NaN();
+    const float inf672 = std::numeric_limits<float>::infinity();
+    ck("c672 cycle", ika::kCycle, 672);
+    ck("c672 decisions", ika::kDecisions, 4);
+    ck("c672 default priority", ika::kDefaultPriority, 0);
+    ck("c672 default sequence", ika::kDefaultSequenceId, 0);
+    ck("c672 default track permille", ika::kDefaultTrackWeightPermille, 1000);
+    ck("c672 max chain joints", ika::kMaxChainJoints, 4);
+    ck("c672 ok672", ika::ikConstraintArbitrationOk672() ? 1 : 0, 1);
+    cks("c672 diagnostics object", ika::kDiagnosticsObjectName, "ik_constraint_arbitration_status");
+    cks("c672 status key", ika::kStatusTextKey, "avatar.ik_arbitration.status");
+    /* D1 metadata + order */
+    ika::ApplicationMeta def672;
+    ck("c672 meta default priority", def672.priority, 0);
+    ck("c672 meta default sequence", def672.sequenceId, 0);
+    ck("c672 meta default track", ika::weightPermille(ika::effectiveTrackWeight(def672)), 1000);
+    ck("c672 sanitize clamps high", ika::weightPermille(ika::sanitizeWeight(1.4f)), 1000);
+    ck("c672 sanitize clamps low", ika::weightPermille(ika::sanitizeWeight(-0.5f)), 0);
+    ck("c672 sanitize nan refused", ika::weightPermille(ika::sanitizeWeight(nan672)), 0);
+    ck("c672 sanitize inf refused", ika::weightPermille(ika::sanitizeWeight(inf672)), 0);
+    ck("c672 permille rounds", ika::weightPermille(0.6666f), 667);
+    auto order672 = ika::stableSolveOrder({{2,7,1.0f},{5,3,1.0f},{5,9,1.0f},{5,9,1.0f},{-1,99,1.0f}});
+    ck("c672 order size", (long long)order672.size(), 5);
+    ck("c672 order first seq desc", order672[0], 2);
+    ck("c672 order stable tie", order672[1], 3);
+    ck("c672 order then lower seq", order672[2], 1);
+    ck("c672 order then lower priority", order672[3], 0);
+    ck("c672 order negative last", order672[4], 4);
+    ck("c672 order empty", (long long)ika::stableSolveOrder({}).size(), 0);
+    /* D2 leftover weight */
+    ika::JointClaim none672;
+    ck("c672 avail unclaimed", ika::weightPermille(ika::availableJointWeight(2,7,none672,none672)), 1000);
+    ika::JointClaim kfHigh672{5,0,0.75f};
+    ck("c672 avail kf higher blocks", ika::weightPermille(ika::availableJointWeight(2,7,kfHigh672,none672)), 250);
+    ck("c672 avail kf equal shares", ika::weightPermille(ika::availableJointWeight(5,7,kfHigh672,none672)), 1000);
+    ck("c672 avail kf lower ignored", ika::weightPermille(ika::availableJointWeight(9,7,kfHigh672,none672)), 1000);
+    ika::JointClaim cHigh672{5,3,0.5f};
+    ck("c672 avail constraint higher blocks", ika::weightPermille(ika::availableJointWeight(2,7,none672,cHigh672)), 500);
+    ck("c672 avail same pri higher seq blocks", ika::weightPermille(ika::availableJointWeight(5,1,none672,cHigh672)), 500);
+    ck("c672 avail same pri same seq shares", ika::weightPermille(ika::availableJointWeight(5,3,none672,cHigh672)), 1000);
+    ck("c672 avail same pri lower seq shares", ika::weightPermille(ika::availableJointWeight(5,9,none672,cHigh672)), 1000);
+    ck("c672 avail same-pri claims max not sum", ika::weightPermille(ika::availableJointWeight(2,7,kfHigh672,cHigh672)), 250);
+    ika::JointClaim kfOther672{6,0,0.5f};
+    ck("c672 avail distinct pri claims sum", ika::weightPermille(ika::availableJointWeight(2,7,kfOther672,cHigh672)), 0);
+    ika::JointClaim kfNan672{9,0,nan672};
+    ck("c672 avail nan claim ignored", ika::weightPermille(ika::availableJointWeight(2,7,kfNan672,none672)), 1000);
+    /* D3 claim recording */
+    ika::JointClaim claim672;
+    ika::recordConstraintClaim(claim672, 5, 3, 0.5f);
+    ck("c672 claim recorded pri", claim672.priority, 5);
+    ck("c672 claim recorded seq", claim672.sequenceId, 3);
+    ck("c672 claim recorded weight", ika::weightPermille(claim672.weight), 500);
+    ika::recordConstraintClaim(claim672, 5, 3, 0.25f);
+    ck("c672 claim same key keeps larger", ika::weightPermille(claim672.weight), 500);
+    ika::recordConstraintClaim(claim672, 5, 3, 0.8f);
+    ck("c672 claim same key grows", ika::weightPermille(claim672.weight), 800);
+    ika::recordConstraintClaim(claim672, 2, 7, 0.5f);
+    ck("c672 claim other key adds clamped", ika::weightPermille(claim672.weight), 1000);
+    ika::recordConstraintClaim(claim672, 9, 1, 0.3f);
+    ck("c672 claim higher replaces pri", claim672.priority, 9);
+    ck("c672 claim higher replaces weight", ika::weightPermille(claim672.weight), 300);
+    ika::recordConstraintClaim(claim672, 9, 2, nan672);
+    ck("c672 claim nan records nothing", ika::weightPermille(claim672.weight), 300);
+    ika::recordConstraintClaim(claim672, 9, 2, 0.0f);
+    ck("c672 claim zero records nothing", ika::weightPermille(claim672.weight), 300);
+    ika::JointClaim own672;
+    ika::recordKeyframeOwnership(own672, 5, 0.75f);
+    ck("c672 ownership recorded", ika::weightPermille(own672.weight), 750);
+    ika::recordKeyframeOwnership(own672, 3, 1.0f);
+    ck("c672 ownership lower ignored", ika::weightPermille(own672.weight), 750);
+    ck("c672 ownership lower pri kept", own672.priority, 5);
+    ika::recordKeyframeOwnership(own672, 5, 0.9f);
+    ck("c672 ownership equal keeps larger", ika::weightPermille(own672.weight), 900);
+    ika::recordKeyframeOwnership(own672, 5, 0.1f);
+    ck("c672 ownership equal smaller ignored", ika::weightPermille(own672.weight), 900);
+    ika::recordKeyframeOwnership(own672, 9, 0.00005f);
+    ck("c672 ownership below threshold ignored", own672.priority, 5);
+    ika::recordKeyframeOwnership(own672, 9, nan672);
+    ck("c672 ownership nan ignored", own672.priority, 5);
+    ck("c672 effective ease x track", ika::weightPermille(ika::effectiveConstraintWeight(0.8f,0.5f,1.0f)), 400);
+    ck("c672 effective capped by leftover", ika::weightPermille(ika::effectiveConstraintWeight(1.0f,1.0f,0.25f)), 250);
+    ck("c672 effective nan ease zero", ika::weightPermille(ika::effectiveConstraintWeight(nan672,1.0f,1.0f)), 0);
+    ck("c672 effective nan track zero", ika::weightPermille(ika::effectiveConstraintWeight(1.0f,nan672,1.0f)), 0);
+    /* D4 frame consumer */
+    ika::FrameArbitrator frame672;
+    frame672.beginFrame(4);
+    ck("c672 frame joint count", frame672.jointCount(), 4);
+    ck("c672 ownership oob refused", frame672.recordOwnership(9,5,1.0f) ? 1 : 0, 0);
+    ck("c672 ownership negative refused", frame672.recordOwnership(-1,5,1.0f) ? 1 : 0, 0);
+    ck("c672 available oob zero", ika::weightPermille(frame672.availableAt(9,0,0)), 0);
+    frame672.recordOwnership(1, 5, 0.75f);
+    ika::ChainRequest low672; low672.meta={2,7,1.0f}; low672.easeWeight=1.0f; low672.chainJoints={0,1};
+    ika::ChainRequest high672; high672.meta={5,3,0.5f}; high672.easeWeight=1.0f; high672.chainJoints={0,1};
+    auto res672 = frame672.arbitrate({low672, high672});
+    ck("c672 high applied first weight", res672[1].weightPermille, 500);
+    ck("c672 low capped by leftover", res672[0].weightPermille, 250);
+    ck("c672 low min available", res672[0].minAvailablePermille, 250);
+    ck("c672 both applied", frame672.appliedCount(), 2);
+    ck("c672 contention quiet", frame672.contention()==ika::FrameArbitrator::Contention::Quiet ? 1 : 0, 1);
+    ck("c672 claim on chain joint adds", ika::weightPermille(frame672.constraintClaimAt(0).weight), 750);
+    ika::FrameArbitrator full672;
+    full672.beginFrame(2);
+    full672.recordOwnership(1, 5, 1.0f);
+    ika::ChainRequest blocked672; blocked672.meta={2,1,1.0f}; blocked672.easeWeight=1.0f; blocked672.chainJoints={0,1};
+    auto resFull672 = full672.arbitrate({blocked672});
+    ck("c672 fully claimed suppressed", resFull672[0].verdict==ika::Verdict::SuppressedByPriority ? 1 : 0, 1);
+    ck("c672 suppressed weight zero", resFull672[0].weightPermille, 0);
+    ck("c672 contention fully suppressed", full672.contention()==ika::FrameArbitrator::Contention::FullySuppressed ? 1 : 0, 1);
+    ck("c672 suppressed counted", full672.suppressedPriorityCount(), 1);
+    ika::ChainRequest fading672; fading672.meta={9,1,0.0f}; fading672.easeWeight=1.0f; fading672.chainJoints={0};
+    auto resFade672 = full672.arbitrate({fading672});
+    ck("c672 ease-out zero suppressed", resFade672[0].verdict==ika::Verdict::SuppressedZeroWeight ? 1 : 0, 1);
+    ck("c672 fading counted", full672.suppressedZeroCount(), 1);
+    ika::ChainRequest nanReq672; nanReq672.meta={9,2,nan672}; nanReq672.easeWeight=1.0f; nanReq672.chainJoints={0};
+    ck("c672 nan track suppressed zero", full672.arbitrate({nanReq672})[0].verdict==ika::Verdict::SuppressedZeroWeight ? 1 : 0, 1);
+    ika::FrameArbitrator decay672;
+    decay672.beginFrame(1);
+    ika::ChainRequest decayReq672; decayReq672.meta={3,1,0.25f}; decayReq672.easeWeight=0.8f; decayReq672.chainJoints={0};
+    ck("c672 ease-out scales weight", decay672.arbitrate({decayReq672})[0].weightPermille, 200);
+    ika::FrameArbitrator invalid672;
+    invalid672.beginFrame(4);
+    ika::ChainRequest empty672; empty672.easeWeight=1.0f;
+    ck("c672 empty chain invalid", invalid672.arbitrate({empty672})[0].verdict==ika::Verdict::InvalidChain ? 1 : 0, 1);
+    ika::ChainRequest big672; big672.easeWeight=1.0f; big672.chainJoints={0,1,2,3,0};
+    ck("c672 oversize chain invalid", invalid672.arbitrate({big672})[0].verdict==ika::Verdict::InvalidChain ? 1 : 0, 1);
+    ika::ChainRequest dup672; dup672.easeWeight=1.0f; dup672.chainJoints={1,1};
+    ck("c672 duplicate joint invalid", invalid672.arbitrate({dup672})[0].verdict==ika::Verdict::InvalidChain ? 1 : 0, 1);
+    ika::ChainRequest oob672; oob672.easeWeight=1.0f; oob672.chainJoints={7};
+    ck("c672 oob joint invalid", invalid672.arbitrate({oob672})[0].verdict==ika::Verdict::InvalidChain ? 1 : 0, 1);
+    ck("c672 invalid counted", invalid672.invalidCount(), 4);
+    ck("c672 invalid applies nothing", invalid672.appliedCount(), 0);
+    ika::FrameArbitrator share672;
+    share672.beginFrame(1);
+    ika::ChainRequest shareA672; shareA672.meta={4,1,1.0f}; shareA672.easeWeight=0.6f; shareA672.chainJoints={0};
+    ika::ChainRequest shareB672; shareB672.meta={4,1,1.0f}; shareB672.easeWeight=0.6f; shareB672.chainJoints={0};
+    auto resShare672 = share672.arbitrate({shareA672, shareB672});
+    ck("c672 same key first full ease", resShare672[0].weightPermille, 600);
+    ck("c672 same key second shares joint", resShare672[1].weightPermille, 600);
+    cks("c672 status line", share672.statusLine().c_str(), "avatar.ik_arbitration.status: applied=2 suppressed=0 fading=0 invalid=0");
+    share672.beginFrame(1);
+    ck("c672 new frame clears counts", share672.appliedCount(), 0);
+    ck("c672 new frame clears claims", ika::weightPermille(share672.constraintClaimAt(0).weight), 0);
+    share672.teardown();
+    ck("c672 teardown clears joints", share672.jointCount(), 0);
+    /* wiring pins */
+    auto countText672 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    ck("c672 cmake lists policy", countText672(slurp("CMakeLists.txt"), "IkConstraintArbitrationPolicy.h"), 1);
+    ck("c672 stub includes policy", countText672(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/IkConstraintArbitrationPolicy.h\""), 1);
+    ck("c672 harness includes policy", countText672(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/IkConstraintArbitrationPolicy.h\""), 1);
+    ck("c672 doc exists", slurp("docs/C672-IK-CONSTRAINT-ARBITRATION-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c672 abi cycle rc", lp_c672_ikconstraintarbitration_constant(1, &v), LP_OK);
+    ck("c672 abi cycle", v, 672);
+    ck("c672 abi decisions rc", lp_c672_ikconstraintarbitration_constant(2, &v), LP_OK);
+    ck("c672 abi decisions", v, 4);
+    ck("c672 abi track rc", lp_c672_ikconstraintarbitration_constant(3, &v), LP_OK);
+    ck("c672 abi track", v, 1000);
+    ck("c672 abi bad", lp_c672_ikconstraintarbitration_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c672 abi null", lp_c672_ikconstraintarbitration_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c672 abi string rc", lp_c672_ikconstraintarbitration_string(2, &str), LP_OK);
+    cks("c672 abi string val", str, "ik_constraint_arbitration_status");
+    ck("c672 abi string bad", lp_c672_ikconstraintarbitration_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c672 abi decision rc", lp_c672_ikconstraintarbitration_decision(k, &dd), LP_OK);
+      ck("c672 abi decision", dd, 1); }
+    ck("c672 abi decision bad", lp_c672_ikconstraintarbitration_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c672 abi plan all", lp_c672_ikconstraintarbitration_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c672 abi plan all val", dd, 1);
+    ck("c672 abi plan missing", lp_c672_ikconstraintarbitration_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c672 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
