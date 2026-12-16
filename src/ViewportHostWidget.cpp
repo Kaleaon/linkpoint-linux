@@ -6,10 +6,12 @@
 #include "linkpoint_linux/ViewportHostWidget.h"
 
 #include <QEvent>
+#include <QSettings>
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include "linkpoint_linux/RenderAttemptRecoveryPolicy.h"
 #include "linkpoint_linux/Strings.h"
 
 namespace linkpoint {
@@ -43,6 +45,11 @@ ViewportHostWidget::ViewportHostWidget(QWidget* parent)
 void ViewportHostWidget::setExperimentalOptIn(bool enabled) {
     if (m_experimentalOptIn == enabled) return;
     const int wasKind = engineKind();
+    // c642 D-C642-4: record a mid-flight opt-in
+    // switch in the gate; main persists the
+    // value but must not clear the marker while
+    // renderAttemptInFlight().
+    m_gate.optInSwitched(enabled);
     m_experimentalOptIn = enabled;
     refresh();
     emit experimentalOptInChanged(enabled);
@@ -56,6 +63,9 @@ void ViewportHostWidget::setSessionActive(bool active) {
     // sessionActive was already false (stale feed), so
     // the next login cannot inherit a phantom surface.
     bool surfaceCleared = false;
+    // c642: session end drops the surface, never
+    // the render-attempt marker.
+    if (!active) m_gate.sessionEnded();
     if (!active && m_surfaceAvailable) {
         m_surfaceAvailable = false;
         surfaceCleared = true;
@@ -128,4 +138,81 @@ void ViewportHostWidget::refresh() {
         QStringLiteral(" (") + engine + QStringLiteral(")"));
 }
 
-} // namespace linkpoint
+bool ViewportHostWidget::beginRenderAttempt() {
+    namespace ra = linkpoint::renderattempt;
+    const ra::Engine selected =
+        engineKind() == static_cast<int>(
+                            viewportstaged::Engine::
+                                ExperimentalFilament)
+            ? ra::Engine::ExperimentalFilament
+            : ra::Engine::Proven;
+    const bool wasInFlight = m_gate.inFlight();
+    const auto plan =
+        m_gate.begin(selected, m_sessionActive);
+    if (!plan.accepted) return false;
+    if (m_gate.inFlight() != wasInFlight)
+        emit renderAttemptInFlightChanged(
+            m_gate.inFlight());
+    if (!plan.writeMarker) return plan.proceedNative;
+    // D-C641-3 / D-C642-2: marker durable before
+    // any native creation, or no native attempt.
+    QSettings settings(QStringLiteral("Linkpoint"),
+                       QStringLiteral("Linkpoint Viewer"));
+    settings.setValue(
+        QString::fromUtf8(ra::kMarkerKey),
+        QString::fromUtf8(ra::kMarkerValue));
+    settings.sync();
+    const bool syncOk =
+        settings.status() == QSettings::NoError;
+    const auto verdict = m_gate.confirmBegin(syncOk);
+    if (!syncOk) {
+        // Remove the in-memory marker so a later
+        // unrelated sync cannot persist it.
+        settings.remove(
+            QString::fromUtf8(ra::kMarkerKey));
+        settings.sync();
+        qWarning("Linkpoint: render-attempt marker "
+                 "not durable; proven engine this "
+                 "launch, no unmarked native attempt");
+    }
+    if (m_gate.inFlight() != wasInFlight)
+        emit renderAttemptInFlightChanged(
+            m_gate.inFlight());
+    refresh();
+    return verdict.proceedNative;
+}
+
+void ViewportHostWidget::resolveRenderAttempt(
+    int outcome) {
+    namespace ra = linkpoint::renderattempt;
+    const bool wasInFlight = m_gate.inFlight();
+    const auto action = m_gate.resolve(
+        static_cast<renderattemptgate::Outcome>(
+            outcome));
+    if (!action.accepted) return;
+    if (action.clearMarker) {
+        QSettings settings(
+            QStringLiteral("Linkpoint"),
+            QStringLiteral("Linkpoint Viewer"));
+        settings.remove(
+            QString::fromUtf8(ra::kMarkerKey));
+        if (action.sync) settings.sync();
+        if (settings.status() != QSettings::NoError)
+            qWarning("Linkpoint: render-attempt "
+                     "marker clear not durable "
+                     "(QSettings status %d); "
+                     "re-derived next launch",
+                     static_cast<int>(
+                         settings.status()));
+    }
+    if (action.banner)
+        qWarning("Linkpoint: experimental Filament "
+                 "engine unavailable; proven engine "
+                 "in use");
+    if (m_gate.inFlight() != wasInFlight)
+        emit renderAttemptInFlightChanged(
+            m_gate.inFlight());
+    refresh();
+}
+
+}  // namespace linkpoint

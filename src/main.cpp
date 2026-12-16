@@ -454,7 +454,13 @@ int main(int argc, char* argv[]) {
             settings.setValue(
                 QString::fromUtf8(vs::kOptInKey),
                 toggleDurable.optInValue);
-            if (toggleDurable.clearMarker)
+            // c642 D-C642-4: never clear the marker
+            // mid-flight -- that would unmark native
+            // creation already in progress. The
+            // gate defers the clear to resolve; the
+            // opt-in value still persists + syncs.
+            if (toggleDurable.clearMarker &&
+                !viewportHost->renderAttemptInFlight())
                 settings.remove(
                     QString::fromUtf8(ra::kMarkerKey));
             settings.sync();

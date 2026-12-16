@@ -28,6 +28,7 @@
 
 #include <QWidget>
 
+#include "linkpoint_linux/RenderAttemptGatePolicy.h"
 #include "linkpoint_linux/ViewportStagedMigration.h"
 
 class QLabel;
@@ -51,6 +52,13 @@ class ViewportHostWidget : public QWidget {
                NOTIFY surfaceAvailableChanged)
     Q_PROPERTY(int engineKind READ engineKind
                NOTIFY engineKindChanged)
+    // Cycle 642: single-flight render-attempt
+    // gate (D-C642-1..4). True while a native
+    // engine creation attempt is armed; main
+    // must not clear the marker then.
+    Q_PROPERTY(bool renderAttemptInFlight READ
+                   renderAttemptInFlight NOTIFY
+                       renderAttemptInFlightChanged)
 
 public:
     explicit ViewportHostWidget(QWidget* parent = nullptr);
@@ -70,6 +78,23 @@ public:
     void setExperimentalOptIn(bool enabled);
     void setSessionActive(bool active);
     void setSurfaceAvailable(bool available);
+    bool renderAttemptInFlight() const {
+        return m_gate.inFlight();
+    }
+    // Cycle 642 Qt consumer for c640/c641: the
+    // future Filament Vulkan surface creation
+    // (U-66, not built yet) calls begin before
+    // native creation and resolve after; begin
+    // returns false when native creation must
+    // not proceed (no session, duplicate attempt,
+    // or marker sync failure -> proven+banner).
+    // Outcome: 0 ready, 1 failed, 2 cancelled
+    // (renderattemptgate::Outcome). Nothing
+    // calls these yet -- arming a marker with no
+    // native attempt would falsely revert the
+    // opt-in next launch.
+    bool beginRenderAttempt();
+    void resolveRenderAttempt(int outcome);
 
 signals:
     void experimentalOptInChanged(bool enabled);
@@ -77,6 +102,7 @@ signals:
     void surfaceAvailableChanged(bool available);
     void engineKindChanged(int kind);
     void graphicsSettingsRequested();
+    void renderAttemptInFlightChanged(bool inFlight);
 
 protected:
     void changeEvent(QEvent* event) override;
@@ -87,6 +113,7 @@ private:
     bool m_experimentalOptIn = viewportstaged::kOptInDefault;
     bool m_sessionActive = false;
     bool m_surfaceAvailable = false;  // U-66: no surface yet
+    renderattemptgate::Gate m_gate;
 
     QLabel* m_titleLabel = nullptr;
     QLabel* m_detailLabel = nullptr;

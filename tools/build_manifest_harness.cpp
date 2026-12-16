@@ -28,6 +28,7 @@
 #include "linkpoint_linux/FriendsNarrowPanelPolicy.h"
 #include "linkpoint_linux/FriendsPanelPolicy.h"
 #include "linkpoint_linux/RenderAttemptDurabilityPolicy.h"
+#include "linkpoint_linux/RenderAttemptGatePolicy.h"
 #include "linkpoint_linux/RenderAttemptRecoveryPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -1291,6 +1292,145 @@ int main() {
       lp_c641_renderdurability_plan(1,1,1,1,1,1,1,1,1,0,&d),
       LP_OK);
     ck("c641 abi plan missing val", d, 0); }
+  /* C642 render-attempt gate. */
+  { using namespace linkpoint::renderattemptgate;
+    using E = linkpoint::renderattempt::Engine;
+    ck("c642 ok642", renderAttemptGateOk642()?1:0, 1);
+    ck("c642 cycle", kCycle, 642);
+    Gate g;
+    auto b = g.begin(E::ExperimentalFilament, true);
+    ck("c642 begin accepted", b.accepted?1:0, 1);
+    ck("c642 begin writes", b.writeMarker?1:0, 1);
+    ck("c642 begin syncs", b.sync?1:0, 1);
+    ck("c642 begin no native yet", b.proceedNative?1:0, 0);
+    ck("c642 begin arming", (int)b.state, (int)State::Arming);
+    ck("c642 in flight", g.inFlight()?1:0, 1);
+    auto dup = g.begin(E::ExperimentalFilament, true);
+    ck("c642 dup refused", dup.accepted?1:0, 0);
+    ck("c642 dup no write", dup.writeMarker?1:0, 0);
+    auto strayArming = g.resolve(Outcome::Ready);
+    ck("c642 resolve arming refused", strayArming.accepted?1:0, 0);
+    ck("c642 resolve arming no clear", strayArming.clearMarker?1:0, 0);
+    ck("c642 reset in flight refused", g.reset()?1:0, 0);
+    auto c = g.confirmBegin(true);
+    ck("c642 confirm proceeds", c.proceedNative?1:0, 1);
+    ck("c642 confirm armed", (int)c.state, (int)State::ArmedExperimental);
+    ck("c642 marker armed", g.markerArmed()?1:0, 1);
+    auto f = g.resolve(Outcome::Failed);
+    ck("c642 exp fail fallback", f.proceedFallback?1:0, 1);
+    ck("c642 exp fail keeps marker", f.keepMarker?1:0, 1);
+    ck("c642 exp fail no clear", f.clearMarker?1:0, 0);
+    ck("c642 exp fail banner", f.banner?1:0, 1);
+    ck("c642 fallback state", (int)f.state, (int)State::ArmedFallback);
+    auto fr = g.resolve(Outcome::Ready);
+    ck("c642 fallback ready clears", fr.clearMarker?1:0, 1);
+    ck("c642 fallback ready syncs", fr.sync?1:0, 1);
+    ck("c642 fallback reduced", (int)fr.state, (int)State::FallbackReduced);
+    ck("c642 fallback marker gone", g.markerArmed()?1:0, 0);
+    ck("c642 fallback banner", fr.banner?1:0, 1);
+    Gate both;
+    both.begin(E::ExperimentalFilament, true);
+    both.confirmBegin(true);
+    both.resolve(Outcome::Failed);
+    auto bf2 = both.resolve(Outcome::Failed);
+    ck("c642 both fail unavailable", (int)bf2.state, (int)State::Unavailable);
+    ck("c642 both fail keeps marker", bf2.keepMarker?1:0, 1);
+    ck("c642 both fail no clear", bf2.clearMarker?1:0, 0);
+    ck("c642 both fail marker armed", both.markerArmed()?1:0, 1);
+    auto retry = both.begin(E::ExperimentalFilament, true);
+    ck("c642 unavailable retry refused", retry.accepted?1:0, 0);
+    ck("c642 reset terminal", both.reset()?1:0, 1);
+    auto again = both.begin(E::ExperimentalFilament, true);
+    ck("c642 begin after reset", again.accepted?1:0, 1);
+    Gate blocked;
+    blocked.begin(E::ExperimentalFilament, true);
+    auto bv = blocked.confirmBegin(false);
+    ck("c642 syncfail no native", bv.proceedNative?1:0, 0);
+    ck("c642 syncfail clears memory", bv.clearMarker?1:0, 1);
+    ck("c642 syncfail syncs clear", bv.sync?1:0, 1);
+    ck("c642 syncfail proven", bv.useProven?1:0, 1);
+    ck("c642 syncfail banner", bv.banner?1:0, 1);
+    ck("c642 syncfail surfaces", bv.surfaceFailure?1:0, 1);
+    ck("c642 syncfail idle", (int)bv.state, (int)State::Idle);
+    ck("c642 syncfail not in flight", blocked.inFlight()?1:0, 0);
+    Gate proven;
+    auto pb = proven.begin(E::Proven, true);
+    ck("c642 proven proceeds", pb.proceedNative?1:0, 1);
+    ck("c642 proven no marker", pb.writeMarker?1:0, 0);
+    auto pf = proven.resolve(Outcome::Failed);
+    ck("c642 proven fail unavailable", (int)pf.state, (int)State::Unavailable);
+    ck("c642 proven fail no clear", pf.clearMarker?1:0, 0);
+    ck("c642 proven fail no keep", pf.keepMarker?1:0, 0);
+    Gate provenOk;
+    provenOk.begin(E::Proven, true);
+    auto pr = provenOk.resolve(Outcome::Ready);
+    ck("c642 proven ready", (int)pr.state, (int)State::Ready);
+    ck("c642 proven ready no clear", pr.clearMarker?1:0, 0);
+    Gate cancelled;
+    cancelled.begin(E::ExperimentalFilament, true);
+    cancelled.confirmBegin(true);
+    auto cx = cancelled.resolve(Outcome::Cancelled);
+    ck("c642 cancel keeps marker", cx.keepMarker?1:0, 1);
+    ck("c642 cancel no clear", cx.clearMarker?1:0, 0);
+    ck("c642 cancel state", (int)cx.state, (int)State::Cancelled);
+    auto rebegin = cancelled.begin(E::ExperimentalFilament, true);
+    ck("c642 rebegin after cancel", rebegin.accepted?1:0, 1);
+    Gate idle;
+    auto stray = idle.resolve(Outcome::Ready);
+    ck("c642 stray resolve refused", stray.accepted?1:0, 0);
+    ck("c642 stray no clear", stray.clearMarker?1:0, 0);
+    auto noSession = idle.begin(E::ExperimentalFilament, false);
+    ck("c642 no session refused", noSession.accepted?1:0, 0);
+    ck("c642 no session no write", noSession.writeMarker?1:0, 0);
+    auto unavail = idle.begin(E::Unavailable, true);
+    ck("c642 unavailable engine refused", unavail.accepted?1:0, 0);
+    Gate defer;
+    defer.begin(E::ExperimentalFilament, true);
+    defer.confirmBegin(true);
+    ck("c642 optoff midflight defers", defer.optInSwitched(false)?1:0, 0);
+    ck("c642 optoff pending", defer.pendingOptInOff()?1:0, 1);
+    defer.resolve(Outcome::Failed);
+    auto df = defer.resolve(Outcome::Failed);
+    ck("c642 optoff terminal clears", df.clearMarker?1:0, 1);
+    ck("c642 optoff terminal no keep", df.keepMarker?1:0, 0);
+    Gate idleOff;
+    ck("c642 optoff idle clears now", idleOff.optInSwitched(false)?1:0, 1);
+    ck("c642 opton never clears", idleOff.optInSwitched(true)?1:0, 0);
+    /* Qt consumer audit. */
+    const std::string widgetCpp = slurp("src/ViewportHostWidget.cpp");
+    const std::string widgetH = slurp("include/linkpoint_linux/ViewportHostWidget.h");
+    const std::string mainCpp2 = slurp("src/main.cpp");
+    const std::string cmake = slurp("CMakeLists.txt");
+    auto countText = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    ck("c642 widget begin def", countText(widgetCpp, "beginRenderAttempt"), 1);
+    ck("c642 widget resolve def", countText(widgetCpp, "resolveRenderAttempt"), 1);
+    ck("c642 widget gate include", countText(widgetH, "RenderAttemptGatePolicy.h"), 1);
+    ck("c642 widget property", countText(widgetH, "renderAttemptInFlight"), 5);
+    ck("c642 main defers clear", countText(mainCpp2, "renderAttemptInFlight()"), 1);
+    ck("c642 cmake lists gate", countText(cmake, "RenderAttemptGatePolicy.h"), 1);
+    int64_t v = 0;
+    ck("c642 abi cycle rc", lp_c642_renderattemptgate_constant(1, &v), LP_OK);
+    ck("c642 abi cycle", v, 642);
+    ck("c642 abi decisions rc", lp_c642_renderattemptgate_constant(2, &v), LP_OK);
+    ck("c642 abi decisions", v, 4);
+    ck("c642 abi bad", lp_c642_renderattemptgate_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c642 abi null", lp_c642_renderattemptgate_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c642 abi string rc", lp_c642_renderattemptgate_string(3, &str), LP_OK);
+    cks("c642 abi origin", str, "829cad7050db");
+    ck("c642 abi string bad", lp_c642_renderattemptgate_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t d = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c642 abi decision rc", lp_c642_renderattemptgate_decision(k, &d), LP_OK);
+      ck("c642 abi decision", d, 1); }
+    ck("c642 abi decision bad", lp_c642_renderattemptgate_decision(9, &d), LP_INVALID_ARGUMENT);
+    ck("c642 abi plan all", lp_c642_renderattemptgate_plan(1,1,1,1,1,1,1,1,1,1,&d), LP_OK);
+    ck("c642 abi plan all val", d, 1);
+    ck("c642 abi plan missing", lp_c642_renderattemptgate_plan(1,1,1,1,1,1,1,1,1,0,&d), LP_OK);
+    ck("c642 abi plan missing val", d, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;
