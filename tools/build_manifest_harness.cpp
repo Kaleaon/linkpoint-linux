@@ -69,6 +69,7 @@
 #include "linkpoint_linux/J2kSizGuardPolicy.h"
 #include "linkpoint_linux/OutfitRemoveLinkGuardPolicy.h"
 #include "linkpoint_linux/EmptyLostAndFoundPolicy.h"
+#include "linkpoint_linux/LindenSpendGuardrailPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -7379,6 +7380,225 @@ int main() {
     ck("c681 abi plan all val",dd,1);
     ck("c681 abi plan missing",lp_c681_emptylostfound_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
     ck("c681 abi plan missing val",dd,0);
+  }
+
+  { /* c682 linden spend guardrails */
+    namespace sg = linkpoint::spendguardrail;
+    ck("c682 cycle", sg::kCycle, 682);
+    ck("c682 decisions", sg::kDecisions, 4);
+    ck("c682 dup default", sg::kDefaultDuplicateWindowSeconds, 60);
+    ck("c682 dup max", sg::kMaxDuplicateWindowSeconds, 3600);
+    ck("c682 max limit", sg::kMaxLindenLimit, 10000000);
+    ck("c682 ok682", sg::spendGuardrailOk682()?1:0, 1);
+    cks("c682 status key", sg::kStatusKey, "shell.payment.spend_guardrail_status");
+    cks("c682 banner object", sg::kBannerObjectName, "payment_spend_guardrail_banner");
+    cks("c682 ack object", sg::kAcknowledgeObjectName, "payment_spend_guardrail_acknowledge");
+    cks("c682 ack accel", sg::kAcknowledgeAccelerator, "Alt+A");
+    cks("c682 confirm accel", sg::kConfirmAccelerator, "Ctrl+Return");
+    /* D1 config clamp + mode */
+    sg::Config raw; raw.dailyCapLinden=-5; raw.singlePaymentThresholdLinden=99999999;
+    raw.duplicateWindowSeconds=99999; raw.mode=sg::Mode::HardBlock;
+    auto cl=raw.clamped();
+    ck("c682 clamp daily floor", cl.dailyCapLinden, 0);
+    ck("c682 clamp single cap", cl.singlePaymentThresholdLinden, 10000000);
+    ck("c682 clamp window cap", cl.duplicateWindowSeconds, 3600);
+    ck("c682 clamp mode kept", cl.mode==sg::Mode::HardBlock?1:0, 1);
+    sg::Config neg; neg.duplicateWindowSeconds=-1;
+    ck("c682 clamp window floor", neg.clamped().duplicateWindowSeconds, 0);
+    cks("c682 wire soft", sg::modeWireName(sg::Mode::SoftWarning), "SOFT_WARNING");
+    cks("c682 wire hard", sg::modeWireName(sg::Mode::HardBlock), "HARD_BLOCK");
+    ck("c682 mode parse hard", sg::modeFromWireName(" hard_block ")==sg::Mode::HardBlock?1:0, 1);
+    ck("c682 mode parse soft", sg::modeFromWireName("SOFT_WARNING")==sg::Mode::SoftWarning?1:0, 1);
+    ck("c682 mode parse corrupt soft", sg::modeFromWireName("garbage")==sg::Mode::SoftWarning?1:0, 1);
+    ck("c682 mode parse empty soft", sg::modeFromWireName("")==sg::Mode::SoftWarning?1:0, 1);
+    /* D1 JSON round-trip + tolerance */
+    sg::Config cfg; cfg.dailyCapLinden=5000; cfg.singlePaymentThresholdLinden=1000;
+    cfg.mode=sg::Mode::HardBlock; cfg.duplicateWindowSeconds=120;
+    std::string js=sg::configToJson(cfg);
+    ck("c682 json daily key", js.find("\"daily_cap_linden\":5000")!=std::string::npos?1:0, 1);
+    ck("c682 json single key", js.find("\"single_payment_threshold_linden\":1000")!=std::string::npos?1:0, 1);
+    ck("c682 json mode key", js.find("\"mode\":\"HARD_BLOCK\"")!=std::string::npos?1:0, 1);
+    ck("c682 json window key", js.find("\"duplicate_window_seconds\":120")!=std::string::npos?1:0, 1);
+    ck("c682 json roundtrip", sg::configFromJson(js)==cfg?1:0, 1);
+    auto def=sg::configFromJson("");
+    ck("c682 json blank daily", def.dailyCapLinden, 0);
+    ck("c682 json blank window default", def.duplicateWindowSeconds, 60);
+    ck("c682 json blank soft", def.mode==sg::Mode::SoftWarning?1:0, 1);
+    auto junk=sg::configFromJson("not json");
+    ck("c682 json junk window default", junk.duplicateWindowSeconds, 60);
+    auto partial=sg::configFromJson("{\"daily_cap_linden\":250}");
+    ck("c682 json partial daily", partial.dailyCapLinden, 250);
+    ck("c682 json partial single zero", partial.singlePaymentThresholdLinden, 0);
+    ck("c682 json partial window default", partial.duplicateWindowSeconds, 60);
+    auto over=sg::configFromJson("{\"daily_cap_linden\":99999999,\"duplicate_window_seconds\":-3}");
+    ck("c682 json over clamped", over.dailyCapLinden, 10000000);
+    ck("c682 json window floored", over.duplicateWindowSeconds, 0);
+    /* D1 scope + XDG path */
+    cks("c682 scope sanitize", sg::sanitizeScope(" Alice Resident! ").c_str(), "alice_resident_");
+    cks("c682 scope empty default", sg::sanitizeScope("  ").c_str(), "default");
+    cks("c682 scope dots kept", sg::sanitizeScope("a.b-c_d").c_str(), "a.b-c_d");
+    cks("c682 config key", sg::configKey("Alice").c_str(), "linden_spend_guardrails_v1_alice");
+    cks("c682 xdg path", sg::configPath("/home/joe/.config","/home/joe","Alice").c_str(),
+        "/home/joe/.config/linkpoint/spend-guardrails/linden_spend_guardrails_v1_alice.json");
+    cks("c682 xdg fallback home", sg::configPath("","/home/joe","Bob").c_str(),
+        "/home/joe/.config/linkpoint/spend-guardrails/linden_spend_guardrails_v1_bob.json");
+    ck("c682 xdg per account differs",
+       sg::configPath("/c","/h","alice")!=sg::configPath("/c","/h","bob")?1:0, 1);
+    /* D2 evaluator */
+    const std::int64_t now=1700000000000LL; /* 2023-11-14T22:13:20Z */
+    std::vector<sg::Notice> ledger={
+      {sg::Direction::Outgoing,sg::NoticeStatus::Sent,400,"u1","Alice",now-30000},
+      {sg::Direction::Outgoing,sg::NoticeStatus::Pending,100,"u2","Bob",now-20000},
+      {sg::Direction::Incoming,sg::NoticeStatus::Sent,9999,"u3","Carol",now-1000},
+      {sg::Direction::Outgoing,sg::NoticeStatus::Failed,9999,"u1","Alice",now-1000},
+      {sg::Direction::Outgoing,sg::NoticeStatus::Sent,700,"u4","Dan",now-86400000LL}};
+    ck("c682 today outflow", (long long)sg::computeTodayOutflow(ledger,now,0), 500);
+    ck("c682 today outflow offset day", (long long)sg::computeTodayOutflow(ledger,now,-600), 500);
+    std::vector<sg::Notice> negAmt={{sg::Direction::Outgoing,sg::NoticeStatus::Sent,-50,"u1","A",now}};
+    ck("c682 today negative zero", (long long)sg::computeTodayOutflow(negAmt,now,0), 0);
+    sg::Config caps; caps.dailyCapLinden=600; caps.singlePaymentThresholdLinden=250;
+    auto ev=sg::evaluate(100,"u9","Eve",ledger,caps,true,now,0);
+    ck("c682 eval today", (long long)ev.todayOutflowLinden, 500);
+    ck("c682 eval projected", (long long)ev.projectedDailyOutflowLinden, 600);
+    ck("c682 daily equal not exceed", ev.exceedsDailyCap?1:0, 0);
+    ck("c682 single below", ev.exceedsSinglePaymentThreshold?1:0, 0);
+    ck("c682 no duplicate", ev.duplicateIndex, -1);
+    ck("c682 no alert", ev.hasAnyAlert()?1:0, 0);
+    auto ev2=sg::evaluate(250,"u9","Eve",ledger,caps,true,now,0);
+    ck("c682 daily strict greater", ev2.exceedsDailyCap?1:0, 1);
+    ck("c682 single greater equal", ev2.exceedsSinglePaymentThreshold?1:0, 1);
+    ck("c682 alert lines count", (long long)ev2.alertLines(ledger).size(), 2);
+    ck("c682 alert daily first", ev2.alertLines(ledger)[0].find("Daily spend cap")==0?1:0, 1);
+    ck("c682 alert single second", ev2.alertLines(ledger)[1].find("Large payment")==0?1:0, 1);
+    sg::Config off; /* zero caps disable, duplicate still on */
+    auto ev3=sg::evaluate(999999,"u9","Eve",ledger,off,true,now,0);
+    ck("c682 zero daily disabled", ev3.exceedsDailyCap?1:0, 0);
+    ck("c682 zero single disabled", ev3.exceedsSinglePaymentThreshold?1:0, 0);
+    auto ev0=sg::evaluate(0,"u9","Eve",ledger,caps,true,now,0);
+    ck("c682 zero amount no daily", ev0.exceedsDailyCap?1:0, 0);
+    /* D2 duplicate detection */
+    ck("c682 dup by uuid", sg::findRecentDuplicate(ledger,"u1","Whoever",400,60,now), 0);
+    ck("c682 dup by name ci", sg::findRecentDuplicate(ledger,""," alice ",400,60,now), 0);
+    ck("c682 dup amount differs", sg::findRecentDuplicate(ledger,"u1","Alice",401,60,now), -1);
+    ck("c682 dup window expired", sg::findRecentDuplicate(ledger,"u1","Alice",400,10,now), -1);
+    ck("c682 dup window zero off", sg::findRecentDuplicate(ledger,"u1","Alice",400,0,now), -1);
+    ck("c682 dup zero amount off", sg::findRecentDuplicate(ledger,"u1","Alice",0,60,now), -1);
+    ck("c682 dup incoming ignored", sg::findRecentDuplicate(ledger,"u3","Carol",9999,60,now), -1);
+    std::vector<sg::Notice> future={{sg::Direction::Outgoing,sg::NoticeStatus::Sent,400,"u1","Alice",now+5000}};
+    ck("c682 dup future never", sg::findRecentDuplicate(future,"u1","Alice",400,60,now), -1);
+    std::vector<sg::Notice> two={
+      {sg::Direction::Outgoing,sg::NoticeStatus::Sent,400,"u1","Alice",now-50000},
+      {sg::Direction::Outgoing,sg::NoticeStatus::Sent,400,"u1","Alice",now-5000}};
+    ck("c682 dup most recent wins", sg::findRecentDuplicate(two,"u1","Alice",400,60,now), 1);
+    ck("c682 dup uuid mismatch no name fallback",
+       sg::findRecentDuplicate(ledger,"uZZZ","Alice",400,60,now), -1);
+    auto evDup=sg::evaluate(400,"u1","Alice",ledger,off,true,now,0);
+    ck("c682 dup default on no caps", evDup.duplicateIndex, 0);
+    ck("c682 dup requires confirm", evDup.requiresExplicitConfirmation()?1:0, 1);
+    ck("c682 dup alert line", evDup.alertLines(ledger)[0].find("Possible duplicate")==0?1:0, 1);
+    auto evNoDup=sg::evaluate(400,"u1","Alice",ledger,off,false,now,0);
+    ck("c682 dup check off", evNoDup.duplicateIndex, -1);
+    /* D3 dispatch guard: duplicate alone never hard-blocks */
+    sg::Config hardDup; hardDup.mode=sg::Mode::HardBlock;
+    auto dupPlan=sg::planSend(400,"u1","Alice",ledger,hardDup,"",true,now,0);
+    ck("c682 dup alone not hard", dupPlan.evaluation.isHardBlocked()?1:0, 0);
+    ck("c682 dup alone needs ack", (int)dupPlan.outcome, (int)sg::Outcome::NeedsAcknowledgement);
+    ck("c682 dup alone no send", dupPlan.invokeSend?1:0, 0);
+    ck("c682 dup banner shown", dupPlan.showBanner?1:0, 1);
+    auto dupAck=sg::planSend(400,"u1","Alice",ledger,hardDup,dupPlan.signature,true,now,0);
+    ck("c682 dup acked allowed", (int)dupAck.outcome, (int)sg::Outcome::Allowed);
+    ck("c682 dup acked sends", dupAck.invokeSend?1:0, 1);
+    /* D3 hard block before connected, seam never invoked */
+    sg::Config hard; hard.dailyCapLinden=600; hard.mode=sg::Mode::HardBlock;
+    auto blocked=sg::planSend(200,"u9","Eve",ledger,hard,"",false,now,0);
+    ck("c682 hard outcome", (int)blocked.outcome, (int)sg::Outcome::HardBlocked);
+    ck("c682 hard before connected", blocked.outcome==sg::Outcome::NotConnected?1:0, 0);
+    ck("c682 hard no send", blocked.invokeSend?1:0, 0);
+    ck("c682 hard is error", blocked.isError?1:0, 1);
+    auto blockedAck=sg::planSend(200,"u9","Eve",ledger,hard,blocked.signature,true,now,0);
+    ck("c682 hard ack cannot override", blockedAck.invokeSend?1:0, 0);
+    /* D3 soft warning signature re-arm */
+    sg::Config soft; soft.singlePaymentThresholdLinden=250;
+    auto softPlan=sg::planSend(300,"u9","Eve",ledger,soft,"",true,now,0);
+    ck("c682 soft needs ack", (int)softPlan.outcome, (int)sg::Outcome::NeedsAcknowledgement);
+    ck("c682 soft no send unacked", softPlan.invokeSend?1:0, 0);
+    ck("c682 soft not error", softPlan.isError?1:0, 0);
+    auto softAck=sg::planSend(300,"u9","Eve",ledger,soft,softPlan.signature,true,now,0);
+    ck("c682 soft acked sends", softAck.invokeSend?1:0, 1);
+    auto edited=sg::planSend(301,"u9","Eve",ledger,soft,softPlan.signature,true,now,0);
+    ck("c682 edit amount re-arms", (int)edited.outcome, (int)sg::Outcome::NeedsAcknowledgement);
+    auto retarget=sg::planSend(300,"u8","Frank",ledger,soft,softPlan.signature,true,now,0);
+    ck("c682 edit target re-arms", (int)retarget.outcome, (int)sg::Outcome::NeedsAcknowledgement);
+    auto clean=sg::planSend(10,"u9","Eve",ledger,soft,"",true,now,0);
+    ck("c682 clean allowed", clean.invokeSend?1:0, 1);
+    ck("c682 clean no banner", clean.showBanner?1:0, 0);
+    auto nc=sg::planSend(10,"u9","Eve",ledger,soft,"",false,now,0);
+    ck("c682 not connected outcome", (int)nc.outcome, (int)sg::Outcome::NotConnected);
+    ck("c682 not connected no send", nc.invokeSend?1:0, 0);
+    cks("c682 key allowed", sg::outcomeKey(sg::Outcome::Allowed), "allowed");
+    cks("c682 key needs ack", sg::outcomeKey(sg::Outcome::NeedsAcknowledgement), "needs_acknowledgement");
+    cks("c682 key hard", sg::outcomeKey(sg::Outcome::HardBlocked), "hard_blocked");
+    cks("c682 key nc", sg::outcomeKey(sg::Outcome::NotConnected), "not_connected");
+    /* D4 projection + consumer */
+    auto projHard=sg::project(blocked.evaluation,blocked.signature,"",true);
+    ck("c682 proj hard banner", projHard.bannerVisible?1:0, 1);
+    ck("c682 proj hard no ack box", projHard.acknowledgeVisible?1:0, 0);
+    ck("c682 proj hard confirm off", projHard.confirmEnabled?1:0, 0);
+    auto projSoft=sg::project(softPlan.evaluation,softPlan.signature,"",true);
+    ck("c682 proj soft ack box", projSoft.acknowledgeVisible?1:0, 1);
+    ck("c682 proj soft confirm off unacked", projSoft.confirmEnabled?1:0, 0);
+    auto projAck=sg::project(softPlan.evaluation,softPlan.signature,softPlan.signature,true);
+    ck("c682 proj soft confirm on acked", projAck.confirmEnabled?1:0, 1);
+    auto projClean=sg::project(clean.evaluation,clean.signature,"",true);
+    ck("c682 proj clean no banner", projClean.bannerVisible?1:0, 0);
+    ck("c682 proj clean confirm on", projClean.confirmEnabled?1:0, 1);
+    auto projInvalid=sg::project(clean.evaluation,clean.signature,"",false);
+    ck("c682 proj invalid draft off", projInvalid.confirmEnabled?1:0, 0);
+    sg::Consumer cons;
+    cons.send(10,"u9","Eve",ledger,soft,"",true,now,0);
+    cons.send(300,"u9","Eve",ledger,soft,"",true,now,0);
+    cons.send(200,"u9","Eve",ledger,hard,"",true,now,0);
+    cons.send(400,"u1","Alice",ledger,off,"",true,now,0);
+    ck("c682 cons evaluations", (long long)cons.evaluations, 4);
+    ck("c682 cons allowed", (long long)cons.allowed, 1);
+    ck("c682 cons needs ack", (long long)cons.needsAck, 2);
+    ck("c682 cons hard", (long long)cons.hardBlocked, 1);
+    ck("c682 cons duplicates", (long long)cons.duplicates, 1);
+    ck("c682 cons status line", cons.statusLine().find("hard_blocked=1")!=std::string::npos?1:0, 1);
+    ck("c682 cons status key", cons.statusLine().find(sg::kStatusKey)!=std::string::npos?1:0, 1);
+    cons.teardown();
+    auto after=cons.send(10,"u9","Eve",ledger,soft,"",true,now,0);
+    ck("c682 teardown no send", after.invokeSend?1:0, 0);
+    ck("c682 teardown count frozen", (long long)cons.evaluations, 4);
+    /* manifest + ABI */
+    auto countText682=[](const std::string& hay,const std::string& needle){
+      long long cnt=0; size_t pos=0;
+      while((pos=hay.find(needle,pos))!=std::string::npos){cnt++;pos+=needle.size();}
+      return cnt; };
+    ck("c682 cmake lists policy",countText682(slurp("CMakeLists.txt"),"LindenSpendGuardrailPolicy.h"),1);
+    ck("c682 stub includes policy",countText682(slurp("tools/linkpoint_base_stub.cpp"),"#include \"linkpoint_linux/LindenSpendGuardrailPolicy.h\""),1);
+    ck("c682 harness includes policy",countText682(slurp("tools/build_manifest_harness.cpp"),"#include \"linkpoint_linux/LindenSpendGuardrailPolicy.h\""),1);
+    ck("c682 doc exists",slurp("docs/C682-LINDEN-SPEND-GUARDRAILS-PARAMETERS.md").empty()?0:1,1);
+    int64_t v=0;
+    ck("c682 abi cycle rc",lp_c682_spendguardrail_constant(1,&v),LP_OK);
+    ck("c682 abi cycle",v,682);
+    ck("c682 abi window rc",lp_c682_spendguardrail_constant(3,&v),LP_OK);
+    ck("c682 abi window",v,60);
+    ck("c682 abi bad",lp_c682_spendguardrail_constant(99,&v),LP_INVALID_ARGUMENT);
+    ck("c682 abi null",lp_c682_spendguardrail_constant(0,nullptr),LP_INVALID_ARGUMENT);
+    const char* str=nullptr;
+    ck("c682 abi string rc",lp_c682_spendguardrail_string(2,&str),LP_OK);
+    cks("c682 abi string val",str,"payment_spend_guardrail_banner");
+    ck("c682 abi string bad",lp_c682_spendguardrail_string(9,&str),LP_INVALID_ARGUMENT);
+    int32_t dd=0;
+    for(int k=0;k<4;k++){
+      ck("c682 abi decision rc",lp_c682_spendguardrail_decision(k,&dd),LP_OK);
+      ck("c682 abi decision",dd,1); }
+    ck("c682 abi decision bad",lp_c682_spendguardrail_decision(9,&dd),LP_INVALID_ARGUMENT);
+    ck("c682 abi plan all",lp_c682_spendguardrail_plan(1,1,1,1,1,1,1,1,1,1,&dd),LP_OK);
+    ck("c682 abi plan all val",dd,1);
+    ck("c682 abi plan missing",lp_c682_spendguardrail_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
+    ck("c682 abi plan missing val",dd,0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

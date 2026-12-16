@@ -263,7 +263,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/OutfitItemActionsPolicy.h
         include/linkpoint_linux/J2kSizGuardPolicy.h
         include/linkpoint_linux/OutfitRemoveLinkGuardPolicy.h
-        include/linkpoint_linux/EmptyLostAndFoundPolicy.h)
+        include/linkpoint_linux/EmptyLostAndFoundPolicy.h
+        include/linkpoint_linux/LindenSpendGuardrailPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
