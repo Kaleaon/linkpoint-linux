@@ -68,6 +68,7 @@
 #include "linkpoint_linux/OutfitItemActionsPolicy.h"
 #include "linkpoint_linux/J2kSizGuardPolicy.h"
 #include "linkpoint_linux/OutfitRemoveLinkGuardPolicy.h"
+#include "linkpoint_linux/EmptyLostAndFoundPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -7213,6 +7214,171 @@ int main() {
     ck("c680 abi plan all val",dd,1);
     ck("c680 abi plan missing",lp_c680_outfitremove_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
     ck("c680 abi plan missing val",dd,0);
+  }
+
+  { /* c681 empty lost and found */
+    namespace elf = linkpoint::emptylostfound;
+    ck("c681 cycle", elf::kCycle, 681);
+    ck("c681 decisions", elf::kDecisions, 4);
+    ck("c681 ft trash", elf::kFtTrash, 14);
+    ck("c681 ft lost", elf::kFtLostAndFound, 16);
+    ck("c681 ok681", elf::emptyLostFoundOk681()?1:0, 1);
+    cks("c681 status key", elf::kStatusKey, "shell.inventory.empty_lost_and_found_status");
+    cks("c681 toolbar object", elf::kToolbarObjectName, "inventory_empty_lost_and_found");
+    cks("c681 dialog object", elf::kDialogObjectName, "inventory_empty_lost_and_found_dialog");
+    std::vector<elf::Folder> fs = {
+      {"root","",8,false,true},{"trash","root",14,false,true},
+      {"lost","root",16,false,true},{"lostsub","lost",-1,false,false},
+      {"custom","root",-1,false,false},{"lib","",8,true,true},
+      {"liblost","lib",16,true,true}};
+    /* D1 identity resolution */
+    cks("c681 resolve lost", elf::lostAndFoundFolderId(fs).c_str(), "lost");
+    cks("c681 resolve trash", elf::trashFolderId(fs).c_str(), "trash");
+    std::vector<elf::Folder> libOnly = {fs[0],fs[5],fs[6]};
+    ck("c681 library only none", elf::lostAndFoundFolderId(libOnly).empty()?1:0, 1);
+    std::vector<elf::Folder> noLost = {fs[0],fs[1],fs[4]};
+    ck("c681 absent none", elf::lostAndFoundFolderId(noLost).empty()?1:0, 1);
+    ck("c681 root identity", elf::isLostAndFoundRoot(fs[2],"lost")?1:0, 1);
+    ck("c681 root by type", elf::isLostAndFoundRoot(fs[2],"")?1:0, 1);
+    ck("c681 subfolder not root", elf::isLostAndFoundRoot(fs[3],"lost")?1:0, 0);
+    ck("c681 library not root", elf::isLostAndFoundRoot(fs[6],"lost")?1:0, 0);
+    ck("c681 trash not lost", elf::isLostAndFoundRoot(fs[1],"lost")?1:0, 0);
+    ck("c681 custom not lost", elf::isLostAndFoundRoot(fs[4],"lost")?1:0, 0);
+    /* D1 caps: personal root */
+    auto caps = elf::capabilitiesFor(fs[2], fs, false, false);
+    ck("c681 caps protected", caps.isProtectedSystemFolder?1:0, 1);
+    ck("c681 caps not trash", caps.isTrashRootFolder?1:0, 0);
+    ck("c681 caps lost root", caps.isLostAndFoundRootFolder?1:0, 1);
+    ck("c681 caps can empty lost", caps.canEmptyLostAndFoundWithConfirm?1:0, 1);
+    ck("c681 caps cannot empty trash", caps.canEmptyTrashWithConfirm?1:0, 0);
+    ck("c681 caps can create", caps.canCreateSubfolder?1:0, 1);
+    ck("c681 caps no rename", caps.canRename?1:0, 0);
+    ck("c681 caps no move", caps.canMove?1:0, 0);
+    ck("c681 caps no to trash", caps.canMoveToTrash?1:0, 0);
+    ck("c681 caps no perm delete", caps.canDeletePermanentlyWithConfirm?1:0, 0);
+    ck("c681 caps bulk protected", caps.protectedForBulkDelete?1:0, 1);
+    /* D1 caps: others */
+    auto sub = elf::capabilitiesFor(fs[3], fs, false, false);
+    ck("c681 sub not root cap", sub.isLostAndFoundRootFolder?1:0, 0);
+    ck("c681 sub cannot empty", sub.canEmptyLostAndFoundWithConfirm?1:0, 0);
+    auto lib = elf::capabilitiesFor(fs[6], fs, false, false);
+    ck("c681 lib protected", lib.isProtectedSystemFolder?1:0, 1);
+    ck("c681 lib not root cap", lib.isLostAndFoundRootFolder?1:0, 0);
+    ck("c681 lib cannot empty", lib.canEmptyLostAndFoundWithConfirm?1:0, 0);
+    ck("c681 lib no create", lib.canCreateSubfolder?1:0, 0);
+    auto tr = elf::capabilitiesFor(fs[1], fs, false, false);
+    ck("c681 trash root cap", tr.isTrashRootFolder?1:0, 1);
+    ck("c681 trash can empty trash", tr.canEmptyTrashWithConfirm?1:0, 1);
+    ck("c681 trash cannot empty lost", tr.canEmptyLostAndFoundWithConfirm?1:0, 0);
+    auto cu = elf::capabilitiesFor(fs[4], fs, false, false);
+    ck("c681 custom cannot empty", cu.canEmptyLostAndFoundWithConfirm?1:0, 0);
+    ck("c681 custom can rename", cu.canRename?1:0, 1);
+    /* D2 tab context */
+    auto direct = elf::resolveTabContext(elf::Tab::All, fs[2], fs, false, false, false, false);
+    ck("c681 direct root", direct.isLostAndFoundRoot?1:0, 1);
+    ck("c681 direct can empty", direct.canEmptyLostAndFound?1:0, 1);
+    ck("c681 direct cannot empty trash", direct.canEmptyTrash?1:0, 0);
+    ck("c681 direct can create", direct.canCreateInFolder?1:0, 1);
+    auto search = elf::resolveTabContext(elf::Tab::All, fs[2], fs, true, false, false, false);
+    ck("c681 search root kept", search.isLostAndFoundRoot?1:0, 1);
+    ck("c681 search cannot empty", search.canEmptyLostAndFound?1:0, 0);
+    auto recent = elf::resolveTabContext(elf::Tab::Recent, fs[2], fs, false, true, false, false);
+    ck("c681 recent no root", recent.isLostAndFoundRoot?1:0, 0);
+    ck("c681 recent cannot empty", recent.canEmptyLostAndFound?1:0, 0);
+    auto libCtx = elf::resolveTabContext(elf::Tab::Library, fs[6], fs, false, false, false, false);
+    ck("c681 lib ctx no root", libCtx.isLostAndFoundRoot?1:0, 0);
+    ck("c681 lib ctx cannot empty", libCtx.canEmptyLostAndFound?1:0, 0);
+    auto trashCtx = elf::resolveTabContext(elf::Tab::All, fs[1], fs, false, false, false, false);
+    ck("c681 trash ctx can empty trash", trashCtx.canEmptyTrash?1:0, 1);
+    ck("c681 trash ctx cannot empty lost", trashCtx.canEmptyLostAndFound?1:0, 0);
+    /* D3 execution guard */
+    auto ask = elf::planEmpty(fs[2], fs, false, true, "Emptied", "No");
+    ck("c681 ask outcome", (int)ask.outcome, (int)elf::Outcome::NeedsConfirm);
+    ck("c681 ask opens confirm", ask.openConfirm?1:0, 1);
+    ck("c681 ask no purge", ask.invokePurge?1:0, 0);
+    ck("c681 ask not error", ask.isError?1:0, 0);
+    auto go = elf::planEmpty(fs[2], fs, true, true, "Emptied", "No");
+    ck("c681 go outcome", (int)go.outcome, (int)elf::Outcome::Purged);
+    ck("c681 go purge", go.invokePurge?1:0, 1);
+    cks("c681 go purge id", go.purgeFolderId.c_str(), "lost");
+    ck("c681 go not trash id", go.purgeFolderId=="trash"?1:0, 0);
+    cks("c681 go text", go.statusText.c_str(), "Emptied");
+    auto nc = elf::planEmpty(fs[2], fs, true, false, "Emptied", "No");
+    ck("c681 nc outcome", (int)nc.outcome, (int)elf::Outcome::NotConnected);
+    ck("c681 nc no purge", nc.invokePurge?1:0, 0);
+    auto rejLib = elf::planEmpty(fs[6], fs, true, false, "Emptied", "No");
+    ck("c681 rej lib before connected", (int)rejLib.outcome, (int)elf::Outcome::RejectedNotRoot);
+    ck("c681 rej lib no purge", rejLib.invokePurge?1:0, 0);
+    auto rejSub = elf::planEmpty(fs[3], fs, true, true, "Emptied", "No");
+    ck("c681 rej sub outcome", (int)rejSub.outcome, (int)elf::Outcome::RejectedNotRoot);
+    auto rejTrash = elf::planEmpty(fs[1], fs, true, true, "Emptied", "No");
+    ck("c681 rej trash outcome", (int)rejTrash.outcome, (int)elf::Outcome::RejectedNotRoot);
+    cks("c681 key purged", elf::outcomeKey(elf::Outcome::Purged), "purged");
+    cks("c681 key rejected", elf::outcomeKey(elf::Outcome::RejectedNotRoot), "rejected_not_root");
+    cks("c681 key confirm", elf::outcomeKey(elf::Outcome::NeedsConfirm), "needs_confirm");
+    cks("c681 key nc", elf::outcomeKey(elf::Outcome::NotConnected), "not_connected");
+    cks("c681 key stale", elf::outcomeKey(elf::Outcome::RefusedStale), "refused_stale");
+    ck("c681 stale still valid", elf::dispatchStillValid("lost", fs)?1:0, 1);
+    ck("c681 stale removed invalid", elf::dispatchStillValid("lost", noLost)?1:0, 0);
+    ck("c681 stale empty invalid", elf::dispatchStillValid("", fs)?1:0, 0);
+    /* D4 projection + consumer */
+    auto proj = elf::project(direct, caps, true);
+    ck("c681 proj toolbar", proj.toolbarVisible?1:0, 1);
+    ck("c681 proj menu", proj.menuEntryVisible?1:0, 1);
+    ck("c681 proj dialog", proj.dialogVisible?1:0, 1);
+    ck("c681 proj destructive", proj.confirmDestructive?1:0, 1);
+    auto projSearch = elf::project(search, caps, false);
+    ck("c681 proj search toolbar hidden", projSearch.toolbarVisible?1:0, 0);
+    ck("c681 proj search menu kept", projSearch.menuEntryVisible?1:0, 1);
+    elf::Consumer cons;
+    cons.context(elf::Tab::All, fs[2], fs, false, false);
+    cons.context(elf::Tab::All, fs[2], fs, true, false);
+    ck("c681 cons contexts", (long long)cons.contexts, 2);
+    ck("c681 cons emptyable", (long long)cons.emptyable, 1);
+    auto cask = cons.empty(fs[2], fs, false, true, "Emptied", "No");
+    ck("c681 cons ask no purge", cask.invokePurge?1:0, 0);
+    ck("c681 cons confirms", (long long)cons.confirms, 1);
+    auto cgo = cons.empty(fs[2], fs, true, true, "Emptied", "No");
+    ck("c681 cons go purge", cgo.invokePurge?1:0, 1);
+    ck("c681 cons purges", (long long)cons.purges, 1);
+    auto crej = cons.empty(fs[6], fs, true, true, "Emptied", "No");
+    ck("c681 cons rej no purge", crej.invokePurge?1:0, 0);
+    ck("c681 cons rejected", (long long)cons.rejected, 1);
+    ck("c681 cons status line", cons.statusLine().find("purged=1")!=std::string::npos?1:0, 1);
+    ck("c681 cons status key", cons.statusLine().find(elf::kStatusKey)!=std::string::npos?1:0, 1);
+    cons.teardown();
+    auto after = cons.empty(fs[2], fs, true, true, "Emptied", "No");
+    ck("c681 teardown no purge", after.invokePurge?1:0, 0);
+    ck("c681 teardown count frozen", (long long)cons.purges, 1);
+    /* manifest + ABI */
+    auto countText681=[](const std::string& hay,const std::string& needle){
+      long long cnt=0; size_t pos=0;
+      while((pos=hay.find(needle,pos))!=std::string::npos){cnt++;pos+=needle.size();}
+      return cnt; };
+    ck("c681 cmake lists policy",countText681(slurp("CMakeLists.txt"),"EmptyLostAndFoundPolicy.h"),1);
+    ck("c681 stub includes policy",countText681(slurp("tools/linkpoint_base_stub.cpp"),"#include \"linkpoint_linux/EmptyLostAndFoundPolicy.h\""),1);
+    ck("c681 harness includes policy",countText681(slurp("tools/build_manifest_harness.cpp"),"#include \"linkpoint_linux/EmptyLostAndFoundPolicy.h\""),1);
+    ck("c681 doc exists",slurp("docs/C681-EMPTY-LOST-AND-FOUND-PARAMETERS.md").empty()?0:1,1);
+    int64_t v=0;
+    ck("c681 abi cycle rc",lp_c681_emptylostfound_constant(1,&v),LP_OK);
+    ck("c681 abi cycle",v,681);
+    ck("c681 abi ft rc",lp_c681_emptylostfound_constant(3,&v),LP_OK);
+    ck("c681 abi ft",v,16);
+    ck("c681 abi bad",lp_c681_emptylostfound_constant(99,&v),LP_INVALID_ARGUMENT);
+    ck("c681 abi null",lp_c681_emptylostfound_constant(0,nullptr),LP_INVALID_ARGUMENT);
+    const char* str=nullptr;
+    ck("c681 abi string rc",lp_c681_emptylostfound_string(2,&str),LP_OK);
+    cks("c681 abi string val",str,"inventory_empty_lost_and_found");
+    ck("c681 abi string bad",lp_c681_emptylostfound_string(9,&str),LP_INVALID_ARGUMENT);
+    int32_t dd=0;
+    for(int k=0;k<4;k++){
+      ck("c681 abi decision rc",lp_c681_emptylostfound_decision(k,&dd),LP_OK);
+      ck("c681 abi decision",dd,1); }
+    ck("c681 abi decision bad",lp_c681_emptylostfound_decision(9,&dd),LP_INVALID_ARGUMENT);
+    ck("c681 abi plan all",lp_c681_emptylostfound_plan(1,1,1,1,1,1,1,1,1,1,&dd),LP_OK);
+    ck("c681 abi plan all val",dd,1);
+    ck("c681 abi plan missing",lp_c681_emptylostfound_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
+    ck("c681 abi plan missing val",dd,0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
