@@ -32,6 +32,7 @@
 #include "linkpoint_linux/RenderAttemptGatePolicy.h"
 #include "linkpoint_linux/RenderAttemptRecoveryPolicy.h"
 #include "linkpoint_linux/RenderAttemptSurfacePolicy.h"
+#include "linkpoint_linux/BaseReleaseArtifactPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
 static void ck(const char* n, long long got, long long want) {
@@ -1681,6 +1682,109 @@ int main() {
     ck("c644 abi plan all val", d, 1);
     ck("c644 abi plan missing", lp_c644_rendersurface_plan(1,1,1,1,1,1,1,1,1,0,&d), LP_OK);
     ck("c644 abi plan missing val", d, 0); }
+  /* C645 base release artifact alignment. */
+  { using namespace linkpoint::baserelease;
+    ck("c645 ok645", baseReleaseArtifactOk645()?1:0, 1);
+    ck("c645 cycle", kCycle, 645);
+    ck("c645 decisions", kDecisions, 4);
+    cks("c645 canonical so", std::string(kCanonicalSo).c_str(), "liblinkpointbase.so");
+    cks("c645 canonical header", std::string(kCanonicalHeader).c_str(), "liblinkpointbase_api.h");
+    cks("c645 legacy so", std::string(kLegacySo).c_str(), "liblinkpoint_base.so");
+    cks("c645 rpath", std::string(kInstallRpath).c_str(), "$ORIGIN/../lib/linkpoint");
+    /* Tag grammar. */
+    ck("c645 tag plain", validReleaseTag("v0.1.0")?1:0, 1);
+    ck("c645 tag rc dash", validReleaseTag("v1.2.3-rc.1")?1:0, 1);
+    ck("c645 tag rc dot", validReleaseTag("v1.2.3.rc1")?1:0, 1);
+    ck("c645 tag big", validReleaseTag("v10.20.30")?1:0, 1);
+    ck("c645 tag no v", validReleaseTag("1.2.3")?1:0, 0);
+    ck("c645 tag two parts", validReleaseTag("v1.2")?1:0, 0);
+    ck("c645 tag four parts suffix", validReleaseTag("v1.2.3.4")?1:0, 1);
+    ck("c645 tag trailing dash", validReleaseTag("v1.2.3-")?1:0, 0);
+    ck("c645 tag double dot", validReleaseTag("v1.2.3..a")?1:0, 0);
+    ck("c645 tag empty seg", validReleaseTag("v1.2.3-a..b")?1:0, 0);
+    ck("c645 tag alpha core", validReleaseTag("v1.2.x")?1:0, 0);
+    ck("c645 tag empty", validReleaseTag("")?1:0, 0);
+    ck("c645 tag slash", validReleaseTag("v1.2.3/rc")?1:0, 0);
+    cks("c645 version", versionFromTag("v1.2.3-rc.1").c_str(), "1.2.3-rc.1");
+    cks("c645 version invalid", versionFromTag("nope").c_str(), "");
+    /* Arch mapping. */
+    ck("c645 tested x64", (int)parseTestedArch("x86_64"), (int)Arch::X64);
+    ck("c645 tested arm64", (int)parseTestedArch("arm64"), (int)Arch::Arm64);
+    ck("c645 tested amd64 refused", (int)parseTestedArch("amd64"), (int)Arch::Unknown);
+    ck("c645 tested aarch64 refused", (int)parseTestedArch("aarch64"), (int)Arch::Unknown);
+    ck("c645 host x64", (int)parseHostArch("x86_64"), (int)Arch::X64);
+    ck("c645 host AMD64", (int)parseHostArch("AMD64"), (int)Arch::X64);
+    ck("c645 host aarch64", (int)parseHostArch("aarch64"), (int)Arch::Arm64);
+    ck("c645 host arm64", (int)parseHostArch("arm64"), (int)Arch::Arm64);
+    ck("c645 host unknown", (int)parseHostArch("riscv64"), (int)Arch::Unknown);
+    cks("c645 base target x64", std::string(baseTargetName(Arch::X64)).c_str(), "linuxX64");
+    cks("c645 base target arm64", std::string(baseTargetName(Arch::Arm64)).c_str(), "linuxArm64");
+    cks("c645 tarball x64", tarballName("0.1.0", Arch::X64).c_str(), "linkpoint-base-0.1.0-linux-x64.tar.gz");
+    cks("c645 tarball arm64", tarballName("0.1.0", Arch::Arm64).c_str(), "linkpoint-base-0.1.0-linux-arm64.tar.gz");
+    cks("c645 tarball unknown", tarballName("0.1.0", Arch::Unknown).c_str(), "");
+    cks("c645 tarball no version", tarballName("", Arch::X64).c_str(), "");
+    /* Checksum line. */
+    const std::string digest(64, 'a');
+    const std::string tb = tarballName("0.1.0", Arch::X64);
+    ck("c645 sum ok", checksumLineMatches(digest + "  " + tb, tb)?1:0, 1);
+    ck("c645 sum star ok", checksumLineMatches(digest + " *" + tb, tb)?1:0, 1);
+    ck("c645 sum wrong file", checksumLineMatches(digest + "  other.tar.gz", tb)?1:0, 0);
+    ck("c645 sum short digest", checksumLineMatches(std::string(63,'a') + "  " + tb, tb)?1:0, 0);
+    ck("c645 sum nonhex", checksumLineMatches(std::string(64,'g') + "  " + tb, tb)?1:0, 0);
+    ck("c645 sum one space", checksumLineMatches(digest + " " + tb, tb)?1:0, 0);
+    ck("c645 sum trailing", checksumLineMatches(digest + "  " + tb + " ", tb)?1:0, 0);
+    ck("c645 sum arm mismatch", checksumLineMatches(digest + "  " + tarballName("0.1.0", Arch::Arm64), tb)?1:0, 0);
+    /* Contents + consume order. */
+    const Contents good{true, true, false, false, 2};
+    const Contents legacy{false, false, true, true, 2};
+    const Contents missing{true, false, false, false, 1};
+    const Contents extra{true, true, false, false, 3};
+    const Contents mixed{true, true, true, false, 3};
+    ck("c645 contents good", (int)validateContents(good), (int)Defect::None);
+    ck("c645 contents legacy", (int)validateContents(legacy), (int)Defect::LegacyNames);
+    ck("c645 contents missing", (int)validateContents(missing), (int)Defect::MissingCanonical);
+    ck("c645 contents extra", (int)validateContents(extra), (int)Defect::ExtraEntries);
+    ck("c645 contents mixed legacy first", (int)validateContents(mixed), (int)Defect::LegacyNames);
+    ck("c645 consume good", (int)validateConsume("v0.1.0", Arch::X64, Arch::X64, good, true, true), (int)Defect::None);
+    ck("c645 consume bad tag first", (int)validateConsume("x", Arch::Unknown, Arch::Unknown, legacy, false, false), (int)Defect::InvalidTag);
+    ck("c645 consume unknown arch", (int)validateConsume("v0.1.0", Arch::Unknown, Arch::X64, good, true, true), (int)Defect::UnknownArch);
+    ck("c645 consume mismatch", (int)validateConsume("v0.1.0", Arch::Arm64, Arch::X64, good, true, true), (int)Defect::ArchMismatch);
+    ck("c645 consume checksum", (int)validateConsume("v0.1.0", Arch::X64, Arch::X64, good, false, true), (int)Defect::ChecksumUnverified);
+    ck("c645 consume attestation", (int)validateConsume("v0.1.0", Arch::X64, Arch::X64, good, true, false), (int)Defect::AttestationUnverified);
+    cks("c645 defect name", std::string(defectName(Defect::ArchMismatch)).c_str(), "arch-mismatch");
+    /* CMake consumer audit. */
+    const std::string cmk = slurp("CMakeLists.txt");
+    auto countText4 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    ck("c645 cmake canonical so link", countText4(cmk, "${LINKPOINT_BASE_DIR}/liblinkpointbase.so"), 2);
+    ck("c645 cmake no legacy link", countText4(cmk, "${LINKPOINT_BASE_DIR}/liblinkpoint_base.so"), 0);
+    ck("c645 cmake canonical header guard", countText4(cmk, "liblinkpointbase_api.h"), 3);
+    ck("c645 cmake rpath", countText4(cmk, "$ORIGIN/../lib/linkpoint"), 2);
+    ck("c645 cmake install libdir", countText4(cmk, "DESTINATION lib/linkpoint"), 1);
+    ck("c645 cmake lists policy", countText4(cmk, "BaseReleaseArtifactPolicy.h"), 1);
+    ck("c645 cmake fatal guard", countText4(cmk, "does not hold ${_lp_base_file}"), 1);
+    int64_t v = 0;
+    ck("c645 abi cycle rc", lp_c645_baserelease_constant(1, &v), LP_OK);
+    ck("c645 abi cycle", v, 645);
+    ck("c645 abi decisions rc", lp_c645_baserelease_constant(2, &v), LP_OK);
+    ck("c645 abi decisions", v, 4);
+    ck("c645 abi bad", lp_c645_baserelease_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c645 abi null", lp_c645_baserelease_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c645 abi string rc", lp_c645_baserelease_string(2, &str), LP_OK);
+    cks("c645 abi so name", str, "liblinkpointbase.so");
+    ck("c645 abi string bad", lp_c645_baserelease_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t d = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c645 abi decision rc", lp_c645_baserelease_decision(k, &d), LP_OK);
+      ck("c645 abi decision", d, 1); }
+    ck("c645 abi decision bad", lp_c645_baserelease_decision(9, &d), LP_INVALID_ARGUMENT);
+    ck("c645 abi plan all", lp_c645_baserelease_plan(1,1,1,1,1,1,1,1,1,1,&d), LP_OK);
+    ck("c645 abi plan all val", d, 1);
+    ck("c645 abi plan missing", lp_c645_baserelease_plan(1,1,1,1,1,1,1,1,1,0,&d), LP_OK);
+    ck("c645 abi plan missing val", d, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;

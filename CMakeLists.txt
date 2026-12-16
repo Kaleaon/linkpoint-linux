@@ -54,22 +54,36 @@ endif()
 
 # --- linkpoint-base ---------------------------------------------------
 # The shared core compiles to a native shared library (linuxX64 /
-# linuxArm64) with a C ABI; the shell calls it through
-# include/linkpoint_base.h. The base does NOT yet export that ABI
-# (no @CName exports in linkpoint-base as of Nov 30, 2026), so there
-# is no linkpoint-base.so to link against yet. Until the export lands:
-#   * the Qt app target below is configured but CANNOT link — CMake
-#     configure will fail at find_package(Qt6) on this VM anyway
-#     (no Qt 6 installed; see below) and, once Qt exists, at the
-#     missing base library;
-#   * tools/login_harness builds WITHOUT Qt against the labelled stub
-#     (tools/linkpoint_base_stub.cpp) to prove the harness and the ABI
-#     signatures link and run.
-# Point LINKPOINT_BASE_DIR at a base checkout that provides the built
-# .so + generated header once the export exists; until then leave the
-# default (the prebuilt dir does not exist) and build only the harness.
+# linuxArm64) with a C ABI; the shell calls it through its own
+# contract header include/linkpoint_base.h. Since linkpoint-base
+# PR #38 (4d4101fc, cycle 645) the base declares sharedLib
+# binaries (baseName "linkpointbase") and a v*.*.* tag publishes
+# per-arch tarballs linkpoint-base-<version>-linux-<x64|arm64>
+# .tar.gz containing exactly liblinkpointbase.so +
+# liblinkpointbase_api.h, with SHA256SUMS.txt and provenance
+# attestation. The pre-release invented names
+# liblinkpoint_base.so / linkpoint_base.h are never produced;
+# pointing LINKPOINT_BASE_DIR at a legacy-named or incomplete
+# directory is a configure-time error naming the missing
+# canonical file (D-C645-1/3), not a link/load failure.
+# No base release has been fetched or linked here yet (U-66
+# pending); until then leave LINKPOINT_BASE_DIR unset and
+# build only the harness suite against the labelled stub.
 set(LINKPOINT_BASE_DIR "" CACHE PATH
-    "Directory holding liblinkpoint_base.so + linkpoint_base.h (from linkpoint-base linuxX64)")
+    "Directory holding liblinkpointbase.so + liblinkpointbase_api.h (extracted linkpoint-base linux release tarball)")
+if(LINKPOINT_BASE_DIR)
+    foreach(_lp_base_file liblinkpointbase.so liblinkpointbase_api.h)
+        if(NOT EXISTS "${LINKPOINT_BASE_DIR}/${_lp_base_file}")
+            message(FATAL_ERROR
+                "linkpoint: LINKPOINT_BASE_DIR=${LINKPOINT_BASE_DIR} "
+                "does not hold ${_lp_base_file}; extract the "
+                "linkpoint-base-<version>-linux-<x64|arm64>.tar.gz "
+                "release tarball for this arch (cycle 645, "
+                "D-C645-1/3; legacy liblinkpoint_base.so is not "
+                "produced by linkpoint-base)")
+        endif()
+    endforeach()
+endif()
 
 # --- Qt 6 app ----------------------------------------------------------
 # Qt 6 is NOT installed on this VM (no qmake6, no Qt6 CMake packages,
@@ -120,7 +134,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/RenderAttemptDurabilityPolicy.h
         include/linkpoint_linux/RenderAttemptGatePolicy.h
         include/linkpoint_linux/RenderAttemptConsumerPolicy.h
-        include/linkpoint_linux/RenderAttemptSurfacePolicy.h)
+        include/linkpoint_linux/RenderAttemptSurfacePolicy.h
+        include/linkpoint_linux/BaseReleaseArtifactPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
@@ -166,7 +181,16 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         DESTINATION share/doc/linkpoint)
     target_link_libraries(linkpoint PRIVATE
         Qt6::Widgets Qt6::Concurrent
-        ${LINKPOINT_BASE_DIR}/liblinkpoint_base.so)
+        ${LINKPOINT_BASE_DIR}/liblinkpointbase.so)
+    # Install layout (cycle 645, D-C645-4): the base .so
+    # installs to lib/linkpoint/ and the binary finds it
+    # via $ORIGIN-relative RPATH — no LD_LIBRARY_PATH, no
+    # strip (c634 symbol policy above untouched).
+    install(FILES ${LINKPOINT_BASE_DIR}/liblinkpointbase.so
+        DESTINATION lib/linkpoint)
+    set_target_properties(linkpoint PROPERTIES
+        BUILD_RPATH "$ORIGIN/../lib/linkpoint"
+        INSTALL_RPATH "$ORIGIN/../lib/linkpoint")
     # Strings catalogue (U-63 §8.1, D-U63-L6): the generated .ts files
     # compile to .qm beside the binary (main.cpp loads them at
     # startup). Guarded on LinguistTools so a Qt install without it

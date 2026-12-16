@@ -69,10 +69,13 @@ Honest state of the proof — nothing here is claimed beyond what ran:
   at the 55 GB floor, so nothing was downloaded. Install Qt 6 from
   the distro (`apt install qt6-base-dev`) and the app target in
   `CMakeLists.txt` configures.
-- **Base `.so` link: PENDING.** linkpoint-base has no exported C ABI
-  yet (no `@CName` exports, no generated header). The export is
-  base-side work; this repo's header is the target contract it must
-  satisfy. See `docs/C-ABI-CONTRACT.md`.
+- **Base `.so` link: PENDING.** Since linkpoint-base PR #38
+  (cycle 645) the base publishes per-arch release tarballs holding
+  `liblinkpointbase.so` + `liblinkpointbase_api.h`; this shell now
+  consumes exactly that pair via `LINKPOINT_BASE_DIR` (legacy
+  `liblinkpoint_base.so` refused at configure). No release has been
+  fetched or linked here yet. See
+  `docs/C645-BASE-RELEASE-ARTIFACT-PARAMETERS.md`.
 - **Live login: PENDING.** Waits on the `.so` link; then the harness
   runs against the local OpenSim at `http://127.0.0.1:9000/`.
 
@@ -87,8 +90,8 @@ quality, .anim joint constraints, diagnostics auto-upload
 context gate, 3D rendering backend selector, on-device local
 region simulator, aurora / god rays, and more). Each surface ships with a non-Qt harness in
 `tools/` that compiles with the system g++ and runs against the
-labelled stub. As of mirror cycle 644 (Dec 15, 2026): 328
-harnesses, 59921 checks, 0 failures — see `docs/VERIFICATION.md`.
+labelled stub. As of mirror cycle 645 (Dec 15, 2026): 328
+harnesses, 60008 checks, 0 failures — see `docs/VERIFICATION.md`.
 The login dialog's strings now come from the U-63 catalogue
 (`i18n/linkpoint_{en,fr,ja}.ts`, generated from the core
 inventory; `src/LoginDialog.cpp` translates `login.avatar_name`,
