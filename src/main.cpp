@@ -30,6 +30,8 @@
 #include <QMessageBox>
 #include <QSettings>
 #include <QStatusBar>
+#include <QToolBar>
+#include <QToolButton>
 #include <QTranslator>
 #include <QtGlobal>
 
@@ -49,6 +51,7 @@
 #include "linkpoint_linux/InventoryVerbConsumer.h"
 #include "linkpoint_linux/RenderAttemptDurabilityPolicy.h"
 #include "linkpoint_linux/RenderAttemptRecoveryPolicy.h"
+#include "linkpoint_linux/DockedPaneReopenConsumerPolicy.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
 
 int main(int argc, char* argv[]) {
@@ -324,6 +327,135 @@ int main(int argc, char* argv[]) {
     friendsDock->setWidget(friends);
     window.addDockWidget(Qt::RightDockWidgetArea, friendsDock);
     window.tabifyDockWidget(worldDock, friendsDock);
+
+    // Cycle 660 (c659 consumer): collapsed-docked-pane
+    // reopen chip. The c659 policy was contract-only;
+    // this wires it to the two real docks. Label/a11y
+    // name the dock title the user saw ("Friends" /
+    // "World tools"), not the canonical pane label.
+    // Tab-hidden and window-hidden visibility losses
+    // are not collapses; reopening via the View menu
+    // clears the retained pane. No zen owner exists in
+    // this shell yet, so zen is fed false explicitly.
+    namespace dr = linkpoint::dockedpanereopen;
+    namespace drc = linkpoint::dockedpanereopenconsumer;
+    dr::State reopenState;
+    auto* reopenToolBar = new QToolBar(&window);
+    reopenToolBar->setObjectName(
+        QString::fromUtf8(drc::kToolbarObjectName));
+    reopenToolBar->setMovable(false);
+    window.addToolBar(Qt::TopToolBarArea, reopenToolBar);
+    QAction* reopenAction =
+        reopenToolBar->addAction(QString());
+    reopenAction->setObjectName(
+        QString::fromUtf8(dr::kIdentifier));
+    reopenAction->setVisible(false);
+    auto* reopenButton = qobject_cast<QToolButton*>(
+        reopenToolBar->widgetForAction(reopenAction));
+    if (reopenButton) {
+        reopenButton->setMinimumHeight(dr::kMinTargetPx);
+        reopenButton->setFocusPolicy(Qt::StrongFocus);
+    }
+    auto dockForPane = [&](dr::Pane pane) -> QDockWidget* {
+        if (pane == dr::Pane::Objects) return worldDock;
+        if (pane == dr::Pane::People) return friendsDock;
+        return nullptr;
+    };
+    drc::ConsumerPresentation lastReopen;
+    auto projectReopen = [&](bool forceRelocalize) {
+        bool anyDocked = !worldDock->isFloating() ||
+                         !friendsDock->isFloating();
+        bool collapsedFloating = false;
+        if (reopenState.facts.collapsedPane) {
+            QDockWidget* dock = dockForPane(
+                *reopenState.facts.collapsedPane);
+            collapsedFloating = dock && dock->isFloating();
+        }
+        reopenState.facts = drc::deriveFacts(
+            false, reopenState.facts.collapsedPane,
+            collapsedFloating, anyDocked,
+            reopenAction != nullptr);
+        const auto pres =
+            drc::presentConsumer(reopenState.facts);
+        const auto notify = drc::notifyPlanConsumer(
+            lastReopen, pres, forceRelocalize);
+        if (notify.visibility || forceRelocalize)
+            reopenAction->setVisible(pres.visible);
+        if (pres.visible && notify.label)
+            reopenAction->setText(linkpoint::lpTr(
+                pres.domain, pres.labelKey.c_str()));
+        if (pres.visible && notify.accessibility &&
+            reopenButton)
+            reopenButton->setAccessibleName(
+                linkpoint::lpTr(
+                    linkpoint::Strings::kShell,
+                    pres.accessibilityKey.c_str())
+                    .arg(linkpoint::lpTr(
+                        pres.domain,
+                        pres.labelKey.c_str())));
+        if (!pres.visible) {
+            reopenAction->setText(QString());
+            if (reopenButton)
+                reopenButton->setAccessibleName(QString());
+        }
+        lastReopen = pres;
+    };
+    QObject::connect(
+        reopenAction, &QAction::triggered, &window, [&] {
+            bool dockVisible = false;
+            if (reopenState.facts.collapsedPane) {
+                QDockWidget* dock = dockForPane(
+                    *reopenState.facts.collapsedPane);
+                dockVisible = dock && dock->isVisible();
+            }
+            const auto plan =
+                drc::planActivation(reopenState, dockVisible);
+            if (plan.effect ==
+                    drc::ActivationEffect::ReopenAndFocus &&
+                plan.pane) {
+                if (QDockWidget* dock = dockForPane(*plan.pane)) {
+                    dock->show();
+                    dock->raise();
+                    if (dock->widget())
+                        dock->widget()->setFocus(
+                            Qt::OtherFocusReason);
+                    else
+                        dock->setFocus(Qt::OtherFocusReason);
+                }
+            }
+            projectReopen(false);
+        });
+    auto wireReopenDock = [&](QDockWidget* dock,
+                              dr::Pane pane) {
+        QObject::connect(
+            dock, &QDockWidget::visibilityChanged, &window,
+            [&, dock, pane](bool visible) {
+                bool tabSiblingVisible = false;
+                for (QDockWidget* sibling :
+                     window.tabifiedDockWidgets(dock))
+                    if (sibling->isVisible())
+                        tabSiblingVisible = true;
+                const bool isRetained =
+                    reopenState.facts.collapsedPane &&
+                    *reopenState.facts.collapsedPane == pane;
+                const auto effect = drc::classifyVisibility(
+                    visible, window.isVisible(),
+                    tabSiblingVisible, isRetained);
+                if (effect ==
+                    drc::VisibilityEffect::RetainCollapsed)
+                    reopenState.collapse(pane);
+                else if (effect ==
+                         drc::VisibilityEffect::ClearRetained)
+                    reopenState.facts.collapsedPane.reset();
+                projectReopen(false);
+            });
+        QObject::connect(
+            dock, &QDockWidget::topLevelChanged, &window,
+            [&](bool) { projectReopen(false); });
+    };
+    wireReopenDock(worldDock, dr::Pane::Objects);
+    wireReopenDock(friendsDock, dr::Pane::People);
+    projectReopen(false);
 
     // Cycle 614 (#216 staged viewport) + cycle 617
     // (observable host): one ViewportHostWidget as the
@@ -666,6 +798,9 @@ int main(int argc, char* argv[]) {
                                  friendsAction->setText(linkpoint::lpTr(
                                      linkpoint::Strings::kSocial,
                                      "Friends"));
+                                 // c660: reopen chip label/a11y
+                                 // re-derive in new language.
+                                 projectReopen(true);
                                  settingsMenu->setTitle(linkpoint::lpTr(
                                      linkpoint::Strings::kSettings,
                                      "Settings"));

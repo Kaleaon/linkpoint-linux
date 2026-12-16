@@ -47,6 +47,7 @@
 #include "linkpoint_linux/LocaleDecimalParsePolicy.h"
 #include "linkpoint_linux/LocaleDecimalFormatPolicy.h"
 #include "linkpoint_linux/DockedPaneReopenPolicy.h"
+#include "linkpoint_linux/DockedPaneReopenConsumerPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -3738,6 +3739,131 @@ int main() {
     ck("c659 abi plan missing", lp_c659_dockedpanereopen_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c659 abi plan missing val", dd, 0); }
 
+
+  { /* c660 docked-pane reopen consumer */
+    using namespace linkpoint::dockedpanereopenconsumer;
+    namespace dr = linkpoint::dockedpanereopen;
+    ck("c660 ok660", dockedPaneReopenConsumerOk660() ? 1 : 0, 1);
+    ck("c660 cycle", kCycle, 660);
+    ck("c660 decisions", kDecisions, 4);
+    ck("c660 dock count", kDockCount, 2);
+    cks("c660 toolbar name", kToolbarObjectName, "world_cockpit_reopen_toolbar");
+    const auto* fd = descriptorForObjectName("friends_dock");
+    ck("c660 friends descriptor", fd ? 1 : 0, 1);
+    ck("c660 friends pane", fd ? (int)fd->pane : -1, (int)dr::Pane::People);
+    cks("c660 friends label", fd ? fd->labelKey : "", "Friends");
+    cks("c660 friends domain", fd ? fd->domain : "", "social");
+    const auto* wd = descriptorForObjectName("world_tools_dock");
+    ck("c660 world descriptor", wd ? 1 : 0, 1);
+    ck("c660 world pane", wd ? (int)wd->pane : -1, (int)dr::Pane::Objects);
+    cks("c660 world label", wd ? wd->labelKey : "", "World tools");
+    cks("c660 world domain", wd ? wd->domain : "", "world");
+    ck("c660 unknown object", descriptorForObjectName("chat_dock") ? 1 : 0, 0);
+    ck("c660 empty object", descriptorForObjectName("") ? 1 : 0, 0);
+    ck("c660 chat no descriptor", descriptorForPane(dr::Pane::Chat) ? 1 : 0, 0);
+    ck("c660 map no descriptor", descriptorForPane(dr::Pane::Map) ? 1 : 0, 0);
+    ck("c660 classify collapse", (int)classifyVisibility(false, true, false, false), (int)VisibilityEffect::RetainCollapsed);
+    ck("c660 classify tab hidden", (int)classifyVisibility(false, true, true, false), (int)VisibilityEffect::Ignore);
+    ck("c660 classify window hidden", (int)classifyVisibility(false, false, false, false), (int)VisibilityEffect::Ignore);
+    ck("c660 classify both hidden", (int)classifyVisibility(false, false, true, true), (int)VisibilityEffect::Ignore);
+    ck("c660 classify reopen same", (int)classifyVisibility(true, true, false, true), (int)VisibilityEffect::ClearRetained);
+    ck("c660 classify open other", (int)classifyVisibility(true, true, false, false), (int)VisibilityEffect::Ignore);
+    auto shownFacts = deriveFacts(false, dr::Pane::People, false, true, true);
+    ck("c660 facts shown", dr::shown(shownFacts) ? 1 : 0, 1);
+    ck("c660 facts floating hides", (int)dr::verdict(deriveFacts(false, dr::Pane::People, true, true, true)), (int)dr::Verdict::HiddenNotDocked);
+    ck("c660 facts none collapsed", (int)dr::verdict(deriveFacts(false, std::nullopt, false, true, true)), (int)dr::Verdict::HiddenNoCollapsedPane);
+    ck("c660 facts none docked", (int)dr::verdict(deriveFacts(false, std::nullopt, false, false, true)), (int)dr::Verdict::HiddenNotDocked);
+    ck("c660 facts zen", (int)dr::verdict(deriveFacts(true, dr::Pane::People, false, true, true)), (int)dr::Verdict::HiddenZen);
+    ck("c660 facts no handler", (int)dr::verdict(deriveFacts(false, dr::Pane::People, false, true, false)), (int)dr::Verdict::HiddenNoHandler);
+    auto pres = presentConsumer(shownFacts);
+    ck("c660 present visible", pres.visible ? 1 : 0, 1);
+    ck("c660 present label", pres.labelKey == "Friends" ? 1 : 0, 1);
+    cks("c660 present domain", pres.domain, "social");
+    ck("c660 present a11y key", pres.accessibilityKey == "Reopen %1 pane" ? 1 : 0, 1);
+    ck("c660 present target", pres.minTargetPx, 48);
+    cks("c660 present identifier", pres.identifier, "world_cockpit_reopen_button");
+    auto presW = presentConsumer(deriveFacts(false, dr::Pane::Objects, false, true, true));
+    ck("c660 present world label", presW.labelKey == "World tools" ? 1 : 0, 1);
+    auto presHidden = presentConsumer(deriveFacts(true, dr::Pane::People, false, true, true));
+    ck("c660 hidden invisible", presHidden.visible ? 1 : 0, 0);
+    ck("c660 hidden label empty", presHidden.labelKey.empty() ? 1 : 0, 1);
+    ck("c660 hidden a11y empty", presHidden.accessibilityKey.empty() ? 1 : 0, 1);
+    auto presNoDesc = presentConsumer(dr::Facts{false, true, dr::Pane::Chat, true});
+    ck("c660 no-descriptor hidden", presNoDesc.visible ? 1 : 0, 0);
+    auto np = notifyPlanConsumer(presHidden, pres, false);
+    ck("c660 notify visibility", np.visibility ? 1 : 0, 1);
+    ck("c660 notify label", np.label ? 1 : 0, 1);
+    ck("c660 notify a11y", np.accessibility ? 1 : 0, 1);
+    auto npSame = notifyPlanConsumer(pres, pres, false);
+    ck("c660 notify same visibility", npSame.visibility ? 1 : 0, 0);
+    ck("c660 notify same label", npSame.label ? 1 : 0, 0);
+    ck("c660 notify same a11y", npSame.accessibility ? 1 : 0, 0);
+    auto npForce = notifyPlanConsumer(pres, pres, true);
+    ck("c660 notify force label", npForce.label ? 1 : 0, 1);
+    ck("c660 notify force a11y", npForce.accessibility ? 1 : 0, 1);
+    ck("c660 notify force visibility", npForce.visibility ? 1 : 0, 0);
+    dr::State st; st.facts = shownFacts;
+    auto plan = planActivation(st, false);
+    ck("c660 activate effect", (int)plan.effect, (int)ActivationEffect::ReopenAndFocus);
+    ck("c660 activate pane", plan.pane && *plan.pane == dr::Pane::People ? 1 : 0, 1);
+    ck("c660 activate show", plan.show ? 1 : 0, 1);
+    ck("c660 activate raise", plan.raise ? 1 : 0, 1);
+    ck("c660 activate focus", plan.focus ? 1 : 0, 1);
+    ck("c660 activate consumed", st.facts.collapsedPane ? 1 : 0, 0);
+    auto planAgain = planActivation(st, false);
+    ck("c660 activate twice noop", (int)planAgain.effect, (int)ActivationEffect::NoOp);
+    dr::State stale; stale.facts = shownFacts;
+    auto stalePlan = planActivation(stale, true);
+    ck("c660 stale effect", (int)stalePlan.effect, (int)ActivationEffect::ClearStale);
+    ck("c660 stale no focus", stalePlan.focus ? 1 : 0, 0);
+    ck("c660 stale cleared", stale.facts.collapsedPane ? 1 : 0, 0);
+    dr::State zenSt; zenSt.facts = deriveFacts(true, dr::Pane::People, false, true, true);
+    auto zenPlan = planActivation(zenSt, false);
+    ck("c660 zen activate noop", (int)zenPlan.effect, (int)ActivationEffect::NoOp);
+    ck("c660 zen retained", zenSt.facts.collapsedPane ? 1 : 0, 1);
+    dr::State chatSt; chatSt.facts = dr::Facts{false, true, dr::Pane::Chat, true};
+    ck("c660 nodesc activate noop", (int)planActivation(chatSt, false).effect, (int)ActivationEffect::NoOp);
+    auto countText19 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    std::string mainCpp = slurp("src/main.cpp");
+    ck("c660 cmake lists consumer", countText19(slurp("CMakeLists.txt"), "DockedPaneReopenConsumerPolicy.h"), 1);
+    ck("c660 stub includes consumer", countText19(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/DockedPaneReopenConsumerPolicy.h\""), 1);
+    ck("c660 main includes consumer", countText19(mainCpp, "#include \"linkpoint_linux/DockedPaneReopenConsumerPolicy.h\""), 1);
+    ck("c660 main wires visibility", countText19(mainCpp, "visibilityChanged"), 1);
+    ck("c660 main wires toplevel", countText19(mainCpp, "topLevelChanged"), 1);
+    ck("c660 main classify call", countText19(mainCpp, "classifyVisibility("), 1);
+    ck("c660 main present call", countText19(mainCpp, "presentConsumer("), 1);
+    ck("c660 main activation call", countText19(mainCpp, "planActivation("), 1);
+    ck("c660 main project def", countText19(mainCpp, "auto projectReopen"), 1);
+    ck("c660 main relocalize", countText19(mainCpp, "projectReopen(true)"), 1);
+    ck("c660 main toolbar name", countText19(mainCpp, "kToolbarObjectName"), 1);
+    ck("c660 main a11y set", countText19(mainCpp, "setAccessibleName("), 2);
+    ck("c660 main focus into dock", countText19(mainCpp, "dock->widget()->setFocus("), 1);
+    ck("c660 doc exists", slurp("docs/C660-DOCKED-PANE-REOPEN-CONSUMER-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c660 abi cycle rc", lp_c660_reopenconsumer_constant(1, &v), LP_OK);
+    ck("c660 abi cycle", v, 660);
+    ck("c660 abi decisions rc", lp_c660_reopenconsumer_constant(2, &v), LP_OK);
+    ck("c660 abi decisions", v, 4);
+    ck("c660 abi target rc", lp_c660_reopenconsumer_constant(3, &v), LP_OK);
+    ck("c660 abi target", v, 48);
+    ck("c660 abi docks rc", lp_c660_reopenconsumer_constant(4, &v), LP_OK);
+    ck("c660 abi docks", v, 2);
+    ck("c660 abi bad", lp_c660_reopenconsumer_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c660 abi null", lp_c660_reopenconsumer_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c660 abi string rc", lp_c660_reopenconsumer_string(2, &str), LP_OK);
+    cks("c660 abi string val", str, "world_cockpit_reopen_toolbar");
+    ck("c660 abi string bad", lp_c660_reopenconsumer_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c660 abi decision rc", lp_c660_reopenconsumer_decision(k, &dd), LP_OK);
+      ck("c660 abi decision", dd, 1); }
+    ck("c660 abi decision bad", lp_c660_reopenconsumer_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c660 abi plan all", lp_c660_reopenconsumer_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c660 abi plan all val", dd, 1);
+    ck("c660 abi plan missing", lp_c660_reopenconsumer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c660 abi plan missing val", dd, 0);
+  }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
