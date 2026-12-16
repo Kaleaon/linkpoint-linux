@@ -53,6 +53,7 @@
 #include "linkpoint_linux/SnapshotRendererConsumerPolicy.h"
 #include "linkpoint_linux/SnapshotReadyPayloadPolicy.h"
 #include "linkpoint_linux/FlexiblePrimStepPolicy.h"
+#include "linkpoint_linux/FlexiblePrimConsumerPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -4582,7 +4583,7 @@ int main() {
     ck("c665 cmake lists policy", countText665(slurp("CMakeLists.txt"), "FlexiblePrimStepPolicy.h"), 1);
     ck("c665 stub includes policy", countText665(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/FlexiblePrimStepPolicy.h\""), 1);
     ck("c665 main includes policy", countText665(mainCpp665, "#include \"linkpoint_linux/FlexiblePrimStepPolicy.h\""), 1);
-    ck("c665 main constructs gate", countText665(mainCpp665, "flexibleprimstep::FrameGate flexiGate"), 1);
+    ck("c665 main constructs gate", countText665(mainCpp665, "flexibleprimstep::FrameGate flexiGate"), 0); /* c666 consumer owns gate */
     ck("c665 doc exists", slurp("docs/C665-FLEXIBLE-PRIM-STEP-PARAMETERS.md").empty() ? 0 : 1, 1);
     int64_t v = 0;
     ck("c665 abi cycle rc", lp_c665_flexiprim_constant(1, &v), LP_OK);
@@ -4608,6 +4609,184 @@ int main() {
     ck("c665 abi plan all val", dd, 1);
     ck("c665 abi plan missing", lp_c665_flexiprim_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c665 abi plan missing val", dd, 0);
+  }
+
+
+  { /* c666 flexible prim consumer policy */
+    namespace fc = linkpoint::flexibleprimconsumer;
+    namespace fp = linkpoint::flexibleprimstep;
+    using fc::Action;
+    ck("c666 cycle", fc::kCycle, 666);
+    ck("c666 decisions", fc::kDecisions, 4);
+    ck("c666 ok666", fc::flexiblePrimConsumerOk666() ? 1 : 0, 1);
+    ck("c666 bytes per stream", (long long)fc::kBytesPerVertexStream, 12);
+    /* D1 job plan */
+    auto step = fc::planJob(fp::Verdict::Step, 24, false);
+    ck("c666 step uploads", step.uploads() ? 1 : 0, 1);
+    ck("c666 step action", step.action == Action::DeformAndUpload ? 1 : 0, 1);
+    ck("c666 step vertex count", (long long)step.vertexCount, 24);
+    ck("c666 step pos bytes", (long long)step.positionBytes, 288);
+    ck("c666 step normal bytes", (long long)step.normalBytes, 288);
+    ck("c666 step token unset", step.token.valid() ? 1 : 0, 0);
+    ck("c666 step one vertex bytes", (long long)fc::planJob(fp::Verdict::Step, 1, false).positionBytes, 12);
+    ck("c666 culled dist retain", fc::planJob(fp::Verdict::CulledDistance, 24, true).action == Action::RetainLastPose ? 1 : 0, 1);
+    ck("c666 culled dist no pose rest", fc::planJob(fp::Verdict::CulledDistance, 24, false).action == Action::RestPose ? 1 : 0, 1);
+    ck("c666 culled frustum retain", fc::planJob(fp::Verdict::CulledFrustum, 24, true).action == Action::RetainLastPose ? 1 : 0, 1);
+    ck("c666 deferred retain", fc::planJob(fp::Verdict::DeferredCadence, 24, true).action == Action::RetainLastPose ? 1 : 0, 1);
+    ck("c666 deferred no pose rest", fc::planJob(fp::Verdict::DeferredCadence, 24, false).action == Action::RestPose ? 1 : 0, 1);
+    ck("c666 rejected rest despite pose", fc::planJob(fp::Verdict::RejectedInvalid, 24, true).action == Action::RestPose ? 1 : 0, 1);
+    ck("c666 retain no bytes", (long long)fc::planJob(fp::Verdict::CulledDistance, 24, true).positionBytes, 0);
+    ck("c666 empty refused", fc::planJob(fp::Verdict::Step, 0, false).action == Action::RefusedEmpty ? 1 : 0, 1);
+    ck("c666 empty culled retains", fc::planJob(fp::Verdict::CulledDistance, 0, true).action == Action::RetainLastPose ? 1 : 0, 1);
+    ck("c666 overflow refused", fc::planJob(fp::Verdict::Step, std::numeric_limits<std::size_t>::max(), false).action == Action::RefusedCapacity ? 1 : 0, 1);
+    ck("c666 overflow no bytes", (long long)fc::planJob(fp::Verdict::Step, std::numeric_limits<std::size_t>::max(), false).positionBytes, 0);
+    /* D2 bounds */
+    float pos[] = {-1, 2, 0, 3, -4, 5, 0, 0, -2};
+    fc::Bounds b = fc::computeBounds(pos, 3);
+    ck("c666 bounds valid", b.valid ? 1 : 0, 1);
+    ck("c666 bounds min x", b.minMax[0] == -1 ? 1 : 0, 1);
+    ck("c666 bounds min y", b.minMax[1] == -4 ? 1 : 0, 1);
+    ck("c666 bounds min z", b.minMax[2] == -2 ? 1 : 0, 1);
+    ck("c666 bounds max x", b.minMax[3] == 3 ? 1 : 0, 1);
+    ck("c666 bounds max y", b.minMax[4] == 2 ? 1 : 0, 1);
+    ck("c666 bounds max z", b.minMax[5] == 5 ? 1 : 0, 1);
+    ck("c666 bounds sane", fc::boundsSane(b) ? 1 : 0, 1);
+    ck("c666 bounds single", fc::computeBounds(pos, 1).minMax[3] == -1 ? 1 : 0, 1);
+    ck("c666 bounds empty invalid", fc::computeBounds(pos, 0).valid ? 1 : 0, 0);
+    ck("c666 bounds null invalid", fc::computeBounds(nullptr, 3).valid ? 1 : 0, 0);
+    float nanPos[] = {0, 0, std::numeric_limits<float>::quiet_NaN()};
+    ck("c666 bounds nan invalid", fc::computeBounds(nanPos, 1).valid ? 1 : 0, 0);
+    float infPos[] = {0, std::numeric_limits<float>::infinity(), 0};
+    ck("c666 bounds inf invalid", fc::computeBounds(infPos, 1).valid ? 1 : 0, 0);
+    fc::Bounds inverted = b; inverted.minMax[0] = 99;
+    ck("c666 bounds inverted insane", fc::boundsSane(inverted) ? 1 : 0, 0);
+    fc::Bounds invalid{};
+    ck("c666 bounds default insane", fc::boundsSane(invalid) ? 1 : 0, 0);
+    ck("c666 upload ready", fc::uploadReady(step, b) ? 1 : 0, 1);
+    ck("c666 upload not ready invalid bounds", fc::uploadReady(step, invalid) ? 1 : 0, 0);
+    ck("c666 upload not ready retain", fc::uploadReady(fc::planJob(fp::Verdict::CulledDistance, 24, true), b) ? 1 : 0, 0);
+    /* D3 frame budget */
+    fc::FrameBudget budget;
+    ck("c666 budget unlimited default", (long long)budget.maxSteppedPerFrame, 0);
+    for (int i = 0; i < 50; i++) budget.admit(i, fc::planJob(fp::Verdict::Step, 4, false));
+    ck("c666 budget unlimited admits", (long long)budget.steppedThisFrame, 50);
+    ck("c666 budget unlimited no defer", (long long)budget.totalDeferred, 0);
+    budget.beginFrame();
+    ck("c666 budget begin resets", (long long)budget.steppedThisFrame, 0);
+    budget.maxSteppedPerFrame = 2;
+    auto a1 = budget.admit(10, fc::planJob(fp::Verdict::Step, 4, false));
+    auto a2 = budget.admit(11, fc::planJob(fp::Verdict::Step, 4, false));
+    auto a3 = budget.admit(12, fc::planJob(fp::Verdict::Step, 4, false));
+    ck("c666 budget first admitted", a1.uploads() ? 1 : 0, 1);
+    ck("c666 budget second admitted", a2.uploads() ? 1 : 0, 1);
+    ck("c666 budget excess deferred", a3.action == Action::DeferredFrameBudget ? 1 : 0, 1);
+    ck("c666 budget deferred bytes zero", (long long)(a3.positionBytes + a3.normalBytes), 0);
+    ck("c666 budget deferred token invalid", a3.token.valid() ? 1 : 0, 0);
+    ck("c666 budget deferred counted frame", (long long)budget.deferredThisFrame, 1);
+    ck("c666 budget deferred counted total", (long long)budget.totalDeferred, 1);
+    ck("c666 budget pending remembered", budget.isPending(12) ? 1 : 0, 1);
+    ck("c666 budget pending not admitted id", budget.isPending(10) ? 1 : 0, 0);
+    auto a4 = budget.admit(12, fc::planJob(fp::Verdict::Step, 4, false));
+    ck("c666 budget same frame still deferred", a4.action == Action::DeferredFrameBudget ? 1 : 0, 1);
+    ck("c666 budget pending no duplicate", (long long)budget.pendingRetry.size(), 1);
+    auto retain = budget.admit(13, fc::planJob(fp::Verdict::CulledDistance, 4, true));
+    ck("c666 budget retain untouched", retain.action == Action::RetainLastPose ? 1 : 0, 1);
+    ck("c666 budget retain consumes none", (long long)budget.steppedThisFrame, 2);
+    budget.beginFrame();
+    ck("c666 budget deferred frame reset", (long long)budget.deferredThisFrame, 0);
+    ck("c666 budget pending survives frame", budget.isPending(12) ? 1 : 0, 1);
+    auto a5 = budget.admit(12, fc::planJob(fp::Verdict::Step, 4, false));
+    ck("c666 budget pending admitted next", a5.uploads() ? 1 : 0, 1);
+    ck("c666 budget pending cleared on admit", budget.isPending(12) ? 1 : 0, 0);
+    ck("c666 budget total deferred kept", (long long)budget.totalDeferred, 2);
+    /* pending list bounded by cap */
+    fc::FrameBudget small; small.maxSteppedPerFrame = 1;
+    small.admit(1, fc::planJob(fp::Verdict::Step, 4, false));
+    small.admit(2, fc::planJob(fp::Verdict::Step, 4, false));
+    small.admit(3, fc::planJob(fp::Verdict::Step, 4, false));
+    ck("c666 budget pending bounded", (long long)small.pendingRetry.size(), 1);
+    ck("c666 budget pending first kept", small.isPending(2) ? 1 : 0, 1);
+    /* D4 consumer lifecycle */
+    fc::Consumer consumer;
+    fp::Vec3 half{0.5f,0.5f,0.5f}, one{1,1,1}, cam{0,0,0};
+    fp::FlexParams still{};
+    ck("c666 consumer generation 1", (long long)consumer.generation, 1);
+    auto p1 = consumer.planPrim(2, {10,0,0}, half, one, still, cam, std::nullopt, 24, false);
+    ck("c666 consumer uploads", p1.uploads() ? 1 : 0, 1);
+    ck("c666 consumer token valid", p1.token.valid() ? 1 : 0, 1);
+    ck("c666 consumer token generation", (long long)p1.token.generation, 1);
+    ck("c666 consumer token sequence", (long long)p1.token.sequence, 1);
+    ck("c666 consumer scratch grown", (long long)consumer.gate.scratch.capacityVertices(), 24);
+    ck("c666 consumer gate stepped", (long long)consumer.gate.frameStepped, 1);
+    auto p2 = consumer.planPrim(4, {10,0,0}, half, one, still, cam, std::nullopt, 8, false);
+    ck("c666 consumer second sequence", (long long)p2.token.sequence, 2);
+    ck("c666 consumer stale complete refused", consumer.completeUpload(p1.token) ? 1 : 0, 0);
+    ck("c666 consumer latest complete", consumer.completeUpload(p2.token) ? 1 : 0, 1);
+    ck("c666 consumer complete exactly once", consumer.completeUpload(p2.token) ? 1 : 0, 0);
+    ck("c666 consumer invalid token refused", consumer.completeUpload(fc::UploadToken{}) ? 1 : 0, 0);
+    auto culled = consumer.planPrim(4, {60,0,0}, half, one, still, cam, std::nullopt, 8, true);
+    ck("c666 consumer culled retains", culled.action == Action::RetainLastPose ? 1 : 0, 1);
+    ck("c666 consumer culled no token", culled.token.valid() ? 1 : 0, 0);
+    float nan = std::numeric_limits<float>::quiet_NaN();
+    auto rejected = consumer.planPrim(4, {nan,0,0}, half, one, still, cam, std::nullopt, 8, true);
+    ck("c666 consumer rejected rest", rejected.action == Action::RestPose ? 1 : 0, 1);
+    auto empty = consumer.planPrim(4, {10,0,0}, half, one, still, cam, std::nullopt, 0, false);
+    ck("c666 consumer empty refused", empty.action == Action::RefusedEmpty ? 1 : 0, 1);
+    consumer.beginFrame();
+    ck("c666 consumer frame advanced", (long long)consumer.gate.frameIndex, 1);
+    ck("c666 consumer frame counters reset", (long long)consumer.gate.frameStepped, 0);
+    ck("c666 consumer budget reset", (long long)consumer.budget.steppedThisFrame, 0);
+    /* budget through consumer */
+    consumer.budget.maxSteppedPerFrame = 1;
+    auto b1 = consumer.planPrim(2, {10,0,0}, half, one, still, cam, std::nullopt, 8, false);
+    auto b2 = consumer.planPrim(4, {10,0,0}, half, one, still, cam, std::nullopt, 8, false);
+    ck("c666 consumer budget first uploads", b1.uploads() ? 1 : 0, 1);
+    ck("c666 consumer budget excess deferred", b2.action == Action::DeferredFrameBudget ? 1 : 0, 1);
+    ck("c666 consumer budget pending", consumer.budget.isPending(4) ? 1 : 0, 1);
+    /* reset */
+    consumer.gate.scratch.positions[0] = 7.0f;
+    uint64_t totalsBefore = consumer.gate.totalEvaluated;
+    uint64_t gen = consumer.resetForRegionChange();
+    ck("c666 reset generation bumped", (long long)gen, 2);
+    ck("c666 reset pending cleared", consumer.budget.isPending(4) ? 1 : 0, 0);
+    ck("c666 reset scratch capacity kept", (long long)consumer.gate.scratch.capacityVertices(), 24);
+    ck("c666 reset scratch zeroed", consumer.gate.scratch.positions[0] == 0.0f ? 1 : 0, 1);
+    ck("c666 reset totals kept", consumer.gate.totalEvaluated == totalsBefore ? 1 : 0, 1);
+    ck("c666 reset stale token refused", consumer.completeUpload(b1.token) ? 1 : 0, 0);
+    consumer.budget.maxSteppedPerFrame = 0;
+    auto p3 = consumer.planPrim(2, {10,0,0}, half, one, still, cam, std::nullopt, 8, false);
+    ck("c666 post-reset token generation", (long long)p3.token.generation, 2);
+    ck("c666 post-reset complete", consumer.completeUpload(p3.token) ? 1 : 0, 1);
+    /* wiring pins */
+    auto countText666 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    std::string mainCpp666 = slurp("src/main.cpp");
+    ck("c666 cmake lists policy", countText666(slurp("CMakeLists.txt"), "FlexiblePrimConsumerPolicy.h"), 1);
+    ck("c666 stub includes policy", countText666(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/FlexiblePrimConsumerPolicy.h\""), 1);
+    ck("c666 main includes policy", countText666(mainCpp666, "#include \"linkpoint_linux/FlexiblePrimConsumerPolicy.h\""), 1);
+    ck("c666 main constructs consumer", countText666(mainCpp666, "flexibleprimconsumer::Consumer flexiConsumer"), 1);
+    ck("c666 doc exists", slurp("docs/C666-FLEXIBLE-PRIM-CONSUMER-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c666 abi cycle rc", lp_c666_flexiconsumer_constant(1, &v), LP_OK);
+    ck("c666 abi cycle", v, 666);
+    ck("c666 abi decisions rc", lp_c666_flexiconsumer_constant(2, &v), LP_OK);
+    ck("c666 abi decisions", v, 4);
+    ck("c666 abi bytes rc", lp_c666_flexiconsumer_constant(3, &v), LP_OK);
+    ck("c666 abi bytes", v, 12);
+    ck("c666 abi bad", lp_c666_flexiconsumer_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c666 abi null", lp_c666_flexiconsumer_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c666 abi string rc", lp_c666_flexiconsumer_string(2, &str), LP_OK);
+    cks("c666 abi string val", str, "flexi.consumer");
+    ck("c666 abi string bad", lp_c666_flexiconsumer_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c666 abi decision rc", lp_c666_flexiconsumer_decision(k, &dd), LP_OK);
+      ck("c666 abi decision", dd, 1); }
+    ck("c666 abi decision bad", lp_c666_flexiconsumer_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c666 abi plan all", lp_c666_flexiconsumer_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c666 abi plan all val", dd, 1);
+    ck("c666 abi plan missing", lp_c666_flexiconsumer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c666 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
