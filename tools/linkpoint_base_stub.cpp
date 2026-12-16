@@ -191,6 +191,7 @@
 #include "linkpoint_linux/SnapshotRendererPolicy.h"
 #include "linkpoint_linux/SnapshotRendererConsumerPolicy.h"
 #include "linkpoint_linux/SnapshotReadyPayloadPolicy.h"
+#include "linkpoint_linux/FlexiblePrimStepPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54555,3 +54556,8 @@ LpStatus lp_c664_snapshotready_constant(int32_t index,int64_t*out){if(!out)retur
 LpStatus lp_c664_snapshotready_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SnapshotReadyPayloadPolicy.h","docs/C664-SNAPSHOT-READY-PAYLOAD-PARAMETERS.md","Ctrl+Alt+S","inventory_save_prepared_image"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c664_snapshotready_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::snapshotreadypayload;namespace sc=linkpoint::snapshotrendererconsumer;namespace sn=linkpoint::snap;switch(kind){case 0:{*out=snapshotReadyPayloadOk664()?1:0;return LP_OK;}case 1:{sc::Consumer c;Lifecycle l;*out=(!l.actionsEnabled(c)&&l.discard(c)==DiscardVerdict::NothingReady)?1:0;return LP_OK;}case 2:{sc::Consumer c;c.beginPlatform({512,512},sn::Resolution::Native,sn::Framing::Crop,true);Lifecycle l;*out=(l.discard(c)==DiscardVerdict::BusyRefused&&c.busy())?1:0;return LP_OK;}case 3:{*out=(!kPersistsPayload&&!kPersistsDescriptor&&hasJ2cExtension("a.J2C")&&!hasJ2cExtension("a.jp2"))?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c664_snapshotready_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c665_flexiprim_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,665,4,48,8};if(index<0||index>=5)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c665_flexiprim_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/FlexiblePrimStepPolicy.h","docs/C665-FLEXIBLE-PRIM-STEP-PARAMETERS.md","flexi.step","power-saver"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c665_flexiprim_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::flexibleprimstep;namespace eb=linkpoint::effectsbudgets;switch(kind){case 0:{*out=flexiblePrimStepOk665()?1:0;return LP_OK;}case 1:{*out=(resolveStepDivisor(eb::GovernorTier::Full,true,eb::Thermal::Throttling)==4&&resolveBudget(3,eb::GovernorTier::Full,false,eb::Thermal::None).flexiStepDivisor==3)?1:0;return LP_OK;}case 2:{*out=(shouldUpdate(1,{48,0,0},{.5f,.5f,.5f},{1,1,1},{},{0,0,0},std::nullopt,0,1)&&!shouldUpdate(1,{48.05f,0,0},{.5f,.5f,.5f},{1,1,1},{},{0,0,0},std::nullopt,0,1))?1:0;return LP_OK;}case 3:{ScratchBuffers s;*out=(s.ensureCapacity(10)&&s.capacityVertices()==10&&s.ensureCapacity(4)&&s.capacityVertices()==10)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c665_flexiprim_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}

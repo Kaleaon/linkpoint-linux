@@ -52,6 +52,7 @@
 #include "linkpoint_linux/SnapshotRendererPolicy.h"
 #include "linkpoint_linux/SnapshotRendererConsumerPolicy.h"
 #include "linkpoint_linux/SnapshotReadyPayloadPolicy.h"
+#include "linkpoint_linux/FlexiblePrimStepPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -4442,6 +4443,171 @@ int main() {
     ck("c664 abi plan all val", dd, 1);
     ck("c664 abi plan missing", lp_c664_snapshotready_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c664 abi plan missing val", dd, 0);
+  }
+
+
+  { /* c665 flexible prim step policy */
+    namespace fp = linkpoint::flexibleprimstep;
+    namespace eb = linkpoint::effectsbudgets;
+    ck("c665 cycle", fp::kCycle, 665);
+    ck("c665 decisions", fp::kDecisions, 4);
+    ck("c665 ok665", fp::flexiblePrimStepOk665() ? 1 : 0, 1);
+    ck("c665 divisor full", fp::kFullStepDivisor, 1);
+    ck("c665 divisor balanced", fp::kBalancedStepDivisor, 2);
+    ck("c665 divisor conserve", fp::kConserveStepDivisor, 3);
+    ck("c665 divisor saver", fp::kPowerSaverStepDivisor, 4);
+    ck("c665 max dist", (long long)fp::kMaxFlexiDistanceMeters, 48);
+    ck("c665 max dist sq", (long long)fp::kMaxFlexiDistanceSq, 2304);
+    ck("c665 near guard sq", (long long)fp::kNearCameraGuardDistSq, 64);
+    ck("c665 tier full", fp::tierStepDivisor(eb::GovernorTier::Full), 1);
+    ck("c665 tier balanced", fp::tierStepDivisor(eb::GovernorTier::Balanced), 2);
+    ck("c665 tier conserve", fp::tierStepDivisor(eb::GovernorTier::Conserve), 3);
+    ck("c665 resolve full", fp::resolveStepDivisor(eb::GovernorTier::Full,false,eb::Thermal::None), 1);
+    ck("c665 resolve elevated no-op", fp::resolveStepDivisor(eb::GovernorTier::Full,false,eb::Thermal::Elevated), 1);
+    ck("c665 resolve throttling", fp::resolveStepDivisor(eb::GovernorTier::Full,false,eb::Thermal::Throttling), 3);
+    ck("c665 resolve balanced throttling", fp::resolveStepDivisor(eb::GovernorTier::Balanced,false,eb::Thermal::Throttling), 3);
+    ck("c665 resolve conserve throttling", fp::resolveStepDivisor(eb::GovernorTier::Conserve,false,eb::Thermal::Throttling), 3);
+    ck("c665 resolve saver", fp::resolveStepDivisor(eb::GovernorTier::Full,true,eb::Thermal::None), 4);
+    ck("c665 resolve saver outranks thermal", fp::resolveStepDivisor(eb::GovernorTier::Conserve,true,eb::Thermal::Throttling), 4);
+    ck("c665 budget default divisor", fp::Budget{}.flexiStepDivisor, 1);
+    ck("c665 budget default dist", (long long)fp::Budget{}.maxFlexiDistanceMeters, 48);
+    ck("c665 budget governor wins", fp::resolveBudget(3,eb::GovernorTier::Full,false,eb::Thermal::None).flexiStepDivisor, 3);
+    ck("c665 budget resolved wins", fp::resolveBudget(1,eb::GovernorTier::Full,true,eb::Thermal::None).flexiStepDivisor, 4);
+    ck("c665 budget floor 1", fp::resolveBudget(0,eb::GovernorTier::Full,false,eb::Thermal::None).flexiStepDivisor, 1);
+    ck("c665 budget dist fixed", (long long)fp::resolveBudget(2,eb::GovernorTier::Balanced,false,eb::Thermal::None).maxFlexiDistanceMeters, 48);
+    /* stagger: even spread + once per cycle, divisors 1..4 */
+    for (int d = 1; d <= 4; d++) {
+      int perFrameOk = 1, onceOk = 1;
+      for (int frame = 0; frame < d; frame++) {
+        int hits = 0;
+        for (int id = 1; id <= 120; id++) if (fp::shouldStepOnFrame(id, frame, d)) hits++;
+        if (hits != 120 / d) perFrameOk = 0;
+      }
+      for (int id = 1; id <= 120; id++) {
+        int hits = 0;
+        for (int frame = 0; frame < d; frame++) if (fp::shouldStepOnFrame(id, frame, d)) hits++;
+        if (hits != 1) onceOk = 0;
+      }
+      ck("c665 stagger even", perFrameOk, 1);
+      ck("c665 stagger once", onceOk, 1);
+    }
+    ck("c665 stagger divisor clamp", fp::shouldStepOnFrame(7, 3, 0) ? 1 : 0, 1);
+    ck("c665 stagger negative id slot", fp::shouldStepOnFrame(-1, 3, 4) ? 1 : 0, 1);
+    ck("c665 stagger negative id off", fp::shouldStepOnFrame(-1, 0, 4) ? 1 : 0, 0);
+    ck("c665 stagger negative frame", fp::shouldStepOnFrame(3, -1, 4) ? 1 : 0, 1);
+    ck("c665 floormod neg", (long long)fp::floorMod(-5, 4), 3);
+    ck("c665 floormod pos", (long long)fp::floorMod(5, 4), 1);
+    /* expanded radius */
+    fp::FlexParams still{}; still.tension = 1.0f;
+    float rStill = fp::expandedBoundingRadius({0.5f,0.5f,0.5f},{1,1,1},still);
+    ck("c665 radius still above base", rStill > 0.86f && rStill < 0.88f ? 1 : 0, 1);
+    fp::FlexParams windy{}; windy.softness=3; windy.gravity=1.0f; windy.wind=3.0f; windy.tension=0.5f;
+    float rWindy = fp::expandedBoundingRadius({0.5f,0.5f,0.5f},{1,1,1},windy);
+    ck("c665 radius windy expands", rWindy > rStill + 0.5f ? 1 : 0, 1);
+    ck("c665 radius floor", fp::expandedBoundingRadius({0,0,0},{0,0,0},still) == 0.5f ? 1 : 0, 1);
+    fp::FlexParams softOver = windy; softOver.softness = 99;
+    ck("c665 radius softness clamp", fp::expandedBoundingRadius({0.5f,0.5f,0.5f},{1,1,1},softOver) == rWindy ? 1 : 0, 1);
+    fp::FlexParams softUnder = windy; softUnder.softness = -5;
+    fp::FlexParams softZero = windy; softZero.softness = 0;
+    ck("c665 radius softness floor", fp::expandedBoundingRadius({0.5f,0.5f,0.5f},{1,1,1},softUnder) == fp::expandedBoundingRadius({0.5f,0.5f,0.5f},{1,1,1},softZero) ? 1 : 0, 1);
+    fp::FlexParams tense = windy; tense.tension = 0.01f;
+    fp::FlexParams tenseFloor = windy; tenseFloor.tension = 0.25f;
+    ck("c665 radius tension floor", fp::expandedBoundingRadius({0.5f,0.5f,0.5f},{1,1,1},tense) == fp::expandedBoundingRadius({0.5f,0.5f,0.5f},{1,1,1},tenseFloor) ? 1 : 0, 1);
+    ck("c665 radius scale grows", fp::expandedBoundingRadius({0.5f,0.5f,0.5f},{4,1,1},windy) > rWindy ? 1 : 0, 1);
+    ck("c665 radius neg scale abs", fp::expandedBoundingRadius({0.5f,0.5f,0.5f},{-4,1,1},windy) == fp::expandedBoundingRadius({0.5f,0.5f,0.5f},{4,1,1},windy) ? 1 : 0, 1);
+    /* evaluate gate order */
+    using fp::Verdict;
+    fp::Vec3 half{0.5f,0.5f,0.5f}, one{1,1,1}, cam{0,0,0};
+    ck("c665 eval near step", fp::evaluate(1,{10,0,0},half,one,still,cam,std::nullopt,0,1)==Verdict::Step ? 1 : 0, 1);
+    ck("c665 eval 47.9 step", fp::evaluate(1,{47.9f,0,0},half,one,still,cam,std::nullopt,0,1)==Verdict::Step ? 1 : 0, 1);
+    ck("c665 eval 48 inclusive", fp::evaluate(1,{48,0,0},half,one,still,cam,std::nullopt,0,1)==Verdict::Step ? 1 : 0, 1);
+    ck("c665 eval beyond culled", fp::evaluate(1,{48.05f,0,0},half,one,still,cam,std::nullopt,0,1)==Verdict::CulledDistance ? 1 : 0, 1);
+    ck("c665 eval near guard bypass", fp::evaluate(1,{-5,0,0},half,one,windy,cam,false,0,1)==Verdict::Step ? 1 : 0, 1);
+    ck("c665 eval guard edge bypass", fp::evaluate(1,{-8,0,0},half,one,windy,cam,false,0,1)==Verdict::Step ? 1 : 0, 1);
+    ck("c665 eval frustum culled", fp::evaluate(1,{-12,0,0},half,one,windy,cam,false,0,1)==Verdict::CulledFrustum ? 1 : 0, 1);
+    ck("c665 eval frustum hit steps", fp::evaluate(1,{12,0,0},half,one,windy,cam,true,0,1)==Verdict::Step ? 1 : 0, 1);
+    ck("c665 eval no culler steps", fp::evaluate(1,{-12,0,0},half,one,windy,cam,std::nullopt,0,1)==Verdict::Step ? 1 : 0, 1);
+    ck("c665 eval cadence deferred", fp::evaluate(1,{10,0,0},half,one,still,cam,std::nullopt,0,2)==Verdict::DeferredCadence ? 1 : 0, 1);
+    ck("c665 eval cadence slot", fp::evaluate(1,{10,0,0},half,one,still,cam,std::nullopt,1,2)==Verdict::Step ? 1 : 0, 1);
+    ck("c665 eval distance before cadence", fp::evaluate(1,{60,0,0},half,one,still,cam,std::nullopt,0,2)==Verdict::CulledDistance ? 1 : 0, 1);
+    ck("c665 eval frustum before cadence", fp::evaluate(1,{-12,0,0},half,one,windy,cam,false,0,2)==Verdict::CulledFrustum ? 1 : 0, 1);
+    float nan = std::numeric_limits<float>::quiet_NaN();
+    ck("c665 eval nan center rejected", fp::evaluate(1,{nan,0,0},half,one,still,cam,std::nullopt,0,1)==Verdict::RejectedInvalid ? 1 : 0, 1);
+    ck("c665 eval nan camera rejected", fp::evaluate(1,{10,0,0},half,one,still,{nan,0,0},std::nullopt,0,1)==Verdict::RejectedInvalid ? 1 : 0, 1);
+    fp::FlexParams nanFlex = still; nanFlex.wind = nan;
+    ck("c665 eval nan flex rejected", fp::evaluate(1,{10,0,0},half,one,nanFlex,cam,std::nullopt,0,1)==Verdict::RejectedInvalid ? 1 : 0, 1);
+    ck("c665 eval neg maxdist rejected", fp::evaluate(1,{10,0,0},half,one,still,cam,std::nullopt,0,1,-1.0f)==Verdict::RejectedInvalid ? 1 : 0, 1);
+    ck("c665 eval custom maxdist", fp::evaluate(1,{20,0,0},half,one,still,cam,std::nullopt,0,1,16.0f)==Verdict::CulledDistance ? 1 : 0, 1);
+    ck("c665 shouldUpdate true", fp::shouldUpdate(1,{10,0,0},half,one,still,cam,std::nullopt,0,1) ? 1 : 0, 1);
+    ck("c665 shouldUpdate false", fp::shouldUpdate(1,{60,0,0},half,one,still,cam,std::nullopt,0,1) ? 1 : 0, 0);
+    /* scratch pool */
+    fp::ScratchBuffers scratch;
+    ck("c665 scratch empty", (long long)scratch.capacityVertices(), 0);
+    ck("c665 scratch grow", scratch.ensureCapacity(10) ? 1 : 0, 1);
+    ck("c665 scratch capacity", (long long)scratch.capacityVertices(), 10);
+    ck("c665 scratch equal buffers", scratch.positions.size()==scratch.normals.size() ? 1 : 0, 1);
+    ck("c665 scratch no shrink", scratch.ensureCapacity(4) && scratch.capacityVertices()==10 ? 1 : 0, 1);
+    ck("c665 scratch grow more", scratch.ensureCapacity(25) && scratch.capacityVertices()==25 ? 1 : 0, 1);
+    ck("c665 scratch overflow refused", scratch.ensureCapacity(std::numeric_limits<std::size_t>::max()) ? 1 : 0, 0);
+    ck("c665 scratch overflow keeps capacity", (long long)scratch.capacityVertices(), 25);
+    ck("c665 scratch zero ok", scratch.ensureCapacity(0) ? 1 : 0, 1);
+    /* FrameGate consumer */
+    fp::FrameGate gate;
+    ck("c665 gate frame0", (long long)gate.frameIndex, 0);
+    gate.setBudget(fp::resolveBudget(1,eb::GovernorTier::Balanced,false,eb::Thermal::None));
+    ck("c665 gate budget divisor", gate.budget.flexiStepDivisor, 2);
+    ck("c665 gate deferred id1 f0", gate.evaluatePrim(1,{10,0,0},half,one,still,cam,std::nullopt)==Verdict::DeferredCadence ? 1 : 0, 1);
+    ck("c665 gate step id2 f0", gate.evaluatePrim(2,{10,0,0},half,one,still,cam,std::nullopt)==Verdict::Step ? 1 : 0, 1);
+    ck("c665 gate culled distance", gate.evaluatePrim(2,{60,0,0},half,one,still,cam,std::nullopt)==Verdict::CulledDistance ? 1 : 0, 1);
+    ck("c665 gate culled frustum", gate.evaluatePrim(2,{-12,0,0},half,one,windy,cam,false)==Verdict::CulledFrustum ? 1 : 0, 1);
+    ck("c665 gate rejected", gate.evaluatePrim(2,{nan,0,0},half,one,still,cam,std::nullopt)==Verdict::RejectedInvalid ? 1 : 0, 1);
+    ck("c665 gate frame stepped", (long long)gate.frameStepped, 1);
+    ck("c665 gate frame deferred", (long long)gate.frameDeferred, 1);
+    ck("c665 gate frame dist", (long long)gate.frameCulledDistance, 1);
+    ck("c665 gate frame frustum", (long long)gate.frameCulledFrustum, 1);
+    ck("c665 gate frame rejected", (long long)gate.frameRejected, 1);
+    ck("c665 gate total evaluated", (long long)gate.totalEvaluated, 5);
+    ck("c665 gate total stepped", (long long)gate.totalStepped, 1);
+    gate.advanceFrame();
+    ck("c665 gate frame1", (long long)gate.frameIndex, 1);
+    ck("c665 gate frame counters reset", (long long)(gate.frameStepped+gate.frameDeferred+gate.frameCulledDistance+gate.frameCulledFrustum+gate.frameRejected), 0);
+    ck("c665 gate id1 steps f1", gate.evaluatePrim(1,{10,0,0},half,one,still,cam,std::nullopt)==Verdict::Step ? 1 : 0, 1);
+    ck("c665 gate totals accumulate", (long long)gate.totalStepped, 2);
+    gate.resetTotals();
+    ck("c665 gate totals reset", (long long)(gate.totalStepped+gate.totalEvaluated), 0);
+    ck("c665 gate scratch independent", gate.scratch.ensureCapacity(7) && gate.scratch.capacityVertices()==7 ? 1 : 0, 1);
+    /* wiring pins */
+    auto countText665 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    std::string mainCpp665 = slurp("src/main.cpp");
+    ck("c665 cmake lists policy", countText665(slurp("CMakeLists.txt"), "FlexiblePrimStepPolicy.h"), 1);
+    ck("c665 stub includes policy", countText665(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/FlexiblePrimStepPolicy.h\""), 1);
+    ck("c665 main includes policy", countText665(mainCpp665, "#include \"linkpoint_linux/FlexiblePrimStepPolicy.h\""), 1);
+    ck("c665 main constructs gate", countText665(mainCpp665, "flexibleprimstep::FrameGate flexiGate"), 1);
+    ck("c665 doc exists", slurp("docs/C665-FLEXIBLE-PRIM-STEP-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c665 abi cycle rc", lp_c665_flexiprim_constant(1, &v), LP_OK);
+    ck("c665 abi cycle", v, 665);
+    ck("c665 abi decisions rc", lp_c665_flexiprim_constant(2, &v), LP_OK);
+    ck("c665 abi decisions", v, 4);
+    ck("c665 abi maxdist rc", lp_c665_flexiprim_constant(3, &v), LP_OK);
+    ck("c665 abi maxdist", v, 48);
+    ck("c665 abi guard rc", lp_c665_flexiprim_constant(4, &v), LP_OK);
+    ck("c665 abi guard", v, 8);
+    ck("c665 abi bad", lp_c665_flexiprim_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c665 abi null", lp_c665_flexiprim_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c665 abi string rc", lp_c665_flexiprim_string(2, &str), LP_OK);
+    cks("c665 abi string val", str, "flexi.step");
+    ck("c665 abi string bad", lp_c665_flexiprim_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c665 abi decision rc", lp_c665_flexiprim_decision(k, &dd), LP_OK);
+      ck("c665 abi decision", dd, 1); }
+    ck("c665 abi decision bad", lp_c665_flexiprim_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c665 abi plan all", lp_c665_flexiprim_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c665 abi plan all val", dd, 1);
+    ck("c665 abi plan missing", lp_c665_flexiprim_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c665 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

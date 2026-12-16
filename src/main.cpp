@@ -64,6 +64,7 @@
 #include "linkpoint_linux/DockedPaneReopenLifecyclePolicy.h"
 #include "linkpoint_linux/SnapshotRendererConsumerPolicy.h"
 #include "linkpoint_linux/SnapshotReadyPayloadPolicy.h"
+#include "linkpoint_linux/FlexiblePrimStepPolicy.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
 
 int main(int argc, char* argv[]) {
@@ -817,6 +818,11 @@ int main(int argc, char* argv[]) {
     src663::Consumer snapshotConsumer;
     namespace srp664 = linkpoint::snapshotreadypayload;
     srp664::Lifecycle snapshotLifecycle;
+    // Cycle 665: flexi-prim step gate for the single
+    // desktop viewport (cull/throttle/pool). The base
+    // scene feed that drives it per prim is U-66
+    // pending; constructed, not faked as live.
+    [[maybe_unused]] linkpoint::flexibleprimstep::FrameGate flexiGate;
     QAction* prepareImageAction =
         inventoryMenu->addAction(linkpoint::lpTr(
             linkpoint::Strings::kWorld,
