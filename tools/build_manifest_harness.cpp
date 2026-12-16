@@ -63,6 +63,7 @@
 #include "linkpoint_linux/PlacesSwitchRowPolicy.h"
 #include "linkpoint_linux/PrecisionSliderPolicy.h"
 #include "linkpoint_linux/PlacesTravelPolicy.h"
+#include "linkpoint_linux/SettingsSearchPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -6288,6 +6289,145 @@ int main() {
     ck("c675 abi plan all val", dd, 1);
     ck("c675 abi plan missing", lp_c675_placestravel_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c675 abi plan missing val", dd, 0);
+  }
+
+  { /* c676 settings localized search */
+    namespace ssr = linkpoint::settingssearch;
+    ck("c676 cycle", ssr::kCycle, 676);
+    ck("c676 decisions", ssr::kDecisions, 4);
+    ck("c676 panel count const", ssr::kPanelCount, 18);
+    ck("c676 panels size", (long long)ssr::panels().size(), 18);
+    ck("c676 catalogue sound", ssr::descriptorCatalogueSound() ? 1 : 0, 1);
+    ck("c676 ok676", ssr::settingsSearchOk676() ? 1 : 0, 1);
+    cks("c676 first key", ssr::panels()[0].key, "brand_header");
+    cks("c676 last key", ssr::panels()[17].key, "diagnostics");
+    ck("c676 brand not collapsible", ssr::panels()[0].collapsible ? 1 : 0, 0);
+    ck("c676 lovense collapsed default", ssr::panels()[12].defaultExpanded ? 1 : 0, 0);
+    ck("c676 graphics expanded default", ssr::panels()[8].defaultExpanded ? 1 : 0, 1);
+    ck("c676 graphics category", ssr::panels()[8].category == ssr::Category::Graphics ? 1 : 0, 1);
+    ck("c676 security category", ssr::panels()[15].category == ssr::Category::Security ? 1 : 0, 1);
+    auto adv676 = ssr::panelForKey("advanced");
+    ck("c676 advanced found", adv676.has_value() ? 1 : 0, 1);
+    cks("c676 advanced keywords key", adv676->keywordsKey, "settings_search_keywords_advanced");
+    cks("c676 advanced fallback", adv676->fallbackKeywords, "advanced rlva rlv restrained");
+    ck("c676 unknown panel", ssr::panelForKey("nope").has_value() ? 1 : 0, 0);
+    for (const auto& p : ssr::panels()) {
+      ck("c676 panel keywords key prefix",
+         std::string(p.keywordsKey).rfind("settings_search_keywords_", 0) == 0 ? 1 : 0, 1);
+      ck("c676 panel fallback nonempty", p.fallbackKeywords[0] ? 1 : 0, 1);
+    }
+    /* D2 normalization */
+    cks("c676 norm fr upper", ssr::normalize("SÉCURITÉ", "fr").c_str(), "securite");
+    cks("c676 norm es accent", ssr::normalize("notificación", "es").c_str(), "notificacion");
+    cks("c676 norm es plain", ssr::normalize("notificacion", "es").c_str(), "notificacion");
+    cks("c676 norm pt cedilla", ssr::normalize("segurança", "pt-BR").c_str(), "seguranca");
+    cks("c676 norm de umlaut", ssr::normalize("übersicht", "de").c_str(), "ubersicht");
+    cks("c676 norm de sharp s kept", ssr::normalize("straße", "de").c_str(), "straße");
+    cks("c676 norm nordic o kept", ssr::normalize("Øresund", "da").c_str(), "øresund");
+    cks("c676 norm combining strip", ssr::normalize("e\xcc\x81", "fr").c_str(), "e");
+    ck("c676 norm dakuten distinct", ssr::normalize("が", "ja") == ssr::normalize("か", "ja") ? 1 : 0, 0);
+    ck("c676 norm hangul stable", ssr::normalize("그림자", "ko") == ssr::normalize("그림자", "ko") ? 1 : 0, 1);
+    ck("c676 norm hangul decomposed", ssr::normalize("그림자", "ko") == "그림자" ? 1 : 0, 0);
+    cks("c676 norm zh identity", ssr::normalize("阴影", "zh-CN").c_str(), "阴影");
+    ck("c676 norm ar nonempty", ssr::normalize("الظلال", "ar").empty() ? 1 : 0, 0);
+    cks("c676 norm ru yo", ssr::normalize("Ёлка", "ru").c_str(), "елка");
+    cks("c676 norm ru upper", ssr::normalize("ТЕНИ", "ru").c_str(), "тени");
+    cks("c676 norm greek tonos", ssr::normalize("Άλφα", "el").c_str(), "αλφα");
+    ck("c676 norm tr dotless match", ssr::normalize("ISIK", "tr") == ssr::normalize("Işık", "tr") ? 1 : 0, 1);
+    ck("c676 norm tr dotted match", ssr::normalize("İLETİŞİM", "tr") == ssr::normalize("İletişim", "tr") ? 1 : 0, 1);
+    ck("c676 norm en dotted match", ssr::normalize("ILETISIM", "en") == ssr::normalize("İletişim", "en") ? 1 : 0, 1);
+    ck("c676 norm tr not en", ssr::normalize("I", "tr") == ssr::normalize("I", "en") ? 1 : 0, 0);
+    ck("c676 turkic tr", ssr::isTurkicLocale("tr-TR") ? 1 : 0, 1);
+    ck("c676 turkic az", ssr::isTurkicLocale("az") ? 1 : 0, 1);
+    ck("c676 turkic en no", ssr::isTurkicLocale("en") ? 1 : 0, 0);
+    ck("c676 norm invalid byte", ssr::normalize("\xff", "en").size() == 3 ? 1 : 0, 1);
+    cks("c676 norm ascii lower", ssr::normalize("RLVa FPS", "en").c_str(), "rlva fps");
+    auto toks676 = ssr::queryTokens("  copia   de\tseguridad ", "es");
+    ck("c676 tokens count", (long long)toks676.size(), 3);
+    cks("c676 token first", toks676[0].c_str(), "copia");
+    ck("c676 tokens empty", (long long)ssr::queryTokens("   ", "en").size(), 0);
+    /* D3 filter */
+    std::vector<ssr::PanelText> texts676(ssr::panels().size());
+    texts676[8].localizedKeywords = "sombras calidad";
+    texts676[15].localizedKeywords = "sécurité huella";
+    texts676[16].localizedKeywords = "copia de seguridad";
+    auto has676 = [](const std::vector<ssr::PanelDescriptor>& v, const char* key) {
+      for (const auto& p : v) if (std::string_view(p.key) == key) return 1;
+      return 0; };
+    ck("c676 filter empty all", (long long)ssr::filterPanels("", "es", texts676).size(), 18);
+    ck("c676 filter blank all", (long long)ssr::filterPanels("  ", "es", texts676).size(), 18);
+    ck("c676 filter es sombras", has676(ssr::filterPanels("sombras", "es", texts676), "graphics"), 1);
+    ck("c676 filter fr accented", has676(ssr::filterPanels("sécurité", "fr", texts676), "security"), 1);
+    ck("c676 filter fr unaccented", has676(ssr::filterPanels("securite", "fr", texts676), "security"), 1);
+    ck("c676 filter multi token and", has676(ssr::filterPanels("copia seguridad", "es", texts676), "backup_restore_reset"), 1);
+    ck("c676 filter multi token miss", has676(ssr::filterPanels("copia sombras", "es", texts676), "backup_restore_reset"), 0);
+    ck("c676 filter fallback rlva", has676(ssr::filterPanels("RLVa", "es", texts676), "advanced"), 1);
+    ck("c676 filter fallback fps", has676(ssr::filterPanels("FPS", "ja", texts676), "graphics"), 1);
+    ck("c676 filter fallback hud", has676(ssr::filterPanels("HUD", "ar", texts676), "hud_overlay_layout"), 1);
+    ck("c676 filter no match empty", (long long)ssr::filterPanels("zzzznope", "en", texts676).size(), 0);
+    ck("c676 filter order kept", ssr::filterPanels("", "en", texts676)[0].key == std::string("brand_header") ? 1 : 0, 1);
+    texts676[8].title = "Gráficos";
+    ck("c676 filter title accent", has676(ssr::filterPanels("graficos", "es", texts676), "graphics"), 1);
+    texts676[8].subtitle = "30 FPS Eco";
+    ck("c676 filter subtitle", has676(ssr::filterPanels("eco", "es", texts676), "graphics"), 1);
+    ck("c676 missing count", ssr::missingTextCount(texts676), 15);
+    ck("c676 missing short vector", ssr::missingTextCount({}), 18);
+    std::vector<ssr::PanelText> full676(ssr::panels().size(), ssr::PanelText{"t", "s", "k"});
+    ck("c676 missing none", ssr::missingTextCount(full676), 0);
+    /* D4 consumer */
+    ssr::SettingsSearch search676;
+    search676.setTexts(texts676);
+    ck("c676 consumer all results", (long long)search676.results().size(), 18);
+    ck("c676 consumer set query", search676.setQuery("sombras") == ssr::SearchVerdict::Applied ? 1 : 0, 1);
+    ck("c676 consumer filtered", has676(search676.results(), "graphics"), 1);
+    ck("c676 consumer escape clears", search676.escapeClears() ? 1 : 0, 1);
+    ck("c676 consumer clear", search676.clear() == ssr::SearchVerdict::Cleared ? 1 : 0, 1);
+    ck("c676 consumer cleared all", (long long)search676.results().size(), 18);
+    ck("c676 consumer empty clear refused", search676.clear() == ssr::SearchVerdict::RefusedEmptyClear ? 1 : 0, 1);
+    ck("c676 consumer escape empty no", search676.escapeClears() ? 1 : 0, 0);
+    search676.setQuery("zzzznope");
+    ck("c676 consumer empty state", search676.showEmptyState() ? 1 : 0, 1);
+    search676.setLocale("fr");
+    cks("c676 consumer locale kept query", search676.query().c_str(), "zzzznope");
+    cks("c676 consumer locale", search676.locale().c_str(), "fr");
+    ck("c676 consumer edits counted", search676.editCount(), 2);
+    ck("c676 consumer clears counted", search676.clearCount(), 1);
+    ck("c676 consumer missing", search676.missingKeywords(), 15);
+    cks("c676 consumer status", search676.statusLine().c_str(),
+        "shell.settings.search_status: locale=fr results=0 missing=15");
+    search676.teardown();
+    ck("c676 consumer teardown query refused",
+       search676.setQuery("x") == ssr::SearchVerdict::RefusedTeardown ? 1 : 0, 1);
+    ck("c676 consumer teardown clear refused",
+       search676.clear() == ssr::SearchVerdict::RefusedTeardown ? 1 : 0, 1);
+    ck("c676 consumer teardown locale refused",
+       search676.setLocale("en") == ssr::SearchVerdict::RefusedTeardown ? 1 : 0, 1);
+    /* wiring pins */
+    auto countText676 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    ck("c676 cmake lists policy", countText676(slurp("CMakeLists.txt"), "SettingsSearchPolicy.h"), 1);
+    ck("c676 stub includes policy", countText676(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/SettingsSearchPolicy.h\""), 1);
+    ck("c676 harness includes policy", countText676(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/SettingsSearchPolicy.h\""), 1);
+    ck("c676 doc exists", slurp("docs/C676-SETTINGS-SEARCH-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c676 abi cycle rc", lp_c676_settingssearch_constant(1, &v), LP_OK);
+    ck("c676 abi cycle", v, 676);
+    ck("c676 abi panels rc", lp_c676_settingssearch_constant(3, &v), LP_OK);
+    ck("c676 abi panels", v, 18);
+    ck("c676 abi bad", lp_c676_settingssearch_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c676 abi null", lp_c676_settingssearch_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c676 abi string rc", lp_c676_settingssearch_string(2, &str), LP_OK);
+    cks("c676 abi string val", str, "settings_search_input");
+    ck("c676 abi string bad", lp_c676_settingssearch_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c676 abi decision rc", lp_c676_settingssearch_decision(k, &dd), LP_OK);
+      ck("c676 abi decision", dd, 1); }
+    ck("c676 abi decision bad", lp_c676_settingssearch_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c676 abi plan all", lp_c676_settingssearch_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c676 abi plan all val", dd, 1);
+    ck("c676 abi plan missing", lp_c676_settingssearch_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c676 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
