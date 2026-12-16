@@ -66,6 +66,7 @@
 #include "linkpoint_linux/SettingsSearchPolicy.h"
 #include "linkpoint_linux/InventorySharePickerPolicy.h"
 #include "linkpoint_linux/OutfitItemActionsPolicy.h"
+#include "linkpoint_linux/J2kSizGuardPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -6847,6 +6848,180 @@ int main() {
     ck("c678 abi plan all val", dd, 1);
     ck("c678 abi plan missing", lp_c678_outfititem_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c678 abi plan missing val", dd, 0);
+  }
+
+
+  { /* c679 J2K SIZ guard + cap re-decode */
+    namespace j2 = linkpoint::j2ksiz;
+    ck("c679 cycle", j2::kCycle, 679);
+    ck("c679 decisions", j2::kDecisions, 4);
+    ck("c679 max components", j2::kMaxComponents, 4);
+    ck("c679 max precision", j2::kMaxPrecision, 16);
+    ck("c679 max tiles", (long long)j2::kMaxTiles, 4096);
+    ck("c679 default pixels", (long long)j2::kDefaultMaxPixels, 16LL*1024*1024);
+    ck("c679 ok679", j2::j2kSizOk679()?1:0, 1);
+    cks("c679 status key", j2::kStatusKey, "shell.texture.j2k_status");
+    cks("c679 diag object", j2::kDiagnosticsObjectName, "texture_diagnostics");
+    cks("c679 key ok", j2::statusKey(j2::Status::Ok), "ok");
+    cks("c679 key invalid", j2::statusKey(j2::Status::InvalidInput), "invalid_input");
+    cks("c679 key unsupported", j2::statusKey(j2::Status::Unsupported), "unsupported");
+    cks("c679 key large", j2::statusKey(j2::Status::ImageTooLarge), "image_too_large");
+    cks("c679 key decode", j2::statusKey(j2::Status::DecodeError), "decode_error");
+    auto be16=[](std::vector<uint8_t>&o,uint16_t v){o.push_back(uint8_t(v>>8));o.push_back(uint8_t(v));};
+    auto be32=[](std::vector<uint8_t>&o,uint32_t v){o.push_back(uint8_t(v>>24));o.push_back(uint8_t(v>>16));o.push_back(uint8_t(v>>8));o.push_back(uint8_t(v));};
+    auto siz=[&](uint32_t xs,uint32_t ys,uint32_t xo,uint32_t yo,uint32_t xt,uint32_t yt,
+                 uint32_t xto,uint32_t yto,uint16_t cs,uint8_t prec,uint8_t dx,uint8_t dy,
+                 int entries=-1){
+      int e = entries<0?cs:entries;
+      std::vector<uint8_t> o; be16(o,0xFF4F); be16(o,0xFF51);
+      be16(o,uint16_t(38+e*3)); be16(o,0);
+      be32(o,xs);be32(o,ys);be32(o,xo);be32(o,yo);be32(o,xt);be32(o,yt);be32(o,xto);be32(o,yto);
+      be16(o,cs);
+      for(int i=0;i<e;i++){o.push_back(uint8_t((prec-1)&0x7F));o.push_back(dx);o.push_back(dy);}
+      be16(o,0xFFD9); return o; };
+    const int64_t LIM=j2::kDefaultMaxPixels;
+    auto good=siz(128,64,0,0,128,64,0,0,3,8,1,1);
+    j2::SizDescriptor d;
+    ck("c679 good ok",(int)j2::validateSiz(good,LIM,&d),(int)j2::Status::Ok);
+    ck("c679 good w",(long long)d.width,128);
+    ck("c679 good h",(long long)d.height,64);
+    ck("c679 good tiles x",(long long)d.tilesX,1);
+    ck("c679 good tiles y",(long long)d.tilesY,1);
+    ck("c679 good comps",d.components,3);
+    ck("c679 good prec",d.maxPrecision,8);
+    ck("c679 offset ok",(int)j2::validateSiz(siz(160,96,32,32,128,64,0,0,4,16,1,1),LIM,&d),(int)j2::Status::Ok);
+    ck("c679 offset w",(long long)d.width,128);
+    ck("c679 offset tiles",(long long)(d.tilesX*d.tilesY),4);
+    ck("c679 offset prec16",d.maxPrecision,16);
+    ck("c679 1 comp ok",(int)j2::validateSiz(siz(64,64,0,0,64,64,0,0,1,8,1,1),LIM),(int)j2::Status::Ok);
+    ck("c679 tiles 4096 ok",(int)j2::validateSiz(siz(64,64,0,0,1,1,0,0,3,8,1,1),LIM),(int)j2::Status::Ok);
+    /* hostile: tiles */
+    ck("c679 tiles 65x65",(int)j2::validateSiz(siz(65,65,0,0,1,1,0,0,3,8,1,1),LIM),(int)j2::Status::Unsupported);
+    ck("c679 tiles 128",(int)j2::validateSiz(siz(128,128,0,0,1,1,0,0,3,8,1,1),LIM),(int)j2::Status::Unsupported);
+    /* hostile: components / precision / subsample */
+    ck("c679 0 comps",(int)j2::validateSiz(siz(64,64,0,0,64,64,0,0,0,8,1,1,0),LIM),(int)j2::Status::Unsupported);
+    ck("c679 5 comps",(int)j2::validateSiz(siz(64,64,0,0,64,64,0,0,5,8,1,1),LIM),(int)j2::Status::Unsupported);
+    ck("c679 65535 comps",(int)j2::validateSiz(siz(64,64,0,0,64,64,0,0,65535,8,1,1,3),LIM),(int)j2::Status::Unsupported);
+    ck("c679 short table",(int)j2::validateSiz(siz(64,64,0,0,64,64,0,0,3,8,1,1,2),LIM),(int)j2::Status::InvalidInput);
+    ck("c679 prec17",(int)j2::validateSiz(siz(64,64,0,0,64,64,0,0,3,17,1,1),LIM),(int)j2::Status::Unsupported);
+    ck("c679 dx2",(int)j2::validateSiz(siz(64,64,0,0,64,64,0,0,3,8,2,1),LIM),(int)j2::Status::Unsupported);
+    ck("c679 dy2",(int)j2::validateSiz(siz(64,64,0,0,64,64,0,0,3,8,1,2),LIM),(int)j2::Status::Unsupported);
+    /* hostile: pixels */
+    ck("c679 5000sq",(int)j2::validateSiz(siz(5000,5000,0,0,5000,5000,0,0,3,8,1,1),LIM),(int)j2::Status::ImageTooLarge);
+    ck("c679 65536sq",(int)j2::validateSiz(siz(65536,65536,0,0,65536,65536,0,0,3,8,1,1),LIM),(int)j2::Status::ImageTooLarge);
+    ck("c679 extreme",(int)j2::validateSiz(siz(0x7FFFFFFFu,0x7FFFFFFFu,0,0,0x7FFFFFFFu,0x7FFFFFFFu,0,0,3,8,1,1),LIM),(int)j2::Status::ImageTooLarge);
+    ck("c679 exact limit ok",(int)j2::validateSiz(siz(4096,4096,0,0,4096,4096,0,0,3,8,1,1),LIM),(int)j2::Status::Ok);
+    ck("c679 limit+1",(int)j2::validateSiz(siz(4097,4096,0,0,4097,4096,0,0,3,8,1,1),LIM),(int)j2::Status::ImageTooLarge);
+    ck("c679 zero limit collapses",(int)j2::validateSiz(good,0),(int)j2::Status::ImageTooLarge);
+    ck("c679 neg limit collapses",(int)j2::validateSiz(good,-5),(int)j2::Status::ImageTooLarge);
+    /* geometry */
+    ck("c679 zero tile x",(int)j2::validateSiz(siz(64,64,0,0,0,64,0,0,3,8,1,1),LIM),(int)j2::Status::InvalidInput);
+    ck("c679 zero tile y",(int)j2::validateSiz(siz(64,64,0,0,64,0,0,0,3,8,1,1),LIM),(int)j2::Status::InvalidInput);
+    ck("c679 xo>=xs",(int)j2::validateSiz(siz(64,64,64,0,64,64,0,0,3,8,1,1),LIM),(int)j2::Status::InvalidInput);
+    ck("c679 yo>=ys",(int)j2::validateSiz(siz(64,64,0,64,64,64,0,0,3,8,1,1),LIM),(int)j2::Status::InvalidInput);
+    ck("c679 xto>xo",(int)j2::validateSiz(siz(128,64,32,0,128,64,64,0,3,8,1,1),LIM),(int)j2::Status::InvalidInput);
+    ck("c679 origin past first tile",(int)j2::validateSiz(siz(256,64,128,0,128,64,0,0,3,8,1,1),LIM),(int)j2::Status::InvalidInput);
+    /* framing */
+    ck("c679 empty",(int)j2::validateSiz(std::vector<uint8_t>{},LIM),(int)j2::Status::InvalidInput);
+    ck("c679 null",(int)j2::validateSiz(nullptr,10,LIM),(int)j2::Status::InvalidInput);
+    ck("c679 bad soc",(int)j2::validateSiz(std::vector<uint8_t>{1,2,3,4},LIM),(int)j2::Status::InvalidInput);
+    ck("c679 soc only",(int)j2::validateSiz(std::vector<uint8_t>{0xFF,0x4F},LIM),(int)j2::Status::InvalidInput);
+    ck("c679 eoc before siz",(int)j2::validateSiz(std::vector<uint8_t>{0xFF,0x4F,0xFF,0xD9},LIM),(int)j2::Status::InvalidInput);
+    ck("c679 sot before siz",(int)j2::validateSiz(std::vector<uint8_t>{0xFF,0x4F,0xFF,0x90,0,0},LIM),(int)j2::Status::InvalidInput);
+    { auto t=good; t[4]=0; t[5]=1;
+      ck("c679 seglen<2",(int)j2::validateSiz(t,LIM),(int)j2::Status::InvalidInput); }
+    { auto t=good; t[4]=0xFF; t[5]=0xFF;
+      ck("c679 seglen past end",(int)j2::validateSiz(t,LIM),(int)j2::Status::InvalidInput); }
+    { std::vector<uint8_t> t={0xFF,0x4F,0xFF,0x01,0xFF,0x30};
+      t.insert(t.end(),good.begin()+2,good.end());
+      ck("c679 tem+reserved skipped",(int)j2::validateSiz(t,LIM),(int)j2::Status::Ok); }
+    { std::vector<uint8_t> t={0xFF,0x4F,0xFF,0x52,0,4,1,2};
+      t.insert(t.end(),good.begin()+2,good.end());
+      ck("c679 cod before siz skipped",(int)j2::validateSiz(t,LIM),(int)j2::Status::Ok); }
+    /* D2 cap re-decode */
+    j2::CacheEntry e; e.present=true; e.targetMaxDimension=64; e.hasRawBytes=true;
+    auto dec=j2::decideRequest(e,128,std::nullopt);
+    ck("c679 cap raise redecode",(int)dec.action,(int)j2::RequestAction::RedecodeFromRaw);
+    ck("c679 cap raise records",dec.recordRequestedTarget?1:0,1);
+    dec=j2::decideRequest(e,64,std::nullopt);
+    ck("c679 at cap serves",(int)dec.action,(int)j2::RequestAction::ServeExisting);
+    ck("c679 first record",dec.recordRequestedTarget?1:0,1);
+    dec=j2::decideRequest(e,32,64);
+    ck("c679 below prev serves",(int)dec.action,(int)j2::RequestAction::ServeExisting);
+    ck("c679 no record on decrease",dec.recordRequestedTarget?1:0,0);
+    dec=j2::decideRequest(e,64,32);
+    ck("c679 record on increase",dec.recordRequestedTarget?1:0,1);
+    j2::CacheEntry prev=e; prev.isPreviewMip=true;
+    ck("c679 preview redecode",(int)j2::decideRequest(prev,64,std::nullopt).action,(int)j2::RequestAction::RedecodeFromRaw);
+    j2::CacheEntry noraw=e; noraw.hasRawBytes=false;
+    ck("c679 below cap no raw fetch",(int)j2::decideRequest(noraw,128,std::nullopt).action,(int)j2::RequestAction::Fetch);
+    j2::CacheEntry fail=e; fail.completedFailure=true;
+    dec=j2::decideRequest(fail,128,std::nullopt);
+    ck("c679 failure short-circuits",(int)dec.action,(int)j2::RequestAction::ServeFailure);
+    ck("c679 failure no record",dec.recordRequestedTarget?1:0,0);
+    ck("c679 absent fetch",(int)j2::decideRequest(j2::CacheEntry{},128,std::nullopt).action,(int)j2::RequestAction::Fetch);
+    /* D3 plan + finish */
+    auto plan=j2::planDecode(good,-3,LIM);
+    ck("c679 plan ok",(int)plan.sizStatus,(int)j2::Status::Ok);
+    ck("c679 plan decoder runs",plan.decoderMayRun?1:0,1);
+    ck("c679 discard clamps",plan.effectiveDiscardLevels,0);
+    ck("c679 discard keeps",j2::planDecode(good,2,LIM).effectiveDiscardLevels,2);
+    auto badPlan=j2::planDecode(siz(65,65,0,0,1,1,0,0,3,8,1,1),0,LIM);
+    ck("c679 bad plan status",(int)badPlan.sizStatus,(int)j2::Status::Unsupported);
+    ck("c679 bad plan decoder blocked",badPlan.decoderMayRun?1:0,0);
+    j2::DecodeMeta meta{128,64,3};
+    ck("c679 finish ok",(int)j2::finishDecode(false,true,&meta),(int)j2::Status::Ok);
+    ck("c679 finish ok meta",meta.width,128);
+    ck("c679 finish threw",(int)j2::finishDecode(true,true,&meta),(int)j2::Status::DecodeError);
+    ck("c679 threw meta zeroed",meta.width+meta.height+meta.components,0);
+    meta={9,9,9};
+    ck("c679 finish failed",(int)j2::finishDecode(false,false,&meta),(int)j2::Status::DecodeError);
+    ck("c679 failed meta zeroed",meta.width,0);
+    ck("c679 finish null meta",(int)j2::finishDecode(true,false,nullptr),(int)j2::Status::DecodeError);
+    /* D4 consumer */
+    j2::J2kGuardConsumer cons;
+    ck("c679 cons ok",(int)cons.guard(good,LIM),(int)j2::Status::Ok);
+    ck("c679 cons unsupported",(int)cons.guard(siz(65,65,0,0,1,1,0,0,3,8,1,1),LIM),(int)j2::Status::Unsupported);
+    ck("c679 cons large",(int)cons.guard(siz(5000,5000,0,0,5000,5000,0,0,3,8,1,1),LIM),(int)j2::Status::ImageTooLarge);
+    ck("c679 cons invalid",(int)cons.guard(std::vector<uint8_t>{1,2},LIM),(int)j2::Status::InvalidInput);
+    ck("c679 cons counts",(long long)(cons.validatedOk+cons.rejectedUnsupported+cons.rejectedTooLarge+cons.rejectedInvalid),4);
+    cons.request(e,128,std::nullopt);
+    cons.request(j2::CacheEntry{},128,std::nullopt);
+    ck("c679 cons redecode count",(long long)cons.redecodeFromRaw,1);
+    ck("c679 cons fetch count",(long long)cons.fetches,1);
+    ck("c679 status line",cons.statusLine().find("ok=1")!=std::string::npos?1:0,1);
+    ck("c679 status line key",cons.statusLine().find(j2::kStatusKey)!=std::string::npos?1:0,1);
+    cons.teardown();
+    ck("c679 teardown refuses",(int)cons.guard(good,LIM),(int)j2::Status::DecodeError);
+    /* manifest + ABI */
+    auto countText679=[](const std::string& hay,const std::string& needle){
+      long long cnt=0; size_t pos=0;
+      while((pos=hay.find(needle,pos))!=std::string::npos){cnt++;pos+=needle.size();}
+      return cnt; };
+    ck("c679 cmake lists policy",countText679(slurp("CMakeLists.txt"),"J2kSizGuardPolicy.h"),1);
+    ck("c679 stub includes policy",countText679(slurp("tools/linkpoint_base_stub.cpp"),"#include \"linkpoint_linux/J2kSizGuardPolicy.h\""),1);
+    ck("c679 harness includes policy",countText679(slurp("tools/build_manifest_harness.cpp"),"#include \"linkpoint_linux/J2kSizGuardPolicy.h\""),1);
+    ck("c679 doc exists",slurp("docs/C679-J2K-SIZ-GUARD-PARAMETERS.md").empty()?0:1,1);
+    int64_t v=0;
+    ck("c679 abi cycle rc",lp_c679_j2ksiz_constant(1,&v),LP_OK);
+    ck("c679 abi cycle",v,679);
+    ck("c679 abi tiles rc",lp_c679_j2ksiz_constant(3,&v),LP_OK);
+    ck("c679 abi tiles",v,4096);
+    ck("c679 abi bad",lp_c679_j2ksiz_constant(99,&v),LP_INVALID_ARGUMENT);
+    ck("c679 abi null",lp_c679_j2ksiz_constant(0,nullptr),LP_INVALID_ARGUMENT);
+    const char* str=nullptr;
+    ck("c679 abi string rc",lp_c679_j2ksiz_string(2,&str),LP_OK);
+    cks("c679 abi string val",str,"texture_diagnostics");
+    ck("c679 abi string bad",lp_c679_j2ksiz_string(9,&str),LP_INVALID_ARGUMENT);
+    int32_t dd=0;
+    for(int k=0;k<4;k++){
+      ck("c679 abi decision rc",lp_c679_j2ksiz_decision(k,&dd),LP_OK);
+      ck("c679 abi decision",dd,1); }
+    ck("c679 abi decision bad",lp_c679_j2ksiz_decision(9,&dd),LP_INVALID_ARGUMENT);
+    ck("c679 abi plan all",lp_c679_j2ksiz_plan(1,1,1,1,1,1,1,1,1,1,&dd),LP_OK);
+    ck("c679 abi plan all val",dd,1);
+    ck("c679 abi plan missing",lp_c679_j2ksiz_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
+    ck("c679 abi plan missing val",dd,0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
