@@ -439,7 +439,8 @@ int main(int argc, char* argv[]) {
             sr::retryAllowed(snap) &&
             session.connectFailureRetryVisible() &&
             !session.reconnectRetryPending() &&
-            !session.reconnectRetryBlocked());
+            !session.reconnectRetryBlocked() &&
+            !session.reconnectRetryBudgetExhausted());
         applyStatus();
     };
     QObject::connect(
@@ -474,6 +475,11 @@ int main(int argc, char* argv[]) {
         &session,
         &linkpoint::SessionController::
             reconnectRetryBlockedChanged,
+        &window, [&](bool) { projectRecovery(); });
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::
+            reconnectRetryBudgetExhaustedChanged,
         &window, [&](bool) { projectRecovery(); });
 
     // Cycle 649 (Qt consumer of c648 gate): Inventory

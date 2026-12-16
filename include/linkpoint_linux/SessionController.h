@@ -25,7 +25,7 @@
 #include "linkpoint_linux/InventoryVerbConsumer.h"
 #include "linkpoint_linux/InventoryVerbLifecyclePolicy.h"
 #include "linkpoint_linux/LoginDialog.h"
-#include "linkpoint_linux/ReconnectRetryResolutionPolicy.h"
+#include "linkpoint_linux/ReconnectRetryBudgetPolicy.h"
 
 namespace linkpoint {
 
@@ -194,6 +194,15 @@ class SessionController : public QObject {
     Q_PROPERTY(qint64 reconnectRetryOutcomeToken
                READ reconnectRetryOutcomeToken
                NOTIFY reconnectRetryOutcomeTokenChanged)
+    // Cycle 656 (reconnect-retry refusal budget):
+    // retryable refusals left for this episode; a
+    // late window reads why Retry stays disabled.
+    Q_PROPERTY(int reconnectRetryBudgetRemaining
+               READ reconnectRetryBudgetRemaining
+               NOTIFY reconnectRetryBudgetRemainingChanged)
+    Q_PROPERTY(bool reconnectRetryBudgetExhausted
+               READ reconnectRetryBudgetExhausted
+               NOTIFY reconnectRetryBudgetExhaustedChanged)
 
 public:
     explicit SessionController(QObject* parent = nullptr);
@@ -265,17 +274,23 @@ public:
         return m_reconnectRetry.pending();
     }
     qint64 reconnectRetryToken() const {
-        return m_reconnectRetry.latch.pendingToken;
+        return m_reconnectRetry.inner.latch.pendingToken;
     }
     bool reconnectRetryBlocked() const {
-        return m_reconnectRetry.blocked;
+        return m_reconnectRetry.inner.blocked;
     }
     int reconnectRetryOutcome() const {
         return static_cast<int>(
-            m_reconnectRetry.lastOutcome);
+            m_reconnectRetry.inner.lastOutcome);
     }
     qint64 reconnectRetryOutcomeToken() const {
-        return m_reconnectRetry.lastToken;
+        return m_reconnectRetry.inner.lastToken;
+    }
+    int reconnectRetryBudgetRemaining() const {
+        return m_reconnectRetry.budgetRemaining();
+    }
+    bool reconnectRetryBudgetExhausted() const {
+        return m_reconnectRetry.budgetExhausted();
     }
     const SessionInfo& session() const { return m_session; }
 
@@ -394,6 +409,10 @@ signals:
     void reconnectRetryResolved(
         qint64 token, int outcome,
         const QString& sourceKey);
+    void reconnectRetryBudgetRemainingChanged(
+        int remaining);
+    void reconnectRetryBudgetExhaustedChanged(
+        bool exhausted);
     void inventoryVerbCapabilityChanged(bool present);
     void heldInventoryVerbCountChanged(int count);
     void inventoryVerbAwaitingUserChanged(bool awaiting);
@@ -438,7 +457,7 @@ private:
     // c654: apply a latch transition with per-field
     // equality NOTIFY (D-C654-4).
     void setReconnectRetry(
-        const reconnectretryresolution::State& next);
+        const reconnectretrybudget::State& next);
     void setLoginError(const QString& error,
                        const QString& code = QString());
 
@@ -465,7 +484,7 @@ private:
     // c653 typed failure notice (D-C653-1..4).
     connectfailurenotice::Notice m_connectFailure;
     // c654 reconnect-retry token latch (D-C654-1..4).
-    reconnectretryresolution::State m_reconnectRetry;
+    reconnectretrybudget::State m_reconnectRetry;
     QString m_loginError;
     QString m_loginErrorCode;  // c633 typed identity
     // Attempt generation (c620): advanced on every

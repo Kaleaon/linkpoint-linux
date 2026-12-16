@@ -42,6 +42,7 @@
 #include "linkpoint_linux/ConnectFailureNoticePolicy.h"
 #include "linkpoint_linux/ReconnectRetryTokenPolicy.h"
 #include "linkpoint_linux/ReconnectRetryResolutionPolicy.h"
+#include "linkpoint_linux/ReconnectRetryBudgetPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -2054,7 +2055,7 @@ int main() {
     ck("c647 cpp validPhase gate", countText6(scc, "sr::validPhase(phase)"), 1);
     ck("c647 cpp applyAllowed gate", countText6(scc, "sr::applyAllowed(m_loggedIn, ph)"), 1);
     ck("c647 cpp sanitize", countText6(scc, "sr::sanitize("), 1);
-    ck("c647 cpp retryAllowed gate", countText6(scc, "reconnectretryresolution::issue("), 1);
+    ck("c647 cpp retryAllowed gate", countText6(scc, "reconnectretrybudget::issue("), 1);
     ck("c647 cpp logout reset", countText6(scc, "applyRecoveryState(0, 0, 0, true, false)"), 1);
     ck("c647 main retry action", countText6(mn, "session_retry_reconnect"), 1);
     ck("c647 main project", countText6(mn, "auto projectRecovery"), 1);
@@ -3173,6 +3174,146 @@ int main() {
     ck("c655 abi plan all val", dd, 1);
     ck("c655 abi plan missing", lp_c655_reconnectresolution_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c655 abi plan missing val", dd, 0); }
+
+  { using namespace linkpoint::reconnectretrybudget;
+    namespace cfn = linkpoint::connectfailurenotice;
+    namespace sr = linkpoint::sessionrecovery;
+    ck("c656 ok656", reconnectRetryBudgetOk656()?1:0, 1);
+    ck("c656 cycle", kCycle, 656);
+    ck("c656 decisions", kDecisions, 4);
+    ck("c656 budget max", kMaxRetryableRefusals, 3);
+    ck("c656 verdict issued", (int)IssueVerdict::Issued, 0);
+    ck("c656 verdict duplicate", (int)IssueVerdict::DuplicatePending, 1);
+    ck("c656 verdict not retryable", (int)IssueVerdict::RefusedNotRetryable, 2);
+    ck("c656 verdict stale", (int)IssueVerdict::RefusedStaleNotice, 3);
+    ck("c656 verdict blocked", (int)IssueVerdict::RefusedBlockedTerminal, 4);
+    ck("c656 verdict ceiling", (int)IssueVerdict::RefusedSequenceExhausted, 5);
+    ck("c656 verdict budget", (int)IssueVerdict::RefusedBudgetExhausted, 6);
+    State blank;
+    ck("c656 blank remaining", blank.budgetRemaining(), 3);
+    ck("c656 blank not exhausted", blank.budgetExhausted()?1:0, 0);
+    ck("c656 blank not pending", blank.pending()?1:0, 0);
+    ck("c656 blank refusals", blank.retryableRefusals, 0);
+    cfn::Notice exhausted;
+    exhausted.kind = cfn::Kind::RecoveryExhausted;
+    exhausted.attempt = 3;
+    exhausted.code = "recovery_failed";
+    exhausted.retryVisible = true;
+    exhausted.exhausted = true;
+    sr::Snapshot failed{sr::Phase::Failed,3,3,true,true};
+    auto first = issue(blank, exhausted, failed, 3);
+    ck("c656 first issued", (int)first.verdict, 0);
+    ck("c656 first token", first.token, 1);
+    ck("c656 issue spends nothing", first.state.budgetRemaining(), 3);
+    ck("c656 duplicate verdict", (int)issue(first.state, exhausted, failed, 3).verdict, 1);
+    ck("c656 duplicate spends nothing", issue(first.state, exhausted, failed, 3).state.budgetRemaining(), 3);
+    ck("c656 stale presented", (int)issue(blank, exhausted, failed, 2).verdict, 3);
+    sr::Snapshot noRetry{sr::Phase::Failed,3,3,true,false};
+    ck("c656 not retryable", (int)issue(blank, exhausted, noRetry, 3).verdict, 2);
+    auto r1 = resolve(first.state, 1, Outcome::RefusedRetryable);
+    ck("c656 refusal1 resolved", (int)r1.verdict, 0);
+    ck("c656 refusal1 remaining", r1.state.budgetRemaining(), 2);
+    ck("c656 refusal1 clears pending", r1.state.pending()?1:0, 0);
+    ck("c656 refusal1 retained", (int)r1.state.inner.lastOutcome, 2);
+    auto second = issue(r1.state, exhausted, failed, 3);
+    ck("c656 second issued", (int)second.verdict, 0);
+    ck("c656 second token fresh", second.token, 2);
+    auto r2 = resolve(second.state, 2, Outcome::RefusedRetryable);
+    ck("c656 refusal2 remaining", r2.state.budgetRemaining(), 1);
+    auto third = issue(r2.state, exhausted, failed, 3);
+    ck("c656 third issued", (int)third.verdict, 0);
+    ck("c656 third token fresh", third.token, 3);
+    auto r3 = resolve(third.state, 3, Outcome::RefusedRetryable);
+    ck("c656 refusal3 remaining", r3.state.budgetRemaining(), 0);
+    ck("c656 refusal3 exhausted", r3.state.budgetExhausted()?1:0, 1);
+    auto denied = issue(r3.state, exhausted, failed, 3);
+    ck("c656 budget denied verdict", (int)denied.verdict, 6);
+    ck("c656 budget denied mints nothing", denied.token, 0);
+    ck("c656 budget denied unchanged", denied.state==r3.state?1:0, 1);
+    ck("c656 budget denied sequence kept", denied.state.inner.latch.nextSequence, 4);
+    ck("c656 action disabled exhausted", actionEnabled(r3.state, exhausted, failed)?1:0, 0);
+    ck("c656 action enabled fresh", actionEnabled(blank, exhausted, failed)?1:0, 1);
+    cfn::Notice other = exhausted; other.attempt = 4;
+    auto otherIssue = issue(r3.state, other, failed, 4);
+    ck("c656 other episode issues", (int)otherIssue.verdict, 0);
+    ck("c656 other episode budget reset", otherIssue.state.budgetRemaining(), 3);
+    auto otherRefusal = resolve(otherIssue.state, otherIssue.token, Outcome::RefusedRetryable);
+    ck("c656 other refusal counts from one", otherRefusal.state.budgetRemaining(), 2);
+    sr::Snapshot recon{sr::Phase::Reconnecting,1,3,true,false};
+    ck("c656 observe recon resets", observe(r3.state, exhausted, recon).budgetRemaining(), 3);
+    ck("c656 observe noRetry resets", observe(r3.state, exhausted, noRetry).budgetRemaining(), 3);
+    ck("c656 observe other resets", observe(r3.state, other, failed).budgetRemaining(), 3);
+    ck("c656 observe same keeps spend", observe(r3.state, exhausted, failed).budgetRemaining(), 0);
+    auto cancelled = cancel(r3.state);
+    ck("c656 cancel resets budget", cancelled.budgetRemaining(), 3);
+    ck("c656 cancel keeps sequence", cancelled.inner.latch.nextSequence, 4);
+    ck("c656 cancel clears outcome", (int)cancelled.inner.lastOutcome, 0);
+    auto acc = resolve(first.state, 1, Outcome::Accepted);
+    ck("c656 accepted spends nothing", acc.state.budgetRemaining(), 3);
+    ck("c656 accepted keeps pending", acc.state.pending()?1:0, 1);
+    ck("c656 already resolved spends nothing", resolve(acc.state, 1, Outcome::RefusedRetryable).state.budgetRemaining(), 3);
+    auto term = resolve(first.state, 1, Outcome::RefusedTerminal);
+    ck("c656 terminal spends nothing", term.state.budgetRemaining(), 3);
+    ck("c656 terminal blocked", term.state.blocked()?1:0, 1);
+    ck("c656 terminal verdict precedence", (int)issue(term.state, exhausted, failed, 3).verdict, 4);
+    ck("c656 stale token spends nothing", resolve(first.state, 9, Outcome::RefusedRetryable).state.budgetRemaining(), 3);
+    ck("c656 stale verdict", (int)resolve(first.state, 9, Outcome::RefusedRetryable).verdict, 1);
+    ck("c656 no pending spends nothing", resolve(blank, 1, Outcome::RefusedRetryable).state.budgetRemaining(), 3);
+    ck("c656 invalid outcome spends nothing", resolve(first.state, 1, Outcome::None).state.budgetRemaining(), 3);
+    State over; over.retryableRefusals = 99;
+    ck("c656 over-spend remaining floored", over.budgetRemaining(), 0);
+    ck("c656 over-spend exhausted", over.budgetExhausted()?1:0, 1);
+    ck("c656 catalogue size", (long long)(sizeof(kCatalogue)/sizeof(kCatalogue[0])), 4);
+    ck("c656 key budget", budgetExhaustedKey()=="session.recovery.retry_budget_exhausted"?1:0, 1);
+    ck("c656 text accepted", sourceText("session.recovery.retry_accepted")=="Reconnect retry accepted."?1:0, 1);
+    ck("c656 text refused", !sourceText("session.recovery.retry_refused").empty()?1:0, 1);
+    ck("c656 text blocked", !sourceText("session.recovery.retry_blocked").empty()?1:0, 1);
+    ck("c656 text budget", !sourceText(budgetExhaustedKey()).empty()?1:0, 1);
+    ck("c656 text unknown empty", sourceText("session.recovery.nope").empty()?1:0, 1);
+    ck("c656 text empty key empty", sourceText("").empty()?1:0, 1);
+    ck("c656 outcome text accepted", outcomeSourceText(Outcome::Accepted)==sourceText("session.recovery.retry_accepted")?1:0, 1);
+    ck("c656 outcome text none empty", outcomeSourceText(Outcome::None).empty()?1:0, 1);
+    auto plan0 = notifyPlan(blank, blank);
+    ck("c656 plan equal none", plan0.any()?1:0, 0);
+    auto plan1 = notifyPlan(r2.state, r3.state);
+    ck("c656 plan remaining", plan1.budgetRemaining?1:0, 1);
+    ck("c656 plan exhausted", plan1.budgetExhausted?1:0, 1);
+    auto plan2 = notifyPlan(blank, first.state);
+    ck("c656 plan issue pending", plan2.inner.pending?1:0, 1);
+    ck("c656 plan issue budget same", plan2.budgetRemaining?1:0, 0);
+    auto countText15 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    ck("c656 cmake lists policy", countText15(slurp("CMakeLists.txt"), "ReconnectRetryBudgetPolicy.h"), 1);
+    ck("c656 stub includes policy", countText15(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/ReconnectRetryBudgetPolicy.h\""), 1);
+    ck("c656 doc exists", countText15(slurp("docs/C656-RECONNECT-RETRY-BUDGET-PARAMETERS.md"), "D-C656-4"), 1);
+    ck("c656 controller remaining property", countText15(slurp("include/linkpoint_linux/SessionController.h"), "reconnectRetryBudgetRemaining"), 5);
+    ck("c656 controller exhausted property", countText15(slurp("include/linkpoint_linux/SessionController.h"), "reconnectRetryBudgetExhausted"), 5);
+    ck("c656 controller budget gate", countText15(slurp("src/SessionController.cpp"), "reconnectretrybudget::issue("), 1);
+    ck("c656 main gates exhausted", countText15(slurp("src/main.cpp"), "reconnectRetryBudgetExhausted"), 2);
+    int64_t v = 0;
+    ck("c656 abi cycle rc", lp_c656_reconnectbudget_constant(1, &v), LP_OK);
+    ck("c656 abi cycle", v, 656);
+    ck("c656 abi decisions rc", lp_c656_reconnectbudget_constant(2, &v), LP_OK);
+    ck("c656 abi decisions", v, 4);
+    ck("c656 abi budget rc", lp_c656_reconnectbudget_constant(3, &v), LP_OK);
+    ck("c656 abi budget", v, 3);
+    ck("c656 abi bad", lp_c656_reconnectbudget_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c656 abi null", lp_c656_reconnectbudget_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c656 abi string rc", lp_c656_reconnectbudget_string(2, &str), LP_OK);
+    cks("c656 abi string val", str, "refused_budget_exhausted");
+    ck("c656 abi string bad", lp_c656_reconnectbudget_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c656 abi decision rc", lp_c656_reconnectbudget_decision(k, &dd), LP_OK);
+      ck("c656 abi decision", dd, 1); }
+    ck("c656 abi decision bad", lp_c656_reconnectbudget_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c656 abi plan all", lp_c656_reconnectbudget_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c656 abi plan all val", dd, 1);
+    ck("c656 abi plan missing", lp_c656_reconnectbudget_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c656 abi plan missing val", dd, 0); }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
