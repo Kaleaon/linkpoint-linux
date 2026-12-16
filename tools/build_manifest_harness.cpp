@@ -51,6 +51,7 @@
 #include "linkpoint_linux/DockedPaneReopenLifecyclePolicy.h"
 #include "linkpoint_linux/SnapshotRendererPolicy.h"
 #include "linkpoint_linux/SnapshotRendererConsumerPolicy.h"
+#include "linkpoint_linux/SnapshotReadyPayloadPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -3968,7 +3969,7 @@ int main() {
     ck("c661 stub includes lifecycle", countText20(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/DockedPaneReopenLifecyclePolicy.h\""), 1);
     ck("c661 main includes lifecycle", countText20(mainCpp, "#include \"linkpoint_linux/DockedPaneReopenLifecyclePolicy.h\""), 1);
     ck("c661 main stack", countText20(mainCpp, "drl::Stack reopenStack"), 1);
-    ck("c661 main shortcut bind", countText20(mainCpp, "setShortcut("), 2); /* +c663 prepare-image */
+    ck("c661 main shortcut bind", countText20(mainCpp, "setShortcut("), 3); /* +c663 prepare, +c664 save */
     ck("c661 main chrome plan", countText20(mainCpp, "chromePlan("), 1);
     ck("c661 main encode persist", countText20(mainCpp, "encodeStack("), 1);
     ck("c661 main decode restore", countText20(mainCpp, "decodeStack("), 1);
@@ -4307,6 +4308,140 @@ int main() {
     ck("c663 abi plan all val", dd, 1);
     ck("c663 abi plan missing", lp_c663_snapshotconsumer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c663 abi plan missing val", dd, 0);
+  }
+
+  { /* c664 snapshot ready-payload lifecycle */
+    using namespace linkpoint::snapshotreadypayload;
+    namespace sc = linkpoint::snapshotrendererconsumer;
+    namespace sn = linkpoint::snap;
+    ck("c664 ok664", snapshotReadyPayloadOk664() ? 1 : 0, 1);
+    ck("c664 cycle", kCycle, 664);
+    ck("c664 decisions", kDecisions, 4);
+    cks("c664 save action", kSaveActionObjectName, "inventory_save_prepared_image");
+    cks("c664 discard action", kDiscardActionObjectName, "inventory_discard_prepared_image");
+    cks("c664 save shortcut", kSaveShortcut, "Ctrl+Alt+S");
+    cks("c664 saved key", kSavedKey, "snapshot.ready_payload.saved");
+    cks("c664 save failed key", kSaveFailedKey, "snapshot.ready_payload.save_failed");
+    cks("c664 discarded key", kDiscardedKey, "snapshot.ready_payload.discarded");
+    cks("c664 no ready key", kNoReadyKey, "snapshot.ready_payload.no_ready");
+    cks("c664 wrong ext key", kWrongExtensionKey, "snapshot.ready_payload.wrong_extension");
+    ck("c664 no persist payload", kPersistsPayload ? 1 : 0, 0);
+    ck("c664 no persist descriptor", kPersistsDescriptor ? 1 : 0, 0);
+    auto be32 = [](std::vector<uint8_t>& v, uint32_t x) {
+      v.push_back((x >> 24) & 0xff); v.push_back((x >> 16) & 0xff);
+      v.push_back((x >> 8) & 0xff); v.push_back(x & 0xff); };
+    auto makeCs = [&](uint32_t w, uint32_t h) {
+      std::vector<uint8_t> v = {0xff,0x4f,0xff,0x51,0,41,0,0};
+      be32(v,w); be32(v,h); be32(v,0); be32(v,0);
+      be32(v,256); be32(v,256); be32(v,0); be32(v,0);
+      v.push_back(0); v.push_back(3);
+      for (int i=0;i<9;i++) v.push_back(7);
+      return v; };
+    auto cs = makeCs(1024,512);
+    sc::Consumer idle; Lifecycle life;
+    ck("c664 idle no descriptor", describe(idle).has_value() ? 1 : 0, 0);
+    ck("c664 idle actions off", life.actionsEnabled(idle) ? 1 : 0, 0);
+    ck("c664 idle discard noop", life.discard(idle)==DiscardVerdict::NothingReady ? 1 : 0, 1);
+    ck("c664 idle save no ready", classifySave(idle,"x.j2c")==SaveVerdict::NoReadyPayload ? 1 : 0, 1);
+    ck("c664 idle save cancel first", classifySave(idle,"")==SaveVerdict::Cancelled ? 1 : 0, 1);
+    cks("c664 idle status", life.statusKey(idle).c_str(), "");
+    sc::Consumer c;
+    ck("c664 begin", c.beginPlatform({2048,1024},sn::Resolution::Native,sn::Framing::Crop,true)==sc::BeginVerdict::Started ? 1 : 0, 1);
+    ck("c664 busy no descriptor", describe(c).has_value() ? 1 : 0, 0);
+    ck("c664 busy discard refused", life.discard(c)==DiscardVerdict::BusyRefused ? 1 : 0, 1);
+    ck("c664 busy discard keeps job", c.busy() ? 1 : 0, 1);
+    ck("c664 complete", c.completeEncode(c.activeToken(),cs)==sc::CompleteVerdict::Accepted ? 1 : 0, 1);
+    auto d = describe(c);
+    ck("c664 descriptor", d.has_value() ? 1 : 0, 1);
+    ck("c664 desc upload w", d ? d->upload.w : 0, 1024);
+    ck("c664 desc upload h", d ? d->upload.h : 0, 512);
+    ck("c664 desc source w", d ? d->source.w : 0, 2048);
+    ck("c664 desc source h", d ? d->source.h : 0, 1024);
+    ck("c664 desc bytes", d ? (long long)d->byteCount : 0, (long long)cs.size());
+    ck("c664 desc origin encoded", d && d->origin==Origin::EncodedPlatform ? 1 : 0, 1);
+    ck("c664 desc fingerprint", d && d->fingerprint==fingerprintBytes(cs.data(),cs.size()) ? 1 : 0, 1);
+    ck("c664 fingerprint empty basis", fingerprintBytes(nullptr,0)==14695981039346656037ull ? 1 : 0, 1);
+    auto cs2 = cs; cs2.back() ^= 1;
+    ck("c664 fingerprint differs", fingerprintBytes(cs2.data(),cs2.size())!=fingerprintBytes(cs.data(),cs.size()) ? 1 : 0, 1);
+    std::string name = d ? suggestedFileName(*d) : "";
+    ck("c664 suggested prefix", name.rfind("linkpoint-upload-1024x512-",0)==0 ? 1 : 0, 1);
+    ck("c664 suggested ext", hasJ2cExtension(name) ? 1 : 0, 1);
+    ck("c664 suggested len", (long long)name.size(), 38);
+    ck("c664 suggested deterministic", d && suggestedFileName(*d)==name ? 1 : 0, 1);
+    ck("c664 actions on", life.actionsEnabled(c) ? 1 : 0, 1);
+    ck("c664 save ready", classifySave(c,"/tmp/x.j2c")==SaveVerdict::ReadyToWrite ? 1 : 0, 1);
+    ck("c664 save upper ext", classifySave(c,"x.J2C")==SaveVerdict::ReadyToWrite ? 1 : 0, 1);
+    ck("c664 save jp2 refused", classifySave(c,"x.jp2")==SaveVerdict::WrongExtension ? 1 : 0, 1);
+    ck("c664 save png refused", classifySave(c,"x.png")==SaveVerdict::WrongExtension ? 1 : 0, 1);
+    ck("c664 save no ext refused", classifySave(c,"xj2c")==SaveVerdict::WrongExtension ? 1 : 0, 1);
+    ck("c664 save bare ext refused", classifySave(c,".j2c")==SaveVerdict::WrongExtension ? 1 : 0, 1);
+    ck("c664 save cancel", classifySave(c,"")==SaveVerdict::Cancelled ? 1 : 0, 1);
+    life.recordSaveOutcome(SaveVerdict::Cancelled,false);
+    cks("c664 cancel keeps ready status", life.statusKey(c).c_str(), sc::kReadyKey);
+    life.recordSaveOutcome(SaveVerdict::WrongExtension,false);
+    cks("c664 wrong ext status", life.statusKey(c).c_str(), kWrongExtensionKey);
+    ck("c664 wrong ext retains", c.ready() && describe(c).has_value() ? 1 : 0, 1);
+    life.recordSaveOutcome(SaveVerdict::ReadyToWrite,false);
+    cks("c664 save failed status", life.statusKey(c).c_str(), kSaveFailedKey);
+    ck("c664 save failed retains", c.ready() && c.terminal()->payload==cs ? 1 : 0, 1);
+    life.recordSaveOutcome(SaveVerdict::ReadyToWrite,true);
+    cks("c664 saved status", life.statusKey(c).c_str(), kSavedKey);
+    ck("c664 saved retains payload", c.ready() && c.terminal()->payload==cs ? 1 : 0, 1);
+    life.onPrepareAttempt();
+    cks("c664 prepare clears notice", life.statusKey(c).c_str(), sc::kReadyKey);
+    ck("c664 discard", life.discard(c)==DiscardVerdict::Discarded ? 1 : 0, 1);
+    ck("c664 discarded idle", c.stage()==sc::Stage::Idle && !c.terminal() ? 1 : 0, 1);
+    cks("c664 discarded status", life.statusKey(c).c_str(), kDiscardedKey);
+    ck("c664 discarded actions off", life.actionsEnabled(c) ? 1 : 0, 0);
+    ck("c664 second discard noop", life.discard(c)==DiscardVerdict::NothingReady ? 1 : 0, 1);
+    sc::Consumer ex;
+    ex.beginExisting(cs); ex.completeExisting(ex.activeToken());
+    auto de = describe(ex);
+    ck("c664 existing origin", de && de->origin==Origin::ExistingCodestream ? 1 : 0, 1);
+    ck("c664 existing source dims", de && de->source.w==1024 && de->source.h==512 ? 1 : 0, 1);
+    sc::Consumer failed;
+    failed.beginOversize();
+    ck("c664 failed no descriptor", describe(failed).has_value() ? 1 : 0, 0);
+    Lifecycle fl;
+    ck("c664 failed discard noop", fl.discard(failed)==DiscardVerdict::NothingReady ? 1 : 0, 1);
+    fl.recordSaveOutcome(SaveVerdict::NoReadyPayload,false);
+    cks("c664 no ready status", fl.statusKey(failed).c_str(), kNoReadyKey);
+    ck("c664 source saved", std::string(sourceText(kSavedKey)).find("saved")!=std::string::npos ? 1 : 0, 1);
+    ck("c664 source discarded", std::string(sourceText(kDiscardedKey)).find("discarded")!=std::string::npos ? 1 : 0, 1);
+    ck("c664 source delegates ready", std::string(sourceText(sc::kReadyKey)).find("ready")!=std::string::npos ? 1 : 0, 1);
+    cks("c664 source unknown", sourceText("snapshot.ready_payload.nope"), "");
+    auto countText23 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    std::string mainCpp664 = slurp("src/main.cpp");
+    ck("c664 cmake lists policy", countText23(slurp("CMakeLists.txt"), "SnapshotReadyPayloadPolicy.h"), 1);
+    ck("c664 stub includes policy", countText23(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/SnapshotReadyPayloadPolicy.h\""), 1);
+    ck("c664 main includes policy", countText23(mainCpp664, "#include \"linkpoint_linux/SnapshotReadyPayloadPolicy.h\""), 1);
+    ck("c664 main save dialog", countText23(mainCpp664, "QFileDialog::getSaveFileName"), 1);
+    ck("c664 main classify save", countText23(mainCpp664, "classifySave("), 1);
+    ck("c664 main discard wire", countText23(mainCpp664, "snapshotLifecycle.discard(snapshotConsumer)"), 1);
+    ck("c664 main no settings payload", countText23(mainCpp664, "snapshotLifecycle.onPrepareAttempt()"), 1);
+    ck("c664 doc exists", slurp("docs/C664-SNAPSHOT-READY-PAYLOAD-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c664 abi cycle rc", lp_c664_snapshotready_constant(1, &v), LP_OK);
+    ck("c664 abi cycle", v, 664);
+    ck("c664 abi decisions rc", lp_c664_snapshotready_constant(2, &v), LP_OK);
+    ck("c664 abi decisions", v, 4);
+    ck("c664 abi persist rc", lp_c664_snapshotready_constant(3, &v), LP_OK);
+    ck("c664 abi persist", v, 0);
+    ck("c664 abi bad", lp_c664_snapshotready_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c664 abi null", lp_c664_snapshotready_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c664 abi string rc", lp_c664_snapshotready_string(2, &str), LP_OK);
+    cks("c664 abi string val", str, "Ctrl+Alt+S");
+    ck("c664 abi string bad", lp_c664_snapshotready_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c664 abi decision rc", lp_c664_snapshotready_decision(k, &dd), LP_OK);
+      ck("c664 abi decision", dd, 1); }
+    ck("c664 abi decision bad", lp_c664_snapshotready_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c664 abi plan all", lp_c664_snapshotready_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c664 abi plan all val", dd, 1);
+    ck("c664 abi plan missing", lp_c664_snapshotready_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c664 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

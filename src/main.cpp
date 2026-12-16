@@ -63,6 +63,7 @@
 #include "linkpoint_linux/DockedPaneReopenConsumerPolicy.h"
 #include "linkpoint_linux/DockedPaneReopenLifecyclePolicy.h"
 #include "linkpoint_linux/SnapshotRendererConsumerPolicy.h"
+#include "linkpoint_linux/SnapshotReadyPayloadPolicy.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
 
 int main(int argc, char* argv[]) {
@@ -228,7 +229,7 @@ int main(int argc, char* argv[]) {
                                    .toStdString())
                         .data());
         } else if (!snapshotNoticeKey.isEmpty() &&
-                   linkpoint::snapshotrendererconsumer::
+                   linkpoint::snapshotreadypayload::
                            sourceText(snapshotNoticeKey
                                           .toStdString())[0] !=
                        '\0') {
@@ -236,7 +237,7 @@ int main(int argc, char* argv[]) {
             // one status owner (c630).
             text = linkpoint::lpTr(
                 linkpoint::Strings::kWorld,
-                linkpoint::snapshotrendererconsumer::
+                linkpoint::snapshotreadypayload::
                     sourceText(snapshotNoticeKey
                                    .toStdString()));
         } else switch (statusNotice.kind) {
@@ -814,6 +815,8 @@ int main(int argc, char* argv[]) {
         linkpoint::snapshotrendererconsumer;
     namespace sr663 = linkpoint::snapshotrenderer;
     src663::Consumer snapshotConsumer;
+    namespace srp664 = linkpoint::snapshotreadypayload;
+    srp664::Lifecycle snapshotLifecycle;
     QAction* prepareImageAction =
         inventoryMenu->addAction(linkpoint::lpTr(
             linkpoint::Strings::kWorld,
@@ -822,13 +825,96 @@ int main(int argc, char* argv[]) {
         src663::kActionObjectName));
     prepareImageAction->setShortcut(QKeySequence(
         QString::fromUtf8(src663::kShortcut)));
+    QAction* savePreparedAction =
+        inventoryMenu->addAction(linkpoint::lpTr(
+            linkpoint::Strings::kWorld,
+            "Save prepared image..."));
+    savePreparedAction->setObjectName(QString::fromUtf8(
+        srp664::kSaveActionObjectName));
+    savePreparedAction->setShortcut(QKeySequence(
+        QString::fromUtf8(srp664::kSaveShortcut)));
+    QAction* discardPreparedAction =
+        inventoryMenu->addAction(linkpoint::lpTr(
+            linkpoint::Strings::kWorld,
+            "Discard prepared image"));
+    discardPreparedAction->setObjectName(QString::fromUtf8(
+        srp664::kDiscardActionObjectName));
     auto projectSnapshotConsumer = [&] {
         prepareImageAction->setEnabled(
             snapshotConsumer.actionEnabled());
+        const bool readyActions =
+            snapshotLifecycle.actionsEnabled(
+                snapshotConsumer);
+        savePreparedAction->setEnabled(readyActions);
+        discardPreparedAction->setEnabled(readyActions);
         snapshotNoticeKey = QString::fromStdString(
-            snapshotConsumer.statusKey());
+            snapshotLifecycle.statusKey(
+                snapshotConsumer));
         applyStatus();
     };
+    // Cycle 664: save the validated codestream out /
+    // discard it. Neither consumes-or-fakes the U-66
+    // upload verb; IO failure retains the payload.
+    QObject::connect(
+        savePreparedAction, &QAction::triggered, &window,
+        [&] {
+            const auto descriptor =
+                srp664::describe(snapshotConsumer);
+            if (!descriptor) {
+                snapshotLifecycle.recordSaveOutcome(
+                    srp664::SaveVerdict::NoReadyPayload,
+                    false);
+                projectSnapshotConsumer();
+                return;
+            }
+            const QString suggested =
+                QStandardPaths::writableLocation(
+                    QStandardPaths::PicturesLocation) +
+                "/" +
+                QString::fromStdString(
+                    srp664::suggestedFileName(
+                        *descriptor));
+            const QString path =
+                QFileDialog::getSaveFileName(
+                    &window,
+                    linkpoint::lpTr(
+                        linkpoint::Strings::kWorld,
+                        "Save prepared image"),
+                    suggested,
+                    linkpoint::lpTr(
+                        linkpoint::Strings::kWorld,
+                        "JPEG 2000 codestream (*.j2c)"));
+            const srp664::SaveVerdict verdict =
+                srp664::classifySave(
+                    snapshotConsumer,
+                    path.toStdString());
+            bool written = false;
+            if (verdict ==
+                srp664::SaveVerdict::ReadyToWrite) {
+                QFile out(path);
+                const auto& payload =
+                    snapshotConsumer.terminal()->payload;
+                written =
+                    out.open(QIODevice::WriteOnly |
+                             QIODevice::Truncate) &&
+                    out.write(
+                        reinterpret_cast<const char*>(
+                            payload.data()),
+                        static_cast<qint64>(
+                            payload.size())) ==
+                        static_cast<qint64>(
+                            payload.size());
+            }
+            snapshotLifecycle.recordSaveOutcome(
+                verdict, written);
+            projectSnapshotConsumer();
+        });
+    QObject::connect(
+        discardPreparedAction, &QAction::triggered,
+        &window, [&] {
+            snapshotLifecycle.discard(snapshotConsumer);
+            projectSnapshotConsumer();
+        });
     QObject::connect(
         prepareImageAction, &QAction::triggered, &window,
         [&] {
@@ -846,6 +932,7 @@ int main(int argc, char* argv[]) {
                         "*.jp2 *.j2c *.bmp *.webp);;"
                         "All files (*)"));
             if (path.isEmpty()) return;
+            snapshotLifecycle.onPrepareAttempt();
             QFile file(path);
             if (!file.open(QIODevice::ReadOnly)) {
                 snapshotConsumer.beginInvalid({});
@@ -958,6 +1045,8 @@ int main(int argc, char* argv[]) {
             projectSnapshotConsumer();
         });
 
+    projectSnapshotConsumer();
+
     QMenu* viewMenu = window.menuBar()->addMenu(
         linkpoint::lpTr(linkpoint::Strings::kShell, "View"));
     QAction* worldAction = worldDock->toggleViewAction();
@@ -1032,6 +1121,14 @@ int main(int argc, char* argv[]) {
                                      linkpoint::lpTr(
                                          linkpoint::Strings::kWorld,
                                          "Prepare image for upload..."));
+                                 savePreparedAction->setText(
+                                     linkpoint::lpTr(
+                                         linkpoint::Strings::kWorld,
+                                         "Save prepared image..."));
+                                 discardPreparedAction->setText(
+                                     linkpoint::lpTr(
+                                         linkpoint::Strings::kWorld,
+                                         "Discard prepared image"));
                                  viewMenu->setTitle(linkpoint::lpTr(
                                      linkpoint::Strings::kShell,
                                      "View"));
