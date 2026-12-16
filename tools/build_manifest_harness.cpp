@@ -61,6 +61,7 @@
 #include "linkpoint_linux/UiAudioCueVolumePolicy.h"
 #include "linkpoint_linux/IkConstraintArbitrationPolicy.h"
 #include "linkpoint_linux/PlacesSwitchRowPolicy.h"
+#include "linkpoint_linux/PrecisionSliderPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -5971,6 +5972,157 @@ int main() {
     ck("c673 abi plan all val", dd, 1);
     ck("c673 abi plan missing", lp_c673_placesswitchrow_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c673 abi plan missing val", dd, 0);
+  }
+
+  { /* c674 precision slider + studio undo */
+    namespace psl = linkpoint::precisionslider;
+    ck("c674 cycle", psl::kCycle, 674);
+    ck("c674 decisions", psl::kDecisions, 4);
+    ck("c674 capacity", psl::kHistoryCapacity, 50);
+    ck("c674 stepper px", psl::kStepperPx, 48);
+    ck("c674 ok674", psl::precisionSliderOk674() ? 1 : 0, 1);
+    cks("c674 status key", psl::kStatusTextKey, "world.studio.precision_slider_status");
+    cks("c674 decrease key", psl::kDecreaseLabelKey, "shell.slider.decrease");
+    cks("c674 increase key", psl::kIncreaseLabelKey, "shell.slider.increase");
+    cks("c674 reset key", psl::kResetLabelKey, "shell.slider.reset_default");
+    cks("c674 undo key", psl::kUndoLabelKey, "shell.studio.undo");
+    cks("c674 redo key", psl::kRedoLabelKey, "shell.studio.redo");
+    /* D1 step/clamp/snap */
+    psl::SliderRange unit674{0.0, 1.0};
+    ck("c674 range valid", unit674.valid() ? 1 : 0, 1);
+    ck("c674 range inverted invalid", psl::SliderRange({1.0, 0.0}).valid() ? 1 : 0, 0);
+    ck("c674 clamp below", psl::clampValue(-2.0, unit674).value_or(-9) == 0.0 ? 1 : 0, 1);
+    ck("c674 clamp above", psl::clampValue(2.0, unit674).value_or(-9) == 1.0 ? 1 : 0, 1);
+    ck("c674 clamp inside", psl::clampValue(0.25, unit674).value_or(-9) == 0.25 ? 1 : 0, 1);
+    ck("c674 clamp nan refused", psl::clampValue(std::nan(""), unit674).has_value() ? 1 : 0, 0);
+    ck("c674 step up", psl::stepValue(0.5, 0.01, unit674).value_or(-9) == 0.51 ? 1 : 0, 1);
+    ck("c674 step down", psl::stepValue(0.5, -0.01, unit674).value_or(-9) == 0.49 ? 1 : 0, 1);
+    ck("c674 step snaps to grid", psl::stepValue(0.504, 0.01, unit674).value_or(-9) == 0.51 ? 1 : 0, 1);
+    ck("c674 step clamps at end", psl::stepValue(1.0, 0.01, unit674).value_or(-9) == 1.0 ? 1 : 0, 1);
+    ck("c674 step clamps at start", psl::stepValue(0.0, -0.01, unit674).value_or(-9) == 0.0 ? 1 : 0, 1);
+    ck("c674 zero delta keeps clamped", psl::stepValue(0.5, 0.0, unit674).value_or(-9) == 0.5 ? 1 : 0, 1);
+    ck("c674 stepper mid dec", psl::stepperState(true, 0.5, unit674).canDecrease ? 1 : 0, 1);
+    ck("c674 stepper mid inc", psl::stepperState(true, 0.5, unit674).canIncrease ? 1 : 0, 1);
+    ck("c674 stepper at start no dec", psl::stepperState(true, 0.0, unit674).canDecrease ? 1 : 0, 0);
+    ck("c674 stepper at end no inc", psl::stepperState(true, 1.0, unit674).canIncrease ? 1 : 0, 0);
+    ck("c674 stepper disabled dec", psl::stepperState(false, 0.5, unit674).canDecrease ? 1 : 0, 0);
+    ck("c674 stepper epsilon dec", psl::stepperState(true, 0.000005, unit674).canDecrease ? 1 : 0, 0);
+    /* D2 numeric entry */
+    ck("c674 decimals percent", psl::entryDecimals(100.0, unit674), 0);
+    ck("c674 decimals wide span", psl::entryDecimals(1.0, {0.0, 50.0}), 0);
+    ck("c674 decimals narrow", psl::entryDecimals(1.0, unit674), 2);
+    auto e674 = psl::parseEntry("50", 100.0, unit674);
+    ck("c674 entry percent verdict", e674.verdict == psl::EntryVerdict::Accepted ? 1 : 0, 1);
+    ck("c674 entry percent value", e674.value == 0.5 ? 1 : 0, 1);
+    ck("c674 entry comma", psl::parseEntry("0,25", 1.0, unit674).value == 0.25 ? 1 : 0, 1);
+    ck("c674 entry spaces", psl::parseEntry(" 0.75 ", 1.0, unit674).value == 0.75 ? 1 : 0, 1);
+    auto ec674 = psl::parseEntry("150", 100.0, unit674);
+    ck("c674 entry clamped verdict", ec674.verdict == psl::EntryVerdict::AcceptedClamped ? 1 : 0, 1);
+    ck("c674 entry clamped value", ec674.value == 1.0 ? 1 : 0, 1);
+    ck("c674 entry junk invalid", psl::parseEntry("junk", 1.0, unit674).verdict == psl::EntryVerdict::Invalid ? 1 : 0, 1);
+    ck("c674 entry empty invalid", psl::parseEntry("", 1.0, unit674).verdict == psl::EntryVerdict::Invalid ? 1 : 0, 1);
+    ck("c674 entry trailing junk invalid", psl::parseEntry("0.5x", 1.0, unit674).verdict == psl::EntryVerdict::Invalid ? 1 : 0, 1);
+    ck("c674 entry bad scale invalid", psl::parseEntry("0.5", 0.0, unit674).verdict == psl::EntryVerdict::Invalid ? 1 : 0, 1);
+    /* D3 edit history */
+    psl::EditHistory h674;
+    ck("c674 history valid", h674.valid() ? 1 : 0, 1);
+    ck("c674 history empty", h674.isEmpty() ? 1 : 0, 1);
+    ck("c674 history no current", h674.current().has_value() ? 1 : 0, 0);
+    ck("c674 history undo empty", h674.undo().has_value() ? 1 : 0, 0);
+    h674.recordTransition(1.0, 2.0);
+    ck("c674 transition seeds baseline undo", h674.undoCount(), 1);
+    ck("c674 transition current", h674.current().value_or(-9) == 2.0 ? 1 : 0, 1);
+    h674.recordTransition(2.0, 2.0);
+    ck("c674 no-change transition ignored", h674.undoCount(), 1);
+    h674.push(2.0);
+    ck("c674 duplicate push ignored", h674.undoCount(), 1);
+    h674.recordTransition(2.0, 3.0);
+    ck("c674 second transition undo", h674.undoCount(), 2);
+    ck("c674 undo returns prior", h674.undo().value_or(-9) == 2.0 ? 1 : 0, 1);
+    ck("c674 can redo after undo", h674.canRedo() ? 1 : 0, 1);
+    ck("c674 redo count", h674.redoCount(), 1);
+    ck("c674 redo returns next", h674.redo().value_or(-9) == 3.0 ? 1 : 0, 1);
+    ck("c674 redo at end empty", h674.redo().has_value() ? 1 : 0, 0);
+    h674.undo();
+    h674.push(9.0);
+    ck("c674 push truncates redo", h674.redoCount(), 0);
+    ck("c674 truncated current", h674.current().value_or(-9) == 9.0 ? 1 : 0, 1);
+    psl::EditHistory cap674;
+    for (int i = 0; i <= 60; ++i) cap674.push(i);
+    ck("c674 capacity undo capped 50", cap674.undoCount(), 50);
+    ck("c674 capacity current newest", cap674.current().value_or(-9) == 60.0 ? 1 : 0, 1);
+    for (int i = 0; i < 50; ++i) cap674.undo();
+    ck("c674 oldest retained is 10", cap674.current().value_or(-9) == 10.0 ? 1 : 0, 1);
+    ck("c674 undo exhausted at baseline", cap674.canUndo() ? 1 : 0, 0);
+    psl::EditHistory bad674(0);
+    ck("c674 zero capacity invalid", bad674.valid() ? 1 : 0, 0);
+    bad674.push(1.0);
+    ck("c674 zero capacity inert", bad674.isEmpty() ? 1 : 0, 1);
+    h674.clear();
+    ck("c674 clear empties", h674.isEmpty() ? 1 : 0, 1);
+    ck("c674 clear undo zero", h674.undoCount(), 0);
+    /* D4 consumer aggregate */
+    psl::PrecisionSlider s674(unit674, 0.01, 0.5);
+    ck("c674 slider valid", s674.valid() ? 1 : 0, 1);
+    ck("c674 slider starts default", s674.value() == 0.5 ? 1 : 0, 1);
+    ck("c674 step applied", s674.stepBy(1) == psl::EditVerdict::Applied ? 1 : 0, 1);
+    ck("c674 stepped value", s674.value() == 0.51 ? 1 : 0, 1);
+    ck("c674 undo projection count", s674.undoRedo().undoCount, 1);
+    ck("c674 undo projection enabled", s674.undoRedo().undoEnabled ? 1 : 0, 1);
+    ck("c674 slider undo value", s674.undo().value_or(-9) == 0.5 ? 1 : 0, 1);
+    ck("c674 slider redo value", s674.redo().value_or(-9) == 0.51 ? 1 : 0, 1);
+    ck("c674 entry applied", s674.applyEntry("25", 100.0) == psl::EditVerdict::Applied ? 1 : 0, 1);
+    ck("c674 entry value", s674.value() == 0.25 ? 1 : 0, 1);
+    ck("c674 entry junk refused", s674.applyEntry("junk", 1.0) == psl::EditVerdict::RefusedInvalid ? 1 : 0, 1);
+    ck("c674 reset applied", s674.resetToDefault() == psl::EditVerdict::Applied ? 1 : 0, 1);
+    ck("c674 reset value", s674.value() == 0.5 ? 1 : 0, 1);
+    ck("c674 reset at default nochange", s674.resetToDefault() == psl::EditVerdict::NoChange ? 1 : 0, 1);
+    ck("c674 reset undoable", s674.undo().value_or(-9) == 0.25 ? 1 : 0, 1);
+    s674.redo();
+    s674.beginDrag();
+    s674.dragTo(0.6);
+    s674.dragTo(0.7);
+    ck("c674 drag intermediate no history", s674.undoRedo().undoCount, 3);
+    ck("c674 drag end applied", s674.endDrag() == psl::EditVerdict::Applied ? 1 : 0, 1);
+    ck("c674 drag one transition", s674.undoRedo().undoCount, 4);
+    ck("c674 drag undo to predrag", s674.undo().value_or(-9) == 0.5 ? 1 : 0, 1);
+    s674.setEnabled(false);
+    ck("c674 disabled step refused", s674.stepBy(1) == psl::EditVerdict::RefusedDisabled ? 1 : 0, 1);
+    ck("c674 disabled steppers off", s674.steppers().canIncrease ? 1 : 0, 0);
+    s674.setEnabled(true);
+    cks("c674 status line", s674.statusLine().c_str(),
+        "world.studio.precision_slider_status: undo=3 redo=1 at_default=yes");
+    ck("c674 step zero direction nochange", s674.stepBy(0) == psl::EditVerdict::NoChange ? 1 : 0, 1);
+    ck("c674 invalid slider refused", psl::PrecisionSlider({1.0,0.0},0.01,0.5).valid() ? 1 : 0, 0);
+    s674.teardown();
+    ck("c674 teardown undo zero", s674.undoRedo().undoCount, 0);
+    ck("c674 teardown redo zero", s674.undoRedo().redoCount, 0);
+    /* wiring pins */
+    auto countText674 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    ck("c674 cmake lists policy", countText674(slurp("CMakeLists.txt"), "PrecisionSliderPolicy.h"), 1);
+    ck("c674 stub includes policy", countText674(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/PrecisionSliderPolicy.h\""), 1);
+    ck("c674 harness includes policy", countText674(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/PrecisionSliderPolicy.h\""), 1);
+    ck("c674 doc exists", slurp("docs/C674-PRECISION-SLIDER-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c674 abi cycle rc", lp_c674_precisionslider_constant(1, &v), LP_OK);
+    ck("c674 abi cycle", v, 674);
+    ck("c674 abi capacity rc", lp_c674_precisionslider_constant(3, &v), LP_OK);
+    ck("c674 abi capacity", v, 50);
+    ck("c674 abi bad", lp_c674_precisionslider_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c674 abi null", lp_c674_precisionslider_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c674 abi string rc", lp_c674_precisionslider_string(2, &str), LP_OK);
+    cks("c674 abi string val", str, "shell.studio.undo");
+    ck("c674 abi string bad", lp_c674_precisionslider_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c674 abi decision rc", lp_c674_precisionslider_decision(k, &dd), LP_OK);
+      ck("c674 abi decision", dd, 1); }
+    ck("c674 abi decision bad", lp_c674_precisionslider_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c674 abi plan all", lp_c674_precisionslider_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c674 abi plan all val", dd, 1);
+    ck("c674 abi plan missing", lp_c674_precisionslider_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c674 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
