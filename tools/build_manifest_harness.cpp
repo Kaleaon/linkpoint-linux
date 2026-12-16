@@ -57,6 +57,7 @@
 #include "linkpoint_linux/UiAudioCuePolicy.h"
 #include "linkpoint_linux/UiAudioCueConsumerPolicy.h"
 #include "linkpoint_linux/GroupSnoozeConsumerPolicy.h"
+#include "linkpoint_linux/GroupSnoozeLifecyclePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -5240,7 +5241,7 @@ int main() {
     ck("c669 cmake lists policy", countText669(slurp("CMakeLists.txt"), "GroupSnoozeConsumerPolicy.h"), 1);
     ck("c669 stub includes policy", countText669(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/GroupSnoozeConsumerPolicy.h\""), 1);
     ck("c669 main includes policy", countText669(mainCpp669, "#include \"linkpoint_linux/GroupSnoozeConsumerPolicy.h\""), 1);
-    ck("c669 main constructs consumer", countText669(mainCpp669, "gsc::Consumer groupSnoozeConsumer"), 1);
+    ck("c669 main constructs consumer", countText669(mainCpp669, "gsl::Lifecycle groupSnoozeLifecycle"), 1);
     ck("c669 doc exists", slurp("docs/C669-GROUP-SNOOZE-CONSUMER-PARAMETERS.md").empty() ? 0 : 1, 1);
     int64_t v = 0;
     ck("c669 abi cycle rc", lp_c669_groupsnoozeconsumer_constant(1, &v), LP_OK);
@@ -5264,6 +5265,188 @@ int main() {
     ck("c669 abi plan all val", dd, 1);
     ck("c669 abi plan missing", lp_c669_groupsnoozeconsumer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c669 abi plan missing val", dd, 0);
+  }
+
+
+  { /* c670 group snooze lifecycle */
+    namespace gsl = linkpoint::groupsnoozelifecycle;
+    namespace gsc2 = linkpoint::groupsnoozeconsumer;
+    namespace ua2 = linkpoint::uiaudiocue;
+    const std::string grp = "11111111-2222-3333-4444-555555555555";
+    const std::string grp2 = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const std::string grp3 = "12345678-1234-1234-1234-123456789abc";
+    ck("c670 cycle", gsl::kCycle, 670);
+    ck("c670 decisions", gsl::kDecisions, 4);
+    ck("c670 max wake delay", (long long)gsl::kMaxWakeDelayMs, 3600000);
+    ck("c670 retry base", (long long)gsl::kRetryBaseDelayMs, 1000);
+    ck("c670 retry max", (long long)gsl::kRetryMaxDelayMs, 60000);
+    ck("c670 ok670", gsl::groupSnoozeLifecycleOk670() ? 1 : 0, 1);
+    cks("c670 menu object", gsl::kMenuObjectName, "group_snooze_menu");
+    cks("c670 unsnooze object", gsl::kUnsnoozeObjectName, "group_snooze_unsnooze_action");
+    /* D1 expiry tick */
+    gsl::Lifecycle life;
+    ck("c670 bind", life.consumer.bindAccount("grid", "Avatar", "", 1000) ? 1 : 0, 1);
+    life.consumer.ingest(1, grp, false, false, 1000);
+    life.consumer.ingest(2, grp, false, false, 1000);
+    life.consumer.ingest(3, grp2, false, false, 1000);
+    auto snooze1 = life.snooze(grp, gsc2::kOneHourMs, 1000);
+    ck("c670 snooze queues persist", life.writer.pending() ? 1 : 0, 1);
+    ck("c670 snooze persist plan", snooze1.persist ? 1 : 0, 1);
+    life.snooze(grp2, gsc2::kEightHoursMs, 1000);
+    life.snooze(grp3, gsc2::kIndefiniteMs, 1000);
+    auto early = life.tick(2000);
+    ck("c670 early nothing expired", early.verdict == gsl::TickVerdict::NothingExpired ? 1 : 0, 1);
+    ck("c670 early no cue", early.cue == ua2::Cue::None ? 1 : 0, 1);
+    ck("c670 early has wake", early.hasWake ? 1 : 0, 1);
+    ck("c670 early wake is earliest", (long long)early.nextWakeMs, 1000 + 3600000);
+    ck("c670 wake delay exact under cap", (long long)early.wakeDelayMs, 3599000);
+    auto atExpiry = life.tick(1000 + gsc2::kOneHourMs);
+    ck("c670 expiry verdict", atExpiry.verdict == gsl::TickVerdict::Expired ? 1 : 0, 1);
+    ck("c670 expiry one group", (long long)atExpiry.expiredGroups.size(), 1);
+    cks("c670 expiry group id", atExpiry.expiredGroups.empty() ? "" : atExpiry.expiredGroups[0].c_str(), grp.c_str());
+    ck("c670 resurfaced unread", (long long)atExpiry.resurfacedUnread, 2);
+    ck("c670 resurfaced groups", (long long)atExpiry.groupsWithResurfaced, 1);
+    ck("c670 resurface cue toggle on", atExpiry.cue == ua2::Cue::ToggleOn ? 1 : 0, 1);
+    ck("c670 expiry persists bound", atExpiry.persist ? 1 : 0, 1);
+    ck("c670 expiry persist drops group", atExpiry.persistText.find(grp) == std::string::npos ? 1 : 0, 1);
+    ck("c670 expiry persist keeps others", atExpiry.persistText.find(grp2) != std::string::npos ? 1 : 0, 1);
+    ck("c670 next wake eight hour", (long long)atExpiry.nextWakeMs, 1000 + 28800000);
+    ck("c670 pruned from consumer", life.consumer.isGroupSnoozed(grp, 1000 + gsc2::kOneHourMs) ? 1 : 0, 0);
+    ck("c670 visible resurfaced", (long long)life.consumer.visibleUnread(grp, 1000 + gsc2::kOneHourMs), 2);
+    auto again = life.tick(1000 + gsc2::kOneHourMs);
+    ck("c670 second tick nothing", again.verdict == gsl::TickVerdict::NothingExpired ? 1 : 0, 1);
+    ck("c670 second tick no cue", again.cue == ua2::Cue::None ? 1 : 0, 1);
+    ck("c670 second tick no persist", again.persist ? 1 : 0, 0);
+    auto backwards = life.tick(500);
+    ck("c670 backwards verdict", backwards.verdict == gsl::TickVerdict::ClockWentBackwards ? 1 : 0, 1);
+    ck("c670 backwards no cue", backwards.cue == ua2::Cue::None ? 1 : 0, 1);
+    ck("c670 backwards prunes nothing", (long long)life.consumer.snoozeCount(), 2);
+    auto silent = life.tick(1000 + gsc2::kEightHoursMs);
+    ck("c670 eight-hour expiry verdict", silent.verdict == gsl::TickVerdict::Expired ? 1 : 0, 1);
+    ck("c670 eight-hour resurfaced raw kept", (long long)silent.resurfacedUnread, 1);
+    life.consumer.markRead(grp3);
+    auto indefTick = life.tick(1000 + gsc2::kEightHoursMs + 999999);
+    ck("c670 indefinite never expires", indefTick.verdict == gsl::TickVerdict::NothingExpired ? 1 : 0, 1);
+    ck("c670 indefinite no wake", indefTick.hasWake ? 1 : 0, 0);
+    ck("c670 expired total", (long long)life.expiredTotal, 2);
+    ck("c670 cues raised", (long long)life.cuesRaised, 2);
+    /* unbound expiry: prunes, never persists */
+    gsl::Lifecycle unbound;
+    unbound.snooze(grp, gsc2::kOneHourMs, 1000);
+    auto unboundTick = unbound.tick(1000 + gsc2::kOneHourMs);
+    ck("c670 unbound expiry prunes", unboundTick.verdict == gsl::TickVerdict::Expired ? 1 : 0, 1);
+    ck("c670 unbound expiry no persist", unboundTick.persist ? 1 : 0, 0);
+    ck("c670 unbound writer empty", unbound.writer.pending() ? 1 : 0, 0);
+    /* D2 menu projection */
+    gsl::Lifecycle menu;
+    auto unboundMenu = gsl::menuPlan(menu.consumer, grp, 1000);
+    ck("c670 menu unbound snooze disabled", unboundMenu.snoozeItemsEnabled ? 1 : 0, 0);
+    ck("c670 menu unbound unsnooze disabled", unboundMenu.unsnoozeEnabled ? 1 : 0, 0);
+    ck("c670 menu not snoozed bucket", unboundMenu.bucket == gsl::RemainingBucket::NotSnoozed ? 1 : 0, 1);
+    cks("c670 menu none key", unboundMenu.statusKey, "group.snooze.status.none");
+    menu.consumer.bindAccount("grid", "Avatar", "", 1000);
+    auto boundMenu = gsl::menuPlan(menu.consumer, grp, 1000);
+    ck("c670 menu bound snooze enabled", boundMenu.snoozeItemsEnabled ? 1 : 0, 1);
+    ck("c670 menu bound unsnooze disabled", boundMenu.unsnoozeEnabled ? 1 : 0, 0);
+    menu.snooze(grp, gsc2::kOneHourMs, 1000);
+    auto hourMenu = gsl::menuPlan(menu.consumer, grp, 1000 + 1800000);
+    ck("c670 menu snoozed", hourMenu.snoozed ? 1 : 0, 1);
+    ck("c670 menu unsnooze enabled", hourMenu.unsnoozeEnabled ? 1 : 0, 1);
+    ck("c670 menu under hour bucket", hourMenu.bucket == gsl::RemainingBucket::UnderHour ? 1 : 0, 1);
+    ck("c670 menu remaining honest", (long long)hourMenu.remainingMs, 1800000);
+    cks("c670 menu under hour key", hourMenu.statusKey, "group.snooze.status.under_hour");
+    menu.snooze(grp, gsc2::kEightHoursMs, 1000);
+    ck("c670 menu under eight bucket", gsl::menuPlan(menu.consumer, grp, 2000).bucket == gsl::RemainingBucket::UnderEightHours ? 1 : 0, 1);
+    menu.snooze(grp, gsc2::kIndefiniteMs, 1000);
+    auto indefMenu = gsl::menuPlan(menu.consumer, grp, 2000);
+    ck("c670 menu indefinite bucket", indefMenu.bucket == gsl::RemainingBucket::Indefinite ? 1 : 0, 1);
+    cks("c670 menu indefinite key", indefMenu.statusKey, "group.snooze.status.indefinite");
+    auto invalidMenu = gsl::menuPlan(menu.consumer, "nope", 2000);
+    ck("c670 menu invalid group", invalidMenu.validGroup ? 1 : 0, 0);
+    ck("c670 menu invalid disabled", invalidMenu.snoozeItemsEnabled ? 1 : 0, 0);
+    gsl::Lifecycle staleMenu;
+    staleMenu.consumer.bindAccount("grid", "Avatar", "", 1000);
+    staleMenu.snooze(grp, gsc2::kOneHourMs, 1000);
+    ck("c670 menu expired unpruned not snoozed", gsl::menuPlan(staleMenu.consumer, grp, 1000 + gsc2::kOneHourMs).snoozed ? 1 : 0, 0);
+    /* D3 persist writer */
+    cks("c670 file name", gsl::snoozeFileName("grid", "Avatar").c_str(), "linkpoint-group-snooze-grid-Avatar.properties");
+    cks("c670 file name sanitised", gsl::snoozeFileName("gr/id", "Av Atar!").c_str(), "linkpoint-group-snooze-gr_id-Av_Atar_.properties");
+    ck("c670 file name empty grid refused", gsl::snoozeFileName("", "Avatar").empty() ? 1 : 0, 1);
+    ck("c670 file name empty name refused", gsl::snoozeFileName("grid", "").empty() ? 1 : 0, 1);
+    gsl::PersistWriter writer;
+    ck("c670 writer starts empty", writer.pending() ? 1 : 0, 0);
+    ck("c670 writer empty text refused", (long long)writer.queue(""), 0);
+    auto gen1 = writer.queue("v1-a");
+    ck("c670 writer pending", writer.pending() ? 1 : 0, 1);
+    auto write1 = writer.beginWrite();
+    ck("c670 write plan writes", write1.write ? 1 : 0, 1);
+    cks("c670 write plan text", write1.text.c_str(), "v1-a");
+    ck("c670 write temp same dir", write1.tempInSameDirectory ? 1 : 0, 1);
+    ck("c670 write fsync rename", write1.fsyncBeforeRename ? 1 : 0, 1);
+    auto gen2 = writer.queue("v1-b");
+    ck("c670 supersede counted", (long long)writer.superseded, 1);
+    ck("c670 stale success ignored", writer.complete(gen1, true) ? 1 : 0, 0);
+    ck("c670 stale success keeps pending", writer.pending() ? 1 : 0, 1);
+    ck("c670 failure retained", writer.complete(gen2, false) ? 1 : 0, 1);
+    ck("c670 failure keeps pending", writer.pending() ? 1 : 0, 1);
+    ck("c670 retry count", writer.retryCount(), 1);
+    ck("c670 retry delay doubles", (long long)writer.retryDelayMs(), 2000);
+    writer.complete(gen2, false);
+    ck("c670 retry delay doubles again", (long long)writer.retryDelayMs(), 4000);
+    ck("c670 success clears", writer.complete(gen2, true) ? 1 : 0, 1);
+    ck("c670 success not pending", writer.pending() ? 1 : 0, 0);
+    ck("c670 success resets retries", writer.retryCount(), 0);
+    ck("c670 written counted", (long long)writer.written, 1);
+    ck("c670 failures counted", (long long)writer.failures, 2);
+    ck("c670 complete when empty ignored", writer.complete(gen2, true) ? 1 : 0, 0);
+    gsl::PersistWriter backoff;
+    auto bgen = backoff.queue("x");
+    for (int i = 0; i < 10; i++) backoff.complete(bgen, false);
+    ck("c670 retry delay capped", (long long)backoff.retryDelayMs(), 60000);
+    /* D4 aggregate verbs + teardown */
+    gsl::Lifecycle agg;
+    agg.consumer.bindAccount("grid", "Avatar", "", 1000);
+    agg.snooze(grp, gsc2::kOneHourMs, 1000);
+    ck("c670 agg snooze queued", agg.writer.pending() ? 1 : 0, 1);
+    auto aggGen = agg.writer.generation();
+    agg.unsnooze(grp);
+    ck("c670 agg unsnooze supersedes", agg.writer.generation() > aggGen ? 1 : 0, 1);
+    agg.unsnooze(grp);
+    ck("c670 agg noop unsnooze no queue", (long long)agg.writer.queued, 2);
+    agg.teardown();
+    ck("c670 teardown unbinds", agg.consumer.bound() ? 1 : 0, 0);
+    ck("c670 teardown clears writer", agg.writer.pending() ? 1 : 0, 0);
+    ck("c670 teardown first tick not backwards", agg.tick(10).verdict == gsl::TickVerdict::NothingExpired ? 1 : 0, 1);
+    /* wiring pins */
+    auto countText670 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    std::string mainCpp670 = slurp("src/main.cpp");
+    ck("c670 cmake lists policy", countText670(slurp("CMakeLists.txt"), "GroupSnoozeLifecyclePolicy.h"), 1);
+    ck("c670 stub includes policy", countText670(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/GroupSnoozeLifecyclePolicy.h\""), 1);
+    ck("c670 main includes policy", countText670(mainCpp670, "#include \"linkpoint_linux/GroupSnoozeLifecyclePolicy.h\""), 1);
+    ck("c670 main constructs lifecycle", countText670(mainCpp670, "gsl::Lifecycle groupSnoozeLifecycle"), 1);
+    ck("c670 doc exists", slurp("docs/C670-GROUP-SNOOZE-LIFECYCLE-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c670 abi cycle rc", lp_c670_groupsnoozelifecycle_constant(1, &v), LP_OK);
+    ck("c670 abi cycle", v, 670);
+    ck("c670 abi decisions rc", lp_c670_groupsnoozelifecycle_constant(2, &v), LP_OK);
+    ck("c670 abi decisions", v, 4);
+    ck("c670 abi wake rc", lp_c670_groupsnoozelifecycle_constant(3, &v), LP_OK);
+    ck("c670 abi wake", v, 3600000);
+    ck("c670 abi bad", lp_c670_groupsnoozelifecycle_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c670 abi null", lp_c670_groupsnoozelifecycle_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c670 abi string rc", lp_c670_groupsnoozelifecycle_string(2, &str), LP_OK);
+    cks("c670 abi string val", str, "group_snooze_menu");
+    ck("c670 abi string bad", lp_c670_groupsnoozelifecycle_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c670 abi decision rc", lp_c670_groupsnoozelifecycle_decision(k, &dd), LP_OK);
+      ck("c670 abi decision", dd, 1); }
+    ck("c670 abi decision bad", lp_c670_groupsnoozelifecycle_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c670 abi plan all", lp_c670_groupsnoozelifecycle_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c670 abi plan all val", dd, 1);
+    ck("c670 abi plan missing", lp_c670_groupsnoozelifecycle_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c670 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

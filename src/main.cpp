@@ -69,6 +69,7 @@
 #include "linkpoint_linux/UiAudioCuePolicy.h"
 #include "linkpoint_linux/UiAudioCueConsumerPolicy.h"
 #include "linkpoint_linux/GroupSnoozeConsumerPolicy.h"
+#include "linkpoint_linux/GroupSnoozeLifecyclePolicy.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
 
 int main(int argc, char* argv[]) {
@@ -146,8 +147,13 @@ int main(int argc, char* argv[]) {
     // d03a3008 ungate). Account bind, group panel
     // and base .so group-chat feed are U-66
     // pending: constructed, not faked as live.
-    namespace gsc = linkpoint::groupsnoozeconsumer;
-    [[maybe_unused]] gsc::Consumer groupSnoozeConsumer;
+    namespace gsl = linkpoint::groupsnoozelifecycle;
+    // Cycle 670: snooze lifecycle (expiry tick,
+    // menu projection, atomic persist writer)
+    // wraps the c669 consumer. QTimer wake, group
+    // panel menu and XDG write are U-66 pending:
+    // constructed, not faked as live.
+    [[maybe_unused]] gsl::Lifecycle groupSnoozeLifecycle;
 
     linkpoint::SessionController session;
 
