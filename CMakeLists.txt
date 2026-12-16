@@ -83,6 +83,98 @@ if(LINKPOINT_BASE_DIR)
                 "produced by linkpoint-base)")
         endif()
     endforeach()
+    # ELF/arch + directory-shape gate (cycle 646,
+    # D-C646-1..4): existence alone let a wrong-arch,
+    # truncated, non-ELF, symlinked or empty artifact
+    # through to a link/load failure. The extracted
+    # directory must hold exactly the canonical pair as
+    # regular non-empty files, and the .so ELF header
+    # must be ELF64 little-endian ET_DYN whose e_machine
+    # matches this host (62 = linuxX64, 183 = linuxArm64)
+    # — named at configure time, with or without Qt.
+    file(GLOB _lp_base_entries "${LINKPOINT_BASE_DIR}/*")
+    list(LENGTH _lp_base_entries _lp_base_count)
+    if(NOT _lp_base_count EQUAL 2)
+        message(FATAL_ERROR
+            "linkpoint: LINKPOINT_BASE_DIR=${LINKPOINT_BASE_DIR} "
+            "holds ${_lp_base_count} entries, not exactly the "
+            "canonical pair (cycle 646, D-C646-3)")
+    endif()
+    foreach(_lp_base_entry IN LISTS _lp_base_entries)
+        get_filename_component(_lp_base_name
+            "${_lp_base_entry}" NAME)
+        if(_lp_base_name STREQUAL "liblinkpoint_base.so" OR
+           _lp_base_name STREQUAL "linkpoint_base.h")
+            message(FATAL_ERROR
+                "linkpoint: legacy ${_lp_base_name} in "
+                "LINKPOINT_BASE_DIR is never produced by "
+                "linkpoint-base (cycle 646, D-C646-3)")
+        endif()
+        if(IS_SYMLINK "${_lp_base_entry}" OR
+           IS_DIRECTORY "${_lp_base_entry}")
+            message(FATAL_ERROR
+                "linkpoint: ${_lp_base_name} in "
+                "LINKPOINT_BASE_DIR is not a regular file "
+                "(cycle 646, D-C646-3)")
+        endif()
+        file(SIZE "${_lp_base_entry}" _lp_base_size)
+        if(_lp_base_size EQUAL 0)
+            message(FATAL_ERROR
+                "linkpoint: ${_lp_base_name} in "
+                "LINKPOINT_BASE_DIR is empty "
+                "(cycle 646, D-C646-3)")
+        endif()
+    endforeach()
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+        set(_lp_base_machine "3e00")
+        set(_lp_base_arch "x64 (linuxX64)")
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+        set(_lp_base_machine "b700")
+        set(_lp_base_arch "arm64 (linuxArm64)")
+    else()
+        message(FATAL_ERROR
+            "linkpoint: host processor "
+            "${CMAKE_SYSTEM_PROCESSOR} has no linkpoint-base "
+            "linux artifact; refusing to guess an expected "
+            "e_machine (cycle 646, D-C646-2/4)")
+    endif()
+    string(CONCAT _lp_base_so "${LINKPOINT_BASE_DIR}/" "liblinkpointbase.so")
+    file(READ "${_lp_base_so}" _lp_base_hex HEX LIMIT 64)
+    string(TOLOWER "${_lp_base_hex}" _lp_base_hex)
+    string(LENGTH "${_lp_base_hex}" _lp_base_hex_len)
+    if(NOT _lp_base_hex_len EQUAL 128)
+        message(FATAL_ERROR
+            "linkpoint: base .so is shorter than a 64-byte "
+            "ELF header (cycle 646, D-C646-1 too-short)")
+    endif()
+    string(SUBSTRING "${_lp_base_hex}" 0 8 _lp_elf_magic)
+    string(SUBSTRING "${_lp_base_hex}" 8 2 _lp_elf_class)
+    string(SUBSTRING "${_lp_base_hex}" 10 2 _lp_elf_data)
+    string(SUBSTRING "${_lp_base_hex}" 12 2 _lp_elf_version)
+    string(SUBSTRING "${_lp_base_hex}" 32 4 _lp_elf_type)
+    string(SUBSTRING "${_lp_base_hex}" 36 4 _lp_elf_machine)
+    string(SUBSTRING "${_lp_base_hex}" 104 4 _lp_elf_ehsize)
+    if(NOT _lp_elf_magic STREQUAL "7f454c46" OR
+       NOT _lp_elf_class STREQUAL "02" OR
+       NOT _lp_elf_data STREQUAL "01" OR
+       NOT _lp_elf_version STREQUAL "01" OR
+       NOT _lp_elf_type STREQUAL "0300" OR
+       NOT _lp_elf_ehsize STREQUAL "4000")
+        message(FATAL_ERROR
+            "linkpoint: base .so is not an ELF64 "
+            "little-endian ET_DYN shared object "
+            "(cycle 646, D-C646-1)")
+    endif()
+    if(NOT _lp_elf_machine STREQUAL "${_lp_base_machine}")
+        message(FATAL_ERROR
+            "linkpoint: base .so e_machine=${_lp_elf_machine} "
+            "does not match host ${_lp_base_arch}; extract "
+            "the tarball for this arch "
+            "(cycle 646, D-C646-2 arch-mismatch)")
+    endif()
+    message(STATUS
+        "linkpoint (base): ELF64 ET_DYN e_machine matches "
+        "${_lp_base_arch} (cycle 646)")
 endif()
 
 # --- Qt 6 app ----------------------------------------------------------
@@ -135,7 +227,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/RenderAttemptGatePolicy.h
         include/linkpoint_linux/RenderAttemptConsumerPolicy.h
         include/linkpoint_linux/RenderAttemptSurfacePolicy.h
-        include/linkpoint_linux/BaseReleaseArtifactPolicy.h)
+        include/linkpoint_linux/BaseReleaseArtifactPolicy.h
+        include/linkpoint_linux/BaseArtifactElfPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION

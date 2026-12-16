@@ -64138,6 +64138,11 @@ LpStatus lp_c645_baserelease_constant(int32_t index,int64_t*out);
 LpStatus lp_c645_baserelease_string(int32_t index,const char**out);
 LpStatus lp_c645_baserelease_decision(int32_t kind,int32_t*out);
 LpStatus lp_c645_baserelease_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+/* Mirror cycle 646: base artifact ELF/arch consumption gate (ELF64 LE ET_DYN, e_machine matched, exact-pair dir shape). */
+LpStatus lp_c646_baseelf_constant(int32_t index,int64_t*out);
+LpStatus lp_c646_baseelf_string(int32_t index,const char**out);
+LpStatus lp_c646_baseelf_decision(int32_t kind,int32_t*out);
+LpStatus lp_c646_baseelf_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 
 }
 #endif

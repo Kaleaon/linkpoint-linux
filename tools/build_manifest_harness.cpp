@@ -33,6 +33,7 @@
 #include "linkpoint_linux/RenderAttemptRecoveryPolicy.h"
 #include "linkpoint_linux/RenderAttemptSurfacePolicy.h"
 #include "linkpoint_linux/BaseReleaseArtifactPolicy.h"
+#include "linkpoint_linux/BaseArtifactElfPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
 static void ck(const char* n, long long got, long long want) {
@@ -1785,6 +1786,157 @@ int main() {
     ck("c645 abi plan all val", d, 1);
     ck("c645 abi plan missing", lp_c645_baserelease_plan(1,1,1,1,1,1,1,1,1,0,&d), LP_OK);
     ck("c645 abi plan missing val", d, 0); }
+  /* C646 base artifact ELF/arch consumption gate. */
+  { using namespace linkpoint::baseelf;
+    ck("c646 ok646", baseArtifactElfOk646()?1:0, 1);
+    ck("c646 cycle", kCycle, 646);
+    ck("c646 decisions", kDecisions, 4);
+    ck("c646 header bytes", kElfHeaderBytes, 64);
+    ck("c646 machine x64", kMachineX64, 62);
+    ck("c646 machine arm64", kMachineArm64, 183);
+    ck("c646 type dyn", kTypeDyn, 3);
+    auto mkElf = [](int machine) {
+      static unsigned char b[64];
+      for (int i = 0; i < 64; i++) b[i] = 0;
+      b[0]=0x7f; b[1]='E'; b[2]='L'; b[3]='F';
+      b[4]=2; b[5]=1; b[6]=1; b[16]=3;
+      b[18]=(unsigned char)(machine & 0xff);
+      b[19]=(unsigned char)(machine >> 8);
+      b[52]=64;
+      return parseHeader(b, 64); };
+    const ElfHeader x64 = mkElf(62);
+    const ElfHeader arm = mkElf(183);
+    ck("c646 x64 on x64", (int)validateElf(x64, Arch::X64), (int)Defect::None);
+    ck("c646 arm on arm", (int)validateElf(arm, Arch::Arm64), (int)Defect::None);
+    ck("c646 arm on x64", (int)validateElf(arm, Arch::X64), (int)Defect::ArchMismatch);
+    ck("c646 x64 on arm", (int)validateElf(x64, Arch::Arm64), (int)Defect::ArchMismatch);
+    ck("c646 unknown host", (int)validateElf(x64, Arch::Unknown), (int)Defect::UnknownHost);
+    ck("c646 unknown machine", (int)validateElf(mkElf(40), Arch::X64), (int)Defect::UnknownMachine);
+    ck("c646 riscv machine", (int)validateElf(mkElf(243), Arch::Arm64), (int)Defect::UnknownMachine);
+    ck("c646 machine zero", (int)validateElf(mkElf(0), Arch::X64), (int)Defect::UnknownMachine);
+    ElfHeader h = x64; h.size = 63;
+    ck("c646 too short", (int)validateElf(h, Arch::X64), (int)Defect::TooShort);
+    h = x64; h.size = 0;
+    ck("c646 empty header", (int)validateElf(h, Arch::X64), (int)Defect::TooShort);
+    h = x64; h.magic0 = 0;
+    ck("c646 bad magic0", (int)validateElf(h, Arch::X64), (int)Defect::BadMagic);
+    h = x64; h.magic3 = 'X';
+    ck("c646 bad magic3", (int)validateElf(h, Arch::X64), (int)Defect::BadMagic);
+    h = x64; h.eiClass = 1;
+    ck("c646 32-bit refused", (int)validateElf(h, Arch::X64), (int)Defect::Not64Bit);
+    h = x64; h.eiClass = 0;
+    ck("c646 no class refused", (int)validateElf(h, Arch::X64), (int)Defect::Not64Bit);
+    h = x64; h.eiData = 2;
+    ck("c646 big-endian refused", (int)validateElf(h, Arch::X64), (int)Defect::NotLittleEndian);
+    h = x64; h.eiVersion = 0;
+    ck("c646 bad version", (int)validateElf(h, Arch::X64), (int)Defect::BadVersion);
+    h = x64; h.type = 2;
+    ck("c646 ET_EXEC refused", (int)validateElf(h, Arch::X64), (int)Defect::NotSharedObject);
+    h = x64; h.type = 1;
+    ck("c646 ET_REL refused", (int)validateElf(h, Arch::X64), (int)Defect::NotSharedObject);
+    h = x64; h.ehsize = 52;
+    ck("c646 ehsize 52 refused", (int)validateElf(h, Arch::X64), (int)Defect::BadHeaderSize);
+    h = x64; h.ehsize = 0;
+    ck("c646 ehsize 0 refused", (int)validateElf(h, Arch::X64), (int)Defect::BadHeaderSize);
+    /* Order: earliest broken guarantee named first. */
+    h = arm; h.magic0 = 0;
+    ck("c646 magic before mismatch", (int)validateElf(h, Arch::X64), (int)Defect::BadMagic);
+    h = arm; h.size = 10; h.magic0 = 0;
+    ck("c646 short before magic", (int)validateElf(h, Arch::X64), (int)Defect::TooShort);
+    /* parseHeader field extraction + short-buffer safety. */
+    unsigned char raw[64] = {};
+    raw[0]=0x7f; raw[1]='E'; raw[2]='L'; raw[3]='F';
+    raw[4]=2; raw[5]=1; raw[6]=1; raw[16]=3; raw[18]=183; raw[52]=64;
+    const ElfHeader parsed = parseHeader(raw, 64);
+    ck("c646 parse machine", parsed.machine, 183);
+    ck("c646 parse type", parsed.type, 3);
+    ck("c646 parse ehsize", parsed.ehsize, 64);
+    ck("c646 parse class", parsed.eiClass, 2);
+    const ElfHeader shortParsed = parseHeader(raw, 20);
+    ck("c646 parse short ehsize -1", shortParsed.ehsize, -1);
+    ck("c646 parse null magic -1", parseHeader(nullptr, 0).magic0, -1);
+    /* Arch mapping. */
+    ck("c646 archFor 62", (int)archForMachine(62), (int)Arch::X64);
+    ck("c646 archFor 183", (int)archForMachine(183), (int)Arch::Arm64);
+    ck("c646 archFor 3", (int)archForMachine(3), (int)Arch::Unknown);
+    ck("c646 machineFor x64", machineForArch(Arch::X64), 62);
+    ck("c646 machineFor arm64", machineForArch(Arch::Arm64), 183);
+    ck("c646 machineFor unknown", machineForArch(Arch::Unknown), 0);
+    ck("c646 host x86_64", (int)parseHostArch("x86_64"), (int)Arch::X64);
+    ck("c646 host AMD64", (int)parseHostArch("AMD64"), (int)Arch::X64);
+    ck("c646 host aarch64", (int)parseHostArch("aarch64"), (int)Arch::Arm64);
+    ck("c646 host arm64", (int)parseHostArch("arm64"), (int)Arch::Arm64);
+    ck("c646 host riscv refused", (int)parseHostArch("riscv64"), (int)Arch::Unknown);
+    ck("c646 host empty refused", (int)parseHostArch(""), (int)Arch::Unknown);
+    cks("c646 arch name x64", std::string(archName(Arch::X64)).c_str(), "x64");
+    cks("c646 arch name arm64", std::string(archName(Arch::Arm64)).c_str(), "arm64");
+    cks("c646 defect mismatch name", std::string(defectName(Defect::ArchMismatch)).c_str(), "arch-mismatch");
+    cks("c646 defect short name", std::string(defectName(Defect::TooShort)).c_str(), "too-short");
+    /* Directory shape. */
+    const DirShape good{{true,false,false,4096},{true,false,false,512},2,false};
+    ck("c646 dir good", (int)validateDir(good), (int)Defect::None);
+    DirShape d = good; d.entries = 3;
+    ck("c646 dir extra", (int)validateDir(d), (int)Defect::ExtraEntries);
+    d = good; d.entries = 1;
+    ck("c646 dir one entry", (int)validateDir(d), (int)Defect::ExtraEntries);
+    d = good; d.legacyPresent = true;
+    ck("c646 dir legacy", (int)validateDir(d), (int)Defect::LegacyNames);
+    d = good; d.so.symlink = true;
+    ck("c646 so symlink refused", (int)validateDir(d), (int)Defect::NotRegularFile);
+    d = good; d.header.symlink = true;
+    ck("c646 header symlink refused", (int)validateDir(d), (int)Defect::NotRegularFile);
+    d = good; d.so.directory = true;
+    ck("c646 so directory refused", (int)validateDir(d), (int)Defect::NotRegularFile);
+    d = good; d.so.regularFile = false;
+    ck("c646 so fifo refused", (int)validateDir(d), (int)Defect::NotRegularFile);
+    d = good; d.so.size = 0;
+    ck("c646 so empty refused", (int)validateDir(d), (int)Defect::EmptyFile);
+    d = good; d.header.size = 0;
+    ck("c646 header empty refused", (int)validateDir(d), (int)Defect::EmptyFile);
+    d = good; d.legacyPresent = true; d.entries = 3;
+    ck("c646 legacy before extra", (int)validateDir(d), (int)Defect::LegacyNames);
+    ck("c646 consume good", (int)validateConsume(good, x64, Arch::X64), (int)Defect::None);
+    ck("c646 consume arm good", (int)validateConsume(good, arm, Arch::Arm64), (int)Defect::None);
+    d = good; d.entries = 3;
+    ck("c646 consume dir before elf", (int)validateConsume(d, arm, Arch::X64), (int)Defect::ExtraEntries);
+    /* CMake consumer audit. */
+    const std::string cmk = slurp("CMakeLists.txt");
+    auto countText5 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    ck("c646 cmake lists policy", countText5(cmk, "BaseArtifactElfPolicy.h"), 1);
+    ck("c646 cmake hex read", countText5(cmk, "HEX LIMIT 64"), 1);
+    ck("c646 cmake symlink guard", countText5(cmk, "IS_SYMLINK"), 1);
+    ck("c646 cmake glob pair", countText5(cmk, "_lp_base_count EQUAL 2"), 1);
+    ck("c646 cmake machine x64 hex", countText5(cmk, "\"3e00\""), 1);
+    ck("c646 cmake machine arm hex", countText5(cmk, "\"b700\""), 1);
+    ck("c646 cmake magic hex", countText5(cmk, "7f454c46"), 1);
+    ck("c646 cmake mismatch named", countText5(cmk, "arch-mismatch"), 1);
+    ck("c646 cmake legacy named", countText5(cmk, "legacy ${_lp_base_name}"), 1);
+    ck("c646 cmake unknown host", countText5(cmk, "refusing to guess"), 1);
+    int64_t v = 0;
+    ck("c646 abi cycle rc", lp_c646_baseelf_constant(1, &v), LP_OK);
+    ck("c646 abi cycle", v, 646);
+    ck("c646 abi machine x64 rc", lp_c646_baseelf_constant(3, &v), LP_OK);
+    ck("c646 abi machine x64", v, 62);
+    ck("c646 abi machine arm rc", lp_c646_baseelf_constant(4, &v), LP_OK);
+    ck("c646 abi machine arm", v, 183);
+    ck("c646 abi bad", lp_c646_baseelf_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c646 abi null", lp_c646_baseelf_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c646 abi string rc", lp_c646_baseelf_string(3, &str), LP_OK);
+    cks("c646 abi mismatch name", str, "arch-mismatch");
+    ck("c646 abi string bad", lp_c646_baseelf_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c646 abi decision rc", lp_c646_baseelf_decision(k, &dd), LP_OK);
+      ck("c646 abi decision", dd, 1); }
+    ck("c646 abi decision bad", lp_c646_baseelf_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c646 abi plan all", lp_c646_baseelf_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c646 abi plan all val", dd, 1);
+    ck("c646 abi plan missing", lp_c646_baseelf_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c646 abi plan missing val", dd, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;
