@@ -132,10 +132,9 @@ void SessionController::refreshConnectFailureNotice() {
 }
 
 void SessionController::setReconnectRetry(
-        const reconnectretry::State& next) {
-    const auto plan =
-        reconnectretry::notifyPlan(m_reconnectRetry,
-                                   next);
+        const reconnectretryresolution::State& next) {
+    const auto plan = reconnectretryresolution::
+        notifyPlan(m_reconnectRetry, next);
     if (!plan.any()) {
         m_reconnectRetry = next;
         return;
@@ -146,7 +145,15 @@ void SessionController::setReconnectRetry(
             next.pending());
     if (plan.token)
         emit reconnectRetryTokenChanged(
-            next.pendingToken);
+            next.latch.pendingToken);
+    if (plan.blocked)
+        emit reconnectRetryBlockedChanged(next.blocked);
+    if (plan.outcome)
+        emit reconnectRetryOutcomeChanged(
+            static_cast<int>(next.lastOutcome));
+    if (plan.outcomeToken)
+        emit reconnectRetryOutcomeTokenChanged(
+            next.lastToken);
 }
 
 void SessionController::login(const LoginForm& form) {
@@ -161,7 +168,7 @@ void SessionController::login(const LoginForm& form) {
     // c654 D-C654-3: a new login cancels any pending
     // manual-retry request from the prior session.
     setReconnectRetry(
-        reconnectretry::cancel(m_reconnectRetry));
+        reconnectretryresolution::cancel(m_reconnectRetry));
     refreshConnectFailureNotice();
     setLoginError(QString());
     setBusy(true);
@@ -300,7 +307,7 @@ void SessionController::logout() {
         connectresult::clear(m_connectResult, m_attempt));
     // c654 D-C654-3: no pending retry past logout.
     setReconnectRetry(
-        reconnectretry::cancel(m_reconnectRetry));
+        reconnectretryresolution::cancel(m_reconnectRetry));
     refreshConnectFailureNotice();
     // c647: recovery surface resets with the session --
     // no stale Failed banner over the login dialog.
@@ -409,7 +416,7 @@ void SessionController::applyRecoveryState(
     refreshConnectFailureNotice();
     // c654 D-C654-3: leaving Failed / canRetry
     // withdrawn / a new episode resolves the latch.
-    setReconnectRetry(reconnectretry::observe(
+    setReconnectRetry(reconnectretryresolution::observe(
         m_reconnectRetry, m_connectFailure, next));
     // c649 D-C649-2: Recovered drains held auto-retry
     // reads exactly once as typed dispatch requests;
@@ -443,11 +450,11 @@ void SessionController::retryRecovery() {
     // per episode; duplicate/stale/refused emit
     // nothing. Typed request for the pending base
     // verb (U-66), snapshot untouched.
-    const auto result = reconnectretry::issue(
+    const auto result = reconnectretryresolution::issue(
         m_reconnectRetry, m_connectFailure, cur,
         m_connectFailure.attempt);
     if (result.verdict !=
-        reconnectretry::Verdict::Issued)
+        reconnectretryresolution::IssueVerdict::Issued)
         return;
     setReconnectRetry(result.state);
     emit recoveryRetryRequested(result.token);
@@ -455,10 +462,29 @@ void SessionController::retryRecovery() {
 
 void SessionController::releaseReconnectRetry(
         qint64 token) {
-    // D-C654-3: exact-token release only.
-    setReconnectRetry(
-        reconnectretry::release(m_reconnectRetry,
-                                token));
+    // D-C655-4: the c654 spelling is RefusedRetryable.
+    resolveReconnectRetry(
+        token, static_cast<int>(reconnectretryresolution::
+                                    Outcome::
+                                        RefusedRetryable));
+}
+
+void SessionController::resolveReconnectRetry(
+        qint64 token, int outcome) {
+    namespace rrr = reconnectretryresolution;
+    // D-C655-3: invalid outcome refused untouched.
+    if (!rrr::validOutcome(outcome)) return;
+    const auto o = static_cast<rrr::Outcome>(outcome);
+    const auto result =
+        rrr::resolve(m_reconnectRetry, token, o);
+    if (result.verdict != rrr::ResolveVerdict::Resolved)
+        return;
+    setReconnectRetry(result.state);
+    emit reconnectRetryResolved(
+        token, outcome,
+        QString::fromUtf8(rrr::sourceKey(o).data(),
+                          static_cast<qsizetype>(
+                              rrr::sourceKey(o).size())));
 }
 
 void SessionController::setSession(const SessionInfo& session) {

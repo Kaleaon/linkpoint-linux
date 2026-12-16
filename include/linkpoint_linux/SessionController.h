@@ -25,7 +25,7 @@
 #include "linkpoint_linux/InventoryVerbConsumer.h"
 #include "linkpoint_linux/InventoryVerbLifecyclePolicy.h"
 #include "linkpoint_linux/LoginDialog.h"
-#include "linkpoint_linux/ReconnectRetryTokenPolicy.h"
+#include "linkpoint_linux/ReconnectRetryResolutionPolicy.h"
 
 namespace linkpoint {
 
@@ -181,6 +181,19 @@ class SessionController : public QObject {
     Q_PROPERTY(qint64 reconnectRetryToken
                READ reconnectRetryToken
                NOTIFY reconnectRetryTokenChanged)
+    // Cycle 655 (reconnect-retry resolution): typed
+    // retained consumer outcome + terminal block, so
+    // a late window reads why Retry is disabled.
+    // Outcome is reconnectretryresolution::Outcome.
+    Q_PROPERTY(bool reconnectRetryBlocked
+               READ reconnectRetryBlocked
+               NOTIFY reconnectRetryBlockedChanged)
+    Q_PROPERTY(int reconnectRetryOutcome
+               READ reconnectRetryOutcome
+               NOTIFY reconnectRetryOutcomeChanged)
+    Q_PROPERTY(qint64 reconnectRetryOutcomeToken
+               READ reconnectRetryOutcomeToken
+               NOTIFY reconnectRetryOutcomeTokenChanged)
 
 public:
     explicit SessionController(QObject* parent = nullptr);
@@ -252,7 +265,17 @@ public:
         return m_reconnectRetry.pending();
     }
     qint64 reconnectRetryToken() const {
-        return m_reconnectRetry.pendingToken;
+        return m_reconnectRetry.latch.pendingToken;
+    }
+    bool reconnectRetryBlocked() const {
+        return m_reconnectRetry.blocked;
+    }
+    int reconnectRetryOutcome() const {
+        return static_cast<int>(
+            m_reconnectRetry.lastOutcome);
+    }
+    qint64 reconnectRetryOutcomeToken() const {
+        return m_reconnectRetry.lastToken;
     }
     const SessionInfo& session() const { return m_session; }
 
@@ -302,6 +325,11 @@ public slots:
     // request by its exact token (D-C654-3); a stale
     // token never clears a newer latch.
     void releaseReconnectRetry(qint64 token);
+    // Cycle 655: typed consumer resolution (outcome
+    // is reconnectretryresolution::Outcome as int,
+    // invalid refused untouched, D-C655-3).
+    void resolveReconnectRetry(qint64 token,
+                               int outcome);
     // Cycle 649: submit one inventory verb through
     // the c648 gate + held queue (D-C649-1/2). Verb
     // is inventoryverb::Verb as int, refused when
@@ -357,6 +385,15 @@ signals:
     void recoveryRetryRequested(qint64 token);
     void reconnectRetryPendingChanged(bool pending);
     void reconnectRetryTokenChanged(qint64 token);
+    void reconnectRetryBlockedChanged(bool blocked);
+    void reconnectRetryOutcomeChanged(int outcome);
+    void reconnectRetryOutcomeTokenChanged(
+        qint64 token);
+    // c655: typed resolution (token + outcome int +
+    // catalogue source key), Resolved only.
+    void reconnectRetryResolved(
+        qint64 token, int outcome,
+        const QString& sourceKey);
     void inventoryVerbCapabilityChanged(bool present);
     void heldInventoryVerbCountChanged(int count);
     void inventoryVerbAwaitingUserChanged(bool awaiting);
@@ -401,7 +438,7 @@ private:
     // c654: apply a latch transition with per-field
     // equality NOTIFY (D-C654-4).
     void setReconnectRetry(
-        const reconnectretry::State& next);
+        const reconnectretryresolution::State& next);
     void setLoginError(const QString& error,
                        const QString& code = QString());
 
@@ -428,7 +465,7 @@ private:
     // c653 typed failure notice (D-C653-1..4).
     connectfailurenotice::Notice m_connectFailure;
     // c654 reconnect-retry token latch (D-C654-1..4).
-    reconnectretry::State m_reconnectRetry;
+    reconnectretryresolution::State m_reconnectRetry;
     QString m_loginError;
     QString m_loginErrorCode;  // c633 typed identity
     // Attempt generation (c620): advanced on every

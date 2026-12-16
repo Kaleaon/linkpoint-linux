@@ -41,6 +41,7 @@
 #include "linkpoint_linux/BaseTarballExtractionPolicy.h"
 #include "linkpoint_linux/ConnectFailureNoticePolicy.h"
 #include "linkpoint_linux/ReconnectRetryTokenPolicy.h"
+#include "linkpoint_linux/ReconnectRetryResolutionPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -2053,7 +2054,7 @@ int main() {
     ck("c647 cpp validPhase gate", countText6(scc, "sr::validPhase(phase)"), 1);
     ck("c647 cpp applyAllowed gate", countText6(scc, "sr::applyAllowed(m_loggedIn, ph)"), 1);
     ck("c647 cpp sanitize", countText6(scc, "sr::sanitize("), 1);
-    ck("c647 cpp retryAllowed gate", countText6(scc, "reconnectretry::issue("), 1);
+    ck("c647 cpp retryAllowed gate", countText6(scc, "reconnectretryresolution::issue("), 1);
     ck("c647 cpp logout reset", countText6(scc, "applyRecoveryState(0, 0, 0, true, false)"), 1);
     ck("c647 main retry action", countText6(mn, "session_retry_reconnect"), 1);
     ck("c647 main project", countText6(mn, "auto projectRecovery"), 1);
@@ -3023,6 +3024,155 @@ int main() {
     ck("c654 abi plan all val", dd, 1);
     ck("c654 abi plan missing", lp_c654_reconnectretry_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c654 abi plan missing val", dd, 0); }
+
+
+  { using namespace linkpoint::reconnectretryresolution;
+    namespace cfn = linkpoint::connectfailurenotice;
+    namespace sr = linkpoint::sessionrecovery;
+    ck("c655 ok655", reconnectRetryResolutionOk655()?1:0, 1);
+    ck("c655 cycle", kCycle, 655);
+    ck("c655 decisions", kDecisions, 4);
+    ck("c655 outcome none", (int)Outcome::None, 0);
+    ck("c655 outcome accepted", (int)Outcome::Accepted, 1);
+    ck("c655 outcome retryable", (int)Outcome::RefusedRetryable, 2);
+    ck("c655 outcome terminal", (int)Outcome::RefusedTerminal, 3);
+    ck("c655 valid 1", validOutcome(1)?1:0, 1);
+    ck("c655 valid 3", validOutcome(3)?1:0, 1);
+    ck("c655 valid 0 refused", validOutcome(0)?1:0, 0);
+    ck("c655 valid 4 refused", validOutcome(4)?1:0, 0);
+    ck("c655 valid negative refused", validOutcome(-1)?1:0, 0);
+    State blank;
+    ck("c655 blank not pending", blank.pending()?1:0, 0);
+    ck("c655 blank not blocked", blank.blocked?1:0, 0);
+    ck("c655 blank outcome none", (int)blank.lastOutcome, 0);
+    ck("c655 blank outcome token", blank.lastToken, 0);
+    cfn::Notice exhausted;
+    exhausted.kind = cfn::Kind::RecoveryExhausted;
+    exhausted.attempt = 3;
+    exhausted.code = "recovery_failed";
+    exhausted.retryVisible = true;
+    exhausted.exhausted = true;
+    sr::Snapshot failed{sr::Phase::Failed,3,3,true,true};
+    auto first = issue(blank, exhausted, failed, 3);
+    ck("c655 first issued", (int)first.verdict, 0);
+    ck("c655 first token", first.token, 1);
+    ck("c655 first pending", first.state.pending()?1:0, 1);
+    ck("c655 first outcome cleared", (int)first.state.lastOutcome, 0);
+    ck("c655 first outcome token", first.state.lastToken, 1);
+    ck("c655 duplicate same episode", (int)issue(first.state, exhausted, failed, 3).verdict, 1);
+    cfn::Notice other = exhausted; other.attempt = 4;
+    ck("c655 duplicate other episode no overwrite", (int)issue(first.state, other, failed, 4).verdict, 1);
+    ck("c655 duplicate state unchanged", issue(first.state, other, failed, 4).state==first.state?1:0, 1);
+    ck("c655 stale presented", (int)issue(blank, exhausted, failed, 2).verdict, 3);
+    sr::Snapshot noRetry{sr::Phase::Failed,3,3,true,false};
+    ck("c655 not retryable", (int)issue(blank, exhausted, noRetry, 3).verdict, 2);
+    auto acc = resolve(first.state, 1, Outcome::Accepted);
+    ck("c655 accepted resolved", (int)acc.verdict, 0);
+    ck("c655 accepted keeps pending", acc.state.pending()?1:0, 1);
+    ck("c655 accepted retained", (int)acc.state.lastOutcome, 1);
+    ck("c655 accepted retained token", acc.state.lastToken, 1);
+    ck("c655 accepted re-resolve", (int)resolve(acc.state, 1, Outcome::Accepted).verdict, 4);
+    ck("c655 accepted then refusal refused", (int)resolve(acc.state, 1, Outcome::RefusedRetryable).verdict, 4);
+    ck("c655 accepted refusal unchanged", resolve(acc.state, 1, Outcome::RefusedTerminal).state==acc.state?1:0, 1);
+    sr::Snapshot recon{sr::Phase::Reconnecting,1,3,true,true};
+    ck("c655 observe accepted clears", observe(acc.state, exhausted, recon).pending()?1:0, 0);
+    ck("c655 observe keeps retained", (int)observe(acc.state, exhausted, recon).lastOutcome, 1);
+    auto retryable = resolve(first.state, 1, Outcome::RefusedRetryable);
+    ck("c655 retryable resolved", (int)retryable.verdict, 0);
+    ck("c655 retryable clears", retryable.state.pending()?1:0, 0);
+    ck("c655 retryable not blocked", retryable.state.blocked?1:0, 0);
+    ck("c655 retryable retained", (int)retryable.state.lastOutcome, 2);
+    auto second = issue(retryable.state, exhausted, failed, 3);
+    ck("c655 reissue after retryable", (int)second.verdict, 0);
+    ck("c655 reissue token fresh", second.token, 2);
+    ck("c655 reissue outcome cleared", (int)second.state.lastOutcome, 0);
+    auto term = resolve(second.state, 2, Outcome::RefusedTerminal);
+    ck("c655 terminal resolved", (int)term.verdict, 0);
+    ck("c655 terminal clears", term.state.pending()?1:0, 0);
+    ck("c655 terminal blocked", term.state.blocked?1:0, 1);
+    ck("c655 terminal retained", (int)term.state.lastOutcome, 3);
+    ck("c655 terminal retained token", term.state.lastToken, 2);
+    ck("c655 blocked reissue refused", (int)issue(term.state, exhausted, failed, 3).verdict, 4);
+    ck("c655 blocked mints nothing", issue(term.state, exhausted, failed, 3).token, 0);
+    ck("c655 blocked state unchanged", issue(term.state, exhausted, failed, 3).state==term.state?1:0, 1);
+    ck("c655 blocked other episode issues", (int)issue(term.state, other, failed, 4).verdict, 0);
+    ck("c655 observe same keeps block", observe(term.state, exhausted, failed).blocked?1:0, 1);
+    ck("c655 observe recon lifts block", observe(term.state, exhausted, recon).blocked?1:0, 0);
+    ck("c655 observe noRetry lifts block", observe(term.state, exhausted, noRetry).blocked?1:0, 0);
+    ck("c655 observe other lifts block", observe(term.state, other, failed).blocked?1:0, 0);
+    auto third = issue(observe(term.state, exhausted, recon), exhausted, failed, 3);
+    ck("c655 issue after lift", (int)third.verdict, 0);
+    ck("c655 token after lift fresh", third.token, 3);
+    ck("c655 stale token", (int)resolve(first.state, 9, Outcome::Accepted).verdict, 1);
+    ck("c655 zero token stale", (int)resolve(first.state, 0, Outcome::Accepted).verdict, 1);
+    ck("c655 stale unchanged", resolve(first.state, 9, Outcome::RefusedTerminal).state==first.state?1:0, 1);
+    ck("c655 no pending", (int)resolve(blank, 1, Outcome::Accepted).verdict, 2);
+    ck("c655 invalid none outcome", (int)resolve(first.state, 1, Outcome::None).verdict, 3);
+    ck("c655 invalid cast outcome", (int)resolve(first.state, 1, static_cast<Outcome>(9)).verdict, 3);
+    ck("c655 invalid unchanged", resolve(first.state, 1, Outcome::None).state==first.state?1:0, 1);
+    State ceiling; ceiling.latch.nextSequence = 9223372036854775807LL;
+    ck("c655 sequence ceiling refused", (int)issue(ceiling, exhausted, failed, 3).verdict, 5);
+    ck("c655 ceiling unchanged", issue(ceiling, exhausted, failed, 3).state==ceiling?1:0, 1);
+    State negative; negative.latch.nextSequence = -5;
+    ck("c655 sequence negative refused", (int)issue(negative, exhausted, failed, 3).verdict, 5);
+    auto cancelled = cancel(term.state);
+    ck("c655 cancel clears block", cancelled.blocked?1:0, 0);
+    ck("c655 cancel clears outcome", (int)cancelled.lastOutcome, 0);
+    ck("c655 cancel clears outcome token", cancelled.lastToken, 0);
+    ck("c655 cancel keeps sequence", cancelled.latch.nextSequence, 3);
+    ck("c655 cancel pending clears", cancel(first.state).pending()?1:0, 0);
+    ck("c655 action enabled fresh", actionEnabled(blank, exhausted, failed)?1:0, 1);
+    ck("c655 action disabled pending", actionEnabled(first.state, exhausted, failed)?1:0, 0);
+    ck("c655 action disabled blocked", actionEnabled(term.state, exhausted, failed)?1:0, 0);
+    ck("c655 action disabled noRetry", actionEnabled(blank, exhausted, noRetry)?1:0, 0);
+    cks("c655 name accepted", outcomeName(Outcome::Accepted), "accepted");
+    cks("c655 name retryable", outcomeName(Outcome::RefusedRetryable), "refused_retryable");
+    cks("c655 name terminal", outcomeName(Outcome::RefusedTerminal), "refused_terminal");
+    cks("c655 name none", outcomeName(Outcome::None), "none");
+    ck("c655 key accepted", sourceKey(Outcome::Accepted)=="session.recovery.retry_accepted"?1:0, 1);
+    ck("c655 key retryable", sourceKey(Outcome::RefusedRetryable)=="session.recovery.retry_refused"?1:0, 1);
+    ck("c655 key terminal", sourceKey(Outcome::RefusedTerminal)=="session.recovery.retry_blocked"?1:0, 1);
+    ck("c655 key none empty", sourceKey(Outcome::None).empty()?1:0, 1);
+    auto plan0 = notifyPlan(blank, blank);
+    ck("c655 plan equal none", plan0.any()?1:0, 0);
+    auto plan1 = notifyPlan(blank, first.state);
+    ck("c655 plan pending", plan1.pending?1:0, 1);
+    ck("c655 plan token", plan1.token?1:0, 1);
+    ck("c655 plan outcome token", plan1.outcomeToken?1:0, 1);
+    ck("c655 plan outcome same", plan1.outcome?1:0, 0);
+    auto plan2 = notifyPlan(first.state, term.state);
+    ck("c655 plan blocked", plan2.blocked?1:0, 1);
+    ck("c655 plan outcome", plan2.outcome?1:0, 1);
+    auto countText14 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    ck("c655 cmake lists policy", countText14(slurp("CMakeLists.txt"), "ReconnectRetryResolutionPolicy.h"), 1);
+    ck("c655 stub includes policy", countText14(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/ReconnectRetryResolutionPolicy.h\""), 1);
+    ck("c655 doc exists", countText14(slurp("docs/C655-RECONNECT-RETRY-RESOLUTION-PARAMETERS.md"), "D-C655-4"), 1);
+    ck("c655 controller blocked property", countText14(slurp("include/linkpoint_linux/SessionController.h"), "reconnectRetryBlocked"), 5);
+    ck("c655 controller resolve slot", countText14(slurp("src/SessionController.cpp"), "resolveReconnectRetry"), 2);
+    ck("c655 main gates blocked", countText14(slurp("src/main.cpp"), "reconnectRetryBlocked"), 2);
+    int64_t v = 0;
+    ck("c655 abi cycle rc", lp_c655_reconnectresolution_constant(1, &v), LP_OK);
+    ck("c655 abi cycle", v, 655);
+    ck("c655 abi decisions rc", lp_c655_reconnectresolution_constant(2, &v), LP_OK);
+    ck("c655 abi decisions", v, 4);
+    ck("c655 abi bad", lp_c655_reconnectresolution_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c655 abi null", lp_c655_reconnectresolution_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c655 abi string rc", lp_c655_reconnectresolution_string(2, &str), LP_OK);
+    cks("c655 abi string val", str, "refused_terminal");
+    ck("c655 abi string bad", lp_c655_reconnectresolution_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c655 abi decision rc", lp_c655_reconnectresolution_decision(k, &dd), LP_OK);
+      ck("c655 abi decision", dd, 1); }
+    ck("c655 abi decision bad", lp_c655_reconnectresolution_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c655 abi plan all", lp_c655_reconnectresolution_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c655 abi plan all val", dd, 1);
+    ck("c655 abi plan missing", lp_c655_reconnectresolution_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c655 abi plan missing val", dd, 0); }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
