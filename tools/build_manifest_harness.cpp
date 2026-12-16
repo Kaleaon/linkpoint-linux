@@ -54,6 +54,7 @@
 #include "linkpoint_linux/SnapshotReadyPayloadPolicy.h"
 #include "linkpoint_linux/FlexiblePrimStepPolicy.h"
 #include "linkpoint_linux/FlexiblePrimConsumerPolicy.h"
+#include "linkpoint_linux/UiAudioCuePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -4787,6 +4788,178 @@ int main() {
     ck("c666 abi plan all val", dd, 1);
     ck("c666 abi plan missing", lp_c666_flexiconsumer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c666 abi plan missing val", dd, 0);
+  }
+
+
+  { /* c667 UI audio cue policy */
+    namespace ua = linkpoint::uiaudiocue;
+    using ua::Cue;
+    ck("c667 cycle", ua::kCycle, 667);
+    ck("c667 decisions", ua::kDecisions, 4);
+    ck("c667 cue kinds", ua::kCueKinds, 7);
+    ck("c667 ok667", ua::uiAudioCueOk667() ? 1 : 0, 1);
+    /* D1 semantic cues + toggle direction */
+    ck("c667 none inaudible", ua::isAudible(Cue::None) ? 1 : 0, 0);
+    ck("c667 tap audible", ua::isAudible(Cue::ButtonTap) ? 1 : 0, 1);
+    ck("c667 close audible", ua::isAudible(Cue::DrawerClose) ? 1 : 0, 1);
+    cks("c667 name none", ua::cueName(Cue::None), "none");
+    cks("c667 name tap", ua::cueName(Cue::ButtonTap), "button_tap");
+    cks("c667 name tick", ua::cueName(Cue::SelectionTick), "selection_tick");
+    cks("c667 name tab", ua::cueName(Cue::TabSwitch), "tab_switch");
+    cks("c667 name on", ua::cueName(Cue::ToggleOn), "toggle_on");
+    cks("c667 name off", ua::cueName(Cue::ToggleOff), "toggle_off");
+    cks("c667 name open", ua::cueName(Cue::DrawerOpen), "drawer_open");
+    cks("c667 name close", ua::cueName(Cue::DrawerClose), "drawer_close");
+    ck("c667 toggle on rises", ua::toggleCue(true) == Cue::ToggleOn ? 1 : 0, 1);
+    ck("c667 toggle off falls", ua::toggleCue(false) == Cue::ToggleOff ? 1 : 0, 1);
+    ck("c667 inverted on falls", ua::toggleCue(true, true) == Cue::ToggleOff ? 1 : 0, 1);
+    ck("c667 inverted off rises", ua::toggleCue(false, true) == Cue::ToggleOn ? 1 : 0, 1);
+    ck("c667 mute falls", ua::muteCue(true) == Cue::ToggleOff ? 1 : 0, 1);
+    ck("c667 unmute rises", ua::muteCue(false) == Cue::ToggleOn ? 1 : 0, 1);
+    ck("c667 bell tap", ua::buttonTapCue() == Cue::ButtonTap ? 1 : 0, 1);
+    /* D2 exactly-once surface cues */
+    ck("c667 close affordance semantic", ua::closeAffordanceCue() == Cue::DrawerClose ? 1 : 0, 1);
+    ck("c667 close affordance not tap", ua::closeAffordanceCue() == Cue::ButtonTap ? 1 : 0, 0);
+    ck("c667 open affordance semantic", ua::openAffordanceCue() == Cue::DrawerOpen ? 1 : 0, 1);
+    ua::SurfaceCueGate gate;
+    ck("c667 gate starts closed", gate.isOpen() ? 1 : 0, 0);
+    auto closeClosed = gate.planClose();
+    ck("c667 close closed silent", closeClosed.cue == Cue::None ? 1 : 0, 1);
+    ck("c667 close closed no transition", closeClosed.transitioned ? 1 : 0, 0);
+    auto opened = gate.planOpen();
+    ck("c667 open cue", opened.cue == Cue::DrawerOpen ? 1 : 0, 1);
+    ck("c667 open transitioned", opened.transitioned ? 1 : 0, 1);
+    ck("c667 gate open", gate.isOpen() ? 1 : 0, 1);
+    auto openAgain = gate.planOpen();
+    ck("c667 duplicate open silent", openAgain.cue == Cue::None ? 1 : 0, 1);
+    ck("c667 duplicate open no transition", openAgain.transitioned ? 1 : 0, 0);
+    auto closed = gate.planClose();
+    ck("c667 close cue exactly drawer", closed.cue == Cue::DrawerClose ? 1 : 0, 1);
+    ck("c667 close transitioned", closed.transitioned ? 1 : 0, 1);
+    ck("c667 gate closed", gate.isOpen() ? 1 : 0, 0);
+    ck("c667 duplicate close silent", gate.planClose().cue == Cue::None ? 1 : 0, 1);
+    gate.planOpen();
+    gate.reset();
+    ck("c667 reset closes", gate.isOpen() ? 1 : 0, 0);
+    ck("c667 reset then close silent", gate.planClose().cue == Cue::None ? 1 : 0, 1);
+    ck("c667 reset then open cues", gate.planOpen().cue == Cue::DrawerOpen ? 1 : 0, 1);
+    /* three surfaces independent (quickprefs/phototools/places) */
+    ua::SurfaceCueGate g1, g2, g3;
+    g1.planOpen(); g2.planOpen(); g3.planOpen();
+    ck("c667 surface1 close", g1.planClose().cue == Cue::DrawerClose ? 1 : 0, 1);
+    ck("c667 surface2 still open", g2.isOpen() ? 1 : 0, 1);
+    ck("c667 surface3 close", g3.planClose().cue == Cue::DrawerClose ? 1 : 0, 1);
+    ck("c667 surface2 close", g2.planClose().cue == Cue::DrawerClose ? 1 : 0, 1);
+    /* D3 selection only on change */
+    auto fSame = ua::planSelection(ua::SelectionKind::Filter, 0, 0);
+    ck("c667 filter reselect silent", fSame.cue == Cue::None ? 1 : 0, 1);
+    ck("c667 filter reselect unchanged", fSame.changed ? 1 : 0, 0);
+    ck("c667 filter reselect delivers", fSame.deliverAction ? 1 : 0, 1);
+    auto fNext = ua::planSelection(ua::SelectionKind::Filter, 0, 1);
+    ck("c667 filter change ticks", fNext.cue == Cue::SelectionTick ? 1 : 0, 1);
+    ck("c667 filter change changed", fNext.changed ? 1 : 0, 1);
+    ck("c667 filter change delivers", fNext.deliverAction ? 1 : 0, 1);
+    ck("c667 filter back ticks", ua::planSelection(ua::SelectionKind::Filter, 1, 0).cue == Cue::SelectionTick ? 1 : 0, 1);
+    ck("c667 filter far ticks", ua::planSelection(ua::SelectionKind::Filter, 0, 2).cue == Cue::SelectionTick ? 1 : 0, 1);
+    auto tSame = ua::planSelection(ua::SelectionKind::Tab, 1, 1);
+    ck("c667 tab reselect silent", tSame.cue == Cue::None ? 1 : 0, 1);
+    ck("c667 tab reselect unchanged", tSame.changed ? 1 : 0, 0);
+    ck("c667 tab reselect delivers", tSame.deliverAction ? 1 : 0, 1);
+    auto tNext = ua::planSelection(ua::SelectionKind::Tab, 0, 1);
+    ck("c667 tab change switches", tNext.cue == Cue::TabSwitch ? 1 : 0, 1);
+    ck("c667 tab change changed", tNext.changed ? 1 : 0, 1);
+    ck("c667 tab negative ids", ua::planSelection(ua::SelectionKind::Tab, -1, 0).cue == Cue::TabSwitch ? 1 : 0, 1);
+    /* D4 settings + performer */
+    ua::AudioCueSettings def;
+    ck("c667 default unmuted", def.masterMuted ? 1 : 0, 0);
+    ck("c667 default ui on", def.uiSoundsOn ? 1 : 0, 1);
+    ck("c667 default interaction on", def.uiInteractionSoundsOn ? 1 : 0, 1);
+    ck("c667 default effective", def.effectiveUiOn() ? 1 : 0, 1);
+    ck("c667 default switch enabled", def.interactionSwitchEnabled() ? 1 : 0, 1);
+    ck("c667 default performer enabled", def.performerEnabled() ? 1 : 0, 1);
+    ua::AudioCueSettings noUi = def; noUi.uiSoundsOn = false;
+    ck("c667 ui off ineffective", noUi.effectiveUiOn() ? 1 : 0, 0);
+    ck("c667 ui off switch disabled", noUi.interactionSwitchEnabled() ? 1 : 0, 0);
+    ck("c667 ui off performer disabled", noUi.performerEnabled() ? 1 : 0, 0);
+    ua::AudioCueSettings muted = def; muted.masterMuted = true;
+    ck("c667 muted ineffective", muted.effectiveUiOn() ? 1 : 0, 0);
+    ck("c667 muted switch disabled", muted.interactionSwitchEnabled() ? 1 : 0, 0);
+    ua::AudioCueSettings noInteract = def; noInteract.uiInteractionSoundsOn = false;
+    ck("c667 interaction off effective", noInteract.effectiveUiOn() ? 1 : 0, 1);
+    ck("c667 interaction off switch enabled", noInteract.interactionSwitchEnabled() ? 1 : 0, 1);
+    ck("c667 interaction off performer disabled", noInteract.performerEnabled() ? 1 : 0, 0);
+    ua::Performer perf;
+    ck("c667 perf tap", perf.perform(ua::buttonTapCue()) ? 1 : 0, 1);
+    ck("c667 perf counted", (long long)perf.performed, 1);
+    ck("c667 perf last tap", perf.lastCue == Cue::ButtonTap ? 1 : 0, 1);
+    ck("c667 perf none refused", perf.perform(Cue::None) ? 1 : 0, 0);
+    ck("c667 perf none not counted", (long long)perf.performed, 1);
+    ck("c667 perf none not suppressed", (long long)perf.suppressed, 0);
+    ck("c667 perf dnd on", perf.performToggle(true) ? 1 : 0, 1);
+    ck("c667 perf dnd cue on", perf.lastCue == Cue::ToggleOn ? 1 : 0, 1);
+    ck("c667 perf dnd off", perf.performToggle(false) ? 1 : 0, 1);
+    ck("c667 perf dnd cue off", perf.lastCue == Cue::ToggleOff ? 1 : 0, 1);
+    ck("c667 perf zen on", perf.performToggle(true) ? 1 : 0, 1);
+    ck("c667 perf count so far", (long long)perf.performed, 4);
+    /* mute gate travel */
+    ck("c667 mute audible falling", perf.setMasterMuted(true) ? 1 : 0, 1);
+    ck("c667 mute cue falling", perf.lastCue == Cue::ToggleOff ? 1 : 0, 1);
+    ck("c667 muted tap suppressed", perf.perform(ua::buttonTapCue()) ? 1 : 0, 0);
+    ck("c667 suppressed counted", (long long)perf.suppressed, 1);
+    ck("c667 muted toggle suppressed", perf.performToggle(true) ? 1 : 0, 0);
+    ck("c667 suppressed counted 2", (long long)perf.suppressed, 2);
+    ck("c667 unmute audible rising", perf.setMasterMuted(false) ? 1 : 0, 1);
+    ck("c667 unmute cue rising", perf.lastCue == Cue::ToggleOn ? 1 : 0, 1);
+    ck("c667 tap after unmute", perf.perform(ua::buttonTapCue()) ? 1 : 0, 1);
+    /* interaction gate travel */
+    ck("c667 interaction off falling", perf.setInteractionSounds(false) ? 1 : 0, 1);
+    ck("c667 interaction off cue", perf.lastCue == Cue::ToggleOff ? 1 : 0, 1);
+    ck("c667 interaction off tap suppressed", perf.perform(ua::buttonTapCue()) ? 1 : 0, 0);
+    ck("c667 interaction on rising", perf.setInteractionSounds(true) ? 1 : 0, 1);
+    ck("c667 interaction on cue", perf.lastCue == Cue::ToggleOn ? 1 : 0, 1);
+    /* ui sounds gate travel */
+    ck("c667 ui off falling", perf.setUiSounds(false) ? 1 : 0, 1);
+    ck("c667 ui off switch disabled", perf.settings.interactionSwitchEnabled() ? 1 : 0, 0);
+    ck("c667 ui off tap suppressed", perf.perform(ua::buttonTapCue()) ? 1 : 0, 0);
+    ck("c667 ui on rising", perf.setUiSounds(true) ? 1 : 0, 1);
+    ck("c667 ui on cue", perf.lastCue == Cue::ToggleOn ? 1 : 0, 1);
+    /* gate toggle while another gate closed: silent */
+    ua::Performer perf2;
+    perf2.settings.uiInteractionSoundsOn = false;
+    ck("c667 mute while interaction off silent", perf2.setMasterMuted(true) ? 1 : 0, 0);
+    ck("c667 mute silent suppressed", (long long)perf2.suppressed, 1);
+    ck("c667 unmute while interaction off silent", perf2.setMasterMuted(false) ? 1 : 0, 0);
+    ck("c667 interaction on after mute cycle", perf2.setInteractionSounds(true) ? 1 : 0, 1);
+    /* wiring pins */
+    auto countText667 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    std::string mainCpp667 = slurp("src/main.cpp");
+    ck("c667 cmake lists policy", countText667(slurp("CMakeLists.txt"), "UiAudioCuePolicy.h"), 1);
+    ck("c667 stub includes policy", countText667(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/UiAudioCuePolicy.h\""), 1);
+    ck("c667 main includes policy", countText667(mainCpp667, "#include \"linkpoint_linux/UiAudioCuePolicy.h\""), 1);
+    ck("c667 main constructs performer", countText667(mainCpp667, "uiaudiocue::Performer uiCuePerformer"), 1);
+    ck("c667 doc exists", slurp("docs/C667-UI-AUDIO-CUE-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c667 abi cycle rc", lp_c667_uiaudiocue_constant(1, &v), LP_OK);
+    ck("c667 abi cycle", v, 667);
+    ck("c667 abi decisions rc", lp_c667_uiaudiocue_constant(2, &v), LP_OK);
+    ck("c667 abi decisions", v, 4);
+    ck("c667 abi kinds rc", lp_c667_uiaudiocue_constant(3, &v), LP_OK);
+    ck("c667 abi kinds", v, 7);
+    ck("c667 abi bad", lp_c667_uiaudiocue_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c667 abi null", lp_c667_uiaudiocue_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c667 abi string rc", lp_c667_uiaudiocue_string(2, &str), LP_OK);
+    cks("c667 abi string val", str, "ui.audio.cue");
+    ck("c667 abi string bad", lp_c667_uiaudiocue_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c667 abi decision rc", lp_c667_uiaudiocue_decision(k, &dd), LP_OK);
+      ck("c667 abi decision", dd, 1); }
+    ck("c667 abi decision bad", lp_c667_uiaudiocue_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c667 abi plan all", lp_c667_uiaudiocue_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c667 abi plan all val", dd, 1);
+    ck("c667 abi plan missing", lp_c667_uiaudiocue_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c667 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

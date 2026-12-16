@@ -66,6 +66,7 @@
 #include "linkpoint_linux/SnapshotReadyPayloadPolicy.h"
 #include "linkpoint_linux/FlexiblePrimStepPolicy.h"
 #include "linkpoint_linux/FlexiblePrimConsumerPolicy.h"
+#include "linkpoint_linux/UiAudioCuePolicy.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
 
 int main(int argc, char* argv[]) {
@@ -825,6 +826,12 @@ int main(int argc, char* argv[]) {
     // per prim is U-66 pending; constructed, not
     // faked as live.
     [[maybe_unused]] linkpoint::flexibleprimconsumer::Consumer flexiConsumer;
+    // Cycle 667: UI audio cue performer (semantic
+    // cues, mute inversion, exactly-once surface
+    // close). QSoundEffect playback + base .so
+    // audio settings are U-66 pending; constructed,
+    // not faked as live.
+    [[maybe_unused]] linkpoint::uiaudiocue::Performer uiCuePerformer;
     QAction* prepareImageAction =
         inventoryMenu->addAction(linkpoint::lpTr(
             linkpoint::Strings::kWorld,
