@@ -479,12 +479,61 @@ int main(int argc, char* argv[]) {
             session.inventoryVerbAwaitingUser();
         confirmHeldAction->setEnabled(awaiting);
         discardHeldAction->setEnabled(awaiting);
+        // c650 D-C650-3: name what confirm will fire
+        // (verb label + target), never blind.
+        if (awaiting &&
+            session.heldInventoryVerb() >= 0) {
+            const QString label = linkpoint::lpTr(
+                linkpoint::Strings::kWorld,
+                linkpoint::inventoryverbconsumer::
+                    verbLabel(static_cast<
+                        linkpoint::inventoryverb::Verb>(
+                        session.heldInventoryVerb()))
+                        .data());
+            confirmHeldAction->setText(
+                linkpoint::lpTr(
+                    linkpoint::Strings::kWorld,
+                    "Confirm held inventory action: "
+                    "%1 (%2)")
+                    .arg(label,
+                         session.heldInventoryTarget()));
+        } else {
+            confirmHeldAction->setText(linkpoint::lpTr(
+                linkpoint::Strings::kWorld,
+                "Confirm held inventory action"));
+        }
     };
     QObject::connect(
         &session,
         &linkpoint::SessionController::
             inventoryVerbAwaitingUserChanged,
         &window, [&](bool) { projectHeldInventory(); });
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::
+            heldInventoryVerbChanged,
+        &window, [&](int) { projectHeldInventory(); });
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::
+            heldInventoryTargetChanged,
+        &window,
+        [&](const QString&) { projectHeldInventory(); });
+    // c650 D-C650-4: dispatch/discard clear the stale
+    // typed notice the intent carried.
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::
+            inventoryVerbDispatchRequested,
+        &window, [&](int, const QString&) {
+            inventoryNoticeKey.clear();
+            applyStatus();
+        });
+    QObject::connect(discardHeldAction,
+                     &QAction::triggered, &window, [&] {
+                         inventoryNoticeKey.clear();
+                         applyStatus();
+                     });
     QObject::connect(
         &session,
         &linkpoint::SessionController::inventoryVerbNotice,
@@ -559,10 +608,7 @@ int main(int argc, char* argv[]) {
                                  inventoryMenu->setTitle(linkpoint::lpTr(
                                      linkpoint::Strings::kWorld,
                                      "Inventory"));
-                                 confirmHeldAction->setText(
-                                     linkpoint::lpTr(
-                                         linkpoint::Strings::kWorld,
-                                         "Confirm held inventory action"));
+                                 projectHeldInventory();
                                  discardHeldAction->setText(
                                      linkpoint::lpTr(
                                          linkpoint::Strings::kWorld,
@@ -831,6 +877,8 @@ int main(int argc, char* argv[]) {
                          // Title/status/busy/error already
                          // reset via the owner's NOTIFYs
                          // (c620: no stale error survives).
+                         inventoryNoticeKey.clear();
+                         applyStatus();
                          window.hide();
                          dialog.show();
                      });

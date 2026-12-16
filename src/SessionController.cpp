@@ -311,8 +311,11 @@ void SessionController::applyRecoveryState(
     if (next.phase ==
             sr::Phase::Recovered &&
         cur.phase != sr::Phase::Recovered) {
+        // c650 D-C650-2: drainOnRecovered() only on
+        // proven logged-in + capability.
         const auto drained =
-            m_heldInventoryVerbs.drainOnRecovered();
+            m_heldInventoryVerbs.drainOnRecoveredGated(
+                m_loggedIn, m_inventoryVerbCapability);
         for (const auto& h : drained)
             emit inventoryVerbDispatchRequested(
                 static_cast<int>(h.verb),
@@ -382,10 +385,27 @@ void SessionController::setSession(const SessionInfo& session) {
 
 
 void SessionController::emitHeldInventoryVerbState() {
-    emit heldInventoryVerbCountChanged(
-        heldInventoryVerbCount());
-    emit inventoryVerbAwaitingUserChanged(
-        inventoryVerbAwaitingUser());
+    // c650 D-C650-3: equality-guarded NOTIFY --
+    // unchanged fields never clobber transient
+    // notices (c630 owner rule).
+    const auto next =
+        inventoryverblifecycle::heldState(
+            m_heldInventoryVerbs);
+    const auto plan = inventoryverblifecycle::
+        notifyPlan(m_lastHeldInventoryState, next);
+    m_lastHeldInventoryState = next;
+    if (plan.count)
+        emit heldInventoryVerbCountChanged(next.count);
+    if (plan.awaiting)
+        emit inventoryVerbAwaitingUserChanged(
+            next.awaiting);
+    if (plan.verb)
+        emit heldInventoryVerbChanged(
+            next.oldestAwaitingVerb);
+    if (plan.target)
+        emit heldInventoryTargetChanged(
+            QString::fromStdString(
+                next.oldestAwaitingTarget));
 }
 
 void SessionController::requestInventoryVerb(
@@ -404,15 +424,16 @@ void SessionController::requestInventoryVerb(
     const iv::Plan plan = iv::gate(in);
     const auto action = m_heldInventoryVerbs.submit(
         v, targetKey.toStdString(), plan);
+    // c650 D-C650-1: any submit may supersede a
+    // stale held twin; equality NOTIFY keeps this
+    // silent when nothing actually changed.
+    emitHeldInventoryVerbState();
     if (action ==
         inventoryverbconsumer::QueueAction::DispatchNow) {
         emit inventoryVerbDispatchRequested(verb,
                                             targetKey);
         return;
     }
-    if (action !=
-        inventoryverbconsumer::QueueAction::NotQueued)
-        emitHeldInventoryVerbState();
     emit inventoryVerbNotice(
         static_cast<int>(plan.outcome),
         static_cast<int>(plan.reason),
@@ -438,9 +459,14 @@ void SessionController::confirmHeldInventoryVerb() {
         const int verb = static_cast<int>(h.verb);
         const auto heldVerb = h.verb;
         const std::string heldTarget = h.targetKey;
-        if (m_heldInventoryVerbs.confirm(
-                heldVerb, heldTarget, plan)) {
-            emitHeldInventoryVerbState();
+        // c650 D-C650-2: dropped-expired also moves
+        // held state; notice carries the new reason.
+        const auto outcome =
+            m_heldInventoryVerbs.confirmOutcome(
+                heldVerb, heldTarget, plan);
+        emitHeldInventoryVerbState();
+        if (outcome == inventoryverbconsumer::
+                           ConfirmOutcome::Dispatched) {
             emit inventoryVerbDispatchRequested(verb,
                                                 target);
         } else {

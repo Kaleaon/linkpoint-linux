@@ -37,6 +37,7 @@
 #include "linkpoint_linux/SessionRecoveryPolicy.h"
 #include "linkpoint_linux/InventoryVerbPolicy.h"
 #include "linkpoint_linux/InventoryVerbConsumer.h"
+#include "linkpoint_linux/InventoryVerbLifecyclePolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
 static void ck(const char* n, long long got, long long want) {
@@ -2358,6 +2359,108 @@ int main() {
     ck("c649 abi plan all val", dd, 1);
     ck("c649 abi plan missing", lp_c649_inventoryverbconsumer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c649 abi plan missing val", dd, 0); }
+
+  /* C650 inventory-verb lifecycle. */
+  { using namespace linkpoint::inventoryverblifecycle;
+    namespace ivc = linkpoint::inventoryverbconsumer;
+    namespace iv = linkpoint::inventoryverb;
+    using linkpoint::sessionrecovery::Phase;
+    ck("c650 ok650", inventoryVerbLifecycleOk650()?1:0, 1);
+    ck("c650 cycle", kCycle, 650);
+    ck("c650 decisions", kDecisions, 4);
+    iv::GateInput rec{iv::Verb::GiveItem,true,true,true,true,Phase::Reconnecting,true};
+    iv::GateInput ok = rec; ok.phase = Phase::Idle;
+    iv::GateInput nc = ok; nc.capabilityPresent = false;
+    iv::GateInput lo = ok; lo.loggedIn = false;
+    iv::GateInput bad = rec; bad.argumentsValid = false;
+    iv::GateInput rd = rec; rd.verb = iv::Verb::TaskInventoryRequest;
+    ivc::HeldQueue q;
+    q.submit(iv::Verb::GiveItem,"a",iv::gate(rec));
+    ck("c650 held before dispatch", (int)q.size(), 1);
+    ck("c650 dispatch supersedes", (int)q.submit(iv::Verb::GiveItem,"a",iv::gate(ok)), (int)ivc::QueueAction::DispatchNow);
+    ck("c650 stale twin dropped", (int)q.size(), 0);
+    ck("c650 confirm after dispatch gone", (int)q.confirmOutcome(iv::Verb::GiveItem,"a",iv::gate(ok)), (int)ivc::ConfirmOutcome::NotFound);
+    q.submit(iv::Verb::GiveItem,"a",iv::gate(rec));
+    ck("c650 nocap supersedes", (int)q.submit(iv::Verb::GiveItem,"a",iv::gate(nc)), (int)ivc::QueueAction::NotQueued);
+    ck("c650 nocap twin dropped", (int)q.size(), 0);
+    q.submit(iv::Verb::GiveItem,"a",iv::gate(rec));
+    q.submit(iv::Verb::GiveItem,"b",iv::gate(rec));
+    ck("c650 rejected supersedes own", (int)q.submit(iv::Verb::GiveItem,"a",iv::gate(bad)), (int)ivc::QueueAction::NotQueued);
+    ck("c650 other target kept", (int)q.size(), 1);
+    ck("c650 empty refused", (int)q.submit(iv::Verb::GiveItem,"",iv::gate(rec)), (int)ivc::QueueAction::NotQueued);
+    ck("c650 empty touches nothing", (int)q.size(), 1);
+    ck("c650 confirm kept held", (int)q.confirmOutcome(iv::Verb::GiveItem,"b",iv::gate(rec)), (int)ivc::ConfirmOutcome::KeptHeld);
+    ck("c650 kept size", (int)q.size(), 1);
+    ck("c650 confirm dropped nocap", (int)q.confirmOutcome(iv::Verb::GiveItem,"b",iv::gate(nc)), (int)ivc::ConfirmOutcome::DroppedExpired);
+    ck("c650 dropped size", (int)q.size(), 0);
+    q.submit(iv::Verb::GiveItem,"b",iv::gate(rec));
+    ck("c650 confirm dropped loggedout", (int)q.confirmOutcome(iv::Verb::GiveItem,"b",iv::gate(lo)), (int)ivc::ConfirmOutcome::DroppedExpired);
+    q.submit(iv::Verb::TaskInventoryRequest,"t",iv::gate(rd));
+    ck("c650 confirm not awaiting", (int)q.confirmOutcome(iv::Verb::TaskInventoryRequest,"t",iv::gate(ok)), (int)ivc::ConfirmOutcome::NotAwaiting);
+    ck("c650 drain gated nocap", (int)q.drainOnRecoveredGated(true,false).size(), 0);
+    ck("c650 drain gated kept", (int)q.size(), 1);
+    ck("c650 drain gated loggedout", (int)q.drainOnRecoveredGated(false,true).size(), 0);
+    ck("c650 drain gated ok", (int)q.drainOnRecoveredGated(true,true).size(), 1);
+    ck("c650 drain empties", (int)q.size(), 0);
+    q.submit(iv::Verb::GiveItem,"a",iv::gate(rec));
+    q.submit(iv::Verb::NotecardSave,"n",iv::gate(rec));
+    HeldState hs = heldState(q);
+    ck("c650 state count", hs.count, 2);
+    ck("c650 state awaiting", hs.awaiting?1:0, 1);
+    ck("c650 state oldest verb", hs.oldestAwaitingVerb, (int)iv::Verb::GiveItem);
+    ck("c650 state oldest target", hs.oldestAwaitingTarget=="a"?1:0, 1);
+    ck("c650 notify identical quiet", notifyPlan(hs,hs).any()?1:0, 0);
+    HeldState hs2 = hs; hs2.count = 1;
+    NotifyPlan np = notifyPlan(hs,hs2);
+    ck("c650 notify count only", (np.count&&!np.awaiting&&!np.verb&&!np.target)?1:0, 1);
+    HeldState empty;
+    ck("c650 empty verb -1", empty.oldestAwaitingVerb, -1);
+    NotifyPlan np2 = notifyPlan(hs,empty);
+    ck("c650 notify all", (np2.count&&np2.awaiting&&np2.verb&&np2.target)?1:0, 1);
+    ck("c650 clears dispatch", clearsNotice(NoticeEvent::Dispatch)?1:0, 1);
+    ck("c650 clears discard", clearsNotice(NoticeEvent::Discard)?1:0, 1);
+    ck("c650 clears session end", clearsNotice(NoticeEvent::SessionEnd)?1:0, 1);
+    ck("c650 keeps kept-held", clearsNotice(NoticeEvent::KeptHeld)?1:0, 0);
+    ck("c650 keeps dropped", clearsNotice(NoticeEvent::DroppedExpired)?1:0, 0);
+    ck("c650 keeps queued", clearsNotice(NoticeEvent::Queued)?1:0, 0);
+    auto countText9 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    const std::string sch = slurp("include/linkpoint_linux/SessionController.h");
+    const std::string scc = slurp("src/SessionController.cpp");
+    const std::string mn = slurp("src/main.cpp");
+    ck("c650 cmake lists lifecycle", countText9(slurp("CMakeLists.txt"), "InventoryVerbLifecyclePolicy.h"), 1);
+    ck("c650 stub includes lifecycle", countText9(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/InventoryVerbLifecyclePolicy.h\""), 1);
+    ck("c650 doc exists", countText9(slurp("docs/C650-INVENTORY-VERB-LIFECYCLE-PARAMETERS.md"), "D-C650-4"), 1);
+    ck("c650 prop verb", countText9(sch, "Q_PROPERTY(int heldInventoryVerb\n"), 1);
+    ck("c650 prop target", countText9(sch, "Q_PROPERTY(QString heldInventoryTarget"), 1);
+    ck("c650 cpp confirmOutcome", countText9(scc, "confirmOutcome("), 1);
+    ck("c650 cpp gated drain", countText9(scc, "drainOnRecoveredGated("), 1);
+    ck("c650 cpp notifyPlan", countText9(scc, "notifyPlan(m_lastHeldInventoryState"), 1);
+    ck("c650 main named confirm", countText9(mn, "Confirm held inventory action: "), 1);
+    ck("c650 main clears notice", countText9(mn, "inventoryNoticeKey.clear()"), 3);
+    int64_t v = 0;
+    ck("c650 abi cycle rc", lp_c650_inventoryverblifecycle_constant(1, &v), LP_OK);
+    ck("c650 abi cycle", v, 650);
+    ck("c650 abi decisions rc", lp_c650_inventoryverblifecycle_constant(2, &v), LP_OK);
+    ck("c650 abi decisions", v, 4);
+    ck("c650 abi bad", lp_c650_inventoryverblifecycle_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c650 abi null", lp_c650_inventoryverblifecycle_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c650 abi string rc", lp_c650_inventoryverblifecycle_string(3, &str), LP_OK);
+    cks("c650 abi string val", str, "heldInventoryVerb");
+    ck("c650 abi string bad", lp_c650_inventoryverblifecycle_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c650 abi decision rc", lp_c650_inventoryverblifecycle_decision(k, &dd), LP_OK);
+      ck("c650 abi decision", dd, 1); }
+    ck("c650 abi decision bad", lp_c650_inventoryverblifecycle_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c650 abi plan all", lp_c650_inventoryverblifecycle_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c650 abi plan all val", dd, 1);
+    ck("c650 abi plan missing", lp_c650_inventoryverblifecycle_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c650 abi plan missing val", dd, 0); }
+
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;

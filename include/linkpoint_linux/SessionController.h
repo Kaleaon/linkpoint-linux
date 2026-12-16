@@ -21,6 +21,7 @@
 #include <QString>
 
 #include "linkpoint_linux/InventoryVerbConsumer.h"
+#include "linkpoint_linux/InventoryVerbLifecyclePolicy.h"
 #include "linkpoint_linux/LoginDialog.h"
 
 namespace linkpoint {
@@ -130,6 +131,15 @@ class SessionController : public QObject {
     Q_PROPERTY(bool inventoryVerbAwaitingUser
                READ inventoryVerbAwaitingUser
                NOTIFY inventoryVerbAwaitingUserChanged)
+    // Cycle 650 (D-C650-3): oldest awaiting identity
+    // so confirm/discard are never blind; -1/empty
+    // when nothing awaits the user.
+    Q_PROPERTY(int heldInventoryVerb
+               READ heldInventoryVerb
+               NOTIFY heldInventoryVerbChanged)
+    Q_PROPERTY(QString heldInventoryTarget
+               READ heldInventoryTarget
+               NOTIFY heldInventoryTargetChanged)
 
 public:
     explicit SessionController(QObject* parent = nullptr);
@@ -169,6 +179,17 @@ public:
     }
     bool inventoryVerbAwaitingUser() const {
         return m_heldInventoryVerbs.anyAwaitingUser();
+    }
+    int heldInventoryVerb() const {
+        return inventoryverblifecycle::heldState(
+                   m_heldInventoryVerbs)
+            .oldestAwaitingVerb;
+    }
+    QString heldInventoryTarget() const {
+        return QString::fromStdString(
+            inventoryverblifecycle::heldState(
+                m_heldInventoryVerbs)
+                .oldestAwaitingTarget);
     }
     const SessionInfo& session() const { return m_session; }
 
@@ -267,6 +288,9 @@ signals:
     void inventoryVerbCapabilityChanged(bool present);
     void heldInventoryVerbCountChanged(int count);
     void inventoryVerbAwaitingUserChanged(bool awaiting);
+    void heldInventoryVerbChanged(int verb);
+    void heldInventoryTargetChanged(
+        const QString& target);
     // c649: typed notice (inventoryverb Outcome/
     // Reason/Disposition as ints + source key);
     // main projects catalogue text at render time.
@@ -297,6 +321,10 @@ private:
     bool m_inventoryVerbCapability = false;
     inventoryverbconsumer::HeldQueue
         m_heldInventoryVerbs;
+    // c650 D-C650-3: last emitted held state;
+    // NOTIFY only fields that changed.
+    inventoryverblifecycle::HeldState
+        m_lastHeldInventoryState;
     void emitHeldInventoryVerbState();
     QString m_loginError;
     QString m_loginErrorCode;  // c633 typed identity

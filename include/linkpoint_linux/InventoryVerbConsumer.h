@@ -139,6 +139,14 @@ struct HeldIntent {
   bool awaitingUser = false;  /* reconfirm/verify/manual */
 };
 
+enum class ConfirmOutcome {
+  Dispatched = 0,
+  KeptHeld = 1,
+  DroppedExpired = 2,
+  NotAwaiting = 3,
+  NotFound = 4,
+};
+
 class HeldQueue {
  public:
   /* Submit one gated plan. Dispatch releases at once;
@@ -147,10 +155,18 @@ class HeldQueue {
   QueueAction submit(iv::Verb verb,
                      std::string targetKey,
                      const iv::Plan& plan) {
-    if (plan.outcome == iv::Outcome::Dispatch)
-      return QueueAction::DispatchNow;
-    if (!queueable(plan.disposition))
-      return QueueAction::NotQueued;
+    // c650 D-C650-1: empty identity refused, touches
+    // nothing; latest submit owns the lifecycle --
+    // Dispatch / non-queueable drops any stale held
+    // twin (a surviving twin would double-fire).
+    if (targetKey.empty()) return QueueAction::NotQueued;
+    if (plan.outcome == iv::Outcome::Dispatch ||
+        !queueable(plan.disposition)) {
+      discard(verb, targetKey);
+      return plan.outcome == iv::Outcome::Dispatch
+                 ? QueueAction::DispatchNow
+                 : QueueAction::NotQueued;
+    }
     for (auto& h : m_held) {
       if (h.verb == verb && h.targetKey == targetKey) {
         h.disposition = plan.disposition;
@@ -192,6 +208,14 @@ class HeldQueue {
     return out;
   }
 
+  /* c650 D-C650-2: drain only on proven logged-in
+   * + capability; otherwise queue untouched. */
+  std::vector<HeldIntent> drainOnRecoveredGated(
+      bool loggedIn, bool capabilityPresent) {
+    if (!loggedIn || !capabilityPresent) return {};
+    return drainOnRecovered();
+  }
+
   /* Confirm one awaiting intent through a fresh gate
    * plan: only Dispatch releases it. */
   bool confirm(iv::Verb verb,
@@ -203,15 +227,42 @@ class HeldQueue {
           it->targetKey == targetKey) {
         if (!it->awaitingUser) return false;
         if (regate.outcome != iv::Outcome::Dispatch) {
-          if (queueable(regate.disposition))
+          if (queueable(regate.disposition)) {
             it->disposition = regate.disposition;
-          return false;  /* still held, new reason */
+            return false;  /* still held, new reason */
+          }
+          // c650 D-C650-2: capability lost / logged
+          // out / rejected -- intent expires, never
+          // loops awaiting a verb that cannot fire.
+          m_held.erase(it);
+          return false;
         }
         m_held.erase(it);
         return true;
       }
     }
     return false;
+  }
+
+  /* c650 D-C650-2: typed confirm outcome. */
+  ConfirmOutcome confirmOutcome(
+      iv::Verb verb, const std::string& targetKey,
+      const iv::Plan& regate) {
+    bool found = false;
+    bool awaiting = false;
+    for (const auto& h : m_held)
+      if (h.verb == verb && h.targetKey == targetKey) {
+        found = true;
+        awaiting = h.awaitingUser;
+      }
+    if (!found) return ConfirmOutcome::NotFound;
+    if (!awaiting) return ConfirmOutcome::NotAwaiting;
+    if (confirm(verb, targetKey, regate))
+      return ConfirmOutcome::Dispatched;
+    for (const auto& h : m_held)
+      if (h.verb == verb && h.targetKey == targetKey)
+        return ConfirmOutcome::KeptHeld;
+    return ConfirmOutcome::DroppedExpired;
   }
 
   bool discard(iv::Verb verb,
