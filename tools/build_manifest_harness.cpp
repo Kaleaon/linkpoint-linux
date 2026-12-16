@@ -38,6 +38,7 @@
 #include "linkpoint_linux/InventoryVerbPolicy.h"
 #include "linkpoint_linux/InventoryVerbConsumer.h"
 #include "linkpoint_linux/InventoryVerbLifecyclePolicy.h"
+#include "linkpoint_linux/BaseTarballExtractionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
 static void ck(const char* n, long long got, long long want) {
@@ -2460,6 +2461,204 @@ int main() {
     ck("c650 abi plan all val", dd, 1);
     ck("c650 abi plan missing", lp_c650_inventoryverblifecycle_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c650 abi plan missing val", dd, 0); }
+
+  /* C651 base tarball pre-extraction gate. */
+  { using namespace linkpoint::basetarball;
+    ck("c651 ok651", baseTarballExtractionOk651()?1:0, 1);
+    ck("c651 cycle", kCycle, 651);
+    ck("c651 decisions", kDecisions, 4);
+    ck("c651 so cap mib", (long long)(kMaxSoBytes/1048576), 512);
+    ck("c651 header cap mib", (long long)(kMaxHeaderBytes/1048576), 32);
+    ck("c651 total cap mib", (long long)(kMaxTotalBytes/1048576), 544);
+    auto mem = [](const char* n, MemberKind k, std::uint64_t sz,
+                  std::uint32_t mode, const char* lt = "") {
+      return Member{n, k, sz, mode, lt}; };
+    const Member so = mem("liblinkpointbase.so", MemberKind::Regular, 1048576, 0755);
+    const Member hdr = mem("liblinkpointbase_api.h", MemberKind::Regular, 4096, 0644);
+    ck("c651 good pair", (int)validateMembers({so, hdr}), (int)Defect::None);
+    ck("c651 dot-slash pair", (int)validateMembers(
+        {mem("./liblinkpointbase.so", MemberKind::Regular, 10, 0755),
+         mem("./liblinkpointbase_api.h", MemberKind::Regular, 10, 0644)}),
+       (int)Defect::None);
+    ck("c651 reversed pair", (int)validateMembers({hdr, so}), (int)Defect::None);
+    ck("c651 empty archive", (int)validateMembers({}), (int)Defect::EmptyArchive);
+    ck("c651 too many", (int)validateMembers({so, hdr, so}), (int)Defect::TooManyMembers);
+    ck("c651 missing header", (int)validateMembers({so}), (int)Defect::MissingCanonical);
+    ck("c651 duplicate so", (int)validateMembers({so, so}), (int)Defect::DuplicateEntry);
+    ck("c651 unexpected", (int)validateMembers(
+        {so, mem("README", MemberKind::Regular, 10, 0644)}),
+       (int)Defect::UnexpectedEntry);
+    ck("c651 legacy so", (int)validateMembers(
+        {mem("liblinkpoint_base.so", MemberKind::Regular, 10, 0755), hdr}),
+       (int)Defect::LegacyNames);
+    ck("c651 legacy header", (int)validateMembers(
+        {so, mem("linkpoint_base.h", MemberKind::Regular, 10, 0644)}),
+       (int)Defect::LegacyNames);
+    ck("c651 traversal", (int)validateMembers(
+        {mem("../liblinkpointbase.so", MemberKind::Regular, 10, 0755), hdr}),
+       (int)Defect::UnsafePath);
+    ck("c651 absolute", (int)validateMembers(
+        {mem("/liblinkpointbase.so", MemberKind::Regular, 10, 0755), hdr}),
+       (int)Defect::UnsafePath);
+    ck("c651 backslash", (int)validateMembers(
+        {mem("..\\liblinkpointbase.so", MemberKind::Regular, 10, 0755), hdr}),
+       (int)Defect::UnsafePath);
+    ck("c651 double slash", (int)validateMembers(
+        {mem(".//liblinkpointbase.so", MemberKind::Regular, 10, 0755), hdr}),
+       (int)Defect::UnsafePath);
+    ck("c651 trailing slash", (int)validateMembers(
+        {mem("liblinkpointbase.so/", MemberKind::Regular, 10, 0755), hdr}),
+       (int)Defect::UnsafePath);
+    ck("c651 double dot-slash", (int)validateMembers(
+        {mem("././liblinkpointbase.so", MemberKind::Regular, 10, 0755), hdr}),
+       (int)Defect::UnsafePath);
+    ck("c651 bare dotdot", (int)validateMembers(
+        {mem("..", MemberKind::Regular, 10, 0755), hdr}),
+       (int)Defect::UnsafePath);
+    ck("c651 nested", (int)validateMembers(
+        {mem("lib/liblinkpointbase.so", MemberKind::Regular, 10, 0755), hdr}),
+       (int)Defect::NestedPath);
+    ck("c651 nested dot-slash", (int)validateMembers(
+        {mem("./lib/liblinkpointbase.so", MemberKind::Regular, 10, 0755), hdr}),
+       (int)Defect::NestedPath);
+    for (MemberKind k : {MemberKind::Directory, MemberKind::Symlink,
+                         MemberKind::Hardlink, MemberKind::Device,
+                         MemberKind::Fifo, MemberKind::Other})
+      ck("c651 non-regular", (int)validateMembers(
+          {mem("liblinkpointbase.so", k, 10, 0755), hdr}),
+         (int)Defect::NonRegularMember);
+    ck("c651 link target", (int)validateMembers(
+        {mem("liblinkpointbase.so", MemberKind::Regular, 10, 0755, "/etc/passwd"), hdr}),
+       (int)Defect::LinkTargetPresent);
+    ck("c651 setuid", (int)validateMembers(
+        {mem("liblinkpointbase.so", MemberKind::Regular, 10, 04755), hdr}),
+       (int)Defect::PrivilegedMode);
+    ck("c651 setgid", (int)validateMembers(
+        {mem("liblinkpointbase.so", MemberKind::Regular, 10, 02755), hdr}),
+       (int)Defect::PrivilegedMode);
+    ck("c651 sticky", (int)validateMembers(
+        {so, mem("liblinkpointbase_api.h", MemberKind::Regular, 10, 01644)}),
+       (int)Defect::PrivilegedMode);
+    ck("c651 world-writable so", (int)validateMembers(
+        {mem("liblinkpointbase.so", MemberKind::Regular, 10, 0777), hdr}),
+       (int)Defect::WorldWritable);
+    ck("c651 world-writable header", (int)validateMembers(
+        {so, mem("liblinkpointbase_api.h", MemberKind::Regular, 10, 0666)}),
+       (int)Defect::WorldWritable);
+    ck("c651 executable header", (int)validateMembers(
+        {so, mem("liblinkpointbase_api.h", MemberKind::Regular, 10, 0755)}),
+       (int)Defect::ExecutableHeader);
+    ck("c651 executable so ok", (int)validateMembers(
+        {mem("liblinkpointbase.so", MemberKind::Regular, 10, 0700), hdr}),
+       (int)Defect::None);
+    ck("c651 empty so", (int)validateMembers(
+        {mem("liblinkpointbase.so", MemberKind::Regular, 0, 0755), hdr}),
+       (int)Defect::EmptyMember);
+    ck("c651 empty header", (int)validateMembers(
+        {so, mem("liblinkpointbase_api.h", MemberKind::Regular, 0, 0644)}),
+       (int)Defect::EmptyMember);
+    ck("c651 oversize so", (int)validateMembers(
+        {mem("liblinkpointbase.so", MemberKind::Regular, kMaxSoBytes + 1, 0755), hdr}),
+       (int)Defect::OversizeMember);
+    ck("c651 so at cap ok", (int)validateMembers(
+        {mem("liblinkpointbase.so", MemberKind::Regular, kMaxSoBytes, 0755), hdr}),
+       (int)Defect::None);
+    ck("c651 oversize header", (int)validateMembers(
+        {so, mem("liblinkpointbase_api.h", MemberKind::Regular, kMaxHeaderBytes + 1, 0644)}),
+       (int)Defect::OversizeMember);
+    ck("c651 header at cap ok", (int)validateMembers(
+        {so, mem("liblinkpointbase_api.h", MemberKind::Regular, kMaxHeaderBytes, 0644)}),
+       (int)Defect::None);
+    cks("c651 defect name unsafe", std::string(defectName(Defect::UnsafePath)).c_str(), "unsafe-path");
+    cks("c651 defect name nonregular", std::string(defectName(Defect::NonRegularMember)).c_str(), "non-regular-member");
+    cks("c651 defect name oversize", std::string(defectName(Defect::OversizeMember)).c_str(), "oversize-member");
+    const std::string dig(64, 'a');
+    const std::string tar = "linkpoint-base-0.1.0-linux-x64.tar.gz";
+    ck("c651 sums ok", (int)verifyChecksumFile(dig + "  " + tar + "\n", tar, dig),
+       (int)ChecksumVerdict::Ok);
+    ck("c651 sums uppercase ok", (int)verifyChecksumFile(
+        std::string(64, 'A') + "  " + tar + "\n", tar, dig),
+       (int)ChecksumVerdict::Ok);
+    ck("c651 sums binary marker", (int)verifyChecksumFile(
+        dig + " *" + tar + "\n", tar, dig), (int)ChecksumVerdict::Ok);
+    ck("c651 sums missing", (int)verifyChecksumFile(
+        dig + "  other.tar.gz\n", tar, dig), (int)ChecksumVerdict::MissingEntry);
+    ck("c651 sums duplicate", (int)verifyChecksumFile(
+        dig + "  " + tar + "\n" + dig + "  " + tar + "\n", tar, dig),
+       (int)ChecksumVerdict::DuplicateEntry);
+    ck("c651 sums malformed entry", (int)verifyChecksumFile(
+        "abc  " + tar + "\n", tar, dig), (int)ChecksumVerdict::MalformedEntry);
+    ck("c651 sums mismatch", (int)verifyChecksumFile(
+        std::string(64, 'b') + "  " + tar + "\n", tar, dig),
+       (int)ChecksumVerdict::DigestMismatch);
+    ck("c651 sums crlf refused", (int)verifyChecksumFile(
+        dig + "  " + tar + "\r\n", tar, dig), (int)ChecksumVerdict::MalformedFile);
+    ck("c651 sums blank interior", (int)verifyChecksumFile(
+        dig + "  " + tar + "\n\n" + dig + "  other.tar.gz\n", tar, dig),
+       (int)ChecksumVerdict::MalformedFile);
+    ck("c651 sums other ignored", (int)verifyChecksumFile(
+        dig + "  other.tar.gz\n" + dig + "  " + tar + "\n", tar, dig),
+       (int)ChecksumVerdict::Ok);
+    ck("c651 sums no trailing nl", (int)verifyChecksumFile(
+        dig + "  " + tar, tar, dig), (int)ChecksumVerdict::Ok);
+    ck("c651 sums bad computed", (int)verifyChecksumFile(
+        dig + "  " + tar + "\n", tar, "abc"), (int)ChecksumVerdict::MalformedFile);
+    cks("c651 verdict name ok", std::string(checksumVerdictName(ChecksumVerdict::Ok)).c_str(), "ok");
+    cks("c651 verdict name dup", std::string(checksumVerdictName(ChecksumVerdict::DuplicateEntry)).c_str(), "duplicate-entry");
+    const StagingState ready{true, true, true, true, false, false};
+    ck("c651 plan ready", (int)planExtraction({so, hdr}, ready),
+       (int)ExtractPlan::ExtractToStaging);
+    StagingState s = ready; s.checksumVerified = false;
+    ck("c651 plan checksum", (int)planExtraction({so, hdr}, s),
+       (int)ExtractPlan::ChecksumUnverified);
+    s = ready; s.attestationVerified = false;
+    ck("c651 plan attestation", (int)planExtraction({so, hdr}, s),
+       (int)ExtractPlan::AttestationUnverified);
+    ck("c651 plan members refused", (int)planExtraction({so}, ready),
+       (int)ExtractPlan::MembersRefused);
+    s = ready; s.stagingSymlink = true;
+    ck("c651 plan staging symlink", (int)planExtraction({so, hdr}, s),
+       (int)ExtractPlan::StagingIsSymlink);
+    s = ready; s.stagingFresh = false;
+    ck("c651 plan staging not fresh", (int)planExtraction({so, hdr}, s),
+       (int)ExtractPlan::StagingNotFresh);
+    s = ready; s.stagingEmpty = false;
+    ck("c651 plan staging not empty", (int)planExtraction({so, hdr}, s),
+       (int)ExtractPlan::StagingNotEmpty);
+    s = ready; s.destinationExists = true;
+    ck("c651 plan destination exists", (int)planExtraction({so, hdr}, s),
+       (int)ExtractPlan::DestinationExists);
+    cks("c651 plan name extract", std::string(extractPlanName(ExtractPlan::ExtractToStaging)).c_str(), "extract-to-staging");
+    cks("c651 plan name dest", std::string(extractPlanName(ExtractPlan::DestinationExists)).c_str(), "destination-exists");
+    auto countText10 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    ck("c651 cmake lists policy", countText10(slurp("CMakeLists.txt"), "BaseTarballExtractionPolicy.h"), 1);
+    ck("c651 stub includes policy", countText10(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/BaseTarballExtractionPolicy.h\""), 1);
+    ck("c651 doc exists", countText10(slurp("docs/C651-BASE-TARBALL-EXTRACTION-PARAMETERS.md"), "D-C651-4"), 1);
+    int64_t v = 0;
+    ck("c651 abi cycle rc", lp_c651_basetarball_constant(1, &v), LP_OK);
+    ck("c651 abi cycle", v, 651);
+    ck("c651 abi decisions rc", lp_c651_basetarball_constant(2, &v), LP_OK);
+    ck("c651 abi decisions", v, 4);
+    ck("c651 abi total cap rc", lp_c651_basetarball_constant(4, &v), LP_OK);
+    ck("c651 abi total cap", v, 544);
+    ck("c651 abi bad", lp_c651_basetarball_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c651 abi null", lp_c651_basetarball_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c651 abi string rc", lp_c651_basetarball_string(3, &str), LP_OK);
+    cks("c651 abi string val", str, "SHA256SUMS.txt");
+    ck("c651 abi string bad", lp_c651_basetarball_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c651 abi decision rc", lp_c651_basetarball_decision(k, &dd), LP_OK);
+      ck("c651 abi decision", dd, 1); }
+    ck("c651 abi decision bad", lp_c651_basetarball_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c651 abi plan all", lp_c651_basetarball_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c651 abi plan all val", dd, 1);
+    ck("c651 abi plan missing", lp_c651_basetarball_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c651 abi plan missing val", dd, 0); }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
