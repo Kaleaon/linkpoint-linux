@@ -34,6 +34,7 @@
 #include "linkpoint_linux/RenderAttemptSurfacePolicy.h"
 #include "linkpoint_linux/BaseReleaseArtifactPolicy.h"
 #include "linkpoint_linux/BaseArtifactElfPolicy.h"
+#include "linkpoint_linux/SessionRecoveryPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
 static void ck(const char* n, long long got, long long want) {
@@ -1937,6 +1938,144 @@ int main() {
     ck("c646 abi plan all val", dd, 1);
     ck("c646 abi plan missing", lp_c646_baseelf_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c646 abi plan missing val", dd, 0); }
+
+  /* C647 session-recovery consumer (base #33). */
+  { using namespace linkpoint::sessionrecovery;
+    ck("c647 ok647", sessionRecoveryOk647()?1:0, 1);
+    ck("c647 cycle", kCycle, 647);
+    ck("c647 decisions", kDecisions, 4);
+    ck("c647 budget eq", kMaxEventQueueRecoveries, 3);
+    ck("c647 budget caps", kCapsRecoveryMaxRetries, 3);
+    ck("c647 budget circuit", kCircuitRecoveryMaxRetries, 2);
+    ck("c647 backoff base", kBackoffBaseMs, 1000);
+    ck("c647 backoff cap", kBackoffCapMs, 4000);
+    ck("c647 phase idle", (int)Phase::Idle, 0);
+    ck("c647 phase detecting", (int)Phase::Detecting, 1);
+    ck("c647 phase reconnecting", (int)Phase::Reconnecting, 2);
+    ck("c647 phase recovered", (int)Phase::Recovered, 3);
+    ck("c647 phase failed", (int)Phase::Failed, 4);
+    ck("c647 valid 0", validPhase(0)?1:0, 1);
+    ck("c647 valid 4", validPhase(4)?1:0, 1);
+    ck("c647 valid 5", validPhase(5)?1:0, 0);
+    ck("c647 valid -1", validPhase(-1)?1:0, 0);
+    cks("c647 name idle", std::string(phaseName(Phase::Idle)).c_str(), "idle");
+    cks("c647 name recon", std::string(phaseName(Phase::Reconnecting)).c_str(), "reconnecting");
+    cks("c647 name failed", std::string(phaseName(Phase::Failed)).c_str(), "failed");
+    ck("c647 backoff 0", backoffMs(0), 0);
+    ck("c647 backoff neg", backoffMs(-2), 0);
+    ck("c647 backoff 1", backoffMs(1), 1000);
+    ck("c647 backoff 2", backoffMs(2), 2000);
+    ck("c647 backoff 3", backoffMs(3), 4000);
+    ck("c647 backoff 4", backoffMs(4), 4000);
+    ck("c647 backoff 99", backoffMs(99), 4000);
+    /* Sanitise (D-C647-2). */
+    Snapshot sn = sanitize(Snapshot{Phase::Reconnecting, 9, 3, true, true});
+    ck("c647 clamp attempts", sn.attempts, 3);
+    ck("c647 clamp canRetry recon", sn.canRetry?1:0, 0);
+    sn = sanitize(Snapshot{Phase::Failed, -1, -2, true, true});
+    ck("c647 clamp neg attempts", sn.attempts, 0);
+    ck("c647 clamp neg max", sn.maxRetries, 0);
+    ck("c647 failed canRetry kept", sn.canRetry?1:0, 1);
+    sn = sanitize(Snapshot{Phase::Idle, 2, 3, false, true});
+    ck("c647 idle zeroes attempts", sn.attempts, 0);
+    ck("c647 idle zeroes max", sn.maxRetries, 0);
+    ck("c647 idle canRetry off", sn.canRetry?1:0, 0);
+    ck("c647 idle online kept", sn.isOnline?1:0, 0);
+    sn = sanitize(Snapshot{Phase::Recovered, 1, 3, true, true});
+    ck("c647 recovered canRetry off", sn.canRetry?1:0, 0);
+    ck("c647 equality", (Snapshot{Phase::Failed,3,3,true,true} ==
+        sanitize(Snapshot{Phase::Failed,9,3,true,true}))?1:0, 1);
+    ck("c647 inequality", (Snapshot{} !=
+        Snapshot{Phase::Failed,3,3,true,true})?1:0, 1);
+    /* Presentation (D-C647-3). */
+    Presentation pr = present(Snapshot{});
+    ck("c647 idle hidden", pr.visible?1:0, 0);
+    ck("c647 idle no retry", pr.retryVisible?1:0, 0);
+    pr = present(Snapshot{Phase::Detecting, 0, 3, true, false});
+    ck("c647 detecting visible", pr.visible?1:0, 1);
+    cks("c647 detecting key", std::string(pr.sourceKey).c_str(), "session.reconnecting");
+    ck("c647 detecting no attempt", pr.showAttempt?1:0, 0);
+    pr = present(Snapshot{Phase::Reconnecting, 2, 3, true, false});
+    cks("c647 attempt key", std::string(pr.sourceKey).c_str(), "session.reconnecting.attempt");
+    ck("c647 attempt shown", pr.showAttempt?1:0, 1);
+    ck("c647 online not frozen", pr.attemptsFrozen?1:0, 0);
+    pr = present(Snapshot{Phase::Reconnecting, 2, 3, false, true});
+    cks("c647 offline key", std::string(pr.sourceKey).c_str(), "session.recovery.waiting_network");
+    ck("c647 offline frozen", pr.attemptsFrozen?1:0, 1);
+    ck("c647 offline no attempt", pr.showAttempt?1:0, 0);
+    ck("c647 offline no retry", pr.retryVisible?1:0, 0);
+    pr = present(Snapshot{Phase::Detecting, 0, 3, false, false});
+    ck("c647 detecting offline frozen", pr.attemptsFrozen?1:0, 1);
+    pr = present(Snapshot{Phase::Recovered, 1, 3, true, false});
+    cks("c647 recovered key", std::string(pr.sourceKey).c_str(), "session.recovered");
+    ck("c647 recovered dismiss", pr.autoDismiss?1:0, 1);
+    ck("c647 recovered no retry", pr.retryVisible?1:0, 0);
+    pr = present(Snapshot{Phase::Failed, 3, 3, true, true});
+    cks("c647 failed key", std::string(pr.sourceKey).c_str(), "session.recovery.failed");
+    ck("c647 failed retry", pr.retryVisible?1:0, 1);
+    ck("c647 failed not dismiss", pr.autoDismiss?1:0, 0);
+    pr = present(Snapshot{Phase::Failed, 3, 3, false, false});
+    ck("c647 failed no-canRetry hidden retry", pr.retryVisible?1:0, 0);
+    ck("c647 never modal", pr.modal?1:0, 0);
+    ck("c647 never focus steal", pr.focusSteal?1:0, 0);
+    /* Retry / apply gates (D-C647-4). */
+    ck("c647 retry failed", retryAllowed(Snapshot{Phase::Failed,3,3,true,true})?1:0, 1);
+    ck("c647 retry failed nocan", retryAllowed(Snapshot{Phase::Failed,3,3,true,false})?1:0, 0);
+    ck("c647 retry recon", retryAllowed(Snapshot{Phase::Reconnecting,1,3,true,true})?1:0, 0);
+    ck("c647 retry idle", retryAllowed(Snapshot{})?1:0, 0);
+    ck("c647 apply loggedin failed", applyAllowed(true, Phase::Failed)?1:0, 1);
+    ck("c647 apply loggedout recon", applyAllowed(false, Phase::Reconnecting)?1:0, 0);
+    ck("c647 apply loggedout idle", applyAllowed(false, Phase::Idle)?1:0, 1);
+    /* Qt consumer audit. */
+    auto countText6 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    const std::string sch = slurp("include/linkpoint_linux/SessionController.h");
+    const std::string scc = slurp("src/SessionController.cpp");
+    const std::string mn = slurp("src/main.cpp");
+    const std::string cmk = slurp("CMakeLists.txt");
+    ck("c647 cmake lists policy", countText6(cmk, "SessionRecoveryPolicy.h"), 1);
+    ck("c647 prop phase", countText6(sch, "Q_PROPERTY(int recoveryPhase"), 1);
+    ck("c647 prop attempts", countText6(sch, "Q_PROPERTY(int recoveryAttempts"), 1);
+    ck("c647 prop online", countText6(sch, "Q_PROPERTY(bool recoveryOnline"), 1);
+    ck("c647 prop canRetry", countText6(sch, "Q_PROPERTY(bool recoveryCanRetry"), 1);
+    ck("c647 slot apply", countText6(sch, "void applyRecoveryState(int phase"), 1);
+    ck("c647 slot retry", countText6(sch, "void retryRecovery();"), 1);
+    ck("c647 signal retry req", countText6(sch, "void recoveryRetryRequested();"), 1);
+    ck("c647 cpp validPhase gate", countText6(scc, "sr::validPhase(phase)"), 1);
+    ck("c647 cpp applyAllowed gate", countText6(scc, "sr::applyAllowed(m_loggedIn, ph)"), 1);
+    ck("c647 cpp sanitize", countText6(scc, "sr::sanitize("), 1);
+    ck("c647 cpp retryAllowed gate", countText6(scc, "sr::retryAllowed(cur)"), 1);
+    ck("c647 cpp logout reset", countText6(scc, "applyRecoveryState(0, 0, 0, true, false)"), 1);
+    ck("c647 main retry action", countText6(mn, "session_retry_reconnect"), 1);
+    ck("c647 main project", countText6(mn, "auto projectRecovery"), 1);
+    ck("c647 main present plan", countText6(mn, "sr::present(snap)"), 1);
+    ck("c647 main retry enable", countText6(mn, "sr::retryAllowed(snap)"), 1);
+    ck("c647 main waiting text", countText6(mn, "Waiting for network..."), 1);
+    ck("c647 main failed text", countText6(mn, "Reconnection failed"), 1);
+    int64_t v = 0;
+    ck("c647 abi cycle rc", lp_c647_sessionrecovery_constant(1, &v), LP_OK);
+    ck("c647 abi cycle", v, 647);
+    ck("c647 abi budget rc", lp_c647_sessionrecovery_constant(3, &v), LP_OK);
+    ck("c647 abi budget", v, 3);
+    ck("c647 abi circuit rc", lp_c647_sessionrecovery_constant(4, &v), LP_OK);
+    ck("c647 abi circuit", v, 2);
+    ck("c647 abi bad", lp_c647_sessionrecovery_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c647 abi null", lp_c647_sessionrecovery_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c647 abi string rc", lp_c647_sessionrecovery_string(2, &str), LP_OK);
+    cks("c647 abi waiting key", str, "session.recovery.waiting_network");
+    ck("c647 abi string bad", lp_c647_sessionrecovery_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c647 abi decision rc", lp_c647_sessionrecovery_decision(k, &dd), LP_OK);
+      ck("c647 abi decision", dd, 1); }
+    ck("c647 abi decision bad", lp_c647_sessionrecovery_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c647 abi plan all", lp_c647_sessionrecovery_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c647 abi plan all val", dd, 1);
+    ck("c647 abi plan missing", lp_c647_sessionrecovery_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c647 abi plan missing val", dd, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;

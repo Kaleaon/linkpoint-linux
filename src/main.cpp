@@ -39,6 +39,7 @@
 #include "linkpoint_linux/LoginDialog.h"
 #include "linkpoint_linux/ObservableMigration.h"
 #include "linkpoint_linux/SessionController.h"
+#include "linkpoint_linux/SessionRecoveryPolicy.h"
 #include "linkpoint_linux/Strings.h"
 #include "linkpoint_linux/TeleportFailurePolicy.h"
 #include "linkpoint_linux/Version.h"
@@ -135,7 +136,46 @@ int main(int argc, char* argv[]) {
         const QString arg =
             QString::fromStdString(statusNotice.arg);
         QString text;
-        switch (statusNotice.kind) {
+        // Cycle 647: a visible recovery plan outranks
+        // the typed status notice in the ONE status-bar
+        // projection (c630 single-owner rule);
+        // when it clears, the notice re-derives below.
+        namespace sr = linkpoint::sessionrecovery;
+        const sr::Snapshot snap{
+            static_cast<sr::Phase>(session.recoveryPhase()),
+            session.recoveryAttempts(),
+            session.recoveryMaxRetries(),
+            session.recoveryOnline(),
+            session.recoveryCanRetry()};
+        const sr::Presentation plan = sr::present(snap);
+        if (plan.visible) {
+            if (plan.sourceKey ==
+                "session.recovery.waiting_network") {
+                text = linkpoint::lpTr(
+                    linkpoint::Strings::kShell,
+                    "Waiting for network...");
+            } else if (plan.showAttempt) {
+                text = linkpoint::lpTr(
+                           linkpoint::Strings::kShell,
+                           "Reconnecting (attempt %1 of %2)...")
+                           .arg(snap.attempts)
+                           .arg(snap.maxRetries);
+            } else if (plan.sourceKey ==
+                       "session.recovered") {
+                text = linkpoint::lpTr(
+                    linkpoint::Strings::kShell,
+                    "Reconnected");
+            } else if (plan.sourceKey ==
+                       "session.recovery.failed") {
+                text = linkpoint::lpTr(
+                    linkpoint::Strings::kShell,
+                    "Reconnection failed");
+            } else {
+                text = linkpoint::lpTr(
+                    linkpoint::Strings::kShell,
+                    "Reconnecting...");
+            }
+        } else switch (statusNotice.kind) {
             case K::SessionLoggedIn:
                 text = linkpoint::lpTr(
                            linkpoint::Strings::kShell,
@@ -331,6 +371,58 @@ int main(int argc, char* argv[]) {
     QObject::connect(logoutAction, &QAction::triggered,
                      &session,
                      &linkpoint::SessionController::logout);
+    // Cycle 647 (base #33): manual recovery retry in
+    // the Session menu (desktop mouse+keyboard), enabled
+    // only Failed+canRetry (D-C647-3/4); the base verb
+    // consuming recoveryRetryRequested is U-66 pending,
+    // so triggering never fakes a reconnect.
+    QAction* retryRecoveryAction =
+        sessionMenu->addAction(linkpoint::lpTr(
+            linkpoint::Strings::kShell, "Retry reconnect"));
+    retryRecoveryAction->setObjectName(
+        QStringLiteral("session_retry_reconnect"));
+    retryRecoveryAction->setEnabled(false);
+    QObject::connect(
+        retryRecoveryAction, &QAction::triggered, &session,
+        &linkpoint::SessionController::retryRecovery);
+    // Non-modal status-bar projection of the recovery
+    // plan: never steals focus, re-derived from owner
+    // state on every NOTIFY and on language change.
+    auto projectRecovery = [&] {
+        namespace sr = linkpoint::sessionrecovery;
+        const sr::Snapshot snap{
+            static_cast<sr::Phase>(session.recoveryPhase()),
+            session.recoveryAttempts(),
+            session.recoveryMaxRetries(),
+            session.recoveryOnline(),
+            session.recoveryCanRetry()};
+        retryRecoveryAction->setEnabled(
+            sr::retryAllowed(snap));
+        applyStatus();
+    };
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::recoveryPhaseChanged,
+        &window, [&](int) { projectRecovery(); });
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::
+            recoveryAttemptsChanged,
+        &window, [&](int) { projectRecovery(); });
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::
+            recoveryMaxRetriesChanged,
+        &window, [&](int) { projectRecovery(); });
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::recoveryOnlineChanged,
+        &window, [&](bool) { projectRecovery(); });
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::
+            recoveryCanRetryChanged,
+        &window, [&](bool) { projectRecovery(); });
 
     QMenu* viewMenu = window.menuBar()->addMenu(
         linkpoint::lpTr(linkpoint::Strings::kShell, "View"));
@@ -389,6 +481,11 @@ int main(int argc, char* argv[]) {
                                  logoutAction->setText(linkpoint::lpTr(
                                      linkpoint::Strings::kShell,
                                      "Log out"));
+                                 retryRecoveryAction->setText(
+                                     linkpoint::lpTr(
+                                         linkpoint::Strings::kShell,
+                                         "Retry reconnect"));
+                                 projectRecovery();
                                  viewMenu->setTitle(linkpoint::lpTr(
                                      linkpoint::Strings::kShell,
                                      "View"));

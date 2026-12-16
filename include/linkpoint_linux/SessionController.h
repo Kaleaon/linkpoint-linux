@@ -93,6 +93,29 @@ class SessionController : public QObject {
     Q_PROPERTY(QString loginErrorCode
                READ loginErrorCode
                NOTIFY loginErrorCodeChanged)
+    // Cycle 647 (base #33 session recovery): typed
+    // owner state mirroring SessionRecoveryState --
+    // phase is sessionrecovery::Phase as int (base
+    // RecoveryPhase order), attempts/maxRetries the
+    // bounded budget, online the monitor state (offline
+    // pauses, burns no attempts), canRetry Failed-only.
+    // Per-property NOTIFY, equality on the sanitised
+    // snapshot (D-C647-2/4). Feed is U-66 pending: no
+    // base .so recovery verb exists yet, nothing here
+    // fabricates a reconnect.
+    Q_PROPERTY(int recoveryPhase READ recoveryPhase
+               NOTIFY recoveryPhaseChanged)
+    Q_PROPERTY(int recoveryAttempts
+               READ recoveryAttempts
+               NOTIFY recoveryAttemptsChanged)
+    Q_PROPERTY(int recoveryMaxRetries
+               READ recoveryMaxRetries
+               NOTIFY recoveryMaxRetriesChanged)
+    Q_PROPERTY(bool recoveryOnline READ recoveryOnline
+               NOTIFY recoveryOnlineChanged)
+    Q_PROPERTY(bool recoveryCanRetry
+               READ recoveryCanRetry
+               NOTIFY recoveryCanRetryChanged)
 
 public:
     explicit SessionController(QObject* parent = nullptr);
@@ -110,6 +133,19 @@ public:
     QString loginError() const { return m_loginError; }
     QString loginErrorCode() const {
         return m_loginErrorCode;
+    }
+    int recoveryPhase() const { return m_recoveryPhase; }
+    int recoveryAttempts() const {
+        return m_recoveryAttempts;
+    }
+    int recoveryMaxRetries() const {
+        return m_recoveryMaxRetries;
+    }
+    bool recoveryOnline() const {
+        return m_recoveryOnline;
+    }
+    bool recoveryCanRetry() const {
+        return m_recoveryCanRetry;
     }
     const SessionInfo& session() const { return m_session; }
 
@@ -141,6 +177,18 @@ public slots:
     void reportTeleportFailure(const QString& rawReason,
                                bool reconnecting = false,
                                bool transientRecovery = false);
+    // Cycle 647: apply one base SessionRecoveryState
+    // emission. Invalid phase refused; non-Idle while
+    // logged out refused (no banner over the login
+    // dialog); sanitised + equality-guarded NOTIFYs.
+    void applyRecoveryState(int phase, int attempts,
+                            int maxRetries, bool isOnline,
+                            bool canRetry);
+    // Cycle 647: manual retry (Session menu). Accepted
+    // only Failed+canRetry; emits the typed request for
+    // the pending base verb (U-66), never fakes a
+    // reconnect or mutates the snapshot.
+    void retryRecovery();
 
 signals:
     void loggedInChanged(bool loggedIn);
@@ -168,6 +216,14 @@ signals:
                                const QString& reasonCode,
                                bool expectedUserError,
                                bool autoReport);
+    void recoveryPhaseChanged(int phase);
+    void recoveryAttemptsChanged(int attempts);
+    void recoveryMaxRetriesChanged(int maxRetries);
+    void recoveryOnlineChanged(bool online);
+    void recoveryCanRetryChanged(bool canRetry);
+    // c647: typed manual-retry request; the base verb
+    // that consumes it is U-66 pending.
+    void recoveryRetryRequested();
 
 private:
     void setSession(const SessionInfo& session);
@@ -177,6 +233,12 @@ private:
 
     bool m_loggedIn = false;
     bool m_busy = false;
+    // c647 recovery snapshot (sanitised, D-C647-2).
+    int m_recoveryPhase = 0;  // Phase::Idle
+    int m_recoveryAttempts = 0;
+    int m_recoveryMaxRetries = 0;
+    bool m_recoveryOnline = true;
+    bool m_recoveryCanRetry = false;
     QString m_loginError;
     QString m_loginErrorCode;  // c633 typed identity
     // Attempt generation (c620): advanced on every

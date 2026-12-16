@@ -13,6 +13,7 @@
 
 #include "linkpoint_base.h"
 #include "linkpoint_linux/TeleportFailurePolicy.h"
+#include "linkpoint_linux/SessionRecoveryPolicy.h"
 #include "linkpoint_linux/ObservableMigration.h"
 #include "linkpoint_linux/SocialProfileContacts.h"
 #include "linkpoint_linux/Version.h"
@@ -202,6 +203,9 @@ void SessionController::logout() {
     ++m_attempt;
     setBusy(false);
     setLoginError(QString());
+    // c647: recovery surface resets with the session --
+    // no stale Failed banner over the login dialog.
+    applyRecoveryState(0, 0, 0, true, false);
     if (!m_loggedIn) return;
     lp_logout();
     const QString wasDisplayName = displayName();
@@ -261,6 +265,53 @@ void SessionController::reportTeleportFailure(
         c.expectedUserError,
         tf::shouldAutoReport(c, transientRecovery,
                              reconnecting));
+}
+
+void SessionController::applyRecoveryState(
+        int phase, int attempts, int maxRetries,
+        bool isOnline, bool canRetry) {
+    namespace sr = linkpoint::sessionrecovery;
+    // D-C647-1/4: invalid phase refused, never cast
+    // blindly; non-Idle while logged out refused.
+    if (!sr::validPhase(phase)) return;
+    const auto ph = static_cast<sr::Phase>(phase);
+    if (!sr::applyAllowed(m_loggedIn, ph)) return;
+    const sr::Snapshot next = sr::sanitize(
+        sr::Snapshot{ph, attempts, maxRetries, isOnline,
+                     canRetry});
+    const sr::Snapshot cur{
+        static_cast<sr::Phase>(m_recoveryPhase),
+        m_recoveryAttempts, m_recoveryMaxRetries,
+        m_recoveryOnline, m_recoveryCanRetry};
+    if (next == cur) return;  // duplicate emission
+    m_recoveryPhase = static_cast<int>(next.phase);
+    m_recoveryAttempts = next.attempts;
+    m_recoveryMaxRetries = next.maxRetries;
+    m_recoveryOnline = next.isOnline;
+    m_recoveryCanRetry = next.canRetry;
+    if (next.phase != cur.phase)
+        emit recoveryPhaseChanged(m_recoveryPhase);
+    if (next.attempts != cur.attempts)
+        emit recoveryAttemptsChanged(m_recoveryAttempts);
+    if (next.maxRetries != cur.maxRetries)
+        emit recoveryMaxRetriesChanged(
+            m_recoveryMaxRetries);
+    if (next.isOnline != cur.isOnline)
+        emit recoveryOnlineChanged(m_recoveryOnline);
+    if (next.canRetry != cur.canRetry)
+        emit recoveryCanRetryChanged(m_recoveryCanRetry);
+}
+
+void SessionController::retryRecovery() {
+    namespace sr = linkpoint::sessionrecovery;
+    const sr::Snapshot cur{
+        static_cast<sr::Phase>(m_recoveryPhase),
+        m_recoveryAttempts, m_recoveryMaxRetries,
+        m_recoveryOnline, m_recoveryCanRetry};
+    // D-C647-4: only Failed+canRetry; typed request for
+    // the pending base verb (U-66), snapshot untouched.
+    if (!sr::retryAllowed(cur)) return;
+    emit recoveryRetryRequested();
 }
 
 void SessionController::setSession(const SessionInfo& session) {
