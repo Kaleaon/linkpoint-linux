@@ -49,6 +49,7 @@
 #include "linkpoint_linux/DockedPaneReopenPolicy.h"
 #include "linkpoint_linux/DockedPaneReopenConsumerPolicy.h"
 #include "linkpoint_linux/DockedPaneReopenLifecyclePolicy.h"
+#include "linkpoint_linux/SnapshotRendererPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -3998,6 +3999,148 @@ int main() {
     ck("c661 abi plan all val", dd, 1);
     ck("c661 abi plan missing", lp_c661_reopenlifecycle_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c661 abi plan missing val", dd, 0);
+  }
+
+
+  { /* c662 snapshot renderer */ 
+    using namespace linkpoint::snapshotrenderer;
+    namespace sn = linkpoint::snap;
+    ck("c662 ok662", snapshotRendererOk662() ? 1 : 0, 1);
+    ck("c662 cycle", kCycle, 662);
+    ck("c662 decisions", kDecisions, 4);
+    ck("c662 quality", kJ2kQualityPercent, 88);
+    ck("c662 max dim", kMaxUploadDimension, 1024);
+    cks("c662 invalid key", kInvalidImageKey, "snapshot.renderer.invalid_image");
+    cks("c662 encoder key", kEncoderUnavailableKey, "snapshot.renderer.encoder_unavailable");
+    cks("c662 j2k key", kInvalidJ2kKey, "snapshot.renderer.invalid_j2k");
+    auto largest = pixelDimensions({{512,512,1024,1024},{2048,1024,1024,512}});
+    ck("c662 largest rep", largest && largest->w == 2048 && largest->h == 1024 ? 1 : 0, 1);
+    auto logical = pixelDimensions({{0,0,800.4,600.6}});
+    ck("c662 logical fallback", logical && logical->w == 800 && logical->h == 601 ? 1 : 0, 1);
+    ck("c662 empty reps", pixelDimensions({}) ? 1 : 0, 0);
+    ck("c662 zero rep", pixelDimensions({{0,0,0,0}}) ? 1 : 0, 0);
+    ck("c662 negative rep", pixelDimensions({{-4,10,-1,10}}) ? 1 : 0, 0);
+    auto tiny = pixelDimensions({{0,0,0.4,0.4}});
+    ck("c662 tiny logical floor", tiny && tiny->w == 1 && tiny->h == 1 ? 1 : 0, 1);
+    auto be32 = [](std::vector<uint8_t>& v, uint32_t x) {
+      v.push_back((x >> 24) & 0xff); v.push_back((x >> 16) & 0xff);
+      v.push_back((x >> 8) & 0xff); v.push_back(x & 0xff); };
+    auto makeCodestream = [&](uint32_t w, uint32_t h, uint32_t xo = 0, uint32_t yo = 0) {
+      std::vector<uint8_t> v = {0xff,0x4f,0xff,0x51,0,41,0,0};
+      be32(v, w + xo); be32(v, h + yo); be32(v, xo); be32(v, yo);
+      be32(v, 256); be32(v, 256); be32(v, 0); be32(v, 0);
+      v.push_back(0); v.push_back(3);
+      for (int i = 0; i < 9; i++) v.push_back(7);
+      return v; };
+    auto cs = makeCodestream(1024, 512);
+    ck("c662 siz dims", sizDimensions(cs.data(), cs.size()) &&
+       sizDimensions(cs.data(), cs.size())->w == 1024 &&
+       sizDimensions(cs.data(), cs.size())->h == 512 ? 1 : 0, 1);
+    auto csOff = makeCodestream(512, 512, 10, 20);
+    ck("c662 siz offsets", sizDimensions(csOff.data(), csOff.size()) &&
+       sizDimensions(csOff.data(), csOff.size())->w == 512 ? 1 : 0, 1);
+    ck("c662 valid payload", isValidJ2kPayload(cs.data(), cs.size(), 1024, 512) ? 1 : 0, 1);
+    ck("c662 wrong dims payload", isValidJ2kPayload(cs.data(), cs.size(), 512, 512) ? 1 : 0, 0);
+    auto csOdd = makeCodestream(1000, 512);
+    ck("c662 non-pot payload", isValidJ2kPayload(csOdd.data(), csOdd.size(), 1000, 512) ? 1 : 0, 0);
+    auto csBig = makeCodestream(2048, 512);
+    ck("c662 oversize payload", isValidJ2kPayload(csBig.data(), csBig.size(), 2048, 512) ? 1 : 0, 0);
+    ck("c662 truncated siz", sizDimensions(cs.data(), 20) ? 1 : 0, 0);
+    std::vector<uint8_t> jpeg = {0xff,0xd8,0xff,0xe0,0,16};
+    ck("c662 jpeg not siz", sizDimensions(jpeg.data(), jpeg.size()) ? 1 : 0, 0);
+    auto rawExtract = extractJ2kCodestream(cs);
+    ck("c662 raw passthrough", rawExtract && *rawExtract == cs ? 1 : 0, 1);
+    std::vector<uint8_t> jp2;
+    be32(jp2, 12); jp2.insert(jp2.end(), {'j','P',' ',' '});
+    be32(jp2, 0x0d0a870a);
+    be32(jp2, 8 + (uint32_t)cs.size());
+    jp2.insert(jp2.end(), {'j','p','2','c'});
+    jp2.insert(jp2.end(), cs.begin(), cs.end());
+    auto jp2Extract = extractJ2kCodestream(jp2);
+    ck("c662 jp2c extract", jp2Extract && *jp2Extract == cs ? 1 : 0, 1);
+    std::vector<uint8_t> jp2Xl;
+    be32(jp2Xl, 1); jp2Xl.insert(jp2Xl.end(), {'j','p','2','c'});
+    be32(jp2Xl, 0); be32(jp2Xl, 16 + (uint32_t)cs.size());
+    jp2Xl.insert(jp2Xl.end(), cs.begin(), cs.end());
+    ck("c662 jp2c xlbox", extractJ2kCodestream(jp2Xl) &&
+       *extractJ2kCodestream(jp2Xl) == cs ? 1 : 0, 1);
+    std::vector<uint8_t> jp2Eof;
+    be32(jp2Eof, 0); jp2Eof.insert(jp2Eof.end(), {'j','p','2','c'});
+    jp2Eof.insert(jp2Eof.end(), cs.begin(), cs.end());
+    ck("c662 jp2c to-eof", extractJ2kCodestream(jp2Eof) &&
+       *extractJ2kCodestream(jp2Eof) == cs ? 1 : 0, 1);
+    std::vector<uint8_t> jp2BadLen;
+    be32(jp2BadLen, 4); jp2BadLen.insert(jp2BadLen.end(), {'j','p','2','c'});
+    jp2BadLen.insert(jp2BadLen.end(), cs.begin(), cs.end());
+    ck("c662 jp2 bad length", extractJ2kCodestream(jp2BadLen) ? 1 : 0, 0);
+    std::vector<uint8_t> jp2PastEof;
+    be32(jp2PastEof, 9999); jp2PastEof.insert(jp2PastEof.end(), {'j','p','2','c'});
+    jp2PastEof.insert(jp2PastEof.end(), cs.begin(), cs.end());
+    ck("c662 jp2 past eof", extractJ2kCodestream(jp2PastEof) ? 1 : 0, 0);
+    std::vector<uint8_t> jp2NoCs;
+    be32(jp2NoCs, 12); jp2NoCs.insert(jp2NoCs.end(), {'f','t','y','p'});
+    be32(jp2NoCs, 0x6a703220);
+    ck("c662 jp2 no codestream", extractJ2kCodestream(jp2NoCs) ? 1 : 0, 0);
+    ck("c662 extract empty", extractJ2kCodestream(std::vector<uint8_t>{}) ? 1 : 0, 0);
+    ck("c662 decode existing", decodePlan(jp2, false) == DecodeVerdict::UseExistingCodestream ? 1 : 0, 1);
+    ck("c662 decode platform", decodePlan(jpeg, true) == DecodeVerdict::DecodePlatformImage ? 1 : 0, 1);
+    ck("c662 decode invalid", decodePlan(jpeg, false) == DecodeVerdict::InvalidImagePayload ? 1 : 0, 1);
+    std::vector<uint8_t> badCs = {0xff,0x4f,0xff,0x51,0,41};
+    ck("c662 decode bad siz invalid", decodePlan(badCs, true) == DecodeVerdict::InvalidImagePayload ? 1 : 0, 1);
+    auto cropPlan = encodePlan({2048,1024}, sn::Resolution::Native, sn::Framing::Crop, true);
+    ck("c662 crop ready", cropPlan.verdict == EncodeVerdict::Ready ? 1 : 0, 1);
+    ck("c662 crop upload w", cropPlan.upload.w, 1024);
+    ck("c662 crop upload h", cropPlan.upload.h, 512);
+    ck("c662 crop dest full", cropPlan.destRect.w == 1024 && cropPlan.destRect.h == 512 ? 1 : 0, 1);
+    ck("c662 crop no black", cropPlan.blackFill ? 1 : 0, 0);
+    ck("c662 crop quality", cropPlan.qualityPercent, 88);
+    cks("c662 crop no error", cropPlan.errorKey, "");
+    auto fitPlan = encodePlan({2048,1024}, sn::Resolution::Square1080, sn::Framing::Fit, true);
+    ck("c662 fit black", fitPlan.blackFill ? 1 : 0, 1);
+    ck("c662 fit source full", fitPlan.sourceRect.w == 2048 && fitPlan.sourceRect.h == 1024 ? 1 : 0, 1);
+    ck("c662 fit dest inside", fitPlan.destRect.left >= 0 && fitPlan.destRect.top > 0 &&
+       fitPlan.destRect.left + fitPlan.destRect.w <= fitPlan.upload.w ? 1 : 0, 1);
+    auto noEnc = encodePlan({2048,1024}, sn::Resolution::Native, sn::Framing::Crop, false);
+    ck("c662 no encoder verdict", noEnc.verdict == EncodeVerdict::EncoderUnavailable ? 1 : 0, 1);
+    cks("c662 no encoder key", noEnc.errorKey, "snapshot.renderer.encoder_unavailable");
+    auto badSrc = encodePlan({0,1024}, sn::Resolution::Native, sn::Framing::Crop, true);
+    ck("c662 bad source verdict", badSrc.verdict == EncodeVerdict::InvalidSource ? 1 : 0, 1);
+    cks("c662 bad source key", badSrc.errorKey, "snapshot.renderer.invalid_image");
+    ck("c662 encoded accepted", encodedPayloadAccepted(cropPlan, cs.data(), cs.size()) ? 1 : 0, 1);
+    ck("c662 encoded wrong dims", encodedPayloadAccepted(fitPlan, cs.data(), cs.size()) ? 1 : 0, 0);
+    ck("c662 encoded no-encoder plan", encodedPayloadAccepted(noEnc, cs.data(), cs.size()) ? 1 : 0, 0);
+    ck("c662 source text invalid", std::string(errorSourceText(kInvalidImageKey)).empty() ? 0 : 1, 1);
+    ck("c662 source text encoder", std::string(errorSourceText(kEncoderUnavailableKey)).find("JPEG 2000") != std::string::npos ? 1 : 0, 1);
+    ck("c662 source text j2k", std::string(errorSourceText(kInvalidJ2kKey)).empty() ? 0 : 1, 1);
+    cks("c662 source text unknown", errorSourceText("snapshot.renderer.nope"), "");
+    auto countText21 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    ck("c662 cmake lists renderer", countText21(slurp("CMakeLists.txt"), "SnapshotRendererPolicy.h"), 1);
+    ck("c662 stub includes renderer", countText21(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/SnapshotRendererPolicy.h\""), 1);
+    ck("c662 doc exists", slurp("docs/C662-SNAPSHOT-RENDERER-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c662 abi cycle rc", lp_c662_snapshotrenderer_constant(1, &v), LP_OK);
+    ck("c662 abi cycle", v, 662);
+    ck("c662 abi decisions rc", lp_c662_snapshotrenderer_constant(2, &v), LP_OK);
+    ck("c662 abi decisions", v, 4);
+    ck("c662 abi quality rc", lp_c662_snapshotrenderer_constant(3, &v), LP_OK);
+    ck("c662 abi quality", v, 88);
+    ck("c662 abi maxdim rc", lp_c662_snapshotrenderer_constant(4, &v), LP_OK);
+    ck("c662 abi maxdim", v, 1024);
+    ck("c662 abi bad", lp_c662_snapshotrenderer_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c662 abi null", lp_c662_snapshotrenderer_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c662 abi string rc", lp_c662_snapshotrenderer_string(2, &str), LP_OK);
+    cks("c662 abi string val", str, "snapshot.renderer.encoder_unavailable");
+    ck("c662 abi string bad", lp_c662_snapshotrenderer_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c662 abi decision rc", lp_c662_snapshotrenderer_decision(k, &dd), LP_OK);
+      ck("c662 abi decision", dd, 1); }
+    ck("c662 abi decision bad", lp_c662_snapshotrenderer_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c662 abi plan all", lp_c662_snapshotrenderer_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c662 abi plan all val", dd, 1);
+    ck("c662 abi plan missing", lp_c662_snapshotrenderer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c662 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
