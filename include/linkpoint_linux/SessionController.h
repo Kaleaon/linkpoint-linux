@@ -20,6 +20,7 @@
 #include <QObject>
 #include <QString>
 
+#include "linkpoint_linux/ConnectFailureNoticePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 #include "linkpoint_linux/InventoryVerbConsumer.h"
 #include "linkpoint_linux/InventoryVerbLifecyclePolicy.h"
@@ -155,6 +156,21 @@ class SessionController : public QObject {
     Q_PROPERTY(qint64 lastConnectAttempt
                READ lastConnectAttempt
                NOTIFY lastConnectAttemptChanged)
+    // Cycle 653 (connect-failure typed notice): the
+    // unified terminal-failure notice over the c652
+    // retained result + c647 recovery snapshot.
+    // Kind is connectfailurenotice::Kind as int; the
+    // code is sanitised only (D-C653-1); Retry
+    // visible iff recovery canRetry (D-C653-3).
+    Q_PROPERTY(int connectFailureNoticeKind
+               READ connectFailureNoticeKind
+               NOTIFY connectFailureNoticeKindChanged)
+    Q_PROPERTY(QString connectFailureCode
+               READ connectFailureCode
+               NOTIFY connectFailureCodeChanged)
+    Q_PROPERTY(bool connectFailureRetryVisible
+               READ connectFailureRetryVisible
+               NOTIFY connectFailureRetryVisibleChanged)
 
 public:
     explicit SessionController(QObject* parent = nullptr);
@@ -211,6 +227,16 @@ public:
     }
     qint64 lastConnectAttempt() const {
         return m_connectResult.attempt;
+    }
+    int connectFailureNoticeKind() const {
+        return static_cast<int>(m_connectFailure.kind);
+    }
+    QString connectFailureCode() const {
+        return QString::fromStdString(
+            m_connectFailure.code);
+    }
+    bool connectFailureRetryVisible() const {
+        return m_connectFailure.retryVisible;
     }
     const SessionInfo& session() const { return m_session; }
 
@@ -314,6 +340,20 @@ signals:
         const QString& target);
     void lastConnectOutcomeChanged(int outcome);
     void lastConnectAttemptChanged(qint64 attempt);
+    void connectFailureNoticeKindChanged(int kind);
+    void connectFailureCodeChanged(
+        const QString& code);
+    void connectFailureRetryVisibleChanged(
+        bool retryVisible);
+    // c653: typed notice (kind as int + sanitised
+    // code + source key + retry verdict + attempt);
+    // main projects catalogue text at render time.
+    // Kind None clears a previously shown notice.
+    void connectFailureNotice(int kind,
+                              const QString& code,
+                              const QString& sourceKey,
+                              bool retryVisible,
+                              qint64 attempt);
     // c649: typed notice (inventoryverb Outcome/
     // Reason/Disposition as ints + source key);
     // main projects catalogue text at render time.
@@ -330,6 +370,9 @@ private:
     void setBusy(bool busy);
     void setConnectResult(
         const connectresult::Retained& next);
+    // c653: re-evaluate the typed failure notice
+    // from retained result + recovery snapshot.
+    void refreshConnectFailureNotice();
     void setLoginError(const QString& error,
                        const QString& code = QString());
 
@@ -353,6 +396,8 @@ private:
     void emitHeldInventoryVerbState();
     // c652 retained connect result (D-C652-1..4).
     connectresult::Retained m_connectResult;
+    // c653 typed failure notice (D-C653-1..4).
+    connectfailurenotice::Notice m_connectFailure;
     QString m_loginError;
     QString m_loginErrorCode;  // c633 typed identity
     // Attempt generation (c620): advanced on every

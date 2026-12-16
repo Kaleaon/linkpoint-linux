@@ -39,6 +39,7 @@
 #include "linkpoint_linux/InventoryVerbConsumer.h"
 #include "linkpoint_linux/InventoryVerbLifecyclePolicy.h"
 #include "linkpoint_linux/BaseTarballExtractionPolicy.h"
+#include "linkpoint_linux/ConnectFailureNoticePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -2777,6 +2778,125 @@ int main() {
     ck("c652 abi plan all val", dd, 1);
     ck("c652 abi plan missing", lp_c652_connectresult_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c652 abi plan missing val", dd, 0); }
+
+  { using namespace linkpoint::connectfailurenotice;
+    namespace cr = linkpoint::connectresult;
+    namespace sr = linkpoint::sessionrecovery;
+    ck("c653 ok653", connectFailureNoticeOk653()?1:0, 1);
+    ck("c653 cycle", kCycle, 653);
+    ck("c653 decisions", kDecisions, 4);
+    ck("c653 kind none", (int)Kind::None, 0);
+    ck("c653 kind connect", (int)Kind::ConnectFailed, 1);
+    ck("c653 kind recovery", (int)Kind::RecoveryFailed, 2);
+    ck("c653 kind exhausted", (int)Kind::RecoveryExhausted, 3);
+    ck("c653 verdict render", (int)Verdict::Render, 0);
+    ck("c653 verdict hidden", (int)Verdict::Hidden, 1);
+    ck("c653 verdict dropped", (int)Verdict::DroppedSuperseded, 2);
+    Notice blank;
+    ck("c653 blank hidden", blank.visible()?1:0, 0);
+    ck("c653 blank no retry", blank.retryVisible?1:0, 0);
+    ck("c653 blank not modal", blank.modal?1:0, 0);
+    ck("c653 blank no focus steal", blank.focusSteal?1:0, 0);
+    ck("c653 recovery kind failed", isRecoveryKind(Kind::RecoveryFailed)?1:0, 1);
+    ck("c653 recovery kind exhausted", isRecoveryKind(Kind::RecoveryExhausted)?1:0, 1);
+    ck("c653 recovery kind connect", isRecoveryKind(Kind::ConnectFailed)?1:0, 0);
+    ck("c653 recovery kind none", isRecoveryKind(Kind::None)?1:0, 0);
+    auto failed = cr::complete(cr::begin(cr::Retained{},2),2,false,"invalid_password").retained;
+    auto n1 = evaluate(failed, sr::Snapshot{}, 2);
+    ck("c653 connect renders", (int)n1.verdict, 0);
+    ck("c653 connect kind", (int)n1.notice.kind, 1);
+    ck("c653 connect attempt", n1.notice.attempt, 2);
+    cks("c653 connect code kept", n1.notice.code.c_str(), "invalid_password");
+    ck("c653 connect no retry", n1.notice.retryVisible?1:0, 0);
+    ck("c653 connect not exhausted", n1.notice.exhausted?1:0, 0);
+    ck("c653 connect visible", n1.notice.visible()?1:0, 1);
+    auto badCode = cr::complete(cr::begin(cr::Retained{},2),2,false,"bad code|secret").retained;
+    cks("c653 code sanitised", evaluate(badCode,sr::Snapshot{},2).notice.code.c_str(), "login_failed");
+    auto emptyCode = cr::complete(cr::begin(cr::Retained{},2),2,false,"").retained;
+    cks("c653 empty code sanitised", evaluate(emptyCode,sr::Snapshot{},2).notice.code.c_str(), "login_failed");
+    ck("c653 superseded presented dropped", (int)evaluate(failed,sr::Snapshot{},1).verdict, 2);
+    ck("c653 future presented dropped", (int)evaluate(failed,sr::Snapshot{},3).verdict, 2);
+    ck("c653 seen watermark dropped", (int)evaluate(failed,sr::Snapshot{},2,2).verdict, 2);
+    ck("c653 seen older renders", (int)evaluate(failed,sr::Snapshot{},2,1).verdict, 0);
+    ck("c653 dropped renders nothing", evaluate(failed,sr::Snapshot{},1).notice.visible()?1:0, 0);
+    auto pending = cr::begin(cr::Retained{},2);
+    ck("c653 pending hidden", (int)evaluate(pending,sr::Snapshot{},2).verdict, 1);
+    ck("c653 none hidden", (int)evaluate(cr::Retained{},sr::Snapshot{},0).verdict, 1);
+    auto ok = cr::complete(cr::begin(cr::Retained{},3),3,true,"").retained;
+    ck("c653 succeeded hidden", (int)evaluate(ok,sr::Snapshot{},3).verdict, 1);
+    sr::Snapshot recon{sr::Phase::Reconnecting,1,3,true,true};
+    ck("c653 reconnecting hidden", (int)evaluate(ok,recon,3).verdict, 1);
+    sr::Snapshot exhausted{sr::Phase::Failed,3,3,true,true};
+    auto n2 = evaluate(ok, exhausted, 3);
+    ck("c653 exhausted renders", (int)n2.verdict, 0);
+    ck("c653 exhausted kind", (int)n2.notice.kind, 3);
+    ck("c653 exhausted flag", n2.notice.exhausted?1:0, 1);
+    ck("c653 exhausted retry iff canRetry", n2.notice.retryVisible?1:0, 1);
+    cks("c653 recovery code fixed", n2.notice.code.c_str(), "recovery_failed");
+    sr::Snapshot exhaustedNoRetry{sr::Phase::Failed,3,3,true,false};
+    ck("c653 exhausted no canRetry no retry", evaluate(ok,exhaustedNoRetry,3).notice.retryVisible?1:0, 0);
+    ck("c653 exhausted no canRetry still renders", (int)evaluate(ok,exhaustedNoRetry,3).verdict, 0);
+    sr::Snapshot failedEarly{sr::Phase::Failed,1,3,true,true};
+    ck("c653 failed early kind", (int)evaluate(ok,failedEarly,3).notice.kind, 2);
+    ck("c653 failed early not exhausted", evaluate(ok,failedEarly,3).notice.exhausted?1:0, 0);
+    ck("c653 failed early retry", evaluate(ok,failedEarly,3).notice.retryVisible?1:0, 1);
+    sr::Snapshot failedNoBudget{sr::Phase::Failed,0,0,true,false};
+    ck("c653 failed no budget kind", (int)evaluate(ok,failedNoBudget,3).notice.kind, 2);
+    ck("c653 recovery seen dropped", (int)evaluate(ok,exhausted,3,0,true).verdict, 2);
+    ck("c653 recovery superseded dropped", (int)evaluate(ok,exhausted,2).verdict, 2);
+    ck("c653 recovery outranks connect", (int)evaluate(failed,exhausted,2).notice.kind, 3);
+    ck("c653 exhausted helper true", recoveryExhausted(exhausted)?1:0, 1);
+    ck("c653 exhausted helper early", recoveryExhausted(failedEarly)?1:0, 0);
+    ck("c653 exhausted helper recon", recoveryExhausted(recon)?1:0, 0);
+    cks("c653 name connect", kindName(Kind::ConnectFailed), "connect_failed");
+    cks("c653 name exhausted", kindName(Kind::RecoveryExhausted), "recovery_exhausted");
+    ck("c653 key connect", sourceKey(Kind::ConnectFailed)=="connect.failure.failed"?1:0, 1);
+    ck("c653 key recovery", sourceKey(Kind::RecoveryFailed)=="session.recovery.failed"?1:0, 1);
+    ck("c653 key exhausted", sourceKey(Kind::RecoveryExhausted)=="session.recovery.exhausted"?1:0, 1);
+    ck("c653 key none empty", sourceKey(Kind::None).empty()?1:0, 1);
+    ck("c653 text connect", sourceText("connect.failure.failed")=="Connection failed"?1:0, 1);
+    ck("c653 text exhausted", sourceText("session.recovery.exhausted")=="Reconnection attempts exhausted"?1:0, 1);
+    ck("c653 text unknown empty", sourceText("nope").empty()?1:0, 1);
+    auto plan0 = notifyPlan(n1.notice, n1.notice);
+    ck("c653 plan equal none", plan0.any()?1:0, 0);
+    auto plan1 = notifyPlan(Notice{}, n1.notice);
+    ck("c653 plan kind", plan1.kind?1:0, 1);
+    ck("c653 plan attempt", plan1.attempt?1:0, 1);
+    ck("c653 plan code", plan1.code?1:0, 1);
+    ck("c653 plan retry same", plan1.retryVisible?1:0, 0);
+    auto plan2 = notifyPlan(n1.notice, n2.notice);
+    ck("c653 plan retry changes", plan2.retryVisible?1:0, 1);
+    auto countText12 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    ck("c653 cmake lists policy", countText12(slurp("CMakeLists.txt"), "ConnectFailureNoticePolicy.h"), 1);
+    ck("c653 stub includes policy", countText12(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/ConnectFailureNoticePolicy.h\""), 1);
+    ck("c653 doc exists", countText12(slurp("docs/C653-CONNECT-FAILURE-NOTICE-PARAMETERS.md"), "D-C653-4"), 1);
+    ck("c653 controller property", countText12(slurp("include/linkpoint_linux/SessionController.h"), "connectFailureNoticeKind"), 5);
+    ck("c653 controller refreshes", countText12(slurp("src/SessionController.cpp"), "refreshConnectFailureNotice()"), 6);
+    ck("c653 main projects", countText12(slurp("src/main.cpp"), "connectFailureKey"), 5);
+    int64_t v = 0;
+    ck("c653 abi cycle rc", lp_c653_connectfailure_constant(1, &v), LP_OK);
+    ck("c653 abi cycle", v, 653);
+    ck("c653 abi decisions rc", lp_c653_connectfailure_constant(2, &v), LP_OK);
+    ck("c653 abi decisions", v, 4);
+    ck("c653 abi bad", lp_c653_connectfailure_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c653 abi null", lp_c653_connectfailure_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c653 abi string rc", lp_c653_connectfailure_string(2, &str), LP_OK);
+    cks("c653 abi string val", str, "connect.failure.failed");
+    ck("c653 abi string bad", lp_c653_connectfailure_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c653 abi decision rc", lp_c653_connectfailure_decision(k, &dd), LP_OK);
+      ck("c653 abi decision", dd, 1); }
+    ck("c653 abi decision bad", lp_c653_connectfailure_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c653 abi plan all", lp_c653_connectfailure_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c653 abi plan all val", dd, 1);
+    ck("c653 abi plan missing", lp_c653_connectfailure_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c653 abi plan missing val", dd, 0); }
+
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);

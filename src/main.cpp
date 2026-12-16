@@ -132,6 +132,9 @@ int main(int argc, char* argv[]) {
     // the ONE applyStatus owner below (c630: exactly
     // one status writer in this file).
     QString inventoryNoticeKey;
+    // c653: connect-failure notice source key,
+    // projected by the ONE applyStatus owner below.
+    QString connectFailureKey;
     ob::StatusNotice statusNotice =
         ob::sessionStatusNotice(session.isLoggedIn(),
                                 session.displayName()
@@ -180,6 +183,20 @@ int main(int argc, char* argv[]) {
                     linkpoint::Strings::kShell,
                     "Reconnecting...");
             }
+        } else if (!connectFailureKey.isEmpty() &&
+                   !linkpoint::connectfailurenotice::
+                        sourceText(connectFailureKey
+                                       .toStdString())
+                            .empty()) {
+            // c653 catalogue projection through the
+            // one status owner (c630); recovery plan
+            // above still outranks while visible.
+            text = linkpoint::lpTr(
+                linkpoint::Strings::kShell,
+                linkpoint::connectfailurenotice::
+                    sourceText(connectFailureKey
+                                   .toStdString())
+                        .data());
         } else if (!inventoryNoticeKey.isEmpty() &&
                    !linkpoint::inventoryverbconsumer::
                         sourceText(inventoryNoticeKey
@@ -414,8 +431,11 @@ int main(int argc, char* argv[]) {
             session.recoveryMaxRetries(),
             session.recoveryOnline(),
             session.recoveryCanRetry()};
+        // c653 D-C653-3: same verdict as the typed
+        // notice (Retry iff canRetry).
         retryRecoveryAction->setEnabled(
-            sr::retryAllowed(snap));
+            sr::retryAllowed(snap) &&
+            session.connectFailureRetryVisible());
         applyStatus();
     };
     QObject::connect(
@@ -820,6 +840,25 @@ int main(int argc, char* argv[]) {
         &linkpoint::SessionController::loginErrorCodeChanged,
         &dialog, [&](const QString&) { projectAttempt(); });
     projectAttempt();  // seed from owner's latest
+    // c653: typed connect-failure notice -> status
+    // projection; kind None clears it. Sanitised
+    // code rides the signal as data, never rendered
+    // raw (catalogue source text only).
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::
+            connectFailureNotice,
+        &window,
+        [&](int kind, const QString& code,
+            const QString& sourceKey, bool retryVisible,
+            qint64 attempt) {
+            Q_UNUSED(code);
+            Q_UNUSED(retryVisible);
+            Q_UNUSED(attempt);
+            connectFailureKey =
+                kind == 0 ? QString() : sourceKey;
+            applyStatus();
+        });
     QObject::connect(&session, &linkpoint::SessionController::loginFailed,
                      &dialog, [&](const QString& message, const QString& code) {
                          Q_UNUSED(message);  // c633: typed

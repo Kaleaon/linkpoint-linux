@@ -91,6 +91,46 @@ void SessionController::setConnectResult(
         emit lastConnectAttemptChanged(next.attempt);
 }
 
+void SessionController::refreshConnectFailureNotice() {
+    namespace cfn = linkpoint::connectfailurenotice;
+    namespace sr = linkpoint::sessionrecovery;
+    const sr::Snapshot snap{
+        static_cast<sr::Phase>(m_recoveryPhase),
+        m_recoveryAttempts, m_recoveryMaxRetries,
+        m_recoveryOnline, m_recoveryCanRetry};
+    // Presented attempt is the retained attempt by
+    // construction here; a stale signal presenter is
+    // dropped inside evaluate (D-C653-4), and the
+    // equality plan below keeps re-refreshes silent.
+    const auto result = cfn::evaluate(
+        m_connectResult, snap, m_connectResult.attempt);
+    const cfn::Notice next =
+        result.verdict == cfn::Verdict::Render
+            ? result.notice
+            : cfn::Notice{};
+    const auto plan =
+        cfn::notifyPlan(m_connectFailure, next);
+    if (!plan.any()) return;
+    m_connectFailure = next;
+    if (plan.kind)
+        emit connectFailureNoticeKindChanged(
+            static_cast<int>(next.kind));
+    if (plan.code)
+        emit connectFailureCodeChanged(
+            QString::fromStdString(next.code));
+    if (plan.retryVisible)
+        emit connectFailureRetryVisibleChanged(
+            next.retryVisible);
+    emit connectFailureNotice(
+        static_cast<int>(next.kind),
+        QString::fromStdString(next.code),
+        QString::fromUtf8(
+            cfn::sourceKey(next.kind).data(),
+            static_cast<qsizetype>(
+                cfn::sourceKey(next.kind).size())),
+        next.retryVisible, next.attempt);
+}
+
 void SessionController::login(const LoginForm& form) {
     // Single owner (c620): a second start while busy is
     // refused outright -- concurrent attempts racing to
@@ -100,6 +140,7 @@ void SessionController::login(const LoginForm& form) {
     // c652 D-C652-1: retain Pending, clear prior.
     setConnectResult(
         connectresult::begin(m_connectResult, attempt));
+    refreshConnectFailureNotice();
     setLoginError(QString());
     setBusy(true);
     // lp_login blocks on the grid: run it off the UI thread. The
@@ -183,6 +224,7 @@ void SessionController::login(const LoginForm& form) {
             setConnectResult(connectresult::complete(
                 m_connectResult, attempt, false,
                 code.toStdString()).retained);
+            refreshConnectFailureNotice();
             // c633: code rides the owner property, not
             // only this signal (main discarded it).
             setLoginError(message, code);
@@ -196,6 +238,7 @@ void SessionController::login(const LoginForm& form) {
         // c652 D-C652-2: retain typed success.
         setConnectResult(connectresult::complete(
             m_connectResult, attempt, true, "").retained);
+        refreshConnectFailureNotice();
         SessionInfo s;
         s.agentId = QString::fromUtf8(r.agent_id);
         s.sessionId = QString::fromUtf8(r.session_id);
@@ -233,6 +276,7 @@ void SessionController::logout() {
     // completion for the cancelled attempt.
     setConnectResult(
         connectresult::clear(m_connectResult, m_attempt));
+    refreshConnectFailureNotice();
     // c647: recovery surface resets with the session --
     // no stale Failed banner over the login dialog.
     applyRecoveryState(0, 0, 0, true, false);
@@ -335,6 +379,9 @@ void SessionController::applyRecoveryState(
         emit recoveryOnlineChanged(m_recoveryOnline);
     if (next.canRetry != cur.canRetry)
         emit recoveryCanRetryChanged(m_recoveryCanRetry);
+    // c653: recovery terminal feeds the typed
+    // failure notice (Retry iff canRetry).
+    refreshConnectFailureNotice();
     // c649 D-C649-2: Recovered drains held auto-retry
     // reads exactly once as typed dispatch requests;
     // save/create/give stay held awaiting reconfirm.
