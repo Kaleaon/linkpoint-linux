@@ -65,6 +65,7 @@
 #include "linkpoint_linux/PlacesTravelPolicy.h"
 #include "linkpoint_linux/SettingsSearchPolicy.h"
 #include "linkpoint_linux/InventorySharePickerPolicy.h"
+#include "linkpoint_linux/OutfitItemActionsPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -6673,6 +6674,179 @@ int main() {
     ck("c677 abi plan all val", dd, 1);
     ck("c677 abi plan missing", lp_c677_sharepicker_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c677 abi plan missing val", dd, 0);
+  }
+
+
+  { /* c678 outfit inline item actions */
+    namespace oi = linkpoint::outfititem;
+    ck("c678 cycle", oi::kCycle, 678);
+    ck("c678 decisions", oi::kDecisions, 4);
+    ck("c678 primary count", oi::kPrimaryActionCount, 5);
+    ck("c678 overflow max", oi::kOverflowEntryMax, 4);
+    ck("c678 body part asset", oi::kAssetBodyPart, 13);
+    ck("c678 link folder asset", oi::kAssetLinkFolder, 25);
+    ck("c678 min target", oi::kMinTargetPx, 36);
+    ck("c678 ok678", oi::outfitItemOk678() ? 1 : 0, 1);
+    cks("c678 list object", oi::kListObjectName, "outfit_contents_list");
+    cks("c678 primary object", oi::kPrimaryObjectName, "outfit_item_primary");
+    cks("c678 overflow object", oi::kOverflowObjectName, "outfit_item_overflow");
+    cks("c678 badge object", oi::kWornBadgeObjectName, "outfit_item_worn_badge");
+    cks("c678 status key", oi::kStatusKey, "shell.outfits.item_status");
+    cks("c678 key add", oi::primaryActionKey(oi::PrimaryAction::Add), "add");
+    cks("c678 key wear", oi::primaryActionKey(oi::PrimaryAction::Wear), "wear");
+    cks("c678 key takeoff", oi::primaryActionKey(oi::PrimaryAction::TakeOff), "take_off");
+    cks("c678 key detach", oi::primaryActionKey(oi::PrimaryAction::Detach), "detach");
+    cks("c678 key none", oi::primaryActionKey(oi::PrimaryAction::None), "none");
+    /* D1 resolution */
+    oi::ItemInputs shirt; shirt.linkId="l1"; shirt.resolvedTargetId="t1";
+    shirt.itemName="Shirt"; shirt.typeLabel="Shirt"; shirt.isWearable=true;
+    shirt.wearableLayering=true;
+    auto a = oi::resolve(shirt);
+    cks("c678 name fallback", a.resolvedName.c_str(), "Shirt");
+    cks("c678 type label", a.typeLabel.c_str(), "Shirt");
+    ck("c678 shirt wearable", a.isWearable?1:0, 1);
+    ck("c678 shirt not attachment", a.isAttachment?1:0, 0);
+    ck("c678 shirt not worn", a.isWorn?1:0, 0);
+    ck("c678 shirt layering", a.supportsLayering?1:0, 1);
+    ck("c678 shirt can add", a.canAdd?1:0, 1);
+    ck("c678 shirt can replace", a.canWearReplace?1:0, 1);
+    ck("c678 shirt cannot takeoff", a.canTakeOffOrDetach?1:0, 0);
+    ck("c678 shirt primary add", (int)a.primaryAction, (int)oi::PrimaryAction::Add);
+    ck("c678 shirt can remove", a.canRemoveFromOutfit?1:0, 1);
+    oi::ItemInputs named = shirt; named.resolvedName="  Blue Shirt ";
+    cks("c678 resolved name wins", oi::resolve(named).resolvedName.c_str(), "  Blue Shirt ");
+    oi::ItemInputs blank = shirt; blank.resolvedName="   ";
+    cks("c678 blank resolved fallback", oi::resolve(blank).resolvedName.c_str(), "Shirt");
+    oi::ItemInputs wornShirt = shirt; wornShirt.wornWearableFound=true;
+    auto wa = oi::resolve(wornShirt);
+    ck("c678 worn shirt worn", wa.isWorn?1:0, 1);
+    ck("c678 worn shirt primary takeoff", (int)wa.primaryAction, (int)oi::PrimaryAction::TakeOff);
+    ck("c678 worn shirt can takeoff", wa.canTakeOffOrDetach?1:0, 1);
+    ck("c678 worn layering can add", wa.canAdd?1:0, 1);
+    ck("c678 worn layering can replace", wa.canWearReplace?1:0, 1);
+    oi::ItemInputs shape; shape.linkId="l2"; shape.itemName="Shape";
+    shape.isWearable=true; shape.wornWearableFound=true;
+    shape.effectiveAssetType=oi::kAssetBodyPart;
+    auto b = oi::resolve(shape);
+    ck("c678 shape mandatory inferred", b.isMandatoryBodyPart?1:0, 1);
+    ck("c678 shape no layering", b.supportsLayering?1:0, 0);
+    ck("c678 shape cannot takeoff", b.canTakeOffOrDetach?1:0, 0);
+    ck("c678 shape primary takeoff", (int)b.primaryAction, (int)oi::PrimaryAction::TakeOff);
+    ck("c678 shape cannot add", b.canAdd?1:0, 0);
+    ck("c678 worn nolayer cannot replace", b.canWearReplace?1:0, 0);
+    oi::ItemInputs shape2 = shape; shape2.wornWearableFound=false;
+    auto b2 = oi::resolve(shape2);
+    ck("c678 unworn shape primary wear", (int)b2.primaryAction, (int)oi::PrimaryAction::Wear);
+    ck("c678 unworn shape can replace", b2.canWearReplace?1:0, 1);
+    oi::ItemInputs typed = shape; typed.wearableMandatory=false;
+    typed.wearableLayering=false;
+    ck("c678 typed nonmandatory wins", oi::resolve(typed).isMandatoryBodyPart?1:0, 0);
+    ck("c678 typed can takeoff", oi::resolve(typed).canTakeOffOrDetach?1:0, 1);
+    oi::ItemInputs hud; hud.linkId="l3"; hud.resolvedTargetId="t9";
+    hud.itemName="HUD"; hud.attachableObject=true; hud.itemAttached=true;
+    auto c = oi::resolve(hud);
+    ck("c678 hud attachment", c.isAttachment?1:0, 1);
+    ck("c678 hud worn", c.isWorn?1:0, 1);
+    ck("c678 hud layering", c.supportsLayering?1:0, 1);
+    ck("c678 hud primary detach", (int)c.primaryAction, (int)oi::PrimaryAction::Detach);
+    ck("c678 hud can detach", c.canTakeOffOrDetach?1:0, 1);
+    oi::ItemInputs hud2 = hud; hud2.itemAttached=false;
+    ck("c678 unworn hud primary add", (int)oi::resolve(hud2).primaryAction, (int)oi::PrimaryAction::Add);
+    oi::ItemInputs both = hud; both.isWearable=true; both.wornWearableFound=false;
+    auto bo = oi::resolve(both);
+    ck("c678 wearable beats attachable", bo.isAttachment?1:0, 0);
+    ck("c678 wearable worn via wearable", bo.isWorn?1:0, 0);
+    oi::ItemInputs note; note.linkId="l4"; note.itemName="Note";
+    auto n = oi::resolve(note);
+    ck("c678 note primary none", (int)n.primaryAction, (int)oi::PrimaryAction::None);
+    ck("c678 note cannot add", n.canAdd?1:0, 0);
+    ck("c678 note can remove", n.canRemoveFromOutfit?1:0, 1);
+    /* D2 row + overflow */
+    ck("c678 mutations connected", oi::mutationsEnabled(true,false)?1:0, 1);
+    ck("c678 mutations busy", oi::mutationsEnabled(true,true)?1:0, 0);
+    ck("c678 mutations disconnected", oi::mutationsEnabled(false,false)?1:0, 0);
+    auto rowA = oi::projectRow(a, true);
+    ck("c678 row add visible", rowA.primaryVisible?1:0, 1);
+    ck("c678 row add enabled", rowA.primaryEnabled?1:0, 1);
+    ck("c678 row add inactive", rowA.primaryActive?1:0, 0);
+    ck("c678 row add no badge", rowA.wornBadgeVisible?1:0, 0);
+    ck("c678 row overflow enabled", rowA.overflowEnabled?1:0, 1);
+    auto rowB = oi::projectRow(b, true);
+    ck("c678 row shape badge", rowB.wornBadgeVisible?1:0, 1);
+    ck("c678 row shape primary disabled", rowB.primaryEnabled?1:0, 0);
+    ck("c678 row shape mandatory announced", rowB.mandatoryStateAnnounced?1:0, 1);
+    auto rowC = oi::projectRow(c, false);
+    ck("c678 row gated primary disabled", rowC.primaryEnabled?1:0, 0);
+    ck("c678 row gated overflow disabled", rowC.overflowEnabled?1:0, 0);
+    ck("c678 row none hidden", oi::projectRow(n,true).primaryVisible?1:0, 0);
+    auto menuC = oi::overflowMenu(c, true);
+    ck("c678 menu hud size", (long long)menuC.size(), 4);
+    ck("c678 menu hud first add", (int)menuC[0].entry, (int)oi::OverflowEntry::Add);
+    ck("c678 menu hud replace label", menuC[1].replaceLabel?1:0, 1);
+    ck("c678 menu hud detach label", menuC[2].detachLabel?1:0, 1);
+    ck("c678 menu hud remove destructive", menuC[3].destructive?1:0, 1);
+    ck("c678 menu hud all enabled", (menuC[0].enabled&&menuC[1].enabled&&menuC[2].enabled&&menuC[3].enabled)?1:0, 1);
+    auto menuB = oi::overflowMenu(b, true);
+    ck("c678 menu shape size", (long long)menuB.size(), 2);
+    ck("c678 menu shape unequip disabled", menuB[0].enabled?1:0, 0);
+    ck("c678 menu shape remove enabled", menuB[1].enabled?1:0, 1);
+    auto menuN = oi::overflowMenu(n, true);
+    ck("c678 menu note size", (long long)menuN.size(), 1);
+    ck("c678 menu note remove only", (int)menuN[0].entry, (int)oi::OverflowEntry::Remove);
+    auto menuGated = oi::overflowMenu(c, false);
+    ck("c678 menu gated all disabled", (!menuGated[0].enabled&&!menuGated[3].enabled)?1:0, 1);
+    /* D3 contents */
+    std::vector<oi::ContentEntry> entries={{"a",24},{"b",oi::kAssetLinkFolder},{"c",5},{"d",oi::kAssetLinkFolder}};
+    ck("c678 visible contents", (long long)oi::visibleContents(entries).size(), 2);
+    ck("c678 contents loading", (int)oi::contentsState(true,0), (int)oi::ContentsState::Loading);
+    ck("c678 contents loading wins", (int)oi::contentsState(true,3), (int)oi::ContentsState::Loading);
+    ck("c678 contents empty", (int)oi::contentsState(false,0), (int)oi::ContentsState::Empty);
+    ck("c678 contents rows", (int)oi::contentsState(false,2), (int)oi::ContentsState::Rows);
+    /* D4 dispatch */
+    auto planRemove = oi::planDispatch(hud, c, oi::OverflowEntry::Remove, true);
+    ck("c678 plan remove kind", (int)planRemove.dispatch, (int)oi::Dispatch::Remove);
+    cks("c678 plan remove link id", planRemove.targetId.c_str(), "l3");
+    ck("c678 plan gated refused", (int)oi::planDispatch(hud,c,oi::OverflowEntry::Remove,false).dispatch, (int)oi::Dispatch::Refused);
+    ck("c678 plan add kind", (int)oi::planPrimary(shirt,a,true).dispatch, (int)oi::Dispatch::WearAdd);
+    ck("c678 plan add not replace", oi::planPrimary(shirt,a,true).replace?1:0, 0);
+    ck("c678 plan wear replace", oi::planPrimary(shape2,b2,true).replace?1:0, 1);
+    ck("c678 plan detach kind", (int)oi::planPrimary(hud,c,true).dispatch, (int)oi::Dispatch::Unequip);
+    ck("c678 plan mandatory refused", (int)oi::planPrimary(shape,b,true).dispatch, (int)oi::Dispatch::Refused);
+    ck("c678 plan none refused", (int)oi::planPrimary(note,n,true).dispatch, (int)oi::Dispatch::Refused);
+    cks("c678 outcome wearing", oi::outcomeText("",oi::Dispatch::WearReplace,"Shirt").c_str(), "Wearing Shirt");
+    cks("c678 outcome added", oi::outcomeText("",oi::Dispatch::WearAdd,"Shirt").c_str(), "Added Shirt");
+    cks("c678 outcome detail wins", oi::outcomeText("Done",oi::Dispatch::WearAdd,"Shirt").c_str(), "Done");
+    cks("c678 outcome detached", oi::unequipOutcomeText("",true,"HUD").c_str(), "Detached HUD");
+    cks("c678 outcome took off", oi::unequipOutcomeText("",false,"Shirt").c_str(), "Took off Shirt");
+    /* manifest + ABI */
+    auto countText678 = [](const std::string& hay, const std::string& needle){
+      long long cnt=0; size_t pos=0;
+      while((pos=hay.find(needle,pos))!=std::string::npos){cnt++;pos+=needle.size();}
+      return cnt; };
+    ck("c678 cmake lists policy", countText678(slurp("CMakeLists.txt"), "OutfitItemActionsPolicy.h"), 1);
+    ck("c678 stub includes policy", countText678(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/OutfitItemActionsPolicy.h\""), 1);
+    ck("c678 harness includes policy", countText678(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/OutfitItemActionsPolicy.h\""), 1);
+    ck("c678 doc exists", slurp("docs/C678-OUTFIT-ITEM-ACTIONS-PARAMETERS.md").empty()?0:1, 1);
+    int64_t v=0;
+    ck("c678 abi cycle rc", lp_c678_outfititem_constant(1,&v), LP_OK);
+    ck("c678 abi cycle", v, 678);
+    ck("c678 abi primaries rc", lp_c678_outfititem_constant(3,&v), LP_OK);
+    ck("c678 abi primaries", v, 5);
+    ck("c678 abi bad", lp_c678_outfititem_constant(99,&v), LP_INVALID_ARGUMENT);
+    ck("c678 abi null", lp_c678_outfititem_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str=nullptr;
+    ck("c678 abi string rc", lp_c678_outfititem_string(2,&str), LP_OK);
+    cks("c678 abi string val", str, "outfit_contents_list");
+    ck("c678 abi string bad", lp_c678_outfititem_string(9,&str), LP_INVALID_ARGUMENT);
+    int32_t dd=0;
+    for (int k=0;k<4;k++){
+      ck("c678 abi decision rc", lp_c678_outfititem_decision(k,&dd), LP_OK);
+      ck("c678 abi decision", dd, 1); }
+    ck("c678 abi decision bad", lp_c678_outfititem_decision(9,&dd), LP_INVALID_ARGUMENT);
+    ck("c678 abi plan all", lp_c678_outfititem_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c678 abi plan all val", dd, 1);
+    ck("c678 abi plan missing", lp_c678_outfititem_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c678 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
