@@ -206,6 +206,11 @@ void SessionController::logout() {
     // c647: recovery surface resets with the session --
     // no stale Failed banner over the login dialog.
     applyRecoveryState(0, 0, 0, true, false);
+    // c649 D-C649-2: held inventory intents expire
+    // with the session -- a give must not fire after
+    // a later login.
+    if (m_heldInventoryVerbs.expireAll() > 0)
+        emitHeldInventoryVerbState();
     if (!m_loggedIn) return;
     lp_logout();
     const QString wasDisplayName = displayName();
@@ -300,6 +305,22 @@ void SessionController::applyRecoveryState(
         emit recoveryOnlineChanged(m_recoveryOnline);
     if (next.canRetry != cur.canRetry)
         emit recoveryCanRetryChanged(m_recoveryCanRetry);
+    // c649 D-C649-2: Recovered drains held auto-retry
+    // reads exactly once as typed dispatch requests;
+    // save/create/give stay held awaiting reconfirm.
+    if (next.phase ==
+            sr::Phase::Recovered &&
+        cur.phase != sr::Phase::Recovered) {
+        const auto drained =
+            m_heldInventoryVerbs.drainOnRecovered();
+        for (const auto& h : drained)
+            emit inventoryVerbDispatchRequested(
+                static_cast<int>(h.verb),
+                QString::fromStdString(h.targetKey));
+        if (!drained.empty() ||
+            m_heldInventoryVerbs.anyAwaitingUser())
+            emitHeldInventoryVerbState();
+    }
 }
 
 void SessionController::retryRecovery() {
@@ -342,6 +363,11 @@ void SessionController::setSession(const SessionInfo& session) {
     m_session = session;
     m_loggedIn = true;
     if (identical) return;
+    // c649 D-C649-2: a new generation (account
+    // switch/renewal) expires held intents from the
+    // previous identity.
+    if (m_heldInventoryVerbs.expireAll() > 0)
+        emitHeldInventoryVerbState();
     ++m_sessionEpoch;
     if (!wasLoggedIn) emit loggedInChanged(true);
     if (agentId() != wasAgentId)
@@ -352,6 +378,95 @@ void SessionController::setSession(const SessionInfo& session) {
     // viewport even on a same-name account switch where
     // loggedIn/displayName never fired (c618).
     emit sessionEpochChanged(m_sessionEpoch);
+}
+
+
+void SessionController::emitHeldInventoryVerbState() {
+    emit heldInventoryVerbCountChanged(
+        heldInventoryVerbCount());
+    emit inventoryVerbAwaitingUserChanged(
+        inventoryVerbAwaitingUser());
+}
+
+void SessionController::requestInventoryVerb(
+        int verb, const QString& targetKey,
+        bool argumentsValid) {
+    namespace iv = linkpoint::inventoryverb;
+    namespace sr = linkpoint::sessionrecovery;
+    const bool valid = iv::validVerb(verb);
+    const iv::Verb v = valid ? static_cast<iv::Verb>(verb)
+                             : iv::Verb::GiveItem;
+    const iv::GateInput in{
+        v, valid, argumentsValid, m_loggedIn,
+        m_inventoryVerbCapability,
+        static_cast<sr::Phase>(m_recoveryPhase),
+        m_recoveryOnline};
+    const iv::Plan plan = iv::gate(in);
+    const auto action = m_heldInventoryVerbs.submit(
+        v, targetKey.toStdString(), plan);
+    if (action ==
+        inventoryverbconsumer::QueueAction::DispatchNow) {
+        emit inventoryVerbDispatchRequested(verb,
+                                            targetKey);
+        return;
+    }
+    if (action !=
+        inventoryverbconsumer::QueueAction::NotQueued)
+        emitHeldInventoryVerbState();
+    emit inventoryVerbNotice(
+        static_cast<int>(plan.outcome),
+        static_cast<int>(plan.reason),
+        static_cast<int>(plan.disposition),
+        QString::fromUtf8(plan.sourceKey.data(),
+                          static_cast<int>(
+                              plan.sourceKey.size())));
+}
+
+void SessionController::confirmHeldInventoryVerb() {
+    namespace iv = linkpoint::inventoryverb;
+    namespace sr = linkpoint::sessionrecovery;
+    for (const auto& h : m_heldInventoryVerbs.held()) {
+        if (!h.awaitingUser) continue;
+        const iv::GateInput in{
+            h.verb, true, true, m_loggedIn,
+            m_inventoryVerbCapability,
+            static_cast<sr::Phase>(m_recoveryPhase),
+            m_recoveryOnline};
+        const iv::Plan plan = iv::gate(in);
+        const QString target =
+            QString::fromStdString(h.targetKey);
+        const int verb = static_cast<int>(h.verb);
+        const auto heldVerb = h.verb;
+        const std::string heldTarget = h.targetKey;
+        if (m_heldInventoryVerbs.confirm(
+                heldVerb, heldTarget, plan)) {
+            emitHeldInventoryVerbState();
+            emit inventoryVerbDispatchRequested(verb,
+                                                target);
+        } else {
+            emit inventoryVerbNotice(
+                static_cast<int>(plan.outcome),
+                static_cast<int>(plan.reason),
+                static_cast<int>(plan.disposition),
+                QString::fromUtf8(
+                    plan.sourceKey.data(),
+                    static_cast<int>(
+                        plan.sourceKey.size())));
+        }
+        return;  // oldest awaiting only, one per action
+    }
+}
+
+void SessionController::discardHeldInventoryVerb() {
+    for (const auto& h : m_heldInventoryVerbs.held()) {
+        if (!h.awaitingUser) continue;
+        const auto heldVerb = h.verb;
+        const std::string heldTarget = h.targetKey;
+        if (m_heldInventoryVerbs.discard(heldVerb,
+                                         heldTarget))
+            emitHeldInventoryVerbState();
+        return;
+    }
 }
 
 } // namespace linkpoint

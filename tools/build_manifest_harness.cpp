@@ -36,6 +36,7 @@
 #include "linkpoint_linux/BaseArtifactElfPolicy.h"
 #include "linkpoint_linux/SessionRecoveryPolicy.h"
 #include "linkpoint_linux/InventoryVerbPolicy.h"
+#include "linkpoint_linux/InventoryVerbConsumer.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
 static void ck(const char* n, long long got, long long want) {
@@ -2232,6 +2233,131 @@ int main() {
     ck("c648 abi plan all val", dd, 1);
     ck("c648 abi plan missing", lp_c648_inventoryverb_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c648 abi plan missing val", dd, 0); }
+  /* C649 Qt consumer of inventory-verb gate. */
+  { using namespace linkpoint::inventoryverbconsumer;
+    namespace iv = linkpoint::inventoryverb;
+    using linkpoint::sessionrecovery::Phase;
+    ck("c649 ok649", inventoryVerbConsumerOk649()?1:0, 1);
+    ck("c649 cycle", kCycle, 649);
+    ck("c649 decisions", kDecisions, 4);
+    ck("c649 catalogue keys", kCatalogueKeys, 7);
+    const char* keys[] = {"inventory.verb.rejected",
+      "inventory.verb.unavailable.logged_out",
+      "inventory.verb.unavailable.capability",
+      "inventory.verb.unavailable.recovery_failed",
+      "inventory.verb.unavailable.recovering",
+      "inventory.verb.unavailable.offline",
+      "inventory.verb.unknown_outcome"};
+    for (const char* k : keys)
+      ck("c649 catalogue text", sourceText(k).empty()?0:1, 1);
+    ck("c649 catalogue unknown", sourceText("bogus").empty()?1:0, 1);
+    ck("c649 catalogue empty", sourceText("").empty()?1:0, 1);
+    for (int v = 0; v < iv::kVerbCount; v++)
+      ck("c649 verb label", verbLabel(static_cast<iv::Verb>(v)).empty()?0:1, 1);
+    ck("c649 label unknown", verbLabel(static_cast<iv::Verb>(9)).empty()?1:0, 1);
+    ck("c649 queueable auto", queueable(iv::Disposition::AutoRetryOnRecovered)?1:0, 1);
+    ck("c649 queueable reconfirm", queueable(iv::Disposition::HoldForReconfirm)?1:0, 1);
+    ck("c649 queueable manual", queueable(iv::Disposition::ManualRetry)?1:0, 1);
+    ck("c649 queueable verify", queueable(iv::Disposition::VerifyBeforeRetry)?1:0, 1);
+    ck("c649 queueable terminal", queueable(iv::Disposition::Terminal)?1:0, 0);
+    ck("c649 queueable expire", queueable(iv::Disposition::ExpireIntent)?1:0, 0);
+    ck("c649 queueable noauto", queueable(iv::Disposition::NoAutoRetry)?1:0, 0);
+    ck("c649 queueable dispatch", queueable(iv::Disposition::DispatchNow)?1:0, 0);
+    iv::GateInput rec{iv::Verb::GiveItem,true,true,true,true,Phase::Reconnecting,true};
+    iv::GateInput rd = rec; rd.verb = iv::Verb::TaskInventoryRequest;
+    iv::GateInput ok = rec; ok.phase = Phase::Idle;
+    iv::GateInput nc = ok; nc.capabilityPresent = false;
+    iv::GateInput lo = ok; lo.loggedIn = false;
+    iv::GateInput bad = rec; bad.argumentsValid = false;
+    iv::GateInput failed = rec; failed.phase = Phase::Failed;
+    HeldQueue q;
+    ck("c649 submit dispatch", (int)q.submit(iv::Verb::GiveItem,"a",iv::gate(ok)), (int)QueueAction::DispatchNow);
+    ck("c649 dispatch not held", (int)q.size(), 0);
+    ck("c649 submit give held", (int)q.submit(iv::Verb::GiveItem,"a",iv::gate(rec)), (int)QueueAction::QueuedAwaitingUser);
+    ck("c649 submit read held", (int)q.submit(iv::Verb::TaskInventoryRequest,"t",iv::gate(rd)), (int)QueueAction::QueuedAutoRetry);
+    ck("c649 submit dup replaces", (int)q.submit(iv::Verb::GiveItem,"a",iv::gate(rec)), (int)QueueAction::ReplacedHeld);
+    ck("c649 dup size", (int)q.size(), 2);
+    ck("c649 submit nocap", (int)q.submit(iv::Verb::GiveItem,"b",iv::gate(nc)), (int)QueueAction::NotQueued);
+    ck("c649 submit loggedout", (int)q.submit(iv::Verb::GiveItem,"b",iv::gate(lo)), (int)QueueAction::NotQueued);
+    ck("c649 submit rejected", (int)q.submit(iv::Verb::GiveItem,"b",iv::gate(bad)), (int)QueueAction::NotQueued);
+    ck("c649 notqueued size", (int)q.size(), 2);
+    ck("c649 awaiting", q.anyAwaitingUser()?1:0, 1);
+    auto drained = q.drainOnRecovered();
+    ck("c649 drain count", (int)drained.size(), 1);
+    ck("c649 drain verb", (int)drained[0].verb, (int)iv::Verb::TaskInventoryRequest);
+    ck("c649 drain keeps give", (int)q.size(), 1);
+    ck("c649 drain again empty", (int)q.drainOnRecovered().size(), 0);
+    ck("c649 confirm still recovering", q.confirm(iv::Verb::GiveItem,"a",iv::gate(rec))?1:0, 0);
+    ck("c649 confirm kept held", (int)q.size(), 1);
+    ck("c649 confirm wrong target", q.confirm(iv::Verb::GiveItem,"zz",iv::gate(ok))?1:0, 0);
+    ck("c649 confirm dispatch", q.confirm(iv::Verb::GiveItem,"a",iv::gate(ok))?1:0, 1);
+    ck("c649 confirm empties", (int)q.size(), 0);
+    ck("c649 confirm gone", q.confirm(iv::Verb::GiveItem,"a",iv::gate(ok))?1:0, 0);
+    q.submit(iv::Verb::GiveItem,"a",iv::gate(failed));
+    ck("c649 failed held manual", (int)q.held()[0].disposition, (int)iv::Disposition::ManualRetry);
+    ck("c649 failed no drain", (int)q.drainOnRecovered().size(), 0);
+    ck("c649 discard", q.discard(iv::Verb::GiveItem,"a")?1:0, 1);
+    ck("c649 discard gone", q.discard(iv::Verb::GiveItem,"a")?1:0, 0);
+    q.submit(iv::Verb::GiveItem,"a",iv::gate(rec));
+    q.submit(iv::Verb::NotecardSave,"n",iv::gate(rec));
+    ck("c649 expire count", (int)q.expireAll(), 2);
+    ck("c649 expire empties", (int)q.size(), 0);
+    ck("c649 expire again", (int)q.expireAll(), 0);
+    iv::Plan verify = iv::classify(iv::Verb::GiveItem, iv::FlightResult::TimedOut);
+    ck("c649 verify queued", (int)q.submit(iv::Verb::GiveItem,"a",verify), (int)QueueAction::QueuedAwaitingUser);
+    ck("c649 verify no drain", (int)q.drainOnRecovered().size(), 0);
+    ck("c649 submitEnabled idle", submitEnabled(true,true,Phase::Idle)?1:0, 1);
+    ck("c649 submitEnabled recovering", submitEnabled(true,true,Phase::Reconnecting)?1:0, 1);
+    ck("c649 submitEnabled detecting", submitEnabled(true,true,Phase::Detecting)?1:0, 1);
+    ck("c649 submitEnabled failed", submitEnabled(true,true,Phase::Failed)?1:0, 0);
+    ck("c649 submitEnabled nocap", submitEnabled(true,false,Phase::Idle)?1:0, 0);
+    ck("c649 submitEnabled loggedout", submitEnabled(false,true,Phase::Idle)?1:0, 0);
+    auto countText8 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    const std::string sch = slurp("include/linkpoint_linux/SessionController.h");
+    const std::string scc = slurp("src/SessionController.cpp");
+    const std::string mn = slurp("src/main.cpp");
+    ck("c649 cmake lists consumer", countText8(slurp("CMakeLists.txt"), "InventoryVerbConsumer.h"), 1);
+    ck("c649 stub includes consumer", countText8(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/InventoryVerbConsumer.h\""), 1);
+    ck("c649 doc exists", countText8(slurp("docs/C649-INVENTORY-VERB-CONSUMER-PARAMETERS.md"), "D-C649-4"), 1);
+    ck("c649 prop capability", countText8(sch, "Q_PROPERTY(bool inventoryVerbCapability"), 1);
+    ck("c649 prop held count", countText8(sch, "Q_PROPERTY(int heldInventoryVerbCount"), 1);
+    ck("c649 prop awaiting", countText8(sch, "Q_PROPERTY(bool inventoryVerbAwaitingUser"), 1);
+    ck("c649 slot request", countText8(sch, "void requestInventoryVerb(int verb"), 1);
+    ck("c649 slot confirm", countText8(sch, "void confirmHeldInventoryVerb();"), 1);
+    ck("c649 slot discard", countText8(sch, "void discardHeldInventoryVerb();"), 1);
+    ck("c649 signal notice", countText8(sch, "void inventoryVerbNotice(int outcome"), 1);
+    ck("c649 signal dispatch", countText8(sch, "void inventoryVerbDispatchRequested("), 1);
+    ck("c649 cpp gate", countText8(scc, "iv::gate(in)"), 2);
+    ck("c649 cpp submit", countText8(scc, "m_heldInventoryVerbs.submit("), 1);
+    ck("c649 cpp drain", countText8(scc, "drainOnRecovered()"), 1);
+    ck("c649 cpp expire", countText8(scc, "m_heldInventoryVerbs.expireAll()"), 2);
+    ck("c649 main confirm action", countText8(mn, "inventory_confirm_held"), 1);
+    ck("c649 main discard action", countText8(mn, "inventory_discard_held"), 1);
+    ck("c649 main sourceText", countText8(mn, "sourceText(inventoryNoticeKey"), 2);
+    ck("c649 main project held", countText8(mn, "auto projectHeldInventory"), 1);
+    int64_t v = 0;
+    ck("c649 abi cycle rc", lp_c649_inventoryverbconsumer_constant(1, &v), LP_OK);
+    ck("c649 abi cycle", v, 649);
+    ck("c649 abi keys rc", lp_c649_inventoryverbconsumer_constant(3, &v), LP_OK);
+    ck("c649 abi keys", v, 7);
+    ck("c649 abi bad", lp_c649_inventoryverbconsumer_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c649 abi null", lp_c649_inventoryverbconsumer_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c649 abi string rc", lp_c649_inventoryverbconsumer_string(2, &str), LP_OK);
+    cks("c649 abi capability key", str, "inventory.verb.unavailable.capability");
+    ck("c649 abi string bad", lp_c649_inventoryverbconsumer_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c649 abi decision rc", lp_c649_inventoryverbconsumer_decision(k, &dd), LP_OK);
+      ck("c649 abi decision", dd, 1); }
+    ck("c649 abi decision bad", lp_c649_inventoryverbconsumer_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c649 abi plan all", lp_c649_inventoryverbconsumer_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c649 abi plan all val", dd, 1);
+    ck("c649 abi plan missing", lp_c649_inventoryverbconsumer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c649 abi plan missing val", dd, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;

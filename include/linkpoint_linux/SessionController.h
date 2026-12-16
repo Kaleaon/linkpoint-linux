@@ -20,6 +20,7 @@
 #include <QObject>
 #include <QString>
 
+#include "linkpoint_linux/InventoryVerbConsumer.h"
 #include "linkpoint_linux/LoginDialog.h"
 
 namespace linkpoint {
@@ -116,6 +117,19 @@ class SessionController : public QObject {
     Q_PROPERTY(bool recoveryCanRetry
                READ recoveryCanRetry
                NOTIFY recoveryCanRetryChanged)
+    // Cycle 649 (Qt consumer of c648 gate): typed
+    // capability + held-intent state. Capability is
+    // false until the base .so probe proves the
+    // inventory-verb export (U-66) -- never assumed.
+    Q_PROPERTY(bool inventoryVerbCapability
+               READ inventoryVerbCapability
+               NOTIFY inventoryVerbCapabilityChanged)
+    Q_PROPERTY(int heldInventoryVerbCount
+               READ heldInventoryVerbCount
+               NOTIFY heldInventoryVerbCountChanged)
+    Q_PROPERTY(bool inventoryVerbAwaitingUser
+               READ inventoryVerbAwaitingUser
+               NOTIFY inventoryVerbAwaitingUserChanged)
 
 public:
     explicit SessionController(QObject* parent = nullptr);
@@ -146,6 +160,15 @@ public:
     }
     bool recoveryCanRetry() const {
         return m_recoveryCanRetry;
+    }
+    bool inventoryVerbCapability() const {
+        return m_inventoryVerbCapability;
+    }
+    int heldInventoryVerbCount() const {
+        return static_cast<int>(m_heldInventoryVerbs.size());
+    }
+    bool inventoryVerbAwaitingUser() const {
+        return m_heldInventoryVerbs.anyAwaitingUser();
     }
     const SessionInfo& session() const { return m_session; }
 
@@ -189,6 +212,23 @@ public slots:
     // the pending base verb (U-66), never fakes a
     // reconnect or mutates the snapshot.
     void retryRecovery();
+    // Cycle 649: submit one inventory verb through
+    // the c648 gate + held queue (D-C649-1/2). Verb
+    // is inventoryverb::Verb as int, refused when
+    // invalid; targetKey identifies the item/task.
+    // Dispatch emits the typed request for the
+    // pending base .so verb (U-66); every other
+    // outcome emits the typed notice. Nothing is
+    // fabricated while capability is absent.
+    void requestInventoryVerb(int verb,
+                              const QString& targetKey,
+                              bool argumentsValid = true);
+    // Cycle 649: confirm/discard the oldest held
+    // intent awaiting the user (inline actions,
+    // D-C649-3). Confirm re-gates; only Dispatch
+    // releases it.
+    void confirmHeldInventoryVerb();
+    void discardHeldInventoryVerb();
 
 signals:
     void loggedInChanged(bool loggedIn);
@@ -224,6 +264,19 @@ signals:
     // c647: typed manual-retry request; the base verb
     // that consumes it is U-66 pending.
     void recoveryRetryRequested();
+    void inventoryVerbCapabilityChanged(bool present);
+    void heldInventoryVerbCountChanged(int count);
+    void inventoryVerbAwaitingUserChanged(bool awaiting);
+    // c649: typed notice (inventoryverb Outcome/
+    // Reason/Disposition as ints + source key);
+    // main projects catalogue text at render time.
+    void inventoryVerbNotice(int outcome, int reason,
+                             int disposition,
+                             const QString& sourceKey);
+    // c649: typed dispatch request for the pending
+    // base .so verb (U-66).
+    void inventoryVerbDispatchRequested(
+        int verb, const QString& targetKey);
 
 private:
     void setSession(const SessionInfo& session);
@@ -239,6 +292,12 @@ private:
     int m_recoveryMaxRetries = 0;
     bool m_recoveryOnline = true;
     bool m_recoveryCanRetry = false;
+    // c649 held inventory-verb intents (D-C649-1/2);
+    // capability false until .so probe (U-66).
+    bool m_inventoryVerbCapability = false;
+    inventoryverbconsumer::HeldQueue
+        m_heldInventoryVerbs;
+    void emitHeldInventoryVerbState();
     QString m_loginError;
     QString m_loginErrorCode;  // c633 typed identity
     // Attempt generation (c620): advanced on every

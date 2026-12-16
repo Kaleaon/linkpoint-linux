@@ -46,6 +46,7 @@
 #include "linkpoint_linux/ViewportHostWidget.h"
 #include "linkpoint_linux/ViewportStagedMigration.h"
 #include "linkpoint_linux/FriendsPanel.h"
+#include "linkpoint_linux/InventoryVerbConsumer.h"
 #include "linkpoint_linux/RenderAttemptDurabilityPolicy.h"
 #include "linkpoint_linux/RenderAttemptRecoveryPolicy.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
@@ -127,6 +128,10 @@ int main(int argc, char* argv[]) {
                                   "Linkpoint Viewer — %1")
                       .arg(name));
     };
+    // c649: held-inventory notice key, projected by
+    // the ONE applyStatus owner below (c630: exactly
+    // one status writer in this file).
+    QString inventoryNoticeKey;
     ob::StatusNotice statusNotice =
         ob::sessionStatusNotice(session.isLoggedIn(),
                                 session.displayName()
@@ -175,6 +180,19 @@ int main(int argc, char* argv[]) {
                     linkpoint::Strings::kShell,
                     "Reconnecting...");
             }
+        } else if (!inventoryNoticeKey.isEmpty() &&
+                   !linkpoint::inventoryverbconsumer::
+                        sourceText(inventoryNoticeKey
+                                       .toStdString())
+                            .empty()) {
+            // c649 catalogue projection through the
+            // one status owner (c630).
+            text = linkpoint::lpTr(
+                linkpoint::Strings::kWorld,
+                linkpoint::inventoryverbconsumer::
+                    sourceText(inventoryNoticeKey
+                                   .toStdString())
+                        .data());
         } else switch (statusNotice.kind) {
             case K::SessionLoggedIn:
                 text = linkpoint::lpTr(
@@ -424,6 +442,58 @@ int main(int argc, char* argv[]) {
             recoveryCanRetryChanged,
         &window, [&](bool) { projectRecovery(); });
 
+    // Cycle 649 (Qt consumer of c648 gate): Inventory
+    // menu inline confirm/discard for held verbs
+    // awaiting the user (desktop parameters, never a
+    // modal). Capability is absent until the base
+    // .so verb export is probed (U-66), so no submit
+    // action is offered on faith; notices project
+    // catalogue source text in the status bar.
+    QMenu* inventoryMenu = window.menuBar()->addMenu(
+        linkpoint::lpTr(linkpoint::Strings::kWorld,
+                        "Inventory"));
+    QAction* confirmHeldAction =
+        inventoryMenu->addAction(linkpoint::lpTr(
+            linkpoint::Strings::kWorld,
+            "Confirm held inventory action"));
+    confirmHeldAction->setObjectName(
+        QStringLiteral("inventory_confirm_held"));
+    confirmHeldAction->setEnabled(false);
+    QObject::connect(
+        confirmHeldAction, &QAction::triggered, &session,
+        &linkpoint::SessionController::
+            confirmHeldInventoryVerb);
+    QAction* discardHeldAction =
+        inventoryMenu->addAction(linkpoint::lpTr(
+            linkpoint::Strings::kWorld,
+            "Discard held inventory action"));
+    discardHeldAction->setObjectName(
+        QStringLiteral("inventory_discard_held"));
+    discardHeldAction->setEnabled(false);
+    QObject::connect(
+        discardHeldAction, &QAction::triggered, &session,
+        &linkpoint::SessionController::
+            discardHeldInventoryVerb);
+    auto projectHeldInventory = [&] {
+        const bool awaiting =
+            session.inventoryVerbAwaitingUser();
+        confirmHeldAction->setEnabled(awaiting);
+        discardHeldAction->setEnabled(awaiting);
+    };
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::
+            inventoryVerbAwaitingUserChanged,
+        &window, [&](bool) { projectHeldInventory(); });
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::inventoryVerbNotice,
+        &window,
+        [&](int, int, int, const QString& sourceKey) {
+            inventoryNoticeKey = sourceKey;
+            applyStatus();
+        });
+
     QMenu* viewMenu = window.menuBar()->addMenu(
         linkpoint::lpTr(linkpoint::Strings::kShell, "View"));
     QAction* worldAction = worldDock->toggleViewAction();
@@ -486,6 +556,17 @@ int main(int argc, char* argv[]) {
                                          linkpoint::Strings::kShell,
                                          "Retry reconnect"));
                                  projectRecovery();
+                                 inventoryMenu->setTitle(linkpoint::lpTr(
+                                     linkpoint::Strings::kWorld,
+                                     "Inventory"));
+                                 confirmHeldAction->setText(
+                                     linkpoint::lpTr(
+                                         linkpoint::Strings::kWorld,
+                                         "Confirm held inventory action"));
+                                 discardHeldAction->setText(
+                                     linkpoint::lpTr(
+                                         linkpoint::Strings::kWorld,
+                                         "Discard held inventory action"));
                                  viewMenu->setTitle(linkpoint::lpTr(
                                      linkpoint::Strings::kShell,
                                      "View"));
