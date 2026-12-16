@@ -626,7 +626,7 @@ int main() {
     ck("c621 panel reset signal-blocked",wt.find("QSignalBlocker blockSearch")!=std::string::npos,1);
     std::string vh=slurp("src/ViewportHostWidget.cpp");
     ck("c621 viewport surface cleared on end",vh.find("if (!active && m_surfaceAvailable)")!=std::string::npos,1);
-    ck("c621 viewport surface refused logged out",vh.find("available && m_sessionActive")!=std::string::npos,1);
+    ck("c621 viewport surface refused logged out",vh.find("surfaceAllowed(\n            m_sessionActive, m_gate.state())")!=std::string::npos,1);
     std::string ld=slurp("src/LoginDialog.cpp");
     ck("c621 dialog language change",ld.find("QEvent::LanguageChange")!=std::string::npos,1);
     ck("c621 dialog retranslate",ld.find("LoginDialog::retranslate()")!=std::string::npos,1);

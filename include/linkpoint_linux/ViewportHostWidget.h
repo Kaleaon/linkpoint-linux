@@ -28,6 +28,7 @@
 
 #include <QWidget>
 
+#include "linkpoint_linux/RenderAttemptConsumerPolicy.h"
 #include "linkpoint_linux/RenderAttemptGatePolicy.h"
 #include "linkpoint_linux/ViewportStagedMigration.h"
 
@@ -59,6 +60,14 @@ class ViewportHostWidget : public QWidget {
     Q_PROPERTY(bool renderAttemptInFlight READ
                    renderAttemptInFlight NOTIFY
                        renderAttemptInFlightChanged)
+    // Cycle 643: typed gate state + visible
+    // notice (D-C643-2), never qWarning-only.
+    Q_PROPERTY(int renderAttemptState READ
+                   renderAttemptState NOTIFY
+                       renderAttemptStateChanged)
+    Q_PROPERTY(int renderAttemptNotice READ
+                   renderAttemptNotice NOTIFY
+                       renderAttemptNoticeChanged)
 
 public:
     explicit ViewportHostWidget(QWidget* parent = nullptr);
@@ -89,12 +98,24 @@ public:
     // not proceed (no session, duplicate attempt,
     // or marker sync failure -> proven+banner).
     // Outcome: 0 ready, 1 failed, 2 cancelled
-    // (renderattemptgate::Outcome). Nothing
-    // calls these yet -- arming a marker with no
-    // native attempt would falsely revert the
-    // opt-in next launch.
-    bool beginRenderAttempt();
-    void resolveRenderAttempt(int outcome);
+    // (renderattemptgate::Outcome); invalid
+    // values are refused untouched (D-C643-4).
+    // Both return a renderattemptconsumer::
+    // Directive int (D-C643-1): refusal and
+    // proven fallback are distinct values, and
+    // StartProvenFallback tells the caller to
+    // start the armed fallback attempt.
+    // Nothing calls these yet -- arming a marker
+    // with no native attempt would falsely
+    // revert the opt-in next launch (U-66).
+    int beginRenderAttempt();
+    int resolveRenderAttempt(int outcome);
+    int renderAttemptState() const {
+        return static_cast<int>(m_gate.state());
+    }
+    int renderAttemptNotice() const {
+        return static_cast<int>(m_notice);
+    }
 
 signals:
     void experimentalOptInChanged(bool enabled);
@@ -103,17 +124,24 @@ signals:
     void engineKindChanged(int kind);
     void graphicsSettingsRequested();
     void renderAttemptInFlightChanged(bool inFlight);
+    void renderAttemptStateChanged(int state);
+    void renderAttemptNoticeChanged(int notice);
 
 protected:
     void changeEvent(QEvent* event) override;
 
 private:
     void refresh();
+    void setNotice(renderattemptconsumer::Notice n);
+    void emitGateChanged(bool wasInFlight,
+                         int wasState);
 
     bool m_experimentalOptIn = viewportstaged::kOptInDefault;
     bool m_sessionActive = false;
     bool m_surfaceAvailable = false;  // U-66: no surface yet
     renderattemptgate::Gate m_gate;
+    renderattemptconsumer::Notice m_notice =
+        renderattemptconsumer::Notice::None;
 
     QLabel* m_titleLabel = nullptr;
     QLabel* m_detailLabel = nullptr;

@@ -28,6 +28,7 @@
 #include "linkpoint_linux/FriendsNarrowPanelPolicy.h"
 #include "linkpoint_linux/FriendsPanelPolicy.h"
 #include "linkpoint_linux/RenderAttemptDurabilityPolicy.h"
+#include "linkpoint_linux/RenderAttemptConsumerPolicy.h"
 #include "linkpoint_linux/RenderAttemptGatePolicy.h"
 #include "linkpoint_linux/RenderAttemptRecoveryPolicy.h"
 namespace fs = std::filesystem;
@@ -1431,6 +1432,132 @@ int main() {
     ck("c642 abi plan all val", d, 1);
     ck("c642 abi plan missing", lp_c642_renderattemptgate_plan(1,1,1,1,1,1,1,1,1,0,&d), LP_OK);
     ck("c642 abi plan missing val", d, 0); }
+  /* C643 Qt render-attempt consumer. */
+  { using namespace linkpoint::renderattemptconsumer;
+    namespace rg = linkpoint::renderattemptgate;
+    using E = linkpoint::renderattempt::Engine;
+    ck("c643 ok643", renderAttemptConsumerOk643()?1:0, 1);
+    ck("c643 cycle", kCycle, 643);
+    ck("c643 directive refused", (int)Directive::Refused, 0);
+    ck("c643 directive fallback", (int)Directive::StartProvenFallback, 3);
+    ck("c643 directive markerfail", (int)Directive::StartProvenAfterMarkerFailure, 4);
+    ck("c643 directive unavailable", (int)Directive::Unavailable, 7);
+    ck("c643 notice none", (int)Notice::None, 0);
+    ck("c643 notice fallback", (int)Notice::FallbackReduced, 1);
+    /* Experimental happy path. */
+    rg::Gate g;
+    auto b = g.begin(E::ExperimentalFilament, true);
+    ck("c643 begin exp directive", (int)directiveForBegin(b, E::ExperimentalFilament), (int)Directive::StartExperimental);
+    auto c = g.confirmBegin(true);
+    ck("c643 confirm directive", (int)directiveForConfirm(c), (int)Directive::StartExperimental);
+    auto r = g.resolve(rg::Outcome::Ready);
+    ck("c643 ready directive", (int)directiveForResolve(r, rg::Outcome::Ready), (int)Directive::SurfaceReady);
+    ck("c643 ready notice", (int)noticeForDirective(Directive::SurfaceReady, false), (int)Notice::None);
+    ck("c643 surface ready allowed", surfaceAllowed(true, g.state())?1:0, 1);
+    ck("c643 surface ready no session", surfaceAllowed(false, g.state())?1:0, 0);
+    /* Fallback path: directive the c642 void swallowed. */
+    rg::Gate g2;
+    g2.begin(E::ExperimentalFilament, true);
+    g2.confirmBegin(true);
+    auto f = g2.resolve(rg::Outcome::Failed);
+    ck("c643 fallback directive", (int)directiveForResolve(f, rg::Outcome::Failed), (int)Directive::StartProvenFallback);
+    ck("c643 fallback surface not yet", surfaceAllowed(true, g2.state())?1:0, 0);
+    auto fr = g2.resolve(rg::Outcome::Ready);
+    ck("c643 fallback ready directive", (int)directiveForResolve(fr, rg::Outcome::Ready), (int)Directive::SurfaceReadyReduced);
+    ck("c643 fallback notice", (int)noticeForDirective(Directive::SurfaceReadyReduced, false), (int)Notice::FallbackReduced);
+    ck("c643 fallback surface allowed", surfaceAllowed(true, g2.state())?1:0, 1);
+    cks("c643 fallback source", noticeSource(Notice::FallbackReduced), "Experimental Filament engine unavailable; proven engine in use.");
+    /* Both fail -> Unavailable, reset triggers. */
+    rg::Gate g3;
+    g3.begin(E::ExperimentalFilament, true);
+    g3.confirmBegin(true);
+    g3.resolve(rg::Outcome::Failed);
+    auto both = g3.resolve(rg::Outcome::Failed);
+    ck("c643 both directive", (int)directiveForResolve(both, rg::Outcome::Failed), (int)Directive::Unavailable);
+    ck("c643 both notice", (int)noticeForDirective(Directive::Unavailable, both.keepMarker), (int)Notice::Unavailable);
+    ck("c643 both surface refused", surfaceAllowed(true, g3.state())?1:0, 0);
+    ck("c643 reset new session", shouldReset(ResetTrigger::NewSession, false, g3.state())?1:0, 1);
+    ck("c643 reset optin toggle", shouldReset(ResetTrigger::OptInToggle, false, g3.state())?1:0, 1);
+    ck("c643 reset explicit", shouldReset(ResetTrigger::ExplicitRetry, false, g3.state())?1:0, 1);
+    ck("c643 no reset session end", shouldReset(ResetTrigger::SessionEnd, false, g3.state())?1:0, 0);
+    ck("c643 reset works", g3.reset()?1:0, 1);
+    ck("c643 begin after reset", g3.begin(E::ExperimentalFilament, true).accepted?1:0, 1);
+    ck("c643 no reset in flight", shouldReset(ResetTrigger::NewSession, true, g3.state())?1:0, 0);
+    ck("c643 no reset idle", shouldReset(ResetTrigger::NewSession, false, rg::State::Idle)?1:0, 0);
+    /* Marker sync failure distinct from refusal. */
+    rg::Gate g4;
+    g4.begin(E::ExperimentalFilament, true);
+    auto blocked = g4.confirmBegin(false);
+    ck("c643 markerfail directive", (int)directiveForConfirm(blocked), (int)Directive::StartProvenAfterMarkerFailure);
+    ck("c643 markerfail notice", (int)noticeForDirective(Directive::StartProvenAfterMarkerFailure, false), (int)Notice::MarkerNotDurable);
+    ck("c643 markerfail not refused", (int)directiveForConfirm(blocked) != (int)Directive::Refused, 1);
+    /* Proven begin + failure. */
+    rg::Gate g5;
+    auto pb = g5.begin(E::Proven, true);
+    ck("c643 proven directive", (int)directiveForBegin(pb, E::Proven), (int)Directive::StartProven);
+    auto pf = g5.resolve(rg::Outcome::Failed);
+    ck("c643 proven fail directive", (int)directiveForResolve(pf, rg::Outcome::Failed), (int)Directive::Unavailable);
+    /* Refusals + invalid outcome. */
+    rg::Gate g6;
+    auto stray = g6.resolve(rg::Outcome::Ready);
+    ck("c643 stray refused", (int)directiveForResolve(stray, rg::Outcome::Ready), (int)Directive::Refused);
+    auto noSess = g6.begin(E::ExperimentalFilament, false);
+    ck("c643 no session refused", (int)directiveForBegin(noSess, E::ExperimentalFilament), (int)Directive::Refused);
+    ck("c643 outcome 0 valid", validOutcome(0)?1:0, 1);
+    ck("c643 outcome 2 valid", validOutcome(2)?1:0, 1);
+    ck("c643 outcome 3 invalid", validOutcome(3)?1:0, 0);
+    ck("c643 outcome -1 invalid", validOutcome(-1)?1:0, 0);
+    /* Cancelled notice only when marker kept. */
+    ck("c643 cancelled kept notice", (int)noticeForDirective(Directive::Cancelled, true), (int)Notice::CancelledMarkerKept);
+    ck("c643 cancelled cleared notice", (int)noticeForDirective(Directive::Cancelled, false), (int)Notice::None);
+    cks("c643 none source", noticeSource(Notice::None), "");
+    ck("c643 unavailable source nonempty", noticeSource(Notice::Unavailable)[0] != 0, 1);
+    ck("c643 marker source nonempty", noticeSource(Notice::MarkerNotDurable)[0] != 0, 1);
+    ck("c643 cancelled source nonempty", noticeSource(Notice::CancelledMarkerKept)[0] != 0, 1);
+    /* Surface gate states. */
+    ck("c643 surface idle refused", surfaceAllowed(true, rg::State::Idle)?1:0, 0);
+    ck("c643 surface armed refused", surfaceAllowed(true, rg::State::ArmedExperimental)?1:0, 0);
+    ck("c643 surface fallback armed refused", surfaceAllowed(true, rg::State::ArmedFallback)?1:0, 0);
+    ck("c643 surface cancelled refused", surfaceAllowed(true, rg::State::Cancelled)?1:0, 0);
+    /* Qt consumer audit. */
+    const std::string wCpp = slurp("src/ViewportHostWidget.cpp");
+    const std::string wH = slurp("include/linkpoint_linux/ViewportHostWidget.h");
+    const std::string cmk = slurp("CMakeLists.txt");
+    auto countText2 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    ck("c643 widget begin int", countText2(wCpp, "int ViewportHostWidget::beginRenderAttempt"), 1);
+    ck("c643 widget resolve int", countText2(wCpp, "int ViewportHostWidget::resolveRenderAttempt"), 1);
+    ck("c643 widget no void resolve", countText2(wCpp, "void ViewportHostWidget::resolveRenderAttempt"), 0);
+    ck("c643 widget consumer include", countText2(wH, "RenderAttemptConsumerPolicy.h"), 1);
+    ck("c643 widget notice property", countText2(wH, "renderAttemptNotice"), 5);
+    ck("c643 widget state property", countText2(wH, "renderAttemptState"), 5);
+    ck("c643 widget surface gate", countText2(wCpp, "surfaceAllowed"), 1);
+    ck("c643 widget valid outcome", countText2(wCpp, "validOutcome"), 1);
+    ck("c643 widget reset triggers", countText2(wCpp, "shouldReset"), 2);
+    ck("c643 widget notice source", countText2(wCpp, "noticeSource"), 1);
+    ck("c643 cmake lists consumer", countText2(cmk, "RenderAttemptConsumerPolicy.h"), 1);
+    int64_t v = 0;
+    ck("c643 abi cycle rc", lp_c643_renderconsumer_constant(1, &v), LP_OK);
+    ck("c643 abi cycle", v, 643);
+    ck("c643 abi decisions rc", lp_c643_renderconsumer_constant(2, &v), LP_OK);
+    ck("c643 abi decisions", v, 4);
+    ck("c643 abi bad", lp_c643_renderconsumer_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c643 abi null", lp_c643_renderconsumer_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c643 abi string rc", lp_c643_renderconsumer_string(2, &str), LP_OK);
+    cks("c643 abi fallback name", str, "StartProvenFallback");
+    ck("c643 abi string bad", lp_c643_renderconsumer_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t d = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c643 abi decision rc", lp_c643_renderconsumer_decision(k, &d), LP_OK);
+      ck("c643 abi decision", d, 1); }
+    ck("c643 abi decision bad", lp_c643_renderconsumer_decision(9, &d), LP_INVALID_ARGUMENT);
+    ck("c643 abi plan all", lp_c643_renderconsumer_plan(1,1,1,1,1,1,1,1,1,1,&d), LP_OK);
+    ck("c643 abi plan all val", d, 1);
+    ck("c643 abi plan missing", lp_c643_renderconsumer_plan(1,1,1,1,1,1,1,1,1,0,&d), LP_OK);
+    ck("c643 abi plan missing val", d, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;

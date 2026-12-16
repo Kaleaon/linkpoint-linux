@@ -50,6 +50,16 @@ void ViewportHostWidget::setExperimentalOptIn(bool enabled) {
     // value but must not clear the marker while
     // renderAttemptInFlight().
     m_gate.optInSwitched(enabled);
+    // c643 D-C643-3: re-toggle resets a terminal
+    // gate (Unavailable retry path, D-C642-4);
+    // mid-flight it never resets.
+    if (renderattemptconsumer::shouldReset(
+            renderattemptconsumer::ResetTrigger::
+                OptInToggle,
+            m_gate.inFlight(), m_gate.state())) {
+        m_gate.reset();
+        setNotice(renderattemptconsumer::Notice::None);
+    }
     m_experimentalOptIn = enabled;
     refresh();
     emit experimentalOptInChanged(enabled);
@@ -78,6 +88,17 @@ void ViewportHostWidget::setSessionActive(bool active) {
         return;
     }
     m_sessionActive = active;
+    // c643 D-C643-3: a new session resets a
+    // terminal gate; session end alone does not
+    // (kept marker survives, D-C642-3).
+    if (active &&
+        renderattemptconsumer::shouldReset(
+            renderattemptconsumer::ResetTrigger::
+                NewSession,
+            m_gate.inFlight(), m_gate.state())) {
+        m_gate.reset();
+        setNotice(renderattemptconsumer::Notice::None);
+    }
     refresh();
     emit sessionActiveChanged(active);
     if (surfaceCleared)
@@ -87,7 +108,13 @@ void ViewportHostWidget::setSessionActive(bool active) {
 void ViewportHostWidget::setSurfaceAvailable(bool available) {
     // Cycle 621: no session, no surface -- a feed
     // arriving logged-out is refused, never stored.
-    const bool normalized = available && m_sessionActive;
+    // c643 D-C643-4: also no ready gate, no
+    // surface -- a feed cannot bypass the
+    // render-attempt gate and invent one.
+    const bool normalized =
+        available &&
+        renderattemptconsumer::surfaceAllowed(
+            m_sessionActive, m_gate.state());
     if (m_surfaceAvailable == normalized) return;
     m_surfaceAvailable = normalized;
     refresh();
@@ -124,6 +151,19 @@ void ViewportHostWidget::refresh() {
         m_detailLabel->clear();
         return;
     }
+    // c643 D-C643-2: a typed notice outranks the
+    // engine-name line -- after a fallback the
+    // detail must not name the experimental
+    // engine as if it were in use. Canonical
+    // source retranslated here, never frozen.
+    if (m_notice !=
+        renderattemptconsumer::Notice::None) {
+        m_detailLabel->setText(lpTr(
+            Strings::kWorld,
+            renderattemptconsumer::noticeSource(
+                m_notice)));
+        return;
+    }
     // Name the selected engine (the c614 comment promised
     // this; the inline widget never did).
     const QString engine =
@@ -138,8 +178,27 @@ void ViewportHostWidget::refresh() {
         QStringLiteral(" (") + engine + QStringLiteral(")"));
 }
 
-bool ViewportHostWidget::beginRenderAttempt() {
+void ViewportHostWidget::setNotice(
+    renderattemptconsumer::Notice n) {
+    if (m_notice == n) return;
+    m_notice = n;
+    emit renderAttemptNoticeChanged(
+        static_cast<int>(m_notice));
+}
+
+void ViewportHostWidget::emitGateChanged(
+    bool wasInFlight, int wasState) {
+    if (m_gate.inFlight() != wasInFlight)
+        emit renderAttemptInFlightChanged(
+            m_gate.inFlight());
+    if (renderAttemptState() != wasState)
+        emit renderAttemptStateChanged(
+            renderAttemptState());
+}
+
+int ViewportHostWidget::beginRenderAttempt() {
     namespace ra = linkpoint::renderattempt;
+    namespace rc = linkpoint::renderattemptconsumer;
     const ra::Engine selected =
         engineKind() == static_cast<int>(
                             viewportstaged::Engine::
@@ -147,13 +206,18 @@ bool ViewportHostWidget::beginRenderAttempt() {
             ? ra::Engine::ExperimentalFilament
             : ra::Engine::Proven;
     const bool wasInFlight = m_gate.inFlight();
+    const int wasState = renderAttemptState();
     const auto plan =
         m_gate.begin(selected, m_sessionActive);
-    if (!plan.accepted) return false;
-    if (m_gate.inFlight() != wasInFlight)
-        emit renderAttemptInFlightChanged(
-            m_gate.inFlight());
-    if (!plan.writeMarker) return plan.proceedNative;
+    if (!plan.accepted)
+        return static_cast<int>(rc::Directive::Refused);
+    setNotice(rc::Notice::None);
+    emitGateChanged(wasInFlight, wasState);
+    if (!plan.writeMarker) {
+        refresh();
+        return static_cast<int>(
+            rc::directiveForBegin(plan, selected));
+    }
     // D-C641-3 / D-C642-2: marker durable before
     // any native creation, or no native attempt.
     QSettings settings(QStringLiteral("Linkpoint"),
@@ -165,6 +229,8 @@ bool ViewportHostWidget::beginRenderAttempt() {
     const bool syncOk =
         settings.status() == QSettings::NoError;
     const auto verdict = m_gate.confirmBegin(syncOk);
+    const rc::Directive directive =
+        rc::directiveForConfirm(verdict);
     if (!syncOk) {
         // Remove the in-memory marker so a later
         // unrelated sync cannot persist it.
@@ -175,21 +241,28 @@ bool ViewportHostWidget::beginRenderAttempt() {
                  "not durable; proven engine this "
                  "launch, no unmarked native attempt");
     }
-    if (m_gate.inFlight() != wasInFlight)
-        emit renderAttemptInFlightChanged(
-            m_gate.inFlight());
+    setNotice(rc::noticeForDirective(
+        directive, verdict.keepMarker));
+    emitGateChanged(wasInFlight, wasState);
     refresh();
-    return verdict.proceedNative;
+    return static_cast<int>(directive);
 }
 
-void ViewportHostWidget::resolveRenderAttempt(
+int ViewportHostWidget::resolveRenderAttempt(
     int outcome) {
     namespace ra = linkpoint::renderattempt;
+    namespace rc = linkpoint::renderattemptconsumer;
+    // c643 D-C643-4: invalid outcome refused
+    // before the gate is touched.
+    if (!rc::validOutcome(outcome))
+        return static_cast<int>(rc::Directive::Refused);
     const bool wasInFlight = m_gate.inFlight();
-    const auto action = m_gate.resolve(
-        static_cast<renderattemptgate::Outcome>(
-            outcome));
-    if (!action.accepted) return;
+    const int wasState = renderAttemptState();
+    const auto oc =
+        static_cast<renderattemptgate::Outcome>(outcome);
+    const auto action = m_gate.resolve(oc);
+    if (!action.accepted)
+        return static_cast<int>(rc::Directive::Refused);
     if (action.clearMarker) {
         QSettings settings(
             QStringLiteral("Linkpoint"),
@@ -205,14 +278,20 @@ void ViewportHostWidget::resolveRenderAttempt(
                      static_cast<int>(
                          settings.status()));
     }
+    const rc::Directive directive =
+        rc::directiveForResolve(action, oc);
     if (action.banner)
         qWarning("Linkpoint: experimental Filament "
                  "engine unavailable; proven engine "
                  "in use");
-    if (m_gate.inFlight() != wasInFlight)
-        emit renderAttemptInFlightChanged(
-            m_gate.inFlight());
+    // c643: StartProvenFallback is returned to
+    // the caller (c642 swallowed it in void);
+    // the notice is visible in the detail line.
+    setNotice(rc::noticeForDirective(
+        directive, action.keepMarker));
+    emitGateChanged(wasInFlight, wasState);
     refresh();
+    return static_cast<int>(directive);
 }
 
 }  // namespace linkpoint
