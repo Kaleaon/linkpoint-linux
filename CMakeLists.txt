@@ -249,7 +249,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/SnapshotReadyPayloadPolicy.h
         include/linkpoint_linux/FlexiblePrimStepPolicy.h
         include/linkpoint_linux/FlexiblePrimConsumerPolicy.h
-        include/linkpoint_linux/UiAudioCuePolicy.h)
+        include/linkpoint_linux/UiAudioCuePolicy.h
+        include/linkpoint_linux/UiAudioCueConsumerPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION

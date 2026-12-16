@@ -67,6 +67,7 @@
 #include "linkpoint_linux/FlexiblePrimStepPolicy.h"
 #include "linkpoint_linux/FlexiblePrimConsumerPolicy.h"
 #include "linkpoint_linux/UiAudioCuePolicy.h"
+#include "linkpoint_linux/UiAudioCueConsumerPolicy.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
 
 int main(int argc, char* argv[]) {
@@ -118,6 +119,27 @@ int main(int argc, char* argv[]) {
                 : Qt::LeftToRight);
     };
     applyLanguage(selectedTag);
+
+    // Cycle 668 (c667 consumer): UI audio cues.
+    // Settings restored from XDG config (strict v1,
+    // corrupt keeps defaults); dock/action routing
+    // below. QSoundEffect sink + base .so audio
+    // feed are U-66 pending: sink starts
+    // Unavailable, requests counted, never faked.
+    namespace uac = linkpoint::uiaudiocueconsumer;
+    uac::Consumer uiCueConsumer;
+    if (const auto restored = uac::decodeSettings(
+            settings.value(QString::fromUtf8(
+                               uac::kSettingsKey))
+                .toString()
+                .toStdString()))
+        uiCueConsumer.performer.settings = *restored;
+    auto persistUiCueSettings = [&] {
+        settings.setValue(
+            QString::fromUtf8(uac::kSettingsKey),
+            QString::fromStdString(uac::encodeSettings(
+                uiCueConsumer.performer.settings)));
+    };
 
     linkpoint::SessionController session;
 
@@ -546,6 +568,43 @@ int main(int argc, char* argv[]) {
     }
     projectReopen(false);
 
+    // Cycle 668: dock visibility owns the drawer
+    // cue (close button / View toggle / reopen chip
+    // funnel through it; exactly once, no tap
+    // double). Gates seeded from the reopen stack
+    // so restore hides never cue; tab-hidden /
+    // window-hidden losses are churn, not closes.
+    uiCueConsumer.seedSurface(
+        uac::Surface::WorldTools,
+        !reopenStack.contains(dr::Pane::Objects));
+    uiCueConsumer.seedSurface(
+        uac::Surface::Friends,
+        !reopenStack.contains(dr::Pane::People));
+    auto wireUiCueDock = [&](QDockWidget* dock,
+                             uac::Surface surface) {
+        QObject::connect(
+            dock, &QDockWidget::visibilityChanged,
+            &window, [&, dock, surface](bool visible) {
+                bool tabSiblingVisible = false;
+                for (QDockWidget* sibling :
+                     window.tabifiedDockWidgets(dock))
+                    if (sibling->isVisible())
+                        tabSiblingVisible = true;
+                const bool churn =
+                    !visible &&
+                    (!window.isVisible() ||
+                     tabSiblingVisible);
+                uiCueConsumer.routeVisibility(
+                    surface, visible,
+                    uac::Origin::User, churn);
+            });
+    };
+    wireUiCueDock(worldDock, uac::Surface::WorldTools);
+    wireUiCueDock(friendsDock, uac::Surface::Friends);
+    QObject::connect(
+        reopenAction, &QAction::triggered, &window,
+        [&] { uiCueConsumer.routeSurfaceAction(); });
+
     // Cycle 614 (#216 staged viewport) + cycle 617
     // (observable host): one ViewportHostWidget as the
     // central widget, the ONE owner of the experimental
@@ -826,12 +885,8 @@ int main(int argc, char* argv[]) {
     // per prim is U-66 pending; constructed, not
     // faked as live.
     [[maybe_unused]] linkpoint::flexibleprimconsumer::Consumer flexiConsumer;
-    // Cycle 667: UI audio cue performer (semantic
-    // cues, mute inversion, exactly-once surface
-    // close). QSoundEffect playback + base .so
-    // audio settings are U-66 pending; constructed,
-    // not faked as live.
-    [[maybe_unused]] linkpoint::uiaudiocue::Performer uiCuePerformer;
+    // Cycle 667 performer is owned by the cycle-668
+    // uiCueConsumer constructed above.
     QAction* prepareImageAction =
         inventoryMenu->addAction(linkpoint::lpTr(
             linkpoint::Strings::kWorld,
@@ -1079,7 +1134,13 @@ int main(int argc, char* argv[]) {
         linkpoint::lpTr(linkpoint::Strings::kSettings, "Language"));
     languageAction->setObjectName(QString::fromUtf8(
         linkpoint::languagepicker::changeObjectName()));
+    QObject::connect(
+        languageAction, &QAction::triggered, &window,
+        [&] { uiCueConsumer.routePlainAction(); });
     QAction* experimentalAction = nullptr;
+    QAction* muteAction = nullptr;
+    QAction* uiSoundsAction = nullptr;
+    QAction* interactionSoundsAction = nullptr;
     QObject::connect(languageAction, &QAction::triggered, &window,
                      [&] {
                          linkpoint::LanguageSettingsDialog dialog(
@@ -1171,6 +1232,21 @@ int main(int argc, char* argv[]) {
                                          linkpoint::lpTr(
                                              linkpoint::Strings::kSettings,
                                              "Experimental Filament engine"));
+                                 if (muteAction)
+                                     muteAction->setText(
+                                         linkpoint::lpTr(
+                                             linkpoint::Strings::kSettings,
+                                             "Mute all audio"));
+                                 if (uiSoundsAction)
+                                     uiSoundsAction->setText(
+                                         linkpoint::lpTr(
+                                             linkpoint::Strings::kSettings,
+                                             "UI sounds"));
+                                 if (interactionSoundsAction)
+                                     interactionSoundsAction
+                                         ->setText(linkpoint::lpTr(
+                                             linkpoint::Strings::kSettings,
+                                             "UI interaction sounds"));
                              });
                          dialog.exec();
                      });
@@ -1188,6 +1264,68 @@ int main(int argc, char* argv[]) {
         viewportHost->experimentalOptIn());
     experimentalAction->setObjectName(
         QStringLiteral("experimental_filament_engine"));
+    QObject::connect(
+        experimentalAction, &QAction::triggered,
+        &window, [&](bool checked) {
+            uiCueConsumer.routeToggle(checked, false);
+        });
+
+    // Cycle 668: audio cue settings actions. User
+    // triggered(bool) only; projection setChecked
+    // never cues. Interaction enabled iff
+    // effectiveUiOn (c667).
+    muteAction = settingsMenu->addAction(
+        linkpoint::lpTr(linkpoint::Strings::kSettings,
+                        "Mute all audio"));
+    muteAction->setObjectName(
+        QString::fromUtf8(uac::kMuteActionObjectName));
+    muteAction->setCheckable(true);
+    uiSoundsAction = settingsMenu->addAction(
+        linkpoint::lpTr(linkpoint::Strings::kSettings,
+                        "UI sounds"));
+    uiSoundsAction->setObjectName(QString::fromUtf8(
+        uac::kUiSoundsActionObjectName));
+    uiSoundsAction->setCheckable(true);
+    interactionSoundsAction = settingsMenu->addAction(
+        linkpoint::lpTr(linkpoint::Strings::kSettings,
+                        "UI interaction sounds"));
+    interactionSoundsAction->setObjectName(
+        QString::fromUtf8(
+            uac::kInteractionActionObjectName));
+    interactionSoundsAction->setCheckable(true);
+    auto projectUiCueSettings = [&] {
+        const auto& cueSettings =
+            uiCueConsumer.performer.settings;
+        muteAction->setChecked(cueSettings.masterMuted);
+        uiSoundsAction->setChecked(
+            cueSettings.uiSoundsOn);
+        interactionSoundsAction->setChecked(
+            cueSettings.uiInteractionSoundsOn);
+        interactionSoundsAction->setEnabled(
+            uiCueConsumer.interactionSwitchEnabled());
+    };
+    QObject::connect(
+        muteAction, &QAction::triggered, &window,
+        [&](bool checked) {
+            uiCueConsumer.setMasterMuted(checked);
+            persistUiCueSettings();
+            projectUiCueSettings();
+        });
+    QObject::connect(
+        uiSoundsAction, &QAction::triggered, &window,
+        [&](bool checked) {
+            uiCueConsumer.setUiSounds(checked);
+            persistUiCueSettings();
+            projectUiCueSettings();
+        });
+    QObject::connect(
+        interactionSoundsAction, &QAction::triggered,
+        &window, [&](bool checked) {
+            uiCueConsumer.setInteractionSounds(checked);
+            persistUiCueSettings();
+            projectUiCueSettings();
+        });
+    projectUiCueSettings();
     QObject::connect(
         experimentalAction, &QAction::toggled, viewportHost,
         &linkpoint::ViewportHostWidget::setExperimentalOptIn);

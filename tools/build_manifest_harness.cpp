@@ -55,6 +55,7 @@
 #include "linkpoint_linux/FlexiblePrimStepPolicy.h"
 #include "linkpoint_linux/FlexiblePrimConsumerPolicy.h"
 #include "linkpoint_linux/UiAudioCuePolicy.h"
+#include "linkpoint_linux/UiAudioCueConsumerPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -3835,7 +3836,7 @@ int main() {
     ck("c660 cmake lists consumer", countText19(slurp("CMakeLists.txt"), "DockedPaneReopenConsumerPolicy.h"), 1);
     ck("c660 stub includes consumer", countText19(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/DockedPaneReopenConsumerPolicy.h\""), 1);
     ck("c660 main includes consumer", countText19(mainCpp, "#include \"linkpoint_linux/DockedPaneReopenConsumerPolicy.h\""), 1);
-    ck("c660 main wires visibility", countText19(mainCpp, "visibilityChanged"), 1);
+    ck("c660 main wires visibility", countText19(mainCpp, "visibilityChanged"), 2);
     ck("c660 main wires toplevel", countText19(mainCpp, "topLevelChanged"), 1);
     ck("c660 main classify call", countText19(mainCpp, "classifyVisibility("), 1);
     ck("c660 main present call", countText19(mainCpp, "presentConsumer("), 1);
@@ -4936,7 +4937,7 @@ int main() {
     ck("c667 cmake lists policy", countText667(slurp("CMakeLists.txt"), "UiAudioCuePolicy.h"), 1);
     ck("c667 stub includes policy", countText667(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/UiAudioCuePolicy.h\""), 1);
     ck("c667 main includes policy", countText667(mainCpp667, "#include \"linkpoint_linux/UiAudioCuePolicy.h\""), 1);
-    ck("c667 main constructs performer", countText667(mainCpp667, "uiaudiocue::Performer uiCuePerformer"), 1);
+    ck("c667 main constructs performer", countText667(mainCpp667, "uiaudiocue::Performer uiCuePerformer"), 0);
     ck("c667 doc exists", slurp("docs/C667-UI-AUDIO-CUE-PARAMETERS.md").empty() ? 0 : 1, 1);
     int64_t v = 0;
     ck("c667 abi cycle rc", lp_c667_uiaudiocue_constant(1, &v), LP_OK);
@@ -4960,6 +4961,174 @@ int main() {
     ck("c667 abi plan all val", dd, 1);
     ck("c667 abi plan missing", lp_c667_uiaudiocue_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c667 abi plan missing val", dd, 0);
+  }
+
+  { /* c668 UI audio cue consumer */
+    namespace uac = linkpoint::uiaudiocueconsumer;
+    namespace ua = linkpoint::uiaudiocue;
+    using ua::Cue;
+    ck("c668 cycle", uac::kCycle, 668);
+    ck("c668 decisions", uac::kDecisions, 4);
+    ck("c668 surfaces", uac::kSurfaces, 2);
+    ck("c668 ok668", uac::uiAudioCueConsumerOk668() ? 1 : 0, 1);
+    cks("c668 settings key", uac::kSettingsKey, "audio/ui_cues");
+    cks("c668 mute action", uac::kMuteActionObjectName, "audio_master_mute");
+    cks("c668 ui action", uac::kUiSoundsActionObjectName, "audio_ui_sounds");
+    cks("c668 interaction action", uac::kInteractionActionObjectName, "audio_ui_interaction_sounds");
+    /* D1 routing */
+    ck("c668 world surface", uac::surfaceForObjectName("world_tools_dock") == uac::Surface::WorldTools ? 1 : 0, 1);
+    ck("c668 friends surface", uac::surfaceForObjectName("friends_dock") == uac::Surface::Friends ? 1 : 0, 1);
+    ck("c668 unknown surface", uac::surfaceForObjectName("chat_dock") == uac::Surface::Unknown ? 1 : 0, 1);
+    ck("c668 empty surface unknown", uac::surfaceForObjectName("") == uac::Surface::Unknown ? 1 : 0, 1);
+    uac::Consumer cons;
+    ck("c668 sink starts unavailable", cons.sink.state() == uac::SinkState::Unavailable ? 1 : 0, 1);
+    ck("c668 world starts closed", cons.surfaceOpen(uac::Surface::WorldTools) ? 1 : 0, 0);
+    cons.seedSurface(uac::Surface::WorldTools, true);
+    cons.seedSurface(uac::Surface::Friends, true);
+    ck("c668 seed world open", cons.surfaceOpen(uac::Surface::WorldTools) ? 1 : 0, 1);
+    ck("c668 seed friends open", cons.surfaceOpen(uac::Surface::Friends) ? 1 : 0, 1);
+    ck("c668 seed silent routed", (long long)cons.routed, 0);
+    ck("c668 seed silent unavailable", (long long)cons.unavailable, 0);
+    auto closePlan = cons.routeVisibility(uac::Surface::WorldTools, false, uac::Origin::User, false);
+    ck("c668 close cue drawer", closePlan.cue == Cue::DrawerClose ? 1 : 0, 1);
+    ck("c668 close sink unavailable", closePlan.verdict == uac::RouteVerdict::SinkUnavailable ? 1 : 0, 1);
+    ck("c668 close delivers", closePlan.deliverAction ? 1 : 0, 1);
+    ck("c668 close not performed", (long long)cons.performer.performed, 0);
+    ck("c668 unavailable counted", (long long)cons.unavailable, 1);
+    auto dupClose = cons.routeVisibility(uac::Surface::WorldTools, false, uac::Origin::User, false);
+    ck("c668 duplicate close silent", dupClose.verdict == uac::RouteVerdict::SilentNoChange ? 1 : 0, 1);
+    ck("c668 duplicate close no cue", dupClose.cue == Cue::None ? 1 : 0, 1);
+    auto churn = cons.routeVisibility(uac::Surface::Friends, false, uac::Origin::User, true);
+    ck("c668 tab churn silent", churn.verdict == uac::RouteVerdict::SilentNoChange ? 1 : 0, 1);
+    ck("c668 churn keeps friends open", cons.surfaceOpen(uac::Surface::Friends) ? 1 : 0, 1);
+    auto prog = cons.routeVisibility(uac::Surface::WorldTools, true, uac::Origin::Restore, false);
+    ck("c668 restore silent", prog.verdict == uac::RouteVerdict::SilentProgrammatic ? 1 : 0, 1);
+    ck("c668 restore syncs open", cons.surfaceOpen(uac::Surface::WorldTools) ? 1 : 0, 1);
+    auto unknownPlan = cons.routeVisibility(uac::Surface::Unknown, false, uac::Origin::User, false);
+    ck("c668 unknown verdict", unknownPlan.verdict == uac::RouteVerdict::UnknownSurface ? 1 : 0, 1);
+    ck("c668 unknown delivers", unknownPlan.deliverAction ? 1 : 0, 1);
+    auto actionPlan = cons.routeSurfaceAction();
+    ck("c668 surface action tap suppressed", actionPlan.tapSuppressed ? 1 : 0, 1);
+    ck("c668 surface action no cue", actionPlan.cue == Cue::None ? 1 : 0, 1);
+    ck("c668 surface action delivers", actionPlan.deliverAction ? 1 : 0, 1);
+    auto tapPlan = cons.routePlainAction();
+    ck("c668 plain tap cue", tapPlan.cue == Cue::ButtonTap ? 1 : 0, 1);
+    ck("c668 plain tap unavailable", tapPlan.verdict == uac::RouteVerdict::SinkUnavailable ? 1 : 0, 1);
+    ck("c668 toggle on cue", cons.routeToggle(true, false).cue == Cue::ToggleOn ? 1 : 0, 1);
+    ck("c668 toggle inverted cue", cons.routeToggle(true, true).cue == Cue::ToggleOff ? 1 : 0, 1);
+    /* selection memory */
+    cons.seedSelection(ua::SelectionKind::Tab, 0);
+    ck("c668 tab reselect silent", cons.routeSelection(ua::SelectionKind::Tab, 0, uac::Origin::User).verdict == uac::RouteVerdict::SilentNoChange ? 1 : 0, 1);
+    ck("c668 tab change cue", cons.routeSelection(ua::SelectionKind::Tab, 1, uac::Origin::User).cue == Cue::TabSwitch ? 1 : 0, 1);
+    ck("c668 tab programmatic silent", cons.routeSelection(ua::SelectionKind::Tab, 2, uac::Origin::Programmatic).verdict == uac::RouteVerdict::SilentProgrammatic ? 1 : 0, 1);
+    ck("c668 tab after programmatic reselect", cons.routeSelection(ua::SelectionKind::Tab, 2, uac::Origin::User).cue == Cue::None ? 1 : 0, 1);
+    ck("c668 filter first change ticks", cons.routeSelection(ua::SelectionKind::Filter, 3, uac::Origin::User).cue == Cue::SelectionTick ? 1 : 0, 1);
+    ck("c668 filter reselect silent", cons.routeSelection(ua::SelectionKind::Filter, 3, uac::Origin::User).cue == Cue::None ? 1 : 0, 1);
+    /* D2 persistence */
+    ua::AudioCueSettings def;
+    cks("c668 encode default", uac::encodeSettings(def).c_str(), "v1:m=0,u=1,i=1");
+    ua::AudioCueSettings custom; custom.masterMuted = true; custom.uiSoundsOn = false; custom.uiInteractionSoundsOn = false;
+    cks("c668 encode custom", uac::encodeSettings(custom).c_str(), "v1:m=1,u=0,i=0");
+    auto decoded = uac::decodeSettings("v1:m=1,u=0,i=1");
+    ck("c668 decode ok", decoded.has_value() ? 1 : 0, 1);
+    ck("c668 decode muted", decoded && decoded->masterMuted ? 1 : 0, 1);
+    ck("c668 decode ui off", decoded && !decoded->uiSoundsOn ? 1 : 0, 1);
+    ck("c668 decode interaction on", decoded && decoded->uiInteractionSoundsOn ? 1 : 0, 1);
+    ck("c668 decode empty refused", uac::decodeSettings("").has_value() ? 1 : 0, 0);
+    ck("c668 decode bad bit refused", uac::decodeSettings("v1:m=2,u=1,i=1").has_value() ? 1 : 0, 0);
+    ck("c668 decode v2 refused", uac::decodeSettings("v2:m=0,u=1,i=1").has_value() ? 1 : 0, 0);
+    ck("c668 decode trailing refused", uac::decodeSettings("v1:m=0,u=1,i=1x").has_value() ? 1 : 0, 0);
+    ck("c668 decode reordered refused", uac::decodeSettings("v1:u=1,m=0,i=1").has_value() ? 1 : 0, 0);
+    ck("c668 round trip", uac::decodeSettings(uac::encodeSettings(custom)).has_value() ? 1 : 0, 1);
+    /* D3 sink */
+    cks("c668 resource tap", uac::cueResourceName(Cue::ButtonTap), ":/linkpoint/ui/button_tap.wav");
+    cks("c668 resource close", uac::cueResourceName(Cue::DrawerClose), ":/linkpoint/ui/drawer_close.wav");
+    cks("c668 resource none empty", uac::cueResourceName(Cue::None), "");
+    uac::Consumer ready;
+    auto gen = ready.sink.beginLoad();
+    ck("c668 sink loading", ready.sink.state() == uac::SinkState::Loading ? 1 : 0, 1);
+    ck("c668 stale ready refused", ready.sink.markReady(gen + 9) ? 1 : 0, 0);
+    ck("c668 ready accepted", ready.sink.markReady(gen) ? 1 : 0, 1);
+    ck("c668 double ready refused", ready.sink.markReady(gen) ? 1 : 0, 0);
+    auto routedTap = ready.routePlainAction();
+    ck("c668 routed verdict", routedTap.verdict == uac::RouteVerdict::CueRouted ? 1 : 0, 1);
+    ck("c668 routed counted", (long long)ready.routed, 1);
+    ck("c668 performed counted", (long long)ready.performer.performed, 1);
+    ck("c668 tap playing", ready.sink.isPlaying(Cue::ButtonTap) ? 1 : 0, 1);
+    ready.routePlainAction();
+    ck("c668 retrigger restart counted", (long long)ready.sink.restarts(), 1);
+    ready.routeToggle(true, false);
+    ck("c668 overlap other cue", ready.sink.isPlaying(Cue::ToggleOn) ? 1 : 0, 1);
+    ready.sink.finish(Cue::ButtonTap);
+    ck("c668 finish clears", ready.sink.isPlaying(Cue::ButtonTap) ? 1 : 0, 0);
+    ck("c668 finish keeps other", ready.sink.isPlaying(Cue::ToggleOn) ? 1 : 0, 1);
+    ready.sink.markUnavailable();
+    ck("c668 unavailable clears playing", ready.sink.isPlaying(Cue::ToggleOn) ? 1 : 0, 0);
+    ck("c668 start unavailable refused", ready.sink.start(Cue::ButtonTap) ? 1 : 0, 0);
+    /* D4 settings gate travel + suppression */
+    uac::Consumer gated;
+    auto mutePlan = gated.setMasterMuted(true);
+    ck("c668 mute cue falling", mutePlan.cue == Cue::ToggleOff ? 1 : 0, 1);
+    ck("c668 mute travel unavailable", mutePlan.verdict == uac::RouteVerdict::SinkUnavailable ? 1 : 0, 1);
+    ck("c668 muted state", gated.performer.settings.masterMuted ? 1 : 0, 1);
+    ck("c668 muted interaction disabled", gated.interactionSwitchEnabled() ? 1 : 0, 0);
+    auto suppressedTap = gated.routePlainAction();
+    ck("c668 muted tap suppressed verdict", suppressedTap.verdict == uac::RouteVerdict::SuppressedBySettings ? 1 : 0, 1);
+    ck("c668 suppressed counted", (long long)gated.performer.suppressed, 1);
+    auto unmutePlan = gated.setMasterMuted(false);
+    ck("c668 unmute cue rising", unmutePlan.cue == Cue::ToggleOn ? 1 : 0, 1);
+    ck("c668 unmute travel unavailable", unmutePlan.verdict == uac::RouteVerdict::SinkUnavailable ? 1 : 0, 1);
+    ck("c668 interaction enabled again", gated.interactionSwitchEnabled() ? 1 : 0, 1);
+    gated.performer.settings.uiInteractionSoundsOn = false;
+    auto silentMute = gated.setMasterMuted(true);
+    ck("c668 mute while interaction off suppressed", silentMute.verdict == uac::RouteVerdict::SuppressedBySettings ? 1 : 0, 1);
+    ck("c668 silent mute suppression counted", (long long)gated.performer.suppressed, 2);
+    ck("c668 ui off travel", gated.setUiSounds(false).cue == Cue::ToggleOff ? 1 : 0, 1);
+    /* teardown */
+    uac::Consumer torn;
+    torn.seedSurface(uac::Surface::Friends, true);
+    torn.seedSelection(ua::SelectionKind::Tab, 1);
+    torn.teardown();
+    ck("c668 teardown closes gate", torn.surfaceOpen(uac::Surface::Friends) ? 1 : 0, 0);
+    ck("c668 teardown sink unavailable", torn.sink.state() == uac::SinkState::Unavailable ? 1 : 0, 1);
+    ck("c668 teardown close silent", torn.routeVisibility(uac::Surface::Friends, false, uac::Origin::User, false).cue == Cue::None ? 1 : 0, 1);
+    /* wiring pins */
+    auto countText668 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    std::string mainCpp668 = slurp("src/main.cpp");
+    ck("c668 cmake lists policy", countText668(slurp("CMakeLists.txt"), "UiAudioCueConsumerPolicy.h"), 1);
+    ck("c668 stub includes policy", countText668(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/UiAudioCueConsumerPolicy.h\""), 1);
+    ck("c668 main includes policy", countText668(mainCpp668, "#include \"linkpoint_linux/UiAudioCueConsumerPolicy.h\""), 1);
+    ck("c668 main constructs consumer", countText668(mainCpp668, "uac::Consumer uiCueConsumer"), 1);
+    ck("c668 main restores settings", countText668(mainCpp668, "uac::decodeSettings"), 1);
+    ck("c668 main persists settings", countText668(mainCpp668, "uac::encodeSettings"), 1);
+    ck("c668 main wires dock visibility", countText668(mainCpp668, "uiCueConsumer.routeVisibility"), 1);
+    ck("c668 main tap suppressed action", countText668(mainCpp668, "routeSurfaceAction"), 1);
+    ck("c668 main language tap", countText668(mainCpp668, "routePlainAction"), 1);
+    ck("c668 main mute action", countText668(mainCpp668, "kMuteActionObjectName"), 1);
+    ck("c668 main interaction projection", countText668(mainCpp668, "interactionSwitchEnabled()"), 1);
+    ck("c668 doc exists", slurp("docs/C668-UI-AUDIO-CUE-CONSUMER-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c668 abi cycle rc", lp_c668_uiaudiocueconsumer_constant(1, &v), LP_OK);
+    ck("c668 abi cycle", v, 668);
+    ck("c668 abi decisions rc", lp_c668_uiaudiocueconsumer_constant(2, &v), LP_OK);
+    ck("c668 abi decisions", v, 4);
+    ck("c668 abi surfaces rc", lp_c668_uiaudiocueconsumer_constant(3, &v), LP_OK);
+    ck("c668 abi surfaces", v, 2);
+    ck("c668 abi bad", lp_c668_uiaudiocueconsumer_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c668 abi null", lp_c668_uiaudiocueconsumer_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c668 abi string rc", lp_c668_uiaudiocueconsumer_string(2, &str), LP_OK);
+    cks("c668 abi string val", str, "audio/ui_cues");
+    ck("c668 abi string bad", lp_c668_uiaudiocueconsumer_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c668 abi decision rc", lp_c668_uiaudiocueconsumer_decision(k, &dd), LP_OK);
+      ck("c668 abi decision", dd, 1); }
+    ck("c668 abi decision bad", lp_c668_uiaudiocueconsumer_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c668 abi plan all", lp_c668_uiaudiocueconsumer_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c668 abi plan all val", dd, 1);
+    ck("c668 abi plan missing", lp_c668_uiaudiocueconsumer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c668 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
