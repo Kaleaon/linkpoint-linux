@@ -35,6 +35,7 @@
 #include "linkpoint_linux/BaseReleaseArtifactPolicy.h"
 #include "linkpoint_linux/BaseArtifactElfPolicy.h"
 #include "linkpoint_linux/SessionRecoveryPolicy.h"
+#include "linkpoint_linux/InventoryVerbPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
 static void ck(const char* n, long long got, long long want) {
@@ -2076,6 +2077,161 @@ int main() {
     ck("c647 abi plan all val", dd, 1);
     ck("c647 abi plan missing", lp_c647_sessionrecovery_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c647 abi plan missing val", dd, 0); }
+  /* C648 inventory verbs ABI gate (rejected vs unavailable). */
+  { using namespace linkpoint::inventoryverb;
+    using linkpoint::sessionrecovery::Phase;
+    ck("c648 ok648", inventoryVerbOk648()?1:0, 1);
+    ck("c648 cycle", kCycle, 648);
+    ck("c648 decisions", kDecisions, 4);
+    ck("c648 verb count", kVerbCount, 5);
+    ck("c648 valid 0", validVerb(0)?1:0, 1);
+    ck("c648 valid 4", validVerb(4)?1:0, 1);
+    ck("c648 valid 5", validVerb(5)?1:0, 0);
+    ck("c648 valid -1", validVerb(-1)?1:0, 0);
+    cks("c648 name task", std::string(verbName(Verb::TaskInventoryRequest)).c_str(), "task_inventory_request");
+    cks("c648 name fetch", std::string(verbName(Verb::NotecardFetch)).c_str(), "notecard_fetch");
+    cks("c648 name give", std::string(verbName(Verb::GiveItem)).c_str(), "give_item");
+    ck("c648 idem task", idempotent(Verb::TaskInventoryRequest)?1:0, 1);
+    ck("c648 idem fetch", idempotent(Verb::NotecardFetch)?1:0, 1);
+    ck("c648 idem save", idempotent(Verb::NotecardSave)?1:0, 1);
+    ck("c648 idem create", idempotent(Verb::NotecardCreate)?1:0, 0);
+    ck("c648 idem give", idempotent(Verb::GiveItem)?1:0, 0);
+    ck("c648 auto task", autoRetryable(Verb::TaskInventoryRequest)?1:0, 1);
+    ck("c648 auto fetch", autoRetryable(Verb::NotecardFetch)?1:0, 1);
+    ck("c648 auto save", autoRetryable(Verb::NotecardSave)?1:0, 0);
+    ck("c648 auto create", autoRetryable(Verb::NotecardCreate)?1:0, 0);
+    ck("c648 auto give", autoRetryable(Verb::GiveItem)?1:0, 0);
+    cks("c648 outcome dispatch", std::string(outcomeName(Outcome::Dispatch)).c_str(), "dispatch");
+    cks("c648 outcome rejected", std::string(outcomeName(Outcome::Rejected)).c_str(), "rejected");
+    cks("c648 outcome unavailable", std::string(outcomeName(Outcome::Unavailable)).c_str(), "unavailable");
+    GateInput base{Verb::GiveItem, true, true, true, true, Phase::Idle, true};
+    Plan p = gate(base);
+    ck("c648 dispatch outcome", (int)p.outcome, (int)Outcome::Dispatch);
+    ck("c648 dispatch disposition", (int)p.disposition, (int)Disposition::DispatchNow);
+    ck("c648 dispatch reason", (int)p.reason, (int)Reason::None);
+    GateInput rec = base; rec.verb = Verb::NotecardFetch; rec.phase = Phase::Recovered;
+    ck("c648 recovered dispatch", (int)gate(rec).outcome, (int)Outcome::Dispatch);
+    GateInput bad = base; bad.verbValid = false;
+    p = gate(bad);
+    ck("c648 bad verb rejected", (int)p.outcome, (int)Outcome::Rejected);
+    ck("c648 bad verb reason", (int)p.reason, (int)Reason::InvalidVerb);
+    ck("c648 bad verb terminal", p.terminal?1:0, 1);
+    GateInput badArgs = base; badArgs.argumentsValid = false; badArgs.phase = Phase::Reconnecting;
+    p = gate(badArgs);
+    ck("c648 bad args rejected recovering", (int)p.outcome, (int)Outcome::Rejected);
+    ck("c648 bad args reason", (int)p.reason, (int)Reason::InvalidArguments);
+    ck("c648 bad args draft kept", p.preserveIntent?1:0, 1);
+    ck("c648 bad args no auto", p.autoRetry?1:0, 0);
+    GateInput out = base; out.loggedIn = false;
+    p = gate(out);
+    ck("c648 logged out unavailable", (int)p.outcome, (int)Outcome::Unavailable);
+    ck("c648 logged out reason", (int)p.reason, (int)Reason::LoggedOut);
+    ck("c648 logged out expires", (int)p.disposition, (int)Disposition::ExpireIntent);
+    ck("c648 logged out no preserve", p.preserveIntent?1:0, 0);
+    GateInput noCap = base; noCap.capabilityPresent = false;
+    p = gate(noCap);
+    ck("c648 no cap unavailable", (int)p.outcome, (int)Outcome::Unavailable);
+    ck("c648 no cap reason", (int)p.reason, (int)Reason::CapabilityAbsent);
+    ck("c648 no cap no auto", (int)p.disposition, (int)Disposition::NoAutoRetry);
+    ck("c648 no cap preserve", p.preserveIntent?1:0, 1);
+    cks("c648 no cap key", std::string(p.sourceKey).c_str(), "inventory.verb.unavailable.capability");
+    GateInput failed = base; failed.phase = Phase::Failed;
+    p = gate(failed);
+    ck("c648 failed unavailable", (int)p.outcome, (int)Outcome::Unavailable);
+    ck("c648 failed reason", (int)p.reason, (int)Reason::RecoveryFailed);
+    ck("c648 failed manual", (int)p.disposition, (int)Disposition::ManualRetry);
+    ck("c648 failed give reconfirm", p.userReconfirm?1:0, 1);
+    GateInput failedRead = failed; failedRead.verb = Verb::TaskInventoryRequest;
+    ck("c648 failed read no reconfirm", gate(failedRead).userReconfirm?1:0, 0);
+    GateInput det = base; det.phase = Phase::Detecting;
+    p = gate(det);
+    ck("c648 detecting unavailable", (int)p.outcome, (int)Outcome::Unavailable);
+    ck("c648 detecting reason", (int)p.reason, (int)Reason::Recovering);
+    ck("c648 detecting give held", (int)p.disposition, (int)Disposition::HoldForReconfirm);
+    ck("c648 detecting give no auto", p.autoRetry?1:0, 0);
+    ck("c648 detecting preserve", p.preserveIntent?1:0, 1);
+    cks("c648 recovering key", std::string(p.sourceKey).c_str(), "inventory.verb.unavailable.recovering");
+    GateInput off = base; off.phase = Phase::Reconnecting; off.isOnline = false;
+    p = gate(off);
+    ck("c648 offline reason", (int)p.reason, (int)Reason::Offline);
+    cks("c648 offline key", std::string(p.sourceKey).c_str(), "inventory.verb.unavailable.offline");
+    GateInput idleOff = base; idleOff.isOnline = false;
+    ck("c648 idle offline unavailable", (int)gate(idleOff).outcome, (int)Outcome::Unavailable);
+    ck("c648 idle offline reason", (int)gate(idleOff).reason, (int)Reason::Offline);
+    /* Held disposition per verb while recovering. */
+    const Verb verbs[5] = {Verb::TaskInventoryRequest, Verb::NotecardFetch, Verb::NotecardSave, Verb::NotecardCreate, Verb::GiveItem};
+    const int wantDisp[5] = {(int)Disposition::AutoRetryOnRecovered, (int)Disposition::AutoRetryOnRecovered, (int)Disposition::HoldForReconfirm, (int)Disposition::HoldForReconfirm, (int)Disposition::HoldForReconfirm};
+    for (int i = 0; i < 5; i++) {
+      GateInput g = base; g.verb = verbs[i]; g.phase = Phase::Reconnecting;
+      ck("c648 held disposition", (int)gate(g).disposition, wantDisp[i]);
+      ck("c648 held never rejected", (int)gate(g).outcome, (int)Outcome::Unavailable); }
+    ck("c648 never modal", gate(det).modal?1:0, 0);
+    ck("c648 never focus steal", gate(det).focusSteal?1:0, 0);
+    /* In-flight classification (D-C648-4). */
+    ck("c648 flight valid 0", validFlightResult(0)?1:0, 1);
+    ck("c648 flight valid 4", validFlightResult(4)?1:0, 1);
+    ck("c648 flight valid 5", validFlightResult(5)?1:0, 0);
+    ck("c648 flight valid -1", validFlightResult(-1)?1:0, 0);
+    p = classify(Verb::GiveItem, FlightResult::Acked);
+    ck("c648 acked dispatch", (int)p.outcome, (int)Outcome::Dispatch);
+    p = classify(Verb::GiveItem, FlightResult::RefusedByGrid);
+    ck("c648 refused rejected", (int)p.outcome, (int)Outcome::Rejected);
+    ck("c648 refused reason", (int)p.reason, (int)Reason::RefusedByGrid);
+    ck("c648 refused terminal", p.terminal?1:0, 1);
+    ck("c648 refused no auto", p.autoRetry?1:0, 0);
+    cks("c648 refused key", std::string(p.sourceKey).c_str(), "inventory.verb.rejected");
+    p = classify(Verb::GiveItem, FlightResult::TransportLostBeforeSend);
+    ck("c648 before-send unavailable", (int)p.outcome, (int)Outcome::Unavailable);
+    ck("c648 before-send reason", (int)p.reason, (int)Reason::TransportLostBeforeSend);
+    ck("c648 before-send give held", (int)p.disposition, (int)Disposition::HoldForReconfirm);
+    p = classify(Verb::NotecardFetch, FlightResult::TransportLostBeforeSend);
+    ck("c648 before-send fetch auto", p.autoRetry?1:0, 1);
+    p = classify(Verb::GiveItem, FlightResult::TransportLostAfterSend);
+    ck("c648 after-send unavailable", (int)p.outcome, (int)Outcome::Unavailable);
+    ck("c648 after-send reason", (int)p.reason, (int)Reason::OutcomeUnknown);
+    ck("c648 after-send verify", (int)p.disposition, (int)Disposition::VerifyBeforeRetry);
+    ck("c648 after-send no auto", p.autoRetry?1:0, 0);
+    ck("c648 after-send reconfirm", p.userReconfirm?1:0, 1);
+    cks("c648 unknown key", std::string(p.sourceKey).c_str(), "inventory.verb.unknown_outcome");
+    p = classify(Verb::NotecardCreate, FlightResult::TimedOut);
+    ck("c648 timeout create verify", (int)p.disposition, (int)Disposition::VerifyBeforeRetry);
+    p = classify(Verb::NotecardSave, FlightResult::TimedOut);
+    ck("c648 timeout save verify", (int)p.disposition, (int)Disposition::VerifyBeforeRetry);
+    p = classify(Verb::NotecardFetch, FlightResult::TimedOut);
+    ck("c648 timeout fetch auto", p.autoRetry?1:0, 1);
+    ck("c648 timeout fetch disposition", (int)p.disposition, (int)Disposition::AutoRetryOnRecovered);
+    p = classify(Verb::TaskInventoryRequest, FlightResult::TransportLostAfterSend);
+    ck("c648 after-send task auto", p.autoRetry?1:0, 1);
+    /* Manifest / ABI audit. */
+    auto countText7 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    ck("c648 cmake lists policy", countText7(slurp("CMakeLists.txt"), "InventoryVerbPolicy.h"), 1);
+    ck("c648 stub includes policy", countText7(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/InventoryVerbPolicy.h\""), 1);
+    ck("c648 doc exists", countText7(slurp("docs/C648-INVENTORY-VERB-PARAMETERS.md"), "D-C648-4"), 1);
+    int64_t v = 0;
+    ck("c648 abi cycle rc", lp_c648_inventoryverb_constant(1, &v), LP_OK);
+    ck("c648 abi cycle", v, 648);
+    ck("c648 abi verbs rc", lp_c648_inventoryverb_constant(3, &v), LP_OK);
+    ck("c648 abi verbs", v, 5);
+    ck("c648 abi unavailable rc", lp_c648_inventoryverb_constant(4, &v), LP_OK);
+    ck("c648 abi unavailable", v, 2);
+    ck("c648 abi bad", lp_c648_inventoryverb_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c648 abi null", lp_c648_inventoryverb_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c648 abi string rc", lp_c648_inventoryverb_string(2, &str), LP_OK);
+    cks("c648 abi recovering key", str, "inventory.verb.unavailable.recovering");
+    ck("c648 abi string bad", lp_c648_inventoryverb_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c648 abi decision rc", lp_c648_inventoryverb_decision(k, &dd), LP_OK);
+      ck("c648 abi decision", dd, 1); }
+    ck("c648 abi decision bad", lp_c648_inventoryverb_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c648 abi plan all", lp_c648_inventoryverb_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c648 abi plan all val", dd, 1);
+    ck("c648 abi plan missing", lp_c648_inventoryverb_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c648 abi plan missing val", dd, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;
