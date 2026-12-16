@@ -62,6 +62,7 @@
 #include "linkpoint_linux/IkConstraintArbitrationPolicy.h"
 #include "linkpoint_linux/PlacesSwitchRowPolicy.h"
 #include "linkpoint_linux/PrecisionSliderPolicy.h"
+#include "linkpoint_linux/PlacesTravelPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -6123,6 +6124,170 @@ int main() {
     ck("c674 abi plan all val", dd, 1);
     ck("c674 abi plan missing", lp_c674_precisionslider_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c674 abi plan missing val", dd, 0);
+  }
+
+
+  { /* c675 places unified travel */
+    namespace ptr = linkpoint::placestravel;
+    ck("c675 cycle", ptr::kCycle, 675);
+    ck("c675 decisions", ptr::kDecisions, 4);
+    ck("c675 tab count", ptr::kTabCount, 4);
+    ck("c675 default x", ptr::kDefaultX, 128);
+    ck("c675 default y", ptr::kDefaultY, 128);
+    ck("c675 default z", ptr::kDefaultZ, 25);
+    ck("c675 history capacity", (long long)ptr::kHistoryCapacity, 100);
+    ck("c675 ok675", ptr::placesTravelOk675() ? 1 : 0, 1);
+    cks("c675 status key", ptr::kStatusTextKey, "world.places.travel_status");
+    cks("c675 quick key", ptr::kQuickTeleportLabelKey, "world.places.quick_teleport");
+    cks("c675 back key", ptr::kBackLabelKey, "world.places.teleport_back");
+    cks("c675 forward key", ptr::kForwardLabelKey, "world.places.teleport_forward");
+    /* D1 tabs */
+    ck("c675 tab0 favorites", ptr::tabAt(0) == ptr::Tab::Favorites ? 1 : 0, 1);
+    ck("c675 tab1 landmarks", ptr::tabAt(1) == ptr::Tab::Landmarks ? 1 : 0, 1);
+    ck("c675 tab2 history", ptr::tabAt(2) == ptr::Tab::History ? 1 : 0, 1);
+    ck("c675 tab3 destinations", ptr::tabAt(3) == ptr::Tab::Destinations ? 1 : 0, 1);
+    ck("c675 tab4 unknown", ptr::tabAt(4) == ptr::Tab::Unknown ? 1 : 0, 1);
+    ck("c675 tab negative unknown", ptr::tabAt(-1) == ptr::Tab::Unknown ? 1 : 0, 1);
+    cks("c675 favorites object", ptr::descriptorFor(ptr::Tab::Favorites).objectName, "places_tab_favorites");
+    cks("c675 destinations persisted", ptr::descriptorFor(ptr::Tab::Destinations).persistedValue, "destinations");
+    ck("c675 unknown descriptor invalid", ptr::descriptorFor(ptr::Tab::Unknown).valid ? 1 : 0, 0);
+    ck("c675 restore history", ptr::tabFromPersisted("history").tab == ptr::Tab::History ? 1 : 0, 1);
+    ck("c675 restore recognized", ptr::tabFromPersisted("landmarks").recognized ? 1 : 0, 1);
+    ck("c675 restore junk falls back", ptr::tabFromPersisted("junk").tab == ptr::Tab::Favorites ? 1 : 0, 1);
+    ck("c675 restore junk unrecognized", ptr::tabFromPersisted("junk").recognized ? 1 : 0, 0);
+    ck("c675 destinations full width", ptr::layoutFor(ptr::Tab::Destinations, false).destinationsFullWidth ? 1 : 0, 1);
+    ck("c675 destinations slim bar", ptr::layoutFor(ptr::Tab::Destinations, false).slimBrowserTopBar ? 1 : 0, 1);
+    ck("c675 destinations animated", ptr::layoutFor(ptr::Tab::Destinations, false).expansionAnimated ? 1 : 0, 1);
+    ck("c675 reduced motion no animate", ptr::layoutFor(ptr::Tab::Destinations, true).expansionAnimated ? 1 : 0, 0);
+    ck("c675 favorites not full width", ptr::layoutFor(ptr::Tab::Favorites, false).destinationsFullWidth ? 1 : 0, 0);
+    /* D2 parser */
+    auto bare675 = ptr::parseQuickTeleport("Da Boom");
+    ck("c675 bare accepted defaults", bare675.verdict == ptr::ParseVerdict::AcceptedWithDefaults ? 1 : 0, 1);
+    cks("c675 bare region", bare675.destination.region.c_str(), "Da Boom");
+    ck("c675 bare x default", bare675.destination.x, 128);
+    ck("c675 bare z default 25", bare675.destination.z, 25);
+    ck("c675 bare defaulted all", (bare675.defaultedX && bare675.defaultedY && bare675.defaultedZ) ? 1 : 0, 1);
+    auto full675 = ptr::parseQuickTeleport("Region/10/20/30");
+    ck("c675 full accepted", full675.verdict == ptr::ParseVerdict::Accepted ? 1 : 0, 1);
+    ck("c675 full x", full675.destination.x, 10);
+    ck("c675 full z", full675.destination.z, 30);
+    ck("c675 full no defaults", (full675.defaultedX || full675.defaultedY || full675.defaultedZ) ? 1 : 0, 0);
+    auto sl675 = ptr::parseQuickTeleport("secondlife://Da%20Boom/1/2/3");
+    ck("c675 slurl accepted", sl675.accepted() ? 1 : 0, 1);
+    cks("c675 slurl region decoded", sl675.destination.region.c_str(), "Da Boom");
+    ck("c675 slurl flagged", sl675.fromSlurl ? 1 : 0, 1);
+    ck("c675 hop accepted", ptr::parseQuickTeleport("hop://grid.example/Region/5/6/7").destination.x, 5);
+    ck("c675 maps accepted", ptr::parseQuickTeleport("https://maps.secondlife.com/secondlife/Region/5/6/7").destination.y, 6);
+    ck("c675 app teleport accepted", ptr::parseQuickTeleport("secondlife:///app/teleport/Region/5/6/7").destination.z, 7);
+    ck("c675 app bad malformed", ptr::parseQuickTeleport("secondlife:///app/chat/Region").verdict == ptr::ParseVerdict::RejectedMalformed ? 1 : 0, 1);
+    ck("c675 grid qualified", ptr::parseQuickTeleport("secondlife://grid.example/secondlife/Region/9/9/9").destination.x, 9);
+    ck("c675 empty rejected", ptr::parseQuickTeleport("  ").verdict == ptr::ParseVerdict::RejectedEmpty ? 1 : 0, 1);
+    ck("c675 empty region rejected", ptr::parseQuickTeleport("/1/2/3").verdict == ptr::ParseVerdict::RejectedEmptyRegion ? 1 : 0, 1);
+    auto junk675 = ptr::parseQuickTeleport("Region/abc/20/xyz");
+    ck("c675 junk coords default verdict", junk675.verdict == ptr::ParseVerdict::AcceptedWithDefaults ? 1 : 0, 1);
+    ck("c675 junk x defaulted", junk675.defaultedX ? 1 : 0, 1);
+    ck("c675 junk y kept", junk675.destination.y, 20);
+    ck("c675 junk z defaulted", junk675.defaultedZ ? 1 : 0, 1);
+    auto part675 = ptr::parseQuickTeleport("Region/10");
+    ck("c675 partial y default", part675.destination.y, 128);
+    ck("c675 partial z default", part675.destination.z, 25);
+    auto clamp675 = ptr::parseQuickTeleport("Region/999/-5/99999");
+    ck("c675 clamp x", clamp675.destination.x, 255);
+    ck("c675 clamp y", clamp675.destination.y, 0);
+    ck("c675 clamp z", clamp675.destination.z, 4095);
+    ck("c675 extra segments malformed", ptr::parseQuickTeleport("Region/1/2/3/4").verdict == ptr::ParseVerdict::RejectedMalformed ? 1 : 0, 1);
+    ck("c675 query stripped", ptr::parseQuickTeleport("Region/1/2/3?x=1").destination.z, 3);
+    ck("c675 trailing slash ok", ptr::parseQuickTeleport("Region/1/2/3/").accepted() ? 1 : 0, 1);
+    /* D3 history + gate */
+    ptr::TeleportHistory hist675;
+    ck("c675 history empty no current", hist675.hasCurrent() ? 1 : 0, 0);
+    ck("c675 history empty region refused", hist675.recordArrival(ptr::Destination{"", 1, 2, 3}) ? 1 : 0, 0);
+    ck("c675 record first", hist675.recordArrival(ptr::Destination{"A", 1, 1, 1}) ? 1 : 0, 1);
+    ck("c675 duplicate suppressed", hist675.recordArrival(ptr::Destination{"A", 1, 1, 1}) ? 1 : 0, 0);
+    ck("c675 size after duplicate", (long long)hist675.size(), 1);
+    hist675.recordArrival(ptr::Destination{"B", 2, 2, 2});
+    hist675.recordArrival(ptr::Destination{"C", 3, 3, 3});
+    ck("c675 can back", hist675.canBack() ? 1 : 0, 1);
+    ck("c675 cannot forward at end", hist675.canForward() ? 1 : 0, 0);
+    cks("c675 back target", hist675.backTarget().value().region.c_str(), "B");
+    ck("c675 commit back", hist675.commitBack().value().region == "B" ? 1 : 0, 1);
+    ck("c675 can forward after back", hist675.canForward() ? 1 : 0, 1);
+    cks("c675 forward target", hist675.forwardTarget().value().region.c_str(), "C");
+    hist675.recordArrival(ptr::Destination{"D", 4, 4, 4});
+    ck("c675 new arrival truncates forward", hist675.canForward() ? 1 : 0, 0);
+    ck("c675 truncated size", (long long)hist675.size(), 3);
+    ptr::TeleportHistory cap675;
+    for (int i = 0; i < 105; i++) cap675.recordArrival(ptr::Destination{"R", i, 1, 1});
+    ck("c675 capacity capped", (long long)cap675.size(), 100);
+    ck("c675 capacity newest kept", cap675.current().value().x, 104);
+    ck("c675 gate logged out", ptr::canExecuteLocationTeleport(ptr::TravelGate{false, false, false}) ? 1 : 0, 0);
+    ck("c675 gate plain ok", ptr::canExecuteLocationTeleport(ptr::TravelGate{true, false, false}) ? 1 : 0, 1);
+    ck("c675 gate rlva blocked", ptr::canExecuteLocationTeleport(ptr::TravelGate{true, true, false}) ? 1 : 0, 0);
+    ck("c675 gate rlva allowed", ptr::canExecuteLocationTeleport(ptr::TravelGate{true, true, true}) ? 1 : 0, 1);
+    ck("c675 plan back execute", ptr::planHistoryMove(true, hist675, ptr::TravelGate{true, false, false}).verdict == ptr::TravelVerdict::Execute ? 1 : 0, 1);
+    ck("c675 plan rlva refused", ptr::planHistoryMove(true, hist675, ptr::TravelGate{true, true, false}).verdict == ptr::TravelVerdict::RefusedRlva ? 1 : 0, 1);
+    ck("c675 plan logged out refused", ptr::planHistoryMove(true, hist675, ptr::TravelGate{false, false, false}).verdict == ptr::TravelVerdict::RefusedNotLoggedIn ? 1 : 0, 1);
+    ck("c675 plan no target refused", ptr::planHistoryMove(false, hist675, ptr::TravelGate{true, false, false}).verdict == ptr::TravelVerdict::RefusedNoTarget ? 1 : 0, 1);
+    /* D4 consumer */
+    ptr::PlacesTravel travel675;
+    ptr::TravelGate gate675{true, false, false};
+    ck("c675 consumer starts favorites", travel675.selectedTab() == ptr::Tab::Favorites ? 1 : 0, 1);
+    ck("c675 select destinations", travel675.selectTab(ptr::Tab::Destinations) ? 1 : 0, 1);
+    cks("c675 persisted value", travel675.persistedTabValue().c_str(), "destinations");
+    ck("c675 tab changes counted", travel675.tabChangeCount(), 1);
+    ck("c675 select unknown refused", travel675.selectTab(ptr::Tab::Unknown) ? 1 : 0, 0);
+    ck("c675 restore unrecognized", travel675.restorePersistedTab("junk") ? 1 : 0, 0);
+    ck("c675 restore fallback tab", travel675.selectedTab() == ptr::Tab::Favorites ? 1 : 0, 1);
+    ck("c675 submit execute", travel675.submitQuickTeleport("A/1/1/1", gate675).verdict == ptr::TravelVerdict::Execute ? 1 : 0, 1);
+    ck("c675 pending before arrival", travel675.hasPending() ? 1 : 0, 1);
+    ck("c675 history untouched pre-arrival", (long long)travel675.history().size(), 0);
+    ck("c675 confirm arrival", travel675.confirmArrival() ? 1 : 0, 1);
+    ck("c675 history after arrival", (long long)travel675.history().size(), 1);
+    travel675.submitQuickTeleport("B/2/2/2", gate675);
+    travel675.confirmArrival();
+    ck("c675 submit parse refused", travel675.submitQuickTeleport("", gate675).verdict == ptr::TravelVerdict::RefusedParse ? 1 : 0, 1);
+    ck("c675 submit rlva refused", travel675.submitQuickTeleport("C/3/3/3", ptr::TravelGate{true, true, false}).verdict == ptr::TravelVerdict::RefusedRlva ? 1 : 0, 1);
+    ck("c675 request back execute", travel675.requestBack(gate675).verdict == ptr::TravelVerdict::Execute ? 1 : 0, 1);
+    travel675.failArrival();
+    cks("c675 failed back keeps current", travel675.history().current().value().region.c_str(), "B");
+    travel675.requestBack(gate675);
+    ck("c675 confirmed back arrival", travel675.confirmArrival() ? 1 : 0, 1);
+    cks("c675 back landed", travel675.history().current().value().region.c_str(), "A");
+    travel675.requestForward(gate675);
+    travel675.confirmArrival();
+    cks("c675 forward landed", travel675.history().current().value().region.c_str(), "B");
+    ck("c675 arrivals counted", travel675.arrivalCount(), 4);
+    cks("c675 status line", travel675.statusLine().c_str(),
+        "world.places.travel_status: tab=favorites history=2 back=yes forward=no");
+    travel675.teardown();
+    ck("c675 teardown submit refused", travel675.submitQuickTeleport("A/1/1/1", gate675).verdict == ptr::TravelVerdict::RefusedTeardown ? 1 : 0, 1);
+    ck("c675 teardown back refused", travel675.requestBack(gate675).verdict == ptr::TravelVerdict::RefusedTeardown ? 1 : 0, 1);
+    /* wiring pins */
+    auto countText675 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    ck("c675 cmake lists policy", countText675(slurp("CMakeLists.txt"), "PlacesTravelPolicy.h"), 1);
+    ck("c675 stub includes policy", countText675(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/PlacesTravelPolicy.h\""), 1);
+    ck("c675 harness includes policy", countText675(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/PlacesTravelPolicy.h\""), 1);
+    ck("c675 doc exists", slurp("docs/C675-PLACES-TRAVEL-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c675 abi cycle rc", lp_c675_placestravel_constant(1, &v), LP_OK);
+    ck("c675 abi cycle", v, 675);
+    ck("c675 abi default z rc", lp_c675_placestravel_constant(3, &v), LP_OK);
+    ck("c675 abi default z", v, 25);
+    ck("c675 abi bad", lp_c675_placestravel_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c675 abi null", lp_c675_placestravel_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c675 abi string rc", lp_c675_placestravel_string(2, &str), LP_OK);
+    cks("c675 abi string val", str, "world.places.quick_teleport");
+    ck("c675 abi string bad", lp_c675_placestravel_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c675 abi decision rc", lp_c675_placestravel_decision(k, &dd), LP_OK);
+      ck("c675 abi decision", dd, 1); }
+    ck("c675 abi decision bad", lp_c675_placestravel_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c675 abi plan all", lp_c675_placestravel_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c675 abi plan all val", dd, 1);
+    ck("c675 abi plan missing", lp_c675_placestravel_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c675 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
