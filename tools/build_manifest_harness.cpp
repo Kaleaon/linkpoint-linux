@@ -70,6 +70,7 @@
 #include "linkpoint_linux/OutfitRemoveLinkGuardPolicy.h"
 #include "linkpoint_linux/EmptyLostAndFoundPolicy.h"
 #include "linkpoint_linux/LindenSpendGuardrailPolicy.h"
+#include "linkpoint_linux/LindenLedgerStorePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -7599,6 +7600,200 @@ int main() {
     ck("c682 abi plan all val",dd,1);
     ck("c682 abi plan missing",lp_c682_spendguardrail_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
     ck("c682 abi plan missing val",dd,0);
+  }
+
+  { /* c684 linden ledger store + settings consumer */
+    namespace ls = linkpoint::ledgerstore;
+    namespace sg = linkpoint::spendguardrail;
+    const std::int64_t now = 1700000000000LL;
+    ck("c684 cycle", ls::kCycle, 684);
+    ck("c684 decisions", ls::kDecisions, 4);
+    ck("c684 retention", ls::kRetentionDays, 90);
+    ck("c684 max entries", (long long)ls::kMaxEntries, 5000);
+    ck("c684 ok684", ls::ledgerStoreOk684()?1:0, 1);
+    cks("c684 status key", ls::kStatusKey, "shell.payment.ledger_store_status");
+    cks("c684 pane object", ls::kSettingsPaneObjectName, "settings_spend_guardrail_pane");
+    cks("c684 daily object", ls::kDailyCapObjectName, "settings_spend_daily_cap");
+    cks("c684 single object", ls::kSingleThresholdObjectName, "settings_spend_single_threshold");
+    cks("c684 mode object", ls::kModeObjectName, "settings_spend_mode");
+    cks("c684 window object", ls::kDuplicateWindowObjectName, "settings_spend_duplicate_window");
+    cks("c684 apply object", ls::kApplyObjectName, "settings_spend_apply");
+    cks("c684 apply accel", ls::kApplyAccelerator, "Ctrl+S");
+    /* D1 format + path */
+    cks("c684 ledger key", ls::ledgerKey("Alice Resident!").c_str(), "linden_ledger_v1_alice_resident_");
+    ck("c684 xdg path", ls::ledgerPath("/data","/home/x","Alice")=="/data/linkpoint/linden-ledger/linden_ledger_v1_alice.jsonl"?1:0, 1);
+    ck("c684 home fallback", ls::ledgerPath("","/home/x","Alice")=="/home/x/.local/share/linkpoint/linden-ledger/linden_ledger_v1_alice.jsonl"?1:0, 1);
+    ck("c684 trailing slash", ls::ledgerPath("/data/","/h","Bob").find("/data/linkpoint/")!=std::string::npos?1:0, 1);
+    ck("c684 scope isolation", ls::ledgerPath("/d","/h","Alice")!=ls::ledgerPath("/d","/h","Bob")?1:0, 1);
+    sg::Notice e1{sg::Direction::Outgoing,sg::NoticeStatus::Sent,400,"u1","Alice, \"A\"",now-30000};
+    std::string line=ls::entryToJsonLine(e1);
+    ck("c684 json amount", line.find("\"amount\":400")!=std::string::npos?1:0, 1);
+    ck("c684 json direction", line.find("\"direction\":\"outgoing\"")!=std::string::npos?1:0, 1);
+    ck("c684 json status", line.find("\"status\":\"sent\"")!=std::string::npos?1:0, 1);
+    ck("c684 json ts", line.find("\"timestamp_ms\":")!=std::string::npos?1:0, 1);
+    sg::Notice back;
+    ck("c684 roundtrip ok", ls::entryFromJsonLine(line,back)?1:0, 1);
+    ck("c684 roundtrip amount", back.amount, 400);
+    cks("c684 roundtrip name", back.targetName.c_str(), "Alice, \"A\"");
+    cks("c684 roundtrip id", back.targetId.c_str(), "u1");
+    ck("c684 roundtrip ts", (long long)(back.timestampMs==(now-30000)), 1);
+    sg::Notice junk;
+    ck("c684 corrupt blank", ls::entryFromJsonLine("",junk)?0:1, 1);
+    ck("c684 corrupt text", ls::entryFromJsonLine("hello",junk)?0:1, 1);
+    ck("c684 corrupt zero amount", ls::entryFromJsonLine("{\"amount\":0,\"direction\":\"outgoing\",\"status\":\"sent\",\"timestamp_ms\":1}",junk)?0:1, 1);
+    ck("c684 corrupt neg amount", ls::entryFromJsonLine("{\"amount\":-5,\"direction\":\"outgoing\",\"status\":\"sent\",\"timestamp_ms\":1}",junk)?0:1, 1);
+    ck("c684 corrupt huge amount", ls::entryFromJsonLine("{\"amount\":99999999,\"direction\":\"outgoing\",\"status\":\"sent\",\"timestamp_ms\":1}",junk)?0:1, 1);
+    ck("c684 corrupt direction", ls::entryFromJsonLine("{\"amount\":5,\"direction\":\"sideways\",\"status\":\"sent\",\"timestamp_ms\":1}",junk)?0:1, 1);
+    ck("c684 corrupt status", ls::entryFromJsonLine("{\"amount\":5,\"direction\":\"outgoing\",\"status\":\"maybe\",\"timestamp_ms\":1}",junk)?0:1, 1);
+    ck("c684 corrupt no ts", ls::entryFromJsonLine("{\"amount\":5,\"direction\":\"outgoing\",\"status\":\"sent\"}",junk)?0:1, 1);
+    ck("c684 incoming ok", ls::entryFromJsonLine("{\"amount\":5,\"direction\":\"incoming\",\"status\":\"pending\",\"timestamp_ms\":1}",junk)?1:0, 1);
+    ck("c684 incoming dir", junk.direction==sg::Direction::Incoming?1:0, 1);
+    ck("c684 pending status", junk.status==sg::NoticeStatus::Pending?1:0, 1);
+    /* D2 store consumer */
+    ls::Store st;
+    ck("c684 append unbound refused", st.append(e1,now)?0:1, 1);
+    st.bind("Alice Resident");
+    cks("c684 bind scope", st.scope.c_str(), "alice_resident");
+    ck("c684 append ok", st.append(e1,now)?1:0, 1);
+    ck("c684 append replay deduped", st.append(e1,now)?0:1, 1);
+    ck("c684 deduped count", (long long)st.deduped, 1);
+    ck("c684 entries one", (long long)st.entries.size(), 1);
+    ck("c684 dirty after append", st.dirty?1:0, 1);
+    sg::Notice bad=e1; bad.amount=0; bad.timestampMs=now-1;
+    ck("c684 append zero refused", st.append(bad,now)?0:1, 1);
+    sg::Notice pend{sg::Direction::Outgoing,sg::NoticeStatus::Pending,250,"u2","Bob",now-20000};
+    ck("c684 append pending", st.append(pend,now)?1:0, 1);
+    ck("c684 outcome sent", st.recordOutcome(250,"u2","",sg::NoticeStatus::Sent)?1:0, 1);
+    ck("c684 outcome status", st.entries.back().status==sg::NoticeStatus::Sent?1:0, 1);
+    ck("c684 outcome again no pending", st.recordOutcome(250,"u2","",sg::NoticeStatus::Failed)?0:1, 1);
+    ck("c684 outcome pending refused", st.recordOutcome(250,"u2","",sg::NoticeStatus::Pending)?0:1, 1);
+    ck("c684 transitions", (long long)st.transitions, 1);
+    ck("c684 today outflow", (long long)sg::computeTodayOutflow(st.notices(),now,0), 650);
+    auto plan=st.persistPlan("/data","/home/x");
+    ck("c684 persist write", plan.write?1:0, 1);
+    ck("c684 persist path", plan.path=="/data/linkpoint/linden-ledger/linden_ledger_v1_alice_resident.jsonl"?1:0, 1);
+    ck("c684 persist temp same dir", plan.tempPath==plan.path+".tmp"?1:0, 1);
+    ck("c684 persist fsync", plan.fsyncBeforeRename?1:0, 1);
+    ck("c684 persist contents lines", plan.contents.find("\"amount\":400")!=std::string::npos?1:0, 1);
+    ck("c684 persist stale gen ignored", st.persistDone(plan.generation+9,true)?0:1, 1);
+    ck("c684 persist failure retained", st.persistDone(plan.generation,false)?1:0, 1);
+    ck("c684 still dirty after failure", st.dirty?1:0, 1);
+    auto plan2=st.persistPlan("/data","/home/x");
+    ck("c684 retry new generation", plan2.generation>plan.generation?1:0, 1);
+    ck("c684 persist ok", st.persistDone(plan2.generation,true)?1:0, 1);
+    ck("c684 clean after persist", st.dirty?0:1, 1);
+    ck("c684 no plan when clean", st.persistPlan("/data","/home/x").write?0:1, 1);
+    ls::Store st2; st2.bind("Alice Resident");
+    auto lr=st2.load(st.serialize()+"garbage line\n\n{\"amount\":-1}\n",now);
+    ck("c684 load count", (long long)lr.loaded, 2);
+    ck("c684 load corrupt counted", (long long)lr.corruptSkipped, 2);
+    ck("c684 load outflow survives", (long long)sg::computeTodayOutflow(st2.notices(),now,0), 650);
+    ck("c684 load clean when no prune", st2.dirty?0:1, 1);
+    ls::Store st3; st3.bind("Alice");
+    sg::Notice old{sg::Direction::Outgoing,sg::NoticeStatus::Sent,10,"u9","Old",now-(std::int64_t)91*86400000LL};
+    sg::Notice fresh{sg::Direction::Outgoing,sg::NoticeStatus::Sent,20,"u9","New",now-1000};
+    auto lr3=st3.load(ls::entryToJsonLine(old)+"\n"+ls::entryToJsonLine(fresh)+"\n",now);
+    ck("c684 retention prunes old", (long long)lr3.loaded, 1);
+    ck("c684 retention count", (long long)lr3.pruned, 1);
+    ck("c684 prune marks dirty", st3.dirty?1:0, 1);
+    ck("c684 clear needs token", st3.clear("yes")?0:1, 1);
+    ck("c684 clear with token", st3.clear("CLEAR")?1:0, 1);
+    ck("c684 clear empties", (long long)st3.entries.size(), 0);
+    ck("c684 status line", st.statusLine().find("entries=2")!=std::string::npos?1:0, 1);
+    ck("c684 status key in line", st.statusLine().find(ls::kStatusKey)!=std::string::npos?1:0, 1);
+    /* guardrail integration: persisted ledger blocks at dispatch */
+    sg::Config hard; hard.dailyCapLinden=600; hard.mode=sg::Mode::HardBlock;
+    auto blocked=sg::planSend(100,"u7","Carol",st2.notices(),hard,"",true,now,0);
+    ck("c684 persisted ledger hard blocks", (int)blocked.outcome, (int)sg::Outcome::HardBlocked);
+    ck("c684 hard block no send seam", blocked.invokeSend?0:1, 1);
+    /* D3 CSV */
+    std::string csv=ls::toCsv(st2.notices());
+    ck("c684 csv header", csv.rfind(std::string(ls::kCsvHeader)+"\r\n",0)==0?1:0, 1);
+    ck("c684 csv quoted name", csv.find("\"Alice, \"\"A\"\"\"")!=std::string::npos?1:0, 1);
+    ck("c684 csv row amount", csv.find(",400,u1,")!=std::string::npos?1:0, 1);
+    ck("c684 csv empty header only", ls::toCsv({})==std::string(ls::kCsvHeader)+"\r\n"?1:0, 1);
+    cks("c684 csv formula guard", ls::csvField("=cmd").c_str(), "'=cmd");
+    cks("c684 csv at guard", ls::csvField("@x").c_str(), "'@x");
+    cks("c684 csv plain", ls::csvField("Alice").c_str(), "Alice");
+    cks("c684 csv comma quote", ls::csvField("a,b").c_str(), "\"a,b\"");
+    cks("c684 csv filename", ls::csvFilename("Alice Resident","2026-12-16").c_str(), "linden_ledger_v1_alice_resident_2026-12-16.csv");
+    cks("c684 csv filename sanitized", ls::csvFilename("Alice","../etc").c_str(), "linden_ledger_v1_alice_etc.csv");
+    /* D4 settings consumer */
+    auto fblank=ls::parseLimitField("",1000);
+    ck("c684 field blank valid", fblank.valid?1:0, 1);
+    ck("c684 field blank zero", fblank.value, 0);
+    ck("c684 field commas", ls::parseLimitField("5,000",10000000).value, 5000);
+    ck("c684 field junk refused", ls::parseLimitField("12x",1000).valid?0:1, 1);
+    ck("c684 field negative refused", ls::parseLimitField("-5",1000).valid?0:1, 1);
+    ck("c684 field decimal refused", ls::parseLimitField("1.5",1000).valid?0:1, 1);
+    auto fclamp=ls::parseLimitField("99999999",10000000);
+    ck("c684 field clamp value", fclamp.value, 10000000);
+    ck("c684 field clamp reported", fclamp.clamped?1:0, 1);
+    ls::SettingsConsumer sc;
+    sg::Config seed; seed.dailyCapLinden=1000;
+    sc.seed(seed);
+    ck("c684 settings seeded clean", sc.dirty()?0:1, 1);
+    ck("c684 settings nochange apply", (int)sc.apply("/c","/h","Alice",true).outcome, (int)ls::ApplyOutcome::NoChange);
+    bool clamped=false;
+    ck("c684 settings set daily", sc.setDailyCapText("5,000",clamped)?1:0, 1);
+    ck("c684 settings daily value", sc.draft.dailyCapLinden, 5000);
+    ck("c684 settings dirty", sc.dirty()?1:0, 1);
+    ck("c684 settings junk refused", sc.setSingleThresholdText("abc",clamped)?0:1, 1);
+    ck("c684 settings junk keeps draft", sc.draft.singlePaymentThresholdLinden, 0);
+    ck("c684 settings window clamp", sc.setDuplicateWindowText("7200",clamped)?1:0, 1);
+    ck("c684 settings window clamped flag", clamped?1:0, 1);
+    ck("c684 settings window value", sc.draft.duplicateWindowSeconds, 3600);
+    sc.setMode(sg::Mode::HardBlock);
+    auto need=sc.apply("/c","/h","Alice Resident",false);
+    ck("c684 hardblock needs confirm", (int)need.outcome, (int)ls::ApplyOutcome::NeedsHardBlockConfirm);
+    ck("c684 hardblock unconfirmed no write", need.writeConfig?0:1, 1);
+    auto done=sc.apply("/c","/h","Alice Resident",true);
+    ck("c684 apply applied", (int)done.outcome, (int)ls::ApplyOutcome::Applied);
+    ck("c684 apply writes", done.writeConfig?1:0, 1);
+    ck("c684 apply reread at dispatch", done.rereadAtDispatch?1:0, 1);
+    ck("c684 apply path", done.path.find("linden_spend_guardrails_v1_alice_resident.json")!=std::string::npos?1:0, 1);
+    ck("c684 apply contents roundtrip", sg::configFromJson(done.contents).dailyCapLinden, 5000);
+    ck("c684 apply contents mode", sg::configFromJson(done.contents).mode==sg::Mode::HardBlock?1:0, 1);
+    ck("c684 clean after apply", sc.dirty()?0:1, 1);
+    ck("c684 applies count", (long long)sc.applies, 1);
+    sc.setDailyCapText("1",clamped);
+    sc.revert();
+    ck("c684 revert restores", sc.draft.dailyCapLinden, 5000);
+    ck("c684 revert clean", sc.dirty()?0:1, 1);
+    ck("c684 summary line", sc.summaryLine(st2,now,0).find("today_outflow_linden=650")!=std::string::npos?1:0, 1);
+    ck("c684 settings status", sc.statusLine().find("applies=1")!=std::string::npos?1:0, 1);
+    st.teardown(); sc.teardown();
+    ck("c684 teardown append refused", st.append(fresh,now)?0:1, 1);
+    ck("c684 teardown apply refused", (int)sc.apply("/c","/h","Alice",true).outcome, (int)ls::ApplyOutcome::TornDown);
+    /* manifest + ABI */
+    auto countText684=[](const std::string& hay,const std::string& needle){
+      long long cnt=0; size_t pos=0;
+      while((pos=hay.find(needle,pos))!=std::string::npos){cnt++;pos+=needle.size();}
+      return cnt; };
+    ck("c684 cmake lists policy",countText684(slurp("CMakeLists.txt"),"LindenLedgerStorePolicy.h"),1);
+    ck("c684 stub includes policy",countText684(slurp("tools/linkpoint_base_stub.cpp"),"#include \"linkpoint_linux/LindenLedgerStorePolicy.h\""),1);
+    ck("c684 harness includes policy",countText684(slurp("tools/build_manifest_harness.cpp"),"#include \"linkpoint_linux/LindenLedgerStorePolicy.h\""),1);
+    ck("c684 doc exists",slurp("docs/C684-LINDEN-LEDGER-STORE-SETTINGS-PARAMETERS.md").empty()?0:1,1);
+    int64_t v=0;
+    ck("c684 abi cycle rc",lp_c684_ledgerstore_constant(1,&v),LP_OK);
+    ck("c684 abi cycle",v,684);
+    ck("c684 abi retention rc",lp_c684_ledgerstore_constant(3,&v),LP_OK);
+    ck("c684 abi retention",v,90);
+    ck("c684 abi bad",lp_c684_ledgerstore_constant(99,&v),LP_INVALID_ARGUMENT);
+    ck("c684 abi null",lp_c684_ledgerstore_constant(0,nullptr),LP_INVALID_ARGUMENT);
+    const char* str=nullptr;
+    ck("c684 abi string rc",lp_c684_ledgerstore_string(2,&str),LP_OK);
+    cks("c684 abi string val",str,"settings_spend_guardrail_pane");
+    ck("c684 abi string bad",lp_c684_ledgerstore_string(9,&str),LP_INVALID_ARGUMENT);
+    int32_t dd=0;
+    for(int k=0;k<4;k++){
+      ck("c684 abi decision rc",lp_c684_ledgerstore_decision(k,&dd),LP_OK);
+      ck("c684 abi decision",dd,1); }
+    ck("c684 abi decision bad",lp_c684_ledgerstore_decision(9,&dd),LP_INVALID_ARGUMENT);
+    ck("c684 abi plan all",lp_c684_ledgerstore_plan(1,1,1,1,1,1,1,1,1,1,&dd),LP_OK);
+    ck("c684 abi plan all val",dd,1);
+    ck("c684 abi plan missing",lp_c684_ledgerstore_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
+    ck("c684 abi plan missing val",dd,0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
