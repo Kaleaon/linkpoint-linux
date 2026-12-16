@@ -31,6 +31,7 @@
 #include <QSettings>
 #include <QStatusBar>
 #include <QTranslator>
+#include <QtGlobal>
 
 #include "linkpoint_base.h"
 #include "linkpoint_linux/LanguagePicker.h"
@@ -44,6 +45,7 @@
 #include "linkpoint_linux/ViewportHostWidget.h"
 #include "linkpoint_linux/ViewportStagedMigration.h"
 #include "linkpoint_linux/FriendsPanel.h"
+#include "linkpoint_linux/RenderAttemptDurabilityPolicy.h"
 #include "linkpoint_linux/RenderAttemptRecoveryPolicy.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
 
@@ -273,12 +275,33 @@ int main(int argc, char* argv[]) {
         settings.value(QString::fromUtf8(vs::kOptInKey),
                        vs::kOptInDefault).toBool(),
         ra::Tier::Full);
-    if (startupPlan.clearMarker)
+    // Cycle 641 (#856 synchronous-commit intent,
+    // Qt translation): ANY startup mutation syncs
+    // exactly once -- c640 synced only on revert,
+    // so a stale/malformed marker clear could be
+    // lost to a crash and resurrect (a stale valid
+    // marker after re-enabling would then falsely
+    // auto-revert). Clean launch writes nothing.
+    namespace rd = linkpoint::renderdurability;
+    const auto startupDurable = rd::planStartupDurable(
+        settings.value(QString::fromUtf8(ra::kMarkerKey))
+            .toString().toStdString(),
+        settings.value(QString::fromUtf8(vs::kOptInKey),
+                       vs::kOptInDefault).toBool(),
+        ra::Tier::Full);
+    if (startupDurable.clearMarker)
         settings.remove(QString::fromUtf8(ra::kMarkerKey));
-    if (startupPlan.recover) {
+    if (startupDurable.writeOptIn)
         settings.setValue(QString::fromUtf8(vs::kOptInKey),
-                          false);
+                          startupDurable.optInValue);
+    if (startupDurable.sync) {
         settings.sync();
+        if (settings.status() != QSettings::NoError)
+            qWarning("Linkpoint: render-attempt "
+                     "recovery not durable (QSettings "
+                     "status %d); proven engine this "
+                     "launch, re-derived next launch",
+                     static_cast<int>(settings.status()));
     }
     auto* viewportHost =
         new linkpoint::ViewportHostWidget(&window);
@@ -415,20 +438,32 @@ int main(int argc, char* argv[]) {
         &linkpoint::ViewportHostWidget::
             experimentalOptInChanged,
         &window, [&](bool enabled) {
-            settings.setValue(
-                QString::fromUtf8(vs::kOptInKey), enabled);
-            // c640: switching off resolves any
-            // in-flight attempt marker.
-            if (ra::optInSwitched(
+            // c641: every toggle syncs, marker or
+            // not -- c640 left the opt-in write
+            // unsynced when no marker was present,
+            // so the crash this marker guards
+            // against could resurrect the old
+            // opt-in. Switching off also clears
+            // any in-flight marker, same sync.
+            const auto toggleDurable =
+                rd::planOptInToggle(
                     enabled,
                     settings.value(QString::fromUtf8(
                                        ra::kMarkerKey))
-                        .toString().toStdString())
-                    .clear) {
+                        .toString().toStdString());
+            settings.setValue(
+                QString::fromUtf8(vs::kOptInKey),
+                toggleDurable.optInValue);
+            if (toggleDurable.clearMarker)
                 settings.remove(
                     QString::fromUtf8(ra::kMarkerKey));
-                settings.sync();
-            }
+            settings.sync();
+            if (settings.status() != QSettings::NoError)
+                qWarning("Linkpoint: experimental "
+                         "opt-in toggle not durable "
+                         "(QSettings status %d)",
+                         static_cast<int>(
+                             settings.status()));
             if (experimentalAction->isChecked() != enabled)
                 experimentalAction->setChecked(enabled);
             setStatusNotice(

@@ -27,6 +27,7 @@
 #include "linkpoint_linux/CiTestEnvironmentPolicy.h"
 #include "linkpoint_linux/FriendsNarrowPanelPolicy.h"
 #include "linkpoint_linux/FriendsPanelPolicy.h"
+#include "linkpoint_linux/RenderAttemptDurabilityPolicy.h"
 #include "linkpoint_linux/RenderAttemptRecoveryPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -1168,6 +1169,128 @@ int main() {
       lp_c640_renderattempt_plan(1,1,1,1,1,1,1,1,1,0,&d),
       LP_OK);
     ck("c640 abi plan missing val", d, 0); }
+  /* C641 render-attempt durability. */
+  { using namespace linkpoint::renderdurability;
+    using namespace linkpoint::renderattempt;
+    ck("c641 ok641", renderDurabilityOk641()?1:0, 1);
+    ck("c641 cycle", linkpoint::renderdurability::kCycle, 641);
+    auto stale = planStartupDurable(kMarkerValue, false, Tier::Full);
+    ck("c641 stale clears", stale.clearMarker?1:0, 1);
+    ck("c641 stale syncs", stale.sync?1:0, 1);
+    ck("c641 stale no optin write", stale.writeOptIn?1:0, 0);
+    auto bad = planStartupDurable("garbage", true, Tier::Full);
+    ck("c641 malformed clears", bad.clearMarker?1:0, 1);
+    ck("c641 malformed syncs", bad.sync?1:0, 1);
+    ck("c641 malformed no revert", bad.writeOptIn?1:0, 0);
+    auto rec = planStartupDurable(kMarkerValue, true, Tier::Full);
+    ck("c641 recover clears", rec.clearMarker?1:0, 1);
+    ck("c641 recover writes optin", rec.writeOptIn?1:0, 1);
+    ck("c641 recover optin off", rec.optInValue?1:0, 0);
+    ck("c641 recover syncs once", rec.sync?1:0, 1);
+    auto clean = planStartupDurable("", true, Tier::Full);
+    ck("c641 clean no clear", clean.clearMarker?1:0, 0);
+    ck("c641 clean no write", clean.writeOptIn?1:0, 0);
+    ck("c641 clean no sync", clean.sync?1:0, 0);
+    auto cleanOff = planStartupDurable("", false, Tier::Reduced);
+    ck("c641 clean reduced no sync", cleanOff.sync?1:0, 0);
+    auto off = planOptInToggle(false, "");
+    ck("c641 toggle off writes", off.writeOptIn?1:0, 1);
+    ck("c641 toggle off value", off.optInValue?1:0, 0);
+    ck("c641 toggle off syncs bare", off.sync?1:0, 1);
+    ck("c641 toggle off no marker", off.clearMarker?1:0, 0);
+    auto on = planOptInToggle(true, "");
+    ck("c641 toggle on value", on.optInValue?1:0, 1);
+    ck("c641 toggle on syncs bare", on.sync?1:0, 1);
+    auto offM = planOptInToggle(false, kMarkerValue);
+    ck("c641 toggle off clears marker", offM.clearMarker?1:0, 1);
+    ck("c641 toggle off marked syncs", offM.sync?1:0, 1);
+    auto onM = planOptInToggle(true, kMarkerValue);
+    ck("c641 toggle on keeps marker", onM.clearMarker?1:0, 0);
+    ck("c641 toggle on marked syncs", onM.sync?1:0, 1);
+    auto begin = planBeginDurable(Engine::ExperimentalFilament);
+    ck("c641 begin writes", begin.writeMarker?1:0, 1);
+    ck("c641 begin value", begin.markerValue==kMarkerValue?1:0, 1);
+    ck("c641 begin syncs", begin.sync?1:0, 1);
+    ck("c641 begin sync before native", begin.syncBeforeNative?1:0, 1);
+    ck("c641 begin gated on sync", begin.proceedOnlyIfSyncOk?1:0, 1);
+    auto beginP = planBeginDurable(Engine::Proven);
+    ck("c641 begin proven no write", beginP.writeMarker?1:0, 0);
+    ck("c641 begin proven no sync", beginP.sync?1:0, 0);
+    auto done = planCompleteDurable(kMarkerValue);
+    ck("c641 complete clears", done.clearMarker?1:0, 1);
+    ck("c641 complete syncs", done.sync?1:0, 1);
+    auto doneE = planCompleteDurable("");
+    ck("c641 complete empty noop", doneE.clearMarker?1:0, 0);
+    ck("c641 complete empty no sync", doneE.sync?1:0, 0);
+    auto bf = syncVerdict(Op::Begin, false);
+    ck("c641 begin syncfail no native", bf.proceedNative?1:0, 0);
+    ck("c641 begin syncfail proven", bf.useProven?1:0, 1);
+    ck("c641 begin syncfail banner", bf.banner?1:0, 1);
+    ck("c641 begin syncfail surfaces", bf.surfaceFailure?1:0, 1);
+    ck("c641 begin syncfail not durable", bf.durable?1:0, 0);
+    auto bok = syncVerdict(Op::Begin, true);
+    ck("c641 begin syncok durable", bok.durable?1:0, 1);
+    ck("c641 begin syncok native", bok.proceedNative?1:0, 1);
+    ck("c641 begin syncok quiet", bok.surfaceFailure?1:0, 0);
+    auto sf = syncVerdict(Op::Startup, false);
+    ck("c641 startup syncfail keeps", sf.keepInMemoryDecision?1:0, 1);
+    ck("c641 startup syncfail proven", sf.useProven?1:0, 1);
+    ck("c641 startup syncfail surfaces", sf.surfaceFailure?1:0, 1);
+    auto tf = syncVerdict(Op::OptInToggle, false);
+    ck("c641 toggle syncfail keeps", tf.keepInMemoryDecision?1:0, 1);
+    ck("c641 toggle syncfail no proven", tf.useProven?1:0, 0);
+    auto cf = syncVerdict(Op::Complete, false);
+    ck("c641 complete syncfail keeps", cf.keepInMemoryDecision?1:0, 1);
+    ck("c641 complete syncfail surfaces", cf.surfaceFailure?1:0, 1);
+    /* Qt consumer audit: both sync points wired. */
+    const std::string mainCpp = slurp("src/main.cpp");
+    auto countIn = [&](const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = mainCpp.find(needle, pos)) !=
+             std::string::npos) { n++; pos++; }
+      return n; };
+    ck("c641 main startup plan", countIn("planStartupDurable"), 1);
+    ck("c641 main toggle plan", countIn("planOptInToggle"), 1);
+    ck("c641 main sync points", countIn("settings.sync()"), 2);
+    ck("c641 main warns", countIn("qWarning"), 2);
+    ck("c641 main status checked",
+      countIn("settings.status()") >= 2 ? 1 : 0, 1);
+    int64_t v = 0;
+    ck("c641 abi cycle rc",
+      lp_c641_renderdurability_constant(1, &v), LP_OK);
+    ck("c641 abi cycle", v, 641);
+    ck("c641 abi decisions rc",
+      lp_c641_renderdurability_constant(2, &v), LP_OK);
+    ck("c641 abi decisions", v, 4);
+    ck("c641 abi bad",
+      lp_c641_renderdurability_constant(99, &v),
+      LP_INVALID_ARGUMENT);
+    ck("c641 abi null",
+      lp_c641_renderdurability_constant(0, nullptr),
+      LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c641 abi string rc",
+      lp_c641_renderdurability_string(3, &str), LP_OK);
+    cks("c641 abi origin", str, "15918e72da5b");
+    ck("c641 abi string bad",
+      lp_c641_renderdurability_string(9, &str),
+      LP_INVALID_ARGUMENT);
+    int32_t d = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c641 abi decision rc",
+        lp_c641_renderdurability_decision(k, &d), LP_OK);
+      ck("c641 abi decision", d, 1); }
+    ck("c641 abi decision bad",
+      lp_c641_renderdurability_decision(9, &d),
+      LP_INVALID_ARGUMENT);
+    ck("c641 abi plan all",
+      lp_c641_renderdurability_plan(1,1,1,1,1,1,1,1,1,1,&d),
+      LP_OK);
+    ck("c641 abi plan all val", d, 1);
+    ck("c641 abi plan missing",
+      lp_c641_renderdurability_plan(1,1,1,1,1,1,1,1,1,0,&d),
+      LP_OK);
+    ck("c641 abi plan missing val", d, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;
