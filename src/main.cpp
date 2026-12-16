@@ -68,6 +68,7 @@
 #include "linkpoint_linux/FlexiblePrimConsumerPolicy.h"
 #include "linkpoint_linux/UiAudioCuePolicy.h"
 #include "linkpoint_linux/UiAudioCueConsumerPolicy.h"
+#include "linkpoint_linux/GroupSnoozeConsumerPolicy.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
 
 int main(int argc, char* argv[]) {
@@ -140,6 +141,13 @@ int main(int argc, char* argv[]) {
             QString::fromStdString(uac::encodeSettings(
                 uiCueConsumer.performer.settings)));
     };
+
+    // Cycle 669: group-snooze consumer (Apple
+    // d03a3008 ungate). Account bind, group panel
+    // and base .so group-chat feed are U-66
+    // pending: constructed, not faked as live.
+    namespace gsc = linkpoint::groupsnoozeconsumer;
+    [[maybe_unused]] gsc::Consumer groupSnoozeConsumer;
 
     linkpoint::SessionController session;
 

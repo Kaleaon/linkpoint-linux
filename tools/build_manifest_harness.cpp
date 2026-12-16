@@ -56,6 +56,7 @@
 #include "linkpoint_linux/FlexiblePrimConsumerPolicy.h"
 #include "linkpoint_linux/UiAudioCuePolicy.h"
 #include "linkpoint_linux/UiAudioCueConsumerPolicy.h"
+#include "linkpoint_linux/GroupSnoozeConsumerPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -5129,6 +5130,140 @@ int main() {
     ck("c668 abi plan all val", dd, 1);
     ck("c668 abi plan missing", lp_c668_uiaudiocueconsumer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c668 abi plan missing val", dd, 0);
+  }
+
+
+  { /* c669 group snooze consumer */
+    namespace gsc = linkpoint::groupsnoozeconsumer;
+    const std::string grp = "11111111-2222-3333-4444-555555555555";
+    const std::string grp2 = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    ck("c669 cycle", gsc::kCycle, 669);
+    ck("c669 decisions", gsc::kDecisions, 4);
+    ck("c669 one hour", (long long)gsc::kOneHourMs, 3600000);
+    ck("c669 eight hours", (long long)gsc::kEightHoursMs, 28800000);
+    ck("c669 ok669", gsc::groupSnoozeConsumerOk669() ? 1 : 0, 1);
+    cks("c669 header", gsc::kHeader, "# linkpoint-group-snooze v1");
+    ck("c669 id valid", gsc::isGroupId(grp) ? 1 : 0, 1);
+    ck("c669 id short refused", gsc::isGroupId("1111") ? 1 : 0, 0);
+    ck("c669 id bad dash refused", gsc::isGroupId("111111112222-3333-4444-555555555555") ? 1 : 0, 0);
+    ck("c669 id nonhex refused", gsc::isGroupId("gggggggg-2222-3333-4444-555555555555") ? 1 : 0, 0);
+    /* D1 bind/load/prune/parse */
+    gsc::Consumer cons;
+    ck("c669 unbound starts", cons.bound() ? 1 : 0, 0);
+    ck("c669 empty grid refused", cons.bindAccount("", "Avatar", "", 1000) ? 1 : 0, 0);
+    ck("c669 empty name refused", cons.bindAccount("grid", "", "", 1000) ? 1 : 0, 0);
+    std::string persisted = std::string(gsc::kHeader) + "\n" + grp + "=500\n" + grp2 + "=" + std::to_string(gsc::kIndefiniteMs) + "\n";
+    ck("c669 bind ok", cons.bindAccount("grid", "Avatar", persisted, 1000) ? 1 : 0, 1);
+    ck("c669 bound", cons.bound() ? 1 : 0, 1);
+    cks("c669 account name", cons.accountName().c_str(), "Avatar");
+    ck("c669 expired pruned at bind", (long long)cons.snoozeCount(), 1);
+    ck("c669 indefinite survives", cons.isGroupSnoozed(grp2, 1000) ? 1 : 0, 1);
+    ck("c669 expired not snoozed", cons.isGroupSnoozed(grp, 1000) ? 1 : 0, 0);
+    auto parsed = gsc::parseSnoozes(std::string(gsc::kHeader) + "\n\n# comment\nnoequals\nbad=123\n" + grp + "=abc\n" + grp + "=2000\n" + grp + "=3000\n");
+    ck("c669 parse dup one entry", (long long)parsed.size(), 1);
+    ck("c669 parse dup last wins", parsed.empty() ? 0 : (long long)parsed[0].second, 3000);
+    ck("c669 parse empty", (long long)gsc::parseSnoozes("").size(), 0);
+    ck("c669 parse overflow skipped", (long long)gsc::parseSnoozes(grp + "=99999999999999999999\n").size(), 0);
+    cks("c669 serialize sorted", gsc::serializeSnoozes({{grp2, 5}, {grp, 7}}).c_str(),
+        (std::string(gsc::kHeader) + "\n" + grp + "=7\n" + grp2 + "=5\n").c_str());
+    ck("c669 live before expiry", gsc::isLive(2000, 1999) ? 1 : 0, 1);
+    ck("c669 dead at expiry", gsc::isLive(2000, 2000) ? 1 : 0, 0);
+    ck("c669 indefinite live", gsc::isLive(gsc::kIndefiniteMs, 999999) ? 1 : 0, 1);
+    /* D2 unread suppression */
+    auto in1 = cons.ingest(1, grp, false, false, 1000);
+    ck("c669 incoming counted", in1.verdict == gsc::IngestVerdict::Counted ? 1 : 0, 1);
+    ck("c669 incoming raised", in1.raisedUnread ? 1 : 0, 1);
+    ck("c669 raw unread 1", (long long)cons.rawUnread(grp), 1);
+    ck("c669 visible unread 1", (long long)cons.visibleUnread(grp, 1000), 1);
+    auto snoozedIn = cons.ingest(2, grp2, false, false, 1000);
+    ck("c669 snoozed suppressed", snoozedIn.verdict == gsc::IngestVerdict::SuppressedSnoozed ? 1 : 0, 1);
+    ck("c669 snoozed still delivered", snoozedIn.deliverToTranscript ? 1 : 0, 1);
+    ck("c669 snoozed not raised", snoozedIn.raisedUnread ? 1 : 0, 0);
+    ck("c669 snoozed raw 0", (long long)cons.rawUnread(grp2), 0);
+    ck("c669 suppressed counted", (long long)cons.suppressedSnoozed, 1);
+    ck("c669 outgoing suppressed", cons.ingest(3, grp, true, false, 1000).verdict == gsc::IngestVerdict::SuppressedOutgoing ? 1 : 0, 1);
+    ck("c669 history suppressed", cons.ingest(4, grp, false, true, 1000).verdict == gsc::IngestVerdict::SuppressedHistory ? 1 : 0, 1);
+    ck("c669 duplicate stale", cons.ingest(4, grp, false, false, 1000).verdict == gsc::IngestVerdict::DuplicateOrStale ? 1 : 0, 1);
+    ck("c669 out of order stale", cons.ingest(2, grp, false, false, 1000).verdict == gsc::IngestVerdict::DuplicateOrStale ? 1 : 0, 1);
+    ck("c669 stale counted", (long long)cons.stale, 2);
+    ck("c669 invalid group ingest", cons.ingest(5, "nope", false, false, 1000).verdict == gsc::IngestVerdict::InvalidGroup ? 1 : 0, 1);
+    ck("c669 invalid does not move cursor", cons.ingest(5, grp, false, false, 1000).verdict == gsc::IngestVerdict::Counted ? 1 : 0, 1);
+    ck("c669 counted total", (long long)cons.counted, 2);
+    ck("c669 raw unread 2", (long long)cons.rawUnread(grp), 2);
+    cons.markRead(grp);
+    ck("c669 mark read clears", (long long)cons.rawUnread(grp), 0);
+    /* visible suppression with existing raw */
+    cons.ingest(6, grp, false, false, 1000);
+    auto snoozePlan = cons.snooze(grp, gsc::kOneHourMs, 1000);
+    ck("c669 visible zero while snoozed", (long long)cons.visibleUnread(grp, 2000), 0);
+    ck("c669 raw kept while snoozed", (long long)cons.rawUnread(grp), 1);
+    ck("c669 visible back at expiry", (long long)cons.visibleUnread(grp, 1000 + gsc::kOneHourMs), 1);
+    /* D3 verbs */
+    ck("c669 snooze verdict", snoozePlan.verdict == gsc::SnoozeVerdict::Snoozed ? 1 : 0, 1);
+    ck("c669 snooze until", (long long)snoozePlan.untilMs, 1000 + 3600000);
+    ck("c669 snooze changed", snoozePlan.changed ? 1 : 0, 1);
+    ck("c669 snooze persists bound", snoozePlan.persist ? 1 : 0, 1);
+    ck("c669 persist text header", snoozePlan.persistText.rfind(gsc::kHeader, 0) == 0 ? 1 : 0, 1);
+    auto resnooze = cons.snooze(grp, gsc::kEightHoursMs, 1000);
+    ck("c669 resnooze replaces", (long long)resnooze.untilMs, 1000 + 28800000);
+    ck("c669 resnooze no duplicate", (long long)cons.snoozeCount(), 2);
+    auto sameSnooze = cons.snooze(grp, gsc::kEightHoursMs, 1000);
+    ck("c669 same snooze unchanged", sameSnooze.changed ? 1 : 0, 0);
+    ck("c669 same snooze no persist", sameSnooze.persist ? 1 : 0, 0);
+    ck("c669 arbitrary duration refused", cons.snooze(grp, 12345, 1000).verdict == gsc::SnoozeVerdict::InvalidDuration ? 1 : 0, 1);
+    ck("c669 zero duration refused", cons.snooze(grp, 0, 1000).verdict == gsc::SnoozeVerdict::InvalidDuration ? 1 : 0, 1);
+    ck("c669 negative duration refused", cons.snooze(grp, -3600000, 1000).verdict == gsc::SnoozeVerdict::InvalidDuration ? 1 : 0, 1);
+    ck("c669 invalid group snooze", cons.snooze("nope", gsc::kOneHourMs, 1000).verdict == gsc::SnoozeVerdict::InvalidGroup ? 1 : 0, 1);
+    auto unsnooze = cons.unsnooze(grp);
+    ck("c669 unsnooze verdict", unsnooze.verdict == gsc::SnoozeVerdict::Unsnoozed ? 1 : 0, 1);
+    ck("c669 unsnooze persists", unsnooze.persist ? 1 : 0, 1);
+    ck("c669 unsnooze again noop", cons.unsnooze(grp).verdict == gsc::SnoozeVerdict::AlreadyUnsnoozed ? 1 : 0, 1);
+    ck("c669 unsnooze noop no persist", cons.unsnooze(grp).persist ? 1 : 0, 0);
+    ck("c669 prune drops expired", (long long)cons.pruneExpired(gsc::kIndefiniteMs - 1), 0);
+    /* unbound: in-memory only */
+    gsc::Consumer unbound;
+    auto unboundPlan = unbound.snooze(grp, gsc::kIndefiniteMs, 1000);
+    ck("c669 unbound snooze kept", unbound.isGroupSnoozed(grp, 1000) ? 1 : 0, 1);
+    ck("c669 unbound never persists", unboundPlan.persist ? 1 : 0, 0);
+    /* rebind is fresh load */
+    ck("c669 rebind ok", cons.bindAccount("grid", "Other", "", 1000) ? 1 : 0, 1);
+    ck("c669 rebind clears snoozes", (long long)cons.snoozeCount(), 0);
+    ck("c669 rebind clears unread", (long long)cons.rawUnread(grp), 0);
+    ck("c669 rebind resets cursor", cons.ingest(1, grp, false, false, 1000).verdict == gsc::IngestVerdict::Counted ? 1 : 0, 1);
+    /* teardown */
+    cons.teardown();
+    ck("c669 teardown unbinds", cons.bound() ? 1 : 0, 0);
+    ck("c669 teardown clears unread", (long long)cons.rawUnread(grp), 0);
+    /* wiring pins */
+    auto countText669 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    std::string mainCpp669 = slurp("src/main.cpp");
+    ck("c669 cmake lists policy", countText669(slurp("CMakeLists.txt"), "GroupSnoozeConsumerPolicy.h"), 1);
+    ck("c669 stub includes policy", countText669(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/GroupSnoozeConsumerPolicy.h\""), 1);
+    ck("c669 main includes policy", countText669(mainCpp669, "#include \"linkpoint_linux/GroupSnoozeConsumerPolicy.h\""), 1);
+    ck("c669 main constructs consumer", countText669(mainCpp669, "gsc::Consumer groupSnoozeConsumer"), 1);
+    ck("c669 doc exists", slurp("docs/C669-GROUP-SNOOZE-CONSUMER-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c669 abi cycle rc", lp_c669_groupsnoozeconsumer_constant(1, &v), LP_OK);
+    ck("c669 abi cycle", v, 669);
+    ck("c669 abi decisions rc", lp_c669_groupsnoozeconsumer_constant(2, &v), LP_OK);
+    ck("c669 abi decisions", v, 4);
+    ck("c669 abi hour rc", lp_c669_groupsnoozeconsumer_constant(3, &v), LP_OK);
+    ck("c669 abi hour", v, 3600000);
+    ck("c669 abi bad", lp_c669_groupsnoozeconsumer_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c669 abi null", lp_c669_groupsnoozeconsumer_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c669 abi string rc", lp_c669_groupsnoozeconsumer_string(2, &str), LP_OK);
+    cks("c669 abi string val", str, "# linkpoint-group-snooze v1");
+    ck("c669 abi string bad", lp_c669_groupsnoozeconsumer_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c669 abi decision rc", lp_c669_groupsnoozeconsumer_decision(k, &dd), LP_OK);
+      ck("c669 abi decision", dd, 1); }
+    ck("c669 abi decision bad", lp_c669_groupsnoozeconsumer_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c669 abi plan all", lp_c669_groupsnoozeconsumer_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c669 abi plan all val", dd, 1);
+    ck("c669 abi plan missing", lp_c669_groupsnoozeconsumer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c669 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
