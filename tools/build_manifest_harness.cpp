@@ -67,6 +67,7 @@
 #include "linkpoint_linux/InventorySharePickerPolicy.h"
 #include "linkpoint_linux/OutfitItemActionsPolicy.h"
 #include "linkpoint_linux/J2kSizGuardPolicy.h"
+#include "linkpoint_linux/OutfitRemoveLinkGuardPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -7022,6 +7023,196 @@ int main() {
     ck("c679 abi plan all val",dd,1);
     ck("c679 abi plan missing",lp_c679_j2ksiz_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
     ck("c679 abi plan missing val",dd,0);
+  }
+
+
+  { /* c680 outfit remove link guard */
+    namespace orm = linkpoint::outfitremove;
+    namespace oi2 = linkpoint::outfititem;
+    ck("c680 cycle", orm::kCycle, 680);
+    ck("c680 decisions", orm::kDecisions, 4);
+    ck("c680 asset link", orm::kAssetLink, 24);
+    ck("c680 asset link folder", orm::kAssetLinkFolder, 25);
+    ck("c680 asset notecard", orm::kAssetNotecard, 7);
+    ck("c680 ok680", orm::outfitRemoveOk680()?1:0, 1);
+    cks("c680 status key", orm::kStatusKey, "shell.outfits.remove_status");
+    cks("c680 overflow object", orm::kOverflowObjectName, "outfit_item_overflow");
+    cks("c680 remove object", orm::kRemoveObjectName, "outfit_item_menu_remove");
+    /* D1 classification */
+    ck("c680 classify link", (int)orm::classify(24), (int)orm::EntryKind::Link);
+    ck("c680 classify folder", (int)orm::classify(25), (int)orm::EntryKind::LinkFolder);
+    ck("c680 classify clothing", (int)orm::classify(5), (int)orm::EntryKind::Original);
+    ck("c680 classify notecard", (int)orm::classify(7), (int)orm::EntryKind::Original);
+    ck("c680 classify bodypart", (int)orm::classify(13), (int)orm::EntryKind::Original);
+    ck("c680 classify unknown", (int)orm::classify(-1), (int)orm::EntryKind::Unknown);
+    cks("c680 kind link", orm::entryKindKey(orm::EntryKind::Link), "link");
+    cks("c680 kind folder", orm::entryKindKey(orm::EntryKind::LinkFolder), "link_folder");
+    cks("c680 kind original", orm::entryKindKey(orm::EntryKind::Original), "original");
+    cks("c680 kind unknown", orm::entryKindKey(orm::EntryKind::Unknown), "unknown");
+    ck("c680 can remove link", orm::canRemoveFromOutfit(24)?1:0, 1);
+    ck("c680 can remove folder", orm::canRemoveFromOutfit(25)?1:0, 0);
+    ck("c680 can remove clothing", orm::canRemoveFromOutfit(5)?1:0, 0);
+    ck("c680 can remove unknown", orm::canRemoveFromOutfit(-1)?1:0, 0);
+    /* D1 resolution: original wearable (Android case 10) */
+    oi2::ItemInputs jacket; jacket.linkId="orig1";
+    jacket.resolvedTargetId="tgt1"; jacket.itemName="Jacket";
+    jacket.isWearable=true; jacket.wearableLayering=true;
+    auto orig = orm::resolveGuarded(jacket, 5);
+    ck("c680 orig wearable", orig.isWearable?1:0, 1);
+    ck("c680 orig primary add", (int)orig.primaryAction, (int)oi2::PrimaryAction::Add);
+    ck("c680 orig can add", orig.canAdd?1:0, 1);
+    ck("c680 orig can wear replace", orig.canWearReplace?1:0, 1);
+    ck("c680 orig cannot remove", orig.canRemoveFromOutfit?1:0, 0);
+    ck("c680 orig has overflow", orm::hasOverflowActions(orig)?1:0, 1);
+    ck("c680 orig state overflow", orig.hasOverflowActions()?1:0, 1);
+    /* D1 resolution: link entry to same jacket */
+    auto link = orm::resolveGuarded(jacket, 24);
+    ck("c680 link can remove", link.canRemoveFromOutfit?1:0, 1);
+    ck("c680 link primary add", (int)link.primaryAction, (int)oi2::PrimaryAction::Add);
+    ck("c680 link has overflow", orm::hasOverflowActions(link)?1:0, 1);
+    /* resolved target type never authorises */
+    oi2::ItemInputs sneaky=jacket; sneaky.effectiveAssetType=24;
+    ck("c680 target type no auth", orm::resolveGuarded(sneaky,5).canRemoveFromOutfit?1:0, 0);
+    oi2::ItemInputs sneaky2=jacket; sneaky2.effectiveAssetType=5;
+    ck("c680 link entry auth", orm::resolveGuarded(sneaky2,24).canRemoveFromOutfit?1:0, 1);
+    /* D2 non-wearable original (Android case 11) */
+    oi2::ItemInputs note; note.linkId="note1"; note.itemName="Instructions";
+    auto n = orm::resolveGuarded(note, orm::kAssetNotecard);
+    ck("c680 note not wearable", n.isWearable?1:0, 0);
+    ck("c680 note not attachment", n.isAttachment?1:0, 0);
+    ck("c680 note primary none", (int)n.primaryAction, (int)oi2::PrimaryAction::None);
+    ck("c680 note cannot add", n.canAdd?1:0, 0);
+    ck("c680 note cannot wear", n.canWearReplace?1:0, 0);
+    ck("c680 note cannot unequip", n.canTakeOffOrDetach?1:0, 0);
+    ck("c680 note cannot remove", n.canRemoveFromOutfit?1:0, 0);
+    ck("c680 note no overflow", orm::hasOverflowActions(n)?1:0, 0);
+    auto noteRow = orm::projectRowGuard(n, true);
+    ck("c680 note primary hidden", noteRow.primaryVisible?1:0, 0);
+    ck("c680 note overflow hidden", noteRow.overflowVisible?1:0, 0);
+    ck("c680 note overflow disabled", noteRow.overflowEnabled?1:0, 0);
+    ck("c680 note remove hidden", noteRow.removeEntryVisible?1:0, 0);
+    ck("c680 note menu empty", (long long)noteRow.overflowEntryCount, 0);
+    /* D2 row projection original wearable */
+    auto origRow = orm::projectRowGuard(orig, true);
+    ck("c680 orig primary visible", origRow.primaryVisible?1:0, 1);
+    ck("c680 orig overflow visible", origRow.overflowVisible?1:0, 1);
+    ck("c680 orig overflow enabled", origRow.overflowEnabled?1:0, 1);
+    ck("c680 orig remove hidden", origRow.removeEntryVisible?1:0, 0);
+    ck("c680 orig menu count", (long long)origRow.overflowEntryCount, 2);
+    auto origMenu = oi2::overflowMenu(orig, true);
+    ck("c680 orig menu add first", (int)origMenu[0].entry, (int)oi2::OverflowEntry::Add);
+    ck("c680 orig menu wear second", (int)origMenu[1].entry, (int)oi2::OverflowEntry::WearReplace);
+    /* D2 link row */
+    auto linkRow = orm::projectRowGuard(link, true);
+    ck("c680 link overflow visible", linkRow.overflowVisible?1:0, 1);
+    ck("c680 link remove visible", linkRow.removeEntryVisible?1:0, 1);
+    ck("c680 link menu count", (long long)linkRow.overflowEntryCount, 3);
+    auto linkMenu = oi2::overflowMenu(link, true);
+    ck("c680 link menu remove last", (int)linkMenu[2].entry, (int)oi2::OverflowEntry::Remove);
+    ck("c680 link menu remove destructive", linkMenu[2].destructive?1:0, 1);
+    /* mutations gate: visible but disabled */
+    auto gatedRow = orm::projectRowGuard(link, false);
+    ck("c680 gated overflow visible", gatedRow.overflowVisible?1:0, 1);
+    ck("c680 gated overflow disabled", gatedRow.overflowEnabled?1:0, 0);
+    /* worn original: overflow via isWorn, still no remove */
+    oi2::ItemInputs worn=jacket; worn.wornWearableFound=true;
+    auto wornOrig = orm::resolveGuarded(worn, 5);
+    ck("c680 worn orig is worn", wornOrig.isWorn?1:0, 1);
+    ck("c680 worn orig cannot remove", wornOrig.canRemoveFromOutfit?1:0, 0);
+    ck("c680 worn orig has overflow", orm::hasOverflowActions(wornOrig)?1:0, 1);
+    /* c678 amendment: default entry type is link */
+    oi2::ItemInputs legacy=jacket;
+    ck("c680 legacy default link", oi2::resolve(legacy).canRemoveFromOutfit?1:0, 1);
+    legacy.entryAssetType=5;
+    ck("c680 legacy explicit original", oi2::resolve(legacy).canRemoveFromOutfit?1:0, 0);
+    ck("c680 c678 row overflow hidden", oi2::projectRow(n,true).overflowVisible?1:0, 0);
+    ck("c680 c678 dispatch remove original refused",
+       (int)oi2::planDispatch(legacy, oi2::resolve(legacy), oi2::OverflowEntry::Remove, true).dispatch,
+       (int)oi2::Dispatch::Refused);
+    oi2::ItemInputs linkIn=jacket; linkIn.entryAssetType=24;
+    auto linkPlan = oi2::planDispatch(linkIn, oi2::resolve(linkIn), oi2::OverflowEntry::Remove, true);
+    ck("c680 c678 dispatch remove link", (int)linkPlan.dispatch, (int)oi2::Dispatch::Remove);
+    cks("c680 c678 dispatch link id", linkPlan.targetId.c_str(), "orig1");
+    /* D3 execution guard */
+    auto rej = orm::planRemove("orig1", 5, true, "Removed", "Could not remove");
+    ck("c680 rej outcome", (int)rej.outcome, (int)orm::RemoveOutcome::RejectedNonLink);
+    ck("c680 rej no invoke", rej.invokeRemove?1:0, 0);
+    ck("c680 rej is error", rej.isError?1:0, 1);
+    cks("c680 rej text", rej.statusText.c_str(), "Could not remove");
+    auto rejOff = orm::planRemove("orig1", 5, false, "Removed", "Could not remove");
+    ck("c680 rej before connected", (int)rejOff.outcome, (int)orm::RemoveOutcome::RejectedNonLink);
+    auto ok = orm::planRemove("link9", 24, true, "Removed", "Could not remove");
+    ck("c680 ok outcome", (int)ok.outcome, (int)orm::RemoveOutcome::Removed);
+    ck("c680 ok invoke", ok.invokeRemove?1:0, 1);
+    cks("c680 ok id", ok.removeId.c_str(), "link9");
+    ck("c680 ok not error", ok.isError?1:0, 0);
+    cks("c680 ok text", ok.statusText.c_str(), "Removed");
+    auto nc = orm::planRemove("link9", 24, false, "Removed", "Could not remove");
+    ck("c680 nc outcome", (int)nc.outcome, (int)orm::RemoveOutcome::NotConnected);
+    ck("c680 nc no invoke", nc.invokeRemove?1:0, 0);
+    auto empty = orm::planRemove("", 24, true, "Removed", "Could not remove");
+    ck("c680 empty refused", (int)empty.outcome, (int)orm::RemoveOutcome::RefusedStale);
+    ck("c680 empty no invoke", empty.invokeRemove?1:0, 0);
+    auto folder = orm::planRemove("fold1", 25, true, "Removed", "Could not remove");
+    ck("c680 folder rejected", (int)folder.outcome, (int)orm::RemoveOutcome::RejectedNonLink);
+    cks("c680 key removed", orm::removeOutcomeKey(orm::RemoveOutcome::Removed), "removed");
+    cks("c680 key rejected", orm::removeOutcomeKey(orm::RemoveOutcome::RejectedNonLink), "rejected_non_link");
+    cks("c680 key nc", orm::removeOutcomeKey(orm::RemoveOutcome::NotConnected), "not_connected");
+    cks("c680 key stale", orm::removeOutcomeKey(orm::RemoveOutcome::RefusedStale), "refused_stale");
+    /* stale row re-check */
+    ck("c680 stale link to original", orm::dispatchStillValid(link, 5)?1:0, 0);
+    ck("c680 stale link stays link", orm::dispatchStillValid(link, 24)?1:0, 1);
+    ck("c680 stale original any", orm::dispatchStillValid(orig, 5)?1:0, 1);
+    /* D4 consumer */
+    orm::Consumer cons;
+    cons.resolve(jacket, 24);
+    cons.resolve(jacket, 5);
+    cons.resolve(note, orm::kAssetNotecard);
+    ck("c680 cons rows", (long long)cons.resolvedRows, 3);
+    ck("c680 cons links", (long long)cons.linkRows, 1);
+    ck("c680 cons originals", (long long)cons.originalRows, 2);
+    ck("c680 cons hidden", (long long)cons.hiddenOverflow, 1);
+    auto cr = cons.remove("orig1", 5, true, "Removed", "No");
+    ck("c680 cons rej no invoke", cr.invokeRemove?1:0, 0);
+    ck("c680 cons rejected count", (long long)cons.rejectedNonLink, 1);
+    auto cok = cons.remove("link9", 24, true, "Removed", "No");
+    ck("c680 cons ok invoke", cok.invokeRemove?1:0, 1);
+    ck("c680 cons removal count", (long long)cons.removals, 1);
+    ck("c680 cons status line", cons.statusLine().find("rejected=1")!=std::string::npos?1:0, 1);
+    ck("c680 cons status key", cons.statusLine().find(orm::kStatusKey)!=std::string::npos?1:0, 1);
+    cons.teardown();
+    auto after = cons.remove("link9", 24, true, "Removed", "No");
+    ck("c680 teardown no invoke", after.invokeRemove?1:0, 0);
+    ck("c680 teardown count frozen", (long long)cons.removals, 1);
+    /* manifest + ABI */
+    auto countText680=[](const std::string& hay,const std::string& needle){
+      long long cnt=0; size_t pos=0;
+      while((pos=hay.find(needle,pos))!=std::string::npos){cnt++;pos+=needle.size();}
+      return cnt; };
+    ck("c680 cmake lists policy",countText680(slurp("CMakeLists.txt"),"OutfitRemoveLinkGuardPolicy.h"),1);
+    ck("c680 stub includes policy",countText680(slurp("tools/linkpoint_base_stub.cpp"),"#include \"linkpoint_linux/OutfitRemoveLinkGuardPolicy.h\""),1);
+    ck("c680 harness includes policy",countText680(slurp("tools/build_manifest_harness.cpp"),"#include \"linkpoint_linux/OutfitRemoveLinkGuardPolicy.h\""),1);
+    ck("c680 doc exists",slurp("docs/C680-OUTFIT-REMOVE-LINK-GUARD-PARAMETERS.md").empty()?0:1,1);
+    int64_t v=0;
+    ck("c680 abi cycle rc",lp_c680_outfitremove_constant(1,&v),LP_OK);
+    ck("c680 abi cycle",v,680);
+    ck("c680 abi link rc",lp_c680_outfitremove_constant(3,&v),LP_OK);
+    ck("c680 abi link",v,24);
+    ck("c680 abi bad",lp_c680_outfitremove_constant(99,&v),LP_INVALID_ARGUMENT);
+    ck("c680 abi null",lp_c680_outfitremove_constant(0,nullptr),LP_INVALID_ARGUMENT);
+    const char* str=nullptr;
+    ck("c680 abi string rc",lp_c680_outfitremove_string(2,&str),LP_OK);
+    cks("c680 abi string val",str,"outfit_item_overflow");
+    ck("c680 abi string bad",lp_c680_outfitremove_string(9,&str),LP_INVALID_ARGUMENT);
+    int32_t dd=0;
+    for(int k=0;k<4;k++){
+      ck("c680 abi decision rc",lp_c680_outfitremove_decision(k,&dd),LP_OK);
+      ck("c680 abi decision",dd,1); }
+    ck("c680 abi decision bad",lp_c680_outfitremove_decision(9,&dd),LP_INVALID_ARGUMENT);
+    ck("c680 abi plan all",lp_c680_outfitremove_plan(1,1,1,1,1,1,1,1,1,1,&dd),LP_OK);
+    ck("c680 abi plan all val",dd,1);
+    ck("c680 abi plan missing",lp_c680_outfitremove_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
+    ck("c680 abi plan missing val",dd,0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

@@ -46,6 +46,7 @@ inline constexpr int kDecisions = 4;
 inline constexpr int kPrimaryActionCount = 5;
 inline constexpr int kOverflowEntryMax = 4;
 inline constexpr int kAssetBodyPart = 13;
+inline constexpr int kAssetLink = 24; /* c680 */
 inline constexpr int kAssetLinkFolder = 25;
 inline constexpr int kMinTargetPx = 36; /* Linux desktop */
 inline const char* kListObjectName = "outfit_contents_list";
@@ -84,6 +85,7 @@ struct ItemInputs {
   std::optional<bool> wearableMandatory;    /* WearableType */
   std::optional<bool> wearableLayering;     /* allowsMultiple */
   int effectiveAssetType = -1;
+  int entryAssetType = kAssetLink; /* c680: outfit entry type */
 };
 
 struct ItemActionState {
@@ -99,6 +101,10 @@ struct ItemActionState {
   bool canWearReplace = false;
   bool canTakeOffOrDetach = false;
   bool canRemoveFromOutfit = true;
+  bool hasOverflowActions() const { /* c680 Android verbatim */
+    return canAdd || canWearReplace || isWorn ||
+           canRemoveFromOutfit;
+  }
 };
 
 inline bool isBlank(const std::string& s) {
@@ -138,7 +144,7 @@ inline ItemActionState resolve(const ItemInputs& in) {
       : s.isWorn ? PrimaryAction::TakeOff
       : s.supportsLayering ? PrimaryAction::Add
                            : PrimaryAction::Wear;
-  s.canRemoveFromOutfit = true;
+  s.canRemoveFromOutfit = in.entryAssetType == kAssetLink;
   return s;
 }
 
@@ -153,7 +159,7 @@ struct RowProjection {
   bool primaryEnabled = false;
   bool primaryActive = false;
   bool mandatoryStateAnnounced = false;
-  bool overflowVisible = true;
+  bool overflowVisible = false; /* c680 */
   bool overflowEnabled = false;
 };
 
@@ -173,7 +179,8 @@ inline RowProjection projectRow(const ItemActionState& s,
   r.mandatoryStateAnnounced =
       s.primaryAction == PrimaryAction::TakeOff &&
       s.isMandatoryBodyPart;
-  r.overflowEnabled = mutations;
+  r.overflowVisible = s.hasOverflowActions();
+  r.overflowEnabled = r.overflowVisible && mutations;
   return r;
 }
 
@@ -187,7 +194,7 @@ struct OverflowItem {
 };
 
 /* Android order: Add, Wear/Wear(Replace), Take Off/Detach
- * (only while worn), Remove from outfit (always). */
+ * (only while worn), Remove from outfit (ASSET_LINK only, c680). */
 inline std::vector<OverflowItem> overflowMenu(
     const ItemActionState& s, bool mutations) {
   std::vector<OverflowItem> out;
@@ -257,7 +264,8 @@ inline DispatchPlan planDispatch(const ItemInputs& in,
       if (!s.canTakeOffOrDetach) return {};
       return {Dispatch::Unequip, in.linkId, false};
     case OverflowEntry::Remove:
-      if (!s.canRemoveFromOutfit) return {};
+      if (!s.canRemoveFromOutfit ||
+          in.entryAssetType != kAssetLink) return {};
       return {Dispatch::Remove, in.linkId, false};
   }
   return {};
