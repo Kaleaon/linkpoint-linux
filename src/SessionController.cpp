@@ -131,6 +131,24 @@ void SessionController::refreshConnectFailureNotice() {
         next.retryVisible, next.attempt);
 }
 
+void SessionController::setReconnectRetry(
+        const reconnectretry::State& next) {
+    const auto plan =
+        reconnectretry::notifyPlan(m_reconnectRetry,
+                                   next);
+    if (!plan.any()) {
+        m_reconnectRetry = next;
+        return;
+    }
+    m_reconnectRetry = next;
+    if (plan.pending)
+        emit reconnectRetryPendingChanged(
+            next.pending());
+    if (plan.token)
+        emit reconnectRetryTokenChanged(
+            next.pendingToken);
+}
+
 void SessionController::login(const LoginForm& form) {
     // Single owner (c620): a second start while busy is
     // refused outright -- concurrent attempts racing to
@@ -140,6 +158,10 @@ void SessionController::login(const LoginForm& form) {
     // c652 D-C652-1: retain Pending, clear prior.
     setConnectResult(
         connectresult::begin(m_connectResult, attempt));
+    // c654 D-C654-3: a new login cancels any pending
+    // manual-retry request from the prior session.
+    setReconnectRetry(
+        reconnectretry::cancel(m_reconnectRetry));
     refreshConnectFailureNotice();
     setLoginError(QString());
     setBusy(true);
@@ -276,6 +298,9 @@ void SessionController::logout() {
     // completion for the cancelled attempt.
     setConnectResult(
         connectresult::clear(m_connectResult, m_attempt));
+    // c654 D-C654-3: no pending retry past logout.
+    setReconnectRetry(
+        reconnectretry::cancel(m_reconnectRetry));
     refreshConnectFailureNotice();
     // c647: recovery surface resets with the session --
     // no stale Failed banner over the login dialog.
@@ -382,6 +407,10 @@ void SessionController::applyRecoveryState(
     // c653: recovery terminal feeds the typed
     // failure notice (Retry iff canRetry).
     refreshConnectFailureNotice();
+    // c654 D-C654-3: leaving Failed / canRetry
+    // withdrawn / a new episode resolves the latch.
+    setReconnectRetry(reconnectretry::observe(
+        m_reconnectRetry, m_connectFailure, next));
     // c649 D-C649-2: Recovered drains held auto-retry
     // reads exactly once as typed dispatch requests;
     // save/create/give stay held awaiting reconfirm.
@@ -409,10 +438,27 @@ void SessionController::retryRecovery() {
         static_cast<sr::Phase>(m_recoveryPhase),
         m_recoveryAttempts, m_recoveryMaxRetries,
         m_recoveryOnline, m_recoveryCanRetry};
-    // D-C647-4: only Failed+canRetry; typed request for
-    // the pending base verb (U-66), snapshot untouched.
-    if (!sr::retryAllowed(cur)) return;
-    emit recoveryRetryRequested();
+    // D-C647-4 + D-C654-1/2: only a recovery-terminal
+    // notice over Failed+canRetry mints, exactly once
+    // per episode; duplicate/stale/refused emit
+    // nothing. Typed request for the pending base
+    // verb (U-66), snapshot untouched.
+    const auto result = reconnectretry::issue(
+        m_reconnectRetry, m_connectFailure, cur,
+        m_connectFailure.attempt);
+    if (result.verdict !=
+        reconnectretry::Verdict::Issued)
+        return;
+    setReconnectRetry(result.state);
+    emit recoveryRetryRequested(result.token);
+}
+
+void SessionController::releaseReconnectRetry(
+        qint64 token) {
+    // D-C654-3: exact-token release only.
+    setReconnectRetry(
+        reconnectretry::release(m_reconnectRetry,
+                                token));
 }
 
 void SessionController::setSession(const SessionInfo& session) {

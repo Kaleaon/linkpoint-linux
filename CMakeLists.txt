@@ -235,7 +235,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/InventoryVerbLifecyclePolicy.h
         include/linkpoint_linux/BaseTarballExtractionPolicy.h
         include/linkpoint_linux/ConnectResultRetentionPolicy.h
-        include/linkpoint_linux/ConnectFailureNoticePolicy.h)
+        include/linkpoint_linux/ConnectFailureNoticePolicy.h
+        include/linkpoint_linux/ReconnectRetryTokenPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION

@@ -25,6 +25,7 @@
 #include "linkpoint_linux/InventoryVerbConsumer.h"
 #include "linkpoint_linux/InventoryVerbLifecyclePolicy.h"
 #include "linkpoint_linux/LoginDialog.h"
+#include "linkpoint_linux/ReconnectRetryTokenPolicy.h"
 
 namespace linkpoint {
 
@@ -171,6 +172,15 @@ class SessionController : public QObject {
     Q_PROPERTY(bool connectFailureRetryVisible
                READ connectFailureRetryVisible
                NOTIFY connectFailureRetryVisibleChanged)
+    // Cycle 654 (reconnect-retry token latch): one
+    // outstanding manual-retry request per terminal
+    // recovery episode; token 0 = none pending.
+    Q_PROPERTY(bool reconnectRetryPending
+               READ reconnectRetryPending
+               NOTIFY reconnectRetryPendingChanged)
+    Q_PROPERTY(qint64 reconnectRetryToken
+               READ reconnectRetryToken
+               NOTIFY reconnectRetryTokenChanged)
 
 public:
     explicit SessionController(QObject* parent = nullptr);
@@ -238,6 +248,12 @@ public:
     bool connectFailureRetryVisible() const {
         return m_connectFailure.retryVisible;
     }
+    bool reconnectRetryPending() const {
+        return m_reconnectRetry.pending();
+    }
+    qint64 reconnectRetryToken() const {
+        return m_reconnectRetry.pendingToken;
+    }
     const SessionInfo& session() const { return m_session; }
 
     // Platform strings sent with every login (LoginRequest.platform /
@@ -278,8 +294,14 @@ public slots:
     // Cycle 647: manual retry (Session menu). Accepted
     // only Failed+canRetry; emits the typed request for
     // the pending base verb (U-66), never fakes a
-    // reconnect or mutates the snapshot.
+    // reconnect or mutates the snapshot. Cycle 654:
+    // exactly once per episode -- a duplicate while a
+    // token is pending mints/emits nothing (D-C654-1).
     void retryRecovery();
+    // Cycle 654: the base-verb consumer refuses a
+    // request by its exact token (D-C654-3); a stale
+    // token never clears a newer latch.
+    void releaseReconnectRetry(qint64 token);
     // Cycle 649: submit one inventory verb through
     // the c648 gate + held queue (D-C649-1/2). Verb
     // is inventoryverb::Verb as int, refused when
@@ -330,8 +352,11 @@ signals:
     void recoveryOnlineChanged(bool online);
     void recoveryCanRetryChanged(bool canRetry);
     // c647: typed manual-retry request; the base verb
-    // that consumes it is U-66 pending.
-    void recoveryRetryRequested();
+    // that consumes it is U-66 pending. c654: carries
+    // the minted token so a refusal can be correlated.
+    void recoveryRetryRequested(qint64 token);
+    void reconnectRetryPendingChanged(bool pending);
+    void reconnectRetryTokenChanged(qint64 token);
     void inventoryVerbCapabilityChanged(bool present);
     void heldInventoryVerbCountChanged(int count);
     void inventoryVerbAwaitingUserChanged(bool awaiting);
@@ -373,6 +398,10 @@ private:
     // c653: re-evaluate the typed failure notice
     // from retained result + recovery snapshot.
     void refreshConnectFailureNotice();
+    // c654: apply a latch transition with per-field
+    // equality NOTIFY (D-C654-4).
+    void setReconnectRetry(
+        const reconnectretry::State& next);
     void setLoginError(const QString& error,
                        const QString& code = QString());
 
@@ -398,6 +427,8 @@ private:
     connectresult::Retained m_connectResult;
     // c653 typed failure notice (D-C653-1..4).
     connectfailurenotice::Notice m_connectFailure;
+    // c654 reconnect-retry token latch (D-C654-1..4).
+    reconnectretry::State m_reconnectRetry;
     QString m_loginError;
     QString m_loginErrorCode;  // c633 typed identity
     // Attempt generation (c620): advanced on every

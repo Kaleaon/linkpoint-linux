@@ -40,6 +40,7 @@
 #include "linkpoint_linux/InventoryVerbLifecyclePolicy.h"
 #include "linkpoint_linux/BaseTarballExtractionPolicy.h"
 #include "linkpoint_linux/ConnectFailureNoticePolicy.h"
+#include "linkpoint_linux/ReconnectRetryTokenPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -2048,11 +2049,11 @@ int main() {
     ck("c647 prop canRetry", countText6(sch, "Q_PROPERTY(bool recoveryCanRetry"), 1);
     ck("c647 slot apply", countText6(sch, "void applyRecoveryState(int phase"), 1);
     ck("c647 slot retry", countText6(sch, "void retryRecovery();"), 1);
-    ck("c647 signal retry req", countText6(sch, "void recoveryRetryRequested();"), 1);
+    ck("c647 signal retry req", countText6(sch, "void recoveryRetryRequested(qint64 token);"), 1);
     ck("c647 cpp validPhase gate", countText6(scc, "sr::validPhase(phase)"), 1);
     ck("c647 cpp applyAllowed gate", countText6(scc, "sr::applyAllowed(m_loggedIn, ph)"), 1);
     ck("c647 cpp sanitize", countText6(scc, "sr::sanitize("), 1);
-    ck("c647 cpp retryAllowed gate", countText6(scc, "sr::retryAllowed(cur)"), 1);
+    ck("c647 cpp retryAllowed gate", countText6(scc, "reconnectretry::issue("), 1);
     ck("c647 cpp logout reset", countText6(scc, "applyRecoveryState(0, 0, 0, true, false)"), 1);
     ck("c647 main retry action", countText6(mn, "session_retry_reconnect"), 1);
     ck("c647 main project", countText6(mn, "auto projectRecovery"), 1);
@@ -2897,6 +2898,131 @@ int main() {
     ck("c653 abi plan missing", lp_c653_connectfailure_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c653 abi plan missing val", dd, 0); }
 
+
+  { using namespace linkpoint::reconnectretry;
+    namespace cfn = linkpoint::connectfailurenotice;
+    namespace sr = linkpoint::sessionrecovery;
+    ck("c654 ok654", reconnectRetryTokenOk654()?1:0, 1);
+    ck("c654 cycle", kCycle, 654);
+    ck("c654 decisions", kDecisions, 4);
+    ck("c654 verdict issued", (int)Verdict::Issued, 0);
+    ck("c654 verdict duplicate", (int)Verdict::DuplicatePending, 1);
+    ck("c654 verdict not retryable", (int)Verdict::RefusedNotRetryable, 2);
+    ck("c654 verdict stale", (int)Verdict::RefusedStaleNotice, 3);
+    State blank;
+    ck("c654 blank not pending", blank.pending()?1:0, 0);
+    ck("c654 blank token zero", blank.pendingToken, 0);
+    ck("c654 blank sequence one", blank.nextSequence, 1);
+    cfn::Notice exhausted;
+    exhausted.kind = cfn::Kind::RecoveryExhausted;
+    exhausted.attempt = 3;
+    exhausted.code = "recovery_failed";
+    exhausted.retryVisible = true;
+    exhausted.exhausted = true;
+    sr::Snapshot failed{sr::Phase::Failed,3,3,true,true};
+    auto first = issue(blank, exhausted, failed, 3);
+    ck("c654 first issued", (int)first.verdict, 0);
+    ck("c654 first token", first.token, 1);
+    ck("c654 first pending", first.state.pending()?1:0, 1);
+    ck("c654 first pending token", first.state.pendingToken, 1);
+    ck("c654 first sequence advanced", first.state.nextSequence, 2);
+    ck("c654 episode attempt", first.state.episode.connectAttempt, 3);
+    ck("c654 episode attempts", first.state.episode.attempts, 3);
+    ck("c654 episode max", first.state.episode.maxRetries, 3);
+    ck("c654 episode exhausted", first.state.episode.exhausted?1:0, 1);
+    auto dup = issue(first.state, exhausted, failed, 3);
+    ck("c654 duplicate verdict", (int)dup.verdict, 1);
+    ck("c654 duplicate mints nothing", dup.token, 0);
+    ck("c654 duplicate state unchanged", dup.state==first.state?1:0, 1);
+    ck("c654 stale presented", (int)issue(blank, exhausted, failed, 2).verdict, 3);
+    ck("c654 future presented", (int)issue(blank, exhausted, failed, 4).verdict, 3);
+    ck("c654 stale mints nothing", issue(blank, exhausted, failed, 2).state==blank?1:0, 1);
+    cfn::Notice connectFailed;
+    connectFailed.kind = cfn::Kind::ConnectFailed;
+    connectFailed.attempt = 3;
+    ck("c654 connect failure refused", (int)issue(blank, connectFailed, failed, 3).verdict, 2);
+    cfn::Notice hidden;
+    hidden.attempt = 3;
+    ck("c654 hidden refused", (int)issue(blank, hidden, failed, 3).verdict, 2);
+    sr::Snapshot noRetry{sr::Phase::Failed,3,3,true,false};
+    ck("c654 no canRetry refused", (int)issue(blank, exhausted, noRetry, 3).verdict, 2);
+    sr::Snapshot recon{sr::Phase::Reconnecting,1,3,true,true};
+    ck("c654 reconnecting refused", (int)issue(blank, exhausted, recon, 3).verdict, 2);
+    cfn::Notice early;
+    early.kind = cfn::Kind::RecoveryFailed;
+    early.attempt = 3;
+    early.code = "recovery_failed";
+    early.retryVisible = true;
+    sr::Snapshot failedEarly{sr::Phase::Failed,1,3,true,true};
+    ck("c654 kind mismatch stale", (int)issue(blank, early, failed, 3).verdict, 3);
+    ck("c654 exhausted mismatch stale", (int)issue(blank, exhausted, failedEarly, 3).verdict, 3);
+    auto earlyFirst = issue(blank, early, failedEarly, 3);
+    ck("c654 early issued", (int)earlyFirst.verdict, 0);
+    ck("c654 early not exhausted", earlyFirst.state.episode.exhausted?1:0, 0);
+    ck("c654 observe unchanged keeps", observe(first.state, exhausted, failed)==first.state?1:0, 1);
+    ck("c654 observe reconnecting clears", observe(first.state, exhausted, recon).pending()?1:0, 0);
+    ck("c654 observe noRetry clears", observe(first.state, exhausted, noRetry).pending()?1:0, 0);
+    sr::Snapshot recovered{sr::Phase::Recovered,3,3,true,false};
+    ck("c654 observe recovered clears", observe(first.state, exhausted, recovered).pending()?1:0, 0);
+    ck("c654 observe keeps sequence", observe(first.state, exhausted, recon).nextSequence, 2);
+    ck("c654 observe blank noop", observe(blank, exhausted, failed)==blank?1:0, 1);
+    ck("c654 release exact clears", release(first.state, 1).pending()?1:0, 0);
+    ck("c654 release stale ignored", release(first.state, 9)==first.state?1:0, 1);
+    ck("c654 release zero ignored", release(first.state, 0)==first.state?1:0, 1);
+    auto second = issue(release(first.state, 1), exhausted, failed, 3);
+    ck("c654 reissue after release", (int)second.verdict, 0);
+    ck("c654 token never reused", second.token, 2);
+    ck("c654 cancel clears", cancel(second.state).pending()?1:0, 0);
+    ck("c654 cancel keeps sequence", cancel(second.state).nextSequence, 3);
+    ck("c654 cancel blank noop", cancel(blank)==blank?1:0, 1);
+    auto third = issue(cancel(second.state), exhausted, failed, 3);
+    ck("c654 token after cancel", third.token, 3);
+    ck("c654 action enabled fresh", actionEnabled(blank, exhausted, failed)?1:0, 1);
+    ck("c654 action disabled pending", actionEnabled(first.state, exhausted, failed)?1:0, 0);
+    ck("c654 action disabled noRetry", actionEnabled(blank, exhausted, noRetry)?1:0, 0);
+    ck("c654 action disabled connect", actionEnabled(blank, connectFailed, failed)?1:0, 0);
+    cks("c654 name issued", verdictName(Verdict::Issued), "issued");
+    cks("c654 name duplicate", verdictName(Verdict::DuplicatePending), "duplicate_pending");
+    cks("c654 name not retryable", verdictName(Verdict::RefusedNotRetryable), "refused_not_retryable");
+    cks("c654 name stale", verdictName(Verdict::RefusedStaleNotice), "refused_stale_notice");
+    auto plan0 = notifyPlan(blank, blank);
+    ck("c654 plan equal none", plan0.any()?1:0, 0);
+    auto plan1 = notifyPlan(blank, first.state);
+    ck("c654 plan pending", plan1.pending?1:0, 1);
+    ck("c654 plan token", plan1.token?1:0, 1);
+    auto plan2 = notifyPlan(first.state, second.state);
+    ck("c654 plan pending same", plan2.pending?1:0, 0);
+    ck("c654 plan token changes", plan2.token?1:0, 1);
+    auto countText13 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    ck("c654 cmake lists policy", countText13(slurp("CMakeLists.txt"), "ReconnectRetryTokenPolicy.h"), 1);
+    ck("c654 stub includes policy", countText13(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/ReconnectRetryTokenPolicy.h\""), 1);
+    ck("c654 doc exists", countText13(slurp("docs/C654-RECONNECT-RETRY-TOKEN-PARAMETERS.md"), "D-C654-4"), 1);
+    ck("c654 controller property", countText13(slurp("include/linkpoint_linux/SessionController.h"), "reconnectRetryPending"), 5);
+    ck("c654 controller latch writes", countText13(slurp("src/SessionController.cpp"), "setReconnectRetry"), 6);
+    ck("c654 main gates pending", countText13(slurp("src/main.cpp"), "reconnectRetryPending"), 2);
+    int64_t v = 0;
+    ck("c654 abi cycle rc", lp_c654_reconnectretry_constant(1, &v), LP_OK);
+    ck("c654 abi cycle", v, 654);
+    ck("c654 abi decisions rc", lp_c654_reconnectretry_constant(2, &v), LP_OK);
+    ck("c654 abi decisions", v, 4);
+    ck("c654 abi bad", lp_c654_reconnectretry_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c654 abi null", lp_c654_reconnectretry_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c654 abi string rc", lp_c654_reconnectretry_string(2, &str), LP_OK);
+    cks("c654 abi string val", str, "duplicate_pending");
+    ck("c654 abi string bad", lp_c654_reconnectretry_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c654 abi decision rc", lp_c654_reconnectretry_decision(k, &dd), LP_OK);
+      ck("c654 abi decision", dd, 1); }
+    ck("c654 abi decision bad", lp_c654_reconnectretry_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c654 abi plan all", lp_c654_reconnectretry_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c654 abi plan all val", dd, 1);
+    ck("c654 abi plan missing", lp_c654_reconnectretry_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c654 abi plan missing val", dd, 0); }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);

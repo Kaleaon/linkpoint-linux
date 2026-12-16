@@ -432,10 +432,13 @@ int main(int argc, char* argv[]) {
             session.recoveryOnline(),
             session.recoveryCanRetry()};
         // c653 D-C653-3: same verdict as the typed
-        // notice (Retry iff canRetry).
+        // notice (Retry iff canRetry). c654 D-C654-4:
+        // disabled while a retry token is pending, so
+        // a double-click cannot issue a duplicate.
         retryRecoveryAction->setEnabled(
             sr::retryAllowed(snap) &&
-            session.connectFailureRetryVisible());
+            session.connectFailureRetryVisible() &&
+            !session.reconnectRetryPending());
         applyStatus();
     };
     QObject::connect(
@@ -460,6 +463,11 @@ int main(int argc, char* argv[]) {
         &session,
         &linkpoint::SessionController::
             recoveryCanRetryChanged,
+        &window, [&](bool) { projectRecovery(); });
+    QObject::connect(
+        &session,
+        &linkpoint::SessionController::
+            reconnectRetryPendingChanged,
         &window, [&](bool) { projectRecovery(); });
 
     // Cycle 649 (Qt consumer of c648 gate): Inventory
