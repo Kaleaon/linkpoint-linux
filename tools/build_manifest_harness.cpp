@@ -64,6 +64,7 @@
 #include "linkpoint_linux/PrecisionSliderPolicy.h"
 #include "linkpoint_linux/PlacesTravelPolicy.h"
 #include "linkpoint_linux/SettingsSearchPolicy.h"
+#include "linkpoint_linux/InventorySharePickerPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -6428,6 +6429,250 @@ int main() {
     ck("c676 abi plan all val", dd, 1);
     ck("c676 abi plan missing", lp_c676_settingssearch_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c676 abi plan missing val", dd, 0);
+  }
+
+  { /* c677 inventory share picker */
+    namespace shp = linkpoint::sharepicker;
+    ck("c677 cycle", shp::kCycle, 677);
+    ck("c677 decisions", shp::kDecisions, 4);
+    ck("c677 entry surfaces", shp::kEntrySurfaceCount, 3);
+    ck("c677 ok677", shp::sharePickerOk677() ? 1 : 0, 1);
+    cks("c677 dialog object", shp::kDialogObjectName, "inventory_share_picker_dialog");
+    cks("c677 title key", shp::kTitleKey, "inventory_share_picker_title");
+    /* D1 recipient / entry / feedback */
+    ck("c677 can open peer", shp::canOpenForRecipient(true, "self", "peer") ? 1 : 0, 1);
+    ck("c677 can open disconnected", shp::canOpenForRecipient(false, "self", "peer") ? 1 : 0, 0);
+    ck("c677 can open self", shp::canOpenForRecipient(true, "self", "self") ? 1 : 0, 0);
+    ck("c677 can open null", shp::canOpenForRecipient(true, "self", shp::kNullUuid) ? 1 : 0, 0);
+    ck("c677 can open empty", shp::canOpenForRecipient(true, "self", "") ? 1 : 0, 0);
+    ck("c677 im visible peer", shp::entryVisible(shp::EntrySurface::Im, "self", "peer") ? 1 : 0, 1);
+    ck("c677 friend visible self", shp::entryVisible(shp::EntrySurface::Friend, "self", "self") ? 1 : 0, 0);
+    ck("c677 profile visible self defect not copied", shp::entryVisible(shp::EntrySurface::Profile, "self", "self") ? 1 : 0, 0);
+    ck("c677 profile enabled peer", shp::entryEnabled(shp::EntrySurface::Profile, true, "self", "peer") ? 1 : 0, 1);
+    ck("c677 profile enabled disconnected", shp::entryEnabled(shp::EntrySurface::Profile, false, "self", "peer") ? 1 : 0, 0);
+    cks("c677 name supplied", shp::resolveRecipientName("Taylor", "Known").c_str(), "Taylor");
+    cks("c677 name known fallback", shp::resolveRecipientName(" ", "Known").c_str(), "Known");
+    cks("c677 name resident fallback", shp::resolveRecipientName("", "").c_str(), "Resident");
+    ck("c677 guard disconnected first", shp::guardFor(false, "self", "self") == shp::Guard::Disconnected ? 1 : 0, 1);
+    ck("c677 guard invalid", shp::guardFor(true, "self", "self") == shp::Guard::InvalidRecipient ? 1 : 0, 1);
+    ck("c677 guard none", shp::guardFor(true, "self", "peer") == shp::Guard::None ? 1 : 0, 1);
+    shp::FeedbackChannel chan677;
+    shp::FeedbackCursor cur677;
+    cur677.seed(chan677);
+    auto fb1 = chan677.report("peer", "Offered", false);
+    ck("c677 feedback seq1", (long long)fb1.seq, 1);
+    ck("c677 feedback consume own", cur677.consume(chan677, "peer").has_value() ? 1 : 0, 1);
+    ck("c677 feedback no replay", cur677.consume(chan677, "peer").has_value() ? 1 : 0, 0);
+    chan677.report("other", "Elsewhere", false);
+    ck("c677 feedback other recipient ignored", cur677.consume(chan677, "peer").has_value() ? 1 : 0, 0);
+    shp::FeedbackCursor late677;
+    late677.seed(chan677);
+    ck("c677 feedback stale seeded out", late677.consume(chan677, "other").has_value() ? 1 : 0, 0);
+    auto fb3 = chan677.report("peer", "Failed", true);
+    ck("c677 feedback seq monotonic", (long long)fb3.seq, 3);
+    auto got677 = cur677.consume(chan677, "peer");
+    ck("c677 feedback error flag", got677 && got677->isError ? 1 : 0, 1);
+    /* fixture mirroring Android logic tests */
+    shp::Inventory inv677;
+    inv677.rootId = "root"; inv677.libraryRootId = "lib";
+    inv677.folders = {
+      {"root", "", "My Inventory", 8}, {"gifts", "root", "Gifts", -1},
+      {"trash", "root", "Trash", 14}, {"cof", "root", "Current Outfit", 46},
+      {"lib", "", "Library", 8}, {"landmarks", "root", "Landmarks", 3},
+      {"notes", "root", "Notecards", 7}, {"clean", "root", "Gift Box", -1},
+      {"pending", "root", "Pending Pack", -1}, {"nested", "pending", "Nested", -1},
+      {"mixed", "root", "Mixed Pack", -1}, {"linkpack", "root", "Link Pack", -1}};
+    const std::uint32_t full677 = shp::kPermCopy | shp::kPermTransfer;
+    shp::Item ok677{"i-ok", "gifts", "Welcome Landmark", "", shp::kAssetLandmark, full677};
+    shp::Item nocopy677{"i-nc", "gifts", "Rare Sculpture", "", 6, shp::kPermTransfer};
+    shp::Item notrans677{"i-nt", "gifts", "Personal HUD", "", 6, shp::kPermCopy};
+    shp::Item link677{"i-link", "gifts", "Outfit Link", "", shp::kAssetLink, full677};
+    shp::Item trash677{"i-trash", "trash", "Old Notecard", "", shp::kAssetNotecard, full677};
+    shp::Item cof677{"i-cof", "cof", "Worn Jacket", "", 5, full677};
+    shp::Item lib677{"i-lib", "lib", "Library Texture", "", shp::kAssetTexture, full677};
+    inv677.items = {ok677, nocopy677, notrans677, link677, trash677, cof677, lib677,
+      {"i-beach", "landmarks", "Sunset Beach", "Tropical cove", shp::kAssetLandmark, full677},
+      {"i-club", "notes", "Club Rules", "Welcome info", shp::kAssetNotecard, full677},
+      {"i-token", "clean", "Unique Token", "", 6, shp::kPermTransfer},
+      {"i-bound", "mixed", "Bound Item", "", 6, shp::kPermCopy},
+      {"i-flink", "linkpack", "Inner Link", "", shp::kAssetLink, full677}};
+    inv677.loadedFolderIds = {"root", "gifts", "trash", "cof", "lib",
+      "landmarks", "notes", "clean", "pending", "mixed", "linkpack"};
+    /* D2 browse / search */
+    auto browse677 = shp::filterEntries(inv677, "root", "");
+    ck("c677 browse not global", browse677.isGlobalSearch ? 1 : 0, 0);
+    ck("c677 browse folders", (long long)browse677.folders.size(), 9);
+    ck("c677 browse items empty", (long long)browse677.items.size(), 0);
+    auto browseGifts = shp::filterEntries(inv677, "gifts", "  ");
+    ck("c677 browse gifts items", (long long)browseGifts.items.size(), 4);
+    cks("c677 browse sorted first", browseGifts.items[0].name.c_str(), "Outfit Link");
+    auto searchBeach = shp::filterEntries(inv677, "root", "sunset");
+    ck("c677 search global", searchBeach.isGlobalSearch ? 1 : 0, 1);
+    ck("c677 search beach items", (long long)searchBeach.items.size(), 1);
+    cks("c677 search beach name", searchBeach.items[0].name.c_str(), "Sunset Beach");
+    auto searchDesc = shp::filterEntries(inv677, "root", "TROPICAL");
+    ck("c677 search description case", (long long)searchDesc.items.size(), 1);
+    auto searchFolder = shp::filterEntries(inv677, "root", "notecard");
+    ck("c677 search folder count", (long long)searchFolder.folders.size(), 1);
+    cks("c677 search folder name", searchFolder.folders[0].name.c_str(), "Notecards");
+    auto searchRoot = shp::filterEntries(inv677, "gifts", "my inventory");
+    ck("c677 search excludes root", (long long)searchRoot.folders.size(), 0);
+    ck("c677 fetch unloaded", shp::shouldFetchFolder(true, false, 0) ? 1 : 0, 1);
+    ck("c677 fetch loaded no", shp::shouldFetchFolder(true, true, 0) ? 1 : 0, 0);
+    ck("c677 fetch refresh forces", shp::shouldFetchFolder(true, true, 1) ? 1 : 0, 1);
+    ck("c677 fetch disconnected no", shp::shouldFetchFolder(false, false, 1) ? 1 : 0, 0);
+    ck("c677 icon texture", shp::iconForAssetType(shp::kAssetTexture) == shp::RowIcon::Texture ? 1 : 0, 1);
+    ck("c677 icon material", shp::iconForAssetType(shp::kAssetMaterial) == shp::RowIcon::Material ? 1 : 0, 1);
+    ck("c677 icon landmark", shp::iconForAssetType(shp::kAssetLandmark) == shp::RowIcon::Landmark ? 1 : 0, 1);
+    ck("c677 icon notecard", shp::iconForAssetType(shp::kAssetNotecard) == shp::RowIcon::Notecard ? 1 : 0, 1);
+    ck("c677 icon generic", shp::iconForAssetType(6) == shp::RowIcon::Generic ? 1 : 0, 1);
+    auto crumbs677 = inv677.breadcrumbNames("nested");
+    ck("c677 breadcrumb depth", (long long)crumbs677.size(), 3);
+    cks("c677 breadcrumb leaf", crumbs677[2].c_str(), "Nested");
+    /* D3 item evaluation */
+    auto evOk = shp::evaluateItem(inv677, ok677);
+    ck("c677 item ok can", evOk.canShare ? 1 : 0, 1);
+    ck("c677 item ok nocopy no", evOk.requiresNoCopyConfirm ? 1 : 0, 0);
+    ck("c677 item ok blocked none", evOk.blocked == shp::BlockReason::None ? 1 : 0, 1);
+    auto evNc = shp::evaluateItem(inv677, nocopy677);
+    ck("c677 item nocopy can", evNc.canShare ? 1 : 0, 1);
+    ck("c677 item nocopy confirm", evNc.requiresNoCopyConfirm ? 1 : 0, 1);
+    ck("c677 item notransfer blocked", shp::evaluateItem(inv677, notrans677).blocked == shp::BlockReason::NotTransferable ? 1 : 0, 1);
+    ck("c677 item link blocked", shp::evaluateItem(inv677, link677).blocked == shp::BlockReason::LinkItem ? 1 : 0, 1);
+    ck("c677 item trash blocked", shp::evaluateItem(inv677, trash677).blocked == shp::BlockReason::TrashItem ? 1 : 0, 1);
+    ck("c677 item cof blocked", shp::evaluateItem(inv677, cof677).blocked == shp::BlockReason::CurrentOutfitItem ? 1 : 0, 1);
+    ck("c677 item library blocked", shp::evaluateItem(inv677, lib677).blocked == shp::BlockReason::LibraryItem ? 1 : 0, 1);
+    cks("c677 link reason text", shp::blockReasonText(shp::BlockReason::LinkItem),
+        "Inventory links cannot be shared directly.");
+    /* D3 folder evaluation */
+    auto evClean = shp::evaluateFolder(inv677, *inv677.folder("clean"));
+    ck("c677 folder clean can", evClean.canShare ? 1 : 0, 1);
+    ck("c677 folder clean nocopy", evClean.requiresNoCopyConfirm ? 1 : 0, 1);
+    ck("c677 folder clean loaded", evClean.hasUnloadedSubtree ? 1 : 0, 0);
+    auto evPend = shp::evaluateFolder(inv677, *inv677.folder("pending"));
+    ck("c677 folder pending can", evPend.canShare ? 1 : 0, 1);
+    ck("c677 folder pending unloaded", evPend.hasUnloadedSubtree ? 1 : 0, 1);
+    ck("c677 folder mixed blocked", shp::evaluateFolder(inv677, *inv677.folder("mixed")).blocked == shp::BlockReason::FolderContainsNonTransferable ? 1 : 0, 1);
+    ck("c677 folder link blocked", shp::evaluateFolder(inv677, *inv677.folder("linkpack")).blocked == shp::BlockReason::FolderContainsLink ? 1 : 0, 1);
+    ck("c677 folder library blocked", shp::evaluateFolder(inv677, *inv677.folder("lib")).canShare ? 1 : 0, 0);
+    ck("c677 folder trash blocked", shp::evaluateFolder(inv677, *inv677.folder("trash")).canShare ? 1 : 0, 0);
+    ck("c677 folder cof blocked", shp::evaluateFolder(inv677, *inv677.folder("cof")).canShare ? 1 : 0, 0);
+    ck("c677 folder root blocked", shp::evaluateFolder(inv677, *inv677.folder("root")).blocked == shp::BlockReason::ProtectedFolder ? 1 : 0, 1);
+    ck("c677 folder landmarks protected", shp::evaluateFolder(inv677, *inv677.folder("landmarks")).blocked == shp::BlockReason::ProtectedFolder ? 1 : 0, 1);
+    /* D4 consumer */
+    shp::SharePicker picker677;
+    shp::FeedbackChannel out677;
+    ck("c677 open refused disconnected",
+       picker677.open(false, "self", "peer", "Taylor", "root") == shp::PickerVerdict::RefusedGuard ? 1 : 0, 1);
+    ck("c677 open peer",
+       picker677.open(true, "self", "peer", "Taylor", "root") == shp::PickerVerdict::Opened ? 1 : 0, 1);
+    ck("c677 open twice refused",
+       picker677.open(true, "self", "peer", "Taylor", "root") == shp::PickerVerdict::RefusedAlreadyOpen ? 1 : 0, 1);
+    ck("c677 visible browse", (long long)picker677.visible(inv677).folders.size(), 9);
+    picker677.setQuery("sunset");
+    ck("c677 visible search", (long long)picker677.visible(inv677).items.size(), 1);
+    ck("c677 navigate gifts",
+       picker677.navigate(inv677, "gifts") == shp::PickerVerdict::Navigated ? 1 : 0, 1);
+    cks("c677 navigate clears query", picker677.query().c_str(), "");
+    ck("c677 navigate unknown refused",
+       picker677.navigate(inv677, "nope") == shp::PickerVerdict::RefusedUnknownFolder ? 1 : 0, 1);
+    ck("c677 navigate up",
+       picker677.navigateUp(inv677) == shp::PickerVerdict::Navigated ? 1 : 0, 1);
+    cks("c677 up at root folder", picker677.currentFolderId().c_str(), "root");
+    ck("c677 refresh ok", picker677.refresh() == shp::PickerVerdict::Refreshed ? 1 : 0, 1);
+    ck("c677 refresh nonce", picker677.refreshNonce(), 1);
+    ck("c677 select blocked item",
+       picker677.selectItem(inv677, notrans677) == shp::PickerVerdict::Blocked ? 1 : 0, 1);
+    cks("c677 blocked inline", picker677.inlineError().c_str(), "This item is not transferable.");
+    ck("c677 select nocopy confirm",
+       picker677.selectItem(inv677, nocopy677) == shp::PickerVerdict::ConfirmRequired ? 1 : 0, 1);
+    ck("c677 confirm enabled", picker677.confirmEnabled(inv677) ? 1 : 0, 1);
+    ck("c677 cancel pending",
+       picker677.cancelPending() == shp::PickerVerdict::Cancelled ? 1 : 0, 1);
+    ck("c677 select ok dispatch",
+       picker677.selectItem(inv677, ok677) == shp::PickerVerdict::DispatchReady ? 1 : 0, 1);
+    ck("c677 sending single flight", picker677.sending() ? 1 : 0, 1);
+    ck("c677 select while sending refused",
+       picker677.selectItem(inv677, ok677) == shp::PickerVerdict::RefusedSending ? 1 : 0, 1);
+    ck("c677 cancel while sending refused",
+       picker677.cancelPending() == shp::PickerVerdict::RefusedCancelWhileSending ? 1 : 0, 1);
+    ck("c677 dispatch failure kept open",
+       picker677.completeDispatch(false, "boom", out677) == shp::PickerVerdict::FailedKeptOpen ? 1 : 0, 1);
+    ck("c677 failure picker open", picker677.isOpen() ? 1 : 0, 1);
+    cks("c677 failure inline", picker677.inlineError().c_str(), "boom");
+    ck("c677 failure feedback error", out677.latest && out677.latest->isError ? 1 : 0, 1);
+    ck("c677 select folder prefetch",
+       picker677.selectFolder(inv677, *inv677.folder("pending")) == shp::PickerVerdict::PrefetchRequired ? 1 : 0, 1);
+    ck("c677 verifying", picker677.verifying() ? 1 : 0, 1);
+    ck("c677 confirm disabled verifying", picker677.confirmEnabled(inv677) ? 1 : 0, 0);
+    ck("c677 confirm refused verifying",
+       picker677.confirm(inv677) == shp::PickerVerdict::RefusedVerifying ? 1 : 0, 1);
+    ck("c677 prefetch error blocked",
+       picker677.completePrefetch(inv677, false, "") == shp::PickerVerdict::Blocked ? 1 : 0, 1);
+    cks("c677 prefetch error key", picker677.prefetchError().c_str(),
+        "inventory_share_subtree_load_failed");
+    ck("c677 cancel after prefetch error",
+       picker677.cancelPending() == shp::PickerVerdict::Cancelled ? 1 : 0, 1);
+    ck("c677 select folder again prefetch",
+       picker677.selectFolder(inv677, *inv677.folder("pending")) == shp::PickerVerdict::PrefetchRequired ? 1 : 0, 1);
+    shp::Inventory invLoaded = inv677;
+    invLoaded.loadedFolderIds.push_back("nested");
+    ck("c677 prefetch complete confirm",
+       picker677.completePrefetch(invLoaded, true, "") == shp::PickerVerdict::ConfirmRequired ? 1 : 0, 1);
+    shp::Inventory invPoisoned = invLoaded;
+    invPoisoned.items.push_back({"i-late", "nested", "Late Bound", "", 6, shp::kPermCopy});
+    ck("c677 confirm re-evaluates blocked", picker677.confirmEnabled(invPoisoned) ? 1 : 0, 0);
+    ck("c677 confirm poisoned blocked",
+       picker677.confirm(invPoisoned) == shp::PickerVerdict::Blocked ? 1 : 0, 1);
+    ck("c677 cancel poisoned",
+       picker677.cancelPending() == shp::PickerVerdict::Cancelled ? 1 : 0, 1);
+    ck("c677 select clean folder confirm",
+       picker677.selectFolder(inv677, *inv677.folder("clean")) == shp::PickerVerdict::ConfirmRequired ? 1 : 0, 1);
+    ck("c677 confirm dispatch",
+       picker677.confirm(inv677) == shp::PickerVerdict::DispatchReady ? 1 : 0, 1);
+    ck("c677 dispatch success closes",
+       picker677.completeDispatch(true, "Offered \"Gift Box\" to Taylor.", out677) == shp::PickerVerdict::Completed ? 1 : 0, 1);
+    ck("c677 closed after success", picker677.isOpen() ? 1 : 0, 0);
+    ck("c677 success feedback", out677.latest && !out677.latest->isError ? 1 : 0, 1);
+    ck("c677 reopen after close",
+       picker677.open(true, "self", "peer", "", "root") == shp::PickerVerdict::Opened ? 1 : 0, 1);
+    cks("c677 reopen name resident", picker677.recipientName().c_str(), "Resident");
+    picker677.setConnected(false);
+    ck("c677 refresh disconnected refused",
+       picker677.refresh() == shp::PickerVerdict::RefusedDisconnected ? 1 : 0, 1);
+    ck("c677 select guard banner",
+       picker677.selectItem(inv677, ok677) == shp::PickerVerdict::GuardBanner ? 1 : 0, 1);
+    picker677.teardown(out677);
+    ck("c677 teardown closed", picker677.isOpen() ? 1 : 0, 0);
+    ck("c677 teardown feedback cleared", out677.latest.has_value() ? 1 : 0, 0);
+    cks("c677 status line", picker677.statusLine(inv677).c_str(),
+        "shell.inventory.share_picker_status: open=0 folders=0 items=0 sending=0");
+    /* wiring pins */
+    auto countText677 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    ck("c677 cmake lists policy", countText677(slurp("CMakeLists.txt"), "InventorySharePickerPolicy.h"), 1);
+    ck("c677 stub includes policy", countText677(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/InventorySharePickerPolicy.h\""), 1);
+    ck("c677 harness includes policy", countText677(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/InventorySharePickerPolicy.h\""), 1);
+    ck("c677 doc exists", slurp("docs/C677-INVENTORY-SHARE-PICKER-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c677 abi cycle rc", lp_c677_sharepicker_constant(1, &v), LP_OK);
+    ck("c677 abi cycle", v, 677);
+    ck("c677 abi surfaces rc", lp_c677_sharepicker_constant(3, &v), LP_OK);
+    ck("c677 abi surfaces", v, 3);
+    ck("c677 abi bad", lp_c677_sharepicker_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c677 abi null", lp_c677_sharepicker_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c677 abi string rc", lp_c677_sharepicker_string(2, &str), LP_OK);
+    cks("c677 abi string val", str, "inventory_share_picker_dialog");
+    ck("c677 abi string bad", lp_c677_sharepicker_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c677 abi decision rc", lp_c677_sharepicker_decision(k, &dd), LP_OK);
+      ck("c677 abi decision", dd, 1); }
+    ck("c677 abi decision bad", lp_c677_sharepicker_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c677 abi plan all", lp_c677_sharepicker_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c677 abi plan all val", dd, 1);
+    ck("c677 abi plan missing", lp_c677_sharepicker_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c677 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

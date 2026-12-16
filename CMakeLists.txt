@@ -258,7 +258,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/PlacesSwitchRowPolicy.h
         include/linkpoint_linux/PrecisionSliderPolicy.h
         include/linkpoint_linux/PlacesTravelPolicy.h
-        include/linkpoint_linux/SettingsSearchPolicy.h)
+        include/linkpoint_linux/SettingsSearchPolicy.h
+        include/linkpoint_linux/InventorySharePickerPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
