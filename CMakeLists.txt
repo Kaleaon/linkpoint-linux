@@ -115,7 +115,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/ViewportStagedMigration.h
         include/linkpoint_linux/ObservableMigration.h
         include/linkpoint_linux/ReleaseSymbolPolicy.h
-        include/linkpoint_linux/CiTestEnvironmentPolicy.h)
+        include/linkpoint_linux/CiTestEnvironmentPolicy.h
+        include/linkpoint_linux/RenderAttemptRecoveryPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION

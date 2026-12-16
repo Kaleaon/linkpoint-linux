@@ -27,6 +27,7 @@
 #include "linkpoint_linux/CiTestEnvironmentPolicy.h"
 #include "linkpoint_linux/FriendsNarrowPanelPolicy.h"
 #include "linkpoint_linux/FriendsPanelPolicy.h"
+#include "linkpoint_linux/RenderAttemptRecoveryPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
 static void ck(const char* n, long long got, long long want) {
@@ -1046,6 +1047,127 @@ int main() {
       lp_c639_friendspanel_plan(1,1,1,1,1,1,1,1,1,0,&d),
       LP_OK);
     ck("c639 abi plan missing val", d, 0); }
+  /* C640 render-attempt crash-recovery. */
+  { using namespace linkpoint::renderattempt;
+    ck("c640 ok640", renderAttemptOk640()?1:0, 1);
+    ck("c640 encode experimental",
+      encodeMarker(Engine::ExperimentalFilament)==
+        kMarkerValue?1:0, 1);
+    ck("c640 encode proven empty",
+      encodeMarker(Engine::Proven).empty()?1:0, 1);
+    ck("c640 encode unavailable empty",
+      encodeMarker(Engine::Unavailable).empty()?1:0, 1);
+    auto rec = planStartup(kMarkerValue, true, Tier::Full);
+    ck("c640 leftover recovers", rec.recover?1:0, 1);
+    ck("c640 recover reverts optin", rec.optInAfter?1:0, 0);
+    ck("c640 recover proven engine",
+      rec.engine==Engine::Proven?1:0, 1);
+    ck("c640 recover clears marker", rec.clearMarker?1:0, 1);
+    ck("c640 recover detail named",
+      rec.detail.find("Vulkan")!=std::string::npos?1:0, 1);
+    auto stale = planStartup(kMarkerValue, false, Tier::Full);
+    ck("c640 stale no recover", stale.recover?1:0, 0);
+    ck("c640 stale clears", stale.clearMarker?1:0, 1);
+    auto bad = planStartup("garbage", true, Tier::Full);
+    ck("c640 malformed no recover", bad.recover?1:0, 0);
+    ck("c640 malformed keeps optin", bad.optInAfter?1:0, 1);
+    ck("c640 malformed clears", bad.clearMarker?1:0, 1);
+    auto none = planStartup("", true, Tier::Full);
+    ck("c640 no marker no clear", none.clearMarker?1:0, 0);
+    ck("c640 no marker experimental",
+      none.engine==Engine::ExperimentalFilament?1:0, 1);
+    auto red = planStartup("", true, Tier::Reduced);
+    ck("c640 reduced never experimental",
+      red.engine==Engine::Proven?1:0, 1);
+    auto begin = beginAttempt(Engine::ExperimentalFilament);
+    ck("c640 begin writes", begin.write?1:0, 1);
+    ck("c640 begin syncs", begin.sync?1:0, 1);
+    ck("c640 begin value", begin.value==kMarkerValue?1:0, 1);
+    ck("c640 begin proven no write",
+      beginAttempt(Engine::Proven).write?1:0, 0);
+    ck("c640 complete clears syncs",
+      completeAttempt(kMarkerValue).clear &&
+        completeAttempt(kMarkerValue).sync?1:0, 1);
+    ck("c640 complete empty noop",
+      completeAttempt("").clear?1:0, 0);
+    ck("c640 optin off clears",
+      optInSwitched(false, kMarkerValue).clear?1:0, 1);
+    ck("c640 optin on keeps",
+      optInSwitched(true, kMarkerValue).clear?1:0, 0);
+    auto fb = planInitResult(Engine::ExperimentalFilament,
+                             Tier::Full, true, false);
+    ck("c640 staged fail fallback",
+      fb.outcome==InitOutcome::FallbackProvenReduced?1:0, 1);
+    ck("c640 fallback proven reduced",
+      fb.engine==Engine::Proven && fb.tier==Tier::Reduced?1:0, 1);
+    ck("c640 fallback banner clears",
+      fb.banner && fb.clearMarker?1:0, 1);
+    auto un = planInitResult(Engine::Proven, Tier::Full,
+                             true, false);
+    ck("c640 proven fail unavailable",
+      un.outcome==InitOutcome::Unavailable?1:0, 1);
+    auto cx = planInitResult(Engine::ExperimentalFilament,
+                             Tier::Full, true, true);
+    ck("c640 cancel not failure",
+      cx.outcome==InitOutcome::Cancelled?1:0, 1);
+    ck("c640 cancel keeps marker", cx.clearMarker?1:0, 0);
+    auto okInit = planInitResult(
+        Engine::ExperimentalFilament, Tier::Full, false, false);
+    ck("c640 ready clears marker",
+      okInit.outcome==InitOutcome::Ready &&
+        okInit.clearMarker?1:0, 1);
+    auto opt = planOptionalStaging(
+        {{"broken", false, false}, {"good", true, false},
+         {"also", true, false}});
+    ck("c640 optional skips broken",
+      opt.skipped.size()==1 && opt.skipped[0]=="broken"?1:0, 1);
+    ck("c640 optional attaches rest",
+      opt.attached.size()==2?1:0, 1);
+    ck("c640 optional engine usable", opt.engineUsable?1:0, 1);
+    auto optCx = planOptionalStaging(
+        {{"a", true, false}, {"b", false, true},
+         {"c", true, false}});
+    ck("c640 optional cancel propagates",
+      optCx.cancelled?1:0, 1);
+    ck("c640 optional cancel stops staging",
+      optCx.attached.size()==1?1:0, 1);
+    int64_t v = 0;
+    ck("c640 abi cycle rc",
+      lp_c640_renderattempt_constant(1, &v), LP_OK);
+    ck("c640 abi cycle", v, 640);
+    ck("c640 abi decisions rc",
+      lp_c640_renderattempt_constant(2, &v), LP_OK);
+    ck("c640 abi decisions", v, 4);
+    ck("c640 abi bad",
+      lp_c640_renderattempt_constant(99, &v),
+      LP_INVALID_ARGUMENT);
+    ck("c640 abi null",
+      lp_c640_renderattempt_constant(0, nullptr),
+      LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c640 abi string rc",
+      lp_c640_renderattempt_string(1, &str), LP_OK);
+    cks("c640 abi string key", str,
+      "linkpoint.renderAttemptInProgress");
+    ck("c640 abi string bad",
+      lp_c640_renderattempt_string(9, &str),
+      LP_INVALID_ARGUMENT);
+    int32_t d = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c640 abi decision rc",
+        lp_c640_renderattempt_decision(k, &d), LP_OK);
+      ck("c640 abi decision", d, 1); }
+    ck("c640 abi decision bad",
+      lp_c640_renderattempt_decision(9, &d),
+      LP_INVALID_ARGUMENT);
+    ck("c640 abi plan all",
+      lp_c640_renderattempt_plan(1,1,1,1,1,1,1,1,1,1,&d),
+      LP_OK);
+    ck("c640 abi plan all val", d, 1);
+    ck("c640 abi plan missing",
+      lp_c640_renderattempt_plan(1,1,1,1,1,1,1,1,1,0,&d),
+      LP_OK);
+    ck("c640 abi plan missing val", d, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;

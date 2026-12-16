@@ -44,6 +44,7 @@
 #include "linkpoint_linux/ViewportHostWidget.h"
 #include "linkpoint_linux/ViewportStagedMigration.h"
 #include "linkpoint_linux/FriendsPanel.h"
+#include "linkpoint_linux/RenderAttemptRecoveryPolicy.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
 
 int main(int argc, char* argv[]) {
@@ -258,12 +259,35 @@ int main(int argc, char* argv[]) {
     // the Settings action writes the property and
     // persistence reads its NOTIFY (no second copy).
     namespace vs = linkpoint::viewportstaged;
+    namespace ra = linkpoint::renderattempt;
+    // Cycle 640 (#856): a leftover render-attempt
+    // marker means the previous Filament Vulkan
+    // start never finished (native crash / process
+    // death). Revert the persisted opt-in to the
+    // proven engine instead of crash-looping on
+    // every launch; the user may re-enable it
+    // manually. Any leftover marker clears once.
+    const auto startupPlan = ra::planStartup(
+        settings.value(QString::fromUtf8(ra::kMarkerKey))
+            .toString().toStdString(),
+        settings.value(QString::fromUtf8(vs::kOptInKey),
+                       vs::kOptInDefault).toBool(),
+        ra::Tier::Full);
+    if (startupPlan.clearMarker)
+        settings.remove(QString::fromUtf8(ra::kMarkerKey));
+    if (startupPlan.recover) {
+        settings.setValue(QString::fromUtf8(vs::kOptInKey),
+                          false);
+        settings.sync();
+    }
     auto* viewportHost =
         new linkpoint::ViewportHostWidget(&window);
-    viewportHost->setExperimentalOptIn(settings.value(
-        QString::fromUtf8(vs::kOptInKey), vs::kOptInDefault)
-                                           .toBool());
+    viewportHost->setExperimentalOptIn(
+        startupPlan.optInAfter);
     window.setCentralWidget(viewportHost);
+    if (startupPlan.recover)
+        setStatusNotice(
+            {ob::StatusNoticeKind::Experimental, "", false});
 
     // Cycle 621: logout was dead code -- no trigger
     // anywhere called SessionController::logout(), so
@@ -393,6 +417,18 @@ int main(int argc, char* argv[]) {
         &window, [&](bool enabled) {
             settings.setValue(
                 QString::fromUtf8(vs::kOptInKey), enabled);
+            // c640: switching off resolves any
+            // in-flight attempt marker.
+            if (ra::optInSwitched(
+                    enabled,
+                    settings.value(QString::fromUtf8(
+                                       ra::kMarkerKey))
+                        .toString().toStdString())
+                    .clear) {
+                settings.remove(
+                    QString::fromUtf8(ra::kMarkerKey));
+                settings.sync();
+            }
             if (experimentalAction->isChecked() != enabled)
                 experimentalAction->setChecked(enabled);
             setStatusNotice(
