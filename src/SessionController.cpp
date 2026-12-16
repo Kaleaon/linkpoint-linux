@@ -77,12 +77,29 @@ void SessionController::setLoginError(
     emit loginErrorChanged(error);
 }
 
+void SessionController::setConnectResult(
+        const connectresult::Retained& next) {
+    // c652 D-C652-4: per-field equality NOTIFY.
+    const auto plan =
+        connectresult::notifyPlan(m_connectResult, next);
+    if (!plan.any()) return;
+    m_connectResult = next;
+    if (plan.outcome)
+        emit lastConnectOutcomeChanged(
+            static_cast<int>(next.outcome));
+    if (plan.attempt)
+        emit lastConnectAttemptChanged(next.attempt);
+}
+
 void SessionController::login(const LoginForm& form) {
     // Single owner (c620): a second start while busy is
     // refused outright -- concurrent attempts racing to
     // overwrite the session is the defect this closes.
     if (m_busy) return;
     const qint64 attempt = ++m_attempt;
+    // c652 D-C652-1: retain Pending, clear prior.
+    setConnectResult(
+        connectresult::begin(m_connectResult, attempt));
     setLoginError(QString());
     setBusy(true);
     // lp_login blocks on the grid: run it off the UI thread. The
@@ -161,6 +178,11 @@ void SessionController::login(const LoginForm& form) {
                 sep >= 0 ? packed.left(sep)
                          : QString("login_failed");
             setBusy(false);
+            // c652 D-C652-2: retain typed failure
+            // (sanitised code only) for late windows.
+            setConnectResult(connectresult::complete(
+                m_connectResult, attempt, false,
+                code.toStdString()).retained);
             // c633: code rides the owner property, not
             // only this signal (main discarded it).
             setLoginError(message, code);
@@ -171,6 +193,9 @@ void SessionController::login(const LoginForm& form) {
         // session projections re-derive (c620).
         setBusy(false);
         setLoginError(QString());
+        // c652 D-C652-2: retain typed success.
+        setConnectResult(connectresult::complete(
+            m_connectResult, attempt, true, "").retained);
         SessionInfo s;
         s.agentId = QString::fromUtf8(r.agent_id);
         s.sessionId = QString::fromUtf8(r.session_id);
@@ -203,6 +228,11 @@ void SessionController::logout() {
     ++m_attempt;
     setBusy(false);
     setLoginError(QString());
+    // c652 D-C652-4: no stale outcome past logout;
+    // the cleared generation also drops any late
+    // completion for the cancelled attempt.
+    setConnectResult(
+        connectresult::clear(m_connectResult, m_attempt));
     // c647: recovery surface resets with the session --
     // no stale Failed banner over the login dialog.
     applyRecoveryState(0, 0, 0, true, false);

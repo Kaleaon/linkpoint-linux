@@ -39,6 +39,7 @@
 #include "linkpoint_linux/InventoryVerbConsumer.h"
 #include "linkpoint_linux/InventoryVerbLifecyclePolicy.h"
 #include "linkpoint_linux/BaseTarballExtractionPolicy.h"
+#include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
 static void ck(const char* n, long long got, long long want) {
@@ -2659,6 +2660,123 @@ int main() {
     ck("c651 abi plan all val", dd, 1);
     ck("c651 abi plan missing", lp_c651_basetarball_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c651 abi plan missing val", dd, 0); }
+
+
+  { using namespace linkpoint::connectresult;
+    ck("c652 ok652", connectResultRetentionOk652()?1:0, 1);
+    ck("c652 cycle", kCycle, 652);
+    ck("c652 decisions", kDecisions, 4);
+    ck("c652 outcome none", (int)Outcome::None, 0);
+    ck("c652 outcome pending", (int)Outcome::Pending, 1);
+    ck("c652 outcome succeeded", (int)Outcome::Succeeded, 2);
+    ck("c652 outcome failed", (int)Outcome::Failed, 3);
+    ck("c652 terminal succ", isTerminal(Outcome::Succeeded)?1:0, 1);
+    ck("c652 terminal fail", isTerminal(Outcome::Failed)?1:0, 1);
+    ck("c652 terminal pend", isTerminal(Outcome::Pending)?1:0, 0);
+    ck("c652 terminal none", isTerminal(Outcome::None)?1:0, 0);
+    Retained r;
+    ck("c652 initial none", (int)r.outcome, 0);
+    ck("c652 initial attempt", r.attempt, 0);
+    r = begin(r, 1);
+    ck("c652 begin pending", (int)r.outcome, 1);
+    ck("c652 begin attempt", r.attempt, 1);
+    ck("c652 begin code empty", r.errorCode.empty()?1:0, 1);
+    ck("c652 begin no session", r.hasSession?1:0, 0);
+    ck("c652 begin same refused", begin(r,1)==r?1:0, 1);
+    ck("c652 begin lower refused", begin(r,0)==r?1:0, 1);
+    ck("c652 begin negative refused", begin(r,-5)==r?1:0, 1);
+    Retained r2 = begin(r, 2);
+    ck("c652 begin newer pending", (int)r2.outcome, 1);
+    ck("c652 begin newer attempt", r2.attempt, 2);
+    auto stale = complete(r2, 1, true, "");
+    ck("c652 stale dropped", (int)stale.verdict, 1);
+    ck("c652 stale untouched", stale.retained==r2?1:0, 1);
+    auto future = complete(r2, 3, true, "");
+    ck("c652 future dropped", (int)future.verdict, 1);
+    auto ok = complete(r2, 2, true, "ignored_code");
+    ck("c652 success applied", (int)ok.verdict, 0);
+    ck("c652 success outcome", (int)ok.retained.outcome, 2);
+    ck("c652 success code cleared", ok.retained.errorCode.empty()?1:0, 1);
+    ck("c652 success has session", ok.retained.hasSession?1:0, 1);
+    ck("c652 success attempt kept", ok.retained.attempt, 2);
+    auto dup = complete(ok.retained, 2, false, "x");
+    ck("c652 duplicate dropped", (int)dup.verdict, 1);
+    ck("c652 duplicate untouched", dup.retained==ok.retained?1:0, 1);
+    auto noneDone = complete(Retained{}, 1, true, "");
+    ck("c652 nothing pending dropped", (int)noneDone.verdict, 1);
+    Retained f = begin(Retained{}, 5);
+    auto fail = complete(f, 5, false, "invalid_password");
+    ck("c652 fail outcome", (int)fail.retained.outcome, 3);
+    cks("c652 fail code kept", fail.retained.errorCode.c_str(), "invalid_password");
+    ck("c652 fail no session", fail.retained.hasSession?1:0, 0);
+    cks("c652 code empty sanitised", sanitiseCode("").c_str(), "login_failed");
+    cks("c652 code pipe sanitised", sanitiseCode("a|b").c_str(), "login_failed");
+    cks("c652 code space sanitised", sanitiseCode("bad code").c_str(), "login_failed");
+    cks("c652 code upper sanitised", sanitiseCode("Bad").c_str(), "login_failed");
+    cks("c652 code long sanitised", sanitiseCode(std::string(65,'a')).c_str(), "login_failed");
+    cks("c652 code dot dash ok", sanitiseCode("grid.error-1_x").c_str(), "grid.error-1_x");
+    cks("c652 code digits ok", sanitiseCode("401").c_str(), "401");
+    ck("c652 delivery none", (int)deliveryFor(Retained{},0), 0);
+    ck("c652 delivery pending wait", (int)deliveryFor(r2,0), 1);
+    ck("c652 delivery pending seen", (int)deliveryFor(r2,2), 0);
+    ck("c652 delivery success new window", (int)deliveryFor(ok.retained,0), 2);
+    ck("c652 delivery success seen window", (int)deliveryFor(ok.retained,2), 0);
+    ck("c652 delivery fail other window", (int)deliveryFor(fail.retained,4), 2);
+    ck("c652 delivery fail seen", (int)deliveryFor(fail.retained,5), 0);
+    Retained cleared = clear(ok.retained, 3);
+    ck("c652 clear outcome none", (int)cleared.outcome, 0);
+    ck("c652 clear generation", cleared.attempt, 3);
+    ck("c652 clear code empty", cleared.errorCode.empty()?1:0, 1);
+    ck("c652 clear no session", cleared.hasSession?1:0, 0);
+    ck("c652 clear lower gen keeps", clear(ok.retained,1).attempt, 2);
+    auto lateAfterClear = complete(cleared, 2, true, "");
+    ck("c652 late after clear dropped", (int)lateAfterClear.verdict, 1);
+    Retained afterClear = begin(cleared, 4);
+    ck("c652 begin after clear", (int)afterClear.outcome, 1);
+    auto plan0 = notifyPlan(r2, r2);
+    ck("c652 plan equal none", plan0.any()?1:0, 0);
+    auto plan1 = notifyPlan(r2, ok.retained);
+    ck("c652 plan outcome", plan1.outcome?1:0, 1);
+    ck("c652 plan attempt same", plan1.attempt?1:0, 0);
+    ck("c652 plan session", plan1.hasSession?1:0, 1);
+    auto plan2 = notifyPlan(ok.retained, cleared);
+    ck("c652 plan clear outcome", plan2.outcome?1:0, 1);
+    ck("c652 plan clear attempt", plan2.attempt?1:0, 1);
+    cks("c652 name none", outcomeName(Outcome::None), "none");
+    cks("c652 name pending", outcomeName(Outcome::Pending), "pending");
+    cks("c652 name succeeded", outcomeName(Outcome::Succeeded), "succeeded");
+    cks("c652 name failed", outcomeName(Outcome::Failed), "failed");
+    cks("c652 key failed", sourceKey(Outcome::Failed), "connect.result.failed");
+    cks("c652 key pending", sourceKey(Outcome::Pending), "connect.result.pending");
+    auto countText11 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    ck("c652 cmake lists policy", countText11(slurp("CMakeLists.txt"), "ConnectResultRetentionPolicy.h"), 1);
+    ck("c652 stub includes policy", countText11(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/ConnectResultRetentionPolicy.h\""), 1);
+    ck("c652 doc exists", countText11(slurp("docs/C652-CONNECT-RESULT-RETENTION-PARAMETERS.md"), "D-C652-4"), 1);
+    ck("c652 controller property", countText11(slurp("include/linkpoint_linux/SessionController.h"), "lastConnectOutcome"), 5);
+    ck("c652 controller retains", countText11(slurp("src/SessionController.cpp"), "connectresult::complete"), 2);
+    int64_t v = 0;
+    ck("c652 abi cycle rc", lp_c652_connectresult_constant(1, &v), LP_OK);
+    ck("c652 abi cycle", v, 652);
+    ck("c652 abi decisions rc", lp_c652_connectresult_constant(2, &v), LP_OK);
+    ck("c652 abi decisions", v, 4);
+    ck("c652 abi bad", lp_c652_connectresult_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c652 abi null", lp_c652_connectresult_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c652 abi string rc", lp_c652_connectresult_string(2, &str), LP_OK);
+    cks("c652 abi string val", str, "connect.result.failed");
+    ck("c652 abi string bad", lp_c652_connectresult_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c652 abi decision rc", lp_c652_connectresult_decision(k, &dd), LP_OK);
+      ck("c652 abi decision", dd, 1); }
+    ck("c652 abi decision bad", lp_c652_connectresult_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c652 abi plan all", lp_c652_connectresult_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c652 abi plan all val", dd, 1);
+    ck("c652 abi plan missing", lp_c652_connectresult_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c652 abi plan missing val", dd, 0); }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);

@@ -20,6 +20,7 @@
 #include <QObject>
 #include <QString>
 
+#include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 #include "linkpoint_linux/InventoryVerbConsumer.h"
 #include "linkpoint_linux/InventoryVerbLifecyclePolicy.h"
 #include "linkpoint_linux/LoginDialog.h"
@@ -140,6 +141,20 @@ class SessionController : public QObject {
     Q_PROPERTY(QString heldInventoryTarget
                READ heldInventoryTarget
                NOTIFY heldInventoryTargetChanged)
+    // Cycle 652 (connect-result retention): typed
+    // retained outcome + attempt generation, so a
+    // window opened/recreated after completion reads
+    // the result instead of missing a one-shot
+    // signal (multi-window desktop). Outcome is
+    // connectresult::Outcome as int; the failure
+    // code stays loginErrorCode (c633), no message
+    // or session secret is retained here.
+    Q_PROPERTY(int lastConnectOutcome
+               READ lastConnectOutcome
+               NOTIFY lastConnectOutcomeChanged)
+    Q_PROPERTY(qint64 lastConnectAttempt
+               READ lastConnectAttempt
+               NOTIFY lastConnectAttemptChanged)
 
 public:
     explicit SessionController(QObject* parent = nullptr);
@@ -190,6 +205,12 @@ public:
             inventoryverblifecycle::heldState(
                 m_heldInventoryVerbs)
                 .oldestAwaitingTarget);
+    }
+    int lastConnectOutcome() const {
+        return static_cast<int>(m_connectResult.outcome);
+    }
+    qint64 lastConnectAttempt() const {
+        return m_connectResult.attempt;
     }
     const SessionInfo& session() const { return m_session; }
 
@@ -291,6 +312,8 @@ signals:
     void heldInventoryVerbChanged(int verb);
     void heldInventoryTargetChanged(
         const QString& target);
+    void lastConnectOutcomeChanged(int outcome);
+    void lastConnectAttemptChanged(qint64 attempt);
     // c649: typed notice (inventoryverb Outcome/
     // Reason/Disposition as ints + source key);
     // main projects catalogue text at render time.
@@ -305,6 +328,8 @@ signals:
 private:
     void setSession(const SessionInfo& session);
     void setBusy(bool busy);
+    void setConnectResult(
+        const connectresult::Retained& next);
     void setLoginError(const QString& error,
                        const QString& code = QString());
 
@@ -326,6 +351,8 @@ private:
     inventoryverblifecycle::HeldState
         m_lastHeldInventoryState;
     void emitHeldInventoryVerbState();
+    // c652 retained connect result (D-C652-1..4).
+    connectresult::Retained m_connectResult;
     QString m_loginError;
     QString m_loginErrorCode;  // c633 typed identity
     // Attempt generation (c620): advanced on every
