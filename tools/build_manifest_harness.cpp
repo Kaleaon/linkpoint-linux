@@ -48,6 +48,7 @@
 #include "linkpoint_linux/LocaleDecimalFormatPolicy.h"
 #include "linkpoint_linux/DockedPaneReopenPolicy.h"
 #include "linkpoint_linux/DockedPaneReopenConsumerPolicy.h"
+#include "linkpoint_linux/DockedPaneReopenLifecyclePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -3863,6 +3864,140 @@ int main() {
     ck("c660 abi plan all val", dd, 1);
     ck("c660 abi plan missing", lp_c660_reopenconsumer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c660 abi plan missing val", dd, 0);
+  }
+
+
+  { /* c661 docked-pane reopen lifecycle */
+    using namespace linkpoint::dockedpanereopenlifecycle;
+    namespace dr = linkpoint::dockedpanereopen;
+    ck("c661 ok661", dockedPaneReopenLifecycleOk661() ? 1 : 0, 1);
+    ck("c661 cycle", kCycle, 661);
+    ck("c661 decisions", kDecisions, 4);
+    ck("c661 max stack", kMaxStack, 2);
+    cks("c661 shortcut", kShortcut, "Ctrl+Shift+O");
+    cks("c661 settings key", kSettingsKey, "cockpit/reopen_collapsed_stack");
+    Stack s;
+    ck("c661 empty", s.empty() ? 1 : 0, 1);
+    ck("c661 empty top", s.top() ? 1 : 0, 0);
+    ck("c661 collapse people", s.collapse(dr::Pane::People) ? 1 : 0, 1);
+    ck("c661 top people", s.top() && *s.top() == dr::Pane::People ? 1 : 0, 1);
+    ck("c661 collapse objects", s.collapse(dr::Pane::Objects) ? 1 : 0, 1);
+    ck("c661 size both", s.size(), 2);
+    ck("c661 top objects", s.top() && *s.top() == dr::Pane::Objects ? 1 : 0, 1);
+    ck("c661 contains people", s.contains(dr::Pane::People) ? 1 : 0, 1);
+    ck("c661 contains chat", s.contains(dr::Pane::Chat) ? 1 : 0, 0);
+    ck("c661 recollapse people", s.collapse(dr::Pane::People) ? 1 : 0, 1);
+    ck("c661 recollapse top", s.top() && *s.top() == dr::Pane::People ? 1 : 0, 1);
+    ck("c661 recollapse size", s.size(), 2);
+    ck("c661 collapse chat refused", s.collapse(dr::Pane::Chat) ? 1 : 0, 0);
+    ck("c661 collapse map refused", s.collapse(dr::Pane::Map) ? 1 : 0, 0);
+    ck("c661 refused size", s.size(), 2);
+    auto popped = s.popTop();
+    ck("c661 pop people", popped && *popped == dr::Pane::People ? 1 : 0, 1);
+    ck("c661 reveals objects", s.top() && *s.top() == dr::Pane::Objects ? 1 : 0, 1);
+    ck("c661 clear objects", s.clear(dr::Pane::Objects) ? 1 : 0, 1);
+    ck("c661 clear again", s.clear(dr::Pane::Objects) ? 1 : 0, 0);
+    ck("c661 pop empty", s.popTop() ? 1 : 0, 0);
+    Stack both; both.collapse(dr::Pane::People); both.collapse(dr::Pane::Objects);
+    ck("c661 clear nontop", both.clear(dr::Pane::People) ? 1 : 0, 1);
+    ck("c661 nontop top stays", both.top() && *both.top() == dr::Pane::Objects ? 1 : 0, 1);
+    ck("c661 nontop size", both.size(), 1);
+    auto shownChrome = chromePlan(true);
+    ck("c661 chrome shown toolbar", shownChrome.toolbarVisible ? 1 : 0, 1);
+    ck("c661 chrome shown action", shownChrome.actionVisible ? 1 : 0, 1);
+    ck("c661 chrome shown enabled", shownChrome.actionEnabled ? 1 : 0, 1);
+    cks("c661 chrome shortcut", shownChrome.shortcut, "Ctrl+Shift+O");
+    auto hiddenChrome = chromePlan(false);
+    ck("c661 chrome hidden toolbar", hiddenChrome.toolbarVisible ? 1 : 0, 0);
+    ck("c661 chrome hidden action", hiddenChrome.actionVisible ? 1 : 0, 0);
+    ck("c661 chrome hidden enabled", hiddenChrome.actionEnabled ? 1 : 0, 0);
+    auto cn = chromeNotify(hiddenChrome, shownChrome);
+    ck("c661 chrome notify toolbar", cn.toolbar ? 1 : 0, 1);
+    ck("c661 chrome notify enabled", cn.enabled ? 1 : 0, 1);
+    auto cnSame = chromeNotify(shownChrome, shownChrome);
+    ck("c661 chrome notify same toolbar", cnSame.toolbar ? 1 : 0, 0);
+    ck("c661 chrome notify same enabled", cnSame.enabled ? 1 : 0, 0);
+    cks("c661 token people", paneToken(dr::Pane::People), "people");
+    cks("c661 token objects", paneToken(dr::Pane::Objects), "objects");
+    cks("c661 token chat", paneToken(dr::Pane::Chat), "");
+    ck("c661 from token people", paneFromToken("people") && *paneFromToken("people") == dr::Pane::People ? 1 : 0, 1);
+    ck("c661 from token bad", paneFromToken("chat") ? 1 : 0, 0);
+    ck("c661 from token empty", paneFromToken("") ? 1 : 0, 0);
+    Stack enc; enc.collapse(dr::Pane::Objects); enc.collapse(dr::Pane::People);
+    ck("c661 encode both", encodeStack(enc) == "v1:people,objects" ? 1 : 0, 1);
+    ck("c661 encode empty", encodeStack(Stack{}) == "v1:" ? 1 : 0, 1);
+    auto dec = decodeStack("v1:people,objects");
+    ck("c661 decode ok", dec.ok ? 1 : 0, 1);
+    ck("c661 decode size", dec.stack.size(), 2);
+    ck("c661 decode top", dec.stack.top() && *dec.stack.top() == dr::Pane::People ? 1 : 0, 1);
+    ck("c661 decode second", dec.stack.panes.size() == 2 && dec.stack.panes[1] == dr::Pane::Objects ? 1 : 0, 1);
+    ck("c661 decode empty ok", decodeStack("v1:").ok ? 1 : 0, 1);
+    ck("c661 decode empty size", decodeStack("v1:").stack.size(), 0);
+    ck("c661 decode v2", decodeStack("v2:people").ok ? 1 : 0, 0);
+    ck("c661 decode bare", decodeStack("people").ok ? 1 : 0, 0);
+    ck("c661 decode chat", decodeStack("v1:chat").ok ? 1 : 0, 0);
+    ck("c661 decode dup", decodeStack("v1:people,people").ok ? 1 : 0, 0);
+    ck("c661 decode trailing", decodeStack("v1:people,").ok ? 1 : 0, 0);
+    ck("c661 decode leading comma", decodeStack("v1:,people").ok ? 1 : 0, 0);
+    ck("c661 decode space", decodeStack("v1: people").ok ? 1 : 0, 0);
+    ck("c661 decode case", decodeStack("v1:People").ok ? 1 : 0, 0);
+    ck("c661 decode empty string", decodeStack("").ok ? 1 : 0, 0);
+    ck("c661 decode bad empty stack", decodeStack("v1:chat").stack.empty() ? 1 : 0, 1);
+    Stack persisted; persisted.collapse(dr::Pane::People); persisted.collapse(dr::Pane::Objects);
+    auto restoreAll = planRestore(persisted, true, true);
+    ck("c661 restore all dropped", restoreAll.dropped, 0);
+    ck("c661 restore all size", restoreAll.stack.size(), 2);
+    ck("c661 restore all hide", (int)restoreAll.hideDocks.size(), 2);
+    ck("c661 restore hide top first", restoreAll.hideDocks[0] == dr::Pane::Objects ? 1 : 0, 1);
+    auto restorePeople = planRestore(persisted, true, false);
+    ck("c661 restore dropped objects", restorePeople.dropped, 1);
+    ck("c661 restore survivors", restorePeople.stack.size(), 1);
+    ck("c661 restore survivor pane", restorePeople.stack.top() && *restorePeople.stack.top() == dr::Pane::People ? 1 : 0, 1);
+    auto restoreNone = planRestore(persisted, false, false);
+    ck("c661 restore none dropped", restoreNone.dropped, 2);
+    ck("c661 restore none empty", restoreNone.stack.empty() ? 1 : 0, 1);
+    ck("c661 restore empty hide", (int)restoreNone.hideDocks.size(), 0);
+    ck("c661 focus stays next chip", focusStaysInReopenedDock(true, true) ? 1 : 0, 1);
+    ck("c661 focus stays no next", focusStaysInReopenedDock(true, false) ? 1 : 0, 1);
+    ck("c661 focus not reopened", focusStaysInReopenedDock(false, true) ? 1 : 0, 0);
+    auto countText20 = [](const std::string& text, const char* needle) { int n=0; std::size_t pos=0; while ((pos=text.find(needle,pos))!=std::string::npos) { n++; pos+=std::strlen(needle); } return n; };
+    std::string mainCpp = slurp("src/main.cpp");
+    ck("c661 cmake lists lifecycle", countText20(slurp("CMakeLists.txt"), "DockedPaneReopenLifecyclePolicy.h"), 1);
+    ck("c661 stub includes lifecycle", countText20(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/DockedPaneReopenLifecyclePolicy.h\""), 1);
+    ck("c661 main includes lifecycle", countText20(mainCpp, "#include \"linkpoint_linux/DockedPaneReopenLifecyclePolicy.h\""), 1);
+    ck("c661 main stack", countText20(mainCpp, "drl::Stack reopenStack"), 1);
+    ck("c661 main shortcut bind", countText20(mainCpp, "setShortcut("), 1);
+    ck("c661 main chrome plan", countText20(mainCpp, "chromePlan("), 1);
+    ck("c661 main encode persist", countText20(mainCpp, "encodeStack("), 1);
+    ck("c661 main decode restore", countText20(mainCpp, "decodeStack("), 1);
+    ck("c661 main restore plan", countText20(mainCpp, "planRestore("), 1);
+    ck("c661 main restore guard", countText20(mainCpp, "restoringReopen"), 4);
+    ck("c661 main toolbar hide", countText20(mainCpp, "reopenToolBar->setVisible("), 2);
+    ck("c661 doc exists", slurp("docs/C661-DOCKED-PANE-REOPEN-LIFECYCLE-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c661 abi cycle rc", lp_c661_reopenlifecycle_constant(1, &v), LP_OK);
+    ck("c661 abi cycle", v, 661);
+    ck("c661 abi decisions rc", lp_c661_reopenlifecycle_constant(2, &v), LP_OK);
+    ck("c661 abi decisions", v, 4);
+    ck("c661 abi target rc", lp_c661_reopenlifecycle_constant(3, &v), LP_OK);
+    ck("c661 abi target", v, 48);
+    ck("c661 abi stack rc", lp_c661_reopenlifecycle_constant(4, &v), LP_OK);
+    ck("c661 abi stack", v, 2);
+    ck("c661 abi bad", lp_c661_reopenlifecycle_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c661 abi null", lp_c661_reopenlifecycle_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c661 abi string rc", lp_c661_reopenlifecycle_string(2, &str), LP_OK);
+    cks("c661 abi string val", str, "Ctrl+Shift+O");
+    ck("c661 abi string bad", lp_c661_reopenlifecycle_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c661 abi decision rc", lp_c661_reopenlifecycle_decision(k, &dd), LP_OK);
+      ck("c661 abi decision", dd, 1); }
+    ck("c661 abi decision bad", lp_c661_reopenlifecycle_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c661 abi plan all", lp_c661_reopenlifecycle_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c661 abi plan all val", dd, 1);
+    ck("c661 abi plan missing", lp_c661_reopenlifecycle_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c661 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

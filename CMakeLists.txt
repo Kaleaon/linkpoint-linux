@@ -242,7 +242,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/LocaleDecimalParsePolicy.h
         include/linkpoint_linux/LocaleDecimalFormatPolicy.h
         include/linkpoint_linux/DockedPaneReopenPolicy.h
-        include/linkpoint_linux/DockedPaneReopenConsumerPolicy.h)
+        include/linkpoint_linux/DockedPaneReopenConsumerPolicy.h
+        include/linkpoint_linux/DockedPaneReopenLifecyclePolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION

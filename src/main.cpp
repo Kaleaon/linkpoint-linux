@@ -23,6 +23,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QDockWidget>
+#include <QKeySequence>
 #include <QLocale>
 #include <QMainWindow>
 #include <QMenu>
@@ -52,6 +53,7 @@
 #include "linkpoint_linux/RenderAttemptDurabilityPolicy.h"
 #include "linkpoint_linux/RenderAttemptRecoveryPolicy.h"
 #include "linkpoint_linux/DockedPaneReopenConsumerPolicy.h"
+#include "linkpoint_linux/DockedPaneReopenLifecyclePolicy.h"
 #include "linkpoint_linux/WorldToolsPanel.h"
 
 int main(int argc, char* argv[]) {
@@ -339,7 +341,21 @@ int main(int argc, char* argv[]) {
     // this shell yet, so zen is fed false explicitly.
     namespace dr = linkpoint::dockedpanereopen;
     namespace drc = linkpoint::dockedpanereopenconsumer;
+    namespace drl = linkpoint::dockedpanereopenlifecycle;
     dr::State reopenState;
+    // Cycle 661 lifecycle: MRU collapse stack (both
+    // docks collapsed keeps both), persisted to XDG
+    // config via QSettings; restored below once the
+    // docks exist. Guard stops restore hides from
+    // re-entering collapse classification.
+    drl::Stack reopenStack;
+    bool restoringReopen = false;
+    auto persistReopenStack = [&] {
+        settings.setValue(
+            QString::fromUtf8(drl::kSettingsKey),
+            QString::fromStdString(
+                drl::encodeStack(reopenStack)));
+    };
     auto* reopenToolBar = new QToolBar(&window);
     reopenToolBar->setObjectName(
         QString::fromUtf8(drc::kToolbarObjectName));
@@ -350,6 +366,10 @@ int main(int argc, char* argv[]) {
     reopenAction->setObjectName(
         QString::fromUtf8(dr::kIdentifier));
     reopenAction->setVisible(false);
+    reopenAction->setEnabled(false);
+    reopenAction->setShortcut(
+        QKeySequence(QString::fromUtf8(drl::kShortcut)));
+    reopenToolBar->setVisible(false);
     auto* reopenButton = qobject_cast<QToolButton*>(
         reopenToolBar->widgetForAction(reopenAction));
     if (reopenButton) {
@@ -362,7 +382,9 @@ int main(int argc, char* argv[]) {
         return nullptr;
     };
     drc::ConsumerPresentation lastReopen;
+    drl::ChromePlan lastChrome;
     auto projectReopen = [&](bool forceRelocalize) {
+        reopenState.facts.collapsedPane = reopenStack.top();
         bool anyDocked = !worldDock->isFloating() ||
                          !friendsDock->isFloating();
         bool collapsedFloating = false;
@@ -398,6 +420,14 @@ int main(int argc, char* argv[]) {
             if (reopenButton)
                 reopenButton->setAccessibleName(QString());
         }
+        const auto chrome = drl::chromePlan(pres.visible);
+        const auto chromeNotify =
+            drl::chromeNotify(lastChrome, chrome);
+        if (chromeNotify.toolbar)
+            reopenToolBar->setVisible(chrome.toolbarVisible);
+        if (chromeNotify.enabled)
+            reopenAction->setEnabled(chrome.actionEnabled);
+        lastChrome = chrome;
         lastReopen = pres;
     };
     QObject::connect(
@@ -408,8 +438,17 @@ int main(int argc, char* argv[]) {
                     *reopenState.facts.collapsedPane);
                 dockVisible = dock && dock->isVisible();
             }
+            reopenState.facts.collapsedPane =
+                reopenStack.top();
             const auto plan =
                 drc::planActivation(reopenState, dockVisible);
+            if (plan.effect != drc::ActivationEffect::NoOp &&
+                plan.pane) {
+                // Reveal the next collapsed pane, if any;
+                // focus stays in the reopened dock.
+                reopenStack.clear(*plan.pane);
+                persistReopenStack();
+            }
             if (plan.effect ==
                     drc::ActivationEffect::ReopenAndFocus &&
                 plan.pane) {
@@ -435,18 +474,21 @@ int main(int argc, char* argv[]) {
                      window.tabifiedDockWidgets(dock))
                     if (sibling->isVisible())
                         tabSiblingVisible = true;
+                if (restoringReopen) return;
                 const bool isRetained =
-                    reopenState.facts.collapsedPane &&
-                    *reopenState.facts.collapsedPane == pane;
+                    reopenStack.contains(pane);
                 const auto effect = drc::classifyVisibility(
                     visible, window.isVisible(),
                     tabSiblingVisible, isRetained);
                 if (effect ==
-                    drc::VisibilityEffect::RetainCollapsed)
-                    reopenState.collapse(pane);
-                else if (effect ==
-                         drc::VisibilityEffect::ClearRetained)
-                    reopenState.facts.collapsedPane.reset();
+                    drc::VisibilityEffect::RetainCollapsed) {
+                    reopenStack.collapse(pane);
+                    persistReopenStack();
+                } else if (effect ==
+                           drc::VisibilityEffect::ClearRetained) {
+                    reopenStack.clear(pane);
+                    persistReopenStack();
+                }
                 projectReopen(false);
             });
         QObject::connect(
@@ -455,6 +497,25 @@ int main(int argc, char* argv[]) {
     };
     wireReopenDock(worldDock, dr::Pane::Objects);
     wireReopenDock(friendsDock, dr::Pane::People);
+    {
+        const auto decoded = drl::decodeStack(
+            settings.value(QString::fromUtf8(
+                               drl::kSettingsKey))
+                .toString()
+                .toStdString());
+        if (decoded.ok) {
+            const auto restore = drl::planRestore(
+                decoded.stack, !friendsDock->isFloating(),
+                !worldDock->isFloating());
+            reopenStack = restore.stack;
+            restoringReopen = true;
+            for (dr::Pane pane : restore.hideDocks)
+                if (QDockWidget* dock = dockForPane(pane))
+                    dock->hide();
+            restoringReopen = false;
+            if (restore.dropped > 0) persistReopenStack();
+        }
+    }
     projectReopen(false);
 
     // Cycle 614 (#216 staged viewport) + cycle 617
