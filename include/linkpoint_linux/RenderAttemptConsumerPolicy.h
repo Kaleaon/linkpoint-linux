@@ -73,7 +73,10 @@ enum class Directive : int {
   SurfaceReady = 5,
   SurfaceReadyReduced = 6,
   Unavailable = 7,
-  Cancelled = 8
+  Cancelled = 8,
+  /* c644 D-C644-4: explicit retry reset the
+   * gate; native start is the caller's begin. */
+  RetryArmed = 9
 };
 
 enum class Notice : int {
@@ -81,7 +84,9 @@ enum class Notice : int {
   FallbackReduced = 1,
   Unavailable = 2,
   MarkerNotDurable = 3,
-  CancelledMarkerKept = 4
+  CancelledMarkerKept = 4,
+  /* c644 D-C644-3: marker clear did not sync. */
+  MarkerClearNotDurable = 5
 };
 
 enum class ResetTrigger : int {
@@ -175,6 +180,11 @@ inline const char* noticeSource(Notice n) {
       return "Experimental engine start was "
              "cancelled; it will be re-checked "
              "next launch.";
+    case Notice::MarkerClearNotDurable:
+      return "Graphics engine started, but its "
+             "crash marker could not be cleared; "
+             "the experimental engine may be "
+             "re-checked next launch.";
     case Notice::None:
       return "";
   }

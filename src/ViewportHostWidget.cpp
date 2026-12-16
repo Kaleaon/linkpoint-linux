@@ -45,6 +45,7 @@ ViewportHostWidget::ViewportHostWidget(QWidget* parent)
 void ViewportHostWidget::setExperimentalOptIn(bool enabled) {
     if (m_experimentalOptIn == enabled) return;
     const int wasKind = engineKind();
+    const auto was = snapshot();
     // c642 D-C642-4: record a mid-flight opt-in
     // switch in the gate; main persists the
     // value but must not clear the marker while
@@ -58,10 +59,16 @@ void ViewportHostWidget::setExperimentalOptIn(bool enabled) {
                 OptInToggle,
             m_gate.inFlight(), m_gate.state())) {
         m_gate.reset();
-        setNotice(renderattemptconsumer::Notice::None);
+        // c644 D-C644-1: resetting away from a
+        // Ready gate retires its surface too.
+        m_surfaceAvailable =
+            renderattemptsurface::surfaceAfterReset(
+                true, m_surfaceAvailable);
+        m_notice = renderattemptconsumer::Notice::None;
     }
     m_experimentalOptIn = enabled;
     refresh();
+    emitChanged(was);
     emit experimentalOptInChanged(enabled);
     if (engineKind() != wasKind)
         emit engineKindChanged(engineKind());
@@ -73,6 +80,7 @@ void ViewportHostWidget::setSessionActive(bool active) {
     // sessionActive was already false (stale feed), so
     // the next login cannot inherit a phantom surface.
     bool surfaceCleared = false;
+    const auto was = snapshot();
     // c642: session end drops the surface, never
     // the render-attempt marker.
     if (!active) m_gate.sessionEnded();
@@ -83,7 +91,7 @@ void ViewportHostWidget::setSessionActive(bool active) {
     if (m_sessionActive == active) {
         if (surfaceCleared) {
             refresh();
-            emit surfaceAvailableChanged(false);
+            emitChanged(was);
         }
         return;
     }
@@ -97,12 +105,16 @@ void ViewportHostWidget::setSessionActive(bool active) {
                 NewSession,
             m_gate.inFlight(), m_gate.state())) {
         m_gate.reset();
-        setNotice(renderattemptconsumer::Notice::None);
+        m_surfaceAvailable =
+            renderattemptsurface::surfaceAfterReset(
+                true, m_surfaceAvailable);
+        m_notice = renderattemptconsumer::Notice::None;
     }
     refresh();
+    // c644 D-C644-2: the reset's state change
+    // is notified, never silent (c643 gap).
+    emitChanged(was);
     emit sessionActiveChanged(active);
-    if (surfaceCleared)
-        emit surfaceAvailableChanged(false);
 }
 
 void ViewportHostWidget::setSurfaceAvailable(bool available) {
@@ -178,22 +190,29 @@ void ViewportHostWidget::refresh() {
         QStringLiteral(" (") + engine + QStringLiteral(")"));
 }
 
-void ViewportHostWidget::setNotice(
-    renderattemptconsumer::Notice n) {
-    if (m_notice == n) return;
-    m_notice = n;
-    emit renderAttemptNoticeChanged(
-        static_cast<int>(m_notice));
+renderattemptsurface::Snapshot
+ViewportHostWidget::snapshot() const {
+    return {m_gate.state(), m_gate.inFlight(),
+            m_surfaceAvailable, m_notice};
 }
 
-void ViewportHostWidget::emitGateChanged(
-    bool wasInFlight, int wasState) {
-    if (m_gate.inFlight() != wasInFlight)
+void ViewportHostWidget::emitChanged(
+    const renderattemptsurface::Snapshot& was) {
+    const auto plan =
+        renderattemptsurface::notifyPlan(was,
+                                         snapshot());
+    if (plan.inFlight)
         emit renderAttemptInFlightChanged(
             m_gate.inFlight());
-    if (renderAttemptState() != wasState)
+    if (plan.state)
         emit renderAttemptStateChanged(
             renderAttemptState());
+    if (plan.surface)
+        emit surfaceAvailableChanged(
+            m_surfaceAvailable);
+    if (plan.notice)
+        emit renderAttemptNoticeChanged(
+            static_cast<int>(m_notice));
 }
 
 int ViewportHostWidget::beginRenderAttempt() {
@@ -205,16 +224,20 @@ int ViewportHostWidget::beginRenderAttempt() {
                                 ExperimentalFilament)
             ? ra::Engine::ExperimentalFilament
             : ra::Engine::Proven;
-    const bool wasInFlight = m_gate.inFlight();
-    const int wasState = renderAttemptState();
+    const auto was = snapshot();
     const auto plan =
         m_gate.begin(selected, m_sessionActive);
     if (!plan.accepted)
         return static_cast<int>(rc::Directive::Refused);
-    setNotice(rc::Notice::None);
-    emitGateChanged(wasInFlight, wasState);
+    // c644 D-C644-1: accepted begin retires
+    // any previous surface atomically.
+    m_surfaceAvailable =
+        renderattemptsurface::surfaceAfterBegin(
+            true, m_surfaceAvailable);
+    m_notice = rc::Notice::None;
     if (!plan.writeMarker) {
         refresh();
+        emitChanged(was);
         return static_cast<int>(
             rc::directiveForBegin(plan, selected));
     }
@@ -237,14 +260,20 @@ int ViewportHostWidget::beginRenderAttempt() {
         settings.remove(
             QString::fromUtf8(ra::kMarkerKey));
         settings.sync();
+        if (settings.status() != QSettings::NoError)
+            qWarning("Linkpoint: render-attempt "
+                     "marker cleanup not durable "
+                     "(QSettings status %d)",
+                     static_cast<int>(
+                         settings.status()));
         qWarning("Linkpoint: render-attempt marker "
                  "not durable; proven engine this "
                  "launch, no unmarked native attempt");
     }
-    setNotice(rc::noticeForDirective(
-        directive, verdict.keepMarker));
-    emitGateChanged(wasInFlight, wasState);
+    m_notice = rc::noticeForDirective(
+        directive, verdict.keepMarker);
     refresh();
+    emitChanged(was);
     return static_cast<int>(directive);
 }
 
@@ -256,13 +285,13 @@ int ViewportHostWidget::resolveRenderAttempt(
     // before the gate is touched.
     if (!rc::validOutcome(outcome))
         return static_cast<int>(rc::Directive::Refused);
-    const bool wasInFlight = m_gate.inFlight();
-    const int wasState = renderAttemptState();
+    const auto was = snapshot();
     const auto oc =
         static_cast<renderattemptgate::Outcome>(outcome);
     const auto action = m_gate.resolve(oc);
     if (!action.accepted)
         return static_cast<int>(rc::Directive::Refused);
+    bool clearSyncOk = true;
     if (action.clearMarker) {
         QSettings settings(
             QStringLiteral("Linkpoint"),
@@ -270,7 +299,9 @@ int ViewportHostWidget::resolveRenderAttempt(
         settings.remove(
             QString::fromUtf8(ra::kMarkerKey));
         if (action.sync) settings.sync();
-        if (settings.status() != QSettings::NoError)
+        clearSyncOk =
+            settings.status() == QSettings::NoError;
+        if (!clearSyncOk)
             qWarning("Linkpoint: render-attempt "
                      "marker clear not durable "
                      "(QSettings status %d); "
@@ -287,11 +318,42 @@ int ViewportHostWidget::resolveRenderAttempt(
     // c643: StartProvenFallback is returned to
     // the caller (c642 swallowed it in void);
     // the notice is visible in the detail line.
-    setNotice(rc::noticeForDirective(
-        directive, action.keepMarker));
-    emitGateChanged(wasInFlight, wasState);
+    // c644 D-C644-1/3: resolve owns the surface
+    // write; a non-durable marker clear is a
+    // typed visible notice, not qWarning-only.
+    m_surfaceAvailable =
+        renderattemptsurface::surfaceAfterResolve(
+            directive, m_sessionActive);
+    m_notice = renderattemptsurface::noticeAfterClear(
+        action.clearMarker, clearSyncOk,
+        rc::noticeForDirective(directive,
+                               action.keepMarker));
     refresh();
+    emitChanged(was);
     return static_cast<int>(directive);
+}
+
+int ViewportHostWidget::retryRenderAttempt() {
+    namespace rc = linkpoint::renderattemptconsumer;
+    // c644 D-C644-4: explicit retry consumer;
+    // marker untouched, native start remains
+    // the begin call at the surface site.
+    if (!renderattemptsurface::retryAllowed(
+            m_gate.state(), m_sessionActive,
+            m_gate.inFlight()))
+        return static_cast<int>(
+            renderattemptsurface::directiveForRetry(
+                false));
+    const auto was = snapshot();
+    m_gate.reset();
+    m_surfaceAvailable =
+        renderattemptsurface::surfaceAfterReset(
+            true, m_surfaceAvailable);
+    m_notice = rc::Notice::None;
+    refresh();
+    emitChanged(was);
+    return static_cast<int>(
+        renderattemptsurface::directiveForRetry(true));
 }
 
 }  // namespace linkpoint

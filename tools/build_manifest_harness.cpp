@@ -31,6 +31,7 @@
 #include "linkpoint_linux/RenderAttemptConsumerPolicy.h"
 #include "linkpoint_linux/RenderAttemptGatePolicy.h"
 #include "linkpoint_linux/RenderAttemptRecoveryPolicy.h"
+#include "linkpoint_linux/RenderAttemptSurfacePolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
 static void ck(const char* n, long long got, long long want) {
@@ -1558,6 +1559,128 @@ int main() {
     ck("c643 abi plan all val", d, 1);
     ck("c643 abi plan missing", lp_c643_renderconsumer_plan(1,1,1,1,1,1,1,1,1,0,&d), LP_OK);
     ck("c643 abi plan missing val", d, 0); }
+  /* C644 render-attempt surface lifecycle. */
+  { using namespace linkpoint::renderattemptsurface;
+    namespace rc = linkpoint::renderattemptconsumer;
+    namespace rg = linkpoint::renderattemptgate;
+    using E = linkpoint::renderattempt::Engine;
+    ck("c644 ok644", renderAttemptSurfaceOk644()?1:0, 1);
+    ck("c644 cycle", kCycle, 644);
+    ck("c644 retry directive", (int)Directive::RetryArmed, 9);
+    ck("c644 clear notice", (int)Notice::MarkerClearNotDurable, 5);
+    /* Atomic surface: resolve owns the write. */
+    ck("c644 surface ready", surfaceAfterResolve(Directive::SurfaceReady, true)?1:0, 1);
+    ck("c644 surface reduced", surfaceAfterResolve(Directive::SurfaceReadyReduced, true)?1:0, 1);
+    ck("c644 surface ready no session", surfaceAfterResolve(Directive::SurfaceReady, false)?1:0, 0);
+    ck("c644 surface fallback armed", surfaceAfterResolve(Directive::StartProvenFallback, true)?1:0, 0);
+    ck("c644 surface unavailable", surfaceAfterResolve(Directive::Unavailable, true)?1:0, 0);
+    ck("c644 surface cancelled", surfaceAfterResolve(Directive::Cancelled, true)?1:0, 0);
+    ck("c644 surface refused", surfaceAfterResolve(Directive::Refused, true)?1:0, 0);
+    ck("c644 surface retry armed", surfaceAfterResolve(Directive::RetryArmed, true)?1:0, 0);
+    /* Accepted begin retires previous surface. */
+    ck("c644 begin clears surface", surfaceAfterBegin(true, true)?1:0, 0);
+    ck("c644 begin no surface", surfaceAfterBegin(true, false)?1:0, 0);
+    ck("c644 refused begin keeps", surfaceAfterBegin(false, true)?1:0, 1);
+    ck("c644 refused begin none", surfaceAfterBegin(false, false)?1:0, 0);
+    /* Reset retires surface. */
+    ck("c644 reset clears surface", surfaceAfterReset(true, true)?1:0, 0);
+    ck("c644 no reset keeps", surfaceAfterReset(false, true)?1:0, 1);
+    ck("c644 reset none", surfaceAfterReset(true, false)?1:0, 0);
+    /* Invariant. */
+    ck("c644 invariant ready", surfaceInvariant(true, State::Ready, true)?1:0, 1);
+    ck("c644 invariant reduced", surfaceInvariant(true, State::FallbackReduced, true)?1:0, 1);
+    ck("c644 invariant idle surface", surfaceInvariant(true, State::Idle, true)?1:0, 0);
+    ck("c644 invariant armed surface", surfaceInvariant(true, State::ArmedProven, true)?1:0, 0);
+    ck("c644 invariant no session", surfaceInvariant(false, State::Ready, true)?1:0, 0);
+    ck("c644 invariant no surface", surfaceInvariant(false, State::Idle, false)?1:0, 1);
+    /* Full gate sequence: ready, re-begin, fail, retry. */
+    rg::Gate g;
+    g.begin(E::Proven, true);
+    auto r = g.resolve(rg::Outcome::Ready);
+    ck("c644 seq ready directive", (int)rc::directiveForResolve(r, rg::Outcome::Ready), (int)Directive::SurfaceReady);
+    ck("c644 seq surface set", surfaceAfterResolve(Directive::SurfaceReady, true)?1:0, 1);
+    auto rb = g.begin(E::Proven, true);
+    ck("c644 seq rebegin accepted", rb.accepted?1:0, 1);
+    ck("c644 seq rebegin clears", surfaceAfterBegin(rb.accepted, true)?1:0, 0);
+    auto pf = g.resolve(rg::Outcome::Failed);
+    ck("c644 seq proven fail", (int)rc::directiveForResolve(pf, rg::Outcome::Failed), (int)Directive::Unavailable);
+    ck("c644 seq retry allowed", retryAllowed(g.state(), true, g.inFlight())?1:0, 1);
+    ck("c644 seq retry directive", (int)directiveForRetry(true), (int)Directive::RetryArmed);
+    ck("c644 seq reset", g.reset()?1:0, 1);
+    ck("c644 seq begin after retry", g.begin(E::Proven, true).accepted?1:0, 1);
+    /* Retry gating. */
+    ck("c644 retry unavailable", retryAllowed(State::Unavailable, true, false)?1:0, 1);
+    ck("c644 retry cancelled", retryAllowed(State::Cancelled, true, false)?1:0, 1);
+    ck("c644 retry ready refused", retryAllowed(State::Ready, true, false)?1:0, 0);
+    ck("c644 retry reduced refused", retryAllowed(State::FallbackReduced, true, false)?1:0, 0);
+    ck("c644 retry idle refused", retryAllowed(State::Idle, true, false)?1:0, 0);
+    ck("c644 retry no session", retryAllowed(State::Unavailable, false, false)?1:0, 0);
+    ck("c644 retry in flight", retryAllowed(State::Unavailable, true, true)?1:0, 0);
+    ck("c644 retry refused directive", (int)directiveForRetry(false), (int)Directive::Refused);
+    /* Marker-clear notice priority. */
+    ck("c644 clear fail outranks", (int)noticeAfterClear(true, false, Notice::FallbackReduced), (int)Notice::MarkerClearNotDurable);
+    ck("c644 clear fail over none", (int)noticeAfterClear(true, false, Notice::None), (int)Notice::MarkerClearNotDurable);
+    ck("c644 clear ok keeps", (int)noticeAfterClear(true, true, Notice::FallbackReduced), (int)Notice::FallbackReduced);
+    ck("c644 no clear keeps", (int)noticeAfterClear(false, false, Notice::Unavailable), (int)Notice::Unavailable);
+    ck("c644 clear source nonempty", rc::noticeSource(Notice::MarkerClearNotDurable)[0] != 0, 1);
+    /* Notify plan exactness. */
+    Snapshot before{State::Unavailable, false, true, Notice::Unavailable};
+    Snapshot after{State::Idle, false, false, Notice::None};
+    auto plan = notifyPlan(before, after);
+    ck("c644 notify state", plan.state?1:0, 1);
+    ck("c644 notify surface", plan.surface?1:0, 1);
+    ck("c644 notify notice", plan.notice?1:0, 1);
+    ck("c644 notify inflight same", plan.inFlight?1:0, 0);
+    auto none = notifyPlan(after, after);
+    ck("c644 notify none state", none.state?1:0, 0);
+    ck("c644 notify none surface", none.surface?1:0, 0);
+    ck("c644 notify none notice", none.notice?1:0, 0);
+    ck("c644 notify none inflight", none.inFlight?1:0, 0);
+    Snapshot armed{State::ArmedProven, true, false, Notice::None};
+    auto beginPlan = notifyPlan(after, armed);
+    ck("c644 notify begin state", beginPlan.state?1:0, 1);
+    ck("c644 notify begin inflight", beginPlan.inFlight?1:0, 1);
+    ck("c644 notify begin surface same", beginPlan.surface?1:0, 0);
+    /* Qt consumer audit. */
+    const std::string wCpp = slurp("src/ViewportHostWidget.cpp");
+    const std::string wH = slurp("include/linkpoint_linux/ViewportHostWidget.h");
+    const std::string cmk = slurp("CMakeLists.txt");
+    auto countText3 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { n++; pos++; }
+      return n; };
+    ck("c644 widget retry", countText3(wCpp, "int ViewportHostWidget::retryRenderAttempt"), 1);
+    ck("c644 widget retry decl", countText3(wH, "int retryRenderAttempt();"), 1);
+    ck("c644 widget surface include", countText3(wH, "RenderAttemptSurfacePolicy.h"), 1);
+    ck("c644 widget surface resolve", countText3(wCpp, "surfaceAfterResolve"), 1);
+    ck("c644 widget surface begin", countText3(wCpp, "surfaceAfterBegin"), 1);
+    ck("c644 widget surface reset", countText3(wCpp, "surfaceAfterReset"), 3);
+    ck("c644 widget retry allowed", countText3(wCpp, "retryAllowed"), 1);
+    ck("c644 widget notify plan", countText3(wCpp, "notifyPlan"), 1);
+    ck("c644 widget clear notice", countText3(wCpp, "noticeAfterClear"), 1);
+    ck("c644 widget emit changed", countText3(wCpp, "emitChanged"), 8);
+    ck("c644 widget no emit gate", countText3(wCpp, "emitGateChanged"), 0);
+    ck("c644 cmake lists surface", countText3(cmk, "RenderAttemptSurfacePolicy.h"), 1);
+    int64_t v = 0;
+    ck("c644 abi cycle rc", lp_c644_rendersurface_constant(1, &v), LP_OK);
+    ck("c644 abi cycle", v, 644);
+    ck("c644 abi decisions rc", lp_c644_rendersurface_constant(2, &v), LP_OK);
+    ck("c644 abi decisions", v, 4);
+    ck("c644 abi bad", lp_c644_rendersurface_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c644 abi null", lp_c644_rendersurface_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c644 abi string rc", lp_c644_rendersurface_string(2, &str), LP_OK);
+    cks("c644 abi retry name", str, "RetryArmed");
+    ck("c644 abi string bad", lp_c644_rendersurface_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t d = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c644 abi decision rc", lp_c644_rendersurface_decision(k, &d), LP_OK);
+      ck("c644 abi decision", d, 1); }
+    ck("c644 abi decision bad", lp_c644_rendersurface_decision(9, &d), LP_INVALID_ARGUMENT);
+    ck("c644 abi plan all", lp_c644_rendersurface_plan(1,1,1,1,1,1,1,1,1,1,&d), LP_OK);
+    ck("c644 abi plan all val", d, 1);
+    ck("c644 abi plan missing", lp_c644_rendersurface_plan(1,1,1,1,1,1,1,1,1,0,&d), LP_OK);
+    ck("c644 abi plan missing val", d, 0); }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;

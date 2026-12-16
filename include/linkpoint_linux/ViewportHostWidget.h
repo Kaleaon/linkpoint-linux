@@ -30,6 +30,7 @@
 
 #include "linkpoint_linux/RenderAttemptConsumerPolicy.h"
 #include "linkpoint_linux/RenderAttemptGatePolicy.h"
+#include "linkpoint_linux/RenderAttemptSurfacePolicy.h"
 #include "linkpoint_linux/ViewportStagedMigration.h"
 
 class QLabel;
@@ -110,6 +111,14 @@ public:
     // revert the opt-in next launch (U-66).
     int beginRenderAttempt();
     int resolveRenderAttempt(int outcome);
+    // Cycle 644: explicit retry (D-C644-4).
+    // Resets a terminal gate and clears the
+    // surface/notice without touching the
+    // marker; returns a Directive int
+    // (RetryArmed, or Refused when retry is
+    // not allowed). Native start remains
+    // beginRenderAttempt at the surface site.
+    int retryRenderAttempt();
     int renderAttemptState() const {
         return static_cast<int>(m_gate.state());
     }
@@ -132,9 +141,11 @@ protected:
 
 private:
     void refresh();
-    void setNotice(renderattemptconsumer::Notice n);
-    void emitGateChanged(bool wasInFlight,
-                         int wasState);
+    // Cycle 644 D-C644-2: one notify plan for
+    // every gate/surface/notice mutation.
+    renderattemptsurface::Snapshot snapshot() const;
+    void emitChanged(
+        const renderattemptsurface::Snapshot& was);
 
     bool m_experimentalOptIn = viewportstaged::kOptInDefault;
     bool m_sessionActive = false;

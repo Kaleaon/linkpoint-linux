@@ -119,7 +119,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/RenderAttemptRecoveryPolicy.h
         include/linkpoint_linux/RenderAttemptDurabilityPolicy.h
         include/linkpoint_linux/RenderAttemptGatePolicy.h
-        include/linkpoint_linux/RenderAttemptConsumerPolicy.h)
+        include/linkpoint_linux/RenderAttemptConsumerPolicy.h
+        include/linkpoint_linux/RenderAttemptSurfacePolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
