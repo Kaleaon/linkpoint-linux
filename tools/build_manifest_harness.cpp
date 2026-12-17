@@ -76,6 +76,7 @@
 #include "linkpoint_linux/IncomingOfferPolicy.h"
 #include "linkpoint_linux/LocalizedMessageBannerPolicy.h"
 #include "linkpoint_linux/FindOriginalPolicy.h"
+#include "linkpoint_linux/TeleportRecoveryPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -8482,6 +8483,169 @@ int main() {
     ck("c691 abi plan all val",dd,1);
     ck("c691 abi plan missing",lp_c691_findoriginal_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
     ck("c691 abi plan missing val",dd,0);
+  }
+
+
+  { namespace tr = linkpoint::teleportrecovery;
+    ck("c692 cycle", tr::kCycle, 692);
+    ck("c692 decisions", tr::kDecisions, 4);
+    ck("c692 stale ms", (long long)tr::kStaleAfterMs, 120000);
+    cks("c692 dock", tr::kDockObjectName, "teleport_recovery_dock");
+    cks("c692 label", tr::kLabelKey, "teleport.recovery.title");
+    cks("c692 status", tr::kStatusKey, "shell.teleport.recovery_status");
+    cks("c692 retry shortcut", tr::kRetryShortcut, "Alt+R");
+    cks("c692 home shortcut", tr::kHomeShortcut, "Alt+H");
+    tr::HeldData unknown;
+    ck("c692 unknown verdict", (int)tr::verdict(unknown), (int)tr::Verdict::Unknown);
+    ck("c692 unknown proceeds", tr::proceeds(tr::verdict(unknown))?1:0, 1);
+    ck("c692 unknown no badge", tr::badgeShown(tr::Verdict::Unknown)?1:0, 0);
+    cks("c692 unknown badge text", tr::badgeText(tr::Verdict::Unknown), "UNKNOWN");
+    tr::HeldData stale; stale.presenceKnown=true; stale.regionOnline=false; stale.ageMs=120001;
+    ck("c692 stale unknown", (int)tr::verdict(stale), (int)tr::Verdict::Unknown);
+    tr::HeldData edge=stale; edge.ageMs=120000;
+    ck("c692 fresh edge offline", (int)tr::verdict(edge), (int)tr::Verdict::Offline);
+    tr::HeldData neg=stale; neg.ageMs=-1;
+    ck("c692 negative age unknown", (int)tr::verdict(neg), (int)tr::Verdict::Unknown);
+    tr::HeldData on; on.presenceKnown=true; on.regionOnline=true; on.agentCount=3; on.capacity=40;
+    ck("c692 online", (int)tr::verdict(on), (int)tr::Verdict::Online);
+    ck("c692 online proceeds", tr::proceeds(tr::Verdict::Online)?1:0, 1);
+    cks("c692 online badge", tr::badgeText(tr::Verdict::Online), "ONLINE");
+    ck("c692 online badge shown", tr::badgeShown(tr::Verdict::Online)?1:0, 1);
+    tr::HeldData full=on; full.agentCount=40;
+    ck("c692 full at capacity", (int)tr::verdict(full), (int)tr::Verdict::Full);
+    ck("c692 full blocked", tr::proceeds(tr::Verdict::Full)?1:0, 0);
+    cks("c692 full badge", tr::badgeText(tr::Verdict::Full), "FULL");
+    cks("c692 full icon", tr::badgeIcon(tr::Verdict::Full), "users");
+    tr::HeldData nocap=on; nocap.agentCount=999; nocap.capacity=0;
+    ck("c692 unknown capacity online", (int)tr::verdict(nocap), (int)tr::Verdict::Online);
+    tr::HeldData noagent=on; noagent.agentCount=-1;
+    ck("c692 unknown agents online", (int)tr::verdict(noagent), (int)tr::Verdict::Online);
+    tr::HeldData coord; coord.coordinateOnly=true;
+    ck("c692 coord only online", (int)tr::verdict(coord), (int)tr::Verdict::Online);
+    tr::HeldData nodest; nodest.destinationSpecified=false;
+    ck("c692 no dest unreachable", (int)tr::verdict(nodest), (int)tr::Verdict::Unreachable);
+    tr::HeldData coff; coff.clientOnline=false; coff.coordinateOnly=true;
+    ck("c692 client offline wins", (int)tr::verdict(coff), (int)tr::Verdict::ClientOffline);
+    cks("c692 offline badge", tr::badgeText(tr::Verdict::Offline), "OFFLINE");
+    ck("c692 code offline", (int)*tr::codeForVerdict(tr::Verdict::Offline), (int)tr::Code::RegionOffline);
+    ck("c692 code full", (int)*tr::codeForVerdict(tr::Verdict::Full), (int)tr::Code::RegionFull);
+    ck("c692 code unknown none", tr::codeForVerdict(tr::Verdict::Unknown).has_value()?1:0, 0);
+    ck("c692 code online none", tr::codeForVerdict(tr::Verdict::Online).has_value()?1:0, 0);
+    cks("c692 code name timeout", tr::codeName(tr::Code::TransferTimeout), "TRANSFER_TIMEOUT");
+    cks("c692 code name client", tr::codeName(tr::Code::ClientOffline), "CLIENT_OFFLINE");
+    cks("c692 title key full", tr::titleKey(tr::Code::RegionFull).c_str(), "teleport.recovery.region_full.title");
+    cks("c692 reason key full", tr::reasonKey(tr::Code::RegionFull).c_str(), "teleport.recovery.region_full.reason");
+    cks("c692 title key timeout", tr::titleKey(tr::Code::TransferTimeout).c_str(), "teleport.recovery.timeout.title");
+    cks("c692 icon timeout", tr::iconName(tr::Code::TransferTimeout), "wifi-off");
+    cks("c692 icon offline", tr::iconName(tr::Code::RegionOffline), "alert-triangle");
+    cks("c692 severity full", tr::severity(tr::Code::RegionFull), "warn");
+    cks("c692 severity offline", tr::severity(tr::Code::RegionOffline), "err");
+    tr::Sheet sh; sh.attempt=1;
+    ck("c692 attempt1 hidden", tr::showAttempt(sh)?1:0, 0);
+    sh.attempt=2;
+    ck("c692 attempt2 shown", tr::showAttempt(sh)?1:0, 1);
+    ck("c692 coords not defaulted", sh.target.coords.has_value()?1:0, 0);
+    tr::Consumer c;
+    ck("c692 precheck unknown proceeds", c.preCheck(unknown,{"Nowhere",std::nullopt})?1:0, 1);
+    ck("c692 inflight", c.inFlight()?1:0, 1);
+    ck("c692 no sheet on proceed", c.hasSheet()?1:0, 0);
+    c.genuineFailure(tr::Code::TransferTimeout,{"Nowhere",std::string("<1,2,3>")},"sim <b>verbatim</b>");
+    ck("c692 genuine sheet", c.hasSheet()?1:0, 1);
+    ck("c692 genuine code", (int)c.sheet()->code, (int)tr::Code::TransferTimeout);
+    cks("c692 sim reason verbatim", c.sheet()->simulatorReason.c_str(), "sim <b>verbatim</b>");
+    ck("c692 genuine attempt", c.sheet()->attempt, 1);
+    ck("c692 focus retry direct", c.focusRetry()?1:0, 1);
+    ck("c692 announced once", c.announced(), 1);
+    ck("c692 failed count", c.failed(), 1);
+    auto rp=c.retry(full);
+    ck("c692 retry recheck blocks full", rp.ok?1:0, 0);
+    ck("c692 retry attempt2 sheet", c.sheet()->attempt, 2);
+    ck("c692 retry blocked count", c.blocked(), 1);
+    ck("c692 retry steps recheck only", (long long)rp.steps.size(), 1);
+    auto rp2=c.retry(unknown);
+    ck("c692 retry unknown proceeds", rp2.ok?1:0, 1);
+    ck("c692 retry attempt3", rp2.attempt, 3);
+    ck("c692 retry base call", rp2.baseCall?1:0, 1);
+    ck("c692 retry steps", (long long)rp2.steps.size(), 2);
+    ck("c692 retry dispatch step", (int)rp2.steps[1], (int)tr::Step::DispatchTarget);
+    cks("c692 retry same target", rp2.target.region.c_str(), "Nowhere");
+    ck("c692 retry sheet cleared", c.hasSheet()?1:0, 0);
+    ck("c692 retried count", c.retried(), 1);
+    ck("c692 retry no sheet refused", (int)c.retry(unknown).refusal, (int)tr::Refusal::NoSheet);
+    tr::Consumer c2;
+    ck("c692 precheck full blocked", c2.preCheck(full,{"Packed",std::nullopt})?1:0, 0);
+    ck("c692 blocked sheet code", (int)c2.sheet()->code, (int)tr::Code::RegionFull);
+    ck("c692 home available", c2.homeAvailable("HomeRegion")?1:0, 1);
+    ck("c692 home unset unavailable", c2.homeAvailable("")?1:0, 0);
+    ck("c692 home unset refused", (int)c2.teleportHome("").refusal, (int)tr::Refusal::HomeUnset);
+    ck("c692 home unset sheet kept", c2.hasSheet()?1:0, 1);
+    c2.windowClosed();
+    ck("c692 window close keeps sheet", c2.hasSheet()?1:0, 1);
+    auto hp=c2.teleportHome("HomeRegion");
+    ck("c692 home ok", hp.ok?1:0, 1);
+    ck("c692 home steps", (long long)hp.steps.size(), 2);
+    ck("c692 home clear first", (int)hp.steps[0], (int)tr::Step::ClearSheet);
+    ck("c692 home dispatch second", (int)hp.steps[1], (int)tr::Step::DispatchHome);
+    cks("c692 home target", hp.target.region.c_str(), "HomeRegion");
+    ck("c692 home sheet cleared", c2.hasSheet()?1:0, 0);
+    ck("c692 homed count", c2.homed(), 1);
+    tr::Consumer c3;
+    c3.genuineFailure(tr::Code::RegionOffline,{"Gone",std::nullopt},"",false);
+    ck("c692 background no focus theft", c3.focusRetry()?1:0, 0);
+    auto dp=c3.dismiss();
+    ck("c692 dismiss ok", dp.ok?1:0, 1);
+    ck("c692 dismiss no base call", dp.baseCall?1:0, 0);
+    ck("c692 dismissed count", c3.dismissed(), 1);
+    ck("c692 dismiss again refused", (int)c3.dismiss().refusal, (int)tr::Refusal::NoSheet);
+    tr::Consumer c4;
+    ck("c692 client offline blocked", c4.preCheck(coff,{"Far",std::nullopt})?1:0, 0);
+    ck("c692 client offline code", (int)c4.sheet()->code, (int)tr::Code::ClientOffline);
+    ck("c692 reconnect offered", c4.reconnectOffered()?1:0, 1);
+    ck("c692 client offline no focus retry", c4.focusRetry()?1:0, 0);
+    ck("c692 client offline home unavailable", c4.homeAvailable("HomeRegion")?1:0, 0);
+    auto cr=c4.retry(unknown);
+    ck("c692 client offline retry refused", (int)cr.refusal, (int)tr::Refusal::ClientOffline);
+    ck("c692 client offline reconnect step", (int)cr.steps[0], (int)tr::Step::OfferReconnect);
+    ck("c692 client offline home refused", (int)c4.teleportHome("HomeRegion").refusal, (int)tr::Refusal::ClientOffline);
+    tr::Consumer c5;
+    c5.preCheck(unknown,{"A",std::nullopt});
+    c5.genuineFailure(tr::Code::RegionUnreachable,{"A",std::nullopt},"no route");
+    ck("c692 supersede setup sheet", c5.hasSheet()?1:0, 1);
+    ck("c692 newer attempt supersedes", c5.preCheck(unknown,{"B",std::nullopt})?1:0, 1);
+    ck("c692 superseded sheet gone", c5.hasSheet()?1:0, 0);
+    cks("c692 consumer status", c5.statusKey(), "shell.teleport.recovery_status");
+    ck("c692 ok692", tr::teleportRecoveryOk692()?1:0, 1);
+    c5.teardown();
+    ck("c692 teardown precheck refused", c5.preCheck(unknown,{"B",std::nullopt})?1:0, 0);
+    ck("c692 teardown retry refusal", (int)c5.retry(unknown).refusal, (int)tr::Refusal::TornDown);
+    auto countText692=[](const std::string& hay,const std::string& needle){
+      long long cnt=0; size_t pos=0;
+      while((pos=hay.find(needle,pos))!=std::string::npos){cnt++;pos+=needle.size();}
+      return cnt; };
+    ck("c692 cmake lists policy",countText692(slurp("CMakeLists.txt"),"TeleportRecoveryPolicy.h"),1);
+    ck("c692 stub includes policy",countText692(slurp("tools/linkpoint_base_stub.cpp"),"#include \"linkpoint_linux/TeleportRecoveryPolicy.h\""),1);
+    ck("c692 harness includes policy",countText692(slurp("tools/build_manifest_harness.cpp"),"#include \"linkpoint_linux/TeleportRecoveryPolicy.h\""),1);
+    ck("c692 doc exists",slurp("docs/C692-TELEPORT-RECOVERY-PARAMETERS.md").empty()?0:1,1);
+    int64_t v=0;
+    ck("c692 abi cycle rc",lp_c692_teleportrecovery_constant(1,&v),LP_OK);
+    ck("c692 abi cycle",v,692);
+    ck("c692 abi stale rc",lp_c692_teleportrecovery_constant(3,&v),LP_OK);
+    ck("c692 abi stale",v,120000);
+    ck("c692 abi bad",lp_c692_teleportrecovery_constant(99,&v),LP_INVALID_ARGUMENT);
+    ck("c692 abi null",lp_c692_teleportrecovery_constant(0,nullptr),LP_INVALID_ARGUMENT);
+    const char* str=nullptr;
+    ck("c692 abi string rc",lp_c692_teleportrecovery_string(2,&str),LP_OK);
+    cks("c692 abi string val",str,"teleport_recovery_dock");
+    ck("c692 abi string bad",lp_c692_teleportrecovery_string(9,&str),LP_INVALID_ARGUMENT);
+    int32_t dd=0;
+    for(int k=0;k<4;k++){
+      ck("c692 abi decision rc",lp_c692_teleportrecovery_decision(k,&dd),LP_OK);
+      ck("c692 abi decision",dd,1); }
+    ck("c692 abi decision bad",lp_c692_teleportrecovery_decision(9,&dd),LP_INVALID_ARGUMENT);
+    ck("c692 abi plan all",lp_c692_teleportrecovery_plan(1,1,1,1,1,1,1,1,1,1,&dd),LP_OK);
+    ck("c692 abi plan all val",dd,1);
+    ck("c692 abi plan missing",lp_c692_teleportrecovery_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
+    ck("c692 abi plan missing val",dd,0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

@@ -270,7 +270,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/HudSharedMediaPolicy.h
         include/linkpoint_linux/IncomingOfferPolicy.h
         include/linkpoint_linux/LocalizedMessageBannerPolicy.h
-        include/linkpoint_linux/FindOriginalPolicy.h)
+        include/linkpoint_linux/FindOriginalPolicy.h
+        include/linkpoint_linux/TeleportRecoveryPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
