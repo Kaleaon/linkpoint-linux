@@ -84,6 +84,7 @@
 #include "linkpoint_linux/ParcelEditDraftPolicy.h"
 #include "linkpoint_linux/BoundedSwitcherOverflowPolicy.h"
 #include "linkpoint_linux/OutfitLookbookPolicy.h"
+#include "linkpoint_linux/ReconnectTransientPreservePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -9837,6 +9838,183 @@ int main() {
     ck("c699 abi plan all val", dd, 1);
     ck("c699 abi plan missing", lp_c699_lookbook_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c699 abi plan missing val", dd, 0);
+  }
+
+
+  {
+    namespace rp = linkpoint::reconnectpreserve;
+    auto countText700 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c700 cycle", rp::kCycle, 700);
+    ck("c700 decisions", rp::kDecisions, 4);
+    ck("c700 max snoozes", rp::kMaxUntilRelogSnoozes, 512);
+    cks("c700 status object", rp::kStatusObjectName, "reconnect_transient_status");
+    cks("c700 status key", rp::kStatusKey, "shell.session.reconnect_transient_status");
+    cks("c700 normalize", rp::normalizeKey("  AGNI ").c_str(), "agni");
+    ck("c700 changed same", rp::sessionChanged("agni","agni","s1","s1")?1:0, 0);
+    ck("c700 changed grid", rp::sessionChanged("agni","beta","s1","s1")?1:0, 1);
+    ck("c700 changed self", rp::sessionChanged("agni","agni","s1","s2")?1:0, 1);
+    ck("c700 changed case only", rp::sessionChanged("AGNI","agni","S1","s1")?1:0, 0);
+    ck("c700 changed unknown prior", rp::sessionChanged("","agni","","s1")?1:0, 0);
+    ck("c700 proven grid", rp::identityProven("agni","agni","","")?1:0, 1);
+    ck("c700 proven self", rp::identityProven("","","s1","s1")?1:0, 1);
+    ck("c700 proven none", rp::identityProven("","agni","","s1")?1:0, 0);
+    ck("c700 proven changed", rp::identityProven("agni","beta","s1","s1")?1:0, 0);
+    ck("c700 clear auto same", rp::shouldClearOnLogin(true,false)?1:0, 0);
+    ck("c700 clear auto changed", rp::shouldClearOnLogin(true,true)?1:0, 1);
+    ck("c700 clear manual same", rp::shouldClearOnLogin(false,false)?1:0, 1);
+    ck("c700 clear manual changed", rp::shouldClearOnLogin(false,true)?1:0, 1);
+    { auto p=rp::planLogin(true,"agni","agni","s1","s1");
+      ck("c700 login preserve", p.preserve?1:0, 1);
+      ck("c700 login preserve metered", p.clearMetered?1:0, 0);
+      ck("c700 login preserve snoozes", p.clearSnoozes?1:0, 0);
+      cks("c700 login preserve reason", p.reason.c_str(), "same-session-auto-reconnect"); }
+    { auto p=rp::planLogin(false,"agni","agni","s1","s1");
+      ck("c700 login manual clears", p.preserve?1:0, 0);
+      cks("c700 login manual reason", p.reason.c_str(), "manual-relog"); }
+    { auto p=rp::planLogin(true,"agni","beta","s1","s1");
+      ck("c700 login grid changed clears", p.clearSnoozes?1:0, 1);
+      cks("c700 login changed reason", p.reason.c_str(), "session-changed"); }
+    { auto p=rp::planLogin(true,"agni","agni","s1","s2");
+      ck("c700 login self changed clears", p.clearMetered?1:0, 1); }
+    { auto p=rp::planLogin(true,"","agni","","s1");
+      ck("c700 login unproven clears", p.preserve?1:0, 0);
+      cks("c700 login unproven reason", p.reason.c_str(), "identity-unproven"); }
+    { auto p=rp::planDisconnect(false,false,false);
+      ck("c700 disconnect initial noop", p.action==rp::DisconnectAction::NoOpInitial?1:0, 1);
+      ck("c700 disconnect initial metered", p.clearMetered?1:0, 0);
+      ck("c700 disconnect initial snoozes", p.clearSnoozes?1:0, 0);
+      cks("c700 disconnect initial reason", p.reason.c_str(), "initial-disconnected"); }
+    { auto p=rp::planDisconnect(false,true,true);
+      ck("c700 disconnect initial wins", p.action==rp::DisconnectAction::NoOpInitial?1:0, 1); }
+    { auto p=rp::planDisconnect(true,true,false);
+      ck("c700 disconnect preserve", p.action==rp::DisconnectAction::Preserve?1:0, 1);
+      cks("c700 disconnect preserve reason", p.reason.c_str(), "auto-reconnect-pending"); }
+    { auto p=rp::planDisconnect(true,false,false);
+      ck("c700 disconnect clear", p.action==rp::DisconnectAction::Clear?1:0, 1);
+      ck("c700 disconnect clear metered", p.clearMetered?1:0, 1);
+      cks("c700 disconnect clear reason", p.reason.c_str(), "no-auto-reconnect"); }
+    { auto p=rp::planDisconnect(true,true,true);
+      ck("c700 disconnect logout clears", p.action==rp::DisconnectAction::Clear?1:0, 1);
+      cks("c700 disconnect logout reason", p.reason.c_str(), "user-logout"); }
+    ck("c700 callback retry", rp::planReconnectCallback(rp::ReconnectCallback::Retry).preserve?1:0, 1);
+    cks("c700 callback retry reason", rp::planReconnectCallback(rp::ReconnectCallback::Retry).reason.c_str(), "transient-retry");
+    ck("c700 callback mfa", rp::planReconnectCallback(rp::ReconnectCallback::NeedsMfa).clearSnoozes?1:0, 1);
+    cks("c700 callback mfa reason", rp::planReconnectCallback(rp::ReconnectCallback::NeedsMfa).reason.c_str(), "mfa-abort");
+    ck("c700 callback permanent", rp::planReconnectCallback(rp::ReconnectCallback::PermanentFailure).clearMetered?1:0, 1);
+    cks("c700 callback permanent reason", rp::planReconnectCallback(rp::ReconnectCallback::PermanentFailure).reason.c_str(), "permanent-failure");
+    ck("c700 callback exhausted", rp::planReconnectCallback(rp::ReconnectCallback::Exhausted).preserve?1:0, 0);
+    cks("c700 callback exhausted reason", rp::planReconnectCallback(rp::ReconnectCallback::Exhausted).reason.c_str(), "reconnect-exhausted");
+    ck("c700 callback timeout", rp::planReconnectCallback(rp::ReconnectCallback::TimeoutCleanup).clearSnoozes?1:0, 1);
+    cks("c700 callback timeout reason", rp::planReconnectCallback(rp::ReconnectCallback::TimeoutCleanup).reason.c_str(), "timeout-cleanup");
+    { auto p=rp::planGridSwitch(false,"agni","agni");
+      ck("c700 grid same preserve snoozes", p.effectiveClearSnoozes?1:0, 0);
+      ck("c700 grid same resets metered", p.clearMetered?1:0, 1);
+      cks("c700 grid same reason", p.reason.c_str(), "same-grid-preserve"); }
+    { auto p=rp::planGridSwitch(true,"agni","agni");
+      ck("c700 grid requested clear", p.effectiveClearSnoozes?1:0, 1);
+      cks("c700 grid requested reason", p.reason.c_str(), "clear-requested"); }
+    { auto p=rp::planGridSwitch(false,"beta","agni");
+      ck("c700 grid changed clear", p.effectiveClearSnoozes?1:0, 1);
+      cks("c700 grid changed reason", p.reason.c_str(), "grid-changed"); }
+    ck("c700 grid case same", rp::planGridSwitch(false,"AGNI","agni").effectiveClearSnoozes?1:0, 0);
+    ck("c700 grid empty active clears", rp::planGridSwitch(false,"agni","").effectiveClearSnoozes?1:0, 1);
+    ck("c700 teardown logout", rp::planTeardown(rp::TeardownKind::Logout).clearSnoozes?1:0, 1);
+    cks("c700 teardown kick reason", rp::planTeardown(rp::TeardownKind::Kick).reason.c_str(), "kick");
+    cks("c700 teardown switch reason", rp::planTeardown(rp::TeardownKind::AccountSwitch).reason.c_str(), "account-switch");
+    cks("c700 teardown clear reason", rp::planTeardown(rp::TeardownKind::ClearAccount).reason.c_str(), "clear-account");
+    cks("c700 teardown manual reason", rp::planTeardown(rp::TeardownKind::ManualLoginStart).reason.c_str(), "manual-login-start");
+    { rp::Consumer c;
+      ck("c700 consumer starts clean", c.meteredOverride()?1:0, 0);
+      c.setMeteredOverride(true);
+      ck("c700 consumer metered set", c.meteredOverride()?1:0, 1);
+      ck("c700 consumer add snooze", c.addUntilRelogSnooze(" group-1 ")?1:0, 1);
+      ck("c700 consumer snooze trimmed", c.isSnoozedUntilRelog("group-1")?1:0, 1);
+      ck("c700 consumer add dupe", c.addUntilRelogSnooze("group-1")?1:0, 1);
+      ck("c700 consumer dupe count", c.snoozeCount(), 1);
+      ck("c700 consumer empty refused", c.addUntilRelogSnooze("  ")?1:0, 0);
+      ck("c700 consumer add second", c.addUntilRelogSnooze("group-2")?1:0, 1);
+      ck("c700 consumer count two", c.snoozeCount(), 2);
+      ck("c700 consumer remove", c.removeUntilRelogSnooze("group-2")?1:0, 1);
+      ck("c700 consumer remove absent", c.removeUntilRelogSnooze("group-2")?1:0, 0);
+      c.setPersistedSnoozeCount(3);
+      ck("c700 consumer persisted", c.persistedSnoozeCount(), 3);
+      c.setPersistedSnoozeCount(-1);
+      ck("c700 consumer persisted clamp", c.persistedSnoozeCount(), 0);
+      c.setPersistedSnoozeCount(3);
+      auto d=c.applyDisconnect(true,true,false);
+      ck("c700 consumer disconnect preserve", d.action==rp::DisconnectAction::Preserve?1:0, 1);
+      ck("c700 consumer preserved metered", c.meteredOverride()?1:0, 1);
+      ck("c700 consumer preserved snooze", c.snoozeCount(), 1);
+      ck("c700 consumer preserved events", c.preservedEvents(), 1);
+      auto l=c.applyLogin(true,"agni","agni","s1","s1");
+      ck("c700 consumer login preserve", l.preserve?1:0, 1);
+      ck("c700 consumer preserved events 2", c.preservedEvents(), 2);
+      auto r=c.applyCallback(rp::ReconnectCallback::Retry);
+      ck("c700 consumer retry preserve", r.preserve?1:0, 1);
+      ck("c700 consumer still snoozed", c.isSnoozedUntilRelog("group-1")?1:0, 1);
+      auto n=c.applyDisconnect(false,false,false);
+      ck("c700 consumer initial noop", n.action==rp::DisconnectAction::NoOpInitial?1:0, 1);
+      ck("c700 consumer noop events", c.noOpEvents(), 1);
+      ck("c700 consumer noop keeps metered", c.meteredOverride()?1:0, 1);
+      auto t=c.applyCallback(rp::ReconnectCallback::Exhausted);
+      ck("c700 consumer exhausted clears", t.preserve?1:0, 0);
+      ck("c700 consumer metered cleared", c.meteredOverride()?1:0, 0);
+      ck("c700 consumer snoozes cleared", c.snoozeCount(), 0);
+      ck("c700 consumer persisted untouched", c.persistedSnoozeCount(), 3);
+      ck("c700 consumer cleared events", c.clearedEvents(), 1);
+      cks("c700 consumer last reason", c.lastReason().c_str(), "reconnect-exhausted");
+      ck("c700 consumer status", c.status().find("persisted=3")!=std::string::npos?1:0, 1);
+      c.setMeteredOverride(true); c.addUntilRelogSnooze("group-9");
+      auto g=c.applyGridSwitch(false,"agni","agni");
+      ck("c700 consumer grid same snooze kept", c.snoozeCount(), 1);
+      ck("c700 consumer grid same metered reset", c.meteredOverride()?1:0, 0);
+      ck("c700 consumer grid plan", g.effectiveClearSnoozes?1:0, 0);
+      c.applyTeardown(rp::TeardownKind::Logout);
+      ck("c700 consumer teardown snoozes", c.snoozeCount(), 0);
+      c.teardown();
+      ck("c700 consumer teardown counters", c.preservedEvents()+c.clearedEvents()+c.noOpEvents(), 0);
+      ck("c700 consumer teardown persisted", c.persistedSnoozeCount(), 0); }
+    { rp::Consumer c;
+      for (int i=0;i<rp::kMaxUntilRelogSnoozes;i++)
+        c.addUntilRelogSnooze("g"+std::to_string(i));
+      ck("c700 consumer cap", c.snoozeCount(), 512);
+      ck("c700 consumer cap refuses", c.addUntilRelogSnooze("overflow")?1:0, 0);
+      ck("c700 consumer cap dupe ok", c.addUntilRelogSnooze("g0")?1:0, 1); }
+    ck("c700 ok700", rp::reconnectPreserveOk700()?1:0, 1);
+    ck("c700 cmake lists policy", countText700(slurp("CMakeLists.txt"),
+        "ReconnectTransientPreservePolicy.h"), 1);
+    ck("c700 stub includes policy",
+       countText700(slurp("tools/linkpoint_base_stub.cpp"),
+        "#include \"linkpoint_linux/ReconnectTransientPreservePolicy.h\""), 1);
+    ck("c700 harness includes policy",
+       countText700(slurp("tools/build_manifest_harness.cpp"),
+        "#include \"linkpoint_linux/ReconnectTransientPreservePolicy.h\""), 1);
+    ck("c700 doc exists",
+       slurp("docs/C700-RECONNECT-TRANSIENT-PRESERVE-PARAMETERS.md")
+           .empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c700 abi cycle rc", lp_c700_reconnect_constant(1, &v), LP_OK);
+    ck("c700 abi cycle", v, 700);
+    ck("c700 abi cap rc", lp_c700_reconnect_constant(3, &v), LP_OK);
+    ck("c700 abi cap", v, 512);
+    ck("c700 abi bad", lp_c700_reconnect_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c700 abi null", lp_c700_reconnect_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c700 abi string rc", lp_c700_reconnect_string(2, &str), LP_OK);
+    cks("c700 abi string val", str, "reconnect_transient_status");
+    ck("c700 abi string bad", lp_c700_reconnect_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c700 abi decision rc", lp_c700_reconnect_decision(k, &dd), LP_OK);
+      ck("c700 abi decision", dd, 1); }
+    ck("c700 abi decision bad", lp_c700_reconnect_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c700 abi plan all", lp_c700_reconnect_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c700 abi plan all val", dd, 1);
+    ck("c700 abi plan missing", lp_c700_reconnect_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c700 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
