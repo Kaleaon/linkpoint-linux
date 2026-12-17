@@ -79,6 +79,7 @@
 #include "linkpoint_linux/TeleportRecoveryPolicy.h"
 #include "linkpoint_linux/MediaVramPolicy.h"
 #include "linkpoint_linux/StagedSoundClearPolicy.h"
+#include "linkpoint_linux/AccessibleStatusPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -8912,6 +8913,142 @@ int main() {
     ck("c694 abi plan all val", dd, 1);
     ck("c694 abi plan missing", lp_c694_stagedclear_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c694 abi plan missing val", dd, 0);
+  }
+
+  { namespace as = linkpoint::accstatus;
+    auto countText695 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c695 cycle", as::kCycle, 695);
+    ck("c695 decisions", as::kDecisions, 4);
+    cks("c695 dock", as::kDockObjectName, "accessible_status_dock");
+    cks("c695 label", as::kLabelKey, "a11y.status.title");
+    cks("c695 status", as::kStatusKey, "shell.a11y.status_status");
+    cks("c695 shortcut", as::kFocusShortcut, "Alt+A");
+    cks("c695 trim", as::trim("  Connected. ").c_str(), "Connected.");
+    cks("c695 trim blank", as::trim("   ").c_str(), "");
+    { auto l = as::statusLabel("Initial placeholder");
+      ck("c695 label kind", (int)l.kind(), (int)as::Kind::Label);
+      ck("c695 label silent ctor", (long long)l.announcements().size(), 0);
+      ck("c695 label nonfocusable", l.focusable()?1:0, 0);
+      ck("c695 label no wrap", l.lineWrap()?1:0, 0);
+      ck("c695 identical initial suppressed",
+         (int)l.setText(std::string("Initial placeholder")), (int)as::Politeness::None);
+      ck("c695 blank suppressed", (int)l.setText(std::string(" ")), (int)as::Politeness::None);
+      ck("c695 empty suppressed", (int)l.setText(std::string("")), (int)as::Politeness::None);
+      ck("c695 still silent", (long long)l.announcements().size(), 0);
+      ck("c695 blank count", l.suppressedBlank(), 2);
+      ck("c695 connected polite", (int)l.setText(std::string("Connected.")), (int)as::Politeness::Polite);
+      ck("c695 duplicate suppressed", (int)l.setText(std::string("Connected.")), (int)as::Politeness::None);
+      ck("c695 dup count", l.suppressedDuplicate(), 2);
+      l.setText(std::string("   "));
+      ck("c695 reannounce after blank", (int)l.setText(std::string("Connected.")), (int)as::Politeness::Polite);
+      ck("c695 heard twice", (long long)l.announcements().size(), 2);
+      ck("c695 polite kind", (int)l.announcements()[0].second, (int)as::Politeness::Polite);
+      ck("c695 still nonfocusable", l.focusable()?1:0, 0);
+      ck("c695 null text blank", (int)l.setText(std::nullopt), (int)as::Politeness::None);
+      cks("c695 visible blank", l.text().c_str(), ""); }
+    { auto b = as::errorBanner("", std::string("Payment error"));
+      ck("c695 banner kind", (int)b.kind(), (int)as::Kind::Banner);
+      ck("c695 banner preserve", b.preserveName()?1:0, 1);
+      ck("c695 banner polite", (int)b.setText(std::string("Enter an amount above L$ 0.")), (int)as::Politeness::Polite);
+      ck("c695 banner dup", (int)b.setText(std::string("Enter an amount above L$ 0.")), (int)as::Politeness::None);
+      ck("c695 banner heard once", (long long)b.announcements().size(), 1);
+      cks("c695 banner name kept", b.accessibleName().c_str(), "Payment error");
+      ck("c695 banner not focusable polite", b.focusable()?1:0, 0);
+      ck("c695 assertive error", (int)b.announceError("Disconnected.", true), (int)as::Politeness::Assertive);
+      ck("c695 assertive focusable", b.focusable()?1:0, 1);
+      ck("c695 focus requests", b.focusRequests(), 1);
+      cks("c695 name kept assertive", b.accessibleName().c_str(), "Payment error");
+      ck("c695 assertive reannounces identical",
+         (int)b.announceError("Disconnected.", true), (int)as::Politeness::Assertive);
+      ck("c695 polite dup after assertive",
+         (int)b.announceError("Disconnected.", false), (int)as::Politeness::None);
+      ck("c695 blank error silent", (int)b.announceError("  ", true), (int)as::Politeness::None); }
+    { auto a = as::statusArea("Reading voice state");
+      ck("c695 area kind", (int)a.kind(), (int)as::Kind::Area);
+      ck("c695 area readonly", a.editable()?1:0, 0);
+      ck("c695 area line wrap", a.lineWrap()?1:0, 1);
+      ck("c695 area word wrap", a.wrapStyleWord()?1:0, 1);
+      ck("c695 area silent ctor", (long long)a.announcements().size(), 0);
+      ck("c695 area identical suppressed",
+         (int)a.setText(std::string("Reading voice state")), (int)as::Politeness::None);
+      a.setText(std::string(" "));
+      ck("c695 area change polite",
+         (int)a.setText(std::string("Microphone check failed.")), (int)as::Politeness::Polite);
+      ck("c695 area dup suppressed",
+         (int)a.setText(std::string("Microphone check failed.")), (int)as::Politeness::None);
+      ck("c695 area heard once", (long long)a.announcements().size(), 1);
+      ck("c695 area nonfocusable", a.focusable()?1:0, 0); }
+    { as::ChatAnnouncer im("Instant message transcript", 5000);
+      im.onSnapshot({{1,"Alice","Old IM",false,false}}, 1000);
+      ck("c695 scrollback silent", (long long)im.heard().size(), 0);
+      im.onSnapshot({{1,"Alice","Old IM",false,false},{2,"Alice","Hello!",false,false}}, 2000);
+      ck("c695 live im heard", (long long)im.heard().size(), 1);
+      cks("c695 im format", im.heard()[0].c_str(), "Incoming message from Alice: Hello!");
+      im.onSnapshot({{2,"Alice","Hello!",false,false},{3,"Alice","Second msg",false,false}}, 2100);
+      ck("c695 burst timer armed", im.hasActiveTimer()?1:0, 1);
+      ck("c695 burst pending", (long long)im.pending(), 1);
+      ck("c695 burst not yet heard", (long long)im.heard().size(), 1);
+      cks("c695 pane name kept", im.paneName().c_str(), "Instant message transcript");
+      im.stop();
+      ck("c695 stop kills timer", im.hasActiveTimer()?1:0, 0);
+      ck("c695 stop drops pending", (long long)im.pending(), 0);
+      ck("c695 stopped flag", im.stopped()?1:0, 1);
+      im.onSnapshot({{4,"Alice","After close",false,false}}, 9000);
+      ck("c695 silent after stop", (long long)im.heard().size(), 1); }
+    { as::ChatAnnouncer g("Group chat transcript", 5000);
+      g.onSnapshot({}, 0);
+      g.onSnapshot({{10,"Bob","Group hello",false,false}}, 3000);
+      ck("c695 group heard", (long long)g.heard().size(), 1);
+      cks("c695 group format", g.heard()[0].c_str(), "Incoming message from Bob: Group hello");
+      g.onSnapshot({{11,"Bob","muted one",false,true},{12,"Me","mine",true,false}}, 3100);
+      ck("c695 muted/outgoing filtered", (long long)g.heard().size(), 1);
+      ck("c695 no timer filtered", g.hasActiveTimer()?1:0, 0);
+      g.onSnapshot({{13,"Bob","burst",false,false}}, 3200);
+      ck("c695 group timer armed", g.hasActiveTimer()?1:0, 1);
+      ck("c695 flush too early", g.flushTimer(4000)?1:0, 0);
+      ck("c695 flush after throttle", g.flushTimer(8100)?1:0, 1);
+      ck("c695 flushed heard", (long long)g.heard().size(), 2);
+      ck("c695 timer disarmed", g.hasActiveTimer()?1:0, 0);
+      g.stop(); }
+    { as::Consumer c;
+      c.label().setText(std::string("Connected."));
+      c.area().setText(std::string("Voice ready"));
+      ck("c695 consumer total", c.totalAnnouncements(), 2);
+      ck("c695 consumer status prefix",
+         c.status().rfind("shell.a11y.status_status:", 0) == 0 ? 1 : 0, 1);
+      c.teardown();
+      ck("c695 teardown announcer stopped", c.announcer().stopped()?1:0, 1);
+      ck("c695 teardown total", c.totalAnnouncements(), 0); }
+    ck("c695 ok695", as::accessibleStatusOk695()?1:0, 1);
+    ck("c695 cmake lists policy", countText695(slurp("CMakeLists.txt"), "AccessibleStatusPolicy.h"), 1);
+    ck("c695 stub includes policy", countText695(slurp("tools/linkpoint_base_stub.cpp"),
+       "#include \"linkpoint_linux/AccessibleStatusPolicy.h\""), 1);
+    ck("c695 harness includes policy", countText695(slurp("tools/build_manifest_harness.cpp"),
+       "#include \"linkpoint_linux/AccessibleStatusPolicy.h\""), 1);
+    ck("c695 doc exists", slurp("docs/C695-ACCESSIBLE-STATUS-PARAMETERS.md").empty()?0:1, 1);
+    int64_t v = 0;
+    ck("c695 abi cycle rc", lp_c695_accstatus_constant(1, &v), LP_OK);
+    ck("c695 abi cycle", v, 695);
+    ck("c695 abi kinds rc", lp_c695_accstatus_constant(3, &v), LP_OK);
+    ck("c695 abi kinds", v, 3);
+    ck("c695 abi bad", lp_c695_accstatus_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c695 abi null", lp_c695_accstatus_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c695 abi string rc", lp_c695_accstatus_string(2, &str), LP_OK);
+    cks("c695 abi string val", str, "accessible_status_dock");
+    ck("c695 abi string bad", lp_c695_accstatus_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c695 abi decision rc", lp_c695_accstatus_decision(k, &dd), LP_OK);
+      ck("c695 abi decision", dd, 1); }
+    ck("c695 abi decision bad", lp_c695_accstatus_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c695 abi plan all", lp_c695_accstatus_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c695 abi plan all val", dd, 1);
+    ck("c695 abi plan missing", lp_c695_accstatus_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c695 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
