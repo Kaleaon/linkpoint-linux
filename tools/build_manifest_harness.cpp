@@ -94,6 +94,7 @@
 #include "linkpoint_linux/InThreadImSwitcherPolicy.h"
 #include "linkpoint_linux/ConferenceChatAnnouncerPolicy.h"
 #include "linkpoint_linux/BiometricDismissalGatePolicy.h"
+#include "linkpoint_linux/KickedDisconnectBannerPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -11304,6 +11305,157 @@ int main() {
     ck("c709 abi plan all val", dd, 1);
     ck("c709 abi plan missing", lp_c709_biogate_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c709 abi plan missing val", dd, 0);
+  }
+
+  {
+    namespace kb = linkpoint::kickedbanner;
+    auto countText710 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c710 cycle", kb::kCycle, 710);
+    ck("c710 decisions", kb::kDecisions, 4);
+    cks("c710 status object", kb::kStatusObjectName, "kicked_disconnect_banner_status");
+    cks("c710 status key", kb::kStatusKey, "shell.login.kicked_disconnect_banner_status");
+    cks("c710 banner object", kb::kBannerObjectName, "login_disconnect_banner");
+    cks("c710 ack object", kb::kAcknowledgeObjectName, "login_disconnect_acknowledge");
+    cks("c710 kicked title", kb::kKickedTitleKey, "login_disconnect_kicked_title");
+    cks("c710 title", kb::kTitleKey, "login_disconnect_title");
+    cks("c710 ack key", kb::kAcknowledgeKey, "login_disconnect_acknowledge");
+    ck("c710 min target", kb::kMinTargetPx, 48);
+    // D-C710-1 Android vectors verbatim
+    auto kicked = kb::disconnectBannerActions(true, true);
+    ck("c710 kicked no reconnect", kicked.showReconnect?1:0, 0);
+    ck("c710 kicked no dismiss", kicked.showDismiss?1:0, 0);
+    ck("c710 kicked ack", kicked.showAcknowledge?1:0, 1);
+    ck("c710 kicked no chat", kicked.showViewChat?1:0, 0);
+    auto kickedNoChat = kb::disconnectBannerActions(true, false);
+    ck("c710 kicked nochat ack", kickedNoChat.showAcknowledge?1:0, 1);
+    ck("c710 kicked nochat no chat", kickedNoChat.showViewChat?1:0, 0);
+    auto dropped = kb::disconnectBannerActions(false, true);
+    ck("c710 dropped reconnect", dropped.showReconnect?1:0, 1);
+    ck("c710 dropped dismiss", dropped.showDismiss?1:0, 1);
+    ck("c710 dropped no ack", dropped.showAcknowledge?1:0, 0);
+    ck("c710 dropped chat", dropped.showViewChat?1:0, 1);
+    ck("c710 dropped nochat", kb::disconnectBannerActions(false,false).showViewChat?1:0, 0);
+    ck("c710 notice default not kicked", kb::Notice{}.kicked?1:0, 0);
+    kb::Notice kn; kn.reason = "x"; kn.kicked = true;
+    ck("c710 notice kicked", kn.kicked?1:0, 1);
+    cks("c710 title kicked", kb::titleKey(true), "login_disconnect_kicked_title");
+    cks("c710 title dropped", kb::titleKey(false), "login_disconnect_title");
+    // D-C710-2 canReconnect composition
+    kb::LoginFormState ready; ready.name = "Resident";
+    ready.passwordPresent = true; ready.tosAccepted = true;
+    ck("c710 can reconnect dropped", kb::canReconnect(dropped, ready)?1:0, 1);
+    ck("c710 can reconnect kicked never", kb::canReconnect(kicked, ready)?1:0, 0);
+    auto working = ready; working.working = true;
+    ck("c710 working blocks", kb::canReconnect(dropped, working)?1:0, 0);
+    auto blank = ready; blank.name = "  ";
+    ck("c710 blank name blocks", kb::canReconnect(dropped, blank)?1:0, 0);
+    auto empty = ready; empty.name = "";
+    ck("c710 empty name blocks", kb::canReconnect(dropped, empty)?1:0, 0);
+    auto nopw = ready; nopw.passwordPresent = false;
+    ck("c710 no password blocks", kb::canReconnect(dropped, nopw)?1:0, 0);
+    auto optpw = nopw; optpw.passwordOptional = true;
+    ck("c710 optional password ok", kb::canReconnect(dropped, optpw)?1:0, 1);
+    auto notos = ready; notos.tosAccepted = false;
+    ck("c710 no tos blocks", kb::canReconnect(dropped, notos)?1:0, 0);
+    cks("c710 label region", kb::reconnectLabelKey("Agni"), "login_reconnect_region");
+    cks("c710 label generic", kb::reconnectLabelKey(""), "login_reconnect_generic");
+    cks("c710 label blank generic", kb::reconnectLabelKey(" "), "login_reconnect_generic");
+    ck("c710 isBlank spaces", kb::isBlank(" \t\n")?1:0, 1);
+    ck("c710 isBlank text", kb::isBlank(" x ")?1:0, 0);
+    // D-C710-3 routing
+    auto ackOut = kb::routeGesture(kicked, kb::BannerGesture::AcknowledgeButton, false);
+    ck("c710 ack dismisses", ackOut.dismissNotice?1:0, 1);
+    ck("c710 ack no reconnect", ackOut.reconnect?1:0, 0);
+    ck("c710 ack no chat", ackOut.openRetainedChat?1:0, 0);
+    ck("c710 ack not refused", ackOut.refused?1:0, 0);
+    cks("c710 ack reason", ackOut.reason.c_str(), "acknowledged");
+    ck("c710 enter ack", kb::routeGesture(kicked, kb::BannerGesture::EnterKey, false).dismissNotice?1:0, 1);
+    ck("c710 enter dropped refused", kb::routeGesture(dropped, kb::BannerGesture::EnterKey, true).refused?1:0, 1);
+    auto escK = kb::routeGesture(kicked, kb::BannerGesture::EscapeKey, false);
+    ck("c710 escape kicked refused", escK.refused?1:0, 1);
+    ck("c710 escape kicked no dismiss", escK.dismissNotice?1:0, 0);
+    cks("c710 escape kicked reason", escK.reason.c_str(), "acknowledge-only");
+    ck("c710 dismiss kicked refused", kb::routeGesture(kicked, kb::BannerGesture::DismissButton, false).refused?1:0, 1);
+    ck("c710 reconnect kicked refused", kb::routeGesture(kicked, kb::BannerGesture::ReconnectButton, true).refused?1:0, 1);
+    ck("c710 viewchat kicked refused", kb::routeGesture(kicked, kb::BannerGesture::ViewChatButton, false).refused?1:0, 1);
+    ck("c710 escape dropped dismisses", kb::routeGesture(dropped, kb::BannerGesture::EscapeKey, true).dismissNotice?1:0, 1);
+    ck("c710 dismiss dropped", kb::routeGesture(dropped, kb::BannerGesture::DismissButton, true).dismissNotice?1:0, 1);
+    ck("c710 reconnect dropped", kb::routeGesture(dropped, kb::BannerGesture::ReconnectButton, true).reconnect?1:0, 1);
+    auto recDis = kb::routeGesture(dropped, kb::BannerGesture::ReconnectButton, false);
+    ck("c710 reconnect disabled refused", recDis.refused?1:0, 1);
+    cks("c710 reconnect disabled reason", recDis.reason.c_str(), "reconnect-disabled");
+    ck("c710 viewchat dropped", kb::routeGesture(dropped, kb::BannerGesture::ViewChatButton, true).openRetainedChat?1:0, 1);
+    ck("c710 ack dropped refused", kb::routeGesture(dropped, kb::BannerGesture::AcknowledgeButton, true).refused?1:0, 1);
+    auto fpK = kb::focusPlan(kicked);
+    ck("c710 focus ack", fpK.focusAcknowledge?1:0, 1);
+    ck("c710 focus not banner kicked", fpK.focusBanner?1:0, 0);
+    ck("c710 ack full width", fpK.acknowledgeFullWidth?1:0, 1);
+    ck("c710 focus target", fpK.minTargetPx, 48);
+    auto fpD = kb::focusPlan(dropped);
+    ck("c710 focus banner dropped", fpD.focusBanner?1:0, 1);
+    ck("c710 no ack focus dropped", fpD.focusAcknowledge?1:0, 0);
+    // D-C710-4 consumer lifecycle
+    kb::Consumer c;
+    ck("c710 hidden initially", c.visible()?1:0, 0);
+    ck("c710 hidden gesture refused", c.gesture(kb::BannerGesture::AcknowledgeButton, ready).refused?1:0, 1);
+    c.show(kb::Notice{"Kicked by estate", "Region", 5, true}, true);
+    ck("c710 visible", c.visible()?1:0, 1);
+    ck("c710 shown counter", c.shown(), 1);
+    ck("c710 kicked shown", c.kickedShown(), 1);
+    ck("c710 consumer actions ack", c.actions().showAcknowledge?1:0, 1);
+    ck("c710 consumer escape refused", c.gesture(kb::BannerGesture::EscapeKey, ready).refused?1:0, 1);
+    ck("c710 still visible after escape", c.visible()?1:0, 1);
+    ck("c710 consumer reconnect refused", c.gesture(kb::BannerGesture::ReconnectButton, ready).refused?1:0, 1);
+    ck("c710 refused counter", c.refused(), 2);
+    ck("c710 ack outcome", c.gesture(kb::BannerGesture::AcknowledgeButton, ready).dismissNotice?1:0, 1);
+    ck("c710 hidden after ack", c.visible()?1:0, 0);
+    ck("c710 acknowledged counter", c.acknowledged(), 1);
+    ck("c710 dismissed counter zero", c.dismissed(), 0);
+    ck("c710 status key present", c.status().find("shell.login.kicked_disconnect_banner_status")!=std::string::npos?1:0, 1);
+    kb::Consumer c2;
+    c2.show(kb::Notice{"Dropped", "", 6, false}, true);
+    ck("c710 dropped kickedShown zero", c2.kickedShown(), 0);
+    ck("c710 view chat opens", c2.gesture(kb::BannerGesture::ViewChatButton, ready).openRetainedChat?1:0, 1);
+    ck("c710 chat counter", c2.chatOpens(), 1);
+    ck("c710 still visible after chat", c2.visible()?1:0, 1);
+    ck("c710 reconnect outcome", c2.gesture(kb::BannerGesture::ReconnectButton, ready).reconnect?1:0, 1);
+    ck("c710 reconnect counter", c2.reconnects(), 1);
+    ck("c710 escape dismisses dropped", c2.gesture(kb::BannerGesture::EscapeKey, ready).dismissNotice?1:0, 1);
+    ck("c710 dismissed counter", c2.dismissed(), 1);
+    c2.teardown();
+    ck("c710 teardown counters", c2.shown()+c2.dismissed()+c2.reconnects()+c2.chatOpens()+c2.refused(), 0);
+    ck("c710 teardown hidden", c2.visible()?1:0, 0);
+    ck("c710 teardown notice reset", c2.notice().kicked?1:0, 0);
+    ck("c710 ok710", kb::kickedBannerOk710()?1:0, 1);
+    ck("c710 cmake lists policy", countText710(slurp("CMakeLists.txt"), "KickedDisconnectBannerPolicy.h"), 1);
+    ck("c710 stub includes policy", countText710(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/KickedDisconnectBannerPolicy.h\""), 1);
+    ck("c710 harness includes policy", countText710(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/KickedDisconnectBannerPolicy.h\""), 1);
+    ck("c710 doc exists", slurp("docs/C710-KICKED-DISCONNECT-BANNER-PARAMETERS.md").empty()?0:1, 1);
+    int64_t v = 0;
+    ck("c710 abi cycle rc", lp_c710_kickbanner_constant(1,&v), LP_OK);
+    ck("c710 abi cycle", v, 710);
+    ck("c710 abi decisions rc", lp_c710_kickbanner_constant(2,&v), LP_OK);
+    ck("c710 abi decisions", v, 4);
+    ck("c710 abi target rc", lp_c710_kickbanner_constant(3,&v), LP_OK);
+    ck("c710 abi target", v, 48);
+    ck("c710 abi bad", lp_c710_kickbanner_constant(99,&v), LP_INVALID_ARGUMENT);
+    ck("c710 abi null", lp_c710_kickbanner_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c710 abi string rc", lp_c710_kickbanner_string(2,&str), LP_OK);
+    cks("c710 abi string val", str, "kicked_disconnect_banner_status");
+    ck("c710 abi string bad", lp_c710_kickbanner_string(9,&str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c710 abi decision rc", lp_c710_kickbanner_decision(k,&dd), LP_OK);
+      ck("c710 abi decision", dd, 1); }
+    ck("c710 abi decision bad", lp_c710_kickbanner_decision(9,&dd), LP_INVALID_ARGUMENT);
+    ck("c710 abi plan all", lp_c710_kickbanner_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c710 abi plan all val", dd, 1);
+    ck("c710 abi plan missing", lp_c710_kickbanner_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c710 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
