@@ -73,6 +73,7 @@
 #include "linkpoint_linux/LindenLedgerStorePolicy.h"
 #include "linkpoint_linux/VerifiedPeerPolicy.h"
 #include "linkpoint_linux/HudSharedMediaPolicy.h"
+#include "linkpoint_linux/IncomingOfferPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -8094,6 +8095,140 @@ int main() {
     ck("c688 abi plan all val",dd,1);
     ck("c688 abi plan missing",lp_c688_hudsharedmedia_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
     ck("c688 abi plan missing val",dd,0);
+  }
+
+
+  { namespace io = linkpoint::incomingoffer;
+    ck("c689 cycle", io::kCycle, 689);
+    ck("c689 decisions", io::kDecisions, 4);
+    cks("c689 dock", io::kDockObjectName, "incoming_offer_dock");
+    cks("c689 label", io::kLabelKey, "im.incoming_offer");
+    cks("c689 status", io::kStatusKey, "shell.im.incoming_offer_status");
+    const int offers[]={3,4,9,22,25,26,27,38};
+    for(int d:offers) ck("c689 offer dialog", io::isOfferDialog(d)?1:0, 1);
+    const int non[]={0,1,2,5,6,7,10,11,23,24,28,29,30,31,39,40,41,42,-1,99};
+    for(int d:non) ck("c689 non-offer dialog", io::isOfferDialog(d)?1:0, 0);
+    ck("c689 kind inv", (int)io::classify(4), (int)io::Kind::Inventory);
+    ck("c689 kind task", (int)io::classify(9), (int)io::Kind::TaskInventory);
+    ck("c689 kind group", (int)io::classify(3), (int)io::Kind::GroupInvitation);
+    ck("c689 kind friend", (int)io::classify(38), (int)io::Kind::Friendship);
+    ck("c689 kind lure", (int)io::classify(22), (int)io::Kind::Lure);
+    ck("c689 kind godlike", (int)io::classify(25), (int)io::Kind::GodlikeLure);
+    ck("c689 kind teleport", (int)io::classify(26), (int)io::Kind::TeleportRequest);
+    ck("c689 kind notice", (int)io::classify(27), (int)io::Kind::GroupNotice);
+    struct R{io::Kind k;int a;int d;};
+    const R rs[]={{io::Kind::Inventory,5,6},{io::Kind::TaskInventory,10,11},
+      {io::Kind::GroupInvitation,30,31},{io::Kind::Friendship,39,40},
+      {io::Kind::Lure,23,24},{io::Kind::GroupNotice,28,29},
+      {io::Kind::GodlikeLure,-1,-1},{io::Kind::TeleportRequest,-1,-1},
+      {io::Kind::NotOffer,-1,-1}};
+    for(auto&x:rs){ ck("c689 reply accept", io::replyDialog(x.k,true), x.a);
+                    ck("c689 reply decline", io::replyDialog(x.k,false), x.d); }
+    ck("c689 dnd godlike", io::bypassesDnd(io::Kind::GodlikeLure)?1:0, 1);
+    ck("c689 dnd inv", io::bypassesDnd(io::Kind::Inventory)?1:0, 0);
+    ck("c689 dnd lure", io::bypassesDnd(io::Kind::Lure)?1:0, 0);
+    io::Bucket inv(17,0); inv[0]=7; inv[16]=1;
+    auto p=io::parseBucket(io::Kind::Inventory,inv);
+    ck("c689 bucket inv ok", p.ok?1:0, 1);
+    ck("c689 bucket inv type", p.assetType, 7);
+    ck("c689 bucket inv id", p.id[15], 1);
+    ck("c689 bucket inv hasid", p.hasId?1:0, 1);
+    ck("c689 bucket short", io::parseBucket(io::Kind::Inventory,io::Bucket(16,1)).ok?1:0, 0);
+    ck("c689 bucket long", io::parseBucket(io::Kind::Inventory,io::Bucket(18,1)).ok?1:0, 0);
+    ck("c689 bucket zero id", io::parseBucket(io::Kind::Inventory,io::Bucket(17,0)).ok?1:0, 0);
+    ck("c689 bucket task", io::parseBucket(io::Kind::TaskInventory,inv).ok?1:0, 1);
+    ck("c689 bucket notice", io::parseBucket(io::Kind::GroupNotice,inv).ok?1:0, 1);
+    io::Bucket grp(16,0); grp[0]=3;
+    ck("c689 bucket group", io::parseBucket(io::Kind::GroupInvitation,grp).ok?1:0, 1);
+    ck("c689 bucket group zero", io::parseBucket(io::Kind::GroupInvitation,io::Bucket(16,0)).ok?1:0, 0);
+    ck("c689 bucket group 17", io::parseBucket(io::Kind::GroupInvitation,inv).ok?1:0, 0);
+    ck("c689 bucket friend empty", io::parseBucket(io::Kind::Friendship,{}).ok?1:0, 1);
+    ck("c689 bucket friend junk", io::parseBucket(io::Kind::Friendship,io::Bucket{1}).ok?1:0, 0);
+    ck("c689 bucket lure opaque", io::parseBucket(io::Kind::Lure,io::Bucket{9,9,9}).ok?1:0, 1);
+    ck("c689 bucket lure empty", io::parseBucket(io::Kind::Lure,{}).ok?1:0, 1);
+    ck("c689 bucket noto", io::parseBucket(io::Kind::NotOffer,inv).ok?1:0, 0);
+    io::Consumer c;
+    io::Offer o{"o1","s1","Sender",4,inv,"hi"};
+    auto i1=c.intake(o,false,false);
+    ck("c689 intake queued", i1.queued?1:0, 1);
+    ck("c689 intake surface", i1.surface?1:0, 1);
+    ck("c689 intake refusal", (int)i1.refusal, (int)io::Refusal::None);
+    ck("c689 pending 1", (long long)c.pendingCount(), 1);
+    ck("c689 dup", (int)c.intake(o,false,false).refusal, (int)io::Refusal::Duplicate);
+    ck("c689 pending still 1", (long long)c.pendingCount(), 1);
+    io::Offer dnd{"o2","s2","Two",38,{},"x"};
+    auto i2=c.intake(dnd,false,true);
+    ck("c689 dnd queued", i2.queued?1:0, 1);
+    ck("c689 dnd no surface", i2.surface?1:0, 0);
+    io::Offer god{"o3","s3","God",25,{1,2},"x"};
+    ck("c689 godlike surfaces dnd", c.intake(god,false,true).surface?1:0, 1);
+    io::Offer mut{"o4","s4","Muted",38,{},"x"};
+    auto mi=c.intake(mut,true,false);
+    ck("c689 muted autodecline", mi.autoDecline?1:0, 1);
+    ck("c689 muted no queue", mi.queued?1:0, 0);
+    ck("c689 muted no surface", mi.surface?1:0, 0);
+    ck("c689 muted reply", mi.replyDialogCode, 40);
+    ck("c689 muted refusal", (int)mi.refusal, (int)io::Refusal::MutedSender);
+    io::Offer mutInv{"o5","s5","MutedInv",4,inv,"x"};
+    auto miv=c.intake(mutInv,true,false);
+    ck("c689 muted inv reply", miv.replyDialogCode, 6);
+    ck("c689 muted inv bucket echo", (long long)miv.replyBucket.size(), 17);
+    io::Offer bad{"o6","s6","Bad",4,io::Bucket(3,1),"x"};
+    ck("c689 malformed", (int)c.intake(bad,false,false).refusal, (int)io::Refusal::MalformedBucket);
+    io::Offer plain{"o7","s7","Plain",0,{},"x"};
+    ck("c689 plain not offer", (int)c.intake(plain,false,false).refusal, (int)io::Refusal::NotOffer);
+    io::Offer nosend{"o8","","NoSender",38,{},"x"};
+    ck("c689 empty sender", (int)c.intake(nosend,false,false).refusal, (int)io::Refusal::EmptySender);
+    auto rp=c.respond("o1",true);
+    ck("c689 accept send", rp.send?1:0, 1);
+    ck("c689 accept dialog", rp.dialog, 5);
+    cks("c689 accept to", rp.toId.c_str(), "s1");
+    ck("c689 accept bucket echo", (long long)rp.bucket.size(), 17);
+    ck("c689 stale accept", (int)c.respond("o1",true).refusal, (int)io::Refusal::NotPending);
+    auto rd=c.respond("o2",false);
+    ck("c689 decline dialog", rd.dialog, 40);
+    auto rg=c.respond("o3",true);
+    ck("c689 godlike no im reply", rg.send?1:0, 0);
+    ck("c689 godlike dialog -1", rg.dialog, -1);
+    ck("c689 pending 0", (long long)c.pendingCount(), 0);
+    ck("c689 queued count", c.queued(), 3);
+    ck("c689 accepted count", c.accepted(), 2);
+    ck("c689 declined count", c.declined(), 1);
+    ck("c689 autodeclined count", c.autoDeclined(), 2);
+    ck("c689 refused count", c.refused(), 5);
+    cks("c689 consumer status", c.statusKey().c_str(), "shell.im.incoming_offer_status");
+    ck("c689 ok689", io::incomingOfferOk689()?1:0, 1);
+    c.teardown();
+    ck("c689 teardown intake", (int)c.intake(o,false,false).refusal, (int)io::Refusal::TornDown);
+    ck("c689 teardown respond", (int)c.respond("o1",true).refusal, (int)io::Refusal::TornDown);
+    auto countText689=[](const std::string& hay,const std::string& needle){
+      long long cnt=0; size_t pos=0;
+      while((pos=hay.find(needle,pos))!=std::string::npos){cnt++;pos+=needle.size();}
+      return cnt; };
+    ck("c689 cmake lists policy",countText689(slurp("CMakeLists.txt"),"IncomingOfferPolicy.h"),1);
+    ck("c689 stub includes policy",countText689(slurp("tools/linkpoint_base_stub.cpp"),"#include \"linkpoint_linux/IncomingOfferPolicy.h\""),1);
+    ck("c689 harness includes policy",countText689(slurp("tools/build_manifest_harness.cpp"),"#include \"linkpoint_linux/IncomingOfferPolicy.h\""),1);
+    ck("c689 doc exists",slurp("docs/C689-INCOMING-OFFER-PARAMETERS.md").empty()?0:1,1);
+    int64_t v=0;
+    ck("c689 abi cycle rc",lp_c689_incomingoffer_constant(1,&v),LP_OK);
+    ck("c689 abi cycle",v,689);
+    ck("c689 abi friend rc",lp_c689_incomingoffer_constant(3,&v),LP_OK);
+    ck("c689 abi friend",v,38);
+    ck("c689 abi bad",lp_c689_incomingoffer_constant(99,&v),LP_INVALID_ARGUMENT);
+    ck("c689 abi null",lp_c689_incomingoffer_constant(0,nullptr),LP_INVALID_ARGUMENT);
+    const char* str=nullptr;
+    ck("c689 abi string rc",lp_c689_incomingoffer_string(2,&str),LP_OK);
+    cks("c689 abi string val",str,"incoming_offer_dock");
+    ck("c689 abi string bad",lp_c689_incomingoffer_string(9,&str),LP_INVALID_ARGUMENT);
+    int32_t dd=0;
+    for(int k=0;k<4;k++){
+      ck("c689 abi decision rc",lp_c689_incomingoffer_decision(k,&dd),LP_OK);
+      ck("c689 abi decision",dd,1); }
+    ck("c689 abi decision bad",lp_c689_incomingoffer_decision(9,&dd),LP_INVALID_ARGUMENT);
+    ck("c689 abi plan all",lp_c689_incomingoffer_plan(1,1,1,1,1,1,1,1,1,1,&dd),LP_OK);
+    ck("c689 abi plan all val",dd,1);
+    ck("c689 abi plan missing",lp_c689_incomingoffer_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
+    ck("c689 abi plan missing val",dd,0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
