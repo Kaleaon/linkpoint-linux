@@ -99,6 +99,7 @@
 #include "linkpoint_linux/BiometricPreferencePolicy.h"
 #include "linkpoint_linux/BadgeA11yExactlyOncePolicy.h"
 #include "linkpoint_linux/LandmarkFavoritesPolicy.h"
+#include "linkpoint_linux/ActiveGridSelectionPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -12030,6 +12031,141 @@ int main() {
     ck("c714 abi plan all val", dd714, 1);
     ck("c714 abi plan missing", lp_c714_landmarkfav_plan(1,1,1,1,1,1,1,1,1,0,&dd714), LP_OK);
     ck("c714 abi plan missing val", dd714, 0);
+  }
+
+  {
+    namespace ag = linkpoint::activegrid;
+    auto countText715 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c715 cycle", ag::kCycle, 715);
+    ck("c715 decisions", ag::kDecisions, 4);
+    ck("c715 cap", ag::kMaxRegisteredGrids, 256);
+    cks("c715 status object", ag::kStatusObjectName, "active_grid_selection_status");
+    cks("c715 status key", ag::kStatusKey, "shell.login.active_grid_selection_status");
+    cks("c715 default key", ag::kDefaultGridKey, "agni");
+    // D-C715-1 normalization + resolution
+    cks("c715 key trim lower", ag::normalizedKey(" OSgrid ").c_str(), "osgrid");
+    ck("c715 key empty invalid", ag::normalizedKey("").empty() ? 1 : 0, 1);
+    ck("c715 key blank invalid", ag::normalizedKey("   ").empty() ? 1 : 0, 1);
+    ck("c715 key slash invalid", ag::normalizedKey("a/b").empty() ? 1 : 0, 1);
+    ck("c715 key space invalid", ag::normalizedKey("my grid").empty() ? 1 : 0, 1);
+    cks("c715 key host kept", ag::normalizedKey("opensim.local").c_str(), "opensim.local");
+    cks("c715 cache key", ag::cacheKeyFor({"Kitely", "Kitely", ag::Kind::Linden}).c_str(), "kitely");
+    ag::Coordinator c715 = ag::seededCoordinator();
+    ck("c715 registered", static_cast<long long>(c715.registered()), 4);
+    cks("c715 default effective", c715.effectiveGrid().key.c_str(), "agni");
+    cks("c715 default persisted", c715.persistedKey().c_str(), "agni");
+    ck("c715 known", c715.known(" OSGRID ") ? 1 : 0, 1);
+    ck("c715 unknown", c715.known("nope") ? 1 : 0, 0);
+    ck("c715 register custom", c715.registerGrid({"my-grid", "My Grid", ag::Kind::Linden}) ? 1 : 0, 1);
+    ck("c715 register invalid refused", c715.registerGrid({"bad/key", "Bad", ag::Kind::Linden}) ? 1 : 0, 0);
+    ck("c715 register blank label key", c715.registerGrid({"blanklabel", "  ", ag::Kind::Linden}) ? 1 : 0, 1);
+    // D-C715-2 centralized select
+    ag::SyncResult r715;
+    ck("c715 select osgrid", c715.selectActiveGrid("osgrid", false, &r715) ? 1 : 0, 1);
+    cks("c715 select effective", r715.effective.key.c_str(), "osgrid");
+    cks("c715 select cache key", r715.cacheKey.c_str(), "osgrid");
+    ck("c715 select reloads scoped", r715.reloadScopedPrefs ? 1 : 0, 1);
+    ck("c715 select clears snoozes on change", r715.clearUntilRelogSnoozes ? 1 : 0, 1);
+    ck("c715 select switch pending", r715.cacheSwitchPending ? 1 : 0, 1);
+    cks("c715 persisted osgrid", c715.persistedKey().c_str(), "osgrid");
+    cks("c715 label osgrid", c715.displayLabel().c_str(), "OSgrid");
+    ck("c715 complete switch changed", c715.completeCacheSwitch(r715.generation) ? 1 : 0, 1);
+    cks("c715 active cache osgrid", c715.activeCacheKey().c_str(), "osgrid");
+    ck("c715 linden updated", c715.lastSwitchUpdatedLindenSession() ? 1 : 0, 1);
+    ck("c715 reselect same", c715.selectActiveGrid("osgrid", false, &r715) ? 1 : 0, 1);
+    ck("c715 same no snooze clear", r715.clearUntilRelogSnoozes ? 1 : 0, 0);
+    ck("c715 explicit snooze clear", c715.selectActiveGrid("osgrid", true, &r715) && r715.clearUntilRelogSnoozes ? 1 : 0, 1);
+    ck("c715 complete same unchanged", c715.completeCacheSwitch(r715.generation) ? 1 : 0, 0);
+    // refused selects leave persisted untouched
+    ck("c715 select unknown refused", c715.selectActiveGrid("nope") ? 1 : 0, 0);
+    ck("c715 select blank refused", c715.selectActiveGrid("  ") ? 1 : 0, 0);
+    ck("c715 select invalid refused", c715.selectActiveGrid("a/b") ? 1 : 0, 0);
+    cks("c715 persisted untouched", c715.persistedKey().c_str(), "osgrid");
+    ck("c715 refused counted", c715.refused(), 3);
+    // D-C715-3 retained session pin + re-sync on end
+    c715.setRetainedGrid("osgrid", true);
+    ck("c715 select kitely while connected", c715.selectActiveGrid("kitely", false, &r715) ? 1 : 0, 1);
+    cks("c715 persisted kitely", c715.persistedKey().c_str(), "kitely");
+    cks("c715 effective pinned osgrid", r715.effective.key.c_str(), "osgrid");
+    ck("c715 pinned no snooze clear", r715.clearUntilRelogSnoozes ? 1 : 0, 0);
+    ck("c715 pinned switch unchanged", c715.completeCacheSwitch(r715.generation) ? 1 : 0, 0);
+    cks("c715 cache still osgrid", c715.activeCacheKey().c_str(), "osgrid");
+    r715 = c715.onSessionEnded();
+    cks("c715 ended effective kitely", r715.effective.key.c_str(), "kitely");
+    ck("c715 ended clears snoozes", r715.clearUntilRelogSnoozes ? 1 : 0, 1);
+    ck("c715 ended switch changed", c715.completeCacheSwitch(r715.generation) ? 1 : 0, 1);
+    cks("c715 cache kitely", c715.activeCacheKey().c_str(), "kitely");
+    // stale generation dropped
+    ck("c715 select agni", c715.selectActiveGrid("agni", false, &r715) ? 1 : 0, 1);
+    long long staleGen715 = r715.generation;
+    ck("c715 select osgrid again", c715.selectActiveGrid("osgrid", false, &r715) ? 1 : 0, 1);
+    ck("c715 stale completion dropped", c715.completeCacheSwitch(staleGen715) ? 1 : 0, 0);
+    ck("c715 stale counted", c715.staleSwitches(), 1);
+    cks("c715 stale cache untouched", c715.activeCacheKey().c_str(), "kitely");
+    ck("c715 fresh completion", c715.completeCacheSwitch(r715.generation) ? 1 : 0, 1);
+    cks("c715 cache osgrid again", c715.activeCacheKey().c_str(), "osgrid");
+    ck("c715 double completion stale", c715.completeCacheSwitch(r715.generation) ? 1 : 0, 0);
+    // world wins, never updates Linden, leave re-syncs
+    c715.enterWorld("local-world");
+    cks("c715 world effective", c715.effectiveGrid().key.c_str(), "local-world");
+    ck("c715 select kitely in world", c715.selectActiveGrid("kitely", false, &r715) ? 1 : 0, 1);
+    cks("c715 world still effective", r715.effective.key.c_str(), "local-world");
+    ck("c715 world switch", c715.completeCacheSwitch(r715.generation) ? 1 : 0, 1);
+    ck("c715 world no linden update", c715.lastSwitchUpdatedLindenSession() ? 1 : 0, 0);
+    r715 = c715.leaveWorld();
+    cks("c715 leave effective kitely", r715.effective.key.c_str(), "kitely");
+    ck("c715 leave switch", c715.completeCacheSwitch(r715.generation) ? 1 : 0, 1);
+    ck("c715 leave linden update", c715.lastSwitchUpdatedLindenSession() ? 1 : 0, 1);
+    // enterWorld refuses non-world / unknown
+    c715.enterWorld("agni");
+    cks("c715 enter linden refused", c715.effectiveGrid().key.c_str(), "kitely");
+    c715.enterWorld("nope");
+    cks("c715 enter unknown refused", c715.effectiveGrid().key.c_str(), "kitely");
+    // retained inactive does not pin
+    c715.setRetainedGrid("osgrid", false);
+    cks("c715 inactive retained no pin", c715.effectiveGrid().key.c_str(), "kitely");
+    c715.setRetainedGrid("nope", true);
+    cks("c715 unknown retained no pin", c715.effectiveGrid().key.c_str(), "kitely");
+    // D-C715-4 consumer
+    ck("c715 status key present", c715.status().find("shell.login.active_grid_selection_status") != std::string::npos ? 1 : 0, 1);
+    ck("c715 selects counted", c715.selects(), 7);
+    ck("c715 switches counted", c715.cacheSwitches(), 5);
+    ck("c715 syncs positive", c715.syncs() > 0 ? 1 : 0, 1);
+    ck("c715 reloads positive", c715.scopedReloads() > 0 ? 1 : 0, 1);
+    ck("c715 ok715", ag::activeGridSelectionOk715() ? 1 : 0, 1);
+    ck("c715 cmake lists policy", countText715(slurp("CMakeLists.txt"), "ActiveGridSelectionPolicy.h"), 1);
+    ck("c715 stub includes policy", countText715(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/ActiveGridSelectionPolicy.h\""), 1);
+    ck("c715 harness includes policy", countText715(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/ActiveGridSelectionPolicy.h\""), 1);
+    ck("c715 doc exists", slurp("docs/C715-ACTIVE-GRID-SELECTION-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v715 = 0;
+    ck("c715 abi cycle rc", lp_c715_activegrid_constant(1, &v715), LP_OK);
+    ck("c715 abi cycle", v715, 715);
+    ck("c715 abi decisions rc", lp_c715_activegrid_constant(2, &v715), LP_OK);
+    ck("c715 abi decisions", v715, 4);
+    ck("c715 abi cap rc", lp_c715_activegrid_constant(3, &v715), LP_OK);
+    ck("c715 abi cap", v715, 256);
+    ck("c715 abi bad", lp_c715_activegrid_constant(99, &v715), LP_INVALID_ARGUMENT);
+    ck("c715 abi null", lp_c715_activegrid_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str715 = nullptr;
+    ck("c715 abi string rc", lp_c715_activegrid_string(2, &str715), LP_OK);
+    cks("c715 abi string val", str715, "active_grid_selection_status");
+    ck("c715 abi string bad", lp_c715_activegrid_string(9, &str715), LP_INVALID_ARGUMENT);
+    int32_t dd715 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c715 abi decision rc", lp_c715_activegrid_decision(k, &dd715), LP_OK);
+      ck("c715 abi decision", dd715, 1); }
+    ck("c715 abi decision bad", lp_c715_activegrid_decision(9, &dd715), LP_INVALID_ARGUMENT);
+    ck("c715 abi plan all", lp_c715_activegrid_plan(1,1,1,1,1,1,1,1,1,1,&dd715), LP_OK);
+    ck("c715 abi plan all val", dd715, 1);
+    ck("c715 abi plan missing", lp_c715_activegrid_plan(1,1,1,1,1,1,1,1,1,0,&dd715), LP_OK);
+    ck("c715 abi plan missing val", dd715, 0);
+    c715.teardown();
+    ck("c715 teardown counters", c715.selects() + c715.refused() + c715.cacheSwitches(), 0);
+    ck("c715 torn down", c715.tornDown() ? 1 : 0, 1);
+    ck("c715 select after teardown refused", c715.selectActiveGrid("agni") ? 1 : 0, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
