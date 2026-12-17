@@ -245,6 +245,7 @@
 #include "linkpoint_linux/BoundedLoaderCloseGuardPolicy.h"
 #include "linkpoint_linux/LocaleCollationSortPolicy.h"
 #include "linkpoint_linux/CameraBookmarkBoolDecodePolicy.h"
+#include "linkpoint_linux/RlvaHudGatePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54868,3 +54869,8 @@ LpStatus lp_c721_bookmarkbool_constant(int32_t index,int64_t*out){if(!out)return
 LpStatus lp_c721_bookmarkbool_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/CameraBookmarkBoolDecodePolicy.h","docs/C721-CAMERA-BOOKMARK-BOOL-DECODE-PARAMETERS.md","camera_bookmark_bool_decode_status","shell.camera.camera_bookmark_bool_decode_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c721_bookmarkbool_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::camerabookmarkbool;switch(kind){case 0:{*out=cameraBookmarkBoolOk721()?1:0;return LP_OK;}case 1:{*out=decide(FieldRole::Required,ValueKind::Boolean,1)==Outcome::SkipBookmark?1:0;return LP_OK;}case 2:{*out=decide(FieldRole::OptionalFov,ValueKind::Boolean,1)==Outcome::FallbackLegacyOrDefault?1:0;return LP_OK;}case 3:{auto a=auditPayload(appleVectorPayload());*out=(a.kept==2&&a.boolTotal()==5&&a.genuineZeroOne==9)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c721_bookmarkbool_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c723_rlvahudgate_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,723,4,3};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c723_rlvahudgate_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/RlvaHudGatePolicy.h","docs/C723-RLVA-HUD-GATE-PARAMETERS.md","rlva_hud_gate_status","shell.rlva.rlva_hud_gate_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c723_rlvahudgate_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::rlvahudgate;switch(kind){case 0:{*out=rlvaHudGateOk723()?1:0;return LP_OK;}case 1:{linkpoint::rlva::Engine e(true);e.processCommand("o","C","@showhud=n");*out=!canShowHud(e)&&!canTouchHud(e,"h1")?1:0;return LP_OK;}case 2:{linkpoint::rlva::Engine e(true);e.processCommand("o","C","@touchall=n,touchhud:h1=add");*out=canTouchHud(e,"h1")&&!canTouchHud(e,"h2")?1:0;return LP_OK;}case 3:{linkpoint::rlva::Engine e(true);HudGateState s{{7,9},42,true,7,"h1"};e.processCommand("o","C","@showhud=n");*out=s.sync(e)&&s.durableVisible.size()==2&&s.revision==42?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c723_rlvahudgate_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}

@@ -106,6 +106,7 @@
 #include "linkpoint_linux/BoundedLoaderCloseGuardPolicy.h"
 #include "linkpoint_linux/LocaleCollationSortPolicy.h"
 #include "linkpoint_linux/CameraBookmarkBoolDecodePolicy.h"
+#include "linkpoint_linux/RlvaHudGatePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -13043,6 +13044,169 @@ int main() {
     ck("c721 torn down", c721.tornDown() ? 1 : 0, 1);
     cks("c721 status torn", c721.status(), "torn_down");
     ck("c721 decode after teardown", (long long)c721.decode(bb::appleVectorPayload()).size(), 0);
+  }
+
+
+  { /* c723 RLVa HUD visibility/touch gates */
+    namespace hg = linkpoint::rlvahudgate;
+    ck("c723 cycle", hg::kCycle, 723);
+    ck("c723 decisions", hg::kDecisions, 4);
+    ck("c723 gate behaviours", hg::kGateBehaviours, 3);
+    cks("c723 status object", hg::kStatusObjectName, "rlva_hud_gate_status");
+    cks("c723 status key", hg::kStatusKey, "shell.rlva.rlva_hud_gate_status");
+    cks("c723 hidden notice key", hg::kHiddenNoticeKey, "world_hud_rlva_hidden_notice");
+    cks("c723 touch notice key", hg::kTouchNoticeKey, "world_hud_rlva_touch_locked_notice");
+    ck("c723 ok723", hg::rlvaHudGateOk723() ? 1 : 0, 1);
+    /* D-C723-1 gates */
+    linkpoint::rlva::Engine off723(false);
+    off723.processCommand("o1", "Collar", "@showhud=n,touchall=n");
+    ck("c723 disabled show", hg::canShowHud(off723) ? 1 : 0, 1);
+    ck("c723 disabled touch", hg::canTouchHud(off723, "h1") ? 1 : 0, 1);
+    ck("c723 disabled notice", hg::notice(off723) == hg::Notice::None ? 1 : 0, 1);
+    linkpoint::rlva::Engine e723(true);
+    ck("c723 free show", hg::canShowHud(e723) ? 1 : 0, 1);
+    ck("c723 free touch", hg::canTouchHud(e723, "h1") ? 1 : 0, 1);
+    ck("c723 free touch empty id", hg::canTouchHud(e723, "") ? 1 : 0, 1);
+    ck("c723 free notice", hg::notice(e723) == hg::Notice::None ? 1 : 0, 1);
+    cks("c723 notice none key", hg::noticeKey(hg::Notice::None), "");
+    e723.processCommand("o1", "Collar", "@touchhud=n,touchhud:h1=add");
+    ck("c723 touchhud show still", hg::canShowHud(e723) ? 1 : 0, 1);
+    ck("c723 touchhud restricted", hg::touchRestricted(e723) ? 1 : 0, 1);
+    ck("c723 exception h1", hg::canTouchHud(e723, "h1") ? 1 : 0, 1);
+    ck("c723 no exception h2", hg::canTouchHud(e723, "h2") ? 1 : 0, 0);
+    ck("c723 empty id no exception", hg::canTouchHud(e723, "") ? 1 : 0, 0);
+    ck("c723 touch notice", hg::notice(e723) == hg::Notice::TouchLocked ? 1 : 0, 1);
+    cks("c723 touch notice key val", hg::noticeKey(hg::notice(e723)), "world_hud_rlva_touch_locked_notice");
+    e723.processCommand("o2", "Ring", "@showhud=n");
+    ck("c723 showhud hides", hg::canShowHud(e723) ? 1 : 0, 0);
+    ck("c723 hidden overrides exception", hg::canTouchHud(e723, "h1") ? 1 : 0, 0);
+    ck("c723 hidden notice wins", hg::notice(e723) == hg::Notice::Hidden ? 1 : 0, 1);
+    cks("c723 hidden notice key val", hg::noticeKey(hg::notice(e723)), "world_hud_rlva_hidden_notice");
+    e723.processCommand("o2", "Ring", "@showhud=y");
+    ck("c723 showhud release", hg::canShowHud(e723) ? 1 : 0, 1);
+    ck("c723 exception back", hg::canTouchHud(e723, "h1") ? 1 : 0, 1);
+    e723.processCommand("o1", "Collar", "@touchhud=y");
+    ck("c723 touchhud release", hg::canTouchHud(e723, "h2") ? 1 : 0, 1);
+    e723.processCommand("o1", "Collar", "@touchall=n");
+    ck("c723 touchall blocks h2", hg::canTouchHud(e723, "h2") ? 1 : 0, 0);
+    ck("c723 touchall exception h1", hg::canTouchHud(e723, "h1") ? 1 : 0, 1);
+    e723.releaseObject("o1");
+    ck("c723 release object frees", hg::canTouchHud(e723, "h2") ? 1 : 0, 1);
+    /* D-C723-2 durable vs effective + sync */
+    linkpoint::rlva::Engine h723(true);
+    hg::HudGateState s723{{7, 9}, 42, true, 7, "h1"};
+    ck("c723 effective free", (long long)s723.effectiveVisible(h723).size(), 2);
+    ck("c723 shown free", s723.isShown(h723, 7) ? 1 : 0, 1);
+    ck("c723 not shown free", s723.isShown(h723, 8) ? 1 : 0, 0);
+    ck("c723 sync free no change", s723.sync(h723) ? 1 : 0, 0);
+    h723.processCommand("o1", "Collar", "@showhud=n");
+    ck("c723 effective hidden empty", (long long)s723.effectiveVisible(h723).size(), 0);
+    ck("c723 badge hidden", s723.isShown(h723, 7) ? 1 : 0, 0);
+    ck("c723 sync hidden changed", s723.sync(h723) ? 1 : 0, 1);
+    ck("c723 edit cancelled", s723.editLayout ? 1 : 0, 0);
+    ck("c723 grab cancelled", s723.grabRoot.has_value() ? 1 : 0, 0);
+    ck("c723 durable kept", (long long)s723.durableVisible.size(), 2);
+    ck("c723 durable first", s723.durableVisible[0], 7);
+    ck("c723 revision kept", s723.revision, 42);
+    ck("c723 sync hidden again no change", s723.sync(h723) ? 1 : 0, 0);
+    h723.processCommand("o1", "Collar", "@showhud=y");
+    ck("c723 slots restore", (long long)s723.effectiveVisible(h723).size(), 2);
+    ck("c723 badge restore", s723.isShown(h723, 9) ? 1 : 0, 1);
+    s723.grabRoot = 7; s723.grabUuid = "h2";
+    h723.processCommand("o1", "Collar", "@touchhud=n");
+    ck("c723 sync untouchable grab", s723.sync(h723) ? 1 : 0, 1);
+    ck("c723 grab gone touch", s723.grabRoot.has_value() ? 1 : 0, 0);
+    s723.grabRoot = 7; s723.grabUuid = "h1";
+    h723.processCommand("o1", "Collar", "@touchhud:h1=add");
+    ck("c723 sync excepted grab kept", s723.sync(h723) ? 1 : 0, 0);
+    ck("c723 grab kept", s723.grabRoot.has_value() ? 1 : 0, 1);
+    /* mutations */
+    const hg::Mutation muts723[] = {hg::Mutation::ShowAll, hg::Mutation::HideAll,
+      hg::Mutation::Toggle, hg::Mutation::SetVisible, hg::Mutation::StartEdit};
+    for (auto m : muts723)
+      ck("c723 mutation touch-locked ok", hg::mutationAllowed(h723, m, "h2") ? 1 : 0, 1);
+    ck("c723 media touch blocked", hg::mutationAllowed(h723, hg::Mutation::OpenMedia, "h2") ? 1 : 0, 0);
+    ck("c723 media excepted", hg::mutationAllowed(h723, hg::Mutation::OpenMedia, "h1") ? 1 : 0, 1);
+    ck("c723 activate blocked", hg::mutationAllowed(h723, hg::Mutation::Activate, "h2") ? 1 : 0, 0);
+    ck("c723 activate excepted", hg::mutationAllowed(h723, hg::Mutation::Activate, "h1") ? 1 : 0, 1);
+    h723.processCommand("o1", "Collar", "@showhud=n");
+    for (auto m : muts723)
+      ck("c723 mutation hidden refused", hg::mutationAllowed(h723, m, "h1") ? 1 : 0, 0);
+    ck("c723 media hidden refused", hg::mutationAllowed(h723, hg::Mutation::OpenMedia, "h1") ? 1 : 0, 0);
+    /* D-C723-3 dock enablement */
+    linkpoint::rlva::Engine d723(true);
+    auto dock723 = hg::dockEnablement(d723, 2, "h1", true);
+    ck("c723 dock showall", dock723.showAll ? 1 : 0, 1);
+    ck("c723 dock hideall", dock723.hideAll ? 1 : 0, 1);
+    ck("c723 dock toggle", dock723.toggle ? 1 : 0, 1);
+    ck("c723 dock adjust", dock723.adjust ? 1 : 0, 1);
+    ck("c723 dock media", dock723.media ? 1 : 0, 1);
+    ck("c723 dock notice none", dock723.noticeKind == hg::Notice::None ? 1 : 0, 1);
+    dock723 = hg::dockEnablement(d723, 0, "h1", true);
+    ck("c723 dock empty showall off", dock723.showAll ? 1 : 0, 0);
+    ck("c723 dock empty toggle on", dock723.toggle ? 1 : 0, 1);
+    dock723 = hg::dockEnablement(d723, 2, "h1", false);
+    ck("c723 dock no media off", dock723.media ? 1 : 0, 0);
+    d723.processCommand("o1", "Collar", "@touchhud=n");
+    dock723 = hg::dockEnablement(d723, 2, "h1", true);
+    ck("c723 dock touch showall on", dock723.showAll ? 1 : 0, 1);
+    ck("c723 dock touch media off", dock723.media ? 1 : 0, 0);
+    ck("c723 dock touch notice", dock723.noticeKind == hg::Notice::TouchLocked ? 1 : 0, 1);
+    d723.processCommand("o1", "Collar", "@showhud=n");
+    dock723 = hg::dockEnablement(d723, 2, "h1", true);
+    ck("c723 dock hidden showall off", dock723.showAll ? 1 : 0, 0);
+    ck("c723 dock hidden hideall off", dock723.hideAll ? 1 : 0, 0);
+    ck("c723 dock hidden toggle off", dock723.toggle ? 1 : 0, 0);
+    ck("c723 dock hidden adjust off", dock723.adjust ? 1 : 0, 0);
+    ck("c723 dock hidden media off", dock723.media ? 1 : 0, 0);
+    ck("c723 dock hidden notice", dock723.noticeKind == hg::Notice::Hidden ? 1 : 0, 1);
+    /* D-C723-4 consumer */
+    hg::RlvaHudGateConsumer c723;
+    linkpoint::rlva::Engine g723(true);
+    ck("c723 consumer allowed", c723.mutate(g723, hg::Mutation::ShowAll) ? 1 : 0, 1);
+    ck("c723 consumer allowed count", c723.allowed(), 1);
+    g723.processCommand("o1", "Collar", "@touchhud=n");
+    ck("c723 consumer touch refused", c723.mutate(g723, hg::Mutation::OpenMedia, "h2") ? 1 : 0, 0);
+    ck("c723 consumer touch count", c723.refusedTouch(), 1);
+    g723.processCommand("o1", "Collar", "@showhud=n");
+    ck("c723 consumer hidden refused", c723.mutate(g723, hg::Mutation::Toggle, "h1") ? 1 : 0, 0);
+    ck("c723 consumer hidden count", c723.refusedHidden(), 1);
+    hg::HudGateState gs723{{7}, 5, true, 7, "h1"};
+    ck("c723 consumer sync changed", c723.sync(g723, gs723) ? 1 : 0, 1);
+    ck("c723 consumer sync count", c723.syncCancels(), 1);
+    ck("c723 consumer sync durable", (long long)gs723.durableVisible.size(), 1);
+    cks("c723 consumer status", c723.status(), "ready");
+    ck("c723 plan all", hg::planOk723(1,1,1,1,1,1,1,1,1,1) ? 1 : 0, 1);
+    ck("c723 plan missing", hg::planOk723(1,1,1,1,1,1,1,1,1,0) ? 1 : 0, 0);
+    ck("c723 doc exists", slurp("docs/C723-RLVA-HUD-GATE-PARAMETERS.md").empty() ? 0 : 1, 1);
+    ck("c723 cmake lists policy", slurp("CMakeLists.txt").find("RlvaHudGatePolicy.h") != std::string::npos ? 1 : 0, 1);
+    ck("c723 harness includes policy", slurp("tools/build_manifest_harness.cpp").find("RlvaHudGatePolicy.h") != std::string::npos ? 1 : 0, 1);
+    /* ABI */
+    int64_t v723 = 0;
+    ck("c723 abi const rc", lp_c723_rlvahudgate_constant(1, &v723), LP_OK);
+    ck("c723 abi cycle", v723, 723);
+    ck("c723 abi behaviours rc", lp_c723_rlvahudgate_constant(3, &v723), LP_OK);
+    ck("c723 abi behaviours", v723, 3);
+    ck("c723 abi bad", lp_c723_rlvahudgate_constant(99, &v723), LP_INVALID_ARGUMENT);
+    ck("c723 abi null", lp_c723_rlvahudgate_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str723 = nullptr;
+    ck("c723 abi string rc", lp_c723_rlvahudgate_string(2, &str723), LP_OK);
+    cks("c723 abi string val", str723, "rlva_hud_gate_status");
+    ck("c723 abi string bad", lp_c723_rlvahudgate_string(9, &str723), LP_INVALID_ARGUMENT);
+    int32_t dd723 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c723 abi decision rc", lp_c723_rlvahudgate_decision(k, &dd723), LP_OK);
+      ck("c723 abi decision", dd723, 1); }
+    ck("c723 abi decision bad", lp_c723_rlvahudgate_decision(9, &dd723), LP_INVALID_ARGUMENT);
+    ck("c723 abi plan all", lp_c723_rlvahudgate_plan(1,1,1,1,1,1,1,1,1,1,&dd723), LP_OK);
+    ck("c723 abi plan all val", dd723, 1);
+    ck("c723 abi plan missing", lp_c723_rlvahudgate_plan(1,1,1,1,1,1,1,1,1,0,&dd723), LP_OK);
+    ck("c723 abi plan missing val", dd723, 0);
+    c723.teardown();
+    ck("c723 teardown counters", c723.allowed() + c723.refusedHidden() + c723.refusedTouch() + c723.syncCancels(), 0);
+    ck("c723 torn down", c723.tornDown() ? 1 : 0, 1);
+    cks("c723 status torn", c723.status(), "torn_down");
+    ck("c723 mutate after teardown", c723.mutate(g723, hg::Mutation::ShowAll) ? 1 : 0, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
