@@ -105,6 +105,7 @@
 #include "linkpoint_linux/AccessibleValueFormatterPolicy.h"
 #include "linkpoint_linux/BoundedLoaderCloseGuardPolicy.h"
 #include "linkpoint_linux/LocaleCollationSortPolicy.h"
+#include "linkpoint_linux/CameraBookmarkBoolDecodePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -12918,6 +12919,130 @@ int main() {
     ck("c720 torn down", c720.tornDown() ? 1 : 0, 1);
     cks("c720 status torn", c720.status(), "torn_down");
     ck("c720 sort after teardown", (long long)c720.sort(in720, 2).size(), 0);
+  }
+
+
+  { /* c721 camera bookmark boolean decode */
+    namespace bb = linkpoint::camerabookmarkbool;
+    namespace cb721 = linkpoint::camerabookmark;
+    ck("c721 cycle", bb::kCycle, 721);
+    ck("c721 decisions", bb::kDecisions, 4);
+    ck("c721 numeric fields", bb::kNumericFields, 9);
+    cks("c721 status object", bb::kStatusObjectName, "camera_bookmark_bool_decode_status");
+    cks("c721 status key", bb::kStatusKey, "shell.camera.camera_bookmark_bool_decode_status");
+    ck("c721 ok721", bb::cameraBookmarkBoolOk721() ? 1 : 0, 1);
+    /* D-C721-1 Qt type order + finiteFloat */
+    const bb::ValueKind qt721[] = {bb::ValueKind::Null, bb::ValueKind::Boolean,
+      bb::ValueKind::Number, bb::ValueKind::String, bb::ValueKind::Other,
+      bb::ValueKind::Other, bb::ValueKind::Other};
+    for (int t = 0; t < 7; t++)
+      ck("c721 qt type", bb::fromQtJsonType(t) == qt721[t] ? 1 : 0, 1);
+    ck("c721 bool true absent", bb::finiteFloat(bb::ValueKind::Boolean, 1).has_value() ? 1 : 0, 0);
+    ck("c721 bool false absent", bb::finiteFloat(bb::ValueKind::Boolean, 0).has_value() ? 1 : 0, 0);
+    ck("c721 genuine 1", bb::finiteFloat(bb::ValueKind::Number, 1).value_or(-9) == 1.0f ? 1 : 0, 1);
+    ck("c721 genuine 0", bb::finiteFloat(bb::ValueKind::Number, 0).value_or(-9) == 0.0f ? 1 : 0, 1);
+    ck("c721 number -2.5", bb::finiteFloat(bb::ValueKind::Number, -2.5).value_or(0) == -2.5f ? 1 : 0, 1);
+    ck("c721 string absent", bb::finiteFloat(bb::ValueKind::String, 1).has_value() ? 1 : 0, 0);
+    ck("c721 null absent", bb::finiteFloat(bb::ValueKind::Null, 0).has_value() ? 1 : 0, 0);
+    ck("c721 absent absent", bb::finiteFloat(bb::ValueKind::Absent, 0).has_value() ? 1 : 0, 0);
+    ck("c721 other absent", bb::finiteFloat(bb::ValueKind::Other, 1).has_value() ? 1 : 0, 0);
+    ck("c721 nan absent", bb::finiteFloat(bb::ValueKind::Number, NAN).has_value() ? 1 : 0, 0);
+    ck("c721 inf absent", bb::finiteFloat(bb::ValueKind::Number, INFINITY).has_value() ? 1 : 0, 0);
+    ck("c721 -inf absent", bb::finiteFloat(bb::ValueKind::Number, -INFINITY).has_value() ? 1 : 0, 0);
+    /* D-C721-2 role decisions */
+    ck("c721 required bool skip", bb::decide(bb::FieldRole::Required, bb::ValueKind::Boolean, 1) == bb::Outcome::SkipBookmark ? 1 : 0, 1);
+    ck("c721 required string skip", bb::decide(bb::FieldRole::Required, bb::ValueKind::String, 1) == bb::Outcome::SkipBookmark ? 1 : 0, 1);
+    ck("c721 required number accept", bb::decide(bb::FieldRole::Required, bb::ValueKind::Number, 1) == bb::Outcome::Accept ? 1 : 0, 1);
+    ck("c721 fov bool fallback", bb::decide(bb::FieldRole::OptionalFov, bb::ValueKind::Boolean, 1) == bb::Outcome::FallbackLegacyOrDefault ? 1 : 0, 1);
+    ck("c721 fov absent fallback", bb::decide(bb::FieldRole::OptionalFov, bb::ValueKind::Absent, 0) == bb::Outcome::FallbackLegacyOrDefault ? 1 : 0, 1);
+    ck("c721 roll bool zero", bb::decide(bb::FieldRole::OptionalRoll, bb::ValueKind::Boolean, 0) == bb::Outcome::FallbackZero ? 1 : 0, 1);
+    ck("c721 vector bool drop", bb::decide(bb::FieldRole::VectorComponent, bb::ValueKind::Boolean, 1) == bb::Outcome::DropVector ? 1 : 0, 1);
+    ck("c721 vector number accept", bb::decide(bb::FieldRole::VectorComponent, bb::ValueKind::Number, 0) == bb::Outcome::Accept ? 1 : 0, 1);
+    ck("c721 fov number accept", bb::decide(bb::FieldRole::OptionalFov, bb::ValueKind::Number, 45) == bb::Outcome::Accept ? 1 : 0, 1);
+    ck("c721 roll number accept", bb::decide(bb::FieldRole::OptionalRoll, bb::ValueKind::Number, 1) == bb::Outcome::Accept ? 1 : 0, 1);
+    /* Apple vectors through c525 codec */
+    const auto out721 = cb721::decode(bb::appleVectorPayload());
+    ck("c721 apple kept", (long long)out721.size(), 2);
+    cks("c721 apple name0", out721[0].name.c_str(), "BoolOptionals");
+    cks("c721 apple name1", out721[1].name.c_str(), "Genuine");
+    ck("c721 apple fov legacy", out721[0].fovDegrees == 45.0f ? 1 : 0, 1);
+    ck("c721 apple roll zero", out721[0].rollDegrees == 0.0f ? 1 : 0, 1);
+    ck("c721 apple focus dropped", out721[0].focusTarget.has_value() ? 1 : 0, 0);
+    ck("c721 apple free x zero", out721[0].freeOffset.x == 0.0f ? 1 : 0, 1);
+    ck("c721 apple free y zero", out721[0].freeOffset.y == 0.0f ? 1 : 0, 1);
+    ck("c721 apple free z zero", out721[0].freeOffset.z == 0.0f ? 1 : 0, 1);
+    ck("c721 genuine yaw", out721[1].yaw == 1.0f ? 1 : 0, 1);
+    ck("c721 genuine pitch", out721[1].pitch == 0.0f ? 1 : 0, 1);
+    ck("c721 genuine distance clamp", out721[1].distance == cb721::kMinDistance ? 1 : 0, 1);
+    ck("c721 genuine fov clamp", out721[1].fovDegrees == cb721::kMinFovDegrees ? 1 : 0, 1);
+    ck("c721 genuine roll", out721[1].rollDegrees == 1.0f ? 1 : 0, 1);
+    ck("c721 genuine focus x", out721[1].focusTarget && out721[1].focusTarget->x == 1.0f ? 1 : 0, 1);
+    ck("c721 genuine focus y", out721[1].focusTarget && out721[1].focusTarget->y == 0.0f ? 1 : 0, 1);
+    ck("c721 genuine focus z", out721[1].focusTarget && out721[1].focusTarget->z == 1.0f ? 1 : 0, 1);
+    /* D-C721-3 audit */
+    const bb::Audit a721 = bb::auditPayload(bb::appleVectorPayload());
+    ck("c721 audit entries", a721.entries, 3);
+    ck("c721 audit kept", a721.kept, 2);
+    ck("c721 audit bool required", a721.boolRequired, 1);
+    ck("c721 audit bool optional", a721.boolOptional, 2);
+    ck("c721 audit bool vector", a721.boolVector, 2);
+    ck("c721 audit bool total", a721.boolTotal(), 5);
+    ck("c721 audit genuine", a721.genuineZeroOne, 9);
+    /* extra payloads */
+    ck("c721 bool pitch skips", (long long)cb721::decode("[{\"name\":\"A\",\"yaw\":0,\"pitch\":true,\"distance\":8}]").size(), 0);
+    ck("c721 bool distance skips", (long long)cb721::decode("[{\"name\":\"A\",\"yaw\":0,\"pitch\":0,\"distance\":false}]").size(), 0);
+    ck("c721 bool fov default", cb721::decode("[{\"name\":\"A\",\"yaw\":0,\"pitch\":0,\"distance\":8,\"fovDegrees\":true}]")[0].fovDegrees == 60.0f ? 1 : 0, 1);
+    ck("c721 false fov legacy", cb721::decode("[{\"name\":\"A\",\"yaw\":0,\"pitch\":0,\"distance\":8,\"fovDegrees\":false,\"fov\":30}]")[0].fovDegrees == 30.0f ? 1 : 0, 1);
+    ck("c721 string yaw skips", (long long)cb721::decode("[{\"name\":\"A\",\"yaw\":\"1\",\"pitch\":0,\"distance\":8}]").size(), 0);
+    ck("c721 null roll zero", cb721::decode("[{\"name\":\"A\",\"yaw\":0,\"pitch\":0,\"distance\":8,\"rollDegrees\":null}]")[0].rollDegrees == 0.0f ? 1 : 0, 1);
+    ck("c721 wrapper bool skips", (long long)cb721::decode("{\"items\":[{\"name\":\"A\",\"yaw\":true,\"pitch\":0,\"distance\":8}]}").size(), 0);
+    ck("c721 malformed empty", (long long)cb721::decode("[{\"name\":").size(), 0);
+    ck("c721 genuine 0 distance clamp", cb721::decode("[{\"name\":\"A\",\"yaw\":0,\"pitch\":0,\"distance\":0}]")[0].distance == cb721::kMinDistance ? 1 : 0, 1);
+    ck("c721 bool focus only dropped", cb721::decode("[{\"name\":\"A\",\"yaw\":0,\"pitch\":0,\"distance\":8,\"focusTarget\":{\"x\":0,\"y\":false,\"z\":0}}]")[0].focusTarget.has_value() ? 1 : 0, 0);
+    ck("c721 audit empty", bb::auditPayload("").entries + bb::auditPayload("").kept, 0);
+    ck("c721 audit malformed", bb::auditPayload("nope").boolTotal(), 0);
+    /* D-C721-4 consumer */
+    bb::CameraBookmarkBoolConsumer c721;
+    ck("c721 consumer kept", (long long)c721.decode(bb::appleVectorPayload()).size(), 2);
+    ck("c721 consumer decodes", c721.decodes(), 1);
+    ck("c721 consumer bool absent", c721.boolAbsent(), 5);
+    ck("c721 consumer skipped", c721.skipped(), 1);
+    ck("c721 consumer fallbacks", c721.fallbacks(), 4);
+    cks("c721 consumer status", c721.status(), "ready");
+    ck("c721 consumer second kept", (long long)c721.decode("[]").size(), 0);
+    ck("c721 consumer decodes 2", c721.decodes(), 2);
+    ck("c721 consumer bool cumulative", c721.boolAbsent(), 5);
+    ck("c721 plan all direct", bb::planOk721(1,1,1,1,1,1,1,1,1,1) ? 1 : 0, 1);
+    ck("c721 plan missing direct", bb::planOk721(1,1,1,1,1,1,1,1,1,0) ? 1 : 0, 0);
+    ck("c721 doc exists", slurp("docs/C721-CAMERA-BOOKMARK-BOOL-DECODE-PARAMETERS.md").empty() ? 0 : 1, 1);
+    ck("c721 cmake lists policy", slurp("CMakeLists.txt").find("CameraBookmarkBoolDecodePolicy.h") != std::string::npos ? 1 : 0, 1);
+    ck("c721 harness includes policy", slurp("tools/build_manifest_harness.cpp").find("CameraBookmarkBoolDecodePolicy.h") != std::string::npos ? 1 : 0, 1);
+    /* ABI */
+    int64_t v721 = 0;
+    ck("c721 abi const rc", lp_c721_bookmarkbool_constant(1, &v721), LP_OK);
+    ck("c721 abi cycle", v721, 721);
+    ck("c721 abi fields rc", lp_c721_bookmarkbool_constant(3, &v721), LP_OK);
+    ck("c721 abi fields", v721, 9);
+    ck("c721 abi bad", lp_c721_bookmarkbool_constant(99, &v721), LP_INVALID_ARGUMENT);
+    ck("c721 abi null", lp_c721_bookmarkbool_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str721 = nullptr;
+    ck("c721 abi string rc", lp_c721_bookmarkbool_string(2, &str721), LP_OK);
+    cks("c721 abi string val", str721, "camera_bookmark_bool_decode_status");
+    ck("c721 abi string bad", lp_c721_bookmarkbool_string(9, &str721), LP_INVALID_ARGUMENT);
+    int32_t dd721 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c721 abi decision rc", lp_c721_bookmarkbool_decision(k, &dd721), LP_OK);
+      ck("c721 abi decision", dd721, 1); }
+    ck("c721 abi decision bad", lp_c721_bookmarkbool_decision(9, &dd721), LP_INVALID_ARGUMENT);
+    ck("c721 abi plan all", lp_c721_bookmarkbool_plan(1,1,1,1,1,1,1,1,1,1,&dd721), LP_OK);
+    ck("c721 abi plan all val", dd721, 1);
+    ck("c721 abi plan missing", lp_c721_bookmarkbool_plan(1,1,1,1,1,1,1,1,1,0,&dd721), LP_OK);
+    ck("c721 abi plan missing val", dd721, 0);
+    c721.teardown();
+    ck("c721 teardown counters", c721.decodes() + c721.boolAbsent() + c721.skipped() + c721.fallbacks(), 0);
+    ck("c721 torn down", c721.tornDown() ? 1 : 0, 1);
+    cks("c721 status torn", c721.status(), "torn_down");
+    ck("c721 decode after teardown", (long long)c721.decode(bb::appleVectorPayload()).size(), 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
