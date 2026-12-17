@@ -87,6 +87,7 @@
 #include "linkpoint_linux/ReconnectTransientPreservePolicy.h"
 #include "linkpoint_linux/CommerceConfirmationPolicy.h"
 #include "linkpoint_linux/StylusHoverPolicy.h"
+#include "linkpoint_linux/CockpitDragDropPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -10323,6 +10324,121 @@ int main() {
     ck("c702 abi plan all val", dd, 1);
     ck("c702 abi plan missing", lp_c702_stylus_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c702 abi plan missing val", dd, 0);
+  }
+
+
+  {
+    namespace cd = linkpoint::cockpitdrag;
+    auto countText703 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c703 cycle", cd::kCycle, 703);
+    ck("c703 decisions", cd::kDecisions, 4);
+    ck("c703 threshold", cd::kDragThresholdPx, 4);
+    cks("c703 mime", cd::kMimeType, "application/x-linkpoint-inventory-item");
+    cks("c703 status object", cd::kStatusObjectName, "cockpit_drag_drop_status");
+    cks("c703 status key", cd::kStatusKey, "shell.cockpit.drag_drop_status");
+    ck("c703 enabled", cd::dragEnabled(true,false,false)?1:0, 1);
+    ck("c703 not covisible", cd::dragEnabled(false,false,false)?1:0, 0);
+    ck("c703 multiselect off", cd::dragEnabled(true,true,false)?1:0, 0);
+    ck("c703 busy off", cd::dragEnabled(true,false,true)?1:0, 0);
+    ck("c703 threshold under", cd::dragThresholdMet(2,1)?1:0, 0);
+    ck("c703 threshold exact", cd::dragThresholdMet(2,2)?1:0, 1);
+    ck("c703 threshold negative", cd::dragThresholdMet(-4,0)?1:0, 1);
+    cd::Payload obj{"id-1", cd::AssetKind::Object, "Box"};
+    cd::Payload tex{"id-2", cd::AssetKind::Texture, "Tex"};
+    cd::Payload wear{"id-3", cd::AssetKind::Wearable, "Hat"};
+    cd::Payload lm{"id-4", cd::AssetKind::Landmark, "Home"};
+    cd::Payload other{"id-5", cd::AssetKind::Other, "Thing"};
+    cd::Restrictions none;
+    ck("c703 payload valid", obj.valid()?1:0, 1);
+    ck("c703 empty id invalid", cd::Payload{"",cd::AssetKind::Object,"Box"}.valid()?1:0, 0);
+    ck("c703 blank name invalid", cd::Payload{"id",cd::AssetKind::Object,"  \t"}.valid()?1:0, 0);
+    ck("c703 external invalid", cd::Payload{"id",cd::AssetKind::Object,"Box",true}.valid()?1:0, 0);
+    ck("c703 proposed copy", cd::proposedAction(obj,false)==cd::ProposedAction::Copy?1:0, 1);
+    ck("c703 proposed link", cd::proposedAction(lm,true)==cd::ProposedAction::Link?1:0, 1);
+    ck("c703 proposed external ignore", cd::proposedAction(cd::Payload{"id",cd::AssetKind::Object,"Box",true},false)==cd::ProposedAction::Ignore?1:0, 1);
+    ck("c703 move refused", cd::proposedActionAccepted(cd::ProposedAction::Move)?1:0, 0);
+    ck("c703 copy accepted", cd::proposedActionAccepted(cd::ProposedAction::Copy)?1:0, 1);
+    cks("c703 kind key", cd::kindKey(cd::AssetKind::Wearable), "drag.kind.wearable");
+    ck("c703 world rez", cd::worldDropAction(obj,none,false)==cd::WorldAction::Rez?1:0, 1);
+    { cd::Restrictions r; r.rezBlocked=true;
+      ck("c703 world rez rlva", cd::worldDropAction(obj,r,false)==cd::WorldAction::Rejected?1:0, 1); }
+    ck("c703 world texture modify", cd::worldDropAction(tex,none,true)==cd::WorldAction::ApplyTexture?1:0, 1);
+    ck("c703 world texture nomodify", cd::worldDropAction(tex,none,false)==cd::WorldAction::Rejected?1:0, 1);
+    { cd::Restrictions r; r.editBlocked=true;
+      ck("c703 world texture rlva", cd::worldDropAction(tex,r,true)==cd::WorldAction::Rejected?1:0, 1); }
+    ck("c703 world wear", cd::worldDropAction(wear,none,false)==cd::WorldAction::Wear?1:0, 1);
+    { cd::Restrictions r; r.addOutfitBlocked=true;
+      ck("c703 world wear outfit rlva", cd::worldDropAction(wear,r,false)==cd::WorldAction::Rejected?1:0, 1); }
+    { cd::Restrictions r; r.addAttachBlocked=true;
+      ck("c703 world wear attach rlva", cd::worldDropAction(wear,r,false)==cd::WorldAction::Rejected?1:0, 1); }
+    ck("c703 world landmark rejected", cd::worldDropAction(lm,none,true)==cd::WorldAction::Rejected?1:0, 1);
+    ck("c703 world other rejected", cd::worldDropAction(other,none,true)==cd::WorldAction::Rejected?1:0, 1);
+    cks("c703 world key", cd::worldActionKey(cd::WorldAction::ApplyTexture), "drag.world.apply_texture");
+    ck("c703 chat landmark", cd::chatDropAction(lm,none,true,false,false)==cd::ChatAction::InsertLandmarkLink?1:0, 1);
+    ck("c703 chat share", cd::chatDropAction(obj,none,true,true,true)==cd::ChatAction::ConfirmShare?1:0, 1);
+    ck("c703 chat no thread", cd::chatDropAction(obj,none,false,true,true)==cd::ChatAction::Rejected?1:0, 1);
+    ck("c703 chat no transfer", cd::chatDropAction(obj,none,true,false,true)==cd::ChatAction::Rejected?1:0, 1);
+    ck("c703 chat no copy", cd::chatDropAction(obj,none,true,true,false)==cd::ChatAction::Rejected?1:0, 1);
+    { cd::Restrictions r; r.shareBlocked=true;
+      ck("c703 chat share rlva", cd::chatDropAction(obj,r,true,true,true)==cd::ChatAction::Rejected?1:0, 1); }
+    ck("c703 chat invalid rejected", cd::chatDropAction(cd::Payload{"",cd::AssetKind::Landmark,"Home"},none,true,true,true)==cd::ChatAction::Rejected?1:0, 1);
+    cks("c703 chat key", cd::chatActionKey(cd::ChatAction::ConfirmShare), "drag.chat.confirm_share");
+    ck("c703 pending survives", cd::pendingDropSurvives(false,false,false)?1:0, 1);
+    ck("c703 pending disconnect", cd::pendingDropSurvives(true,false,false)?1:0, 0);
+    ck("c703 pending logout", cd::pendingDropSurvives(false,true,false)?1:0, 0);
+    ck("c703 pending switch", cd::pendingDropSurvives(false,false,true)?1:0, 0);
+    ck("c703 keyboard world", cd::keyboardAlternative(cd::WorldAction::Rez).available?1:0, 1);
+    ck("c703 keyboard chat", cd::keyboardAlternative(cd::ChatAction::InsertLandmarkLink).available?1:0, 1);
+    ck("c703 keyboard rejected none", cd::keyboardAlternative(cd::WorldAction::Rejected).available?1:0, 0);
+    { cd::Consumer c;
+      ck("c703 consumer rez", c.onWorldDrop(obj,none,false)==cd::WorldAction::Rez?1:0, 1);
+      ck("c703 consumer rejected", c.onWorldDrop(lm,none,true)==cd::WorldAction::Rejected?1:0, 1);
+      ck("c703 consumer share", c.onChatDrop(obj,none,true,true,true)==cd::ChatAction::ConfirmShare?1:0, 1);
+      ck("c703 consumer pending", c.pending()?1:0, 1);
+      c.onSessionBoundary(false,false,false);
+      ck("c703 pending kept in session", c.pending()?1:0, 1);
+      c.onSessionBoundary(true,false,false);
+      ck("c703 pending cleared disconnect", c.pending()?1:0, 0);
+      ck("c703 counters", c.worldDrops()+c.chatDrops()+c.rejected(), 3);
+      ck("c703 status key present", c.status().find("shell.cockpit.drag_drop_status")!=std::string::npos?1:0, 1);
+      c.teardown();
+      ck("c703 teardown counters", c.worldDrops()+c.chatDrops()+c.rejected(), 0);
+      ck("c703 teardown pending", c.pending()?1:0, 0); }
+    ck("c703 ok703", cd::cockpitDragOk703()?1:0, 1);
+    ck("c703 cmake lists policy", countText703(slurp("CMakeLists.txt"),
+        "CockpitDragDropPolicy.h"), 1);
+    ck("c703 stub includes policy",
+       countText703(slurp("tools/linkpoint_base_stub.cpp"),
+        "#include \"linkpoint_linux/CockpitDragDropPolicy.h\""), 1);
+    ck("c703 harness includes policy",
+       countText703(slurp("tools/build_manifest_harness.cpp"),
+        "#include \"linkpoint_linux/CockpitDragDropPolicy.h\""), 1);
+    ck("c703 doc exists",
+       slurp("docs/C703-COCKPIT-DRAG-DROP-PARAMETERS.md")
+           .empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c703 abi cycle rc", lp_c703_drag_constant(1, &v), LP_OK);
+    ck("c703 abi cycle", v, 703);
+    ck("c703 abi threshold rc", lp_c703_drag_constant(3, &v), LP_OK);
+    ck("c703 abi threshold", v, 4);
+    ck("c703 abi bad", lp_c703_drag_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c703 abi null", lp_c703_drag_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c703 abi string rc", lp_c703_drag_string(2, &str), LP_OK);
+    cks("c703 abi string val", str, "cockpit_drag_drop_status");
+    ck("c703 abi string bad", lp_c703_drag_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c703 abi decision rc", lp_c703_drag_decision(k, &dd), LP_OK);
+      ck("c703 abi decision", dd, 1); }
+    ck("c703 abi decision bad", lp_c703_drag_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c703 abi plan all", lp_c703_drag_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c703 abi plan all val", dd, 1);
+    ck("c703 abi plan missing", lp_c703_drag_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c703 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
