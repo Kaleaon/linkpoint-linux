@@ -96,6 +96,7 @@
 #include "linkpoint_linux/BiometricDismissalGatePolicy.h"
 #include "linkpoint_linux/KickedDisconnectBannerPolicy.h"
 #include "linkpoint_linux/DestinationHealthBadgePolicy.h"
+#include "linkpoint_linux/BiometricPreferencePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -11611,6 +11612,150 @@ int main() {
     ck("c711 abi plan all val", dd, 1);
     ck("c711 abi plan missing", lp_c711_destbadge_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c711 abi plan missing val", dd, 0);
+  }
+
+  {
+    namespace bp = linkpoint::biometricpref;
+    auto countText712 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c712 cycle", bp::kCycle, 712);
+    ck("c712 decisions", bp::kDecisions, 4);
+    ck("c712 default threshold", (long long)bp::kDefaultThresholdLinden, 100);
+    ck("c712 min threshold", (long long)bp::kMinThresholdLinden, 0);
+    ck("c712 max threshold", (long long)bp::kMaxThresholdLinden, 100000);
+    ck("c712 preset count", bp::kThresholdPresetCount, 6);
+    cks("c712 status object", bp::kStatusObjectName, "biometric_preference_status");
+    cks("c712 status key", bp::kStatusKey, "shell.commerce.biometric_preference_status");
+    cks("c712 toggle object", bp::kToggleObjectName, "biometric_payment_confirm_toggle");
+    cks("c712 picker object", bp::kPickerObjectName, "biometric_payment_threshold_picker");
+    cks("c712 enabled key", bp::kEnabledKey, "commerce/biometricPaymentConfirmEnabled");
+    cks("c712 threshold key", bp::kThresholdKey, "commerce/biometricPaymentThresholdLinden");
+    // D-C712-1 clamp/presets
+    ck("c712 clamp low", (long long)bp::clampThreshold(-5), 0);
+    ck("c712 clamp zero", (long long)bp::clampThreshold(0), 0);
+    ck("c712 clamp mid", (long long)bp::clampThreshold(250), 250);
+    ck("c712 clamp max edge", (long long)bp::clampThreshold(100000), 100000);
+    ck("c712 clamp high", (long long)bp::clampThreshold(999999), 100000);
+    const long long presets712[6] = {0, 50, 100, 250, 500, 1000};
+    for (int i = 0; i < 6; i++) {
+      ck("c712 preset value", (long long)bp::kThresholdPresetsLinden[i], presets712[i]);
+      ck("c712 is preset", bp::isPreset(presets712[i]) ? 1 : 0, 1);
+      ck("c712 preset index", bp::presetIndex(presets712[i]), i); }
+    ck("c712 custom not preset", bp::isPreset(123) ? 1 : 0, 0);
+    ck("c712 custom index", bp::presetIndex(123), -1);
+    ck("c712 negative not preset", bp::isPreset(-50) ? 1 : 0, 0);
+    // D-C712-2 evaluate
+    using Cap = bp::Capability; using Dec = bp::Decision;
+    ck("c712 cap available", bp::capabilityAvailable(Cap::Available) ? 1 : 0, 1);
+    ck("c712 cap none", bp::capabilityAvailable(Cap::NoneEnrolled) ? 1 : 0, 0);
+    ck("c712 cap nohw", bp::capabilityAvailable(Cap::NoHardware) ? 1 : 0, 0);
+    ck("c712 cap unavailable", bp::capabilityAvailable(Cap::Unavailable) ? 1 : 0, 0);
+    ck("c712 disabled allows", bp::evaluate(false, 999999, 0, Cap::Available).decision == Dec::AllowDirectly ? 1 : 0, 1);
+    ck("c712 below allows", bp::evaluate(true, 99, 100, Cap::Available).decision == Dec::AllowDirectly ? 1 : 0, 1);
+    ck("c712 at threshold prompts", bp::evaluate(true, 100, 100, Cap::Available).decision == Dec::RequirePrompt ? 1 : 0, 1);
+    ck("c712 above prompts", bp::evaluate(true, 5000, 100, Cap::Available).decision == Dec::RequirePrompt ? 1 : 0, 1);
+    ck("c712 zero gates zero", bp::evaluate(true, 0, 0, Cap::Available).decision == Dec::RequirePrompt ? 1 : 0, 1);
+    ck("c712 zero gates flag", bp::evaluate(true, 0, 0, Cap::Available).gatesEveryPayment ? 1 : 0, 1);
+    ck("c712 nonzero not gates-all", bp::evaluate(true, 0, 100, Cap::Available).gatesEveryPayment ? 1 : 0, 0);
+    ck("c712 negative threshold clamps", bp::evaluate(true, 0, -10, Cap::Available).decision == Dec::RequirePrompt ? 1 : 0, 1);
+    ck("c712 effective threshold", (long long)bp::evaluate(true, 0, 999999, Cap::Available).effectiveThreshold, 100000);
+    ck("c712 huge threshold below allows", bp::evaluate(true, 99999, 999999, Cap::Available).decision == Dec::AllowDirectly ? 1 : 0, 1);
+    auto fb712 = bp::evaluate(true, 100, 100, Cap::NoneEnrolled);
+    ck("c712 fallback none", fb712.decision == Dec::FallbackUnavailable ? 1 : 0, 1);
+    ck("c712 fallback carries cap", fb712.capability == Cap::NoneEnrolled ? 1 : 0, 1);
+    ck("c712 fallback nohw", bp::evaluate(true, 100, 100, Cap::NoHardware).decision == Dec::FallbackUnavailable ? 1 : 0, 1);
+    ck("c712 fallback unavailable", bp::evaluate(true, 100, 100, Cap::Unavailable).decision == Dec::FallbackUnavailable ? 1 : 0, 1);
+    ck("c712 disabled incapable allows", bp::evaluate(false, 100, 100, Cap::NoneEnrolled).decision == Dec::AllowDirectly ? 1 : 0, 1);
+    ck("c712 below incapable allows", bp::evaluate(true, 50, 100, Cap::NoneEnrolled).decision == Dec::AllowDirectly ? 1 : 0, 1);
+    // D-C712-3 load/save seam (Apple 1448 vectors)
+    bp::Store store712;
+    auto initial712 = bp::load(store712);
+    ck("c712 unwritten disabled", initial712.enabled ? 1 : 0, 0);
+    ck("c712 unwritten threshold", (long long)initial712.thresholdLinden, 100);
+    auto persisted712 = bp::save(bp::Preference{true, 250}, store712);
+    ck("c712 persisted enabled", persisted712.enabled ? 1 : 0, 1);
+    ck("c712 persisted threshold", (long long)persisted712.thresholdLinden, 250);
+    auto saved712 = bp::load(store712);
+    ck("c712 roundtrip enabled", saved712.enabled ? 1 : 0, 1);
+    ck("c712 roundtrip threshold", (long long)saved712.thresholdLinden, 250);
+    ck("c712 roundtrip equal", saved712 == persisted712 ? 1 : 0, 1);
+    bp::save(bp::Preference{true, 999999}, store712);
+    ck("c712 write clamps stored", (long long)store712.thresholdLinden.value_or(-1), 100000);
+    ck("c712 write clamps loaded", (long long)bp::load(store712).thresholdLinden, 100000);
+    bp::save(bp::Preference{false, -5}, store712);
+    ck("c712 write clamps low", (long long)bp::load(store712).thresholdLinden, 0);
+    ck("c712 saved disabled", bp::load(store712).enabled ? 1 : 0, 0);
+    bp::Store raw712; raw712.enabled = true; raw712.thresholdLinden = 999999;
+    ck("c712 read clamps", (long long)bp::load(raw712).thresholdLinden, 100000);
+    bp::Store corrupt712; corrupt712.corruptEnabled = true;
+    corrupt712.corruptThreshold = true; corrupt712.enabled = true;
+    corrupt712.thresholdLinden = 5;
+    ck("c712 corrupt disabled", bp::load(corrupt712).enabled ? 1 : 0, 0);
+    ck("c712 corrupt threshold default", (long long)bp::load(corrupt712).thresholdLinden, 100);
+    bp::save(bp::Preference{true, 100}, corrupt712);
+    ck("c712 save clears corrupt", corrupt712.corruptEnabled || corrupt712.corruptThreshold ? 1 : 0, 0);
+    // D-C712-4 consumer
+    bp::Consumer c712;
+    ck("c712 consumer default off", c712.preference().enabled ? 1 : 0, 0);
+    ck("c712 consumer default threshold", (long long)c712.preference().thresholdLinden, 100);
+    c712.setEnabled(true);
+    ck("c712 toggle on", c712.preference().enabled ? 1 : 0, 1);
+    ck("c712 toggle counter", c712.toggles(), 1);
+    c712.setThreshold(999999);
+    ck("c712 picker clamps", (long long)c712.preference().thresholdLinden, 100000);
+    ck("c712 picker counter", c712.pickerWrites(), 1);
+    c712.setThreshold(250);
+    ck("c712 picker preset", (long long)c712.preference().thresholdLinden, 250);
+    ck("c712 consumer prompt", c712.evaluatePayment(250, Cap::Available).decision == Dec::RequirePrompt ? 1 : 0, 1);
+    ck("c712 prompted counter", c712.prompted(), 1);
+    ck("c712 consumer allow", c712.evaluatePayment(10, Cap::Available).decision == Dec::AllowDirectly ? 1 : 0, 1);
+    ck("c712 allowed counter", c712.allowed(), 1);
+    ck("c712 consumer fallback", c712.evaluatePayment(300, Cap::NoHardware).decision == Dec::FallbackUnavailable ? 1 : 0, 1);
+    ck("c712 fallback counter", c712.fallbacks(), 1);
+    bp::Store cstore712;
+    c712.saveTo(cstore712);
+    ck("c712 consumer save counter", c712.saves(), 1);
+    bp::Consumer c712b;
+    auto loaded712 = c712b.loadFrom(cstore712);
+    ck("c712 consumer load counter", c712b.loads(), 1);
+    ck("c712 consumer loaded enabled", loaded712.enabled ? 1 : 0, 1);
+    ck("c712 consumer loaded threshold", (long long)loaded712.thresholdLinden, 250);
+    ck("c712 status key", c712.status().find("shell.commerce.biometric_preference_status") != std::string::npos ? 1 : 0, 1);
+    ck("c712 status on", c712.status().find(":on/250/") != std::string::npos ? 1 : 0, 1);
+    c712.teardown();
+    ck("c712 teardown off", c712.preference().enabled ? 1 : 0, 0);
+    ck("c712 teardown threshold", (long long)c712.preference().thresholdLinden, 100);
+    ck("c712 teardown counters", c712.prompted() + c712.allowed() + c712.fallbacks(), 0);
+    ck("c712 torn down", c712.tornDown() ? 1 : 0, 1);
+    ck("c712 ok712", bp::biometricPreferenceOk712() ? 1 : 0, 1);
+    ck("c712 cmake lists policy", countText712(slurp("CMakeLists.txt"), "BiometricPreferencePolicy.h"), 1);
+    ck("c712 stub includes policy", countText712(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/BiometricPreferencePolicy.h\""), 1);
+    ck("c712 harness includes policy", countText712(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/BiometricPreferencePolicy.h\""), 1);
+    ck("c712 doc exists", slurp("docs/C712-BIOMETRIC-PREFERENCE-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v712 = 0;
+    ck("c712 abi cycle rc", lp_c712_biopref_constant(1, &v712), LP_OK);
+    ck("c712 abi cycle", v712, 712);
+    ck("c712 abi decisions rc", lp_c712_biopref_constant(2, &v712), LP_OK);
+    ck("c712 abi decisions", v712, 4);
+    ck("c712 abi threshold rc", lp_c712_biopref_constant(3, &v712), LP_OK);
+    ck("c712 abi threshold", v712, 100);
+    ck("c712 abi bad", lp_c712_biopref_constant(99, &v712), LP_INVALID_ARGUMENT);
+    ck("c712 abi null", lp_c712_biopref_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str712 = nullptr;
+    ck("c712 abi string rc", lp_c712_biopref_string(2, &str712), LP_OK);
+    cks("c712 abi string val", str712, "biometric_preference_status");
+    ck("c712 abi string bad", lp_c712_biopref_string(9, &str712), LP_INVALID_ARGUMENT);
+    int32_t dd712 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c712 abi decision rc", lp_c712_biopref_decision(k, &dd712), LP_OK);
+      ck("c712 abi decision", dd712, 1); }
+    ck("c712 abi decision bad", lp_c712_biopref_decision(9, &dd712), LP_INVALID_ARGUMENT);
+    ck("c712 abi plan all", lp_c712_biopref_plan(1,1,1,1,1,1,1,1,1,1,&dd712), LP_OK);
+    ck("c712 abi plan all val", dd712, 1);
+    ck("c712 abi plan missing", lp_c712_biopref_plan(1,1,1,1,1,1,1,1,1,0,&dd712), LP_OK);
+    ck("c712 abi plan missing val", dd712, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
