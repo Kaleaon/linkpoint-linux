@@ -88,6 +88,7 @@
 #include "linkpoint_linux/CommerceConfirmationPolicy.h"
 #include "linkpoint_linux/StylusHoverPolicy.h"
 #include "linkpoint_linux/CockpitDragDropPolicy.h"
+#include "linkpoint_linux/ToggleSelectionSemanticsPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -10439,6 +10440,122 @@ int main() {
     ck("c703 abi plan all val", dd, 1);
     ck("c703 abi plan missing", lp_c703_drag_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c703 abi plan missing val", dd, 0);
+  }
+
+  {
+    namespace ts = linkpoint::togglesemantics;
+    auto countText704 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c704 cycle", ts::kCycle, 704);
+    ck("c704 decisions", ts::kDecisions, 4);
+    ck("c704 audited", ts::kAuditedControls, 21);
+    ck("c704 findings", ts::kFindings, 22);
+    ck("c704 window back", ts::kAuditWindowBack, 90);
+    ck("c704 window fwd", ts::kAuditWindowForward, 45);
+    cks("c704 status object", ts::kStatusObjectName, "toggle_selection_semantics_status");
+    cks("c704 status key", ts::kStatusKey, "shell.a11y.toggle_selection_status");
+    ck("c704 menu channel", ts::requiredChannel(ts::Kind::MenuToggle)==ts::Channel::Selected?1:0, 1);
+    ck("c704 minimap channel", ts::requiredChannel(ts::Kind::MinimapToggle)==ts::Channel::Selected?1:0, 1);
+    ck("c704 variant channel", ts::requiredChannel(ts::Kind::VariantButton)==ts::Channel::Selected?1:0, 1);
+    ck("c704 icon channel", ts::requiredChannel(ts::Kind::IconToggle)==ts::Channel::Checked?1:0, 1);
+    ck("c704 switch channel", ts::requiredChannel(ts::Kind::SwitchRow)==ts::Channel::Checked?1:0, 1);
+    ck("c704 expander channel", ts::requiredChannel(ts::Kind::ExpanderRow)==ts::Channel::Expanded?1:0, 1);
+    ck("c704 attach channel", ts::requiredChannel(ts::Kind::AttachButton)==ts::Channel::EnabledOnly?1:0, 1);
+    ck("c704 menu role", ts::requiredRole(ts::Kind::MenuToggle)==ts::Role::MenuItem?1:0, 1);
+    ck("c704 expander role", ts::requiredRole(ts::Kind::ExpanderRow)==ts::Role::Button?1:0, 1);
+    ck("c704 switch role", ts::requiredRole(ts::Kind::SwitchRow)==ts::Role::Switch?1:0, 1);
+    cks("c704 kind key", ts::kindKey(ts::Kind::SwitchRow), "a11y.toggle.switch");
+    { ts::Control c{ts::Kind::MenuToggle,true,true,"",true,false}; auto e=ts::exposurePlan(c);
+      ck("c704 menu expose selected", e.exposeSelected?1:0, 1);
+      ck("c704 menu selected on", e.selected?1:0, 1);
+      ck("c704 menu no checked", e.exposeChecked?1:0, 0);
+      ck("c704 glyph hidden", e.decorativeGlyphHidden?1:0, 1);
+      ck("c704 menu constant emphasis", e.constantEmphasis?1:0, 1); }
+    { ts::Control c{ts::Kind::MinimapToggle,false,true,"",false,false}; auto e=ts::exposurePlan(c);
+      ck("c704 minimap selected off", e.selected?1:0, 0);
+      ck("c704 minimap expose", e.exposeSelected?1:0, 1); }
+    { ts::Control c{ts::Kind::IconToggle,true,true,"",false,false}; auto e=ts::exposurePlan(c);
+      ck("c704 icon checked", e.exposeChecked&&e.checked?1:0, 1);
+      ck("c704 icon no selected", e.exposeSelected?1:0, 0); }
+    { ts::Control c{ts::Kind::SwitchRow,true,true,"Always run",false,false}; auto e=ts::exposurePlan(c);
+      ck("c704 switch checked", e.exposeChecked&&e.checked?1:0, 1);
+      cks("c704 switch name", e.accessibleName.c_str(), "Always run"); }
+    { ts::Control c{ts::Kind::SwitchRow,false,true,"  ",false,false}; auto e=ts::exposurePlan(c);
+      ck("c704 blank switch no name", e.accessibleName.empty()?1:0, 1);
+      ck("c704 switch unchecked", e.checked?1:0, 0); }
+    { ts::Control c{ts::Kind::ExpanderRow,true,true,"Sound",false,false}; auto e=ts::exposurePlan(c);
+      ck("c704 expander expanded", e.exposeExpanded&&e.expanded?1:0, 1);
+      ck("c704 expander button role", e.role==ts::Role::Button?1:0, 1); }
+    { ts::Control c{ts::Kind::AttachButton,false,false,"",false,true}; auto e=ts::exposurePlan(c);
+      ck("c704 attach no selected", e.exposeSelected?1:0, 0);
+      ck("c704 attach no checked", e.exposeChecked?1:0, 0);
+      ck("c704 attach constant emphasis", e.constantEmphasis?1:0, 1); }
+    { ts::AsBuilt b; b.checkGlyphOnly=true;
+      ck("c704 audit glyph only", ts::audit(b).visualOnlyState?1:0, 1); }
+    { ts::AsBuilt b; b.exposesSelected=true; b.checkGlyphOnly=true;
+      ck("c704 audit glyph+selected clean", ts::audit(b).clean()?1:0, 1); }
+    { ts::AsBuilt b; b.kind=ts::Kind::VariantButton; b.variantSwapOnly=true;
+      ck("c704 audit variant only", ts::audit(b).visualOnlyState?1:0, 1); }
+    { ts::AsBuilt b; b.kind=ts::Kind::IconToggle; b.tintSwapOnly=true;
+      ck("c704 audit tint only", ts::audit(b).visualOnlyState?1:0, 1); }
+    { ts::AsBuilt b; b.kind=ts::Kind::IconToggle; b.exposesChecked=true; b.tintSwapOnly=true;
+      ck("c704 audit tint+checked clean", ts::audit(b).clean()?1:0, 1); }
+    { ts::AsBuilt b; b.kind=ts::Kind::SwitchRow; b.exposesChecked=true;
+      ck("c704 audit unlabelled switch", ts::audit(b).unlabelledSwitch?1:0, 1);
+      ck("c704 audit switch count", ts::audit(b).count(), 1); }
+    { ts::AsBuilt b; b.kind=ts::Kind::SwitchRow; b.exposesChecked=true; b.hasAccessibleName=true;
+      ck("c704 audit labelled switch clean", ts::audit(b).clean()?1:0, 1); }
+    { ts::AsBuilt b; b.kind=ts::Kind::ExpanderRow; b.exposesExpanded=true;
+      ck("c704 audit roleless row", ts::audit(b).rolelessClickable?1:0, 1); }
+    { ts::AsBuilt b; b.kind=ts::Kind::ExpanderRow; b.exposesExpanded=true; b.hasRole=true;
+      ck("c704 audit roled row clean", ts::audit(b).clean()?1:0, 1); }
+    { ts::AsBuilt b; b.kind=ts::Kind::AttachButton; b.emphasisSwapsWithEnabled=true;
+      ck("c704 audit attach emphasis", ts::audit(b).emphasisDuplicatesEnabled?1:0, 1); }
+    { ts::AsBuilt b; b.kind=ts::Kind::AttachButton;
+      ck("c704 audit attach clean", ts::audit(b).clean()?1:0, 1); }
+    ck("c704 window 75 above", ts::semanticsWithinAuditWindow(75,-1)?1:0, 1);
+    ck("c704 window 90 above", ts::semanticsWithinAuditWindow(90,-1)?1:0, 1);
+    ck("c704 window 91 above", ts::semanticsWithinAuditWindow(91,-1)?1:0, 0);
+    ck("c704 window 45 below", ts::semanticsWithinAuditWindow(-1,45)?1:0, 1);
+    ck("c704 window 46 below", ts::semanticsWithinAuditWindow(-1,46)?1:0, 0);
+    ck("c704 window none", ts::semanticsWithinAuditWindow(-1,-1)?1:0, 0);
+    { ts::Consumer c; ts::AsBuilt bad; bad.checkGlyphOnly=true;
+      ck("c704 consumer audit finding", c.onAudit(bad).count(), 1);
+      ts::AsBuilt good; good.exposesSelected=true;
+      ck("c704 consumer audit clean", c.onAudit(good).count(), 0);
+      ts::Control m{ts::Kind::MenuToggle,true,true,"",true,false};
+      ck("c704 consumer expose", c.onExpose(m).selected?1:0, 1);
+      ck("c704 consumer counters", c.audited()+c.findings()+c.exposed(), 4);
+      ck("c704 consumer status", c.status().find("shell.a11y.toggle_selection_status")!=std::string::npos?1:0, 1);
+      c.teardown();
+      ck("c704 teardown counters", c.audited()+c.findings()+c.exposed(), 0); }
+    ck("c704 ok704", ts::toggleSemanticsOk704()?1:0, 1);
+    ck("c704 cmake lists policy", countText704(slurp("CMakeLists.txt"), "ToggleSelectionSemanticsPolicy.h"), 1);
+    ck("c704 stub includes policy", countText704(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/ToggleSelectionSemanticsPolicy.h\""), 1);
+    ck("c704 harness includes policy", countText704(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/ToggleSelectionSemanticsPolicy.h\""), 1);
+    ck("c704 doc exists", slurp("docs/C704-TOGGLE-SELECTION-SEMANTICS-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c704 abi cycle rc", lp_c704_toggle_constant(1, &v), LP_OK);
+    ck("c704 abi cycle", v, 704);
+    ck("c704 abi audited rc", lp_c704_toggle_constant(3, &v), LP_OK);
+    ck("c704 abi audited", v, 21);
+    ck("c704 abi bad", lp_c704_toggle_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c704 abi null", lp_c704_toggle_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c704 abi string rc", lp_c704_toggle_string(2, &str), LP_OK);
+    cks("c704 abi string val", str, "toggle_selection_semantics_status");
+    ck("c704 abi string bad", lp_c704_toggle_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c704 abi decision rc", lp_c704_toggle_decision(k, &dd), LP_OK);
+      ck("c704 abi decision", dd, 1); }
+    ck("c704 abi decision bad", lp_c704_toggle_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c704 abi plan all", lp_c704_toggle_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c704 abi plan all val", dd, 1);
+    ck("c704 abi plan missing", lp_c704_toggle_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c704 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
