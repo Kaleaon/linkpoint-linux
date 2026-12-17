@@ -217,6 +217,7 @@
 #include "linkpoint_linux/FindOriginalPolicy.h"
 #include "linkpoint_linux/TeleportRecoveryPolicy.h"
 #include "linkpoint_linux/MediaVramPolicy.h"
+#include "linkpoint_linux/StagedSoundClearPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54708,3 +54709,8 @@ LpStatus lp_c693_mediavram_constant(int32_t index,int64_t*out){if(!out)return LP
 LpStatus lp_c693_mediavram_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/MediaVramPolicy.h","docs/C693-MEDIA-VRAM-PARAMETERS.md","media_vram_dock","shell.media.vram_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c693_mediavram_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::mediavram;switch(kind){case 0:{*out=mediaVramOk693()?1:0;return LP_OK;}case 1:{*out=(maxMediaDimension(Tier::Constrained)==256&&maxMediaDimension(Tier::Standard)==1024&&maxMediaDimension(Tier::HighEnd)==2048&&frameQueueMaxBytes(Tier::Constrained)<frameQueueMaxBytes(Tier::Standard))?1:0;return LP_OK;}case 2:{FrameQueue q(Tier::Constrained,64);q.setBudget(2148);bool a=q.submit({"a",1024,1})&&q.submit({"b",1024,2})&&q.submit({"c",1024,3});auto d=q.drain();*out=(a&&d.size()==2&&d[0].tag==2&&d[1].tag==3&&q.bytesUsed()==0)?1:0;return LP_OK;}case 3:{Consumer c;c.upsert({"bound",100,0,true});c.upsert({"idle",100,0,false});auto g=c.trim(Trim::Aggressive,true,1000,100000);*out=(g.size()==1&&g[0]=="idle"&&c.entries()==1)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c693_mediavram_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c694_stagedclear_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,694,4,1};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c694_stagedclear_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/StagedSoundClearPolicy.h","docs/C694-STAGED-SOUND-CLEAR-PARAMETERS.md","staged_sound_clear_dock","shell.sound.staged_clear_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c694_stagedclear_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::stagedclear;switch(kind){case 0:{*out=stagedClearOk694()?1:0;return LP_OK;}case 1:{*out=(kClearStagedAwaitDefault&&!kGridSwitchAwaitDefault&&preserveInUse(false)&&!preserveInUse(true)&&hostClearPlan().clearOwners()==1)?1:0;return LP_OK;}case 2:{*out=(executionMode(true,true)==Mode::Inline&&executionMode(true,false)==Mode::SubmitAwait&&executionMode(false,true)==Mode::SubmitNoWait)?1:0;return LP_OK;}case 3:{Consumer c;c.stage(512);auto m=c.clearStaged(true,false,7);c.gridSwitch();*out=(m==Mode::SubmitAwait&&c.stagedBytesUsed()==0&&c.overviewSoundsBytes()==0&&c.switches()==1)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c694_stagedclear_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}

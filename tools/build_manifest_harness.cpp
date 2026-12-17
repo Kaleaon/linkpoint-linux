@@ -78,6 +78,7 @@
 #include "linkpoint_linux/FindOriginalPolicy.h"
 #include "linkpoint_linux/TeleportRecoveryPolicy.h"
 #include "linkpoint_linux/MediaVramPolicy.h"
+#include "linkpoint_linux/StagedSoundClearPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -8796,6 +8797,121 @@ int main() {
     ck("c693 abi plan all val", dd, 1);
     ck("c693 abi plan missing", lp_c693_mediavram_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c693 abi plan missing val", dd, 0);
+  }
+
+  { namespace sc = linkpoint::stagedclear;
+    auto countText694 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c694 cycle", sc::kCycle, 694);
+    ck("c694 decisions", sc::kDecisions, 4);
+    cks("c694 dock", sc::kDockObjectName, "staged_sound_clear_dock");
+    cks("c694 label", sc::kLabelKey, "sound.staged_clear.title");
+    cks("c694 status", sc::kStatusKey, "shell.sound.staged_clear_status");
+    cks("c694 shortcut", sc::kFocusShortcut, "Alt+S");
+    cks("c694 staged dir", sc::kStagedDirName, "sound_stage");
+    cks("c694 staged suffix", sc::kStagedSuffix, ".ogg");
+    ck("c694 clear await default", sc::kClearStagedAwaitDefault?1:0, 1);
+    ck("c694 switch await default", sc::kGridSwitchAwaitDefault?1:0, 0);
+    ck("c694 preserve in place", sc::preserveInUse(false)?1:0, 1);
+    ck("c694 preserve switch", sc::preserveInUse(true)?1:0, 0);
+    { auto p = sc::hostClearPlan();
+      ck("c694 host stops preview", p.stopPreview?1:0, 1);
+      ck("c694 host no duplicate clear", p.hostCallsClear?1:0, 0);
+      ck("c694 cache layer clears", p.cacheLayerClears?1:0, 1);
+      ck("c694 single clear owner", p.clearOwners(), 1); }
+    ck("c694 io flag", sc::isIoThread(true,false)?1:0, 1);
+    ck("c694 io last worker", sc::isIoThread(false,true)?1:0, 1);
+    ck("c694 io neither", sc::isIoThread(false,false)?1:0, 0);
+    ck("c694 io both", sc::isIoThread(true,true)?1:0, 1);
+    ck("c694 mode inline", (int)sc::executionMode(true,true), (int)sc::Mode::Inline);
+    ck("c694 mode submit await", (int)sc::executionMode(true,false), (int)sc::Mode::SubmitAwait);
+    ck("c694 mode no wait", (int)sc::executionMode(false,false), (int)sc::Mode::SubmitNoWait);
+    ck("c694 mode no wait on io", (int)sc::executionMode(false,true), (int)sc::Mode::SubmitNoWait);
+    ck("c694 records worker", sc::recordsWorker(false)?1:0, 1);
+    ck("c694 no record caller", sc::recordsWorker(true)?1:0, 0);
+    ck("c694 flag restored nested", sc::flagAfterRun(true)?1:0, 1);
+    ck("c694 flag cleared", sc::flagAfterRun(false)?1:0, 0);
+    ck("c694 rejected cleans", sc::clearsPending(sc::Failure::Rejected,true,true,false,false)?1:0, 1);
+    ck("c694 rejected started cleans", sc::clearsPending(sc::Failure::Rejected,true,true,true,false)?1:0, 1);
+    ck("c694 rejected no preserve", sc::clearsPending(sc::Failure::Rejected,false,true,false,false)?1:0, 0);
+    ck("c694 rejected gen mismatch", sc::clearsPending(sc::Failure::Rejected,true,false,false,false)?1:0, 0);
+    ck("c694 interrupt cancelled unstarted", sc::clearsPending(sc::Failure::Interrupted,true,true,false,true)?1:0, 1);
+    ck("c694 interrupt cancel failed", sc::clearsPending(sc::Failure::Interrupted,true,true,false,false)?1:0, 0);
+    ck("c694 interrupt started kept", sc::clearsPending(sc::Failure::Interrupted,true,true,true,true)?1:0, 0);
+    ck("c694 cancelled unstarted", sc::clearsPending(sc::Failure::Cancelled,true,true,false,false)?1:0, 1);
+    ck("c694 cancelled started kept", sc::clearsPending(sc::Failure::Cancelled,true,true,true,false)?1:0, 0);
+    ck("c694 execution cleans", sc::clearsPending(sc::Failure::Execution,true,true,true,false)?1:0, 1);
+    ck("c694 execution no preserve", sc::clearsPending(sc::Failure::Execution,false,true,true,false)?1:0, 0);
+    ck("c694 interrupt flag restored", sc::restoresInterruptFlag(sc::Failure::Interrupted)?1:0, 1);
+    ck("c694 rejected no flag", sc::restoresInterruptFlag(sc::Failure::Rejected)?1:0, 0);
+    ck("c694 cancel never interrupts", sc::cancelMayInterruptRunning()?1:0, 0);
+    { sc::Consumer c; c.stage(256); c.stage(128);
+      ck("c694 staged bytes", (long long)c.stagedBytesUsed(), 384);
+      auto m = c.clearStaged(true, false, 1);
+      ck("c694 awaited mode", (int)m, (int)sc::Mode::SubmitAwait);
+      ck("c694 awaited bytes zero", (long long)c.stagedBytesUsed(), 0);
+      ck("c694 overview zero immediate", (long long)c.overviewSoundsBytes(), 0);
+      ck("c694 pending done", c.pendingGeneration()?1:0, 0);
+      ck("c694 clears count", c.clears(), 1);
+      c.gridSwitch();
+      ck("c694 switch no orphans", (long long)c.stagedBytesUsed(), 0);
+      ck("c694 switches", c.switches(), 1); }
+    { sc::Consumer c; c.stage(512);
+      auto m = c.clearStaged(true, true, 2);
+      ck("c694 inline mode", (int)m, (int)sc::Mode::Inline);
+      ck("c694 inline bytes zero", (long long)c.stagedBytesUsed(), 0); }
+    { sc::Consumer c; c.stage(180);
+      auto m = c.clearStaged(false, false, 3);
+      ck("c694 no-wait mode", (int)m, (int)sc::Mode::SubmitNoWait);
+      ck("c694 no-wait bytes remain", (long long)c.stagedBytesUsed(), 180);
+      ck("c694 pending armed", c.pendingGeneration() && *c.pendingGeneration()==3 ?1:0, 1);
+      ck("c694 queued runs", c.runQueuedTask()?1:0, 1);
+      ck("c694 queued bytes zero", (long long)c.stagedBytesUsed(), 0);
+      ck("c694 queued runs once", c.runQueuedTask()?1:0, 0); }
+    { sc::Consumer c; c.stage(180); c.clearStaged(false, false, 4);
+      c.onFailure(sc::Failure::Interrupted, 4, false, true);
+      ck("c694 failure pending cleared", c.pendingGeneration()?1:0, 0);
+      ck("c694 pending cleared count", c.pendingCleared(), 1);
+      ck("c694 failures count", c.failures(), 1);
+      ck("c694 failure bytes remain", (long long)c.stagedBytesUsed(), 180); }
+    { sc::Consumer c; c.stage(180); c.clearStaged(false, false, 5);
+      c.onFailure(sc::Failure::Interrupted, 99, false, true);
+      ck("c694 newer gen not clobbered", c.pendingGeneration() && *c.pendingGeneration()==5 ?1:0, 1);
+      ck("c694 mismatch no clear count", c.pendingCleared(), 0); }
+    { sc::Consumer c; c.stage(64); c.clearStaged(true, false, 6);
+      ck("c694 status prefix", c.status().rfind("shell.sound.staged_clear_status:", 0) == 0 ? 1 : 0, 1);
+      c.stage(10); c.teardown();
+      ck("c694 teardown bytes", (long long)c.stagedBytesUsed(), 0);
+      ck("c694 teardown pending", c.pendingGeneration()?1:0, 0); }
+    ck("c694 ok694", sc::stagedClearOk694()?1:0, 1);
+    ck("c694 cmake lists policy", countText694(slurp("CMakeLists.txt"), "StagedSoundClearPolicy.h"), 1);
+    ck("c694 stub includes policy", countText694(slurp("tools/linkpoint_base_stub.cpp"),
+       "#include \"linkpoint_linux/StagedSoundClearPolicy.h\""), 1);
+    ck("c694 harness includes policy", countText694(slurp("tools/build_manifest_harness.cpp"),
+       "#include \"linkpoint_linux/StagedSoundClearPolicy.h\""), 1);
+    ck("c694 doc exists", slurp("docs/C694-STAGED-SOUND-CLEAR-PARAMETERS.md").empty()?0:1, 1);
+    int64_t v = 0;
+    ck("c694 abi cycle rc", lp_c694_stagedclear_constant(1, &v), LP_OK);
+    ck("c694 abi cycle", v, 694);
+    ck("c694 abi await rc", lp_c694_stagedclear_constant(3, &v), LP_OK);
+    ck("c694 abi await default", v, 1);
+    ck("c694 abi bad", lp_c694_stagedclear_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c694 abi null", lp_c694_stagedclear_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c694 abi string rc", lp_c694_stagedclear_string(2, &str), LP_OK);
+    cks("c694 abi string val", str, "staged_sound_clear_dock");
+    ck("c694 abi string bad", lp_c694_stagedclear_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c694 abi decision rc", lp_c694_stagedclear_decision(k, &dd), LP_OK);
+      ck("c694 abi decision", dd, 1); }
+    ck("c694 abi decision bad", lp_c694_stagedclear_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c694 abi plan all", lp_c694_stagedclear_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c694 abi plan all val", dd, 1);
+    ck("c694 abi plan missing", lp_c694_stagedclear_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c694 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
