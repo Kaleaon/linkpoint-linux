@@ -95,6 +95,7 @@
 #include "linkpoint_linux/ConferenceChatAnnouncerPolicy.h"
 #include "linkpoint_linux/BiometricDismissalGatePolicy.h"
 #include "linkpoint_linux/KickedDisconnectBannerPolicy.h"
+#include "linkpoint_linux/DestinationHealthBadgePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -11456,6 +11457,160 @@ int main() {
     ck("c710 abi plan all val", dd, 1);
     ck("c710 abi plan missing", lp_c710_kickbanner_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c710 abi plan missing val", dd, 0);
+  }
+
+
+  {
+    namespace db = linkpoint::desthealthbadge;
+    auto countText711 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c711 cycle", db::kCycle, 711);
+    ck("c711 decisions", db::kDecisions, 4);
+    ck("c711 max age", (long long)db::kMaxAgeMs, 120000);
+    cks("c711 status object", db::kStatusObjectName, "destination_health_badge_status");
+    cks("c711 status key", db::kStatusKey, "shell.teleport.destination_health_badge_status");
+    cks("c711 badge object", db::kBadgeObjectName, "teleport-region-health-badge");
+    ck("c711 pad h", db::kPaddingHPx, 8);
+    ck("c711 pad v", db::kPaddingVPx, 3);
+    // D-C711-1 held-map verdict
+    db::HeldMapBlock on; on.region = "Ahern";
+    on.presenceKnown = true; on.regionOnline = true;
+    ck("c711 online", db::healthFor("Ahern", on) == db::Verdict::Online ? 1 : 0, 1);
+    ck("c711 trimmed region", db::healthFor(" Ahern ", on) == db::Verdict::Online ? 1 : 0, 1);
+    auto off = on; off.regionOnline = false;
+    ck("c711 offline", db::healthFor("Ahern", off) == db::Verdict::Offline ? 1 : 0, 1);
+    ck("c711 no block unknown", db::healthFor("Ahern", std::nullopt) == db::Verdict::Unknown ? 1 : 0, 1);
+    ck("c711 blank unknown", db::healthFor("  ", on) == db::Verdict::Unknown ? 1 : 0, 1);
+    ck("c711 mismatch unknown", db::healthFor("Other", on) == db::Verdict::Unknown ? 1 : 0, 1);
+    auto nopres = on; nopres.presenceKnown = false;
+    ck("c711 no presence unknown", db::healthFor("Ahern", nopres) == db::Verdict::Unknown ? 1 : 0, 1);
+    auto edge = on; edge.ageMs = 120000;
+    ck("c711 fresh edge", db::healthFor("Ahern", edge) == db::Verdict::Online ? 1 : 0, 1);
+    auto stale = on; stale.ageMs = 120001;
+    ck("c711 stale unknown", db::healthFor("Ahern", stale) == db::Verdict::Unknown ? 1 : 0, 1);
+    auto neg = on; neg.ageMs = -1;
+    ck("c711 negative age unknown", db::healthFor("Ahern", neg) == db::Verdict::Unknown ? 1 : 0, 1);
+    auto crowded = on; crowded.agentCount = 99999;
+    ck("c711 never full from map", db::healthFor("Ahern", crowded) == db::Verdict::Online ? 1 : 0, 1);
+    ck("c711 fresh fn", db::fresh(on) ? 1 : 0, 1);
+    ck("c711 stale fn", db::fresh(stale) ? 1 : 0, 0);
+    ck("c711 isBlank", db::isBlank(" \t") ? 1 : 0, 1);
+    cks("c711 trim", db::trim(" Ahern ").c_str(), "Ahern");
+    // D-C711-2 badge plan
+    ck("c711 shows online", db::showsDestinationBadge(db::Verdict::Online) ? 1 : 0, 1);
+    ck("c711 shows full", db::showsDestinationBadge(db::Verdict::Full) ? 1 : 0, 1);
+    ck("c711 shows offline", db::showsDestinationBadge(db::Verdict::Offline) ? 1 : 0, 1);
+    ck("c711 hides unknown", db::showsDestinationBadge(db::Verdict::Unknown) ? 1 : 0, 0);
+    ck("c711 hides clientoffline", db::showsDestinationBadge(db::Verdict::ClientOffline) ? 1 : 0, 0);
+    ck("c711 hides unreachable", db::showsDestinationBadge(db::Verdict::Unreachable) ? 1 : 0, 0);
+    auto bp = db::badgePlan(db::Verdict::Online);
+    ck("c711 plan shown", bp.shown ? 1 : 0, 1);
+    cks("c711 plan icon", bp.icon.c_str(), "check-circle");
+    cks("c711 plan label", bp.labelKey.c_str(), "teleport.region.health.online");
+    cks("c711 plan tint", bp.tint.c_str(), "green");
+    ck("c711 icon plus label", bp.iconPlusLabel ? 1 : 0, 1);
+    ck("c711 never colour alone", bp.colourAlone ? 1 : 0, 0);
+    ck("c711 not focusable", bp.focusable ? 1 : 0, 0);
+    ck("c711 plan pad h", bp.paddingH, 8);
+    ck("c711 plan pad v", bp.paddingV, 3);
+    auto bf = db::badgePlan(db::Verdict::Full);
+    cks("c711 full icon", bf.icon.c_str(), "users");
+    cks("c711 full label", bf.labelKey.c_str(), "teleport.region.health.full");
+    cks("c711 full tint", bf.tint.c_str(), "orange");
+    auto bo = db::badgePlan(db::Verdict::Offline);
+    cks("c711 offline icon", bo.icon.c_str(), "alert-triangle");
+    cks("c711 offline label", bo.labelKey.c_str(), "teleport.region.health.offline");
+    cks("c711 offline tint", bo.tint.c_str(), "red");
+    auto bu = db::badgePlan(db::Verdict::Unknown);
+    ck("c711 unknown hidden", bu.shown ? 1 : 0, 0);
+    ck("c711 unknown no icon", bu.icon.empty() ? 1 : 0, 1);
+    ck("c711 unknown no label", bu.labelKey.empty() ? 1 : 0, 1);
+    cks("c711 unknown tint", bu.tint.c_str(), "secondary");
+    cks("c711 labelkey unknown", db::labelKey(db::Verdict::Unknown), "teleport.region.health.unknown");
+    cks("c711 tint unknown", db::tintName(db::Verdict::Unknown), "secondary");
+    // D-C711-3 row host
+    db::Row guide; guide.hasParsedDestination = true;
+    guide.parsedRegion = "Ahern";
+    auto gp = db::rowPlan(guide, on);
+    ck("c711 guide consulted", gp.consulted ? 1 : 0, 1);
+    ck("c711 guide shown", gp.badge.shown ? 1 : 0, 1);
+    cks("c711 guide region", gp.region.c_str(), "Ahern");
+    ck("c711 guide not visual only", gp.visualOnly ? 1 : 0, 0);
+    ck("c711 guide at exposed", gp.badgeExposedToAt ? 1 : 0, 1);
+    ck("c711 guide label unchanged", gp.rowButtonLabelUnchanged ? 1 : 0, 1);
+    db::Row unparsed; unparsed.parsedRegion = "Ahern";
+    auto up = db::rowPlan(unparsed, on);
+    ck("c711 unparsed not consulted", up.consulted ? 1 : 0, 0);
+    ck("c711 unparsed hidden", up.badge.shown ? 1 : 0, 0);
+    db::Row hist; hist.kind = db::RowKind::History;
+    hist.entryRegion = "Ahern";
+    auto hp = db::rowPlan(hist, off);
+    ck("c711 history shown", hp.badge.shown ? 1 : 0, 1);
+    ck("c711 history offline", hp.badge.verdict == db::Verdict::Offline ? 1 : 0, 1);
+    ck("c711 history visual only", hp.visualOnly ? 1 : 0, 1);
+    ck("c711 history at hidden", hp.badgeExposedToAt ? 1 : 0, 0);
+    ck("c711 history label unchanged", hp.rowButtonLabelUnchanged ? 1 : 0, 1);
+    db::Row histBlank; histBlank.kind = db::RowKind::History;
+    ck("c711 history blank hidden", db::rowPlan(histBlank, on).badge.shown ? 1 : 0, 0);
+    db::Row lm; lm.kind = db::RowKind::Landmark;
+    lm.entryRegion = "Ahern"; lm.parsedRegion = "Ahern";
+    lm.hasParsedDestination = true;
+    auto lp = db::rowPlan(lm, on);
+    ck("c711 landmark no badge", lp.badge.shown ? 1 : 0, 0);
+    ck("c711 landmark not consulted", lp.consulted ? 1 : 0, 0);
+    ck("c711 guide unknown hidden", db::rowPlan(guide, std::nullopt).badge.shown ? 1 : 0, 0);
+    // D-C711-4 consumer
+    db::Consumer c;
+    ck("c711 consumer unknown no data", c.regionHealth("Ahern") == db::Verdict::Unknown ? 1 : 0, 1);
+    ck("c711 unknown counter", (long long)c.unknown(), 1);
+    c.setHeldBlocks({on, off, db::HeldMapBlock{}});
+    ck("c711 dedupe last wins count", (long long)c.heldCount(), 1);
+    ck("c711 last wins offline", c.regionHealth("Ahern") == db::Verdict::Offline ? 1 : 0, 1);
+    auto cp = c.badgeForRow(hist);
+    ck("c711 consumer history shown", cp.badge.shown ? 1 : 0, 1);
+    ck("c711 shown counter", (long long)c.shown(), 1);
+    db::Row other; other.hasParsedDestination = true;
+    other.parsedRegion = "Nowhere";
+    ck("c711 other hidden", c.badgeForRow(other).badge.shown ? 1 : 0, 0);
+    ck("c711 hidden counter", (long long)c.hidden(), 1);
+    ck("c711 status key", c.status().find("shell.teleport.destination_health_badge_status") != std::string::npos ? 1 : 0, 1);
+    c.gridSwitched();
+    ck("c711 grid switch clears", (long long)c.heldCount(), 0);
+    ck("c711 after switch unknown", c.regionHealth("Ahern") == db::Verdict::Unknown ? 1 : 0, 1);
+    c.teardown();
+    ck("c711 teardown counters", (long long)(c.shown() + c.hidden() + c.unknown()), 0);
+    ck("c711 torn down", c.tornDown() ? 1 : 0, 1);
+    c.setHeldBlocks({on});
+    ck("c711 teardown refuses blocks", (long long)c.heldCount(), 0);
+    ck("c711 ok711", db::destinationHealthBadgeOk711() ? 1 : 0, 1);
+    ck("c711 cmake lists policy", countText711(slurp("CMakeLists.txt"), "DestinationHealthBadgePolicy.h"), 1);
+    ck("c711 stub includes policy", countText711(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/DestinationHealthBadgePolicy.h\""), 1);
+    ck("c711 harness includes policy", countText711(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/DestinationHealthBadgePolicy.h\""), 1);
+    ck("c711 doc exists", slurp("docs/C711-DESTINATION-HEALTH-BADGE-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c711 abi cycle rc", lp_c711_destbadge_constant(1, &v), LP_OK);
+    ck("c711 abi cycle", v, 711);
+    ck("c711 abi decisions rc", lp_c711_destbadge_constant(2, &v), LP_OK);
+    ck("c711 abi decisions", v, 4);
+    ck("c711 abi age rc", lp_c711_destbadge_constant(3, &v), LP_OK);
+    ck("c711 abi age", v, 120000);
+    ck("c711 abi bad", lp_c711_destbadge_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c711 abi null", lp_c711_destbadge_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c711 abi string rc", lp_c711_destbadge_string(2, &str), LP_OK);
+    cks("c711 abi string val", str, "destination_health_badge_status");
+    ck("c711 abi string bad", lp_c711_destbadge_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c711 abi decision rc", lp_c711_destbadge_decision(k, &dd), LP_OK);
+      ck("c711 abi decision", dd, 1); }
+    ck("c711 abi decision bad", lp_c711_destbadge_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c711 abi plan all", lp_c711_destbadge_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c711 abi plan all val", dd, 1);
+    ck("c711 abi plan missing", lp_c711_destbadge_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c711 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
