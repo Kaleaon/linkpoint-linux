@@ -89,6 +89,7 @@
 #include "linkpoint_linux/StylusHoverPolicy.h"
 #include "linkpoint_linux/CockpitDragDropPolicy.h"
 #include "linkpoint_linux/ToggleSelectionSemanticsPolicy.h"
+#include "linkpoint_linux/RlvaDropHostPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -10556,6 +10557,124 @@ int main() {
     ck("c704 abi plan all val", dd, 1);
     ck("c704 abi plan missing", lp_c704_toggle_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c704 abi plan missing val", dd, 0);
+  }
+
+  {
+    namespace rh = linkpoint::rlvadrophost;
+    namespace cd = linkpoint::cockpitdrag;
+    auto countText705 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c705 cycle", rh::kCycle, 705);
+    ck("c705 decisions", rh::kDecisions, 4);
+    ck("c705 gates", rh::kGateCount, 5);
+    cks("c705 status object", rh::kStatusObjectName, "rlva_drop_host_status");
+    cks("c705 status key", rh::kStatusKey, "shell.cockpit.rlva_drop_host_status");
+    cks("c705 gate share", rh::gateKey(4), "drag.rlva.share");
+    cks("c705 gate bad", rh::gateKey(9), "drag.rlva.none");
+    { linkpoint::rlva::Engine e(true);
+      e.processCommand("collar","Collar","@share=n,rez=n,edit=n,addattach=n,addoutfit=n");
+      auto r = rh::restrictionsFromEngine(e);
+      ck("c705 map rez", r.rezBlocked?1:0, 1);
+      ck("c705 map edit", r.editBlocked?1:0, 1);
+      ck("c705 map outfit", r.addOutfitBlocked?1:0, 1);
+      ck("c705 map attach", r.addAttachBlocked?1:0, 1);
+      ck("c705 map share", r.shareBlocked?1:0, 1);
+      ck("c705 map count", rh::blockedCount(r), 5);
+      ck("c705 map any", rh::anyBlocked(r)?1:0, 1);
+      e.enabled = false;
+      auto d = rh::restrictionsFromEngine(e);
+      ck("c705 disabled allow-all", rh::blockedCount(d), 0);
+      ck("c705 disabled equal empty", rh::restrictionsEqual(d, rh::Restrictions{})?1:0, 1); }
+    { linkpoint::rlva::Engine e(true);
+      auto r = rh::restrictionsFromEngine(e);
+      ck("c705 open engine allow-all", rh::blockedCount(r), 0); }
+    { linkpoint::rlva::Engine e(true);
+      e.processCommand("collar","Collar","@addoutfit:shirt=n");
+      ck("c705 layer outfit scoped", e.canAddOutfit("shirt")?1:0, 0);
+      ck("c705 layer not blanket", rh::restrictionsFromEngine(e).addOutfitBlocked?1:0, 0); }
+    { rh::Host h; linkpoint::rlva::Engine shut(true);
+      shut.processCommand("collar","Collar","@share=n");
+      rh::Payload p{"id-1", cd::AssetKind::Object, "Chair"};
+      ck("c705 share drop rejected", h.onChatDrop(p,shut,true,true,true)==rh::ChatAction::Rejected?1:0, 1);
+      ck("c705 share drop no pending", h.pending()?1:0, 0);
+      ck("c705 share drop no confirm", h.confirmShown(), 0);
+      ck("c705 share drop rejected count", h.rejected(), 1);
+      rh::Payload lm{"id-2", cd::AssetKind::Landmark, "Home"};
+      ck("c705 landmark under share", h.onChatDrop(lm,shut,true,false,false)==rh::ChatAction::InsertLandmarkLink?1:0, 1);
+      ck("c705 landmark count", h.landmarkLinks(), 1); }
+    { rh::Host h; linkpoint::rlva::Engine open(true);
+      rh::Payload p{"id-1", cd::AssetKind::Object, "Chair"};
+      ck("c705 open drop confirm", h.onChatDrop(p,open,true,true,true)==rh::ChatAction::ConfirmShare?1:0, 1);
+      ck("c705 pending held", h.pending()?1:0, 1);
+      cks("c705 pending id", h.pendingItemId().c_str(), "id-1");
+      ck("c705 confirm send", h.confirmShare(open)==rh::ConfirmOutcome::Send?1:0, 1);
+      ck("c705 sent count", h.sent(), 1);
+      ck("c705 pending cleared", h.pending()?1:0, 0);
+      ck("c705 confirm no pending", h.confirmShare(open)==rh::ConfirmOutcome::NoPending?1:0, 1); }
+    { rh::Host h; linkpoint::rlva::Engine open(true);
+      linkpoint::rlva::Engine shut(true);
+      shut.processCommand("collar","Collar","@share=n");
+      rh::Payload p{"id-1", cd::AssetKind::Object, "Chair"};
+      ck("c705 mid-dialog shown", h.onChatDrop(p,open,true,true,true)==rh::ChatAction::ConfirmShare?1:0, 1);
+      ck("c705 mid-dialog refused", h.confirmShare(shut)==rh::ConfirmOutcome::RefusedRestricted?1:0, 1);
+      ck("c705 refused count", h.refusedAtConfirm(), 1);
+      ck("c705 refused not sent", h.sent(), 0);
+      ck("c705 refused pending cleared", h.pending()?1:0, 0);
+      ck("c705 refused not rearmed", h.confirmShare(open)==rh::ConfirmOutcome::NoPending?1:0, 1); }
+    { rh::Host h; linkpoint::rlva::Engine open(true);
+      rh::Payload p{"id-1", cd::AssetKind::Object, "Chair"};
+      h.onChatDrop(p,open,true,true,true);
+      h.cancelShare();
+      ck("c705 cancel clears", h.pending()?1:0, 0);
+      h.onChatDrop(p,open,true,true,true);
+      h.onSessionBoundary(true,false,false);
+      ck("c705 boundary clears", h.pending()?1:0, 0);
+      h.onChatDrop(p,open,true,true,true);
+      h.onSessionBoundary(false,false,false);
+      ck("c705 no boundary keeps", h.pending()?1:0, 1); }
+    { rh::Host h; linkpoint::rlva::Engine e(true);
+      e.processCommand("collar","Collar","@rez=n,edit=n,addoutfit=n");
+      rh::Payload obj{"id-1", cd::AssetKind::Object, "Box"};
+      rh::Payload tex{"id-2", cd::AssetKind::Texture, "Tex"};
+      rh::Payload wear{"id-3", cd::AssetKind::Wearable, "Shirt"};
+      ck("c705 world rez blocked", h.onWorldDrop(obj,e,false)==rh::WorldAction::Rejected?1:0, 1);
+      ck("c705 world edit blocked", h.onWorldDrop(tex,e,true)==rh::WorldAction::Rejected?1:0, 1);
+      ck("c705 world wear blocked", h.onWorldDrop(wear,e,false)==rh::WorldAction::Rejected?1:0, 1);
+      linkpoint::rlva::Engine open(true);
+      ck("c705 world rez open", h.onWorldDrop(obj,open,false)==rh::WorldAction::Rez?1:0, 1);
+      ck("c705 world wear open", h.onWorldDrop(wear,open,false)==rh::WorldAction::Wear?1:0, 1);
+      ck("c705 world count", h.worldDrops(), 2);
+      ck("c705 status key in status", h.status().find("shell.cockpit.rlva_drop_host_status")!=std::string::npos?1:0, 1);
+      h.teardown();
+      ck("c705 teardown counters", h.worldDrops()+h.rejected()+h.sent(), 0); }
+    cks("c705 confirm key refused", rh::confirmKey(rh::ConfirmOutcome::RefusedRestricted), "drag.share.refused_restricted");
+    ck("c705 ok705", rh::rlvaDropHostOk705()?1:0, 1);
+    ck("c705 cmake lists policy", countText705(slurp("CMakeLists.txt"), "RlvaDropHostPolicy.h"), 1);
+    ck("c705 stub includes policy", countText705(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/RlvaDropHostPolicy.h\""), 1);
+    ck("c705 harness includes policy", countText705(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/RlvaDropHostPolicy.h\""), 1);
+    ck("c705 doc exists", slurp("docs/C705-RLVA-DROP-HOST-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c705 abi cycle rc", lp_c705_rlvahost_constant(1, &v), LP_OK);
+    ck("c705 abi cycle", v, 705);
+    ck("c705 abi gates rc", lp_c705_rlvahost_constant(3, &v), LP_OK);
+    ck("c705 abi gates", v, 5);
+    ck("c705 abi bad", lp_c705_rlvahost_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c705 abi null", lp_c705_rlvahost_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c705 abi string rc", lp_c705_rlvahost_string(2, &str), LP_OK);
+    cks("c705 abi string val", str, "rlva_drop_host_status");
+    ck("c705 abi string bad", lp_c705_rlvahost_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c705 abi decision rc", lp_c705_rlvahost_decision(k, &dd), LP_OK);
+      ck("c705 abi decision", dd, 1); }
+    ck("c705 abi decision bad", lp_c705_rlvahost_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c705 abi plan all", lp_c705_rlvahost_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c705 abi plan all val", dd, 1);
+    ck("c705 abi plan missing", lp_c705_rlvahost_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c705 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
