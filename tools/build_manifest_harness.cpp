@@ -101,6 +101,7 @@
 #include "linkpoint_linux/LandmarkFavoritesPolicy.h"
 #include "linkpoint_linux/ActiveGridSelectionPolicy.h"
 #include "linkpoint_linux/PostProcessDirtyKeyPolicy.h"
+#include "linkpoint_linux/SealedReasonPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -12376,6 +12377,161 @@ int main() {
     ck("c716 teardown counters", t716.gradingRebuilds() + t716.bloomApplies() + t716.deferredUltraFrames(), 0);
     ck("c716 torn down", t716.tornDown() ? 1 : 0, 1);
     ck("c716 teardown applied cleared", t716.hasAppliedColorGrading() ? 1 : 0, 0);
+  }
+
+
+  {
+    namespace sr = linkpoint::sealedreason;
+    auto countText717 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c717 cycle", sr::kCycle, 717);
+    ck("c717 decisions", sr::kDecisions, 4);
+    ck("c717 detail cap", sr::kDetailCapChars, 240);
+    ck("c717 login variants", sr::kLoginVariantCount, 27);
+    cks("c717 status object", sr::kStatusObjectName, "sealed_reason_status");
+    cks("c717 status key", sr::kStatusKey, "shell.session.sealed_reason_status");
+    // D-C717-1 taxonomy: stable codes, unknown=0, append-only ends
+    ck("c717 login unknown 0", static_cast<int>(sr::LoginCode::Unknown), 0);
+    ck("c717 login generic 27", static_cast<int>(sr::LoginCode::Generic), 27);
+    ck("c717 disconnect other end", static_cast<int>(sr::DisconnectCode::Other), 8);
+    ck("c717 notice generic end", static_cast<int>(sr::NoticeCode::Generic), 10);
+    ck("c717 recovery custom end", static_cast<int>(sr::RecoveryCode::Custom), 2);
+    ck("c717 upload custom end", static_cast<int>(sr::UploadCode::Custom), 3);
+    ck("c717 max login", sr::maxKnownCode(sr::Family::Login), 27);
+    ck("c717 max disconnect", sr::maxKnownCode(sr::Family::Disconnect), 8);
+    ck("c717 known login", sr::isKnown(sr::login(sr::LoginCode::Timeout)) ? 1 : 0, 1);
+    ck("c717 future login", sr::isFutureCode({sr::Family::Login, 28, {}}) ? 1 : 0, 1);
+    ck("c717 negative not known", sr::isKnown({sr::Family::Login, -1, {}}) ? 1 : 0, 0);
+    cks("c717 family login", sr::familyName(sr::Family::Login), "login");
+    cks("c717 family upload", sr::familyName(sr::Family::Upload), "upload");
+    // D-C717-2 exhaustive mapper keys/actions/placeholders
+    auto key717 = [](sr::Reason r) { return sr::render(r).messageKey; };
+    cks("c717 key mfa", key717(sr::login(sr::LoginCode::MfaChallenge)).c_str(), "reason.login.mfa_challenge");
+    cks("c717 key bad cred", key717(sr::login(sr::LoginCode::BadCredentials)).c_str(), "reason.login.bad_credentials");
+    cks("c717 key tos not accepted", key717(sr::login(sr::LoginCode::TosNotAccepted)).c_str(), "reason.login.tos_not_accepted");
+    cks("c717 key kicked", key717(sr::disconnect(sr::DisconnectCode::KickedByGrid)).c_str(), "reason.disconnect.kicked_by_grid");
+    cks("c717 key rlva", key717(sr::notice(sr::NoticeCode::RlvaRestriction)).c_str(), "reason.notice.rlva_restriction");
+    cks("c717 key retries", key717(sr::recovery(sr::RecoveryCode::RetriesExhausted)).c_str(), "reason.recovery.retries_exhausted");
+    cks("c717 key upload quote", key717(sr::upload(sr::UploadCode::Quote)).c_str(), "reason.upload.quote");
+    cks("c717 key unknown", key717(sr::login(sr::LoginCode::Unknown)).c_str(), "reason.login.unknown");
+    ck("c717 action mfa", sr::render(sr::login(sr::LoginCode::MfaFailed)).action == sr::Action::MfaFlow ? 1 : 0, 1);
+    ck("c717 action tos", sr::render(sr::login(sr::LoginCode::TosRequired)).action == sr::Action::TosFlow ? 1 : 0, 1);
+    ck("c717 action update", sr::render(sr::login(sr::LoginCode::UpdateRequired)).action == sr::Action::UpdateFlow ? 1 : 0, 1);
+    ck("c717 action focus validation", sr::render(sr::login(sr::LoginCode::ValidationPassword)).action == sr::Action::FocusField ? 1 : 0, 1);
+    ck("c717 action retry timeout", sr::render(sr::login(sr::LoginCode::Timeout)).action == sr::Action::Retry ? 1 : 0, 1);
+    ck("c717 action dismiss kicked", sr::render(sr::disconnect(sr::DisconnectCode::KickedByGrid)).action == sr::Action::Dismiss ? 1 : 0, 1);
+    ck("c717 ph http", sr::render(sr::login(sr::LoginCode::HttpStatus)).placeholderMask, sr::kPhStatus | sr::kPhHost);
+    ck("c717 ph timeout", sr::render(sr::login(sr::LoginCode::Timeout)).placeholderMask, sr::kPhSeconds | sr::kPhHost);
+    ck("c717 ph too large", sr::render(sr::login(sr::LoginCode::ResponseTooLarge)).placeholderMask, sr::kPhMaxBytes);
+    ck("c717 ph tos grid", sr::render(sr::login(sr::LoginCode::TosNotAccepted)).placeholderMask, sr::kPhGridLabel);
+    ck("c717 ph redirect host", sr::render(sr::login(sr::LoginCode::RedirectCrossDomain)).placeholderMask, sr::kPhHost);
+    ck("c717 ph none bad cred", sr::render(sr::login(sr::LoginCode::BadCredentials)).placeholderMask, 0);
+    // every known variant maps to a distinct non-empty key
+    for (int fam = 0; fam < 5; fam++) {
+      auto f717 = static_cast<sr::Family>(fam);
+      std::string seen717;
+      int distinct717 = 1;
+      for (int code = 0; code <= sr::maxKnownCode(f717); code++) {
+        std::string k = key717({f717, code, {}});
+        if (k.empty() || seen717.find("|" + k + "|") != std::string::npos) distinct717 = 0;
+        seen717 += "|" + k + "|";
+      }
+      ck("c717 distinct keys per family", distinct717, 1);
+    }
+    // future/negative code -> family generic, D1
+    sr::Params p717; p717.detail = "raw english detail"; p717.debugMessage = "dbg";
+    auto fut717 = sr::render({sr::Family::Disconnect, 99, p717});
+    cks("c717 future generic key", fut717.messageKey.c_str(), "reason.disconnect.generic");
+    ck("c717 future flag", fut717.futureCode ? 1 : 0, 1);
+    ck("c717 future detail diagnostics", fut717.detailPlacement == sr::DetailPlacement::DiagnosticsOnly ? 1 : 0, 1);
+    ck("c717 future debug not rendered", fut717.debugRendered ? 1 : 0, 0);
+    ck("c717 future action dismiss", fut717.action == sr::Action::Dismiss ? 1 : 0, 1);
+    cks("c717 negative generic", key717({sr::Family::Notice, -3, {}}).c_str(), "reason.notice.generic");
+    auto gen717 = sr::render(sr::login(sr::LoginCode::Generic, p717));
+    cks("c717 generic key", gen717.messageKey.c_str(), "reason.login.generic");
+    ck("c717 generic detail diagnostics", gen717.detailPlacement == sr::DetailPlacement::DiagnosticsOnly ? 1 : 0, 1);
+    auto cust717 = sr::render(sr::recovery(sr::RecoveryCode::Custom, p717));
+    ck("c717 custom detail diagnostics", cust717.detailPlacement == sr::DetailPlacement::DiagnosticsOnly ? 1 : 0, 1);
+    // D-C717-3 detail discipline
+    auto kicked717 = sr::render(sr::disconnect(sr::DisconnectCode::KickedByGrid, p717));
+    ck("c717 kicked detail quoted", kicked717.detailPlacement == sr::DetailPlacement::QuotedSecondary ? 1 : 0, 1);
+    cks("c717 kicked detail kept", kicked717.detail.c_str(), "raw english detail");
+    ck("c717 kicked debug not rendered", kicked717.debugRendered ? 1 : 0, 0);
+    auto crit717 = sr::render(sr::login(sr::LoginCode::CriticalMessage, p717));
+    ck("c717 critical detail quoted", crit717.detailPlacement == sr::DetailPlacement::QuotedSecondary ? 1 : 0, 1);
+    auto refused717 = sr::render(sr::login(sr::LoginCode::GridRefused, p717));
+    ck("c717 refused detail quoted", refused717.detailPlacement == sr::DetailPlacement::QuotedSecondary ? 1 : 0, 1);
+    auto plain717 = sr::render(sr::login(sr::LoginCode::BadCredentials, p717));
+    ck("c717 plain detail diagnostics", plain717.detailPlacement == sr::DetailPlacement::DiagnosticsOnly ? 1 : 0, 1);
+    ck("c717 detail never drives action", plain717.action == sr::Action::FocusField ? 1 : 0, 1);
+    sr::Params blank717; blank717.detail = "   ";
+    auto blankPlan717 = sr::render(sr::disconnect(sr::DisconnectCode::KickedByGrid, blank717));
+    ck("c717 blank detail none", blankPlan717.detailPlacement == sr::DetailPlacement::None ? 1 : 0, 1);
+    ck("c717 blank detail empty", blankPlan717.detail.empty() ? 1 : 0, 1);
+    cks("c717 sanitize controls", sr::sanitizeDetail("a\tb\nc").c_str(), "a b c");
+    cks("c717 sanitize trim", sr::sanitizeDetail("  hi  ").c_str(), "hi");
+    ck("c717 sanitize cap", static_cast<long long>(sr::sanitizeDetail(std::string(500, 'x')).size()), 240);
+    ck("c717 sanitize empty", sr::sanitizeDetail(" \t ").empty() ? 1 : 0, 1);
+    // legacy shim D2/D3
+    ck("c717 legacy empty unknown", sr::classifyLegacyDisconnect("").code, 0);
+    ck("c717 legacy blank unknown", sr::classifyLegacyDisconnect("   ").code, 0);
+    ck("c717 legacy sim", sr::classifyLegacyDisconnect("Simulator is not responding").code,
+       static_cast<int>(sr::DisconnectCode::SimulatorUnresponsive));
+    ck("c717 legacy region", sr::classifyLegacyDisconnect("Region is not responding").code,
+       static_cast<int>(sr::DisconnectCode::SimulatorUnresponsive));
+    ck("c717 legacy event queue", sr::classifyLegacyDisconnect("Event queue stalled").code,
+       static_cast<int>(sr::DisconnectCode::EventQueueUnresponsive));
+    ck("c717 legacy caps", sr::classifyLegacyDisconnect("Capabilities unreachable").code,
+       static_cast<int>(sr::DisconnectCode::CapabilitiesUnreachable));
+    ck("c717 legacy kicked", sr::classifyLegacyDisconnect("You have been kicked from the region").code,
+       static_cast<int>(sr::DisconnectCode::KickedByGrid));
+    ck("c717 legacy other", sr::classifyLegacyDisconnect("something else entirely").code,
+       static_cast<int>(sr::DisconnectCode::Other));
+    ck("c717 legacy family", sr::classifyLegacyDisconnect("Kicked").family == sr::Family::Disconnect ? 1 : 0, 1);
+    // D-C717-4 consumer
+    sr::Consumer c717;
+    c717.present(sr::disconnect(sr::DisconnectCode::KickedByGrid, p717));
+    c717.present({sr::Family::Login, 999, p717});
+    c717.presentLegacy("Event queue stalled");
+    ck("c717 presented", c717.presented(), 3);
+    ck("c717 future count", c717.future(), 1);
+    ck("c717 quoted count", c717.quoted(), 1);
+    ck("c717 diagnostics count", c717.diagnostics(), 2);
+    ck("c717 legacy count", c717.legacy(), 1);
+    ck("c717 status key present", c717.status().find("shell.session.sealed_reason_status") != std::string::npos ? 1 : 0, 1);
+    ck("c717 ok717", sr::sealedReasonOk717() ? 1 : 0, 1);
+    ck("c717 cmake lists policy", countText717(slurp("CMakeLists.txt"), "SealedReasonPolicy.h"), 1);
+    ck("c717 stub includes policy", countText717(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/SealedReasonPolicy.h\""), 1);
+    ck("c717 harness includes policy", countText717(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/SealedReasonPolicy.h\""), 1);
+    ck("c717 doc exists", slurp("docs/C717-SEALED-REASON-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v717 = 0;
+    ck("c717 abi cycle rc", lp_c717_sealedreason_constant(1, &v717), LP_OK);
+    ck("c717 abi cycle", v717, 717);
+    ck("c717 abi decisions rc", lp_c717_sealedreason_constant(2, &v717), LP_OK);
+    ck("c717 abi decisions", v717, 4);
+    ck("c717 abi cap rc", lp_c717_sealedreason_constant(3, &v717), LP_OK);
+    ck("c717 abi cap", v717, 240);
+    ck("c717 abi bad", lp_c717_sealedreason_constant(99, &v717), LP_INVALID_ARGUMENT);
+    ck("c717 abi null", lp_c717_sealedreason_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str717 = nullptr;
+    ck("c717 abi string rc", lp_c717_sealedreason_string(2, &str717), LP_OK);
+    cks("c717 abi string val", str717, "sealed_reason_status");
+    ck("c717 abi string bad", lp_c717_sealedreason_string(9, &str717), LP_INVALID_ARGUMENT);
+    int32_t dd717 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c717 abi decision rc", lp_c717_sealedreason_decision(k, &dd717), LP_OK);
+      ck("c717 abi decision", dd717, 1); }
+    ck("c717 abi decision bad", lp_c717_sealedreason_decision(9, &dd717), LP_INVALID_ARGUMENT);
+    ck("c717 abi plan all", lp_c717_sealedreason_plan(1,1,1,1,1,1,1,1,1,1,&dd717), LP_OK);
+    ck("c717 abi plan all val", dd717, 1);
+    ck("c717 abi plan missing", lp_c717_sealedreason_plan(1,1,1,1,1,1,1,1,1,0,&dd717), LP_OK);
+    ck("c717 abi plan missing val", dd717, 0);
+    c717.teardown();
+    ck("c717 teardown counters", c717.presented() + c717.future() + c717.legacy(), 0);
+    ck("c717 torn down", c717.tornDown() ? 1 : 0, 1);
+    ck("c717 present after teardown", c717.present(sr::login(sr::LoginCode::Generic)).messageKey.empty() ? 1 : 0, 1);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

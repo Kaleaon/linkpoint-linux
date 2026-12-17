@@ -240,6 +240,7 @@
 #include "linkpoint_linux/LandmarkFavoritesPolicy.h"
 #include "linkpoint_linux/ActiveGridSelectionPolicy.h"
 #include "linkpoint_linux/PostProcessDirtyKeyPolicy.h"
+#include "linkpoint_linux/SealedReasonPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54838,3 +54839,8 @@ LpStatus lp_c716_postdirty_constant(int32_t index,int64_t*out){if(!out)return LP
 LpStatus lp_c716_postdirty_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/PostProcessDirtyKeyPolicy.h","docs/C716-POST-PROCESS-DIRTY-KEY-PARAMETERS.md","post_process_dirty_key_status","shell.viewport.post_process_dirty_key_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c716_postdirty_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::postdirty;switch(kind){case 0:{*out=postProcessDirtyKeyOk716()?1:0;return LP_OK;}case 1:{GradeInputs d;d.dofEnabled=true;*out=(gradeActive(d)&&!colorGradingActive(d))?1:0;return LP_OK;}case 2:{*out=(buildColorGradingKey(GradeInputs{},LutQuality::High,true)!=buildColorGradingKey(GradeInputs{},LutQuality::Ultra,true)&&buildColorGradingKey(GradeInputs{},LutQuality::High,true).hasSameGradingInputs(buildColorGradingKey(GradeInputs{},LutQuality::Ultra,false)))?1:0;return LP_OK;}case 3:{*out=(resolveInteractiveLutQuality(LutQuality::Ultra,true,1000,1000LL)==LutQuality::High&&resolveInteractiveLutQuality(LutQuality::Medium,true,10000000000LL,0LL)==LutQuality::Medium)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c716_postdirty_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c717_sealedreason_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,717,4,240};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c717_sealedreason_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SealedReasonPolicy.h","docs/C717-SEALED-REASON-PARAMETERS.md","sealed_reason_status","shell.session.sealed_reason_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c717_sealedreason_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::sealedreason;switch(kind){case 0:{*out=sealedReasonOk717()?1:0;return LP_OK;}case 1:{Params p;p.detail="x";p.debugMessage="raw";RenderPlan r=render(disconnect(DisconnectCode::KickedByGrid,p));*out=(r.detailPlacement==DetailPlacement::QuotedSecondary&&!r.debugRendered)?1:0;return LP_OK;}case 2:{*out=(classifyLegacyDisconnect("").code==0&&classifyLegacyDisconnect("???").code==static_cast<int>(DisconnectCode::Other))?1:0;return LP_OK;}case 3:{RenderPlan r=render(Reason{Family::Login,999,{}});*out=(r.messageKey=="reason.login.generic"&&r.futureCode)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c717_sealedreason_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
