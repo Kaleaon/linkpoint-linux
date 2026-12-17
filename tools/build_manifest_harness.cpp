@@ -97,6 +97,7 @@
 #include "linkpoint_linux/KickedDisconnectBannerPolicy.h"
 #include "linkpoint_linux/DestinationHealthBadgePolicy.h"
 #include "linkpoint_linux/BiometricPreferencePolicy.h"
+#include "linkpoint_linux/BadgeA11yExactlyOncePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -11756,6 +11757,129 @@ int main() {
     ck("c712 abi plan all val", dd712, 1);
     ck("c712 abi plan missing", lp_c712_biopref_plan(1,1,1,1,1,1,1,1,1,0,&dd712), LP_OK);
     ck("c712 abi plan missing val", dd712, 0);
+  }
+
+  {
+    namespace ba = linkpoint::badgea11y;
+    auto countText713 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c713 cycle", ba::kCycle, 713);
+    ck("c713 decisions", ba::kDecisions, 4);
+    ck("c713 shown announcements", ba::kAnnouncementsWhenShown, 1);
+    ck("c713 hidden announcements", ba::kAnnouncementsWhenHidden, 0);
+    cks("c713 status object", ba::kStatusObjectName, "badge_a11y_exactly_once_status");
+    cks("c713 status key", ba::kStatusKey, "shell.teleport.badge_a11y_exactly_once_status");
+    cks("c713 test tag", ba::kBadgeTestTag, "teleport_region_health_badge");
+    cks("c713 object name", ba::kBadgeObjectName, "teleport-region-health-badge");
+    cks("c713 role", ba::kRole, "static_text");
+    // D-C713-1 node plan
+    using V = ba::Verdict;
+    auto on713 = ba::planFor(V::Online, "Online");
+    ck("c713 online shown", on713.shown ? 1 : 0, 1);
+    ck("c713 online nodes", on713.atNodeCount, 1);
+    cks("c713 online name", on713.accessibleName.c_str(), "Online");
+    ck("c713 children suppressed", on713.childrenSuppressed ? 1 : 0, 1);
+    ck("c713 icon decorative", on713.iconDecorative ? 1 : 0, 1);
+    ck("c713 text cleared", on713.textChildCleared ? 1 : 0, 1);
+    ck("c713 not focusable", on713.focusable ? 1 : 0, 0);
+    ck("c713 traversal skips", on713.keyboardTraversalSkips ? 1 : 0, 1);
+    ck("c713 row label unchanged", on713.rowButtonLabelUnchanged ? 1 : 0, 1);
+    ck("c713 not appended", on713.healthAppendedToRowLabel ? 1 : 0, 0);
+    ck("c713 exactly once", ba::announcesExactlyOnce(on713) ? 1 : 0, 1);
+    ck("c713 full shown", ba::planFor(V::Full, "Full").shown ? 1 : 0, 1);
+    ck("c713 offline nodes", ba::planFor(V::Offline, "Offline").atNodeCount, 1);
+    ck("c713 unknown hidden", ba::planFor(V::Unknown, "Online").shown ? 1 : 0, 0);
+    ck("c713 unknown nodes", ba::planFor(V::Unknown, "Online").atNodeCount, 0);
+    ck("c713 blank label hidden", ba::planFor(V::Online, "  ").shown ? 1 : 0, 0);
+    ck("c713 empty label hidden", ba::planFor(V::Online, "").shown ? 1 : 0, 0);
+    cks("c713 label trimmed", ba::planFor(V::Online, " Online ").accessibleName.c_str(), "Online");
+    ck("c713 hidden not exactly once", ba::announcesExactlyOnce(ba::planFor(V::Unknown, "Online")) ? 1 : 0, 0);
+    // D-C713-2 audit (Android 36038b74 defect + fix)
+    ck("c713 legacy duplicate", ba::announcementCount("Online", {"Online"}, false), 2);
+    ck("c713 cleared once", ba::announcementCount("Online", {"Online"}, true), 1);
+    ck("c713 legacy icon+text", ba::announcementCount("Online", {"", "Online"}, false), 2);
+    ck("c713 cleared many children", ba::announcementCount("Online", {"a", "b", "c"}, true), 1);
+    ck("c713 blank container legacy", ba::announcementCount("", {"Online"}, false), 1);
+    ck("c713 blank container cleared", ba::announcementCount("", {"Online"}, true), 0);
+    ck("c713 blank all", ba::announcementCount(" ", {" "}, false), 0);
+    ck("c713 no children", ba::announcementCount("Online", {}, false), 1);
+    ck("c713 is exactly once", ba::isExactlyOnce(1) ? 1 : 0, 1);
+    ck("c713 zero not once", ba::isExactlyOnce(0) ? 1 : 0, 0);
+    ck("c713 two not once", ba::isExactlyOnce(2) ? 1 : 0, 0);
+    ck("c713 duplicate flag", ba::isDuplicateAnnouncement(2) ? 1 : 0, 1);
+    ck("c713 single not duplicate", ba::isDuplicateAnnouncement(1) ? 1 : 0, 0);
+    // D-C713-3 row composition
+    using RK = ba::RowKind;
+    ck("c713 guide once", ba::rowAnnouncesExactlyOnce(RK::Guide, V::Online, "Online") ? 1 : 0, 1);
+    ck("c713 history once", ba::rowAnnouncesExactlyOnce(RK::History, V::Offline, "Offline") ? 1 : 0, 1);
+    ck("c713 history full once", ba::rowAnnouncesExactlyOnce(RK::History, V::Full, "Full") ? 1 : 0, 1);
+    ck("c713 landmark hidden", ba::planForRow(RK::Landmark, V::Online, "Online").shown ? 1 : 0, 0);
+    ck("c713 landmark nodes", ba::planForRow(RK::Landmark, V::Online, "Online").atNodeCount, 0);
+    ck("c713 guide unknown hidden", ba::planForRow(RK::Guide, V::Unknown, "Online").shown ? 1 : 0, 0);
+    ck("c713 history unknown hidden", ba::planForRow(RK::History, V::Unknown, "Online").shown ? 1 : 0, 0);
+    // D-C713-4 consumer
+    ba::Consumer c713;
+    ck("c713 consumer starts hidden", c713.shown() ? 1 : 0, 0);
+    c713.applyRow(RK::History, V::Online, "Online");
+    ck("c713 consumer shown", c713.shown() ? 1 : 0, 1);
+    ck("c713 first announcement", c713.announcements(), 1);
+    ck("c713 identity minted", c713.nodeIdentity(), 1);
+    cks("c713 current name", c713.currentName().c_str(), "Online");
+    c713.applyRow(RK::History, V::Online, "Online");
+    ck("c713 unchanged no reannounce", c713.announcements(), 1);
+    ck("c713 unchanged identity", c713.nodeIdentity(), 1);
+    ck("c713 unchanged no update", c713.labelUpdates(), 0);
+    c713.applyRow(RK::History, V::Offline, "Offline");
+    ck("c713 change announces", c713.announcements(), 2);
+    ck("c713 change updates", c713.labelUpdates(), 1);
+    ck("c713 change same identity", c713.nodeIdentity(), 1);
+    cks("c713 changed name", c713.currentName().c_str(), "Offline");
+    ck("c713 plans counted", c713.plans(), 3);
+    ck("c713 suppressed counted", c713.suppressed(), 3);
+    c713.applyRow(RK::History, V::Unknown, "Offline");
+    ck("c713 hide shown off", c713.shown() ? 1 : 0, 0);
+    ck("c713 hide counted", c713.hidden(), 1);
+    ck("c713 hide no announcement", c713.announcements(), 2);
+    c713.applyRow(RK::History, V::Unknown, "Offline");
+    ck("c713 rehide not counted", c713.hidden(), 1);
+    c713.applyRow(RK::Guide, V::Online, "Online");
+    ck("c713 reshow identity fresh", c713.nodeIdentity(), 2);
+    ck("c713 reshow announces", c713.announcements(), 3);
+    ck("c713 status key", c713.status().find("shell.teleport.badge_a11y_exactly_once_status") != std::string::npos ? 1 : 0, 1);
+    ck("c713 status shown", c713.status().find("shown=1") != std::string::npos ? 1 : 0, 1);
+    c713.teardown();
+    ck("c713 teardown hidden", c713.shown() ? 1 : 0, 0);
+    ck("c713 teardown counters", c713.announcements() + c713.plans() + c713.labelUpdates(), 0);
+    ck("c713 torn down", c713.tornDown() ? 1 : 0, 1);
+    ck("c713 ok713", ba::badgeA11yExactlyOnceOk713() ? 1 : 0, 1);
+    ck("c713 cmake lists policy", countText713(slurp("CMakeLists.txt"), "BadgeA11yExactlyOncePolicy.h"), 1);
+    ck("c713 stub includes policy", countText713(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/BadgeA11yExactlyOncePolicy.h\""), 1);
+    ck("c713 harness includes policy", countText713(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/BadgeA11yExactlyOncePolicy.h\""), 1);
+    ck("c713 doc exists", slurp("docs/C713-BADGE-A11Y-EXACTLY-ONCE-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v713 = 0;
+    ck("c713 abi cycle rc", lp_c713_badgea11y_constant(1, &v713), LP_OK);
+    ck("c713 abi cycle", v713, 713);
+    ck("c713 abi decisions rc", lp_c713_badgea11y_constant(2, &v713), LP_OK);
+    ck("c713 abi decisions", v713, 4);
+    ck("c713 abi once rc", lp_c713_badgea11y_constant(3, &v713), LP_OK);
+    ck("c713 abi once", v713, 1);
+    ck("c713 abi bad", lp_c713_badgea11y_constant(99, &v713), LP_INVALID_ARGUMENT);
+    ck("c713 abi null", lp_c713_badgea11y_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str713 = nullptr;
+    ck("c713 abi string rc", lp_c713_badgea11y_string(2, &str713), LP_OK);
+    cks("c713 abi string val", str713, "badge_a11y_exactly_once_status");
+    ck("c713 abi string bad", lp_c713_badgea11y_string(9, &str713), LP_INVALID_ARGUMENT);
+    int32_t dd713 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c713 abi decision rc", lp_c713_badgea11y_decision(k, &dd713), LP_OK);
+      ck("c713 abi decision", dd713, 1); }
+    ck("c713 abi decision bad", lp_c713_badgea11y_decision(9, &dd713), LP_INVALID_ARGUMENT);
+    ck("c713 abi plan all", lp_c713_badgea11y_plan(1,1,1,1,1,1,1,1,1,1,&dd713), LP_OK);
+    ck("c713 abi plan all val", dd713, 1);
+    ck("c713 abi plan missing", lp_c713_badgea11y_plan(1,1,1,1,1,1,1,1,1,0,&dd713), LP_OK);
+    ck("c713 abi plan missing val", dd713, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

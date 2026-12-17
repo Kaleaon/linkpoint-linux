@@ -236,6 +236,7 @@
 #include "linkpoint_linux/KickedDisconnectBannerPolicy.h"
 #include "linkpoint_linux/DestinationHealthBadgePolicy.h"
 #include "linkpoint_linux/BiometricPreferencePolicy.h"
+#include "linkpoint_linux/BadgeA11yExactlyOncePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54814,3 +54815,8 @@ LpStatus lp_c712_biopref_constant(int32_t index,int64_t*out){if(!out)return LP_I
 LpStatus lp_c712_biopref_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/BiometricPreferencePolicy.h","docs/C712-BIOMETRIC-PREFERENCE-PARAMETERS.md","biometric_preference_status","shell.commerce.biometric_preference_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c712_biopref_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::biometricpref;switch(kind){case 0:{*out=biometricPreferenceOk712()?1:0;return LP_OK;}case 1:{*out=(evaluate(true,100,100,Capability::Available).decision==Decision::RequirePrompt&&evaluate(true,99,100,Capability::Available).decision==Decision::AllowDirectly)?1:0;return LP_OK;}case 2:{Store s;save(Preference{true,999999},s);*out=(load(s).thresholdLinden==kMaxThresholdLinden&&load(Store{}).enabled==false)?1:0;return LP_OK;}case 3:{auto e=evaluate(true,0,0,Capability::NoHardware);*out=(e.decision==Decision::FallbackUnavailable&&e.gatesEveryPayment)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c712_biopref_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c713_badgea11y_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,713,4,1};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c713_badgea11y_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/BadgeA11yExactlyOncePolicy.h","docs/C713-BADGE-A11Y-EXACTLY-ONCE-PARAMETERS.md","badge_a11y_exactly_once_status","shell.teleport.badge_a11y_exactly_once_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c713_badgea11y_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::badgea11y;switch(kind){case 0:{*out=badgeA11yExactlyOnceOk713()?1:0;return LP_OK;}case 1:{*out=(announcementCount("Online",{"Online"},false)==2&&announcementCount("Online",{"Online"},true)==1)?1:0;return LP_OK;}case 2:{*out=(announcesExactlyOnce(planFor(Verdict::Online,"Online"))&&!planFor(Verdict::Unknown,"Online").shown)?1:0;return LP_OK;}case 3:{*out=(rowAnnouncesExactlyOnce(RowKind::History,Verdict::Offline,"Offline")&&!planForRow(RowKind::Landmark,Verdict::Online,"Online").shown)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c713_badgea11y_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
