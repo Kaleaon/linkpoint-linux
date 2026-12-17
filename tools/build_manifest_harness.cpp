@@ -80,6 +80,7 @@
 #include "linkpoint_linux/MediaVramPolicy.h"
 #include "linkpoint_linux/StagedSoundClearPolicy.h"
 #include "linkpoint_linux/AccessibleStatusPolicy.h"
+#include "linkpoint_linux/WearableSaveSnapshotPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -9049,6 +9050,164 @@ int main() {
     ck("c695 abi plan all val", dd, 1);
     ck("c695 abi plan missing", lp_c695_accstatus_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c695 abi plan missing val", dd, 0);
+  }
+
+  {
+    namespace ws = linkpoint::wearsave;
+    auto countText696 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c696 cycle", ws::kCycle, 696);
+    ck("c696 decisions", ws::kDecisions, 4);
+    cks("c696 dock", ws::kDockObjectName, "wearable_save_dock");
+    cks("c696 label", ws::kLabelKey, "appearance.save.title");
+    cks("c696 status", ws::kStatusKey, "shell.appearance.wearable_save_status");
+    cks("c696 save shortcut", ws::kSaveShortcut, "Ctrl+S");
+    cks("c696 copy shortcut", ws::kCopyShortcut, "Ctrl+Shift+S");
+    ck("c696 switch idle", ws::switchEnabled(false,false)?1:0, 1);
+    ck("c696 switch saving", ws::switchEnabled(true,false)?1:0, 0);
+    ck("c696 switch sync", ws::switchEnabled(false,true)?1:0, 0);
+    ck("c696 switch both", ws::switchEnabled(true,true)?1:0, 0);
+    cks("c696 copy name draft", ws::chosenCopyName("  New Look ","Shape").c_str(), "New Look");
+    cks("c696 copy name blank", ws::chosenCopyName("   ","Shape").c_str(), "Shape (Copy)");
+    cks("c696 copy name empty", ws::chosenCopyName("","Skin").c_str(), "Skin (Copy)");
+    cks("c696 trim", ws::trim("  a b \n").c_str(), "a b");
+    { ws::Editor e;
+      e.setLive(0,"item-shape","Test Shape",{1,2,3});
+      ck("c696 chips idle", e.slotChipsEnabled()?1:0, 1);
+      ck("c696 layers idle", e.layerChipsEnabled()?1:0, 1);
+      ck("c696 select idle", e.selectSlot(4)?1:0, 1);
+      ck("c696 selected", e.selectedSlot(), 4);
+      ck("c696 select back", e.selectSlot(0)?1:0, 1);
+      ck("c696 layer select", e.selectLayer(4,"layer-a")?1:0, 1);
+      cks("c696 layer kept", e.selectedLayer(4).c_str(), "layer-a");
+      cks("c696 layer absent", e.selectedLayer(9).c_str(), "");
+      auto s = e.beginSaveInPlace();
+      ck("c696 begin ok", s.has_value()?1:0, 1);
+      ck("c696 snap slot", s->slot, 0);
+      cks("c696 snap item", s->itemId.c_str(), "item-shape");
+      cks("c696 snap name", s->displayName.c_str(), "Test Shape");
+      ck("c696 snap params size", (long long)s->params.size(), 3);
+      ck("c696 snap params val", s->params[1], 2);
+      ck("c696 snap not copy", s->copy?1:0, 0);
+      ck("c696 saving flag", e.saving()?1:0, 1);
+      ck("c696 chips locked", e.slotChipsEnabled()?1:0, 0);
+      ck("c696 layers locked", e.layerChipsEnabled()?1:0, 0);
+      ck("c696 switch refused", e.selectSlot(1)?1:0, 0);
+      ck("c696 selection unmoved", e.selectedSlot(), 0);
+      ck("c696 layer refused", e.selectLayer(4,"layer-b")?1:0, 0);
+      cks("c696 layer unmoved", e.selectedLayer(4).c_str(), "layer-a");
+      ck("c696 refused counted", e.refusedSwitches(), 2);
+      ck("c696 rebegin refused", e.beginSaveInPlace().has_value()?1:0, 0);
+      ck("c696 copy refused pending", e.beginSaveAsCopy("X").has_value()?1:0, 0);
+      ck("c696 refused begins", e.refusedBegins(), 2);
+      e.mutateLiveParams({9,9,9,9});
+      e.renameLive("Renamed Live");
+      ck("c696 snap params independent", e.pending()->params[0], 1);
+      ck("c696 snap params size kept", (long long)e.pending()->params.size(), 3);
+      cks("c696 snap name independent", e.pending()->displayName.c_str(), "Test Shape");
+      auto c = e.complete(true);
+      ck("c696 routed", c.routed?1:0, 1);
+      ck("c696 saved", c.saved?1:0, 1);
+      ck("c696 completion slot", c.slot, 0);
+      cks("c696 completion item", c.itemId.c_str(), "item-shape");
+      ck("c696 draft marked", c.draftMarked?1:0, 1);
+      ck("c696 no layer update inplace", c.layerUpdated?1:0, 0);
+      cks("c696 status saved", c.status.c_str(), "Saved Test Shape");
+      ck("c696 lock released", e.slotChipsEnabled()?1:0, 1);
+      ck("c696 pending cleared", e.pending().has_value()?1:0, 0);
+      ck("c696 saves started", e.savesStarted(), 1);
+      ck("c696 completions", e.completions(), 1);
+      ck("c696 draft marks", e.draftMarks(), 1);
+      ck("c696 failures zero", e.failures(), 0);
+      ck("c696 status prefix", e.status().rfind("shell.appearance.wearable_save_status:",0)==0?1:0, 1);
+      auto c2 = e.complete(true);
+      ck("c696 complete no pending", c2.routed?1:0, 0);
+      ck("c696 completions kept", e.completions(), 1); }
+    { ws::Editor e;
+      e.setLive(4,"shirt-0","Base Tee",{5,6});
+      e.selectLayer(4,"shirt-0");
+      auto s = e.beginSaveAsCopy("   ");
+      ck("c696 copy begin", s.has_value()?1:0, 1);
+      ck("c696 copy flag", s->copy?1:0, 1);
+      cks("c696 copy chosen default", s->chosenName.c_str(), "Base Tee (Copy)");
+      ck("c696 copy slot", s->slot, 4);
+      e.setLive(1,"item-skin","Skin",{7}); /* programmatic move past lock */
+      auto c = e.complete(true,"Base Tee (Copy)","shirt-new");
+      ck("c696 copy routed slot", c.slot, 4);
+      cks("c696 copy routed item", c.itemId.c_str(), "shirt-0");
+      cks("c696 copy new item", c.newItemId.c_str(), "shirt-new");
+      ck("c696 copy layer updated", c.layerUpdated?1:0, 1);
+      cks("c696 copy layer snapshot slot", e.selectedLayer(4).c_str(), "shirt-new");
+      cks("c696 copy layer not live slot", e.selectedLayer(1).c_str(), "");
+      cks("c696 copy status", c.status.c_str(), "Saved and wearing \"Base Tee (Copy)\"");
+      ck("c696 copies started", e.copiesStarted(), 1); }
+    { ws::Editor e;
+      e.setLive(1,"item-skin","Skin",{3});
+      auto s = e.beginSaveAsCopy("  Evening Skin ");
+      cks("c696 copy chosen trimmed", s->chosenName.c_str(), "Evening Skin");
+      auto c = e.complete(false,"","","Upload failed");
+      ck("c696 fail routed", c.routed?1:0, 1);
+      ck("c696 fail not saved", c.saved?1:0, 0);
+      ck("c696 fail no draft", c.draftMarked?1:0, 0);
+      ck("c696 fail no layer", c.layerUpdated?1:0, 0);
+      cks("c696 fail status", c.status.c_str(), "Upload failed");
+      ck("c696 fail counted", e.failures(), 1);
+      ck("c696 fail lock released", e.slotChipsEnabled()?1:0, 1);
+      ck("c696 fail draft marks", e.draftMarks(), 0); }
+    { ws::Editor e;
+      e.setLive(0,"item-shape","Shape",{1});
+      e.beginSaveInPlace();
+      auto c = e.complete(false);
+      cks("c696 fail default status", c.status.c_str(), "Could not save wearable"); }
+    { ws::Editor e;
+      e.setLive(0,"item-shape","Shape",{1});
+      e.setSyncActive(true);
+      ck("c696 sync locks chips", e.slotChipsEnabled()?1:0, 0);
+      ck("c696 sync locks layers", e.layerChipsEnabled()?1:0, 0);
+      ck("c696 sync switch refused", e.selectSlot(2)?1:0, 0);
+      ck("c696 sync begin refused", e.beginSaveInPlace().has_value()?1:0, 0);
+      ck("c696 sync copy refused", e.beginSaveAsCopy("").has_value()?1:0, 0);
+      e.setSyncActive(false);
+      ck("c696 sync clear unlocks", e.slotChipsEnabled()?1:0, 1);
+      ck("c696 begin after sync", e.beginSaveInPlace().has_value()?1:0, 1);
+      e.teardown();
+      ck("c696 teardown pending", e.pending().has_value()?1:0, 0);
+      ck("c696 teardown saving", e.saving()?1:0, 0);
+      ck("c696 teardown counters", e.savesStarted()+e.refusedSwitches(), 0); }
+    { ws::Editor e;
+      e.setLive(0,"","No Item",{1});
+      ck("c696 empty item refused", e.beginSaveInPlace().has_value()?1:0, 0);
+      ck("c696 empty item copy refused", e.beginSaveAsCopy("").has_value()?1:0, 0);
+      ck("c696 empty refused counted", e.refusedBegins(), 2); }
+    ck("c696 ok696", ws::wearableSaveOk696()?1:0, 1);
+    ck("c696 cmake lists policy", countText696(slurp("CMakeLists.txt"), "WearableSaveSnapshotPolicy.h"), 1);
+    ck("c696 stub includes policy", countText696(slurp("tools/linkpoint_base_stub.cpp"),
+       "#include \"linkpoint_linux/WearableSaveSnapshotPolicy.h\""), 1);
+    ck("c696 harness includes policy", countText696(slurp("tools/build_manifest_harness.cpp"),
+       "#include \"linkpoint_linux/WearableSaveSnapshotPolicy.h\""), 1);
+    ck("c696 doc exists", slurp("docs/C696-WEARABLE-SAVE-SNAPSHOT-PARAMETERS.md").empty()?0:1, 1);
+    int64_t v = 0;
+    ck("c696 abi cycle rc", lp_c696_wearsave_constant(1, &v), LP_OK);
+    ck("c696 abi cycle", v, 696);
+    ck("c696 abi decisions rc", lp_c696_wearsave_constant(2, &v), LP_OK);
+    ck("c696 abi decisions", v, 4);
+    ck("c696 abi bad", lp_c696_wearsave_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c696 abi null", lp_c696_wearsave_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c696 abi string rc", lp_c696_wearsave_string(2, &str), LP_OK);
+    cks("c696 abi string val", str, "wearable_save_dock");
+    ck("c696 abi string bad", lp_c696_wearsave_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c696 abi decision rc", lp_c696_wearsave_decision(k, &dd), LP_OK);
+      ck("c696 abi decision", dd, 1); }
+    ck("c696 abi decision bad", lp_c696_wearsave_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c696 abi plan all", lp_c696_wearsave_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c696 abi plan all val", dd, 1);
+    ck("c696 abi plan missing", lp_c696_wearsave_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c696 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
