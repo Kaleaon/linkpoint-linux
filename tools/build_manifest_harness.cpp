@@ -85,6 +85,7 @@
 #include "linkpoint_linux/BoundedSwitcherOverflowPolicy.h"
 #include "linkpoint_linux/OutfitLookbookPolicy.h"
 #include "linkpoint_linux/ReconnectTransientPreservePolicy.h"
+#include "linkpoint_linux/CommerceConfirmationPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -10015,6 +10016,166 @@ int main() {
     ck("c700 abi plan all val", dd, 1);
     ck("c700 abi plan missing", lp_c700_reconnect_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c700 abi plan missing val", dd, 0);
+  }
+
+
+  {
+    namespace cc = linkpoint::commerceconfirm;
+    auto countText701 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c701 cycle", cc::kCycle, 701);
+    ck("c701 decisions", cc::kDecisions, 4);
+    ck("c701 flows", cc::kFlowCount, 4);
+    ck("c701 min width", cc::kMinWidth, 280);
+    ck("c701 margin", cc::kViewportMargin, 24);
+    ck("c701 narrow cap", cc::kNarrowCap, 440);
+    ck("c701 tablet cap", cc::kTabletCap, 440);
+    ck("c701 desktop cap", cc::kDesktopCap, 460);
+    ck("c701 max height", cc::kMaxHeight, 680);
+    ck("c701 warn border", cc::kWarnBorder, 2);
+    cks("c701 status object", cc::kStatusObjectName, "commerce_confirmation_status");
+    cks("c701 status key", cc::kStatusKey, "shell.commerce.confirmation_status");
+    cks("c701 ledger amount key", cc::kLedgerAmountKey, "commerce.ledger.amount");
+    cks("c701 ledger current key", cc::kLedgerCurrentKey, "commerce.ledger.current_balance");
+    cks("c701 ledger projected key", cc::kLedgerProjectedKey, "commerce.ledger.projected_balance");
+    cks("c701 flow buy land", cc::flowKey(cc::Flow::BuyLand), "commerce.flow.buy_land");
+    cks("c701 flow sell land", cc::flowKey(cc::Flow::SellLand), "commerce.flow.sell_land");
+    cks("c701 flow pay", cc::flowKey(cc::Flow::Pay), "commerce.flow.pay");
+    cks("c701 flow buy object", cc::flowKey(cc::Flow::BuyObject), "commerce.flow.buy_object");
+    ck("c701 all shared shell", cc::allFlowsUseSharedShell()?1:0, 1);
+    ck("c701 can dismiss idle", cc::effectiveCanDismiss(false,true)?1:0, 1);
+    ck("c701 can dismiss submitting", cc::effectiveCanDismiss(true,true)?1:0, 0);
+    ck("c701 can dismiss caller false", cc::effectiveCanDismiss(false,false)?1:0, 0);
+    ck("c701 backdrop never", cc::planDismiss(cc::DismissSource::Backdrop,false).dismiss?1:0, 0);
+    ck("c701 backdrop not blocked cb", cc::planDismiss(cc::DismissSource::Backdrop,false).blocked?1:0, 0);
+    cks("c701 backdrop reason", cc::planDismiss(cc::DismissSource::Backdrop,true).reason.c_str(), "backdrop-never-dismisses");
+    ck("c701 escape dismisses", cc::planDismiss(cc::DismissSource::Escape,false).dismiss?1:0, 1);
+    ck("c701 close dismisses", cc::planDismiss(cc::DismissSource::CloseButton,false).dismiss?1:0, 1);
+    ck("c701 back dismisses", cc::planDismiss(cc::DismissSource::Back,false).dismiss?1:0, 1);
+    ck("c701 escape in flight blocked", cc::planDismiss(cc::DismissSource::Escape,true).blocked?1:0, 1);
+    ck("c701 close in flight blocked", cc::planDismiss(cc::DismissSource::CloseButton,true).blocked?1:0, 1);
+    ck("c701 back in flight blocked", cc::planDismiss(cc::DismissSource::Back,true).blocked?1:0, 1);
+    cks("c701 in flight reason", cc::planDismiss(cc::DismissSource::Escape,true).reason.c_str(), "submission-in-flight");
+    ck("c701 caller false blocked", cc::planDismiss(cc::DismissSource::Escape,false,false).blocked?1:0, 1);
+    cks("c701 caller false reason", cc::planDismiss(cc::DismissSource::Escape,false,false).reason.c_str(), "caller-can-dismiss-false");
+    { auto p = cc::planChrome("  Buy object  ", "");
+      ck("c701 chrome valid", p.valid?1:0, 1);
+      cks("c701 chrome visible trimmed", p.visibleTitle.c_str(), "Buy object");
+      cks("c701 pane defaults title", p.paneTitle.c_str(), "Buy object");
+      cks("c701 atspi is pane", p.atSpiName.c_str(), "Buy object");
+      ck("c701 warn border plan", p.warnBorder, 2);
+      cks("c701 warn accent", p.warnAccentKey.c_str(), "theme.warn");
+      ck("c701 icon decorative", p.warningIconDecorative?1:0, 1);
+      ck("c701 icon no name", p.warningIconAccessibleName.empty()?1:0, 1); }
+    { auto p = cc::planChrome("Confirm purchase", "Wooden chair");
+      cks("c701 pane explicit", p.paneTitle.c_str(), "Wooden chair");
+      cks("c701 visible kept", p.visibleTitle.c_str(), "Confirm purchase"); }
+    ck("c701 chrome blank invalid", cc::planChrome("  ","").valid?1:0, 0);
+    ck("c701 width 360", cc::dialogWidth(360), 336);
+    ck("c701 width min", cc::dialogWidth(300), 280);
+    ck("c701 width tiny min", cc::dialogWidth(200), 280);
+    ck("c701 width 599 capped", cc::dialogWidth(599), 440);
+    ck("c701 width 600 continuous", cc::dialogWidth(600), 440);
+    ck("c701 width tablet", cc::dialogWidth(800), 440);
+    ck("c701 width desktop", cc::dialogWidth(1200), 460);
+    ck("c701 width 840", cc::dialogWidth(840), 460);
+    ck("c701 height short", cc::planHeight(400).height, 400);
+    ck("c701 height short no scroll", cc::planHeight(400).scrollableBody?1:0, 0);
+    ck("c701 height capped", cc::planHeight(900).height, 680);
+    ck("c701 height scrolls", cc::planHeight(900).scrollableBody?1:0, 1);
+    ck("c701 height negative", cc::planHeight(-5).height, 0);
+    cks("c701 fmt zero", cc::formatSignedLinden(0).c_str(), "L$ 0");
+    cks("c701 fmt small", cc::formatSignedLinden(42).c_str(), "L$ 42");
+    cks("c701 fmt grouped", cc::formatSignedLinden(1234567).c_str(), "L$ 1,234,567");
+    cks("c701 fmt negative", cc::formatSignedLinden(-1234).c_str(), "-L$ 1,234");
+    cks("c701 fmt never linden minus", cc::formatSignedLinden(-5).c_str(), "-L$ 5");
+    cks("c701 fmt int64 min", cc::formatSignedLinden(INT64_MIN).c_str(), "-L$ 9,223,372,036,854,775,808");
+    cks("c701 fmt no sep", cc::formatSignedLinden(1234,'\0').c_str(), "L$ 1234");
+    ck("c701 clamp add over", cc::clampAdd(INT64_MAX,1)==INT64_MAX?1:0, 1);
+    ck("c701 clamp add under", cc::clampAdd(INT64_MIN,-1)==INT64_MIN?1:0, 1);
+    { auto l = cc::planLedger(500,2000,-500);
+      ck("c701 ledger rows", (long long)l.rows.size(), 3);
+      ck("c701 ledger projected", l.projected, 1500);
+      cks("c701 ledger amount fmt", l.rows[0].formatted.c_str(), "L$ 500");
+      cks("c701 ledger current fmt", l.rows[1].formatted.c_str(), "L$ 2,000");
+      cks("c701 ledger projected fmt", l.rows[2].formatted.c_str(), "L$ 1,500");
+      ck("c701 ledger no warning", l.warningCallout?1:0, 0);
+      ck("c701 ledger no trailing", l.balanceTrailingAction?1:0, 0);
+      ck("c701 ledger no tint", (l.rows[0].errorTint||l.rows[1].errorTint||l.rows[2].errorTint)?1:0, 0);
+      ck("c701 ledger group has keys", l.accessibilityGroup.find("commerce.ledger.projected_balance")!=std::string::npos?1:0, 1); }
+    { auto l = cc::planLedger(500,200,-500);
+      ck("c701 shortfall projected", l.projected, -300);
+      ck("c701 shortfall warning", l.warningCallout?1:0, 1);
+      ck("c701 shortfall trailing", l.balanceTrailingAction?1:0, 1);
+      ck("c701 shortfall amount tint", l.rows[0].errorTint?1:0, 1);
+      ck("c701 shortfall projected tint", l.rows[2].errorTint?1:0, 1);
+      cks("c701 shortfall fmt", l.rows[2].formatted.c_str(), "-L$ 300"); }
+    { auto l = cc::planLedger(1000,2000,1000);
+      ck("c701 sell credit projected", l.projected, 3000);
+      ck("c701 sell no tint", l.rows[0].errorTint?1:0, 0); }
+    { cc::Consumer c;
+      ck("c701 consumer closed", c.isOpen()?1:0, 0);
+      ck("c701 consumer open", c.open(cc::Flow::BuyObject,"Buy object","Wooden chair",500,2000,-500)?1:0, 1);
+      ck("c701 consumer reopen refused", c.open(cc::Flow::Pay,"Pay","",1,1,-1)?1:0, 0);
+      ck("c701 consumer opened count", c.opened(), 1);
+      cks("c701 consumer pane", c.chrome().paneTitle.c_str(), "Wooden chair");
+      ck("c701 consumer can confirm", c.canConfirm()?1:0, 1);
+      ck("c701 consumer backdrop held", c.tryDismiss(cc::DismissSource::Backdrop).dismiss?1:0, 0);
+      ck("c701 consumer still open", c.isOpen()?1:0, 1);
+      ck("c701 consumer submit", c.beginSubmit()?1:0, 1);
+      ck("c701 consumer resubmit refused", c.beginSubmit()?1:0, 0);
+      ck("c701 consumer escape blocked", c.tryDismiss(cc::DismissSource::Escape).blocked?1:0, 1);
+      ck("c701 consumer close blocked", c.tryDismiss(cc::DismissSource::CloseButton).blocked?1:0, 1);
+      ck("c701 consumer blocked count", c.blockedDismissals(), 2);
+      ck("c701 consumer cannot confirm busy", c.canConfirm()?1:0, 0);
+      c.endSubmit();
+      ck("c701 consumer escape dismisses", c.tryDismiss(cc::DismissSource::Escape).dismiss?1:0, 1);
+      ck("c701 consumer dismissed count", c.dismissed(), 1);
+      ck("c701 consumer dismiss closed noop", c.tryDismiss(cc::DismissSource::Escape).dismiss?1:0, 0);
+      cks("c701 consumer last reason", c.lastReason().c_str(), "escape");
+      ck("c701 consumer status flow", c.status().find("commerce.flow.buy_object")!=std::string::npos?1:0, 1); }
+    { cc::Consumer c;
+      ck("c701 consumer blank title refused", c.open(cc::Flow::Pay," ","",100,1000,-100)?1:0, 0);
+      ck("c701 consumer zero amount refused", c.open(cc::Flow::Pay,"Pay","",0,1000,0)?1:0, 0);
+      ck("c701 consumer negative amount refused", c.open(cc::Flow::Pay,"Pay","",-5,1000,5)?1:0, 0);
+      ck("c701 consumer buy land opens", c.open(cc::Flow::BuyLand,"Buy land","",100,1000,-100)?1:0, 1);
+      c.teardown();
+      ck("c701 consumer teardown closed", c.isOpen()?1:0, 0);
+      ck("c701 consumer teardown counters", c.opened()+c.submitted()+c.dismissed()+c.blockedDismissals(), 0); }
+    ck("c701 ok701", cc::commerceConfirmOk701()?1:0, 1);
+    ck("c701 cmake lists policy", countText701(slurp("CMakeLists.txt"),
+        "CommerceConfirmationPolicy.h"), 1);
+    ck("c701 stub includes policy",
+       countText701(slurp("tools/linkpoint_base_stub.cpp"),
+        "#include \"linkpoint_linux/CommerceConfirmationPolicy.h\""), 1);
+    ck("c701 harness includes policy",
+       countText701(slurp("tools/build_manifest_harness.cpp"),
+        "#include \"linkpoint_linux/CommerceConfirmationPolicy.h\""), 1);
+    ck("c701 doc exists",
+       slurp("docs/C701-COMMERCE-CONFIRMATION-PARAMETERS.md")
+           .empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c701 abi cycle rc", lp_c701_commerce_constant(1, &v), LP_OK);
+    ck("c701 abi cycle", v, 701);
+    ck("c701 abi flows rc", lp_c701_commerce_constant(3, &v), LP_OK);
+    ck("c701 abi flows", v, 4);
+    ck("c701 abi bad", lp_c701_commerce_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c701 abi null", lp_c701_commerce_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c701 abi string rc", lp_c701_commerce_string(2, &str), LP_OK);
+    cks("c701 abi string val", str, "commerce_confirmation_status");
+    ck("c701 abi string bad", lp_c701_commerce_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c701 abi decision rc", lp_c701_commerce_decision(k, &dd), LP_OK);
+      ck("c701 abi decision", dd, 1); }
+    ck("c701 abi decision bad", lp_c701_commerce_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c701 abi plan all", lp_c701_commerce_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c701 abi plan all val", dd, 1);
+    ck("c701 abi plan missing", lp_c701_commerce_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c701 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
