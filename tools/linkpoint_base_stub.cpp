@@ -241,6 +241,7 @@
 #include "linkpoint_linux/ActiveGridSelectionPolicy.h"
 #include "linkpoint_linux/PostProcessDirtyKeyPolicy.h"
 #include "linkpoint_linux/SealedReasonPolicy.h"
+#include "linkpoint_linux/AccessibleValueFormatterPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54844,3 +54845,8 @@ LpStatus lp_c717_sealedreason_constant(int32_t index,int64_t*out){if(!out)return
 LpStatus lp_c717_sealedreason_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SealedReasonPolicy.h","docs/C717-SEALED-REASON-PARAMETERS.md","sealed_reason_status","shell.session.sealed_reason_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c717_sealedreason_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::sealedreason;switch(kind){case 0:{*out=sealedReasonOk717()?1:0;return LP_OK;}case 1:{Params p;p.detail="x";p.debugMessage="raw";RenderPlan r=render(disconnect(DisconnectCode::KickedByGrid,p));*out=(r.detailPlacement==DetailPlacement::QuotedSecondary&&!r.debugRendered)?1:0;return LP_OK;}case 2:{*out=(classifyLegacyDisconnect("").code==0&&classifyLegacyDisconnect("???").code==static_cast<int>(DisconnectCode::Other))?1:0;return LP_OK;}case 3:{RenderPlan r=render(Reason{Family::Login,999,{}});*out=(r.messageKey=="reason.login.generic"&&r.futureCode)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c717_sealedreason_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c718_accfmt_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,718,4,9};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c718_accfmt_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/AccessibleValueFormatterPolicy.h","docs/C718-ACCESSIBLE-VALUE-FORMATTER-PARAMETERS.md","accessible_value_formatter_status","shell.a11y.accessible_value_formatter_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c718_accfmt_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::accfmt;const double nan=std::numeric_limits<double>::quiet_NaN();const double inf=std::numeric_limits<double>::infinity();switch(kind){case 0:{*out=accessibleValueFormatterOk718()?1:0;return LP_OK;}case 1:{*out=(formatPercent(nan).text=="0%"&&formatDegrees(inf).cls==Class::SaturatedHigh)?1:0;return LP_OK;}case 2:{*out=(formatDecimal(0.5,100).text=="0.500000000"&&formatDecimal(nan,2).text=="0.00")?1:0;return LP_OK;}case 3:{*out=(formatWholeMeters(128.6).text=="129 m"&&formatSignedMeters(0.0).text=="+0.00 m")?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c718_accfmt_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}

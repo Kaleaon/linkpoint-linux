@@ -102,6 +102,7 @@
 #include "linkpoint_linux/ActiveGridSelectionPolicy.h"
 #include "linkpoint_linux/PostProcessDirtyKeyPolicy.h"
 #include "linkpoint_linux/SealedReasonPolicy.h"
+#include "linkpoint_linux/AccessibleValueFormatterPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -12532,6 +12533,125 @@ int main() {
     ck("c717 teardown counters", c717.presented() + c717.future() + c717.legacy(), 0);
     ck("c717 torn down", c717.tornDown() ? 1 : 0, 1);
     ck("c717 present after teardown", c717.present(sr::login(sr::LoginCode::Generic)).messageKey.empty() ? 1 : 0, 1);
+  }
+
+  {
+    namespace af = linkpoint::accfmt;
+    auto countText718 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    const double nan718 = std::numeric_limits<double>::quiet_NaN();
+    const double inf718 = std::numeric_limits<double>::infinity();
+    ck("c718 cycle", af::kCycle, 718);
+    ck("c718 decisions", af::kDecisions, 4);
+    ck("c718 max places", af::kMaxDecimalPlaces, 9);
+    cks("c718 status object", af::kStatusObjectName, "accessible_value_formatter_status");
+    cks("c718 status key", af::kStatusKey, "shell.a11y.accessible_value_formatter_status");
+    // D-C718-1 saturating core
+    ck("c718 round down", af::saturatingRoundedInt(128.4).value, 128);
+    ck("c718 round up", af::saturatingRoundedInt(128.6).value, 129);
+    ck("c718 round half away pos", af::saturatingRoundedInt(2.5).value, 3);
+    ck("c718 round half away neg", af::saturatingRoundedInt(-2.5).value, -3);
+    ck("c718 round zero", af::saturatingRoundedInt(0.0).value, 0);
+    ck("c718 round neg zero", af::saturatingRoundedInt(-0.0).value, 0);
+    ck("c718 nan value", af::saturatingRoundedInt(nan718).value, 0);
+    ck("c718 nan class", af::saturatingRoundedInt(nan718).cls == af::Class::NaN ? 1 : 0, 1);
+    ck("c718 inf high", af::saturatingRoundedInt(inf718).value, std::numeric_limits<int64_t>::max());
+    ck("c718 inf high class", af::saturatingRoundedInt(inf718).cls == af::Class::SaturatedHigh ? 1 : 0, 1);
+    ck("c718 inf low", af::saturatingRoundedInt(-inf718).value, std::numeric_limits<int64_t>::min());
+    ck("c718 inf low class", af::saturatingRoundedInt(-inf718).cls == af::Class::SaturatedLow ? 1 : 0, 1);
+    ck("c718 huge finite high", af::saturatingRoundedInt(1e30).cls == af::Class::SaturatedHigh ? 1 : 0, 1);
+    ck("c718 huge finite low", af::saturatingRoundedInt(-1e30).cls == af::Class::SaturatedLow ? 1 : 0, 1);
+    ck("c718 in-range large normal", af::saturatingRoundedInt(4.0e18).cls == af::Class::Normal ? 1 : 0, 1);
+    ck("c718 in-range large value", af::saturatingRoundedInt(4.0e18).value, 4000000000000000000LL);
+    cks("c718 class name nan", af::className(af::Class::NaN), "nan");
+    cks("c718 class name high", af::className(af::Class::SaturatedHigh), "saturated_high");
+    // D-C718-2 integer formatters (Apple 9296a0a8 vectors verbatim)
+    cks("c718 percent 75", af::formatPercent(0.75).text.c_str(), "75%");
+    cks("c718 percent 0", af::formatPercent(0.0).text.c_str(), "0%");
+    cks("c718 percent 100", af::formatPercent(1.0).text.c_str(), "100%");
+    cks("c718 percent nan", af::formatPercent(nan718).text.c_str(), "0%");
+    ck("c718 percent nan class", af::formatPercent(nan718).cls == af::Class::NaN ? 1 : 0, 1);
+    cks("c718 percent inf saturated", af::formatPercent(inf718).text.c_str(),
+        (std::to_string(std::numeric_limits<int64_t>::max()) + "%").c_str());
+    cks("c718 degrees 15", af::formatDegrees(15.0).text.c_str(), "15\xC2\xB0");
+    cks("c718 degrees neg", af::formatDegrees(-28.4).text.c_str(), "-28\xC2\xB0");
+    ck("c718 degrees inf class", af::formatDegrees(inf718).cls == af::Class::SaturatedHigh ? 1 : 0, 1);
+    cks("c718 megabytes", af::formatMegabytes(256.0).text.c_str(), "256 MB");
+    ck("c718 megabytes neg inf class", af::formatMegabytes(-inf718).cls == af::Class::SaturatedLow ? 1 : 0, 1);
+    cks("c718 integer raw", af::formatInteger(120000.0).text.c_str(), "120000");
+    ck("c718 integer 1e30 class", af::formatInteger(1e30).cls == af::Class::SaturatedHigh ? 1 : 0, 1);
+    cks("c718 whole meters down", af::formatWholeMeters(128.4).text.c_str(), "128 m");
+    cks("c718 whole meters up", af::formatWholeMeters(128.6).text.c_str(), "129 m");
+    cks("c718 whole meters nan", af::formatWholeMeters(nan718).text.c_str(), "0 m");
+    // D-C718-3 decimal formatters
+    ck("c718 clamp places hi", af::clampPlaces(100), 9);
+    ck("c718 clamp places lo", af::clampPlaces(-3), 0);
+    ck("c718 clamp places mid", af::clampPlaces(3), 3);
+    cks("c718 decimal default", af::formatDecimal(0.5).text.c_str(), "0.500");
+    cks("c718 decimal places 100", af::formatDecimal(0.5, 100).text.c_str(), "0.500000000");
+    ck("c718 decimal places clamped flag", af::formatDecimal(0.5, 100).placesClamped ? 1 : 0, 1);
+    ck("c718 decimal places unclamped flag", af::formatDecimal(0.5, 3).placesClamped ? 1 : 0, 0);
+    cks("c718 decimal places 0", af::formatDecimal(0.6, 0).text.c_str(), "1");
+    cks("c718 decimal neg places", af::formatDecimal(0.6, -2).text.c_str(), "1");
+    cks("c718 decimal nan zero", af::formatDecimal(nan718, 2).text.c_str(), "0.00");
+    ck("c718 decimal nan class", af::formatDecimal(nan718, 2).cls == af::Class::NaN ? 1 : 0, 1);
+    cks("c718 decimal inf zero", af::formatDecimal(inf718, 1).text.c_str(), "0.0");
+    ck("c718 decimal inf class", af::formatDecimal(inf718, 1).cls == af::Class::SaturatedHigh ? 1 : 0, 1);
+    cks("c718 decimal neg inf zero", af::formatDecimal(-inf718, 1).text.c_str(), "0.0");
+    ck("c718 decimal neg inf class", af::formatDecimal(-inf718, 1).cls == af::Class::SaturatedLow ? 1 : 0, 1);
+    cks("c718 decimal neg zero", af::formatDecimal(-0.0, 2).text.c_str(), "0.00");
+    cks("c718 decimal tiny neg", af::formatDecimal(-0.001, 2).text.c_str(), "0.00");
+    cks("c718 millimeters", af::formatMillimeters(64.04).text.c_str(), "64.0 mm");
+    cks("c718 seconds", af::formatSeconds(1.54).text.c_str(), "1.5 s");
+    cks("c718 degrees decimal", af::formatDegreesDecimal(45.3).text.c_str(), "45.3\xC2\xB0");
+    cks("c718 signed meters zero", af::formatSignedMeters(0.0).text.c_str(), "+0.00 m");
+    cks("c718 signed meters pos", af::formatSignedMeters(0.25).text.c_str(), "+0.25 m");
+    cks("c718 signed meters neg", af::formatSignedMeters(-0.15).text.c_str(), "-0.15 m");
+    cks("c718 signed meters nan", af::formatSignedMeters(nan718).text.c_str(), "+0.00 m");
+    // D-C718-4 consumer
+    af::Consumer c718;
+    c718.present(af::formatPercent(0.5));
+    c718.present(af::formatPercent(nan718));
+    c718.present(af::formatDegrees(inf718));
+    c718.present(af::formatDecimal(0.5, 100));
+    ck("c718 formatted count", c718.formatted(), 4);
+    ck("c718 nan count", c718.nan(), 1);
+    ck("c718 saturated count", c718.saturated(), 1);
+    ck("c718 places clamped count", c718.placesClamped(), 1);
+    ck("c718 status key present", c718.status().find("shell.a11y.accessible_value_formatter_status") != std::string::npos ? 1 : 0, 1);
+    ck("c718 ok718", af::accessibleValueFormatterOk718() ? 1 : 0, 1);
+    ck("c718 cmake lists policy", countText718(slurp("CMakeLists.txt"), "AccessibleValueFormatterPolicy.h"), 1);
+    ck("c718 stub includes policy", countText718(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/AccessibleValueFormatterPolicy.h\""), 1);
+    ck("c718 harness includes policy", countText718(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/AccessibleValueFormatterPolicy.h\""), 1);
+    ck("c718 doc exists", slurp("docs/C718-ACCESSIBLE-VALUE-FORMATTER-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v718 = 0;
+    ck("c718 abi cycle rc", lp_c718_accfmt_constant(1, &v718), LP_OK);
+    ck("c718 abi cycle", v718, 718);
+    ck("c718 abi decisions rc", lp_c718_accfmt_constant(2, &v718), LP_OK);
+    ck("c718 abi decisions", v718, 4);
+    ck("c718 abi places rc", lp_c718_accfmt_constant(3, &v718), LP_OK);
+    ck("c718 abi places", v718, 9);
+    ck("c718 abi bad", lp_c718_accfmt_constant(99, &v718), LP_INVALID_ARGUMENT);
+    ck("c718 abi null", lp_c718_accfmt_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str718 = nullptr;
+    ck("c718 abi string rc", lp_c718_accfmt_string(2, &str718), LP_OK);
+    cks("c718 abi string val", str718, "accessible_value_formatter_status");
+    ck("c718 abi string bad", lp_c718_accfmt_string(9, &str718), LP_INVALID_ARGUMENT);
+    int32_t dd718 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c718 abi decision rc", lp_c718_accfmt_decision(k, &dd718), LP_OK);
+      ck("c718 abi decision", dd718, 1); }
+    ck("c718 abi decision bad", lp_c718_accfmt_decision(9, &dd718), LP_INVALID_ARGUMENT);
+    ck("c718 abi plan all", lp_c718_accfmt_plan(1,1,1,1,1,1,1,1,1,1,&dd718), LP_OK);
+    ck("c718 abi plan all val", dd718, 1);
+    ck("c718 abi plan missing", lp_c718_accfmt_plan(1,1,1,1,1,1,1,1,1,0,&dd718), LP_OK);
+    ck("c718 abi plan missing val", dd718, 0);
+    c718.teardown();
+    ck("c718 teardown counters", c718.formatted() + c718.nan() + c718.saturated(), 0);
+    ck("c718 torn down", c718.tornDown() ? 1 : 0, 1);
+    ck("c718 present after teardown", c718.present(af::formatPercent(0.5)).text.empty() ? 1 : 0, 1);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
