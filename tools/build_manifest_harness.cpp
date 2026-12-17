@@ -104,6 +104,7 @@
 #include "linkpoint_linux/SealedReasonPolicy.h"
 #include "linkpoint_linux/AccessibleValueFormatterPolicy.h"
 #include "linkpoint_linux/BoundedLoaderCloseGuardPolicy.h"
+#include "linkpoint_linux/LocaleCollationSortPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -12811,6 +12812,112 @@ int main() {
     ck("c719 teardown counters", c719.planned() + c719.closeRequests() + c719.blockedSync(), 0);
     ck("c719 torn down", c719.tornDown() ? 1 : 0, 1);
     ck("c719 close after teardown blocked", c719.requestClose(clean719).outcome == bl::CloseOutcome::BlockedSyncActive ? 1 : 0, 1);
+  }
+
+
+  { /* c720 locale collation sort */
+    namespace lc = linkpoint::localecollation;
+    ck("c720 cycle", lc::kCycle, 720);
+    ck("c720 decisions", lc::kDecisions, 4);
+    ck("c720 sites", lc::kSorterSites, 19);
+    ck("c720 strength", lc::kStrengthSecondary, 2);
+    cks("c720 status object", lc::kStatusObjectName, "locale_collation_sort_status");
+    cks("c720 status key", lc::kStatusKey, "shell.i18n.locale_collation_sort_status");
+    ck("c720 ok720", lc::localeCollationOk720() ? 1 : 0, 1);
+    /* D-C720-1 comparator pairs: {a,b,sign} */
+    struct Pair720 { const char* a; const char* b; int sign; };
+    const Pair720 pairs720[] = {
+      {"apple","Apple",0},{"APPLE","apple",0},{"apple","banana",-1},
+      {"banana","apple",1},{"resume","r\xC3\xA9sum\xC3\xA9",-1},
+      {"r\xC3\xA9sum\xC3\xA9","resume",1},
+      {"\xC3\x84ra","Beta",-1},{"Beta","\xC3\x84ra",1},
+      {"Apfel","\xC3\x84pfel",-1},{"Zebra","\xC3\x84ra",1},
+      {"oeuvre","\xC5\x93uvre",-1},{"strasse","stra\xC3\x9F" "e",-1},
+      {"nino","ni\xC3\xB1o",-1},{"cote","c\xC3\xB4t\xC3\xA9",-1},
+      {"","a",-1},{"a","",1},{"","",0},{"a2","a10",1},
+      {"\xC3\x89mile","Emma",-1},{"Lodz","\xC5\x81\xC3\xB3" "d\xC5\xBA",-1},
+    };
+    for (const auto& pr : pairs720) {
+      const int got = lc::compareNames(pr.a, pr.b);
+      ck("c720 pair sign", got < 0 ? -1 : got > 0 ? 1 : 0, pr.sign);
+      const int rev = lc::compareNames(pr.b, pr.a);
+      ck("c720 pair antisym", rev < 0 ? -1 : rev > 0 ? 1 : 0, -pr.sign);
+    }
+    ck("c720 key primary ara", lc::sortKey("\xC3\x84ra").primary == "ara" ? 1 : 0, 1);
+    ck("c720 key secondary size", (long long)lc::sortKey("\xC3\x84ra").secondary.size(), 3);
+    ck("c720 key accent rank", lc::sortKey("\xC3\x84ra").secondary[0] > 0 ? 1 : 0, 1);
+    ck("c720 key case folded", lc::sortKey("AbC").primary == "abc" ? 1 : 0, 1);
+    ck("c720 key ligature", lc::sortKey("\xC3\xA6sop").primary == "aesop" ? 1 : 0, 1);
+    /* D-C720-2 ordering */
+    const std::vector<lc::Entry> in720 = {
+      {"Beta","2",0},{"\xC3\x84ra","1",0},{"alpha","3",0},
+      {"Alpha","0",0},{"zulu","4",1},{"aardvark","5",1}};
+    const auto asc720 = lc::sortEntries(in720);
+    ck("c720 asc size", (long long)asc720.size(), 6);
+    cks("c720 asc0 id tie", asc720[0].id.c_str(), "0");
+    cks("c720 asc1 id tie", asc720[1].id.c_str(), "3");
+    cks("c720 asc2 accented", asc720[2].id.c_str(), "1");
+    cks("c720 asc3 beta", asc720[3].id.c_str(), "2");
+    cks("c720 asc4 group", asc720[4].id.c_str(), "5");
+    cks("c720 asc5 group", asc720[5].id.c_str(), "4");
+    const auto desc720 = lc::sortEntries(in720, true);
+    cks("c720 desc0 group kept", desc720[0].id.c_str(), "2");
+    cks("c720 desc1 accented", desc720[1].id.c_str(), "1");
+    cks("c720 desc2 tie asc", desc720[2].id.c_str(), "0");
+    cks("c720 desc3 tie asc", desc720[3].id.c_str(), "3");
+    cks("c720 desc4 group", desc720[4].id.c_str(), "4");
+    cks("c720 desc5 group", desc720[5].id.c_str(), "5");
+    const auto top720 = lc::topN(in720, 3);
+    ck("c720 top size", (long long)top720.size(), 3);
+    cks("c720 top keeps accented", top720[2].id.c_str(), "1");
+    ck("c720 top zero", (long long)lc::topN(in720, 0).size(), 0);
+    ck("c720 top over", (long long)lc::topN(in720, 99).size(), 6);
+    ck("c720 compare group", lc::compareEntries({"z","1",0},{"a","2",1}), -1);
+    ck("c720 compare id", lc::compareEntries({"a","1",0},{"A","2",0}), -1);
+    ck("c720 compare equal", lc::compareEntries({"a","1",0},{"A","1",0}), 0);
+    /* D-C720-3 session + audit */
+    lc::LocaleCollationConsumer c720;
+    ck("c720 gen start", c720.session().generation(), 1);
+    ck("c720 locale same gen", c720.session().setLocale("en"), 1);
+    ck("c720 locale change gen", c720.session().setLocale("de"), 2);
+    cks("c720 locale tag", c720.session().locale().c_str(), "de");
+    ck("c720 stale refused", (long long)c720.sort(in720, 1).size(), 0);
+    ck("c720 refused counted", c720.refused(), 1);
+    ck("c720 fresh sort", (long long)c720.sort(in720, 2).size(), 6);
+    ck("c720 sorts counted", c720.sorts(), 1);
+    ck("c720 audit collator", c720.audit("QCollator c(locale); std::sort") == lc::SorterKind::Collated ? 1 : 0, 1);
+    ck("c720 audit comparator", c720.audit("stringComparator(locale)") == lc::SorterKind::Collated ? 1 : 0, 1);
+    ck("c720 audit lowercase", c720.audit("sortedBy { it.name.lowercase() }") == lc::SorterKind::RawLowercase ? 1 : 0, 1);
+    ck("c720 audit raw", c720.audit("std::sort by name") == lc::SorterKind::RawCodeUnit ? 1 : 0, 1);
+    ck("c720 audit unknown", c720.audit("shuffle") == lc::SorterKind::Unknown ? 1 : 0, 1);
+    ck("c720 violations", c720.violations(), 2);
+    cks("c720 status ready", c720.status(), "ready");
+    /* ABI */
+    int64_t v720 = 0;
+    ck("c720 abi const rc", lp_c720_localecollation_constant(1, &v720), LP_OK);
+    ck("c720 abi cycle", v720, 720);
+    ck("c720 abi sites rc", lp_c720_localecollation_constant(3, &v720), LP_OK);
+    ck("c720 abi sites", v720, 19);
+    ck("c720 abi bad", lp_c720_localecollation_constant(99, &v720), LP_INVALID_ARGUMENT);
+    ck("c720 abi null", lp_c720_localecollation_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str720 = nullptr;
+    ck("c720 abi string rc", lp_c720_localecollation_string(2, &str720), LP_OK);
+    cks("c720 abi string val", str720, "locale_collation_sort_status");
+    ck("c720 abi string bad", lp_c720_localecollation_string(9, &str720), LP_INVALID_ARGUMENT);
+    int32_t dd720 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c720 abi decision rc", lp_c720_localecollation_decision(k, &dd720), LP_OK);
+      ck("c720 abi decision", dd720, 1); }
+    ck("c720 abi decision bad", lp_c720_localecollation_decision(9, &dd720), LP_INVALID_ARGUMENT);
+    ck("c720 abi plan all", lp_c720_localecollation_plan(1,1,1,1,1,1,1,1,1,1,&dd720), LP_OK);
+    ck("c720 abi plan all val", dd720, 1);
+    ck("c720 abi plan missing", lp_c720_localecollation_plan(1,1,1,1,1,1,1,1,1,0,&dd720), LP_OK);
+    ck("c720 abi plan missing val", dd720, 0);
+    c720.teardown();
+    ck("c720 teardown counters", c720.sorts() + c720.refused() + c720.violations(), 0);
+    ck("c720 torn down", c720.tornDown() ? 1 : 0, 1);
+    cks("c720 status torn", c720.status(), "torn_down");
+    ck("c720 sort after teardown", (long long)c720.sort(in720, 2).size(), 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

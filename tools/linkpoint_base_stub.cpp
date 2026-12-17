@@ -243,6 +243,7 @@
 #include "linkpoint_linux/SealedReasonPolicy.h"
 #include "linkpoint_linux/AccessibleValueFormatterPolicy.h"
 #include "linkpoint_linux/BoundedLoaderCloseGuardPolicy.h"
+#include "linkpoint_linux/LocaleCollationSortPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54856,3 +54857,8 @@ LpStatus lp_c719_boundedloader_constant(int32_t index,int64_t*out){if(!out)retur
 LpStatus lp_c719_boundedloader_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/BoundedLoaderCloseGuardPolicy.h","docs/C719-BOUNDED-LOADER-CLOSE-GUARD-PARAMETERS.md","bounded_loader_close_guard_status","shell.appearance.bounded_loader_close_guard_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c719_boundedloader_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::boundedloader;switch(kind){case 0:{*out=boundedLoaderCloseGuardOk719()?1:0;return LP_OK;}case 1:{SiteContext c;LoaderPlan p=planLoader(Site::HydratingBanner,c);*out=(p.bounded&&p.iterations==1&&p.settleConverged)?1:0;return LP_OK;}case 2:{BoundedRun r;r.plan=planLoader(Site::SyncButton,SiteContext{});r.start(1,1000);*out=(!r.tick(3599)&&r.tick(3600)&&r.isIdle())?1:0;return LP_OK;}case 3:{CloseGuard g;LiveCloseState l;l.syncActive=true;l.dirtyShape=true;*out=(g.requestClose(l).outcome==CloseOutcome::BlockedSyncActive)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c719_boundedloader_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c720_localecollation_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,720,4,19};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c720_localecollation_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LocaleCollationSortPolicy.h","docs/C720-LOCALE-COLLATION-SORT-PARAMETERS.md","locale_collation_sort_status","shell.i18n.locale_collation_sort_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c720_localecollation_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::localecollation;switch(kind){case 0:{*out=localeCollationOk720()?1:0;return LP_OK;}case 1:{*out=compareNames("resume","r\xC3\xA9sum\xC3\xA9")<0?1:0;return LP_OK;}case 2:{auto t=topN({{"Beta","2",0},{"\xC3\x84ra","1",0},{"alpha","3",0}},2);*out=(t.size()==2&&t[1].id=="1")?1:0;return LP_OK;}case 3:{*out=auditSorter("sortedBy { it.name.lowercase() }")==SorterKind::RawLowercase?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c720_localecollation_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
