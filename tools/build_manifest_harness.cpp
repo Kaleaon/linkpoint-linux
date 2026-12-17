@@ -83,6 +83,7 @@
 #include "linkpoint_linux/WearableSaveSnapshotPolicy.h"
 #include "linkpoint_linux/ParcelEditDraftPolicy.h"
 #include "linkpoint_linux/BoundedSwitcherOverflowPolicy.h"
+#include "linkpoint_linux/OutfitLookbookPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -9642,6 +9643,200 @@ int main() {
     ck("c698 abi plan missing",
        lp_c698_switcher_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c698 abi plan missing val", dd, 0);
+  }
+
+
+  {
+    namespace ol = linkpoint::outfitlookbook;
+    auto countText699 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    const std::string A = "11111111-1111-4111-8111-111111111111";
+    const std::string B = "22222222-2222-4222-8222-222222222222";
+    const std::string C = "33333333-3333-4333-8333-333333333333";
+    const std::string D = "44444444-4444-4444-8444-444444444444";
+    ck("c699 cycle", ol::kCycle, 699);
+    ck("c699 decisions", ol::kDecisions, 4);
+    ck("c699 max cached", ol::kMaxCachedOutfits, 128);
+    ck("c699 thumb w", ol::kMaxThumbWidth, 256);
+    ck("c699 thumb h", ol::kMaxThumbHeight, 320);
+    ck("c699 thumb quality", ol::kThumbQuality, 80);
+    cks("c699 dock", ol::kDockObjectName, "outfit_lookbook_dock");
+    cks("c699 status key", ol::kStatusKey, "shell.outfit.lookbook_status");
+    cks("c699 pinned prefix", ol::kPinnedKeyPrefix, "outfit_pinned_v1_");
+    cks("c699 metadata prefix", ol::kMetadataKeyPrefix, "outfit_metadata_v1_");
+    ck("c699 uuid ok", ol::normalizeUuid(A).has_value() ? 1 : 0, 1);
+    cks("c699 uuid lower", ol::normalizeUuid(
+        "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA").value_or("").c_str(),
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    ck("c699 uuid zero refused", ol::normalizeUuid(
+        "00000000-0000-0000-0000-000000000000").has_value() ? 1 : 0, 0);
+    ck("c699 uuid junk refused", ol::normalizeUuid("nope").has_value() ? 1 : 0, 0);
+    ck("c699 uuid bad dash", ol::normalizeUuid(
+        "111111111111-4111-8111-111111111111").has_value() ? 1 : 0, 0);
+    { std::string wire = ol::encodeMetadata({{A, " Gala | Night \\ ", 12}});
+      cks("c699 encode escapes", wire.c_str(),
+          "11111111-1111-4111-8111-111111111111|Gala \\p Night \\\\|12");
+      auto back = ol::decodeMetadata(wire);
+      ck("c699 decode count", (long long)back.entries.size(), 1);
+      cks("c699 decode name", back.entries[0].name.c_str(), "Gala | Night \\");
+      ck("c699 decode items", back.entries[0].itemCount.value_or(-1), 12);
+      ck("c699 decode clean", back.malformed, 0); }
+    { std::string wire = ol::encodeMetadata(
+          {{A, "First", 1}, {A, "Dupe", 2}, {B, "  ", 3}, {C, "NoCount", std::nullopt}});
+      auto back = ol::decodeMetadata(wire);
+      ck("c699 dedupe+blank drop", (long long)back.entries.size(), 2);
+      cks("c699 first wins", back.entries[0].name.c_str(), "First");
+      ck("c699 no count empty", back.entries[1].itemCount.has_value() ? 1 : 0, 0); }
+    { auto back = ol::decodeMetadata("");
+      ck("c699 decode empty", (long long)back.entries.size(), 0);
+      ck("c699 decode empty malformed", back.malformed, 0); }
+    { auto back = ol::decodeMetadata("   \n\n");
+      ck("c699 decode blank", (long long)back.entries.size(), 0); }
+    { auto back = ol::decodeMetadata(
+          "junk\n" + A + "|Alpha|5\n" + B + "\n" + C + "|Gamma|zz\n" +
+          D + "|Delta|1|extra\n00000000-0000-0000-0000-000000000000|Zero|1");
+      ck("c699 tolerant kept", (long long)back.entries.size(), 1);
+      ck("c699 tolerant malformed", back.malformed, 5);
+      cks("c699 tolerant name", back.entries[0].name.c_str(), "Alpha"); }
+    { auto back = ol::decodeMetadata(A + "|Neg|-4");
+      ck("c699 negative count clamps", back.entries[0].itemCount.value_or(-9), 0); }
+    { std::vector<ol::CachedOutfit> many;
+      for (int i = 0; i < 140; i++) {
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "%08x-1111-4111-8111-%012x", i + 1, i + 1);
+        many.push_back({buf, "Outfit", 1});
+      }
+      auto back = ol::decodeMetadata(ol::encodeMetadata(many));
+      ck("c699 cap 128", (long long)back.entries.size(), 128); }
+    { auto p = ol::togglePinned({}, A);
+      ck("c699 toggle on", (long long)p.size(), 1);
+      ck("c699 toggle off", (long long)ol::togglePinned(p, A).size(), 0);
+      ck("c699 toggle junk noop", (long long)ol::togglePinned(p, "junk").size(), 1); }
+    { auto p = ol::setPinned({}, A, true);
+      ck("c699 set pinned", (long long)p.size(), 1);
+      ck("c699 set pinned idempotent", (long long)ol::setPinned(p, A, true).size(), 1);
+      ck("c699 set unpinned", (long long)ol::setPinned(p, A, false).size(), 0);
+      ck("c699 remove unpinned noop", (long long)ol::removePinned(p, B).size(), 1);
+      ck("c699 remove pinned", (long long)ol::removePinned(p, A).size(), 0); }
+    { auto s = ol::sortPinnedFirst({A, B, C, D}, {C, D});
+      ck("c699 pinned first order", s == std::vector<std::string>({C, D, A, B}) ? 1 : 0, 1);
+      auto t = ol::sortPinnedFirst({A, B, C}, {});
+      ck("c699 no pins unchanged", t == std::vector<std::string>({A, B, C}) ? 1 : 0, 1);
+      auto u = ol::sortPinnedFirst({A}, {A});
+      ck("c699 single unchanged", (long long)u.size(), 1); }
+    { std::vector<ol::OfflineEntry> e = {
+          {A, "beta", 1, false, false}, {B, "Alpha", 2, false, true},
+          {C, std::nullopt, std::nullopt, false, false},
+          {D, "zulu", 3, true, false}};
+      auto s = ol::sortOffline(e);
+      cks("c699 offline pinned first", s[0].folderId.c_str(), D.c_str());
+      cks("c699 offline thumb second", s[1].folderId.c_str(), B.c_str());
+      cks("c699 offline named third", s[2].folderId.c_str(), A.c_str());
+      cks("c699 offline unnamed last", s[3].folderId.c_str(), C.c_str()); }
+    cks("c699 scope kept", ol::sanitizeScope("agni_alice-1").value_or("").c_str(),
+        "agni_alice-1");
+    cks("c699 scope sanitized", ol::sanitizeScope("agni/Alice Resident").value_or("").c_str(),
+        "agni_Alice_Resident");
+    ck("c699 scope empty refused", ol::sanitizeScope("  ").has_value() ? 1 : 0, 0);
+    ck("c699 scope dot refused", ol::sanitizeScope(".").has_value() ? 1 : 0, 0);
+    ck("c699 scope dotdot refused", ol::sanitizeScope("..").has_value() ? 1 : 0, 0);
+    cks("c699 thumb filename", ol::thumbnailFileName(A).value_or("").c_str(),
+        "11111111-1111-4111-8111-111111111111.webp");
+    ck("c699 thumb filename junk", ol::thumbnailFileName("junk").has_value() ? 1 : 0, 0);
+    { auto ids = ol::thumbnailIdsFromListing(
+          {A + ".webp", B + ".WEBP", C + ".png", "junk.webp",
+           "00000000-0000-0000-0000-000000000000.webp", ".webp"});
+      ck("c699 listing ids", (long long)ids.size(), 2);
+      ck("c699 listing has A", ids.count(A) ? 1 : 0, 1);
+      ck("c699 listing has B", ids.count(B) ? 1 : 0, 1); }
+    { auto p = ol::planThumbnail(1920, 1080);
+      ck("c699 landscape accept", p.accept ? 1 : 0, 1);
+      ck("c699 landscape w", p.dstWidth, 256);
+      ck("c699 landscape h", p.dstHeight, 144);
+      ck("c699 landscape scaled", p.scaled ? 1 : 0, 1); }
+    { auto p = ol::planThumbnail(1080, 1920);
+      ck("c699 portrait w", p.dstWidth, 180);
+      ck("c699 portrait h", p.dstHeight, 320); }
+    { auto p = ol::planThumbnail(120, 90);
+      ck("c699 fits unscaled", p.scaled ? 1 : 0, 0);
+      ck("c699 fits w", p.dstWidth, 120);
+      ck("c699 fits h", p.dstHeight, 90); }
+    ck("c699 thumb zero refused", ol::planThumbnail(0, 90).accept ? 1 : 0, 0);
+    ck("c699 thumb neg refused", ol::planThumbnail(120, -1).accept ? 1 : 0, 0);
+    ck("c699 thumb empty encoded refused",
+       ol::planThumbnail(120, 90, 80, true).accept ? 1 : 0, 0);
+    ck("c699 quality clamp hi", ol::planThumbnail(120, 90, 500).quality, 100);
+    ck("c699 quality clamp lo", ol::planThumbnail(120, 90, 0).quality, 1);
+    ck("c699 atomic unique temp", ol::planThumbnail(120, 90).atomicUniqueTemp ? 1 : 0, 1);
+    { auto m = ol::mergeOffline({{A, "Alpha", 2}}, {B}, {C});
+      ck("c699 merge union", (long long)m.size(), 3);
+      cks("c699 merge pinned first", m[0].folderId.c_str(), C.c_str());
+      ck("c699 merge pinned flag", m[0].isPinned ? 1 : 0, 1);
+      ck("c699 merge pinned unnamed", m[0].name.has_value() ? 1 : 0, 0);
+      cks("c699 merge thumb second", m[1].folderId.c_str(), B.c_str());
+      ck("c699 merge thumb flag", m[1].hasThumbnail ? 1 : 0, 1);
+      cks("c699 merge named third", m[2].name.value_or("").c_str(), "Alpha");
+      ck("c699 merge count kept", m[2].itemCount.value_or(-1), 2); }
+    ck("c699 merge empty", (long long)ol::mergeOffline({}, {}, {}).size(), 0);
+    ck("c699 has any none", ol::hasAnyOffline({}, {}, {}) ? 1 : 0, 0);
+    ck("c699 has any pin", ol::hasAnyOffline({}, {}, {A}) ? 1 : 0, 1);
+    ck("c699 has any thumb", ol::hasAnyOffline({}, {A}, {}) ? 1 : 0, 1);
+    ck("c699 has any meta", ol::hasAnyOffline({{A, "X", 1}}, {}, {}) ? 1 : 0, 1);
+    { auto p = ol::planDeleteOutfit({{A, "Alpha", 2}}, A);
+      ck("c699 delete thumb", p.deleteThumbnail ? 1 : 0, 1);
+      ck("c699 delete metadata present", p.dropMetadata ? 1 : 0, 1);
+      ck("c699 delete pin", p.removePin ? 1 : 0, 1);
+      auto q = ol::planDeleteOutfit({{A, "Alpha", 2}}, B);
+      ck("c699 delete metadata absent", q.dropMetadata ? 1 : 0, 0); }
+    ck("c699 grid exact dir", ol::dirBelongsToGrid("agni", "agni") ? 1 : 0, 1);
+    ck("c699 grid account dir", ol::dirBelongsToGrid("agni_abc123", "agni") ? 1 : 0, 1);
+    ck("c699 grid other refused", ol::dirBelongsToGrid("beta_abc123", "agni") ? 1 : 0, 0);
+    ck("c699 grid prefix no underscore", ol::dirBelongsToGrid("agni2", "agni") ? 1 : 0, 0);
+    ck("c699 grid empty scope", ol::dirBelongsToGrid("agni", "") ? 1 : 0, 0);
+    { ol::Consumer c;
+      auto e = c.feed({{A, "Alpha", 2}}, {B}, {C});
+      ck("c699 consumer entries", (long long)e.size(), 3);
+      ck("c699 consumer feeds", c.feeds(), 1);
+      ck("c699 consumer count", c.lastCount(), 3);
+      ck("c699 consumer pinned", c.lastPinned(), 1);
+      ck("c699 consumer thumbs", c.lastThumbs(), 1);
+      ck("c699 consumer status",
+         c.status().find("feeds=1") != std::string::npos ? 1 : 0, 1);
+      c.teardown();
+      ck("c699 consumer teardown", c.feeds() + c.lastCount(), 0); }
+    ck("c699 ok699", ol::outfitLookbookOk699() ? 1 : 0, 1);
+    ck("c699 cmake lists policy", countText699(slurp("CMakeLists.txt"),
+        "OutfitLookbookPolicy.h"), 1);
+    ck("c699 stub includes policy",
+       countText699(slurp("tools/linkpoint_base_stub.cpp"),
+        "#include \"linkpoint_linux/OutfitLookbookPolicy.h\""), 1);
+    ck("c699 harness includes policy",
+       countText699(slurp("tools/build_manifest_harness.cpp"),
+        "#include \"linkpoint_linux/OutfitLookbookPolicy.h\""), 1);
+    ck("c699 doc exists",
+       slurp("docs/C699-OUTFIT-LOOKBOOK-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c699 abi cycle rc", lp_c699_lookbook_constant(1, &v), LP_OK);
+    ck("c699 abi cycle", v, 699);
+    ck("c699 abi cap rc", lp_c699_lookbook_constant(3, &v), LP_OK);
+    ck("c699 abi cap", v, 128);
+    ck("c699 abi bad", lp_c699_lookbook_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c699 abi null", lp_c699_lookbook_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c699 abi string rc", lp_c699_lookbook_string(2, &str), LP_OK);
+    cks("c699 abi string val", str, "outfit_lookbook_dock");
+    ck("c699 abi string bad", lp_c699_lookbook_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c699 abi decision rc", lp_c699_lookbook_decision(k, &dd), LP_OK);
+      ck("c699 abi decision", dd, 1); }
+    ck("c699 abi decision bad", lp_c699_lookbook_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c699 abi plan all", lp_c699_lookbook_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c699 abi plan all val", dd, 1);
+    ck("c699 abi plan missing", lp_c699_lookbook_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c699 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
