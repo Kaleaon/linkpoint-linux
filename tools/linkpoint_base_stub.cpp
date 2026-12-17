@@ -242,6 +242,7 @@
 #include "linkpoint_linux/PostProcessDirtyKeyPolicy.h"
 #include "linkpoint_linux/SealedReasonPolicy.h"
 #include "linkpoint_linux/AccessibleValueFormatterPolicy.h"
+#include "linkpoint_linux/BoundedLoaderCloseGuardPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54850,3 +54851,8 @@ LpStatus lp_c718_accfmt_constant(int32_t index,int64_t*out){if(!out)return LP_IN
 LpStatus lp_c718_accfmt_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/AccessibleValueFormatterPolicy.h","docs/C718-ACCESSIBLE-VALUE-FORMATTER-PARAMETERS.md","accessible_value_formatter_status","shell.a11y.accessible_value_formatter_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c718_accfmt_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::accfmt;const double nan=std::numeric_limits<double>::quiet_NaN();const double inf=std::numeric_limits<double>::infinity();switch(kind){case 0:{*out=accessibleValueFormatterOk718()?1:0;return LP_OK;}case 1:{*out=(formatPercent(nan).text=="0%"&&formatDegrees(inf).cls==Class::SaturatedHigh)?1:0;return LP_OK;}case 2:{*out=(formatDecimal(0.5,100).text=="0.500000000"&&formatDecimal(nan,2).text=="0.00")?1:0;return LP_OK;}case 3:{*out=(formatWholeMeters(128.6).text=="129 m"&&formatSignedMeters(0.0).text=="+0.00 m")?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c718_accfmt_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c719_boundedloader_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,719,4,4499};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c719_boundedloader_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/BoundedLoaderCloseGuardPolicy.h","docs/C719-BOUNDED-LOADER-CLOSE-GUARD-PARAMETERS.md","bounded_loader_close_guard_status","shell.appearance.bounded_loader_close_guard_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c719_boundedloader_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::boundedloader;switch(kind){case 0:{*out=boundedLoaderCloseGuardOk719()?1:0;return LP_OK;}case 1:{SiteContext c;LoaderPlan p=planLoader(Site::HydratingBanner,c);*out=(p.bounded&&p.iterations==1&&p.settleConverged)?1:0;return LP_OK;}case 2:{BoundedRun r;r.plan=planLoader(Site::SyncButton,SiteContext{});r.start(1,1000);*out=(!r.tick(3599)&&r.tick(3600)&&r.isIdle())?1:0;return LP_OK;}case 3:{CloseGuard g;LiveCloseState l;l.syncActive=true;l.dirtyShape=true;*out=(g.requestClose(l).outcome==CloseOutcome::BlockedSyncActive)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c719_boundedloader_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}

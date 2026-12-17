@@ -297,7 +297,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/ActiveGridSelectionPolicy.h
         include/linkpoint_linux/PostProcessDirtyKeyPolicy.h
         include/linkpoint_linux/SealedReasonPolicy.h
-        include/linkpoint_linux/AccessibleValueFormatterPolicy.h)
+        include/linkpoint_linux/AccessibleValueFormatterPolicy.h
+        include/linkpoint_linux/BoundedLoaderCloseGuardPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION

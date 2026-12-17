@@ -103,6 +103,7 @@
 #include "linkpoint_linux/PostProcessDirtyKeyPolicy.h"
 #include "linkpoint_linux/SealedReasonPolicy.h"
 #include "linkpoint_linux/AccessibleValueFormatterPolicy.h"
+#include "linkpoint_linux/BoundedLoaderCloseGuardPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -12652,6 +12653,164 @@ int main() {
     ck("c718 teardown counters", c718.formatted() + c718.nan() + c718.saturated(), 0);
     ck("c718 torn down", c718.tornDown() ? 1 : 0, 1);
     ck("c718 present after teardown", c718.present(af::formatPercent(0.5)).text.empty() ? 1 : 0, 1);
+  }
+
+  {
+    namespace bl = linkpoint::boundedloader;
+    auto countText719 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c719 cycle", bl::kCycle, 719);
+    ck("c719 decisions", bl::kDecisions, 4);
+    ck("c719 max bounded", bl::kMaxBoundedMs, 4499);
+    ck("c719 crystal cycle", bl::kCrystalCycleMs, 2600);
+    cks("c719 status object", bl::kStatusObjectName, "bounded_loader_close_guard_status");
+    cks("c719 status key", bl::kStatusKey, "shell.appearance.bounded_loader_close_guard_status");
+    // D-C719-1 site plan (Android ffd685ee three sites)
+    bl::SiteContext beside719;
+    for (bl::Site s : {bl::Site::SyncButton, bl::Site::HydratingBanner,
+                       bl::Site::SyncProgressBanner}) {
+      bl::LoaderPlan p = bl::planLoader(s, beside719);
+      ck("c719 site bounded", p.bounded ? 1 : 0, 1);
+      ck("c719 site iterations", p.iterations, 1);
+      ck("c719 site cycle", p.cycleMs, 2600);
+      ck("c719 site settle", p.settleConverged ? 1 : 0, 1);
+      ck("c719 site animate", p.animate ? 1 : 0, 1);
+      ck("c719 site unclamped", p.clampedCycle ? 1 : 0, 0);
+    }
+    ck("c719 body shape site", bl::isBodyShapeSite(bl::Site::SyncButton) ? 1 : 0, 1);
+    ck("c719 splash not body shape", bl::isBodyShapeSite(bl::Site::SplashNonInteractive) ? 1 : 0, 0);
+    bl::SiteContext splash719; splash719.besideInteractive = false; splash719.persistent = false;
+    bl::LoaderPlan sp719 = bl::planLoader(bl::Site::SplashNonInteractive, splash719);
+    ck("c719 splash unbounded", sp719.bounded ? 1 : 0, 0);
+    ck("c719 splash loops", sp719.iterations, -1);
+    cks("c719 splash reason", sp719.reason, "unbounded_noninteractive_splash");
+    bl::LoaderPlan ob719 = bl::planLoader(bl::Site::OtherBesideInteractive, beside719);
+    ck("c719 other beside bounded", ob719.bounded ? 1 : 0, 1);
+    bl::SiteContext persist719; persist719.besideInteractive = false; persist719.persistent = true;
+    ck("c719 persistent bounded", bl::planLoader(bl::Site::OtherPersistentBanner, persist719).bounded ? 1 : 0, 1);
+    bl::SiteContext long719; long719.requestedCycleMs = 9000;
+    bl::LoaderPlan lp719 = bl::planLoader(bl::Site::SyncButton, long719);
+    ck("c719 long cycle clamped ms", lp719.cycleMs, 4499);
+    ck("c719 long cycle clamped flag", lp719.clampedCycle ? 1 : 0, 1);
+    bl::SiteContext zero719; zero719.requestedCycleMs = 0;
+    ck("c719 zero cycle default", bl::planLoader(bl::Site::SyncButton, zero719).cycleMs, 2600);
+    ck("c719 zero cycle flag", bl::planLoader(bl::Site::SyncButton, zero719).clampedCycle ? 1 : 0, 1);
+    bl::SiteContext neg719; neg719.requestedCycleMs = -5;
+    ck("c719 neg cycle default", bl::planLoader(bl::Site::SyncButton, neg719).cycleMs, 2600);
+    bl::SiteContext rm719; rm719.reducedMotion = true;
+    bl::LoaderPlan rmp719 = bl::planLoader(bl::Site::HydratingBanner, rm719);
+    ck("c719 reduced no animate", rmp719.animate ? 1 : 0, 0);
+    ck("c719 reduced iterations", rmp719.iterations, 0);
+    ck("c719 reduced settled frame", rmp719.settleConverged ? 1 : 0, 1);
+    cks("c719 reduced reason", rmp719.reason, "reduced_motion_converged");
+    // D-C719-2 bounded run lifecycle
+    bl::BoundedRun run719;
+    run719.plan = bl::planLoader(bl::Site::SyncProgressBanner, beside719);
+    ck("c719 run idle before", run719.isIdle() ? 1 : 0, 1);
+    ck("c719 run start", run719.start(7, 1000) ? 1 : 0, 1);
+    ck("c719 run running", run719.isIdle() ? 1 : 0, 0);
+    ck("c719 run same gen no restart", run719.start(7, 2000) ? 1 : 0, 0);
+    ck("c719 run tick early", run719.tick(3599) ? 1 : 0, 0);
+    ck("c719 run tick settle", run719.tick(3600) ? 1 : 0, 1);
+    ck("c719 run idle after", run719.isIdle() ? 1 : 0, 1);
+    ck("c719 run settle once", run719.tick(9999) ? 1 : 0, 0);
+    ck("c719 run new gen restart", run719.start(8, 10000) ? 1 : 0, 1);
+    ck("c719 run clock skew no settle", run719.tick(9000) ? 1 : 0, 0);
+    run719.reset();
+    ck("c719 run reset idle", run719.isIdle() ? 1 : 0, 1);
+    ck("c719 run reset gen", run719.generation, 0);
+    bl::BoundedRun rmRun719;
+    rmRun719.plan = rmp719;
+    ck("c719 reduced run start", rmRun719.start(1, 0) ? 1 : 0, 1);
+    ck("c719 reduced run settled", rmRun719.isIdle() ? 1 : 0, 1);
+    // D-C719-3 live close guard
+    bl::CloseGuard g719;
+    bl::LiveCloseState clean719;
+    ck("c719 clean closes", g719.requestClose(clean719).outcome == bl::CloseOutcome::Close ? 1 : 0, 1);
+    bl::LiveCloseState dirty719; dirty719.dirtyShape = true;
+    ck("c719 dirty confirms", g719.requestClose(dirty719).outcome == bl::CloseOutcome::ConfirmDiscard ? 1 : 0, 1);
+    ck("c719 confirm pending", g719.confirmPending() ? 1 : 0, 1);
+    ck("c719 confirm dedupe", g719.requestClose(dirty719).outcome == bl::CloseOutcome::ConfirmAlreadyPending ? 1 : 0, 1);
+    ck("c719 cancel clears", g719.answerCancel() ? 1 : 0, 1);
+    ck("c719 cancel twice", g719.answerCancel() ? 1 : 0, 0);
+    ck("c719 dirty confirms again", g719.requestClose(dirty719).outcome == bl::CloseOutcome::ConfirmDiscard ? 1 : 0, 1);
+    ck("c719 discard clears", g719.answerDiscard() ? 1 : 0, 1);
+    bl::LiveCloseState sync719; sync719.syncActive = true; sync719.dirtyShape = true;
+    bl::CloseDecision sd719 = g719.requestClose(sync719);
+    ck("c719 sync outranks dirty", sd719.outcome == bl::CloseOutcome::BlockedSyncActive ? 1 : 0, 1);
+    ck("c719 blocked announced", sd719.announceBlocked ? 1 : 0, 1);
+    ck("c719 blocked no confirm", g719.confirmPending() ? 1 : 0, 0);
+    bl::LiveCloseState stale719;
+    stale719.dirtyShape = true; stale719.liveGeneration = 2;
+    stale719.snapshotGeneration = 1; stale719.snapshotDirtyShape = false;
+    bl::CloseDecision std719 = g719.requestClose(stale719);
+    ck("c719 live dirty wins over snapshot", std719.outcome == bl::CloseOutcome::ConfirmDiscard ? 1 : 0, 1);
+    ck("c719 stale counted in decision", std719.staleSnapshotIgnored ? 1 : 0, 1);
+    g719.answerCancel();
+    bl::LiveCloseState staleClean719;
+    staleClean719.liveGeneration = 3; staleClean719.snapshotGeneration = 2;
+    staleClean719.snapshotDirtyShape = true;
+    bl::CloseDecision sc719 = g719.requestClose(staleClean719);
+    ck("c719 live clean wins over snapshot", sc719.outcome == bl::CloseOutcome::Close ? 1 : 0, 1);
+    ck("c719 stale clean flagged", sc719.staleSnapshotIgnored ? 1 : 0, 1);
+    bl::LiveCloseState same719; same719.liveGeneration = 4; same719.snapshotGeneration = 4;
+    ck("c719 same gen not stale", g719.requestClose(same719).staleSnapshotIgnored ? 1 : 0, 0);
+    cks("c719 outcome name blocked", bl::closeOutcomeName(bl::CloseOutcome::BlockedSyncActive), "blocked_sync_active");
+    cks("c719 outcome name confirm", bl::closeOutcomeName(bl::CloseOutcome::ConfirmDiscard), "confirm_discard");
+    // D-C719-4 consumer
+    bl::Consumer c719;
+    c719.present(bl::Site::SyncButton, beside719);
+    c719.present(bl::Site::SplashNonInteractive, splash719);
+    c719.present(bl::Site::HydratingBanner, long719);
+    c719.present(bl::Site::SyncProgressBanner, rm719);
+    ck("c719 planned count", c719.planned(), 4);
+    ck("c719 bounded count", c719.bounded(), 3);
+    ck("c719 clamped count", c719.clamped(), 1);
+    ck("c719 reduced count", c719.reducedMotion(), 1);
+    c719.requestClose(sync719);
+    c719.requestClose(dirty719);
+    c719.requestClose(dirty719);
+    c719.answerDiscard();
+    c719.requestClose(clean719);
+    ck("c719 close requests", c719.closeRequests(), 4);
+    ck("c719 blocked count", c719.blockedSync(), 1);
+    ck("c719 confirms count", c719.confirms(), 1);
+    ck("c719 confirm dupes", c719.confirmDupes(), 1);
+    ck("c719 closed count", c719.closed(), 1);
+    ck("c719 status key present", c719.status().find("shell.appearance.bounded_loader_close_guard_status") != std::string::npos ? 1 : 0, 1);
+    ck("c719 ok719", bl::boundedLoaderCloseGuardOk719() ? 1 : 0, 1);
+    ck("c719 cmake lists policy", countText719(slurp("CMakeLists.txt"), "BoundedLoaderCloseGuardPolicy.h"), 1);
+    ck("c719 stub includes policy", countText719(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/BoundedLoaderCloseGuardPolicy.h\""), 1);
+    ck("c719 harness includes policy", countText719(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/BoundedLoaderCloseGuardPolicy.h\""), 1);
+    ck("c719 doc exists", slurp("docs/C719-BOUNDED-LOADER-CLOSE-GUARD-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v719 = 0;
+    ck("c719 abi cycle rc", lp_c719_boundedloader_constant(1, &v719), LP_OK);
+    ck("c719 abi cycle", v719, 719);
+    ck("c719 abi decisions rc", lp_c719_boundedloader_constant(2, &v719), LP_OK);
+    ck("c719 abi decisions", v719, 4);
+    ck("c719 abi max rc", lp_c719_boundedloader_constant(3, &v719), LP_OK);
+    ck("c719 abi max", v719, 4499);
+    ck("c719 abi bad", lp_c719_boundedloader_constant(99, &v719), LP_INVALID_ARGUMENT);
+    ck("c719 abi null", lp_c719_boundedloader_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str719 = nullptr;
+    ck("c719 abi string rc", lp_c719_boundedloader_string(2, &str719), LP_OK);
+    cks("c719 abi string val", str719, "bounded_loader_close_guard_status");
+    ck("c719 abi string bad", lp_c719_boundedloader_string(9, &str719), LP_INVALID_ARGUMENT);
+    int32_t dd719 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c719 abi decision rc", lp_c719_boundedloader_decision(k, &dd719), LP_OK);
+      ck("c719 abi decision", dd719, 1); }
+    ck("c719 abi decision bad", lp_c719_boundedloader_decision(9, &dd719), LP_INVALID_ARGUMENT);
+    ck("c719 abi plan all", lp_c719_boundedloader_plan(1,1,1,1,1,1,1,1,1,1,&dd719), LP_OK);
+    ck("c719 abi plan all val", dd719, 1);
+    ck("c719 abi plan missing", lp_c719_boundedloader_plan(1,1,1,1,1,1,1,1,1,0,&dd719), LP_OK);
+    ck("c719 abi plan missing val", dd719, 0);
+    c719.teardown();
+    ck("c719 teardown counters", c719.planned() + c719.closeRequests() + c719.blockedSync(), 0);
+    ck("c719 torn down", c719.tornDown() ? 1 : 0, 1);
+    ck("c719 close after teardown blocked", c719.requestClose(clean719).outcome == bl::CloseOutcome::BlockedSyncActive ? 1 : 0, 1);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
