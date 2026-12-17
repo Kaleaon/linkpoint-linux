@@ -71,6 +71,7 @@
 #include "linkpoint_linux/EmptyLostAndFoundPolicy.h"
 #include "linkpoint_linux/LindenSpendGuardrailPolicy.h"
 #include "linkpoint_linux/LindenLedgerStorePolicy.h"
+#include "linkpoint_linux/VerifiedPeerPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -7794,6 +7795,122 @@ int main() {
     ck("c684 abi plan all val",dd,1);
     ck("c684 abi plan missing",lp_c684_ledgerstore_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
     ck("c684 abi plan missing val",dd,0);
+  }
+
+
+  /* C687 verified peer gate */
+  { namespace vp = linkpoint::verifiedpeer;
+    ck("c687 cycle", vp::kCycle, 687);
+    ck("c687 decisions", vp::kDecisions, 4);
+    ck("c687 min body", vp::kMinAgentSessionBody, 32);
+    ck("c687 msg count", vp::kAgentSessionMessages, 20);
+    cks("c687 status key", vp::kStatusKey, "shell.net.verified_peer_status");
+    cks("c687 pane", vp::kPaneObjectName, "diagnostics_verified_peer_pane");
+    cks("c687 label key", vp::kLabelKey, "diagnostics.verified_peer");
+    ck("c687 norm mapped", vp::normalizeAddress("::ffff:127.0.0.1")=="127.0.0.1"?1:0,1);
+    ck("c687 norm case", vp::normalizeAddress("FE80::ABCD")=="fe80::abcd"?1:0,1);
+    ck("c687 norm bracket", vp::normalizeAddress("[::1]")=="::1"?1:0,1);
+    ck("c687 norm plain", vp::normalizeAddress("10.0.0.9")=="10.0.0.9"?1:0,1);
+    ck("c687 norm v6 mapped keep", vp::normalizeAddress("::ffff:0:1")=="::ffff:0:1"?1:0,1);
+    vp::Peer p{"a1","s1",4242,"127.0.0.1",5001};
+    vp::Claim good{"a1","s1",false,0,"127.0.0.1",5001};
+    ck("c687 verify ok",(int)vp::verify(&p,good),(int)vp::Reject::None);
+    ck("c687 verify null",(int)vp::verify(nullptr,good),(int)vp::Reject::UnknownAgent);
+    { auto c=good;c.agent="";ck("c687 verify empty agent",(int)vp::verify(&p,c),(int)vp::Reject::EmptyIdentity); }
+    { auto c=good;c.session="";ck("c687 verify empty session",(int)vp::verify(&p,c),(int)vp::Reject::EmptyIdentity); }
+    { auto c=good;c.agent="a2";ck("c687 verify wrong agent",(int)vp::verify(&p,c),(int)vp::Reject::UnknownAgent); }
+    { auto c=good;c.session="s2";ck("c687 verify wrong session",(int)vp::verify(&p,c),(int)vp::Reject::SessionMismatch); }
+    { auto c=good;c.hasCircuit=true;c.circuitCode=4242;ck("c687 verify circuit ok",(int)vp::verify(&p,c),(int)vp::Reject::None); }
+    { auto c=good;c.hasCircuit=true;c.circuitCode=9999;ck("c687 verify circuit bad",(int)vp::verify(&p,c),(int)vp::Reject::CircuitMismatch); }
+    { auto c=good;c.circuitCode=9999;ck("c687 verify circuit unsupplied ignored",(int)vp::verify(&p,c),(int)vp::Reject::None); }
+    { vp::Peer u=p;u.port=0;ck("c687 verify unbound",(int)vp::verify(&u,good),(int)vp::Reject::UnboundPort); }
+    { auto c=good;c.address="127.0.0.2";ck("c687 verify addr",(int)vp::verify(&p,c),(int)vp::Reject::AddressMismatch); }
+    { auto c=good;c.address="::ffff:127.0.0.1";ck("c687 verify mapped addr",(int)vp::verify(&p,c),(int)vp::Reject::None); }
+    { auto c=good;c.port=5002;ck("c687 verify port",(int)vp::verify(&p,c),(int)vp::Reject::PortMismatch); }
+    { auto c=good;c.port=0;ck("c687 verify zero port",(int)vp::verify(&p,c),(int)vp::Reject::PortMismatch); }
+    vp::Claim bind{"a1","s1",true,4242,"127.0.0.1",5001};
+    { vp::Peer u=p;u.port=0;ck("c687 bind unbound",(int)vp::planBind(&u,bind),(int)vp::BindOutcome::Bound); }
+    ck("c687 bind same",(int)vp::planBind(&p,bind),(int)vp::BindOutcome::AlreadyBoundSame);
+    { auto c=bind;c.port=5002;ck("c687 bind rebind refused",(int)vp::planBind(&p,c),(int)vp::BindOutcome::PortMismatch); }
+    ck("c687 bind unknown",(int)vp::planBind(nullptr,bind),(int)vp::BindOutcome::UnknownCircuit);
+    { auto c=bind;c.agent="";ck("c687 bind empty",(int)vp::planBind(&p,c),(int)vp::BindOutcome::EmptyIdentity); }
+    { auto c=bind;c.agent="a2";ck("c687 bind agent",(int)vp::planBind(&p,c),(int)vp::BindOutcome::AgentMismatch); }
+    { auto c=bind;c.session="s2";ck("c687 bind session",(int)vp::planBind(&p,c),(int)vp::BindOutcome::SessionMismatch); }
+    { auto c=bind;c.address="10.0.0.1";ck("c687 bind addr",(int)vp::planBind(&p,c),(int)vp::BindOutcome::AddressMismatch); }
+    { vp::Peer u=p;u.port=0;auto c=bind;c.port=0;ck("c687 bind zero port",(int)vp::planBind(&u,c),(int)vp::BindOutcome::PortMismatch); }
+    ck("c687 classify ucc",(int)vp::classify("UseCircuitCode"),(int)vp::MessageKind::UseCircuitCode);
+    ck("c687 classify cam",(int)vp::classify("CompleteAgentMovement"),(int)vp::MessageKind::CompleteAgentMovement);
+    ck("c687 classify ping",(int)vp::classify("StartPingCheck"),(int)vp::MessageKind::StartPingCheck);
+    ck("c687 classify chat",(int)vp::classify("ChatFromViewer"),(int)vp::MessageKind::AgentSession);
+    ck("c687 classify logout",(int)vp::classify("LogoutRequest"),(int)vp::MessageKind::AgentSession);
+    ck("c687 classify unknown",(int)vp::classify("ObjectUpdate"),(int)vp::MessageKind::Unknown);
+    ck("c687 classify empty",(int)vp::classify(""),(int)vp::MessageKind::Unknown);
+    const char* names[]={"RegionHandshakeReply","ChatFromViewer","AgentUpdate","SetAlwaysRun","AgentRequestSit","AgentSit","MapBlockRequest","MapNameRequest","MapItemRequest","CreateInventoryFolder","UpdateInventoryFolder","MoveInventoryFolder","RemoveInventoryFolder","PurgeInventoryDescendents","MoveInventoryItem","CopyInventoryItem","RemoveInventoryItem","LinkInventoryItem","FetchInventoryDescendents","LogoutRequest"};
+    for (const char* n: names) ck("c687 classify agent-session",(int)vp::classify(n),(int)vp::MessageKind::AgentSession);
+    { auto g=vp::planGate(vp::MessageKind::AgentSession,&p,good,64,true);ck("c687 gate handle",g.handle?1:0,1);ck("c687 gate ack",g.ack?1:0,1); }
+    { auto g=vp::planGate(vp::MessageKind::AgentSession,&p,good,64,false);ck("c687 gate unreliable no ack",g.ack?0:1,1); }
+    { auto g=vp::planGate(vp::MessageKind::AgentSession,&p,good,31,true);ck("c687 gate short",(int)g.reject,(int)vp::Reject::ShortBody);ck("c687 gate short no ack",g.ack?0:1,1); }
+    { auto g=vp::planGate(vp::MessageKind::AgentSession,&p,good,32,true);ck("c687 gate exact32",g.handle?1:0,1); }
+    { vp::Claim m{"a1","s1",true,4242,"127.0.0.1",5001};auto g=vp::planGate(vp::MessageKind::CompleteAgentMovement,&p,m,40,true);ck("c687 gate cam ok",g.handle?1:0,1); }
+    { vp::Claim m{"a1","s1",false,9999,"127.0.0.1",5001};auto g=vp::planGate(vp::MessageKind::CompleteAgentMovement,&p,m,40,true);ck("c687 gate cam circuit forced",g.handle?0:1,1);ck("c687 gate cam no ack",g.ack?0:1,1); }
+    { vp::Claim m{"x","y",false,0,"127.0.0.1",5001};auto g=vp::planGate(vp::MessageKind::StartPingCheck,&p,m,8,true);ck("c687 gate ping endpoint",g.handle?1:0,1); }
+    { vp::Claim m{"x","y",false,0,"127.0.0.1",5002};auto g=vp::planGate(vp::MessageKind::StartPingCheck,&p,m,8,true);ck("c687 gate ping port",(int)g.reject,(int)vp::Reject::PortMismatch); }
+    { vp::Claim m{"x","y",false,0,"127.0.0.2",5001};auto g=vp::planGate(vp::MessageKind::StartPingCheck,&p,m,8,true);ck("c687 gate ping addr",(int)g.reject,(int)vp::Reject::AddressMismatch); }
+    { auto g=vp::planGate(vp::MessageKind::Unknown,&p,good,64,true);ck("c687 gate unknown drop",g.handle?0:1,1);ck("c687 gate unknown reject",(int)g.reject,(int)vp::Reject::UnknownMessage); }
+    vp::Consumer cons;
+    vp::Peer unbound{"a1","s1",4242,"127.0.0.1",0};
+    ck("c687 consumer add",cons.addPeer(unbound)?1:0,1);
+    ck("c687 consumer add empty",cons.addPeer(vp::Peer{"","s",1,"127.0.0.1",0})?0:1,1);
+    ck("c687 consumer find agent",cons.findByAgent("a1")?1:0,1);
+    ck("c687 consumer find circuit",cons.findByCircuit(4242)?1:0,1);
+    ck("c687 consumer find circuit miss",cons.findByCircuit(7)?0:1,1);
+    ck("c687 consumer endpoint unbound",cons.findByEndpoint("127.0.0.1",5001)?0:1,1);
+    { auto g=cons.gate("ChatFromViewer",good,64,true);ck("c687 consumer pre-bind drop",g.handle?0:1,1); }
+    ck("c687 consumer bind",(int)cons.bind(bind),(int)vp::BindOutcome::Bound);
+    ck("c687 consumer binds",(long long)cons.binds,1);
+    ck("c687 consumer endpoint bound",cons.findByEndpoint("::ffff:127.0.0.1",5001)?1:0,1);
+    { auto g=cons.gate("ChatFromViewer",good,64,true);ck("c687 consumer chat ok",g.handle?1:0,1);ck("c687 consumer chat ack",g.ack?1:0,1); }
+    { auto c=good;c.port=5002;auto g=cons.gate("ChatFromViewer",c,64,true);ck("c687 consumer spoof port drop",g.handle?0:1,1); }
+    { auto g=cons.gate("UseCircuitCode",bind,40,true);ck("c687 consumer ucc same",g.handle?1:0,1); }
+    { auto c=bind;c.port=5002;auto g=cons.gate("UseCircuitCode",c,40,true);ck("c687 consumer ucc rebind drop",g.handle?0:1,1); }
+    { auto g=cons.gate("StartPingCheck",vp::Claim{"x","y",false,0,"127.0.0.1",5001},8,false);ck("c687 consumer ping ok",g.handle?1:0,1); }
+    { auto g=cons.gate("BogusMessage",good,64,true);ck("c687 consumer bogus drop",g.handle?0:1,1); }
+    ck("c687 consumer accepted",(long long)cons.accepted,3);
+    ck("c687 status peers",cons.statusLine().find("peers=1")!=std::string::npos?1:0,1);
+    ck("c687 status key",cons.statusLine().find("shell.net.verified_peer_status")!=std::string::npos?1:0,1);
+    ck("c687 ok687",vp::verifiedPeerOk687()?1:0,1);
+    cons.teardown();
+    ck("c687 teardown gate",(int)cons.gate("ChatFromViewer",good,64,true).reject,(int)vp::Reject::TornDown);
+    ck("c687 teardown bind",(int)cons.bind(bind),(int)vp::BindOutcome::TornDown);
+    ck("c687 teardown add",cons.addPeer(unbound)?0:1,1);
+    auto countText687=[](const std::string& hay,const std::string& needle){
+      long long cnt=0; size_t pos=0;
+      while((pos=hay.find(needle,pos))!=std::string::npos){cnt++;pos+=needle.size();}
+      return cnt; };
+    ck("c687 cmake lists policy",countText687(slurp("CMakeLists.txt"),"VerifiedPeerPolicy.h"),1);
+    ck("c687 stub includes policy",countText687(slurp("tools/linkpoint_base_stub.cpp"),"#include \"linkpoint_linux/VerifiedPeerPolicy.h\""),1);
+    ck("c687 harness includes policy",countText687(slurp("tools/build_manifest_harness.cpp"),"#include \"linkpoint_linux/VerifiedPeerPolicy.h\""),1);
+    ck("c687 doc exists",slurp("docs/C687-VERIFIED-PEER-PARAMETERS.md").empty()?0:1,1);
+    int64_t v=0;
+    ck("c687 abi cycle rc",lp_c687_verifiedpeer_constant(1,&v),LP_OK);
+    ck("c687 abi cycle",v,687);
+    ck("c687 abi msgs rc",lp_c687_verifiedpeer_constant(3,&v),LP_OK);
+    ck("c687 abi msgs",v,20);
+    ck("c687 abi bad",lp_c687_verifiedpeer_constant(99,&v),LP_INVALID_ARGUMENT);
+    ck("c687 abi null",lp_c687_verifiedpeer_constant(0,nullptr),LP_INVALID_ARGUMENT);
+    const char* str=nullptr;
+    ck("c687 abi string rc",lp_c687_verifiedpeer_string(2,&str),LP_OK);
+    cks("c687 abi string val",str,"diagnostics_verified_peer_pane");
+    ck("c687 abi string bad",lp_c687_verifiedpeer_string(9,&str),LP_INVALID_ARGUMENT);
+    int32_t dd=0;
+    for(int k=0;k<4;k++){
+      ck("c687 abi decision rc",lp_c687_verifiedpeer_decision(k,&dd),LP_OK);
+      ck("c687 abi decision",dd,1); }
+    ck("c687 abi decision bad",lp_c687_verifiedpeer_decision(9,&dd),LP_INVALID_ARGUMENT);
+    ck("c687 abi plan all",lp_c687_verifiedpeer_plan(1,1,1,1,1,1,1,1,1,1,&dd),LP_OK);
+    ck("c687 abi plan all val",dd,1);
+    ck("c687 abi plan missing",lp_c687_verifiedpeer_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
+    ck("c687 abi plan missing val",dd,0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
