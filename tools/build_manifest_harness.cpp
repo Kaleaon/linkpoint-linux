@@ -90,6 +90,7 @@
 #include "linkpoint_linux/CockpitDragDropPolicy.h"
 #include "linkpoint_linux/ToggleSelectionSemanticsPolicy.h"
 #include "linkpoint_linux/RlvaDropHostPolicy.h"
+#include "linkpoint_linux/OpenThreadImAnnouncerPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -10675,6 +10676,115 @@ int main() {
     ck("c705 abi plan all val", dd, 1);
     ck("c705 abi plan missing", lp_c705_rlvahost_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c705 abi plan missing val", dd, 0);
+  }
+
+  {
+    namespace oi = linkpoint::openthreadim;
+    auto countText706 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c706 cycle", oi::kCycle, 706);
+    ck("c706 decisions", oi::kDecisions, 4);
+    ck("c706 live px", oi::kLiveRegionPx, 1);
+    cks("c706 live object", oi::kLiveRegionObjectName, "im_chat_live_region");
+    cks("c706 status object", oi::kStatusObjectName, "open_thread_im_announcer_status");
+    cks("c706 status key", oi::kStatusKey, "shell.chat.open_thread_im_announcer_status");
+    cks("c706 session key", oi::sessionKey("me", "alice").c_str(), "im:me:alice");
+    ck("c706 session blank me", oi::sessionKey("", "alice").empty() ? 1 : 0, 1);
+    ck("c706 session blank partner", oi::sessionKey("me", " ").empty() ? 1 : 0, 1);
+    ck("c706 session trims", oi::sessionKey(" me ", " alice ") == "im:me:alice" ? 1 : 0, 1);
+    std::set<std::string> none;
+    oi::Announcer a;
+    ck("c706 closed ingest", a.ingest({{1,"","Alice","x",false,false,false,""}}, none, 0) ? 1 : 0, 0);
+    ck("c706 open alice", a.open("me", "alice") ? 1 : 0, 1);
+    ck("c706 is open", a.isOpen() ? 1 : 0, 1);
+    cks("c706 partner", a.partner().c_str(), "alice");
+    cks("c706 key", a.key().c_str(), "im:me:alice");
+    ck("c706 switches 1", a.switches(), 1);
+    ck("c706 baseline silent", a.ingest({{1,"","Alice","old",false,false,false,""}}, none, 0) ? 1 : 0, 0);
+    ck("c706 baseline no announcement", a.announcement().empty() ? 1 : 0, 1);
+    ck("c706 live absent blank", a.liveRegion().present ? 1 : 0, 0);
+    ck("c706 immediate publish", a.ingest({{2,"","Alice","hi",false,false,false,""}}, none, 1000) ? 1 : 0, 1);
+    cks("c706 announcement", a.announcement().c_str(), "Incoming from Alice: hi");
+    ck("c706 announced 1", a.announced(), 1);
+    ck("c706 live present", a.liveRegion().present ? 1 : 0, 1);
+    ck("c706 live polite", a.liveRegion().politeness == oi::Politeness::Polite ? 1 : 0, 1);
+    ck("c706 live size", a.liveRegion().sizePx, 1);
+    ck("c706 live not focusable", a.liveRegion().focusable ? 1 : 0, 0);
+    cks("c706 live name", a.liveRegion().objectName.c_str(), "im_chat_live_region");
+    cks("c706 live text", a.liveRegion().text.c_str(), "Incoming from Alice: hi");
+    ck("c706 burst throttled", a.ingest({{3,"","Alice","again",false,false,false,""}}, none, 1100) ? 1 : 0, 0);
+    ck("c706 pending version 1", a.pendingVersion(), 1);
+    ck("c706 has pending", a.hasPending() ? 1 : 0, 1);
+    ck("c706 remaining delay", a.remainingDelayMs(1100), 1400);
+    ck("c706 burst second", a.ingest({{4,"","Alice","more",false,false,false,""}}, none, 1200) ? 1 : 0, 0);
+    ck("c706 pending version 2", a.pendingVersion(), 2);
+    ck("c706 timer force", a.onTimer(2000) ? 1 : 0, 1);
+    cks("c706 coalesced", a.announcement().c_str(), "2 new messages. Latest from Alice: more");
+    ck("c706 announced 2", a.announced(), 2);
+    ck("c706 pending drained", a.hasPending() ? 1 : 0, 0);
+    ck("c706 timer idle", a.onTimer(3000) ? 1 : 0, 0);
+    std::set<std::string> muted{"Mallory"};
+    ck("c706 muted filtered", a.ingest({{5,"","Mallory","spam",false,false,false,""}}, muted, 2050) ? 1 : 0, 0);
+    ck("c706 muted no pending bump", a.pendingVersion(), 2);
+    ck("c706 outgoing filtered", a.ingest({{6,"","Me","mine",true,false,false,""}}, none, 2060) ? 1 : 0, 0);
+    ck("c706 blank filtered", a.ingest({{7,"","Alice","",false,false,false,""}}, none, 2070) ? 1 : 0, 0);
+    ck("c706 queue pending", a.ingest({{8,"","Alice","queued",false,false,false,""}}, none, 2100) ? 1 : 0, 0);
+    ck("c706 queued pending", a.hasPending() ? 1 : 0, 1);
+    ck("c706 same partner reopen", a.open("me", "alice") ? 1 : 0, 1);
+    ck("c706 same partner no switch", a.switches(), 1);
+    ck("c706 same partner preserves pending", a.hasPending() ? 1 : 0, 1);
+    ck("c706 preserved flush", a.onTimer(6000) ? 1 : 0, 1);
+    cks("c706 preserved text", a.announcement().c_str(), "Incoming from Alice: queued");
+    ck("c706 switch bob", a.open("me", "bob") ? 1 : 0, 1);
+    ck("c706 switches 2", a.switches(), 2);
+    ck("c706 switch clears announcement", a.announcement().empty() ? 1 : 0, 1);
+    ck("c706 switch live absent", a.liveRegion().present ? 1 : 0, 0);
+    ck("c706 bob baseline", a.ingest({{1,"","Bob","scroll",false,false,false,""}}, none, 7000) ? 1 : 0, 0);
+    ck("c706 bob baseline silent", a.announcement().empty() ? 1 : 0, 1);
+    ck("c706 bob publish", a.ingest({{2,"","Bob","yo",false,false,false,""}}, none, 7100) ? 1 : 0, 1);
+    cks("c706 bob text", a.announcement().c_str(), "Incoming from Bob: yo");
+    ck("c706 bob queue", a.ingest({{3,"","Bob","wait",false,false,false,""}}, none, 7200) ? 1 : 0, 0);
+    ck("c706 dropped before close", a.droppedPending(), 0);
+    a.close();
+    ck("c706 close drops pending", a.droppedPending(), 1);
+    ck("c706 closed", a.isOpen() ? 1 : 0, 0);
+    ck("c706 close clears announcement", a.announcement().empty() ? 1 : 0, 1);
+    ck("c706 conference refused", a.open("me", "conf", oi::ThreadKind::Conference) ? 1 : 0, 0);
+    ck("c706 conference counted", a.conferenceRefused(), 1);
+    ck("c706 blank partner refused", a.open("me", "") ? 1 : 0, 0);
+    ck("c706 status key in status", a.status().find("shell.chat.open_thread_im_announcer_status") != std::string::npos ? 1 : 0, 1);
+    ck("c706 ok706", oi::openThreadImOk706() ? 1 : 0, 1);
+    { oi::Consumer c;
+      ck("c706 consumer open", c.announcer().open("me", "alice") ? 1 : 0, 1);
+      c.teardown();
+      ck("c706 consumer teardown", c.announcer().isOpen() ? 1 : 0, 0);
+      ck("c706 consumer counters reset", c.announcer().switches() + c.announcer().announced(), 0); }
+    ck("c706 cmake lists policy", countText706(slurp("CMakeLists.txt"), "OpenThreadImAnnouncerPolicy.h"), 1);
+    ck("c706 stub includes policy", countText706(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/OpenThreadImAnnouncerPolicy.h\""), 1);
+    ck("c706 harness includes policy", countText706(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/OpenThreadImAnnouncerPolicy.h\""), 1);
+    ck("c706 doc exists", slurp("docs/C706-OPEN-THREAD-IM-ANNOUNCER-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c706 abi cycle rc", lp_c706_imannouncer_constant(1, &v), LP_OK);
+    ck("c706 abi cycle", v, 706);
+    ck("c706 abi decisions rc", lp_c706_imannouncer_constant(2, &v), LP_OK);
+    ck("c706 abi decisions", v, 4);
+    ck("c706 abi bad", lp_c706_imannouncer_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c706 abi null", lp_c706_imannouncer_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c706 abi string rc", lp_c706_imannouncer_string(2, &str), LP_OK);
+    cks("c706 abi string val", str, "open_thread_im_announcer_status");
+    ck("c706 abi string bad", lp_c706_imannouncer_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c706 abi decision rc", lp_c706_imannouncer_decision(k, &dd), LP_OK);
+      ck("c706 abi decision", dd, 1); }
+    ck("c706 abi decision bad", lp_c706_imannouncer_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c706 abi plan all", lp_c706_imannouncer_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c706 abi plan all val", dd, 1);
+    ck("c706 abi plan missing", lp_c706_imannouncer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c706 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
