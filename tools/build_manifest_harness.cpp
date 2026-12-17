@@ -77,6 +77,7 @@
 #include "linkpoint_linux/LocalizedMessageBannerPolicy.h"
 #include "linkpoint_linux/FindOriginalPolicy.h"
 #include "linkpoint_linux/TeleportRecoveryPolicy.h"
+#include "linkpoint_linux/MediaVramPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -8646,6 +8647,155 @@ int main() {
     ck("c692 abi plan all val",dd,1);
     ck("c692 abi plan missing",lp_c692_teleportrecovery_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
     ck("c692 abi plan missing val",dd,0);
+  }
+
+
+  { namespace mv = linkpoint::mediavram;
+    auto countText693 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c693 cycle", mv::kCycle, 693);
+    ck("c693 decisions", mv::kDecisions, 4);
+    ck("c693 inactive ms", (long long)mv::kMaxInactiveMs, 30000);
+    cks("c693 dock", mv::kDockObjectName, "media_vram_dock");
+    cks("c693 label", mv::kLabelKey, "media.vram.title");
+    cks("c693 status", mv::kStatusKey, "shell.media.vram_status");
+    cks("c693 shortcut", mv::kFocusShortcut, "Alt+M");
+    ck("c693 dim constrained", mv::maxMediaDimension(mv::Tier::Constrained), 256);
+    ck("c693 dim standard", mv::maxMediaDimension(mv::Tier::Standard), 1024);
+    ck("c693 dim high", mv::maxMediaDimension(mv::Tier::HighEnd), 2048);
+    ck("c693 queue constrained", (long long)mv::frameQueueMaxBytes(mv::Tier::Constrained), 4LL*1024*1024);
+    ck("c693 queue standard", (long long)mv::frameQueueMaxBytes(mv::Tier::Standard), 16LL*1024*1024);
+    ck("c693 queue high", (long long)mv::frameQueueMaxBytes(mv::Tier::HighEnd), 32LL*1024*1024);
+    ck("c693 queue order", mv::frameQueueMaxBytes(mv::Tier::Constrained) < mv::frameQueueMaxBytes(mv::Tier::Standard) &&
+       mv::frameQueueMaxBytes(mv::Tier::Standard) < mv::frameQueueMaxBytes(mv::Tier::HighEnd) ? 1 : 0, 1);
+    ck("c693 cap backend over", mv::effectiveCap(mv::Tier::Standard, 4096), 1024);
+    ck("c693 cap backend under", mv::effectiveCap(mv::Tier::HighEnd, 512), 512);
+    ck("c693 cap backend zero", mv::effectiveCap(mv::Tier::Standard, 0), 1);
+    ck("c693 cap backend neg", mv::effectiveCap(mv::Tier::Constrained, -5), 1);
+    ck("c693 clamp over", mv::clampDim(2048, 256), 256);
+    ck("c693 clamp under", mv::clampDim(128, 256), 128);
+    ck("c693 clamp zero", mv::clampDim(0, 256), 1);
+    ck("c693 clamp neg", mv::clampDim(-3, 256), 1);
+    ck("c693 estimate", (long long)mv::estimateBytes(256, 256, 2), 256LL*256*4*2);
+    ck("c693 estimate zero var", (long long)mv::estimateBytes(256, 256, 0), 0);
+    ck("c693 estimate neg", (long long)mv::estimateBytes(-1, 256, 1), 0);
+    ck("c693 subrect ok", mv::subRectFits(256,256,0,0,16,16,1024)?1:0, 1);
+    ck("c693 subrect edge", mv::subRectFits(256,256,240,240,16,16,1024)?1:0, 1);
+    ck("c693 subrect over x", mv::subRectFits(256,256,241,0,16,16,1024)?1:0, 0);
+    ck("c693 subrect over y", mv::subRectFits(256,256,0,241,16,16,1024)?1:0, 0);
+    ck("c693 subrect short payload", mv::subRectFits(256,256,0,0,16,16,1023)?1:0, 0);
+    ck("c693 subrect neg origin", mv::subRectFits(256,256,-1,0,16,16,1024)?1:0, 0);
+    ck("c693 subrect zero dirty", mv::subRectFits(256,256,0,0,0,16,1024)?1:0, 0);
+    ck("c693 subrect zero tex", mv::subRectFits(0,256,0,0,16,16,1024)?1:0, 0);
+    ck("c693 subrect clamped tex", mv::subRectFits(256,256,0,0,512,512,512LL*512*4)?1:0, 0);
+    { mv::FrameQueue q(mv::Tier::Constrained, 64); q.setBudget(2148);
+      ck("c693 q budget", (long long)q.budget(), 2148);
+      ck("c693 q submit1", q.submit({"a",1024,1})?1:0, 1);
+      ck("c693 q bytes1", (long long)q.bytesUsed(), 1024);
+      ck("c693 q submit2", q.submit({"b",1024,2})?1:0, 1);
+      ck("c693 q bytes2", (long long)q.bytesUsed(), 2048);
+      ck("c693 q submit3 drops oldest", q.submit({"c",1024,3})?1:0, 1);
+      ck("c693 q bytes3", (long long)q.bytesUsed(), 2048);
+      ck("c693 q dropped", q.dropped(), 1);
+      ck("c693 q oversize refused", q.submit({"x",4096,99})?1:0, 0);
+      ck("c693 q oversize undisturbed", (long long)q.bytesUsed(), 2048);
+      ck("c693 q refused count", q.refused(), 1);
+      ck("c693 q zero refused", q.submit({"z",0,0})?1:0, 0);
+      auto d = q.drain();
+      ck("c693 q drain size", (long long)d.size(), 2);
+      ck("c693 q drain fifo0", d[0].tag, 2);
+      ck("c693 q drain fifo1", d[1].tag, 3);
+      ck("c693 q drain resets", (long long)q.bytesUsed(), 0);
+      ck("c693 q accepted", q.accepted(), 3); }
+    { mv::FrameQueue q(mv::Tier::HighEnd, 2);
+      q.submit({"a",10,1}); q.submit({"b",10,2}); q.submit({"c",10,3});
+      ck("c693 q count cap", (long long)q.size(), 2);
+      ck("c693 q count dropped", q.dropped(), 1);
+      auto d = q.drain(); ck("c693 q count fifo", d[0].tag, 2); }
+    { mv::FrameQueue q(mv::Tier::HighEnd, 64);
+      q.submit({"a",3000000,1}); q.submit({"b",3000000,2});
+      q.setTier(mv::Tier::Constrained);
+      ck("c693 q tier shrink budget", (long long)q.budget(), 4LL*1024*1024);
+      ck("c693 q tier shrink size", (long long)q.size(), 1);
+      ck("c693 q tier shrink bytes", (long long)q.bytesUsed(), 3000000);
+      q.clear(); ck("c693 q clear bytes", (long long)q.bytesUsed(), 0);
+      ck("c693 q clear size", (long long)q.size(), 0); }
+    ck("c693 delta positive", (long long)mv::replacementDelta(500, 200), 300);
+    ck("c693 delta shrink floored", (long long)mv::replacementDelta(100, 200), 0);
+    ck("c693 delta equal", (long long)mv::replacementDelta(200, 200), 0);
+    { std::vector<mv::Entry> es = {{"old",400,100,false},{"mid",400,200,false},
+                                   {"bound",400,50,true},{"self",400,10,false}};
+      auto plan = mv::evictPlan(es, 1600, 0, 800, "self");
+      ck("c693 evict count", (long long)plan.size(), 2);
+      cks("c693 evict oldest first", plan[0].c_str(), "old");
+      cks("c693 evict next", plan[1].c_str(), "mid");
+      ck("c693 evict within budget", (long long)mv::evictPlan(es, 700, 0, 800, "").size(), 0);
+      ck("c693 evict incoming", (long long)mv::evictPlan(es, 700, 500, 800, "self").size(), 1);
+      auto all = mv::evictPlan(es, 1600, 0, 0, "self");
+      ck("c693 evict protects bound+self", (long long)all.size(), 2); }
+    ck("c693 trim moderate", (long long)mv::trimTarget(mv::Trim::Moderate, 1000), 750);
+    ck("c693 trim normal", (long long)mv::trimTarget(mv::Trim::Normal, 1000), 500);
+    ck("c693 trim aggressive", (long long)mv::trimTarget(mv::Trim::Aggressive, 1000), 0);
+    ck("c693 trim zero budget", (long long)mv::trimTarget(mv::Trim::Moderate, 0), 0);
+    { std::vector<mv::Entry> es = {{"bound",100,0,true},{"fresh",100,90000,false},
+                                   {"stale",100,0,false},{"edge",100,70000,false}};
+      auto fg = mv::prunePlan(es, mv::Trim::Aggressive, true, 100000);
+      ck("c693 prune fg count", (long long)fg.size(), 3);
+      ck("c693 prune fg keeps bound",
+         std::find(fg.begin(), fg.end(), "bound") == fg.end() ? 1 : 0, 1);
+      ck("c693 prune bg all", (long long)mv::prunePlan(es, mv::Trim::Aggressive, false, 100000).size(), 4);
+      auto mod = mv::prunePlan(es, mv::Trim::Moderate, true, 100000);
+      ck("c693 prune stale only", (long long)mod.size(), 1);
+      cks("c693 prune stale id", mod[0].c_str(), "stale");
+      ck("c693 prune edge not stale",
+         std::find(mod.begin(), mod.end(), "edge") == mod.end() ? 1 : 0, 1); }
+    { mv::Consumer c(mv::Tier::Standard);
+      ck("c693 consumer tier budget", (long long)c.queue().budget(), 16LL*1024*1024);
+      c.upsert({"bound",100,0,true}); c.upsert({"idle",100,0,false});
+      ck("c693 consumer total", (long long)c.totalBytes(), 200);
+      c.upsert({"idle",300,0,false});
+      ck("c693 consumer upsert replaces", (long long)c.totalBytes(), 400);
+      auto gone = c.trim(mv::Trim::Aggressive, true, 1000, 100000);
+      ck("c693 consumer trim gone", (long long)gone.size(), 1);
+      ck("c693 consumer entries left", (long long)c.entries(), 1);
+      ck("c693 consumer trimmed count", c.trimmed(), 1);
+      ck("c693 consumer submit", c.submit({"f",1024,7})?1:0, 1);
+      c.setTier(mv::Tier::Constrained);
+      ck("c693 consumer tier shrink", (long long)c.queue().budget(), 4LL*1024*1024);
+      ck("c693 consumer status prefix",
+         c.status().rfind("shell.media.vram_status:", 0) == 0 ? 1 : 0, 1);
+      c.teardown();
+      ck("c693 consumer teardown entries", (long long)c.entries(), 0);
+      ck("c693 consumer teardown queue", (long long)c.queue().bytesUsed(), 0); }
+    ck("c693 ok693", mv::mediaVramOk693()?1:0, 1);
+    ck("c693 cmake lists policy", countText693(slurp("CMakeLists.txt"), "MediaVramPolicy.h"), 1);
+    ck("c693 stub includes policy", countText693(slurp("tools/linkpoint_base_stub.cpp"),
+       "#include \"linkpoint_linux/MediaVramPolicy.h\""), 1);
+    ck("c693 harness includes policy", countText693(slurp("tools/build_manifest_harness.cpp"),
+       "#include \"linkpoint_linux/MediaVramPolicy.h\""), 1);
+    ck("c693 doc exists", slurp("docs/C693-MEDIA-VRAM-PARAMETERS.md").empty()?0:1, 1);
+    int64_t v = 0;
+    ck("c693 abi cycle rc", lp_c693_mediavram_constant(1, &v), LP_OK);
+    ck("c693 abi cycle", v, 693);
+    ck("c693 abi inactive rc", lp_c693_mediavram_constant(3, &v), LP_OK);
+    ck("c693 abi inactive", v, 30000);
+    ck("c693 abi bad", lp_c693_mediavram_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c693 abi null", lp_c693_mediavram_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c693 abi string rc", lp_c693_mediavram_string(2, &str), LP_OK);
+    cks("c693 abi string val", str, "media_vram_dock");
+    ck("c693 abi string bad", lp_c693_mediavram_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c693 abi decision rc", lp_c693_mediavram_decision(k, &dd), LP_OK);
+      ck("c693 abi decision", dd, 1); }
+    ck("c693 abi decision bad", lp_c693_mediavram_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c693 abi plan all", lp_c693_mediavram_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c693 abi plan all val", dd, 1);
+    ck("c693 abi plan missing", lp_c693_mediavram_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c693 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
