@@ -75,6 +75,7 @@
 #include "linkpoint_linux/HudSharedMediaPolicy.h"
 #include "linkpoint_linux/IncomingOfferPolicy.h"
 #include "linkpoint_linux/LocalizedMessageBannerPolicy.h"
+#include "linkpoint_linux/FindOriginalPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -8352,6 +8353,135 @@ int main() {
     ck("c690 abi plan all val",dd,1);
     ck("c690 abi plan missing",lp_c690_localizedbanner_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
     ck("c690 abi plan missing val",dd,0);
+  }
+
+  { namespace fo = linkpoint::findoriginal;
+    ck("c691 cycle", fo::kCycle, 691);
+    ck("c691 decisions", fo::kDecisions, 4);
+    ck("c691 max depth", fo::kMaxChainDepth, 16);
+    cks("c691 dock", fo::kDockObjectName, "inventory_find_original_action");
+    cks("c691 label", fo::kLabelKey, "inventory.find_original");
+    cks("c691 status", fo::kStatusKey, "shell.inventory.find_original_status");
+    cks("c691 shortcut", fo::kShortcut, "Ctrl+Shift+O");
+    ck("c691 zero empty", fo::isZeroId("")?1:0, 1);
+    ck("c691 zero uuid", fo::isZeroId("00000000-0000-0000-0000-000000000000")?1:0, 1);
+    ck("c691 zero real", fo::isZeroId("orig")?1:0, 0);
+    fo::Index ix;
+    ix["root"]={"root","",fo::EntryKind::Original,"",false};
+    ix["folder"]={"folder","root",fo::EntryKind::Original,"",false};
+    ix["orig"]={"orig","folder",fo::EntryKind::Original,"",false};
+    ix["link"]={"link","root",fo::EntryKind::ItemLink,"orig",false};
+    ix["flink"]={"flink","root",fo::EntryKind::FolderLink,"folder",false};
+    ix["hop"]={"hop","root",fo::EntryKind::ItemLink,"link",false};
+    ix["broken"]={"broken","root",fo::EntryKind::ItemLink,"gone",false};
+    ix["trashorig"]={"trashorig","root",fo::EntryKind::Original,"",true};
+    ix["trashlink"]={"trashlink","root",fo::EntryKind::ItemLink,"trashorig",false};
+    ix["cy1"]={"cy1","root",fo::EntryKind::ItemLink,"cy2",false};
+    ix["cy2"]={"cy2","root",fo::EntryKind::ItemLink,"cy1",false};
+    ck("c691 elig link", fo::eligible(ix["link"])?1:0, 1);
+    ck("c691 elig flink", fo::eligible(ix["flink"])?1:0, 1);
+    ck("c691 elig orig", (int)fo::eligibility(ix["orig"]), (int)fo::Refusal::NotALink);
+    ck("c691 elig missing", (int)fo::eligibility({"z","root",fo::EntryKind::ItemLink,"",false}), (int)fo::Refusal::MissingLinkedId);
+    ck("c691 elig zero", (int)fo::eligibility({"z","root",fo::EntryKind::ItemLink,"0000-0000",false}), (int)fo::Refusal::MissingLinkedId);
+    ck("c691 elig self", (int)fo::eligibility({"s","root",fo::EntryKind::FolderLink,"s",false}), (int)fo::Refusal::SelfLink);
+    auto r1=fo::resolve(ix,"link");
+    ck("c691 resolve ok", r1.ok?1:0, 1);
+    cks("c691 resolve id", r1.originalId.c_str(), "orig");
+    ck("c691 resolve hops", r1.hops, 1);
+    auto r2=fo::resolve(ix,"hop");
+    ck("c691 resolve chain ok", r2.ok?1:0, 1);
+    ck("c691 resolve chain hops", r2.hops, 2);
+    cks("c691 resolve chain id", r2.originalId.c_str(), "orig");
+    auto rf=fo::resolve(ix,"flink");
+    ck("c691 resolve folder ok", rf.ok?1:0, 1);
+    cks("c691 resolve folder id", rf.originalId.c_str(), "folder");
+    auto rb=fo::resolve(ix,"broken");
+    ck("c691 broken not ok", rb.ok?1:0, 0);
+    ck("c691 broken refusal", (int)rb.refusal, (int)fo::Refusal::BrokenLink);
+    cks("c691 broken at", rb.brokenAtId.c_str(), "gone");
+    auto rc=fo::resolve(ix,"cy1");
+    ck("c691 cycle refusal", (int)rc.refusal, (int)fo::Refusal::Cycle);
+    auto rt=fo::resolve(ix,"trashlink");
+    ck("c691 trash refusal", (int)rt.refusal, (int)fo::Refusal::OriginalInTrash);
+    cks("c691 trash id known", rt.originalId.c_str(), "trashorig");
+    ck("c691 trash allowed", fo::resolve(ix,"trashlink",true).ok?1:0, 1);
+    ck("c691 resolve orig refused", (int)fo::resolve(ix,"orig").refusal, (int)fo::Refusal::NotALink);
+    ck("c691 resolve absent", (int)fo::resolve(ix,"nope").refusal, (int)fo::Refusal::NotPresent);
+    fo::Index deep; deep["o"]={"o","",fo::EntryKind::Original,"",false};
+    for(int i=0;i<20;i++){ std::string id="d"+std::to_string(i);
+      std::string tgt=i==19?"o":"d"+std::to_string(i+1);
+      deep[id]={id,"",fo::EntryKind::ItemLink,tgt,false}; }
+    ck("c691 too deep", (int)fo::resolve(deep,"d0").refusal, (int)fo::Refusal::TooDeep);
+    ck("c691 deep enough ok", fo::resolve(deep,"d10").ok?1:0, 1);
+    auto anc=fo::ancestors(ix,"orig");
+    ck("c691 ancestors n", (long long)anc.size(), 2);
+    cks("c691 ancestors root first", anc[0].c_str(), "root");
+    cks("c691 ancestors parent last", anc[1].c_str(), "folder");
+    ck("c691 ancestors root none", (long long)fo::ancestors(ix,"root").size(), 0);
+    ck("c691 ancestors absent none", (long long)fo::ancestors(ix,"nope").size(), 0);
+    fo::Index pc; pc["a"]={"a","b",fo::EntryKind::Original,"",false};
+    pc["b"]={"b","a",fo::EntryKind::Original,"",false};
+    ck("c691 ancestors cycle stops", (long long)fo::ancestors(pc,"a").size(), 1);
+    auto p1=fo::revealPlan(ix,"link",false);
+    ck("c691 plan ok", p1.ok?1:0, 1);
+    ck("c691 plan expand n", (long long)p1.expandIds.size(), 2);
+    ck("c691 plan steps n", (long long)p1.steps.size(), 5);
+    ck("c691 plan step expand", (int)p1.steps[0], (int)fo::Step::ExpandAncestor);
+    ck("c691 plan step select", (int)p1.steps[2], (int)fo::Step::SelectOriginal);
+    ck("c691 plan step scroll", (int)p1.steps[3], (int)fo::Step::ScrollIntoView);
+    ck("c691 plan step focus", (int)p1.steps[4], (int)fo::Step::FocusTree);
+    auto p2=fo::revealPlan(ix,"link",true);
+    ck("c691 plan filter steps n", (long long)p2.steps.size(), 6);
+    ck("c691 plan filter first", (int)p2.steps[0], (int)fo::Step::ClearFilter);
+    auto p3=fo::revealPlan(ix,"broken",true);
+    ck("c691 plan broken not ok", p3.ok?1:0, 0);
+    ck("c691 plan broken steps n", (long long)p3.steps.size(), 1);
+    ck("c691 plan broken report only", (int)p3.steps[0], (int)fo::Step::ReportStatus);
+    ck("c691 plan broken no expand", (long long)p3.expandIds.size(), 0);
+    fo::Consumer c;
+    for(auto&kv:ix) c.upsert(kv.second);
+    ck("c691 consumer size", (long long)c.size(), 11);
+    ck("c691 consumer reveal", c.findOriginal("link",false).ok?1:0, 1);
+    ck("c691 consumer broken", (int)c.findOriginal("broken",false).refusal, (int)fo::Refusal::BrokenLink);
+    ck("c691 consumer revealed", c.revealed(), 1);
+    ck("c691 consumer refused", c.refused(), 1);
+    c.erase("link");
+    ck("c691 consumer erased absent", (int)c.findOriginal("link",false).refusal, (int)fo::Refusal::NotPresent);
+    cks("c691 consumer status", c.statusKey(), "shell.inventory.find_original_status");
+    ck("c691 ok691", fo::findOriginalOk691()?1:0, 1);
+    c.teardown();
+    ck("c691 teardown size", (long long)c.size(), 0);
+    ck("c691 teardown refusal", (int)c.findOriginal("hop",false).refusal, (int)fo::Refusal::TornDown);
+    c.upsert(ix["link"]);
+    ck("c691 teardown upsert ignored", (long long)c.size(), 0);
+    auto countText691=[](const std::string& hay,const std::string& needle){
+      long long cnt=0; size_t pos=0;
+      while((pos=hay.find(needle,pos))!=std::string::npos){cnt++;pos+=needle.size();}
+      return cnt; };
+    ck("c691 cmake lists policy",countText691(slurp("CMakeLists.txt"),"FindOriginalPolicy.h"),1);
+    ck("c691 stub includes policy",countText691(slurp("tools/linkpoint_base_stub.cpp"),"#include \"linkpoint_linux/FindOriginalPolicy.h\""),1);
+    ck("c691 harness includes policy",countText691(slurp("tools/build_manifest_harness.cpp"),"#include \"linkpoint_linux/FindOriginalPolicy.h\""),1);
+    ck("c691 doc exists",slurp("docs/C691-FIND-ORIGINAL-PARAMETERS.md").empty()?0:1,1);
+    int64_t v=0;
+    ck("c691 abi cycle rc",lp_c691_findoriginal_constant(1,&v),LP_OK);
+    ck("c691 abi cycle",v,691);
+    ck("c691 abi depth rc",lp_c691_findoriginal_constant(3,&v),LP_OK);
+    ck("c691 abi depth",v,16);
+    ck("c691 abi bad",lp_c691_findoriginal_constant(99,&v),LP_INVALID_ARGUMENT);
+    ck("c691 abi null",lp_c691_findoriginal_constant(0,nullptr),LP_INVALID_ARGUMENT);
+    const char* str=nullptr;
+    ck("c691 abi string rc",lp_c691_findoriginal_string(2,&str),LP_OK);
+    cks("c691 abi string val",str,"inventory_find_original_action");
+    ck("c691 abi string bad",lp_c691_findoriginal_string(9,&str),LP_INVALID_ARGUMENT);
+    int32_t dd=0;
+    for(int k=0;k<4;k++){
+      ck("c691 abi decision rc",lp_c691_findoriginal_decision(k,&dd),LP_OK);
+      ck("c691 abi decision",dd,1); }
+    ck("c691 abi decision bad",lp_c691_findoriginal_decision(9,&dd),LP_INVALID_ARGUMENT);
+    ck("c691 abi plan all",lp_c691_findoriginal_plan(1,1,1,1,1,1,1,1,1,1,&dd),LP_OK);
+    ck("c691 abi plan all val",dd,1);
+    ck("c691 abi plan missing",lp_c691_findoriginal_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
+    ck("c691 abi plan missing val",dd,0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
