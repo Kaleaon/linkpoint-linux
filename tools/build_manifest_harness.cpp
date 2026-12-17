@@ -86,6 +86,7 @@
 #include "linkpoint_linux/OutfitLookbookPolicy.h"
 #include "linkpoint_linux/ReconnectTransientPreservePolicy.h"
 #include "linkpoint_linux/CommerceConfirmationPolicy.h"
+#include "linkpoint_linux/StylusHoverPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -10176,6 +10177,152 @@ int main() {
     ck("c701 abi plan all val", dd, 1);
     ck("c701 abi plan missing", lp_c701_commerce_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c701 abi plan missing val", dd, 0);
+  }
+
+  {
+    namespace sh = linkpoint::stylushover;
+    auto countText702 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c702 cycle", sh::kCycle, 702);
+    ck("c702 decisions", sh::kDecisions, 4);
+    ck("c702 interval", (long long)sh::kMinIntervalMs, 34);
+    ck("c702 delta px", (long long)(sh::kMinMoveDeltaPx * 10), 30);
+    ck("c702 max hz", sh::kMaxHoverHz, 30);
+    cks("c702 status object", sh::kStatusObjectName, "stylus_hover_status");
+    cks("c702 status key", sh::kStatusKey, "shell.viewport.stylus_hover_status");
+    cks("c702 reticle key", sh::kReticleKey, "viewport.stylus.reticle");
+    cks("c702 menu key", sh::kContextMenuKey, "viewport.stylus.context_menu");
+    ck("c702 pen is stylus", sh::isStylusTool(sh::Tool::Pen)?1:0, 1);
+    ck("c702 eraser is stylus", sh::isStylusTool(sh::Tool::Eraser)?1:0, 1);
+    ck("c702 mouse not stylus", sh::isStylusTool(sh::Tool::Mouse)?1:0, 0);
+    ck("c702 touch not stylus", sh::isStylusTool(sh::Tool::Touch)?1:0, 0);
+    ck("c702 unknown not stylus", sh::isStylusTool(sh::Tool::Unknown)?1:0, 0);
+    cks("c702 pen key", sh::toolKey(sh::Tool::Pen), "viewport.stylus.tool.pen");
+    cks("c702 eraser key", sh::toolKey(sh::Tool::Eraser), "viewport.stylus.tool.eraser");
+    cks("c702 mouse key", sh::toolKey(sh::Tool::Mouse), "viewport.stylus.tool.mouse");
+    { sh::Tracker t;
+      auto d = t.onHover(sh::HoverAction::Enter, sh::Tool::Pen, 100, 100, false, 1000, true);
+      ck("c702 at exploration wins", d.dispatched?1:0, 0);
+      cks("c702 at reason", d.reason.c_str(), "accessibility-exploration-first");
+      ck("c702 at counter", t.suppressedAccessibility(), 1);
+      ck("c702 at no hover state", t.hovering()?1:0, 0); }
+    { sh::Tracker t;
+      ck("c702 mouse refused", t.onHover(sh::HoverAction::Enter, sh::Tool::Mouse, 0, 0, false, 0).dispatched?1:0, 0);
+      ck("c702 touch refused", t.onHover(sh::HoverAction::Move, sh::Tool::Touch, 0, 0, false, 0).dispatched?1:0, 0);
+      ck("c702 refused tool count", t.refusedTool(), 2);
+      ck("c702 nan refused", t.onHover(sh::HoverAction::Enter, sh::Tool::Pen, NAN, 0, false, 0).dispatched?1:0, 0);
+      ck("c702 inf refused", t.onHover(sh::HoverAction::Enter, sh::Tool::Pen, 0, INFINITY, false, 0).dispatched?1:0, 0);
+      ck("c702 nonfinite count", t.refusedNonFinite(), 2);
+      ck("c702 refusals no state", t.hovering()?1:0, 0); }
+    { sh::Tracker t;
+      auto e = t.onHover(sh::HoverAction::Enter, sh::Tool::Pen, 100, 100, false, 1000);
+      ck("c702 enter dispatches", e.dispatched?1:0, 1);
+      cks("c702 enter reason", e.reason.c_str(), "hover-enter");
+      ck("c702 hovering after enter", t.hovering()?1:0, 1);
+      ck("c702 jitter throttled", t.onHover(sh::HoverAction::Move, sh::Tool::Pen, 101, 100, false, 1010).dispatched?1:0, 0);
+      ck("c702 interval throttled far", t.onHover(sh::HoverAction::Move, sh::Tool::Pen, 200, 100, false, 1020).dispatched?1:0, 0);
+      ck("c702 delta throttled late", t.onHover(sh::HoverAction::Move, sh::Tool::Pen, 101, 100, false, 2000).dispatched?1:0, 0);
+      cks("c702 delta reason", t.onHover(sh::HoverAction::Move, sh::Tool::Pen, 102, 100, false, 2100).reason.c_str(), "throttled-delta");
+      ck("c702 exact bounds dispatch", t.onHover(sh::HoverAction::Move, sh::Tool::Pen, 103, 100, false, 1034).dispatched?1:0, 1);
+      ck("c702 move dispatches", t.onHover(sh::HoverAction::Move, sh::Tool::Pen, 110, 100, false, 2200).dispatched?1:0, 1);
+      ck("c702 dispatched count", t.dispatched(), 3);
+      ck("c702 throttled count", t.throttled(), 4); }
+    { sh::Tracker t;
+      ck("c702 first move dispatches", t.onHover(sh::HoverAction::Move, sh::Tool::Eraser, 5, 5, false, 0).dispatched?1:0, 1);
+      ck("c702 hovering from move", t.hovering()?1:0, 1); }
+    { sh::Tracker t;
+      t.onHover(sh::HoverAction::Enter, sh::Tool::Pen, 100, 100, false, 1000);
+      auto edge = t.onHover(sh::HoverAction::Move, sh::Tool::Pen, 100, 100, true, 1001);
+      ck("c702 edge bypasses throttle", edge.dispatched?1:0, 1);
+      ck("c702 edge flagged", edge.primaryButtonPressedEdge?1:0, 1);
+      cks("c702 edge reason", edge.reason.c_str(), "primary-button-edge");
+      ck("c702 primary down", t.primaryDown()?1:0, 1);
+      auto held = t.onHover(sh::HoverAction::Move, sh::Tool::Pen, 100, 100, true, 1002);
+      ck("c702 held no repeat", held.dispatched?1:0, 0);
+      ck("c702 held no edge flag", held.primaryButtonPressedEdge?1:0, 0);
+      ck("c702 edge count one", t.edges(), 1);
+      t.onHover(sh::HoverAction::Move, sh::Tool::Pen, 100, 100, false, 2000);
+      ck("c702 release clears", t.primaryDown()?1:0, 0);
+      auto edge2 = t.onHover(sh::HoverAction::Move, sh::Tool::Pen, 100, 100, true, 2001);
+      ck("c702 re-press edges again", edge2.primaryButtonPressedEdge?1:0, 1);
+      ck("c702 edge count two", t.edges(), 2); }
+    { sh::Tracker t;
+      ck("c702 generic press", t.onGenericButtonPress(sh::Tool::Pen, true)?1:0, 1);
+      ck("c702 generic press held refused", t.onGenericButtonPress(sh::Tool::Pen, true)?1:0, 0);
+      ck("c702 generic mouse refused", t.onGenericButtonPress(sh::Tool::Mouse, true)?1:0, 0);
+      ck("c702 generic secondary refused", t.onGenericButtonPress(sh::Tool::Pen, false)?1:0, 0);
+      t.onGenericButtonRelease(sh::Tool::Mouse, true);
+      ck("c702 mouse release ignored", t.primaryDown()?1:0, 1);
+      t.onGenericButtonRelease(sh::Tool::Pen, false);
+      ck("c702 secondary release ignored", t.primaryDown()?1:0, 1);
+      t.onGenericButtonRelease(sh::Tool::Eraser, true);
+      ck("c702 eraser release clears", t.primaryDown()?1:0, 0);
+      ck("c702 generic re-press", t.onGenericButtonPress(sh::Tool::Eraser, true)?1:0, 1); }
+    { auto p = sh::planPrimaryButtonPress(true, true);
+      ck("c702 plan opens menu", p.openContextMenu?1:0, 1);
+      ck("c702 plan swallows", p.swallowGesture?1:0, 1);
+      ck("c702 plan no orbit", p.cameraOrbit?1:0, 0);
+      ck("c702 plan no tap", p.tapToClick?1:0, 0);
+      cks("c702 plan reason", p.reason.c_str(), "stylus-primary-context-menu");
+      ck("c702 plan mouse no menu", sh::planPrimaryButtonPress(false, true).openContextMenu?1:0, 0);
+      ck("c702 plan held no menu", sh::planPrimaryButtonPress(true, false).openContextMenu?1:0, 0);
+      ck("c702 plan held no swallow", sh::planPrimaryButtonPress(true, false).swallowGesture?1:0, 0); }
+    { sh::Tracker t;
+      ck("c702 exit without hover", t.onHover(sh::HoverAction::Exit, sh::Tool::Pen, 0, 0, false, 0).dispatched?1:0, 0);
+      t.onHover(sh::HoverAction::Enter, sh::Tool::Pen, 10, 10, true, 100);
+      auto x = t.onHover(sh::HoverAction::Exit, sh::Tool::Pen, 10, 10, true, 110);
+      ck("c702 exit dispatches", x.dispatched?1:0, 1);
+      ck("c702 exit no edge", x.primaryButtonPressedEdge?1:0, 0);
+      ck("c702 exit clears hover", t.hovering()?1:0, 0);
+      ck("c702 exit clears button", t.primaryDown()?1:0, 0);
+      ck("c702 second exit refused", t.onHover(sh::HoverAction::Exit, sh::Tool::Pen, 10, 10, false, 120).dispatched?1:0, 0);
+      ck("c702 other action refused", t.onHover(sh::HoverAction::Other, sh::Tool::Pen, 10, 10, false, 130).dispatched?1:0, 0); }
+    { sh::Tracker t;
+      t.onHover(sh::HoverAction::Enter, sh::Tool::Pen, 100, 100, false, 5000);
+      ck("c702 backwards clock throttled", t.onHover(sh::HoverAction::Move, sh::Tool::Pen, 200, 100, false, 4000).dispatched?1:0, 0);
+      t.reset();
+      ck("c702 reset clears hover", t.hovering()?1:0, 0);
+      ck("c702 reset keeps counters", t.dispatched(), 1);
+      ck("c702 move after reset dispatches", t.onHover(sh::HoverAction::Move, sh::Tool::Pen, 0, 0, false, 0).dispatched?1:0, 1);
+      ck("c702 status has key", t.status().find("shell.viewport.stylus_hover_status")!=std::string::npos?1:0, 1);
+      ck("c702 status hovering", t.status().find("hovering=1")!=std::string::npos?1:0, 1);
+      t.teardown();
+      ck("c702 teardown counters", t.dispatched()+t.throttled()+t.edges()+t.refusedTool()+t.refusedNonFinite()+t.suppressedAccessibility(), 0);
+      ck("c702 teardown hover", t.hovering()?1:0, 0); }
+    ck("c702 ok702", sh::stylusHoverOk702()?1:0, 1);
+    ck("c702 cmake lists policy", countText702(slurp("CMakeLists.txt"),
+        "StylusHoverPolicy.h"), 1);
+    ck("c702 stub includes policy",
+       countText702(slurp("tools/linkpoint_base_stub.cpp"),
+        "#include \"linkpoint_linux/StylusHoverPolicy.h\""), 1);
+    ck("c702 harness includes policy",
+       countText702(slurp("tools/build_manifest_harness.cpp"),
+        "#include \"linkpoint_linux/StylusHoverPolicy.h\""), 1);
+    ck("c702 doc exists",
+       slurp("docs/C702-STYLUS-HOVER-PARAMETERS.md")
+           .empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c702 abi cycle rc", lp_c702_stylus_constant(1, &v), LP_OK);
+    ck("c702 abi cycle", v, 702);
+    ck("c702 abi interval rc", lp_c702_stylus_constant(3, &v), LP_OK);
+    ck("c702 abi interval", v, 34);
+    ck("c702 abi bad", lp_c702_stylus_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c702 abi null", lp_c702_stylus_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c702 abi string rc", lp_c702_stylus_string(2, &str), LP_OK);
+    cks("c702 abi string val", str, "stylus_hover_status");
+    ck("c702 abi string bad", lp_c702_stylus_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c702 abi decision rc", lp_c702_stylus_decision(k, &dd), LP_OK);
+      ck("c702 abi decision", dd, 1); }
+    ck("c702 abi decision bad", lp_c702_stylus_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c702 abi plan all", lp_c702_stylus_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c702 abi plan all val", dd, 1);
+    ck("c702 abi plan missing", lp_c702_stylus_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c702 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
