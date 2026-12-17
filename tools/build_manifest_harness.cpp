@@ -81,6 +81,7 @@
 #include "linkpoint_linux/StagedSoundClearPolicy.h"
 #include "linkpoint_linux/AccessibleStatusPolicy.h"
 #include "linkpoint_linux/WearableSaveSnapshotPolicy.h"
+#include "linkpoint_linux/ParcelEditDraftPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -9208,6 +9209,213 @@ int main() {
     ck("c696 abi plan all val", dd, 1);
     ck("c696 abi plan missing", lp_c696_wearsave_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c696 abi plan missing val", dd, 0);
+  }
+
+
+  {
+    namespace pd = linkpoint::parceldraft;
+    auto countText697 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c697 cycle", pd::kCycle, 697);
+    ck("c697 decisions", pd::kDecisions, 4);
+    ck("c697 fields", pd::kFieldCount, 11);
+    cks("c697 dock", pd::kDockObjectName, "parcel_admin_dock");
+    cks("c697 label", pd::kLabelKey, "parcel.admin.title");
+    cks("c697 status key", pd::kStatusKey, "shell.parcel.draft_status");
+    cks("c697 shortcut", pd::kSaveShortcut, "Ctrl+S");
+    ck("c697 upd flags bit", (long long)pd::kUpdParcelFlags, 0x01);
+    ck("c697 upd name bit", (long long)pd::kUpdName, 0x04);
+    ck("c697 upd landing bit", (long long)pd::kUpdLandingType, 0x10000);
+    cks("c697 pass hours zero", pd::formatPassHours(0).c_str(), "0");
+    cks("c697 pass hours neg", pd::formatPassHours(-2).c_str(), "0");
+    cks("c697 pass hours nan", pd::formatPassHours(std::nan("")).c_str(), "0");
+    cks("c697 pass hours int", pd::formatPassHours(4).c_str(), "4");
+    cks("c697 pass hours frac", pd::formatPassHours(1.5f).c_str(), "1.5");
+    auto base697 = [] {
+      pd::Parcel p; p.localId = 7; p.name = "Home";
+      p.description = "desc"; p.musicUrl = "m1"; p.mediaUrl = "v1";
+      p.parcelFlags = 0x10; p.landingType = 1;
+      p.userLocation = {10, 20, 30}; p.userLookAt = {1, 0, 0};
+      p.otherCleanTime = 60; p.passPrice = 25; p.passHours = 2;
+      return p; };
+    { pd::Draft d(base697());
+      ck("c697 clean", d.hasDirtyFields()?1:0, 0);
+      ck("c697 local id", d.localId(), 7);
+      cks("c697 name init", d.name().c_str(), "Home");
+      cks("c697 auto init", d.autoReturnText().c_str(), "60");
+      cks("c697 price init", d.passPriceText().c_str(), "25");
+      cks("c697 hours init", d.passHoursText().c_str(), "2");
+      ck("c697 flags init", (long long)d.flags(), 0x10);
+      ck("c697 landing init", d.landingType(), 1);
+      d.withName("Mine");
+      ck("c697 name dirty", d.isDirty(pd::Field::Name)?1:0, 1);
+      ck("c697 desc clean", d.isDirty(pd::Field::Description)?1:0, 0);
+      d.withName("Home");
+      ck("c697 name reverted clean", d.hasDirtyFields()?1:0, 0);
+      d.withDescription("new"); d.withMusicUrl("m2");
+      d.withMediaUrl("v2"); d.withFlags(0x20);
+      d.withLandingType(2);
+      d.withLandingLocation({11, 20, 30});
+      d.withLandingLookAt({0, 1, 0});
+      d.withAutoReturnText("90"); d.withPassPriceText("30");
+      d.withPassHoursText("3.5");
+      ck("c697 ten dirty", (long long)d.dirtyMask(),
+         (long long)((1u << 11) - 2));
+      d.withFlags(0x10);
+      ck("c697 flags reverted", d.isDirty(pd::Field::Flags)?1:0, 0); }
+    { auto p = base697(); p.passPrice = -5;
+      pd::Draft d(p);
+      cks("c697 price clamped", d.passPriceText().c_str(), "0");
+      d.withPassPriceText("0");
+      ck("c697 price zero clean", d.hasDirtyFields()?1:0, 0); }
+    { pd::Draft d(base697());
+      d.withName("Mine");
+      auto inc = base697(); inc.name = "Theirs";
+      inc.description = "desc2"; inc.musicUrl = "m9";
+      d.reconcile(inc);
+      cks("c697 dirty preserved", d.name().c_str(), "Mine");
+      cks("c697 clean synced desc", d.description().c_str(), "desc2");
+      cks("c697 clean synced music", d.musicUrl().c_str(), "m9");
+      ck("c697 conflict raised", d.serverChangedWhileDirty()?1:0, 1);
+      cks("c697 baseline moved", d.baseline().name.c_str(), "Theirs");
+      d.keepLocalEdits();
+      ck("c697 conflict acked", d.serverChangedWhileDirty()?1:0, 0);
+      cks("c697 edits kept", d.name().c_str(), "Mine");
+      d.reloadServerValues();
+      cks("c697 reloaded", d.name().c_str(), "Theirs");
+      ck("c697 reload clean", d.hasDirtyFields()?1:0, 0); }
+    { pd::Draft d(base697());
+      d.withName("Same");
+      auto inc = base697(); inc.name = "Same";
+      d.reconcile(inc);
+      ck("c697 matching server no conflict",
+         d.serverChangedWhileDirty()?1:0, 0);
+      ck("c697 still dirty vs new baseline",
+         d.isDirty(pd::Field::Name)?1:0, 1); }
+    { pd::Draft d(base697());
+      auto other = base697(); other.localId = 8; other.name = "Next";
+      d.reconcile(other);
+      ck("c697 clean switch id", d.localId(), 8);
+      cks("c697 clean switch name", d.name().c_str(), "Next"); }
+    { pd::Draft d(base697());
+      d.withName("Mine");
+      auto other = base697(); other.localId = 8; other.name = "Next";
+      d.reconcile(other);
+      ck("c697 pending held", d.pendingParcelSwitch().has_value()?1:0, 1);
+      ck("c697 pending id", d.pendingParcelSwitch()->localId, 8);
+      ck("c697 draft kept id", d.localId(), 7);
+      cks("c697 draft kept name", d.name().c_str(), "Mine");
+      d.keepEditingAfterParcelSwitch();
+      ck("c697 pending dismissed", d.pendingParcelSwitch().has_value()?1:0, 0);
+      ck("c697 dismissed id", d.dismissedSwitchLocalId().value_or(-1), 8);
+      d.reconcile(other);
+      ck("c697 dismissed no re-banner",
+         d.pendingParcelSwitch().has_value()?1:0, 0);
+      auto third = base697(); third.localId = 9;
+      d.reconcile(third);
+      ck("c697 third parcel pending",
+         d.pendingParcelSwitch().has_value()?1:0, 1);
+      ck("c697 discard loads", d.discardAndLoadPendingParcel()?1:0, 1);
+      ck("c697 loaded id", d.localId(), 9);
+      ck("c697 loaded clean", d.hasDirtyFields()?1:0, 0);
+      ck("c697 discard no pending", d.discardAndLoadPendingParcel()?1:0, 0); }
+    { pd::Draft d(base697());
+      d.withName("Mine"); d.withDescription("d2");
+      d.withAutoReturnText("90");
+      ck("c697 fields for name flag",
+         (long long)pd::Draft::fieldsForUpdateFlags(pd::kUpdName),
+         (long long)pd::fieldBit(pd::Field::Name));
+      ck("c697 auto not in flags",
+         (long long)(pd::Draft::fieldsForUpdateFlags(0x1ffff) &
+                     pd::fieldBit(pd::Field::AutoReturn)), 0);
+      d.clearDirtyForUpdateFlags(pd::kUpdName | pd::kUpdDesc);
+      ck("c697 name cleared", d.isDirty(pd::Field::Name)?1:0, 0);
+      ck("c697 desc cleared", d.isDirty(pd::Field::Description)?1:0, 0);
+      ck("c697 auto still dirty", d.isDirty(pd::Field::AutoReturn)?1:0, 1);
+      cks("c697 cleared snaps baseline", d.name().c_str(), "Home");
+      d.clearDirtyForAutoReturn();
+      ck("c697 auto cleared", d.hasDirtyFields()?1:0, 0);
+      cks("c697 auto snapped", d.autoReturnText().c_str(), "60"); }
+    { pd::Draft d(base697());
+      d.withName("Mine");
+      auto conf = base697(); conf.name = "Mine";
+      conf.description = "confirmed desc";
+      d.clearDirtyForUpdateFlags(pd::kUpdName, conf);
+      cks("c697 confirmed name", d.name().c_str(), "Mine");
+      cks("c697 confirmed desc synced", d.description().c_str(),
+          "confirmed desc");
+      ck("c697 confirmed clean", d.hasDirtyFields()?1:0, 0);
+      cks("c697 confirmed baseline", d.baseline().name.c_str(), "Mine"); }
+    { pd::Draft d(base697());
+      d.withName("Mine");
+      auto other = base697(); other.localId = 8; other.name = "Other";
+      d.clearDirtyForUpdateFlags(pd::kUpdName, other);
+      ck("c697 foreign confirmed ignored id", d.localId(), 7);
+      cks("c697 foreign confirmed ignored name", d.name().c_str(), "Home"); }
+    { auto b = pd::retryBoundsForPosition(std::nullopt);
+      ck("c697 bounds fallback west", (long long)b.west, 124);
+      ck("c697 bounds fallback east", (long long)b.east, 128);
+      auto b2 = pd::retryBoundsForPosition(pd::Vec3{10.5f, 21.9f, 0});
+      ck("c697 bounds snapped west", (long long)b2.west, 8);
+      ck("c697 bounds snapped south", (long long)b2.south, 20);
+      ck("c697 bounds width", (long long)(b2.east - b2.west), 4);
+      auto b3 = pd::retryBoundsForPosition(pd::Vec3{300, -5, 0});
+      ck("c697 bounds clamped west", (long long)b3.west, 252);
+      ck("c697 bounds clamped south", (long long)b3.south, 0);
+      auto b4 = pd::retryBoundsForPosition(
+          pd::Vec3{std::nan(""), 10, 0});
+      ck("c697 bounds nan fallback", (long long)b4.west, 124); }
+    { pd::Consumer c;
+      ck("c697 consumer empty", c.draft() == nullptr ? 1 : 0, 1);
+      c.feed(base697());
+      ck("c697 consumer fed", c.draft() != nullptr ? 1 : 0, 1);
+      c.draft()->withName("Mine");
+      auto inc = base697(); inc.name = "Theirs";
+      c.feed(inc);
+      ck("c697 consumer reconciles", c.reconciles(), 1);
+      ck("c697 consumer conflicts", c.conflicts(), 1);
+      auto other = base697(); other.localId = 8;
+      c.feed(other);
+      ck("c697 consumer pending", c.pendingSwitches(), 1);
+      ck("c697 consumer status dirty",
+         c.status().find("dirty") != std::string::npos ? 1 : 0, 1);
+      c.teardown();
+      ck("c697 teardown draft", c.draft() == nullptr ? 1 : 0, 1);
+      ck("c697 teardown counters", c.reconciles() + c.conflicts(), 0); }
+    { pd::Consumer c;
+      c.feed(base697());
+      auto other = base697(); other.localId = 8;
+      c.feed(other);
+      ck("c697 consumer clean switch", c.cleanSwitches(), 1); }
+    ck("c697 ok697", pd::parcelDraftOk697()?1:0, 1);
+    ck("c697 cmake lists policy", countText697(slurp("CMakeLists.txt"), "ParcelEditDraftPolicy.h"), 1);
+    ck("c697 stub includes policy", countText697(slurp("tools/linkpoint_base_stub.cpp"),
+       "#include \"linkpoint_linux/ParcelEditDraftPolicy.h\""), 1);
+    ck("c697 harness includes policy", countText697(slurp("tools/build_manifest_harness.cpp"),
+       "#include \"linkpoint_linux/ParcelEditDraftPolicy.h\""), 1);
+    ck("c697 doc exists", slurp("docs/C697-PARCEL-EDIT-DRAFT-PARAMETERS.md").empty()?0:1, 1);
+    int64_t v = 0;
+    ck("c697 abi cycle rc", lp_c697_parceldraft_constant(1, &v), LP_OK);
+    ck("c697 abi cycle", v, 697);
+    ck("c697 abi fields rc", lp_c697_parceldraft_constant(3, &v), LP_OK);
+    ck("c697 abi fields", v, 11);
+    ck("c697 abi bad", lp_c697_parceldraft_constant(99, &v), LP_INVALID_ARGUMENT);
+    ck("c697 abi null", lp_c697_parceldraft_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c697 abi string rc", lp_c697_parceldraft_string(2, &str), LP_OK);
+    cks("c697 abi string val", str, "parcel_admin_dock");
+    ck("c697 abi string bad", lp_c697_parceldraft_string(9, &str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c697 abi decision rc", lp_c697_parceldraft_decision(k, &dd), LP_OK);
+      ck("c697 abi decision", dd, 1); }
+    ck("c697 abi decision bad", lp_c697_parceldraft_decision(9, &dd), LP_INVALID_ARGUMENT);
+    ck("c697 abi plan all", lp_c697_parceldraft_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c697 abi plan all val", dd, 1);
+    ck("c697 abi plan missing", lp_c697_parceldraft_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c697 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
