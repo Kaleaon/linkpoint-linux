@@ -91,6 +91,7 @@
 #include "linkpoint_linux/ToggleSelectionSemanticsPolicy.h"
 #include "linkpoint_linux/RlvaDropHostPolicy.h"
 #include "linkpoint_linux/OpenThreadImAnnouncerPolicy.h"
+#include "linkpoint_linux/InThreadImSwitcherPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -10785,6 +10786,155 @@ int main() {
     ck("c706 abi plan all val", dd, 1);
     ck("c706 abi plan missing", lp_c706_imannouncer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c706 abi plan missing val", dd, 0);
+  }
+
+
+  {
+    namespace isw = linkpoint::inthreadswitcher;
+    auto countText707 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c707 cycle", isw::kCycle, 707);
+    ck("c707 decisions", isw::kDecisions, 4);
+    ck("c707 max inline", isw::kMaxInline, 6);
+    cks("c707 strip object", isw::kStripObjectName, "im_thread_switcher_strip");
+    cks("c707 status object", isw::kStatusObjectName, "in_thread_im_switcher_status");
+    cks("c707 status key", isw::kStatusKey, "shell.chat.in_thread_im_switcher_status");
+    // Android visibility vectors verbatim
+    ck("c707 lone in-thread hidden", isw::stripVisible(1,true,true)?1:0, 0);
+    ck("c707 in-thread chips-off shown", isw::stripVisible(2,true,false)?1:0, 1);
+    ck("c707 list chips-on shown", isw::stripVisible(1,false,true)?1:0, 1);
+    ck("c707 list chips-off hidden", isw::stripVisible(3,false,false)?1:0, 0);
+    ck("c707 empty hidden", isw::stripVisible(0,false,true)?1:0, 0);
+    ck("c707 empty in-thread hidden", isw::stripVisible(0,true,true)?1:0, 0);
+    ck("c707 negative hidden", isw::stripVisible(-2,true,true)?1:0, 0);
+    ck("c707 many in-thread shown", isw::stripVisible(9,true,false)?1:0, 1);
+    ck("c707 inThread conf", isw::inThread("c1","")?1:0, 1);
+    ck("c707 inThread peer", isw::inThread("","p1")?1:0, 1);
+    ck("c707 inThread none", isw::inThread("","")?1:0, 0);
+    ck("c707 inThread blank", isw::inThread(" "," ")?1:0, 0);
+    // Android active-index vectors verbatim
+    std::vector<std::string> conf{"confA","confB"}, peers{"peerA","peerB"};
+    ck("c707 active peerB", isw::activeIndex(conf,peers,"","peerB").value_or(-1), 3);
+    ck("c707 active confB", isw::activeIndex(conf,peers,"confB","").value_or(-1), 1);
+    ck("c707 active none", isw::activeIndex(conf,peers,"","").has_value()?1:0, 0);
+    ck("c707 active missing conf no fallback", isw::activeIndex(conf,peers,"zzz","peerA").has_value()?1:0, 0);
+    ck("c707 active conf precedence", isw::activeIndex(conf,peers,"confA","peerB").value_or(-1), 0);
+    ck("c707 active missing peer", isw::activeIndex(conf,peers,"","zzz").has_value()?1:0, 0);
+    ck("c707 active blank conf falls to peer", isw::activeIndex(conf,peers," ","peerA").value_or(-1), 2);
+    std::vector<std::string> dup{"x","x"};
+    ck("c707 active first duplicate", isw::activeIndex(dup,peers,"x","").value_or(-1), 0);
+    std::vector<std::string> blankE{"","b"};
+    ck("c707 blank entry never matches", isw::activeIndex(blankE,peers,"","").has_value()?1:0, 0);
+    ck("c707 active trims", isw::activeIndex(conf,peers," confB ","").value_or(-1), 1);
+    // Strip plan: 2 conf + 6 threads, open last thread past cap
+    std::vector<isw::Entry> entries{
+      {"confA","Conf A",isw::EntryKind::Conference,false},
+      {"confB","Conf B",isw::EntryKind::Conference,true},
+      {"peerA","Alice",isw::EntryKind::Thread,false},
+      {"peerB","Bob",isw::EntryKind::Thread,true},
+      {"peerC","Carol",isw::EntryKind::Thread,false},
+      {"peerD","Dave",isw::EntryKind::Thread,false},
+      {"peerE","Erin",isw::EntryKind::Thread,false},
+      {"peerF","Frank",isw::EntryKind::Thread,false}};
+    auto plan = isw::planStrip(entries,"","peerF",false);
+    ck("c707 plan visible chips-off in-thread", plan.visible?1:0, 1);
+    ck("c707 plan inThread", plan.inThread?1:0, 1);
+    ck("c707 plan active", plan.active.value_or(-1), 7);
+    ck("c707 plan inline count", (long long)plan.inlineChips.size(), 6);
+    ck("c707 plan overflow count", (long long)plan.overflowChips.size(), 2);
+    ck("c707 plan overflow trigger", plan.overflowTrigger?1:0, 1);
+    cks("c707 plan object", plan.objectName.c_str(), "im_thread_switcher_strip");
+    ck("c707 active pinned inline last", plan.inlineChips.back().index, 7);
+    ck("c707 active selected", plan.inlineChips.back().selected?1:0, 1);
+    ck("c707 active role tab", plan.inlineChips.back().role==isw::ChipRole::Tab?1:0, 1);
+    int selCount=0; for(auto&c:plan.inlineChips) if(c.selected) ++selCount;
+    for(auto&c:plan.overflowChips) if(c.selected) ++selCount;
+    ck("c707 exactly one selected", selCount, 1);
+    ck("c707 overflow first index", plan.overflowChips[0].index, 5);
+    ck("c707 overflow second index", plan.overflowChips[1].index, 6);
+    ck("c707 overflow not inline flag", plan.overflowChips[0].inlineChip?1:0, 0);
+    // pending TP: thread Bob labelled+accent, conference Conf B neither
+    const isw::Chip* bob=nullptr; const isw::Chip* confB=nullptr;
+    for(auto&c:plan.inlineChips){ if(c.id=="peerB") bob=&c; if(c.id=="confB") confB=&c; }
+    ck("c707 bob chip present", bob?1:0, 1);
+    ck("c707 bob tp accent", bob&&bob->accentPendingTp?1:0, 1);
+    ck("c707 bob tp label", bob&&bob->label.find("TP")!=std::string::npos?1:0, 1);
+    ck("c707 conf tp ignored accent", confB&&confB->accentPendingTp?1:0, 0);
+    cks("c707 conf label plain", confB?confB->label.c_str():"", "Conf B");
+    // list plan: chips on, nothing selected, no active
+    auto list = isw::planStrip(entries,"","",true);
+    ck("c707 list visible", list.visible?1:0, 1);
+    ck("c707 list not inThread", list.inThread?1:0, 0);
+    ck("c707 list no active", list.active.has_value()?1:0, 0);
+    int listSel=0; for(auto&c:list.inlineChips) if(c.selected) ++listSel;
+    ck("c707 list none selected", listSel, 0);
+    ck("c707 list inline first six", list.inlineChips.back().index, 5);
+    auto listOff = isw::planStrip(entries,"","",false);
+    ck("c707 list chips-off hidden", listOff.visible?1:0, 0);
+    ck("c707 hidden plan empty", (long long)listOff.inlineChips.size(), 0);
+    // lone open thread hides even chips-on
+    std::vector<isw::Entry> lone{{"peerA","Alice",isw::EntryKind::Thread,false}};
+    auto lonePlan = isw::planStrip(lone,"","peerA",true);
+    ck("c707 lone plan hidden", lonePlan.visible?1:0, 0);
+    ck("c707 lone active reported", lonePlan.active.value_or(-1), 0);
+    // open conference selected, peer not
+    auto confPlan = isw::planStrip(entries,"confA","peerA",false);
+    ck("c707 conf plan active", confPlan.active.value_or(-1), 0);
+    ck("c707 conf selected", confPlan.inlineChips[0].selected?1:0, 1);
+    int confSel=0; for(auto&c:confPlan.inlineChips) if(c.selected) ++confSel;
+    ck("c707 conf exactly one selected", confSel, 1);
+    // routing
+    auto r1 = isw::routeFor(entries[0]);
+    ck("c707 route conf", r1&&r1->openConferenceId=="confA"&&r1->openPeerId.empty()?1:0, 1);
+    auto r2 = isw::routeFor(entries[2]);
+    ck("c707 route peer", r2&&r2->openPeerId=="peerA"&&r2->openConferenceId.empty()?1:0, 1);
+    ck("c707 route blank refused", isw::routeFor({"","x",isw::EntryKind::Thread,false}).has_value()?1:0, 0);
+    // consumer
+    isw::Consumer cons;
+    auto cp = cons.update(entries,"","peerF",false);
+    ck("c707 consumer shown", cons.shown(), 1);
+    ck("c707 consumer shown in-thread", cons.shownInThread(), 1);
+    ck("c707 consumer overflow shown", cons.overflowShown(), 1);
+    ck("c707 consumer updates", cons.updates(), 1);
+    cks("c707 consumer open peer", cons.openPeerId().c_str(), "peerF");
+    auto cr = cons.choose(entries[0]);
+    ck("c707 consumer route conf", cr&&cons.openConferenceId()=="confA"&&cons.openPeerId().empty()?1:0, 1);
+    ck("c707 consumer routes", cons.routes(), 1);
+    ck("c707 consumer blank refused", cons.choose({"","x",isw::EntryKind::Thread,false}).has_value()?1:0, 0);
+    ck("c707 consumer refused counted", cons.refusedRoutes(), 1);
+    ck("c707 consumer status key", cons.status().find("shell.chat.in_thread_im_switcher_status")!=std::string::npos?1:0, 1);
+    cons.teardown();
+    ck("c707 teardown clears identity", cons.openConferenceId().empty()&&cons.openPeerId().empty()?1:0, 1);
+    ck("c707 teardown counters", cons.updates()+cons.shown()+cons.routes(), 0);
+    ck("c707 ok707", isw::inThreadSwitcherOk707()?1:0, 1);
+    ck("c707 cmake lists policy", countText707(slurp("CMakeLists.txt"), "InThreadImSwitcherPolicy.h"), 1);
+    ck("c707 stub includes policy", countText707(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/InThreadImSwitcherPolicy.h\""), 1);
+    ck("c707 harness includes policy", countText707(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/InThreadImSwitcherPolicy.h\""), 1);
+    ck("c707 doc exists", slurp("docs/C707-IN-THREAD-IM-SWITCHER-PARAMETERS.md").empty()?0:1, 1);
+    int64_t v = 0;
+    ck("c707 abi cycle rc", lp_c707_imswitcher_constant(1,&v), LP_OK);
+    ck("c707 abi cycle", v, 707);
+    ck("c707 abi decisions rc", lp_c707_imswitcher_constant(2,&v), LP_OK);
+    ck("c707 abi decisions", v, 4);
+    ck("c707 abi maxinline rc", lp_c707_imswitcher_constant(3,&v), LP_OK);
+    ck("c707 abi maxinline", v, 6);
+    ck("c707 abi bad", lp_c707_imswitcher_constant(99,&v), LP_INVALID_ARGUMENT);
+    ck("c707 abi null", lp_c707_imswitcher_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c707 abi string rc", lp_c707_imswitcher_string(2,&str), LP_OK);
+    cks("c707 abi string val", str, "in_thread_im_switcher_status");
+    ck("c707 abi string bad", lp_c707_imswitcher_string(9,&str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c707 abi decision rc", lp_c707_imswitcher_decision(k,&dd), LP_OK);
+      ck("c707 abi decision", dd, 1); }
+    ck("c707 abi decision bad", lp_c707_imswitcher_decision(9,&dd), LP_INVALID_ARGUMENT);
+    ck("c707 abi plan all", lp_c707_imswitcher_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c707 abi plan all val", dd, 1);
+    ck("c707 abi plan missing", lp_c707_imswitcher_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c707 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

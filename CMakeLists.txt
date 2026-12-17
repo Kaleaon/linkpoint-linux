@@ -285,7 +285,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/CockpitDragDropPolicy.h
         include/linkpoint_linux/ToggleSelectionSemanticsPolicy.h
         include/linkpoint_linux/RlvaDropHostPolicy.h
-        include/linkpoint_linux/OpenThreadImAnnouncerPolicy.h)
+        include/linkpoint_linux/OpenThreadImAnnouncerPolicy.h
+        include/linkpoint_linux/InThreadImSwitcherPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
