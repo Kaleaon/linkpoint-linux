@@ -92,6 +92,7 @@
 #include "linkpoint_linux/RlvaDropHostPolicy.h"
 #include "linkpoint_linux/OpenThreadImAnnouncerPolicy.h"
 #include "linkpoint_linux/InThreadImSwitcherPolicy.h"
+#include "linkpoint_linux/ConferenceChatAnnouncerPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -10935,6 +10936,200 @@ int main() {
     ck("c707 abi plan all val", dd, 1);
     ck("c707 abi plan missing", lp_c707_imswitcher_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c707 abi plan missing val", dd, 0);
+  }
+
+
+  {
+    namespace ocf = linkpoint::openconference;
+    auto countText708 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c708 cycle", ocf::kCycle, 708);
+    ck("c708 decisions", ocf::kDecisions, 4);
+    ck("c708 throttle", (long long)ocf::kThrottleMs, 1500);
+    ck("c708 live px", ocf::kLiveRegionPx, 1);
+    cks("c708 live object", ocf::kLiveRegionObjectName, "conference_chat_live_region");
+    cks("c708 status object", ocf::kStatusObjectName, "conference_chat_announcer_status");
+    cks("c708 status key", ocf::kStatusKey, "shell.chat.conference_chat_announcer_status");
+    // Formats verbatim (Android formatCoalescedConferenceChatAnnouncement)
+    std::map<std::string,std::string> titles{{"conf","Weekend Plans"}};
+    cks("c708 fmt empty", ocf::formatCoalesced({},titles).c_str(), "");
+    cks("c708 fmt single titled",
+        ocf::formatCoalesced({{1,"conf","Alice","a","hi",false,0}},titles).c_str(),
+        "Incoming in Weekend Plans from Alice: hi");
+    cks("c708 fmt single untitled",
+        ocf::formatCoalesced({{1,"conf","Alice","a","hi",false,0}},{}).c_str(),
+        "Incoming conference message from Alice: hi");
+    cks("c708 fmt blank title untitled",
+        ocf::formatCoalesced({{1,"conf","Alice","a","hi",false,0}},{{"conf","  "}}).c_str(),
+        "Incoming conference message from Alice: hi");
+    cks("c708 fmt unknown sender",
+        ocf::formatCoalesced({{1,"conf","","a","hi",false,0}},{}).c_str(),
+        "Incoming conference message from Unknown: hi");
+    cks("c708 fmt coalesced titled",
+        ocf::formatCoalesced({{1,"conf","Bob","b","Line 1",false,0},
+                              {2,"conf","Bob","b","Line 2",false,0}},titles).c_str(),
+        "2 new conference messages. Latest in Weekend Plans from Bob: Line 2");
+    cks("c708 fmt coalesced untitled",
+        ocf::formatCoalesced({{1,"conf","Bob","b","Line 1",false,0},
+                              {2,"conf","Bob","b","Line 2",false,0}},{}).c_str(),
+        "2 new conference messages. Latest from Bob: Line 2");
+    // Android AccessibleControlsTest conference vectors verbatim
+    ocf::Coalescer c(1500);
+    std::set<std::string> muted{"spammer"};
+    std::vector<ocf::Entry> lines{{100,"conf","History","alice","Earlier conference chat",false,1000}};
+    ck("c708 baseline silent", c.ingestConferenceChat(lines,titles)?1:0, 0);
+    ck("c708 baseline no flush", c.flush(1000).has_value()?1:0, 0);
+    lines.push_back({101,"conf","Me","me","My reply",true,1100});
+    lines.push_back({102,"conf","Spammer","spammer","Blocked conference spam",false,1150});
+    ck("c708 outgoing+muted ignored", c.ingestConferenceChat(lines,titles,muted)?1:0, 0);
+    ck("c708 ignored no flush", c.flush(1200).has_value()?1:0, 0);
+    lines.push_back({103,"conf","Alice","alice","Welcome to the conference!",false,2000});
+    ck("c708 first incoming added", c.ingestConferenceChat(lines,titles,muted)?1:0, 1);
+    cks("c708 first announcement", c.flush(2000).value_or("").c_str(),
+        "Incoming in Weekend Plans from Alice: Welcome to the conference!");
+    lines.push_back({104,"conf","Bob","bob","Line 1",false,2300});
+    lines.push_back({105,"conf","Bob","bob","Line 2",false,2500});
+    ck("c708 burst added", c.ingestConferenceChat(lines,titles,muted)?1:0, 1);
+    ck("c708 burst pending", (long long)c.pendingCount(), 2);
+    ck("c708 burst throttled", c.flush(2600).has_value()?1:0, 0);
+    ck("c708 remaining delay", (long long)c.remainingDelayMs(2600), 900);
+    cks("c708 burst announcement", c.flush(3500).value_or("").c_str(),
+        "2 new conference messages. Latest in Weekend Plans from Bob: Line 2");
+    lines.push_back({106,"conf","Alice","alice","Should not replay",false,4000});
+    ck("c708 suppress returns false", c.ingestConferenceChat(lines,titles,muted,true)?1:0, 0);
+    ck("c708 suppress no flush", c.flush(6000).has_value()?1:0, 0);
+    ck("c708 suppress no replay", c.ingestConferenceChat(lines,titles,muted,false)?1:0, 0);
+    ck("c708 replay no flush", c.flush(7000).has_value()?1:0, 0);
+    // Blank text filtered, mark advances; duplicate id ignored
+    ocf::Coalescer c2;
+    c2.ingestConferenceChat({{1,"x","A","a","old",false,0}});
+    ck("c708 blank filtered", c2.ingestConferenceChat({{1,"x","A","a","old",false,0},{2,"x","A","a","   ",false,0}})?1:0, 0);
+    ck("c708 duplicate id ignored", c2.ingestConferenceChat({{2,"x","A","a","real now",false,0}})?1:0, 0);
+    ck("c708 next id added", c2.ingestConferenceChat({{3,"x","A","a","real",false,0}})?1:0, 1);
+    cks("c708 untitled flush", c2.flush(0).value_or("").c_str(),
+        "Incoming conference message from A: real");
+    // Per-conference high-water: second conference baselines separately
+    ocf::Coalescer c3;
+    c3.ingestConferenceChat({{5,"a","A","a","old a",false,0},{9,"b","B","b","old b",false,0}});
+    ck("c708 per-conf marks", c3.ingestConferenceChat({{6,"a","A","a","new a",false,0},{9,"b","B","b","old b",false,0}})?1:0, 1);
+    ck("c708 per-conf pending one", (long long)c3.pendingCount(), 1);
+    // Suppress drops an existing pending burst
+    ocf::Coalescer c4;
+    c4.ingestConferenceChat({{1,"x","A","a","old",false,0}});
+    c4.ingestConferenceChat({{2,"x","A","a","new",false,0}});
+    ck("c708 pending before suppress", c4.hasPending()?1:0, 1);
+    ck("c708 suppress drops pending", c4.ingestConferenceChat({{3,"x","A","a","more",false,0}},{},{},true)?1:0, 0);
+    ck("c708 pending cleared", c4.hasPending()?1:0, 0);
+    // Force flush inside throttle (timer path)
+    ocf::Coalescer c5;
+    c5.ingestConferenceChat({{1,"x","A","a","old",false,0}});
+    c5.ingestConferenceChat({{2,"x","A","a","one",false,0}});
+    c5.flush(1000);
+    c5.ingestConferenceChat({{3,"x","A","a","two",false,0}});
+    ck("c708 force flush", c5.flush(1100,true).has_value()?1:0, 1);
+    // Announcer identity binding
+    ocf::Announcer a;
+    std::set<std::string> none;
+    ck("c708 blank open refused", a.open("  ")?1:0, 0);
+    ck("c708 ingest closed refused", a.ingest({{1,"conf","A","a","x",false,0}},none,0)?1:0, 0);
+    ck("c708 open", a.open("conf","Weekend Plans")?1:0, 1);
+    ck("c708 switches one", a.switches(), 1);
+    a.ingest({{100,"conf","History","alice","Earlier",false,0}},none,0);
+    cks("c708 scrollback silent", a.announcement().c_str(), "");
+    ck("c708 live region absent blank", a.liveRegion().present?1:0, 0);
+    ck("c708 foreign ignored ingest",
+       a.ingest({{101,"other","Eve","eve","foreign",false,0}},none,500)?1:0, 0);
+    ck("c708 foreign counted", a.foreignIgnored(), 1);
+    ck("c708 incoming published",
+       a.ingest({{101,"conf","Alice","alice","Welcome!",false,0}},none,2000)?1:0, 1);
+    cks("c708 announcement", a.announcement().c_str(),
+        "Incoming in Weekend Plans from Alice: Welcome!");
+    ck("c708 announced count", a.announced(), 1);
+    auto lr = a.liveRegion();
+    ck("c708 live present", lr.present?1:0, 1);
+    ck("c708 live polite", lr.politeness==ocf::Politeness::Polite?1:0, 1);
+    ck("c708 live 1px", lr.sizePx, 1);
+    ck("c708 live not focusable", lr.focusable?1:0, 0);
+    cks("c708 live object", lr.objectName.c_str(), "conference_chat_live_region");
+    cks("c708 live text", lr.text.c_str(), a.announcement().c_str());
+    // Burst inside throttle arms timer; onTimer force-flushes
+    ck("c708 burst not immediate",
+       a.ingest({{102,"conf","Bob","bob","Line 1",false,0},
+                 {103,"conf","Bob","bob","Line 2",false,0}},none,2300)?1:0, 0);
+    ck("c708 pending version armed", a.pendingVersion(), 1);
+    ck("c708 has pending", a.hasPending()?1:0, 1);
+    ck("c708 timer flush", a.onTimer(3500)?1:0, 1);
+    cks("c708 timer announcement", a.announcement().c_str(),
+        "2 new conference messages. Latest in Weekend Plans from Bob: Line 2");
+    ck("c708 timer no pending", a.onTimer(3600)?1:0, 0);
+    // Same conference preserves + title refresh
+    ck("c708 reopen same", a.open("conf","Renamed")?1:0, 1);
+    ck("c708 reopen no switch", a.switches(), 1);
+    cks("c708 title refreshed", a.title().c_str(), "Renamed");
+    cks("c708 announcement preserved", a.announcement().c_str(),
+        "2 new conference messages. Latest in Weekend Plans from Bob: Line 2");
+    // Switch drops pending + re-baselines
+    a.ingest({{104,"conf","Bob","bob","Line 3",false,0}},none,3700);
+    ck("c708 pending before switch", a.hasPending()?1:0, 1);
+    ck("c708 switch", a.open("other")?1:0, 1);
+    ck("c708 switches two", a.switches(), 2);
+    ck("c708 dropped pending counted", a.droppedPending(), 1);
+    cks("c708 announcement cleared on switch", a.announcement().c_str(), "");
+    ck("c708 pending version reset", a.pendingVersion(), 0);
+    a.ingest({{1,"other","Bob","bob","scrollback",false,0}},none,4000);
+    cks("c708 switch scrollback silent", a.announcement().c_str(), "");
+    ck("c708 untitled incoming",
+       a.ingest({{2,"other","Bob","bob","hello",false,0}},none,5000)?1:0, 1);
+    cks("c708 untitled announcement", a.announcement().c_str(),
+        "Incoming conference message from Bob: hello");
+    // Muted set through announcer
+    ck("c708 muted through announcer",
+       a.ingest({{3,"other","Spam","spammer","junk",false,0}},muted,7000)?1:0, 0);
+    // Close clears identity
+    a.close();
+    ck("c708 closed", a.isOpen()?1:0, 0);
+    cks("c708 close clears id", a.conferenceId().c_str(), "");
+    cks("c708 close clears announcement", a.announcement().c_str(), "");
+    // Consumer
+    ocf::Consumer cons;
+    cons.announcer().open("conf","Plans");
+    cons.announcer().ingest({{1,"conf","A","a","old",false,0}},none,0);
+    cons.announcer().ingest({{2,"conf","A","a","hi",false,0}},none,1000);
+    ck("c708 consumer status key",
+       cons.status().find("shell.chat.conference_chat_announcer_status")!=std::string::npos?1:0, 1);
+    cons.teardown();
+    ck("c708 teardown closed", cons.announcer().isOpen()?1:0, 0);
+    ck("c708 teardown counters",
+       cons.announcer().announced()+cons.announcer().switches(), 0);
+    ck("c708 ok708", ocf::conferenceChatOk708()?1:0, 1);
+    ck("c708 cmake lists policy", countText708(slurp("CMakeLists.txt"), "ConferenceChatAnnouncerPolicy.h"), 1);
+    ck("c708 stub includes policy", countText708(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/ConferenceChatAnnouncerPolicy.h\""), 1);
+    ck("c708 harness includes policy", countText708(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/ConferenceChatAnnouncerPolicy.h\""), 1);
+    ck("c708 doc exists", slurp("docs/C708-CONFERENCE-CHAT-ANNOUNCER-PARAMETERS.md").empty()?0:1, 1);
+    int64_t v = 0;
+    ck("c708 abi cycle rc", lp_c708_confannouncer_constant(1,&v), LP_OK);
+    ck("c708 abi cycle", v, 708);
+    ck("c708 abi decisions rc", lp_c708_confannouncer_constant(2,&v), LP_OK);
+    ck("c708 abi decisions", v, 4);
+    ck("c708 abi throttle rc", lp_c708_confannouncer_constant(3,&v), LP_OK);
+    ck("c708 abi throttle", v, 1500);
+    ck("c708 abi bad", lp_c708_confannouncer_constant(99,&v), LP_INVALID_ARGUMENT);
+    ck("c708 abi null", lp_c708_confannouncer_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c708 abi string rc", lp_c708_confannouncer_string(2,&str), LP_OK);
+    cks("c708 abi string val", str, "conference_chat_announcer_status");
+    ck("c708 abi string bad", lp_c708_confannouncer_string(9,&str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c708 abi decision rc", lp_c708_confannouncer_decision(k,&dd), LP_OK);
+      ck("c708 abi decision", dd, 1); }
+    ck("c708 abi decision bad", lp_c708_confannouncer_decision(9,&dd), LP_INVALID_ARGUMENT);
+    ck("c708 abi plan all", lp_c708_confannouncer_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c708 abi plan all val", dd, 1);
+    ck("c708 abi plan missing", lp_c708_confannouncer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c708 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
