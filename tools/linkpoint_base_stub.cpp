@@ -237,6 +237,7 @@
 #include "linkpoint_linux/DestinationHealthBadgePolicy.h"
 #include "linkpoint_linux/BiometricPreferencePolicy.h"
 #include "linkpoint_linux/BadgeA11yExactlyOncePolicy.h"
+#include "linkpoint_linux/LandmarkFavoritesPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54820,3 +54821,8 @@ LpStatus lp_c713_badgea11y_constant(int32_t index,int64_t*out){if(!out)return LP
 LpStatus lp_c713_badgea11y_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/BadgeA11yExactlyOncePolicy.h","docs/C713-BADGE-A11Y-EXACTLY-ONCE-PARAMETERS.md","badge_a11y_exactly_once_status","shell.teleport.badge_a11y_exactly_once_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c713_badgea11y_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::badgea11y;switch(kind){case 0:{*out=badgeA11yExactlyOnceOk713()?1:0;return LP_OK;}case 1:{*out=(announcementCount("Online",{"Online"},false)==2&&announcementCount("Online",{"Online"},true)==1)?1:0;return LP_OK;}case 2:{*out=(announcesExactlyOnce(planFor(Verdict::Online,"Online"))&&!planFor(Verdict::Unknown,"Online").shown)?1:0;return LP_OK;}case 3:{*out=(rowAnnouncesExactlyOnce(RowKind::History,Verdict::Offline,"Offline")&&!planForRow(RowKind::Landmark,Verdict::Online,"Online").shown)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c713_badgea11y_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c714_landmarkfav_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,714,4,128};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c714_landmarkfav_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/LandmarkFavoritesPolicy.h","docs/C714-LANDMARK-FAVORITES-PARAMETERS.md","landmark_favorites_status","shell.places.landmark_favorites_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c714_landmarkfav_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::landmarkfavorites;switch(kind){case 0:{*out=landmarkFavoritesOk714()?1:0;return LP_OK;}case 1:{*out=(normalizedGridKey(" Agni ")=="agni"&&normalizedGridKey("")=="default"&&storageKey("opensim.local")=="linkpoint.landmarkFavorites.v1.opensim.local")?1:0;return LP_OK;}case 2:{PersistedStore p;Store s;s.bindGrid("agni",p);bool ok=s.pin("AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",p)&&s.isPinned("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")&&!s.pin(kZeroUuid,p);*out=ok?1:0;return LP_OK;}case 3:{PersistedStore p;Store s;*out=(!s.pin("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",p)&&s.refused()==1)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c714_landmarkfav_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}

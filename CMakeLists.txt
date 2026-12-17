@@ -292,7 +292,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/KickedDisconnectBannerPolicy.h
         include/linkpoint_linux/DestinationHealthBadgePolicy.h
         include/linkpoint_linux/BiometricPreferencePolicy.h
-        include/linkpoint_linux/BadgeA11yExactlyOncePolicy.h)
+        include/linkpoint_linux/BadgeA11yExactlyOncePolicy.h
+        include/linkpoint_linux/LandmarkFavoritesPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION

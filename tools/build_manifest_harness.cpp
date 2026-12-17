@@ -98,6 +98,7 @@
 #include "linkpoint_linux/DestinationHealthBadgePolicy.h"
 #include "linkpoint_linux/BiometricPreferencePolicy.h"
 #include "linkpoint_linux/BadgeA11yExactlyOncePolicy.h"
+#include "linkpoint_linux/LandmarkFavoritesPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -11880,6 +11881,155 @@ int main() {
     ck("c713 abi plan all val", dd713, 1);
     ck("c713 abi plan missing", lp_c713_badgea11y_plan(1,1,1,1,1,1,1,1,1,0,&dd713), LP_OK);
     ck("c713 abi plan missing val", dd713, 0);
+  }
+
+  {
+    namespace lf = linkpoint::landmarkfavorites;
+    auto countText714 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    const std::string a714 = "11111111-1111-1111-1111-111111111111";
+    const std::string b714 = "22222222-2222-2222-2222-222222222222";
+    const std::string c714 = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+    ck("c714 cycle", lf::kCycle, 714);
+    ck("c714 decisions", lf::kDecisions, 4);
+    ck("c714 cap", lf::kMaxPinned, 128);
+    cks("c714 status object", lf::kStatusObjectName, "landmark_favorites_status");
+    cks("c714 status key", lf::kStatusKey, "shell.places.landmark_favorites_status");
+    cks("c714 key prefix", lf::kKeyPrefix, "linkpoint.landmarkFavorites.v1.");
+    // D-C714-1 normalization
+    cks("c714 grid trim lower", lf::normalizedGridKey(" Agni ").c_str(), "agni");
+    cks("c714 grid empty default", lf::normalizedGridKey("").c_str(), "default");
+    cks("c714 grid blank default", lf::normalizedGridKey("   ").c_str(), "default");
+    cks("c714 grid host kept", lf::normalizedGridKey("opensim.local").c_str(), "opensim.local");
+    cks("c714 grid sanitize", lf::normalizedGridKey("My Grid!").c_str(), "my_grid_");
+    cks("c714 storage key", lf::storageKey("agni").c_str(), "linkpoint.landmarkFavorites.v1.agni");
+    cks("c714 id lower", lf::normalizedLandmarkId(" CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC ").c_str(), c714.c_str());
+    ck("c714 id valid", lf::isValidLandmarkId(a714) ? 1 : 0, 1);
+    ck("c714 zero refused", lf::normalizedLandmarkId(lf::kZeroUuid).empty() ? 1 : 0, 1);
+    ck("c714 short refused", lf::normalizedLandmarkId("abc").empty() ? 1 : 0, 1);
+    ck("c714 nonhex refused", lf::normalizedLandmarkId("gggggggg-gggg-gggg-gggg-gggggggggggg").empty() ? 1 : 0, 1);
+    ck("c714 nodash refused", lf::normalizedLandmarkId("11111111111111111111111111111111").empty() ? 1 : 0, 1);
+    ck("c714 empty refused", lf::normalizedLandmarkId("  ").empty() ? 1 : 0, 1);
+    // D-C714-2 pin store (Apple testPinUnpinAndPersistPerGrid)
+    lf::PersistedStore p714;
+    lf::Store s714;
+    ck("c714 unbound pin refused", s714.pin(a714, p714) ? 1 : 0, 0);
+    ck("c714 unbound refused counted", s714.refused(), 1);
+    s714.bindGrid("agni", p714);
+    ck("c714 bound", s714.bound() ? 1 : 0, 1);
+    cks("c714 active grid", s714.activeGridKey().c_str(), "agni");
+    ck("c714 pin a", s714.pin(a714, p714) ? 1 : 0, 1);
+    ck("c714 pin b", s714.pin(b714, p714) ? 1 : 0, 1);
+    ck("c714 dup pin idempotent", s714.pin(a714, p714) ? 1 : 0, 1);
+    ck("c714 dup no growth", static_cast<long long>(s714.pinned().size()), 2);
+    ck("c714 dup no persist", s714.persists(), 2);
+    ck("c714 is pinned upper", s714.isPinned("11111111-1111-1111-1111-111111111111") ? 1 : 0, 1);
+    ck("c714 zero pin refused", s714.pin(lf::kZeroUuid, p714) ? 1 : 0, 0);
+    ck("c714 invalid pin refused", s714.pin("not-a-uuid", p714) ? 1 : 0, 0);
+    s714.bindGrid("opensim.local", p714);
+    ck("c714 other grid empty", static_cast<long long>(s714.pinned().size()), 0);
+    ck("c714 other grid no leak", s714.isPinned(a714) ? 1 : 0, 0);
+    lf::Store reload714;
+    reload714.bindGrid("agni", p714);
+    ck("c714 reload size", static_cast<long long>(reload714.pinned().size()), 2);
+    cks("c714 reload order0", reload714.pinned()[0].c_str(), a714.c_str());
+    cks("c714 reload order1", reload714.pinned()[1].c_str(), b714.c_str());
+    ck("c714 toggle unpins", reload714.togglePin(a714, p714) ? 1 : 0, 0);
+    ck("c714 toggle size", static_cast<long long>(reload714.pinned().size()), 1);
+    ck("c714 toggle repins", reload714.togglePin(a714, p714) ? 1 : 0, 1);
+    ck("c714 unpin missing", reload714.unpin(c714, p714) ? 1 : 0, 0);
+    // tolerant load: dup/invalid/zero dropped, first slot kept
+    lf::PersistedStore dirty714;
+    dirty714[lf::storageKey("agni")] = {b714, "junk", b714, lf::kZeroUuid, a714};
+    lf::Store dirtyStore714;
+    dirtyStore714.bindGrid("agni", dirty714);
+    ck("c714 dirty load size", static_cast<long long>(dirtyStore714.pinned().size()), 2);
+    cks("c714 dirty load first", dirtyStore714.pinned()[0].c_str(), b714.c_str());
+    // D-C714-3 order (Apple testReorderAndMovePersistOrder)
+    lf::PersistedStore p714b;
+    lf::Store r714;
+    r714.bindGrid("agni", p714b);
+    r714.pin(a714, p714b); r714.pin(b714, p714b); r714.pin(c714, p714b);
+    ck("c714 move earlier", r714.moveEarlier(c714, p714b) ? 1 : 0, 1);
+    cks("c714 earlier order", r714.pinned()[1].c_str(), c714.c_str());
+    ck("c714 move later", r714.moveLater(a714, p714b) ? 1 : 0, 1);
+    cks("c714 later order", r714.pinned()[0].c_str(), c714.c_str());
+    ck("c714 move to front", r714.move(b714, 0, p714b) ? 1 : 0, 1);
+    cks("c714 front order", r714.pinned()[0].c_str(), b714.c_str());
+    ck("c714 reorder to end", r714.reorder({0}, 3, p714b) ? 1 : 0, 1);
+    cks("c714 reorder order0", r714.pinned()[0].c_str(), c714.c_str());
+    cks("c714 reorder order2", r714.pinned()[2].c_str(), b714.c_str());
+    ck("c714 move clamp high", r714.move(c714, 99, p714b) ? 1 : 0, 1);
+    cks("c714 clamp high order", r714.pinned()[2].c_str(), c714.c_str());
+    ck("c714 move same noop", r714.move(c714, 2, p714b) ? 1 : 0, 0);
+    ck("c714 earlier at front noop", r714.moveEarlier(r714.pinned()[0], p714b) ? 1 : 0, 0);
+    ck("c714 later at end noop", r714.moveLater(r714.pinned()[2], p714b) ? 1 : 0, 0);
+    ck("c714 reorder empty noop", r714.reorder({}, 1, p714b) ? 1 : 0, 0);
+    ck("c714 reorder invalid noop", r714.reorder({7, -1}, 1, p714b) ? 1 : 0, 0);
+    ck("c714 reorder clamped dest", r714.reorder({2}, 99, p714b) ? 1 : 0, 0);
+    ck("c714 moves counted", r714.moves(), 5);
+    // ordered resolution + prune (Apple vectors)
+    const std::string stale714 = "99999999-9999-9999-9999-999999999999";
+    lf::PersistedStore p714c;
+    lf::Store o714;
+    o714.bindGrid("agni", p714c);
+    o714.pin(b714, p714c); o714.pin(stale714, p714c); o714.pin(a714, p714c);
+    auto resolved714 = o714.orderedPinned({{a714, "Alpha"}, {b714, "Beta"}, {a714, "AlphaDup"}});
+    ck("c714 resolved size", static_cast<long long>(resolved714.size()), 2);
+    cks("c714 resolved first", resolved714[0].name.c_str(), "Beta");
+    cks("c714 resolved second", resolved714[1].name.c_str(), "Alpha");
+    ck("c714 prune orphans", o714.pruneOrphans({a714, b714}, p714c) ? 1 : 0, 1);
+    ck("c714 pruned size", static_cast<long long>(o714.pinned().size()), 2);
+    ck("c714 pruned counted", o714.pruned(), 1);
+    ck("c714 prune noop", o714.pruneOrphans({a714, b714}, p714c) ? 1 : 0, 0);
+    // unbind keeps persisted, clear deletes (Apple vector)
+    o714.unbindGrid();
+    ck("c714 unbound", o714.bound() ? 1 : 0, 0);
+    ck("c714 unbind empties", static_cast<long long>(o714.pinned().size()), 0);
+    o714.bindGrid("agni", p714c);
+    ck("c714 unbind kept persisted", static_cast<long long>(o714.pinned().size()), 2);
+    o714.clearGridData("agni", p714c);
+    ck("c714 clear empties", static_cast<long long>(o714.pinned().size()), 0);
+    lf::Store afterClear714;
+    afterClear714.bindGrid("agni", p714c);
+    ck("c714 clear persisted gone", static_cast<long long>(afterClear714.pinned().size()), 0);
+    // D-C714-4 consumer
+    ck("c714 status key present", o714.status().find("shell.places.landmark_favorites_status") != std::string::npos ? 1 : 0, 1);
+    ck("c714 binds counted", o714.binds(), 2);
+    ck("c714 unbinds counted", o714.unbinds(), 1);
+    ck("c714 clears counted", o714.clears(), 1);
+    o714.teardown();
+    ck("c714 teardown counters", o714.binds() + o714.pins() + o714.persists(), 0);
+    ck("c714 torn down", o714.tornDown() ? 1 : 0, 1);
+    ck("c714 ok714", lf::landmarkFavoritesOk714() ? 1 : 0, 1);
+    ck("c714 cmake lists policy", countText714(slurp("CMakeLists.txt"), "LandmarkFavoritesPolicy.h"), 1);
+    ck("c714 stub includes policy", countText714(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/LandmarkFavoritesPolicy.h\""), 1);
+    ck("c714 harness includes policy", countText714(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/LandmarkFavoritesPolicy.h\""), 1);
+    ck("c714 doc exists", slurp("docs/C714-LANDMARK-FAVORITES-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v714 = 0;
+    ck("c714 abi cycle rc", lp_c714_landmarkfav_constant(1, &v714), LP_OK);
+    ck("c714 abi cycle", v714, 714);
+    ck("c714 abi decisions rc", lp_c714_landmarkfav_constant(2, &v714), LP_OK);
+    ck("c714 abi decisions", v714, 4);
+    ck("c714 abi cap rc", lp_c714_landmarkfav_constant(3, &v714), LP_OK);
+    ck("c714 abi cap", v714, 128);
+    ck("c714 abi bad", lp_c714_landmarkfav_constant(99, &v714), LP_INVALID_ARGUMENT);
+    ck("c714 abi null", lp_c714_landmarkfav_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str714 = nullptr;
+    ck("c714 abi string rc", lp_c714_landmarkfav_string(2, &str714), LP_OK);
+    cks("c714 abi string val", str714, "landmark_favorites_status");
+    ck("c714 abi string bad", lp_c714_landmarkfav_string(9, &str714), LP_INVALID_ARGUMENT);
+    int32_t dd714 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c714 abi decision rc", lp_c714_landmarkfav_decision(k, &dd714), LP_OK);
+      ck("c714 abi decision", dd714, 1); }
+    ck("c714 abi decision bad", lp_c714_landmarkfav_decision(9, &dd714), LP_INVALID_ARGUMENT);
+    ck("c714 abi plan all", lp_c714_landmarkfav_plan(1,1,1,1,1,1,1,1,1,1,&dd714), LP_OK);
+    ck("c714 abi plan all val", dd714, 1);
+    ck("c714 abi plan missing", lp_c714_landmarkfav_plan(1,1,1,1,1,1,1,1,1,0,&dd714), LP_OK);
+    ck("c714 abi plan missing val", dd714, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
