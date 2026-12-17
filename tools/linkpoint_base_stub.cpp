@@ -239,6 +239,7 @@
 #include "linkpoint_linux/BadgeA11yExactlyOncePolicy.h"
 #include "linkpoint_linux/LandmarkFavoritesPolicy.h"
 #include "linkpoint_linux/ActiveGridSelectionPolicy.h"
+#include "linkpoint_linux/PostProcessDirtyKeyPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54832,3 +54833,8 @@ LpStatus lp_c715_activegrid_constant(int32_t index,int64_t*out){if(!out)return L
 LpStatus lp_c715_activegrid_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ActiveGridSelectionPolicy.h","docs/C715-ACTIVE-GRID-SELECTION-PARAMETERS.md","active_grid_selection_status","shell.login.active_grid_selection_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c715_activegrid_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::activegrid;switch(kind){case 0:{*out=activeGridSelectionOk715()?1:0;return LP_OK;}case 1:{*out=(normalizedKey(" OSgrid ")=="osgrid"&&normalizedKey("").empty()&&normalizedKey("a/b").empty())?1:0;return LP_OK;}case 2:{Coordinator c=seededCoordinator();SyncResult r;c.setRetainedGrid("osgrid",true);bool ok=c.selectActiveGrid("kitely",false,&r)&&r.effective.key=="osgrid"&&c.persistedKey()=="kitely";*out=ok?1:0;return LP_OK;}case 3:{Coordinator c=seededCoordinator();*out=(!c.selectActiveGrid("nope")&&c.refused()==1&&c.persistedKey()=="agni")?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c715_activegrid_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c716_postdirty_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,716,4,200000000};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c716_postdirty_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/PostProcessDirtyKeyPolicy.h","docs/C716-POST-PROCESS-DIRTY-KEY-PARAMETERS.md","post_process_dirty_key_status","shell.viewport.post_process_dirty_key_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c716_postdirty_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::postdirty;switch(kind){case 0:{*out=postProcessDirtyKeyOk716()?1:0;return LP_OK;}case 1:{GradeInputs d;d.dofEnabled=true;*out=(gradeActive(d)&&!colorGradingActive(d))?1:0;return LP_OK;}case 2:{*out=(buildColorGradingKey(GradeInputs{},LutQuality::High,true)!=buildColorGradingKey(GradeInputs{},LutQuality::Ultra,true)&&buildColorGradingKey(GradeInputs{},LutQuality::High,true).hasSameGradingInputs(buildColorGradingKey(GradeInputs{},LutQuality::Ultra,false)))?1:0;return LP_OK;}case 3:{*out=(resolveInteractiveLutQuality(LutQuality::Ultra,true,1000,1000LL)==LutQuality::High&&resolveInteractiveLutQuality(LutQuality::Medium,true,10000000000LL,0LL)==LutQuality::Medium)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c716_postdirty_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}

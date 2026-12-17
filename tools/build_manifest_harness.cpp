@@ -100,6 +100,7 @@
 #include "linkpoint_linux/BadgeA11yExactlyOncePolicy.h"
 #include "linkpoint_linux/LandmarkFavoritesPolicy.h"
 #include "linkpoint_linux/ActiveGridSelectionPolicy.h"
+#include "linkpoint_linux/PostProcessDirtyKeyPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -12166,6 +12167,215 @@ int main() {
     ck("c715 teardown counters", c715.selects() + c715.refused() + c715.cacheSwitches(), 0);
     ck("c715 torn down", c715.tornDown() ? 1 : 0, 1);
     ck("c715 select after teardown refused", c715.selectActiveGrid("agni") ? 1 : 0, 0);
+  }
+
+  {
+    namespace pd = linkpoint::postdirty;
+    auto countText716 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c716 cycle", pd::kCycle, 716);
+    ck("c716 decisions", pd::kDecisions, 4);
+    ck("c716 settle ns", pd::kUltraSettleWindowNanos, 200000000LL);
+    ck("c716 threshold milli", static_cast<long long>(pd::kGradeActivityThreshold * 1000), 20);
+    cks("c716 status object", pd::kStatusObjectName, "post_process_dirty_key_status");
+    cks("c716 status key", pd::kStatusKey, "shell.viewport.post_process_dirty_key_status");
+    // D-C716-1 activity split
+    pd::GradeInputs neutral716;
+    ck("c716 neutral not grading", pd::colorGradingActive(neutral716) ? 1 : 0, 0);
+    ck("c716 neutral not active", pd::gradeActive(neutral716) ? 1 : 0, 0);
+    pd::GradeInputs dof716; dof716.dofEnabled = true;
+    dof716.dofFocusDistanceMeters = 12.0f; dof716.dofApertureFStop = 1.8f;
+    ck("c716 dof-only active", pd::gradeActive(dof716) ? 1 : 0, 1);
+    ck("c716 dof-only not grading", pd::colorGradingActive(dof716) ? 1 : 0, 0);
+    pd::GradeInputs g716 = neutral716; g716.exposureEv = 0.021f;
+    ck("c716 exposure over threshold", pd::colorGradingActive(g716) ? 1 : 0, 1);
+    g716 = neutral716; g716.exposureEv = 0.02f;
+    ck("c716 exposure at threshold", pd::colorGradingActive(g716) ? 1 : 0, 0);
+    g716 = neutral716; g716.contrast = 1.021f;
+    ck("c716 contrast over", pd::colorGradingActive(g716) ? 1 : 0, 1);
+    g716 = neutral716; g716.saturation = 0.979f;
+    ck("c716 saturation under", pd::colorGradingActive(g716) ? 1 : 0, 1);
+    g716 = neutral716; g716.temperature = -0.021f;
+    ck("c716 temperature over", pd::colorGradingActive(g716) ? 1 : 0, 1);
+    g716 = neutral716; g716.tint = 0.021f;
+    ck("c716 tint over", pd::colorGradingActive(g716) ? 1 : 0, 1);
+    g716 = neutral716; g716.shadowsBalance = 0.021f;
+    ck("c716 shadows over", pd::colorGradingActive(g716) ? 1 : 0, 1);
+    g716 = neutral716; g716.midtonesBalance = -0.021f;
+    ck("c716 midtones over", pd::colorGradingActive(g716) ? 1 : 0, 1);
+    g716 = neutral716; g716.highlightsBalance = 0.021f;
+    ck("c716 highlights over", pd::colorGradingActive(g716) ? 1 : 0, 1);
+    g716 = neutral716; g716.lookFilterNeutral = false;
+    ck("c716 look filter grading", pd::colorGradingActive(g716) ? 1 : 0, 1);
+    g716 = neutral716; g716.toneMapper = pd::ToneMapper::Aces;
+    ck("c716 tone mapper grading", pd::colorGradingActive(g716) ? 1 : 0, 1);
+    // sanitization: non-finite neutral, -0.0 normalized
+    g716 = neutral716; g716.exposureEv = std::nan("");
+    ck("c716 nan exposure inactive", pd::colorGradingActive(g716) ? 1 : 0, 0);
+    ck("c716 nan key neutral", pd::buildColorGradingKey(g716, pd::LutQuality::High, true) ==
+       pd::buildColorGradingKey(neutral716, pd::LutQuality::High, true) ? 1 : 0, 1);
+    g716 = neutral716; g716.tint = -0.0f;
+    ck("c716 neg zero key neutral", pd::buildColorGradingKey(g716, pd::LutQuality::High, true) ==
+       pd::buildColorGradingKey(neutral716, pd::LutQuality::High, true) ? 1 : 0, 1);
+    g716 = neutral716; g716.contrast = std::numeric_limits<float>::infinity();
+    ck("c716 inf contrast neutral", pd::colorGradingActive(g716) ? 1 : 0, 0);
+    // D-C716-2 exact build key
+    auto neutralKey716 = pd::buildColorGradingKey(neutral716, pd::LutQuality::High, true);
+    ck("c716 dof key unchanged", pd::buildColorGradingKey(dof716, pd::LutQuality::High, true) == neutralKey716 ? 1 : 0, 1);
+    auto ultraKey716 = pd::buildColorGradingKey(neutral716, pd::LutQuality::Ultra, true);
+    ck("c716 lut changes key", ultraKey716 != neutralKey716 ? 1 : 0, 1);
+    ck("c716 same inputs ignores lut", ultraKey716.hasSameGradingInputs(neutralKey716) ? 1 : 0, 1);
+    auto narrowKey716 = pd::buildColorGradingKey(neutral716, pd::LutQuality::High, false);
+    ck("c716 gamut changes key", narrowKey716 != neutralKey716 ? 1 : 0, 1);
+    ck("c716 same inputs ignores gamut", narrowKey716.hasSameGradingInputs(neutralKey716) ? 1 : 0, 1);
+    g716 = neutral716; g716.exposureEv = 0.5f;
+    ck("c716 exposure changes inputs", pd::buildColorGradingKey(g716, pd::LutQuality::High, true)
+       .hasSameGradingInputs(neutralKey716) ? 1 : 0, 0);
+    // D-C716-3 interactive LUT resolution
+    using pd::LutQuality;
+    ck("c716 medium never promotes", pd::resolveInteractiveLutQuality(LutQuality::Medium, true, 10000000000LL, 0LL) == LutQuality::Medium ? 1 : 0, 1);
+    ck("c716 high never promotes", pd::resolveInteractiveLutQuality(LutQuality::High, false, 0, std::nullopt) == LutQuality::High ? 1 : 0, 1);
+    ck("c716 first frame ultra", pd::resolveInteractiveLutQuality(LutQuality::Ultra, false, 1000, 1000LL) == LutQuality::Ultra ? 1 : 0, 1);
+    ck("c716 no last change ultra", pd::resolveInteractiveLutQuality(LutQuality::Ultra, true, 1000, std::nullopt) == LutQuality::Ultra ? 1 : 0, 1);
+    ck("c716 at change capped", pd::resolveInteractiveLutQuality(LutQuality::Ultra, true, 1000, 1000LL) == LutQuality::High ? 1 : 0, 1);
+    ck("c716 settle minus one capped", pd::resolveInteractiveLutQuality(LutQuality::Ultra, true, 1000 + pd::kUltraSettleWindowNanos - 1, 1000LL) == LutQuality::High ? 1 : 0, 1);
+    ck("c716 settle promotes", pd::resolveInteractiveLutQuality(LutQuality::Ultra, true, 1000 + pd::kUltraSettleWindowNanos, 1000LL) == LutQuality::Ultra ? 1 : 0, 1);
+    ck("c716 negative elapsed ultra", pd::resolveInteractiveLutQuality(LutQuality::Ultra, true, 500, 1000LL) == LutQuality::Ultra ? 1 : 0, 1);
+    ck("c716 custom settle capped", pd::resolveInteractiveLutQuality(LutQuality::Ultra, true, 1500, 1000LL, 1000LL) == LutQuality::High ? 1 : 0, 1);
+    // tracker: drag, bloom-only, settle promotion
+    pd::Tracker t716;
+    pd::FrameInputs in716;
+    in716.grade.exposureEv = 0.5f;
+    in716.requestedLutQuality = LutQuality::Ultra;
+    in716.wideColorGamutEnabled = true;
+    in716.nowNanos = 1000000000LL;
+    pd::ApplyPlan p716 = t716.plan(in716);
+    ck("c716 first grading dirty", p716.gradingDirty ? 1 : 0, 1);
+    ck("c716 first ultra effective", p716.effectiveLutQuality == LutQuality::Ultra ? 1 : 0, 1);
+    ck("c716 first gamut mapping off", p716.gamutMapping ? 1 : 0, 0);
+    ck("c716 first bloom dirty", p716.bloomDirty ? 1 : 0, 1);
+    ck("c716 first dof dirty init", p716.dofDirty ? 1 : 0, 1);
+    ck("c716 first not pending", p716.pendingUltraPromotion ? 1 : 0, 0);
+    t716.commit();
+    ck("c716 applied after first", t716.hasAppliedColorGrading() ? 1 : 0, 1);
+    in716.grade.exposureEv = 0.6f;
+    in716.nowNanos += 50000000LL;
+    p716 = t716.plan(in716);
+    ck("c716 drag capped high", p716.effectiveLutQuality == LutQuality::High ? 1 : 0, 1);
+    ck("c716 drag pending", p716.pendingUltraPromotion ? 1 : 0, 1);
+    ck("c716 drag grading dirty", p716.gradingDirty ? 1 : 0, 1);
+    ck("c716 drag bloom clean", p716.bloomDirty ? 1 : 0, 0);
+    t716.commit();
+    in716.bloomKey = 7;
+    in716.nowNanos += 50000000LL;
+    p716 = t716.plan(in716);
+    ck("c716 bloom-only grading clean", p716.gradingDirty ? 1 : 0, 0);
+    ck("c716 bloom-only bloom dirty", p716.bloomDirty ? 1 : 0, 1);
+    ck("c716 bloom-only still pending", p716.pendingUltraPromotion ? 1 : 0, 1);
+    t716.commit();
+    in716.nowNanos += pd::kUltraSettleWindowNanos;
+    p716 = t716.plan(in716);
+    ck("c716 settled ultra", p716.effectiveLutQuality == LutQuality::Ultra ? 1 : 0, 1);
+    ck("c716 settled grading dirty", p716.gradingDirty ? 1 : 0, 1);
+    ck("c716 settled not pending", p716.pendingUltraPromotion ? 1 : 0, 0);
+    t716.commit();
+    ck("c716 rebuilds", t716.gradingRebuilds(), 3);
+    ck("c716 destroys", t716.gradingDestroys(), 2);
+    ck("c716 bloom applies", t716.bloomApplies(), 2);
+    ck("c716 dof applies", t716.dofApplies(), 1);
+    ck("c716 deferred frames", t716.deferredUltraFrames(), 2);
+    ck("c716 promotions", t716.ultraPromotions(), 1);
+    ck("c716 settle clock cleared", t716.lastInputChangeNanos().has_value() ? 1 : 0, 0);
+    // steady frame: nothing dirty
+    in716.nowNanos += 16000000LL;
+    p716 = t716.plan(in716);
+    ck("c716 steady nothing dirty", p716.anyDirty() ? 1 : 0, 0);
+    t716.commit();
+    ck("c716 steady no rebuild", t716.gradingRebuilds(), 3);
+    // dof key decoupling
+    in716.grade.dofEnabled = true;
+    in716.postRequiredByPasses = true;
+    in716.grade.dofFocusDistanceMeters = 5.0f;
+    in716.nowNanos += 16000000LL;
+    p716 = t716.plan(in716);
+    ck("c716 dof on dirty", p716.dofDirty ? 1 : 0, 1);
+    ck("c716 dof on grading clean", p716.gradingDirty ? 1 : 0, 0);
+    ck("c716 dof enabled plan", p716.dofEnabled ? 1 : 0, 1);
+    t716.commit();
+    in716.grade.dofFocusDistanceMeters = 6.0f;
+    in716.nowNanos += 16000000LL;
+    p716 = t716.plan(in716);
+    ck("c716 dof focus dirty", p716.dofDirty ? 1 : 0, 1);
+    t716.commit();
+    in716.capOptionalPostFx = true;
+    in716.nowNanos += 16000000LL;
+    p716 = t716.plan(in716);
+    ck("c716 dof capped off", p716.dofEnabled ? 1 : 0, 0);
+    ck("c716 dof cap dirty", p716.dofDirty ? 1 : 0, 1);
+    t716.commit();
+    in716.grade.dofFocusDistanceMeters = 9.0f;
+    in716.nowNanos += 16000000LL;
+    p716 = t716.plan(in716);
+    ck("c716 dof focus while off clean", p716.dofDirty ? 1 : 0, 0);
+    t716.commit();
+    // dithering + post toggles decoupled
+    in716.dithering = pd::Dithering::Temporal;
+    in716.nowNanos += 16000000LL;
+    p716 = t716.plan(in716);
+    ck("c716 dithering dirty", p716.ditheringDirty ? 1 : 0, 1);
+    ck("c716 dithering grading clean", p716.gradingDirty ? 1 : 0, 0);
+    t716.commit();
+    in716.postProcessingEnabled = true;
+    in716.nowNanos += 16000000LL;
+    p716 = t716.plan(in716);
+    ck("c716 post dirty", p716.postProcessingDirty ? 1 : 0, 1);
+    ck("c716 post grading clean", p716.gradingDirty ? 1 : 0, 0);
+    t716.commit();
+    ck("c716 dithering applies", t716.ditheringApplies(), 2);
+    ck("c716 post toggles", t716.postToggles(), 2);
+    // gamut flip rebuilds grading only
+    in716.wideColorGamutEnabled = false;
+    in716.nowNanos += 16000000LL;
+    p716 = t716.plan(in716);
+    ck("c716 gamut flip grading dirty", p716.gradingDirty ? 1 : 0, 1);
+    ck("c716 gamut mapping on", p716.gamutMapping ? 1 : 0, 1);
+    ck("c716 gamut flip bloom clean", p716.bloomDirty ? 1 : 0, 0);
+    t716.commit();
+    // D-C716-4 consumer
+    ck("c716 status key present", t716.status().find("shell.viewport.post_process_dirty_key_status") != std::string::npos ? 1 : 0, 1);
+    ck("c716 ok716", pd::postProcessDirtyKeyOk716() ? 1 : 0, 1);
+    ck("c716 cmake lists policy", countText716(slurp("CMakeLists.txt"), "PostProcessDirtyKeyPolicy.h"), 1);
+    ck("c716 stub includes policy", countText716(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/PostProcessDirtyKeyPolicy.h\""), 1);
+    ck("c716 harness includes policy", countText716(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/PostProcessDirtyKeyPolicy.h\""), 1);
+    ck("c716 doc exists", slurp("docs/C716-POST-PROCESS-DIRTY-KEY-PARAMETERS.md").empty() ? 0 : 1, 1);
+    int64_t v716 = 0;
+    ck("c716 abi cycle rc", lp_c716_postdirty_constant(1, &v716), LP_OK);
+    ck("c716 abi cycle", v716, 716);
+    ck("c716 abi decisions rc", lp_c716_postdirty_constant(2, &v716), LP_OK);
+    ck("c716 abi decisions", v716, 4);
+    ck("c716 abi settle rc", lp_c716_postdirty_constant(3, &v716), LP_OK);
+    ck("c716 abi settle", v716, 200000000LL);
+    ck("c716 abi bad", lp_c716_postdirty_constant(99, &v716), LP_INVALID_ARGUMENT);
+    ck("c716 abi null", lp_c716_postdirty_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str716 = nullptr;
+    ck("c716 abi string rc", lp_c716_postdirty_string(2, &str716), LP_OK);
+    cks("c716 abi string val", str716, "post_process_dirty_key_status");
+    ck("c716 abi string bad", lp_c716_postdirty_string(9, &str716), LP_INVALID_ARGUMENT);
+    int32_t dd716 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c716 abi decision rc", lp_c716_postdirty_decision(k, &dd716), LP_OK);
+      ck("c716 abi decision", dd716, 1); }
+    ck("c716 abi decision bad", lp_c716_postdirty_decision(9, &dd716), LP_INVALID_ARGUMENT);
+    ck("c716 abi plan all", lp_c716_postdirty_plan(1,1,1,1,1,1,1,1,1,1,&dd716), LP_OK);
+    ck("c716 abi plan all val", dd716, 1);
+    ck("c716 abi plan missing", lp_c716_postdirty_plan(1,1,1,1,1,1,1,1,1,0,&dd716), LP_OK);
+    ck("c716 abi plan missing val", dd716, 0);
+    t716.teardown();
+    ck("c716 teardown counters", t716.gradingRebuilds() + t716.bloomApplies() + t716.deferredUltraFrames(), 0);
+    ck("c716 torn down", t716.tornDown() ? 1 : 0, 1);
+    ck("c716 teardown applied cleared", t716.hasAppliedColorGrading() ? 1 : 0, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
