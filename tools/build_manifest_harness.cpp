@@ -74,6 +74,7 @@
 #include "linkpoint_linux/VerifiedPeerPolicy.h"
 #include "linkpoint_linux/HudSharedMediaPolicy.h"
 #include "linkpoint_linux/IncomingOfferPolicy.h"
+#include "linkpoint_linux/LocalizedMessageBannerPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -8229,6 +8230,128 @@ int main() {
     ck("c689 abi plan all val",dd,1);
     ck("c689 abi plan missing",lp_c689_incomingoffer_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
     ck("c689 abi plan missing val",dd,0);
+  }
+
+  { namespace lb = linkpoint::localizedbanner;
+    ck("c690 cycle", lb::kCycle, 690);
+    ck("c690 decisions", lb::kDecisions, 4);
+    cks("c690 dock", lb::kDockObjectName, "localized_message_banner_dock");
+    cks("c690 label", lb::kLabelKey, "notices.banner");
+    cks("c690 status", lb::kStatusKey, "shell.notices.localized_banner_status");
+    struct K{const char* key; lb::Action a;};
+    const K ks[]={{"session.caps.unreachable",lb::Action::Retry},
+      {"session.circuit.no_answer",lb::Action::Retry},
+      {"session.disconnected.by_simulator",lb::Action::AcknowledgeToLogin},
+      {"session.disconnected.no_response",lb::Action::AcknowledgeToLogin},
+      {"inventory.offer_received",lb::Action::View},
+      {"chat.session.closed_reason",lb::Action::None},
+      {"chat.invite.failed",lb::Action::None},
+      {"unknown.key",lb::Action::None},{"",lb::Action::None}};
+    for(auto&x:ks) ck("c690 key action",(int)lb::actionForKey(x.key),(int)x.a);
+    ck("c690 mapped retry",lb::isMappedKey("session.caps.unreachable")?1:0,1);
+    ck("c690 mapped chat",lb::isMappedKey("chat.invite.failed")?1:0,1);
+    ck("c690 mapped unknown",lb::isMappedKey("unknown.key")?1:0,0);
+    ck("c690 mapped raw",lb::isMappedKey("")?1:0,0);
+    auto retry=lb::controlsForKey("session.caps.unreachable");
+    ck("c690 retry primary",(int)retry.primary,(int)lb::Action::Retry);
+    cks("c690 retry label",retry.primaryLabelKey,"common.retry");
+    ck("c690 retry dismiss",retry.showsDismiss?1:0,1);
+    ck("c690 retry keeps",retry.dismissesOnPrimary?1:0,0);
+    ck("c690 circuit equals retry",lb::controlsForKey("session.circuit.no_answer")==retry?1:0,1);
+    auto view=lb::controlsForKey("inventory.offer_received");
+    ck("c690 view primary",(int)view.primary,(int)lb::Action::View);
+    ck("c690 view no label",view.primaryLabelKey==nullptr?1:0,1);
+    ck("c690 view dismiss",view.showsDismiss?1:0,1);
+    ck("c690 view dismisses",view.dismissesOnPrimary?1:0,1);
+    for(const char* key:{"session.disconnected.by_simulator","session.disconnected.no_response"}){
+      auto ack=lb::controlsForKey(key);
+      ck("c690 ack primary",(int)ack.primary,(int)lb::Action::AcknowledgeToLogin);
+      cks("c690 ack label",ack.primaryLabelKey,"common.dismiss");
+      ck("c690 ack no duplicate",ack.showsDismiss?1:0,0);
+      ck("c690 ack dismisses",ack.dismissesOnPrimary?1:0,1);
+      ck("c690 ack esc refused",lb::escDismisses(ack)?1:0,0);
+    }
+    for(const char* key:{"chat.session.closed_reason","chat.invite.failed","unknown.key",""}){
+      ck("c690 dismiss only",lb::controlsForKey(key)==lb::dismissOnly()?1:0,1);
+      ck("c690 esc dismisses",lb::escDismisses(lb::controlsForKey(key))?1:0,1);
+    }
+    ck("c690 retry renders with handler",lb::renderPlan(retry,true,false).renderPrimary?1:0,1);
+    ck("c690 retry hidden no handler",lb::renderPlan(retry,false,false).renderPrimary?1:0,0);
+    ck("c690 retry dismiss renders",lb::renderPlan(retry,false,false).renderDismiss?1:0,1);
+    cks("c690 retry render label",lb::renderPlan(retry,true,false).primaryLabelKey,"common.retry");
+    ck("c690 view never renders",lb::renderPlan(view,true,true).renderPrimary?1:0,0);
+    ck("c690 view dismiss renders",lb::renderPlan(view,true,true).renderDismiss?1:0,1);
+    auto ack=lb::controlsForKey("session.disconnected.no_response");
+    ck("c690 ack renders no hook",lb::renderPlan(ack,false,false).renderPrimary?1:0,1);
+    ck("c690 ack no dismiss render",lb::renderPlan(ack,false,false).renderDismiss?1:0,0);
+    lb::Consumer c;
+    ck("c690 present retry",(int)c.present({"r1","session.caps.unreachable"}),(int)lb::Refusal::None);
+    ck("c690 present dup",(int)c.present({"r1","session.caps.unreachable"}),(int)lb::Refusal::Duplicate);
+    ck("c690 present ack",(int)c.present({"a1","session.disconnected.by_simulator"}),(int)lb::Refusal::None);
+    ck("c690 present view",(int)c.present({"v1","inventory.offer_received"}),(int)lb::Refusal::None);
+    ck("c690 present raw",(int)c.present({"u1",""}),(int)lb::Refusal::None);
+    ck("c690 pending 4",(long long)c.pendingCount(),4);
+    auto noHandler=c.activatePrimary("r1",false,false);
+    ck("c690 retry no handler refused",(int)noHandler.refusal,(int)lb::Refusal::PrimaryNotRendered);
+    auto fired=c.activatePrimary("r1",true,false);
+    ck("c690 retry fired",fired.ok?1:0,1);
+    ck("c690 retry steps",(long long)fired.steps.size(),1);
+    ck("c690 retry step",(int)fired.steps[0],(int)lb::Step::FireRetryHook);
+    ck("c690 retry stays pending",(long long)c.pendingCount(),4);
+    ck("c690 view activate refused",(int)c.activatePrimary("v1",true,true).refusal,(int)lb::Refusal::PrimaryNotRendered);
+    ck("c690 raw no primary",(int)c.activatePrimary("u1",true,true).refusal,(int)lb::Refusal::NoPrimary);
+    ck("c690 missing activate",(int)c.activatePrimary("zz",true,true).refusal,(int)lb::Refusal::NotPresent);
+    ck("c690 ack esc refused",(int)c.dismiss("a1",true).refusal,(int)lb::Refusal::EscRefused);
+    ck("c690 ack still pending",(long long)c.pendingCount(),4);
+    auto acked=c.activatePrimary("a1",false,true);
+    ck("c690 ack ok",acked.ok?1:0,1);
+    ck("c690 ack steps",(long long)acked.steps.size(),2);
+    ck("c690 ack hook first",(int)acked.steps[0],(int)lb::Step::FireAcknowledgeHook);
+    ck("c690 ack dismiss second",(int)acked.steps[1],(int)lb::Step::DismissNotice);
+    ck("c690 ack removed",(long long)c.pendingCount(),3);
+    ck("c690 stale ack",(int)c.activatePrimary("a1",false,true).refusal,(int)lb::Refusal::NotPresent);
+    auto esc=c.dismiss("u1",true);
+    ck("c690 raw esc ok",esc.ok?1:0,1);
+    ck("c690 raw esc step",(int)esc.steps[0],(int)lb::Step::DismissNotice);
+    ck("c690 dismiss missing",(int)c.dismiss("u1",false).refusal,(int)lb::Refusal::NotPresent);
+    ck("c690 presented count",c.presented(),4);
+    ck("c690 activated count",c.activated(),2);
+    ck("c690 dismissed count",c.dismissed(),1);
+    ck("c690 refused count",c.refused(),8);
+    cks("c690 consumer status",c.statusKey(),"shell.notices.localized_banner_status");
+    ck("c690 ok690",lb::localizedBannerOk690()?1:0,1);
+    c.teardown();
+    ck("c690 teardown present",(int)c.present({"x1","session.caps.unreachable"}),(int)lb::Refusal::TornDown);
+    ck("c690 teardown activate",(int)c.activatePrimary("r1",true,true).refusal,(int)lb::Refusal::TornDown);
+    ck("c690 teardown dismiss",(int)c.dismiss("r1",false).refusal,(int)lb::Refusal::TornDown);
+    auto countText690=[](const std::string& hay,const std::string& needle){
+      long long cnt=0; size_t pos=0;
+      while((pos=hay.find(needle,pos))!=std::string::npos){cnt++;pos+=needle.size();}
+      return cnt; };
+    ck("c690 cmake lists policy",countText690(slurp("CMakeLists.txt"),"LocalizedMessageBannerPolicy.h"),1);
+    ck("c690 stub includes policy",countText690(slurp("tools/linkpoint_base_stub.cpp"),"#include \"linkpoint_linux/LocalizedMessageBannerPolicy.h\""),1);
+    ck("c690 harness includes policy",countText690(slurp("tools/build_manifest_harness.cpp"),"#include \"linkpoint_linux/LocalizedMessageBannerPolicy.h\""),1);
+    ck("c690 doc exists",slurp("docs/C690-LOCALIZED-MESSAGE-BANNER-PARAMETERS.md").empty()?0:1,1);
+    int64_t v=0;
+    ck("c690 abi cycle rc",lp_c690_localizedbanner_constant(1,&v),LP_OK);
+    ck("c690 abi cycle",v,690);
+    ck("c690 abi keys rc",lp_c690_localizedbanner_constant(3,&v),LP_OK);
+    ck("c690 abi keys",v,7);
+    ck("c690 abi bad",lp_c690_localizedbanner_constant(99,&v),LP_INVALID_ARGUMENT);
+    ck("c690 abi null",lp_c690_localizedbanner_constant(0,nullptr),LP_INVALID_ARGUMENT);
+    const char* str=nullptr;
+    ck("c690 abi string rc",lp_c690_localizedbanner_string(2,&str),LP_OK);
+    cks("c690 abi string val",str,"localized_message_banner_dock");
+    ck("c690 abi string bad",lp_c690_localizedbanner_string(9,&str),LP_INVALID_ARGUMENT);
+    int32_t dd=0;
+    for(int k=0;k<4;k++){
+      ck("c690 abi decision rc",lp_c690_localizedbanner_decision(k,&dd),LP_OK);
+      ck("c690 abi decision",dd,1); }
+    ck("c690 abi decision bad",lp_c690_localizedbanner_decision(9,&dd),LP_INVALID_ARGUMENT);
+    ck("c690 abi plan all",lp_c690_localizedbanner_plan(1,1,1,1,1,1,1,1,1,1,&dd),LP_OK);
+    ck("c690 abi plan all val",dd,1);
+    ck("c690 abi plan missing",lp_c690_localizedbanner_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
+    ck("c690 abi plan missing val",dd,0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
