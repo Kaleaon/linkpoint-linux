@@ -72,6 +72,7 @@
 #include "linkpoint_linux/LindenSpendGuardrailPolicy.h"
 #include "linkpoint_linux/LindenLedgerStorePolicy.h"
 #include "linkpoint_linux/VerifiedPeerPolicy.h"
+#include "linkpoint_linux/HudSharedMediaPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -7911,6 +7912,188 @@ int main() {
     ck("c687 abi plan all val",dd,1);
     ck("c687 abi plan missing",lp_c687_verifiedpeer_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
     ck("c687 abi plan missing val",dd,0);
+  }
+
+
+  /* C688 HUD shared-media sheet */
+  { namespace hm = linkpoint::hudsharedmedia;
+    ck("c688 cycle", hm::kCycle, 688);
+    ck("c688 decisions", hm::kDecisions, 4);
+    ck("c688 controls std", hm::kControlsStandard, 0);
+    ck("c688 controls mini", hm::kControlsMini, 1);
+    ck("c688 perm owner", hm::kPermOwner, 1);
+    ck("c688 perm group", hm::kPermGroup, 2);
+    ck("c688 perm anyone", hm::kPermAnyone, 4);
+    ck("c688 perm all", hm::kPermAll, 7);
+    cks("c688 status key", hm::kStatusKey, "shell.media.shared_media_status");
+    cks("c688 pane", hm::kPaneObjectName, "hud_shared_media_pane");
+    cks("c688 label key", hm::kLabelKey, "hud.shared_media");
+    cks("c688 addr shortcut", hm::kAddressShortcut, "Ctrl+L");
+    cks("c688 back shortcut", hm::kBackShortcut, "Alt+Left");
+    cks("c688 fwd shortcut", hm::kForwardShortcut, "Alt+Right");
+    cks("c688 reload shortcut", hm::kReloadShortcut, "F5");
+    cks("c688 close shortcut", hm::kCloseShortcut, "Esc");
+    hm::Entry mini; mini.present=true; mini.controls=hm::kControlsMini;
+    hm::Entry stdE; stdE.present=true; stdE.homeUrl="https://example.org/home";
+    stdE.currentUrl="https://example.org/cur";
+    std::vector<hm::Entry> faces={hm::Entry{},mini,hm::Entry{},stdE};
+    auto media=hm::listMediaFaces(faces);
+    ck("c688 media count",(long long)media.size(),2);
+    ck("c688 media first",media[0],1);
+    ck("c688 media second",media[1],3);
+    ck("c688 media empty",(long long)hm::listMediaFaces({hm::Entry{}}).size(),0);
+    auto r0=hm::resolveMediaFace(faces,0);
+    ck("c688 resolve fallback found",r0.found?1:0,1);
+    ck("c688 resolve fallback face",r0.faceIndex,1);
+    ck("c688 resolve fallback not picked",r0.isPickedFace?1:0,0);
+    auto r3=hm::resolveMediaFace(faces,3);
+    ck("c688 resolve picked face",r3.faceIndex,3);
+    ck("c688 resolve picked flag",r3.isPickedFace?1:0,1);
+    ck("c688 resolve oob fallback",hm::resolveMediaFace(faces,99).faceIndex,1);
+    ck("c688 resolve neg fallback",hm::resolveMediaFace(faces,-1).faceIndex,1);
+    ck("c688 resolve none",hm::resolveMediaFace({hm::Entry{}},0).found?1:0,0);
+    std::vector<std::vector<hm::Entry>> members={{hm::Entry{}},{hm::Entry{},stdE},{mini}};
+    auto lm=hm::findFirstLinksetMediaFace(members);
+    ck("c688 linkset found",lm.found?1:0,1);
+    ck("c688 linkset member",lm.memberIndex,1);
+    ck("c688 linkset face",lm.faceIndex,1);
+    ck("c688 linkset none",hm::findFirstLinksetMediaFace({{hm::Entry{}}}).found?1:0,0);
+    ck("c688 firstclick focused",hm::firstClickShouldInteract(true,false,false)?1:0,1);
+    ck("c688 firstclick flag+setting",hm::firstClickShouldInteract(false,true,true)?1:0,1);
+    ck("c688 firstclick flag only",hm::firstClickShouldInteract(false,true,false)?1:0,0);
+    ck("c688 firstclick setting only",hm::firstClickShouldInteract(false,false,true)?1:0,0);
+    ck("c688 open firstclick nonmedia",hm::shouldOpenOnFirstClick(faces,0,true,true).found?1:0,0);
+    ck("c688 open firstclick focused",hm::shouldOpenOnFirstClick(faces,3,true,false).faceIndex,3);
+    { auto f2=faces; f2[3].firstClickInteract=true;
+      ck("c688 open firstclick flag",hm::shouldOpenOnFirstClick(f2,3,false,true).found?1:0,1);
+      ck("c688 open firstclick denied",hm::shouldOpenOnFirstClick(f2,3,false,false).found?1:0,0); }
+    ck("c688 permits anyone",hm::permits(hm::kPermAnyone,false,false)?1:0,1);
+    ck("c688 permits owner",hm::permits(hm::kPermOwner,true,false)?1:0,1);
+    ck("c688 permits owner denied",hm::permits(hm::kPermOwner,false,true)?1:0,0);
+    ck("c688 permits group",hm::permits(hm::kPermGroup,false,true)?1:0,1);
+    ck("c688 permits group denied",hm::permits(hm::kPermGroup,true,false)?1:0,0);
+    ck("c688 permits none",hm::permits(0,true,true)?1:0,0);
+    ck("c688 can control default",hm::canControlMedia(stdE,false,false)?1:0,1);
+    ck("c688 edit std",hm::canEditUrlOrNavigate(stdE,false,false)?1:0,1);
+    ck("c688 edit mini never",hm::canEditUrlOrNavigate(mini,true,true)?1:0,0);
+    { auto e=stdE; e.permsControl=hm::kPermOwner;
+      ck("c688 edit owner-only denied",hm::canEditUrlOrNavigate(e,false,true)?1:0,0);
+      ck("c688 edit owner-only ok",hm::canEditUrlOrNavigate(e,true,false)?1:0,1); }
+    ck("c688 effective current",hm::effectiveUrl(stdE)=="https://example.org/cur"?1:0,1);
+    { auto e=stdE; e.currentUrl="";
+      ck("c688 effective home",hm::effectiveUrl(e)=="https://example.org/home"?1:0,1); }
+    ck("c688 active impl",hm::activeUrlFor(stdE,"https://impl.example/")=="https://impl.example/"?1:0,1);
+    ck("c688 active blank impl",hm::activeUrlFor(stdE,"  ")=="https://example.org/cur"?1:0,1);
+    { auto e=stdE; e.whitelistEnable=true; e.whitelist={"","https://ok.example/"};
+      ck("c688 whitelist match",hm::passesWhitelist(e,"https://ok.example/x")?1:0,1);
+      ck("c688 whitelist empty no match",hm::passesWhitelist(e,"https://evil.example/")?1:0,0);
+      ck("c688 nav allowed",hm::isNavigationAllowed(e,"https://ok.example/x",false,false)?1:0,1);
+      e.permsInteract=hm::kPermOwner;
+      ck("c688 nav interact denied",hm::isNavigationAllowed(e,"https://ok.example/x",false,false)?1:0,0); }
+    ck("c688 whitelist off",hm::passesWhitelist(stdE,"https://anything.example/")?1:0,1);
+    ck("c688 about blank",hm::isAboutBlank(" About:Blank ")?1:0,1);
+    ck("c688 about not blank",hm::isAboutBlank("about:config")?1:0,0);
+    ck("c688 http ok",hm::isHttpOrHttps("http://e.org")?1:0,1);
+    ck("c688 https ok",hm::isHttpOrHttps("HTTPS://e.org/x")?1:0,1);
+    ck("c688 https no host",hm::isHttpOrHttps("https://")?1:0,0);
+    ck("c688 https slash host",hm::isHttpOrHttps("https:///x")?1:0,0);
+    ck("c688 file not http",hm::isHttpOrHttps("file:///etc/passwd")?1:0,0);
+    ck("c688 allowed scheme blank",hm::isAllowedWebViewScheme("about:blank")?1:0,1);
+    ck("c688 allowed scheme data",hm::isAllowedWebViewScheme("data:text/html,x")?1:0,0);
+    ck("c688 normalize bare",hm::normalizeUserUrl(" example.org/x ")=="https://example.org/x"?1:0,1);
+    ck("c688 normalize blank",hm::normalizeUserUrl("  ").empty()?1:0,1);
+    ck("c688 normalize https keep",hm::normalizeUserUrl("https://e.org")=="https://e.org"?1:0,1);
+    ck("c688 normalize http keep",hm::normalizeUserUrl("http://e.org")=="http://e.org"?1:0,1);
+    ck("c688 normalize scheme-relative",hm::normalizeUserUrl("//e.org/a")=="https://e.org/a"?1:0,1);
+    ck("c688 normalize hostport",hm::normalizeUserUrl("e.org:8080/a")=="https://e.org:8080/a"?1:0,1);
+    ck("c688 normalize data refused",hm::normalizeUserUrl("data:text/html,x").empty()?1:0,1);
+    ck("c688 normalize file refused",hm::normalizeUserUrl("file:///etc/passwd").empty()?1:0,1);
+    ck("c688 normalize js refused",hm::normalizeUserUrl("javascript:alert(1)").empty()?1:0,1);
+    ck("c688 normalize about blank",hm::normalizeUserUrl("about:blank")=="about:blank"?1:0,1);
+    ck("c688 normalize space refused",hm::normalizeUserUrl("e.org/a b").empty()?1:0,1);
+    ck("c688 ctype hls",hm::normalizeContentTypeForPlugin("application/vnd.apple.mpegurl")=="video/x-mpegurl"?1:0,1);
+    ck("c688 ctype hls2",hm::normalizeContentTypeForPlugin("application/x-mpegurl; charset=utf-8")=="video/x-mpegurl"?1:0,1);
+    ck("c688 ctype xhtml",hm::normalizeContentTypeForPlugin("application/xhtml+xml")=="text/html"?1:0,1);
+    ck("c688 ctype blank",hm::normalizeContentTypeForPlugin(" ").empty()?1:0,1);
+    ck("c688 ctype passthrough",hm::normalizeContentTypeForPlugin("Video/MP4")=="Video/MP4"?1:0,1);
+    ck("c688 fallback mp4",hm::fallbackContentTypeForUrl("https://e.org/a.mp4?x=1")=="video/mp4"?1:0,1);
+    ck("c688 fallback m3u8",hm::fallbackContentTypeForUrl("https://e.org/a.m3u8")=="video/mp4"?1:0,1);
+    ck("c688 fallback mp3",hm::fallbackContentTypeForUrl("https://e.org/a.mp3")=="audio/mpeg"?1:0,1);
+    ck("c688 fallback html",hm::fallbackContentTypeForUrl("https://e.org/page")=="text/html"?1:0,1);
+    ck("c688 fallback nonhttp",hm::fallbackContentTypeForUrl("file:///a.mp4").empty()?1:0,1);
+    ck("c688 plugin html",(int)hm::resolvePlugin("https://e.org/",true,"text/html; charset=utf-8"),(int)hm::Plugin::Web);
+    ck("c688 plugin video",(int)hm::resolvePlugin("https://e.org/",true,"video/mp4"),(int)hm::Plugin::Video);
+    ck("c688 plugin audio",(int)hm::resolvePlugin("https://e.org/",true,"audio/ogg"),(int)hm::Plugin::Video);
+    ck("c688 plugin unknown ctype",(int)hm::resolvePlugin("https://e.org/",true,"image/png"),(int)hm::Plugin::Unknown);
+    ck("c688 plugin http noprobe",(int)hm::resolvePlugin("https://e.org/a.mp4",false,""),(int)hm::Plugin::Unknown);
+    ck("c688 plugin data blocked",(int)hm::resolvePlugin("data:text/html,x",false,""),(int)hm::Plugin::Unknown);
+    ck("c688 plugin libvlc",(int)hm::resolvePlugin("libvlc://stream",false,""),(int)hm::Plugin::Video);
+    ck("c688 plugin blank web",(int)hm::resolvePlugin("about:blank",false,""),(int)hm::Plugin::Web);
+    ck("c688 plugin fallback video",(int)hm::resolvePluginWithFallback("https://e.org/a.webm",false,"").first,(int)hm::Plugin::Video);
+    ck("c688 plugin fallback mime",hm::resolvePluginWithFallback("https://e.org/a.webm",false,"").second=="video/mp4"?1:0,1);
+    ck("c688 plugin fallback hls",(int)hm::resolvePluginWithFallback("https://e.org/",true,"application/x-mpegurl").first,(int)hm::Plugin::Video);
+    ck("c688 plugin fallback blocked",(int)hm::resolvePluginWithFallback("file:///a.mp4",false,"").first,(int)hm::Plugin::Unknown);
+    cks("c688 state loading",hm::playbackStateKey(hm::PlaybackState::Loading),"shell.media.state_loading");
+    cks("c688 state playing",hm::playbackStateKey(hm::PlaybackState::Playing),"shell.media.state_playing");
+    cks("c688 state idle",hm::playbackStateKey(hm::PlaybackState::Idle),"shell.media.state_idle");
+    ck("c688 display strip",hm::formatDisplayUrl("https://e.org/x")=="e.org/x"?1:0,1);
+    ck("c688 display strip case",hm::formatDisplayUrl("HTTP://e.org")=="e.org"?1:0,1);
+    ck("c688 display blank",hm::formatDisplayUrl(" ").empty()?1:0,1);
+    ck("c688 gesture no mute",hm::mediaPlaybackRequiresUserGesture(false)?1:0,1);
+    ck("c688 gesture mute ok",hm::mediaPlaybackRequiresUserGesture(true)?1:0,0);
+    ck("c688 mute script",hm::muteFallbackScript(true).find("el.muted=true")!=std::string::npos?1:0,1);
+    ck("c688 unmute script",hm::muteFallbackScript(false).find("el.muted=false")!=std::string::npos?1:0,1);
+    hm::Consumer cons;
+    ck("c688 consumer nav not open",(int)cons.planNavigate("e.org",true,true).refusal,(int)hm::Refusal::NotOpen);
+    ck("c688 consumer open bad",cons.open(hm::Resolved{},stdE)?0:1,1);
+    ck("c688 consumer open",cons.open(r3,stdE)?1:0,1);
+    ck("c688 consumer is open",cons.isOpen()?1:0,1);
+    auto nav=cons.planNavigate("example.org/new",false,false);
+    ck("c688 consumer nav allowed",nav.allowed?1:0,1);
+    ck("c688 consumer nav url",nav.url=="https://example.org/new"?1:0,1);
+    ck("c688 consumer nav bad",(int)cons.planNavigate("data:text/html,x",false,false).refusal,(int)hm::Refusal::BadUrl);
+    ck("c688 consumer allowed count",cons.allowed(),1);
+    ck("c688 consumer bad count",cons.refusals(hm::Refusal::BadUrl),1);
+    ck("c688 consumer status",cons.statusLine().find("shell.media.shared_media_status")!=std::string::npos?1:0,1);
+    hm::Consumer miniCons; miniCons.open(hm::resolveMediaFace(faces,1),mini);
+    ck("c688 consumer mini refused",(int)miniCons.planNavigate("e.org",true,true).refusal,(int)hm::Refusal::ControlsMini);
+    { hm::Consumer c2; auto e=stdE; e.whitelistEnable=true; e.whitelist={"https://ok.example/"};
+      c2.open(r3,e);
+      ck("c688 consumer whitelist refused",(int)c2.planNavigate("https://evil.example/",false,false).refusal,(int)hm::Refusal::WhitelistBlocked);
+      e.permsInteract=hm::kPermOwner; hm::Consumer c3; c3.open(r3,e);
+      ck("c688 consumer interact refused",(int)c3.planNavigate("https://ok.example/x",false,false).refusal,(int)hm::Refusal::NoInteract); }
+    ck("c688 ok688",hm::hudSharedMediaOk688()?1:0,1);
+    cons.teardown();
+    ck("c688 teardown nav",(int)cons.planNavigate("e.org",true,true).refusal,(int)hm::Refusal::TornDown);
+    ck("c688 teardown open",cons.open(r3,stdE)?0:1,1);
+    auto countText688=[](const std::string& hay,const std::string& needle){
+      long long cnt=0; size_t pos=0;
+      while((pos=hay.find(needle,pos))!=std::string::npos){cnt++;pos+=needle.size();}
+      return cnt; };
+    ck("c688 cmake lists policy",countText688(slurp("CMakeLists.txt"),"HudSharedMediaPolicy.h"),1);
+    ck("c688 stub includes policy",countText688(slurp("tools/linkpoint_base_stub.cpp"),"#include \"linkpoint_linux/HudSharedMediaPolicy.h\""),1);
+    ck("c688 harness includes policy",countText688(slurp("tools/build_manifest_harness.cpp"),"#include \"linkpoint_linux/HudSharedMediaPolicy.h\""),1);
+    ck("c688 doc exists",slurp("docs/C688-HUD-SHARED-MEDIA-PARAMETERS.md").empty()?0:1,1);
+    int64_t v=0;
+    ck("c688 abi cycle rc",lp_c688_hudsharedmedia_constant(1,&v),LP_OK);
+    ck("c688 abi cycle",v,688);
+    ck("c688 abi perm rc",lp_c688_hudsharedmedia_constant(3,&v),LP_OK);
+    ck("c688 abi perm",v,7);
+    ck("c688 abi bad",lp_c688_hudsharedmedia_constant(99,&v),LP_INVALID_ARGUMENT);
+    ck("c688 abi null",lp_c688_hudsharedmedia_constant(0,nullptr),LP_INVALID_ARGUMENT);
+    const char* str=nullptr;
+    ck("c688 abi string rc",lp_c688_hudsharedmedia_string(2,&str),LP_OK);
+    cks("c688 abi string val",str,"hud_shared_media_pane");
+    ck("c688 abi string bad",lp_c688_hudsharedmedia_string(9,&str),LP_INVALID_ARGUMENT);
+    int32_t dd=0;
+    for(int k=0;k<4;k++){
+      ck("c688 abi decision rc",lp_c688_hudsharedmedia_decision(k,&dd),LP_OK);
+      ck("c688 abi decision",dd,1); }
+    ck("c688 abi decision bad",lp_c688_hudsharedmedia_decision(9,&dd),LP_INVALID_ARGUMENT);
+    ck("c688 abi plan all",lp_c688_hudsharedmedia_plan(1,1,1,1,1,1,1,1,1,1,&dd),LP_OK);
+    ck("c688 abi plan all val",dd,1);
+    ck("c688 abi plan missing",lp_c688_hudsharedmedia_plan(1,1,1,1,1,1,1,1,1,0,&dd),LP_OK);
+    ck("c688 abi plan missing val",dd,0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
