@@ -82,6 +82,7 @@
 #include "linkpoint_linux/AccessibleStatusPolicy.h"
 #include "linkpoint_linux/WearableSaveSnapshotPolicy.h"
 #include "linkpoint_linux/ParcelEditDraftPolicy.h"
+#include "linkpoint_linux/BoundedSwitcherOverflowPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -9416,6 +9417,231 @@ int main() {
     ck("c697 abi plan all val", dd, 1);
     ck("c697 abi plan missing", lp_c697_parceldraft_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c697 abi plan missing val", dd, 0);
+  }
+
+
+  {
+    namespace bs = linkpoint::boundedswitcher;
+    auto countText698 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    auto eq698 = [](const std::vector<int>& a, std::vector<int> b) {
+      return a == b ? 1 : 0; };
+    ck("c698 cycle", bs::kCycle, 698);
+    ck("c698 decisions", bs::kDecisions, 4);
+    ck("c698 max inline", bs::kMaxInline, 6);
+    ck("c698 log max inline", bs::kChatLogMaxInline, 6);
+    ck("c698 surfaces", bs::kSurfaceCount, 5);
+    cks("c698 dock", bs::kDockObjectName, "chat_switcher_dock");
+    cks("c698 status key", bs::kStatusKey,
+        "shell.chat.switcher_overflow_status");
+    cks("c698 blank fallback", bs::displayLabel("").c_str(), "\xE2\x80\x94");
+    cks("c698 blank spaces", bs::displayLabel("  ").c_str(), "\xE2\x80\x94");
+    cks("c698 label kept", bs::displayLabel("Guild 1").c_str(), "Guild 1");
+    { auto p = bs::partitionSwitcher(0, std::nullopt);
+      ck("c698 empty inline", (long long)p.inlineIdx.size(), 0);
+      ck("c698 empty overflow", (long long)p.overflowIdx.size(), 0); }
+    { auto p = bs::partitionSwitcher(-3, 1);
+      ck("c698 negative empty", (long long)p.inlineIdx.size(), 0); }
+    { auto p = bs::partitionSwitcher(4, 2);
+      ck("c698 small inline", eq698(p.inlineIdx, {0,1,2,3}), 1);
+      ck("c698 small no overflow", (long long)p.overflowIdx.size(), 0); }
+    { auto p = bs::partitionSwitcher(6, 5);
+      ck("c698 at cap inline", (long long)p.inlineIdx.size(), 6);
+      ck("c698 at cap no overflow", (long long)p.overflowIdx.size(), 0); }
+    { auto p = bs::partitionSwitcher(8, std::nullopt);
+      ck("c698 eight inline", eq698(p.inlineIdx, {0,1,2,3,4,5}), 1);
+      ck("c698 eight overflow", eq698(p.overflowIdx, {6,7}), 1); }
+    { auto p = bs::partitionSwitcher(9, 7);
+      ck("c698 active pinned", eq698(p.inlineIdx, {0,1,2,3,4,7}), 1);
+      ck("c698 active overflow", eq698(p.overflowIdx, {5,6,8}), 1); }
+    { auto p = bs::partitionSwitcher(9, 2);
+      ck("c698 active inside", eq698(p.inlineIdx, {0,1,2,3,4,5}), 1);
+      ck("c698 active inside overflow", eq698(p.overflowIdx, {6,7,8}), 1); }
+    { auto p = bs::partitionSwitcher(9, 99);
+      ck("c698 active oob ignored", eq698(p.inlineIdx, {0,1,2,3,4,5}), 1); }
+    { auto p = bs::partitionSwitcher(9, -1);
+      ck("c698 active neg ignored", eq698(p.overflowIdx, {6,7,8}), 1); }
+    { auto p = bs::partitionSwitcher(9, 8, 0);
+      ck("c698 cap zero all inline", (long long)p.inlineIdx.size(), 9);
+      ck("c698 cap zero no overflow", (long long)p.overflowIdx.size(), 0); }
+    { auto p = bs::partitionSwitcher(5, 4, 3);
+      ck("c698 custom cap", eq698(p.inlineIdx, {0,1,4}), 1);
+      ck("c698 custom cap overflow", eq698(p.overflowIdx, {2,3}), 1); }
+    { std::vector<std::pair<std::string,std::string>> ch = {
+        {"all","All"},{"local","Local"},{"im:1","Alice"},{"im:2","Bob"},
+        {"im:3","Carol"},{"im:4","Dave"},{"im:5","Eve"},{"im:6","Frank"},
+        {"im:7","Grace"}};
+      auto p = bs::partitionChannels(ch, "all", "im:6");
+      ck("c698 log inline", eq698(p.inlineIdx, {0,1,2,3,4,7}), 1);
+      ck("c698 log overflow", eq698(p.overflowIdx, {5,6,8}), 1); }
+    { std::vector<std::pair<std::string,std::string>> ch = {
+        {"local","Local"},{"im:1","Alice"},{"im:2","Bob"},{"im:3","Carol"},
+        {"im:4","Dave"},{"im:5","Eve"},{"im:6","Frank"},{"im:7","Grace"},
+        {"all","All"}};
+      auto p = bs::partitionChannels(ch, "all", "im:7");
+      ck("c698 log both pinned size", (long long)p.inlineIdx.size(), 6);
+      ck("c698 log all pinned",
+         std::find(p.inlineIdx.begin(), p.inlineIdx.end(), 8) !=
+             p.inlineIdx.end() ? 1 : 0, 1);
+      ck("c698 log selected pinned",
+         std::find(p.inlineIdx.begin(), p.inlineIdx.end(), 7) !=
+             p.inlineIdx.end() ? 1 : 0, 1);
+      ck("c698 log both overflow", eq698(p.overflowIdx, {4,5,6}), 1); }
+    { std::vector<std::pair<std::string,std::string>> ch = {
+        {"all","All"},{"local","Local"}};
+      auto p = bs::partitionChannels(ch, "all", "local");
+      ck("c698 log small", eq698(p.inlineIdx, {0,1}), 1);
+      ck("c698 log small overflow", (long long)p.overflowIdx.size(), 0); }
+    { auto p = bs::partitionChannels({}, "all", "all");
+      ck("c698 log empty", (long long)p.inlineIdx.size(), 0); }
+    { std::vector<std::pair<std::string,std::string>> ch = {
+        {"a","A"},{"b","B"},{"c","C"},{"d","D"},{"e","E"},{"f","F"},
+        {"g","G"}};
+      auto p = bs::partitionChannels(ch, "all", "zzz");
+      ck("c698 log no pins", eq698(p.inlineIdx, {0,1,2,3,4,5}), 1);
+      ck("c698 log no pins overflow", eq698(p.overflowIdx, {6}), 1); }
+    cks("c698 group strip",
+        bs::surfaceInfo(bs::Surface::GroupSwitcher).stripObjectName,
+        "group_thread_switcher_strip");
+    cks("c698 group trigger",
+        bs::surfaceInfo(bs::Surface::GroupSwitcher).triggerObjectName,
+        "group_thread_switcher_overflow_button");
+    cks("c698 group more key",
+        bs::surfaceInfo(bs::Surface::GroupSwitcher).moreKey,
+        "chat_group_switcher_more_cd");
+    cks("c698 im more key",
+        bs::surfaceInfo(bs::Surface::ImSwitcher).moreKey,
+        "chat_im_switcher_more_cd");
+    cks("c698 pd im more key",
+        bs::surfaceInfo(bs::Surface::PostDisconnectIm).moreKey,
+        "login_disconnect_chat_im_threads_more_cd");
+    cks("c698 pd group more key",
+        bs::surfaceInfo(bs::Surface::PostDisconnectGroup).moreKey,
+        "login_disconnect_chat_group_threads_more_cd");
+    cks("c698 log more key",
+        bs::surfaceInfo(bs::Surface::ChatLogChannels).moreKey,
+        "chat_logs_channels_more_cd");
+    cks("c698 log trigger",
+        bs::surfaceInfo(bs::Surface::ChatLogChannels).triggerObjectName,
+        "chat_logs_channels_overflow_button");
+    { std::vector<bs::Entry> e;
+      for (int i = 1; i <= 8; i++)
+        e.push_back({"g" + std::to_string(i),
+                     "Guild " + std::to_string(i), i == 7});
+      auto plan = bs::planEntries(e, std::nullopt, "More groups");
+      ck("c698 entries inline", (long long)plan.inlineIdx.size(), 6);
+      ck("c698 entries overflow", eq698(plan.overflowIdx, {6,7}), 1);
+      cks("c698 entries first label", plan.inlineLabels[0].c_str(),
+          "Guild 1");
+      cks("c698 entries overflow label", plan.overflowLabels[1].c_str(),
+          "Guild 8");
+      ck("c698 overflow session kept",
+         plan.overflowActiveSession[0] ? 1 : 0, 1);
+      ck("c698 trigger shown", plan.trigger.showTrigger ? 1 : 0, 1);
+      ck("c698 trigger count", plan.trigger.overflowCount, 2);
+      cks("c698 trigger label", plan.trigger.accessibleLabel.c_str(),
+          "More groups (2)");
+      ck("c698 none selected",
+         std::find(plan.inlineSelected.begin(),
+                   plan.inlineSelected.end(), true) ==
+             plan.inlineSelected.end() ? 1 : 0, 1);
+      auto sel = bs::planEntries(e, 6, "More groups");
+      ck("c698 overflow pick inline",
+         std::find(sel.inlineIdx.begin(), sel.inlineIdx.end(), 6) !=
+             sel.inlineIdx.end() ? 1 : 0, 1);
+      ck("c698 overflow pick selected",
+         sel.inlineSelected[5] ? 1 : 0, 1); }
+    { std::vector<bs::Entry> e = {{"a",""},{"b","Bee"}};
+      auto plan = bs::planEntries(e, 1, "More");
+      cks("c698 blank entry label", plan.inlineLabels[0].c_str(),
+          "\xE2\x80\x94");
+      ck("c698 small no trigger", plan.trigger.showTrigger ? 1 : 0, 0);
+      ck("c698 small trigger count", plan.trigger.overflowCount, 0); }
+    ck("c698 chip wraps", (long long)bs::classifyStrip(
+        bs::StripKind::ChipStrip), (long long)bs::StripMode::WrapFlow);
+    ck("c698 button wraps", (long long)bs::classifyStrip(
+        bs::StripKind::ButtonStrip), (long long)bs::StripMode::WrapFlow);
+    ck("c698 switcher bounded", (long long)bs::classifyStrip(
+        bs::StripKind::SwitcherStrip),
+        (long long)bs::StripMode::BoundedOverflow);
+    ck("c698 carousel allowlisted", (long long)bs::classifyStrip(
+        bs::StripKind::NonChipCarousel),
+        (long long)bs::StripMode::AllowlistedHScroll);
+    ck("c698 allowlist sites", bs::kAllowlistedHScrollSites, 11);
+    ck("c698 migrated strips", (long long)bs::migratedStrips().size(), 3);
+    cks("c698 migrated estate", bs::migratedStrips()[0].name,
+        "estate_access_list_kinds");
+    ck("c698 estate spacing", bs::migratedStrips()[0].hSpacing, 8);
+    ck("c698 cockpit spacing", bs::migratedStrips()[1].hSpacing, 6);
+    ck("c698 cockpit pad", bs::migratedStrips()[1].padH, 8);
+    { auto s = bs::areaSearchScrollPlan();
+      ck("c698 area one scroll", s.oneVerticalScroll ? 1 : 0, 1);
+      ck("c698 area no hscroll", s.horizontalScroll ? 1 : 0, 0);
+      ck("c698 area no nested", s.nestedScroll ? 1 : 0, 0);
+      ck("c698 area filters together",
+         s.filtersScrollWithResults ? 1 : 0, 1);
+      ck("c698 area ensure visible", s.ensureVisibleTarget ? 1 : 0, 1); }
+    { auto e = bs::planElide("A very long group name", 200, 120);
+      ck("c698 elide over bound", e.elide ? 1 : 0, 1);
+      cks("c698 elide keeps name", e.accessibleName.c_str(),
+          "A very long group name");
+      cks("c698 elide tooltip", e.toolTip.c_str(),
+          "A very long group name");
+      auto f = bs::planElide("Short", 40, 120);
+      ck("c698 no elide fits", f.elide ? 1 : 0, 0);
+      ck("c698 no elide tooltip", f.toolTip.empty() ? 1 : 0, 1); }
+    { bs::Consumer c;
+      std::vector<bs::Entry> e;
+      for (int i = 0; i < 8; i++) e.push_back({"x", "N", false});
+      c.feed(bs::Surface::GroupSwitcher, e, 7, "More groups");
+      c.feed(bs::Surface::ImSwitcher, e, std::nullopt, "More");
+      ck("c698 consumer feeds", c.feeds(), 2);
+      ck("c698 consumer overflow", c.overflowShown(), 2);
+      ck("c698 consumer active inline", c.activeInline(), 1);
+      ck("c698 consumer status",
+         c.status().find("feeds=2") != std::string::npos ? 1 : 0, 1);
+      c.teardown();
+      ck("c698 consumer teardown", c.feeds() + c.overflowShown(), 0); }
+    ck("c698 ok698", bs::boundedSwitcherOk698() ? 1 : 0, 1);
+    ck("c698 cmake lists policy", countText698(slurp("CMakeLists.txt"),
+        "BoundedSwitcherOverflowPolicy.h"), 1);
+    ck("c698 stub includes policy",
+       countText698(slurp("tools/linkpoint_base_stub.cpp"),
+        "#include \"linkpoint_linux/BoundedSwitcherOverflowPolicy.h\""), 1);
+    ck("c698 harness includes policy",
+       countText698(slurp("tools/build_manifest_harness.cpp"),
+        "#include \"linkpoint_linux/BoundedSwitcherOverflowPolicy.h\""), 1);
+    ck("c698 doc exists",
+       slurp("docs/C698-BOUNDED-SWITCHER-OVERFLOW-PARAMETERS.md")
+           .empty() ? 0 : 1, 1);
+    int64_t v = 0;
+    ck("c698 abi cycle rc", lp_c698_switcher_constant(1, &v), LP_OK);
+    ck("c698 abi cycle", v, 698);
+    ck("c698 abi cap rc", lp_c698_switcher_constant(3, &v), LP_OK);
+    ck("c698 abi cap", v, 6);
+    ck("c698 abi bad", lp_c698_switcher_constant(99, &v),
+       LP_INVALID_ARGUMENT);
+    ck("c698 abi null", lp_c698_switcher_constant(0, nullptr),
+       LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c698 abi string rc", lp_c698_switcher_string(2, &str), LP_OK);
+    cks("c698 abi string val", str, "chat_switcher_dock");
+    ck("c698 abi string bad", lp_c698_switcher_string(9, &str),
+       LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c698 abi decision rc", lp_c698_switcher_decision(k, &dd), LP_OK);
+      ck("c698 abi decision", dd, 1); }
+    ck("c698 abi decision bad", lp_c698_switcher_decision(9, &dd),
+       LP_INVALID_ARGUMENT);
+    ck("c698 abi plan all",
+       lp_c698_switcher_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c698 abi plan all val", dd, 1);
+    ck("c698 abi plan missing",
+       lp_c698_switcher_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c698 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

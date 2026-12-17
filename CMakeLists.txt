@@ -276,7 +276,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/StagedSoundClearPolicy.h
         include/linkpoint_linux/AccessibleStatusPolicy.h
         include/linkpoint_linux/WearableSaveSnapshotPolicy.h
-        include/linkpoint_linux/ParcelEditDraftPolicy.h)
+        include/linkpoint_linux/ParcelEditDraftPolicy.h
+        include/linkpoint_linux/BoundedSwitcherOverflowPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
