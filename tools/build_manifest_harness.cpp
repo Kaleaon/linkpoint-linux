@@ -93,6 +93,7 @@
 #include "linkpoint_linux/OpenThreadImAnnouncerPolicy.h"
 #include "linkpoint_linux/InThreadImSwitcherPolicy.h"
 #include "linkpoint_linux/ConferenceChatAnnouncerPolicy.h"
+#include "linkpoint_linux/BiometricDismissalGatePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -11130,6 +11131,179 @@ int main() {
     ck("c708 abi plan all val", dd, 1);
     ck("c708 abi plan missing", lp_c708_confannouncer_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
     ck("c708 abi plan missing val", dd, 0);
+  }
+
+
+  {
+    namespace bg = linkpoint::biometricgate;
+    auto countText709 = [](const std::string& text, const char* needle) {
+      int n = 0; size_t pos = 0;
+      while ((pos = text.find(needle, pos)) != std::string::npos) { ++n; ++pos; }
+      return n; };
+    ck("c709 cycle", bg::kCycle, 709);
+    ck("c709 decisions", bg::kDecisions, 4);
+    cks("c709 status object", bg::kStatusObjectName, "biometric_dismissal_gate_status");
+    cks("c709 status key", bg::kStatusKey, "shell.commerce.biometric_dismissal_gate_status");
+    cks("c709 modal object", bg::kModalObjectName, "linden_payment_modal");
+    cks("c709 cancel object", bg::kCancelObjectName, "payment_cancel_button");
+    cks("c709 back object", bg::kBackObjectName, "payment_back_button");
+    cks("c709 blocked key", bg::kBlockedNoticeKey, "commerce_linden_payment_biometric_required_notice");
+    cks("c709 processing key", bg::kObjectBuyProcessingKey, "commerce_object_buy_processing");
+    // D-C709-1 guard (Android vectors)
+    bg::AttemptGuard g;
+    ck("c709 guard gen0", (long long)g.generation(), 0);
+    ck("c709 guard zero not current", g.isCurrent(0)?1:0, 0);
+    auto first = g.begin();
+    ck("c709 first current", g.isCurrent(first)?1:0, 1);
+    auto second = g.begin();
+    ck("c709 superseded dropped", g.isCurrent(first)?1:0, 0);
+    ck("c709 second current", g.isCurrent(second)?1:0, 1);
+    g.invalidate();
+    ck("c709 invalidated flag", g.invalidated()?1:0, 1);
+    ck("c709 post-invalidate dropped", g.isCurrent(second)?1:0, 0);
+    ck("c709 begin after invalidate dropped", g.isCurrent(g.begin())?1:0, 0);
+    g.invalidate();
+    ck("c709 double invalidate dropped", g.isCurrent(second)?1:0, 0);
+    // D-C709-3 Escape truth table (Android vectors + extras)
+    ck("c709 esc back+can", bg::shouldRouteEscapeToDismissHandler(bg::Key::Escape,bg::KeyType::Down,true,true)?1:0, 1);
+    ck("c709 esc locked no-back", bg::shouldRouteEscapeToDismissHandler(bg::Key::Escape,bg::KeyType::Down,false,false)?1:0, 1);
+    ck("c709 esc no-back can unrouted", bg::shouldRouteEscapeToDismissHandler(bg::Key::Escape,bg::KeyType::Down,false,true)?1:0, 0);
+    ck("c709 esc keyup unrouted", bg::shouldRouteEscapeToDismissHandler(bg::Key::Escape,bg::KeyType::Up,false,false)?1:0, 0);
+    ck("c709 esc back locked", bg::shouldRouteEscapeToDismissHandler(bg::Key::Escape,bg::KeyType::Down,true,false)?1:0, 1);
+    ck("c709 other key unrouted", bg::shouldRouteEscapeToDismissHandler(bg::Key::Other,bg::KeyType::Down,true,false)?1:0, 0);
+    ck("c709 other keyup unrouted", bg::shouldRouteEscapeToDismissHandler(bg::Key::Other,bg::KeyType::Up,false,false)?1:0, 0);
+    auto lockedProps = bg::dialogProperties(false);
+    ck("c709 locked outside", lockedProps.dismissOnClickOutside?1:0, 0);
+    ck("c709 locked back", lockedProps.dismissOnBackPress?1:0, 0);
+    auto openProps = bg::dialogProperties(true);
+    ck("c709 open outside never", openProps.dismissOnClickOutside?1:0, 0);
+    ck("c709 open back", openProps.dismissOnBackPress?1:0, 1);
+    // Blocked feedback plans
+    auto fb = bg::lindenBlockedFeedback(true, 500);
+    ck("c709 fb present", fb.present?1:0, 1);
+    cks("c709 fb key", fb.messageKey.c_str(), "commerce_linden_payment_biometric_required_notice");
+    ck("c709 fb amount", (long long)fb.amountArg, 500);
+    ck("c709 fb has amount", fb.hasAmountArg?1:0, 1);
+    ck("c709 fb polite", fb.politeLiveRegion?1:0, 1);
+    ck("c709 fb no focus theft", fb.focusTheft?1:0, 0);
+    cks("c709 fb region", fb.liveRegionObjectName.c_str(), "commerce_confirm_error_live_region");
+    ck("c709 fb amount null zero", (long long)bg::lindenBlockedFeedback(true, std::nullopt).amountArg, 0);
+    ck("c709 fb absent idle", bg::lindenBlockedFeedback(false, 500).present?1:0, 0);
+    auto ob = bg::objectBuyBlockedFeedback(true);
+    ck("c709 ob present", ob.present?1:0, 1);
+    cks("c709 ob key", ob.messageKey.c_str(), "commerce_object_buy_processing");
+    ck("c709 ob no amount", ob.hasAmountArg?1:0, 0);
+    ck("c709 ob absent idle", bg::objectBuyBlockedFeedback(false).present?1:0, 0);
+    // D-C709-2 modal gate lifecycle
+    bg::ModalGate m;
+    ck("c709 idle can dismiss", m.canDismiss()?1:0, 1);
+    ck("c709 idle back enabled", m.backEnabled()?1:0, 1);
+    ck("c709 idle cancel enabled", m.cancelEnabled()?1:0, 1);
+    ck("c709 idle confirm enabled", m.confirmEnabled()?1:0, 1);
+    auto backdrop = m.attemptDismiss(bg::DismissSource::Backdrop);
+    ck("c709 backdrop never", backdrop.dismissed?1:0, 0);
+    ck("c709 backdrop not blocked", backdrop.blocked?1:0, 0);
+    m.setEffectiveAmount(500);
+    auto attempt = m.beginAuth();
+    ck("c709 authenticating", m.authenticating()?1:0, 1);
+    ck("c709 locked canDismiss", m.canDismiss()?1:0, 0);
+    ck("c709 locked back disabled", m.backEnabled()?1:0, 0);
+    ck("c709 locked cancel disabled", m.cancelEnabled()?1:0, 0);
+    ck("c709 locked confirm disabled", m.confirmEnabled()?1:0, 0);
+    ck("c709 locked props back", m.properties().dismissOnBackPress?1:0, 0);
+    ck("c709 route escape locked", m.routeEscape(bg::Key::Escape,bg::KeyType::Down,false)?1:0, 1);
+    auto escBlocked = m.attemptDismiss(bg::DismissSource::Escape);
+    ck("c709 escape blocked", escBlocked.blocked?1:0, 1);
+    ck("c709 escape not dismissed", escBlocked.dismissed?1:0, 0);
+    ck("c709 escape routed", escBlocked.routedToHandler?1:0, 1);
+    cks("c709 escape reason", escBlocked.reason.c_str(), "biometric-authenticating");
+    ck("c709 escape fb amount", (long long)escBlocked.feedback.amountArg, 500);
+    auto closeBlocked = m.attemptDismiss(bg::DismissSource::CloseButton);
+    ck("c709 close blocked", closeBlocked.blocked?1:0, 1);
+    auto backBlocked = m.attemptDismiss(bg::DismissSource::BackButton);
+    ck("c709 back blocked", backBlocked.blocked?1:0, 1);
+    auto cancelBlocked = m.attemptDismiss(bg::DismissSource::CancelButton);
+    ck("c709 cancel blocked", cancelBlocked.blocked?1:0, 1);
+    ck("c709 blocked counter", m.blocked(), 4);
+    ck("c709 still authenticating", m.authenticating()?1:0, 1);
+    auto stale = m.onAuthResult(attempt - 1, bg::AuthResult::Succeeded);
+    ck("c709 stale dropped", stale.droppedStale?1:0, 1);
+    ck("c709 stale no transmit", stale.transmit?1:0, 0);
+    ck("c709 stale keeps flag", m.authenticating()?1:0, 1);
+    auto okCb = m.onAuthResult(attempt, bg::AuthResult::Succeeded);
+    ck("c709 current cb", okCb.current?1:0, 1);
+    ck("c709 success transmits", okCb.transmit?1:0, 1);
+    ck("c709 flag cleared", m.authenticating()?1:0, 0);
+    ck("c709 transmitted counter", m.transmitted(), 1);
+    ck("c709 unlocked after cb", m.canDismiss()?1:0, 1);
+    auto dismissed = m.attemptDismiss(bg::DismissSource::Escape);
+    ck("c709 dismiss after auth", dismissed.dismissed?1:0, 1);
+    ck("c709 dismissed flag", m.dismissed()?1:0, 1);
+    // Cancelled / failed / not-available
+    bg::ModalGate mc; auto ac = mc.beginAuth();
+    auto canc = mc.onAuthResult(ac, bg::AuthResult::Cancelled);
+    ck("c709 cancelled no transmit", canc.transmit?1:0, 0);
+    cks("c709 cancelled key", canc.errorKey.c_str(), "commerce_linden_payment_biometric_cancelled");
+    ck("c709 cancelled counter", mc.cancelled(), 1);
+    ck("c709 cancelled unlocks", mc.canDismiss()?1:0, 1);
+    bg::ModalGate mf; auto af = mf.beginAuth();
+    auto fail = mf.onAuthResult(af, bg::AuthResult::Failed, "no match");
+    cks("c709 failed key", fail.errorKey.c_str(), "commerce_linden_payment_biometric_failed");
+    cks("c709 failed detail", fail.errorDetail.c_str(), "no match");
+    ck("c709 failed counter", mf.failed(), 1);
+    bg::ModalGate mn; auto an = mn.beginAuth();
+    ck("c709 not-available transmits", mn.onAuthResult(an, bg::AuthResult::NotAvailable).transmit?1:0, 1);
+    // Superseded prompt + post-disposal success dropped
+    bg::ModalGate ms; auto a1 = ms.beginAuth(); auto a2 = ms.beginAuth();
+    ck("c709 superseded cb dropped", ms.onAuthResult(a1, bg::AuthResult::Succeeded).droppedStale?1:0, 1);
+    ck("c709 superseding cb transmits", ms.onAuthResult(a2, bg::AuthResult::Succeeded).transmit?1:0, 1);
+    bg::ModalGate md; auto ad = md.beginAuth(); md.dispose();
+    auto late = md.onAuthResult(ad, bg::AuthResult::Succeeded);
+    ck("c709 post-dispose dropped", late.droppedStale?1:0, 1);
+    ck("c709 post-dispose no transmit", late.transmit?1:0, 0);
+    ck("c709 stale counter", md.staleDropped(), 1);
+    bg::ModalGate mx; auto ax = mx.beginAuth(); mx.dismiss();
+    ck("c709 post-dismiss dropped", mx.onAuthResult(ax, bg::AuthResult::Succeeded).droppedStale?1:0, 1);
+    // Submitting composition (c701) + ObjectBuy feedback
+    bg::ModalGate msub; msub.setSubmitting(true);
+    ck("c709 submitting locked", msub.canDismiss()?1:0, 0);
+    auto subBlocked = msub.attemptDismiss(bg::DismissSource::Escape);
+    cks("c709 submitting reason", subBlocked.reason.c_str(), "submission-in-flight");
+    cks("c709 submitting fb key", subBlocked.feedback.messageKey.c_str(), "commerce_object_buy_processing");
+    // Consumer / status / teardown
+    bg::Consumer cons;
+    cons.gate().setEffectiveAmount(10);
+    cons.gate().beginAuth();
+    cons.gate().attemptDismiss(bg::DismissSource::Escape);
+    ck("c709 consumer status key", cons.status().find("shell.commerce.biometric_dismissal_gate_status")!=std::string::npos?1:0, 1);
+    cons.teardown();
+    ck("c709 teardown counters", cons.gate().blocked()+cons.gate().transmitted()+cons.gate().staleDropped(), 0);
+    ck("c709 teardown idle", cons.gate().authenticating()?1:0, 0);
+    ck("c709 ok709", bg::biometricGateOk709()?1:0, 1);
+    ck("c709 cmake lists policy", countText709(slurp("CMakeLists.txt"), "BiometricDismissalGatePolicy.h"), 1);
+    ck("c709 stub includes policy", countText709(slurp("tools/linkpoint_base_stub.cpp"), "#include \"linkpoint_linux/BiometricDismissalGatePolicy.h\""), 1);
+    ck("c709 harness includes policy", countText709(slurp("tools/build_manifest_harness.cpp"), "#include \"linkpoint_linux/BiometricDismissalGatePolicy.h\""), 1);
+    ck("c709 doc exists", slurp("docs/C709-BIOMETRIC-DISMISSAL-GATE-PARAMETERS.md").empty()?0:1, 1);
+    int64_t v = 0;
+    ck("c709 abi cycle rc", lp_c709_biogate_constant(1,&v), LP_OK);
+    ck("c709 abi cycle", v, 709);
+    ck("c709 abi decisions rc", lp_c709_biogate_constant(2,&v), LP_OK);
+    ck("c709 abi decisions", v, 4);
+    ck("c709 abi bad", lp_c709_biogate_constant(99,&v), LP_INVALID_ARGUMENT);
+    ck("c709 abi null", lp_c709_biogate_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str = nullptr;
+    ck("c709 abi string rc", lp_c709_biogate_string(2,&str), LP_OK);
+    cks("c709 abi string val", str, "biometric_dismissal_gate_status");
+    ck("c709 abi string bad", lp_c709_biogate_string(9,&str), LP_INVALID_ARGUMENT);
+    int32_t dd = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c709 abi decision rc", lp_c709_biogate_decision(k,&dd), LP_OK);
+      ck("c709 abi decision", dd, 1); }
+    ck("c709 abi decision bad", lp_c709_biogate_decision(9,&dd), LP_INVALID_ARGUMENT);
+    ck("c709 abi plan all", lp_c709_biogate_plan(1,1,1,1,1,1,1,1,1,1,&dd), LP_OK);
+    ck("c709 abi plan all val", dd, 1);
+    ck("c709 abi plan missing", lp_c709_biogate_plan(1,1,1,1,1,1,1,1,1,0,&dd), LP_OK);
+    ck("c709 abi plan missing val", dd, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
