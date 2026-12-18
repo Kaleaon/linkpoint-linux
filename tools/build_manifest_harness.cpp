@@ -125,6 +125,7 @@
 #include "linkpoint_linux/OutboundChatQueuePolicy.h"
 #include "linkpoint_linux/HttpDeadlinePolicy.h"
 #include "linkpoint_linux/RlvaTouchDistancePolicy.h"
+#include "linkpoint_linux/KeywordAlertCuePolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -15851,6 +15852,139 @@ int main() {
     ck("c748 after teardown no distance", after.hasDistance ? 1 : 0, 0);
     ck("c748 after teardown blocked", after.blocked ? 1 : 0, 1);
     ck("c748 after teardown uncounted", (long long)(p.known()+p.zero()+p.unknown()), 0);
+  }
+
+
+  { /* c750 keyword-alert cue + preview segmentation */
+    namespace kc = linkpoint::keywordcue;
+    ck("c750 ok750", kc::keywordCueOk750() ? 1 : 0, 1);
+    ck("c750 cycle", kc::kCycle, 750);
+    ck("c750 decisions", kc::kDecisions, 4);
+    cks("c750 effect", kc::kEffectName, "keyword_alert");
+    cks("c750 status obj", kc::kStatusObjectName, "keyword_alert_cue_status");
+    cks("c750 status key", kc::kStatusKey, "shell.sound.keyword_alert_cue_status");
+    /* D-C750-1 scope mapping (Apple 1512 vectors) */
+    ck("c750 scope local", (int)kc::scopeFor(kc::ChatEvent::kLocal, false), 0);
+    ck("c750 scope local group flag ignored", (int)kc::scopeFor(kc::ChatEvent::kLocal, true), 0);
+    ck("c750 scope private im", (int)kc::scopeFor(kc::ChatEvent::kIm, false), 1);
+    ck("c750 scope group im", (int)kc::scopeFor(kc::ChatEvent::kIm, true), 2);
+    ck("c750 scope object unwatched", (int)kc::scopeFor(kc::ChatEvent::kObjectIm, false), -1);
+    ck("c750 scope object group unwatched", (int)kc::scopeFor(kc::ChatEvent::kObjectIm, true), -1);
+    ck("c750 scope system unwatched", (int)kc::scopeFor(kc::ChatEvent::kSystem, true), -1);
+    ck("c750 scope invalid refused", (int)kc::scopeFor((kc::ChatEvent)99, false), -1);
+    ck("c750 scope negative refused", (int)kc::scopeFor((kc::ChatEvent)-2, false), -1);
+    /* D-C750-2 entry decision */
+    kc::Entry e; e.matched = true;
+    ck("c750 matched local cues keyword", (int)kc::cueFor(e), 2);
+    e.matched = false;
+    ck("c750 unmatched keeps plain", (int)kc::cueFor(e), 1);
+    e.matched = true; e.outgoing = true;
+    ck("c750 outgoing silent", (int)kc::cueFor(e), 0);
+    e.outgoing = false; e.history = true;
+    ck("c750 history silent", (int)kc::cueFor(e), 0);
+    e.history = false; e.suppressed = true;
+    ck("c750 suppressed silent", (int)kc::cueFor(e), 0);
+    e.suppressed = false; e.event = kc::ChatEvent::kObjectIm;
+    ck("c750 object matched silent", (int)kc::cueFor(e), 0);
+    e.event = kc::ChatEvent::kSystem;
+    ck("c750 system matched silent", (int)kc::cueFor(e), 0);
+    e.event = kc::ChatEvent::kIm; e.isGroupSession = true;
+    ck("c750 group matched cues", (int)kc::cueFor(e), 2);
+    e.isGroupSession = false;
+    ck("c750 private matched cues", (int)kc::cueFor(e), 2);
+    e.matched = false; e.outgoing = true;
+    ck("c750 unmatched outgoing silent not plain", (int)kc::cueFor(e), 0);
+    /* D-C750-3 preview segmentation (Apple 1513 vectors) */
+    auto seg = kc::segments("the event tonight", {{4, 9}});
+    ck("c750 seg count", (long long)seg.size(), 3);
+    cks("c750 seg plain head", seg[0].text.c_str(), "the ");
+    ck("c750 seg head plain", seg[0].isMatch ? 1 : 0, 0);
+    cks("c750 seg match", seg[1].text.c_str(), "event");
+    ck("c750 seg match flag", seg[1].isMatch ? 1 : 0, 1);
+    cks("c750 seg tail", seg[2].text.c_str(), " tonight");
+    ck("c750 seg tail plain", seg[2].isMatch ? 1 : 0, 0);
+    auto plain = kc::segments("plain", {});
+    ck("c750 seg no spans count", (long long)plain.size(), 1);
+    cks("c750 seg no spans text", plain[0].text.c_str(), "plain");
+    ck("c750 seg no spans plain", plain[0].isMatch ? 1 : 0, 0);
+    ck("c750 seg empty text", (long long)kc::segments("", {{0, 3}}).size(), 0);
+    auto ovl = kc::segments("abcdef", {{4, 99}, {1, 5}, {-3, 1}});
+    ck("c750 seg overlap count", (long long)ovl.size(), 3);
+    cks("c750 seg overlap a", ovl[0].text.c_str(), "a");
+    cks("c750 seg overlap bcde", ovl[1].text.c_str(), "bcde");
+    cks("c750 seg overlap f", ovl[2].text.c_str(), "f");
+    ck("c750 seg overlap all match",
+       (ovl[0].isMatch && ovl[1].isMatch && ovl[2].isMatch) ? 1 : 0, 1);
+    auto degen = kc::segments("abc", {{2, 2}, {5, 9}, {-9, -1}, {1, 0}});
+    ck("c750 seg degenerate count", (long long)degen.size(), 1);
+    cks("c750 seg degenerate plain", degen[0].text.c_str(), "abc");
+    auto whole = kc::segments("abc", {{0, 3}});
+    ck("c750 seg whole count", (long long)whole.size(), 1);
+    ck("c750 seg whole match", whole[0].isMatch ? 1 : 0, 1);
+    auto adj = kc::segments("abcd", {{2, 4}, {0, 2}});
+    ck("c750 seg adjacent count", (long long)adj.size(), 2);
+    cks("c750 seg adjacent first", adj[0].text.c_str(), "ab");
+    cks("c750 seg adjacent second", adj[1].text.c_str(), "cd");
+    /* D-C750-4 policy counters + matcher cache */
+    kc::Policy p;
+    kc::Entry m; m.matched = true;
+    ck("c750 policy cue", (int)p.onEntry(m), 2);
+    m.matched = false;
+    ck("c750 policy plain", (int)p.onEntry(m), 1);
+    m.event = kc::ChatEvent::kObjectIm; m.matched = true;
+    ck("c750 policy unwatched", (int)p.onEntry(m), 0);
+    m.event = kc::ChatEvent::kLocal; m.suppressed = true;
+    ck("c750 policy suppressed", (int)p.onEntry(m), 0);
+    ck("c750 counter cued", (long long)p.cued(), 1);
+    ck("c750 counter plain", (long long)p.plain(), 1);
+    ck("c750 counter unwatched", (long long)p.unwatched(), 1);
+    ck("c750 counter suppressed", (long long)p.suppressed(), 1);
+    ck("c750 cache first compile", p.matcherNeedsRecompile("cfg1", "Kal") ? 1 : 0, 1);
+    ck("c750 cache hit", p.matcherNeedsRecompile("cfg1", "Kal") ? 1 : 0, 0);
+    ck("c750 cache config change", p.matcherNeedsRecompile("cfg2", "Kal") ? 1 : 0, 1);
+    ck("c750 cache avatar change", p.matcherNeedsRecompile("cfg2", "Other") ? 1 : 0, 1);
+    ck("c750 counter recompiles", (long long)p.recompiles(), 3);
+    ck("c750 cache valid", p.cacheValid() ? 1 : 0, 1);
+    p.reset();
+    ck("c750 logout clears cache", p.cacheValid() ? 1 : 0, 0);
+    ck("c750 after logout recompiles", p.matcherNeedsRecompile("cfg2", "Other") ? 1 : 0, 1);
+    cks("c750 status live", p.status().c_str(), "shell.sound.keyword_alert_cue_status");
+    /* ABI surface */
+    int64_t v750 = 0;
+    ck("c750 abi const rc", lp_c750_keywordcue_constant(0, &v750), LP_OK);
+    ck("c750 abi const", (long long)v750, 1);
+    ck("c750 abi cycle rc", lp_c750_keywordcue_constant(1, &v750), LP_OK);
+    ck("c750 abi cycle", (long long)v750, 750);
+    ck("c750 abi decisions rc", lp_c750_keywordcue_constant(2, &v750), LP_OK);
+    ck("c750 abi decisions", (long long)v750, 4);
+    ck("c750 abi scopes rc", lp_c750_keywordcue_constant(3, &v750), LP_OK);
+    ck("c750 abi scopes", (long long)v750, 3);
+    ck("c750 abi bad", lp_c750_keywordcue_constant(99, &v750), LP_INVALID_ARGUMENT);
+    ck("c750 abi null", lp_c750_keywordcue_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str750 = nullptr;
+    ck("c750 abi string rc", lp_c750_keywordcue_string(2, &str750), LP_OK);
+    cks("c750 abi string val", str750, "keyword_alert_cue_status");
+    ck("c750 abi string bad", lp_c750_keywordcue_string(9, &str750), LP_INVALID_ARGUMENT);
+    int32_t dd750 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c750 abi decision rc", lp_c750_keywordcue_decision(k, &dd750), LP_OK);
+      ck("c750 abi decision", dd750, 1); }
+    ck("c750 abi decision bad", lp_c750_keywordcue_decision(9, &dd750), LP_INVALID_ARGUMENT);
+    ck("c750 abi plan all", lp_c750_keywordcue_plan(1,1,1,1,1,1,1,1,1,1,&dd750), LP_OK);
+    ck("c750 abi plan all val", dd750, 1);
+    ck("c750 abi plan missing", lp_c750_keywordcue_plan(1,1,1,1,1,1,1,1,1,0,&dd750), LP_OK);
+    ck("c750 abi plan missing val", dd750, 0);
+    p.teardown();
+    ck("c750 teardown counters",
+       (long long)(p.cued()+p.plain()+p.unwatched()+p.suppressed()+p.recompiles()), 0);
+    ck("c750 torn down", p.tornDown() ? 1 : 0, 1);
+    cks("c750 status torn", p.status().c_str(), "torn_down");
+    kc::Entry after; after.matched = true;
+    ck("c750 after teardown silent", (int)p.onEntry(after), 0);
+    ck("c750 after teardown no recompile",
+       p.matcherNeedsRecompile("cfg9", "Kal") ? 1 : 0, 0);
+    ck("c750 after teardown uncounted",
+       (long long)(p.cued()+p.plain()+p.unwatched()+p.suppressed()), 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
