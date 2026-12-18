@@ -131,6 +131,7 @@
 #include "linkpoint_linux/GestureMergeLoadedPolicy.h"
 #include "linkpoint_linux/StreamMetaStalePolicy.h"
 #include "linkpoint_linux/NotecardEmbeddedMarkerPolicy.h"
+#include "linkpoint_linux/TypingPeerExpiryPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -16810,6 +16811,285 @@ int main() {
        p.onAppend(orphanBody, {}, added, &out) ? 1 : 0, 0);
     ck("c757 after teardown uncounted",
        (long long)p.appended(), 0);
+  }
+
+
+  { /* c758 inbound IM typing expiry (Android 55f6db85) */
+    namespace tp = linkpoint::typingpeer;
+    const std::string peer =
+        "11111111-1111-4111-8111-111111111111";
+    const std::string other =
+        "22222222-2222-4222-8222-222222222222";
+    const std::string self =
+        "99999999-9999-4999-8999-999999999999";
+    ck("c758 ok758", tp::typingPeerOk758() ? 1 : 0, 1);
+    ck("c758 cycle", tp::kCycle, 758);
+    ck("c758 decisions", tp::kDecisions, 4);
+    ck("c758 timeout", (long long)tp::kTimeoutMs, 20000);
+    cks("c758 status obj", tp::kStatusObjectName,
+        "typing_peer_status");
+    cks("c758 status key", tp::kStatusKey,
+        "shell.chat.typing_peer_status");
+    /* D-C758-1 deadline + expiry boundary (Android vectors) */
+    tp::Tracker t;
+    auto r = t.noteSignal(peer, self, tp::Signal::kStart,
+                          false, false, 1000);
+    ck("c758 start outcome",
+       r.outcome == tp::Outcome::kStarted ? 1 : 0, 1);
+    ck("c758 start changed", r.changed ? 1 : 0, 1);
+    ck("c758 start deadline", (long long)r.deadlineMs, 21000);
+    ck("c758 start delay", (long long)r.delayMs, 20000);
+    ck("c758 start peers",
+       r.peers.size() == 1 && r.peers[0] == peer ? 1 : 0, 1);
+    ck("c758 isTyping", t.isTyping(peer) ? 1 : 0, 1);
+    ck("c758 deadlineFor",
+       (long long)t.deadlineFor(peer).value_or(-1), 21000);
+    ck("c758 nextDeadline",
+       (long long)t.nextDeadline().value_or(-1), 21000);
+    r = t.expireDue(20999);
+    ck("c758 expire early none",
+       r.expired.empty() && !r.changed ? 1 : 0, 1);
+    ck("c758 expire early outcome",
+       r.outcome == tp::Outcome::kUnchanged ? 1 : 0, 1);
+    ck("c758 expire early delay", (long long)r.delayMs, 1);
+    r = t.expireDue(21000);
+    ck("c758 expire at deadline",
+       r.expired.size() == 1 && r.expired[0] == peer &&
+               r.changed ? 1 : 0, 1);
+    ck("c758 expire outcome",
+       r.outcome == tp::Outcome::kExpired ? 1 : 0, 1);
+    ck("c758 expired gone", t.isTyping(peer) ? 1 : 0, 0);
+    r = t.expireDue(99000);
+    ck("c758 expire never twice", r.expired.empty() ? 1 : 0, 1);
+    /* repeated start refreshes, membership unchanged */
+    t.noteSignal(peer, self, tp::Signal::kStart, false,
+                 false, 0);
+    r = t.noteSignal(peer, self, tp::Signal::kStart, false,
+                     false, 15000);
+    ck("c758 refresh outcome",
+       r.outcome == tp::Outcome::kRefreshed ? 1 : 0, 1);
+    ck("c758 refresh flags",
+       r.refreshed && !r.changed ? 1 : 0, 1);
+    ck("c758 refresh deadline", (long long)r.deadlineMs, 35000);
+    ck("c758 refresh survives old",
+       t.expireDue(20000).expired.empty() ? 1 : 0, 1);
+    ck("c758 refresh expires new",
+       t.expireDue(35000).expired.size() == 1 ? 1 : 0, 1);
+    /* stop + delivered message clear; unknown is identity */
+    t.noteSignal(peer, self, tp::Signal::kStart, false,
+                 false, 0);
+    r = t.noteSignal(peer, self, tp::Signal::kStop, false,
+                     false, 10);
+    ck("c758 stop clears",
+       r.changed && r.outcome == tp::Outcome::kStopped &&
+               !t.isTyping(peer) ? 1 : 0, 1);
+    ck("c758 stop no expiry",
+       t.expireDue(99000).expired.empty() ? 1 : 0, 1);
+    t.noteSignal(peer, self, tp::Signal::kStart, false,
+                 false, 0);
+    r = t.noteSignal(peer, self, tp::Signal::kMessage,
+                     false, false, 10);
+    ck("c758 message clears",
+       r.changed && !t.isTyping(peer) ? 1 : 0, 1);
+    r = t.noteSignal(peer, self, tp::Signal::kStop, false,
+                     false, 20);
+    ck("c758 unknown stop identity",
+       !r.changed &&
+               r.outcome == tp::Outcome::kUnchanged ? 1 : 0, 1);
+    /* peers expire independently, snapshot sorted */
+    t.noteSignal(other, self, tp::Signal::kStart, false,
+                 false, 10000);
+    t.noteSignal(peer, self, tp::Signal::kStart, false,
+                 false, 0);
+    ck("c758 peers sorted",
+       t.peers().size() == 2 && t.peers()[0] == peer &&
+               t.peers()[1] == other ? 1 : 0, 1);
+    r = t.expireDue(20000);
+    ck("c758 independent expiry",
+       r.expired.size() == 1 && r.expired[0] == peer &&
+               t.isTyping(other) ? 1 : 0, 1);
+    ck("c758 next after expiry",
+       (long long)t.nextDeadline().value_or(-1), 30000);
+    /* D-C758-2 gating exact */
+    tp::Tracker g;
+    r = g.noteSignal(peer, self, tp::Signal::kStart, true,
+                     false, 0);
+    ck("c758 group start ignored",
+       r.outcome == tp::Outcome::kIgnored &&
+               !g.isTyping(peer) ? 1 : 0, 1);
+    r = g.noteSignal(peer, self, tp::Signal::kStart, false,
+                     true, 0);
+    ck("c758 offline start ignored",
+       r.outcome == tp::Outcome::kIgnored &&
+               !g.isTyping(peer) ? 1 : 0, 1);
+    r = g.noteSignal(self, self, tp::Signal::kStart, false,
+                     false, 0);
+    ck("c758 self ignored",
+       r.outcome == tp::Outcome::kIgnored &&
+               g.size() == 0 ? 1 : 0, 1);
+    r = g.noteSignal(tp::kNullUuid, self, tp::Signal::kStart,
+                     false, false, 0);
+    ck("c758 null ignored",
+       r.outcome == tp::Outcome::kIgnored &&
+               g.size() == 0 ? 1 : 0, 1);
+    r = g.noteSignal("  ", self, tp::Signal::kStart, false,
+                     false, 0);
+    ck("c758 blank ignored",
+       r.outcome == tp::Outcome::kIgnored &&
+               g.size() == 0 ? 1 : 0, 1);
+    g.noteSignal(peer, self, tp::Signal::kStart, false,
+                 false, 0);
+    r = g.noteSignal(peer, self, tp::Signal::kStop, true,
+                     false, 10);
+    ck("c758 group stop ignored",
+       r.outcome == tp::Outcome::kIgnored &&
+               g.isTyping(peer) ? 1 : 0, 1);
+    r = g.noteSignal(peer, self, tp::Signal::kMessage, true,
+                     false, 10);
+    ck("c758 group message ignored",
+       r.outcome == tp::Outcome::kIgnored &&
+               g.isTyping(peer) ? 1 : 0, 1);
+    r = g.noteSignal(peer, self, tp::Signal::kStop, false,
+                     true, 10);
+    ck("c758 offline stop clears",
+       r.changed && !g.isTyping(peer) ? 1 : 0, 1);
+    /* trimmed id is the same peer */
+    g.noteSignal(" " + peer + " ", self, tp::Signal::kStart,
+                 false, false, 0);
+    ck("c758 trimmed id typing", g.isTyping(peer) ? 1 : 0, 1);
+    ck("c758 trimmed snapshot",
+       g.peers().size() == 1 && g.peers()[0] == peer ? 1 : 0,
+       1);
+    /* D-C758-3 clear + stale generation refused */
+    tp::Tracker c;
+    auto a = c.noteSignal(peer, self, tp::Signal::kStart,
+                          false, false, 0);
+    c.noteSignal(other, self, tp::Signal::kStart, false,
+                 false, 0);
+    r = c.clear();
+    ck("c758 clear outcome",
+       r.outcome == tp::Outcome::kCleared ? 1 : 0, 1);
+    ck("c758 clear count", (long long)r.clearedCount, 2);
+    ck("c758 clear changed", r.changed ? 1 : 0, 1);
+    ck("c758 clear empty", (long long)c.size(), 0);
+    ck("c758 clear generation bumped",
+       r.generation == a.generation + 1 ? 1 : 0, 1);
+    c.noteSignal(peer, self, tp::Signal::kStart, false,
+                 false, 5000);
+    r = c.expireDue(99999, a.generation);
+    ck("c758 stale timer refused",
+       r.outcome == tp::Outcome::kIgnored &&
+               c.isTyping(peer) ? 1 : 0, 1);
+    ck("c758 fresh expiry works",
+       c.expireDue(25000).expired.size() == 1 ? 1 : 0, 1);
+    r = c.clear();
+    ck("c758 clear empty unchanged",
+       !r.changed && r.clearedCount == 0 ? 1 : 0, 1);
+    /* overflow saturates, custom timeout clamps */
+    tp::Tracker big;
+    r = big.noteSignal(peer, self, tp::Signal::kStart,
+                       false, false, INT64_MAX - 5);
+    ck("c758 deadline saturates",
+       r.deadlineMs == INT64_MAX ? 1 : 0, 1);
+    tp::Tracker tiny(0);
+    ck("c758 timeout clamped", (long long)tiny.timeoutMs(), 1);
+    r = tiny.noteSignal(peer, self, tp::Signal::kStart,
+                        false, false, 100);
+    ck("c758 tiny deadline", (long long)r.deadlineMs, 101);
+    /* D-C758-4 policy counters */
+    tp::Policy p; tp::Result out;
+    ck("c758 policy start",
+       p.onSignal(peer, self, tp::Signal::kStart, false,
+                  false, 0, &out) ? 1 : 0, 1);
+    ck("c758 policy refresh",
+       p.onSignal(peer, self, tp::Signal::kStart, false,
+                  false, 5000, &out) ? 1 : 0, 1);
+    ck("c758 policy group ignored",
+       p.onSignal(other, self, tp::Signal::kStart, true,
+                  false, 0, &out) ? 1 : 0, 1);
+    ck("c758 policy expire early",
+       p.onExpire(20000, out.generation, &out) ? 1 : 0, 1);
+    ck("c758 policy expire due",
+       p.onExpire(25000, out.generation, &out) ? 1 : 0, 1);
+    ck("c758 policy start2",
+       p.onSignal(other, self, tp::Signal::kStart, false,
+                  false, 0, &out) ? 1 : 0, 1);
+    ck("c758 policy stop",
+       p.onSignal(other, self, tp::Signal::kStop, false,
+                  false, 1, &out) ? 1 : 0, 1);
+    ck("c758 policy start3",
+       p.onSignal(peer, self, tp::Signal::kStart, false,
+                  false, 0, &out) ? 1 : 0, 1);
+    ck("c758 policy clear", p.onClear(&out) ? 1 : 0, 1);
+    ck("c758 counter started", (long long)p.started(), 3);
+    ck("c758 counter refreshed", (long long)p.refreshed(), 1);
+    ck("c758 counter stopped", (long long)p.stopped(), 1);
+    ck("c758 counter expired", (long long)p.expired(), 1);
+    ck("c758 counter ignored", (long long)p.ignored(), 1);
+    ck("c758 counter cleared", (long long)p.cleared(), 1);
+    ck("c758 counter unchanged", (long long)p.unchanged(), 2);
+    ck("c758 policy null out",
+       p.onSignal(peer, self, tp::Signal::kStart, false,
+                  false, 0, nullptr) ? 1 : 0, 0);
+    cks("c758 status live", p.status().c_str(),
+        "shell.chat.typing_peer_status");
+    ck("c758 not torn down", p.tornDown() ? 1 : 0, 0);
+    /* ABI surface */
+    int64_t v758 = 0;
+    ck("c758 abi const rc",
+       lp_c758_typingpeer_constant(0, &v758), LP_OK);
+    ck("c758 abi const", (long long)v758, 1);
+    ck("c758 abi cycle rc",
+       lp_c758_typingpeer_constant(1, &v758), LP_OK);
+    ck("c758 abi cycle", (long long)v758, 758);
+    ck("c758 abi decisions rc",
+       lp_c758_typingpeer_constant(2, &v758), LP_OK);
+    ck("c758 abi decisions", (long long)v758, 4);
+    ck("c758 abi timeout rc",
+       lp_c758_typingpeer_constant(3, &v758), LP_OK);
+    ck("c758 abi timeout", (long long)v758, 20000);
+    ck("c758 abi bad", lp_c758_typingpeer_constant(99, &v758),
+       LP_INVALID_ARGUMENT);
+    ck("c758 abi null",
+       lp_c758_typingpeer_constant(0, nullptr),
+       LP_INVALID_ARGUMENT);
+    const char* str758 = nullptr;
+    ck("c758 abi string rc",
+       lp_c758_typingpeer_string(2, &str758), LP_OK);
+    cks("c758 abi string val", str758, "typing_peer_status");
+    ck("c758 abi string bad",
+       lp_c758_typingpeer_string(9, &str758),
+       LP_INVALID_ARGUMENT);
+    int32_t dd758 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c758 abi decision rc",
+         lp_c758_typingpeer_decision(k, &dd758), LP_OK);
+      ck("c758 abi decision", dd758, 1); }
+    ck("c758 abi decision bad",
+       lp_c758_typingpeer_decision(9, &dd758),
+       LP_INVALID_ARGUMENT);
+    ck("c758 abi plan all",
+       lp_c758_typingpeer_plan(1,1,1,1,1,1,1,1,1,1,&dd758),
+       LP_OK);
+    ck("c758 abi plan all val", dd758, 1);
+    ck("c758 abi plan missing",
+       lp_c758_typingpeer_plan(1,1,1,1,1,1,1,1,1,0,&dd758),
+       LP_OK);
+    ck("c758 abi plan missing val", dd758, 0);
+    p.teardown();
+    ck("c758 teardown counters",
+       (long long)(p.started() + p.refreshed() + p.stopped() +
+                   p.expired() + p.ignored() + p.cleared() +
+                   p.unchanged()), 0);
+    ck("c758 teardown tracker empty",
+       (long long)p.tracker().size(), 0);
+    ck("c758 torn down", p.tornDown() ? 1 : 0, 1);
+    cks("c758 status torn", p.status().c_str(), "torn_down");
+    ck("c758 after teardown refuses",
+       p.onSignal(peer, self, tp::Signal::kStart, false,
+                  false, 0, &out) ? 1 : 0, 0);
+    ck("c758 after teardown uncounted",
+       (long long)p.started(), 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
