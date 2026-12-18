@@ -116,6 +116,7 @@
 #include "linkpoint_linux/BiometricFailureAnnouncePolicy.h"
 #include "linkpoint_linux/RlvaTelemetryRegionPolicy.h"
 #include "linkpoint_linux/LocalizationLintPolicy.h"
+#include "linkpoint_linux/RegionHandoffPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -14799,6 +14800,132 @@ int main() {
     ck("c734 torn down", cons734.tornDown() ? 1 : 0, 1);
     cks("c734 status torn", cons734.status().c_str(), "torn_down");
     ck("c734 audit after teardown clean-empty", cons734.audit({iDead}).clean() ? 1 : 0, 1);
+  }
+
+  { namespace rh = linkpoint::regionhandoff;
+    ck("c735 ok735", rh::regionHandoffOk735() ? 1 : 0, 1);
+    ck("c735 cycle", rh::kCycle, 735);
+    ck("c735 decisions", rh::kDecisions, 4);
+    ck("c735 key fields", rh::kKeyFields, 3);
+    cks("c735 status obj", rh::kStatusObjectName, "region_handoff_status");
+    cks("c735 status key", rh::kStatusKey, "shell.region.handoff_status");
+    cks("c735 summary key", rh::kSummaryKey, "shell.region.handoff_summary");
+    rh::Destination a{"10.0.0.1", 9000, "seed-a"};
+    rh::Destination b{"10.0.0.2", 9000, "seed-b"};
+    rh::Destination c{"10.0.0.3", 9001, "seed-c"};
+    ck("c735 valid a", a.valid() ? 1 : 0, 1);
+    ck("c735 self equal", a == a ? 1 : 0, 1);
+    ck("c735 diff ip", a != b ? 1 : 0, 1);
+    rh::Destination aSeed2 = a; aSeed2.seedCapability = "seed-a2";
+    ck("c735 diff seed diff dest", a != aSeed2 ? 1 : 0, 1);
+    rh::Destination aPort2 = a; aPort2.port = 9001;
+    ck("c735 diff port diff dest", a != aPort2 ? 1 : 0, 1);
+    ck("c735 empty ip invalid", rh::Destination{"", 9000, "s"}.valid() ? 1 : 0, 0);
+    ck("c735 port0 invalid", rh::Destination{"10.0.0.1", 0, "s"}.valid() ? 1 : 0, 0);
+    ck("c735 empty seed invalid", rh::Destination{"10.0.0.1", 9000, ""}.valid() ? 1 : 0, 0);
+    /* D-C735-2 truth table */
+    ck("c735 idle new starts", rh::decide(a, std::nullopt, b).verdict == rh::Verdict::Start ? 1 : 0, 1);
+    ck("c735 idle new no prior", rh::decide(a, std::nullopt, b).cancelsPrior() ? 1 : 0, 0);
+    ck("c735 idle new consumes seed", rh::decide(a, std::nullopt, b).consumeSeed() ? 1 : 0, 1);
+    ck("c735 active idle suppressed", rh::decide(a, std::nullopt, a).verdict == rh::Verdict::SuppressAlreadyActive ? 1 : 0, 1);
+    ck("c735 active idle no seed", rh::decide(a, std::nullopt, a).consumeSeed() ? 1 : 0, 0);
+    ck("c735 inflight dup suppressed", rh::decide(a, b, b).verdict == rh::Verdict::SuppressInFlight ? 1 : 0, 1);
+    ck("c735 inflight dup no seed", rh::decide(a, b, b).consumeSeed() ? 1 : 0, 0);
+    ck("c735 inflight dup no cancel", rh::decide(a, b, b).cancelsPrior() ? 1 : 0, 0);
+    auto back735 = rh::decide(a, b, a);
+    ck("c735 cross-back starts", back735.verdict == rh::Verdict::StartCrossBack ? 1 : 0, 1);
+    ck("c735 cross-back started", back735.started() ? 1 : 0, 1);
+    ck("c735 cross-back cancels b", back735.cancelledPrior && *back735.cancelledPrior == b ? 1 : 0, 1);
+    ck("c735 cross-back consumes seed", back735.consumeSeed() ? 1 : 0, 1);
+    auto third735 = rh::decide(a, b, c);
+    ck("c735 third starts", third735.verdict == rh::Verdict::Start ? 1 : 0, 1);
+    ck("c735 third cancels b", third735.cancelledPrior && *third735.cancelledPrior == b ? 1 : 0, 1);
+    ck("c735 no active starts", rh::decide(std::nullopt, std::nullopt, a).verdict == rh::Verdict::Start ? 1 : 0, 1);
+    ck("c735 invalid refused", rh::decide(a, std::nullopt, rh::Destination{"", 0, ""}).verdict == rh::Verdict::RefuseInvalid ? 1 : 0, 1);
+    ck("c735 invalid no seed", rh::decide(a, b, rh::Destination{"10.0.0.9", 9000, ""}).consumeSeed() ? 1 : 0, 0);
+    /* D-C735-3 lifecycle: origin scenario */
+    rh::Coordinator coord735;
+    coord735.setActive(a);
+    ck("c735 coord active a", coord735.active() && *coord735.active() == a ? 1 : 0, 1);
+    auto first735 = coord735.submit(b);
+    ck("c735 first started", first735.started() ? 1 : 0, 1);
+    ck("c735 first gen", (long long)first735.generation, 1);
+    ck("c735 inflight b", coord735.inFlight() && *coord735.inFlight() == b ? 1 : 0, 1);
+    auto dup735 = coord735.submit(b);
+    ck("c735 dup suppressed", dup735.verdict == rh::Verdict::SuppressInFlight ? 1 : 0, 1);
+    ck("c735 dup gen zero", (long long)dup735.generation, 0);
+    auto cross735 = coord735.submit(a);
+    ck("c735 cross verdict", cross735.verdict == rh::Verdict::StartCrossBack ? 1 : 0, 1);
+    ck("c735 cross cancelled b", cross735.cancelledPrior && *cross735.cancelledPrior == b ? 1 : 0, 1);
+    ck("c735 cross gen", (long long)cross735.generation, 2);
+    ck("c735 inflight now a", coord735.inFlight() && *coord735.inFlight() == a ? 1 : 0, 1);
+    ck("c735 stale first ignored", coord735.complete(first735.generation, true) ? 1 : 0, 0);
+    ck("c735 stale counted", (long long)coord735.stale(), 1);
+    ck("c735 inflight survives stale", coord735.inFlight() && *coord735.inFlight() == a ? 1 : 0, 1);
+    ck("c735 cross completes", coord735.complete(cross735.generation, true) ? 1 : 0, 1);
+    ck("c735 active back to a", coord735.active() && *coord735.active() == a ? 1 : 0, 1);
+    ck("c735 inflight cleared", coord735.inFlight() ? 1 : 0, 0);
+    auto dupAfter735 = coord735.submit(a);
+    ck("c735 dup after complete active", dupAfter735.verdict == rh::Verdict::SuppressAlreadyActive ? 1 : 0, 1);
+    ck("c735 started count", (long long)coord735.started(), 2);
+    ck("c735 suppressed count", (long long)coord735.suppressed(), 2);
+    ck("c735 crossback count", (long long)coord735.crossBack(), 1);
+    ck("c735 cancelled count", (long long)coord735.cancelled(), 1);
+    ck("c735 completed count", (long long)coord735.completed(), 1);
+    /* failure keeps active, retry proceeds */
+    auto fail735 = coord735.submit(b);
+    ck("c735 retry-to-b starts", fail735.started() ? 1 : 0, 1);
+    ck("c735 fail settles", coord735.fail(fail735.generation) ? 1 : 0, 1);
+    ck("c735 active kept on fail", coord735.active() && *coord735.active() == a ? 1 : 0, 1);
+    ck("c735 failed count", (long long)coord735.failed(), 1);
+    auto retry735 = coord735.submit(b);
+    ck("c735 retry after fail starts", retry735.started() ? 1 : 0, 1);
+    ck("c735 retry completes", coord735.complete(retry735.generation, true) ? 1 : 0, 1);
+    ck("c735 active now b", coord735.active() && *coord735.active() == b ? 1 : 0, 1);
+    ck("c735 double settle stale", coord735.complete(retry735.generation, true) ? 1 : 0, 0);
+    /* saturation + qt plan */
+    rh::Coordinator sat735;
+    sat735.setActive(a);
+    sat735.setNextGenerationForTest(9223372036854775807LL);
+    ck("c735 generation saturates", sat735.submit(b).verdict == rh::Verdict::RefuseGenerationSaturated ? 1 : 0, 1);
+    ck("c735 saturation no inflight", sat735.inFlight() ? 1 : 0, 0);
+    cks("c735 qt object", rh::qtPlan().objectName, "region_handoff_status");
+    cks("c735 qt summary key", rh::qtPlan().summaryKey, "shell.region.handoff_summary");
+    ck("c735 qt polite", rh::qtPlan().politeAnnounce ? 1 : 0, 1);
+    ck("c735 qt no focus steal", rh::qtPlan().focusSteal ? 1 : 0, 0);
+    ck("c735 qt single mutex", rh::qtPlan().singleMutexSlots ? 1 : 0, 1);
+    ck("c735 status shape", coord735.status().rfind("shell.region.handoff_status:4/2/1", 0) == 0 ? 1 : 0, 1);
+    /* ABI */
+    int64_t v735 = 0;
+    ck("c735 abi const rc", lp_c735_handoff_constant(0, &v735), LP_OK);
+    ck("c735 abi const link", (long long)v735, 1);
+    ck("c735 abi cycle rc", lp_c735_handoff_constant(1, &v735), LP_OK);
+    ck("c735 abi cycle", (long long)v735, 735);
+    ck("c735 abi decisions rc", lp_c735_handoff_constant(2, &v735), LP_OK);
+    ck("c735 abi decisions", (long long)v735, 4);
+    ck("c735 abi keyfields rc", lp_c735_handoff_constant(3, &v735), LP_OK);
+    ck("c735 abi keyfields", (long long)v735, 3);
+    ck("c735 abi bad", lp_c735_handoff_constant(99, &v735), LP_INVALID_ARGUMENT);
+    ck("c735 abi null", lp_c735_handoff_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str735 = nullptr;
+    ck("c735 abi string rc", lp_c735_handoff_string(2, &str735), LP_OK);
+    cks("c735 abi string val", str735, "region_handoff_status");
+    ck("c735 abi string bad", lp_c735_handoff_string(9, &str735), LP_INVALID_ARGUMENT);
+    int32_t dd735 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c735 abi decision rc", lp_c735_handoff_decision(k, &dd735), LP_OK);
+      ck("c735 abi decision", dd735, 1); }
+    ck("c735 abi decision bad", lp_c735_handoff_decision(9, &dd735), LP_INVALID_ARGUMENT);
+    ck("c735 abi plan all", lp_c735_handoff_plan(1,1,1,1,1,1,1,1,1,1,&dd735), LP_OK);
+    ck("c735 abi plan all val", dd735, 1);
+    ck("c735 abi plan missing", lp_c735_handoff_plan(1,1,1,1,1,1,1,1,1,0,&dd735), LP_OK);
+    ck("c735 abi plan missing val", dd735, 0);
+    coord735.teardown();
+    ck("c735 teardown counters", (long long)(coord735.started() + coord735.suppressed() + coord735.crossBack()), 0);
+    ck("c735 torn down", coord735.tornDown() ? 1 : 0, 1);
+    cks("c735 status torn", coord735.status().c_str(), "torn_down");
+    ck("c735 submit after teardown refused", coord735.submit(b).verdict == rh::Verdict::RefuseTornDown ? 1 : 0, 1);
+    ck("c735 slots cleared teardown", !coord735.active() && !coord735.inFlight() ? 1 : 0, 1);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
