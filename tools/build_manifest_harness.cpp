@@ -108,6 +108,7 @@
 #include "linkpoint_linux/CameraBookmarkBoolDecodePolicy.h"
 #include "linkpoint_linux/RlvaHudGatePolicy.h"
 #include "linkpoint_linux/RlvaStandTeleportPolicy.h"
+#include "linkpoint_linux/NotecardDraftPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -13436,6 +13437,206 @@ int main() {
     cks("c724 status torn", c724.status(), "torn_down");
     ck("c724 record after teardown", c724.record(cs724.store, 7, st::StandVec3{1,2,3}) ? 1 : 0, 0);
     ck("c724 switch after teardown", c724.seatSwitch(u724, false, true) == st::SeatSwitch::RefusedUnsit ? 1 : 0, 1);
+  }
+
+
+  { /* c726 notecard draft persistence + guards */
+    namespace nd = linkpoint::notecarddraft;
+    ck("c726 cycle", nd::kCycle, 726);
+    ck("c726 decisions", nd::kDecisions, 4);
+    ck("c726 max bytes", (long long)nd::kMaxBodyBytes, 65536);
+    ck("c726 stride", nd::kEmbeddedStride, 8);
+    ck("c726 locales", nd::kLocales, 3);
+    cks("c726 status object", nd::kStatusObjectName, "notecard_draft_status");
+    cks("c726 status key", nd::kStatusKey, "shell.notecard.notecard_draft_status");
+    cks("c726 over limit key", nd::kOverLimitKey, "notecard_body_over_limit");
+    cks("c726 disconnected key", nd::kDisconnectedKey, "notecard_save_disconnected_notice");
+    ck("c726 ok726", nd::notecardDraftOk726() ? 1 : 0, 1);
+    /* D-C726-1 identity + persistence */
+    ck("c726 create key", nd::draftKey(nd::DraftMode::Create, "f1") == "create:f1" ? 1 : 0, 1);
+    ck("c726 edit key", nd::draftKey(nd::DraftMode::Edit, "i1") == "edit:i1" ? 1 : 0, 1);
+    ck("c726 empty id key", nd::draftKey(nd::DraftMode::Edit, "").empty() ? 1 : 0, 1);
+    nd::Draft d726; d726.mode = nd::DraftMode::Edit; d726.targetId = "i1";
+    d726.accountGeneration = 3; d726.title = "T"; d726.body = "hello";
+    ck("c726 draft key", nd::draftKey(d726) == "edit:i1" ? 1 : 0, 1);
+    ck("c726 persist atomic", nd::persistPlan(d726) == nd::PersistPlan::WriteAtomic ? 1 : 0, 1);
+    nd::Draft bad726 = d726; bad726.targetId = "";
+    ck("c726 persist no key", nd::persistPlan(bad726) == nd::PersistPlan::RefuseNoKey ? 1 : 0, 1);
+    bad726 = d726; bad726.title = std::string(256, 'x');
+    ck("c726 persist title", nd::persistPlan(bad726) == nd::PersistPlan::RefuseTitleTooLong ? 1 : 0, 1);
+    bad726.title = std::string(255, 'x');
+    ck("c726 persist title edge", nd::persistPlan(bad726) == nd::PersistPlan::WriteAtomic ? 1 : 0, 1);
+    bad726 = d726; bad726.attachmentIds.assign(65, "a");
+    ck("c726 persist attachments", nd::persistPlan(bad726) == nd::PersistPlan::RefuseTooManyAttachments ? 1 : 0, 1);
+    bad726.attachmentIds.assign(64, "a");
+    ck("c726 persist attachments edge", nd::persistPlan(bad726) == nd::PersistPlan::WriteAtomic ? 1 : 0, 1);
+    bad726 = d726; bad726.body = std::string(4 * 65536 + 1, 'b');
+    ck("c726 persist body local cap", nd::persistPlan(bad726) == nd::PersistPlan::RefuseBodyTooLargeLocally ? 1 : 0, 1);
+    bad726.body = std::string(65537, 'b'); bad726.overLimitFlag = true;
+    ck("c726 over-limit still persists", nd::persistPlan(bad726) == nd::PersistPlan::WriteAtomic ? 1 : 0, 1);
+    /* embedded stride-8 + quarantine */
+    auto emb726 = nd::decodeEmbedded({"id1","1","Name","d","c","0","0","0",
+                                      "id2","2","Two","d","c","0","0","0"});
+    ck("c726 embedded items", (long long)emb726.items.size(), 2);
+    ck("c726 embedded quarantined 0", emb726.quarantined, 0);
+    ck("c726 embedded not malformed", emb726.malformed ? 1 : 0, 0);
+    ck("c726 embedded name kept", emb726.items[1][2] == "Two" ? 1 : 0, 1);
+    emb726 = nd::decodeEmbedded({"id1","1","Name","d","c","0","0","0","partial"});
+    ck("c726 embedded tail items", (long long)emb726.items.size(), 1);
+    ck("c726 embedded tail quarantined", emb726.quarantined, 1);
+    ck("c726 embedded tail malformed", emb726.malformed ? 1 : 0, 1);
+    emb726 = nd::decodeEmbedded({"","1","NoId","d","c","0","0","0",
+                                 "id2","2","Two","d","c","0","0","0"});
+    ck("c726 embedded idless quarantined", emb726.quarantined, 1);
+    ck("c726 embedded idless keeps rest", (long long)emb726.items.size(), 1);
+    emb726 = nd::decodeEmbedded({});
+    ck("c726 embedded empty", (long long)emb726.items.size(), 0);
+    ck("c726 embedded empty clean", emb726.malformed ? 1 : 0, 0);
+    /* restore outcomes */
+    ck("c726 restore edit", nd::restoreOutcome(d726, true, true, 3) == nd::RestoreOutcome::RestoredEdit ? 1 : 0, 1);
+    ck("c726 restore deleted offers create", nd::restoreOutcome(d726, true, false, 3) == nd::RestoreOutcome::DeletedOfferCreate ? 1 : 0, 1);
+    ck("c726 restore account mismatch", nd::restoreOutcome(d726, true, true, 4) == nd::RestoreOutcome::AccountMismatch ? 1 : 0, 1);
+    ck("c726 restore none", nd::restoreOutcome(d726, false, true, 3) == nd::RestoreOutcome::NoDraft ? 1 : 0, 1);
+    nd::Draft cd726 = d726; cd726.mode = nd::DraftMode::Create; cd726.targetId = "f1";
+    ck("c726 restore create", nd::restoreOutcome(cd726, true, false, 3) == nd::RestoreOutcome::RestoredCreate ? 1 : 0, 1);
+    ck("c726 autosave edit dirty", nd::autosaveOn(nd::AutosaveTrigger::EditDebounced, true) ? 1 : 0, 1);
+    ck("c726 autosave deactivate dirty", nd::autosaveOn(nd::AutosaveTrigger::WindowDeactivate, true) ? 1 : 0, 1);
+    ck("c726 autosave close dirty", nd::autosaveOn(nd::AutosaveTrigger::CloseRequest, true) ? 1 : 0, 1);
+    ck("c726 autosave clean no", nd::autosaveOn(nd::AutosaveTrigger::EditDebounced, false) ? 1 : 0, 0);
+    /* D-C726-2 byte limit, bytes not chars */
+    ck("c726 ascii count", (long long)nd::utf8ByteCount("abc"), 3);
+    ck("c726 e-acute 2 bytes", (long long)nd::utf8ByteCount("\xc3\xa9"), 2);
+    ck("c726 emoji 4 bytes", (long long)nd::utf8ByteCount("\xf0\x9f\x98\x80"), 4);
+    ck("c726 valid ascii", nd::validUtf8("abc") ? 1 : 0, 1);
+    ck("c726 valid e-acute", nd::validUtf8("\xc3\xa9") ? 1 : 0, 1);
+    ck("c726 valid emoji", nd::validUtf8("\xf0\x9f\x98\x80") ? 1 : 0, 1);
+    ck("c726 invalid lone cont", nd::validUtf8("\x80") ? 1 : 0, 0);
+    ck("c726 invalid overlong", nd::validUtf8("\xc0\x80") ? 1 : 0, 0);
+    ck("c726 invalid truncated", nd::validUtf8("\xe2\x82") ? 1 : 0, 0);
+    ck("c726 invalid surrogate", nd::validUtf8("\xed\xa0\x80") ? 1 : 0, 0);
+    ck("c726 invalid 0xff", nd::validUtf8("\xff") ? 1 : 0, 0);
+    auto bg726 = nd::byteGate(std::string(65536, 'a'));
+    ck("c726 exact limit ok", bg726.withinLimit ? 1 : 0, 1);
+    ck("c726 exact overage 0", (long long)bg726.overage, 0);
+    ck("c726 counter exact", bg726.counterText == "65536 / 65536 bytes" ? 1 : 0, 1);
+    bg726 = nd::byteGate(std::string(65537, 'a'));
+    ck("c726 over by one blocked", bg726.withinLimit ? 1 : 0, 0);
+    ck("c726 overage one", (long long)bg726.overage, 1);
+    ck("c726 counter over", bg726.counterText == "65537 / 65536 bytes" ? 1 : 0, 1);
+    std::string e726; for (int i = 0; i < 32768; i++) e726 += "\xc3\xa9";
+    ck("c726 32768 e-acute bytes", (long long)nd::utf8ByteCount(e726), 65536);
+    ck("c726 32768 e-acute ok", nd::byteGate(e726).withinLimit ? 1 : 0, 1);
+    e726 += "\xc3\xa9";
+    ck("c726 32769 e-acute blocked", nd::byteGate(e726).withinLimit ? 1 : 0, 0);
+    ck("c726 empty gate ok", nd::byteGate("").withinLimit ? 1 : 0, 1);
+    ck("c726 empty counter", nd::byteGate("").counterText == "0 / 65536 bytes" ? 1 : 0, 1);
+    /* D-C726-3 save gate */
+    nd::SaveGateInputs in726{10, nd::ConnectionState::Connected, false};
+    ck("c726 save ok", nd::saveDecision(in726) == nd::SaveDecision::Save ? 1 : 0, 1);
+    ck("c726 render enabled", nd::saveEnabledAtRender(in726) ? 1 : 0, 1);
+    in726.wireBytes = 65536;
+    ck("c726 save at limit", nd::saveDecision(in726) == nd::SaveDecision::Save ? 1 : 0, 1);
+    in726.wireBytes = 65537;
+    ck("c726 save over limit", nd::saveDecision(in726) == nd::SaveDecision::BlockedOverLimit ? 1 : 0, 1);
+    in726.wireBytes = 10; in726.connection = nd::ConnectionState::Reconnecting;
+    ck("c726 save reconnecting blocked", nd::saveDecision(in726) == nd::SaveDecision::BlockedDisconnected ? 1 : 0, 1);
+    ck("c726 reconnecting banner", nd::reconnectingBanner(in726.connection) ? 1 : 0, 1);
+    in726.connection = nd::ConnectionState::Disconnected;
+    ck("c726 save disconnected blocked", nd::saveDecision(in726) == nd::SaveDecision::BlockedDisconnected ? 1 : 0, 1);
+    ck("c726 no banner disconnected", nd::reconnectingBanner(in726.connection) ? 1 : 0, 0);
+    ck("c726 no banner connected", nd::reconnectingBanner(nd::ConnectionState::Connected) ? 1 : 0, 0);
+    in726.connection = nd::ConnectionState::Connected; in726.readOnlyWindow = true;
+    ck("c726 save read-only blocked", nd::saveDecision(in726) == nd::SaveDecision::BlockedReadOnly ? 1 : 0, 1);
+    in726.readOnlyWindow = false;
+    auto click726 = nd::clickSave(in726);
+    ck("c726 click save", click726.decision == nd::SaveDecision::Save ? 1 : 0, 1);
+    ck("c726 click no notice", click726.showDisconnectedNotice ? 1 : 0, 0);
+    /* drop between render and click */
+    nd::SaveGateInputs drop726 = in726;
+    drop726.connection = nd::ConnectionState::Reconnecting;
+    click726 = nd::clickSave(drop726);
+    ck("c726 click recheck blocks", click726.decision == nd::SaveDecision::BlockedDisconnected ? 1 : 0, 1);
+    ck("c726 click notice", click726.showDisconnectedNotice ? 1 : 0, 1);
+    ck("c726 click draft kept", click726.draftKept ? 1 : 0, 1);
+    ck("c726 ctrl-s gated", nd::ctrlSSave(drop726).decision == nd::SaveDecision::BlockedDisconnected ? 1 : 0, 1);
+    ck("c726 ctrl-s ok", nd::ctrlSSave(in726).decision == nd::SaveDecision::Save ? 1 : 0, 1);
+    /* dirty vs localized default */
+    nd::Draft nd726; nd726.mode = nd::DraftMode::Create; nd726.targetId = "f1";
+    nd726.title = "New Notecard"; nd726.body = "";
+    ck("c726 create clean default", nd::isDirty(nd726, "", "New Notecard", "") ? 1 : 0, 0);
+    nd726.title = "Mine";
+    ck("c726 create dirty title", nd::isDirty(nd726, "", "New Notecard", "") ? 1 : 0, 1);
+    nd726.title = "New Notecard"; nd726.body = "x";
+    ck("c726 create dirty body", nd::isDirty(nd726, "", "New Notecard", "") ? 1 : 0, 1);
+    nd726.body = ""; nd726.attachmentIds = {"a1"};
+    ck("c726 dirty attachment", nd::isDirty(nd726, "", "New Notecard", "") ? 1 : 0, 1);
+    nd726.attachmentIds.clear();
+    ck("c726 back to clean", nd::isDirty(nd726, "", "New Notecard", "") ? 1 : 0, 0);
+    ck("c726 edit clean", nd::isDirty(d726, "hello", "New Notecard", "T") ? 1 : 0, 0);
+    ck("c726 edit dirty body", nd::isDirty(d726, "orig", "New Notecard", "T") ? 1 : 0, 1);
+    ck("c726 escape dirty confirm", nd::escapeAction(true) == nd::EscapeAction::ConfirmDiscard ? 1 : 0, 1);
+    ck("c726 escape clean closes", nd::escapeAction(false) == nd::EscapeAction::CloseClean ? 1 : 0, 1);
+    ck("c726 second window ro", nd::secondWindowReadOnly("edit:i1", "edit:i1") ? 1 : 0, 1);
+    ck("c726 other draft writable", nd::secondWindowReadOnly("edit:i1", "edit:i2") ? 1 : 0, 0);
+    ck("c726 no open writable", nd::secondWindowReadOnly("", "edit:i1") ? 1 : 0, 0);
+    /* consumer */
+    nd::NotecardDraftConsumer c726;
+    ck("c726 consumer persist", c726.persist(d726) == nd::PersistPlan::WriteAtomic ? 1 : 0, 1);
+    ck("c726 consumer persisted", c726.persisted(), 1);
+    ck("c726 consumer persist refused", c726.persist(bad726) == nd::PersistPlan::WriteAtomic ? 1 : 0, 1);
+    ck("c726 consumer over-limit persisted", c726.overLimitPersisted(), 1);
+    nd::Draft noKey726; 
+    ck("c726 consumer refuse", c726.persist(noKey726) == nd::PersistPlan::RefuseNoKey ? 1 : 0, 1);
+    ck("c726 consumer refused count", c726.persistRefused(), 1);
+    ck("c726 consumer restore", c726.restore(d726, true, true, 3) == nd::RestoreOutcome::RestoredEdit ? 1 : 0, 1);
+    ck("c726 consumer restored", c726.restored(), 1);
+    ck("c726 consumer deleted", c726.restore(d726, true, false, 3) == nd::RestoreOutcome::DeletedOfferCreate ? 1 : 0, 1);
+    ck("c726 consumer deleted count", c726.deletedOffered(), 1);
+    ck("c726 consumer mismatch", c726.restore(d726, true, true, 9) == nd::RestoreOutcome::AccountMismatch ? 1 : 0, 1);
+    ck("c726 consumer mismatch count", c726.accountMismatch(), 1);
+    ck("c726 consumer save", c726.save(in726).decision == nd::SaveDecision::Save ? 1 : 0, 1);
+    ck("c726 consumer saved", c726.saved(), 1);
+    nd::SaveGateInputs over726{65537, nd::ConnectionState::Connected, false};
+    ck("c726 consumer over", c726.save(over726).decision == nd::SaveDecision::BlockedOverLimit ? 1 : 0, 1);
+    ck("c726 consumer over count", c726.blockedOverLimit(), 1);
+    ck("c726 consumer disc", c726.save(drop726).decision == nd::SaveDecision::BlockedDisconnected ? 1 : 0, 1);
+    ck("c726 consumer disc count", c726.blockedDisconnected(), 1);
+    nd::SaveGateInputs ro726{10, nd::ConnectionState::Connected, true};
+    ck("c726 consumer ro", c726.save(ro726).decision == nd::SaveDecision::BlockedReadOnly ? 1 : 0, 1);
+    ck("c726 consumer ro count", c726.blockedReadOnly(), 1);
+    cks("c726 consumer status", c726.status(), "ready");
+    ck("c726 plan all", nd::planOk726(1,1,1,1,1,1,1,1,1,1) ? 1 : 0, 1);
+    ck("c726 plan missing", nd::planOk726(1,1,1,1,1,1,1,1,1,0) ? 1 : 0, 0);
+    ck("c726 doc exists", slurp("docs/C726-NOTECARD-DRAFT-PARAMETERS.md").empty() ? 0 : 1, 1);
+    ck("c726 cmake lists policy", slurp("CMakeLists.txt").find("NotecardDraftPolicy.h") != std::string::npos ? 1 : 0, 1);
+    ck("c726 harness includes policy", slurp("tools/build_manifest_harness.cpp").find("NotecardDraftPolicy.h") != std::string::npos ? 1 : 0, 1);
+    /* ABI */
+    int64_t v726 = 0;
+    ck("c726 abi const rc", lp_c726_notecarddraft_constant(1, &v726), LP_OK);
+    ck("c726 abi cycle", v726, 726);
+    ck("c726 abi max rc", lp_c726_notecarddraft_constant(3, &v726), LP_OK);
+    ck("c726 abi max bytes", v726, 65536);
+    ck("c726 abi bad", lp_c726_notecarddraft_constant(99, &v726), LP_INVALID_ARGUMENT);
+    ck("c726 abi null", lp_c726_notecarddraft_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str726 = nullptr;
+    ck("c726 abi string rc", lp_c726_notecarddraft_string(2, &str726), LP_OK);
+    cks("c726 abi string val", str726, "notecard_draft_status");
+    ck("c726 abi string bad", lp_c726_notecarddraft_string(9, &str726), LP_INVALID_ARGUMENT);
+    int32_t dd726 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c726 abi decision rc", lp_c726_notecarddraft_decision(k, &dd726), LP_OK);
+      ck("c726 abi decision", dd726, 1); }
+    ck("c726 abi decision bad", lp_c726_notecarddraft_decision(9, &dd726), LP_INVALID_ARGUMENT);
+    ck("c726 abi plan all", lp_c726_notecarddraft_plan(1,1,1,1,1,1,1,1,1,1,&dd726), LP_OK);
+    ck("c726 abi plan all val", dd726, 1);
+    ck("c726 abi plan missing", lp_c726_notecarddraft_plan(1,1,1,1,1,1,1,1,1,0,&dd726), LP_OK);
+    ck("c726 abi plan missing val", dd726, 0);
+    c726.teardown();
+    ck("c726 teardown counters", c726.persisted() + c726.persistRefused() + c726.saved() + c726.blockedOverLimit() + c726.blockedDisconnected() + c726.blockedReadOnly(), 0);
+    ck("c726 torn down", c726.tornDown() ? 1 : 0, 1);
+    cks("c726 status torn", c726.status(), "torn_down");
+    ck("c726 persist after teardown", c726.persist(d726) == nd::PersistPlan::RefuseNoKey ? 1 : 0, 1);
+    ck("c726 save after teardown", c726.save(in726).decision == nd::SaveDecision::BlockedDisconnected ? 1 : 0, 1);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
