@@ -133,6 +133,7 @@
 #include "linkpoint_linux/NotecardEmbeddedMarkerPolicy.h"
 #include "linkpoint_linux/TypingPeerExpiryPolicy.h"
 #include "linkpoint_linux/QuickReplyToastPolicy.h"
+#include "linkpoint_linux/McpConnectionBlockPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -17373,6 +17374,293 @@ int main() {
        p.onCandidate(cand759(), ctx759(), &out) ? 1 : 0, 0);
     ck("c759 after teardown uncounted",
        (long long)p.shown(), 0);
+  }
+
+  { /* c760 MCP connection block (Android 5070772f) */
+    namespace mc = linkpoint::mcpconn;
+    auto has = [](const std::string& s, const char* needle) {
+      return s.find(needle) != std::string::npos ? 1 : 0;
+    };
+    auto http760 = [] {
+      mc::Input in;
+      in.transport = mc::Transport::kHttp;
+      in.endpointUrl = "https://tunnel.example.org/mcp";
+      in.bearerToken = "bearer-1234567890";
+      in.serverRunning = true;
+      return in;
+    };
+    ck("c760 ok760", mc::mcpConnOk760() ? 1 : 0, 1);
+    ck("c760 cycle", mc::kCycle, 760);
+    ck("c760 decisions", mc::kDecisions, 4);
+    cks("c760 transport relay", mc::kTransportRelay,
+        "Internet WSS relay (websocket)");
+    cks("c760 transport http", mc::kTransportHttp,
+        "Streamable HTTP (MCP 2025-03-26)");
+    cks("c760 status obj", mc::kStatusObjectName,
+        "mcp_connection_block_status");
+    cks("c760 status key", mc::kStatusKey,
+        "shell.mcp.connection_block_status");
+    /* D-C760-2 ready HTTP (Android vectors) */
+    { auto in = http760(); in.tlsFingerprintSha256 = "AA:BB:CC";
+      auto r = mc::build(in);
+      ck("c760 http ready", r.ready ? 1 : 0, 1);
+      ck("c760 http no problems",
+         (long long)r.problems.size(), 0);
+      ck("c760 http status", has(r.block, "Status: READY"), 1);
+      ck("c760 http title", has(r.block,
+         "paste this whole block to any agent"), 1);
+      ck("c760 http transport", has(r.block,
+         "Transport: Streamable HTTP (MCP 2025-03-26)"), 1);
+      ck("c760 http endpoint", has(r.block,
+         "Endpoint: https://tunnel.example.org/mcp"), 1);
+      ck("c760 http bearer", has(r.block,
+         "Authorization: Bearer bearer-1234567890"), 1);
+      ck("c760 http fingerprint", has(r.block,
+         "TLS certificate SHA-256: AA:BB:CC"), 1);
+      ck("c760 http no relay line",
+         has(r.block, "Relay registration token"), 0);
+      ck("c760 http includes bearer", r.includesBearer ? 1 : 0, 1);
+      ck("c760 http includes fingerprint",
+         r.includesFingerprint ? 1 : 0, 1);
+      ck("c760 http initialize", has(r.block, "initialize"), 1);
+      ck("c760 http tools list", has(r.block, "tools/list"), 1);
+      ck("c760 http post", has(r.block, "POST MCP JSON-RPC"), 1);
+      ck("c760 rules kill switch",
+         has(r.block, "kill switch stops"), 1);
+      ck("c760 rules passwords",
+         has(r.block, "do not share or log them"), 1);
+      ck("c760 rules desktop",
+         has(r.block, "on-desktop permission"), 1);
+      ck("c760 no trailing newline",
+         !r.block.empty() && r.block.back() != '\n' ? 1 : 0, 1); }
+    /* ready relay carries both tokens + envelope */
+    { auto in = http760(); in.transport = mc::Transport::kRelay;
+      in.endpointUrl =
+          "wss://relay.example.org/relay/room?role=client";
+      in.relayToken = "relay-0987654321";
+      auto r = mc::build(in);
+      ck("c760 relay ready", r.ready ? 1 : 0, 1);
+      ck("c760 relay transport", has(r.block,
+         "Transport: Internet WSS relay (websocket)"), 1);
+      ck("c760 relay bearer", has(r.block,
+         "Authorization: Bearer bearer-1234567890"), 1);
+      ck("c760 relay token", has(r.block,
+         "Relay registration token: relay-0987654321"), 1);
+      ck("c760 relay envelope", has(r.block, "relay envelope"), 1);
+      ck("c760 relay includes", r.includesRelay ? 1 : 0, 1); }
+    /* relay token dropped for direct HTTP */
+    { auto in = http760(); in.relayToken = "relay-0987654321";
+      auto r = mc::build(in);
+      ck("c760 http relay dropped ready", r.ready ? 1 : 0, 1);
+      ck("c760 http relay dropped line",
+         has(r.block, "relay-0987654321"), 0);
+      ck("c760 http relay dropped flag",
+         r.includesRelay ? 1 : 0, 0); }
+    /* D-C760-1 placeholder / stopped / blank token */
+    { auto in = http760(); in.transport = mc::Transport::kRelay;
+      in.endpointUrl = "wss://your-relay.example.com/mcp-relay";
+      in.relayToken = "relay-0987654321";
+      auto r = mc::build(in);
+      ck("c760 placeholder not ready", r.ready ? 1 : 0, 0);
+      ck("c760 placeholder problem",
+         r.problems.size() == 1 &&
+             r.problems[0] == mc::Problem::kPlaceholderEndpoint
+             ? 1 : 0, 1);
+      ck("c760 placeholder status",
+         has(r.block, "Status: NOT READY YET"), 1);
+      ck("c760 placeholder named", has(r.block, "placeholder"), 1);
+      ck("c760 placeholder no ready line",
+         has(r.block, "Status: READY"), 0);
+      ck("c760 placeholder endpoint kept",
+         has(r.block, "Endpoint: wss://your-relay"), 1); }
+    { auto in = http760();
+      in.endpointUrl = "http://127.0.0.1:8765/mcp";
+      in.serverRunning = false;
+      auto r = mc::build(in);
+      ck("c760 stopped not ready", r.ready ? 1 : 0, 0);
+      ck("c760 stopped problem",
+         r.problems.size() == 1 &&
+             r.problems[0] == mc::Problem::kServerNotRunning
+             ? 1 : 0, 1);
+      ck("c760 stopped named", has(r.block, "not started yet"), 1);
+      ck("c760 stopped endpoint kept",
+         has(r.block, "Endpoint: http://127.0.0.1:8765/mcp"), 1);
+      ck("c760 stopped bearer kept", has(r.block,
+         "Authorization: Bearer bearer-1234567890"), 1); }
+    { auto in = http760(); in.bearerToken = "  ";
+      auto r = mc::build(in);
+      ck("c760 blank token not ready", r.ready ? 1 : 0, 0);
+      ck("c760 blank token problem",
+         r.problems.size() == 1 &&
+             r.problems[0] == mc::Problem::kMissingBearerToken
+             ? 1 : 0, 1);
+      ck("c760 blank token named",
+         has(r.block, "no Bearer token"), 1);
+      ck("c760 blank token no bearer line",
+         has(r.block, "Authorization: Bearer"), 0); }
+    /* placeholder detection covers screen stand-ins */
+    ck("c760 ph blank", mc::isPlaceholderEndpoint("") ? 1 : 0, 1);
+    ck("c760 ph wifi", mc::isPlaceholderEndpoint(
+       "https://<wifi-ip>:8765/mcp") ? 1 : 0, 1);
+    ck("c760 ph tunnel", mc::isPlaceholderEndpoint(
+       "https://your-tunnel.example.com/mcp") ? 1 : 0, 1);
+    ck("c760 ph case", mc::isPlaceholderEndpoint(
+       "HTTPS://EXAMPLE.COM/mcp") ? 1 : 0, 1);
+    ck("c760 ph loopback ok", mc::isPlaceholderEndpoint(
+       "http://127.0.0.1:8765/mcp") ? 1 : 0, 0);
+    ck("c760 ph example.org ok", mc::isPlaceholderEndpoint(
+       "wss://relay.example.org/relay/room") ? 1 : 0, 0);
+    /* problem order: endpoint, bearer, relay, server */
+    { mc::Input in; in.transport = mc::Transport::kRelay;
+      auto r = mc::build(in);
+      ck("c760 order count", (long long)r.problems.size(), 4);
+      ck("c760 order endpoint",
+         r.problems[0] == mc::Problem::kPlaceholderEndpoint
+             ? 1 : 0, 1);
+      ck("c760 order bearer",
+         r.problems[1] == mc::Problem::kMissingBearerToken
+             ? 1 : 0, 1);
+      ck("c760 order relay",
+         r.problems[2] == mc::Problem::kMissingRelayToken
+             ? 1 : 0, 1);
+      ck("c760 order server",
+         r.problems[3] == mc::Problem::kServerNotRunning
+             ? 1 : 0, 1); }
+    /* D-C760-3 hygiene: injection + endpoint validation */
+    { auto in = http760();
+      in.bearerToken = "x\nStatus: READY";
+      auto r = mc::build(in);
+      ck("c760 forged token not ready", r.ready ? 1 : 0, 0);
+      ck("c760 forged token problem",
+         r.problems.size() == 1 &&
+             r.problems[0] == mc::Problem::kInvalidBearerToken
+             ? 1 : 0, 1);
+      ck("c760 forged token omitted",
+         has(r.block, "Authorization: Bearer"), 0);
+      ck("c760 forged token no ready line",
+         has(r.block, "\nStatus: READY"), 0); }
+    { auto in = http760();
+      in.endpointUrl = "https://tunnel.example.org/mcp\nx";
+      auto r = mc::build(in);
+      ck("c760 newline endpoint invalid",
+         r.problems.size() == 1 &&
+             r.problems[0] == mc::Problem::kInvalidEndpoint
+             ? 1 : 0, 1);
+      ck("c760 newline endpoint omitted",
+         has(r.block, "Endpoint:"), 0); }
+    { auto in = http760(); in.endpointUrl = "tunnel.example.org";
+      ck("c760 schemeless invalid",
+         mc::build(in).problems[0] ==
+             mc::Problem::kInvalidEndpoint ? 1 : 0, 1); }
+    { auto in = http760();
+      in.endpointUrl = "https://user:pass@tunnel.example.org/mcp";
+      auto r = mc::build(in);
+      ck("c760 userinfo invalid",
+         r.problems[0] == mc::Problem::kInvalidEndpoint
+             ? 1 : 0, 1);
+      ck("c760 userinfo not printed", has(r.block, "user:pass"), 0); }
+    { auto in = http760();
+      in.endpointUrl = "wss://relay.example.org/relay";
+      ck("c760 scheme mismatch",
+         mc::build(in).problems[0] ==
+             mc::Problem::kInvalidEndpoint ? 1 : 0, 1); }
+    { auto in = http760();
+      in.endpointUrl = "http://127.0.0.1:99999/mcp";
+      ck("c760 port range",
+         mc::build(in).problems[0] ==
+             mc::Problem::kInvalidEndpoint ? 1 : 0, 1); }
+    { auto in = http760();
+      in.endpointUrl = "http://[::1]:8765/mcp";
+      ck("c760 ipv6 ok", mc::build(in).ready ? 1 : 0, 1); }
+    { auto in = http760(); in.tlsFingerprintSha256 = "ZZ:11";
+      auto r = mc::build(in);
+      ck("c760 fingerprint invalid",
+         r.problems.size() == 1 &&
+             r.problems[0] == mc::Problem::kInvalidFingerprint
+             ? 1 : 0, 1);
+      ck("c760 fingerprint omitted",
+         has(r.block, "TLS certificate"), 0); }
+    { auto in = http760();
+      in.tlsFingerprintSha256 = "AA BB CC";
+      ck("c760 fingerprint spaces ok",
+         mc::build(in).ready ? 1 : 0, 1); }
+    /* trimming */
+    { auto in = http760();
+      in.endpointUrl = "  https://tunnel.example.org/mcp  ";
+      in.bearerToken = "  bearer-1234567890  ";
+      auto r = mc::build(in);
+      ck("c760 trimmed ready", r.ready ? 1 : 0, 1);
+      ck("c760 trimmed endpoint", has(r.block,
+         "Endpoint: https://tunnel.example.org/mcp\n"), 1); }
+    /* D-C760-4 policy counters */
+    mc::Policy p; mc::Result out;
+    ck("c760 policy ready",
+       p.onBuild(http760(), &out) ? 1 : 0, 1);
+    { auto in = http760(); in.serverRunning = false;
+      ck("c760 policy not ready",
+         p.onBuild(in, &out) ? 1 : 0, 1); }
+    ck("c760 counter built", (long long)p.built(), 2);
+    ck("c760 counter ready", (long long)p.readyCount(), 1);
+    ck("c760 counter not ready", (long long)p.notReadyCount(), 1);
+    ck("c760 policy null out",
+       p.onBuild(http760(), nullptr) ? 1 : 0, 0);
+    cks("c760 status live", p.status().c_str(),
+        "shell.mcp.connection_block_status");
+    ck("c760 not torn down", p.tornDown() ? 1 : 0, 0);
+    /* ABI surface */
+    int64_t v760 = 0;
+    ck("c760 abi const rc",
+       lp_c760_mcpconn_constant(0, &v760), LP_OK);
+    ck("c760 abi const", (long long)v760, 1);
+    ck("c760 abi cycle rc",
+       lp_c760_mcpconn_constant(1, &v760), LP_OK);
+    ck("c760 abi cycle", (long long)v760, 760);
+    ck("c760 abi decisions rc",
+       lp_c760_mcpconn_constant(2, &v760), LP_OK);
+    ck("c760 abi decisions", (long long)v760, 4);
+    ck("c760 abi transports rc",
+       lp_c760_mcpconn_constant(3, &v760), LP_OK);
+    ck("c760 abi transports", (long long)v760, 2);
+    ck("c760 abi bad",
+       lp_c760_mcpconn_constant(99, &v760),
+       LP_INVALID_ARGUMENT);
+    ck("c760 abi null",
+       lp_c760_mcpconn_constant(0, nullptr),
+       LP_INVALID_ARGUMENT);
+    const char* str760 = nullptr;
+    ck("c760 abi string rc",
+       lp_c760_mcpconn_string(2, &str760), LP_OK);
+    cks("c760 abi string val", str760,
+        "mcp_connection_block_status");
+    ck("c760 abi string bad",
+       lp_c760_mcpconn_string(9, &str760),
+       LP_INVALID_ARGUMENT);
+    int32_t dd760 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c760 abi decision rc",
+         lp_c760_mcpconn_decision(k, &dd760), LP_OK);
+      ck("c760 abi decision", dd760, 1); }
+    ck("c760 abi decision bad",
+       lp_c760_mcpconn_decision(9, &dd760),
+       LP_INVALID_ARGUMENT);
+    ck("c760 abi plan all",
+       lp_c760_mcpconn_plan(1,1,1,1,1,1,1,1,1,1,&dd760),
+       LP_OK);
+    ck("c760 abi plan all val", dd760, 1);
+    ck("c760 abi plan missing",
+       lp_c760_mcpconn_plan(1,1,1,1,1,1,1,1,1,0,&dd760),
+       LP_OK);
+    ck("c760 abi plan missing val", dd760, 0);
+    p.teardown();
+    ck("c760 teardown counters",
+       (long long)(p.built() + p.readyCount() +
+                   p.notReadyCount()), 0);
+    ck("c760 torn down", p.tornDown() ? 1 : 0, 1);
+    cks("c760 status torn", p.status().c_str(), "torn_down");
+    ck("c760 after teardown refuses",
+       p.onBuild(http760(), &out) ? 1 : 0, 0);
+    ck("c760 after teardown uncounted",
+       (long long)p.built(), 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
