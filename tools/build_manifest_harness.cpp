@@ -113,6 +113,7 @@
 #include "linkpoint_linux/RegionRestartPolicy.h"
 #include "linkpoint_linux/OutfitPrefetchQueuePolicy.h"
 #include "linkpoint_linux/RlvaNameLocationHostPolicy.h"
+#include "linkpoint_linux/BiometricFailureAnnouncePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -14375,6 +14376,160 @@ int main() {
     ck("c731 torn down", cons731.tornDown() ? 1 : 0, 1);
     ck("c731 status torn", cons731.status() == "torn_down" ? 1 : 0, 1);
     ck("c731 gate fail-closed after teardown", cons731.gate().hideNames ? 1 : 0, 1);
+  }
+
+  { namespace bf = linkpoint::biofail;
+    ck("c732 ok732", bf::biometricFailureOk732() ? 1 : 0, 1);
+    ck("c732 cycle", bf::kCycle, 732);
+    ck("c732 decisions", bf::kDecisions, 4);
+    ck("c732 categories", bf::kCategories, 4);
+    ck("c732 diag cap", (long long)bf::kDiagnosticsCap, 240);
+    cks("c732 status obj", bf::kStatusObjectName, "biometric_failure_status");
+    cks("c732 status key", bf::kStatusKey, "shell.biometric.failure_status");
+    cks("c732 lockout key", bf::kLockoutKey, "shell.biometric.failure.lockout");
+    cks("c732 timeout key", bf::kTimeoutKey, "shell.biometric.failure.timeout");
+    cks("c732 hardware key", bf::kHardwareKey, "shell.biometric.failure.hardware_unavailable");
+    cks("c732 generic key", bf::kGenericKey, "shell.biometric.failure.generic");
+    /* D-C732-1 mapping: every kind */
+    ck("c732 map lockout", bf::categoryFor(bf::AuthErrorKind::Lockout) == bf::FailureCategory::Lockout ? 1 : 0, 1);
+    ck("c732 map lockout perm", bf::categoryFor(bf::AuthErrorKind::LockoutPermanent) == bf::FailureCategory::Lockout ? 1 : 0, 1);
+    ck("c732 map timeout", bf::categoryFor(bf::AuthErrorKind::Timeout) == bf::FailureCategory::Timeout ? 1 : 0, 1);
+    ck("c732 map hw unavail", bf::categoryFor(bf::AuthErrorKind::HardwareUnavailable) == bf::FailureCategory::HardwareUnavailable ? 1 : 0, 1);
+    ck("c732 map hw absent", bf::categoryFor(bf::AuthErrorKind::HardwareNotPresent) == bf::FailureCategory::HardwareUnavailable ? 1 : 0, 1);
+    ck("c732 map no biometrics", bf::categoryFor(bf::AuthErrorKind::NoBiometrics) == bf::FailureCategory::HardwareUnavailable ? 1 : 0, 1);
+    ck("c732 map no credential", bf::categoryFor(bf::AuthErrorKind::NoDeviceCredential) == bf::FailureCategory::HardwareUnavailable ? 1 : 0, 1);
+    ck("c732 map security update", bf::categoryFor(bf::AuthErrorKind::SecurityUpdateRequired) == bf::FailureCategory::HardwareUnavailable ? 1 : 0, 1);
+    ck("c732 map unknown generic", bf::categoryFor(bf::AuthErrorKind::Unknown) == bf::FailureCategory::Generic ? 1 : 0, 1);
+    ck("c732 map none generic", bf::categoryFor(bf::AuthErrorKind::None) == bf::FailureCategory::Generic ? 1 : 0, 1);
+    ck("c732 map cancel generic cat", bf::categoryFor(bf::AuthErrorKind::UserCancelled) == bf::FailureCategory::Generic ? 1 : 0, 1);
+    cks("c732 key lockout", bf::categoryKey(bf::FailureCategory::Lockout), bf::kLockoutKey);
+    cks("c732 key timeout", bf::categoryKey(bf::FailureCategory::Timeout), bf::kTimeoutKey);
+    cks("c732 key hardware", bf::categoryKey(bf::FailureCategory::HardwareUnavailable), bf::kHardwareKey);
+    cks("c732 key generic", bf::categoryKey(bf::FailureCategory::Generic), bf::kGenericKey);
+    ck("c732 cancel user", bf::isCancellation(bf::AuthErrorKind::UserCancelled) ? 1 : 0, 1);
+    ck("c732 cancel system", bf::isCancellation(bf::AuthErrorKind::SystemCancelled) ? 1 : 0, 1);
+    ck("c732 cancel lockout no", bf::isCancellation(bf::AuthErrorKind::Lockout) ? 1 : 0, 0);
+    /* token classification */
+    ck("c732 tok empty", bf::classifyToken("") == bf::AuthErrorKind::Unknown ? 1 : 0, 1);
+    ck("c732 tok cancel", bf::classifyToken("user-cancelled") == bf::AuthErrorKind::UserCancelled ? 1 : 0, 1);
+    ck("c732 tok dismiss", bf::classifyToken("DISMISSED") == bf::AuthErrorKind::UserCancelled ? 1 : 0, 1);
+    ck("c732 tok cancel beats timeout", bf::classifyToken("cancelled after timeout") == bf::AuthErrorKind::UserCancelled ? 1 : 0, 1);
+    ck("c732 tok lockout", bf::classifyToken("ERROR_LOCKOUT") == bf::AuthErrorKind::Lockout ? 1 : 0, 1);
+    ck("c732 tok lockout perm", bf::classifyToken("lockout-permanent") == bf::AuthErrorKind::LockoutPermanent ? 1 : 0, 1);
+    ck("c732 tok too many", bf::classifyToken("too many attempts") == bf::AuthErrorKind::Lockout ? 1 : 0, 1);
+    ck("c732 tok timeout", bf::classifyToken("verify-timeout") == bf::AuthErrorKind::Timeout ? 1 : 0, 1);
+    ck("c732 tok timed out", bf::classifyToken("Timed Out") == bf::AuthErrorKind::Timeout ? 1 : 0, 1);
+    ck("c732 tok security update", bf::classifyToken("security_update_required") == bf::AuthErrorKind::SecurityUpdateRequired ? 1 : 0, 1);
+    ck("c732 tok not enrolled", bf::classifyToken("not-enrolled") == bf::AuthErrorKind::NoBiometrics ? 1 : 0, 1);
+    ck("c732 tok no fingerprints", bf::classifyToken("no fingerprints enrolled") == bf::AuthErrorKind::NoBiometrics ? 1 : 0, 1);
+    ck("c732 tok no credential", bf::classifyToken("no_device_credential") == bf::AuthErrorKind::NoDeviceCredential ? 1 : 0, 1);
+    ck("c732 tok not present", bf::classifyToken("device-not-present") == bf::AuthErrorKind::HardwareNotPresent ? 1 : 0, 1);
+    ck("c732 tok no device", bf::classifyToken("no device found") == bf::AuthErrorKind::HardwareNotPresent ? 1 : 0, 1);
+    ck("c732 tok unavailable", bf::classifyToken("hardware-unavailable") == bf::AuthErrorKind::HardwareUnavailable ? 1 : 0, 1);
+    ck("c732 tok fprintd", bf::classifyToken("fprintd-error") == bf::AuthErrorKind::HardwareUnavailable ? 1 : 0, 1);
+    ck("c732 tok unknown", bf::classifyToken("mystery") == bf::AuthErrorKind::Unknown ? 1 : 0, 1);
+    /* D-C732-2 diagnostics sanitize */
+    ck("c732 diag empty", bf::sanitizeDiagnostics("").has_value() ? 1 : 0, 0);
+    ck("c732 diag blank", bf::sanitizeDiagnostics("   ").has_value() ? 1 : 0, 0);
+    ck("c732 diag trim", bf::sanitizeDiagnostics("  vendor text  ") == std::optional<std::string>("vendor text") ? 1 : 0, 1);
+    ck("c732 diag control stripped", bf::sanitizeDiagnostics(std::string("a\x01\x1f" "b\nc")) == std::optional<std::string>("abc") ? 1 : 0, 1);
+    ck("c732 diag cap", (long long)bf::sanitizeDiagnostics(std::string(400, 'x'))->size(), 240);
+    /* D-C732-4 plan */
+    ck("c732 plan lockout no retry", bf::planFor(bf::FailureCategory::Lockout).retryEnabled ? 1 : 0, 0);
+    ck("c732 plan hardware no retry", bf::planFor(bf::FailureCategory::HardwareUnavailable).retryEnabled ? 1 : 0, 0);
+    ck("c732 plan timeout retry", bf::planFor(bf::FailureCategory::Timeout).retryEnabled ? 1 : 0, 1);
+    ck("c732 plan generic retry", bf::planFor(bf::FailureCategory::Generic).retryEnabled ? 1 : 0, 1);
+    ck("c732 plan manual always", bf::planFor(bf::FailureCategory::Lockout).manualEntryEnabled ? 1 : 0, 1);
+    ck("c732 plan polite", bf::planFor(bf::FailureCategory::Generic).politeAnnounce ? 1 : 0, 1);
+    ck("c732 plan not assertive", bf::planFor(bf::FailureCategory::Generic).assertive ? 1 : 0, 0);
+    ck("c732 plan no focus steal", bf::planFor(bf::FailureCategory::Generic).focusSteal ? 1 : 0, 0);
+    cks("c732 plan object", bf::planFor(bf::FailureCategory::Generic).objectName, "biometric_failure_status");
+    /* consumer flow */
+    bf::Consumer cons732;
+    auto b732 = cons732.presentFailure(bf::AuthErrorKind::Lockout, "vendor raw lockout text", 7);
+    ck("c732 banner shown", b732.showBanner ? 1 : 0, 1);
+    ck("c732 banner announce", b732.announce ? 1 : 0, 1);
+    cks("c732 banner key not vendor", b732.key, bf::kLockoutKey);
+    ck("c732 banner diag kept", b732.diagnostics == std::optional<std::string>("vendor raw lockout text") ? 1 : 0, 1);
+    ck("c732 token 1", (long long)b732.token, 1);
+    ck("c732 consume once", cons732.consumeAnnounce(b732.token) ? 1 : 0, 1);
+    ck("c732 rerender silent", cons732.consumeAnnounce(b732.token) ? 1 : 0, 0);
+    ck("c732 wrong token silent", cons732.consumeAnnounce(99) ? 1 : 0, 0);
+    auto b732b = cons732.presentFailure(bf::AuthErrorKind::Lockout, "again", 7);
+    ck("c732 identical token advances", (long long)b732b.token, 2);
+    ck("c732 identical reannounces", b732b.announce && cons732.consumeAnnounce(b732b.token) ? 1 : 0, 1);
+    ck("c732 identical counted", (long long)cons732.identicalRepeats(), 1);
+    auto b732c = cons732.presentFailure(bf::AuthErrorKind::UserCancelled, "user bailed", 7);
+    ck("c732 cancel no banner", b732c.showBanner ? 1 : 0, 0);
+    ck("c732 cancel no announce", b732c.announce ? 1 : 0, 0);
+    ck("c732 cancel suppressed counted", (long long)cons732.suppressedCancels(), 1);
+    ck("c732 cancel keeps prior banner", cons732.state().active && cons732.state().category == bf::FailureCategory::Lockout ? 1 : 0, 1);
+    auto b732d = cons732.presentFailure(bf::AuthErrorKind::Timeout, "", 7);
+    cks("c732 timeout banner key", b732d.key, bf::kTimeoutKey);
+    ck("c732 timeout diag none", b732d.diagnostics.has_value() ? 1 : 0, 0);
+    ck("c732 failures counted", (long long)cons732.failures(), 3);
+    ck("c732 lockouts counted", (long long)cons732.lockouts(), 2);
+    ck("c732 timeouts counted", (long long)cons732.timeouts(), 1);
+    ck("c732 announcements counted", (long long)cons732.announcements(), 2);
+    /* restored silent */
+    bf::Consumer cons732r;
+    auto rb732 = cons732r.restoreBanner(bf::FailureCategory::HardwareUnavailable, 5, 7);
+    ck("c732 restored shown", rb732.showBanner ? 1 : 0, 1);
+    ck("c732 restored silent", rb732.announce ? 1 : 0, 0);
+    ck("c732 restored token kept", (long long)rb732.token, 5);
+    ck("c732 restored consume silent", cons732r.consumeAnnounce(5) ? 1 : 0, 0);
+    auto rb732b = cons732r.presentFailure(bf::AuthErrorKind::HardwareUnavailable, "still gone", 7);
+    ck("c732 post-restore token advances", (long long)rb732b.token, 6);
+    ck("c732 post-restore announces", rb732b.announce && cons732r.consumeAnnounce(6) ? 1 : 0, 1);
+    ck("c732 restored counted", (long long)cons732r.restoredSilent(), 1);
+    /* dismiss + account switch */
+    cons732r.dismiss();
+    ck("c732 dismiss clears", cons732r.state().active ? 1 : 0, 0);
+    ck("c732 dismiss counted", (long long)cons732r.dismissals(), 1);
+    cons732r.presentFailure(bf::AuthErrorKind::Unknown, "?", 7);
+    cons732r.accountSwitch(8);
+    ck("c732 account switch clears", cons732r.state().active ? 1 : 0, 0);
+    ck("c732 account switch counted", (long long)cons732r.accountSwitchClears(), 1);
+    cons732r.accountSwitch(8);
+    ck("c732 account switch idle no count", (long long)cons732r.accountSwitchClears(), 1);
+    /* saturating token */
+    bf::Consumer cons732s;
+    cons732s.restoreBanner(bf::FailureCategory::Generic, INT64_MAX, 7);
+    auto sb732 = cons732s.presentFailure(bf::AuthErrorKind::Unknown, "x", 7);
+    ck("c732 token saturates", sb732.token == INT64_MAX ? 1 : 0, 1);
+    ck("c732 saturated still announces", sb732.announce && cons732s.consumeAnnounce(INT64_MAX) ? 1 : 0, 1);
+    ck("c732 status shape", cons732.status().rfind("shell.biometric.failure_status:", 0) == 0 ? 1 : 0, 1);
+    ck("c732 plan via consumer", cons732.plan().retryEnabled ? 1 : 0, 1);
+    /* ABI */
+    int64_t v732 = 0;
+    ck("c732 abi const rc", lp_c732_biofail_constant(0, &v732), LP_OK);
+    ck("c732 abi const link", (long long)v732, 1);
+    ck("c732 abi cycle rc", lp_c732_biofail_constant(1, &v732), LP_OK);
+    ck("c732 abi cycle", (long long)v732, 732);
+    ck("c732 abi decisions rc", lp_c732_biofail_constant(2, &v732), LP_OK);
+    ck("c732 abi decisions", (long long)v732, 4);
+    ck("c732 abi categories rc", lp_c732_biofail_constant(3, &v732), LP_OK);
+    ck("c732 abi categories", (long long)v732, 4);
+    ck("c732 abi bad", lp_c732_biofail_constant(99, &v732), LP_INVALID_ARGUMENT);
+    ck("c732 abi null", lp_c732_biofail_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str732 = nullptr;
+    ck("c732 abi string rc", lp_c732_biofail_string(2, &str732), LP_OK);
+    cks("c732 abi string val", str732, "biometric_failure_status");
+    ck("c732 abi string bad", lp_c732_biofail_string(9, &str732), LP_INVALID_ARGUMENT);
+    int32_t dd732 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c732 abi decision rc", lp_c732_biofail_decision(k, &dd732), LP_OK);
+      ck("c732 abi decision", dd732, 1); }
+    ck("c732 abi decision bad", lp_c732_biofail_decision(9, &dd732), LP_INVALID_ARGUMENT);
+    ck("c732 abi plan all", lp_c732_biofail_plan(1,1,1,1,1,1,1,1,1,1,&dd732), LP_OK);
+    ck("c732 abi plan all val", dd732, 1);
+    ck("c732 abi plan missing", lp_c732_biofail_plan(1,1,1,1,1,1,1,1,1,0,&dd732), LP_OK);
+    ck("c732 abi plan missing val", dd732, 0);
+    cons732.teardown();
+    ck("c732 teardown counters", (long long)(cons732.failures() + cons732.announcements() + cons732.lockouts()), 0);
+    ck("c732 torn down", cons732.tornDown() ? 1 : 0, 1);
+    ck("c732 status torn", cons732.status() == "torn_down" ? 1 : 0, 1);
+    ck("c732 state cleared teardown", cons732.state().active ? 1 : 0, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
