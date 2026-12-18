@@ -196,9 +196,11 @@ int main() {
           std::strcmp(LP_DIAGNOSTICS_ANDROID_PRODUCTION_ENDPOINT,
                       "https://bug-report-endpoint.kalaeon.workers.dev"
                       "/report") == 0);
-    check("trunk production endpoint is NOT the Linux default",
+    /* c739 sync: a89994af pointed the Linux default at the
+     * same live collector Worker, so the two now match. */
+    check("Linux default is the live collector Worker (c739 sync)",
           std::strcmp(LP_DIAGNOSTICS_ANDROID_PRODUCTION_ENDPOINT,
-                      LP_DIAGNOSTICS_DEFAULT_ENDPOINT) != 0);
+                      LP_DIAGNOSTICS_DEFAULT_ENDPOINT) == 0);
 
     /* ---- should_auto_upload: the full truth table ------------- */
     /* shouldAutoUpload() = context && auto && endpoint &&

@@ -117,6 +117,7 @@
 #include "linkpoint_linux/RlvaTelemetryRegionPolicy.h"
 #include "linkpoint_linux/LocalizationLintPolicy.h"
 #include "linkpoint_linux/RegionHandoffPolicy.h"
+#include "linkpoint_linux/UiSoundCachePublishPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -14926,6 +14927,140 @@ int main() {
     cks("c735 status torn", coord735.status().c_str(), "torn_down");
     ck("c735 submit after teardown refused", coord735.submit(b).verdict == rh::Verdict::RefuseTornDown ? 1 : 0, 1);
     ck("c735 slots cleared teardown", !coord735.active() && !coord735.inFlight() ? 1 : 0, 1);
+  }
+
+  { namespace uc = linkpoint::uisoundcache;
+    ck("c739 ok739", uc::uiSoundCacheOk739() ? 1 : 0, 1);
+    ck("c739 cycle", uc::kCycle, 739);
+    ck("c739 decisions", uc::kDecisions, 4);
+    ck("c739 max key", uc::kMaxKeyChars, 64);
+    cks("c739 status obj", uc::kStatusObjectName, "ui_sound_cache_status");
+    cks("c739 status key", uc::kStatusKey, "shell.audio.ui_sound_cache_status");
+    cks("c739 summary key", uc::kSummaryKey, "shell.audio.ui_sound_cache_summary");
+    /* D-C739-2 key sanitisation */
+    ck("c739 key click", uc::effectKeyValid("click") ? 1 : 0, 1);
+    ck("c739 key dash underscore digits", uc::effectKeyValid("ui_click-2") ? 1 : 0, 1);
+    ck("c739 key empty invalid", uc::effectKeyValid("") ? 1 : 0, 0);
+    ck("c739 key traversal invalid", uc::effectKeyValid("../evil") ? 1 : 0, 0);
+    ck("c739 key slash invalid", uc::effectKeyValid("a/b") ? 1 : 0, 0);
+    ck("c739 key dot invalid", uc::effectKeyValid("a.wav") ? 1 : 0, 0);
+    ck("c739 key space invalid", uc::effectKeyValid("a b") ? 1 : 0, 0);
+    ck("c739 key upper invalid", uc::effectKeyValid("Click") ? 1 : 0, 0);
+    ck("c739 key 64 ok", uc::effectKeyValid(std::string(64, 'a')) ? 1 : 0, 1);
+    ck("c739 key 65 invalid", uc::effectKeyValid(std::string(65, 'a')) ? 1 : 0, 0);
+    /* D-C739-1 ordering validator */
+    using S = uc::Step;
+    ck("c739 steps with prune atomic", uc::stepsHonourAtomicity({S::SynthesizeOutsideLock, S::AcquirePublishLock, S::PruneOnce, S::WriteTemp, S::RenamePublish, S::ReleasePublishLock}) ? 1 : 0, 1);
+    ck("c739 steps no prune atomic", uc::stepsHonourAtomicity({S::SynthesizeOutsideLock, S::AcquirePublishLock, S::WriteTemp, S::RenamePublish, S::ReleasePublishLock}) ? 1 : 0, 1);
+    ck("c739 synth inside lock rejected", uc::stepsHonourAtomicity({S::AcquirePublishLock, S::SynthesizeOutsideLock, S::WriteTemp, S::RenamePublish, S::ReleasePublishLock}) ? 1 : 0, 0);
+    ck("c739 prune before lock rejected", uc::stepsHonourAtomicity({S::SynthesizeOutsideLock, S::PruneOnce, S::AcquirePublishLock, S::WriteTemp, S::RenamePublish, S::ReleasePublishLock}) ? 1 : 0, 0);
+    ck("c739 prune after write rejected", uc::stepsHonourAtomicity({S::SynthesizeOutsideLock, S::AcquirePublishLock, S::WriteTemp, S::PruneOnce, S::RenamePublish, S::ReleasePublishLock}) ? 1 : 0, 0);
+    ck("c739 rename before write rejected", uc::stepsHonourAtomicity({S::SynthesizeOutsideLock, S::AcquirePublishLock, S::RenamePublish, S::WriteTemp, S::ReleasePublishLock}) ? 1 : 0, 0);
+    ck("c739 rename after release rejected", uc::stepsHonourAtomicity({S::SynthesizeOutsideLock, S::AcquirePublishLock, S::WriteTemp, S::ReleasePublishLock, S::RenamePublish}) ? 1 : 0, 0);
+    ck("c739 missing write rejected", uc::stepsHonourAtomicity({S::SynthesizeOutsideLock, S::AcquirePublishLock, S::RenamePublish, S::ReleasePublishLock}) ? 1 : 0, 0);
+    ck("c739 double prune rejected", uc::stepsHonourAtomicity({S::SynthesizeOutsideLock, S::AcquirePublishLock, S::PruneOnce, S::PruneOnce, S::WriteTemp, S::RenamePublish, S::ReleasePublishLock}) ? 1 : 0, 0);
+    ck("c739 double rename rejected", uc::stepsHonourAtomicity({S::SynthesizeOutsideLock, S::AcquirePublishLock, S::WriteTemp, S::RenamePublish, S::RenamePublish, S::ReleasePublishLock}) ? 1 : 0, 0);
+    ck("c739 empty steps rejected", uc::stepsHonourAtomicity({}) ? 1 : 0, 0);
+    /* D-C739-2 planning lifecycle */
+    uc::Policy pol739;
+    auto cancel739 = pol739.planPublish("click", true);
+    ck("c739 cancel abandons", cancel739.verdict == uc::Verdict::AbandonedCancelledBeforeLock ? 1 : 0, 1);
+    ck("c739 cancel no steps", (long long)cancel739.steps.size(), 0);
+    ck("c739 cancel gen zero", (long long)cancel739.generation, 0);
+    ck("c739 cancel keeps prune", pol739.prunePlanned() ? 1 : 0, 0);
+    ck("c739 abandoned counted", (long long)pol739.abandoned(), 1);
+    auto first739 = pol739.planPublish("click", false);
+    ck("c739 first publishes", first739.publishes() ? 1 : 0, 1);
+    ck("c739 first prunes", first739.prunes() ? 1 : 0, 1);
+    ck("c739 first gen one", (long long)first739.generation, 1);
+    cks("c739 first temp derived", first739.tempName.c_str(), "click.tmp-1");
+    cks("c739 first dest", first739.destinationName.c_str(), "click.wav");
+    ck("c739 first steps atomic", uc::stepsHonourAtomicity(first739.steps) ? 1 : 0, 1);
+    ck("c739 first step synth", first739.steps.front() == S::SynthesizeOutsideLock ? 1 : 0, 1);
+    ck("c739 last step release", first739.steps.back() == S::ReleasePublishLock ? 1 : 0, 1);
+    auto second739 = pol739.planPublish("click", false);
+    ck("c739 second no prune", second739.prunes() ? 1 : 0, 0);
+    ck("c739 second gen two", (long long)second739.generation, 2);
+    ck("c739 temp unique per attempt", first739.tempName != second739.tempName ? 1 : 0, 1);
+    ck("c739 same dest last wins", first739.destinationName == second739.destinationName ? 1 : 0, 1);
+    ck("c739 planned counted", (long long)pol739.planned(), 2);
+    ck("c739 pruned once counted", (long long)pol739.pruned(), 1);
+    auto bad739 = pol739.planPublish("../evil", false);
+    ck("c739 bad key refused", bad739.verdict == uc::Verdict::RefuseInvalidKey ? 1 : 0, 1);
+    ck("c739 bad key no gen", (long long)bad739.generation, 0);
+    ck("c739 refused counted", (long long)pol739.refused(), 1);
+    /* settle exactly once, any order */
+    ck("c739 settle second first", pol739.settle(second739.generation, true) ? 1 : 0, 1);
+    ck("c739 settle first after", pol739.settle(first739.generation, true) ? 1 : 0, 1);
+    ck("c739 published two", (long long)pol739.published(), 2);
+    ck("c739 double settle stale", pol739.settle(first739.generation, true) ? 1 : 0, 0);
+    ck("c739 double settle other stale", pol739.settle(second739.generation, false) ? 1 : 0, 0);
+    ck("c739 unknown settle stale", pol739.settle(99, true) ? 1 : 0, 0);
+    ck("c739 zero settle stale", pol739.settle(0, true) ? 1 : 0, 0);
+    ck("c739 stale counted", (long long)pol739.stale(), 4);
+    ck("c739 failed still zero", (long long)pol739.failed(), 0);
+    auto third739 = pol739.planPublish("ding", false);
+    ck("c739 third gen three", (long long)third739.generation, 3);
+    ck("c739 settle failure", pol739.settle(third739.generation, false) ? 1 : 0, 1);
+    ck("c739 failed counted", (long long)pol739.failed(), 1);
+    auto fourth739 = pol739.planPublish("ding", false);
+    ck("c739 failure consumed prune no re-prune", fourth739.prunes() ? 1 : 0, 0);
+    /* D-C739-3 duplicate pool identity */
+    int poolA739 = 0, poolB739 = 0;
+    ck("c739 chosen never released", uc::shouldReleaseDuplicate(&poolA739, &poolA739) ? 1 : 0, 0);
+    ck("c739 distinct duplicate released", uc::shouldReleaseDuplicate(&poolA739, &poolB739) ? 1 : 0, 1);
+    ck("c739 absent duplicate not released", uc::shouldReleaseDuplicate(&poolA739, nullptr) ? 1 : 0, 0);
+    ck("c739 no chosen duplicate released", uc::shouldReleaseDuplicate(nullptr, &poolB739) ? 1 : 0, 1);
+    ck("c739 both absent not released", uc::shouldReleaseDuplicate(nullptr, nullptr) ? 1 : 0, 0);
+    ck("c739 policy keeps chosen", pol739.releaseDuplicate(&poolA739, &poolA739) ? 1 : 0, 0);
+    ck("c739 policy releases distinct", pol739.releaseDuplicate(&poolA739, &poolB739) ? 1 : 0, 1);
+    ck("c739 policy absent no-op", pol739.releaseDuplicate(&poolA739, nullptr) ? 1 : 0, 0);
+    ck("c739 duplicate released counted", (long long)pol739.duplicateReleased(), 1);
+    ck("c739 duplicate kept counted", (long long)pol739.duplicateKept(), 1);
+    /* saturation + qt plan */
+    uc::Policy sat739;
+    sat739.setNextGenerationForTest(9223372036854775807LL);
+    ck("c739 generation saturates", sat739.planPublish("click", false).verdict == uc::Verdict::RefuseGenerationSaturated ? 1 : 0, 1);
+    ck("c739 saturation keeps prune", sat739.prunePlanned() ? 1 : 0, 0);
+    cks("c739 qt object", uc::qtPlan().objectName, "ui_sound_cache_status");
+    cks("c739 qt summary key", uc::qtPlan().summaryKey, "shell.audio.ui_sound_cache_summary");
+    ck("c739 qt polite", uc::qtPlan().politeAnnounce ? 1 : 0, 1);
+    ck("c739 qt no focus steal", uc::qtPlan().focusSteal ? 1 : 0, 0);
+    ck("c739 qt single mutex", uc::qtPlan().singlePublishMutex ? 1 : 0, 1);
+    ck("c739 qt same-dir rename", uc::qtPlan().sameDirectoryRename ? 1 : 0, 1);
+    ck("c739 qt xdg cache", uc::qtPlan().xdgCacheDir ? 1 : 0, 1);
+    ck("c739 status shape", pol739.status().rfind("shell.audio.ui_sound_cache_status:2/1/1", 0) == 0 ? 1 : 0, 1);
+    /* ABI */
+    int64_t v739 = 0;
+    ck("c739 abi const rc", lp_c739_uisound_constant(0, &v739), LP_OK);
+    ck("c739 abi const link", (long long)v739, 1);
+    ck("c739 abi cycle rc", lp_c739_uisound_constant(1, &v739), LP_OK);
+    ck("c739 abi cycle", (long long)v739, 739);
+    ck("c739 abi decisions rc", lp_c739_uisound_constant(2, &v739), LP_OK);
+    ck("c739 abi decisions", (long long)v739, 4);
+    ck("c739 abi maxkey rc", lp_c739_uisound_constant(3, &v739), LP_OK);
+    ck("c739 abi maxkey", (long long)v739, 64);
+    ck("c739 abi bad", lp_c739_uisound_constant(99, &v739), LP_INVALID_ARGUMENT);
+    ck("c739 abi null", lp_c739_uisound_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str739 = nullptr;
+    ck("c739 abi string rc", lp_c739_uisound_string(2, &str739), LP_OK);
+    cks("c739 abi string val", str739, "ui_sound_cache_status");
+    ck("c739 abi string bad", lp_c739_uisound_string(9, &str739), LP_INVALID_ARGUMENT);
+    int32_t dd739 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c739 abi decision rc", lp_c739_uisound_decision(k, &dd739), LP_OK);
+      ck("c739 abi decision", dd739, 1); }
+    ck("c739 abi decision bad", lp_c739_uisound_decision(9, &dd739), LP_INVALID_ARGUMENT);
+    ck("c739 abi plan all", lp_c739_uisound_plan(1,1,1,1,1,1,1,1,1,1,&dd739), LP_OK);
+    ck("c739 abi plan all val", dd739, 1);
+    ck("c739 abi plan missing", lp_c739_uisound_plan(1,1,1,1,1,1,1,1,1,0,&dd739), LP_OK);
+    ck("c739 abi plan missing val", dd739, 0);
+    pol739.teardown();
+    ck("c739 teardown counters", (long long)(pol739.published() + pol739.abandoned() + pol739.pruned()), 0);
+    ck("c739 torn down", pol739.tornDown() ? 1 : 0, 1);
+    cks("c739 status torn", pol739.status().c_str(), "torn_down");
+    ck("c739 plan after teardown refused", pol739.planPublish("click", false).verdict == uc::Verdict::RefuseTornDown ? 1 : 0, 1);
+    ck("c739 settle after teardown refused", pol739.settle(1, true) ? 1 : 0, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
