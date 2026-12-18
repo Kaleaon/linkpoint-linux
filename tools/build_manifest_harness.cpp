@@ -128,6 +128,7 @@
 #include "linkpoint_linux/KeywordAlertCuePolicy.h"
 #include "linkpoint_linux/AlertCuePolicy.h"
 #include "linkpoint_linux/HudTouchPositionPolicy.h"
+#include "linkpoint_linux/GestureMergeLoadedPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -16232,6 +16233,151 @@ int main() {
        p.onClick(inset, &out) ? 1 : 0, 0);
     ck("c752 after teardown uncounted",
        (long long)p.computed(), 0);
+  }
+
+
+  { /* c754 gesture merge-loaded (Android 4e5eec5d) */
+    namespace gm = linkpoint::gesturemerge;
+    const std::string itemA="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    const std::string assetA="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+    const std::string itemB="cccccccc-cccc-cccc-cccc-cccccccccccc";
+    const std::string assetB="dddddddd-dddd-dddd-dddd-dddddddddddd";
+    const std::string assetNew="eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
+    gm::Entry a{itemA,assetA,"g-a",false};
+    gm::Entry b{itemB,assetB,"g-b",false};
+    gm::Entry loadedA{itemA,assetA,"g-a",true};
+    ck("c754 ok754", gm::gestureMergeOk754() ? 1 : 0, 1);
+    ck("c754 cycle", gm::kCycle, 754);
+    ck("c754 decisions", gm::kDecisions, 4);
+    cks("c754 status obj", gm::kStatusObjectName,
+        "gesture_merge_loaded_status");
+    cks("c754 status key", gm::kStatusKey,
+        "shell.gesture.merge_loaded_status");
+    /* D-C754-1 matching item+asset replaces */
+    auto r = gm::mergeLoaded({a}, {loadedA});
+    ck("c754 match changed", r.changed ? 1 : 0, 1);
+    ck("c754 match loaded", r.entries[0].loaded ? 1 : 0, 1);
+    ck("c754 match merged", r.merged, 1);
+    ck("c754 match stale", r.stale, 0);
+    ck("c754 classify merged",
+       gm::classify({a}, loadedA)==gm::Outcome::kMerged ? 1 : 0, 1);
+    /* replaced asset not overwritten by stale load */
+    gm::Entry currentB{itemB,assetNew,"g-b-new",false};
+    gm::Entry staleB{itemB,assetB,"g-b",true};
+    r = gm::mergeLoaded({currentB}, {staleB});
+    ck("c754 stale unchanged", r.changed ? 1 : 0, 0);
+    ck("c754 stale kept asset",
+       r.entries[0].assetId==assetNew ? 1 : 0, 1);
+    ck("c754 stale not loaded", r.entries[0].loaded ? 1 : 0, 0);
+    ck("c754 stale count", r.stale, 1);
+    ck("c754 classify stale",
+       gm::classify({currentB}, staleB)==gm::Outcome::kStaleAsset ? 1 : 0, 1);
+    /* deactivated not resurrected */
+    r = gm::mergeLoaded({b}, {loadedA});
+    ck("c754 deactivated unchanged", r.changed ? 1 : 0, 0);
+    ck("c754 deactivated size", (long long)r.entries.size(), 1);
+    ck("c754 deactivated kept", r.entries[0].itemId==itemB ? 1 : 0, 1);
+    ck("c754 notActive count", r.notActive, 1);
+    ck("c754 classify notActive",
+       gm::classify({b}, loadedA)==gm::Outcome::kNotActive ? 1 : 0, 1);
+    /* batch merges only still-matching */
+    r = gm::mergeLoaded({a,currentB}, {loadedA,staleB});
+    ck("c754 batch changed", r.changed ? 1 : 0, 1);
+    ck("c754 batch a loaded", r.entries[0].loaded ? 1 : 0, 1);
+    ck("c754 batch b kept", r.entries[1].assetId==assetNew ? 1 : 0, 1);
+    ck("c754 batch merged", r.merged, 1);
+    ck("c754 batch stale", r.stale, 1);
+    ck("c754 batch order", r.entries[0].itemId==itemA ? 1 : 0, 1);
+    /* D-C754-2 empty inputs identity */
+    r = gm::mergeLoaded({a}, {});
+    ck("c754 empty loaded unchanged", r.changed ? 1 : 0, 0);
+    ck("c754 empty loaded kept", r.entries[0].itemId==itemA ? 1 : 0, 1);
+    r = gm::mergeLoaded({}, {loadedA});
+    ck("c754 empty existing unchanged", r.changed ? 1 : 0, 0);
+    ck("c754 empty existing size", (long long)r.entries.size(), 0);
+    ck("c754 empty existing notActive", r.notActive, 1);
+    /* normalised UUID text identity */
+    gm::Entry upper{"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
+                    "{BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB}","g-a",true};
+    r = gm::mergeLoaded({a}, {upper});
+    ck("c754 normalised merge", r.changed ? 1 : 0, 1);
+    ck("c754 idsEqual case", gm::idsEqual(itemA,upper.itemId) ? 1 : 0, 1);
+    ck("c754 idsEqual diff", gm::idsEqual(itemA,itemB) ? 1 : 0, 0);
+    /* duplicate active entries all merge; stale dup no shadow */
+    r = gm::mergeLoaded({a,a}, {staleB,loadedA});
+    ck("c754 dup active first", r.entries[0].loaded ? 1 : 0, 1);
+    ck("c754 dup active second", r.entries[1].loaded ? 1 : 0, 1);
+    gm::Entry staleA{itemA,assetNew,"g-a",true};
+    r = gm::mergeLoaded({a}, {loadedA,staleA});
+    ck("c754 stale dup no shadow", r.entries[0].loaded ? 1 : 0, 1);
+    ck("c754 stale dup counted", r.stale, 1);
+    /* D-C754-3 explicit play + invalid ids */
+    ck("c754 explicit inactive playable",
+       gm::mayPlayExplicitly(loadedA) ? 1 : 0, 1);
+    ck("c754 explicit unloaded refused",
+       gm::mayPlayExplicitly(a) ? 1 : 0, 0);
+    gm::Entry nullId{"00000000-0000-0000-0000-000000000000",assetA,"g",true};
+    ck("c754 null id invalid",
+       gm::classify({a},nullId)==gm::Outcome::kInvalidId ? 1 : 0, 1);
+    ck("c754 null id not playable",
+       gm::mayPlayExplicitly(nullId) ? 1 : 0, 0);
+    ck("c754 null isNull", gm::isNullId(nullId.itemId) ? 1 : 0, 1);
+    ck("c754 empty isNull", gm::isNullId("") ? 1 : 0, 1);
+    ck("c754 real not null", gm::isNullId(itemA) ? 1 : 0, 0);
+    r = gm::mergeLoaded({a}, {nullId});
+    ck("c754 null merge unchanged", r.changed ? 1 : 0, 0);
+    ck("c754 null merge invalid", r.invalid, 1);
+    /* D-C754-4 policy counters */
+    gm::Policy p; gm::Result out;
+    ck("c754 policy merge", p.onMerge({a},{loadedA},&out) ? 1 : 0, 1);
+    ck("c754 policy stale", p.onMerge({currentB},{staleB},&out) ? 1 : 0, 1);
+    ck("c754 policy notActive", p.onMerge({b},{loadedA},&out) ? 1 : 0, 1);
+    ck("c754 counter merged", (long long)p.merged(), 1);
+    ck("c754 counter stale", (long long)p.stale(), 1);
+    ck("c754 counter notActive", (long long)p.notActive(), 1);
+    ck("c754 counter unchanged", (long long)p.unchanged(), 2);
+    ck("c754 policy null out", p.onMerge({a},{loadedA},nullptr) ? 1 : 0, 0);
+    cks("c754 status live", p.status().c_str(),
+        "shell.gesture.merge_loaded_status");
+    ck("c754 not torn down", p.tornDown() ? 1 : 0, 0);
+    /* ABI surface */
+    int64_t v754 = 0;
+    ck("c754 abi const rc", lp_c754_gesturemerge_constant(0, &v754), LP_OK);
+    ck("c754 abi const", (long long)v754, 1);
+    ck("c754 abi cycle rc", lp_c754_gesturemerge_constant(1, &v754), LP_OK);
+    ck("c754 abi cycle", (long long)v754, 754);
+    ck("c754 abi decisions rc", lp_c754_gesturemerge_constant(2, &v754), LP_OK);
+    ck("c754 abi decisions", (long long)v754, 4);
+    ck("c754 abi bad", lp_c754_gesturemerge_constant(99, &v754),
+       LP_INVALID_ARGUMENT);
+    ck("c754 abi null", lp_c754_gesturemerge_constant(0, nullptr),
+       LP_INVALID_ARGUMENT);
+    const char* str754 = nullptr;
+    ck("c754 abi string rc", lp_c754_gesturemerge_string(2, &str754), LP_OK);
+    cks("c754 abi string val", str754, "gesture_merge_loaded_status");
+    ck("c754 abi string bad", lp_c754_gesturemerge_string(9, &str754),
+       LP_INVALID_ARGUMENT);
+    int32_t dd754 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c754 abi decision rc", lp_c754_gesturemerge_decision(k, &dd754),
+         LP_OK);
+      ck("c754 abi decision", dd754, 1); }
+    ck("c754 abi decision bad", lp_c754_gesturemerge_decision(9, &dd754),
+       LP_INVALID_ARGUMENT);
+    ck("c754 abi plan all",
+       lp_c754_gesturemerge_plan(1,1,1,1,1,1,1,1,1,1,&dd754), LP_OK);
+    ck("c754 abi plan all val", dd754, 1);
+    ck("c754 abi plan missing",
+       lp_c754_gesturemerge_plan(1,1,1,1,1,1,1,1,1,0,&dd754), LP_OK);
+    ck("c754 abi plan missing val", dd754, 0);
+    p.teardown();
+    ck("c754 teardown counters",
+       (long long)(p.merged()+p.stale()+p.notActive()+p.unchanged()), 0);
+    ck("c754 torn down", p.tornDown() ? 1 : 0, 1);
+    cks("c754 status torn", p.status().c_str(), "torn_down");
+    ck("c754 after teardown refuses",
+       p.onMerge({a},{loadedA},&out) ? 1 : 0, 0);
+    ck("c754 after teardown uncounted", (long long)p.merged(), 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

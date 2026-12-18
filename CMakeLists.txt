@@ -322,7 +322,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/RlvaTouchDistancePolicy.h
         include/linkpoint_linux/KeywordAlertCuePolicy.h
         include/linkpoint_linux/AlertCuePolicy.h
-        include/linkpoint_linux/HudTouchPositionPolicy.h)
+        include/linkpoint_linux/HudTouchPositionPolicy.h
+        include/linkpoint_linux/GestureMergeLoadedPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
