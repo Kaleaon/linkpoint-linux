@@ -121,6 +121,7 @@
 #include "linkpoint_linux/UiSoundHostStorePolicy.h"
 #include "linkpoint_linux/GesturePickerLoadStatePolicy.h"
 #include "linkpoint_linux/GroupChatFlushPolicy.h"
+#include "linkpoint_linux/UiSoundEventCuePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -15441,6 +15442,94 @@ int main() {
     cks("c742 status torn", pol742.status().c_str(), "torn_down");
     ck("c742 epoch after teardown refused", (long long)pol742.beginEpoch(), -1);
     ck("c742 enqueue after teardown refused", pol742.enqueue(2,"g",1) ? 1 : 0, 0);
+  }
+
+  { /* c743 payment event cue */
+    namespace ec = linkpoint::eventcue;
+    ck("c743 ok743", ec::eventCueOk743() ? 1 : 0, 1);
+    ck("c743 cycle", ec::kCycle, 743);
+    ck("c743 decisions", ec::kDecisions, 4);
+    ck("c743 seen max", ec::kSeenMax, 1024);
+    cks("c743 effect", ec::kEffectName, "payment");
+    cks("c743 status obj", ec::kStatusObjectName, "ui_sound_event_cue_status");
+    cks("c743 status key", ec::kStatusKey, "shell.sound.event_cue_status");
+    ec::Row a{100,50,"pay","x",1050,true};
+    ec::Row b{200,-20,"pay","y",1030,true};
+    ec::Row f{300,50,"pay","x",1080,false};
+    ec::Row z{400,0,"pay","x",1080,true};
+    ck("c743 key content", ec::contentKey(a)==ec::contentKey(a) ? 1 : 0, 1);
+    ck("c743 key status differs", ec::contentKey(a)!=ec::contentKey(ec::Row{100,50,"pay","x",1050,false}) ? 1 : 0, 1);
+    ec::Policy pol743;
+    ck("c743 unseeded", pol743.seeded() ? 1 : 0, 0);
+    /* silent seed: backlog never cues */
+    ck("c743 seed silent", pol743.onEmission({a,b}) ? 1 : 0, 0);
+    ck("c743 seeded", pol743.seeded() ? 1 : 0, 1);
+    ck("c743 seed seen", pol743.seenCount(), 2);
+    ck("c743 seed counted", (long long)pol743.seededCount(), 1);
+    /* already seen: silent */
+    ck("c743 seen silent", pol743.onEmission({a,b}) ? 1 : 0, 0);
+    /* new incoming cues once */
+    ec::Row c{500,75,"pay","w",1105,true};
+    ck("c743 new incoming cues", pol743.onEmission({c,a,b}) ? 1 : 0, 1);
+    ck("c743 cued 1", (long long)pol743.cued(), 1);
+    ck("c743 repeat silent", pol743.onEmission({c,a,b}) ? 1 : 0, 0);
+    /* outgoing also cues; burst = one cue */
+    ec::Row d{600,-30,"pay","v",1075,true};
+    ec::Row e{700,10,"pay","u",1085,true};
+    ck("c743 burst one cue", pol743.onEmission({d,e}) ? 1 : 0, 1);
+    ck("c743 cued 2 not 3", (long long)pol743.cued(), 2);
+    /* failed + zero silent, suppressed counted */
+    ck("c743 failed silent", pol743.onEmission({f}) ? 1 : 0, 0);
+    ck("c743 zero silent", pol743.onEmission({z}) ? 1 : 0, 0);
+    ck("c743 suppressed 2", (long long)pol743.suppressed(), 2);
+    /* failed then identical-content success cues */
+    ec::Row f2{300,50,"pay","x",1080,true};
+    ck("c743 success after failed cues", pol743.onEmission({f2}) ? 1 : 0, 1);
+    /* reset reseeds silently */
+    pol743.reset();
+    ck("c743 reset unseeded", pol743.seeded() ? 1 : 0, 0);
+    ck("c743 reset seen cleared", pol743.seenCount(), 0);
+    ck("c743 reseed silent", pol743.onEmission({a,c}) ? 1 : 0, 0);
+    ck("c743 seeded twice", (long long)pol743.seededCount(), 2);
+    /* bounded seen: prune intersects ledger */
+    ec::Policy big743;
+    std::vector<ec::Row> many;
+    for (int i = 0; i < 1100; i++) many.push_back(ec::Row{1000+i,1,"pay","x",i,true});
+    ck("c743 big seed silent", big743.onEmission(many) ? 1 : 0, 0);
+    ck("c743 big pruned to ledger", big743.seenCount(), 1100);
+    ck("c743 big next emission prunes", big743.onEmission({a}) ? 1 : 0, 1);
+    ck("c743 big seen intersected", big743.seenCount(), 1);
+    cks("c743 status live", pol743.status().c_str(), "shell.sound.event_cue_status");
+    /* ABI surface */
+    int64_t v743 = 0;
+    ck("c743 abi const rc", lp_c743_eventcue_constant(0, &v743), LP_OK);
+    ck("c743 abi const", (long long)v743, 1);
+    ck("c743 abi cycle rc", lp_c743_eventcue_constant(1, &v743), LP_OK);
+    ck("c743 abi cycle", (long long)v743, 743);
+    ck("c743 abi decisions rc", lp_c743_eventcue_constant(2, &v743), LP_OK);
+    ck("c743 abi decisions", (long long)v743, 4);
+    ck("c743 abi seenmax rc", lp_c743_eventcue_constant(3, &v743), LP_OK);
+    ck("c743 abi seenmax", (long long)v743, 1024);
+    ck("c743 abi bad", lp_c743_eventcue_constant(99, &v743), LP_INVALID_ARGUMENT);
+    ck("c743 abi null", lp_c743_eventcue_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str743 = nullptr;
+    ck("c743 abi string rc", lp_c743_eventcue_string(2, &str743), LP_OK);
+    cks("c743 abi string val", str743, "ui_sound_event_cue_status");
+    ck("c743 abi string bad", lp_c743_eventcue_string(9, &str743), LP_INVALID_ARGUMENT);
+    int32_t dd743 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c743 abi decision rc", lp_c743_eventcue_decision(k, &dd743), LP_OK);
+      ck("c743 abi decision", dd743, 1); }
+    ck("c743 abi decision bad", lp_c743_eventcue_decision(9, &dd743), LP_INVALID_ARGUMENT);
+    ck("c743 abi plan all", lp_c743_eventcue_plan(1,1,1,1,1,1,1,1,1,1,&dd743), LP_OK);
+    ck("c743 abi plan all val", dd743, 1);
+    ck("c743 abi plan missing", lp_c743_eventcue_plan(1,1,1,1,1,1,1,1,1,0,&dd743), LP_OK);
+    ck("c743 abi plan missing val", dd743, 0);
+    pol743.teardown();
+    ck("c743 teardown counters", (long long)(pol743.seededCount()+pol743.cued()+pol743.suppressed()), 0);
+    ck("c743 torn down", pol743.tornDown() ? 1 : 0, 1);
+    cks("c743 status torn", pol743.status().c_str(), "torn_down");
+    ck("c743 emission after teardown refused", pol743.onEmission({a}) ? 1 : 0, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
