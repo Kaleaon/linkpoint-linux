@@ -129,6 +129,7 @@
 #include "linkpoint_linux/AlertCuePolicy.h"
 #include "linkpoint_linux/HudTouchPositionPolicy.h"
 #include "linkpoint_linux/GestureMergeLoadedPolicy.h"
+#include "linkpoint_linux/StreamMetaStalePolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -16378,6 +16379,197 @@ int main() {
     ck("c754 after teardown refuses",
        p.onMerge({a},{loadedA},&out) ? 1 : 0, 0);
     ck("c754 after teardown uncounted", (long long)p.merged(), 0);
+  }
+
+
+  { /* c756 stream stale-metadata (Android 0e41149a) */
+    namespace sm = linkpoint::streammeta;
+    const std::string live="https://radio.example.com:8000/live";
+    const std::string mirror="https://mirror.example.com:8000/live";
+    sm::Meta playing;
+    playing.nowPlaying="DJ Luna - Midnight Synth";
+    playing.station="Neon Radio";
+    playing.resolvedUrl=live;
+    playing.bitrateKbps=128;
+    ck("c756 ok756", sm::streamMetaOk756() ? 1 : 0, 1);
+    ck("c756 cycle", sm::kCycle, 756);
+    ck("c756 decisions", sm::kDecisions, 4);
+    cks("c756 status obj", sm::kStatusObjectName,
+        "stream_meta_status");
+    cks("c756 status key", sm::kStatusKey,
+        "shell.stream.meta_status");
+    /* D-C756-1 first candidate keeps probe station */
+    sm::Meta probed; probed.station="Neon Radio";
+    probed.resolvedUrl=live;
+    auto r = sm::forCandidate(probed, live, false);
+    ck("c756 first unchanged", r.changed ? 1 : 0, 0);
+    ck("c756 first outcome",
+       r.outcome==sm::Outcome::kFirstKept ? 1 : 0, 1);
+    ck("c756 first station kept",
+       r.meta.station && *r.meta.station=="Neon Radio" ? 1 : 0, 1);
+    ck("c756 first meta equal", r.meta==probed ? 1 : 0, 1);
+    /* fallback clears previous endpoint metadata */
+    r = sm::forCandidate(playing, mirror, true);
+    ck("c756 fallback changed", r.changed ? 1 : 0, 1);
+    ck("c756 fallback outcome",
+       r.outcome==sm::Outcome::kFallbackCleared ? 1 : 0, 1);
+    ck("c756 fallback track cleared",
+       r.meta.nowPlaying ? 1 : 0, 0);
+    ck("c756 fallback station cleared",
+       r.meta.station ? 1 : 0, 0);
+    ck("c756 fallback bitrate cleared",
+       r.meta.bitrateKbps ? 1 : 0, 0);
+    ck("c756 fallback url", r.meta.resolvedUrl==mirror ? 1 : 0, 1);
+    /* fallback without a prior player clears too */
+    r = sm::forCandidate(playing, mirror, false);
+    ck("c756 fallback cold track cleared",
+       r.meta.nowPlaying ? 1 : 0, 0);
+    ck("c756 fallback cold outcome",
+       r.outcome==sm::Outcome::kFallbackCleared ? 1 : 0, 1);
+    /* exact URL compare: trailing slash is another endpoint */
+    r = sm::forCandidate(playing, live+"/", true);
+    ck("c756 slash variant clears",
+       r.meta.nowPlaying ? 1 : 0, 0);
+    ck("c756 slash variant url",
+       r.meta.resolvedUrl==live+"/" ? 1 : 0, 1);
+    /* same-endpoint reconnect drops track, keeps station */
+    r = sm::forCandidate(playing, live, true);
+    ck("c756 reopen changed", r.changed ? 1 : 0, 1);
+    ck("c756 reopen outcome",
+       r.outcome==sm::Outcome::kReopenTrackDropped ? 1 : 0, 1);
+    ck("c756 reopen track dropped",
+       r.meta.nowPlaying ? 1 : 0, 0);
+    ck("c756 reopen station kept",
+       r.meta.station && *r.meta.station=="Neon Radio" ? 1 : 0, 1);
+    ck("c756 reopen bitrate kept",
+       r.meta.bitrateKbps && *r.meta.bitrateKbps==128 ? 1 : 0, 1);
+    ck("c756 reopen url kept", r.meta.resolvedUrl==live ? 1 : 0, 1);
+    /* reopen with no track up is no-change */
+    sm::Meta quiet=playing; quiet.nowPlaying.reset();
+    r = sm::forCandidate(quiet, live, true);
+    ck("c756 reopen quiet unchanged", r.changed ? 1 : 0, 0);
+    ck("c756 reopen quiet outcome",
+       r.outcome==sm::Outcome::kReopenTrackDropped ? 1 : 0, 1);
+    /* D-C756-3 blank candidate refused unchanged */
+    r = sm::forCandidate(playing, "", true);
+    ck("c756 blank url unchanged", r.changed ? 1 : 0, 0);
+    ck("c756 blank url outcome",
+       r.outcome==sm::Outcome::kInvalidUrl ? 1 : 0, 1);
+    ck("c756 blank url meta kept", r.meta==playing ? 1 : 0, 1);
+    r = sm::forCandidate(playing, "   ", false);
+    ck("c756 spaces url invalid",
+       r.outcome==sm::Outcome::kInvalidUrl ? 1 : 0, 1);
+    /* D-C756-2 ICY title set, trimmed */
+    r = sm::withIcyTitle(playing,
+        std::optional<std::string>("  DJ Luna - Midnight Synth  "));
+    ck("c756 icy same trimmed unchanged", r.changed ? 1 : 0, 0);
+    ck("c756 icy set outcome",
+       r.outcome==sm::Outcome::kIcyTitleSet ? 1 : 0, 1);
+    r = sm::withIcyTitle(playing,
+        std::optional<std::string>("\tNew Track\r\n"));
+    ck("c756 icy new changed", r.changed ? 1 : 0, 1);
+    ck("c756 icy new trimmed",
+       r.meta.nowPlaying && *r.meta.nowPlaying=="New Track" ? 1 : 0, 1);
+    ck("c756 icy station untouched",
+       r.meta.station && *r.meta.station=="Neon Radio" ? 1 : 0, 1);
+    ck("c756 icy bitrate untouched",
+       r.meta.bitrateKbps && *r.meta.bitrateKbps==128 ? 1 : 0, 1);
+    ck("c756 icy url untouched", r.meta.resolvedUrl==live ? 1 : 0, 1);
+    /* empty / whitespace / absent title clears track only */
+    r = sm::withIcyTitle(playing, std::optional<std::string>(""));
+    ck("c756 icy empty clears", r.meta.nowPlaying ? 1 : 0, 0);
+    ck("c756 icy empty changed", r.changed ? 1 : 0, 1);
+    ck("c756 icy empty outcome",
+       r.outcome==sm::Outcome::kIcyTitleCleared ? 1 : 0, 1);
+    ck("c756 icy empty station kept",
+       r.meta.station && *r.meta.station=="Neon Radio" ? 1 : 0, 1);
+    r = sm::withIcyTitle(playing, std::optional<std::string>("   "));
+    ck("c756 icy spaces clears", r.meta.nowPlaying ? 1 : 0, 0);
+    r = sm::withIcyTitle(playing, std::nullopt);
+    ck("c756 icy absent clears", r.meta.nowPlaying ? 1 : 0, 0);
+    ck("c756 icy absent outcome",
+       r.outcome==sm::Outcome::kIcyTitleCleared ? 1 : 0, 1);
+    /* clearing an already-clear track is no-change */
+    r = sm::withIcyTitle(quiet, std::optional<std::string>(""));
+    ck("c756 icy clear quiet unchanged", r.changed ? 1 : 0, 0);
+    /* trim: interior and UTF-8 padding */
+    cks("c756 trim interior",
+        sm::trimTitle("  a  b  ").c_str(), "a  b");
+    cks("c756 trim nbsp",
+        sm::trimTitle("\xC2\xA0Track\xC2\xA0").c_str(), "Track");
+    cks("c756 trim ideographic",
+        sm::trimTitle("\xE3\x80\x80Track\xE3\x80\x80").c_str(),
+        "Track");
+    cks("c756 trim empty", sm::trimTitle(" \t\r\n").c_str(), "");
+    /* D-C756-4 policy counters */
+    sm::Policy p; sm::Result out;
+    ck("c756 policy first",
+       p.onCandidate(probed, live, false, &out) ? 1 : 0, 1);
+    ck("c756 policy fallback",
+       p.onCandidate(playing, mirror, true, &out) ? 1 : 0, 1);
+    ck("c756 policy reopen",
+       p.onCandidate(playing, live, true, &out) ? 1 : 0, 1);
+    ck("c756 policy icy set",
+       p.onIcyTitle(playing,
+           std::optional<std::string>("Next"), &out) ? 1 : 0, 1);
+    ck("c756 policy icy clear",
+       p.onIcyTitle(playing, std::optional<std::string>(""),
+           &out) ? 1 : 0, 1);
+    ck("c756 policy invalid",
+       p.onCandidate(playing, "", true, &out) ? 1 : 0, 1);
+    ck("c756 counter firstKept", (long long)p.firstKept(), 1);
+    ck("c756 counter fallback", (long long)p.fallbackCleared(), 1);
+    ck("c756 counter reopen", (long long)p.reopenDropped(), 1);
+    ck("c756 counter icySet", (long long)p.icySet(), 1);
+    ck("c756 counter icyCleared", (long long)p.icyCleared(), 1);
+    ck("c756 counter invalid", (long long)p.invalid(), 1);
+    ck("c756 counter unchanged", (long long)p.unchanged(), 2);
+    ck("c756 policy null out",
+       p.onCandidate(playing, mirror, true, nullptr) ? 1 : 0, 0);
+    cks("c756 status live", p.status().c_str(),
+        "shell.stream.meta_status");
+    ck("c756 not torn down", p.tornDown() ? 1 : 0, 0);
+    /* ABI surface */
+    int64_t v756 = 0;
+    ck("c756 abi const rc", lp_c756_streammeta_constant(0, &v756), LP_OK);
+    ck("c756 abi const", (long long)v756, 1);
+    ck("c756 abi cycle rc", lp_c756_streammeta_constant(1, &v756), LP_OK);
+    ck("c756 abi cycle", (long long)v756, 756);
+    ck("c756 abi decisions rc", lp_c756_streammeta_constant(2, &v756), LP_OK);
+    ck("c756 abi decisions", (long long)v756, 4);
+    ck("c756 abi bad", lp_c756_streammeta_constant(99, &v756),
+       LP_INVALID_ARGUMENT);
+    ck("c756 abi null", lp_c756_streammeta_constant(0, nullptr),
+       LP_INVALID_ARGUMENT);
+    const char* str756 = nullptr;
+    ck("c756 abi string rc", lp_c756_streammeta_string(2, &str756), LP_OK);
+    cks("c756 abi string val", str756, "stream_meta_status");
+    ck("c756 abi string bad", lp_c756_streammeta_string(9, &str756),
+       LP_INVALID_ARGUMENT);
+    int32_t dd756 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c756 abi decision rc", lp_c756_streammeta_decision(k, &dd756),
+         LP_OK);
+      ck("c756 abi decision", dd756, 1); }
+    ck("c756 abi decision bad", lp_c756_streammeta_decision(9, &dd756),
+       LP_INVALID_ARGUMENT);
+    ck("c756 abi plan all",
+       lp_c756_streammeta_plan(1,1,1,1,1,1,1,1,1,1,&dd756), LP_OK);
+    ck("c756 abi plan all val", dd756, 1);
+    ck("c756 abi plan missing",
+       lp_c756_streammeta_plan(1,1,1,1,1,1,1,1,1,0,&dd756), LP_OK);
+    ck("c756 abi plan missing val", dd756, 0);
+    p.teardown();
+    ck("c756 teardown counters",
+       (long long)(p.fallbackCleared()+p.reopenDropped()+
+                   p.firstKept()+p.icySet()+p.icyCleared()+
+                   p.invalid()+p.unchanged()), 0);
+    ck("c756 torn down", p.tornDown() ? 1 : 0, 1);
+    cks("c756 status torn", p.status().c_str(), "torn_down");
+    ck("c756 after teardown refuses",
+       p.onCandidate(playing, mirror, true, &out) ? 1 : 0, 0);
+    ck("c756 after teardown uncounted",
+       (long long)p.fallbackCleared(), 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
