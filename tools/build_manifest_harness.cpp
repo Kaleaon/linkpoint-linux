@@ -109,6 +109,7 @@
 #include "linkpoint_linux/RlvaHudGatePolicy.h"
 #include "linkpoint_linux/RlvaStandTeleportPolicy.h"
 #include "linkpoint_linux/NotecardDraftPolicy.h"
+#include "linkpoint_linux/SavedAccountUnlockPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -13637,6 +13638,195 @@ int main() {
     cks("c726 status torn", c726.status(), "torn_down");
     ck("c726 persist after teardown", c726.persist(d726) == nd::PersistPlan::RefuseNoKey ? 1 : 0, 1);
     ck("c726 save after teardown", c726.save(in726).decision == nd::SaveDecision::BlockedDisconnected ? 1 : 0, 1);
+  }
+
+  { /* c727 saved-account unlock fail-closed */
+    namespace su = linkpoint::savedunlock;
+    ck("c727 cycle", su::kCycle, 727);
+    ck("c727 decisions", su::kDecisions, 4);
+    cks("c727 status object", su::kStatusObjectName, "saved_account_unlock_status");
+    cks("c727 status key", su::kStatusKey, "shell.login.saved_account_unlock_status");
+    cks("c727 password object", su::kPasswordObjectName, "login_password_field");
+    cks("c727 unlock object", su::kUnlockObjectName, "saved_account_unlock_button");
+    cks("c727 notice object", su::kNoticeObjectName, "saved_account_unlock_notice");
+    cks("c727 unavailable key", su::kUnavailableNoticeKey, "login_saved_unlock_unavailable_notice");
+    cks("c727 prompt key", su::kPromptNoticeKey, "login_saved_unlock_prompt_notice");
+    cks("c727 manual key", su::kManualEntryKey, "login_saved_unlock_manual_entry");
+    ck("c727 ok727", su::savedUnlockOk727() ? 1 : 0, 1);
+    /* D-C727-1 evaluate truth table */
+    ck("c727 cap available", su::capabilityAvailable(su::Capability::Available) ? 1 : 0, 1);
+    ck("c727 cap none-enrolled", su::capabilityAvailable(su::Capability::NoneEnrolled) ? 1 : 0, 0);
+    ck("c727 cap no-hardware", su::capabilityAvailable(su::Capability::NoHardware) ? 1 : 0, 0);
+    ck("c727 cap sec-update", su::capabilityAvailable(su::Capability::SecurityUpdateRequired) ? 1 : 0, 0);
+    ck("c727 cap unavailable", su::capabilityAvailable(su::Capability::Unavailable) ? 1 : 0, 0);
+    auto e727 = su::evaluate(true, true, su::Capability::Available);
+    ck("c727 prompt decision", e727.decision == su::Decision::RequirePrompt ? 1 : 0, 1);
+    ck("c727 prompt blocks release", e727.blocksCredentialRelease ? 1 : 0, 1);
+    ck("c727 prompt not proceed", e727.shouldProceedWithoutPrompt ? 1 : 0, 0);
+    ck("c727 prompt capability kept", e727.capability == su::Capability::Available ? 1 : 0, 1);
+    e727 = su::evaluate(true, true, su::Capability::NoneEnrolled);
+    ck("c727 none-enrolled fallback", e727.decision == su::Decision::FallbackUnavailable ? 1 : 0, 1);
+    ck("c727 none-enrolled fail closed", e727.blocksCredentialRelease ? 1 : 0, 1);
+    ck("c727 none-enrolled payment proceeds", e727.shouldProceedWithoutPrompt ? 1 : 0, 1);
+    ck("c727 none-enrolled capability kept", e727.capability == su::Capability::NoneEnrolled ? 1 : 0, 1);
+    e727 = su::evaluate(true, true, su::Capability::NoHardware);
+    ck("c727 no-hardware fallback", e727.decision == su::Decision::FallbackUnavailable ? 1 : 0, 1);
+    ck("c727 no-hardware fail closed", e727.blocksCredentialRelease ? 1 : 0, 1);
+    e727 = su::evaluate(true, true, su::Capability::SecurityUpdateRequired);
+    ck("c727 sec-update fallback", e727.decision == su::Decision::FallbackUnavailable ? 1 : 0, 1);
+    ck("c727 sec-update fail closed", e727.blocksCredentialRelease ? 1 : 0, 1);
+    e727 = su::evaluate(true, true, su::Capability::Unavailable);
+    ck("c727 unavailable fallback", e727.decision == su::Decision::FallbackUnavailable ? 1 : 0, 1);
+    ck("c727 unavailable fail closed", e727.blocksCredentialRelease ? 1 : 0, 1);
+    e727 = su::evaluate(false, true, su::Capability::Available);
+    ck("c727 disabled allows", e727.decision == su::Decision::AllowDirectly ? 1 : 0, 1);
+    ck("c727 disabled releases", e727.blocksCredentialRelease ? 1 : 0, 0);
+    ck("c727 disabled proceeds", e727.shouldProceedWithoutPrompt ? 1 : 0, 1);
+    e727 = su::evaluate(false, true, su::Capability::NoneEnrolled);
+    ck("c727 disabled unenrolled allows", e727.decision == su::Decision::AllowDirectly ? 1 : 0, 1);
+    ck("c727 disabled unenrolled releases", e727.blocksCredentialRelease ? 1 : 0, 0);
+    e727 = su::evaluate(true, false, su::Capability::Available);
+    ck("c727 nothing stored allows", e727.decision == su::Decision::AllowDirectly ? 1 : 0, 1);
+    ck("c727 nothing stored releases", e727.blocksCredentialRelease ? 1 : 0, 0);
+    e727 = su::evaluate(true, false, su::Capability::NoHardware);
+    ck("c727 nothing stored no-hw allows", e727.decision == su::Decision::AllowDirectly ? 1 : 0, 1);
+    e727 = su::evaluate(false, false, su::Capability::Unavailable);
+    ck("c727 off+empty allows", e727.decision == su::Decision::AllowDirectly ? 1 : 0, 1);
+    /* D-C727-3 form plan */
+    auto p727 = su::formPlan(su::evaluate(false, true, su::Capability::Available));
+    ck("c727 allow prefills", p727.prefillSavedPassword ? 1 : 0, 1);
+    ck("c727 allow no prompt offer", p727.offerUnlockPrompt ? 1 : 0, 0);
+    ck("c727 allow no notice", p727.noticeKey.empty() ? 1 : 0, 1);
+    ck("c727 allow manual entry", p727.manualEntryAvailable ? 1 : 0, 1);
+    p727 = su::formPlan(su::evaluate(true, true, su::Capability::Available));
+    ck("c727 prompt no prefill", p727.prefillSavedPassword ? 1 : 0, 0);
+    ck("c727 prompt offered", p727.offerUnlockPrompt ? 1 : 0, 1);
+    ck("c727 prompt notice", p727.noticeKey == su::kPromptNoticeKey ? 1 : 0, 1);
+    ck("c727 prompt manual entry", p727.manualEntryAvailable ? 1 : 0, 1);
+    p727 = su::formPlan(su::evaluate(true, true, su::Capability::NoneEnrolled));
+    ck("c727 fallback NO prefill", p727.prefillSavedPassword ? 1 : 0, 0);
+    ck("c727 fallback no prompt offer", p727.offerUnlockPrompt ? 1 : 0, 0);
+    ck("c727 fallback notice", p727.noticeKey == su::kUnavailableNoticeKey ? 1 : 0, 1);
+    ck("c727 fallback manual entry", p727.manualEntryAvailable ? 1 : 0, 1);
+    ck("c727 fallback keeps stored", p727.keepStoredCredential ? 1 : 0, 1);
+    ck("c727 fallback keeps gate", p727.keepGateEnabled ? 1 : 0, 1);
+    /* D-C727-2 account key + attempt guard */
+    ck("c727 account key", su::accountKey("agni", "Alice Resident") == "agni|Alice Resident" ? 1 : 0, 1);
+    ck("c727 account key empty grid", su::accountKey("", "Alice Resident").empty() ? 1 : 0, 1);
+    ck("c727 account key empty name", su::accountKey("agni", "").empty() ? 1 : 0, 1);
+    ck("c727 account key both empty", su::accountKey("", "").empty() ? 1 : 0, 1);
+    su::AttemptGuard g727;
+    ck("c727 guard idle", g727.inFlight() ? 1 : 0, 0);
+    ck("c727 guard gen 0", (long long)g727.generation(), 0);
+    ck("c727 guard empty key refused", g727.begin("").has_value() ? 1 : 0, 0);
+    ck("c727 guard still idle", g727.inFlight() ? 1 : 0, 0);
+    auto a727 = g727.begin("agni|Alice Resident");
+    ck("c727 guard begin", a727.has_value() ? 1 : 0, 1);
+    ck("c727 guard gen 1", (long long)*a727, 1);
+    ck("c727 guard in flight", g727.inFlight() ? 1 : 0, 1);
+    ck("c727 guard in-flight key", g727.inFlightKey() == "agni|Alice Resident" ? 1 : 0, 1);
+    ck("c727 double launch refused", g727.begin("agni|Alice Resident").has_value() ? 1 : 0, 0);
+    ck("c727 second window refused", g727.begin("agni|Bob Resident").has_value() ? 1 : 0, 0);
+    ck("c727 wrong gen refused", g727.complete(99, "agni|Alice Resident") ? 1 : 0, 0);
+    ck("c727 wrong gen keeps flight", g727.inFlight() ? 1 : 0, 1);
+    ck("c727 stale account refused", g727.complete(*a727, "agni|Bob Resident") ? 1 : 0, 0);
+    ck("c727 stale clears flight", g727.inFlight() ? 1 : 0, 0);
+    auto b727 = g727.begin("agni|Bob Resident");
+    ck("c727 second begin", b727.has_value() ? 1 : 0, 1);
+    ck("c727 generation advances", *b727 != *a727 ? 1 : 0, 1);
+    ck("c727 superseded refused", g727.complete(*a727, "agni|Bob Resident") ? 1 : 0, 0);
+    ck("c727 superseded keeps flight", g727.inFlight() ? 1 : 0, 1);
+    ck("c727 current accepted", g727.complete(*b727, "agni|Bob Resident") ? 1 : 0, 1);
+    ck("c727 accepted clears flight", g727.inFlight() ? 1 : 0, 0);
+    ck("c727 exactly once", g727.complete(*b727, "agni|Bob Resident") ? 1 : 0, 0);
+    auto c727a = g727.begin("agni|Alice Resident");
+    ck("c727 third begin", c727a.has_value() ? 1 : 0, 1);
+    g727.cancel();
+    ck("c727 cancel clears", g727.inFlight() ? 1 : 0, 0);
+    ck("c727 cancelled callback refused", g727.complete(*c727a, "agni|Alice Resident") ? 1 : 0, 0);
+    /* callback plan */
+    auto cb727 = su::callbackPlan(true, true);
+    ck("c727 cb unlocked writes pw", cb727.writePassword ? 1 : 0, 1);
+    ck("c727 cb unlocked feedback", cb727.writeFeedback ? 1 : 0, 1);
+    ck("c727 cb unlocked clears fb", cb727.clearFeedback ? 1 : 0, 1);
+    cb727 = su::callbackPlan(true, false);
+    ck("c727 cb failed no pw", cb727.writePassword ? 1 : 0, 0);
+    ck("c727 cb failed feedback", cb727.writeFeedback ? 1 : 0, 1);
+    ck("c727 cb failed keeps fb", cb727.clearFeedback ? 1 : 0, 0);
+    cb727 = su::callbackPlan(false, true);
+    ck("c727 cb stale no pw", cb727.writePassword ? 1 : 0, 0);
+    ck("c727 cb stale no feedback", cb727.writeFeedback ? 1 : 0, 0);
+    ck("c727 cb stale no clear", cb727.clearFeedback ? 1 : 0, 0);
+    /* consumer */
+    su::Consumer cons727;
+    ck("c727 consumer allow", cons727.evaluateGate(false, true, su::Capability::Available).decision == su::Decision::AllowDirectly ? 1 : 0, 1);
+    ck("c727 consumer allowed", cons727.allowed(), 1);
+    ck("c727 consumer prompt", cons727.evaluateGate(true, true, su::Capability::Available).decision == su::Decision::RequirePrompt ? 1 : 0, 1);
+    ck("c727 consumer prompted", cons727.prompted(), 1);
+    ck("c727 consumer fail closed", cons727.evaluateGate(true, true, su::Capability::NoneEnrolled).blocksCredentialRelease ? 1 : 0, 1);
+    ck("c727 consumer failedClosed", cons727.failedClosed(), 1);
+    auto att727 = cons727.beginUnlock("agni", "Alice Resident");
+    ck("c727 consumer begin", att727.has_value() ? 1 : 0, 1);
+    ck("c727 consumer begun", cons727.begun(), 1);
+    ck("c727 consumer double refused", cons727.beginUnlock("agni", "Alice Resident").has_value() ? 1 : 0, 0);
+    ck("c727 consumer refusedLaunch", cons727.refusedLaunch(), 1);
+    ck("c727 consumer empty refused", cons727.beginUnlock("", "").has_value() ? 1 : 0, 0);
+    ck("c727 consumer refusedLaunch 2", cons727.refusedLaunch(), 2);
+    auto done727 = cons727.completeUnlock(*att727, "agni", "Bob Resident", true);
+    ck("c727 consumer stale no pw", done727.writePassword ? 1 : 0, 0);
+    ck("c727 consumer staleDropped", cons727.staleDropped(), 1);
+    att727 = cons727.beginUnlock("agni", "Bob Resident");
+    done727 = cons727.completeUnlock(*att727, "agni", "Bob Resident", true);
+    ck("c727 consumer released pw", done727.writePassword ? 1 : 0, 1);
+    ck("c727 consumer released", cons727.released(), 1);
+    done727 = cons727.completeUnlock(*att727, "agni", "Bob Resident", true);
+    ck("c727 consumer second cb dropped", done727.writePassword ? 1 : 0, 0);
+    ck("c727 consumer staleDropped 2", cons727.staleDropped(), 2);
+    att727 = cons727.beginUnlock("agni", "Bob Resident");
+    done727 = cons727.completeUnlock(*att727, "agni", "Bob Resident", false);
+    ck("c727 consumer failed feedback", done727.writeFeedback ? 1 : 0, 1);
+    ck("c727 consumer feedbackOnly", cons727.feedbackOnly(), 1);
+    att727 = cons727.beginUnlock("agni", "Bob Resident");
+    ck("c727 consumer in flight", cons727.inFlight() ? 1 : 0, 1);
+    cons727.cancelUnlock();
+    ck("c727 consumer cancelled", cons727.cancelled(), 1);
+    ck("c727 consumer idle after cancel", cons727.inFlight() ? 1 : 0, 0);
+    cons727.cancelUnlock();
+    ck("c727 consumer cancel idle no count", cons727.cancelled(), 1);
+    ck("c727 consumer status", cons727.status() == "shell.login.saved_account_unlock_status:1/1/2" ? 1 : 0, 1);
+    ck("c727 plan all", su::planOk727(1,1,1,1,1,1,1,1,1,1) ? 1 : 0, 1);
+    ck("c727 plan missing", su::planOk727(1,1,1,1,1,1,1,1,1,0) ? 1 : 0, 0);
+    ck("c727 doc exists", slurp("docs/C727-SAVED-ACCOUNT-UNLOCK-PARAMETERS.md").empty() ? 0 : 1, 1);
+    ck("c727 cmake lists policy", slurp("CMakeLists.txt").find("SavedAccountUnlockPolicy.h") != std::string::npos ? 1 : 0, 1);
+    ck("c727 harness includes policy", slurp("tools/build_manifest_harness.cpp").find("SavedAccountUnlockPolicy.h") != std::string::npos ? 1 : 0, 1);
+    /* ABI */
+    int64_t v727 = 0;
+    ck("c727 abi const rc", lp_c727_savedunlock_constant(1, &v727), LP_OK);
+    ck("c727 abi cycle", v727, 727);
+    ck("c727 abi decisions rc", lp_c727_savedunlock_constant(2, &v727), LP_OK);
+    ck("c727 abi decisions", v727, 4);
+    ck("c727 abi capabilities rc", lp_c727_savedunlock_constant(3, &v727), LP_OK);
+    ck("c727 abi capabilities", v727, 5);
+    ck("c727 abi bad", lp_c727_savedunlock_constant(99, &v727), LP_INVALID_ARGUMENT);
+    ck("c727 abi null", lp_c727_savedunlock_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str727 = nullptr;
+    ck("c727 abi string rc", lp_c727_savedunlock_string(2, &str727), LP_OK);
+    cks("c727 abi string val", str727, "saved_account_unlock_status");
+    ck("c727 abi string bad", lp_c727_savedunlock_string(9, &str727), LP_INVALID_ARGUMENT);
+    int32_t dd727 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c727 abi decision rc", lp_c727_savedunlock_decision(k, &dd727), LP_OK);
+      ck("c727 abi decision", dd727, 1); }
+    ck("c727 abi decision bad", lp_c727_savedunlock_decision(9, &dd727), LP_INVALID_ARGUMENT);
+    ck("c727 abi plan all", lp_c727_savedunlock_plan(1,1,1,1,1,1,1,1,1,1,&dd727), LP_OK);
+    ck("c727 abi plan all val", dd727, 1);
+    ck("c727 abi plan missing", lp_c727_savedunlock_plan(1,1,1,1,1,1,1,1,1,0,&dd727), LP_OK);
+    ck("c727 abi plan missing val", dd727, 0);
+    cons727.teardown();
+    ck("c727 teardown counters", cons727.allowed() + cons727.prompted() + cons727.failedClosed() + cons727.begun() + cons727.released() + cons727.staleDropped(), 0);
+    ck("c727 torn down", cons727.tornDown() ? 1 : 0, 1);
+    ck("c727 status torn", cons727.status() == "torn_down" ? 1 : 0, 1);
+    ck("c727 idle after teardown", cons727.inFlight() ? 1 : 0, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

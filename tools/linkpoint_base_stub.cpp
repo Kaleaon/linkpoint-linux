@@ -248,6 +248,7 @@
 #include "linkpoint_linux/RlvaHudGatePolicy.h"
 #include "linkpoint_linux/RlvaStandTeleportPolicy.h"
 #include "linkpoint_linux/NotecardDraftPolicy.h"
+#include "linkpoint_linux/SavedAccountUnlockPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54886,3 +54887,8 @@ LpStatus lp_c726_notecarddraft_constant(int32_t index,int64_t*out){if(!out)retur
 LpStatus lp_c726_notecarddraft_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/NotecardDraftPolicy.h","docs/C726-NOTECARD-DRAFT-PARAMETERS.md","notecard_draft_status","shell.notecard.notecard_draft_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c726_notecarddraft_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::notecarddraft;switch(kind){case 0:{*out=notecardDraftOk726()?1:0;return LP_OK;}case 1:{Draft d;d.mode=DraftMode::Edit;d.targetId="i1";*out=draftKey(d)=="edit:i1"&&restoreOutcome(d,true,false,0)==RestoreOutcome::DeletedOfferCreate?1:0;return LP_OK;}case 2:{*out=byteGate(std::string(65536,'a')).withinLimit&&byteGate(std::string(65537,'a')).overage==1?1:0;return LP_OK;}case 3:{SaveGateInputs in{10,ConnectionState::Reconnecting,false};auto r=clickSave(in);*out=r.decision==SaveDecision::BlockedDisconnected&&r.showDisconnectedNotice&&r.draftKept?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c726_notecarddraft_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c727_savedunlock_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,727,4,5};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c727_savedunlock_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SavedAccountUnlockPolicy.h","docs/C727-SAVED-ACCOUNT-UNLOCK-PARAMETERS.md","saved_account_unlock_status","shell.login.saved_account_unlock_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c727_savedunlock_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::savedunlock;switch(kind){case 0:{*out=savedUnlockOk727()?1:0;return LP_OK;}case 1:{auto e=evaluate(true,true,Capability::NoneEnrolled);*out=e.blocksCredentialRelease&&e.shouldProceedWithoutPrompt&&!formPlan(e).prefillSavedPassword&&formPlan(e).manualEntryAvailable?1:0;return LP_OK;}case 2:{AttemptGuard g;auto a=g.begin("agni|Alice Resident");*out=a&&!g.begin("agni|Alice Resident")&&!g.complete(*a,"agni|Bob Resident")?1:0;return LP_OK;}case 3:{auto e=evaluate(false,true,Capability::Unavailable);*out=!e.blocksCredentialRelease&&formPlan(e).prefillSavedPassword?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c727_savedunlock_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
