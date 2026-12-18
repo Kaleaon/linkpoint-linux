@@ -124,6 +124,9 @@
 #include "linkpoint_linux/UiSoundEventCuePolicy.h"
 #include "linkpoint_linux/OutboundChatQueuePolicy.h"
 #include "linkpoint_linux/HttpDeadlinePolicy.h"
+#include "linkpoint_linux/RlvaTouchDistancePolicy.h"
+#include <cmath>
+#include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -15752,6 +15755,102 @@ int main() {
     ck("c746 torn down", p.tornDown() ? 1 : 0, 1);
     cks("c746 status torn", p.status().c_str(), "torn_down");
     ck("c746 begin after teardown refused", (int)p.begin(d2, 0), 3);
+  }
+
+  { /* c748 RLVa unknown touch distance distinct from zero */
+    namespace rt = linkpoint::rlvatouch;
+    ck("c748 ok748", rt::rlvaTouchOk748() ? 1 : 0, 1);
+    ck("c748 cycle", rt::kCycle, 748);
+    ck("c748 decisions", rt::kDecisions, 4);
+    ck("c748 locales", rt::kLocaleCount, 11);
+    cks("c748 status obj", rt::kStatusObjectName, "rlva_touch_distance_status");
+    cks("c748 status key", rt::kStatusKey, "shell.world.rlva_touch_distance_status");
+    cks("c748 distance key", rt::kDistanceKey, "world.shared_media_error_touch_rlva");
+    cks("c748 unknown key", rt::kUnknownDistanceKey, "world.shared_media_error_touch_rlva_unknown_distance");
+    /* D-C748-1 usable only known finite >= 0 */
+    ck("c748 known usable", rt::distanceUsable(2.5) ? 1 : 0, 1);
+    ck("c748 zero usable", rt::distanceUsable(0.0) ? 1 : 0, 1);
+    ck("c748 negzero usable", rt::distanceUsable(-0.0) ? 1 : 0, 1);
+    ck("c748 unknown unusable", rt::distanceUsable(std::nullopt) ? 1 : 0, 0);
+    ck("c748 nan unusable", rt::distanceUsable(std::numeric_limits<double>::quiet_NaN()) ? 1 : 0, 0);
+    ck("c748 inf unusable", rt::distanceUsable(std::numeric_limits<double>::infinity()) ? 1 : 0, 0);
+    ck("c748 -inf unusable", rt::distanceUsable(-std::numeric_limits<double>::infinity()) ? 1 : 0, 0);
+    ck("c748 negative unusable", rt::distanceUsable(-1.0) ? 1 : 0, 0);
+    ck("c748 tiny negative unusable", rt::distanceUsable(-1e-9) ? 1 : 0, 0);
+    /* known notice: distance key + one arg (Android vectors) */
+    auto known = rt::touchBlockedNotice(2.5);
+    ck("c748 known has distance", known.hasDistance ? 1 : 0, 1);
+    ck("c748 known distance x10", (long long)(known.distanceMeters * 10), 25);
+    cks("c748 known key", known.key.c_str(), "world.shared_media_error_touch_rlva");
+    ck("c748 known arg count", known.formatArgCount, 1);
+    ck("c748 known kind policy", (int)known.kind, 0);
+    ck("c748 known not retryable", known.retryable ? 1 : 0, 0);
+    ck("c748 known blocked", known.blocked ? 1 : 0, 1);
+    /* D-C748-2 genuine zero still renders as zero */
+    auto zero = rt::touchBlockedNotice(0.0);
+    ck("c748 zero has distance", zero.hasDistance ? 1 : 0, 1);
+    ck("c748 zero distance", (long long)zero.distanceMeters, 0);
+    cks("c748 zero key", zero.key.c_str(), "world.shared_media_error_touch_rlva");
+    ck("c748 zero arg count", zero.formatArgCount, 1);
+    ck("c748 zero blocked", zero.blocked ? 1 : 0, 1);
+    auto negzero = rt::touchBlockedNotice(-0.0);
+    ck("c748 negzero has distance", negzero.hasDistance ? 1 : 0, 1);
+    ck("c748 negzero normalised sign", std::signbit(negzero.distanceMeters) ? 1 : 0, 0);
+    /* D-C748-3 unknown/unusable: distance-free, no arg */
+    std::optional<double> unknowns[] = {std::nullopt,
+      std::numeric_limits<double>::quiet_NaN(),
+      std::numeric_limits<double>::infinity(), -1.0};
+    for (auto u : unknowns) {
+      auto n = rt::touchBlockedNotice(u);
+      ck("c748 unknown no distance", n.hasDistance ? 1 : 0, 0);
+      cks("c748 unknown key val", n.key.c_str(), "world.shared_media_error_touch_rlva_unknown_distance");
+      ck("c748 unknown arg count", n.formatArgCount, 0);
+      ck("c748 unknown kind policy", (int)n.kind, 0);
+      ck("c748 unknown not retryable", n.retryable ? 1 : 0, 0);
+      ck("c748 unknown blocked", n.blocked ? 1 : 0, 1); }
+    ck("c748 unknown distinct from zero key",
+       rt::touchBlockedNotice(std::nullopt).key != zero.key ? 1 : 0, 1);
+    /* D-C748-4 policy counters */
+    rt::Policy p;
+    p.notice(2.5); p.notice(0.0); p.notice(std::nullopt);
+    p.notice(std::numeric_limits<double>::quiet_NaN()); p.notice(-3.0);
+    ck("c748 counter known", (long long)p.known(), 1);
+    ck("c748 counter zero", (long long)p.zero(), 1);
+    ck("c748 counter unknown", (long long)p.unknown(), 3);
+    cks("c748 status live", p.status().c_str(), "shell.world.rlva_touch_distance_status");
+    /* ABI surface */
+    int64_t v748 = 0;
+    ck("c748 abi const rc", lp_c748_rlvatouch_constant(0, &v748), LP_OK);
+    ck("c748 abi const", (long long)v748, 1);
+    ck("c748 abi cycle rc", lp_c748_rlvatouch_constant(1, &v748), LP_OK);
+    ck("c748 abi cycle", (long long)v748, 748);
+    ck("c748 abi decisions rc", lp_c748_rlvatouch_constant(2, &v748), LP_OK);
+    ck("c748 abi decisions", (long long)v748, 4);
+    ck("c748 abi locales rc", lp_c748_rlvatouch_constant(3, &v748), LP_OK);
+    ck("c748 abi locales", (long long)v748, 11);
+    ck("c748 abi bad", lp_c748_rlvatouch_constant(99, &v748), LP_INVALID_ARGUMENT);
+    ck("c748 abi null", lp_c748_rlvatouch_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str748 = nullptr;
+    ck("c748 abi string rc", lp_c748_rlvatouch_string(2, &str748), LP_OK);
+    cks("c748 abi string val", str748, "rlva_touch_distance_status");
+    ck("c748 abi string bad", lp_c748_rlvatouch_string(9, &str748), LP_INVALID_ARGUMENT);
+    int32_t dd748 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c748 abi decision rc", lp_c748_rlvatouch_decision(k, &dd748), LP_OK);
+      ck("c748 abi decision", dd748, 1); }
+    ck("c748 abi decision bad", lp_c748_rlvatouch_decision(9, &dd748), LP_INVALID_ARGUMENT);
+    ck("c748 abi plan all", lp_c748_rlvatouch_plan(1,1,1,1,1,1,1,1,1,1,&dd748), LP_OK);
+    ck("c748 abi plan all val", dd748, 1);
+    ck("c748 abi plan missing", lp_c748_rlvatouch_plan(1,1,1,1,1,1,1,1,1,0,&dd748), LP_OK);
+    ck("c748 abi plan missing val", dd748, 0);
+    p.teardown();
+    ck("c748 teardown counters", (long long)(p.known()+p.zero()+p.unknown()), 0);
+    ck("c748 torn down", p.tornDown() ? 1 : 0, 1);
+    cks("c748 status torn", p.status().c_str(), "torn_down");
+    auto after = p.notice(2.5);
+    ck("c748 after teardown no distance", after.hasDistance ? 1 : 0, 0);
+    ck("c748 after teardown blocked", after.blocked ? 1 : 0, 1);
+    ck("c748 after teardown uncounted", (long long)(p.known()+p.zero()+p.unknown()), 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

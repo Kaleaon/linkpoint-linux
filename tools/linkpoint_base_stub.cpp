@@ -263,6 +263,7 @@
 #include "linkpoint_linux/UiSoundEventCuePolicy.h"
 #include "linkpoint_linux/OutboundChatQueuePolicy.h"
 #include "linkpoint_linux/HttpDeadlinePolicy.h"
+#include "linkpoint_linux/RlvaTouchDistancePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54976,3 +54977,8 @@ LpStatus lp_c746_httpdeadline_constant(int32_t index,int64_t*out){if(!out)return
 LpStatus lp_c746_httpdeadline_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/HttpDeadlinePolicy.h","docs/C746-HTTP-DEADLINE-PARAMETERS.md","http_deadline_status","shell.net.http_deadline_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c746_httpdeadline_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::httpdeadline;switch(kind){case 0:{*out=httpDeadlineOk746()?1:0;return LP_OK;}case 1:{Policy p(true);auto d=makeDeadline(0,300);*out=(p.begin(d,400)==Begin::kQueueExpired&&p.queueExpired()==1)?1:0;return LP_OK;}case 2:{Policy p(false);auto d=makeDeadline(0,300);*out=(p.begin(d,0)==Begin::kFactoryNotReady&&p.timeouts()==0)?1:0;return LP_OK;}case 3:{auto d=makeDeadline(0,1000);*out=(phaseTimeoutMs(d,700)==300&&remainingMs(d,1500)==0)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c746_httpdeadline_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c748_rlvatouch_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,748,4,11};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c748_rlvatouch_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/RlvaTouchDistancePolicy.h","docs/C748-RLVA-TOUCH-DISTANCE-PARAMETERS.md","rlva_touch_distance_status","shell.world.rlva_touch_distance_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c748_rlvatouch_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::rlvatouch;switch(kind){case 0:{*out=rlvaTouchOk748()?1:0;return LP_OK;}case 1:{auto n=touchBlockedNotice(std::nullopt);*out=(!n.hasDistance&&n.formatArgCount==0&&n.blocked&&!n.retryable)?1:0;return LP_OK;}case 2:{auto n=touchBlockedNotice(0.0);*out=(n.hasDistance&&n.distanceMeters==0.0&&n.formatArgCount==1)?1:0;return LP_OK;}case 3:{auto n=touchBlockedNotice(2.5);*out=(n.hasDistance&&n.distanceMeters==2.5&&n.key==kDistanceKey)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c748_rlvatouch_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
