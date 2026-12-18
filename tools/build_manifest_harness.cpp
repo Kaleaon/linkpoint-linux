@@ -126,6 +126,7 @@
 #include "linkpoint_linux/HttpDeadlinePolicy.h"
 #include "linkpoint_linux/RlvaTouchDistancePolicy.h"
 #include "linkpoint_linux/KeywordAlertCuePolicy.h"
+#include "linkpoint_linux/AlertCuePolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -15985,6 +15986,88 @@ int main() {
        p.matcherNeedsRecompile("cfg9", "Kal") ? 1 : 0, 0);
     ck("c750 after teardown uncounted",
        (long long)(p.cued()+p.plain()+p.unwatched()+p.suppressed()), 0);
+  }
+
+
+  { /* c751 alert cue (Apple a11b8a61) */
+    namespace ac = linkpoint::alertcue;
+    ck("c751 ok751", ac::alertCueOk751() ? 1 : 0, 1);
+    ck("c751 cycle", ac::kCycle, 751);
+    ck("c751 decisions", ac::kDecisions, 4);
+    cks("c751 effect", ac::kEffectName, "alert");
+    cks("c751 status obj", ac::kStatusObjectName, "alert_cue_status");
+    cks("c751 status key", ac::kStatusKey, "shell.sound.alert_cue_status");
+    /* D-C751-1 decision + master mute */
+    ck("c751 unmuted cues alert", (int)ac::planFor(false).cue, 1);
+    ck("c751 master-muted silent", (int)ac::planFor(true).cue, 0);
+    /* D-C751-2 replace, never layer */
+    ck("c751 unmuted no bell", ac::planFor(false).playSystemBell ? 1 : 0, 0);
+    ck("c751 muted no bell fallback", ac::planFor(true).playSystemBell ? 1 : 0, 0);
+    ck("c751 unmuted visual unchanged", ac::planFor(false).visualUnchanged ? 1 : 0, 1);
+    ck("c751 muted visual unchanged", ac::planFor(true).visualUnchanged ? 1 : 0, 1);
+    /* D-C751-3 downstream c740 gate */
+    auto plan = ac::planFor(false);
+    ck("c751 audible all gates pass", ac::audible(plan, true, 0.5, true) ? 1 : 0, 1);
+    ck("c751 ui sounds off silent", ac::audible(plan, false, 0.5, true) ? 1 : 0, 0);
+    ck("c751 gain at floor audible", ac::audible(plan, true, 0.001, true) ? 1 : 0, 1);
+    ck("c751 gain below floor silent", ac::audible(plan, true, 0.0009, true) ? 1 : 0, 0);
+    ck("c751 gain zero silent", ac::audible(plan, true, 0.0, true) ? 1 : 0, 0);
+    ck("c751 gain negative silent", ac::audible(plan, true, -1.0, true) ? 1 : 0, 0);
+    double nan751 = 0.0 / 0.0;
+    ck("c751 gain nan silent", ac::audible(plan, true, nan751, true) ? 1 : 0, 0);
+    ck("c751 cooldown running silent", ac::audible(plan, true, 0.5, false) ? 1 : 0, 0);
+    ck("c751 muted plan never audible",
+       ac::audible(ac::planFor(true), true, 0.5, true) ? 1 : 0, 0);
+    ac::Plan silent751;
+    ck("c751 default plan silent", (int)silent751.cue, 0);
+    ck("c751 default plan no bell", silent751.playSystemBell ? 1 : 0, 0);
+    ck("c751 default plan inaudible",
+       ac::audible(silent751, true, 0.5, true) ? 1 : 0, 0);
+    /* D-C751-4 policy counters */
+    ac::Policy p;
+    ck("c751 policy cues", p.onAlert(false, true, 0.5, true) ? 1 : 0, 1);
+    ck("c751 policy muted", p.onAlert(true, true, 0.5, true) ? 1 : 0, 0);
+    ck("c751 policy muted beats gates", p.onAlert(true, false, 0.0, false) ? 1 : 0, 0);
+    ck("c751 policy gated ui off", p.onAlert(false, false, 0.5, true) ? 1 : 0, 0);
+    ck("c751 policy gated gain", p.onAlert(false, true, 0.0, true) ? 1 : 0, 0);
+    ck("c751 policy gated cooldown", p.onAlert(false, true, 0.5, false) ? 1 : 0, 0);
+    ck("c751 policy cues again", p.onAlert(false, true, 0.5, true) ? 1 : 0, 1);
+    ck("c751 counter cued", (long long)p.cued(), 2);
+    ck("c751 counter muted", (long long)p.muted(), 2);
+    ck("c751 counter gated", (long long)p.gated(), 3);
+    cks("c751 status live", p.status().c_str(), "shell.sound.alert_cue_status");
+    ck("c751 not torn down", p.tornDown() ? 1 : 0, 0);
+    /* ABI surface */
+    int64_t v751 = 0;
+    ck("c751 abi const rc", lp_c751_alertcue_constant(0, &v751), LP_OK);
+    ck("c751 abi const", (long long)v751, 1);
+    ck("c751 abi cycle rc", lp_c751_alertcue_constant(1, &v751), LP_OK);
+    ck("c751 abi cycle", (long long)v751, 751);
+    ck("c751 abi decisions rc", lp_c751_alertcue_constant(2, &v751), LP_OK);
+    ck("c751 abi decisions", (long long)v751, 4);
+    ck("c751 abi cues rc", lp_c751_alertcue_constant(3, &v751), LP_OK);
+    ck("c751 abi cues", (long long)v751, 2);
+    ck("c751 abi bad", lp_c751_alertcue_constant(99, &v751), LP_INVALID_ARGUMENT);
+    ck("c751 abi null", lp_c751_alertcue_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str751 = nullptr;
+    ck("c751 abi string rc", lp_c751_alertcue_string(2, &str751), LP_OK);
+    cks("c751 abi string val", str751, "alert_cue_status");
+    ck("c751 abi string bad", lp_c751_alertcue_string(9, &str751), LP_INVALID_ARGUMENT);
+    int32_t dd751 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c751 abi decision rc", lp_c751_alertcue_decision(k, &dd751), LP_OK);
+      ck("c751 abi decision", dd751, 1); }
+    ck("c751 abi decision bad", lp_c751_alertcue_decision(9, &dd751), LP_INVALID_ARGUMENT);
+    ck("c751 abi plan all", lp_c751_alertcue_plan(1,1,1,1,1,1,1,1,1,1,&dd751), LP_OK);
+    ck("c751 abi plan all val", dd751, 1);
+    ck("c751 abi plan missing", lp_c751_alertcue_plan(1,1,1,1,1,1,1,1,1,0,&dd751), LP_OK);
+    ck("c751 abi plan missing val", dd751, 0);
+    p.teardown();
+    ck("c751 teardown counters", (long long)(p.cued()+p.muted()+p.gated()), 0);
+    ck("c751 torn down", p.tornDown() ? 1 : 0, 1);
+    cks("c751 status torn", p.status().c_str(), "torn_down");
+    ck("c751 after teardown silent", p.onAlert(false, true, 0.5, true) ? 1 : 0, 0);
+    ck("c751 after teardown uncounted", (long long)(p.cued()+p.muted()+p.gated()), 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
