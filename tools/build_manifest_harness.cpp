@@ -110,6 +110,7 @@
 #include "linkpoint_linux/RlvaStandTeleportPolicy.h"
 #include "linkpoint_linux/NotecardDraftPolicy.h"
 #include "linkpoint_linux/SavedAccountUnlockPolicy.h"
+#include "linkpoint_linux/RegionRestartPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -13827,6 +13828,227 @@ int main() {
     ck("c727 torn down", cons727.tornDown() ? 1 : 0, 1);
     ck("c727 status torn", cons727.status() == "torn_down" ? 1 : 0, 1);
     ck("c727 idle after teardown", cons727.inFlight() ? 1 : 0, 0);
+  }
+
+  { /* c729 region-restart countdown + evacuation */
+    namespace rr = linkpoint::regionrestart;
+    ck("c729 cycle", rr::kCycle, 729);
+    ck("c729 decisions", rr::kDecisions, 4);
+    ck("c729 cap", rr::kMaxRestartSeconds, 86400);
+    ck("c729 tick", rr::kTickMs, 1000);
+    cks("c729 status object", rr::kStatusObjectName, "region_restart_status");
+    cks("c729 status key", rr::kStatusKey, "shell.session.region_restart_status");
+    cks("c729 dialog object", rr::kDialogObjectName, "region_restart_dialog");
+    cks("c729 countdown object", rr::kCountdownObjectName, "region_restart_countdown");
+    cks("c729 landmark object", rr::kLandmarkListObjectName, "region_restart_landmark_list");
+    cks("c729 title key", rr::kTitleKey, "region_restart_title");
+    cks("c729 countdown key", rr::kCountdownKey, "region_restart_countdown");
+    cks("c729 unknown key", rr::kUnknownDurationKey, "region_restart_unknown_duration");
+    cks("c729 tp landmark key", rr::kTeleportLandmarkKey, "region_restart_teleport_landmark");
+    cks("c729 tp home key", rr::kTeleportHomeKey, "region_restart_teleport_home");
+    cks("c729 stay key", rr::kStayKey, "region_restart_stay");
+    cks("c729 dismiss key", rr::kDismissKey, "region_restart_dismiss");
+    cks("c729 cancelled key", rr::kCancelledNoticeKey, "region_restart_cancelled_notice");
+    ck("c729 ok729", rr::regionRestartOk729() ? 1 : 0, 1);
+    ck("c729 plan ok", rr::planOk729(1,1,1,1,1,1,1,1,1,1) ? 1 : 0, 1);
+    ck("c729 plan missing", rr::planOk729(1,1,1,1,1,1,1,1,1,0) ? 1 : 0, 0);
+    /* D-C729-1 classification */
+    rr::AlertInput in729;
+    in729.body = "Region 'Foo' will restart in 5:00";
+    in729.currentRegion = "Bar";
+    auto p729 = rr::classify(in729);
+    ck("c729 restarting", p729.kind == rr::Kind::Restarting ? 1 : 0, 1);
+    cks("c729 named region wins", p729.region.c_str(), "Foo");
+    ck("c729 region named", p729.regionNamed ? 1 : 0, 1);
+    ck("c729 colon duration", p729.seconds.value_or(-1), 300);
+    in729.body = "The region will restart in 1:02:03";
+    in729.currentRegion = "Foo";
+    p729 = rr::classify(in729);
+    ck("c729 hms duration", p729.seconds.value_or(-1), 3723);
+    cks("c729 unnamed falls back", p729.region.c_str(), "Foo");
+    ck("c729 unnamed flag", p729.regionNamed ? 1 : 0, 0);
+    in729.body = "Region restart in 1h 5m 30s";
+    ck("c729 composite", rr::classify(in729).seconds.value_or(-1), 3930);
+    in729.body = "Simulator is restarting in 5 minutes";
+    ck("c729 minutes text", rr::classify(in729).seconds.value_or(-1), 300);
+    in729.body = "Region restarting in 90 seconds";
+    ck("c729 seconds text", rr::classify(in729).seconds.value_or(-1), 90);
+    in729.body = "Region restart soon";
+    ck("c729 unknown duration", rr::classify(in729).seconds.has_value() ? 1 : 0, 0);
+    in729.body = "The server is shutting down soon";
+    ck("c729 broad shutdown none", rr::classify(in729).kind == rr::Kind::None ? 1 : 0, 1);
+    in729.body = "Going down for maintenance, restarting in 5:00";
+    ck("c729 broad going-down none", rr::classify(in729).kind == rr::Kind::None ? 1 : 0, 1);
+    in729.body = "Region restart cancelled";
+    ck("c729 cancel first", rr::classify(in729).kind == rr::Kind::Cancelled ? 1 : 0, 1);
+    in729.body = "Region will not restart";
+    ck("c729 will-not cancel", rr::classify(in729).kind == rr::Kind::Cancelled ? 1 : 0, 1);
+    in729.body = "Hello resident";
+    ck("c729 plain none", rr::classify(in729).kind == rr::Kind::None ? 1 : 0, 1);
+    in729.body = "Region 'Foo' will restart";
+    in729.senderIsObject = true;
+    ck("c729 object excluded", rr::classify(in729).kind == rr::Kind::None ? 1 : 0, 1);
+    in729.senderIsObject = false;
+    /* structured params: explicit > text > generic */
+    in729.params = {{"restart_seconds", "120"}, {"time", "999"}};
+    ck("c729 explicit beats generic", rr::classify(in729).seconds.value_or(-1), 120);
+    in729.params = {{"restart_minutes", "3"}};
+    ck("c729 explicit minutes", rr::classify(in729).seconds.value_or(-1), 180);
+    in729.params = {{"restart_seconds", "-30"}};
+    ck("c729 negative unknown", rr::classify(in729).seconds.has_value() ? 1 : 0, 0);
+    in729.params = {{"restart_seconds", "999999999"}};
+    ck("c729 over-cap unknown", rr::classify(in729).seconds.has_value() ? 1 : 0, 0);
+    in729.params = {{"restart_seconds", "86400"}};
+    ck("c729 at cap", rr::classify(in729).seconds.value_or(-1), 86400);
+    in729.params = {{"restart_seconds", "86401"}};
+    ck("c729 past cap unknown", rr::classify(in729).seconds.has_value() ? 1 : 0, 0);
+    in729.params = {{"restart_seconds", "90.2"}};
+    ck("c729 fractional ceils", rr::classify(in729).seconds.value_or(-1), 91);
+    in729.params = {{"restart_seconds", "abc"}};
+    ck("c729 garbage unknown", rr::classify(in729).seconds.has_value() ? 1 : 0, 0);
+    in729.params = {{"restart_seconds", "inf"}};
+    ck("c729 inf unknown", rr::classify(in729).seconds.has_value() ? 1 : 0, 0);
+    in729.params = {{"time", "45"}};
+    ck("c729 generic last resort", rr::classify(in729).seconds.value_or(-1), 45);
+    in729.body = "Region 'Foo' will restart in 2:00";
+    ck("c729 text beats generic", rr::classify(in729).seconds.value_or(-1), 120);
+    in729.params = {{"region_name", "Baz"}, {"restart_seconds", "60"}};
+    p729 = rr::classify(in729);
+    cks("c729 param region wins", p729.region.c_str(), "Baz");
+    ck("c729 param region named", p729.regionNamed ? 1 : 0, 1);
+    in729.params.clear();
+    in729.body = "Region Foo will restart in 60 seconds";
+    cks("c729 bare region", rr::classify(in729).region.c_str(), "Foo");
+    /* D-C729-2 state machine */
+    rr::Tracker tr729;
+    rr::AlertInput a729;
+    a729.body = "Region 'Foo' will restart in 5:00";
+    a729.currentRegion = "Foo";
+    ck("c729 started", tr729.apply(rr::classify(a729), a729.body, false, 1000, 7) == rr::Outcome::Started ? 1 : 0, 1);
+    ck("c729 active", tr729.active().has_value() ? 1 : 0, 1);
+    ck("c729 remaining", rr::remainingSeconds(*tr729.active(), 1000).value_or(-1), 300);
+    ck("c729 remaining ceil", rr::remainingSeconds(*tr729.active(), 1500).value_or(-1), 300);
+    ck("c729 remaining tick", rr::remainingSeconds(*tr729.active(), 2001).value_or(-1), 299);
+    ck("c729 remaining past", rr::remainingSeconds(*tr729.active(), 999999).value_or(-1), 0);
+    cks("c729 format mmss", rr::formatCountdown(300).c_str(), "05:00");
+    cks("c729 format hmmss", rr::formatCountdown(3723).c_str(), "1:02:03");
+    cks("c729 format zero", rr::formatCountdown(0).c_str(), "00:00");
+    cks("c729 format negative", rr::formatCountdown(-5).c_str(), "00:00");
+    ck("c729 announce 60", rr::announceAt(60) ? 1 : 0, 1);
+    ck("c729 announce 10", rr::announceAt(10) ? 1 : 0, 1);
+    ck("c729 no announce 59", rr::announceAt(59) ? 1 : 0, 0);
+    a729.body = "Region 'Foo' will restart in 4:00";
+    ck("c729 update in place", tr729.apply(rr::classify(a729), a729.body, true, 61000, 99) == rr::Outcome::UpdatedInPlace ? 1 : 0, 1);
+    ck("c729 same notif id", tr729.active()->notificationId, 7);
+    ck("c729 modal or-ed", tr729.active()->modal ? 1 : 0, 1);
+    ck("c729 updated remaining", rr::remainingSeconds(*tr729.active(), 61000).value_or(-1), 240);
+    ck("c729 strict id hit", tr729.stateFor(7) ? 1 : 0, 1);
+    ck("c729 strict id stale", tr729.stateFor(99) ? 1 : 0, 0);
+    a729.body = "Region 'Bar' restart cancelled";
+    ck("c729 cancel mismatch", tr729.apply(rr::classify(a729), a729.body, false, 62000, 8) == rr::Outcome::CancelIgnoredMismatch ? 1 : 0, 1);
+    ck("c729 mismatch keeps state", tr729.active().has_value() ? 1 : 0, 1);
+    a729.body = "Region 'Bar' will restart in 3:00";
+    ck("c729 supersede", tr729.apply(rr::classify(a729), a729.body, false, 63000, 8) == rr::Outcome::Superseded ? 1 : 0, 1);
+    cks("c729 superseded region", tr729.active()->region.c_str(), "Bar");
+    ck("c729 superseded id", tr729.active()->notificationId, 8);
+    ck("c729 handshake same keeps", tr729.onHandshake("Bar") == rr::Outcome::Ignored ? 1 : 0, 1);
+    ck("c729 handshake away clears", tr729.onHandshake("Foo") == rr::Outcome::ClearedLeftRegion ? 1 : 0, 1);
+    ck("c729 cleared", tr729.active().has_value() ? 1 : 0, 0);
+    a729.body = "Region 'Foo' will restart soon";
+    tr729.apply(rr::classify(a729), a729.body, false, 0, 9);
+    ck("c729 unknown no countdown", rr::remainingSeconds(*tr729.active(), 0).has_value() ? 1 : 0, 0);
+    a729.body = "Region restart cancelled";
+    a729.currentRegion = "Foo";
+    ck("c729 unnamed cancel clears", tr729.apply(rr::classify(a729), a729.body, false, 1000, 10) == rr::Outcome::CancelledCleared ? 1 : 0, 1);
+    a729.body = "Region 'Foo' will restart in 1:00";
+    tr729.apply(rr::classify(a729), a729.body, false, 0, 11);
+    ck("c729 disconnect clears", tr729.onDisconnect() == rr::Outcome::ClearedDisconnect ? 1 : 0, 1);
+    ck("c729 disconnect idle", tr729.onDisconnect() == rr::Outcome::Ignored ? 1 : 0, 1);
+    /* D-C729-3 evacuation */
+    std::vector<rr::Landmark> lm729 = {
+        {"i1", "a1", "Link label", false},
+        {"i2", "a1", "Favorite label", true},
+        {"i3", "", "Null asset", true},
+        {"i4", "a2", "Other", false},
+        {"i4", "a3", "Dup item", false},
+        {"i5", "a4", "Fav two", true}};
+    auto ev729 = rr::evacuationLandmarks(lm729);
+    ck("c729 evac count", (long long)ev729.size(), 3);
+    cks("c729 favorite label kept", ev729[0].label.c_str(), "Favorite label");
+    ck("c729 favorite first", ev729[0].favorite ? 1 : 0, 1);
+    cks("c729 fav two second", ev729[1].label.c_str(), "Fav two");
+    cks("c729 other third", ev729[2].label.c_str(), "Other");
+    ck("c729 evac empty", (long long)rr::evacuationLandmarks({}).size(), 0);
+    auto plan729 = rr::evacuationPlan(rr::Surface::Dialog, rr::Action::Stay, true, true, true, 7);
+    ck("c729 dialog stay markread", plan729.markRead ? 1 : 0, 1);
+    ck("c729 dialog stay keepcard", plan729.keepCard ? 1 : 0, 1);
+    ck("c729 dialog no dismisscard", plan729.dismissCard ? 1 : 0, 0);
+    ck("c729 tp landmark enabled", plan729.teleportLandmarkEnabled ? 1 : 0, 1);
+    ck("c729 tp home enabled", plan729.teleportHomeEnabled ? 1 : 0, 1);
+    ck("c729 replaces id", plan729.replacesId, 7);
+    ck("c729 freedesktop", plan729.useFreedesktopNotification ? 1 : 0, 1);
+    ck("c729 arrows navigate", plan729.arrowKeysNavigateList ? 1 : 0, 1);
+    cks("c729 enter action", plan729.enterAction, "teleport_selected_landmark");
+    cks("c729 escape action", plan729.escapeAction, "dismiss_dialog_only");
+    ck("c729 loaded no lazy", plan729.lazyLoadLandmarks ? 1 : 0, 0);
+    plan729 = rr::evacuationPlan(rr::Surface::NotificationCard, rr::Action::TeleportHome, false, false, false, 7);
+    ck("c729 card dismisses", plan729.dismissCard ? 1 : 0, 1);
+    ck("c729 disconnected tp landmark off", plan729.teleportLandmarkEnabled ? 1 : 0, 0);
+    ck("c729 disconnected tp home off", plan729.teleportHomeEnabled ? 1 : 0, 0);
+    ck("c729 stay still enabled", plan729.stayEnabled ? 1 : 0, 1);
+    ck("c729 lazy load empty", plan729.lazyLoadLandmarks ? 1 : 0, 1);
+    plan729 = rr::evacuationPlan(rr::Surface::Dialog, rr::Action::Dismiss, true, false, true, 7);
+    ck("c729 no selection tp off", plan729.teleportLandmarkEnabled ? 1 : 0, 0);
+    ck("c729 dialog dismiss no markread", plan729.markRead ? 1 : 0, 0);
+    /* D-C729-4 consumer + ABI */
+    rr::Consumer cons729;
+    rr::AlertInput c729;
+    c729.body = "Region 'Foo' will restart in 5:00";
+    c729.currentRegion = "Foo";
+    ck("c729 consumer started", cons729.applyAlert(c729, 0, 7) == rr::Outcome::Started ? 1 : 0, 1);
+    c729.body = "Region 'Foo' will restart in 4:00";
+    ck("c729 consumer updated", cons729.applyAlert(c729, 60000, 99) == rr::Outcome::UpdatedInPlace ? 1 : 0, 1);
+    c729.body = "Region 'Bar' restart cancelled";
+    ck("c729 consumer mismatch", cons729.applyAlert(c729, 61000, 8) == rr::Outcome::CancelIgnoredMismatch ? 1 : 0, 1);
+    c729.senderIsObject = true;
+    c729.body = "Region 'Foo' will restart in 1:00";
+    ck("c729 consumer object", cons729.applyAlert(c729, 62000, 9) == rr::Outcome::Ignored ? 1 : 0, 1);
+    c729.senderIsObject = false;
+    c729.body = "Region 'Foo' restart cancelled";
+    ck("c729 consumer cancelled", cons729.applyAlert(c729, 63000, 10) == rr::Outcome::CancelledCleared ? 1 : 0, 1);
+    ck("c729 count started", cons729.started(), 1);
+    ck("c729 count updated", cons729.updated(), 1);
+    ck("c729 count mismatch", cons729.cancelMismatch(), 1);
+    ck("c729 count object", cons729.objectExcluded(), 1);
+    ck("c729 count cancelled", cons729.cancelled(), 1);
+    ck("c729 status", cons729.status() == "shell.session.region_restart_status:1/1/1" ? 1 : 0, 1);
+    int64_t v729 = 0;
+    ck("c729 abi cycle rc", lp_c729_regionrestart_constant(1, &v729), LP_OK);
+    ck("c729 abi cycle", v729, 729);
+    ck("c729 abi decisions rc", lp_c729_regionrestart_constant(2, &v729), LP_OK);
+    ck("c729 abi decisions", v729, 4);
+    ck("c729 abi cap rc", lp_c729_regionrestart_constant(3, &v729), LP_OK);
+    ck("c729 abi cap", v729, 86400);
+    ck("c729 abi bad", lp_c729_regionrestart_constant(99, &v729), LP_INVALID_ARGUMENT);
+    ck("c729 abi null", lp_c729_regionrestart_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str729 = nullptr;
+    ck("c729 abi string rc", lp_c729_regionrestart_string(2, &str729), LP_OK);
+    cks("c729 abi string val", str729, "region_restart_status");
+    ck("c729 abi string bad", lp_c729_regionrestart_string(9, &str729), LP_INVALID_ARGUMENT);
+    int32_t dd729 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c729 abi decision rc", lp_c729_regionrestart_decision(k, &dd729), LP_OK);
+      ck("c729 abi decision", dd729, 1); }
+    ck("c729 abi decision bad", lp_c729_regionrestart_decision(9, &dd729), LP_INVALID_ARGUMENT);
+    ck("c729 abi plan all", lp_c729_regionrestart_plan(1,1,1,1,1,1,1,1,1,1,&dd729), LP_OK);
+    ck("c729 abi plan all val", dd729, 1);
+    ck("c729 abi plan missing", lp_c729_regionrestart_plan(1,1,1,1,1,1,1,1,1,0,&dd729), LP_OK);
+    ck("c729 abi plan missing val", dd729, 0);
+    cons729.teardown();
+    ck("c729 teardown counters", cons729.started() + cons729.updated() + cons729.cancelled() + cons729.cancelMismatch() + cons729.objectExcluded(), 0);
+    ck("c729 torn down", cons729.tornDown() ? 1 : 0, 1);
+    ck("c729 status torn", cons729.status() == "torn_down" ? 1 : 0, 1);
+    ck("c729 idle after teardown", cons729.tracker().active().has_value() ? 1 : 0, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
