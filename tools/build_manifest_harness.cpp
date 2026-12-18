@@ -127,6 +127,7 @@
 #include "linkpoint_linux/RlvaTouchDistancePolicy.h"
 #include "linkpoint_linux/KeywordAlertCuePolicy.h"
 #include "linkpoint_linux/AlertCuePolicy.h"
+#include "linkpoint_linux/HudTouchPositionPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -16068,6 +16069,169 @@ int main() {
     cks("c751 status torn", p.status().c_str(), "torn_down");
     ck("c751 after teardown silent", p.onAlert(false, true, 0.5, true) ? 1 : 0, 0);
     ck("c751 after teardown uncounted", (long long)(p.cued()+p.muted()+p.gated()), 0);
+  }
+
+
+  { /* c752 HUD touch position (Android 08945107) */
+    namespace ht = linkpoint::hudtouch;
+    auto milli = [](double v) {
+      return (long long)std::llround(v * 1000.0); };
+    ck("c752 ok752", ht::hudTouchOk752() ? 1 : 0, 1);
+    ck("c752 cycle", ht::kCycle, 752);
+    ck("c752 decisions", ht::kDecisions, 4);
+    ck("c752 native scale", milli(ht::kNativeHudScale), 2000);
+    cks("c752 status obj", ht::kStatusObjectName,
+        "hud_touch_position_status");
+    cks("c752 status key", ht::kStatusKey,
+        "shell.hud.touch_position_status");
+    /* D-C752-1 aspect-scaled anchor, portrait 400x800 */
+    ht::Input tl; tl.anchorY = 0.5; tl.anchorZ = 0.5;
+    tl.viewportWidth = 400; tl.viewportHeight = 800;
+    auto v = ht::touchPosition(tl);
+    ck("c752 portrait anchor x", milli(v.x), 0);
+    ck("c752 portrait anchor y scaled", milli(v.y), 250);
+    ck("c752 portrait anchor z", milli(v.z), 500);
+    ht::Input inset = tl; inset.clickX = 100; inset.clickY = 200;
+    v = ht::touchPosition(inset);
+    ck("c752 portrait inset y", milli(v.y), 125);
+    ck("c752 portrait inset z", milli(v.z), 250);
+    ht::Input centre; centre.clickX = 100; centre.clickY = 200;
+    centre.viewportWidth = 400; centre.viewportHeight = 800;
+    ck("c752 same pixel same y centre",
+       milli(ht::touchPosition(centre).y), 125);
+    ht::Input edge; edge.clickY = 400;
+    edge.viewportWidth = 400; edge.viewportHeight = 800;
+    ht::Input tlEdge = tl; tlEdge.clickY = 400;
+    ck("c752 left edge y centre", milli(ht::touchPosition(edge).y), 250);
+    ck("c752 left edge y topleft",
+       milli(ht::touchPosition(tlEdge).y), 250);
+    /* landscape 1600x900, bottom-right anchor */
+    ht::Input br; br.anchorY = -0.5; br.anchorZ = -0.5;
+    br.clickX = 1600; br.clickY = 900;
+    br.viewportWidth = 1600; br.viewportHeight = 900;
+    v = ht::touchPosition(br);
+    ck("c752 landscape anchor y scaled", milli(v.y), -889);
+    ck("c752 landscape anchor z", milli(v.z), -500);
+    ht::Input brUp = br; brUp.clickY = 675;
+    v = ht::touchPosition(brUp);
+    ck("c752 landscape upper y", milli(v.y), -889);
+    ck("c752 landscape upper z", milli(v.z), -250);
+    ht::Input landCentre; landCentre.clickX = 350;
+    landCentre.clickY = 450; landCentre.viewportWidth = 1600;
+    landCentre.viewportHeight = 900;
+    ck("c752 landscape centre y",
+       milli(ht::touchPosition(landCentre).y), 500);
+    ht::Input landTl = landCentre;
+    landTl.anchorY = 0.5; landTl.anchorZ = 0.5;
+    ck("c752 landscape same pixel same y",
+       milli(ht::touchPosition(landTl).y), 500);
+    /* D-C752-2 round-trip invariance */
+    auto roundTrip = [](ht::Input in, double sy,
+                        double sz) {
+      double ax = 0, ay = 0;
+      double aspect = in.viewportWidth / in.viewportHeight;
+      ht::anchorViewPosition(in.anchorY, in.anchorZ,
+                             aspect, in.paddingH,
+                             in.paddingTop,
+                             in.paddingBottom, &ax, &ay);
+      double s = ht::nativeScale(in.userScale);
+      double viewX = ax - in.offsetH - s * sy;
+      double viewY = ay + in.offsetV + s * sz;
+      in.clickX = (viewX / aspect + 1.0) * 0.5 *
+                  in.viewportWidth;
+      in.clickY = (1.0 - viewY) * 0.5 *
+                  in.viewportHeight;
+      return ht::touchPosition(in); };
+    ht::Input inv = tl; inv.userScale = 2.5;
+    inv.offsetH = 0.3; inv.offsetV = -0.2;
+    inv.paddingH = 0.1; inv.paddingTop = 0.05;
+    inv.paddingBottom = 0.07;
+    v = roundTrip(inv, 0.1, -0.2);
+    ck("c752 roundtrip y", milli(v.y), 350);
+    ck("c752 roundtrip z", milli(v.z), 300);
+    ht::Input inv2 = tl; inv2.userScale = 0.1;
+    inv2.offsetH = -1.0; inv2.offsetV = 1.0;
+    inv2.paddingH = 0.35; inv2.paddingBottom = 0.2;
+    v = roundTrip(inv2, 0.1, -0.2);
+    ck("c752 roundtrip2 y", milli(v.y), 350);
+    ck("c752 roundtrip2 z", milli(v.z), 300);
+    /* D-C752-3 guards */
+    double nan752 = 0.0 / 0.0, inf752 = 1.0 / 0.0;
+    ht::Input bad = tl; bad.anchorY = nan752;
+    bad.anchorZ = inf752;
+    v = ht::touchPosition(bad);
+    ck("c752 nonfinite anchor x", milli(v.x), 0);
+    ck("c752 nonfinite anchor finite y",
+       (v.y == v.y && v.y < 1e9 && v.y > -1e9) ? 1 : 0, 1);
+    ck("c752 nonfinite anchor finite z",
+       (v.z == v.z && v.z < 1e9 && v.z > -1e9) ? 1 : 0, 1);
+    ht::Input badClick = centre; badClick.clickX = nan752;
+    badClick.clickY = inf752;
+    v = ht::touchPosition(badClick);
+    ck("c752 nonfinite click centre y", milli(v.y), 0);
+    ck("c752 nonfinite click centre z", milli(v.z), 0);
+    ht::Input badView; badView.viewportWidth = 0;
+    badView.viewportHeight = -5;
+    v = ht::touchPosition(badView);
+    ck("c752 invalid viewport finite",
+       (v.y == v.y && v.z == v.z) ? 1 : 0, 1);
+    ck("c752 native scale clamp lo",
+       milli(ht::nativeScale(0.001)), 100);
+    ck("c752 native scale clamp hi",
+       milli(ht::nativeScale(99.0)), 20000);
+    ck("c752 native scale nan", milli(ht::nativeScale(nan752)), 2000);
+    ck("c752 pad clamp", milli(ht::clampPad(9.0)), 350);
+    ck("c752 pad nan", milli(ht::clampPad(nan752)), 0);
+    /* D-C752-4 policy counters */
+    ht::Policy p; ht::Vec3 out;
+    ck("c752 policy computes", p.onClick(inset, &out) ? 1 : 0, 1);
+    ck("c752 policy out y", milli(out.y), 125);
+    ck("c752 policy guarded", p.onClick(bad, &out) ? 1 : 0, 1);
+    ck("c752 counter computed", (long long)p.computed(), 2);
+    ck("c752 counter guarded", (long long)p.guarded(), 1);
+    ck("c752 policy null out", p.onClick(inset, nullptr) ? 1 : 0, 0);
+    cks("c752 status live", p.status().c_str(),
+        "shell.hud.touch_position_status");
+    ck("c752 not torn down", p.tornDown() ? 1 : 0, 0);
+    /* ABI surface */
+    int64_t v752 = 0;
+    ck("c752 abi const rc", lp_c752_hudtouch_constant(0, &v752), LP_OK);
+    ck("c752 abi const", (long long)v752, 1);
+    ck("c752 abi cycle rc", lp_c752_hudtouch_constant(1, &v752), LP_OK);
+    ck("c752 abi cycle", (long long)v752, 752);
+    ck("c752 abi decisions rc", lp_c752_hudtouch_constant(2, &v752), LP_OK);
+    ck("c752 abi decisions", (long long)v752, 4);
+    ck("c752 abi bad", lp_c752_hudtouch_constant(99, &v752),
+       LP_INVALID_ARGUMENT);
+    ck("c752 abi null", lp_c752_hudtouch_constant(0, nullptr),
+       LP_INVALID_ARGUMENT);
+    const char* str752 = nullptr;
+    ck("c752 abi string rc", lp_c752_hudtouch_string(2, &str752), LP_OK);
+    cks("c752 abi string val", str752, "hud_touch_position_status");
+    ck("c752 abi string bad", lp_c752_hudtouch_string(9, &str752),
+       LP_INVALID_ARGUMENT);
+    int32_t dd752 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c752 abi decision rc", lp_c752_hudtouch_decision(k, &dd752),
+         LP_OK);
+      ck("c752 abi decision", dd752, 1); }
+    ck("c752 abi decision bad", lp_c752_hudtouch_decision(9, &dd752),
+       LP_INVALID_ARGUMENT);
+    ck("c752 abi plan all",
+       lp_c752_hudtouch_plan(1,1,1,1,1,1,1,1,1,1,&dd752), LP_OK);
+    ck("c752 abi plan all val", dd752, 1);
+    ck("c752 abi plan missing",
+       lp_c752_hudtouch_plan(1,1,1,1,1,1,1,1,1,0,&dd752), LP_OK);
+    ck("c752 abi plan missing val", dd752, 0);
+    p.teardown();
+    ck("c752 teardown counters",
+       (long long)(p.computed() + p.guarded()), 0);
+    ck("c752 torn down", p.tornDown() ? 1 : 0, 1);
+    cks("c752 status torn", p.status().c_str(), "torn_down");
+    ck("c752 after teardown refuses",
+       p.onClick(inset, &out) ? 1 : 0, 0);
+    ck("c752 after teardown uncounted",
+       (long long)p.computed(), 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
