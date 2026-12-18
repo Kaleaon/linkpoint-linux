@@ -114,6 +114,7 @@
 #include "linkpoint_linux/OutfitPrefetchQueuePolicy.h"
 #include "linkpoint_linux/RlvaNameLocationHostPolicy.h"
 #include "linkpoint_linux/BiometricFailureAnnouncePolicy.h"
+#include "linkpoint_linux/RlvaTelemetryRegionPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -14530,6 +14531,126 @@ int main() {
     ck("c732 torn down", cons732.tornDown() ? 1 : 0, 1);
     ck("c732 status torn", cons732.status() == "torn_down" ? 1 : 0, 1);
     ck("c732 state cleared teardown", cons732.state().active ? 1 : 0, 0);
+  }
+
+  { namespace rt = linkpoint::rlvatelemetry;
+    ck("c733 ok733", rt::rlvaTelemetryOk733() ? 1 : 0, 1);
+    ck("c733 cycle", rt::kCycle, 733);
+    ck("c733 decisions", rt::kDecisions, 4);
+    ck("c733 gated surfaces", rt::kGatedSurfaces, 7);
+    ck("c733 exempt surfaces", rt::kExemptSurfaces, 3);
+    ck("c733 region cap", (long long)rt::kRegionCap, 128);
+    cks("c733 status obj", rt::kStatusObjectName, "rlva_telemetry_region_status");
+    cks("c733 status key", rt::kStatusKey, "shell.rlva.telemetry_region_status");
+    cks("c733 hidden key", rt::kHiddenKey, "shell.rlva.showloc.telemetry_hidden");
+    cks("c733 not connected key", rt::kNotConnectedKey, "shell.help.not_connected");
+    cks("c733 region label key", rt::kRegionLabelKey, "shell.diagnostics.region");
+    /* D-C733-1 Apple vectors exact */
+    ck("c733 apple shown trimmed", rt::telemetryRegion("  Beta  ", false).display == std::optional<std::string>("Beta") ? 1 : 0, 1);
+    ck("c733 apple shown kind", rt::telemetryRegion("  Beta  ", false).kind == rt::RegionKind::Shown ? 1 : 0, 1);
+    ck("c733 apple hidden kind", rt::telemetryRegion("Beta", true).kind == rt::RegionKind::Hidden ? 1 : 0, 1);
+    ck("c733 apple hidden no display", rt::telemetryRegion("Beta", true).display.has_value() ? 1 : 0, 0);
+    cks("c733 apple hidden key", rt::telemetryRegion("Beta", true).key, rt::kHiddenKey);
+    ck("c733 apple blank locked", rt::telemetryRegion("   ", true).kind == rt::RegionKind::Blank ? 1 : 0, 1);
+    ck("c733 apple blank unlocked", rt::telemetryRegion("", false).kind == rt::RegionKind::Blank ? 1 : 0, 1);
+    cks("c733 blank key not hidden", rt::telemetryRegion("", true).key, rt::kNotConnectedKey);
+    ck("c733 hidden not blank", rt::telemetryRegion("Beta", true).kind != rt::telemetryRegion("", true).kind ? 1 : 0, 1);
+    ck("c733 sanitize control", rt::sanitizeRegionName(std::string("Be\x01ta\n")) == "Beta" ? 1 : 0, 1);
+    ck("c733 sanitize tabs", rt::sanitizeRegionName("\t Beta \t") == "Beta" ? 1 : 0, 1);
+    ck("c733 sanitize cap", (long long)rt::sanitizeRegionName(std::string(300, 'x')).size(), 128);
+    ck("c733 sanitize inner space", rt::sanitizeRegionName("  Beta Prime  ") == "Beta Prime" ? 1 : 0, 1);
+    /* D-C733-2 snapshot */
+    ck("c733 gate locked", rt::effectiveGate({7, true, true}, 7).hideLocation ? 1 : 0, 1);
+    ck("c733 gate locked not stale", rt::effectiveGate({7, true, true}, 7).stale ? 1 : 0, 0);
+    ck("c733 gate unlocked", rt::effectiveGate({7, true, false}, 7).hideLocation ? 1 : 0, 0);
+    ck("c733 gate disabled shows", rt::effectiveGate({7, false, true}, 7).hideLocation ? 1 : 0, 0);
+    ck("c733 gate stale closed", rt::effectiveGate({7, true, false}, 8).hideLocation ? 1 : 0, 1);
+    ck("c733 gate stale flagged", rt::effectiveGate({7, true, false}, 8).stale ? 1 : 0, 1);
+    ck("c733 gate stale disabled closed", rt::effectiveGate({7, false, false}, 8).hideLocation ? 1 : 0, 1);
+    /* D-C733-3 surface audit */
+    ck("c733 surf diag gated", rt::isGatedSurface(rt::Surface::DiagnosticsSummary) ? 1 : 0, 1);
+    ck("c733 surf snapshot gated", rt::isGatedSurface(rt::Surface::TelemetrySnapshot) ? 1 : 0, 1);
+    ck("c733 surf help row gated", rt::isGatedSurface(rt::Surface::HelpRegionRow) ? 1 : 0, 1);
+    ck("c733 surf sysinfo gated", rt::isGatedSurface(rt::Surface::HelpSystemInfo) ? 1 : 0, 1);
+    ck("c733 surf copy summary gated", rt::isGatedSurface(rt::Surface::CopySummary) ? 1 : 0, 1);
+    ck("c733 surf copy telemetry gated", rt::isGatedSurface(rt::Surface::CopyTelemetry) ? 1 : 0, 1);
+    ck("c733 surf share gated", rt::isGatedSurface(rt::Surface::ShareExport) ? 1 : 0, 1);
+    ck("c733 surf bug exempt", rt::isGatedSurface(rt::Surface::BugReportContext) ? 1 : 0, 0);
+    ck("c733 surf abuse exempt", rt::isGatedSurface(rt::Surface::AbuseReportPrefill) ? 1 : 0, 0);
+    ck("c733 surf session exempt", rt::isGatedSurface(rt::Surface::SessionState) ? 1 : 0, 0);
+    ck("c733 export copy summary", rt::isExportSurface(rt::Surface::CopySummary) ? 1 : 0, 1);
+    ck("c733 export copy telemetry", rt::isExportSurface(rt::Surface::CopyTelemetry) ? 1 : 0, 1);
+    ck("c733 export share", rt::isExportSurface(rt::Surface::ShareExport) ? 1 : 0, 1);
+    ck("c733 export sysinfo", rt::isExportSurface(rt::Surface::HelpSystemInfo) ? 1 : 0, 1);
+    ck("c733 export diag no", rt::isExportSurface(rt::Surface::DiagnosticsSummary) ? 1 : 0, 0);
+    ck("c733 plan gated uses value", rt::planFor(rt::Surface::ShareExport).usesGatedValue ? 1 : 0, 1);
+    ck("c733 plan exempt no value", rt::planFor(rt::Surface::BugReportContext).usesGatedValue ? 1 : 0, 0);
+    ck("c733 plan session untouched", rt::planFor(rt::Surface::DiagnosticsSummary).touchesSessionState ? 1 : 0, 0);
+    cks("c733 plan object", rt::planFor(rt::Surface::HelpRegionRow).objectName, "rlva_telemetry_region_status");
+    /* consumer flow: locked */
+    rt::Consumer cons733;
+    cons733.adoptSnapshot({7, true, true}, 7);
+    ck("c733 cons gate hidden", cons733.gate().hideLocation ? 1 : 0, 1);
+    ck("c733 cons diag hidden", cons733.regionFor(rt::Surface::DiagnosticsSummary, "Beta").kind == rt::RegionKind::Hidden ? 1 : 0, 1);
+    ck("c733 cons snapshot hidden", cons733.regionFor(rt::Surface::TelemetrySnapshot, "Beta").kind == rt::RegionKind::Hidden ? 1 : 0, 1);
+    ck("c733 cons help hidden", cons733.regionFor(rt::Surface::HelpRegionRow, "Beta").kind == rt::RegionKind::Hidden ? 1 : 0, 1);
+    ck("c733 cons sysinfo hidden", cons733.regionFor(rt::Surface::HelpSystemInfo, "Beta").kind == rt::RegionKind::Hidden ? 1 : 0, 1);
+    ck("c733 cons copy hidden", cons733.regionFor(rt::Surface::CopySummary, "Beta").kind == rt::RegionKind::Hidden ? 1 : 0, 1);
+    ck("c733 cons copy tel hidden", cons733.regionFor(rt::Surface::CopyTelemetry, "Beta").kind == rt::RegionKind::Hidden ? 1 : 0, 1);
+    ck("c733 cons share hidden", cons733.regionFor(rt::Surface::ShareExport, "Beta").kind == rt::RegionKind::Hidden ? 1 : 0, 1);
+    ck("c733 cons hidden counted", (long long)cons733.hidden(), 7);
+    ck("c733 cons exports gated", (long long)cons733.exportsGated(), 4);
+    ck("c733 cons blank locked", cons733.regionFor(rt::Surface::DiagnosticsSummary, "  ").kind == rt::RegionKind::Blank ? 1 : 0, 1);
+    ck("c733 cons blank counted", (long long)cons733.blank(), 1);
+    ck("c733 cons bug exempt shown", cons733.regionFor(rt::Surface::BugReportContext, "Beta").display == std::optional<std::string>("Beta") ? 1 : 0, 1);
+    ck("c733 cons abuse exempt shown", cons733.regionFor(rt::Surface::AbuseReportPrefill, "Beta").kind == rt::RegionKind::Shown ? 1 : 0, 1);
+    ck("c733 cons exempt counted", (long long)cons733.exempt(), 2);
+    ck("c733 cons status shape", cons733.status().rfind("shell.rlva.telemetry_region_status:hidden:", 0) == 0 ? 1 : 0, 1);
+    /* consumer flow: unlocked + stale + switch */
+    rt::Consumer cons733u;
+    cons733u.adoptSnapshot({7, true, false}, 7);
+    ck("c733 cons shown", cons733u.regionFor(rt::Surface::DiagnosticsSummary, " Beta ").display == std::optional<std::string>("Beta") ? 1 : 0, 1);
+    ck("c733 cons shown counted", (long long)cons733u.shown(), 1);
+    ck("c733 cons status shown", cons733u.status().rfind("shell.rlva.telemetry_region_status:shown:", 0) == 0 ? 1 : 0, 1);
+    rt::Consumer cons733s;
+    cons733s.adoptSnapshot({7, true, false}, 8);
+    ck("c733 cons stale hidden", cons733s.regionFor(rt::Surface::HelpRegionRow, "Beta").kind == rt::RegionKind::Hidden ? 1 : 0, 1);
+    cons733u.accountSwitch(8);
+    ck("c733 switch counted", (long long)cons733u.accountSwitchClears(), 1);
+    ck("c733 switch gate shows blank acct", cons733u.gate().hideLocation ? 1 : 0, 0);
+    cons733u.accountSwitch(8);
+    ck("c733 switch idle no count", (long long)cons733u.accountSwitchClears(), 1);
+    /* ABI */
+    int64_t v733 = 0;
+    ck("c733 abi const rc", lp_c733_rlvatelemetry_constant(0, &v733), LP_OK);
+    ck("c733 abi const link", (long long)v733, 1);
+    ck("c733 abi cycle rc", lp_c733_rlvatelemetry_constant(1, &v733), LP_OK);
+    ck("c733 abi cycle", (long long)v733, 733);
+    ck("c733 abi decisions rc", lp_c733_rlvatelemetry_constant(2, &v733), LP_OK);
+    ck("c733 abi decisions", (long long)v733, 4);
+    ck("c733 abi surfaces rc", lp_c733_rlvatelemetry_constant(3, &v733), LP_OK);
+    ck("c733 abi surfaces", (long long)v733, 7);
+    ck("c733 abi bad", lp_c733_rlvatelemetry_constant(99, &v733), LP_INVALID_ARGUMENT);
+    ck("c733 abi null", lp_c733_rlvatelemetry_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str733 = nullptr;
+    ck("c733 abi string rc", lp_c733_rlvatelemetry_string(2, &str733), LP_OK);
+    cks("c733 abi string val", str733, "rlva_telemetry_region_status");
+    ck("c733 abi string bad", lp_c733_rlvatelemetry_string(9, &str733), LP_INVALID_ARGUMENT);
+    int32_t dd733 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c733 abi decision rc", lp_c733_rlvatelemetry_decision(k, &dd733), LP_OK);
+      ck("c733 abi decision", dd733, 1); }
+    ck("c733 abi decision bad", lp_c733_rlvatelemetry_decision(9, &dd733), LP_INVALID_ARGUMENT);
+    ck("c733 abi plan all", lp_c733_rlvatelemetry_plan(1,1,1,1,1,1,1,1,1,1,&dd733), LP_OK);
+    ck("c733 abi plan all val", dd733, 1);
+    ck("c733 abi plan missing", lp_c733_rlvatelemetry_plan(1,1,1,1,1,1,1,1,1,0,&dd733), LP_OK);
+    ck("c733 abi plan missing val", dd733, 0);
+    cons733.teardown();
+    ck("c733 teardown counters", (long long)(cons733.hidden() + cons733.shown() + cons733.exportsGated()), 0);
+    ck("c733 torn down", cons733.tornDown() ? 1 : 0, 1);
+    ck("c733 status torn", cons733.status() == "torn_down" ? 1 : 0, 1);
+    ck("c733 gate fail-closed teardown", cons733.gate().hideLocation ? 1 : 0, 1);
+    ck("c733 region hidden teardown", cons733.regionFor(rt::Surface::ShareExport, "Beta").kind == rt::RegionKind::Hidden ? 1 : 0, 1);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
