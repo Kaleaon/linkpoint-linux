@@ -123,6 +123,7 @@
 #include "linkpoint_linux/GroupChatFlushPolicy.h"
 #include "linkpoint_linux/UiSoundEventCuePolicy.h"
 #include "linkpoint_linux/OutboundChatQueuePolicy.h"
+#include "linkpoint_linux/HttpDeadlinePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -15658,6 +15659,99 @@ int main() {
     ck("c745 torn down", p.tornDown() ? 1 : 0, 1);
     cks("c745 status torn", p.status().c_str(), "torn_down");
     ck("c745 enqueue after teardown refused", p.enqueue(g) ? 1 : 0, 0);
+  }
+
+
+  { /* c746 http deadline queueing + eager TLS */
+    namespace hd = linkpoint::httpdeadline;
+    ck("c746 ok746", hd::httpDeadlineOk746() ? 1 : 0, 1);
+    ck("c746 cycle", hd::kCycle, 746);
+    ck("c746 decisions", hd::kDecisions, 4);
+    ck("c746 test budget", (long long)hd::kTestBudgetMs, 1000);
+    ck("c746 ceiling multiple", (long long)hd::kTestCeilingMultiple, 2);
+    cks("c746 status obj", hd::kStatusObjectName, "http_deadline_status");
+    cks("c746 status key", hd::kStatusKey, "shell.net.http_deadline_status");
+    /* D-C746-1 deadline at submission; queueing consumes budget */
+    auto d1 = hd::makeDeadline(1000, 300);
+    ck("c746 bounded", d1.bounded ? 1 : 0, 1);
+    ck("c746 deadline ms", (long long)d1.deadlineMs, 1300);
+    ck("c746 remaining at submit", (long long)hd::remainingMs(d1, 1000), 300);
+    ck("c746 queue wait charged", (long long)hd::queueWaitMs(d1, 1200), 200);
+    ck("c746 remaining after queue", (long long)hd::remainingMs(d1, 1200), 100);
+    ck("c746 not expired before", hd::expired(d1, 1299) ? 1 : 0, 0);
+    ck("c746 expired at deadline", hd::expired(d1, 1300) ? 1 : 0, 1);
+    ck("c746 remaining clamped 0", (long long)hd::remainingMs(d1, 5000), 0);
+    ck("c746 backwards clock no extend", (long long)hd::remainingMs(d1, 0), 300);
+    ck("c746 queue wait backwards 0", (long long)hd::queueWaitMs(d1, 0), 0);
+    /* unbounded: timeout <= 0 */
+    auto d0 = hd::makeDeadline(1000, 0);
+    ck("c746 zero unbounded", d0.bounded ? 1 : 0, 0);
+    ck("c746 unbounded never expires", hd::expired(d0, 999999999) ? 1 : 0, 0);
+    ck("c746 negative unbounded", hd::makeDeadline(0, -5).bounded ? 1 : 0, 0);
+    ck("c746 phase clamp int32", hd::phaseTimeoutMs(d0, 0), 2147483647);
+    /* saturating deadline arithmetic */
+    auto dSat = hd::makeDeadline(9223372036854775807LL - 10, 1000);
+    ck("c746 deadline saturates", dSat.deadlineMs == 9223372036854775807LL ? 1 : 0, 1);
+    /* D-C746-3 phases arm remaining only, never fresh full */
+    auto d2 = hd::makeDeadline(0, 1000);
+    ck("c746 connect phase remaining", hd::phaseTimeoutMs(d2, 100), 900);
+    ck("c746 tls phase remaining", hd::phaseTimeoutMs(d2, 700), 300);
+    ck("c746 read phase remaining", hd::phaseTimeoutMs(d2, 950), 50);
+    ck("c746 phase at deadline 0", hd::phaseTimeoutMs(d2, 1000), 0);
+    /* D-C746-2 eager factory + begin decisions */
+    hd::Policy p(true);
+    ck("c746 factory ready", p.factoryReady() ? 1 : 0, 1);
+    ck("c746 begin proceed", (int)p.begin(d2, 100), 0);
+    ck("c746 submitted 1", (long long)p.submitted(), 1);
+    ck("c746 phase may start", p.phaseMayStart(d2, 999) ? 1 : 0, 1);
+    ck("c746 phase expired refused", p.phaseMayStart(d2, 1000) ? 1 : 0, 0);
+    ck("c746 timeout counted", (long long)p.timeouts(), 1);
+    hd::Policy pQ(true);
+    ck("c746 queue expired begin", (int)pQ.begin(d1, 1400), 1);
+    ck("c746 queue expired counter", (long long)pQ.queueExpired(), 1);
+    ck("c746 queue expired is timeout", (long long)pQ.timeouts(), 1);
+    hd::Policy pF(false);
+    ck("c746 factory not ready", pF.factoryReady() ? 1 : 0, 0);
+    ck("c746 factory refused begin", (int)pF.begin(d2, 0), 2);
+    ck("c746 factory refused counter", (long long)pF.factoryRefused(), 1);
+    ck("c746 factory refusal not timeout", (long long)pF.timeouts(), 0);
+    /* D-C746-4 stalled proof shape */
+    ck("c746 proof ok", hd::stalledProofOk(1000, 1000) ? 1 : 0, 1);
+    ck("c746 proof instant error fails", hd::stalledProofOk(10, 1000) ? 1 : 0, 0);
+    ck("c746 proof ceiling fails", hd::stalledProofOk(2000, 1000) ? 1 : 0, 0);
+    ck("c746 proof lower bound edge", hd::stalledProofOk(500, 1000) ? 1 : 0, 1);
+    ck("c746 proof zero budget fails", hd::stalledProofOk(1000, 0) ? 1 : 0, 0);
+    cks("c746 status live", p.status().c_str(), "shell.net.http_deadline_status");
+    /* ABI surface */
+    int64_t v746 = 0;
+    ck("c746 abi const rc", lp_c746_httpdeadline_constant(0, &v746), LP_OK);
+    ck("c746 abi const", (long long)v746, 1);
+    ck("c746 abi cycle rc", lp_c746_httpdeadline_constant(1, &v746), LP_OK);
+    ck("c746 abi cycle", (long long)v746, 746);
+    ck("c746 abi decisions rc", lp_c746_httpdeadline_constant(2, &v746), LP_OK);
+    ck("c746 abi decisions", (long long)v746, 4);
+    ck("c746 abi budget rc", lp_c746_httpdeadline_constant(3, &v746), LP_OK);
+    ck("c746 abi budget", (long long)v746, 1000);
+    ck("c746 abi bad", lp_c746_httpdeadline_constant(99, &v746), LP_INVALID_ARGUMENT);
+    ck("c746 abi null", lp_c746_httpdeadline_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str746 = nullptr;
+    ck("c746 abi string rc", lp_c746_httpdeadline_string(2, &str746), LP_OK);
+    cks("c746 abi string val", str746, "http_deadline_status");
+    ck("c746 abi string bad", lp_c746_httpdeadline_string(9, &str746), LP_INVALID_ARGUMENT);
+    int32_t dd746 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c746 abi decision rc", lp_c746_httpdeadline_decision(k, &dd746), LP_OK);
+      ck("c746 abi decision", dd746, 1); }
+    ck("c746 abi decision bad", lp_c746_httpdeadline_decision(9, &dd746), LP_INVALID_ARGUMENT);
+    ck("c746 abi plan all", lp_c746_httpdeadline_plan(1,1,1,1,1,1,1,1,1,1,&dd746), LP_OK);
+    ck("c746 abi plan all val", dd746, 1);
+    ck("c746 abi plan missing", lp_c746_httpdeadline_plan(1,1,1,1,1,1,1,1,1,0,&dd746), LP_OK);
+    ck("c746 abi plan missing val", dd746, 0);
+    p.teardown();
+    ck("c746 teardown counters", (long long)(p.submitted()+p.timeouts()+p.queueExpired()+p.factoryRefused()), 0);
+    ck("c746 torn down", p.tornDown() ? 1 : 0, 1);
+    cks("c746 status torn", p.status().c_str(), "torn_down");
+    ck("c746 begin after teardown refused", (int)p.begin(d2, 0), 3);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
