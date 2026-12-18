@@ -111,6 +111,7 @@
 #include "linkpoint_linux/NotecardDraftPolicy.h"
 #include "linkpoint_linux/SavedAccountUnlockPolicy.h"
 #include "linkpoint_linux/RegionRestartPolicy.h"
+#include "linkpoint_linux/OutfitPrefetchQueuePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -14049,6 +14050,169 @@ int main() {
     ck("c729 torn down", cons729.tornDown() ? 1 : 0, 1);
     ck("c729 status torn", cons729.status() == "torn_down" ? 1 : 0, 1);
     ck("c729 idle after teardown", cons729.tracker().active().has_value() ? 1 : 0, 0);
+  }
+
+  /* C730 outfit prefetch queue (Android 99550b9d). */
+  { namespace op = linkpoint::outfitprefetch;
+    ck("c730 ok730", op::outfitPrefetchOk730() ? 1 : 0, 1);
+    ck("c730 cycle", op::kCycle, 730);
+    ck("c730 decisions", op::kDecisions, 4);
+    cks("c730 status obj", op::kStatusObjectName, "outfit_prefetch_status");
+    cks("c730 status key", op::kStatusKey, "shell.outfit.prefetch_status");
+    cks("c730 busy key", op::kBusyReasonKey, "shell.outfit.busy_in_progress");
+    cks("c730 queued key", op::kQueuedKey, "shell.outfit.prefetch_queued");
+    /* D-C730-1 classification */
+    ck("c730 wear queueable", op::canQueueWearPrefetch(true, true) ? 1 : 0, 1);
+    ck("c730 wear no cap", op::canQueueWearPrefetch(false, true) ? 1 : 0, 0);
+    ck("c730 wear no need", op::canQueueWearPrefetch(true, false) ? 1 : 0, 0);
+    ck("c730 wear neither", op::canQueueWearPrefetch(false, false) ? 1 : 0, 0);
+    ck("c730 attach needsfetch", op::canQueueAttachPrefetch(true, op::LinkResolution::NeedsFetch) ? 1 : 0, 1);
+    ck("c730 attach resolved", op::canQueueAttachPrefetch(true, op::LinkResolution::Resolved) ? 1 : 0, 0);
+    ck("c730 attach unresolvable", op::canQueueAttachPrefetch(true, op::LinkResolution::Unresolvable) ? 1 : 0, 0);
+    ck("c730 attach no cap", op::canQueueAttachPrefetch(false, op::LinkResolution::NeedsFetch) ? 1 : 0, 0);
+    ck("c730 admit notconn first", op::admitWear(false, true, true, true) == op::Admission::NotConnected ? 1 : 0, 1);
+    ck("c730 admit notconn idle", op::admitWear(false, false, true, true) == op::Admission::NotConnected ? 1 : 0, 1);
+    ck("c730 admit idle queueable", op::admitWear(true, false, true, true) == op::Admission::ProceedImmediate ? 1 : 0, 1);
+    ck("c730 admit idle resolved", op::admitAttach(true, false, true, op::LinkResolution::Resolved) == op::Admission::ProceedImmediate ? 1 : 0, 1);
+    ck("c730 admit busy wear queues", op::admitWear(true, true, true, true) == op::Admission::QueuePrefetch ? 1 : 0, 1);
+    ck("c730 admit busy attach queues", op::admitAttach(true, true, true, op::LinkResolution::NeedsFetch) == op::Admission::QueuePrefetch ? 1 : 0, 1);
+    ck("c730 admit busy resolved fails", op::admitAttach(true, true, true, op::LinkResolution::Resolved) == op::Admission::FailBusy ? 1 : 0, 1);
+    ck("c730 admit busy wear resolved fails", op::admitWear(true, true, true, false) == op::Admission::FailBusy ? 1 : 0, 1);
+    ck("c730 admit busy no cap fails", op::admitWear(true, true, false, true) == op::Admission::FailBusy ? 1 : 0, 1);
+    ck("c730 admit busy attach no cap", op::admitAttach(true, true, false, op::LinkResolution::NeedsFetch) == op::Admission::FailBusy ? 1 : 0, 1);
+    ck("c730 admit busy unresolvable", op::admitAttach(true, true, true, op::LinkResolution::Unresolvable) == op::Admission::FailBusy ? 1 : 0, 1);
+    auto r730 = op::resultFor(op::Admission::QueuePrefetch);
+    ck("c730 queued success", r730.success ? 1 : 0, 1);
+    ck("c730 queued pending", r730.pending ? 1 : 0, 1);
+    ck("c730 queued no error notice", r730.noticeError ? 1 : 0, 0);
+    cks("c730 queued reason key", r730.reasonKey, "shell.outfit.prefetch_queued");
+    r730 = op::resultFor(op::Admission::FailBusy);
+    ck("c730 busy not success", r730.success ? 1 : 0, 0);
+    ck("c730 busy not pending", r730.pending ? 1 : 0, 0);
+    ck("c730 busy error notice", r730.noticeError ? 1 : 0, 1);
+    cks("c730 busy reason key", r730.reasonKey, "shell.outfit.busy_in_progress");
+    r730 = op::resultFor(op::Admission::NotConnected);
+    ck("c730 notconn not success", r730.success ? 1 : 0, 0);
+    cks("c730 notconn key", r730.reasonKey, "shell.outfit.not_connected");
+    r730 = op::resultFor(op::Admission::ProceedImmediate);
+    ck("c730 immediate success", r730.success ? 1 : 0, 1);
+    ck("c730 immediate not pending", r730.pending ? 1 : 0, 0);
+    /* D-C730-2 generation guard */
+    op::MutationGuard g730;
+    ck("c730 guard idle initially", g730.idle() ? 1 : 0, 1);
+    ck("c730 guard gen0", (long long)g730.generation(), 0);
+    auto gen730a = g730.acquire("folderA");
+    ck("c730 acquire gen", gen730a ? (long long)*gen730a : -1, 1);
+    ck("c730 busy after acquire", g730.busy() ? 1 : 0, 1);
+    ck("c730 mutex after acquire", g730.mutexLocked() ? 1 : 0, 1);
+    ck("c730 not idle held", g730.idle() ? 1 : 0, 0);
+    cks("c730 active folder", g730.activeFolder().c_str(), "folderA");
+    g730.unlockMutex();
+    ck("c730 mutex unlocked first", g730.mutexLocked() ? 1 : 0, 0);
+    ck("c730 busy survives unlock", g730.busy() ? 1 : 0, 1);
+    ck("c730 not idle before clear", g730.idle() ? 1 : 0, 0);
+    auto gen730b = g730.acquire("folderB");
+    ck("c730 successor gen", gen730b ? (long long)*gen730b : -1, 2);
+    ck("c730 stale clear refused", g730.clearIfCurrent(*gen730a) ? 1 : 0, 0);
+    ck("c730 successor busy kept", g730.busy() ? 1 : 0, 1);
+    cks("c730 successor folder kept", g730.activeFolder().c_str(), "folderB");
+    ck("c730 successor release clears", g730.release(*gen730b) ? 1 : 0, 1);
+    ck("c730 idle after release", g730.idle() ? 1 : 0, 1);
+    ck("c730 folder cleared", g730.activeFolder().empty() ? 1 : 0, 1);
+    auto gen730c = g730.acquire("");
+    ck("c730 gen monotonic", gen730c ? (long long)*gen730c : -1, 3);
+    ck("c730 release current", g730.release(*gen730c) ? 1 : 0, 1);
+    ck("c730 double clear stale", g730.clearIfCurrent(*gen730b) ? 1 : 0, 0);
+    /* D-C730-3 queue serialization */
+    op::Consumer cons730;
+    auto op730 = cons730.beginOperation("outfitA");
+    ck("c730 begin op", op730 ? 1 : 0, 1);
+    ck("c730 begin op twice refused", cons730.beginOperation("outfitB") ? 1 : 0, 0);
+    auto q730 = cons730.wear(true, true, true, "link1", "target1", false);
+    ck("c730 queued wear success", q730.success ? 1 : 0, 1);
+    ck("c730 queued wear pending", q730.pending ? 1 : 0, 1);
+    ck("c730 queue size 1", (long long)cons730.queued(), 1);
+    ck("c730 no rez while held", cons730.completeQueued(true, true, true) == op::Completion::BlockedByGuard ? 1 : 0, 1);
+    ck("c730 still queued held", (long long)cons730.queued(), 1);
+    auto f730 = cons730.attach(true, true, op::LinkResolution::Resolved, "sword", "sword");
+    ck("c730 resolved attach fails busy", f730.success ? 1 : 0, 0);
+    cks("c730 resolved busy key", f730.reasonKey, "shell.outfit.busy_in_progress");
+    ck("c730 failbusy leaves queue", (long long)cons730.queued(), 1);
+    auto q730b = cons730.attach(true, true, op::LinkResolution::NeedsFetch, "link2", "target2");
+    ck("c730 queued attach success", q730b.success ? 1 : 0, 1);
+    ck("c730 queue size 2 fifo", (long long)cons730.queued(), 2);
+    auto dup730 = cons730.wear(true, true, true, "link1", "target1", false);
+    ck("c730 duplicate queues counted", dup730.success ? 1 : 0, 1);
+    ck("c730 queue size 3 dup", (long long)cons730.queued(), 3);
+    ck("c730 end op clears", cons730.endOperation(*op730) ? 1 : 0, 1);
+    ck("c730 idle after op", cons730.guard().idle() ? 1 : 0, 1);
+    ck("c730 complete mutated", cons730.completeQueued(true, true, true) == op::Completion::Mutated ? 1 : 0, 1);
+    ck("c730 queue drains one", (long long)cons730.queued(), 2);
+    ck("c730 guard idle between", cons730.guard().idle() ? 1 : 0, 1);
+    ck("c730 complete disconnect drop", cons730.completeQueued(false, true, true) == op::Completion::DroppedDisconnected ? 1 : 0, 1);
+    ck("c730 complete fetchfail drop", cons730.completeQueued(true, false, true) == op::Completion::DroppedFetchFailed ? 1 : 0, 1);
+    ck("c730 queue empty drained", (long long)cons730.queued(), 0);
+    ck("c730 complete empty blocked", cons730.completeQueued(true, true, true) == op::Completion::BlockedByGuard ? 1 : 0, 1);
+    /* unresolved drop + not-connected admission */
+    auto op730b = cons730.beginOperation("outfitC");
+    cons730.wear(true, true, true, "link3", "target3", true);
+    cons730.endOperation(*op730b);
+    ck("c730 unresolved drop", cons730.completeQueued(true, true, false) == op::Completion::DroppedUnresolved ? 1 : 0, 1);
+    auto nc730 = cons730.wear(false, true, true, "link4", "target4", false);
+    ck("c730 notconn wear refused", nc730.success ? 1 : 0, 0);
+    ck("c730 notconn not queued", (long long)cons730.queued(), 0);
+    auto idle730 = cons730.wear(true, true, true, "link5", "target5", false);
+    ck("c730 idle wear immediate", idle730.admission == op::Admission::ProceedImmediate ? 1 : 0, 1);
+    ck("c730 idle wear not queued", (long long)cons730.queued(), 0);
+    /* D-C730-4 plan + counters + ABI */
+    auto plan730 = op::shellPlan(op::Admission::QueuePrefetch);
+    ck("c730 plan enabled queued", plan730.wearAttachEnabled ? 1 : 0, 1);
+    ck("c730 plan pending", plan730.showPending ? 1 : 0, 1);
+    ck("c730 plan polite", plan730.politeAnnounce ? 1 : 0, 1);
+    ck("c730 plan not assertive", plan730.assertiveAnnounce ? 1 : 0, 0);
+    ck("c730 plan no focus steal", plan730.stealFocus ? 1 : 0, 0);
+    ck("c730 plan esc no cancel", plan730.escCancelsQueue ? 1 : 0, 0);
+    cks("c730 plan obj", plan730.statusObjectName, "outfit_prefetch_status");
+    plan730 = op::shellPlan(op::Admission::FailBusy);
+    ck("c730 plan busy reason", plan730.showBusyReason ? 1 : 0, 1);
+    ck("c730 plan busy disabled", plan730.wearAttachEnabled ? 1 : 0, 0);
+    plan730 = op::shellPlan(op::Admission::NotConnected);
+    ck("c730 plan notconn disabled", plan730.wearAttachEnabled ? 1 : 0, 0);
+    ck("c730 count operations", (long long)cons730.operations(), 2);
+    ck("c730 count queued", (long long)cons730.queuedCount(), 4);
+    ck("c730 count failbusy", (long long)cons730.failBusyCount(), 1);
+    ck("c730 count notconn", (long long)cons730.notConnectedCount(), 1);
+    ck("c730 count mutated", (long long)cons730.mutatedCount(), 1);
+    ck("c730 count dropped", (long long)cons730.droppedCount(), 3);
+    ck("c730 status", cons730.status() == "shell.outfit.prefetch_status:4/1/1" ? 1 : 0, 1);
+    int64_t v730 = 0;
+    ck("c730 abi cycle rc", lp_c730_outfitprefetch_constant(1, &v730), LP_OK);
+    ck("c730 abi cycle", (long long)v730, 730);
+    ck("c730 abi decisions rc", lp_c730_outfitprefetch_constant(2, &v730), LP_OK);
+    ck("c730 abi decisions", (long long)v730, 4);
+    ck("c730 abi link rc", lp_c730_outfitprefetch_constant(3, &v730), LP_OK);
+    ck("c730 abi link asset", (long long)v730, 24);
+    ck("c730 abi bad", lp_c730_outfitprefetch_constant(99, &v730), LP_INVALID_ARGUMENT);
+    ck("c730 abi null", lp_c730_outfitprefetch_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str730 = nullptr;
+    ck("c730 abi string rc", lp_c730_outfitprefetch_string(2, &str730), LP_OK);
+    cks("c730 abi string val", str730, "outfit_prefetch_status");
+    ck("c730 abi string bad", lp_c730_outfitprefetch_string(9, &str730), LP_INVALID_ARGUMENT);
+    int32_t dd730 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c730 abi decision rc", lp_c730_outfitprefetch_decision(k, &dd730), LP_OK);
+      ck("c730 abi decision", dd730, 1); }
+    ck("c730 abi decision bad", lp_c730_outfitprefetch_decision(9, &dd730), LP_INVALID_ARGUMENT);
+    ck("c730 abi plan all", lp_c730_outfitprefetch_plan(1,1,1,1,1,1,1,1,1,1,&dd730), LP_OK);
+    ck("c730 abi plan all val", dd730, 1);
+    ck("c730 abi plan missing", lp_c730_outfitprefetch_plan(1,1,1,1,1,1,1,1,1,0,&dd730), LP_OK);
+    ck("c730 abi plan missing val", dd730, 0);
+    cons730.teardown();
+    ck("c730 teardown counters", (long long)(cons730.queuedCount() + cons730.mutatedCount() + cons730.failBusyCount() + cons730.droppedCount()), 0);
+    ck("c730 torn down", cons730.tornDown() ? 1 : 0, 1);
+    ck("c730 status torn", cons730.status() == "torn_down" ? 1 : 0, 1);
+    ck("c730 idle after teardown", cons730.guard().idle() ? 1 : 0, 1);
+    ck("c730 queue after teardown", (long long)cons730.queued(), 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
