@@ -212,9 +212,9 @@ int main() {
           LP_DIAGNOSTICS_DETAIL_MAX == 24000);
     check("flush timeout is 10000 ms",
           LP_DIAGNOSTICS_FLUSH_TIMEOUT_MS == 10000);
-    check("default endpoint is the bare Vercel URL (no secret)",
+    check("default endpoint is the live collector Worker URL (no secret)",
           std::strcmp(LP_DIAGNOSTICS_DEFAULT_ENDPOINT,
-                      "https://linkpoint-reports.vercel.app/report") ==
+                      "https://bug-report-endpoint.kalaeon.workers.dev/report") ==
               0);
     check("auto-send defaults ON (Joe's order)",
           LP_DIAGNOSTICS_AUTO_SEND_DEFAULT == 1);

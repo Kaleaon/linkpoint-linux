@@ -10633,12 +10633,17 @@ LpStatus lp_director_resolve_lock(const LpDirectorLockTarget* target,
 #define LP_DIAGNOSTICS_TITLE_MAX 300
 #define LP_DIAGNOSTICS_DETAIL_MAX 24000
 #define LP_DIAGNOSTICS_FLUSH_TIMEOUT_MS 10000
-/* The public ingest endpoint — a bare URL, no secret.
- * Overridable per shell in settings. NOT YET DEPLOYED
- * (Vercel team-scope 403, awaiting Joe's decision) —
- * see the section header. */
+/* The live collector Worker (same endpoint Android ships
+ * against; updated Dec 18, 2026 — the old Vercel ingest URL
+ * is dead). Overridable per shell in settings. The collector
+ * requires a Bearer app key injected at build time (env /
+ * build config, Android BUG_REPORT_KEY pattern); no key value
+ * is ever committed here, and the key is sent only to this
+ * default endpoint, never to an override. No live Linux
+ * upload leg exists yet (base C ABI not exported), so this
+ * pins the target the shell must use when it lands. */
 #define LP_DIAGNOSTICS_DEFAULT_ENDPOINT \
-    "https://linkpoint-reports.vercel.app/report"
+    "https://bug-report-endpoint.kalaeon.workers.dev/report"
 /* Auto-send default ON (Joe's order). */
 #define LP_DIAGNOSTICS_AUTO_SEND_DEFAULT 1
 /* Per-user data dir for bug-reports/ (XDG_DATA_HOME
@@ -11662,9 +11667,9 @@ LpStatus lp_diagnostics_unacknowledged_crash_id_set_sync(
  * persists in XDG config ~/.config/linkpoint/ (default
  * ON, Joe's order — LP_DIAGNOSTICS_AUTO_SEND_DEFAULT);
  * the endpoint override defaults to empty (= the Linux
- * default URL). The Linux default endpoint stays
- * LP_DIAGNOSTICS_DEFAULT_ENDPOINT (the undeployed Vercel
- * URL) — the trunk production endpoint below is the
+ * default URL). The Linux default endpoint is
+ * LP_DIAGNOSTICS_DEFAULT_ENDPOINT (the live collector
+ * Worker, Dec 18, 2026) — the trunk production endpoint below is the
  * ANDROID trunk's endpoint at 98b61e9e, pinned for the
  * harness's validity checks, NOT a Linux default.
  *

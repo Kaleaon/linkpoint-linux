@@ -146,13 +146,15 @@ form instead.
   `_set`, default ON, Joe's order) and the endpoint
   override (default empty = the default URL) persist
   there, as in `docs/DIAGNOSTICS-PARAMETERS.md` §2.
-- **Endpoint:** the Linux default stays
-  `LP_DIAGNOSTICS_DEFAULT_ENDPOINT` (the undeployed
-  Vercel URL). The trunk production endpoint is pinned
-  ONLY as `LP_DIAGNOSTICS_ANDROID_PRODUCTION_ENDPOINT`
-  for the harness's validity checks — never confuse the
-  two, and never point the Linux shell at the workers.dev
-  endpoint.
+- **Endpoint:** the Linux default is
+  `LP_DIAGNOSTICS_DEFAULT_ENDPOINT` = the live collector
+  Worker (`https://bug-report-endpoint.kalaeon.workers.dev/report`,
+  updated Dec 18, 2026; the old Vercel URL is dead). The
+  collector requires a Bearer app key injected at build
+  time (Android `BUG_REPORT_KEY` pattern; never committed,
+  sent only to the default endpoint). No live Linux upload
+  leg exists yet — the base C ABI is not exported — so this
+  pins the target, it does not claim delivery.
 - **Flush inventory (Linux):** the same nine sites as
   the trunk — launch flush, previous-run exit tail
   flush, both capture flushes (automatic, gated);
