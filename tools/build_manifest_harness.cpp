@@ -120,6 +120,7 @@
 #include "linkpoint_linux/UiSoundCachePublishPolicy.h"
 #include "linkpoint_linux/UiSoundHostStorePolicy.h"
 #include "linkpoint_linux/GesturePickerLoadStatePolicy.h"
+#include "linkpoint_linux/GroupChatFlushPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -15343,6 +15344,103 @@ int main() {
     cks("c741 status torn", pol741.status().c_str(), "torn_down");
     ck("c741 request after teardown refused", (long long)pol741.beginRequest(gp::Kind::Animation), -1);
     ck("c741 filter after teardown refused", pol741.noteFilterLanded(gp::Kind::Animation, 1, 1, false) ? 1 : 0, 0);
+  }
+
+  { /* c742 group-chat flush level-trigger */
+    namespace gf = linkpoint::groupflush;
+    ck("c742 ok742", gf::groupFlushOk742() ? 1 : 0, 1);
+    ck("c742 cycle", gf::kCycle, 742);
+    ck("c742 decisions", gf::kDecisions, 4);
+    ck("c742 batch", gf::kBatchMax, 64);
+    ck("c742 pending max", gf::kPendingMax, 512);
+    cks("c742 status obj", gf::kStatusObjectName, "group_chat_flush_status");
+    cks("c742 status key", gf::kStatusKey, "shell.group.flush_status");
+    gf::Policy pol742;
+    ck("c742 no epoch enqueue refused", pol742.enqueue(1,"g",1) ? 1 : 0, 0);
+    ck("c742 epoch1", (long long)pol742.beginEpoch(), 1);
+    /* pre-ready arrivals: not due, then level flushes */
+    ck("c742 enqueue pre-ready", pol742.enqueue(1,"g",1) ? 1 : 0, 1);
+    ck("c742 enqueue2", pol742.enqueue(1,"g",2) ? 1 : 0, 1);
+    ck("c742 not due unready", pol742.plan().flushDue ? 1 : 0, 0);
+    ck("c742 flush unready zero", pol742.flush(nullptr), 0);
+    ck("c742 pending held", pol742.pending(), 2);
+    pol742.setReady(true);
+    ck("c742 due on ready level", pol742.plan().flushDue ? 1 : 0, 1);
+    ck("c742 due count", pol742.plan().count, 2);
+    ck("c742 plan idempotent", pol742.plan().count, 2);
+    ck("c742 announce", pol742.plan().announce ? 1 : 0, 1);
+    ck("c742 focused no badge", pol742.plan().badge ? 1 : 0, 0);
+    std::vector<gf::Line> out742;
+    ck("c742 flushed", pol742.flush(&out742), 2);
+    ck("c742 out size", (long long)out742.size(), 2);
+    ck("c742 fifo first", (long long)out742[0].seq, 1);
+    ck("c742 drained not due", pol742.plan().flushDue ? 1 : 0, 0);
+    /* post-ready arrival, no transition: still due */
+    ck("c742 enqueue post-ready", pol742.enqueue(1,"g",3) ? 1 : 0, 1);
+    ck("c742 due no edge", pol742.plan().flushDue ? 1 : 0, 1);
+    /* duplicate suppressed */
+    ck("c742 dup refused", pol742.enqueue(1,"g",3) ? 1 : 0, 0);
+    ck("c742 dup counted", (long long)pol742.duplicates(), 1);
+    ck("c742 same seq other group ok", pol742.enqueue(1,"h",3) ? 1 : 0, 1);
+    /* suspended holds, unsuspend level-flushes */
+    pol742.setSuspended(true);
+    ck("c742 suspended not due", pol742.plan().flushDue ? 1 : 0, 0);
+    pol742.setSuspended(false);
+    pol742.setDockFocused(false);
+    ck("c742 unfocused badge", pol742.plan().badge ? 1 : 0, 1);
+    ck("c742 flush2", pol742.flush(nullptr), 2);
+    /* batch bound + remainder stays due */
+    for (int i = 0; i < 130; i++) pol742.enqueue(1,"g",100+i);
+    ck("c742 batch capped", pol742.plan().count, 64);
+    ck("c742 batch flush", pol742.flush(nullptr), 64);
+    ck("c742 remainder due", pol742.plan().flushDue ? 1 : 0, 1);
+    ck("c742 remainder count", pol742.pending(), 66);
+    ck("c742 batch flush2", pol742.flush(nullptr), 64);
+    ck("c742 last flush", pol742.flush(nullptr), 2);
+    /* overflow drops oldest, counted */
+    for (int i = 0; i < 520; i++) pol742.enqueue(1,"g",1000+i);
+    ck("c742 overflow capped", pol742.pending(), 512);
+    ck("c742 overflow dropped", (long long)pol742.dropped(), 8);
+    /* new epoch discards pending, stale refused */
+    ck("c742 epoch2", (long long)pol742.beginEpoch(), 2);
+    ck("c742 epoch discard pending", pol742.pending(), 0);
+    ck("c742 epoch discard counted", (long long)pol742.dropped(), 520);
+    ck("c742 stale refused", pol742.enqueue(1,"g",9) ? 1 : 0, 0);
+    ck("c742 stale counted", (long long)pol742.stale(), 1);
+    ck("c742 empty group refused", pol742.enqueue(2,"",9) ? 1 : 0, 0);
+    ck("c742 new epoch enqueue", pol742.enqueue(2,"g",9) ? 1 : 0, 1);
+    cks("c742 status live", pol742.status().c_str(), "shell.group.flush_status");
+    /* ABI surface */
+    int64_t v742 = 0;
+    ck("c742 abi const rc", lp_c742_groupflush_constant(0, &v742), LP_OK);
+    ck("c742 abi const", (long long)v742, 1);
+    ck("c742 abi cycle rc", lp_c742_groupflush_constant(1, &v742), LP_OK);
+    ck("c742 abi cycle", (long long)v742, 742);
+    ck("c742 abi decisions rc", lp_c742_groupflush_constant(2, &v742), LP_OK);
+    ck("c742 abi decisions", (long long)v742, 4);
+    ck("c742 abi batch rc", lp_c742_groupflush_constant(3, &v742), LP_OK);
+    ck("c742 abi batch", (long long)v742, 64);
+    ck("c742 abi bad", lp_c742_groupflush_constant(99, &v742), LP_INVALID_ARGUMENT);
+    ck("c742 abi null", lp_c742_groupflush_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str742 = nullptr;
+    ck("c742 abi string rc", lp_c742_groupflush_string(2, &str742), LP_OK);
+    cks("c742 abi string val", str742, "group_chat_flush_status");
+    ck("c742 abi string bad", lp_c742_groupflush_string(9, &str742), LP_INVALID_ARGUMENT);
+    int32_t dd742 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c742 abi decision rc", lp_c742_groupflush_decision(k, &dd742), LP_OK);
+      ck("c742 abi decision", dd742, 1); }
+    ck("c742 abi decision bad", lp_c742_groupflush_decision(9, &dd742), LP_INVALID_ARGUMENT);
+    ck("c742 abi plan all", lp_c742_groupflush_plan(1,1,1,1,1,1,1,1,1,1,&dd742), LP_OK);
+    ck("c742 abi plan all val", dd742, 1);
+    ck("c742 abi plan missing", lp_c742_groupflush_plan(1,1,1,1,1,1,1,1,1,0,&dd742), LP_OK);
+    ck("c742 abi plan missing val", dd742, 0);
+    pol742.teardown();
+    ck("c742 teardown counters", (long long)(pol742.enqueued()+pol742.flushed()+pol742.dropped()+pol742.stale()+pol742.duplicates()), 0);
+    ck("c742 torn down", pol742.tornDown() ? 1 : 0, 1);
+    cks("c742 status torn", pol742.status().c_str(), "torn_down");
+    ck("c742 epoch after teardown refused", (long long)pol742.beginEpoch(), -1);
+    ck("c742 enqueue after teardown refused", pol742.enqueue(2,"g",1) ? 1 : 0, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

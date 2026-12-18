@@ -259,6 +259,7 @@
 #include "linkpoint_linux/UiSoundCachePublishPolicy.h"
 #include "linkpoint_linux/UiSoundHostStorePolicy.h"
 #include "linkpoint_linux/GesturePickerLoadStatePolicy.h"
+#include "linkpoint_linux/GroupChatFlushPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54952,3 +54953,8 @@ LpStatus lp_c741_gesturepicker_constant(int32_t index,int64_t*out){if(!out)retur
 LpStatus lp_c741_gesturepicker_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/GesturePickerLoadStatePolicy.h","docs/C741-GESTURE-PICKER-LOAD-STATE-PARAMETERS.md","gesture_picker_status","shell.gesture.picker_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c741_gesturepicker_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::gesturepicker;switch(kind){case 0:{*out=gesturePickerOk741()?1:0;return LP_OK;}case 1:{Snapshot s;s.reloadAvailable=true;auto p=present(s);*out=p.phase==Phase::Loading&&p.effectiveLoading&&!p.showReload?1:0;return LP_OK;}case 2:{Snapshot s;s.hasFiltered=true;s.hasSearchQuery=true;s.reloadAvailable=true;auto p=present(s);*out=p.phase==Phase::NoMatches&&p.showReload?1:0;return LP_OK;}case 3:{Policy pol;auto ga=pol.beginRequest(Kind::Animation);pol.noteFilterLanded(Kind::Animation,ga,3,false);auto gs=pol.beginRequest(Kind::Sound);*out=pol.presentation(Kind::Sound).phase==Phase::Loading&&pol.presentation(Kind::Animation).phase==Phase::List&&gs==1?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c741_gesturepicker_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c742_groupflush_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,742,4,64};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c742_groupflush_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/GroupChatFlushPolicy.h","docs/C742-GROUP-CHAT-FLUSH-PARAMETERS.md","group_chat_flush_status","shell.group.flush_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c742_groupflush_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::groupflush;switch(kind){case 0:{*out=groupFlushOk742()?1:0;return LP_OK;}case 1:{Policy p;auto e=p.beginEpoch();p.enqueue(e,"g",1);*out=!p.plan().flushDue; p.setReady(true);*out=(*out&&p.plan().flushDue&&p.flush(nullptr)==1)?1:0;return LP_OK;}case 2:{Policy p;auto e=p.beginEpoch();p.setReady(true);p.enqueue(e,"g",1);p.enqueue(e,"g",1);*out=(p.pending()==1&&p.duplicates()==1&&p.plan().flushDue)?1:0;return LP_OK;}case 3:{Policy p;auto e=p.beginEpoch();p.setReady(true);p.enqueue(e,"g",1);auto e2=p.beginEpoch();*out=(e2==e+1&&p.pending()==0&&p.dropped()==1&&!p.enqueue(e,"g",2)&&p.stale()==1)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c742_groupflush_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
