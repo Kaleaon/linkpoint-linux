@@ -132,6 +132,7 @@
 #include "linkpoint_linux/StreamMetaStalePolicy.h"
 #include "linkpoint_linux/NotecardEmbeddedMarkerPolicy.h"
 #include "linkpoint_linux/TypingPeerExpiryPolicy.h"
+#include "linkpoint_linux/QuickReplyToastPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -17090,6 +17091,288 @@ int main() {
                   false, 0, &out) ? 1 : 0, 0);
     ck("c758 after teardown uncounted",
        (long long)p.started(), 0);
+  }
+
+  { /* c759 quick-reply toast (Android ba92e5d2) */
+    namespace qr = linkpoint::quickreply;
+    auto cand759 = [] {
+      qr::Candidate c;
+      c.kind = qr::Kind::kPrivateIm;
+      c.conversationKey =
+          "im:11111111-1111-1111-1111-111111111111";
+      c.senderId = "sender-1";
+      c.selfId = "self-1";
+      c.messageTimestampMs = 100000;
+      return c;
+    };
+    auto ctx759 = [] {
+      qr::Context x; x.nowMs = 100000; return x;
+    };
+    ck("c759 ok759", qr::quickReplyOk759() ? 1 : 0, 1);
+    ck("c759 cycle", qr::kCycle, 759);
+    ck("c759 decisions", qr::kDecisions, 4);
+    ck("c759 cap", (long long)qr::kMaxVisibleToasts, 2);
+    ck("c759 coalesce window",
+       (long long)qr::kCoalesceWindowMs, 3000);
+    ck("c759 ttl", (long long)qr::kToastTtlMs, 10000);
+    ck("c759 stale", (long long)qr::kStaleMessageMs, 30000);
+    cks("c759 status obj", qr::kStatusObjectName,
+        "quick_reply_toast_status");
+    cks("c759 status key", qr::kStatusKey,
+        "shell.chat.quick_reply_toast_status");
+    /* D-C759-3 show + expiry (Android vectors) */
+    auto d = qr::decide(cand759(), ctx759());
+    ck("c759 show", d.action == qr::Action::kShow ? 1 : 0, 1);
+    ck("c759 show no suppression",
+       d.suppression == qr::Suppression::kNone ? 1 : 0, 1);
+    ck("c759 show expiry", (long long)d.expiresAtMs, 110000);
+    ck("c759 show no evict", d.evictOldestVisible ? 1 : 0, 0);
+    ck("c759 coalesce key carries conversation",
+       d.coalesceKey.find("im:11111111") !=
+               std::string::npos ? 1 : 0, 1);
+    /* D-C759-1 suppressions */
+    auto sup = [&](qr::Candidate c, qr::Context x) {
+      return qr::decide(c, x).suppression;
+    };
+    { auto x = ctx759(); x.doNotDisturb = true;
+      ck("c759 dnd", sup(cand759(), x) ==
+          qr::Suppression::kDoNotDisturb ? 1 : 0, 1); }
+    { auto x = ctx759(); x.appInForeground = false;
+      ck("c759 background", sup(cand759(), x) ==
+          qr::Suppression::kAppInBackground ? 1 : 0, 1); }
+    { auto x = ctx759(); x.notificationsEnabled = false;
+      ck("c759 notifications off", sup(cand759(), x) ==
+          qr::Suppression::kNotificationsDisabled ? 1 : 0, 1); }
+    { auto x = ctx759();
+      x.mutedConversationKeys = {cand759().conversationKey};
+      ck("c759 muted", sup(cand759(), x) ==
+          qr::Suppression::kConversationMuted ? 1 : 0, 1); }
+    { auto c = cand759(); c.fromSelf = true;
+      ck("c759 from self flag", sup(c, ctx759()) ==
+          qr::Suppression::kFromSelf ? 1 : 0, 1); }
+    { auto c = cand759(); c.senderId = " SELF-1 ";
+      ck("c759 from self id", sup(c, ctx759()) ==
+          qr::Suppression::kFromSelf ? 1 : 0, 1); }
+    { auto c = cand759(); c.conversationKey = "  ";
+      ck("c759 blank key", sup(c, ctx759()) ==
+          qr::Suppression::kBlankConversationKey ? 1 : 0, 1); }
+    { auto c = cand759(); c.conversationKey = "im:a b";
+      ck("c759 invalid key space", sup(c, ctx759()) ==
+          qr::Suppression::kInvalidConversationKey ? 1 : 0, 1); }
+    { auto c = cand759();
+      c.conversationKey = std::string("im:a\0b", 6);
+      ck("c759 invalid key nul", sup(c, ctx759()) ==
+          qr::Suppression::kInvalidConversationKey ? 1 : 0, 1); }
+    /* suppression order: blank before self, dnd before bg */
+    { auto c = cand759(); c.conversationKey = "";
+      c.fromSelf = true; auto x = ctx759();
+      x.doNotDisturb = true;
+      ck("c759 order blank first", sup(c, x) ==
+          qr::Suppression::kBlankConversationKey ? 1 : 0, 1); }
+    { auto x = ctx759(); x.doNotDisturb = true;
+      x.appInForeground = false;
+      ck("c759 order dnd before background",
+         sup(cand759(), x) ==
+             qr::Suppression::kDoNotDisturb ? 1 : 0, 1); }
+    { auto x = ctx759(); x.appInForeground = false;
+      x.notificationsEnabled = false;
+      ck("c759 order background before notifications",
+         sup(cand759(), x) ==
+             qr::Suppression::kAppInBackground ? 1 : 0, 1); }
+    /* open focused / detached, case-insensitive */
+    { auto c = cand759(); c.kind = qr::Kind::kGroupIm;
+      c.conversationKey =
+          "group:AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA";
+      auto x = ctx759();
+      x.openConversationKey =
+          " group:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa ";
+      ck("c759 open focused", sup(c, x) ==
+          qr::Suppression::kConversationOpen ? 1 : 0, 1);
+      x.openConversationKey.clear();
+      x.detachedWindowKeys = {
+          "group:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"};
+      ck("c759 open detached", sup(c, x) ==
+          qr::Suppression::kConversationOpenInDetachedWindow
+              ? 1 : 0, 1);
+      x.detachedWindowKeys.clear();
+      x.openConversationKey = "im:someone-else";
+      ck("c759 other open shows",
+         qr::decide(c, x).action == qr::Action::kShow
+             ? 1 : 0, 1); }
+    /* stale boundary + clock skew */
+    { auto c = cand759(); c.messageTimestampMs = 69999;
+      ck("c759 stale", sup(c, ctx759()) ==
+          qr::Suppression::kStaleMessage ? 1 : 0, 1); }
+    { auto c = cand759(); c.messageTimestampMs = 70000;
+      ck("c759 stale boundary shows",
+         qr::decide(c, ctx759()).action == qr::Action::kShow
+             ? 1 : 0, 1); }
+    { auto c = cand759(); c.messageTimestampMs = 105000;
+      ck("c759 future skew shows",
+         qr::decide(c, ctx759()).action == qr::Action::kShow
+             ? 1 : 0, 1); }
+    /* D-C759-2 coalesce only while visible */
+    { auto c = cand759();
+      std::string key =
+          qr::coalesceKeyFor(c.kind, c.conversationKey);
+      auto x = ctx759(); x.nowMs = 101000;
+      c.messageTimestampMs = 101000;
+      x.visibleCoalesceKeys = {key};
+      x.lastShownAtByKey = {{key, 100000}};
+      x.visibleToastCount = 1;
+      d = qr::decide(c, x);
+      ck("c759 coalesces",
+         d.action == qr::Action::kCoalesceIntoVisible
+             ? 1 : 0, 1);
+      ck("c759 coalesce extends expiry",
+         (long long)d.expiresAtMs, 111000);
+      ck("c759 coalesce no evict",
+         d.evictOldestVisible ? 1 : 0, 0);
+      x.visibleCoalesceKeys.clear();
+      x.visibleToastCount = 0;
+      ck("c759 gone toast reshown",
+         qr::decide(c, x).action == qr::Action::kShow
+             ? 1 : 0, 1);
+      x.visibleCoalesceKeys = {key};
+      x.visibleToastCount = 1; x.nowMs = 103000;
+      c.messageTimestampMs = 103000;
+      ck("c759 window edge fresh",
+         qr::decide(c, x).action == qr::Action::kShow
+             ? 1 : 0, 1);
+      x.nowMs = 102999; c.messageTimestampMs = 102999;
+      ck("c759 inside window coalesces",
+         qr::decide(c, x).action ==
+             qr::Action::kCoalesceIntoVisible ? 1 : 0, 1);
+      x.lastShownAtByKey.clear();
+      ck("c759 visible no stamp coalesces",
+         qr::decide(c, x).action ==
+             qr::Action::kCoalesceIntoVisible ? 1 : 0, 1); }
+    /* identity is kind + conversation */
+    { auto c = cand759();
+      std::string im =
+          qr::coalesceKeyFor(c.kind, c.conversationKey);
+      ck("c759 identity other kind",
+         im != qr::coalesceKeyFor(qr::Kind::kConferenceIm,
+                                  c.conversationKey)
+             ? 1 : 0, 1);
+      ck("c759 identity other conversation",
+         im != qr::coalesceKeyFor(
+                   c.kind,
+                   "im:22222222-2222-2222-2222-222222222222")
+             ? 1 : 0, 1);
+      ck("c759 identity normalised",
+         im == qr::coalesceKeyFor(
+                   c.kind,
+                   " IM:11111111-1111-1111-1111-111111111111 ")
+             ? 1 : 0, 1); }
+    /* D-C759-3 cap + eviction */
+    { auto x = ctx759(); x.visibleToastCount = 2;
+      d = qr::decide(cand759(), x);
+      ck("c759 full cap shows",
+         d.action == qr::Action::kShow ? 1 : 0, 1);
+      ck("c759 full cap evicts",
+         d.evictOldestVisible ? 1 : 0, 1); }
+    { auto x = ctx759(); x.visibleToastCount = 1;
+      ck("c759 under cap no evict",
+         qr::decide(cand759(), x).evictOldestVisible
+             ? 1 : 0, 0); }
+    { auto x = ctx759(); x.visibleToastCount = 0;
+      x.visibleCoalesceKeys = {"a", "b"};
+      ck("c759 cap counts visible keys",
+         qr::decide(cand759(), x).evictOldestVisible
+             ? 1 : 0, 1); }
+    { auto x = ctx759(); x.visibleToastCount = -5;
+      ck("c759 negative count clamped",
+         qr::decide(cand759(), x).evictOldestVisible
+             ? 1 : 0, 0); }
+    /* overflow saturates */
+    { auto c = cand759(); auto x = ctx759();
+      x.nowMs = INT64_MAX - 5;
+      c.messageTimestampMs = INT64_MAX - 5;
+      d = qr::decide(c, x);
+      ck("c759 expiry saturates",
+         d.expiresAtMs == INT64_MAX ? 1 : 0, 1); }
+    { auto c = cand759(); c.messageTimestampMs = INT64_MIN;
+      ck("c759 ancient stale no wrap", sup(c, ctx759()) ==
+          qr::Suppression::kStaleMessage ? 1 : 0, 1); }
+    /* D-C759-4 policy counters */
+    qr::Policy p; qr::Decision out;
+    ck("c759 policy show",
+       p.onCandidate(cand759(), ctx759(), &out) ? 1 : 0, 1);
+    { auto x = ctx759(); x.visibleToastCount = 2;
+      ck("c759 policy evict show",
+         p.onCandidate(cand759(), x, &out) ? 1 : 0, 1); }
+    { auto c = cand759(); auto x = ctx759();
+      x.visibleCoalesceKeys = {
+          qr::coalesceKeyFor(c.kind, c.conversationKey)};
+      ck("c759 policy coalesce",
+         p.onCandidate(c, x, &out) ? 1 : 0, 1); }
+    { auto x = ctx759(); x.doNotDisturb = true;
+      ck("c759 policy suppress",
+         p.onCandidate(cand759(), x, &out) ? 1 : 0, 1); }
+    ck("c759 counter shown", (long long)p.shown(), 2);
+    ck("c759 counter coalesced", (long long)p.coalesced(), 1);
+    ck("c759 counter suppressed", (long long)p.suppressed(), 1);
+    ck("c759 counter evictions", (long long)p.evictions(), 1);
+    ck("c759 policy null out",
+       p.onCandidate(cand759(), ctx759(), nullptr) ? 1 : 0, 0);
+    cks("c759 status live", p.status().c_str(),
+        "shell.chat.quick_reply_toast_status");
+    ck("c759 not torn down", p.tornDown() ? 1 : 0, 0);
+    /* ABI surface */
+    int64_t v759 = 0;
+    ck("c759 abi const rc",
+       lp_c759_quickreply_constant(0, &v759), LP_OK);
+    ck("c759 abi const", (long long)v759, 1);
+    ck("c759 abi cycle rc",
+       lp_c759_quickreply_constant(1, &v759), LP_OK);
+    ck("c759 abi cycle", (long long)v759, 759);
+    ck("c759 abi decisions rc",
+       lp_c759_quickreply_constant(2, &v759), LP_OK);
+    ck("c759 abi decisions", (long long)v759, 4);
+    ck("c759 abi ttl rc",
+       lp_c759_quickreply_constant(3, &v759), LP_OK);
+    ck("c759 abi ttl", (long long)v759, 10000);
+    ck("c759 abi bad",
+       lp_c759_quickreply_constant(99, &v759),
+       LP_INVALID_ARGUMENT);
+    ck("c759 abi null",
+       lp_c759_quickreply_constant(0, nullptr),
+       LP_INVALID_ARGUMENT);
+    const char* str759 = nullptr;
+    ck("c759 abi string rc",
+       lp_c759_quickreply_string(2, &str759), LP_OK);
+    cks("c759 abi string val", str759,
+        "quick_reply_toast_status");
+    ck("c759 abi string bad",
+       lp_c759_quickreply_string(9, &str759),
+       LP_INVALID_ARGUMENT);
+    int32_t dd759 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c759 abi decision rc",
+         lp_c759_quickreply_decision(k, &dd759), LP_OK);
+      ck("c759 abi decision", dd759, 1); }
+    ck("c759 abi decision bad",
+       lp_c759_quickreply_decision(9, &dd759),
+       LP_INVALID_ARGUMENT);
+    ck("c759 abi plan all",
+       lp_c759_quickreply_plan(1,1,1,1,1,1,1,1,1,1,&dd759),
+       LP_OK);
+    ck("c759 abi plan all val", dd759, 1);
+    ck("c759 abi plan missing",
+       lp_c759_quickreply_plan(1,1,1,1,1,1,1,1,1,0,&dd759),
+       LP_OK);
+    ck("c759 abi plan missing val", dd759, 0);
+    p.teardown();
+    ck("c759 teardown counters",
+       (long long)(p.shown() + p.coalesced() +
+                   p.suppressed() + p.evictions()), 0);
+    ck("c759 torn down", p.tornDown() ? 1 : 0, 1);
+    cks("c759 status torn", p.status().c_str(), "torn_down");
+    ck("c759 after teardown refuses",
+       p.onCandidate(cand759(), ctx759(), &out) ? 1 : 0, 0);
+    ck("c759 after teardown uncounted",
+       (long long)p.shown(), 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
