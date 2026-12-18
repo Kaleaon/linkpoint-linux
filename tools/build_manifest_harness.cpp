@@ -119,6 +119,7 @@
 #include "linkpoint_linux/RegionHandoffPolicy.h"
 #include "linkpoint_linux/UiSoundCachePublishPolicy.h"
 #include "linkpoint_linux/UiSoundHostStorePolicy.h"
+#include "linkpoint_linux/GesturePickerLoadStatePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -15222,6 +15223,126 @@ int main() {
     cks("c740 status torn", gate740.status().c_str(), "torn_down");
     ck("c740 publish after teardown refused", gate740.planPublish("click", false, nullptr, nullptr, nullptr) == uh::PublishVerdict::RefuseTornDown ? 1 : 0, 1);
     ck("c740 play after teardown refused", gate740.shouldPlay(E::Alert, 9999, true, 0.5) ? 1 : 0, 0);
+  }
+
+
+  {
+    /* Mirror cycle 741: gesture picker load state. */
+    namespace gp = linkpoint::gesturepicker;
+    ck("c741 ok741", gp::gesturePickerOk741() ? 1 : 0, 1);
+    ck("c741 cycle", gp::kCycle, 741);
+    ck("c741 decisions", gp::kDecisions, 4);
+    ck("c741 kinds", gp::kPickerKinds, 2);
+    cks("c741 status obj", gp::kStatusObjectName, "gesture_picker_status");
+    cks("c741 status key", gp::kStatusKey, "shell.gesture.picker_status");
+    cks("c741 summary key", gp::kSummaryKey, "shell.gesture.picker_summary");
+    cks("c741 loading key", gp::kLoadingKey, "shell.gesture.picker_loading");
+    /* D-C741-1/2 truth table */
+    gp::Snapshot s741;
+    s741.reloadAvailable = true;
+    auto p741 = gp::present(s741);
+    ck("c741 prefilter loading", p741.phase == gp::Phase::Loading ? 1 : 0, 1);
+    ck("c741 prefilter effective", p741.effectiveLoading ? 1 : 0, 1);
+    ck("c741 prefilter no reload", p741.showReload ? 1 : 0, 0);
+    ck("c741 prefilter no banner", p741.showErrorBanner ? 1 : 0, 0);
+    cks("c741 prefilter key", p741.messageKey, "shell.gesture.picker_loading");
+    s741.upstreamLoading = true; s741.hasFiltered = true;
+    ck("c741 upstream loading", gp::present(s741).phase == gp::Phase::Loading ? 1 : 0, 1);
+    s741.upstreamLoading = false;
+    p741 = gp::present(s741);
+    ck("c741 filtered empty", p741.phase == gp::Phase::Empty ? 1 : 0, 1);
+    ck("c741 empty reload", p741.showReload ? 1 : 0, 1);
+    cks("c741 empty key", p741.messageKey, "shell.gesture.picker_empty");
+    s741.hasSearchQuery = true;
+    p741 = gp::present(s741);
+    ck("c741 no matches", p741.phase == gp::Phase::NoMatches ? 1 : 0, 1);
+    ck("c741 no matches reload", p741.showReload ? 1 : 0, 1);
+    cks("c741 no matches key", p741.messageKey, "shell.gesture.picker_no_matches");
+    s741.hasError = true;
+    p741 = gp::present(s741);
+    ck("c741 error banner", p741.showErrorBanner ? 1 : 0, 1);
+    ck("c741 error suppresses empty reload", p741.showReload ? 1 : 0, 0);
+    s741.candidateCount = 3;
+    p741 = gp::present(s741);
+    ck("c741 list despite error", p741.phase == gp::Phase::List ? 1 : 0, 1);
+    ck("c741 list banner retry", p741.showReload ? 1 : 0, 1);
+    s741.hasError = false; s741.upstreamLoading = true;
+    p741 = gp::present(s741);
+    ck("c741 list while reloading", p741.phase == gp::Phase::List ? 1 : 0, 1);
+    ck("c741 list no reload", p741.showReload ? 1 : 0, 0);
+    s741.candidateCount = -5; s741.upstreamLoading = false;
+    ck("c741 negative clamps empty", gp::present(s741).phase == gp::Phase::NoMatches ? 1 : 0, 1);
+    s741.hasFiltered = false; s741.hasError = true;
+    p741 = gp::present(s741);
+    ck("c741 prefilter error loading", p741.phase == gp::Phase::Loading ? 1 : 0, 1);
+    ck("c741 prefilter error banner", p741.showErrorBanner ? 1 : 0, 1);
+    ck("c741 prefilter banner retry", p741.showReload ? 1 : 0, 1);
+    s741.reloadAvailable = false;
+    ck("c741 no reload route", gp::present(s741).showReload ? 1 : 0, 0);
+    /* D-C741-3 per-kind lifecycle */
+    gp::Policy pol741;
+    ck("c741 initial anim loading", pol741.presentation(gp::Kind::Animation).phase == gp::Phase::Loading ? 1 : 0, 1);
+    long long ga741 = (long long)pol741.beginRequest(gp::Kind::Animation);
+    ck("c741 anim gen", ga741, 1);
+    ck("c741 anim prefilter", pol741.hasFiltered(gp::Kind::Animation) ? 1 : 0, 0);
+    ck("c741 anim landed", pol741.noteFilterLanded(gp::Kind::Animation, ga741, 0, false) ? 1 : 0, 1);
+    ck("c741 anim empty after land", pol741.presentation(gp::Kind::Animation).phase == gp::Phase::Empty ? 1 : 0, 1);
+    long long gs741 = (long long)pol741.beginRequest(gp::Kind::Sound);
+    ck("c741 sound gen own", gs741, 1);
+    ck("c741 sound still prefilter", pol741.presentation(gp::Kind::Sound).phase == gp::Phase::Loading ? 1 : 0, 1);
+    ck("c741 anim unaffected by sound req", pol741.presentation(gp::Kind::Animation).phase == gp::Phase::Empty ? 1 : 0, 1);
+    ck("c741 stale sound refused", pol741.noteFilterLanded(gp::Kind::Sound, gs741 - 1, 9, false) ? 1 : 0, 0);
+    ck("c741 stale counted", (long long)pol741.stale(), 1);
+    ck("c741 sound landed list", pol741.noteFilterLanded(gp::Kind::Sound, gs741, 9, false) ? 1 : 0, 1);
+    ck("c741 sound list", pol741.presentation(gp::Kind::Sound).phase == gp::Phase::List ? 1 : 0, 1);
+    /* query change after first filter: no prefilter relapse */
+    ck("c741 query refilter", pol741.noteFilterLanded(gp::Kind::Sound, gs741, 0, true) ? 1 : 0, 1);
+    ck("c741 query no matches not loading", pol741.presentation(gp::Kind::Sound).phase == gp::Phase::NoMatches ? 1 : 0, 1);
+    /* upstream report current vs stale */
+    ck("c741 upstream ok", pol741.noteUpstream(gp::Kind::Animation, ga741, true, false, true) ? 1 : 0, 1);
+    ck("c741 upstream loading phase", pol741.presentation(gp::Kind::Animation).phase == gp::Phase::Loading ? 1 : 0, 1);
+    ck("c741 upstream stale refused", pol741.noteUpstream(gp::Kind::Animation, ga741 + 9, false, false, false) ? 1 : 0, 0);
+    ck("c741 stale counted 2", (long long)pol741.stale(), 2);
+    /* new request resets only its kind */
+    long long ga2_741 = (long long)pol741.beginRequest(gp::Kind::Animation);
+    ck("c741 anim gen bumps", ga2_741, 2);
+    ck("c741 anim reset prefilter", pol741.presentation(gp::Kind::Animation).phase == gp::Phase::Loading ? 1 : 0, 1);
+    ck("c741 sound survives anim reset", pol741.presentation(gp::Kind::Sound).phase == gp::Phase::NoMatches ? 1 : 0, 1);
+    ck("c741 old gen filter stale", pol741.noteFilterLanded(gp::Kind::Animation, ga741, 4, false) ? 1 : 0, 0);
+    ck("c741 requests counter", (long long)pol741.requests(), 3);
+    ck("c741 landed counter", (long long)pol741.landed(), 3);
+    cks("c741 status live", pol741.status().c_str(), "shell.gesture.picker_status");
+    /* ABI surface */
+    int64_t v741 = 0;
+    ck("c741 abi const rc", lp_c741_gesturepicker_constant(0, &v741), LP_OK);
+    ck("c741 abi const", (long long)v741, 1);
+    ck("c741 abi cycle rc", lp_c741_gesturepicker_constant(1, &v741), LP_OK);
+    ck("c741 abi cycle", (long long)v741, 741);
+    ck("c741 abi decisions rc", lp_c741_gesturepicker_constant(2, &v741), LP_OK);
+    ck("c741 abi decisions", (long long)v741, 4);
+    ck("c741 abi kinds rc", lp_c741_gesturepicker_constant(3, &v741), LP_OK);
+    ck("c741 abi kinds", (long long)v741, 2);
+    ck("c741 abi bad", lp_c741_gesturepicker_constant(99, &v741), LP_INVALID_ARGUMENT);
+    ck("c741 abi null", lp_c741_gesturepicker_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str741 = nullptr;
+    ck("c741 abi string rc", lp_c741_gesturepicker_string(2, &str741), LP_OK);
+    cks("c741 abi string val", str741, "gesture_picker_status");
+    ck("c741 abi string bad", lp_c741_gesturepicker_string(9, &str741), LP_INVALID_ARGUMENT);
+    int32_t dd741 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c741 abi decision rc", lp_c741_gesturepicker_decision(k, &dd741), LP_OK);
+      ck("c741 abi decision", dd741, 1); }
+    ck("c741 abi decision bad", lp_c741_gesturepicker_decision(9, &dd741), LP_INVALID_ARGUMENT);
+    ck("c741 abi plan all", lp_c741_gesturepicker_plan(1,1,1,1,1,1,1,1,1,1,&dd741), LP_OK);
+    ck("c741 abi plan all val", dd741, 1);
+    ck("c741 abi plan missing", lp_c741_gesturepicker_plan(1,1,1,1,1,1,1,1,1,0,&dd741), LP_OK);
+    ck("c741 abi plan missing val", dd741, 0);
+    pol741.teardown();
+    ck("c741 teardown counters", (long long)(pol741.requests() + pol741.landed() + pol741.stale()), 0);
+    ck("c741 torn down", pol741.tornDown() ? 1 : 0, 1);
+    cks("c741 status torn", pol741.status().c_str(), "torn_down");
+    ck("c741 request after teardown refused", (long long)pol741.beginRequest(gp::Kind::Animation), -1);
+    ck("c741 filter after teardown refused", pol741.noteFilterLanded(gp::Kind::Animation, 1, 1, false) ? 1 : 0, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
