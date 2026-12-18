@@ -122,6 +122,7 @@
 #include "linkpoint_linux/GesturePickerLoadStatePolicy.h"
 #include "linkpoint_linux/GroupChatFlushPolicy.h"
 #include "linkpoint_linux/UiSoundEventCuePolicy.h"
+#include "linkpoint_linux/OutboundChatQueuePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -15530,6 +15531,133 @@ int main() {
     ck("c743 torn down", pol743.tornDown() ? 1 : 0, 1);
     cks("c743 status torn", pol743.status().c_str(), "torn_down");
     ck("c743 emission after teardown refused", pol743.onEmission({a}) ? 1 : 0, 0);
+  }
+
+  { /* c745 outbound chat queue */
+    namespace oc = linkpoint::outboundchat;
+    ck("c745 ok745", oc::outboundChatOk745() ? 1 : 0, 1);
+    ck("c745 cycle", oc::kCycle, 745);
+    ck("c745 decisions", oc::kDecisions, 4);
+    ck("c745 queue max", oc::kQueueMax, 256);
+    cks("c745 status obj", oc::kStatusObjectName, "outbound_chat_queue_status");
+    cks("c745 status key", oc::kStatusKey, "shell.chat.outbound_queue_status");
+    cks("c745 grid normalize", oc::normalizeGridKey(" AgNi ").c_str(), "agni");
+    oc::Policy p;
+    oc::Entry g{"1","Survives disconnect","agni","acct-1","",false,1000};
+    ck("c745 enqueue", p.enqueue(g) ? 1 : 0, 1);
+    ck("c745 duplicate id refused", p.enqueue(g) ? 1 : 0, 0);
+    ck("c745 empty text refused", p.enqueue(oc::Entry{"2","","agni","acct-1","",false,1000}) ? 1 : 0, 0);
+    ck("c745 pending 1", p.pending(), 1);
+    std::vector<std::string> sent745;
+    auto sender745 = [&](const oc::Entry& e){ sent745.push_back(e.text); return true; };
+    /* unknown account scope defers, never discards (Android vector) */
+    auto r1 = p.flush(true,"agni","","",3500,sender745);
+    ck("c745 unknown scope sent 0", (int)r1.sentIds.size(), 0);
+    ck("c745 unknown scope discarded 0", (int)r1.discardedScopeIds.size(), 0);
+    ck("c745 unknown scope deferred 1", r1.deferred, 1);
+    ck("c745 unknown scope still pending", p.pending(), 1);
+    /* unknown grid scope also defers */
+    auto r1b = p.flush(true,"","acct-1","",3500,sender745);
+    ck("c745 unknown grid deferred", r1b.deferred, 1);
+    ck("c745 unknown grid pending", p.pending(), 1);
+    /* known identity: same entry flushes */
+    auto r2 = p.flush(true,"AGNI","acct-1","",3500,sender745);
+    ck("c745 reconnect sent 1", (int)r2.sentIds.size(), 1);
+    cks("c745 reconnect text", sent745.empty()?"":sent745[0].c_str(), "Survives disconnect");
+    ck("c745 queue empty after send", p.pending(), 0);
+    ck("c745 sent counter", (long long)p.sent(), 1);
+    /* known mismatch discards; unscoped into known discards */
+    oc::Policy p2;
+    p2.enqueue(oc::Entry{"a","x","agni","acct-1","",false,0});
+    p2.enqueue(oc::Entry{"b","y","","","",false,0});
+    p2.enqueue(oc::Entry{"c","z","other","acct-1","",false,0});
+    auto r3 = p2.flush(true,"agni","acct-2","",10,sender745);
+    ck("c745 mismatch discarded 3", (int)r3.discardedScopeIds.size(), 3);
+    ck("c745 mismatch pending 0", p2.pending(), 0);
+    ck("c745 discarded counter", (long long)p2.discarded(), 3);
+    /* disconnected flush defers all, removes nothing */
+    oc::Policy p3;
+    p3.enqueue(oc::Entry{"a","x","agni","acct-1","",false,0});
+    p3.enqueue(oc::Entry{"b","y","agni","acct-1","",false,0});
+    auto r4 = p3.flush(false,"","","",10,sender745);
+    ck("c745 disconnected deferred 2", r4.deferred, 2);
+    ck("c745 disconnected pending 2", p3.pending(), 2);
+    ck("c745 deferred flushes 1", (long long)p3.deferredFlushes(), 1);
+    /* local region: unknown defers, different discards, same sends */
+    oc::Policy p4;
+    p4.enqueue(oc::Entry{"a","hi","agni","acct-1","Region A",true,0});
+    auto r5 = p4.flush(true,"agni","acct-1","",10,sender745);
+    ck("c745 region unknown deferred", r5.deferred, 1);
+    ck("c745 region unknown pending", p4.pending(), 1);
+    auto r6 = p4.flush(true,"agni","acct-1","Region B",10,sender745);
+    ck("c745 region mismatch discarded", (int)r6.discardedRegionIds.size(), 1);
+    p4.enqueue(oc::Entry{"b","hi2","agni","acct-1","Region A",true,0});
+    auto r7 = p4.flush(true,"agni","acct-1","Region A",10,sender745);
+    ck("c745 region match sent", (int)r7.sentIds.size(), 1);
+    /* strict FIFO: failed send stops flush */
+    oc::Policy p5;
+    p5.enqueue(oc::Entry{"a","1","agni","acct-1","",false,0});
+    p5.enqueue(oc::Entry{"b","2","agni","acct-1","",false,0});
+    auto r8 = p5.flush(true,"agni","acct-1","",10,[](const oc::Entry&){return false;});
+    ck("c745 fifo sent 0", (int)r8.sentIds.size(), 0);
+    ck("c745 fifo deferred 2", r8.deferred, 2);
+    ck("c745 fifo pending 2", p5.pending(), 2);
+    /* expiry only under caller TTL */
+    oc::Policy p6(1000);
+    p6.enqueue(oc::Entry{"a","old","agni","acct-1","",false,0});
+    auto r9 = p6.flush(true,"agni","acct-1","",2000,sender745);
+    ck("c745 expired 1", (int)r9.expiredIds.size(), 1);
+    /* superseded disconnect plan */
+    auto d1 = oc::disconnectPlan(false,true,true,true,false,false,false,true);
+    ck("c745 superseded flag", d1.superseded ? 1 : 0, 1);
+    ck("c745 superseded will reconnect", d1.willAutoReconnect ? 1 : 0, 1);
+    ck("c745 superseded no competing start", d1.startReconnect ? 1 : 0, 0);
+    ck("c745 superseded no drain", d1.drainQueue ? 1 : 0, 0);
+    auto d2 = oc::disconnectPlan(true,true,true,true,false,false,false,true);
+    ck("c745 genuine start reconnect", d2.startReconnect ? 1 : 0, 1);
+    ck("c745 genuine will reconnect", d2.willAutoReconnect ? 1 : 0, 1);
+    ck("c745 genuine no drain while reconnecting", d2.drainQueue ? 1 : 0, 0);
+    auto d3 = oc::disconnectPlan(true,true,true,false,false,false,false,true);
+    ck("c745 no auto no start", d3.startReconnect ? 1 : 0, 0);
+    ck("c745 no auto drains", d3.drainQueue ? 1 : 0, 1);
+    auto d4 = oc::disconnectPlan(true,true,true,true,false,true,false,true);
+    ck("c745 kick no start", d4.startReconnect ? 1 : 0, 0);
+    auto d5 = oc::disconnectPlan(true,true,true,true,true,false,false,true);
+    ck("c745 logout no start", d5.startReconnect ? 1 : 0, 0);
+    auto d6 = oc::disconnectPlan(true,false,true,true,false,false,true,true);
+    ck("c745 scheduled will reconnect", d6.willAutoReconnect ? 1 : 0, 1);
+    ck("c745 scheduled no second start", d6.startReconnect ? 1 : 0, 0);
+    cks("c745 status live", p.status().c_str(), "shell.chat.outbound_queue_status");
+    /* ABI surface */
+    int64_t v745 = 0;
+    ck("c745 abi const rc", lp_c745_outboundchat_constant(0, &v745), LP_OK);
+    ck("c745 abi const", (long long)v745, 1);
+    ck("c745 abi cycle rc", lp_c745_outboundchat_constant(1, &v745), LP_OK);
+    ck("c745 abi cycle", (long long)v745, 745);
+    ck("c745 abi decisions rc", lp_c745_outboundchat_constant(2, &v745), LP_OK);
+    ck("c745 abi decisions", (long long)v745, 4);
+    ck("c745 abi queuemax rc", lp_c745_outboundchat_constant(3, &v745), LP_OK);
+    ck("c745 abi queuemax", (long long)v745, 256);
+    ck("c745 abi bad", lp_c745_outboundchat_constant(99, &v745), LP_INVALID_ARGUMENT);
+    ck("c745 abi null", lp_c745_outboundchat_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str745 = nullptr;
+    ck("c745 abi string rc", lp_c745_outboundchat_string(2, &str745), LP_OK);
+    cks("c745 abi string val", str745, "outbound_chat_queue_status");
+    ck("c745 abi string bad", lp_c745_outboundchat_string(9, &str745), LP_INVALID_ARGUMENT);
+    int32_t dd745 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c745 abi decision rc", lp_c745_outboundchat_decision(k, &dd745), LP_OK);
+      ck("c745 abi decision", dd745, 1); }
+    ck("c745 abi decision bad", lp_c745_outboundchat_decision(9, &dd745), LP_INVALID_ARGUMENT);
+    ck("c745 abi plan all", lp_c745_outboundchat_plan(1,1,1,1,1,1,1,1,1,1,&dd745), LP_OK);
+    ck("c745 abi plan all val", dd745, 1);
+    ck("c745 abi plan missing", lp_c745_outboundchat_plan(1,1,1,1,1,1,1,1,1,0,&dd745), LP_OK);
+    ck("c745 abi plan missing val", dd745, 0);
+    p.teardown();
+    ck("c745 teardown counters", (long long)(p.sent()+p.deferred()+p.discarded()), 0);
+    ck("c745 torn down", p.tornDown() ? 1 : 0, 1);
+    cks("c745 status torn", p.status().c_str(), "torn_down");
+    ck("c745 enqueue after teardown refused", p.enqueue(g) ? 1 : 0, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

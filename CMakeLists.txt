@@ -316,7 +316,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/UiSoundHostStorePolicy.h
         include/linkpoint_linux/GesturePickerLoadStatePolicy.h
         include/linkpoint_linux/GroupChatFlushPolicy.h
-        include/linkpoint_linux/UiSoundEventCuePolicy.h)
+        include/linkpoint_linux/UiSoundEventCuePolicy.h
+        include/linkpoint_linux/OutboundChatQueuePolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION

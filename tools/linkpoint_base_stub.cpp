@@ -261,6 +261,7 @@
 #include "linkpoint_linux/GesturePickerLoadStatePolicy.h"
 #include "linkpoint_linux/GroupChatFlushPolicy.h"
 #include "linkpoint_linux/UiSoundEventCuePolicy.h"
+#include "linkpoint_linux/OutboundChatQueuePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -54964,3 +54965,8 @@ LpStatus lp_c743_eventcue_constant(int32_t index,int64_t*out){if(!out)return LP_
 LpStatus lp_c743_eventcue_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/UiSoundEventCuePolicy.h","docs/C743-PAYMENT-EVENT-CUE-PARAMETERS.md","ui_sound_event_cue_status","shell.sound.event_cue_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c743_eventcue_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::eventcue;Row a{100,50,"pay","x",1050,true};Row b{200,-20,"pay","y",1030,true};switch(kind){case 0:{*out=eventCueOk743()?1:0;return LP_OK;}case 1:{Policy p;*out=(!p.onEmission({a})&&p.seeded()&&p.cued()==0)?1:0;return LP_OK;}case 2:{Policy p;p.onEmission({a});*out=(p.onEmission({a,b})&&p.cued()==1&&!p.onEmission({a,b}))?1:0;return LP_OK;}case 3:{Policy p;p.onEmission({});Row f{300,50,"pay","x",1080,false};Row z{400,0,"pay","x",1080,true};*out=(!p.onEmission({f})&&!p.onEmission({z})&&p.suppressed()==2)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c743_eventcue_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c745_outboundchat_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,745,4,256};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c745_outboundchat_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/OutboundChatQueuePolicy.h","docs/C745-OUTBOUND-CHAT-QUEUE-PARAMETERS.md","outbound_chat_queue_status","shell.chat.outbound_queue_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c745_outboundchat_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::outboundchat;switch(kind){case 0:{*out=outboundChatOk745()?1:0;return LP_OK;}case 1:{Policy p;p.enqueue(Entry{"1","x","agni","a1","",false,0});auto r=p.flush(true,"agni","","",10,[](const Entry&){return true;});*out=(r.deferred==1&&r.discardedScopeIds.empty()&&p.pending()==1)?1:0;return LP_OK;}case 2:{Policy p;p.enqueue(Entry{"1","x","agni","a1","",false,0});auto r=p.flush(false,"","","",10,[](const Entry&){return true;});*out=(r.deferred==1&&p.pending()==1)?1:0;return LP_OK;}case 3:{auto d=disconnectPlan(false,true,true,true,false,false,false,true);*out=(d.superseded&&d.willAutoReconnect&&!d.startReconnect&&!d.drainQueue)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c745_outboundchat_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
