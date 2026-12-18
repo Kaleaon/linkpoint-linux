@@ -112,6 +112,7 @@
 #include "linkpoint_linux/SavedAccountUnlockPolicy.h"
 #include "linkpoint_linux/RegionRestartPolicy.h"
 #include "linkpoint_linux/OutfitPrefetchQueuePolicy.h"
+#include "linkpoint_linux/RlvaNameLocationHostPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -14213,6 +14214,167 @@ int main() {
     ck("c730 status torn", cons730.status() == "torn_down" ? 1 : 0, 1);
     ck("c730 idle after teardown", cons730.guard().idle() ? 1 : 0, 1);
     ck("c730 queue after teardown", (long long)cons730.queued(), 0);
+  }
+
+  /* C731 RLVa @shownames/@showloc host (Apple 4add998d/3b349bf6). */
+  { namespace nl = linkpoint::rlvanameloc;
+    ck("c731 ok731", nl::rlvaNameLocationOk731() ? 1 : 0, 1);
+    ck("c731 cycle", nl::kCycle, 731);
+    ck("c731 decisions", nl::kDecisions, 4);
+    cks("c731 status obj", nl::kStatusObjectName, "rlva_name_location_status");
+    cks("c731 status key", nl::kStatusKey, "shell.rlva.name_location_status");
+    cks("c731 resident fallback key", nl::kResidentFallbackKey, "shell.rlva.resident_fallback");
+    cks("c731 location fallback key", nl::kLocationFallbackKey, "shell.rlva.location_unknown");
+    cks("c731 copy help key", nl::kCopyGatedHelpKey, "shell.rlva.copy_gated_help");
+    ck("c731 harness includes policy", slurp("tools/build_manifest_harness.cpp").find("RlvaNameLocationHostPolicy.h") != std::string::npos ? 1 : 0, 1);
+    ck("c731 cmake lists policy", slurp("CMakeLists.txt").find("RlvaNameLocationHostPolicy.h") != std::string::npos ? 1 : 0, 1);
+    ck("c731 doc exists", exists("docs/C731-RLVA-NAME-LOCATION-HOST-PARAMETERS.md") ? 1 : 0, 1);
+    /* D-C731-1 gate snapshot */
+    nl::RestrictionSnapshot s731{7, true, true, false, true};
+    ck("c731 shownames hides", nl::hideNames(s731) ? 1 : 0, 1);
+    ck("c731 showloc hides", nl::hideLocation(s731) ? 1 : 0, 1);
+    s731 = {7, true, false, true, false};
+    ck("c731 tags alone hides names", nl::hideNames(s731) ? 1 : 0, 1);
+    ck("c731 tags alone loc shown", nl::hideLocation(s731) ? 1 : 0, 0);
+    s731 = {7, true, false, false, false};
+    ck("c731 both lifted names shown", nl::hideNames(s731) ? 1 : 0, 0);
+    s731 = {7, false, true, true, true};
+    ck("c731 rlva off names shown", nl::hideNames(s731) ? 1 : 0, 0);
+    ck("c731 rlva off loc shown", nl::hideLocation(s731) ? 1 : 0, 0);
+    s731 = {7, true, true, false, true};
+    ck("c731 current gen", nl::isCurrent(s731, 7) ? 1 : 0, 1);
+    ck("c731 stale gen", nl::isCurrent(s731, 8) ? 1 : 0, 0);
+    ck("c731 gen zero never current", nl::isCurrent({0, true, false, false, false}, 0) ? 1 : 0, 0);
+    auto g731 = nl::effectiveGate(s731, 7);
+    ck("c731 gate hidden names", g731.hideNames ? 1 : 0, 1);
+    ck("c731 gate hidden loc", g731.hideLocation ? 1 : 0, 1);
+    ck("c731 gate not stale", g731.stale ? 1 : 0, 0);
+    auto stale731 = nl::effectiveGate({7, true, false, false, false}, 8);
+    ck("c731 stale fails closed names", stale731.hideNames ? 1 : 0, 1);
+    ck("c731 stale fails closed loc", stale731.hideLocation ? 1 : 0, 1);
+    ck("c731 stale flagged", stale731.stale ? 1 : 0, 1);
+    nl::EffectiveGate shown731{false, false, false};
+    nl::EffectiveGate hidden731{true, true, false};
+    /* D-C731-2 projection at source */
+    ck("c731 resident hidden nullopt", nl::displayResidentName(hidden731, "Ada Lovelace").has_value() ? 1 : 0, 0);
+    ck("c731 resident shown", nl::displayResidentName(shown731, "Ada Lovelace") == std::optional<std::string>("Ada Lovelace") ? 1 : 0, 1);
+    ck("c731 resident trimmed", nl::displayResidentName(shown731, "  Ada  ") == std::optional<std::string>("Ada") ? 1 : 0, 1);
+    ck("c731 resident blank shown nullopt", nl::displayResidentName(shown731, "   ").has_value() ? 1 : 0, 0);
+    ck("c731 resident empty hidden nullopt", nl::displayResidentName(hidden731, "").has_value() ? 1 : 0, 0);
+    ck("c731 sender other hidden", nl::chatSenderDisplayName(hidden731, nl::SenderKind::OtherResident, "Ada").has_value() ? 1 : 0, 0);
+    ck("c731 sender other shown", nl::chatSenderDisplayName(shown731, nl::SenderKind::OtherResident, "Ada") == std::optional<std::string>("Ada") ? 1 : 0, 1);
+    ck("c731 sender self exempt", nl::chatSenderDisplayName(hidden731, nl::SenderKind::Self, "Me") == std::optional<std::string>("Me") ? 1 : 0, 1);
+    ck("c731 sender object exempt", nl::chatSenderDisplayName(hidden731, nl::SenderKind::Object, "Door") == std::optional<std::string>("Door") ? 1 : 0, 1);
+    ck("c731 sender self empty fallback", nl::chatSenderDisplayName(hidden731, nl::SenderKind::Self, "").has_value() ? 1 : 0, 0);
+    ck("c731 sender object blank fallback", nl::chatSenderDisplayName(shown731, nl::SenderKind::Object, "  ").has_value() ? 1 : 0, 0);
+    ck("c731 location hidden nullopt", nl::displayLocationName(hidden731, "Region").has_value() ? 1 : 0, 0);
+    ck("c731 location shown trimmed", nl::displayLocationName(shown731, " Region ") == std::optional<std::string>("Region") ? 1 : 0, 1);
+    ck("c731 location blank nullopt", nl::displayLocationName(shown731, " ").has_value() ? 1 : 0, 0);
+    ck("c731 search real suppressed", nl::residentNameMatches(hidden731, "ada lovelace", "ada", "resident") ? 1 : 0, 0);
+    ck("c731 search fallback matches", nl::residentNameMatches(hidden731, "ada lovelace", "resid", "resident") ? 1 : 0, 1);
+    ck("c731 search shown real matches", nl::residentNameMatches(shown731, "ada lovelace", "ada", "resident") ? 1 : 0, 1);
+    ck("c731 search shown miss", nl::residentNameMatches(shown731, "ada lovelace", "bob", "resident") ? 1 : 0, 0);
+    ck("c731 search empty query", nl::residentNameMatches(hidden731, "ada", "", "resident") ? 1 : 0, 1);
+    ck("c731 mention suppressed hidden", nl::mentionCandidatesSuppressed(hidden731) ? 1 : 0, 1);
+    ck("c731 mention allowed shown", nl::mentionCandidatesSuppressed(shown731) ? 1 : 0, 0);
+    ck("c731 name sort hidden fallback", nl::effectiveRadarSort(hidden731, nl::RadarSort::Name) == nl::RadarSort::DistanceThenId ? 1 : 0, 1);
+    ck("c731 distance sort preserved", nl::effectiveRadarSort(hidden731, nl::RadarSort::Distance) == nl::RadarSort::Distance ? 1 : 0, 1);
+    ck("c731 name sort shown kept", nl::effectiveRadarSort(shown731, nl::RadarSort::Name) == nl::RadarSort::Name ? 1 : 0, 1);
+    /* D-C731-3 surfaces + copy */
+    const nl::Surface nameSurfaces[] = {nl::Surface::RadarLabel, nl::Surface::MinimapLabel, nl::Surface::ResidentList, nl::Surface::ContextHeader, nl::Surface::ProfileTitle, nl::Surface::ChatSenderHeader, nl::Surface::MentionBanner, nl::Surface::InlineLinkSender, nl::Surface::AccessibleName, nl::Surface::Announcement, nl::Surface::WindowTitle, nl::Surface::Toast};
+    for (auto sf : nameSurfaces) {
+      auto p = nl::surfacePlan(hidden731, sf);
+      ck("c731 name surface gated", p.gated ? 1 : 0, 1);
+      ck("c731 name surface fallback key", std::string(p.fallbackKey) == nl::kResidentFallbackKey ? 1 : 0, 1);
+      ck("c731 name surface transcript untouched", p.storedTranscriptTouched ? 1 : 0, 0);
+      auto q = nl::surfacePlan(shown731, sf);
+      ck("c731 name surface shown ungated", q.gated ? 1 : 0, 0);
+    }
+    ck("c731 accessible name gated", nl::surfacePlan(hidden731, nl::Surface::AccessibleName).accessibleNameGated ? 1 : 0, 1);
+    ck("c731 announcement at ingest", nl::surfacePlan(hidden731, nl::Surface::Announcement).announcementAtIngest ? 1 : 0, 1);
+    auto tp731 = nl::surfacePlan(hidden731, nl::Surface::TeleportRegionRow);
+    ck("c731 teleport row gated", tp731.gated ? 1 : 0, 1);
+    ck("c731 teleport fallback key", std::string(tp731.fallbackKey) == nl::kLocationFallbackKey ? 1 : 0, 1);
+    ck("c731 teleport shown ungated", nl::surfacePlan(shown731, nl::Surface::TeleportRegionRow).gated ? 1 : 0, 0);
+    auto cn731 = nl::surfacePlan(hidden731, nl::Surface::CopyName);
+    ck("c731 copy name gated", cn731.gated ? 1 : 0, 1);
+    ck("c731 copy name disabled hidden", cn731.enabled ? 1 : 0, 0);
+    ck("c731 copy name help key", std::string(cn731.helpKey) == nl::kCopyGatedHelpKey ? 1 : 0, 1);
+    ck("c731 copy name enabled shown", nl::surfacePlan(shown731, nl::Surface::CopyName).enabled ? 1 : 0, 1);
+    auto cs731 = nl::surfacePlan(hidden731, nl::Surface::CopySlurl);
+    ck("c731 copy slurl disabled hidden", cs731.enabled ? 1 : 0, 0);
+    ck("c731 copy slurl loc fallback", std::string(cs731.fallbackKey) == nl::kLocationFallbackKey ? 1 : 0, 1);
+    auto ex731 = nl::surfacePlan(hidden731, nl::Surface::TranscriptExport);
+    ck("c731 export gated labels", ex731.gated ? 1 : 0, 1);
+    ck("c731 export enabled hidden", ex731.enabled ? 1 : 0, 1);
+    ck("c731 export transcript untouched", ex731.storedTranscriptTouched ? 1 : 0, 0);
+    /* D-C731-4 consumer + Qt plan */
+    auto plan731 = nl::shellPlan();
+    ck("c731 plan polite toggle", plan731.politeAnnounceOnToggle ? 1 : 0, 1);
+    ck("c731 plan not assertive", plan731.assertiveAnnounce ? 1 : 0, 0);
+    ck("c731 plan no per-row storm", plan731.perRowAnnounce ? 1 : 0, 0);
+    ck("c731 plan no focus steal", plan731.stealFocus ? 1 : 0, 0);
+    ck("c731 plan selection unmoved", plan731.moveSelection ? 1 : 0, 0);
+    ck("c731 plan opaque row name", plan731.opaqueRowObjectName ? 1 : 0, 1);
+    ck("c731 plan keys only", plan731.keysOnly ? 1 : 0, 1);
+    nl::Consumer cons731;
+    ck("c731 consumer starts fail-closed", cons731.gate().hideNames ? 1 : 0, 1);
+    const char* ann731 = cons731.adoptSnapshot({7, true, false, false, false}, 7);
+    cks("c731 adopt shown announce key", ann731, "shell.rlva.names_shown");
+    ck("c731 resident shown via consumer", cons731.residentName("Ada") == std::optional<std::string>("Ada") ? 1 : 0, 1);
+    ann731 = cons731.adoptSnapshot({7, true, true, false, true}, 7);
+    cks("c731 toggle hidden announce key", ann731, "shell.rlva.names_hidden");
+    ck("c731 resident anonymised", cons731.residentName("Ada").has_value() ? 1 : 0, 0);
+    ck("c731 sender other anonymised", cons731.senderName(nl::SenderKind::OtherResident, "Ada").has_value() ? 1 : 0, 0);
+    ck("c731 sender self exempt consumer", cons731.senderName(nl::SenderKind::Self, "Me") == std::optional<std::string>("Me") ? 1 : 0, 1);
+    ck("c731 location hidden consumer", cons731.locationName("Region").has_value() ? 1 : 0, 0);
+    ck("c731 copy gated consumer", cons731.plan(nl::Surface::CopyName).enabled ? 1 : 0, 0);
+    ann731 = cons731.adoptSnapshot({7, true, true, false, true}, 7);
+    ck("c731 readopt same gate silent", std::string(ann731).empty() ? 1 : 0, 1);
+    ann731 = cons731.adoptSnapshot({8, true, false, false, false}, 8);
+    cks("c731 account switch shown key", ann731, "shell.rlva.names_shown");
+    ck("c731 prior gate not carried", cons731.gate().hideNames ? 1 : 0, 0);
+    ann731 = cons731.adoptSnapshot({8, true, false, false, false}, 9);
+    ck("c731 stale adopt fail closed", cons731.gate().hideNames ? 1 : 0, 1);
+    ck("c731 adoptions counted", (long long)cons731.adoptions(), 5);
+    ck("c731 stale adoptions counted", (long long)cons731.staleAdoptions(), 1);
+    ck("c731 toggles counted", (long long)cons731.toggles(), 4);
+    ck("c731 shown counted", (long long)cons731.shown(), 1);
+    ck("c731 anonymised counted", (long long)cons731.anonymised(), 2);
+    ck("c731 exempt counted", (long long)cons731.exempt(), 1);
+    ck("c731 location hidden counted", (long long)cons731.locationHidden(), 1);
+    ck("c731 copy gated counted", (long long)cons731.copyGated(), 1);
+    ck("c731 status shape", cons731.status().rfind("shell.rlva.name_location_status:", 0) == 0 ? 1 : 0, 1);
+    /* ABI */
+    int64_t v731 = 0;
+    ck("c731 abi const rc", lp_c731_rlvanameloc_constant(0, &v731), LP_OK);
+    ck("c731 abi const link", (long long)v731, 1);
+    ck("c731 abi cycle rc", lp_c731_rlvanameloc_constant(1, &v731), LP_OK);
+    ck("c731 abi cycle", (long long)v731, 731);
+    ck("c731 abi decisions rc", lp_c731_rlvanameloc_constant(2, &v731), LP_OK);
+    ck("c731 abi decisions", (long long)v731, 4);
+    ck("c731 abi surfaces rc", lp_c731_rlvanameloc_constant(3, &v731), LP_OK);
+    ck("c731 abi surfaces", (long long)v731, 16);
+    ck("c731 abi bad", lp_c731_rlvanameloc_constant(99, &v731), LP_INVALID_ARGUMENT);
+    ck("c731 abi null", lp_c731_rlvanameloc_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str731 = nullptr;
+    ck("c731 abi string rc", lp_c731_rlvanameloc_string(2, &str731), LP_OK);
+    cks("c731 abi string val", str731, "rlva_name_location_status");
+    ck("c731 abi string bad", lp_c731_rlvanameloc_string(9, &str731), LP_INVALID_ARGUMENT);
+    int32_t dd731 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c731 abi decision rc", lp_c731_rlvanameloc_decision(k, &dd731), LP_OK);
+      ck("c731 abi decision", dd731, 1); }
+    ck("c731 abi decision bad", lp_c731_rlvanameloc_decision(9, &dd731), LP_INVALID_ARGUMENT);
+    ck("c731 abi plan all", lp_c731_rlvanameloc_plan(1,1,1,1,1,1,1,1,1,1,&dd731), LP_OK);
+    ck("c731 abi plan all val", dd731, 1);
+    ck("c731 abi plan missing", lp_c731_rlvanameloc_plan(1,1,1,1,1,1,1,1,1,0,&dd731), LP_OK);
+    ck("c731 abi plan missing val", dd731, 0);
+    cons731.teardown();
+    ck("c731 teardown counters", (long long)(cons731.shown() + cons731.anonymised() + cons731.toggles() + cons731.copyGated()), 0);
+    ck("c731 torn down", cons731.tornDown() ? 1 : 0, 1);
+    ck("c731 status torn", cons731.status() == "torn_down" ? 1 : 0, 1);
+    ck("c731 gate fail-closed after teardown", cons731.gate().hideNames ? 1 : 0, 1);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
