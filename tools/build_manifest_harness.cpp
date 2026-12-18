@@ -107,6 +107,7 @@
 #include "linkpoint_linux/LocaleCollationSortPolicy.h"
 #include "linkpoint_linux/CameraBookmarkBoolDecodePolicy.h"
 #include "linkpoint_linux/RlvaHudGatePolicy.h"
+#include "linkpoint_linux/RlvaStandTeleportPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -13207,6 +13208,234 @@ int main() {
     ck("c723 torn down", c723.tornDown() ? 1 : 0, 1);
     cks("c723 status torn", c723.status(), "torn_down");
     ck("c723 mutate after teardown", c723.mutate(g723, hg::Mutation::ShowAll) ? 1 : 0, 0);
+  }
+
+  { /* c724 RLVa @standtp=n + forced-sit origin */
+    namespace st = linkpoint::rlvastandtp;
+    ck("c724 cycle", st::kCycle, 724);
+    ck("c724 decisions", st::kDecisions, 4);
+    ck("c724 capture sources", st::kCaptureSources, 3);
+    cks("c724 status object", st::kStatusObjectName, "rlva_stand_teleport_status");
+    cks("c724 status key", st::kStatusKey, "shell.rlva.rlva_stand_teleport_status");
+    cks("c724 unsit notice key", st::kUnsitNoticeKey, "rlva_unsit_restricted_notice");
+    ck("c724 ok724", st::rlvaStandTpOk724() ? 1 : 0, 1);
+    /* D-C724-1 origin store */
+    linkpoint::rlva::Engine e724(true);
+    st::OriginStore store724;
+    ck("c724 record first", store724.record(7, st::StandVec3{1,2,3}) ? 1 : 0, 1);
+    ck("c724 record second refused", store724.record(8, st::StandVec3{9,9,9}) ? 1 : 0, 0);
+    ck("c724 first wins handle", (long long)store724.origin->regionHandle, 7);
+    ck("c724 first wins x", store724.origin->local.x == 1.0f ? 1 : 0, 1);
+    ck("c724 requires off", st::requiresStandTeleport(e724) ? 1 : 0, 0);
+    ck("c724 consume no standtp none", store724.consume(e724).has_value() ? 1 : 0, 0);
+    ck("c724 consume cleared anyway", store724.origin.has_value() ? 1 : 0, 0);
+    ck("c724 record handle0 refused", store724.record(0, st::StandVec3{1,2,3}) ? 1 : 0, 0);
+    ck("c724 record nan refused", store724.record(7, st::StandVec3{NAN,2,3}) ? 1 : 0, 0);
+    ck("c724 record inf refused", store724.record(7, st::StandVec3{1,INFINITY,3}) ? 1 : 0, 0);
+    ck("c724 still empty", store724.origin.has_value() ? 1 : 0, 0);
+    e724.processCommand("o1", "Collar", "@standtp=n");
+    ck("c724 requires on", st::requiresStandTeleport(e724) ? 1 : 0, 1);
+    ck("c724 record again", store724.record(11, st::StandVec3{4,5,6}) ? 1 : 0, 1);
+    auto tp724 = store724.consume(e724);
+    ck("c724 consume teleport", tp724.has_value() ? 1 : 0, 1);
+    ck("c724 teleport handle", (long long)tp724->regionHandle, 11);
+    ck("c724 teleport y", tp724->local.y == 5.0f ? 1 : 0, 1);
+    ck("c724 teleport z", tp724->local.z == 6.0f ? 1 : 0, 1);
+    ck("c724 consume twice none", store724.consume(e724).has_value() ? 1 : 0, 0);
+    linkpoint::rlva::Engine off724(false);
+    off724.processCommand("o1", "Collar", "@standtp=n");
+    ck("c724 disabled requires off", st::requiresStandTeleport(off724) ? 1 : 0, 0);
+    store724.record(7, st::StandVec3{1,2,3});
+    store724.clear();
+    ck("c724 clear drops", store724.origin.has_value() ? 1 : 0, 0);
+    /* D-C724-2 capture resolution */
+    st::OriginStore cap724;
+    st::CaptureInputs in724;
+    in724.selfPresent = true; in724.selfParented = false;
+    in724.selfWorldPos = st::StandVec3{10,20,30};
+    in724.lastUnparentedPos = st::StandVec3{1,1,1};
+    in724.lastUnparentedHandle = 55;
+    in724.agentPos = st::StandVec3{2,2,2};
+    in724.currentHandle = 77;
+    auto cr724 = st::capturePreSitOrigin(cap724, in724);
+    ck("c724 capture live source", cr724.source == st::CaptureSource::LiveUnparented ? 1 : 0, 1);
+    ck("c724 capture live recorded", cr724.recorded ? 1 : 0, 1);
+    ck("c724 capture live handle", (long long)cap724.origin->regionHandle, 77);
+    ck("c724 capture live x", cap724.origin->local.x == 10.0f ? 1 : 0, 1);
+    cap724.clear();
+    in724.selfParented = true;
+    cr724 = st::capturePreSitOrigin(cap724, in724);
+    ck("c724 capture last source", cr724.source == st::CaptureSource::LastUnparented ? 1 : 0, 1);
+    ck("c724 capture last handle", (long long)cap724.origin->regionHandle, 55);
+    ck("c724 capture last x", cap724.origin->local.x == 1.0f ? 1 : 0, 1);
+    cap724.clear();
+    in724.lastUnparentedHandle = 0;
+    cr724 = st::capturePreSitOrigin(cap724, in724);
+    ck("c724 capture last handle fallback", (long long)cap724.origin->regionHandle, 77);
+    cap724.clear();
+    in724.lastUnparentedPos.reset();
+    cr724 = st::capturePreSitOrigin(cap724, in724);
+    ck("c724 capture fallback source", cr724.source == st::CaptureSource::Fallback ? 1 : 0, 1);
+    ck("c724 capture fallback self x", cap724.origin->local.x == 10.0f ? 1 : 0, 1);
+    cap724.clear();
+    in724.selfWorldPos.reset();
+    cr724 = st::capturePreSitOrigin(cap724, in724);
+    ck("c724 capture fallback agent x", cap724.origin->local.x == 2.0f ? 1 : 0, 1);
+    cap724.clear();
+    in724.agentPos.reset(); in724.currentHandle = 0;
+    cr724 = st::capturePreSitOrigin(cap724, in724);
+    ck("c724 capture none source", cr724.source == st::CaptureSource::None ? 1 : 0, 1);
+    ck("c724 capture none recorded", cr724.recorded ? 1 : 0, 0);
+    /* first-wins across seat switch capture */
+    cap724.record(7, st::StandVec3{1,2,3});
+    in724.selfParented = false;
+    in724.selfWorldPos = st::StandVec3{50,50,50};
+    in724.currentHandle = 88;
+    cr724 = st::capturePreSitOrigin(cap724, in724);
+    ck("c724 capture switch not recorded", cr724.recorded ? 1 : 0, 0);
+    ck("c724 capture switch keeps first", (long long)cap724.origin->regionHandle, 7);
+    /* last-unparented tracking */
+    st::CaptureInputs tr724;
+    ck("c724 track unparented", st::trackUnparented(tr724, true, false, st::StandVec3{3,4,5}, 66) ? 1 : 0, 1);
+    ck("c724 track handle", (long long)tr724.lastUnparentedHandle, 66);
+    ck("c724 track parented no", st::trackUnparented(tr724, true, true, st::StandVec3{9,9,9}, 99) ? 1 : 0, 0);
+    ck("c724 track parented keeps x", tr724.lastUnparentedPos->x == 3.0f ? 1 : 0, 1);
+    ck("c724 track absent no", st::trackUnparented(tr724, false, false, st::StandVec3{9,9,9}, 99) ? 1 : 0, 0);
+    ck("c724 track nopos no", st::trackUnparented(tr724, true, false, std::nullopt, 99) ? 1 : 0, 0);
+    /* D-C724-3 stand transitions */
+    ck("c724 detect flag", st::detectWasObjectSeated(true,false,false,false,false) ? 1 : 0, 1);
+    ck("c724 detect seated", st::detectWasObjectSeated(false,true,false,false,false) ? 1 : 0, 1);
+    ck("c724 detect ground no", st::detectWasObjectSeated(false,true,true,false,false) ? 1 : 0, 0);
+    ck("c724 detect pending", st::detectWasObjectSeated(false,false,false,true,false) ? 1 : 0, 1);
+    ck("c724 detect parented", st::detectWasObjectSeated(false,false,false,false,true) ? 1 : 0, 1);
+    ck("c724 detect none", st::detectWasObjectSeated(false,false,false,false,false) ? 1 : 0, 0);
+    st::SitTransitionState s724;
+    s724.store.record(7, st::StandVec3{1,2,3});
+    auto sr724 = st::standUp(s724, e724, true, false, false, true);
+    ck("c724 stand teleport", sr724.teleportTriggered ? 1 : 0, 1);
+    ck("c724 stand teleport handle", (long long)sr724.teleport->regionHandle, 7);
+    ck("c724 stand clears was", s724.wasObjectSeated ? 1 : 0, 0);
+    ck("c724 ground suppressed", st::armGroundSitAfterStand(s724, sr724) ? 1 : 0, 0);
+    ck("c724 ground flag off", s724.pendingGroundSitAfterStand ? 1 : 0, 0);
+    s724.store.record(7, st::StandVec3{1,2,3});
+    sr724 = st::standUp(s724, e724, true, true, false, false);
+    ck("c724 ground stand no teleport", sr724.teleportTriggered ? 1 : 0, 0);
+    ck("c724 ground stand keeps origin", s724.store.origin.has_value() ? 1 : 0, 1);
+    ck("c724 ground armed", st::armGroundSitAfterStand(s724, sr724) ? 1 : 0, 1);
+    /* sim-observed parenting */
+    st::SitTransitionState o724;
+    o724.pendingGroundSitAfterStand = true;
+    st::CaptureInputs oc724;
+    oc724.selfPresent = true; oc724.selfParented = true;
+    oc724.lastUnparentedPos = st::StandVec3{8,8,8};
+    oc724.lastUnparentedHandle = 44;
+    oc724.currentHandle = 77;
+    sr724 = st::observeParenting(o724, e724, true, false, false, oc724);
+    ck("c724 observe parented no tp", sr724.teleportTriggered ? 1 : 0, 0);
+    ck("c724 observe parented was", o724.wasObjectSeated ? 1 : 0, 1);
+    ck("c724 observe captured handle", (long long)o724.store.origin->regionHandle, 44);
+    sr724 = st::observeParenting(o724, e724, true, false, false, oc724);
+    ck("c724 observe parented again no tp", sr724.teleportTriggered ? 1 : 0, 0);
+    sr724 = st::observeParenting(o724, e724, false, true, false, oc724);
+    ck("c724 observe grace no tp", sr724.teleportTriggered ? 1 : 0, 0);
+    ck("c724 observe grace keeps was", o724.wasObjectSeated ? 1 : 0, 1);
+    sr724 = st::observeParenting(o724, e724, false, false, true, oc724);
+    ck("c724 observe awaiting no tp", sr724.teleportTriggered ? 1 : 0, 0);
+    sr724 = st::observeParenting(o724, e724, false, false, false, oc724);
+    ck("c724 observe unparent tp", sr724.teleportTriggered ? 1 : 0, 1);
+    ck("c724 observe tp handle", (long long)sr724.teleport->regionHandle, 44);
+    ck("c724 observe ground suppressed", o724.pendingGroundSitAfterStand ? 1 : 0, 0);
+    ck("c724 observe was cleared", o724.wasObjectSeated ? 1 : 0, 0);
+    sr724 = st::observeParenting(o724, e724, false, false, false, oc724);
+    ck("c724 observe unparent again none", sr724.teleportTriggered ? 1 : 0, 0);
+    /* timeout / clear / reset drops */
+    st::SitTransitionState t724;
+    t724.store.record(7, st::StandVec3{1,2,3});
+    st::onObjectSitTimeout(t724, true, false);
+    ck("c724 timeout drops origin", t724.store.origin.has_value() ? 1 : 0, 0);
+    t724.store.record(7, st::StandVec3{1,2,3});
+    t724.wasObjectSeated = true;
+    st::onObjectSitTimeout(t724, true, false);
+    ck("c724 timeout seated keeps", t724.store.origin.has_value() ? 1 : 0, 1);
+    st::onObjectSitTimeout(t724, false, false);
+    ck("c724 timeout nonpending keeps", t724.store.origin.has_value() ? 1 : 0, 1);
+    st::onClearSeatedState(t724);
+    ck("c724 clear seated drops", t724.store.origin.has_value() ? 1 : 0, 0);
+    ck("c724 clear seated was off", t724.wasObjectSeated ? 1 : 0, 0);
+    t724.capture.lastUnparentedPos = st::StandVec3{1,1,1};
+    t724.capture.lastUnparentedHandle = 55;
+    t724.pendingGroundSitAfterStand = true;
+    st::onSessionReset(t724);
+    ck("c724 reset tracker pos", t724.capture.lastUnparentedPos.has_value() ? 1 : 0, 0);
+    ck("c724 reset tracker handle", (long long)t724.capture.lastUnparentedHandle, 0);
+    ck("c724 reset ground off", t724.pendingGroundSitAfterStand ? 1 : 0, 0);
+    /* D-C724-4 forced sit */
+    auto p724 = st::makePendingSit(true);
+    ck("c724 pending forced", p724.rlvaForced ? 1 : 0, 1);
+    ck("c724 pending not autopilot", p724.awaitingAutoPilot ? 1 : 0, 0);
+    p724 = st::toAutoPilot(p724);
+    ck("c724 autopilot forced kept", p724.rlvaForced ? 1 : 0, 1);
+    ck("c724 autopilot flag", p724.awaitingAutoPilot ? 1 : 0, 1);
+    ck("c724 pending manual", st::makePendingSit(false).rlvaForced ? 1 : 0, 0);
+    linkpoint::rlva::Engine u724(true);
+    ck("c724 switch free", st::seatSwitchDecision(u724, true, false) == st::SeatSwitch::Proceed ? 1 : 0, 1);
+    u724.processCommand("o1", "Collar", "@unsit=n");
+    ck("c724 switch manual refused", st::seatSwitchDecision(u724, true, false) == st::SeatSwitch::RefusedUnsit ? 1 : 0, 1);
+    ck("c724 switch forced bypass", st::seatSwitchDecision(u724, true, true) == st::SeatSwitch::Proceed ? 1 : 0, 1);
+    ck("c724 switch unseated proceeds", st::seatSwitchDecision(u724, false, false) == st::SeatSwitch::Proceed ? 1 : 0, 1);
+    /* consumer */
+    st::RlvaStandTpConsumer c724;
+    st::SitTransitionState cs724;
+    ck("c724 consumer record", c724.record(cs724.store, 7, st::StandVec3{1,2,3}) ? 1 : 0, 1);
+    ck("c724 consumer record refused", c724.record(cs724.store, 8, st::StandVec3{9,9,9}) ? 1 : 0, 0);
+    ck("c724 consumer recorded count", c724.recorded(), 1);
+    ck("c724 consumer refused count", c724.recordRefused(), 1);
+    sr724 = c724.stand(cs724, e724, true, false, false, true);
+    ck("c724 consumer stand tp", sr724.teleportTriggered ? 1 : 0, 1);
+    ck("c724 consumer teleports", c724.teleports(), 1);
+    ck("c724 consumer discarded 0", c724.discarded(), 0);
+    linkpoint::rlva::Engine free724(true);
+    cs724.store.record(7, st::StandVec3{1,2,3});
+    sr724 = c724.stand(cs724, free724, true, false, false, true);
+    ck("c724 consumer stand no tp", sr724.teleportTriggered ? 1 : 0, 0);
+    ck("c724 consumer discarded counted", c724.discarded(), 1);
+    ck("c724 consumer switch refused", c724.seatSwitch(u724, true, false) == st::SeatSwitch::RefusedUnsit ? 1 : 0, 1);
+    ck("c724 consumer refused unsit", c724.refusedUnsit(), 1);
+    ck("c724 consumer switch forced", c724.seatSwitch(u724, true, true) == st::SeatSwitch::Proceed ? 1 : 0, 1);
+    ck("c724 consumer bypass counted", c724.forcedBypasses(), 1);
+    cks("c724 consumer status", c724.status(), "ready");
+    ck("c724 plan all", st::planOk724(1,1,1,1,1,1,1,1,1,1) ? 1 : 0, 1);
+    ck("c724 plan missing", st::planOk724(1,1,1,1,1,1,1,1,1,0) ? 1 : 0, 0);
+    ck("c724 doc exists", slurp("docs/C724-RLVA-STAND-TELEPORT-PARAMETERS.md").empty() ? 0 : 1, 1);
+    ck("c724 cmake lists policy", slurp("CMakeLists.txt").find("RlvaStandTeleportPolicy.h") != std::string::npos ? 1 : 0, 1);
+    ck("c724 harness includes policy", slurp("tools/build_manifest_harness.cpp").find("RlvaStandTeleportPolicy.h") != std::string::npos ? 1 : 0, 1);
+    /* ABI */
+    int64_t v724 = 0;
+    ck("c724 abi const rc", lp_c724_rlvastandtp_constant(1, &v724), LP_OK);
+    ck("c724 abi cycle", v724, 724);
+    ck("c724 abi sources rc", lp_c724_rlvastandtp_constant(3, &v724), LP_OK);
+    ck("c724 abi sources", v724, 3);
+    ck("c724 abi bad", lp_c724_rlvastandtp_constant(99, &v724), LP_INVALID_ARGUMENT);
+    ck("c724 abi null", lp_c724_rlvastandtp_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str724 = nullptr;
+    ck("c724 abi string rc", lp_c724_rlvastandtp_string(2, &str724), LP_OK);
+    cks("c724 abi string val", str724, "rlva_stand_teleport_status");
+    ck("c724 abi string bad", lp_c724_rlvastandtp_string(9, &str724), LP_INVALID_ARGUMENT);
+    int32_t dd724 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c724 abi decision rc", lp_c724_rlvastandtp_decision(k, &dd724), LP_OK);
+      ck("c724 abi decision", dd724, 1); }
+    ck("c724 abi decision bad", lp_c724_rlvastandtp_decision(9, &dd724), LP_INVALID_ARGUMENT);
+    ck("c724 abi plan all", lp_c724_rlvastandtp_plan(1,1,1,1,1,1,1,1,1,1,&dd724), LP_OK);
+    ck("c724 abi plan all val", dd724, 1);
+    ck("c724 abi plan missing", lp_c724_rlvastandtp_plan(1,1,1,1,1,1,1,1,1,0,&dd724), LP_OK);
+    ck("c724 abi plan missing val", dd724, 0);
+    c724.teardown();
+    ck("c724 teardown counters", c724.recorded() + c724.recordRefused() + c724.teleports() + c724.discarded() + c724.refusedUnsit() + c724.forcedBypasses(), 0);
+    ck("c724 torn down", c724.tornDown() ? 1 : 0, 1);
+    cks("c724 status torn", c724.status(), "torn_down");
+    ck("c724 record after teardown", c724.record(cs724.store, 7, st::StandVec3{1,2,3}) ? 1 : 0, 0);
+    ck("c724 switch after teardown", c724.seatSwitch(u724, false, true) == st::SeatSwitch::RefusedUnsit ? 1 : 0, 1);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
