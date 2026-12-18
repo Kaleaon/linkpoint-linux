@@ -130,6 +130,7 @@
 #include "linkpoint_linux/HudTouchPositionPolicy.h"
 #include "linkpoint_linux/GestureMergeLoadedPolicy.h"
 #include "linkpoint_linux/StreamMetaStalePolicy.h"
+#include "linkpoint_linux/NotecardEmbeddedMarkerPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -16570,6 +16571,245 @@ int main() {
        p.onCandidate(playing, mirror, true, &out) ? 1 : 0, 0);
     ck("c756 after teardown uncounted",
        (long long)p.fallbackCleared(), 0);
+  }
+
+
+  { /* c757 notecard embedded marker claim guard (Android 157b9324) */
+    namespace nm = linkpoint::notecardmarker;
+    auto mk = [](int i) { return *nm::markerForIndex(i); };
+    ck("c757 ok757", nm::notecardMarkerOk757() ? 1 : 0, 1);
+    ck("c757 cycle", nm::kCycle, 757);
+    ck("c757 decisions", nm::kDecisions, 4);
+    cks("c757 status obj", nm::kStatusObjectName,
+        "notecard_embedded_marker_status");
+    cks("c757 status key", nm::kStatusKey,
+        "shell.notecard.embedded_marker_status");
+    /* marker encoding bounds */
+    ck("c757 marker0 bytes", (long long)mk(0).size(), 4);
+    ck("c757 marker0 lead",
+       (unsigned char)mk(0)[0] == 0xF4 ? 1 : 0, 1);
+    ck("c757 marker negative",
+       nm::markerForIndex(-1).has_value() ? 1 : 0, 0);
+    ck("c757 marker max",
+       nm::markerForIndex(nm::kMaxMarkerIndex).has_value()
+           ? 1 : 0, 1);
+    ck("c757 marker past max",
+       nm::markerForIndex(nm::kMaxMarkerIndex + 1)
+               .has_value() ? 1 : 0, 0);
+    /* collect: orphan, invalid bytes, plain, malformed */
+    auto idx = nm::collectMarkerIndices("Orphan: " + mk(1) + " + ");
+    ck("c757 collect orphan count", (long long)idx.size(), 1);
+    ck("c757 collect orphan idx", idx.empty() ? -1 : idx[0], 1);
+    idx = nm::collectMarkerIndices(std::string("\xFF\xFE") + mk(3));
+    ck("c757 collect invalid skipped",
+       idx.size() == 1 && idx[0] == 3 ? 1 : 0, 1);
+    ck("c757 collect plain",
+       (long long)nm::collectMarkerIndices("plain text").size(), 0);
+    ck("c757 collect surrogate not marker",
+       (long long)nm::collectMarkerIndices(
+           std::string("\xED\xA0\x80")).size(), 0);
+    ck("c757 collect overlong not marker",
+       (long long)nm::collectMarkerIndices(
+           std::string("\xC0\x80")).size(), 0);
+    /* D-C757-1 append never claims the orphan marker */
+    nm::Entry added{-1, "dddddddd-1111-4111-8111-111111111111",
+                    "Added"};
+    std::string orphanBody = "Orphan: " + mk(1) + " + ";
+    auto r = nm::appendEmbedded(orphanBody, {}, added);
+    ck("c757 append orphan changed", r.changed ? 1 : 0, 1);
+    ck("c757 append orphan outcome",
+       r.outcome == nm::Outcome::kAppended ? 1 : 0, 1);
+    ck("c757 append orphan index", r.markerIndex, 2);
+    ck("c757 append orphan skipped", r.orphanSkipped ? 1 : 0, 1);
+    ck("c757 append orphan body",
+       r.body == orphanBody + mk(2) ? 1 : 0, 1);
+    ck("c757 append orphan entry",
+       r.items.size() == 1 && r.items[0].extCharIndex == 2 &&
+               r.items[0].name == "Added" &&
+               r.items[0].itemId == added.itemId ? 1 : 0, 1);
+    /* normal append follows the entries */
+    std::vector<nm::Entry> one{{0, "id-0", "First"}};
+    r = nm::appendEmbedded("A" + mk(0), one, added);
+    ck("c757 append normal index", r.markerIndex, 1);
+    ck("c757 append normal not orphan",
+       r.orphanSkipped ? 1 : 0, 0);
+    ck("c757 append normal body",
+       r.body == "A" + mk(0) + mk(1) ? 1 : 0, 1);
+    ck("c757 append normal items",
+       r.items.size() == 2 && r.items[0].extCharIndex == 0 &&
+               r.items[1].extCharIndex == 1 ? 1 : 0, 1);
+    /* sparse entry index dominates the count */
+    std::vector<nm::Entry> sparse{{5, "id-5", "Sparse"}};
+    r = nm::appendEmbedded("", sparse, added);
+    ck("c757 append sparse index", r.markerIndex, 6);
+    ck("c757 append sparse not orphan",
+       r.orphanSkipped ? 1 : 0, 0);
+    /* body marker below the entries does not skip */
+    std::vector<nm::Entry> two{{0, "id-0", "A"}, {1, "id-1", "B"}};
+    r = nm::appendEmbedded(mk(0), two, added);
+    ck("c757 append low marker index", r.markerIndex, 2);
+    ck("c757 append low marker not orphan",
+       r.orphanSkipped ? 1 : 0, 0);
+    /* blank item id refused unchanged */
+    nm::Entry blank{-1, "", "Anon"};
+    r = nm::appendEmbedded(orphanBody, one, blank);
+    ck("c757 append blank unchanged", r.changed ? 1 : 0, 0);
+    ck("c757 append blank outcome",
+       r.outcome == nm::Outcome::kInvalidEntry ? 1 : 0, 1);
+    ck("c757 append blank identity",
+       r.body == orphanBody && r.items == one ? 1 : 0, 1);
+    /* index exhaustion refused, max itself allowed */
+    r = nm::appendEmbedded(mk(nm::kMaxMarkerIndex), {}, added);
+    ck("c757 append exhausted unchanged", r.changed ? 1 : 0, 0);
+    ck("c757 append exhausted outcome",
+       r.outcome == nm::Outcome::kIndexExhausted ? 1 : 0, 1);
+    r = nm::appendEmbedded(mk(nm::kMaxMarkerIndex - 1), {}, added);
+    ck("c757 append at max", r.markerIndex, nm::kMaxMarkerIndex);
+    ck("c757 append at max changed", r.changed ? 1 : 0, 1);
+    /* D-C757-2 shared-index removal keeps survivor marker */
+    std::vector<nm::Entry> shared{
+        {0, "11111111-1111-4111-8111-111111111111", "First"},
+        {0, "22222222-2222-4222-8222-222222222222", "Survivor"},
+        {1, "33333333-3333-4333-8333-333333333333", "Tail"}};
+    std::string sharedBody = "A " + mk(0) + " B " + mk(1);
+    r = nm::removeEmbedded(sharedBody, shared, 0);
+    ck("c757 remove shared changed", r.changed ? 1 : 0, 1);
+    ck("c757 remove shared outcome",
+       r.outcome == nm::Outcome::kRemoved ? 1 : 0, 1);
+    ck("c757 remove shared kept", r.sharedMarkerKept ? 1 : 0, 1);
+    ck("c757 remove shared marker index", r.markerIndex, 0);
+    ck("c757 remove shared body", r.body == sharedBody ? 1 : 0, 1);
+    ck("c757 remove shared items",
+       r.items.size() == 2 && r.items[0].name == "Survivor" &&
+               r.items[0].extCharIndex == 0 &&
+               r.items[1].name == "Tail" &&
+               r.items[1].extCharIndex == 1 ? 1 : 0, 1);
+    /* normal middle removal re-indexes body + entries */
+    std::vector<nm::Entry> three{{0, "id-0", "A"},
+                                 {1, "id-1", "B"},
+                                 {2, "id-2", "C"}};
+    r = nm::removeEmbedded(mk(0) + mk(1) + mk(2), three, 1);
+    ck("c757 remove middle body",
+       r.body == mk(0) + mk(1) ? 1 : 0, 1);
+    ck("c757 remove middle items",
+       r.items.size() == 2 && r.items[0].name == "A" &&
+               r.items[1].name == "C" &&
+               r.items[1].extCharIndex == 1 ? 1 : 0, 1);
+    ck("c757 remove middle not shared",
+       r.sharedMarkerKept ? 1 : 0, 0);
+    /* orphan marker survives a removal untouched */
+    r = nm::removeEmbedded(mk(0) + " x " + mk(7), one, 0);
+    ck("c757 remove orphan kept",
+       r.body == " x " + mk(7) ? 1 : 0, 1);
+    ck("c757 remove orphan items empty",
+       (long long)r.items.size(), 0);
+    /* duplicate survivors: first wins the shared marker */
+    std::vector<nm::Entry> dup{{5, "id-a", "A"},
+                               {5, "id-b", "B"},
+                               {9, "id-c", "C"}};
+    r = nm::removeEmbedded(mk(5) + mk(9), dup, 2);
+    ck("c757 remove dup first wins", r.body == mk(0) ? 1 : 0, 1);
+    ck("c757 remove dup items",
+       r.items.size() == 2 && r.items[0].extCharIndex == 0 &&
+               r.items[1].extCharIndex == 1 ? 1 : 0, 1);
+    /* out-of-range remove is identity, never a clamp */
+    r = nm::removeEmbedded(sharedBody, shared, -1);
+    ck("c757 remove negative unchanged", r.changed ? 1 : 0, 0);
+    ck("c757 remove negative outcome",
+       r.outcome == nm::Outcome::kInvalidRemoveIndex ? 1 : 0, 1);
+    r = nm::removeEmbedded(sharedBody, shared, 3);
+    ck("c757 remove past end unchanged", r.changed ? 1 : 0, 0);
+    ck("c757 remove past end identity",
+       r.body == sharedBody && r.items == shared ? 1 : 0, 1);
+    /* empty body still re-indexes */
+    std::vector<nm::Entry> gappy{{3, "id-3", "A"}, {7, "id-7", "B"}};
+    r = nm::removeEmbedded("", gappy, 0);
+    ck("c757 remove empty body changed", r.changed ? 1 : 0, 1);
+    ck("c757 remove empty body reindexed",
+       r.items.size() == 1 && r.items[0].extCharIndex == 0
+           ? 1 : 0, 1);
+    ck("c757 remove empty body stays empty",
+       r.body.empty() ? 1 : 0, 1);
+    /* invalid bytes pass through byte-exact */
+    r = nm::removeEmbedded(std::string("\xFF") + mk(0) + "\xFE",
+                           one, 0);
+    ck("c757 remove invalid bytes kept",
+       r.body == std::string("\xFF\xFE") ? 1 : 0, 1);
+    /* D-C757-4 policy counters */
+    nm::Policy p; nm::Result out;
+    ck("c757 policy append orphan",
+       p.onAppend(orphanBody, {}, added, &out) ? 1 : 0, 1);
+    ck("c757 policy append normal",
+       p.onAppend("A" + mk(0), one, added, &out) ? 1 : 0, 1);
+    ck("c757 policy remove shared",
+       p.onRemove(sharedBody, shared, 0, &out) ? 1 : 0, 1);
+    ck("c757 policy remove invalid",
+       p.onRemove(sharedBody, shared, 9, &out) ? 1 : 0, 1);
+    ck("c757 policy append blank",
+       p.onAppend(orphanBody, one, blank, &out) ? 1 : 0, 1);
+    ck("c757 counter appended", (long long)p.appended(), 2);
+    ck("c757 counter orphanSkipped",
+       (long long)p.orphanSkipped(), 1);
+    ck("c757 counter removed", (long long)p.removed(), 1);
+    ck("c757 counter sharedKept", (long long)p.sharedKept(), 1);
+    ck("c757 counter invalid", (long long)p.invalid(), 2);
+    ck("c757 counter unchanged", (long long)p.unchanged(), 2);
+    ck("c757 policy null out",
+       p.onAppend(orphanBody, {}, added, nullptr) ? 1 : 0, 0);
+    cks("c757 status live", p.status().c_str(),
+        "shell.notecard.embedded_marker_status");
+    ck("c757 not torn down", p.tornDown() ? 1 : 0, 0);
+    /* ABI surface */
+    int64_t v757 = 0;
+    ck("c757 abi const rc",
+       lp_c757_notecardmarker_constant(0, &v757), LP_OK);
+    ck("c757 abi const", (long long)v757, 1);
+    ck("c757 abi cycle rc",
+       lp_c757_notecardmarker_constant(1, &v757), LP_OK);
+    ck("c757 abi cycle", (long long)v757, 757);
+    ck("c757 abi decisions rc",
+       lp_c757_notecardmarker_constant(2, &v757), LP_OK);
+    ck("c757 abi decisions", (long long)v757, 4);
+    ck("c757 abi bad", lp_c757_notecardmarker_constant(99, &v757),
+       LP_INVALID_ARGUMENT);
+    ck("c757 abi null",
+       lp_c757_notecardmarker_constant(0, nullptr),
+       LP_INVALID_ARGUMENT);
+    const char* str757 = nullptr;
+    ck("c757 abi string rc",
+       lp_c757_notecardmarker_string(2, &str757), LP_OK);
+    cks("c757 abi string val", str757,
+        "notecard_embedded_marker_status");
+    ck("c757 abi string bad",
+       lp_c757_notecardmarker_string(9, &str757),
+       LP_INVALID_ARGUMENT);
+    int32_t dd757 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c757 abi decision rc",
+         lp_c757_notecardmarker_decision(k, &dd757), LP_OK);
+      ck("c757 abi decision", dd757, 1); }
+    ck("c757 abi decision bad",
+       lp_c757_notecardmarker_decision(9, &dd757),
+       LP_INVALID_ARGUMENT);
+    ck("c757 abi plan all",
+       lp_c757_notecardmarker_plan(1,1,1,1,1,1,1,1,1,1,&dd757),
+       LP_OK);
+    ck("c757 abi plan all val", dd757, 1);
+    ck("c757 abi plan missing",
+       lp_c757_notecardmarker_plan(1,1,1,1,1,1,1,1,1,0,&dd757),
+       LP_OK);
+    ck("c757 abi plan missing val", dd757, 0);
+    p.teardown();
+    ck("c757 teardown counters",
+       (long long)(p.appended() + p.orphanSkipped() +
+                   p.removed() + p.sharedKept() +
+                   p.invalid() + p.unchanged()), 0);
+    ck("c757 torn down", p.tornDown() ? 1 : 0, 1);
+    cks("c757 status torn", p.status().c_str(), "torn_down");
+    ck("c757 after teardown refuses",
+       p.onAppend(orphanBody, {}, added, &out) ? 1 : 0, 0);
+    ck("c757 after teardown uncounted",
+       (long long)p.appended(), 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
