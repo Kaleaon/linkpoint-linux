@@ -115,6 +115,7 @@
 #include "linkpoint_linux/RlvaNameLocationHostPolicy.h"
 #include "linkpoint_linux/BiometricFailureAnnouncePolicy.h"
 #include "linkpoint_linux/RlvaTelemetryRegionPolicy.h"
+#include "linkpoint_linux/LocalizationLintPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -14651,6 +14652,153 @@ int main() {
     ck("c733 status torn", cons733.status() == "torn_down" ? 1 : 0, 1);
     ck("c733 gate fail-closed teardown", cons733.gate().hideLocation ? 1 : 0, 1);
     ck("c733 region hidden teardown", cons733.regionFor(rt::Surface::ShareExport, "Beta").kind == rt::RegionKind::Hidden ? 1 : 0, 1);
+  }
+
+  { namespace ll = linkpoint::loclint;
+    ck("c734 ok734", ll::localizationLintOk734() ? 1 : 0, 1);
+    ck("c734 cycle", ll::kCycle, 734);
+    ck("c734 decisions", ll::kDecisions, 4);
+    ck("c734 locales", ll::kLocaleCount, 11);
+    ck("c734 origin unused", ll::kOriginUnusedKeys, 33);
+    ck("c734 origin ellipsis", ll::kOriginEllipsis, 33);
+    ck("c734 origin plurals", ll::kOriginPluralsConverted, 20);
+    cks("c734 status obj", ll::kStatusObjectName, "localization_lint_status");
+    cks("c734 status key", ll::kStatusKey, "shell.localization.lint_status");
+    cks("c734 summary key", ll::kSummaryKey, "shell.localization.lint_summary");
+    /* D-C734-1 prune */
+    ll::CatalogEntry dead; dead.key = "dead_key"; dead.inAllowlist = true;
+    ck("c734 prune verdict", ll::prunePlan(dead).verdict == ll::PruneVerdict::PruneAtomic ? 1 : 0, 1);
+    ck("c734 prune locales", ll::prunePlan(dead).localesToRemove, 11);
+    ck("c734 prune atomic", ll::prunePlan(dead).atomic ? 1 : 0, 1);
+    ck("c734 prune allowlist co", ll::prunePlan(dead).allowlistCoPrune ? 1 : 0, 1);
+    ll::CatalogEntry deadNoAllow; deadNoAllow.key = "dead2";
+    ck("c734 prune no allowlist", ll::prunePlan(deadNoAllow).allowlistCoPrune ? 1 : 0, 0);
+    ll::CatalogEntry ref = dead; ref.referencedDirect = true;
+    ck("c734 keep referenced", ll::prunePlan(ref).verdict == ll::PruneVerdict::KeepReferenced ? 1 : 0, 1);
+    ck("c734 keep ref no remove", ll::prunePlan(ref).localesToRemove, 0);
+    ll::CatalogEntry dyn = dead; dyn.referencedDynamic = true;
+    ck("c734 keep dynamic", ll::prunePlan(dyn).verdict == ll::PruneVerdict::KeepDynamic ? 1 : 0, 1);
+    ck("c734 keep dyn no remove", ll::prunePlan(dyn).localesToRemove, 0);
+    ll::CatalogEntry partial = dead; partial.localesPresent = 10;
+    ck("c734 partial blocked", ll::prunePlan(partial).verdict == ll::PruneVerdict::BlockedParity ? 1 : 0, 1);
+    ck("c734 partial no remove", ll::prunePlan(partial).localesToRemove, 0);
+    ll::CatalogEntry over = dead; over.localesPresent = 12;
+    ck("c734 over blocked", ll::prunePlan(over).verdict == ll::PruneVerdict::BlockedParity ? 1 : 0, 1);
+    ll::CatalogEntry refPartial = partial; refPartial.referencedDirect = true;
+    ck("c734 ref partial kept", ll::prunePlan(refPartial).verdict == ll::PruneVerdict::KeepReferenced ? 1 : 0, 1);
+    /* D-C734-2 plurals */
+    ck("c734 q ar", (long long)ll::quantitiesFor("ar").size(), 6);
+    ck("c734 q ru", (long long)ll::quantitiesFor("ru").size(), 4);
+    ck("c734 q es many", (long long)ll::quantitiesFor("es").size(), 3);
+    ck("c734 q fr", (long long)ll::quantitiesFor("fr").size(), 3);
+    ck("c734 q it", (long long)ll::quantitiesFor("it").size(), 3);
+    ck("c734 q pt-BR", (long long)ll::quantitiesFor("pt-BR").size(), 3);
+    ck("c734 q ja", (long long)ll::quantitiesFor("ja").size(), 1);
+    ck("c734 q ko", (long long)ll::quantitiesFor("ko").size(), 1);
+    ck("c734 q zh-CN", (long long)ll::quantitiesFor("zh-CN").size(), 1);
+    ck("c734 q en", (long long)ll::quantitiesFor("en").size(), 2);
+    ck("c734 q de", (long long)ll::quantitiesFor("de").size(), 2);
+    ck("c734 q unknown", (long long)ll::quantitiesFor("xx").size(), 0);
+    cks("c734 q es many name", ll::quantitiesFor("es")[1].c_str(), "many");
+    cks("c734 q ar first", ll::quantitiesFor("ar")[0].c_str(), "zero");
+    ll::PluralSignals conv; conv.hasCountPlaceholder = true;
+    conv.nounGovernedByCount = true; conv.governingCount = 0;
+    ck("c734 convert", ll::pluralPlan(conv).verdict == ll::PluralVerdict::ConvertToNumerus ? 1 : 0, 1);
+    ck("c734 convert cldr", ll::pluralPlan(conv).emitFullCldrSet ? 1 : 0, 1);
+    ck("c734 convert callsite", ll::pluralPlan(conv).callSiteMovesToNumerus ? 1 : 0, 1);
+    ck("c734 convert preserve", ll::pluralPlan(conv).preservePlaceholders ? 1 : 0, 1);
+    ll::PluralSignals already = conv; already.alreadyNumerus = true;
+    ck("c734 already numerus", ll::pluralPlan(already).verdict == ll::PluralVerdict::AlreadyNumerus ? 1 : 0, 1);
+    ll::PluralSignals fixed; fixed.hasCountPlaceholder = true;
+    ck("c734 fixed label exempt", ll::pluralPlan(fixed).verdict == ll::PluralVerdict::ExemptFixedLabel ? 1 : 0, 1);
+    ll::PluralSignals noCount; noCount.nounGovernedByCount = true;
+    ck("c734 no count exempt", ll::pluralPlan(noCount).verdict == ll::PluralVerdict::ExemptFixedLabel ? 1 : 0, 1);
+    ll::PluralSignals multi = conv; multi.independentCounts = 3; multi.governingCount = -1;
+    ck("c734 multi review", ll::pluralPlan(multi).verdict == ll::PluralVerdict::NeedsReview ? 1 : 0, 1);
+    ll::PluralSignals multiGov = multi; multiGov.governingCount = 0;
+    ck("c734 multi governed converts", ll::pluralPlan(multiGov).verdict == ll::PluralVerdict::ConvertToNumerus ? 1 : 0, 1);
+    ck("c734 placeholders count", (long long)ll::placeholdersOf("%1 links in %2").size(), 2);
+    cks("c734 placeholder first", ll::placeholdersOf("%1 links")[0].c_str(), "%1");
+    ck("c734 placeholders percent literal", (long long)ll::placeholdersOf("100%% done").size(), 0);
+    cks("c734 placeholder numerus", ll::placeholdersOf("%n links")[0].c_str(), "%n");
+    ck("c734 placeholders none", (long long)ll::placeholdersOf("plain").size(), 0);
+    /* D-C734-3 ellipsis */
+    ck("c734 ellipsis basic", ll::normalizeEllipsis("Loading...").replacements, 1);
+    ck("c734 ellipsis char", ll::normalizeEllipsis("Loading...").text == "Loading\xe2\x80\xa6" ? 1 : 0, 1);
+    ck("c734 ellipsis four dots", ll::normalizeEllipsis("Wait....").text == "Wait\xe2\x80\xa6." ? 1 : 0, 1);
+    ck("c734 ellipsis two dots kept", ll::normalizeEllipsis("a..b").replacements, 0);
+    ck("c734 ellipsis existing kept", ll::normalizeEllipsis("Wait\xe2\x80\xa6").replacements, 0);
+    ck("c734 ellipsis url protected", ll::normalizeEllipsis("see https://x.example/a...b now").replacements, 0);
+    ck("c734 ellipsis path protected", ll::normalizeEllipsis("open /tmp/a...b now").replacements, 0);
+    ck("c734 ellipsis code protected", ll::normalizeEllipsis("run `cmd...` now").replacements, 0);
+    ck("c734 ellipsis mixed", ll::normalizeEllipsis("Loading... https://x.example/a...b").replacements, 1);
+    ck("c734 ellipsis two prose", ll::normalizeEllipsis("Wait... go...").replacements, 2);
+    ck("c734 ellipsis finding", ll::hasEllipsisFinding("Wait...") ? 1 : 0, 1);
+    ck("c734 ellipsis no finding", ll::hasEllipsisFinding("Wait\xe2\x80\xa6") ? 1 : 0, 0);
+    ck("c734 protected url", ll::protectedToken("https://x.example") ? 1 : 0, 1);
+    ck("c734 protected path", ll::protectedToken("/etc/linkpoint") ? 1 : 0, 1);
+    ck("c734 protected prose no", ll::protectedToken("Loading...") ? 1 : 0, 0);
+    /* D-C734-4 audit consumer */
+    ll::Consumer cons734;
+    ll::AuditItem iDead; iDead.entry = dead;
+    iDead.plural = conv; iDead.sourceText = "Dead...";
+    ll::AuditItem iConv; iConv.entry = ref; iConv.plural = conv;
+    iConv.sourceText = "Loading...";
+    ll::AuditItem iBlocked; iBlocked.entry = partial;
+    ll::AuditItem iReview; iReview.entry = dyn; iReview.plural = multi;
+    auto rep734 = cons734.audit({iDead, iConv, iBlocked, iReview});
+    ck("c734 audit prune", (long long)rep734.prune, 1);
+    ck("c734 audit allowlist co", (long long)rep734.allowlistCoPrune, 1);
+    ck("c734 audit blocked", (long long)rep734.blocked, 1);
+    ck("c734 audit convert", (long long)rep734.convert, 1);
+    ck("c734 audit review", (long long)rep734.review, 1);
+    ck("c734 audit ellipsis skips pruned", (long long)rep734.ellipsis, 1);
+    ck("c734 audit kept", (long long)rep734.kept, 2);
+    ck("c734 audit not clean", rep734.clean() ? 1 : 0, 0);
+    ll::AuditItem iClean; iClean.entry = ref; iClean.plural = already;
+    iClean.sourceText = "Ready\xe2\x80\xa6";
+    auto repClean = cons734.audit({iClean});
+    ck("c734 audit clean", repClean.clean() ? 1 : 0, 1);
+    ck("c734 audits counted", (long long)cons734.audits(), 2);
+    ck("c734 clean audits", (long long)cons734.cleanAudits(), 1);
+    ck("c734 consumer prune total", (long long)cons734.prune(), 1);
+    ck("c734 consumer convert total", (long long)cons734.convert(), 1);
+    ck("c734 status shape", cons734.status().rfind("shell.localization.lint_status:1/1/1", 0) == 0 ? 1 : 0, 1);
+    cks("c734 qt object", ll::qtPlan().objectName, "localization_lint_status");
+    cks("c734 qt summary key", ll::qtPlan().summaryKey, "shell.localization.lint_summary");
+    ck("c734 qt polite", ll::qtPlan().politeAnnounce ? 1 : 0, 1);
+    ck("c734 qt no focus steal", ll::qtPlan().focusSteal ? 1 : 0, 0);
+    ck("c734 qt numerus linguist", ll::qtPlan().numerusViaLinguist ? 1 : 0, 1);
+    /* ABI */
+    int64_t v734 = 0;
+    ck("c734 abi const rc", lp_c734_loclint_constant(0, &v734), LP_OK);
+    ck("c734 abi const link", (long long)v734, 1);
+    ck("c734 abi cycle rc", lp_c734_loclint_constant(1, &v734), LP_OK);
+    ck("c734 abi cycle", (long long)v734, 734);
+    ck("c734 abi decisions rc", lp_c734_loclint_constant(2, &v734), LP_OK);
+    ck("c734 abi decisions", (long long)v734, 4);
+    ck("c734 abi locales rc", lp_c734_loclint_constant(3, &v734), LP_OK);
+    ck("c734 abi locales", (long long)v734, 11);
+    ck("c734 abi bad", lp_c734_loclint_constant(99, &v734), LP_INVALID_ARGUMENT);
+    ck("c734 abi null", lp_c734_loclint_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str734 = nullptr;
+    ck("c734 abi string rc", lp_c734_loclint_string(2, &str734), LP_OK);
+    cks("c734 abi string val", str734, "localization_lint_status");
+    ck("c734 abi string bad", lp_c734_loclint_string(9, &str734), LP_INVALID_ARGUMENT);
+    int32_t dd734 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c734 abi decision rc", lp_c734_loclint_decision(k, &dd734), LP_OK);
+      ck("c734 abi decision", dd734, 1); }
+    ck("c734 abi decision bad", lp_c734_loclint_decision(9, &dd734), LP_INVALID_ARGUMENT);
+    ck("c734 abi plan all", lp_c734_loclint_plan(1,1,1,1,1,1,1,1,1,1,&dd734), LP_OK);
+    ck("c734 abi plan all val", dd734, 1);
+    ck("c734 abi plan missing", lp_c734_loclint_plan(1,1,1,1,1,1,1,1,1,0,&dd734), LP_OK);
+    ck("c734 abi plan missing val", dd734, 0);
+    cons734.teardown();
+    ck("c734 teardown counters", (long long)(cons734.prune() + cons734.convert() + cons734.ellipsis()), 0);
+    ck("c734 torn down", cons734.tornDown() ? 1 : 0, 1);
+    cks("c734 status torn", cons734.status().c_str(), "torn_down");
+    ck("c734 audit after teardown clean-empty", cons734.audit({iDead}).clean() ? 1 : 0, 1);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",

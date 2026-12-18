@@ -309,7 +309,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/OutfitPrefetchQueuePolicy.h
         include/linkpoint_linux/RlvaNameLocationHostPolicy.h
         include/linkpoint_linux/BiometricFailureAnnouncePolicy.h
-        include/linkpoint_linux/RlvaTelemetryRegionPolicy.h)
+        include/linkpoint_linux/RlvaTelemetryRegionPolicy.h
+        include/linkpoint_linux/LocalizationLintPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
