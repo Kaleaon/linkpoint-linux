@@ -118,6 +118,7 @@
 #include "linkpoint_linux/LocalizationLintPolicy.h"
 #include "linkpoint_linux/RegionHandoffPolicy.h"
 #include "linkpoint_linux/UiSoundCachePublishPolicy.h"
+#include "linkpoint_linux/UiSoundHostStorePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 namespace fs = std::filesystem;
 static int failures = 0, checks = 0;
@@ -15061,6 +15062,166 @@ int main() {
     cks("c739 status torn", pol739.status().c_str(), "torn_down");
     ck("c739 plan after teardown refused", pol739.planPublish("click", false).verdict == uc::Verdict::RefuseTornDown ? 1 : 0, 1);
     ck("c739 settle after teardown refused", pol739.settle(1, true) ? 1 : 0, 0);
+  }
+
+  { namespace uh = linkpoint::uisoundhost;
+    ck("c740 ok740", uh::uiSoundHostOk740() ? 1 : 0, 1);
+    ck("c740 cycle", uh::kCycle, 740);
+    ck("c740 decisions", uh::kDecisions, 4);
+    ck("c740 effects", uh::kEffectCount, 11);
+    ck("c740 cache version", uh::kCacheVersion, 1);
+    ck("c740 sample rate", uh::kSampleRate, 44100);
+    ck("c740 wav header", uh::kWavHeaderBytes, 44);
+    cks("c740 status obj", uh::kStatusObjectName, "ui_sound_host_status");
+    cks("c740 status key", uh::kStatusKey, "shell.audio.ui_sound_host_status");
+    cks("c740 summary key", uh::kSummaryKey, "shell.audio.ui_sound_host_summary");
+    cks("c740 cache dir", uh::kCacheDirName, "ui_sounds");
+    /* D-C740-1 sanitise + naming */
+    cks("c740 sanitise im", uh::sanitizedEffectKey("IM Received").c_str(), "im_received");
+    cks("c740 sanitise runs collapse", uh::sanitizedEffectKey("a--b  c").c_str(), "a_b_c");
+    cks("c740 sanitise edges drop", uh::sanitizedEffectKey("__click__").c_str(), "click");
+    cks("c740 sanitise empty", uh::sanitizedEffectKey("").c_str(), "");
+    cks("c740 sanitise symbols only", uh::sanitizedEffectKey("!!!").c_str(), "");
+    cks("c740 sanitise digits", uh::sanitizedEffectKey("UI Click 2").c_str(), "ui_click_2");
+    cks("c740 sanitise traversal", uh::sanitizedEffectKey("../evil").c_str(), "evil");
+    ck("c740 filename empty refused", uh::fileName("!!!").has_value() ? 1 : 0, 0);
+    cks("c740 filename im", uh::fileName("IM Received")->c_str(), "im_received_v1.wav");
+    cks("c740 filename payment", uh::fileName("payment")->c_str(), "payment_v1.wav");
+    ck("c740 temp ends tmp", uh::hasSuffix(uh::tempName("im_received_v1.wav", 3), ".tmp") ? 1 : 0, 1);
+    ck("c740 temp unique by gen", uh::tempName("a_v1.wav", 1) != uh::tempName("a_v1.wav", 2) ? 1 : 0, 1);
+    /* D-C740-1 publish planning */
+    uh::HostStore store740;
+    bool prunes740 = false, creates740 = false;
+    std::string file740;
+    ck("c740 first publish", store740.planPublish("IM Received", false, &prunes740, &creates740, &file740) == uh::PublishVerdict::Published ? 1 : 0, 1);
+    ck("c740 first prunes", prunes740 ? 1 : 0, 1);
+    ck("c740 first creates dir", creates740 ? 1 : 0, 1);
+    cks("c740 first file", file740.c_str(), "im_received_v1.wav");
+    bool prunes740b = true, creates740b = true;
+    ck("c740 second publish", store740.planPublish("chat_message", false, &prunes740b, &creates740b, nullptr) == uh::PublishVerdict::Published ? 1 : 0, 1);
+    ck("c740 second no prune", prunes740b ? 1 : 0, 0);
+    ck("c740 second no create", creates740b ? 1 : 0, 0);
+    uh::HostStore cancel740;
+    ck("c740 cancelled abandons", cancel740.planPublish("click", true, nullptr, nullptr, nullptr) == uh::PublishVerdict::AbandonedCancelledBeforeLock ? 1 : 0, 1);
+    bool prunes740c = false;
+    cancel740.planPublish("click", false, &prunes740c, nullptr, nullptr);
+    ck("c740 cancel kept prune armed", prunes740c ? 1 : 0, 1);
+    uh::HostStore invalid740;
+    ck("c740 invalid key refused", invalid740.planPublish("!!!", false, nullptr, nullptr, nullptr) == uh::PublishVerdict::InvalidEffectKey ? 1 : 0, 1);
+    bool prunes740d = false;
+    invalid740.planPublish("click", false, &prunes740d, nullptr, nullptr);
+    ck("c740 invalid kept prune armed", prunes740d ? 1 : 0, 1);
+    ck("c740 published counter", (long long)store740.published(), 2);
+    ck("c740 abandoned counter", (long long)cancel740.abandoned(), 1);
+    ck("c740 invalid counter", (long long)invalid740.invalid(), 1);
+    /* D-C740-1 prune classification */
+    using PV = uh::PruneVerdict;
+    ck("c740 prune stale tmp", uh::pruneVerdict("im_received_v1.wav.3.tmp", false, false) == PV::Delete ? 1 : 0, 1);
+    ck("c740 prune valid current kept", uh::pruneVerdict("im_received_v1.wav", false, true) == PV::Keep ? 1 : 0, 1);
+    ck("c740 prune invalid current deleted", uh::pruneVerdict("im_received_v1.wav", false, false) == PV::Delete ? 1 : 0, 1);
+    ck("c740 prune old version deleted", uh::pruneVerdict("im_received_v0.wav", false, true) == PV::Delete ? 1 : 0, 1);
+    ck("c740 prune foreign kept", uh::pruneVerdict("notes.txt", false, false) == PV::Keep ? 1 : 0, 1);
+    ck("c740 prune directory kept", uh::pruneVerdict("sub.tmp", true, false) == PV::Keep ? 1 : 0, 1);
+    ck("c740 prune unversioned wav deleted", uh::pruneVerdict("click.wav", false, true) == PV::Delete ? 1 : 0, 1);
+    uh::HostStore prune740;
+    auto doomed740 = prune740.prunePlan({{"a_v1.wav", false, true, true, 100}, {"b.tmp", false, true, false, 10}, {"notes.txt", false, true, false, 5}, {"c_v0.wav", false, true, true, 50}});
+    ck("c740 prune plan doomed", (long long)doomed740.size(), 2);
+    ck("c740 prune counter", (long long)prune740.pruned(), 2);
+    ck("c740 kept counter", (long long)prune740.kept(), 2);
+    ck("c740 total bytes regular", (long long)uh::totalBytes({{"a", false, true, true, 100}, {"b", false, true, true, 50}}), 150);
+    ck("c740 total bytes dir excluded", (long long)uh::totalBytes({{"a", false, true, true, 100}, {"d", true, false, false, 999}}), 100);
+    ck("c740 total bytes negative zero", (long long)uh::totalBytes({{"a", false, true, true, -5}}), 0);
+    ck("c740 total bytes saturates", uh::totalBytes({{"a", false, true, true, INT64_MAX - 1}, {"b", false, true, true, 100}}) == INT64_MAX ? 1 : 0, 1);
+    store740.clear();
+    bool prunes740e = true;
+    store740.planPublish("alert", false, &prunes740e, nullptr, nullptr);
+    ck("c740 clear keeps prune spent", prunes740e ? 1 : 0, 0);
+    ck("c740 clear counter", (long long)store740.cleared(), 1);
+    /* D-C740-2 WAV encode/validate */
+    auto wav740 = uh::encodeMonoWav({0, 1200, -1200, 0});
+    ck("c740 wav size", (long long)wav740.size(), 52);
+    ck("c740 wav valid", uh::isValidMonoWav(wav740) ? 1 : 0, 1);
+    ck("c740 wav riff tag", std::memcmp(wav740.data(), "RIFF", 4) == 0 ? 1 : 0, 1);
+    ck("c740 wav data tag", std::memcmp(wav740.data() + 36, "data", 4) == 0 ? 1 : 0, 1);
+    ck("c740 wav rate bytes", wav740[24] == 0x44 && wav740[25] == 0xAC ? 1 : 0, 1);
+    ck("c740 wav empty pcm invalid", uh::isValidMonoWav(uh::encodeMonoWav({})) ? 1 : 0, 0);
+    auto trunc740 = wav740; trunc740.pop_back();
+    ck("c740 wav truncated invalid", uh::isValidMonoWav(trunc740) ? 1 : 0, 0);
+    auto rate740 = wav740; rate740[24] = 0x80;
+    ck("c740 wav wrong rate invalid", uh::isValidMonoWav(rate740) ? 1 : 0, 0);
+    auto riff740 = wav740; riff740[4] ^= 0xFF;
+    ck("c740 wav riff size tamper invalid", uh::isValidMonoWav(riff740) ? 1 : 0, 0);
+    auto data740 = wav740; data740[40] ^= 0xFF;
+    ck("c740 wav data size tamper invalid", uh::isValidMonoWav(data740) ? 1 : 0, 0);
+    /* D-C740-3 vocabulary */
+    using E = uh::Effect; using Cat = uh::Category;
+    ck("c740 cat chat", uh::effectInfo(E::ChatMessage).category == Cat::Chat ? 1 : 0, 1);
+    ck("c740 cat im", uh::effectInfo(E::ImReceived).category == Cat::ImAndGroups ? 1 : 0, 1);
+    ck("c740 cat commerce", uh::effectInfo(E::Payment).category == Cat::InventoryAndCommerce ? 1 : 0, 1);
+    ck("c740 cat world", uh::effectInfo(E::Teleport).category == Cat::WorldEvents ? 1 : 0, 1);
+    ck("c740 cat camera", uh::effectInfo(E::SnapshotShutter).category == Cat::CameraAndUi ? 1 : 0, 1);
+    ck("c740 dur im", uh::effectInfo(E::ImReceived).durationMs, 290);
+    ck("c740 dur chat", uh::effectInfo(E::ChatMessage).durationMs, 45);
+    ck("c740 dur teleport", uh::effectInfo(E::Teleport).durationMs, 420);
+    ck("c740 cooldown chat", (long long)uh::effectInfo(E::ChatMessage).cooldownMs, 150);
+    ck("c740 cooldown teleport", (long long)uh::effectInfo(E::Teleport).cooldownMs, 300);
+    ck("c740 cooldown alert", (long long)uh::effectInfo(E::Alert).cooldownMs, 250);
+    cks("c740 key im", uh::effectInfo(E::ImReceived).cacheKey, "im_received");
+    cks("c740 key shutter", uh::effectInfo(E::SnapshotShutter).cacheKey, "snapshot_shutter");
+    cks("c740 key keyword", uh::effectInfo(E::KeywordAlert).cacheKey, "keyword_alert");
+    for (int i = 0; i < uh::kEffectCount; i++) {
+      E e = (E)i;
+      auto pcm = uh::synthesize(e);
+      ck("c740 synth frames", (long long)pcm.size(), uh::effectInfo(e).frames);
+      int peak = uh::peakAbs(pcm);
+      ck("c740 synth peak in range", peak > 4000 && peak < 20000 ? 1 : 0, 1);
+      ck("c740 synth deterministic", pcm == uh::synthesize(e) ? 1 : 0, 1);
+      ck("c740 synth wav valid", uh::isValidMonoWav(uh::wavData(e)) ? 1 : 0, 1);
+    }
+    /* D-C740-4 gate */
+    uh::HostStore gate740;
+    ck("c740 gate first plays", gate740.shouldPlay(E::ImReceived, 1000, true, 0.5) ? 1 : 0, 1);
+    ck("c740 gate cooldown blocks", gate740.shouldPlay(E::ImReceived, 1100, true, 0.5) ? 1 : 0, 0);
+    ck("c740 gate boundary plays", gate740.shouldPlay(E::ImReceived, 1200, true, 0.5) ? 1 : 0, 1);
+    ck("c740 gate backwards cools", gate740.shouldPlay(E::ImReceived, 900, true, 0.5) ? 1 : 0, 0);
+    ck("c740 gate ui off blocks", gate740.shouldPlay(E::Alert, 5000, false, 0.5) ? 1 : 0, 0);
+    ck("c740 gate refused no stamp", gate740.shouldPlay(E::Alert, 5000, true, 0.5) ? 1 : 0, 1);
+    ck("c740 gate inaudible blocks", gate740.shouldPlay(E::Payment, 5000, true, 0.0005) ? 1 : 0, 0);
+    ck("c740 gate min audible plays", gate740.shouldPlay(E::Payment, 5000, true, 0.001) ? 1 : 0, 1);
+    ck("c740 gate nan gain blocks", gate740.shouldPlay(E::Teleport, 5000, true, std::nan("")) ? 1 : 0, 0);
+    ck("c740 gate played counter", (long long)gate740.played(), 4);
+    ck("c740 gate gated counter", (long long)gate740.gated(), 5);
+    /* ABI surface */
+    int64_t v740 = 0;
+    ck("c740 abi const rc", lp_c740_uisoundhost_constant(0, &v740), LP_OK);
+    ck("c740 abi const", (long long)v740, 1);
+    ck("c740 abi cycle rc", lp_c740_uisoundhost_constant(1, &v740), LP_OK);
+    ck("c740 abi cycle", (long long)v740, 740);
+    ck("c740 abi decisions rc", lp_c740_uisoundhost_constant(2, &v740), LP_OK);
+    ck("c740 abi decisions", (long long)v740, 4);
+    ck("c740 abi effects rc", lp_c740_uisoundhost_constant(3, &v740), LP_OK);
+    ck("c740 abi effects", (long long)v740, 11);
+    ck("c740 abi bad", lp_c740_uisoundhost_constant(99, &v740), LP_INVALID_ARGUMENT);
+    ck("c740 abi null", lp_c740_uisoundhost_constant(0, nullptr), LP_INVALID_ARGUMENT);
+    const char* str740 = nullptr;
+    ck("c740 abi string rc", lp_c740_uisoundhost_string(2, &str740), LP_OK);
+    cks("c740 abi string val", str740, "ui_sound_host_status");
+    ck("c740 abi string bad", lp_c740_uisoundhost_string(9, &str740), LP_INVALID_ARGUMENT);
+    int32_t dd740 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c740 abi decision rc", lp_c740_uisoundhost_decision(k, &dd740), LP_OK);
+      ck("c740 abi decision", dd740, 1); }
+    ck("c740 abi decision bad", lp_c740_uisoundhost_decision(9, &dd740), LP_INVALID_ARGUMENT);
+    ck("c740 abi plan all", lp_c740_uisoundhost_plan(1,1,1,1,1,1,1,1,1,1,&dd740), LP_OK);
+    ck("c740 abi plan all val", dd740, 1);
+    ck("c740 abi plan missing", lp_c740_uisoundhost_plan(1,1,1,1,1,1,1,1,1,0,&dd740), LP_OK);
+    ck("c740 abi plan missing val", dd740, 0);
+    gate740.teardown();
+    ck("c740 teardown counters", (long long)(gate740.played() + gate740.gated() + gate740.published()), 0);
+    ck("c740 torn down", gate740.tornDown() ? 1 : 0, 1);
+    cks("c740 status torn", gate740.status().c_str(), "torn_down");
+    ck("c740 publish after teardown refused", gate740.planPublish("click", false, nullptr, nullptr, nullptr) == uh::PublishVerdict::RefuseTornDown ? 1 : 0, 1);
+    ck("c740 play after teardown refused", gate740.shouldPlay(E::Alert, 9999, true, 0.5) ? 1 : 0, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
