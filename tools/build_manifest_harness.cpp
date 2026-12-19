@@ -157,6 +157,7 @@
 #include "linkpoint_linux/EepSliderL10nPolicy.h"
 #include "linkpoint_linux/LandmarkFallbackL10nPolicy.h"
 #include "linkpoint_linux/ShapeCategoryL10nPolicy.h"
+#include "linkpoint_linux/DpadMinimapL10nPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -21029,6 +21030,157 @@ int main() {
     ck("c790 abi plan all val", dd790, 1);
     ck("c790 abi plan missing", lp_c790_shapecat_plan(1,1,1,1,1,1,1,1,1,0,&dd790), LP_OK);
     ck("c790 abi plan missing val", dd790, 0);
+  }
+  { /* c791 D-pad forward/back + minimap waypoint l10n (Android 2a53c48f) */
+    namespace dm = linkpoint::dpadmap;
+    using A = dm::Action; using G = dm::Gesture; using R = dm::Reason;
+    ck("c791 ok791", dm::dpadMinimapOk791() ? 1 : 0, 1);
+    ck("c791 cycle", dm::kCycle, 791);
+    ck("c791 decisions", dm::kDecisions, 4);
+    ck("c791 keycount", dm::kKeyCount, 3);
+    ck("c791 new keys", dm::kNewKeyCount, 1);
+    ck("c791 reused keys", dm::kReusedKeyCount, 2);
+    ck("c791 locales", dm::kLocaleCount, 11);
+    ck("c791 surfaces", dm::kSurfaceCount, 2);
+    ck("c791 catalogue", dm::catalogueValid()?1:0,1);
+    cks("c791 forward key", dm::kForwardKey, "world_touch_joystick_action_forward");
+    cks("c791 backward key", dm::kBackwardKey, "world_touch_joystick_action_backward");
+    cks("c791 waypoint key", dm::kWaypointKey, "world_minimap_waypoint_label");
+    const A acts791[3]={A::kForward,A::kBackward,A::kWaypoint};
+    const char* keys791[3]={"world_touch_joystick_action_forward","world_touch_joystick_action_backward","world_minimap_waypoint_label"};
+    const char* ids791[3]={"world_move_forward","world_move_back","world_minimap_waypoint"};
+    const int signs791[3]={1,-1,0};
+    for (int i=0;i<3;++i) {
+      auto* r=dm::rowFor(acts791[i]);
+      ck("c791 row known", r?1:0,1);
+      cks("c791 row key", r?r->key:"", keys791[i]);
+      cks("c791 row stable id", r?r->stableId:"", ids791[i]);
+      ck("c791 row step sign", r?r->stepSign:99, signs791[i]);
+      ck("c791 row is-new", r&&r->isNewKey?1:0, i==2?1:0);
+      ck("c791 known key", dm::isKnownKey(keys791[i])?1:0,1);
+      ck("c791 action valid", dm::actionValid(acts791[i])?1:0,1);
+    }
+    ck("c791 bad action row", dm::rowFor((A)9)?1:0,0);
+    ck("c791 bad action valid", dm::actionValid((A)9)?1:0,0);
+    ck("c791 null key", dm::isKnownKey(nullptr)?1:0,0);
+    ck("c791 english not a key", dm::isKnownKey("Forward")?1:0,0);
+    ck("c791 minimap english not a key", dm::isKnownKey("Mini-Map")?1:0,0);
+    ck("c791 gesture tap", dm::gestureValid(G::kTap)?1:0,1);
+    ck("c791 gesture long", dm::gestureValid(G::kLongPress)?1:0,1);
+    ck("c791 gesture bad", dm::gestureValid((G)9)?1:0,0);
+    /* D-C791-2 label resolution */
+    { auto l=dm::resolveLabel(A::kForward,"  Vorwarts  ");
+      cks("c791 resolved trimmed",l.text.c_str(),"Vorwarts");
+      ck("c791 resolved valid",l.valid?1:0,1);
+      ck("c791 resolved no keyshown",l.keyShown?1:0,0);
+      cks("c791 resolved key",l.key,"world_touch_joystick_action_forward"); }
+    { auto l=dm::resolveLabel(A::kBackward,"   ");
+      cks("c791 missing locale shows key",l.text.c_str(),"world_touch_joystick_action_backward");
+      ck("c791 missing keyshown",l.keyShown?1:0,1);
+      ck("c791 missing valid",l.valid?1:0,1); }
+    { auto l=dm::resolveLabel(A::kWaypoint,"");
+      cks("c791 waypoint missing shows key",l.text.c_str(),"world_minimap_waypoint_label");
+      ck("c791 waypoint missing keyshown",l.keyShown?1:0,1); }
+    { auto l=dm::resolveLabel((A)9,"x");
+      ck("c791 bad action invalid",l.valid?1:0,0);
+      cks("c791 bad action text",l.text.c_str(),""); }
+    /* D-C791-3 D-pad buttons + minimap walk */
+    { auto b=dm::buttonPlan(A::kForward,"Vorwarts");
+      ck("c791 fwd button valid",b.valid?1:0,1);
+      cks("c791 fwd button label",b.label.text.c_str(),"Vorwarts");
+      cks("c791 fwd object",b.objectName.c_str(),"world_move_forward");
+      ck("c791 fwd step",b.stepSign,1); }
+    { auto b=dm::buttonPlan(A::kBackward,"Ruckwarts");
+      ck("c791 back button valid",b.valid?1:0,1);
+      cks("c791 back object",b.objectName.c_str(),"world_move_back");
+      ck("c791 back step",b.stepSign,-1); }
+    ck("c791 waypoint not a button",dm::buttonPlan(A::kWaypoint,"Minikarte").valid?1:0,0);
+    ck("c791 bad not a button",dm::buttonPlan((A)9,"x").valid?1:0,0);
+    { auto h=dm::hoistWaypoint("  Minikarte ");
+      ck("c791 hoist valid",h.valid?1:0,1);
+      ck("c791 hoist once",h.resolveCount,1);
+      cks("c791 hoist label",h.label.text.c_str(),"Minikarte");
+      auto w=dm::waypointPlan(h,true,G::kTap);
+      ck("c791 tap walks",w.walk?1:0,1);
+      ck("c791 tap no teleport",w.teleport?1:0,0);
+      ck("c791 tap z null",w.zIsNull?1:0,1);
+      cks("c791 tap label hoisted",w.label.c_str(),"Minikarte");
+      ck("c791 tap reason ok",w.reason==R::kOk?1:0,1);
+      auto w2=dm::waypointPlan(h,true,G::kTap);
+      cks("c791 second tap same label",w2.label.c_str(),"Minikarte");
+      ck("c791 hoist still once",h.resolveCount,1);
+      auto t=dm::waypointPlan(h,true,G::kLongPress);
+      ck("c791 long teleport",t.teleport?1:0,1);
+      ck("c791 long no walk",t.walk?1:0,0);
+      auto off=dm::waypointPlan(h,false,G::kTap);
+      ck("c791 disconnected no walk",off.walk?1:0,0);
+      ck("c791 disconnected reason",off.reason==R::kDisconnected?1:0,1);
+      auto bad=dm::waypointPlan(h,true,(G)9);
+      ck("c791 bad gesture no walk",bad.walk?1:0,0);
+      ck("c791 bad gesture invalid",bad.reason==R::kInvalid?1:0,1); }
+    { auto h=dm::hoistWaypoint(" ");
+      auto w=dm::waypointPlan(h,true,G::kTap);
+      ck("c791 missing-locale walk",w.walk?1:0,1);
+      cks("c791 missing-locale label is key",w.label.c_str(),"world_minimap_waypoint_label"); }
+    { dm::HoistedWaypoint h; /* never hoisted */
+      auto w=dm::waypointPlan(h,true,G::kTap);
+      ck("c791 unhoisted no walk",w.walk?1:0,0);
+      ck("c791 unhoisted invalid",w.reason==R::kInvalid?1:0,1); }
+    /* D-C791-4 counters/teardown */
+    { dm::Policy p;
+      auto a=p.labelFor(A::kForward,"Vorwarts");
+      ck("c791 policy ok label",a.valid?1:0,1);
+      auto b=p.labelFor((A)9,"x");
+      ck("c791 policy invalid label",b.valid?1:0,0);
+      auto h=dm::hoistWaypoint("Minikarte");
+      auto w=p.walkFor(h,false,G::kTap);
+      ck("c791 policy disconnected walk",w.walk?1:0,0);
+      ck("c791 ok counter",(long long)p.ok(),1);
+      ck("c791 invalid counter",(long long)p.invalid(),1);
+      ck("c791 disconnected counter",(long long)p.disconnected(),1);
+      cks("c791 resolve known",p.resolveKey("world_minimap_waypoint_label"),
+          "world_minimap_waypoint_label");
+      cks("c791 resolve unknown shows key",p.resolveKey("nope"),"nope");
+      cks("c791 status",p.status().c_str(),"shell.world.dpad_minimap_l10n_status");
+      p.teardown();
+      ck("c791 teardown flag",p.tornDown()?1:0,1);
+      ck("c791 teardown counters",(long long)(p.ok()+p.invalid()+p.disconnected()),0);
+      ck("c791 teardown refuses label",p.labelFor(A::kForward,"x").valid?1:0,0);
+      ck("c791 teardown refuses walk",p.walkFor(h,true,G::kTap).walk?1:0,0); }
+    cks("c791 object",dm::kStatusObjectName,"dpad_minimap_l10n_status");
+    cks("c791 status key",dm::kStatusKey,"shell.world.dpad_minimap_l10n_status");
+    cks("c791 reason ok",dm::reasonKey(R::kOk),"dpad_minimap_l10n_ok");
+    cks("c791 reason invalid",dm::reasonKey(R::kInvalid),"dpad_minimap_l10n_invalid");
+    cks("c791 reason disconnected",dm::reasonKey(R::kDisconnected),"dpad_minimap_l10n_disconnected");
+    int64_t v791 = 0;
+    ck("c791 abi const rc", lp_c791_dpadmap_constant(0,&v791), LP_OK);
+    ck("c791 abi const", (long long)v791, 3);
+    ck("c791 abi cycle rc", lp_c791_dpadmap_constant(1,&v791), LP_OK);
+    ck("c791 abi cycle", (long long)v791, 791);
+    ck("c791 abi decisions rc", lp_c791_dpadmap_constant(2,&v791), LP_OK);
+    ck("c791 abi decisions", (long long)v791, 4);
+    ck("c791 abi locales rc", lp_c791_dpadmap_constant(3,&v791), LP_OK);
+    ck("c791 abi locales", (long long)v791, 11);
+    ck("c791 abi bad", lp_c791_dpadmap_constant(99,&v791), LP_INVALID_ARGUMENT);
+    ck("c791 abi null", lp_c791_dpadmap_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str791 = nullptr;
+    ck("c791 abi string rc", lp_c791_dpadmap_string(2,&str791), LP_OK);
+    cks("c791 abi string val", str791, "dpad_minimap_l10n_status");
+    ck("c791 abi string bad", lp_c791_dpadmap_string(9,&str791), LP_INVALID_ARGUMENT);
+    int32_t dd791 = 0;
+    ck("c791 abi decision0 rc", lp_c791_dpadmap_decision(0,&dd791), LP_OK);
+    ck("c791 abi decision0", dd791, 1);
+    ck("c791 abi decision1 rc", lp_c791_dpadmap_decision(1,&dd791), LP_OK);
+    ck("c791 abi decision1", dd791, 1);
+    ck("c791 abi decision2 rc", lp_c791_dpadmap_decision(2,&dd791), LP_OK);
+    ck("c791 abi decision2", dd791, 1);
+    ck("c791 abi decision3 rc", lp_c791_dpadmap_decision(3,&dd791), LP_OK);
+    ck("c791 abi decision3", dd791, 1);
+    ck("c791 abi decision bad", lp_c791_dpadmap_decision(9,&dd791), LP_INVALID_ARGUMENT);
+    ck("c791 abi plan all", lp_c791_dpadmap_plan(1,1,1,1,1,1,1,1,1,1,&dd791), LP_OK);
+    ck("c791 abi plan all val", dd791, 1);
+    ck("c791 abi plan missing", lp_c791_dpadmap_plan(1,1,1,1,1,1,1,1,1,0,&dd791), LP_OK);
+    ck("c791 abi plan missing val", dd791, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
