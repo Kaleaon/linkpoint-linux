@@ -159,6 +159,7 @@
 #include "linkpoint_linux/ShapeCategoryL10nPolicy.h"
 #include "linkpoint_linux/DpadMinimapL10nPolicy.h"
 #include "linkpoint_linux/PrimFlagL10nPolicy.h"
+#include "linkpoint_linux/BugReportStatusL10nPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -21315,6 +21316,130 @@ int main() {
     ck("c792 abi plan all val", dd792, 1);
     ck("c792 abi plan missing", lp_c792_primflag_plan(1,1,1,1,1,1,1,1,1,0,&dd792), LP_OK);
     ck("c792 abi plan missing val", dd792, 0);
+  }
+  { /* c793 bug-report status notice l10n (Android 175d781e) */
+    namespace bs = linkpoint::bugstatus;
+    using N = bs::Notice; using R = bs::Reason;
+    ck("c793 ok793", bs::bugStatusOk793() ? 1 : 0, 1);
+    ck("c793 cycle", bs::kCycle, 793);
+    ck("c793 decisions", bs::kDecisions, 4);
+    ck("c793 keycount", bs::kKeyCount, 13);
+    ck("c793 new keys", bs::kNewKeyCount, 13);
+    ck("c793 locales", bs::kLocaleCount, 11);
+    ck("c793 surfaces", bs::kSurfaceCount, 1);
+    ck("c793 catalogue", bs::catalogueValid()?1:0,1);
+    const N ns793[13]={N::kEndpointCleared,N::kEndpointSaved,N::kCouldNotCreate,N::kGithubSceneCopied,N::kGithubPrefilled,N::kSavedFullDiagnostics,N::kSavedLocally,N::kSnapshotSuffix,N::kGithubFingerprintCopied,N::kGithubFingerprintMarkdown,N::kMeshScanned,N::kMeshScanCopied,N::kMeshScanGithubOpened};
+    const char* keys793[13]={"shell_bug_report_endpoint_cleared","shell_bug_report_endpoint_saved","shell_bug_report_could_not_create","shell_bug_report_opened_github_scene_copied","shell_bug_report_opened_github_prefilled","shell_bug_report_saved_full_diagnostics","shell_bug_report_saved_locally","shell_bug_report_snapshot_suffix","shell_bug_report_opened_github_fingerprint_copied","shell_bug_report_opened_github_fingerprint_markdown","shell_bug_report_mesh_scanned","shell_bug_report_mesh_scan_copied","shell_bug_report_mesh_scan_github_opened"};
+    const int argc793[13]={0,0,0,0,0,2,1,0,1,1,3,0,0};
+    for (int i=0;i<13;++i) {
+      auto* r=bs::rowFor(ns793[i]);
+      ck("c793 row known", r?1:0,1);
+      cks("c793 row key", r?r->key:"", keys793[i]);
+      ck("c793 row argc", r?r->argCount:-1, argc793[i]);
+      ck("c793 known key", bs::isKnownKey(keys793[i])?1:0,1);
+      ck("c793 stable prefix", r&&std::string(r->stableId).rfind("bug_report_status_",0)==0?1:0,1);
+    }
+    ck("c793 bad notice row", bs::rowFor((N)99)?1:0,0);
+    ck("c793 null key", bs::isKnownKey(nullptr)?1:0,0);
+    ck("c793 english not a key", bs::isKnownKey("Upload endpoint cleared.")?1:0,0);
+    /* D-C793-2 selection */
+    ck("c793 endpoint blank cleared", bs::endpointNotice(true,false), 0);
+    ck("c793 endpoint blank valid cleared", bs::endpointNotice(true,true), 0);
+    ck("c793 endpoint valid saved", bs::endpointNotice(false,true), 1);
+    ck("c793 endpoint invalid none", bs::endpointNotice(false,false), -1);
+    ck("c793 github truncated", bs::githubNotice(true), 3);
+    ck("c793 github prefilled", bs::githubNotice(false), 4);
+    ck("c793 saved full", bs::savedNotice(true), 5);
+    ck("c793 saved locally", bs::savedNotice(false), 6);
+    ck("c793 fingerprint copied", bs::fingerprintNotice(true), 8);
+    ck("c793 fingerprint markdown", bs::fingerprintNotice(false), 9);
+    cks("c793 snapshot arg present", bs::snapshotArg(true," + snapshot").c_str(), " + snapshot");
+    cks("c793 snapshot arg absent", bs::snapshotArg(false," + snapshot").c_str(), "");
+    /* D-C793-3 formatting */
+    { auto l=bs::formatNotice(N::kEndpointCleared,"  Endpunkt geloescht.  ",{});
+      cks("c793 resolved trimmed",l.text.c_str(),"Endpunkt geloescht.");
+      ck("c793 resolved valid",l.valid?1:0,1);
+      ck("c793 resolved no keyshown",l.keyShown?1:0,0);
+      cks("c793 resolved key",l.key,"shell_bug_report_endpoint_cleared"); }
+    { auto l=bs::formatNotice(N::kCouldNotCreate,"   ",{});
+      cks("c793 missing locale shows key",l.text.c_str(),"shell_bug_report_could_not_create");
+      ck("c793 missing keyshown",l.keyShown?1:0,1); }
+    { auto l=bs::formatNotice(N::kSavedFullDiagnostics,"Gespeichert (%1$d Objekte%2$s).",{"42",bs::snapshotArg(true," + snapshot")});
+      cks("c793 full diagnostics",l.text.c_str(),"Gespeichert (42 Objekte + snapshot).");
+      ck("c793 full valid",l.valid?1:0,1); }
+    { auto l=bs::formatNotice(N::kSavedLocally,"Lokal gespeichert%1$s.",{bs::snapshotArg(false," + snapshot")});
+      cks("c793 locally no snapshot",l.text.c_str(),"Lokal gespeichert."); }
+    { auto l=bs::formatNotice(N::kSavedLocally,"Lokal gespeichert%1$s.",{bs::snapshotArg(true," + snapshot")});
+      cks("c793 locally snapshot",l.text.c_str(),"Lokal gespeichert + snapshot."); }
+    { auto l=bs::formatNotice(N::kGithubFingerprintCopied,"Issue fuer %1$s.",{"abc123"});
+      cks("c793 fingerprint verbatim",l.text.c_str(),"Issue fuer abc123."); }
+    { auto l=bs::formatNotice(N::kMeshScanned,"Geprueft %1$d: %2$d markiert, %3$d ok.",{"10","2","8"});
+      cks("c793 mesh scanned",l.text.c_str(),"Geprueft 10: 2 markiert, 8 ok."); }
+    ck("c793 wrong argc invalid",bs::formatNotice(N::kMeshScanned,"%1$d",{"1"}).valid?1:0,0);
+    ck("c793 extra argc invalid",bs::formatNotice(N::kEndpointSaved,"x",{"1"}).valid?1:0,0);
+    ck("c793 template mismatch invalid",bs::formatNotice(N::kSavedLocally,"kein Platzhalter",{"x"}).valid?1:0,0);
+    ck("c793 bad notice invalid",bs::formatNotice((N)99,"x",{}).valid?1:0,0);
+    ck("c793 count zero ok",bs::countArgValid(0)?1:0,1);
+    ck("c793 count negative refused",bs::countArgValid(-1)?1:0,0);
+    ck("c793 fingerprint ok",bs::fingerprintValid("abc")?1:0,1);
+    ck("c793 fingerprint blank refused",bs::fingerprintValid("  ")?1:0,0);
+    /* D-C793-4 counters/teardown/verbatim */
+    { bs::Policy p;
+      auto a=p.noticeFor(N::kEndpointSaved,"Gespeichert.",{});
+      ck("c793 policy ok notice",a.valid?1:0,1);
+      auto b=p.noticeFor((N)99,"x",{});
+      ck("c793 policy invalid notice",b.valid?1:0,0);
+      auto v=p.createResult(true,"upload done","unused");
+      cks("c793 create verbatim",v.text.c_str(),"upload done");
+      ck("c793 create verbatim reason",v.reason==R::kVerbatim?1:0,1);
+      auto f=p.createResult(false,"","Konnte nicht erstellen.");
+      cks("c793 create failure key text",f.text.c_str(),"Konnte nicht erstellen.");
+      cks("c793 create failure key",f.key,"shell_bug_report_could_not_create");
+      ck("c793 ok counter",(long long)p.ok(),2);
+      ck("c793 invalid counter",(long long)p.invalid(),1);
+      ck("c793 verbatim counter",(long long)p.verbatim(),1);
+      cks("c793 resolve known",p.resolveKey("shell_bug_report_mesh_scanned"),"shell_bug_report_mesh_scanned");
+      cks("c793 resolve unknown shows key",p.resolveKey("nope"),"nope");
+      cks("c793 status",p.status().c_str(),"shell.bug_report.status_l10n_status");
+      p.teardown();
+      ck("c793 teardown flag",p.tornDown()?1:0,1);
+      ck("c793 teardown counters",(long long)(p.ok()+p.invalid()+p.verbatim()),0);
+      ck("c793 teardown refuses notice",p.noticeFor(N::kEndpointSaved,"x",{}).valid?1:0,0);
+      ck("c793 teardown refuses create",p.createResult(true,"x","y").valid?1:0,0); }
+    cks("c793 object",bs::kStatusObjectName,"bug_report_status_l10n_status");
+    cks("c793 status key",bs::kStatusKey,"shell.bug_report.status_l10n_status");
+    cks("c793 reason ok",bs::reasonKey(R::kOk),"bug_report_status_l10n_ok");
+    cks("c793 reason invalid",bs::reasonKey(R::kInvalid),"bug_report_status_l10n_invalid");
+    cks("c793 reason verbatim",bs::reasonKey(R::kVerbatim),"bug_report_status_l10n_verbatim");
+    int64_t v793 = 0;
+    ck("c793 abi const rc", lp_c793_bugstatus_constant(0,&v793), LP_OK);
+    ck("c793 abi const", (long long)v793, 13);
+    ck("c793 abi cycle rc", lp_c793_bugstatus_constant(1,&v793), LP_OK);
+    ck("c793 abi cycle", (long long)v793, 793);
+    ck("c793 abi decisions rc", lp_c793_bugstatus_constant(2,&v793), LP_OK);
+    ck("c793 abi decisions", (long long)v793, 4);
+    ck("c793 abi locales rc", lp_c793_bugstatus_constant(3,&v793), LP_OK);
+    ck("c793 abi locales", (long long)v793, 11);
+    ck("c793 abi bad", lp_c793_bugstatus_constant(99,&v793), LP_INVALID_ARGUMENT);
+    ck("c793 abi null", lp_c793_bugstatus_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str793 = nullptr;
+    ck("c793 abi string rc", lp_c793_bugstatus_string(2,&str793), LP_OK);
+    cks("c793 abi string val", str793, "bug_report_status_l10n_status");
+    ck("c793 abi string bad", lp_c793_bugstatus_string(9,&str793), LP_INVALID_ARGUMENT);
+    int32_t dd793 = 0;
+    ck("c793 abi decision0 rc", lp_c793_bugstatus_decision(0,&dd793), LP_OK);
+    ck("c793 abi decision0", dd793, 1);
+    ck("c793 abi decision1 rc", lp_c793_bugstatus_decision(1,&dd793), LP_OK);
+    ck("c793 abi decision1", dd793, 1);
+    ck("c793 abi decision2 rc", lp_c793_bugstatus_decision(2,&dd793), LP_OK);
+    ck("c793 abi decision2", dd793, 1);
+    ck("c793 abi decision3 rc", lp_c793_bugstatus_decision(3,&dd793), LP_OK);
+    ck("c793 abi decision3", dd793, 1);
+    ck("c793 abi decision bad", lp_c793_bugstatus_decision(9,&dd793), LP_INVALID_ARGUMENT);
+    ck("c793 abi plan all", lp_c793_bugstatus_plan(1,1,1,1,1,1,1,1,1,1,&dd793), LP_OK);
+    ck("c793 abi plan all val", dd793, 1);
+    ck("c793 abi plan missing", lp_c793_bugstatus_plan(1,1,1,1,1,1,1,1,1,0,&dd793), LP_OK);
+    ck("c793 abi plan missing val", dd793, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
