@@ -143,6 +143,7 @@
 #include "linkpoint_linux/FarTouchGatePolicy.h"
 #include "linkpoint_linux/RawTextureHandoffPolicy.h"
 #include "linkpoint_linux/RadialPieSlicePolicy.h"
+#include "linkpoint_linux/SamePositionBearingPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -18866,6 +18867,142 @@ int main() {
     ck("c771 abi plan all val", dd771, 1);
     ck("c771 abi plan missing", lp_c771_radialpie_plan(1,1,1,1,1,1,1,1,1,0,&dd771), LP_OK);
     ck("c771 abi plan missing val", dd771, 0);
+  }
+
+  { /* c772 same-position bearing unknown (Android 66bcaac7) */
+    namespace sb = linkpoint::sameposbearing;
+    ck("c772 ok772", sb::samePositionBearingOk772() ? 1 : 0, 1);
+    ck("c772 cycle", sb::kCycle, 772);
+    ck("c772 decisions", sb::kDecisions, 4);
+    ck("c772 summary sectors", sb::kSummarySectorCount, 8);
+    ck("c772 detail sectors", sb::kDetailSectorCount, 16);
+    cks("c772 objectName", sb::kStatusObjectName, "same_position_bearing_status");
+    cks("c772 statusKey", sb::kStatusKey, "shell.social.same_position_bearing_status");
+    cks("c772 north key", sb::kSummaryKeys[0], "social_radar_compass_north");
+    cks("c772 detail nne key", sb::kDetailKeys[1], "social_radar_compass_north_north_east");
+    /* D-C772-1 zero unknown both sites, every sign of zero */
+    for (double zx : {0.0, -0.0}) for (double zy : {0.0, -0.0}) {
+      ck("c772 zero summary none", sb::summarySector(zx,zy).has_value()?1:0, 0);
+      ck("c772 zero detail none", sb::detailSector(zx,zy).has_value()?1:0, 0);
+      ck("c772 zero reason", (int)sb::reasonFor(zx,zy), (int)sb::Reason::kSamePosition);
+      ck("c772 zero summary key none", sb::summaryKey(zx,zy).has_value()?1:0, 0);
+      ck("c772 zero detail key none", sb::detailKey(zx,zy).has_value()?1:0, 0); }
+    /* D-C772-2 non-finite unknown, distinct reason */
+    const double nan772 = std::numeric_limits<double>::quiet_NaN();
+    const double inf772 = std::numeric_limits<double>::infinity();
+    for (auto pr : {std::pair<double,double>{nan772,1.0},{1.0,nan772},
+                    {inf772,1.0},{1.0,-inf772},{nan772,nan772}}) {
+      ck("c772 nonfinite summary none", sb::summarySector(pr.first,pr.second).has_value()?1:0, 0);
+      ck("c772 nonfinite detail none", sb::detailSector(pr.first,pr.second).has_value()?1:0, 0);
+      ck("c772 nonfinite reason", (int)sb::reasonFor(pr.first,pr.second), (int)sb::Reason::kNonFinite); }
+    /* genuine directions unchanged, 8-point */
+    { const double dirs[8][2]={{0,1},{1,1},{1,0},{1,-1},{0,-1},{-1,-1},{-1,0},{-1,1}};
+      for (int i=0;i<8;i++) {
+        ck("c772 summary sector", sb::summarySector(dirs[i][0],dirs[i][1]).value_or(-1), i);
+        cks("c772 summary key", sb::summaryKey(dirs[i][0],dirs[i][1]).value_or(""), sb::kSummaryKeys[i]); } }
+    /* genuine directions unchanged, 16-point */
+    for (int i=0;i<16;i++) {
+      const double rad = i*22.5*3.14159265358979323846/180.0;
+      const double dx = std::sin(rad), dy = std::cos(rad);
+      ck("c772 detail sector", sb::detailSector(dx,dy).value_or(-1), i);
+      cks("c772 detail key", sb::detailKey(dx,dy).value_or(""), sb::kDetailKeys[i]); }
+    /* tiny nonzero is a real bearing, no dead-zone */
+    ck("c772 tiny east", sb::summarySector(1e-12,0.0).value_or(-1), 2);
+    ck("c772 tiny north", sb::summarySector(0.0,1e-12).value_or(-1), 0);
+    ck("c772 tiny west", sb::summarySector(-1e-12,0.0).value_or(-1), 6);
+    ck("c772 tiny detail east", sb::detailSector(1e-12,0.0).value_or(-1), 4);
+    ck("c772 tiny reason known", (int)sb::reasonFor(1e-12,0.0), (int)sb::Reason::kKnown);
+    /* sector boundaries unchanged */
+    auto at772 = [](double deg){ const double r=deg*3.14159265358979323846/180.0;
+      return std::pair<double,double>{std::sin(r),std::cos(r)}; };
+    ck("c772 summary 22.4 north", sb::summarySector(at772(22.4).first,at772(22.4).second).value_or(-1), 0);
+    ck("c772 summary 22.6 northeast", sb::summarySector(at772(22.6).first,at772(22.6).second).value_or(-1), 1);
+    ck("c772 detail 11.2 north", sb::detailSector(at772(11.2).first,at772(11.2).second).value_or(-1), 0);
+    ck("c772 detail 11.3 nne", sb::detailSector(at772(11.3).first,at772(11.3).second).value_or(-1), 1);
+    /* D-C772-3 summary presentation */
+    { auto s=sb::summary(0.0,1.0);
+      ck("c772 summary known", s.hasBearing?1:0, 1);
+      cks("c772 summary known key", s.key, "social_radar_compass_north");
+      ck("c772 summary nested arg", s.nestedKeyArg?1:0, 1);
+      ck("c772 summary arg count", s.bearingArgCount, 1);
+      ck("c772 summary known reason", (int)s.reason, (int)sb::Reason::kKnown); }
+    { auto s=sb::summary(0.0,0.0);
+      ck("c772 summary zero no bearing", s.hasBearing?1:0, 0);
+      ck("c772 summary zero no key", s.key==nullptr?1:0, 1);
+      ck("c772 summary zero no arg", s.bearingArgCount, 0);
+      ck("c772 summary zero not nested", s.nestedKeyArg?1:0, 0);
+      ck("c772 summary zero reason", (int)s.reason, (int)sb::Reason::kSamePosition); }
+    { auto s=sb::summary(nan772,1.0);
+      ck("c772 summary nan no bearing", s.hasBearing?1:0, 0);
+      ck("c772 summary nan no arg", s.bearingArgCount, 0);
+      ck("c772 summary nan reason", (int)s.reason, (int)sb::Reason::kNonFinite); }
+    /* D-C772-3 detail presentation + roles */
+    { auto d=sb::detail(1.0,0.0,false,false,false);
+      ck("c772 detail known", d.showBearing?1:0, 1);
+      cks("c772 detail east key", d.bearing, "social_radar_compass_east");
+      ck("c772 detail separator", d.separator?1:0, 1);
+      ck("c772 detail arg count", d.bearingArgCount, 1);
+      cks("c772 detail resident role", d.role, sb::kRoleResidentKey); }
+    { auto d=sb::detail(0.0,0.0,false,true,false);
+      ck("c772 detail zero no bearing", d.showBearing?1:0, 0);
+      ck("c772 detail zero no separator", d.separator?1:0, 0);
+      ck("c772 detail zero no arg", d.bearingArgCount, 0);
+      cks("c772 detail zero friend role", d.role, sb::kRoleFriendKey);
+      ck("c772 detail zero reason", (int)d.reason, (int)sb::Reason::kSamePosition); }
+    { auto d=sb::detail(0.0,1.0,true,true,false);
+      cks("c772 detail blocked wins role", d.role, sb::kRoleBlockedKey);
+      ck("c772 detail blocked still bearing", d.showBearing?1:0, 1); }
+    { auto d=sb::detail(0.0,1.0,false,false,true);
+      ck("c772 detail hidden no bearing", d.showBearing?1:0, 0);
+      ck("c772 detail hidden reason", (int)d.reason, (int)sb::Reason::kHiddenLocation);
+      cks("c772 detail hidden role", d.role, sb::kRoleResidentKey); }
+    { auto d=sb::detail(0.0,0.0,false,false,true);
+      ck("c772 detail hidden beats zero reason", (int)d.reason, (int)sb::Reason::kHiddenLocation); }
+    /* D-C772-4 policy counters + teardown */
+    { sb::Policy p;
+      auto s=p.resolveSummary(0.0,1.0);
+      ck("c772 policy known bearing", s.hasBearing?1:0, 1);
+      p.resolveSummary(0.0,0.0);
+      p.resolveDetail(nan772,1.0,false,false,false);
+      p.resolveDetail(0.0,1.0,false,false,true);
+      ck("c772 counter known", (long long)p.known(), 1);
+      ck("c772 counter same", (long long)p.samePosition(), 1);
+      ck("c772 counter unknown", (long long)p.unknown(), 1);
+      cks("c772 status live", p.status().c_str(), sb::kStatusKey);
+      p.teardown();
+      ck("c772 torn down", p.tornDown()?1:0, 1);
+      cks("c772 status torn", p.status().c_str(), "torn_down");
+      ck("c772 teardown counters", (long long)(p.known()+p.samePosition()+p.unknown()), 0);
+      auto d=p.resolveSummary(0.0,1.0);
+      ck("c772 teardown refuses bearing", d.hasBearing?1:0, 0);
+      ck("c772 teardown no arg", d.bearingArgCount, 0);
+      auto dd=p.resolveDetail(0.0,1.0,false,true,false);
+      ck("c772 teardown detail refuses", dd.showBearing?1:0, 0);
+      cks("c772 teardown detail role", dd.role, sb::kRoleFriendKey); }
+    int64_t v772=0;
+    ck("c772 abi const rc", lp_c772_sameposbearing_constant(0,&v772), LP_OK);
+    ck("c772 abi const", (long long)v772, 1);
+    ck("c772 abi cycle rc", lp_c772_sameposbearing_constant(1,&v772), LP_OK);
+    ck("c772 abi cycle", (long long)v772, 772);
+    ck("c772 abi decisions rc", lp_c772_sameposbearing_constant(2,&v772), LP_OK);
+    ck("c772 abi decisions", (long long)v772, 4);
+    ck("c772 abi sectors rc", lp_c772_sameposbearing_constant(3,&v772), LP_OK);
+    ck("c772 abi sectors", (long long)v772, 8);
+    ck("c772 abi bad", lp_c772_sameposbearing_constant(99,&v772), LP_INVALID_ARGUMENT);
+    ck("c772 abi null", lp_c772_sameposbearing_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str772=nullptr;
+    ck("c772 abi string rc", lp_c772_sameposbearing_string(2,&str772), LP_OK);
+    cks("c772 abi string val", str772, "same_position_bearing_status");
+    ck("c772 abi string bad", lp_c772_sameposbearing_string(9,&str772), LP_INVALID_ARGUMENT);
+    int32_t dd772=0;
+    for (int k=0;k<4;k++) {
+      ck("c772 abi decision rc", lp_c772_sameposbearing_decision(k,&dd772), LP_OK);
+      ck("c772 abi decision", dd772, 1); }
+    ck("c772 abi decision bad", lp_c772_sameposbearing_decision(9,&dd772), LP_INVALID_ARGUMENT);
+    ck("c772 abi plan all", lp_c772_sameposbearing_plan(1,1,1,1,1,1,1,1,1,1,&dd772), LP_OK);
+    ck("c772 abi plan all val", dd772, 1);
+    ck("c772 abi plan missing", lp_c772_sameposbearing_plan(1,1,1,1,1,1,1,1,1,0,&dd772), LP_OK);
+    ck("c772 abi plan missing val", dd772, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
