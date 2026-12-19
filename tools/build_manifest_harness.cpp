@@ -146,6 +146,7 @@
 #include "linkpoint_linux/SamePositionBearingPolicy.h"
 #include "linkpoint_linux/GroupBanAccessPolicy.h"
 #include "linkpoint_linux/SoftwareShadowGatePolicy.h"
+#include "linkpoint_linux/OffscreenPassGatePolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -19283,6 +19284,193 @@ int main() {
     ck("c774 abi plan all val", dd774, 1);
     ck("c774 abi plan missing", lp_c774_softshadow_plan(1,1,1,1,1,1,1,1,1,0,&dd774), LP_OK);
     ck("c774 abi plan missing val", dd774, 0);
+  }
+  { /* c775 software-GLES offscreen-pass gate (Android 29484160) */
+    namespace op = linkpoint::offscreen;
+    ck("c775 ok775", op::offscreenPassGateOk775() ? 1 : 0, 1);
+    ck("c775 cycle", op::kCycle, 775);
+    ck("c775 decisions", op::kDecisions, 4);
+    ck("c775 pass count", op::kOffscreenPassCount, 5);
+    cks("c775 objectName", op::kStatusObjectName, "offscreen_pass_gate_status");
+    cks("c775 statusKey", op::kStatusKey, "shell.render.offscreen_pass_gate_status");
+    cks("c775 non-gles key", op::kNonGlesKey, "offscreen_pass_non_gles_backend");
+    cks("c775 real key", op::kRealGlesKey, "offscreen_pass_real_gles");
+    cks("c775 software key", op::kSoftwareGlesKey, "offscreen_pass_software_gles_off");
+    cks("c775 user-off key", op::kUserOffKey, "offscreen_pass_user_ibl_off");
+    /* D-C775-1 support: non-GLES never consults classifier */
+    ck("c775 vulkan lavapipe supported", op::postProcessingSupported(op::Backend::kVulkan, "lavapipe") ? 1 : 0, 1);
+    ck("c775 vulkan swiftshader supported", op::postProcessingSupported(op::Backend::kVulkan, "SwiftShader") ? 1 : 0, 1);
+    ck("c775 other backend supported", op::postProcessingSupported(op::Backend::kOther, "llvmpipe") ? 1 : 0, 1);
+    ck("c775 gles swiftshader unsupported", op::postProcessingSupported(op::Backend::kOpenGlEs, "Android Emulator OpenGL ES Translator (Google SwiftShader)") ? 1 : 0, 0);
+    ck("c775 gles llvmpipe unsupported", op::postProcessingSupported(op::Backend::kOpenGlEs, "llvmpipe (LLVM 17)") ? 1 : 0, 0);
+    ck("c775 gles lavapipe unsupported", op::postProcessingSupported(op::Backend::kOpenGlEs, "Lavapipe") ? 1 : 0, 0);
+    ck("c775 gles emulator unsupported", op::postProcessingSupported(op::Backend::kOpenGlEs, "Android Emulator") ? 1 : 0, 0);
+    ck("c775 gles real supported", op::postProcessingSupported(op::Backend::kOpenGlEs, "Adreno (TM) 740") ? 1 : 0, 1);
+    ck("c775 gles blank supported", op::postProcessingSupported(op::Backend::kOpenGlEs, "") ? 1 : 0, 1);
+    ck("c775 gles unknown supported", op::postProcessingSupported(op::Backend::kOpenGlEs, "unknown") ? 1 : 0, 1);
+    ck("c775 gles ranchu build unsupported", op::postProcessingSupported(op::Backend::kOpenGlEs, "", "", "", "ranchu") ? 1 : 0, 0);
+    ck("c775 gles goldfish build unsupported", op::postProcessingSupported(op::Backend::kOpenGlEs, "", "", "", "goldfish") ? 1 : 0, 0);
+    ck("c775 vulkan ranchu supported", op::postProcessingSupported(op::Backend::kVulkan, "", "", "", "ranchu") ? 1 : 0, 1);
+    /* effective toggle truth table */
+    ck("c775 eff on supported", op::effectiveDynamicSkyIbl(true, true) ? 1 : 0, 1);
+    ck("c775 eff on unsupported", op::effectiveDynamicSkyIbl(true, false) ? 1 : 0, 0);
+    ck("c775 eff off supported", op::effectiveDynamicSkyIbl(false, true) ? 1 : 0, 0);
+    ck("c775 eff off unsupported", op::effectiveDynamicSkyIbl(false, false) ? 1 : 0, 0);
+    /* reasons distinct, software outranks user-off */
+    ck("c775 reason vulkan", (int)op::reasonFor(true, op::Backend::kVulkan, "lavapipe"), (int)op::Reason::kNonGlesBackend);
+    ck("c775 reason real", (int)op::reasonFor(true, op::Backend::kOpenGlEs, "Adreno"), (int)op::Reason::kRealGles);
+    ck("c775 reason software", (int)op::reasonFor(true, op::Backend::kOpenGlEs, "llvmpipe"), (int)op::Reason::kSoftwareGles);
+    ck("c775 reason user off vulkan", (int)op::reasonFor(false, op::Backend::kVulkan, ""), (int)op::Reason::kUserOff);
+    ck("c775 reason user off real", (int)op::reasonFor(false, op::Backend::kOpenGlEs, "Adreno"), (int)op::Reason::kUserOff);
+    ck("c775 reason software user off", (int)op::reasonFor(false, op::Backend::kOpenGlEs, "SwiftShader"), (int)op::Reason::kSoftwareGles);
+    cks("c775 reasonKey non-gles", op::reasonKey(op::Reason::kNonGlesBackend), op::kNonGlesKey);
+    cks("c775 reasonKey real", op::reasonKey(op::Reason::kRealGles), op::kRealGlesKey);
+    cks("c775 reasonKey software", op::reasonKey(op::Reason::kSoftwareGles), op::kSoftwareGlesKey);
+    cks("c775 reasonKey user", op::reasonKey(op::Reason::kUserOff), op::kUserOffKey);
+    /* D-C775-2 effective-toggle consumers */
+    ck("c775 reflections eff power", op::applyReadyReflections(true, true) ? 1 : 0, 1);
+    ck("c775 reflections eff no power", op::applyReadyReflections(true, false) ? 1 : 0, 0);
+    ck("c775 reflections no eff power", op::applyReadyReflections(false, true) ? 1 : 0, 0);
+    ck("c775 probe eff base", op::allowLocalProbe(true, true) ? 1 : 0, 1);
+    ck("c775 probe eff no base", op::allowLocalProbe(true, false) ? 1 : 0, 0);
+    ck("c775 probe no eff base", op::allowLocalProbe(false, true) ? 1 : 0, 0);
+    ck("c775 probe release no eff", op::releaseLocalProbeTargets(false, false) ? 1 : 0, 1);
+    ck("c775 probe release eff base", op::releaseLocalProbeTargets(true, true) ? 1 : 0, 1);
+    ck("c775 probe keep eff", op::releaseLocalProbeTargets(true, false) ? 1 : 0, 0);
+    ck("c775 ambiance updated eff", op::applyLocalProbeAmbiance(true, true) ? 1 : 0, 1);
+    ck("c775 ambiance updated no eff", op::applyLocalProbeAmbiance(true, false) ? 1 : 0, 0);
+    ck("c775 ambiance no update eff", op::applyLocalProbeAmbiance(false, true) ? 1 : 0, 0);
+    /* D-C775-3 refraction/mirror + effective detail */
+    ck("c775 moderate balanced eff3", op::moderateLoad(true, 3) ? 1 : 0, 1);
+    ck("c775 moderate eff1", op::moderateLoad(false, 1) ? 1 : 0, 1);
+    ck("c775 moderate eff0 gated", op::moderateLoad(false, 0) ? 1 : 0, 1);
+    ck("c775 not moderate eff2", op::moderateLoad(false, 2) ? 1 : 0, 0);
+    ck("c775 not moderate eff3", op::moderateLoad(false, 3) ? 1 : 0, 0);
+    ck("c775 refraction detail picked2 unsupported", op::refractionShadowDetail(2, false), 0);
+    ck("c775 refraction detail picked3 unsupported", op::refractionShadowDetail(3, false), 0);
+    ck("c775 refraction detail picked2 supported", op::refractionShadowDetail(2, true), 2);
+    ck("c775 refraction detail picked0 supported", op::refractionShadowDetail(0, true), 0);
+    ck("c775 mono supported base", op::runMonoRefraction(true, true, true, true) ? 1 : 0, 1);
+    ck("c775 mono unsupported base", op::runMonoRefraction(false, true, true, true) ? 1 : 0, 0);
+    ck("c775 mono supported no base", op::runMonoRefraction(true, false, true, true) ? 1 : 0, 0);
+    ck("c775 mono no viewport", op::runMonoRefraction(true, true, false, true) ? 1 : 0, 0);
+    ck("c775 mono water hidden", op::runMonoRefraction(true, true, true, false) ? 1 : 0, 0);
+    ck("c775 stereo supported base", op::runStereoRefraction(true, true) ? 1 : 0, 1);
+    ck("c775 stereo unsupported base", op::runStereoRefraction(false, true) ? 1 : 0, 0);
+    ck("c775 stereo supported no base", op::runStereoRefraction(true, false) ? 1 : 0, 0);
+    ck("c775 mirror supported base", op::runPlanarMirror(true, true) ? 1 : 0, 1);
+    ck("c775 mirror unsupported base", op::runPlanarMirror(false, true) ? 1 : 0, 0);
+    ck("c775 mirror supported no base", op::runPlanarMirror(true, false) ? 1 : 0, 0);
+    /* full plan: software GLES, everything off, fallbacks stand */
+    { auto p = op::plan(op::Backend::kOpenGlEs, "Google SwiftShader", true, 2);
+      ck("c775 plan soft supported", p.supported ? 1 : 0, 0);
+      ck("c775 plan soft eff", p.effectiveIbl ? 1 : 0, 0);
+      ck("c775 plan soft reflections", p.reflectionsRebuild ? 1 : 0, 0);
+      ck("c775 plan soft ggx", p.ggxPrefilter ? 1 : 0, 0);
+      ck("c775 plan soft probe", p.localProbeCapture ? 1 : 0, 0);
+      ck("c775 plan soft probe release", p.releaseLocalProbe ? 1 : 0, 1);
+      ck("c775 plan soft ambiance", p.localProbeAmbiance ? 1 : 0, 0);
+      ck("c775 plan soft env sync eff not raw", p.envSyncIbl ? 1 : 0, 0);
+      ck("c775 plan soft stats eff not raw", p.statsIbl ? 1 : 0, 0);
+      ck("c775 plan soft mono", p.monoRefraction ? 1 : 0, 0);
+      ck("c775 plan soft stereo", p.stereoRefraction ? 1 : 0, 0);
+      ck("c775 plan soft mirror", p.planarMirror ? 1 : 0, 0);
+      ck("c775 plan soft refraction detail eff0", p.refractionDetail, 0);
+      ck("c775 plan soft moderate", p.moderate ? 1 : 0, 1);
+      ck("c775 plan soft flat skybox", p.flatSkybox ? 1 : 0, 1);
+      ck("c775 plan soft ambient", p.ambientLighting ? 1 : 0, 1);
+      ck("c775 plan soft analytic water", p.analyticWater ? 1 : 0, 1);
+      ck("c775 plan soft reason", (int)p.reason, (int)op::Reason::kSoftwareGles);
+      cks("c775 plan soft key", p.key, op::kSoftwareGlesKey); }
+    /* full plan: Vulkan lavapipe keeps every pass */
+    { auto p = op::plan(op::Backend::kVulkan, "lavapipe", true, 2);
+      ck("c775 plan vulkan supported", p.supported ? 1 : 0, 1);
+      ck("c775 plan vulkan eff", p.effectiveIbl ? 1 : 0, 1);
+      ck("c775 plan vulkan reflections", p.reflectionsRebuild ? 1 : 0, 1);
+      ck("c775 plan vulkan ggx", p.ggxPrefilter ? 1 : 0, 1);
+      ck("c775 plan vulkan probe", p.localProbeCapture ? 1 : 0, 1);
+      ck("c775 plan vulkan probe keep", p.releaseLocalProbe ? 1 : 0, 0);
+      ck("c775 plan vulkan env sync", p.envSyncIbl ? 1 : 0, 1);
+      ck("c775 plan vulkan stats", p.statsIbl ? 1 : 0, 1);
+      ck("c775 plan vulkan mono", p.monoRefraction ? 1 : 0, 1);
+      ck("c775 plan vulkan stereo", p.stereoRefraction ? 1 : 0, 1);
+      ck("c775 plan vulkan mirror", p.planarMirror ? 1 : 0, 1);
+      ck("c775 plan vulkan detail picked", p.refractionDetail, 2);
+      ck("c775 plan vulkan not moderate", p.moderate ? 1 : 0, 0);
+      cks("c775 plan vulkan key", p.key, op::kNonGlesKey); }
+    /* real GLES user-off: IBL off, refraction/mirror still allowed */
+    { auto p = op::plan(op::Backend::kOpenGlEs, "Adreno 740", false, 3);
+      ck("c775 plan useroff supported", p.supported ? 1 : 0, 1);
+      ck("c775 plan useroff eff", p.effectiveIbl ? 1 : 0, 0);
+      ck("c775 plan useroff reflections", p.reflectionsRebuild ? 1 : 0, 0);
+      ck("c775 plan useroff probe", p.localProbeCapture ? 1 : 0, 0);
+      ck("c775 plan useroff probe release", p.releaseLocalProbe ? 1 : 0, 1);
+      ck("c775 plan useroff mono still", p.monoRefraction ? 1 : 0, 1);
+      ck("c775 plan useroff mirror still", p.planarMirror ? 1 : 0, 1);
+      ck("c775 plan useroff detail picked3", p.refractionDetail, 3);
+      cks("c775 plan useroff key", p.key, op::kUserOffKey); }
+    /* power/base allowances still bind on supported */
+    { auto p = op::plan(op::Backend::kVulkan, "", true, 2, false, false, false, true, false, true, true, false, true);
+      ck("c775 plan power reflections off", p.reflectionsRebuild ? 1 : 0, 0);
+      ck("c775 plan base probe off", p.localProbeCapture ? 1 : 0, 0);
+      ck("c775 plan ambiance eff on", p.localProbeAmbiance ? 1 : 0, 1);
+      ck("c775 plan base mono off", p.monoRefraction ? 1 : 0, 0);
+      ck("c775 plan base mirror off", p.planarMirror ? 1 : 0, 0);
+      ck("c775 plan balanced moderate", p.moderate ? 1 : 0, 1); }
+    /* D-C775-4 counters + teardown fail fallback-only */
+    { op::Policy p;
+      ck("c775 policy vulkan", p.resolve(op::Backend::kVulkan, "lavapipe", true, 2).supported ? 1 : 0, 1);
+      ck("c775 policy real", p.resolve(op::Backend::kOpenGlEs, "Adreno", true, 2).supported ? 1 : 0, 1);
+      ck("c775 policy software", p.resolve(op::Backend::kOpenGlEs, "llvmpipe", true, 2).supported ? 1 : 0, 0);
+      ck("c775 policy user off", p.resolve(op::Backend::kVulkan, "", false, 2).effectiveIbl ? 1 : 0, 0);
+      ck("c775 counter non-gles", (long long)p.nonGles(), 1);
+      ck("c775 counter real", (long long)p.realGles(), 1);
+      ck("c775 counter software", (long long)p.software(), 1);
+      ck("c775 counter user off", (long long)p.userOff(), 1);
+      cks("c775 status live", p.status().c_str(), op::kStatusKey);
+      p.teardown();
+      ck("c775 torn down", p.tornDown() ? 1 : 0, 1);
+      cks("c775 status torn", p.status().c_str(), "torn_down");
+      ck("c775 teardown counters", (long long)(p.nonGles()+p.realGles()+p.software()+p.userOff()), 0);
+      auto d = p.resolve(op::Backend::kVulkan, "", true, 3);
+      ck("c775 teardown unsupported", d.supported ? 1 : 0, 0);
+      ck("c775 teardown eff off", d.effectiveIbl ? 1 : 0, 0);
+      ck("c775 teardown reflections off", d.reflectionsRebuild ? 1 : 0, 0);
+      ck("c775 teardown probe off", d.localProbeCapture ? 1 : 0, 0);
+      ck("c775 teardown mono off", d.monoRefraction ? 1 : 0, 0);
+      ck("c775 teardown stereo off", d.stereoRefraction ? 1 : 0, 0);
+      ck("c775 teardown mirror off", d.planarMirror ? 1 : 0, 0);
+      ck("c775 teardown analytic water", d.analyticWater ? 1 : 0, 1);
+      cks("c775 teardown key", d.key, op::kSoftwareGlesKey); }
+    int64_t v775 = 0;
+    ck("c775 abi const rc", lp_c775_offscreen_constant(0,&v775), LP_OK);
+    ck("c775 abi const", (long long)v775, 1);
+    ck("c775 abi cycle rc", lp_c775_offscreen_constant(1,&v775), LP_OK);
+    ck("c775 abi cycle", (long long)v775, 775);
+    ck("c775 abi decisions rc", lp_c775_offscreen_constant(2,&v775), LP_OK);
+    ck("c775 abi decisions", (long long)v775, 4);
+    ck("c775 abi passes rc", lp_c775_offscreen_constant(3,&v775), LP_OK);
+    ck("c775 abi passes", (long long)v775, 5);
+    ck("c775 abi bad", lp_c775_offscreen_constant(99,&v775), LP_INVALID_ARGUMENT);
+    ck("c775 abi null", lp_c775_offscreen_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str775 = nullptr;
+    ck("c775 abi string rc", lp_c775_offscreen_string(2,&str775), LP_OK);
+    cks("c775 abi string val", str775, "offscreen_pass_gate_status");
+    ck("c775 abi string bad", lp_c775_offscreen_string(9,&str775), LP_INVALID_ARGUMENT);
+    int32_t dd775 = 0;
+    ck("c775 abi decision0 rc", lp_c775_offscreen_decision(0,&dd775), LP_OK);
+    ck("c775 abi decision0", dd775, 1);
+    ck("c775 abi decision1 rc", lp_c775_offscreen_decision(1,&dd775), LP_OK);
+    ck("c775 abi decision1", dd775, 1);
+    ck("c775 abi decision2 rc", lp_c775_offscreen_decision(2,&dd775), LP_OK);
+    ck("c775 abi decision2", dd775, 1);
+    ck("c775 abi decision3 rc", lp_c775_offscreen_decision(3,&dd775), LP_OK);
+    ck("c775 abi decision3", dd775, 1);
+    ck("c775 abi decision bad", lp_c775_offscreen_decision(9,&dd775), LP_INVALID_ARGUMENT);
+    ck("c775 abi plan all", lp_c775_offscreen_plan(1,1,1,1,1,1,1,1,1,1,&dd775), LP_OK);
+    ck("c775 abi plan all val", dd775, 1);
+    ck("c775 abi plan missing", lp_c775_offscreen_plan(1,1,1,1,1,1,1,1,1,0,&dd775), LP_OK);
+    ck("c775 abi plan missing val", dd775, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
