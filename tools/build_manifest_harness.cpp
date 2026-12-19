@@ -147,6 +147,7 @@
 #include "linkpoint_linux/GroupBanAccessPolicy.h"
 #include "linkpoint_linux/SoftwareShadowGatePolicy.h"
 #include "linkpoint_linux/OffscreenPassGatePolicy.h"
+#include "linkpoint_linux/SkinningInstancingGatePolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -19471,6 +19472,187 @@ int main() {
     ck("c775 abi plan all val", dd775, 1);
     ck("c775 abi plan missing", lp_c775_offscreen_plan(1,1,1,1,1,1,1,1,1,0,&dd775), LP_OK);
     ck("c775 abi plan missing val", dd775, 0);
+  }
+  { /* c776 software-GLES skinning+instancing gate (Android 22b809a7) */
+    namespace si = linkpoint::skininst;
+    ck("c776 ok776", si::skinningInstancingGateOk776() ? 1 : 0, 1);
+    ck("c776 cycle", si::kCycle, 776);
+    ck("c776 decisions", si::kDecisions, 4);
+    ck("c776 uniform cap", si::kUniformVectorCap, 256);
+    ck("c776 max bones", si::kMaxOpaqueBones, 255);
+    cks("c776 objectName", si::kStatusObjectName, "skinning_instancing_gate_status");
+    cks("c776 statusKey", si::kStatusKey, "shell.render.skinning_instancing_gate_status");
+    cks("c776 non-gles key", si::kNonGlesKey, "skinning_instancing_non_gles_backend");
+    cks("c776 real key", si::kRealGlesKey, "skinning_instancing_real_gles");
+    cks("c776 software key", si::kSoftwareGlesKey, "skinning_instancing_software_gles_off");
+    cks("c776 user-off key", si::kUserOffKey, "skinning_instancing_user_skinning_off");
+    /* D-C776-1 support both gates */
+    ck("c776 skin vulkan lavapipe", si::hardwareSkinningSupported(si::Backend::kVulkan, "lavapipe") ? 1 : 0, 1);
+    ck("c776 skin vulkan swiftshader", si::hardwareSkinningSupported(si::Backend::kVulkan, "SwiftShader") ? 1 : 0, 1);
+    ck("c776 skin other llvmpipe", si::hardwareSkinningSupported(si::Backend::kOther, "llvmpipe") ? 1 : 0, 1);
+    ck("c776 skin gles swiftshader off", si::hardwareSkinningSupported(si::Backend::kOpenGlEs, "Android Emulator OpenGL ES Translator (Google SwiftShader)") ? 1 : 0, 0);
+    ck("c776 skin gles llvmpipe off", si::hardwareSkinningSupported(si::Backend::kOpenGlEs, "llvmpipe (LLVM 17)") ? 1 : 0, 0);
+    ck("c776 skin gles lavapipe off", si::hardwareSkinningSupported(si::Backend::kOpenGlEs, "Lavapipe") ? 1 : 0, 0);
+    ck("c776 skin gles emulator off", si::hardwareSkinningSupported(si::Backend::kOpenGlEs, "Android Emulator") ? 1 : 0, 0);
+    ck("c776 skin gles real", si::hardwareSkinningSupported(si::Backend::kOpenGlEs, "Adreno (TM) 740") ? 1 : 0, 1);
+    ck("c776 skin gles blank", si::hardwareSkinningSupported(si::Backend::kOpenGlEs, "") ? 1 : 0, 1);
+    ck("c776 skin gles unknown", si::hardwareSkinningSupported(si::Backend::kOpenGlEs, "unknown") ? 1 : 0, 1);
+    ck("c776 skin ranchu off", si::hardwareSkinningSupported(si::Backend::kOpenGlEs, "", "", "", "ranchu") ? 1 : 0, 0);
+    ck("c776 inst vulkan lavapipe", si::staticInstancingSupported(si::Backend::kVulkan, "lavapipe") ? 1 : 0, 1);
+    ck("c776 inst gles swiftshader off", si::staticInstancingSupported(si::Backend::kOpenGlEs, "SwiftShader") ? 1 : 0, 0);
+    ck("c776 inst gles llvmpipe off", si::staticInstancingSupported(si::Backend::kOpenGlEs, "llvmpipe") ? 1 : 0, 0);
+    ck("c776 inst gles real", si::staticInstancingSupported(si::Backend::kOpenGlEs, "Mali-G710") ? 1 : 0, 1);
+    ck("c776 inst gles blank", si::staticInstancingSupported(si::Backend::kOpenGlEs, "") ? 1 : 0, 1);
+    ck("c776 inst goldfish off", si::staticInstancingSupported(si::Backend::kOpenGlEs, "", "", "", "goldfish") ? 1 : 0, 0);
+    ck("c776 inst vulkan goldfish", si::staticInstancingSupported(si::Backend::kVulkan, "", "", "", "goldfish") ? 1 : 0, 1);
+    /* D-C776-2 effective toggle */
+    ck("c776 eff on supported", si::effectiveGpuSkinningEnabled(true, true) ? 1 : 0, 1);
+    ck("c776 eff on unsupported", si::effectiveGpuSkinningEnabled(true, false) ? 1 : 0, 0);
+    ck("c776 eff off supported", si::effectiveGpuSkinningEnabled(false, true) ? 1 : 0, 0);
+    ck("c776 eff off unsupported", si::effectiveGpuSkinningEnabled(false, false) ? 1 : 0, 0);
+    /* opaque rule Android exact */
+    ck("c776 opaque ok", si::canUseOpaqueGpuSkinning(true, true, true, false, 26, true, false) ? 1 : 0, 1);
+    ck("c776 opaque unsupported", si::canUseOpaqueGpuSkinning(true, false, true, false, 26, true, false) ? 1 : 0, 0);
+    ck("c776 opaque user off", si::canUseOpaqueGpuSkinning(false, true, true, false, 26, true, false) ? 1 : 0, 0);
+    ck("c776 opaque no material", si::canUseOpaqueGpuSkinning(true, true, false, false, 26, true, false) ? 1 : 0, 0);
+    ck("c776 opaque cpu required", si::canUseOpaqueGpuSkinning(true, true, true, true, 26, true, false) ? 1 : 0, 0);
+    ck("c776 opaque bones 0", si::canUseOpaqueGpuSkinning(true, true, true, false, 0, true, false) ? 1 : 0, 0);
+    ck("c776 opaque bones 1", si::canUseOpaqueGpuSkinning(true, true, true, false, 1, true, false) ? 1 : 0, 1);
+    ck("c776 opaque bones 255", si::canUseOpaqueGpuSkinning(true, true, true, false, 255, true, false) ? 1 : 0, 1);
+    ck("c776 opaque bones 256", si::canUseOpaqueGpuSkinning(true, true, true, false, 256, true, false) ? 1 : 0, 0);
+    ck("c776 opaque bones negative", si::canUseOpaqueGpuSkinning(true, true, true, false, -1, true, false) ? 1 : 0, 0);
+    ck("c776 opaque not all rigged", si::canUseOpaqueGpuSkinning(true, true, true, false, 26, false, false) ? 1 : 0, 0);
+    ck("c776 opaque face cpu", si::canUseOpaqueGpuSkinning(true, true, true, false, 26, true, true) ? 1 : 0, 0);
+    /* D-C776-3 instancing eligibility gated */
+    { linkpoint::instancedbatch::Candidate c;
+      ck("c776 inst eligible supported", si::eligibleForStaticInstancing(c, true) ? 1 : 0, 1);
+      ck("c776 inst eligible unsupported", si::eligibleForStaticInstancing(c, false) ? 1 : 0, 0);
+      c.isAvatar = true;
+      ck("c776 inst avatar supported", si::eligibleForStaticInstancing(c, true) ? 1 : 0, 0);
+      c = {}; c.isPrim = false;
+      ck("c776 inst nonprim supported", si::eligibleForStaticInstancing(c, true) ? 1 : 0, 0);
+      c = {}; c.hasOwnerAvatar = true;
+      ck("c776 inst owner supported", si::eligibleForStaticInstancing(c, true) ? 1 : 0, 0);
+      c = {}; c.hasAttachRoot = true;
+      ck("c776 inst attach supported", si::eligibleForStaticInstancing(c, true) ? 1 : 0, 0);
+      c = {}; c.isFlexible = true;
+      ck("c776 inst flexible supported", si::eligibleForStaticInstancing(c, true) ? 1 : 0, 0);
+      c = {}; c.isAnimesh = true;
+      ck("c776 inst animesh supported", si::eligibleForStaticInstancing(c, true) ? 1 : 0, 0);
+      c = {}; c.velocity.x = 1.0f;
+      ck("c776 inst kinematic supported", si::eligibleForStaticInstancing(c, true) ? 1 : 0, 0);
+      c = {}; c.isWaterHidden = true;
+      ck("c776 inst water supported", si::eligibleForStaticInstancing(c, true) ? 1 : 0, 0);
+      c = {}; c.textureAnimEnabled = true;
+      ck("c776 inst texanim supported", si::eligibleForStaticInstancing(c, true) ? 1 : 0, 0);
+      c = {}; c.hasMediaTexture = true;
+      ck("c776 inst media supported", si::eligibleForStaticInstancing(c, true) ? 1 : 0, 0); }
+    /* reasons */
+    ck("c776 reason vulkan", (int)si::reasonFor(true, si::Backend::kVulkan, "lavapipe"), (int)si::Reason::kNonGlesBackend);
+    ck("c776 reason real", (int)si::reasonFor(true, si::Backend::kOpenGlEs, "Adreno"), (int)si::Reason::kRealGles);
+    ck("c776 reason software", (int)si::reasonFor(true, si::Backend::kOpenGlEs, "llvmpipe"), (int)si::Reason::kSoftwareGles);
+    ck("c776 reason user off vulkan", (int)si::reasonFor(false, si::Backend::kVulkan, ""), (int)si::Reason::kUserOff);
+    ck("c776 reason user off real", (int)si::reasonFor(false, si::Backend::kOpenGlEs, "Adreno"), (int)si::Reason::kUserOff);
+    ck("c776 reason software user off", (int)si::reasonFor(false, si::Backend::kOpenGlEs, "SwiftShader"), (int)si::Reason::kSoftwareGles);
+    cks("c776 reasonKey non-gles", si::reasonKey(si::Reason::kNonGlesBackend), si::kNonGlesKey);
+    cks("c776 reasonKey real", si::reasonKey(si::Reason::kRealGles), si::kRealGlesKey);
+    cks("c776 reasonKey software", si::reasonKey(si::Reason::kSoftwareGles), si::kSoftwareGlesKey);
+    cks("c776 reasonKey user", si::reasonKey(si::Reason::kUserOff), si::kUserOffKey);
+    /* full plan software */
+    { auto p = si::plan(si::Backend::kOpenGlEs, "Google SwiftShader", true);
+      ck("c776 plan soft skin supported", p.skinningSupported ? 1 : 0, 0);
+      ck("c776 plan soft inst supported", p.instancingSupported ? 1 : 0, 0);
+      ck("c776 plan soft eff", p.effectiveGpuSkinning ? 1 : 0, 0);
+      ck("c776 plan soft cpu fallback", p.cpuSkinningFallback ? 1 : 0, 1);
+      ck("c776 plan soft avatar gpu", p.avatarGpuPath ? 1 : 0, 0);
+      ck("c776 plan soft opaque", p.opaqueGpuSkinning ? 1 : 0, 0);
+      ck("c776 plan soft skin dist gpu", p.skinDistanceUsesGpu ? 1 : 0, 0);
+      ck("c776 plan soft signature gpu", p.signatureGpuTerm ? 1 : 0, 0);
+      ck("c776 plan soft inst eligible", p.instancingEligible ? 1 : 0, 0);
+      ck("c776 plan soft individual", p.individualRenderables ? 1 : 0, 1);
+      ck("c776 plan soft reason", (int)p.reason, (int)si::Reason::kSoftwareGles);
+      cks("c776 plan soft key", p.key, si::kSoftwareGlesKey); }
+    /* full plan vulkan */
+    { auto p = si::plan(si::Backend::kVulkan, "lavapipe", true);
+      ck("c776 plan vulkan skin supported", p.skinningSupported ? 1 : 0, 1);
+      ck("c776 plan vulkan inst supported", p.instancingSupported ? 1 : 0, 1);
+      ck("c776 plan vulkan eff", p.effectiveGpuSkinning ? 1 : 0, 1);
+      ck("c776 plan vulkan cpu fallback", p.cpuSkinningFallback ? 1 : 0, 0);
+      ck("c776 plan vulkan avatar gpu", p.avatarGpuPath ? 1 : 0, 1);
+      ck("c776 plan vulkan opaque", p.opaqueGpuSkinning ? 1 : 0, 1);
+      ck("c776 plan vulkan skin dist gpu", p.skinDistanceUsesGpu ? 1 : 0, 1);
+      ck("c776 plan vulkan signature gpu", p.signatureGpuTerm ? 1 : 0, 1);
+      ck("c776 plan vulkan inst eligible", p.instancingEligible ? 1 : 0, 1);
+      ck("c776 plan vulkan individual", p.individualRenderables ? 1 : 0, 0);
+      cks("c776 plan vulkan key", p.key, si::kNonGlesKey); }
+    /* real GLES user-off: skinning CPU, instancing still allowed */
+    { auto p = si::plan(si::Backend::kOpenGlEs, "Adreno 740", false);
+      ck("c776 plan useroff skin supported", p.skinningSupported ? 1 : 0, 1);
+      ck("c776 plan useroff eff", p.effectiveGpuSkinning ? 1 : 0, 0);
+      ck("c776 plan useroff cpu fallback", p.cpuSkinningFallback ? 1 : 0, 1);
+      ck("c776 plan useroff opaque", p.opaqueGpuSkinning ? 1 : 0, 0);
+      ck("c776 plan useroff inst eligible", p.instancingEligible ? 1 : 0, 1);
+      ck("c776 plan useroff individual", p.individualRenderables ? 1 : 0, 0);
+      cks("c776 plan useroff key", p.key, si::kUserOffKey); }
+    /* ineligible shape on supported: individual, distinct */
+    { linkpoint::instancedbatch::Candidate c; c.isAvatar = true;
+      auto p = si::plan(si::Backend::kVulkan, "", true, c);
+      ck("c776 plan avatar inst eligible", p.instancingEligible ? 1 : 0, 0);
+      ck("c776 plan avatar individual", p.individualRenderables ? 1 : 0, 1);
+      ck("c776 plan avatar skinning eff", p.effectiveGpuSkinning ? 1 : 0, 1); }
+    /* D-C776-4 counters + teardown */
+    { si::Policy p;
+      ck("c776 policy vulkan", p.resolve(si::Backend::kVulkan, "lavapipe", true).skinningSupported ? 1 : 0, 1);
+      ck("c776 policy real", p.resolve(si::Backend::kOpenGlEs, "Adreno", true).skinningSupported ? 1 : 0, 1);
+      ck("c776 policy software", p.resolve(si::Backend::kOpenGlEs, "llvmpipe", true).skinningSupported ? 1 : 0, 0);
+      ck("c776 policy user off", p.resolve(si::Backend::kVulkan, "", false).effectiveGpuSkinning ? 1 : 0, 0);
+      ck("c776 counter non-gles", (long long)p.nonGles(), 1);
+      ck("c776 counter real", (long long)p.realGles(), 1);
+      ck("c776 counter software", (long long)p.software(), 1);
+      ck("c776 counter user off", (long long)p.userOff(), 1);
+      cks("c776 status live", p.status().c_str(), si::kStatusKey);
+      p.teardown();
+      ck("c776 torn down", p.tornDown() ? 1 : 0, 1);
+      cks("c776 status torn", p.status().c_str(), "torn_down");
+      ck("c776 teardown counters", (long long)(p.nonGles()+p.realGles()+p.software()+p.userOff()), 0);
+      auto d = p.resolve(si::Backend::kVulkan, "", true);
+      ck("c776 teardown skin supported", d.skinningSupported ? 1 : 0, 0);
+      ck("c776 teardown inst supported", d.instancingSupported ? 1 : 0, 0);
+      ck("c776 teardown eff off", d.effectiveGpuSkinning ? 1 : 0, 0);
+      ck("c776 teardown cpu fallback", d.cpuSkinningFallback ? 1 : 0, 1);
+      ck("c776 teardown opaque off", d.opaqueGpuSkinning ? 1 : 0, 0);
+      ck("c776 teardown inst off", d.instancingEligible ? 1 : 0, 0);
+      ck("c776 teardown individual", d.individualRenderables ? 1 : 0, 1);
+      cks("c776 teardown key", d.key, si::kSoftwareGlesKey); }
+    int64_t v776 = 0;
+    ck("c776 abi const rc", lp_c776_skininst_constant(0,&v776), LP_OK);
+    ck("c776 abi const", (long long)v776, 1);
+    ck("c776 abi cycle rc", lp_c776_skininst_constant(1,&v776), LP_OK);
+    ck("c776 abi cycle", (long long)v776, 776);
+    ck("c776 abi decisions rc", lp_c776_skininst_constant(2,&v776), LP_OK);
+    ck("c776 abi decisions", (long long)v776, 4);
+    ck("c776 abi cap rc", lp_c776_skininst_constant(3,&v776), LP_OK);
+    ck("c776 abi cap", (long long)v776, 256);
+    ck("c776 abi bad", lp_c776_skininst_constant(99,&v776), LP_INVALID_ARGUMENT);
+    ck("c776 abi null", lp_c776_skininst_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str776 = nullptr;
+    ck("c776 abi string rc", lp_c776_skininst_string(2,&str776), LP_OK);
+    cks("c776 abi string val", str776, "skinning_instancing_gate_status");
+    ck("c776 abi string bad", lp_c776_skininst_string(9,&str776), LP_INVALID_ARGUMENT);
+    int32_t dd776 = 0;
+    ck("c776 abi decision0 rc", lp_c776_skininst_decision(0,&dd776), LP_OK);
+    ck("c776 abi decision0", dd776, 1);
+    ck("c776 abi decision1 rc", lp_c776_skininst_decision(1,&dd776), LP_OK);
+    ck("c776 abi decision1", dd776, 1);
+    ck("c776 abi decision2 rc", lp_c776_skininst_decision(2,&dd776), LP_OK);
+    ck("c776 abi decision2", dd776, 1);
+    ck("c776 abi decision3 rc", lp_c776_skininst_decision(3,&dd776), LP_OK);
+    ck("c776 abi decision3", dd776, 1);
+    ck("c776 abi decision bad", lp_c776_skininst_decision(9,&dd776), LP_INVALID_ARGUMENT);
+    ck("c776 abi plan all", lp_c776_skininst_plan(1,1,1,1,1,1,1,1,1,1,&dd776), LP_OK);
+    ck("c776 abi plan all val", dd776, 1);
+    ck("c776 abi plan missing", lp_c776_skininst_plan(1,1,1,1,1,1,1,1,1,0,&dd776), LP_OK);
+    ck("c776 abi plan missing val", dd776, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
