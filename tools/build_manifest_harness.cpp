@@ -135,6 +135,7 @@
 #include "linkpoint_linux/QuickReplyToastPolicy.h"
 #include "linkpoint_linux/McpConnectionBlockPolicy.h"
 #include "linkpoint_linux/RlvaReachBlockedNoticePolicy.h"
+#include "linkpoint_linux/RadarCompassBearingPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -17840,6 +17841,160 @@ int main() {
        lp_c762_rlvareach_plan(1,1,1,1,1,1,1,1,1,0,&dd762),
        LP_OK);
     ck("c762 abi plan missing val", dd762, 0);
+  }
+
+
+  { /* c764 radar compass bearing l10n (Android 8abded91) */
+    namespace rc = linkpoint::radarcompass;
+    ck("c764 ok764", rc::radarCompassOk764() ? 1 : 0, 1);
+    ck("c764 cycle", rc::kCycle, 764);
+    ck("c764 decisions", rc::kDecisions, 4);
+    ck("c764 sectors", rc::kSectorCount, 8);
+    ck("c764 sites", rc::kSummarySiteCount, 3);
+    cks("c764 status obj", rc::kStatusObjectName,
+        "radar_compass_status");
+    cks("c764 status key", rc::kStatusKey,
+        "shell.social.radar_compass_status");
+    { const char* want[8] = {
+        "social_radar_compass_north",
+        "social_radar_compass_north_east",
+        "social_radar_compass_east",
+        "social_radar_compass_south_east",
+        "social_radar_compass_south",
+        "social_radar_compass_south_west",
+        "social_radar_compass_west",
+        "social_radar_compass_north_west"};
+      for (int i = 0; i < 8; i++)
+        cks("c764 compass key", rc::kCompassKeys[i], want[i]); }
+    cks("c764 summary nearest", rc::kSummaryNearestKey,
+        "social_radar_summary_nearest");
+    cks("c764 summary bearing", rc::kSummaryBearingKey,
+        "social_radar_summary_nearest_bearing");
+    cks("c764 summary roles", rc::kSummaryBearingRolesKey,
+        "social_radar_summary_nearest_bearing_roles");
+    /* D-C764-1 eight sectors, KEY not word */
+    { double v[8][2] = {{0,20},{15,15},{20,0},{15,-15},
+                        {0,-20},{-15,-15},{-20,0},{-15,15}};
+      for (int i = 0; i < 8; i++) {
+        auto s = rc::sectorFor(v[i][0], v[i][1]);
+        ck("c764 sector", s ? (long long)*s : -1, i);
+        auto k = rc::bearingKey(v[i][0], v[i][1]);
+        cks("c764 sector key", k ? *k : "",
+            rc::kCompassKeys[i]); } }
+    /* sector boundaries around North (337.5..22.5) */
+    ck("c764 bound n1",
+       (long long)*rc::sectorFor(3.5, 10), 0);
+    ck("c764 bound ne",
+       (long long)*rc::sectorFor(5.0, 10), 1);
+    ck("c764 bound n2",
+       (long long)*rc::sectorFor(-3.5, 10), 0);
+    ck("c764 bound nw",
+       (long long)*rc::sectorFor(-5.0, 10), 7);
+    ck("c764 scale tiny",
+       (long long)*rc::sectorFor(0, 0.001), 0);
+    ck("c764 scale huge",
+       (long long)*rc::sectorFor(1000, 0), 2);
+    /* D-C764-2 non-finite: unknown, never North */
+    { double nan = std::numeric_limits<double>::quiet_NaN();
+      double inf = std::numeric_limits<double>::infinity();
+      double bad[4][2] = {{nan,10},{10,nan},{inf,10},{10,-inf}};
+      for (auto& b : bad) {
+        ck("c764 unknown sector",
+           rc::sectorFor(b[0], b[1]) ? 1 : 0, 0);
+        ck("c764 unknown key",
+           rc::bearingKey(b[0], b[1]) ? 1 : 0, 0); } }
+    /* D-C764-3 nested-key summary argument */
+    { auto s = rc::summaryBearing(15, 15);
+      ck("c764 summary has", s.hasBearing ? 1 : 0, 1);
+      cks("c764 summary key", s.key,
+          "social_radar_compass_north_east");
+      ck("c764 summary nested", s.nestedKeyArg ? 1 : 0, 1);
+      ck("c764 summary args", s.bearingArgCount, 1);
+      ck("c764 summary same flag", s.samePosition ? 1 : 0, 0); }
+    { auto s = rc::summaryBearing(
+          std::numeric_limits<double>::quiet_NaN(), 10);
+      ck("c764 summary unknown has", s.hasBearing ? 1 : 0, 0);
+      ck("c764 summary unknown nested",
+         s.nestedKeyArg ? 1 : 0, 0);
+      ck("c764 summary unknown args", s.bearingArgCount, 0);
+      ck("c764 summary unknown key null",
+         s.key == nullptr ? 1 : 0, 1); }
+    { auto s = rc::summaryBearing(0, 0, true);
+      ck("c764 summary same has", s.hasBearing ? 1 : 0, 0);
+      ck("c764 summary same nested", s.nestedKeyArg ? 1 : 0, 0);
+      ck("c764 summary same args", s.bearingArgCount, 0);
+      ck("c764 summary same flag2", s.samePosition ? 1 : 0, 1); }
+    { auto s = rc::summaryBearing(
+          std::numeric_limits<double>::infinity(), 0, true);
+      ck("c764 summary same+inf has", s.hasBearing ? 1 : 0, 0);
+      ck("c764 summary same+inf args", s.bearingArgCount, 0); }
+    ck("c764 bad sector hi",
+       rc::keyForSector((rc::Sector)99) == nullptr ? 1 : 0, 1);
+    ck("c764 bad sector lo",
+       rc::keyForSector((rc::Sector)-1) == nullptr ? 1 : 0, 1);
+    /* D-C764-4 policy counters + teardown */
+    { rc::Policy p;
+      p.summary(15, 15);
+      p.summary(std::numeric_limits<double>::quiet_NaN(), 1);
+      p.summary(0, 0, true);
+      ck("c764 counter known", (long long)p.known(), 1);
+      ck("c764 counter unknown", (long long)p.unknown(), 1);
+      ck("c764 counter same", (long long)p.same(), 1);
+      cks("c764 status live", p.status().c_str(),
+          rc::kStatusKey);
+      p.teardown();
+      ck("c764 teardown counters",
+         (long long)(p.known() + p.unknown() + p.same()), 0);
+      ck("c764 torn down", p.tornDown() ? 1 : 0, 1);
+      cks("c764 status torn", p.status().c_str(), "torn_down");
+      auto s = p.summary(15, 15);
+      ck("c764 after teardown has", s.hasBearing ? 1 : 0, 0);
+      ck("c764 after teardown args", s.bearingArgCount, 0);
+      ck("c764 after teardown uncounted",
+         (long long)p.known(), 0); }
+    /* ABI surface */
+    int64_t v764 = 0;
+    ck("c764 abi const rc",
+       lp_c764_radarcompass_constant(0, &v764), LP_OK);
+    ck("c764 abi const", (long long)v764, 1);
+    ck("c764 abi cycle rc",
+       lp_c764_radarcompass_constant(1, &v764), LP_OK);
+    ck("c764 abi cycle", (long long)v764, 764);
+    ck("c764 abi decisions rc",
+       lp_c764_radarcompass_constant(2, &v764), LP_OK);
+    ck("c764 abi decisions", (long long)v764, 4);
+    ck("c764 abi sectors rc",
+       lp_c764_radarcompass_constant(3, &v764), LP_OK);
+    ck("c764 abi sectors", (long long)v764, 8);
+    ck("c764 abi bad",
+       lp_c764_radarcompass_constant(99, &v764),
+       LP_INVALID_ARGUMENT);
+    ck("c764 abi null",
+       lp_c764_radarcompass_constant(0, nullptr),
+       LP_INVALID_ARGUMENT);
+    const char* str764 = nullptr;
+    ck("c764 abi string rc",
+       lp_c764_radarcompass_string(2, &str764), LP_OK);
+    cks("c764 abi string val", str764, "radar_compass_status");
+    ck("c764 abi string bad",
+       lp_c764_radarcompass_string(9, &str764),
+       LP_INVALID_ARGUMENT);
+    int32_t dd764 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c764 abi decision rc",
+         lp_c764_radarcompass_decision(k, &dd764), LP_OK);
+      ck("c764 abi decision", dd764, 1); }
+    ck("c764 abi decision bad",
+       lp_c764_radarcompass_decision(9, &dd764),
+       LP_INVALID_ARGUMENT);
+    ck("c764 abi plan all",
+       lp_c764_radarcompass_plan(1,1,1,1,1,1,1,1,1,1,&dd764),
+       LP_OK);
+    ck("c764 abi plan all val", dd764, 1);
+    ck("c764 abi plan missing",
+       lp_c764_radarcompass_plan(1,1,1,1,1,1,1,1,1,0,&dd764),
+       LP_OK);
+    ck("c764 abi plan missing val", dd764, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
