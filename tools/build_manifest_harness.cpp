@@ -158,6 +158,7 @@
 #include "linkpoint_linux/LandmarkFallbackL10nPolicy.h"
 #include "linkpoint_linux/ShapeCategoryL10nPolicy.h"
 #include "linkpoint_linux/DpadMinimapL10nPolicy.h"
+#include "linkpoint_linux/PrimFlagL10nPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -21181,6 +21182,139 @@ int main() {
     ck("c791 abi plan all val", dd791, 1);
     ck("c791 abi plan missing", lp_c791_dpadmap_plan(1,1,1,1,1,1,1,1,1,0,&dd791), LP_OK);
     ck("c791 abi plan missing val", dd791, 0);
+  }
+  { /* c792 prim flag toggle label l10n (Android c95240b4) */
+    namespace pf = linkpoint::primflag;
+    using F = pf::Flag; using R = pf::Reason;
+    ck("c792 ok792", pf::primFlagOk792() ? 1 : 0, 1);
+    ck("c792 cycle", pf::kCycle, 792);
+    ck("c792 decisions", pf::kDecisions, 4);
+    ck("c792 keycount", pf::kKeyCount, 4);
+    ck("c792 new keys", pf::kNewKeyCount, 4);
+    ck("c792 locales", pf::kLocaleCount, 11);
+    ck("c792 surfaces", pf::kSurfaceCount, 1);
+    ck("c792 catalogue", pf::catalogueValid()?1:0,1);
+    cks("c792 physical key", pf::kPhysicalKey, "world_build_studio_flag_physical");
+    cks("c792 phantom key", pf::kPhantomKey, "world_build_studio_flag_phantom");
+    cks("c792 temporary key", pf::kTemporaryKey, "world_build_studio_flag_temporary");
+    cks("c792 shadows key", pf::kShadowsKey, "world_build_studio_flag_shadows");
+    const F flags792[4]={F::kPhysical,F::kPhantom,F::kTemporary,F::kShadows};
+    const char* keys792[4]={"world_build_studio_flag_physical","world_build_studio_flag_phantom","world_build_studio_flag_temporary","world_build_studio_flag_shadows"};
+    const char* ids792[4]={"build_flag_physical","build_flag_phantom","build_flag_temporary","build_flag_shadows"};
+    const char* fields792[4]={"physics","phantom","temporary","castShadows"};
+    for (int i=0;i<4;++i) {
+      auto* r=pf::rowFor(flags792[i]);
+      ck("c792 row known", r?1:0,1);
+      cks("c792 row key", r?r->key:"", keys792[i]);
+      cks("c792 row stable id", r?r->stableId:"", ids792[i]);
+      cks("c792 row field", r?r->field:"", fields792[i]);
+      ck("c792 known key", pf::isKnownKey(keys792[i])?1:0,1);
+      ck("c792 flag valid", pf::flagValid(flags792[i])?1:0,1);
+    }
+    ck("c792 bad flag row", pf::rowFor((F)9)?1:0,0);
+    ck("c792 bad flag valid", pf::flagValid((F)9)?1:0,0);
+    ck("c792 null key", pf::isKnownKey(nullptr)?1:0,0);
+    ck("c792 english not a key", pf::isKnownKey("Physical")?1:0,0);
+    ck("c792 locked not claimed", pf::isKnownKey("world_build_studio_flag_locked")?1:0,0);
+    /* D-C792-2 label resolution */
+    { auto l=pf::resolveLabel(F::kPhysical,"  Physisch  ");
+      cks("c792 resolved trimmed",l.text.c_str(),"Physisch");
+      ck("c792 resolved valid",l.valid?1:0,1);
+      ck("c792 resolved no keyshown",l.keyShown?1:0,0);
+      cks("c792 resolved key",l.key,"world_build_studio_flag_physical"); }
+    { auto l=pf::resolveLabel(F::kPhantom,"   ");
+      cks("c792 missing locale shows key",l.text.c_str(),"world_build_studio_flag_phantom");
+      ck("c792 missing keyshown",l.keyShown?1:0,1);
+      ck("c792 missing valid",l.valid?1:0,1); }
+    { auto l=pf::resolveLabel(F::kShadows,"");
+      cks("c792 shadows missing shows key",l.text.c_str(),"world_build_studio_flag_shadows");
+      ck("c792 shadows missing keyshown",l.keyShown?1:0,1); }
+    { auto l=pf::resolveLabel((F)9,"x");
+      ck("c792 bad flag invalid",l.valid?1:0,0);
+      cks("c792 bad flag text",l.text.c_str(),""); }
+    /* D-C792-3 toggle surface */
+    { auto t=pf::togglePlan(F::kPhysical,"Physisch",true,true);
+      ck("c792 phys valid",t.valid?1:0,1);
+      cks("c792 phys label",t.label.text.c_str(),"Physisch");
+      cks("c792 phys object",t.objectName.c_str(),"build_flag_physical");
+      cks("c792 phys field",t.field.c_str(),"physics");
+      ck("c792 phys checked passthrough",t.checked?1:0,1);
+      ck("c792 phys enabled connected",t.enabled?1:0,1); }
+    { auto t=pf::togglePlan(F::kTemporary,"Temporaer",false,false);
+      ck("c792 temp valid",t.valid?1:0,1);
+      cks("c792 temp object",t.objectName.c_str(),"build_flag_temporary");
+      ck("c792 temp unchecked",t.checked?1:0,0);
+      ck("c792 temp disabled disconnected",t.enabled?1:0,0); }
+    ck("c792 bad not a toggle",pf::togglePlan((F)9,"x",true,true).valid?1:0,0);
+    { auto r=pf::attemptToggle(F::kShadows,false,true);
+      ck("c792 connected flips",r.flipped?1:0,1);
+      ck("c792 connected emits",r.emitChange?1:0,1);
+      ck("c792 connected new state",r.checked?1:0,1);
+      ck("c792 connected reason ok",r.reason==R::kOk?1:0,1);
+      auto r2=pf::attemptToggle(F::kShadows,true,true);
+      ck("c792 connected flips back",r2.checked?1:0,0); }
+    { auto r=pf::attemptToggle(F::kTemporary,true,false);
+      ck("c792 disconnected no flip",r.flipped?1:0,0);
+      ck("c792 disconnected no emit",r.emitChange?1:0,0);
+      ck("c792 disconnected state unchanged",r.checked?1:0,1);
+      ck("c792 disconnected reason",r.reason==R::kDisconnected?1:0,1); }
+    { auto r=pf::attemptToggle((F)9,true,true);
+      ck("c792 bad toggle no flip",r.flipped?1:0,0);
+      ck("c792 bad toggle invalid",r.reason==R::kInvalid?1:0,1); }
+    /* D-C792-4 counters/teardown */
+    { pf::Policy p;
+      auto a=p.labelFor(F::kPhysical,"Physisch");
+      ck("c792 policy ok label",a.valid?1:0,1);
+      auto b=p.labelFor((F)9,"x");
+      ck("c792 policy invalid label",b.valid?1:0,0);
+      auto w=p.toggleFor(F::kPhantom,false,false);
+      ck("c792 policy disconnected toggle",w.flipped?1:0,0);
+      ck("c792 ok counter",(long long)p.ok(),1);
+      ck("c792 invalid counter",(long long)p.invalid(),1);
+      ck("c792 disconnected counter",(long long)p.disconnected(),1);
+      cks("c792 resolve known",p.resolveKey("world_build_studio_flag_shadows"),
+          "world_build_studio_flag_shadows");
+      cks("c792 resolve unknown shows key",p.resolveKey("nope"),"nope");
+      cks("c792 status",p.status().c_str(),"shell.build.prim_flag_l10n_status");
+      p.teardown();
+      ck("c792 teardown flag",p.tornDown()?1:0,1);
+      ck("c792 teardown counters",(long long)(p.ok()+p.invalid()+p.disconnected()),0);
+      ck("c792 teardown refuses label",p.labelFor(F::kPhysical,"x").valid?1:0,0);
+      ck("c792 teardown refuses toggle",p.toggleFor(F::kPhysical,false,true).flipped?1:0,0); }
+    cks("c792 object",pf::kStatusObjectName,"prim_flag_l10n_status");
+    cks("c792 status key",pf::kStatusKey,"shell.build.prim_flag_l10n_status");
+    cks("c792 reason ok",pf::reasonKey(R::kOk),"prim_flag_l10n_ok");
+    cks("c792 reason invalid",pf::reasonKey(R::kInvalid),"prim_flag_l10n_invalid");
+    cks("c792 reason disconnected",pf::reasonKey(R::kDisconnected),"prim_flag_l10n_disconnected");
+    int64_t v792 = 0;
+    ck("c792 abi const rc", lp_c792_primflag_constant(0,&v792), LP_OK);
+    ck("c792 abi const", (long long)v792, 4);
+    ck("c792 abi cycle rc", lp_c792_primflag_constant(1,&v792), LP_OK);
+    ck("c792 abi cycle", (long long)v792, 792);
+    ck("c792 abi decisions rc", lp_c792_primflag_constant(2,&v792), LP_OK);
+    ck("c792 abi decisions", (long long)v792, 4);
+    ck("c792 abi locales rc", lp_c792_primflag_constant(3,&v792), LP_OK);
+    ck("c792 abi locales", (long long)v792, 11);
+    ck("c792 abi bad", lp_c792_primflag_constant(99,&v792), LP_INVALID_ARGUMENT);
+    ck("c792 abi null", lp_c792_primflag_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str792 = nullptr;
+    ck("c792 abi string rc", lp_c792_primflag_string(2,&str792), LP_OK);
+    cks("c792 abi string val", str792, "prim_flag_l10n_status");
+    ck("c792 abi string bad", lp_c792_primflag_string(9,&str792), LP_INVALID_ARGUMENT);
+    int32_t dd792 = 0;
+    ck("c792 abi decision0 rc", lp_c792_primflag_decision(0,&dd792), LP_OK);
+    ck("c792 abi decision0", dd792, 1);
+    ck("c792 abi decision1 rc", lp_c792_primflag_decision(1,&dd792), LP_OK);
+    ck("c792 abi decision1", dd792, 1);
+    ck("c792 abi decision2 rc", lp_c792_primflag_decision(2,&dd792), LP_OK);
+    ck("c792 abi decision2", dd792, 1);
+    ck("c792 abi decision3 rc", lp_c792_primflag_decision(3,&dd792), LP_OK);
+    ck("c792 abi decision3", dd792, 1);
+    ck("c792 abi decision bad", lp_c792_primflag_decision(9,&dd792), LP_INVALID_ARGUMENT);
+    ck("c792 abi plan all", lp_c792_primflag_plan(1,1,1,1,1,1,1,1,1,1,&dd792), LP_OK);
+    ck("c792 abi plan all val", dd792, 1);
+    ck("c792 abi plan missing", lp_c792_primflag_plan(1,1,1,1,1,1,1,1,1,0,&dd792), LP_OK);
+    ck("c792 abi plan missing val", dd792, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);

@@ -297,6 +297,7 @@
 #include "linkpoint_linux/LandmarkFallbackL10nPolicy.h"
 #include "linkpoint_linux/ShapeCategoryL10nPolicy.h"
 #include "linkpoint_linux/DpadMinimapL10nPolicy.h"
+#include "linkpoint_linux/PrimFlagL10nPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -55179,3 +55180,8 @@ LpStatus lp_c791_dpadmap_constant(int32_t index,int64_t*out){if(!out)return LP_I
 LpStatus lp_c791_dpadmap_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/DpadMinimapL10nPolicy.h","docs/C791-DPAD-MINIMAP-L10N-PARAMETERS.md","dpad_minimap_l10n_status","shell.world.dpad_minimap_l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c791_dpadmap_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::dpadmap;switch(kind){case 0:{*out=dpadMinimapOk791()?1:0;return LP_OK;}case 1:{auto b=buttonPlan(Action::kBackward," ");*out=(b.valid&&b.stepSign==-1&&b.label.keyShown&&b.objectName=="world_move_back")?1:0;return LP_OK;}case 2:{auto h=hoistWaypoint("Minikarte");auto w=waypointPlan(h,true,Gesture::kTap);*out=(w.walk&&w.zIsNull&&w.label=="Minikarte"&&h.resolveCount==1)?1:0;return LP_OK;}case 3:{auto h=hoistWaypoint("Minikarte");auto w=waypointPlan(h,false,Gesture::kTap);auto t=waypointPlan(h,true,Gesture::kLongPress);*out=(!w.walk&&w.reason==Reason::kDisconnected&&t.teleport&&!t.walk)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c791_dpadmap_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c792_primflag_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={4,792,4,11};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c792_primflag_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/PrimFlagL10nPolicy.h","docs/C792-PRIM-FLAG-L10N-PARAMETERS.md","prim_flag_l10n_status","shell.build.prim_flag_l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c792_primflag_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::primflag;switch(kind){case 0:{*out=primFlagOk792()?1:0;return LP_OK;}case 1:{auto t=togglePlan(Flag::kPhantom," ",false,false);*out=(t.valid&&!t.enabled&&t.label.keyShown&&t.objectName=="build_flag_phantom"&&t.field=="phantom")?1:0;return LP_OK;}case 2:{auto r=attemptToggle(Flag::kShadows,false,true);*out=(r.flipped&&r.emitChange&&r.checked&&r.reason==Reason::kOk)?1:0;return LP_OK;}case 3:{auto r=attemptToggle(Flag::kTemporary,true,false);*out=(!r.flipped&&!r.emitChange&&r.checked&&r.reason==Reason::kDisconnected)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c792_primflag_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
