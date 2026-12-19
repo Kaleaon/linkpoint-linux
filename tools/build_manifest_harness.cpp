@@ -154,6 +154,7 @@
 #include "linkpoint_linux/DisplayVersionRollPolicy.h"
 #include "linkpoint_linux/GpuMipmapGatePolicy.h"
 #include "linkpoint_linux/AppearanceSyncEpochPolicy.h"
+#include "linkpoint_linux/EepSliderL10nPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -20661,6 +20662,140 @@ int main() {
     ck("c787 abi plan all val", dd787, 1);
     ck("c787 abi plan missing", lp_c787_syncepoch_plan(1,1,1,1,1,1,1,1,1,0,&dd787), LP_OK);
     ck("c787 abi plan missing val", dd787, 0);
+  }
+
+  { /* c788 EEP slider + local-region clipboard l10n (Android 5cea9ecc) */
+    namespace el = linkpoint::eepl10n;
+    using R = el::Reason; using C = el::ClipKind;
+    ck("c788 ok788", el::eepSliderL10nOk788() ? 1 : 0, 1);
+    ck("c788 cycle", el::kCycle, 788);
+    ck("c788 decisions", el::kDecisions, 4);
+    ck("c788 keycount", el::kKeyCount, 34);
+    ck("c788 rows", el::kSliderRowCount, 26);
+    ck("c788 locales", el::kLocaleCount, 11);
+    ck("c788 catalogue valid", el::catalogueValid()?1:0,1);
+    /* every row: known key, tag round-trip, inclusive range */
+    for (const auto& r : el::kSliderRows) {
+      ck("c788 row known", el::isKnownKey(r.key)?1:0,1);
+      ck("c788 row tag rt", el::rowForTag(r.tag)==&r?1:0,1);
+      ck("c788 row key rt", el::rowForKey(r.key)==&r?1:0,1);
+      ck("c788 row min in", el::inRange(r,r.minMilli)?1:0,1);
+      ck("c788 row max in", el::inRange(r,r.maxMilli)?1:0,1);
+      ck("c788 row below out", el::inRange(r,r.minMilli-1)?1:0,0);
+      ck("c788 row above out", el::inRange(r,r.maxMilli+1)?1:0,0);
+    }
+    /* exact spot ranges from Android delta */
+    { auto* r=el::rowForTag("eep_sun_az");
+      ck("c788 az min",(long long)r->minMilli,0); ck("c788 az max",(long long)r->maxMilli,360000);
+      cks("c788 az key",r->key,"world_eep_slider_sun_azimuth"); }
+    { auto* r=el::rowForTag("eep_sun_el");
+      ck("c788 el min",(long long)r->minMilli,-45000); ck("c788 el max",(long long)r->maxMilli,88000); }
+    { auto* r=el::rowForTag("eep_cloud_scale");
+      ck("c788 cloudscale min",(long long)r->minMilli,100); ck("c788 cloudscale max",(long long)r->maxMilli,3000); }
+    { auto* r=el::rowForTag("eep_underwater_mod");
+      ck("c788 underwater min",(long long)r->minMilli,50); }
+    { auto* r=el::rowForTag("eep_blur_mult");
+      ck("c788 blur max",(long long)r->maxMilli,250); }
+    { auto* r=el::rowForTag("eep_wave_speed");
+      ck("c788 wave min",(long long)r->minMilli,-3000); ck("c788 wave max",(long long)r->maxMilli,3000); }
+    /* label-only keys known, no invented row */
+    ck("c788 scrub known", el::isKnownKey("world_eep_slider_time_of_day_scrub")?1:0,1);
+    ck("c788 daylen known", el::isKnownKey("world_eep_slider_day_length")?1:0,1);
+    ck("c788 dayhrs known", el::isKnownKey("world_eep_slider_day_length_hours")?1:0,1);
+    ck("c788 scrub no row", el::rowForKey("world_eep_slider_time_of_day_scrub")==nullptr?1:0,1);
+    /* unknown lookup: invalid, key itself shown, no English fallback */
+    ck("c788 unknown tag", el::rowForTag("eep_nope")==nullptr?1:0,1);
+    ck("c788 null tag", el::rowForTag(nullptr)==nullptr?1:0,1);
+    ck("c788 unknown key", el::isKnownKey("world_eep_slider_nope")?1:0,0);
+    ck("c788 null key", el::isKnownKey(nullptr)?1:0,0);
+    { el::Policy p; cks("c788 resolve unknown shows key",p.resolveKey("world_eep_slider_nope"),"world_eep_slider_nope");
+      ck("c788 resolve unknown counter",(long long)p.unknown(),1);
+      cks("c788 resolve known",p.resolveKey("world_eep_slider_sun_azimuth"),"world_eep_slider_sun_azimuth");
+      ck("c788 resolve ok counter",(long long)p.ok(),1);
+      ck("c788 slider ok",p.sliderValueOk("eep_gamma",400)?1:0,1);
+      ck("c788 slider below",p.sliderValueOk("eep_gamma",399)?1:0,0);
+      ck("c788 slider unknown tag",p.sliderValueOk("eep_nope",0)?1:0,0); }
+    /* D-C788-3 clipboard plans exact */
+    { el::Policy p; auto c=p.planClipboard(C::kLoginUrl,"http://127.0.0.1:9000/");
+      ck("c788 clip login valid",c.valid?1:0,1); ck("c788 clip login sensitive",c.sensitive?1:0,0);
+      cks("c788 clip login entity",c.entityKey,"settings_local_region_entity_login_url");
+      cks("c788 clip login label",c.labelKey,"settings_local_region_clipboard_login_url_label");
+      ck("c788 clip login reason",(int)c.reason,(int)R::kOk); }
+    { el::Policy p; auto c=p.planClipboard(C::kInviteCode,"code");
+      ck("c788 clip code valid",c.valid?1:0,1); ck("c788 clip code sensitive",c.sensitive?1:0,1);
+      cks("c788 clip code entity",c.entityKey,"settings_local_region_entity_invite_code");
+      cks("c788 clip code label",c.labelKey,"settings_local_region_clipboard_invite_code_label"); }
+    { el::Policy p; auto c=p.planClipboard(C::kInvite,"payload");
+      ck("c788 clip invite valid",c.valid?1:0,1); ck("c788 clip invite sensitive",c.sensitive?1:0,1);
+      ck("c788 clip invite no entity",c.entityKey==nullptr?1:0,1);
+      cks("c788 clip invite label",c.labelKey,"settings_local_region_clipboard_invite_label");
+      cks("c788 clip announce key only",c.key,"eep_slider_l10n_ok"); }
+    { el::Policy p; auto c=p.planClipboard(C::kInviteCode,"");
+      ck("c788 clip empty invalid",c.valid?1:0,0); ck("c788 clip empty reason",(int)c.reason,(int)R::kEmpty);
+      cks("c788 clip empty key",c.key,"eep_slider_l10n_empty_payload");
+      auto c2=p.planClipboard(C::kLoginUrl,nullptr);
+      ck("c788 clip null invalid",c2.valid?1:0,0); ck("c788 empty counter",(long long)p.empty(),2); }
+    { el::Policy p; auto c=p.planClipboard((C)9,"x");
+      ck("c788 clip bad kind",c.valid?1:0,0); ck("c788 clip bad kind reason",(int)c.reason,(int)R::kUnknown); }
+    /* day-hours format */
+    ck("c788 fmt ok", el::dayHoursFormatValid("%1$d hrs")?1:0,1);
+    ck("c788 fmt bare", el::dayHoursFormatValid("%d hrs")?1:0,0);
+    ck("c788 fmt twice", el::dayHoursFormatValid("%1$d %1$d")?1:0,0);
+    ck("c788 fmt none", el::dayHoursFormatValid("hrs")?1:0,0);
+    ck("c788 fmt percent", el::dayHoursFormatValid("100% %1$d")?1:0,0);
+    ck("c788 fmt null", el::dayHoursFormatValid(nullptr)?1:0,0);
+    ck("c788 fmt string", el::dayHoursFormatValid("%1$s")?1:0,0);
+    /* keys */
+    cks("c788 object",el::kStatusObjectName,"eep_slider_l10n_status");
+    cks("c788 status key",el::kStatusKey,"shell.world.eep_slider_l10n_status");
+    cks("c788 reason ok",el::reasonKey(R::kOk),"eep_slider_l10n_ok");
+    cks("c788 reason unknown",el::reasonKey(R::kUnknown),"eep_slider_l10n_unknown_key");
+    cks("c788 reason empty",el::reasonKey(R::kEmpty),"eep_slider_l10n_empty_payload");
+    cks("c788 reason fmt",el::reasonKey(R::kBadFormat),"eep_slider_l10n_bad_format");
+    /* D-C788-4 counters/teardown */
+    { el::Policy p; p.resolveKey("world_eep_slider_day_length");
+      p.resolveKey("nope"); p.planClipboard(C::kInvite,"");
+      ck("c788 fmt check bad",p.checkDayHoursFormat("%d")?1:0,0);
+      ck("c788 counter ok",(long long)p.ok(),1);
+      ck("c788 counter unknown",(long long)p.unknown(),1);
+      ck("c788 counter empty",(long long)p.empty(),1);
+      ck("c788 counter fmt",(long long)p.badFormat(),1);
+      cks("c788 status",p.status().c_str(),"shell.world.eep_slider_l10n_status");
+      p.teardown();
+      ck("c788 teardown flag",p.tornDown()?1:0,1);
+      ck("c788 teardown counters",(long long)(p.ok()+p.unknown()+p.empty()+p.badFormat()),0);
+      auto c=p.planClipboard(C::kLoginUrl,"x");
+      ck("c788 teardown refuses clip",c.valid?1:0,0);
+      ck("c788 teardown refuses slider",p.sliderValueOk("eep_sun_az",0)?1:0,0); }
+    int64_t v788 = 0;
+    ck("c788 abi const rc", lp_c788_eepl10n_constant(0,&v788), LP_OK);
+    ck("c788 abi const", (long long)v788, 34);
+    ck("c788 abi cycle rc", lp_c788_eepl10n_constant(1,&v788), LP_OK);
+    ck("c788 abi cycle", (long long)v788, 788);
+    ck("c788 abi decisions rc", lp_c788_eepl10n_constant(2,&v788), LP_OK);
+    ck("c788 abi decisions", (long long)v788, 4);
+    ck("c788 abi rows rc", lp_c788_eepl10n_constant(3,&v788), LP_OK);
+    ck("c788 abi rows", (long long)v788, 26);
+    ck("c788 abi bad", lp_c788_eepl10n_constant(99,&v788), LP_INVALID_ARGUMENT);
+    ck("c788 abi null", lp_c788_eepl10n_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str788 = nullptr;
+    ck("c788 abi string rc", lp_c788_eepl10n_string(2,&str788), LP_OK);
+    cks("c788 abi string val", str788, "eep_slider_l10n_status");
+    ck("c788 abi string bad", lp_c788_eepl10n_string(9,&str788), LP_INVALID_ARGUMENT);
+    int32_t dd788 = 0;
+    ck("c788 abi decision0 rc", lp_c788_eepl10n_decision(0,&dd788), LP_OK);
+    ck("c788 abi decision0", dd788, 1);
+    ck("c788 abi decision1 rc", lp_c788_eepl10n_decision(1,&dd788), LP_OK);
+    ck("c788 abi decision1", dd788, 1);
+    ck("c788 abi decision2 rc", lp_c788_eepl10n_decision(2,&dd788), LP_OK);
+    ck("c788 abi decision2", dd788, 1);
+    ck("c788 abi decision3 rc", lp_c788_eepl10n_decision(3,&dd788), LP_OK);
+    ck("c788 abi decision3", dd788, 1);
+    ck("c788 abi decision bad", lp_c788_eepl10n_decision(9,&dd788), LP_INVALID_ARGUMENT);
+    ck("c788 abi plan all", lp_c788_eepl10n_plan(1,1,1,1,1,1,1,1,1,1,&dd788), LP_OK);
+    ck("c788 abi plan all val", dd788, 1);
+    ck("c788 abi plan missing", lp_c788_eepl10n_plan(1,1,1,1,1,1,1,1,1,0,&dd788), LP_OK);
+    ck("c788 abi plan missing val", dd788, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
