@@ -139,6 +139,7 @@
 #include "linkpoint_linux/RadarDetailBearingPolicy.h"
 #include "linkpoint_linux/PeopleResidentFallbackPolicy.h"
 #include "linkpoint_linux/SettingsPanelSearchPolicy.h"
+#include "linkpoint_linux/OverlayGatePolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -18350,6 +18351,115 @@ int main() {
     ck("c767 abi plan all val", dd767, 1);
     ck("c767 abi plan missing", lp_c767_settingspanelsearch_plan(1,1,1,1,1,1,1,1,1,0,&dd767), LP_OK);
     ck("c767 abi plan missing val", dd767, 0);
+  }
+
+  { /* c768 world overlay input gate (Android 1597a3f7) */
+    namespace og = linkpoint::overlaygate;
+    namespace mg = linkpoint::modalgating;
+    ck("c768 ok768", og::overlayGateOk768() ? 1 : 0, 1);
+    ck("c768 cycle", og::kCycle, 768);
+    ck("c768 decisions", og::kDecisions, 4);
+    ck("c768 blocking", og::kBlockingTermCount, 17);
+    ck("c768 boolterms", og::kBoolTermCount, 16);
+    ck("c768 newterms", og::kNewTermCount, 3);
+    ck("c768 excluded", og::kExcludedCount, 4);
+    cks("c768 objectName", og::kStatusObjectName, "overlay_gate_status");
+    cks("c768 statusKey", og::kStatusKey, "shell.world.overlay_gate_status");
+    cks("c768 term radial", og::kBlockingTerms[1], "radialProfileTarget");
+    cks("c768 term lens", og::kBlockingTerms[3], "visualLensTarget");
+    cks("c768 term quickbuy", og::kBlockingTerms[4], "quickBuyTarget");
+    cks("c768 term modal", og::kBlockingTerms[5], "modalSheetTool");
+    cks("c768 excl camera", og::kExcludedTerms[1], "camControlsExpanded");
+    cks("c768 excl buildstudio", og::kExcludedTerms[2], "buildStudioTarget");
+    for (int i=0;i<og::kBlockingTermCount;i++) {
+      ck("c768 term nonempty", og::kBlockingTerms[i][0]?1:0, 1);
+      for (int j=i+1;j<og::kBlockingTermCount;j++)
+        ck("c768 term distinct", std::string(og::kBlockingTerms[i])!=og::kBlockingTerms[j]?1:0, 1);
+    }
+    { og::Terms e;
+      ck("c768 empty open", og::anyOverlayOpen(e)?1:0, 0);
+      ck("c768 empty count", og::blockingTermCount(e), 0);
+      ck("c768 empty legacy", og::legacyAnyOverlayOpen(e)?1:0, 0);
+      ck("c768 empty live", og::locomotionLive(true,true,false,e)?1:0, 1); }
+    for (int i=0;i<og::kBoolTermCount;i++) {
+      og::Terms t; og::setBoolTerm(t,i,true);
+      ck("c768 term readback", og::boolTerm(t,i)?1:0, 1);
+      ck("c768 term gates", og::anyOverlayOpen(t)?1:0, 1);
+      ck("c768 term count", og::blockingTermCount(t), 1);
+      ck("c768 term kills locomotion", og::locomotionLive(true,true,false,t)?1:0, 0);
+      og::setBoolTerm(t,i,false);
+      ck("c768 term cleared", og::anyOverlayOpen(t)?1:0, 0);
+    }
+    ck("c768 boolterm oob", og::boolTerm(og::Terms{},99)?1:0, 0);
+    ck("c768 boolterm neg", og::boolTerm(og::Terms{},-1)?1:0, 0);
+    for (int i=0;i<mg::kToolCount;i++) {
+      og::Terms t; t.activeTool=static_cast<mg::Tool>(i);
+      int modal = mg::presentationMode(t.activeTool)==mg::Mode::ModalSheet ? 1 : 0;
+      ck("c768 tool gates iff modal", og::anyOverlayOpen(t)?1:0, modal);
+      ck("c768 tool count", og::blockingTermCount(t), modal);
+    }
+    { og::Terms t;
+      t.activeTool=mg::Tool::BuildStudio;
+      t.camControlsExpanded=true; t.buildStudioTarget=true;
+      t.diagnosticPickMode=true;
+      ck("c768 excluded no gate", og::anyOverlayOpen(t)?1:0, 0);
+      ck("c768 excluded count", og::blockingTermCount(t), 0);
+      ck("c768 excluded legacy gates", og::legacyAnyOverlayOpen(t)?1:0, 1);
+      ck("c768 excluded locomotion live", og::locomotionLive(true,true,false,t)?1:0, 1);
+      t.radialProfileTarget=true;
+      ck("c768 radial over excluded", og::anyOverlayOpen(t)?1:0, 1);
+      ck("c768 radial count", og::blockingTermCount(t), 1); }
+    { og::Terms t;
+      for (int i=0;i<og::kBoolTermCount;i++) og::setBoolTerm(t,i,true);
+      t.activeTool=mg::Tool::VoiceMixer;
+      ck("c768 all count", og::blockingTermCount(t), 17);
+      ck("c768 all gates", og::anyOverlayOpen(t)?1:0, 1);
+      ck("c768 inactive no hold", og::propagatedOverlayOpen(false,t)?1:0, 0);
+      ck("c768 active holds", og::propagatedOverlayOpen(true,t)?1:0, 1); }
+    { og::Terms e;
+      ck("c768 live inactive", og::locomotionLive(false,true,false,e)?1:0, 0);
+      ck("c768 live unfocused", og::locomotionLive(true,false,false,e)?1:0, 0);
+      ck("c768 live textfocus", og::locomotionLive(true,true,true,e)?1:0, 0);
+      ck("c768 toolindex unknown closed", og::toolIndexGates(999)?1:0, 1);
+      ck("c768 toolindex neg closed", og::toolIndexGates(-1)?1:0, 1);
+      ck("c768 toolindex docked open", og::toolIndexGates((int)mg::Tool::Phototools)?1:0, 0);
+      ck("c768 toolindex modal closed", og::toolIndexGates((int)mg::Tool::AvatarHealth)?1:0, 1); }
+    { og::Policy p; og::Terms t; t.quickBuyTarget=true;
+      ck("c768 policy gated", p.gate(t)?1:0, 1);
+      ck("c768 policy ungated", p.gate(og::Terms{})?1:0, 0);
+      ck("c768 counter gated", (long long)p.gated(), 1);
+      ck("c768 counter ungated", (long long)p.ungated(), 1);
+      cks("c768 status live", p.status().c_str(), og::kStatusKey);
+      p.teardown();
+      ck("c768 teardown counters", (long long)(p.gated()+p.ungated()), 0);
+      ck("c768 torn down", p.tornDown()?1:0, 1);
+      cks("c768 status torn", p.status().c_str(), "torn_down");
+      ck("c768 after teardown gate", p.gate(t)?1:0, 1);
+      ck("c768 after teardown uncounted", (long long)p.gated(), 0); }
+    int64_t v768=0;
+    ck("c768 abi const rc", lp_c768_overlaygate_constant(0,&v768), LP_OK);
+    ck("c768 abi const", (long long)v768, 1);
+    ck("c768 abi cycle rc", lp_c768_overlaygate_constant(1,&v768), LP_OK);
+    ck("c768 abi cycle", (long long)v768, 768);
+    ck("c768 abi decisions rc", lp_c768_overlaygate_constant(2,&v768), LP_OK);
+    ck("c768 abi decisions", (long long)v768, 4);
+    ck("c768 abi terms rc", lp_c768_overlaygate_constant(3,&v768), LP_OK);
+    ck("c768 abi terms", (long long)v768, 17);
+    ck("c768 abi bad", lp_c768_overlaygate_constant(99,&v768), LP_INVALID_ARGUMENT);
+    ck("c768 abi null", lp_c768_overlaygate_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str768=nullptr;
+    ck("c768 abi string rc", lp_c768_overlaygate_string(2,&str768), LP_OK);
+    cks("c768 abi string val", str768, "overlay_gate_status");
+    ck("c768 abi string bad", lp_c768_overlaygate_string(9,&str768), LP_INVALID_ARGUMENT);
+    int32_t dd768=0;
+    for (int k=0;k<4;k++) {
+      ck("c768 abi decision rc", lp_c768_overlaygate_decision(k,&dd768), LP_OK);
+      ck("c768 abi decision", dd768, 1); }
+    ck("c768 abi decision bad", lp_c768_overlaygate_decision(9,&dd768), LP_INVALID_ARGUMENT);
+    ck("c768 abi plan all", lp_c768_overlaygate_plan(1,1,1,1,1,1,1,1,1,1,&dd768), LP_OK);
+    ck("c768 abi plan all val", dd768, 1);
+    ck("c768 abi plan missing", lp_c768_overlaygate_plan(1,1,1,1,1,1,1,1,1,0,&dd768), LP_OK);
+    ck("c768 abi plan missing val", dd768, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
