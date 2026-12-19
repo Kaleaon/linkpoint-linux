@@ -140,6 +140,7 @@
 #include "linkpoint_linux/PeopleResidentFallbackPolicy.h"
 #include "linkpoint_linux/SettingsPanelSearchPolicy.h"
 #include "linkpoint_linux/OverlayGatePolicy.h"
+#include "linkpoint_linux/FarTouchGatePolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -18460,6 +18461,118 @@ int main() {
     ck("c768 abi plan all val", dd768, 1);
     ck("c768 abi plan missing", lp_c768_overlaygate_plan(1,1,1,1,1,1,1,1,1,0,&dd768), LP_OK);
     ck("c768 abi plan missing val", dd768, 0);
+  }
+
+  { /* c769 @fartouch blocked-touch host gate (Apple 0ed2d705) */
+    namespace ft = linkpoint::fartouch;
+    const double nan769 = std::numeric_limits<double>::quiet_NaN();
+    const double inf769 = std::numeric_limits<double>::infinity();
+    ck("c769 ok769", ft::farTouchOk769() ? 1 : 0, 1);
+    ck("c769 cycle", ft::kCycle, 769);
+    ck("c769 decisions", ft::kDecisions, 4);
+    ck("c769 locales", ft::kLocaleCount, 11);
+    ck("c769 sites", ft::kSiteCount, 2);
+    cks("c769 objectName", ft::kStatusObjectName, "far_touch_gate_status");
+    cks("c769 statusKey", ft::kStatusKey, "shell.world.far_touch_gate_status");
+    cks("c769 noticeKey", ft::kNoticeKey, "shell.rlva.far_touch_blocked_notice");
+    cks("c769 argName", ft::kDistanceArgName, "distance");
+    /* D-C769-1 gate */
+    ck("c769 far blocked", ft::gate(2.5,4.0,false).blocked?1:0, 1);
+    ck("c769 far not allowed", ft::gate(2.5,4.0,false).allowed?1:0, 0);
+    ck("c769 at limit allowed", ft::gate(2.5,2.5,false).allowed?1:0, 1);
+    ck("c769 within allowed", ft::gate(2.5,1.0,false).allowed?1:0, 1);
+    ck("c769 within tol allowed", ft::gate(2.5,2.5005,false).allowed?1:0, 1);
+    ck("c769 past tol blocked", ft::gate(2.5,2.502,false).blocked?1:0, 1);
+    ck("c769 zero limit blocks", ft::gate(0.0,1.0,false).blocked?1:0, 1);
+    ck("c769 zero limit at zero", ft::gate(0.0,0.0,false).allowed?1:0, 1);
+    ck("c769 negzero limit blocks", ft::gate(-0.0,1.0,false).blocked?1:0, 1);
+    ck("c769 unset limit allowed", ft::gate(std::nullopt,99.0,false).allowed?1:0, 1);
+    ck("c769 unset unknown", ft::gate(std::nullopt,99.0,false).unknown?1:0, 1);
+    ck("c769 nan limit allowed", ft::gate(nan769,99.0,false).allowed?1:0, 1);
+    ck("c769 inf limit allowed", ft::gate(inf769,99.0,false).allowed?1:0, 1);
+    ck("c769 neg limit allowed", ft::gate(-1.0,99.0,false).allowed?1:0, 1);
+    ck("c769 unknown dist allowed", ft::gate(2.5,std::nullopt,false).allowed?1:0, 1);
+    ck("c769 unknown dist flag", ft::gate(2.5,std::nullopt,false).unknown?1:0, 1);
+    ck("c769 nan dist allowed", ft::gate(2.5,nan769,false).allowed?1:0, 1);
+    ck("c769 inf dist allowed", ft::gate(2.5,inf769,false).allowed?1:0, 1);
+    ck("c769 neg dist allowed", ft::gate(2.5,-3.0,false).allowed?1:0, 1);
+    ck("c769 hud exempt allowed", ft::gate(2.5,99.0,true).allowed?1:0, 1);
+    ck("c769 hud exempt flag", ft::gate(2.5,99.0,true).exempt?1:0, 1);
+    ck("c769 hud no notice", ft::gate(2.5,99.0,true).hasNotice?1:0, 0);
+    ck("c769 exempt beats unknown", ft::gate(std::nullopt,std::nullopt,true).exempt?1:0, 1);
+    /* D-C769-2 notice */
+    { ft::Decision d=ft::gate(2.5,4.0,false);
+      ck("c769 notice present", d.hasNotice?1:0, 1);
+      cks("c769 notice key", d.key, "shell.rlva.far_touch_blocked_notice");
+      cks("c769 notice arg", d.distanceArg.c_str(), "2.5");
+      ck("c769 notice argc", d.formatArgCount, 1);
+      ck("c769 notice not retryable", d.retryable?1:0, 0); }
+    cks("c769 arg bare 1.5", ft::gate(1.5,9.0,false).distanceArg.c_str(), "1.5");
+    cks("c769 arg zero", ft::gate(0.0,9.0,false).distanceArg.c_str(), "0.0");
+    cks("c769 arg negzero", ft::gate(-0.0,9.0,false).distanceArg.c_str(), "0.0");
+    cks("c769 arg rounds down", ft::formatDistanceArg(2.54).c_str(), "2.5");
+    cks("c769 arg rounds up", ft::formatDistanceArg(2.56).c_str(), "2.6");
+    cks("c769 arg large", ft::formatDistanceArg(123.44).c_str(), "123.4");
+    { ft::Decision d=ft::gate(2.5,1.0,false);
+      ck("c769 allowed no notice", d.hasNotice?1:0, 0);
+      ck("c769 allowed no key", d.key==nullptr?1:0, 1);
+      ck("c769 allowed no argc", d.formatArgCount, 0);
+      ck("c769 allowed empty arg", d.distanceArg.empty()?1:0, 1); }
+    /* D-C769-3 both sites identical */
+    for (double lim : {0.0, 1.5, 2.5}) {
+      for (double dist : {0.0, 1.5, 2.5, 9.0}) {
+        ft::Decision a=ft::gate(lim,dist,false,ft::Site::kQuickTouch);
+        ft::Decision b=ft::gate(lim,dist,false,ft::Site::kMenuTouch);
+        ck("c769 sites blocked agree", a.blocked==b.blocked?1:0, 1);
+        ck("c769 sites arg agree", a.distanceArg==b.distanceArg?1:0, 1);
+        ck("c769 sites key agree", a.key==b.key?1:0, 1);
+      }
+    }
+    ck("c769 site quick val", (int)ft::Site::kQuickTouch, 0);
+    ck("c769 site menu val", (int)ft::Site::kMenuTouch, 1);
+    /* D-C769-4 policy counters/teardown */
+    { ft::Policy p;
+      ck("c769 policy blocked", p.decide(2.5,4.0,false).blocked?1:0, 1);
+      ck("c769 policy allowed", p.decide(2.5,1.0,false).allowed?1:0, 1);
+      ck("c769 policy exempt", p.decide(2.5,99.0,true).exempt?1:0, 1);
+      ck("c769 policy unknown", p.decide(std::nullopt,99.0,false).unknown?1:0, 1);
+      ck("c769 counter blocked", (long long)p.blocked(), 1);
+      ck("c769 counter allowed", (long long)p.allowed(), 1);
+      ck("c769 counter exempt", (long long)p.exempt(), 1);
+      ck("c769 counter unknown", (long long)p.unknown(), 1);
+      cks("c769 status live", p.status().c_str(), ft::kStatusKey);
+      p.teardown();
+      ck("c769 teardown counters", (long long)(p.allowed()+p.blocked()+p.exempt()+p.unknown()), 0);
+      ck("c769 torn down", p.tornDown()?1:0, 1);
+      cks("c769 status torn", p.status().c_str(), "torn_down");
+      ft::Decision d=p.decide(2.5,4.0,false);
+      ck("c769 after teardown still blocks", d.blocked?1:0, 1);
+      ck("c769 after teardown no notice", d.hasNotice?1:0, 0);
+      ck("c769 after teardown uncounted", (long long)p.blocked(), 0); }
+    int64_t v769=0;
+    ck("c769 abi const rc", lp_c769_fartouchgate_constant(0,&v769), LP_OK);
+    ck("c769 abi const", (long long)v769, 1);
+    ck("c769 abi cycle rc", lp_c769_fartouchgate_constant(1,&v769), LP_OK);
+    ck("c769 abi cycle", (long long)v769, 769);
+    ck("c769 abi decisions rc", lp_c769_fartouchgate_constant(2,&v769), LP_OK);
+    ck("c769 abi decisions", (long long)v769, 4);
+    ck("c769 abi locales rc", lp_c769_fartouchgate_constant(3,&v769), LP_OK);
+    ck("c769 abi locales", (long long)v769, 11);
+    ck("c769 abi bad", lp_c769_fartouchgate_constant(99,&v769), LP_INVALID_ARGUMENT);
+    ck("c769 abi null", lp_c769_fartouchgate_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str769=nullptr;
+    ck("c769 abi string rc", lp_c769_fartouchgate_string(2,&str769), LP_OK);
+    cks("c769 abi string val", str769, "far_touch_gate_status");
+    ck("c769 abi string bad", lp_c769_fartouchgate_string(9,&str769), LP_INVALID_ARGUMENT);
+    int32_t dd769=0;
+    for (int k=0;k<4;k++) {
+      ck("c769 abi decision rc", lp_c769_fartouchgate_decision(k,&dd769), LP_OK);
+      ck("c769 abi decision", dd769, 1); }
+    ck("c769 abi decision bad", lp_c769_fartouchgate_decision(9,&dd769), LP_INVALID_ARGUMENT);
+    ck("c769 abi plan all", lp_c769_fartouchgate_plan(1,1,1,1,1,1,1,1,1,1,&dd769), LP_OK);
+    ck("c769 abi plan all val", dd769, 1);
+    ck("c769 abi plan missing", lp_c769_fartouchgate_plan(1,1,1,1,1,1,1,1,1,0,&dd769), LP_OK);
+    ck("c769 abi plan missing val", dd769, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
