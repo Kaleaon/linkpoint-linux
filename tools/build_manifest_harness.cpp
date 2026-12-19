@@ -149,6 +149,7 @@
 #include "linkpoint_linux/OffscreenPassGatePolicy.h"
 #include "linkpoint_linux/SkinningInstancingGatePolicy.h"
 #include "linkpoint_linux/GroundSitTeleportQueuePolicy.h"
+#include "linkpoint_linux/SoftwareGlSurfacePacingPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -19813,6 +19814,163 @@ int main() {
     ck("c777 abi plan all val", dd777, 1);
     ck("c777 abi plan missing", lp_c777_groundsittp_plan(1,1,1,1,1,1,1,1,1,0,&dd777), LP_OK);
     ck("c777 abi plan missing val", dd777, 0);
+  }
+  { /* c779 software-GL cap+pacing (Android 23437bc7+a72f57c7) */
+    namespace sg = linkpoint::softgl;
+    ck("c779 ok779", sg::softwareGlSurfacePacingOk779() ? 1 : 0, 1);
+    ck("c779 cycle", sg::kCycle, 779);
+    ck("c779 decisions", sg::kDecisions, 4);
+    ck("c779 max dim", sg::kMaxSurfaceDimension, 720);
+    ck("c779 fps cap", sg::kSoftwareFpsCap, 24);
+    cks("c779 objectName", sg::kStatusObjectName, "software_gl_surface_pacing_status");
+    cks("c779 statusKey", sg::kStatusKey, "shell.render.software_gl_surface_pacing_status");
+    cks("c779 capped key", sg::kCappedKey, "software_gl_surface_capped_720");
+    cks("c779 paced key", sg::kPacedKey, "software_gl_frame_paced_24");
+    cks("c779 native key", sg::kNativeKey, "software_gl_native_surface");
+    cks("c779 refused key", sg::kRefusedKey, "software_gl_surface_refused");
+    cks("c779 reasonKey capped", sg::reasonKey(sg::Reason::kCapped), sg::kCappedKey);
+    cks("c779 reasonKey paced", sg::reasonKey(sg::Reason::kPaced), sg::kPacedKey);
+    cks("c779 reasonKey native", sg::reasonKey(sg::Reason::kNative), sg::kNativeKey);
+    cks("c779 reasonKey refused", sg::reasonKey(sg::Reason::kRefused), sg::kRefusedKey);
+    /* D-C779-1 gate */
+    ck("c779 software gate", sg::isSoftwareGl(false) ? 1 : 0, 1);
+    ck("c779 hardware gate", sg::isSoftwareGl(true) ? 1 : 0, 0);
+    /* D-C779-2 surface cap */
+    { auto p = sg::planSurface(false, 1080, 2400);
+      ck("c779 portrait valid", p.valid ? 1 : 0, 1);
+      ck("c779 portrait capped", p.capped ? 1 : 0, 1);
+      ck("c779 portrait fixed w", p.fixedWidth, 324);
+      ck("c779 portrait fixed h", p.fixedHeight, 720);
+      ck("c779 portrait upscale", p.compositorUpscales ? 1 : 0, 1);
+      ck("c779 portrait deferred", p.viewportDeferred ? 1 : 0, 1);
+      ck("c779 portrait viewport unset", p.viewportWidth, 0);
+      ck("c779 portrait reason", (int)p.reason, (int)sg::Reason::kCapped); }
+    { auto p = sg::planSurface(false, 1920, 1080);
+      ck("c779 landscape capped", p.capped ? 1 : 0, 1);
+      ck("c779 landscape fixed w", p.fixedWidth, 720);
+      ck("c779 landscape fixed h", p.fixedHeight, 405); }
+    { auto p = sg::planSurface(false, 1440, 1440);
+      ck("c779 square fixed w", p.fixedWidth, 720);
+      ck("c779 square fixed h", p.fixedHeight, 720); }
+    { auto p = sg::planSurface(false, 721, 100);
+      ck("c779 just over capped", p.capped ? 1 : 0, 1);
+      ck("c779 just over w", p.fixedWidth, 720);
+      ck("c779 just over trunc h", p.fixedHeight, 99); }
+    { auto p = sg::planSurface(false, 10000, 1);
+      ck("c779 extreme w", p.fixedWidth, 720);
+      ck("c779 extreme min h", p.fixedHeight, 1); }
+    { auto p = sg::planSurface(false, 720, 480);
+      ck("c779 at cap native", p.capped ? 1 : 0, 0);
+      ck("c779 at cap viewport w", p.viewportWidth, 720);
+      ck("c779 at cap viewport h", p.viewportHeight, 480);
+      ck("c779 at cap no defer", p.viewportDeferred ? 1 : 0, 0);
+      ck("c779 at cap reason", (int)p.reason, (int)sg::Reason::kNative); }
+    { auto p = sg::planSurface(false, 640, 480);
+      ck("c779 small native", p.capped ? 1 : 0, 0);
+      ck("c779 small viewport", p.viewportWidth, 640); }
+    { auto p = sg::planSurface(true, 3840, 2160);
+      ck("c779 hw 4k native", p.capped ? 1 : 0, 0);
+      ck("c779 hw 4k viewport w", p.viewportWidth, 3840);
+      ck("c779 hw 4k viewport h", p.viewportHeight, 2160);
+      ck("c779 hw no upscale", p.compositorUpscales ? 1 : 0, 0); }
+    { auto p = sg::planSurface(false, 0, 480);
+      ck("c779 zero refused", p.valid ? 1 : 0, 0);
+      ck("c779 zero reason", (int)p.reason, (int)sg::Reason::kRefused);
+      ck("c779 zero no fixed", p.fixedWidth, 0); }
+    ck("c779 negative refused", sg::planSurface(false, -5, 480).valid ? 1 : 0, 0);
+    ck("c779 negative h refused", sg::planSurface(true, 800, -1).valid ? 1 : 0, 0);
+    { auto p = sg::acceptFollowUp(324, 720);
+      ck("c779 followup valid", p.valid ? 1 : 0, 1);
+      ck("c779 followup viewport w", p.viewportWidth, 324);
+      ck("c779 followup viewport h", p.viewportHeight, 720); }
+    ck("c779 followup invalid", sg::acceptFollowUp(0, 720).valid ? 1 : 0, 0);
+    /* D-C779-3 pacing */
+    ck("c779 pace 60 to 24", sg::effectiveFpsCap(false, 60), 24);
+    ck("c779 pace 30 to 24", sg::effectiveFpsCap(false, 30), 24);
+    ck("c779 pace 24 stays", sg::effectiveFpsCap(false, 24), 24);
+    ck("c779 pace lower kept", sg::effectiveFpsCap(false, 15), 15);
+    ck("c779 pace uncapped to 24", sg::effectiveFpsCap(false, 0), 24);
+    ck("c779 pace negative to 24", sg::effectiveFpsCap(false, -1), 24);
+    ck("c779 hw cap kept", sg::effectiveFpsCap(true, 60), 60);
+    ck("c779 hw uncapped kept", sg::effectiveFpsCap(true, 0), 0);
+    ck("c779 hw low kept", sg::effectiveFpsCap(true, 15), 15);
+    ck("c779 interval 24", (long long)sg::frameIntervalNs(24), 41666666LL);
+    ck("c779 interval 60", (long long)sg::frameIntervalNs(60), 16666666LL);
+    ck("c779 interval uncapped", (long long)sg::frameIntervalNs(0), 0);
+    /* combined plan */
+    { auto p = sg::plan(false, 1080, 2400, 60);
+      ck("c779 plan capped", p.surface.capped ? 1 : 0, 1);
+      ck("c779 plan fps", p.fpsCap, 24);
+      ck("c779 plan interval", (long long)p.intervalNs, 41666666LL);
+      ck("c779 plan paced", p.paced ? 1 : 0, 1); }
+    { auto p = sg::plan(true, 1920, 1080, 60);
+      ck("c779 hw plan native", p.surface.capped ? 1 : 0, 0);
+      ck("c779 hw plan fps", p.fpsCap, 60);
+      ck("c779 hw plan not paced", p.paced ? 1 : 0, 0); }
+    { auto p = sg::plan(false, 640, 480, 60);
+      ck("c779 small plan native", p.surface.capped ? 1 : 0, 0);
+      ck("c779 small plan still paced", p.paced ? 1 : 0, 1);
+      ck("c779 small plan fps", p.fpsCap, 24); }
+    { auto p = sg::plan(false, 0, 480, 60);
+      ck("c779 bad plan invalid", p.surface.valid ? 1 : 0, 0);
+      ck("c779 bad plan not paced", p.paced ? 1 : 0, 0); }
+    /* D-C779-4 counters + teardown */
+    { sg::Policy pol;
+      auto p = pol.apply(false, 1080, 2400, 60);
+      ck("c779 policy capped", p.surface.capped ? 1 : 0, 1);
+      ck("c779 pending w", pol.pendingFixedWidth(), 324);
+      ck("c779 pending h", pol.pendingFixedHeight(), 720);
+      ck("c779 followup mismatch", pol.acceptFollowUpSize(1080, 2400) ? 1 : 0, 0);
+      ck("c779 pending kept mismatch", pol.pendingFixedWidth(), 324);
+      ck("c779 followup match", pol.acceptFollowUpSize(324, 720) ? 1 : 0, 1);
+      ck("c779 pending cleared", pol.pendingFixedWidth(), 0);
+      ck("c779 followup twice", pol.acceptFollowUpSize(324, 720) ? 1 : 0, 0);
+      pol.apply(true, 1920, 1080, 60);
+      pol.apply(false, 0, 480, 60);
+      ck("c779 counter capped", (long long)pol.capped(), 1);
+      ck("c779 counter paced", (long long)pol.paced(), 1);
+      ck("c779 counter native", (long long)pol.native(), 1);
+      ck("c779 counter refused", (long long)pol.refused(), 1);
+      cks("c779 status live", pol.status().c_str(), sg::kStatusKey);
+      pol.apply(false, 1920, 1080, 60);
+      ck("c779 pending again", pol.pendingFixedWidth(), 720);
+      pol.teardown();
+      ck("c779 torn down", pol.tornDown() ? 1 : 0, 1);
+      cks("c779 status torn", pol.status().c_str(), "torn_down");
+      ck("c779 teardown counters", (long long)(pol.capped()+pol.paced()+pol.native()+pol.refused()), 0);
+      ck("c779 teardown pending cleared", pol.pendingFixedWidth(), 0);
+      auto q = pol.apply(false, 1080, 2400, 60);
+      ck("c779 teardown apply refuses", q.surface.valid ? 1 : 0, 0);
+      ck("c779 teardown followup refuses", pol.acceptFollowUpSize(324, 720) ? 1 : 0, 0); }
+    int64_t v779 = 0;
+    ck("c779 abi const rc", lp_c779_softgl_constant(0,&v779), LP_OK);
+    ck("c779 abi const", (long long)v779, 720);
+    ck("c779 abi cycle rc", lp_c779_softgl_constant(1,&v779), LP_OK);
+    ck("c779 abi cycle", (long long)v779, 779);
+    ck("c779 abi decisions rc", lp_c779_softgl_constant(2,&v779), LP_OK);
+    ck("c779 abi decisions", (long long)v779, 4);
+    ck("c779 abi fps rc", lp_c779_softgl_constant(3,&v779), LP_OK);
+    ck("c779 abi fps", (long long)v779, 24);
+    ck("c779 abi bad", lp_c779_softgl_constant(99,&v779), LP_INVALID_ARGUMENT);
+    ck("c779 abi null", lp_c779_softgl_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str779 = nullptr;
+    ck("c779 abi string rc", lp_c779_softgl_string(2,&str779), LP_OK);
+    cks("c779 abi string val", str779, "software_gl_surface_pacing_status");
+    ck("c779 abi string bad", lp_c779_softgl_string(9,&str779), LP_INVALID_ARGUMENT);
+    int32_t dd779 = 0;
+    ck("c779 abi decision0 rc", lp_c779_softgl_decision(0,&dd779), LP_OK);
+    ck("c779 abi decision0", dd779, 1);
+    ck("c779 abi decision1 rc", lp_c779_softgl_decision(1,&dd779), LP_OK);
+    ck("c779 abi decision1", dd779, 1);
+    ck("c779 abi decision2 rc", lp_c779_softgl_decision(2,&dd779), LP_OK);
+    ck("c779 abi decision2", dd779, 1);
+    ck("c779 abi decision3 rc", lp_c779_softgl_decision(3,&dd779), LP_OK);
+    ck("c779 abi decision3", dd779, 1);
+    ck("c779 abi decision bad", lp_c779_softgl_decision(9,&dd779), LP_INVALID_ARGUMENT);
+    ck("c779 abi plan all", lp_c779_softgl_plan(1,1,1,1,1,1,1,1,1,1,&dd779), LP_OK);
+    ck("c779 abi plan all val", dd779, 1);
+    ck("c779 abi plan missing", lp_c779_softgl_plan(1,1,1,1,1,1,1,1,1,0,&dd779), LP_OK);
+    ck("c779 abi plan missing val", dd779, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
