@@ -347,7 +347,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/SoftwareGlSurfacePacingPolicy.h
         include/linkpoint_linux/ShaderVariantWarmupGatePolicy.h
         include/linkpoint_linux/DisplayVersionRollPolicy.h
-        include/linkpoint_linux/GpuMipmapGatePolicy.h)
+        include/linkpoint_linux/GpuMipmapGatePolicy.h
+        include/linkpoint_linux/AppearanceSyncEpochPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION

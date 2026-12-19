@@ -153,6 +153,7 @@
 #include "linkpoint_linux/ShaderVariantWarmupGatePolicy.h"
 #include "linkpoint_linux/DisplayVersionRollPolicy.h"
 #include "linkpoint_linux/GpuMipmapGatePolicy.h"
+#include "linkpoint_linux/AppearanceSyncEpochPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -20509,6 +20510,157 @@ int main() {
     ck("c786 abi plan all val", dd786, 1);
     ck("c786 abi plan missing", lp_c786_gpumip_plan(1,1,1,1,1,1,1,1,1,0,&dd786), LP_OK);
     ck("c786 abi plan missing val", dd786, 0);
+  }
+
+  { /* c787 appearance sync epoch (Android 95c03b42) */
+    namespace se = linkpoint::syncepoch;
+    using E = se::EntryPoint; using R = se::Reason;
+    ck("c787 ok787", se::appearanceSyncEpochOk787() ? 1 : 0, 1);
+    ck("c787 cycle", se::kCycle, 787);
+    ck("c787 decisions", se::kDecisions, 4);
+    ck("c787 entrypoints", se::kEntryPointCount, 3);
+    /* predicate truth table */
+    ck("c787 pred noexp", se::epochSuperseded(false,0,99)?1:0,0);
+    ck("c787 pred equal", se::epochSuperseded(true,3,3)?1:0,0);
+    ck("c787 pred stale", se::epochSuperseded(true,3,4)?1:0,1);
+    ck("c787 pred future", se::epochSuperseded(true,5,4)?1:0,1);
+    /* D-C787-1 capture, each entry point */
+    for (int i = 0; i < 3; ++i) {
+      se::Policy p; auto e = p.enqueue((E)i, true);
+      ck("c787 capture epoch", (long long)e, 0);
+      ck("c787 capture pending", p.pendingMutations(), 1);
+      ck("c787 capture syncneeded", p.pendingSyncNeeded()?1:0, i==1?0:1);
+      ck("c787 entry enum", (int)(E)i, i);
+    }
+    { se::Policy p; p.enqueue(E::kEnqueue,false);
+      ck("c787 no-trigger syncneeded", p.pendingSyncNeeded()?1:0,0);
+      auto d=p.completeMutation(E::kEnqueue,false,0);
+      ck("c787 no-trigger reason",(int)d.reason,(int)R::kNoSyncNeeded);
+      ck("c787 no-trigger scheduled",d.scheduled?1:0,0); }
+    /* completion schedules on equal epoch */
+    { se::Policy p; auto e=p.enqueue(E::kEnqueue,true);
+      auto d=p.completeMutation(E::kEnqueue,false,e);
+      ck("c787 complete scheduled",d.scheduled?1:0,1);
+      ck("c787 complete reason",(int)d.reason,(int)R::kScheduled);
+      cks("c787 complete key",d.key,"appearance_sync_scheduled");
+      ck("c787 complete bake",p.bakeScheduled()?1:0,1);
+      ck("c787 complete consumed",p.pendingSyncNeeded()?1:0,0);
+      ck("c787 complete pending",p.pendingMutations(),0); }
+    /* two mutations: first completion does not schedule */
+    { se::Policy p; auto e1=p.enqueue(E::kEnqueue,true);
+      auto e2=p.enqueue(E::kRunInMutex,true);
+      ck("c787 two epochs equal", e1==e2?1:0,1);
+      auto d1=p.completeMutation(E::kEnqueue,false,e1);
+      ck("c787 first no schedule",d1.scheduled?1:0,0);
+      ck("c787 first reason",(int)d1.reason,(int)R::kNoSyncNeeded);
+      auto d2=p.completeMutation(E::kRunInMutex,false,e2);
+      ck("c787 second schedules",d2.scheduled?1:0,1); }
+    /* conditional: only mutated=true sets sync needed */
+    { se::Policy p; auto e=p.enqueue(E::kConditional,false);
+      auto d=p.completeMutation(E::kConditional,false,e);
+      ck("c787 cond false reason",(int)d.reason,(int)R::kNoSyncNeeded); }
+    { se::Policy p; auto e=p.enqueue(E::kConditional,false);
+      auto d=p.completeMutation(E::kConditional,true,e);
+      ck("c787 cond true schedules",d.scheduled?1:0,1); }
+    /* D-C787-2 deferred never bumps */
+    { se::Policy p; auto e=p.enqueue(E::kEnqueue,true);
+      auto def=p.requestImmediateLegacy(true,false);
+      ck("c787 deferred reason",(int)def.reason,(int)R::kDeferred);
+      cks("c787 deferred key",def.key,"appearance_sync_deferred");
+      ck("c787 deferred no bump",(long long)p.syncEpoch(),0);
+      ck("c787 deferred not dispatched",def.dispatchedImmediate?1:0,0);
+      auto d=p.completeMutation(E::kEnqueue,false,e);
+      ck("c787 deferred completion schedules",d.scheduled?1:0,1); }
+    { se::Policy p; auto d=p.requestImmediateLegacy(true,true);
+      ck("c787 ssa deferred",(int)d.reason,(int)R::kDeferred);
+      ck("c787 ssa no bump",(long long)p.syncEpoch(),0); }
+    { se::Policy p; auto d=p.requestImmediateLegacy(true,false,true);
+      ck("c787 region deferred",(int)d.reason,(int)R::kDeferred);
+      ck("c787 region no bump",(long long)p.syncEpoch(),0); }
+    { se::Policy p; auto d=p.requestImmediateLegacy(false,false);
+      ck("c787 imm disconnected",(int)d.reason,(int)R::kDisconnected);
+      ck("c787 imm disconnected no bump",(long long)p.syncEpoch(),0); }
+    /* immediate dispatch bumps, stale schedule drops */
+    { se::Policy p; auto e=p.enqueue(E::kRunInMutex,true);
+      p.completeMutation(E::kRunInMutex,false,e);
+      p.setPendingRebake(true);
+      auto imm=p.requestImmediateLegacy(true,false);
+      ck("c787 imm dispatched",imm.dispatchedImmediate?1:0,1);
+      ck("c787 imm epoch",(long long)p.syncEpoch(),1);
+      ck("c787 imm bake cancelled",p.bakeScheduled()?1:0,0);
+      ck("c787 imm rebake consumed",p.pendingRebake()?1:0,0);
+      p.setPendingRebake(true);
+      auto stale=p.scheduleBake(true,e,true);
+      ck("c787 stale reason",(int)stale.reason,(int)R::kSuperseded);
+      cks("c787 stale key",stale.key,"appearance_sync_superseded_by_immediate");
+      ck("c787 stale not scheduled",stale.scheduled?1:0,0);
+      ck("c787 stale consumes nothing",p.pendingRebake()?1:0,1);
+      auto fresh=p.scheduleBake(true,p.syncEpoch(),true);
+      ck("c787 fresh epoch schedules",fresh.scheduled?1:0,1);
+      auto direct=p.scheduleDirect(true);
+      ck("c787 direct no-epoch schedules",direct.scheduled?1:0,1);
+      ck("c787 direct no bump",(long long)p.syncEpoch(),1); }
+    /* second immediate dispatch bumps again */
+    { se::Policy p; p.requestImmediateLegacy(true,false);
+      p.requestImmediateLegacy(true,false);
+      ck("c787 epoch twice",(long long)p.syncEpoch(),2);
+      ck("c787 epoch1 stale",p.scheduleBake(true,1,true).scheduled?1:0,0);
+      ck("c787 epoch2 fresh",p.scheduleBake(true,2,true).scheduled?1:0,1); }
+    /* disconnected before epoch check */
+    { se::Policy p; p.requestImmediateLegacy(true,false);
+      auto d=p.scheduleBake(true,0,false);
+      ck("c787 disconnected reason",(int)d.reason,(int)R::kDisconnected);
+      cks("c787 disconnected key",d.key,"appearance_sync_disconnected");
+      ck("c787 disconnected not superseded",p.superseded()==0?1:0,1); }
+    /* keys */
+    cks("c787 object",se::kStatusObjectName,"appearance_sync_epoch_status");
+    cks("c787 status key",se::kStatusKey,"shell.appearance.sync_epoch_status");
+    cks("c787 reason key sched",se::reasonKey(R::kScheduled),"appearance_sync_scheduled");
+    cks("c787 reason key none",se::reasonKey(R::kNoSyncNeeded),"appearance_sync_not_needed");
+    /* D-C787-4 counters/teardown */
+    { se::Policy p; auto e=p.enqueue(E::kEnqueue,true);
+      p.requestImmediateLegacy(true,false);
+      p.completeMutation(E::kEnqueue,false,e);
+      p.requestImmediateLegacy(true,false);
+      p.scheduleBake(true,e,true);
+      p.scheduleBake(true,p.syncEpoch(),false);
+      ck("c787 counter deferred",(long long)p.deferred(),1);
+      ck("c787 counter scheduled",(long long)p.scheduled(),2);
+      ck("c787 counter superseded",(long long)p.superseded(),1);
+      ck("c787 counter disconnected",(long long)p.disconnected(),1);
+      cks("c787 status",p.status().c_str(),"shell.appearance.sync_epoch_status");
+      p.teardown();
+      ck("c787 teardown flag",p.tornDown()?1:0,1);
+      ck("c787 teardown counters",(long long)(p.scheduled()+p.superseded()+p.deferred()+p.disconnected()+p.noSyncNeeded()),0);
+      auto d=p.scheduleBake(true,p.syncEpoch(),true);
+      ck("c787 teardown refuses",d.scheduled?1:0,0); }
+    int64_t v787 = 0;
+    ck("c787 abi const rc", lp_c787_syncepoch_constant(0,&v787), LP_OK);
+    ck("c787 abi const", (long long)v787, 3);
+    ck("c787 abi cycle rc", lp_c787_syncepoch_constant(1,&v787), LP_OK);
+    ck("c787 abi cycle", (long long)v787, 787);
+    ck("c787 abi decisions rc", lp_c787_syncepoch_constant(2,&v787), LP_OK);
+    ck("c787 abi decisions", (long long)v787, 4);
+    ck("c787 abi bad", lp_c787_syncepoch_constant(99,&v787), LP_INVALID_ARGUMENT);
+    ck("c787 abi null", lp_c787_syncepoch_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str787 = nullptr;
+    ck("c787 abi string rc", lp_c787_syncepoch_string(2,&str787), LP_OK);
+    cks("c787 abi string val", str787, "appearance_sync_epoch_status");
+    ck("c787 abi string bad", lp_c787_syncepoch_string(9,&str787), LP_INVALID_ARGUMENT);
+    int32_t dd787 = 0;
+    ck("c787 abi decision0 rc", lp_c787_syncepoch_decision(0,&dd787), LP_OK);
+    ck("c787 abi decision0", dd787, 1);
+    ck("c787 abi decision1 rc", lp_c787_syncepoch_decision(1,&dd787), LP_OK);
+    ck("c787 abi decision1", dd787, 1);
+    ck("c787 abi decision2 rc", lp_c787_syncepoch_decision(2,&dd787), LP_OK);
+    ck("c787 abi decision2", dd787, 1);
+    ck("c787 abi decision3 rc", lp_c787_syncepoch_decision(3,&dd787), LP_OK);
+    ck("c787 abi decision3", dd787, 1);
+    ck("c787 abi decision bad", lp_c787_syncepoch_decision(9,&dd787), LP_INVALID_ARGUMENT);
+    ck("c787 abi plan all", lp_c787_syncepoch_plan(1,1,1,1,1,1,1,1,1,1,&dd787), LP_OK);
+    ck("c787 abi plan all val", dd787, 1);
+    ck("c787 abi plan missing", lp_c787_syncepoch_plan(1,1,1,1,1,1,1,1,1,0,&dd787), LP_OK);
+    ck("c787 abi plan missing val", dd787, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
