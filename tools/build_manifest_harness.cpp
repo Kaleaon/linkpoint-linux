@@ -151,6 +151,7 @@
 #include "linkpoint_linux/GroundSitTeleportQueuePolicy.h"
 #include "linkpoint_linux/SoftwareGlSurfacePacingPolicy.h"
 #include "linkpoint_linux/ShaderVariantWarmupGatePolicy.h"
+#include "linkpoint_linux/DisplayVersionRollPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -20219,6 +20220,165 @@ int main() {
     ck("c782 abi plan all val", dd782, 1);
     ck("c782 abi plan missing", lp_c782_shaderwarm_plan(1,1,1,1,1,1,1,1,1,0,&dd782), LP_OK);
     ck("c782 abi plan missing val", dd782, 0);
+  }
+  { /* c785 display version roll (Android 2e47cf01) */
+    namespace vr = linkpoint::verroll;
+    ck("c785 ok785", vr::displayVersionRollOk785() ? 1 : 0, 1);
+    ck("c785 cycle", vr::kCycle, 785);
+    ck("c785 decisions", vr::kDecisions, 4);
+    ck("c785 offset", (long long)vr::kRunOffset, 102);
+    ck("c785 roll base", (long long)vr::kRollBase, 1000);
+    ck("c785 code offset", (long long)vr::kCodeOffset, 1000);
+    ck("c785 major", (long long)vr::kMajor, 2);
+    ck("c785 boundary run", (long long)vr::kBoundaryRun, 1102);
+    cks("c785 objectName", vr::kStatusObjectName,
+        "display_version_roll_status");
+    cks("c785 statusKey", vr::kStatusKey,
+        "shell.update.display_version_roll_status");
+    cks("c785 ok key", vr::kOkKey, "display_version_roll_ok");
+    cks("c785 run key", vr::kInvalidRunKey,
+        "display_version_roll_invalid_run");
+    cks("c785 display key", vr::kInvalidDisplayKey,
+        "display_version_roll_invalid_display");
+    cks("c785 mismatch key", vr::kCodeMismatchKey,
+        "display_version_roll_code_mismatch");
+    /* D-C785-1 formula vectors */
+    struct Vec { int64_t run; const char* display; int64_t code; };
+    for (Vec v : {Vec{102, "2.0.0", 1102}, Vec{103, "2.0.1", 1103},
+                  Vec{104, "2.0.2", 1104}, Vec{143, "2.0.41", 1143},
+                  Vec{1101, "2.0.999", 2101}, Vec{1102, "2.1.0", 2102},
+                  Vec{1103, "2.1.1", 2103}, Vec{2101, "2.1.999", 3101},
+                  Vec{2102, "2.2.0", 3102}, Vec{10102, "2.10.0", 11102}}) {
+      auto p = vr::planForRun(v.run);
+      ck("c785 vec valid", p.valid ? 1 : 0, 1);
+      cks("c785 vec display", p.display.c_str(), v.display);
+      ck("c785 vec code", (long long)p.versionCode, (long long)v.code);
+      ck("c785 vec n", (long long)p.n, (long long)(v.run - 102));
+      ck("c785 vec patch range",
+         (p.patch >= 0 && p.patch <= 999) ? 1 : 0, 1);
+      auto q = vr::parseDisplay(v.display);
+      ck("c785 vec parse valid", q.valid ? 1 : 0, 1);
+      ck("c785 vec parse run", (long long)q.run, (long long)v.run);
+    }
+    for (int64_t bad : {int64_t{101}, int64_t{0}, int64_t{-1},
+                        int64_t{2147482648LL}}) {
+      auto p = vr::planForRun(bad);
+      ck("c785 bad run invalid", p.valid ? 1 : 0, 0);
+      ck("c785 bad run reason", (int)p.reason,
+         (int)vr::Reason::kInvalidRun);
+      cks("c785 bad run key", p.key,
+          "display_version_roll_invalid_run");
+    }
+    { auto p = vr::planForRun(2147482647LL);
+      ck("c785 max run valid", p.valid ? 1 : 0, 1);
+      ck("c785 max code", (long long)p.versionCode, 2147483647LL); }
+    /* D-C785-2 invariants */
+    { auto a = vr::planForRun(1101);
+      auto b = vr::planForRun(1102);
+      cks("c785 tag before", a.tag.c_str(), "v2.0.0.1101");
+      cks("c785 tag after", b.tag.c_str(), "v2.0.0.1102");
+      cks("c785 stem before", a.artifactStem.c_str(),
+          "Linkpoint-2.0.999");
+      cks("c785 stem after", b.artifactStem.c_str(),
+          "Linkpoint-2.1.0");
+      ck("c785 minor before", (long long)a.minor, 0);
+      ck("c785 patch before", (long long)a.patch, 999);
+      ck("c785 minor after", (long long)b.minor, 1);
+      ck("c785 patch after", (long long)b.patch, 0); }
+    for (const char* bad : {"2.0.1000", "2.1.1000", "2.0.01",
+                            "02.0.1", "2.00.1", "3.0.1", "2.0",
+                            "2.0.1.5", "v2.0.1", "2.-1.0",
+                            "2.0.-1", "", "2..1", "2.0.x",
+                            " 2.0.1", "2.0.1 "}) {
+      auto p = vr::parseDisplay(bad);
+      ck("c785 bad display invalid", p.valid ? 1 : 0, 0);
+      ck("c785 bad display reason", (int)p.reason,
+         (int)vr::Reason::kInvalidDisplay);
+    }
+    ck("c785 installed before",
+       (long long)vr::installedRun("2.0.999", 2101), 1101);
+    ck("c785 installed after",
+       (long long)vr::installedRun("2.1.0", 2102), 1102);
+    ck("c785 installed local",
+       (long long)vr::installedRun("2.0.0", 1), 0);
+    ck("c785 installed code edge",
+       (long long)vr::installedRun("2.0.0", 999), 0);
+    { auto p = vr::validateInstalled("2.1.0", 2102);
+      ck("c785 validate ok", p.valid ? 1 : 0, 1);
+      ck("c785 validate run", (long long)p.run, 1102); }
+    { auto p = vr::validateInstalled("2.1.0", 2101);
+      ck("c785 validate mismatch", p.valid ? 1 : 0, 0);
+      ck("c785 mismatch reason", (int)p.reason,
+         (int)vr::Reason::kCodeMismatch);
+      cks("c785 mismatch key2", p.key,
+          "display_version_roll_code_mismatch"); }
+    { auto p = vr::validateInstalled("2.0.1000", 2102);
+      ck("c785 validate bad display", p.valid ? 1 : 0, 0);
+      ck("c785 validate bad reason", (int)p.reason,
+         (int)vr::Reason::kInvalidDisplay); }
+    /* D-C785-3 ordering / update boundary */
+    ck("c785 compare roll", vr::compareRuns(1101, 1102), -1);
+    ck("c785 compare roll rev", vr::compareRuns(1102, 1101), 1);
+    ck("c785 compare equal", vr::compareRuns(1102, 1102), 0);
+    ck("c785 newer across roll",
+       vr::isNewer(1102, vr::installedRun("2.0.999", 2101)) ? 1 : 0, 1);
+    ck("c785 not newer same",
+       vr::isNewer(1102, vr::installedRun("2.1.0", 2102)) ? 1 : 0, 0);
+    ck("c785 not newer older", vr::isNewer(1101, 1102) ? 1 : 0, 0);
+    /* D-C785-4 consumer counters/teardown */
+    { vr::Policy pol;
+      pol.resolveRun(1102);
+      pol.resolveRun(101);
+      pol.resolveInstalled("2.0.1000", 2102);
+      pol.resolveInstalled("2.1.0", 2101);
+      ck("c785 counter ok", (long long)pol.ok(), 1);
+      ck("c785 counter run", (long long)pol.invalidRun(), 1);
+      ck("c785 counter display", (long long)pol.invalidDisplay(), 1);
+      ck("c785 counter mismatch", (long long)pol.codeMismatch(), 1);
+      cks("c785 status", pol.status(),
+          "shell.update.display_version_roll_status");
+      pol.teardown();
+      ck("c785 teardown flag", pol.tornDown() ? 1 : 0, 1);
+      ck("c785 teardown counters",
+         (long long)(pol.ok() + pol.invalidRun() +
+                     pol.invalidDisplay() + pol.codeMismatch()), 0);
+      auto p = pol.resolveRun(1102);
+      ck("c785 teardown refuses", p.valid ? 1 : 0, 0);
+      auto q = pol.resolveInstalled("2.1.0", 2102);
+      ck("c785 teardown refuses installed", q.valid ? 1 : 0, 0); }
+    int64_t v785 = 0;
+    ck("c785 abi const rc", lp_c785_verroll_constant(0,&v785), LP_OK);
+    ck("c785 abi const", (long long)v785, 1000);
+    ck("c785 abi cycle rc", lp_c785_verroll_constant(1,&v785), LP_OK);
+    ck("c785 abi cycle", (long long)v785, 785);
+    ck("c785 abi offset rc", lp_c785_verroll_constant(3,&v785), LP_OK);
+    ck("c785 abi offset", (long long)v785, 102);
+    ck("c785 abi bad", lp_c785_verroll_constant(99,&v785),
+       LP_INVALID_ARGUMENT);
+    ck("c785 abi null", lp_c785_verroll_constant(0,nullptr),
+       LP_INVALID_ARGUMENT);
+    const char* str785 = nullptr;
+    ck("c785 abi string rc", lp_c785_verroll_string(2,&str785), LP_OK);
+    cks("c785 abi string val", str785, "display_version_roll_status");
+    ck("c785 abi string bad", lp_c785_verroll_string(9,&str785),
+       LP_INVALID_ARGUMENT);
+    int32_t dd785 = 0;
+    ck("c785 abi decision0 rc", lp_c785_verroll_decision(0,&dd785), LP_OK);
+    ck("c785 abi decision0", dd785, 1);
+    ck("c785 abi decision1 rc", lp_c785_verroll_decision(1,&dd785), LP_OK);
+    ck("c785 abi decision1", dd785, 1);
+    ck("c785 abi decision2 rc", lp_c785_verroll_decision(2,&dd785), LP_OK);
+    ck("c785 abi decision2", dd785, 1);
+    ck("c785 abi decision3 rc", lp_c785_verroll_decision(3,&dd785), LP_OK);
+    ck("c785 abi decision3", dd785, 1);
+    ck("c785 abi decision bad", lp_c785_verroll_decision(9,&dd785),
+       LP_INVALID_ARGUMENT);
+    ck("c785 abi plan all",
+       lp_c785_verroll_plan(1,1,1,1,1,1,1,1,1,1,&dd785), LP_OK);
+    ck("c785 abi plan all val", dd785, 1);
+    ck("c785 abi plan missing",
+       lp_c785_verroll_plan(1,1,1,1,1,1,1,1,1,0,&dd785), LP_OK);
+    ck("c785 abi plan missing val", dd785, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
