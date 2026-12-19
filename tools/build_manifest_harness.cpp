@@ -136,6 +136,7 @@
 #include "linkpoint_linux/McpConnectionBlockPolicy.h"
 #include "linkpoint_linux/RlvaReachBlockedNoticePolicy.h"
 #include "linkpoint_linux/RadarCompassBearingPolicy.h"
+#include "linkpoint_linux/RadarDetailBearingPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -17995,6 +17996,141 @@ int main() {
        lp_c764_radarcompass_plan(1,1,1,1,1,1,1,1,1,0,&dd764),
        LP_OK);
     ck("c764 abi plan missing val", dd764, 0);
+  }
+
+  { /* c765 16pt radar detail bearing + role l10n (Android 261c7255) */
+    namespace rd = linkpoint::radardetail;
+    ck("c765 ok765", rd::radarDetailOk765() ? 1 : 0, 1);
+    ck("c765 cycle", rd::kCycle, 765);
+    ck("c765 decisions", rd::kDecisions, 4);
+    ck("c765 sectors", rd::kSectorCount, 16);
+    ck("c765 sites", rd::kDetailSiteCount, 2);
+    cks("c765 objectName", rd::kStatusObjectName, "radar_detail_status");
+    cks("c765 statusKey", rd::kStatusKey, "shell.social.radar_detail_status");
+    cks("c765 key0", rd::kCompassKeys[0], "social_radar_compass_north");
+    cks("c765 keyFor0", rd::keyForSector((rd::Sector)0), "social_radar_compass_north");
+    ck("c765 sector0", (int)rd::sectorFor(0.000000, 10.000000).value_or((rd::Sector)-1), 0);
+    cks("c765 key1", rd::kCompassKeys[1], "social_radar_compass_north_north_east");
+    cks("c765 keyFor1", rd::keyForSector((rd::Sector)1), "social_radar_compass_north_north_east");
+    ck("c765 sector1", (int)rd::sectorFor(3.826834, 9.238795).value_or((rd::Sector)-1), 1);
+    cks("c765 key2", rd::kCompassKeys[2], "social_radar_compass_north_east");
+    cks("c765 keyFor2", rd::keyForSector((rd::Sector)2), "social_radar_compass_north_east");
+    ck("c765 sector2", (int)rd::sectorFor(7.071068, 7.071068).value_or((rd::Sector)-1), 2);
+    cks("c765 key3", rd::kCompassKeys[3], "social_radar_compass_east_north_east");
+    cks("c765 keyFor3", rd::keyForSector((rd::Sector)3), "social_radar_compass_east_north_east");
+    ck("c765 sector3", (int)rd::sectorFor(9.238795, 3.826834).value_or((rd::Sector)-1), 3);
+    cks("c765 key4", rd::kCompassKeys[4], "social_radar_compass_east");
+    cks("c765 keyFor4", rd::keyForSector((rd::Sector)4), "social_radar_compass_east");
+    ck("c765 sector4", (int)rd::sectorFor(10.000000, 0.000000).value_or((rd::Sector)-1), 4);
+    cks("c765 key5", rd::kCompassKeys[5], "social_radar_compass_east_south_east");
+    cks("c765 keyFor5", rd::keyForSector((rd::Sector)5), "social_radar_compass_east_south_east");
+    ck("c765 sector5", (int)rd::sectorFor(9.238795, -3.826834).value_or((rd::Sector)-1), 5);
+    cks("c765 key6", rd::kCompassKeys[6], "social_radar_compass_south_east");
+    cks("c765 keyFor6", rd::keyForSector((rd::Sector)6), "social_radar_compass_south_east");
+    ck("c765 sector6", (int)rd::sectorFor(7.071068, -7.071068).value_or((rd::Sector)-1), 6);
+    cks("c765 key7", rd::kCompassKeys[7], "social_radar_compass_south_south_east");
+    cks("c765 keyFor7", rd::keyForSector((rd::Sector)7), "social_radar_compass_south_south_east");
+    ck("c765 sector7", (int)rd::sectorFor(3.826834, -9.238795).value_or((rd::Sector)-1), 7);
+    cks("c765 key8", rd::kCompassKeys[8], "social_radar_compass_south");
+    cks("c765 keyFor8", rd::keyForSector((rd::Sector)8), "social_radar_compass_south");
+    ck("c765 sector8", (int)rd::sectorFor(0.000000, -10.000000).value_or((rd::Sector)-1), 8);
+    cks("c765 key9", rd::kCompassKeys[9], "social_radar_compass_south_south_west");
+    cks("c765 keyFor9", rd::keyForSector((rd::Sector)9), "social_radar_compass_south_south_west");
+    ck("c765 sector9", (int)rd::sectorFor(-3.826834, -9.238795).value_or((rd::Sector)-1), 9);
+    cks("c765 key10", rd::kCompassKeys[10], "social_radar_compass_south_west");
+    cks("c765 keyFor10", rd::keyForSector((rd::Sector)10), "social_radar_compass_south_west");
+    ck("c765 sector10", (int)rd::sectorFor(-7.071068, -7.071068).value_or((rd::Sector)-1), 10);
+    cks("c765 key11", rd::kCompassKeys[11], "social_radar_compass_west_south_west");
+    cks("c765 keyFor11", rd::keyForSector((rd::Sector)11), "social_radar_compass_west_south_west");
+    ck("c765 sector11", (int)rd::sectorFor(-9.238795, -3.826834).value_or((rd::Sector)-1), 11);
+    cks("c765 key12", rd::kCompassKeys[12], "social_radar_compass_west");
+    cks("c765 keyFor12", rd::keyForSector((rd::Sector)12), "social_radar_compass_west");
+    ck("c765 sector12", (int)rd::sectorFor(-10.000000, -0.000000).value_or((rd::Sector)-1), 12);
+    cks("c765 key13", rd::kCompassKeys[13], "social_radar_compass_west_north_west");
+    cks("c765 keyFor13", rd::keyForSector((rd::Sector)13), "social_radar_compass_west_north_west");
+    ck("c765 sector13", (int)rd::sectorFor(-9.238795, 3.826834).value_or((rd::Sector)-1), 13);
+    cks("c765 key14", rd::kCompassKeys[14], "social_radar_compass_north_west");
+    cks("c765 keyFor14", rd::keyForSector((rd::Sector)14), "social_radar_compass_north_west");
+    ck("c765 sector14", (int)rd::sectorFor(-7.071068, 7.071068).value_or((rd::Sector)-1), 14);
+    cks("c765 key15", rd::kCompassKeys[15], "social_radar_compass_north_north_west");
+    cks("c765 keyFor15", rd::keyForSector((rd::Sector)15), "social_radar_compass_north_north_west");
+    ck("c765 sector15", (int)rd::sectorFor(-3.826834, 9.238795).value_or((rd::Sector)-1), 15);
+    ck("c765 bound11.24", (int)rd::sectorFor(1.949191, 9.808193).value_or((rd::Sector)-1), 0);
+    ck("c765 bound11.26", (int)rd::sectorFor(1.952615, 9.807512).value_or((rd::Sector)-1), 1);
+    ck("c765 bound348.74", (int)rd::sectorFor(-1.952615, 9.807512).value_or((rd::Sector)-1), 15);
+    ck("c765 bound348.76", (int)rd::sectorFor(-1.949191, 9.808193).value_or((rd::Sector)-1), 0);
+    ck("c765 bound33.74", (int)rd::sectorFor(5.554251, 8.315666).value_or((rd::Sector)-1), 1);
+    ck("c765 bound33.76", (int)rd::sectorFor(5.557153, 8.313726).value_or((rd::Sector)-1), 2);
+    ck("c765 zero sector", (int)rd::sectorFor(0,0).value_or((rd::Sector)-1), 0);
+    cks("c765 zero key", rd::bearingKey(0,0).value_or(""), "social_radar_compass_north");
+    ck("c765 nan dx", rd::sectorFor(std::numeric_limits<double>::quiet_NaN(),1).has_value()?1:0, 0);
+    ck("c765 nan dy", rd::bearingKey(1,std::numeric_limits<double>::quiet_NaN()).has_value()?1:0, 0);
+    ck("c765 inf dx", rd::bearingKey(std::numeric_limits<double>::infinity(),1).has_value()?1:0, 0);
+    ck("c765 -inf dy", rd::bearingKey(1,-std::numeric_limits<double>::infinity()).has_value()?1:0, 0);
+    ck("c765 bad sector hi", rd::keyForSector((rd::Sector)16)==nullptr?1:0, 1);
+    ck("c765 bad sector lo", rd::keyForSector((rd::Sector)-1)==nullptr?1:0, 1);
+    cks("c765 role blocked+friend", rd::roleKey(true,true), "social_people_radar_legend_blocked");
+    cks("c765 role blocked", rd::roleKey(true,false), "social_people_radar_legend_blocked");
+    cks("c765 role friend", rd::roleKey(false,true), "social_people_radar_legend_friend");
+    cks("c765 role resident", rd::roleKey(false,false), "social_people_radar_legend_resident");
+    { auto d=rd::avatarDetail(10,10,false,true,false);
+      ck("c765 detail show", d.showBearing?1:0, 1);
+      cks("c765 detail bearing", d.bearing, "social_radar_compass_north_east");
+      cks("c765 detail role", d.role, "social_people_radar_legend_friend");
+      ck("c765 detail sep", d.separator?1:0, 1);
+      ck("c765 detail args", d.bearingArgCount, 1); }
+    { auto d=rd::avatarDetail(10,10,true,true,true);
+      ck("c765 hide show", d.showBearing?1:0, 0);
+      ck("c765 hide sep", d.separator?1:0, 0);
+      ck("c765 hide args", d.bearingArgCount, 0);
+      cks("c765 hide role", d.role, "social_people_radar_legend_blocked"); }
+    { auto d=rd::avatarDetail(std::numeric_limits<double>::quiet_NaN(),10,false,false,false);
+      ck("c765 unknown show", d.showBearing?1:0, 0);
+      ck("c765 unknown sep", d.separator?1:0, 0);
+      cks("c765 unknown role", d.role, "social_people_radar_legend_resident"); }
+    { auto d=rd::avatarDetail(0,0,false,false,false);
+      ck("c765 zero detail show", d.showBearing?1:0, 1);
+      cks("c765 zero detail bearing", d.bearing, "social_radar_compass_north"); }
+    { rd::Policy p;
+      p.detail(10,10,false,true,false);
+      p.detail(std::numeric_limits<double>::quiet_NaN(),1,false,false,false);
+      p.detail(10,10,false,false,true);
+      ck("c765 counter known", (long long)p.known(), 1);
+      ck("c765 counter unknown", (long long)p.unknown(), 1);
+      ck("c765 counter roleOnly", (long long)p.roleOnly(), 1);
+      cks("c765 status live", p.status().c_str(), rd::kStatusKey);
+      p.teardown();
+      ck("c765 teardown counters", (long long)(p.known()+p.unknown()+p.roleOnly()), 0);
+      ck("c765 torn down", p.tornDown()?1:0, 1);
+      cks("c765 status torn", p.status().c_str(), "torn_down");
+      auto d=p.detail(10,10,false,true,false);
+      ck("c765 after teardown show", d.showBearing?1:0, 0);
+      cks("c765 after teardown role", d.role, "social_people_radar_legend_friend");
+      ck("c765 after teardown uncounted", (long long)p.known(), 0); }
+    int64_t v765=0;
+    ck("c765 abi const rc", lp_c765_radardetail_constant(0,&v765), LP_OK);
+    ck("c765 abi const", (long long)v765, 1);
+    ck("c765 abi cycle rc", lp_c765_radardetail_constant(1,&v765), LP_OK);
+    ck("c765 abi cycle", (long long)v765, 765);
+    ck("c765 abi decisions rc", lp_c765_radardetail_constant(2,&v765), LP_OK);
+    ck("c765 abi decisions", (long long)v765, 4);
+    ck("c765 abi sectors rc", lp_c765_radardetail_constant(3,&v765), LP_OK);
+    ck("c765 abi sectors", (long long)v765, 16);
+    ck("c765 abi bad", lp_c765_radardetail_constant(99,&v765), LP_INVALID_ARGUMENT);
+    ck("c765 abi null", lp_c765_radardetail_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str765=nullptr;
+    ck("c765 abi string rc", lp_c765_radardetail_string(2,&str765), LP_OK);
+    cks("c765 abi string val", str765, "radar_detail_status");
+    ck("c765 abi string bad", lp_c765_radardetail_string(9,&str765), LP_INVALID_ARGUMENT);
+    int32_t dd765=0;
+    for (int k=0;k<4;k++) {
+      ck("c765 abi decision rc", lp_c765_radardetail_decision(k,&dd765), LP_OK);
+      ck("c765 abi decision", dd765, 1); }
+    ck("c765 abi decision bad", lp_c765_radardetail_decision(9,&dd765), LP_INVALID_ARGUMENT);
+    ck("c765 abi plan all", lp_c765_radardetail_plan(1,1,1,1,1,1,1,1,1,1,&dd765), LP_OK);
+    ck("c765 abi plan all val", dd765, 1);
+    ck("c765 abi plan missing", lp_c765_radardetail_plan(1,1,1,1,1,1,1,1,1,0,&dd765), LP_OK);
+    ck("c765 abi plan missing val", dd765, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
