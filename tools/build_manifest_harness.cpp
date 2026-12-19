@@ -138,6 +138,7 @@
 #include "linkpoint_linux/RadarCompassBearingPolicy.h"
 #include "linkpoint_linux/RadarDetailBearingPolicy.h"
 #include "linkpoint_linux/PeopleResidentFallbackPolicy.h"
+#include "linkpoint_linux/SettingsPanelSearchPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -18250,6 +18251,105 @@ int main() {
     ck("c766 abi plan all val", dd766, 1);
     ck("c766 abi plan missing", lp_c766_peoplefallback_plan(1,1,1,1,1,1,1,1,1,0,&dd766), LP_OK);
     ck("c766 abi plan missing val", dd766, 0);
+  }
+
+  { /* c767 settings panel subtitle+category search (Android 5874d684) */
+    namespace sp = linkpoint::settingspanelsearch;
+    ck("c767 ok767", sp::settingsPanelSearchOk767() ? 1 : 0, 1);
+    ck("c767 cycle", sp::kCycle, 767);
+    ck("c767 decisions", sp::kDecisions, 4);
+    ck("c767 panels", sp::kPanelCount, 19);
+    ck("c767 categories", sp::kCategoryCount, 10);
+    ck("c767 subtitlekeys", sp::kSubtitleKeyCount, 35);
+    ck("c767 dynamic", sp::kDynamicPanelCount, 6);
+    cks("c767 objectName", sp::kStatusObjectName, "settings_panel_search_status");
+    cks("c767 statusKey", sp::kStatusKey, "shell.settings.panel_search_status");
+    for (int i=0;i<sp::kCategoryCount;i++) {
+      ck("c767 cat key nonempty", sp::kCategories[i].key[0]?1:0, 1);
+      ck("c767 cat enum nonempty", sp::kCategories[i].enumName[0]?1:0, 1);
+      for (int j=i+1;j<sp::kCategoryCount;j++)
+        ck("c767 cat distinct", std::string(sp::kCategories[i].key)!=sp::kCategories[j].key?1:0, 1);
+    }
+    cks("c767 cat storage key", sp::kCategories[8].key, "settings_panel_category_storage");
+    cks("c767 cat storage enum", sp::kCategories[8].enumName, "STORAGE");
+    cks("c767 cat connectivity key", sp::kCategories[3].key, "settings_panel_category_connectivity");
+    int dyn767=0, keys767=0;
+    for (int i=0;i<sp::kPanelCount;i++) {
+      auto &p=sp::kPanels[i];
+      ck("c767 panel cat range", (p.category>=0&&p.category<10)?1:0, 1);
+      ck("c767 panel lookup", sp::panelByKey(p.key)==&p?1:0, 1);
+      if (p.dynamic) { dyn767++; ck("c767 dynamic no keys", (long long)sp::subtitleKeys(p.key).size(), 0); }
+      else ck("c767 static has keys", sp::subtitleKeys(p.key).empty()?0:1, 1);
+      keys767 += (int)sp::subtitleKeys(p.key).size();
+      for (int j=i+1;j<sp::kPanelCount;j++)
+        ck("c767 panel distinct", std::string(p.key)!=sp::kPanels[j].key?1:0, 1);
+    }
+    ck("c767 dyn count", dyn767, 6);
+    ck("c767 keys total", keys767, 35);
+    ck("c767 unknown panel", sp::panelByKey("nope")==nullptr?1:0, 1);
+    ck("c767 unknown keys", (long long)sp::subtitleKeys("nope").size(), 0);
+    ck("c767 security variants", (long long)sp::subtitleKeys("settings_security_panel").size(), 5);
+    ck("c767 connection variants", (long long)sp::subtitleKeys("settings_connection_panel").size(), 5);
+    ck("c767 localregion variants", (long long)sp::subtitleKeys("settings_local_region_panel").size(), 5);
+    ck("c767 backup variants", (long long)sp::subtitleKeys("settings_backup_restore_reset_panel").size(), 1);
+    cks("c767 keyword subtitle key", sp::subtitleKeys("settings_keyword_alerts_panel")[0], "settings_keyword_alerts_subtitle");
+    cks("c767 normalize fold", sp::normalize("Connectivit\xc3\xa9").c_str(), "connectivite");
+    cks("c767 normalize upper", sp::normalize("STORAGE").c_str(), "storage");
+    cks("c767 normalize combining", sp::normalize("cafe\xcc\x81").c_str(), "cafe");
+    ck("c767 tokens empty", (long long)sp::tokens("  ").size(), 0);
+    ck("c767 tokens two", (long long)sp::tokens(" biometric  enrolled ").size(), 2);
+    auto *backup767=sp::panelByKey("settings_backup_restore_reset_panel");
+    auto *conn767=sp::panelByKey("settings_connection_panel");
+    auto *kw767=sp::panelByKey("settings_keyword_alerts_panel");
+    auto *sec767=sp::panelByKey("settings_security_panel");
+    ck("c767 stockage", sp::matches(*backup767,"stockage","","","","Stockage")?1:0, 1);
+    ck("c767 storage retained", sp::matches(*backup767,"storage","","","","Stockage")?1:0, 1);
+    ck("c767 storage no localized", sp::matches(*backup767,"storage","","","","")?1:0, 1);
+    ck("c767 connectivite", sp::matches(*conn767,"connectivite","","","","Connectivit\xc3\xa9")?1:0, 1);
+    ck("c767 connectivity retained", sp::matches(*conn767,"connectivity","","","","Connectivit\xc3\xa9")?1:0, 1);
+    ck("c767 muted subtitle", sp::matches(*kw767,"muted","","Highlight mentions and bypass muted channels","","")?1:0, 1);
+    ck("c767 biometric enrolled", sp::matches(*sec767,"biometric enrolled","","No biometric or screen lock enrolled","","")?1:0, 1);
+    ck("c767 all tokens required", sp::matches(*sec767,"biometric absent","","No biometric enrolled","","")?1:0, 0);
+    ck("c767 empty query", sp::matches(*sec767,"  ","","","","")?1:0, 1);
+    ck("c767 title match", sp::matches(*sec767,"security","Security","","","")?1:0, 1);
+    ck("c767 keyword match", sp::matches(*conn767,"wifi","","","wifi network","")?1:0, 1);
+    ck("c767 no match", sp::matches(*backup767,"biometric","","","","Stockage")?1:0, 0);
+    { sp::Policy p;
+      p.match(*backup767,"stockage","","","","Stockage");
+      p.match(*backup767,"biometric","","","","Stockage");
+      ck("c767 counter matched", (long long)p.matched(), 1);
+      ck("c767 counter filtered", (long long)p.filtered(), 1);
+      cks("c767 status live", p.status().c_str(), sp::kStatusKey);
+      p.teardown();
+      ck("c767 teardown counters", (long long)(p.matched()+p.filtered()), 0);
+      ck("c767 torn down", p.tornDown()?1:0, 1);
+      cks("c767 status torn", p.status().c_str(), "torn_down");
+      ck("c767 after teardown match", p.match(*backup767,"storage","","","","")?1:0, 1);
+      ck("c767 after teardown uncounted", (long long)p.matched(), 0); }
+    int64_t v767=0;
+    ck("c767 abi const rc", lp_c767_settingspanelsearch_constant(0,&v767), LP_OK);
+    ck("c767 abi const", (long long)v767, 1);
+    ck("c767 abi cycle rc", lp_c767_settingspanelsearch_constant(1,&v767), LP_OK);
+    ck("c767 abi cycle", (long long)v767, 767);
+    ck("c767 abi decisions rc", lp_c767_settingspanelsearch_constant(2,&v767), LP_OK);
+    ck("c767 abi decisions", (long long)v767, 4);
+    ck("c767 abi categories rc", lp_c767_settingspanelsearch_constant(3,&v767), LP_OK);
+    ck("c767 abi categories", (long long)v767, 10);
+    ck("c767 abi bad", lp_c767_settingspanelsearch_constant(99,&v767), LP_INVALID_ARGUMENT);
+    ck("c767 abi null", lp_c767_settingspanelsearch_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str767=nullptr;
+    ck("c767 abi string rc", lp_c767_settingspanelsearch_string(2,&str767), LP_OK);
+    cks("c767 abi string val", str767, "settings_panel_search_status");
+    ck("c767 abi string bad", lp_c767_settingspanelsearch_string(9,&str767), LP_INVALID_ARGUMENT);
+    int32_t dd767=0;
+    for (int k=0;k<4;k++) {
+      ck("c767 abi decision rc", lp_c767_settingspanelsearch_decision(k,&dd767), LP_OK);
+      ck("c767 abi decision", dd767, 1); }
+    ck("c767 abi decision bad", lp_c767_settingspanelsearch_decision(9,&dd767), LP_INVALID_ARGUMENT);
+    ck("c767 abi plan all", lp_c767_settingspanelsearch_plan(1,1,1,1,1,1,1,1,1,1,&dd767), LP_OK);
+    ck("c767 abi plan all val", dd767, 1);
+    ck("c767 abi plan missing", lp_c767_settingspanelsearch_plan(1,1,1,1,1,1,1,1,1,0,&dd767), LP_OK);
+    ck("c767 abi plan missing val", dd767, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
