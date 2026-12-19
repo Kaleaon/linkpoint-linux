@@ -155,6 +155,7 @@
 #include "linkpoint_linux/GpuMipmapGatePolicy.h"
 #include "linkpoint_linux/AppearanceSyncEpochPolicy.h"
 #include "linkpoint_linux/EepSliderL10nPolicy.h"
+#include "linkpoint_linux/LandmarkFallbackL10nPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -20796,6 +20797,108 @@ int main() {
     ck("c788 abi plan all val", dd788, 1);
     ck("c788 abi plan missing", lp_c788_eepl10n_plan(1,1,1,1,1,1,1,1,1,0,&dd788), LP_OK);
     ck("c788 abi plan missing val", dd788, 0);
+  }
+
+  { /* c789 unnamed-landmark fallback l10n (Android 119df818) */
+    namespace lf = linkpoint::lmfallback;
+    using R = lf::Reason; using H = lf::Host;
+    ck("c789 ok789", lf::landmarkFallbackOk789() ? 1 : 0, 1);
+    ck("c789 cycle", lf::kCycle, 789);
+    ck("c789 decisions", lf::kDecisions, 4);
+    ck("c789 keycount", lf::kKeyCount, 1);
+    ck("c789 locales", lf::kLocaleCount, 11);
+    ck("c789 hosts", lf::kHostCount, 2);
+    cks("c789 fallback key", lf::kFallbackKey, "region_restart_landmark_fallback_name");
+    ck("c789 known key", lf::isKnownKey("region_restart_landmark_fallback_name")?1:0,1);
+    ck("c789 unknown key", lf::isKnownKey("region_restart_nope")?1:0,0);
+    ck("c789 null key", lf::isKnownKey(nullptr)?1:0,0);
+    ck("c789 host notif", lf::hostValid(H::kNotification)?1:0,1);
+    ck("c789 host dialog", lf::hostValid(H::kSystemDialog)?1:0,1);
+    ck("c789 host bad", lf::hostValid((H)9)?1:0,0);
+    /* D-C789-2 label resolution */
+    { auto l=lf::resolveLabel("  Home  ","Landmarke");
+      cks("c789 named label",l.text.c_str(),"Home");
+      ck("c789 named no fallback",l.usedFallback?1:0,0);
+      ck("c789 named no key",l.keyShown?1:0,0); }
+    { auto l=lf::resolveLabel("   ","Landmarke");
+      cks("c789 blank label",l.text.c_str(),"Landmarke");
+      ck("c789 blank fallback",l.usedFallback?1:0,1);
+      ck("c789 blank no key",l.keyShown?1:0,0); }
+    { auto l=lf::resolveLabel("","  ");
+      cks("c789 missing locale shows key",l.text.c_str(),"region_restart_landmark_fallback_name");
+      ck("c789 missing locale fallback",l.usedFallback?1:0,1);
+      ck("c789 missing locale keyshown",l.keyShown?1:0,1); }
+    { auto l=lf::resolveLabel("\t\r\n","  Repere  ");
+      cks("c789 fallback trimmed",l.text.c_str(),"Repere"); }
+    cks("c789 trim inner kept",lf::trim("  a b  ").c_str(),"a b");
+    cks("c789 trim empty",lf::trim("   ").c_str(),"");
+    /* D-C789-3 options: favorites first, dedupe, NULL skip */
+    { auto o=lf::buildOptions({{"i1","a1","Home",false},{"i2","a2","",true},
+        {"i3","a1","DupAsset",false},{"i2","a3","DupItem",false},
+        {"i4","","NoAsset",false}},"Landmarke");
+      ck("c789 options size",(long long)o.size(),2);
+      ck("c789 fav first",o[0].favorite?1:0,1);
+      cks("c789 fav label",o[0].label.text.c_str(),"Landmarke");
+      ck("c789 fav fallback flag",o[0].label.usedFallback?1:0,1);
+      cks("c789 second label",o[1].label.text.c_str(),"Home");
+      ck("c789 second no fallback",o[1].label.usedFallback?1:0,0); }
+    { auto o=lf::buildOptions({{"i1","a1","",false},{"i2","a1","FavName",true}},"Landmarke");
+      ck("c789 fav dup size",(long long)o.size(),1);
+      cks("c789 fav dup label wins",o[0].label.text.c_str(),"FavName"); }
+    ck("c789 empty options",(long long)lf::buildOptions({},"x").size(),0);
+    /* D-C789-1/4 both hosts same key, counters, teardown */
+    { lf::Policy p;
+      auto a=p.optionsFor(H::kNotification,{{"i1","a1","",false}},"Landmarke");
+      auto b=p.optionsFor(H::kSystemDialog,{{"i1","a1","",false}},"Landmarke");
+      cks("c789 both hosts same label",a[0].label.text.c_str(),b[0].label.text.c_str());
+      ck("c789 fallback counter",(long long)p.fallback(),2);
+      auto c=p.optionsFor(H::kNotification,{{"i1","a1","Home",false}},"Landmarke");
+      ck("c789 ok counter",(long long)p.ok(),1);
+      auto d=p.optionsFor((H)9,{{"i1","a1","Home",false}},"Landmarke");
+      ck("c789 bad host empty",(long long)d.size(),0);
+      ck("c789 unknown counter",(long long)p.unknownHost(),1);
+      cks("c789 resolve known",p.resolveKey("region_restart_landmark_fallback_name"),
+          "region_restart_landmark_fallback_name");
+      cks("c789 resolve unknown shows key",p.resolveKey("nope"),"nope");
+      cks("c789 status",p.status().c_str(),"shell.session.landmark_fallback_l10n_status");
+      p.teardown();
+      ck("c789 teardown flag",p.tornDown()?1:0,1);
+      ck("c789 teardown counters",(long long)(p.ok()+p.fallback()+p.unknownHost()),0);
+      ck("c789 teardown refuses",(long long)p.optionsFor(H::kNotification,{{"i1","a1","",false}},"x").size(),0); }
+    cks("c789 object",lf::kStatusObjectName,"landmark_fallback_l10n_status");
+    cks("c789 status key",lf::kStatusKey,"shell.session.landmark_fallback_l10n_status");
+    cks("c789 reason ok",lf::reasonKey(R::kOk),"landmark_fallback_l10n_ok");
+    cks("c789 reason fallback",lf::reasonKey(R::kFallback),"landmark_fallback_l10n_fallback_used");
+    cks("c789 reason unknown",lf::reasonKey(R::kUnknownHost),"landmark_fallback_l10n_unknown_host");
+    int64_t v789 = 0;
+    ck("c789 abi const rc", lp_c789_lmfallback_constant(0,&v789), LP_OK);
+    ck("c789 abi const", (long long)v789, 1);
+    ck("c789 abi cycle rc", lp_c789_lmfallback_constant(1,&v789), LP_OK);
+    ck("c789 abi cycle", (long long)v789, 789);
+    ck("c789 abi decisions rc", lp_c789_lmfallback_constant(2,&v789), LP_OK);
+    ck("c789 abi decisions", (long long)v789, 4);
+    ck("c789 abi locales rc", lp_c789_lmfallback_constant(3,&v789), LP_OK);
+    ck("c789 abi locales", (long long)v789, 11);
+    ck("c789 abi bad", lp_c789_lmfallback_constant(99,&v789), LP_INVALID_ARGUMENT);
+    ck("c789 abi null", lp_c789_lmfallback_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str789 = nullptr;
+    ck("c789 abi string rc", lp_c789_lmfallback_string(2,&str789), LP_OK);
+    cks("c789 abi string val", str789, "landmark_fallback_l10n_status");
+    ck("c789 abi string bad", lp_c789_lmfallback_string(9,&str789), LP_INVALID_ARGUMENT);
+    int32_t dd789 = 0;
+    ck("c789 abi decision0 rc", lp_c789_lmfallback_decision(0,&dd789), LP_OK);
+    ck("c789 abi decision0", dd789, 1);
+    ck("c789 abi decision1 rc", lp_c789_lmfallback_decision(1,&dd789), LP_OK);
+    ck("c789 abi decision1", dd789, 1);
+    ck("c789 abi decision2 rc", lp_c789_lmfallback_decision(2,&dd789), LP_OK);
+    ck("c789 abi decision2", dd789, 1);
+    ck("c789 abi decision3 rc", lp_c789_lmfallback_decision(3,&dd789), LP_OK);
+    ck("c789 abi decision3", dd789, 1);
+    ck("c789 abi decision bad", lp_c789_lmfallback_decision(9,&dd789), LP_INVALID_ARGUMENT);
+    ck("c789 abi plan all", lp_c789_lmfallback_plan(1,1,1,1,1,1,1,1,1,1,&dd789), LP_OK);
+    ck("c789 abi plan all val", dd789, 1);
+    ck("c789 abi plan missing", lp_c789_lmfallback_plan(1,1,1,1,1,1,1,1,1,0,&dd789), LP_OK);
+    ck("c789 abi plan missing val", dd789, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
