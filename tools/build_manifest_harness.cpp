@@ -150,6 +150,7 @@
 #include "linkpoint_linux/SkinningInstancingGatePolicy.h"
 #include "linkpoint_linux/GroundSitTeleportQueuePolicy.h"
 #include "linkpoint_linux/SoftwareGlSurfacePacingPolicy.h"
+#include "linkpoint_linux/ShaderVariantWarmupGatePolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -20045,6 +20046,179 @@ int main() {
     ck("c781 abi plan all val", dd781, 1);
     ck("c781 abi plan missing", lp_c781_softgl_plan(1,1,1,1,1,1,1,1,1,0,&dd781), LP_OK);
     ck("c781 abi plan missing val", dd781, 0);
+  }
+  { /* c782 shader variant warmup gate (Android 949629da) */
+    namespace sw = linkpoint::shaderwarm;
+    ck("c782 ok782", sw::shaderVariantWarmupGateOk782() ? 1 : 0, 1);
+    ck("c782 cycle", sw::kCycle, 782);
+    ck("c782 decisions", sw::kDecisions, 4);
+    ck("c782 flood floor", sw::kVariantFloodFloor, 180);
+    ck("c782 uniform cap", sw::kUniformVectorCap, 256);
+    ck("c782 bit dir", sw::kBitDirectional, 0x01);
+    ck("c782 bit dyn", sw::kBitDynamic, 0x02);
+    ck("c782 bit shadow", sw::kBitShadowReceiver, 0x04);
+    ck("c782 bit skin", sw::kBitSkinning, 0x08);
+    ck("c782 bit fog", sw::kBitFog, 0x10);
+    ck("c782 bit vsm", sw::kBitVsm, 0x20);
+    ck("c782 bit ssr", sw::kBitSsr, 0x40);
+    ck("c782 scene mask", sw::kSceneMask, 0x17);
+    ck("c782 skinned mask", sw::kSkinnedSceneMask, 0x1f);
+    ck("c782 unlit base", sw::kUnlitBaseMask, 0);
+    ck("c782 unlit fog", sw::kUnlitFogMask, 0x10);
+    ck("c782 unlit skinned", sw::kUnlitSkinnedMask, 0x18);
+    cks("c782 objectName", sw::kStatusObjectName, "shader_variant_warmup_gate_status");
+    cks("c782 statusKey", sw::kStatusKey, "shell.render.shader_variant_warmup_gate_status");
+    cks("c782 non-gles key", sw::kNonGlesKey, "shader_warmup_non_gles_backend");
+    cks("c782 real key", sw::kRealGlesKey, "shader_warmup_real_gles");
+    cks("c782 software key", sw::kSoftwareGlesKey, "shader_warmup_software_gles_lazy");
+    cks("c782 destroyed key", sw::kDestroyedKey, "shader_warmup_destroyed");
+    /* D-C782-1 support shape */
+    ck("c782 vulkan lavapipe", sw::shaderVariantWarmupSupported(sw::Backend::kVulkan, "lavapipe") ? 1 : 0, 1);
+    ck("c782 other swiftshader", sw::shaderVariantWarmupSupported(sw::Backend::kOther, "SwiftShader") ? 1 : 0, 1);
+    ck("c782 gles swiftshader", sw::shaderVariantWarmupSupported(sw::Backend::kOpenGlEs, "Google SwiftShader") ? 1 : 0, 0);
+    ck("c782 gles llvmpipe", sw::shaderVariantWarmupSupported(sw::Backend::kOpenGlEs, "llvmpipe (LLVM 17)") ? 1 : 0, 0);
+    ck("c782 gles lavapipe", sw::shaderVariantWarmupSupported(sw::Backend::kOpenGlEs, "Lavapipe") ? 1 : 0, 0);
+    ck("c782 gles emulator", sw::shaderVariantWarmupSupported(sw::Backend::kOpenGlEs, "Android Emulator OpenGL ES") ? 1 : 0, 0);
+    ck("c782 gles real", sw::shaderVariantWarmupSupported(sw::Backend::kOpenGlEs, "Mesa Intel UHD") ? 1 : 0, 1);
+    ck("c782 gles blank", sw::shaderVariantWarmupSupported(sw::Backend::kOpenGlEs, "") ? 1 : 0, 1);
+    ck("c782 gles unknown", sw::shaderVariantWarmupSupported(sw::Backend::kOpenGlEs, "unknown") ? 1 : 0, 1);
+    ck("c782 build goldfish", sw::shaderVariantWarmupSupported(sw::Backend::kOpenGlEs, "Mesa", "goldfish") ? 1 : 0, 0);
+    ck("c782 renderer ranchu only", sw::shaderVariantWarmupSupported(sw::Backend::kOpenGlEs, "ranchu") ? 1 : 0, 1);
+    /* D-C782-2 scheduling */
+    ck("c782 sched ok", sw::mayScheduleWarmup(false, true) ? 1 : 0, 1);
+    ck("c782 sched destroyed", sw::mayScheduleWarmup(true, true) ? 1 : 0, 0);
+    ck("c782 sched unsupported", sw::mayScheduleWarmup(false, false) ? 1 : 0, 0);
+    ck("c782 sched both bad", sw::mayScheduleWarmup(true, false) ? 1 : 0, 0);
+    { auto p = sw::plan(sw::Backend::kOpenGlEs, "Google SwiftShader");
+      ck("c782 soft supported", p.supported ? 1 : 0, 0);
+      ck("c782 soft core", p.scheduleCore ? 1 : 0, 0);
+      ck("c782 soft optional", p.scheduleOptional ? 1 : 0, 0);
+      ck("c782 soft lazy", p.lazyOnDrawOnly ? 1 : 0, 1);
+      ck("c782 soft reason", (int)p.reason, (int)sw::Reason::kSoftwareGles);
+      cks("c782 soft key", p.key, "shader_warmup_software_gles_lazy"); }
+    { auto p = sw::plan(sw::Backend::kVulkan, "lavapipe");
+      ck("c782 vulkan supported", p.supported ? 1 : 0, 1);
+      ck("c782 vulkan core", p.scheduleCore ? 1 : 0, 1);
+      ck("c782 vulkan optional", p.scheduleOptional ? 1 : 0, 1);
+      ck("c782 vulkan lazy", p.lazyOnDrawOnly ? 1 : 0, 0);
+      ck("c782 vulkan reason", (int)p.reason, (int)sw::Reason::kNonGlesBackend); }
+    { auto p = sw::plan(sw::Backend::kOpenGlEs, "Mesa Intel UHD");
+      ck("c782 real core", p.scheduleCore ? 1 : 0, 1);
+      ck("c782 real reason", (int)p.reason, (int)sw::Reason::kRealGles); }
+    { auto p = sw::plan(sw::Backend::kVulkan, "lavapipe", true);
+      ck("c782 destroyed core", p.scheduleCore ? 1 : 0, 0);
+      ck("c782 destroyed lazy", p.lazyOnDrawOnly ? 1 : 0, 1);
+      ck("c782 destroyed reason", (int)p.reason, (int)sw::Reason::kDestroyed); }
+    { auto p = sw::plan(sw::Backend::kOpenGlEs, "SwiftShader", true);
+      ck("c782 destroyed outranks", (int)p.reason, (int)sw::Reason::kDestroyed); }
+    /* effective VSM gated by shadowsSupported at call sites */
+    { auto p = sw::plan(sw::Backend::kVulkan, "x", false, false, true, true, true);
+      ck("c782 vsm effective", p.effectiveVsm ? 1 : 0, 1);
+      ck("c782 vsm in lit mask", (p.litMask & sw::kBitVsm) ? 1 : 0, 1); }
+    { auto p = sw::plan(sw::Backend::kVulkan, "x", false, false, true, false, true);
+      ck("c782 vsm gated off", p.effectiveVsm ? 1 : 0, 0);
+      ck("c782 vsm not in mask", (p.litMask & sw::kBitVsm) ? 1 : 0, 0);
+      ck("c782 shadow not in mask", (p.litMask & sw::kBitShadowReceiver) ? 1 : 0, 0);
+      ck("c782 skin kept in mask", (p.litMask & sw::kBitSkinning) ? 1 : 0, 1); }
+    { auto p = sw::plan(sw::Backend::kVulkan, "x", false, true, false, true, false);
+      ck("c782 ssr in mask", (p.litMask & sw::kBitSsr) ? 1 : 0, 1);
+      ck("c782 skin stripped mask", (p.litMask & sw::kBitSkinning) ? 1 : 0, 0);
+      ck("c782 shadow kept mask", (p.litMask & sw::kBitShadowReceiver) ? 1 : 0, 1); }
+    /* D-C782-3 exact name classes */
+    for (const char* n : {"prim_lit", "prim_lit_mask", "prim_lit_blend"}) {
+      ck("c782 lit full", sw::variantMaskFor(n, true, true, true, true),
+         sw::kSkinnedSceneMask | sw::kBitSsr | sw::kBitVsm);
+      ck("c782 lit no shadows", sw::variantMaskFor(n, true, true, false, true) &
+         (sw::kBitShadowReceiver | sw::kBitVsm), 0);
+      ck("c782 lit no shadows keeps skin+ssr",
+         (sw::variantMaskFor(n, true, true, false, true) &
+          (sw::kBitSkinning | sw::kBitSsr)) ==
+         (sw::kBitSkinning | sw::kBitSsr) ? 1 : 0, 1);
+      ck("c782 lit no skinning", sw::variantMaskFor(n, false, true, true, false) &
+         sw::kBitSkinning, 0);
+      ck("c782 lit no skinning keeps shadow",
+         (sw::variantMaskFor(n, false, true, true, false) &
+          sw::kBitShadowReceiver) ? 1 : 0, 1);
+      ck("c782 lit neither", sw::variantMaskFor(n, false, true, false, false),
+         sw::kBitDirectional | sw::kBitDynamic | sw::kBitFog);
+    }
+    ck("c782 2pass no vsm", sw::variantMaskFor("prim_lit_blend_2pass", true, true, true, true),
+       sw::kSkinnedSceneMask | sw::kBitSsr);
+    ck("c782 2pass neither", sw::variantMaskFor("prim_lit_blend_2pass", false, true, false, false),
+       sw::kBitDirectional | sw::kBitDynamic | sw::kBitFog);
+    for (const char* n : {"terrain", "prim_mirror", "water_lit"}) {
+      ck("c782 static full", sw::variantMaskFor(n, true, true, true, true),
+         sw::kSceneMask | sw::kBitSsr | sw::kBitVsm);
+      ck("c782 static no shadows", sw::variantMaskFor(n, false, true, false, false),
+         sw::kBitDirectional | sw::kBitDynamic | sw::kBitFog);
+      ck("c782 static no skin bit", sw::variantMaskFor(n, true, true, true, true) &
+         sw::kBitSkinning, 0);
+    }
+    for (const char* n : {"prim", "prim_mask", "prim_blend", "prim_blend_2pass",
+                          "avatar_silhouette"}) {
+      ck("c782 unlit skinned", sw::variantMaskFor(n, true, true, true, true),
+         sw::kUnlitSkinnedMask);
+      ck("c782 unlit skinned stripped", sw::variantMaskFor(n, true, true, false, false),
+         sw::kBitFog);
+    }
+    for (const char* n : {"sky", "clouds", "stars", "aurora_sky", "god_rays",
+                          "underwater", "probe_ggx_prefilter"})
+      ck("c782 unlit base", sw::variantMaskFor(n, true, true, true, true), 0);
+    for (const char* n : {"water", "weather_precip", "beacon", "particle",
+                          "particle_add", "flat"})
+      ck("c782 unlit fog", sw::variantMaskFor(n, true, true, false, false),
+         sw::kBitFog);
+    ck("c782 else scene", sw::variantMaskFor("something_else", true, true, true, true),
+       sw::kSceneMask | sw::kBitSsr | sw::kBitVsm);
+    ck("c782 else stripped", sw::variantMaskFor("", false, true, false, false),
+       sw::kBitDirectional | sw::kBitDynamic | sw::kBitFog);
+    ck("c782 defaults lit", sw::variantMaskFor("prim_lit"), sw::kSkinnedSceneMask);
+    /* D-C782-4 consumer counters/teardown */
+    { sw::Policy pol;
+      pol.resolve(sw::Backend::kVulkan, "lavapipe");
+      pol.resolve(sw::Backend::kOpenGlEs, "Mesa Intel UHD");
+      pol.resolve(sw::Backend::kOpenGlEs, "Google SwiftShader");
+      pol.resolve(sw::Backend::kVulkan, "x", true);
+      ck("c782 counter nongles", (long long)pol.nonGles(), 1);
+      ck("c782 counter real", (long long)pol.realGles(), 1);
+      ck("c782 counter software", (long long)pol.software(), 1);
+      ck("c782 counter destroyed", (long long)pol.destroyed(), 1);
+      cks("c782 status", pol.status().c_str(),
+          "shell.render.shader_variant_warmup_gate_status");
+      pol.teardown();
+      ck("c782 teardown flag", pol.tornDown() ? 1 : 0, 1);
+      ck("c782 teardown counters", (long long)(pol.nonGles() + pol.realGles() +
+         pol.software() + pol.destroyed()), 0);
+      auto p = pol.resolve(sw::Backend::kVulkan, "lavapipe");
+      ck("c782 teardown refuses core", p.scheduleCore ? 1 : 0, 0);
+      ck("c782 teardown lazy", p.lazyOnDrawOnly ? 1 : 0, 1); }
+    int64_t v782 = 0;
+    ck("c782 abi const rc", lp_c782_shaderwarm_constant(0,&v782), LP_OK);
+    ck("c782 abi const", (long long)v782, 180);
+    ck("c782 abi cycle rc", lp_c782_shaderwarm_constant(1,&v782), LP_OK);
+    ck("c782 abi cycle", (long long)v782, 782);
+    ck("c782 abi cap rc", lp_c782_shaderwarm_constant(3,&v782), LP_OK);
+    ck("c782 abi cap", (long long)v782, 256);
+    ck("c782 abi bad", lp_c782_shaderwarm_constant(99,&v782), LP_INVALID_ARGUMENT);
+    ck("c782 abi null", lp_c782_shaderwarm_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str782 = nullptr;
+    ck("c782 abi string rc", lp_c782_shaderwarm_string(2,&str782), LP_OK);
+    cks("c782 abi string val", str782, "shader_variant_warmup_gate_status");
+    ck("c782 abi string bad", lp_c782_shaderwarm_string(9,&str782), LP_INVALID_ARGUMENT);
+    int32_t dd782 = 0;
+    ck("c782 abi decision0 rc", lp_c782_shaderwarm_decision(0,&dd782), LP_OK);
+    ck("c782 abi decision0", dd782, 1);
+    ck("c782 abi decision1 rc", lp_c782_shaderwarm_decision(1,&dd782), LP_OK);
+    ck("c782 abi decision1", dd782, 1);
+    ck("c782 abi decision2 rc", lp_c782_shaderwarm_decision(2,&dd782), LP_OK);
+    ck("c782 abi decision2", dd782, 1);
+    ck("c782 abi decision3 rc", lp_c782_shaderwarm_decision(3,&dd782), LP_OK);
+    ck("c782 abi decision3", dd782, 1);
+    ck("c782 abi decision bad", lp_c782_shaderwarm_decision(9,&dd782), LP_INVALID_ARGUMENT);
+    ck("c782 abi plan all", lp_c782_shaderwarm_plan(1,1,1,1,1,1,1,1,1,1,&dd782), LP_OK);
+    ck("c782 abi plan all val", dd782, 1);
+    ck("c782 abi plan missing", lp_c782_shaderwarm_plan(1,1,1,1,1,1,1,1,1,0,&dd782), LP_OK);
+    ck("c782 abi plan missing val", dd782, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
