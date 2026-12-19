@@ -148,6 +148,7 @@
 #include "linkpoint_linux/SoftwareShadowGatePolicy.h"
 #include "linkpoint_linux/OffscreenPassGatePolicy.h"
 #include "linkpoint_linux/SkinningInstancingGatePolicy.h"
+#include "linkpoint_linux/GroundSitTeleportQueuePolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -19653,6 +19654,165 @@ int main() {
     ck("c776 abi plan all val", dd776, 1);
     ck("c776 abi plan missing", lp_c776_skininst_plan(1,1,1,1,1,1,1,1,1,0,&dd776), LP_OK);
     ck("c776 abi plan missing val", dd776, 0);
+  }
+  { /* c777 ground-sit teleport queue (Android af0bbf05) */
+    namespace gs = linkpoint::groundsittp;
+    ck("c777 ok777", gs::groundSitTeleportQueueOk777() ? 1 : 0, 1);
+    ck("c777 cycle", gs::kCycle, 777);
+    ck("c777 decisions", gs::kDecisions, 4);
+    cks("c777 objectName", gs::kStatusObjectName, "ground_sit_teleport_queue_status");
+    cks("c777 statusKey", gs::kStatusKey, "shell.rlva.ground_sit_teleport_queue_status");
+    cks("c777 queued key", gs::kQueuedKey, "ground_sit_queued_for_arrival");
+    cks("c777 cleared key", gs::kClearedPreKey, "ground_sit_cleared_pre_teleport");
+    cks("c777 blocked key", gs::kBlockedKey, "ground_sit_queued_unsit_blocked");
+    cks("c777 resit key", gs::kResitKey, "ground_sit_resit_on_arrival");
+    cks("c777 reasonKey queued", gs::reasonKey(gs::Reason::kQueued), gs::kQueuedKey);
+    cks("c777 reasonKey cleared", gs::reasonKey(gs::Reason::kClearedPreTeleport), gs::kClearedPreKey);
+    cks("c777 reasonKey blocked", gs::reasonKey(gs::Reason::kUnsitBlocked), gs::kBlockedKey);
+    cks("c777 reasonKey resit", gs::reasonKey(gs::Reason::kResit), gs::kResitKey);
+    /* D-C777-1 pre-teleport clearing */
+    { gs::State s; ck("c777 request true", gs::requestGroundSit(s, 5000) ? 1 : 0, 1);
+      ck("c777 request pending ground", (int)s.pending, (int)gs::PendingTarget::kGround);
+      ck("c777 request seated latch", s.seated ? 1 : 0, 1);
+      ck("c777 request deadline", (long long)s.pendingUntilMs, 5000);
+      ck("c777 send teleport", gs::sendTeleportRequest(s, false, true) ? 1 : 0, 1);
+      ck("c777 pre pending cleared", (int)s.pending, (int)gs::PendingTarget::kNone);
+      ck("c777 pre deadline cleared", (long long)s.pendingUntilMs, 0);
+      ck("c777 pre latch cleared", (long long)s.groundLatchUntilMs, 0);
+      ck("c777 pre arrival no queue", gs::resetNavigationAndSitState(s, true) ? 1 : 0, 0);
+      ck("c777 pre queue flag off", s.queuedAfterStand ? 1 : 0, 0);
+      ck("c777 pre arrival standing", s.seated ? 1 : 0, 0); }
+    { gs::State s; s.pending = gs::PendingTarget::kObject; s.pendingUntilMs = 7000;
+      s.groundLatchUntilMs = 7000;
+      ck("c777 object send", gs::sendTeleportRequest(s, false, true) ? 1 : 0, 1);
+      ck("c777 object pending kept", (int)s.pending, (int)gs::PendingTarget::kObject);
+      ck("c777 object deadline kept", (long long)s.pendingUntilMs, 7000);
+      ck("c777 object latch kept", (long long)s.groundLatchUntilMs, 7000);
+      ck("c777 object arrival no queue", gs::resetNavigationAndSitState(s, true) ? 1 : 0, 0); }
+    { gs::State s; gs::requestGroundSit(s, 5000);
+      ck("c777 cancelled no session no send", gs::sendTeleportRequest(s, true, false) ? 1 : 0, 0);
+      ck("c777 cancelled pending kept", (int)s.pending, (int)gs::PendingTarget::kGround);
+      ck("c777 cancelled latch kept", (long long)s.groundLatchUntilMs, 5000);
+      ck("c777 cancelled with session sends", gs::sendTeleportRequest(s, true, true) ? 1 : 0, 1);
+      ck("c777 cancelled session cleared", (int)s.pending, (int)gs::PendingTarget::kNone); }
+    { gs::State s;
+      ck("c777 no pending send", gs::sendTeleportRequest(s, false, false) ? 1 : 0, 1);
+      ck("c777 no pending arrival", gs::resetNavigationAndSitState(s, true) ? 1 : 0, 0); }
+    /* D-C777-2 arrival conversion */
+    { gs::State s; gs::sendTeleportRequest(s, false, true);
+      gs::requestGroundSit(s, 5000); s.standLatchUntilMs = 9000;
+      ck("c777 during arrival queues", gs::resetNavigationAndSitState(s, true) ? 1 : 0, 1);
+      ck("c777 during queue flag", s.queuedAfterStand ? 1 : 0, 1);
+      ck("c777 during arrival standing", s.seated ? 1 : 0, 0);
+      ck("c777 during pending cleared", (int)s.pending, (int)gs::PendingTarget::kNone);
+      ck("c777 during deadline cleared", (long long)s.pendingUntilMs, 0);
+      ck("c777 during request cleared", s.pendingRequest ? 1 : 0, 0);
+      ck("c777 during ground latch cleared", (long long)s.groundLatchUntilMs, 0);
+      ck("c777 during stand latch cleared", (long long)s.standLatchUntilMs, 0); }
+    { gs::State s; gs::requestGroundSit(s, 5000); s.queuedAfterStand = true;
+      ck("c777 no-clear reset no queue", gs::resetNavigationAndSitState(s, false) ? 1 : 0, 0);
+      ck("c777 no-clear unqueues assignment", s.queuedAfterStand ? 1 : 0, 0);
+      ck("c777 no-clear seated kept", s.seated ? 1 : 0, 1);
+      ck("c777 no-clear pending kept", (int)s.pending, (int)gs::PendingTarget::kGround); }
+    { gs::State s; gs::requestGroundSit(s, 5000);
+      gs::sessionReset(s);
+      ck("c777 session reset no queue leak", s.queuedAfterStand ? 1 : 0, 0);
+      ck("c777 session reset standing", s.seated ? 1 : 0, 0);
+      ck("c777 session reset pending cleared", (int)s.pending, (int)gs::PendingTarget::kNone);
+      ck("c777 session reset no resit", gs::followOwnAvatar(s, false, false) ? 1 : 0, 0); }
+    /* D-C777-3 queued-as-seated */
+    ck("c777 committed none", gs::committedSeated(false, false, false) ? 1 : 0, 0);
+    ck("c777 committed seated", gs::committedSeated(true, false, false) ? 1 : 0, 1);
+    ck("c777 committed parented", gs::committedSeated(false, true, false) ? 1 : 0, 1);
+    ck("c777 committed queued", gs::committedSeated(false, false, true) ? 1 : 0, 1);
+    ck("c777 manual queued unsit blocked", gs::manualTeleportAllowed(false, false, true, false) ? 1 : 0, 0);
+    ck("c777 manual queued can-unsit", gs::manualTeleportAllowed(false, false, true, true) ? 1 : 0, 1);
+    ck("c777 manual seated unsit blocked", gs::manualTeleportAllowed(true, false, false, false) ? 1 : 0, 0);
+    ck("c777 manual parented unsit blocked", gs::manualTeleportAllowed(false, true, false, false) ? 1 : 0, 0);
+    ck("c777 manual standing allowed", gs::manualTeleportAllowed(false, false, false, false) ? 1 : 0, 1);
+    ck("c777 lure queued blocked", gs::lureAllowed(false, false, true, false) ? 1 : 0, 0);
+    ck("c777 lure queued can-unsit", gs::lureAllowed(false, false, true, true) ? 1 : 0, 1);
+    ck("c777 lure standing allowed", gs::lureAllowed(false, false, false, false) ? 1 : 0, 1);
+    ck("c777 force queued unsit executes", gs::forceTeleportAllowed(false, false, true, false) ? 1 : 0, 1);
+    ck("c777 force seated unsit executes", gs::forceTeleportAllowed(true, true, true, false) ? 1 : 0, 1);
+    ck("c777 press queued no toggle", (int)gs::pressSitOrStand(false, false, true, false), (int)gs::PressVerdict::kQueuedNoToggle);
+    ck("c777 press queued can-unsit stand", (int)gs::pressSitOrStand(false, false, true, true), (int)gs::PressVerdict::kStandAllowed);
+    ck("c777 press seated unsit blocked", (int)gs::pressSitOrStand(true, false, false, false), (int)gs::PressVerdict::kUnsitBlocked);
+    ck("c777 press parented unsit blocked", (int)gs::pressSitOrStand(false, true, false, false), (int)gs::PressVerdict::kUnsitBlocked);
+    ck("c777 press standing allowed", (int)gs::pressSitOrStand(false, false, false, false), (int)gs::PressVerdict::kStandAllowed);
+    ck("c777 press seated can-unsit", (int)gs::pressSitOrStand(true, false, false, true), (int)gs::PressVerdict::kStandAllowed);
+    /* D-C777-4 re-sit gate */
+    { gs::State s; s.queuedAfterStand = true;
+      ck("c777 resit handoff held", gs::followOwnAvatar(s, false, true) ? 1 : 0, 0);
+      ck("c777 resit handoff queue kept", s.queuedAfterStand ? 1 : 0, 1);
+      ck("c777 resit fires arrived", gs::followOwnAvatar(s, false, false) ? 1 : 0, 1);
+      ck("c777 resit queue consumed", s.queuedAfterStand ? 1 : 0, 0);
+      ck("c777 resit exactly once", gs::followOwnAvatar(s, false, false) ? 1 : 0, 0); }
+    { gs::State s; s.queuedAfterStand = true;
+      ck("c777 sim seated no resit", gs::followOwnAvatar(s, true, false) ? 1 : 0, 0);
+      ck("c777 sim seated queue consumed", s.queuedAfterStand ? 1 : 0, 0); }
+    { gs::State s;
+      ck("c777 unqueued no resit", gs::followOwnAvatar(s, false, false) ? 1 : 0, 0);
+      ck("c777 unqueued handoff no resit", gs::followOwnAvatar(s, false, true) ? 1 : 0, 0); }
+    /* full scenario: during-teleport sit survives to re-sit */
+    { gs::State s; gs::sendTeleportRequest(s, false, true);
+      gs::requestGroundSit(s, 5000);
+      ck("c777 scenario queues", gs::resetNavigationAndSitState(s, true) ? 1 : 0, 1);
+      ck("c777 scenario manual blocked", gs::manualTeleportAllowed(s.seated, false, s.queuedAfterStand, false) ? 1 : 0, 0);
+      ck("c777 scenario handoff held", gs::followOwnAvatar(s, false, true) ? 1 : 0, 0);
+      ck("c777 scenario resit", gs::followOwnAvatar(s, false, false) ? 1 : 0, 1);
+      ck("c777 scenario manual free after", gs::manualTeleportAllowed(false, false, s.queuedAfterStand, false) ? 1 : 0, 1); }
+    /* D-C777-4 counters + teardown */
+    { gs::Policy p; gs::State s; gs::requestGroundSit(s, 5000);
+      ck("c777 policy arrive queues", p.arrive(s, true) ? 1 : 0, 1);
+      ck("c777 policy manual blocked", p.manualAllowed(false, false, true, false) ? 1 : 0, 0);
+      ck("c777 policy manual allowed", p.manualAllowed(false, false, false, false) ? 1 : 0, 1);
+      ck("c777 policy resit held", p.resit(s, false, true) ? 1 : 0, 0);
+      ck("c777 policy resit fires", p.resit(s, false, false) ? 1 : 0, 1);
+      ck("c777 counter queued", (long long)p.queued(), 1);
+      ck("c777 counter blocked", (long long)p.blocked(), 1);
+      ck("c777 counter resits", (long long)p.resits(), 1);
+      cks("c777 status live", p.status().c_str(), gs::kStatusKey);
+      p.teardown();
+      ck("c777 torn down", p.tornDown() ? 1 : 0, 1);
+      cks("c777 status torn", p.status().c_str(), "torn_down");
+      ck("c777 teardown counters", (long long)(p.queued()+p.blocked()+p.resits()), 0);
+      gs::State t; gs::requestGroundSit(t, 5000);
+      ck("c777 teardown arrive refuses", p.arrive(t, true) ? 1 : 0, 0);
+      ck("c777 teardown queue cleared", t.queuedAfterStand ? 1 : 0, 0);
+      t.queuedAfterStand = true;
+      ck("c777 teardown resit refuses", p.resit(t, false, false) ? 1 : 0, 0);
+      ck("c777 teardown resit queue cleared", t.queuedAfterStand ? 1 : 0, 0);
+      ck("c777 teardown manual refuses", p.manualAllowed(false, false, false, true) ? 1 : 0, 0); }
+    int64_t v777 = 0;
+    ck("c777 abi const rc", lp_c777_groundsittp_constant(0,&v777), LP_OK);
+    ck("c777 abi const", (long long)v777, 1);
+    ck("c777 abi cycle rc", lp_c777_groundsittp_constant(1,&v777), LP_OK);
+    ck("c777 abi cycle", (long long)v777, 777);
+    ck("c777 abi decisions rc", lp_c777_groundsittp_constant(2,&v777), LP_OK);
+    ck("c777 abi decisions", (long long)v777, 4);
+    ck("c777 abi queued rc", lp_c777_groundsittp_constant(3,&v777), LP_OK);
+    ck("c777 abi queued", (long long)v777, 1);
+    ck("c777 abi bad", lp_c777_groundsittp_constant(99,&v777), LP_INVALID_ARGUMENT);
+    ck("c777 abi null", lp_c777_groundsittp_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str777 = nullptr;
+    ck("c777 abi string rc", lp_c777_groundsittp_string(2,&str777), LP_OK);
+    cks("c777 abi string val", str777, "ground_sit_teleport_queue_status");
+    ck("c777 abi string bad", lp_c777_groundsittp_string(9,&str777), LP_INVALID_ARGUMENT);
+    int32_t dd777 = 0;
+    ck("c777 abi decision0 rc", lp_c777_groundsittp_decision(0,&dd777), LP_OK);
+    ck("c777 abi decision0", dd777, 1);
+    ck("c777 abi decision1 rc", lp_c777_groundsittp_decision(1,&dd777), LP_OK);
+    ck("c777 abi decision1", dd777, 1);
+    ck("c777 abi decision2 rc", lp_c777_groundsittp_decision(2,&dd777), LP_OK);
+    ck("c777 abi decision2", dd777, 1);
+    ck("c777 abi decision3 rc", lp_c777_groundsittp_decision(3,&dd777), LP_OK);
+    ck("c777 abi decision3", dd777, 1);
+    ck("c777 abi decision bad", lp_c777_groundsittp_decision(9,&dd777), LP_INVALID_ARGUMENT);
+    ck("c777 abi plan all", lp_c777_groundsittp_plan(1,1,1,1,1,1,1,1,1,1,&dd777), LP_OK);
+    ck("c777 abi plan all val", dd777, 1);
+    ck("c777 abi plan missing", lp_c777_groundsittp_plan(1,1,1,1,1,1,1,1,1,0,&dd777), LP_OK);
+    ck("c777 abi plan missing val", dd777, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
