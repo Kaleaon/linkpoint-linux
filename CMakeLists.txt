@@ -328,7 +328,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/NotecardEmbeddedMarkerPolicy.h
         include/linkpoint_linux/TypingPeerExpiryPolicy.h
         include/linkpoint_linux/QuickReplyToastPolicy.h
-        include/linkpoint_linux/McpConnectionBlockPolicy.h)
+        include/linkpoint_linux/McpConnectionBlockPolicy.h
+        include/linkpoint_linux/RlvaReachBlockedNoticePolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION

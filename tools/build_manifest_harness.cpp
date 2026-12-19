@@ -134,6 +134,7 @@
 #include "linkpoint_linux/TypingPeerExpiryPolicy.h"
 #include "linkpoint_linux/QuickReplyToastPolicy.h"
 #include "linkpoint_linux/McpConnectionBlockPolicy.h"
+#include "linkpoint_linux/RlvaReachBlockedNoticePolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -17661,6 +17662,184 @@ int main() {
        p.onBuild(http760(), &out) ? 1 : 0, 0);
     ck("c760 after teardown uncounted",
        (long long)p.built(), 0);
+  }
+
+
+  { /* c762 RLVa reach blocked notice (Android a95f8c19) */
+    namespace rr = linkpoint::rlvareach;
+    ck("c762 ok762", rr::rlvaReachOk762() ? 1 : 0, 1);
+    ck("c762 cycle", rr::kCycle, 762);
+    ck("c762 decisions", rr::kDecisions, 4);
+    ck("c762 surfaces", rr::kSurfaceCount, 2);
+    ck("c762 sites", rr::kSiteCount, 4);
+    cks("c762 status obj", rr::kStatusObjectName,
+        "rlva_reach_blocked_status");
+    cks("c762 status key", rr::kStatusKey,
+        "shell.world.rlva_reach_blocked_status");
+    cks("c762 touch max key", rr::kTouchMaxKey,
+        "world_action_sheet_touch_blocked_rlva_max");
+    cks("c762 touch unknown key", rr::kTouchUnknownKey,
+        "world_shared_media_error_touch_rlva_unknown_distance");
+    cks("c762 sit max key", rr::kSitMaxKey,
+        "world_action_sheet_sit_blocked_rlva_max");
+    cks("c762 sit unknown key", rr::kSitUnknownKey,
+        "world_action_sit_blocked_rlva");
+    /* D-C762-1/2 known + genuine zero, both actions */
+    { auto n = rr::touchBlockedNotice(1.5);
+      ck("c762 touch known has", n.hasDistance ? 1 : 0, 1);
+      ck("c762 touch known dist",
+         n.distanceMeters == 1.5 ? 1 : 0, 1);
+      cks("c762 touch known key", n.key, rr::kTouchMaxKey);
+      ck("c762 touch known args", n.formatArgCount, 1);
+      ck("c762 touch blocked", n.blocked ? 1 : 0, 1);
+      ck("c762 touch retry", n.retryable ? 1 : 0, 0); }
+    { auto n = rr::touchBlockedNotice(0.0);
+      ck("c762 touch zero has", n.hasDistance ? 1 : 0, 1);
+      ck("c762 touch zero dist",
+         n.distanceMeters == 0.0 &&
+         !std::signbit(n.distanceMeters) ? 1 : 0, 1);
+      cks("c762 touch zero key", n.key, rr::kTouchMaxKey);
+      ck("c762 touch zero args", n.formatArgCount, 1); }
+    { auto n = rr::touchBlockedNotice(-0.0);
+      ck("c762 touch negzero has", n.hasDistance ? 1 : 0, 1);
+      ck("c762 touch negzero norm",
+         n.distanceMeters == 0.0 &&
+         !std::signbit(n.distanceMeters) ? 1 : 0, 1); }
+    { auto n = rr::sitBlockedNotice(2.5);
+      ck("c762 sit known has", n.hasDistance ? 1 : 0, 1);
+      ck("c762 sit known dist",
+         n.distanceMeters == 2.5 ? 1 : 0, 1);
+      cks("c762 sit known key", n.key, rr::kSitMaxKey);
+      ck("c762 sit known args", n.formatArgCount, 1); }
+    { auto n = rr::sitBlockedNotice(0.0);
+      ck("c762 sit zero has", n.hasDistance ? 1 : 0, 1);
+      cks("c762 sit zero key", n.key, rr::kSitMaxKey);
+      ck("c762 sit zero args", n.formatArgCount, 1); }
+    /* D-C762-1 unusable limits: distance-free, no arg */
+    { std::optional<double> bad[4] = {
+          std::nullopt,
+          std::numeric_limits<double>::quiet_NaN(),
+          std::numeric_limits<double>::infinity(),
+          -1.0};
+      for (auto b : bad) {
+        auto t = rr::touchBlockedNotice(b);
+        ck("c762 touch unknown has",
+           t.hasDistance ? 1 : 0, 0);
+        cks("c762 touch unknown key", t.key,
+            rr::kTouchUnknownKey);
+        ck("c762 touch unknown args", t.formatArgCount, 0);
+        ck("c762 touch unknown blocked",
+           t.blocked ? 1 : 0, 1);
+        auto s = rr::sitBlockedNotice(b);
+        ck("c762 sit unknown has",
+           s.hasDistance ? 1 : 0, 0);
+        cks("c762 sit unknown key", s.key,
+            rr::kSitUnknownKey);
+        ck("c762 sit unknown args", s.formatArgCount, 0);
+        ck("c762 sit unknown blocked",
+           s.blocked ? 1 : 0, 1);
+        ck("c762 usable false",
+           rr::distanceUsable(b) ? 1 : 0, 0); } }
+    ck("c762 usable known",
+       rr::distanceUsable(0.0) ? 1 : 0, 1);
+    ck("c762 usable neginf",
+       rr::distanceUsable(
+           -std::numeric_limits<double>::infinity())
+           ? 1 : 0, 0);
+    /* D-C762-3 sit not-too-far + both surfaces */
+    { auto n = rr::sitBlockedNotice(2.5, false);
+      ck("c762 sit nottoofar has",
+         n.hasDistance ? 1 : 0, 0);
+      cks("c762 sit nottoofar key", n.key,
+          rr::kSitUnknownKey);
+      ck("c762 sit nottoofar args", n.formatArgCount, 0);
+      ck("c762 sit nottoofar blocked",
+         n.blocked ? 1 : 0, 1);
+      ck("c762 sit nottoofar flag", n.tooFar ? 1 : 0, 0); }
+    { auto a = rr::touchBlockedNotice(
+          1.5, rr::Surface::kActionSheet);
+      auto d = rr::touchBlockedNotice(
+          1.5, rr::Surface::kObjectDetails);
+      cks("c762 details touch key", d.key, a.key);
+      ck("c762 details touch dist",
+         d.distanceMeters == a.distanceMeters ? 1 : 0, 1);
+      ck("c762 details surface",
+         (long long)d.surface, 1);
+      auto s = rr::sitBlockedNotice(
+          std::nullopt, true, rr::Surface::kObjectDetails);
+      cks("c762 details sit key", s.key, rr::kSitUnknownKey);
+      ck("c762 details sit args", s.formatArgCount, 0); }
+    /* D-C762-4 policy counters + teardown */
+    { rr::Policy p;
+      p.notice(rr::Action::kTouch, 1.5);
+      p.notice(rr::Action::kSit, 0.0);
+      p.notice(rr::Action::kTouch, std::nullopt);
+      p.notice(rr::Action::kSit, 2.5, false);
+      ck("c762 counter known", (long long)p.known(), 1);
+      ck("c762 counter zero", (long long)p.zero(), 1);
+      ck("c762 counter unknown", (long long)p.unknown(), 1);
+      ck("c762 counter nottoofar",
+         (long long)p.notTooFar(), 1);
+      cks("c762 status live", p.status().c_str(),
+          rr::kStatusKey);
+      p.teardown();
+      ck("c762 teardown counters",
+         (long long)(p.known() + p.zero() + p.unknown() +
+                     p.notTooFar()), 0);
+      ck("c762 torn down", p.tornDown() ? 1 : 0, 1);
+      cks("c762 status torn", p.status().c_str(),
+          "torn_down");
+      auto n = p.notice(rr::Action::kSit, 2.5);
+      ck("c762 after teardown blocked",
+         n.blocked ? 1 : 0, 1);
+      ck("c762 after teardown no dist",
+         n.hasDistance ? 1 : 0, 0);
+      ck("c762 after teardown uncounted",
+         (long long)p.known(), 0); }
+    /* ABI surface */
+    int64_t v762 = 0;
+    ck("c762 abi const rc",
+       lp_c762_rlvareach_constant(0, &v762), LP_OK);
+    ck("c762 abi const", (long long)v762, 1);
+    ck("c762 abi cycle rc",
+       lp_c762_rlvareach_constant(1, &v762), LP_OK);
+    ck("c762 abi cycle", (long long)v762, 762);
+    ck("c762 abi decisions rc",
+       lp_c762_rlvareach_constant(2, &v762), LP_OK);
+    ck("c762 abi decisions", (long long)v762, 4);
+    ck("c762 abi sites rc",
+       lp_c762_rlvareach_constant(3, &v762), LP_OK);
+    ck("c762 abi sites", (long long)v762, 4);
+    ck("c762 abi bad",
+       lp_c762_rlvareach_constant(99, &v762),
+       LP_INVALID_ARGUMENT);
+    ck("c762 abi null",
+       lp_c762_rlvareach_constant(0, nullptr),
+       LP_INVALID_ARGUMENT);
+    const char* str762 = nullptr;
+    ck("c762 abi string rc",
+       lp_c762_rlvareach_string(2, &str762), LP_OK);
+    cks("c762 abi string val", str762,
+        "rlva_reach_blocked_status");
+    ck("c762 abi string bad",
+       lp_c762_rlvareach_string(9, &str762),
+       LP_INVALID_ARGUMENT);
+    int32_t dd762 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c762 abi decision rc",
+         lp_c762_rlvareach_decision(k, &dd762), LP_OK);
+      ck("c762 abi decision", dd762, 1); }
+    ck("c762 abi decision bad",
+       lp_c762_rlvareach_decision(9, &dd762),
+       LP_INVALID_ARGUMENT);
+    ck("c762 abi plan all",
+       lp_c762_rlvareach_plan(1,1,1,1,1,1,1,1,1,1,&dd762),
+       LP_OK);
+    ck("c762 abi plan all val", dd762, 1);
+    ck("c762 abi plan missing",
+       lp_c762_rlvareach_plan(1,1,1,1,1,1,1,1,1,0,&dd762),
+       LP_OK);
+    ck("c762 abi plan missing val", dd762, 0);
   }
 
   std::printf("build_manifest_harness: %d checks, %d failures\n",
