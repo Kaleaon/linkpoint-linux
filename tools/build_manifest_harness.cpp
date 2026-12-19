@@ -142,6 +142,7 @@
 #include "linkpoint_linux/OverlayGatePolicy.h"
 #include "linkpoint_linux/FarTouchGatePolicy.h"
 #include "linkpoint_linux/RawTextureHandoffPolicy.h"
+#include "linkpoint_linux/RadialPieSlicePolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -18701,6 +18702,170 @@ int main() {
     ck("c770 abi plan all val", dd770, 1);
     ck("c770 abi plan missing", lp_c770_rawhandoff_plan(1,1,1,1,1,1,1,1,1,0,&dd770), LP_OK);
     ck("c770 abi plan missing val", dd770, 0);
+  }
+
+  { /* c771 radial pie RLVa slices (Android c8428a69) */
+    namespace rp = linkpoint::radialpie;
+    ck("c771 ok771", rp::radialPieOk771() ? 1 : 0, 1);
+    ck("c771 cycle", rp::kCycle, 771);
+    ck("c771 decisions", rp::kDecisions, 4);
+    ck("c771 slice count", rp::kSliceCount, 8);
+    cks("c771 objectName", rp::kStatusObjectName, "radial_pie_slice_status");
+    cks("c771 statusKey", rp::kStatusKey, "shell.world.radial_pie_slice_status");
+    cks("c771 unavailable key", rp::kUnavailableKey, "world_radial_pie_state_unavailable");
+    cks("c771 touch max key", rp::kTouchMaxKey, "world_action_sheet_touch_blocked_rlva_max");
+    cks("c771 sit max key", rp::kSitMaxKey, "world_action_sheet_sit_blocked_rlva_max");
+    ck("c771 touch/sit keys distinct", std::string(rp::kTouchMaxKey)!=rp::kSitMaxKey?1:0, 1);
+    ck("c771 unknown keys distinct", std::string(rp::kTouchUnknownKey)!=rp::kSitUnknownKey?1:0, 1);
+    /* D-C771-1 order + labels */
+    { rp::Input in; in.hasTargetId=true; in.hasOwnerProfileId=true;
+      in.canPerformWorldInventoryActions=true;
+      auto s=rp::resolve(in);
+      const char* want[8]={"world_radial_pie_slice_touch","world_radial_pie_slice_pay",
+        "world_radial_pie_slice_profile","world_radial_pie_slice_mute",
+        "world_radial_pie_slice_inspect","world_radial_pie_slice_track",
+        "world_radial_pie_slice_take","world_radial_pie_slice_sit"};
+      for (int i=0;i<8;i++) {
+        ck("c771 order", (int)s[i].action, i);
+        cks("c771 label", s[i].label, want[i]);
+        ck("c771 all enabled object", s[i].enabled?1:0, 1);
+        ck("c771 enabled no state", s[i].hasState?1:0, 0); } }
+    { rp::Input in; in.isMuted=true; auto s=rp::resolve(in);
+      cks("c771 unmute label", s[3].label, "world_radial_pie_slice_unmute"); }
+    /* enable rules */
+    { rp::Input in; auto s=rp::resolve(in);
+      ck("c771 touch enabled bare", s[0].enabled?1:0, 1);
+      ck("c771 pay needs target", s[1].enabled?1:0, 0);
+      ck("c771 profile needs owner", s[2].enabled?1:0, 0);
+      ck("c771 mute needs target", s[3].enabled?1:0, 0);
+      ck("c771 inspect always", s[4].enabled?1:0, 1);
+      ck("c771 track always", s[5].enabled?1:0, 1);
+      ck("c771 take needs inventory", s[6].enabled?1:0, 0);
+      ck("c771 sit needs target", s[7].enabled?1:0, 0);
+      cks("c771 disabled unavailable", s[1].stateKey, rp::kUnavailableKey); }
+    { rp::Input in; in.isAvatar=true; in.hasTargetId=true;
+      in.canPerformWorldInventoryActions=true;
+      auto s=rp::resolve(in);
+      ck("c771 avatar touch off", s[0].enabled?1:0, 0);
+      ck("c771 avatar pay on", s[1].enabled?1:0, 1);
+      ck("c771 avatar profile target", s[2].enabled?1:0, 1);
+      ck("c771 avatar mute on", s[3].enabled?1:0, 1);
+      ck("c771 avatar take off", s[6].enabled?1:0, 0);
+      ck("c771 avatar sit off", s[7].enabled?1:0, 0); }
+    { rp::Input in; in.isAvatar=true; in.isSelfAvatar=true;
+      in.hasTargetId=true; auto s=rp::resolve(in);
+      ck("c771 self pay off", s[1].enabled?1:0, 0);
+      ck("c771 self mute off", s[3].enabled?1:0, 0);
+      ck("c771 self profile on", s[2].enabled?1:0, 1); }
+    { rp::Input in; in.isAvatar=true; in.hasOwnerProfileId=true;
+      auto s=rp::resolve(in);
+      ck("c771 avatar profile needs target not owner", s[2].enabled?1:0, 0); }
+    /* D-C771-2 distinct RLVa states, known limits */
+    { rp::Input in; in.hasTargetId=true;
+      in.touchBlockedByRlva=true; in.sitBlockedByRlva=true;
+      in.touchMaxDistanceMeters=1.5; in.sitMaxDistanceMeters=2.5;
+      auto s=rp::resolve(in);
+      ck("c771 touch blocked disabled", s[0].enabled?1:0, 0);
+      ck("c771 sit blocked disabled", s[7].enabled?1:0, 0);
+      cks("c771 touch state key", s[0].stateKey, rp::kTouchMaxKey);
+      cks("c771 sit state key", s[7].stateKey, rp::kSitMaxKey);
+      ck("c771 touch arg count", s[0].formatArgCount, 1);
+      ck("c771 sit arg count", s[7].formatArgCount, 1);
+      ck("c771 touch distance x10", (long long)(s[0].distanceMeters*10), 15);
+      ck("c771 sit distance x10", (long long)(s[7].distanceMeters*10), 25);
+      ck("c771 touch rlva flag", s[0].rlvaBlocked?1:0, 1);
+      ck("c771 sit rlva flag", s[7].rlvaBlocked?1:0, 1); }
+    /* unknown / non-finite / negative: no arg, unknown key */
+    { rp::Input in; in.hasTargetId=true;
+      in.touchBlockedByRlva=true; in.sitBlockedByRlva=true;
+      auto s=rp::resolve(in);
+      cks("c771 touch unknown key", s[0].stateKey, rp::kTouchUnknownKey);
+      cks("c771 sit unknown key", s[7].stateKey, rp::kSitUnknownKey);
+      ck("c771 touch unknown no arg", s[0].formatArgCount, 0);
+      ck("c771 sit unknown no arg", s[7].formatArgCount, 0);
+      ck("c771 touch unknown no distance", s[0].hasDistance?1:0, 0); }
+    for (double bad : {std::numeric_limits<double>::quiet_NaN(),
+                       std::numeric_limits<double>::infinity(), -1.0}) {
+      rp::Input in; in.hasTargetId=true;
+      in.touchBlockedByRlva=true; in.touchMaxDistanceMeters=bad;
+      auto s=rp::resolve(in);
+      cks("c771 bad limit unknown key", s[0].stateKey, rp::kTouchUnknownKey);
+      ck("c771 bad limit no arg", s[0].formatArgCount, 0); }
+    /* genuine zero keeps arg, distinct from unknown */
+    { rp::Input in; in.hasTargetId=true;
+      in.sitBlockedByRlva=true; in.sitMaxDistanceMeters=0.0;
+      auto s=rp::resolve(in);
+      cks("c771 zero sit max key", s[7].stateKey, rp::kSitMaxKey);
+      ck("c771 zero sit arg", s[7].formatArgCount, 1);
+      ck("c771 zero sit distance", (long long)s[7].distanceMeters, 0);
+      ck("c771 zero sit has distance", s[7].hasDistance?1:0, 1); }
+    { rp::Input in; in.touchBlockedByRlva=true;
+      in.touchMaxDistanceMeters=-0.0; auto s=rp::resolve(in);
+      ck("c771 negzero usable", s[0].hasDistance?1:0, 1);
+      ck("c771 negzero normalised", std::signbit(s[0].distanceMeters)?1:0, 0); }
+    /* D-C771-3 precedence */
+    { rp::Input in; in.isAvatar=true; in.hasTargetId=true;
+      in.touchBlockedByRlva=true; in.sitBlockedByRlva=true;
+      in.touchMaxDistanceMeters=1.5; in.sitMaxDistanceMeters=2.5;
+      auto s=rp::resolve(in);
+      cks("c771 avatar touch unavailable first", s[0].stateKey, rp::kUnavailableKey);
+      cks("c771 avatar sit unavailable first", s[7].stateKey, rp::kUnavailableKey);
+      ck("c771 avatar touch not rlva", s[0].rlvaBlocked?1:0, 0);
+      ck("c771 avatar sit not rlva", s[7].rlvaBlocked?1:0, 0); }
+    { rp::Input in; in.sitBlockedByRlva=true;
+      in.sitMaxDistanceMeters=2.5; auto s=rp::resolve(in);
+      cks("c771 no-target sit unavailable first", s[7].stateKey, rp::kUnavailableKey);
+      ck("c771 no-target sit not rlva", s[7].rlvaBlocked?1:0, 0); }
+    /* D-C771-4 keyboard ring skips disabled, wraps */
+    { rp::Input in; in.hasTargetId=true;
+      in.touchBlockedByRlva=true; in.sitBlockedByRlva=true;
+      auto s=rp::resolve(in);
+      ck("c771 ring fwd skips touch", rp::nextEnabledIndex(s,7,1), 1);
+      ck("c771 ring back skips sit", rp::nextEnabledIndex(s,1,-1), 5);
+      ck("c771 ring zero delta", rp::nextEnabledIndex(s,3,0), 3);
+      ck("c771 ring wraps fwd", rp::nextEnabledIndex(s,6,5), 1); }
+    { rp::Policy p; rp::Input in; in.hasTargetId=true;
+      in.touchBlockedByRlva=true; in.sitBlockedByRlva=true;
+      in.touchMaxDistanceMeters=1.5;
+      auto s=p.resolveSlices(in);
+      ck("c771 policy touch disabled", s[0].enabled?1:0, 0);
+      ck("c771 counter resolved", (long long)p.resolved(), 1);
+      ck("c771 counter touch", (long long)p.touchBlocked(), 1);
+      ck("c771 counter sit", (long long)p.sitBlocked(), 1);
+      ck("c771 counter unavailable", (long long)p.unavailable(), 2);
+      cks("c771 status live", p.status().c_str(), rp::kStatusKey);
+      p.teardown();
+      ck("c771 torn down", p.tornDown()?1:0, 1);
+      cks("c771 status torn", p.status().c_str(), "torn_down");
+      ck("c771 teardown counters", (long long)(p.resolved()+p.touchBlocked()+p.sitBlocked()+p.unavailable()), 0);
+      auto d=p.resolveSlices(in);
+      int en=0; for (auto& sl:d) en+=sl.enabled?1:0;
+      ck("c771 teardown all disabled", en, 0);
+      cks("c771 teardown unavailable", d[4].stateKey, rp::kUnavailableKey); }
+    int64_t v771=0;
+    ck("c771 abi const rc", lp_c771_radialpie_constant(0,&v771), LP_OK);
+    ck("c771 abi const", (long long)v771, 1);
+    ck("c771 abi cycle rc", lp_c771_radialpie_constant(1,&v771), LP_OK);
+    ck("c771 abi cycle", (long long)v771, 771);
+    ck("c771 abi decisions rc", lp_c771_radialpie_constant(2,&v771), LP_OK);
+    ck("c771 abi decisions", (long long)v771, 4);
+    ck("c771 abi slices rc", lp_c771_radialpie_constant(3,&v771), LP_OK);
+    ck("c771 abi slices", (long long)v771, 8);
+    ck("c771 abi bad", lp_c771_radialpie_constant(99,&v771), LP_INVALID_ARGUMENT);
+    ck("c771 abi null", lp_c771_radialpie_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str771=nullptr;
+    ck("c771 abi string rc", lp_c771_radialpie_string(2,&str771), LP_OK);
+    cks("c771 abi string val", str771, "radial_pie_slice_status");
+    ck("c771 abi string bad", lp_c771_radialpie_string(9,&str771), LP_INVALID_ARGUMENT);
+    int32_t dd771=0;
+    for (int k=0;k<4;k++) {
+      ck("c771 abi decision rc", lp_c771_radialpie_decision(k,&dd771), LP_OK);
+      ck("c771 abi decision", dd771, 1); }
+    ck("c771 abi decision bad", lp_c771_radialpie_decision(9,&dd771), LP_INVALID_ARGUMENT);
+    ck("c771 abi plan all", lp_c771_radialpie_plan(1,1,1,1,1,1,1,1,1,1,&dd771), LP_OK);
+    ck("c771 abi plan all val", dd771, 1);
+    ck("c771 abi plan missing", lp_c771_radialpie_plan(1,1,1,1,1,1,1,1,1,0,&dd771), LP_OK);
+    ck("c771 abi plan missing val", dd771, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
