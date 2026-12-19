@@ -19820,11 +19820,11 @@ int main() {
     ck("c779 ok779", sg::softwareGlSurfacePacingOk779() ? 1 : 0, 1);
     ck("c779 cycle", sg::kCycle, 779);
     ck("c779 decisions", sg::kDecisions, 4);
-    ck("c779 max dim", sg::kMaxSurfaceDimension, 720);
+    ck("c779 max dim", sg::kMaxSurfaceDimension, 480);
     ck("c779 fps cap", sg::kSoftwareFpsCap, 24);
     cks("c779 objectName", sg::kStatusObjectName, "software_gl_surface_pacing_status");
     cks("c779 statusKey", sg::kStatusKey, "shell.render.software_gl_surface_pacing_status");
-    cks("c779 capped key", sg::kCappedKey, "software_gl_surface_capped_720");
+    cks("c779 capped key", sg::kCappedKey, "software_gl_surface_capped_480");
     cks("c779 paced key", sg::kPacedKey, "software_gl_frame_paced_24");
     cks("c779 native key", sg::kNativeKey, "software_gl_native_surface");
     cks("c779 refused key", sg::kRefusedKey, "software_gl_surface_refused");
@@ -19839,35 +19839,35 @@ int main() {
     { auto p = sg::planSurface(false, 1080, 2400);
       ck("c779 portrait valid", p.valid ? 1 : 0, 1);
       ck("c779 portrait capped", p.capped ? 1 : 0, 1);
-      ck("c779 portrait fixed w", p.fixedWidth, 324);
-      ck("c779 portrait fixed h", p.fixedHeight, 720);
+      ck("c779 portrait fixed w", p.fixedWidth, 216);
+      ck("c779 portrait fixed h", p.fixedHeight, 480);
       ck("c779 portrait upscale", p.compositorUpscales ? 1 : 0, 1);
       ck("c779 portrait deferred", p.viewportDeferred ? 1 : 0, 1);
       ck("c779 portrait viewport unset", p.viewportWidth, 0);
       ck("c779 portrait reason", (int)p.reason, (int)sg::Reason::kCapped); }
     { auto p = sg::planSurface(false, 1920, 1080);
       ck("c779 landscape capped", p.capped ? 1 : 0, 1);
-      ck("c779 landscape fixed w", p.fixedWidth, 720);
-      ck("c779 landscape fixed h", p.fixedHeight, 405); }
+      ck("c779 landscape fixed w", p.fixedWidth, 480);
+      ck("c779 landscape fixed h", p.fixedHeight, 270); }
     { auto p = sg::planSurface(false, 1440, 1440);
-      ck("c779 square fixed w", p.fixedWidth, 720);
-      ck("c779 square fixed h", p.fixedHeight, 720); }
+      ck("c779 square fixed w", p.fixedWidth, 480);
+      ck("c779 square fixed h", p.fixedHeight, 480); }
     { auto p = sg::planSurface(false, 721, 100);
       ck("c779 just over capped", p.capped ? 1 : 0, 1);
-      ck("c779 just over w", p.fixedWidth, 720);
-      ck("c779 just over trunc h", p.fixedHeight, 99); }
+      ck("c779 just over w", p.fixedWidth, 480);
+      ck("c779 just over trunc h", p.fixedHeight, 66); }
     { auto p = sg::planSurface(false, 10000, 1);
-      ck("c779 extreme w", p.fixedWidth, 720);
+      ck("c779 extreme w", p.fixedWidth, 480);
       ck("c779 extreme min h", p.fixedHeight, 1); }
     { auto p = sg::planSurface(false, 720, 480);
-      ck("c779 at cap native", p.capped ? 1 : 0, 0);
-      ck("c779 at cap viewport w", p.viewportWidth, 720);
-      ck("c779 at cap viewport h", p.viewportHeight, 480);
-      ck("c779 at cap no defer", p.viewportDeferred ? 1 : 0, 0);
-      ck("c779 at cap reason", (int)p.reason, (int)sg::Reason::kNative); }
-    { auto p = sg::planSurface(false, 640, 480);
+      ck("c781 old cap now capped", p.capped ? 1 : 0, 1);
+      ck("c781 old cap fixed w", p.fixedWidth, 480);
+      ck("c781 old cap fixed h", p.fixedHeight, 320);
+      ck("c781 old cap defer", p.viewportDeferred ? 1 : 0, 1);
+      ck("c781 old cap reason", (int)p.reason, (int)sg::Reason::kCapped); }
+    { auto p = sg::planSurface(false, 400, 300);
       ck("c779 small native", p.capped ? 1 : 0, 0);
-      ck("c779 small viewport", p.viewportWidth, 640); }
+      ck("c779 small viewport", p.viewportWidth, 400); }
     { auto p = sg::planSurface(true, 3840, 2160);
       ck("c779 hw 4k native", p.capped ? 1 : 0, 0);
       ck("c779 hw 4k viewport w", p.viewportWidth, 3840);
@@ -19879,11 +19879,11 @@ int main() {
       ck("c779 zero no fixed", p.fixedWidth, 0); }
     ck("c779 negative refused", sg::planSurface(false, -5, 480).valid ? 1 : 0, 0);
     ck("c779 negative h refused", sg::planSurface(true, 800, -1).valid ? 1 : 0, 0);
-    { auto p = sg::acceptFollowUp(324, 720);
+    { auto p = sg::acceptFollowUp(216, 480);
       ck("c779 followup valid", p.valid ? 1 : 0, 1);
-      ck("c779 followup viewport w", p.viewportWidth, 324);
-      ck("c779 followup viewport h", p.viewportHeight, 720); }
-    ck("c779 followup invalid", sg::acceptFollowUp(0, 720).valid ? 1 : 0, 0);
+      ck("c779 followup viewport w", p.viewportWidth, 216);
+      ck("c779 followup viewport h", p.viewportHeight, 480); }
+    ck("c779 followup invalid", sg::acceptFollowUp(0, 480).valid ? 1 : 0, 0);
     /* D-C779-3 pacing */
     ck("c779 pace 60 to 24", sg::effectiveFpsCap(false, 60), 24);
     ck("c779 pace 30 to 24", sg::effectiveFpsCap(false, 30), 24);
@@ -19907,7 +19907,7 @@ int main() {
       ck("c779 hw plan native", p.surface.capped ? 1 : 0, 0);
       ck("c779 hw plan fps", p.fpsCap, 60);
       ck("c779 hw plan not paced", p.paced ? 1 : 0, 0); }
-    { auto p = sg::plan(false, 640, 480, 60);
+    { auto p = sg::plan(false, 400, 300, 60);
       ck("c779 small plan native", p.surface.capped ? 1 : 0, 0);
       ck("c779 small plan still paced", p.paced ? 1 : 0, 1);
       ck("c779 small plan fps", p.fpsCap, 24); }
@@ -19918,13 +19918,13 @@ int main() {
     { sg::Policy pol;
       auto p = pol.apply(false, 1080, 2400, 60);
       ck("c779 policy capped", p.surface.capped ? 1 : 0, 1);
-      ck("c779 pending w", pol.pendingFixedWidth(), 324);
-      ck("c779 pending h", pol.pendingFixedHeight(), 720);
+      ck("c779 pending w", pol.pendingFixedWidth(), 216);
+      ck("c779 pending h", pol.pendingFixedHeight(), 480);
       ck("c779 followup mismatch", pol.acceptFollowUpSize(1080, 2400) ? 1 : 0, 0);
-      ck("c779 pending kept mismatch", pol.pendingFixedWidth(), 324);
-      ck("c779 followup match", pol.acceptFollowUpSize(324, 720) ? 1 : 0, 1);
+      ck("c779 pending kept mismatch", pol.pendingFixedWidth(), 216);
+      ck("c779 followup match", pol.acceptFollowUpSize(216, 480) ? 1 : 0, 1);
       ck("c779 pending cleared", pol.pendingFixedWidth(), 0);
-      ck("c779 followup twice", pol.acceptFollowUpSize(324, 720) ? 1 : 0, 0);
+      ck("c779 followup twice", pol.acceptFollowUpSize(216, 480) ? 1 : 0, 0);
       pol.apply(true, 1920, 1080, 60);
       pol.apply(false, 0, 480, 60);
       ck("c779 counter capped", (long long)pol.capped(), 1);
@@ -19933,7 +19933,7 @@ int main() {
       ck("c779 counter refused", (long long)pol.refused(), 1);
       cks("c779 status live", pol.status().c_str(), sg::kStatusKey);
       pol.apply(false, 1920, 1080, 60);
-      ck("c779 pending again", pol.pendingFixedWidth(), 720);
+      ck("c779 pending again", pol.pendingFixedWidth(), 480);
       pol.teardown();
       ck("c779 torn down", pol.tornDown() ? 1 : 0, 1);
       cks("c779 status torn", pol.status().c_str(), "torn_down");
@@ -19941,10 +19941,10 @@ int main() {
       ck("c779 teardown pending cleared", pol.pendingFixedWidth(), 0);
       auto q = pol.apply(false, 1080, 2400, 60);
       ck("c779 teardown apply refuses", q.surface.valid ? 1 : 0, 0);
-      ck("c779 teardown followup refuses", pol.acceptFollowUpSize(324, 720) ? 1 : 0, 0); }
+      ck("c779 teardown followup refuses", pol.acceptFollowUpSize(216, 480) ? 1 : 0, 0); }
     int64_t v779 = 0;
     ck("c779 abi const rc", lp_c779_softgl_constant(0,&v779), LP_OK);
-    ck("c779 abi const", (long long)v779, 720);
+    ck("c779 abi const", (long long)v779, 480);
     ck("c779 abi cycle rc", lp_c779_softgl_constant(1,&v779), LP_OK);
     ck("c779 abi cycle", (long long)v779, 779);
     ck("c779 abi decisions rc", lp_c779_softgl_constant(2,&v779), LP_OK);
@@ -19971,6 +19971,80 @@ int main() {
     ck("c779 abi plan all val", dd779, 1);
     ck("c779 abi plan missing", lp_c779_softgl_plan(1,1,1,1,1,1,1,1,1,0,&dd779), LP_OK);
     ck("c779 abi plan missing val", dd779, 0);
+  }
+  { /* c781 software-GL cap480 (Android 2832a7d3) */
+    namespace sg = linkpoint::softgl;
+    ck("c781 ok781", sg::softwareGlSurfacePacingOk781() ? 1 : 0, 1);
+    ck("c781 cap cycle", sg::kCapCycle, 781);
+    ck("c781 cap decisions", sg::kCapDecisions, 4);
+    ck("c781 max dim 480", sg::kMaxSurfaceDimension, 480);
+    ck("c781 superseded 720", sg::kSupersededMaxSurfaceDimension, 720);
+    ck("c781 fps unchanged", sg::kSoftwareFpsCap, 24);
+    cks("c781 capped key", sg::kCappedKey, "software_gl_surface_capped_480");
+    /* D-C781-1/2 cap + boundary */
+    { auto p = sg::planSurface(false, 1080, 2400);
+      ck("c781 portrait capped", p.capped ? 1 : 0, 1);
+      ck("c781 portrait w", p.fixedWidth, 216);
+      ck("c781 portrait h", p.fixedHeight, 480);
+      ck("c781 portrait upscale", p.compositorUpscales ? 1 : 0, 1);
+      ck("c781 portrait deferred", p.viewportDeferred ? 1 : 0, 1); }
+    { auto p = sg::planSurface(false, 480, 320);
+      ck("c781 at480 native", p.capped ? 1 : 0, 0);
+      ck("c781 at480 viewport", p.viewportWidth, 480); }
+    { auto p = sg::planSurface(false, 481, 100);
+      ck("c781 over480 capped", p.capped ? 1 : 0, 1);
+      ck("c781 over480 w", p.fixedWidth, 480);
+      ck("c781 over480 trunc h", p.fixedHeight, 99); }
+    { auto p = sg::planSurface(false, 720, 480);
+      ck("c781 old720 capped", p.capped ? 1 : 0, 1);
+      ck("c781 old720 w", p.fixedWidth, 480);
+      ck("c781 old720 h", p.fixedHeight, 320); }
+    ck("c781 invalid refused", sg::planSurface(false, 0, 480).valid ? 1 : 0, 0);
+    /* D-C781-3 unchanged gate/pacing/hardware */
+    ck("c781 software gate", sg::isSoftwareGl(false) ? 1 : 0, 1);
+    ck("c781 hardware gate", sg::isSoftwareGl(true) ? 1 : 0, 0);
+    { auto p = sg::plan(true, 3840, 2160, 0);
+      ck("c781 hw native", p.surface.capped ? 1 : 0, 0);
+      ck("c781 hw uncapped", p.fpsCap, 0);
+      ck("c781 hw not paced", p.paced ? 1 : 0, 0); }
+    ck("c781 pace 60 to 24", sg::effectiveFpsCap(false, 60), 24);
+    ck("c781 pace lower kept", sg::effectiveFpsCap(false, 15), 15);
+    ck("c781 pace uncapped 24", sg::effectiveFpsCap(false, 0), 24);
+    /* D-C781-4 consumer pending follow-up */
+    { sg::Policy pol;
+      pol.apply(false, 1080, 2400, 60);
+      ck("c781 pending w", pol.pendingFixedWidth(), 216);
+      ck("c781 pending h", pol.pendingFixedHeight(), 480);
+      ck("c781 followup old720 mismatch", pol.acceptFollowUpSize(324, 720) ? 1 : 0, 0);
+      ck("c781 followup match", pol.acceptFollowUpSize(216, 480) ? 1 : 0, 1);
+      ck("c781 counter capped", (long long)pol.capped(), 1); }
+    int64_t v781 = 0;
+    ck("c781 abi const rc", lp_c781_softgl_constant(0,&v781), LP_OK);
+    ck("c781 abi const", (long long)v781, 480);
+    ck("c781 abi cycle rc", lp_c781_softgl_constant(1,&v781), LP_OK);
+    ck("c781 abi cycle", (long long)v781, 781);
+    ck("c781 abi superseded rc", lp_c781_softgl_constant(4,&v781), LP_OK);
+    ck("c781 abi superseded", (long long)v781, 720);
+    ck("c781 abi bad", lp_c781_softgl_constant(99,&v781), LP_INVALID_ARGUMENT);
+    ck("c781 abi null", lp_c781_softgl_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str781 = nullptr;
+    ck("c781 abi string rc", lp_c781_softgl_string(2,&str781), LP_OK);
+    cks("c781 abi string val", str781, "software_gl_surface_capped_480");
+    ck("c781 abi string bad", lp_c781_softgl_string(9,&str781), LP_INVALID_ARGUMENT);
+    int32_t dd781 = 0;
+    ck("c781 abi decision0 rc", lp_c781_softgl_decision(0,&dd781), LP_OK);
+    ck("c781 abi decision0", dd781, 1);
+    ck("c781 abi decision1 rc", lp_c781_softgl_decision(1,&dd781), LP_OK);
+    ck("c781 abi decision1", dd781, 1);
+    ck("c781 abi decision2 rc", lp_c781_softgl_decision(2,&dd781), LP_OK);
+    ck("c781 abi decision2", dd781, 1);
+    ck("c781 abi decision3 rc", lp_c781_softgl_decision(3,&dd781), LP_OK);
+    ck("c781 abi decision3", dd781, 1);
+    ck("c781 abi decision bad", lp_c781_softgl_decision(9,&dd781), LP_INVALID_ARGUMENT);
+    ck("c781 abi plan all", lp_c781_softgl_plan(1,1,1,1,1,1,1,1,1,1,&dd781), LP_OK);
+    ck("c781 abi plan all val", dd781, 1);
+    ck("c781 abi plan missing", lp_c781_softgl_plan(1,1,1,1,1,1,1,1,1,0,&dd781), LP_OK);
+    ck("c781 abi plan missing val", dd781, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);

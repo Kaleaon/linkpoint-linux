@@ -1,4 +1,5 @@
-/* SoftwareGlSurfacePacingPolicy — cycle 779.
+/* SoftwareGlSurfacePacingPolicy — cycle 779,
+ * cap revised cycle 781.
  * Origin: Android 23437bc7 "software-GL
  * surface cap" (Publish #661, queued) +
  * a72f57c7 "pace software-GL rendering
@@ -31,18 +32,44 @@
  * Queued: Notecard CRLF db9c8a25, stale-
  * swimming 11fbea72, PiP l10n 6313d525,
  * shape-persisted 325a6ca6.
+ * Cycle 781: Android 2832a7d3 (exact audit:
+ * 1 file, 1 line) lowered
+ * SOFTWARE_GL_MAX_SURFACE_DIMENSION
+ * 720 -> 480 after Publish #663 soak wedged
+ * at teleport-cycle-1 despite 720 cap +
+ * 24 FPS pacing, watchdog heartbeat stopped,
+ * host CPU saturated by SwiftShader;
+ * softer image instead of frozen. Nothing
+ * else changed: gate, proportional scale,
+ * compositor upscale, pacing unchanged.
+ * D-C781-1 cap480 supersedes D-C779-2
+ *   threshold: software && max(w,h) > 480
+ *   => long edge 480, short proportional
+ *   truncated min 1, upscale, deferred.
+ * D-C781-2 boundary: <=480 native (480x320
+ *   native; 481 capped; old 720x480 now
+ *   capped to 480x320). Invalid refuse.
+ * D-C781-3 unchanged: software gate
+ *   (!postProcessingSupported), hardware/
+ *   Vulkan native + user cap, 24 FPS
+ *   ceiling, lower user cap stays.
+ * D-C781-4 consumer: capped key _480,
+ *   pending follow-up must match 480-capped
+ *   size, counters/teardown as D-C779-4,
+ *   Qt KEY-only polite AT-SPI.
  *
  * D-C779-1 gate: software GL iff
  *   post-processing unsupported (Android
  *   proxy, verbatim); supported => native
  *   surface + user cap untouched, even
  *   at 4K / uncapped.
- * D-C779-2 surface cap: software &&
- *   max(w,h) > 720 => long edge 720,
+ * D-C779-2 surface cap (threshold
+ *   superseded by D-C781-1): software &&
+ *   max(w,h) > 480 => long edge 480,
  *   short edge proportional truncated,
  *   min 1 px, compositor upscales,
  *   viewport deferred until follow-up
- *   capped size arrives. <=720 native.
+ *   capped size arrives. <=480 native.
  *   Invalid dims (<=0) refuse, no
  *   viewport, no fixed size.
  * D-C779-3 pacing: software => 24 FPS
@@ -74,14 +101,17 @@ namespace linkpoint::softgl {
 
 inline constexpr int kCycle = 779;
 inline constexpr int kDecisions = 4;
-inline constexpr int kMaxSurfaceDimension = 720;
+inline constexpr int kMaxSurfaceDimension = 480;
+inline constexpr int kCapCycle = 781;
+inline constexpr int kCapDecisions = 4;
+inline constexpr int kSupersededMaxSurfaceDimension = 720;
 inline constexpr int kSoftwareFpsCap = 24;
 inline constexpr const char* kStatusObjectName =
     "software_gl_surface_pacing_status";
 inline constexpr const char* kStatusKey =
     "shell.render.software_gl_surface_pacing_status";
 inline constexpr const char* kCappedKey =
-    "software_gl_surface_capped_720";
+    "software_gl_surface_capped_480";
 inline constexpr const char* kPacedKey =
     "software_gl_frame_paced_24";
 inline constexpr const char* kNativeKey =
@@ -196,12 +226,12 @@ inline Plan plan(bool postProcessingSupported, int width,
 inline bool softwareGlSurfacePacingOk779() {
   auto cap = plan(false, 1080, 2400, 60);
   auto hw = plan(true, 3840, 2160, 0);
-  auto small = plan(false, 720, 480, 15);
+  auto small = plan(false, 480, 320, 15);
   auto bad = plan(false, 0, 480, 60);
   return kCycle == 779 && kDecisions == 4 &&
          cap.surface.capped &&
-         cap.surface.fixedWidth == 324 &&
-         cap.surface.fixedHeight == 720 &&
+         cap.surface.fixedWidth == 216 &&
+         cap.surface.fixedHeight == 480 &&
          cap.surface.viewportDeferred &&
          cap.fpsCap == 24 && cap.paced &&
          !hw.surface.capped &&
@@ -210,6 +240,24 @@ inline bool softwareGlSurfacePacingOk779() {
          !small.surface.capped &&
          small.fpsCap == 15 &&
          !bad.surface.valid && !bad.paced;
+}
+
+inline bool softwareGlSurfacePacingOk781() {
+  auto cap = plan(false, 1080, 2400, 60);
+  auto old = planSurface(false, 720, 480);
+  auto edge = planSurface(false, 480, 320);
+  auto over = planSurface(false, 481, 100);
+  auto hw = plan(true, 3840, 2160, 0);
+  return kCapCycle == 781 && kCapDecisions == 4 &&
+         kMaxSurfaceDimension == 480 &&
+         cap.surface.fixedWidth == 216 &&
+         cap.surface.fixedHeight == 480 &&
+         cap.fpsCap == 24 && cap.paced &&
+         old.capped && old.fixedWidth == 480 &&
+         old.fixedHeight == 320 &&
+         !edge.capped && edge.viewportWidth == 480 &&
+         over.capped && over.fixedWidth == 480 &&
+         !hw.surface.capped && hw.fpsCap == 0;
 }
 
 /* D-C779-4 */
