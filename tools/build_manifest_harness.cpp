@@ -156,6 +156,7 @@
 #include "linkpoint_linux/AppearanceSyncEpochPolicy.h"
 #include "linkpoint_linux/EepSliderL10nPolicy.h"
 #include "linkpoint_linux/LandmarkFallbackL10nPolicy.h"
+#include "linkpoint_linux/ShapeCategoryL10nPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -20899,6 +20900,135 @@ int main() {
     ck("c789 abi plan all val", dd789, 1);
     ck("c789 abi plan missing", lp_c789_lmfallback_plan(1,1,1,1,1,1,1,1,1,0,&dd789), LP_OK);
     ck("c789 abi plan missing val", dd789, 0);
+  }
+
+  { /* c790 shape-editor category label l10n (Android ffef99ec+037a55b8) */
+    namespace sc = linkpoint::shapecat;
+    using R = sc::Reason; using H = sc::Host;
+    ck("c790 ok790", sc::shapeCategoryOk790() ? 1 : 0, 1);
+    ck("c790 cycle", sc::kCycle, 790);
+    ck("c790 decisions", sc::kDecisions, 4);
+    ck("c790 keycount", sc::kKeyCount, 9);
+    ck("c790 locales", sc::kLocaleCount, 11);
+    ck("c790 hosts", sc::kHostCount, 2);
+    ck("c790 catalogue", sc::catalogueValid()?1:0,1);
+    cks("c790 prefix", sc::kKeyPrefix, "settings_outfits_appearance_shape_category_");
+    const char* ids790[9]={"Body","Chin","Ears","Eyes","Head","Legs","Mouth","Nose","Torso"};
+    const char* suf790[9]={"body","chin","ears","eyes","head","legs","mouth","nose","torso"};
+    for (int i=0;i<9;++i) {
+      auto* r=sc::rowForId(ids790[i]);
+      ck("c790 row known", r?1:0,1);
+      cks("c790 row id", r?r->id:"", ids790[i]);
+      std::string want=std::string(sc::kKeyPrefix)+suf790[i];
+      cks("c790 row key", r?r->key:"", want.c_str());
+      ck("c790 known key", sc::isKnownKey(want.c_str())?1:0,1);
+    }
+    ck("c790 unknown id", sc::rowForId("Wings")?1:0,0);
+    ck("c790 case sensitive", sc::rowForId("body")?1:0,0);
+    ck("c790 no trim id", sc::rowForId(" Body")?1:0,0);
+    ck("c790 old cat key not reused", sc::isKnownKey("settings_outfits_appearance_shape_cat_torso")?1:0,0);
+    ck("c790 null key", sc::isKnownKey(nullptr)?1:0,0);
+    ck("c790 torso es cognate", sc::cognatePassthroughAllowed("Torso","es")?1:0,1);
+    ck("c790 torso it cognate", sc::cognatePassthroughAllowed("Torso","it")?1:0,1);
+    ck("c790 torso de no cognate", sc::cognatePassthroughAllowed("Torso","de")?1:0,0);
+    ck("c790 head es no cognate", sc::cognatePassthroughAllowed("Head","es")?1:0,0);
+    ck("c790 host body", sc::hostValid(H::kBodyShapeStudio)?1:0,1);
+    ck("c790 host outfits", sc::hostValid(H::kOutfitsAppearance)?1:0,1);
+    ck("c790 host bad", sc::hostValid((H)9)?1:0,0);
+    /* D-C790-2 label resolution */
+    { auto l=sc::resolveLabel("Torso","  Torso  ");
+      cks("c790 resolved trimmed",l.text.c_str(),"Torso");
+      ck("c790 resolved known",l.known?1:0,1);
+      ck("c790 resolved valid",l.valid?1:0,1);
+      ck("c790 resolved no keyshown",l.keyShown?1:0,0);
+      cks("c790 resolved key",l.key,"settings_outfits_appearance_shape_category_torso"); }
+    { auto l=sc::resolveLabel("Head","   ");
+      cks("c790 missing locale shows key",l.text.c_str(),"settings_outfits_appearance_shape_category_head");
+      ck("c790 missing keyshown",l.keyShown?1:0,1);
+      ck("c790 missing known",l.known?1:0,1); }
+    { auto l=sc::resolveLabel("Wings","Flugel");
+      cks("c790 unknown shows id",l.text.c_str(),"Wings");
+      ck("c790 unknown not known",l.known?1:0,0);
+      ck("c790 unknown valid",l.valid?1:0,1);
+      ck("c790 unknown no key",l.key?1:0,0); }
+    { auto l=sc::resolveLabel("","x");
+      ck("c790 empty invalid",l.valid?1:0,0);
+      cks("c790 empty text",l.text.c_str(),""); }
+    /* D-C790-3 surfaces + stable ids */
+    { auto l=sc::resolveLabel("Legs","Beine"); bool v=false;
+      cks("c790 chip",sc::chipLabel(l,12,&v).c_str(),"Beine (12)");
+      ck("c790 chip valid",v?1:0,1);
+      cks("c790 chip zero",sc::chipLabel(l,0,&v).c_str(),"Beine (0)");
+      ck("c790 chip zero valid",v?1:0,1);
+      cks("c790 chip negative refused",sc::chipLabel(l,-1,&v).c_str(),"");
+      ck("c790 chip negative invalid",v?1:0,0);
+      cks("c790 section body host",sc::sectionTitle(H::kBodyShapeStudio,l,12,&v).c_str(),"Beine (12)");
+      ck("c790 section body valid",v?1:0,1);
+      cks("c790 section outfits bare",sc::sectionTitle(H::kOutfitsAppearance,l,12,&v).c_str(),"Beine");
+      ck("c790 section outfits valid",v?1:0,1);
+      cks("c790 section bad host",sc::sectionTitle((H)9,l,12,&v).c_str(),"");
+      ck("c790 section bad host invalid",v?1:0,0);
+      cks("c790 slider no query",sc::sliderLabel("Height","  ",l).c_str(),"Height");
+      cks("c790 slider query suffix",sc::sliderLabel("Height","hei",l).c_str(),"Height (Beine)");
+      cks("c790 chip object body",sc::chipObjectName(H::kBodyShapeStudio,"Legs").c_str(),"shape_cat_chip_Legs");
+      cks("c790 chip object outfits",sc::chipObjectName(H::kOutfitsAppearance,"Legs").c_str(),"appearance_shape_cat_chip_Legs");
+      cks("c790 chip object bad",sc::chipObjectName((H)9,"Legs").c_str(),"");
+      cks("c790 section key body",sc::sectionKey(H::kBodyShapeStudio,"","Legs").c_str(),"shape_cat_Legs");
+      cks("c790 section key outfits",sc::sectionKey(H::kOutfitsAppearance,"shape","Legs").c_str(),"appearance_cat_shape_Legs");
+      cks("c790 section key no slot",sc::sectionKey(H::kOutfitsAppearance,"","Legs").c_str(),""); }
+    /* D-C790-4 counters/teardown */
+    { sc::Policy p;
+      auto a=p.labelFor("Body","Korper");
+      ck("c790 policy ok label",a.known?1:0,1);
+      auto b=p.labelFor("Wings","x");
+      ck("c790 policy unknown label",b.known?1:0,0);
+      auto c=p.labelFor("","x");
+      ck("c790 policy invalid label",c.valid?1:0,0);
+      ck("c790 ok counter",(long long)p.ok(),1);
+      ck("c790 unknown counter",(long long)p.unknown(),1);
+      ck("c790 invalid counter",(long long)p.invalid(),1);
+      cks("c790 resolve known",p.resolveKey("settings_outfits_appearance_shape_category_body"),
+          "settings_outfits_appearance_shape_category_body");
+      cks("c790 resolve unknown shows key",p.resolveKey("nope"),"nope");
+      cks("c790 status",p.status().c_str(),"shell.appearance.shape_category_l10n_status");
+      p.teardown();
+      ck("c790 teardown flag",p.tornDown()?1:0,1);
+      ck("c790 teardown counters",(long long)(p.ok()+p.unknown()+p.invalid()),0);
+      ck("c790 teardown refuses",p.labelFor("Body","x").valid?1:0,0); }
+    cks("c790 object",sc::kStatusObjectName,"shape_category_l10n_status");
+    cks("c790 status key",sc::kStatusKey,"shell.appearance.shape_category_l10n_status");
+    cks("c790 reason ok",sc::reasonKey(R::kOk),"shape_category_l10n_ok");
+    cks("c790 reason unknown",sc::reasonKey(R::kUnknown),"shape_category_l10n_unknown_category");
+    cks("c790 reason invalid",sc::reasonKey(R::kInvalid),"shape_category_l10n_invalid");
+    int64_t v790 = 0;
+    ck("c790 abi const rc", lp_c790_shapecat_constant(0,&v790), LP_OK);
+    ck("c790 abi const", (long long)v790, 9);
+    ck("c790 abi cycle rc", lp_c790_shapecat_constant(1,&v790), LP_OK);
+    ck("c790 abi cycle", (long long)v790, 790);
+    ck("c790 abi decisions rc", lp_c790_shapecat_constant(2,&v790), LP_OK);
+    ck("c790 abi decisions", (long long)v790, 4);
+    ck("c790 abi locales rc", lp_c790_shapecat_constant(3,&v790), LP_OK);
+    ck("c790 abi locales", (long long)v790, 11);
+    ck("c790 abi bad", lp_c790_shapecat_constant(99,&v790), LP_INVALID_ARGUMENT);
+    ck("c790 abi null", lp_c790_shapecat_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str790 = nullptr;
+    ck("c790 abi string rc", lp_c790_shapecat_string(2,&str790), LP_OK);
+    cks("c790 abi string val", str790, "shape_category_l10n_status");
+    ck("c790 abi string bad", lp_c790_shapecat_string(9,&str790), LP_INVALID_ARGUMENT);
+    int32_t dd790 = 0;
+    ck("c790 abi decision0 rc", lp_c790_shapecat_decision(0,&dd790), LP_OK);
+    ck("c790 abi decision0", dd790, 1);
+    ck("c790 abi decision1 rc", lp_c790_shapecat_decision(1,&dd790), LP_OK);
+    ck("c790 abi decision1", dd790, 1);
+    ck("c790 abi decision2 rc", lp_c790_shapecat_decision(2,&dd790), LP_OK);
+    ck("c790 abi decision2", dd790, 1);
+    ck("c790 abi decision3 rc", lp_c790_shapecat_decision(3,&dd790), LP_OK);
+    ck("c790 abi decision3", dd790, 1);
+    ck("c790 abi decision bad", lp_c790_shapecat_decision(9,&dd790), LP_INVALID_ARGUMENT);
+    ck("c790 abi plan all", lp_c790_shapecat_plan(1,1,1,1,1,1,1,1,1,1,&dd790), LP_OK);
+    ck("c790 abi plan all val", dd790, 1);
+    ck("c790 abi plan missing", lp_c790_shapecat_plan(1,1,1,1,1,1,1,1,1,0,&dd790), LP_OK);
+    ck("c790 abi plan missing val", dd790, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
