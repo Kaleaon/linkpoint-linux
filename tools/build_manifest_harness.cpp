@@ -137,6 +137,7 @@
 #include "linkpoint_linux/RlvaReachBlockedNoticePolicy.h"
 #include "linkpoint_linux/RadarCompassBearingPolicy.h"
 #include "linkpoint_linux/RadarDetailBearingPolicy.h"
+#include "linkpoint_linux/PeopleResidentFallbackPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -18133,6 +18134,123 @@ int main() {
     ck("c765 abi plan missing val", dd765, 0);
   }
 
+  { /* c766 people resident fallback + friend action l10n (Android c719f72a) */
+    namespace pf = linkpoint::peoplefallback;
+    ck("c766 ok766", pf::peopleFallbackOk766() ? 1 : 0, 1);
+    ck("c766 cycle", pf::kCycle, 766);
+    ck("c766 decisions", pf::kDecisions, 4);
+    ck("c766 newkeys", pf::kNewKeyCount, 3);
+    ck("c766 sitegroups", pf::kSiteGroupCount, 5);
+    cks("c766 objectName", pf::kStatusObjectName, "people_fallback_status");
+    cks("c766 statusKey", pf::kStatusKey, "shell.social.people_fallback_status");
+    cks("c766 aResident", pf::kAResidentKey, "social_people_a_resident_fallback");
+    cks("c766 resident", pf::kResidentKey, "social_people_resident_fallback");
+    cks("c766 unfriend", pf::kUnfriendKey, "social_people_unfriend");
+    cks("c766 addFriend reuse", pf::kAddFriendKey, "social_profile_extras_add_friend");
+    cks("c766 entityKind", pf::entityKindKey(), "social_people_resident_fallback");
+    { auto d=pf::displayName(true,"Ada");
+      ck("c766 disp0 isKey", d.isKey?1:0, 1);
+      cks("c766 disp0 text", d.text.c_str(), "social_people_a_resident_fallback");
+      ck("c766 disp0 hidden", d.hidden?1:0, 1); }
+    { auto d=pf::displayName(true,"");
+      ck("c766 disp1 isKey", d.isKey?1:0, 1);
+      cks("c766 disp1 text", d.text.c_str(), "social_people_a_resident_fallback");
+      ck("c766 disp1 hidden", d.hidden?1:0, 1); }
+    { auto d=pf::displayName(false,"Ada Resident");
+      ck("c766 disp2 isKey", d.isKey?1:0, 0);
+      cks("c766 disp2 text", d.text.c_str(), "Ada Resident");
+      ck("c766 disp2 hidden", d.hidden?1:0, 0); }
+    { auto d=pf::displayName(false,"");
+      ck("c766 disp3 isKey", d.isKey?1:0, 1);
+      cks("c766 disp3 text", d.text.c_str(), "social_people_resident_fallback");
+      ck("c766 disp3 hidden", d.hidden?1:0, 0); }
+    { auto d=pf::displayName(false,"   ");
+      ck("c766 disp4 isKey", d.isKey?1:0, 1);
+      cks("c766 disp4 text", d.text.c_str(), "social_people_resident_fallback");
+      ck("c766 disp4 hidden", d.hidden?1:0, 0); }
+    { auto d=pf::displayName(false,"\t\n");
+      ck("c766 disp5 isKey", d.isKey?1:0, 1);
+      cks("c766 disp5 text", d.text.c_str(), "social_people_resident_fallback");
+      ck("c766 disp5 hidden", d.hidden?1:0, 0); }
+    { auto d=pf::displayName(false," A ");
+      ck("c766 disp6 isKey", d.isKey?1:0, 0);
+      cks("c766 disp6 text", d.text.c_str(), " A ");
+      ck("c766 disp6 hidden", d.hidden?1:0, 0); }
+    { auto d=pf::displayName(true,"   ");
+      ck("c766 disp7 isKey", d.isKey?1:0, 1);
+      cks("c766 disp7 text", d.text.c_str(), "social_people_a_resident_fallback");
+      ck("c766 disp7 hidden", d.hidden?1:0, 1); }
+    { auto d=pf::nameOrResident("Ada");
+      ck("c766 owner0 isKey", d.isKey?1:0, 0);
+      cks("c766 owner0 text", d.text.c_str(), "Ada"); }
+    { auto d=pf::nameOrResident("");
+      ck("c766 owner1 isKey", d.isKey?1:0, 1);
+      cks("c766 owner1 text", d.text.c_str(), "social_people_resident_fallback"); }
+    { auto d=pf::nameOrResident("  ");
+      ck("c766 owner2 isKey", d.isKey?1:0, 1);
+      cks("c766 owner2 text", d.text.c_str(), "social_people_resident_fallback"); }
+    { auto d=pf::nameOrResident("Bo");
+      ck("c766 owner3 isKey", d.isKey?1:0, 0);
+      cks("c766 owner3 text", d.text.c_str(), "Bo"); }
+    { auto a=pf::friendAction(true,true);
+      cks("c766 action0 key", a.labelKey, "social_people_unfriend");
+      ck("c766 action0 icon", (int)a.icon, 1);
+      ck("c766 action0 enabled", a.enabled?1:0, 1); }
+    { auto a=pf::friendAction(true,false);
+      cks("c766 action1 key", a.labelKey, "social_people_unfriend");
+      ck("c766 action1 icon", (int)a.icon, 1);
+      ck("c766 action1 enabled", a.enabled?1:0, 0); }
+    { auto a=pf::friendAction(false,true);
+      cks("c766 action2 key", a.labelKey, "social_profile_extras_add_friend");
+      ck("c766 action2 icon", (int)a.icon, 0);
+      ck("c766 action2 enabled", a.enabled?1:0, 1); }
+    { auto a=pf::friendAction(false,false);
+      cks("c766 action3 key", a.labelKey, "social_profile_extras_add_friend");
+      ck("c766 action3 icon", (int)a.icon, 0);
+      ck("c766 action3 enabled", a.enabled?1:0, 0); }
+    ck("c766 blank empty", pf::isBlank("")?1:0, 1);
+    ck("c766 blank spaces", pf::isBlank(" \t\r\n")?1:0, 1);
+    ck("c766 blank name", pf::isBlank("Ada")?1:0, 0);
+    ck("c766 blank padded", pf::isBlank(" A ")?1:0, 0);
+    { pf::Policy p;
+      p.display(true,"Ada"); p.display(false,""); p.display(false,"Bo");
+      p.action(true,true); p.action(false,true);
+      ck("c766 counter hidden", (long long)p.hidden(), 1);
+      ck("c766 counter unknown", (long long)p.unknown(), 1);
+      ck("c766 counter actions", (long long)p.friendActions(), 2);
+      cks("c766 status live", p.status().c_str(), pf::kStatusKey);
+      p.teardown();
+      ck("c766 teardown counters", (long long)(p.hidden()+p.unknown()+p.friendActions()), 0);
+      ck("c766 torn down", p.tornDown()?1:0, 1);
+      cks("c766 status torn", p.status().c_str(), "torn_down");
+      auto d=p.display(true,"Ada");
+      cks("c766 after teardown key", d.text.c_str(), "social_people_a_resident_fallback");
+      ck("c766 after teardown uncounted", (long long)p.hidden(), 0); }
+    int64_t v766=0;
+    ck("c766 abi const rc", lp_c766_peoplefallback_constant(0,&v766), LP_OK);
+    ck("c766 abi const", (long long)v766, 1);
+    ck("c766 abi cycle rc", lp_c766_peoplefallback_constant(1,&v766), LP_OK);
+    ck("c766 abi cycle", (long long)v766, 766);
+    ck("c766 abi decisions rc", lp_c766_peoplefallback_constant(2,&v766), LP_OK);
+    ck("c766 abi decisions", (long long)v766, 4);
+    ck("c766 abi newkeys rc", lp_c766_peoplefallback_constant(3,&v766), LP_OK);
+    ck("c766 abi newkeys", (long long)v766, 3);
+    ck("c766 abi bad", lp_c766_peoplefallback_constant(99,&v766), LP_INVALID_ARGUMENT);
+    ck("c766 abi null", lp_c766_peoplefallback_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str766=nullptr;
+    ck("c766 abi string rc", lp_c766_peoplefallback_string(2,&str766), LP_OK);
+    cks("c766 abi string val", str766, "people_fallback_status");
+    ck("c766 abi string bad", lp_c766_peoplefallback_string(9,&str766), LP_INVALID_ARGUMENT);
+    int32_t dd766=0;
+    for (int k=0;k<4;k++) {
+      ck("c766 abi decision rc", lp_c766_peoplefallback_decision(k,&dd766), LP_OK);
+      ck("c766 abi decision", dd766, 1); }
+    ck("c766 abi decision bad", lp_c766_peoplefallback_decision(9,&dd766), LP_INVALID_ARGUMENT);
+    ck("c766 abi plan all", lp_c766_peoplefallback_plan(1,1,1,1,1,1,1,1,1,1,&dd766), LP_OK);
+    ck("c766 abi plan all val", dd766, 1);
+    ck("c766 abi plan missing", lp_c766_peoplefallback_plan(1,1,1,1,1,1,1,1,1,0,&dd766), LP_OK);
+    ck("c766 abi plan missing val", dd766, 0);
+  }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
   return failures ? 1 : 0;
