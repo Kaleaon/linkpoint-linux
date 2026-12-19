@@ -339,7 +339,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/RawTextureHandoffPolicy.h
         include/linkpoint_linux/RadialPieSlicePolicy.h
         include/linkpoint_linux/SamePositionBearingPolicy.h
-        include/linkpoint_linux/GroupBanAccessPolicy.h)
+        include/linkpoint_linux/GroupBanAccessPolicy.h
+        include/linkpoint_linux/SoftwareShadowGatePolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION

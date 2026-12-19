@@ -284,6 +284,7 @@
 #include "linkpoint_linux/RadialPieSlicePolicy.h"
 #include "linkpoint_linux/SamePositionBearingPolicy.h"
 #include "linkpoint_linux/GroupBanAccessPolicy.h"
+#include "linkpoint_linux/SoftwareShadowGatePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -55099,3 +55100,8 @@ LpStatus lp_c773_groupban_constant(int32_t index,int64_t*out){if(!out)return LP_
 LpStatus lp_c773_groupban_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/GroupBanAccessPolicy.h","docs/C773-GROUP-BAN-ACCESS-PARAMETERS.md","group_ban_access_status","shell.social.group_ban_access_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c773_groupban_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::groupbanaccess;switch(kind){case 0:{*out=groupBanAccessOk773()?1:0;return LP_OK;}case 1:{*out=(canManageGroupBan(1ULL<<51)&&!canManageGroupBan(1ULL<<47)&&!canManageGroupBan(kNoPowers)&&canManageGroupBan(kAllPowers))?1:0;return LP_OK;}case 2:{auto p=plan(1ULL<<47);*out=(p.present&&!p.enabled&&std::string(p.key)==kVisibleOnlyKey&&p.reason==Reason::kVisibleOnly)?1:0;return LP_OK;}case 3:{auto p=plan(1ULL<<51);*out=(p.present&&p.enabled&&std::string(p.key)==kGrantedKey&&!canManageGroupBan(kParcelManageBanned))?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c773_groupban_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c774_softshadow_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={1,774,4,2};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c774_softshadow_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SoftwareShadowGatePolicy.h","docs/C774-SOFTWARE-SHADOW-GATE-PARAMETERS.md","software_shadow_gate_status","shell.render.software_shadow_gate_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c774_softshadow_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::softshadow;switch(kind){case 0:{*out=softwareShadowGateOk774()?1:0;return LP_OK;}case 1:{*out=(resolveEffectiveShadowDetail(2,false)==0&&resolveEffectiveShadowDetail(3,false)==0&&resolveEffectiveShadowDetail(2,true)==2&&resolveEffectiveShadowDetail(0,true)==0)?1:0;return LP_OK;}case 2:{auto p=plan(Backend::kOpenGlEs,"Google SwiftShader",2,false,true);*out=(!p.supported&&p.effectiveDetail==0&&!p.viewShadowing&&p.spotDetail==0&&!p.cast&&!p.receive&&p.shadowTypePcf)?1:0;return LP_OK;}case 3:{auto p=plan(Backend::kVulkan,"lavapipe",2,false,true);*out=(p.supported&&p.effectiveDetail==2&&p.viewShadowing&&p.cast&&p.receive&&p.reason==Reason::kNonGlesBackend)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c774_softshadow_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}

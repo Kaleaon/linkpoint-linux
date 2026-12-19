@@ -145,6 +145,7 @@
 #include "linkpoint_linux/RadialPieSlicePolicy.h"
 #include "linkpoint_linux/SamePositionBearingPolicy.h"
 #include "linkpoint_linux/GroupBanAccessPolicy.h"
+#include "linkpoint_linux/SoftwareShadowGatePolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -19117,6 +19118,171 @@ int main() {
     ck("c773 abi plan all val", dd773, 1);
     ck("c773 abi plan missing", lp_c773_groupban_plan(1,1,1,1,1,1,1,1,1,0,&dd773), LP_OK);
     ck("c773 abi plan missing val", dd773, 0);
+  }
+  { /* c774 software-GLES shadow gate (Android b0a1c1b5) */
+    namespace ss = linkpoint::softshadow;
+    ck("c774 ok774", ss::softwareShadowGateOk774() ? 1 : 0, 1);
+    ck("c774 cycle", ss::kCycle, 774);
+    ck("c774 decisions", ss::kDecisions, 4);
+    ck("c774 default detail", ss::kDefaultShadowDetail, 2);
+    ck("c774 renderer tokens", ss::kRendererTokenCount, 4);
+    ck("c774 build tokens", ss::kBuildTokenCount, 5);
+    cks("c774 objectName", ss::kStatusObjectName, "software_shadow_gate_status");
+    cks("c774 statusKey", ss::kStatusKey, "shell.render.software_shadow_gate_status");
+    cks("c774 non-gles key", ss::kNonGlesKey, "software_shadow_non_gles_backend");
+    cks("c774 real key", ss::kRealGlesKey, "software_shadow_real_gles");
+    cks("c774 software key", ss::kSoftwareGlesKey, "software_shadow_software_gles_off");
+    cks("c774 token swiftshader", ss::kRendererTokens[0], "swiftshader");
+    cks("c774 token llvmpipe", ss::kRendererTokens[1], "llvmpipe");
+    cks("c774 token lavapipe", ss::kRendererTokens[2], "lavapipe");
+    cks("c774 token emulator", ss::kRendererTokens[3], "android emulator");
+    cks("c774 build ranchu", ss::kBuildTokens[4], "ranchu");
+    /* D-C774-1 classifier: renderer tokens, case-insensitive substring */
+    ck("c774 swiftshader", ss::isSoftwareGlRenderer("Google SwiftShader") ? 1 : 0, 1);
+    ck("c774 translator string", ss::isSoftwareGlRenderer("Android Emulator OpenGL ES Translator (Google SwiftShader)") ? 1 : 0, 1);
+    ck("c774 llvmpipe", ss::isSoftwareGlRenderer("llvmpipe (LLVM 17.0.6, 256 bits)") ? 1 : 0, 1);
+    ck("c774 lavapipe gles", ss::isSoftwareGlRenderer("Lavapipe") ? 1 : 0, 1);
+    ck("c774 android emulator", ss::isSoftwareGlRenderer("Android Emulator") ? 1 : 0, 1);
+    ck("c774 uppercase", ss::isSoftwareGlRenderer("SWIFTSHADER") ? 1 : 0, 1);
+    ck("c774 embedded substring", ss::isSoftwareGlRenderer("xxswiftshaderyy") ? 1 : 0, 1);
+    ck("c774 real gpu", ss::isSoftwareGlRenderer("Adreno (TM) 740") ? 1 : 0, 0);
+    ck("c774 real desktop gpu", ss::isSoftwareGlRenderer("NVIDIA GeForce RTX 4070") ? 1 : 0, 0);
+    ck("c774 blank not software", ss::isSoftwareGlRenderer("") ? 1 : 0, 0);
+    ck("c774 unknown not software", ss::isSoftwareGlRenderer("unknown") ? 1 : 0, 0);
+    ck("c774 near miss swift", ss::isSoftwareGlRenderer("Swift") ? 1 : 0, 0);
+    ck("c774 near miss emulator alone", ss::isSoftwareGlRenderer("emulator") ? 1 : 0, 0);
+    /* build-identity tokens only from build identity */
+    ck("c774 sdk_gphone", ss::isSoftwareGlRenderer("", "google/sdk_gphone64_arm64/x") ? 1 : 0, 1);
+    ck("c774 sdk_slim", ss::isSoftwareGlRenderer("", "Android/sdk_slim_x86_64/emulator64_x86_64") ? 1 : 0, 1);
+    ck("c774 emulator64 model", ss::isSoftwareGlRenderer("", "", "emulator64_x86_64") ? 1 : 0, 1);
+    ck("c774 goldfish hw", ss::isSoftwareGlRenderer("", "", "", "goldfish") ? 1 : 0, 1);
+    ck("c774 ranchu hw", ss::isSoftwareGlRenderer("", "", "", "ranchu") ? 1 : 0, 1);
+    ck("c774 ranchu product", ss::isSoftwareGlRenderer("", "", "", "", "sdk_phone64_ranchu") ? 1 : 0, 1);
+    ck("c774 build uppercase", ss::isSoftwareGlRenderer("", "RANCHU") ? 1 : 0, 1);
+    ck("c774 real build identity", ss::isSoftwareGlRenderer("Adreno 740", "google/panther/panther", "Pixel 7", "panther", "panther") ? 1 : 0, 0);
+    ck("c774 renderer token in model only", ss::isSoftwareGlRenderer("Adreno 740", "", "swiftshader") ? 1 : 0, 0);
+    ck("c774 build token in renderer only", ss::isSoftwareGlRenderer("ranchu") ? 1 : 0, 0);
+    ck("c774 all blank", ss::isSoftwareGlRenderer("", "", "", "", "") ? 1 : 0, 0);
+    /* D-C774-2 support: non-GLES never consults classifier */
+    ck("c774 vulkan lavapipe supported", ss::shadowsSupported(ss::Backend::kVulkan, "lavapipe") ? 1 : 0, 1);
+    ck("c774 vulkan swiftshader supported", ss::shadowsSupported(ss::Backend::kVulkan, "SwiftShader") ? 1 : 0, 1);
+    ck("c774 other backend supported", ss::shadowsSupported(ss::Backend::kOther, "llvmpipe") ? 1 : 0, 1);
+    ck("c774 gles software unsupported", ss::shadowsSupported(ss::Backend::kOpenGlEs, "SwiftShader") ? 1 : 0, 0);
+    ck("c774 gles real supported", ss::shadowsSupported(ss::Backend::kOpenGlEs, "Adreno 740") ? 1 : 0, 1);
+    ck("c774 gles blank supported", ss::shadowsSupported(ss::Backend::kOpenGlEs, "") ? 1 : 0, 1);
+    ck("c774 gles emulator build unsupported", ss::shadowsSupported(ss::Backend::kOpenGlEs, "", "", "", "ranchu") ? 1 : 0, 0);
+    /* Android test pins: effective detail */
+    ck("c774 eff 2 unsupported", ss::resolveEffectiveShadowDetail(2, false), 0);
+    ck("c774 eff 3 unsupported", ss::resolveEffectiveShadowDetail(3, false), 0);
+    ck("c774 eff 2 supported", ss::resolveEffectiveShadowDetail(2, true), 2);
+    ck("c774 eff 0 supported", ss::resolveEffectiveShadowDetail(0, true), 0);
+    ck("c774 eff 1 unsupported", ss::resolveEffectiveShadowDetail(1, false), 0);
+    ck("c774 eff 3 supported verbatim", ss::resolveEffectiveShadowDetail(3, true), 3);
+    ck("c774 eff 0 unsupported", ss::resolveEffectiveShadowDetail(0, false), 0);
+    for (int d = 0; d <= 3; d++) {
+      ck("c774 eff sweep unsupported", ss::resolveEffectiveShadowDetail(d, false), 0);
+      ck("c774 eff sweep supported", ss::resolveEffectiveShadowDetail(d, true), d); }
+    /* reasons distinct */
+    ck("c774 reason vulkan", (int)ss::reasonFor(ss::Backend::kVulkan, "lavapipe"), (int)ss::Reason::kNonGlesBackend);
+    ck("c774 reason real gles", (int)ss::reasonFor(ss::Backend::kOpenGlEs, "Adreno"), (int)ss::Reason::kRealGles);
+    ck("c774 reason software", (int)ss::reasonFor(ss::Backend::kOpenGlEs, "llvmpipe"), (int)ss::Reason::kSoftwareGles);
+    cks("c774 reasonKey non-gles", ss::reasonKey(ss::Reason::kNonGlesBackend), ss::kNonGlesKey);
+    cks("c774 reasonKey real", ss::reasonKey(ss::Reason::kRealGles), ss::kRealGlesKey);
+    cks("c774 reasonKey software", ss::reasonKey(ss::Reason::kSoftwareGles), ss::kSoftwareGlesKey);
+    /* D-C774-3 consumers */
+    ck("c774 sun enabled eff2", ss::sunShadowsEnabled(2) ? 1 : 0, 1);
+    ck("c774 sun enabled eff1", ss::sunShadowsEnabled(1) ? 1 : 0, 1);
+    ck("c774 sun disabled eff0", ss::sunShadowsEnabled(0) ? 1 : 0, 0);
+    ck("c774 spot supported", ss::spotShadowDetail(2, true, true, false, false), 2);
+    ck("c774 spot unsupported", ss::spotShadowDetail(2, false, true, false, false), 0);
+    ck("c774 spot budget off", ss::spotShadowDetail(2, true, false, false, false), 0);
+    ck("c774 spot overloaded", ss::spotShadowDetail(2, true, true, true, false), 0);
+    ck("c774 spot battery saver", ss::spotShadowDetail(2, true, true, false, true), 0);
+    ck("c774 cast supported", ss::castShadows(true, false, true) ? 1 : 0, 1);
+    ck("c774 cast unsupported", ss::castShadows(false, false, true) ? 1 : 0, 0);
+    ck("c774 cast hud never", ss::castShadows(true, true, true) ? 1 : 0, 0);
+    ck("c774 cast unwanted", ss::castShadows(true, false, false) ? 1 : 0, 0);
+    ck("c774 receive supported", ss::receiveShadows(true, false) ? 1 : 0, 1);
+    ck("c774 receive unsupported", ss::receiveShadows(false, false) ? 1 : 0, 0);
+    ck("c774 receive hud never", ss::receiveShadows(true, true) ? 1 : 0, 0);
+    ck("c774 receive split supported", ss::receiveShadowsSplit(true) ? 1 : 0, 1);
+    ck("c774 receive split unsupported", ss::receiveShadowsSplit(false) ? 1 : 0, 0);
+    /* full plans */
+    { auto p = ss::plan(ss::Backend::kOpenGlEs, "Google SwiftShader", 2, false, true);
+      ck("c774 plan software supported", p.supported ? 1 : 0, 0);
+      ck("c774 plan software eff", p.effectiveDetail, 0);
+      ck("c774 plan software view", p.viewShadowing ? 1 : 0, 0);
+      ck("c774 plan software pcf", p.shadowTypePcf ? 1 : 0, 1);
+      ck("c774 plan software spot", p.spotDetail, 0);
+      ck("c774 plan software cast", p.cast ? 1 : 0, 0);
+      ck("c774 plan software receive", p.receive ? 1 : 0, 0);
+      ck("c774 plan software reason", (int)p.reason, (int)ss::Reason::kSoftwareGles);
+      cks("c774 plan software key", p.key, ss::kSoftwareGlesKey); }
+    { auto p = ss::plan(ss::Backend::kVulkan, "lavapipe", 2, false, true);
+      ck("c774 plan vulkan supported", p.supported ? 1 : 0, 1);
+      ck("c774 plan vulkan eff", p.effectiveDetail, 2);
+      ck("c774 plan vulkan view", p.viewShadowing ? 1 : 0, 1);
+      ck("c774 plan vulkan spot", p.spotDetail, 2);
+      ck("c774 plan vulkan cast", p.cast ? 1 : 0, 1);
+      ck("c774 plan vulkan receive", p.receive ? 1 : 0, 1);
+      cks("c774 plan vulkan key", p.key, ss::kNonGlesKey); }
+    { auto p = ss::plan(ss::Backend::kOpenGlEs, "Adreno 740", 3, false, true);
+      ck("c774 plan real eff3", p.effectiveDetail, 3);
+      ck("c774 plan real view", p.viewShadowing ? 1 : 0, 1);
+      cks("c774 plan real key", p.key, ss::kRealGlesKey); }
+    { auto p = ss::plan(ss::Backend::kOpenGlEs, "Adreno 740", 0, false, true);
+      ck("c774 plan picked0 supported", p.supported ? 1 : 0, 1);
+      ck("c774 plan picked0 eff", p.effectiveDetail, 0);
+      ck("c774 plan picked0 view off", p.viewShadowing ? 1 : 0, 0);
+      ck("c774 plan picked0 cast still gated by support", p.cast ? 1 : 0, 1); }
+    { auto p = ss::plan(ss::Backend::kVulkan, "", 2, true, true);
+      ck("c774 plan hud cast", p.cast ? 1 : 0, 0);
+      ck("c774 plan hud receive", p.receive ? 1 : 0, 0);
+      ck("c774 plan hud view still", p.viewShadowing ? 1 : 0, 1); }
+    /* D-C774-4 counters + teardown fail-unshadowed */
+    { ss::Policy p;
+      ck("c774 policy vulkan", p.resolve(ss::Backend::kVulkan, "lavapipe", 2, false, true).supported ? 1 : 0, 1);
+      ck("c774 policy real", p.resolve(ss::Backend::kOpenGlEs, "Adreno", 2, false, true).supported ? 1 : 0, 1);
+      ck("c774 policy software", p.resolve(ss::Backend::kOpenGlEs, "llvmpipe", 2, false, true).supported ? 1 : 0, 0);
+      ck("c774 counter non-gles", (long long)p.nonGles(), 1);
+      ck("c774 counter real", (long long)p.realGles(), 1);
+      ck("c774 counter software", (long long)p.software(), 1);
+      cks("c774 status live", p.status().c_str(), ss::kStatusKey);
+      p.teardown();
+      ck("c774 torn down", p.tornDown() ? 1 : 0, 1);
+      cks("c774 status torn", p.status().c_str(), "torn_down");
+      ck("c774 teardown counters", (long long)(p.nonGles()+p.realGles()+p.software()), 0);
+      auto d = p.resolve(ss::Backend::kVulkan, "", 3, false, true);
+      ck("c774 teardown unsupported", d.supported ? 1 : 0, 0);
+      ck("c774 teardown eff0", d.effectiveDetail, 0);
+      ck("c774 teardown view off", d.viewShadowing ? 1 : 0, 0);
+      ck("c774 teardown cast off", d.cast ? 1 : 0, 0);
+      ck("c774 teardown receive off", d.receive ? 1 : 0, 0);
+      cks("c774 teardown key", d.key, ss::kSoftwareGlesKey); }
+    int64_t v774 = 0;
+    ck("c774 abi const rc", lp_c774_softshadow_constant(0,&v774), LP_OK);
+    ck("c774 abi const", (long long)v774, 1);
+    ck("c774 abi cycle rc", lp_c774_softshadow_constant(1,&v774), LP_OK);
+    ck("c774 abi cycle", (long long)v774, 774);
+    ck("c774 abi decisions rc", lp_c774_softshadow_constant(2,&v774), LP_OK);
+    ck("c774 abi decisions", (long long)v774, 4);
+    ck("c774 abi default rc", lp_c774_softshadow_constant(3,&v774), LP_OK);
+    ck("c774 abi default", (long long)v774, 2);
+    ck("c774 abi bad", lp_c774_softshadow_constant(99,&v774), LP_INVALID_ARGUMENT);
+    ck("c774 abi null", lp_c774_softshadow_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str774 = nullptr;
+    ck("c774 abi string rc", lp_c774_softshadow_string(2,&str774), LP_OK);
+    cks("c774 abi string val", str774, "software_shadow_gate_status");
+    ck("c774 abi string bad", lp_c774_softshadow_string(9,&str774), LP_INVALID_ARGUMENT);
+    int32_t dd774 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c774 abi decision rc", lp_c774_softshadow_decision(k,&dd774), LP_OK);
+      ck("c774 abi decision", dd774, 1); }
+    ck("c774 abi decision bad", lp_c774_softshadow_decision(9,&dd774), LP_INVALID_ARGUMENT);
+    ck("c774 abi plan all", lp_c774_softshadow_plan(1,1,1,1,1,1,1,1,1,1,&dd774), LP_OK);
+    ck("c774 abi plan all val", dd774, 1);
+    ck("c774 abi plan missing", lp_c774_softshadow_plan(1,1,1,1,1,1,1,1,1,0,&dd774), LP_OK);
+    ck("c774 abi plan missing val", dd774, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
