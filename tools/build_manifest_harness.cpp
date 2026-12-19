@@ -144,6 +144,7 @@
 #include "linkpoint_linux/RawTextureHandoffPolicy.h"
 #include "linkpoint_linux/RadialPieSlicePolicy.h"
 #include "linkpoint_linux/SamePositionBearingPolicy.h"
+#include "linkpoint_linux/GroupBanAccessPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -19003,6 +19004,119 @@ int main() {
     ck("c772 abi plan all val", dd772, 1);
     ck("c772 abi plan missing", lp_c772_sameposbearing_plan(1,1,1,1,1,1,1,1,1,0,&dd772), LP_OK);
     ck("c772 abi plan missing val", dd772, 0);
+  }
+  { /* c773 group ban access bit 51 (Android 2ad4c1c5) */
+    namespace gb = linkpoint::groupbanaccess;
+    ck("c773 ok773", gb::groupBanAccessOk773() ? 1 : 0, 1);
+    ck("c773 cycle", gb::kCycle, 773);
+    ck("c773 decisions", gb::kDecisions, 4);
+    ck("c773 ban bit index", gb::kBanAccessBit, 51);
+    ck("c773 visible bit index", gb::kVisibleInDirBit, 47);
+    cks("c773 objectName", gb::kStatusObjectName, "group_ban_access_status");
+    cks("c773 statusKey", gb::kStatusKey, "shell.social.group_ban_access_status");
+    cks("c773 granted key", gb::kGrantedKey, "group_ban_access_granted");
+    cks("c773 visible key", gb::kVisibleOnlyKey, "group_ban_access_visible_only");
+    cks("c773 denied key", gb::kDeniedKey, "group_ban_access_denied");
+    /* D-C773-1 official bits exact, distinct, signed-safe */
+    ck("c773 ban value", (long long)gb::kGroupBanAccess, (long long)(1ULL<<51));
+    ck("c773 visible value", (long long)gb::kMemberVisibleInDir, (long long)(1ULL<<47));
+    ck("c773 parcel ban value", (long long)gb::kParcelManageBanned, (long long)(1ULL<<27));
+    ck("c773 ban single bit", __builtin_popcountll(gb::kGroupBanAccess), 1);
+    ck("c773 visible single bit", __builtin_popcountll(gb::kMemberVisibleInDir), 1);
+    ck("c773 bits disjoint", (long long)(gb::kGroupBanAccess & gb::kMemberVisibleInDir), 0);
+    ck("c773 ban vs parcel disjoint", (long long)(gb::kGroupBanAccess & gb::kParcelManageBanned), 0);
+    ck("c773 ban signed positive", (long long)gb::kGroupBanAccess > 0 ? 1 : 0, 1);
+    ck("c773 visible signed positive", (long long)gb::kMemberVisibleInDir > 0 ? 1 : 0, 1);
+    ck("c773 ban not 47", gb::kGroupBanAccess == (1ULL<<47) ? 1 : 0, 0);
+    /* D-C773-2 Android pins: 51 grants, 47/NONE deny, ALL grants */
+    ck("c773 51 grants", gb::canManageGroupBan(1ULL<<51) ? 1 : 0, 1);
+    ck("c773 47 denies", gb::canManageGroupBan(1ULL<<47) ? 1 : 0, 0);
+    ck("c773 none denies", gb::canManageGroupBan(gb::kNoPowers) ? 1 : 0, 0);
+    ck("c773 all grants", gb::canManageGroupBan(gb::kAllPowers) ? 1 : 0, 1);
+    ck("c773 47|51 grants via 51", gb::canManageGroupBan((1ULL<<47)|(1ULL<<51)) ? 1 : 0, 1);
+    ck("c773 visible reads visible", gb::isVisibleInDir(1ULL<<47) ? 1 : 0, 1);
+    ck("c773 51 not visible", gb::isVisibleInDir(1ULL<<51) ? 1 : 0, 0);
+    ck("c773 all visible", gb::isVisibleInDir(gb::kAllPowers) ? 1 : 0, 1);
+    ck("c773 none not visible", gb::isVisibleInDir(gb::kNoPowers) ? 1 : 0, 0);
+    /* no other single power grants, all 64 bits swept */
+    for (int b = 0; b < 64; b++) {
+      ck("c773 single-bit sweep", gb::canManageGroupBan(1ULL<<b) ? 1 : 0, b == 51 ? 1 : 0); }
+    /* neighbours and parcel ban explicitly */
+    ck("c773 bit50 denies", gb::canManageGroupBan(1ULL<<50) ? 1 : 0, 0);
+    ck("c773 bit52 denies", gb::canManageGroupBan(1ULL<<52) ? 1 : 0, 0);
+    ck("c773 parcel ban 27 denies", gb::canManageGroupBan(gb::kParcelManageBanned) ? 1 : 0, 0);
+    ck("c773 47|27 denies", gb::canManageGroupBan((1ULL<<47)|(1ULL<<27)) ? 1 : 0, 0);
+    ck("c773 51|27 grants", gb::canManageGroupBan((1ULL<<51)|(1ULL<<27)) ? 1 : 0, 1);
+    ck("c773 all-but-51 denies", gb::canManageGroupBan(gb::kAllPowers & ~(1ULL<<51)) ? 1 : 0, 0);
+    ck("c773 all-but-47 grants", gb::canManageGroupBan(gb::kAllPowers & ~(1ULL<<47)) ? 1 : 0, 1);
+    /* reasons distinct */
+    ck("c773 reason 51", (int)gb::reasonFor(1ULL<<51), (int)gb::Reason::kGranted);
+    ck("c773 reason 47", (int)gb::reasonFor(1ULL<<47), (int)gb::Reason::kVisibleOnly);
+    ck("c773 reason none", (int)gb::reasonFor(0), (int)gb::Reason::kDenied);
+    ck("c773 reason 47|51 granted wins", (int)gb::reasonFor((1ULL<<47)|(1ULL<<51)), (int)gb::Reason::kGranted);
+    ck("c773 reason 27 denied", (int)gb::reasonFor(1ULL<<27), (int)gb::Reason::kDenied);
+    cks("c773 reasonKey granted", gb::reasonKey(gb::Reason::kGranted), gb::kGrantedKey);
+    cks("c773 reasonKey visible", gb::reasonKey(gb::Reason::kVisibleOnly), gb::kVisibleOnlyKey);
+    cks("c773 reasonKey denied", gb::reasonKey(gb::Reason::kDenied), gb::kDeniedKey);
+    /* D-C773-3 present always, enabled only on grant */
+    { auto p = gb::plan(1ULL<<51);
+      ck("c773 plan granted present", p.present ? 1 : 0, 1);
+      ck("c773 plan granted enabled", p.enabled ? 1 : 0, 1);
+      cks("c773 plan granted key", p.key, gb::kGrantedKey);
+      ck("c773 plan granted reason", (int)p.reason, (int)gb::Reason::kGranted); }
+    { auto p = gb::plan(1ULL<<47);
+      ck("c773 plan visible present", p.present ? 1 : 0, 1);
+      ck("c773 plan visible disabled", p.enabled ? 1 : 0, 0);
+      cks("c773 plan visible key", p.key, gb::kVisibleOnlyKey);
+      ck("c773 plan visible reason", (int)p.reason, (int)gb::Reason::kVisibleOnly); }
+    { auto p = gb::plan(0);
+      ck("c773 plan none present", p.present ? 1 : 0, 1);
+      ck("c773 plan none disabled", p.enabled ? 1 : 0, 0);
+      cks("c773 plan none key", p.key, gb::kDeniedKey); }
+    { auto p = gb::plan(gb::kAllPowers);
+      ck("c773 plan all enabled", p.enabled ? 1 : 0, 1); }
+    /* D-C773-4 counters + teardown refuses */
+    { gb::Policy p;
+      ck("c773 policy grant enabled", p.resolve(1ULL<<51).enabled ? 1 : 0, 1);
+      ck("c773 policy visible disabled", p.resolve(1ULL<<47).enabled ? 1 : 0, 0);
+      ck("c773 policy none disabled", p.resolve(0).enabled ? 1 : 0, 0);
+      ck("c773 counter granted", (long long)p.granted(), 1);
+      ck("c773 counter visible", (long long)p.visibleOnly(), 1);
+      ck("c773 counter denied", (long long)p.denied(), 1);
+      cks("c773 status live", p.status().c_str(), gb::kStatusKey);
+      p.teardown();
+      ck("c773 torn down", p.tornDown() ? 1 : 0, 1);
+      cks("c773 status torn", p.status().c_str(), "torn_down");
+      ck("c773 teardown counters", (long long)(p.granted()+p.visibleOnly()+p.denied()), 0);
+      auto d = p.resolve(gb::kAllPowers);
+      ck("c773 teardown refuses all", d.enabled ? 1 : 0, 0);
+      ck("c773 teardown present", d.present ? 1 : 0, 1);
+      cks("c773 teardown key denied", d.key, gb::kDeniedKey);
+      ck("c773 teardown reason denied", (int)d.reason, (int)gb::Reason::kDenied); }
+    int64_t v773 = 0;
+    ck("c773 abi const rc", lp_c773_groupban_constant(0,&v773), LP_OK);
+    ck("c773 abi const", (long long)v773, 1);
+    ck("c773 abi cycle rc", lp_c773_groupban_constant(1,&v773), LP_OK);
+    ck("c773 abi cycle", (long long)v773, 773);
+    ck("c773 abi decisions rc", lp_c773_groupban_constant(2,&v773), LP_OK);
+    ck("c773 abi decisions", (long long)v773, 4);
+    ck("c773 abi banbit rc", lp_c773_groupban_constant(3,&v773), LP_OK);
+    ck("c773 abi banbit", (long long)v773, 51);
+    ck("c773 abi bad", lp_c773_groupban_constant(99,&v773), LP_INVALID_ARGUMENT);
+    ck("c773 abi null", lp_c773_groupban_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str773 = nullptr;
+    ck("c773 abi string rc", lp_c773_groupban_string(2,&str773), LP_OK);
+    cks("c773 abi string val", str773, "group_ban_access_status");
+    ck("c773 abi string bad", lp_c773_groupban_string(9,&str773), LP_INVALID_ARGUMENT);
+    int32_t dd773 = 0;
+    for (int k = 0; k < 4; k++) {
+      ck("c773 abi decision rc", lp_c773_groupban_decision(k,&dd773), LP_OK);
+      ck("c773 abi decision", dd773, 1); }
+    ck("c773 abi decision bad", lp_c773_groupban_decision(9,&dd773), LP_INVALID_ARGUMENT);
+    ck("c773 abi plan all", lp_c773_groupban_plan(1,1,1,1,1,1,1,1,1,1,&dd773), LP_OK);
+    ck("c773 abi plan all val", dd773, 1);
+    ck("c773 abi plan missing", lp_c773_groupban_plan(1,1,1,1,1,1,1,1,1,0,&dd773), LP_OK);
+    ck("c773 abi plan missing val", dd773, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
