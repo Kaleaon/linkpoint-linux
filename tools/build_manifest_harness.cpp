@@ -152,6 +152,7 @@
 #include "linkpoint_linux/SoftwareGlSurfacePacingPolicy.h"
 #include "linkpoint_linux/ShaderVariantWarmupGatePolicy.h"
 #include "linkpoint_linux/DisplayVersionRollPolicy.h"
+#include "linkpoint_linux/GpuMipmapGatePolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -20379,6 +20380,135 @@ int main() {
     ck("c785 abi plan missing",
        lp_c785_verroll_plan(1,1,1,1,1,1,1,1,1,0,&dd785), LP_OK);
     ck("c785 abi plan missing val", dd785, 0);
+  }
+
+  { /* c786 GPU mipmap gate (Android f664833e) */
+    namespace gm = linkpoint::gpumip;
+    using B = gm::Backend;
+    ck("c786 ok786", gm::gpuMipmapGateOk786() ? 1 : 0, 1);
+    ck("c786 cycle", gm::kCycle, 786);
+    ck("c786 decisions", gm::kDecisions, 4);
+    ck("c786 formats", gm::kFormatCount, 3);
+    /* D-C786-1 support matrix */
+    ck("c786 vulkan lavapipe", gm::gpuMipmapGenerationSupported(B::kVulkan,"lavapipe")?1:0,1);
+    ck("c786 vulkan swiftshader", gm::gpuMipmapGenerationSupported(B::kVulkan,"SwiftShader")?1:0,1);
+    ck("c786 other llvmpipe", gm::gpuMipmapGenerationSupported(B::kOther,"llvmpipe")?1:0,1);
+    ck("c786 gles swiftshader", gm::gpuMipmapGenerationSupported(B::kOpenGlEs,"Google SwiftShader")?1:0,0);
+    ck("c786 gles llvmpipe", gm::gpuMipmapGenerationSupported(B::kOpenGlEs,"llvmpipe (LLVM 17)")?1:0,0);
+    ck("c786 gles lavapipe", gm::gpuMipmapGenerationSupported(B::kOpenGlEs,"lavapipe")?1:0,0);
+    ck("c786 gles emulator", gm::gpuMipmapGenerationSupported(B::kOpenGlEs,"Android Emulator OpenGL ES Translator")?1:0,0);
+    ck("c786 gles real", gm::gpuMipmapGenerationSupported(B::kOpenGlEs,"Mali-G710")?1:0,1);
+    ck("c786 gles blank", gm::gpuMipmapGenerationSupported(B::kOpenGlEs,"")?1:0,1);
+    ck("c786 gles unknown", gm::gpuMipmapGenerationSupported(B::kOpenGlEs,"Some GPU")?1:0,1);
+    ck("c786 gles case", gm::gpuMipmapGenerationSupported(B::kOpenGlEs,"SWIFTSHADER")?1:0,0);
+    /* D-C786-2 resolution truth table, all formats */
+    for (int f = 0; f < 3; ++f) {
+      ck("c786 resolve tt", gm::resolveGpuMipmapSupport(true,true)?1:0,1);
+      ck("c786 resolve tf", gm::resolveGpuMipmapSupport(true,false)?1:0,0);
+      ck("c786 resolve ft", gm::resolveGpuMipmapSupport(false,true)?1:0,0);
+      ck("c786 resolve ff", gm::resolveGpuMipmapSupport(false,false)?1:0,0);
+      ck("c786 format enum", (int)(f==0?gm::Format::kSrgb8A8:f==1?gm::Format::kRgb565:gm::Format::kRgba8), f);
+    }
+    /* chain levels */
+    ck("c786 chain 1x1", gm::fullChainLevels(1,1), 1);
+    ck("c786 chain 2x1", gm::fullChainLevels(2,1), 2);
+    ck("c786 chain 512", gm::fullChainLevels(512,512), 10);
+    ck("c786 chain 512x256", gm::fullChainLevels(512,256), 10);
+    ck("c786 chain 511", gm::fullChainLevels(511,511), 9);
+    ck("c786 chain 4096", gm::fullChainLevels(4096,4096), 13);
+    ck("c786 chain 0", gm::fullChainLevels(0,8), 0);
+    ck("c786 chain neg", gm::fullChainLevels(-4,8), 0);
+    /* D-C786-3 uncompressed plans */
+    { auto p=gm::planUncompressed(B::kOpenGlEs,"Google SwiftShader",true,512,512,true);
+      ck("c786 soft valid",p.valid?1:0,1); ck("c786 soft supported",p.supported?1:0,0);
+      ck("c786 soft levels",p.levels,1); ck("c786 soft gen",p.generateGpuMipmaps?1:0,0);
+      ck("c786 soft usage",p.genMipmappableUsage?1:0,0);
+      ck("c786 soft reason",(int)p.reason,(int)gm::Reason::kSoftwareGles);
+      cks("c786 soft key",p.key,"gpu_mipmap_software_gles_single_level"); }
+    { auto p=gm::planUncompressed(B::kOpenGlEs,"llvmpipe",true,256,256,false);
+      ck("c786 soft2d levels",p.levels,1); ck("c786 soft2d gen",p.generateGpuMipmaps?1:0,0); }
+    { auto p=gm::planUncompressed(B::kVulkan,"lavapipe",true,512,256);
+      ck("c786 vulkan supported",p.supported?1:0,1); ck("c786 vulkan levels",p.levels,10);
+      ck("c786 vulkan gen",p.generateGpuMipmaps?1:0,1); ck("c786 vulkan usage",p.genMipmappableUsage?1:0,1);
+      ck("c786 vulkan reason",(int)p.reason,(int)gm::Reason::kNonGlesBackend);
+      cks("c786 vulkan key",p.key,"gpu_mipmap_non_gles_backend"); }
+    { auto p=gm::planUncompressed(B::kOpenGlEs,"Mali-G710",true,128,128);
+      ck("c786 real levels",p.levels,8); ck("c786 real gen",p.generateGpuMipmaps?1:0,1);
+      ck("c786 real reason",(int)p.reason,(int)gm::Reason::kRealGles);
+      cks("c786 real key",p.key,"gpu_mipmap_real_gles"); }
+    { auto p=gm::planUncompressed(B::kOpenGlEs,"Mali-G710",false,128,128);
+      ck("c786 probe levels",p.levels,1); ck("c786 probe gen",p.generateGpuMipmaps?1:0,0);
+      ck("c786 probe reason",(int)p.reason,(int)gm::Reason::kNotMipmappable);
+      cks("c786 probe key",p.key,"gpu_mipmap_format_not_mipmappable"); }
+    { auto p=gm::planUncompressed(B::kOpenGlEs,"SwiftShader",false,128,128);
+      ck("c786 soft outranks probe",(int)p.reason,(int)gm::Reason::kSoftwareGles); }
+    { auto p=gm::planUncompressed(B::kVulkan,"lavapipe",true,1,1);
+      ck("c786 1x1 levels",p.levels,1); ck("c786 1x1 gen",p.generateGpuMipmaps?1:0,0);
+      ck("c786 1x1 usage",p.genMipmappableUsage?1:0,0); }
+    { auto p=gm::planUncompressed(B::kVulkan,"lavapipe",true,0,64);
+      ck("c786 invalid valid",p.valid?1:0,0); ck("c786 invalid gen",p.generateGpuMipmaps?1:0,0); }
+    { auto p=gm::planUncompressed(B::kOpenGlEs,"",true,64,64);
+      ck("c786 blank levels",p.levels,7); ck("c786 blank gen",p.generateGpuMipmaps?1:0,1); }
+    /* compressed CPU chain kept under gate */
+    { auto p=gm::planCompressed(B::kOpenGlEs,"llvmpipe",10);
+      ck("c786 comp valid",p.valid?1:0,1); ck("c786 comp levels",p.levels,10);
+      ck("c786 comp gen",p.generateGpuMipmaps?1:0,0); ck("c786 comp usage",p.genMipmappableUsage?1:0,0);
+      ck("c786 comp reason",(int)p.reason,(int)gm::Reason::kSoftwareGles); }
+    { auto p=gm::planCompressed(B::kVulkan,"lavapipe",13);
+      ck("c786 comp vulkan levels",p.levels,13); ck("c786 comp vulkan gen",p.generateGpuMipmaps?1:0,0); }
+    { auto p=gm::planCompressed(B::kVulkan,"lavapipe",0);
+      ck("c786 comp invalid",p.valid?1:0,0); }
+    { auto p=gm::planCompressed(B::kVulkan,"lavapipe",-3);
+      ck("c786 comp neg invalid",p.valid?1:0,0); }
+    /* keys */
+    cks("c786 object",gm::kStatusObjectName,"gpu_mipmap_gate_status");
+    cks("c786 status key",gm::kStatusKey,"shell.render.gpu_mipmap_gate_status");
+    /* D-C786-4 counters/teardown */
+    { gm::Policy pol;
+      pol.resolveUncompressed(B::kVulkan,"lavapipe",true,64,64);
+      pol.resolveUncompressed(B::kOpenGlEs,"Mali-G710",true,64,64);
+      pol.resolveUncompressed(B::kOpenGlEs,"SwiftShader",true,64,64,true);
+      pol.resolveUncompressed(B::kOpenGlEs,"Mali-G710",false,64,64);
+      pol.resolveUncompressed(B::kVulkan,"lavapipe",true,0,64);
+      ck("c786 counter nongles",(long long)pol.nonGles(),1);
+      ck("c786 counter real",(long long)pol.realGles(),1);
+      ck("c786 counter software",(long long)pol.software(),1);
+      ck("c786 counter probe",(long long)pol.notMipmappable(),1);
+      cks("c786 status",pol.status().c_str(),"shell.render.gpu_mipmap_gate_status");
+      pol.teardown();
+      ck("c786 teardown flag",pol.tornDown()?1:0,1);
+      ck("c786 teardown counters",(long long)(pol.nonGles()+pol.realGles()+pol.software()+pol.notMipmappable()),0);
+      auto p=pol.resolveUncompressed(B::kVulkan,"lavapipe",true,512,512);
+      ck("c786 teardown levels",p.levels,1);
+      ck("c786 teardown gen",p.generateGpuMipmaps?1:0,0);
+      ck("c786 teardown supported",p.supported?1:0,0); }
+    int64_t v786 = 0;
+    ck("c786 abi const rc", lp_c786_gpumip_constant(0,&v786), LP_OK);
+    ck("c786 abi const", (long long)v786, 3);
+    ck("c786 abi cycle rc", lp_c786_gpumip_constant(1,&v786), LP_OK);
+    ck("c786 abi cycle", (long long)v786, 786);
+    ck("c786 abi decisions rc", lp_c786_gpumip_constant(2,&v786), LP_OK);
+    ck("c786 abi decisions", (long long)v786, 4);
+    ck("c786 abi bad", lp_c786_gpumip_constant(99,&v786), LP_INVALID_ARGUMENT);
+    ck("c786 abi null", lp_c786_gpumip_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str786 = nullptr;
+    ck("c786 abi string rc", lp_c786_gpumip_string(2,&str786), LP_OK);
+    cks("c786 abi string val", str786, "gpu_mipmap_gate_status");
+    ck("c786 abi string bad", lp_c786_gpumip_string(9,&str786), LP_INVALID_ARGUMENT);
+    int32_t dd786 = 0;
+    ck("c786 abi decision0 rc", lp_c786_gpumip_decision(0,&dd786), LP_OK);
+    ck("c786 abi decision0", dd786, 1);
+    ck("c786 abi decision1 rc", lp_c786_gpumip_decision(1,&dd786), LP_OK);
+    ck("c786 abi decision1", dd786, 1);
+    ck("c786 abi decision2 rc", lp_c786_gpumip_decision(2,&dd786), LP_OK);
+    ck("c786 abi decision2", dd786, 1);
+    ck("c786 abi decision3 rc", lp_c786_gpumip_decision(3,&dd786), LP_OK);
+    ck("c786 abi decision3", dd786, 1);
+    ck("c786 abi decision bad", lp_c786_gpumip_decision(9,&dd786), LP_INVALID_ARGUMENT);
+    ck("c786 abi plan all", lp_c786_gpumip_plan(1,1,1,1,1,1,1,1,1,1,&dd786), LP_OK);
+    ck("c786 abi plan all val", dd786, 1);
+    ck("c786 abi plan missing", lp_c786_gpumip_plan(1,1,1,1,1,1,1,1,1,0,&dd786), LP_OK);
+    ck("c786 abi plan missing val", dd786, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);

@@ -291,6 +291,7 @@
 #include "linkpoint_linux/SoftwareGlSurfacePacingPolicy.h"
 #include "linkpoint_linux/ShaderVariantWarmupGatePolicy.h"
 #include "linkpoint_linux/DisplayVersionRollPolicy.h"
+#include "linkpoint_linux/GpuMipmapGatePolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -55143,3 +55144,8 @@ LpStatus lp_c785_verroll_constant(int32_t index,int64_t*out){if(!out)return LP_I
 LpStatus lp_c785_verroll_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/DisplayVersionRollPolicy.h","docs/C785-DISPLAY-VERSION-ROLL-PARAMETERS.md","display_version_roll_status","shell.update.display_version_roll_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c785_verroll_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::verroll;switch(kind){case 0:{*out=displayVersionRollOk785()?1:0;return LP_OK;}case 1:{auto p=planForRun(1101);*out=(p.valid&&p.display=="2.0.999"&&p.versionCode==2101&&p.tag=="v2.0.0.1101")?1:0;return LP_OK;}case 2:{auto p=planForRun(1102);*out=(p.valid&&p.display=="2.1.0"&&p.versionCode==2102&&p.tag=="v2.0.0.1102"&&p.artifactStem=="Linkpoint-2.1.0")?1:0;return LP_OK;}case 3:{*out=(!parseDisplay("2.0.1000").valid&&installedRun("2.0.999",2101)==1101&&installedRun("2.1.0",2102)==1102&&isNewer(1102,1101)&&!isNewer(1102,1102))?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c785_verroll_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c786_gpumip_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={3,786,4,1};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c786_gpumip_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/GpuMipmapGatePolicy.h","docs/C786-GPU-MIPMAP-GATE-PARAMETERS.md","gpu_mipmap_gate_status","shell.render.gpu_mipmap_gate_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c786_gpumip_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::gpumip;switch(kind){case 0:{*out=gpuMipmapGateOk786()?1:0;return LP_OK;}case 1:{auto p=planUncompressed(Backend::kOpenGlEs,"Google SwiftShader",true,512,512,true);*out=(p.valid&&!p.supported&&p.levels==1&&!p.generateGpuMipmaps&&p.reason==Reason::kSoftwareGles)?1:0;return LP_OK;}case 2:{auto p=planUncompressed(Backend::kVulkan,"lavapipe",true,512,256);*out=(p.supported&&p.levels==10&&p.generateGpuMipmaps&&p.genMipmappableUsage)?1:0;return LP_OK;}case 3:{auto p=planCompressed(Backend::kOpenGlEs,"llvmpipe",10);*out=(p.valid&&p.levels==10&&!p.generateGpuMipmaps&&!resolveGpuMipmapSupport(false,true)&&resolveGpuMipmapSupport(true,true))?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c786_gpumip_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
