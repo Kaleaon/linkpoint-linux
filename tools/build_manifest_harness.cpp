@@ -141,6 +141,7 @@
 #include "linkpoint_linux/SettingsPanelSearchPolicy.h"
 #include "linkpoint_linux/OverlayGatePolicy.h"
 #include "linkpoint_linux/FarTouchGatePolicy.h"
+#include "linkpoint_linux/RawTextureHandoffPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -18573,6 +18574,133 @@ int main() {
     ck("c769 abi plan all val", dd769, 1);
     ck("c769 abi plan missing", lp_c769_fartouchgate_plan(1,1,1,1,1,1,1,1,1,0,&dd769), LP_OK);
     ck("c769 abi plan missing val", dd769, 0);
+  }
+
+  { /* c770 raw texture in-flight handoff (Android 3251ceca) */
+    namespace rh = linkpoint::rawhandoff;
+    ck("c770 ok770", rh::rawHandoffOk770() ? 1 : 0, 1);
+    ck("c770 cycle", rh::kCycle, 770);
+    ck("c770 decisions", rh::kDecisions, 4);
+    ck("c770 ring bound", (long long)rh::kMaxRingEntries, 32);
+    cks("c770 objectName", rh::kStatusObjectName, "raw_texture_handoff_status");
+    cks("c770 statusKey", rh::kStatusKey, "shell.world.raw_texture_handoff_status");
+    /* D-C770-1 retain gate */
+    ck("c770 retain no-disk current", rh::shouldRetain(false,3,3)?1:0, 1);
+    ck("c770 no retain with disk", rh::shouldRetain(true,3,3)?1:0, 0);
+    ck("c770 no retain stale gen", rh::shouldRetain(false,2,3)?1:0, 0);
+    ck("c770 no retain future gen", rh::shouldRetain(false,4,3)?1:0, 0);
+    ck("c770 no retain disk+stale", rh::shouldRetain(true,2,3)?1:0, 0);
+    /* D-C770-2 resolution order, all 8 combos */
+    ck("c770 resolve ring first", (int)rh::resolve(true,true,true), 0);
+    ck("c770 resolve ring over disk", (int)rh::resolve(true,true,false), 0);
+    ck("c770 resolve ring over join", (int)rh::resolve(true,false,true), 0);
+    ck("c770 resolve ring only", (int)rh::resolve(true,false,false), 0);
+    ck("c770 resolve disk over join", (int)rh::resolve(false,true,true), 1);
+    ck("c770 resolve disk only", (int)rh::resolve(false,true,false), 1);
+    ck("c770 resolve join", (int)rh::resolve(false,false,true), 2);
+    ck("c770 resolve download", (int)rh::resolve(false,false,false), 3);
+    ck("c770 ring no dup fetch", rh::duplicateFetch(rh::Source::kRing)?1:0, 0);
+    ck("c770 disk no dup fetch", rh::duplicateFetch(rh::Source::kDisk)?1:0, 0);
+    ck("c770 join no dup fetch", rh::duplicateFetch(rh::Source::kJoin)?1:0, 0);
+    ck("c770 download is fetch", rh::duplicateFetch(rh::Source::kDownload)?1:0, 1);
+    /* D-C770-3 drop gate */
+    ck("c770 full decode drops", rh::shouldDropOnDecode(false,3,3)?1:0, 1);
+    ck("c770 preview keeps", rh::shouldDropOnDecode(true,3,3)?1:0, 0);
+    ck("c770 stale full no drop", rh::shouldDropOnDecode(false,2,3)?1:0, 0);
+    ck("c770 stale preview no drop", rh::shouldDropOnDecode(true,2,3)?1:0, 0);
+    /* Ring: bound, access order, replace, erase */
+    { rh::Ring r;
+      ck("c770 ring empty", (long long)r.size(), 0);
+      ck("c770 ring miss", r.get("x")==nullptr?1:0, 1);
+      ck("c770 ring put no evict", r.put("a",{1})?1:0, 0);
+      ck("c770 ring contains", r.contains("a")?1:0, 1);
+      ck("c770 ring bytes", (long long)r.get("a")->size(), 1);
+      ck("c770 ring replace no evict", r.put("a",{1,2})?1:0, 0);
+      ck("c770 ring replace size", (long long)r.size(), 1);
+      ck("c770 ring replace bytes", (long long)r.get("a")->size(), 2);
+      ck("c770 ring erase", r.erase("a")?1:0, 1);
+      ck("c770 ring erase again", r.erase("a")?1:0, 0); }
+    { rh::Ring r;
+      for (int i=0;i<32;i++) r.put("t"+std::to_string(i),{(uint8_t)i});
+      ck("c770 ring at bound", (long long)r.size(), 32);
+      cks("c770 ring eldest", r.eldest().c_str(), "t0");
+      ck("c770 ring 33rd evicts", r.put("t32",{32})?1:0, 1);
+      ck("c770 ring stays bound", (long long)r.size(), 32);
+      ck("c770 ring eldest gone", r.contains("t0")?1:0, 0);
+      ck("c770 ring newest kept", r.contains("t32")?1:0, 1);
+      /* access refreshes: t1 read, then insert evicts t2 not t1 */
+      ck("c770 ring access t1", r.get("t1")!=nullptr?1:0, 1);
+      ck("c770 ring insert evicts", r.put("t33",{33})?1:0, 1);
+      ck("c770 ring accessed survives", r.contains("t1")?1:0, 1);
+      ck("c770 ring next eldest gone", r.contains("t2")?1:0, 0);
+      r.clear();
+      ck("c770 ring cleared", (long long)r.size(), 0); }
+    /* Policy end-to-end: the coalescing race */
+    { rh::Policy p;
+      ck("c770 gen starts 0", (long long)p.generation(), 0);
+      ck("c770 before download fetches", (int)p.resolveRequest("tex",false,false), 3);
+      ck("c770 in-flight joins", (int)p.resolveRequest("tex",false,true), 2);
+      ck("c770 download retained", p.onDownloadComplete("tex",{7,7,7},false,0)?1:0, 1);
+      /* in-flight entry now removed; late decode must hit ring */
+      ck("c770 late decode ring hit", (int)p.resolveRequest("tex",false,false), 0);
+      ck("c770 retained bytes served", (long long)p.retainedBytes("tex")->size(), 3);
+      ck("c770 counter retained", (long long)p.retained(), 1);
+      ck("c770 counter joined", (long long)p.joined(), 1);
+      ck("c770 counter ring hits", (long long)p.ringHits(), 1);
+      ck("c770 preview keeps entry", p.onDecodeComplete("tex",true,0)?1:0, 0);
+      ck("c770 still retained", (long long)p.ringSize(), 1);
+      ck("c770 full decode drops", p.onDecodeComplete("tex",false,0)?1:0, 1);
+      ck("c770 ring empty after drop", (long long)p.ringSize(), 0);
+      ck("c770 counter dropped", (long long)p.dropped(), 1);
+      ck("c770 after drop refetches", (int)p.resolveRequest("tex",false,false), 3); }
+    { rh::Policy p;
+      ck("c770 disk cache no retain", p.onDownloadComplete("d",{1},true,0)?1:0, 0);
+      ck("c770 disk resolves disk", (int)p.resolveRequest("d",true,false), 1);
+      p.reset();
+      ck("c770 reset bumps gen", (long long)p.generation(), 1);
+      ck("c770 stale completion refused", p.onDownloadComplete("s",{1},false,0)?1:0, 0);
+      ck("c770 current completion retained", p.onDownloadComplete("s",{1},false,1)?1:0, 1);
+      p.reset();
+      ck("c770 reset clears ring", (long long)p.ringSize(), 0);
+      ck("c770 pre-reset not served", p.retainedBytes("s")==nullptr?1:0, 1);
+      ck("c770 stale decode no drop count", p.onDecodeComplete("s",false,1)?1:0, 0); }
+    { rh::Policy p;
+      for (int i=0;i<33;i++) p.onDownloadComplete("u"+std::to_string(i),{1},false,0);
+      ck("c770 policy ring bound", (long long)p.ringSize(), 32);
+      ck("c770 counter evicted", (long long)p.evicted(), 1);
+      ck("c770 counter retained 33", (long long)p.retained(), 33);
+      cks("c770 status live", p.status().c_str(), rh::kStatusKey);
+      p.teardown();
+      ck("c770 torn down", p.tornDown()?1:0, 1);
+      cks("c770 status torn", p.status().c_str(), "torn_down");
+      ck("c770 teardown clears ring", (long long)p.ringSize(), 0);
+      ck("c770 teardown counters", (long long)(p.retained()+p.joined()+p.ringHits()+p.dropped()+p.evicted()), 0);
+      ck("c770 teardown refuses retain", p.onDownloadComplete("z",{1},false,0)?1:0, 0);
+      ck("c770 teardown lookup misses", p.retainedBytes("u32")==nullptr?1:0, 1); }
+    int64_t v770=0;
+    ck("c770 abi const rc", lp_c770_rawhandoff_constant(0,&v770), LP_OK);
+    ck("c770 abi const", (long long)v770, 1);
+    ck("c770 abi cycle rc", lp_c770_rawhandoff_constant(1,&v770), LP_OK);
+    ck("c770 abi cycle", (long long)v770, 770);
+    ck("c770 abi decisions rc", lp_c770_rawhandoff_constant(2,&v770), LP_OK);
+    ck("c770 abi decisions", (long long)v770, 4);
+    ck("c770 abi ring rc", lp_c770_rawhandoff_constant(3,&v770), LP_OK);
+    ck("c770 abi ring", (long long)v770, 32);
+    ck("c770 abi bad", lp_c770_rawhandoff_constant(99,&v770), LP_INVALID_ARGUMENT);
+    ck("c770 abi null", lp_c770_rawhandoff_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str770=nullptr;
+    ck("c770 abi string rc", lp_c770_rawhandoff_string(2,&str770), LP_OK);
+    cks("c770 abi string val", str770, "raw_texture_handoff_status");
+    ck("c770 abi string bad", lp_c770_rawhandoff_string(9,&str770), LP_INVALID_ARGUMENT);
+    int32_t dd770=0;
+    for (int k=0;k<4;k++) {
+      ck("c770 abi decision rc", lp_c770_rawhandoff_decision(k,&dd770), LP_OK);
+      ck("c770 abi decision", dd770, 1); }
+    ck("c770 abi decision bad", lp_c770_rawhandoff_decision(9,&dd770), LP_INVALID_ARGUMENT);
+    ck("c770 abi plan all", lp_c770_rawhandoff_plan(1,1,1,1,1,1,1,1,1,1,&dd770), LP_OK);
+    ck("c770 abi plan all val", dd770, 1);
+    ck("c770 abi plan missing", lp_c770_rawhandoff_plan(1,1,1,1,1,1,1,1,1,0,&dd770), LP_OK);
+    ck("c770 abi plan missing val", dd770, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
