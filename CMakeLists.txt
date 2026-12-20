@@ -359,7 +359,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/OutfitCopyRollbackPolicy.h
         include/linkpoint_linux/ParcelStreamGuardPolicy.h
         include/linkpoint_linux/GridSplashWebPreviewErrorL10nPolicy.h
-        include/linkpoint_linux/ChatComposerAssistPolicy.h)
+        include/linkpoint_linux/ChatComposerAssistPolicy.h
+        include/linkpoint_linux/VideoRecorderErrorL10nPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
