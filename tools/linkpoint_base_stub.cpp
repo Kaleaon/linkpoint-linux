@@ -299,6 +299,7 @@
 #include "linkpoint_linux/DpadMinimapL10nPolicy.h"
 #include "linkpoint_linux/PrimFlagL10nPolicy.h"
 #include "linkpoint_linux/BugReportStatusL10nPolicy.h"
+#include "linkpoint_linux/CanonicalClipboardL10nPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -55191,3 +55192,8 @@ LpStatus lp_c793_bugstatus_constant(int32_t index,int64_t*out){if(!out)return LP
 LpStatus lp_c793_bugstatus_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/BugReportStatusL10nPolicy.h","docs/C793-BUG-REPORT-STATUS-L10N-PARAMETERS.md","bug_report_status_l10n_status","shell.bug_report.status_l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c793_bugstatus_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::bugstatus;switch(kind){case 0:{*out=bugStatusOk793()?1:0;return LP_OK;}case 1:{*out=(endpointNotice(true,false)==0&&endpointNotice(false,true)==1&&endpointNotice(false,false)==-1)?1:0;return LP_OK;}case 2:{auto m=formatNotice(Notice::kMeshScanned,"S %1$d %2$d %3$d",{"10","2","8"});*out=(m.valid&&m.text=="S 10 2 8")?1:0;return LP_OK;}case 3:{auto l=formatNotice(Notice::kEndpointSaved," ",{});*out=(l.keyShown&&l.text=="shell_bug_report_endpoint_saved")?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c793_bugstatus_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c794_canonclip_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={5,794,4,11};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c794_canonclip_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/CanonicalClipboardL10nPolicy.h","docs/C794-CANONICAL-CLIPBOARD-L10N-PARAMETERS.md","canonical_clipboard_l10n_status","shell.canonical_clipboard.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c794_canonclip_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::canonclip;switch(kind){case 0:{*out=canonClipOk794()?1:0;return LP_OK;}case 1:{Policy p;auto b=p.badgeFor(true,"K");auto h=p.badgeFor(false,"K");*out=(b.shown&&!h.shown&&h.reason==Reason::kHidden)?1:0;return LP_OK;}case 2:{Policy p;auto c=p.copyFor(Surface::kScriptDebug," ","payload");*out=(c.copy&&c.label.keyShown&&c.payload=="payload")?1:0;return LP_OK;}case 3:{Policy p;auto c=p.copyFor(Surface::kGridLink,"L"," ");*out=(!c.copy&&!c.valid)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c794_canonclip_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}

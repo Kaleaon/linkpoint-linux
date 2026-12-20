@@ -160,6 +160,7 @@
 #include "linkpoint_linux/DpadMinimapL10nPolicy.h"
 #include "linkpoint_linux/PrimFlagL10nPolicy.h"
 #include "linkpoint_linux/BugReportStatusL10nPolicy.h"
+#include "linkpoint_linux/CanonicalClipboardL10nPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -21440,6 +21441,122 @@ int main() {
     ck("c793 abi plan all val", dd793, 1);
     ck("c793 abi plan missing", lp_c793_bugstatus_plan(1,1,1,1,1,1,1,1,1,0,&dd793), LP_OK);
     ck("c793 abi plan missing val", dd793, 0);
+  }
+  { /* c794 canonical badge + clipboard label l10n (Android 2b85f794) */
+    namespace cc = linkpoint::canonclip;
+    using S = cc::Surface; using R = cc::Reason;
+    ck("c794 ok794", cc::canonClipOk794() ? 1 : 0, 1);
+    ck("c794 cycle", cc::kCycle, 794);
+    ck("c794 decisions", cc::kDecisions, 4);
+    ck("c794 keycount", cc::kKeyCount, 5);
+    ck("c794 new keys", cc::kNewKeyCount, 5);
+    ck("c794 locales", cc::kLocaleCount, 11);
+    ck("c794 surfaces", cc::kSurfaceCount, 5);
+    ck("c794 clipboard count", cc::kClipboardCount, 4);
+    ck("c794 catalogue", cc::catalogueValid()?1:0,1);
+    const S ss794[5]={S::kCanonicalBadge,S::kGridConsoleLogs,S::kGridLink,S::kWebLink,S::kScriptDebug};
+    const char* keys794[5]={"shell_appearance_canonical_badge","shell_grid_console_logs_clipboard_label","shell_grid_splash_link_clipboard_label","shell_notification_web_link_clipboard_label","shell_script_debug_clipboard_label"};
+    const int clip794[5]={0,1,1,1,1};
+    for (int i=0;i<5;++i) {
+      auto* r=cc::rowFor(ss794[i]);
+      ck("c794 row known", r?1:0,1);
+      cks("c794 row key", r?r->key:"", keys794[i]);
+      ck("c794 row clipboard", r&&r->clipboard?1:0, clip794[i]);
+      ck("c794 known key", cc::isKnownKey(keys794[i])?1:0,1);
+      ck("c794 stable prefix", r&&std::string(r->stableId).rfind("canonical_clipboard_",0)==0?1:0,1);
+    }
+    ck("c794 bad surface row", cc::rowFor((S)99)?1:0,0);
+    ck("c794 null key", cc::isKnownKey(nullptr)?1:0,0);
+    ck("c794 english not a key", cc::isKnownKey("Canonical")?1:0,0);
+    ck("c794 english label not a key", cc::isKnownKey("Web Link")?1:0,0);
+    /* D-C794-2 selection */
+    ck("c794 badge canonical shown", cc::badgeShown(true)?1:0,1);
+    ck("c794 badge noncanonical hidden", cc::badgeShown(false)?1:0,0);
+    { cc::Policy p;
+      auto b=p.badgeFor(true,"  Kanonisch  ");
+      cks("c794 badge resolved trimmed",b.text.c_str(),"Kanonisch");
+      ck("c794 badge shown flag",b.shown?1:0,1);
+      ck("c794 badge valid",b.valid?1:0,1);
+      ck("c794 badge no keyshown",b.keyShown?1:0,0);
+      cks("c794 badge key",b.key,"shell_appearance_canonical_badge");
+      cks("c794 badge stable",b.stableId,"canonical_clipboard_badge");
+      auto h=p.badgeFor(false,"Kanonisch");
+      ck("c794 hidden not shown",h.shown?1:0,0);
+      ck("c794 hidden valid",h.valid?1:0,1);
+      ck("c794 hidden reason",h.reason==R::kHidden?1:0,1);
+      cks("c794 hidden empty text",h.text.c_str(),"");
+      auto m=p.badgeFor(true,"   ");
+      cks("c794 badge missing locale shows key",m.text.c_str(),"shell_appearance_canonical_badge");
+      ck("c794 badge missing keyshown",m.keyShown?1:0,1);
+      ck("c794 ok counter", (long long)p.ok(),2);
+      ck("c794 hidden counter", (long long)p.hidden(),1);
+      ck("c794 invalid counter", (long long)p.invalid(),0); }
+    /* D-C794-3 clipboard mapping + payload */
+    { cc::Policy p;
+      const char* labels794[4]={"Grid-Konsole","Grid-Link","Web-Link","Skript-Debug"};
+      for (int i=1;i<5;++i) {
+        auto c=p.copyFor(ss794[i],labels794[i-1],"payload-794");
+        ck("c794 copy allowed",c.copy?1:0,1);
+        ck("c794 copy valid",c.valid?1:0,1);
+        cks("c794 copy label key",c.label.key,keys794[i]);
+        cks("c794 copy label text",c.label.text.c_str(),labels794[i-1]);
+        cks("c794 payload verbatim",c.payload.c_str(),"payload-794");
+      }
+      auto miss=p.copyFor(S::kWebLink," ","https://example.invalid/x");
+      cks("c794 copy missing locale shows key",miss.label.text.c_str(),"shell_notification_web_link_clipboard_label");
+      ck("c794 copy missing keyshown",miss.label.keyShown?1:0,1);
+      cks("c794 copy payload not in label",miss.label.text.find("example")==std::string::npos?"clean":"leaked","clean");
+      auto empty=p.copyFor(S::kGridLink,"Grid-Link","   ");
+      ck("c794 empty payload refused",empty.copy?1:0,0);
+      ck("c794 empty payload invalid",empty.valid?1:0,0);
+      auto badgeCopy=p.copyFor(S::kCanonicalBadge,"K","x");
+      ck("c794 badge not clipboard",badgeCopy.copy?1:0,0);
+      auto bad=p.copyFor((S)99,"x","y");
+      ck("c794 unknown surface refused",bad.copy?1:0,0);
+      ck("c794 copy ok counter",(long long)p.ok(),5);
+      ck("c794 copy invalid counter",(long long)p.invalid(),3);
+      cks("c794 resolve known",p.resolveKey("shell_script_debug_clipboard_label"),"shell_script_debug_clipboard_label");
+      cks("c794 resolve unknown shows key",p.resolveKey("nope"),"nope");
+      cks("c794 status",p.status().c_str(),"shell.canonical_clipboard.l10n_status");
+      p.teardown();
+      ck("c794 teardown flag",p.tornDown()?1:0,1);
+      ck("c794 teardown counters",(long long)(p.ok()+p.invalid()+p.hidden()),0);
+      ck("c794 teardown refuses badge",p.badgeFor(true,"K").valid?1:0,0);
+      ck("c794 teardown refuses copy",p.copyFor(S::kWebLink,"L","x").copy?1:0,0); }
+    cks("c794 object",cc::kStatusObjectName,"canonical_clipboard_l10n_status");
+    cks("c794 status key",cc::kStatusKey,"shell.canonical_clipboard.l10n_status");
+    cks("c794 reason ok",cc::reasonKey(R::kOk),"canonical_clipboard_l10n_ok");
+    cks("c794 reason invalid",cc::reasonKey(R::kInvalid),"canonical_clipboard_l10n_invalid");
+    cks("c794 reason hidden",cc::reasonKey(R::kHidden),"canonical_clipboard_l10n_hidden");
+    int64_t v794 = 0;
+    ck("c794 abi const rc", lp_c794_canonclip_constant(0,&v794), LP_OK);
+    ck("c794 abi const", (long long)v794, 5);
+    ck("c794 abi cycle rc", lp_c794_canonclip_constant(1,&v794), LP_OK);
+    ck("c794 abi cycle", (long long)v794, 794);
+    ck("c794 abi decisions rc", lp_c794_canonclip_constant(2,&v794), LP_OK);
+    ck("c794 abi decisions", (long long)v794, 4);
+    ck("c794 abi locales rc", lp_c794_canonclip_constant(3,&v794), LP_OK);
+    ck("c794 abi locales", (long long)v794, 11);
+    ck("c794 abi bad", lp_c794_canonclip_constant(99,&v794), LP_INVALID_ARGUMENT);
+    ck("c794 abi null", lp_c794_canonclip_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str794 = nullptr;
+    ck("c794 abi string rc", lp_c794_canonclip_string(2,&str794), LP_OK);
+    cks("c794 abi string val", str794, "canonical_clipboard_l10n_status");
+    ck("c794 abi string bad", lp_c794_canonclip_string(9,&str794), LP_INVALID_ARGUMENT);
+    int32_t dd794 = 0;
+    ck("c794 abi decision0 rc", lp_c794_canonclip_decision(0,&dd794), LP_OK);
+    ck("c794 abi decision0", dd794, 1);
+    ck("c794 abi decision1 rc", lp_c794_canonclip_decision(1,&dd794), LP_OK);
+    ck("c794 abi decision1", dd794, 1);
+    ck("c794 abi decision2 rc", lp_c794_canonclip_decision(2,&dd794), LP_OK);
+    ck("c794 abi decision2", dd794, 1);
+    ck("c794 abi decision3 rc", lp_c794_canonclip_decision(3,&dd794), LP_OK);
+    ck("c794 abi decision3", dd794, 1);
+    ck("c794 abi decision bad", lp_c794_canonclip_decision(9,&dd794), LP_INVALID_ARGUMENT);
+    ck("c794 abi plan all", lp_c794_canonclip_plan(1,1,1,1,1,1,1,1,1,1,&dd794), LP_OK);
+    ck("c794 abi plan all val", dd794, 1);
+    ck("c794 abi plan missing", lp_c794_canonclip_plan(1,1,1,1,1,1,1,1,1,0,&dd794), LP_OK);
+    ck("c794 abi plan missing val", dd794, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
