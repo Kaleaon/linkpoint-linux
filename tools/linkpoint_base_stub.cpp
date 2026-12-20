@@ -328,6 +328,7 @@
 #include "linkpoint_linux/MicProgressPostPolicy.h"
 #include "linkpoint_linux/BomPickerGenerationPolicy.h"
 #include "linkpoint_linux/PlanetViewportL10nPolicy.h"
+#include "linkpoint_linux/ExpandableStateL10nPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -55361,3 +55362,8 @@ LpStatus lp_c822_planetviewport_constant(int32_t index,int64_t*out){if(!out)retu
 LpStatus lp_c822_planetviewport_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/PlanetViewportL10nPolicy.h","docs/C822-PLANET-VIEWPORT-L10N-PARAMETERS.md","planet_viewport_l10n_status","shell.planet_viewport.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c822_planetviewport_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::planetviewport;switch(kind){case 0:{*out=planetViewportOk822()?1:0;return LP_OK;}case 1:{Policy p;auto a=p.describe("  My World  ","Vista: %1$s");*out=(a.valid&&a.named&&a.text=="Vista: My World")?1:0;return LP_OK;}case 2:{Policy p;auto a=p.describe("   ","Vista-x");auto b=p.describe("W"," ");*out=(a.valid&&!a.named&&a.key==kKey&&b.keyShown&&b.text==kNamedKey)?1:0;return LP_OK;}case 3:{Policy p;auto a=p.describe("%1$s","Vista: %1$s");auto bad=p.describe("","Vista: %1$s");*out=(a.valid&&a.text=="Vista: %1$s"&&!bad.valid)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c822_planetviewport_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c823_expandablestate_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={823,4,2,11};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c823_expandablestate_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ExpandableStateL10nPolicy.h","docs/C823-EXPANDABLE-STATE-L10N-PARAMETERS.md","expandable_state_l10n_status","shell.expandable_state.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c823_expandablestate_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::expandablestate;switch(kind){case 0:{*out=expandableStateOk823()?1:0;return LP_OK;}case 1:{Policy p;auto a=p.describeDefault(false,"Repli\303\251");auto b=p.describeDefault(true," ");*out=(a.valid&&a.key==kCollapsedKey&&b.keyShown&&b.text==kExpandedKey)?1:0;return LP_OK;}case 2:{Policy p;auto a=p.describeExplicit(true,"Open","Shut");auto b=p.describeExplicit(true,"Open","");*out=(a.valid&&a.text=="Open"&&!b.valid)?1:0;return LP_OK;}case 3:{Policy p;auto a=p.describeExplicit(false,"X","X");auto b=p.describeDefault(false,"%1$s");*out=(!a.valid&&!b.valid&&p.unknown()==2)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c823_expandablestate_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
