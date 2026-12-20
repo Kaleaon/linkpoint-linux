@@ -64809,6 +64809,10 @@ LpStatus lp_c826_aositcanonical_constant(int32_t index,int64_t*out);
 LpStatus lp_c826_aositcanonical_string(int32_t index,const char**out);
 LpStatus lp_c826_aositcanonical_decision(int32_t kind,int32_t*out);
 LpStatus lp_c826_aositcanonical_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+LpStatus lp_c827_cacheplural_constant(int32_t index,int64_t*out);
+LpStatus lp_c827_cacheplural_string(int32_t index,const char**out);
+LpStatus lp_c827_cacheplural_decision(int32_t kind,int32_t*out);
+LpStatus lp_c827_cacheplural_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 }
 #endif
 
