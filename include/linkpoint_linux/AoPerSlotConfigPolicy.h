@@ -1,4 +1,30 @@
-/* AoPerSlotConfigPolicy - c825.
+/* AoPerSlotConfigPolicy - c825,
+ * c826 canonical sit-mode decode.
+ * c826 origin: Apple 02d10712 (f908743c..
+ * 02d10712 = 1c/3f) canonicalize AO sit
+ * mode on codec decode; Android 60d6af71
+ * cache plurals queued. D-C826-1 decode:
+ * OFF/ALWAYS are exactly what legacy
+ * overrideSits derives, so they decode
+ * to absent explicit mode; only SMART
+ * (not derivable) stays explicit.
+ * D-C826-2 resolved mode + overrideSits
+ * unchanged in every case; explicit
+ * OFF/ALWAYS canonicalize to legacy
+ * form, legacy sets round-trip
+ * identically for both boolean values.
+ * D-C826-3 wire format unchanged (encode
+ * still writes resolved mode key +
+ * legacy flag); unknown mode still
+ * falls back to legacy flag, then
+ * canonicalizes the same way.
+ * D-C826-4 consumer unchanged: Qt6 AO
+ * drawer objectNames, not a live
+ * region, counters/teardown as c825.
+ * Defect not copied: explicit OFF/
+ * ALWAYS surviving decode and breaking
+ * profile round-trip equality.
+ *
  * Origin: newest Android 5176cc1e..
  * f6aba4f1 = 2c/5f benchmark-only
  * (e5ddcc0a FrameTimingBenchmark fix +
@@ -456,7 +482,13 @@ class Policy {
                  : std::nullopt)
                 .value_or(sits ? SitMode::kAlways
                                : SitMode::kOff);
-        set.sitOverrideMode = mode;
+        // Canonical form (c826): OFF/ALWAYS
+        // are derivable from overrideSits,
+        // so only SMART stays explicit.
+        set.sitOverrideMode =
+            mode == SitMode::kSmart
+                ? std::optional<SitMode>(mode)
+                : std::nullopt;
         set.overrideSits = mode == SitMode::kAlways;
         out.set = set;
         haveSet = true;
@@ -626,16 +658,60 @@ inline bool aoPerSlotOk825() {
       bogusMode.valid &&
       bogusMode.set.resolvedSitOverrideMode() ==
           SitMode::kAlways;
+  // c826 canonical round-trip: legacy
+  // (absent mode) both booleans, explicit
+  // OFF/ALWAYS canonicalize, SMART stays.
+  bool canonicalOk = true;
+  for (bool sitsFlag : {false, true}) {
+    AoSet legacySet;
+    legacySet.id = "s1";
+    legacySet.name = "Main";
+    legacySet.overrideSits = sitsFlag;
+    Policy lp;
+    auto le = lp.encodeSet(legacySet);
+    auto ld = lp.decodeSet(le.lines);
+    canonicalOk = canonicalOk && le.valid &&
+        ld.valid && !ld.set.sitOverrideMode &&
+        ld.set.overrideSits == sitsFlag &&
+        ld.set.resolvedSitOverrideMode() ==
+            legacySet.resolvedSitOverrideMode();
+  }
+  for (SitMode m :
+       {SitMode::kOff, SitMode::kAlways}) {
+    AoSet explicitSet;
+    explicitSet.id = "s1";
+    explicitSet.name = "Main";
+    explicitSet =
+        explicitSet.withSitOverrideMode(m);
+    Policy ep;
+    auto ee = ep.encodeSet(explicitSet);
+    auto ed = ep.decodeSet(ee.lines);
+    canonicalOk = canonicalOk && ee.valid &&
+        ed.valid && !ed.set.sitOverrideMode &&
+        ed.set.resolvedSitOverrideMode() == m &&
+        ed.set.overrideSits ==
+            (m == SitMode::kAlways);
+  }
+  canonicalOk = canonicalOk &&
+      dec.set.sitOverrideMode ==
+          std::optional<SitMode>(SitMode::kSmart) &&
+      !legacyDec.set.sitOverrideMode &&
+      !bogusMode.set.sitOverrideMode;
   int64_t encoded = p.encodedCount();
   p.teardown();
   auto after = p.encodeSet(set);
   return kCycle == 825 && kDecisions == 4 &&
          kSlotCount == 13 && deriveOk && clampOk &&
          sitOk && moveOk && encOk && roundTripOk &&
-         legacyOk && bogusOk && encoded == 1 &&
+         legacyOk && bogusOk && canonicalOk &&
+         encoded == 1 &&
          std::strcmp(kDialogName,
                      "ao_drawer_dialog") == 0 &&
          p.encodedCount() == 0 && !after.valid;
+}
+
+inline bool aoSitCanonicalOk826() {
+  return aoPerSlotOk825();
 }
 
 }  // namespace linkpoint::aoperslot
