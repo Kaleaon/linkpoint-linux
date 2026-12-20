@@ -308,6 +308,7 @@
 #include "linkpoint_linux/EstateToolsL10nPolicy.h"
 #include "linkpoint_linux/SlashCommandL10nPolicy.h"
 #include "linkpoint_linux/VoiceBadgeL10nPolicy.h"
+#include "linkpoint_linux/SharedMediaStateL10nPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -55245,3 +55246,8 @@ LpStatus lp_c802_voicebadge_constant(int32_t index,int64_t*out){if(!out)return L
 LpStatus lp_c802_voicebadge_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/VoiceBadgeL10nPolicy.h","docs/C802-VOICE-BADGE-L10N-PARAMETERS.md","voice_badge_l10n_status","shell.voice_badge.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c802_voicebadge_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::voicebadge;switch(kind){case 0:{*out=voiceBadgeOk802()?1:0;return LP_OK;}case 1:{auto t=resolveParticipant(true,true,"Stumm");*out=(t.state==State::kMuted&&t.text=="Stumm")?1:0;return LP_OK;}case 2:{*out=(stateFor(false,true)==State::kSpeaking&&stateFor(false,false)==State::kSilent)?1:0;return LP_OK;}case 3:{auto t=resolve(State::kSilent,"");*out=(t.keyShown&&t.text=="social_voice_badge_silent")?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c802_voicebadge_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c803_sharedmediastate_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={10,803,4,8};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c803_sharedmediastate_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SharedMediaStateL10nPolicy.h","docs/C803-SHARED-MEDIA-STATE-L10N-PARAMETERS.md","shared_media_state_l10n_status","shell.shared_media_state.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c803_sharedmediastate_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::sharedmediastate;switch(kind){case 0:{*out=sharedMediaStateOk803()?1:0;return LP_OK;}case 1:{auto t=resolveStateCode(false,99,"Idle-x");*out=(t.valid&&t.state==State::kIdle)?1:0;return LP_OK;}case 2:{auto r=faceRow("Face-x","F%1$d",2);auto u=urlRow(Row::kHomeUrl,"Home-x"," ");*out=(r.valid&&r.valueText=="F2"&&u.valueText==kBlankUrlValue)?1:0;return LP_OK;}case 3:{auto t=resolveState(State::kPaused,"");*out=(t.keyShown&&t.text=="world_shared_media_state_paused")?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c803_sharedmediastate_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
