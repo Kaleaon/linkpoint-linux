@@ -309,6 +309,7 @@
 #include "linkpoint_linux/SlashCommandL10nPolicy.h"
 #include "linkpoint_linux/VoiceBadgeL10nPolicy.h"
 #include "linkpoint_linux/SharedMediaStateL10nPolicy.h"
+#include "linkpoint_linux/PoserSellLandL10nPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -55251,3 +55252,7 @@ LpStatus lp_c803_sharedmediastate_constant(int32_t index,int64_t*out){if(!out)re
 LpStatus lp_c803_sharedmediastate_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SharedMediaStateL10nPolicy.h","docs/C803-SHARED-MEDIA-STATE-L10N-PARAMETERS.md","shared_media_state_l10n_status","shell.shared_media_state.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c803_sharedmediastate_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::sharedmediastate;switch(kind){case 0:{*out=sharedMediaStateOk803()?1:0;return LP_OK;}case 1:{auto t=resolveStateCode(false,99,"Idle-x");*out=(t.valid&&t.state==State::kIdle)?1:0;return LP_OK;}case 2:{auto r=faceRow("Face-x","F%1$d",2);auto u=urlRow(Row::kHomeUrl,"Home-x"," ");*out=(r.valid&&r.valueText=="F2"&&u.valueText==kBlankUrlValue)?1:0;return LP_OK;}case 3:{auto t=resolveState(State::kPaused,"");*out=(t.keyShown&&t.text=="world_shared_media_state_paused")?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c803_sharedmediastate_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+LpStatus lp_c804_posersellland_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={4,804,4,2};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c804_posersellland_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/PoserSellLandL10nPolicy.h","docs/C804-POSER-SELL-LAND-L10N-PARAMETERS.md","poser_sell_land_l10n_status","shell.poser_sell_land.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c804_posersellland_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::posersellland;switch(kind){case 0:{*out=poserSellLandOk804()?1:0;return LP_OK;}case 1:{auto t=openFailed("");*out=(t.valid&&t.keyShown&&t.text==kOpenFailedKey)?1:0;return LP_OK;}case 2:{auto f=exportFailed("E:%1$s"," ","io-x");auto g=exportFailed("E:%1$s","boom","io-x");*out=(f.text=="E:io-x"&&f.usedFallback&&g.text=="E:boom")?1:0;return LP_OK;}case 3:{auto t=parcelTitle("  ","Parcel-x");auto u=parcelTitle(" Beach ","Parcel-x");*out=(t.text=="Parcel-x"&&t.usedFallback&&u.text==" Beach ")?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c804_posersellland_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
