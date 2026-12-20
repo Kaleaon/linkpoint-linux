@@ -375,7 +375,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/BugReportNoticeL10nPolicy.h
         include/linkpoint_linux/BugReportTitleL10nPolicy.h
         include/linkpoint_linux/CacheOperationL10nPolicy.h
-        include/linkpoint_linux/LocalRegionStartL10nPolicy.h)
+        include/linkpoint_linux/LocalRegionStartL10nPolicy.h
+        include/linkpoint_linux/HostLabelL10nPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
