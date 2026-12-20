@@ -303,6 +303,7 @@
 #include "linkpoint_linux/OutfitCopyRollbackPolicy.h"
 #include "linkpoint_linux/ParcelStreamGuardPolicy.h"
 #include "linkpoint_linux/GridSplashWebPreviewErrorL10nPolicy.h"
+#include "linkpoint_linux/ChatComposerAssistPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -55215,3 +55216,8 @@ LpStatus lp_c797_splasherr_constant(int32_t index,int64_t*out){if(!out)return LP
 LpStatus lp_c797_splasherr_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/GridSplashWebPreviewErrorL10nPolicy.h","docs/C797-GRID-SPLASH-WEB-PREVIEW-ERROR-L10N-PARAMETERS.md","grid_splash_error_l10n_status","shell.grid_splash.error_l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c797_splasherr_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::splasherr;switch(kind){case 0:{*out=splashErrOk797()?1:0;return LP_OK;}case 1:{auto e=formatError(Surface::kLiveStatusLoadFailed,""," boom ");*out=(e.preferredUsed&&e.text=="boom")?1:0;return LP_OK;}case 2:{Policy p;auto e=p.launchErrorFor(true,"x","Kein Browser","y");*out=(!e.preferredUsed&&std::strcmp(e.key,kRows[1].key)==0)?1:0;return LP_OK;}case 3:{auto e=formatError(Surface::kHttpError,"HTTP %1$d","leak",503);*out=(e.text=="HTTP 503"&&e.httpStatus==503)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c797_splasherr_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c798_composerassist_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={6,798,4,50};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c798_composerassist_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ChatComposerAssistPolicy.h","docs/C798-CHAT-COMPOSER-ASSIST-PARAMETERS.md","chat_composer_assist_status","shell.chat.composer_assist_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c798_composerassist_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::composerassist;switch(kind){case 0:{*out=composerAssistOk798()?1:0;return LP_OK;}case 1:{HistoryBuffer h(2);h.record("a");h.record("a");std::string o;*out=(h.size()==1&&h.recallPrevious("d",&o)&&o=="a"&&h.recallNext(&o)&&o=="d")?1:0;return LP_OK;}case 2:{auto q=extractMentionQuery("hi @al",6);*out=(q.valid&&q.query=="al"&&!extractMentionQuery("a@b",3).valid)?1:0;return LP_OK;}case 3:{SentHistoryStore st(2,2);st.bindAccount("alice");st.record("t","x");st.bindAccount("bob");*out=(st.threadCount()==0)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c798_composerassist_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
