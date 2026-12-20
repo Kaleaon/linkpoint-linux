@@ -64801,6 +64801,10 @@ LpStatus lp_c824_cachetelemetry_constant(int32_t index,int64_t*out);
 LpStatus lp_c824_cachetelemetry_string(int32_t index,const char**out);
 LpStatus lp_c824_cachetelemetry_decision(int32_t kind,int32_t*out);
 LpStatus lp_c824_cachetelemetry_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
+LpStatus lp_c825_aoperslot_constant(int32_t index,int64_t*out);
+LpStatus lp_c825_aoperslot_string(int32_t index,const char**out);
+LpStatus lp_c825_aoperslot_decision(int32_t kind,int32_t*out);
+LpStatus lp_c825_aoperslot_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out);
 }
 #endif
 
