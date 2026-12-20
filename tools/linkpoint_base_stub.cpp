@@ -306,6 +306,7 @@
 #include "linkpoint_linux/ChatComposerAssistPolicy.h"
 #include "linkpoint_linux/VideoRecorderErrorL10nPolicy.h"
 #include "linkpoint_linux/EstateToolsL10nPolicy.h"
+#include "linkpoint_linux/SlashCommandL10nPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -55233,3 +55234,8 @@ LpStatus lp_c800_estatetools_constant(int32_t index,int64_t*out){if(!out)return 
 LpStatus lp_c800_estatetools_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/EstateToolsL10nPolicy.h","docs/C800-ESTATE-TOOLS-L10N-PARAMETERS.md","estate_tools_l10n_status","shell.estate_tools.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c800_estatetools_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::estatetools;switch(kind){case 0:{*out=estateToolsOk800()?1:0;return LP_OK;}case 1:{auto d=dialogFor(Action::kReclaim,"t","%1$s?","","Parzelle");*out=(d.valid&&d.body.text=="Parzelle?")?1:0;return LP_OK;}case 2:{*out=(!dialogFor(actionFor("BOGUS"),"x","y").valid)?1:0;return LP_OK;}case 3:{auto t=nameOrFallback(Surface::kManagerFallback,"  ","Manager");*out=(t.fallbackUsed&&t.text=="Manager")?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c800_estatetools_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c801_slashcmd_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={23,801,4,23};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c801_slashcmd_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/SlashCommandL10nPolicy.h","docs/C801-SLASH-COMMAND-L10N-PARAMETERS.md","slash_command_l10n_status","shell.slash_command.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c801_slashcmd_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::slashcmd;switch(kind){case 0:{*out=slashOk801()?1:0;return LP_OK;}case 1:{auto t=formatSurface(Surface::kTeleportCoords,"%1$d,%2$d,%3$d",{"1","2","3"});*out=(t.valid&&t.text=="1,2,3")?1:0;return LP_OK;}case 2:{*out=(std::strcmp(failureKey(Surface::kTeleportLocalNotStarted,true),kRlvaTeleportKey)==0&&!clearInputFor(Surface::kTeleportTargetFailed))?1:0;return LP_OK;}case 3:{auto t=formatSurface(Surface::kChatCleared,"");*out=(t.keyShown&&t.text=="world_chat_status_chat_cleared")?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c801_slashcmd_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
