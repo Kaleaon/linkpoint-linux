@@ -162,6 +162,7 @@
 #include "linkpoint_linux/BugReportStatusL10nPolicy.h"
 #include "linkpoint_linux/CanonicalClipboardL10nPolicy.h"
 #include "linkpoint_linux/OutfitCopyRollbackPolicy.h"
+#include "linkpoint_linux/ParcelStreamGuardPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -21698,6 +21699,134 @@ int main() {
     ck("c795 abi plan all val", dd795, 1);
     ck("c795 abi plan missing", lp_c795_outfitcopy_plan(1,1,1,1,1,1,1,1,1,0,&dd795), LP_OK);
     ck("c795 abi plan missing val", dd795, 0);
+  }
+
+  { /* c796 parcel-stream cleartext guard + avatar rebuild (Android c5d75e2c) */
+    namespace pg = linkpoint::parcelguard;
+    using R = pg::Reason; using S = pg::Surface; using AP = pg::AvatarPhase;
+    ck("c796 ok796", pg::parcelGuardOk796() ? 1 : 0, 1);
+    ck("c796 cycle", pg::kCycle, 796);
+    ck("c796 decisions", pg::kDecisions, 4);
+    ck("c796 grid domains", pg::kGridDomainCount, 2);
+    /* D-C796-1 allowed parcel URL */
+    ck("c796 http public stream", pg::isAllowedParcelMediaUrl("http://peace.str3am.com:8000/stream")?1:0,1);
+    ck("c796 http public ip", pg::isAllowedParcelMediaUrl("http://93.184.216.34:8000/stream")?1:0,1);
+    ck("c796 https public", pg::isAllowedParcelMediaUrl("https://streams.example.org/live")?1:0,1);
+    ck("c796 http grid sub denied", pg::isAllowedParcelMediaUrl("http://login.agni.lindenlab.com/stream")?1:0,0);
+    ck("c796 http grid apex denied", pg::isAllowedParcelMediaUrl("http://secondlife.com/stream")?1:0,0);
+    ck("c796 http linden apex denied", pg::isAllowedParcelMediaUrl("http://lindenlab.com/stream")?1:0,0);
+    ck("c796 https grid ok", pg::isAllowedParcelMediaUrl("https://viewer-splash.secondlife.com/x")?1:0,1);
+    ck("c796 https grid sub ok", pg::isAllowedParcelMediaUrl("https://login.agni.lindenlab.com/x")?1:0,1);
+    ck("c796 loopback denied", pg::isAllowedParcelMediaUrl("http://127.0.0.1:8000/stream")?1:0,0);
+    ck("c796 https loopback denied", pg::isAllowedParcelMediaUrl("https://127.0.0.1/stream")?1:0,0);
+    ck("c796 private denied", pg::isAllowedParcelMediaUrl("http://192.168.1.10/stream")?1:0,0);
+    ck("c796 10net denied", pg::isAllowedParcelMediaUrl("http://10.0.0.5/s")?1:0,0);
+    ck("c796 localhost denied", pg::isAllowedParcelMediaUrl("http://localhost/stream")?1:0,0);
+    ck("c796 ftp denied", pg::isAllowedParcelMediaUrl("ftp://streams.example.org/live")?1:0,0);
+    ck("c796 empty denied", pg::isAllowedParcelMediaUrl("")?1:0,0);
+    ck("c796 blank denied", pg::isAllowedParcelMediaUrl("  ")?1:0,0);
+    ck("c796 userinfo denied", pg::isAllowedParcelMediaUrl("http://user@streams.example.org/s")?1:0,0);
+    ck("c796 bad port denied", pg::isAllowedParcelMediaUrl("http://streams.example.org:99999/s")?1:0,0);
+    ck("c796 zero port denied", pg::isAllowedParcelMediaUrl("http://streams.example.org:0/s")?1:0,0);
+    ck("c796 mapped denied", pg::isAllowedParcelMediaUrl("http://[::ffff:93.184.216.34]/s")?1:0,0);
+    ck("c796 v6 loopback denied", pg::isAllowedParcelMediaUrl("http://[::1]/s")?1:0,0);
+    ck("c796 cgnat denied", pg::isAllowedParcelMediaUrl("http://100.64.0.1/s")?1:0,0);
+    ck("c796 malformed quad denied", pg::isAllowedParcelMediaUrl("http://999.1.1.1/s")?1:0,0);
+    ck("c796 spoof prefix not grid", pg::isAllowedParcelMediaUrl("http://evillindenlab.com/s")?1:0,1);
+    ck("c796 spoof suffix not grid", pg::isAllowedParcelMediaUrl("http://lindenlab.com.evil.example/s")?1:0,1);
+    ck("c796 grid case denied", pg::isAllowedParcelMediaUrl("http://LOGIN.AGNI.LINDENLAB.COM/s")?1:0,0);
+    ck("c796 grid trailing dot denied", pg::isAllowedParcelMediaUrl("http://secondlife.com./s")?1:0,0);
+    ck("c796 trusted apex", pg::isTrustedGridHost("lindenlab.com")?1:0,1);
+    ck("c796 trusted sub", pg::isTrustedGridHost("a.b.secondlife.com")?1:0,1);
+    ck("c796 trusted spoof no", pg::isTrustedGridHost("notsecondlife.com")?1:0,0);
+    /* D-C796-2 redirect */
+    ck("c796 redir http https", pg::isAllowedParcelMediaRedirect("http","https://cdn.example.org/s")?1:0,1);
+    ck("c796 redir http http", pg::isAllowedParcelMediaRedirect("http","http://cdn.example.org/s")?1:0,1);
+    ck("c796 redir https https", pg::isAllowedParcelMediaRedirect("https","https://cdn.example.org/s")?1:0,1);
+    ck("c796 redir downgrade denied", pg::isAllowedParcelMediaRedirect("https","http://cdn.example.org/s")?1:0,0);
+    ck("c796 redir downgrade case denied", pg::isAllowedParcelMediaRedirect("HTTPS","http://cdn.example.org/s")?1:0,0);
+    ck("c796 redir grid denied", pg::isAllowedParcelMediaRedirect("http","http://agni.lindenlab.com/s")?1:0,0);
+    ck("c796 redir private denied", pg::isAllowedParcelMediaRedirect("http","http://10.0.0.5/s")?1:0,0);
+    ck("c796 redir ftp denied", pg::isAllowedParcelMediaRedirect("http","ftp://cdn.example.org/s")?1:0,0);
+    ck("c796 redir unknown from denied", pg::isAllowedParcelMediaRedirect("ftp","https://cdn.example.org/s")?1:0,0);
+    ck("c796 redir empty from denied", pg::isAllowedParcelMediaRedirect("","https://cdn.example.org/s")?1:0,0);
+    /* D-C796-3 scope isolation */
+    ck("c796 scope parcel", pg::parcelScopeApplies(S::kParcelMedia)?1:0,1);
+    ck("c796 scope login no", pg::parcelScopeApplies(S::kLogin)?1:0,0);
+    ck("c796 parcel http plays", pg::surfaceUrlAllowed(S::kParcelMedia,"http://peace.str3am.com:8000/s")?1:0,1);
+    ck("c796 login http refused", pg::surfaceUrlAllowed(S::kLogin,"http://peace.str3am.com:8000/s")?1:0,0);
+    ck("c796 caps http refused", pg::surfaceUrlAllowed(S::kCaps,"http://streams.example.org/s")?1:0,0);
+    ck("c796 splash http refused", pg::surfaceUrlAllowed(S::kSplash,"http://streams.example.org/s")?1:0,0);
+    ck("c796 updater http refused", pg::surfaceUrlAllowed(S::kUpdater,"http://streams.example.org/s")?1:0,0);
+    ck("c796 mcp http refused", pg::surfaceUrlAllowed(S::kMcp,"http://streams.example.org/s")?1:0,0);
+    ck("c796 mcp https refused wss only", pg::surfaceUrlAllowed(S::kMcp,"https://streams.example.org/s")?1:0,0);
+    ck("c796 login https ok", pg::surfaceUrlAllowed(S::kLogin,"https://login.agni.lindenlab.com/")?1:0,1);
+    ck("c796 login loopback http ok", pg::surfaceUrlAllowed(S::kLogin,"http://127.0.0.1:9000/")?1:0,1);
+    /* D-C796-4 avatar rebuild */
+    ck("c796 none loading", pg::hasLoadingOrRevealingAvatars({})?1:0,0);
+    ck("c796 ready not loading", pg::hasLoadingOrRevealingAvatars({AP::kReady,AP::kReady})?1:0,0);
+    ck("c796 loading flagged", pg::hasLoadingOrRevealingAvatars({AP::kReady,AP::kLoading})?1:0,1);
+    ck("c796 revealing flagged", pg::hasLoadingOrRevealingAvatars({AP::kRevealing})?1:0,1);
+    ck("c796 pending textures", pg::drawCacheHasPendingWork(true,false)?1:0,1);
+    ck("c796 pending avatar", pg::drawCacheHasPendingWork(false,true)?1:0,1);
+    ck("c796 pending both", pg::drawCacheHasPendingWork(true,true)?1:0,1);
+    ck("c796 pending none", pg::drawCacheHasPendingWork(false,false)?1:0,0);
+    ck("c796 reuse ready", pg::mayReuseRetainedDrawCache(false,{AP::kReady})?1:0,1);
+    ck("c796 reuse empty", pg::mayReuseRetainedDrawCache(false,{})?1:0,1);
+    ck("c796 no reuse loading", pg::mayReuseRetainedDrawCache(false,{AP::kLoading})?1:0,0);
+    ck("c796 no reuse revealing", pg::mayReuseRetainedDrawCache(false,{AP::kRevealing})?1:0,0);
+    ck("c796 no reuse textures", pg::mayReuseRetainedDrawCache(true,{AP::kReady})?1:0,0);
+    /* consumer counters/teardown */
+    { pg::Policy p;
+      ck("c796 policy stream", p.checkUrl("http://peace.str3am.com:8000/s")?1:0,1);
+      ck("c796 policy grid blocked", p.checkUrl("http://secondlife.com/s")?1:0,0);
+      ck("c796 policy redir ok", p.checkRedirect("http","https://cdn.example.org/s")?1:0,1);
+      ck("c796 policy reuse", p.checkReuse(false,{AP::kReady})?1:0,1);
+      ck("c796 policy rebuild", p.checkReuse(false,{AP::kLoading})?1:0,0);
+      ck("c796 allowed counter",(long long)p.allowed(),2);
+      ck("c796 blocked counter",(long long)p.blocked(),1);
+      ck("c796 reuse counter",(long long)p.reuse(),1);
+      ck("c796 rebuild counter",(long long)p.rebuild(),1);
+      cks("c796 status key",p.status().c_str(),"shell.parcel_stream.guard_status");
+      p.teardown();
+      ck("c796 torn down",p.tornDown()?1:0,1);
+      ck("c796 teardown clears",(long long)(p.allowed()+p.blocked()+p.reuse()+p.rebuild()+p.invalid()),0);
+      ck("c796 teardown refuses url",p.checkUrl("http://peace.str3am.com/s")?1:0,0);
+      ck("c796 teardown refuses reuse",p.checkReuse(false,{AP::kReady})?1:0,0); }
+    cks("c796 object",pg::kStatusObjectName,"parcel_stream_guard_status");
+    cks("c796 status",pg::kStatusKey,"shell.parcel_stream.guard_status");
+    cks("c796 reason allowed",pg::reasonKey(R::kAllowed),"parcel_stream_allowed");
+    cks("c796 reason blocked",pg::reasonKey(R::kBlocked),"parcel_stream_blocked");
+    cks("c796 reason rebuild",pg::reasonKey(R::kRebuild),"parcel_stream_avatar_rebuild");
+    cks("c796 reason reuse",pg::reasonKey(R::kReuse),"parcel_stream_cache_reuse");
+    cks("c796 reason invalid",pg::reasonKey(R::kInvalid),"parcel_stream_guard_invalid");
+    int64_t v796 = 0;
+    ck("c796 abi const rc", lp_c796_parcelguard_constant(0,&v796), LP_OK);
+    ck("c796 abi const", (long long)v796, 2);
+    ck("c796 abi cycle rc", lp_c796_parcelguard_constant(1,&v796), LP_OK);
+    ck("c796 abi cycle", (long long)v796, 796);
+    ck("c796 abi decisions rc", lp_c796_parcelguard_constant(2,&v796), LP_OK);
+    ck("c796 abi decisions", (long long)v796, 4);
+    ck("c796 abi bad", lp_c796_parcelguard_constant(99,&v796), LP_INVALID_ARGUMENT);
+    ck("c796 abi null", lp_c796_parcelguard_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str796 = nullptr;
+    ck("c796 abi string rc", lp_c796_parcelguard_string(2,&str796), LP_OK);
+    cks("c796 abi string val", str796, "parcel_stream_guard_status");
+    ck("c796 abi string bad", lp_c796_parcelguard_string(9,&str796), LP_INVALID_ARGUMENT);
+    int32_t dd796 = 0;
+    ck("c796 abi decision0 rc", lp_c796_parcelguard_decision(0,&dd796), LP_OK);
+    ck("c796 abi decision0", dd796, 1);
+    ck("c796 abi decision1 rc", lp_c796_parcelguard_decision(1,&dd796), LP_OK);
+    ck("c796 abi decision1", dd796, 1);
+    ck("c796 abi decision2 rc", lp_c796_parcelguard_decision(2,&dd796), LP_OK);
+    ck("c796 abi decision2", dd796, 1);
+    ck("c796 abi decision3 rc", lp_c796_parcelguard_decision(3,&dd796), LP_OK);
+    ck("c796 abi decision3", dd796, 1);
+    ck("c796 abi decision bad", lp_c796_parcelguard_decision(9,&dd796), LP_INVALID_ARGUMENT);
+    ck("c796 abi plan all", lp_c796_parcelguard_plan(1,1,1,1,1,1,1,1,1,1,&dd796), LP_OK);
+    ck("c796 abi plan all val", dd796, 1);
+    ck("c796 abi plan missing", lp_c796_parcelguard_plan(1,1,1,1,1,1,1,1,1,0,&dd796), LP_OK);
+    ck("c796 abi plan missing val", dd796, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);
