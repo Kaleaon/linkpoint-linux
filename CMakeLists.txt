@@ -355,7 +355,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/DpadMinimapL10nPolicy.h
         include/linkpoint_linux/PrimFlagL10nPolicy.h
         include/linkpoint_linux/BugReportStatusL10nPolicy.h
-        include/linkpoint_linux/CanonicalClipboardL10nPolicy.h)
+        include/linkpoint_linux/CanonicalClipboardL10nPolicy.h
+        include/linkpoint_linux/OutfitCopyRollbackPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION

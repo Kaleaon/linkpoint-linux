@@ -161,6 +161,7 @@
 #include "linkpoint_linux/PrimFlagL10nPolicy.h"
 #include "linkpoint_linux/BugReportStatusL10nPolicy.h"
 #include "linkpoint_linux/CanonicalClipboardL10nPolicy.h"
+#include "linkpoint_linux/OutfitCopyRollbackPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -21557,6 +21558,146 @@ int main() {
     ck("c794 abi plan all val", dd794, 1);
     ck("c794 abi plan missing", lp_c794_canonclip_plan(1,1,1,1,1,1,1,1,1,0,&dd794), LP_OK);
     ck("c794 abi plan missing val", dd794, 0);
+  }
+
+  { /* c795 FT_OUTFIT outfit-copy rollback (Android 1aa7509a) */
+    namespace oc = linkpoint::outfitcopy;
+    using R = oc::Reason; using SO = oc::StepOutcome;
+    ck("c795 ok795", oc::outfitCopyOk795() ? 1 : 0, 1);
+    ck("c795 cycle", oc::kCycle, 795);
+    ck("c795 decisions", oc::kDecisions, 4);
+    ck("c795 ft outfit", oc::kFolderTypeOutfit, 47);
+    ck("c795 steps", oc::kStepCount, 2);
+    /* D-C795-1 create */
+    { auto c=oc::createPlan("my-outfits-id","Starter Outfit");
+      ck("c795 create",c.create?1:0,1);
+      ck("c795 create valid",c.valid?1:0,1);
+      ck("c795 folder type 47",c.folderType,47);
+      ck("c795 typeDefault 47",c.typeDefault,47);
+      cks("c795 parent verbatim",c.parentId.c_str(),"my-outfits-id");
+      cks("c795 name verbatim",c.folderName.c_str(),"Starter Outfit");
+      ck("c795 create reason",c.reason==R::kOk?1:0,1); }
+    { auto c=oc::createPlan("  ","Starter Outfit");
+      ck("c795 blank parent no create",c.create?1:0,0);
+      ck("c795 blank parent invalid",c.valid?1:0,0);
+      ck("c795 blank parent type unset",c.folderType,-1); }
+    { auto c=oc::createPlan("my-outfits-id"," \t ");
+      ck("c795 blank name no create",c.create?1:0,0);
+      ck("c795 blank name reason",c.reason==R::kInvalid?1:0,1); }
+    /* D-C795-2 rollback gate */
+    { oc::CopyOutcome o{true,0,3,true,"dest-1","copy rejected"};
+      auto p=oc::rollbackPlan(o);
+      ck("c795 total purge",p.purge?1:0,1);
+      ck("c795 total remove",p.remove?1:0,1);
+      cks("c795 total folder",p.folderId.c_str(),"dest-1");
+      ck("c795 total reason",p.reason==R::kRollback?1:0,1); }
+    { oc::CopyOutcome o{false,3,0,true,"dest-1",""};
+      auto p=oc::rollbackPlan(o);
+      ck("c795 success no purge",p.purge?1:0,0);
+      ck("c795 success no remove",p.remove?1:0,0);
+      ck("c795 success reason ok",p.reason==R::kOk?1:0,1); }
+    { oc::CopyOutcome o{false,1,1,true,"dest-1",""};
+      auto p=oc::rollbackPlan(o);
+      ck("c795 partial no purge",p.purge?1:0,0);
+      ck("c795 partial no remove",p.remove?1:0,0);
+      ck("c795 partial kept",p.reason==R::kKept?1:0,1); }
+    { oc::CopyOutcome o{true,0,1,false,"pre-existing","copy rejected"};
+      auto p=oc::rollbackPlan(o);
+      ck("c795 preexisting no purge",p.purge?1:0,0);
+      ck("c795 preexisting kept",p.reason==R::kKept?1:0,1); }
+    { oc::CopyOutcome o{true,0,1,true,"  ","copy rejected"};
+      auto p=oc::rollbackPlan(o);
+      ck("c795 blank dest no purge",p.purge?1:0,0);
+      ck("c795 blank dest kept",p.reason==R::kKept?1:0,1); }
+    { oc::CopyOutcome o{true,-1,1,true,"dest-1","x"};
+      auto p=oc::rollbackPlan(o);
+      ck("c795 negative invalid",p.valid?1:0,0);
+      ck("c795 negative no purge",p.purge?1:0,0); }
+    /* D-C795-3 best-effort order + original failure */
+    { oc::CopyOutcome o{true,0,1,true,"dest-1","Inventory copy rejected"};
+      auto r=oc::executeRollback(o,SO::kSucceeded,SO::kSucceeded);
+      ck("c795 rb purge attempted",r.purgeAttempted?1:0,1);
+      ck("c795 rb remove attempted",r.removeAttempted?1:0,1);
+      ck("c795 rb folder gone",r.folderGone?1:0,1);
+      cks("c795 rb original failure",r.reportedFailure.c_str(),"Inventory copy rejected");
+      ck("c795 rb reason",r.reason==R::kRollback?1:0,1); }
+    { oc::CopyOutcome o{true,0,1,true,"dest-1","Inventory copy rejected"};
+      auto r=oc::executeRollback(o,SO::kFailed,SO::kFailed);
+      ck("c795 purge fail still removes",r.removeAttempted?1:0,1);
+      ck("c795 remove fail not gone",r.folderGone?1:0,0);
+      cks("c795 rollback errors masked",r.reportedFailure.c_str(),"Inventory copy rejected");
+      ck("c795 both fail reason",r.reason==R::kRollback?1:0,1); }
+    { oc::CopyOutcome o{true,0,1,true,"dest-1","copy rejected"};
+      auto r=oc::executeRollback(o,SO::kCancelled,SO::kSucceeded);
+      ck("c795 purge cancel flagged",r.cancelled?1:0,1);
+      ck("c795 purge cancel skips remove",r.removeAttempted?1:0,0);
+      ck("c795 purge cancel reason",r.reason==R::kCancelled?1:0,1); }
+    { oc::CopyOutcome o{true,0,1,true,"dest-1","copy rejected"};
+      auto r=oc::executeRollback(o,SO::kSucceeded,SO::kCancelled);
+      ck("c795 remove cancel flagged",r.cancelled?1:0,1);
+      ck("c795 remove cancel attempted",r.removeAttempted?1:0,1);
+      ck("c795 remove cancel not gone",r.folderGone?1:0,0); }
+    /* D-C795-4 consumer counters/teardown */
+    { oc::Policy p;
+      auto c=p.create("my-outfits","Starter Outfit");
+      ck("c795 policy create",c.create?1:0,1);
+      oc::CopyOutcome total{true,0,1,true,"d1","copy rejected"};
+      auto rb=p.settle(total,SO::kFailed,SO::kSucceeded);
+      ck("c795 policy rollback gone",rb.folderGone?1:0,1);
+      oc::CopyOutcome partial{false,1,1,true,"d2",""};
+      auto kept=p.settle(partial,SO::kSucceeded,SO::kSucceeded);
+      ck("c795 policy partial kept",kept.reason==R::kKept?1:0,1);
+      auto bad=p.create("","x");
+      ck("c795 policy invalid",bad.valid?1:0,0);
+      auto cx=p.settle(total,SO::kCancelled,SO::kSucceeded);
+      ck("c795 policy cancelled",cx.cancelled?1:0,1);
+      ck("c795 ok counter",(long long)p.ok(),1);
+      ck("c795 kept counter",(long long)p.kept(),1);
+      ck("c795 rollback counter",(long long)p.rollback(),1);
+      ck("c795 invalid counter",(long long)p.invalid(),1);
+      ck("c795 cancelled counter",(long long)p.cancelled(),1);
+      cks("c795 status key",p.status().c_str(),"shell.outfit_copy.rollback_status");
+      p.teardown();
+      ck("c795 torn down",p.tornDown()?1:0,1);
+      ck("c795 teardown clears",(long long)(p.ok()+p.kept()+p.rollback()+p.invalid()+p.cancelled()),0);
+      ck("c795 teardown refuses create",p.create("a","b").create?1:0,0);
+      ck("c795 teardown refuses settle",p.settle(total,SO::kSucceeded,SO::kSucceeded).purgeAttempted?1:0,0); }
+    cks("c795 object",oc::kStatusObjectName,"outfit_copy_rollback_status");
+    cks("c795 status",oc::kStatusKey,"shell.outfit_copy.rollback_status");
+    cks("c795 reason ok",oc::reasonKey(R::kOk),"outfit_copy_rollback_ok");
+    cks("c795 reason kept",oc::reasonKey(R::kKept),"outfit_copy_rollback_kept");
+    cks("c795 reason rollback",oc::reasonKey(R::kRollback),"outfit_copy_rollback_rolled_back");
+    cks("c795 reason invalid",oc::reasonKey(R::kInvalid),"outfit_copy_rollback_invalid");
+    cks("c795 reason cancelled",oc::reasonKey(R::kCancelled),"outfit_copy_rollback_cancelled");
+    int64_t v795 = 0;
+    ck("c795 abi const rc", lp_c795_outfitcopy_constant(0,&v795), LP_OK);
+    ck("c795 abi const", (long long)v795, 47);
+    ck("c795 abi cycle rc", lp_c795_outfitcopy_constant(1,&v795), LP_OK);
+    ck("c795 abi cycle", (long long)v795, 795);
+    ck("c795 abi decisions rc", lp_c795_outfitcopy_constant(2,&v795), LP_OK);
+    ck("c795 abi decisions", (long long)v795, 4);
+    ck("c795 abi steps rc", lp_c795_outfitcopy_constant(3,&v795), LP_OK);
+    ck("c795 abi steps", (long long)v795, 2);
+    ck("c795 abi bad", lp_c795_outfitcopy_constant(99,&v795), LP_INVALID_ARGUMENT);
+    ck("c795 abi null", lp_c795_outfitcopy_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str795 = nullptr;
+    ck("c795 abi string rc", lp_c795_outfitcopy_string(2,&str795), LP_OK);
+    cks("c795 abi string val", str795, "outfit_copy_rollback_status");
+    ck("c795 abi string bad", lp_c795_outfitcopy_string(9,&str795), LP_INVALID_ARGUMENT);
+    int32_t dd795 = 0;
+    ck("c795 abi decision0 rc", lp_c795_outfitcopy_decision(0,&dd795), LP_OK);
+    ck("c795 abi decision0", dd795, 1);
+    ck("c795 abi decision1 rc", lp_c795_outfitcopy_decision(1,&dd795), LP_OK);
+    ck("c795 abi decision1", dd795, 1);
+    ck("c795 abi decision2 rc", lp_c795_outfitcopy_decision(2,&dd795), LP_OK);
+    ck("c795 abi decision2", dd795, 1);
+    ck("c795 abi decision3 rc", lp_c795_outfitcopy_decision(3,&dd795), LP_OK);
+    ck("c795 abi decision3", dd795, 1);
+    ck("c795 abi decision bad", lp_c795_outfitcopy_decision(9,&dd795), LP_INVALID_ARGUMENT);
+    ck("c795 abi plan all", lp_c795_outfitcopy_plan(1,1,1,1,1,1,1,1,1,1,&dd795), LP_OK);
+    ck("c795 abi plan all val", dd795, 1);
+    ck("c795 abi plan missing", lp_c795_outfitcopy_plan(1,1,1,1,1,1,1,1,1,0,&dd795), LP_OK);
+    ck("c795 abi plan missing val", dd795, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);

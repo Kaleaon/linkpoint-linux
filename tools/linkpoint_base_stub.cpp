@@ -300,6 +300,7 @@
 #include "linkpoint_linux/PrimFlagL10nPolicy.h"
 #include "linkpoint_linux/BugReportStatusL10nPolicy.h"
 #include "linkpoint_linux/CanonicalClipboardL10nPolicy.h"
+#include "linkpoint_linux/OutfitCopyRollbackPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -55197,3 +55198,8 @@ LpStatus lp_c794_canonclip_constant(int32_t index,int64_t*out){if(!out)return LP
 LpStatus lp_c794_canonclip_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/CanonicalClipboardL10nPolicy.h","docs/C794-CANONICAL-CLIPBOARD-L10N-PARAMETERS.md","canonical_clipboard_l10n_status","shell.canonical_clipboard.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c794_canonclip_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::canonclip;switch(kind){case 0:{*out=canonClipOk794()?1:0;return LP_OK;}case 1:{Policy p;auto b=p.badgeFor(true,"K");auto h=p.badgeFor(false,"K");*out=(b.shown&&!h.shown&&h.reason==Reason::kHidden)?1:0;return LP_OK;}case 2:{Policy p;auto c=p.copyFor(Surface::kScriptDebug," ","payload");*out=(c.copy&&c.label.keyShown&&c.payload=="payload")?1:0;return LP_OK;}case 3:{Policy p;auto c=p.copyFor(Surface::kGridLink,"L"," ");*out=(!c.copy&&!c.valid)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c794_canonclip_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c795_outfitcopy_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={47,795,4,2};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c795_outfitcopy_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/OutfitCopyRollbackPolicy.h","docs/C795-OUTFIT-COPY-ROLLBACK-PARAMETERS.md","outfit_copy_rollback_status","shell.outfit_copy.rollback_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c795_outfitcopy_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::outfitcopy;switch(kind){case 0:{*out=outfitCopyOk795()?1:0;return LP_OK;}case 1:{auto c=createPlan("my-outfits","Starter Outfit");*out=(c.create&&c.folderType==47&&c.typeDefault==47)?1:0;return LP_OK;}case 2:{CopyOutcome o{true,0,1,true,"d1","copy rejected"};auto r=executeRollback(o,StepOutcome::kFailed,StepOutcome::kFailed);*out=(r.purgeAttempted&&r.removeAttempted&&r.reportedFailure=="copy rejected")?1:0;return LP_OK;}case 3:{CopyOutcome o{false,1,1,true,"d2",""};auto r=executeRollback(o,StepOutcome::kSucceeded,StepOutcome::kSucceeded);*out=(!r.purgeAttempted&&!r.removeAttempted&&r.reason==Reason::kKept)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c795_outfitcopy_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
