@@ -163,6 +163,7 @@
 #include "linkpoint_linux/CanonicalClipboardL10nPolicy.h"
 #include "linkpoint_linux/OutfitCopyRollbackPolicy.h"
 #include "linkpoint_linux/ParcelStreamGuardPolicy.h"
+#include "linkpoint_linux/GridSplashWebPreviewErrorL10nPolicy.h"
 #include <cmath>
 #include <optional>
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
@@ -21827,6 +21828,138 @@ int main() {
     ck("c796 abi plan all val", dd796, 1);
     ck("c796 abi plan missing", lp_c796_parcelguard_plan(1,1,1,1,1,1,1,1,1,0,&dd796), LP_OK);
     ck("c796 abi plan missing val", dd796, 0);
+  }
+  { /* c797 grid splash + web preview error l10n (Android 5769905c) */
+    namespace se = linkpoint::splasherr;
+    using S = se::Surface; using R = se::Reason;
+    ck("c797 ok797", se::splashErrOk797() ? 1 : 0, 1);
+    ck("c797 cycle", se::kCycle, 797);
+    ck("c797 decisions", se::kDecisions, 4);
+    ck("c797 keycount", se::kKeyCount, 7);
+    ck("c797 new keys", se::kNewKeyCount, 6);
+    ck("c797 reused keys", se::kReusedKeyCount, 1);
+    ck("c797 locales", se::kLocaleCount, 11);
+    ck("c797 surfaces", se::kSurfaceCount, 7);
+    ck("c797 catalogue", se::catalogueValid()?1:0,1);
+    const S ss797[7]={S::kLiveStatusLoadFailed,S::kNoBrowser,S::kOpenLinkFailed,S::kPreviewUnavailable,S::kPreviewLoadFailed,S::kHttpError,S::kRendererClosed};
+    const char* keys797[7]={"shell_grid_splash_live_status_load_failed","world_shared_media_error_no_browser","shell_grid_splash_open_link_failed","shell_slurl_webview_preview_unavailable","shell_slurl_webview_preview_load_failed","shell_slurl_webview_http_error","shell_slurl_webview_renderer_closed"};
+    const int args797[7]={0,0,0,0,0,1,0};
+    const int new797[7]={1,0,1,1,1,1,1};
+    const int pref797[7]={1,0,1,1,1,0,0};
+    for (int i=0;i<7;++i) {
+      auto* r=se::rowFor(ss797[i]);
+      ck("c797 row known", r?1:0,1);
+      cks("c797 row key", r?r->key:"", keys797[i]);
+      ck("c797 row args", r?r->argCount:-1, args797[i]);
+      ck("c797 row new", r&&r->isNew?1:0, new797[i]);
+      ck("c797 row preferred", r&&r->preferredText?1:0, pref797[i]);
+      ck("c797 known key", se::isKnownKey(keys797[i])?1:0,1);
+      ck("c797 stable prefix", r&&std::string(r->stableId).rfind("grid_splash_error_",0)==0?1:0,1);
+    }
+    ck("c797 bad surface row", se::rowFor((S)99)?1:0,0);
+    ck("c797 null key", se::isKnownKey(nullptr)?1:0,0);
+    ck("c797 english not a key", se::isKnownKey("Web preview unavailable")?1:0,0);
+    /* D-C797-2/3 preferred text + missing locale */
+    { se::Policy p;
+      auto live=p.errorFor(S::kLiveStatusLoadFailed,"Lokalisiert","  connection reset  ");
+      cks("c797 live exception preferred",live.text.c_str(),"connection reset");
+      ck("c797 live preferred flag",live.preferredUsed?1:0,1);
+      ck("c797 live shown",live.shown?1:0,1);
+      cks("c797 live key",live.key,keys797[0]);
+      auto live2=p.errorFor(S::kLiveStatusLoadFailed,"  Status fehlgeschlagen  ","   ");
+      cks("c797 live blank exception resolved trimmed",live2.text.c_str(),"Status fehlgeschlagen");
+      ck("c797 live2 no preferred",live2.preferredUsed?1:0,0);
+      auto miss=p.errorFor(S::kLiveStatusLoadFailed," ","");
+      cks("c797 missing locale shows key",miss.text.c_str(),keys797[0]);
+      ck("c797 missing keyshown",miss.keyShown?1:0,1);
+      auto unav=p.errorFor(S::kPreviewUnavailable,"Nicht verfuegbar","renderer died");
+      cks("c797 unavailable crash preferred",unav.text.c_str(),"renderer died");
+      auto load=p.errorFor(S::kPreviewLoadFailed,"Laden fehlgeschlagen","net::ERR_FAILED");
+      cks("c797 load desc preferred",load.text.c_str(),"net::ERR_FAILED");
+      auto rend=p.errorFor(S::kRendererClosed,"Renderer geschlossen","leaked exception");
+      cks("c797 renderer ignores preferred",rend.text.c_str(),"Renderer geschlossen");
+      ck("c797 renderer no preferred flag",rend.preferredUsed?1:0,0);
+      ck("c797 ok counter",(long long)p.ok(),6);
+      ck("c797 invalid counter",(long long)p.invalid(),0); }
+    /* browser launch split (splash + notification share) */
+    { se::Policy p;
+      auto nb=p.launchErrorFor(true,"ActivityNotFound","Kein Browser","Link fehlgeschlagen");
+      cks("c797 no-browser reused key",nb.key,"world_shared_media_error_no_browser");
+      cks("c797 no-browser text",nb.text.c_str(),"Kein Browser");
+      ck("c797 no-browser ignores exception",nb.preferredUsed?1:0,0);
+      auto gen=p.launchErrorFor(false,"  intent failed  ","Kein Browser","Link fehlgeschlagen");
+      cks("c797 open-link key",gen.key,keys797[2]);
+      cks("c797 open-link exception preferred",gen.text.c_str(),"intent failed");
+      auto gen2=p.launchErrorFor(false,"","Kein Browser","  Link fehlgeschlagen  ");
+      cks("c797 open-link resolved",gen2.text.c_str(),"Link fehlgeschlagen");
+      auto nbMiss=p.launchErrorFor(true,"x"," ","y");
+      cks("c797 no-browser missing shows reused key",nbMiss.text.c_str(),"world_shared_media_error_no_browser");
+      ck("c797 launch ok counter",(long long)p.ok(),4); }
+    /* HTTP %1$d */
+    { se::Policy p;
+      auto h=p.errorFor(S::kHttpError,"Seite lieferte HTTP %1$d","leak",404);
+      cks("c797 http formatted",h.text.c_str(),"Seite lieferte HTTP 404");
+      ck("c797 http status field",h.httpStatus,404);
+      ck("c797 http ignores preferred",h.preferredUsed?1:0,0);
+      auto h503=p.errorFor(S::kHttpError,"HTTP %1$d","",503);
+      cks("c797 http 503",h503.text.c_str(),"HTTP 503");
+      auto hMiss=p.errorFor(S::kHttpError," ","",500);
+      cks("c797 http missing shows key",hMiss.text.c_str(),keys797[5]);
+      ck("c797 http missing status kept",hMiss.httpStatus,500);
+      ck("c797 http zero invalid",p.errorFor(S::kHttpError,"HTTP %1$d","",0).valid?1:0,0);
+      ck("c797 http 200 invalid",p.errorFor(S::kHttpError,"HTTP %1$d","",200).valid?1:0,0);
+      ck("c797 http 399 invalid",p.errorFor(S::kHttpError,"HTTP %1$d","",399).valid?1:0,0);
+      ck("c797 http 600 invalid",p.errorFor(S::kHttpError,"HTTP %1$d","",600).valid?1:0,0);
+      ck("c797 http no placeholder invalid",p.errorFor(S::kHttpError,"HTTP Fehler","",404).valid?1:0,0);
+      ck("c797 http repeated placeholder invalid",p.errorFor(S::kHttpError,"%1$d / %1$d","",404).valid?1:0,0);
+      ck("c797 http ok counter",(long long)p.ok(),3);
+      ck("c797 http invalid counter",(long long)p.invalid(),6); }
+    /* consumer counters/teardown */
+    { se::Policy p;
+      ck("c797 unknown surface invalid",p.errorFor((S)99,"x").valid?1:0,0);
+      cks("c797 resolve known",p.resolveKey(keys797[6]),keys797[6]);
+      cks("c797 resolve unknown shows key",p.resolveKey("nope"),"nope");
+      cks("c797 status",p.status().c_str(),"shell.grid_splash.error_l10n_status");
+      ck("c797 consumer ok",(long long)p.ok(),1);
+      ck("c797 consumer invalid",(long long)p.invalid(),2);
+      p.teardown();
+      ck("c797 torn down",p.tornDown()?1:0,1);
+      ck("c797 teardown clears",(long long)(p.ok()+p.invalid()),0);
+      ck("c797 teardown refuses",p.errorFor(S::kNoBrowser,"x").valid?1:0,0);
+      ck("c797 teardown refuses launch",p.launchErrorFor(true,"","x","y").valid?1:0,0); }
+    cks("c797 object",se::kStatusObjectName,"grid_splash_error_l10n_status");
+    cks("c797 status key",se::kStatusKey,"shell.grid_splash.error_l10n_status");
+    cks("c797 reason ok",se::reasonKey(R::kOk),"grid_splash_error_l10n_ok");
+    cks("c797 reason invalid",se::reasonKey(R::kInvalid),"grid_splash_error_l10n_invalid");
+    int64_t v797 = 0;
+    ck("c797 abi const rc", lp_c797_splasherr_constant(0,&v797), LP_OK);
+    ck("c797 abi const", (long long)v797, 7);
+    ck("c797 abi cycle rc", lp_c797_splasherr_constant(1,&v797), LP_OK);
+    ck("c797 abi cycle", (long long)v797, 797);
+    ck("c797 abi decisions rc", lp_c797_splasherr_constant(2,&v797), LP_OK);
+    ck("c797 abi decisions", (long long)v797, 4);
+    ck("c797 abi locales rc", lp_c797_splasherr_constant(3,&v797), LP_OK);
+    ck("c797 abi locales", (long long)v797, 11);
+    ck("c797 abi bad", lp_c797_splasherr_constant(99,&v797), LP_INVALID_ARGUMENT);
+    ck("c797 abi null", lp_c797_splasherr_constant(0,nullptr), LP_INVALID_ARGUMENT);
+    const char* str797 = nullptr;
+    ck("c797 abi string rc", lp_c797_splasherr_string(2,&str797), LP_OK);
+    cks("c797 abi string val", str797, "grid_splash_error_l10n_status");
+    ck("c797 abi string bad", lp_c797_splasherr_string(9,&str797), LP_INVALID_ARGUMENT);
+    int32_t dd797 = 0;
+    ck("c797 abi decision0 rc", lp_c797_splasherr_decision(0,&dd797), LP_OK);
+    ck("c797 abi decision0", dd797, 1);
+    ck("c797 abi decision1 rc", lp_c797_splasherr_decision(1,&dd797), LP_OK);
+    ck("c797 abi decision1", dd797, 1);
+    ck("c797 abi decision2 rc", lp_c797_splasherr_decision(2,&dd797), LP_OK);
+    ck("c797 abi decision2", dd797, 1);
+    ck("c797 abi decision3 rc", lp_c797_splasherr_decision(3,&dd797), LP_OK);
+    ck("c797 abi decision3", dd797, 1);
+    ck("c797 abi decision bad", lp_c797_splasherr_decision(9,&dd797), LP_INVALID_ARGUMENT);
+    ck("c797 abi plan all", lp_c797_splasherr_plan(1,1,1,1,1,1,1,1,1,1,&dd797), LP_OK);
+    ck("c797 abi plan all val", dd797, 1);
+    ck("c797 abi plan missing", lp_c797_splasherr_plan(1,1,1,1,1,1,1,1,1,0,&dd797), LP_OK);
+    ck("c797 abi plan missing val", dd797, 0);
   }
   std::printf("build_manifest_harness: %d checks, %d failures\n",
     checks, failures);

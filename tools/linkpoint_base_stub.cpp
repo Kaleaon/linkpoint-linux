@@ -302,6 +302,7 @@
 #include "linkpoint_linux/CanonicalClipboardL10nPolicy.h"
 #include "linkpoint_linux/OutfitCopyRollbackPolicy.h"
 #include "linkpoint_linux/ParcelStreamGuardPolicy.h"
+#include "linkpoint_linux/GridSplashWebPreviewErrorL10nPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -55209,3 +55210,8 @@ LpStatus lp_c796_parcelguard_constant(int32_t index,int64_t*out){if(!out)return 
 LpStatus lp_c796_parcelguard_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ParcelStreamGuardPolicy.h","docs/C796-PARCEL-STREAM-GUARD-PARAMETERS.md","parcel_stream_guard_status","shell.parcel_stream.guard_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c796_parcelguard_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::parcelguard;switch(kind){case 0:{*out=parcelGuardOk796()?1:0;return LP_OK;}case 1:{*out=(isAllowedParcelMediaUrl("http://peace.str3am.com:8000/s")&&!isAllowedParcelMediaUrl("http://login.agni.lindenlab.com/s"))?1:0;return LP_OK;}case 2:{*out=(isAllowedParcelMediaRedirect("http","https://cdn.example.org/s")&&!isAllowedParcelMediaRedirect("https","http://cdn.example.org/s"))?1:0;return LP_OK;}case 3:{*out=(!mayReuseRetainedDrawCache(false,{AvatarPhase::kLoading})&&mayReuseRetainedDrawCache(false,{AvatarPhase::kReady}))?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c796_parcelguard_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c797_splasherr_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={7,797,4,11};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c797_splasherr_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/GridSplashWebPreviewErrorL10nPolicy.h","docs/C797-GRID-SPLASH-WEB-PREVIEW-ERROR-L10N-PARAMETERS.md","grid_splash_error_l10n_status","shell.grid_splash.error_l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c797_splasherr_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::splasherr;switch(kind){case 0:{*out=splashErrOk797()?1:0;return LP_OK;}case 1:{auto e=formatError(Surface::kLiveStatusLoadFailed,""," boom ");*out=(e.preferredUsed&&e.text=="boom")?1:0;return LP_OK;}case 2:{Policy p;auto e=p.launchErrorFor(true,"x","Kein Browser","y");*out=(!e.preferredUsed&&std::strcmp(e.key,kRows[1].key)==0)?1:0;return LP_OK;}case 3:{auto e=formatError(Surface::kHttpError,"HTTP %1$d","leak",503);*out=(e.text=="HTTP 503"&&e.httpStatus==503)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c797_splasherr_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
