@@ -327,6 +327,7 @@
 #include "linkpoint_linux/LogoCrystalL10nPolicy.h"
 #include "linkpoint_linux/MicProgressPostPolicy.h"
 #include "linkpoint_linux/BomPickerGenerationPolicy.h"
+#include "linkpoint_linux/PlanetViewportL10nPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -55355,3 +55356,8 @@ LpStatus lp_c821_bompickergen_constant(int32_t index,int64_t*out){if(!out)return
 LpStatus lp_c821_bompickergen_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/BomPickerGenerationPolicy.h","docs/C821-BOM-PICKER-GENERATION-PARAMETERS.md","bom_wardrobe_picker_status","shell.bom_picker.generation_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c821_bompickergen_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::bompickergen;switch(kind){case 0:{*out=bomPickerGenOk821()?1:0;return LP_OK;}case 1:{Policy p;auto a=p.begin(150);auto b=p.begin(0);*out=(a.generation==1&&b.generation==2&&!p.startFilter(a.generation)&&p.startFilter(b.generation))?1:0;return LP_OK;}case 2:{Policy p;auto a=p.begin(0);auto pub=p.publish(a.generation,{"jacket","skirt"});auto c=p.begin(0);auto d=p.begin(0);auto stale=p.publish(c.generation,{"stale"});*out=(pub.published&&pub.hasLoaded&&stale.droppedStale&&p.candidates().size()==2&&p.hasLoaded())?1:0;return LP_OK;}case 3:{Policy p;auto unk=p.publish(999,{"x"});*out=(unk.invalid&&!p.tryOpen(false)&&p.tryOpen(true))?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c821_bompickergen_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c822_planetviewport_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={822,4,2,11};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c822_planetviewport_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/PlanetViewportL10nPolicy.h","docs/C822-PLANET-VIEWPORT-L10N-PARAMETERS.md","planet_viewport_l10n_status","shell.planet_viewport.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c822_planetviewport_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::planetviewport;switch(kind){case 0:{*out=planetViewportOk822()?1:0;return LP_OK;}case 1:{Policy p;auto a=p.describe("  My World  ","Vista: %1$s");*out=(a.valid&&a.named&&a.text=="Vista: My World")?1:0;return LP_OK;}case 2:{Policy p;auto a=p.describe("   ","Vista-x");auto b=p.describe("W"," ");*out=(a.valid&&!a.named&&a.key==kKey&&b.keyShown&&b.text==kNamedKey)?1:0;return LP_OK;}case 3:{Policy p;auto a=p.describe("%1$s","Vista: %1$s");auto bad=p.describe("","Vista: %1$s");*out=(a.valid&&a.text=="Vista: %1$s"&&!bad.valid)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c822_planetviewport_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}

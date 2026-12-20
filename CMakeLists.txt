@@ -382,7 +382,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/PrivacySpokenL10nPolicy.h
         include/linkpoint_linux/LogoCrystalL10nPolicy.h
         include/linkpoint_linux/MicProgressPostPolicy.h
-        include/linkpoint_linux/BomPickerGenerationPolicy.h)
+        include/linkpoint_linux/BomPickerGenerationPolicy.h
+        include/linkpoint_linux/PlanetViewportL10nPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
