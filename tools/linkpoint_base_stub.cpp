@@ -321,6 +321,7 @@
 #include "linkpoint_linux/CacheOperationL10nPolicy.h"
 #include "linkpoint_linux/LocalRegionStartL10nPolicy.h"
 #include "linkpoint_linux/HostLabelL10nPolicy.h"
+#include "linkpoint_linux/PipAnnouncementL10nPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -55319,3 +55320,8 @@ LpStatus lp_c815_hostlabel_constant(int32_t index,int64_t*out){if(!out)return LP
 LpStatus lp_c815_hostlabel_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/HostLabelL10nPolicy.h","docs/C815-HOST-LABEL-L10N-PARAMETERS.md","host_label_l10n_status","shell.host_label.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c815_hostlabel_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::hostlabel;switch(kind){case 0:{*out=hostLabelOk815()?1:0;return LP_OK;}case 1:{auto a=webLinkNotification("WEBLINK-x","Alice","body");*out=(a.title.text=="WEBLINK-x"&&a.subtitle=="Alice"&&a.category==Category::Links&&a.kind==Kind::WebLink)?1:0;return LP_OK;}case 2:{auto a=travellerDisplayName("  Kal ","TRAV-x");auto b=travellerDisplayName("  ","TRAV-x");*out=(a.text=="Kal"&&!a.fallbackUsed&&b.text=="TRAV-x"&&b.fallbackUsed)?1:0;return LP_OK;}case 3:{auto a=webLinkNotification(" ","Bob","hi");*out=(a.title.keyShown&&a.title.text==kWebLinkTitleKey&&a.subtitle=="Bob")?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c815_hostlabel_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c816_pipannounce_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={2,816,4,2};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c816_pipannounce_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/PipAnnouncementL10nPolicy.h","docs/C816-PIP-ANNOUNCEMENT-L10N-PARAMETERS.md","pip_announcement_l10n_status","shell.pip_announcement.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c816_pipannounce_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::pipannounce;switch(kind){case 0:{*out=pipAnnouncementOk816()?1:0;return LP_OK;}case 1:{Policy p;auto a=p.observe(true,"IN-x","OUT-x");auto b=p.observe(false,"IN-x","OUT-x");*out=(!a.announced&&b.announced&&b.text=="OUT-x"&&b.key==kExitedKey)?1:0;return LP_OK;}case 2:{Policy p;p.observe(false,"IN-x","OUT-x");auto a=p.observe(true,"IN-x","OUT-x");auto b=p.observe(true,"IN-x","OUT-x");*out=(a.announced&&a.text=="IN-x"&&a.polite&&!b.announced)?1:0;return LP_OK;}case 3:{Policy p;p.observe(false," ","OUT-x");auto a=p.observe(true," ","OUT-x");*out=(a.announced&&a.keyShown&&a.text==kEnteredKey)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c816_pipannounce_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
