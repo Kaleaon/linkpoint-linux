@@ -312,6 +312,7 @@
 #include "linkpoint_linux/PoserSellLandL10nPolicy.h"
 #include "linkpoint_linux/GridSplashEndpointL10nPolicy.h"
 #include "linkpoint_linux/ChatLogLabelL10nPolicy.h"
+#include "linkpoint_linux/ShellErrorFallbackL10nPolicy.h"
 #include "linkpoint_linux/ConnectResultRetentionPolicy.h"
 
 #include <algorithm>
@@ -55266,3 +55267,8 @@ LpStatus lp_c806_chatloglabel_constant(int32_t index,int64_t*out){if(!out)return
 LpStatus lp_c806_chatloglabel_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ChatLogLabelL10nPolicy.h","docs/C806-CHAT-LOG-LABEL-L10N-PARAMETERS.md","chat_log_label_l10n_status","social.chat_log_label.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
 LpStatus lp_c806_chatloglabel_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::chatloglabel;switch(kind){case 0:{*out=chatLogLabelOk806()?1:0;return LP_OK;}case 1:{auto a=channelAll("A-x");auto b=selectedAll("B-x");auto c=allChip("A (%1$d)",7);*out=(a.text=="A-x"&&b.text=="B-x"&&c.valid&&c.text=="A (7)")?1:0;return LP_OK;}case 2:{auto a=authorPrefix(true,"Y-x","I-x");auto b=authorState(true,"O-x","I-x");auto c=authorState(false,"O-x","I-x");*out=(a.text=="Y-x"&&b.text=="O-x"&&c.text=="I-x")?1:0;return LP_OK;}case 3:{auto a=shareSubject("S:%1$s","Kal");auto b=chooserTitle(true,"","T-x");auto c=chooserTitle(false,"","T-x");*out=(a.valid&&a.text=="S:Kal"&&b.text.empty()&&c.text=="T-x")?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
 LpStatus lp_c806_chatloglabel_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
+
+LpStatus lp_c807_shellerrfallback_constant(int32_t index,int64_t*out){if(!out)return LP_INVALID_ARGUMENT;int64_t v[]={3,807,4,3};if(index<0||index>=4)return LP_INVALID_ARGUMENT;*out=v[index];return LP_OK;}
+LpStatus lp_c807_shellerrfallback_string(int32_t index,const char**out){static const char*s[]={"include/linkpoint_linux/ShellErrorFallbackL10nPolicy.h","docs/C807-SHELL-ERROR-FALLBACK-L10N-PARAMETERS.md","shell_error_fallback_l10n_status","shell.error_fallback.l10n_status"};if(!out||index<0||index>=4)return LP_INVALID_ARGUMENT;*out=s[index];return LP_OK;}
+LpStatus lp_c807_shellerrfallback_decision(int32_t kind,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;using namespace linkpoint::shellerrfallback;switch(kind){case 0:{*out=shellErrorFallbackOk807()?1:0;return LP_OK;}case 1:{auto a=abuseSubmitFailed(true,"B-x","A-x");auto b=abuseSubmitFailed(false,"","A-x");*out=(a.backendShown&&a.text=="B-x"&&b.text=="A-x")?1:0;return LP_OK;}case 2:{auto a=environmentsLoadFailed(true,true,"L-x","E-x");auto b=environmentsLoadFailed(false,false,"","E-x");*out=(a.cancelled&&!a.valid&&b.text=="E-x")?1:0;return LP_OK;}case 3:{auto a=calendarShareFailed("C-x");auto b=calendarShareFailed(" ");*out=(a.text=="C-x"&&a.secondary==a.text&&b.keyShown)?1:0;return LP_OK;}default:return LP_INVALID_ARGUMENT;}}
+LpStatus lp_c807_shellerrfallback_plan(int32_t a,int32_t b,int32_t c,int32_t d,int32_t e,int32_t f,int32_t g,int32_t h,int32_t i,int32_t j,int32_t*out){if(!out)return LP_INVALID_ARGUMENT;*out=(a&&b&&c&&d&&e&&f&&g&&h&&i&&j)?1:0;return LP_OK;}
