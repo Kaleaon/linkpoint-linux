@@ -365,7 +365,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/SlashCommandL10nPolicy.h
         include/linkpoint_linux/VoiceBadgeL10nPolicy.h
         include/linkpoint_linux/SharedMediaStateL10nPolicy.h
-        include/linkpoint_linux/PoserSellLandL10nPolicy.h)
+        include/linkpoint_linux/PoserSellLandL10nPolicy.h
+        include/linkpoint_linux/GridSplashEndpointL10nPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
