@@ -370,7 +370,8 @@ if(Qt6_FOUND AND LINKPOINT_BASE_DIR)
         include/linkpoint_linux/ChatLogLabelL10nPolicy.h
         include/linkpoint_linux/ShellErrorFallbackL10nPolicy.h
         include/linkpoint_linux/BuyLandValidationL10nPolicy.h
-        include/linkpoint_linux/ClipboardPasteRootL10nPolicy.h)
+        include/linkpoint_linux/ClipboardPasteRootL10nPolicy.h
+        include/linkpoint_linux/BugReportUploadL10nPolicy.h)
     target_include_directories(linkpoint PRIVATE
         include ${LINKPOINT_BASE_DIR})
     # Canonical shell version (cycle 452): the project VERSION
