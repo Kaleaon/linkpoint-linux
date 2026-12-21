@@ -56,12 +56,23 @@ inline std::optional<int64_t> remainingBalance(
 inline bool isUnaffordable(std::optional<int64_t> balance, int64_t price) {
     return price > 0 && balance.has_value() && *balance < price;
 }
-inline std::string formatNextOwnerPerms(int64_t mask) {
+/* c843 (Android e3e2b16a): labels are caller-resolved
+ * (upload_perm_copy/modify/transfer +
+ * commerce_object_buy_perm_no_transfer, x11); the
+ * English defaults are the test/log seam only, never
+ * the consumer default. See NextOwnerPermL10nPolicy.h
+ * D-C843-1..4 for catalogue/missing-label rules. */
+inline std::string formatNextOwnerPerms(
+        int64_t mask,
+        const std::string& copyLabel = "Copy",
+        const std::string& modifyLabel = "Modify",
+        const std::string& transferLabel = "Transfer",
+        const std::string& noTransferLabel = "No transfer") {
     std::vector<std::string> parts;
-    if (mask & kPermCopy) parts.push_back("Copy");
-    if (mask & kPermModify) parts.push_back("Modify");
-    if (mask & kPermTransfer) parts.push_back("Transfer");
-    if (parts.empty()) return "No transfer";
+    if (mask & kPermCopy) parts.push_back(copyLabel);
+    if (mask & kPermModify) parts.push_back(modifyLabel);
+    if (mask & kPermTransfer) parts.push_back(transferLabel);
+    if (parts.empty()) return noTransferLabel;
     std::string out = parts[0];
     for (size_t i = 1; i < parts.size(); ++i) out += " \xC2\xB7 " + parts[i];
     return out;
